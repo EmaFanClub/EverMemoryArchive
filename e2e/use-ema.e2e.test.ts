@@ -73,7 +73,7 @@ interface ElectronDriver {
 
 describe.skipIf(!available)("use-ema headful electron e2e", () => {
   it(
-    "installs use-ema + two contributed persona card plugins and verifies icons, DI wiring, and 4-step Studio flow in Electron",
+    "installs use-ema + two persona card plugins and verifies icons, DI, inline editing and inspection in Electron",
     async () => {
       const driver = (await import(pathToFileURL(DRIVER_PATH).href)) as ElectronDriver;
       const dataDir = path.join(HARNESS_ROOT, ".data", "penguin-use-ema-e2e");
@@ -142,6 +142,8 @@ describe.skipIf(!available)("use-ema headful electron e2e", () => {
         const studioFrame = window.frameLocator(`iframe[src*="${studioSrc}"]`);
         const composer = studioFrame.locator("#use-chat-input");
         const errorBanner = studioFrame.locator("#error-banner");
+        const editor = studioFrame.locator("#studio-editor");
+        const inspector = studioFrame.locator("dialog#studio-inspector");
         // Penguin renders each open menu in a portal inside the Studio frame.
         const view = studioFrame.locator("#view-trigger");
         const modify = studioFrame.locator("#modify-trigger");
@@ -150,7 +152,7 @@ describe.skipIf(!available)("use-ema headful electron e2e", () => {
           await (name === "修改" ? modify : view).click();
           await menu(name).getByRole("menuitem", { name: item, exact: true }).click();
         };
-        const expectChat = async (name: string) => {
+        const expectChat = async (name: string, draft?: string) => {
           await studioFrame.locator("#step-use").waitFor({ state: "visible", timeout: 20_000 });
           await studioFrame.locator("#use-chat-input:visible, #error-banner:visible").first().waitFor({ state: "visible" });
           expect(await errorBanner.isVisible()).toBe(false);
@@ -158,11 +160,34 @@ describe.skipIf(!available)("use-ema headful electron e2e", () => {
           expect(await studioFrame.locator("#nav-companion-name").textContent()).toBe(name);
           expect(await composer.count()).toBe(1);
           expect(await composer.isEditable()).toBe(true);
+          if (draft !== undefined) expect(await composer.inputValue()).toBe(draft);
+        };
+        const expectEditor = async (name: string, panel: string) => {
+          const stream = name === "Ema" ? "#step-teacher" : "#use-messages-stream";
+          await studioFrame.locator(`${stream} > #studio-editor #studio-edit-body ${panel}`).waitFor({ state: "visible" });
+          expect(await editor.count()).toBe(1);
+          await expectChat(name);
+        };
+        const closeEditor = async () => {
+          await editor.locator("#editor-close").click();
+          await editor.waitFor({ state: "hidden" });
+        };
+        const expectInspector = async (panel: string) => {
+          await inspector.locator(`#studio-inspect-body ${panel}`).waitFor({ state: "visible" });
+          expect(await inspector.evaluate((dialog: Element) => dialog.matches(":modal"))).toBe(true);
+        };
+        const closeInspector = async () => {
+          await inspector.locator("#inspector-close").click();
+          await inspector.waitFor({ state: "hidden" });
         };
         await expectChat("Ema");
+        await composer.fill("先想一想名字");
         await pick("修改", "创建伙伴");
-        await studioFrame.locator("#step-create").waitFor({ state: "visible", timeout: 30_000 });
-        expect(await studioFrame.locator("#identity-heading").textContent()).toContain("新建角色");
+        await expectEditor("Ema", "#step-create");
+        await editor.locator("#input-persona-name").fill("取消创建");
+        await closeEditor();
+        await expectChat("Ema", "先想一想名字");
+        await composer.fill("");
 
         // 4. Link & activate the 2 built-in persona card plugins (contributed via UseEmaPlugin.personas)
         const aoiPkgName = await driver.installPlugin(
@@ -217,19 +242,24 @@ describe.skipIf(!available)("use-ema headful electron e2e", () => {
         await window.reload({ waitUntil: "domcontentloaded" });
         await expectChat("Ema");
         await pick("修改", "创建伙伴");
-        await studioFrame.locator("#step-create").waitFor({ state: "visible", timeout: 30_000 });
+        await expectEditor("Ema", "#step-create");
+        const sharedEditor = await editor.elementHandle();
+        if (!sharedEditor) throw new Error("Studio's inline editor did not mount");
         await studioFrame.locator("#persona-cards-section").waitFor({ state: "visible", timeout: 15_000 });
         const cardsText = (await studioFrame.locator("#persona-cards-grid").textContent()) ?? "";
         expect(cardsText).toContain("苍星怜");
         expect(cardsText).toContain("大肥鱼");
 
-        // Explicitly import 苍星怜 via clicking the card's "导入" button
+        // Import changes the roster, not the conversation.
         await studioFrame.locator('[data-import-card="aoi_rei"]').click();
-        await expectChat("苍星怜");
+        await editor.waitFor({ state: "hidden" });
+        await expectChat("Ema");
 
         // Switch in place without sending either draft. Ema owns a separate conversation.
+        const rail = studioFrame.locator("#companion-trigger");
+        const railOpen = async () => (await rail.getAttribute("aria-expanded")) === "true";
         const choose = async (selector: string) => {
-          await studioFrame.locator("#companion-trigger").click();
+          if (!await railOpen()) await rail.click();
           await studioFrame.locator("#companion-dropdown").locator(selector).click();
         };
         let opened = 0;
@@ -243,80 +273,107 @@ describe.skipIf(!available)("use-ema headful electron e2e", () => {
         window.context().on("page", onPage);
         window.on("request", onRequest);
         try {
-          await composer.fill("怜，周五去观星吗？");
+          const reiDraft = "怜，周五去观星吗？";
+          const emaDraft = "她最近在整理记忆吗？";
+          await choose('[data-persona-id="aoi_rei"]');
+          await expectChat("苍星怜");
+          expect(await railOpen()).toBe(await rail.evaluate(() => matchMedia("(min-width: 860px)").matches));
+          await composer.fill(reiDraft);
           await view.click();
           await menu("查看").getByRole("menuitem", { name: "记忆档案", exact: true }).press("Escape");
           await menu("查看").waitFor({ state: "hidden" });
           expect(await studioFrame.locator("#view-trigger:focus").count()).toBe(1);
+          await pick("查看", "今日开销");
+          await expectInspector("#step-budget");
+          await inspector.locator("#inspector-close").press("Escape");
+          await inspector.waitFor({ state: "hidden" });
+          await studioFrame.locator("#topbar-budget-pill").click();
+          await expectInspector("#step-budget");
+          await closeInspector();
+          await expectChat("苍星怜", reiDraft);
+
+          // The same editor moves between streams, outside the React transcript root.
+          await pick("修改", "记忆与待办");
+          await expectEditor("苍星怜", "#memory-drawer");
+          expect(await sharedEditor.evaluate((el: Element) => el.parentElement?.id)).toBe("use-messages-stream");
+          expect(await studioFrame.locator("#use-messages-stream > #companion-thread").count()).toBe(1);
+          await editor.locator("#mem-title-input").fill("未写入的笔记");
           await pick("查看", "记忆档案");
-          await studioFrame.locator("#memory-drawer").waitFor({ state: "visible" });
-          await studioFrame.locator("#btn-close-memory").click();
-          expect(await composer.inputValue()).toBe("怜，周五去观星吗？");
+          await expectInspector("#memory-drawer");
+          expect(await studioFrame.locator("#memory-drawer").count()).toBe(1);
+          expect(await inspector.locator("#btn-add-memory").isVisible()).toBe(false);
+          await closeInspector();
+          await expectEditor("苍星怜", "#memory-drawer");
+          expect(await editor.locator("#mem-title-input").inputValue()).toBe("未写入的笔记");
+          await closeEditor();
+          await expectChat("苍星怜", reiDraft);
           await choose("#pick-teacher");
-          await expectChat("Ema");
-          expect(await composer.inputValue()).toBe("");
-          await composer.fill("她最近在整理记忆吗？");
+          await expectChat("Ema", "");
+          await composer.fill(emaDraft);
           await choose('[data-persona-id="aoi_rei"]');
-          await expectChat("苍星怜");
-          expect(await composer.inputValue()).toBe("怜，周五去观星吗？");
+          await expectChat("苍星怜", reiDraft);
           await composer.fill("");
           await studioFrame.locator("#model-trigger").waitFor({ state: "visible", timeout: 10_000 });
 
+          if (await railOpen()) await studioFrame.locator("#close-rail").click();
           await studioFrame.locator("#teacher-open").click();
-          await expectChat("Ema");
-          expect(await composer.inputValue()).toBe("她最近在整理记忆吗？");
-          await composer.fill("");
+          await expectChat("Ema", emaDraft);
 
           // Adding a companion opens the manual form directly, even when already talking to Ema.
           await choose("#btn-new-companion");
-          await studioFrame.locator("#step-create").waitFor({ state: "visible", timeout: 15_000 });
-          expect(await studioFrame.locator("#identity-heading").textContent()).toContain("新建角色");
+          await expectEditor("Ema", "#step-create");
           await studioFrame.locator("#input-persona-name").fill("星野葵");
           await studioFrame.locator("#input-persona-id").fill("hoshino-aoi");
           await studioFrame.locator("#input-persona-owner").fill("阿怜");
           await studioFrame.locator("#btn-identity-to-train").click();
-          await studioFrame.locator("#step-train").waitFor({ state: "visible", timeout: 20_000 });
-          expect(await studioFrame.locator("#nav-companion-name").textContent()).toBe("星野葵");
+          await editor.waitFor({ state: "hidden" });
+          await expectChat("Ema", emaDraft);
 
-          // Back returns to Ema. With two companions, do not silently edit the last one.
-          await studioFrame.locator("#back-to-chat").click();
-          await expectChat("Ema");
+          // Picking a second companion as an edit target must not switch away from Ema.
+          await studioFrame.locator('#companion-dropdown-list [data-persona-id="hoshino-aoi"]').waitFor({ state: "attached" });
           await pick("修改", "记忆与待办");
           const people = menu("选择伙伴");
           await people.getByRole("menuitem", { name: "苍星怜", exact: true }).waitFor({ state: "visible" });
           await people.getByRole("menuitem", { name: "星野葵", exact: true }).click();
-          await expectChat("星野葵");
-          await studioFrame.locator("#memory-drawer").waitFor({ state: "visible", timeout: 10_000 });
+          await expectEditor("Ema", "#memory-drawer");
+          expect(await editor.locator("#editor-title").textContent()).toContain("星野葵");
+          expect(await sharedEditor.evaluate((el: Element) => el.parentElement?.id)).toBe("step-teacher");
+          expect(await editor.locator("#mem-title-input").inputValue()).toBe("");
+          await editor.locator("#mem-title-input").fill("观星约定");
+          await editor.locator("#mem-content-input").fill("周五晚上一起看星星。");
+          await editor.locator("#btn-add-memory").click();
+          await editor.locator("#memory-list").getByText("观星约定").waitFor({ state: "visible" });
+          await closeEditor();
+          await expectChat("Ema", emaDraft);
+          await choose('[data-persona-id="hoshino-aoi"]');
+          await expectChat("星野葵", "");
+          await pick("查看", "塑造记录");
+          await expectInspector("#step-train");
+          await closeInspector();
+          await pick("查看", "记忆档案");
+          await expectInspector("#memory-drawer");
+          await inspector.locator("#memory-list").getByText("观星约定").waitFor({ state: "visible" });
+          await closeInspector();
         } finally {
           window.off("request", onRequest);
           window.context().off("page", onPage);
+          await sharedEditor.dispose();
         }
         expect(opened).toBe(0);
         expect(sent).toBe(0);
 
-        // Add a memory entry to the selected companion.
-        await studioFrame.locator("#mem-title-input").fill("观星约定");
-        await studioFrame.locator("#mem-content-input").fill("周五晚上一起看星星。");
-        await studioFrame.locator("#btn-add-memory").click();
-        await studioFrame.locator("#memory-list").locator("text=观星约定").waitFor({
-          state: "visible",
-          timeout: 15_000,
-        });
-        await studioFrame.locator("#btn-close-memory").click();
-
-        // Switch to Step 4 (World) and install Web connector
+        // Configure only the local Web connector in the current conversation.
         await pick("修改", "世界连接");
-        await studioFrame.locator("#step-world").waitFor({ state: "visible", timeout: 15_000 });
+        await expectEditor("星野葵", "#step-world");
         await studioFrame.locator("#btn-open-world-catalog").click();
         await studioFrame.locator("#world-catalog-panel").waitFor({ state: "visible", timeout: 10_000 });
-        await studioFrame
-          .locator('#world-catalog-list [data-install-world="web"], #world-catalog-list button')
-          .first()
-          .click();
-        await studioFrame.locator("#world-installed-list").locator("button").first().waitFor({
+        await editor.locator('#world-catalog-list [data-install-world="web"]').click();
+        await editor.locator('#world-installed-list [data-uninstall-world="web"]').waitFor({
           state: "visible",
           timeout: 15_000,
         });
+        await closeEditor();
+        await expectChat("星野葵");
 
         expect(pageErrors).toEqual([]);
       } finally {

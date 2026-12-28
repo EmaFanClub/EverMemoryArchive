@@ -1,5 +1,7 @@
 import {
   apiUrl,
+  editing,
+  inspecting,
   escapeHtml,
   fmtClock,
   fmtMinutesToHHMM,
@@ -219,8 +221,31 @@ function updateLiveBarPreview(kind: "essential" | "leisure", capRmb: number): vo
 
 let budgetLoadSeq = 0;
 let budgetSaveSeq = 0;
+let inspectSeq = 0, inspectId = "", activitySeq = 0;
+let ledger: BudgetLedgerEntry[] = [];
+
+export function leaveBudget() {
+  ++budgetLoadSeq;
+  ++budgetSaveSeq;
+  ++inspectSeq;
+  inspectId = "";
+  ledger = [];
+  setSaveStatus("");
+}
+
+// The same panel may briefly show B's spending over A's open policy editor.
+// Only A's load/save owns the form. The inspector owns just the displayed ledger.
+export function syncBudgetMode(id?: string) {
+  ++inspectSeq;
+  inspectId = id ?? "";
+  if (id && inspecting("step-budget")) void loadBudgetSummary();
+  else if (editing("step-budget")) {
+    renderSummary(state.budget?.personaId === state.currentId ? state.budget.summary : undefined);
+  }
+}
 
 export function onDailyRmbCapInput(kind: "essential" | "leisure"): void {
+  if (!editing("step-budget")) return;
   const input = inputById(kind === "essential" ? "input-ess-daily-rmb" : "input-leis-daily-rmb");
   if (!input || input.value.trim() === "") return;
   const rmb = Number(input.value);
@@ -235,25 +260,30 @@ export function setBudgetLedgerFilter(filter: LedgerFilter): void {
   document.querySelectorAll("#budget-ledger-filters .budget-filter-btn").forEach((b) => {
     b.classList.toggle("active", b.getAttribute("data-ledger-filter") === filter);
   });
-  renderLedgerRows(state.budget?.summary?.recentEntries || []);
+  renderLedgerRows(ledger);
 }
 
 export function toggleBudgetLedgerExpanded(): void {
   ledgerExpanded = !ledgerExpanded;
-  renderLedgerRows(state.budget?.summary?.recentEntries || []);
+  renderLedgerRows(ledger);
 }
 
 export async function loadActivitySummary(): Promise<void> {
+  if (!inspecting("step-routine")) return;
+  const seq = ++activitySeq;
   const metaEl = document.getElementById("activity-rhythm-meta");
   const gridEl = document.getElementById("activity-rhythm-grid");
   const ticksEl = document.getElementById("activity-recent-ticks");
   if (!gridEl) return;
   const id = state.currentId;
+  if (metaEl) metaEl.textContent = "正在读取作息…";
+  gridEl.replaceChildren();
+  ticksEl?.replaceChildren();
   try {
     const res = await fetch(apiUrl("world/activity/status?persona=" + encodeURIComponent(id)));
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const data = await res.json();
-    if (state.currentId !== id) return;
+    if (seq !== activitySeq || state.currentId !== id || !inspecting("step-routine")) return;
     const p = id && data?.personaId === id ? data.status : null;
     if (!p) {
       if (metaEl) metaEl.textContent = "暂未启用";
@@ -371,7 +401,7 @@ export async function loadActivitySummary(): Promise<void> {
           : `<div class="meta-label">暂无安排与近期动态</div>`;
     }
   } catch {
-    if (state.currentId !== id) return;
+    if (seq !== activitySeq || state.currentId !== id || !inspecting("step-routine")) return;
     if (metaEl) metaEl.textContent = "作息状态暂不可用";
     gridEl.innerHTML = "";
     if (ticksEl) ticksEl.innerHTML = "";
@@ -380,16 +410,20 @@ export async function loadActivitySummary(): Promise<void> {
 
 export function updateTopbarBudgetPill(summary: BudgetSummaryData | null | undefined): void {
   const pillText = document.getElementById("topbar-budget-text");
-  const share = document.getElementById("spending-share");
-  if (!pillText || !share) return;
+  if (!pillText) return;
   const e = summary?.essential?.todayUsd;
   const l = summary?.leisure?.todayUsd;
   pillText.textContent = "今日 —";
-  share.textContent = "";
   if (typeof e !== "number" || typeof l !== "number" || !Number.isFinite(e + l) || e < 0 || l < 0) return;
   const total = e + l;
   pillText.textContent = "今日 ≈ " + fmtRmbClean(total);
-  if (!total) return;
+}
+
+function renderShare(summary: BudgetSummaryData) {
+  const share = document.getElementById("spending-share");
+  if (!share) return;
+  const e = summary.essential.todayUsd, l = summary.leisure.todayUsd, total = e + l;
+  if (!total) { share.textContent = ""; return; }
   const pct = (part: number, sum: number) => Math.round(100 * part / sum) + "%";
   const rows = summary?.essential.todayBreakdown?.filter(b => b.category === "teacher") ?? [];
   const t = rows.reduce((a, row) => a + row.costUsd, 0);
@@ -399,32 +433,40 @@ export function updateTopbarBudgetPill(summary: BudgetSummaryData | null | undef
 }
 
 export function refreshCurrentSpending() {
-  void loadBudgetSummary({ silent: state.step !== "budget" });
+  if (!editing("step-budget") && !inspecting("step-budget")) void loadBudgetSummary({ silent: true });
 }
 
 export async function loadBudgetSummary(opts: { silent?: boolean } = {}): Promise<void> {
-  const targetPersonaId = state.currentId;
-  const seq = ++budgetLoadSeq;
-  const pane = document.getElementById("step-budget");
-  if (!opts.silent) { setSaveStatus(""); pane?.classList.add("no-summary"); }
+  const readonly = !opts.silent && inspecting("step-budget");
+  const targetPersonaId = readonly ? inspectId : state.currentId;
+  if (!targetPersonaId || (!opts.silent && !readonly && !editing("step-budget"))) return;
+  const seq = readonly ? ++inspectSeq : ++budgetLoadSeq;
+  const current = () => readonly
+    ? seq === inspectSeq && inspecting("step-budget")
+    : seq === budgetLoadSeq && targetPersonaId === state.currentId;
+  if (!opts.silent) {
+    if (!readonly) { state.budget = null; setSaveStatus(""); }
+    renderSummary();
+  }
   try {
-    const q = targetPersonaId ? `?personaId=${encodeURIComponent(targetPersonaId)}` : "";
-    const res = await fetch(apiUrl(`budget${q}`));
+    const res = await fetch(apiUrl(`budget?personaId=${encodeURIComponent(targetPersonaId)}`));
     const data = (await res.json()) as BudgetSummaryPayload;
-    if (seq !== budgetLoadSeq || targetPersonaId !== state.currentId) return;
+    if (!current()) return;
     if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
-    state.budget = data;
+    const { essential, leisure } = data.summary ?? {};
+    if (data.personaId !== targetPersonaId || !Number.isFinite(essential?.todayUsd) || !Number.isFinite(leisure?.todayUsd))
+      throw Error("暂无当天的计费数据");
+    if (readonly) return renderSummary(data.summary);
     updateTopbarBudgetPill(data.summary);
     if (!opts.silent) {
-      const { essential, leisure } = data.summary ?? {};
-      if (!Number.isFinite(essential?.todayUsd) || !Number.isFinite(leisure?.todayUsd)) throw Error("暂无当天的计费数据");
-      pane?.classList.remove("no-summary");
-      renderBudgetView(data);
+      state.budget = data;
+      renderBudgetView(data, true);
     }
   } catch (err) {
-    if (seq !== budgetLoadSeq || targetPersonaId !== state.currentId) return;
-    updateTopbarBudgetPill(null);
+    if (!current()) return;
+    if (!readonly) updateTopbarBudgetPill(null);
     if (!opts.silent) {
+      if (readonly || editing("step-budget")) renderSummary(undefined, "暂时无法读取开销");
       showError(`加载预算账本失败: ${toErrorMessage(err)}`);
     }
   }
@@ -516,14 +558,27 @@ function renderLedgerRows(allEntries: BudgetLedgerEntry[]): void {
   }
 }
 
-export function renderBudgetView(data: BudgetSummaryPayload | null | undefined): void {
-  const summary = data?.summary;
-  if (!summary) return;
-  const { essential: ess, leisure: leis, policy } = summary;
-  state.budgetMode = policy.mode;
-
-  // Left Pane: Unified Budget (hero total + 2 in-bar rows)
+function renderSummary(summary?: BudgetSummaryData, message = "正在读取开销…") {
+  const pane = document.getElementById("step-budget");
+  if (!pane) return;
+  const readonly = inspecting("step-budget");
+  pane.querySelectorAll<HTMLElement>("[data-edit-only]").forEach(el => { el.hidden = readonly || !summary; });
+  pane.querySelectorAll<HTMLElement>("[data-inspect-only]").forEach(el => {
+    el.hidden = !readonly || (!summary && el.id !== "btn-refresh-budget");
+  });
+  const panel = pane.querySelector<HTMLElement>(".budget-panel");
+  if (panel) panel.hidden = !summary;
   const monthTotal = document.getElementById("budget-month-total");
+  ledger = readonly ? summary?.recentEntries ?? [] : [];
+  if (!summary) {
+    if (monthTotal) monthTotal.textContent = message;
+    return;
+  }
+  const { essential: ess, leisure: leis, policy } = summary;
+  renderShare(summary);
+  const essCap = document.getElementById("budget-ess-cap"), leisCap = document.getElementById("budget-leis-cap");
+  if (essCap) essCap.textContent = fmtRmbClean(ess.dailyWarnUsd);
+  if (leisCap) leisCap.textContent = fmtRmbClean(leis.dailyCapUsd);
   if (monthTotal) {
     monthTotal.textContent = `本月 ${fmtRmbClean(ess.monthUsd + leis.monthUsd)}`;
   }
@@ -570,8 +625,18 @@ export function renderBudgetView(data: BudgetSummaryPayload | null | undefined):
   renderTrackSegments("budget-leis-segments", leis.todayBreakdown, leis.todayUsd, leis.dailyCapUsd);
 
   renderMergedBreakdown(summary);
+  if (readonly) renderLedgerRows(ledger);
+}
 
-  // Sync inline cap inputs & advanced settings (without clobbering active typing focus)
+function renderBudgetView(data: BudgetSummaryPayload, initial = false) {
+  const summary = data.summary;
+  if (!summary) return;
+  if (editing("step-budget")) renderSummary(summary);
+  const { policy } = summary;
+  state.budgetMode = policy.mode;
+
+  // A save or approval may resolve while the next field is already being edited.
+  if (initial) fillBudgetInputs(policy);
   const modeSummary = document.getElementById("budget-mode-summary");
   if (modeSummary) {
     modeSummary.textContent = MODE_LABELS[policy.mode] || policy.mode;
@@ -580,32 +645,6 @@ export function renderBudgetView(data: BudgetSummaryPayload | null | undefined):
   document.querySelectorAll("#budget-mode-selector .budget-mode-btn").forEach((b) => {
     b.classList.toggle("active", b.getAttribute("data-budget-mode") === policy.mode);
   });
-
-  const setValIfNotFocused = (id: string, v: unknown): void => {
-    const el = inputById(id);
-    if (el && document.activeElement !== el) {
-      el.value = String(v);
-    }
-  };
-  setValIfNotFocused("input-ess-daily-rmb", (policy.essentialDailyWarnUsd * USD_TO_RMB).toFixed(2));
-  setValIfNotFocused("input-leis-daily-rmb", (policy.leisureDailyCapUsd * USD_TO_RMB).toFixed(2));
-  setValIfNotFocused("input-ess-monthly-rmb", (policy.essentialMonthlyWarnUsd * USD_TO_RMB).toFixed(2));
-  setValIfNotFocused("input-leis-monthly-rmb", (policy.leisureMonthlyCapUsd * USD_TO_RMB).toFixed(2));
-  setValIfNotFocused("input-max-watch-day", policy.maxWatchFramesPerDay);
-  setValIfNotFocused("input-max-listen-day", policy.maxListenClipsPerDay);
-  setValIfNotFocused("input-max-listen-sec", policy.maxListenClipSeconds);
-  setValIfNotFocused("input-confirm-usd", policy.confirmThresholdUsd);
-
-  const audioKey = `${policy.audioProvider}::${policy.audioModel}`;
-  const visionKey = `${policy.visionProvider}::${policy.visionModel}`;
-  const audioSel = selectById("select-audio-model");
-  const visionSel = selectById("select-vision-model");
-  if (audioSel && Array.from(audioSel.options).some((o) => o.value === audioKey)) {
-    audioSel.value = audioKey;
-  }
-  if (visionSel && Array.from(visionSel.options).some((o) => o.value === visionKey)) {
-    visionSel.value = visionKey;
-  }
 
   // Pending approvals
   const approvalsCard = document.getElementById("budget-approvals-card");
@@ -633,6 +672,7 @@ export function renderBudgetView(data: BudgetSummaryPayload | null | undefined):
         .join("");
       approvalsList.querySelectorAll("button[data-approve-id]").forEach((btn) => {
         btn.addEventListener("click", () => {
+          if (!btn.isConnected || data.personaId !== state.currentId) return;
           void resolveBudgetApproval(
             btn.getAttribute("data-approve-id"),
             btn.getAttribute("data-decision"),
@@ -641,14 +681,33 @@ export function renderBudgetView(data: BudgetSummaryPayload | null | undefined):
       });
     }
   }
+}
 
-  renderLedgerRows(Array.isArray(summary.recentEntries) ? summary.recentEntries : []);
+type Policy = BudgetSummaryData["policy"];
+function fillBudgetInputs(policy: Policy) {
+  const set = (id: string, v: unknown) => {
+    const el = inputById(id);
+    if (el) el.value = String(v);
+  };
+  set("input-ess-daily-rmb", (policy.essentialDailyWarnUsd * USD_TO_RMB).toFixed(2));
+  set("input-leis-daily-rmb", (policy.leisureDailyCapUsd * USD_TO_RMB).toFixed(2));
+  set("input-ess-monthly-rmb", (policy.essentialMonthlyWarnUsd * USD_TO_RMB).toFixed(2));
+  set("input-leis-monthly-rmb", (policy.leisureMonthlyCapUsd * USD_TO_RMB).toFixed(2));
+  set("input-max-watch-day", policy.maxWatchFramesPerDay);
+  set("input-max-listen-day", policy.maxListenClipsPerDay);
+  set("input-max-listen-sec", policy.maxListenClipSeconds);
+  set("input-confirm-usd", policy.confirmThresholdUsd);
+  for (const kind of ["audio", "vision"] as const) {
+    const el = selectById(`select-${kind}-model`);
+    const key = `${policy[`${kind}Provider`]}::${policy[`${kind}Model`]}`;
+    if (el && Array.from(el.options).some(o => o.value === key)) el.value = key;
+  }
 }
 
 // Send only the edited field. Writing the whole form used to change the
 // monthly cap as a side effect and replace provider choices not in the menu.
-type Policy = BudgetSummaryData["policy"];
 export function saveBudgetField(el: HTMLInputElement | HTMLSelectElement) {
+  if (!editing("step-budget")) return;
   if (el instanceof HTMLSelectElement) {
     const [provider, model] = el.value.split("::", 2);
     if (provider && model) void saveBudgetPolicy(el.id === "select-audio-model"
@@ -663,7 +722,7 @@ export function saveBudgetField(el: HTMLInputElement | HTMLSelectElement) {
 }
 
 export async function saveBudgetPolicy(policy: Partial<Policy>): Promise<void> {
-  if (!state.currentId || state.budget?.personaId !== state.currentId) return;
+  if (!editing("step-budget") || !state.currentId || state.budget?.personaId !== state.currentId) return;
   setSaveStatus("保存中…");
   ++budgetLoadSeq;
   const targetPersonaId = state.currentId;
@@ -677,6 +736,7 @@ export async function saveBudgetPolicy(policy: Partial<Policy>): Promise<void> {
     const data = await res.json();
     if (saveSeq !== budgetSaveSeq || targetPersonaId !== state.currentId) return;
     if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+    if (data.personaId !== targetPersonaId) throw Error("伙伴已变更");
     state.budget = data;
     updateTopbarBudgetPill(data.summary);
     renderBudgetView(data);
@@ -692,7 +752,8 @@ export async function resolveBudgetApproval(
   approvalId: string | null,
   decision: string | null,
 ): Promise<void> {
-  if (!approvalId || !decision) return;
+  if (!editing("step-budget") || !approvalId || !decision || state.budget?.personaId !== state.currentId) return;
+  const saveSeq = ++budgetSaveSeq;
   const targetPersonaId = state.currentId;
   try {
     const res = await fetch(apiUrl(`budget/approvals/${encodeURIComponent(approvalId)}`), {
@@ -701,14 +762,15 @@ export async function resolveBudgetApproval(
       body: JSON.stringify({ personaId: targetPersonaId, decision }),
     });
     const data = await res.json();
-    if (targetPersonaId !== state.currentId) return;
+    if (saveSeq !== budgetSaveSeq || targetPersonaId !== state.currentId) return;
     if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+    if (data.personaId !== targetPersonaId) throw Error("伙伴已变更");
     state.budget = { ...(state.budget || {}), summary: data.summary };
     updateTopbarBudgetPill(data.summary);
     renderBudgetView(state.budget);
     showToast(decision === "approved" ? "已放行本次请求" : "已拒绝本次请求");
   } catch (err) {
-    if (targetPersonaId !== state.currentId) return;
+    if (saveSeq !== budgetSaveSeq || targetPersonaId !== state.currentId) return;
     showError(`审批处理失败: ${toErrorMessage(err)}`);
   }
 }

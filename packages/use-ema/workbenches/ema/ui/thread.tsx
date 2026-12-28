@@ -39,9 +39,14 @@ const Row = memo(function Row({ kind, text, link }: TeacherRow & { link?: Studio
   return <TranscriptNote label={text} className={kind === "tool" ? "teacher-tool" : "teacher-event"} />;
 });
 
+export function followsTeacher(pane: HTMLElement, first = false): boolean {
+  return !document.querySelector("#studio-editor:not([hidden]), #studio-inspector[open]") &&
+    (first || pane.scrollHeight - pane.clientHeight - pane.scrollTop < 48);
+}
+
 export function renderThread(rows: readonly TeacherRow[], link?: StudioLink): void {
   const pane = document.getElementById("step-teacher")!, thread = document.getElementById("teacher-thread")!;
-  const follow = !thread.firstChild || pane.scrollHeight - pane.clientHeight - pane.scrollTop < 48;
+  const follow = followsTeacher(pane, !thread.firstChild);
   const target = root ??= createRoot(thread);
   // Rows mutate in place; pass their scalar values so only changed rows render.
   flushSync(() => target.render(rows.map(({ kind, text, final }, i) =>
@@ -81,8 +86,8 @@ const Companion = memo(function Companion({
 });
 
 export const renderCompanionThread: StudioView["renderCompanionThread"] = (rows, actor, toggleOs) => {
-  // Theatre moves this same stream into its history dialog. Never root the dialog itself.
-  const target = companionRoot ??= createRoot(document.getElementById("use-messages-stream")!);
+  // The editor shares the scroll container, not this React root.
+  const target = companionRoot ??= createRoot(document.getElementById("companion-thread")!);
   const avatar = actor.avatar?.startsWith("data:image/") ? actor.avatar : undefined;
   // An id can repeat across worlds. Pair it with the actor and its position in the thread.
   flushSync(() => target.render(rows.map((row, i) =>

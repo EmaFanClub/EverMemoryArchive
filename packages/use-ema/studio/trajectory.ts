@@ -1,4 +1,4 @@
-import { apiUrl, escapeHtml, state } from "./state.js";
+import { apiUrl, escapeHtml, inspecting, state } from "./state.js";
 import type { Trajectory, TrailEvent } from "../src/services/trajectory.js";
 
 type Week = Trajectory["weeks"][number];
@@ -169,7 +169,7 @@ function insight(w: Week, m: Metric) {
   if (m === "memory")
     return [
       "累计归档 " + w.totals.memory + " 段经历",
-      "这里保留日期和数量。要查看具体记忆，请打开对话页的记忆档案。",
+      "这里保留日期和数量。具体内容见「查看」中的记忆档案。",
     ];
   return [
     "有来信 " + w.inboundDays + " 天 · 有发出记录 " + w.actorDays + " 天",
@@ -356,10 +356,9 @@ function draw(focus?: string) {
         `<button data-trail="filter:${v}" aria-pressed="${filter === v}">${name}</button>`,
     )
     .join("");
-  const label = escapeHtml(document.getElementById("nav-companion-name")?.textContent || "角色");
   const enough = has(w, metric) && data.first[metric] <= w.from;
   el.style.setProperty("--tone", s.color);
-  el.innerHTML = `<div class="trail-top"><div><h1>${label}的足迹</h1><p>每段 7 天 · ${period(w)}${selected === span - 1 ? "，截至今天" : ""}</p></div>
+  el.innerHTML = `<div class="trail-top"><p>每段 7 天 · ${period(w)}${selected === span - 1 ? "，截至今天" : ""}</p>
  <div class="trail-tools"><div class="trail-chips">${[4, 8, 12].map((n) => '<button data-trail="span:' + n + '" aria-pressed="' + (n === span) + '">' + n + " 周</button>").join("")}</div>
  <button data-trail="reload" title="刷新足迹">刷新</button><button data-trail="export" title="只导出每周统计，不含原文">导出周报</button></div></div>
  ${data.warnings.length ? '<p class="trail-warning" role="status">部分记录暂时读不到。以下为可用记录，不代表完整历史。</p>' : ""}
@@ -386,31 +385,33 @@ export function resetTrajectory() {
 export async function loadTrajectory() {
   const el = root(),
     id = state.currentId;
-  if (!el || !id || state.step !== "trajectory") return;
-  const changed = id !== owner;
-  if (changed) {
+  if (!el || !id || !inspecting("step-trajectory")) return;
+  if (id !== owner) {
+    span = 4;
     metric = "explore";
     filter = "all";
     selected = span - 1;
     limit = 10;
   }
   controller?.abort();
-  const task = new AbortController();
-  controller = task;
+  controller = new AbortController();
+  const { signal } = controller;
+  const current = () => !signal.aborted && id === state.currentId && inspecting("step-trajectory");
   owner = id;
+  data = undefined;
   el.innerHTML = '<p role="status">正在整理足迹…</p>';
   try {
     const res = await fetch(
       apiUrl("persona/trajectory?id=" + encodeURIComponent(id) + "&weeks=" + span),
-      { signal: task.signal, cache: "no-store" },
+      { signal, cache: "no-store" },
     );
     if (!res.ok) throw new Error();
     const report = (await res.json()) as Trajectory;
-    if (task !== controller || id !== state.currentId || state.step !== "trajectory") return;
+    if (!current()) return;
     data = report;
     draw();
   } catch {
-    if (task === controller && !task.signal.aborted && id === state.currentId)
+    if (current())
       el.innerHTML =
         '<p role="alert">暂时读不到足迹。</p><button data-trail="reload">重试</button>';
   }
@@ -418,7 +419,7 @@ export async function loadTrajectory() {
 export function bindTrajectory() {
   root()?.addEventListener("click", (ev) => {
     const action = (ev.target as Element).closest<HTMLElement>("[data-trail]")?.dataset.trail;
-    if (!action) return;
+    if (!action || !inspecting("step-trajectory") || state.currentId !== owner) return;
     const [op, val] = action.split(":");
     if (op === "reload") {
       void loadTrajectory();

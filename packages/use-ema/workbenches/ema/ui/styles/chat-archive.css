@@ -1,33 +1,48 @@
-/* Step 3: Use (Companion Stage) */
-.use-layout {
-  display: flex;
+/* Size every transcript, action and composer from the stage, not a scrollport. */
+.use-layout, .chat-stage {
   width: 100%;
+  min-width: 0;
   height: 100%;
-  min-height: 0;
-  overflow: hidden;
 }
 
 .chat-stage {
-  flex: 1;
-  min-width: 0;
-  min-height: 0;
+  --edge: 1.25rem;
+  container-type: inline-size;
   display: flex;
   flex-direction: column;
-  height: 100%;
-  max-width: 50rem;
-  margin: 0 auto;
-  width: 100%;
   overflow: hidden;
+}
+
+.chat-stage:not(.ema-theatre) > :is(#ema-stage, .composer-container),
+.chat-stage:not(.ema-theatre) > .use-messages-stream > * {
+  flex: none;
+  width: min(47.5rem, 100cqi - 2 * var(--edge));
+  margin-inline: auto;
 }
 
 .use-messages-stream {
   flex: 1;
   min-height: 0;
-  overflow-y: auto;
-  padding: 24px 20px;
+  --stream-gap: 1.25rem;
   display: flex;
   flex-direction: column;
-  gap: 18px;
+  padding-block-end: var(--stream-gap);
+  scroll-padding-block-start: var(--stream-gap);
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-gutter: stable both-edges;
+}
+
+/* Spacing belongs to each item, so sticky titles can reach the top edge. */
+.use-messages-stream > * {
+  margin-block-start: var(--stream-gap);
+  overflow-wrap: anywhere;
+}
+
+#teacher-thread, #teacher-approvals, #companion-thread {
+  display: flex;
+  flex-direction: column;
+  gap: var(--stream-gap);
 }
 
 .msg-row {
@@ -62,68 +77,37 @@
   color: var(--ui-fg-muted);
 }
 
-/* Composer Area */
 .composer-container {
   flex: none;
-  padding: .75rem 1.25rem 1.25rem;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: .5rem;
+  padding-block: .75rem var(--edge);
 }
 
-.workspace-bar {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.workspace-bar-summary {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.workspace-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  background: transparent;
-  border: 1px solid var(--border-subtle);
-  color: var(--fg-secondary);
-  font-family: inherit;
-  font-size: 11.5px;
-  padding: 2px 8px;
-  border-radius: 4px;
-  cursor: pointer;
-}
-
-.workspace-pill:hover {
-  border-color: var(--border);
-  color: var(--fg);
-}
-
-.workspace-sep {
-  color: var(--fg-muted);
+@media (max-width: 580px) {
+  .chat-stage { --edge: .875rem }
+  .use-messages-stream .msg-content { max-width: 85% }
 }
 
 .workspace-editor {
-  display: flex;
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: .75rem;
   align-items: center;
-  gap: 8px;
-  padding: 6px 8px;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
 }
 
-.workspace-editor .field-input {
-  flex: 1;
+#workspace-path-input {
   font-family: var(--font-mono);
-  font-size: 12px;
 }
 
-#studio-composer [data-slot="composer"] {
-  position: relative;
+#btn-save-workspace {
+  grid-column: 1 / -1;
+  justify-self: end;
+}
+
+@container (max-width: 24rem) {
+  .workspace-editor { grid-template-columns: minmax(0, 1fr); gap: .5rem }
 }
 
 .composer-footer {
@@ -138,7 +122,7 @@
 }
 
 .model-trigger-label {
-  max-width: min(13.75rem, 35vw);
+  max-width: clamp(3.5rem, 100cqi - 14rem, 13.75rem);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -154,25 +138,16 @@
   transform: rotate(180deg);
 }
 
-.model-dropdown {
-  position: absolute;
-  bottom: calc(100% + 8px);
-  right: 0;
-  width: min(20rem, 100%);
-  background: var(--ui-overlay);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  box-shadow: var(--ui-shadow-overlay);
-  padding: 5px;
-  z-index: 80;
+@container (max-width: 20rem) {
+  #modify-trigger, #model-trigger { padding-inline: .375rem; gap: .25rem }
+  .composer-footer { gap: .25rem }
 }
 
+/* The model chooser now lives in the flow, not over the input. */
 .model-dropdown-list {
   display: flex;
   flex-direction: column;
   gap: 2px;
-  max-height: min(16.25rem, 42dvh);
-  overflow-y: auto;
 }
 
 .model-option {
@@ -212,7 +187,7 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  flex-shrink: 0;
+  max-width: 45%;
   font-size: 11px;
   color: var(--fg-muted);
   font-family: var(--font-mono);
@@ -223,26 +198,16 @@
   font-size: 11px;
 }
 
-/* Slide-over Memory Drawer (ArchiveView) */
-.memory-drawer {
-  width: min(390px, 92vw);
-  max-width: 100%;
-  flex-shrink: 1;
-  border-left: 1px solid var(--border);
-  background: var(--surface);
+/* Both hosts supply the margins and the scroll surface for this archive. */
+#memory-drawer, .archive-panel, .memory-add-box, .memory-list {
   display: flex;
   flex-direction: column;
-  height: 100%;
-  min-height: 0;
-  overflow: hidden;
+  gap: .75rem;
 }
 
 .archive-budget-bar {
-  padding: 8px 14px;
-  border-bottom: 1px solid var(--border-subtle);
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
+  display: grid;
+  gap: .375rem;
 }
 
 .archive-budget-row {
@@ -273,8 +238,8 @@
 .archive-tabs {
   display: flex;
   gap: 2px;
-  padding: 6px 10px;
-  border-bottom: 1px solid var(--border);
+  padding: .25rem;
+  border-radius: var(--radius-md);
   background: var(--bg);
 }
 
@@ -289,7 +254,7 @@
   padding: 5px 4px;
   border-radius: var(--radius-sm);
   cursor: pointer;
-  white-space: nowrap;
+  text-wrap: balance;
   transition: background 0.12s ease, color 0.12s ease, border-color 0.12s ease;
 }
 
@@ -302,14 +267,6 @@
   color: var(--fg);
   background: var(--surface-elevated);
   border-color: var(--border);
-}
-
-.archive-panel {
-  flex: 1;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
 }
 
 .archive-quick-row {
@@ -350,6 +307,7 @@
 .archive-item-actions {
   display: flex;
   justify-content: flex-end;
+  flex-wrap: wrap;
   gap: 6px;
   margin-top: 6px;
 }
@@ -380,50 +338,23 @@
 .archive-status-pill.status-due,
 .archive-status-pill.status-followed_up {
   color: var(--status-ok);
-  border-color: rgba(16, 185, 129, 0.35);
+  border-color: var(--status-ok);
 }
 
-.drawer-header {
+.drawer-header, .drawer-header-actions {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: .5rem;
   align-items: center;
   justify-content: space-between;
-  padding: 12px 14px;
-  border-bottom: 1px solid var(--border);
-}
-
-.drawer-header-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-#memory-editor {
-  overflow-y: auto;
-  border-bottom: 1px solid var(--border);
 }
 
 #memory-editor summary {
-  padding: 8px 14px;
   cursor: pointer;
 }
 
 .memory-add-box {
-  padding: 0 14px 12px;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.memory-list {
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-  padding: 12px 14px;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
+  margin-block: .75rem;
 }
 
 .memory-item {
@@ -438,6 +369,7 @@
 
 .memory-item-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
@@ -463,13 +395,12 @@
 /* Chat: an optional, device-only avatar; keep room for the transcript and composer. */
 #ema-stage {
   flex: 0 0 auto;
-  margin: 0 18px;
   border-bottom: 1px solid var(--border-subtle);
   color: var(--fg-secondary);
   font-size: 12px;
 }
 .ema-stage-row { display:flex; align-items:center; gap:8px; flex-wrap:wrap; padding:6px 0; }
-#ema-sound-status { margin-left:auto; }
+#ema-sound-status { margin-left:auto; font-size:var(--ui-text-small-size) }
 #ema-local-panel {
   padding: 4px 12px 10px;
   margin-bottom: 8px;
@@ -555,7 +486,7 @@
 }
 .ema-theatre #ema-stage>.ema-stage-row {display:contents}
 .ema-theatre :is(#ema-model-toggle,#ema-model-status) {display:none}
-.ema-theatre :is(.workspace-fold,.model-picker-wrap),
+.ema-theatre .model-picker-wrap,
 .ema-theatre > #use-messages-stream { display:none!important }
 .ema-scene-nav {
   position:absolute;z-index:6;left:var(--edge);right:var(--edge);
@@ -660,6 +591,7 @@
   padding:8px 12px 8px 22px;font-weight:600;letter-spacing:.08em;
 }
 .ema-log header button { font-size:22px;width:40px }
+.ema-log .use-messages-stream {padding-inline:1.25rem}
 .ema-log .msg-user .ui-edge {background:#99d7f92b}
 .ema-log :is(.msg-user .text-fg,.msg-bubble,.msg-speaker,[data-play-voice],[data-toggle-os]) {color:var(--ink)}
 .ema-log .msg-os-box {color:var(--ink);background:var(--glass);border-color:currentColor}

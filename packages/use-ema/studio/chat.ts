@@ -4,7 +4,9 @@ import {
   CURRENT_PROJECT_ID,
   apiUrl,
   buttonById,
+  editing,
   inputById,
+  inspecting,
   selectById,
   showError,
   showToast,
@@ -14,6 +16,8 @@ import {
 } from "./state.js";
 
 import { refreshCurrentSpending } from "./budget.js";
+import { modelForChat } from "./models.js";
+import { closeEditor, editorSignal } from "./panels.js";
 import {
   beginStudioReply,
   connectStage,
@@ -145,7 +149,7 @@ export function renderUseChatStream(mode?: "clear") {
     avatar: state.persona?.avatarDataUrl,
   }, toggleOs);
   connectStage(stream);
-  stream.scrollTop = stream.scrollHeight;
+  if (!editing() && !inspecting()) stream.scrollTop = stream.scrollHeight;
 }
 
 let teacherDraftEpoch = 0;
@@ -192,9 +196,10 @@ export async function sendChatMessage(rawText: string): Promise<void> {
     restoreDraft(state.currentId, text);
     return showError("无法生成消息编号，未发送。请换用支持安全随机数的浏览器。");
   }
+  const model = modelForChat();
   return submit({
     id: state.currentId, projectId: CURRENT_PROJECT_ID, message: text, turnId,
-    provider: state.selectedModel?.provider, modelId: state.selectedModel?.modelId,
+    provider: model?.provider, modelId: model?.modelId,
   }, false);
 }
 
@@ -295,44 +300,43 @@ export async function resetChatSession() {
 }
 
 export function renderWorkspaceBar(): void {
-  const ws = state.persona?.workspace || { mode: "gallery", path: "~/work/ema-gallery" };
-  const modeLabel = document.getElementById("workspace-mode-label");
-  const pathLabel = document.getElementById("workspace-path-label");
-  const modeSelect = selectById("workspace-mode-select");
-  const pathInput = inputById("workspace-path-input");
-
-  if (modeLabel) modeLabel.textContent = ws.mode === "repo" ? "代码仓库协作" : "日常交付目录";
-  if (pathLabel) pathLabel.textContent = ws.path || "";
-  if (modeSelect) modeSelect.value = ws.mode || "gallery";
-  if (pathInput) pathInput.value = ws.path || "";
-}
-
-export async function saveWorkspaceConfig(): Promise<void> {
   const targetId = state.currentId;
-  if (state.step !== "use" || !targetId) return;
-  const mode = selectById("workspace-mode-select")?.value || "gallery";
-  const pathVal = (inputById("workspace-path-input")?.value || "").trim();
-  try {
-    const res = await fetch(apiUrl("persona/memory"), {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        id: targetId,
-        action: "workspace",
-        workspaceMode: mode,
-        workspacePath: pathVal,
-      }),
-    });
-    const data = await res.json();
-    if (state.currentId !== targetId || state.step !== "use") return;
-    if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
-    if (state.persona) state.persona.workspace = data.workspace;
-    renderWorkspaceBar();
-    const editorEl = document.getElementById("workspace-editor");
-    if (editorEl) editorEl.style.display = "none";
-    showToast("工作区配置已更新");
-  } catch (err) {
-    if (state.currentId !== targetId || state.step !== "use") return;
-    showError(toErrorMessage(err));
-  }
+  const signal = editorSignal();
+  const mode = selectById("workspace-mode-select");
+  const path = inputById("workspace-path-input");
+  const save = buttonById("btn-save-workspace");
+  if (!signal || !editing("workspace-editor") || !mode || !path || !save) return;
+  const persona = state.persona?.id === targetId ? state.persona : null;
+  mode.value = persona?.workspace?.mode === "repo" ? "repo" : "gallery";
+  path.value = persona?.workspace?.path || "";
+  mode.disabled = path.disabled = save.disabled = !persona;
+  if (!persona) return;
+
+  const current = () => !signal.aborted && state.currentId === targetId && state.persona?.id === targetId;
+  save.addEventListener("click", async () => {
+    if (!current() || save.disabled) return;
+    mode.disabled = path.disabled = save.disabled = true;
+    try {
+      const res = await fetch(apiUrl("persona/memory"), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          id: targetId,
+          action: "workspace",
+          workspaceMode: mode.value,
+          workspacePath: path.value.trim(),
+        }),
+      });
+      const data = await res.json();
+      if (!current() || !state.persona) return;
+      if (!res.ok || !data.success || !data.workspace) throw new Error(data.error || "工作区保存失败");
+      state.persona.workspace = data.workspace;
+      closeEditor("workspace-editor");
+      showToast("工作区配置已更新");
+    } catch (err) {
+      if (current()) showError(toErrorMessage(err));
+    } finally {
+      if (!signal.aborted) mode.disabled = path.disabled = save.disabled = false;
+    }
+  }, { signal });
 }

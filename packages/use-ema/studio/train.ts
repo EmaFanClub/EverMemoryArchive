@@ -1,29 +1,39 @@
-import {
-  apiUrl,
-  escapeHtml,
-  showError,
-  state,
-  toErrorMessage,
-} from "./state.js";
+import { apiUrl, byId, escapeHtml, inspecting, state, toErrorMessage } from "./state.js";
+import type { PersonaDetail } from "./types.js";
+
+let closePreview: (() => void) | undefined;
+
+export function resetTrain() {
+  closePreview?.();
+  const left = document.querySelector<HTMLElement>(".train-col-left");
+  if (left) left.onclick = null;
+  for (const id of [
+    "train-sessions-list", "session-count-label", "setup-corpus-scale",
+    "score-overall-val", "train-artifacts-list",
+  ]) byId(id)?.replaceChildren();
+}
 
 export function renderTrainView() {
   const p = state.persona;
-  if (!p) return;
+  if (!p || p.id !== state.currentId || !inspecting("step-train")) return;
 
-  renderTrainSessionsList();
-  renderTrainSetupAndScores();
-  renderTrainArtifacts();
+  renderTrainSessionsList(p);
+  renderTrainSetupAndScores(p);
+  renderTrainArtifacts(p);
+
+  const { id } = p;
+  const left = document.querySelector<HTMLElement>(".train-col-left")!;
+  left.onclick = (event) => {
+    const button = (event.target as Element).closest<HTMLElement>("[data-preview-artifact]");
+    if (button?.dataset.previewArtifact && id === state.currentId && inspecting("step-train"))
+      void openArtifactPreview(id, button.dataset.previewArtifact, button);
+  };
 }
 
-function renderTrainSessionsList() {
-  const listEl = document.getElementById("train-sessions-list");
-  if (!listEl || !state.persona) return;
-
-  const allSessions = state.persona.training?.sessions ?? [];
-  const countLabel = document.getElementById("session-count-label");
-  if (countLabel) {
-    countLabel.textContent = `${allSessions.length} 条记录`;
-  }
+function renderTrainSessionsList(p: PersonaDetail) {
+  const listEl = byId("train-sessions-list")!;
+  const allSessions = p.training?.sessions ?? [];
+  byId("session-count-label")!.textContent = `${allSessions.length} 条记录`;
 
   if (allSessions.length === 0) {
     listEl.innerHTML = `
@@ -60,31 +70,16 @@ function renderTrainSessionsList() {
     .join("");
 }
 
-function renderTrainSetupAndScores() {
-  const p = state.persona;
-  if (!p) return;
-  const scores = p.training?.scores || {};
-  const overall = scores.overall || {};
-
-  const corpusScaleEl = document.getElementById("setup-corpus-scale");
-  if (corpusScaleEl) {
-    corpusScaleEl.textContent = `${p.stats?.chapterCount || 0} 幕剧情`;
-  }
-
-  const badge = document.getElementById("score-overall-val");
-  if (!badge) return;
-  const { initialMeanScore: initial, finalMeanScore: final } = overall;
-  badge.textContent = [initial, final].every(Number.isFinite)
+function renderTrainSetupAndScores(p: PersonaDetail) {
+  byId("setup-corpus-scale")!.textContent = `${p.stats?.chapterCount || 0} 幕剧情`;
+  const { initialMeanScore: initial, finalMeanScore: final } = p.training?.scores?.overall ?? {};
+  byId("score-overall-val")!.textContent = [initial, final].every(Number.isFinite)
     ? `${initial} → ${final} 分`
     : Number.isFinite(final) ? `${final} 分` : "未评测";
 }
 
-export function renderTrainArtifacts() {
-  const listEl = document.getElementById("train-artifacts-list");
-  if (!listEl || !state.persona) return;
-  const artifacts = state.persona.training?.artifacts ?? [];
-
-  listEl.innerHTML = artifacts
+function renderTrainArtifacts(p: PersonaDetail) {
+  byId("train-artifacts-list")!.innerHTML = (p.training?.artifacts ?? [])
     .map((art) => {
       const isCkpt = art.file === "checkpoint";
       return `
@@ -103,32 +98,48 @@ export function renderTrainArtifacts() {
       `;
     })
     .join("");
-
-  const leftCol = document.querySelector(".train-col-left");
-  (leftCol || listEl).querySelectorAll<HTMLElement>("[data-preview-artifact]").forEach((btn) => {
-    btn.onclick = () => {
-      const file = btn.getAttribute("data-preview-artifact");
-      if (file) void openArtifactPreview(file);
-    };
-  });
 }
 
-async function openArtifactPreview(file: string): Promise<void> {
+async function openArtifactPreview(id: string, file: string, button: HTMLElement) {
+  closePreview?.();
+  const task = new AbortController();
+  const current = () => !task.signal.aborted && state.currentId === id && inspecting("step-train");
+  const list = document.querySelector<HTMLElement>(".train-split")!;
+  const preview = byId("artifact-preview-modal")!;
+  const back = byId("btn-artifact-close")!;
+  const title = byId("artifact-modal-title")!;
+  const path = byId("artifact-modal-path")!;
+  const content = byId("artifact-modal-content")!;
+  closePreview = () => {
+    task.abort();
+    preview.hidden = true;
+    list.hidden = false;
+    title.textContent = path.textContent = content.textContent = "";
+    back.onclick = null;
+    closePreview = undefined;
+  };
+  back.onclick = () => {
+    closePreview?.();
+    button.focus();
+  };
+  list.hidden = true;
+  preview.hidden = false;
+  title.textContent = "正在读取产物…";
+  back.focus();
   try {
     const res = await fetch(
-      apiUrl(`persona/artifact?id=${encodeURIComponent(state.currentId)}&file=${encodeURIComponent(file)}`)
+      apiUrl(`persona/artifact?id=${encodeURIComponent(id)}&file=${encodeURIComponent(file)}`),
+      { signal: task.signal, cache: "no-store" },
     );
     const data = await res.json();
+    if (!current()) return;
     if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
-    const titleEl = document.getElementById("artifact-modal-title");
-    const pathEl = document.getElementById("artifact-modal-path");
-    const contentEl = document.getElementById("artifact-modal-content");
-    const modal = document.getElementById("artifact-preview-modal");
-    if (titleEl) titleEl.textContent = `训练产物预览 · ${data.file}`;
-    if (pathEl) pathEl.textContent = data.path || "";
-    if (contentEl) contentEl.textContent = data.content || "";
-    if (modal) modal.style.display = "flex";
+    title.textContent = data.file;
+    path.textContent = data.path || "";
+    content.textContent = data.content || "";
   } catch (err) {
-    showError(`读取产物失败: ${toErrorMessage(err)}`);
+    if (!current()) return;
+    title.textContent = "读取产物失败";
+    content.textContent = toErrorMessage(err);
   }
 }

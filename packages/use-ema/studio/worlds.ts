@@ -1,6 +1,8 @@
 import {
   apiUrl,
+  editing,
   escapeHtml,
+  inspecting,
   inputById,
   selectById,
   showError,
@@ -8,8 +10,7 @@ import {
   state,
   toErrorMessage,
 } from "./state.js";
-import { refreshAccess } from "./world-access.js";
-import { switchStep } from "./personas.js";
+import { refreshAccess, stopAccess } from "./world-access.js";
 import type { WorldCatalogEntry, WorldState, WorldSummaryStatus } from "./types.js";
 
 export const WORLD_CATALOG: WorldCatalogEntry[] = [
@@ -58,10 +59,42 @@ export const worldState: WorldState = {
 
 type LooseRecord = Record<string, any>;
 
+let visit = 0;
+let configRead = 0;
+let authRead = 0;
+const inEditor = () => editing("step-world");
+const visible = () => inEditor() || inspecting("step-world");
+
+function showControls() {
+  const editor = inEditor();
+  document.querySelectorAll<HTMLElement>("#step-world [data-edit-only]:not(#world-access)").forEach(el => el.hidden = !editor);
+  document.querySelectorAll<HTMLElement>("#step-world [data-inspect-only]").forEach(el => el.hidden = editor);
+}
+
+function stopQrPoll() {
+  ++authRead;
+  if (worldState.biliQrPollTimer) clearTimeout(worldState.biliQrPollTimer);
+  worldState.biliQrPollTimer = null;
+}
+
+export function syncWorldMode() {
+  showControls();
+  if (inEditor()) {
+    void refreshAccess();
+    if (worldState.expandedKey === "bilibili") void refreshBilibiliAuthStatus();
+  } else {
+    stopAccess();
+    stopQrPoll();
+  }
+  scheduleWorldLivePoll();
+}
+
 export function getPersonaDisplayName(personaId: string | undefined): string {
   if (!personaId) return "";
   const hit = (worldState.personas || []).find((p) => p.id === personaId);
-  return hit ? hit.name : personaId;
+  if (!hit?.name) return personaId;
+  return worldState.personas.some(p => p.id !== personaId && p.name === hit.name)
+    ? `${hit.name}（${personaId}）` : hit.name;
 }
 
 export function getWorldSummaryAndStatus(
@@ -77,10 +110,9 @@ export function getWorldSummaryAndStatus(
     }
     const configured = Boolean(cfg.appId && cfg.hasAppSecret);
     if (!configured) {
-      return { active: false, statusText: "待配置", summary: "填写 AppID 与 AppSecret 后即可直连" };
+      return { active: false, statusText: "待配置", summary: "尚未配置 AppID 或 AppSecret" };
     }
     const boundId = worldState.bindings?.qqbot || cfg.defaultPersona || "";
-    const boundName = getPersonaDisplayName(boundId);
     const modeLabel = cfg.transport === "webhook" ? "Webhook" : "WebSocket";
     const envLabel = cfg.sandbox ? " · 沙箱" : "";
     // Render gateway health severity & phase FIRST so critical disconnect alerts are never hidden by lastError.
@@ -126,7 +158,7 @@ export function getWorldSummaryAndStatus(
         return {
           active: false,
           statusText: "未绑定",
-          summary: `AppID ${cfg.appId} 已连上腾讯网关，请先在右侧绑定伴侣后再对话`,
+          summary: `AppID ${cfg.appId} 已连上腾讯网关`,
         };
       }
       const msgPart =
@@ -155,13 +187,13 @@ export function getWorldSummaryAndStatus(
           : observerAlert
             ? "在线(观察者异常)"
             : "在线",
-        summary: `AppID ${cfg.appId} · ${modeLabel}${envLabel} · 绑定「${boundName}」${msgPart}${permPart}${obsPart}${partyPart}`,
+        summary: `AppID ${cfg.appId} · ${modeLabel}${envLabel}${msgPart}${permPart}${obsPart}${partyPart}`,
       };
     }
     return {
       active: Boolean(boundId),
       statusText: boundId ? "已配置" : "未绑定",
-      summary: `AppID ${cfg.appId} · ${modeLabel}${envLabel}${boundName ? ` · 绑定「${boundName}」` : " · 未绑定伴侣"}`,
+      summary: `AppID ${cfg.appId} · ${modeLabel}${envLabel}`,
     };
   }
   if (key === "bilibili") {
@@ -193,8 +225,8 @@ export function getWorldSummaryAndStatus(
     const browsePart = live?.lastBrowseError
       ? `浏览器提示：${live.lastBrowseError}`
       : browseCount > 0
-        ? `游客态浏览器已就绪（最近刷流 ${browseCount} 条）· 点「配置」可扫码登录养号`
-        : "真浏览器游客态可用 · 点「配置」扫码登录 bilibili-profile 养专属推荐流";
+        ? `游客态浏览器已就绪（最近刷流 ${browseCount} 条）`
+        : live?.browserCapable ? "游客态浏览器已就绪" : "浏览器尚未就绪";
     return {
       active: Boolean(live?.browserCapable || hasTargets),
       isError: Boolean(live?.lastBrowseError),
@@ -207,8 +239,8 @@ export function getWorldSummaryAndStatus(
     const ch = cfg.channelId || "web:chatroom:default";
     const compName = live?.companionName ? ` · 当前伴侣：${live.companionName}` : "";
     return {
-      active: true,
-      statusText: "在线",
+      active: Boolean(live),
+      statusText: live ? "在线" : "暂无状态",
       summary: `绑定房间: ${ch}${compName}`,
     };
   }
@@ -221,6 +253,69 @@ export function getWorldSummaryAndStatus(
     return { active, statusText: active ? "已启用" : "未配置", summary };
   }
   return { active: false, statusText: "待配置", summary: "" };
+}
+
+function biliAuthPanel(): string {
+    const live: LooseRecord = (worldState.live?.bilibili as LooseRecord | null) || {};
+    const auth: LooseRecord = worldState.biliAuth || {
+      authenticated: Boolean(live.authenticated),
+      uid: live.uid || null,
+      uname: live.uname || null,
+      browserProfileDir: live.browserProfileDir || null,
+      qr: { active: false, state: live.qrState || "idle", qrDataUrl: null, message: "" },
+    };
+    const qr = auth.qr || { active: false, state: "idle", qrDataUrl: null, message: "" };
+    const isQrActive = Boolean(
+      qr.active || qr.state === "starting" || qr.state === "not_scanned" || qr.state === "scanned_waiting_confirm",
+    );
+    const accountDesc = auth.authenticated
+      ? `已登录：${auth.uname || "B站用户"}${auth.uid ? ` (UID ${auth.uid})` : ""}`
+      : "未登录（当前使用游客浏览器 Profile，扫码后可记住登录态与个性化推荐）";
+    return `
+      <div class="bili-auth-panel">
+        <div class="bili-auth-head">
+          <div class="bili-auth-meta">
+            <div class="bili-auth-title">
+              <span>B 站真浏览器扫码登录（bilibili-profile）</span>
+              <span class="status-badge ${auth.authenticated ? "active" : ""}">${auth.authenticated ? "已登录" : isQrActive ? "等待扫码" : "游客态"}</span>
+            </div>
+            <div class="bili-auth-sub">${escapeHtml(accountDesc)}</div>
+            ${auth.browserProfileDir ? `<div class="bili-auth-path">Profile: ${escapeHtml(auth.browserProfileDir)}</div>` : ""}
+          </div>
+          <div class="bili-auth-actions">
+            ${
+              isQrActive
+                ? `<button class="btn btn-secondary btn-sm" id="btn-bili-qr-cancel" type="button" ${worldState.biliAuthBusy ? "disabled" : ""}>取消扫码</button>`
+                : `<button class="btn btn-primary btn-sm" id="btn-bili-qr-start" type="button" ${worldState.biliAuthBusy ? "disabled" : ""}>${worldState.biliAuthBusy ? "启动浏览器…" : auth.authenticated ? "重新扫码切换账号" : "生成扫码二维码"}</button>`
+            }
+            ${
+              auth.authenticated && !isQrActive
+                ? `<button class="btn btn-ghost btn-sm" id="btn-bili-logout" type="button" ${worldState.biliAuthBusy ? "disabled" : ""}>退出登录</button>`
+                : ""
+            }
+            <button class="btn btn-secondary btn-sm" id="btn-bili-browse-now" type="button" ${worldState.biliBrowseBusy || isQrActive ? "disabled" : ""}>${worldState.biliBrowseBusy ? "浏览器刷新中…" : "测试刷推荐流"}</button>
+          </div>
+        </div>
+        ${
+          isQrActive || qr.state === "expired" || qr.state === "error" || qr.state === "success"
+            ? `
+          <div class="bili-qr-stage">
+            ${
+              qr.qrDataUrl
+                ? `<div class="bili-qr-frame"><img class="bili-qr-img" src="${escapeHtml(qr.qrDataUrl)}" alt="Bilibili 扫码登录二维码"></div>`
+                : isQrActive
+                  ? `<div class="bili-qr-placeholder">正在加载二维码…</div>`
+                  : ""
+            }
+            <div class="bili-qr-hint ${qr.state === "error" || qr.state === "expired" ? "is-error" : qr.state === "success" ? "is-ok" : ""}">
+              ${escapeHtml(qr.message || "请打开手机 B 站 App 扫码登录")}
+            </div>
+          </div>
+        `
+            : ""
+        }
+      </div>
+    `;
 }
 
 export function renderWorldConfigFields(
@@ -300,65 +395,8 @@ export function renderWorldConfigFields(
     `;
   }
   if (key === "bilibili") {
-    const live: LooseRecord = (worldState.live?.bilibili as LooseRecord | null) || {};
-    const auth: LooseRecord = worldState.biliAuth || {
-      authenticated: Boolean(live.authenticated),
-      uid: live.uid || null,
-      uname: live.uname || null,
-      browserProfileDir: live.browserProfileDir || null,
-      qr: { active: false, state: live.qrState || "idle", qrDataUrl: null, message: "" },
-    };
-    const qr = auth.qr || { active: false, state: "idle", qrDataUrl: null, message: "" };
-    const isQrActive = Boolean(
-      qr.active || qr.state === "starting" || qr.state === "not_scanned" || qr.state === "scanned_waiting_confirm",
-    );
-    const accountDesc = auth.authenticated
-      ? `已登录：${auth.uname || "B站用户"}${auth.uid ? ` (UID ${auth.uid})` : ""}`
-      : "未登录（当前使用游客浏览器 Profile，扫码后可记住登录态与个性化推荐）";
     return `
-      <div class="bili-auth-panel">
-        <div class="bili-auth-head">
-          <div class="bili-auth-meta">
-            <div class="bili-auth-title">
-              <span>B 站真浏览器扫码登录（bilibili-profile）</span>
-              <span class="status-badge ${auth.authenticated ? "active" : ""}">${auth.authenticated ? "已登录" : isQrActive ? "等待扫码" : "游客态"}</span>
-            </div>
-            <div class="bili-auth-sub">${escapeHtml(accountDesc)}</div>
-            ${auth.browserProfileDir ? `<div class="bili-auth-path">Profile: ${escapeHtml(auth.browserProfileDir)}</div>` : ""}
-          </div>
-          <div class="bili-auth-actions">
-            ${
-              isQrActive
-                ? `<button class="btn btn-secondary btn-sm" id="btn-bili-qr-cancel" type="button" ${worldState.biliAuthBusy ? "disabled" : ""}>取消扫码</button>`
-                : `<button class="btn btn-primary btn-sm" id="btn-bili-qr-start" type="button" ${worldState.biliAuthBusy ? "disabled" : ""}>${worldState.biliAuthBusy ? "启动浏览器…" : auth.authenticated ? "重新扫码切换账号" : "生成扫码二维码"}</button>`
-            }
-            ${
-              auth.authenticated && !isQrActive
-                ? `<button class="btn btn-ghost btn-sm" id="btn-bili-logout" type="button" ${worldState.biliAuthBusy ? "disabled" : ""}>退出登录</button>`
-                : ""
-            }
-            <button class="btn btn-secondary btn-sm" id="btn-bili-browse-now" type="button" ${worldState.biliBrowseBusy || isQrActive ? "disabled" : ""}>${worldState.biliBrowseBusy ? "浏览器刷新中…" : "测试刷推荐流"}</button>
-          </div>
-        </div>
-        ${
-          isQrActive || qr.state === "expired" || qr.state === "error" || qr.state === "success"
-            ? `
-          <div class="bili-qr-stage">
-            ${
-              qr.qrDataUrl
-                ? `<div class="bili-qr-frame"><img class="bili-qr-img" src="${escapeHtml(qr.qrDataUrl)}" alt="Bilibili 扫码登录二维码"></div>`
-                : isQrActive
-                  ? `<div class="bili-qr-placeholder">正在加载二维码…</div>`
-                  : ""
-            }
-            <div class="bili-qr-hint ${qr.state === "error" || qr.state === "expired" ? "is-error" : qr.state === "success" ? "is-ok" : ""}">
-              ${escapeHtml(qr.message || "请打开手机 B 站 App 扫码登录")}
-            </div>
-          </div>
-        `
-            : ""
-        }
-      </div>
+      ${biliAuthPanel()}
       <details class="world-advanced-fold">
         <summary>可选：直播间弹幕 / 视频评论 / 私信监听</summary>
         <div class="world-advanced-grid">
@@ -425,9 +463,27 @@ export function renderWorldCatalog() {
   listEl.querySelectorAll("[data-install-world]").forEach((btn) => {
     btn.addEventListener("click", () => {
       const key = btn.getAttribute("data-install-world");
-      if (key) installWorld(key);
+      if (key && btn.isConnected) void changeWorld("install", key);
     });
   });
+}
+
+function boundPersona(key: string): string {
+  const id = worldState.bindings?.[key] || (key === "qqbot" ? worldState.connectors?.qqbot?.defaultPersona : "");
+  return typeof id === "string" ? id : "";
+}
+
+function worldSummary(key: string) {
+  const meta = WORLD_CATALOG.find(w => w.key === key);
+  const name = getPersonaDisplayName(boundPersona(key));
+  const { active, isError, statusText, summary } = getWorldSummaryAndStatus(key, worldState.connectors);
+  return `
+    <div class="world-item-head">
+      <span class="world-item-title">${escapeHtml(meta?.name || key)}</span>
+      <span class="status-badge ${isError ? "error" : active ? "active" : ""}">${escapeHtml(statusText)}</span>
+      <span class="meta-label" data-inspect-only ${inEditor() ? "hidden" : ""}>${name ? `绑定「${escapeHtml(name)}」` : "未绑定伙伴"}</span>
+    </div>
+    <div class="world-item-summary">${escapeHtml(summary || meta?.desc)}</div>`;
 }
 
 export function renderInstalledWorldsList() {
@@ -437,9 +493,8 @@ export function renderInstalledWorldsList() {
   const noPersonaBanner =
     !worldState.personas || worldState.personas.length === 0
       ? `
-      <div class="world-inline-notice">
+      <div class="world-inline-notice" data-edit-only>
         <span>外部世界为全局共享，但需绑定一位伴侣才能自动回复；请先创建或导入伴侣。</span>
-        <button id="btn-world-pick-persona" class="btn btn-secondary btn-sm" type="button">去选伴侣</button>
       </div>
     `
       : "";
@@ -447,7 +502,8 @@ export function renderInstalledWorldsList() {
   if (!worldState.installed || worldState.installed.length === 0) {
     listEl.innerHTML = `
       ${noPersonaBanner}
-      <div class="world-empty-card">
+      <div class="world-empty-card" data-inspect-only>尚未连接任何世界。</div>
+      <div class="world-empty-card" data-edit-only>
         <div class="world-empty-title">选择一个平台立刻接入</div>
         <div class="world-quick-picks">
           ${WORLD_CATALOG.map(
@@ -457,11 +513,11 @@ export function renderInstalledWorldsList() {
         </div>
       </div>
     `;
-    document.getElementById("btn-world-pick-persona")?.addEventListener("click", () => switchStep("create"));
+    showControls();
     listEl.querySelectorAll("[data-quick-install-world]").forEach((btn) => {
       btn.addEventListener("click", () => {
         const key = btn.getAttribute("data-quick-install-world");
-        if (key) installWorld(key);
+        if (key && btn.isConnected) void changeWorld("install", key);
       });
     });
     return;
@@ -472,9 +528,9 @@ export function renderInstalledWorldsList() {
     worldState.installed
     .map((key) => {
       const meta = WORLD_CATALOG.find((w) => w.key === key) || { key, name: key, desc: "", hasTest: false };
-      const { active, isError, statusText, summary } = getWorldSummaryAndStatus(key, worldState.connectors);
       const isExpanded = worldState.expandedKey === key;
       const isSaving = worldState.savingKey === key;
+      const currentBound = boundPersona(key);
       const primaryBtnLabel = isSaving
         ? "连接中…"
         : key === "qqbot"
@@ -486,25 +542,15 @@ export function renderInstalledWorldsList() {
       return `
         <div class="world-list-item">
           <div class="world-item-row">
-            <div class="world-item-left">
-              <div class="world-item-head">
-                <span class="world-item-title">${escapeHtml(meta.name)}</span>
-                <span class="status-badge ${isError ? "error" : active ? "active" : ""}">${escapeHtml(statusText)}</span>
-              </div>
-              <div class="world-item-summary">${escapeHtml(summary || meta.desc)}</div>
-            </div>
-            <div class="world-item-actions">
+            <div class="world-item-left" data-world-summary="${escapeHtml(key)}">${worldSummary(key)}</div>
+            <div class="world-item-actions" data-edit-only>
               ${
                 (worldState.personas || []).length > 0
                   ? `
                 <select class="world-bind-select" data-bind-world="${escapeHtml(key)}" aria-label="绑定伴侣">
-                  <option value="" ${!(worldState.bindings?.[key] || (key === "qqbot" ? worldState.connectors?.qqbot?.defaultPersona : "")) ? "selected" : ""}>未绑定伴侣</option>
+                  <option value="" ${!currentBound ? "selected" : ""}>未绑定伴侣</option>
                   ${(worldState.personas || [])
                     .map((p) => {
-                      const currentBound =
-                        worldState.bindings?.[key] ||
-                        (key === "qqbot" ? worldState.connectors?.qqbot?.defaultPersona : "") ||
-                        "";
                       return `<option value="${escapeHtml(p.id)}" ${currentBound === p.id ? "selected" : ""}>绑定：${escapeHtml(p.name)}</option>`;
                     })
                     .join("")}
@@ -519,7 +565,7 @@ export function renderInstalledWorldsList() {
           ${
             isExpanded
               ? `
-              <form class="world-item-config" data-world-form="${escapeHtml(key)}" data-test="${meta.hasTest ? "true" : "false"}">
+              <form class="world-item-config" data-edit-only data-world-form="${escapeHtml(key)}" data-test="${meta.hasTest ? "true" : "false"}">
                 ${renderWorldConfigFields(key, worldState.connectors)}
                 <div class="world-item-config-foot">
                   <button class="btn btn-ghost btn-sm" data-toggle-world-cfg="${escapeHtml(key)}" type="button" ${isSaving ? "disabled" : ""}>取消</button>
@@ -534,10 +580,11 @@ export function renderInstalledWorldsList() {
     })
     .join("");
 
-  document.getElementById("btn-world-pick-persona")?.addEventListener("click", () => switchStep("create"));
+  showControls();
 
   listEl.querySelectorAll("[data-toggle-world-cfg]").forEach((btn) => {
     btn.addEventListener("click", () => {
+      if (!inEditor() || !btn.isConnected || worldState.savingKey) return;
       const key = btn.getAttribute("data-toggle-world-cfg");
       const closing = worldState.expandedKey === key;
       if (closing && key) {
@@ -546,39 +593,28 @@ export function renderInstalledWorldsList() {
       }
       worldState.expandedKey = closing ? null : key;
       renderInstalledWorldsList();
+      scheduleWorldLivePoll();
       if (worldState.expandedKey === "bilibili") {
         void refreshBilibiliAuthStatus();
       } else {
-        if (worldState.biliQrPollTimer) clearTimeout(worldState.biliQrPollTimer);
-        worldState.biliQrPollTimer = null;
+        stopQrPoll();
       }
     });
   });
 
-  document.getElementById("btn-bili-qr-start")?.addEventListener("click", () => {
-    void startBilibiliQrLogin();
-  });
-  document.getElementById("btn-bili-qr-cancel")?.addEventListener("click", () => {
-    void cancelBilibiliQrLogin();
-  });
-  document.getElementById("btn-bili-logout")?.addEventListener("click", () => {
-    void logoutBilibiliProfile();
-  });
-  document.getElementById("btn-bili-browse-now")?.addEventListener("click", () => {
-    void testBilibiliBrowserBrowse();
-  });
+  bindBiliButtons();
 
   listEl.querySelectorAll("[data-uninstall-world]").forEach((btn) => {
     btn.addEventListener("click", () => {
       const key = btn.getAttribute("data-uninstall-world");
-      if (key) uninstallWorld(key);
+      if (key && btn.isConnected) void changeWorld("uninstall", key);
     });
   });
 
   listEl.querySelectorAll<HTMLSelectElement>("[data-bind-world]").forEach((sel) => {
     sel.addEventListener("change", () => {
       const key = sel.getAttribute("data-bind-world");
-      if (key) void bindWorldPersona(key, sel.value);
+      if (key && sel.isConnected) void changeWorld("bind", key, sel.value);
     });
   });
 
@@ -587,11 +623,11 @@ export function renderInstalledWorldsList() {
       e.preventDefault();
       const connector = form.getAttribute("data-world-form");
       const test = form.getAttribute("data-test") === "true";
-      if (connector) void saveWorldConnector(connector, test);
+      if (connector && form.isConnected) void saveWorldConnector(connector, test);
     });
   });
 
-  if (worldState.expandedKey === "qqbot" && !worldState.savingKey) {
+  if (inEditor() && worldState.expandedKey === "qqbot" && !worldState.savingKey) {
     const appIdEl = inputById("qqbot-app-id");
     if (appIdEl && document.activeElement !== appIdEl && !appIdEl.value) {
       appIdEl.focus();
@@ -600,21 +636,36 @@ export function renderInstalledWorldsList() {
 }
 
 export function stopWorldPolling(): void {
-  if (worldState.pollTimer) {
-    clearTimeout(worldState.pollTimer);
-    worldState.pollTimer = null;
-  }
-  if (worldState.biliQrPollTimer) {
-    clearTimeout(worldState.biliQrPollTimer);
-    worldState.biliQrPollTimer = null;
-  }
+  ++visit;
+  ++configRead;
+  stopAccess();
+  stopQrPoll();
+  if (worldState.pollTimer) clearTimeout(worldState.pollTimer);
+  worldState.pollTimer = null;
+  worldState.expandedKey = worldState.savingKey = null;
+  worldState.inlineErrorByKey = {};
+  worldState.draftByKey = {};
+  worldState.biliAuth = null;
+  worldState.biliAuthBusy = worldState.biliBrowseBusy = false;
+  document.getElementById("world-installed-list")?.replaceChildren();
+  document.getElementById("world-status-dot")?.classList.remove("online");
+  const status = document.getElementById("world-status-text");
+  if (status) status.textContent = "正在检查世界连接…";
+  const panel = document.getElementById("world-catalog-panel");
+  if (panel) panel.style.display = "none";
 }
 
 export async function loadWorldConfig(fromPoll = false): Promise<void> {
-  void refreshAccess();
+  if (!visible()) return;
+  const seq = ++configRead;
+  if (!fromPoll) {
+    showControls();
+    if (inEditor()) void refreshAccess();
+  }
   try {
     const res = await fetch(apiUrl(`world-config?id=${encodeURIComponent(state.currentId)}`));
     const data = await res.json();
+    if (seq !== configRead || !visible()) return;
     if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
 
     const dot = document.getElementById("world-status-dot");
@@ -630,12 +681,19 @@ export async function loadWorldConfig(fromPoll = false): Promise<void> {
     worldState.personas = Array.isArray(data.personas) ? data.personas : [];
     worldState.live = data.live || {};
 
-    renderWorldCatalog();
-    if (!(fromPoll && worldState.expandedKey)) {
-      renderInstalledWorldsList();
-    }
+    if (!fromPoll && inEditor()) renderWorldCatalog();
+    if (fromPoll && (worldState.expandedKey || document.activeElement?.matches("[data-bind-world]"))) {
+      // Refresh the connection, not the user's partially edited form.
+      document.querySelectorAll<HTMLElement>("#world-installed-list [data-world-summary]").forEach(el => {
+        el.innerHTML = worldSummary(el.dataset.worldSummary!);
+      });
+    } else renderInstalledWorldsList();
     scheduleWorldLivePoll();
   } catch (err) {
+    if (seq !== configRead || !visible()) return;
+    document.getElementById("world-status-dot")?.classList.remove("online");
+    const status = document.getElementById("world-status-text");
+    if (status) status.textContent = "世界状态暂不可用";
     showError(`加载世界配置失败: ${toErrorMessage(err)}`);
   }
 }
@@ -643,10 +701,8 @@ export async function loadWorldConfig(fromPoll = false): Promise<void> {
 export function scheduleWorldLivePoll(): void {
   if (worldState.pollTimer) clearTimeout(worldState.pollTimer);
   worldState.pollTimer = null;
-  const worldPane = document.getElementById("step-world");
-  const isWorldStepActive = Boolean(worldPane && worldPane.style.display !== "none");
   const hasQQBot = worldState.installed.includes("qqbot");
-  if (!isWorldStepActive || !hasQQBot || worldState.expandedKey || worldState.savingKey) {
+  if (!visible() || !hasQQBot || worldState.expandedKey || worldState.savingKey) {
     return;
   }
   const gwState = worldState.live?.qqbot?.gatewayState;
@@ -657,13 +713,33 @@ export function scheduleWorldLivePoll(): void {
   }
 }
 
+function bindBiliButtons() {
+  document.getElementById("btn-bili-qr-start")?.addEventListener("click", startBilibiliQrLogin);
+  document.getElementById("btn-bili-qr-cancel")?.addEventListener("click", cancelBilibiliQrLogin);
+  document.getElementById("btn-bili-logout")?.addEventListener("click", logoutBilibiliProfile);
+  document.getElementById("btn-bili-browse-now")?.addEventListener("click", testBilibiliBrowserBrowse);
+}
+
+function renderBiliStatus() {
+  if (!visible() || worldState.expandedKey !== "bilibili") return;
+  const head = document.querySelector('[data-world-summary="bilibili"]');
+  if (head) head.innerHTML = worldSummary("bilibili");
+  if (!inEditor()) return;
+  const panel = document.querySelector(".bili-auth-panel");
+  if (!panel) return;
+  panel.outerHTML = biliAuthPanel();
+  bindBiliButtons();
+}
+
 export async function refreshBilibiliAuthStatus(): Promise<void> {
-  if (worldState.biliQrPollTimer) clearTimeout(worldState.biliQrPollTimer);
-  worldState.biliQrPollTimer = null;
+  if (!inEditor() || worldState.expandedKey !== "bilibili") return;
+  stopQrPoll();
+  const seq = authRead;
   try {
     const res = await fetch(apiUrl("world/bilibili/auth/status"));
     if (!res.ok) return;
     const data = await res.json();
+    if (seq !== authRead || !inEditor() || worldState.expandedKey !== "bilibili") return;
     const prevState = worldState.biliAuth?.qr?.state;
     worldState.biliAuth = data;
     if (worldState.live?.bilibili) {
@@ -675,90 +751,100 @@ export async function refreshBilibiliAuthStatus(): Promise<void> {
     if (prevState !== "success" && data.qr?.state === "success") {
       showToast(data.qr.message || "B 站扫码登录成功");
     }
-    if (worldState.expandedKey === "bilibili") {
-      renderInstalledWorldsList();
-      if (data.qr?.active) {
-        worldState.biliQrPollTimer = setTimeout(() => {
-          void refreshBilibiliAuthStatus();
-        }, 1500);
-      }
-    }
+    renderBiliStatus();
+    if (data.qr?.active) worldState.biliQrPollTimer = setTimeout(refreshBilibiliAuthStatus, 1500);
   } catch {
     // Ignore transient poll errors
   }
 }
 
 export async function startBilibiliQrLogin(): Promise<void> {
+  if (!inEditor() || worldState.expandedKey !== "bilibili") return;
+  const owner = visit;
+  stopQrPoll();
   worldState.biliAuthBusy = true;
   worldState.biliAuth = {
     ...(worldState.biliAuth || {}),
     qr: { active: true, state: "starting", qrDataUrl: null, message: "正在启动真浏览器获取 B 站登录二维码…" },
   };
-  renderInstalledWorldsList();
+  renderBiliStatus();
   try {
     const res = await fetch(apiUrl("world/bilibili/auth/qr/start"), { method: "POST" });
     const data = await res.json();
+    if (owner !== visit) return;
     if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
     worldState.biliAuth = data;
     worldState.biliAuthBusy = false;
-    renderInstalledWorldsList();
-    if (data.qr?.active) {
+    renderBiliStatus();
+    if (data.qr?.active && inEditor() && worldState.expandedKey === "bilibili") {
       if (worldState.biliQrPollTimer) clearTimeout(worldState.biliQrPollTimer);
       worldState.biliQrPollTimer = setTimeout(() => {
         void refreshBilibiliAuthStatus();
       }, 1500);
     }
   } catch (err) {
+    if (owner !== visit) return;
     worldState.biliAuthBusy = false;
     worldState.biliAuth = {
       ...(worldState.biliAuth || {}),
       qr: { active: false, state: "error", qrDataUrl: null, message: `获取二维码失败: ${toErrorMessage(err)}` },
     };
-    renderInstalledWorldsList();
+    renderBiliStatus();
     showError(`获取 B 站二维码失败: ${toErrorMessage(err)}`);
   }
 }
 
 export async function cancelBilibiliQrLogin(): Promise<void> {
-  if (worldState.biliQrPollTimer) clearTimeout(worldState.biliQrPollTimer);
-  worldState.biliQrPollTimer = null;
+  if (!inEditor() || worldState.expandedKey !== "bilibili") return;
+  const owner = visit;
+  stopQrPoll();
   worldState.biliAuthBusy = true;
-  renderInstalledWorldsList();
+  renderBiliStatus();
   try {
     const res = await fetch(apiUrl("world/bilibili/auth/qr/cancel"), { method: "POST" });
     const data = await res.json();
+    if (owner !== visit) return;
     if (res.ok) worldState.biliAuth = data;
   } catch {
     // Ignore cancel error
   } finally {
-    worldState.biliAuthBusy = false;
-    renderInstalledWorldsList();
+    if (owner === visit) {
+      worldState.biliAuthBusy = false;
+      renderBiliStatus();
+    }
   }
 }
 
 export async function logoutBilibiliProfile(): Promise<void> {
-  if (worldState.biliQrPollTimer) clearTimeout(worldState.biliQrPollTimer);
-  worldState.biliQrPollTimer = null;
+  if (!inEditor() || worldState.expandedKey !== "bilibili") return;
+  const owner = visit;
+  stopQrPoll();
   worldState.biliAuthBusy = true;
-  renderInstalledWorldsList();
+  renderBiliStatus();
   try {
     const res = await fetch(apiUrl("world/bilibili/auth/logout"), { method: "POST" });
     const data = await res.json();
+    if (owner !== visit) return;
     if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
     worldState.biliAuth = data;
     showToast("已退出 B 站账号并重置浏览器 Profile");
-    await loadWorldConfig();
+    await loadWorldConfig(true);
   } catch (err) {
+    if (owner !== visit) return;
     showError(`退出登录失败: ${toErrorMessage(err)}`);
   } finally {
-    worldState.biliAuthBusy = false;
-    renderInstalledWorldsList();
+    if (owner === visit) {
+      worldState.biliAuthBusy = false;
+      renderBiliStatus();
+    }
   }
 }
 
 export async function testBilibiliBrowserBrowse(): Promise<void> {
+  if (!inEditor() || worldState.expandedKey !== "bilibili") return;
+  const owner = visit;
   worldState.biliBrowseBusy = true;
-  renderInstalledWorldsList();
+  renderBiliStatus();
   try {
     const res = await fetch(apiUrl("world/bilibili/actions/browse"), {
       method: "POST",
@@ -766,97 +852,67 @@ export async function testBilibiliBrowserBrowse(): Promise<void> {
       body: JSON.stringify({ maxItems: 6 }),
     });
     const data = await res.json();
+    if (owner !== visit) return;
     if (!res.ok || !data.success) {
       throw new Error(data.message || data.error || `HTTP ${res.status}`);
     }
     const items = data.result?.items || [];
     const first = items[0]?.title ? `（如：${items[0].title.slice(0, 26)}）` : "";
     showToast(`真浏览器刷新成功，获取 ${items.length} 条推荐${first}`);
-    await loadWorldConfig();
-    await refreshBilibiliAuthStatus();
+    await loadWorldConfig(true);
+    if (owner === visit) await refreshBilibiliAuthStatus();
   } catch (err) {
+    if (owner !== visit) return;
     showError(`B 站真浏览器刷流失败: ${toErrorMessage(err)}`);
   } finally {
-    worldState.biliBrowseBusy = false;
-    renderInstalledWorldsList();
+    if (owner === visit) {
+      worldState.biliBrowseBusy = false;
+      renderBiliStatus();
+    }
   }
 }
 
-export async function bindWorldPersona(connector: string, personaId: string): Promise<void> {
-  try {
-    const res = await fetch(apiUrl("world-config"), {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        action: "bind",
-        connector,
-        personaId,
-      }),
-    });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
-    showToast(data.message || "绑定已更新");
-    await loadWorldConfig();
-  } catch (err) {
-    showError(toErrorMessage(err));
-  }
+async function postWorldConfig(body: Record<string, unknown>) {
+  const res = await fetch(apiUrl("world-config"), {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+  return data;
 }
 
-export async function installWorld(connector: string): Promise<void> {
+async function changeWorld(action: "bind" | "install" | "uninstall", connector: string, personaId?: string) {
+  if (!inEditor() || worldState.savingKey) return;
+  const owner = visit;
   try {
-    const res = await fetch(apiUrl("world-config"), {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        id: state.currentId,
-        action: "install",
-        connector,
-      }),
-    });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
-
-    const panel = document.getElementById("world-catalog-panel");
-    if (panel) panel.style.display = "none";
-
-    worldState.expandedKey = connector;
-    showToast(data.message || "已安装外部世界");
-    await loadWorldConfig();
-    if (connector === "bilibili") {
+    const target = action === "bind" ? { personaId } : { id: state.currentId };
+    const data = await postWorldConfig({ action, connector, ...target });
+    if (owner !== visit) return;
+    if (action === "install") {
+      const panel = document.getElementById("world-catalog-panel");
+      if (panel) panel.style.display = "none";
+      worldState.expandedKey = connector;
+    } else if (action === "uninstall") {
+      if (worldState.expandedKey === connector) worldState.expandedKey = null;
+      delete worldState.draftByKey[connector];
+      delete worldState.inlineErrorByKey[connector];
+    }
+    const notice = { bind: "绑定已更新", install: "已安装外部世界", uninstall: "已移除外部世界" };
+    showToast(data.message || notice[action]);
+    await loadWorldConfig(action === "bind");
+    if (owner === visit && action === "install" && connector === "bilibili") {
       void refreshBilibiliAuthStatus();
     }
   } catch (err) {
-    showError(toErrorMessage(err));
-  }
-}
-
-export async function uninstallWorld(connector: string): Promise<void> {
-  try {
-    const res = await fetch(apiUrl("world-config"), {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        id: state.currentId,
-        action: "uninstall",
-        connector,
-      }),
-    });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
-
-    if (worldState.expandedKey === connector) {
-      worldState.expandedKey = null;
-    }
-    delete worldState.draftByKey[connector];
-    delete worldState.inlineErrorByKey[connector];
-    showToast(data.message || "已移除外部世界");
-    await loadWorldConfig();
-  } catch (err) {
-    showError(toErrorMessage(err));
+    if (owner === visit) showError(toErrorMessage(err));
   }
 }
 
 export async function saveWorldConnector(connector: string, testConnection: boolean): Promise<void> {
+  if (!inEditor() || worldState.savingKey) return;
+  const owner = visit;
   let config: Record<string, unknown> = {};
   if (connector === "qqbot") {
     config = {
@@ -892,19 +948,14 @@ export async function saveWorldConnector(connector: string, testConnection: bool
   renderInstalledWorldsList();
 
   try {
-    const res = await fetch(apiUrl("world-config"), {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        id: state.currentId,
-        action: "configure",
-        connector,
-        config,
-        testConnection,
-      }),
+    const data = await postWorldConfig({
+      id: state.currentId,
+      action: "configure",
+      connector,
+      config,
+      testConnection,
     });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+    if (owner !== visit) return;
     if (data.success === false) {
       // Keep the card expanded with the user's draft values + exact inline diagnostic.
       worldState.inlineErrorByKey[connector] = data.error || data.message || "连接校验失败";
@@ -919,6 +970,7 @@ export async function saveWorldConnector(connector: string, testConnection: bool
     showToast(data.message || "配置已保存");
     await loadWorldConfig();
   } catch (err) {
+    if (owner !== visit) return;
     worldState.savingKey = null;
     worldState.inlineErrorByKey[connector] = toErrorMessage(err);
     renderInstalledWorldsList();

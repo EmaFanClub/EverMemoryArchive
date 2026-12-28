@@ -5,32 +5,39 @@ import {
   escapeHtml,
   state,
 } from "./state.js";
+import { closeEditor, editorSignal } from "./panels.js";
 import type { ChatModelOption } from "./types.js";
 
 const follow = "跟随角色";
-const savedKey = "ema.selectedModel";
+const savedKey = (id: string) => `ema.selectedModel:${encodeURIComponent(CURRENT_PROJECT_ID)}:${encodeURIComponent(id)}`;
+const choices = new Map<string, string>();
 
 export function modelKeyOf(m: Pick<ChatModelOption, "provider" | "modelId"> | null | undefined): string {
   return m && m.provider && m.modelId ? `${m.provider}::${m.modelId}` : "";
 }
 
-export function closeModelDropdown() {
-  const dd = document.getElementById("model-dropdown");
-  const trig = document.getElementById("model-trigger");
-  if (dd) dd.style.display = "none";
-  if (trig) {
-    trig.classList.remove("open");
-    trig.setAttribute("aria-expanded", "false");
+export function modelForChat() {
+  if (!state.currentId || !state.models.length) return null;
+  const name = savedKey(state.currentId);
+  // Only an explicit choice for this project and companion overrides the actor.
+  if (!choices.has(name)) {
+    try { choices.set(name, localStorage.getItem(name) ?? ""); }
+    catch { return null; }
   }
+  const key = choices.get(name);
+  return key ? state.models.find(m => modelKeyOf(m) === key) ?? null : null;
 }
 
 export function renderModelSelector(): void {
+  const id = state.currentId;
+  const signal = editorSignal();
+  const active = modelForChat();
+  state.selectedModel = active;
   const trig = buttonById("model-trigger");
   const labelEl = document.getElementById("model-trigger-label");
   const listEl = document.getElementById("model-dropdown-list");
   if (!trig || !labelEl || !listEl) return;
 
-  const active = state.selectedModel;
   const activeKey = modelKeyOf(active);
   trig.disabled = !state.models.length;
   labelEl.textContent = active?.displayName || active?.modelId || follow;
@@ -51,16 +58,19 @@ export function renderModelSelector(): void {
 
   listEl.querySelectorAll(".model-option").forEach((btn) => {
     btn.addEventListener("click", () => {
+      if (!id || id !== state.currentId || signal?.aborted || btn.isConnected === false) return;
       const key = btn.getAttribute("data-model-key");
-      state.selectedModel = state.models.find(m => modelKeyOf(m) === key) ?? null;
+      if (key === null) return;
+      const name = savedKey(id);
+      choices.set(name, key);
       try {
-        if (state.selectedModel) localStorage.setItem(savedKey, modelKeyOf(state.selectedModel));
-        else localStorage.removeItem(savedKey);
+        if (key) localStorage.setItem(name, key);
+        else localStorage.removeItem(name);
       } catch {
         // The selection still applies in this tab.
       }
       renderModelSelector();
-      closeModelDropdown();
+      closeEditor("model-dropdown");
     });
   });
 }
@@ -73,11 +83,8 @@ export async function loadAvailableModels() {
     if (!res.ok) return renderModelSelector();
     const data = await res.json();
     state.models = Array.isArray(data.models) ? data.models : [];
-    // A catalogue recommendation is not an override of this actor's model.
-    const saved = localStorage.getItem(savedKey);
-    state.selectedModel = state.models.find(m => modelKeyOf(m) === saved) ?? null;
   } catch {
-    // The catalogue or storage may be unavailable.
+    // The catalogue may be unavailable.
   }
   renderModelSelector();
 }

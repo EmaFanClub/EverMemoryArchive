@@ -317,16 +317,16 @@ it("keeps a lost send separate from a new draft, a new Actor and a reset",async(
   } finally {vi.unstubAllGlobals();}
 });
 
-it("follows the actor's model until an explicit Studio choice, including after reload",async()=>{
+it("follows the actor's model until an explicit Studio choice for that actor and project, including after reload",async()=>{
   const model={provider:"custom",modelId:"other"};
-  const saved=new Map<string,string>(), clicks=new Map<string,()=>void>();
+  const legacy="ema.selectedModel";
+  const saved=new Map([[legacy,"custom::other"]]), clicks=new Map<string,()=>void>();
   const label={textContent:""}, trigger={classList:{remove(){}},setAttribute(){}};
   const list={innerHTML:"",querySelectorAll(){
     return Array.from(this.innerHTML.matchAll(/data-model-key="([^"]*)"/g),([,key])=>({
       getAttribute:()=>key,addEventListener:(_:string,click:()=>void)=>clicks.set(key,click),
     }));
   }};
-  vi.stubGlobal("window",{location:{pathname:"/projects/test"}});
   vi.stubGlobal("document",{getElementById:(id:string)=>id==="model-trigger"?trigger:
     id==="model-trigger-label"?label:id==="model-dropdown-list"?list:null});
   vi.stubGlobal("localStorage",{getItem:saved.get.bind(saved),setItem:saved.set.bind(saved),removeItem:saved.delete.bind(saved)});
@@ -336,28 +336,47 @@ it("follows the actor's model until an explicit Studio choice, including after r
     sent.push(JSON.parse(String(init.body)));
     return Response.json({success:true,chat:{messages:[]}});
   });
-  try {
+  const open=async(project:string)=>{
+    vi.resetModules();
+    vi.stubGlobal("window",{location:{pathname:"/projects/"+project}});
     const {state}=await import("../studio/state.js");
-    const {loadAvailableModels}=await import("../studio/models.js");
+    const {loadAvailableModels,renderModelSelector}=await import("../studio/models.js");
     const {sendChatMessage}=await import("../studio/chat.js");
     state.currentId="sample";state.step="use";
     await loadAvailableModels();
+    return {state,renderModelSelector,sendChatMessage};
+  };
+  try {
+    const {state,renderModelSelector,sendChatMessage}=await open("test");
     expect(label.textContent).toBe("跟随角色");
     await sendChatMessage("default");
+    state.step="teacher";
+    renderModelSelector();
     clicks.get("custom::other")!();
+    expect(state.step).toBe("teacher");
+    expect(sent).toHaveLength(1);
+    state.step="use";
+    state.currentId="second";
+    renderModelSelector();
+    expect(label.textContent).toBe("跟随角色");
+    await sendChatMessage("other actor");
+    state.currentId="sample";
+    renderModelSelector();
     await sendChatMessage("manual");
-    state.selectedModel=null;
-    await loadAvailableModels();
-    await sendChatMessage("reloaded");
+    await (await open("another")).sendChatMessage("other project");
+    const reloaded=await open("test");
+    await reloaded.sendChatMessage("reloaded");
     clicks.get("")!();
-    expect(saved.has("ema.selectedModel")).toBe(false);
-    await sendChatMessage("follow");
-    expect(sent).toHaveLength(4);
-    for(const i of [0,3]) {
+    expect(saved).toEqual(new Map([[legacy,"custom::other"]]));
+    await reloaded.sendChatMessage("follow");
+    expect(sent).toHaveLength(6);
+    expect(sent[1]).toMatchObject({id:"second",projectId:"test"});
+    expect(sent[3]).toMatchObject({id:"sample",projectId:"another"});
+    for(const i of [0,1,3,5]) {
       expect(sent[i]).not.toHaveProperty("provider");
       expect(sent[i]).not.toHaveProperty("modelId");
     }
-    for(const i of [1,2])expect(sent[i]).toMatchObject(model);
+    for(const i of [2,4])expect(sent[i]).toMatchObject({id:"sample",projectId:"test",...model});
   } finally {vi.unstubAllGlobals();}
 });
 

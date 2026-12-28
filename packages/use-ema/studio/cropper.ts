@@ -9,9 +9,10 @@ import {
   toErrorMessage,
 } from "./state.js";
 import { loadPersona } from "./personas.js";
+import { editorSignal } from "./panels.js";
 import type { CropperState } from "./types.js";
 
-export function initAvatarCropper(): void {
+export function initAvatarCropper() {
   const cropper: CropperState = {
     img: null,
     zoom: 1,
@@ -144,9 +145,13 @@ export function initAvatarCropper(): void {
   }
 
   function openAvatarCropperWithSrc(src: string): void {
+    const signal = editorSignal();
+    if (!signal) return;
     const img = new Image();
     img.crossOrigin = "anonymous";
     img.onload = () => {
+      if (signal.aborted) return;
+      signal.addEventListener("abort", closeAvatarCropper, { once: true });
       cropper.img = img;
       resetCropTransform();
       const modal = document.getElementById("avatar-crop-modal");
@@ -154,16 +159,19 @@ export function initAvatarCropper(): void {
       renderCropper();
     };
     img.onerror = () => {
-      showError("无法读取所选图片");
+      if (!signal.aborted) showError("无法读取所选图片");
     };
     img.src = src;
   }
 
-  function closeAvatarCropper(): void {
+  function closeAvatarCropper() {
     const modal = document.getElementById("avatar-crop-modal");
-    if (modal) modal.style.display = "none";
+    if (!modal || modal.style.display === "none") return false;
+    modal.style.display = "none";
+    cropper.img = null;
     const fileInput = inputById("avatar-input");
     if (fileInput) fileInput.value = "";
+    return true;
   }
 
   document.getElementById("btn-change-avatar")?.addEventListener("click", () => {
@@ -190,10 +198,11 @@ export function initAvatarCropper(): void {
   inputById("avatar-input")?.addEventListener("change", (e) => {
     const target = e.target as HTMLInputElement | null;
     const file = target?.files?.[0];
-    if (!file) return;
+    const signal = editorSignal();
+    if (!file || !signal) return;
     const reader = new FileReader();
     reader.onload = () => {
-      if (typeof reader.result === "string") {
+      if (!signal.aborted && typeof reader.result === "string") {
         openAvatarCropperWithSrc(reader.result);
       }
     };
@@ -259,7 +268,8 @@ export function initAvatarCropper(): void {
   document.getElementById("btn-crop-cancel")?.addEventListener("click", closeAvatarCropper);
 
   document.getElementById("btn-crop-confirm")?.addEventListener("click", async () => {
-    if (!cropper.img) return;
+    const signal = editorSignal();
+    if (!cropper.img || !signal) return;
     const outCanvas = document.createElement("canvas");
     outCanvas.width = 256;
     outCanvas.height = 256;
@@ -282,6 +292,7 @@ export function initAvatarCropper(): void {
           body: JSON.stringify({ id: targetId, dataUrl }),
         });
         const data = await res.json().catch(() => ({}));
+        if (signal.aborted) return;
         if (res.ok) {
           showToast("头像已裁剪并保存");
           if (targetId === state.currentId) {
@@ -291,8 +302,9 @@ export function initAvatarCropper(): void {
           showError(data.error || `头像保存失败 (HTTP ${res.status})`);
         }
       } catch (err) {
-        showError(`头像保存失败: ${toErrorMessage(err)}`);
+        if (!signal.aborted) showError(`头像保存失败: ${toErrorMessage(err)}`);
       }
     }
   });
+  return closeAvatarCropper;
 }

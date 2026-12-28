@@ -96,19 +96,8 @@ body {
   color: var(--fg);
 }
 
-.toggle-inline {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 12px;
-  color: var(--fg-secondary);
-  cursor: pointer;
-  user-select: none;
-  margin-right: 4px;
-}
-
-.toggle-inline input {
-  accent-color: var(--fg);
+[hidden] {
+  display: none !important;
 }
 
 .meta-label {
@@ -133,53 +122,107 @@ body {
   display: flex;
   flex-direction: column;
 }
-
-.step-view {
+#step-use {
   flex: 1;
   min-height: 0;
-  width: 100%;
-  height: 100%;
-  overflow-y: auto;
-}
-
-#step-train,
-#step-use {
   overflow: hidden;
 }
 
-.narrow-container {
-  max-width: 1080px;
-  width: 100%;
-  margin: 0 auto;
-  padding: 28px 32px 48px;
+/* Editing belongs to the conversation; inspection never takes a second column. */
+#studio-editor, #studio-inspector, #backup-dialog {
+  --panel-pad: clamp(.875rem, 2vw, 1.25rem);
+  color: var(--ui-fg);
+  background: var(--ui-surface);
+  border: 1px solid var(--ui-line);
+  border-radius: var(--ui-radius-lg);
+  overflow-wrap: anywhere;
 }
 
-.narrow-container.compact {
-  max-width: 960px;
-  padding-top: 28px;
+.studio-panel-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex: none;
+  gap: .75rem;
+  padding: .625rem var(--panel-pad);
+  border-bottom: 1px solid var(--ui-line-muted);
+  background: inherit;
 }
 
-.narrow-container.wide {
-  max-width: 1200px;
+.studio-panel-header h2, #backup-heading {
+  min-width: 0;
+  color: var(--ui-fg-emphasis);
+  font-weight: 600;
+}
+
+.studio-panel-header button {
+  flex: none;
+}
+
+#studio-editor {
+  overflow: clip;
+}
+
+#studio-editor > .studio-panel-header {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+}
+
+#studio-editor :is(input, select, textarea, button) {
+  scroll-margin-block-start: 4rem;
+}
+
+#studio-inspector, #backup-dialog {
+  max-width: calc(100vw - 1.5rem);
+  max-height: calc(100dvh - 1.5rem);
+  margin: auto;
+  background: var(--ui-overlay);
+  box-shadow: var(--ui-shadow-modal);
+}
+
+#backup-dialog {
+  width: 25rem;
+  padding: var(--panel-pad);
+  overflow: auto;
+}
+
+#studio-inspector[open] {
+  width: 47.5rem;
+  padding: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+#studio-inspector::backdrop, #backup-dialog::backdrop {
+  background: var(--ui-overlay-backdrop);
+}
+
+#studio-edit-body, #studio-inspect-body {
+  container-type: inline-size;
+  padding: var(--panel-pad);
+}
+
+#studio-inspect-body {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-gutter: stable;
 }
 
 .section-header {
   display: flex;
-  align-items: flex-start;
+  flex-wrap: wrap;
+  align-items: center;
   justify-content: space-between;
-  gap: 16px;
-  margin-bottom: 24px;
-}
-
-.section-title {
-  font-size: 18px;
-  font-weight: 600;
-  letter-spacing: -0.01em;
-  color: var(--fg);
+  gap: .75rem;
+  margin-bottom: 1rem;
 }
 
 .section-desc {
+  margin-bottom: .875rem;
   font-size: 13px;
   color: var(--fg-secondary);
-  margin-top: 4px;
 }

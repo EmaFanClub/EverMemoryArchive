@@ -1,21 +1,11 @@
 /* Companion trajectory: use local component styles, never theme the rest of the host. */
 #trail-root {
-  width: min(1100px, 100%);
-  margin: auto;
-  padding: 30px 32px 50px;
-  --tone: #66d9c4;
+  --tone: var(--ui-fg-link);
   font-variant-numeric: tabular-nums;
 }
-#trail-root h1,
 #trail-root h2,
 #trail-root p {
   margin: 0;
-}
-#trail-root h1 {
-  font-size: 23px;
-  font-weight: 630;
-  letter-spacing: 0.02em;
-  overflow-wrap: anywhere;
 }
 #trail-root h2 {
   font-size: 16px;
@@ -107,11 +97,7 @@
 }
 #trail-root .trail-card[aria-pressed="true"] {
   border-color: color-mix(in srgb, var(--tone) 65%, var(--border));
-  background: linear-gradient(
-    125deg,
-    color-mix(in srgb, var(--tone) 8%, var(--surface)),
-    var(--surface)
-  );
+  background: color-mix(in srgb, var(--tone) 8%, var(--surface));
 }
 #trail-root .trail-card:hover {
   border-color: var(--tone);
@@ -123,8 +109,9 @@
 }
 .trail-card-name svg,
 .trail-ico svg,
-.trail-eyebrow {
-  color: var(--tone);
+.trail-eyebrow,
+.trail-result {
+  color: color-mix(in srgb, var(--tone) 35%, var(--fg));
 }
 .trail-card strong {
   font-size: 29px;
@@ -157,12 +144,13 @@
 }
 #trail-root .trail-chart h2 {
   font-size: 17px;
+  text-wrap: balance;
   margin-bottom: 6px;
 }
 #trail-root .trail-hint {
   font-size: 11.5px;
   margin-top: 9px;
-  color: #9898a4;
+  color: var(--fg-secondary);
 }
 .trail-bars {
   display: flex;
@@ -266,7 +254,6 @@
   border-radius: 9px;
 }
 .trail-result {
-  color: var(--tone);
   font-size: 12px;
 }
 .trail-arrow {
@@ -339,12 +326,9 @@
 #trail-root .trail-help p {
   margin-top: 8px;
 }
-@media (max-width: 900px) {
-  #trail-root {
-    padding: 23px 18px 38px;
-  }
+@container (max-width: 42rem) {
   .trail-chart {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
     gap: 12px;
     padding: 17px;
   }
@@ -354,31 +338,10 @@
   #trail-root .trail-card {
     padding: 12px 13px;
   }
-  .ema-shell .workspace-nav .wf-step {
-    padding: 5px 10px;
-  }
 }
-@media (max-width: 730px) {
-  .ema-shell .topbar {
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: space-between;
-    gap: 5px;
-    padding: 6px 12px;
-    height: auto;
-    min-height: 50px;
-  }
-  .ema-shell .workspace-nav {
-    order: 3;
-    width: 100%;
-    justify-content: space-around;
-    margin: 3px 0;
-  }
-  .ema-shell .workspace-nav .wf-step {
-    padding: 5px 8px;
-  }
+@container (max-width: 36rem) {
   .trail-cards {
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   #trail-root .trail-chips button {
     padding: 5px 7px;
@@ -423,10 +386,7 @@
     visibility: hidden;
   }
 }
-@media (max-width: 420px) {
-  #trail-root {
-    padding: 18px 12px 28px;
-  }
+@container (max-width: 26rem) {
   .trail-tools {
     gap: 4px;
   }
@@ -435,9 +395,6 @@
   }
   #trail-root .trail-tools > button {
     padding: 7px;
-  }
-  .trail-bar small {
-    font-size: 9px;
   }
   .trail-result {
     max-width: 5em;
@@ -462,7 +419,7 @@
   border-radius: 3px 3px 1px 1px;
   background: var(--tone);
 }
-@media (max-width: 430px) {
+@container (max-width: 26rem) {
   .trail-days {
     gap: 2px;
   }

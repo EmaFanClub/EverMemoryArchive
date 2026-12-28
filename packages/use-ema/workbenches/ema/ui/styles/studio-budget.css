@@ -1,60 +1,7 @@
-/* ============================================================================
- * UNIFIED WORKSPACE NAV, AUTONOMOUS LIFE RHYTHM & DUAL-TRACK BUDGET VIEW
- * ========================================================================== */
-
-/* Unified Persona Sub-Nav */
-.persona-subnav {
-  display: flex;
-  justify-content: center;
-  padding: 12px 20px 0;
-  background: var(--bg);
-}
-
-.persona-subnav-inner {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 3px;
-  border-radius: var(--radius-md);
-  background: var(--surface);
-  border: 1px solid var(--border);
-}
-
-.persona-subtab {
-  padding: 5px 14px;
-  border-radius: 6px;
-  border: 1px solid transparent;
-  background: transparent;
-  color: var(--fg-secondary);
-  font-family: inherit;
-  font-size: 12.5px;
-  font-weight: 500;
-  cursor: pointer;
-  transition: background 0.14s ease, color 0.14s ease;
-}
-
-.persona-subtab:hover {
-  color: var(--fg);
-  background: rgba(255, 255, 255, 0.04);
-}
-
-.persona-subtab.active {
-  background: var(--surface-elevated);
-  color: var(--fg);
-  border-color: #34343d;
-}
-
-/* Activity Card inside Persona View */
-.activity-rhythm-card {
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  padding: 16px 18px;
-  margin-top: 16px;
-  margin-bottom: 16px;
+.activity-rhythm-card, .budget-container, .budget-panel {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 1rem;
 }
 
 .activity-rhythm-head {
@@ -90,9 +37,6 @@
   font-weight: 600;
   color: var(--fg);
   font-family: var(--font-mono);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 
 .activity-recent-ticks {
@@ -108,7 +52,7 @@
   gap: 12px;
   padding: 7px 10px;
   border-radius: var(--radius-sm);
-  background: rgba(255, 255, 255, 0.02);
+  background: var(--bg);
   border: 1px solid var(--border-subtle);
   font-size: 12px;
 }
@@ -116,9 +60,6 @@
 .activity-tick-main {
   color: var(--fg-secondary);
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .activity-tick-time {
@@ -128,23 +69,13 @@
   flex-shrink: 0;
 }
 
-/* Dual-Track Budget View (Flat Penguin-Native Dark, Zero Gradients) */
-.budget-container {
-  display: flex;
-  flex-direction: column;
-  gap: 20px;
-  padding-bottom: 48px;
-}
-
 .budget-page-head {
-  align-items: center;
-  margin-bottom: -4px;
+  margin-bottom: 0;
 }
 
-.budget-page-title-group {
-  display: flex;
-  align-items: baseline;
-  gap: 12px;
+#spending-share {
+  color: var(--fg-secondary);
+  line-height: 1.7;
 }
 
 .budget-page-month {
@@ -167,29 +98,19 @@
   padding: 14px 18px;
   border-radius: var(--radius-lg);
   background: var(--surface);
-  border: 1px solid #3f3622;
+  border: 1px solid var(--border-focus);
 }
 
 .budget-approvals-title {
   font-size: 12.5px;
   font-weight: 600;
-  color: #fbbf24;
-}
-
-/* Single-Column Main Panel (Matches Penguin Native Surface) */
-.budget-panel {
-  display: flex;
-  flex-direction: column;
-  gap: 18px;
-  padding: 22px 24px;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
+  color: var(--ui-fg-emphasis);
 }
 
 /* Hero Metric */
 .budget-hero-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: flex-end;
   justify-content: space-between;
   gap: 12px;
@@ -248,6 +169,7 @@
 
 .budget-track-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
@@ -290,10 +212,11 @@
 
 .budget-bar-right {
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 5px;
   font-variant-numeric: tabular-nums;
-  white-space: nowrap;
+  margin-inline-start: auto;
 }
 
 .budget-bar-val {
@@ -316,13 +239,13 @@
   padding: 0 7px;
   border-radius: 5px;
   background: var(--bg);
-  border: 1px solid #3f3f46;
+  border: 1px solid var(--border-focus);
   cursor: text;
   transition: border-color 0.14s ease, background 0.14s ease;
 }
 
 .budget-inline-cap:hover {
-  border-color: #71717a;
+  border-color: var(--fg-secondary);
   background: var(--surface-elevated);
 }
 
@@ -535,6 +458,7 @@
 
 .budget-ledger-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
@@ -548,6 +472,7 @@
 
 .budget-filter-tabs {
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 2px;
   padding: 2px;
@@ -598,6 +523,7 @@
 
 .budget-approval-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
@@ -666,9 +592,6 @@
   font-size: 13px;
   font-weight: 500;
   color: var(--fg);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .budget-ledger-meta {
@@ -694,20 +617,13 @@
   border-top: 1px solid var(--border-subtle);
 }
 
-@media (max-width: 820px) {
-  .budget-mode-row {
-    grid-template-columns: 1fr;
-  }
-
-  .budget-form-grid,
-  .activity-rhythm-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
+@container (max-width: 38rem) {
+  .budget-form-grid, .activity-rhythm-grid { grid-template-columns: repeat(2, minmax(0, 1fr)) }
 }
 
-/* Adaptive First-Run Onboarding Mode (personas.length === 0) */
-.ema-shell.onboarding-mode #persona-subnav,
-.ema-shell.onboarding-mode #persona-rhythm-card,
-.ema-shell.onboarding-mode #step-create .mode-switch {
-  display: none !important;
+@container (max-width: 26rem) {
+  .budget-form-grid, .budget-mode-row { grid-template-columns: minmax(0, 1fr) }
+  .budget-cat-row, .budget-cat-name, .budget-ledger-row, .budget-ledger-left { gap: 6px }
+  .budget-ledger-row { padding: 10px }
+  .budget-ledger-row + .budget-ledger-row::before { left: 46px; right: 10px }
 }

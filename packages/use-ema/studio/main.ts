@@ -1,8 +1,9 @@
 import { mount } from "./view.js";
 import { sendTeacher } from "./teacher.js";
-import { inputById, selectById, state, textAreaById } from "./state.js";
+import { editing, inputById, selectById, state, textAreaById } from "./state.js";
 import { leaveStage, stopSpeech } from "./sound-stage.js";
-import { closeModelDropdown, loadAvailableModels } from "./models.js";
+import { loadAvailableModels } from "./models.js";
+import { closeEditor, closeInspector, openEditor } from "./panels.js";
 import {
   cancelPersonaSelection,
   choosePersona,
@@ -11,16 +12,13 @@ import {
   fetchPersonaCards,
   fetchPersonasList,
   saveOrCreateIdentity,
-  setIdentityMode,
   studioActions,
-  switchStep,
   syncTeacher,
   toggleCompanionDropdown,
 } from "./personas.js";
 import {
   renderUseChatStream,
   onTeacherRejected,
-  saveWorkspaceConfig,
   sendChatMessage,
 } from "./chat.js";
 import {
@@ -56,20 +54,15 @@ document.addEventListener("DOMContentLoaded", async () => {
     return;
   }
   bindTrajectory();
-  // Companion tools share one pane.
-  document.querySelectorAll(".wf-step").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const step = btn.getAttribute("data-step");
-      if (step === "teacher") chooseTeacher();
-      else switchStep(step);
-    });
-  });
+  const closeCropper = initAvatarCropper();
+  const dismissEditor = () => { cancelPersonaSelection(); closeEditor(); };
+  document.getElementById("editor-close")!.onclick = dismissEditor;
+  document.getElementById("inspector-close")!.onclick = closeInspector;
 
   // Conversation rail
   const rail = document.getElementById("companion-trigger")!;
   const wrap = document.getElementById("companion-menu-wrap")!;
-  const desktop = window.matchMedia?.("(min-width: 860px)");
-  const closeRail = () => { closeCompanionDropdown(); rail.focus(); };
+  const closeRail = () => { closeCompanionDropdown(true); rail.focus(); };
   rail.addEventListener("click", (e) => {
     e.stopPropagation();
     toggleCompanionDropdown();
@@ -77,13 +70,16 @@ document.addEventListener("DOMContentLoaded", async () => {
   document.getElementById("close-rail")!.onclick = closeRail;
   document.getElementById("rail-backdrop")?.addEventListener("click", closeRail);
   wrap.addEventListener("focusout", e => {
-    if (!desktop?.matches && e.relatedTarget instanceof Node && !wrap.contains(e.relatedTarget)) closeCompanionDropdown();
+    if (e.relatedTarget instanceof Node && !wrap.contains(e.relatedTarget)) closeCompanionDropdown();
   });
 
   document.addEventListener("keydown", (e) => {
-    if (e.key !== "Escape" || e.isComposing || e.defaultPrevented || !rail.classList.contains("open")) return;
+    if (e.key !== "Escape" || e.isComposing || e.defaultPrevented) return;
     // Penguin handles Escape on window, after this document listener.
-    if (!document.querySelector('dialog[open], [aria-haspopup][aria-expanded="true"]')) closeRail();
+    if (document.querySelector('dialog[open], [aria-haspopup][aria-expanded="true"]')) return;
+    if (closeCropper()) return;
+    if (editing() && !wrap.contains(document.activeElement)) dismissEditor();
+    else if (rail.classList.contains("open")) closeRail();
   });
 
   // Companion selector (hidden fallback)
@@ -96,46 +92,11 @@ document.addEventListener("DOMContentLoaded", async () => {
   document.getElementById("teacher-open")!.onclick = chooseTeacher;
   document.getElementById("btn-new-companion")!.onclick = () => studioActions.open("create");
 
-  // Step 1: Identity mode buttons
-  document.getElementById("btn-mode-edit")?.addEventListener("click", () => setIdentityMode("edit"));
-  document.getElementById("btn-mode-create")?.addEventListener("click", () => setIdentityMode("create"));
+  document.getElementById("btn-save-identity")!.onclick = saveOrCreateIdentity;
+  document.getElementById("btn-identity-to-train")!.onclick = saveOrCreateIdentity;
 
-
-  initAvatarCropper();
-
-  document.getElementById("btn-save-identity")?.addEventListener("click", () => saveOrCreateIdentity(null));
-  document.getElementById("btn-identity-to-train")?.addEventListener("click", () => saveOrCreateIdentity("train"));
-  document.getElementById("btn-identity-to-use")?.addEventListener("click", () => saveOrCreateIdentity("use"));
-
-  document.getElementById("btn-artifact-close")?.addEventListener("click", () => {
-    const modal = document.getElementById("artifact-preview-modal");
-    if (modal) modal.style.display = "none";
-  });
-  document.getElementById("artifact-preview-modal")?.addEventListener("click", (e) => {
-    if (e.target instanceof HTMLElement && e.target.id === "artifact-preview-modal") {
-      e.target.style.display = "none";
-    }
-  });
-
-  // Step 3: Use
   document.getElementById("model-trigger")?.addEventListener("click", () => {
     studioActions.open("model", state.currentId);
-  });
-
-  document.addEventListener("click", (e) => {
-    const wrap = document.getElementById("model-picker-wrap");
-    if (wrap && e.target instanceof Node && !wrap.contains(e.target)) {
-      closeModelDropdown();
-    }
-  }, true);
-
-  document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape") closeModelDropdown();
-  });
-
-  document.getElementById("btn-close-memory")?.addEventListener("click", () => {
-    const drawer = document.getElementById("memory-drawer");
-    if (drawer) drawer.style.display = "none";
   });
 
   document.getElementById("btn-refresh-archive")?.addEventListener("click", () => {
@@ -146,14 +107,16 @@ document.addEventListener("DOMContentLoaded", async () => {
     void exportPortableBackup();
   });
 
-  document.getElementById("btn-import-backup")?.addEventListener("click", () => {
-    studioActions.open("import");
-  });
-
   inputById("input-import-backup")?.addEventListener("change", (e) => {
     const target = e.target as HTMLInputElement | null;
     const file = target?.files?.[0];
-    if (file) void importPortableBackupFile(file);
+    if (!target || !file) return;
+    target.value = "";
+    cancelPersonaSelection();
+    openEditor("import-backup", "从备份导入", () => {
+      void importPortableBackupFile(file);
+      return () => document.querySelector<HTMLFormElement>("#import-backup")!.reset();
+    });
   });
 
   const archiveTabOrder: ArchiveTab[] = ["memory", "loops", "journal", "memos"];
@@ -182,14 +145,6 @@ document.addEventListener("DOMContentLoaded", async () => {
 
   document.getElementById("btn-add-memory")?.addEventListener("click", addManualMemory);
   document.getElementById("btn-consolidate-memory")?.addEventListener("click", consolidateRecentMemory);
-
-  document.getElementById("btn-toggle-workspace")?.addEventListener("click", () => {
-    if (state.step !== "use") return;
-    const ed = document.getElementById("workspace-editor");
-    if (ed) ed.style.display = ed.style.display === "none" ? "flex" : "none";
-  });
-
-  document.getElementById("btn-save-workspace")?.addEventListener("click", saveWorkspaceConfig);
 
   const input = textAreaById("use-chat-input")!;
   input.addEventListener("input", () => {
@@ -231,19 +186,9 @@ document.addEventListener("DOMContentLoaded", async () => {
     if (panel) panel.style.display = "none";
   });
 
-  // Unified Persona sub-tabs
-  document.querySelectorAll(".persona-subtab").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const sub = btn.getAttribute("data-persona-sub");
-      if (sub === "create" || sub === "origin" || sub === "train") {
-        switchStep(sub);
-      }
-    });
-  });
-
   // Per-companion spending
   document.getElementById("topbar-budget-pill")?.addEventListener("click", () => {
-    switchStep("budget");
+    studioActions.open("spending", state.currentId);
   });
 
   // World Activity refresh
@@ -304,13 +249,15 @@ document.addEventListener("DOMContentLoaded", async () => {
     toggleBudgetLedgerExpanded();
   });
 
-  switchStep("teacher");
+  chooseTeacher();
   loadAvailableModels();
   fetchPersonaCards();
   void fetchPersonasList();
 
   window.addEventListener("pagehide", () => {
     cancelPersonaSelection();
+    closeInspector();
+    closeEditor(undefined, false);
     syncTeacher(false);
     leaveStage();
   });

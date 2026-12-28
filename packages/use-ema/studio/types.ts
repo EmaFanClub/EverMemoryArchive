@@ -1,5 +1,4 @@
-export type StudioStep = "teacher" | "use" | "trajectory" | "routine" | "world" | "budget" | "persona" | "create" | "origin" | "train";
-export type PersonaSubTab = "create" | "origin" | "train";
+export type StudioStep = "teacher" | "use";
 export type IdentityMode = "edit" | "create";
 export type ArchiveTab = "memory" | "loops" | "journal" | "memos";
 
@@ -371,7 +370,6 @@ export interface CropperState {
 
 export interface AppState {
   step: StudioStep;
-  personaSubTab: PersonaSubTab;
   identityMode: IdentityMode;
   createTemplate: string;
   personas: PersonaListItem[];
@@ -391,7 +389,6 @@ export interface AppState {
   archiveTab: ArchiveTab;
   archiveRequestSeq: number;
   archiveAbortController: AbortController | null;
-  editingSceneId: string | null;
   budget: BudgetSummaryPayload | null;
   budgetMode: string;
   activitySummary: Record<string, unknown> | null;

@@ -1,7 +1,7 @@
-import { flushSync } from "react-dom";
+import { createPortal, flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import {
-  AgentAvatar, Button, ChevronDown, ComposerCard, GlyphIcon, ICONS, IconButton, Input,
+  AgentAvatar, Button, ChevronDown, CloseIcon, ComposerCard, GlyphIcon, ICONS, IconButton, Input,
 } from "@prismshadow/penguin-ui";
 import { renderThread, renderCompanionThread } from "./thread.js";
 import { renderApprovals } from "./approvals.js";
@@ -44,30 +44,58 @@ function Header({ actions }: { actions: StudioActions }) {
     <Button id="topbar-budget-pill" variant="ghost" size="sm" title="当前伙伴 · 今日已计费用（估算人民币）">
       <span id="topbar-budget-text">今日 —</span>
     </Button>
-    <Button id="back-to-chat" className="wf-step" data-step="use" size="sm">回到对话</Button>
     <StudioMenu mode="view" actions={actions} />
-    <dialog id="voice-service" aria-labelledby="voice-heading">
-      <h2 id="voice-heading">MiniMax 语音</h2>
-      <p>密钥保存在这台 Penguin 的 EMA 配置中，由伙伴共用。请不要发到聊天里。合成时按服务商计费。</p>
+  </>;
+}
+
+function PanelHeader({ kind }: { kind: "editor" | "inspector" }) {
+  return <header className="studio-panel-header">
+    <h2 id={kind + "-title"} tabIndex={-1} />
+    <IconButton id={kind + "-close"} variant="ghost" label={kind === "editor" ? "关闭编辑" : "关闭查看"}>
+      <CloseIcon size={18} />
+    </IconButton>
+  </header>;
+}
+
+function Editors() {
+  return <>
+    <section id="studio-editor" aria-labelledby="editor-title" hidden>
+      <PanelHeader kind="editor" />
+      <div id="studio-edit-body" />
+    </section>
+    <form id="voice-service">
+      <p>这台 Penguin 上的伙伴共用 MiniMax 语音密钥。请在这里填写，不要发到聊天里。语音合成按服务商标准计费。</p>
       <p role="status" />
       <Input type="password" aria-label="MiniMax API Key" autoComplete="off" required maxLength={2048} hidden />
       <footer>
-        <Button id="voice-close">关闭</Button>
-        <Button id="voice-link" variant="primary" hidden>保存密钥</Button>
+        <Button id="voice-link" type="submit" variant="primary" hidden>保存密钥</Button>
         <Button id="voice-unlink" hidden>移除密钥</Button>
         <Button id="voice-confirm" variant="danger" hidden>确认移除</Button>
       </footer>
+    </form>
+    <form id="import-backup">
+      <p id="backup-source" />
+      <label id="backup-name">新伙伴 ID<Input id="backup-id" autoComplete="off" /></label>
+      <label id="backup-open"><input id="backup-switch" type="checkbox" /> 导入后打开</label>
+      <Button id="backup-import-submit" type="submit" variant="primary" disabled>导入备份</Button>
+    </form>
+  </>;
+}
+
+function Dialogs() {
+  return <>
+    <dialog id="studio-inspector" aria-labelledby="inspector-title">
+      <PanelHeader kind="inspector" />
+      <div id="studio-inspect-body" />
     </dialog>
     <dialog id="backup-dialog" aria-labelledby="backup-heading" aria-describedby="backup-hint">
       <form method="dialog">
-        <h2 id="backup-heading" />
-        <p id="backup-hint" />
-        <label id="backup-name">新角色 ID<Input id="backup-id" autoComplete="off" /></label>
-        <label id="backup-open"><input id="backup-switch" type="checkbox" /> 导入后打开</label>
+        <h2 id="backup-heading">导出备份</h2>
+        <p id="backup-hint">完整备份含原始对话。两种备份均不含全局密钥，可能含私密内容，请妥善保管。</p>
         <footer>
           <Button type="submit" value="cancel" formNoValidate>取消</Button>
           <Button id="backup-full" type="submit" value="full">完整备份</Button>
-          <Button id="backup-accept" type="submit" value="accept" variant="primary" />
+          <Button id="backup-accept" type="submit" value="accept" variant="primary">轻量快照</Button>
         </footer>
       </form>
     </dialog>
@@ -97,7 +125,6 @@ function mountRoster(): StudioView["renderRoster"] {
 }
 
 function Composer({ actions }: { actions: StudioActions }) {
-  // Keep the popup on the action side, outside the scrollable tools strip.
   return <ComposerCard
     textarea={{ id: "use-chat-input", placeholder: "写消息…", "aria-label": "写消息" }}
     chips={<span id="teacher-status" role="status" />}
@@ -107,15 +134,10 @@ function Composer({ actions }: { actions: StudioActions }) {
         <Button id="teacher-stop" size="sm" hidden>停止</Button>
         <Button id="teacher-reconnect" size="sm" hidden>重新连接</Button>
         <div className="model-picker-wrap" id="model-picker-wrap">
-          <Button id="model-trigger" className="model-trigger" variant="ghost" size="sm"
-            aria-haspopup="listbox" aria-controls="model-dropdown" aria-expanded={false}>
+          <Button id="model-trigger" className="model-trigger" variant="ghost" size="sm" aria-controls="model-dropdown">
             <span id="model-trigger-label" className="model-trigger-label">加载模型…</span>
             <ChevronDown className="model-trigger-caret" size={12} />
           </Button>
-          <div id="model-dropdown" className="model-dropdown" role="listbox"
-            aria-label="选择对话模型" style={{ display: "none" }}>
-            <div id="model-dropdown-list" className="model-dropdown-list" />
-          </div>
         </div>
         <Button id="btn-use-send" className="composer-send-btn" variant="primary" size="sm"
           aria-label="发送" leading={<GlyphIcon d={ICONS.arrowUp} size={16} />}>发送</Button>
@@ -129,7 +151,11 @@ export function mountStudio(actions: StudioActions): StudioView {
   const header = createRoot(document.getElementById("studio-header")!);
   const composer = createRoot(document.getElementById("studio-composer")!);
   flushSync(() => {
-    header.render(<Header actions={actions} />);
+    header.render(<>
+      <Header actions={actions} />
+      {createPortal(<Editors />, document.getElementById("studio-panels")!)}
+      {createPortal(<Dialogs />, document.querySelector(".ema-shell")!)}
+    </>);
     composer.render(<Composer actions={actions} />);
   });
   // Input sets aria-required only; voice-setup uses native reportValidity().

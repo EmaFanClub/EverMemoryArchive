@@ -1,4 +1,4 @@
-import { apiUrl, state, escapeHtml as esc } from "./state.js";
+import { apiUrl, editing, state, escapeHtml as esc } from "./state.js";
 import {
   template,
   blank,
@@ -97,24 +97,29 @@ function vignette(t: Taste, scene: number) {
         has("story") ? "有句话，重读时才明白。" : "喜欢的东西，慢一点也好。",
       ];
 }
-let generation = 0;
+let controller: AbortController | undefined;
 const drafts = new Map<string, { rev: number; taste: Taste }>();
 const root = () => document.getElementById("ema-origin-panel");
 export function leaveOrigin() {
-  generation++;
-  root()?.replaceChildren();
+  controller?.abort();
+  controller = undefined;
+  const el = root();
+  el?.querySelector("dialog")?.close();
+  el?.replaceChildren();
 }
 export async function loadOrigin() {
   const el = root(),
     id = state.currentId;
-  if (!el || !id || state.step !== "origin") return;
-  const token = ++generation;
-  const current = () => token === generation && state.currentId === id && state.step === "origin";
+  if (!el || !id || state.persona?.id !== id || !editing("step-origin")) return;
+  leaveOrigin();
+  controller = new AbortController();
+  const { signal } = controller;
+  const current = () => !signal.aborted && state.currentId === id && editing("step-origin");
   const url = apiUrl("persona/origin-taste?id=" + encodeURIComponent(id));
   const name = state.persona?.profile?.displayName || id;
   el.innerHTML = '<p role="status">正在读取出场设定…</p>';
   try {
-    const r = await fetch(url, { cache: "no-store" });
+    const r = await fetch(url, { signal, cache: "no-store" });
     if (!r.ok) throw Error();
     const doc: OriginState = await r.json();
     if (!current()) return;
@@ -135,7 +140,7 @@ export async function loadOrigin() {
         ? kept.taste
         : (bound ?? (id === "sakana-kawaii" && !doc.revision ? template() : blank()));
     panel.innerHTML = `
- <header class="ot-head"><div><small>角色  /  ${esc(name)}</small><h2>出场设定</h2></div><span>${doc.revision ? "第 " + doc.revision + " 版 · " : ""}${bound ? "已应用" : "沿用原角色"}</span></header>
+ <header class="ot-head"><span>${doc.revision ? "第 " + doc.revision + " 版 · " : ""}${bound ? "已应用" : "沿用原角色"}</span></header>
  <div class="ot-columns">
  <div class="ot-edit"><div class="ot-title"><h3>角色底色</h3><button type="button" data-preset>书页与耳机</button></div>
  <p>选一选独处时的样子。修订设定不会改写过去，聊天也不会改写这里。</p>

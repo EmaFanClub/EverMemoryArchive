@@ -1,13 +1,14 @@
-import {loadOrigin,leaveOrigin} from "./origin.js";
+import { loadOrigin, leaveOrigin } from "./origin.js";
 import { enterTeacher, leaveTeacher, refreshTeacherLinks } from "./teacher.js";
 import type { StudioActions } from "../workbenches/ema/ui/view.js";
 import { studioView } from "./view.js";
 import { openVoiceSetup } from "./voice-setup.js";
-import { closeModelDropdown } from "./models.js";
+import { renderModelSelector } from "./models.js";
+import { closeEditor, closeInspector, editorSignal, inspect, openEditor } from "./panels.js";
 import {
   CURRENT_PROJECT_ID,
   apiUrl,
-  buttonById,
+  editing,
   escapeHtml,
   imgById,
   inputById,
@@ -24,11 +25,11 @@ import {
 } from "./chat.js";
 import { leaveStage } from "./sound-stage.js";
 import { loadTrajectory, resetTrajectory } from "./trajectory.js";
-import { loadPersonaArchive, renderMemoryDrawer, switchArchiveTab } from "./archive.js";
-import { renderTrainView } from "./train.js";
-import { loadWorldConfig, stopWorldPolling } from "./worlds.js";
-import { loadBudgetSummary, refreshCurrentSpending, loadActivitySummary } from "./budget.js";
-import type { IdentityMode, PersonaDetail, StudioStep } from "./types.js";
+import { enterArchive } from "./archive.js";
+import { renderTrainView, resetTrain } from "./train.js";
+import { loadWorldConfig, stopWorldPolling, syncWorldMode } from "./worlds.js";
+import { loadBudgetSummary, refreshCurrentSpending, loadActivitySummary, leaveBudget, syncBudgetMode } from "./budget.js";
+import type { IdentityMode, PersonaDetail } from "./types.js";
 
 let personaLoadSeq = 0;
 let personaAbortController: AbortController | null = null;
@@ -65,88 +66,8 @@ export function syncOnboardingMode() {
   }
 }
 
-export function switchStep(step: string | null | undefined): void {
-  if (!step) return;
-  const choice = cancelPersonaSelection();
-  const previous = state.step;
-  if (!state.currentId && step !== "teacher" && step !== "create") step = "teacher";
-  let activeView = step;
-  let activeNav = step;
-  if (step === "persona") {
-    activeView = state.personaSubTab || "create";
-    activeNav = "persona";
-  } else if (step === "create" || step === "origin" || step === "train") {
-    state.personaSubTab = step;
-    activeView = step;
-    activeNav = "persona";
-  }
-
-  if (activeView !== "teacher") syncTeacher(false);
-  state.step = activeView as StudioStep;
-  const chat = activeView === "use" || activeView === "teacher";
-  const back = document.getElementById("back-to-chat");
-  if (back) {
-    const toTeacher = !chat && (previous === "teacher" || !state.currentId || back.dataset.step === "teacher");
-    back.dataset.step = toTeacher ? "teacher" : "use";
-    back.textContent = toTeacher ? "返回 Ema" : "回到对话";
-  }
-  closeModelDropdown();
-  refreshHeader();
-  if (activeView !== "use") leaveStage();
-  if (activeView === "teacher") {
-    switchComposer(null);
-    cancelArchiveLoad();
-    document.querySelector(".workspace-fold")?.removeAttribute("open");
-    for (const id of ["memory-drawer", "workspace-editor"]) {
-      const panel = document.getElementById(id);
-      if (panel) panel.style.display = "none";
-    }
-    syncTeacher(true);
-  } else if (activeView === "use") {
-    switchComposer(state.currentId);
-    renderUseChatStream();
-    if (previous !== "use" && !state.chatSending) void loadChatSession(state.currentId);
-  }
-  document.querySelectorAll(".wf-step").forEach((btn) => {
-    btn.classList.toggle("active", btn.getAttribute("data-step") === activeNav);
-  });
-
-  const subnav = document.getElementById("persona-subnav");
-  if (subnav) {
-    subnav.style.display = activeNav === "persona" ? "flex" : "none";
-    subnav.querySelectorAll(".persona-subtab").forEach((b) => {
-      b.classList.toggle("active", b.getAttribute("data-persona-sub") === activeView);
-    });
-  }
-
-  ["create", "origin", "train", "use", "trajectory", "routine", "world", "budget"].forEach((s) => {
-    const view = document.getElementById(`step-${s}`);
-    if (view) view.style.display = s === (chat ? "use" : activeView) ? "block" : "none";
-  });
-
-  if (activeView === "origin") void loadOrigin();
-  else leaveOrigin();
-  if (activeView === "trajectory") void loadTrajectory();
-  else resetTrajectory();
-  if (activeView === "world") {
-    void loadWorldConfig();
-  } else {
-    stopWorldPolling();
-    if (activeView === "routine") {
-      void loadActivitySummary();
-    } else if (activeView === "budget") {
-      const details = document.querySelector<HTMLDetailsElement>("#budget-advanced-details");
-      if (details) details.open = false;
-      const pane = document.getElementById("step-budget");
-      if (pane) pane.scrollTop = 0;
-      void loadBudgetSummary().then(() => {
-        if (choice === personaLoadSeq && details?.open) details.scrollIntoView({ block: "start" });
-      });
-    }
-  }
-}
-
-export function closeCompanionDropdown() {
+export function closeCompanionDropdown(explicit = false) {
+  if (!explicit && window.matchMedia?.("(min-width: 860px)").matches) return;
   const dd = document.getElementById("companion-dropdown");
   const trig = document.getElementById("companion-trigger");
   if (dd) dd.style.display = "none";
@@ -162,7 +83,7 @@ export function toggleCompanionDropdown() {
   if (!dd) return;
   const isOpen = dd.style.display !== "none";
   if (isOpen) {
-    closeCompanionDropdown();
+    closeCompanionDropdown(true);
   } else {
     renderCompanionDropdown();
     dd.style.display = "flex";
@@ -206,21 +127,35 @@ function refreshHeader() {
 }
 
 export function chooseTeacher() {
+  cancelPersonaSelection();
   closeCompanionDropdown();
-  switchStep("teacher");
+  closeInspector();
+  closeEditor(undefined, false);
+  leaveStage();
+  state.step = "teacher";
+  switchComposer(null);
+  refreshHeader();
+  syncTeacher(true);
   renderCompanionDropdown();
   textAreaById("use-chat-input")?.focus();
 }
 
-export async function choosePersona(id: string, destination?: StudioStep) {
+export async function choosePersona(id: string) {
   closeCompanionDropdown();
-  if (id !== state.currentId || destination) {
-    if (await loadPersona(id, destination) !== personaLoadSeq || state.currentId !== id) return;
+  if (state.step === "use" && id === state.currentId) {
+    cancelPersonaSelection();
+    closeEditor();
+    return;
   }
-  if (destination && (!teacherActive || state.step !== "teacher")) return;
-  setIdentityMode("edit");
-  switchStep(destination ?? "use");
-  return personaLoadSeq;
+  if (await loadPersona(id, true) !== personaLoadSeq || state.currentId !== id) return;
+  syncTeacher(false);
+  state.step = "use";
+  switchComposer(id);
+  refreshHeader();
+  renderCompanionDropdown();
+  renderUseChatStream();
+  if (!state.chatSending) void loadChatSession(id);
+  refreshCurrentSpending();
 }
 
 function companions() {
@@ -251,14 +186,13 @@ export const studioActions: StudioActions = {
     cancelPersonaSelection();
     switch (action) {
       case "create":
-        setIdentityMode("create");
-        return switchStep("create");
+        return openEditor("step-create", "创建伙伴", () => setIdentityMode("create"));
       case "import": {
         const file = inputById("input-import-backup")!;
         file.value = "";
         return file.showPicker();
       }
-      case "voice": return openVoiceSetup();
+      case "voice": return openEditor("voice-service", "设置语音", openVoiceSetup);
       case "example": return fillTeacherDraft(teacherExample());
     }
 
@@ -268,64 +202,83 @@ export const studioActions: StudioActions = {
     const people = companions();
     const person = people.find(p => p.id === id);
     if (!person || !id) return showError("伙伴不在当前列表中。");
+    const who = people.some(p => p.id !== id && p.label === person.label)
+      ? person.label + "（" + id + "）" : person.label;
+    const title = (label: string) => who + " · " + label;
     if (action === "voiceDraft" || action === "activityDraft") {
-      if (!teacher) return;
-      const who = people.some(p => p.id !== id && p.label === person.label)
-        ? person.label + "（" + id + "）" : person.label;
-      return fillTeacherDraft(action === "voiceDraft"
+      if (teacher) fillTeacherDraft(action === "voiceDraft"
         ? "请帮我给" + who + "选一个合适的音色，先给我几个建议。"
         : "我想调整" + who + "的自主活动。先和我确认是暂停还是恢复。");
-    }
-    if (action === "reset") {
-      if (!teacher) void resetChatSession();
       return;
     }
-    if (action === "showOs") {
-      if (teacher) return;
-      state.showOsByDefault = !state.showOsByDefault;
-      state.osToggleIds.clear();
-      return renderUseChatStream();
+
+    // Ema's spending links can inspect B while a form for A is still open.
+    if (action === "spending") {
+      return inspect("step-budget", title("今日开销"), borrowed => {
+        syncBudgetMode(id);
+        return borrowed ? () => syncBudgetMode() : leaveBudget;
+      });
     }
-    const page = {
-      persona: "create", origin: "origin", routine: "routine", training: "train",
-      spending: "budget", budget: "budget", world: "world", worldStatus: "world",
-      trajectory: "trajectory", memory: "use", archive: "use", workspace: "use", model: "use",
-    } as const;
-    const destination = page[action];
-    if (teacher) {
-      if (await choosePersona(id, destination) !== personaLoadSeq) return;
-    } else if (destination !== "use") {
-      if (destination === "create") setIdentityMode("edit");
-      switchStep(destination);
+    if (!teacher) {
+      switch (action) {
+        case "reset": return void resetChatSession();
+        case "showOs":
+          state.showOsByDefault = !state.showOsByDefault;
+          state.osToggleIds.clear();
+          return renderUseChatStream();
+        case "routine":
+          return inspect("step-routine", title("日常作息"), () => void loadActivitySummary());
+        case "trajectory":
+          return inspect("step-trajectory", title("活动足迹"), () => {
+            void loadTrajectory();
+            return resetTrajectory;
+          });
+        case "training":
+          return inspect("step-train", title("塑造记录"), () => {
+            renderTrainView();
+            return resetTrain;
+          });
+        case "archive":
+          return inspect("memory-drawer", title("记忆档案"), borrowed => {
+            enterArchive();
+            return borrowed ? () => enterArchive(false) : cancelArchiveLoad;
+          });
+        case "worldStatus":
+          return inspect("step-world", title("世界状态"), borrowed => {
+            if (borrowed) syncWorldMode();
+            else void loadWorldConfig();
+            return borrowed ? syncWorldMode : stopWorldPolling;
+          });
+      }
     }
 
+    // Binding a settings target is not the same as entering their conversation.
+    const pane = {
+      persona: "step-create", origin: "step-origin", memory: "memory-drawer",
+      budget: "step-budget", world: "step-world", workspace: "workspace-editor", model: "model-dropdown",
+    };
+    if (!(action in pane)) return;
+    if (teacher && (await loadPersona(id, true) !== personaLoadSeq || !teacherActive)) return;
     switch (action) {
-      case "budget":
-        document.querySelector<HTMLDetailsElement>("#budget-advanced-details")!.open = true;
-        break;
-      case "memory":
-      case "archive":
-        document.getElementById("memory-drawer")!.style.display = "flex";
-        document.querySelector<HTMLDetailsElement>("#memory-editor")!.open = action === "memory";
-        switchArchiveTab("memory", action === "archive");
-        if (action === "memory") inputById("mem-title-input")?.focus();
-        void loadPersonaArchive(id);
-        break;
-      case "workspace":
-        document.querySelector<HTMLDetailsElement>(".workspace-fold")!.open = true;
-        document.getElementById("workspace-editor")!.style.display = "flex";
-        inputById("workspace-path-input")?.focus();
-        break;
-      case "model": {
-        const trigger = buttonById("model-trigger")!;
-        const picker = document.getElementById("model-dropdown")!;
-        if (trigger.disabled) return showError("暂时没有可用的对话模型。");
-        if (picker.style.display !== "none") return closeModelDropdown();
-        picker.style.display = "block";
-        trigger.classList.add("open");
-        trigger.setAttribute("aria-expanded", "true");
-        break;
-      }
+      case "persona": return openEditor(pane.persona, title("资料与称呼"), () => setIdentityMode("edit"));
+      case "origin": return openEditor(pane.origin, title("出场设定"), () => {
+        void loadOrigin();
+        return leaveOrigin;
+      });
+      case "memory": return openEditor(pane.memory, title("记忆与待办"), () => {
+        enterArchive();
+        return cancelArchiveLoad;
+      });
+      case "world": return openEditor(pane.world, title("世界连接"), () => {
+        void loadWorldConfig();
+        return stopWorldPolling;
+      });
+      case "budget": return openEditor(pane.budget, title("预算与模型"), () => {
+        void loadBudgetSummary();
+        return leaveBudget;
+      });
+      case "workspace": return openEditor(pane.workspace, title("工作区"), renderWorkspaceBar);
+      case "model": return openEditor(pane.model, title("对话模型"), renderModelSelector);
     }
   },
 };
@@ -393,7 +346,7 @@ export async function importBuiltinCard(
   triggerBtn: HTMLButtonElement | null,
 ): Promise<void> {
   showError("");
-  const choice = cancelPersonaSelection();
+  const signal = editorSignal();
   const origText = triggerBtn ? triggerBtn.textContent : "";
   if (triggerBtn) {
     triggerBtn.disabled = true;
@@ -407,14 +360,13 @@ export async function importBuiltinCard(
     });
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
-    await fetchPersonaCards();
-    if (!await fetchPersonasList(data.id || cardId, false, choice)) return;
-    setIdentityMode("edit");
-    switchStep("use");
+    await Promise.all([fetchPersonaCards(), fetchPersonasList(undefined, true)]);
+    if (signal?.aborted) return;
+    closeEditor("step-create");
     const label = data.persona?.profile?.displayName || data.id || cardId;
     showToast(`已导入角色卡「${label}」`);
   } catch (err) {
-    if (choice === personaLoadSeq) showError(`导入角色卡失败: ${toErrorMessage(err)}`);
+    if (!signal?.aborted) showError(`导入角色卡失败: ${toErrorMessage(err)}`);
     if (triggerBtn) {
       triggerBtn.disabled = false;
       triggerBtn.textContent = origText || "导入";
@@ -451,21 +403,19 @@ export async function fetchPersonasList(preferredId?: string, refresh = false, c
       if (state.step === "teacher") rememberDesk();
       return;
     }
-    if (await loadPersona(id) !== personaLoadSeq || state.currentId !== id) return;
-    if (state.step === "teacher") switchStep("use");
-    return true;
+    await choosePersona(id);
   } catch (err) {
     if (request !== listRequest) return;
     showError(`加载角色列表失败: ${toErrorMessage(err)}`);
   }
 }
 
-export async function loadPersona(personaId: string, destination?: StudioStep) {
+// Explicit selections own the sequence. An avatar refresh cannot cancel a newer choice.
+export async function loadPersona(personaId: string, select = false) {
   showError("");
-  resetTrajectory();
-  const seq = cancelPersonaSelection();
+  const seq = select ? cancelPersonaSelection() : personaLoadSeq;
   const ac = new AbortController();
-  personaAbortController = ac;
+  if (select) personaAbortController = ac;
   try {
     const res = await fetch(apiUrl(`persona?id=${encodeURIComponent(personaId)}`), {
       signal: ac.signal,
@@ -473,52 +423,33 @@ export async function loadPersona(personaId: string, destination?: StudioStep) {
     const data = await res.json();
     if (seq !== personaLoadSeq) return;
     if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
-
     const persona: PersonaDetail = data.persona;
     if (persona?.id !== personaId) throw Error("返回的伙伴与所选伙伴不符。");
-    if (state.step === "teacher" && !state.personas.some(p => p.id === personaId)) return;
+    if (!state.personas.some(p => p.id === personaId)) return;
+    if (select) {
+      closeInspector();
+      closeEditor(undefined, false);
+    } else if (state.currentId !== personaId) return;
     if (state.currentId !== personaId) {
       leaveStage();
-      if (state.step === "use") switchComposer(personaId);
       state.osToggleIds.clear();
       state.budget = null;
       const cost = document.getElementById("topbar-budget-text");
       if (cost) cost.textContent = "今日 —";
       state.chat = null;
-      renderUseChatStream("clear");
+      cancelArchiveLoad();
+      state.archive = null;
+      state.archivePersonaId = personaId;
     }
     state.currentId = personaId;
     state.persona = persona;
-
-    const select = selectById("companion-select");
-    if (select) select.value = personaId;
-
-    refreshHeader();
-    renderCompanionDropdown();
-
-    if (state.identityMode === "edit") {
-      populateIdentityFormFromPersona(persona);
+    const dropdown = selectById("companion-select");
+    if (dropdown) dropdown.value = personaId;
+    renderModelSelector();
+    if (!select) {
+      refreshHeader();
+      renderCompanionDropdown();
     }
-
-    renderTrainView();
-    cancelArchiveLoad();
-    state.archive = null;
-    state.archivePersonaId = personaId;
-    state.editingSceneId = null;
-    renderMemoryDrawer();
-    const drawer = document.getElementById("memory-drawer");
-    if (drawer && drawer.style.display !== "none") {
-      void loadPersonaArchive(personaId);
-    }
-    renderWorkspaceBar();
-    if (destination !== "budget") refreshCurrentSpending();
-    if (state.step === "origin") void loadOrigin();
-    if (state.step === "trajectory") void loadTrajectory();
-    if (state.step === "world") {
-      await loadWorldConfig();
-      if (seq !== personaLoadSeq) return;
-    }
-    if (state.step === "use") void loadChatSession(personaId);
     return seq;
   } catch (err) {
     if (ac.signal.aborted || seq !== personaLoadSeq) return;
@@ -526,128 +457,57 @@ export async function loadPersona(personaId: string, destination?: StudioStep) {
   }
 }
 
-/* ============================================================================
- * STEP 1: CREATE / IDENTITY (4 Essential Fields)
- * ========================================================================== */
-
-export function setIdentityMode(mode: IdentityMode): void {
+function setIdentityMode(mode: IdentityMode) {
   state.identityMode = mode;
-  document.getElementById("btn-mode-edit")?.classList.toggle("active", mode === "edit");
-  document.getElementById("btn-mode-create")?.classList.toggle("active", mode === "create");
-
-  const idInput = inputById("input-persona-id");
-  const nameInput = inputById("input-persona-name");
-  const ownerInput = inputById("input-persona-owner");
-  const heading = document.getElementById("identity-heading");
-  const nextBtn = document.getElementById("btn-identity-to-train");
-  const saveBtn = document.getElementById("btn-save-identity");
-
-  if (mode === "create") {
-    if (idInput) idInput.removeAttribute("readonly");
-    if (heading) heading.textContent = "新建角色";
-    if (nextBtn) nextBtn.textContent = "创建并进入下一步";
-    if (saveBtn) saveBtn.style.display = "none";
-
-    if (nameInput) nameInput.value = "";
-    if (idInput) idInput.value = "";
-    if (ownerInput) ownerInput.value = "主人";
-    state.pendingCreateAvatarDataUrl = null;
-    const av = imgById("identity-avatar-preview");
-    if (av) av.src = "./icon.svg";
-  } else {
-    if (idInput) idInput.setAttribute("readonly", "readonly");
-    if (heading) heading.textContent = "基础身份";
-    if (nextBtn) nextBtn.textContent = "下一步";
-    if (saveBtn) saveBtn.style.display = "inline-flex";
-    if (state.persona) populateIdentityFormFromPersona(state.persona);
-  }
-  const editBtn = document.getElementById("btn-mode-edit");
-  if (editBtn) {
-    editBtn.style.display = state.personas.length === 0 ? "none" : "";
-  }
+  const create = mode === "create";
+  const p = create ? null : state.persona;
+  const id = inputById("input-persona-id")!;
+  id.readOnly = !create;
+  id.value = p?.id ?? "";
+  inputById("input-persona-name")!.value = p?.profile?.displayName || p?.profile?.name || p?.id || "";
+  inputById("input-persona-owner")!.value = String(p?.profile?.owner || "主人");
+  imgById("identity-avatar-preview")!.src = p?.avatarDataUrl || "./icon.svg";
+  state.pendingCreateAvatarDataUrl = null;
+  document.getElementById("btn-identity-to-train")!.hidden = !create;
+  document.getElementById("btn-save-identity")!.hidden = create;
   renderPersonaCardsSection();
 }
 
-export function populateIdentityFormFromPersona(p: PersonaDetail | null | undefined): void {
-  if (!p || !p.profile) return;
-  const prof = p.profile;
-  const nameInput = inputById("input-persona-name");
-  const idInput = inputById("input-persona-id");
-  const ownerInput = inputById("input-persona-owner");
-  if (nameInput) nameInput.value = prof.displayName || prof.name || p.id;
-  if (idInput) idInput.value = p.id;
-  if (ownerInput) ownerInput.value = String(prof.owner || "主人");
-
-  // Populate progressive traits fields in Step 2 (Train)
-  const sumEl = textAreaById("input-persona-summary") || inputById("input-persona-summary");
-  const toneEl = inputById("input-persona-tone");
-  const traitsEl = textAreaById("input-persona-traits") || inputById("input-persona-traits");
-  if (sumEl) sumEl.value = String(prof.summary || "");
-  if (toneEl) toneEl.value = String(prof.tone || "");
-  if (traitsEl) {
-    const traitsObj = (prof.traits && typeof prof.traits === "object" ? prof.traits : {}) as Record<string, unknown>;
-    traitsEl.value = Object.values(traitsObj).map(String).join("\n");
-  }
-
-  const av = imgById("identity-avatar-preview");
-  if (av) av.src = p.avatarDataUrl || "./icon.svg";
-}
-
-export async function saveOrCreateIdentity(nextStepAfter: StudioStep | null): Promise<void> {
-  const name = (inputById("input-persona-name")?.value || "").trim();
-  const id = (inputById("input-persona-id")?.value || "").trim();
-  const owner = (inputById("input-persona-owner")?.value || "").trim() || "你";
-
-  if (!name) {
-    showError("请填写「对方是谁」");
-    return;
-  }
-
-  const choice = cancelPersonaSelection();
+export async function saveOrCreateIdentity() {
+  if (!editing("step-create")) return;
+  const signal = editorSignal();
+  const create = state.identityMode === "create";
+  const name = inputById("input-persona-name")!.value.trim();
+  const id = create ? inputById("input-persona-id")!.value.trim() : state.currentId;
+  const owner = inputById("input-persona-owner")!.value.trim() || "你";
+  if (!name) return showError("请填写「伙伴名字」");
+  if (!id) return showError("请填写「伙伴 ID」");
+  const button = document.getElementById(create ? "btn-identity-to-train" : "btn-save-identity") as HTMLButtonElement;
+  button.disabled = true;
   try {
-    if (state.identityMode === "create") {
-      if (!id) {
-        showError("请填写「对方 ID」");
-        return;
-      }
-      const res = await fetch(apiUrl("persona/create"), {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          id,
-          name,
-          owner,
-          projectId: CURRENT_PROJECT_ID,
-          avatarDataUrl: state.pendingCreateAvatarDataUrl || undefined,
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
-      await fetchPersonaCards();
-      if (!await fetchPersonasList(data.persona.id, false, choice)) return;
-      setIdentityMode("edit");
-      showToast(`已创建角色 ${name}`);
-    } else {
-      const res = await fetch(apiUrl("persona/profile"), {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          id: state.currentId,
-          displayName: name,
-          owner,
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
-      if (!await fetchPersonasList(state.currentId, false, choice)) return;
-      showToast("基础身份已保存");
+    const res = await fetch(apiUrl(create ? "persona/create" : "persona/profile"), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(create
+        ? { id, name, owner, projectId: CURRENT_PROJECT_ID, avatarDataUrl: state.pendingCreateAvatarDataUrl || undefined }
+        : { id, displayName: name, owner }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+    if (create) void fetchPersonaCards();
+    void fetchPersonasList(undefined, true);
+    if (signal?.aborted) return;
+    if (!create && data.persona?.id === state.currentId) {
+      state.persona = data.persona;
+      renderModelSelector();
+      refreshHeader();
     }
-
-    if (nextStepAfter) {
-      switchStep(nextStepAfter);
-    }
+    closeEditor("step-create");
+    showToast(create ? `已创建角色 ${name}` : "基础身份已保存");
   } catch (err) {
-    if (choice === personaLoadSeq) showError(toErrorMessage(err));
+    if (!signal?.aborted) showError(toErrorMessage(err));
+  } finally {
+    button.disabled = false;
   }
 }
 

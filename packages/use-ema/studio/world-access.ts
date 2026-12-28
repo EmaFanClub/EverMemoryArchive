@@ -1,4 +1,4 @@
-import { apiUrl, showError } from "./state.js";
+import { apiUrl, editing, showError } from "./state.js";
 type Row = {
   id: string;
   world: string;
@@ -30,6 +30,16 @@ let signature = "",
   timer: number | undefined,
   epoch = 0,
   busy = false;
+
+export function stopAccess() {
+  ++epoch;
+  window.clearTimeout(timer);
+  busy = false;
+  signature = "";
+  const block = document.getElementById("world-access");
+  if (block) { block.hidden = true; block.replaceChildren(); }
+}
+
 async function call(body?: unknown): Promise<Row[]> {
   const response = await fetch(apiUrl("access/worlds"), {
     method: body ? "POST" : "GET",
@@ -68,18 +78,22 @@ function entry(row: Row) {
     b.className = "btn btn-secondary btn-sm";
     b.textContent = name;
     b.addEventListener("click", async () => {
-      if (busy) return;
+      if (busy || !b.isConnected || !editing("step-world")) return;
       busy = true;
-      ++epoch;
+      const id = ++epoch;
+      window.clearTimeout(timer);
       b.disabled = true;
       try {
-        render(await call({ id: row.id, action, duration }));
+        const rows = await call({ id: row.id, action, duration });
+        if (id === epoch && editing("step-world")) render(rows);
       } catch (e) {
-        showError(e instanceof Error ? e.message : "操作未生效");
+        if (id === epoch && editing("step-world")) showError(e instanceof Error ? e.message : "操作未生效");
       } finally {
-        busy = false;
-        b.disabled = false;
-        void refreshAccess();
+        if (id === epoch) {
+          busy = false;
+          b.disabled = false;
+          void refreshAccess();
+        }
       }
     });
     buttons.appendChild(b);
@@ -127,22 +141,20 @@ function render(rows: Row[]) {
 }
 export async function refreshAccess() {
   const block = document.getElementById("world-access");
-  if (!block || busy) return;
+  if (!block || busy || !editing("step-world")) return;
   if (timer) clearTimeout(timer);
   const id = ++epoch;
   try {
     const rows = await call();
-    if (id === epoch && !busy) render(rows);
+    if (id === epoch && editing("step-world")) render(rows);
   } catch {
-    if (id === epoch) {
+    if (id === epoch && editing("step-world")) {
       signature = "";
       block.hidden = false;
       block.textContent = "访问权限 · 暂时无法连接，稍后自动重试。";
     }
   } finally {
-    if (id === epoch && !busy)
-      timer = window.setTimeout(() => {
-        if (document.getElementById("step-world")?.style.display !== "none") void refreshAccess();
-      }, 4200);
+    if (id === epoch && editing("step-world"))
+      timer = window.setTimeout(() => void refreshAccess(), 4200);
   }
 }

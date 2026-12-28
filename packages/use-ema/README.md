@@ -12,25 +12,31 @@ UseEma runs inside Penguin. It owns one attached World process (one Hub, all ins
 1. As the administrator, set a default chat model in the default project. For autonomous turns,
    set its input, cached input and output prices. No model is called by opening Studio.
 2. Install @penguinharness/use-ema on the default Agent. On first use, **EMA Studio** shows **Ema**.
-   Open **修改** next to the input box to create a companion or set up speech. The same menu
-   is available in companion chats. Companion settings apply to the current companion.
-   In Ema’s chat, choose which companion to edit if there is more than one.
-   An open-ended request to Ema uses a model. For example: *Create Mira, who likes walking.
+   Choose **修改 → 创建伙伴** to open a form at the end of the current chat.
+   In a companion’s chat, **修改** edits that companion’s settings. In Ema’s chat,
+   pick a companion if you have several. Opening a card does not post a message or switch chats.
+   You can also ask Ema to help. This uses a model. For example: *Create Mira, who likes walking.
    Call me Rain. Use Studio only and keep autonomous turns paused.* When Penguin asks for
    approval, review the operation and its arguments, then allow it once or decline.
-3. Pick Mira in the sidebar. Open **查看** at the top right of her chat for today’s spending,
-   memory archives, activity history, daily routine, World status, training records and saved reflections.
+3. Pick Mira in the sidebar. Use **查看** at the top right of her chat to open a dialog with
+   her spending, memory archives, activity history, daily routine, World status or training records.
+   The amount at the top opens the same spending dialog.
+   **显示已留感想** toggles saved reflections locally.
    Select **Ema** in the sidebar or **问 Ema** at the top to switch back. Chats share one
    input box but keep separate drafts in this tab.
    Messages to Ema do not trigger a companion turn, enter her memory or reveal live thoughts.
 4. To let Mira live while Room is closed, agree on her daily and monthly allowance and
-   authorize autonomous turns. The amount at the top opens the selected companion's dashboard.
+   authorize autonomous turns.
    QQ and Room are separate installations. Neither is a prerequisite for Studio or autonomous activity.
 
+A **对话模型** override applies only to the selected companion in this project. Choose
+**跟随角色** to clear it without changing Ema’s model or the companion’s defaults.
+
 For optional speech, the administrator can open **修改 → 设置语音** from a local or HTTPS
-Studio page. Enter the shared MiniMax key there, not in chat. Ask Ema to set a **public
-voice ID** for one companion. This neither synthesizes audio nor sets a global default.
-The dialog only removes credentials it created. Maintain external key files or mixed voices
+Studio page. Enter the shared MiniMax key in the settings form, never in a message.
+Ask Ema to set a **public voice ID** for one companion. This neither synthesizes audio
+nor sets a global default.
+Studio can remove only credentials it created. Maintain external key files or mixed voices
 where they were configured.
 
 ## Setup with Ema
@@ -46,9 +52,9 @@ In Ema’s **修改** menu, **请 Ema 协助** drafts a request to change a comp
 pause or resume autonomous activity. Like **试试这句话**, it does not send the draft or
 authorize the change.
 
-Ema’s replies can link directly to a form, companion settings or a spending dashboard.
-Opening a tool from a menu or a reply neither calls a model nor saves changes. Some pages
-also let you edit settings. Autonomous activity and speech synthesis may incur separate charges.
+Buttons in Ema’s replies open the same settings cards and spending dialog as the menus.
+Opening either does not call a model or save changes. Autonomous activity and speech
+synthesis may incur separate charges.
 
 - `penguin ema setup inspect` — list companions and mounted adapters. Inspect one with
   `penguin ema setup inspect qqbot`. No outbound probes, messages or synthesis.

@@ -2,7 +2,6 @@ import type { AppState } from "./types.js";
 
 export const state: AppState = {
   step: "teacher",
-  personaSubTab: "create",
   identityMode: "edit",
   createTemplate: "",
   personas: [],
@@ -22,11 +21,20 @@ export const state: AppState = {
   archiveTab: "memory",
   archiveRequestSeq: 0,
   archiveAbortController: null,
-  editingSceneId: null,
   budget: null,
   budgetMode: "allowance",
   activitySummary: null,
 };
+
+export function editing(id?: string) {
+  const card = document.getElementById("studio-editor");
+  return !!card && !card.hidden && (!id || card.contains(document.getElementById(id)));
+}
+
+export function inspecting(id?: string) {
+  const dialog = document.querySelector<HTMLDialogElement>("#studio-inspector");
+  return !!dialog?.open && (!id || dialog.contains(document.getElementById(id)));
+}
 
 export function resolveCurrentProjectId(): string {
   const pathname = window.location.pathname || "";
