@@ -29,7 +29,7 @@ type Forecast = {
   next?: Association;
   draining?: Promise<void>;
   flight?: Promise<void>;
-  input?: string;
+  reading?: { input:string; limit:AbortSignal };
   question?: Promise<string>;
   cancel: AbortController;
 };
@@ -54,12 +54,12 @@ async function associate(slot:Forecast, job:Association) {
     }
   };
   const positions=await job.plan((...args)=>{
-    slot.input=signature(args);
-    return job.request(deadline(slot,job.signal),validate,job.trigger,...args);
+    slot.reading={input:signature(args),limit:deadline(slot,job.signal)};
+    return job.request(slot.reading.limit,validate,job.trigger,...args);
   });
-  if (!positions.length || !slot.input) return;
+  if (!positions.length || !slot.reading || slot.reading.limit.aborted) return;
   validate();
-  const selection={input:slot.input,positions};
+  const selection={input:slot.reading.input,positions};
   if (job.state==="committed") slot.selection=selection;
   else job.selection=selection;
 }
@@ -77,7 +77,7 @@ function drain(slot:Forecast, idle=false) {
   slot.next=undefined;
   slot.flight=associate(slot,job).catch(()=>{}).finally(()=>{
     slot.flight=undefined;
-    slot.input=undefined;
+    slot.reading=undefined;
     drain(slot);
   });
 }
@@ -96,7 +96,7 @@ export class MemoryReaders {
       slot.session=session;
       slot.next=undefined;
       slot.selection=undefined;
-      slot.input=undefined;
+      slot.reading=undefined;
     }
     return slot;
   }
@@ -181,10 +181,12 @@ export function memoryReader(readers:MemoryReaders, dataRoot:string, cfg:EmaGlob
       slot.next=undefined;
       if (ready?.input===input) return JSON.stringify(ready.positions);
       const limit=deadline(slot,signal);
-      // Join only a running prediction, never a drain waiting for this turn.
-      const previous=slot.input && slot.flight;
-      const join=previous && Promise.race([previous,aborted(limit,previous)]);
-      if (slot.input===input) {
+      // An expired prediction cannot supplement another question. Keep its
+      // flight for settlement and same-input serialization, not for this wait.
+      const {reading,flight}=slot, same=reading?.input===input;
+      const until=reading && !same ? AbortSignal.any([limit,reading.limit]) : limit;
+      const join=reading && flight && Promise.race([flight,aborted(until,flight)]);
+      if (same) {
         await join;
         // A failed, empty or cancelled prediction cannot answer this turn.
         if (!limit.aborted && slot.selection?.input===input) return JSON.stringify(slot.selection.positions);

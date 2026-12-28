@@ -964,9 +964,10 @@ it("cancels and settles a live reader on failed actor preflight without lending 
   expect(f.chat().actorSession).toEqual(cursor);
 });
 
-it.each(["queued","ready","empty","join","busy"])("prioritizes a recent gap over an older prediction: %s",async mode=>{
+it.each(["queued","ready","empty","join","busy","expired","expiring"])("prioritizes a recent gap over an older prediction: %s",async mode=>{
   const gate=Promise.withResolvers<void>();
-  const waiting=mode==="busy" || mode==="join";
+  const background=mode==="expired" || mode==="expiring" ? readerDeadline() : undefined;
+  const waiting=mode==="busy" || mode==="join" || !!background;
   const {f,pick,input,context,charge,selections,observe}=memoryFixture(false,true,40,
     waiting?gate.promise:Promise.resolve());
   // The new exchange fits the first window, but not the smaller allocation of the next task.
@@ -982,6 +983,8 @@ it.each(["queued","ready","empty","join","busy"])("prioritizes a recent gap over
     await prior;
     await vi.waitFor(()=>expect(pick).toHaveBeenCalledOnce());
   }
+  background?.timer.mockRestore();
+  if(mode==="expired")background!.expire();
   const deadline=waiting?readerDeadline():undefined;
   selections[mode==="queued"?0:1]=mode==="empty"?[]:[target];
   // Enqueue before the first commit on purpose: the pending prefetch is
@@ -994,25 +997,38 @@ it.each(["queued","ready","empty","join","busy"])("prioritizes a recent gap over
     const turn=await runForeground(ctx,{frame,audience,batch,prompt:question.content});
     turn.commit(chat=>chat.messages.push(...batch.map(m=>receivedMessage(m,Date.now()))));
   },f.dir);
+  let closing:Promise<void>|undefined;
   try {
     if(deadline){
-      // The earlier prediction is still blocked. The actual question can
-      // finish independently, but neither read can submit an Actor task.
+      // A live older answer could still correct this one. An expired one
+      // cannot, even if its stream hasn't returned the usage report yet.
       await vi.waitFor(()=>expect(charge()?.count).toBe(1));
       expect(pick).toHaveBeenCalledTimes(2);
-      expect(f.tasks).toHaveLength(1);
-      if(mode==="busy")deadline.expire();
+      if(mode!=="expired")expect(f.tasks).toHaveLength(1);
+      if(background){
+        background.expire();
+        await vi.waitFor(()=>expect(f.tasks).toHaveLength(2));
+        expect(pick.mock.calls.map(([req])=>req.signal?.aborted)).toEqual([true,false]);
+      }else if(mode==="busy")deadline.expire();
       else gate.resolve();
     }
     await Promise.all([prior,next]);
     if(deadline)expect(deadline.timer.mock.calls.filter(([ms])=>ms===8000)).toHaveLength(1);
     expect(f.tasks[0].text).toContain(fact);
     expect(f.tasks[1].text.includes(fact)).toBe(mode!=="empty");
-    expect(f.tasks[1].text.includes("白鹭湖")).toBe(mode!=="queued" && mode!=="busy");
+    expect(f.tasks[1].text.includes("白鹭湖")).toBe(mode!=="queued" && mode!=="busy" && !background);
+    if(background){
+      expect(charge()?.count).toBe(1);
+      let closed=false;
+      closing=f.owner.actors.readers.dispose().then(()=>{closed=true;});
+      await new Promise<void>(resolve=>setImmediate(resolve));
+      expect(closed).toBe(false);
+    }
     if(mode==="busy")expect(pick.mock.calls[0][0].signal!.aborted).toBe(false);
     expect(JSON.stringify(pick.mock.calls.at(-1)![0].messages)).toMatch(/眼前：[^"]*Reader：从哪站上车？/);
   } finally {
     gate.resolve();
+    await Promise.all([next,closing]);
   }
   await new Promise<void>(resolve=>setImmediate(resolve));
   if(mode==="busy"){

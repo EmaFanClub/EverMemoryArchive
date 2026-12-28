@@ -20,7 +20,7 @@
 
 ## 换了现场如何接续
 
-**换了现场，普通回合仍可沿用同一个模型会话。** [Room 私聊、一次观察和 QQ 来信](../../packages/use-ema/tests/actor-observation.spec.ts#L1357)是三个任务。默认入口下，只要绑定不变、原会话空闲可用，宿主就把它们交给同一个 Penguin 会话。每次仍要交代当前现场和许可；从旧档[只补入](../../packages/use-ema/src/services/actor-runner.ts#L179)新增对话、迟到的回执和[这次想起的原话](memory.md#微做梦)。需要新会话时，从角色自己的[近期记录](memory.md#近期对话的选取)接起。
+**换了现场，普通回合仍可沿用同一个模型会话。** [Room 私聊、一次观察和 QQ 来信](../../packages/use-ema/tests/actor-observation.spec.ts#L1373)是三个任务。默认入口下，只要绑定不变、原会话空闲可用，宿主就把它们交给同一个 Penguin 会话。每次仍要交代当前现场和许可；从旧档[只补入](../../packages/use-ema/src/services/actor-runner.ts#L179)新增对话、迟到的回执和[这次想起的原话](memory.md#微做梦)。需要新会话时，从角色自己的[近期记录](memory.md#近期对话的选取)接起。
 
 | 交谈现场 | 上下文怎样接续 | 另行核实的事 |
 | --- | --- | --- |
@@ -64,10 +64,10 @@
 | --- | --- | --- |
 | [`sendPersonaChatMessage`](../../packages/use-ema/src/studio-chat.ts) 处理工坊与 Room 的私聊 | 来信和 `post` 选定的答复成对提交；[未发言就记空回复](../../packages/use-ema/tests/actor-observation.spec.ts#L545)。有回合编号时，完成标记与这对消息、游标一起提交 | Room 先收到[本轮选定的动作](../../packages/use-ema/src/studio-chat.ts#L159)时，仍须核验现场。看到点头不代表答复已经提交 |
 | [`worldTurn`](../../packages/use-ema/src/services/world-dispatch.ts) 处理 World 来信、延迟或空闲唤醒 | 正常结束时，来信[逐条保留署名](../../packages/use-ema/src/services/world-dispatch.ts#L52)，连同原频道确认的发言和游标一起提交。唤醒不伪造来信 | 宿主收到首条确认或得知发送结果不明，就[通知输入队列](../../packages/use-ema/src/services/world-dispatch.ts#L98)。停止重试不等于确认发送 |
-| [`runObservation`](../../packages/use-ema/src/services/actor-runner.ts) 处理来访、变化或定时观察 | 不补来信，可以只更新游标 | [当面发言](../../packages/use-ema/tests/actor-observation.spec.ts#L1482)须由原客户端确认展示；设备草稿在提交后还要重新核验 |
+| [`runObservation`](../../packages/use-ema/src/services/actor-runner.ts) 处理来访、变化或定时观察 | 不补来信，可以只更新游标 | [当面发言](../../packages/use-ema/tests/actor-observation.spec.ts#L1498)须由原客户端确认展示；设备草稿在提交后还要重新核验 |
 | [`prepareWorldDelivery`](../../packages/use-ema/src/services/chat-session.ts) 返回的回调收到设备确认 | 核对发送时的会话代次，单独追加已确认的发言，不开启新任务，不推进前台游标 | [主动联系 QQ](world.md#qq-来信与主动联系)时，设备投递结果不明不自动补发 |
 
-[`runForeground`](../../packages/use-ema/src/services/actor-runner.ts) 将任务结果交给发起方提交。宿主按世界、频道和平台消息编号去重。[事件流里看似成功的工具输出](../../packages/use-ema/tests/actor-observation.spec.ts#L1437)不能替代发送回执，[角色的私语](memory.md#角色的私有表达)也不算对外发言。
+[`runForeground`](../../packages/use-ema/src/services/actor-runner.ts) 将任务结果交给发起方提交。宿主按世界、频道和平台消息编号去重。[事件流里看似成功的工具输出](../../packages/use-ema/tests/actor-observation.spec.ts#L1453)不能替代发送回执，[角色的私语](memory.md#角色的私有表达)也不算对外发言。
 
 ## 游标与传输
 
