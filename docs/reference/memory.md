@@ -56,23 +56,23 @@
 [`microDream`](../../packages/ema/src/cognition/memory-association.ts) 从新到旧找[近期对话](memory.md#近期对话的选取)没带入的原话。先按每条写全日期和来源的篇幅排出一份 16 KiB 以内的目录，[放得下整条原话](../../packages/ema/tests/actor-turn.spec.ts#L513)才算有候选。已带入的近 72 小时原话仅作背景。**已有的原话直接用。没有候选，不发起新选取。** 目录里有可选的近 30 天原话，才算这段时间有缺口。[补入更多候选](../../packages/ema/tests/actor-turn.spec.ts#L450)不会让原本不等的前台改为等待。
 
 - **观察中选中了变化。** [执行端接单时](../../packages/use-ema/tests/actor-observation.spec.ts#L803)，后台就可以用这次变化找回旧事，不必等角色说完或做完。候选不限于近 30 天。观察不等结果，也不往已经送出的任务里追加原话。
-- **收到文字来信，近 30 天有缺口。** 宿主根据[本轮来信](../../packages/use-ema/tests/actor-observation.spec.ts#L900)选取原话，也能选中更早的旧事。同时可以[准备角色会话](actor.md#前台回合的状态机)，等本轮输入齐备才发任务。
-- **收到文字来信，只有更早的候选。** 前台不等。[交谈提交后](../../packages/use-ema/src/services/actor-runner.ts#L252)，宿主等该角色的[前台队列空闲](../../packages/use-ema/src/services/chat-session.ts#L66)，用已提交的来信和她这轮已确认的发言选取。你说「我想起了那次[归还孔雀蓝折伞](../../packages/use-ema/tests/actor-observation.spec.ts#L1822)的事。」这句是线索。若后台选中了四十天前改约到钟亭的原话，你接着问「最后约在哪？」时她才可能用上。后来的追问没有参与这次选择，找回的原话也不能改变刚才的答复。
+- **收到文字来信，近 30 天有缺口。** 先看已有结果能否复用。若还需要按[本轮来信](../../packages/use-ema/tests/actor-observation.spec.ts#L900)另选一次，能[直接带齐](memory.md#回忆的边界)就省去这次请求；否则由模型选，也可以选中更早的旧事。同时可以[准备角色会话](actor.md#前台回合的状态机)，等本轮输入齐备才发任务。
+- **收到文字来信，只有更早的候选。** 前台不等。[交谈提交后](../../packages/use-ema/src/services/actor-runner.ts#L256)，宿主等该角色的[前台队列空闲](../../packages/use-ema/src/services/chat-session.ts#L66)，用已提交的来信和她这轮已确认的发言选取。你说「我想起了那次[归还孔雀蓝折伞](../../packages/use-ema/tests/actor-observation.spec.ts#L1822)的事。」这句是线索。若后台选中了四十天前改约到钟亭的原话，你接着问「最后约在哪？」时她才可能用上。后来的追问没有参与这次选择，找回的原话也不能改变刚才的答复。
 
-**先前想到的，不一定就是这次问的。** 怜可能已想到「秋游改去白鹭湖」。你问「从哪站上车？」时，关键的是[「下次改从柳桥站上车」](../../packages/use-ema/tests/actor-observation.spec.ts#L967)。近 30 天有缺口时，宿主先核对角色的逻辑会话和绑定。只有它们没变，且[选取指令、完整目录、线索都相同](../../packages/use-ema/tests/actor-observation.spec.ts#L1043)，才可以复用同一次选取。即便来信一字不变，目录里多了一句更正，也要重新选。
+**先前想到的，不一定就是这次问的。** 怜可能已想到「秋游改去白鹭湖」。你问「从哪站上车？」时，关键的是[「下次改从柳桥站上车」](../../packages/use-ema/tests/actor-observation.spec.ts#L967)。近 30 天有缺口时，宿主先核对角色的逻辑会话和绑定。只有它们没变，且[选取指令、完整目录、线索都相同](../../packages/use-ema/tests/actor-observation.spec.ts#L1043)，才可以复用同一次选取。即便来信一字不变，目录里多了一句更正，也不能照用上次的选择。
 
 - **输入相同。** 已有有效结果就直接用；还在选就等这一份。先前的选取失败或没有选中原话，时限内仍能按本次来信选一次。
-- **输入不同。** 本轮选取和先前的联想可以并行。只要那份联想仍有效，前台就会在时限内等它；若它已超时或被撤销，本轮仍获准、输入也已备齐，就不必等它结算用量。本轮有选中的原话，就[优先放进上文](../../packages/ema/tests/actor-turn.spec.ts#L573)。先前的联想只用余量，不挤掉本轮原话和已保留的对话，但仍可能带入无关的话。**本轮没选到时，[只有最近一份后台结果](../../packages/use-ema/tests/actor-observation.spec.ts#L1083)可以代替它。** 重建会话时，这份结果按下述时间范围取舍，可能替换较早的对话。更早的联想仍只用余量。
+- **输入不同。** 确实发出本轮选取请求时，它和先前的联想可以并行。只要那份联想仍有效，前台就会在时限内等它；若它已超时或被撤销，本轮仍获准、输入也已备齐，就不必等它结算用量。本轮有选中的原话，就[优先放进上文](../../packages/ema/tests/actor-turn.spec.ts#L573)。先前的联想只用余量，不挤掉本轮原话和已保留的对话，但仍可能带入无关的话。**本轮没选到时，[只有最近一份后台结果](../../packages/use-ema/tests/actor-observation.spec.ts#L1083)可以代替它。** 重建会话时，这份结果按下述时间范围取舍，可能替换较早的对话。更早的联想仍只用余量。
 
 **后台选好后不唤醒角色。** 发起联想的观察须成功提交，结果才能留给后续回合。宿主暂存用来核对输入的指纹和原话位置。[后续的交谈或观察](../../packages/use-ema/tests/actor-observation.spec.ts#L1126)用 [`recollect`](../../packages/ema/src/cognition/memory-association.ts) 按新快照和当前现场重取原话。没有新线索，不再发起选取，仍能用已有结果。
 
 **能补入多少原话，取决于每条原话的时间和本轮的余量。** 对每份结果，[`fitRecollection`](../../packages/ema/src/cognition/memory-association.ts) [先尝试近 30 天的原话](../../packages/ema/tests/actor-turn.spec.ts#L552)，再尝试更早的。各组内按模型给出的次序取舍，最后按入档顺序呈现。复用会话时，只用新增对话和迟到回执留下的余量。重建时，近 30 天的原话可以替换 72 小时以前的交谈；[更早的原话](../../packages/ema/tests/actor-turn.spec.ts#L532)只能替换 30 天以前的交谈。两者都不占用已留给活动回执的篇幅。[一条也放不下](../../packages/ema/tests/actor-turn.spec.ts#L627)时，原有上文不变。
 
-使用 Penguin 传输和默认项目时，[角色配置](../NATIVE.md)中的 `memory = "actor"` 才启用[这项选择](../../packages/use-ema/src/services/actor-context.ts#L173)，默认的 `standard` 不启用。线索来自[文字来信](../../packages/use-ema/src/services/memory-reader.ts#L123)或[注意力选中的变化](attention.md#提交与消费)。一次性取景、图片、[迟到的附件](../../packages/use-ema/tests/actor-observation.spec.ts#L1292)不发起选择。
+使用 Penguin 传输和默认项目时，[角色配置](../NATIVE.md)中的 `memory = "actor"` 才启用[这项选择](../../packages/use-ema/src/services/actor-context.ts#L188)，默认的 `standard` 不启用。线索来自[文字来信](../../packages/use-ema/src/services/memory-reader.ts#L124)或[注意力选中的变化](attention.md#提交与消费)。一次性取景、图片、[迟到的附件](../../packages/use-ema/tests/actor-observation.spec.ts#L1292)不发起选择。
 
-[`memoryReader`](../../packages/use-ema/src/services/memory-reader.ts) 使用同一模型，不带私语或工具，只接受目录里的位置。没有来信，现场变化也可能增加一次模型调用，用量单列为 `memory_recall`。同一宿主上，每个角色[后台一次只选一份](../../packages/use-ema/tests/actor-observation.spec.ts#L1178)，忙时仅保留最新待办。前台最多另选一次，不等排队中的待办。等待已经开始的联想和本轮选取，共用[8 秒取消时限](../../packages/use-ema/src/services/memory-reader.ts#L38)。任务发出后，不再追加迟到的原话。后台排队不计入时限，整轮也不保证在 8 秒内结束。
+[`memoryReader`](../../packages/use-ema/src/services/memory-reader.ts) 使用同一模型，不带私语或工具，只接受目录里的位置。没有来信，现场变化也可能增加一次模型调用，用量单列为 `memory_recall`。同一宿主上，每个角色[后台一次只选一份](../../packages/use-ema/tests/actor-observation.spec.ts#L1178)，忙时仅保留最新待办。前台最多另选一次，不等排队中的待办。等待已经开始的联想和本轮选取，共用[8 秒取消时限](../../packages/use-ema/src/services/memory-reader.ts#L39)。任务发出后，不再追加迟到的原话。后台排队不计入时限，整轮也不保证在 8 秒内结束。
 
-未补入的位置只在进程内暂存，重启、重置会话或更换绑定后不沿用。补入的位置随[会话游标](actor.md#游标与传输)一起提交。复用模型会话时，游标保留最近 [2,048 个位置](../../packages/ema/src/cognition/memory-association.ts#L17)，换频道也不重送这些原话。[句柄失效或断流后没有可用句柄](../../packages/use-ema/tests/actor-observation.spec.ts#L850)时，同一逻辑会话仍可用已就绪的位置重建上文。
+未补入的位置只在进程内暂存，重启、重置会话或更换绑定后不沿用。补入的位置随[会话游标](actor.md#游标与传输)一起提交。复用模型会话时，游标保留最近 [2,048 个位置](../../packages/ema/src/cognition/memory-association.ts#L17)，换频道也不重送这些原话。即使新建会话能[带齐原话](memory.md#回忆的边界)，沿用句柄时也要核实[所有额外位置都在这个句柄的 `recalled` 里](../../packages/use-ema/src/services/actor-context.ts#L67)，才能只送正常增量，省去这次选取。[句柄失效或断流后没有可用句柄](../../packages/use-ema/tests/actor-observation.spec.ts#L850)时，同一逻辑会话仍可用已就绪的位置重建上文。
 
 ## 近期对话的选取
 
@@ -101,11 +101,15 @@
 
 ## 回忆的边界
 
-**托管角色每轮的身份和记忆共用一份篇幅。** 默认 [32 KiB](../../packages/ema/src/cognition/actor-memory.ts#L117)，宿主[显式指定上限](../../packages/use-ema/src/services/actor-context.ts#L40)时以 `ceiling` 为准，[可以更小也可以更大](../../packages/use-ema/tests/actor-observation.spec.ts#L747)。先扣除身份占用的 UTF-8 字节，剩下的才供本轮记忆使用。
+**托管角色每轮的身份和记忆共用一份篇幅。** 默认 [32 KiB](../../packages/ema/src/cognition/actor-memory.ts#L117)，宿主[显式指定上限](../../packages/use-ema/src/services/actor-context.ts#L40)时以 `ceiling` 为准，[可以更小也可以更大](../../packages/use-ema/tests/actor-observation.spec.ts#L747)，不会自动放宽。先扣除身份占用的 UTF-8 字节，剩下的才供本轮记忆使用。
 
 [相邻记录](../../packages/ema/src/cognition/actor-memory.ts#L125)的日期和来源相同时只写一次，听到的话与自己说过的话分开列。[场景摘要和事实](../../packages/ema/src/cognition/actor-memory.ts#L354)合计最多占 [4 KiB](../../packages/ema/src/cognition/actor-memory.ts#L307)。[上文放不下](../../packages/ema/src/cognition/actor-turn.ts#L112)时优先保留最近的交谈；单条太长也可能只带入节选。取舍不改写原档。
 
-**选取原话是一次独立请求。** 除了固定指令，输入包括最多 16 KiB 的目录和最多 1,024 个字符的线索。[`prepareMicroDream`](../../packages/ema/src/cognition/memory-association.ts) 用当时的快照备好这些材料和可选位置，后台不必带着整个现场或聊天档排队。
+**能带齐原话时，按需扩大窗口。** 没有显式上限、近 30 天的缺口需要另发选取请求时，宿主在获准后、发出前先按新建会话试装。既要保留本轮已有的对话、场景和活动回执，又要[完整放下其余可用原话](../../packages/ema/src/cognition/actor-turn.ts#L164)。能做到这两点，才可以省去选取，不再等另一份联想。
+
+对比本轮尚未补入旧事和带齐原话后的两份上文，增加的 UTF-8 字节数不能超过省下的[选取指令、目录、分隔符和线索](../../packages/use-ema/src/services/memory-reader.ts#L152)的总字节数。默认窗口最多[增加 8 KiB](../../packages/use-ema/src/services/actor-context.ts#L61)，连同身份不超过 40 KiB。原来的选取可能换掉长句，所以不能保证比选取后的正文更短，也不能据此推算 token。
+
+**需要模型选取时，另发一次请求。** 除了固定指令，输入包括最多 16 KiB 的目录和最多 1,024 个字符的线索。[`prepareMicroDream`](../../packages/ema/src/cognition/memory-association.ts) 用当时的快照备好这些材料和可选位置，后台不必带着整个现场或聊天档排队。
 
 多条来信合在一起超长时，[`memoryCue`](../../packages/ema/src/cognition/memory-association.ts) [优先保留最后一条来信](../../packages/ema/tests/actor-turn.spec.ts#L354)。这一条本身就过长时取首尾；她已确认的发言只用剩下的篇幅。线索里完整出现的消息，按入档位置从目录的近期背景中省去。[私聊来回两句都完整时](../../packages/ema/tests/actor-turn.spec.ts#L480)才省去这一对。
 
@@ -115,7 +119,7 @@
 
 **连续联想可以越过邻句。** 你问「谁最后收到了那幅[铜箔画](../../packages/ema/tests/actor-turn.spec.ts#L847)？」目录里有一句她听到的原话：「铜箔画暂存 Juniper 手上。」你没提 Juniper，原话却给了一个新线索。隔了许多句的「Juniper 次日转交阿岚」也可能因此进入候选。人名相同，不能证明转交的就是这幅画。宿主[不会拿这条新候选继续找](../../packages/ema/tests/actor-turn.spec.ts#L866)阿岚的其他消息。模型看完整线索，在同一次请求里取舍，也可以一条不选。
 
-**角色不直接读目录，选中的原话也要有余量才能补入。** 后台选中的要等后续回合。每轮另有[现场事实、来信和行动选项](../../packages/use-ema/src/services/actor-runner.ts#L116)。沿用模型会话时，这些输入、角色的回复和工具结果都可能逐轮累积。单次选取和本轮记忆各有上限，不能据此推算整段会话占了多少上下文。
+**角色不直接读目录，选中的原话也要有余量才能补入。** 后台选中的要等后续回合。每轮另有[现场事实、来信和行动选项](../../packages/use-ema/src/services/actor-runner.ts#L117)。沿用模型会话时，这些输入、角色的回复和工具结果都可能逐轮累积。单次选取和本轮记忆各有上限，不能据此推算整段会话占了多少上下文。
 
 [四天后](../../packages/use-ema/tests/actor-observation.spec.ts#L719)，你们已经在 Room 和工坊又聊了七轮，期间她也向别人发过一句问候。只要篇幅容得下，重建上文时仍能找回「从第三章接着读」。下一轮沿用这个会话，不再重送这段原话。
 
@@ -125,7 +129,7 @@
 
 [离线容量对照](../../scripts/memory-replay.mjs#L105)按标注的正确位置核对重建会话和沿用会话时分别能带入多少原话。前者要同时装下近期对话和刚想起的旧事，后者只补旧事。[月外回放](../CONTINUOUS-MEMORY.md#L121)估算后续回合的容量。[四天前的密集交谈](../CONTINUOUS-MEMORY.md#L138)则用合成来信实际调用选择器做当轮盲测，区分目录里有、实际选中、及时带入。两者都没有测角色能否正确作答。
 
-[阅读灯的离线对照](../CONTINUOUS-MEMORY.md#L103)沿着同一段经历，核对她先后注意到什么、何时多了一次请求、原话在哪一轮进入上文。[旧版一次盲选与见题检索的对照](../CONTINUOUS-MEMORY.md#L51)只测当时能否补齐原话，没有随注意力的变化更新。[会话准备与原话选取](../CONTINUOUS-MEMORY.md#L256)对照等待时间和额外带入的原话。
+[阅读灯的离线对照](../CONTINUOUS-MEMORY.md#L103)沿着同一段经历，核对她先后注意到什么、何时多了一次请求、原话在哪一轮进入上文。[旧版一次盲选与见题检索的对照](../CONTINUOUS-MEMORY.md#L51)只测当时能否补齐原话，没有随注意力的变化更新。[会话准备与原话选取](../CONTINUOUS-MEMORY.md#L256)对照等待时间和额外带入的原话。[冷首轮的记忆窗口](../CONTINUOUS-MEMORY.md#L272)比较固定和按需扩大的代价。
 
 [混合检索与连续联想的对照](../CONTINUOUS-MEMORY.md#L159)固定线索和篇幅，比较各自能带齐哪些原话，又漏了哪些。沿用[连续记忆基线与消融实验](../CONTINUOUS-MEMORY.md)时，还要逐件核对三天内的缺失，一个月内换种说法看她能否自然关联。把「因雨取消」改成「一起看到了」，或换一个没参加的人，检查她是否随事实改变判断。日常谈话中无端翻出旧事，也算问题。
 
@@ -133,6 +137,6 @@
 
 **在线整理读的是角色的聊天档，不是模型的输出流。** 从[历史追踪](../../packages/ema/src/cognition/trace-parser.ts#L180)还原 QQ 发言时，只认同一轮主任务中[调用编号相符](../../packages/ema/tests/grounded-turns.spec.ts#L65)的 `mcp__ema__post` 调用和成功回执。世界、频道和发送条数必须吻合，消息编号与 `sentMessages` 中的正文逐条对应。不能从普通回复、命令参数或 Shell 输出推断她在 QQ 说过什么。
 
-`included` [只列出本轮材料的类别](../../packages/ema/src/cognition/actor-turn.ts#L139)。`dream-telemetry.jsonl` 记录整理开销和[候选索引的抽样校验结果](../../packages/ema/src/dreaming/micro-dream.ts#L460)。两者都不能证明她注意到、用对了哪句话，也不能据此推算她平时会忘掉多少。
+`included` [只列出本轮材料的类别](../../packages/ema/src/cognition/actor-turn.ts#L138)。`dream-telemetry.jsonl` 记录整理开销和[候选索引的抽样校验结果](../../packages/ema/src/dreaming/micro-dream.ts#L460)。两者都不能证明她注意到、用对了哪句话，也不能据此推算她平时会忘掉多少。
 
 在工坊角色页点「问 Teacher」，可以[查询本次运行的整理结果](../../packages/use-ema/src/services/teacher-setup.ts#L183)：最近一次整理是否把场景写入索引，最近一次压缩前后索引有多大、是否采用了新索引。两次记录未必来自同一批交谈。查不到记录，不代表过去没有整理过。

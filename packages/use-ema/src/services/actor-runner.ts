@@ -107,8 +107,9 @@ export async function runForeground(ctx: ActorContext, view: Observation,
     checkGrant();
     view.validate?.();
   }
+  let expanded:ReturnType<typeof memoryView.expand>;
   function render(dream?:MicroDream,active?: ActorSession) {
-    const slice = active || dream ? memoryView.refit(undefined,active,dream) : memoryView;
+    const slice = active || dream ? memoryView.refit(undefined,active,dream) : expanded ?? memoryView;
     if (!slice) throw Error("invalid_binding");
     const known = active && slice.episodeKey && active.episodes === slice.episodeKey;
     const context = known ? slice.recentContext : slice.context;
@@ -170,7 +171,10 @@ export async function runForeground(ctx: ActorContext, view: Observation,
     // runs, but give neither the actor nor its tools an incomplete prompt.
     const pair = read && view.batch?.length && transport.kind==="penguin" ? new AbortController() : undefined;
     const signal = pair && controls.signal ? AbortSignal.any([pair.signal,controls.signal]) : pair?.signal ?? controls.signal;
-    const reading = read?.(chat,now,audience,view.batch ?? [],memoryView.visible,bound,validate,signal);
+    const reading = read?.(chat,now,audience,view.batch ?? [],memoryView.visible,bound,validate,signal,credit=>{
+      expanded = memoryView.expand(credit,chat,now,audience,active);
+      return !!expanded;
+    });
     let used!: typeof cold;
     async function prepare(sessionId?: string) {
       lookup = await reading;

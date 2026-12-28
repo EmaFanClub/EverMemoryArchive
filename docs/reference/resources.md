@@ -37,7 +37,7 @@
 
 ## 插件卸载与等待范围
 
-[`UseEmaPlugin.setup` 登记的 `stop`](../../packages/use-ema/src/index.ts#L304) 在第一次等待前就发起 Room、World 断开和角色停止。[`ActorHost.dispose`](../../packages/use-ema/src/services/actor-host.ts#L224) 撤销工具登记，[取消本宿主的联想请求](../../packages/use-ema/src/services/memory-reader.ts#L104)，等启停任务结束后停止仍存活的角色。即使一项清理失败，插件也等三项都结束，再逆序释放房间绑定、Companion、账本和媒体暂存。这样已发出的请求可以在预算账本关闭前完成记账。
+[`UseEmaPlugin.setup` 登记的 `stop`](../../packages/use-ema/src/index.ts#L304) 在第一次等待前就发起 Room、World 断开和角色停止。[`ActorHost.dispose`](../../packages/use-ema/src/services/actor-host.ts#L224) 撤销工具登记，[取消本宿主的联想请求](../../packages/use-ema/src/services/memory-reader.ts#L105)，等启停任务结束后停止仍存活的角色。即使一项清理失败，插件也等三项都结束，再逆序释放房间绑定、Companion、账本和媒体暂存。这样已发出的请求可以在预算账本关闭前完成记账。
 
 **5 秒是宿主发出强制终止信号前的等待时间。** [`ownChild`](../../packages/use-ema/src/children.ts) 断开 IPC 后等待子进程退出，5 秒未退出就发出 `SIGKILL`。即便父端异常消失，[World](../../packages/use-ema/src/world-main.ts#L185) 和 [Room](../../scripts/expression/room/start.mjs#L497) 也各自监听断开信号，进入清理时另设 3 秒的退出计时器。两者都不限制宿主中所有清理任务的总耗时。
 

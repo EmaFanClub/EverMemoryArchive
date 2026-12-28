@@ -45,13 +45,28 @@ export function assembleActorTurn(
     return grant?.source === binding.source && grant.key === binding.key;
   };
   return { identity, experience:frame.experience, fence:binding.source, valid,
-    ...projection(frame,event,now,budget,log,audience,valid) };
+    ...projection(frame,event,now,budget,log,audience,valid,options.ceiling===undefined) };
 }
 
 // Installed and standalone actors refit the same snapshot for a resumed
 // session or the cold fallback, without asking the model a second time.
 function projection(frame:ActorFrame, event:ActorEvent, now:number, budget:number,
-  log?:PersonaChatSession, audience?:ActorAudience, valid?:()=>boolean) {
+  log?:PersonaChatSession, audience?:ActorAudience, valid?:()=>boolean, elastic=true) {
+  const {complete,...direct}=actorProjection(frame,event,budget);
+  function expand(credit:number, chat:PersonaChatSession, readAt:number, to:ActorAudience|undefined, active?:ActorSession) {
+    if (!elastic || chat!==log || (active && !active.recalled?.length)) return;
+    if (to?.world!==audience?.world || to?.channel!==audience?.channel || to?.scope!==audience?.scope) return;
+    // Only the context changes. The identity has already been charged to
+    // the 32 KiB budget; neither it nor the rest of this task is rebuilt.
+    const limit=Math.min(budget+8*1024,Buffer.byteLength(direct.context)+credit);
+    // Studio can have prepared this frame before a new row became eligible.
+    const full=complete(chat,readAt,to,limit);
+    if (!full?.recalled.length) return;
+    // Never infer delivery from 'seen'. On a live handle, every additional
+    // position must already be suppressed by its actual recall cursor.
+    if (active && !full.recalled.every(i=>active.recalled?.includes(i))) return;
+    return full;
+  }
   function refit(room=budget, active?:ActorSession, dream?:MicroDream) {
     if (valid && !valid()) return;
     const limit=Math.min(room,budget);
@@ -62,7 +77,7 @@ function projection(frame:ActorFrame, event:ActorEvent, now:number, budget:numbe
     const dialogue=actorHistory(saved,frame.actor,at,audience,undefined,budget);
     return actorProjection({...frame,dialogue},event,budget).visible;
   }
-  return {...actorProjection(frame,event,budget),refit,visibleAfter};
+  return {...direct,refit,visibleAfter,expand};
 }
 
 export function standaloneMemory(ctx:ActorContext, now:number, audience?:ActorAudience) {

@@ -11,6 +11,7 @@ import { publishedInstance } from "./persona-store.js";
 
 // A plan holds just the bounded directory, cue and eligible positions.
 type Trigger = "user_request" | "background_dream";
+type Direct = (readerBytes:number)=>boolean;
 type Selection = { input:string; positions:number[] };
 // Scoped to the existing session slot. Neither the cue nor the directory
 // survives the read, and an equal cue alone cannot stand in for an equal menu.
@@ -141,16 +142,18 @@ function* conversation(batch:readonly EmaInput[], saved?:PersonaChatSession, sta
 export function memoryReader(readers:MemoryReaders, dataRoot:string, cfg:EmaGlobalConfig, id:string,
   provider:string, modelId:string, instance?:string) {
   const directory=join(cfg.personasDir,id);
-  async function request(limit:AbortSignal, validate:()=>void, trigger:Trigger, system:string,index:string,cue:string) {
+  async function request(limit:AbortSignal, validate:()=>void, trigger:Trigger, system:string,index:string,cue:string, direct?:Direct) {
     const core = await import("@prismshadow/penguin-core");
     const {config,model,price} = await pricedModel(dataRoot,cfg,id);
     if (model.provider!==provider || model.model_id!==modelId) return "";
     limit.throwIfAborted();
     validate();
+    const text=index+"\n眼前："+cue;
+    if (direct?.(Buffer.byteLength(system)+Buffer.byteLength(text))) return "[]";
     let done="", delta="", completed=false;
     const stream=core.streamProjectModel({
       config, model, sessionId:"ema-memory-"+randomUUID(), signal:limit,
-      messages:[{role:"user",content_items:[{type:"text.done",text:index+"\n眼前："+cue}]}],
+      messages:[{role:"user",content_items:[{type:"text.done",text}]}],
       uniConfig:{system_prompt:system,tools:[],thinking_level:core.mapThinkingLevel("low"),thinking_summary:false,max_tokens:384},
     },end=>{
       completed=end.status==="completed";
@@ -170,11 +173,12 @@ export function memoryReader(readers:MemoryReaders, dataRoot:string, cfg:EmaGlob
 
   return async (chat:PersonaChatSession, now:number, audience:ActorAudience|undefined,
     batch:readonly EmaInput[], visible:number, bound:ActorSession|undefined,
-    validate:()=>void, signal?:AbortSignal) => {
+    validate:()=>void, signal?:AbortSignal, direct?:Direct) => {
     const slot=readers.slot(directory,bound);
     if (!slot) return;
     const life=slot.cancel.signal;
     const ready=slot.selection;
+    let complete=false;
     let input:string|undefined, observation:Association|undefined;
     const read:MemoryReader = async (...args)=>{
       input=signature(args);
@@ -194,8 +198,15 @@ export function memoryReader(readers:MemoryReaders, dataRoot:string, cfg:EmaGlob
       if (limit.aborted || slot.question) return "";
       // One admitted foreground question can overlap the already-started
       // background read. A queued prediction cannot start a third request.
-      const question=slot.question=request(limit,validate,"user_request",...args).catch(()=>"");
-      try { return (await Promise.all([question,join]))[0]; }
+      const cover=direct && ((bytes:number)=>complete=direct(bytes));
+      const question=slot.question=request(limit,validate,"user_request",...args,cover).catch(()=>"");
+      try {
+        const answer=await question;
+        // A complete cold view already contains the eligible originals.
+        // Leave a still-running prediction to settle on its own clock.
+        if (!complete) await join;
+        return answer;
+      }
       finally { slot.question=undefined; drain(slot); }
     };
     const letter=memoryCue(conversation(batch));
@@ -208,7 +219,7 @@ export function memoryReader(readers:MemoryReaders, dataRoot:string, cfg:EmaGlob
     // of positions, re-reading them in the current audience exactly once.
     const previous=selection && ready && selection!==ready ? [selection,ready] : [selection];
     const positions=previous.flatMap(s=>s && s.input!==input ? s.positions : []);
-    const prior=recollect(chat,id,now,audience,positions,visible);
+    const prior=complete ? undefined : recollect(chat,id,now,audience,positions,visible);
     let dream=selected ?? prior;
     if (selected && prior) dream={...selected,supplement:prior.picks};
     else if (prior && selection && ready && selection!==ready) {

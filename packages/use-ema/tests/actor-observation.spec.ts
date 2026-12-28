@@ -761,17 +761,17 @@ it("defaults to 32 KiB including identity and follows both smaller and larger ho
   }
 });
 
-function memoryFixture(missing:boolean,overflow:boolean,days=10,...gates:Promise<void>[]){
+function memoryFixture(missing:boolean,overflow:boolean|"large"|"change",days=10,...gates:Promise<void>[]){
   const at=new Date(Date.now()-days*86400000).toISOString(), f=fixture(missing,at);
   chatStore(f.owner.role).update(f.chat(),log=>{
-    const count=overflow ? Math.ceil(DEFAULT_ACTOR_CONTEXT_BYTES/90)+36 : 100;
+    const count=overflow ? Math.ceil((overflow==="large"?40*1024:DEFAULT_ACTOR_CONTEXT_BYTES)/90)+36 : 100;
     for (let i=0;i<count;i++) log.messages.push({id:"old-"+i,world,channel,speaker:"player",role:"user",at,
       text:i ? "等车的时候我又顺手拍了一张那条路边的风景，编号"+i : "秋游改去白鹭湖了。"});
+    if(overflow==="change")log.messages[4].text="先别订票，秋游又改到青竹湾南门了。";
     return true;
   });
   f.cfg.cognition={personas:{[id]:{dialogue:"assisted",memory:"actor"}}};
-  const model={provider:"custom",model_id:"offline"};
-  const pricing={unit:"usd_per_mtok",cache_read:1,cache_write:2,output:10};
+  const model={provider:"custom",model_id:"offline"},pricing={unit:"usd_per_mtok",cache_read:1,cache_write:2,output:10};
   writeFileSync(penguin.projectConfigPath(home,"default_project"),stringify({default_model:model,models:[{...model,pricing}]}));
   const selections=[[3],[4]];
   let prediction=0;
@@ -899,8 +899,8 @@ function readerDeadline(){
 
 it.each(["answer","warm","404","empty","failed","timeout","disconnect"])("reads a missing recent exchange once with this question: %s",async mode=>{
   const gate=Promise.withResolvers<void>();
-  const {f,pick,input,observe,charge,selections}=memoryFixture(mode==="404",true,10,gate.promise);
   const prior=mode==="warm"||mode==="404";
+  const {f,pick,input,observe,charge,selections}=memoryFixture(mode==="404",prior || "large",10,gate.promise);
   if(prior)(await observe()).commit();
   const selected=f.control.selected=vi.fn(), ready=f.control.ready=vi.fn();
   if(mode==="empty")selections[0]=[];
@@ -1798,7 +1798,7 @@ it.each(["scene","chat"])("keeps %s private across a resumed observation",async 
 });
 
 it("keeps anonymous QQ speakers distinct across input, memory lookup and archive",async()=>{
-  const {f,pick}=memoryFixture(false,true), a="a".repeat(32), b="b".repeat(32);
+  const {f,pick}=memoryFixture(false,"large"), a="a".repeat(32), b="b".repeat(32);
   const batch=[a,b,a,"friend"].map((sender,i)=>({
     id:"m"+i,world,partId:channel,sender:{id:sender,name:i===3?"小春":sender},
     content:"好",timestamp:Date.now(),
@@ -1853,4 +1853,35 @@ it.each(["归还孔雀蓝折伞","修补孔雀蓝折伞","归还琥珀色茶壶"
   await f.inbound(channel,"最后约在哪？");
   await vi.waitFor(()=>expect(charge()?.count).toBe(2));
   expect(f.tasks[1].text.includes(change)).toBe(relevant);
+});
+
+it.each(["warm","404","fixed"])("uses the whole exchange in place of one reader, respecting the handle and ceiling: %s",async mode=>{
+  const {f,input,context,pick,charge}=memoryFixture(mode==="404","change");
+  const ctx=await context(), audience={world,channel}, now=Date.now();
+  const frame=assembleActorTurn(f.owner.role,ctx.projectId,"message",now,
+    {root:home,audience,log:ctx.chat,ceiling:mode==="fixed"?DEFAULT_ACTOR_CONTEXT_BYTES:undefined})!;
+  const original=ctx.chat.messages.filter(m=>m.channel===channel);
+  expect(frame.context).not.toContain("青竹湾南门");
+  // This short question fits without displacing another old line on the next turn.
+  input.content="去哪儿？";
+  const turn=await runForeground(ctx,{frame,audience,batch:[input],prompt:input.content});
+  turn.commit(log=>log.messages.push(receivedMessage(input,now)));
+  await new Promise<void>(resolve=>setImmediate(resolve));
+  const bytes=Buffer.byteLength(frame.identity)+Buffer.byteLength(f.tasks[0].text.split("\n"+input.content)[0]);
+  if(mode==="fixed"){
+    expect(bytes).toBeLessThanOrEqual(DEFAULT_ACTOR_CONTEXT_BYTES);
+    expect(pick).toHaveBeenCalledOnce();
+    expect(f.tasks[0].text).toContain("秋游改去白鹭湖");
+    expect(f.tasks[0].text).not.toContain("青竹湾南门");
+    return;
+  }
+  expect(pick.mock.calls.length).toBe(0);
+  expect(bytes).toBeGreaterThan(DEFAULT_ACTOR_CONTEXT_BYTES);
+  expect(bytes).toBeLessThanOrEqual(40*1024);
+  await f.inbound(channel,"最后在哪里集合？");
+  expect(f.tasks.map(t=>t.session)).toEqual(["live",mode==="404"?"restored2":"live"]);
+  expect(f.tasks.map(t=>original.filter(m=>t.text.includes(JSON.stringify(m.text))).length))
+    .toEqual([original.length,mode==="404"?original.length:0]);
+  expect(pick).not.toHaveBeenCalled();
+  expect(charge()).toBeUndefined();
 });

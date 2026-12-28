@@ -880,3 +880,46 @@ function separatedHistory(monthFrom=Infinity) {
     at:new Date(now-(i>=monthFrom?10:40)*86400000+i*60000).toISOString(),text:"展览日志"+i+"，"+"今日已闭馆。".repeat(6)}));
   return {here,messages};
 }
+
+it("completes a cold view at its exact escaped size without spending the activity receipt",()=>{
+  const {p,bind}=fixture(false);
+  writeFileSync(join(p,"episodes.json"),JSON.stringify({v:1,actor,space,source,asOf:now,truncated:false,
+    events:[{id:"hd0:1",world:"hd0",startedAt:now-4000,at:now,action:"lamp_dim",outcome:"completed",participant:"self"}]}),
+    {mode:0o600});
+  const log={personaId:actor,messages:[{...visitor,text:"更早的暗号"},self,
+    {...visitor,senderId:"other",text:"excluded"},self,{...visitor,text:"青瓷<&>🦌".repeat(180)},self,visitor,self]};
+  const direct=actorProjection(actorFrame(bind(),now,log,undefined,4096),"message",4096);
+  const all=actorProjection(actorFrame(bind(),now,log),"message");
+  const exact=Buffer.byteLength(all.context);
+  expect(direct.visible).toBe(1);
+  expect(direct.context).toContain("lamp_dim");
+  expect(direct.complete(log,now,undefined,exact-1)).toBeUndefined();
+  expect(direct.complete({...log,personaId:"other"},now,undefined,exact)).toBeUndefined();
+  const full=direct.complete(log,now,undefined,exact)!;
+  expect(full.context).toBe(all.context);
+  expect(full.context).not.toContain("excluded");
+  expect(full.episodeKey).toBe(direct.episodeKey);
+  expect(full.recalled).toEqual([1,5]);
+  expect(full.allowsUtterance("更早的暗号")).toBe(false);
+  expect(direct.allowsUtterance("更早的暗号")).toBe(true);
+});
+
+it.each(["escaped","clipped"])("charges the actual extra bytes of %s dialogue, not unused capacity",async mode=>{
+  const limit=DEFAULT_ACTOR_CONTEXT_BYTES;
+  const log={personaId:actor,messages:[{...visitor,text:mode==="escaped"?"<>".repeat(300):"x".repeat(200)},self,
+    {...visitor,text:"q".repeat(mode==="escaped"?29700:32600)},self]};
+  const view=(size:number)=>actorProjection({actor,experience:[],scenes:[],
+    dialogue:actorHistory(log,actor,now,undefined,undefined,size)},"message",size);
+  const direct=view(limit), exact=Buffer.byteLength(view(40*1024).context);
+  let credit=0;
+  await microDream(log,actor,now,undefined,"回忆",async(system,index,cue)=>{
+    credit=Buffer.byteLength(system)+Buffer.byteLength(index+"\n眼前："+cue);
+    return "[]";
+  },direct.visible,"month");
+  const ceiling=Buffer.byteLength(direct.context)+credit;
+  expect(credit).toBeGreaterThan(0);
+  expect(exact).toBeLessThanOrEqual(limit+credit);
+  expect(exact).toBeGreaterThan(ceiling);
+  expect(direct.complete(log,now,undefined,ceiling)).toBeUndefined();
+  if(mode==="clipped")expect(direct.complete(log,now,undefined,exact)).toBeUndefined();
+});

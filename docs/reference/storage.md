@@ -44,7 +44,7 @@
 
 ## 会话与锁
 
-**回合锁管谁可以推理，短事务管哪些记录一起生效。** 等待模型或平台时不占用 `actor.sqlite` 的写锁。复用模型会话时，先[取下旧句柄](../../packages/use-ema/src/services/actor-runner.ts#L198)，成功提交才写回，避免下轮接着未确认的内容推理。
+**回合锁管谁可以推理，短事务管哪些记录一起生效。** 等待模型或平台时不占用 `actor.sqlite` 的写锁。复用模型会话时，先[取下旧句柄](../../packages/use-ema/src/services/actor-runner.ts#L202)，成功提交才写回，避免下轮接着未确认的内容推理。
 
 在此期间，设备收到发送确认，仍可通过 [`prepareWorldDelivery`](../../packages/use-ema/src/services/chat-session.ts) 记下已发出的消息。新库在发送前只读会话头，确认时按世界、频道和平台消息号防重。[`ActorStore.update`](../../packages/ema/src/actor-store.ts) 在 `BEGIN IMMEDIATE` 后复核重置标识，补读其间追加的消息，再写入本轮新增消息与游标。重置前开始的发送不能追记到新对话。事务结束即关闭连接。
 
