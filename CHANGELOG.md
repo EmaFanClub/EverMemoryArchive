@@ -2,16 +2,28 @@
 
 All notable changes to EverMemoryArchive (EMA) and its PenguinHarness plugins are documented here.
 
-## Unreleased
+## [0.2.0]
 
-- **Breaking (next)**: D₀ indexes new turns only. Removed single-turn session forks, idle rotation, automatic promise extraction and direct loop/journal writes. Use actor self-scheduling for new reminders and `commitProactiveDelivery` for acknowledged sends. Saved promises still load, wake and resolve. Multi-turn replay still uses `forkSession`.
+### One companion across conversations
 
-- **Breaking (next)**: import offline training tools via `./training`. Select ablation candidates and teacher explicitly. Keep counterfactual dreaming in `ema dream`, not the actor runtime. Removed the synthetic rollup prompts, unreferenced batch shortcut and opening-style votes.
-- Reuse one authorized 72-hour observation across budget changes. A conversation or a life tick no longer reopens history to shorten the same turn.
+- A companion carries one history between Studio, Room and external conversations. Who can receive a message is still checked separately. Use separate companions when their histories must be isolated.
+- Direct messages enter the companion’s queue without waiting for a background observation. Changes that catch her attention can bring back earlier conversations. In a shared Room, a confirmed choice such as a nod can reach the scene before the spoken reply.
+- Choose a companion in **EMA Studio’s sidebar**. The open conversation checks for new messages while visible. External messages, such as QQ group posts, show their source and sender separately from your own messages. Switching chats keeps each draft in this tab.
+- **修改** opens an editor in the conversation; **查看** opens the selected companion’s records. These controls need no model. For setup help, switch to **Ema**. Processing and failure notices are shown separately from her replies. Chatting with Ema, speech synthesis and autonomous turns can incur separate usage.
+- Ema can prefill the same editor. You review and save the change. Saving does not call Ema, and your conversation with her stays out of the companion’s history. Your next message to Ema can carry a summary of completed changes, including the actual term of address saved from a proposal in that chat.
 
-- **Breaking (next)**: scheduled decisions use only `runIdleWakeupInActorSession`. Removed the activity registry, surrogate sender, synthetic tick intents and the no-op `/persona/session` route. Quiet checks take scope and explicit follow-up facts; delivery requires a route-matched receipt.
-- The core entry no longer re-exports the CLI or test harness. The `ema` command and repository replay tests remain available.
-- The workbench displays saved sessions and measured scores only.
+### Upgrading from 0.1.2
+
+1. Stop older processes that write to the same companion directories. Update `@penguinharness/use-ema` and installed World adapters together. In Penguin Desktop, an administrator can paste the [Studio release asset URL](https://github.com/EmaFanClub/EverMemoryArchive/releases/download/v0.2.0/penguinharness-use-ema-0.2.0.tgz) under **插件市场 → 导入插件 → 链接 → 安装**. This requires npm on the Penguin host. Do not upload the `.tgz` as a ZIP.
+2. **Apply the update to the default Agent in the default project.** Updating the library alone leaves the old Studio copy in place. Reopen EMA Studio and check for both `ema-teacher` and `ema-world`.
+3. Existing companion directories stay in place. The first write imports chat and private-turn receipts into `actor.sqlite`. The old files no longer track progress. Do not run both versions against the same archive or downgrade in place.
+4. Review custom prompts and skills. Companions now use `post`, `act` and `recall`; old reply tags are text, not actions. A send request is not proof of delivery. Check the destination before retrying an uncertain send.
+
+### Integration changes
+
+- Penguin hosts the Actor instead of the standalone Life process. World adapters export `WORLD_ID` and `createWorld` and use `ctx.access` for cross-World access. Standalone hosts must supply `ctx.inputBatcher` if they need a local input queue.
+- The legacy `/persona/session` route, activity registry and surrogate sender are gone. Use actor self-scheduling for new reminders and `commitProactiveDelivery` for acknowledged sends. Saved promises still load; single-turn session forks and automatic promise extraction are removed.
+- Import offline training tools from `./training` and select candidates and teacher explicitly. The core entry no longer re-exports the CLI or test harness. The `ema` command and repository replay tests remain available.
 
 ## [0.1.2] - 2026-12-10
 

@@ -167,7 +167,7 @@ async function reference(previous) {
       !fs.existsSync(path.join(root, file))
     )
       throw Error("Broken reference: " + target);
-    if (file.endsWith(".md")) {
+    if (file.endsWith(".md") && location === undefined) {
       if (!fileLines.has(file)) fileLines.set(file, read(file).split("\n"));
       links.set(`[${raw}](${target})`, { file });
       return `<a href="${esc(url(file))}" target="_blank" rel="noopener" data-file="${esc(file)}">${label} ↗</a>`;

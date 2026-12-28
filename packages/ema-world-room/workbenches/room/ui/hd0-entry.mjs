@@ -43,18 +43,29 @@ function bind(toast,current,openChat) {
   };
 }
 const pending = new Set();
-async function api(name,data,signal) {
+async function api(name,data,signal,onMotion) {
   if (name==="reality") return {available:false};
+  const live = ()=>!signal?.aborted && !document.hidden && window.frameElement?.isConnected;
+  if (name==="studio-receipt" && mount.actor?.share && pending.has(data.id) && live())
+    return mount.actor.status(data.id,signal);
   if (name!=="studio-chat" || data.confirm!==true || !mount.actor || !data.id ||
-      pending.has(data.id) || document.hidden) return {ok:false,reason:"unavailable"};
+      pending.has(data.id) || !live()) return {ok:false,reason:"unavailable"};
   pending.add(data.id);
   if (pending.size>512) pending.delete(pending.values().next().value);
   const scene = mount.actor.share && cleanView(data.room);
-  const room = scene ? {...scene, actions:scene.actions.filter(id=>foreground.has(id))} : undefined;
-  const {say,motion} = await mount.actor.turn(data.words,signal,room);
+  // Drop the grants that belong to removed actions, not the whole scene.
+  const room = scene ? cleanView({...scene,requested:undefined,goals:undefined,feedback:undefined,
+    actions:scene.actions.filter(id=>foreground.has(id))}) : undefined;
+  const offer = room && onMotion ? frame=>{
+    if (!live()) return;
+    const motion=cleanMotion(room,frame.motion);
+    if (motion?.skill || motion?.answer) onMotion({ok:true,id:data.id,motion});
+  } : undefined;
+  const {say,motion,recovered} = await mount.actor.turn(data.words,signal,room,data.id,offer);
+  if (recovered) return {ok:true,id:data.id,say,recovered:true};
   // As in the managed room, the existing outstanding ticket, current pose
   // and invitation checks ultimately decide whether a selection can play.
-  const selected = room && cleanMotion(room,motion);
+  const selected = room && live() && cleanMotion(room,motion);
   return {ok:true,id:data.id,say,...(selected?{motion:selected}:{})};
 }
 globalThis[slot]={...mount,revision:__ROOM_REVISION__,api,bind};

@@ -355,3 +355,32 @@ test("Cooldown and rolling-hour bounds survive restart without opening a retry",
     assert.equal(r.calls.length,5);
     assert.equal(r.l.energy.meter(T).calls,5);
   }));
+
+test("Only a selected change carries a recall cue, including a group merged into a timer", () =>
+  withRoom(async r => {
+    const {l}=r, views=[], wish="读完了再看看光线";
+    l.lingering={w1:{kind:"wish",born:T-1,text:wish,target:"lamp"}};
+    l.respond=view=>{ views.push(view); return r.observe(view); };
+    const timer=n=>{ l.next=T+n; return r.turn(n); };
+
+    await r.near(0); await r.serve(1,"lamp_dim"); await r.serve(1,"curtain_open");
+    await r.near(2); await r.turn(3);
+    await r.near(4); l.attention.notice("qq",T+4,()=>true); await timer(5);
+    await r.serve(6,"lamp_bright"); await timer(7); // The concern has already been spent.
+    await r.serve(8,"lamp_dim"); await r.serve(9,"lamp_off"); await timer(10);
+    await r.serve(11,"lamp_dim"); await r.serve(12,"lamp_bright");
+    for (const n of [21,42,57]) await r.near(n);
+    await timer(58);
+
+    const [related,repeated,single,group,expired]=views;
+    assert.deepEqual(views.map(v=>v.facts.nearbyChanges?.[0].count),[1,undefined,1,2,undefined]);
+    assert.ok(related.facts.onMind.some(x=>x.wish===wish));
+    assert.ok(related.facts.nearbyChanges.some(x=>x.object==="curtain"));
+    assert.match(related.association,/阅读灯.*2→1/);
+    assert.doesNotMatch(related.association,/窗帘/);
+    assert.equal(repeated.facts.heard.qq,1);
+    assert.equal(single.facts.nearbyChanges[0].after,2);
+    assert.match(group.association,/阅读灯.*2→0/);
+    assert.ok(views.every(v=>!v.association?.includes(wish) && !("association" in v.facts)));
+    for (const view of [repeated,single,expired]) assert.equal(view.association,undefined);
+  }));

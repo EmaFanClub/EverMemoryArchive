@@ -33,7 +33,7 @@
 | `activities.sqlite` | [`EmaActivityStore`](../../packages/ema/src/activities/store.ts) 保存未完事项、计划、投递、日记和浏览记录 | 写入时默认保留 14 天内至多 5000 条已看网址，另保留最近 200 次调度检查。这些上限不适用于计划和日记 |
 | `places.sqlite`、`public-shelf-<key>.json` | [浏览指引](../../packages/ema/src/activities/places.ts#L192)按范围保存订阅、暂停与偏好，修改前在事务内核对旧值 | 书架 JSON 是可刷新缓存，不能还原指引 |
 | `reading.sqlite` | [`readOfferedPage`](../../packages/use-ema/src/services/reading.ts) 记录摘录打开回执 | [写入和清理](../../packages/use-ema/src/services/reading.ts#L39)在同一事务内，保留 90 天内最近 6000 条。写入失败仍可阅读 |
-| `budget.sqlite`、`dream-telemetry.jsonl` | [`getOrCreateBudgetLedgerForPersona`](../../packages/use-ema/src/services/budget-ledger.ts) 管理账本。整理引擎另追加用量日志，供[补记消耗](../../packages/use-ema/src/services/budget-ledger.ts#L83) | 自主活动先[核额并预留](../../packages/ema/src/budget/index.ts#L287)，再按实际用量结算。中断可留下预留额，账本不能还原未入账的日志 |
+| `budget.sqlite`、`dream-telemetry.jsonl` | [`getOrCreateBudgetLedgerForPersona`](../../packages/use-ema/src/services/budget-ledger.ts) 管理账本。整理引擎另追加用量日志，供[补记消耗](../../packages/use-ema/src/services/budget-ledger.ts#L82) | 自主活动先[核额并预留](../../packages/ema/src/budget/index.ts#L287)，再按实际用量结算。中断可留下预留额，账本不能还原未入账的日志 |
 | `trajectory.sqlite` | [`noteTurn`](../../packages/use-ema/src/services/trajectory-store.ts) 记时间、路线摘要和工具尝试，不存聊天全文 | 写入和清理在同一事务内，按结束时间保留 90 天内最近 6000 条。轨迹漏记不回滚聊天 |
 
 **ACID 的边界是一次事务，不是整个回合。** 以[主动投递记账](../../packages/ema/src/activities/store.ts#L180)为例，投递记录、关联事项的跟进状态和日记一起提交或回滚（原子性）。更新跟进状态时，事项编号、世界、频道、范围和原状态必须匹配（一致性）。这次写入与同库其他写入串行执行（隔离性）。[计划触发与调度检查](../../packages/ema/src/activities/scheduler.ts#L383)另行提交；回滚本地事务也不能撤回平台已经确认的消息。
@@ -44,14 +44,14 @@
 
 ## 会话与锁
 
-**回合锁管谁可以推理，短事务管哪些记录一起生效。** 等待模型或平台时不占用 `actor.sqlite` 的写锁。复用模型会话时，先[取下旧句柄](../../packages/use-ema/src/services/actor-runner.ts#L187)，成功提交才写回，避免下轮接着未确认的内容推理。
+**回合锁管谁可以推理，短事务管哪些记录一起生效。** 等待模型或平台时不占用 `actor.sqlite` 的写锁。复用模型会话时，先[取下旧句柄](../../packages/use-ema/src/services/actor-runner.ts#L202)，成功提交才写回，避免下轮接着未确认的内容推理。
 
 在此期间，设备收到发送确认，仍可通过 [`prepareWorldDelivery`](../../packages/use-ema/src/services/chat-session.ts) 记下已发出的消息。新库在发送前只读会话头，确认时按世界、频道和平台消息号防重。[`ActorStore.update`](../../packages/ema/src/actor-store.ts) 在 `BEGIN IMMEDIATE` 后复核重置标识，补读其间追加的消息，再写入本轮新增消息与游标。重置前开始的发送不能追记到新对话。事务结束即关闭连接。
 
 | 位置 | 保护范围 | 冲突与恢复 |
 | --- | --- | --- |
 | 角色目录 `.actor-turn.sqlite` | [`enqueueCompanionTurn`](../../packages/use-ema/src/services/chat-session.ts) 在进程内按角色排队；指定角色目录时也跨插件实例互斥，覆盖推理到提交 | 遇 `SQLITE_BUSY` 等 40 毫秒再试，等待可中止；回合结束时释放 |
-| `actors/<角色 ID>/state/writer.sqlite` | [`acquireArchiveWriter`](../../packages/ema/src/archive-writer.ts) 从恢复前到运行时关闭独占生活现场 | 已被占用则拒绝第二个写入者。启动失败或[现场关闭](../../packages/ema/runtime/actor/service.mjs#L458)时释放 |
+| `actors/<角色 ID>/state/writer.sqlite` | [`acquireArchiveWriter`](../../packages/ema/src/archive-writer.ts) 从恢复前到运行时关闭独占生活现场 | 已被占用则拒绝第二个写入者。启动失败或[现场关闭](../../packages/ema/runtime/actor/service.mjs#L459)时释放 |
 
 两把锁各用固定路径和独立的 `BEGIN IMMEDIATE`，不建业务表、不存消息。关闭连接或进程退出即释放，文件可以留在原处。旧 `.chat-session.lock.sqlite` 用来保护整份 JSON 的替换，新版不再使用。
 
@@ -73,7 +73,7 @@
 
 [`turnReceipt`](../../packages/use-ema/src/services/turn-receipts.ts) 先在 `actor.sqlite` 认领编号。回执表只存键摘要、请求指纹、阶段和时间，不另存正文，也不按年龄删除。查询不认领，同号重试不另建记录，指纹冲突不执行。
 
-**认领先提交，完成与答复一起提交。** 只有 [`ActorStore.claim`](../../packages/ema/src/actor-store.ts) 成功的一方执行请求。[私聊成功](../../packages/use-ema/src/studio-chat.ts#L200)时，来信、答复、会话游标和 `done` 在同一事务内生效。没有台词也会提交答复。认领后、提交前若进程中断，模型或平台可能已处理请求，不能据此重发。
+**认领先提交，完成与答复一起提交。** 只有 [`ActorStore.claim`](../../packages/ema/src/actor-store.ts) 成功的一方执行请求。[私聊成功](../../packages/use-ema/src/studio-chat.ts#L216)时，来信、答复、会话游标和 `done` 在同一事务内生效。没有台词也会提交答复。认领后、提交前若进程中断，模型或平台可能已处理请求，不能据此重发。
 
 [断线后](actor.md#中断与恢复)，[`ActorStore.pair`](../../packages/ema/src/actor-store.ts) 按原编号查找相邻的来信和答复。核对来源后即可恢复结果，包括旧档中已存下答复、回执却仍为 `claimed` 的情况。
 
@@ -99,7 +99,7 @@
 | 数据 | 写入、保留与恢复 |
 | --- | --- |
 | `input-batcher.sqlite` | [`SimpleEmaInputBatcher`](../../packages/ema/src/input-batcher.ts) 按世界与消息号防重，补附件还须匹配频道。重启后将未完成批次放回队列。批次完成时只清创建逾一小时且已完成的记录 |
-| `access/grants.sqlite`、`channel-world.sqlite` | [`AccessStore`](../../packages/ema/src/access-store.ts) 存授权现态与决策记录；[`PenguinChannelWorld`](../../packages/ema/src/worlds/penguin-channel-world.ts) 存频道状态与已见消息 ID。丢失可能改变授权或重复处理 |
+| `access/grants.sqlite`、`channel-world.sqlite` | [`AccessStore`](../../packages/ema/src/access-store.ts) 存授权现态与决策记录。同库另表保存[工坊的修改回执](../../packages/use-ema/src/services/studio-receipts.ts#L27)，按配置、项目和账号隔离。[`PenguinChannelWorld`](../../packages/ema/src/worlds/penguin-channel-world.ts) 存频道状态与已见消息 ID。丢失可能改变授权或重复处理 |
 | `qqbot-world.sqlite` | [`SqliteWorldStore`](../../packages/ema/src/worlds/sqlite-store.ts) 存消息、回复窗口、观察与每日额度。写入时清同频道过期窗口及超过 24 小时的观察记录，不按此期限删消息 |
 | `web-world.sqlite` | [Web 聊天室](world.md#世界与适配器)保留消息和事件。工坊与 Room 新私聊不再写副本；[旧索引仍可查](../../packages/ema-world-web/tests/web-world.spec.ts#L739)，升级不回收这部分空间。[`WebWorldStorage.deleteSession`](../../packages/ema-world-web/src/web-storage.ts) 只删会话，不删事件和索引 |
 | `bilibili-world.sqlite` | [`BilibiliSocialStore`](../../packages/ema-world-bilibili/src/world-social-store.ts) 存社交内容与已见事件；内存去重上限不限制磁盘占用 |

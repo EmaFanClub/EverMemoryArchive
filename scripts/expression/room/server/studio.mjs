@@ -6,6 +6,7 @@ import {alongsideDevice,contactFacts,factsOf,transient,physicalSkill} from "../s
 import { residentIdentity } from "./identity.mjs";
 import {houseIds} from "../scene/household-state.mjs";
 import { cleanView, cleanMotion } from "../scene/room-policy.mjs";
+import { readStudioReply } from "../client/duplex.mjs";
 import {hd0Company,hd0Local,hd0DeviceBusy} from "../../../../packages/ema/src/worlds/hd0-actions.ts";
 import {touches} from "../scene/affection-policy.mjs";
 import { spawn } from "node:child_process";
@@ -42,7 +43,7 @@ export function historyPage(scan,actor,exclude,cursor,hash){
 
 // Sent verbatim to the configured host. No room input goes into the shell,
 // the argv, the developer session, the resident feed or its evidence log.
-async function postOnHost(residentId,service,projectHistory,scan) {
+async function postOnHost(residentId,service,readReply,projectHistory,scan) {
   let dispose=()=>{};
   const {createInterface}=await import("node:readline");
   const lines=createInterface({input:process.stdin,crlfDelay:Infinity});
@@ -131,10 +132,16 @@ async function postOnHost(residentId,service,projectHistory,scan) {
       process.stdout.write(JSON.stringify(page)+"\n");
       return;
     }
-    const result = await client.request("POST", "/api/plugins/@penguinharness/use-ema/persona/chat/receipt", {
+    const path="/api/plugins/@penguinharness/use-ema/persona/chat/receipt";
+    const body={
       id, projectId:"default_project", turnId, op, ...(channel?{channel}:{}),
       ...(op==="send"?{message:words,...(room?{room}:{})}:{}),
-    });
+    };
+    // Negotiate once, before writing: even a broken stream may have acted.
+    const result = readReply && op==="send" && room && typeof client.raw==="function"
+      ? await readReply(await client.raw("POST",path+"?stream=1",Buffer.from(JSON.stringify(body))),turnId,
+          ({motion})=>process.stdout.write(JSON.stringify({ok:true,id:turnId,motion})+"\n"))
+      : await client.request("POST",path,body);
     if(result?.version!==1 || result.turnId!==turnId)throw Error();
     const {state,say}=result;
     const replay=op!=="send"||result.recovered;
@@ -150,7 +157,7 @@ async function postOnHost(residentId,service,projectHistory,scan) {
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 // Presence can expire between the browser's last poll and the POST. Never
 // discard the action silently or ask the model twice to repair a lost lease.
-export async function dispatchStudio(x,{studio,observer,affection,objects,seats,household}) {
+export async function dispatchStudio(x,{studio,observer,affection,objects,seats,household,outcomes,onMotion,connected}) {
   const {revision,textIfStale,lens,...message}=x;
   // An explicit Studio submission is still language if the activity
   // changed in transit. Detached text has no room capability at all.
@@ -210,9 +217,8 @@ export async function dispatchStudio(x,{studio,observer,affection,objects,seats,
     f.habitat?.revision===revision&&f.home&&f.home.rev===beforeHome&&
     !["sleep","shower","wash"].includes(f.home.active?.[0])&&
     !["sleep","shower","wash"].includes(message.room.activity));
-  const result=await studio.send(message,lens===true&&open(frame)
-    ? ()=>open(physicalFrame(observer.read(x.client,"read"))) : undefined);
-  if(x.room){
+  function validate(result) {
+    if(!x.room)return;
     const after=physicalFrame(observer.read(x.client,"read"));
     const changed=after?.habitat?.revision!==revision||after?.home?.rev!==beforeHome||
       hd0DeviceBusy(after?.home?.device)!==deviceWasBusy;
@@ -235,17 +241,67 @@ export async function dispatchStudio(x,{studio,observer,affection,objects,seats,
       result.sceneChanged=true;
     }
   }
-  if(!result.ok||result.recovered||frame?.physicalOnly)return result;
-  const checked={...x,room:message.room};
-  seats.remember(checked,result,frame);
-  if(message.room)household?.remember(checked,result,frame);
+  // Bind the same grants immediately before handing a choice to its page.
+  // A later caption must neither clear a pending invitation nor renew it.
+  function authorize(result) {
+    validate(result);
+    if(!result.ok||result.recovered)return;
+    if(!frame?.physicalOnly){
+      const checked={...x,room:message.room};
+      seats.remember(checked,result,frame);
+      if(message.room)household?.remember(checked,result,frame);
+    }
+    if(result.motion?.skill)outcomes?.remember(x.client,"studio",x.id,result.motion.skill);
+  }
+  let early;
+  const offer=onMotion&&message.room ? raw=>{
+    if(early||connected?.()===false)return false;
+    const motion=cleanMotion(message.room,raw);
+    if(!motion?.skill&&!motion?.answer&&!motion?.cancelGoal)return false;
+    early={ok:true,id:x.id,motion};
+    authorize(early);
+    if(!early.motion)return false;
+    return onMotion(early)??true;
+  } : undefined;
+  const result=await studio.send(message,lens===true&&open(frame)
+    ? ()=>open(physicalFrame(observer.read(x.client,"read"))) : undefined,offer);
+  if(!early) {
+    if(connected?.()!==false)authorize(result);
+  }
+  else {
+    const focus=result.motion?.focus;
+    delete result.motion;
+    if(early.sceneChanged)result.sceneChanged=true;
+    else if(focus && focus!==early.motion?.focus && result.ok&&!result.recovered){
+      result.motion={focus};
+      validate(result);
+    }
+  }
   return result;
+}
+
+// Optional two-frame reply on the original POST. Without an early choice,
+// even a streaming client receives the ordinary JSON response.
+export async function studioResponse(x,ports,req,res) {
+  const connected=()=>!res.destroyed&&!res.writableEnded;
+  let streaming=false;
+  const onMotion=req.headers.accept==="application/x-ndjson" ? frame=>{
+    res.writeHead(200,{"Content-Type":"application/x-ndjson; charset=utf-8"});
+    streaming=true;
+    res.write(JSON.stringify(frame)+"\n");
+    return true;
+  } : undefined;
+  const result=await dispatchStudio(x,{...ports,connected,onMotion});
+  if(!connected())return;
+  if(!streaming)res.writeHead(200,{"Content-Type":"application/json; charset=utf-8"});
+  res.end(JSON.stringify(result)+(streaming?"\n":""));
 }
 
 export function studioBridge(host, { launch = spawn, exchange, register } = {}) {
   const args = exchange ? [] : residentCommand(host).slice(0, -1);
-  function command(history){
-    const reader=history?.op==="history" ? ","+historyPage.toString()+",("+scanActorLogSource()+")" : "";
+  function command(op,onMotion){
+    const reader=op==="history" ? ",null,"+historyPage.toString()+",("+scanActorLogSource()+")"
+      : onMotion ? ","+readStudioReply.toString() : "";
     const code = "await (" + postOnHost.toString() + ")(" + JSON.stringify(residentIdentity.id) + "," + JSON.stringify(residentIdentity.service) + reader + ")";
     return "PATH=/opt/node/node-v24.5.0-linux-x64/bin:$HOME/.local/bin:$HOME/.penguin/data/bin:$PATH " +
       "node --input-type=module -e '" + code.replaceAll("'", "'\\''") + "'";
@@ -254,11 +310,16 @@ export function studioBridge(host, { launch = spawn, exchange, register } = {}) 
   let busy = false, closed = false, active = null, exposure;
 
   let reading=null;
-  function sendOnce(words, room, turnId, lookup, see, history) {
+  function sendOnce(words, room, turnId, lookup, see, onMotion) {
+    return remote({turnId,op:lookup?"status":"send",words,room,...(see?{lens:true}:{})},see,onMotion);
+  }
+  function remote(request,see,onMotion) {
     if (exchange) return null;
+    const {op,turnId}=request;
+    const history=op==="history"||op==="qq-screen";
     return new Promise((resolve) => {
-      const child = launch("ssh", [...args,command(history)], {
-        stdio: ["pipe", "pipe", "ignore"], shell: false, windowsHide: true, timeout: lookup ? 18000 : 120000,
+      const child = launch("ssh", [...args,command(op,onMotion)], {
+        stdio: ["pipe", "pipe", "ignore"], shell: false, windowsHide: true, timeout: op==="send" ? 120000 : 18000,
       });
       if(history)reading=child;else active = child;
       let raw = "";
@@ -271,14 +332,21 @@ export function studioBridge(host, { launch = spawn, exchange, register } = {}) 
       child.stdout.on("data", part => {
         raw += part;
         if (raw.length > (history?510000:40000)) return fail();
-        if (see&&!asked&&raw.includes("\n")){
+        // Sight and an optional motor can arrive in either order or one chunk.
+        while (((see&&!asked)||onMotion)&&raw.includes("\n")){
+          const end=raw.indexOf("\n");
           let first;
-          try{first=JSON.parse(raw.split("\n",1)[0])}catch{return fail()}
-          if(!first?.sight)return;
-          asked=true;raw=raw.slice(raw.indexOf("\n")+1);
-          void Promise.resolve().then(()=>see(first.sight)).catch(()=>undefined).then(frame=>{
-            if(active===child&&!child.stdin.destroyed)child.stdin.end(JSON.stringify(frame??{})+"\n");
-          });
+          try{first=JSON.parse(raw.slice(0,end))}catch{return fail()}
+          if(see&&!asked&&first?.sight){
+            asked=true;
+            void Promise.resolve().then(()=>see(first.sight)).catch(()=>undefined).then(frame=>{
+              if(active===child&&!child.stdin.destroyed)child.stdin.end(JSON.stringify(frame??{})+"\n");
+            });
+          } else if(onMotion&&first?.ok===true&&first.id===turnId&&first.motion&&!first.recovered){
+            try{onMotion(first.motion)}catch{return fail()}
+            onMotion=undefined;
+          } else return;
+          raw=raw.slice(end+1);
         }
       });
       child.on("close", code => {
@@ -289,7 +357,7 @@ export function studioBridge(host, { launch = spawn, exchange, register } = {}) 
         }
         resolve(null);
       });
-      const line=JSON.stringify(history??{ turnId,op:lookup?"status":"send",words,room,...(see?{lens:true}:{}) }) + "\n";
+      const line=JSON.stringify(request)+"\n";
       if(see)child.stdin.write(line);else child.stdin.end(line);
     });
   }
@@ -316,7 +384,7 @@ export function studioBridge(host, { launch = spawn, exchange, register } = {}) 
       if(closed||reading||!uuid.test(client)||!["phone","computer"].includes(via)||!Number.isSafeInteger(begin)||
         Object.keys(x).some(k=>!["client","via","begin"].includes(k)))return {ok:false};
       try{
-        const page=await sendOnce(undefined,undefined,undefined,true,undefined,{op:"qq-screen",via,begin});
+        const page=await remote({op:"qq-screen",via,begin});
         if(!closed&&page?.ok===true&&page.via===via&&page.begin===begin&&Array.isArray(page.rows)&&
           page.rows.length<=12&&page.rows.every(m=>["peer","self"].includes(m.side)&&
             Number.isSafeInteger(m.at)&&typeof m.text==="string"&&m.text.length<=1000))
@@ -331,7 +399,7 @@ export function studioBridge(host, { launch = spawn, exchange, register } = {}) 
         (cursor!==undefined&&(typeof cursor!=="string"||!/^[a-f0-9]{64}$/.test(cursor)))||
         Object.keys(x).some(k=>!["client","exclude","cursor"].includes(k)))return {ok:false};
       try{
-        const page=await sendOnce(undefined,undefined,undefined,true,undefined,{op:"history",exclude,cursor});
+        const page=await remote({op:"history",exclude,cursor});
         if(page?.ok&&Array.isArray(page.rows)&&page.rows.length<=48&&page.rows.every(m=>
           ["user","companion"].includes(m.role)&&typeof m.text==="string"&&typeof m.at==="string"))
           return {ok:true,rows:page.rows.map(({role,text,at})=>({role,text,at})),...(page.cursor?{cursor:page.cursor}:{})};
@@ -339,7 +407,7 @@ export function studioBridge(host, { launch = spawn, exchange, register } = {}) 
       return {ok:false};
     },
     view(x){return exposure?.exchange(x)??{ok:true}},
-    async send(x,current) {
+    async send(x,current,onMotion) {
       if (closed || x?.confirm !== true || typeof x.words !== "string" || !x.words.trim() ||
           x.words.length > 480 || typeof x.id !== "string" || !uuid.test(x.id) ||
           typeof x.client !== "string" || !uuid.test(x.client) ||
@@ -368,7 +436,9 @@ export function studioBridge(host, { launch = spawn, exchange, register } = {}) 
             if(input)return {image:input.part.image_url,marks:input.marks};
           }
         });
-        const result = await (exchange ?? sendOnce)(x.words.trim(),view,x.id,false,exposure?.request);
+        const send=view&&onMotion ? motion=>!closed&&(onMotion?.(motion)??false) : undefined;
+        const result = await (exchange ?? sendOnce)(x.words.trim(),view,x.id,false,exposure?.request,send);
+        if(closed)return {ok:false,reason:"unknown"};
         const eyes=exposure?.receipt(result?.eyes);
         if(result?.state && result.state!=="done")return {ok:false,reason:result.state};
         const say = typeof result === "string" ? result : result?.say;
@@ -379,7 +449,7 @@ export function studioBridge(host, { launch = spawn, exchange, register } = {}) 
           return { ok: true, id: x.id, say, ...(eyes?{eyes}:{}), ...(voice ? { voice: true } : {}), ...(motion ? {motion} : {}) };
         }
       } catch { /* do not echo SSH, provider or persona errors */ }
-      finally { exposure?.close(); exposure=undefined; busy = false; }
+      finally { onMotion=undefined; exposure?.close(); exposure=undefined; busy = false; }
       return { ok: false, reason: "unknown" };
     },
     close() {

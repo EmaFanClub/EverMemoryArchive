@@ -230,6 +230,35 @@ describe("Penguin Hybrid Plugin (@penguinharness/use-ema)", () => {
       expect(created.persona.profile.owner).toBe("阿怜");
       expect(fs.existsSync(created.syncResult.syncedAgentPath)).toBe(true);
 
+      // An address-only confirmation must not also rename the companion or call Penguin.
+      const before = registration.mock.calls.length;
+      const setOwner = (owner: string) => app.request("/api/plugins/@penguinharness/use-ema/persona/profile", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: "rei-test", owner, expected: { owner: "阿怜" } }),
+      });
+      const address = await setOwner("姐姐");
+      expect(address.status).toBe(200);
+      const profile = { ...created.persona.profile, owner: "姐姐" };
+      expect(await address.json()).toMatchObject({ success: true, persona: { id: "rei-test", profile } });
+      const read = await app.request("/api/plugins/@penguinharness/use-ema/persona?id=rei-test");
+      expect(read.status).toBe(200);
+      const { persona } = await read.json() as typeof created;
+      expect(persona.id).toBe("rei-test");
+      expect(persona.profile).toEqual(profile);
+      const card = created.persona.parsed.persona;
+      expect(persona.parsed).toEqual({
+        ...created.persona.parsed,
+        persona: { ...card, speech_style: { ...card.speech_style, pronouns_target: ["姐姐", "你"] } },
+      });
+      expect(persona.personaToml).toBe(fs.readFileSync(path.join(created.persona.path, "persona.toml"), "utf8"));
+      // A second card prepared from the same snapshot may not overwrite the first.
+      const stale = await setOwner("前辈");
+      expect(stale.status).toBe(409);
+      const current = await app.request("/api/plugins/@penguinharness/use-ema/persona?id=rei-test");
+      expect(await current.json()).toEqual({ success: true, persona });
+      expect(registration).toHaveBeenCalledTimes(before);
+
       // 3. Edit identity profile
       const profileRes = await app.request("/api/plugins/@penguinharness/use-ema/persona/profile", {
         method: "POST",
@@ -854,20 +883,20 @@ describe("Penguin Hybrid Plugin (@penguinharness/use-ema)", () => {
         expect(cfgJson.server.activeWorlds).toEqual(["channel", "hd0", "qqbot"]);
         expect(cfgJson.live.qqbot?.gatewayState).toBe("idle");
 
-        // Live probe failure surfaces actionable inline error without connecting
-        const failSaveRes = await plugin.routes.fetch(
-          new Request("http://localhost/world-config", {
-            method: "POST",
-            headers: { "content-type": "application/json" },
-            body: JSON.stringify({
-              id: "aoi_rei",
-              action: "configure",
-              connector: "qqbot",
-              config: { appId: "1020001", appSecret: "sec-abc", transport: "websocket", sandbox: false },
-              testConnection: true,
-            }),
+        const configure = (defaultPersona?: string) => plugin.routes.request("/world-config", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            id: "aoi_rei",
+            action: "configure",
+            connector: "qqbot",
+            config: { appId: "1020001", appSecret: "sec-abc", transport: "websocket", sandbox: false, defaultPersona },
+            testConnection: true,
           }),
-        );
+        });
+
+        // Live probe failure surfaces actionable inline error without connecting
+        const failSaveRes = await configure();
         const failSaveJson = (await failSaveRes.json()) as {
           success: boolean;
           probeOk: boolean;
@@ -878,20 +907,8 @@ describe("Penguin Hybrid Plugin (@penguinharness/use-ema)", () => {
         expect(failSaveJson.error).toContain("白名单");
         expect((await state()).lastReconfigured).toBeNull();
 
-        // Live probe success hot-reconnects with zero restart and auto-binds current companion
-        const okSaveRes = await plugin.routes.fetch(
-          new Request("http://localhost/world-config", {
-            method: "POST",
-            headers: { "content-type": "application/json" },
-            body: JSON.stringify({
-              id: "aoi_rei",
-              action: "configure",
-              connector: "qqbot",
-              config: { appId: "1020001", appSecret: "sec-abc", transport: "websocket", sandbox: false },
-              testConnection: true,
-            }),
-          }),
-        );
+        // Saving connection settings never makes the open companion the recipient.
+        const okSaveRes = await configure();
         const okSaveJson = (await okSaveRes.json()) as {
           success: boolean;
           connected: boolean;
@@ -902,11 +919,11 @@ describe("Penguin Hybrid Plugin (@penguinharness/use-ema)", () => {
         expect(okSaveJson.restartRequired).toBe(false);
         expect((await state()).lastReconfigured).toMatchObject({
           appId: "1020001",
-          defaultPersona: "aoi_rei",
+          defaultPersona: "",
           transport: "websocket",
         });
 
-        // Rebinding to another companion updates global bindings without re-probing,
+        // Explicit binding updates global bindings without re-probing,
         // and GET /world-config returns the same global installed list for any companion.
         const bindRes = await plugin.routes.fetch(
           new Request("http://localhost/world-config", {
@@ -923,6 +940,10 @@ describe("Penguin Hybrid Plugin (@penguinharness/use-ema)", () => {
         const bindJson = (await bindRes.json()) as { success: boolean; boundPersona: string };
         expect(bindJson.success).toBe(true);
         expect(bindJson.boundPersona).toBe("sakana-kawaii");
+
+        expect((await configure("sakana-chan")).status).toBe(400);
+        expect((await configure()).status).toBe(200);
+        expect((await state()).lastReconfigured).toMatchObject({ defaultPersona: "sakana-kawaii" });
 
         const otherCompanionCfg = (await (
           await plugin.routes.fetch(new Request("http://localhost/world-config?id=sakana-kawaii"))

@@ -23,7 +23,8 @@ import { actorTools } from "./actor-tools.js";
 import { closeAllBudgetLedgers } from "../src/services/budget-ledger.js";
 import { template, shortlist } from "../src/origin-taste.js";
 
-vi.mock("../src/services/model-catalog.js", () => ({
+vi.mock("../src/services/model-catalog.js", async (original) => ({
+  ...(await original<object>()),
   resolvePenguinServerConnection: () => ({ baseUrl: "http://127.0.0.1:1", token: "" }),
 }));
 vi.mock("../src/services/chat-session.js", async (original) => ({

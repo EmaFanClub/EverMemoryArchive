@@ -263,6 +263,7 @@ export class ActorRuntime {
     };
     return {
       event:q.event,offers:labels(q.offers),contact:turn.contact,
+      association:association.cue(turn.change),
       current:()=>{
         const scene=available();
         return scene && {offers:labels(scene.offers),receipt:turn.receipt};

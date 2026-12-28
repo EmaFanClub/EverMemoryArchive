@@ -9,6 +9,11 @@ const contact=contactBridge("@actor",{exchange:port.signal});
 const client=crypto.randomUUID();
 process.on("message",async ({probe})=>{
   if (!probe) return;
+  if (probe.op==="chat") {
+    const receipt=await port.chat("probe",probe.room,probe.id,false,undefined,motion=>process.send({motion}));
+    if(process.connected)process.send({receipt});
+    return;
+  }
   const view=observer.read(client,"read");
   if (probe.op==="read") return process.send({frame:view});
   const action={...probe,revision:view.habitat.revision};

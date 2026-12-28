@@ -1,4 +1,6 @@
 import { recallAssociations } from "../../src/cognition/semantic-memory.ts";
+import { describeWorldFacts } from "../../src/world-actions.ts";
+import { hd0ChangeFacts } from "../../src/worlds/hd0-actions.ts";
 // The attention policy sees scoped, opaque references only. No words from
 // the reader, memories, observer or wish are used to invent an association.
 import { lingering } from "./reading-awareness.mjs";
@@ -36,6 +38,13 @@ export function annotate(l, q, links, now) {
     if (kind === "concern" && Object.hasOwn(l.lingering,key))
       q.onMind[key] = lingering.present(l.lingering[key],now);
   }
+}
+
+// A related change can share its observation with unrelated, incidental facts.
+export function cue(change) {
+  if (!change || change.kind==="none") return;
+  const selected=change.kind==="group" ? change.rows : change.rows.filter(x=>x.via?.length);
+  return describeWorldFacts(hd0ChangeFacts(selected)) || undefined;
 }
 
 // Older actors could explicitly associate a private word with a scene. Keep

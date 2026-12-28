@@ -390,12 +390,26 @@ export class ActorStore<M extends ActorStoreMessage = ActorStoreMessage> {
     return meta && this.bind(meta);
   }
   head() { return this.scan(); }
-  read():ActorStoreChat<M>|undefined {
+  /** A matching version skips decoding rows. Appends change count even at the
+   * same timestamp; resetId, installation and file identity fence replacements. */
+  read(unchanged?: (version:string)=>boolean):ActorStoreChat<M>|undefined {
+    const matches = (info?:State) => {
+      if (!unchanged) return false;
+      const file = info ? this.file : join(this.directory,"chat-session.json");
+      const stat = reader.present(file);
+      // Claiming a private turn writes the same database, not the chat.
+      // Only legacy immutable JSON snapshots need file times as a revision.
+      return !!stat && unchanged(JSON.stringify([
+        file,this.instance,stat.dev,stat.ino,info ?? [stat.size,stat.mtimeMs,stat.ctimeMs],
+      ]));
+    };
     // Only an explicit full snapshot pays for one packed result. seq is a
     // primary key; n == max(seq)+1 plus n nonnegative rows proves continuity.
     let messages:M[]=[];
     const take=(m:ActorStoreMessage)=>messages.push(m as M);
-    const meta=this.query((db,{meta,count})=>{
+    const meta=this.query((db,info)=>{
+      const {meta,count}=info;
+      if (meta && matches(info)) return undefined;
       if (!count) return meta;
       let packed:string;
       try {
@@ -412,7 +426,7 @@ export class ActorStore<M extends ActorStoreMessage = ActorStoreMessage> {
       if (messages.length!==count) throw new ActorStoreError("damaged");
       messages.forEach(reader.message);
       return meta;
-    },()=>reader.legacy(this.directory,take).meta);
+    },()=>matches() ? undefined : reader.legacy(this.directory,take).meta);
     return meta && this.bind({...meta,messages});
   }
   unique(id:string):M|undefined {

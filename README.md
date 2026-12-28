@@ -6,8 +6,8 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Node.js-20%2B-339933?logo=node.js&logoColor=white" alt="Node.js">
-  <img src="https://img.shields.io/badge/pnpm-10%2B-F69220?logo=pnpm&logoColor=white" alt="pnpm">
+  <img src="https://img.shields.io/badge/Node.js-24-339933?logo=node.js&logoColor=white" alt="Node.js">
+  <img src="https://img.shields.io/badge/pnpm-12-F69220?logo=pnpm&logoColor=white" alt="pnpm">
   <img src="https://img.shields.io/badge/TypeScript-5.7%2B-3178C6?logo=typescript&logoColor=white" alt="TypeScript">
   <img src="https://img.shields.io/badge/License-Apache--2.0-blue.svg" alt="License">
 </p>
@@ -18,11 +18,11 @@
 
 ## 🌟 Introduction
 
-**EverMemoryArchive (EMA)** is an open architecture and platform for lifelong AI companions. Unlike conventional stateless chatbots, companions powered by EMA:
+**EverMemoryArchive (EMA)** gives each companion one continuing history across conversations and places. A companion reading in her room can get a question on QQ, finish the page and decide how to reply. Changing where you talk does not create a new companion or give other people access to her history.
 
-1. **Grow and remember:** Form continuous episodic memories spanning turns, sessions, days, months, and years.
-2. **Possess genuine personality & circadian rhythm:** Operate on organic sleep/wake schedules and conduct autonomous memory consolidation during rest.
-3. **Deepen relationships over time:** Retain shared milestones, personal habits, and emotional nuances.
+**[Start in EMA Studio](packages/use-ema/README.md#first-run-in-penguin)** · In Penguin Desktop, import the [Studio package link](https://github.com/EmaFanClub/EverMemoryArchive/releases/download/v0.2.0/penguinharness-use-ema-0.2.0.tgz) via **插件市场 → 导入插件 → 链接** (requires npm on the host), then **apply it to the default Agent** in the default project. Use **修改 → 创建伙伴** and pick your companion in Studio’s sidebar. Select **Ema** for setup help. Opening settings and viewing records do not call a model.
+
+**[Upgrading from 0.1.2](docs/reference/migration.md)** · Stop older processes that write the same companion archives before upgrading. Apply the plugin update to the default Agent even if you already have Studio. See the [release notes](CHANGELOG.md#020) for storage and adapter changes.
 
 **Design / 设计** · [多 Agent 协作协议：单一 Actor、推理预算与响应时延](rfcs/RFC-0010-shared-identity.zh.md) · [Multi-Agent Coordination Protocol: One Actor, Inference Budgets and Response Latency](rfcs/RFC-0010-shared-identity.md) · [All RFCs](rfcs/README.md)
 
@@ -39,12 +39,12 @@ This repository is organized as a `pnpm` monorepo:
 
 ---
 
-## 🚀 Quick Start
+## 🚀 Build from source
 
 ### Prerequisites
 
-- Node.js ≥ 20.0.0
-- pnpm ≥ 10.0.0
+- Node.js 24
+- pnpm 12.16.1 (pinned in `package.json`)
 
 ### Installation
 

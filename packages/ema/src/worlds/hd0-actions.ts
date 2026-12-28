@@ -120,6 +120,24 @@ function here(at:unknown,activity:unknown,doing?:string|null):WorldFact {
 export function hd0SceneFacts(s:Pick<HD0Scene,"fish"|"seat"|"activity"|"doing"|"awareness">):WorldFact[] {
   return [here(s.fish,s.awareness?.activity,s.doing),location("对方",s.seat,s.activity)].filter(r=>r.length);
 }
+const changeFields:Readonly<Record<string,string>>=Object.freeze({
+  otherCupMl:"对方杯中毫升数",myCupMl:"自己杯中毫升数",topped:"续杯状态",
+  guestPlate:"对方餐盘状态",residentPlate:"自己餐盘状态",hanging:"晾晒状态",
+  level:"亮度",position:"位置",power:"开关",moisture:"湿润度",dust:"积灰",
+});
+export function hd0ChangeFacts(rows:readonly {
+  object:string;field:string;before:number;after:number;peak:number;count:number;
+}[]):WorldFact[] {
+  const facts:WorldFact[]=[];
+  for(const {object,field,before,after,peak,count} of rows){
+    const ref=hd0Fixture(object);
+    if(!ref||!Object.hasOwn(changeFields,field))continue;
+    const middle=peak>Math.max(before,after)?"→"+peak:"";
+    const changes=count>1?"（"+count+" 次变化）":"";
+    facts.push([ref.label,"："+changeFields[field]+" "+before+middle+"→"+after+changes]);
+  }
+  return facts;
+}
 export function hd0ObservationFacts(q:HD0Observation):WorldFact[] {
   const h=q.habitat;
   const rows=[here(h?.at,q.current,q.home?.nowDoing)];

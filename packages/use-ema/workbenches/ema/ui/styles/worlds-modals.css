@@ -1,9 +1,9 @@
-/* Step 4: World Connectors (List Configuration) */
+/* World connectors */
 .world-header-actions {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 10px;
-  flex-shrink: 0;
 }
 
 .gateway-status-box {
@@ -37,6 +37,7 @@
 
 .world-catalog-header {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   padding: 12px 16px;
@@ -130,6 +131,7 @@
 
 .world-item-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
 }
@@ -147,9 +149,9 @@
 
 .world-item-actions {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
-  flex-shrink: 0;
 }
 
 .world-item-config {
@@ -163,6 +165,7 @@
 
 .world-item-config-foot {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: flex-end;
   gap: 8px;
@@ -180,6 +183,7 @@
 
 .field-label-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
@@ -214,21 +218,22 @@
 .world-inline-error {
   font-size: 12px;
   line-height: 1.45;
-  color: var(--danger, #e5484d);
-  background: color-mix(in srgb, var(--danger, #e5484d) 10%, transparent);
-  border: 1px solid color-mix(in srgb, var(--danger, #e5484d) 30%, transparent);
+  color: var(--status-err);
+  background: color-mix(in srgb, var(--status-err) 10%, transparent);
+  border: 1px solid color-mix(in srgb, var(--status-err) 30%, transparent);
   border-radius: var(--radius-sm, 6px);
   padding: 8px 10px;
 }
 
 .world-inline-notice {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
   font-size: 12.5px;
   color: var(--fg-secondary);
-  background: var(--bg-subtle, rgba(127, 127, 127, 0.08));
+  background: var(--surface-hover);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-sm, 6px);
   padding: 10px 14px;
@@ -236,12 +241,13 @@
 }
 
 .status-badge.error {
-  color: var(--danger, #e5484d);
-  background: color-mix(in srgb, var(--danger, #e5484d) 12%, transparent);
-  border-color: color-mix(in srgb, var(--danger, #e5484d) 30%, transparent);
+  color: var(--status-err);
+  background: color-mix(in srgb, var(--status-err) 12%, transparent);
+  border-color: color-mix(in srgb, var(--status-err) 30%, transparent);
 }
 
 .world-bind-select {
+  max-width: 100%;
   height: 28px;
   padding: 0 8px;
   font-size: 12px;
@@ -270,7 +276,7 @@
 .modal-backdrop {
   position: fixed;
   inset: 0;
-  background: rgba(0, 0, 0, 0.72);
+  background: var(--ui-overlay-backdrop);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -284,6 +290,7 @@
   border-radius: var(--radius-md);
   width: 100%;
   max-width: 460px;
+  max-height: calc(100dvh - 2.5rem);
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -299,7 +306,8 @@
 
 .crop-modal-body {
   display: grid;
-  grid-template-columns: 280px 1fr;
+  grid-template-columns: minmax(0, 280px) minmax(0, 1fr);
+  overflow: auto;
   gap: 16px;
   padding: 16px;
   align-items: start;
@@ -370,12 +378,14 @@
 }
 
 .crop-range {
+  min-width: 0;
   flex: 1;
   accent-color: var(--fg);
   cursor: pointer;
 }
 
 .modal-footer {
+  flex-wrap: wrap;
   display: flex;
   justify-content: flex-end;
   gap: 8px;
@@ -452,7 +462,7 @@
   border-radius: 8px;
   object-fit: cover;
   background: var(--surface-elevated);
-  border: 1px solid rgba(255, 255, 255, 0.08);
+  border: 1px solid var(--border-subtle);
   flex-shrink: 0;
 }
 
@@ -591,13 +601,16 @@
   font-weight: 500;
 }
 
-@media (max-width: 860px) {
-  .train-split,
-  .world-grid,
-  .identity-card,
-  .persona-cards-grid {
-    grid-template-columns: 1fr;
-  }
+@container (max-width: 32rem) {
+  .world-item-row, .world-catalog-row { flex-direction: column; align-items: stretch; gap: .625rem }
+  .world-item-row, .world-catalog-row, .world-item-config { padding: .75rem }
+  .persona-cards-grid { grid-template-columns: minmax(0, 1fr) }
+}
+
+@media (max-width: 490px) {
+  .modal-backdrop { padding: .5rem }
+  .crop-modal-body { grid-template-columns: minmax(0, 1fr); padding: .5rem; scrollbar-width: thin }
+  .crop-side-col { flex-flow: row wrap; justify-content: center }
 }
 
 #world-access {

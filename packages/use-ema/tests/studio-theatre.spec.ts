@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-vi.mock("../workbenches/ema/ui/src/state.js", () => ({ state: {} }));
-import { lastLine } from "../workbenches/ema/ui/src/theatre.js";
+vi.mock("../studio/state.js", () => ({ state: {} }));
+import { lastLine } from "../studio/theatre.js";
 
 describe("Live2D dialogue overlay", () => {
   const line = { role: "companion", speaker: "a", text: "Good evening.", id: "1", os: "private" };

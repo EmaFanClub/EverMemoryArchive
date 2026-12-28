@@ -12,25 +12,31 @@
  *   2. Every `@penguinharness/*` `.tgz` tarball produced by `pnpm pack`:
  *        - ships its declared `main` entry (e.g. `dist/index.js`)
  *        - contains zero unresolved `"workspace:"` protocol specifiers in packed `package.json`
- *        - for `@penguinharness/use-ema`, ships `workbenches/ema/ui/dist/app.js`,
- *          the stylesheet, and self-contained audio and image codecs
+ *        - for `@penguinharness/use-ema`, ships the native Studio views,
+ *          the iframe bundle and stylesheet, and self-contained audio and image codecs
  *
  * Usage:
- *   node scripts/check-packages.mjs [--manifests-only | --smoke-use-ema | --zip-use-ema]
+ *   node scripts/check-packages.mjs [--manifests-only | --smoke-use-ema | --pack-use-ema]
  */
 import { execFileSync, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
-import { zipSync } from "fflate";
 import { isBuiltin } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { extractModuleReferencesFromSource } from "./check-governance.mjs";
+import { pnpmCommand } from "./pnpm-command.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 export const REPO_ROOT = path.resolve(__dirname, "..");
 
 const REQUIRED_USE_EMA_ASSETS = [
+  "workbenches/ema/ui/studio.tsx",
+  "workbenches/ema/ui/menus.tsx",
+  "workbenches/ema/ui/thread.tsx",
+  "workbenches/ema/ui/approvals.tsx",
+  "workbenches/ema/ui/view.ts",
   "workbenches/ema/ui/dist/app.js",
   "workbenches/ema/ui/dist/style.css",
   // fork() resolves this entry at runtime; static import checks cannot see it.
@@ -201,35 +207,30 @@ export function verifyZeroNpmPlugins(repoRoot = REPO_ROOT) {
   return checked;
 }
 
-// Penguin Desktop expects package.json at ZIP root. Ship the *same* files we
-// just installed in isolation, never a source tree or a developer's data root.
-function saveStudioZip(tmp, entries, version) {
-  const files = Object.create(null);
-  for (const entry of [...entries].sort()) {
-    if (entry.endsWith("/")) continue;
-    const name = entry.slice("package/".length);
-    const file = path.join(tmp, entry);
-    if (!entry.startsWith("package/") || /[\\:]/.test(name) ||
-        name.split("/").some(part => !part || part === "." || part === "..") ||
-        !fs.lstatSync(file).isFile()) throw new Error("Unexpected package entry: " + entry);
-    files[name] = fs.readFileSync(file);
+// Preserve the exact pnpm tarball checked here. Penguin's index pins the
+// published release bytes, not a second archive built from the extracted tree.
+export function studioReleaseAsset(tgzPath, version, bytes) {
+  const asset = path.basename(tgzPath);
+  if (asset !== `penguinharness-use-ema-${version}.tgz`) {
+    throw new Error(`Unexpected Studio release asset: ${asset}`);
   }
-  const out = path.join(REPO_ROOT, "dist", "use-ema-" + version + ".zip");
-  fs.mkdirSync(path.dirname(out), { recursive: true });
-  fs.writeFileSync(out, zipSync(files, { mtime: new Date(2000, 0, 1) }));
-  console.log("[pack:studio]", out);
+  const out = path.join(REPO_ROOT, "dist", asset);
+  const integrity = "sha512-" + createHash("sha512").update(bytes).digest("base64");
+  return { out, bytes, integrity };
 }
 
-function verifySingleTarball(manifestPath, env, zip = false) {
+function verifySingleTarball(manifestPath, env, keepStudio = false) {
   const pkg = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
   const pkgDir = path.dirname(manifestPath);
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "ema-pack-check-"));
   try {
-    const packRes = spawnSync("pnpm", ["pack", "--pack-destination", tmpDir], {
+    const [command, ...prefix] = pnpmCommand(env);
+    const packRes = spawnSync(command, [...prefix, "pack", "--pack-destination", tmpDir], {
       cwd: pkgDir,
       encoding: "utf8",
       env,
     });
+    if (packRes.error) throw packRes.error;
     const combinedPack = `${packRes.stdout || ""}\n${packRes.stderr || ""}`;
     if (packRes.status !== 0) {
       throw new Error(`pnpm pack failed for ${pkg.name}:\n${combinedPack}`);
@@ -251,6 +252,9 @@ function verifySingleTarball(manifestPath, env, zip = false) {
     );
 
     for (const entry of entries) {
+      if (!entry.startsWith("package/") || /[\\:]|(?:^|\/)\.{1,2}(?:\/|$)/.test(entry)) {
+        throw new Error("Unexpected package entry: " + entry);
+      }
       if (/\.(?:py[wc]?|pyo|pyd)$/i.test(entry))
         throw Error(pkg.name + " contains a Python runtime artifact: " + entry);
     }
@@ -286,6 +290,10 @@ function verifySingleTarball(manifestPath, env, zip = false) {
     if (pkgRes.status !== 0) {
       throw new Error(`${pkg.name} tarball is missing package/package.json.`);
     }
+    const packed = JSON.parse(pkgRes.stdout);
+    if (packed.name !== pkg.name || packed.version !== pkg.version) {
+      throw new Error(`Expected ${pkg.name}@${pkg.version}, got ${packed.name}@${packed.version}.`);
+    }
     if (/"workspace:/.test(pkgRes.stdout || "")) {
       throw new Error(
         `${pkg.name} tarball leaked unresolved "workspace:" protocol in package.json!`,
@@ -303,7 +311,13 @@ function verifySingleTarball(manifestPath, env, zip = false) {
         stdio: "inherit",
         timeout: 30_000,
       });
-      if (zip) saveStudioZip(tmpDir, entries, pkg.version);
+      if (keepStudio) {
+        const { out, bytes, integrity } = studioReleaseAsset(tgzPath, pkg.version, fs.readFileSync(tgzPath));
+        fs.mkdirSync(path.dirname(out), { recursive: true });
+        fs.writeFileSync(out, bytes);
+        console.log("[pack:studio]", out, integrity);
+        console.log("[pack:studio] Release asset only. Penguin cannot import a local .tgz as a ZIP or CLI file path.");
+      }
     }
     return pkg.name;
   } finally {
@@ -336,15 +350,18 @@ export function verifyAllWorkspaceTarballs(repoRoot = REPO_ROOT, env = process.e
 export const verifyUseEmaTarball = verifyAllPluginTarballs;
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const manifestsOnly = process.argv.includes("--manifests-only");
+  const [, , mode] = process.argv;
+  if (process.argv.length > 3 || (mode && !["--manifests-only", "--smoke-use-ema", "--pack-use-ema"].includes(mode))) {
+    console.error("Usage: node scripts/check-packages.mjs [--manifests-only | --smoke-use-ema | --pack-use-ema]");
+    process.exit(2);
+  }
   const checked = verifyZeroNpmPlugins(REPO_ROOT);
   console.log(
     `[check:packages] Verified ${checked.length} @penguinharness/* plugin manifests (G-3 zero-npm).`,
   );
-  const zip = process.argv.includes("--zip-use-ema");
-  if (zip || process.argv.includes("--smoke-use-ema")) {
-    verifySingleTarball(path.join(REPO_ROOT, "packages/use-ema/package.json"), process.env, zip);
-  } else if (!manifestsOnly) {
+  if (mode === "--pack-use-ema" || mode === "--smoke-use-ema") {
+    verifySingleTarball(path.join(REPO_ROOT, "packages/use-ema/package.json"), process.env, mode === "--pack-use-ema");
+  } else if (!mode) {
     const packed = verifyAllWorkspaceTarballs(REPO_ROOT);
     console.log(
       `[check:packages] Verified ${packed.length} workspace tarballs (zero workspace: leaks, all exports/types/bin/assets & G-3 AST zero-bare-import verified).`,

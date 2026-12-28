@@ -78,6 +78,13 @@ async function runWorkbench(host: SessionHost, agentId: string, prompt: string, 
   throw Error("Host session timed out waiting for completion");
 }
 
+// A queued association needs this fence, not the observation or chat snapshot.
+function grantCheck(installation:ActorContext["installation"], source?:string, fence?:string, valid?:()=>boolean) {
+  return () => {
+    if (installation()?.source !== source || (valid && (fence !== source || !valid()))) throw Error("invalid_binding");
+  };
+}
+
 /** One foreground task, including on a cold start or 404. Rebuild both wire
  * variants from the same evidence, never from the output of another model. */
 export async function runForeground(ctx: ActorContext, view: Observation,
@@ -93,18 +100,16 @@ export async function runForeground(ctx: ActorContext, view: Observation,
     { ...installed, log:chat, audience }));
   const memoryView = frame ?? standaloneMemory(ctx,now,audience);
 
-  function checkGrant() {
-    if (ctx.installation()?.source !== installed?.source ||
-        (frame && (frame.fence !== installed?.source || !frame.valid()))) throw Error("invalid_binding");
-  }
+  const checkGrant=grantCheck(ctx.installation, installed?.source, frame?.fence, frame?.valid);
 
   function validate() {
     controls.signal?.throwIfAborted();
     checkGrant();
     view.validate?.();
   }
+  let expanded:ReturnType<typeof memoryView.expand>;
   function render(dream?:MicroDream,active?: ActorSession) {
-    const slice = active || dream ? memoryView.refit(undefined,active,dream) : memoryView;
+    const slice = active || dream ? memoryView.refit(undefined,active,dream) : expanded ?? memoryView;
     if (!slice) throw Error("invalid_binding");
     const known = active && slice.episodeKey && active.episodes === slice.episodeKey;
     const context = known ? slice.recentContext : slice.context;
@@ -156,19 +161,29 @@ export async function runForeground(ctx: ActorContext, view: Observation,
     }
   }
   let cold:ReturnType<typeof render>, sent!:typeof cold;
-  let commitMemory:((session:ActorSession)=>void)|undefined;
+  let lookup:Awaited<ReturnType<NonNullable<ActorContext["readMemory"]>>>|undefined;
   // Resuming omits words already in the session, not their privacy.
   const canSay = (text:string) => sent.canSay(text, recalled) && (sent === cold || cold.canSay(text));
-  async function submit(active?: ActorSession) {
-    let dream:MicroDream|undefined;
-    if (ctx.readMemory && !view.transient && !controls.images?.length) {
-      validate();
-      const lookup=await ctx.readMemory(chat,now,audience,view.batch ?? [],memoryView.visible,active,controls.signal);
-      dream=lookup.dream;
-      commitMemory=lookup.commit;
+  async function submit(active?: ActorSession, bound?: ActorSession) {
+    const read = !view.transient && !controls.images?.length ? ctx.readMemory : undefined;
+    if (read) validate();
+    // A question may need a reader. Prepare the same actor session while it
+    // runs, but give neither the actor nor its tools an incomplete prompt.
+    const pair = read && view.batch?.length && transport.kind==="penguin" ? new AbortController() : undefined;
+    const signal = pair && controls.signal ? AbortSignal.any([pair.signal,controls.signal]) : pair?.signal ?? controls.signal;
+    const reading = read?.(chat,now,audience,view.batch ?? [],memoryView.visible,bound,validate,signal,credit=>{
+      expanded = memoryView.expand(credit,chat,now,audience,active);
+      return !!expanded;
+    });
+    let used!: typeof cold;
+    async function prepare(sessionId?: string) {
+      lookup = await reading;
+      signal?.throwIfAborted();
+      cold = render(lookup?.dream);
+      used = active && (!sessionId || active.handle===sessionId) ? render(lookup?.dream,active) : cold;
+      return used.text;
     }
-    cold=sent=render(dream);
-    const used = active ? render(dream,active) : cold;
+    if (!pair) await prepare();
     let close: (() => Promise<void>) | undefined;
     const beforeSubmit = (sessionId: string) => {
       validate();
@@ -189,15 +204,26 @@ export async function runForeground(ctx: ActorContext, view: Observation,
         });
       }
     };
+    let task: Promise<PersistentSessionResponse> | undefined;
     try {
-      const options = { ...controls, beforeSubmit, sessionId:active?.handle };
+      const options = { ...controls, signal, beforeSubmit, sessionId:active?.handle, onSubmitted() {
+        controls.onSubmitted?.();
+        if (view.scene && controls.onSubmitted) lookup?.submitted(view.scene.association,checkGrant);
+      } };
       if (transport.kind === "host")
         return await runWorkbench(transport.client, chat.agentId, used.text, options);
-      return await transport.client.runInPersistentSession(cold.text, {
-        ...options, resumedPrompt:active ? used.text : undefined,
+      task = transport.client.runInPersistentSession(pair ? prepare : cold.text, {
+        ...options, resumedPrompt:!pair && active ? used.text : undefined,
         projectId, agentId:chat.agentId, provider:ctx.provider, modelId:ctx.modelId, thinkingLevel:ctx.thinkingLevel,
         title: `${ctx.charName} · 常驻会话`,
       });
+      return pair ? (await Promise.all([task,reading]))[0] : await task;
+    } catch (error) {
+      if (pair) {
+        pair.abort();
+        await Promise.allSettled([task,reading]);
+      }
+      throw error;
     } finally {
       await close?.();
     }
@@ -206,12 +232,17 @@ export async function runForeground(ctx: ActorContext, view: Observation,
     transport:transport.kind, identity, project:projectId,
     grant:installed?.source,
     transient:view.transient || controls.images?.some(image => !!image.trim()),
-  }, submit);
+  }, submit).catch(error=>{
+    lookup?.failed();
+    throw error;
+  });
 
   function commit(append?: (log: PersonaChatSession, confirmed: ReceiptLookup) => void, receiptKey?: string) {
     checkGrant();
+    let start = chat.messages.length;
     const saved=store.update(chat, (latest, confirmed) => {
-      const start = latest.messages.length;
+      // Device receipts may have arrived since inference began.
+      start = latest.messages.length;
       const changed = turn.commit(latest, () => append?.(latest, confirmed), sent.episodes, sent.recalled);
       for (let i = start; i < latest.messages.length; i++) latest.messages[i].actorTurn = start + 1;
       if (!changed) return false;
@@ -222,13 +253,13 @@ export async function runForeground(ctx: ActorContext, view: Observation,
       if (latest.messages.length !== start) latest.updatedAt = new Date().toISOString();
       return true;
     }, receiptKey);
-    if (saved.actorSession) commitMemory?.(saved.actorSession);
+    lookup?.commit(saved,start,memoryView.visibleAfter,checkGrant);
     return saved;
   }
   // A final model message belongs to this session. Only World posts cross
   // into the conversation, including for a silent turn with a real action.
   const { sessionId, metrics, toolCallsCount, toolCalls } = turn.result;
-  return { res: { sessionId, metrics, toolCallsCount, toolCalls }, commit, speech,
+  return { res: { sessionId, metrics, toolCallsCount, toolCalls }, commit, speech, failed:lookup?.failed,
     included: sent.included, shared: sent.shared };
 }
 
@@ -286,7 +317,7 @@ export function runObservation(owner:ObservationOwner, observation:WorldObservat
       facts !== undefined && "<Observation>" + escapeXml(JSON.stringify(facts)) + "</Observation>",
       peer?.outgoing && "对方欢迎你主动来聊天。",
     ].filter(Boolean).join("\n");
-    const {res,commit,included,speech,shared}=await runForeground(ctx,{
+    const {res,commit,included,speech,shared,failed}=await runForeground(ctx,{
       frame: actor, prompt, header: '<Event kind="' + event + '"/>', validate,
       local: contact ? "presence" : undefined,
       scene: observation,
@@ -295,12 +326,16 @@ export function runObservation(owner:ObservationOwner, observation:WorldObservat
       beforeSubmit() { checkPending(); owner.reserve(); },
       onSubmitted() { observation.submitted?.(); },
     });
-    owner.settle(res.metrics);
-    validate();
-    signal.throwIfAborted();
-    // Room display and the device each own their own confirmation. A final
-    // answer is never a command, an outbound message or a delivery receipt.
-    commit();
-    return { speech, included, shared };
+    try {
+      owner.settle(res.metrics);
+      validate();
+      signal.throwIfAborted();
+      // Room display and the device each own their own confirmation.
+      commit();
+      return { speech, included, shared };
+    } catch (error) {
+      failed?.();
+      throw error;
+    }
   },dir,signal);
 }

@@ -4,6 +4,7 @@ import type { Socket } from "node:net";
 import { SimpleEmaRouter, type ContextHandle, type EmaInput, type ResponseAction } from "@prism-shadow/EverMemoryArchive";
 import type { CompanionRuntime } from "./services/companion-runtime.js";
 import { ownChild, type BoundRoom } from "./children.js";
+import type { RoomMotion } from "./services/room-turn.js";
 import { worldFetch } from "./world-http.js";
 import { connect, type Call, type Handlers } from "./fork-ipc.js";
 import type { HostCalls, SetupFacts, WorldBoot, WorldCalls } from "./world-ipc.js";
@@ -145,12 +146,19 @@ export class WorldProcess {
 
   /** One channel for the paired viewer. The two grants are independent. */
   bindRoom(child: ChildProcess, installation?: string, actor?: BoundRoom) {
-    const send=connect<{project(frame:object):void}>(child, {
+    const send=connect<{project(frame:object):void; motion(turnId:string,m:RoomMotion,nonce:string):boolean}>(child, {
       ...(installation && {
         read: () => this.call("reality", installation),
         request: (fields: string[]) => this.call("reality", installation, fields),
       }),
-      ...(actor && {signal:actor.room, chat:actor.chat}),
+      ...(actor && {
+        signal:actor.room,
+        // A receipt id can be retried. This nonce belongs to one open call on this fork.
+        chat:(words,scene,id,lookup,nonce):Promise<unknown> => actor.chat(words,scene,id,lookup,
+          !lookup && typeof nonce==="string" && nonce.length===36 ? motion=>{
+            void send("motion",id,motion,nonce).catch(()=>{});
+          } : undefined),
+      }),
     });
     const unwatch=actor?.watch(frame=>{
       if (frame===null) { if (child.connected) child.disconnect(); return; }

@@ -3,7 +3,7 @@ import { installedHome } from "./server/penguin.mjs";
 import { readPartner } from "./server/partner.mjs";
 import { arrivals } from "./server/room-arrival.mjs";
 import { voiceBridge } from "./server/voice.mjs";
-import { studioBridge, dispatchStudio } from "./server/studio.mjs";
+import { studioBridge, studioResponse } from "./server/studio.mjs";
 import { outcomeBroker } from "./server/outcomes.mjs";
 import { contactBridge } from "./server/contact.mjs";
 import { trajectoryReader } from "./server/trajectory.mjs";
@@ -326,9 +326,7 @@ const server = createServer(async (req, res) => {
     if(key==="studio-receipt")return studio?done(200,await studio.lookup(x)):done(404,{});
     if (key === "studio-chat") {
       if (!studio) return done(404, {});
-      const result=await dispatchStudio(x,{studio,observer,affection,objects,seats,household});
-      if(result.ok&&result.motion?.skill)outcomes?.remember(client,"studio",x.id,result.motion.skill);
-      return done(200,result);
+      return await studioResponse(x,{studio,observer,affection,objects,seats,household,outcomes},req,res);
     }
     if (key === "action-outcome") {
       if(!outcomes)return done(404,{});
@@ -460,6 +458,7 @@ const server = createServer(async (req, res) => {
     }
     return done(400, {});
   } catch (e) {
+    if (res.headersSent) return res.destroy();
     return done(422, {
       error: /^[\u4e00-\u9fff]/.test(e.message) ? e.message : "这次操作未能确认。没有自动重试。",
     });

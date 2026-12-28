@@ -251,6 +251,17 @@ describe("Independent EMA assembly", () => {
     toolCalls: [],
     blockedToolCalls: [],
   }) as unknown as EmaTestTurnResult;
+  it("distinguishes missing input usage from a measured cache miss", () => {
+    const turn = behavioralTurn([]);
+    const ratio = (promptTokens: number, cachedTokens: number) => {
+      const metrics = { ...emptyMetrics(), promptTokens, cachedTokens };
+      return evaluateBehavioralTurnQuality({ ...turn, metrics }).cacheHitRatio;
+    };
+    expect(evaluateBehavioralTurnQuality(turn).cacheHitRatio).toBeNull();
+    expect(ratio(0, 0)).toBeNull();
+    expect(ratio(140, 0)).toBe(0);
+    expect(ratio(47, 93)).toBe(0.6643);
+  });
   it("separates post attempts from confirmed speech", () => {
     const turn = behavioralTurn([]);
     const post = { toolName: "mcp__ema__post", arguments: { to: "contact", messages: ["草稿"] } };

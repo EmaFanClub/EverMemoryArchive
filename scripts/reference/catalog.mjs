@@ -125,7 +125,7 @@ const contracts = [
   }],
   ["packages/ema/runtime/actor/managed.d.mts", "actor", {
     ActorPort: ["宿主启动常驻角色后取得的本地端口。它转交来信通知和房间请求，也可订阅现场变化。", "startActor"],
-    WorldObservation: "常驻角色交给前台的一次观察。现场事实、可联系的对象与可选行动可以同时出现。",
+    WorldObservation: "常驻角色交给前台的一次观察。现场事实、可联系的对象与可选行动可以同时出现。注意力选中的变化另作联想线索，接单后才可用。",
   }, "packages/ema/runtime/actor/managed.mjs"],
   [core + "world-state.ts", "world", {
     WorldState: "某一时刻的现场快照，列出角色位置、活动、物件和可选动作。",
@@ -150,8 +150,8 @@ const contracts = [
     DialogueItem: "前台取用的一条外部消息或一对私聊记录。留空的一侧不补写，换现场也保留来源。",
   }],
   [core + "cognition/memory-association.ts", "memory:微做梦", {
-    MemoryReader: ["根据眼前的线索从旧事目录中选择原文位置，不代角色回答，也不调用 World 工具。", "microDream"],
-    MicroDream: ["从聊天档取回的候选原话及其位置。无论前台一次选取还是并行补回，都按入档顺序呈现原话。", "microDream", "fitRecollection"],
+    MemoryReader: ["根据来信、已提交的交谈或注意力选中的变化，从目录中选出原文位置。不调用工具。", "memoryCue", "prepareMicroDream", "microDream"],
+    MicroDream: ["按本轮快照取回的原话、位置和计算时间范围的基准时刻。后台暂存选取输入的指纹和原话位置。本轮选中的原话优先，之前的联想可以补充，按入档顺序呈现。", "microDream", "recollect", "fitRecollection"],
   }],
   [core + "cognition/actor-turn.ts", "actor:换了现场如何接续", {
     ActorFrame: ["宿主在本地汇集的对话、场景和生活经历。前台按本轮预算选取材料。", "actorFrame", "actorProjection"],
@@ -219,7 +219,7 @@ const slotInfo = {
   "PluginLibraryModule.workbenches": "插件登记工作台名称和入口目录，Penguin 据此打开对应界面。",
   "HttpModule.routes": "插件声明请求路径的公共前缀和认证要求。Penguin 按前缀把请求交给绑定的处理器。",
   "PluginCliCommandsProvider.commands":
-    "插件把 Teacher 的管理命令 penguin ema setup 交给 Penguin。独立的 ema 命令由核心包分派。",
+    "插件向 Penguin 注册管理员命令 penguin ema setup。独立的 ema 命令由核心包分派。",
 };
 
 function connect({ root, ast }, entries, types) {

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { petEngine, PetUnavailable } from "../workbenches/ema/ui/src/pet-engine.js";
+import { petEngine, PetUnavailable } from "../studio/pet-engine.js";
 
 const core = "/api/plugins/@penguinharness/pet-live2d-cubism/vendor/live2dcubismcore.js";
 describe("Studio local Pet runtime adapter", () => {

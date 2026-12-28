@@ -5,6 +5,7 @@ import { actorBinding, actorDigest, computeNextOrganicWakeDelayMs, loadEmaGlobal
   type EmaGlobalConfig } from "@prism-shadow/EverMemoryArchive";
 import { startActor, type ActorPort, type WorldObservation } from "../../../ema/runtime/actor/managed.mjs";
 import { leisureMeter, pricedModel } from "./budget-ledger.js";
+import { MemoryReaders } from "./memory-reader.js";
 import { activitySettings } from "./companion-lifecycle.js";
 import { ActorActions } from "./actor-actions.js";
 import { runObservation } from "./actor-runner.js";
@@ -22,7 +23,7 @@ export type ActorStatus = {
   nextAt?: number;
 };
 export type { ActorPort };
-export type Actors = Pick<ActorHost,"status"|"space"|"port"|"ownsClock"> & Partial<Pick<ActorHost,"actions">>;
+export type Actors = Pick<ActorHost,"status"|"space"|"port"|"ownsClock"> & Partial<Pick<ActorHost,"actions"|"readers"|"setEnabled">>;
 type Worker = { port:ActorPort; active():boolean; stop(reason?: string): Promise<void> };
 const offline = (reason: string): ActorStatus => ({ state: "offline", reason });
 const json = (path: string) => JSON.parse(readFileSync(path, "utf8"));
@@ -38,6 +39,7 @@ const modelFailure = (err: unknown) => err instanceof Error &&
 // Keep the switch and the lifetime outside the exportable character package.
 export class ActorHost {
   readonly actions = new ActorActions();
+  readonly readers = new MemoryReaders();
   private readonly workers = new Map<string, Worker>();
   private readonly reports = new Map<string, ActorStatus>();
   private readonly base: string;
@@ -222,7 +224,10 @@ export class ActorHost {
   async dispose() {
     this.closed = true;
     this.actions.dispose();
-    await Promise.all(this.transitions.values());
-    await Promise.all([...this.workers.values()].map(w => w.stop()));
+    const readers = this.readers.dispose();
+    try {
+      await Promise.all(this.transitions.values());
+      await Promise.all([...this.workers.values()].map(w => w.stop()));
+    } finally { await readers; }
   }
 }

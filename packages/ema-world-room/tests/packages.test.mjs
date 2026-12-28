@@ -63,3 +63,93 @@ test("a silent gesture completes without turning a legacy action into speech",as
   delete reply.text;
   await assert.rejects(visitor.turn("还在吗？"),/无效回复/);
 });
+
+test("a shared scene receives one early choice on the original turn, before its silent receipt",async()=>{
+  const id="a7640000-b40a-4226-b717-f072653c16d8";
+  const view={v:2,activity:"free",seat:"away",fish:"desk",phase:"solo",actions:["nod"]};
+  const calls=[],frames=[];
+  let stream;
+  const signal=new AbortController().signal;
+  const api=ownerApi("/api/projects/sample/room",async(url,init)=>{
+    if(!init.method)return Response.json({personas:[{id:"one"}]});
+    calls.push({url,init});
+    return new Response(new ReadableStream({start(c){stream=c}}),{headers:{"Content-Type":"application/x-ndjson"}});
+  });
+  await api.list();
+  const frame={ok:true,id,motion:{skill:"nod"}};
+  const write=x=>stream.enqueue(new TextEncoder().encode(JSON.stringify(x)+"\n"));
+  let settled=false;
+  const reply=api.select("one",true).turn(" 点头 ",signal,view,id,x=>frames.push(x)).finally(()=>{settled=true});
+  const [{url,init}]=calls;
+  assert.equal(url,"/api/plugins/@penguinharness/use-ema/persona/chat/receipt?stream=1");
+  assert.equal(init.signal,signal);
+  assert.equal(init.credentials,"same-origin");
+  assert.equal(init.redirect,"error");
+  assert.deepEqual(JSON.parse(init.body),{id:"one",projectId:"sample",turnId:id,op:"send",room:view,message:"点头"});
+  write({...frame,id:"other"});
+  write(frame);
+  write(frame);
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.deepEqual(frames,[frame]);
+  assert.equal(settled,false);
+  write({version:1,turnId:id,state:"done",say:""});
+  stream.close();
+  assert.deepEqual(await reply,{say:""});
+  assert.equal(calls.length,1);
+});
+
+test("room receipt identity and recovery never authorize a replay or text retry",async()=>{
+  const id="a7640000-b40a-4226-b717-f072653c16d8",motion={skill:"nod"};
+  const view={v:2,activity:"free",seat:"away",fish:"desk",phase:"solo",actions:["nod"]};
+  const done={version:1,turnId:id,state:"done",say:"好",motion};
+  const posts=[];
+  let response=done;
+  const api=ownerApi("/api/projects/sample/room",async(url,init)=>{
+    if(!init.method)return Response.json({personas:[{id:"one"}]});
+    posts.push(url);
+    return Response.json(response);
+  });
+  await api.list();
+  const send=(share,scene)=>api.select("one",share).turn("你好",undefined,scene,id,()=>assert.fail("unexpected action"));
+  assert.deepEqual(await send(true,view),{say:"好",motion});
+  response={...done,recovered:true};
+  assert.deepEqual(await send(true,view),{say:"好",recovered:true});
+  for (const bad of [{turnId:"other"},{version:2},{state:"failed"},{say:null}]) {
+    response={...done,...bad};
+    await assert.rejects(send(true,view));
+  }
+  assert.equal(posts.length,6);
+  assert.ok(posts.every(url=>url.endsWith("/persona/chat/receipt?stream=1")));
+  response={success:true,reply:{role:"companion",speaker:"one",text:"好"},motion};
+  assert.deepEqual(await send(false,view),{say:"好"});
+  assert.deepEqual(await send(true,undefined),{say:"好"});
+  assert.ok(posts.slice(6).every(url=>url.endsWith("/persona/chat")));
+});
+
+test("a cut stream can recover only text for this selection and outstanding turn",async()=>{
+  const turnId="a7640000-b40a-4226-b717-f072653c16d8",motion={skill:"nod"};
+  const view={v:2,activity:"free",seat:"away",fish:"desk",phase:"solo",actions:["nod"]};
+  const calls=[],frames=[];
+  let state="working";
+  const api=ownerApi("/api/projects/sample/room",async(url,init)=>{
+    if(!init.method)return Response.json({personas:[{id:"one"}]});
+    const body=JSON.parse(init.body);
+    calls.push(body.op);
+    if(body.op==="send")return new Response(JSON.stringify({ok:true,id:turnId,motion})+"\n",
+      {headers:{"Content-Type":"application/x-ndjson"}});
+    assert.ok(url.endsWith("/persona/chat/receipt"));
+    assert.deepEqual(body,{id:"one",projectId:"sample",turnId,op:"status"});
+    return Response.json({version:1,turnId,state,say:"",motion,voiceId:"ignored"});
+  });
+  await api.list();
+  const actor=api.select("one",true);
+  await assert.rejects(actor.turn("点头",undefined,view,turnId,x=>frames.push(x)));
+  assert.equal((await api.select("one",true).status(turnId)).reason,"unavailable");
+  assert.equal((await actor.status("other")).reason,"unavailable");
+  assert.equal((await actor.status(turnId)).reason,"working");
+  state="done";
+  assert.deepEqual(await actor.status(turnId),{ok:true,id:turnId,say:"",recovered:true});
+  assert.equal((await actor.status(turnId)).reason,"unavailable");
+  assert.deepEqual(frames,[{ok:true,id:turnId,motion}]);
+  assert.deepEqual(calls,["send","status","status"]);
+});

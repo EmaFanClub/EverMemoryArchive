@@ -58,7 +58,7 @@ export function unseen(session: ActorSession, position: number) {
 export async function runActorSession<T extends { sessionId: string }>(
   start: ActorLog,
   target: Connection,
-  submit: (active: ActorSession | undefined) => Promise<T>,
+  submit: (active: ActorSession | undefined, bound: ActorSession | undefined) => Promise<T>,
 ) {
   const { transport, project, identity, grant, transient } = target;
   const binding = actorDigest(JSON.stringify([
@@ -66,8 +66,10 @@ export async function runActorSession<T extends { sessionId: string }>(
   ]));
   const before = start.messages.length;
   const previous = start.actorSession;
-  const active = !transient && previous?.handle && previous.binding === binding && previous.seen <= before ? previous : undefined;
-  const result = await submit(active);
+  // A borrowed or lost handle needs a cold prompt, not a different log.
+  const bound = !transient && previous?.binding === binding && previous.seen <= before ? previous : undefined;
+  const active = bound?.handle ? bound : undefined;
+  const result = await submit(active, bound);
 
   // A fallback after 404 can fit a different slice than the warm prompt.
   function commit(latest: ActorLog, append: () => void, episodes = target.episodes, recalled?:readonly number[]) {

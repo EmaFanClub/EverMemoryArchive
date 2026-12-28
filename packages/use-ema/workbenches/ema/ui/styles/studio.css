@@ -1,157 +1,136 @@
-:root {
-  --bg: #0e141e;
-  --surface: #141d2a;
-  --surface-elevated: #1c2736;
-  --surface-hover: #233244;
-  --border: #293747;
-  --border-subtle: #202c3a;
-  --fg: #f2f2ed;
-  --fg-secondary: #abbacf;
-  --fg-muted: #889aae;
-  --accent: #f7dbb1;
+/* The workbench frame supplies the theme. Keep the native controls' own paint. */
+#studio-header {
+  position:relative; z-index:50; display:flex; align-items:center; flex-wrap:nowrap;
+  gap:.375rem; min-height:3.5rem; padding:.5rem clamp(.75rem,2vw,1.5rem);
 }
-.topbar {
-  display:flex; position:relative; z-index:50; align-items:center; min-height:62px; gap:10px;
-  padding:0 clamp(12px,3vw,34px); border-bottom:1px solid var(--border-subtle);
+#companion-menu-wrap {margin-right:auto; min-width:0}
+#companion-trigger {width:auto; max-width:100%; gap:.5rem; padding-inline:.5rem}
+#companion-trigger.open, #rail-backdrop, #nav-avatar[src="./icon.svg"] {display:none}
+.ema-shell[data-view=teacher]:not(:has(#teacher-thread > :not(.studio-result:only-child), #teacher-approvals > *, #studio-editor:not([hidden]))) #nav-companion-name {
+  position:absolute; width:1px; height:1px; clip-path:inset(50%);
 }
-.topbar button, #studio-more summary, .landing button {
-  font:inherit; background:none; color:inherit; border:0; cursor:pointer;
-}
-#companion-menu-wrap { margin-right:auto; min-width:0 }
-#companion-trigger, .rail-item, .desk-brand, #studio-more summary {
-  display:flex; align-items:center; gap:12px; min-height:40px; max-width:100%;
-}
-#companion-trigger { font-size:15px; font-weight:600; letter-spacing:.02em }
-#companion-trigger svg { color:var(--fg-secondary); margin-right:5px; flex:none }
-#companion-trigger:hover svg, #studio-more summary:hover { color:var(--accent) }
-#nav-companion-name { overflow:hidden;white-space:nowrap;text-overflow:ellipsis }
-#nav-avatar,.rail-item img { width:32px;height:32px;object-fit:cover;border-radius:50% }
-#companion-dropdown, .studio-options {
-  position:absolute; background:var(--surface); z-index:2;
-  border:1px solid var(--border); box-shadow:0 20px 48px #030a1666;
-  padding:10px; gap:4px; flex-direction:column; overflow:auto;
-}
+#nav-avatar {width:1.5rem; height:1.5rem; flex:none; border-radius:var(--ui-radius-sm); object-fit:cover}
+#nav-companion-name, #topbar-budget-text {overflow:hidden; white-space:nowrap; text-overflow:ellipsis}
+#topbar-budget-pill {font-variant-numeric:tabular-nums}
+#teacher-open, #topbar-budget-pill {color:var(--ui-fg-muted)}
+.studio-action-menu {width:min(13rem,calc(100vw - 1rem)); overscroll-behavior:contain}
+.studio-action-menu [role=menu] > [role=presentation] {padding-block:.25rem .125rem}
+.studio-action-menu [role=menu] > [role^=menuitem] {padding-block:.25rem}
+
+/* The same rail reserves a column on desktop and overlays the page on mobile. */
+.ema-shell {--rail-width:min(15rem,86vw)}
 #companion-dropdown {
-  position:fixed; inset:0 auto 0 0; width:min(310px,88vw);
-  padding:12px; box-shadow:8px 0 45px #0005;
+  position:fixed; inset:0 auto 0 0; z-index:2; width:var(--rail-width);
+  flex-direction:column; gap:.25rem; overflow:auto; padding:.625rem;
+  background:color-mix(in srgb,var(--ui-canvas) 95%,#a38f76);
+  border-right:1px solid var(--ui-line-muted);
 }
-.desk-brand { justify-content:space-between; font-size:17px; padding:2px 12px 14px; font-weight:600 }
-#close-rail {font-size:22px; color:var(--fg-secondary);width:34px}
-.rail-label {color:var(--fg-muted); font-size:12px; padding:18px 12px 3px}
-#companion-dropdown-list {min-height:0;overflow:auto; flex:1}
-#companion-dropdown .rail-item {width:100%; text-align:left; padding:11px 12px; border-radius:10px;font-size:14px;overflow-wrap:anywhere}
-.rail-item[aria-current=true] {background:#233244;color:var(--accent)}
-#companion-dropdown .rail-item:hover {background:#293949}
-#btn-new-companion {color:var(--accent); justify-content:center}
-#studio-more {position:relative}
-#studio-more summary {list-style:none; color:var(--fg-secondary); justify-content:center; width:38px; border-radius:50%}
-#studio-more summary::-webkit-details-marker {display:none}
-.studio-options {right:0;top:44px;min-width:160px;max-height:calc(100dvh - 70px);border-radius:14px}
-#topbar-use-actions {border-top:1px solid var(--border); flex-direction:column; padding-top:5px}
-.studio-options button,.studio-options label,#back-to-chat {
-  display:block;text-align:left;padding:10px 12px;border-radius:7px;white-space:nowrap;
+.desk-brand, .rail-label {
+  display:flex; justify-content:space-between; align-items:center; flex:none;
+  padding-inline:.625rem .25rem;
 }
-.studio-options button,.studio-options label {width:100%}
-.studio-options :is(button,label):hover, #back-to-chat:hover, #studio-more[open] summary {background:var(--surface-hover)}
-#topbar-budget-pill {color:var(--accent);font-size:13px;white-space:nowrap; font-variant-numeric:tabular-nums; padding:9px}
-#topbar-budget-pill:hover { text-decoration:underline }
-.ema-shell:not(.has-persona) :is(#topbar-budget-pill,#studio-more),
-.ema-shell:is([data-view=use],[data-view=teacher]) #back-to-chat,
-.ema-shell[data-view=teacher] :is(#topbar-budget-pill,#studio-more),
-.ema-shell[data-view=budget] #topbar-budget-pill {display:none}
-#step-teacher { background:radial-gradient(ellipse 60% 60% at 50% 40%,#142236,transparent) }
-.landing {
-  min-height:100%; padding:28px 20px 10vh; display:flex; flex-direction:column;
-  align-items:center; justify-content:center; text-align:center;
+.desk-brand {min-height:2.25rem; margin-bottom:.625rem; font-weight:600; color:var(--ui-fg-emphasis)}
+.rail-label {margin-top:1.25rem; font-weight:500}
+.rail-label, #pick-teacher small {color:var(--ui-fg-muted); font-size:var(--ui-text-small-size)}
+#companion-dropdown-list {min-height:0; overflow:auto; display:grid; gap:.125rem}
+#companion-dropdown .rail-item {
+  flex:none; justify-content:flex-start; width:100%; min-width:0; min-height:2.5rem;
+  padding:.5rem .625rem; gap:.625rem; border-radius:.5rem; color:var(--ui-fg);
 }
-.harbour {width:min(465px,100%); margin-bottom:20px}
-.landing h1 {font-size:clamp(24px,3.4vw,34px);font-weight:600;letter-spacing:.06em}
-.landing p {margin:14px 0 26px;color:var(--fg-secondary);font-size:15px;line-height:1.9;text-wrap:balance}
-#teacher-open {white-space:nowrap}
-.landing #teacher-open {
-  background:var(--accent);color:#172438; font-weight:600; font-size:15px; padding:13px 23px;
-  border-radius:13px;min-height:48px;
+#companion-dropdown .rail-item:hover {background:color-mix(in srgb,var(--ui-fg) 4%,transparent)}
+#companion-dropdown .rail-item[aria-current=true] {
+  color:var(--ui-fg-emphasis); background:color-mix(in srgb,var(--ui-fg) 8%,transparent); font-weight:500;
 }
-.landing #teacher-open:hover {background:#ffe9c7}
-#teacher-open [aria-hidden] {font-weight:400;margin-left:6px}
-.topbar #teacher-open {
-  flex:none; min-height:38px; padding:6px 12px; border:1px solid #475467;
-  border-radius:10px; color:var(--accent); font-weight:600;
-}
-.topbar #teacher-open:hover {background:var(--surface-hover);border-color:var(--accent)}
-#teacher-open:disabled {opacity:.6}
-#teacher-note {margin-top:14px;font-size:13px;color:var(--fg-muted);line-height:1.7;text-wrap:balance}
-.teacher-settings {margin-top:12px}
-.teacher-settings button, #voice-service button {color:var(--fg-secondary); padding:8px 12px}
-.teacher-settings button:hover, #voice-service button:hover {color:var(--fg)}
-#voice-service {margin:auto;width:min(400px,90vw);padding:24px;border:1px solid var(--border);border-radius:18px;background:var(--surface);color:var(--fg);text-align:left}
-#voice-service::backdrop {background:#040811ad}
-#voice-service p {margin:12px 0;line-height:1.7;font-size:14px}
-#voice-service [hidden] {display:none}
-#voice-service footer {display:flex;justify-content:flex-end;margin-top:18px;gap:6px}
-#voice-service #voice-link {background:var(--accent);border-radius:8px;color:var(--bg)}
-#voice-service #voice-confirm {color:#ffb4a6}
-#resume-list {max-width:100%;display:flex;flex-wrap:wrap;justify-content:center;gap:10px}
-#resume-list:not(:empty) {margin-top:28px}
-#resume-list .rail-item {padding:5px 13px 5px 6px; border:1px solid var(--border);border-radius:24px;gap:8px;overflow-wrap:anywhere}
-#resume-list .rail-item:hover {background:var(--surface-hover)}
-#resume-list img {width:26px;height:26px}
-#spending-share {margin-bottom:14px;color:var(--fg-secondary);line-height:1.9}
-#use-messages-stream {gap:26px;padding-top:30px}
-#use-messages-stream .msg-avatar {border-radius:50%;width:34px;height:34px}
-#use-messages-stream .msg-bubble {border:0;padding:11px 16px;font-size:15px;line-height:1.75}
-#use-messages-stream .user .msg-bubble {background:#273f59;border-radius:16px 4px 16px 16px}
-#use-messages-stream .companion .msg-bubble {background:var(--surface-elevated);border-radius:4px 16px 16px 16px}
-#use-messages-stream .msg-speaker {color:var(--accent)}
-.workspace-fold {color:var(--fg-muted);font-size:12px;margin-bottom:8px}
-.workspace-fold summary {cursor:pointer;width:max-content}
-.workspace-fold[open] summary {margin-bottom:12px}
-.chat-stage:not(.ema-theatre) .composer-container { border-top:none; background:transparent }
-.chat-stage:not(.ema-theatre) .composer-box { padding:13px 15px;border-radius:18px;background:var(--surface) }
-.chat-stage:not(.ema-theatre) #use-chat-input { font-size:15px; min-height:33px; max-height:134px; field-sizing:content }
-.chat-stage:not(.ema-theatre) .composer-send-btn {padding:7px 19px;background:var(--accent);color:#111d2b;border-radius:20px}
-#ema-sound-status {font-size:12px}
-@media(max-width:580px) {
-  .topbar { min-height:54px;gap:4px }
-  .topbar #teacher-open {padding-inline:9px;font-size:13px}
-  .topbar #teacher-open [aria-hidden] {display:none}
-  #back-to-chat {padding-inline:6px}
-  #companion-trigger {gap:7px}
-  #nav-avatar {width:27px;height:27px}
-  #topbar-budget-pill {padding:6px;font-size:12px}
-  #ema-sound-status {font-size:11px}
-  #use-messages-stream,.chat-stage:not(.ema-theatre) .composer-container {padding:14px}
-  #use-messages-stream .msg-content {max-width:82%}
-  .landing p {font-size:14px}
-  #step-teacher .landing {padding-bottom:6vh}
-}
-
-/* Group today's spend with the selected Actor rather than squeeze the controls. */
-@media(max-width:480px) {
-  .ema-shell.has-persona:not([data-view=teacher],[data-view=budget]) .topbar {
-    display:grid; grid-template-columns:minmax(0,1fr) auto auto auto; gap:0 4px;
-    grid-template-rows:34px 22px;
-  }
-  #companion-menu-wrap {min-width:0;max-width:100%}
-  #companion-trigger {min-height:34px;gap:5px}
-  #topbar-budget-pill {
-    grid-column:1; grid-row:2; justify-self:start; max-width:100%;
-    overflow:hidden; text-overflow:ellipsis; padding:0 0 4px;
-  }
-  .topbar :is(#teacher-open,#studio-more,#back-to-chat) {grid-row:1 / 3}
-  .landing p {max-width:24em}
-  #teacher-note {max-width:20em}
-}
-@media(max-height:640px) {
-  .harbour {width:min(320px,100%);margin-bottom:10px}
-  #step-teacher .landing {padding-block:14px}
-}
-
+.ema-shell:has(#companion-trigger.open) :is(#teacher-open,#resume-list) {display:none}
 @media(min-width:860px) {
-  .ema-shell:has(#companion-trigger.open) {padding-left:278px}
-  #companion-dropdown {width:278px;box-shadow:none;border-width:0 1px 0 0}
+  .ema-shell:has(#companion-trigger.open) {padding-left:var(--rail-width)}
 }
-#companion-trigger.open svg {color:var(--accent)}
-#companion-dropdown .rail-item {overflow-wrap:anywhere}
-#manual-create:disabled {opacity:.6}
-#step-budget.no-summary .budget-panel {display:none}
+@media(width < 860px) {
+  #companion-trigger.open ~ #rail-backdrop {
+    display:block; position:fixed; inset:0; z-index:1; background:var(--ui-overlay-backdrop);
+  }
+}
+
+.ema-shell:not(.has-persona[data-view=use]) :is(#teacher-open,#topbar-budget-pill,.studio-view-menu),
+.ema-shell:not([data-view=teacher]) :is(#step-teacher,#teacher-status,#teacher-stop,#teacher-reconnect,#resume-list),
+.ema-shell[data-view=teacher] :is(#use-messages-stream,#ema-stage,#model-picker-wrap),
+.ema-shell[data-view=teacher] :is(#teacher-reconnect,#teacher-stop):not([hidden]) ~ #btn-use-send,
+#teacher-status:empty, #teacher-thread:empty, #teacher-approvals:empty, #companion-thread:empty,
+#resume-list:empty {display:none !important}
+
+/* A lone manual receipt is not a conversation. Keep it beside the welcome prompt. */
+.ema-shell[data-view=teacher] .chat-stage {overflow-y:auto}
+#step-teacher:not(:has(#teacher-thread > :not(.studio-result:only-child), #teacher-approvals > *, #studio-editor:not([hidden]))) {
+  flex:none; margin-top:auto; overflow:visible; padding-bottom:.75rem;
+}
+#step-teacher:not(:has(#teacher-thread > :not(.studio-result:only-child), #teacher-approvals > *, #studio-editor:not([hidden]))) ~ .composer-container {margin-bottom:auto}
+.ema-shell[data-view=teacher]:has(#teacher-thread > :not(.studio-result:only-child), #teacher-approvals > *, #studio-editor:not([hidden])) :is(.landing,#resume-list) {display:none}
+#teacher-thread > .studio-result:only-child {align-self:center}
+.landing {display:flex; flex-direction:column; align-items:center; gap:.5rem; text-align:center; text-wrap:balance}
+/* Only Ema's monochrome mark changes with the paper. Companion portraits keep their colours. */
+img[src="./icon.svg"] {
+  background:transparent; border-color:transparent;
+  clip-path:inset(2.5% round 20%); filter:invert(1) brightness(1.04); mix-blend-mode:multiply;
+}
+.dark img[src="./icon.svg"] {filter:invert(1) brightness(1.04) invert(1); mix-blend-mode:screen}
+.landing .ema-mark {margin-bottom:.5rem}
+.landing h1 {font:600 clamp(1.375rem,2.4vw,1.75rem)/1.3 var(--ui-font-display); color:var(--ui-fg-emphasis)}
+.landing p {color:var(--ui-fg-muted)}
+#resume-list {display:flex; flex-wrap:wrap; justify-content:center; align-items:center; gap:.5rem; margin-top:.5rem}
+#resume-list button {max-width:100%}
+#teacher-status {
+  display:block; padding:.125rem .25rem .375rem; overflow-wrap:anywhere;
+  font-size:var(--ui-text-small-size); color:var(--ui-fg-muted);
+}
+.teacher-typing {
+  display:flex; align-items:center; gap:.25rem;
+  color:var(--ui-fg-muted); font-size:var(--ui-text-small-size);
+}
+.teacher-typing [data-skeleton] {
+  width:.3125rem; height:.3125rem; border-radius:50%; background:currentColor;
+}
+.teacher-typing [data-skeleton]:nth-last-child(2) {animation-delay:.15s}
+.teacher-typing [data-skeleton]:last-child {animation-delay:.3s}
+.teacher-tool {align-self:flex-start; max-width:100%; color:var(--ui-fg-muted)}
+
+/* The same editor can be borrowed by a Markdown reply or opened from the menu. */
+.studio-edit-slot:empty, .studio-edit-slot:not(:empty) + .studio-opening {display:none}
+.studio-edit-slot:not(:empty), .md-body .studio-result, .studio-opening {margin-block:.5rem}
+.studio-edit-slot .studio-panel-header h2 {margin:0; font-size:inherit}
+.studio-result, .studio-opening {
+  display:block; overflow-wrap:anywhere; color:var(--ui-fg-muted);
+  font-size:var(--ui-text-small-size); line-height:var(--ui-text-small-lh);
+}
+.studio-result[data-state=saved] {
+  display:flex; align-items:flex-start; gap:.375rem; color:var(--ui-fg);
+}
+.studio-check {height:1lh; color:var(--ui-tone-success-fg)}
+.studio-result strong {color:var(--ui-fg-emphasis)}
+.studio-old {color:var(--ui-fg-muted)}
+.studio-result[role=alert] {color:var(--ui-tone-danger-fg)}
+
+.studio-form {display:flex; flex-direction:column; gap:.875rem}
+.studio-form > p {margin:0; color:var(--ui-fg-muted); line-height:inherit}
+.studio-form > p:empty, #voice-service footer:not(:has(button:not([hidden]))) {display:none}
+.studio-form footer {display:flex; justify-content:flex-end; flex-wrap:wrap; gap:.5rem}
+.studio-form > button {align-self:flex-end}
+#choose-import-backup {align-self:flex-start}
+#backup-id {margin-top:.25rem}
+
+@media(max-width:580px) {
+  #studio-header {min-height:3rem; gap:.125rem; padding:.375rem .5rem}
+  #companion-trigger {gap:.375rem}
+}
+@media(max-width:480px) {
+  .ema-shell.has-persona[data-view=use] #studio-header {
+    display:grid; grid-template-columns:minmax(0,1fr) auto auto; grid-template-rows:auto auto;
+  }
+  #companion-menu-wrap {max-width:100%}
+  #topbar-budget-pill {grid-column:1; grid-row:2; justify-self:start; max-width:100%; min-height:1.5rem}
+  #studio-header :is(#teacher-open,.studio-view-menu) {grid-row:1 / 3}
+}
+@media(max-height:440px) {
+  .landing img {display:none}
+  .landing {margin-top:.5rem}
+  .ema-shell[data-view=teacher] .composer-container {padding-block:.5rem}
+}

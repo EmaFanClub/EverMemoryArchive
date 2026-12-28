@@ -9,8 +9,8 @@ import {
   connectStage,
   leaveStage,
   stopSpeech,
-} from "../workbenches/ema/ui/src/sound-stage.js";
-import { state } from "../workbenches/ema/ui/src/state.js";
+} from "../studio/sound-stage.js";
+import { state } from "../studio/state.js";
 
 const rig = vi.hoisted(() => ({
   pose: vi.fn(),
@@ -18,18 +18,18 @@ const rig = vi.hoisted(() => ({
   dispose: vi.fn(),
   mounted: vi.fn(),
 }));
-vi.mock("../workbenches/ema/ui/src/state.js", () => ({
+vi.mock("../studio/state.js", () => ({
   state: { currentId: "a", step: "use", chat: { messages: [] } },
   apiUrl: () => "/persona/voice",
 }));
-vi.mock("../workbenches/ema/ui/src/pet-engine.js", () => ({
+vi.mock("../studio/pet-engine.js", () => ({
   petEngine: async () => ({ kind: "pet" }),
 }));
-vi.mock("../workbenches/ema/ui/src/portrait.js", () => ({
+vi.mock("../studio/portrait.js", () => ({
   portraitStore: async () => ({ model: { name: "rig", expressions: [] }, active: [] }),
   portraitKey: () => "test",
 }));
-vi.mock("../workbenches/ema/ui/src/live2d.js", () => ({
+vi.mock("../studio/live2d.js", () => ({
   mountLiveStage: () => {
     rig.mounted();
     return rig;
@@ -95,11 +95,12 @@ describe("Studio delivery", () => {
         });
       return nodes.get(id);
     };
+    const voiceButtons: HTMLElement[] = [];
     const doc = {
       createElement: (type: string) => elem("created-" + type),
       getElementById: (id: string) => (id === "ema-stage" && !nodes.has(id) ? null : elem(id)),
       hidden: false,
-      querySelectorAll: () => [],
+      querySelectorAll: () => voiceButtons,
     };
     const source: any = { connect() {}, disconnect() {}, start() {}, stop() {} };
     const ac = {
@@ -200,13 +201,25 @@ describe("Studio delivery", () => {
       expect(rig.pose).toHaveBeenLastCalledWith([0, 0, 0, 0]);
       expect(rig.mouth).toHaveBeenLastCalledWith(0);
       // The same verified bubble reuses the decoded buffer and the same clock.
-      const stream = { querySelectorAll: () => [button] };
-      const button: any = { dataset: { playVoice: "spoken" } };
+      const stream = { querySelectorAll: () => voiceButtons };
+      const button: any = {
+        dataset: { playVoice: "spoken" }, isConnected: true, textContent: "native icon",
+        setAttribute(name: string, value: string) { this[name] = value; },
+      };
+      voiceButtons.push(button);
       connectStage(stream as any);
+      const click = button.onclick;
+      connectStage(stream as any);
+      expect(button.onclick).toBe(click);
+      expect(button["aria-label"]).toBe("听这句");
       button.onclick();
       await vi.waitFor(() => expect(rig.pose.mock.lastCall?.[0][3]).toBe(0));
+      expect(button["aria-label"]).toBe("停止");
+      expect(button["aria-pressed"]).toBe("true");
       expect(fetch).toHaveBeenCalledOnce();
       stopSpeech();
+      expect(button["aria-pressed"]).toBe("false");
+      expect(button.textContent).toBe("native icon");
       expect(rig.pose).toHaveBeenLastCalledWith([0, 0, 0, 0]);
     } finally {
       leaveStage();

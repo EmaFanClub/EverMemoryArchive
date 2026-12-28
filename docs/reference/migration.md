@@ -2,6 +2,14 @@
 
 切换宿主前，先核对角色实例、实际存档路径和授权，再停掉旧写入者。新版能读旧档，不代表旧版能识别新版写下的进度。
 
+## 升级工坊
+
+**从 0.1.2 升级时，更新插件库后还要把新版应用到默认 Agent。** 升级前先看[旧会话与回执](migration.md#旧会话与回执)，停止共用存档的旧进程。`use-ema` 与已安装的 World 适配器要一起更新。
+
+管理员在 Penguin 桌面端打开「插件市场 → 导入插件 → 链接」，粘贴[安装说明](../../packages/use-ema/README.md)里的 HTTPS 地址并安装。这一路径需要宿主能联网并找到 npm，不是把下载的 `.tgz` 作为 ZIP 上传。进入插件详情，在默认项目的默认 Agent 上点「更新」；尚未安装则选「安装到 Agent」。如提示重启，重启后从原来的 **EMA Studio** 入口进入。
+
+默认 Agent 应同时列出[工作台和两项技能](../../packages/use-ema/ifaces.json#L396)：`ema`、`ema-world` 和新增的 `ema-teacher`。只更新插件库，Agent 仍可能使用旧界面。工坊会在给 Ema 发消息时[检查技能和管理命令](../../packages/use-ema/studio/teacher-session.ts#L75)。
+
 ## 从独立运行时迁移
 
 Penguin 宿主内的 [`ActorHost`](../../packages/use-ema/src/services/actor-host.ts) 接管角色启停，不再加载 Life。用 `penguin ema setup actor <id>` 检查、暂停或恢复。新角色使用 `actors/`，已绑定的旧角色可能[沿用原目录](storage.md#旧档和开发输出)。授权绑定了绝对路径，升级不会搬动存档。
@@ -23,7 +31,7 @@ Penguin 宿主内的 [`ActorHost`](../../packages/use-ema/src/services/actor-hos
 
 1. **只读时**，没有新库的角色仍读 `chat-session.json`，查[私聊回执](storage.md#私聊回执与重试)时兼容 `.turns/receipts.sqlite` 和更早的单条文件 `.turns/<摘要>`。看历史、查状态不会触发迁移。
 2. **首次写入时**，先在同目录的临时库 `.actor-<UUID>.sqlite` 中用一个事务[导入会话、消息和回执](../../packages/ema/src/actor-store.ts#L296)。旧回执同号同指纹时以单条文件为准，指纹冲突则中止。提交并关闭后用硬链接发布为 `actor.sqlite`，不覆盖已有库。新请求另行提交。
-3. **切换后**，只认 `actor.sqlite`。[独立运行时](../../packages/ema/runtime/actor/review-store.mjs#L177)与[配对的 Room](../../scripts/expression/room/server/studio.mjs#L248) 也遵循这一规则。旧档保留，但不会随新消息、回执或重置而更新。不要删库让旧档重新生效。
+3. **切换后**，只认 `actor.sqlite`。[独立运行时](../../packages/ema/runtime/actor/review-store.mjs#L177)与[配对的 Room](../../scripts/expression/room/server/studio.mjs#L303) 也遵循这一规则。旧档保留，但不会随新消息、回执或重置而更新。不要删库让旧档重新生效。
 
 **切换中断时先核对发布状态。** 发布前中断，下次写入可从旧档重试，不接续临时库。若已发布却未移除临时文件名，同一文件可能仍有两个硬链接，程序会拒绝打开。遇到这种情况、新库损坏或实例不符，须停写核对，不能回退到旧档。[事务日志的恢复](storage.md#会话与锁)另由 SQLite 处理。
 

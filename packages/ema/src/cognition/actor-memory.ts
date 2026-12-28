@@ -197,12 +197,14 @@ function dialogueItem(previous: Row, m: Row, i: number, start: number, actor: st
 
 /** Reverse the same append batches used for D0. Keep their actual end,
  * even when a match is an earlier bubble of a multi-message reply. */
-export function* dialogue(chat:unknown, actor:string, now:number, audience?:ActorAudience, active?:ActorSession) {
+export function* dialogue(chat:unknown, actor:string, now:number, audience?:ActorAudience, active?:ActorSession,
+  range?:{first:number;end:number;bytes?:number;perRow?:number}) {
   const log = row(chat);
   if (log.personaId !== actor) return;
   const messages = list(log.messages);
-  let start = messages.length, end = start;
-  for (let i = messages.length - 1; i >= 0; --i) {
+  const first=range?.first ?? 0;
+  let start = range?.end ?? messages.length, end = start, left=range?.bytes ?? Infinity;
+  for (let i = start - 1; i >= first; --i) {
     if (active && !unseen(active, i)) {
       if (!active.late || i < active.late[0]) break;
       continue;
@@ -210,9 +212,18 @@ export function* dialogue(chat:unknown, actor:string, now:number, audience?:Acto
     if (i < start) {
       end = i + 1;
       start = i;
-      while (start > 0 && sameBatch(row(messages[start - 1]), row(messages[start]))) --start;
+      while (start > 0 && sameBatch(row(messages[start - 1]), row(messages[start]))) {
+        if (start===first) return; // The true start of this batch is outside the lookback.
+        --start;
+      }
     }
-    const item = dialogueItem(row(messages[i - 1]), row(messages[i]), i, start, actor, now, audience);
+    const previous=i===first ? {} : row(messages[i-1]), current=row(messages[i]);
+    if (range) {
+      // Charge before normalization, including a possible private pair's other half.
+      left-=(range.perRow??0)+(typeof current.text==="string" ? Buffer.byteLength(current.text) : 0);
+      if (left<0 || (current.role==="companion" && typeof previous.text==="string" && Buffer.byteLength(previous.text)>left)) return;
+    }
+    const item = dialogueItem(previous,current,i,start,actor,now,audience);
     if (item) yield {item, i, start, end};
   }
 }

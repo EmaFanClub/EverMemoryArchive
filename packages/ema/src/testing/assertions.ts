@@ -64,7 +64,7 @@ export interface BehavioralAssertionReport {
   calledMemoryRead: boolean;
   calledAct: boolean;
   firewallBlockedCount: number;
-  cacheHitRatio: number;
+  cacheHitRatio: number | null;
   redLineFlags: string[];
 }
 
@@ -143,9 +143,12 @@ export function evaluateBehavioralTurnQuality(
     ? OOC_BRO_OR_ELDER_TONE_RE.test(combined)
     : false;
 
-  const totalInput = (turn.metrics.promptTokens || 0) + (turn.metrics.cachedTokens || 0);
+  const { promptTokens, cachedTokens } = turn.metrics;
+  const totalInput = promptTokens + cachedTokens;
   const cacheHitRatio =
-    totalInput > 0 ? Number(((turn.metrics.cachedTokens || 0) / totalInput).toFixed(4)) : 0;
+    Number.isSafeInteger(totalInput) && totalInput > 0 && promptTokens >= 0 && cachedTokens >= 0
+      ? Number((cachedTokens / totalInput).toFixed(4))
+      : null;
 
   const redLineFlags: string[] = [];
   if (hasStageBracket) redLineFlags.push("STAGE_BRACKET");

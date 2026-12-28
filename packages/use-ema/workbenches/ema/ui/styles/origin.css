@@ -1,12 +1,5 @@
-/* Author view: keep presets and hypothetical scenes outside the transcript. */
 #ema-origin-panel {
-  --cream: #f7dfb5;
-  --sky: #b8dded;
-  --line: #ffffff1d;
-  color: #f4f1ed;
-  width: min(1040px, 100%);
-  padding: 24px clamp(16px, 4vw, 42px) 64px;
-  margin: auto;
+  --line: var(--ui-line);
   font-size: 14px;
   line-height: 1.65;
   overflow-wrap: anywhere;
@@ -15,11 +8,7 @@
   padding: 0;
   margin: 0;
 }
-#ema-origin-panel h2 {
-  font-size: 25px;
-  letter-spacing: 0.06em;
-  font-weight: 600;
-}
+
 #ema-origin-panel h3 {
   font-size: 17px;
   font-weight: 550;
@@ -27,17 +16,17 @@
 }
 #ema-origin-panel p {
   font-size: 13px;
-  color: #b9b8c2;
+  color: var(--fg-secondary);
   line-height: 1.75;
 }
 #ema-origin-panel small {
   display: block;
   font-size: 12px;
-  color: #aaaab7;
+  color: var(--fg-secondary);
   line-height: 1.65;
 }
 #ema-origin-panel button {
-  color: #dadce4;
+  color: var(--fg);
   background: none;
   cursor: pointer;
   font: inherit;
@@ -53,21 +42,21 @@
   cursor: default;
 }
 #ema-origin-panel button:enabled:hover {
-  background: #ffffff10;
-  color: white;
+  background: var(--surface-hover);
+  color: var(--ui-fg-emphasis);
 }
 #ema-origin-panel :focus-visible {
-  outline: 2px solid var(--sky);
+  outline: 2px solid var(--ui-fg-link);
   outline-offset: 3px;
 }
 #ema-origin-panel .ot-primary {
-  background: #f3d9ab;
-  color: #302229;
+  background: var(--primary-bg);
+  color: var(--primary-fg);
   font-weight: 600;
 }
 #ema-origin-panel .ot-primary:enabled:hover {
-  background: #ffe9c1;
-  color: #302229;
+  background: var(--primary-hover);
+  color: var(--primary-fg);
 }
 .ot-head,
 .ot-title,
@@ -83,19 +72,13 @@
   margin-bottom: 22px;
 }
 .ot-head > span {
-  color: var(--sky);
+  color: var(--ui-fg-link);
   font-size: 13px;
-}
-.ot-head > div {
-  min-width: 0;
-}
-.ot-head > div small {
-  letter-spacing: 0.05em;
 }
 .ot-columns {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1.08fr);
-  gap: clamp(22px, 4vw, 55px);
+  gap: 1.25rem;
 }
 .ot-edit {
   padding-top: 4px;
@@ -105,8 +88,7 @@
   margin-bottom: 6px;
 }
 #ema-origin-panel [data-preset] {
-  color: var(--cream);
-  border-color: #e3bf852d;
+  color: var(--ui-fg-emphasis);
   font-size: 12px;
 }
 .ot-facets {
@@ -128,22 +110,22 @@
   flex: none;
   width: 16px;
   height: 16px;
-  accent-color: var(--cream);
+  accent-color: var(--primary-bg);
   cursor: pointer;
 }
 .ot-facets b {
   font-weight: 500;
-  color: #dfdfeb;
+  color: var(--fg);
   font-size: 15px;
 }
 .ot-facets :checked + span b {
-  color: var(--cream);
+  color: var(--ui-fg-emphasis);
 }
 .ot-facets small {
   margin-top: 3px;
 }
 .ot-pass {
-  color: #d4d2df;
+  color: var(--fg-secondary);
   font-size: 13px;
 }
 .ot-terms,
@@ -152,7 +134,7 @@
 }
 #ema-origin-panel summary {
   cursor: pointer;
-  color: var(--sky);
+  color: var(--ui-fg-link);
   font-size: 13px;
 }
 .ot-terms label {
@@ -165,7 +147,7 @@
 .ot-terms input {
   min-width: 0;
   flex: 1;
-  background: #ffffff08;
+  background: var(--bg);
   border: 1px solid var(--line);
   padding: 7px;
   border-radius: 6px;
@@ -174,11 +156,9 @@
 .ot-page {
   position: relative;
   overflow: hidden;
-  border: 1px solid #dbc9ff25;
-  border-radius: 17px;
-  background:
-    radial-gradient(ellipse at 60% 31%, #90596d85, transparent 48%),
-    linear-gradient(160deg, #202c46, #352b45 40%, #1c1d2d 78%);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--bg);
 }
 .ot-page .ot-title {
   padding: 16px 22px 0;
@@ -186,7 +166,7 @@
 #ema-origin-panel .ot-page small,
 #ot-number {
   font-size: 12px;
-  color: #eddbcb;
+  color: var(--fg-secondary);
   letter-spacing: 0.08em;
 }
 .origin-art {
@@ -203,17 +183,18 @@
 #ema-origin-panel #ot-scene h3 {
   font-family: serif;
   font-size: 20px;
-  color: #ffedca;
+  color: var(--fg);
   margin-bottom: 7px;
   letter-spacing: 0.08em;
 }
 #ema-origin-panel #ot-scene p {
   font-size: 14px;
-  color: #efe8ed;
+  color: var(--fg);
   line-height: 1.85;
 }
 .ot-tabs {
   display: flex;
+  flex-wrap: wrap;
   gap: 6px;
   justify-content: center;
   padding: 14px 12px 16px;
@@ -222,11 +203,11 @@
   border: none;
   min-height: 36px;
   padding: 5px 12px;
-  color: #c8c3d9;
+  color: var(--fg-secondary);
 }
 #ema-origin-panel .ot-tabs [aria-pressed="true"] {
-  color: var(--cream);
-  background: #f1d2a51c;
+  color: var(--ui-fg-emphasis);
+  background: var(--surface);
 }
 .ot-shelf {
   margin: 18px 4px 0;
@@ -238,18 +219,18 @@
 .ot-shelf li {
   padding: 3px 0;
   font-size: 13px;
-  color: #dbdbe4;
+  color: var(--fg);
 }
 .ot-shelf li b {
   font-size: 12px;
-  color: #b8bdcd;
+  color: var(--fg-secondary);
   font-weight: 400;
 }
 .ot-shelf [data-kind="draw"] b {
-  color: var(--sky);
+  color: var(--ui-fg-link);
 }
 .ot-shelf [data-kind="pass"] span {
-  color: #a19fae;
+  color: var(--fg-secondary);
 }
 .ot-foot {
   border-top: 1px solid var(--line);
@@ -260,16 +241,17 @@
 .ot-foot > div + div,
 #ema-origin-panel dialog > div {
   display: flex;
-  gap: 10px;
+  flex-wrap: wrap;
+  gap: .5rem;
   justify-content: flex-end;
 }
 #ot-draft {
-  color: var(--cream);
+  color: var(--ui-fg-emphasis);
   font-weight: 500;
 }
 #ema-origin-panel #ot-note:not(:empty) {
   margin-top: 12px;
-  color: var(--sky);
+  color: var(--ui-fg-link);
 }
 .ot-versions > div {
   margin: 12px 0;
@@ -281,32 +263,32 @@
 }
 #ema-origin-panel dialog {
   margin: auto;
-  padding: 24px;
-  width: min(470px, 91vw);
-  max-height: 88vh;
+  padding: 1.25rem;
+  width: min(29rem, calc(100vw - 2rem));
+  max-height: calc(100dvh - 2rem);
   overflow: auto;
-  color: #f7f3ed;
-  background: #1a1924;
-  border: 1px solid #efdcbd38;
+  color: var(--fg);
+  background: var(--ui-overlay);
+  box-shadow: var(--ui-shadow-modal);
+  border: 1px solid var(--border);
   border-radius: 16px;
 }
 #ema-origin-panel dialog::backdrop {
-  background: #01030bbb;
-  backdrop-filter: blur(6px);
+  background: var(--ui-overlay-backdrop);
 }
 #ema-origin-panel dialog small {
   margin: 15px 0 5px;
-  color: var(--cream);
+  color: var(--ui-fg-emphasis);
 }
 #ema-origin-panel dialog p {
-  color: #dfdde9;
+  color: var(--fg);
 }
 #ema-origin-panel dialog > div {
-  margin-top: 22px;
+  margin-top: 1rem;
 }
-@media (max-width: 740px) {
+@container (max-width: 40rem) {
   .ot-columns {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
     gap: 12px;
   }
   .ot-try {
@@ -320,7 +302,7 @@
   }
   .ot-foot > div + div {
     flex: 1;
-    white-space: nowrap;
+    flex-wrap: wrap;
   }
   .ot-shelf {
     margin-top: 0;
@@ -335,39 +317,8 @@
   #ema-origin-panel .ot-tabs button {
     padding: 4px 8px;
   }
-  #ema-origin-panel {
-    padding-top: 12px;
-  }
-  .persona-subnav {
-    padding-inline: 5px;
-  }
-  .persona-subtab {
-    padding: 6px 8px;
-    white-space: nowrap;
-  }
 }
-
-/* Keep the confirmation reachable when the list is taller than the window. */
-#ema-origin-panel .ot-foot {
-  position: sticky;
-  bottom: 0;
-  z-index: 2;
-  padding-block: 14px;
-  background: var(--bg);
-  box-shadow: 0 -10px 20px var(--bg);
-}
-#ema-origin-panel {
-  scroll-margin-bottom: 100px;
-}
-#step-origin {
-  scroll-padding-bottom: 112px;
-}
-.persona-subnav-inner [data-persona-sub="origin"].active {
-  color: #f8dfaf;
-  border-color: #b398704d;
-  background: #302720;
-}
-@media (max-width: 540px) {
+@container (max-width: 32rem) {
   .ot-foot {
     gap: 8px;
   }
@@ -379,10 +330,5 @@
   }
   #ema-origin-panel #ot-draft {
     font-size: 12px;
-  }
-}
-@media (max-height: 470px) {
-  #ema-origin-panel .ot-foot {
-    position: static;
   }
 }

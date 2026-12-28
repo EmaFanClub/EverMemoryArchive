@@ -5,7 +5,7 @@ import { residentLabel } from "../scene/label.mjs";
 import { createFrameRuntime } from "./frame-runtime.mjs";
 import {hd0Labels} from "../../../../packages/ema/src/worlds/hd0-actions.ts";
 import { arrivalGate, chatState, visitStrip } from "./visit.mjs";
-import { audioFor, conversation, speaker } from "./duplex.mjs";
+import { audioFor, conversation, readStudioReply, speaker } from "./duplex.mjs";
 import { voiceChoice, bindVoice } from "./voice-choice.mjs";
 import { installRainHUD } from "./rain-hud.mjs";
 import { studioBar } from "./studio-bar.mjs";
@@ -38,19 +38,20 @@ function sync(t, ok = true) {
   $("#sync span").textContent = t;
   $("#sync").className = ok ? "ok" : "bad";
 }
-async function json(url, options) {
+async function json(url, options, id, onMotion) {
   if (mount && url === "revision") return mount.revision;
   if (mount && options?.method === "POST")
-    return mount.api(url, JSON.parse(options.body), options.signal);
+    return mount.api(url, JSON.parse(options.body), options.signal, onMotion);
+  if (onMotion) options.headers.Accept="application/x-ndjson";
   const r = await fetch(url, { cache: "no-store", ...options });
-  const result = await r.json();
+  const result = onMotion ? await readStudioReply(r,id,onMotion) : await r.json();
   if (!r.ok) throw Error(result.error || "本地房间没有响应");
   return result;
 }
 import {deliveryOutbox,deliverTurn} from "../../../../packages/ema/src/turn-delivery.ts";
 import { bindEyeAssets, captureEyes, lensBlock } from "./eyes.mjs";
 import { residentView as renderResidentEvidence, provideLens, studioTurn, interruptStudioView } from "./resident-view.mjs";
-const api = (name, data, signal) =>
+const api = (name, data, signal, onMotion) =>
   json(name, {
     method: "POST",
     headers: { "Content-Type": "application/json", "x-snow-live": "1" },
@@ -68,7 +69,7 @@ const api = (name, data, signal) =>
         !s?.windowPreview&&!s?.rehearsal&&!s?.house?.local&&
         s?.realWorld?.permissions?.weather==="granted"&&s.realWorld.data?.weather?.source==="model"
         ?{allowSky:true}:{}) }),
-  });
+  }, data?.id, onMotion);
 let output, dialogue, strip, waitingInvite, bar, outdated=false;
 let echoTimer;
 function clearEcho(){
@@ -440,19 +441,23 @@ if (studio) {
     catch{try{outbox=deliveryOutbox(sessionStorage,channel);}catch{}}
   }
   const ports={
-    status:id=>api("studio-receipt",{id}),
+    async status(id){
+      const receipt=await api("studio-receipt",{id});
+      // A live motion already proved acceptance. A lost record cannot undo it.
+      return turns.get(id)?.early&&receipt?.reason==="missing"?{ok:false,reason:"uncertain"}:receipt;
+    },
     sendText:(words,id)=>api("studio-chat",{id,words,confirm:true}),
     available:()=>!document.hidden&&!outdated&&!!s&&sharedRoom.canSend!==false,
     progress(id,state){
       const label={checking:"正在恢复连接 · 核对送达状态",working:"已送到 · 等回复",resending:"确认未送到 · 正在重连发送"}[state];
-      mark(id,label);
+      if(!turns.get(id)?.early)mark(id,label);
       notice(label);
     }
   };
   dialogue = conversation({
     outbox,onStorageError:()=>notice("还有待确认的消息，或本机存储不可用。这句已留在输入框。"),
     generation: () => output.epoch,
-    send: (words, id,turn) => {
+    send: (words, id,turn,onMotion) => {
       if(turn.recovering)return deliverTurn(turn,undefined,ports);
       const row=turns.get(id);
       const ticket=row?.ticket;
@@ -467,7 +472,8 @@ if (studio) {
       if(ticket&&!fresh){ticket.port.choose(null,()=>false);row.note="场景变化 · 仅聊天";row.ticket=null;}
       const live=fresh&&!mount?()=>!outdated&&row.scene===s&&s.house.revision===row.revision&&
         (s.house.turn??0)===ticket.epoch&&sharedRoom.synced(s):undefined;
-      return deliverTurn(turn,()=>studioTurn(api,{ id, words, confirm:true,
+      const post=(name,data,signal)=>api(name,data,signal,fresh&&name==="studio-chat"?onMotion:undefined);
+      return deliverTurn(turn,()=>studioTurn(post,{ id, words, confirm:true,
         ...(fresh?{room:ticket.view,revision:s.house.revision,...(ticket.view.awareness?{textIfStale:true}:{})}:{}) },s,live),ports);
     },
     interrupt: () => output.stop(),
@@ -520,15 +526,26 @@ if (studio) {
       notice("");
       msg.placeholder = active ? "可以接着说…" : "说点什么…";
     },
-    reply(line, aside, textOnly) {
+    reply(line, aside) {
       const row=turns.get(line.id);
+      if(aside||!row)return;
+      const early=typeof line.say!=="string";
+      const live=row.ticket&&row.scene===s&&!outdated&&!document.hidden&&sharedRoom.synced(s)&&!line.sceneChanged;
+      if(row.early){
+        if(early)return;
+        const focus=line.motion?.focus;
+        if(live&&!line.recovered&&row.early.epoch!==undefined&&focus&&focus!==row.early.focus)
+          active.ai.finishFocus(s,row.ticket,row.early.epoch,focus);
+        turns.delete(line.id);
+        return;
+      }
       if(line.recovered){
         row?.ticket?.port.choose(null,()=>false);
         mark(line.id,line.say?"已找回回复 · 仅文字":"已送达 · 不重放动作");
         turns.delete(line.id);
         return;
       }
-      const live=!aside&&row?.ticket&&row.scene===s&&!document.hidden&&sharedRoom.synced(s)&&!line.sceneChanged;
+      const sameTurn=early&&live&&row.ticket.epoch===(s.house.turn??0);
       const report=!!line.motion?.skill&&document.documentElement?.hasAttribute?.("data-outcomes");
       let sent=false;
       const end=(status,detail)=>{
@@ -569,7 +586,8 @@ if (studio) {
       else if(!line.say&&(!live||!line.motion))mark(line.id,"已送达");
       else mark(line.id,row?.note||(!live?"现场已变化 · 仅聊天":!skill?({stay:"边做边聊",glance:"看一眼",listen:"边做边听"}[line.motion?.focus]||"仅回复 · 未选动作"):
         acted?`${residentLabel}选了「`+label+"」":(row.ticket.trace?.blocked||"现场已变化")+" · 未执行"));
-      turns.delete(line.id);
+      if(early)row.early={focus:line.motion?.focus,epoch:sameTurn?s.house.turn:undefined};
+      else turns.delete(line.id);
     },
     speak(name, text, textOnly) {
       log(name,text);
@@ -587,9 +605,11 @@ if (studio) {
         stale:"离线超过 15 分钟 · 未发送",invalid:"消息格式不符 · 未发送"
       })[reason]??"未能确认送达 · 已保留文字";
       const retain=(t,label)=>{
-        mark(t.id,label);
         const row=turns.get(t.id);
-        row?.ticket?.port.choose(null,()=>false);
+        if(!row?.early){
+          mark(t.id,label);
+          row?.ticket?.port.choose(null,()=>false);
+        }
         if(row){
           const button=document.createElement("button");
           button.type="button";

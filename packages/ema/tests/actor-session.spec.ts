@@ -90,8 +90,9 @@ it("keeps a single handle when the listener changes, not when authority or trans
   run.commit(log, () => {});
   const before = log.actorSession;
   for (const change of [{identity:"new"},{grant:"changed"},{project:"another"},{transport:"host" as const}]) {
-    await expect(runActorSession(log, {...route, ...change}, async active => {
+    await expect(runActorSession(log, {...route, ...change}, async (active,bound) => {
       expect(active).toBeUndefined();
+      expect(bound).toBeUndefined();
       throw Error("offline");
     })).rejects.toThrow("offline");
   }
@@ -112,13 +113,33 @@ it("keeps a single handle when the listener changes, not when authority or trans
   expect(memoryScope("group", "group:y", pin)).toBe("group:y");
 });
 
+it("can recover a bound log without lending a missing transport handle", async () => {
+  const log=archive();
+  const first=await runActorSession(log,route,async()=>({sessionId:"one"}));
+  first.commit(log,()=>{});
+  delete log.actorSession!.handle;
+  await runActorSession(log,route,async (active,bound)=>{
+    expect(active).toBeUndefined();
+    expect(bound).toBe(log.actorSession);
+    return {sessionId:"cold"};
+  });
+  for(const change of [{personaId:"other"},{resetId:"new"},{actorSession:undefined},{messages:[]}]){
+    await runActorSession({...log,...change},route,async (active,bound)=>{
+      expect(active).toBeUndefined();
+      expect(bound).toBeUndefined();
+      return {sessionId:"fresh"};
+    });
+  }
+});
+
 it("commits a one-use turn without exposing either transport to the other", async () => {
   const log = archive();
   const first = await runActorSession(log, route, async () => ({sessionId:"previous"}));
   first.commit(log, () => {});
   const id = log.actorSession!.id;
-  const media = await runActorSession(log, {...route, transient:true, episodes:"one-off"}, async active => {
+  const media = await runActorSession(log, {...route, transient:true, episodes:"one-off"}, async (active,bound) => {
     expect(active).toBeUndefined();
+    expect(bound).toBeUndefined();
     return {sessionId:"image"};
   });
   media.commit(log, () => log.messages.push(line("confirmed")));

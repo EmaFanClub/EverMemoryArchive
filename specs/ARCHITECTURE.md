@@ -60,7 +60,7 @@ The [RFC index](../rfcs/README.md) records the status of each document. Citing a
 
 ### Current deployment and ownership
 
-The deployment below describes where the work runs. A logical World need not have its own process. The workbench manages Actors; its [private chat panel](../packages/use-ema/workbenches/ema/ui/src/chat.ts) addresses a message to the selected Actor. The optional [shared Web chatroom](../packages/ema-world-web/src/world.ts) supports posting and subscribing independently. Its managed adapter does not automatically dispatch posts to Actors.
+The deployment below describes where the work runs. A logical World need not have its own process. The workbench manages Actors; its [private chat panel](../packages/use-ema/studio/chat.ts) addresses a message to the selected Actor. The optional [shared Web chatroom](../packages/ema-world-web/src/world.ts) supports posting and subscribing independently. Its managed adapter does not automatically dispatch posts to Actors.
 
 - **Penguin** loads the `use-ema` plugin to host EMA. The actor's perception, attention, Actor Session and memory run in the host process, as does Studio.
 - **World** is one attached child. It owns the only WorldHub, the built-in HD0 simulation, all installed adapters and WorldAccess. The plugin routes calls over IPC; no HTTP server is started by the World CLI.

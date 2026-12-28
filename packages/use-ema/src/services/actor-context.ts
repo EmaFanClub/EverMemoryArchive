@@ -8,7 +8,7 @@ import {
 } from "@prism-shadow/EverMemoryArchive";
 import { assertSafeId, type UseEmaRuntimeOptions, type WorkbenchHost } from "../shared.js";
 import { ensureRegisteredPenguinAgent, actorArchive, type PersonaChatSession } from "./chat-session.js";
-import { listAvailableChatModels, resolvePenguinServerConnection } from "./model-catalog.js";
+import { actorModelPreference, listAvailableChatModels, projectChatModel, resolvePenguinServerConnection } from "./model-catalog.js";
 import { refreshDialoguePrefix } from "./persona-sync.js";
 import { publishedInstance, readActorProfile } from "./persona-store.js";
 import { withOrigin, currentOrigin } from "./origin-store.js";
@@ -23,7 +23,8 @@ export function assembleActorTurn(
   directory: string, project: string, event: ActorEvent, now = Date.now(),
   options: { root?: string; ceiling?: number; offline?: boolean; log?: PersonaChatSession; audience?: ActorAudience } = {},
 ) {
-  const binding = actorBinding(directory, project, "studio:chat", options.root);
+  const { root } = options;
+  const binding = actorBinding(directory, project, "studio:chat", root);
   if (!binding) return;
   // A newly published companion already has a compiled identity, not necessarily training.
   const checkpoint = path.join(directory, "trained-checkpoint.json");
@@ -40,24 +41,43 @@ export function assembleActorTurn(
   const frame = actorFrame(binding, now, log, audience, budget);
   if (options.offline) delete frame.current;
   const valid = () => {
-    const grant = actorBinding(directory, project, binding.space, options.root);
+    const grant = actorBinding(directory, project, binding.space, root);
     return grant?.source === binding.source && grant.key === binding.key;
   };
   return { identity, experience:frame.experience, fence:binding.source, valid,
-    ...projection(frame,event,now,budget,log,audience,valid) };
+    ...projection(frame,event,now,budget,log,audience,valid,options.ceiling===undefined) };
 }
 
 // Installed and standalone actors refit the same snapshot for a resumed
 // session or the cold fallback, without asking the model a second time.
 function projection(frame:ActorFrame, event:ActorEvent, now:number, budget:number,
-  log?:PersonaChatSession, audience?:ActorAudience, valid?:()=>boolean) {
+  log?:PersonaChatSession, audience?:ActorAudience, valid?:()=>boolean, elastic=true) {
+  const {complete,...direct}=actorProjection(frame,event,budget);
+  function expand(credit:number, chat:PersonaChatSession, readAt:number, to:ActorAudience|undefined, active?:ActorSession) {
+    if (!elastic || chat!==log || (active && !active.recalled?.length)) return;
+    if (to?.world!==audience?.world || to?.channel!==audience?.channel || to?.scope!==audience?.scope) return;
+    // Only the context changes. The identity has already been charged to
+    // the 32 KiB budget; neither it nor the rest of this task is rebuilt.
+    const limit=Math.min(budget+8*1024,Buffer.byteLength(direct.context)+credit);
+    // Studio can have prepared this frame before a new row became eligible.
+    const full=complete(chat,readAt,to,limit);
+    if (!full?.recalled.length) return;
+    // Never infer delivery from 'seen'. On a live handle, every additional
+    // position must already be suppressed by its actual recall cursor.
+    if (active && !full.recalled.every(i=>active.recalled?.includes(i))) return;
+    return full;
+  }
   function refit(room=budget, active?:ActorSession, dream?:MicroDream) {
     if (valid && !valid()) return;
     const limit=Math.min(room,budget);
     const dialogue=active && log ? actorHistory(log,frame.actor,now,audience,active,limit) : frame.dialogue;
     return actorProjection({...frame,dialogue},event,limit,dream,active);
   }
-  return {...actorProjection(frame,event,budget),refit};
+  function visibleAfter(saved:PersonaChatSession, at:number) {
+    const dialogue=actorHistory(saved,frame.actor,at,audience,undefined,budget);
+    return actorProjection({...frame,dialogue},event,budget).visible;
+  }
+  return {...direct,refit,visibleAfter,expand};
 }
 
 export function standaloneMemory(ctx:ActorContext, now:number, audience?:ActorAudience) {
@@ -104,22 +124,28 @@ export async function resolveActorContext(
   const chat = actorArchive(safeId, personasDir, profile.charName);
   const host = workbench?.createSession && workbench.run && workbench.sessionResult
     ? workbench as SessionHost : undefined;
-  const { globalCfg: config, runtime, registered } = options;
-  const projectId = options.projectId || "default_project";
+  const { globalCfg: config, runtime, registered, actorRoot } = options;
+  const projectId = options.projectId || DEFAULT_PENGUIN_PROJECT_ID;
   const attach = actorMcpConfig(runtime, config, directory, projectId, chat.agentId);
   if (!host && !registered) {
     await ensureRegisteredPenguinAgent(safeId, profile.charName, personasDir, config, runtime, projectId);
   }
 
-  const defaults = config?.model;
-  const local = defaults?.personas?.[safeId];
-  let provider = options.provider?.trim() || local?.provider?.trim() || defaults?.provider?.trim();
-  let modelId = options.modelId?.trim() || local?.modelId?.trim() || defaults?.modelId?.trim();
-  const thinkingLevel = local?.thinkingLevel || defaults?.thinkingLevel || "low";
+  const preferred = actorModelPreference(config, safeId, options);
+  const { thinkingLevel } = preferred;
+  let { provider, modelId } = preferred;
   if (!host && (!provider || !modelId)) {
-    const available = await listAvailableChatModels(runtime, projectId);
-    provider = provider || available.recommended?.provider || "penguin-go";
-    modelId = modelId || available.recommended?.modelId || "gemini-4-argon";
+    const project = runtime?.dataRoot
+      ? await projectChatModel(runtime.dataRoot, projectId, preferred).catch(() => undefined)
+      : undefined;
+    if (project) {
+      provider = project.entry.provider;
+      modelId = project.entry.model_id;
+    } else {
+      const available = await listAvailableChatModels(runtime, projectId);
+      provider = provider || available.recommended?.provider || "penguin-go";
+      modelId = modelId || available.recommended?.modelId || "gemini-4-argon";
+    }
   }
 
   provider ??= "workbench";
@@ -146,7 +172,7 @@ export async function resolveActorContext(
     const owner = runtime?.actors;
     const state = owner?.status(safeId).state ?? "unmanaged";
     const managed = state !== "unmanaged";
-    const root = managed ? owner?.space(safeId) : options.actorRoot;
+    const root = managed ? owner?.space(safeId) : actorRoot;
     if (managed && !root) return;
     const binding = actorBinding(directory, projectId, "studio:chat", root);
     return binding && { root, source: binding.source, managed, offline: managed && state !== "online" };
@@ -159,9 +185,9 @@ export async function resolveActorContext(
       };
   return {
     safeId, directory, origin, config, chat, identity, installation, ...profile,
-    readMemory: !host && runtime?.dataRoot && config && projectId===DEFAULT_PENGUIN_PROJECT_ID &&
+    readMemory: !host && runtime?.dataRoot && runtime.actors?.readers && config && projectId===DEFAULT_PENGUIN_PROJECT_ID &&
       cognitionFor(config,safeId).memory==="actor"
-      ? memoryReader(runtime.dataRoot,config,safeId,provider,modelId) : undefined,
+      ? memoryReader(runtime.actors.readers,runtime.dataRoot,config,safeId,provider,modelId,instance) : undefined,
     projectId, provider, modelId, thinkingLevel, transport, actions:runtime?.actors?.actions, mcpUrl,
   };
 }

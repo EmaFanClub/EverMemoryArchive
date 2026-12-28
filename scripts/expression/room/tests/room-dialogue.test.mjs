@@ -10,6 +10,7 @@ import { attend } from "../rig/attention.mjs";
 import { rot, V } from "../rig/math.mjs";
 
 const packet = () => ({ client: randomUUID(), id: randomUUID(), words: "一行\n第二行", confirm: true });
+const channel = () => Object.assign(new EventEmitter(),{stdin:new PassThrough(), stdout:new PassThrough(), kill(){}});
 
 test("Studio: no open, draft, call, reset, concurrent or duplicate turn", async () => {
   const replies = [];
@@ -51,7 +52,7 @@ test("Studio: fixed actor and route, stdin only, no projection of session or pri
   const x = {...packet(),words:"文本 $ ' 你好\n第二行"};
   const records = [];
   const room = studioBridge("demo",{launch:(exe,args,options) => {
-    const child = Object.assign(new EventEmitter(),{stdin:new PassThrough(), stdout:new PassThrough(), kill(){}});
+    const child = channel();
     let input = "";
     child.stdin.on("data", d => {input += d;});
     child.stdin.on("end", () => {
@@ -72,6 +73,30 @@ test("Studio: fixed actor and route, stdin only, no projection of session or pri
   assert.match(args.at(-1),/use-ema\/persona\/chat/);
   assert.deepEqual(JSON.parse(input),{turnId:x.id,op:"send",words:x.words});
   room.close();
+});
+
+test("Studio SSH: a split motor and a sight request cross the same pipe before the final receipt", async t => {
+  for (const sightFirst of [false,true]) {
+    const child=channel(), studio=studioBridge("demo",{launch:()=>child});
+    t.after(()=>studio.close());
+    const x={...packet(),room:{v:2,activity:"free",seat:"away",fish:"desk",phase:"solo",actions:["tilt"]}};
+    const seen=[],viewId="a".repeat(24);
+    const job=studio.send(x,()=>true,m=>seen.push(m));
+    const motor=JSON.stringify({ok:true,id:x.id,motion:{skill:"tilt"}})+"\n";
+    const sight=JSON.stringify({sight:{id:viewId,action:"observe"}})+"\n";
+    const data=sightFirst?sight+motor:motor+sight;
+    child.stdout.write(data.slice(0,7));
+    assert.deepEqual(seen,[]);
+    child.stdout.write(data.slice(7));
+    await Promise.resolve();
+    assert.deepEqual(seen,[{skill:"tilt"}]);
+    assert.equal(studio.view({...x,op:"poll"}).eyes?.id,viewId);
+    assert.equal((await studio.send(packet())).reason,"busy");
+    child.stdout.end(JSON.stringify({state:"done",say:"好"})+"\n");
+    child.emit("close",0);
+    assert.equal((await job).say,"好");
+    assert.equal(seen.length,1);
+  }
 });
 
 test("Listen survives a closer visitor and adjacent seat, not a new decision or infinite hold", async t => {

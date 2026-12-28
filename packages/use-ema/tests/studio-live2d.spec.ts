@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
-vi.mock("../workbenches/ema/ui/src/state.js", () => ({ state: {} }));
-import { localEngine, localModel } from "../workbenches/ema/ui/src/live2d.js";
-import { mouthLevel } from "../workbenches/ema/ui/src/sound-stage.js";
+vi.mock("../studio/state.js", () => ({ state: {} }));
+import { localEngine, localModel } from "../studio/live2d.js";
+import { mouthLevel } from "../studio/sound-stage.js";
 function file(path: string, body = "sample") {
   const f = new File([body], path.split("/").at(-1)!);
   Object.defineProperty(f, "webkitRelativePath", { value: path });

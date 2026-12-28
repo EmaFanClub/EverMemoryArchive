@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { deliveryTrack, readingMs } from "../workbenches/ema/ui/src/delivery-track.js";
+import { deliveryTrack, readingMs } from "../studio/delivery-track.js";
 import { deliveryFrame } from "../src/services/delivery.js";
 import { planSmileTiming, smilePhase } from "@prism-shadow/EverMemoryArchive/expression";
 

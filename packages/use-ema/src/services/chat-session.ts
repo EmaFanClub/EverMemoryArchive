@@ -4,7 +4,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import {
-  actorDigest, ActorStore, ActorStoreError as ChatArchiveError,
+  actorDigest, ActorStore, ActorStoreError as ChatArchiveError, privateOrigin, worldSpeaker,
   type ActorAudience, type ActorMessage, type ActorStoreChat, type EmaGlobalConfig, type WorldPost,
 } from "@prism-shadow/EverMemoryArchive";
 import {
@@ -62,6 +62,11 @@ export function enqueueCompanionTurn<T>(
   return next;
 }
 
+// Follow the queue, never join it: new foreground work must not wait for a reader.
+export async function whenCompanionIdle(id: string) {
+  for (let tail = companionTurnChains.get(id); tail; tail = companionTurnChains.get(id)) await tail;
+}
+
 export interface PersonaChatMessage extends ActorMessage {
   id: string;
   action?: string;
@@ -107,6 +112,40 @@ export function getPersonaChatState(
   personasDir = getPersonasDir(),
 ): PersonaChatSession {
   return readSavedChat(personaId, personasDir) ?? getDefaultChatSeed(personaId, personasDir);
+}
+
+// A display label is not proof of identity. Never write it into the actor's log.
+export function studioChat(chat: PersonaChatSession) {
+  const messages = chat.messages.map(m => {
+    if (m.role !== "user" || privateOrigin(m.world, m.channel)) return m;
+    const world = typeof m.world === "string" ? m.world : "";
+    const channel = typeof m.channel === "string" ? m.channel : "";
+    if (!world && !channel && m.speaker === "player" && (!m.senderId || m.senderId === "player")) return m;
+    const sender = typeof m.senderId === "string" ? m.senderId : undefined;
+    const label = typeof m.senderName === "string" ? m.senderName.trim() : "";
+    const name = worldSpeaker(world, channel, sender, /^(?:obs:|\d+$)/i.test(label) ? undefined : label);
+    const source = world === "qqbot" || channel.startsWith("qqbot:")
+      ? channel.startsWith("qqbot:group:") ? "QQ 群聊" : channel.startsWith("qqbot:c2c:") ? "QQ 私聊" : "QQ"
+      : world === "web" ? "网页" : world === "bilibili" ? "哔哩哔哩" : world === "channel" ? "频道" : "外部";
+    return { ...m, byline: { name, source } };
+  });
+  return { ...chat, messages };
+}
+
+export function readStudioChat(id: string, personasDir: string, previous?: string) {
+  const store = chatStore(path.join(personasDir, id));
+  const headers = { "Cache-Control": "private, no-store", ETag: "" };
+  const unchanged = (version: string) => {
+    headers.ETag = 'W/"' + actorDigest(version) + '"';
+    return headers.ETag === previous;
+  };
+  let chat = store.read(unchanged);
+  if (!chat && !headers.ETag) {
+    // A synthetic greeting has no stable timestamp and must not create a store.
+    chat = getDefaultChatSeed(id, personasDir);
+    if (unchanged(JSON.stringify([store.instance, id, chat.title, chat.messages[0].text]))) chat = undefined;
+  }
+  return chat ? { status: 200, headers, body: { success: true, chat: studioChat(chat) } } : { status: 304, headers };
 }
 
 /** The Studio greeting is a presentation default, never a turn by the actor. */

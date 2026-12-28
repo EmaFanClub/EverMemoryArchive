@@ -65,6 +65,10 @@ export function endpoints(
     ["/settings/voice", "GET / POST", "services/voice-setup.ts", "voiceSetup"],
     ["/desktop/vrc", "POST", "services/vrc-desktop.ts", "createVrcDesktop"],
     ["/access/worlds", "GET / POST", "routes/world-access.ts", "worldAccessRoute"],
+    ["/studio/receipts", "GET / POST", "routes/studio-edits.ts", "studioReceipts"],
+    ["/persona/model", "GET / POST", "routes/studio-model.ts", "studioModel"],
+    ["/persona/tone", "GET / POST", "services/companion-settings.ts", "studioActorSetting"],
+    ["/persona/activity", "GET / POST", "services/companion-settings.ts", "studioActorSetting"],
     ["/persona/voice", "POST", "routes.ts", "createUseEmaRoutes"],
     ["/persona/origin-taste", "GET / POST", "services/origin-store.ts", "originRequest"],
   ]) {
@@ -197,6 +201,8 @@ export function endpoints(
         " " + mod("UseEmaPlugin"),
       "`POST /persona/chat/receipt` 供 Room 使用。`send` 提交带编号的消息，`status` 只查结果，不会重发。两个入口按角色、来源和项目分别核对编号。" +
         " " + link("私聊回执与重试", "storage:私聊回执与重试"),
+      "菜单与 Ema 提议共用" + link("工坊编辑器", "boot:入口对照") +
+        "。编辑提交到各自的业务接口，`/studio/receipts` 只管理提议、结果和摘要回执。它与对话模型、音色和自主活动设置都要求桌面或密码登录的管理员身份。",
       table(["相对路径", "方法", "分派或处理器"], studio),
       "## Room 与 Real World",
       "这两组管理请求各用本插件的前缀。Room 的 `/status` 查询本机配对，`/open` 在房间就绪后返回访问地址。现实世界插件（Real World）供所有者查询状态、搜索城市和配置数据源。跨世界访问由工坊的 `/access/worlds` 审批。",
@@ -260,7 +266,7 @@ export function endpoints(
     "CLI 命令",
     page(
       "CLI 命令",
-      "Teacher 通过 `penguin ema setup` 管理接入。独立的 `ema` 命令供人操作世界、查询记忆和训练。角色使用 MCP 工具" +
+      "管理员用 `penguin ema setup` 查询状态或管理接入。独立的 `ema` 命令供人操作世界、查询记忆和训练。角色使用 MCP 工具" +
         link("发言", "http:角色的对外发言") + "、" + link("行动和回忆", "http:现场行动与回忆") + "。",
       "## Penguin 与 Teacher",
       slot("PluginCliCommandsProvider.commands") +
@@ -274,12 +280,12 @@ export function endpoints(
           bind,
         ]),
       ),
-      "`penguin ema setup` 返回 JSON 格式的状态或操作结果。",
+      "工坊老师 Ema 只用管理命令查询和排障。用户要修改设置时，Ema 在回复里" + link("预填编辑卡", "boot:入口对照") + "，由用户核对并保存。",
       "`penguin ema setup memory <id>` 只查宿主本次运行中已有的整理状态，不会启动整理或返回对话原文。" +
         " " + link("回忆的验证", "memory:回忆的验证"),
       "可用操作：" + actions.join(" · ") + "。",
       "## Teacher 选项",
-      "`inspect` 和 `memory` 只查询状态。提交变更需要 `--confirm`。新建角色默认开启自主活动，添加 `--pause` 可让它保持暂停。开启或恢复自主活动后，即使无人交谈也可能产生模型费用。",
+      "`inspect` 和 `memory` 只查询状态。管理员通过命令提交变更需要 `--confirm`。命令行新建角色默认开启自主活动，添加 `--pause` 可让它保持暂停。开启或恢复自主活动后，即使无人交谈也可能产生模型费用。",
       table(["选项", "命令帮助原文", "源码"], options),
       "## 核心 ema",
       "`ema` 按首个参数选择处理函数。`ema world` 访问正在运行的宿主或 `--url` 指定的服务。QQ 和 B 站专用命令调用相应插件导出的函数。" +

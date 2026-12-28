@@ -334,7 +334,7 @@ async function inbound(
     ? recallWindow(ctx.directory, pin, primaryWorld, primaryChannel, nowMs) : undefined;
   const shared = encounter(ctx.directory,ctx.projectId,ctx.safeId,options?.globalCfg,
     primaryWorld,primaryChannel,nowMs,batch,false,options?.runtime?.actors);
-  const cue=conversationCue(batch,!!shared.hint);
+  const cue=conversationCue(batch,!!shared.hint,ctx.protagonistName);
   const context=options?.perception?.turn({actor:ctx.safeId,world:primaryWorld,channel:primaryChannel},!!cue);
   const prompt = buildWorldAgentTurnPrompt(normalizedBatch, nowMs, {
     ...route,

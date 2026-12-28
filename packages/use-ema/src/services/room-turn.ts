@@ -33,17 +33,19 @@ export function roomHint(view?: RoomView) {
 
 // Recheck the bound movement when selected. A focus can accompany one motor
 // request, but cannot replace it or turn a request into an invitation.
-export function roomChoices(view: RoomView, get: () => RoomMotion | undefined, set: (m: RoomMotion) => void): Choice[] {
+export function roomChoices(view: RoomView, get: () => RoomMotion | undefined, set: (m: RoomMotion, motor: boolean) => void): Choice[] {
   const choices: Choice[] = [];
   function add(label:string, request:RoomMotion) {
     if (!readHD0Motion(view,request)) return;
     choices.push({label, run(check) {
       check();
       const prior = get();
-      if (!request.focus && (prior?.skill || prior?.answer || prior?.cancelGoal)) return;
+      const motor = !request.focus;
+      if (motor && (prior?.skill || prior?.answer || prior?.cancelGoal)) return;
       const motion = readHD0Motion(view,request.cancelGoal ? request : {...prior,...request});
       if (!motion) return;
-      set(motion);
+      // A focus can inherit a skill from prior. It did not select it again.
+      set(motion, motor);
       return {stage:"queued"};
     }});
   }
