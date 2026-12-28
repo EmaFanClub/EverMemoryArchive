@@ -52,6 +52,22 @@ function refreshSend(id: string) {
   }
 }
 
+function teacherExample() {
+  if (document.getElementById("step-teacher")?.classList?.contains("has-history")) return;
+  return document.getElementById("example-prompt")?.dataset?.prompt;
+}
+
+export function fillTeacherExample() {
+  if (state.step !== "teacher" || composer !== null) return;
+  const input = textAreaById("use-chat-input");
+  const example = teacherExample();
+  if (!input || !example) return;
+  input.focus();
+  if (input.value) return;
+  input.value = example;
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+}
+
 // Keep unsent text in this tab only. A late reply cannot change the other composer's state.
 export function switchComposer(next: string | null) {
   if (composer === next) return;
@@ -61,7 +77,7 @@ export function switchComposer(next: string | null) {
     if (composer !== undefined) drafts.set(composer, input.value);
     input.value = drafts.get(next) ?? "";
     drafts.delete(next);
-    input.placeholder = next === null ? "问 Ema…" : "写消息…";
+    input.placeholder = next === null ? teacherExample() || "给 Ema 发消息…" : "写消息…";
     input.setAttribute?.("aria-label", next === null ? "问 Ema" : "写消息");
   }
   composer = next;

@@ -57,3 +57,30 @@ it("drops discarded attempts and reports silent, failed and interrupted tasks on
   expect(view.rows.map(r => r.text)).toEqual(["重试", "本轮没有回复", "本轮未完成", "本轮已中断"]);
   expect(view.running).toBe(false);
 });
+
+it("only makes the main reply eligible for Studio links after the task succeeds", () => {
+  const view = teacherTranscript();
+  const draft = "[创建伙伴](#studio/create)", reply = "[设置语音](#studio/voice)";
+  [taskBegin(), userText(reply), requestBegin(), partialText("start", draft)].forEach(view.accept);
+  expect(view.rows.at(-1)).toEqual({ kind: "assistant", text: draft });
+  [partialText("stop"), assistantText(draft), toolCall({ name: "查找", arguments: "{}", toolCallId: "a" }), requestEnd("completed"),
+    toolCallOutput({ toolCallId: "a", status: "completed", output: draft }),
+    requestBegin(), assistantText(reply), requestEnd("completed"),
+    withOrigin(assistantText(draft), "sub"), withOrigin(taskEnd(), "sub")].forEach(view.accept);
+  expect(view.rows.some(row => row.final)).toBe(false);
+  view.accept(taskEnd());
+  expect(view.rows.filter(row => row.final)).toEqual([{ kind: "assistant", text: reply, final: true }]);
+});
+
+it("never promotes a failed, interrupted or superseded answer to a Studio action", () => {
+  const view = teacherTranscript();
+  const link = "[查看开销](#studio/budget/aid)";
+  [taskBegin(), requestBegin(), assistantText(link), requestEnd("fatal"), taskEnd(),
+    taskBegin(), requestBegin(), assistantText(link), toolCall({ name: "设置", arguments: "{}", toolCallId: "b" }),
+    requestEnd("completed"), toolCallOutput({ toolCallId: "b", status: "fatal", output: link }), taskEnd(),
+    taskBegin(), requestBegin(), assistantText(link), requestEnd("completed"), abortEvent(), taskEnd(),
+    taskBegin(), requestBegin(), assistantText(link), requestEnd("completed"),
+    taskBegin(), requestBegin(), partialText("start", link), requestEnd("completed"), taskEnd(),
+  ].forEach(view.accept);
+  expect(view.rows.some(row => row.final)).toBe(false);
+});

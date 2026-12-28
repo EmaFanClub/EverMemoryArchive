@@ -9,7 +9,7 @@ export function teacherTranscript() {
   const rows: TeacherRow[] = [];
   const calls = new Map<string, { name: string; row: TeacherRow }>();
   let running = false, compacting = false;
-  let draft: TeacherRow | undefined;
+  let draft: TeacherRow | undefined, answer: TeacherRow | undefined;
   let turn = 0, request = -1, failure = "";
 
   function add(kind: TeacherRow["kind"], text: string) {
@@ -25,6 +25,9 @@ export function teacherTranscript() {
 
   function finish(status: string) {
     clearDraft();
+    // A streamed fragment or a superseded tool turn is never an actionable reply.
+    if (!status && answer) answer.final = true;
+    answer = undefined;
     for (const { name, row } of calls.values()) row.text = name + " · 结果未确认";
     calls.clear();
     if (status) add("status", status);
@@ -55,6 +58,7 @@ export function teacherTranscript() {
 
     if (p.type === "request_begin") {
       request = rows.length;
+      answer = undefined;
       failure = "";
     } else if (p.type === "request_end") {
       // A rejected attempt, including its streamed text, is not the answer.
@@ -71,10 +75,11 @@ export function teacherTranscript() {
       draft ??= add("assistant", "");
       draft.text = p.event_type === "start" ? p.text : draft.text + p.text;
     } else if (p.type === "text" && p.role === "assistant") {
-      if (draft) draft.text = p.text;
-      else add("assistant", p.text);
+      answer = draft ?? add("assistant", p.text);
+      answer.text = p.text;
       draft = undefined;
     } else if (p.type === "tool_call") {
+      answer = undefined;
       const row = add("tool", p.name + " · 等待执行");
       calls.set(p.tool_call_id, { name: p.name, row });
     } else if (p.type === "partial_tool_call_output" || p.type === "tool_call_output") {

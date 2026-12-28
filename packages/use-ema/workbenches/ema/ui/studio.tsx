@@ -1,7 +1,7 @@
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import {
-  AgentAvatar, Button, ChevronDown, CloseIcon, ComposerCard, GlyphIcon, ICONS, IconButton, Input,
+  AgentAvatar, Button, ChevronDown, ComposerCard, GlyphIcon, ICONS, IconButton, Input,
 } from "@prismshadow/penguin-ui";
 import { renderThread, renderCompanionThread } from "./thread.js";
 import { renderApprovals } from "./approvals.js";
@@ -10,40 +10,34 @@ import type { Companion, StudioView } from "./view.js";
 function Header() {
   return <>
     <div id="companion-menu-wrap">
-      <Button id="companion-trigger" variant="ghost" size="sm" aria-label="切换对话"
-        aria-expanded={false} aria-controls="companion-dropdown">
+      <IconButton id="companion-trigger" variant="ghost" label="切换对话"
+        aria-expanded={false} aria-controls="companion-dropdown" aria-describedby="nav-companion-name">
         <GlyphIcon d={ICONS.panelLeft} size={18} />
         <img id="nav-avatar" src="./icon.svg" width={26} height={26} alt="" />
         <span id="nav-companion-name">Ema</span>
-      </Button>
+      </IconButton>
       <select id="companion-select" hidden aria-label="选择角色" />
+      <span id="rail-backdrop" aria-hidden="true" />
       <nav id="companion-dropdown" aria-label="会话列表" style={{ display: "none" }}>
         <div className="desk-brand">
           EMA Studio
-          <IconButton id="close-rail" variant="ghost" size="sm" label="收起会话列表">
-            <CloseIcon size={16} />
+          <IconButton id="close-rail" variant="ghost" label="收起会话列表">
+            <GlyphIcon d={ICONS.panelLeft} size={18} />
           </IconButton>
         </div>
-        <Button id="pick-teacher" className="rail-item" variant="ghost" aria-current="true">
-          <AgentAvatar id="ema-teacher" src="./icon.svg" size={28} />
-          Ema
+        <Button id="pick-teacher" className="rail-item" variant="ghost" aria-current="true"
+          leading={<AgentAvatar id="ema-teacher" className="ema-mark" src="./icon.svg" size={24} />}>
+          <span>Ema</span>
+          <small>老师</small>
         </Button>
-        <div className="rail-label">我的伙伴</div>
+        <div className="rail-label">
+          <span>我的伙伴</span>
+          <IconButton id="btn-new-companion" label="添加伙伴" variant="ghost" size="sm">
+            <GlyphIcon d={ICONS.plus} size={16} />
+          </IconButton>
+        </div>
         <div id="companion-dropdown-list" />
-        <Button id="btn-new-companion" className="rail-item" variant="ghost" leading={<GlyphIcon d={ICONS.plus} />}>
-          添加伙伴
-        </Button>
       </nav>
-    </div>
-    <div className="teacher-settings">
-      <Button id="manual-create" variant="ghost" size="xs" title="手动创建伙伴" aria-label="手动创建伙伴"
-        leading={<GlyphIcon d={ICONS.userPlus} size={16} />}>
-        <span className="studio-tool-label">手动创建</span>
-      </Button>
-      <Button id="voice-settings" variant="ghost" size="xs" title="语音设置" aria-label="语音设置"
-        aria-haspopup="dialog" leading={<GlyphIcon d={ICONS.speaker} size={16} />}>
-        <span className="studio-tool-label">语音设置</span>
-      </Button>
     </div>
     <Button id="teacher-open" variant="ghost" size="sm" title="切换到 Ema 对话">问 Ema</Button>
     <Button id="topbar-budget-pill" variant="ghost" size="sm" title="当前伙伴 · 今日已计费用（估算人民币）">
@@ -87,18 +81,18 @@ function mountRoster(): StudioView["renderRoster"] {
   const resume = createRoot(document.getElementById("resume-list")!);
   return (people, choose, openAll) => {
     const item = ({ id, name, label, current, avatar }: Companion, quick: boolean) =>
-      <Button key={id} className="rail-item" variant={quick ? "secondary" : "ghost"} size={quick ? "sm" : "md"}
+      <Button key={id} className="rail-item" variant="ghost" size={quick ? "sm" : "md"}
         data-persona-id={quick ? undefined : id} aria-current={quick ? undefined : current}
         aria-label={quick ? "与" + name + "对话" : undefined} onClick={() => choose(id)}
         leading={<AgentAvatar id={id} src={avatar?.startsWith("data:image/") ? avatar : undefined}
-          fallbackName={label} size={quick ? 22 : 28} />}>
+          fallbackName={label} size={quick ? 20 : 24} />}>
         <span className="truncate">{label}</span>
       </Button>;
     flushSync(() => {
       rail.render(people.map(p => item(p, false)));
       resume.render(<>
         {people.slice(0, 3).map(p => item(p, true))}
-        {people.length > 3 && <Button size="sm" onClick={e => { e.stopPropagation(); openAll(); }}>全部伙伴</Button>}
+        {people.length > 3 && <Button variant="ghost" size="sm" onClick={e => { e.stopPropagation(); openAll(); }}>全部伙伴</Button>}
       </>);
     });
   };
@@ -108,7 +102,23 @@ function Composer() {
   // Keep the popup on the action side, outside the scrollable tools strip.
   return <ComposerCard
     textarea={{ id: "use-chat-input", placeholder: "写消息…", "aria-label": "写消息" }}
-    strip={<span id="teacher-status" role="status" />}
+    chips={<span id="teacher-status" role="status" />}
+    strip={
+      <div className="teacher-settings">
+        <Button id="manual-create" variant="ghost" size="xs" aria-label="创建伙伴"
+          leading={<GlyphIcon d={ICONS.userPlus} size={16} />}>
+          <span className="studio-tool-label">创建伙伴</span>
+        </Button>
+        <Button id="voice-settings" variant="ghost" size="xs" aria-label="设置语音"
+          aria-haspopup="dialog" leading={<GlyphIcon d={ICONS.speaker} size={16} />}>
+          <span className="studio-tool-label">设置语音</span>
+        </Button>
+        <Button id="example-prompt" variant="ghost" size="xs" aria-label="试试这句话"
+          data-prompt="我想认识一个喜欢观星、会主动找我聊天的朋友。" leading={<GlyphIcon d={ICONS.pencil} size={16} />}>
+          <span className="studio-tool-label">试试这句话</span>
+        </Button>
+      </div>
+    }
     actions={
       <div className="composer-footer">
         <Button id="teacher-stop" size="sm" hidden>停止</Button>

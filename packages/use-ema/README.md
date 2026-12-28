@@ -12,9 +12,11 @@ UseEma runs inside Penguin. It owns one attached World process (one Hub, all ins
 1. As the administrator, set a default chat model in the default project. For autonomous turns,
    set its input, cached input and output prices. No model is called by opening Studio.
 2. Install @penguinharness/use-ema on the default Agent. On first use, **EMA Studio** shows **Ema**.
-   Type directly in the chat area. For example: *Create Mira, who likes walking. Call me Rain.
-   Use Studio only and keep autonomous turns paused.* When Penguin asks for approval, review the
-   operation and its arguments, then allow it once or decline.
+   Select **创建伙伴** to open the form directly, or **设置语音** to configure speech.
+   Neither action calls a model. **试试这句话** fills in a draft without sending it.
+   An open-ended request to Ema uses a model. For example: *Create Mira, who likes walking.
+   Call me Rain. Use Studio only and keep autonomous turns paused.* When Penguin asks for
+   approval, review the operation and its arguments, then allow it once or decline.
 3. Pick Mira in the sidebar to chat. Select **Ema** there or **问 Ema** in the top bar
    to ask for help. The conversations share an input box but keep separate drafts in this tab.
    Switching conversations never sends a draft. Messages to Ema do not run a companion turn,
@@ -23,7 +25,7 @@ UseEma runs inside Penguin. It owns one attached World process (one Hub, all ins
    authorize autonomous turns. The amount at the top opens the selected companion's dashboard.
    QQ and Room are separate installations. Neither is a prerequisite for Studio or autonomous activity.
 
-For optional speech, the administrator can open **Ema → 语音设置** from a local or HTTPS
+For optional speech, the administrator can open **Ema → 设置语音** from a local or HTTPS
 Studio page. Enter the shared MiniMax key there, not in chat. Ask Ema to set a **public
 voice ID** for one companion. This neither synthesizes audio nor sets a global default.
 The dialog only removes credentials it created. Maintain external key files or mixed voices
@@ -37,6 +39,10 @@ companions. The internal identifier is `teacher` and the skill is `ema-teacher`.
 Studio restores recent messages from the current administrator’s linked Penguin session on the
 default Agent in the default project. If there is no valid session, sending your first message
 creates one. Penguin handles tasks and approvals separately from companion chat.
+
+Ema can link to a form, a companion’s settings or a spending dashboard. These shortcuts open
+the page without saving changes or running a command. Autonomous activity and speech
+synthesis may incur their own charges.
 
 - `penguin ema setup inspect` — list companions and mounted adapters. Inspect one with
   `penguin ema setup inspect qqbot`. No outbound probes, messages or synthesis.

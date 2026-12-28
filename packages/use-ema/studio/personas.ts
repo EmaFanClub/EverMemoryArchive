@@ -1,5 +1,6 @@
 import {loadOrigin,leaveOrigin} from "./origin.js";
-import { enterTeacher, leaveTeacher } from "./teacher.js";
+import { enterTeacher, leaveTeacher, refreshTeacherLinks } from "./teacher.js";
+import type { StudioTarget } from "../workbenches/ema/ui/view.js";
 import { studioView } from "./view.js";
 import {
   CURRENT_PROJECT_ID,
@@ -37,8 +38,25 @@ let teacherActive = false;
 export function syncTeacher(active: boolean) {
   if (active === teacherActive) return;
   teacherActive = active;
-  if (active) enterTeacher(() => { void fetchPersonasList(undefined, true); });
+  if (active) enterTeacher(() => { void fetchPersonasList(undefined, true); }, openStudio);
   else leaveTeacher();
+}
+
+function openStudio(target: StudioTarget) {
+  if (!teacherActive || state.step !== "teacher") return;
+  if (target.page === "budget" || target.page === "persona") {
+    if (state.personas.some(p => p.id === target.id)) {
+      void choosePersona(target.id, target.page === "budget" ? "budget" : "create");
+    } else {
+      cancelPersonaSelection();
+      showError("伙伴不在当前列表中。");
+    }
+    return;
+  }
+  cancelPersonaSelection();
+  closeCompanionDropdown();
+  if (target.page === "voice") document.getElementById("voice-settings")?.click();
+  else if (target.page === "create") document.getElementById("manual-create")?.click();
 }
 
 function cancelArchiveLoad() {
@@ -73,13 +91,13 @@ export function switchStep(step: string | null | undefined): void {
 
   if (activeView !== "teacher") syncTeacher(false);
   state.step = activeView as StudioStep;
+  const chat = activeView === "use" || activeView === "teacher";
   const back = document.getElementById("back-to-chat");
   if (back) {
-    const toTeacher = activeView === "create" && (previous === "teacher" || !state.currentId);
+    const toTeacher = !chat && (previous === "teacher" || !state.currentId || back.dataset.step === "teacher");
     back.dataset.step = toTeacher ? "teacher" : "use";
     back.textContent = toTeacher ? "返回 Ema" : "回到对话";
   }
-  const chat = activeView === "use" || activeView === "teacher";
   if (chat) document.getElementById("studio-more")?.removeAttribute("open");
   refreshHeader();
   if (activeView !== "use") leaveStage();
@@ -152,6 +170,7 @@ export function toggleCompanionDropdown() {
   } else {
     renderCompanionDropdown();
     dd.style.display = "flex";
+    document.getElementById("close-rail")?.focus();
     if (trig) {
       trig.classList.add("open");
       trig.setAttribute("aria-expanded", "true");
@@ -197,15 +216,14 @@ export function chooseTeacher() {
   textAreaById("use-chat-input")?.focus();
 }
 
-export async function choosePersona(id: string) {
+export async function choosePersona(id: string, page: "use" | "create" | "budget" = "use") {
   closeCompanionDropdown();
-  if (id !== state.currentId) {
-    const seq = personaLoadSeq + 1;
-    await loadPersona(id);
-    if (personaLoadSeq !== seq || state.currentId !== id) return;
+  if (id !== state.currentId || page !== "use") {
+    if (await loadPersona(id, page) !== personaLoadSeq || state.currentId !== id) return;
   }
+  if (page !== "use" && (!teacherActive || state.step !== "teacher")) return;
   setIdentityMode("edit");
-  switchStep("use");
+  switchStep(page);
 }
 
 export function renderCompanionDropdown() {
@@ -323,6 +341,7 @@ export async function fetchPersonasList(preferredId?: string, refresh = false) {
     if (request === listRequest) {
       state.personas = roster;
       state.personasLoaded = true;
+      if (teacherActive) refreshTeacherLinks();
       const select = selectById("companion-select");
       if (select) {
         select.innerHTML = roster
@@ -339,9 +358,7 @@ export async function fetchPersonasList(preferredId?: string, refresh = false) {
       if (state.step === "teacher") rememberDesk();
       return;
     }
-    const seq = personaLoadSeq + 1;
-    await loadPersona(id);
-    if (seq !== personaLoadSeq || state.currentId !== id) return;
+    if (await loadPersona(id) !== personaLoadSeq || state.currentId !== id) return;
     if (state.step === "teacher") switchStep("use");
     return true;
   } catch (err) {
@@ -350,7 +367,7 @@ export async function fetchPersonasList(preferredId?: string, refresh = false) {
   }
 }
 
-export async function loadPersona(personaId: string): Promise<void> {
+export async function loadPersona(personaId: string, destination?: StudioStep) {
   showError("");
   resetTrajectory();
   const seq = cancelPersonaSelection();
@@ -365,6 +382,8 @@ export async function loadPersona(personaId: string): Promise<void> {
     if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
 
     const persona: PersonaDetail = data.persona;
+    if (persona?.id !== personaId) throw Error("返回的伙伴与所选伙伴不符。");
+    if (state.step === "teacher" && !state.personas.some(p => p.id === personaId)) return;
     if (state.currentId !== personaId) {
       leaveStage();
       if (state.step === "use") switchComposer(personaId);
@@ -399,7 +418,7 @@ export async function loadPersona(personaId: string): Promise<void> {
       void loadPersonaArchive(personaId);
     }
     renderWorkspaceBar();
-    refreshCurrentSpending();
+    if (destination !== "budget") refreshCurrentSpending();
     if (state.step === "origin") void loadOrigin();
     if (state.step === "trajectory") void loadTrajectory();
     if (state.step === "world") {
@@ -409,6 +428,7 @@ export async function loadPersona(personaId: string): Promise<void> {
       void loadActivitySummary();
     }
     if (state.step === "use") void loadChatSession(personaId);
+    return seq;
   } catch (err) {
     if (ac.signal.aborted || seq !== personaLoadSeq) return;
     showError(`加载角色失败: ${toErrorMessage(err)}`);
@@ -458,7 +478,7 @@ export function setIdentityMode(mode: IdentityMode): void {
   if (rhythmCard) {
     const showRhythm = mode === "edit" && state.personas.length > 0;
     rhythmCard.style.display = showRhythm ? "flex" : "none";
-    if (showRhythm) {
+    if (showRhythm && state.step === "create") {
       void loadActivitySummary();
     }
   }

@@ -4,11 +4,14 @@
   gap:.375rem; min-height:3.5rem; padding:.5rem clamp(.75rem,2vw,1.5rem);
 }
 #companion-menu-wrap {margin-right:auto; min-width:0}
-#companion-trigger {max-width:100%; gap:.5rem}
+#companion-trigger {width:auto; max-width:100%; gap:.5rem; padding-inline:.5rem}
+#companion-trigger.open, #rail-backdrop, #nav-avatar[src="./icon.svg"] {display:none}
+.ema-shell[data-view=teacher]:has(#step-teacher:not(.has-history)) #nav-companion-name {
+  position:absolute; width:1px; height:1px; clip-path:inset(50%);
+}
 #nav-avatar {width:1.5rem; height:1.5rem; flex:none; border-radius:var(--ui-radius-sm); object-fit:cover}
 #nav-companion-name, #topbar-budget-text {overflow:hidden; white-space:nowrap; text-overflow:ellipsis}
 #topbar-budget-pill {font-variant-numeric:tabular-nums}
-.teacher-settings {display:flex; align-items:center; gap:.25rem}
 #studio-more {position:relative}
 #studio-more summary {
   display:grid; place-items:center; width:2rem; height:2rem; cursor:pointer;
@@ -27,25 +30,38 @@
 #topbar-use-actions {border-top:1px solid var(--ui-line-muted); margin-top:.375rem; padding-top:.375rem}
 #topbar-use-actions label {cursor:pointer; padding:.5rem .75rem}
 
-/* The rail takes a column on wide screens and sits over chat on narrow ones. */
+/* The same rail reserves a column on desktop and overlays the page on mobile. */
+.ema-shell {--rail-width:min(15rem,86vw)}
 #companion-dropdown {
-  position:fixed; inset:0 auto 0 0; z-index:2; width:min(17rem,88vw);
-  flex-direction:column; gap:.25rem; overflow:auto; padding:.75rem;
-  border-right:1px solid var(--ui-line-muted); background:var(--ui-surface);
+  position:fixed; inset:0 auto 0 0; z-index:2; width:var(--rail-width);
+  flex-direction:column; gap:.25rem; overflow:auto; padding:.625rem;
+  background:color-mix(in srgb,var(--ui-canvas) 95%,#a38f76);
+  border-right:1px solid var(--ui-line-muted);
 }
-.desk-brand {display:flex; align-items:center; justify-content:space-between; font-weight:600; padding:.125rem .5rem .75rem}
-.rail-label {color:var(--ui-fg-muted); font-size:var(--ui-text-small-size); padding:1rem .75rem .375rem}
-#companion-dropdown-list {flex:1; min-height:0; overflow:auto}
+.desk-brand, .rail-label {
+  display:flex; justify-content:space-between; align-items:center; flex:none;
+  padding-inline:.625rem .25rem;
+}
+.desk-brand {min-height:2.25rem; margin-bottom:.625rem; font-weight:600; color:var(--ui-fg-emphasis)}
+.rail-label {margin-top:1.25rem; font-weight:500}
+.rail-label, #pick-teacher small {color:var(--ui-fg-muted); font-size:var(--ui-text-small-size)}
+#companion-dropdown-list {min-height:0; overflow:auto; display:grid; gap:.125rem}
 #companion-dropdown .rail-item {
-  justify-content:flex-start; gap:.625rem; width:100%; min-height:2.75rem;
+  flex:none; justify-content:flex-start; width:100%; min-width:0; min-height:2.5rem;
+  padding:.5rem .625rem; gap:.625rem; border-radius:.5rem; color:var(--ui-fg);
 }
-#companion-dropdown .rail-item[aria-current=true] {background:var(--ui-accent-muted); font-weight:500}
-#companion-dropdown #btn-new-companion {justify-content:center}
+#companion-dropdown .rail-item:hover {background:color-mix(in srgb,var(--ui-fg) 4%,transparent)}
+#companion-dropdown .rail-item[aria-current=true] {
+  color:var(--ui-fg-emphasis); background:color-mix(in srgb,var(--ui-fg) 8%,transparent); font-weight:500;
+}
+.ema-shell:has(#companion-trigger.open) :is(#teacher-open,#resume-list) {display:none}
 @media(min-width:860px) {
-  .ema-shell:has(#companion-trigger.open) {padding-left:17rem}
+  .ema-shell:has(#companion-trigger.open) {padding-left:var(--rail-width)}
 }
-@media(max-width:859px) {
-  #companion-dropdown {box-shadow:0 0 0 100vmax var(--ui-overlay-backdrop)}
+@media(width < 860px) {
+  #companion-trigger.open ~ #rail-backdrop {
+    display:block; position:fixed; inset:0; z-index:1; background:var(--ui-overlay-backdrop);
+  }
 }
 
 /* One shared composer; persona-only controls never act on Ema's conversation. */
@@ -55,7 +71,9 @@
 .ema-shell[data-view=budget] #topbar-budget-pill,
 .ema-shell:not([data-view=teacher]) :is(.teacher-settings,#step-teacher,#teacher-status,#teacher-stop,#teacher-reconnect,#resume-list),
 .ema-shell[data-view=teacher] :is(#teacher-open,#topbar-budget-pill,#studio-more,#use-messages-stream,#ema-stage,#memory-drawer,#model-picker-wrap,.workspace-fold),
-#step-teacher.has-history .landing, #step-teacher.has-history ~ .composer-container #resume-list,
+#step-teacher.has-history .landing, #step-teacher.has-history ~ .composer-container :is(#resume-list,#example-prompt),
+.ema-shell[data-view=teacher] :is(#teacher-reconnect,#teacher-stop):not([hidden]) ~ #btn-use-send,
+#teacher-status:empty,
 #teacher-thread:empty, #teacher-approvals:empty, #resume-list:empty {display:none !important}
 
 /* Centre the entire welcome group. As soon as there are messages only the thread scrolls. */
@@ -63,14 +81,30 @@
 #step-teacher:not(.has-history) {flex:none; margin-top:auto; overflow:visible; padding-bottom:.75rem}
 #step-teacher:not(.has-history) ~ .composer-container {margin-bottom:auto}
 .landing {display:flex; flex-direction:column; align-items:center; gap:.5rem; text-align:center; text-wrap:balance}
-.landing img {margin-bottom:.375rem}
+/* Only Ema's monochrome mark changes with the paper. Companion portraits keep their colours. */
+img[src="./icon.svg"] {
+  background:transparent; border-color:transparent;
+  filter:grayscale(1) contrast(1.6) invert(1); mix-blend-mode:multiply;
+}
+.dark img[src="./icon.svg"] {filter:grayscale(1) contrast(1.6); mix-blend-mode:screen}
+.landing .ema-mark {margin-bottom:.5rem}
 .landing h1 {font:600 clamp(1.375rem,2.4vw,1.75rem)/1.3 var(--ui-font-display); color:var(--ui-fg-emphasis)}
 .landing p {color:var(--ui-fg-muted)}
-.landing p span {display:inline-block}
 #resume-list {display:flex; flex-wrap:wrap; justify-content:center; align-items:center; gap:.5rem; margin-top:.5rem}
 #resume-list button {max-width:100%}
 #teacher-thread, #teacher-approvals {display:flex; flex:none; flex-direction:column; gap:1.25rem; overflow-wrap:anywhere}
-#teacher-status {font-size:var(--ui-text-small-size); color:var(--ui-fg-muted); min-width:0; overflow-wrap:anywhere}
+#teacher-status {
+  display:block; padding:.125rem .25rem .375rem; overflow-wrap:anywhere;
+  font-size:var(--ui-text-small-size); color:var(--ui-fg-muted);
+}
+.teacher-settings {display:flex; align-items:center; gap:.25rem}
+.teacher-settings button {font-weight:500; flex:none}
+@container (max-width:23rem) {
+  .teacher-settings :is(#manual-create,#voice-settings) .studio-tool-label {display:none}
+}
+@container (max-width:16rem) {
+  .teacher-settings .studio-tool-label {display:none}
+}
 .workspace-fold {color:var(--ui-fg-muted); font-size:var(--ui-text-small-size)}
 .workspace-fold summary {cursor:pointer; width:max-content}
 .workspace-fold[open] summary {margin-bottom:.75rem}
@@ -110,7 +144,6 @@
   .budget-cat-row,.budget-cat-name {gap:6px}
 }
 @media(max-width:360px) {
-  #studio-header .studio-tool-label {display:none}
   .ema-shell.has-persona:not([data-view=teacher],[data-view=use]) #nav-avatar {display:none}
 }
 @media(max-height:440px) {

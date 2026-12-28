@@ -18,6 +18,7 @@ import {
   toggleCompanionDropdown,
 } from "./personas.js";
 import {
+  fillTeacherExample,
   renderUseChatStream,
   resetChatSession,
   onTeacherRejected,
@@ -68,17 +69,20 @@ document.addEventListener("DOMContentLoaded", async () => {
   });
 
   // Conversation rail
-  document.getElementById("companion-trigger")?.addEventListener("click", (e) => {
+  const more = document.querySelector<HTMLDetailsElement>("#studio-more")!;
+  const rail = document.getElementById("companion-trigger")!;
+  const wrap = document.getElementById("companion-menu-wrap")!;
+  const desktop = window.matchMedia?.("(min-width: 860px)");
+  const closeRail = () => { closeCompanionDropdown(); rail.focus(); };
+  rail.addEventListener("click", (e) => {
     e.stopPropagation();
-    document.querySelector<HTMLDetailsElement>("#studio-more")!.open = false;
+    more.open = false;
     toggleCompanionDropdown();
   });
-
-  document.addEventListener("click", (e) => {
-    const wrap = document.getElementById("companion-menu-wrap");
-    if (wrap && e.target instanceof Node && !wrap.contains(e.target)) {
-      closeCompanionDropdown();
-    }
+  document.getElementById("close-rail")!.onclick = closeRail;
+  document.getElementById("rail-backdrop")?.addEventListener("click", closeRail);
+  wrap.addEventListener("focusout", e => {
+    if (!desktop?.matches && e.relatedTarget instanceof Node && !wrap.contains(e.relatedTarget)) closeCompanionDropdown();
   });
 
   document.addEventListener("keydown", (e) => {
@@ -93,13 +97,6 @@ document.addEventListener("DOMContentLoaded", async () => {
     if (target?.value) void choosePersona(target.value);
   });
 
-  const more = document.querySelector<HTMLDetailsElement>("#studio-more")!;
-  const rail = document.getElementById("companion-trigger")!;
-  const closeRail = () => { closeCompanionDropdown(); rail.focus(); };
-  document.getElementById("companion-menu-wrap")!.addEventListener("focusout", e => {
-    if (e.relatedTarget instanceof Node && !(e.currentTarget as Element).contains(e.relatedTarget)) closeCompanionDropdown();
-  });
-  document.getElementById("close-rail")!.onclick = closeRail;
   document.getElementById("pick-teacher")!.onclick = chooseTeacher;
   document.getElementById("teacher-open")!.onclick = chooseTeacher;
   const manualCreate = () => {
@@ -248,6 +245,7 @@ document.addEventListener("DOMContentLoaded", async () => {
   document.getElementById("btn-save-workspace")?.addEventListener("click", saveWorkspaceConfig);
 
   const input = textAreaById("use-chat-input")!;
+  document.getElementById("example-prompt")?.addEventListener("click", fillTeacherExample);
   input.addEventListener("input", () => {
     if (state.step === "teacher") cancelPersonaSelection();
   });

@@ -18,9 +18,11 @@ World 和宿主各有自己的事件循环。适配器执行同步操作时，Pe
 
 宿主编译工坊的 `ui/*.tsx` 视图，沿用 Penguin 的组件和主题；预构建的 `studio/` 控制器通过 [`mount`](../../packages/use-ema/studio/view.ts) 挂载视图，处理对话和审批。
 
+**打开表单不用模型。** 在 Ema 的聊天区点「创建伙伴」或「设置语音」就能直接填表。点「试试这句话」只填入草稿。向 Ema 自由提问仍会调用模型。回复里的设置入口只打开对应页面，不替你保存。伙伴自主活动和语音合成可能另行计费。
+
 **老师 Ema 使用独立的 Penguin 管理会话。** 插件加载时，[`teacherCommand`](../../packages/use-ema/src/services/teacher-setup.ts) 注册管理命令。管理员从默认项目的默认 Agent 打开工坊，[`getTeacherSession`](../../packages/use-ema/studio/teacher-session.ts) 只查找当前管理员在本浏览器里关联的会话。发送消息时，工坊先核对 `ema-teacher` 技能和命令，没有可用的会话才新建。
 
-[`sendTeacherMessage`](../../packages/use-ema/studio/teacher-session.ts) 向 Penguin 的 `/api/sessions/{id}/tasks` 提交任务。工坊用工作台 SDK 的 [`followSession`](../../packages/use-ema/studio/teacher.ts#L56) 恢复最近记录，接收新回复。只有 Penguin 发来[待审批的操作](../../packages/use-ema/studio/teacher-approvals.ts#L6)时，才显示确认选项。展开核对工具和参数后，可以点「允许这一次」或「拒绝」。发给 Ema 的话不走角色的 `/persona/chat`，不触发角色回合，也不写进角色记忆。
+[`sendTeacherMessage`](../../packages/use-ema/studio/teacher-session.ts) 向 Penguin 的 `/api/sessions/{id}/tasks` 提交任务。工坊用工作台 SDK 的 [`followSession`](../../packages/use-ema/studio/teacher.ts#L76) 恢复最近记录，接收新回复。只有 Penguin 发来[待审批的操作](../../packages/use-ema/studio/teacher-approvals.ts#L6)时，才显示确认选项。展开核对工具和参数后，可以点「允许这一次」或「拒绝」。发给 Ema 的话不走角色的 `/persona/chat`，不触发角色回合，也不写进角色记忆。
 
 问起角色最近有没有整理记忆，助手可以运行 `penguin ema setup memory <id>`。这条[只读命令](../../packages/use-ema/src/services/teacher-setup.ts#L183)只查宿主本次运行已有的[场景整理与索引压缩记录](memory.md#回忆的验证)，不触发整理，也不返回私聊或角色的私有想法。后台自动检查摘要的[评分器](memory.md#角色的私有表达)与这位助手各自独立。
 

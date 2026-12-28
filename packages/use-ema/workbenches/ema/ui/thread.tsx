@@ -1,11 +1,11 @@
 import {
-  AgentAvatar, Button, GlyphIcon, ICONS, IconButton,
+  AgentAvatar, Button, GlyphIcon, ICONS, IconButton, Md,
   MessageBubble, MessageRow, StreamText, Text, TranscriptNote,
 } from "@prismshadow/penguin-ui";
-import { memo } from "react";
+import { memo, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
-import type { CompanionRow, StudioView, TeacherRow } from "./view.js";
+import type { CompanionRow, StudioLink, StudioView, TeacherRow } from "./view.js";
 
 let root: Root | undefined, companionRoot: Root | undefined;
 
@@ -18,22 +18,40 @@ function Body({ text }: { text: string }) {
     className="msg-bubble font-sans text-base leading-relaxed text-fg whitespace-pre-wrap wrap-anywhere" />;
 }
 
-const Row = memo(function Row({ kind, text }: TeacherRow) {
+// Keep Markdown's own link parsing, but no anchors, images, diagrams or interactive code blocks.
+function Reply({ text, link }: { text: string; link: StudioLink }) {
+  return <div className="msg-bubble md-body"><Md text={text} components={{
+    a: ({ href, children }: { href?: string; children?: ReactNode }) => {
+      const action = href && link(href);
+      return action ? <Button size="sm" onClick={action.open}>{action.label}</Button> : <>{children}</>;
+    },
+    img: () => null,
+    pre: ({ children }: { children?: ReactNode }) => <pre>{children}</pre>,
+  }} /></div>;
+}
+
+const Row = memo(function Row({ kind, text, link }: TeacherRow & { link?: StudioLink }) {
   if (kind === "user") return <User text={text} />;
   if (kind === "assistant") return <div className="flex flex-col gap-1">
     <Text as="div" variant="label">Ema</Text>
-    <Body text={text} />
+    {link ? <Reply text={text} link={link} /> : <Body text={text} />}
   </div>;
   return <TranscriptNote label={text} className={kind === "tool" ? "teacher-tool" : "teacher-event"} />;
 });
 
-export function renderThread(rows: readonly TeacherRow[]): void {
+export function renderThread(rows: readonly TeacherRow[], link?: StudioLink): void {
   const pane = document.getElementById("step-teacher")!, thread = document.getElementById("teacher-thread")!;
   const follow = !thread.firstChild || pane.scrollHeight - pane.clientHeight - pane.scrollTop < 48;
   const target = root ??= createRoot(thread);
   // Rows mutate in place; pass their scalar values so only changed rows render.
-  flushSync(() => target.render(rows.map(({ kind, text }, i) => <Row key={i} kind={kind} text={text} />)));
-  pane.classList.toggle("has-history", rows.length > 0);
+  flushSync(() => target.render(rows.map(({ kind, text, final }, i) =>
+    <Row key={i} kind={kind} text={text} link={final && text.includes("#studio/") ? link : undefined} />)));
+  const history = rows.length > 0;
+  if (pane.classList.contains("has-history") !== history) {
+    pane.classList.toggle("has-history", history);
+    const input = document.getElementById("use-chat-input") as HTMLTextAreaElement | null;
+    if (input) input.placeholder = (!history && document.getElementById("example-prompt")?.dataset.prompt) || "给 Ema 发消息…";
+  }
   if (follow && rows.length) pane.scrollTop = pane.scrollHeight;
 }
 
