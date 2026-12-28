@@ -3,22 +3,33 @@
 UseEma runs inside Penguin. It owns one attached World process (one Hub, all installed adapters) and one on-demand attached Room process. Perception, attention, a single Actor Session per companion, and memory stay in UseEma. See [startup and shutdown](../../docs/reference/boot.md).
 
 > Penguin Hybrid Plugin & Multi-Companion Studio for **EverMemoryArchive (EMA)**.
-> Installs via Penguin's Plugins page and opens automatically via `card.onboarding: "ema"`.
+> Open **EMA Studio** from the default Agent in Penguin’s default project.
 
 ---
 
 ## First run in Penguin
 
-1. As the administrator, set a default chat model in the default project. For autonomous turns,
-   set its input, cached input and output prices. No model is called by opening Studio.
-2. Install @penguinharness/use-ema on the default Agent. On first use, **EMA Studio** shows **Ema**.
+Already using Studio? Read [Upgrading from 0.1.2](#upgrading-from-012) **before** installation.
+
+1. As an administrator, open **插件市场 → 导入插件 → 链接** in Penguin Desktop, paste
+   the following release URL and click **安装**. The host needs network access and npm.
+   If you have just installed Node.js for npm, restart Penguin first.
+
+   ```text
+   https://github.com/EmaFanClub/EverMemoryArchive/releases/download/v0.2.0/penguinharness-use-ema-0.2.0.tgz
+   ```
+
+   On the plugin’s detail page, choose **安装到 Agent** for the default Agent in the default
+   project. For an existing installation, apply **更新** there. Restart if prompted.
+   Set a default chat model. For autonomous turns, set its input, cached input and output prices.
+2. Open **EMA Studio**. The first conversation is with **Ema**, the setup assistant.
    Choose **修改 → 创建伙伴** to open a form at the end of the current chat.
    In a companion’s chat, **修改** edits that companion’s settings. In Ema’s chat,
    pick a companion if you have several. Opening a card does not post a message or switch chats.
    Alternatively, tell Ema *Create a companion named Mira who calls me Rain*. This uses a model.
    Review the proposed fields in the same editor, fill in anything missing, and save it yourself.
-3. Pick Mira in the sidebar. Use **查看** at the top right of her chat to open a dialog with
-   her spending, memory archives, activity history, daily routine, World status or training records.
+3. Pick Mira in **Studio’s sidebar** to talk to her directly. Use **查看** at the top right
+   to see her spending, memory archives, activity history, daily routine, World status or training records.
    The amount at the top opens the same spending dialog.
    **显示已留感想** toggles saved reflections locally.
    Select **Ema** in the sidebar or **问 Ema** at the top to switch back. Chats share one
@@ -28,10 +39,28 @@ UseEma runs inside Penguin. It owns one attached World process (one Hub, all ins
    authorize autonomous turns.
    QQ and Room are separate installations. Neither is a prerequisite for Studio or autonomous activity.
 
+While Mira’s chat is visible, Studio checks for new messages about every five seconds.
+External messages show the source and sender (for example, **QQ 群聊 · 小林**)
+instead of appearing as your own. A display name is not proof of identity.
+
 A **对话模型** override applies only to your account, project and chosen companion in Studio.
 Save **跟随角色** to clear it without changing Ema’s model or the companion’s defaults.
 
-For optional speech, the administrator can open **修改 → 设置语音** from a local or HTTPS
+### Upgrading from 0.1.2
+
+Stop older processes writing to the same companion folders first. Update the plugin and
+your World adapters together. **Updating the library alone leaves the Agent’s copy in place.**
+Apply the update to the default Agent and reopen EMA Studio. Check for the `ema` workbench
+and both skills, `ema-teacher` and `ema-world`. Use a desktop or password administrator
+session to save settings. Penguin’s ZIP importer is not a local installer for release `.tgz` files.
+
+The first write to each legacy archive imports its chat and receipts into `actor.sqlite`.
+The old files will not receive new turns. Do not mix writers, delete the database or
+point an older version at the migrated archive. See [migration and recovery](../../docs/reference/migration.md).
+
+### Optional speech
+
+The administrator can open **修改 → 设置语音** from a local or HTTPS
 Studio page. Enter the shared MiniMax key in the settings form, never in a message.
 Use **修改 → 调整音色** to choose a **public voice ID** for one companion or restore the default.
 This neither synthesizes audio nor sets a global default.
@@ -45,7 +74,9 @@ companions. The internal identifier is `teacher` and the skill is `ema-teacher`.
 
 Studio restores recent messages from the current administrator’s linked Penguin session on the
 default Agent in the default project. If there is no valid session, sending your first message
-creates one. Penguin handles tasks and approvals separately from companion chat.
+creates one. A waiting indicator is not a save confirmation. If Penguin requests approval,
+review the action before allowing or declining it. Errors and interruptions appear as status
+messages, not as Ema’s replies.
 
 **修改** and **查看** work without asking Ema or calling a model. You can even pause or resume
 a managed companion’s autonomous activity directly. **试试这句话** only fills a draft. Sending it to
@@ -58,10 +89,12 @@ or a scripted line. Each reply can propose one edit. You choose any backup file,
 credentials in the settings form and confirm sensitive changes yourself. A completed proposal
 shows its result in the original reply. An old proposal with no bound target cannot be applied.
 
-EMA records completed edits for your account and project. Your next message to Ema carries
-a short list of recent changes, not the form values. There is no extra model request. If the
-reply does not complete or its acknowledgment is lost, the next message can carry the same
-summary again. Queries, cancellations and failed saves do not count as edits.
+Your next message to Ema can include a count of completed changes and up to six recent entries.
+Manual edits disclose only the type of change within your account and project. Proposals stay in
+the original chat. If you change *Rain* to *River* on Ema’s card and save, the receipt identifies
+Mira and the saved term *River*, not the draft. It records that save, not necessarily the current
+setting. No extra model call is made. An interrupted reply or lost acknowledgment can leave
+the summary pending. Queries, cancellations and failed saves do not count.
 
 ## Administrator CLI
 
@@ -128,12 +161,13 @@ packages/use-ema/
 
 ```bash
 # From the workspace root, after pnpm install --frozen-lockfile:
-pnpm pack:studio  # builds dependencies, checks an isolated install, writes dist/use-ema-<version>.zip
+pnpm pack:studio  # checks and writes dist/penguinharness-use-ema-<version>.tgz
 pnpm --filter @penguinharness/use-ema typecheck
 pnpm --filter @penguinharness/use-ema test
 ```
 
-The ZIP is the checked plugin package with package.json at its root. The smoke test exercises
+The release asset is the same tarball that passed the package check. It is not a local ZIP
+or a file path for Penguin’s installer. The smoke test exercises
 the registered `ema.setup` command, a paused creation, allowance persistence, Studio chat and a
 second load with mock registration and text generation. It does **not** test model judgment,
 external services or the desktop installer. The archive is not published by this command.

@@ -16,7 +16,13 @@ World 和宿主各有自己的事件循环。适配器执行同步操作时，Pe
 | World 子进程 | 插件调用 [`WorldProcess.start`](../../packages/use-ema/src/world-client.ts)，通过 IPC 请求 [`boot`](../../packages/use-ema/src/world-main.ts) | 该插件实例唯一的 WorldHub、内置 Channel 与居住世界 [`HD0World`](../../packages/ema/runtime/hd0/world.mjs)、已挂载的适配器及访问权限 |
 | Room 子进程 | 本机配对通过校验后，[`RoomProcess.start`](../../packages/use-ema/src/children.ts#L79) 启动 [start.mjs](../../scripts/expression/room/start.mjs#L474) | 本机 HTTP 服务、显示资源和访问连接。角色存档和物件状态仍由宿主与 World 持有 |
 
-宿主编译工坊的 `ui/*.tsx` 视图，沿用 Penguin 的组件和主题；预构建的 `studio/` 控制器通过 [`mount`](../../packages/use-ema/studio/view.ts) 挂载视图，处理对话和审批。
+宿主编译工坊的 `ui/*.tsx` 视图，沿用 Penguin 的组件和主题；预构建的 `studio/` 控制器通过 [`mount`](../../packages/use-ema/studio/view.ts) 挂载视图，处理伙伴私聊、老师 Ema 的管理会话和审批。已有工坊见[升级工坊](migration.md#升级工坊)。
+
+## 工坊里的对话
+
+**左栏决定你在和谁说话。** 在 EMA Studio 里选中伙伴，输入框就切到她的私聊。来自 QQ 等渠道的消息另列[来源和署名](../../packages/use-ema/src/services/chat-session.ts#L118)，例如「QQ 群聊 · 小林」，不会显示成你在工坊说的话。昵称只用于[辨认发言者](world.md#事件与来信)，不能证明身份。
+
+重选伙伴或回到页面时，工坊会核对记录。停留在当前对话时，约每五秒[检查一次更新](../../packages/use-ema/studio/chat.ts#L110)，[没有变化](../../packages/use-ema/src/services/chat-session.ts#L135)就不再下载整段对话。切走或隐藏页面会暂停检查。若发送后未取得完整回执，可用「核对并重试上条」沿用[原编号](storage.md#私聊回执与重试)；直接再发会算作新消息。
 
 **在对话里改设置。** Ema 和伙伴的输入区都有「修改」菜单。选「资料与称呼」「调整音色」或「自主活动」，[编辑卡](../../packages/use-ema/studio/panels.ts#L81)就在对话末尾展开。在 Ema 这里选定要修改的伙伴，也不用切换对话。
 
@@ -30,9 +36,13 @@ World 和宿主各有自己的事件循环。适配器执行同步操作时，Pe
 
 「姐姐」是伙伴对你的称呼，不是伙伴的名字。工坊和 Room 私聊会把它作为[可用的称呼](../../packages/use-ema/tests/actor-observation.spec.ts#L1889)提示给伙伴；外部来信须是[已绑定的联系人在双人交谈中对伙伴说的话](../../packages/use-ema/src/services/inbox-receipts.ts#L43)。它不改历史署名，也不强制伙伴说出口。
 
-**老师 Ema 使用独立的 Penguin 管理会话。** 插件加载时，[`teacherCommand`](../../packages/use-ema/src/services/teacher-setup.ts) 注册管理命令。工坊通过 [`getTeacherSession`](../../packages/use-ema/studio/teacher-session.ts) 查找当前管理员在默认项目、默认 Agent 下关联的会话，没有可用会话时，等你发送消息才新建。[`sendTeacherMessage`](../../packages/use-ema/studio/teacher-session.ts) 将技能选择和用户原文提交给 Penguin，工作台 SDK 的 [`followSession`](../../packages/use-ema/studio/teacher.ts#L103) 恢复最近记录并接收回复。Penguin 请求[工具审批](../../packages/use-ema/studio/teacher-approvals.ts#L52)时，可核对参数后允许一次或拒绝。给 Ema 的消息不触发伙伴回合，也不写进伙伴记忆。
+**老师 Ema 使用独立的 Penguin 管理会话。** 插件加载时，[`teacherCommand`](../../packages/use-ema/src/services/teacher-setup.ts) 注册管理命令。工坊通过 [`getTeacherSession`](../../packages/use-ema/studio/teacher-session.ts) 查找当前管理员在默认项目、默认 Agent 下关联的会话。没有可用会话时，等你发送消息才新建。[`sendTeacherMessage`](../../packages/use-ema/studio/teacher-session.ts) 将技能选择和用户原文提交给 Penguin，工作台 SDK 的 [`followSession`](../../packages/use-ema/studio/teacher.ts#L105) 恢复最近记录并接收回复。给 Ema 的消息不触发伙伴回合，也不写进伙伴记忆。
 
-**保存后不用另发消息。** 无论从菜单还是提议开始，EMA 都按账号和项目记录实际完成的修改。查询、取消和保存失败不算。下次你主动给 Ema 发消息时，工坊才随同一请求附上[变更总数和最近六项操作的类型](../../packages/use-ema/src/services/studio-receipts.ts#L127)，不附称呼、笔记正文或密钥。[回复完成并确认收讫](../../packages/use-ema/studio/teacher-session.ts#L157)后才算送达。中途断线或发送失败，下次发言时仍会附上未确认的改动。
+等待回复时，Ema 名字旁的三个点表示仍在处理。调用工具后，可展开摘要查看进度。Penguin 请求[工具审批](../../packages/use-ema/studio/teacher-approvals.ts#L54)时，可核对参数后允许一次或拒绝。若本轮失败，工坊在回复之外[显示原因或中断提示](../../packages/use-ema/studio/teacher-transcript.ts#L12)，不把错误当成 Ema 的回答。
+
+**保存不会唤醒 Ema。** 下次你主动给她发消息时，工坊才附上[未告知的修改总数和最近六项记录](../../packages/use-ema/src/services/studio-receipts.ts#L145)。手动修改只带操作类型，限同一账号和项目。Ema 提议的修改只随原会话发送。查询、取消和保存失败都不算。
+
+例如，把卡里的「姐姐」改为「阿姊」再保存，这条回执会注明伙伴的编号、当时的名字和实际保存的「阿姊」。之后若从菜单另改一次，Ema 只知道又改过，不能认定现在仍是「阿姊」。回执不附笔记正文或密钥。工坊在[回复完成并确认收讫](../../packages/use-ema/studio/teacher-session.ts#L161)后才清掉待发送标记；若中途断线，下次消息仍可能带上同一摘要。
 
 要核对后台整理是否完成，管理员可以运行 `penguin ema setup memory <id>`。这条[只读命令](../../packages/use-ema/src/services/teacher-setup.ts#L148)只查宿主本次运行已有的[场景整理与索引压缩记录](memory.md#回忆的验证)，不触发整理，也不返回私聊或角色的私有想法。后台自动检查摘要的[评分器](memory.md#角色的私有表达)与 Ema 各自独立。
 

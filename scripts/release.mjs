@@ -13,7 +13,7 @@
  *
  * Usage:
  *   pnpm release 0.1.1
- *   pnpm release 0.1.1 --dry-run
+ *   pnpm release 0.1.1 --dry-run  (offline plan only, not a release check)
  *   pnpm release 0.1.1 --index-only
  *   pnpm release 0.1.1 --skip-index
  *   pnpm release 0.1.1 --plugins-repo /path/to/penguin-harness-plugins
@@ -23,7 +23,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { verifyAllPluginTarballs, verifyZeroNpmPlugins } from "./check-packages.mjs";
+import { pnpmCommand } from "./pnpm-command.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, "..");
@@ -78,6 +78,20 @@ const PLUGIN_CATALOG_META = {
       "EverMemoryArchive (EMA) 官方 Web 聊天室世界插件，提供零外部依赖的本地共享网页聊天室与多伴侣房间。",
     categories: ["learning-life", "utilities"],
   },
+  "@penguinharness/ema-world-room": {
+    title: "EMA Rooms",
+    title_zh: "EMA 房间",
+    description_zh:
+      "在 Penguin 中打开本地房间与外观文件，进入三维场景，与已创建的 EMA 伙伴交谈。",
+    categories: ["entertainment", "learning-life"],
+  },
+  "@penguinharness/ema-real-world": {
+    title: "EMA Real World",
+    title_zh: "EMA 现实世界",
+    description_zh:
+      "可选的只读环境桥接插件。经用户授权后，EMA 世界可按需读取时间、天气或室外温湿度。",
+    categories: ["utilities", "learning-life"],
+  },
 };
 
 function childEnv(extra = {}) {
@@ -93,7 +107,8 @@ function childEnv(extra = {}) {
 
 function run(cmd, args, opts = {}) {
   const { cwd = REPO_ROOT, env = {}, inherit = true } = opts;
-  const res = spawnSync(cmd, args, {
+  const [exe, ...prefix] = cmd === "pnpm" ? pnpmCommand() : [cmd];
+  const res = spawnSync(exe, [...prefix, ...args], {
     cwd,
     env: childEnv(env),
     stdio: inherit ? "inherit" : ["ignore", "pipe", "pipe"],
@@ -112,7 +127,7 @@ function capture(cmd, args, opts = {}) {
     env: childEnv(opts.env || {}),
     encoding: "utf8",
     stdio: ["ignore", "pipe", "pipe"],
-  }).trim();
+  }).trimEnd(); // git status --porcelain uses the first column for the index.
 }
 
 function sleep(ms) {
@@ -346,7 +361,7 @@ function enrichManifestToml(manifestPath, pkgName, owner) {
   fs.writeFileSync(manifestPath, text, "utf8");
 }
 
-function submitPluginsIndexPr({ version, owner, pluginsRepoDir, expectedAssets, dryRun }) {
+function submitPluginsIndexPr({ version, owner, pluginsRepoDir, expectedAssets }) {
   const ownedTempDir = !pluginsRepoDir;
   const repoDir =
     pluginsRepoDir || fs.mkdtempSync(path.join(os.tmpdir(), "penguin-harness-plugins-release-"));
@@ -394,11 +409,6 @@ function submitPluginsIndexPr({ version, owner, pluginsRepoDir, expectedAssets, 
     });
     run("pnpm", ["build"], { cwd: repoDir });
     run("pnpm", ["check-harness"], { cwd: repoDir });
-
-    if (dryRun) {
-      console.log(`\n[dry-run] Skipping push & PR creation for ${branchName}.`);
-      return;
-    }
 
     run("git", ["push", "-u", "origin", branchName, "--force-with-lease"], { cwd: repoDir });
 
@@ -466,7 +476,7 @@ async function main() {
     owner: explicitOwner,
   } = parseArgs(process.argv);
   const tagName = `v${version}`;
-  const owner = skipIndex ? "" : resolveGithubOwner(explicitOwner);
+  if (indexOnly && skipIndex) throw new Error("Choose either --index-only or --skip-index.");
   const expectedAssets = expectedPluginAssets(version);
 
   if (expectedAssets.length === 0) {
@@ -479,10 +489,21 @@ async function main() {
     );
   }
 
-  if (!indexOnly) {
-    console.log(`==> Releasing ${SOURCE_REPO} ${tagName}${dryRun ? " [DRY RUN]" : ""}...`);
-    assertChangelogHasVersion(version);
+  if (!indexOnly) assertChangelogHasVersion(version);
+  // Return before owner lookup, Git, builds and packing, including in --index-only mode.
+  if (dryRun) {
+    console.log(`[dry-run] Read-only plan for ${SOURCE_REPO} ${tagName}`);
+    if (!indexOnly) console.log(`  Release: ${listWorkspacePackageManifests().length} workspace packages`);
+    console.log(`  Plugin index PR: ${skipIndex ? "skipped" : PLUGINS_INDEX_REPO}`);
+    for (const asset of expectedAssets) console.log(`  Expected: ${asset.assetName}`);
+    console.log("No build, tests, packing, remote checks, Git changes or publishing performed.");
+    return;
+  }
 
+  const owner = skipIndex ? "" : resolveGithubOwner(explicitOwner);
+  if (!indexOnly) {
+    const { verifyAllPluginTarballs, verifyZeroNpmPlugins } = await import("./check-packages.mjs");
+    console.log(`==> Releasing ${SOURCE_REPO} ${tagName}...`);
     const branch = capture("git", ["branch", "--show-current"]);
     if (!branch) {
       throw new Error("Cannot release from detached HEAD. Checkout a branch first.");
@@ -511,7 +532,7 @@ async function main() {
       );
     }
 
-    // 1. Snapshot and bump all workspace package versions (restored on --dry-run or failure)
+    // 1. Snapshot and bump workspace package versions (restored on failure).
     const manifests = listWorkspacePackageManifests();
     const originalManifests = new Map(
       manifests.map((p) => [p, fs.readFileSync(p, "utf8")]),
@@ -520,6 +541,7 @@ async function main() {
     try {
       for (const manifestPath of manifests) {
         const pkg = JSON.parse(originalManifests.get(manifestPath));
+        if (pkg.version === version) continue;
         pkg.version = version;
         fs.writeFileSync(manifestPath, `${JSON.stringify(pkg, null, 2)}\n`, "utf8");
         console.log(`  Bumped ${path.relative(REPO_ROOT, manifestPath)} -> ${version}`);
@@ -542,13 +564,6 @@ async function main() {
         `  Verified ${packedPlugins.length} plugin tarballs (zero workspace: leaks, all entries & use-ema app.js/style.css/silk.wasm present).`,
       );
 
-      if (dryRun) {
-        console.log(
-          `\n[dry-run] Skipping git commit, tag ${tagName}, push, GitHub Release wait, and PR.`,
-        );
-        return;
-      }
-
       // 3. Commit, tag, and atomically push branch + tag
       run("git", ["add", "CHANGELOG.md", ...manifests.map((p) => path.relative(REPO_ROOT, p))]);
       const diffStatus = capture("git", ["diff", "--cached", "--name-only"]);
@@ -563,9 +578,6 @@ async function main() {
       if (!committed) {
         for (const [manifestPath, content] of originalManifests.entries()) {
           fs.writeFileSync(manifestPath, content, "utf8");
-        }
-        if (dryRun) {
-          console.log("  [dry-run] Restored package.json versions to pre-run state.");
         }
       }
     }
@@ -588,7 +600,6 @@ async function main() {
     owner,
     pluginsRepoDir: pluginsRepo,
     expectedAssets,
-    dryRun,
   });
   console.log(`\nDone! ${tagName} released and plugin index PR submitted.`);
 }
