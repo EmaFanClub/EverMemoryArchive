@@ -8,7 +8,8 @@ const offline = location.protocol === "file:";
 const revision = data.revision.slice(0, 8) + (data.dirty ? " + 工作树" : "");
 $("#revision code").textContent = revision;
 $("#revision").title = data.revision + (data.dirty ? "（含未提交变更）" : "");
-const localFile = (file) => (offline ? "../../../" + file : "?source=" + encodeURIComponent(file));
+const localFile = (file) => data.published ? data.repo + file
+  : offline ? "../../../" + file : "?source=" + encodeURIComponent(file);
 for (const a of $$("a[data-file]")) a.href = localFile(a.dataset.file);
 for (const a of $$("a[data-source]")) {
   const { file, at } = data.sources[a.dataset.source];
@@ -395,7 +396,9 @@ function preview(index) {
   $("#version").title = data.revision;
   const open = $("#open");
   open.href = localFile(s.file) + "#L" + s.at;
-  open.title = offline ? "在本地仓库中打开文件，内容可能与此快照不同" : "在新标签页查看完整源码";
+  open.title = data.published ? "在 GitHub 查看此版本的完整源码"
+    : offline ? "在本地仓库中打开文件，内容可能与此快照不同" : "在新标签页查看完整源码";
+  $("#github").hidden = !!data.published;
   $("#github").href = data.repo + s.file + "#L" + s.at;
   $("#source .contract")?.remove();
   const related = $("article[data-page^='interfaces/'] a[data-source='" + index + "']")?.closest(
