@@ -343,7 +343,7 @@ it("settles usage but does not commit a stale audience after the model has answe
   expect(f.chat().actorSession).toEqual(cursor);
 });
 
-it("offers the next scene on the receipt and retires earlier choices within the same task",async()=>{
+it.each(["completed","cancelled","failed"])("offers the next scene and retires earlier choices after progress: %s",async stage=>{
   const f=fixture();
   const move={id:"move.desk",label:"走到桌边"}, brew={id:"brew",label:"泡茶"};
   const scene={
@@ -361,9 +361,9 @@ it("offers the next scene on the receipt and retires earlier choices within the 
     const started=await t.act(fresh.choice(brew.label)) as {choices:string};
     const progress=actorTools(f.actions,"live",started.choices).choice("查看刚才行动的进展");
     expect(await t.act(progress)).toMatchObject({stage:"started"});
-    scene.receipt={id:brew.id,stage:"completed"};
-    scene.offers=[{id:"pour",label:"倒茶"}];
-    expect(await t.act(progress)).toMatchObject({stage:"completed",choices:expect.stringContaining("倒茶")});
+    scene.receipt={id:brew.id,stage};
+    scene.offers=[stage==="completed"?{id:"pour",label:"倒茶"}:{id:"rest",label:"休息"}];
+    expect(await t.act(progress)).toMatchObject({stage,choices:expect.stringContaining(scene.offers[0].label)});
     await expect(t.act(progress)).rejects.toThrow("No matching");
     expect(await t.recall("阿南")).toContain("阿南");
   };
@@ -1941,4 +1941,25 @@ it("commits actions above the estimate and keeps the session when the next reser
   expect(f.act.mock.calls).toEqual([["rest"],["rest"]]);
   expect(ledger.getSummary(cfg.budget).leisure.todayUsd).toBeCloseTo(.108714,6);
   expect(f.sent).toEqual([]);
+});
+
+it("replaces choices on a failed World action but never substitutes that receipt for rejection or queueing",async()=>{
+  const f=fixture(), shelf={id:"shelf",label:"看书架"}, listen={id:"room.listen",label:"听一会儿"};
+  const scene={
+    event:"clock" as const, offers:[shelf,listen], current:()=>({offers:[listen],receipt:{id:shelf.id,stage:"failed"}}),
+    act:vi.fn().mockResolvedValueOnce({id:shelf.id,stage:"failed"})
+      .mockResolvedValueOnce({stage:"rejected",reason:"unavailable"}).mockResolvedValueOnce({id:listen.id,stage:"queued"}),
+  };
+  f.control.accepted=async()=>{
+    const t=f.tools(), failed=await t.act(t.choice(shelf.label)) as {choices:string};
+    expect(failed).toMatchObject({id:shelf.id,stage:"failed",choices:expect.stringContaining(listen.label)});
+    expect(failed.choices).not.toContain(shelf.label);
+    await expect(t.act(t.choice(listen.label))).rejects.toThrow("No matching");
+    const current=actorTools(f.actions,"live",failed.choices).choice(listen.label);
+    expect(await t.act(current)).toEqual({stage:"rejected",reason:"unavailable"});
+    expect(await t.act(current)).toEqual({id:listen.id,stage:"queued"});
+  };
+  await runObservation(f.owner,scene);
+  expect(scene.act.mock.calls).toEqual([[shelf.id],[listen.id],[listen.id]]);
+  expect(f.tasks).toHaveLength(1);
 });

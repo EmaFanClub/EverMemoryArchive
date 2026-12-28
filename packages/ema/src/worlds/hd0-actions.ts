@@ -20,7 +20,8 @@ export const hd0Gestures = Object.freeze(family("gesture",{
 export const hd0Places = Object.freeze(family("place",{
   sofa:"自己坐到沙发",bed:"自己坐到床边",desk:"自己去书桌",stand:"自己起身",
 }));
-export const hd0Plants = Object.freeze(["living","balcony","desk","shelf"].flatMap((pot,i)=>{
+const pots = ["living","balcony","desk","shelf"];
+export const hd0Plants = Object.freeze(pots.flatMap((pot,i)=>{
   const name=["客厅","阳台","书桌","书架"][i];
   return family("plant",{["check_"+pot]:"检查"+name+"盆栽",["water_"+pot]:"浇"+name+"盆栽",["wipe_"+pot]:"擦"+name+"叶片"});
 }));
@@ -41,6 +42,21 @@ export const hd0House = Object.freeze([...hd0Objects,...hd0Plants,...family("hou
   climate_off:"关房间空调",game:"自己玩游戏",brew:"为自己泡茶",drink:"喝泡好的茶",
   refill:"给对方刚喝过的茶杯续茶（只添茶，不代喝）",
 })]);
+export const hd0JournalActions = Object.freeze([...hd0Personal,...hd0House].map(d=>d.id));
+// The World and readers of its receipts share the same lease durations.
+const spans: Record<string, number> = {
+  water_break: 18, night_on: 5, night_off: 5, cook: 54, meal: 38, clear: 43, laundry: 45,
+  collect: 25, wash: 31, shower: 55, sleep: 43200, music: 240, game: 1200,
+  climate: 7, climate_off: 7, brew: 48, drink: 12,
+};
+for (const {id} of hd0Objects) spans[id] = 4;
+for (const pot of pots) {
+  spans["check_" + pot] = 18;
+  spans["water_" + pot] = 51;
+  spans["wipe_" + pot] = 32;
+}
+export const hd0Durations: Readonly<Record<string, number>> = Object.freeze({ ...spans, refill: 9 });
+
 // Both projections use the same action/target identifiers; a visitor never
 // receives a lease on the resident's body. Eligibility comes from the writer.
 export const hd0Shared = Object.freeze(hd0House.filter(({id,group}) =>

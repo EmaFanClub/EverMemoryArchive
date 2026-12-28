@@ -7,7 +7,7 @@ import { arrivalGate, chatState, visitStrip } from "../client/visit.mjs";
 import { contactView } from "../client/contact.mjs";
 import { speechFlow, speechBeats } from "../client/beats.mjs";
 import { conversation } from "../client/duplex.mjs";
-import { signalPacket, receipt } from "../server/contact.mjs";
+import { contactBridge, signalPacket, receipt } from "../server/contact.mjs";
 import { cleanView } from "../scene/room-policy.mjs";
 const cfg = JSON.parse(readFileSync(new URL("../client/tuning.json", import.meta.url)));
 const f = {
@@ -283,6 +283,64 @@ test("one visible dwell, no position, no voice cue, no touch, no extras on re-sy
     next.tick();
     await wait();
     assert.equal(sent.length, 1);
+  }
+});
+test("a complete caption keeps its original revision across a new step, not a new visit", async t => {
+  const prev=globalThis.document;
+  globalThis.document={hidden:false,querySelector:()=>null};
+  t.after(()=>{if(prev)globalThis.document=prev;else delete globalThis.document;});
+  for(const mode of ["complete","refreshing","cut","cancel","hidden","switched","left"]){
+    const complete=mode==="complete"||mode==="refreshing";
+    const client=randomUUID(),wire=[],packets=[],jobs=[],shown=[];
+    let s=fresh(),clock=0,line;
+    Object.assign(s.p,{x:1,z:4.5});
+    Object.assign(s.a,{x:1,z:4.3,yaw:Math.PI});
+    s.places.roles=[0,1].map(slot=>({slot,seat:"sofa",phase:"idle",down:1}));
+    const bridge=contactBridge("fixture",{exchange:async p=>{
+      packets.push(p);
+      if(p.op==="call")return {ok:true,id:19,revision:p.revision,cue:p.cue,focus:"stay",remaining:2000,
+        remark:"我在看书。你也想听吗？"};
+      if(p.op==="near")return {ok:true,id:20,revision:p.revision,cue:p.cue,focus:"stay",remaining:2000};
+      return {ok:true};
+    }});
+    const flow=speechFlow({schedule:f=>jobs.push(f),cancel(){},write(_,text){
+      if(mode==="cancel"&&shown.length)return false;
+      shown.push(text);
+    }});
+    const view=contactView((_,x)=>{wire.push(x);return bridge.send(client,x);},()=>({s}),
+      ()=>s.house.revision,()=>{},()=>clock,()=>"ready",null,x=>{
+        line=x;
+        flow.start("fixture",x.say,false,x.displayed);
+      });
+    await view.call();
+    assert.deepEqual(shown,["我在看书。"]);
+    view.tick();
+    if(mode==="left"){
+      s.house.present=false;view.tick();await wait();
+      assert.equal(packets.at(-1).op,"gone");
+      s.house.present=true;view.tick();clock=7000;view.tick();await wait();
+      assert.equal(packets.at(-1).op,"near");
+    }else if(mode==="switched")s=fresh();
+    else if(mode==="hidden")document.hidden=true;
+    else if(mode==="cut")flow.cut();
+    else if(complete){
+      s.house.revision=3;clock=800;view.tick();
+      if(mode==="complete")await wait();
+      assert.equal(packets.at(-1).op,"near");
+      assert.equal(packets.at(-1).revision,3);
+    }
+    assert(!packets.some(p=>p.op==="spoken"));
+    jobs.shift()();
+    await wait();
+    assert.equal(packets.filter(p=>p.op==="spoken").length,Number(complete),mode);
+    document.hidden=false;
+    if(complete)assert.equal(shown.join(""),line.say);
+    if(complete||mode==="hidden")line.displayed();
+    await wait();
+    bridge.close();
+    const expected=complete?[{op:"spoken",id:19,revision:2}]:[];
+    assert.deepEqual(wire.filter(p=>p.op==="spoken"),expected,mode);
+    assert.deepEqual(packets.filter(p=>p.op==="spoken"),expected.map(p=>({...p,client})),mode);
   }
 });
 test("entrance packet accepts nothing but a confirmed arrival and cannot smuggle a gesture", () => {

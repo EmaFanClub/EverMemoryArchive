@@ -190,8 +190,10 @@ export class Contact {
         l.persist();
       }
     }
+    // The caption belongs to its original scene, not the latest frame.
+    if (op === "spoken") return this.acknowledge(l,req,now);
     if (number(req.revision) !== l.habitat.revision) return reject("stale");
-    if (op === "shown" || op === "spoken") return this.acknowledge(l,req,now);
+    if (op === "shown") return this.acknowledge(l,req,now);
     if (op === "visit") {
       if (cue !== "arrival") return reject("invalid");
       // Check a live busy indication before replacing its lease.
@@ -300,7 +302,8 @@ export class Contact {
       if (!res.ok) return "expired";
       // World has started the action. Its revision is now different. The
       // original audience and permission, however, must still be the same.
-      turn.receipt={id:pending.id,stage:"started"};
+      turn.receipt={id:pending.id,stage:res.execution.stage};
+      l.persist(res.execution);
       now=clock();
       if (!this.valid(l,turn,now)) return "expired";
     }

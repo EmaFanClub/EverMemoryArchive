@@ -4,16 +4,15 @@ import {planEvidence} from "../../src/action-plan.ts";
 import {chmodSync, closeSync, lstatSync, openSync} from "node:fs";
 import {join} from "node:path";
 import {DatabaseSync} from "node:sqlite";
-import {hd0Local} from "../../src/worlds/hd0-actions.ts";
-import {IDS} from "../hd0/dwelling.mjs";
+import {hd0Local,hd0JournalActions,hd0Durations} from "../../src/worlds/hd0-actions.ts";
+import {placeLabel,readExecution} from "../../src/worlds/hd0-view.ts";
 import {record} from "../io.mjs";
 import {habitat} from "../hd0/reading.mjs";
 
 export const NAME="trajectory.sqlite", TTL=30*86400, PAGE=10;
-export const PLACES=["desk","table","night","shelf","bed","sofaInner","sofaWindow"];
+export const PLACES=Object.keys(placeLabel);
 export const ACTIVITY=["reading","resting","browsing"];
-export const ACTIONS=["move","take","put","reader","read","next","lower","moveVase","rest",
-  "shelf","bili","open","later","attention",...IDS];
+export const ACTIONS=hd0JournalActions;
 export const LOCAL=hd0Local.map(d=>d.id);
 export const CLOSE=["hug","pat","kiss"];
 export const ROOM=[...CLOSE,...LOCAL,"look","nod","tilt","smile","wave","sit_with","read_with",
@@ -25,8 +24,7 @@ const objects=["tea","lamp","curtain","dishes","rack","cooler",
   "plant.living","plant.shelf","plant.balcony","plant.desk"];
 const causes=["delivery","concern","experience"];
 const triggers=["timer","retry","visit","call","ambient","studio","invitation"];
-const effectOutcomes=["ok","budget","interrupted","expired","failed"];
-const statuses=["running","deferred","blocked",...effectOutcomes];
+const statuses=["running","deferred","blocked","ok","budget","interrupted","expired","failed"];
 
 export const one=(x,values)=>typeof x==="string" && values.includes(x)?x:null;
 export const number=(x,top=Number.MAX_SAFE_INTEGER)=>Number.isSafeInteger(x) && x>=0 && x<=top?x:null;
@@ -110,10 +108,45 @@ function write(j,fn){
   }
 }
 
-// Old rows used ok for every committed action. A later failure now keeps
-// the actual turn status, with done only after a World receipt, not a plan.
-export function committed(status,packet){
-  return packet?.step==="done" && effectOutcomes.includes(status) && ACTIONS.includes(packet.plan?.action);
+// Only pre-receipt rows use the old checkpoint conventions. A later trip to
+// the computer cannot stand in for the original action's state change.
+function legacyExecution(p,action,status){
+  if(hd0Durations[action])return;
+  if(p.step==="execute" && p.reason==="action")return {action,stage:"failed",at:p.end};
+  if(p.step!=="done" || ["running","blocked","deferred"].includes(status))return;
+  const b=p.before, a=Object.hasOwn(p,"atCommit")?p.atCommit:p.after;
+  if(number(b?.revision)===null || a?.revision!==b.revision+1)return;
+  if(["move","take","put","next","read"].includes(action)){
+    if(!PLACES.includes(b.at) || !PLACES.includes(a.at) || a.at!==(p.plan.to||b.at) ||
+       [b.hand,a.hand].some(x=>x!==null && book(x)===null))return;
+    if(action==="take"){
+      if(b.hand!==null || a.hand===null || a.hand!==p.plan.book)return;
+    } else if(action==="put"){
+      if(b.hand===null || a.hand!==null)return;
+    } else if(b.hand!==a.hand)return;
+    if(action==="move" && b.at===a.at)return;
+    if(action==="read" || action==="next"){
+      if(a.activity!=="reading" || number(a.page)===null)return;
+      if(action==="next" && !(Object.hasOwn(p,"advancedSpread") ? p.advancedSpread===true :
+         b.activity==="reading" && number(b.page)!==null && [1,2].includes(a.page-b.page)))return;
+    }
+  } else if(action!=="rest" || a.activity && a.activity!=="resting")return;
+  return {action,stage:"applied",at:p.end,revision:a.revision};
+}
+
+// One read boundary for the Room, recent experience and long review. A
+// missing acknowledgement in a new row is never reconstructed from a plan.
+export function executionOf(p,issued,now,status="ok"){
+  const action=one(p?.plan?.action,ACTIONS);
+  if(!action || action==="attention" || !number(issued) || issued>now)return;
+  if(!Object.hasOwn(p,"execution")){
+    if(!p.turn && number(p.end)>=issued && p.end<=now)return legacyExecution(p,action,status);
+    return;
+  }
+  const e=readExecution(p.execution,action,issued,hd0Durations[action]);
+  if(!e || (e.at??e.start)>now)return;
+  if(p.end!=null && (e.start??e.at)>number(p.end))return;
+  return e;
 }
 
 // All late evidence applies only to the intended committed row. Never append
@@ -133,11 +166,10 @@ function update(j,key,edit,cutoff=-1){
 // World can settle a short activity while the same model turn is still open.
 // Both orders use the actual terminal receipt, never an elapsed deadline.
 function settle(e,{id,start,end,status,at}){
-  if(e?.stage!=="started"||e.action!==id||e.start!==start||e.until!==end||
-      !["completed","cancelled"].includes(status)||!number(at)||
-      at<start||at>end||(status==="completed"&&at!==end))return false;
-  e.stage=status;
-  e.at=at;
+  if(e?.stage!=="started" || e.start!==start || e.until!==end)return false;
+  const terminal=readExecution({...e,stage:status,at},id,start,hd0Durations[id]);
+  if(!terminal?.at)return false;
+  Object.assign(e,terminal);
   return true;
 }
 
@@ -226,7 +258,13 @@ export class Journal {
   }
 
   result(job){
-    return update(this,job.key,(p,status)=>committed(status,p)&&settle(p.execution,job));
+    const open=this.steps?.find(row=>row.key===job.key);
+    if(open){
+      if(!settle(open.data.execution,job))return false;
+      this.checkpoint(open.data.step,open);
+      return true;
+    }
+    return update(this,job.key,p=>settle(p.execution,job));
   }
 
   shown(key,now,field="shown"){
@@ -241,31 +279,43 @@ export class Journal {
   }
 
   begin(l,now,source=null){
-    this.key=null;
-    this.refs=[];
-    this._book=l.r?.book?.edition;
-    this._spread=l.r?.spread;
+    this.steps=[];
     const trigger=source??(l.errors?"retry":"timer");
     if(!one(trigger,triggers))throw Error("invalid trigger");
-    this.data={step:"reserve",trigger,due:Math.trunc(source?now:l.next),before:location(l),
-      sense:null,recall:[],plan:null,after:null,reason:null,end:null,next:null};
-    this.key=write(this,db=>db.prepare("INSERT INTO rounds(started,status,packet) VALUES(?,'running',?)")
-      .run(Math.trunc(now),JSON.stringify(this.data)).lastInsertRowid);
+    this.insert(l,now,trigger,source?now:l.next);
   }
 
-  checkpoint(step,status="running"){
-    if(!one(status,statuses)||!one(step,["reserve","model","execute","done"]))throw Error("invalid phase");
-    this.data.step=step;
+  // The tool menu changed, not the observation. Start directly in execution
+  // without inventing a second model request or showing more memories.
+  advance(l,now,plan){
     if(this.key==null)return;
-    write(this,db=>db.prepare("UPDATE rounds SET status=?,packet=? WHERE id=? AND status='running'")
-      .run(status,JSON.stringify(this.data),this.key));
+    this.insert(l,now,this.data.trigger,now,choice(plan));
+  }
+
+  insert(l,now,trigger,due,plan=null){
+    this.key=null;
+    this.refs=[];
+    this.data={turn:this.steps[0]?.key,step:plan?"execute":"reserve",trigger,due:Math.trunc(due),
+      before:location(l),sense:null,recall:[],plan,after:null,reason:null,end:null,next:null};
+    this.key=write(this,db=>db.prepare("INSERT INTO rounds(started,status,packet) VALUES(?,'running',?)")
+      .run(Math.trunc(now),JSON.stringify(this.data)).lastInsertRowid);
+    this.data.turn??=this.key;
+    this.steps.push({key:this.key,data:this.data});
+  }
+
+  checkpoint(step,{key,data}=this){
+    if(key==null)return;
+    data.step=step;
+    write(this,db=>db.prepare("UPDATE rounds SET packet=? WHERE id=? AND status='running'")
+      .run(JSON.stringify(data),key));
   }
 
   context(answer){
-    if(!this.data||!Array.isArray(answer?.included))return;
-    this.data.included=pick(["dialogue","activity","reflection","displayed","scene",
+    const observation=this.steps?.[0]?.data;
+    if(!observation||!Array.isArray(answer?.included))return;
+    observation.included=pick(["dialogue","activity","reflection","displayed","scene",
       "shared","together","continuous"],answer.included);
-    if(!this.data.included.includes("shared"))return;
+    if(!observation.included.includes("shared"))return;
     const shared=[];
     for(const r of list(answer.shared,3)){
       if(!record(r))continue;
@@ -273,7 +323,7 @@ export class Journal {
       const period=one(r.period,["past","before","during"]);
       if(state&&period&&number(r.ref,2**48-1))shared.push({ref:r.ref,state,period});
     }
-    if(shared.length)this.data.shared=shared;
+    if(shared.length)observation.shared=shared;
   }
 
   offered(l,q){
@@ -290,7 +340,7 @@ export class Journal {
     if (this.data) this.data.outbound={via,started};
   }
 
-  access(key,trace,l){
+  access(key,trace){
     return update(this,key,p=>{
       const m=p.outbound;
       if(!m||Object.hasOwn(m,"delivery")||m.started!==trace.started||m.via!==trace.via)return false;
@@ -300,11 +350,6 @@ export class Journal {
         if(!stamp||stamp<=previous||stamp>=m.started+30)break;
         if(Object.hasOwn(m,k)&&m[k]!==stamp)return false;
         m[k]=previous=stamp;
-      }
-      if(m.taken){
-        // Later device travel is not part of the original decision.
-        if(!Object.hasOwn(p,"atCommit"))p.atCommit=p.after;
-        p.after=location(l);
       }
       return true;
     });
@@ -341,48 +386,66 @@ export class Journal {
     this.checkpoint("execute");
   }
 
-  finish(l,now,status,acted,fault){
+  // Save the World acknowledgement while its task is still open. A restart
+  // can interrupt the answer, never turn an acknowledged effect into a plan.
+  executed(l,execution){
     if(this.key==null)return;
-    const d=this.data;
-    Object.assign(d,{end:Math.trunc(now),after:location(l),next:Math.trunc(l.next),
-      reason:acted===false && !fault ? "action" : ["blocked","deferred","failed"].includes(status)?one(fault,FAULTS):null});
-    // Only a turn without a World receipt inherits its outcome from the task.
-    if(acted ?? status==="ok"){
-      d.step="done";
-      // Either page of the spread can be current. Never persist its content.
-      if(d.plan?.action==="next"&&this._book!=null){
-        d.advancedSpread=Number.isSafeInteger(this._spread)&&this._book===l.r.book.edition&&
-          l.r.spread===this._spread+2;
-      }
-      const {current,last}=l.dwelling??{};
-      const job=current?.key===this.key?current:last;
-      if(job?.key===this.key&&job.id===d.plan?.action&&IDS.includes(job.id)){
-        const e={action:job.id,start:number(job.start),until:number(job.end),stage:"started"};
-        if(job===current||job.at<=d.end&&settle(e,job))d.execution=e;
-      }
-      if(!["visit","call","ambient"].includes(d.trigger)){
-        for(const [i,edition] of this.refs.entries()){
-          const row=d.recall[i];
-          if(row.kind==="reading"&&l.activity==="reading"&&edition===l.r.book.edition)row.follow="resumed";
-          else if(row.kind==="desk"&&l.activity==="browsing")row.follow="resumed";
-          else row.follow=row.kind==="wish"?"no_link":"not_resumed";
-        }
+    const d=this.data,{action}=execution;
+    d.execution=execution;
+    d.after=location(l);
+    d.plan??=choice({action,to:action==="move"?d.after.at:null});
+    if(execution.stage!=="failed"){
+      for(const [i,edition] of this.refs.entries()){
+        const row=d.recall[i];
+        if(row.kind==="reading"&&l.activity==="reading"&&edition===l.r.book.edition)row.follow="resumed";
+        else if(row.kind==="desk"&&l.activity==="browsing")row.follow="resumed";
+        else row.follow=row.kind==="wish"?"no_link":"not_resumed";
       }
     }
-    this.checkpoint(d.step,status);
+    // Studio has no model reply to wait for. Commit the receipt and close
+    // the request in the same transaction.
+    if(d.trigger==="studio")this.finish(l,execution.at??execution.start,"ok");
+    else this.checkpoint("model");
+  }
+
+  // A repeated Studio selection returns the first receipt. Release only the
+  // unused key reserved for this attempt, never its original receipt.
+  discard(){
+    if(this.key==null)return;
+    write(this,db=>db.prepare("DELETE FROM rounds WHERE id=? AND status='running'").run(this.key));
     this.key=null;
+    this.steps=[];
+  }
+
+  finish(l,now,status,fault){
+    if(!this.steps?.length)return;
+    if(!one(status,statuses))throw Error("invalid status");
+    const d=this.data, end=Math.trunc(now), next=Math.trunc(l.next);
+    d.after??=location(l);
+    write(this,db=>{
+      const finish=db.prepare("UPDATE rounds SET status=?,packet=? WHERE id=? AND status='running'");
+      for(const {key,data} of this.steps){
+        if(status==="ok")data.step="done";
+        Object.assign(data,{end,next,reason:one(fault,FAULTS)});
+        finish.run(status,JSON.stringify(data),key);
+      }
+    });
+    this.key=null;
+    this.steps=[];
     this.refs=[];
-    this._book=null;
   }
 }
 
 export function page(home,now,before=0){
   if(number(before)===null)throw Error("cursor");
   const data=readJournal(home,500,db=>db.prepare(`SELECT id,started,status,packet FROM rounds
-    WHERE started>? AND id<? ORDER BY id DESC LIMIT ?`).all(
+    WHERE started>? AND id<? AND json_extract(packet,'$.trigger') IS NOT NULL ORDER BY id DESC LIMIT ?`).all(
       Math.trunc(now)-TTL,before||Number.MAX_SAFE_INTEGER,PAGE+1));
   const rows=data.slice(0,PAGE).map(({packet,id,started,status})=>{
     const row={...JSON.parse(packet),id,start:started,status};
+    const execution=executionOf(row,started,now,status);
+    if(execution)row.execution=execution;
+    else delete row.execution;
     // Preserve the v1 trigger vocabulary for older exhaustive decoders.
     if(row.trigger==="invitation")Object.assign(row,{trigger:"studio",origin:"invitation"});
     return row;

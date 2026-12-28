@@ -12,7 +12,7 @@ const names={attention:'判断注意力',
   lower:'把书降到取书托',moveVase:'移开花瓶',shelf:'浏览线上小说目录',bili:'查看 B 站推荐',
   open:'打开条目',later:'换一屏'
 };
-const status={ok:'回合完成',running:'进行中',deferred:'待重试',blocked:'已暂停',budget:'预算不足',interrupted:'已中断',expired:'已过期',failed:'未确认'};
+const status={ok:'回合完成',running:'进行中',deferred:'待重试',blocked:'已暂停',budget:'预算不足',interrupted:'已中断',expired:'已过期',failed:'回合未完成'};
 const phases={reserve:'预留额度',model:'获取决定',execute:'执行动作',done:'回合结束'};
 const when=sec=>new Date((sec+28800)*1000).toISOString().slice(5,10).replace('-','/')+' '+stamp(sec);
 const timeSpan=n=>{
@@ -42,14 +42,18 @@ const change=(r,c)=>{
 const kind={wish:'短期心愿',reading:'中断的阅读',desk:'中断的浏览'};
 const follow={changed:'已修改',released:'已放下',resumed:'本轮已继续',not_resumed:'本轮未继续',no_link:'未明确关联'};
 const physical=p=>p?.action&&p.action!=='attention'; // Old attention rows were not World actions either.
+const device=r=>r.outbound??r.course?.medium;
 const action=r=>{
   const p=r.plan;
-  if(r.outbound)return '尝试用'+(r.outbound.via==='phone'?'手机':'电脑')+'联系';
-  const focus=attentionLabel[p?.focus]||status[r.status];
-  if(r.trigger==='ambient')return join(r.course?.opening?"一次交互机会":"物件变化",physical(p)?hd0Labels[p.action]:focus);
-  if(r.trigger==='visit')return join('到访',focus);
-  if(r.trigger==='call')return join('呼唤',focus);
-  if(!physical(p))return focus;
+  if(!physical(p)){
+    const m=device(r);
+    if(m)return '尝试用'+(m.via==='phone'?'手机':'电脑')+'联系';
+    const focus=attentionLabel[p?.focus];
+    if(r.trigger==='ambient')return join(r.course?.opening?"一次交互机会":"物件变化",focus);
+    if(r.trigger==='visit')return join('到访',focus);
+    if(r.trigger==='call')return join('呼唤',focus);
+    return focus;
+  }
   const name=names[p.action]||hd0Labels[p.action]||'动作未识别';
   const dest=placeLabel[p.to];
   if(p.action==='move'&&dest)return '去'+dest;
@@ -59,9 +63,10 @@ const action=r=>{
   if(p.action==='open'&&p.item!=null)return '打开第 '+(p.item+1)+' 项';
   return join(name,dest);
 };
+const laterStep=r=>r.turn!=null&&r.turn!==r.id;
 const viewOf=r=>{
   const s=r.sense;
-  if(!s)return [r.status==='budget'?'未进入感知阶段。':'没有留存本轮的感知快照。'];
+  if(!s)return [laterStep(r)?'沿用轨迹 #'+r.turn+' 的观察与召回，只更新可选动作。':'没有留存本步的感知快照。'];
   const lines=[at(r,r.before,false),...s.changes.map(c=>change(r,c))];
   for(const delta of s.ambient||[])lines.push(join(hd0Fixture(delta.object)?.label||"物件",
     delta.count===1?"1 次变化 · 不是呼唤":delta.count+" 次变化合并带入 · 不是呼唤",...(delta.via||[]).map(k=>({delivery:"关联：她交给你的这一份",concern:"关联：还在惦记",experience:"关联：她回顾过的经历"})[k])));
@@ -84,7 +89,6 @@ export function reviewHints(v){
   return lines;
 }
 function memories(r){
-  if(!r.sense)return ['没有本轮召回记录。'];
   const passive=['ambient','call','visit'].includes(r.trigger);
   const hints=r.recall.map(o=>join(kind[o.kind],o.book!=null&&recordedTitle(r,o.book),placeLabel[o.at],progress(o),
     passive?'仅带入，不改进度':follow[o.follow]||'后续未确认'));
@@ -107,43 +111,27 @@ function memories(r){
     if(r.weave.change==="ignored")hints.push("这次没有写入新的联想。");
   }
   if(passive)hints.push('只判断此刻要不要回应，不改变下次安排。');
-  if(r.sense.previous)hints.push('带入了先前的读书笔记（仅记录有无）。');
-  if(!r.recall.length)hints.push('本轮没有召回短期心愿或未完成的事。');
+  if(r.sense?.previous)hints.push('带入了先前的读书笔记（仅记录有无）。');
+  if(r.sense&&!r.recall.length)hints.push('本轮没有召回短期心愿或未完成的事。');
+  if(!hints.length&&!laterStep(r))hints.push('没有本轮召回记录。');
   return hints;
 }
 function decision(r){
   const p=r.plan;
-  if(!p&&r.status!=='ok')return [r.status==='budget'?'未请求模型。':r.status==='running'?'还在等待决定。':'没有收到可记录的决定。'];
-  if(!physical(p))return [action(r)];
+  if(!p)return device(r)?[]:['没有记录到具体决定。'];
+  if(!physical(p))return [action(r)].filter(Boolean);
   return [action(r),join(p.seconds!=null&&timeSpan(r.course?.delay??p.seconds)+'后再考虑',p.untilEnd&&'读至页末再考虑')].filter(Boolean);
 }
+const effectStage={applied:'已执行',failed:'动作未完成',started:'已开始 · 等待结算',completed:'已完成',cancelled:'已中断'};
 function outcome(r){
-  const turn=r.status!=='ok'&&join(r.status==='failed'?'回合未完成':'回合'+status[r.status],
-    r.reason==='action'?'后续动作未完成':issues[r.reason]);
-  if(r.execution){
-    const e=r.execution;
-    const stage={started:"已开始 · 等待结算",completed:"已完成",cancelled:"已中断 · 未结算"}[e.stage];
-    return [join(hd0Labels[e.action],stage,new Date(1000*(e.at??e.start)).toLocaleTimeString()),turn].filter(Boolean);
-  }
-  const executed=r.step==='done'&&physical(r.plan)&&join('已执行',r.after&&'正式决定 #'+r.after.revision);
-  if(turn&&executed)return [executed,turn];
-  const failed=r.step==='execute'&&r.reason==='action';
-  if(r.status==='running')return ['正在'+phases[r.step]+'，可稍后刷新。'];
-  if(r.status==='interrupted')return ['在「'+phases[r.step]+'」时中断，结果未确认。'];
-  if(r.status==='expired')return [join(failed&&issues.action,'判断返回时线索已过期，没有触发画面。')];
-  if(r.trigger==='call'||r.trigger==='visit'||r.trigger==='ambient'&&!r.execution){
-    if(r.status==='budget')return ['预算未预留，本次没有请求判断。'];
-    if(r.status!=='ok')return [join('判断未完成',issues[r.reason]),'没有确认注意力转移。'];
-    return [r.after&&at(r,r.after),r.next&&'原计划 '+when(r.next)].filter(Boolean);
-  }
-  const ok=r.status==='ok';
-  const result=ok?executed||(failed?join(status.ok,issues.action):'本轮没有实体动作回执。'):
-    r.status==='budget'?'未预留到足够额度，没有执行动作。':
-    join(phases[r.step]+'未完成',issues[r.reason],status[r.status]);
-  const label=r.status==='deferred'?'计划重试':r.status==='budget'?'额度重置后再试':'下次计划';
-  const state=r.after&&join(at(r,r.after),r.before.hand!=null&&r.after.hand==null&&'已放下'+recordedTitle(r,r.before.hand));
-  return [result,state,r.next!=null&&label+' '+when(r.next)+
-    (ok&&r.plan?.untilEnd&&r.after?.activity==='reading'?'（到页末可能提前）':'')].filter(Boolean);
+  const lines=[],e=r.execution;
+  if(e)lines.push(join(actionName(e.action),effectStage[e.stage],stamp(e.at??e.start),
+    e.revision!=null&&'现场版本 #'+e.revision));
+  else if(physical(r.plan))lines.push('动作结果未确认。');
+  if(r.status!=='ok')lines.push(join(status[r.status],r.reason==='action'?'动作环节':issues[r.reason]));
+  if(r.after)lines.push(at(r,r.after));
+  if(r.next!=null)lines.push((r.status==='deferred'?'计划重试 ':'下次安排 ')+when(r.next));
+  return lines;
 }
 export function explain(r){
   const value={action:action(r),sense:viewOf(r),recall:memories(r),plan:decision(r),result:outcome(r)};
@@ -158,27 +146,26 @@ export function explain(r){
     if(d.duration)value.plan.push("活动预计 "+d.duration+" 秒 · "+d.delay+" 秒后再决定");
     if(d.media?.length)value.sense.push("可用设备："+d.media.map(k=>label[k]).join("、"));
   }
-  const m=r.outbound??d?.medium;
+  const m=device(r);
   if(m){
     value.plan.push(stamp(m.started)+"  选了"+label[m.via]+(m.attention==="alongside"?" · 手头的事继续":m.attention==="foreground"?" · 专心联系":""));
     if(m.taken)value.result.push(stamp(m.taken)+"  "+(m.via==="phone"?"拿起随身手机":m.travel?"到了书桌前":"使用桌上的电脑"));
     if(m.opened)value.result.push(stamp(m.opened)+"  在"+label[m.via]+"上打开 QQ");
   }
   const receipt=r.outbound??(d?.channel==="outside" && d);
-  if(receipt)value.result.push((receipt.reported?stamp(receipt.reported)+"  ":"")+(({sent:"原私人群已确认发送，不表示已读",cancelled:"现场改变，未投递",uncertain:"投递未确认，不重发"})[receipt.delivery]||"选择联系，尚无回执"));
+  if(receipt)value.result.push((receipt.reported?stamp(receipt.reported)+"  ":"")+(({sent:"QQ 已确认发送，不表示已读",cancelled:"已取消投递",uncertain:"投递未确认，不重发"})[receipt.delivery]||"选择联系，尚无回执"));
   const choice=r.plan?.focus;
-  if(r.sense?.contact||r.trigger==='call'||r.trigger==='visit'||r.displayed){
-    if(r.status!=='ok'||!choice)value.attention=['未确认是否转移注意力。'];
+  if(r.sense?.contact||r.trigger==='call'||r.trigger==='visit'||choice||r.shown||r.displayed||r.plan?.wantsSpeech){
+    if(!choice)value.attention=['未确认是否转移注意力。'];
     else if(r.sense?.contact==="room")value.attention=["只知道同室，不推断视线。"];
     else if(choice==='stay')value.attention=['没有请求转头。'];
-    else value.attention=[join('她选择',attentionLabel[choice]),r.shown?
-      '本机已渲染转头 · '+stamp(r.shown):'尚无画面回执，不能确认动作已显示。'];
+    else value.attention=[join('她选择',attentionLabel[choice])];
+    if(r.shown)value.attention.push('本机已渲染转头 · '+stamp(r.shown));
+    else if(choice==='glance'||choice==='listen')value.attention.push('尚无画面回执，不能确认动作已显示。');
     if(r.plan?.skill)value.attention.push("选择了"+hd0Labels[r.plan.skill]+"。现场是否执行请查现场动作。");
     if(r.plan?.touch)value.attention.push('她想'+({hug:'抱抱你',pat:'摸摸你的头',kiss:'亲一下你的脸颊'})[r.plan.touch]+'。这是本轮选择，不代表已完成接触。');
     if(r.displayed)value.attention.push('房间文字已完整显示 · '+stamp(r.displayed)+'。不表示已听见。');
     else if(r.plan?.wantsSpeech)value.attention.push('她选择在房间里开口，尚无完整文字回执。');
-    else if(['visit','ambient'].includes(r.trigger) && choice && r.status==='ok' && !physical(r.plan))
-      value.attention.push('这次没有选择开口。');
   }
   return value;
 }
@@ -193,14 +180,16 @@ function detail(host,r){
   const info=explain(r);
   const heading=text('div','','ti-headline');
   heading.append(text('strong',when(r.start)),text('span',status[r.status],'ti-state'));
-  const meta=join('轨迹 #'+r.id,r.trigger==='ambient'?'实时感知':r.trigger==='visit'?'到访':r.trigger==='call'?'主动呼唤':r.trigger==='retry'?'重试':r.trigger==='invitation'?'应邀联系':r.trigger==='studio'?'工坊交互':'计划唤醒',
+  const meta=join('轨迹 #'+r.id,r.turn&&'回合 #'+r.turn,laterStep(r)?'后续步骤':join(
+    {ambient:'实时感知',visit:'到访',call:'主动呼唤',retry:'重试',invitation:'应邀联系',studio:'工坊交互',timer:'计划唤醒'}[r.trigger],
     r.start>r.due+5&&'原定 '+when(r.due),
-    r.end!=null&&'耗时 '+timeSpan(Math.max(0,r.end-r.start)));
+    r.end!=null&&'耗时 '+timeSpan(Math.max(0,r.end-r.start))));
   host.dataset.outcome=r.status;
   host.replaceChildren(heading,text('small',meta));
   const stages=[['感知',info.sense],['想起',info.recall],['决定',info.plan],['执行',info.result]];
   if(info.attention)stages.splice(1,0,['注意',info.attention]);
   for(const [index,[name,lines]] of stages.entries()){
+    if(!lines.length)continue;
     const area=text('section','','ti-stage');
     area.append(text('h3',name));
     const body=text('div','');
@@ -542,8 +531,8 @@ export function mountTrajectory(button,readPage){
       item.setAttribute('aria-pressed','false');
       const top=text('small','');
       top.append(text('span',when(r.start)),text('span',status[r.status],'ti-state'));
-      const caption=r.plan||r.trigger==='call'||r.trigger==='visit'?action(r):phases[r.step];
-      item.append(top,text('b',join(caption,!['call','visit','ambient'].includes(r.trigger)&&r.sense?.contact&&'有附近线索')));
+      const caption=action(r)||phases[r.step];
+      item.append(top,text('b',join(caption,r.turn&&'回合 #'+r.turn,!['call','visit','ambient'].includes(r.trigger)&&r.sense?.contact&&'有附近线索')));
       item.onclick=()=>{
         for(const entry of list.children)entry.setAttribute('aria-pressed',String(entry===item));
         detail(body,r);

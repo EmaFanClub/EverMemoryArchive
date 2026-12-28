@@ -6,9 +6,8 @@ import {isDeepStrictEqual as equal} from "node:util";
 import {episodePath,readEpisodeFeed} from "../../src/cognition/continuous-memory.ts";
 import {installation,ROOT} from "./identity.mjs";
 import {digest,owned,exact,record,read,save} from "../io.mjs";
-import {DURATION} from "../hd0/dwelling.mjs";
 import {live,view} from "../hd0/device.mjs";
-import {NAME,PLACES,book,number,readJournal,committed} from "./journal.mjs";
+import {NAME,executionOf,readJournal} from "./journal.mjs";
 
 export {digest,owned};
 export const EVENT_WINDOW=72*3600, EVENT_LIMIT=2048, EVENT_BYTES=512*1024;
@@ -102,70 +101,25 @@ export function snapshot(l,now,previous=[],spoken=null){
   return {at:now,current,events:[...events,...said.slice(-4)].filter(e=>now-86400000<=e.at&&e.at<=now)};
 }
 
-// The controller increments the habitat revision once per applied step. A
-// later device movement has a separate revision; never borrow it as proof.
-export function committedStep(packet) {
-  const after=Object.hasOwn(packet,"atCommit")?packet.atCommit:packet.after;
-  const rev=number(packet.before?.revision);
-  return rev!==null && number(after?.revision)===rev+1 ? after : null;
-}
-
-export function _observed_transition(packet){
-  // A selected plan alone is not evidence. Later device travel must neither
-  // invalidate nor create the witness for the originally committed action.
-  const {before,plan}=packet,after=committedStep(packet);
-  if(!after||!record(plan))return null;
-  if(!PLACES.includes(before.at)||!PLACES.includes(after.at)||after.at!==(plan.to||before.at))return null;
-  const held=before.hand,current=after.hand;
-  if([held,current].some(v=>v!==null&&book(v)===null))return null;
-  const action=plan.action;
-  if(action==="take"&&held===null&&current!==null&&book(plan.book)===current)return "take_book";
-  if(action==="put"&&held!==null&&current===null)return "put_book";
-  if(held!==current)return null;
-  if(action==="move"&&before.at!==after.at)return "move";
-  if(action==="next"&&after.activity==="reading"&&number(after.page)!==null){
-    if(Object.hasOwn(packet,"advancedSpread"))return packet.advancedSpread===true?"turn_page":null;
-    // Older rows lack a spread witness. Either page may have been current.
-    if(before.activity==="reading"&&number(before.page)!==null&&[1,2].includes(after.page-before.page))
-      return "turn_page";
-  }
-  if(action==="read"&&["resting","browsing"].includes(before.activity)&&
-      after.activity==="reading"&&number(after.page)!==null)return "begin_reading";
-  if(action==="rest"&&["reading","browsing"].includes(before.activity)&&after.activity==="resting")
-    return "begin_rest";
-  return null;
-}
-
-// Both the retrospective view and the actor feed use the same witness.
-export function leaseStage(p,issued,now){
-  const {action,stage,start,until,at}=p.execution??{};
-  if(typeof action!=="string"||!Object.hasOwn(DURATION,action)||p.plan?.action!==action||
-      ![start,until].every(positive)||start<issued||start>p.end||until<=start||until-start>DURATION[action])return;
-  if(stage==="started" && at===undefined)return stage;
-  if(!positive(at)||at<start||at>until||at>now)return;
-  if(stage==="cancelled"||stage==="completed"&&at===until)return stage;
+// An applied command need not begin a new activity. Keep the episode names
+// stable without trying to prove an action again from the final room state.
+const labels={take:"take_book",put:"put_book",next:"turn_page"};
+function episode(action,previous){
+  if(action==="read")return ["resting","browsing"].includes(previous)?"begin_reading":null;
+  if(action==="rest")return ["reading","browsing"].includes(previous)?"begin_rest":null;
+  return labels[action]??action;
 }
 
 export function* _terminal(rows,now){
-  // Immediate changes require a state witness; leased work must have a
-  // matching terminal World receipt, not merely a planned finishing time.
   for(const row of rows){
     const [key,issued,raw]=Array.isArray(row)?row:[row.id,row.started,row.packet];
     let p;
     try {p=JSON.parse(raw);} catch {continue;}
-    if(!committed(row.status??"ok",p))continue;
-    if(![key,issued,p.end].every(positive)||issued>p.end||p.end>now)continue;
-    if(!Object.hasOwn(p,"execution")){
-      if(p.end<=now-EVENT_WINDOW)continue;
-      const action=_observed_transition(p);
-      if(action)yield [p.end,key,p.end,action,"completed"];
-      continue;
-    }
-    const stage=leaseStage(p,issued,now);
-    if(!stage||stage==="started")continue;
-    const {action,start,at}=p.execution;
-    if(at<=now-EVENT_WINDOW)continue;
-    yield [at,key,start,action,stage];
+    const e=executionOf(p,issued,now,row.status);
+    if(!positive(key)||!e||e.stage==="started"||e.at<=now-EVENT_WINDOW)continue;
+    const applied=e.stage==="applied";
+    const action=applied?episode(e.action,p.before?.activity):e.action;
+    if(action)yield [e.at,key,e.start??e.at,action,applied?"completed":e.stage];
   }
 }
 
@@ -257,7 +211,7 @@ function continuous(l,now,root,bound){
   const end=Math.trunc(now);
   const data=readJournal(l.home,0,db=>{
     const rows=db.prepare(`SELECT id,started,status,packet FROM rounds
-      WHERE status!='running' AND started>? AND started<=?`).iterate(end-EVENT_WINDOW-13*3600,end);
+      WHERE started>? AND started<=?`).iterate(end-EVENT_WINDOW-13*3600,end);
     const data=timeline(rows,l.retrospect,now,binding,old);
     if(l.legacy && old){
       const prior=readEpisodeFeed(old,binding,data.asOf)?.events??[];
@@ -280,7 +234,6 @@ function continuous(l,now,root,bound){
 
 export function publish(l,now,spoken=null,root=ROOT){
   try {
-    if(l.pause)return false;
     const bound=boundTo(l,root);
     if(!bound)return false;
     const [path,binding]=bound;

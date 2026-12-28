@@ -58,14 +58,14 @@ export async function openActor(home,now,opts) {
     try {
       const result=await actor.performWorld(step,()=>now);
       if (result.stage==="failed") throw Error("action");
-      actor.turn.remember?.(step.os,now);
+      lingering.impress(actor,actor.turn.memory,step.os,now);
       if(memory) lingering.commit(actor,memory,now);
     } finally { actor.turn=prior; }
   };
   for (const key of ["habitat","dwelling","r","activity","since","history","bili","lost","world"])
     Object.defineProperty(actor,key,{get:()=>body[key], set:v=>{body[key]=v;}});
   const persist=actor.persist.bind(actor);
-  actor.persist=()=>{actor.view.state=body.checkpoint();persist();};
+  actor.persist=(...args)=>{actor.view.state=body.checkpoint();persist(...args);};
   const question=actor.question.bind(actor);
   actor.actions=at=>body.actions(at);
   actor.question=(at,turn)=>{actor.view.question=body.question(at);return question(at,turn);};

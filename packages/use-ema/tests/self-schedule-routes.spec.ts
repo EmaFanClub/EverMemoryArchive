@@ -1,6 +1,6 @@
 import type { WorldClient } from "../src/world-client.js";
 import { describe, expect, it, vi } from "vitest";
-import { SimpleEmaRouter } from "@prism-shadow/EverMemoryArchive";
+import { postWorldMessages, SimpleEmaRouter } from "@prism-shadow/EverMemoryArchive";
 import { createUseEmaRoutes } from "../src/routes.js";
 import { enqueueCompanionTurn } from "../src/services/chat-session.js";
 
@@ -104,6 +104,26 @@ describe("Use-EMA Outbound Proactive HTTP Hard Brake", () => {
     }
     expect(posted).toHaveLength(4);
     expect(recordedCount).toBe(1);
+  });
+
+  it.each(["blocked", "uncertain"])("counts only a real batch prefix after a %s tail", async flag => {
+    const channel = "qqbot:group:TEST", messages = ["first", "second"];
+    const prefix = await postWorldMessages(async (_, init) => {
+      if (init.method === "GET") return {};
+      if (JSON.parse(String(init.body)).message === "first") return { ok: true, channelId: channel, result: { id: "one" } };
+      return { ok: false, [flag]: true };
+    }, { world: "qqbot", channel, messages, delayMs: 0 });
+    expect(prefix).toMatchObject({ messageIds: ["one"], partial: true, [flag]: true });
+    const router = new SimpleEmaRouter(), record = vi.fn();
+    const path = "/world/qqbot/actions/message.post";
+    router.serve(path, () => prefix);
+    const app = createUseEmaRoutes({ worldClient: { router } as unknown as WorldClient,
+      checkProactiveOutboundBrake: () => ({ allow: true, reason: "allowed", recordDeliveryAfterSend: record }) });
+    for (const input of [{ content: "first" }, { messages }]) {
+      await app.request(path, { method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ channelId: channel, proactive: true, ...input }) });
+      expect(record.mock.calls).toEqual("messages" in input ? [["one"]] : []);
+    }
   });
 
   it("returns the actual World ACK even if its follow-up accounting fails", async () => {

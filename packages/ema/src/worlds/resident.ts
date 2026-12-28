@@ -1,7 +1,8 @@
 /** HD0's object world for managed residents. The owner supplies Unix
  * seconds and commits the world atomically. Neither observation nor time selects
  * a new action; an elapsed lease only completes the one already chosen. */
-import { hd0Objects, hd0Shared, hd0SkillObject } from "./hd0-actions.js";
+import { hd0Durations as durations, hd0Objects, hd0Shared, hd0SkillObject } from "./hd0-actions.js";
+export { durations };
 
 const land: Record<string, string> = {
   water_break: "table", night_on: "night", night_off: "night", sleep: "bed", game: "desk",
@@ -15,19 +16,6 @@ const soil: Record<string, [number, number]> = {
   living: [180, 26], balcony: [150, 18], desk: [22, 82], shelf: [45, 32],
 };
 const pots = Object.keys(soil);
-const spans: Record<string, number> = {
-  water_break: 18, night_on: 5, night_off: 5, cook: 54, meal: 38, clear: 43, laundry: 45,
-  collect: 25, wash: 31, shower: 55, sleep: 43200, music: 240, game: 1200,
-  climate: 7, climate_off: 7, brew: 48, drink: 12,
-};
-// Keep the standalone journal's original action order.
-for (const modes of [lamps, curtains]) for (const id of [modes[1], modes[2], modes[0]]) spans[id] = 4;
-for (const pot of pots) {
-  spans["check_" + pot] = 18;
-  spans["water_" + pot] = 51;
-  spans["wipe_" + pot] = 32;
-}
-export const durations: Readonly<Record<string, number>> = Object.freeze({ ...spans, refill: 9 });
 
 // A receipt and an immediate response refer to the same observable object.
 // Cooking and clearing change the dishes, not the stove or sink. The two

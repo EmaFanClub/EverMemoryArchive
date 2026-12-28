@@ -74,7 +74,7 @@ daily_proactive_cap=1
     const now=time/1000;
     expect(canContact(now,"unknown",0,true)).toBe(true);
     const attempt=()=>postOnce({channel:channelId,pin:"pin"},{pin:"pin",anytime:true},"一起聊天吗？",now,now,send);
-    expect(await attempt()).toBe(owned);
+    expect(await attempt()).toBe(owned?"fixture-ack":false);
     expect(results[0]).toBe(owned?"ok":"quiet_policy_blocked:quiet_hours");
     expect(await attempt()).toBe(false);
     if(owned)expect(results[1]).toContain("daily_cap_reached");

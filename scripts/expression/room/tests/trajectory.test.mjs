@@ -20,8 +20,9 @@ function round(id=41){
 const page=(...rows)=>({v:1,rows,more:false});
 test('only typed fields survive, including id zero; a missing book has no remote location',()=>{
   const r=round(),privateText='not-in-the-inspector';
+  r.execution={action:'rest',stage:'applied',at:r.end,revision:13};
   const expected=structuredClone(page(r));
-  for(const o of [r,r.sense,r.sense.changes[0],r.recall[0],r.plan,r.before,r.after]){
+  for(const o of [r,r.sense,r.sense.changes[0],r.recall[0],r.plan,r.before,r.after,r.execution]){
     Object.assign(o,{note:privateText,text:privateText,history:[privateText],wish:privateText,
       url:privateText,layout:4,dest:'sofa',bins:{sofa:[0]}});
   }
@@ -65,22 +66,24 @@ test('plan is not proof of execution; failures, pending and interrupted attempts
   r.step='execute';r.status='deferred';r.plan={...r.plan,action:'take',book:10};
   let d=explain(readTrajectory(page(r)).rows[0]);
   assert.match(d.action,/拿起/);
-  assert.match(d.result[0],/未完成/);
+  assert.match(d.result[0],/动作结果未确认/);
   assert.doesNotMatch(d.result.join(''),/已执行|手持/);
   assert.match(d.result.at(-1),/计划重试/);
   r.reason='timeout';r.step='model';r.plan=null;
   d=explain(r);
-  assert.match(d.plan[0],/没有收到/);
+  assert.match(d.plan[0],/没有记录/);
   assert.match(d.result[0],/决策超时/);
   r.status='interrupted';r.next=r.after=r.end=r.reason=null;
-  assert.match(explain(r).result[0],/中断.*未确认/);
+  assert.match(explain(r).result[0],/已中断/);
   r.status='running';
-  assert.match(explain(r).result[0],/正在/);
+  assert.match(explain(r).result[0],/进行中/);
   r.status='budget';r.step='reserve';r.sense=null;
-  assert.match(explain(r).plan[0],/未请求模型/);
+  assert.match(explain(r).result[0],/预算不足/);
+  assert.doesNotMatch(JSON.stringify(explain(r)),/未请求模型|没有执行动作/);
 });
 test('a later turn failure does not undo an applied World action',()=>{
   const r=round();
+  r.execution={action:'rest',stage:'applied',at:r.end,revision:13};
   for(const [status,notice] of [['failed',/决策超时/],['budget',/预算不足/],['expired',/已过期/],['interrupted',/已中断/]]){
     const row={...r,status,reason:status==='failed'?'timeout':null};
     const {result}=explain(readTrajectory(page(row)).rows[0]);
@@ -89,28 +92,96 @@ test('a later turn failure does not undo an applied World action',()=>{
     assert.doesNotMatch(result.join(''),/回合完成|没有执行动作|没有触发画面/);
   }
   const failed={...r,status:'failed',reason:'action'};
-  assert.match(explain(failed).result[1],/后续动作未完成/);
-  for(const step of ['execute',undefined])
-    assert.doesNotMatch(explain({...failed,step}).result.join(''),/已执行|后续动作/);
+  assert.match(explain(failed).result[1],/回合未完成/);
+  for(const step of ['execute','done',undefined]){
+    assert.match(explain({...failed,step}).result[0],/已执行/);
+    assert.doesNotMatch(explain({...failed,step,execution:undefined}).result.join(''),/已执行|后续动作|动作未完成/);
+  }
 });
 test('a completed turn can display speech even when its action failed',()=>{
   const r=round();
   r.plan.action='shelf';r.step='execute';r.reason='action';r.displayed=r.end;
+  r.execution={action:'shelf',stage:'failed',at:r.end};
   const d=explain(readTrajectory(page(r)).rows[0]);
-  assert.match(d.result[0],/回合完成.*动作未完成/);
+  assert.match(d.result[0],/动作未完成/);
   assert.match(d.attention.join(''),/文字已完整显示/);
-  assert.doesNotMatch(d.result.join(''),/已执行|正式决定/);
+  assert.doesNotMatch(d.result.join(''),/已执行|现场版本/);
   assert.doesNotMatch(explain({...r,reason:null}).result.join(''),/已执行/);
-  assert.match(explain({...r,status:'expired',displayed:null}).result[0],/动作未完成.*过期/);
+  const expired=explain({...r,status:'expired'});
+  assert.match(expired.result.join(''),/动作未完成.*过期/);
+  assert.match(expired.attention.join(''),/文字已完整显示/);
+  assert.doesNotMatch(expired.result.join(''),/没有触发画面/);
+});
+test('one task can have several independent actions; later device facts do not overwrite a commit',()=>{
+  const first=round(41),last=round(42);
+  for(const row of [first,last]) Object.assign(row,{turn:41,status:'failed',reason:'timeout'});
+  first.execution={action:'rest',stage:'applied',at:first.end,revision:13};
+  first.after={...first.after,at:'desk',revision:14};
+  first.outbound={via:'computer',started:first.end,taken:first.end+1,opened:first.end+2,
+    delivery:'sent',reported:first.end+3,text:'private',ticket:'private'};
+  last.plan.action='shelf';
+  last.execution={action:'shelf',stage:'failed',at:last.end};
+  const rows=readTrajectory(page(last,first)).rows;
+  assert.deepEqual(rows.map(r=>[r.id,r.turn,r.status]),[[42,41,'failed'],[41,41,'failed']]);
+  assert.doesNotMatch(JSON.stringify(rows),/private/);
+  const [b,a]=rows.map(explain);
+  assert.match(a.result.join(''),/已执行.*#13.*决策超时.*已确认发送/);
+  assert.doesNotMatch(a.result.join(''),/#14|回合完成/);
+  assert.match(b.result.join(''),/动作未完成.*决策超时/);
+  assert.doesNotMatch(b.result.join(''),/已执行|回合完成/);
+});
+test('a later step points to the original observation even off-page and keeps its own review',()=>{
+  const step={...round(42),turn:41,sense:null,recall:[],trigger:'retry'};
+  const show=row=>explain(readTrajectory(page(row)).rows[0]);
+  const d=show(step);
+  assert.match(d.sense.join(''),/沿用.*#41.*观察.*召回/);
+  assert.deepEqual(d.recall,[]);
+  const review={events:[],feeling:true,wish:true,prior:null,effect:null,wishes:[]};
+  const reviewed=show({...step,review});
+  assert.match(reviewed.recall.join(''),/感受.*牵挂/);
+  assert.doesNotMatch(reviewed.recall.join(''),/没有.*召回/);
+  for(const turn of [undefined,42])assert.doesNotMatch(show({...step,turn}).sense.join(''),/沿用/);
+});
+test('a device or a displayed pose remains visible without a successful task or a physical plan',()=>{
+  const r=round();
+  r.plan=null;r.status='expired';
+  r.outbound={via:'phone',started:r.end,delivery:'cancelled'};
+  const d=explain(readTrajectory(page(r)).rows[0]);
+  assert.match(d.plan.join(''),/选了手机/);
+  assert.doesNotMatch(d.plan.join(''),/没有.*决定/);
+  assert.match(d.result.join(''),/过期.*取消/);
+  assert.doesNotMatch(d.result.join(''),/现场改变|没有触发画面/);
+  assert.match(explain({...r,shown:r.end+1}).attention.join(''),/已渲染/);
+});
+test('the bridge checks the action and the receipt shape; missing evidence stays unknown',()=>{
+  const r=round(),instant={action:'rest',stage:'applied',at:r.end};
+  const bare=explain(readTrajectory(page(r)).rows[0]);
+  assert.match(bare.result.join(''),/动作.*未确认/);
+  assert.doesNotMatch(bare.result.join(''),/已执行|正式决定/);
+  assert.doesNotMatch(explain({...r,execution:instant}).result.join(''),/#13/);
+  for(const turn of [0,-1,1.5,'secret',r.id+1]) assert.equal(readTrajectory(page({...r,turn})),null);
+  for(const execution of [{...instant,action:'move'},{...instant,stage:'started'},
+    {...instant,stage:'unknown'},{...instant,at:null},{...instant,revision:'secret'}])
+    assert.equal(readTrajectory(page({...r,execution})),null);
+  r.plan.action='sleep';
+  const timed={action:'sleep',stage:'completed',start:r.start,until:r.end,at:r.end};
+  for(const execution of [{...instant,action:'sleep'},{...timed,stage:'started'},
+    {...timed,at:r.end-1},{...timed,stage:'cancelled',at:r.end+1},{...timed,at:undefined}])
+    assert.equal(readTrajectory(page({...r,execution})),null);
+  const safe=readTrajectory(page({...r,execution:{...timed,token:'private'}})).rows[0];
+  assert.deepEqual(safe.execution,timed);
+  r.plan.action='lamp_dim';
+  assert.equal(readTrajectory(page({...r,execution:{...timed,action:'lamp_dim'}})),null);
 });
 test('a timed action keeps its own stage beside the failed turn',()=>{
   const r=round();
   r.status='failed';r.reason='stream';r.plan.action='sleep';
-  for(const [stage,notice] of [['started',/已开始.*等待结算/],['completed',/已完成/],['cancelled',/已中断.*未结算/]]){
+  for(const [stage,notice] of [['started',/已开始.*等待结算/],['completed',/已完成/],['cancelled',/已中断/]]){
     const execution={action:'sleep',stage,start:r.start,until:r.end};
     if(stage!=='started')execution.at=r.end;
     const {result}=explain(readTrajectory(page({...r,execution})).rows[0]);
     assert.match(result[0],notice);
+    assert.match(result[0],stage==='started'?/16:45:04/:/16:45:10/);
     assert.match(result[1],/回合未完成.*响应流异常/);
   }
 });
@@ -183,7 +254,7 @@ test("visit never looks like a call or message; silence, speech choice, actual d
   assert(!JSON.stringify(sealed).includes("should-not-be-stored"));
   const first=explain(sealed.rows[0]);
   assert.match(first.action,/到访/);
-  assert.match(first.attention.join(""),/没有选择开口/);
+  assert.doesNotMatch(first.attention.join(""),/选择开口|完整显示/);
   r.plan.focus="listen";r.plan.wantsSpeech=true;
   const next=explain(readTrajectory(page(r)).rows[0]);
   assert.match(next.attention.join(""),/选择在房间里开口/);

@@ -70,7 +70,7 @@ export function contactView(api,current,liveRevision,toast,clock=()=>performance
   }
   let live=null,last='',candidate='',since=0,due=0,revision=-1,active=null;
   let pending=null,calling=false,version=0,handled=0,reported=0;
-  let staged=false,lease=false,leaving=null,waiting=null;
+  let staged=false,lease=null,leaving=null,waiting=null;
   const timeoutMessage='7 秒内未同步，未发出呼唤。连接恢复后可再按 E。';
   let label='仅观察 · 未提供在场线索',blockedUntil=0;
   // No keystrokes, speaking content or camera pose cross this boundary.
@@ -93,7 +93,7 @@ export function contactView(api,current,liveRevision,toast,clock=()=>performance
   }
   function leave(){
     if(!lease)return;
-    lease=false;
+    lease=null;
     // The bridge has one transport slot; never race a previous near/shown.
     const drop=()=>send('gone');
     const job=(pending?pending.then(drop):drop()).catch(()=>{}).finally(()=>{if(leaving===job)leaving=null;});
@@ -121,7 +121,7 @@ export function contactView(api,current,liveRevision,toast,clock=()=>performance
     if(visit)note('到访 · 等她自己决定是否留意');
     if(op==='call')serial++;
     revision=rev;
-    lease=true;
+    lease??={s};
     if(op==='call')note(voiceOnly?'呼唤中 · 不传演练位置和动作':`呼唤中 · 等待${residentLabel}回应`);
     let r;
     const room=cue==='room';
@@ -381,16 +381,17 @@ export function contactView(api,current,liveRevision,toast,clock=()=>performance
       await run(s,'call',voiceOnly?'voice':proximity(s)||'voice',rev,voiceOnly);
     }finally{calling=false;}
   }
-  // A turn can be interrupted between beats. Never acknowledge mere receipt,
-  // a pose, a hidden log entry, or audio that may not have played.
+  // A newer frame in the same visit does not change the caption's original
+  // proof. Leaving and returning, even to the same scene, ends that visit.
   function displayReceipt(id,rev){
-    const ticket=version;
+    const visit=lease;
     let once=false;
     return ()=>{
-      if(once || document.hidden || version!==ticket)return;
+      if(once)return;
       once=true;
+      if(document.hidden)return;
       Promise.resolve(pending).then(()=>{
-        if(pending||leaving||document.hidden||version!==ticket||rev!==revision)return;
+        if(pending||leaving||document.hidden||lease!==visit||current().s!==visit.s||visit.s.rehearsal)return;
         const job=send('spoken',{id,revision:rev}).catch(()=>{}).finally(()=>{
           if(pending===job)pending=null;
         });

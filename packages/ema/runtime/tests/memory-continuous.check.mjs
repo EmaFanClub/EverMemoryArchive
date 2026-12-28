@@ -28,7 +28,7 @@ const host=home=>({home,pause:"",pendingLine:null,errors:0,next:now+100,
   view:{media:["phone","computer"],phone:"pocket",display:{home:{}}},
   history:[],memo:null,retrospect:{memories:[{at:now,feeling:"not-for-the-sidecar"}]}});
 
-test("a single confirmed state witness, not the selected plan, proves each instantaneous action",()=>{
+test("legacy instantaneous actions need a matching state transition, not just a plan",()=>{
   const before={at:"desk",revision:10,activity:"reading",hand:1,page:5};
   const after={...before,revision:11,page:6};
   function observe(action="next",changes={},plan={}){
@@ -52,6 +52,23 @@ test("a single confirmed state witness, not the selected plan, proves each insta
     assert.deepEqual(observe("next",change),[]);
 });
 
+test("instant World receipts use their own time and outcome, not the end of the task",()=>{
+  const before={activity:"resting",revision:1},at=now-12;
+  function events(action,stage="applied",activity=before.activity){
+    const packet={trigger:"timer",step:"done",end:now,before:{...before,activity},plan:{action},
+      execution:{action,stage,at,...(stage==="applied"?{revision:2}:{})}};
+    return c.timeline([{id:1,started:at-1,status:"failed",packet:JSON.stringify(packet)}],{},now,binding).events;
+  }
+  const expected=(action,outcome="completed")=>[{id:"hd0:1",world:"hd0",participant:"self",
+    startedAt:at*1000,at:at*1000,action,outcome}];
+  assert.deepEqual(events("shelf","failed"),expected("shelf","failed"));
+  assert.deepEqual(events("next"),expected("turn_page"));
+  assert.deepEqual(events("read"),expected("begin_reading"));
+  assert.deepEqual(events("read","applied","reading"),[]);
+  assert.deepEqual(events("rest","applied","reading"),expected("begin_rest"));
+  assert.deepEqual(events("rest"),[]);
+});
+
 test("real two-page reader and later device travel preserve the witness at commit",t=>{
   const home=temp(t),l=host(home),j=new Journal(home,now);
   l.r=new Room(join(home,"books"),{book:fixtureBook()});
@@ -64,6 +81,7 @@ test("real two-page reader and later device travel preserve the witness at commi
     assert.ok(l.r.turn(1));
     l.activity="reading";
     l.habitat.revision++;
+    j.executed(l,{action:"next",stage:"applied",at,revision:l.habitat.revision});
     j.finish(l,at+1,"ok");
     at+=10;
   }
@@ -73,11 +91,12 @@ test("real two-page reader and later device travel preserve the witness at commi
   j.openDevice(device);
   l.activity="resting";
   l.habitat.revision++;
+  j.executed(l,{action:"rest",stage:"applied",at,revision:l.habitat.revision});
   j.finish(l,at+1,"ok");
   l.habitat.at="desk";
   l.habitat.revision++;
-  j.access(key,{...device,taken:at+2},l);
-  j.access(key,{...device,taken:at+2,opened:at+3},l);
+  j.access(key,{...device,taken:at+2});
+  j.access(key,{...device,taken:at+2,opened:at+3});
   readJournal(home,0,db=>{
     const rows=db.prepare("SELECT id,started,packet FROM rounds WHERE status='ok' ORDER BY id").iterate();
     assert.deepEqual([...c._terminal(rows,at+4)].map(r=>r[3]),["turn_page","turn_page","turn_page","begin_rest"]);
@@ -190,6 +209,7 @@ test("only an owned, bound private space receives projections; busy journal neve
     j.selected({action});
     const job={id:action,key:j.key,start,end:start+duration};
     l.dwelling.current=job;
+    j.executed(l,{action,stage:"started",start,until:job.end});
     j.finish(l,start,"ok");
     l.dwelling.current=null;
     if(status)j.result({...job,status,at});

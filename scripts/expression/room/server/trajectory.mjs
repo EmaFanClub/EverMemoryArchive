@@ -1,8 +1,8 @@
 import {planEvidence} from "../../../../packages/ema/src/action-plan.ts";
 import { courseEvidence, reviewTrajectory } from "../../../../packages/ema/src/cognition/trajectory-review.ts";
 import { residentIdentity, residentNode } from "./identity.mjs";
-import {houseIds,pulseObjects} from "../scene/household-state.mjs";
-import {hd0Local,hd0Labels,hd0Catalog} from "../../../../packages/ema/src/worlds/hd0-actions.ts";
+import {hd0Local,hd0Labels,hd0Catalog,hd0JournalActions as actions,hd0Durations} from "../../../../packages/ema/src/worlds/hd0-actions.ts";
+import {pulseObjects,readExecution} from "../../../../packages/ema/src/worlds/hd0-view.ts";
 import {spawn} from 'node:child_process';
 import {residentCommand} from './resident.mjs';
 import {placeLabel} from '../scene/resident-state.mjs';
@@ -20,7 +20,6 @@ const bit=code([true,false]);
 const book=n=>nat(n,10),hand=nullable(book);
 const place=code(Object.keys(placeLabel));
 const zone=code(['shelf','night','table','tray','sofa']);
-const actions=['rest','move','take','put','lower','reader','moveVase','read','next','shelf','bili','open','later','attention',...houseIds];
 const act=code(actions), actionIds=new Set(actions);
 const num=nullable(nat),epoch=x=>nat(x,4102444800),time=nullable(epoch);
 const fault=nullable(code(['setup','stream','format','auth','quota','rate','upstream','request','timeout',
@@ -86,6 +85,13 @@ function outbound(x) {
   if(x.delivery)row.delivery=code(["cancelled","sent","uncertain"])(x.delivery);
   return row;
 }
+// The journal already resolved the outcome. Only expose the matching public receipt.
+function execution({execution:e,plan,start:issued}) {
+  const action=act(plan?.action);
+  const receipt=readExecution(e,action,issued,hd0Durations[action]);
+  check(receipt);
+  return receipt;
+}
 const round=x=>({
   ...(x.outbound?{outbound:outbound(x.outbound)}:{}),
   ...(x.course?{course:course(x.course)}:{}),
@@ -96,8 +102,8 @@ const round=x=>({
   id:nat(x.id),start:epoch(x.start),end:time(x.end),due:epoch(x.due),next:time(x.next),
   status:code(['running','ok','deferred','blocked','budget','interrupted','expired','failed'])(x.status),
   step:code(['reserve','model','execute','done'])(x.step),trigger:x.trigger==='studio'&&x.origin==='invitation'?'invitation':code(['timer','retry','call','visit','studio','ambient','invitation'])(x.trigger),
-  ...(x.execution?{execution:{action:code(houseIds)(x.execution.action),stage:code(["started","completed","cancelled"])(x.execution.stage),
-    start:epoch(x.execution.start),until:epoch(x.execution.until),...(x.execution.at==null?{}:{at:epoch(x.execution.at)})}}:{}),
+  ...(x.turn!=null?{turn:nat(x.turn,x.id)}:{}),
+  ...(x.execution!=null?{execution:execution(x)}:{}),
   ...(x.displayed!=null?{displayed:epoch(x.displayed)}:{}),
   ...(x.included!=null?{included:list(code(['dialogue','activity','reflection','displayed','scene','shared','together','continuous']),8)(x.included)}:{}),
   ...(x.review?{review:review(x.review)}:{}),
@@ -111,7 +117,7 @@ export function readTrajectory(batch,before=0){
     check(batch.v===1);
     const rows=list(round,10)(batch.rows),more=bit(batch.more);
     let last=nat(before)||Infinity;
-    for(const r of rows){check(r.id>0&&r.id<last);last=r.id;}
+    for(const r of rows){check(r.id>0&&r.id<last&&r.turn!==0);last=r.id;}
     check(!more||rows.length===10);
     return {v:1,rows,more};
   }catch{return null;}

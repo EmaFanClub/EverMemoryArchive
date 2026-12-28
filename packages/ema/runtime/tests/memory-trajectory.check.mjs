@@ -62,6 +62,7 @@ test("one durable turn, independent ambient cursor, bounded context and late ide
   j.reviewed({events:[{action:"hug",source:"room",status:"cancelled",at:now-1,used:true,body:secret}],
     feeling:true,wish:true,wishes:[1,secret],private:secret});
   l.habitat.revision++;
+  j.executed(l,{action:"rest",stage:"applied",at:now,revision:l.habitat.revision});
   j.finish(l,now+1,"ok");
   assert.equal(j.key,null);
   assert.ok(j.shown(key,now+1));
@@ -70,24 +71,46 @@ test("one durable turn, independent ambient cursor, bounded context and late ide
   assert.ok(j.shown(key,now+2,"displayed"));
   l.habitat.at="bed";
   l.habitat.revision++;
-  assert.ok(!j.access(key,{...medium,via:"phone",taken:now+3},l));
-  assert.ok(j.access(key,{...medium,taken:now+3},l));
-  assert.ok(!j.access(key,{...medium,taken:now+4},l));
-  assert.ok(j.access(key,{...medium,taken:now+3,opened:now+6},l));
+  assert.ok(!j.access(key,{...medium,via:"phone",taken:now+3}));
+  assert.ok(j.access(key,{...medium,taken:now+3}));
+  assert.ok(!j.access(key,{...medium,taken:now+4}));
+  assert.ok(j.access(key,{...medium,taken:now+3,opened:now+6}));
   assert.ok(j.delivery(key,"sent",now+7));
   assert.ok(!j.delivery(key,"cancelled",now+8));
-  assert.ok(!j.access(key,{...medium,taken:now+3},l));
+  assert.ok(!j.access(key,{...medium,taken:now+3}));
   const row=page(home,now+8).rows.at(-1);
   assert.deepEqual(row.shared,[{ref:3,state:"accepted",period:"during"}]);
   assert.deepEqual(row.included,["shared","continuous"]);
   assert.equal(row.recall[0].follow,"no_link");
   assert.equal(row.recall[0].book,1);
   assert.deepEqual(row.outbound,{...medium,taken:now+3,opened:now+6,delivery:"sent",reported:now+7});
-  assert.equal(row.atCommit.at,"desk");
-  assert.equal(row.after.at,"bed");
+  assert.equal(archive(home,now+8).rows[0].result,"applied");
+  assert.equal(row.after.at,"desk","a later device move cannot replace the action snapshot");
+  assert.equal(row.execution.revision,row.after.revision);
+  assert.equal(row.atCommit,undefined);
   assert.equal(row.displayed,now+2);
   assert.ok(!JSON.stringify(row).includes(secret));
   assert.ok(!readFileSync(j.file).includes(Buffer.from(secret)));
+});
+
+test("a World lease survives a restart before the answer and settles once on its original row",async()=>{
+  const l=await fixture({now});
+  try {
+    l.journal.begin(l,now);
+    const key=l.journal.key;
+    await l.perform({action:"lamp_dim"},now);
+    const {end}=l.dwelling.current;
+    const resumed=new Journal(l.home,now+1);
+    const rows=()=>page(l.home,end).rows.map(r=>[r.id,r.status,r.execution.stage]);
+    assert.deepEqual(rows(),[[key,"interrupted","started"]]);
+    l.body.advance(end,end-now);
+    const job=l.dwelling.last;
+    assert.equal(resumed.result({...job,key:key+1}),false);
+    assert.equal(resumed.result(job),true);
+    assert.equal(resumed.result(job),false);
+    assert.deepEqual(rows(),[[key,"interrupted","completed"]]);
+    assert.deepEqual(archive(l.home,end).rows.map(r=>[r.turn,r.action,r.result]),[[key,"lamp_dim","completed"]]);
+  } finally { await l.close(); }
 });
 
 test("restart interrupts only unfinished rows; 23 records page once and expire on the strict 30-day cutoff",t=>{
@@ -121,7 +144,7 @@ test("restart interrupts only unfinished rows; 23 records page once and expire o
   unlinkSync(other);
 });
 
-test("a commitment, a matching lease and a timely receipt are different witnesses",()=>{
+test("legacy checkpoints, matching leases and timely delivery are different witnesses",()=>{
   const p={step:"done",end:now+1,trigger:"timer",plan:{action:"rest"},
     before:{revision:2},after:{revision:3},course:{change:"attempt",ref:9,source:1,
       channel:"outside",delivery:"sent",reported:now+4}};
@@ -131,6 +154,7 @@ test("a commitment, a matching lease and a timely receipt are different witnesse
   assert.equal(view({}).course.delivery,"sent");
   assert.equal(view({atCommit:p.before}).result,"unconfirmed");
   assert.equal(view({step:"execute"}).result,"unconfirmed");
+  assert.equal(view({plan:{action:"open"}}).result,"unconfirmed");
   const plan={action:"brew"};
   const receipt={action:"brew",stage:"completed",start:now,until:now+5,at:now+5};
   const result=(diff,t)=>view({plan,execution:{...receipt,...diff}},t).result;
@@ -139,6 +163,28 @@ test("a commitment, a matching lease and a timely receipt are different witnesse
   for(const change of [{at:now+2},{action:"music"},{start:now-1},{start:now+2},{stage:"started"}])
     assert.equal(result(change),"unconfirmed");
   assert.equal(result({},now+2),"unconfirmed");
+});
+
+test("a failed World receipt survives the task outcome but never becomes a repeated accomplishment",t=>{
+  const home=temp(t),j=new Journal(home,now),l=actor();
+  const failures=["failed","deferred","budget","expired","interrupted"];
+  for(const [i,status] of failures.entries()){
+    const at=now-(failures.length-i)*86400;
+    j.begin(l,at);
+    j.selected({action:"shelf"});
+    j.executed(l,{action:"shelf",stage:"failed",at:at+1});
+    j.finish(l,at+2,status,"timeout");
+  }
+  j.begin(l,now);
+  j.selected({action:"rest"});
+  l.habitat.revision++;
+  j.finish(l,now,"ok");
+  const {rows}=archive(home,now);
+  assert.deepEqual(rows.map(r=>r.result),[...failures.map(()=>"failed"),"unconfirmed"]);
+  const scope={actor:"fixture",space:"studio:chat"};
+  const review=reviewTrajectory([{...scope,world:"hd0",catalog:["shelf","rest"],facts:rows}],
+    {...scope,now,days:7,timeZone:"UTC"});
+  assert.deepEqual(review.routines,[]);
 });
 
 test("separate plan receipts are optional, bounded and never create a life turn",t=>{
@@ -163,6 +209,7 @@ test("only independently scheduled turns contribute to read-only 30-day review",
     j.begin(l,now,trigger);
     j.offered(l,{...offer(l),allowed:["move","take","read"]});
     j.selected({action,seconds:60});
+    if(action!=="attention")j.executed(l,{action,stage:"applied",at:now,revision:++l.habitat.revision});
     j.finish(l,now+1,"ok");
   }
   const before=readFileSync(j.file);
@@ -227,6 +274,7 @@ test("trajectory CLI reads the pinned disposable home; input can only select a p
   const l=actor(),j=new Journal(home,at);
   j.begin(l,at);
   j.selected({action:"rest",publicLine:secret});
+  j.executed(l,{action:"rest",stage:"applied",at,revision:++l.habitat.revision});
   j.finish(l,at,"ok");
   const original=readFileSync(j.file);
   const script=fileURLToPath(new URL("../actor/trajectory.mjs",import.meta.url));
@@ -382,4 +430,7 @@ test("a legacy SQLite journal remains readable without schema rewrite; only one 
   assert.equal(rows.at(-1).execution.stage,"completed");
   assert.equal(rows.at(-1).execution.at,end);
   assert.equal(readJournal(home,100,db=>db.prepare("SELECT count(*) AS n FROM rounds").get().n),3);
+  j.adopt(51,{key:51,id:"brew",start,end});
+  assert.ok(j.result({...job,key:51}));
+  assert.deepEqual(page(home,now).rows,rows);
 });

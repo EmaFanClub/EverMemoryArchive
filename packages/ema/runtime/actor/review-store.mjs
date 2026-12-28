@@ -5,9 +5,8 @@ import {spawnSync} from "node:child_process";
 import {join} from "node:path";
 import { ROOT, installation } from "./identity.mjs";
 import {record} from "../io.mjs";
-import {committedStep,leaseStage,projection} from "./continuity.mjs";
-import {IDS} from "../hd0/dwelling.mjs";
-import {ACTIONS,ACTIVITY,PLACES,ROOM,TTL,number,one,readJournal,committed} from "./journal.mjs";
+import {projection} from "./continuity.mjs";
+import {ACTIONS,ACTIVITY,PLACES,ROOM,TTL,executionOf,number,one,readJournal} from "./journal.mjs";
 import {planEvidence} from "../../src/action-plan.ts";
 import {ActorStore} from "../../src/actor-store.ts";
 import {courseEvidence,reviewTag} from "../../src/cognition/trajectory-review.ts";
@@ -24,16 +23,11 @@ function evidence(packet,turn,at,now) {
   return courseEvidence({...c,delivery:delivered},turn,activities);
 }
 
-export function project(turn,at,packet,now=at){
+export function project(turn,at,packet,now=at,execution=executionOf(packet,at,now)){
   if(!["timer","retry"].includes(packet?.trigger))return null;
-  const action=one(packet.plan?.action,ACTIONS);
+  const action=execution?.action??one(packet.plan?.action,ACTIONS);
   if(!action||action==="attention")return null;
-  let result=packet.step==="execute"&&packet.reason==="action"?"failed":"unconfirmed";
-  if(packet.step==="done"&&number(packet.end)>=at&&packet.end<=now){
-    if(Object.hasOwn(packet,"execution"))result=leaseStage(packet,at,now)??result;
-    else if(!IDS.includes(action)&&committedStep(packet))result="applied";
-  }
-  const row={turn,at,action,result};
+  const row={turn,at,action,result:execution?.stage??"unconfirmed"};
   const course=evidence(packet,turn,at,now);
   if(course)row.course=course;
   const before=packet.before??{},view=packet.sense??{};
@@ -62,11 +56,11 @@ export function archive(home,now){
   readJournal(home,2000,db=>{
     db.exec("BEGIN");
     const records=db.prepare(`SELECT id,started,status,packet FROM rounds
-      WHERE status IN ('ok','deferred','blocked','failed','interrupted','expired','budget') AND started>? AND started<=? ORDER BY id`).iterate(now-TTL,now);
+      WHERE started>? AND started<=? ORDER BY id`).iterate(now-TTL,now);
     for(const {id,started,packet,status} of records){
-      const p=JSON.parse(packet);
-      if(status!=="ok"&&!committed(status,p)){
-        if(status==="expired"||status==="budget")continue;
+      const p=JSON.parse(packet),execution=executionOf(p,started,now,status)??null;
+      if(status!=="ok"&&!execution){
+        if(status==="expired"||status==="budget"||status==="running")continue;
         const action=one(p.plan?.action,ACTIONS);
         if(action && number(p.trySource) && p.trySource<id && p.step==="execute" &&
             Array.isArray(p.sense?.actions) && p.sense.actions.includes(action))
@@ -74,7 +68,7 @@ export function archive(home,now){
             goal:"attempted",goalAction:action,goalSource:p.trySource}});
         continue;
       }
-      const row=project(id,started,p,now);
+      const row=project(id,started,p,now,execution);
       if(!row){
         // A visit can establish or release an intention. Keep it separate from
         // ordinary decisions, independent-interest samples and private material.

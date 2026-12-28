@@ -1,6 +1,7 @@
 // Neither actor nor browser supplies an address, handle, project or HTTP target.
 // Only an operator-pinned route of the existing active plugin is eligible.
 import {createHash,randomBytes} from "node:crypto";
+import {acknowledgedMessageIds} from "../../../ema/src/cognition/world-posts.ts";
 import {accessReady} from "../../../ema/src/world-media.ts";
 
 // Same wire boundary at selection, reservation and post. This is not a
@@ -47,10 +48,11 @@ export function routeFor(actor,config,live){
 }
 export async function postOnce(target,grant,text,stamp,now,post){
  const hour=(Math.floor(now/3600)+8)%24;
- if(!target?.pin||grant?.pin!==target.pin||!Number.isSafeInteger(now)||!Number.isSafeInteger(stamp)||now-stamp<0||now-stamp>=30||
+ if(!target?.pin||!target.channel||grant?.pin!==target.pin||!Number.isSafeInteger(now)||!Number.isSafeInteger(stamp)||now-stamp<0||now-stamp>=30||
     !contactHour(hour,grant.anytime)||!outsideText(text))return false;
  const res=await post({channelId:target.channel,content:text,proactive:true});
- return res?.ok===true&&res.channelId===target.channel&&typeof res.result?.id==="string"&&!!res.result.id.trim();
+ if(res?.ok!==true||res.channelId!==target.channel)return false;
+ return acknowledgedMessageIds(res,"qqbot",target.channel,1)[0]??false;
 }
 // Same grant, receipt and fresh route proof for an embedded caller or the CLI.
 // No request can express a recipient. Grant absence never implies permission.
@@ -85,17 +87,19 @@ export function privateChannel(actor,readGrant,config,request,prepareDelivery){
    l.outbound.phase="submitting";
    l.lineAttempt=now;
    l.persist();
-   let handedOff=false,receipt;
+   let handedOff=false;
    try{
-     const ok=await postOnce(target,grant,text,started,now,async body=>{
+     const id=await postOnce(target,grant,text,started,now,async body=>{
        handedOff=true;
        const reply=await request("POST","actions/message.post",body);
-       receipt=reply?.result?.id;
        if(reply?.blocked===true&&reply.ok===false)handedOff=false;
        return reply;
      });
-     // Losing local persistence after a real ACK must never trigger a resend.
-     if(ok){try{await finish?.(true,Math.trunc(l.clock()*1000),receipt,text);}catch{}return "sent";}
+     if(id){
+       // A local archive failure cannot undo a platform acknowledgement.
+       try{await finish?.(true,Math.trunc(l.clock()*1000),id,text);}catch{}
+       return "sent";
+     }
    }catch{}
    if(handedOff)return "uncertain";
    l.lineAttempt=previous;
@@ -152,7 +156,7 @@ async function start(send,l,via,text,revision,at,company) {
         if (ready && live(at) && (await medium(opening?"opened":"active",at))?.ok) {
           trace[opening?"opened":"taken"]=Math.floor(at);
           ticket.at=Math.floor(at)+1;
-          l.journal.safe(l.journal.access,key,trace,l);
+          l.journal.safe(l.journal.access,key,trace);
           return;
         }
       }

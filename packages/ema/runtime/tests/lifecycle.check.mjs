@@ -83,7 +83,7 @@ test("a crash after applying a plan preserves the longer deadline; fractional ch
   const l=await fixture({now,idleUntil:t=>t+3600,observe:async view=>{await view.act("rest");return {usage};}});
   let snapshot;
   const persist=l.persist.bind(l);
-  l.persist=()=>{persist();if(l.pause)snapshot=read(l.store)};
+  l.persist=(...args)=>{persist(...args);if(l.pause)snapshot=read(l.store)};
   try { await l.decide(now); } finally { await l.close(); }
   assert(snapshot.pending && snapshot.next===now+3600);
   snapshot.next+=.25;
@@ -195,9 +195,9 @@ test("a long observation keeps projecting deciding, never a second observation o
   } finally { release.resolve({usage}); await task; await l.close(); }
 });
 
-test("shutdown drains a pending decision before handing the lease to a successor",async()=>{
+for (const managed of [false,true]) test("shutdown drains a pending decision, managed="+managed,async()=>{
   const started=Promise.withResolvers(), reply=Promise.withResolvers();
-  const life=await fixture({now,observe:async view=>{
+  const life=await fixture({now,active:managed?()=>true:undefined,observe:async view=>{
     started.resolve();await reply.promise;
     assert.deepEqual(await view.act("rest"),{stage:"rejected",reason:"expired"});
     return {usage};
@@ -214,12 +214,15 @@ test("shutdown drains a pending decision before handing the lease to a successor
     reply.resolve();
     await Promise.all([turn,a,b]);
   }
+  assert.equal(page(life.home,now).rows[0].status,managed?"interrupted":"ok");
+  assert.equal(read(life.store).pending,managed);
   const successor=await fixture({home:life.home,now:now+1});
   try {
-    assert.equal(successor.next,now+600);
+    assert.equal(successor.next,now+(managed?301:600));
+    await successor.tick(now+300,1);
     assert.equal(successor.energy.meter(now).calls,1);
-    assert.equal(read(life.store).pending,false);
   } finally { await successor.close(); }
+  assert.equal(read(life.store).pending,false);
 });
 
 test("shutdown disarms an idle actor without scheduling another decision",async()=>{
@@ -240,6 +243,7 @@ test("a refused reservation is a deferral, not a successful decision or a model 
     await life.decide(now);
     assert.equal(life.next,midnight(now)+2);
     assert.equal(life.energy.meter(now).calls,0);
+    assert.equal(page(life.home,now).rows[0].reason,null);
     const out=reduceFrame(read(life.out),true,now);
     assert.equal(out.status,"deferred");
     assert.equal(out.timing.fault,"budget_limit");
@@ -326,5 +330,19 @@ test("another visitor's World change does not grant a stale task a new menu",asy
     assert.equal(query,undefined);
     assert.deepEqual(choice,{stage:"rejected",reason:"expired"});
     assert.equal(l.dwelling.lamp,1);
+  } finally { await l.close(); }
+});
+
+test("a withdrawn notice expires before admission without clearing or repeating the last fault",async()=>{
+  const l=await fixture({now,observe:()=>({error:"transport"})});
+  try {
+    await l.decide(now);
+    assert.equal(l.next,now+300);
+    const withdraw=l.attention.notice("qq",l.next,()=>true), submit=l.observe;
+    l.observe=view=>{withdraw();return submit(view);};
+    await l.tick(l.next,1);
+    const [retry]=page(l.home,now+300).rows;
+    assert.deepEqual([retry.status,retry.reason,l.errors,l.fault,l.energy.meter(now).calls],
+      ["expired",null,1,"transport",1]);
   } finally { await l.close(); }
 });

@@ -82,6 +82,29 @@ test("bounded receipts and a private impression survive restart without replayin
   }
 }));
 
+test("a Room completion during a timer belongs to the next review, not the active one",()=>live(async x=>{
+  const {l}=x;
+  assert.ok((await x.signal("nod")).ok);
+  const receipt={op:"outcome",action:"read_with",status:"completed",at:x.now-1};
+  let first,accepted,replay;
+  l.respond=async ({facts})=>{
+    x.calls++;
+    first=facts.review;
+    accepted=await l.signal(receipt,x.now);
+    replay=await l.signal(receipt,x.now);
+    return {usage:{cache_write:72,cache_read:12,output:25}};
+  };
+  await l.decide(x.now);
+  assert.deepEqual(accepted,{ok:true});
+  assert.equal(replay.reason,"stale");
+  assert.deepEqual(first.events.map(e=>e.action),["nod"]);
+  assert.equal(l.next,x.now+600);
+  const {q}=await x.step();
+  assert.deepEqual(q.review.events,[{action:"read_with",status:"completed",ago:601}]);
+  assert.equal((await x.step()).q.review,undefined);
+  assert.equal(x.calls,3);
+}));
+
 test("a household plan is not an experience; finish/cancel is recorded exactly once across reboot",()=>live(async x=>{
   await x.step(undefined,{action:"cook"});
   assert.deepEqual(x.l.retrospect.events,[]);

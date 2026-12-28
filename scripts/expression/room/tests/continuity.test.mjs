@@ -39,7 +39,7 @@ test("only one pinned group can receive a single request; an unknown acknowledge
  assert.equal(await attempt(target,now-1,now-1),false);
  assert.equal(posted.length,0);
  assert.equal(await attempt(target),false);assert.equal(posted.length,1);
- assert.equal(await attempt(target,now,now+1,{ok:true,channelId:channel,result:{id:"new"}}),true);
+ assert.equal(await attempt(target,now,now+1,{ok:true,channelId:channel,result:{id:"new"}}),"new");
  assert.deepEqual(posted[1],{channelId:channel,content:"晚上好！",proactive:true});
 });
 test("co-presence has no geometry, book, weather, speech or motion rights",()=>{

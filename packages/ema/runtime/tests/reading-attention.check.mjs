@@ -7,6 +7,7 @@ import { HOLD, CNY } from "../actor/energy.mjs";
 import { read } from "../io.mjs";
 import { lingering } from "../actor/reading-awareness.mjs";
 import { habitat, node, item, BASE, LIST } from "../hd0/reading.mjs";
+const { page } = await import("../actor/journal.mjs");
 
 const forbid = () => assert.fail("unexpected external call");
 const usage = {cache_write:500,cache_read:20,output:18};
@@ -311,6 +312,42 @@ test("reading interruptions are facts, not wishes; no trace without progress or 
   v.finish();
   await v.step("rest");
   assert.deepEqual(v.l.lingering,{});
+}));
+
+test("the first action resumes the recalled book even if the same turn ends at rest", () => visit(async v => {
+  await v.focus();
+  await v.step("rest");
+  v.l.respond=async ({act})=>{
+    await act("read");
+    await act("rest");
+    return {usage};
+  };
+  await v.l.decide(++v.now);
+  const [last,first]=page(v.l.home,v.now).rows;
+  assert.deepEqual([first.execution.action,last.execution.action,last.turn],["read","rest",first.id]);
+  assert.deepEqual(first.recall.map(r=>[r.kind,r.follow]),[["reading","resumed"]]);
+}));
+
+test("a second action at a new place cannot consume a wish absent from the observation", () => visit(async v => {
+  const wish={text:"还想去书桌那里坐坐",place:"desk"};
+  await v.step("rest",{wish});
+  v.now+=14400; // No longer a recent thought; only the desk can bring it back.
+  const observations=[];
+  v.l.respond=async ({act,facts})=>{
+    observations.push(facts.onMind.map(x=>x.wish));
+    if (observations.length===1) {
+      await act("move.desk");
+      await act("rest");
+    }
+    return {usage};
+  };
+  await v.l.decide(v.now);
+  const [last,first]=page(v.l.home,v.now).rows;
+  assert.deepEqual([first.execution.action,last.execution.action,v.l.habitat.at],["move","rest","desk"]);
+  assert.ok(!Object.values(v.l.lingering).some(x=>x.seen));
+  assert.deepEqual(last.recall,[]);
+  await v.l.decide(++v.now);
+  assert.deepEqual(observations,[[],[wish.text]]);
 }));
 
 test("expiring an interruption leaves the bookmark intact after restart", () => visit(async v => {

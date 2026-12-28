@@ -52,18 +52,21 @@ export function observe(l,now,held,at=Math.trunc(now*1000)) {
 }
 
 export function act(l,req,now,key,held) {
+  let selected;
   function prepare(choice) {
     const prev=structuredClone({since:l.since,activity:l.activity,history:l.history,events:l.events});
     const shot=l.r.shot;
     const undo=()=>{Object.assign(l,prev);l.r.shot=shot;};
     try {
-      const selected = choice==="break_activity" ? {action:choice} :
+      selected = choice==="break_activity" ? {action:choice} :
         offers(l,now,l.actions(now),true).find(o=>o.id===choice);
       if (!selected) throw Error("not local");
       return {stage:enact(l,selected,now,key,"studio"),undo};
     } catch (e) { undo(); throw e; }
   }
 
-  try { return l.world.select(req,Math.trunc(now*1000),at=>observe(l,now,held,at),prepare,()=>l.checkpoint()); }
-  catch { return reject("failed"); }
+  try {
+    const result=l.world.select(req,Math.trunc(now*1000),at=>observe(l,now,held,at),prepare,()=>l.checkpoint());
+    return {result,action:selected?.action};
+  } catch { return {result:reject("failed")}; }
 }

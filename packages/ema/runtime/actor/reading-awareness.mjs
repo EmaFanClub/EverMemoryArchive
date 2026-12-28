@@ -75,24 +75,40 @@ function scene(l) {
   if (h.hand !== null) close.push(h.hand);
   return {at:h.at,activity:l.activity,close,held:h.hand,edition:l.view.question.book ? l.r.book.edition : null};
 }
-export function impression({action,index},text) {
+function impression({action,index},text) {
   if (!text) return;
   const target=hd0SkillObject(action)?.id;
   if (concerns.targets.has(target)) return {text,target};
   if (action==="take") return {text,book:index};
 }
-function capture(l,now,shown) {
+function before(l,note,now,shown) {
   const s=scene(l),r=l.r;
   const reader=s.activity==="reading" && s.edition ?
     {page:r.cursor.number,row:r.cursor.row,offset:r.cursor.a,clock:r.clock,end:r.end,canNext:r.can_next} : undefined;
-  const span=s.edition ? r.spanText??r.span() : undefined;
-  return note=>concerns.before(l.lingering,s,Math.trunc(now),world(l.library),note,shown,reader,span);
-}
-function before(l,note,now,shown) {
-  return capture(l,now,shown)(note);
+  const span=note && s.edition ? r.spanText??r.span() : undefined;
+  return concerns.before(l.lingering,s,Math.trunc(now),world(l.library),note,shown,reader,span);
 }
 function commit(l,observation,now) {
   l.lingering = concerns.commit(observation,scene(l),Math.trunc(now),world(l.library),l.habitat.revision);
+}
+// The pause belongs to the physical transition. Only a later impression
+// needs the original, visible page or the object she chose.
+function capture(l,shown,now,step) {
+  const state=before(l,undefined,now,shown);
+  const span=state.scene.edition ? l.r.spanText??l.r.span() : undefined;
+  const source=step.action==="read" && {view:l.view,r:{cursor:{...l.r.cursor},spanText:span}};
+  return {state,span,source,step,now};
+}
+function impress(l,item,note,at) {
+  if (!item || !note) return;
+  const {state,span,source,step,now,revision}=item;
+  const memo=source && readingNote(source,note,now);
+  if (memo) l.memo=memo;
+  const wish=impression(step,note);
+  if (!wish) return;
+  const memory=concerns.wish(l.lingering,wish,state.scene,Math.trunc(at),world(l.library),revision,span);
+  if (memory) l.lingering=memory;
+  return !!memory;
 }
 const live=(memory,now,library)=>concerns.live(memory,Math.trunc(now),world(library));
 export const lingering = {
@@ -100,7 +116,7 @@ export const lingering = {
   safe:lingeringText, paper:(book,library) => concerns.paper(book,world(library)), live,
   present:(entry,now,library) => concerns.present(entry,Math.trunc(now),world(library)),
   question:(l,now) => concerns.recall(live(l.lingering,now,l.library),scene(l),Math.trunc(now),world(l.library)),
-  scene,capture,before,commit,
+  scene,before,commit,capture,impress,
 };
 
 // Names and personal notes belong to the actor, not the physical library.
@@ -119,7 +135,7 @@ export function retireShelf(snapshot) {
     }
 }
 
-export function readingNote(l,text,at) {
+function readingNote(l,text,at) {
   let line=l.r.cursor.row;
   if (!Number.isInteger(line) || line<0 || !l.view.question.lines[line] ||
       typeof text!=="string" || /[<>]|https?:|www\./iu.test(text)) return;

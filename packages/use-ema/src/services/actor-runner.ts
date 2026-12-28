@@ -33,24 +33,27 @@ function describeChoices(choices: ReadonlyMap<string, Choice>) {
   return Array.from(choices, ([id, {label}]) => "choice: " + id + " " + label.replace(/[\r\n]+/g, " ")).join("\n");
 }
 
-// A completed move can put another object within reach. Offer the new
-// scene on the receipt, without another model turn or an inspection command.
+// A failed or cancelled action can change the menu too. Only World
+// receipts replace choices; a refusal or queued gesture is not a new scene.
 function sceneChoices(scene: WorldObservation) {
   const choices = new Map<string, Choice>();
   function bind(offers: WorldObservation["offers"]) {
     for (const {id, label} of offers)
-      choices.set(ref(), { label, run: async () => update(await scene.act(id)) });
+      choices.set(ref(), { label, async run() {
+        const receipt = await scene.act(id);
+        return receipt.stage === "rejected" || receipt.stage === "queued" ? receipt : update(receipt);
+      } });
   }
-  function update(receipt: ActionReceipt) {
-    if (receipt.stage !== "completed" && receipt.stage !== "started") return receipt;
-    const next = scene.current?.();
+  function update(receipt: ActionReceipt, next = scene.current?.()) {
     choices.clear();
+    if (next?.receipt && next.receipt.id !== receipt.id) return receipt;
     bind(next?.offers ?? []);
     if (next?.receipt?.stage === "started") {
       // Observe a later World push without performing the same action again.
       choices.set(ref(), { label: "查看刚才行动的进展", run() {
-        const live = scene.current?.()?.receipt;
-        return live?.stage === "completed" ? update(live) : live;
+        const current = scene.current?.(), live = current?.receipt;
+        if (!live || live.id !== receipt.id) return;
+        return live.stage === "started" ? live : update(live, current);
       } });
     }
     return { ...(next?.receipt ?? receipt), choices: describeChoices(choices) };

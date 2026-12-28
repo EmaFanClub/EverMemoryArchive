@@ -48,6 +48,52 @@ test("world receipts are atomic, bounded and scoped to one store",()=>{
   for(const id of ["__proto__","constructor","world id"]) assert.throws(()=>new WorldOwner(id,{rows:{}}));
 });
 
+async function scene(t) {
+  let l;
+  t.after(()=>l?.close());
+  l=await fixture({fetch:async()=>{throw Error("offline");}});
+  return l.body;
+}
+
+test("HD0 reports the applied revision even when the reading tool says started",async t=>{
+  const w=await scene(t);
+  const move=select(await w.execute({op:"view"},stamp),"move.desk",1);
+  const chosen=await w.execute({op:"select",req:move},stamp);
+  assert.deepEqual(chosen.execution,{action:"move",stage:"applied",at:stamp,revision:w.habitat.revision});
+  const duplicate=await w.execute({op:"select",req:move},stamp+1);
+  assert(duplicate.duplicate && !duplicate.execution);
+  const perform=(action,now,clock)=>w.execute({op:"perform",serial:w.dwelling.rev,
+    req:{action,revision:w.habitat.revision}},now,clock);
+  for (const [action,at] of [["read",stamp+2],["next",stamp+3]]) {
+    const result=await perform(action,at+.5);
+    assert.equal(result.stage,"started");
+    assert.deepEqual(result.execution,{action,stage:"applied",at,revision:w.habitat.revision});
+  }
+  const revision=w.habitat.revision, failed=await perform("shelf",stamp+4.5,()=>stamp+16);
+  assert.equal(failed.stage,"failed");
+  assert.deepEqual(failed.execution,{action:"shelf",stage:"failed",at:stamp+16});
+  assert.equal(w.habitat.revision,revision);
+});
+
+test("HD0 reports only the live lease; completion and cancellation belong to the original action",async t=>{
+  const w=await scene(t);
+  const house=(skill,key,now)=>w.execute({op:"house",key,req:{op:"house",skill,client:randomUUID(),
+    revision:w.habitat.revision,serial:w.dwelling.rev}},now);
+  const started=await house("brew",1,stamp+.5);
+  assert.deepEqual(started.execution,{action:"brew",stage:"started",start:stamp,until:w.dwelling.current.end});
+  const rejected=await house("brew",2,stamp+1);
+  assert(!rejected.ok && !rejected.execution);
+  const stop=await house("break_activity",3,stamp+2);
+  assert(stop.ok && !stop.execution);
+  assert.deepEqual([w.dwelling.last.key,w.dwelling.last.status],[1,"cancelled"]);
+  const reply=await w.execute({op:"respond",key:4,serial:w.dwelling.rev,
+    req:{action:"lamp_off",revision:w.habitat.revision,rows:[{object:"lamp",field:"level"}]}},stamp+3);
+  assert.deepEqual(reply.execution,{action:"lamp_off",stage:"started",start:stamp+3,until:w.dwelling.current.end});
+  assert.equal(w.dwelling.last.key,1);
+  w.advance(reply.execution.until,0);
+  assert.deepEqual([w.dwelling.last.key,w.dwelling.last.status],[4,"completed"]);
+});
+
 test("conversation, scene edits and scheduled actions commit against one revision",async()=>{
   let now=stamp,l=await fixture({now,clock:()=>now});
   const reopen=async at=>{

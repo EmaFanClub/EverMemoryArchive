@@ -14,11 +14,11 @@ test("room evidence: not a shared activity until the broker confirms the pair ac
 });
 test("trajectory distinguishes offered vs earlier assent; only delivered, bounded structure is visible",()=>{
  const j=Object.create(Journal.prototype);
- j.data={step:"done"};
+ const rec={step:"done"};
+ j.steps=[{key:22,data:rec}];
  j.context({included:["shared","together"],shared:[
    {ref:3,state:"accepted",period:"during",member:"private",raw:"private",activity:"private"},
    {ref:1,state:"spoof",period:"past"}]});
- const rec=j.data;
  assert.deepEqual(rec.shared,[{ref:3,state:"accepted",period:"during"}]);
  const row={...rec,id:22,start:1,end:2,due:60,next:90,status:"ok",trigger:"visit",before:{at:"desk",hand:null,activity:"resting",revision:1,page:null},sense:{at:"desk",hand:null,near:[],changes:[],actions:[],items:0,lines:0,previous:false,page:null,row:null,contact:"arrival"},recall:[],plan:null,after:null,reason:null};
  const wire=readTrajectory({v:1,more:false,rows:[{...row,source:"private",shared:[{...row.shared[0],nickname:"private"}]}]});

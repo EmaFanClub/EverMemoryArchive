@@ -93,6 +93,7 @@ export function createUseEmaRoutes(deps: UseEmaRoutesDeps = {}): Hono {
         }
       }
       let channel: string | undefined;
+      let requested = 1;
       let proactiveBrake: ProactiveOutboundBrakeDecision | null = null;
       if (msgPostMatch && bodyBytes && deps.checkProactiveOutboundBrake) {
         try {
@@ -102,6 +103,7 @@ export function createUseEmaRoutes(deps: UseEmaRoutesDeps = {}): Hono {
           >;
           if (parsed && parsed.proactive === true && typeof parsed.channelId === "string") {
             channel = parsed.channelId;
+            if (Array.isArray(parsed.messages)) requested = Math.max(1, parsed.messages.filter(m => String(m ?? "").trim()).length);
             const worldId = decodeURIComponent(msgPostMatch[1]);
             const msgPreview =
               typeof parsed.message === "string"
@@ -141,7 +143,7 @@ export function createUseEmaRoutes(deps: UseEmaRoutesDeps = {}): Hono {
       const response = await deps.worldClient.router.app.fetch(forwarded);
       if (response.ok && msgPostMatch && proactiveBrake?.recordDeliveryAfterSend) {
         const receipt = await response.clone().json().catch(() => null);
-        const [id] = acknowledgedMessageIds(receipt, decodeURIComponent(msgPostMatch[1]), channel);
+        const [id] = acknowledgedMessageIds(receipt, decodeURIComponent(msgPostMatch[1]), channel, requested);
         if (id) {
           // The World has already accepted this post. A bookkeeping failure
           // must not turn its ACK into a retryable HTTP error.

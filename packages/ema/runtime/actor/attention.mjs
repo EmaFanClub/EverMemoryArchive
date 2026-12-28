@@ -125,7 +125,7 @@ export class Attention {
   }
 }
 
-function defer(l,fault,renew,now) {
+function defer(l,now,fault,renew) {
   const result=retryAttention(l.errors,{now,renew,error:fault});
   l.fault=result.fault;
   l.errors=result.errors;
@@ -138,8 +138,6 @@ function defer(l,fault,renew,now) {
   }
   return result.stage;
 }
-
-export const applied=turn=>turn.receipt && ["started","completed","cancelled"].includes(turn.receipt.stage);
 
 // Admit one foreground task. Its tools, not a final reply, produce effects.
 export async function focus(l,kind,now,clock) {
@@ -162,21 +160,23 @@ export async function focus(l,kind,now,clock) {
   } catch (error) {
     if (l.closed && l.active) return;
     if (l.binding && ["invalid_binding","disconnected","pricing_missing","model_missing"].includes(error.message)) throw error;
-    fault=FAULTS.includes(error.message)?error.message:"transport";
     if (error.message==="expired") status="expired";
-    // A failed tail cannot replay an observed effect or waive the meter.
-    else if (timer && (!applied(turn) || error.renew)) status=defer(l,fault,error.renew,clock());
-    else status=error.renew?"budget":"failed";
+    else if (error.renew) status=timer?defer(l,clock(),"budget_limit",error.renew):"budget";
+    else {
+      fault=FAULTS.includes(error.message)?error.message:"transport";
+      // A later failure does not replace the opportunity already scheduled by this turn.
+      status=timer && !turn.scheduled ? defer(l,clock(),fault) : "failed";
+    }
   } finally {
     l.turn=null;
-    const at=clock(), acted=applied(turn);
+    const at=clock();
     if (kind==="ambient" && !turn.submitted) l.attention.skip(l,turn);
     if (timer && (status==="ok" || status==="expired" || status==="failed")) {
       // An expired snapshot before admission is not evidence of recovery.
-      if (!fault || acted) { l.fault=null; l.errors=0; }
-      if (!turn.receipt || l.next<=at) l.next=attentionDeadline(at,l.idleUntil(at),l.dwelling.current?.end);
+      if (status!=="expired" || turn.submitted) { l.fault=null; l.errors=0; }
+      if (!turn.scheduled || l.next<=at) l.next=attentionDeadline(at,l.idleUntil(at),l.dwelling.current?.end);
     }
-    if (status!=="interrupted" || acted) j.safe(j.finish,l,at,status,acted,fault);
+    j.safe(j.finish,l,at,status,fault);
     if (status!=="interrupted") {
       l._continuous_at=undefined;
       l.persist();

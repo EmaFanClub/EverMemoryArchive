@@ -10,7 +10,7 @@ import { perception, lingering, retireShelf } from "./reading-awareness.mjs";
 import { worldCheckpoint } from "../hd0/checkpoint.mjs";
 import { installedLibrary } from "../hd0/reading-habitat.mjs";
 import { FAULTS, Journal, reflection, continuity } from "./memory.mjs";
-import { Attention, applied, focus } from "./attention.mjs";
+import { Attention, focus } from "./attention.mjs";
 import * as association from "./association.mjs";
 import { Contact, company } from "./contact.mjs";
 
@@ -144,6 +144,9 @@ export class ActorRuntime {
     for (const event of frame.events) {
       this.record(...event);
       if (event[0]==="read" && this.until) {
+        const receipt=this.turn?.receipt;
+        if (receipt?.stage==="started")
+          this.turn.receipt={id:receipt.id,stage:"completed",reason:event[1]};
         this.next=pageDeadline(now,this.next,this.last_call);
         this.until=false;
       }
@@ -166,12 +169,17 @@ export class ActorRuntime {
     }
   }
 
-  persist() {
+  persist(execution,j=this.journal) {
     const data=Object.fromEntries(keys.map(k=>[k,this[k]]));
     if (this.binding) data.source=this.binding.source;
     if (this.legacy) data.legacy=this.legacy;
     if (this.associations?.links.length) data.associations=this.associations;
     save(this.store,{...this.view.state,...data,pending:!!this.pause});
+    // A projection must see the effect of the checkpoint it describes.
+    if (execution) {
+      j.safe(j.executed,this,execution);
+      this._continuous_at=undefined;
+    }
     if (!this.turn) this.publish(this.clock());
   }
 
@@ -197,19 +205,26 @@ export class ActorRuntime {
     const j=change ? this.journal.fork() : null;
     if (change) j.safe(j.begin,this,now,"studio");
     const held=continuity.heldDevice(this,Math.trunc(now*1000));
-    const result=await this.command({op,held,key:change?j.key:null,req:req.selection??req},now);
-    const applied=result?.ok && !result.duplicate && op!=="view";
-    if (applied) {
-      if (op==="seat" || change) this.until=false;
-      this.persist();
+    let result;
+    try {
+      result=await this.command({op,held,key:j?.key??null,req:req.selection??req},now);
+      const applied=result?.ok && !result.duplicate && op!=="view";
+      if (applied) {
+        if (op==="seat" || change) this.until=false;
+        this.persist(result.execution,j);
+      }
+      // HD0 can finish earlier work before rejecting this request as stale.
+      if (applied || this.view.events.length) this.emit(now);
+      if (!result?.execution) return result;
+      const {execution,...reply}=result;
+      return reply;
+    } finally {
+      // A committed Studio step already closed its journal with the receipt.
+      if (j?.key!=null) {
+        if (result?.duplicate) j.safe(j.discard);
+        else j.safe(j.finish,this,now,result?.ok===false?"failed":"interrupted");
+      }
     }
-    // HD0 can finish earlier work before rejecting this request as stale.
-    if (applied || this.view.events.length) this.emit(now);
-    if (change) {
-      if (result?.ok) j.safe(j.selected,{action:(result.id||req.skill).split(".")[0]});
-      j.safe(j.finish,this,now,result?.ok?"ok":"failed");
-    }
-    return result;
   }
   publish(now) { return continuity.publish(this,now); }
   record(...args) { reflection.record(this,...args); }
@@ -265,9 +280,9 @@ export class ActorRuntime {
     const {habitat,book,current,time,position,home,lines,items,desk,notice,atEndOfSpread,
       previous,heard,nearbyChanges,recentNearby,visitor,roomActivity,onMind,review}=q;
     this.journal.safe(this.journal.offered,this,q);
+    const live=()=>!this.closed && this.turn===turn && !turn.interrupted && (!this.active || this.active());
     const available=()=>{
-      if (this.closed || this.turn!==turn || turn.interrupted || (this.active && !this.active()) ||
-          turn.revision!==this.habitat.revision || turn.serial!==this.dwelling.rev) return;
+      if (!live() || turn.revision!==this.habitat.revision || turn.serial!==this.dwelling.rev) return;
       return turn.pending ? {offers:[]} : turn.receipt ? this.view.question : q;
     };
     const post=(target,text)=>{
@@ -281,7 +296,9 @@ export class ActorRuntime {
       association:association.cue(turn.change),
       current:()=>{
         const scene=available();
-        return scene && {offers:labels(scene.offers),receipt:turn.receipt};
+        // A changed scene retires the offered actions, not a receipt already
+        // earned by the same live task.
+        if (scene || turn.receipt && live())return {offers:labels(scene?.offers??[]),receipt:turn.receipt};
       },
       recipient:q.targets?.length ? {
         current:this.channel.audience,
@@ -311,36 +328,32 @@ export class ActorRuntime {
   async performWorld(step,clock) {
     const turn=this.turn, j=this.journal, now=clock();
     const {serial,revision}=turn, {id,action,to,index,untilEnd,target}=step;
-    let q=turn.q;
     if (turn.receipt) {
-      turn.remember?.(undefined,now);
-      j.safe(j.finish,this,now,"ok",applied(turn));
-      turn.receipt=turn.remember=undefined;
-      j.safe(j.begin,this,now);
-      q=this.question(now);
-      j.safe(j.offered,this,q);
-    }
+      turn.receipt=turn.memory=undefined;
+      j.safe(j.advance,this,now,step);
+    } else j.safe(j.selected,step);
     const before=this.#snapshot();
-    const remember=reflection.capture(this,q,now,step);
-    j.safe(j.selected,step);
-    const {stage,reading}=await this.command({op:"perform",req:{action,to,index,untilEnd,target,revision},serial,key:j.key},now);
+    const memory=lingering.capture(this,turn.q.onMind,now,step);
+    const {stage,reading,execution}=await this.command({op:"perform",req:{action,to,index,untilEnd,target,revision},serial,key:j.key},now);
     turn.receipt={id,stage};
     turn.serial=this.dwelling.rev;
     turn.revision=this.habitat.revision;
-    if (stage!=="failed") {
-      turn.remember=remember;
+    const at=clock();
+    if (execution.stage!=="failed") {
+      lingering.commit(this,memory.state,at);
+      turn.memory={...memory,revision:this.habitat.revision};
       this.until=reading!=null;
       this.outcome=action;
       this.notice="";
       perception.remember(this.sight,before);
       if (["take","put","lower","moveVase"].includes(action))
         perception.remember(this.sight,this.#snapshot());
-      const at=clock();
-      if (!this.dwelling.current) this.record(action,"applied",at,"hd0",j.key);
       this.next=attentionDeadline(at,this.idleUntil(at),this.dwelling.current?.end,reading);
-      this.persist();
-      this.emit(at);
+      turn.scheduled=true;
     }
+    if (execution.at!=null) this.record(execution.action,execution.stage,execution.at,"hd0",j.key);
+    this.persist(execution);
+    this.emit(at);
     return turn.receipt;
   }
 
@@ -354,7 +367,7 @@ export class ActorRuntime {
       turn.pending=undefined;
       return turn.contact && answer.speech ? this.contact.accept(this,turn,answer,clock) : "ok";
     }
-    if (turn.kind==="timer" && turn.receipt?.stage!=="failed") {
+    if (turn.kind==="timer") {
       if (!turn.receipt) perception.remember(this.sight,this.#snapshot());
       reflection.remember(this,turn,clock(),answer);
     }

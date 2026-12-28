@@ -22,7 +22,7 @@ test("ordinary conversation survives the final post boundary; routes, numbers an
     assert.equal(outsideText(text),expected,text);
     assert.equal(await postOnce(target,target,text,noon,noon,async body=>{
       posted.push(body.content);return {ok:true,channelId:target.channel,result:{id:"ack"}};
-    }),expected,text);
+    }),expected?"ack":false,text);
   }
   assert.deepEqual(posted,allowed);
 });
@@ -41,6 +41,15 @@ const cfg={world:{bindings:{qqbot:id},qqbot:{app_id:"42",default_persona:id,
   activities:{personas:{reader:{world:"qqbot",channel_id:channelId,allow_route_drift:false,initiative:"outgoing"}}}};
 const live={configured:true,gatewayState:"ready",defaultPersona:id,appId:"42",proactiveGroupPermissions:[]};
 const pin=routeFor(id,cfg,live).pin;
+
+test("a device ACK must explicitly confirm one message in the original channel",async()=>{
+  const target=routeFor(id,cfg,live);
+  for(const bad of [{channelId:undefined},{blocked:true},{uncertain:true},{success:false},
+    {messageIds:["a","b"],sentCount:2},{messageIds:["a","b"],sentCount:1}]){
+    const send=async()=>({ok:true,channelId,result:{id:"receipt"},...bad});
+    assert.equal(await postOnce(target,target,"午安",noon,noon,send),false);
+  }
+});
 
 test("a grant and an outgoing preference are distinct from a live device opportunity",async()=>{
   const profile=structuredClone(cfg);
@@ -101,9 +110,10 @@ for (const phase of ["opening","submitting"]) test("old "+phase+" checkpoint is 
 
 for(const scenario of ["phone","both","expired-caption","computer","revoked","second-selection","task-lost","silent","no-choice","no-grant","bad-id",
   "restart","lost-ack","blocked","busy","during-observation","after-selection","already-answered","during-open","before-post","lost-proof",
-  "grant-lost-at-commit","expired","occupied","route-drift","archive-failure","wrong-channel","empty-id"]){
+  "grant-lost-at-commit","expired","occupied","route-drift","archive-failure","wrong-channel","wrong-world","empty-id"]){
   test("only a committed device request and its own ACK count: "+scenario,async t=>{
-    let now=noon,posts=0,acks=0,calls=0,checks=0;
+    let now=noon,posts=0,calls=0,checks=0;
+    const acks=[];
     function incoming() {
       l.input("fresh","queued");
       l.input("fresh","done");
@@ -133,12 +143,14 @@ for(const scenario of ["phone","both","expired-caption","computer","revoked","se
       if (scenario==="lost-ack") throw Error("dropped");
       if (scenario==="blocked") return {blocked:true,ok:false};
       if (scenario==="wrong-channel") return {ok:true,channelId:"other",result:{id:"receipt"}};
+      if (scenario==="wrong-world") return {ok:true,channelId,world:"other",result:{id:"receipt"}};
+      if (scenario==="computer") return {ok:true,channelId,world:"qqbot",messageIds:["receipt"],sentCount:1};
       if (scenario==="empty-id") return {ok:true,channelId,result:{id:" "}};
       return {ok:true,channelId,result:{id:"receipt"}};
     },()=>{
       if (scenario==="route-drift") profile.activities.personas.reader.allow_route_drift=true;
-      return ()=>{
-        acks++;
+      return (ok,at,receipt)=>{
+        acks.push(receipt);
         if (scenario==="archive-failure") throw Error("disk");
       };
     });
@@ -240,10 +252,10 @@ for(const scenario of ["phone","both","expired-caption","computer","revoked","se
       }
       await l.tick(now+=45);
       const success=["phone","both","expired-caption","computer","second-selection","archive-failure"].includes(scenario);
-      const uncertain=["lost-ack","wrong-channel","empty-id"].includes(scenario);
+      const uncertain=["lost-ack","wrong-channel","wrong-world","empty-id"].includes(scenario);
       const submitted=success||uncertain||scenario==="blocked";
       assert.equal(posts,Number(submitted));
-      assert.equal(acks,Number(success));
+      assert.deepEqual(acks,success?["receipt"]:[]);
       assert.equal(calls,1);
       assert.equal(!!l.lineAttempt,success||uncertain);
       assert.equal(state().outbound,null);

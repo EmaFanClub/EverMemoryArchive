@@ -5,9 +5,9 @@ type Confirm = (post: { world: string; channel: string; messageId: string; text:
 type TextPost = { world: string; channel: string; messages: readonly string[]; delayMs?: number };
 
 function confirmedId(ack: unknown, world: string, channel: string, previous: readonly string[] = []) {
-  const ids = acknowledgedMessageIds(ack, world, channel);
-  if (ids.length !== 1 || previous.includes(ids[0])) throw Error("Unconfirmed message");
-  return ids[0];
+  const [id] = acknowledgedMessageIds(ack, world, channel, 1);
+  if (!id || previous.includes(id)) throw Error("Unconfirmed message");
+  return id;
 }
 
 /** One platform hand-off per message. A later failure must not lose or replay a confirmed prefix. */

@@ -148,10 +148,14 @@ it("keeps independent clocks and returns one HD0 completion without a Room or ac
     await expect(world.openScene(home,undefined,()=>{},offline)).rejects.toThrow("busy");
     const b = await world.openScene(join(root.path, "B"), undefined, f => frames.push(f), offline);
     const move = {op:"perform", req:{action:"move",to:"desk",revision:0}, seconds:300, serial:0, key:3};
-    await a.send(move);
+    expect((await a.send(move)).value).toMatchObject({
+      stage:"completed", execution:{action:"move",stage:"applied",revision:1},
+    });
     await expect(a.send(move)).rejects.toThrow("stale");
-    const { frame } = await a.send({op:"perform", req:{action:"brew",revision:1}, seconds:600, serial:0, key:4});
+    const { value, frame } = await a.send({op:"perform", req:{action:"brew",revision:1}, seconds:600, serial:0, key:4});
     const {state} = frame as Snapshot;
+    expect(value).toMatchObject({execution:{action:"brew",stage:"started",
+      start:state.dwelling.current.start,until:state.dwelling.current.end}});
     expect(state.habitat.at).toBe("desk");
     expect((await b.send({op:"sense"})).frame).toEqual(expect.objectContaining({state:(b.frame as Snapshot).state}));
     await a.close();

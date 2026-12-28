@@ -1,6 +1,8 @@
 import { Scene } from "./scene.mjs";
 import { installedLibrary } from "./reading-habitat.mjs";
 
+const clock=()=>Date.now()/1000;
+
 // Mounted once in WorldHub. Each opened archive has one simulation. The
 // host checkpoint is the commit point; losing IPC discards unacknowledged
 // frames. No file watching, model calls, conversation or role clocks here.
@@ -18,7 +20,7 @@ export class HD0World {
     const op = command.op;
     if (op === "open") {
       if (this.#homes.has(id) || [...this.#homes.values()].some(e=>e.home===command.home)) throw Error("busy");
-      const now = Date.now()/1000;
+      const now = clock();
       const entry = {home:command.home,busy:true,last:performance.now()};
       this.#homes.set(id,entry);
       try {
@@ -41,11 +43,11 @@ export class HD0World {
     if (entry.busy) throw Error("busy");
     entry.busy = true;
     clearTimeout(entry.timer);
-    const body=entry.body, now=Date.now()/1000;
+    const body=entry.body, now=clock();
     let changed;
     try {
       changed=this.#advance(entry,now);
-      const value = await body.execute(command,now);
+      const value = await body.execute(command,now,clock);
       return {value,frame:body.frame(now)};
     } catch (error) {
       // A rejected choice cannot swallow a completion that preceded it.
@@ -73,7 +75,7 @@ export class HD0World {
     if (delay===null) return;
     entry.timer=setTimeout(async () => {
       if (this.#homes.get(id)!==entry) return;
-      const now=Date.now()/1000;
+      const now=clock();
       try {
         if (this.#advance(entry,now))
           await this.publish(id,entry.body.frame(now));
