@@ -69,11 +69,10 @@ async function worldTurn(ctx: ActorContext, meta: Observation, turn: {
   context?: ContextTurn;
   inboundStage?: InboundStage;
   post: "reply" | "proactive" | false;
-}) {
+}, posts: WorldPost[] = []) {
   const { world, channel } = meta;
   const started = Date.now();
   let turnResult: Awaited<ReturnType<typeof runForeground>> | undefined;
-  const posts: WorldPost[] = [];
   const request = !meta.preview && turn.post && ctx.actions?.requestWorld;
   function append(chat: PersonaChatSession, confirmed: ReceiptLookup) {
     chat.messages.push(...(turn.batch ?? []).map((item, i) => receivedMessage(item, started, i)));
@@ -95,7 +94,10 @@ async function worldTurn(ctx: ActorContext, meta: Observation, turn: {
           return response;
         }, { world, channel, messages, proactive:turn.post === "proactive" || undefined }, post => {
           posts.push(post);
-          if (posts.length === 1) turn.inboundStage?.("posted");
+          if (posts.length === 1) {
+            turn.inboundStage?.("posted");
+            sharedConversationFlowTracker.recordCompanionTurn({ world, channelId: channel });
+          }
         });
         // A lost first receipt is not permission to repeat a possible send.
         if (handedOff && result.uncertain && !posts.length) turn.inboundStage?.("uncertain");
@@ -127,7 +129,7 @@ async function worldTurn(ctx: ActorContext, meta: Observation, turn: {
   turn.shared.finish(posts);
   const log = commit(append);
   // Session handles are for the transport. D0 follows the log even after a cold restart.
-  return { res: { ...res, text: posts.map(p => p.text).join("\n") }, posts, actorSessionId: log.actorSession!.id };
+  return { res: { ...res, text: posts.map(p => p.text).join("\n") }, actorSessionId: log.actorSession!.id };
 }
 
 function dispatchResult(personaId: string, res?: Pick<PersistentSessionResponse, "sessionId" | "text" | "toolCallsCount">, actorSessionId = "") {
@@ -186,6 +188,7 @@ async function idle(
   event: IdleWakeupActorSessionInput & { interestsTopics?: ReadonlyArray<string> },
   personasDir = getPersonasDir(),
   options?: CompanionSessionDispatchOptions & { reading?: ReadingPlan },
+  posts: WorldPost[] = [],
 ): Promise<IdleWakeupActorSessionOutcome & { sessionId: string; actorSessionId: string; replyText: string }> {
   const ctx = await resolveActorContext(personaId, personasDir, options);
 
@@ -204,7 +207,7 @@ async function idle(
 
   const shared = encounter(ctx.directory,ctx.projectId,ctx.safeId,options?.globalCfg,
     event.targetWorld,event.targetChannelId,nowMs,[],!!event.preview,options?.runtime?.actors);
-  const { res, posts, actorSessionId } = await worldTurn(ctx, {
+  const { res, actorSessionId } = await worldTurn(ctx, {
     world: event.targetWorld, channel: event.targetChannelId, kind: event.dueSelfSchedule?.kind ?? "idle",
     received: 0, shown: discoveries?.length ?? 0, preview: !!event.preview,
     reaction: Boolean(sample),
@@ -213,9 +216,7 @@ async function idle(
     shared, prompt: prompt + shared.hint, post: event.canPostProactive === true ? "proactive" : false,
     discoveries: browsing && route.publicShelf ? discoveries : undefined,
     images: sample ? [sample.image] : undefined,
-  });
-  const postedBubbles = posts.map(p => p.text).filter(Boolean);
-  const adapterMessageId = posts[0]?.messageId;
+  }, posts);
 
   const cleanSummary = res.text
     .replace(/\s+/g, " ")
@@ -231,7 +232,7 @@ async function idle(
     provider: ctx.provider,
     model: ctx.modelId,
     metrics: res.metrics,
-    summary: adapterMessageId
+    summary: posts.length
       ? `自主活动并冒泡：${cleanSummary.slice(0, 60)}`
       : `自主巡检活动（静默）：${cleanSummary.slice(0, 60) || "无主动发言"}`,
     trigger: "idle_wakeup",
@@ -242,11 +243,14 @@ async function idle(
     sessionId: res.sessionId,
     replyText: res.text,
     acted: (res.toolCallsCount ?? 0) > 0 || Boolean(cleanSummary),
-    adapterMessageId,
-    messagePreview: postedBubbles.join(" ").slice(0, 160),
+    ...delivery(posts),
     summary: cleanSummary,
     toolCallsCount: res.toolCallsCount,
   };
+}
+
+function delivery(posts: WorldPost[]) {
+  return { adapterMessageId: posts[0]?.messageId, messagePreview: posts.map(p => p.text).join(" ").slice(0, 160) };
 }
 
 /**
@@ -355,22 +359,17 @@ async function inbound(
     batch: normalizedBatch, original: batch, images: inlineImageUrls, recent: lookup?.id,
     context, inboundStage: options?.inboundStage,
   }).finally(() => { contact?.close(); lookup?.close(); });
-  sharedConversationFlowTracker.recordCompanionTurn({
-    world: primaryWorld,
-    channelId: primaryChannel,
-    nowMs: Date.now(),
-  });
 
   recordSessionBudgetSpend({
     personaId: ctx.safeId,
     personasDir,
     track: "essential",
     category: "chat_reply",
-    world: batch[0]?.world || "qqbot",
+    world: primaryWorld,
     provider: ctx.provider,
     model: ctx.modelId,
     metrics: res.metrics,
-    summary: `回复 ${batch[0]?.world || "外部世界"} 消息 (${batch.length} 条)`,
+    summary: `处理 ${primaryWorld} 来信 (${batch.length} 条)`,
     trigger: "user_request",
   });
 
@@ -379,7 +378,6 @@ async function inbound(
 
 // The runtime already owns the turn while it prepares an observation. Only
 // direct SDK callers need to claim it here; never enqueue twice.
-export const claimedWorld = { inbound, defer, idle };
 function queued<E, O, R>(dispatch: (id:string, event:E, dir:string, options?:O) => Promise<R>) {
   return (id:string, event:E, dir=getPersonasDir(), options?:O) =>
     enqueueCompanionTurn(id, () => dispatch(id, event, dir, options), dir);
@@ -387,3 +385,18 @@ function queued<E, O, R>(dispatch: (id:string, event:E, dir:string, options?:O) 
 export const dispatchWorldInputToAgentSession = queued(inbound);
 export const dispatchWorldDeferElapsedToAgentSession = queued(defer);
 export const dispatchWorldIdleWakeupToAgentSession = queued(idle);
+
+export const claimedWorld = {
+  inbound, defer,
+  // The activity tick owns delivery accounting, even if the Actor stream failed.
+  async idle(...[id, event, dir, options]: Parameters<typeof dispatchWorldIdleWakeupToAgentSession>):
+    Promise<IdleWakeupActorSessionOutcome & { sessionId?: string; actorSessionId?: string }> {
+    const posts: WorldPost[] = [];
+    try {
+      return await idle(id, event, dir, options, posts);
+    } catch (error) {
+      if (!posts.length) throw error;
+      return { ...delivery(posts), acted: true, error: error instanceof Error ? error.message : String(error) };
+    }
+  },
+};

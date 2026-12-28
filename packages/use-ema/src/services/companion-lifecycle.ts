@@ -352,7 +352,7 @@ export function createCompanionActivityScheduler(options: ActivityOptions & {
             store.markSocialItemsSeen([...presented, ...(sample ? [sample.key, sample.slot] : [])], input.nowMs);
           } catch (err) { warnNonFatal("shelf-exposure", err); }
         }
-        if (outcome.adapterMessageId) options.onActorWakeupCompleted?.(outcome.actorSessionId);
+        if (outcome.adapterMessageId && outcome.actorSessionId) options.onActorWakeupCompleted?.(outcome.actorSessionId);
         return outcome;
       }, options.personasDir);
     },

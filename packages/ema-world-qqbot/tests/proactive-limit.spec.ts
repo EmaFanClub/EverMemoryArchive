@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from "vitest";
 import { SqliteWorldStore } from "@prism-shadow/EverMemoryArchive";
-import { replyToQQBotChannel, type QQBotOutboundDeps } from "../src/outbound.js";
+import { QQPostBlocked, replyToQQBotChannel, type QQBotOutboundDeps } from "../src/outbound.js";
 import type { QQBotRestClient } from "../src/rest.js";
 
 describe("Local proactive quota", () => {
@@ -50,7 +50,9 @@ describe("Local proactive quota", () => {
     const { store, send, post } = fixture(limit);
     try {
       for (let i = 0; i < limit; i++) await post();
-      await expect(post()).rejects.toThrow("Proactive daily quota");
+      const refused = post();
+      await expect(refused).rejects.toBeInstanceOf(QQPostBlocked);
+      await expect(refused).rejects.toThrow("Proactive daily quota");
       expect(send).toHaveBeenCalledTimes(limit);
     } finally {
       store.close();
@@ -62,7 +64,9 @@ describe("Local proactive quota", () => {
       await expect(replyToQQBotChannel(deps, channel, "test")).rejects.toThrow(/reply window/);
       expect(send).not.toHaveBeenCalled();
       send.mockRejectedValueOnce(new Error("platform refused"));
-      await expect(post()).rejects.toThrow("platform refused");
+      const attempted = post();
+      await expect(attempted).rejects.not.toBeInstanceOf(QQPostBlocked);
+      await expect(attempted).rejects.toThrow("platform refused");
       expect(send).toHaveBeenCalledTimes(1);
     } finally {
       store.close();

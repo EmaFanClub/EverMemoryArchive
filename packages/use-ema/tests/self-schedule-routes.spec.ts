@@ -1,5 +1,5 @@
 import type { WorldClient } from "../src/world-client.js";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { SimpleEmaRouter } from "@prism-shadow/EverMemoryArchive";
 import { createUseEmaRoutes } from "../src/routes.js";
 import { enqueueCompanionTurn } from "../src/services/chat-session.js";
@@ -104,6 +104,28 @@ describe("Use-EMA Outbound Proactive HTTP Hard Brake", () => {
     }
     expect(posted).toHaveLength(4);
     expect(recordedCount).toBe(1);
+  });
+
+  it("returns the actual World ACK even if its follow-up accounting fails", async () => {
+    const { hub, posted } = createFakeWorldHub();
+    const record = vi.fn(() => { throw Error("private-fixture"); });
+    const app = createUseEmaRoutes({
+      worldClient: hub,
+      checkProactiveOutboundBrake: () => ({ allow: true, reason: "allowed", recordDeliveryAfterSend: record }),
+    });
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const response = await app.request("/world/qqbot/actions/message.post", {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ channelId: "qqbot:group:TEST", proactive: true, message: "已发出" }),
+      });
+      expect(posted).toHaveLength(1);
+      expect(record).toHaveBeenCalledWith("msg_1");
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual({ ok: true, result: { id: "msg_1" } });
+      expect(warn).toHaveBeenCalledOnce();
+      expect(JSON.stringify(warn.mock.calls)).not.toMatch(/private-fixture|已发出/);
+    } finally { warn.mockRestore(); }
   });
 
   it("enqueueCompanionTurn propagates caller rejection without leaking an unhandled rejection on the tracked chain", async () => {

@@ -69,6 +69,8 @@
 
 [`runForeground`](../../packages/use-ema/src/services/actor-runner.ts) 将任务结果交给发起方提交。宿主按世界、频道和平台消息编号去重。[事件流里看似成功的工具输出](../../packages/use-ema/tests/actor-observation.spec.ts#L1453)不能替代发送回执，[角色的私语](memory.md#角色的私有表达)也不算对外发言。
 
+**会话提交决定下一轮从哪里接起，World 回执说明哪些事已经发生。** 一轮里的几次操作[各有结果](../../packages/ema/runtime/tests/memory-receipts.check.mjs#L83)。下一步成功不会覆盖上一步的失败，任务超时也不会撤销已经执行的动作。
+
 ## 游标与传输
 
 宿主读到的[会话快照](#interfaces/PersonaChatSession)包含消息和可选的 [`ActorSession`](../../packages/ema/src/cognition/actor-session.ts) 游标。**EMA 的逻辑 ID 标记这代角色会话；默认传输下，句柄是 Penguin 的 `sessionId`。** 换句柄不重置聊天，[逻辑 ID 仍沿用](../../packages/ema/src/cognition/actor-session.ts#L83)。
@@ -109,7 +111,7 @@
 
 **回复 QQ 时断流。** 如果发送请求还没交给 World，或交出的请求都被明确拦截（`blocked`），这批来信[可以重新排队](../../packages/use-ema/tests/actor-observation.spec.ts#L203)。只要有一条已确认或交出后结果不明，[输入队列](../../packages/ema/src/input-batcher.ts#L318)就会在收尾时把这批来信标为完成，避免重发。若进程在标记写入前崩溃，原批次[仍可能重试](storage.md#世界与适配器)。
 
-例如，QQ 确认了「稍等」，第二句「我马上来」的回执丢失，随后模型断流。若聊天未重置，宿主[单独保存来信和「稍等」](../../packages/use-ema/src/services/world-dispatch.ts#L114)，不推进失败回合的游标，也不把第二句记成已发出的承诺。
+例如，QQ 确认了「稍等」，第二句「我马上来」的回执丢失，随后模型断流。若聊天未重置，宿主[单独保存来信和「稍等」](../../packages/use-ema/src/services/world-dispatch.ts#L116)，不推进失败回合的游标，也不把第二句记成已发出的承诺。若是[由活动调度发起的联系](../../packages/use-ema/tests/world-dispatch.spec.ts#L38)，首条确认仍计入联系间隔和约定的履行记录，任务的失败原因单独保留。
 
 **私聊断线。** [`privateTurn`](../../packages/use-ema/src/module.ts) 按角色、来源、项目和回合编号核对[私聊回执](storage.md#私聊回执与重试)。首次发送先占号，再执行任务。占号不等于完成：同号重试只能取回已提交的答复，失败或结果不明时不会自动重做。未带编号的兼容请求没有这项去重保障。
 

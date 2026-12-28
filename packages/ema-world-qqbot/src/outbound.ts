@@ -196,7 +196,7 @@ export async function replyToQQBotChannel(
       const today = new Date(reserveNow).toISOString().slice(0, 10);
       const scope = `qqbot:${cfg.appId || "default"}`;
       if (!deps.store.reserveDailyQuota(scope, today, limit)) {
-        throw new Error(
+        throw new QQPostBlocked(
           `[EMA QQBot] Proactive daily quota (${limit}) reached for ${today}. Refusing outbound active send.`,
         );
       }

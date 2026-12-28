@@ -142,7 +142,12 @@ export function createUseEmaRoutes(deps: UseEmaRoutesDeps = {}): Hono {
       if (response.ok && msgPostMatch && proactiveBrake?.recordDeliveryAfterSend) {
         const receipt = await response.clone().json().catch(() => null);
         const [id] = acknowledgedMessageIds(receipt, decodeURIComponent(msgPostMatch[1]), channel);
-        if (id) proactiveBrake.recordDeliveryAfterSend(id);
+        if (id) {
+          // The World has already accepted this post. A bookkeeping failure
+          // must not turn its ACK into a retryable HTTP error.
+          try { await proactiveBrake.recordDeliveryAfterSend(id); }
+          catch { console.warn("[use-ema] World delivery acknowledged, but accounting failed."); }
+        }
       }
       return response;
     }

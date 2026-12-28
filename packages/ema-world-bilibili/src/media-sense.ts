@@ -462,7 +462,7 @@ async function extractVideoMetadataFromPage(
       const seenComments = new Set<string>();
       const pushComment = (cAuthor: string, cContent: string) => {
         const clean = cContent.replace(/\s+/g, " ").trim().slice(0, 180);
-        if (!clean || clean.length < 2 || seenComments.has(clean)) return;
+        if (!clean || seenComments.has(clean)) return;
         seenComments.add(clean);
         topComments.push({
           author: cAuthor.replace(/\s+/g, " ").trim().slice(0, 40) || "B站网友",
@@ -556,15 +556,16 @@ export async function inspectBilibiliVideoViaBrowser(options: {
         message: "Bilibili triggered a verification/CAPTCHA gate while opening this video.",
       };
     }
+    const success = Boolean(metadata.title || metadata.desc || metadata.topComments.length);
     return {
-      success: Boolean(metadata.title),
+      success,
       authenticated: session.authenticated,
       modality: "metadata_only",
       bvid,
       url: session.url,
       metadata,
-      message: metadata.title
-        ? `Inspected Bilibili video ${bvid} (${metadata.title}).`
+      message: success
+        ? `Inspected Bilibili video ${bvid}${metadata.title ? ` (${metadata.title})` : ""}.`
         : `Opened ${session.url} but could not read video metadata.`,
     };
   } finally {
