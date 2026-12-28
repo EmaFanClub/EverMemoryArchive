@@ -79,6 +79,41 @@ test('plan is not proof of execution; failures, pending and interrupted attempts
   r.status='budget';r.step='reserve';r.sense=null;
   assert.match(explain(r).plan[0],/未请求模型/);
 });
+test('a later turn failure does not undo an applied World action',()=>{
+  const r=round();
+  for(const [status,notice] of [['failed',/决策超时/],['budget',/预算不足/],['expired',/已过期/],['interrupted',/已中断/]]){
+    const row={...r,status,reason:status==='failed'?'timeout':null};
+    const {result}=explain(readTrajectory(page(row)).rows[0]);
+    assert.match(result[0],/已执行.*#13/);
+    assert.match(result[1],notice);
+    assert.doesNotMatch(result.join(''),/回合完成|没有执行动作|没有触发画面/);
+  }
+  const failed={...r,status:'failed',reason:'action'};
+  assert.match(explain(failed).result[1],/后续动作未完成/);
+  for(const step of ['execute',undefined])
+    assert.doesNotMatch(explain({...failed,step}).result.join(''),/已执行|后续动作/);
+});
+test('a completed turn can display speech even when its action failed',()=>{
+  const r=round();
+  r.plan.action='shelf';r.step='execute';r.reason='action';r.displayed=r.end;
+  const d=explain(readTrajectory(page(r)).rows[0]);
+  assert.match(d.result[0],/回合完成.*动作未完成/);
+  assert.match(d.attention.join(''),/文字已完整显示/);
+  assert.doesNotMatch(d.result.join(''),/已执行|正式决定/);
+  assert.doesNotMatch(explain({...r,reason:null}).result.join(''),/已执行/);
+  assert.match(explain({...r,status:'expired',displayed:null}).result[0],/动作未完成.*过期/);
+});
+test('a timed action keeps its own stage beside the failed turn',()=>{
+  const r=round();
+  r.status='failed';r.reason='stream';r.plan.action='sleep';
+  for(const [stage,notice] of [['started',/已开始.*等待结算/],['completed',/已完成/],['cancelled',/已中断.*未结算/]]){
+    const execution={action:'sleep',stage,start:r.start,until:r.end};
+    if(stage!=='started')execution.at=r.end;
+    const {result}=explain(readTrajectory(page({...r,execution})).rows[0]);
+    assert.match(result[0],notice);
+    assert.match(result[1],/回合未完成.*响应流异常/);
+  }
+});
 test('a pause or glance is not a physical action; displayed does not require a speech forecast',()=>{
   const r=round();
   r.sense.contact='near';

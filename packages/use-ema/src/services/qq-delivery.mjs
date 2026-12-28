@@ -6,7 +6,7 @@ import {accessReady} from "../../../ema/src/world-media.ts";
 // Same wire boundary at selection, reservation and post. This is not a
 // vocabulary of acceptable conversation. Private source checks are separate.
 export function outsideText(text){
- if(typeof text!=="string"||!/^.{2,56}$/u.test(text.trim())||[...text].length>56||!/\p{L}/u.test(text))return false;
+ if(typeof text!=="string"||!text.trim())return false;
  const s=text.normalize("NFKC"),compact=s.replace(/[\p{P}\p{Z}]/gu,"");
  return !/[\p{C}\p{Zl}\p{Zp}@#<>{}\[\]/\\:=]/u.test(s)&&
    !/(?:https?|www|ftp|[\p{L}\d-]\.[a-z]{2,})/iu.test(s)&&
@@ -116,7 +116,7 @@ export function canContact(now,company,lastAttempt,anytime) {
 
 function available(l,at,company) {
   const now=Math.floor(at), ch=l.channel;
-  return !l.closed && !l.prevent && !l.errors && ch?.ready() &&
+  return !l.closed && ch?.ready() &&
     canContact(now,company,l.lineAttempt,ch.anytime) &&
     (ch.anytime || l.departed>0 && now-l.departed>=300 && now-l.departed<86400);
 }

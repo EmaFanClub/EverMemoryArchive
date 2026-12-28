@@ -51,7 +51,7 @@
 | 位置 | 保护范围 | 冲突与恢复 |
 | --- | --- | --- |
 | 角色目录 `.actor-turn.sqlite` | [`enqueueCompanionTurn`](../../packages/use-ema/src/services/chat-session.ts) 在进程内按角色排队；指定角色目录时也跨插件实例互斥，覆盖推理到提交 | 遇 `SQLITE_BUSY` 等 40 毫秒再试，等待可中止；回合结束时释放 |
-| `actors/<角色 ID>/state/writer.sqlite` | [`acquireArchiveWriter`](../../packages/ema/src/archive-writer.ts) 从恢复前到运行时关闭独占生活现场 | 已被占用则拒绝第二个写入者。启动失败或[现场关闭](../../packages/ema/runtime/actor/service.mjs#L459)时释放 |
+| `actors/<角色 ID>/state/writer.sqlite` | [`acquireArchiveWriter`](../../packages/ema/src/archive-writer.ts) 从恢复前到运行时关闭独占生活现场 | 已被占用则拒绝第二个写入者。启动失败或[现场关闭](../../packages/ema/runtime/actor/service.mjs#L472)时释放 |
 
 两把锁各用固定路径和独立的 `BEGIN IMMEDIATE`，不建业务表、不存消息。关闭连接或进程退出即释放，文件可以留在原处。旧 `.chat-session.lock.sqlite` 用来保护整份 JSON 的替换，新版不再使用。
 
@@ -122,5 +122,6 @@
 ## 旧档和开发输出
 
 - [`ActorHost.paths`](../../packages/use-ema/src/services/actor-host.ts) 仅在新运行目录不存在、旧 `life/<角色 ID>/owner.json` 存在时沿用旧目录。旧独立实例还可能绑定到 `~/.local/share/ema/actor-spaces/`。[`episodePath`](../../packages/ema/src/cognition/continuous-memory.ts) 发现 `continuous-life.json` 会原地使用。
-- 旧独立实例的 `energy.sqlite` 单独记用量。Room 开发示例手动保存视角时写工作目录下的 `.ema/room/local-spot.json`，不参与正式现场恢复。
+- 旧独立实例的 [Room 取景](../../packages/ema/runtime/actor/lens.mjs) 用原有的 `energy.sqlite` 单独记账。用量超过预估时仍由 [`Energy.settle`](../../packages/ema/runtime/actor/energy.mjs) 按实结算，不因此丢弃本次观察；用量不明时保留预留额。余额不足会拒绝下次取景，撤回授权后不返回观察结果。
+- Room 开发示例手动保存视角时写工作目录下的 `.ema/room/local-spot.json`，不参与正式现场恢复。
 - 构建目录、测试输出和历史发布包另计，保留仍被安装引用的产物及唯一实验结果。

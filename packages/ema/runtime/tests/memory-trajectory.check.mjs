@@ -25,7 +25,7 @@ function temp(t){
   return dir;
 }
 function actor(){
-  return {next:now+100,errors:0,prevent:false,activity:"resting",habitat:{at:"desk",revision:1,hand:null},
+  return {next:now+100,errors:0,activity:"resting",habitat:{at:"desk",revision:1,hand:null},
     lingering:{w2:{kind:"wish",text:secret}},dwelling:{current:null}};
 }
 const offer=l=>({habitat:{...l.habitat,near:[{id:2,zone:"shelf",canTake:true,title:secret}],

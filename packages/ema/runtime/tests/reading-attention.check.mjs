@@ -369,11 +369,14 @@ test("failed browser action and failed decision cannot consume a private observa
   await v.step("rest",{wish:{text:"晚一点想看看窗外的灯"}});
   const [ref]=Object.keys(v.mind()), saved=structuredClone(v.l.lingering);
   let receipt;
-  for (const response of [async q=>{receipt=await q.act("bili");return {usage,note:"试试看"};},()=>({error:"timeout"})]) {
+  for (const [response,errors] of [
+    [async q=>{receipt=await q.act("bili");return {usage,note:"试试看"};},0],
+    [()=>({error:"timeout"}),1]]) {
     v.l.respond=response;
     await v.l.decide(v.now,()=>v.now);
     assert.deepEqual(receipt,{id:"bili",stage:"failed"});
-    assert.ok(v.l.errors>0 && ref in v.mind());
+    assert.equal(v.l.errors,errors);
+    assert.ok(ref in v.mind());
     assert.deepEqual(v.l.lingering,saved);
   }
 },{bili:()=>{throw Error("simulated offline");}}));

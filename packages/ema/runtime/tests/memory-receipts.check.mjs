@@ -4,7 +4,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { T, usage, withRoom } from "./presence-fixture.mjs";
 import { digest, read } from "../io.mjs";
-const { project } = await import("../actor/review-store.mjs");
+const { archive, project } = await import("../actor/review-store.mjs");
 const { finish } = await import("../hd0/dwelling.mjs");
 
 // Use the managed host path in an isolated fixture, including the real
@@ -16,6 +16,84 @@ function bind(l){
   l.active=()=>true;
   return file=>read(join(privateDir,file)).events;
 }
+
+test("a failed answer after an action keeps its receipt, not an old transport backoff",()=>withRoom(async r=>{
+  const {l}=r, events=bind(l);
+  l.respond=()=>({error:"transport"});
+  await l.decide(T);
+  assert.deepEqual([l.next,l.errors,l.fault],[T+300,1,"transport"]);
+  l.respond=async ({act})=>{ await act("lamp_dim"); return {usage,error:"timeout"}; };
+  await r.tick(300);
+  const [row]=r.rows();
+  assert.deepEqual([row.trigger,row.status,row.reason,row.step,row.execution?.stage],
+    ["retry","failed","timeout","done","started"]);
+  const {errors,fault,next}=read(l.store);
+  assert.deepEqual([errors,fault,next],[0,null,T+360]);
+  assert.deepEqual(events("episodes.json"),[]);
+  await r.tick(305);
+  const [done]=r.rows();
+  assert.deepEqual([done.id,done.status,done.execution.stage],[row.id,"failed","completed"]);
+  assert.equal(l.energy.meter(r.now).calls,2);
+  assert.deepEqual(archive(l.home,r.now).rows.map(e=>e.result),["completed"]);
+  assert.deepEqual(events("episodes.json").map(e=>e.id),["hd0:"+row.id]);
+  assert.equal(l.journal.result(l.dwelling.last),false);
+}));
+
+test("a committed move does not override a later budget stop or replay at the idle deadline",()=>withRoom(async r=>{
+  const {l}=r, events=bind(l);
+  l.respond=async ({act})=>{
+    await act("move.desk");
+    throw Object.assign(Error("budget_limit"),{renew:T+3600});
+  };
+  await l.decide(T);
+  const [row]=r.rows();
+  assert.deepEqual([row.status,row.step,l.habitat.at,l.fault,l.next],["budget","done","desk","budget_limit",T+3602]);
+  assert.deepEqual(events("episodes.json").map(e=>e.action),["move"]);
+  await r.tick(601);
+  assert.equal(l.energy.meter(r.now).calls,1);
+}));
+
+test("revocation after starting an action still interrupts the owner",()=>withRoom(async r=>{
+  const {l}=r;
+  bind(l);
+  l.respond=async ({act})=>{ await act("lamp_dim"); l.active=()=>false; return {usage}; };
+  await assert.rejects(l.decide(T),/invalid_binding/);
+  const [row]=r.rows();
+  assert.deepEqual([row.status,row.execution?.stage,l.errors],["interrupted","started",0]);
+  assert.equal(read(l.store).pending,true);
+}));
+
+test("a failed shelf fetch does not discard a valid local answer or retry the whole turn",()=>withRoom(async r=>{
+  const {l}=r, speech="书架没打开，先聊聊吧。";
+  await r.near(0);
+  l.r.fetch=()=>{throw Error("offline")};
+  let receipt;
+  l.respond=async ({act})=>{ receipt=await act("shelf"); return {speech,usage}; };
+  await l.decide(T);
+  assert.deepEqual(receipt,{id:"shelf",stage:"failed"});
+  const {remark,id}=await r.near(1);
+  assert.equal(remark,speech);
+  assert.ok((await r.send(2,"spoken",{id})).ok);
+  const [row]=r.rows();
+  assert.deepEqual([row.status,row.step,row.reason,row.displayed],["ok","execute","action",T+2]);
+  assert.equal(archive(l.home,r.now).rows[0].result,"failed");
+  assert.deepEqual([l.errors,l.next,l.actions(T+2).includes("shelf")],[0,T+600,false]);
+}));
+
+test("a failed shelf stays a failed action when the same turn goes on to rest",()=>withRoom(async r=>{
+  const {l}=r, receipts=[];
+  l.r.fetch=()=>{throw Error("offline")};
+  l.respond=async ({act})=>{
+    receipts.push(await act("shelf"),await act("rest"));
+    return {usage};
+  };
+  await l.decide(T);
+  assert.deepEqual(receipts,[{id:"shelf",stage:"failed"},{id:"rest",stage:"completed"}]);
+  assert.deepEqual(r.rows().map(x=>[x.plan.action,x.status,x.step,x.reason]),
+    [["rest","ok","done",null],["shelf","ok","execute","action"]]);
+  assert.deepEqual(archive(l.home,T).rows.map(x=>[x.action,x.result]),[["shelf","failed"],["rest","applied"]]);
+  assert.equal(l.energy.meter(T).calls,1);
+}));
 
 for (const status of ["completed","cancelled"]) for (const early of [true,false]) {
   test(`World ${status} ${early?"before":"after"} the final answer reaches both memory views once`,()=>withRoom(async r=>{

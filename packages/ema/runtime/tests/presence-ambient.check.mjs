@@ -324,7 +324,7 @@ test("A foreground turn settles once, without a second heartbeat or a second jou
     assert.equal(l.energy.meter(T).calls,1);
   }));
 
-test("A rejected or unpriced answer cannot escape or release its reservation; overuse blocks further work", async () => {
+test("Only priced observations release the hold, even when actual usage exceeds the estimate", async () => {
   for (const reason of ["reject","missing","over"]) await withRoom(async r => {
     await r.tea();
     r.l.respond = async () => {
@@ -334,8 +334,7 @@ test("A rejected or unpriced answer cannot escape or release its reservation; ov
     };
     await r.tick(6);
     assert.equal(r.l.energy.meter(T).calls,1);
-    assert.equal(r.l.prevent,reason === "over");
-    assert.equal(r.rows()[0].status,reason === "over" ? "blocked" : "failed");
+    assert.equal(r.rows()[0].status,reason === "over" ? "ok" : "failed");
     assert.equal(r.l.energy.meter(T).held > 0,reason !== "over");
   });
 });

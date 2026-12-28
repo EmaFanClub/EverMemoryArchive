@@ -23,7 +23,7 @@ function temp(t){
   t.after(()=>rmSync(root,{recursive:true,force:true}));
   return root;
 }
-const host=home=>({home,pause:"",prevent:false,pendingLine:null,errors:0,next:now+100,
+const host=home=>({home,pause:"",pendingLine:null,errors:0,next:now+100,
   habitat:{at:"desk",hand:null,revision:1},activity:"resting",dwelling:{current:null},
   view:{media:["phone","computer"],phone:"pocket",display:{home:{}}},
   history:[],memo:null,retrospect:{memories:[{at:now,feeling:"not-for-the-sidecar"}]}});

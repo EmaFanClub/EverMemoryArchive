@@ -118,21 +118,26 @@ function decision(r){
   return [action(r),join(p.seconds!=null&&timeSpan(r.course?.delay??p.seconds)+'后再考虑',p.untilEnd&&'读至页末再考虑')].filter(Boolean);
 }
 function outcome(r){
+  const turn=r.status!=='ok'&&join(r.status==='failed'?'回合未完成':'回合'+status[r.status],
+    r.reason==='action'?'后续动作未完成':issues[r.reason]);
   if(r.execution){
     const e=r.execution;
     const stage={started:"已开始 · 等待结算",completed:"已完成",cancelled:"已中断 · 未结算"}[e.stage];
-    return [join(hd0Labels[e.action],stage,new Date(1000*(e.at??e.start)).toLocaleTimeString())];
+    return [join(hd0Labels[e.action],stage,new Date(1000*(e.at??e.start)).toLocaleTimeString()),turn].filter(Boolean);
   }
+  const executed=r.step==='done'&&physical(r.plan)&&join('已执行',r.after&&'正式决定 #'+r.after.revision);
+  if(turn&&executed)return [executed,turn];
+  const failed=r.step==='execute'&&r.reason==='action';
   if(r.status==='running')return ['正在'+phases[r.step]+'，可稍后刷新。'];
   if(r.status==='interrupted')return ['在「'+phases[r.step]+'」时中断，结果未确认。'];
-  if(r.status==='expired')return ['判断返回时线索已过期，没有触发画面。'];
+  if(r.status==='expired')return [join(failed&&issues.action,'判断返回时线索已过期，没有触发画面。')];
   if(r.trigger==='call'||r.trigger==='visit'||r.trigger==='ambient'&&!r.execution){
     if(r.status==='budget')return ['预算未预留，本次没有请求判断。'];
     if(r.status!=='ok')return [join('判断未完成',issues[r.reason]),'没有确认注意力转移。'];
     return [r.after&&at(r,r.after),r.next&&'原计划 '+when(r.next)].filter(Boolean);
   }
   const ok=r.status==='ok';
-  const result=ok&&r.after?(physical(r.plan)?'已执行 · 正式决定 #'+r.after.revision:'本轮没有实体动作回执。'):
+  const result=ok?executed||(failed?join(status.ok,issues.action):'本轮没有实体动作回执。'):
     r.status==='budget'?'未预留到足够额度，没有执行动作。':
     join(phases[r.step]+'未完成',issues[r.reason],status[r.status]);
   const label=r.status==='deferred'?'计划重试':r.status==='budget'?'额度重置后再试':'下次计划';

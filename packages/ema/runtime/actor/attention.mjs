@@ -59,7 +59,7 @@ export class Attention {
     // A self-chosen reading focus defers a weak cluster, not a related fact.
     const interrupt=l.contact.enabled && l.dwelling.rev!==this.skipped && (!l.until || change.kind!=="group");
     return attentionDue({
-      now,next:l.next,blocked:l.prevent,occupied:!!l.dwelling.current,foreground:!!l.delivery || this.foreground.size>0,
+      now,next:l.next,occupied:!!l.dwelling.current,foreground:!!l.delivery || this.foreground.size>0,
       backoff:l.errors>0 || l.fault==="budget_limit" || l.dwelling.current?.id==="sleep",
       lastCall:Math.max(l.last_visit,l.last_attention,l.last_call),slots:l.pulseSlots,
       change:interrupt ? change : undefined,
@@ -126,7 +126,7 @@ export class Attention {
 }
 
 function defer(l,fault,renew,now) {
-  const result=retryAttention(l.errors,{now,renew,error:fault,blocked:l.prevent});
+  const result=retryAttention(l.errors,{now,renew,error:fault});
   l.fault=result.fault;
   l.errors=result.errors;
   l.next=result.next;
@@ -134,17 +134,16 @@ function defer(l,fault,renew,now) {
   if (result.stage==="budget") l.notice="今日额度预留不足，明天再想";
   else {
     l.outcome="deferred";
-    if (l.prevent) l.notice="用量超出预留，已暂停自主请求";
-    else if (!l.notice || fault!=="action") l.notice="暂时无法回应，保留上次位置";
+    if (!l.notice || fault!=="action") l.notice="暂时无法回应，保留上次位置";
   }
   return result.stage;
 }
 
-const applied=turn=>turn.receipt && turn.receipt.stage!=="failed";
+export const applied=turn=>turn.receipt && ["started","completed","cancelled"].includes(turn.receipt.stage);
 
 // Admit one foreground task. Its tools, not a final reply, produce effects.
 export async function focus(l,kind,now,clock) {
-  if (l.turn || l.closed || l.prevent || l.attention.foreground.size) return reject("busy");
+  if (l.turn || l.closed || l.attention.foreground.size) return reject("busy");
   const timer=kind==="timer", j=l.journal;
   const turn=l.turn={kind,start:now,session:l.contact.session,serial:l.dwelling.rev,revision:l.habitat.revision};
   let status="interrupted", fault;
@@ -160,29 +159,30 @@ export async function focus(l,kind,now,clock) {
     if (l.active && !l.active()) throw Error("invalid_binding");
     j.safe(j.context,answer);
     status=await l.finishTurn(turn,answer,clock);
-    if (timer) { l.fault=null; l.errors=0; }
   } catch (error) {
     if (l.closed && l.active) return;
     if (l.binding && ["invalid_binding","disconnected","pricing_missing","model_missing"].includes(error.message)) throw error;
     fault=FAULTS.includes(error.message)?error.message:"transport";
-    if (error.blocked) { l.prevent=true; l.fault=fault; }
-    if (error.message==="expired" || applied(turn)) status="expired";
-    else if (timer) status=defer(l,fault,error.renew,clock());
-    else status=error.renew?"budget":error.blocked?"blocked":"failed";
+    if (error.message==="expired") status="expired";
+    // A failed tail cannot replay an observed effect or waive the meter.
+    else if (timer && (!applied(turn) || error.renew)) status=defer(l,fault,error.renew,clock());
+    else status=error.renew?"budget":"failed";
   } finally {
     l.turn=null;
-    const at=clock();
+    const at=clock(), acted=applied(turn);
     if (kind==="ambient" && !turn.submitted) l.attention.skip(l,turn);
-    if (timer && (status==="ok" || status==="expired") && (!turn.receipt || l.next<=at))
-      l.next=attentionDeadline(at,l.idleUntil(at),l.dwelling.current?.end);
-    const recorded=applied(turn)?"ok":status;
-    if (recorded!=="interrupted") j.safe(j.finish,l,at,recorded,fault);
+    if (timer && (status==="ok" || status==="expired" || status==="failed")) {
+      // An expired snapshot before admission is not evidence of recovery.
+      if (!fault || acted) { l.fault=null; l.errors=0; }
+      if (!turn.receipt || l.next<=at) l.next=attentionDeadline(at,l.idleUntil(at),l.dwelling.current?.end);
+    }
+    if (status!=="interrupted" || acted) j.safe(j.finish,l,at,status,acted,fault);
     if (status!=="interrupted") {
       l._continuous_at=undefined;
       l.persist();
       l.emit(at);
     }
   }
-  if (status!=="ok") return reject(status==="expired"?"expired":status==="budget"||status==="blocked"?"budget":"unconfirmed");
+  if (status!=="ok") return reject(status==="expired"||status==="budget"?status:"unconfirmed");
   if (kind==="visit" || kind==="call") return l.contact.reply(l,clock());
 }

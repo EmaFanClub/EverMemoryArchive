@@ -8,7 +8,7 @@ import { read, save } from "../io.mjs";
 import { midnight } from "../actor/energy.mjs";
 
 const { actor:ACTOR, persona:PERSONA, state:STATE }=installation();
-const { COOLDOWN, LEASE, publicLine } = await import("../actor/contact.mjs");
+const { COOLDOWN, LEASE, company, publicLine } = await import("../actor/contact.mjs");
 const { continuity, TTL } = await import("../actor/memory.mjs");
 
 const reader = run => withRoom(run,{reading:true});
@@ -182,21 +182,19 @@ for (const focus of ["stay","glance","listen"]) {
   }));
 }
 
-test("Late visits, exhausted budget and excess usage cannot produce an effect", async () => {
-  for (const reason of ["late","budget","over"]) await reader(async r => {
+test("Late visits and exhausted budget cannot produce an effect", async () => {
+  for (const reason of ["late","budget"]) await reader(async r => {
     const {l} = r;
     if (reason === "budget") l.energy.cap = 0;
     l.respond = async q => {
       if (reason === "late") r.now+=LEASE+2;
-      return {...await attention(q,"listen",{publicLine:"expired"}),
-        ...(reason === "over" && {usage:{cache_read:0,cache_write:0,output:20000}})};
+      return attention(q,"listen",{publicLine:"expired"});
     };
     const out = await r.send(0,"visit",visit);
     assert.equal(out.reason,reason === "late" ? "expired" : "budget");
     assert.ok(!l.contact.effect);
     assert.ok(!(await r.send(LEASE+3,"visit",visit)).ok);
     assert.equal(l.energy.meter(T).calls,reason === "budget" ? 0 : 1);
-    assert.equal(l.prevent,reason === "over");
   });
 });
 
@@ -261,6 +259,32 @@ test("A seating receipt does not invent reading progress or permission and canno
   });
   await reader(async r => assert.equal((await r.send(0,"seated",seated)).reason,"busy"));
 });
+
+test("A busy lease keeps a delayed timer private, not blind", () => withRoom(async r => {
+  const {l} = r;
+  await r.near(0,false);
+  await r.serve(1,"lamp_dim");
+  l.next=T+LEASE-1;
+  let seen;
+  l.respond=view=>{ seen=view; return r.observe(view); };
+  await r.turn(LEASE-1);
+  assert.equal(seen.contact,undefined);
+  assert.equal(seen.facts.nearbyChanges[0].after,1);
+  assert.equal(company(l,T+LEASE),"unknown");
+  await r.near(LEASE+1);
+  assert.equal(company(l,T+LEASE+11),"unknown"); // Positive availability still requires a fresh report.
+}));
+
+test("Model backoff blocks calls, not the visitor's physical seating receipt", () => withRoom(async r => {
+  const {l} = r, next = l.next;
+  l.errors=1;
+  l.fault="transport";
+  assert.ok((await r.send(0,"seated",seated)).ok);
+  assert.equal(l.habitat.at,seated.seat);
+  assert.equal((await r.send(1,"call",{cue:"voice"})).reason,"busy");
+  assert.equal(l.energy.meter(T).calls,0);
+  assert.equal(l.next,next);
+}));
 
 test("A caption may outlive a glance, not its one-shot receipt; neither is saved as speech", () => reader(async r => {
   const {l} = r, n = l.next-T, publicLine = "测试现场短句。";
@@ -369,6 +393,23 @@ test("A scheduled line needs no fake action and cannot overwrite a physical rece
     assert.ok(row.displayed);
   });
 });
+
+for (const reply of ["speech","silence","glance","invalid"])
+  test("A visitor changing the lamp spares only valid speech on its own: "+reply,()=>withRoom(async r=>{
+    await r.near(0);
+    const line="想听听你今天的事。";
+    r.l.respond=async view=>{
+      if (reply==="glance") assert.equal((await view.act("room.glance")).stage,"queued");
+      await r.serve(1,"lamp_dim");
+      assert.equal(view.current(),undefined);
+      return {usage,speech:reply==="silence"?undefined:reply==="invalid"?"[私语]":line};
+    };
+    await r.l.decide(T,()=>r.now);
+    const out=await r.near(2);
+    assert.equal(r.rows()[0].status,reply==="speech"?"ok":"expired");
+    assert.equal(out.remark,reply==="speech"?line:undefined);
+    assert.notEqual(out.focus,"glance");
+  }));
 
 test("Malformed calls, late answers and the midnight hold fence are isolated from ordinary planner health", () =>
   reader(async r => {

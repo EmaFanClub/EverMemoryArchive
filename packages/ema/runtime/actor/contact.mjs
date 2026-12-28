@@ -136,7 +136,7 @@ export class Contact {
     this.available(l,now);
     if (this.client && this.client !== req.client) return reject("busy");
     if (number(req.revision) !== l.habitat.revision) return reject("stale");
-    if (l.pause || l.prevent || l.errors || l.habitat.hand !== null) return reject("busy");
+    if (l.pause || l.habitat.hand !== null) return reject("busy");
     // A receipt for an observed arrival. No inference, reading progress,
     // visitor book, new clock, or action until both servings have arrived.
     const res=await l.interact({...req,op:"seat"},now);
@@ -201,7 +201,7 @@ export class Contact {
     } else if (!nearby(cue) && cue !== (op === "call" ? "voice" : "room")) return reject("invalid");
     if (cue === "beside" && !["sofaWindow","sofaInner","desk","bed"].includes(l.habitat.at))
       return reject("invalid");
-    if (op !== "near" && (l.turn || l.stepping || l.prevent || op === "call" && l.errors)) return reject("busy");
+    if (op !== "near" && (l.turn || l.stepping || op === "call" && l.errors)) return reject("busy");
     if (op === "call" && now-l.last_attention < COOLDOWN) return reject("cooldown");
 
     const trail = [];
@@ -281,10 +281,12 @@ export class Contact {
   async accept(l,turn,answer,clock) {
     const {q,pending,receipt,revision,serial}=turn, j=l.journal;
     let now=clock();
-    if (!this.valid(l,turn,now) || !receipt &&
-        (revision!==l.habitat.revision || serial!==l.dwelling.rev)) return "expired";
-    const {action,focus="stay",touch,skill}=pending??{};
+    if (!this.valid(l,turn,now)) return "expired";
     const remark=publicLine(q,answer.speech,answer.note);
+    // Speech alone never selects from the household menu.
+    if (!receipt && (revision!==l.habitat.revision ||
+        (pending || !remark) && serial!==l.dwelling.rev)) return "expired";
+    const {action,focus="stay",touch,skill}=pending??{};
     const pose={focus};
     if (l.habitat.hand===null && !l.dwelling.current) {
       if (this.allow.includes(touch)) pose.touch=touch;
@@ -311,8 +313,9 @@ export class Contact {
 
 export function company(l,now) {
   const c=l.contact;
+  // A stale availability hint cannot grant contact or lift an explicit busy lease.
   if (c.client && c.until>now && c.place===l.habitat.at && ["room","near","beside"].includes(c.cue) &&
-      now>=c.sampled && now-c.sampled<10) {
+      now>=c.sampled && (c.occupied || now-c.sampled<10)) {
     if (c.occupied || l.dwelling.current?.id==="sleep") return "occupied";
     if (!c.enabled) return "unknown";
     if (c.cue==="room") return "present";

@@ -10,14 +10,15 @@ import { perception, lingering, retireShelf } from "./reading-awareness.mjs";
 import { worldCheckpoint } from "../hd0/checkpoint.mjs";
 import { installedLibrary } from "../hd0/reading-habitat.mjs";
 import { FAULTS, Journal, reflection, continuity } from "./memory.mjs";
-import { Attention, focus } from "./attention.mjs";
+import { Attention, applied, focus } from "./attention.mjs";
 import * as association from "./association.mjs";
 import { Contact, company } from "./contact.mjs";
 
 const clock=()=>Date.now()/1000;
+const frameInterval=25; // Both the paired feed and the local viewer expire at 32s.
 const labels=choices=>choices.map(({id,label})=>({id,label}));
 const defaults=()=>({
-  fault:null,until:false,last_call:0,errors:0,seen:[],outcome:"",prevent:false,
+  fault:null,until:false,last_call:0,errors:0,seen:[],outcome:"",
   memo:null,lingering:{},sight:{},last_attention:0,last_visit:0,retrospect:{},pulseSlots:[],attended:[],
   outbound:null,lineAttempt:0,departed:0,
 });
@@ -174,18 +175,24 @@ export class ActorRuntime {
     if (!this.turn) this.publish(this.clock());
   }
 
+  #commands=0;
   async command(input,now) {
-    const {value,frame}=await this.scene.send(input,now);
-    this.receive(frame,now,input.req?.client);
-    if (frame.events.length) this.persist();
-    return value;
+    this.#commands++;
+    try {
+      const {value,frame}=await this.scene.send(input,now);
+      this.receive(frame,now,input.req?.client);
+      if (frame.events.length) this.persist();
+      return value;
+    } finally {
+      if (--this.#commands===0 && this.turn && this.alarm===undefined) this.arm();
+    }
   }
 
   interact(req,now) { return this.#using(()=>this.#interact(req,now)); }
   async #interact(req,now) {
     const {op}=req;
     if (this.closed || (this.turn && op!=="serve" && op!=="view")) return reject("busy");
-    if (op==="medium" && (this.prevent || this.delivery)) return reject("busy");
+    if (op==="medium" && this.delivery) return reject("busy");
     const change=(op==="house"||op==="select") && (req.skill??req.selection?.id)!=="break_activity";
     const j=change ? this.journal.fork() : null;
     if (change) j.safe(j.begin,this,now,"studio");
@@ -208,7 +215,7 @@ export class ActorRuntime {
   record(...args) { reflection.record(this,...args); }
   health() {
     const limited=this.fault==="budget_limit";
-    return {mode:this.prevent?"blocked":this.turn?"deciding":this.errors||limited?"deferred":"ready",
+    return {mode:this.turn?"deciding":this.errors||limited?"deferred":"ready",
       fault:limited||FAULTS.includes(this.fault)?this.fault:null};
   }
   emit(now) {
@@ -223,12 +230,13 @@ export class ActorRuntime {
     this.projected_device=medium;
     const attention=this.health();
     this.report?.({activity:this.dwelling.current?.id??this.activity,nextAt:this.next,attention:attention.mode,reason:attention.fault??undefined});
-    const frame={schema:1,at:Math.trunc(now),seq:++this.seq,status:["blocked","deferred"].includes(attention.mode)?"deferred":"active",
+    const frame={schema:1,at:Math.trunc(now),seq:++this.seq,status:attention.mode==="deferred"?"deferred":"active",
       activity:this.activity,attention,home,...display,since:this.since,next_at:Math.trunc(this.next),
       untilEnd:this.until,history:this.history,memo:this.memo,bili:this.bili,busy:this.pause,notice:this.notice||this.view.state.notice};
     save(this.out,frame);
     this.viewer?.(frame);
-    if (!this.pause && (changed || now-this.projected>=(this.glance?3:55))) this.publish(now);
+    if (!this.pause && (changed || now-this.projected>=(this.glance?3:2*frameInterval))) this.publish(now);
+    if (this.turn) this.arm();
   }
   actions() { return this.view.question.allowed; }
   #snapshot() { return perception.snapshot(this.habitat,this.library); }
@@ -306,7 +314,7 @@ export class ActorRuntime {
     let q=turn.q;
     if (turn.receipt) {
       turn.remember?.(undefined,now);
-      j.safe(j.finish,this,now,turn.receipt.stage==="failed"?"failed":"ok");
+      j.safe(j.finish,this,now,"ok",applied(turn));
       turn.receipt=turn.remember=undefined;
       j.safe(j.begin,this,now);
       q=this.question(now);
@@ -338,16 +346,15 @@ export class ActorRuntime {
 
   async finishTurn(turn,answer,clock) {
     if (turn.interrupted) return "expired";
-    if (turn.receipt?.stage==="failed") throw Error("action");
     if (turn.pending?.via) {
       const {via,text}=turn.pending, now=clock();
       if (!await this.channel.start(this,via,text,turn.revision,now,company(this,now))) return "expired";
       this.until=false;
-      // The device owns only its own payload. A separate local post can
-      // still be addressed to somebody present in the room.
+      // Delivery owns this draft now. It is not a queued Room gesture.
+      turn.pending=undefined;
       return turn.contact && answer.speech ? this.contact.accept(this,turn,answer,clock) : "ok";
     }
-    if (turn.kind==="timer") {
+    if (turn.kind==="timer" && turn.receipt?.stage!=="failed") {
       if (!turn.receipt) perception.remember(this.sight,this.#snapshot());
       reflection.remember(this,turn,clock(),answer);
     }
@@ -386,30 +393,29 @@ export class ActorRuntime {
     });
   }
 
-  // World pushes completions. Wait for the next *real* deadline, not for a
-  // sampled frame. The lightweight 55s refresh only keeps read-only projections
-  // fresh; it neither reads the World nor creates a decision.
+  // World pushes completions. A slow decision can still project its current
+  // state, but it never samples the World or starts a second decision.
   start(fail) {
     this.fail=fail;
     this.arm();
   }
 
   arm() {
-    if (!this.fail || this.closed || this.#active) return;
+    if (!this.fail || this.closed) return;
     const now=this.clock();
-    const {at}=this.attention.next(this,now);
     // An expired device may be available again. Refresh its World projection too.
-    const wake=Math.min(at,this.delivery?.at??Infinity,continuity.displayDeadline(this));
-    const next=Math.min(wake,this.emitted+(this.viewer?25:55));
-    if (next===this.alarm) return;
+    const wake=this.#active ? Infinity :
+      Math.min(this.attention.next(this,now).at,this.delivery?.at??Infinity,continuity.displayDeadline(this));
+    const next=Math.min(wake,this.emitted+frameInterval);
+    if (next===this.alarm && next!==wake) return;
     clearTimeout(this.timer);
     this.alarm=next;
     this.timer=setTimeout(()=>{
       this.alarm=undefined;
-      if (this.#active || this.closed) return;
+      if (this.closed || this.#commands || this.#active && !this.turn) return;
       const at=this.clock();
       if (this.active && !this.active()) return this.fail("invalid_binding");
-      if (at>=wake) void this.step(at,this.clock).catch(err=>this.fail(err.message));
+      if (!this.#active && at>=wake) void this.step(at,this.clock).catch(err=>this.fail(err.message));
       else {
         try { this.emit(at); this.arm(); }
         catch { this.fail("storage"); }

@@ -25,7 +25,8 @@ const objects=["tea","lamp","curtain","dishes","rack","cooler",
   "plant.living","plant.shelf","plant.balcony","plant.desk"];
 const causes=["delivery","concern","experience"];
 const triggers=["timer","retry","visit","call","ambient","studio","invitation"];
-const statuses=["running","ok","deferred","blocked","budget","interrupted","expired","failed"];
+const effectOutcomes=["ok","budget","interrupted","expired","failed"];
+const statuses=["running","deferred","blocked",...effectOutcomes];
 
 export const one=(x,values)=>typeof x==="string" && values.includes(x)?x:null;
 export const number=(x,top=Number.MAX_SAFE_INTEGER)=>Number.isSafeInteger(x) && x>=0 && x<=top?x:null;
@@ -109,15 +110,21 @@ function write(j,fn){
   }
 }
 
+// Old rows used ok for every committed action. A later failure now keeps
+// the actual turn status, with done only after a World receipt, not a plan.
+export function committed(status,packet){
+  return packet?.step==="done" && effectOutcomes.includes(status) && ACTIONS.includes(packet.plan?.action);
+}
+
 // All late evidence applies only to the intended committed row. Never append
 // another turn, rewrite an in-flight one, or let two callbacks lose an update.
 function update(j,key,edit,cutoff=-1){
   if(!number(key))return false;
   return write(j,db=>{
-    const row=db.prepare("SELECT packet FROM rounds WHERE id=? AND status='ok' AND started>?").get(key,cutoff);
+    const row=db.prepare("SELECT status,packet FROM rounds WHERE id=? AND status!='running' AND started>?").get(key,cutoff);
     if(!row)return false;
     const packet=JSON.parse(row.packet);
-    if(!edit(packet))return false;
+    if(!edit(packet,row.status))return false;
     db.prepare("UPDATE rounds SET packet=? WHERE id=?").run(JSON.stringify(packet),key);
     return true;
   });
@@ -219,12 +226,12 @@ export class Journal {
   }
 
   result(job){
-    return update(this,job.key,p=>settle(p.execution,job));
+    return update(this,job.key,(p,status)=>committed(status,p)&&settle(p.execution,job));
   }
 
   shown(key,now,field="shown"){
-    return update(this,key,p=>{
-      if(!["shown","displayed"].includes(field)||p[field])return false;
+    return update(this,key,(p,status)=>{
+      if(status!=="ok"||!["shown","displayed"].includes(field)||p[field])return false;
       // Contact already matched the caption's one-use client/revision proof.
       // A physical plan need not predict a later line of speech.
       if(field==="shown"&&!["glance","listen"].includes(p.plan?.focus))return false;
@@ -304,8 +311,10 @@ export class Journal {
   }
 
   delivery(key,status,at){
-    return update(this,key,p=>{
-      const d=p.outbound??p.course; // An interrupted send may predate the archive migration.
+    return update(this,key,(p,round)=>{
+      // The device can outlive a Room caption. Keep the old course fallback
+      // restricted to successful legacy records.
+      const d=p.outbound??(round==="ok"&&p.course);
       if(!d||Object.hasOwn(d,"delivery")||
           !one(status,["cancelled","uncertain","sent"]))return false;
       d.delivery=status;
@@ -332,12 +341,14 @@ export class Journal {
     this.checkpoint("execute");
   }
 
-  finish(l,now,status,fault=l.fault){
+  finish(l,now,status,acted,fault){
     if(this.key==null)return;
     const d=this.data;
-    Object.assign(d,{end:Math.trunc(now),after:location(l),next:l.prevent?null:Math.trunc(l.next),
-      reason:["blocked","deferred","failed"].includes(status)?one(fault,FAULTS):null});
-    if(status==="ok"){
+    Object.assign(d,{end:Math.trunc(now),after:location(l),next:Math.trunc(l.next),
+      reason:acted===false && !fault ? "action" : ["blocked","deferred","failed"].includes(status)?one(fault,FAULTS):null});
+    // Only a turn without a World receipt inherits its outcome from the task.
+    if(acted ?? status==="ok"){
+      d.step="done";
       // Either page of the spread can be current. Never persist its content.
       if(d.plan?.action==="next"&&this._book!=null){
         d.advancedSpread=Number.isSafeInteger(this._spread)&&this._book===l.r.book.edition&&
@@ -358,7 +369,7 @@ export class Journal {
         }
       }
     }
-    this.checkpoint(status==="ok"?"done":d.step,status);
+    this.checkpoint(d.step,status);
     this.key=null;
     this.refs=[];
     this._book=null;

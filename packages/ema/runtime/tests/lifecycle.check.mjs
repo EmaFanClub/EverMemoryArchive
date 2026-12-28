@@ -40,10 +40,34 @@ test("the shared monetary reservation survives restarts, competing writers and t
     const reset=midnight(now);
     assert.equal(b.hold(reset-1),null);
     assert.equal(a.meter(reset).left,CAP/CNY);
-    const next=b.hold(reset);
-    assert.throws(()=>b.settle(next,{...usage,output:1e6}),{blocked:true});
-    assert.equal(a.meter(reset).spent,price({...usage,output:1e6})/CNY);
+    a.cap=b.cap=2*HOLD;
+    const next=b.hold(reset), actual={cache_write:65536,cache_read:1,output:4096};
+    assert.equal(price(actual),HOLD+4);
+    b.settle(next,actual);
+    assert.equal(a.meter(reset).spent,price(actual)/CNY);
+    assert.equal(a.meter(reset).held,0);
+    assert.throws(()=>a.settle(next,actual),/already accounted/);
+    assert.equal(a.hold(reset),null);
   } finally { a.close(); b.close(); }
+});
+
+test("an old reservation overrun no longer freezes the actor, but the ledger still defers until renewal",async()=>{
+  const prior=await fixture({now});
+  try { prior.energy.settle(prior.energy.hold(now),{...usage,output:20000}); }
+  finally { await prior.close(); }
+  save(prior.store,{...read(prior.store),prevent:true});
+  let calls=0;
+  const l=await fixture({home:prior.home,now,observe:()=>{ calls++; return {usage}; }});
+  try {
+    l.energy.cap=2*HOLD;
+    await l.tick(l.next,1);
+    assert.equal(l.next,midnight(now)+2);
+    assert.equal(l.fault,"budget_limit");
+    assert.equal(calls,0);
+    assert.ok(!Object.hasOwn(read(l.store),"prevent"));
+    await l.tick(l.next,1);
+    assert.equal(calls,1);
+  } finally { await l.close(); }
 });
 
 test("one actor writer per archive; its first quiet deadline needs no World alarm",async t=>{
@@ -92,19 +116,83 @@ test("overlapping clocks cannot replay a decision or replace the active frame",a
   } finally { await life.close(); }
 });
 
-test("sleep waits for a completion event; no model or sampling timer",async()=>{
-  const l=await fixture({now,clock:()=>now,active:()=>true});
+test("a sleeping resident keeps the remote Room live without sampling the World or waking the model",async t=>{
+  let at=now, active=true, failure;
+  const l=await fixture({now,clock:()=>at,active:()=>active});
   try {
+    t.mock.timers.enable({apis:["setTimeout"]});
+    const send=t.mock.method(l.scene,"send");
+    const publish=t.mock.method(l,"publish",time=>{l.projected=time;});
     begin(l.body,"sleep",now,600);
     const alarm=l.next,meter=l.energy.meter(now);
-    l.emit(now);
-    l.start(assert.fail);
+    l.advance_world(now,0);
+    l.start(reason=>{failure=reason});
     assert.equal(l.attention.next(l,now).at,Infinity);
-    assert.equal(l.alarm,now+55); // projection only
+    for (let i=1;i<=2;i++) {
+      at+=25;
+      t.mock.timers.tick(25000);
+      assert.equal(read(l.out).at,at);
+    }
+    assert.equal(publish.mock.callCount(),2);
+    active=false;
+    at+=25;
+    t.mock.timers.tick(25000);
+    assert.equal(failure,"invalid_binding");
+    assert.equal(read(l.out).at,now+50);
+    assert.equal(send.mock.callCount(),0);
     assert.equal(l.next,alarm);
     assert.equal(l.dwelling.current.id,"sleep");
     assert.deepEqual(l.energy.meter(now),meter);
   } finally { await l.close(); }
+});
+
+test("a long observation keeps projecting deciding, never a second observation or an invented completion",async t=>{
+  let at=now;
+  const waiting=Promise.withResolvers(),release=Promise.withResolvers();
+  const l=await fixture({now,clock:()=>at,observe:()=>{waiting.resolve();return release.promise}});
+  t.mock.timers.enable({apis:["setTimeout"]});
+  const send=t.mock.method(l.scene,"send");
+  l.emit(now);
+  l.start(assert.fail);
+  const task=l.decide(now,()=>at);
+  try {
+    await waiting.promise;
+    const first=read(l.out);
+    for (let i=1;i<=2;i++) {
+      at+=25;
+      t.mock.timers.tick(25000);
+      const current=read(l.out);
+      assert.equal(current.at,at);
+      assert.equal(current.seq,first.seq+i);
+      assert.equal(current.attention.mode,"deciding");
+      assert.deepEqual(current.habitat,first.habitat);
+    }
+    assert.equal(send.mock.callCount(),1); // initial sense only
+    assert.equal(l.energy.meter(at).calls,1);
+    // A live World can refuse a view as busy. Neither reply renews it early.
+    const execute=t.mock.method(l.body,"execute");
+    for (const busy of [false,true]) {
+      const world=Promise.withResolvers();
+      execute.mock.mockImplementationOnce(()=>world.promise);
+      const pending=l.interact({op:"view"},at);
+      at+=25;
+      t.mock.timers.tick(25000);
+      const beforeReply=read(l.out).at;
+      if (busy) {
+        world.reject(Error("busy"));
+        await assert.rejects(pending,/busy/);
+      } else { world.resolve(); await pending; }
+      assert.equal(beforeReply,at-25);
+      at++;
+      t.mock.timers.tick(1000);
+      assert.equal(read(l.out).at,at);
+      assert.equal(read(l.out).attention.mode,"deciding");
+    }
+    release.resolve({usage});
+    await task;
+    assert.equal(read(l.out).attention.mode,"ready");
+    assert.equal(l.next,at+600);
+  } finally { release.resolve({usage}); await task; await l.close(); }
 });
 
 test("shutdown drains a pending decision before handing the lease to a successor",async()=>{

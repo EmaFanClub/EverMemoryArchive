@@ -111,9 +111,9 @@ export function contactView(api,current,liveRevision,toast,clock=()=>performance
     leave();staged=false;
     note('仅观察 · 未提供在场线索');
   }
-  function valid(s){
+  function valid(s,revision){
     return !!s?.house&&!s.house.local&&!s.rehearsal&&!document.hidden&&
-      s.house.revision>=0&&s.house.revision===liveRevision();
+      s.house.revision>=0&&s.house.revision===(revision??liveRevision());
   }
   async function deliver(s,op,cue,rev=s.house.revision,voiceOnly=false){
     const ticket=version,started=clock();
@@ -408,9 +408,9 @@ export function contactView(api,current,liveRevision,toast,clock=()=>performance
       note('轨迹 #'+id+' · '+choice+' · 画面已响应');
     }).catch(()=>{}).finally(()=>{pending=null;});
   }
-  function seatReceipt(s) {
+  function seatReceipt(s,revision) {
     const arrival=s.house?.arrival;
-    if(!arrival||pending||leaving||calling||!valid(s)||!s.house.pair)return;
+    if(!arrival||pending||leaving||calling||!valid(s,revision)||s.house.pair?.id!==arrival.id)return;
     delete s.house.arrival;
     if(arrival.revision!==s.house.revision)return;
     const id=arrival.id;

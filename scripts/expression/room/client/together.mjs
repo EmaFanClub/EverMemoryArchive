@@ -72,11 +72,12 @@ export function together(api, toast, current, onRemark, entry=null, boundary=cre
       if(s.now-h.pairNote.at<2)toast(h.pairNote.text,2300);
       delete h.pairNote;
     }
-    boundary.optional("seatReceipt",()=>contact.seatReceipt(s));
+    const live=synced(s);
+    if(live && latest.status!=="deciding" && room.habitat.hand===null)
+      boundary.optional("seatReceipt",()=>contact.seatReceipt(s,room.habitat.revision));
     boundary.optional("attention",()=>contact.tick());
     boundary.optional("trace",()=>trace.watch(s));
     boundary.optional("inspector",draw);
-    const live=synced(s);
     const planning=latest?.status==="deciding"?"自主决定中":latest?.timing?.fault==="timeout"?"自主决定超时":"自主决定暂缓";
     const paused=latest?.status==='deferred'?(latest.timing?.fault==='timeout'?'决策超时':'等待重试'):
       latest?.status==='blocked'?'自主暂停':latest?.status==='deciding'?'正在决定':'';

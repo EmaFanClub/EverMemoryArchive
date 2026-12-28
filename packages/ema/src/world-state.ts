@@ -101,8 +101,8 @@ const summary = new Map<string, string>([
 ]);
 const worldEvidence = "这是你自己的生活状态，不是镜头画面。此刻没有新画面不等于你离开了那里。";
 export function remoteActivityHint(activity: unknown, at: number, now: number): string {
-  // Committed changes publish immediately. With no changes, a headless writer
-  // publishes every 55 s on a tick that can be up to 8 s later.
+  // Outside a pending decision, the writer normally refreshes unchanged
+  // activity every two 25 s Room frames. Reject stale evidence independently.
   if (typeof activity !== "string" || !Number.isSafeInteger(now) || !Number.isSafeInteger(at)
       || now < 0 || at < 0 || now - at > 65000 || at - now > 1000) return "";
   const label = summary.get(activity);

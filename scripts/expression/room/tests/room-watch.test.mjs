@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFrame,residentCommand,physicalFrame} from '../server/resident.mjs';
+import {arrivals} from '../server/room-arrival.mjs';
 import {createTrace,stamp} from '../client/room-log.mjs';
 import {together} from '../client/together.mjs';
 import * as ai from '../scene/entry.mjs';
@@ -117,6 +118,33 @@ test('a reference, expired feed, incomplete state, blocked planner or denied acc
   }
   assert(!readFrame({...monitored(),age:32},true));assert(!readFrame({...monitored(),status:'stale'},true));
 });
+test('a matching seat grant survives planner backoff but not a stale or occupied actor',()=>{
+  let now=0;
+  const gate=arrivals(()=>now),ready=project({...idle(),home:{...monitored().home,rev:8}}),later=project(monitored());
+  const req={client:'visitor',id:'invite',revision:1,room:{v:2,actions:['read_with']}};
+  const accepted={ok:true,id:req.id,motion:{skill:'read_with'}};
+  const receipt={client:req.client,id:req.id,kind:'read',seat:'sofaInner',revision:1};
+  for(const f of [later,physicalFrame(later)]){
+    gate.remember(req,accepted,f);
+    assert(!gate.consume(receipt,ready));
+  }
+  gate.remember(req,accepted,ready);
+  assert(!gate.consume({...receipt,client:'other'},later));
+  assert(!gate.consume(receipt,{...later,status:'deciding'}));
+  assert.equal(gate.consume(receipt,later)?.op,'seated');
+  assert(!gate.consume(receipt,later));
+  const changed=diff=>({...later,room:{...later.room,habitat:{...habitat(),...diff}}});
+  gate.remember(req,accepted,ready);
+  assert.equal(gate.consume(receipt,changed({layout:1}))?.op,'seated');
+  for(const f of [project(failure()),{...later,age:32},{...later,reason:'auth'},
+    changed({hand:2}),changed({at:'desk',revision:2})]){
+    gate.remember(req,accepted,ready);
+    assert(!gate.consume(receipt,f));
+  }
+  gate.remember(req,accepted,ready);
+  now=56000;
+  assert(!gate.consume(receipt,later));
+});
 test('a physical-only observer can talk against the live scene but does not announce a visit or submit a book move',async()=>{
   const old=[globalThis.document,globalThis.addEventListener,globalThis.performance];
   const s=ai.initial();ai.liveStage(s);
@@ -128,7 +156,7 @@ test('a physical-only observer can talk against the live scene but does not anno
     globalThis.document={hidden:false,querySelector:q=>q==='header .id small'?label:{},addEventListener:add};
     globalThis.addEventListener=add;
     const f=project(monitored());
-    const view=together(async(name,p)=>{sent.push([name,p.op]);return f;},m=>notes.push(m),()=>({s,ai}),null,
+    const view=together(async(name,p)=>{sent.push([name,p.op]);return name==='room-arrival'?{ok:true}:f;},m=>notes.push(m),()=>({s,ai}),null,
       {claim(){sent.push(['unexpected visit']);return true;},busy:()=>false});
     await new Promise(r=>setImmediate(r));view.tick();
     clock+=6100;view.tick();await new Promise(r=>setImmediate(r));
@@ -140,6 +168,13 @@ test('a physical-only observer can talk against the live scene but does not anno
     assert.doesNotMatch(trace.facts(s).formal,/上次状态/);
     await globalThis[key](2,'night','sofa');assert.match(notes.at(-1),/暂时没动书/);
     assert(sent.length>0&&sent.every(([name,op])=>name==='resident'&&op==='read'));
+    s.house.pair={id:'invite',kind:'read',phase:'joined'};
+    s.house.arrival={id:'invite',kind:'read',seat:'sofaInner',revision:1};
+    f.status='deciding';clock+=220;view.tick();
+    assert(s.house.arrival);
+    f.status='deferred';clock+=220;view.tick();await new Promise(r=>setImmediate(r));
+    assert.equal(sent.filter(([name])=>name==='room-arrival').length,1);
+    assert(s.house.pair.confirmed&&!s.house.arrival);
     listeners.pagehide();assert(!view.synced(s));
   }finally{
     delete globalThis[key];

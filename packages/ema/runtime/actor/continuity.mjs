@@ -8,7 +8,7 @@ import {installation,ROOT} from "./identity.mjs";
 import {digest,owned,exact,record,read,save} from "../io.mjs";
 import {DURATION} from "../hd0/dwelling.mjs";
 import {live,view} from "../hd0/device.mjs";
-import {NAME,PLACES,book,number,readJournal} from "./journal.mjs";
+import {NAME,PLACES,book,number,readJournal,committed} from "./journal.mjs";
 
 export {digest,owned};
 export const EVENT_WINDOW=72*3600, EVENT_LIMIT=2048, EVENT_BYTES=512*1024;
@@ -153,7 +153,8 @@ export function* _terminal(rows,now){
     const [key,issued,raw]=Array.isArray(row)?row:[row.id,row.started,row.packet];
     let p;
     try {p=JSON.parse(raw);} catch {continue;}
-    if(p?.step!=="done"||![key,issued,p.end].every(positive)||issued>p.end||p.end>now)continue;
+    if(!committed(row.status??"ok",p))continue;
+    if(![key,issued,p.end].every(positive)||issued>p.end||p.end>now)continue;
     if(!Object.hasOwn(p,"execution")){
       if(p.end<=now-EVENT_WINDOW)continue;
       const action=_observed_transition(p);
@@ -255,8 +256,8 @@ function continuous(l,now,root,bound){
   // Scan by the indexed start, allowing 12h sleep plus a decision hour.
   const end=Math.trunc(now);
   const data=readJournal(l.home,0,db=>{
-    const rows=db.prepare(`SELECT id,started,packet FROM rounds
-      WHERE status='ok' AND started>? AND started<=?`).iterate(end-EVENT_WINDOW-13*3600,end);
+    const rows=db.prepare(`SELECT id,started,status,packet FROM rounds
+      WHERE status!='running' AND started>? AND started<=?`).iterate(end-EVENT_WINDOW-13*3600,end);
     const data=timeline(rows,l.retrospect,now,binding,old);
     if(l.legacy && old){
       const prior=readEpisodeFeed(old,binding,data.asOf)?.events??[];
@@ -292,7 +293,7 @@ export function publish(l,now,spoken=null,root=ROOT){
     }
     const ms=Math.trunc(now*1000);
     const data={...binding,...snapshot(l,ms,previous,spoken),
-      writer:basename(dirname(l.home)),media:l.pause || l.prevent || l.delivery ? [] : l.view.media};
+      writer:basename(dirname(l.home)),media:l.pause || l.delivery ? [] : l.view.media};
     data.current.phone=l.view.phone;
     const use=deviceView(l,ms);
     if(use){

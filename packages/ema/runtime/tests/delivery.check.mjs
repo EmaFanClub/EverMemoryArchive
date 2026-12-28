@@ -10,19 +10,21 @@ const { company }=await import("../actor/contact.mjs");
 const noon=Date.parse("2026-06-18T12:00:00+08:00")/1000;
 test("ordinary conversation survives the final post boundary; routes, numbers and secrets do not", async()=>{
   const target={channel:"fixture",pin:"bound"},posted=[];
+  const long="今天收拾书架时又翻到那本一起读过的书，书签还夹在你说最好玩的那一页。我想等你忙完，再和你聊聊那一段后来发生了什么。";
+  const allowed=["嗯","🎶",long,"有空聊天吗？","今天天气真好，想听歌吗？","一起听这首吧 🎶♪","2页","读了2页，想聊聊～",
+    "我想在家看电影。","附近的房间里传来琴声。","在 QQ 上聊聊吗？","我想私聊。","我在门口","忘记密码了。"];
   for(const [expected,lines] of [
-    [true,["有空聊天吗？","今天天气真好，想听歌吗？","一起听这首吧 🎶♪","2页","读了2页，想聊聊～",
-      "我想在家看电影。","附近的房间里传来琴声。","在 QQ 上聊聊吗？","我想私聊。","我在门口","忘记密码了。"]],
+    [true,allowed],
     [false,["A123","联系我 １２３ ４５６","验证码：35","@Alice","密码是秘密","密钥 abc","微信号 alice",
       "家里的地址是杏花园","松林街１２号","私聊原文是风铃","账 号 ａｌｉｃｅ","订单号 AB",
-      "example.com","https://test.invalid","换\n行","   "]]
+      "example.com","https://test.invalid","换\n行","   ","","　\u00a0","\u200b",long+"验证码：35"]]
   ])for(const text of lines){
     assert.equal(outsideText(text),expected,text);
     assert.equal(await postOnce(target,target,text,noon,noon,async body=>{
       posted.push(body.content);return {ok:true,channelId:target.channel,result:{id:"ack"}};
     }),expected,text);
   }
-  assert.equal(posted.length,11);
+  assert.deepEqual(posted,allowed);
 });
 
 test("The local bit order remains pinned to the same finite SDK identifiers", () => {
@@ -97,7 +99,7 @@ for (const phase of ["opening","submitting"]) test("old "+phase+" checkpoint is 
   } finally { await actor.close(); }
 });
 
-for(const scenario of ["phone","both","computer","revoked","second-selection","task-lost","silent","no-choice","no-grant","bad-id",
+for(const scenario of ["phone","both","expired-caption","computer","revoked","second-selection","task-lost","silent","no-choice","no-grant","bad-id",
   "restart","lost-ack","blocked","busy","during-observation","after-selection","already-answered","during-open","before-post","lost-proof",
   "grant-lost-at-commit","expired","occupied","route-drift","archive-failure","wrong-channel","empty-id"]){
   test("only a committed device request and its own ACK count: "+scenario,async t=>{
@@ -111,7 +113,7 @@ for(const scenario of ["phone","both","computer","revoked","second-selection","t
     const via=scenario==="computer"?"computer":"phone";
     const profile=structuredClone(cfg),secret="只在心里记下的雨声";
     let grant=scenario==="no-grant"?null:{actor:id,pin,anytime:true};
-    const present=scenario==="phone" || scenario==="both", local="我先回一条消息。";
+    const present=["phone","both","expired-caption"].includes(scenario), local="我先回一条消息。";
     const speech=scenario==="phone"?"我想在家看电影。":"想和你去看看潮汐。";
     const route=privateChannel(id,()=>grant,()=>profile,async (method,path,body)=>{
       if (method==="GET") {
@@ -166,7 +168,13 @@ for(const scenario of ["phone","both","computer","revoked","second-selection","t
       if (scenario==="grant-lost-at-commit") grant=null;
       if (scenario==="task-lost") throw Error("SSE lost before commit");
       if (scenario==="second-selection") assert.equal(target.post(speech).stage,"rejected");
-      return {speech:scenario==="both"?local:"",usage:{cache_read:0,cache_write:80,output:9}};
+      if (scenario==="expired-caption") now=l.contact.until;
+      if (scenario==="both") {
+        assert.ok((await l.signal({op:"serve",client:l.contact.client,skill:"lamp_dim",
+          revision:l.habitat.revision,serial:l.dwelling.rev},now)).ok);
+        assert.equal(view.current(),undefined);
+      }
+      return {speech:present && scenario!=="phone"?local:"",usage:{cache_read:0,cache_write:80,output:9}};
     };
     let l=await fixture({now,clock,observe});
     const state=()=>JSON.parse(readFileSync(l.store,"utf8"));
@@ -177,10 +185,14 @@ for(const scenario of ["phone","both","computer","revoked","second-selection","t
         assert.ok((await l.signal({op:"near",client:randomUUID(),revision:l.habitat.revision,cue:"near",
           ambient:true,visitor:{seat:"away",activity:"free"}},now)).ok);
       }
-      await l.decide(now);
+      await l.decide(now,clock);
       assert.equal(posts,0);
-      if (scenario==="phone") assert.ok(!l.contact.effect);
-      if (scenario==="both") assert.equal(l.contact.reply(l,now).remark,local);
+      if (scenario==="phone" || scenario==="expired-caption") assert.ok(!l.contact.effect);
+      if (scenario==="both") {
+        const {id,revision,remark}=l.contact.reply(l,now);
+        assert.equal(remark,local);
+        assert.ok((await l.signal({op:"spoken",client:l.contact.client,id,revision},now)).ok);
+      }
       if (scenario!=="task-lost") assert.equal(l.errors,0);
       assert.ok(!JSON.stringify(state()).includes(speech));
       assert.ok(!JSON.stringify(l.view).includes(speech));
@@ -227,7 +239,7 @@ for(const scenario of ["phone","both","computer","revoked","second-selection","t
         l.channel=route;
       }
       await l.tick(now+=45);
-      const success=["phone","both","computer","second-selection","archive-failure"].includes(scenario);
+      const success=["phone","both","expired-caption","computer","second-selection","archive-failure"].includes(scenario);
       const uncertain=["lost-ack","wrong-channel","empty-id"].includes(scenario);
       const submitted=success||uncertain||scenario==="blocked";
       assert.equal(posts,Number(submitted));
@@ -236,6 +248,11 @@ for(const scenario of ["phone","both","computer","revoked","second-selection","t
       assert.equal(!!l.lineAttempt,success||uncertain);
       assert.equal(state().outbound,null);
       const [row]=page(l.home,now).rows;
+      if (scenario==="both") assert.equal(row.displayed,noon);
+      if (scenario==="expired-caption") {
+        assert.equal(row.status,"expired");
+        assert.equal(l.journal.shown(row.id,now,"displayed"),false);
+      }
       assert.equal(row.outbound.delivery,success?"sent":uncertain?"uncertain":"cancelled");
       assert.ok(row.outbound.started<row.outbound.taken);
       if (scenario!=="during-open") assert.ok(row.outbound.taken<row.outbound.opened);
@@ -245,3 +262,23 @@ for(const scenario of ["phone","both","computer","revoked","second-selection","t
     } finally {await l.close();}
   });
 }
+
+test("the first eligible retry after backoff can still choose a QQ device",async()=>{
+  let now=noon;
+  const offers=[];
+  const l=await fixture({now,clock:()=>now,observe:({recipient})=>{
+    offers.push(recipient?.targets.length??0);
+    if (offers.length===1) return {error:"stream"};
+    recipient?.targets[0].post("午安");
+    return {usage:{cache_read:0,cache_write:80,output:9}};
+  }});
+  try {
+    l.channel=privateChannel(id,()=>({actor:id,pin,anytime:true}),()=>cfg,assert.fail);
+    await l.decide(now);
+    await l.tick(now=noon+299);
+    assert.deepEqual(offers,[2]);
+    await l.tick(++now);
+    assert.deepEqual(offers,[2,2]);
+    assert.ok(l.delivery);
+  } finally {await l.close();}
+});

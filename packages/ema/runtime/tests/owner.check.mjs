@@ -186,6 +186,9 @@ test("the device handoff precedes display and does not survive a new action or r
     assert.equal(device.via,"computer");
     assert.equal(device.phase,"posted");
     l.start(assert.fail);
+    assert.equal(l.alarm,now+25); // the Room frame is due just before expiry
+    l.emit(++now);
+    l.arm();
     assert.equal(l.alarm,device.until/1000); // expire the projection without waking the model
     assert(!deviceView(l,(stamp+128)*1000));
     // The receipt is still on screen, but the actor can already use the lamp.

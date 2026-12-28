@@ -1,4 +1,5 @@
 import {hd0Join} from "../../../../packages/ema/src/worlds/hd0-actions.ts";
+import {physicalFrame} from "./resident.mjs";
 // A browser cannot choose to seat the resident by posting an action.
 // Only a fresh accepted Studio turn can authorize its matching receipt.
 export function arrivals(clock = Date.now) {
@@ -13,7 +14,7 @@ export function arrivals(clock = Date.now) {
     const kind=x.room?.v===2&&x.room.actions?.includes(skill)&&Object.hasOwn(hd0Join,skill)?hd0Join[skill]:undefined;
     if (
       !kind ||
-      frame?.status !== "ready" ||
+      frame?.status !== "ready" || frame.physicalOnly ||
       frame.habitat?.hand !== null ||
       frame.habitat.revision !== x.revision
     )
@@ -37,13 +38,11 @@ export function arrivals(clock = Date.now) {
       Object.keys(x).length !== 5
     )
       return;
+    // A live decision still owns the seat. Only finish an earlier grant.
+    if (frame?.status === "deciding") return;
     pending.delete(x.client);
-    if (
-      clock() >= p.until ||
-      frame?.status !== "ready" ||
-      frame.habitat?.hand !== null ||
-      frame.habitat.revision !== p.revision
-    )
+    const h=physicalFrame(frame)?.habitat;
+    if (clock() >= p.until || h?.hand !== null || h.revision !== p.revision)
       return;
     return { op: "seated", revision: p.revision, seat: x.seat, kind: p.kind };
   }
