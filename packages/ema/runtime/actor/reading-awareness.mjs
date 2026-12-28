@@ -2,29 +2,31 @@
 // location or who moved it. Observing is read-only until the owner commits.
 import { hd0SkillObject } from "../../src/worlds/hd0-actions.ts";
 import { exact, record } from "../io.mjs";
-import { CATALOG, PLACES, nearby, surface, validId } from "../hd0/reading-habitat.mjs";
+import { CATALOG, PLACES, nearby, surface } from "../hd0/reading-habitat.mjs";
 import { concerns, lingeringText } from "../../src/cognition/lingering.ts";
 
 const AREAS = {night:["night"],sofa:["sofa"],table:["table"],shelf:["shelf","tray"]};
+const world = library => ({places:PLACES,catalog:library?.catalog ?? CATALOG});
 const sorted = ids => [...new Set(ids)].sort((a,b) => a-b);
-function clean(input) {
+function clean(input,library) {
   const out = {};
   if (!record(input)) return out;
+  const w=world(library), validId=id=>concerns.paper(id,w);
   for (const [area,zones] of Object.entries(AREAS)) {
     const view = input[area];
     if (!exact(view,zones)) continue;
     const rows = Object.values(view);
-    if (!rows.every(row => Array.isArray(row) && row.length <= CATALOG.length)) continue;
+    if (!rows.every(row => Array.isArray(row) && row.length <= w.catalog.length)) continue;
     const ids = rows.flat();
     if (ids.every(validId) && ids.length === new Set(ids).size) out[area] = structuredClone(view);
   }
   if (Array.isArray(input.recognized ?? [])) out.recognized = sorted((input.recognized ?? []).filter(validId));
   return out;
 }
-function snapshot(h) {
+function snapshot(h,library) {
   const area = surface(h.at);
   if (!Object.hasOwn(AREAS,area)) return null;
-  const seen = nearby(h);
+  const seen = nearby(h,library?.catalog);
   const groups = {};
   for (const zone of AREAS[area]) {
     const ids = seen.filter(b => b.zone === zone).map(b => b.id);
@@ -35,14 +37,15 @@ function snapshot(h) {
 function contents(view) {
   return new Map(Object.entries(view).flatMap(([zone,row]) => row.map(i => [i,zone])));
 }
-function compare(known,shot) {
+function compare(known,shot,library) {
   if (!shot) return [];
   const [site,current] = shot, previous = known[site];
   const before = contents(previous ?? {}), here = contents(current);
+  const catalog = library?.catalog ?? CATALOG;
   const elsewhere = new Set(known.recognized);
   const changes = [];
   for (const [id,zone] of before)
-    if (!here.has(id)) changes.push({kind:"missing",id,title:CATALOG[id].title,zone});
+    if (!here.has(id)) changes.push({kind:"missing",id,title:catalog[id].title,zone});
   for (const [id,zone] of here) {
     if (!before.has(id)) {
       if (previous || elsewhere.has(id)) changes.push({kind:elsewhere.has(id) ? "familiar":"added",id,zone});
@@ -66,10 +69,9 @@ export const perception = {AREAS,clean,snapshot,contents,compare,remember};
 
 // Only small reader facts cross into the shared rules. The passage is supplied
 // solely to check whether a proposed wish copied text that was actually visible.
-const world = () => ({places:PLACES,catalog:CATALOG});
 function scene(l) {
   const h = l.habitat;
-  const close = nearby(h).map(b => b.id);
+  const close = nearby(h,l.library?.catalog).map(b => b.id);
   if (h.hand !== null) close.push(h.hand);
   return {at:h.at,activity:l.activity,close,held:h.hand,edition:l.view.question.book ? l.r.book.edition : null};
 }
@@ -84,20 +86,20 @@ function capture(l,now,shown) {
   const reader=s.activity==="reading" && s.edition ?
     {page:r.cursor.number,row:r.cursor.row,offset:r.cursor.a,clock:r.clock,end:r.end,canNext:r.can_next} : undefined;
   const span=s.edition ? r.spanText??r.span() : undefined;
-  return note=>concerns.before(l.lingering,s,Math.trunc(now),world(),note,shown,reader,span);
+  return note=>concerns.before(l.lingering,s,Math.trunc(now),world(l.library),note,shown,reader,span);
 }
 function before(l,note,now,shown) {
   return capture(l,now,shown)(note);
 }
 function commit(l,observation,now) {
-  l.lingering = concerns.commit(observation,scene(l),Math.trunc(now),world(),l.habitat.revision);
+  l.lingering = concerns.commit(observation,scene(l),Math.trunc(now),world(l.library),l.habitat.revision);
 }
-const live=(memory,now)=>concerns.live(memory,Math.trunc(now),world());
+const live=(memory,now,library)=>concerns.live(memory,Math.trunc(now),world(library));
 export const lingering = {
   WISH_SPAN:concerns.spans.wish, TRACE_SPAN:concerns.spans.pause, TARGETS:concerns.targets,
-  safe:lingeringText, paper:book => concerns.paper(book,world()), live,
-  present:(entry,now) => concerns.present(entry,Math.trunc(now),world()),
-  question:(l,now) => concerns.recall(live(l.lingering,now),scene(l),Math.trunc(now),world()),
+  safe:lingeringText, paper:(book,library) => concerns.paper(book,world(library)), live,
+  present:(entry,now,library) => concerns.present(entry,Math.trunc(now),world(library)),
+  question:(l,now) => concerns.recall(live(l.lingering,now,l.library),scene(l),Math.trunc(now),world(l.library)),
   scene,capture,before,commit,
 };
 

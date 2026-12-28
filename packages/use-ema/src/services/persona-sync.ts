@@ -78,6 +78,9 @@ function resolveEmaWorldSkillSourcePath(): string {
 
 // Only replace unmodified, previously shipped copies (SHA-256 after CRLF → LF).
 const previousWorldSkills = new Set([
+  "8381689ffc1cd73dac5b59b303a360b7e6cbdbdedfbf074957498fcc62d5e76f", // 2026.12.09.5 (0.1.2)
+  "7c5eefca0e93654d4696c1ae3a3b14d67abf759f3585fe95911b282968b5e490", // 2026.12.12.1
+  "6824571c9b5aed73b1ab07dcbca914842f7a4e7a6a0ecd1ac69d402d7f38d805", // 2026.12.21.1 (resident)
   "e72f8344f67404eec8337e238340d2666bef28a3e08966ec0b6500bfc9f6f62d", // 2026.12.21.1
   "57d63e2ca0b09ceb0cf4766cb02b1e7aae9bd6176f593f34cd10c6908a0988f3", // 2026.12.26.1
   "4ceb643370dce3bb81af73efc0c2d8eceace2e2af5904ed716ffb6b899d3712a", // 2026.12.26.2

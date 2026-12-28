@@ -22,7 +22,7 @@ export function valid(action,status,source){
   return ACTIONS.includes(action)&&!IDS.includes(action)&&status==="applied";
 }
 
-export function clean(data,now){
+export function clean(data,now,library){
   // Rebuild on restore/upgrade as well as on write. Never round-trip surplus
   // fields from old memory, room receipts or adapter responses.
   const out={seq:number(data?.seq)?data.seq:0,events:[],memories:[]};
@@ -39,9 +39,9 @@ export function clean(data,now){
         Object.assign(item,{action:r.action,status:r.status,source});
         if(source==="hd0"){
           if(PLACES.includes(r.place))item.place=r.place;
-          if(lingering.paper(r.book))item.book=r.book;
+          if(lingering.paper(r.book,library))item.book=r.book;
           else if(Number.isSafeInteger(r.retiredBook)&&r.retiredBook>=0&&
-                  r.retiredBook<habitat.RETIRED_TITLES.length)item.retiredBook=r.retiredBook;
+                  r.retiredBook<(library?.retired??habitat.RETIRED_TITLES).length)item.retiredBook=r.retiredBook;
         }
       }else{
         const feeling=lingering.safe(r.feeling);
@@ -60,7 +60,7 @@ export function clean(data,now){
 
 export function record(l,action,status,at,source,turn=null){
   if(!valid(action,status,source))return false;
-  const state=l.retrospect=clean(l.retrospect,at);
+  const state=l.retrospect=clean(l.retrospect,at,l.library);
   const rows=state.events;
   // Repetition of a page flip or unchanged pose has no extra weight.
   if(source==="hd0"&&["read","next","rest"].includes(action)&&status==="applied"&&
@@ -70,7 +70,7 @@ export function record(l,action,status,at,source,turn=null){
   if(source==="hd0"){
     item.place=l.habitat.at;
     const hand=l.habitat.hand;
-    if(["take","read","next"].includes(action)&&lingering.paper(hand))item.book=hand;
+    if(["take","read","next"].includes(action)&&lingering.paper(hand,l.library))item.book=hand;
   }
   rows.push(item);
   if(rows.length>8)rows.shift();
@@ -95,26 +95,27 @@ export function outcome(l,req,now){
   return {ok:true};
 }
 
-function sample(rows,now){
+function sample(rows,now,library){
   const salient=rows.filter(e=>!["applied","page_end"].includes(e.status));
   const pause=rows.length&&(now-rows[0].at>=1200||["put","lower"].includes(rows.at(-1).action));
   if(!salient.length&&!pause&&(rows.length<2||rows.every(e=>["next","read"].includes(e.action))))return [];
   // Keep a compact sample, including room outcomes across a run of page turns.
   const keep=new Set(salient.slice(-2).map(e=>e.id));
+  const catalog=library?.catalog??habitat.CATALOG, retired=library?.retired??habitat.RETIRED_TITLES;
   for(let i=rows.length-1;i>=0&&keep.size<4;i--)keep.add(rows[i].id);
   return rows.filter(e=>keep.has(e.id)).map(e=>{
     const event={id:e.id,action:e.action,status:e.status,ago:now-e.at};
     if(e.place)event.place=e.place;
-    if(e.book!=null)Object.assign(event,{book:e.book,title:clip(habitat.CATALOG[e.book].title,32)});
-    if(e.retiredBook!=null)Object.assign(event,{title:clip(habitat.RETIRED_TITLES[e.retiredBook],32),retired:true});
+    if(e.book!=null)Object.assign(event,{book:e.book,title:clip(catalog[e.book].title,32)});
+    if(e.retiredBook!=null)Object.assign(event,{title:clip(retired[e.retiredBook],32),retired:true});
     return event;
   });
 }
 
 export function offer(l,q,now){
   now=Math.trunc(now);
-  const state=clean(l.retrospect,now);
-  const events=sample(state.events,now);
+  const state=clean(l.retrospect,now,l.library);
+  const events=sample(state.events,now,l.library);
   let previous=state.memories.findLast(m=>!m.offered);
   // One later association on a new encounter, not a periodic replay.
   if(!previous&&events.length){
@@ -169,7 +170,7 @@ const wishKey=revision=>"w"+revision.toString(16);
 
 export function commit(l,proposal,now,q){
   // Only evidence metadata may cross to the journal, never the feeling.
-  const state=l.retrospect=clean(l.retrospect,now);
+  const state=l.retrospect=clean(l.retrospect,now,l.library);
   const memories=state.memories;
   const wishes=memories.filter(m=>m.turn&&m.wishRevision&&
     Object.hasOwn(q.onMind??{},wishKey(m.wishRevision))).map(m=>m.turn);

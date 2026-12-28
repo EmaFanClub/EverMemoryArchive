@@ -1,4 +1,5 @@
 import { Scene } from "./scene.mjs";
+import { installedLibrary } from "./reading-habitat.mjs";
 
 // Mounted once in WorldHub. Each opened archive has one simulation. The
 // host checkpoint is the commit point; losing IPC discards unacknowledged
@@ -21,7 +22,9 @@ export class HD0World {
       const entry = {home:command.home,busy:true,last:performance.now()};
       this.#homes.set(id,entry);
       try {
-        const body = await Scene.open(command.home,now,command.saved);
+        const library=installedLibrary(command.home,command.saved);
+        const body = await Scene.open(command.home,now,command.saved,
+          library && {library,book:library.book,fetch:globalThis.fetch});
         if (this.#homes.get(id)!==entry) throw Error("HD0 disconnected");
         entry.body = body;
         entry.busy = false;

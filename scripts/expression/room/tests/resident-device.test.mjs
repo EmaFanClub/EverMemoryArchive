@@ -40,7 +40,8 @@ test("the local feed reducer and UI allow only a bounded, content-free device",(
   for(const f of frames.slice(1))assert.equal(household(f.home).device,undefined);
   for (const active of [false,true]) {
     const cmd=residentNode(active);
-    assert.equal(cmd.includes("systemctl --user is-active --quiet"),active);
+    assert.equal(cmd.includes("books.sock"),active);
+    assert(!cmd.includes("systemctl"));
     assert(cmd.includes("EMA_EXPECTED_SERVICE="+residentIdentity.service+" "));
     assert.match(cmd,/node-v24\.\*\/bin/);
     assert.match(cmd,/\$HOME\/\.local\/bin:\$HOME\/\.penguin\/data\/bin:\$PATH/);

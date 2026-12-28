@@ -1,5 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
 import { fixture } from "./fixture.mjs";
 import { read, save } from "../io.mjs";
 import { BASE, chapter, fixtureBook, habitat, node } from "../hd0/reading.mjs";
@@ -20,6 +23,51 @@ function session(t) {
     return l;
   };
 }
+
+test("a migrated shelf and exact public chapter resume only in the bound scene",async t=>{
+  const {Scene}=await import("../hd0/scene.mjs");
+  const dir=mkdtempSync(join(tmpdir(),"ema-reader-"));
+  t.after(()=>rmSync(dir,{recursive:true,force:true}));
+  const link={op:"chapter",url:BASE+"/novel/view-chapter?id=5",work:"样书",by:"作者",label:"测试章"};
+  const html=text=>new Response('<title>测试章</title><div id="txt" class="x"><div class="panel-body"><p>'+
+    text.repeat(500)+'</p></div>',{headers:{"content-type":"text/html"}});
+  const get=()=>html("书页。"), book=fixtureBook(), key=4110935817;
+  const library={key,book,catalog:[{id:0,title:"在架",version:key,paper:[["纸页"]]}]};
+  const a=await Scene.open(dir,now,null,{book,fetch:null});
+  a.r.mount(await chapter(link,get),link);
+  assert.ok(a.r.turn(1));
+  a.r.clock=.2;
+  a.activity="reading";
+  const state=a.checkpoint();
+  Object.assign(state.habitat,{catalog:key,at:"shelf"});
+  const original=habitat.CATALOG;
+  const fetch=t.mock.fn(get);
+  const restore=()=>Scene.open(dir,now,structuredClone(state),{book,library,fetch});
+  const b=await restore();
+  assert.equal(b.activity,"reading");
+  assert.deepEqual(cursor(b),cursor(a));
+  assert.deepEqual(b.question(now).habitat.near.map(x=>x.title),["在架"]);
+  assert.equal(habitat.CATALOG,original);
+  assert.ok(b.actions(now).includes("shelf"));
+  assert.equal(fetch.mock.callCount(),1);
+  assert.equal(fetch.mock.calls[0].arguments[0],link.url);
+  const {layout,revision}=b.habitat;
+  b.moveBook({book:0,source:"shelf",dest:"tray",revision,layout});
+  await b.execute({op:"perform",req:{action:"take",index:0,revision},serial:b.dwelling.rev},now);
+  assert.equal(b.frame(now).display.habitat.version,key);
+  const paper=await Scene.open(dir,now,b.checkpoint(),{book,library,fetch});
+  assert.equal(paper.r.book.title,"在架");
+  assert.equal(fetch.mock.callCount(),1);
+  fetch.mock.mockImplementation(()=>html("已变。"));
+  const lost=await restore();
+  assert.equal(lost.activity,"resting");
+  const {edition,at,clock,end}=lost.checkpoint();
+  assert.deepEqual([edition,at,clock,end],cursor(a));
+  assert.deepEqual(lost.lost,link);
+  assert.equal(fetch.mock.callCount(),2);
+  await assert.rejects(Scene.open(join(dir,"other"),now,state),/shelf change/);
+  assert.equal(fetch.mock.callCount(),2);
+});
 
 test("an unreachable or changed chapter keeps its own line, clock and page end across restarts",async t=>{
   const link={op:"chapter",url:BASE+"/novel/view-chapter?id=5",work:"样书",by:"作者",label:"测试章"};

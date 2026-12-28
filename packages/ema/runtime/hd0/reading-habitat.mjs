@@ -1,6 +1,7 @@
 // HD0 owns physical reachability and the mounted edition, not reading policy.
-import { existsSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, realpathSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
+import { installation, ROOT } from "../actor/identity.mjs";
 import { digest, exact, read } from "../io.mjs";
 import { Book, classic } from "./reading-library.mjs";
 import { matchesHD0Target } from "../../src/worlds/hd0-actions.ts";
@@ -11,7 +12,8 @@ export const PLACES = Object.freeze({sofaWindow:"沙发靠窗",sofaInner:"沙发
 export const CAPACITY = {table:11,night:1,tray:3,sofa:1};
 export let CATALOG = [], CATALOG_KEY = 0, RETIRED_TITLES = [], STACK = [], HIGH = [];
 const hasBin = name => Object.hasOwn(CAPACITY,name);
-export const validId = id => Number.isInteger(id) && id >= 0 && id < CATALOG.length;
+const inCatalog = (id,catalog) => Number.isInteger(id) && id >= 0 && id < catalog.length;
+export const validId = id => inCatalog(id,CATALOG);
 export const surface = at => at === "sofaWindow" || at === "sofaInner" ? "sofa" : at;
 
 export class Printed extends Book {
@@ -43,10 +45,10 @@ function fixtures() {
 
 // Called by the owner at startup, never during module evaluation. An installed
 // resident must not fall back to an unbound harness when a volume is missing.
-export function loadLibrary({actor="offline",installed=false,directory=import.meta.dirname,
-                            shelf=process.env.EMA_HD0_SHELF || join(directory,"../shelf")}={}) {
+function readLibrary({actor="offline",installed=false,directory=import.meta.dirname,
+                      shelf=process.env.EMA_HD0_SHELF || join(directory,"../shelf")}={}) {
   const file = join(directory,"installed-library.json");
-  let entries, key = 0, retired = [];
+  let entries, book, key = 0, retired = [];
   if (!installed && actor === "offline" && !existsSync(file) && !existsSync(join(directory,"installed-resident"))) {
     entries = fixtures();
   } else {
@@ -54,32 +56,56 @@ export function loadLibrary({actor="offline",installed=false,directory=import.me
     if (doc?.schema !== 1 || doc.actor !== actor || !Array.isArray(doc.entries) || doc.entries.length !== 1)
       throw Error("incompatible physical library");
     entries = doc.entries;
-    const b = entries[0], source = classic(shelf);
+    const b = entries[0];
+    book = classic(shelf);
     if (b?.id !== 0 || b.version !== 4110935817 ||
-        ["title","author","source","url"].some(k => b[k] !== source[k]) ||
-        b.blurb !== "庐隐 · 短篇小说 · 可阅文学" || b.digest !== digest(source.text) ||
+        ["title","author","source","url"].some(k => b[k] !== book[k]) ||
+        b.blurb !== "庐隐 · 短篇小说 · 可阅文学" || b.digest !== digest(book.text) ||
         !Array.isArray(b.paper) || b.paper.length !== 51 ||
         digest(JSON.stringify(b.paper)) !== "8b6319f41cd8d724996e3aa8739d39af0bb1731ec86204ca47ee973f86378ac3" ||
-        b.paper.flat().join("").replace(/\s/g,"") !== source.text.replace(/\s/g,""))
+        b.paper.flat().join("").replace(/\s/g,"") !== book.text.replace(/\s/g,""))
       throw Error("unverified physical edition");
     key = b.version;
     retired = read(join(directory,"volumes.json"),[]).map(row => row.title);
   }
-  CATALOG = Object.freeze(entries.map(b => {
+  const catalog = Object.freeze(entries.map(b => {
     b.paper.forEach(Object.freeze);
     Object.freeze(b.paper);
     return Object.freeze(b);
   }));
-  CATALOG_KEY = key;
-  RETIRED_TITLES = retired;
+  return {catalog,key,retired,book};
+}
+
+// The host already verified the grant and source. Only the original, bound
+// state path may reopen its installed shelf. Never replace other scenes' books.
+export function installedLibrary(home,saved,persona) {
+  if (!saved?.habitat?.catalog) return;
+  const service=basename(dirname(home));
+  if (!/^ema-[a-z0-9-]+-life$/.test(service) || home!==join(ROOT,".local/share",service,"state")) return;
+  if (realpathSync.native(home)!==home) throw Error("resident mismatch");
+  // Pin current once for the marker, identity and both indexes.
+  const directory=realpathSync.native(join(dirname(home),"current/life"));
+  const {actor,installed,state}=installation(directory);
+  if (!installed || join(ROOT,state)!==home || persona!==undefined && actor!==persona)
+    throw Error("resident mismatch");
+  const lib=readLibrary({actor,installed,directory,shelf:join(home,"shelf")});
+  if (lib.key!==saved.habitat.catalog) throw Error("room catalog mismatch");
+  if (!saved.link && saved.habitat.mounted==null && saved.edition!==lib.book.edition)
+    throw Error("room edition mismatch");
+  return lib;
+}
+
+// Single-scene fixture harness. Managed worlds always use their own catalog.
+export function loadLibrary(options) {
+  ({catalog:CATALOG,key:CATALOG_KEY,retired:RETIRED_TITLES}=readLibrary(options));
   STACK = [5,4,3].filter(validId);
   HIGH = [6,7].filter(validId);
   return CATALOG;
 }
 
-export function printed(i) {
-  if (!validId(i)) throw Error("unknown spine");
-  return new Printed(CATALOG[i]);
+export function printed(i,catalog=CATALOG) {
+  if (!inCatalog(i,catalog)) throw Error("unknown spine");
+  return new Printed(catalog[i]);
 }
 
 const emptyBins = () => ({table:[],tray:[],night:[],sofa:[]});
@@ -108,7 +134,7 @@ export function upgrade(h) {
   if (!Object.hasOwn(h.bins,"sofa")) h.bins.sofa = [];
   if (!Object.hasOwn(h,"layout")) h.layout = 0;
 }
-export function validate(h) {
+export function validate(h,catalog=CATALOG) {
   if (!Number.isSafeInteger(h.layout) || h.layout<0) throw Error("unknown layout");
   if (h.v !== 1 || typeof h.at !== "string" || !Object.hasOwn(PLACES,h.at)) throw Error("unknown habitat");
   if (!exact(h.bins,Object.keys(CAPACITY))) throw Error("unknown surface");
@@ -117,11 +143,11 @@ export function validate(h) {
     const pile = h.bins[zone];
     if (!Array.isArray(pile) || pile.length > limit) throw Error("surface full");
     for (const i of pile) {
-      if (!validId(i) || seen.has(i)) throw Error("invalid placement");
+      if (!inCatalog(i,catalog) || seen.has(i)) throw Error("invalid placement");
       seen.add(i);
     }
   }
-  if (h.hand !== null && (!validId(h.hand) || seen.has(h.hand) || h.hand !== h.mounted))
+  if (h.hand !== null && (!inCatalog(h.hand,catalog) || seen.has(h.hand) || h.hand !== h.mounted))
     throw Error("invalid loan");
 }
 export function where(h,i) {
@@ -144,18 +170,18 @@ export function spine(h,b) {
   return {id,title,clue,zone,atPage:m?.page ?? null,lastPageRead:!!m?.done,
     canTake:!blocked && h.hand === null && zone !== "hand",...(blocked ? {blocked}:{})};
 }
-export function nearby(h) {
+export function nearby(h,catalog=CATALOG) {
   const zones = h.at === "shelf" ? ["shelf","tray"] : [surface(h.at)];
-  return CATALOG.filter(b => zones.includes(where(h,b.id))).map(b => spine(h,b));
+  return catalog.filter(b => zones.includes(where(h,b.id))).map(b => spine(h,b));
 }
 export function has_book(l) {
   return !l.r.book.empty && (l.habitat.hand !== null || !l.habitat.readerParked && !(l.r.book instanceof Printed));
 }
 export function summary(l) {
-  const {habitat:h,r} = l;
+  const {habitat:h,r,catalog=CATALOG} = l;
   const readable = has_book(l) && !l.lost;
-  return {at:h.at,places:PLACES,seats:SEATS,near:nearby(h),hand:h.hand,
-    heldTitle:CATALOG[h.hand]?.title ?? null,currentSource:readable ? r.book.source : null,
+  return {at:h.at,places:PLACES,seats:SEATS,near:nearby(h,catalog),hand:h.hand,
+    heldTitle:catalog[h.hand]?.title ?? null,currentSource:readable ? r.book.source : null,
     lastPageRead:readable && r.end && !r.can_next,hasNext:readable && r.can_next,revision:h.revision};
 }
 export function put_zone(h) {
@@ -164,15 +190,15 @@ export function put_zone(h) {
   return HIGH.includes(h.hand) || h.hand >= 8 || STACK.includes(h.hand) ? "tray" : "shelf";
 }
 export function choices(l) {
-  const h = l.habitat, actions = ["move"];
+  const {habitat:h,catalog=CATALOG} = l, actions = ["move"];
   if (h.hand !== null) {
     const zone = put_zone(h);
     if (zone === "shelf" || hasBin(zone) && h.bins[zone].length < CAPACITY[zone]) actions.push("put");
   } else {
-    if (nearby(h).some(b => b.canTake)) actions.push("take");
+    if (nearby(h,catalog).some(b => b.canTake)) actions.push("take");
     if (h.at === "shelf") {
-      if (!h.vase && STACK.some(i => where(h,i) === "shelf")) actions.push("moveVase");
-      if (h.bins.tray.length < CAPACITY.tray && HIGH.some(i => where(h,i) === "shelf")) actions.push("lower");
+      if (!h.vase && STACK.some(i => catalog[i] && where(h,i) === "shelf")) actions.push("moveVase");
+      if (h.bins.tray.length < CAPACITY.tray && HIGH.some(i => catalog[i] && where(h,i) === "shelf")) actions.push("lower");
     }
     if (h.at === "desk" && !l.r.origin.empty && !has_book(l)) actions.push("reader");
   }
@@ -180,17 +206,17 @@ export function choices(l) {
 }
 
 export function mark(l) {
-  const {habitat:h,r} = l, i = h.hand;
+  const {habitat:h,r,catalog=CATALOG} = l, i = h.hand;
   if (i === null || !(r.book instanceof Printed)) return;
-  const last = h.marks[i], {version} = CATALOG[i];
+  const last = h.marks[i], {version} = catalog[i];
   h.marks[i] = {version,page:r.cursor.number,at:r.cursor.a,clock:r.clock,end:r.end,
     done:!!(r.end && !r.can_next || last?.version === version && last.done)};
 }
 export function mount(l,i) {
-  const {habitat:h,r} = l;
-  r.mount(printed(i));
+  const {habitat:h,r,catalog=CATALOG} = l;
+  r.mount(printed(i,catalog));
   const m = h.marks[i];
-  if (m?.version === CATALOG[i].version && m.at === r.cursor.a) {
+  if (m?.version === catalog[i].version && m.at === r.cursor.a) {
     r.end = !!m.end;
     r.clock = Math.min(m.clock ?? 0,r.duration);
   }
@@ -200,7 +226,7 @@ export function mount(l,i) {
 
 export function validate_target(l,p) {
   const h = l.habitat, {action:a,to,index} = p;
-  if (p.target !== undefined && !matchesHD0Target({habitat:{hand:h.hand,near:nearby(h)}},a,p.target,index,to))
+  if (p.target !== undefined && !matchesHD0Target({habitat:{hand:h.hand,near:nearby(h,l.catalog)}},a,p.target,index,to))
     throw Error("wrong object");
   if (a === "move" && (!to || to === h.at)) throw Error("destination required");
   if (to != null && to !== "" && (typeof to !== "string" || !Object.hasOwn(PLACES,to) ||
@@ -208,7 +234,7 @@ export function validate_target(l,p) {
   if ((a === "read" || a === "next") && !SEATS.includes(to || h.at)) throw Error("select a seat");
   if (a === "take" || a === "lower") {
     if (!Number.isInteger(index)) throw Error("spine id required");
-    const b = nearby(h).find(b => b.id === index);
+    const b = nearby(h,l.catalog).find(b => b.id === index);
     if (!(a === "take" ? b?.canTake : b?.zone === "shelf" && HIGH.includes(index))) throw Error("not in reach");
   }
   if (Object.hasOwn(p,"revision") && (!Number.isSafeInteger(p.revision) || p.revision !== h.revision))
@@ -217,7 +243,7 @@ export function validate_target(l,p) {
 
 // Sole writer, after action and target validation. The host owns the revision.
 export function commit(l,p,now) {
-  const h = l.habitat, dest = p.to || h.at, i = p.index;
+  const {habitat:h,catalog=CATALOG} = l, dest = p.to || h.at, i = p.index;
   let event;
   switch(p.action) {
     case "move":
@@ -231,21 +257,21 @@ export function commit(l,p,now) {
       delete h.readerParked;
       h.hand = h.mounted = i;
       l.pose(now,"resting");
-      event = "拿起《"+CATALOG[i].title+"》";
+      event = "拿起《"+catalog[i].title+"》";
       break;
     }
     case "put": {
       mark(l);
       const zone = put_zone(h);
       if (hasBin(zone)) h.bins[zone].push(h.hand);
-      event = "把《"+CATALOG[h.hand].title+"》放在"+PLACES[h.at];
+      event = "把《"+catalog[h.hand].title+"》放在"+PLACES[h.at];
       h.hand = null;
       l.pose(now,"resting");
       break;
     }
     case "lower":
       h.bins.tray.push(i);
-      event = "把《"+CATALOG[i].title+"》降到取书托";
+      event = "把《"+catalog[i].title+"》降到取书托";
       break;
     case "moveVase":
       h.vase = true;
@@ -266,26 +292,26 @@ export function commit(l,p,now) {
 }
 function projected(l) {
   const {at,hand,layout,bins,vase,revision} = l.habitat;
-  return {v:1,at,hand,layout,bins:structuredClone(bins),vase,revision,version:CATALOG[hand]?.version ?? null,
+  return {v:1,at,hand,layout,bins:structuredClone(bins),vase,revision,version:(l.catalog??CATALOG)[hand]?.version ?? null,
     page:hand === null ? null : l.r.cursor.number};
 }
 export { projected as public };
 
-export function relocate(h,req) {
+export function relocate(h,req,catalog=CATALOG) {
   if (!exact(req,["revision","layout","book","source","dest"])) throw Error("bad-request");
   for (const k of ["revision","layout"])
     if (!Number.isSafeInteger(req[k]) || req[k] !== h[k]) throw Error("stale");
   const {book:i,source:src,dest:dst} = req;
-  if (!validId(i) || typeof dst !== "string" || typeof src !== "string") throw Error("bad-request");
+  if (!inCatalog(i,catalog) || typeof dst !== "string" || typeof src !== "string") throw Error("bad-request");
   if (h.hand === i || src === "hand" || src !== where(h,i) || src === dst) throw Error("moved");
   if (!hasBin(dst) && !(dst === "shelf" && i <= 2)) throw Error("surface");
   if (hasBin(dst) && h.bins[dst].length >= CAPACITY[dst]) throw Error("full");
-  if (spine(h,CATALOG[i]).blocked && !(src === "shelf" && HIGH.includes(i) && dst === "tray"))
+  if (spine(h,catalog[i]).blocked && !(src === "shelf" && HIGH.includes(i) && dst === "tray"))
     throw Error("covered");
   const out = structuredClone(h);
   if (hasBin(src)) out.bins[src].pop();
   if (hasBin(dst)) out.bins[dst].push(i);
   out.layout++;
-  validate(out);
+  validate(out,catalog);
   return out;
 }

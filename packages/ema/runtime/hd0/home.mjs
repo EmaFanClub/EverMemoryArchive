@@ -18,7 +18,7 @@ function objects(l,now,medium) {
   if (medium?.via!=="phone") put("phone","自己的手机",device.pocket(l)==="dry"?"淋浴间外的干处，洗完取回":"在自己口袋里");
   if (a.hand!=null) put("book."+a.hand,title(l.r.book.title),"在手里");
   if (l.activity==="reading" && !l.lost) put("reading",title(l.r.book.title),"第"+l.r.cursor.number+"页");
-  for (const b of h.nearby(a)) put("book."+b.id,title(b.title),b.blocked||"在附近");
+  for (const b of h.nearby(a,l.catalog)) put("book."+b.id,title(b.title),b.blocked||"在附近");
   put("lamp","落地灯",["关","微亮","亮"][w.lamp]);
   put("curtain","窗帘",["自动","拉开","合上"][w.curtain]);
   if (["sofa","table"].includes(here)) {

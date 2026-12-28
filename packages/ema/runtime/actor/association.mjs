@@ -15,11 +15,11 @@ function reference(l, kind, key, target, since, span) {
 }
 
 function* evidence(l, now) {
-  for (const [key,v] of Object.entries(lingering.live(l.lingering,now))) {
+  for (const [key,v] of Object.entries(lingering.live(l.lingering,now,l.library))) {
     if (v.kind === "wish" && TARGETS.includes(v.target))
       yield reference(l,"concern",key,v.target,v.born,lingering.WISH_SPAN);
   }
-  for (const m of reflection.clean(l.retrospect,now).memories) {
+  for (const m of reflection.clean(l.retrospect,now,l.library).memories) {
     if (TARGETS.includes(m.anchor)) yield reference(l,"experience","r"+m.id,m.anchor,m.at,21600);
   }
 }
@@ -36,7 +36,7 @@ export function annotate(l, q, links, now) {
     }
     // The inspector receives the finite reason, never a wish or its key.
     if (kind === "concern" && Object.hasOwn(l.lingering,key))
-      q.onMind[key] = lingering.present(l.lingering[key],now);
+      q.onMind[key] = lingering.present(l.lingering[key],now,l.library);
   }
 }
 

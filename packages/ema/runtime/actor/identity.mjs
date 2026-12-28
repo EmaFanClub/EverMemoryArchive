@@ -7,13 +7,13 @@ import { read, owned, record, key } from "../io.mjs";
 export const ROOT = homedir();
 // Only old paired readers have a machine-local identity. Importing the
 // plugin must not inspect an installation or switch the current actor.
-export function installation() {
-  const file = join(import.meta.dirname, "installed-resident");
+export function installation(directory=import.meta.dirname) {
+  const file = join(directory, "installed-resident");
   const marker = lstatSync(file, {throwIfNoEntry:false});
   if (marker && (!marker.isFile() || marker.nlink !== 1 || marker.size > 128)) throw Error("invalid marker");
   const INSTALLED = !!marker;
   const ACTOR = INSTALLED ? readFileSync(file, "utf8").trim() : "offline";
-  const entries = INSTALLED ? read(join(import.meta.dirname,"identities.json")) :
+  const entries = INSTALLED ? read(join(directory,"identities.json")) :
     {offline:{root:"fixtures/offline",label:"Offline",service:"ema-offline-life"}};
   const BINDING = entries?.[ACTOR];
   if (!/^[a-z][a-z0-9_-]{0,63}$/.test(ACTOR) || !Object.hasOwn(entries,ACTOR) ||

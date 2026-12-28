@@ -1,5 +1,6 @@
 import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
+import { homedir } from "node:os";
 import { parse } from "smol-toml";
 import { actorBinding, actorDigest, computeNextOrganicWakeDelayMs, loadEmaGlobalConfig, DEFAULT_PENGUIN_PROJECT_ID as project,
   type EmaGlobalConfig } from "@prism-shadow/EverMemoryArchive";
@@ -11,6 +12,7 @@ import { ActorActions } from "./actor-actions.js";
 import { runObservation } from "./actor-runner.js";
 import { privateChannel } from "./qq-delivery.mjs";
 import { prepareWorldDelivery } from "./chat-session.js";
+import { openResidentRoom } from "./resident-room.js";
 import { publishedInstance } from "./persona-store.js";
 import type { OpenScene } from "../world-client.js";
 import { SAFE_SEGMENT_RE } from "../shared.js";
@@ -24,9 +26,16 @@ export type ActorStatus = {
 };
 export type { ActorPort };
 export type Actors = Pick<ActorHost,"status"|"space"|"port"|"ownsClock"> & Partial<Pick<ActorHost,"actions"|"readers"|"setEnabled">>;
-type Worker = { port:ActorPort; active():boolean; stop(reason?: string): Promise<void> };
+type Owner = { instance:string; enabled:boolean; resident?:string };
+type Worker = { port:ActorPort; active(verified?:{ record:Owner; home:string }):boolean; stop(reason?: string): Promise<void> };
 const offline = (reason: string): ActorStatus => ({ state: "offline", reason });
 const json = (path: string) => JSON.parse(readFileSync(path, "utf8"));
+function residentFile(path:string) {
+  const stat = lstatSync(path, { throwIfNoEntry:false });
+  if (!stat?.isFile() || stat.nlink !== 1 || (process.getuid && stat.uid !== process.getuid()))
+    throw Error("invalid_binding");
+  return path;
+}
 const directory = (path: string) => {
   mkdirSync(path, { recursive: true, mode: 0o700 });
   if (realpathSync(path) !== resolve(path)) throw Error("invalid_binding");
@@ -77,14 +86,29 @@ export class ActorHost {
   }
 
   private binding(id: string) {
-    const { file, dir, home, role, spaces } = this.paths(id);
-    if (realpathSync(dir) !== dir || realpathSync(home) !== home || !lstatSync(file).isFile())
+    const paths = this.paths(id);
+    const { file, dir, role } = paths;
+    if (realpathSync(dir) !== dir || !lstatSync(file).isFile())
       throw Error("invalid_binding");
-    const record = json(file);
-    if (record.instance !== this.identity(id) || typeof record.enabled !== "boolean" ||
-        actorBinding(role, project, "studio:chat", spaces)?.source !== actorDigest(home))
+    const record: Owner = json(file);
+    if (record.instance !== this.identity(id) || typeof record.enabled !== "boolean")
       throw Error("invalid_binding");
-    return record as { instance: string; enabled: boolean };
+    // Only an explicitly migrated owner can retain the resident's existing archive.
+    if (record.resident !== undefined) {
+      if (dirname(dir) !== this.base || typeof record.resident !== "string" ||
+          !/^ema-[a-z0-9]+(?:-[a-z0-9]+)*-life$/.test(record.resident)) throw Error("invalid_binding");
+      residentFile(file);
+      const local = join(homedir(), ".local", "share");
+      paths.home = join(local, record.resident, "state");
+      paths.spaces = join(local, "ema", "actor-spaces");
+      const state = lstatSync(paths.home);
+      if (!state.isDirectory() || (process.getuid && (state.uid !== process.getuid() || (state.mode & 0o077))))
+        throw Error("invalid_binding");
+    }
+    if (realpathSync(paths.home) !== paths.home) throw Error("invalid_binding");
+    const grant = actorBinding(role, project, "studio:chat", paths.spaces);
+    if (!grant || grant.source !== actorDigest(paths.home)) throw Error("invalid_binding");
+    return { ...paths, grant, record };
   }
 
   // Pausing a resident must not implicitly start an older second clock.
@@ -95,17 +119,21 @@ export class ActorHost {
 
   space(id: string) {
     try {
-      this.binding(id);
-      return this.paths(id).spaces;
+      return this.binding(id).spaces;
     } catch { return undefined; }
   }
 
   status(id: string): ActorStatus {
     try {
       if (!existsSync(this.paths(id).file)) return { state: "unmanaged" };
-      if (!this.binding(id).enabled) return { state: "paused" };
+      const binding = this.binding(id);
+      if (!binding.record.enabled) return { state: "paused" };
       if (this.closed) return offline("disconnected");
-      return this.reports.get(id) ?? offline("disconnected");
+      const report = this.reports.get(id);
+      if (report?.state !== "online") return report ?? offline("disconnected");
+      const worker = this.workers.get(id);
+      if (!worker) return { state: "starting" };
+      return worker.active(binding) ? report : offline("invalid_binding");
     } catch { return offline("invalid_binding"); }
   }
 
@@ -129,8 +157,7 @@ export class ActorHost {
 
   async setEnabled(id: string, enabled: boolean) {
     if (this.closed) return offline("disconnected");
-    const { file } = this.paths(id);
-    const record = this.binding(id);
+    const { file, record } = this.binding(id);
     if (record.enabled !== enabled) {
       const temp = file + "-" + crypto.randomUUID();
       writeFileSync(temp, JSON.stringify({ ...record, enabled }), { flag: "wx", mode: 0o600 });
@@ -159,22 +186,25 @@ export class ActorHost {
   private async sync(id: string) {
     if (this.closed) return;
     try {
-      const initial = this.binding(id);
+      const { record: initial, home, spaces, role, grant, dir } = this.binding(id);
       if (!initial.enabled) return await this.workers.get(id)?.stop();
       if (this.workers.has(id)) return;
       this.reports.set(id, { state: "starting" });
-      const active = () => {
+      const abort = new AbortController();
+      const active: Worker["active"] = verified => {
         try {
-          const record = this.binding(id);
-          return !this.closed && record.enabled && initial.instance === record.instance;
+          if (this.closed || abort.signal.aborted) return false;
+          const current = verified ?? this.binding(id);
+          return current.home === home && current.record.enabled && initial.instance === current.record.instance &&
+            initial.resident === current.record.resident;
         } catch { return false; }
       };
-      if (this.closed || this.workers.has(id)) return;
-      if (!active()) throw Error("invalid_binding");
       await pricedModel(this.dataRoot, this.cfg, id);
-      const { dir, role, home, spaces } = this.paths(id);
-      const grant = actorBinding(role, project, "studio:chat", spaces);
-      if (!grant) throw Error("invalid_binding");
+      if (!active()) throw Error("invalid_binding");
+      if (initial.resident) {
+        residentFile(join(home, "writer.sqlite"));
+        if (json(residentFile(join(home, "resume.json"))).source !== grant.source) throw Error("invalid_binding");
+      }
       // The grant lives beside the owner, not in an imported persona or in a prompt.
       const file = join(dir, "outside-grant.json");
       let channel: ReturnType<typeof privateChannel> = null;
@@ -189,7 +219,6 @@ export class ActorHost {
         }, () => parse(readFileSync(this.cfg.configPath, "utf8")), this.world,
         target => prepareWorldDelivery(role, target));
       }
-      const abort = new AbortController();
       const observe = async (view: WorldObservation) => {
         if (!active()) throw Error("invalid_binding");
         const cfg = loadEmaGlobalConfig(this.cfg.configPath);
@@ -204,17 +233,26 @@ export class ActorHost {
       };
       const port = await startActor(home,grant,observe,active,
         status => this.reports.set(id,{...status,state:"online"}),
-        reason => void this.workers.get(id)?.stop(reason),this.openScene,channel,idleUntil);
+        reason => { abort.abort(); void this.workers.get(id)?.stop(reason); },this.openScene,channel,idleUntil);
+      let closeRoom: (() => Promise<void>) | undefined;
       let stopping: Promise<void> | undefined;
       const stop = (reason = "disconnected") => stopping ??= (async () => {
         abort.abort();
-        try { await port.close(); }
+        try { await closeRoom?.(); }
         finally {
-          this.workers.delete(id);
-          this.reports.set(id, offline(modelFailure(Error(reason))));
+          try { await port.close(); }
+          finally {
+            this.workers.delete(id);
+            this.reports.set(id, offline(modelFailure(Error(reason))));
+          }
         }
       })();
       if (!active()) return await stop();
+      if (initial.resident) {
+        try { closeRoom = await openResidentRoom(home, port); }
+        catch (err) { return await stop(err instanceof Error && err.message === "invalid_binding" ? "invalid_binding" : "disconnected"); }
+        if (!active()) return await stop();
+      }
       this.workers.set(id, { port, active, stop });
     } catch (err) {
       if (!this.closed && !this.workers.has(id)) this.reports.set(id, offline(modelFailure(err)));

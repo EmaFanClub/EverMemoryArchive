@@ -48,7 +48,7 @@ export function offers(l,now,allowed=l.actions(now),local=false) {
     } else if (a==="put" || d.local(a)) add(a);
     else if (!local) {
       if (a==="take" || a==="lower") {
-        for (const b of h.nearby(l.habitat)) {
+        for (const b of h.nearby(l.habitat,l.catalog)) {
           if (a==="take" ? b.canTake : b.zone==="shelf" && h.HIGH.includes(b.id))
             add(a,d.LABEL[a]+"《"+short(b.title)+"》",{index:b.id});
         }

@@ -15,7 +15,17 @@
 Penguin 宿主内的 [`ActorHost`](../../packages/use-ema/src/services/actor-host.ts) 接管角色启停，不再加载 Life。用 `penguin ema setup actor <id>` 检查、暂停或恢复。新角色使用 `actors/`，已绑定的旧角色可能[沿用原目录](storage.md#旧档和开发输出)。授权绑定了绝对路径，升级不会搬动存档。
 
 - **本地存档。** [`ActorRuntime.restore`](../../packages/ema/runtime/actor/service.mjs) 可从旧检查点接续未过期的牵挂。中断的设备操作按[提交阶段](storage.md#世界与适配器)恢复，不补发旧草稿。
-- **远端配对。** [旧版配对](boot.md#打开与关闭房间)仍可读取远端实况，插件不会接管远端进程。迁移时将实况和交互一起切到同一宿主，不按角色名回退到本机。
+- **远端配对。** [已配对的 Room](boot.md#打开与关闭房间)仍连接同一台远端主机。启动器从原目录的 `books.sock` 读取握手，实况和交互都指向持有这份存档的进程，不按角色名回退到本机。
+
+### 登记已有的独立常驻角色
+
+只有旧主机上已经存在角色、会话、书架和授权，且未在 Penguin 登记时，才使用[原地登记工具](../../packages/use-ema/scripts/adopt-resident.mjs)。它不创建角色，也不搬迁存档。Linux 上由同一个系统用户运行，宿主和 World 须保留原来的主目录。
+
+1. 在源码根目录用 Node 24 运行 `node --import ./packages/ema/runtime/tests/resolve.mjs packages/use-ema/scripts/adopt-resident.mjs check <服务名> <角色ID>`。服务名不带 `.service`。检查只读；正在读网络章节时，显式附加 `--check-current-chapter` 才会按原阅读规则重开原章，核对版本和光标。
+2. 确认没有在途投递或来信、角色模型和计价可用，停止旧服务。将同一命令的 `check` 换成 `adopt`。登记工具取得原存档的独占写锁，在原角色目录登记实例，写入指向原服务目录的 `owner.json`，将已有外联授权绑定到该实例，给检查点补上原授权的来源标识。登记完成后角色仍暂停。
+3. 以 `verify` 核对实例、存档和授权。加载配套插件，确认 `penguin ema setup actor <角色ID>` 返回暂停，再用 `penguin ema setup actor <角色ID> --resume --confirm` 恢复。确认在线、原书签和 Room 实况正常后，取消旧服务的自动启动。保留 `current/life` 下的身份与书库清单和原 `state` 目录，不能让新旧进程同时运行。
+
+无法核对原书、路径或授权时不切换。新宿主已经写入进度后，不要直接重启旧服务。
 
 ## 从回复标签迁移
 

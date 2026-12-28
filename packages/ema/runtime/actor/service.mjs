@@ -8,6 +8,7 @@ import { readAssociations } from "../../src/cognition/semantic-memory.ts";
 import { read, save, record, reject, digest } from "../io.mjs";
 import { perception, lingering, retireShelf } from "./reading-awareness.mjs";
 import { worldCheckpoint } from "../hd0/checkpoint.mjs";
+import { installedLibrary } from "../hd0/reading-habitat.mjs";
 import { FAULTS, Journal, reflection, continuity } from "./memory.mjs";
 import { Attention, focus } from "./attention.mjs";
 import * as association from "./association.mjs";
@@ -21,6 +22,12 @@ const defaults=()=>({
   outbound:null,lineAttempt:0,departed:0,
 });
 const keys=[...Object.keys(defaults()),"next"];
+// Both a dry handoff and a live restore must be able to resume this clock.
+export function restorableClock({next, pending=false, errors=0}) {
+  return typeof pending==="boolean" && Number.isFinite(next) && next>=0 &&
+    Number.isSafeInteger(errors) && errors>=0;
+}
+
 export class ActorRuntime {
   static async open(home,now=clock(),options={}) {
     const lease=acquireArchiveWriter(home);
@@ -31,6 +38,7 @@ export class ActorRuntime {
           (Object.hasOwn(saved,"source") && saved.source!==options.binding?.source)))
         throw Error("foreign checkpoint");
       l=new ActorRuntime(home,now,options,lease);
+      l.library=installedLibrary(home,saved,options.binding?.persona);
       if (saved) l.restore(saved,now);
       l.scene=await options.openScene(home,worldCheckpoint(saved),frame=>{
         if (l.closed || l.active && !l.active()) return;
@@ -43,7 +51,7 @@ export class ActorRuntime {
       l.view=l.scene.frame;
       if (l.view.catalogChanged) retireShelf(l);
       if (l.view.lost) l.memo=null;
-      l.retrospect=reflection.clean(l.retrospect,now);
+      l.retrospect=reflection.clean(l.retrospect,now,l.library);
       l.attended=(Array.isArray(l.attended)?l.attended:[]).filter(x=>Number.isSafeInteger(x?.until) &&
         x.until>now && x.until<=now+86400 && typeof x.key==="string" && x.key.length<40)
         .slice(-24).map(({key,until})=>({key,until}));
@@ -103,13 +111,11 @@ export class ActorRuntime {
   get bili() { return this.view.state.bili; }
 
   restore(saved,now) {
-    const pending=Object.hasOwn(saved,"pending")?saved.pending:false;
-    if (typeof pending!=="boolean") throw Error("bad checkpoint");
+    if (!restorableClock(saved)) throw Error("bad checkpoint");
+    const {pending=false}=saved;
     for (const k of keys) if (Object.hasOwn(saved,k)) this[k]=saved[k];
-    if (!Number.isFinite(this.next) || this.next<0 ||
-        !Number.isSafeInteger(this.errors) || this.errors<0) throw Error("bad checkpoint");
     this.next=resumeAttention(now,{next:Math.ceil(this.next),pending});
-    this.sight=perception.clean(this.sight);
+    this.sight=perception.clean(this.sight,this.library);
     if (this.binding && saved.associations) {
       const {persona,project,space}=this.binding;
       const scope=digest(JSON.stringify(["personas/"+persona,project,space,"hd0"]));
@@ -122,7 +128,7 @@ export class ActorRuntime {
       const key="w"+prior.born.toString(16);
       this.lingering[key]??={kind:"wish",text:prior.theme,born:prior.born};
     }
-    this.lingering=lingering.live(this.lingering,now);
+    this.lingering=lingering.live(this.lingering,now,this.library);
     if (pending) {
       this.until=false;
       this.notice="上次操作中断，保留已预扣的额度";
@@ -225,11 +231,12 @@ export class ActorRuntime {
     if (!this.pause && (changed || now-this.projected>=(this.glance?3:55))) this.publish(now);
   }
   actions() { return this.view.question.allowed; }
+  #snapshot() { return perception.snapshot(this.habitat,this.library); }
   question(now,turn) {
     const q=structuredClone(this.view.question);
     if (this.notice) q.notice=this.notice;
     q.previous=q.book?this.memo:null;
-    q.habitat.changes=perception.compare(this.sight,perception.snapshot(this.habitat));
+    q.habitat.changes=perception.compare(this.sight,this.#snapshot(),this.library);
     q.onMind=lingering.question(this,now);
     this.contact.observe(this,q,now);
     this.attention.observe(this,q,now,turn);
@@ -305,7 +312,7 @@ export class ActorRuntime {
       q=this.question(now);
       j.safe(j.offered,this,q);
     }
-    const before=perception.snapshot(this.habitat);
+    const before=this.#snapshot();
     const remember=reflection.capture(this,q,now,step);
     j.safe(j.selected,step);
     const {stage,reading}=await this.command({op:"perform",req:{action,to,index,untilEnd,target,revision},serial,key:j.key},now);
@@ -319,7 +326,7 @@ export class ActorRuntime {
       this.notice="";
       perception.remember(this.sight,before);
       if (["take","put","lower","moveVase"].includes(action))
-        perception.remember(this.sight,perception.snapshot(this.habitat));
+        perception.remember(this.sight,this.#snapshot());
       const at=clock();
       if (!this.dwelling.current) this.record(action,"applied",at,"hd0",j.key);
       this.next=attentionDeadline(at,this.idleUntil(at),this.dwelling.current?.end,reading);
@@ -341,7 +348,7 @@ export class ActorRuntime {
       return turn.contact && answer.speech ? this.contact.accept(this,turn,answer,clock) : "ok";
     }
     if (turn.kind==="timer") {
-      if (!turn.receipt) perception.remember(this.sight,perception.snapshot(this.habitat));
+      if (!turn.receipt) perception.remember(this.sight,this.#snapshot());
       reflection.remember(this,turn,clock(),answer);
     }
     return turn.contact ? this.contact.accept(this,turn,answer,clock) : "ok";

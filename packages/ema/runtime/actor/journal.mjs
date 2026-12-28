@@ -39,12 +39,13 @@ export function location(l){
     activity:one(l.activity,ACTIVITY),page:l.activity==="reading"?number(l.r.cursor.number):null};
 }
 
-export function sense(q){
+export function sense(q,library){
   // Snapshot the offer before trimming. Don't query the global layout or copy
   // the observed pages, dialogue, prior thought, skill arguments or wish text.
   const h=q.habitat, [page,row]=q.position??[];
+  const catalog=library?.key??habitat.CATALOG_KEY;
   const data={
-    ...(habitat.CATALOG_KEY?{catalog:habitat.CATALOG_KEY}:{}),
+    ...(catalog?{catalog}:{}),
     contact:one(q.contact,["near","beside","voice","arrival","room"]),
     at:one(h.at,PLACES),hand:book(h.hand),
     near:list(h.near,11).map(v=>({book:book(v.id),zone:one(v.zone,zones),take:v.canTake===true})),
@@ -269,7 +270,7 @@ export class Journal {
   }
 
   offered(l,q){
-    this.data.sense=sense(q);
+    this.data.sense=sense(q,l.library);
     for(const [key,row] of Object.entries(q.onMind??{}).slice(0,5)){
       this.data.recall.push(recall(row));
       // Edition identifiers are only needed in RAM, to recognize resumption.

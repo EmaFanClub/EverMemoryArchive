@@ -14,6 +14,7 @@ export class Scene {
   constructor(directory, now, opts) {
     Object.assign(this, physical, {since:Math.floor(now),history:[]});
     this.r = new Room(join(directory,"reader"),opts);
+    this.catalog = opts.library?.catalog ?? h.CATALOG;
     this.can_browse = typeof opts.bili==="function";
     const item=this.r.tab.links.find(x=>x.op==="bili");
     if (item) item.by="Penguin  /  只读";
@@ -24,7 +25,7 @@ export class Scene {
 
   static async open(directory, now, saved, opts={fetch:null,book:new Book("","","","","","\n")}) {
     const scene = new Scene(directory,now,opts);
-    if (saved) await scene.restore(saved,now);
+    if (saved) await scene.restore(saved,now,opts.library);
     d.finish(scene,now);
     return scene;
   }
@@ -34,8 +35,8 @@ export class Scene {
   get dwelling() { return this.world.parts.dwelling; }
   set dwelling(dwelling) { this.world.parts.dwelling=dwelling; }
 
-  async restore(saved,now) {
-    this.catalogChanged=h.reconcile(saved);
+  async restore(saved,now,library) {
+    this.catalogChanged=h.reconcile(saved,library?.key);
     this.world.restore(saved);
     d.validate(this.dwelling,now,this.habitat.hand!=null);
     for (const k of [...Object.keys(physical),"since"]) if (Object.hasOwn(saved,k)) this[k]=saved[k];
@@ -44,15 +45,15 @@ export class Scene {
     if (saved.tab) r.tab=saved.tab;
     if (!saved.habitat && this.activity==="browsing") this.habitat.at="desk";
     h.upgrade(this.habitat);
-    h.validate(this.habitat);
+    h.validate(this.habitat,this.catalog);
     // A returned volume may not be mounted again until long after startup.
-    for (const {id,version} of h.CATALOG) {
+    for (const {id,version} of this.catalog) {
       const mark=this.habitat.marks[id];
-      if (mark?.version===version) r.recovery.set(h.printed(id).edition,mark);
+      if (mark?.version===version) r.recovery.set(h.printed(id,this.catalog).edition,mark);
     }
     const point={at:saved.at,clock:saved.clock,end:saved.end};
     if (this.habitat.mounted!=null) {
-      const b=h.printed(this.habitat.mounted);
+      const b=h.printed(this.habitat.mounted,this.catalog);
       if (b.edition!==saved.edition) throw Error("room edition mismatch");
       if (!this.habitat.marks[this.habitat.mounted]) r.recovery.set(b.edition,point);
       r.mount(b);
@@ -116,7 +117,7 @@ export class Scene {
   }
 
   moveBook(req) {
-    this.habitat=h.relocate(this.habitat,req);
+    this.habitat=h.relocate(this.habitat,req,this.catalog);
     return this.habitat.layout;
   }
 
