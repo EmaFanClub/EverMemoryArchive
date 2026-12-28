@@ -60,7 +60,7 @@ test("Reference attribution: a rename, an edit, a deletion and a new page in an 
   };
   const first = "docs/reference/旧名.md", now = "docs/reference/新名.md", extra = "docs/reference/new.md";
   const code = "packages/demo.ts";
-  const manual = "# 手册\n说明一\n说明二\n说明三\n说明四\n说明五\n说明六\n说明七\n说明八\n说明九\n旧路径 /home/fixture/local\n";
+  const manual = "# 手册\n说明一\n说明二\n说明三\n说明四\n说明五\n说明六\n说明七\n说明八\n说明九\n旧路径 /home/user/local\n";
   write(first, manual);
   write(code, "export const title = '最初';\n");
   const base = checkpoint("原始版本，参见 #11");
@@ -92,8 +92,8 @@ test("Reference attribution: a rename, an edit, a deletion and a new page in an 
   assert.equal(site.rows.now[0].sha, base);
   assert.equal(site.rows.now[0].hunk, undefined);
   assert.match(site.hunks[site.rows.now[1].hunk], /-说明二\n\+已提交/);
-  assert.doesNotMatch(JSON.stringify(site), /fixture\/local|new\.md/);
-  write(now, edited.replace("说明三", "工作树").replace("旧路径 /home/fixture/local\n", ""));
+  assert.doesNotMatch(JSON.stringify(site), /user\/local|new\.md/);
+  write(now, edited.replace("说明三", "工作树").replace("旧路径 /home/user/local\n", ""));
   write("scripts/aux.mjs", "export const n = 1;");
   write(".env", "not-a-source-file");
   inputs.set("extra", [[extra, 2, "手册"]]);
