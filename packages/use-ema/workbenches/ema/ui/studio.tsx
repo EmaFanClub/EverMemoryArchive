@@ -27,7 +27,7 @@ function Header({ actions }: { actions: StudioActions }) {
           </IconButton>
         </div>
         <Button id="pick-teacher" className="rail-item" variant="ghost" aria-current="true"
-          leading={<AgentAvatar id="ema-teacher" fallbackName="Ema" size={24} />}>
+          leading={<AgentAvatar id="ema-teacher" size={24} />}>
           <span>Ema</span>
           <small>老师</small>
         </Button>
@@ -141,7 +141,7 @@ function mountRoster(): StudioView["renderRoster"] {
         data-persona-id={quick ? undefined : id} aria-current={quick ? undefined : current}
         aria-label={quick ? "与" + name + "对话" : undefined} onClick={() => choose(id)}
         leading={<AgentAvatar id={id} src={avatar?.startsWith("data:image/") ? avatar : undefined}
-          fallbackName={label} size={quick ? 20 : 24} />}>
+          size={quick ? 20 : 24} />}>
         <span className="truncate">{label}</span>
       </Button>;
     flushSync(() => {

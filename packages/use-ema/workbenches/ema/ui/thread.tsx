@@ -185,17 +185,23 @@ export function renderThread(rows: readonly TeacherRow[], link?: StudioLink, pro
 type CompanionProps = CompanionRow & { actorId: string; name: string; avatar?: string; toggleOs(id: string): void };
 
 const Companion = memo(function Companion(props: CompanionProps) {
-  if (props.kind === "incoming") return <div className="msg-row incoming">
-    <UserAvatar userId={props.author} size={30} className="msg-avatar" />
-    <div className="msg-content">
-      <Text variant="label" className="msg-speaker">{props.source} · <bdi>{props.author}</bdi></Text>
-      <Body text={props.text} />
-    </div>
-  </div>;
+  if (props.kind === "incoming") {
+    // Penguin 0.2.20 requires userId; newer avatars use only the layout props.
+    const sender: Parameters<typeof UserAvatar>[0] & { userId: string } = {
+      userId: props.author, size: 30, className: "msg-avatar",
+    };
+    return <div className="msg-row incoming">
+      <UserAvatar {...sender} />
+      <div className="msg-content">
+        <Text variant="label" className="msg-speaker">{props.source} · <bdi>{props.author}</bdi></Text>
+        <Body text={props.text} />
+      </div>
+    </div>;
+  }
   const { kind, id, text, receipt, hasOs, os, voice, actorId, name, avatar, toggleOs } = props;
   if (kind === "user") return <User text={text} />;
   return <div className="msg-row companion">
-    <AgentAvatar id={actorId} src={avatar} fallbackName={name} size={30} className="msg-avatar" />
+    <AgentAvatar id={actorId} src={avatar} size={30} className="msg-avatar" />
     <div className="msg-content">
       <div className="msg-meta">
         <Text variant="label" className="msg-speaker">{name}</Text>

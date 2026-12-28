@@ -47,7 +47,7 @@ export function StudioMenu({ mode, actions }: { mode: "modify" | "view"; actions
         <MenuLabel>选择伙伴</MenuLabel>
         {people.map(p => <MenuItem key={p.id} label={p.label}
           description={people.some(other => other.id !== p.id && other.label === p.label) ? p.id : undefined}
-          glyph={<AgentAvatar id={p.id} fallbackName={p.label} size={22}
+          glyph={<AgentAvatar id={p.id} size={22}
             src={p.avatar?.startsWith("data:image/") ? p.avatar : undefined} />}
           onSelect={() => run(pick.action, p.id)} />)}
       </> : view ? <>
