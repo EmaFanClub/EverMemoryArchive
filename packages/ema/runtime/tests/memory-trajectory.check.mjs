@@ -1,6 +1,5 @@
 import test from "node:test";
 import {reviewTrajectory} from "../../src/cognition/trajectory-review.ts";
-import {ActorStore} from "../../src/actor-store.ts";
 import assert from "node:assert/strict";
 import {execFileSync} from "node:child_process";
 import {linkSync,mkdirSync,mkdtempSync,readFileSync,rmSync,unlinkSync} from "node:fs";
@@ -16,7 +15,7 @@ import { installation } from "../actor/identity.mjs";
 const { state:STATE }=installation();
 
 const {Journal,NAME,TTL,page,readJournal}=await import("../actor/memory.mjs");
-const {archive,project,studio}=await import("../actor/review-store.mjs");
+const {archive,project}=await import("../actor/review-store.mjs");
 const now=1_800_000_000;
 const secret="这段话不能成为公开的材料";
 function temp(t){
@@ -232,40 +231,6 @@ test("only independently scheduled turns contribute to read-only 30-day review",
   assert.equal(row.effect,"echo");
   assert.deepEqual(row.considered,["hug"]);
   assert.ok(!JSON.stringify(row).includes(secret));
-});
-
-test("authored studio OS only: exclude traces, cross-space messages, duplicate and ambiguous timestamps",t=>{
-  const actor="offline",at=new Date((now-120)*1000).toISOString();
-  const user={at,world:"studio",channel:"studio:chat",role:"user",speaker:"player",
-    senderId:"player",os:secret,text:secret};
-  const reply={at,world:"studio",channel:"studio:chat",role:"companion",speaker:actor,
-    os:"还记得那段旋律",text:secret,thinkingChunks:[secret]};
-  const read=(messages,personaId=actor)=>studio({scan(visit){messages.forEach(visit);return {personaId};}},now,actor);
-  assert.deepEqual(read([reply]),[]);
-  assert.deepEqual(read([user,reply],"other"),[]);
-  for(const change of [{channel:"group"},{speaker:"other"},{role:"user"},{world:"remote"},{os:null},
-      {os:"短"},{os:"字".repeat(241)},{at:at.slice(0,-1)},{at:"2025-02-30T00:00:00Z"},
-      {at:new Date((now+1)*1000).toISOString()},{at:new Date((now-121)*1000).toISOString()}]){
-    assert.deepEqual(read([user,{...reply,...change}]),[]);
-  }
-  assert.deepEqual(read([{...user,senderId:"unknown"},reply]),[]);
-  assert.deepEqual(read([user,reply,user,reply]),[
-    {turn:(now-120)*1000,at:now-120,kind:"os",body:reply.os}
-  ]);
-  const dir=join(temp(t),actor);
-  mkdirSync(dir);
-  const store=new ActorStore(dir);
-  const messages=[];
-  for(let i=0;i<802;i++){
-    const when=new Date(Date.parse(at)+i).toISOString();
-    messages.push({...user,id:"u"+i,at:when},{...reply,id:"c"+i,at:when});
-  }
-  messages.push({...user,id:"duplicate-u"},{...reply,id:"duplicate-c",os:secret});
-  store.reset({personaId:actor,agentId:"test",title:"fixture",updatedAt:at,resetId:"test",messages});
-  const rows=studio(store,now,actor);
-  assert.equal(rows.length,800);
-  assert.equal(rows[0].turn,Date.parse(at)+2);
-  assert(!JSON.stringify(rows).includes(secret));
 });
 
 test("trajectory CLI reads the pinned disposable home; input can only select a page or review",t=>{

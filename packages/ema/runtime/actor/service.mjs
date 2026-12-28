@@ -328,10 +328,8 @@ export class ActorRuntime {
   async performWorld(step,clock) {
     const turn=this.turn, j=this.journal, now=clock();
     const {serial,revision}=turn, {id,action,to,index,untilEnd,target}=step;
-    if (turn.receipt) {
-      turn.receipt=turn.memory=undefined;
-      j.safe(j.advance,this,now,step);
-    } else j.safe(j.selected,step);
+    turn.receipt=turn.memory=undefined;
+    j.safe(j.selected,step,this,now);
     const before=this.#snapshot();
     const memory=lingering.capture(this,turn.q.onMind,now,step);
     const {stage,reading,execution}=await this.command({op:"perform",req:{action,to,index,untilEnd,target,revision},serial,key:j.key},now);

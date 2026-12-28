@@ -51,6 +51,18 @@ test("Inspector reports offered vs acknowledged, suppresses private text and unk
   assert.equal(readTrajectory(batch),null);
 });
 
+test("paired Room still reads earlier topic labels without displaying private text",()=>{
+  const at=1800000000,topic="音乐欣赏";
+  const report=readLongReview({v:1,days:30,at,
+    rows:[{turn:1,at:at-86400,action:"music",result:"completed"}],
+    studio:[{turn:200,at}],observations:[
+      {turn:1,topic,body:"secret"},{turn:200,topic,os:"secret"},{turn:201,topic}
+    ]},7,at);
+  assert.deepEqual(report.interests.map(t=>[t.label,t.days,t.count]),[[topic,2,2]]);
+  assert.deepEqual(report.interests[0].examples.map(e=>e.world),["studio","hd0"]);
+  assert.ok(!JSON.stringify(report).includes("secret"));
+});
+
 test("long review separates a display receipt, a cancelled plan, and a later unrelated choice",()=>{
   const at=1800000000,detail={phase:"prepare",cause:"withdrawn"};
   const batch={v:1,days:30,at,rows:[{turn:2,at,action:"rest",result:"applied",

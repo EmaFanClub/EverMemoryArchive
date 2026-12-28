@@ -152,69 +152,55 @@ export function copies(text,value){
   return false;
 }
 
-// An optional first-person impression belongs to the experience actually
-// in view. Never ask for source ids, ratings or edits, or infer a target
-// from words. Ambiguous multi-event recollections stay unanchored.
-export function accept(l,q,os,turn) {
-  const packet=q.review;
-  if (!packet) return;
-  const ids=new Set(packet.events.map(e=>e.id));
-  const text=lingering.safe(os);
-  const unique=text && !copies(text,[q.lines,q.items,q.onMind,q.previous,packet]) &&
-    !copies(text,l.r.spanText??l.r.span()) && !l.retrospect.memories.some(m=>m.feeling===text);
-  return {ids,used:unique?[...ids]:[],text:unique?text:null,previous:packet.previous?.id,turn};
-}
-
 const wishKey=revision=>"w"+revision.toString(16);
 
-export function commit(l,proposal,now,q){
-  // Only evidence metadata may cross to the journal, never the feeling.
-  const state=l.retrospect=clean(l.retrospect,now,l.library);
+export function remember(l,turn,at,{speech,note}={}) {
+  const {q}=turn, {review}=q;
+  const visible=[q.lines,q.items,q.onMind,review,q.previous];
+  if (note && copies(note,[visible,speech || null])) note=undefined;
+  const used=lingering.impress(l,turn.memory,note,at);
+  if (turn.recalled) l.associations=turn.recalled;
+  const text=review&&!used&&lingering.safe(note);
+  const unique=text && (text===note||!copies(text,visible)) &&
+    !copies(text,l.r.spanText??l.r.span()) && !l.retrospect.memories.some(m=>m.feeling===text);
+
+  const state=l.retrospect=clean(l.retrospect,at,l.library);
   const memories=state.memories;
   const wishes=memories.filter(m=>m.turn&&m.wishRevision&&
     Object.hasOwn(q.onMind??{},wishKey(m.wishRevision))).map(m=>m.turn);
-  if(!proposal&&!wishes.length)return null;
-  const info={events:[],feeling:false,wish:false,prior:null,effect:null,wishes};
-  if(!proposal)return info;
+  if(!review&&!wishes.length)return;
 
-  const p=proposal, selected=state.events.filter(e=>p.ids.has(e.id));
-  if(selected.length){
+  const ids=new Set(review?.events.map(e=>e.id));
+  const selected=state.events.filter(e=>ids.has(e.id));
+  const confirmed=new Set(selected.map(e=>e.id));
+  if(confirmed.size){
     // Declining a review is not a retry. Unselected material ages out too.
-    const cutoff=Math.max(...selected.map(e=>e.id));
+    const cutoff=Math.max(...confirmed);
     state.events=state.events.filter(e=>e.id>cutoff);
   }
-  for(const m of [...memories]){
-    if(m.id!==p.previous)continue;
+  let prior=null;
+  for(const m of memories){
+    if(m.id!==review?.previous?.id)continue;
     if(m.offered)m.returned=true;
     m.offered=true;
-    info.prior=m.turn;
-    info.effect="offered";
+    prior=m;
   }
-  const accepted=!!p.text&&number(state.seq+1)&&p.used.length>0&&
-    p.used.every(id=>selected.some(e=>e.id===id));
-  info.events=selected.map(({source,action,status,at,turn,id})=>({
-    source,action,status,at,turn,used:accepted&&p.used.includes(id)
-  }));
+  // All offered events must still be present. Only a single completed
+  // experience can supply an anchor; never infer one from the words.
+  const accepted=!!unique&&number(state.seq+1)&&ids.size>0&&confirmed.size===ids.size;
   if(accepted){
-    const cue=selected.find(e=>e.id===p.used[0]).action;
-    const m={id:++state.seq,at:Math.trunc(now),turn:p.turn,feeling:p.text,offered:false,cue};
-    if (p.used.length===1) for(const e of selected){
-      if(!p.used.includes(e.id)||e.status!=="completed")continue;
-      const anchor=effect(e.action);
+    const cue=selected.find(e=>e.id===review.events[0].id).action;
+    const m={id:++state.seq,at:Math.trunc(at),turn:l.journal.key,feeling:text,offered:false,cue};
+    if (ids.size===1) for(const e of selected){
+      const anchor=e.status==="completed"&&effect(e.action);
       if(anchor){m.anchor=anchor;break;}
     }
-    info.feeling=true;
     memories.push(m);
     if(memories.length>3)memories.shift();
   }
-  return info;
-}
-
-export function remember(l,turn,at,{speech,note}={}) {
-  const {q}=turn;
-  if (note && copies(note,[q.lines,q.items,q.onMind,q.review,q.previous,speech || null])) note=undefined;
-  const used=lingering.impress(l,turn.memory,note,at);
-  if (turn.recalled) l.associations=turn.recalled;
-  const info=commit(l,accept(l,q,used?undefined:note,l.journal.key),at,q);
-  if (info) l.journal.safe(l.journal.reviewed,info);
+  // Only evidence metadata may cross to the journal, never the feeling.
+  l.journal.safe(l.journal.reviewed,{
+    events:selected.map(({source,action,status,at,turn})=>({source,action,status,at,turn,used:accepted})),
+    feeling:accepted,wish:false,prior:prior?.turn??null,effect:prior?"offered":null,wishes
+  });
 }

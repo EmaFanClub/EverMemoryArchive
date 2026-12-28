@@ -43,7 +43,7 @@ Penguin 宿主内的 [`ActorHost`](../../packages/use-ema/src/services/actor-hos
 
 1. **只读时**，没有新库的角色仍读 `chat-session.json`，查[私聊回执](storage.md#私聊回执与重试)时兼容 `.turns/receipts.sqlite` 和更早的单条文件 `.turns/<摘要>`。看历史、查状态不会触发迁移。
 2. **首次写入时**，先在同目录的临时库 `.actor-<UUID>.sqlite` 中用一个事务[导入会话、消息和回执](../../packages/ema/src/actor-store.ts#L296)。旧回执同号同指纹时以单条文件为准，指纹冲突则中止。提交并关闭后用硬链接发布为 `actor.sqlite`，不覆盖已有库。新请求另行提交。
-3. **切换后**，只认 `actor.sqlite`。[独立运行时](../../packages/ema/runtime/actor/review-store.mjs#L172)与[配对的 Room](../../scripts/expression/room/server/studio.mjs#L303) 也遵循这一规则。旧档保留，但不会随新消息、回执或重置而更新。不要删库让旧档重新生效。
+3. **切换后**，只认 `actor.sqlite`。[配对的 Room](../../scripts/expression/room/server/studio.mjs#L303) 也遵循这一规则。旧档保留，但不会随新消息、回执或重置而更新。不要删库让旧档重新生效。
 
 **切换中断时先核对发布状态。** 发布前中断，下次写入可从旧档重试，不接续临时库。若已发布却未移除临时文件名，同一文件可能仍有两个硬链接，程序会拒绝打开。遇到这种情况、新库损坏或实例不符，须停写核对，不能回退到旧档。[事务日志的恢复](storage.md#会话与锁)另由 SQLite 处理。
 

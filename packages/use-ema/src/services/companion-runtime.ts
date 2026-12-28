@@ -439,26 +439,22 @@ export function createCompanionRuntime(deps: CompanionRuntimeDeps): CompanionRun
     return {
       allow: true,
       reason: gate.reason,
-      recordDeliveryAfterSend: (adapterMessageId?: string) => {
-        try {
-          const nowMs = Date.now();
-          scheduler.store.commitProactiveDelivery({
-            intentId: `outbound_${nowMs}`,
-            world,
-            channelId,
-            scope,
-            activityId: "outbound-proactive",
-            loopId: null,
-            mood: "calm",
-            title: "主动消息",
-            messagePreview: (req.messagePreview || "(proactive message)").slice(0, 160),
-            diaryNote: (req.messagePreview || "主动发了一条消息。").slice(0, 240),
-            adapterMessageId: adapterMessageId ?? null,
-            nowMs,
-          });
-        } catch {
-          // Non-fatal accounting error
-        }
+      recordDeliveryAfterSend: (adapterMessageId) => {
+        const nowMs = Date.now();
+        scheduler.store.commitProactiveDelivery({
+          intentId: `outbound_${nowMs}`,
+          world,
+          channelId,
+          scope,
+          activityId: "outbound-proactive",
+          loopId: null,
+          mood: "calm",
+          title: "主动消息",
+          messagePreview: (req.messagePreview || "(proactive message)").slice(0, 160),
+          diaryNote: (req.messagePreview || "主动发了一条消息。").slice(0, 240),
+          adapterMessageId,
+          nowMs,
+        });
       },
     };
   };

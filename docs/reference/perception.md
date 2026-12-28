@@ -4,7 +4,7 @@
 
 ## 现场与见证
 
-角色在[定时观察前](../../packages/ema/runtime/actor/service.mjs#L464)向[居住世界](world.md)取得一份现场快照。即使房间页面没有打开，[居住世界也会主动送回](../../packages/ema/runtime/hd0/world.mjs#L80)阅读进度和动作完成的结果。角色并不持续订阅所有世界的每次变化。
+角色在[定时观察前](../../packages/ema/runtime/actor/service.mjs#L462)向[居住世界](world.md)取得一份现场快照。即使房间页面没有打开，[居住世界也会主动送回](../../packages/ema/runtime/hd0/world.mjs#L80)阅读进度和动作完成的结果。角色并不持续订阅所有世界的每次变化。
 
 **现场快照交给角色本人。** 她读到了哪一页是现场事实，手机能否使用则影响[可以怎样联系群友](attention.md#观察范围与联系权限)。收到 QQ 来信时，她也能参考自己的[当前活动摘要](world.md#qq-来信与主动联系)。来信的人不会因此获得查看房间的权限。
 

@@ -1,7 +1,8 @@
 // This is the wire allowlist, shared at both ends of the room connection.
 // It is not a grant or a source of actions.
 
-export const faults = ['setup','stream','format','auth','quota','rate','upstream','request','timeout','connection','usage','action','transport','budget_limit'];
+export const turnFaults = ['setup','stream','format','auth','quota','rate','upstream','request','timeout','connection','usage','action','transport'];
+export const faults = [...turnFaults,'budget_limit'];
 export const transient = ["timeout","connection","transport","upstream","stream","budget_limit"];
 export const pulseObjects=["tea","dishes","lamp","curtain","rack","cooler","plant.living","plant.shelf","plant.desk","plant.balcony"];
 export const pulsePhases=["batch","busy","routine","cooldown","thinking","failed","judged","expired","limited"];

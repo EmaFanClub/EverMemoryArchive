@@ -2,7 +2,7 @@ import {planEvidence} from "../../../../packages/ema/src/action-plan.ts";
 import { courseEvidence, reviewTrajectory } from "../../../../packages/ema/src/cognition/trajectory-review.ts";
 import { residentIdentity, residentNode } from "./identity.mjs";
 import {hd0Local,hd0Labels,hd0Catalog,hd0JournalActions as actions,hd0Durations} from "../../../../packages/ema/src/worlds/hd0-actions.ts";
-import {pulseObjects,readExecution} from "../../../../packages/ema/src/worlds/hd0-view.ts";
+import {pulseObjects,readExecution,turnFaults} from "../../../../packages/ema/src/worlds/hd0-view.ts";
 import {spawn} from 'node:child_process';
 import {residentCommand} from './resident.mjs';
 import {placeLabel} from '../scene/resident-state.mjs';
@@ -22,8 +22,7 @@ const place=code(Object.keys(placeLabel));
 const zone=code(['shelf','night','table','tray','sofa']);
 const act=code(actions), actionIds=new Set(actions);
 const num=nullable(nat),epoch=x=>nat(x,4102444800),time=nullable(epoch);
-const fault=nullable(code(['setup','stream','format','auth','quota','rate','upstream','request','timeout',
-  'connection','usage','action','transport']));
+const fault=nullable(code(turnFaults));
 const where=x=>({at:place(x.at),hand:hand(x.hand),revision:nat(x.revision),page:num(x.page),
   activity:code(['reading','resting','browsing'])(x.activity)});
 const near=x=>({book:book(x.book),zone:zone(x.zone),take:bit(x.take)});

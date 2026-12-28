@@ -153,9 +153,9 @@ function retainRoom(old,events,asOf){
   }
 }
 
-// Pure evidence projection. A prior export can preserve exact room receipts
-// but can never inject a World row or change the source binding.
-export function timeline(rows,retrospect,now,binding,old=null){
+// Current World events come only from the journal. A prior export can
+// preserve exact Room receipts and already imported legacy ids.
+export function timeline(rows,retrospect,now,binding,old=null,legacy=0){
   const asOf=Math.trunc(now*1000),room=roomEvents(retrospect,asOf);
   if(old){
     if(!matches(old,binding))return null;
@@ -177,6 +177,13 @@ export function timeline(rows,retrospect,now,binding,old=null){
   }));
   events.push(...room.values());
   events.sort((a,b)=>a.at-b.at||(a.id<b.id?-1:a.id>b.id?1:0));
+  // Imported IDs are disjoint from hd0: and room:. Keep legacy ties last
+  // and apply the retention limit once, after all sources have contributed.
+  if(legacy && old){
+    for(const {actor,space,source,...e} of readEpisodeFeed(old,binding,asOf)?.events??[])
+      if(e.world==="life"&&/^life:\d{1,14}$/.test(e.id)&&Number(e.id.slice(5))<=legacy)events.push(e);
+    events.sort((a,b)=>a.at-b.at);
+  }
   return {...binding,asOf,events:events.slice(-EVENT_LIMIT),
     truncated:recent.length>EVENT_LIMIT||events.length>EVENT_LIMIT};
 }
@@ -212,18 +219,7 @@ function continuous(l,now,root,bound){
   const data=readJournal(l.home,0,db=>{
     const rows=db.prepare(`SELECT id,started,status,packet FROM rounds
       WHERE started>? AND started<=?`).iterate(end-EVENT_WINDOW-13*3600,end);
-    const data=timeline(rows,l.retrospect,now,binding,old);
-    if(l.legacy && old){
-      const prior=readEpisodeFeed(old,binding,data.asOf)?.events??[];
-      const existing=new Set(data.events.map(e=>e.id));
-      for(const {actor,space,source,...e} of prior)
-        if(!existing.has(e.id)&&e.world==="life"&&/^life:\d{1,14}$/.test(e.id)&&Number(e.id.slice(5))<=l.legacy)
-          data.events.push(e);
-      data.events.sort((a,b)=>a.at-b.at);
-      data.truncated ||= data.events.length>EVENT_LIMIT;
-      data.events=data.events.slice(-EVENT_LIMIT);
-    }
-    return data;
+    return timeline(rows,l.retrospect,now,binding,old,l.legacy);
   });
   if(Buffer.byteLength(JSON.stringify(data))>EVENT_BYTES||!equal(boundTo(l,root),bound))return;
   save(side,data);

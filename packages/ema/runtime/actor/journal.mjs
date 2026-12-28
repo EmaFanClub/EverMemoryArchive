@@ -4,8 +4,8 @@ import {planEvidence} from "../../src/action-plan.ts";
 import {chmodSync, closeSync, lstatSync, openSync} from "node:fs";
 import {join} from "node:path";
 import {DatabaseSync} from "node:sqlite";
-import {hd0Local,hd0JournalActions,hd0Durations} from "../../src/worlds/hd0-actions.ts";
-import {placeLabel,readExecution} from "../../src/worlds/hd0-view.ts";
+import {hd0Local,hd0JournalActions,hd0Durations,hd0Social,hd0Gestures,hd0Company} from "../../src/worlds/hd0-actions.ts";
+import {placeLabel,pulseObjects,readExecution,turnFaults as FAULTS} from "../../src/worlds/hd0-view.ts";
 import {record} from "../io.mjs";
 import {habitat} from "../hd0/reading.mjs";
 
@@ -15,13 +15,9 @@ export const ACTIVITY=["reading","resting","browsing"];
 export const ACTIONS=hd0JournalActions;
 export const LOCAL=hd0Local.map(d=>d.id);
 export const CLOSE=["hug","pat","kiss"];
-export const ROOM=[...CLOSE,...LOCAL,"look","nod","tilt","smile","wave","sit_with","read_with",
-  "listen_with","tea","leave","invite","pillow","tv","web_with","game_with","meal_with","sleep_with"];
-export const FAULTS=["setup","stream","format","auth","quota","rate","upstream","request",
-  "timeout","connection","usage","action","transport"];
+export const ROOM=[...hd0Social,...hd0Local,...hd0Gestures,...hd0Company].map(d=>d.id);
+export {FAULTS};
 const zones=["shelf","table","night","tray","sofa"];
-const objects=["tea","lamp","curtain","dishes","rack","cooler",
-  "plant.living","plant.shelf","plant.balcony","plant.desk"];
 const causes=["delivery","concern","experience"];
 const triggers=["timer","retry","visit","call","ambient","studio","invitation"];
 const statuses=["running","deferred","blocked","ok","budget","interrupted","expired","failed"];
@@ -56,7 +52,7 @@ export function sense(q,library){
     page:number(page),row:number(row)
   };
   if(q.nearbyChanges?.length){
-    data.ambient=list(q.nearbyChanges,4).filter(x=>one(x.object,objects)&&number(x.count,15))
+    data.ambient=list(q.nearbyChanges,4).filter(x=>one(x.object,pulseObjects)&&number(x.count,15))
       .map(({object,count,via})=>({object,count,...(via?.length?{via:pick(causes,via)}:{})}));
   }
   return data;
@@ -285,13 +281,6 @@ export class Journal {
     this.insert(l,now,trigger,source?now:l.next);
   }
 
-  // The tool menu changed, not the observation. Start directly in execution
-  // without inventing a second model request or showing more memories.
-  advance(l,now,plan){
-    if(this.key==null)return;
-    this.insert(l,now,this.data.trigger,now,choice(plan));
-  }
-
   insert(l,now,trigger,due,plan=null){
     this.key=null;
     this.refs=[];
@@ -380,8 +369,10 @@ export class Journal {
       effect:one(meta.effect,["offered","echo","release"]),wishes:list(meta.wishes,3).filter(v=>number(v))};
   }
 
-  selected(plan){
-    if(!this.data)return;
+  selected(plan,l,now){
+    if(this.key==null)return;
+    // A prior receipt needs its own row, not a second observation.
+    if(this.data.execution)return this.insert(l,now,this.data.trigger,now,choice(plan));
     this.data.plan=choice(plan);
     this.checkpoint("execute");
   }

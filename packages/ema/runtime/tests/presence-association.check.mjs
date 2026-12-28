@@ -125,9 +125,11 @@ for (const kind of ["completed","cancelled","released"])
   test("An association requires a cited, completed, unreleased experience: "+kind, () => withRoom(async r => {
     const {l} = r;
     reflection.record(l,"curtain_close",kind === "cancelled" ? "cancelled" : "completed",T,"home");
-    const [{id}] = l.retrospect.events;
-    const proposal = {ids:new Set([id]),used:[id],effect:null,previous:null,text:"这件小事我记下了",turn:12};
-    reflection.commit(l,proposal,T+2,{onMind:{}});
+    const q = {onMind:{}};
+    l.journal.begin(l,T+2);
+    reflection.offer(l,q,T+2);
+    reflection.remember(l,{q},T+2,{note:"这件小事我记下了"});
+    l.journal.finish(l,T+2,"ok");
     if (kind === "released") {
       l.retrospect.memories=[];
     }

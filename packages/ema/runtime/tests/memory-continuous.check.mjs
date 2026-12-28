@@ -15,7 +15,7 @@ const { actor:ACTOR, persona:PERSONA, state:STATE }=installation();
 
 const {continuity:c,reflection:r,Journal,readJournal}=await import("../actor/memory.mjs");
 const {Room,fixtureBook}=await import("../hd0/reading.mjs");
-const {materials}=await import("../actor/review-store.mjs");
+const {archive}=await import("../actor/review-store.mjs");
 const now=1_800_000_000,cutoff=now-c.EVENT_WINDOW;
 const binding={v:1,actor:ACTOR,space:"studio:chat",source:digest("fixture")};
 function temp(t){
@@ -276,12 +276,12 @@ test("only an owned, bound private space receives projections; busy journal neve
   assert.deepEqual(scene,{glance:[g.begin,g.until,0]});
   assert.ok(!c.respond_in_bed(l,scene,now,root));
   assert.ok(c.respond_in_bed(l,{},now+10,root));
-  const facts=[{turn:1,at:now-1,action:"read"}],anchors=new Map([[1,[2,now]]]);
+  const history=archive(home,now);
   save(join(home,"resume.json"),{lingering:{w2:{kind:"wish",born:now,text:"fixture wish"}},
     memo:{at:now,text:"fixture note"},retrospect:{memories:[{turn:1,at:now,feeling:"fixture feeling"}]}});
-  assert.deepEqual(materials(home,root,now,facts,anchors).map(x=>x.kind),["wish","note","feeling"]);
+  assert.deepEqual(archive(home,now),history);
   unlinkSync(grant);
-  assert.deepEqual(materials(home,root,now,facts,anchors),[]);
+  assert.deepEqual(archive(home,now),history);
   assert.ok(!publish(now+400));
   save(grant,good);
   writeFileSync(side,"{");

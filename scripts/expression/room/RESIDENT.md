@@ -66,11 +66,11 @@ room may change between the start of an attempt and its receipt. A planned
 time is not a guarantee, especially with an end-of-spread trigger.
 
 The resident is the only writer of state/trajectory.sqlite, independent of
-resume.json, book placement and persona memory. One observation has
-one id (not the successful decision revision). Checkpoints mark reservation,
-observation before the Actor Session, the selected command before execution and
-the resulting state after persistence. A loss of service leaves the result
-unconfirmed; startup marks unfinished rows interrupted, without replay. An
+resume.json, book placement and persona memory. Each action has an id.
+Each step refers to the first id of its turn. The journal records reservation,
+observation, the selected command before execution and
+the resulting state after persistence. A stored receipt survives interruption;
+startup closes unfinished turns without replaying their actions. An
 unavailable recorder must not prevent an action. No synthetic backfill.
 
 - 感知: only the local observations offered, including visible book ids,

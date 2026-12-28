@@ -147,11 +147,11 @@ test("one subsequent association requires the original cue; a different action c
   assert.equal(x.calls,5);
 }));
 
-test("schema recovery, bounded samples, copy rejection, and only unambiguous completed effects create anchors",()=>{
+test("schema recovery, bounded samples, copy rejection, and only unambiguous completed effects create anchors",()=>live(async x=>{
   loadLibrary();
-  const now=1_800_000_000;
-  const l={habitat:{at:"desk",revision:9,hand:0},retrospect:r.clean({},now),
-    r:{span:()=>"这里只是本次可见的书页片段"},lingering:{},persist(){}};
+  const now=1_800_000_000, {journal}=x.l;
+  const l={journal,habitat:{at:"desk",revision:9,hand:0},retrospect:r.clean({},now),
+    r:{span:()=>"这里只是本次可见的书页片段"}};
   assert.ok(!r.record(l,"cook","started",now,"home"));
   assert.ok(r.record(l,"cook","completed",now-1,"home",1));
   assert.ok(r.record(l,"brew","completed",now,"home",2));
@@ -163,14 +163,21 @@ test("schema recovery, bounded samples, copy rejection, and only unambiguous com
   assert.deepEqual(q.review.events.map(e=>e.action),["cook","brew","rest","next"]);
   assert.equal(q.review.events.at(-1).book,0);
   assert.ok(q.review.events.at(-1).title);
-  for(const text of ["纸上写着第一片叶子","只是本次可见的书页片段","https://fixture"]){
-    assert.equal(r.accept(l,q,text,3).text,null);
+  journal.begin(x.l,now);
+  for(const note of ["纸上写着第一片叶子"," 叶子 ","只是本次可见的书页片段","https://fixture",{refs:[2],feeling}]){
+    const trial={...l};
+    r.remember(trial,{q},now,{note});
+    assert.deepEqual(trial.retrospect.memories,[]);
   }
-  assert.ok(!r.accept(l,q,{refs:[2],feeling},3).text);
+  const expired={...l};
+  r.remember(expired,{q},now+r.DAY-1,{note:feeling});
+  assert.deepEqual(expired.retrospect.memories,[]);
   assert.ok(r.copies("前𠮷甲乙丙丁戊己庚后","另𠮷甲乙丙丁戊己庚一"));
   assert.ok(!r.copies("前𠮷甲乙丙丁戊己后","另𠮷甲乙丙丁戊己一"));
   q.review.events=q.review.events.filter(e=>e.action==="brew");
-  const info=r.commit(l,r.accept(l,q,feeling,3),now,q);
+  r.remember(l,{q},now,{note:feeling});
+  journal.finish(x.l,now,"ok");
+  const info=page(x.l.home,now).rows[0].review;
   assert.equal(l.retrospect.memories[0].anchor,"tea");
   assert.equal(l.retrospect.memories[0].cue,"brew");
   assert.deepEqual(info.events.map(e=>e.used),[true]);
@@ -184,4 +191,4 @@ test("schema recovery, bounded samples, copy rejection, and only unambiguous com
   assert.equal(restored.memories.length,1);
   assert.ok(!Object.hasOwn(restored.memories[0],"body"));
   assert.deepEqual(r.clean(restored,now+3*r.DAY).memories,[]);
-});
+}));

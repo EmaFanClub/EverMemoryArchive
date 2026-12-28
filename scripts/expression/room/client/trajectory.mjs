@@ -1,5 +1,5 @@
 import { residentLabel } from "../scene/label.mjs";
-import {hd0Local,hd0Labels,hd0Fixture,hd0Book} from "../../../../packages/ema/src/worlds/hd0-actions.ts";
+import {hd0Labels,hd0Fixture,hd0Book} from "../../../../packages/ema/src/worlds/hd0-actions.ts";
 import {traces} from "../scene/action-trace.mjs";
 import {placeLabel} from '../scene/resident-state.mjs';
 import {catalog,retired} from "../scene/editions.mjs";
@@ -362,12 +362,8 @@ const inboxStage={queued:"已入队",batched:"等候会话",session:"准备上�
   done:"本轮结束 · 无发送回执",failed:"处理失败",changed:"收件角色变化 · 未转交",unrouted:"找不到收件角色"};
 const elapsed=ms=>ms<1000?ms+" ms":ms<60000?(ms/1000).toFixed(1)+" 秒":timeSpan(Math.round(ms/1000));
 const passiveStages={observed:"旁路收到 · 未确认带入",included:"已随对话提交",contextReturned:"已带入 · 模型已返回",contextFailed:"随对话提交 · 调用失败"};
-function explainSleep(row){
-  if(!row.phone)return [];
-  return [["phone","睡眠短暂中断 · 已醒来拿起手机（回复时自动执行）"]];
-}
+const clock=t=>stamp(Math.floor(t/1000))+"."+String(t%1000).padStart(3,"0");
 function explainContext(row){
-  const clock=t=>stamp(Math.floor(t/1000))+"."+String(t%1000).padStart(3,"0");
   const steps=[clock(row.queued)+"  当时没有可用的被动回复窗口，未单独发起对话。"];
   if(row.submitted)steps.push(clock(row.submitted)+"  片段作为先前的上下文，与后来的同群来信一起提交。");
   if(row.returned)steps.push(clock(row.returned)+"  该轮模型调用返回，不代表逐条阅读或回复。");
@@ -378,9 +374,9 @@ function explainContext(row){
 }
 export function explainLetter(row){
   if(Object.hasOwn(passiveStages,row.stage))return explainContext(row);
-  const moments=[["queued","进入 EMA"],["batched","取出批次"],["session","会话就绪"],["submitted","提交模型"],...explainSleep(row),
+  const moments=[["queued","进入 EMA"],["batched","取出批次"],["session","会话就绪"],["submitted","提交模型"],
+    ["phone","睡眠短暂中断 · 已醒来拿起手机（回复时自动执行）"],
     ["returned","模型返回"],["posted","核对到同一会话的发送回执"],["closed","本轮处理结束"]];
-  const clock=t=>stamp(Math.floor(t/1000))+"."+String(t%1000).padStart(3,"0");
   const steps=moments.filter(([k])=>row[k]!=null).map(([k,v])=>clock(row[k])+"  "+v);
   const result=row.posted?(row.size>1?"本批有发送回执":"有发送回执"):inboxStage[row.stage]||"未确认";
   const detail=join(modes[row.mode],row.size>1?"合并 "+row.size+" 条":"",row.attempts>1?"第 "+row.attempts+" 次处理":"",
@@ -455,47 +451,47 @@ export function mountTrajectory(button,readPage){
   let serial=0,cursors=[],tail=0;
   const inbox=find('[data-ti=inbox]');
   inbox.hidden=!readPage.inbox;
-  inbox.onclick=()=>letterPage({before:0});
-  async function letterPage(req,stack=[0]){
+  async function request(loading,failure,read,render){
     const token=++serial;
     clear();
     inbox.disabled=review.disabled=reload.disabled=true;
-    message(req.mode?'正在保存来信设置…':'正在核对来信…');
+    message(loading);
     try{
-      const data=await readPage.inbox(req);
+      const data=await read();
       if(token!==serial||!ui.open)return;
-      if(!data||req.mode&&data.mode!==req.mode)throw Error();
-      panel.setAttribute("aria-label","来信");
-      const go=xs=>letterPage({before:xs.at(-1)},xs);
-      inboxView(panel,data,q=>letterPage(q),data.more?()=>go([...stack,data.rows.at(-1).n]):null,
-        stack.length>1?()=>go(stack.slice(0,-1)):null);
-      message('');
-      panel.hidden=false;
-      panel.focus({preventScroll:true});
+      render(data);
     }catch{
-      if(token===serial&&ui.open)message(req.mode?'无法确认设置是否保存，请重新打开来信核对。':'暂时读不到来信。这不代表她没有收到。');
+      if(token!==serial||!ui.open)return;
+      clear();
+      message(failure);
     }finally{
       if(token===serial)inbox.disabled=review.disabled=reload.disabled=false;
     }
   }
-  async function summarize(days){
-    const token=++serial;
-    clear();
-    inbox.disabled=review.disabled=reload.disabled=true;
-    message('正在核对跨日证据…');
-    try{
-      const data=await readPage.review(days);
-      if(token!==serial||!ui.open)return;
-      panel.setAttribute("aria-label","长期回顾");
-      longView(panel,data,summarize);
-      message('');
-      panel.hidden=false;
-      panel.focus({preventScroll:true});
-    }catch{
-      if(token===serial&&ui.open)message('暂时读不到长期记录。可以重试，不代表她没有这些经历。');
-    }finally{
-      if(token===serial)inbox.disabled=review.disabled=reload.disabled=false;
-    }
+  function reveal(label){
+    panel.setAttribute('aria-label',label);
+    message('');
+    panel.hidden=false;
+    panel.focus({preventScroll:true});
+  }
+  inbox.onclick=()=>letterPage({before:0});
+  function letterPage(req,stack=[0]){
+    const loading=req.mode?'正在保存来信设置…':'正在核对来信…';
+    const failure=req.mode?'无法确认设置是否保存，请重新打开来信核对。':'暂时读不到来信。这不代表她没有收到。';
+    return request(loading,failure,()=>readPage.inbox(req),data=>{
+      if(!data||req.mode&&data.mode!==req.mode)throw Error();
+      const go=xs=>letterPage({before:xs.at(-1)},xs);
+      inboxView(panel,data,letterPage,data.more?()=>go([...stack,data.rows.at(-1).n]):null,
+        stack.length>1?()=>go(stack.slice(0,-1)):null);
+      reveal('来信');
+    });
+  }
+  function summarize(days){
+    return request('正在核对跨日证据…','暂时读不到长期记录。可以重试，不代表她没有这些经历。',
+      ()=>readPage.review(days),data=>{
+        longView(panel,data,summarize);
+        reveal('长期回顾');
+      });
   }
   review.onclick=()=>summarize(30);
   let stopSight;
@@ -512,9 +508,8 @@ export function mountTrajectory(button,readPage){
   function clear(){
     stopSight?.();stopSight=null;sight.disabled=false;
     panel.setAttribute('aria-label','长期回顾');
-    inbox.disabled=false;
     panel.hidden=true;panel.replaceChildren();
-    review.disabled=reload.disabled=false;
+    inbox.disabled=review.disabled=reload.disabled=false;
     list.replaceChildren();
     body.replaceChildren();
     grid.hidden=true;
@@ -543,33 +538,22 @@ export function mountTrajectory(button,readPage){
     list.scrollTop=list.scrollLeft=0;
     list.firstElementChild.click();
   }
-  async function load(next){
-    const token=++serial;
-    clear();
-    inbox.disabled=reload.disabled=review.disabled=true;
-    message('正在读取生活记录…');
-    try{
-      const data=await readPage(next.at(-1));
-      if(token!==serial||!ui.open)return;
-      if(!data.rows.length){
-        message(next.length>1?'这一页已超出保留范围，请刷新查看最新记录。':
-          '最近 30 天暂无记录。轨迹从启用后的下一轮开始，不会补写过去的决定。');
-        return;
-      }
-      cursors=next;
-      tail=data.rows.at(-1).id;
-      newer.disabled=next.length===1;
-      older.disabled=!data.more;
-      count.textContent='第 '+next.length+' 页';
-      message('');
-      show(data.rows);
-    }catch{
-      if(token!==serial||!ui.open)return;
-      clear();
-      message('暂时读不到生活记录。请检查连接后刷新，这不代表她没有活动。');
-    }finally{
-      if(token===serial)inbox.disabled=review.disabled=reload.disabled=false;
-    }
+  function load(next){
+    return request('正在读取生活记录…','暂时读不到生活记录。请检查连接后刷新，这不代表她没有活动。',
+      ()=>readPage(next.at(-1)),data=>{
+        if(!data.rows.length){
+          message(next.length>1?'这一页已超出保留范围，请刷新查看最新记录。':
+            '最近 30 天暂无记录。轨迹从启用后的下一轮开始，不会补写过去的决定。');
+          return;
+        }
+        cursors=next;
+        tail=data.rows.at(-1).id;
+        newer.disabled=next.length===1;
+        older.disabled=!data.more;
+        count.textContent='第 '+next.length+' 页';
+        message('');
+        show(data.rows);
+      });
   }
   older.onclick=()=>load([...cursors,tail]);
   newer.onclick=()=>load(cursors.slice(0,-1));

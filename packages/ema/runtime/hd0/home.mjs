@@ -35,38 +35,46 @@ function objects(l,now,medium) {
   return out;
 }
 
-function choices(l,now) {
-  const job=l.dwelling.current;
-  if (job) return job.end>now?{break_activity:"停下当前活动"}:{};
-  return Object.fromEntries(offers(l,now,l.actions(now),true).map(({id,label})=>[id,label]));
-}
-
-export function observe(l,now,held,at=Math.trunc(now*1000)) {
+function snapshot(l,now,held,at) {
   const medium=device.project(l,now*1000,held);
   const a=l.habitat,{rev,current,last}=l.dwelling;
+  let menu=[];
+  if (!device.busy(medium)) {
+    if (!current) menu=offers(l,now,l.actions(now),true);
+    else if (current.end>now) menu=[{id:"break_activity",action:"break_activity",label:"停下当前活动"}];
+  }
   const activity=current ? (current.id==="sleep"&&medium?.via==="phone"?"短暂醒来查看手机":d.LABEL[current.id])
     : {reading:"读书",resting:"休息",browsing:"浏览资料"}[l.activity]??"空闲";
   const version=[a.revision,a.layout,rev,a.at,a.hand,l.activity,l.since];
-  return l.world.frame(at,version,{place:h.PLACES[a.at],activity},objects(l,now,medium),device.busy(medium)?{}:choices(l,now),
+  const labels=Object.fromEntries(menu.map(({id,label})=>[id,label]));
+  const frame=l.world.frame(at,version,{place:h.PLACES[a.at],activity},objects(l,now,medium),labels,
     last && {id:last.id,label:d.LABEL[last.id],status:last.status});
+  return {frame,menu};
+}
+
+export function observe(l,now,held,at=Math.trunc(now*1000)) {
+  return snapshot(l,now,held,at).frame;
 }
 
 export function act(l,req,now,key,held) {
-  let selected;
+  // Execute the concrete offer from this revalidation, never a prior view.
+  let checked,selected;
+  function inspect(at) {
+    checked=snapshot(l,now,held,at);
+    return checked.frame;
+  }
   function prepare(choice) {
+    selected=checked.menu.find(o=>o.id===choice);
     const prev=structuredClone({since:l.since,activity:l.activity,history:l.history,events:l.events});
     const shot=l.r.shot;
     const undo=()=>{Object.assign(l,prev);l.r.shot=shot;};
     try {
-      selected = choice==="break_activity" ? {action:choice} :
-        offers(l,now,l.actions(now),true).find(o=>o.id===choice);
-      if (!selected) throw Error("not local");
       return {stage:enact(l,selected,now,key,"studio"),undo};
     } catch (e) { undo(); throw e; }
   }
 
   try {
-    const result=l.world.select(req,Math.trunc(now*1000),at=>observe(l,now,held,at),prepare,()=>l.checkpoint());
+    const result=l.world.select(req,Math.trunc(now*1000),inspect,prepare,()=>l.checkpoint());
     return {result,action:selected?.action};
   } catch { return {result:reject("failed")}; }
 }

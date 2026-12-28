@@ -19,7 +19,7 @@
 例如，你在[网页私聊](../../packages/use-ema/src/services/text-world.ts)里请她把阅读灯调暗。灯属于她住的家（HD0），Room 是来访者观察和操作这个家的客户端。私聊绑定到这份存档后，她调的就是你在 [Room 现场](../../packages/ema/runtime/hd0/scene.mjs)看见的那盏灯。
 
 1. **选择。** 阅读灯开在最亮的一档。现场给出[调暗和关灯](../../packages/ema/src/worlds/resident.ts#L96)两种操作。她调用 [`mcp__ema__act`](#http:现场行动与回忆)，把本轮「调暗」对应的引用传给 `choice`。
-2. **执行。** 角色选择调暗后，居住世界[核对现场版本和可用操作](../../packages/ema/src/world-state.ts#L195)，条件仍满足才开始调灯。若来访者已在 Room 里把灯调暗，原来的操作就过期了。
+2. **执行。** 角色选择调暗后，居住世界[核对现场版本和可用操作](../../packages/ema/src/world-state.ts#L195)，再按[这次核对得到的选项](../../packages/ema/runtime/hd0/home.mjs#L59)执行。若来访者已在 Room 里把灯调暗，原来的操作就过期了。
 3. **确认。** 调灯开始时，灯仍在最亮的一档。[动作完成](../../packages/ema/src/worlds/resident.ts#L271)后，灯光才变为微亮。即使这轮对话已经结束、Room 已关闭，运行中的[居住世界](../../packages/ema/runtime/hd0/world.mjs#L70)仍会推进动作，送回结果。
 
 Room 展示现场快照，宿主通常每 [25 秒](../../packages/ema/runtime/tests/lifecycle.check.mjs#L119)续一帧，连续 32 秒没有更新就过期。续帧不需要她重新思考。

@@ -51,7 +51,7 @@
 | 位置 | 保护范围 | 冲突与恢复 |
 | --- | --- | --- |
 | 角色目录 `.actor-turn.sqlite` | [`enqueueCompanionTurn`](../../packages/use-ema/src/services/chat-session.ts) 在进程内按角色排队；指定角色目录时也跨插件实例互斥，覆盖推理到提交 | 遇 `SQLITE_BUSY` 等 40 毫秒再试，等待可中止；回合结束时释放 |
-| `actors/<角色 ID>/state/writer.sqlite` | [`acquireArchiveWriter`](../../packages/ema/src/archive-writer.ts) 从恢复前到运行时关闭独占生活现场 | 已被占用则拒绝第二个写入者。启动失败或[现场关闭](../../packages/ema/runtime/actor/service.mjs#L485)时释放 |
+| `actors/<角色 ID>/state/writer.sqlite` | [`acquireArchiveWriter`](../../packages/ema/src/archive-writer.ts) 从恢复前到运行时关闭独占生活现场 | 已被占用则拒绝第二个写入者。启动失败或[现场关闭](../../packages/ema/runtime/actor/service.mjs#L483)时释放 |
 
 两把锁各用固定路径和独立的 `BEGIN IMMEDIATE`，不建业务表、不存消息。关闭连接或进程退出即释放，文件可以留在原处。旧 `.chat-session.lock.sqlite` 用来保护整份 JSON 的替换，新版不再使用。
 
@@ -94,7 +94,7 @@
 | 同一空间的 `shared-access.json`、`shared-moments.json` | 前者限定共享范围，后者记录[邀请的活动、时段和回应](world.md#qq-来信与主动联系)，最多保留 12 组，每组至多 6 次状态。[`sharedRecall`](../../packages/ema/src/cognition/shared-moments.ts) 只看最近 7 天有更新的记录，一次最多取 3 组 |
 | 同一空间的 `inbox-mode.json`、`inbox.sqlite`、`response-gesture.json` | 接收设置、来信处理记录、短时响应提示。[`recordReceipt`](../../packages/use-ema/src/services/inbox-receipts.ts) 不存正文，写入时清理入队已逾 30 天的记录。提示不证明送达 |
 
-**现场恢复与轨迹写入。** 宿主[先保存现场，再记该步回执](../../packages/ema/runtime/actor/service.mjs#L172)，无需等模型收尾。回合结束时，[一次事务](../../packages/ema/runtime/actor/journal.mjs#L420)更新同轮各步的任务结局。重启时，未收尾的任务记为中断；已经开始的家务仍可按[原动作编号和起止时间](../../packages/ema/runtime/tests/memory-trajectory.check.mjs#L96)接收一次终态。
+**现场恢复与轨迹写入。** 宿主[先保存现场，再记该步回执](../../packages/ema/runtime/actor/service.mjs#L172)，无需等模型收尾。回合结束时，[一次事务](../../packages/ema/runtime/actor/journal.mjs#L411)更新同轮各步的任务结局。重启时，未收尾的任务记为中断；已经开始的家务仍可按[原动作编号和起止时间](../../packages/ema/runtime/tests/memory-trajectory.check.mjs#L95)接收一次终态。
 
 `resume.json` 和轨迹库没有跨文件事务。若两次写入之间断电，现场可能领先轨迹。恢复依据现场，不重做动作；新轨迹没有回执就保留未知。[旧档的前后状态](../../packages/ema/runtime/tests/memory-continuous.check.mjs#L31)只在读取旧格式时用来确认有证据的动作。
 

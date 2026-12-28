@@ -44,5 +44,5 @@
 调用清理函数与等待清理完成是两件事：
 
 - Penguin Core `0.2.21` 的 `bootModules` 用 `drain` 同步调用已登记的清理函数，不等待返回的 Promise。[安装用例](../../e2e/use-ema.install.mjs#L161)则逐个等待，两者的返回时刻不同。
-- [Companion](../../packages/use-ema/src/services/companion-runtime.ts#L525) 退订输入、关闭延迟队列和备忘存储。它调用调度器的同步 `dispose`，由 [`disposeAsync`](../../packages/ema/src/activities/scheduler.ts#L535) 在当前调度结束后关闭存储；Companion 不等待这一步。
+- [Companion](../../packages/use-ema/src/services/companion-runtime.ts#L521) 退订输入、关闭延迟队列和备忘存储。它调用调度器的同步 `dispose`，由 [`disposeAsync`](../../packages/ema/src/activities/scheduler.ts#L535) 在当前调度结束后关闭存储；Companion 不等待这一步。
 - [记忆整理器](../../packages/ema/src/dreaming/micro-dream-coordinator.ts#L258) 清除待处理通知和定时器，已开始的整理任务没有统一的等待接口。
