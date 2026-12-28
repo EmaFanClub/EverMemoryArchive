@@ -33,7 +33,7 @@
 | `activities.sqlite` | [`EmaActivityStore`](../../packages/ema/src/activities/store.ts) 保存未完事项、计划、投递、日记和浏览记录 | 写入时默认保留 14 天内至多 5000 条已看网址，另保留最近 200 次调度检查。这些上限不适用于计划和日记 |
 | `places.sqlite`、`public-shelf-<key>.json` | [浏览指引](../../packages/ema/src/activities/places.ts#L192)按范围保存订阅、暂停与偏好，修改前在事务内核对旧值 | 书架 JSON 是可刷新缓存，不能还原指引 |
 | `reading.sqlite` | [`readOfferedPage`](../../packages/use-ema/src/services/reading.ts) 记录摘录打开回执 | [写入和清理](../../packages/use-ema/src/services/reading.ts#L39)在同一事务内，保留 90 天内最近 6000 条。写入失败仍可阅读 |
-| `budget.sqlite`、`dream-telemetry.jsonl` | [`getOrCreateBudgetLedgerForPersona`](../../packages/use-ema/src/services/budget-ledger.ts) 管理账本。整理引擎另追加用量日志，供[补记消耗](../../packages/use-ema/src/services/budget-ledger.ts#L82) | 自主活动先[核额并预留](../../packages/ema/src/budget/index.ts#L287)，再按实际用量结算。中断可留下预留额，账本不能还原未入账的日志 |
+| `budget.sqlite`、`dream-telemetry.jsonl` | [`getOrCreateBudgetLedgerForPersona`](../../packages/use-ema/src/services/budget-ledger.ts) 管理账本。整理引擎另追加用量日志，供[补记消耗](../../packages/use-ema/src/services/budget-ledger.ts#L82) | 自主活动先[核额并预留](../../packages/ema/src/budget/index.ts#L287)，再按实际用量结算。超出预留额不影响已完成回合的保存，下次请求按实际余额审批。中断可留下预留额，账本不能还原未入账的日志 |
 | `trajectory.sqlite` | [`noteTurn`](../../packages/use-ema/src/services/trajectory-store.ts) 记时间、路线摘要和工具尝试，不存聊天全文 | 写入和清理在同一事务内，按结束时间保留 90 天内最近 6000 条。轨迹漏记不回滚聊天 |
 
 **ACID 的边界是一次事务，不是整个回合。** 以[主动投递记账](../../packages/ema/src/activities/store.ts#L180)为例，投递记录、关联事项的跟进状态和日记一起提交或回滚（原子性）。更新跟进状态时，事项编号、世界、频道、范围和原状态必须匹配（一致性）。这次写入与同库其他写入串行执行（隔离性）。[计划触发与调度检查](../../packages/ema/src/activities/scheduler.ts#L383)另行提交；回滚本地事务也不能撤回平台已经确认的消息。

@@ -17,7 +17,7 @@ import {
 import { createPersona, updatePersonaProfile } from "../src/services/persona-store.js";
 import { createCompanionMicroDreamCoordinator } from "../src/services/companion-lifecycle.js";
 import { roomView } from "../src/services/room-turn.js";
-import { closeAllBudgetLedgers, getOrCreateBudgetLedgerForPersona } from "../src/services/budget-ledger.js";
+import { closeAllBudgetLedgers, getOrCreateBudgetLedgerForPersona, leisureMeter } from "../src/services/budget-ledger.js";
 import { startActor } from "../../ema/runtime/actor/managed.mjs";
 import { openScene } from "./hd0.js";
 import { actorCall, actorTools } from "./actor-tools.js";
@@ -1916,5 +1916,29 @@ it.each([false,true])("offers the current form of address only to the local or b
   expect(f.tasks.every(t=>t.session===session.handle)).toBe(true);
   expect(f.chat().actorSession?.id).toBe(session.id);
   expect(f.chat().messages).toContainEqual(expect.objectContaining({senderId:"player",senderName:"用户",text:"小船<&>"}));
+  expect(f.sent).toEqual([]);
+});
+
+it("commits actions above the estimate and keeps the session when the next reservation fails", async () => {
+  const f=fixture(), history=f.chat().messages, ledger=getOrCreateBudgetLedgerForPersona(id,f.dir)!;
+  const model=f.owner.model, pricing={unit:"usd_per_mtok",cache_read:1,cache_write:2,output:10};
+  writeFileSync(penguin.projectConfigPath(home,"default_project"),stringify({default_model:model,models:[{...model,pricing}]}));
+  const cfg={...f.cfg,budget:{...ledger.policy(f.cfg.budget),leisureDailyCapUsd:.12,leisureMonthlyCapUsd:.2}};
+  async function observe() {
+    Object.assign(f.owner,await leisureMeter(home,cfg,id));
+    f.events.push({type:"token_usage",request:{cache_write:24000,cache_read:5000,output:100}});
+    f.control.accepted=async()=>{const t=f.tools();await t.act(t.choice("休息"));};
+    await f.alone();
+  }
+  await observe();
+  await observe();
+  const saved=f.chat();
+  expect(saved.actorSession?.handle).toBe("live");
+  expect(saved.messages).toEqual(history);
+  await expect(observe()).rejects.toThrow("budget_limit");
+  expect(f.chat()).toEqual(saved);
+  expect(f.tasks.map(t=>t.session)).toEqual(["live","live"]);
+  expect(f.act.mock.calls).toEqual([["rest"],["rest"]]);
+  expect(ledger.getSummary(cfg.budget).leisure.todayUsd).toBeCloseTo(.108714,6);
   expect(f.sent).toEqual([]);
 });

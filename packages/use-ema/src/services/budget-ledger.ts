@@ -207,8 +207,8 @@ export async function pricedModel(dataRoot: string, cfg: EmaGlobalConfig, id: st
   return { config, model: {provider:entry.provider,model_id:entry.model_id}, price, hold };
 }
 
-// Reserve immediately before submission, not when a World changes. Meter
-// every response before handing it to the actor.
+// Reserve before submission. Actual usage affects the next budget check,
+// not whether the completed turn can be saved.
 export async function leisureMeter(dataRoot:string,cfg:EmaGlobalConfig,id:string) {
   const ledger=getOrCreateBudgetLedgerForPersona(id,cfg.personasDir);
   if (!ledger) throw Error("disconnected");
@@ -229,7 +229,6 @@ export async function leisureMeter(dataRoot:string,cfg:EmaGlobalConfig,id:string
         throw Error("usage");
       const cost=(input*price.cache_write+cached*price.cache_read+output*price.output)/1e6;
       ledger.settleLeisure(ticket,Math.max(0.000001,cost),input+cached,output);
-      if (cost>hold) throw limit();
     },
   };
 }
