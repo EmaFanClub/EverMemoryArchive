@@ -50,7 +50,7 @@ export function renderThread(rows: readonly TeacherRow[], link?: StudioLink): vo
   if (pane.classList.contains("has-history") !== history) {
     pane.classList.toggle("has-history", history);
     const input = document.getElementById("use-chat-input") as HTMLTextAreaElement | null;
-    if (input) input.placeholder = (!history && document.getElementById("example-prompt")?.dataset.prompt) || "给 Ema 发消息…";
+    if (input) input.placeholder = (!history && document.getElementById("modify-trigger")?.dataset?.prompt) || "给 Ema 发消息…";
   }
   if (follow && rows.length) pane.scrollTop = pane.scrollHeight;
 }

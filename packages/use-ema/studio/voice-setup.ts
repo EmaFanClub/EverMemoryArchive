@@ -1,6 +1,6 @@
 import { apiUrl } from "./state.js";
 
-export function bindVoiceSetup() {
+export function openVoiceSetup() {
   const panel = document.querySelector<HTMLDialogElement>("#voice-service")!;
   const key = panel.querySelector<HTMLInputElement>("input")!;
   const message = panel.querySelector<HTMLElement>("[role=status]")!;
@@ -46,7 +46,6 @@ export function bindVoiceSetup() {
       if (token === seq) message.textContent = e instanceof Error ? e.message : "请稍后再试。";
     }
   };
-  document.getElementById("voice-settings")!.onclick = () => { panel.showModal(); void update(); };
   panel.querySelector<HTMLButtonElement>("#voice-close")!.onclick = () => panel.close();
   panel.onclose = () => { seq++; key.value = ""; };
   save.onclick = () => { if (key.reportValidity()) void update("link"); };
@@ -58,4 +57,6 @@ export function bindVoiceSetup() {
     confirm.onclick = () => { confirm.hidden = true; void update("unlink"); };
     panel.addEventListener("close", () => { confirm.hidden = true; }, { once: true });
   };
+  panel.showModal();
+  void update();
 }

@@ -32,6 +32,7 @@ export const REPO_ROOT = path.resolve(__dirname, "..");
 
 const REQUIRED_USE_EMA_ASSETS = [
   "workbenches/ema/ui/studio.tsx",
+  "workbenches/ema/ui/menus.tsx",
   "workbenches/ema/ui/thread.tsx",
   "workbenches/ema/ui/approvals.tsx",
   "workbenches/ema/ui/view.ts",

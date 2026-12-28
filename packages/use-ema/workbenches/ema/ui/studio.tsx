@@ -5,9 +5,10 @@ import {
 } from "@prismshadow/penguin-ui";
 import { renderThread, renderCompanionThread } from "./thread.js";
 import { renderApprovals } from "./approvals.js";
-import type { Companion, StudioView } from "./view.js";
+import { StudioMenu } from "./menus.js";
+import type { Companion, StudioActions, StudioView } from "./view.js";
 
-function Header() {
+function Header({ actions }: { actions: StudioActions }) {
   return <>
     <div id="companion-menu-wrap">
       <IconButton id="companion-trigger" variant="ghost" label="切换对话"
@@ -26,7 +27,7 @@ function Header() {
           </IconButton>
         </div>
         <Button id="pick-teacher" className="rail-item" variant="ghost" aria-current="true"
-          leading={<AgentAvatar id="ema-teacher" className="ema-mark" src="./icon.svg" size={24} />}>
+          leading={<AgentAvatar id="ema-teacher" fallbackName="Ema" size={24} />}>
           <span>Ema</span>
           <small>老师</small>
         </Button>
@@ -44,23 +45,7 @@ function Header() {
       <span id="topbar-budget-text">今日 —</span>
     </Button>
     <Button id="back-to-chat" className="wf-step" data-step="use" size="sm">回到对话</Button>
-    <details id="studio-more">
-      <summary aria-label="更多操作" title="更多操作"><GlyphIcon d={ICONS.ellipsis} size={20} /></summary>
-      <div className="studio-options">
-        <nav aria-label="更多">
-          <Button className="wf-step" data-step="trajectory" variant="ghost">足迹</Button>
-          <Button className="wf-step" data-step="world" variant="ghost">世界连接</Button>
-          <Button className="wf-step" data-step="persona" variant="ghost">角色设置</Button>
-        </nav>
-        <div id="topbar-use-actions">
-          <Button id="btn-toggle-memory" variant="ghost">记忆档案</Button>
-          <label title="仅显示伙伴在回复中已写下的感想，不是实时想法">
-            <input type="checkbox" id="toggle-show-os" /> 显示已留的感想
-          </label>
-          <Button id="btn-reset-chat" variant="ghost">重置会话</Button>
-        </div>
-      </div>
-    </details>
+    <StudioMenu mode="view" actions={actions} />
     <dialog id="voice-service" aria-labelledby="voice-heading">
       <h2 id="voice-heading">MiniMax 语音</h2>
       <p>密钥保存在这台 Penguin 的 EMA 配置中，由伙伴共用。请不要发到聊天里。合成时按服务商计费。</p>
@@ -72,6 +57,19 @@ function Header() {
         <Button id="voice-unlink" hidden>移除密钥</Button>
         <Button id="voice-confirm" variant="danger" hidden>确认移除</Button>
       </footer>
+    </dialog>
+    <dialog id="backup-dialog" aria-labelledby="backup-heading" aria-describedby="backup-hint">
+      <form method="dialog">
+        <h2 id="backup-heading" />
+        <p id="backup-hint" />
+        <label id="backup-name">新角色 ID<Input id="backup-id" autoComplete="off" /></label>
+        <label id="backup-open"><input id="backup-switch" type="checkbox" /> 导入后打开</label>
+        <footer>
+          <Button type="submit" value="cancel" formNoValidate>取消</Button>
+          <Button id="backup-full" type="submit" value="full">完整备份</Button>
+          <Button id="backup-accept" type="submit" value="accept" variant="primary" />
+        </footer>
+      </form>
     </dialog>
   </>;
 }
@@ -98,27 +96,12 @@ function mountRoster(): StudioView["renderRoster"] {
   };
 }
 
-function Composer() {
+function Composer({ actions }: { actions: StudioActions }) {
   // Keep the popup on the action side, outside the scrollable tools strip.
   return <ComposerCard
     textarea={{ id: "use-chat-input", placeholder: "写消息…", "aria-label": "写消息" }}
     chips={<span id="teacher-status" role="status" />}
-    strip={
-      <div className="teacher-settings">
-        <Button id="manual-create" variant="ghost" size="xs" aria-label="创建伙伴"
-          leading={<GlyphIcon d={ICONS.userPlus} size={16} />}>
-          <span className="studio-tool-label">创建伙伴</span>
-        </Button>
-        <Button id="voice-settings" variant="ghost" size="xs" aria-label="设置语音"
-          aria-haspopup="dialog" leading={<GlyphIcon d={ICONS.speaker} size={16} />}>
-          <span className="studio-tool-label">设置语音</span>
-        </Button>
-        <Button id="example-prompt" variant="ghost" size="xs" aria-label="试试这句话"
-          data-prompt="我想认识一个喜欢观星、会主动找我聊天的朋友。" leading={<GlyphIcon d={ICONS.pencil} size={16} />}>
-          <span className="studio-tool-label">试试这句话</span>
-        </Button>
-      </div>
-    }
+    strip={<StudioMenu mode="modify" actions={actions} />}
     actions={
       <div className="composer-footer">
         <Button id="teacher-stop" size="sm" hidden>停止</Button>
@@ -142,12 +125,12 @@ function Composer() {
 }
 
 // The existing controllers bind immediately and own drafts and all subsequent updates.
-export function mountStudio(): StudioView {
+export function mountStudio(actions: StudioActions): StudioView {
   const header = createRoot(document.getElementById("studio-header")!);
   const composer = createRoot(document.getElementById("studio-composer")!);
   flushSync(() => {
-    header.render(<Header />);
-    composer.render(<Composer />);
+    header.render(<Header actions={actions} />);
+    composer.render(<Composer actions={actions} />);
   });
   // Input sets aria-required only; voice-setup uses native reportValidity().
   document.querySelector<HTMLInputElement>("#voice-service input")!.required = true;

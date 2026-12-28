@@ -8,7 +8,7 @@ import {
   textAreaById,
   toErrorMessage,
 } from "./state.js";
-import { fetchPersonasList } from "./personas.js";
+import { cancelPersonaSelection, fetchPersonasList } from "./personas.js";
 import type { ArchiveTab } from "./types.js";
 
 export function switchArchiveTab(tab: ArchiveTab, focusTab = false): void {
@@ -53,14 +53,40 @@ export async function loadPersonaArchive(personaId = state.currentId) {
   }
 }
 
+// The Penguin workbench frame supports <dialog>, not window.prompt/confirm.
+async function backupChoice(suggestedId?: string) {
+  const dialog = document.querySelector<HTMLDialogElement>("#backup-dialog")!;
+  if (dialog.open) return;
+  const importing = suggestedId !== undefined;
+  const id = inputById("backup-id")!;
+  const open = inputById("backup-switch")!;
+  id.value = suggestedId ?? "";
+  id.required = importing;
+  open.checked = false;
+  document.getElementById("backup-heading")!.textContent = importing ? "从备份导入" : "导出备份";
+  document.getElementById("backup-hint")!.textContent = importing
+    ? "恢复为新伙伴，不会覆盖已有伙伴。ID 只用字母、数字、短横线和下划线。"
+    : "完整备份包含冷归档中的原始对话。两种备份都不包含全局密钥，但可能含私密内容，请妥善保管。";
+  document.getElementById("backup-name")!.hidden = !importing;
+  document.getElementById("backup-open")!.hidden = !importing;
+  document.getElementById("backup-full")!.hidden = importing;
+  document.getElementById("backup-accept")!.textContent = importing ? "导入" : "轻量快照";
+  dialog.returnValue = "";
+  dialog.showModal();
+  if (importing) id.select();
+  await new Promise(resolve => dialog.addEventListener("close", resolve, { once: true }));
+  if (dialog.returnValue === "accept" || (!importing && dialog.returnValue === "full")) {
+    return { id: id.value.trim(), open: open.checked, full: dialog.returnValue === "full" };
+  }
+}
+
 export async function exportPortableBackup() {
   const targetPersonaId = state.currentId;
   if (!targetPersonaId) return;
-  const includeCold = window.confirm(
-    "是否在备份中包含完整冷归档原始对话记录？（点击「确定」导出含冷归档的完整备份，点击「取消」仅导出轻量快照。注意：备份不含全局密钥，但自由文本可能包含私密对话内容，请妥善保管。）",
-  );
   try {
-    const query = includeCold
+    const choice = await backupChoice();
+    if (!choice) return;
+    const query = choice.full
       ? `persona/backup?id=${encodeURIComponent(targetPersonaId)}&includeColdArchive=1`
       : `persona/backup?id=${encodeURIComponent(targetPersonaId)}`;
     const res = await fetch(apiUrl(query));
@@ -78,7 +104,7 @@ export async function exportPortableBackup() {
     const blob = new Blob([text], { type: "application/json;charset=utf-8" });
     const dateTag = new Date().toISOString().slice(0, 10);
     // Always bind downloaded filename to the captured persona ID from request launch (never currentId after await)
-    const filename = `ema-${includeCold ? "backup" : "snapshot"}-${targetPersonaId}-${dateTag}.json`;
+    const filename = `ema-${choice.full ? "backup" : "snapshot"}-${targetPersonaId}-${dateTag}.json`;
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
@@ -105,12 +131,13 @@ export async function importPortableBackupFile(file: File | null | undefined): P
     const text = await file.text();
     const backup = JSON.parse(text);
     const suggestedId = `${String(backup?.personaId || "companion").replace(/[^a-zA-Z0-9_-]/g, "-")}-restored`;
-    const targetPersonaId = window.prompt("请输入恢复后的新角色 ID（仅限字母/数字/-/_，不会覆盖现有角色）：", suggestedId);
-    if (!targetPersonaId || !targetPersonaId.trim()) return;
+    const choice = await backupChoice(suggestedId);
+    if (!choice?.id) return;
+    const selection = cancelPersonaSelection();
     const res = await fetch(apiUrl("persona/backup/restore"), {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ targetPersonaId: targetPersonaId.trim(), backup }),
+      body: JSON.stringify({ targetPersonaId: choice.id, backup }),
     });
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
@@ -119,8 +146,7 @@ export async function importPortableBackupFile(file: File | null | undefined): P
     showToast(
       `已恢复角色 ${data.personaId}：${r.memoryIndexScenes ?? 0} 条记忆、${r.coldArchiveScenes ?? 0} 条历史归档、${r.openLoops ?? 0} 条待办、${r.dreamJournal ?? 0} 篇日记${syncNote}`,
     );
-    const openNow = window.confirm(`角色 ${data.personaId} 已恢复成功。是否现在切换到该角色？`);
-    await fetchPersonasList(openNow ? data.personaId : state.currentId);
+    await fetchPersonasList(data.personaId, !choice.open, selection);
   } catch (err) {
     showError(`导入备份失败: ${toErrorMessage(err)}`);
   }

@@ -1,5 +1,16 @@
 export type Companion = { id: string; name: string; label: string; current: boolean; avatar?: string };
 
+export type StudioAction =
+  | "create" | "import" | "voice" | "example"
+  | "persona" | "origin" | "memory" | "world" | "budget" | "workspace" | "model" | "reset"
+  | "voiceDraft" | "activityDraft"
+  | "spending" | "archive" | "trajectory" | "routine" | "worldStatus" | "training" | "showOs";
+
+export type StudioActions = {
+  context(): { people: readonly Companion[]; current?: string; showOs: boolean; example: boolean; draft: boolean };
+  open(action: StudioAction, id?: string): void;
+};
+
 export type TeacherRow = { kind: "user" | "assistant" | "tool" | "status"; text: string; final?: true };
 export type StudioTarget = { page: "create" | "voice" } | { page: "budget" | "persona"; id: string };
 export type StudioLink = (href: string) => { label: string; open(): void } | undefined;

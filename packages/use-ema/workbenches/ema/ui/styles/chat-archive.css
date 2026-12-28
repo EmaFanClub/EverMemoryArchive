@@ -385,6 +385,8 @@
 
 .drawer-header {
   display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
   align-items: center;
   justify-content: space-between;
   padding: 12px 14px;
@@ -393,12 +395,22 @@
 
 .drawer-header-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 6px;
 }
 
-.memory-add-box {
-  padding: 12px 14px;
+#memory-editor {
+  overflow-y: auto;
   border-bottom: 1px solid var(--border);
+}
+
+#memory-editor summary {
+  padding: 8px 14px;
+  cursor: pointer;
+}
+
+.memory-add-box {
+  padding: 0 14px 12px;
   display: flex;
   flex-direction: column;
   gap: 8px;

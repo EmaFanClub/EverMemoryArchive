@@ -142,6 +142,14 @@ describe.skipIf(!available)("use-ema headful electron e2e", () => {
         const studioFrame = window.frameLocator(`iframe[src*="${studioSrc}"]`);
         const composer = studioFrame.locator("#use-chat-input");
         const errorBanner = studioFrame.locator("#error-banner");
+        // Penguin renders each open menu in a portal inside the Studio frame.
+        const view = studioFrame.locator("#view-trigger");
+        const modify = studioFrame.locator("#modify-trigger");
+        const menu = (name: string) => studioFrame.getByRole("menu", { name, exact: true });
+        const pick = async (name: "修改" | "查看", item: string) => {
+          await (name === "修改" ? modify : view).click();
+          await menu(name).getByRole("menuitem", { name: item, exact: true }).click();
+        };
         const expectChat = async (name: string) => {
           await studioFrame.locator("#step-use").waitFor({ state: "visible", timeout: 20_000 });
           await studioFrame.locator("#use-chat-input:visible, #error-banner:visible").first().waitFor({ state: "visible" });
@@ -152,7 +160,7 @@ describe.skipIf(!available)("use-ema headful electron e2e", () => {
           expect(await composer.isEditable()).toBe(true);
         };
         await expectChat("Ema");
-        await studioFrame.locator("#manual-create").click();
+        await pick("修改", "创建伙伴");
         await studioFrame.locator("#step-create").waitFor({ state: "visible", timeout: 30_000 });
         expect(await studioFrame.locator("#identity-heading").textContent()).toContain("新建角色");
 
@@ -208,7 +216,7 @@ describe.skipIf(!available)("use-ema headful electron e2e", () => {
         // 5. Reload Studio -> opens Ema with the 2 built-in cards ready to import!
         await window.reload({ waitUntil: "domcontentloaded" });
         await expectChat("Ema");
-        await studioFrame.locator("#manual-create").click();
+        await pick("修改", "创建伙伴");
         await studioFrame.locator("#step-create").waitFor({ state: "visible", timeout: 30_000 });
         await studioFrame.locator("#persona-cards-section").waitFor({ state: "visible", timeout: 15_000 });
         const cardsText = (await studioFrame.locator("#persona-cards-grid").textContent()) ?? "";
@@ -225,10 +233,25 @@ describe.skipIf(!available)("use-ema headful electron e2e", () => {
           await studioFrame.locator("#companion-dropdown").locator(selector).click();
         };
         let opened = 0;
+        let sent = 0;
         const onPage = () => { opened++; };
+        const onRequest = (request: { method(): string; url(): string }) => {
+          if (request.method() !== "POST") return;
+          const { pathname } = new URL(request.url());
+          if (pathname.endsWith("/persona/chat") || /\/api\/sessions\/[^/]+\/tasks$/.test(pathname)) sent++;
+        };
         window.context().on("page", onPage);
+        window.on("request", onRequest);
         try {
           await composer.fill("怜，周五去观星吗？");
+          await view.click();
+          await menu("查看").getByRole("menuitem", { name: "记忆档案", exact: true }).press("Escape");
+          await menu("查看").waitFor({ state: "hidden" });
+          expect(await studioFrame.locator("#view-trigger:focus").count()).toBe(1);
+          await pick("查看", "记忆档案");
+          await studioFrame.locator("#memory-drawer").waitFor({ state: "visible" });
+          await studioFrame.locator("#btn-close-memory").click();
+          expect(await composer.inputValue()).toBe("怜，周五去观星吗？");
           await choose("#pick-teacher");
           await expectChat("Ema");
           expect(await composer.inputValue()).toBe("");
@@ -254,18 +277,24 @@ describe.skipIf(!available)("use-ema headful electron e2e", () => {
           await studioFrame.locator("#btn-identity-to-train").click();
           await studioFrame.locator("#step-train").waitFor({ state: "visible", timeout: 20_000 });
           expect(await studioFrame.locator("#nav-companion-name").textContent()).toBe("星野葵");
-          expect(await errorBanner.isVisible()).toBe(false);
+
+          // Back returns to Ema. With two companions, do not silently edit the last one.
+          await studioFrame.locator("#back-to-chat").click();
+          await expectChat("Ema");
+          await pick("修改", "记忆与待办");
+          const people = menu("选择伙伴");
+          await people.getByRole("menuitem", { name: "苍星怜", exact: true }).waitFor({ state: "visible" });
+          await people.getByRole("menuitem", { name: "星野葵", exact: true }).click();
+          await expectChat("星野葵");
+          await studioFrame.locator("#memory-drawer").waitFor({ state: "visible", timeout: 10_000 });
         } finally {
+          window.off("request", onRequest);
           window.context().off("page", onPage);
         }
         expect(opened).toBe(0);
+        expect(sent).toBe(0);
 
-        // Switch to Step 3 (Use) and add a memory entry
-        await studioFrame.locator('.wf-step[data-step="use"]').click();
-        await studioFrame.locator("#step-use").waitFor({ state: "visible", timeout: 15_000 });
-        await studioFrame.locator("#studio-more summary").click();
-        await studioFrame.locator("#btn-toggle-memory").click();
-        await studioFrame.locator("#memory-drawer").waitFor({ state: "visible", timeout: 10_000 });
+        // Add a memory entry to the selected companion.
         await studioFrame.locator("#mem-title-input").fill("观星约定");
         await studioFrame.locator("#mem-content-input").fill("周五晚上一起看星星。");
         await studioFrame.locator("#btn-add-memory").click();
@@ -273,10 +302,10 @@ describe.skipIf(!available)("use-ema headful electron e2e", () => {
           state: "visible",
           timeout: 15_000,
         });
+        await studioFrame.locator("#btn-close-memory").click();
 
         // Switch to Step 4 (World) and install Web connector
-        await studioFrame.locator("#studio-more summary").click();
-        await studioFrame.locator('.wf-step[data-step="world"]').click();
+        await pick("修改", "世界连接");
         await studioFrame.locator("#step-world").waitFor({ state: "visible", timeout: 15_000 });
         await studioFrame.locator("#btn-open-world-catalog").click();
         await studioFrame.locator("#world-catalog-panel").waitFor({ state: "visible", timeout: 10_000 });

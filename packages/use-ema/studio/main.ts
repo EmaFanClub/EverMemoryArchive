@@ -1,7 +1,6 @@
 import { mount } from "./view.js";
-import { bindVoiceSetup } from "./voice-setup.js";
 import { sendTeacher } from "./teacher.js";
-import { buttonById, inputById, selectById, state, textAreaById } from "./state.js";
+import { inputById, selectById, state, textAreaById } from "./state.js";
 import { leaveStage, stopSpeech } from "./sound-stage.js";
 import { closeModelDropdown, loadAvailableModels } from "./models.js";
 import {
@@ -13,14 +12,13 @@ import {
   fetchPersonasList,
   saveOrCreateIdentity,
   setIdentityMode,
+  studioActions,
   switchStep,
   syncTeacher,
   toggleCompanionDropdown,
 } from "./personas.js";
 import {
-  fillTeacherExample,
   renderUseChatStream,
-  resetChatSession,
   onTeacherRejected,
   saveWorkspaceConfig,
   sendChatMessage,
@@ -49,7 +47,7 @@ import type { ArchiveTab } from "./types.js";
 
 document.addEventListener("DOMContentLoaded", async () => {
   try {
-    await mount();
+    await mount(studioActions);
   } catch {
     const error = document.getElementById("error-banner") ?? document.body.appendChild(document.createElement("p"));
     error.setAttribute("role", "alert");
@@ -58,7 +56,6 @@ document.addEventListener("DOMContentLoaded", async () => {
     return;
   }
   bindTrajectory();
-  bindVoiceSetup();
   // Companion tools share one pane.
   document.querySelectorAll(".wf-step").forEach((btn) => {
     btn.addEventListener("click", () => {
@@ -69,14 +66,12 @@ document.addEventListener("DOMContentLoaded", async () => {
   });
 
   // Conversation rail
-  const more = document.querySelector<HTMLDetailsElement>("#studio-more")!;
   const rail = document.getElementById("companion-trigger")!;
   const wrap = document.getElementById("companion-menu-wrap")!;
   const desktop = window.matchMedia?.("(min-width: 860px)");
   const closeRail = () => { closeCompanionDropdown(); rail.focus(); };
   rail.addEventListener("click", (e) => {
     e.stopPropagation();
-    more.open = false;
     toggleCompanionDropdown();
   });
   document.getElementById("close-rail")!.onclick = closeRail;
@@ -86,9 +81,9 @@ document.addEventListener("DOMContentLoaded", async () => {
   });
 
   document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape" && rail.classList.contains("open")) {
-      closeRail();
-    }
+    if (e.key !== "Escape" || e.isComposing || e.defaultPrevented || !rail.classList.contains("open")) return;
+    // Penguin handles Escape on window, after this document listener.
+    if (!document.querySelector('dialog[open], [aria-haspopup][aria-expanded="true"]')) closeRail();
   });
 
   // Companion selector (hidden fallback)
@@ -99,19 +94,7 @@ document.addEventListener("DOMContentLoaded", async () => {
 
   document.getElementById("pick-teacher")!.onclick = chooseTeacher;
   document.getElementById("teacher-open")!.onclick = chooseTeacher;
-  const manualCreate = () => {
-    closeCompanionDropdown();
-    setIdentityMode("create");
-    switchStep("create");
-  };
-  document.getElementById("btn-new-companion")!.onclick = manualCreate;
-  document.getElementById("manual-create")!.onclick = manualCreate;
-  document.addEventListener("keydown", e => {
-    if (e.key === "Escape" && more.open) { more.open = false; more.querySelector("summary")?.focus(); }
-  });
-  document.addEventListener("click", e => {
-    if (!(e.target instanceof Element) || !more.contains(e.target) || e.target.closest("button")) more.open = false;
-  });
+  document.getElementById("btn-new-companion")!.onclick = () => studioActions.open("create");
 
   // Step 1: Identity mode buttons
   document.getElementById("btn-mode-edit")?.addEventListener("click", () => setIdentityMode("edit"));
@@ -134,20 +117,9 @@ document.addEventListener("DOMContentLoaded", async () => {
     }
   });
 
-  // Step 3: Use (Model picker popover inside composer footer, Chat, OS toggle, Workspace, Memory drawer)
-  document.getElementById("model-trigger")?.addEventListener("click", (e) => {
-    e.stopPropagation();
-    const dd = document.getElementById("model-dropdown");
-    const trig = buttonById("model-trigger");
-    if (!dd || !trig || trig.disabled) return;
-    const isOpen = dd.style.display !== "none";
-    if (isOpen) {
-      closeModelDropdown();
-    } else {
-      dd.style.display = "block";
-      trig.classList.add("open");
-      trig.setAttribute("aria-expanded", "true");
-    }
+  // Step 3: Use
+  document.getElementById("model-trigger")?.addEventListener("click", () => {
+    studioActions.open("model", state.currentId);
   });
 
   document.addEventListener("click", (e) => {
@@ -155,31 +127,10 @@ document.addEventListener("DOMContentLoaded", async () => {
     if (wrap && e.target instanceof Node && !wrap.contains(e.target)) {
       closeModelDropdown();
     }
-  });
+  }, true);
 
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape") closeModelDropdown();
-  });
-
-  inputById("toggle-show-os")?.addEventListener("change", (e) => {
-    const target = e.target as HTMLInputElement | null;
-    state.showOsByDefault = Boolean(target?.checked);
-    state.osToggleIds.clear();
-    renderUseChatStream();
-  });
-
-  document.getElementById("btn-reset-chat")?.addEventListener("click", resetChatSession);
-
-  document.getElementById("btn-toggle-memory")?.addEventListener("click", () => {
-    if (state.step !== "use") return;
-    const drawer = document.getElementById("memory-drawer");
-    if (drawer) {
-      const willOpen = drawer.style.display === "none";
-      drawer.style.display = willOpen ? "flex" : "none";
-      if (willOpen) {
-        void loadPersonaArchive(state.currentId);
-      }
-    }
   });
 
   document.getElementById("btn-close-memory")?.addEventListener("click", () => {
@@ -196,11 +147,7 @@ document.addEventListener("DOMContentLoaded", async () => {
   });
 
   document.getElementById("btn-import-backup")?.addEventListener("click", () => {
-    const inp = inputById("input-import-backup");
-    if (inp) {
-      inp.value = "";
-      inp.click();
-    }
+    studioActions.open("import");
   });
 
   inputById("input-import-backup")?.addEventListener("change", (e) => {
@@ -245,7 +192,6 @@ document.addEventListener("DOMContentLoaded", async () => {
   document.getElementById("btn-save-workspace")?.addEventListener("click", saveWorkspaceConfig);
 
   const input = textAreaById("use-chat-input")!;
-  document.getElementById("example-prompt")?.addEventListener("click", fillTeacherExample);
   input.addEventListener("input", () => {
     if (state.step === "teacher") cancelPersonaSelection();
   });

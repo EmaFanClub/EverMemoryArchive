@@ -52,19 +52,18 @@ function refreshSend(id: string) {
   }
 }
 
-function teacherExample() {
+export function teacherExample() {
   if (document.getElementById("step-teacher")?.classList?.contains("has-history")) return;
-  return document.getElementById("example-prompt")?.dataset?.prompt;
+  return document.getElementById("modify-trigger")?.dataset?.prompt;
 }
 
-export function fillTeacherExample() {
-  if (state.step !== "teacher" || composer !== null) return;
+export function fillTeacherDraft(text: string | undefined): void {
+  if (state.step !== "teacher" || composer !== null || !text?.trim()) return;
   const input = textAreaById("use-chat-input");
-  const example = teacherExample();
-  if (!input || !example) return;
+  if (!input) return;
   input.focus();
   if (input.value) return;
-  input.value = example;
+  input.value = text;
   input.dispatchEvent(new Event("input", { bubbles: true }));
 }
 

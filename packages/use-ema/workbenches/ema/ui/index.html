@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>EMA Studio</title>
   <link rel="icon" href="./icon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="./dist/style.css?v=44">
+  <link rel="stylesheet" href="./dist/style.css?v=45">
 </head>
 <body>
   <div class="ema-shell" data-view="teacher">
@@ -82,14 +82,15 @@
               </div>
             </div>
           </div>
+        </div>
+      </section>
 
-          <!-- Activity Summary Card (belongs to Persona) -->
+      <section id="step-routine" class="step-view" aria-labelledby="routine-heading" style="display: none;">
+        <div class="narrow-container compact">
+          <h1 id="routine-heading" class="section-title">日常作息</h1>
           <div id="persona-rhythm-card" class="activity-rhythm-card">
             <div class="activity-rhythm-head">
-              <div>
-                <span class="pane-title">日常作息</span>
-                <span id="activity-rhythm-meta" class="meta-label" style="margin-left: 8px;">加载中...</span>
-              </div>
+              <span id="activity-rhythm-meta" class="meta-label">加载中...</span>
               <button id="btn-refresh-activity" class="btn btn-ghost btn-sm" type="button">刷新</button>
             </div>
             <div id="activity-rhythm-grid" class="activity-rhythm-grid"></div>
@@ -189,7 +190,7 @@
           <div class="chat-stage">
             <section id="step-teacher" class="use-messages-stream" aria-label="与 Ema 的对话" tabindex="0">
               <div class="landing">
-                <img class="ema-mark" src="./icon.svg" width="56" height="56" alt="">
+                <img class="ema-mark" src="./icon.svg" width="80" height="80" alt="">
                 <h1>你好，我是 Ema</h1>
                 <p>告诉我，你想认识什么样的伙伴？</p>
               </div>
@@ -200,11 +201,10 @@
 
             <!-- Composer Area -->
             <div class="composer-container">
-              <details class="workspace-fold"><summary>工作区</summary>
+              <details class="workspace-fold"><summary>收起工作区</summary>
               <!-- Workspace Selector Bar -->
               <div class="workspace-bar">
                 <div class="workspace-bar-summary">
-                  <span class="meta-label">工作区</span>
                   <button id="btn-toggle-workspace" class="workspace-pill" type="button">
                     <span id="workspace-mode-label">相册与交付目录</span>
                     <span class="workspace-sep">·</span>
@@ -212,11 +212,11 @@
                   </button>
                 </div>
                 <div id="workspace-editor" class="workspace-editor" style="display: none;">
-                  <select id="workspace-mode-select" class="field-select-sm">
+                  <select id="workspace-mode-select" aria-label="工作区模式" class="field-select-sm">
                     <option value="gallery">日常交付目录 (保存生成图片与文件)</option>
                     <option value="repo">代码仓库模式 (作为编程搭档协作)</option>
                   </select>
-                  <input type="text" id="workspace-path-input" class="field-input field-input-sm" placeholder="/home/rei/work/...">
+                  <input type="text" id="workspace-path-input" aria-label="工作区路径" class="field-input field-input-sm" placeholder="/home/rei/work/...">
                   <button id="btn-save-workspace" class="btn btn-secondary btn-sm" type="button">保存</button>
                 </div>
               </div>
@@ -228,11 +228,11 @@
             </div>
           </div>
 
-          <!-- Slide-over ArchiveView Memory Drawer -->
+          <!-- Memory drawer -->
           <aside id="memory-drawer" class="memory-drawer" style="display: none;">
             <div class="drawer-header">
               <div>
-                <h3 class="pane-title">记忆档案 · ArchiveView</h3>
+                <h3 class="pane-title">记忆档案</h3>
                 <span id="memory-count-label" class="meta-label">加载中...</span>
               </div>
               <div class="drawer-header-actions">
@@ -262,15 +262,18 @@
             </div>
 
             <div id="archive-panel-memory" class="archive-panel" role="tabpanel" aria-labelledby="archive-tab-memory">
-              <div class="memory-add-box">
-                <div class="archive-quick-row">
-                  <span class="meta-label">手动写入长期笔记</span>
-                  <button id="btn-consolidate-memory" class="btn btn-ghost btn-sm" type="button" style="font-size:11px;padding:2px 6px;">整理近期对话</button>
+              <details id="memory-editor">
+                <summary>写入笔记</summary>
+                <div class="memory-add-box">
+                  <div class="archive-quick-row">
+                    <span class="meta-label">手动写入长期笔记</span>
+                    <button id="btn-consolidate-memory" class="btn btn-ghost btn-sm" type="button" style="font-size:11px;padding:2px 6px;">整理近期对话</button>
+                  </div>
+                  <input type="text" id="mem-title-input" class="field-input field-input-sm" placeholder="新增记忆标题（如：作息习惯）">
+                  <textarea id="mem-content-input" class="field-textarea" rows="2" placeholder="记录需要伴侣长期记住的事实或约定..."></textarea>
+                  <button id="btn-add-memory" class="btn btn-secondary btn-sm" type="button">写入笔记</button>
                 </div>
-                <input type="text" id="mem-title-input" class="field-input field-input-sm" placeholder="新增记忆标题（如：作息习惯）">
-                <textarea id="mem-content-input" class="field-textarea" rows="2" placeholder="记录需要伴侣长期记住的事实或约定..."></textarea>
-                <button id="btn-add-memory" class="btn btn-secondary btn-sm" type="button">写入笔记</button>
-              </div>
+              </details>
               <div id="memory-list" class="memory-list"></div>
             </div>
 
@@ -559,6 +562,6 @@
     <div id="toast" class="toast" role="status" aria-live="polite"></div>
   </div>
 
-  <script src="./dist/app.js?v=39"></script>
+  <script src="./dist/app.js?v=40"></script>
 </body>
 </html>
