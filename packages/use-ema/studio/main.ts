@@ -1,22 +1,26 @@
+import { mount } from "./view.js";
 import { bindVoiceSetup } from "./voice-setup.js";
-import { openTeacherSession } from "./teacher-session.js";
-import { buttonById, inputById, selectById, showError, state, textAreaById } from "./state.js";
+import { sendTeacher } from "./teacher.js";
+import { buttonById, inputById, selectById, state, textAreaById } from "./state.js";
 import { leaveStage, stopSpeech } from "./sound-stage.js";
 import { closeModelDropdown, loadAvailableModels } from "./models.js";
 import {
+  cancelPersonaSelection,
+  choosePersona,
   chooseTeacher,
   closeCompanionDropdown,
   fetchPersonaCards,
   fetchPersonasList,
-  loadPersona,
   saveOrCreateIdentity,
   setIdentityMode,
   switchStep,
+  syncTeacher,
   toggleCompanionDropdown,
 } from "./personas.js";
 import {
   renderUseChatStream,
   resetChatSession,
+  onTeacherRejected,
   saveWorkspaceConfig,
   sendChatMessage,
 } from "./chat.js";
@@ -42,13 +46,24 @@ import {
 } from "./budget.js";
 import type { ArchiveTab } from "./types.js";
 
-document.addEventListener("DOMContentLoaded", () => {
+document.addEventListener("DOMContentLoaded", async () => {
+  try {
+    await mount();
+  } catch {
+    const error = document.getElementById("error-banner") ?? document.body.appendChild(document.createElement("p"));
+    error.setAttribute("role", "alert");
+    error.textContent = "无法加载 Ema 界面，请刷新后重试。";
+    error.style.display = "block";
+    return;
+  }
   bindTrajectory();
   bindVoiceSetup();
   // Companion tools share one pane.
   document.querySelectorAll(".wf-step").forEach((btn) => {
     btn.addEventListener("click", () => {
-      switchStep(btn.getAttribute("data-step"));
+      const step = btn.getAttribute("data-step");
+      if (step === "teacher") chooseTeacher();
+      else switchStep(step);
     });
   });
 
@@ -75,50 +90,25 @@ document.addEventListener("DOMContentLoaded", () => {
   // Companion selector (hidden fallback)
   selectById("companion-select")?.addEventListener("change", (e) => {
     const target = e.target as HTMLSelectElement | null;
-    if (target?.value) void loadPersona(target.value);
+    if (target?.value) void choosePersona(target.value);
   });
 
   const more = document.querySelector<HTMLDetailsElement>("#studio-more")!;
   const rail = document.getElementById("companion-trigger")!;
-  const open = buttonById("teacher-open")!;
   const closeRail = () => { closeCompanionDropdown(); rail.focus(); };
   document.getElementById("companion-menu-wrap")!.addEventListener("focusout", e => {
     if (e.relatedTarget instanceof Node && !(e.currentTarget as Element).contains(e.relatedTarget)) closeCompanionDropdown();
   });
   document.getElementById("close-rail")!.onclick = closeRail;
   document.getElementById("pick-teacher")!.onclick = chooseTeacher;
-  document.getElementById("btn-new-companion")!.onclick = () => {
-    chooseTeacher();
-    open.focus();
-  };
-  document.getElementById("manual-create")!.onclick = () => {
+  document.getElementById("teacher-open")!.onclick = chooseTeacher;
+  const manualCreate = () => {
+    closeCompanionDropdown();
     setIdentityMode("create");
     switchStep("create");
   };
-  // The host can regain focus without focusing its workbench iframe. Check
-  // only the popup the user opened, then refresh the roster, not the chat.
-  let watcher: number | undefined;
-  const refreshTeacher = () => {
-    if (state.step === "teacher" && !document.hidden) void fetchPersonasList(undefined, true);
-  };
-  open.onclick = async () => {
-    open.disabled = true;
-    try {
-      const tab = await openTeacherSession();
-      if (!tab) return;
-      window.clearInterval(watcher);
-      watcher = window.setInterval(() => {
-        if (tab.closed) {
-          window.clearInterval(watcher);
-          void fetchPersonasList(undefined, true);
-        }
-      }, 500);
-    } catch (e) { showError(e instanceof Error ? e.message : "未能打开 Teacher"); }
-    finally { open.disabled = false; }
-  };
-  window.addEventListener("pagehide", () => window.clearInterval(watcher));
-  window.addEventListener("focus", refreshTeacher);
-  document.addEventListener("visibilitychange", refreshTeacher);
+  document.getElementById("btn-new-companion")!.onclick = manualCreate;
+  document.getElementById("manual-create")!.onclick = manualCreate;
   document.addEventListener("keydown", e => {
     if (e.key === "Escape" && more.open) { more.open = false; more.querySelector("summary")?.focus(); }
   });
@@ -177,12 +167,14 @@ document.addEventListener("DOMContentLoaded", () => {
   inputById("toggle-show-os")?.addEventListener("change", (e) => {
     const target = e.target as HTMLInputElement | null;
     state.showOsByDefault = Boolean(target?.checked);
+    state.osToggleIds.clear();
     renderUseChatStream();
   });
 
   document.getElementById("btn-reset-chat")?.addEventListener("click", resetChatSession);
 
   document.getElementById("btn-toggle-memory")?.addEventListener("click", () => {
+    if (state.step !== "use") return;
     const drawer = document.getElementById("memory-drawer");
     if (drawer) {
       const willOpen = drawer.style.display === "none";
@@ -248,22 +240,32 @@ document.addEventListener("DOMContentLoaded", () => {
   document.getElementById("btn-consolidate-memory")?.addEventListener("click", consolidateRecentMemory);
 
   document.getElementById("btn-toggle-workspace")?.addEventListener("click", () => {
+    if (state.step !== "use") return;
     const ed = document.getElementById("workspace-editor");
     if (ed) ed.style.display = ed.style.display === "none" ? "flex" : "none";
   });
 
   document.getElementById("btn-save-workspace")?.addEventListener("click", saveWorkspaceConfig);
 
+  const input = textAreaById("use-chat-input")!;
+  input.addEventListener("input", () => {
+    if (state.step === "teacher") cancelPersonaSelection();
+  });
   document.getElementById("btn-use-send")?.addEventListener("click", () => {
-    const input = textAreaById("use-chat-input") || inputById("use-chat-input");
-    if (!input) return;
-    const val = input.value.trim();
-    if (!val || !state.currentId || state.step !== "use" || state.chatSending) return;
+    const draft = input.value;
+    const val = draft.trim();
+    if (!val) return;
+    if (state.step === "teacher") {
+      cancelPersonaSelection();
+      if (sendTeacher(val, onTeacherRejected(draft))) input.value = "";
+      return;
+    }
+    if (!state.currentId || state.step !== "use" || state.chatSending) return;
     input.value = "";
     void sendChatMessage(val);
   });
 
-  document.getElementById("use-chat-input")?.addEventListener("keydown", (e) => {
+  input.addEventListener("keydown", (e) => {
     if (e.key === "Enter" && !e.shiftKey && !e.isComposing && e.keyCode !== 229) {
       e.preventDefault();
       document.getElementById("btn-use-send")?.click();
@@ -358,10 +360,20 @@ document.addEventListener("DOMContentLoaded", () => {
     toggleBudgetLedgerExpanded();
   });
 
+  switchStep("teacher");
   loadAvailableModels();
   fetchPersonaCards();
   void fetchPersonasList();
-});
 
-window.addEventListener("pagehide", leaveStage);
-document.addEventListener("visibilitychange", () => { if (document.hidden) stopSpeech(); });
+  window.addEventListener("pagehide", () => {
+    cancelPersonaSelection();
+    syncTeacher(false);
+    leaveStage();
+  });
+  window.addEventListener("pageshow", (e) => {
+    if (!e.persisted) return;
+    if (state.step === "teacher") syncTeacher(true);
+    if (state.step === "use") renderUseChatStream();
+  });
+  document.addEventListener("visibilitychange", () => { if (document.hidden) stopSpeech(); });
+}, { once: true });

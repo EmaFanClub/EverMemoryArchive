@@ -95,11 +95,12 @@ describe("Studio delivery", () => {
         });
       return nodes.get(id);
     };
+    const voiceButtons: HTMLElement[] = [];
     const doc = {
       createElement: (type: string) => elem("created-" + type),
       getElementById: (id: string) => (id === "ema-stage" && !nodes.has(id) ? null : elem(id)),
       hidden: false,
-      querySelectorAll: () => [],
+      querySelectorAll: () => voiceButtons,
     };
     const source: any = { connect() {}, disconnect() {}, start() {}, stop() {} };
     const ac = {
@@ -200,13 +201,25 @@ describe("Studio delivery", () => {
       expect(rig.pose).toHaveBeenLastCalledWith([0, 0, 0, 0]);
       expect(rig.mouth).toHaveBeenLastCalledWith(0);
       // The same verified bubble reuses the decoded buffer and the same clock.
-      const stream = { querySelectorAll: () => [button] };
-      const button: any = { dataset: { playVoice: "spoken" } };
+      const stream = { querySelectorAll: () => voiceButtons };
+      const button: any = {
+        dataset: { playVoice: "spoken" }, isConnected: true, textContent: "native icon",
+        setAttribute(name: string, value: string) { this[name] = value; },
+      };
+      voiceButtons.push(button);
       connectStage(stream as any);
+      const click = button.onclick;
+      connectStage(stream as any);
+      expect(button.onclick).toBe(click);
+      expect(button["aria-label"]).toBe("听这句");
       button.onclick();
       await vi.waitFor(() => expect(rig.pose.mock.lastCall?.[0][3]).toBe(0));
+      expect(button["aria-label"]).toBe("停止");
+      expect(button["aria-pressed"]).toBe("true");
       expect(fetch).toHaveBeenCalledOnce();
       stopSpeech();
+      expect(button["aria-pressed"]).toBe("false");
+      expect(button.textContent).toBe("native icon");
       expect(rig.pose).toHaveBeenLastCalledWith([0, 0, 0, 0]);
     } finally {
       leaveStage();

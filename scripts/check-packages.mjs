@@ -12,8 +12,8 @@
  *   2. Every `@penguinharness/*` `.tgz` tarball produced by `pnpm pack`:
  *        - ships its declared `main` entry (e.g. `dist/index.js`)
  *        - contains zero unresolved `"workspace:"` protocol specifiers in packed `package.json`
- *        - for `@penguinharness/use-ema`, ships `workbenches/ema/ui/dist/app.js`,
- *          the stylesheet, and self-contained audio and image codecs
+ *        - for `@penguinharness/use-ema`, ships the native Studio views,
+ *          the iframe bundle and stylesheet, and self-contained audio and image codecs
  *
  * Usage:
  *   node scripts/check-packages.mjs [--manifests-only | --smoke-use-ema | --zip-use-ema]
@@ -31,6 +31,10 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 export const REPO_ROOT = path.resolve(__dirname, "..");
 
 const REQUIRED_USE_EMA_ASSETS = [
+  "workbenches/ema/ui/studio.tsx",
+  "workbenches/ema/ui/thread.tsx",
+  "workbenches/ema/ui/approvals.tsx",
+  "workbenches/ema/ui/view.ts",
   "workbenches/ema/ui/dist/app.js",
   "workbenches/ema/ui/dist/style.css",
   // fork() resolves this entry at runtime; static import checks cannot see it.

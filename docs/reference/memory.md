@@ -45,7 +45,7 @@
 
 她可以接着自己的[私语](actor.md#任务与回复)往下想，**不必把每个念头写成笔记。** 换用新会话后，EMA 不保证能找回没有留档的私语。聊天档里没有记录，既不能证明她没想过，也不表示 Penguin 没有留下[会话追踪](storage.md#运行与退出)。
 
-按设计，用户按需请来并授权的 Teacher 可以旁观角色当轮表达的想法，不能读取模型的隐藏推理。**目前 Teacher 还不能实时旁观。** 后台的[自动评分器](../../packages/ema/src/dreaming/forgetting-teacher.ts#L17)事后抽查已保存的材料，不是用户请来的 Teacher。
+按设计，用户授权后，老师 Ema 可以旁观角色当轮表达的想法，不能读取模型的隐藏推理。**目前 Ema 还不能实时旁观。** 后台的[自动评分器](../../packages/ema/src/dreaming/forgetting-teacher.ts#L17)事后抽查已保存的材料，与 Ema 的管理会话无关。
 
 ## 微做梦
 
@@ -139,4 +139,4 @@
 
 `included` [只列出本轮材料的类别](../../packages/ema/src/cognition/actor-turn.ts#L138)。`dream-telemetry.jsonl` 记录整理开销和[候选索引的抽样校验结果](../../packages/ema/src/dreaming/micro-dream.ts#L460)。两者都不能证明她注意到、用对了哪句话，也不能据此推算她平时会忘掉多少。
 
-在工坊角色页点「问 Teacher」，可以[查询本次运行的整理结果](../../packages/use-ema/src/services/teacher-setup.ts#L183)：最近一次整理是否把场景写入索引，最近一次压缩前后索引有多大、是否采用了新索引。两次记录未必来自同一批交谈。查不到记录，不代表过去没有整理过。
+在工坊点「问 Ema」，发出「小林最近整理过记忆吗？」后，Ema 可以[查询本次运行的整理结果](../../packages/use-ema/src/services/teacher-setup.ts#L183)：最近一次整理是否把场景写入索引，最近一次压缩前后索引有多大、是否采用了新索引。两次记录未必来自同一批交谈。查不到记录，不代表过去没有整理过。

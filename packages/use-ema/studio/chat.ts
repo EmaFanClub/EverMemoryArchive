@@ -1,8 +1,9 @@
+import type { CompanionRow } from "../workbenches/ema/ui/view.js";
+import { studioView } from "./view.js";
 import {
   CURRENT_PROJECT_ID,
   apiUrl,
   buttonById,
-  escapeHtml,
   inputById,
   selectById,
   showError,
@@ -18,12 +19,13 @@ import {
   connectStage,
   leaveStage,
   showStudioComment,
-  voiceButton,
 } from "./sound-stage.js";
 
 let chatLoadSeq = 0;
 const pending = new Set<string>();
-const drafts = new Map<string,string>();
+// null is the management conversation, never an Actor id (even an id named "teacher").
+let composer: string | null | undefined;
+const drafts = new Map<string | null, string>();
 type ChatRequest = { id: string; projectId: string; turnId: string; message: string; provider?: string; modelId?: string };
 // Only the last unresolved send in this tab is eligible for explicit retry.
 const retryable = new Map<string, ChatRequest>();
@@ -34,7 +36,7 @@ function refreshSend(id: string) {
   const button = buttonById("btn-use-send");
   if (button) {
     button.disabled = state.chatSending;
-    button.textContent = state.chatSending ? "正在回复…" : "发送";
+    button.setAttribute?.("aria-label", state.chatSending ? "正在回复…" : "发送");
     const request = retryable.get(id);
     if (request && !state.chatSending) {
       const retry = document.createElement("button");
@@ -51,15 +53,24 @@ function refreshSend(id: string) {
 }
 
 // Keep unsent text in this tab only. A late reply cannot change the other composer's state.
-export function switchComposer(next: string) {
+export function switchComposer(next: string | null) {
+  if (composer === next) return;
   ++chatLoadSeq;
   const input = textAreaById("use-chat-input");
   if (input) {
-    if (state.currentId) drafts.set(state.currentId, input.value);
+    if (composer !== undefined) drafts.set(composer, input.value);
     input.value = drafts.get(next) ?? "";
     drafts.delete(next);
+    input.placeholder = next === null ? "问 Ema…" : "写消息…";
+    input.setAttribute?.("aria-label", next === null ? "问 Ema" : "写消息");
   }
-  refreshSend(next);
+  composer = next;
+  if (next === null) {
+    state.chatSending = false;
+    buttonById("btn-use-retry")?.remove();
+  } else {
+    refreshSend(next);
+  }
 }
 
 
@@ -78,78 +89,68 @@ export async function loadChatSession(personaId: string): Promise<void> {
   }
 }
 
-export function renderUseChatStream() {
+function toggleOs(id: string) {
+  if (!id || state.step !== "use") return;
+  if (!state.osToggleIds.delete(id)) state.osToggleIds.add(id);
+  renderUseChatStream();
+}
+
+export function renderUseChatStream(mode?: "clear") {
   const stream = document.getElementById("use-messages-stream");
   if (!stream) return;
-  const messages = state.chat?.messages || [];
-  const charName = state.persona?.profile?.displayName || state.currentId;
-  const avatarUrl = state.persona?.avatarDataUrl || "./icon.svg";
+  if (mode === "clear") return studioView.renderCompanionThread([], { id: "", name: "" }, toggleOs);
+  if (state.step !== "use") return;
 
-  stream.innerHTML = messages
-    .map((m) => {
-      if (m.role === "user") {
-        return `
-          <div class="msg-row user">
-            <div class="msg-content">
-              <div class="msg-bubble">${escapeHtml(m.text)}</div>
-            </div>
-          </div>
-        `;
-      }
-      const msgId = m.id || "";
-      const hasOs = Boolean(m.os && m.os.trim());
-      // Historical acknowledgement at send time. Never narrate it as speech.
-      const receipt = m.role === "companion" && m.speaker === state.currentId ? m.worldReceipt : undefined;
-      const tag = receipt?.label && typeof receipt.label === "string"
-        ? (receipt.stage === "cancelled" ? "已停下" :
-           (receipt.stage === "started" ? "已开始" : receipt.stage === "completed" ? "已完成" :
-             receipt.stage === "rejected" ? "未执行" : "未确认") + " · " + receipt.label) : "";
-      const spoken = !!m.text?.trim();
-      if (!spoken && !tag && !hasOs) return "";
-      const showOs = state.showOsByDefault || (Boolean(msgId) && state.expandedOsIds.has(msgId));
-      return `
-        <div class="msg-row companion">
-          <img class="msg-avatar" src="${escapeHtml(avatarUrl)}" alt="">
-          <div class="msg-content">
-            <div class="msg-meta">
-              <span class="msg-speaker">${escapeHtml(charName)}</span>
-              ${m.role === "companion" && msgId && m.speaker === state.currentId && spoken ? voiceButton(msgId) : ""}
-              ${
-                hasOs
-                  ? `<button class="msg-os-toggle" data-toggle-os="${escapeHtml(m.id)}" type="button">${
-                      showOs ? "收起感想" : "查看感想"
-                    }</button>`
-                  : ""
-              }
-            </div>
-            ${hasOs && showOs ? `<div class="msg-os-box">${escapeHtml(m.os)}</div>` : ""}
-            ${spoken ? `<div class="msg-bubble">${escapeHtml(m.text)}</div>` : ""}
-            ${tag ? `<small class="msg-meta">${escapeHtml(tag)}</small>` : ""}
-          </div>
-        </div>
-      `;
-    })
-    .join("");
+  const rows: CompanionRow[] = [];
+  for (const m of state.chat?.messages ?? []) {
+    const id = m.id ?? "";
+    if (m.role === "user") {
+      rows.push({ kind: "user", id, text: m.text });
+      continue;
+    }
 
-  stream.querySelectorAll("[data-toggle-os]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const id = btn.getAttribute("data-toggle-os");
-      if (!id) return;
-      if (state.expandedOsIds.has(id)) {
-        state.expandedOsIds.delete(id);
-      } else {
-        state.expandedOsIds.add(id);
-      }
-      renderUseChatStream();
-    });
-  });
-
+    const own = m.role === "companion" && m.speaker === state.currentId;
+    const text = m.text?.trim() ? m.text : "";
+    // A historical acknowledgement is a note, never a line for playback.
+    const action = own ? m.worldReceipt : undefined;
+    const receipt = typeof action?.label === "string" && action.label
+      ? (action.stage === "cancelled" ? "已停下" :
+         action.stage === "started" ? "已开始" : action.stage === "completed" ? "已完成" :
+         action.stage === "rejected" ? "未执行" : "未确认") + " · " + action.label : undefined;
+    const hasOs = !!m.os?.trim();
+    if (!text && !receipt && !hasOs) continue;
+    const row: CompanionRow = { kind: "companion", id, text, receipt, hasOs, voice: own && !!id && !!text };
+    // Per-message choices invert the current default. Never send collapsed text to the view.
+    if (hasOs && state.showOsByDefault !== state.osToggleIds.has(id)) row.os = m.os;
+    rows.push(row);
+  }
+  studioView.renderCompanionThread(rows, {
+    id: state.currentId,
+    name: state.persona?.profile?.displayName || state.currentId,
+    avatar: state.persona?.avatarDataUrl,
+  }, toggleOs);
   connectStage(stream);
   stream.scrollTop = stream.scrollHeight;
 }
 
-function restoreDraft(id: string, text: string) {
-  if (id !== state.currentId) {
+let teacherDraftEpoch = 0;
+
+export function clearTeacherDraft() {
+  ++teacherDraftEpoch;
+  drafts.delete(null);
+  const input = textAreaById("use-chat-input");
+  if (composer === null && input) input.value = "";
+}
+
+export function onTeacherRejected(draft: string) {
+  const epoch = teacherDraftEpoch;
+  return () => {
+    if (epoch === teacherDraftEpoch) restoreDraft(null, draft);
+  };
+}
+
+function restoreDraft(id: string | null, text: string) {
+  if (id !== composer) {
     if (!drafts.get(id)) drafts.set(id, text);
     return;
   }
@@ -169,7 +170,7 @@ function newTurnId() {
 
 export async function sendChatMessage(rawText: string): Promise<void> {
   const text = (rawText || "").trim();
-  if (!text || !state.currentId) return;
+  if (!text || state.step !== "use" || !state.currentId) return;
   let turnId: string;
   try { turnId = newTurnId(); }
   catch {
@@ -224,25 +225,28 @@ async function submit(request: ChatRequest, retry: boolean) {
     if (targetId !== state.currentId) return;
     ++chatLoadSeq;
     state.chat = data.chat;
+    if (state.step !== "use") return;
     renderUseChatStream();
-    if (state.step === "use") narrate?.(!data.recovered && data.reply?.text?.trim() ? data.reply : undefined);
+    narrate?.(!data.recovered && data.reply?.text?.trim() ? data.reply : undefined);
     refreshCurrentSpending();
   } catch (err) {
     if (unresolved) retryable.set(targetId, request);
     if (targetId !== state.currentId) return;
+    if (state.chat) state.chat.messages = state.chat.messages.filter(m => m.id !== temporary);
+    if (state.step !== "use") return;
     narrate?.();
     undoComment?.();
-    if (state.chat) state.chat.messages = state.chat.messages.filter(m => m.id !== temporary);
     renderUseChatStream();
     showError(unresolved ? "尚未确认上条消息。可核对并重试；直接发送将作为新消息。" : toErrorMessage(err));
     void loadChatSession(targetId);
   } finally {
     pending.delete(targetId);
-    if (state.currentId === targetId) refreshSend(targetId);
+    if (composer === targetId) refreshSend(targetId);
   }
 }
 
 export async function resetChatSession() {
+  if (state.step !== "use" || !state.currentId) return;
   if (state.chatSending) return showError("请等当前回复结束再重置。");
   leaveStage();
   const targetId = state.currentId;
@@ -259,16 +263,19 @@ export async function resetChatSession() {
     const data = await res.json();
     if (targetId !== state.currentId) return;
     if (res.ok && data.chat) {
+      ++chatLoadSeq;
+      state.osToggleIds.clear();
       state.chat = data.chat;
+      if (state.step !== "use") return;
       renderUseChatStream();
       showToast("会话已重置");
     }
   } catch (err) {
-    if (targetId !== state.currentId) return;
+    if (targetId !== state.currentId || state.step !== "use") return;
     showError(toErrorMessage(err));
   } finally {
     pending.delete(targetId);
-    if (state.currentId === targetId) refreshSend(targetId);
+    if (composer === targetId) refreshSend(targetId);
   }
 }
 
@@ -286,6 +293,8 @@ export function renderWorkspaceBar(): void {
 }
 
 export async function saveWorkspaceConfig(): Promise<void> {
+  const targetId = state.currentId;
+  if (state.step !== "use" || !targetId) return;
   const mode = selectById("workspace-mode-select")?.value || "gallery";
   const pathVal = (inputById("workspace-path-input")?.value || "").trim();
   try {
@@ -293,13 +302,14 @@ export async function saveWorkspaceConfig(): Promise<void> {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        id: state.currentId,
+        id: targetId,
         action: "workspace",
         workspaceMode: mode,
         workspacePath: pathVal,
       }),
     });
     const data = await res.json();
+    if (state.currentId !== targetId || state.step !== "use") return;
     if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
     if (state.persona) state.persona.workspace = data.workspace;
     renderWorkspaceBar();
@@ -307,6 +317,7 @@ export async function saveWorkspaceConfig(): Promise<void> {
     if (editorEl) editorEl.style.display = "none";
     showToast("工作区配置已更新");
   } catch (err) {
+    if (state.currentId !== targetId || state.step !== "use") return;
     showError(toErrorMessage(err));
   }
 }

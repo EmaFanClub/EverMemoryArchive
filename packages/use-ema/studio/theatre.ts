@@ -17,10 +17,6 @@ const icon = (d: string) =>
   d +
   '"/></svg>';
 const back = icon("M15 4 7 12l8 8");
-const feather = icon(
-  "M3 21 14 10M6 18c-1-4 .6-7.4 4-10L21 3l-2.2 7.2-4.2 2.3 2.5.5c-2.3 3.9-6.6 5-11.1 5Z",
-);
-const send = icon("M2 10.5 21.5 3l-6.7 18-4.5-7-8.3-3.5Zm8.3 3.5L21.5 3M10 14v5l3-2");
 const emblem =
   '<svg class="ema-moon" width="37" height="34" viewBox="0 0 40 36" fill="none" aria-hidden="true"><path d="M26 27A13 13 0 0 1 12 6C2 10 1 24 11 29a13 13 0 0 0 15-2Z" fill="currentColor"/><path d="M22 5C21.3 12.7 20 14 14 15c6 1 7.3 2.3 8 10 .8-7.7 2.1-9 8-10-5.9-1-7.2-2.3-8-10Zm10 0-.7 2.2L29 8l2.3.7L32 11l.8-2.3L35 8l-2.2-.8Z" fill="#ffe6b0"/><path d="M7 21C-9 39 36 15 33 13" stroke="currentColor" stroke-width=".8" opacity=".75"/></svg>';
 const history = icon("M4 11a8 8 0 1 1 2 7 M4 5v6h6 M12 8v5l3 2");
@@ -78,13 +74,6 @@ export function theatre(panel: HTMLElement, play: (id: string) => void, stop: ()
   const composer = input.closest<HTMLElement>(".composer-container")!;
   const home = document.createComment("Studio composer");
   composer.before(home);
-  const ornament = document.createElement("span");
-  ornament.className = "ema-quill";
-  ornament.innerHTML = feather;
-  const launch = document.createElement("span");
-  launch.className = "ema-launch";
-  launch.innerHTML = send;
-  launch.setAttribute("aria-hidden", "true");
   const sendButton = composer.querySelector<HTMLButtonElement>("#btn-use-send")!;
   const enter = document.createElement("button");
   enter.type = "button";
@@ -157,13 +146,9 @@ export function theatre(panel: HTMLElement, play: (id: string) => void, stop: ()
     input.placeholder = on ? "说点什么…" : prompt;
     if (on) {
       dock.append(composer);
-      input.before(ornament);
-      sendButton.after(launch);
       sendButton.title = "发送 · Enter";
     } else {
       home.after(composer);
-      ornament.remove();
-      launch.remove();
       sendButton.removeAttribute("title");
     }
     enter.hidden = on;

@@ -1,86 +1,146 @@
-// Use Penguin's real agent chat: Studio must never dispatch Teacher messages as a persona.
+// Only the user's pinned Penguin conversation. Never pick a recent chat by title.
 const agent = "/api/projects/default_project/agents/default_agent";
 const validId = (id: unknown): id is string =>
   typeof id === "string" && /^[A-Za-z0-9_-]{1,128}$/.test(id) && id !== "new";
 
-type Session = { sessionId: string; agentId: string; projectId: string; archived?: boolean };
+export type TeacherSession = { sessionId: string; userId: string; running?: boolean };
+type Session = { sessionId: string; agentId: string; projectId: string; archived?: boolean; status?: string; client?: string };
+type Owner = { userId: string; key: string; verified?: string; creating?: Promise<TeacherSession | undefined> };
+type OwnerChanged = () => void;
+let owner: Owner | undefined;
+let desk = 0;
 
-// Move the original button with its click handler and busy state. Changing
-// a view must never start an agent task or open a session.
-export function placeTeacherEntry(home: boolean) {
-  const button = document.getElementById("teacher-open");
-  const anchor = document.getElementById(home ? "teacher-note" : "topbar-budget-pill");
-  if (!button || !anchor || button.nextElementSibling === anchor) return;
-  button.querySelector("span")!.textContent = home ? "在 Penguin 打开 Teacher" : "问 Teacher";
-  anchor.before(button);
+const changed = "Ema 账号或会话已变化，请重新打开会话。";
+const uncertain = "未能确认 Ema 是否收到消息，请先核对会话记录，不要重复发送。";
+
+function forget(notify?: OwnerChanged) {
+  if (!owner) return;
+  owner = undefined;
+  notify?.();
 }
 
-async function request<T>(url: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(url, { credentials: "same-origin", cache: "no-store", ...init });
-  if (res.status === 401) throw Error("请先登录 Penguin。");
-  if (res.status === 403) throw Error("请使用 Penguin 管理员账号打开 Teacher。");
-  if (res.status === 404 && url.startsWith("/api/sessions/")) return {} as T;
-  if (res.status === 400 && (await res.json().catch(() => null))?.error?.code === "no_default_model")
-    throw Error("请先在 Penguin 中设置默认模型。");
-  if (!res.ok) throw Error("无法打开 Teacher（" + res.status + "）。");
-  return res.json();
+async function request<T>(url: string, notify?: OwnerChanged, body?: object): Promise<T> {
+  const active = desk;
+  const task = body && url.endsWith("/tasks");
+  const res = await fetch(url, {
+    credentials: "same-origin", cache: "no-store",
+    ...(body && { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }),
+  }).catch(() => { throw Error(task ? uncertain : "无法连接 Penguin。"); });
+  const data = await res.json().catch(() => null);
+  if (active !== desk) throw Error(changed);
+  if (res.status === 401 || res.status === 403) {
+    forget(notify);
+    throw Error(res.status === 401 ? "请先登录 Penguin。" : "当前账号无权访问 Ema。");
+  }
+  if (res.status === 404 && !body && url.startsWith("/api/sessions/")) return {} as T;
+  if (data?.error?.code === "no_default_model") throw Error("请先在 Penguin 中设置默认模型。");
+  if (res.status === 409 && ["task_in_progress", "compacting"].includes(data?.error?.code))
+    throw Error("Ema 会话正忙，请稍后再发送。");
+  if (data?.error?.code === "session_unrecoverable") throw Error("Penguin 无法恢复这个 Ema 会话。");
+  if (task && (res.status >= 500 || (res.ok && (res.status !== 202 || !data)))) throw Error(uncertain);
+  if (!res.ok || !data) throw Error("无法访问 Ema（" + res.status + "）。");
+  return data;
 }
 
-async function sessionId(tab: Window): Promise<string> {
-  const { user } = await request<{ user?: { userId: string; isAdmin: boolean } }>("/api/me");
-  if (!user?.userId || user.isAdmin !== true) throw Error("请使用 Penguin 管理员账号打开 Teacher。");
+async function lookup(id: string, notify?: OwnerChanged): Promise<Session | undefined> {
+  const { session } = await request<{ session?: Session }>("/api/sessions/" + id, notify);
+  return session?.sessionId === id && own(session) ? session : undefined;
+}
+
+function own(session?: Session): session is Session {
+  return session?.projectId === "default_project" && session.agentId === "default_agent" &&
+    !session.archived && (!session.client || session.client === "web") && validId(session.sessionId);
+}
+
+const busy = (s: Session) => s.status === "running" || s.status === "compacting";
+
+function bind(user: Owner, session: Session, save: boolean): TeacherSession {
+  if (owner !== user || !own(session)) throw Error(changed);
+  if (save) {
+    user.verified = session.sessionId;
+    try { localStorage.setItem(user.key, session.sessionId); } catch { /* private browsing */ }
+  }
+  return { userId: user.userId, sessionId: session.sessionId, running: busy(session) };
+}
+
+async function checkInstallation(notify?: OwnerChanged) {
   const [{ skills }, { commands }] = await Promise.all([
-    request<{ skills: { name: string }[] }>(agent + "/plugins"),
-    request<{ commands: { package: string; key: string }[] }>("/api/cli/commands"),
+    request<{ skills: { name: string }[] }>(agent + "/plugins", notify),
+    request<{ commands: { package: string; key: string }[] }>("/api/cli/commands", notify),
   ]);
   if (!skills?.some(s => s.name === "ema-teacher") ||
       !commands?.some(c => c.package === "@penguinharness/use-ema" && c.key === "ema.setup"))
-    throw Error("请在 Penguin 的默认 Agent 上安装或更新 EMA Teacher。");
-
-  // Never use the latest chat or search titles; resume only the session this bridge created.
-  const key = "ema.studio.teacher.v1:" + user.userId;
-  const own = (s?: Session) => s?.projectId === "default_project" &&
-    s.agentId === "default_agent" && !s.archived && validId(s.sessionId);
-  let saved: string | null = null;
-  try { saved = localStorage.getItem(key); } catch { /* private browsing */ }
-  if (validId(saved)) {
-    const { session } = await request<{ session?: Session }>("/api/sessions/" + saved);
-    if (session?.sessionId === saved && own(session)) return saved;
-  }
-  if (tab.closed) throw Error("已取消打开 Teacher。");
-  const { session } = await request<{ session: Session }>(agent + "/sessions", {
-    method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ client: "web" }),
-  });
-  if (!own(session)) throw Error("无法确认 Teacher 会话所属的 Agent。");
-  try { localStorage.setItem(key, session.sessionId); } catch { /* allow one-off use */ }
-  return session.sessionId;
+    throw Error("请在 Penguin 的默认 Agent 上安装或更新 Ema 技能。");
 }
 
-let opening = false;
-export async function openTeacherSession(): Promise<Window | undefined> {
-  if (opening) return;
-  const { pathname, origin } = window.location;
+function pinned(user: Owner) {
+  try { return localStorage.getItem(user.key); } catch { return user.verified; }
+}
+
+async function resolve(user: Owner, create: boolean, notify?: OwnerChanged): Promise<TeacherSession | undefined> {
+  const saved = pinned(user);
+  const [session] = await Promise.all([
+    validId(saved) ? lookup(saved, notify) : undefined,
+    create ? checkInstallation(notify) : undefined,
+  ]);
+  if (owner !== user) throw Error(changed);
+  if (session) return bind(user, session, create);
+  if (!create) return;
+  const created = await request<{ session: Session }>(agent + "/sessions", notify, { client: "web" });
+  return bind(user, created.session, true);
+}
+
+export async function getTeacherSession(create = false, notify?: OwnerChanged): Promise<TeacherSession | undefined> {
+  const { pathname } = window.location;
   if (!pathname.startsWith(agent + "/workbenches/ema/ui/") &&
       !/^\/app\/default_project\/default_agent\/ema(?:\/|$)/.test(pathname))
     throw Error("请从 Penguin 默认项目的默认 Agent 打开 EMA Studio。");
-
-  // The workbench iframe permits popups, not top navigation. Open before the first await.
-  const tab = window.open("about:blank", "_blank");
-  if (!tab) throw Error("请允许 Penguin 打开新窗口，随后再试。");
-  opening = true;
-  try {
-    const id = await sessionId(tab);
-    if (!tab.closed) {
-      // Chromium denies a sandboxed iframe navigation once it is no longer the opener.
-      tab.location.replace(origin + "/chat/" + id);
-      tab.opener = null;
-      return tab;
-    }
-  } catch (error) {
-    tab.close();
-    throw error;
-  } finally {
-    opening = false;
+  if (!create) ++desk; // Ignore replies from a previous visit, including a late sign-out.
+  const { user } = await request<{ user?: { userId: string; isAdmin: boolean } }>("/api/me", notify);
+  if (!user?.userId || user.isAdmin !== true) {
+    forget(notify);
+    throw Error("请使用 Penguin 管理员账号打开 Ema。");
   }
+  if (owner?.userId !== user.userId) {
+    // A draft written before an account switch must not silently follow the new login.
+    if (owner) {
+      forget(notify);
+      if (create) throw Error(changed);
+    }
+    owner = { userId: user.userId, key: "ema.studio.teacher.v1:" + user.userId };
+  }
+  const current = owner;
+  if (!create) return resolve(current, false, notify);
+  return current.creating ??= resolve(current, true, notify).finally(() => { current.creating = undefined; });
+}
+
+function verifiedOwner(session: TeacherSession, sending = false) {
+  const user = owner;
+  if (!user || user.userId !== session.userId || !validId(session.sessionId) ||
+      (sending ? user.verified : pinned(user)) !== session.sessionId) throw Error(changed);
+  return user;
+}
+
+// A replayed task_end racing the 202 may be from an earlier task.
+export async function teacherRunning(session: TeacherSession, notify?: OwnerChanged): Promise<boolean> {
+  const user = verifiedOwner(session);
+  const current = await lookup(session.sessionId, notify);
+  if (!current || user !== verifiedOwner(session) ||
+      (current.status !== "idle" && !busy(current))) throw Error(changed);
+  return busy(current);
+}
+
+// Call immediately after getTeacherSession(true). A 202 accepts a task, not a reply.
+export async function sendTeacherMessage(session: TeacherSession, text: string, notify?: OwnerChanged): Promise<TeacherSession> {
+  const user = verifiedOwner(session, true);
+  if (!text.trim()) throw Error("请先输入消息。");
+  const { sessionId } = await request<{ sessionId: string }>("/api/sessions/" + session.sessionId + "/tasks", notify, {
+    input: [{ type: "text", text }],
+  });
+  if (owner !== user || user.verified !== session.sessionId || !validId(sessionId)) throw Error(uncertain);
+  if (sessionId === session.sessionId) return { ...session, running: true };
+  // A missing Trace can make Penguin continue under a new id. Never replay the task.
+  const healed = await lookup(sessionId, notify);
+  if (!healed || user.verified !== session.sessionId) throw Error(uncertain);
+  return bind(user, healed, true);
 }

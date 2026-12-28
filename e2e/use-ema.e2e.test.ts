@@ -6,10 +6,10 @@
  * Verifies the real runtime paths inside PenguinHarness desktop shell:
  *   1. Linking & activating `@penguinharness/use-ema` (HttpModule.routes + PNG icon + `onboarding: "ema"`).
  *   2. Installing `use-ema` onto `default_agent` so `workbenches/ema` (with traced EMA `ui/icon.svg`) mounts cleanly.
- *   3. Opening Studio with 0 companions lands on Teacher, with manual creation still available.
+ *   3. Opening Studio with 0 companions lands on Ema, with manual creation still available.
  *   4. Linking & activating both built-in character card packages wires `UseEmaPlugin.personas` via Penguin DI:
  *      - `/health` and `/personas` expose both `aoi_rei` (苍星怜) and `sakana-kawaii` (大肥鱼) with real avatars;
- *      - Fresh installs open Teacher; the manual path can import both built-in cards;
+ *      - Fresh installs open Ema; the manual path can import both built-in cards;
  *      - Switching companions, adding memory, installing a World connector, and creating a custom companion all persist with 0 pageerrors.
  */
 import { existsSync } from "node:fs";
@@ -128,7 +128,7 @@ describe.skipIf(!available)("use-ema headful electron e2e", () => {
         );
         expect(agentInstallRes.ok).toBe(true);
 
-        // 3. Open EMA Studio before installing persona cards -> lands on Teacher
+        // 3. Open EMA Studio before installing persona cards -> lands on Ema
         const appUrl = `${base}/app/${encodeURIComponent(project)}/default_agent/ema/ema`;
         await window.goto(appUrl, { waitUntil: "domcontentloaded" });
 
@@ -138,11 +138,23 @@ describe.skipIf(!available)("use-ema headful electron e2e", () => {
           await laterBtn.waitFor({ state: "hidden", timeout: 5_000 }).catch(() => undefined);
         }
 
-        const frame = window.frameLocator("iframe").first();
-        await frame.locator("#teacher-open").waitFor({ state: "visible" });
-        await frame.locator("#manual-create").click();
-        await frame.locator("#step-create").waitFor({ state: "visible", timeout: 30_000 });
-        expect(await frame.locator("#identity-heading").textContent()).toContain("新建角色");
+        const studioSrc = `/api/projects/${encodeURIComponent(project)}/agents/default_agent/workbenches/ema/ui/index.html`;
+        const studioFrame = window.frameLocator(`iframe[src*="${studioSrc}"]`);
+        const composer = studioFrame.locator("#use-chat-input");
+        const errorBanner = studioFrame.locator("#error-banner");
+        const expectChat = async (name: string) => {
+          await studioFrame.locator("#step-use").waitFor({ state: "visible", timeout: 20_000 });
+          await studioFrame.locator("#use-chat-input:visible, #error-banner:visible").first().waitFor({ state: "visible" });
+          expect(await errorBanner.isVisible()).toBe(false);
+          await studioFrame.locator("#step-teacher").waitFor({ state: name === "Ema" ? "visible" : "hidden" });
+          expect(await studioFrame.locator("#nav-companion-name").textContent()).toBe(name);
+          expect(await composer.count()).toBe(1);
+          expect(await composer.isEditable()).toBe(true);
+        };
+        await expectChat("Ema");
+        await studioFrame.locator("#manual-create").click();
+        await studioFrame.locator("#step-create").waitFor({ state: "visible", timeout: 30_000 });
+        expect(await studioFrame.locator("#identity-heading").textContent()).toContain("新建角色");
 
         // 4. Link & activate the 2 built-in persona card plugins (contributed via UseEmaPlugin.personas)
         const aoiPkgName = await driver.installPlugin(
@@ -193,10 +205,9 @@ describe.skipIf(!available)("use-ema headful electron e2e", () => {
           expect(c.avatarDataUrl).toMatch(/^data:image\/png;base64,/);
         }
 
-        // 5. Reload Studio -> opens Teacher with the 2 built-in cards ready to import!
+        // 5. Reload Studio -> opens Ema with the 2 built-in cards ready to import!
         await window.reload({ waitUntil: "domcontentloaded" });
-        const studioFrame = window.frameLocator("iframe").first();
-        await studioFrame.locator("#teacher-open").waitFor({ state: "visible" });
+        await expectChat("Ema");
         await studioFrame.locator("#manual-create").click();
         await studioFrame.locator("#step-create").waitFor({ state: "visible", timeout: 30_000 });
         await studioFrame.locator("#persona-cards-section").waitFor({ state: "visible", timeout: 15_000 });
@@ -206,24 +217,48 @@ describe.skipIf(!available)("use-ema headful electron e2e", () => {
 
         // Explicitly import 苍星怜 via clicking the card's "导入" button
         await studioFrame.locator('[data-import-card="aoi_rei"]').click();
-        await studioFrame.locator("#step-use").waitFor({ state: "visible", timeout: 20_000 });
-        expect(await studioFrame.locator("#nav-companion-name").textContent()).toBe("苍星怜");
+        await expectChat("苍星怜");
 
-        // Verify composer-footer model picker is present inside Step 3
-        await studioFrame.locator("#model-trigger").waitFor({ state: "visible", timeout: 10_000 });
+        // Switch in place without sending either draft. Ema owns a separate conversation.
+        const choose = async (selector: string) => {
+          await studioFrame.locator("#companion-trigger").click();
+          await studioFrame.locator("#companion-dropdown").locator(selector).click();
+        };
+        let opened = 0;
+        const onPage = () => { opened++; };
+        window.context().on("page", onPage);
+        try {
+          await composer.fill("怜，周五去观星吗？");
+          await choose("#pick-teacher");
+          await expectChat("Ema");
+          expect(await composer.inputValue()).toBe("");
+          await composer.fill("她最近在整理记忆吗？");
+          await choose('[data-persona-id="aoi_rei"]');
+          await expectChat("苍星怜");
+          expect(await composer.inputValue()).toBe("怜，周五去观星吗？");
+          await composer.fill("");
+          await studioFrame.locator("#model-trigger").waitFor({ state: "visible", timeout: 10_000 });
 
-        // Open companion dropdown -> create an additional custom companion via "+ 新建角色"
-        await studioFrame.locator("#companion-trigger").click();
-        await studioFrame.locator("#companion-dropdown").waitFor({ state: "visible", timeout: 10_000 });
-        await studioFrame.locator("#btn-new-companion").click();
-        await studioFrame.locator("#manual-create").click();
-        await studioFrame.locator("#step-create").waitFor({ state: "visible", timeout: 15_000 });
-        await studioFrame.locator("#input-persona-name").fill("星野葵");
-        await studioFrame.locator("#input-persona-id").fill("hoshino-aoi");
-        await studioFrame.locator("#input-persona-owner").fill("阿怜");
-        await studioFrame.locator("#btn-identity-to-train").click();
-        await studioFrame.locator("#step-train").waitFor({ state: "visible", timeout: 20_000 });
-        expect(await studioFrame.locator("#nav-companion-name").textContent()).toBe("星野葵");
+          await studioFrame.locator("#teacher-open").click();
+          await expectChat("Ema");
+          expect(await composer.inputValue()).toBe("她最近在整理记忆吗？");
+          await composer.fill("");
+
+          // Adding a companion opens the manual form directly, even when already talking to Ema.
+          await choose("#btn-new-companion");
+          await studioFrame.locator("#step-create").waitFor({ state: "visible", timeout: 15_000 });
+          expect(await studioFrame.locator("#identity-heading").textContent()).toContain("新建角色");
+          await studioFrame.locator("#input-persona-name").fill("星野葵");
+          await studioFrame.locator("#input-persona-id").fill("hoshino-aoi");
+          await studioFrame.locator("#input-persona-owner").fill("阿怜");
+          await studioFrame.locator("#btn-identity-to-train").click();
+          await studioFrame.locator("#step-train").waitFor({ state: "visible", timeout: 20_000 });
+          expect(await studioFrame.locator("#nav-companion-name").textContent()).toBe("星野葵");
+          expect(await errorBanner.isVisible()).toBe(false);
+        } finally {
+          window.context().off("page", onPage);
+        }
+        expect(opened).toBe(0);
 
         // Switch to Step 3 (Use) and add a memory entry
         await studioFrame.locator('.wf-step[data-step="use"]').click();

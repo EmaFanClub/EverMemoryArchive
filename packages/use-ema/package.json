@@ -43,6 +43,8 @@
     "workbenches/ema/package.json",
     "workbenches/ema/ui/index.html",
     "workbenches/ema/ui/icon.svg",
+    "workbenches/ema/ui/*.tsx",
+    "workbenches/ema/ui/view.ts",
     "workbenches/ema/ui/dist",
     "icon.png",
     "ifaces.json",

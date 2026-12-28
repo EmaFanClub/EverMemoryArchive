@@ -33,14 +33,14 @@ export function bindVoiceSetup() {
       const { service } = result;
       revision = result.revision;
       if (service === "missing") {
-        message.textContent = action ? "已移除密钥。" : "填入 MiniMax API Key 后，可请 Teacher 为伙伴选择音色。";
+        message.textContent = action ? "已移除密钥。" : "填入 MiniMax API Key 后，可请 Ema 为伙伴选择音色。";
         key.hidden = save.hidden = false;
         key.focus();
       } else if (service === "linked") {
-        message.textContent = "密钥已保存，未试音。告诉 Teacher 伙伴名字和公开音色 ID 即可。";
+        message.textContent = "密钥已保存，未试音。告诉 Ema 伙伴名字和公开音色 ID 即可。";
         remove.hidden = false;
       } else {
-        message.textContent = "已有独立语音配置。请让 Teacher 查看伙伴的音色状态。";
+        message.textContent = "已有独立语音配置。请让 Ema 查看伙伴的音色状态。";
       }
     } catch (e) {
       if (token === seq) message.textContent = e instanceof Error ? e.message : "请稍后再试。";

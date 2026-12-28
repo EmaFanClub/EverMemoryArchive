@@ -16,7 +16,11 @@ World 和宿主各有自己的事件循环。适配器执行同步操作时，Pe
 | World 子进程 | 插件调用 [`WorldProcess.start`](../../packages/use-ema/src/world-client.ts)，通过 IPC 请求 [`boot`](../../packages/use-ema/src/world-main.ts) | 该插件实例唯一的 WorldHub、内置 Channel 与居住世界 [`HD0World`](../../packages/ema/runtime/hd0/world.mjs)、已挂载的适配器及访问权限 |
 | Room 子进程 | 本机配对通过校验后，[`RoomProcess.start`](../../packages/use-ema/src/children.ts#L79) 启动 [start.mjs](../../scripts/expression/room/start.mjs#L474) | 本机 HTTP 服务、显示资源和访问连接。角色存档和物件状态仍由宿主与 World 持有 |
 
-**Teacher 由用户按需启动。** 宿主加载插件时，[`teacherCommand`](../../packages/use-ema/src/services/teacher-setup.ts) 提供管理命令，不启动助手。管理员可以从默认项目的默认 Agent 打开工坊，点击 Teacher 按钮。[`openTeacherSession`](../../packages/use-ema/studio/teacher-session.ts) 核对权限、`ema-teacher` 技能和命令后，打开或接续独立的 Penguin 会话。管理请求不会作为来信交给角色。
+宿主编译工坊的 `ui/*.tsx` 视图，沿用 Penguin 的组件和主题；预构建的 `studio/` 控制器通过 [`mount`](../../packages/use-ema/studio/view.ts) 挂载视图，处理对话和审批。
+
+**老师 Ema 使用独立的 Penguin 管理会话。** 插件加载时，[`teacherCommand`](../../packages/use-ema/src/services/teacher-setup.ts) 注册管理命令。管理员从默认项目的默认 Agent 打开工坊，[`getTeacherSession`](../../packages/use-ema/studio/teacher-session.ts) 只查找当前管理员在本浏览器里关联的会话。发送消息时，工坊先核对 `ema-teacher` 技能和命令，没有可用的会话才新建。
+
+[`sendTeacherMessage`](../../packages/use-ema/studio/teacher-session.ts) 向 Penguin 的 `/api/sessions/{id}/tasks` 提交任务。工坊用工作台 SDK 的 [`followSession`](../../packages/use-ema/studio/teacher.ts#L56) 恢复最近记录，接收新回复。只有 Penguin 发来[待审批的操作](../../packages/use-ema/studio/teacher-approvals.ts#L6)时，才显示确认选项。展开核对工具和参数后，可以点「允许这一次」或「拒绝」。发给 Ema 的话不走角色的 `/persona/chat`，不触发角色回合，也不写进角色记忆。
 
 问起角色最近有没有整理记忆，助手可以运行 `penguin ema setup memory <id>`。这条[只读命令](../../packages/use-ema/src/services/teacher-setup.ts#L183)只查宿主本次运行已有的[场景整理与索引压缩记录](memory.md#回忆的验证)，不触发整理，也不返回私聊或角色的私有想法。后台自动检查摘要的[评分器](memory.md#角色的私有表达)与这位助手各自独立。
 
@@ -35,7 +39,7 @@ World 和宿主各有自己的事件循环。适配器执行同步操作时，Pe
 | 工坊 [`GET /world-config`](../../packages/use-ema/src/routes/world-budget.ts#L123) | `server.activeWorlds` 来自宿主当前持有的适配器清单。外部连接另看实时状态，例如 QQ 网关就绪时 `live.qqbot.gatewayState` 为 `ready` |
 | [`ActorHost.status`](../../packages/use-ema/src/services/actor-host.ts#L103) | 指定角色未托管、暂停、启动中、在线或离线。工坊的 `/health` 只反映插件自身的状态 |
 
-插件只为[确认归属的 EMA 角色](../../packages/use-ema/src/services/actor-mcp-config.ts#L17)接入本机 MCP 工具，不给 Teacher 或同名的其他 Agent 安装。Penguin 在建立模型会话时识别[发言、行动和回忆](actor.md#任务与回复)三种工具，[当前任务](actor.md#提交与回执)再提供可达的对象、具体行动和记忆来源。初次接入、服务端口或工具定义改变时，下一轮重开[模型会话句柄](actor.md#游标与传输)，保留角色记录。
+插件只为[确认归属的 EMA 角色](../../packages/use-ema/src/services/actor-mcp-config.ts#L17)接入本机 MCP 工具，不给 Ema 的管理会话或同名的其他 Agent 安装。Penguin 在建立模型会话时识别[发言、行动和回忆](actor.md#任务与回复)三种工具，[当前任务](actor.md#提交与回执)再提供可达的对象、具体行动和记忆来源。初次接入、服务端口或工具定义改变时，下一轮重开[模型会话句柄](actor.md#游标与传输)，保留角色记录。
 
 `ema world` 是命令行客户端，`ls`、`get`、`post` 和 `defer` 都不启动监听服务。`ema world post` 供人工操作，角色[在 QQ 发言](world.md#qq-来信与主动联系)则使用 MCP 工具。未指定 `--url` 时，客户端[查找正在运行的宿主](../../packages/ema/src/world-connection.ts#L218)，找不到就报离线。QQ 的 [`status --no-probe`](../../packages/ema-world-qqbot/src/cli.ts#L173) 只检查配置。
 

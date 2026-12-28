@@ -32,7 +32,7 @@
 
 [适配器](boot.md#挂载与运行状态)把各处的观察和操作接入 EMA。能读取、发布或订阅内容，不等于宿主会把内容作为来信交给角色。
 
-**Web 交谈可以面向指定角色，也可以面向共享频道。** 工坊是 Penguin 中管理 EMA 角色的工作台。从私聊面板发出的话由宿主[交给指定角色](../../packages/use-ema/src/studio-chat.ts)，来源记为 `webui:chat`，与当面交谈的 `hd0:room` 分开。可选的 [Web 聊天室](../../packages/ema-world-web/src/world.ts)供多位参与者在共享频道发帖和订阅。[默认宿主](../../packages/use-ema/src/world-main.ts)不把帖子自动交给角色，也不把私聊抄送到共享频道。
+**Web 交谈可以面向指定角色，也可以面向共享频道。** 工坊是 Penguin 中管理 EMA 角色的工作台。给老师 [Ema](boot.md#入口对照) 的消息留在管理会话里。选中角色后，宿主把私聊[交给指定角色](../../packages/use-ema/src/studio-chat.ts)，来源记为 `webui:chat`，与当面交谈的 `hd0:room` 分开。可选的 [Web 聊天室](../../packages/ema-world-web/src/world.ts)供多位参与者在共享频道发帖和订阅。[默认宿主](../../packages/use-ema/src/world-main.ts)不把帖子自动交给角色，也不把私聊抄送到共享频道。
 
 有些接入只提供观察，例如居住世界经[授权](../../packages/ema/src/world-access.ts)读取[当地天气](../../packages/ema-real-world/src/index.ts)。另一些提供可选行动。角色可以[翻开获准的书架摘录](../../packages/use-ema/src/services/media-choices.ts#L67)。获准[取景](../../packages/ema/src/cognition/conversation-sight.ts#L87)时，「看向前方」和「放大看某处」各是一次完整的选择。她一轮只能看一次，能否看清要看实际返回的画面描述。
 

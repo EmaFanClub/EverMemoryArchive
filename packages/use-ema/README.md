@@ -11,24 +11,32 @@ UseEma runs inside Penguin. It owns one attached World process (one Hub, all ins
 
 1. As the administrator, set a default chat model in the default project. For autonomous turns,
    set its input, cached input and output prices. No model is called by opening Studio.
-2. Install @penguinharness/use-ema on the default Agent. In **EMA Studio → Teacher**, open
-   Penguin's own chat for tool calls and approvals. For example: *Create Mira, who likes
-   walking. Call me Rain. Use Studio only and keep autonomous turns paused.*
-3. Return to Studio and pick Mira to chat. Choose **问 Teacher** in the top bar whenever you
-   need help, for example: *Is Mira running? Has she organized any memories this time?*
-   Teacher is the assistant you ask for help, not a second companion or a background
-   monitor. Opening that separate chat does not send your draft or start a role turn.
+2. Install @penguinharness/use-ema on the default Agent. On first use, **EMA Studio** shows **Ema**.
+   Type directly in the chat area. For example: *Create Mira, who likes walking. Call me Rain.
+   Use Studio only and keep autonomous turns paused.* When Penguin asks for approval, review the
+   operation and its arguments, then allow it once or decline.
+3. Pick Mira in the sidebar to chat. Select **Ema** there or **问 Ema** in the top bar
+   to ask for help. The conversations share an input box but keep separate drafts in this tab.
+   Switching conversations never sends a draft. Messages to Ema do not run a companion turn,
+   enter her memory or let Ema watch her thoughts in real time.
 4. To let Mira live while Room is closed, agree on her daily and monthly allowance and
    authorize autonomous turns. The amount at the top opens the selected companion's dashboard.
    QQ and Room are separate installations. Neither is a prerequisite for Studio or autonomous activity.
 
-For optional speech, the administrator can open **Teacher → 语音设置** from a local or HTTPS
-Studio page. Enter the shared MiniMax key there, not in chat. Ask Teacher to set a **public
+For optional speech, the administrator can open **Ema → 语音设置** from a local or HTTPS
+Studio page. Enter the shared MiniMax key there, not in chat. Ask Ema to set a **public
 voice ID** for one companion. This neither synthesizes audio nor sets a global default.
 The dialog only removes credentials it created. Maintain external key files or mixed voices
 where they were configured.
 
-## Teacher setup
+## Setup with Ema
+
+Ema is the teacher in Studio, not another companion. You can ask Ema to manage any of your
+companions. The internal identifier is `teacher` and the skill is `ema-teacher`.
+
+Studio restores recent messages from the current administrator’s linked Penguin session on the
+default Agent in the default project. If there is no valid session, sending your first message
+creates one. Penguin handles tasks and approvals separately from companion chat.
 
 - `penguin ema setup inspect` — list companions and mounted adapters. Inspect one with
   `penguin ema setup inspect qqbot`. No outbound probes, messages or synthesis.
@@ -49,14 +57,14 @@ where they were configured.
 - `penguin ema setup bind <world> --persona <id> --confirm` — only a ready adapter
   with an unoccupied default. Re-read the active and saved target. This is not a delivery receipt.
 
-Teacher setup is part of essential spending, not the companion's leisure allowance. It is a **partial
+Setup with Ema is part of essential spending, not the companion's leisure allowance. It is a **partial
 estimate**: Penguin's priced usage from a successful inspection to the next confirmed
 change in that management session (within two minutes). Checking status, budget or voice starts
 a new interval for that companion only. Keep other tasks out of this session; the host
 reports session totals, not the purpose of each request. Unpriced usage, unconfirmed
 changes and creation replays are not attributed. Opening the dashboard does not bill again.
 
-A Teacher-managed companion runs in Penguin's own JavaScript runtime. No separate Python or Node.js
+A companion created through Ema runs in Penguin's own JavaScript runtime. No separate Python or Node.js
 installation, PATH setup, Room, browser, or QQ binding is required. Configure the default
 Penguin chat model with explicit per-token pricing.
 The plugin reserves against the companion's leisure limits before asking the model. Without a usage
@@ -77,7 +85,7 @@ packages/use-ema/
 │   ├── routes.ts         # Hono router mounted at /api/plugins/@penguinharness/use-ema
 │   └── module.ts         # Studio backend logic & route handlers
 ├── workbenches/
-│   └── ema/              # Zero-dependency Agent workbench (App Center + onboarding target)
+│   └── ema/              # Studio workbench: host-compiled Penguin UI, prebuilt controllers from studio/
 │       ├── package.json
 │       ├── index.ts
 │       └── ui/
@@ -97,7 +105,7 @@ pnpm --filter @penguinharness/use-ema test
 ```
 
 The ZIP is the checked plugin package with package.json at its root. The smoke test exercises
-the registered Teacher command, a paused creation, allowance persistence, Studio chat and a
+the registered `ema.setup` command, a paused creation, allowance persistence, Studio chat and a
 second load with mock registration and text generation. It does **not** test model judgment,
 external services or the desktop installer. The archive is not published by this command.
 

@@ -1,101 +1,32 @@
+/* Existing settings and archives use short names; the frame owns their values. */
 :root {
-  --bg: #09090b;
-  --surface: #111113;
-  --surface-elevated: #18181b;
-  --surface-hover: #222226;
-  --border: #27272a;
-  --border-subtle: #1e1e21;
-  --border-focus: #52525b;
-  --fg: #f4f4f5;
-  --fg-secondary: #a1a1aa;
-  --fg-muted: #71717a;
-  --primary-bg: #f4f4f5;
-  --primary-fg: #09090b;
-  --primary-hover: #e4e4e7;
-  --status-ok: #10b981;
-  --status-err: #ef4444;
-  --radius-sm: 5px;
-  --radius-md: 8px;
-  --radius-lg: 10px;
-  --font-sans: -apple-system, BlinkMacSystemFont, "Inter", "PingFang SC", "Noto Sans SC", "Microsoft YaHei", sans-serif;
-  --font-mono: "JetBrains Mono", "SFMono-Regular", Consolas, monospace;
-
-  /* Override workbench-ui.css tokens so host light mode never bleeds into buttons/inputs */
-  --wb-bg: #09090b;
-  --wb-canvas: #09090b;
-  --wb-surface: #111113;
-  --wb-fg: #f4f4f5;
-  --wb-muted: #71717a;
-  --wb-border: #27272a;
-  --wb-hover: #222226;
-  --wb-accent: #f4f4f5;
-  --wb-accent-fg: #09090b;
-}
-
-:root,
-html,
-body {
-  color-scheme: dark !important;
-}
-
-* {
-  box-sizing: border-box;
-  margin: 0;
-  padding: 0;
-}
-
-h1, h2, h3, h4, h5, h6, p, ul, ol, li, pre, figure, blockquote {
-  margin: 0;
-  padding: 0;
-}
-
-/* Custom Sleek Dark Scrollbars */
-*::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
-}
-
-*::-webkit-scrollbar-track {
-  background: transparent;
-}
-
-*::-webkit-scrollbar-thumb {
-  background-color: rgba(161, 161, 170, 0.2);
-  border-radius: 9999px;
-}
-
-*::-webkit-scrollbar-thumb:hover {
-  background-color: rgba(161, 161, 170, 0.38);
-}
-
-*::-webkit-scrollbar-thumb:active {
-  background-color: rgba(161, 161, 170, 0.52);
-}
-
-*::-webkit-scrollbar-corner {
-  background: transparent;
-}
-
-@supports (-moz-appearance: none) {
-  * {
-    scrollbar-width: thin;
-    scrollbar-color: rgba(161, 161, 170, 0.25) transparent;
-  }
+  --bg: var(--ui-canvas);
+  --surface: var(--ui-surface);
+  --surface-elevated: var(--ui-overlay);
+  --surface-hover: var(--ui-surface-muted);
+  --border: var(--ui-line);
+  --border-subtle: var(--ui-line-muted);
+  --border-focus: var(--ui-line-emphasis);
+  --fg: var(--ui-fg);
+  --fg-secondary: var(--ui-fg-muted);
+  --fg-muted: var(--ui-fg-subtle);
+  --accent: var(--ui-fg-link);
+  --primary-bg: var(--ui-accent);
+  --primary-fg: var(--ui-accent-fg);
+  --primary-hover: var(--ui-accent-hover);
+  --status-ok: var(--ui-tone-success-fg);
+  --status-err: var(--ui-tone-danger-fg);
+  --radius-sm: var(--ui-radius-sm);
+  --radius-md: var(--ui-radius-md);
+  --radius-lg: var(--ui-radius-lg);
+  --font-sans: var(--ui-font-sans);
+  --font-mono: var(--ui-font-mono);
 }
 
 html,
 body {
-  margin: 0 !important;
-  padding: 0 !important;
-  width: 100%;
   height: 100%;
-  overflow: hidden !important;
-  background: var(--bg) !important;
-  color: var(--fg);
-  font-family: var(--font-sans);
-  font-size: 13.5px;
-  line-height: 1.5;
-  -webkit-font-smoothing: antialiased;
+  overflow: hidden;
 }
 
 .ema-shell {
@@ -104,7 +35,8 @@ body {
   width: 100%;
   height: 100%;
   overflow: hidden;
-  background: var(--bg);
+  font-size: var(--ui-text-body-size);
+  line-height: var(--ui-text-body-lh);
 }
 
 /* Buttons & Controls */
@@ -186,9 +118,9 @@ body {
 
 /* Error Banner */
 .error-banner {
-  background: #2a1215;
-  color: #fca5a5;
-  border-bottom: 1px solid #7f1d1d;
+  background: var(--ui-tone-danger-bg);
+  color: var(--ui-tone-danger-fg);
+  border-bottom: 1px solid var(--ui-tone-danger-line);
   padding: 8px 16px;
   font-size: 12.5px;
 }

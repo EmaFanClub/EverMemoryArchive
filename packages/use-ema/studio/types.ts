@@ -384,7 +384,7 @@ export interface AppState {
   models: ChatModelOption[];
   selectedModel: ChatModelOption | null;
   showOsByDefault: boolean;
-  expandedOsIds: Set<string>;
+  osToggleIds: Set<string>;
   pendingCreateAvatarDataUrl: string | null;
   archive: ArchivePayload | null;
   archivePersonaId: string;

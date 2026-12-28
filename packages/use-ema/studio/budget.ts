@@ -73,7 +73,7 @@ function renderTrackSegments(
 }
 
 export const BUDGET_CATEGORY_LABELS: Record<string, string> = {
-  teacher: "Teacher 设置（已计价）",
+  teacher: "Ema 设置（已计价）",
   chat_reply: "陪聊对话",
   dream_d0: "短期记忆整理",
   dream_d1: "长期记忆整理",
@@ -395,7 +395,7 @@ export function updateTopbarBudgetPill(summary: BudgetSummaryData | null | undef
   const t = rows.reduce((a, row) => a + row.costUsd, 0);
   // Only a separately attributed expense can be reported as Teacher. Never add it twice.
   share.textContent = "必要开销 " + pct(e,total) + "　零花钱 " + pct(l,total) +
-    (rows.length && e && t >= 0 && t <= e ? "　Teacher 占必要开销 " + pct(t,e) + "，占全部 " + pct(t,total) : "");
+    (rows.length && e && t >= 0 && t <= e ? "　Ema 占必要开销 " + pct(t,e) + "，占全部 " + pct(t,total) : "");
 }
 
 export function refreshCurrentSpending() {

@@ -1,0 +1,59 @@
+import { expect, it } from "vitest";
+import {
+  abortEvent, assistantText, compactionBegin, compactionEnd, imageUrlMessage, partialText,
+  partialToolCallOutput, requestBegin, requestEnd, taskBegin, taskEnd, thinkingMessage,
+  toolCall, toolCallOutput, userText, withOrigin,
+} from "@prismshadow/penguin-core";
+import { teacherTranscript } from "../studio/teacher-transcript.js";
+
+it("replaces the live draft with the saved text and keeps independent repeats", () => {
+  const view = teacherTranscript();
+  const start = [taskBegin(), userText("<原话>"), requestBegin()];
+  start.forEach(view.accept);
+  expect(view.running).toBe(true);
+  [partialText("start", "你"), partialText("delta", "好"), partialText("stop")].forEach(view.accept);
+  expect(view.rows.at(-1)).toEqual({ kind: "assistant", text: "你好" });
+  const end = [assistantText("你好！"), requestEnd("completed"), taskEnd()];
+  end.forEach(view.accept);
+  const history = teacherTranscript();
+  [...start, ...end].forEach(history.accept);
+  expect(view.rows).toEqual(history.rows);
+  [...start, ...end].forEach(view.accept);
+  expect(view.rows.map(r => r.text)).toEqual(["<原话>", "你好！", "<原话>", "你好！"]);
+  expect(view.running).toBe(false);
+});
+
+it("shows only the main conversation and matches tool outcomes by call id", () => {
+  const view = teacherTranscript();
+  const compact = { reason: "context", mode: "summarize" } as const;
+  [taskBegin(), userText("检查"), userText("指令", "harness"), userText("计划", "server"),
+    imageUrlMessage("private"), thinkingMessage("private"), withOrigin(assistantText("child"), "sub"),
+    withOrigin(taskEnd(), "sub"), compactionBegin({ ...compact, context: 50, turns: 1 }),
+    partialText("start", "摘要"), assistantText("摘要"), compactionEnd({ ...compact, status: "completed" }),
+    toolCall({ name: "查找", arguments: "private", toolCallId: "a" }),
+    toolCall({ name: "设置", arguments: "private", toolCallId: "b" }),
+    partialToolCallOutput({ eventType: "delta", toolCallId: "a", output: "private" }),
+  ].forEach(view.accept);
+  expect(view.rows[1].text).toBe("查找 · 执行中");
+  [toolCallOutput({ toolCallId: "b", status: "fatal", output: "成功" }),
+    toolCallOutput({ toolCallId: "a", status: "completed", output: "失败", images: ["private"] }),
+    toolCallOutput({ toolCallId: "unknown", status: "completed", output: "private" }),
+    taskEnd()].forEach(view.accept);
+  expect(view.rows).toEqual([
+    { kind: "user", text: "检查" }, { kind: "tool", text: "查找 · 已完成" },
+    { kind: "tool", text: "设置 · 失败" },
+  ]);
+  [taskBegin(), toolCall({ name: "发布", arguments: "private", toolCallId: "a" }),
+    toolCallOutput({ toolCallId: "a", status: "aborted", output: "private" }), taskEnd()].forEach(view.accept);
+  expect(view.rows.at(-1)).toEqual({ kind: "tool", text: "发布 · 已中断" });
+});
+
+it("drops discarded attempts and reports silent, failed and interrupted tasks once", () => {
+  const view = teacherTranscript();
+  [taskBegin(), requestBegin(), assistantText("旧稿"), requestEnd("retryable", { retryInMs: 1 }),
+    requestBegin(), assistantText("重试"), requestEnd("completed"), taskEnd(),
+    taskBegin(), taskEnd(), taskBegin(), requestBegin(), requestEnd("fatal", { errorMessage: "private" }),
+    taskEnd(), taskBegin(), partialText("start", "未确认"), abortEvent(), taskEnd()].forEach(view.accept);
+  expect(view.rows.map(r => r.text)).toEqual(["重试", "本轮没有回复", "本轮未完成", "本轮已中断"]);
+  expect(view.running).toBe(false);
+});

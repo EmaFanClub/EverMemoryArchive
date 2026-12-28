@@ -4,7 +4,7 @@ import { deliveryTrack, readingMs } from "./delivery-track.js";
 export { deliveryFrame };
 import { portraitKey, portraitStore, choosePortrait, snapshot, type Portrait } from "./portrait.js";
 import { petEngine, PetUnavailable } from "./pet-engine.js";
-import { apiUrl, escapeHtml, showToast, state } from "./state.js";
+import { apiUrl, showToast, state } from "./state.js";
 import { theatre } from "./theatre.js";
 import {
   localEngine,
@@ -47,16 +47,10 @@ function buttons() {
   scene?.voice(playing?.id);
   document.querySelectorAll<HTMLElement>("[data-play-voice]").forEach((b) => {
     const on = playing?.id === b.dataset.playVoice;
-    b.textContent = on ? "停止" : "听这句";
+    b.setAttribute("aria-label", on ? "停止" : "听这句");
+    b.dataset.tooltip = on ? "停止" : "点播时仅将这句回复交给已配置的语音服务";
     b.setAttribute("aria-pressed", String(on));
   });
-}
-export function voiceButton(id: string) {
-  return (
-    '<button type="button" class="msg-os-toggle ema-listen" data-play-voice="' +
-    escapeHtml(id) +
-    '" title="点播时仅将这句回复交给已配置的语音服务">听这句</button>'
-  );
 }
 
 let silentFrame: number | undefined;
@@ -198,7 +192,7 @@ async function play(id: string, turn?: ReturnType<typeof motion.listen>) {
   const msg = state.chat?.messages.find(
     (m) => m.id === id && m.role === "companion" && m.speaker === who,
   );
-  if (!msg || state.currentId !== who) return turn?.cancel();
+  if (!msg?.text?.trim() || state.currentId !== who) return turn?.cancel();
   const op: NonNullable<typeof playing> = { id, abort: new AbortController() };
   playing = op;
   buttons();
@@ -306,7 +300,7 @@ function panel() {
     '<div id="ema-stage">' +
       '<div class="ema-stage-row"><button type="button" id="ema-model-toggle" class="btn btn-ghost btn-sm" aria-expanded="false" aria-controls="ema-local-panel">Live2D 与语音</button>' +
       '<span id="ema-model-status" role="status"></span>' +
-      '<button type="button" class="msg-os-toggle" id="ema-close-model" hidden>卸下</button>' +
+      '<button type="button" class="btn btn-ghost btn-sm" id="ema-close-model" hidden>卸下</button>' +
       '<span id="ema-sound-status" role="status">点播会将本句交给语音服务</span></div>' +
       '<div id="ema-local-panel" hidden><div class="ema-stage-row">' +
       '<label class="btn btn-sm btn-secondary">选择模型<input type="file" webkitdirectory multiple id="ema-model-files"></label>' +
@@ -587,6 +581,12 @@ function panel() {
   );
 }
 
+function playLine(this: GlobalEventHandlers) {
+  const button = this as HTMLButtonElement;
+  const id = button.dataset.playVoice;
+  if (id && button.isConnected && state.step === "use" && owner === state.currentId) void play(id);
+}
+
 export function connectStage(stream: HTMLElement) {
   if (owner !== state.currentId) {
     leaveStage();
@@ -597,8 +597,6 @@ export function connectStage(stream: HTMLElement) {
   scene?.update();
   buttons();
   stream.querySelectorAll<HTMLButtonElement>("[data-play-voice]").forEach((b) => {
-    b.onclick = () => {
-      if (b.dataset.playVoice) void play(b.dataset.playVoice);
-    };
+    if (b.onclick !== playLine) b.onclick = playLine;
   });
 }

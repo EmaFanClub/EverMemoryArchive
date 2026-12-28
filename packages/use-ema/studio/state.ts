@@ -15,7 +15,7 @@ export const state: AppState = {
   models: [],
   selectedModel: null,
   showOsByDefault: false,
-  expandedOsIds: new Set<string>(),
+  osToggleIds: new Set<string>(),
   pendingCreateAvatarDataUrl: null,
   archive: null,
   archivePersonaId: "",
