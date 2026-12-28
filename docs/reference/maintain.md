@@ -37,6 +37,12 @@ Ctrl K 或 Cmd K 搜索。点击源码链接查看构建时的片段和行号。
 
 [Penguin 适配层](../../scripts/reference/penguin.mjs) 沿用 Penguin 的 Markdown、符号路由与搜索索引约定。预览站从 `/docs/reference-md/index.md`、`symbol-map.json`、`search-index.json` 提供本仓内容。两边没有共用前端包，也不需要另一个预览站在线。
 
+## 发布静态手册
+
+公开入口是 `https://doc.emachan.top/docs/reference/`。在有完整 Git 历史、已跟踪文件无改动的工作树运行 `node scripts/reference.mjs --static <空目录>`。只将该目录的内容放在站点的 `docs/reference/` 下。命令不上传文件，不需要启动本地预览。
+
+网页沿用同一阅读器、行链接和 Blame，完整源码和手册原文指向对应提交的 GitHub 文件。Penguin 的高亮器和索引格式共用，EMA 自己生成页面和行级历史。程序可从公开入口下的 `reference-md/index.md` 开始，或读同目录的 `symbol-map.json` 和 `search-index.json`。其中的 `/reference/…` 是 Penguin 的逻辑路由；阅读网页用标题旁的链接。
+
 ## 内容来源
 
 | 信息 | 真正的来源 |

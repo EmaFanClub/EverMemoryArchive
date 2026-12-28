@@ -26,6 +26,11 @@ const detached = /docs\/trajectory\/|scripts\/(?:reference\/trajectory\.mjs|desi
 const moved = (text) => detached.test(text) || /#(?:chronology\b|graph\/)/.test(text);
 const preview = /https?:\/\/(?:localhost|127\.0\.0\.1)(?::\d+)?\/docs\/reference\b/i;
 
+// Local filesystem locations can survive in deleted lines of otherwise public commits.
+export function privateMaterial(text) {
+  return moved(text) || preview.test(text) || /design[- ]traj(?:ec|ac)tory|设计轨迹|file:\/\/\/|\b[a-z]:[\\/]+Users[\\/]|\/(?:home|Users)\/[\w.-]+\//i.test(text);
+}
+
 // Only historical handbook rows and drawing templates are addressable.
 // Never use a request as a filesystem path or accept arbitrary Git revspecs.
 export function originalLine(git, ref) {
@@ -164,7 +169,7 @@ function commitsAt(git, hashes, paths) {
   return { commits, changes };
 }
 
-export async function history({ root, revision, git, inputs, base = defaultBase }) {
+export async function history({ root, revision, git, inputs, base = defaultBase, published = false }) {
   const boundaries = new Set();
   const shallow = path.resolve(root, git("rev-parse", "--git-path", "shallow"));
   if (fs.existsSync(shallow)) for (const h of lines(fs.readFileSync(shallow, "utf8"))) boundaries.add(h);
@@ -172,7 +177,7 @@ export async function history({ root, revision, git, inputs, base = defaultBase 
   const unavailable = (sha) => reachable && !reachable.has(sha);
   const files = new Set();
   for (const rows of inputs.values()) for (const [file] of rows) files.add(file);
-  const fresh = untracked(root, git, files);
+  const fresh = published ? { files: [], patches: new Map() } : untracked(root, git, files);
   const dirty = new Set(git("diff", ...diff, "--name-only", "-z", revision, "--").split("\0"));
   const origins = await blame(root, revision, files, dirty, fresh.patches, boundaries);
   const recent = lines(git("log", "-8", "--format=%H", revision, "--", ...site))
@@ -202,6 +207,7 @@ export async function history({ root, revision, git, inputs, base = defaultBase 
   const hunks = [], indexes = new Map();
   function keep(hunk) {
     if (!indexes.has(hunk)) {
+      if (published && privateMaterial(hunk)) return;
       // Keep the original header and line numbers. If the old side refers to
       // a retired page, show only the new side; never invent replacement text.
       const restricted = (text) => moved(text) || preview.test(text);

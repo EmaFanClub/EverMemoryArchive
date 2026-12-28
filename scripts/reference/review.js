@@ -226,7 +226,11 @@ function reviewTools() {
     note.append(node("strong", found ? "Markdown 原文 · 第 " + (index+1) + " 行" : "此行已修改、移除或不再唯一，未定位到其他行。"));
     if (rev) note.append(node("code", rev + " · L" + at));
     if (found) note.append(jump("changes:" + id + ":" + (index+1), "查看原文位置 →"), node("p", lines[index]));
-    else if (src && !offline && /^[0-9a-f]{10,40}:/.test(src)) {
+    else if (src && data.published) {
+      const [sha, path, n] = src.split(":");
+      if (path === file && manuals.has(file) && /^(?:[a-f0-9]{10}|[a-f0-9]{40})$/.test(sha) && /^[1-9]\d*$/.test(n))
+        note.append(external(repo + "/blob/" + sha + "/" + file + "#L" + n, "在 GitHub 查看原版"));
+    } else if (src && !offline && /^[0-9a-f]{10,40}:/.test(src)) {
       fetch("?original=" + encodeURIComponent(src)).then(async res => {
         if (res.ok) note.append(node("p", await res.text()));
       }).catch(() => {});

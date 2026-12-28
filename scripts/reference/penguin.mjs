@@ -62,17 +62,18 @@ export function penguin(pages, gitSha, slug) {
   bundle.set(prefix + "search-index.json", JSON.stringify(search));
   // Portable Markdown has file-relative links. Do not leave EMA-only hashes or
   // source paths that the Penguin router would treat as Reference page names.
-  function bindLinks(links, source) {
+  function bindLinks(links, source, published = false) {
     for (const [key, body] of bundle) {
       if (!key.endsWith(".md")) continue;
       const dir = path.posix.dirname(key.slice(prefix.length));
+      const viewer = published ? path.posix.relative(path.posix.dirname(key), "/docs") + "/" : "/docs/reference";
       bundle.set(key, body.replace(/\[([^\]]+)\]\([^)]+\)/g, (raw, label) => {
         const dest = links.get(raw);
         if (!dest) return raw;
         const [page, section] = dest.id?.split(":") ?? [];
         const to = dest.file ? source(dest.file, dest.at)
           : docs.has(page) ? path.posix.relative(dir, docs.get(page)) + (section ? "#" + section : "")
-          : "/docs/reference#" + dest.id;
+          : viewer + "#" + dest.id;
         return "[" + label + "](" + to + ")";
       }));
     }

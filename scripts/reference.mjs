@@ -7,13 +7,23 @@ import { Script } from "node:vm";
 import ts from "typescript";
 import { catalog } from "./reference/catalog.mjs";
 import { penguin, renderCode, origins } from "./reference/penguin.mjs";
-import { gitAt, history, originalLine } from "./reference/history.mjs";
+import { gitAt, history, originalLine, privateMaterial } from "./reference/history.mjs";
 
 const root = path.resolve(import.meta.dirname, "..");
 const folder = "docs/reference";
-const read = (file) => fs.readFileSync(path.join(root, file), "utf8").replaceAll("\r\n", "\n");
-const template = (name) => read("scripts/reference/" + name);
 const git = gitAt(root);
+const [mode, target] = process.argv.slice(2);
+const published = mode === "--static";
+if (published ? !target : mode && !["--serve", "--check"].includes(mode))
+  throw Error("Usage: node scripts/reference.mjs [--check | --serve [port] | --static <empty-directory>]");
+const tracked = published && new Set(git("ls-files", "-z").split("\0"));
+function read(file) {
+  const location = path.join(root, file);
+  if (published && (!tracked.has(file) || !fs.lstatSync(location).isFile()))
+    throw Error("Published Reference requires a tracked source: " + file);
+  return fs.readFileSync(location, "utf8").replaceAll("\r\n", "\n");
+}
+const template = (name) => read("scripts/reference/" + name);
 const repository = "https://github.com/EmaFanClub/EverMemoryArchive";
 const esc = (text) =>
   String(text)
@@ -68,9 +78,10 @@ function navigation(pages) {
 
 async function reference(previous) {
   const revision = git("rev-parse", "HEAD");
-  const dirty = Boolean(
-    git("status", "--porcelain", "--", "packages", "scripts", "docs", "specs", "package.json"),
-  );
+  const dirty = Boolean(published ? git("status", "--porcelain", "-uno")
+    : git("status", "--porcelain", "--", "packages", "scripts", "docs", "specs", "package.json"));
+  if (published && (dirty || git("rev-parse", "--is-shallow-repository") !== "false"))
+    throw Error("Static Reference needs a clean checkout with full Git history.");
   const repo = repository + "/blob/" + revision + "/";
   const drafts = new Map(),
     sources = [],
@@ -114,7 +125,7 @@ async function reference(previous) {
     drafts.set(id, { id, section, label, body, title: body.split("\n")[0].slice(2), origin });
   }
   for (const name of fs.readdirSync(path.join(root, folder))) {
-    if (!name.endsWith(".md")) continue;
+    if (!name.endsWith(".md") || (published && !tracked.has(folder + "/" + name))) continue;
     const file = folder + "/" + name;
     add(name === "README.md" ? "overview" : name.slice(0, -3), "", "", read(file), { file });
   }
@@ -308,12 +319,12 @@ async function reference(previous) {
     if (!renderedCharts.has(key)) throw Error("Missing Reference diagram section: #" + key);
   bindLinks(links, dirty
     ? (file, at) => "/docs/reference?source=" + encodeURIComponent(file) + (at ? "#L" + at : "")
-    : url);
+    : url, published);
   const inputs = origins({ pages, links, charts, read, ast });
   for (const rows of inputs.values())
     for (const [file] of rows)
       if (!fileLines.has(file)) fileLines.set(file, read(file).split("\n"));
-  const trace = await history({ root, revision, git, inputs });
+  const trace = await history({ root, revision, git, inputs, published });
   // Only linked excerpts travel in the offline reader. The preview renders a
   // whole source file on demand, from this same checked snapshot.
   const palette = new Map();
@@ -329,7 +340,7 @@ async function reference(previous) {
     `#source .${cls}{${style}} :root[data-theme="dark"] #source .${cls}{color:var(--shiki-dark)}`,
   ).join("\n");
   articles.push(template("changes.html"));
-  const data = { packages, sources, pages: [...pages.values()], repo, revision, dirty, trace };
+  const data = { packages, sources, pages: [...pages.values()], repo, revision, dirty, trace, published };
   const parts = {
     CSS: template("viewer.css") + "\n" + colors,
     SCRIPT: template("viewer.js") + "\n" + template("review.js"),
@@ -345,6 +356,8 @@ async function reference(previous) {
   for (const [, key] of html.matchAll(/href="#([^"]+)"/g)) {
     if (!pages.has(key) && !anchors.has(key)) throw Error("Broken reference anchor: #" + key);
   }
+  if (published && (revision !== git("rev-parse", "HEAD") || git("status", "--porcelain", "-uno")))
+    throw Error("Checkout changed during static Reference build.");
   return {
     html,
     fileLines,
@@ -356,12 +369,30 @@ async function reference(previous) {
   };
 }
 
-const [mode, port = "7368"] = process.argv.slice(2);
-if (mode && !["--serve", "--check"].includes(mode))
-  throw Error("Usage: node scripts/reference.mjs [--check | --serve [port]]");
 let result = await reference();
 console.log("EMA Reference · " + result.info);
-if (mode === "--serve") {
+if (published) {
+  // The entire site can be mounted under any prefix. Do not publish the rest of dist/.
+  const dest = path.resolve(target);
+  if (fs.existsSync(dest) && (!fs.lstatSync(dest).isDirectory() || fs.readdirSync(dest).length))
+    throw Error("Static Reference output must be a new or empty directory.");
+  const files = new Map([["index.html", result.html]]);
+  for (const [route, body] of result.bundle) {
+    if (!route.startsWith("/docs/reference-md/") || route !== path.posix.normalize(route) ||
+        route.includes("\\") || !/\.(?:md|json)$/.test(route))
+      throw Error("Invalid Reference asset path");
+    files.set(route.slice("/docs/".length), body);
+  }
+  for (const [file, body] of files)
+    if (privateMaterial(body)) throw Error("Restricted material in static Reference: " + file);
+  for (const [file, body] of files) {
+    const out = path.join(dest, file);
+    fs.mkdirSync(path.dirname(out), { recursive: true });
+    fs.writeFileSync(out, body, { flag: "wx" });
+  }
+  console.log("Static Reference · " + files.size + " files · " + dest);
+} else if (mode === "--serve") {
+  const port = target ?? "7368";
   // Only files already linked in the current reference. Never use a request value as a filesystem path.
   let building;
   createServer(async (req, res) => {

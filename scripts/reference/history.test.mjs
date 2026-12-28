@@ -49,7 +49,7 @@ test("Reference attribution: a rename, an edit, a deletion and a new page in an 
   };
   // All Git writes in this test are confined to the new, otherwise empty repository.
   git("init", "-q", "--template=", "--initial-branch=fixture");
-  assert.equal(fs.realpathSync(git("rev-parse", "--show-toplevel")), fs.realpathSync(root));
+  assert.equal(path.relative(fs.realpathSync(git("rev-parse", "--show-toplevel")), fs.realpathSync(root)), "");
   git("config", "core.hooksPath", "empty-hooks");
   git("config", "core.autocrlf", "false");
   const checkpoint = (message) => {
@@ -60,7 +60,7 @@ test("Reference attribution: a rename, an edit, a deletion and a new page in an 
   };
   const first = "docs/reference/旧名.md", now = "docs/reference/新名.md", extra = "docs/reference/new.md";
   const code = "packages/demo.ts";
-  const manual = "# 手册\n说明一\n说明二\n说明三\n说明四\n说明五\n说明六\n说明七\n说明八\n说明九\n说明十\n";
+  const manual = "# 手册\n说明一\n说明二\n说明三\n说明四\n说明五\n说明六\n说明七\n说明八\n说明九\n旧路径 /home/fixture/local\n";
   write(first, manual);
   write(code, "export const title = '最初';\n");
   const base = checkpoint("原始版本，参见 #11");
@@ -86,8 +86,14 @@ test("Reference attribution: a rename, an edit, a deletion and a new page in an 
   assert.equal(committed.commits[revision].pr, 7);
   assert.equal(committed.commits[base].pr, undefined);
   assert.match(committed.hunks[committed.rows.now[1].hunk], /-说明二\n\+已提交/);
-  write(now, edited.replace("说明三", "工作树").replace("说明十\n", ""));
   write(extra, "# 新增\n未跟踪");
+  const site = await history({ root, git, revision, inputs, base, published: true });
+  assert.deepEqual(site.commits.worktree.totals.all, [0, 0]);
+  assert.equal(site.rows.now[0].sha, base);
+  assert.equal(site.rows.now[0].hunk, undefined);
+  assert.match(site.hunks[site.rows.now[1].hunk], /-说明二\n\+已提交/);
+  assert.doesNotMatch(JSON.stringify(site), /fixture\/local|new\.md/);
+  write(now, edited.replace("说明三", "工作树").replace("旧路径 /home/fixture/local\n", ""));
   write("scripts/aux.mjs", "export const n = 1;");
   write(".env", "not-a-source-file");
   inputs.set("extra", [[extra, 2, "手册"]]);
@@ -178,4 +184,13 @@ test("Penguin Markdown and link indexes: resolvable targets and true type names 
   assert.doesNotMatch(self.join(""), /<a /);
   const [full] = await renderCode("type A = Example;", "mts", symbolMap, { baseUrl: "/docs/reference" });
   assert.match(full, /href="\/docs\/reference#interfaces\/Example"/);
+});
+
+test("Published Markdown links stay within the mounted Reference directory", () => {
+  const pages = new Map(["overview", "interfaces/Example"].map(id =>
+    [id, { id, title: "Example", body: "[变更](#changes)" }]));
+  const { bundle, bindLinks } = penguin(pages, "1".repeat(40), String);
+  bindLinks(new Map([["[变更](#changes)", { id: "changes" }]]), null, true);
+  assert.equal(bundle.get("/docs/reference-md/index.md"), "[变更](../#changes)\n");
+  assert.equal(bundle.get("/docs/reference-md/interfaces/Example.md"), "[变更](../../#changes)\n");
 });
