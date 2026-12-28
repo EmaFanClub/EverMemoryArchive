@@ -187,10 +187,11 @@ test("Penguin Markdown and link indexes: resolvable targets and true type names 
 });
 
 test("Published Markdown links stay within the mounted Reference directory", () => {
+  const prefix = "`late = [8, 9)` ";
   const pages = new Map(["overview", "interfaces/Example"].map(id =>
-    [id, { id, title: "Example", body: "[变更](#changes)" }]));
+    [id, { id, title: "Example", body: prefix + "**[变更](#changes)**" }]));
   const { bundle, bindLinks } = penguin(pages, "1".repeat(40), String);
   bindLinks(new Map([["[变更](#changes)", { id: "changes" }]]), null, true);
-  assert.equal(bundle.get("/docs/reference-md/index.md"), "[变更](../#changes)\n");
-  assert.equal(bundle.get("/docs/reference-md/interfaces/Example.md"), "[变更](../../#changes)\n");
+  assert.equal(bundle.get("/docs/reference-md/index.md"), prefix + "**[变更](../#changes)**\n");
+  assert.equal(bundle.get("/docs/reference-md/interfaces/Example.md"), prefix + "**[变更](../../#changes)**\n");
 });

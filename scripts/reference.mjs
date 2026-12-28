@@ -195,13 +195,13 @@ async function reference(previous) {
   function inline(line) {
     let out = "",
       start = 0;
-    for (const m of line.matchAll(/\[([^\]]+)\]\(([^)]+)\)|`([^`]+)`|\*\*([^*]+)\*\*/g)) {
+    for (const m of line.matchAll(/\[([^[\]]+)\]\(([^)]+)\)|`([^`]+)`|\*\*([^*]+)\*\*/g)) {
       out += esc(line.slice(start, m.index));
       out += m[1]
         ? link(m[1], m[2])
         : m[3]
           ? "<code>" + esc(m[3]) + "</code>"
-          : "<strong>" + esc(m[4]) + "</strong>";
+          : "<strong>" + inline(m[4]) + "</strong>";
       start = m.index + m[0].length;
     }
     return out + esc(line.slice(start));

@@ -67,7 +67,7 @@ export function penguin(pages, gitSha, slug) {
       if (!key.endsWith(".md")) continue;
       const dir = path.posix.dirname(key.slice(prefix.length));
       const viewer = published ? path.posix.relative(path.posix.dirname(key), "/docs") + "/" : "/docs/reference";
-      bundle.set(key, body.replace(/\[([^\]]+)\]\([^)]+\)/g, (raw, label) => {
+      bundle.set(key, body.replace(/\[([^[\]\n]+)\]\([^)\n]+\)/g, (raw, label) => {
         const dest = links.get(raw);
         if (!dest) return raw;
         const [page, section] = dest.id?.split(":") ?? [];
