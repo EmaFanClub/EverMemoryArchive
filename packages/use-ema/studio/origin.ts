@@ -11,7 +11,7 @@ import {
   type Facet,
   type Taste,
   type OriginState,
-} from "../../../../src/origin-taste.js";
+} from "../src/origin-taste.js";
 
 const names: Record<Facet, string> = {
   home: "自己的小世界",

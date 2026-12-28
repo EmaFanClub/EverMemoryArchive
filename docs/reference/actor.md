@@ -113,7 +113,7 @@
 
 **私聊断线。** [`privateTurn`](../../packages/use-ema/src/module.ts) 按角色、来源、项目和回合编号核对[私聊回执](storage.md#私聊回执与重试)。首次发送先占号，再执行任务。占号不等于完成：同号重试只能取回已提交的答复，失败或结果不明时不会自动重做。未带编号的兼容请求没有这项去重保障。
 
-- **工坊。** 发送结果未确认时，点击「核对并重试上条」，[`submit`](../../packages/use-ema/workbenches/ema/ui/src/chat.ts) 沿用原编号和原请求。已提交就取回答复，不重跑任务或朗读。直接发送相同文字会开启新一轮。
+- **工坊。** 发送结果未确认时，点击「核对并重试上条」，[`submit`](../../packages/use-ema/studio/chat.ts) 沿用原编号和原请求。已提交就取回答复，不重跑任务或朗读。直接发送相同文字会开启新一轮。
 - **配对房间。** 同一页面已收到动作，随后却[查不到该编号](../../scripts/expression/room/client/boot.mjs#L447)，就按结果不明处理，不再补发来信。
 - **独立前台。** 共享现场的页面仍活跃时，只核对[尚未结束的本轮编号](../../packages/ema-world-room/workbenches/room/ui/bridge.mjs#L43)。查回的结果只含文字，查不到也不重发。
 

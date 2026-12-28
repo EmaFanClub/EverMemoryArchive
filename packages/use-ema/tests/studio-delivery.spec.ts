@@ -9,8 +9,8 @@ import {
   connectStage,
   leaveStage,
   stopSpeech,
-} from "../workbenches/ema/ui/src/sound-stage.js";
-import { state } from "../workbenches/ema/ui/src/state.js";
+} from "../studio/sound-stage.js";
+import { state } from "../studio/state.js";
 
 const rig = vi.hoisted(() => ({
   pose: vi.fn(),
@@ -18,18 +18,18 @@ const rig = vi.hoisted(() => ({
   dispose: vi.fn(),
   mounted: vi.fn(),
 }));
-vi.mock("../workbenches/ema/ui/src/state.js", () => ({
+vi.mock("../studio/state.js", () => ({
   state: { currentId: "a", step: "use", chat: { messages: [] } },
   apiUrl: () => "/persona/voice",
 }));
-vi.mock("../workbenches/ema/ui/src/pet-engine.js", () => ({
+vi.mock("../studio/pet-engine.js", () => ({
   petEngine: async () => ({ kind: "pet" }),
 }));
-vi.mock("../workbenches/ema/ui/src/portrait.js", () => ({
+vi.mock("../studio/portrait.js", () => ({
   portraitStore: async () => ({ model: { name: "rig", expressions: [] }, active: [] }),
   portraitKey: () => "test",
 }));
-vi.mock("../workbenches/ema/ui/src/live2d.js", () => ({
+vi.mock("../studio/live2d.js", () => ({
   mountLiveStage: () => {
     rig.mounted();
     return rig;

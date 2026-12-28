@@ -86,7 +86,7 @@ export default defineConfig([
   },
   {
     entry: {
-      app: "workbenches/ema/ui/src/main.ts",
+      app: "studio/main.ts",
     },
     outDir: "workbenches/ema/ui/dist",
     format: ["iife"],

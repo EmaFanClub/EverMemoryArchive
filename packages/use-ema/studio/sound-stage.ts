@@ -1,4 +1,4 @@
-import { deliveryFrame, isDelivery, isStudioSource } from "../../../../src/services/delivery.js";
+import { deliveryFrame, isDelivery, isStudioSource } from "../src/services/delivery.js";
 import type { ChatMessageItem } from "./types.js";
 import { deliveryTrack, readingMs } from "./delivery-track.js";
 export { deliveryFrame };

@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { portraitKey, readExpressions, snapshot } from "../workbenches/ema/ui/src/portrait.js";
+import { portraitKey, readExpressions, snapshot } from "../studio/portrait.js";
 
 function file(path: string, content: unknown = {}) {
   const f = new File([JSON.stringify(content)], path.split("/").at(-1)!);

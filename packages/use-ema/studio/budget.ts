@@ -17,8 +17,8 @@ import type {
   BudgetSummaryPayload,
 } from "./types.js";
 
-import { hd0Labels } from "../../../../../ema/src/worlds/hd0-actions.js";
-import { allowanceUsd, USD_TO_RMB } from "../../../../src/currency.js";
+import { hd0Labels } from "../../ema/src/worlds/hd0-actions.js";
+import { allowanceUsd, USD_TO_RMB } from "../src/currency.js";
 
 const CATEGORY_COLORS: Record<string, string> = {
   chat_reply: "#3b82f6",

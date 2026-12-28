@@ -12,10 +12,10 @@ import { chatStore, enqueueCompanionTurn, getPersonaChatState, resetPersonaChatS
 import { turnKey } from "../src/services/turn-receipts.js";
 
 const narrate=vi.hoisted(()=>vi.fn());
-vi.mock("../workbenches/ema/ui/src/sound-stage.js",()=>({
+vi.mock("../studio/sound-stage.js",()=>({
   beginStudioReply:()=>narrate, showStudioComment:vi.fn(), leaveStage:vi.fn(),
 }));
-vi.mock("../workbenches/ema/ui/src/budget.js",()=>({refreshCurrentSpending:vi.fn()}));
+vi.mock("../studio/budget.js",()=>({refreshCurrentSpending:vi.fn()}));
 
 const roots:string[]=[];
 afterEach(()=>{for(const dir of roots.splice(0))rmSync(dir,{recursive:true,force:true});});
@@ -272,8 +272,8 @@ it("keeps a lost send separate from a new draft, a new Actor and a reset",async(
     return Response.json({success:true,chat,reply,recovered:outcome==="recovered"});
   });
   try {
-    const {state}=await import("../workbenches/ema/ui/src/state.js");
-    const {sendChatMessage,switchComposer,resetChatSession}=await import("../workbenches/ema/ui/src/chat.js");
+    const {state}=await import("../studio/state.js");
+    const {sendChatMessage,switchComposer,resetChatSession}=await import("../studio/chat.js");
     const select=(id:string)=>{switchComposer(id);state.currentId=id;};
     state.step="use";select("sample");
     await sendChatMessage("hello");
@@ -337,9 +337,9 @@ it("follows the actor's model until an explicit Studio choice, including after r
     return Response.json({success:true,chat:{messages:[]}});
   });
   try {
-    const {state}=await import("../workbenches/ema/ui/src/state.js");
-    const {loadAvailableModels}=await import("../workbenches/ema/ui/src/models.js");
-    const {sendChatMessage}=await import("../workbenches/ema/ui/src/chat.js");
+    const {state}=await import("../studio/state.js");
+    const {loadAvailableModels}=await import("../studio/models.js");
+    const {sendChatMessage}=await import("../studio/chat.js");
     state.currentId="sample";state.step="use";
     await loadAvailableModels();
     expect(label.textContent).toBe("跟随角色");

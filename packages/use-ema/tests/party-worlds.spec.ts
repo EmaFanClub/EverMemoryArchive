@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
-vi.mock("../workbenches/ema/ui/src/state.js", () => ({ state: {} }));
-vi.mock("../workbenches/ema/ui/src/personas.js", () => ({}));
-import { getWorldSummaryAndStatus, worldState } from "../workbenches/ema/ui/src/worlds.js";
+vi.mock("../studio/state.js", () => ({ state: {} }));
+vi.mock("../studio/personas.js", () => ({}));
+import { getWorldSummaryAndStatus, worldState } from "../studio/worlds.js";
 
 describe("worlds / Party", () => {
   it("shows decision counts for the current run only when listening is enabled", () => {

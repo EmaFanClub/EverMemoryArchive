@@ -1,5 +1,5 @@
 import { expect, it, vi } from "vitest";
-import { motionWindow } from "../workbenches/ema/ui/src/motion-window.js";
+import { motionWindow } from "../studio/motion-window.js";
 
 it("opens only on demand and pairs only the requested window at the loopback origin", () => {
   const origin = "http://127.0.0.1:17367",

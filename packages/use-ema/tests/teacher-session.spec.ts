@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { openTeacherSession, placeTeacherEntry } from "../workbenches/ema/ui/src/teacher-session.js";
+import { openTeacherSession, placeTeacherEntry } from "../studio/teacher-session.js";
 
 afterEach(() => { vi.unstubAllGlobals(); });
 

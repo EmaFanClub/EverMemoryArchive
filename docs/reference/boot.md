@@ -16,7 +16,7 @@ World 和宿主各有自己的事件循环。适配器执行同步操作时，Pe
 | World 子进程 | 插件调用 [`WorldProcess.start`](../../packages/use-ema/src/world-client.ts)，通过 IPC 请求 [`boot`](../../packages/use-ema/src/world-main.ts) | 该插件实例唯一的 WorldHub、内置 Channel 与居住世界 [`HD0World`](../../packages/ema/runtime/hd0/world.mjs)、已挂载的适配器及访问权限 |
 | Room 子进程 | 本机配对通过校验后，[`RoomProcess.start`](../../packages/use-ema/src/children.ts#L79) 启动 [start.mjs](../../scripts/expression/room/start.mjs#L474) | 本机 HTTP 服务、显示资源和访问连接。角色存档和物件状态仍由宿主与 World 持有 |
 
-**Teacher 由用户按需启动。** 宿主加载插件时，[`teacherCommand`](../../packages/use-ema/src/services/teacher-setup.ts) 提供管理命令，不启动助手。管理员可以从默认项目的默认 Agent 打开工坊，点击 Teacher 按钮。[`openTeacherSession`](../../packages/use-ema/workbenches/ema/ui/src/teacher-session.ts) 核对权限、`ema-teacher` 技能和命令后，打开或接续独立的 Penguin 会话。管理请求不会作为来信交给角色。
+**Teacher 由用户按需启动。** 宿主加载插件时，[`teacherCommand`](../../packages/use-ema/src/services/teacher-setup.ts) 提供管理命令，不启动助手。管理员可以从默认项目的默认 Agent 打开工坊，点击 Teacher 按钮。[`openTeacherSession`](../../packages/use-ema/studio/teacher-session.ts) 核对权限、`ema-teacher` 技能和命令后，打开或接续独立的 Penguin 会话。管理请求不会作为来信交给角色。
 
 问起角色最近有没有整理记忆，助手可以运行 `penguin ema setup memory <id>`。这条[只读命令](../../packages/use-ema/src/services/teacher-setup.ts#L183)只查宿主本次运行已有的[场景整理与索引压缩记录](memory.md#回忆的验证)，不触发整理，也不返回私聊或角色的私有想法。后台自动检查摘要的[评分器](memory.md#角色的私有表达)与这位助手各自独立。
 

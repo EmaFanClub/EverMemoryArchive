@@ -1,5 +1,5 @@
 import { apiUrl, escapeHtml, state } from "./state.js";
-import type { Trajectory, TrailEvent } from "../../../../src/services/trajectory.js";
+import type { Trajectory, TrailEvent } from "../src/services/trajectory.js";
 
 type Week = Trajectory["weeks"][number];
 type Metric = keyof Week["totals"];

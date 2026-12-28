@@ -1,5 +1,5 @@
 import { planSmileTiming, smilePhase } from "@prism-shadow/EverMemoryArchive/expression";
-import { deliveryFrame, type Delivery, type Pose } from "../../../../src/services/delivery.js";
+import { deliveryFrame, type Delivery, type Pose } from "../src/services/delivery.js";
 
 // Optional normalized head inclination for a held listening gesture.
 // Short clips, the opening smile and neutral resets keep the legacy tuple.
