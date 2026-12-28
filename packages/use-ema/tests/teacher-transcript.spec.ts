@@ -4,7 +4,28 @@ import {
   partialToolCallOutput, requestBegin, requestEnd, taskBegin, taskEnd, thinkingMessage,
   toolCall, toolCallOutput, userText, withOrigin,
 } from "@prismshadow/penguin-core";
-import { teacherTranscript } from "../studio/teacher-transcript.js";
+import { TEACHER_BRIEF_PREFIX, TEACHER_SKILL_PREFIX, teacherTranscript } from "../studio/teacher-transcript.js";
+
+it("keeps literal user text, projecting only the adjacent Studio brief out of the visible history", () => {
+  const view = teacherTranscript();
+  const begin = taskBegin(), brief = TEACHER_BRIEF_PREFIX + "截至第 9 项：2 项已完成。";
+  const input = brief + "\n\n这是我粘贴的原文。";
+  [begin, userText(TEACHER_SKILL_PREFIX + input), userText(brief), requestBegin(),
+    assistantText("收到。"), requestEnd("completed")].forEach(view.accept);
+  expect(view.accept(withOrigin(taskEnd(), "child"))).toBeUndefined();
+  expect(view.accept(taskEnd())).toEqual({ turn: begin.timestamp, input, brief });
+  [taskBegin(), userText(brief), userText(brief), taskEnd()].forEach(view.accept);
+  expect(view.rows.filter(r => r.kind === "user").map(r => r.text)).toEqual([input, brief, brief]);
+});
+
+it("does not acknowledge a brief from an incomplete, failed or interrupted reply", () => {
+  for (const ending of [[], [requestEnd("fatal")], [requestEnd("completed"), abortEvent()]]) {
+    const view = teacherTranscript();
+    [taskBegin(), userText(TEACHER_SKILL_PREFIX + "在吗？"), userText(TEACHER_BRIEF_PREFIX + "资料"),
+      requestBegin(), assistantText("尚未确认"), ...ending].forEach(view.accept);
+    expect(view.accept(taskEnd())).toBeUndefined();
+  }
+});
 
 it("replaces the live draft with the saved text and keeps independent repeats", () => {
   const view = teacherTranscript();

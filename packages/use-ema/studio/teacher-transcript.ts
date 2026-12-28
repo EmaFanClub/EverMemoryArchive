@@ -1,6 +1,9 @@
 import type { AmspRecord } from "@prismshadow/penguin-core";
 import type { TeacherRow } from "../workbenches/ema/ui/view.js";
-import { TEACHER_SKILL_PREFIX } from "./teacher-session.js";
+
+// Penguin's buildSkillsMessage(["ema-teacher"], text) prefix; the page SDK lacks /markers.
+export const TEACHER_SKILL_PREFIX = "[use_skills]\nskills: ema-teacher\n[/use_skills]\n\n";
+export const TEACHER_BRIEF_PREFIX = "[Ema 工坊已完成的修改，仅作参考，无需重复执行]\n";
 
 export type TeacherRecord = AmspRecord;
 export type { TeacherRow };
@@ -13,6 +16,7 @@ export function teacherTranscript() {
   let running = false, compacting = false;
   let draft: TeacherRow | undefined, answer: TeacherRow | undefined;
   let start = 0, request = -1, failure = "", turn = "";
+  let input: string | undefined, brief: string | undefined, adjacent = false, answered = false;
 
   function add(kind: TeacherRow["kind"], text: string) {
     const row = { kind, text };
@@ -27,12 +31,14 @@ export function teacherTranscript() {
 
   function finish(status: string) {
     clearDraft();
+    let done;
     // A streamed fragment or a superseded tool turn is never an actionable reply.
     if (!status && answer && request < 0 && !compacting && !calls.size) {
       answer.final = true;
       if (turn) {
         answer.turn = turn;
         completed.add(turn);
+        done = { turn, input, brief: answered ? brief : undefined };
       }
     }
     answer = undefined;
@@ -41,6 +47,7 @@ export function teacherTranscript() {
     if (status) add("status", status);
     else if (!rows.slice(start).some(r => r.kind !== "user" && r.text.trim())) add("status", "本轮没有回复");
     running = false;
+    return done;
   }
 
   function accept({ origin, type, timestamp, payload: p }: TeacherRecord) {
@@ -50,12 +57,16 @@ export function teacherTranscript() {
       running = true;
       start = rows.length;
       turn = timestamp;
+      input = brief = undefined;
+      adjacent = answered = false;
       compacting = false;
       request = -1;
       failure = "";
       return;
     }
     if (!running) return;
+    const second = adjacent;
+    adjacent = false;
     if (p.type === "abort") return finish("本轮已中断");
     if (p.type === "task_end") return finish(failure);
     if (p.type === "compaction_begin") compacting = true;
@@ -67,9 +78,11 @@ export function teacherTranscript() {
 
     if (p.type === "request_begin") {
       request = rows.length;
+      answered = false;
       answer = undefined;
       failure = "";
     } else if (p.type === "request_end") {
+      answered = request >= 0 && p.status === "completed" && !!answer;
       // A rejected attempt, including its streamed text, is not the answer.
       if (p.status !== "completed") {
         if (request >= 0) rows.length = request;
@@ -78,8 +91,19 @@ export function teacherTranscript() {
       request = -1;
       clearDraft();
     } else if (p.type === "text" && p.role === "user") {
-      if (p.sender === undefined || p.sender === "user")
-        add("user", p.text.startsWith(TEACHER_SKILL_PREFIX) ? p.text.slice(TEACHER_SKILL_PREFIX.length) : p.text);
+      if (p.sender !== undefined && p.sender !== "user") return;
+      // Only the separate block right after the skill input is metadata. Never split user text.
+      if (second && p.text.startsWith(TEACHER_BRIEF_PREFIX)) {
+        brief = p.text;
+        return;
+      }
+      const skill = p.text.startsWith(TEACHER_SKILL_PREFIX);
+      const text = skill ? p.text.slice(TEACHER_SKILL_PREFIX.length) : p.text;
+      if (rows.length === start) {
+        input = text;
+        adjacent = skill;
+      }
+      add("user", text);
     } else if (p.type === "partial_text" && p.role === "assistant") {
       if (p.event_type === "stop" || !p.text) return;
       draft ??= add("assistant", "");

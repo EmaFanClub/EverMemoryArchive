@@ -1,4 +1,6 @@
 import { apiUrl, editing, state, escapeHtml as esc } from "./state.js";
+import { editFetch } from "./changes.js";
+import { editFields, editorSignal, finishEdit } from "./panels.js";
 import {
   template,
   blank,
@@ -124,7 +126,7 @@ export async function loadOrigin() {
     const doc: OriginState = await r.json();
     if (!current()) return;
     if (doc.id !== id || !Array.isArray(doc.editions)) throw Error();
-    draw(el, doc);
+    draw(el, doc, editFields());
   } catch {
     if (current()) {
       el.innerHTML =
@@ -132,9 +134,10 @@ export async function loadOrigin() {
       el.querySelector("button")!.onclick = () => void loadOrigin();
     }
   }
-  function draw(panel: HTMLElement, doc: OriginState) {
+  function draw(panel: HTMLElement, doc: OriginState, fields: ReturnType<typeof editFields> = {}) {
     const bound = doc.editions[0]?.taste ?? null;
     const kept = drafts.get(id);
+    const suggested = Object.keys(fields).length > 0;
     const seed =
       kept?.rev === doc.revision
         ? kept.taste
@@ -219,8 +222,10 @@ export async function loadOrigin() {
         valid || empty
           ? ""
           : "每栏最多 6 个短词，每个 1–16 字，仅限文字、数字、空格、间隔号或连字符，不要重复。";
-      if (changed) drafts.set(id, { rev: doc.revision, taste: t });
-      else drafts.delete(id);
+      if (!suggested) {
+        if (changed) drafts.set(id, { rev: doc.revision, taste: t });
+        else drafts.delete(id);
+      }
       const [title, first, second] = vignette(t, tab);
       get("#ot-scene").innerHTML = valid
         ? `<h3>${title}</h3><p>${first}</p><p>${second}</p>`
@@ -279,7 +284,8 @@ export async function loadOrigin() {
       get<HTMLButtonElement>("[data-cancel]").disabled = true;
       dialog.oncancel = (e) => e.preventDefault();
       try {
-        const r = await fetch(url, {
+        const editor = editorSignal();
+        const r = await editFetch(url, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ id, revision: doc.revision, taste: pending, confirm: true }),
@@ -293,6 +299,7 @@ export async function loadOrigin() {
         get("#ot-note").textContent = pending
           ? "已应用，下次自然对话或闲逛时使用。"
           : "已停用出场补充。";
+        finishEdit(editor, true);
       } catch {
         if (current()) {
           dialog.close();
@@ -305,6 +312,15 @@ export async function loadOrigin() {
         }
       }
     };
-    set(seed);
+    if (!suggested) return set(seed);
+    // Suggestions start from the applied edition, not an unrelated manual draft.
+    const base = bound ?? blank();
+    const chosen = typeof fields.facets === "string" ? words(fields.facets) : base.facets;
+    set({
+      facets: chosen.every((f): f is Facet => facets.includes(f as Facet)) ? chosen : base.facets,
+      seek: typeof fields.seek === "string" ? words(fields.seek) : base.seek,
+      skip: typeof fields.skip === "string" ? words(fields.skip) : base.skip,
+      skipGags: typeof fields.skip_gags === "boolean" ? fields.skip_gags : base.skipGags,
+    });
   }
 }

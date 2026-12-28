@@ -1,5 +1,6 @@
 import {
   apiUrl,
+  buttonById,
   editing,
   inspecting,
   escapeHtml,
@@ -13,6 +14,8 @@ import {
   state,
   toErrorMessage,
 } from "./state.js";
+import { editFetch } from "./changes.js";
+import { editFields, editorSignal, finishEdit } from "./panels.js";
 import type {
   BudgetLedgerEntry,
   BudgetSummaryData,
@@ -162,7 +165,6 @@ type LedgerFilter = "all" | "leisure" | "essential";
 
 let activeLedgerFilter: LedgerFilter = "all";
 let ledgerExpanded = false;
-let savedClearTimer: number | null = null;
 
 function fmtRmbClean(usd: unknown): string {
   const rmb = Number(usd || 0) * USD_TO_RMB;
@@ -173,22 +175,9 @@ function fmtRmbClean(usd: unknown): string {
   return `¥${rmb.toFixed(2)}`;
 }
 
-function setSaveStatus(text: string, saved = false): void {
+function setSaveStatus(text: string): void {
   const el = document.getElementById("budget-save-status");
-  if (!el) return;
-  if (savedClearTimer !== null) {
-    window.clearTimeout(savedClearTimer);
-    savedClearTimer = null;
-  }
-  el.textContent = text;
-  el.classList.toggle("saved", saved);
-  if (saved && text) {
-    savedClearTimer = window.setTimeout(() => {
-      el.textContent = "";
-      el.classList.remove("saved");
-      savedClearTimer = null;
-    }, 1800);
-  }
+  if (el) el.textContent = text;
 }
 
 function updateLiveBarPreview(kind: "essential" | "leisure", capRmb: number): void {
@@ -230,6 +219,7 @@ export function leaveBudget() {
   ++inspectSeq;
   inspectId = "";
   ledger = [];
+  lockBudget(false);
   setSaveStatus("");
 }
 
@@ -241,17 +231,8 @@ export function syncBudgetMode(id?: string) {
   if (id && inspecting("step-budget")) void loadBudgetSummary();
   else if (editing("step-budget")) {
     renderSummary(state.budget?.personaId === state.currentId ? state.budget.summary : undefined);
+    previewBudget();
   }
-}
-
-export function onDailyRmbCapInput(kind: "essential" | "leisure"): void {
-  if (!editing("step-budget")) return;
-  const input = inputById(kind === "essential" ? "input-ess-daily-rmb" : "input-leis-daily-rmb");
-  if (!input || input.value.trim() === "") return;
-  const rmb = Number(input.value);
-  if (!Number.isFinite(rmb) || rmb < 0) return;
-
-  updateLiveBarPreview(kind, rmb);
 }
 
 export function setBudgetLedgerFilter(filter: LedgerFilter): void {
@@ -632,19 +613,9 @@ function renderBudgetView(data: BudgetSummaryPayload, initial = false) {
   const summary = data.summary;
   if (!summary) return;
   if (editing("step-budget")) renderSummary(summary);
-  const { policy } = summary;
-  state.budgetMode = policy.mode;
-
-  // A save or approval may resolve while the next field is already being edited.
-  if (initial) fillBudgetInputs(policy);
-  const modeSummary = document.getElementById("budget-mode-summary");
-  if (modeSummary) {
-    modeSummary.textContent = MODE_LABELS[policy.mode] || policy.mode;
-  }
-
-  document.querySelectorAll("#budget-mode-selector .budget-mode-btn").forEach((b) => {
-    b.classList.toggle("active", b.getAttribute("data-budget-mode") === policy.mode);
-  });
+  // Approval receipts update spending without replacing the open draft.
+  if (initial) fillBudgetInputs(summary.policy);
+  previewBudget();
 
   // Pending approvals
   const approvalsCard = document.getElementById("budget-approvals-card");
@@ -684,67 +655,113 @@ function renderBudgetView(data: BudgetSummaryPayload, initial = false) {
 }
 
 type Policy = BudgetSummaryData["policy"];
+const amounts = {
+  daily_cny: "input-leis-daily-rmb", monthly_cny: "input-leis-monthly-rmb",
+  essential_daily_cny: "input-ess-daily-rmb", essential_monthly_cny: "input-ess-monthly-rmb",
+  max_watch_frames_per_day: "input-max-watch-day", max_listen_clips_per_day: "input-max-listen-day",
+  max_listen_clip_seconds: "input-max-listen-sec", confirm_threshold_usd: "input-confirm-usd",
+};
+const senses = ["audio", "vision"] as const;
+const modes = () => document.querySelectorAll<HTMLButtonElement>("#budget-mode-selector [data-budget-mode]");
+
+function setMode(mode: string) {
+  state.budgetMode = mode;
+  document.getElementById("budget-mode-summary")!.textContent = MODE_LABELS[mode] || mode;
+  modes().forEach(b => b.classList.toggle("active", b.dataset.budgetMode === mode));
+}
+
 function fillBudgetInputs(policy: Policy) {
-  const set = (id: string, v: unknown) => {
-    const el = inputById(id);
-    if (el) el.value = String(v);
-  };
-  set("input-ess-daily-rmb", (policy.essentialDailyWarnUsd * USD_TO_RMB).toFixed(2));
-  set("input-leis-daily-rmb", (policy.leisureDailyCapUsd * USD_TO_RMB).toFixed(2));
-  set("input-ess-monthly-rmb", (policy.essentialMonthlyWarnUsd * USD_TO_RMB).toFixed(2));
-  set("input-leis-monthly-rmb", (policy.leisureMonthlyCapUsd * USD_TO_RMB).toFixed(2));
-  set("input-max-watch-day", policy.maxWatchFramesPerDay);
-  set("input-max-listen-day", policy.maxListenClipsPerDay);
-  set("input-max-listen-sec", policy.maxListenClipSeconds);
-  set("input-confirm-usd", policy.confirmThresholdUsd);
-  for (const kind of ["audio", "vision"] as const) {
-    const el = selectById(`select-${kind}-model`);
-    const key = `${policy[`${kind}Provider`]}::${policy[`${kind}Model`]}`;
-    if (el && Array.from(el.options).some(o => o.value === key)) el.value = key;
+  const fields = editFields();
+  for (const [field, id] of Object.entries(amounts)) {
+    const input = inputById(id)!;
+    const value = Number(policy[input.dataset.policy as keyof Policy]);
+    input.defaultValue = id.endsWith("-rmb") ? (value * USD_TO_RMB).toFixed(2) : String(value);
+    input.value = String(fields[field] ?? input.defaultValue);
   }
+  for (const kind of senses) {
+    const el = selectById(`select-${kind}-model`)!;
+    const proposal = fields[`${kind}_model`];
+    el.value = typeof proposal === "string" && Array.from(el.options).some(o => o.value === proposal)
+      ? proposal : `${policy[`${kind}Provider`]}::${policy[`${kind}Model`]}`;
+  }
+  setMode(typeof fields.mode === "string" && Object.hasOwn(MODE_LABELS, fields.mode) ? fields.mode : policy.mode);
+  const details = document.getElementById("budget-advanced-details") as HTMLDetailsElement;
+  details.open = Object.keys(fields).some(k => !["daily_cny", "monthly_cny", "essential_daily_cny", "essential_monthly_cny"].includes(k));
 }
 
-// Send only the edited field. Writing the whole form used to change the
-// monthly cap as a side effect and replace provider choices not in the menu.
-export function saveBudgetField(el: HTMLInputElement | HTMLSelectElement) {
-  if (!editing("step-budget")) return;
-  if (el instanceof HTMLSelectElement) {
-    const [provider, model] = el.value.split("::", 2);
-    if (provider && model) void saveBudgetPolicy(el.id === "select-audio-model"
-      ? { audioProvider: provider, audioModel: model }
-      : { visionProvider: provider, visionModel: model });
-    return;
+// Compare with the displayed amount before converting: untouched rounded yuan
+// must never overwrite the more precise dollar amount, or a custom provider.
+function changedPolicy(policy: Policy): Partial<Policy> | undefined {
+  const patch: Partial<Policy> = {};
+  for (const id of Object.values(amounts)) {
+    const input = inputById(id)!;
+    if (input.valueAsNumber === Number(input.defaultValue)) continue;
+    const value = id.endsWith("-rmb") ? allowanceUsd(input.value) : input.valueAsNumber;
+    if (!input.validity.valid || !Number.isFinite(value)) return;
+    Object.assign(patch, { [input.dataset.policy!]: value });
   }
-  const key = el.dataset.policy;
-  const amount = el.id.endsWith("-rmb") ? allowanceUsd(el.value) : el.valueAsNumber;
-  if (!key || !el.validity.valid || !Number.isFinite(amount)) return setSaveStatus("请检查金额或范围");
-  void saveBudgetPolicy({ [key]: amount });
+  for (const kind of senses) {
+    const value = selectById(`select-${kind}-model`)!.value;
+    if (!value || value === `${policy[`${kind}Provider`]}::${policy[`${kind}Model`]}`) continue;
+    [patch[`${kind}Provider`], patch[`${kind}Model`]] = value.split("::", 2);
+  }
+  if (state.budgetMode !== policy.mode) patch.mode = state.budgetMode;
+  return patch;
 }
 
-export async function saveBudgetPolicy(policy: Partial<Policy>): Promise<void> {
-  if (!editing("step-budget") || !state.currentId || state.budget?.personaId !== state.currentId) return;
+function previewBudget() {
+  if (!editing("step-budget") || !state.currentId || state.budget?.personaId !== state.currentId || !state.budget.summary) return;
+  const patch = changedPolicy(state.budget.summary.policy);
+  const changed = patch && Object.keys(patch).length;
+  buttonById("btn-save-budget")!.disabled = !changed;
+  setSaveStatus(patch ? "" : "请检查金额或范围");
+  if (!patch) return;
+  updateLiveBarPreview("essential", inputById(amounts.essential_daily_cny)!.valueAsNumber);
+  updateLiveBarPreview("leisure", inputById(amounts.daily_cny)!.valueAsNumber);
+  return changed ? patch : undefined;
+}
+
+function lockBudget(locked: boolean) {
+  document.querySelectorAll<HTMLElement>("#step-budget [data-edit-only]").forEach(el => el.inert = locked);
+}
+
+export function bindBudgetEditor() {
+  document.getElementById("step-budget")!.addEventListener("input", previewBudget);
+  modes().forEach(b => b.onclick = () => {
+    setMode(b.dataset.budgetMode!);
+    previewBudget();
+  });
+  buttonById("btn-save-budget")!.onclick = saveBudgetPolicy;
+}
+
+async function saveBudgetPolicy(): Promise<void> {
+  const policy = previewBudget();
+  if (!policy) return;
+  const signal = editorSignal();
+  lockBudget(true);
   setSaveStatus("保存中…");
   ++budgetLoadSeq;
   const targetPersonaId = state.currentId;
   const saveSeq = ++budgetSaveSeq;
   try {
-    const res = await fetch(apiUrl("budget"), {
+    const res = await editFetch(apiUrl("budget"), {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ personaId: targetPersonaId, policy }),
     });
     const data = await res.json();
     if (saveSeq !== budgetSaveSeq || targetPersonaId !== state.currentId) return;
-    if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+    if (!res.ok || !data.ok || !data.summary) throw new Error(data.error || `HTTP ${res.status}`);
     if (data.personaId !== targetPersonaId) throw Error("伙伴已变更");
     state.budget = data;
     updateTopbarBudgetPill(data.summary);
-    renderBudgetView(data);
-    setSaveStatus("已保存", true);
+    finishEdit(signal);
   } catch (err) {
     if (saveSeq !== budgetSaveSeq || targetPersonaId !== state.currentId) return;
     setSaveStatus("保存失败");
     showError(`保存预算策略失败: ${toErrorMessage(err)}`);
+  } finally {
+    if (saveSeq === budgetSaveSeq) lockBudget(false);
   }
 }
 

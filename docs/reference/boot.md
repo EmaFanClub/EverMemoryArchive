@@ -18,23 +18,23 @@ World 和宿主各有自己的事件循环。适配器执行同步操作时，Pe
 
 宿主编译工坊的 `ui/*.tsx` 视图，沿用 Penguin 的组件和主题；预构建的 `studio/` 控制器通过 [`mount`](../../packages/use-ema/studio/view.ts) 挂载视图，处理对话和审批。
 
-**在对话里改设置。** Ema 和伙伴的输入区都有「修改」菜单。选择「资料与称呼」或「预算与模型」，[编辑卡](../../packages/use-ema/studio/panels.ts#L32)会出现在对话末尾。卡片、消息和输入区共用列宽和两侧边距，卡片不写入聊天记录。在 Ema 这里选定要调整的伙伴，也不用切换对话。
+**在对话里改设置。** Ema 和伙伴的输入区都有「修改」菜单。选「资料与称呼」「调整音色」或「自主活动」，[编辑卡](../../packages/use-ema/studio/panels.ts#L81)就在对话末尾展开。在 Ema 这里选定要修改的伙伴，也不用切换对话。
 
-**在弹窗里查记录。** 点伙伴对话右上角的「查看」，可在[弹窗](../../packages/use-ema/studio/panels.ts#L55)里查今日开销、记忆档案、活动足迹、日常作息、世界状态或塑造记录。点顶部金额也能打开开销弹窗。「显示已留感想」只切换本地显示。通过菜单或 Ema 回复里的导航链接打开卡片和弹窗，不调用模型，也不自动保存。
+**在弹窗里查记录。** 点伙伴对话右上角的「查看」，可在[弹窗](../../packages/use-ema/studio/panels.ts#L110)里查今日开销、记忆档案、活动足迹、日常作息、世界状态或塑造记录。点顶部金额也能查开销。「显示已留感想」只切换本地显示。
 
-想调整某位伙伴的音色、暂停或恢复自主活动，可以在 Ema 的「修改」菜单里选「请 Ema 协助」下的对应项。和「试试这句话」一样，这只会填入草稿，发送给 Ema 才会调用模型。伙伴自主活动和语音合成可能另行计费。
+从菜单查看或修改不调用模型，也不会向 Ema 发消息。「试试这句话」只填草稿，发送给 Ema 才会调用模型。恢复自主活动和使用语音合成可能产生后续费用。
 
-**老师 Ema 使用独立的 Penguin 管理会话。** 插件加载时，[`teacherCommand`](../../packages/use-ema/src/services/teacher-setup.ts) 注册管理命令。管理员从默认项目的默认 Agent 打开工坊，[`getTeacherSession`](../../packages/use-ema/studio/teacher-session.ts) 只查找当前管理员在本浏览器里关联的会话。发送消息时，工坊先核对 `ema-teacher` 技能和命令，没有可用的会话才新建。
+**请 Ema 预填。** 对 Ema 说「我想让怜叫我姐姐」，她可以在回复里展开和「修改」菜单相同的「资料与称呼」编辑卡。工坊用本地名单[匹配「怜」](../../packages/use-ema/studio/teacher-proposal.ts#L45)。唯一匹配后，核对全名和称呼，再决定修改、保存或取消。
 
-[`sendTeacherMessage`](../../packages/use-ema/studio/teacher-session.ts) 将 `ema-teacher` 的[技能选择](../../packages/use-ema/studio/teacher-session.ts#L162)与用户原文一起提交到 Penguin 的 `/api/sessions/{id}/tasks`。聊天区[只展示用户原文](../../packages/use-ema/studio/teacher-transcript.ts#L82)。工坊用工作台 SDK 的 [`followSession`](../../packages/use-ema/studio/teacher.ts#L82) 恢复最近记录，接收新回复。Penguin 发来[待审批的操作](../../packages/use-ema/studio/teacher-approvals.ts#L52)时，工坊显示工具审批选项。展开核对工具和参数后，可以点「允许这一次」或「拒绝」。发给 Ema 的话不走角色的 `/persona/chat`，不触发角色回合，也不写进角色记忆。
+每条回复最多提议一项修改。Penguin 的 A2UI 表单只用来选择编辑器和[预填相应字段](../../packages/use-ema/studio/teacher-proposal.ts#L11)，不能代替你保存。密钥在设置里亲自填写，恢复备份时自己选择文件。重置会话还要核对影响并确认。
 
-**在回复里确认称呼。** 对 Ema 说「我想让怜叫我姐姐」，她可以直接在回复里给出 Penguin 原生 A2UI 表单。工坊用本地伙伴名单[匹配「怜」](../../packages/use-ema/studio/teacher-proposal.ts#L39)，只有一位匹配时才显示全名供核对。你可以修改建议的称呼、取消，或点「确认」[保存到伙伴资料](../../packages/use-ema/studio/profile.ts#L43)。若伙伴已变，或称呼已在别处改过，先重新核对，不会覆盖新值。
+「姐姐」是伙伴对你的称呼，不是伙伴的名字。工坊和 Room 私聊会把它作为[可用的称呼](../../packages/use-ema/tests/actor-observation.spec.ts#L1889)提示给伙伴；外部来信须是[已绑定的联系人在双人交谈中对伙伴说的话](../../packages/use-ema/src/services/inbox-receipts.ts#L43)。它不改历史署名，也不强制伙伴说出口。
 
-改的是伙伴对你的称呼，不是伙伴的名字。工坊和 Room 私聊会把它作为[可用的称呼](../../packages/use-ema/tests/actor-observation.spec.ts#L1889)提示给伙伴；外部来信须是[已绑定的联系人在双人交谈中对伙伴说的话](../../packages/use-ema/src/services/inbox-receipts.ts#L43)。它不改历史署名，也不强制伙伴说出口。
+**老师 Ema 使用独立的 Penguin 管理会话。** 插件加载时，[`teacherCommand`](../../packages/use-ema/src/services/teacher-setup.ts) 注册管理命令。工坊通过 [`getTeacherSession`](../../packages/use-ema/studio/teacher-session.ts) 查找当前管理员在默认项目、默认 Agent 下关联的会话，没有可用会话时，等你发送消息才新建。[`sendTeacherMessage`](../../packages/use-ema/studio/teacher-session.ts) 将技能选择和用户原文提交给 Penguin，工作台 SDK 的 [`followSession`](../../packages/use-ema/studio/teacher.ts#L103) 恢复最近记录并接收回复。Penguin 请求[工具审批](../../packages/use-ema/studio/teacher-approvals.ts#L52)时，可核对参数后允许一次或拒绝。给 Ema 的消息不触发伙伴回合，也不写进伙伴记忆。
 
-在同一浏览器用同一账号回到原项目和会话，工坊可以在表单原处恢复[保存或取消的回执](../../packages/use-ema/studio/teacher-proposal.ts#L52)。手动从「资料与称呼」保存改动，当前聊天也会显示[临时状态行](../../packages/use-ema/studio/personas.ts#L513)，离开对话就不再保留。两者都不追加为 Penguin 消息，也不靠模型回忆。
+**保存后不用另发消息。** 无论从菜单还是提议开始，EMA 都按账号和项目记录实际完成的修改。查询、取消和保存失败不算。下次你主动给 Ema 发消息时，工坊才随同一请求附上[变更总数和最近六项操作的类型](../../packages/use-ema/src/services/studio-receipts.ts#L127)，不附称呼、笔记正文或密钥。[回复完成并确认收讫](../../packages/use-ema/studio/teacher-session.ts#L157)后才算送达。中途断线或发送失败，下次发言时仍会附上未确认的改动。
 
-要核对后台整理是否完成，管理员可以运行 `penguin ema setup memory <id>`。这条[只读命令](../../packages/use-ema/src/services/teacher-setup.ts#L183)只查宿主本次运行已有的[场景整理与索引压缩记录](memory.md#回忆的验证)，不触发整理，也不返回私聊或角色的私有想法。后台自动检查摘要的[评分器](memory.md#角色的私有表达)与 Ema 各自独立。
+要核对后台整理是否完成，管理员可以运行 `penguin ema setup memory <id>`。这条[只读命令](../../packages/use-ema/src/services/teacher-setup.ts#L148)只查宿主本次运行已有的[场景整理与索引压缩记录](memory.md#回忆的验证)，不触发整理，也不返回私聊或角色的私有想法。后台自动检查摘要的[评分器](memory.md#角色的私有表达)与 Ema 各自独立。
 
 ## Penguin 装配顺序
 

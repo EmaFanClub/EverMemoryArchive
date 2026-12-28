@@ -3,7 +3,7 @@ import { sendTeacher } from "./teacher.js";
 import { editing, inputById, selectById, state, textAreaById } from "./state.js";
 import { leaveStage, stopSpeech } from "./sound-stage.js";
 import { loadAvailableModels } from "./models.js";
-import { closeEditor, closeInspector, openEditor } from "./panels.js";
+import { cancelEdit, closeEditor, closeInspector } from "./panels.js";
 import {
   cancelPersonaSelection,
   choosePersona,
@@ -19,6 +19,7 @@ import {
 import {
   renderUseChatStream,
   onTeacherRejected,
+  resetChatSession,
   sendChatMessage,
 } from "./chat.js";
 import {
@@ -33,11 +34,9 @@ import { bindTrajectory } from "./trajectory.js";
 import { renderWorldCatalog } from "./worlds.js";
 import { initAvatarCropper } from "./cropper.js";
 import {
-  saveBudgetField,
+  bindBudgetEditor,
   loadBudgetSummary,
   loadActivitySummary,
-  onDailyRmbCapInput,
-  saveBudgetPolicy,
   setBudgetLedgerFilter,
   toggleBudgetLedgerExpanded,
 } from "./budget.js";
@@ -55,7 +54,7 @@ document.addEventListener("DOMContentLoaded", async () => {
   }
   bindTrajectory();
   const closeCropper = initAvatarCropper();
-  const dismissEditor = () => { cancelPersonaSelection(); closeEditor(); };
+  const dismissEditor = () => { cancelPersonaSelection(); void cancelEdit(); };
   document.getElementById("editor-close")!.onclick = dismissEditor;
   document.getElementById("inspector-close")!.onclick = closeInspector;
 
@@ -94,6 +93,9 @@ document.addEventListener("DOMContentLoaded", async () => {
 
   document.getElementById("btn-save-identity")!.onclick = saveOrCreateIdentity;
   document.getElementById("btn-identity-to-train")!.onclick = saveOrCreateIdentity;
+  document.getElementById("confirm-reset")!.onclick = () => {
+    if (editing("reset-editor")) void resetChatSession();
+  };
 
   document.getElementById("model-trigger")?.addEventListener("click", () => {
     studioActions.open("model", state.currentId);
@@ -107,16 +109,15 @@ document.addEventListener("DOMContentLoaded", async () => {
     void exportPortableBackup();
   });
 
-  inputById("input-import-backup")?.addEventListener("change", (e) => {
-    const target = e.target as HTMLInputElement | null;
-    const file = target?.files?.[0];
-    if (!target || !file) return;
-    target.value = "";
-    cancelPersonaSelection();
-    openEditor("import-backup", "从备份导入", () => {
-      void importPortableBackupFile(file);
-      return () => document.querySelector<HTMLFormElement>("#import-backup")!.reset();
-    });
+  const backup = inputById("input-import-backup")!;
+  document.getElementById("choose-import-backup")!.onclick = () => {
+    if (editing("import-backup")) backup.click();
+  };
+  backup.addEventListener("change", () => {
+    const file = backup.files?.[0];
+    if (!file || !editing("import-backup")) return;
+    document.getElementById("import-confirm")!.hidden = false;
+    void importPortableBackupFile(file);
   });
 
   const archiveTabOrder: ArchiveTab[] = ["memory", "loops", "journal", "memos"];
@@ -201,40 +202,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     void loadBudgetSummary();
   });
 
-  const wireInlineCap = (id: string, kind: "essential" | "leisure"): void => {
-    const el = inputById(id);
-    if (!el) return;
-    el.addEventListener("input", () => onDailyRmbCapInput(kind));
-    el.addEventListener("change", () => saveBudgetField(el));
-    el.addEventListener("keydown", (e) => {
-      if (e.key === "Enter") {
-        el.blur();
-      }
-    });
-  };
-  wireInlineCap("input-ess-daily-rmb", "essential");
-  wireInlineCap("input-leis-daily-rmb", "leisure");
-
-  document.querySelectorAll("#budget-mode-selector .budget-mode-btn").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const mode = btn.getAttribute("data-budget-mode");
-      if (mode) {
-        state.budgetMode = mode;
-        document.querySelectorAll("#budget-mode-selector .budget-mode-btn").forEach((b) => {
-          b.classList.toggle("active", b.getAttribute("data-budget-mode") === mode);
-        });
-        const modeSummary = document.getElementById("budget-mode-summary");
-        if (modeSummary) modeSummary.textContent = btn.textContent || mode;
-        void saveBudgetPolicy({ mode });
-      }
-    });
-  });
-
-  document
-    .querySelectorAll<HTMLInputElement | HTMLSelectElement>("#budget-advanced-details input, #budget-advanced-details select")
-    .forEach((el) => {
-      el.addEventListener("change", () => saveBudgetField(el));
-    });
+  bindBudgetEditor();
 
   document.querySelectorAll("#budget-ledger-filters .budget-filter-btn").forEach((btn) => {
     btn.addEventListener("click", () => {

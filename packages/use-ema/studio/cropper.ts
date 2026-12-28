@@ -8,8 +8,9 @@ import {
   state,
   toErrorMessage,
 } from "./state.js";
-import { loadPersona } from "./personas.js";
-import { editorSignal } from "./panels.js";
+import { applyAvatar } from "./personas.js";
+import { editFetch } from "./changes.js";
+import { editScope, editorSignal, finishEdit } from "./panels.js";
 import type { CropperState } from "./types.js";
 
 export function initAvatarCropper() {
@@ -276,28 +277,29 @@ export function initAvatarCropper() {
     drawCroppedToContext(outCanvas.getContext("2d"), 256, false);
     const dataUrl = outCanvas.toDataURL("image/png");
 
-    const preview = imgById("identity-avatar-preview");
-    if (preview) preview.src = dataUrl;
     closeAvatarCropper();
 
     if (state.identityMode === "create") {
+      imgById("identity-avatar-preview")!.src = dataUrl;
       state.pendingCreateAvatarDataUrl = dataUrl;
       showToast("已应用裁剪后的头像");
     } else {
-      const targetId = state.currentId;
+      const scope = editScope();
+      if (scope?.action !== "persona" || scope.persona !== state.currentId) return;
+      const targetId = scope.persona;
       try {
-        const res = await fetch(apiUrl("persona/avatar"), {
+        const res = await editFetch(apiUrl("persona/avatar"), {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ id: targetId, dataUrl }),
-        });
+        }, "manual");
         const data = await res.json().catch(() => ({}));
         if (signal.aborted) return;
-        if (res.ok) {
-          showToast("头像已裁剪并保存");
-          if (targetId === state.currentId) {
-            await loadPersona(targetId);
-          }
+        if (res.ok && data.success && data.id === targetId) {
+          if (!scope.anchor) finishEdit(signal, true);
+          if (typeof data.avatarDataUrl === "string" && data.avatarDataUrl.startsWith("data:image/"))
+            applyAvatar(targetId, data.avatarDataUrl);
+          else showError("头像已保存，但未能读取预览。");
         } else {
           showError(data.error || `头像保存失败 (HTTP ${res.status})`);
         }

@@ -2,14 +2,14 @@
 .identity-card {
   display: grid;
   grid-template-columns: 8rem minmax(0, 1fr);
-  gap: 1.25rem;
+  gap: 1rem;
 }
 
 .identity-avatar-col {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 10px;
+  gap: 5px;
 }
 
 .avatar-preview-wrap {
@@ -28,8 +28,8 @@
 }
 
 .identity-avatar {
-  width: 104px;
-  height: 104px;
+  width: 5rem;
+  height: 5rem;
   border-radius: var(--radius-md);
   object-fit: cover;
   border: 1px solid var(--border);
@@ -40,7 +40,7 @@
 .identity-form-col {
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: .75rem;
 }
 
 .field-grid-2 {
@@ -79,9 +79,8 @@
   border-color: var(--border-focus);
 }
 
-.field-input[readonly] {
-  color: var(--fg-muted);
-  background: var(--surface-elevated);
+.field-group:has(> #input-persona-id[readonly]) {
+  display: none;
 }
 
 .field-input-sm {
@@ -100,17 +99,12 @@
 }
 
 .form-footer {
-  flex-wrap: wrap;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding-top: 8px;
-  border-top: 1px solid var(--border-subtle);
+  align-self: flex-end;
 }
 
 @container (max-width: 32rem) {
   .identity-card, .field-grid-2 { grid-template-columns: minmax(0, 1fr) }
-  .identity-avatar-col { flex-flow: row wrap; justify-content: center }
+  .identity-avatar-col { flex-flow: row wrap; column-gap: .625rem }
   .identity-avatar { width: 56px; height: 56px }
 }
 

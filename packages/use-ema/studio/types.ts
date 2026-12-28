@@ -380,7 +380,6 @@ export interface AppState {
   chat: ChatSessionState | null;
   chatSending: boolean;
   models: ChatModelOption[];
-  selectedModel: ChatModelOption | null;
   showOsByDefault: boolean;
   osToggleIds: Set<string>;
   pendingCreateAvatarDataUrl: string | null;

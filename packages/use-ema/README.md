@@ -15,9 +15,8 @@ UseEma runs inside Penguin. It owns one attached World process (one Hub, all ins
    Choose **修改 → 创建伙伴** to open a form at the end of the current chat.
    In a companion’s chat, **修改** edits that companion’s settings. In Ema’s chat,
    pick a companion if you have several. Opening a card does not post a message or switch chats.
-   You can also ask Ema to help. This uses a model. For example: *Create Mira, who likes walking.
-   Call me Rain. Use Studio only and keep autonomous turns paused.* When Penguin asks for
-   approval, review the operation and its arguments, then allow it once or decline.
+   Alternatively, tell Ema *Create a companion named Mira who calls me Rain*. This uses a model.
+   Review the proposed fields in the same editor, fill in anything missing, and save it yourself.
 3. Pick Mira in the sidebar. Use **查看** at the top right of her chat to open a dialog with
    her spending, memory archives, activity history, daily routine, World status or training records.
    The amount at the top opens the same spending dialog.
@@ -29,13 +28,13 @@ UseEma runs inside Penguin. It owns one attached World process (one Hub, all ins
    authorize autonomous turns.
    QQ and Room are separate installations. Neither is a prerequisite for Studio or autonomous activity.
 
-A **对话模型** override applies only to the selected companion in this project. Choose
-**跟随角色** to clear it without changing Ema’s model or the companion’s defaults.
+A **对话模型** override applies only to your account, project and chosen companion in Studio.
+Save **跟随角色** to clear it without changing Ema’s model or the companion’s defaults.
 
 For optional speech, the administrator can open **修改 → 设置语音** from a local or HTTPS
 Studio page. Enter the shared MiniMax key in the settings form, never in a message.
-Ask Ema to set a **public voice ID** for one companion. This neither synthesizes audio
-nor sets a global default.
+Use **修改 → 调整音色** to choose a **public voice ID** for one companion or restore the default.
+This neither synthesizes audio nor sets a global default.
 Studio can remove only credentials it created. Maintain external key files or mixed voices
 where they were configured.
 
@@ -48,21 +47,25 @@ Studio restores recent messages from the current administrator’s linked Pengui
 default Agent in the default project. If there is no valid session, sending your first message
 creates one. Penguin handles tasks and approvals separately from companion chat.
 
-In Ema’s **修改** menu, **请 Ema 协助** drafts a request to change a companion’s voice or
-pause or resume autonomous activity. Like **试试这句话**, it does not send the draft or
-authorize the change.
+**修改** and **查看** work without asking Ema or calling a model. You can even pause or resume
+a managed companion’s autonomous activity directly. **试试这句话** only fills a draft. Sending it to
+Ema uses a model; autonomous turns and speech synthesis can incur separate charges.
 
-For a request like *Have Mira call me Rain*, Ema can propose the change in a Penguin A2UI
-form in the same reply. Studio matches the name locally and shows the full name only if
-there is a unique match. Edit the term, cancel, or confirm once to save it to Mira’s profile.
-This sets a preference for how she addresses you. It neither renames her nor scripts her lines.
-Studio can restore the local receipt at the original form in the same browser, account,
-project and session. A manual edit under **资料与称呼** leaves a status line only until
-you leave the chat. Neither receipt is a new Penguin message.
+For *Have Mira call me Rain*, Ema can open a prefilled **资料与称呼** editor in her reply.
+Studio resolves Mira locally and requires a unique match. Check the name, edit the proposed
+term and save, or cancel. This sets a preference for how Mira addresses you, not her name
+or a scripted line. Each reply can propose one edit. You choose any backup file, enter
+credentials in the settings form and confirm sensitive changes yourself. A completed proposal
+shows its result in the original reply. An old proposal with no bound target cannot be applied.
 
-Navigation links in Ema’s replies open the same settings cards and spending dialog as the menus.
-Opening either does not call a model or save changes. Autonomous activity and speech
-synthesis may incur separate charges.
+EMA records completed edits for your account and project. Your next message to Ema carries
+a short list of recent changes, not the form values. There is no extra model request. If the
+reply does not complete or its acknowledgment is lost, the next message can carry the same
+summary again. Queries, cancellations and failed saves do not count as edits.
+
+## Administrator CLI
+
+Administrators can also use these commands directly. Ema proposes edits in Studio instead.
 
 - `penguin ema setup inspect` — list companions and mounted adapters. Inspect one with
   `penguin ema setup inspect qqbot`. No outbound probes, messages or synthesis.
@@ -83,14 +86,14 @@ synthesis may incur separate charges.
 - `penguin ema setup bind <world> --persona <id> --confirm` — only a ready adapter
   with an unoccupied default. Re-read the active and saved target. This is not a delivery receipt.
 
-Setup with Ema is part of essential spending, not the companion's leisure allowance. It is a **partial
-estimate**: Penguin's priced usage from a successful inspection to the next confirmed
+The setup charge for management commands is part of essential spending, not the companion’s
+leisure allowance. It is a **partial estimate**: Penguin's priced usage from a successful inspection to the next confirmed
 change in that management session (within two minutes). Checking status, budget or voice starts
 a new interval for that companion only. Keep other tasks out of this session; the host
 reports session totals, not the purpose of each request. Unpriced usage, unconfirmed
 changes and creation replays are not attributed. Opening the dashboard does not bill again.
 
-A companion created through Ema runs in Penguin's own JavaScript runtime. No separate Python or Node.js
+A companion managed by the plugin runs in Penguin's own JavaScript runtime. No separate Python or Node.js
 installation, PATH setup, Room, browser, or QQ binding is required. Configure the default
 Penguin chat model with explicit per-token pricing.
 The plugin reserves against the companion's leisure limits before asking the model. Without a usage

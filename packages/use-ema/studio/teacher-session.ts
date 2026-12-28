@@ -1,11 +1,18 @@
+import { ackReceipts, readReceipts } from "./changes.js";
+import { TEACHER_BRIEF_PREFIX, TEACHER_SKILL_PREFIX } from "./teacher-transcript.js";
+
 // Only the user's pinned Penguin conversation. Never pick a recent chat by title.
 const agent = "/api/projects/default_project/agents/default_agent";
 const validId = (id: unknown): id is string =>
   typeof id === "string" && /^[A-Za-z0-9_-]{1,128}$/.test(id) && id !== "new";
 
-export type TeacherSession = { sessionId: string; userId: string; running?: boolean };
-type Session = { sessionId: string; agentId: string; projectId: string; archived?: boolean; status?: string; client?: string };
-type Owner = { userId: string; key: string; verified?: string; creating?: Promise<TeacherSession | undefined> };
+export type TeacherSession = { sessionId: string; userId: string; running?: boolean; lastActiveAt?: string };
+type Session = { sessionId: string; agentId: string; projectId: string; archived?: boolean; status?: string; client?: string; lastActiveAt?: string };
+type Brief = { text: string; through: number };
+type Owner = {
+  userId: string; key: string; verified?: string; creating?: Promise<TeacherSession | undefined>;
+  prepared?: Brief; pending?: Brief & { accepted: Promise<{ sessionId: string }> };
+};
 type OwnerChanged = () => void;
 let owner: Owner | undefined;
 let desk = 0;
@@ -60,7 +67,8 @@ function bind(user: Owner, session: Session, save: boolean): TeacherSession {
     user.verified = session.sessionId;
     try { localStorage.setItem(user.key, session.sessionId); } catch { /* private browsing */ }
   }
-  return { userId: user.userId, sessionId: session.sessionId, running: busy(session) };
+  return { userId: user.userId, sessionId: session.sessionId, running: busy(session),
+    ...(session.lastActiveAt && { lastActiveAt: session.lastActiveAt }) };
 }
 
 async function checkInstallation(notify?: OwnerChanged) {
@@ -79,11 +87,14 @@ function pinned(user: Owner) {
 
 async function resolve(user: Owner, create: boolean, notify?: OwnerChanged): Promise<TeacherSession | undefined> {
   const saved = pinned(user);
-  const [session] = await Promise.all([
+  const [session, changes] = await Promise.all([
     validId(saved) ? lookup(saved, notify) : undefined,
+    create ? readReceipts(undefined, user.userId).catch(() => undefined) : undefined,
     create ? checkInstallation(notify) : undefined,
   ]);
   if (owner !== user) throw Error(changed);
+  if (create) user.prepared = changes?.count && changes.summary && changes.through > 0 ?
+    { through: changes.through, text: TEACHER_BRIEF_PREFIX + "截至第 " + changes.through + " 项：" + changes.summary } : undefined;
   if (session) return bind(user, session, create);
   if (!create) return;
   const created = await request<{ session: Session }>(agent + "/sessions", notify, { client: "web" });
@@ -119,6 +130,8 @@ export async function getTeacherSession(create = false, notify?: OwnerChanged): 
   return current.creating ??= resolve(current, true, notify).finally(() => { current.creating = undefined; });
 }
 
+export function teacherUserId() { return owner?.userId; }
+
 function verifiedOwner(session: TeacherSession, sending = false) {
   const user = owner;
   if (!user || user.userId !== session.userId || !validId(session.sessionId) ||
@@ -131,17 +144,6 @@ export function checkTeacherScope(session: TeacherSession) {
   verifiedOwner(session);
 }
 
-// Another tab can change the login while the previous user's pin remains intact.
-export async function confirmTeacherScope(session: TeacherSession, notify?: OwnerChanged) {
-  const previous = verifiedOwner(session);
-  const userId = await adminId(notify);
-  if (previous !== verifiedOwner(session)) throw Error(changed);
-  if (userId !== session.userId) {
-    forget(notify);
-    throw Error(changed);
-  }
-}
-
 // A replayed task_end racing the 202 may be from an earlier task.
 export async function teacherRunning(session: TeacherSession, notify?: OwnerChanged): Promise<boolean> {
   const user = verifiedOwner(session);
@@ -151,16 +153,30 @@ export async function teacherRunning(session: TeacherSession, notify?: OwnerChan
   return busy(current);
 }
 
-// Penguin's buildSkillsMessage(["ema-teacher"], text) prefix; the page SDK lacks /markers.
-export const TEACHER_SKILL_PREFIX = "[use_skills]\nskills: ema-teacher\n[/use_skills]\n\n";
+// Live completion can beat the POST response. A replay or a 202 alone never advances the cursor.
+export async function acknowledgeTeacherBrief(session: TeacherSession, text: string) {
+  const pending = owner?.pending;
+  if (pending?.text !== text) return;
+  try {
+    const accepted = await pending.accepted;
+    const user = verifiedOwner(session);
+    if (accepted.sessionId !== session.sessionId || user.pending !== pending) return;
+    user.pending = undefined;
+    await ackReceipts(pending.through, session.userId);
+  } catch { /* The server keeps unacknowledged changes for the next natural message. */ }
+}
 
 // Call immediately after getTeacherSession(true). A 202 accepts a task, not a reply.
 export async function sendTeacherMessage(session: TeacherSession, text: string, notify?: OwnerChanged): Promise<TeacherSession> {
   const user = verifiedOwner(session, true);
   if (!text.trim()) throw Error("请先输入消息。");
-  const { sessionId } = await request<{ sessionId: string }>("/api/sessions/" + session.sessionId + "/tasks", notify, {
-    input: [{ type: "text", text: TEACHER_SKILL_PREFIX + text }],
-  });
+  const brief = user.prepared;
+  user.prepared = undefined;
+  const input = [{ type: "text", text: TEACHER_SKILL_PREFIX + text }];
+  if (brief) input.push({ type: "text", text: brief.text });
+  const accepted = request<{ sessionId: string }>("/api/sessions/" + session.sessionId + "/tasks", notify, { input });
+  user.pending = brief && { ...brief, accepted };
+  const { sessionId } = await accepted;
   if (owner !== user || user.verified !== session.sessionId || !validId(sessionId)) throw Error(uncertain);
   if (sessionId === session.sessionId) return { ...session, running: true };
   // A missing Trace can make Penguin continue under a new id. Never replay the task.

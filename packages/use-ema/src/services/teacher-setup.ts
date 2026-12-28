@@ -16,9 +16,9 @@ import {
 import type { UseEmaRoutesDeps } from "../routes.js";
 import type { PenguinSetupUsage } from "../index.js";
 import { teacherMeter } from "./teacher-budget.js";
-import { canSelectStudioVoice, studioVoice } from "./studio-voice.js";
+import { actorResult, setActivity, toneSetting } from "./companion-settings.js";
 import { handleWorldAndBudgetRoute } from "../routes/world-budget.js";
-import type { ActorHost, ActorStatus } from "./actor-host.js";
+import type { ActorHost } from "./actor-host.js";
 import { listPersonaIds, listPersonas, publishedInstance } from "./persona-store.js";
 import { getOrCreateBudgetLedgerForPersona } from "./budget-ledger.js";
 import { allowanceUsd, USD_TO_RMB } from "../currency.js";
@@ -29,7 +29,6 @@ import type { AdapterPort } from "../world-client.js";
 type Worlds = ReadonlyMap<string, AdapterPort>;
 type TeacherHost = Pick<ActorHost, "create" | "status" | "setEnabled">;
 type ReadMemory = (id: string) => MicroDreamCoordinatorStatus | undefined;
-const MANAGED_STATES = new Set(["online", "offline", "paused", "starting"]);
 type Options = {
   name?: string;
   owner?: string;
@@ -64,40 +63,6 @@ function allowed(caller: CliCommandCaller, cfg: EmaGlobalConfig) {
     "SKILL.md",
   );
   return existsSync(skill) && !listPersonaIds(cfg.personasDir).some((p) => toAgentId(p) === id);
-}
-
-// Return only bounded status fields. A host failure must not hide a committed
-// persona, expose its private state, or turn an inspection into a restart.
-async function actorResult(
-  host: TeacherHost | undefined,
-  id: string,
-  change?: { action: "create" | "setEnabled"; enabled: boolean },
-): Promise<ActorStatus> {
-  if (!host) return { state: "offline", reason: "host_missing" };
-  try {
-    let status: ActorStatus;
-    if (change?.action === "create") {
-      status = await host.create(id, change.enabled);
-    } else {
-      status = host.status(id);
-      if (change && MANAGED_STATES.has(status.state))
-        status = await host.setEnabled(id, change.enabled);
-    }
-    const { state, reason, nextAt, activity, attention } = status;
-    if (state !== "unmanaged" && !MANAGED_STATES.has(state))
-      return { state: "offline", reason: "disconnected" };
-    const tag = (value?: string) =>
-      value && /^[a-z][a-z0-9_]{0,47}$/.test(value) ? value : undefined;
-    return {
-      state,
-      reason: tag(reason),
-      nextAt: Number.isSafeInteger(nextAt) ? nextAt : undefined,
-      activity: tag(activity),
-      attention: tag(attention),
-    };
-  } catch {
-    return { state: "offline", reason: "disconnected" };
-  }
 }
 
 // Never pass /world-config, plugin status, errors or creation responses through to a model.
@@ -257,26 +222,14 @@ async function execute(
         (inherit !== undefined && typeof inherit !== "boolean") || (!change && opts.confirm))
       return { ok: false, stage: "invalid_request" };
     if (change && opts.confirm !== true) return { ok: false, stage: "confirmation_required" };
-    const voice = studioVoice(cfg, target);
-    if (!voice) return { ok: false, stage: "unmanaged" };
-    const tts = runtime.getTtsSynthesizer?.();
-    const canSelectVoice = canSelectStudioVoice(tts);
-    // Clearing an override must still work after the provider was disabled.
-    if (select !== undefined && !canSelectVoice) return { ok: false, stage: "not_configured" };
-    const result = change ? voice.change(select) : { ok: true, stage: "status" };
-    const selected = voice.read() ?? null;
-    const configured = selected ? canSelectVoice : !!tts?.isConfigured;
-    return { ...result, id: target, configured, canSelectVoice, selected };
+    return toneSetting(cfg, target, runtime.getTtsSynthesizer?.(),
+      select !== undefined ? { voice_id: select } : inherit ? { inherit: true } : undefined);
   }
   if (verb === "actor") {
     if (!target || !actors.has(target)) return { ok: false, stage: "invalid_request" };
     if (!pause && !resume) return { ok: true, id: target, actor: await actorResult(host, target) };
     if (opts.confirm !== true) return { ok: false, stage: "confirmation_required" };
-    const status = await actorResult(host, target, { action: "setEnabled", enabled: !pause });
-    const ok = pause
-      ? status.state === "paused"
-      : status.state === "online" || status.state === "starting";
-    return { ok, id: target, stage: status.state, actor: status };
+    return setActivity(host, target, !pause);
   }
   const read = (id: string) => inspect(cfg, worlds, id, actors);
   if (verb === "inspect") {

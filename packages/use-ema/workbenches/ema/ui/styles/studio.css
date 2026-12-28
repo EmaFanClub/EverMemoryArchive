@@ -6,7 +6,7 @@
 #companion-menu-wrap {margin-right:auto; min-width:0}
 #companion-trigger {width:auto; max-width:100%; gap:.5rem; padding-inline:.5rem}
 #companion-trigger.open, #rail-backdrop, #nav-avatar[src="./icon.svg"] {display:none}
-.ema-shell[data-view=teacher]:not(:has(#step-teacher.has-history, #step-teacher > #studio-editor:not([hidden]))) #nav-companion-name {
+.ema-shell[data-view=teacher]:not(:has(#teacher-thread > :not(.studio-result:only-child), #teacher-approvals > *, #studio-editor:not([hidden]))) #nav-companion-name {
   position:absolute; width:1px; height:1px; clip-path:inset(50%);
 }
 #nav-avatar {width:1.5rem; height:1.5rem; flex:none; border-radius:var(--ui-radius-sm); object-fit:cover}
@@ -58,14 +58,14 @@
 #teacher-status:empty, #teacher-thread:empty, #teacher-approvals:empty, #companion-thread:empty,
 #resume-list:empty {display:none !important}
 
-/* A first edit occupies the same place as a first message. */
+/* A lone manual receipt is not a conversation. Keep it beside the welcome prompt. */
 .ema-shell[data-view=teacher] .chat-stage {overflow-y:auto}
-#step-teacher:not(.has-history,:has(> #studio-editor:not([hidden]))) {
+#step-teacher:not(:has(#teacher-thread > :not(.studio-result:only-child), #teacher-approvals > *, #studio-editor:not([hidden]))) {
   flex:none; margin-top:auto; overflow:visible; padding-bottom:.75rem;
 }
-#step-teacher:not(.has-history,:has(> #studio-editor:not([hidden]))) ~ .composer-container {margin-bottom:auto}
-#step-teacher:is(.has-history,:has(> #studio-editor:not([hidden]))) .landing,
-#step-teacher:is(.has-history,:has(> #studio-editor:not([hidden]))) ~ .composer-container #resume-list {display:none}
+#step-teacher:not(:has(#teacher-thread > :not(.studio-result:only-child), #teacher-approvals > *, #studio-editor:not([hidden]))) ~ .composer-container {margin-bottom:auto}
+.ema-shell[data-view=teacher]:has(#teacher-thread > :not(.studio-result:only-child), #teacher-approvals > *, #studio-editor:not([hidden])) :is(.landing,#resume-list) {display:none}
+#teacher-thread > .studio-result:only-child {align-self:center}
 .landing {display:flex; flex-direction:column; align-items:center; gap:.5rem; text-align:center; text-wrap:balance}
 /* Only Ema's monochrome mark changes with the paper. Companion portraits keep their colours. */
 img[src="./icon.svg"] {
@@ -83,42 +83,29 @@ img[src="./icon.svg"] {
   font-size:var(--ui-text-small-size); color:var(--ui-fg-muted);
 }
 
-/* One decision inside Ema's reply. Only the pending state needs a surface. */
-.owner-proposal, .owner-result {
-  margin-block:.5rem; font-size:var(--ui-text-small-size); line-height:var(--ui-text-small-lh);
-  color:var(--ui-fg-muted); overflow-wrap:anywhere;
+/* The same editor can be borrowed by a Markdown reply or opened from the menu. */
+.studio-edit-slot:empty, .studio-edit-slot:not(:empty) + .studio-opening {display:none}
+.studio-edit-slot:not(:empty), .md-body .studio-result, .studio-opening {margin-block:.5rem}
+.studio-edit-slot .studio-panel-header h2 {margin:0; font-size:inherit}
+.studio-result, .studio-opening {
+  display:block; overflow-wrap:anywhere; color:var(--ui-fg-muted);
+  font-size:var(--ui-text-small-size); line-height:var(--ui-text-small-lh);
 }
-.owner-proposal {
-  display:grid; grid-template-columns:minmax(0,1fr); gap:.625rem;
-  width:min(100%,24rem); padding:.75rem;
-  background:var(--ui-surface); border:1px solid var(--ui-line); border-radius:var(--ui-radius-md);
-}
-.owner-who, .owner-actions {display:flex; align-items:center; gap:.5rem}
-.owner-who strong, .owner-before {color:var(--ui-fg)}
-.owner-change {
-  display:grid; align-items:center; gap:.5rem;
-  grid-template-columns:fit-content(40%) auto minmax(0,1fr);
-}
-.owner-input {min-width:0}
-.owner-notice:empty {display:none}
-.owner-notice[role=alert] {color:var(--ui-tone-danger-fg)}
-.owner-actions {justify-content:flex-end; flex-wrap:wrap}
-.owner-result {display:block}
-.owner-result[data-state=saved] {
+.studio-result[data-state=saved] {
   display:flex; align-items:flex-start; gap:.375rem; color:var(--ui-fg);
 }
-.owner-check {height:1lh; color:var(--ui-tone-success-fg)}
-.owner-result strong {color:var(--ui-fg-emphasis)}
-.owner-old {color:var(--ui-fg-muted)}
+.studio-check {height:1lh; color:var(--ui-tone-success-fg)}
+.studio-result strong {color:var(--ui-fg-emphasis)}
+.studio-old {color:var(--ui-fg-muted)}
+.studio-result[role=alert] {color:var(--ui-tone-danger-fg)}
 
-:is(#voice-service,#import-backup,#backup-dialog form) {
-  display:flex; flex-direction:column; gap:.875rem;
-}
-:is(#voice-service,#import-backup,#backup-dialog) p {color:var(--ui-fg-muted)}
-#voice-service p:empty, #voice-service footer:not(:has(button:not([hidden]))) {display:none}
-:is(#voice-service,#backup-dialog) footer {display:flex; justify-content:flex-end; flex-wrap:wrap; gap:.5rem}
+.studio-form {display:flex; flex-direction:column; gap:.875rem}
+.studio-form > p {margin:0; color:var(--ui-fg-muted); line-height:inherit}
+.studio-form > p:empty, #voice-service footer:not(:has(button:not([hidden]))) {display:none}
+.studio-form footer {display:flex; justify-content:flex-end; flex-wrap:wrap; gap:.5rem}
+.studio-form > button {align-self:flex-end}
+#choose-import-backup {align-self:flex-start}
 #backup-id {margin-top:.25rem}
-#backup-source {max-width:100%}
 
 @media(max-width:580px) {
   #studio-header {min-height:3rem; gap:.125rem; padding:.375rem .5rem}

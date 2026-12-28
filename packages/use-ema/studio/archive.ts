@@ -11,14 +11,17 @@ import {
   toErrorMessage,
 } from "./state.js";
 import { cancelPersonaSelection, fetchPersonasList } from "./personas.js";
-import { closeEditor } from "./panels.js";
+import { editFetch } from "./changes.js";
+import { editFields, editScope, editorSignal, finishEdit } from "./panels.js";
 import type { ArchiveSceneEntry, ArchiveTab } from "./types.js";
 
 let owner = "";
 let sceneForm: HTMLFormElement | undefined;
 
 function editable(id: string) {
-  return !!id && owner === id && state.currentId === id && editing("memory-drawer");
+  const scope = editScope();
+  return !!id && owner === id && state.currentId === id && scope?.action === "memory" &&
+    scope.persona === id && editing("memory-drawer");
 }
 
 // The same panel moves between the conversation and the read-only inspector.
@@ -26,14 +29,30 @@ function editable(id: string) {
 export function enterArchive(refresh = true) {
   const id = state.currentId;
   const note = document.querySelector<HTMLDetailsElement>("#memory-editor")!;
+  const title = inputById("mem-title-input")!, content = textAreaById("mem-content-input")!;
   if (owner !== id) {
     owner = id;
     sceneForm = undefined;
     state.archiveTab = "memory";
-    inputById("mem-title-input")!.value = "";
-    textAreaById("mem-content-input")!.value = "";
+    title.value = content.value = "";
   }
   const write = editable(id);
+  if (write && refresh) {
+    const draft = editFields();
+    if (draft.title || draft.content) {
+      state.archiveTab = "memory";
+      if (title.value || content.value) showToast("保留了尚未写入的笔记，未替换为建议内容。");
+      else {
+        title.value = String(draft.title ?? "");
+        content.value = String(draft.content ?? "");
+        const initialTitle = title.value, initialContent = content.value;
+        editorSignal()?.addEventListener("abort", () => {
+          if (owner === id && title.value === initialTitle && content.value === initialContent)
+            title.value = content.value = "";
+        }, { once: true });
+      }
+    }
+  }
   note.hidden = !write;
   note.open = write;
   switchArchiveTab(write ? state.archiveTab : "memory");
@@ -133,11 +152,15 @@ export async function exportPortableBackup() {
 }
 
 export async function importPortableBackupFile(file: File) {
+  const scope = editScope();
+  if (scope?.action !== "import" || scope.busy || !editing("import-backup")) return;
+  const { signal } = scope;
   const form = document.querySelector<HTMLFormElement>("#import-backup")!;
   const source = document.getElementById("backup-source")!;
   const id = inputById("backup-id")!;
   const submit = document.querySelector<HTMLButtonElement>("#backup-import-submit")!;
   form.reset();
+  submit.disabled = true;
   id.required = true;
   let active = true;
   form.onreset = () => {
@@ -155,30 +178,33 @@ export async function importPortableBackupFile(file: File) {
     if (active) source.textContent = "无法读取备份，请重新选择 JSON 文件。";
     return;
   }
-  if (!active) return;
+  if (!active || signal.aborted) return;
   id.value = String(backup?.personaId || "companion").replace(/[^a-zA-Z0-9_-]/g, "-") + "-restored";
   id.select();
   submit.disabled = false;
   form.onsubmit = async event => {
     event.preventDefault();
-    if (!active || submit.disabled || !editing("import-backup") || !id.value.trim()) return;
+    const targetPersonaId = id.value.trim();
+    if (!active || signal.aborted || submit.disabled || !editing("import-backup") || !targetPersonaId) return;
     const open = inputById("backup-switch")!.checked;
     const selection = cancelPersonaSelection();
     submit.disabled = true;
     try {
-      const res = await fetch(apiUrl("persona/backup/restore"), {
-        method: "POST",
+      const res = await editFetch(apiUrl("persona/backup/restore"), {
+        method: "POST", signal,
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ targetPersonaId: id.value.trim(), backup }),
+        body: JSON.stringify({ targetPersonaId, backup }),
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+      if (res.status !== 201 || data.ok !== true || data.personaId !== targetPersonaId) {
+        throw Error(data.error || "未能确认新伙伴已恢复。");
+      }
       const openNow = open && active;
       if (active) {
-        closeEditor("import-backup");
         const r = data.restored || {};
         const syncNote = data.agentsMdSynced === false ? "（角色资料同步未完成）" : "";
         showToast(`已恢复 ${data.personaId}：${r.memoryIndexScenes ?? 0} 条记忆、${r.coldArchiveScenes ?? 0} 条历史归档、${r.openLoops ?? 0} 条待办、${r.dreamJournal ?? 0} 篇日记${syncNote}`);
+        finishEdit(signal);
       }
       await fetchPersonasList(data.personaId, !openNow, selection);
     } catch (err) {
@@ -197,27 +223,37 @@ async function save(
   message: string,
 ) {
   const person = state.persona;
-  if (!editable(id) || person?.id !== id) return;
+  const signal = editorSignal();
+  if (!signal || !editable(id) || person?.id !== id) return;
   try {
-    const res = await fetch(apiUrl(path), {
-      method: "POST",
+    const res = await editFetch(apiUrl(path), {
+      method: "POST", signal,
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ ...fields, id }),
     });
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
-    if (state.currentId !== id || state.persona !== person) return;
+    if (signal.aborted || state.currentId !== id || state.persona !== person) return;
     if (path === "persona/memory") {
-      if (data.persona?.id !== id) throw Error("返回的笔记与所选伙伴不符。");
+      if (data.success !== true || data.persona?.id !== id ||
+        (fields.action === "delete" && typeof data.changed !== "boolean"))
+        throw Error(data.error || "未能确认伙伴笔记已保存。");
       person.memories = data.persona.memories;
       renderArchive();
-    } else if (editing("memory-drawer") || inspecting("memory-drawer")) {
-      void loadPersonaArchive(id);
+    } else {
+      if (data.ok !== true || data.personaId !== id || data.action !== fields.action ||
+        (fields.sceneId ? data.committed !== true || data.sceneId !== fields.sceneId
+          : typeof data.alreadyTerminal !== "boolean" || data.loopId !== fields.loopId)) {
+        throw Error(data.error || "未能确认档案已更新。");
+      }
+      if (editing("memory-drawer") || inspecting("memory-drawer")) void loadPersonaArchive(id);
     }
+    if (data.alreadyTerminal || data.changed === false) return showToast("该项已处理，未重复修改。");
     showToast(data.agentsMdSynced === false ? "记忆索引已保存，但角色资料同步失败" : message);
+    finishEdit(signal, true);
     return true;
   } catch (err) {
-    if (state.persona === person) showError(toErrorMessage(err));
+    if (!signal.aborted && state.persona === person) showError(toErrorMessage(err));
   }
 }
 

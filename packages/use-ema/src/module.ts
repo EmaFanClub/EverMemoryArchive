@@ -4,6 +4,8 @@ export { buildCompanionChatPrompt, assembleActorTurn, sendPersonaChatMessage } f
 import { privateOrigin, type SightReceipt } from "@prism-shadow/EverMemoryArchive";
 import {turnReceipt} from "./services/turn-receipts.js";
 import { roomView, type RoomMotion } from "./services/room-turn.js";
+import { readStudioModel } from "./routes/studio-model.js";
+import type { StudioScope } from "./services/studio-receipts.js";
 /**
  * @penguinharness/use-ema - Companion Studio Backend & Route Handler
  *
@@ -114,7 +116,7 @@ export function workbenchRoutePath(path: string): string {
  * Dispatches an incoming studio/workbench API request.
  */
 export async function handleWorkbenchRequest(
-  req: WorkbenchRequest & {onMotion?:(m:RoomMotion)=>void},
+  req: WorkbenchRequest & {onMotion?:(m:RoomMotion)=>void; studio?: StudioScope},
   host?: WorkbenchHost,
   runtime?: UseEmaRuntimeOptions,
 ): Promise<WorkbenchResponse> {
@@ -582,16 +584,21 @@ export async function handleWorkbenchRequest(
       return { status: 400, body: { error: "Missing required 'message' parameter." } };
     }
     try {
-      const send = (receiptKey?: string) => sendPersonaChatMessage(safeId, msgText, host, personasDir, {
-        receiptKey,
-        room: roomView(body.room),
-        fromRoom: body.room != null,
-        provider: body.provider,
-        modelId: body.modelId,
-        projectId: body.projectId,
-        runtime,
-        globalCfg,
-      });
+      const send = (receiptKey?: string) => {
+        const model = req.studio && body.room == null && !body.provider && !body.modelId &&
+          (!body.projectId || body.projectId === req.studio.projectId)
+          ? readStudioModel(globalCfg, req.studio, safeId) : null;
+        return sendPersonaChatMessage(safeId, msgText, host, personasDir, {
+          receiptKey,
+          room: roomView(body.room),
+          fromRoom: body.room != null,
+          provider: model?.provider ?? body.provider,
+          modelId: model?.modelId ?? body.modelId,
+          projectId: body.projectId,
+          runtime,
+          globalCfg,
+        });
+      };
       if (body.turnId === undefined) return { status: 200, body: { success: true, ...await send() } };
       if (typeof body.turnId !== "string" || body.room != null || typeof body.id !== "string" || !body.id.trim() ||
           typeof body.projectId !== "string" || !body.projectId)

@@ -10,6 +10,8 @@ import {
   state,
   toErrorMessage,
 } from "./state.js";
+import { editFetch } from "./changes.js";
+import { editFields, editScope, finishEdit } from "./panels.js";
 import { refreshAccess, stopAccess } from "./world-access.js";
 import type { WorldCatalogEntry, WorldState, WorldSummaryStatus } from "./types.js";
 
@@ -328,17 +330,8 @@ export function renderWorldConfigFields(
     const appIdVal = draft ? draft.appId : cfg.appId || "";
     const transportVal = draft ? draft.transport : cfg.transport || "websocket";
     const sandboxVal = draft ? Boolean(draft.sandbox) : Boolean(cfg.sandbox);
-    const boundPersonaVal = draft
-      ? draft.defaultPersona
-      : worldState.bindings?.qqbot || cfg.defaultPersona || state.currentId || "";
     const isAdvanced = transportVal === "webhook" || sandboxVal;
     const inlineErr = worldState.inlineErrorByKey?.qqbot || "";
-    const personaOptions = (worldState.personas || [])
-      .map(
-        (p) =>
-          `<option value="${escapeHtml(p.id)}" ${boundPersonaVal === p.id ? "selected" : ""}>${escapeHtml(p.name)}</option>`,
-      )
-      .join("");
     return `
       <div class="field-grid-2">
         <div class="field-group">
@@ -352,13 +345,6 @@ export function renderWorldConfigFields(
           <label for="qqbot-app-secret" class="field-label">AppSecret${cfg.hasAppSecret ? "（留空保持不变）" : ""}</label>
           <input type="password" id="qqbot-app-secret" class="field-input field-input-sm" value="" placeholder="${cfg.hasAppSecret ? "已安全保存" : "粘贴 AppSecret"}" autocomplete="new-password">
         </div>
-      </div>
-      <div class="field-group">
-        <label for="qqbot-persona" class="field-label">绑定回复伴侣</label>
-        <select id="qqbot-persona" class="field-input field-input-sm">
-          <option value="" ${!boundPersonaVal ? "selected" : ""}>未绑定（需绑定伴侣后才能自动回复）</option>
-          ${personaOptions}
-        </select>
       </div>
       <details class="world-advanced" ${isAdvanced ? "open" : ""}>
         <summary>高级选项（默认 WebSocket 零域名直连）</summary>
@@ -523,6 +509,11 @@ export function renderInstalledWorldsList() {
     return;
   }
 
+  if (inEditor() && !listEl.firstElementChild) {
+    const { world } = editFields();
+    if (typeof world === "string" && worldState.installed.includes(world) && WORLD_CATALOG.some(item => item.key === world))
+      worldState.expandedKey = world;
+  }
   listEl.innerHTML =
     noPersonaBanner +
     worldState.installed
@@ -614,7 +605,13 @@ export function renderInstalledWorldsList() {
   listEl.querySelectorAll<HTMLSelectElement>("[data-bind-world]").forEach((sel) => {
     sel.addEventListener("change", () => {
       const key = sel.getAttribute("data-bind-world");
-      if (key && sel.isConnected) void changeWorld("bind", key, sel.value);
+      if (!key || !sel.isConnected) return;
+      const scope = editScope();
+      if (scope?.anchor && sel.value && sel.value !== scope.persona) {
+        sel.value = boundPersona(key);
+        return showError("要绑定其他伙伴，请从「修改 → 世界连接」手动操作。");
+      }
+      void changeWorld("bind", key, sel.value);
     });
   });
 
@@ -873,13 +870,17 @@ export async function testBilibiliBrowserBrowse(): Promise<void> {
 }
 
 async function postWorldConfig(body: Record<string, unknown>) {
-  const res = await fetch(apiUrl("world-config"), {
+  const scope = editScope();
+  // Only binding the proposed companion settles a proposal. Shared settings stand alone.
+  const standalone = scope?.anchor && (body.action !== "bind" || !body.personaId);
+  const res = await editFetch(apiUrl("world-config"), {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
-  });
+  }, standalone ? "manual" : undefined);
   const data = await res.json();
-  if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+  if (!res.ok || data.success !== true) throw new Error(data.error || data.message || "世界配置未确认");
+  if (!standalone) finishEdit(scope?.signal, true);
   return data;
 }
 
@@ -918,7 +919,6 @@ export async function saveWorldConnector(connector: string, testConnection: bool
     config = {
       appId: inputById("qqbot-app-id")?.value.trim() || "",
       appSecret: inputById("qqbot-app-secret")?.value.trim() || "",
-      defaultPersona: selectById("qqbot-persona")?.value || "",
       transport: selectById("qqbot-transport")?.value || "websocket",
       sandbox: selectById("qqbot-sandbox")?.value === "true",
     };
@@ -956,14 +956,6 @@ export async function saveWorldConnector(connector: string, testConnection: bool
       testConnection,
     });
     if (owner !== visit) return;
-    if (data.success === false) {
-      // Keep the card expanded with the user's draft values + exact inline diagnostic.
-      worldState.inlineErrorByKey[connector] = data.error || data.message || "连接校验失败";
-      worldState.savingKey = null;
-      await loadWorldConfig();
-      return;
-    }
-    worldState.inlineErrorByKey[connector] = "";
     delete worldState.draftByKey[connector];
     worldState.savingKey = null;
     worldState.expandedKey = null;

@@ -226,15 +226,64 @@ it("does not invent Teacher charges or undo setup when pricing is unavailable", 
   }
 });
 
-function studio(isAdmin = true, sessionVia = "desktop") {
-  const app = new Hono<{ Variables: { user: { isAdmin: boolean }; sessionVia: string } }>();
+function studio(isAdmin = true, sessionVia = "desktop", deps: Parameters<typeof createUseEmaRoutes>[0] = {}) {
+  const app = new Hono<{ Variables: { user: { isAdmin: boolean; userId: string }; sessionVia: string } }>();
   app.use("*", async (c, next) => {
-    c.set("user", { isAdmin });
+    c.set("user", { isAdmin, userId: "owner" });
     c.set("sessionVia", sessionVia);
     await next();
   });
-  return app.route("/api/plugins/@penguinharness/use-ema", createUseEmaRoutes({ dataRoot }));
+  return app.route("/api/plugins/@penguinharness/use-ema", createUseEmaRoutes({ dataRoot, ...deps }));
 }
+
+it("Studio companion settings read without acting, change only with consent and reject stale edits", async () => {
+  const host = mountActor(), id = "quiet";
+  await call("create", id, { name: "Reader", pause: true, confirm: true });
+  fetchMock.mockClear();
+  const { configPath } = cfg();
+  updateEmaSensesSection(configPath, "tts", () => ({ provider: "minimax", api_key: "private-fixture" }));
+  const app = studio(true, "password", {
+    actors: { ...host, ownsClock: () => true, space: () => undefined, port: () => undefined },
+    getTtsSynthesizer: () => createSenseRuntime(configPath).refreshSensesFromConfig(),
+  });
+  const root = "/api/plugins/@penguinharness/use-ema/persona/";
+  const read = async (key: string) => (await app.request(root + key + "?id=" + id)).json();
+  const write = (key: string, revision: string, change: object) => app.request(root + key, {
+    method: "POST", headers: { "Content-Type": "application/json",
+      "X-Ema-Edit": encodeURIComponent(JSON.stringify({ requestId: crypto.randomUUID() })) },
+    body: JSON.stringify({ id, revision, confirm: true, ...change }),
+  });
+  for (const key of ["tone", "activity"]) {
+    for (const other of [studio(false), studio(true, "token")])
+      expect((await other.request(root + key + "?id=" + id)).status).toBe(403);
+  }
+  const tone = await read("tone"), activity = await read("activity");
+  expect(tone.selected).toBeNull();
+  expect(JSON.stringify(tone)).not.toContain("private-fixture");
+  expect(activity.state).toBe("paused");
+  expect((await write("activity", activity.revision, { enabled: true, confirm: false })).status).toBe(400);
+  expect((await write("activity", activity.revision, { enabled: "true" })).status).toBe(400);
+  const unchanged = await write("activity", activity.revision, { enabled: false });
+  expect(unchanged.status).toBe(200);
+  expect(unchanged.headers.has("X-Ema-Edit")).toBe(false);
+  expect(host.setEnabled).not.toHaveBeenCalled();
+  expect((await write("tone", tone.revision, { voice_id: "private-fixture" })).status).toBe(400);
+  expect((await write("tone", tone.revision, { voice_id: "one", inherit: true })).status).toBe(400);
+  const selected = await write("tone", tone.revision, { voice_id: "one" });
+  expect(selected.status).toBe(200);
+  expect(selected.headers.has("X-Ema-Edit")).toBe(true);
+  expect((await call("voice", id)).selected).toBe("one");
+  expect((await write("tone", tone.revision, { inherit: true })).status).toBe(409);
+  expect((await write("tone", (await read("tone")).revision, { inherit: true })).status).toBe(200);
+  expect((await read("tone")).selected).toBeNull();
+  const resumed = await write("activity", activity.revision, { enabled: true });
+  expect(resumed.status).toBe(200);
+  expect(resumed.headers.has("X-Ema-Edit")).toBe(true);
+  expect((await write("activity", activity.revision, { enabled: false })).status).toBe(409);
+  expect((await write("activity", (await read("activity")).revision, { enabled: false })).status).toBe(200);
+  expect(host.setEnabled.mock.calls).toEqual([[id, true], [id, false]]);
+  expect(fetchMock).not.toHaveBeenCalled();
+});
 
 it("connects voice only through the admin UI, including on an empty installation, without ever auditioning", async () => {
   const root = "/api/plugins/@penguinharness/use-ema";

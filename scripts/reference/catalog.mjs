@@ -219,7 +219,7 @@ const slotInfo = {
   "PluginLibraryModule.workbenches": "插件登记工作台名称和入口目录，Penguin 据此打开对应界面。",
   "HttpModule.routes": "插件声明请求路径的公共前缀和认证要求。Penguin 按前缀把请求交给绑定的处理器。",
   "PluginCliCommandsProvider.commands":
-    "插件把 Teacher 的管理命令 penguin ema setup 交给 Penguin。独立的 ema 命令由核心包分派。",
+    "插件向 Penguin 注册管理员命令 penguin ema setup。独立的 ema 命令由核心包分派。",
 };
 
 function connect({ root, ast }, entries, types) {

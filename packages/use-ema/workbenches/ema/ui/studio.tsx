@@ -51,7 +51,7 @@ function Header({ actions }: { actions: StudioActions }) {
 function PanelHeader({ kind }: { kind: "editor" | "inspector" }) {
   return <header className="studio-panel-header">
     <h2 id={kind + "-title"} tabIndex={-1} />
-    <IconButton id={kind + "-close"} variant="ghost" label={kind === "editor" ? "关闭编辑" : "关闭查看"}>
+    <IconButton id={kind + "-close"} variant="ghost" label={kind === "editor" ? "取消修改" : "关闭查看"}>
       <CloseIcon size={18} />
     </IconButton>
   </header>;
@@ -63,7 +63,7 @@ function Editors() {
       <PanelHeader kind="editor" />
       <div id="studio-edit-body" />
     </section>
-    <form id="voice-service">
+    <form id="voice-service" className="studio-form">
       <p>这台 Penguin 上的伙伴共用 MiniMax 语音密钥。请在这里填写，不要发到聊天里。语音合成按服务商标准计费。</p>
       <p role="status" />
       <Input type="password" aria-label="MiniMax API Key" autoComplete="off" required maxLength={2048} hidden />
@@ -73,12 +73,42 @@ function Editors() {
         <Button id="voice-confirm" variant="danger" hidden>确认移除</Button>
       </footer>
     </form>
-    <form id="import-backup">
-      <p id="backup-source" />
-      <label id="backup-name">新伙伴 ID<Input id="backup-id" autoComplete="off" /></label>
-      <label id="backup-open"><input id="backup-switch" type="checkbox" /> 导入后打开</label>
-      <Button id="backup-import-submit" type="submit" variant="primary" disabled>导入备份</Button>
+    <form id="companion-tone" className="studio-form">
+      <p data-current />
+      <Input name="voice_id" label="公开音色 ID" type="text" autoComplete="off" maxLength={128} />
+      <label><input name="inherit" type="checkbox" /> 跟随默认音色</label>
+      <p>只用公开音色 ID，不填密钥。保存不会试音。</p>
+      <p role="status" />
+      <Button type="submit" variant="primary" disabled>确认保存音色</Button>
     </form>
+    <form id="companion-activity" className="studio-form">
+      <p data-current />
+      <label className="field-group">
+        <span className="field-label">自主活动</span>
+        <select name="enabled" className="field-select-sm" required>
+          <option value="">选择要执行的操作</option>
+          <option value="false">暂停自主活动</option>
+          <option value="true">恢复自主活动</option>
+        </select>
+      </label>
+      <p>恢复后伙伴可再次自主运行，后续可能产生模型费用。</p>
+      <p role="status" />
+      <Button type="submit" variant="primary" disabled>确认更改自主活动</Button>
+    </form>
+    <form id="import-backup" className="studio-form">
+      <input type="file" id="input-import-backup" accept="application/json,.json" hidden />
+      <Button id="choose-import-backup" type="button">选择备份文件</Button>
+      <div id="import-confirm" className="studio-form" hidden>
+        <p id="backup-source" />
+        <label id="backup-name">新伙伴 ID<Input id="backup-id" autoComplete="off" /></label>
+        <label id="backup-open"><input id="backup-switch" type="checkbox" /> 导入后打开</label>
+        <Button id="backup-import-submit" type="submit" variant="primary" disabled>导入备份</Button>
+      </div>
+    </form>
+    <section id="reset-editor" className="studio-form">
+      <p>重置会清空这位伙伴的当前对话并重新开始。</p>
+      <Button id="confirm-reset" type="button" variant="danger">确认重置</Button>
+    </section>
   </>;
 }
 
@@ -89,7 +119,7 @@ function Dialogs() {
       <div id="studio-inspect-body" />
     </dialog>
     <dialog id="backup-dialog" aria-labelledby="backup-heading" aria-describedby="backup-hint">
-      <form method="dialog">
+      <form method="dialog" className="studio-form">
         <h2 id="backup-heading">导出备份</h2>
         <p id="backup-hint">完整备份含原始对话。两种备份均不含全局密钥，可能含私密内容，请妥善保管。</p>
         <footer>

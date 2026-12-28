@@ -73,6 +73,11 @@
   margin-bottom: 0;
 }
 
+/* Until the policy loads, the month heading carries the progress or error. */
+#studio-edit-body .budget-container:has(> .budget-panel:not([hidden])) .budget-page-head {
+  display: none;
+}
+
 #spending-share {
   color: var(--fg-secondary);
   line-height: 1.7;
@@ -91,29 +96,21 @@
   color: var(--fg-muted);
 }
 
-.budget-approvals-banner {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: 14px 18px;
-  border-radius: var(--radius-lg);
-  background: var(--surface);
-  border: 1px solid var(--border-focus);
+#budget-approvals-card details {
+  width: 100%;
 }
 
-.budget-approvals-title {
-  font-size: 12.5px;
-  font-weight: 600;
-  color: var(--ui-fg-emphasis);
+#budget-approvals-card summary {
+  cursor: pointer;
 }
 
-/* Hero Metric */
-.budget-hero-row {
+.budget-approval-row {
   display: flex;
   flex-wrap: wrap;
-  align-items: flex-end;
+  align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: .5rem;
+  margin-top: .75rem;
 }
 
 .budget-hero-metric {
@@ -142,16 +139,28 @@
   line-height: 1;
 }
 
-.budget-save-status {
-  font-size: 12px;
-  color: var(--fg-muted);
-  padding-bottom: 4px;
-  min-height: 18px;
-  transition: opacity 0.2s ease, color 0.15s ease;
+.budget-save-row {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: .5rem;
 }
 
-.budget-save-status.saved {
-  color: var(--status-ok);
+.budget-save-status {
+  font-size: 12px;
+  color: var(--fg-secondary);
+}
+
+.budget-advanced[open] + .budget-save-row {
+  position: sticky;
+  bottom: 0;
+  background: var(--surface);
+  padding-block: .5rem;
+}
+
+.budget-advanced :is(input, select, button) {
+  scroll-margin-block-end: 3.5rem;
 }
 
 /* Containerless 2-Row Segmented Category Progress Bars */
@@ -230,57 +239,6 @@
   color: var(--fg-muted);
 }
 
-/* Clear Inline Editable Cap */
-.budget-inline-cap {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  height: 24px;
-  padding: 0 7px;
-  border-radius: 5px;
-  background: var(--bg);
-  border: 1px solid var(--border-focus);
-  cursor: text;
-  transition: border-color 0.14s ease, background 0.14s ease;
-}
-
-.budget-inline-cap:hover {
-  border-color: var(--fg-secondary);
-  background: var(--surface-elevated);
-}
-
-.budget-inline-cap:focus-within {
-  background: var(--bg);
-  border-color: var(--fg);
-}
-
-.budget-inline-yen {
-  font-size: 11.5px;
-  color: var(--fg-muted);
-  user-select: none;
-}
-
-.budget-inline-input {
-  width: 46px;
-  border: none;
-  background: transparent;
-  color: var(--fg);
-  font-family: var(--font-sans);
-  font-variant-numeric: tabular-nums;
-  font-size: 12.5px;
-  font-weight: 500;
-  text-align: right;
-  outline: none;
-  padding: 0;
-  -moz-appearance: textfield;
-}
-
-.budget-inline-input::-webkit-outer-spin-button,
-.budget-inline-input::-webkit-inner-spin-button {
-  -webkit-appearance: none;
-  margin: 0;
-}
-
 .budget-bar-pct {
   font-size: 11.5px;
   color: var(--fg-muted);
@@ -352,7 +310,7 @@
   text-align: right;
 }
 
-/* Flat Advanced Disclosure (Below Breakdown) */
+/* Authorization and media limits */
 .budget-advanced {
   padding-top: 12px;
   border-top: 1px solid var(--border-subtle);
@@ -622,7 +580,7 @@
 }
 
 @container (max-width: 26rem) {
-  .budget-form-grid, .budget-mode-row { grid-template-columns: minmax(0, 1fr) }
+  .budget-advanced .budget-form-grid, .budget-mode-row { grid-template-columns: minmax(0, 1fr) }
   .budget-cat-row, .budget-cat-name, .budget-ledger-row, .budget-ledger-left { gap: 6px }
   .budget-ledger-row { padding: 10px }
   .budget-ledger-row + .budget-ledger-row::before { left: 46px; right: 10px }

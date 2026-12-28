@@ -1,3 +1,4 @@
+import { editFetch } from "./changes.js";
 import { apiUrl, state } from "./state.js";
 import type { PersonaDetail } from "./types.js";
 
@@ -22,25 +23,19 @@ export async function readPersona(id: string, signal?: AbortSignal) {
   }));
 }
 
-export async function readOwner(id: string): Promise<string> {
-  const owner = (await readPersona(id)).profile?.owner;
-  if (typeof owner !== "string" || !owner.trim()) throw Error("未能核实当前称呼。");
-  return owner;
-}
-
 type Profile = { owner: string; displayName?: string };
 
-export async function saveProfile(id: string, before: Profile, after: Profile, check?: () => Promise<void>) {
+export async function saveProfile(id: string, before: Profile, after: Profile) {
   const owner = after.owner !== before.owner ? after.owner : undefined;
   const displayName = after.displayName !== before.displayName ? after.displayName : undefined;
   if (owner !== undefined && !validOwner(owner)) throw Error("请填写单行称呼，不要加括注。");
-  if (owner === undefined && displayName === undefined) return;
+  if (owner === undefined && displayName === undefined) throw Error("资料没有变化。");
   const expected = {
     owner: owner !== undefined ? before.owner : undefined,
     displayName: displayName !== undefined ? before.displayName : undefined,
   };
-  if (check) await check();
-  const saved = await personaResult(id, await fetch(apiUrl("persona/profile"), {
+  const target = state.persona;
+  const saved = await personaResult(id, await editFetch(apiUrl("persona/profile"), {
     method: "POST", redirect: "error", headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ id, owner, displayName, expected }),
   }));
@@ -48,14 +43,8 @@ export async function saveProfile(id: string, before: Profile, after: Profile, c
       (displayName !== undefined && saved.profile?.displayName !== displayName)) {
     throw Error("返回的资料与提交内容不符，请重新核对。");
   }
-  const target = state.persona;
-  if (state.currentId === id && target?.id === id && target.profile) {
+  if (state.persona === target && state.currentId === id && target?.id === id && target.profile) {
     if (owner !== undefined) target.profile.owner = owner;
     if (displayName !== undefined) target.profile.displayName = displayName;
   }
-}
-
-export async function saveOwner(id: string, before: string, owner: string, check?: () => Promise<void>): Promise<void> {
-  if (!before.trim() || before === owner) throw Error("请核对当前称呼并填写新的称呼。");
-  return saveProfile(id, { owner: before }, { owner }, check);
 }

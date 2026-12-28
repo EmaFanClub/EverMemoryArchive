@@ -12,7 +12,6 @@ export const state: AppState = {
   chat: null,
   chatSending: false,
   models: [],
-  selectedModel: null,
   showOsByDefault: false,
   osToggleIds: new Set<string>(),
   pendingCreateAvatarDataUrl: null,

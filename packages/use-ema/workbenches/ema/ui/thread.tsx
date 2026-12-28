@@ -1,12 +1,15 @@
 import {
-  A2uiBlock, AgentAvatar, Button, FormBlock, GlyphIcon, ICONS, IconButton, Input, Md,
+  A2uiBlock, type A2uiSpecOf, AgentAvatar, Button, FormBlock, GlyphIcon, ICONS, IconButton, Md,
   a2uiRendererFor, registerA2uiRenderer,
   MessageBubble, MessageRow, StreamText, Text, TranscriptNote,
 } from "@prismshadow/penguin-ui";
-import { createContext, isValidElement, memo, useContext, useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { createContext, isValidElement, memo, useContext, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
-import type { CompanionRow, OwnerProposal, OwnerResult, StudioLink, StudioPropose, StudioView, TeacherRow } from "./view.js";
+import { studioEditActions } from "./view.js";
+import type {
+  CompanionRow, StudioEdit, StudioLink, StudioProposal, StudioPropose, StudioResult, StudioSettled, StudioView, TeacherRow,
+} from "./view.js";
 
 let root: Root | undefined, companionRoot: Root | undefined;
 
@@ -19,95 +22,89 @@ function Body({ text }: { text: string }) {
     className="msg-bubble font-sans text-base leading-relaxed text-fg whitespace-pre-wrap wrap-anywhere" />;
 }
 
-function OwnerEdit({ proposal }: { proposal: OwnerProposal }) {
-  const [value, setValue] = useState(proposal.value);
-  const [before, setBefore] = useState<string>();
-  const [failure, setFailure] = useState("");
-  const [attempt, retry] = useState(0);
-  const [saved, finish] = useState<OwnerResult>();
-  const [saving, setSaving] = useState(false);
-  const busy = useRef(false);
-  const result = proposal.result ?? saved;
-  const label = proposal.name + "对你的称呼";
-
-  useEffect(() => {
-    if (result) return;
-    let live = true;
-    proposal.load().then(current => { if (live) setBefore(current); }, error => {
-      if (live) setFailure(error instanceof Error ? error.message : "未能读取原称呼。");
-    });
-    return () => { live = false; };
-  }, [proposal.key, result, attempt]);
-
-  if (result) return <span className="owner-result" role="status" data-state={result.state}>
-    {result.state === "saved" && <GlyphIcon d={ICONS.check} size={16} className="owner-check" />}
+function Receipt({ result, previous }: { result: StudioResult; previous?: boolean }) {
+  const saved = result.state === "saved";
+  return <span className="studio-result" role="status" data-state={result.state}>
+    {saved && <GlyphIcon d={ICONS.check} size={16} className="studio-check" />}
     <span>
-      {result.state === "saved"
-        ? <><strong>已修改</strong> · {label}：<span className="owner-old">{result.before}</span> → <strong>{result.after}</strong></>
-        : "已取消 · " + label}
-      {result.localOnly && "（本次记录仅当前页可见）"}
+      {previous && "上次手动修改 · "}{result.name && result.name + " · "}<strong>{result.text}</strong>
+      {saved && result.before !== undefined && result.after !== undefined &&
+        <>：<span className="studio-old">{result.before}</span> → <strong>{result.after}</strong></>}
     </span>
   </span>;
+}
 
-  const next = value.trim();
-  const hint = !next ? "称呼不能为空" : next === before ? "称呼没有变化" : "";
-  async function decide(confirm: boolean) {
-    if (busy.current || (confirm && (before === undefined || hint))) return;
-    busy.current = true;
-    setSaving(confirm);
-    try {
-      finish(confirm ? await proposal.confirm(before!, next) : proposal.cancel());
-    } catch (error) {
-      busy.current = false;
-      setSaving(false);
-      setBefore(undefined);
-      setFailure(error instanceof Error ? error.message : "未能完成修改。");
-    }
+const occupied = "请先完成当前操作，再打开这项修改。";
+
+// The controller lends the real editor to this slot. Release it before React removes the host.
+function EditorSlot({ attach, settled }: { attach: NonNullable<StudioProposal["attach"]>; settled: StudioSettled }) {
+  const slot = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    let live = true;
+    const finish: StudioSettled = (result, error) => {
+      if (!live) return;
+      live = false;
+      settled(result, error);
+    };
+    const release = attach(slot.current!, finish);
+    if (!release) finish(undefined, occupied);
+    return () => { live = false; release?.(); };
+  }, []); // Keyed by the proposal, not by the roster/link callbacks refreshed with each reply.
+  return <>
+    <div className="studio-edit-slot" ref={slot} />
+    <span className="studio-opening" role="status">正在打开…</span>
+  </>;
+}
+
+function Suggestion({ proposal }: { proposal: StudioProposal }) {
+  const [open, setOpen] = useState(!!proposal.auto);
+  const [error, setError] = useState<string>();
+  const [saved, finish] = useState<StudioResult>();
+  const result = proposal.result ?? saved;
+  if (result) return <Receipt result={result} />;
+  if (proposal.disabled || !proposal.attach) return <span className="studio-result">{proposal.label}</span>;
+  if (open) return <EditorSlot attach={proposal.attach} settled={(outcome, message) => {
+    finish(outcome);
+    setError(message);
+    setOpen(false);
+  }} />;
+  return <>
+    <Button size="sm" onClick={() => setOpen(true)}>{proposal.label}</Button>
+    {error && <span className="studio-result" role={error === occupied ? "status" : "alert"}>{error}</span>}
+  </>;
+}
+
+// Penguin has already validated the form. Only forward scalar defaults, never its labels or markup.
+function editFrom(spec: A2uiSpecOf<"form">): StudioEdit | undefined {
+  if (spec.id !== "ema_edit" && spec.id !== "ema_profile") return;
+  const values: Record<string, string | number | boolean> = {};
+  for (const { id, kind, default: value } of spec.fields) {
+    if (kind === "text" && typeof value === "string" || kind === "number" && typeof value === "number" ||
+        kind === "switch" && typeof value === "boolean") values[id] = value;
+    else return;
   }
-  return <div className="owner-proposal" role="group" aria-label={label}>
-    <span className="owner-who">
-      <AgentAvatar id={proposal.id} size={22} fallbackName={proposal.name}
-        src={proposal.avatar?.startsWith("data:image/") ? proposal.avatar : undefined} />
-      <span><strong title={proposal.id}>{proposal.name}</strong> 对你的称呼</span>
-    </span>
-    <span className="owner-change">
-      <span className="owner-before">{before ?? (failure ? "—" : "读取中…")}</span>
-      <GlyphIcon d={ICONS.arrowRightCentered} size={16} />
-      <Input className="owner-input" aria-label={label} value={value} disabled={saving}
-        onChange={e => setValue(e.currentTarget.value)}
-        onKeyDown={e => {
-          if (e.key !== "Enter" || e.nativeEvent.isComposing) return;
-          e.preventDefault();
-          if (!e.repeat) void decide(true);
-        }} />
-    </span>
-    <span className="owner-notice" role={failure ? "alert" : "status"}>{failure || hint}</span>
-    <span className="owner-actions">
-      <Button size="sm" variant="ghost" disabled={saving} onClick={() => void decide(false)}>取消</Button>
-      {failure
-        ? <Button size="sm" onClick={() => { setFailure(""); retry(n => n + 1); }}>重试</Button>
-        : <Button size="sm" variant="primary" disabled={before === undefined || !!hint}
-            loading={saving} onClick={() => void decide(true)}>确认</Button>}
-    </span>
-  </div>;
+  const { action, persona, ...fields } = values;
+  if (persona !== undefined && (typeof persona !== "string" || !persona.trim())) return;
+  if (spec.id === "ema_profile") {
+    if (!persona || spec.fields.length !== 2 || typeof fields.owner !== "string" || !fields.owner.trim()) return;
+    return { action: "persona", persona, fields };
+  }
+  const edit = studioEditActions.find(id => id === action);
+  return edit && { action: edit, persona, fields };
 }
 
 type ReplyActions = { turn?: string; link?: StudioLink; propose?: StudioPropose };
-const Completed = createContext<(ReplyActions & { shown: Map<string, string> }) | null>(null);
+const Completed = createContext<(ReplyActions & { shown?: string }) | null>(null);
 const OriginalForm = a2uiRendererFor("form") ?? FormBlock;
 registerA2uiRenderer("form", function StudioForm({ spec }) {
   const row = useContext(Completed), slot = useId();
   if (!row) return <OriginalForm spec={spec} />;
-  if (spec.id !== "ema_profile" || spec.fields.length !== 2) return null;
-  const field = (id: string) => spec.fields.find(f => f.id === id && f.kind === "text")?.default;
-  const id = field("persona"), value = field("owner");
-  if (!row.turn || !row.propose || typeof id !== "string" || !id.trim() || typeof value !== "string" || !value.trim()) return null;
-  const proposal = row.propose(row.turn, id, value);
-  if (!proposal) return <span className="owner-result">还不能确定你说的是哪位伙伴，请告诉我完整名字。</span>;
-  const first = row.shown.get(proposal.key);
-  if (first && first !== slot) return null;
-  row.shown.set(proposal.key, slot);
-  return <OwnerEdit key={proposal.key} proposal={proposal} />;
+  if (!row.turn || !row.propose || (row.shown && row.shown !== slot)) return null;
+  const edit = editFrom(spec);
+  const proposal = edit && row.propose(row.turn, edit);
+  if (!proposal) return null;
+  row.shown = slot;
+  return <Suggestion key={proposal.key} proposal={proposal} />;
 });
 
 // Let Markdown identify fenced blocks. Only settled main replies receive actions.
@@ -136,7 +133,7 @@ const Row = memo(function Row({ kind, text, final, turn, link, propose }: Teache
     return <div className="flex flex-col gap-1">
       <Text as="div" variant="label">Ema</Text>
       <div className="msg-bubble md-body">{final
-        ? <Completed.Provider value={{ turn, link, propose, shown: new Map() }}>{reply}</Completed.Provider>
+        ? <Completed.Provider value={{ turn, link, propose }}>{reply}</Completed.Provider>
         : reply}</div>
     </div>;
   }
@@ -202,27 +199,28 @@ export const renderCompanionThread: StudioView["renderCompanionThread"] = (rows,
 };
 
 // A manual edit belongs to this open desk, not the model transcript or the actor's archive.
-const receipts: { at: number; text: string }[] = [];
+const receipts: { at: number; result: StudioResult; previous: boolean }[] = [];
 let active: { count: number; redraw(): void } | undefined;
 
 function draw(target: Root, content: ReactNode[], redraw: () => void) {
   active = { count: content.length, redraw };
   // Insert after keying the real rows. Two edits at one boundary keep their original order.
   for (let i = receipts.length - 1; i >= 0; --i) {
-    const { at, text } = receipts[i];
-    content.splice(at, 0, <TranscriptNote key={"edit:" + i} label={text} className="teacher-event" />);
+    const { at, result, previous } = receipts[i];
+    content.splice(at, 0, <Receipt key={"edit:" + i} result={result} previous={previous} />);
   }
   flushSync(() => target.render(content));
   return content.length > 0;
 }
 
-export function renderReceipt(text?: string) {
-  if (!text) {
+export function renderReceipt(result?: StudioResult, previous = false) {
+  if (!result) {
     receipts.length = 0;
     active = undefined;
     return;
   }
-  receipts.push({ at: active?.count ?? 0, text });
+  if (previous && (result.state !== "saved" || receipts.length)) return;
+  receipts.push({ at: active?.count ?? 0, result, previous });
   if (active) active.redraw();
   else renderThread([]); // No Penguin session until the first actual message.
 }

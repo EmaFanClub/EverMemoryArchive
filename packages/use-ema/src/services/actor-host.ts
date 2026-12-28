@@ -23,7 +23,7 @@ export type ActorStatus = {
   nextAt?: number;
 };
 export type { ActorPort };
-export type Actors = Pick<ActorHost,"status"|"space"|"port"|"ownsClock"> & Partial<Pick<ActorHost,"actions"|"readers">>;
+export type Actors = Pick<ActorHost,"status"|"space"|"port"|"ownsClock"> & Partial<Pick<ActorHost,"actions"|"readers"|"setEnabled">>;
 type Worker = { port:ActorPort; active():boolean; stop(reason?: string): Promise<void> };
 const offline = (reason: string): ActorStatus => ({ state: "offline", reason });
 const json = (path: string) => JSON.parse(readFileSync(path, "utf8"));

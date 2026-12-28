@@ -1,6 +1,9 @@
+import { editFetch } from "./changes.js";
+import { editorSignal, finishEdit } from "./panels.js";
 import { apiUrl } from "./state.js";
 
 export function openVoiceSetup(): () => void {
+  const scope = editorSignal();
   const panel = document.querySelector<HTMLFormElement>("#voice-service")!;
   const key = panel.querySelector<HTMLInputElement>("input")!;
   const message = panel.querySelector<HTMLElement>("[role=status]")!;
@@ -16,7 +19,7 @@ export function openVoiceSetup(): () => void {
     message.textContent = action ? "正在保存…" : "正在检查…";
     try {
       if (!window.isSecureContext) throw Error("请从本机 Penguin 或 HTTPS 打开。");
-      const response = await fetch(apiUrl("settings/voice"), {
+      const response = await (action ? editFetch : fetch)(apiUrl("settings/voice"), {
         method: action ? "POST" : "GET", redirect: "error", cache: "no-store",
         headers: { "Content-Type": "application/json" }, body, signal,
       });
@@ -31,16 +34,19 @@ export function openVoiceSetup(): () => void {
       const result = await response.json();
       if (signal.aborted) return;
       const { service } = result;
+      if (action && service !== (action === "link" ? "linked" : "missing"))
+        throw Error("未能核实语音设置，请关闭后重新打开。");
       revision = result.revision;
       if (service === "missing") {
-        message.textContent = action ? "已移除密钥。" : "填入 MiniMax API Key 后，可请 Ema 为伙伴选择音色。";
+        message.textContent = action ? "已移除密钥。" : "请在下方填写 MiniMax API Key，不要发到聊天里。";
         key.hidden = save.hidden = false;
       } else if (service === "linked") {
-        message.textContent = "密钥已保存，未试音。告诉 Ema 伙伴名字和公开音色 ID 即可。";
+        message.textContent = "密钥已保存，未试音。可在「修改 → 调整音色」里选择伙伴的音色。";
         remove.hidden = false;
       } else {
-        message.textContent = "已有独立语音配置。请让 Ema 查看伙伴的音色状态。";
+        message.textContent = "已有独立语音配置，不能在这里替换。";
       }
+      if (action) finishEdit(scope, true);
     } catch (e) {
       if (!signal.aborted) message.textContent = e instanceof Error ? e.message : "请稍后再试。";
     }

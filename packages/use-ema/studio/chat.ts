@@ -9,15 +9,14 @@ import {
   inspecting,
   selectById,
   showError,
-  showToast,
   state,
   toErrorMessage,
   textAreaById,
 } from "./state.js";
 
 import { refreshCurrentSpending } from "./budget.js";
-import { modelForChat } from "./models.js";
-import { closeEditor, editorSignal } from "./panels.js";
+import { editFetch } from "./changes.js";
+import { editFields, editScope, finishEdit } from "./panels.js";
 import {
   beginStudioReply,
   connectStage,
@@ -30,7 +29,7 @@ const pending = new Set<string>();
 // null is the management conversation, never an Actor id (even an id named "teacher").
 let composer: string | null | undefined;
 const drafts = new Map<string | null, string>();
-type ChatRequest = { id: string; projectId: string; turnId: string; message: string; provider?: string; modelId?: string };
+type ChatRequest = { id: string; projectId: string; turnId: string; message: string };
 // Only the last unresolved send in this tab is eligible for explicit retry.
 const retryable = new Map<string, ChatRequest>();
 
@@ -197,11 +196,8 @@ export async function sendChatMessage(rawText: string): Promise<void> {
     restoreDraft(state.currentId, text);
     return showError("无法生成消息编号，未发送。请换用支持安全随机数的浏览器。");
   }
-  const model = modelForChat();
-  return submit({
-    id: state.currentId, projectId: CURRENT_PROJECT_ID, message: text, turnId,
-    provider: model?.provider, modelId: model?.modelId,
-  }, false);
+  // The authenticated server resolves this companion's Studio preference on send.
+  return submit({ id: state.currentId, projectId: CURRENT_PROJECT_ID, message: text, turnId }, false);
 }
 
 async function submit(request: ChatRequest, retry: boolean) {
@@ -267,34 +263,34 @@ async function submit(request: ChatRequest, retry: boolean) {
 }
 
 export async function resetChatSession() {
-  if (state.step !== "use" || !state.currentId) return;
-  if (state.chatSending) return showError("请等当前回复结束再重置。");
-  leaveStage();
-  const targetId = state.currentId;
+  const scope = editScope();
+  if (scope?.action !== "reset" || !scope.persona || scope.persona !== state.currentId) return;
+  const { persona: targetId, signal } = scope;
+  if (state.chatSending || pending.has(targetId)) return showError("请等当前回复结束再重置。");
+  if (state.step === "use") leaveStage();
   ++chatLoadSeq;
-  retryable.delete(targetId);
   pending.add(targetId);
-  refreshSend(targetId);
+  if (composer === targetId) refreshSend(targetId);
   try {
-    const res = await fetch(apiUrl("persona/chat"), {
+    const res = await editFetch(apiUrl("persona/chat"), {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ id: targetId, reset: true }),
     });
     const data = await res.json();
-    if (targetId !== state.currentId) return;
-    if (res.ok && data.chat) {
-      ++chatLoadSeq;
-      state.osToggleIds.clear();
-      state.chat = data.chat;
-      if (state.step !== "use") return;
+    if (!res.ok || !data.success || !data.chat) throw new Error(data.error || "未取得重置结果。");
+    retryable.delete(targetId);
+    if (signal.aborted || targetId !== state.currentId) return;
+    ++chatLoadSeq;
+    state.osToggleIds.clear();
+    state.chat = data.chat;
+    if (state.step === "use") {
       studioView.renderReceipt();
       renderUseChatStream();
-      showToast("会话已重置");
     }
+    finishEdit(signal);
   } catch (err) {
-    if (targetId !== state.currentId || state.step !== "use") return;
-    showError(toErrorMessage(err));
+    if (!signal.aborted && targetId === state.currentId) showError(toErrorMessage(err));
   } finally {
     pending.delete(targetId);
     if (composer === targetId) refreshSend(targetId);
@@ -302,15 +298,17 @@ export async function resetChatSession() {
 }
 
 export function renderWorkspaceBar(): void {
-  const targetId = state.currentId;
-  const signal = editorSignal();
+  const scope = editScope();
+  if (scope?.action !== "workspace" || !scope.persona || scope.persona !== state.currentId) return;
+  const { signal, persona: targetId } = scope;
   const mode = selectById("workspace-mode-select");
   const path = inputById("workspace-path-input");
   const save = buttonById("btn-save-workspace");
-  if (!signal || !editing("workspace-editor") || !mode || !path || !save) return;
+  if (!editing("workspace-editor") || !mode || !path || !save) return;
   const persona = state.persona?.id === targetId ? state.persona : null;
-  mode.value = persona?.workspace?.mode === "repo" ? "repo" : "gallery";
-  path.value = persona?.workspace?.path || "";
+  const draft = editFields();
+  mode.value = (draft.mode ?? persona?.workspace?.mode) === "repo" ? "repo" : "gallery";
+  path.value = typeof draft.path === "string" ? draft.path : persona?.workspace?.path || "";
   mode.disabled = path.disabled = save.disabled = !persona;
   if (!persona) return;
 
@@ -319,7 +317,7 @@ export function renderWorkspaceBar(): void {
     if (!current() || save.disabled) return;
     mode.disabled = path.disabled = save.disabled = true;
     try {
-      const res = await fetch(apiUrl("persona/memory"), {
+      const res = await editFetch(apiUrl("persona/memory"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -333,8 +331,7 @@ export function renderWorkspaceBar(): void {
       if (!current() || !state.persona) return;
       if (!res.ok || !data.success || !data.workspace) throw new Error(data.error || "工作区保存失败");
       state.persona.workspace = data.workspace;
-      closeEditor("workspace-editor");
-      showToast("工作区配置已更新");
+      finishEdit(signal);
     } catch (err) {
       if (current()) showError(toErrorMessage(err));
     } finally {

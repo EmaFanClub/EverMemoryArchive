@@ -530,12 +530,11 @@ export async function handleArchiveAndBackupRoute(
       if (body.action === "delete" && body.memoryId) {
         const safeMemId = assertSafeId(body.memoryId, "memoryId");
         const target = path.join(memDir, `${safeMemId}.md`);
-        if (fs.existsSync(target)) {
-          fs.rmSync(target, { force: true });
-        }
+        const changed = fs.existsSync(target);
+        if (changed) fs.rmSync(target);
         return {
           status: 200,
-          body: { success: true, persona: getPersona(safeId, personasDir, globalCfg) },
+          body: { success: true, changed, persona: getPersona(safeId, personasDir, globalCfg) },
         };
       }
 

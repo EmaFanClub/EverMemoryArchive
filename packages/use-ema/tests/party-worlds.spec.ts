@@ -1,9 +1,15 @@
 import { describe, expect, it, vi } from "vitest";
-vi.mock("../studio/state.js", () => ({ state: {} }));
+vi.mock("../studio/state.js", () => ({ state: { currentId: "sample" }, escapeHtml: String }));
 vi.mock("../studio/personas.js", () => ({}));
-import { getWorldSummaryAndStatus, worldState } from "../studio/worlds.js";
+import { getWorldSummaryAndStatus, renderWorldConfigFields, worldState } from "../studio/worlds.js";
 
 describe("worlds / Party", () => {
+  it("keeps companion binding outside the QQ connection form", () => {
+    const form = renderWorldConfigFields("qqbot", {});
+    expect(form).toContain("qqbot-app-id");
+    expect(form).not.toContain("qqbot-persona");
+  });
+
   it("shows decision counts for the current run only when listening is enabled", () => {
     const previous = worldState.live;
     const cfg = { qqbot: { appId: "example", hasAppSecret: true, defaultPersona: "sample" } };

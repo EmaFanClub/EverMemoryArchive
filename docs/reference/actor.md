@@ -81,7 +81,7 @@
 | `episodes` | 已提供的生活片段摘要。复用时可省去相同的片段；内容变化不会迫使角色更换句柄 |
 | `recalled` | 当前句柄已带回的旧消息位置。只记确实放入上文、随后成功提交的记录，不能只凭 `seen` 推定她已收到。换句柄时重新计算 |
 
-**工坊里的角色私聊默认「跟随角色」。** 未手动选模型时，默认入口依次查[角色设置、EMA 全局设置](../../packages/use-ema/src/services/model-catalog.ts#L28)和[当前 Penguin 项目的默认模型](../../packages/use-ema/tests/chat-archive.spec.ts#L364)，再考虑目录推荐。这样不会仅因目录推荐与项目默认不同，就在交谈和观察之间换句柄。[手动选择](../../packages/use-ema/tests/chat-archive.spec.ts#L320)仍有效时会覆盖默认值，选回「跟随角色」就清除覆盖。实际模型变了，换句柄，不清空聊天。
+**工坊里的角色私聊默认「跟随角色」。** 未手动选模型时，默认入口依次查[角色设置、EMA 全局设置](../../packages/use-ema/src/services/model-catalog.ts#L28)和[当前 Penguin 项目的默认模型](../../packages/use-ema/src/services/model-catalog.ts#L41)，再考虑目录推荐。这样不会仅因目录推荐与项目默认不同，就在交谈和观察之间换句柄。当前账号在这个项目里为该伙伴[保存的选择](../../packages/use-ema/tests/chat-archive.spec.ts#L340)仍有效时会覆盖默认值。选回「跟随角色」并保存即可清除覆盖。实际模型变了，换句柄，不清空聊天。
 
 **显式选用支持续接的 Codex 桥时，正常回合沿用 Penguin 句柄和同一条 Codex 原生线程。** 桥按会话管理线程。冷启动或压缩后历史不再匹配时，另开线程。[微做梦](memory.md#微做梦)需要模型选取原话时另发请求，不把目录送进角色线程。
 

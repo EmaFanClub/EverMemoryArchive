@@ -251,6 +251,7 @@ describe("archive safety",()=>{
 
 it("keeps a lost send separate from a new draft, a new Actor and a reset",async()=>{
   const input={value:""};
+  let resets=0;
   let retry: HTMLButtonElement|undefined;
   const send={before:(button:HTMLButtonElement)=>{retry=button;}};
   vi.stubGlobal("window",{location:{pathname:"/projects/test"}});
@@ -266,7 +267,11 @@ it("keeps a lost send separate from a new draft, a new Actor and a reset",async(
   vi.stubGlobal("fetch",async (_:string,init?:RequestInit)=>{
     if(!init)return Response.json({chat});
     const req=JSON.parse(String(init.body));
-    if(req.reset)return Response.json({chat:{messages:[]}});
+    if(req.reset){
+      ++resets;
+      expect(new Headers(init.headers).has("X-Ema-Edit")).toBe(true);
+      return Response.json({success:true,chat:{messages:[]}});
+    }
     sent.push(req);
     if(outcome==="lost")throw Error("connection lost");
     if(outcome==="failed")return Response.json({state:outcome},{status:500});
@@ -306,6 +311,16 @@ it("keeps a lost send separate from a new draft, a new Actor and a reset",async(
     await sendChatMessage("lost");
     expect(retry).toBeDefined();
     await resetChatSession();
+    expect(resets).toBe(0);
+    expect(retry).toBeDefined();
+    const panels=await import("../studio/panels.js");
+    const scope={signal:new AbortController().signal,action:"reset" as const,persona:"sample",title:"重置会话"};
+    vi.spyOn(panels,"editScope").mockReturnValue(scope);
+    const finish=vi.spyOn(panels,"finishEdit").mockImplementation(()=>{});
+    vi.stubGlobal("crypto",{randomUUID});
+    await resetChatSession();
+    expect(resets).toBe(1);
+    expect(finish).toHaveBeenCalledWith(scope.signal);
     expect(retry).toBeUndefined();
     expect(renderReceipt.mock.calls).toEqual([[],[],[]]);
     outcome="invalid";
@@ -319,70 +334,126 @@ it("keeps a lost send separate from a new draft, a new Actor and a reset",async(
     await sendChatMessage("unavailable");
     expect(input.value).toBe("unavailable");
     expect(sent.at(-1)?.message).toBe("rejected");
-  } finally {vi.unstubAllGlobals();}
+  } finally {vi.restoreAllMocks();vi.unstubAllGlobals();}
 });
 
-it("follows the actor's model until an explicit Studio choice for that actor and project, including after reload",async()=>{
-  const model={provider:"custom",modelId:"other"};
-  const legacy="ema.selectedModel";
-  const saved=new Map([[legacy,"custom::other"]]), clicks=new Map<string,()=>void>();
-  const label={textContent:""}, trigger={classList:{remove(){}},setAttribute(){}};
-  const list={innerHTML:"",querySelectorAll(){
-    return Array.from(this.innerHTML.matchAll(/data-model-key="([^"]*)"/g),([,key])=>({
-      getAttribute:()=>key,addEventListener:(_:string,click:()=>void)=>clicks.set(key,click),
-    }));
-  }};
-  vi.stubGlobal("document",{getElementById:(id:string)=>id==="model-trigger"?trigger:
-    id==="model-trigger-label"?label:id==="model-dropdown-list"?list:null});
-  vi.stubGlobal("localStorage",{getItem:saved.get.bind(saved),setItem:saved.set.bind(saved),removeItem:saved.delete.bind(saved)});
-  const sent:Record<string,unknown>[]=[];
-  vi.stubGlobal("fetch",async (_:string,init?:RequestInit)=>{
-    if(!init)return Response.json({models:[model],recommended:model});
-    sent.push(JSON.parse(String(init.body)));
-    return Response.json({success:true,chat:{messages:[]}});
+it("scopes model receipts and chat overrides to the signed-in Studio account and companion",async()=>{
+  const {Hono}=await import("hono");
+  const {createUseEmaRoutes}=await import("../src/routes.js");
+  const {resolveEmaConfig}=await import("../src/shared.js");
+  const {readStudioModel}=await import("../src/routes/studio-model.js");
+  const {id,dir,personasDir,read}=fixture();
+  const runtime={dataRoot:dirname(personasDir),personasDir}, cfg=resolveEmaConfig(runtime);
+  const catalogue=await import("../src/services/model-catalog.js"), chat=await import("../src/studio-chat.js");
+  const model={provider:"custom",modelId:"other"}, projectId="default_project", scope={userId:"first",projectId};
+  const models=vi.spyOn(catalogue,"listAvailableChatModels").mockResolvedValue({models:[{...model,displayName:"Other",configured:true}],recommended:null});
+  const session=read();
+  const send=vi.spyOn(chat,"sendPersonaChatMessage").mockResolvedValue({chat:session,reply:session.messages[0]});
+  vi.stubGlobal("fetch",vi.fn(()=>{throw Error("unexpected external call");}));
+  const app=new Hono<{Variables:{user:{userId:string;isAdmin:boolean};sessionVia:string}}>();
+  app.use("*",async(c,next)=>{c.set("user",{userId:scope.userId,isAdmin:true});c.set("sessionVia","desktop");await next();});
+  app.route("/",createUseEmaRoutes(runtime));
+  const post=(path:string,values:object)=>app.request("/persona/"+path,{
+    method:"POST",headers:{"content-type":"application/json",
+      ...(path==="model"&&{"X-Ema-Edit":encodeURIComponent(JSON.stringify({requestId:randomUUID()}))})},
+    body:JSON.stringify({id,projectId,...values}),
   });
-  const open=async(project:string)=>{
-    vi.resetModules();
-    vi.stubGlobal("window",{location:{pathname:"/projects/"+project}});
-    const {state}=await import("../studio/state.js");
-    const {loadAvailableModels,renderModelSelector}=await import("../studio/models.js");
-    const {sendChatMessage}=await import("../studio/chat.js");
-    state.currentId="sample";state.step="use";
-    await loadAvailableModels();
-    return {state,renderModelSelector,sendChatMessage};
+  const talk=async(values:object={})=>{
+    expect((await post("chat",{message:"hi",...values})).status).toBe(200);
+    return send.mock.calls.at(-1)?.[4];
   };
-  try {
-    const {state,renderModelSelector,sendChatMessage}=await open("test");
+  const choice={provider:model.provider,model:model.modelId},profile=readFileSync(join(dir,"persona.toml"));
+  try{
+    expect(readStudioModel(cfg,scope,id)).toBeNull();
+    expect((await post("model",{...choice,model:"missing"})).status).toBe(400);
+    const saved=await post("model",choice);
+    expect(await saved.json()).toMatchObject({ok:true,id,changed:true,model});
+    expect(JSON.parse(decodeURIComponent(saved.headers.get("X-Ema-Edit")!))).toMatchObject({state:"saved"});
+    expect(models).toHaveBeenCalledWith(runtime,projectId);
+    expect((await post("model",choice)).headers.has("X-Ema-Edit")).toBe(false);
+    expect(await (await app.request("/persona/model?id="+id)).json()).toMatchObject({model});
+    expect(await talk()).toMatchObject(model);
+    const manual={provider:"explicit",modelId:"another"};
+    expect(await talk(manual)).toMatchObject(manual);
+    expect(await talk({room:{}})).toMatchObject({fromRoom:true,provider:undefined,modelId:undefined});
+    scope.userId="second";
+    expect(await talk()).toMatchObject({provider:undefined,modelId:undefined});
+    scope.userId="first";
+    expect(readStudioModel(cfg,{...scope,projectId:"other"},id)).toBeNull();
+    expect(readStudioModel(cfg,scope,"second")).toBeNull();
+    expect((await app.request("/persona/model?id="+id+"&projectId=other")).status).toBe(403);
+    expect(await (await post("model",{provider:"",model:""})).json()).toMatchObject({changed:true,model:null});
+    expect(readStudioModel(cfg,scope,id)).toBeNull();
+    await post("model",choice);
+    writeFileSync(join(dir,".creation.json"),JSON.stringify({registered:true,syncResult:{personaId:id},instance:randomUUID()}));
+    expect(readStudioModel(cfg,scope,id)).toBeNull();
+    expect(readFileSync(join(dir,"persona.toml"))).toEqual(profile);
+    expect(fetch).not.toHaveBeenCalled();
+  }finally{vi.restoreAllMocks();vi.unstubAllGlobals();}
+});
+
+it("only saves a confirmed catalogue choice; the browser never overrides the server on send",async()=>{
+  vi.resetModules();
+  const model={provider:"custom",modelId:"other"};
+  const legacy=new Map([["ema.selectedModel:test:sample","custom::other"]]);
+  const label={textContent:""},trigger={},save={disabled:true,onclick:null as null|(()=>Promise<void>)};
+  const buttons=[{onclick:null},{onclick:null}] as {onclick:null|(()=>void)}[];
+  const list={innerHTML:"",replaceChildren(){},querySelectorAll:()=>buttons};
+  const elements:Record<string,unknown>={"model-trigger":trigger,"model-trigger-label":label,"model-dropdown-list":list,"btn-save-model":save};
+  vi.stubGlobal("window",{location:{pathname:"/projects/test"}});
+  vi.stubGlobal("document",{getElementById:(id:string)=>elements[id]});
+  vi.stubGlobal("localStorage",{getItem:legacy.get.bind(legacy),setItem:legacy.set.bind(legacy),removeItem:legacy.delete.bind(legacy)});
+  const posts:Record<string,unknown>[]=[];
+  let saved:typeof model|null=null;
+  vi.stubGlobal("fetch",async (url:string,init?:RequestInit)=>{
+    if(url.includes("/models?"))return Response.json({models:[model]});
+    if(!init?.body)return Response.json({ok:true,id:"sample",model:saved});
+    const body=JSON.parse(String(init.body));
+    posts.push(body);
+    if(url.endsWith("/persona/chat"))return Response.json({success:true,chat:{messages:[]}});
+    expect(new Headers(init.headers).has("X-Ema-Edit")).toBe(true);
+    saved=body.provider?model:null;
+    return Response.json({ok:true,id:"sample",changed:true,model:saved});
+  });
+  try{
+    const {state}=await import("../studio/state.js");
+    const panels=await import("../studio/panels.js");
+    const {loadAvailableModels}=await import("../studio/models.js");
+    const {sendChatMessage}=await import("../studio/chat.js");
+    state.currentId="sample";state.step="teacher";
+    const life=new AbortController();
+    vi.spyOn(panels,"editScope").mockReturnValue({action:"model",persona:"sample",title:"对话模型",signal:life.signal});
+    const draft=vi.spyOn(panels,"editFields").mockReturnValue({provider:"custom",model:"missing"});
+    const finish=vi.spyOn(panels,"finishEdit").mockImplementation(()=>{});
+    await loadAvailableModels();
+    expect(save.disabled).toBe(true);
     expect(label.textContent).toBe("跟随角色");
-    await sendChatMessage("default");
-    state.step="teacher";
-    renderModelSelector();
-    clicks.get("custom::other")!();
+    draft.mockReturnValue({provider:"custom",model:"other"});
+    await loadAvailableModels();
+    expect(save.disabled).toBe(false);
+    expect(label.textContent).toBe("跟随角色");
+    buttons[0].onclick!();
+    expect(save.disabled).toBe(true);
+    buttons[1].onclick!();
+    expect(posts).toEqual([]);
+    await save.onclick!();
+    expect(posts).toEqual([{id:"sample",projectId:"test",provider:"custom",model:"other"}]);
+    expect(finish).toHaveBeenCalledWith(life.signal);
+    expect(label.textContent).toBe("other");
     expect(state.step).toBe("teacher");
-    expect(sent).toHaveLength(1);
     state.step="use";
-    state.currentId="second";
-    renderModelSelector();
+    await sendChatMessage("now");
+    expect(posts[1]).not.toHaveProperty("provider");
+    expect(posts[1]).not.toHaveProperty("modelId");
+    draft.mockReturnValue({});
+    await loadAvailableModels();
+    expect(label.textContent).toBe("other");
+    buttons[0].onclick!();
+    await save.onclick!();
+    expect(posts[2]).toMatchObject({provider:"",model:""});
     expect(label.textContent).toBe("跟随角色");
-    await sendChatMessage("other actor");
-    state.currentId="sample";
-    renderModelSelector();
-    await sendChatMessage("manual");
-    await (await open("another")).sendChatMessage("other project");
-    const reloaded=await open("test");
-    await reloaded.sendChatMessage("reloaded");
-    clicks.get("")!();
-    expect(saved).toEqual(new Map([[legacy,"custom::other"]]));
-    await reloaded.sendChatMessage("follow");
-    expect(sent).toHaveLength(6);
-    expect(sent[1]).toMatchObject({id:"second",projectId:"test"});
-    expect(sent[3]).toMatchObject({id:"sample",projectId:"another"});
-    for(const i of [0,1,3,5]) {
-      expect(sent[i]).not.toHaveProperty("provider");
-      expect(sent[i]).not.toHaveProperty("modelId");
-    }
-    for(const i of [2,4])expect(sent[i]).toMatchObject({id:"sample",projectId:"test",...model});
-  } finally {vi.unstubAllGlobals();}
+    expect(legacy).toEqual(new Map([["ema.selectedModel:test:sample","custom::other"]]));
+  }finally{vi.restoreAllMocks();vi.unstubAllGlobals();}
 });
 
 it("follows the current project's model without making chat depend on a price",async()=>{

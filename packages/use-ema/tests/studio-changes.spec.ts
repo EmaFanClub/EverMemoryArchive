@@ -1,0 +1,200 @@
+import { Hono } from "hono";
+import { randomUUID } from "node:crypto";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { createUseEmaRoutes } from "../src/routes.js";
+import { resolveEmaConfig } from "../src/shared.js";
+import { writePersonaDraft } from "../src/services/persona-store.js";
+import { listStudioReceipts, runStudioEdit, StudioReceiptConflict } from "../src/services/studio-receipts.js";
+
+const root = "/api/plugins/@penguinharness/use-ema", log = "/studio/receipts", profile = "/persona/profile";
+const userId = "alex", sessionId = "s1", id = "rei";
+const proposal = { sessionId, turn: "2026-12-28T09:00:00.000Z", id, target: "苍星", editAction: "persona" };
+const owner = { id, owner: "林林", expected: { owner: "小林" } };
+let dataRoot: string;
+
+beforeEach(() => {
+  dataRoot = mkdtempSync(join(tmpdir(), "ema-changes-"));
+  vi.stubGlobal("fetch", vi.fn(() => { throw Error("Unexpected external call"); }));
+  vi.stubGlobal("window", { location: { pathname: "/app/default_project/default_agent/ema" } });
+  const { personasDir } = resolveEmaConfig({ dataRoot });
+  writePersonaDraft({ id, name: "苍星怜", owner: "小林" }, id, join(personasDir, id), personasDir);
+});
+afterEach(() => {
+  vi.unstubAllGlobals();
+  rmSync(dataRoot, { recursive: true, force: true });
+});
+
+function studio(user = userId, sessionVia = "desktop", isAdmin = true) {
+  const app = new Hono<{ Variables: { user: { userId: string; isAdmin: boolean }; sessionVia: string } }>();
+  app.use("*", async (c, next) => {
+    c.set("user", { userId: user, isAdmin });
+    c.set("sessionVia", sessionVia);
+    await next();
+  });
+  app.route(root, createUseEmaRoutes({ dataRoot }));
+  const post = (path: string, body: object, edit?: object) => app.request(root + path, {
+    method: "POST", body: JSON.stringify(body), headers: {
+      "content-type": "application/json",
+      ...(edit && { "X-Ema-Edit": encodeURIComponent(JSON.stringify(edit)) }),
+    },
+  });
+  const read = async (sid = sessionId, recent = false) => {
+    const response = await app.request(root + log + (sid ? "?sessionId=" + sid : "") + (recent ? "&recent=1" : ""));
+    expect(response.status).toBe(200);
+    return response.json() as Promise<ReturnType<typeof listStudioReceipts>>;
+  };
+  return { app, post, read };
+}
+
+it("derives the operator from Penguin, not an asserted identity or a local token", async () => {
+  const pin = { action: "pin", userId, ...proposal };
+  for (const denied of [studio(userId, "token"), studio(userId, "desktop", false), studio("other")]) {
+    expect((await denied.post(log, pin)).status).toBe(403);
+    expect((await denied.post(profile, owner, { userId, requestId: randomUUID() })).status).toBe(403);
+  }
+  const { app, read, post } = studio();
+  expect((await post(log, { ...pin, action: "saved" })).status).toBe(400);
+  expect((await app.request(root + log + "?projectId=other")).status).toBe(403);
+  expect(await read()).toMatchObject({ receipts: [], count: 0 });
+  expect(await (await app.request(root + "/persona?id=" + id)).json()).toMatchObject({ persona: { profile: owner.expected } });
+});
+
+it("pins one target, rejects stale writes, and restores only the confirmed result after reopening", async () => {
+  const { post, read } = studio();
+  const pin = { action: "pin", userId, ...proposal };
+  const edit = { userId, sessionId, requestId: randomUUID(), proposal };
+  expect((await post(log, pin)).status).toBe(200);
+  expect((await post(log, { ...pin, target: id })).status).toBe(409);
+  expect((await post(profile, { ...owner, expected: { owner: "过期" } }, edit)).status).toBe(409);
+  const pending = await read();
+  expect(pending.count).toBe(0);
+  expect(pending.receipts[0].result).toBeUndefined();
+
+  const saved = await post(profile, owner, edit);
+  expect(saved.status).toBe(200);
+  const { name, ...result } = JSON.parse(decodeURIComponent(saved.headers.get("X-Ema-Edit")!));
+  expect(name).toBe("苍星怜");
+  expect(result).toMatchObject({ state: "saved", before: "小林", after: "林林" });
+  const reopened = studio(userId, "password");
+  expect(await reopened.read()).toMatchObject({ receipts: [{ id, name, turn: proposal.turn, result }], count: 1 });
+  expect((await reopened.read("s2")).receipts).toEqual([]);
+  expect(await studio("other").read()).toMatchObject({ count: 0, receipts: [] });
+  expect((await reopened.post(profile, owner, edit)).headers.get("X-Ema-Replayed")).toBe("1");
+  const repeat = { id, owner: "重复", expected: { owner: "林林" } };
+  expect((await reopened.post(profile, repeat, { ...edit, requestId: randomUUID() })).status).toBe(409);
+  expect((await reopened.read()).count).toBe(1);
+});
+
+it("keeps manual edits without Teacher, excludes private values and acknowledges only the earlier batch", async () => {
+  const { app, post, read } = studio(userId, "password");
+  const { editFetch, setEditSession } = await import("../studio/changes.js");
+  setEditSession();
+  const local = vi.fn((url: string, init: RequestInit) => app.request(url, init));
+  vi.stubGlobal("fetch", local);
+  const secret = "fixture-private-voice";
+  const voice = await editFetch(root + "/settings/voice", {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "link", key: secret }),
+  });
+  expect(voice.status).toBe(200);
+  expect(local).toHaveBeenCalledOnce();
+  const first = await read("");
+  expect(first).toMatchObject({ count: 1, receipts: [] });
+  expect(JSON.stringify(await read(sessionId, true))).not.toContain(secret);
+  const note = { id, action: "add", title: "fixture-private-title", content: "fixture-private-note" };
+  const edit = { requestId: randomUUID() };
+  expect((await post("/persona/memory", note, edit)).status).toBe(200);
+  const all = await read(sessionId, true);
+  expect(all.receipts).toMatchObject([{ turn: "", editAction: "memory" }]);
+  expect(all.count).toBe(2);
+  expect(all.summary).toMatch(/记忆|笔记/);
+  expect(JSON.stringify(all)).not.toContain("fixture-private");
+  expect((await post(log, { action: "ack", userId, through: first.through })).status).toBe(200);
+  expect(await studio().read("")).toMatchObject({ count: 1, through: all.through });
+});
+
+it("does not publish an in-flight operation or apply the same request twice", async () => {
+  const cfg = resolveEmaConfig({ dataRoot }), scope = { userId, projectId: "default_project" };
+  const request = { requestId: randomUUID(), id, editAction: "memory", fingerprint: "edit-a" };
+  const gate = Promise.withResolvers<void>();
+  const apply = vi.fn(async () => { await gate.promise; return { result: true, change: { summary: "写入笔记" } }; });
+  const saving = runStudioEdit(cfg, scope, request, apply);
+  expect(listStudioReceipts(cfg, scope).count).toBe(0);
+  await expect(runStudioEdit(cfg, scope, request, apply)).rejects.toBeInstanceOf(StudioReceiptConflict);
+  gate.resolve();
+  await saving;
+  expect((await runStudioEdit(cfg, scope, request, apply)).replayed).toBe(true);
+  expect(apply).toHaveBeenCalledOnce();
+});
+
+it("binds the live editor to one pin and accepts only the operator's explicit, confirmed save", async () => {
+  const { app, read } = studio();
+  const { turn } = proposal;
+  let pinned = sessionId;
+  const slot = { append() {}, focus() {} } as HTMLElement;
+  vi.stubGlobal("localStorage", { getItem: () => pinned });
+  vi.stubGlobal("HTMLElement", class {});
+  vi.stubGlobal("document", { getElementById: () => slot, querySelector: () => null });
+  app.get("/api/me", c => c.json({ user: { userId, isAdmin: true } }));
+  app.get("/api/sessions/s1", c => c.json({ session: { sessionId, projectId: "default_project", agentId: "default_agent" } }));
+  const api = vi.fn(async (url: string, init: RequestInit) => app.request(url, init));
+  vi.stubGlobal("fetch", api);
+  const { getTeacherSession } = await import("../studio/teacher-session.js");
+  const { state } = await import("../studio/state.js");
+  const { teacherProposals } = await import("../studio/teacher-proposal.js");
+  const { setEditSession } = await import("../studio/changes.js");
+  const { readPersona, saveProfile } = await import("../studio/profile.js");
+  const { openEditor, editScope, finishEdit, cancelEdit } = await import("../studio/panels.js");
+  const session = (await getTeacherSession())!;
+  setEditSession(session);
+  state.personas = [{ id, name: "苍星怜" }, { id: "snow", name: "小怜", displayName: id }];
+  const propose = await teacherProposals(session, () => true, () => true, (action, persona, anchor) => {
+    openEditor({ action, persona, anchor }, "step-identity", "资料与称呼");
+    return true;
+  });
+  const edit = { action: "persona", persona: "苍星", fields: { owner: "小风" } } as const;
+  expect(propose(turn, { ...edit, persona: "怜" })?.disabled).toBe(true);
+  expect(propose(turn, { ...edit, persona: id })?.label).toContain("苍星怜");
+  expect(propose(turn, { ...edit, fields: { password: "unused" } })).toBeUndefined();
+  const settled = vi.fn();
+  propose(turn, edit)!.attach!(slot, settled);
+  const scope = editScope()!;
+  const anchor = scope.anchor!;
+  expect(scope.persona).toBe(id);
+  await Promise.all([anchor.check(), anchor.check()]);
+  expect(api.mock.calls.filter(([, req]) => req.method === "POST")).toHaveLength(1);
+  state.currentId = id;
+  state.persona = await readPersona(id);
+  expect(state.persona.profile?.owner).toBe("小林");
+  expect((await read()).count).toBe(0);
+  const save = () => saveProfile(id, owner.expected, owner);
+  state.personas[1].name = "苍星雪";
+  await expect(save()).rejects.toThrow("重新提议");
+  state.personas.pop();
+  pinned = "other";
+  await expect(save()).rejects.toThrow("变化");
+  pinned = sessionId;
+  await expect(saveProfile(id, owner.expected, { owner: "多\n行" })).rejects.toThrow();
+  api.mockImplementationOnce(async (url, init) => studio("other").app.request(url, init));
+  await expect(save()).rejects.toThrow();
+  api.mockResolvedValueOnce(Response.json({ persona: { id: "wrong" } }));
+  await expect(save()).rejects.toThrow();
+  expect(scope.result).toBeUndefined();
+  expect(state.persona.profile?.owner).toBe("小林");
+  const saving = save();
+  await expect(save()).rejects.toThrow("重复");
+  await saving;
+  expect(settled).not.toHaveBeenCalled();
+  finishEdit(scope.signal);
+  expect(settled.mock.calls[0][0]).toMatchObject({ state: "saved", before: "小林", after: "林林" });
+  expect(state.persona.profile?.owner).toBe("林林");
+  expect(propose(turn, edit)?.attach).toBeUndefined();
+  propose("next", edit)!.attach!(slot, settled);
+  await cancelEdit();
+  expect(propose("next", edit)?.result?.state).toBe("cancelled");
+  expect(await read()).toMatchObject({ count: 1, receipts: [
+    { result: { state: "saved" } }, { result: { state: "cancelled" } },
+  ] });
+});

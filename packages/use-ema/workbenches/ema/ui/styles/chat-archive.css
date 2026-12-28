@@ -27,7 +27,7 @@
   display: flex;
   flex-direction: column;
   padding-block-end: var(--stream-gap);
-  scroll-padding-block-start: var(--stream-gap);
+  scroll-padding-block: var(--stream-gap);
   overflow-y: auto;
   scrollbar-width: thin;
   scrollbar-gutter: stable both-edges;

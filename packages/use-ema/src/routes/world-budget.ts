@@ -16,6 +16,7 @@ import {
   splitList,
   toErrorMessage,
   warnNonFatal,
+  worldBindingCandidates,
   type UseEmaRuntimeOptions,
   type WorkbenchRequest,
   type WorkbenchResponse,
@@ -185,6 +186,9 @@ export async function handleWorldAndBudgetRoute(
     }
     const connector = rawConnector || undefined;
     body.connector = connector;
+    if (connector === "qqbot" && body.config?.defaultPersona !== undefined) {
+      return { status: 400, body: { error: "请使用独立的绑定选项更改 QQ 回复伙伴。" } };
+    }
 
     let rawToml: any;
     try {
@@ -403,22 +407,7 @@ export async function handleWorldAndBudgetRoute(
       }
     }
 
-    if (body.connector === "qqbot" && body.config && typeof body.config.defaultPersona === "string") {
-      const rawDefaultPersona = body.config.defaultPersona.trim();
-      if (rawDefaultPersona) {
-        try {
-          const validDefault = assertSafeId(rawDefaultPersona, "defaultPersona");
-          if (!personaExists(validDefault, personasDir)) {
-            return { status: 404, body: { error: `Persona '${validDefault}' not found.` } };
-          }
-          body.config.defaultPersona = validDefault;
-        } catch (err: unknown) {
-          return { status: 400, body: { error: toErrorMessage(err) } };
-        }
-      }
-    }
-
-    // Stage global installed list + bindings + connector config in a single atomic TOML replacement.
+    // Connection settings never choose a recipient. Only the explicit bind action does.
     updateEmaWorldConfig(
       globalCfg.configPath,
       (world) => {
@@ -444,30 +433,7 @@ export async function handleWorldAndBudgetRoute(
             nextQQBot.app_secret = incomingSecret;
             delete nextQQBot.app_secret_file;
           }
-          const explicitPersona =
-            typeof body.config.defaultPersona === "string"
-              ? body.config.defaultPersona.trim()
-              : undefined;
-          const boundPersona =
-            explicitPersona !== undefined
-              ? explicitPersona
-              : typeof prev.default_persona === "string" && prev.default_persona.trim()
-                ? prev.default_persona.trim()
-                : safeId;
-          if (boundPersona) {
-            nextQQBot.default_persona = boundPersona;
-          } else {
-            delete nextQQBot.default_persona;
-          }
           world.qqbot = nextQQBot;
-
-          const prevBindings =
-            world.bindings && typeof world.bindings === "object"
-              ? { ...(world.bindings as Record<string, unknown>) }
-              : {};
-          if (boundPersona) prevBindings.qqbot = boundPersona;
-          else delete prevBindings.qqbot;
-          world.bindings = prevBindings;
         } else if (body.connector === "bilibili" && body.config) {
           const prev =
             world.bilibili && typeof world.bilibili === "object"
@@ -534,12 +500,13 @@ export async function handleWorldAndBudgetRoute(
       const latestQQBot = latestCfg.world.qqbot;
       const qqbotMounted = client?.adapters.has("qqbot");
       if (client && qqbotMounted && latestQQBot) {
+        const defaultPersona = worldBindingCandidates(latestCfg, "qqbot").find(Boolean) ?? "";
         let reconfigRes: { ok?: boolean; error?: string; status?: Record<string, unknown> } | null = null;
         try {
           reconfigRes = (await client.router.read("/world/qqbot/actions/reconfigure", {
             method: "POST",
             headers: { "content-type": "application/json" },
-            body: JSON.stringify({ ...latestQQBot, defaultPersona: latestQQBot.defaultPersona ?? "", waitReadyMs: 6_000 }),
+            body: JSON.stringify({ ...latestQQBot, defaultPersona, waitReadyMs: 6_000 }),
           })) as { ok?: boolean; error?: string; status?: Record<string, unknown> };
         } catch (err: unknown) {
           return {
@@ -576,12 +543,11 @@ export async function handleWorldAndBudgetRoute(
         }
 
         const isReady = reconfigRes?.status?.gatewayState === "ready";
-        const hasBoundPersona = Boolean(latestQQBot.defaultPersona);
         const modeHint =
           latestQQBot.transport === "webhook"
             ? "校验通过并已生效（Webhook 模式需配合公网 HTTPS 反代监听）"
             : isReady
-              ? hasBoundPersona
+              ? defaultPersona
                 ? "已连上官方 QQ 机器人，现在可以直接在 QQ 里发消息测试"
                 : "已连上 QQ 网关，请选择一位绑定伴侣后启用自动回复"
               : "校验通过，正在完成 WebSocket 握手（状态将自动刷新）";

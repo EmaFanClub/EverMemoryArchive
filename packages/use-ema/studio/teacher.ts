@@ -1,9 +1,10 @@
 import { clearTeacherDraft } from "./chat.js";
+import { readReceipts, setEditSession, type ReceiptList } from "./changes.js";
 import { state } from "./state.js";
-import type { StudioLink, StudioTarget } from "../workbenches/ema/ui/view.js";
+import type { StudioLink, StudioPropose, StudioTarget } from "../workbenches/ema/ui/view.js";
 import { teacherApprovals } from "./teacher-approvals.js";
-import { teacherProposals } from "./teacher-proposal.js";
-import { getTeacherSession, sendTeacherMessage, teacherRunning, type TeacherSession } from "./teacher-session.js";
+import { teacherProposals, type AttachEdit } from "./teacher-proposal.js";
+import { acknowledgeTeacherBrief, getTeacherSession, sendTeacherMessage, teacherRunning, teacherUserId, type TeacherSession } from "./teacher-session.js";
 import { teacherTranscript, type TeacherRecord } from "./teacher-transcript.js";
 import { studioView } from "./view.js";
 
@@ -40,13 +41,29 @@ export function refreshTeacherLinks() {
   desk?.refreshLinks();
 }
 
-export function enterTeacher(refresh: () => void, openStudio: (target: StudioTarget) => void) {
+export function enterTeacher(refresh: () => void, openStudio: (target: StudioTarget) => void, attach: AttachEdit) {
   if (desk) return;
   const status = document.getElementById("teacher-status")!, send = button("btn-use-send");
   const stop = button("teacher-stop"), reconnect = button("teacher-reconnect");
   let left = false, busy = true, running = false, stopping = false;
   let warning = "", session: TeacherSession | undefined, sdk: PageSdk;
-  let detach = () => {}, refreshLinks = () => {};
+  let detach = () => setEditSession(), refreshLinks = () => {};
+  let fresh = "", restored = false;
+  function restoreManual({ receipts }: ReceiptList) {
+    if (left || restored) return;
+    restored = true;
+    const last = receipts.find(row => row.turn === "" && row.result?.state === "saved");
+    if (last?.result) studioView.renderReceipt({ ...last.result, name: last.name }, true);
+  }
+  let sent: { sessionId: string; text: string; after: number; accepted: boolean; turn?: string; brief?: string } | undefined;
+  // History can win the race against the 202. Neither the text nor the 202 alone identifies the turn.
+  function acceptHistory() {
+    if (!sent?.accepted || !sent.turn || sent.sessionId !== session?.sessionId) return;
+    fresh = sent.turn;
+    if (sent.brief) void acknowledgeTeacherBrief(session, sent.brief);
+    sent = undefined;
+    refreshLinks();
+  }
   function controls() {
     if (left) return;
     send.disabled = busy || running || !reconnect.hidden;
@@ -75,23 +92,29 @@ export function enterTeacher(refresh: () => void, openStudio: (target: StudioTar
       .catch(() => { throw Error("无法加载 Penguin 会话组件，请重新连接。"); });
     if (left) return;
     detach();
-    if (session && session.sessionId !== next.sessionId) studioView.renderReceipt();
+    if (session && session.sessionId !== next.sessionId) {
+      studioView.renderReceipt();
+      restored = false;
+    }
     studioView.renderThread([]);
     session = next;
+    setEditSession(next);
+    fresh = "";
     running = !!next.running;
     const reader = sdk.followSession(next.sessionId), controller = new AbortController();
     const { signal } = controller;
     let view = teacherTranscript(), frame = 0, checking = false;
     const go = (target: StudioTarget) => { if (!signal.aborted) openStudio(target); };
-    function proposals(source = view) {
-      return teacherProposals(next, turn => !signal.aborted && session === next && source === view && source.hasTurn(turn),
-        () => {
-          if (signal.aborted) return;
-          changed();
-          failed(Error("Ema 账号已变化，请重新连接。"));
-        });
+    let link = studioLinks(go), propose: StudioPropose | undefined;
+    async function proposals(source = view) {
+      propose = undefined;
+      const here = () => !signal.aborted && session === next && source === view;
+      const active = (turn: string) => here() && source.hasTurn(turn) && sent?.turn !== turn;
+      const nextProposal = await teacherProposals(next, active, turn => turn === fresh, attach,
+        restored ? undefined : list => { if (here() && teacherUserId() === next.userId) restoreManual(list); })
+        .catch((): StudioPropose => turn => ({ key: turn, label: "未能核实修改记录，请重新打开会话。", disabled: true }));
+      if (here()) { propose = nextProposal; render(); }
     }
-    let link = studioLinks(go), propose = proposals();
     function render() {
       frame ||= requestAnimationFrame(() => {
         frame = 0;
@@ -100,7 +123,14 @@ export function enterTeacher(refresh: () => void, openStudio: (target: StudioTar
     }
     // The roster may finish loading after the first batch of history.
     refreshLinks = () => { if (!signal.aborted) { link = studioLinks(go); render(); } };
-    detach = () => { controller.abort(); reader.close(); cancelAnimationFrame(frame); detach = () => {}; };
+    detach = () => {
+      setEditSession(undefined);
+      controller.abort();
+      reader.close();
+      cancelAnimationFrame(frame);
+      detach = () => {};
+    };
+    void proposals();
     const approvals = teacherApprovals(next.sessionId, signal, msg => { warning = msg; controls(); });
     function finish() {
       running = stopping = false;
@@ -123,7 +153,18 @@ export function enterTeacher(refresh: () => void, openStudio: (target: StudioTar
     }
     reader.on("event", ({ record, source }) => {
       if (signal.aborted) return;
-      view.accept(record);
+      const completed = view.accept(record);
+      if (completed && source === "live") {
+        fresh = completed.turn;
+        if (completed.brief && sent?.sessionId === next.sessionId && completed.input === sent.text)
+          void acknowledgeTeacherBrief(next, completed.brief);
+        sent = undefined;
+      } else if (completed && sent && sent.sessionId === next.sessionId &&
+          completed.input === sent.text && Date.parse(completed.turn) > sent.after) {
+        sent.turn = completed.turn;
+        sent.brief = completed.brief;
+        acceptHistory();
+      }
       const kind = "type" in record.payload && record.payload.type;
       if (source !== "history") {
         if (kind === "tool_call") approvals("tool");
@@ -144,7 +185,8 @@ export function enterTeacher(refresh: () => void, openStudio: (target: StudioTar
     reader.on("reset", () => {
       if (signal.aborted) return;
       view = teacherTranscript();
-      propose = proposals();
+      fresh = "";
+      void proposals();
       studioView.renderThread([]);
       approvals();
     });
@@ -158,14 +200,27 @@ export function enterTeacher(refresh: () => void, openStudio: (target: StudioTar
       if (left) return;
       if (notice) { warning = notice; notice = ""; }
       const next = await getTeacherSession(!!text, discard);
-      if (left || !next) return;
+      if (left) return;
+      if (!next) {
+        const user = teacherUserId();
+        if (user) setEditSession({ userId: user });
+        if (user && !restored) void readReceipts(undefined, user, true).then(list => {
+          if (teacherUserId() === user) restoreManual(list);
+        }).catch(() => { /* A missing receipt must not prevent the first conversation. */ });
+        return;
+      }
       if (session?.sessionId !== next.sessionId) await follow(next);
       if (left || !text || !reconnect.hidden) return;
       if (next.running || running) { running = true; return; }
       running = true; // Never let a late 202 overwrite an already delivered task_end.
+      sent = { sessionId: next.sessionId, text, after: Date.parse(next.lastActiveAt ?? ""), accepted: false };
       const result = await sendTeacherMessage(next, text, discard);
       reject = undefined;
       if (left) return;
+      if (sent?.sessionId === result.sessionId) {
+        sent.accepted = true;
+        acceptHistory();
+      } else sent = undefined; // A replacement session has a different history and clock.
       if (result.sessionId !== next.sessionId) {
         await follow(result);
         if (!left && !running) refresh();
@@ -180,7 +235,7 @@ export function enterTeacher(refresh: () => void, openStudio: (target: StudioTar
   }
   send.setAttribute("aria-label", "发送");
   reconnect.hidden = true;
-  reconnect.onclick = () => { leaveTeacher(); enterTeacher(refresh, openStudio); };
+  reconnect.onclick = () => { leaveTeacher(); enterTeacher(refresh, openStudio, attach); };
   stop.onclick = async () => {
     if (!session || !running || stopping || left) return;
     stopping = true;

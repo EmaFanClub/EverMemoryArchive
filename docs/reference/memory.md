@@ -139,4 +139,4 @@
 
 `included` [只列出本轮材料的类别](../../packages/ema/src/cognition/actor-turn.ts#L138)。`dream-telemetry.jsonl` 记录整理开销和[候选索引的抽样校验结果](../../packages/ema/src/dreaming/micro-dream.ts#L460)。两者都不能证明她注意到、用对了哪句话，也不能据此推算她平时会忘掉多少。
 
-在工坊点「问 Ema」，发出「小林最近整理过记忆吗？」后，Ema 可以[查询本次运行的整理结果](../../packages/use-ema/src/services/teacher-setup.ts#L183)：最近一次整理是否把场景写入索引，最近一次压缩前后索引有多大、是否采用了新索引。两次记录未必来自同一批交谈。查不到记录，不代表过去没有整理过。
+在工坊点「问 Ema」，发出「小林最近整理过记忆吗？」后，Ema 可以[查询本次运行的整理结果](../../packages/use-ema/src/services/teacher-setup.ts#L148)：最近一次整理是否把场景写入索引，最近一次压缩前后索引有多大、是否采用了新索引。两次记录未必来自同一批交谈。查不到记录，不代表过去没有整理过。
