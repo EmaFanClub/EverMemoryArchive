@@ -17,7 +17,7 @@
 
 感知按物件和属性[汇总变化](../../packages/ema/src/cognition/world-attention.ts#L104)，把前后值、次数和有效期限交给[注意力](attention.md)，由它决定何时值得思考。一次操作即使改变多个属性，也只算一次。窗帘刚拉开又合回原位，两次变化若都还没提交，就会抵消。
 
-明确发给角色的[来信](actor.md)直接进入对话。若 QQ 只送来[获准感知的通知](../../packages/use-ema/src/services/inbox-receipts.ts#L149)，角色只能知道条数。通知不含正文，也不授予回复权。
+明确发给角色的[来信](actor.md)直接进入对话。若 QQ 只送来[获准感知的通知](../../packages/use-ema/src/services/inbox-receipts.ts#L157)，角色只能知道条数。通知不含正文，也不授予回复权。
 
 [任务被接收时](../../packages/ema/runtime/actor/attention.mjs#L102)，感知只移除本次提交的变化和通知，不等角色答复。提交前中断，仍有效的事实可以再用；等候期间[同一物件的新变化、同一来源的新通知](../../packages/ema/runtime/tests/presence-ambient.check.mjs#L79)留给下一次观察。
 

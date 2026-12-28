@@ -2,6 +2,7 @@ import { clearTeacherDraft } from "./chat.js";
 import { state } from "./state.js";
 import type { StudioLink, StudioTarget } from "../workbenches/ema/ui/view.js";
 import { teacherApprovals } from "./teacher-approvals.js";
+import { teacherProposals } from "./teacher-proposal.js";
 import { getTeacherSession, sendTeacherMessage, teacherRunning, type TeacherSession } from "./teacher-session.js";
 import { teacherTranscript, type TeacherRecord } from "./teacher-transcript.js";
 import { studioView } from "./view.js";
@@ -63,13 +64,18 @@ export function enterTeacher(refresh: () => void, openStudio: (target: StudioTar
   function changed() {
     clearTeacherDraft();
     notice = warning = "";
-    if (!left) { studioView.renderThread([]); session = undefined; }
+    if (!left) {
+      studioView.renderReceipt();
+      studioView.renderThread([]);
+      session = undefined;
+    }
   }
   async function follow(next: TeacherSession) {
     sdk ??= await import(new URL("../sdk/workbench.js", document.baseURI).href)
       .catch(() => { throw Error("无法加载 Penguin 会话组件，请重新连接。"); });
     if (left) return;
     detach();
+    if (session && session.sessionId !== next.sessionId) studioView.renderReceipt();
     studioView.renderThread([]);
     session = next;
     running = !!next.running;
@@ -77,11 +83,19 @@ export function enterTeacher(refresh: () => void, openStudio: (target: StudioTar
     const { signal } = controller;
     let view = teacherTranscript(), frame = 0, checking = false;
     const go = (target: StudioTarget) => { if (!signal.aborted) openStudio(target); };
-    let link = studioLinks(go);
+    function proposals(source = view) {
+      return teacherProposals(next, turn => !signal.aborted && session === next && source === view && source.hasTurn(turn),
+        () => {
+          if (signal.aborted) return;
+          changed();
+          failed(Error("Ema 账号已变化，请重新连接。"));
+        });
+    }
+    let link = studioLinks(go), propose = proposals();
     function render() {
       frame ||= requestAnimationFrame(() => {
         frame = 0;
-        if (!signal.aborted) studioView.renderThread(view.rows, link);
+        if (!signal.aborted) studioView.renderThread(view.rows, link, state.personasLoaded ? propose : undefined);
       });
     }
     // The roster may finish loading after the first batch of history.
@@ -130,6 +144,7 @@ export function enterTeacher(refresh: () => void, openStudio: (target: StudioTar
     reader.on("reset", () => {
       if (signal.aborted) return;
       view = teacherTranscript();
+      propose = proposals();
       studioView.renderThread([]);
       approvals();
     });
@@ -187,6 +202,7 @@ export function enterTeacher(refresh: () => void, openStudio: (target: StudioTar
     close() {
       left = true;
       detach();
+      studioView.renderReceipt();
       studioView.renderThread([]);
       send.disabled = false;
       status.textContent = "";

@@ -73,7 +73,7 @@
 
 [`turnReceipt`](../../packages/use-ema/src/services/turn-receipts.ts) 先在 `actor.sqlite` 认领编号。回执表只存键摘要、请求指纹、阶段和时间，不另存正文，也不按年龄删除。查询不认领，同号重试不另建记录，指纹冲突不执行。
 
-**认领先提交，完成与答复一起提交。** 只有 [`ActorStore.claim`](../../packages/ema/src/actor-store.ts) 成功的一方执行请求。[私聊成功](../../packages/use-ema/src/studio-chat.ts#L215)时，来信、答复、会话游标和 `done` 在同一事务内生效。没有台词也会提交答复。认领后、提交前若进程中断，模型或平台可能已处理请求，不能据此重发。
+**认领先提交，完成与答复一起提交。** 只有 [`ActorStore.claim`](../../packages/ema/src/actor-store.ts) 成功的一方执行请求。[私聊成功](../../packages/use-ema/src/studio-chat.ts#L216)时，来信、答复、会话游标和 `done` 在同一事务内生效。没有台词也会提交答复。认领后、提交前若进程中断，模型或平台可能已处理请求，不能据此重发。
 
 [断线后](actor.md#中断与恢复)，[`ActorStore.pair`](../../packages/ema/src/actor-store.ts) 按原编号查找相邻的来信和答复。核对来源后即可恢复结果，包括旧档中已存下答复、回执却仍为 `claimed` 的情况。
 

@@ -12,6 +12,8 @@ import { chatStore, enqueueCompanionTurn, getPersonaChatState, resetPersonaChatS
 import { turnKey } from "../src/services/turn-receipts.js";
 
 const narrate=vi.hoisted(()=>vi.fn());
+const renderReceipt=vi.hoisted(()=>vi.fn());
+vi.mock("../studio/view.js",()=>({studioView:{renderReceipt}}));
 vi.mock("../studio/sound-stage.js",()=>({
   beginStudioReply:()=>narrate, showStudioComment:vi.fn(), leaveStage:vi.fn(),
 }));
@@ -276,6 +278,7 @@ it("keeps a lost send separate from a new draft, a new Actor and a reset",async(
     const {sendChatMessage,switchComposer,resetChatSession}=await import("../studio/chat.js");
     const select=(id:string)=>{switchComposer(id);state.currentId=id;};
     state.step="use";select("sample");
+    renderReceipt.mockClear();
     await sendChatMessage("hello");
     expect(input.value).toBe("");
     expect(sent).toHaveLength(1);
@@ -283,6 +286,7 @@ it("keeps a lost send separate from a new draft, a new Actor and a reset",async(
     expect(retry).toBeDefined();
     select("other");expect(retry).toBeUndefined();
     select("sample");input.value="draft";
+    expect(renderReceipt.mock.calls).toEqual([[],[]]);
     outcome="recovered";
     retry!.onclick!.call(retry!, {} as MouseEvent);
     await vi.waitFor(()=>expect(state.chatSending).toBe(false));
@@ -303,6 +307,7 @@ it("keeps a lost send separate from a new draft, a new Actor and a reset",async(
     expect(retry).toBeDefined();
     await resetChatSession();
     expect(retry).toBeUndefined();
+    expect(renderReceipt.mock.calls).toEqual([[],[],[]]);
     outcome="invalid";
     await sendChatMessage("rejected");
     expect(input.value).toBe("draft");

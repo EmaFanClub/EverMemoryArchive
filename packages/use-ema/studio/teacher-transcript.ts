@@ -1,5 +1,6 @@
 import type { AmspRecord } from "@prismshadow/penguin-core";
 import type { TeacherRow } from "../workbenches/ema/ui/view.js";
+import { TEACHER_SKILL_PREFIX } from "./teacher-session.js";
 
 export type TeacherRecord = AmspRecord;
 export type { TeacherRow };
@@ -7,10 +8,11 @@ export type { TeacherRow };
 // SessionReader orders history and live records. A reset starts a fresh projection.
 export function teacherTranscript() {
   const rows: TeacherRow[] = [];
+  const completed = new Set<string>();
   const calls = new Map<string, { name: string; row: TeacherRow }>();
   let running = false, compacting = false;
   let draft: TeacherRow | undefined, answer: TeacherRow | undefined;
-  let turn = 0, request = -1, failure = "";
+  let start = 0, request = -1, failure = "", turn = "";
 
   function add(kind: TeacherRow["kind"], text: string) {
     const row = { kind, text };
@@ -26,21 +28,28 @@ export function teacherTranscript() {
   function finish(status: string) {
     clearDraft();
     // A streamed fragment or a superseded tool turn is never an actionable reply.
-    if (!status && answer) answer.final = true;
+    if (!status && answer && request < 0 && !compacting && !calls.size) {
+      answer.final = true;
+      if (turn) {
+        answer.turn = turn;
+        completed.add(turn);
+      }
+    }
     answer = undefined;
     for (const { name, row } of calls.values()) row.text = name + " · 结果未确认";
     calls.clear();
     if (status) add("status", status);
-    else if (!rows.slice(turn).some(r => r.kind !== "user" && r.text.trim())) add("status", "本轮没有回复");
+    else if (!rows.slice(start).some(r => r.kind !== "user" && r.text.trim())) add("status", "本轮没有回复");
     running = false;
   }
 
-  function accept({ origin, type, payload: p }: TeacherRecord) {
+  function accept({ origin, type, timestamp, payload: p }: TeacherRecord) {
     if (origin?.length || type === "session_meta" || !("type" in p)) return;
     if (p.type === "task_begin") {
       if (running) finish("上一轮未结束");
       running = true;
-      turn = rows.length;
+      start = rows.length;
+      turn = timestamp;
       compacting = false;
       request = -1;
       failure = "";
@@ -69,7 +78,8 @@ export function teacherTranscript() {
       request = -1;
       clearDraft();
     } else if (p.type === "text" && p.role === "user") {
-      if (p.sender === undefined || p.sender === "user") add("user", p.text);
+      if (p.sender === undefined || p.sender === "user")
+        add("user", p.text.startsWith(TEACHER_SKILL_PREFIX) ? p.text.slice(TEACHER_SKILL_PREFIX.length) : p.text);
     } else if (p.type === "partial_text" && p.role === "assistant") {
       if (p.event_type === "stop" || !p.text) return;
       draft ??= add("assistant", "");
@@ -96,5 +106,5 @@ export function teacherTranscript() {
     }
   }
 
-  return { rows, get running() { return running; }, accept };
+  return { rows, get running() { return running; }, accept, hasTurn: (id: string) => completed.has(id) };
 }

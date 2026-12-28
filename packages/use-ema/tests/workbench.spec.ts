@@ -230,6 +230,35 @@ describe("Penguin Hybrid Plugin (@penguinharness/use-ema)", () => {
       expect(created.persona.profile.owner).toBe("阿怜");
       expect(fs.existsSync(created.syncResult.syncedAgentPath)).toBe(true);
 
+      // An address-only confirmation must not also rename the companion or call Penguin.
+      const before = registration.mock.calls.length;
+      const setOwner = (owner: string) => app.request("/api/plugins/@penguinharness/use-ema/persona/profile", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: "rei-test", owner, expected: { owner: "阿怜" } }),
+      });
+      const address = await setOwner("姐姐");
+      expect(address.status).toBe(200);
+      const profile = { ...created.persona.profile, owner: "姐姐" };
+      expect(await address.json()).toMatchObject({ success: true, persona: { id: "rei-test", profile } });
+      const read = await app.request("/api/plugins/@penguinharness/use-ema/persona?id=rei-test");
+      expect(read.status).toBe(200);
+      const { persona } = await read.json() as typeof created;
+      expect(persona.id).toBe("rei-test");
+      expect(persona.profile).toEqual(profile);
+      const card = created.persona.parsed.persona;
+      expect(persona.parsed).toEqual({
+        ...created.persona.parsed,
+        persona: { ...card, speech_style: { ...card.speech_style, pronouns_target: ["姐姐", "你"] } },
+      });
+      expect(persona.personaToml).toBe(fs.readFileSync(path.join(created.persona.path, "persona.toml"), "utf8"));
+      // A second card prepared from the same snapshot may not overwrite the first.
+      const stale = await setOwner("前辈");
+      expect(stale.status).toBe(409);
+      const current = await app.request("/api/plugins/@penguinharness/use-ema/persona?id=rei-test");
+      expect(await current.json()).toEqual({ success: true, persona });
+      expect(registration).toHaveBeenCalledTimes(before);
+
       // 3. Edit identity profile
       const profileRes = await app.request("/api/plugins/@penguinharness/use-ema/persona/profile", {
         method: "POST",

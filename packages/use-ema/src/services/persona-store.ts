@@ -781,6 +781,7 @@ export function updatePersonaProfile(
     id?: string;
     displayName?: string;
     owner?: string;
+    expected?: { owner?: string; displayName?: string };
     summary?: string;
     tone?: string;
     traits?: Record<string, string>;
@@ -796,7 +797,11 @@ export function updatePersonaProfile(
   if (!details) {
     throw new Error(`Persona '${body.id}' not found.`);
   }
-  const pPath = details.path;
+  const { expected } = body;
+  if ((expected?.owner !== undefined && expected.owner !== details.profile.owner) ||
+      (expected?.displayName !== undefined && expected.displayName !== details.profile.displayName)) {
+    return { success: false, error: "伙伴资料已变化，请重新核对后再保存。" };
+  }
   const pkg = details.parsed.packageJson || { name: details.id };
   const pToml = details.parsed.persona || {};
   if (!pToml.persona) pToml.persona = {};
@@ -804,13 +809,12 @@ export function updatePersonaProfile(
   if (!pToml.invariants) pToml.invariants = {};
 
   if (body.displayName !== undefined) {
-    const cleanDisplayName = sanitizeSingleLineText(body.displayName, details.id);
-    pToml.persona.display_name = cleanDisplayName;
-    pkg.fullName = cleanDisplayName;
+    pToml.persona.display_name = sanitizeSingleLineText(body.displayName, details.id);
+    pkg.fullName = pToml.persona.display_name;
   }
   if (body.summary !== undefined) {
     pToml.persona.summary = body.summary.trim();
-    pkg.description = body.summary.trim();
+    pkg.description = pToml.persona.summary;
   }
   if (body.owner !== undefined) {
     pToml.speech_style.pronouns_target = [body.owner.trim(), "你"];
@@ -825,8 +829,8 @@ export function updatePersonaProfile(
     pToml.invariants = body.invariants;
   }
 
-  fs.writeFileSync(path.join(pPath, "package.json"), JSON.stringify(pkg, null, 2), "utf-8");
-  fs.writeFileSync(path.join(pPath, "persona.toml"), stringifyToml(pToml), "utf-8");
+  fs.writeFileSync(path.join(details.path, "package.json"), JSON.stringify(pkg, null, 2), "utf-8");
+  fs.writeFileSync(path.join(details.path, "persona.toml"), stringifyToml(pToml), "utf-8");
 
   const syncResult = compileAndSyncPersona(details.id, personasDir, cfg);
   return {

@@ -52,7 +52,15 @@ In Ema’s **修改** menu, **请 Ema 协助** drafts a request to change a comp
 pause or resume autonomous activity. Like **试试这句话**, it does not send the draft or
 authorize the change.
 
-Buttons in Ema’s replies open the same settings cards and spending dialog as the menus.
+For a request like *Have Mira call me Rain*, Ema can propose the change in a Penguin A2UI
+form in the same reply. Studio matches the name locally and shows the full name only if
+there is a unique match. Edit the term, cancel, or confirm once to save it to Mira’s profile.
+This sets a preference for how she addresses you. It neither renames her nor scripts her lines.
+Studio can restore the local receipt at the original form in the same browser, account,
+project and session. A manual edit under **资料与称呼** leaves a status line only until
+you leave the chat. Neither receipt is a new Penguin message.
+
+Navigation links in Ema’s replies open the same settings cards and spending dialog as the menus.
 Opening either does not call a model or save changes. Autonomous activity and speech
 synthesis may incur separate charges.
 

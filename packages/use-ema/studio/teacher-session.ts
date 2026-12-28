@@ -90,24 +90,29 @@ async function resolve(user: Owner, create: boolean, notify?: OwnerChanged): Pro
   return bind(user, created.session, true);
 }
 
+async function adminId(notify?: OwnerChanged) {
+  const { user } = await request<{ user?: { userId: string; isAdmin: boolean } }>("/api/me", notify);
+  if (!user?.userId || user.isAdmin !== true) {
+    forget(notify);
+    throw Error("请使用 Penguin 管理员账号打开 Ema。");
+  }
+  return user.userId;
+}
+
 export async function getTeacherSession(create = false, notify?: OwnerChanged): Promise<TeacherSession | undefined> {
   const { pathname } = window.location;
   if (!pathname.startsWith(agent + "/workbenches/ema/ui/") &&
       !/^\/app\/default_project\/default_agent\/ema(?:\/|$)/.test(pathname))
     throw Error("请从 Penguin 默认项目的默认 Agent 打开 EMA Studio。");
   if (!create) ++desk; // Ignore replies from a previous visit, including a late sign-out.
-  const { user } = await request<{ user?: { userId: string; isAdmin: boolean } }>("/api/me", notify);
-  if (!user?.userId || user.isAdmin !== true) {
-    forget(notify);
-    throw Error("请使用 Penguin 管理员账号打开 Ema。");
-  }
-  if (owner?.userId !== user.userId) {
+  const userId = await adminId(notify);
+  if (owner?.userId !== userId) {
     // A draft written before an account switch must not silently follow the new login.
     if (owner) {
       forget(notify);
       if (create) throw Error(changed);
     }
-    owner = { userId: user.userId, key: "ema.studio.teacher.v1:" + user.userId };
+    owner = { userId, key: "ema.studio.teacher.v1:" + userId };
   }
   const current = owner;
   if (!create) return resolve(current, false, notify);
@@ -121,6 +126,22 @@ function verifiedOwner(session: TeacherSession, sending = false) {
   return user;
 }
 
+// A local Studio edit must still belong to the pinned conversation, without starting a task.
+export function checkTeacherScope(session: TeacherSession) {
+  verifiedOwner(session);
+}
+
+// Another tab can change the login while the previous user's pin remains intact.
+export async function confirmTeacherScope(session: TeacherSession, notify?: OwnerChanged) {
+  const previous = verifiedOwner(session);
+  const userId = await adminId(notify);
+  if (previous !== verifiedOwner(session)) throw Error(changed);
+  if (userId !== session.userId) {
+    forget(notify);
+    throw Error(changed);
+  }
+}
+
 // A replayed task_end racing the 202 may be from an earlier task.
 export async function teacherRunning(session: TeacherSession, notify?: OwnerChanged): Promise<boolean> {
   const user = verifiedOwner(session);
@@ -130,12 +151,15 @@ export async function teacherRunning(session: TeacherSession, notify?: OwnerChan
   return busy(current);
 }
 
+// Penguin's buildSkillsMessage(["ema-teacher"], text) prefix; the page SDK lacks /markers.
+export const TEACHER_SKILL_PREFIX = "[use_skills]\nskills: ema-teacher\n[/use_skills]\n\n";
+
 // Call immediately after getTeacherSession(true). A 202 accepts a task, not a reply.
 export async function sendTeacherMessage(session: TeacherSession, text: string, notify?: OwnerChanged): Promise<TeacherSession> {
   const user = verifiedOwner(session, true);
   if (!text.trim()) throw Error("请先输入消息。");
   const { sessionId } = await request<{ sessionId: string }>("/api/sessions/" + session.sessionId + "/tasks", notify, {
-    input: [{ type: "text", text }],
+    input: [{ type: "text", text: TEACHER_SKILL_PREFIX + text }],
   });
   if (owner !== user || user.verified !== session.sessionId || !validId(sessionId)) throw Error(uncertain);
   if (sessionId === session.sessionId) return { ...session, running: true };

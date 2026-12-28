@@ -3,7 +3,7 @@ import { createRoot } from "react-dom/client";
 import {
   AgentAvatar, Button, ChevronDown, CloseIcon, ComposerCard, GlyphIcon, ICONS, IconButton, Input,
 } from "@prismshadow/penguin-ui";
-import { renderThread, renderCompanionThread } from "./thread.js";
+import { renderThread, renderCompanionThread, renderReceipt } from "./thread.js";
 import { renderApprovals } from "./approvals.js";
 import { StudioMenu } from "./menus.js";
 import type { Companion, StudioActions, StudioView } from "./view.js";
@@ -160,5 +160,5 @@ export function mountStudio(actions: StudioActions): StudioView {
   });
   // Input sets aria-required only; voice-setup uses native reportValidity().
   document.querySelector<HTMLInputElement>("#voice-service input")!.required = true;
-  return { renderThread, renderCompanionThread, renderApprovals, renderRoster: mountRoster() };
+  return { renderThread, renderCompanionThread, renderReceipt, renderApprovals, renderRoster: mountRoster() };
 }

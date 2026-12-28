@@ -8,7 +8,9 @@ import { teacherTranscript } from "../studio/teacher-transcript.js";
 
 it("replaces the live draft with the saved text and keeps independent repeats", () => {
   const view = teacherTranscript();
-  const start = [taskBegin(), userText("<原话>"), requestBegin()];
+  const first = { ...taskBegin(), timestamp: "2026-12-28T00:00:00.000Z" };
+  const next = { ...taskBegin(), timestamp: "2026-12-28T00:01:00.000Z" };
+  const start = [first, userText("<原话>"), requestBegin()];
   start.forEach(view.accept);
   expect(view.running).toBe(true);
   [partialText("start", "你"), partialText("delta", "好"), partialText("stop")].forEach(view.accept);
@@ -18,8 +20,10 @@ it("replaces the live draft with the saved text and keeps independent repeats", 
   const history = teacherTranscript();
   [...start, ...end].forEach(history.accept);
   expect(view.rows).toEqual(history.rows);
-  [...start, ...end].forEach(view.accept);
+  expect(history.hasTurn(first.timestamp)).toBe(true);
+  [next, ...start.slice(1), ...end].forEach(view.accept);
   expect(view.rows.map(r => r.text)).toEqual(["<原话>", "你好！", "<原话>", "你好！"]);
+  expect(view.rows.filter(r => r.final).map(r => r.turn)).toEqual([first.timestamp, next.timestamp]);
   expect(view.running).toBe(false);
 });
 
@@ -58,18 +62,22 @@ it("drops discarded attempts and reports silent, failed and interrupted tasks on
   expect(view.running).toBe(false);
 });
 
-it("only makes the main reply eligible for Studio links after the task succeeds", () => {
+it("binds Studio actions only to the successful main reply and its task start", () => {
   const view = teacherTranscript();
+  const begin = { ...taskBegin(), timestamp: "2026-12-28T01:00:00.000Z" };
   const draft = "[创建伙伴](#studio/create)", reply = "[设置语音](#studio/voice)";
-  [taskBegin(), userText(reply), requestBegin(), partialText("start", draft)].forEach(view.accept);
+  [begin, userText(reply), requestBegin(), partialText("start", draft)].forEach(view.accept);
   expect(view.rows.at(-1)).toEqual({ kind: "assistant", text: draft });
   [partialText("stop"), assistantText(draft), toolCall({ name: "查找", arguments: "{}", toolCallId: "a" }), requestEnd("completed"),
     toolCallOutput({ toolCallId: "a", status: "completed", output: draft }),
     requestBegin(), assistantText(reply), requestEnd("completed"),
-    withOrigin(assistantText(draft), "sub"), withOrigin(taskEnd(), "sub")].forEach(view.accept);
-  expect(view.rows.some(row => row.final)).toBe(false);
+    withOrigin(taskBegin(), "sub"), withOrigin(assistantText(draft), "sub"), withOrigin(taskEnd(), "sub")].forEach(view.accept);
+  expect(view.rows.some(row => row.final || row.turn !== undefined)).toBe(false);
+  expect(view.hasTurn(begin.timestamp)).toBe(false);
   view.accept(taskEnd());
-  expect(view.rows.filter(row => row.final)).toEqual([{ kind: "assistant", text: reply, final: true }]);
+  expect(view.rows.filter(row => row.final || row.turn !== undefined)).toEqual([
+    { kind: "assistant", text: reply, final: true, turn: begin.timestamp },
+  ]);
 });
 
 it("never promotes a failed, interrupted or superseded answer to a Studio action", () => {
@@ -79,8 +87,9 @@ it("never promotes a failed, interrupted or superseded answer to a Studio action
     taskBegin(), requestBegin(), assistantText(link), toolCall({ name: "设置", arguments: "{}", toolCallId: "b" }),
     requestEnd("completed"), toolCallOutput({ toolCallId: "b", status: "fatal", output: link }), taskEnd(),
     taskBegin(), requestBegin(), assistantText(link), requestEnd("completed"), abortEvent(), taskEnd(),
+    taskBegin(), requestBegin(), assistantText(link), taskEnd(),
     taskBegin(), requestBegin(), assistantText(link), requestEnd("completed"),
     taskBegin(), requestBegin(), partialText("start", link), requestEnd("completed"), taskEnd(),
   ].forEach(view.accept);
-  expect(view.rows.some(row => row.final)).toBe(false);
+  expect(view.rows.some(row => row.final || row.turn !== undefined)).toBe(false);
 });

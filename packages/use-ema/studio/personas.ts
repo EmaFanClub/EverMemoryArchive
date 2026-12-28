@@ -2,6 +2,7 @@ import { loadOrigin, leaveOrigin } from "./origin.js";
 import { enterTeacher, leaveTeacher, refreshTeacherLinks } from "./teacher.js";
 import type { StudioActions } from "../workbenches/ema/ui/view.js";
 import { studioView } from "./view.js";
+import { readPersona, saveProfile } from "./profile.js";
 import { openVoiceSetup } from "./voice-setup.js";
 import { renderModelSelector } from "./models.js";
 import { closeEditor, closeInspector, editorSignal, inspect, openEditor } from "./panels.js";
@@ -29,7 +30,7 @@ import { enterArchive } from "./archive.js";
 import { renderTrainView, resetTrain } from "./train.js";
 import { loadWorldConfig, stopWorldPolling, syncWorldMode } from "./worlds.js";
 import { loadBudgetSummary, refreshCurrentSpending, loadActivitySummary, leaveBudget, syncBudgetMode } from "./budget.js";
-import type { IdentityMode, PersonaDetail } from "./types.js";
+import type { IdentityMode } from "./types.js";
 
 let personaLoadSeq = 0;
 let personaAbortController: AbortController | null = null;
@@ -417,14 +418,8 @@ export async function loadPersona(personaId: string, select = false) {
   const ac = new AbortController();
   if (select) personaAbortController = ac;
   try {
-    const res = await fetch(apiUrl(`persona?id=${encodeURIComponent(personaId)}`), {
-      signal: ac.signal,
-    });
-    const data = await res.json();
+    const persona = await readPersona(personaId, ac.signal);
     if (seq !== personaLoadSeq) return;
-    if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
-    const persona: PersonaDetail = data.persona;
-    if (persona?.id !== personaId) throw Error("返回的伙伴与所选伙伴不符。");
     if (!state.personas.some(p => p.id === personaId)) return;
     if (select) {
       closeInspector();
@@ -464,8 +459,10 @@ function setIdentityMode(mode: IdentityMode) {
   const id = inputById("input-persona-id")!;
   id.readOnly = !create;
   id.value = p?.id ?? "";
-  inputById("input-persona-name")!.value = p?.profile?.displayName || p?.profile?.name || p?.id || "";
-  inputById("input-persona-owner")!.value = String(p?.profile?.owner || "主人");
+  const name = inputById("input-persona-name")!;
+  const owner = inputById("input-persona-owner")!;
+  name.defaultValue = name.value = p?.profile?.displayName || p?.profile?.name || p?.id || "";
+  owner.defaultValue = owner.value = create ? "主人" : typeof p?.profile?.owner === "string" ? p.profile.owner : "";
   imgById("identity-avatar-preview")!.src = p?.avatarDataUrl || "./icon.svg";
   state.pendingCreateAvatarDataUrl = null;
   document.getElementById("btn-identity-to-train")!.hidden = !create;
@@ -477,33 +474,43 @@ export async function saveOrCreateIdentity() {
   if (!editing("step-create")) return;
   const signal = editorSignal();
   const create = state.identityMode === "create";
-  const name = inputById("input-persona-name")!.value.trim();
+  const nameInput = inputById("input-persona-name")!;
+  const ownerInput = inputById("input-persona-owner")!;
+  const name = nameInput.value.trim();
   const id = create ? inputById("input-persona-id")!.value.trim() : state.currentId;
-  const owner = inputById("input-persona-owner")!.value.trim() || "你";
+  const owner = ownerInput.value.trim();
+  const before = { displayName: nameInput.defaultValue, owner: ownerInput.defaultValue };
   if (!name) return showError("请填写「伙伴名字」");
   if (!id) return showError("请填写「伙伴 ID」");
   const button = document.getElementById(create ? "btn-identity-to-train" : "btn-save-identity") as HTMLButtonElement;
   button.disabled = true;
   try {
-    const res = await fetch(apiUrl(create ? "persona/create" : "persona/profile"), {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(create
-        ? { id, name, owner, projectId: CURRENT_PROJECT_ID, avatarDataUrl: state.pendingCreateAvatarDataUrl || undefined }
-        : { id, displayName: name, owner }),
-    });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
-    if (create) void fetchPersonaCards();
+    if (create) {
+      const res = await fetch(apiUrl("persona/create"), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id, name, owner: owner || "你", projectId: CURRENT_PROJECT_ID, avatarDataUrl: state.pendingCreateAvatarDataUrl || undefined }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+      void fetchPersonaCards();
+    } else {
+      await saveProfile(id, before, { displayName: name, owner }, async () => {
+        if (signal?.aborted || id !== state.currentId) throw Error("伙伴已切换，请重新核对。");
+      });
+    }
     void fetchPersonasList(undefined, true);
     if (signal?.aborted) return;
-    if (!create && data.persona?.id === state.currentId) {
-      state.persona = data.persona;
+    if (!create) {
       renderModelSelector();
       refreshHeader();
     }
     closeEditor("step-create");
-    showToast(create ? `已创建角色 ${name}` : "基础身份已保存");
+    if (create) return showToast(`已创建角色 ${name}`);
+    const changes = [];
+    if (before.displayName !== name) changes.push(`伙伴名字：${before.displayName} → ${name}`);
+    if (before.owner !== owner) changes.push(`${name}对你的称呼：${before.owner || "未设置"} → ${owner}`);
+    if (changes.length) studioView.renderReceipt("已修改 · " + changes.join("；"));
   } catch (err) {
     if (!signal?.aborted) showError(toErrorMessage(err));
   } finally {

@@ -11,9 +11,18 @@ export type StudioActions = {
   open(action: StudioAction, id?: string): void;
 };
 
-export type TeacherRow = { kind: "user" | "assistant" | "tool" | "status"; text: string; final?: true };
+export type TeacherRow = { kind: "user" | "assistant" | "tool" | "status"; text: string; final?: true; turn?: string };
 export type StudioTarget = { page: "create" | "voice" } | { page: "budget" | "persona"; id: string };
+export type OwnerResult = ({ state: "saved"; before: string; after: string } | { state: "cancelled" }) & { localOnly?: true };
+export type OwnerProposal = {
+  kind: "owner"; key: string; id: string; name: string; avatar?: string; value: string;
+  result?: OwnerResult;
+  load(): Promise<string>;
+  confirm(before: string, value: string): Promise<OwnerResult>;
+  cancel(): OwnerResult;
+};
 export type StudioLink = (href: string) => { label: string; open(): void } | undefined;
+export type StudioPropose = (turn: string, id: string, value: string) => OwnerProposal | undefined;
 
 export type Pending = {
   tool_call: { tool_call_id: string; name: string; arguments: string };
@@ -22,7 +31,8 @@ export type Pending = {
 
 export type StudioView = {
   renderRoster(people: readonly Companion[], choose: (id: string) => void, openAll: () => void): void;
-  renderThread(rows: readonly TeacherRow[], link?: StudioLink): void;
+  renderReceipt(text?: string): void;
+  renderThread(rows: readonly TeacherRow[], link?: StudioLink, propose?: StudioPropose): void;
   renderCompanionThread(
     rows: readonly CompanionRow[], actor: Pick<Companion, "id" | "name" | "avatar">, toggleOs: (id: string) => void,
   ): void;

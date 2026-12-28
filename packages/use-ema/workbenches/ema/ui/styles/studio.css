@@ -83,6 +83,34 @@ img[src="./icon.svg"] {
   font-size:var(--ui-text-small-size); color:var(--ui-fg-muted);
 }
 
+/* One decision inside Ema's reply. Only the pending state needs a surface. */
+.owner-proposal, .owner-result {
+  margin-block:.5rem; font-size:var(--ui-text-small-size); line-height:var(--ui-text-small-lh);
+  color:var(--ui-fg-muted); overflow-wrap:anywhere;
+}
+.owner-proposal {
+  display:grid; grid-template-columns:minmax(0,1fr); gap:.625rem;
+  width:min(100%,24rem); padding:.75rem;
+  background:var(--ui-surface); border:1px solid var(--ui-line); border-radius:var(--ui-radius-md);
+}
+.owner-who, .owner-actions {display:flex; align-items:center; gap:.5rem}
+.owner-who strong, .owner-before {color:var(--ui-fg)}
+.owner-change {
+  display:grid; align-items:center; gap:.5rem;
+  grid-template-columns:fit-content(40%) auto minmax(0,1fr);
+}
+.owner-input {min-width:0}
+.owner-notice:empty {display:none}
+.owner-notice[role=alert] {color:var(--ui-tone-danger-fg)}
+.owner-actions {justify-content:flex-end; flex-wrap:wrap}
+.owner-result {display:block}
+.owner-result[data-state=saved] {
+  display:flex; align-items:flex-start; gap:.375rem; color:var(--ui-fg);
+}
+.owner-check {height:1lh; color:var(--ui-tone-success-fg)}
+.owner-result strong {color:var(--ui-fg-emphasis)}
+.owner-old {color:var(--ui-fg-muted)}
+
 :is(#voice-service,#import-backup,#backup-dialog form) {
   display:flex; flex-direction:column; gap:.875rem;
 }

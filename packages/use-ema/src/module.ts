@@ -402,7 +402,7 @@ export async function handleWorkbenchRequest(
   if (req.method === "POST" && routePath === "/persona/profile") {
     try {
       const res = updatePersonaProfile((req.body || {}) as any, personasDir, globalCfg);
-      return { status: 200, body: res };
+      return { status: res.success ? 200 : 409, body: res };
     } catch (err: unknown) {
       const status = String((toErrorMessage(err) || "")).includes("not found") ? 404 : 400;
       return { status, body: { error: toErrorMessage(err) } };

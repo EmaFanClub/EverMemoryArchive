@@ -62,7 +62,7 @@
 
 | 入口 | 本地提交 | 外部确认 |
 | --- | --- | --- |
-| [`sendPersonaChatMessage`](../../packages/use-ema/src/studio-chat.ts) 处理工坊与 Room 的私聊 | 来信和 `post` 选定的答复成对提交；[未发言就记空回复](../../packages/use-ema/tests/actor-observation.spec.ts#L545)。有回合编号时，完成标记与这对消息、游标一起提交 | Room 先收到[本轮选定的动作](../../packages/use-ema/src/studio-chat.ts#L159)时，仍须核验现场。看到点头不代表答复已经提交 |
+| [`sendPersonaChatMessage`](../../packages/use-ema/src/studio-chat.ts) 处理工坊与 Room 的私聊 | 来信和 `post` 选定的答复成对提交；[未发言就记空回复](../../packages/use-ema/tests/actor-observation.spec.ts#L545)。有回合编号时，完成标记与这对消息、游标一起提交 | Room 先收到[本轮选定的动作](../../packages/use-ema/src/studio-chat.ts#L160)时，仍须核验现场。看到点头不代表答复已经提交 |
 | [`worldTurn`](../../packages/use-ema/src/services/world-dispatch.ts) 处理 World 来信、延迟或空闲唤醒 | 正常结束时，来信[逐条保留署名](../../packages/use-ema/src/services/world-dispatch.ts#L52)，连同原频道确认的发言和游标一起提交。唤醒不伪造来信 | 宿主收到首条确认或得知发送结果不明，就[通知输入队列](../../packages/use-ema/src/services/world-dispatch.ts#L98)。停止重试不等于确认发送 |
 | [`runObservation`](../../packages/use-ema/src/services/actor-runner.ts) 处理来访、变化或定时观察 | 不补来信，可以只更新游标 | [当面发言](../../packages/use-ema/tests/actor-observation.spec.ts#L1498)须由原客户端确认展示；设备草稿在提交后还要重新核验 |
 | [`prepareWorldDelivery`](../../packages/use-ema/src/services/chat-session.ts) 返回的回调收到设备确认 | 核对发送时的会话代次，单独追加已确认的发言，不开启新任务，不推进前台游标 | [主动联系 QQ](world.md#qq-来信与主动联系)时，设备投递结果不明不自动补发 |

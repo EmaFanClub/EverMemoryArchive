@@ -1,4 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest";
+import { assistantText, buildSkillsMessage, taskBegin, userText } from "@prismshadow/penguin-core";
+import { teacherTranscript } from "../studio/teacher-transcript.js";
 
 afterEach(() => { vi.unstubAllGlobals(); });
 
@@ -53,21 +55,34 @@ it("lands on Teacher without creating, installing or running anything; only rest
   expect(h.writes()).toEqual([]);
 });
 
-it("only creates once on concurrent first sends; sends the exact user text to native tasks, never persona/chat", async () => {
+it("only creates once and selects ema-teacher on the native task without rewriting the prompt", async () => {
   const h = await host();
   const [first, second] = await Promise.all([h.getTeacherSession(true), h.getTeacherSession(true)]);
   expect(first).toEqual(second);
   expect(h.writes()).toEqual([[agent + "/sessions", { client: "web" }]]);
   expect(h.cache.get(key + "u")).toBe("s1");
-  const text = "我在。\n\n请看一下配置。";
+  const text = "\n\n我在。\n\n请看一下配置。\n";
   const ready = await h.getTeacherSession(true);
   await expect(h.sendTeacherMessage(ready!, " ")).rejects.toThrow("输入");
   expect(await h.sendTeacherMessage(ready!, text)).toEqual({ sessionId: "s1", userId: "u", running: true });
-  expect(h.writes()).toEqual([[agent + "/sessions", { client: "web" }], [tasks, { input: [{ type: "text", text }] }]]);
+  expect(h.writes()).toEqual([
+    [agent + "/sessions", { client: "web" }],
+    [tasks, { input: [{ type: "text", text: buildSkillsMessage(["ema-teacher"], text) }] }],
+  ]);
   h.user.userId = "another";
   await h.getTeacherSession();
   await expect(h.sendTeacherMessage(ready!, text)).rejects.toThrow("变化");
   expect(h.writes()).toHaveLength(2);
+});
+
+it("removes exactly one native Teacher prefix from user history and keeps literal markers and blank lines", () => {
+  const view = teacherTranscript();
+  const mark = (text: string) => buildSkillsMessage(["ema-teacher"], text);
+  const original = ["普通消息", "正文：" + mark("示例"), buildSkillsMessage(["ema-world"], "其他技能")];
+  const body = mark("\n\n保留空行\n");
+  [taskBegin(), ...original.map(text => userText(text)), userText(mark(body)), userText(mark("\n\n原文")),
+    assistantText(mark("答复"))].forEach(view.accept);
+  expect(view.rows.map(row => row.text)).toEqual([...original, body, "\n\n原文", mark("答复")]);
 });
 
 it.each([{ archived: true }, { client: "workbench" }, { projectId: "other" }, { agentId: "another" }, { sessionId: "mismatch" }, null])(
@@ -137,7 +152,7 @@ it.each([401, 403, 404, 409, 500, "network", "wrong-agent", "missing-id"])(
     await expect(h.sendTeacherMessage(ready, "消息", changed)).rejects.toThrow(/登录|无权|404|正忙|核对/);
     expect(changed).toHaveBeenCalledTimes(failure === 401 || failure === 403 ? 1 : 0);
     expect(h.cache.get(key + "u")).toBe("s1");
-    expect(h.writes()).toEqual([[tasks, { input: [{ type: "text", text: "消息" }] }]]);
+    expect(h.writes()).toEqual([[tasks, { input: [{ type: "text", text: buildSkillsMessage(["ema-teacher"], "消息") }] }]]);
   },
 );
 
@@ -179,4 +194,123 @@ it("checks session ownership and installation concurrently, then resolves ambigu
   expect(h.api.mock.calls.map(([url]) => url)).toEqual([chat]);
   h.routes.set(chat, { session: { ...session, archived: true } });
   await expect(h.teacherRunning(accepted)).rejects.toThrow("变化");
+});
+
+const turn = "2026-12-28T00:00:00.000Z", later = "2026-12-28T00:01:00.000Z";
+const profile = (owner = "小林", id = "a") => Response.json({ persona: { id, profile: { owner } } });
+
+async function proposalDesk(saved?: Map<string, string>) {
+  const h = await host("s1");
+  saved?.forEach((v, k) => h.cache.set(k, v));
+  const current = (await h.getTeacherSession())!;
+  h.api.mockClear();
+  const { state } = await import("../studio/state.js");
+  const { teacherProposals } = await import("../studio/teacher-proposal.js");
+  state.personas = [{ id: "a", name: "苍星怜" }, { id: "b", name: "小怜" }];
+  state.currentId = "a";
+  state.persona = { ...state.personas[0], profile: { owner: "小林" } };
+  const changed = vi.fn(), me = () => Response.json({ user: h.user });
+  const open = (scope = current) => teacherProposals(scope, t => t === turn || t === later, changed);
+  return { ...h, state, open, propose: open(), changed, me };
+}
+
+it("saves only the confirmed edit once across remounts and replays the receipt, not the mutation", async () => {
+  const h = await proposalDesk();
+  expect(h.propose(turn, "怜", "小风")).toBeUndefined();
+  expect(h.propose(turn, "a", "小风\n设置")).toBeUndefined();
+  expect(h.propose("unconfirmed", "a", "小风")).toBeUndefined();
+  const card = h.propose(turn, "苍星", "小风")!;
+  expect(card).toMatchObject({ id: "a", name: "苍星怜", value: "小风" });
+  expect(h.propose(turn, "a", "另一项")).toBe(card);
+  await expect(card.confirm("小林", "林林")).rejects.toThrow();
+  expect(h.api).not.toHaveBeenCalled();
+  h.api.mockResolvedValueOnce(profile());
+  expect(await card.load()).toBe("小林");
+  expect(h.api.mock.calls.map(([url]) => url)).toEqual([expect.stringMatching(/\/persona\?id=a$/)]);
+
+  const gate = Promise.withResolvers<Response>(), sent = Promise.withResolvers<void>();
+  h.api.mockResolvedValueOnce(h.me()).mockImplementationOnce(() => { sent.resolve(); return gate.promise; });
+  const saving = card.confirm("小林", "林林");
+  await Promise.race([sent.promise, saving]);
+  expect(h.writes()).toEqual([
+    [expect.stringMatching(/\/persona\/profile$/), { id: "a", owner: "林林", expected: { owner: "小林" } }],
+  ]);
+  expect(h.state.persona?.profile?.owner).toBe("小林");
+  const remount = h.open()(turn, "苍星", "小风")!;
+  expect(remount.result).toBeUndefined();
+  expect(() => remount.cancel()).toThrow();
+  await expect(card.confirm("小林", "林林")).rejects.toThrow();
+  gate.resolve(profile("林林"));
+  const receipt = { state: "saved", before: "小林", after: "林林" };
+  expect(await saving).toEqual(receipt);
+  expect(h.state.persona?.profile?.owner).toBe("林林");
+  expect(() => remount.cancel()).toThrow();
+  expect(h.propose(turn, "b", "小风")!.cancel()).toEqual({ state: "cancelled" });
+  expect(h.api.mock.calls.slice(1).map(([url]) => url)).toEqual(["/api/me", expect.stringMatching(/\/persona\/profile$/)]);
+
+  const fresh = await proposalDesk(h.cache);
+  for (const scope of [{ userId: "u2", sessionId: "s1" }, { userId: "u", sessionId: "s2" }]) {
+    expect(fresh.open(scope)(turn, "苍星", "小风")!.result).toBeUndefined();
+  }
+  expect(fresh.propose(later, "苍星", "小风")!.result).toBeUndefined();
+  fresh.state.personas = [{ id: "b", name: "苍星雪" }];
+  const past = fresh.propose(turn, "苍星", "小风")!;
+  expect(past).toMatchObject({ id: "a", name: "苍星怜", result: receipt });
+  expect(fresh.propose(turn, "b", "小风")!.result).toEqual({ state: "cancelled" });
+  await expect(past.confirm("小林", "林林")).rejects.toThrow();
+  expect(() => past.cancel()).toThrow();
+  expect(fresh.state.persona?.profile?.owner).toBe("小林");
+  await expect(fresh.propose(turn, "b", "小风")!.confirm("小林", "小风")).rejects.toThrow();
+  const other = fresh.open()(later, "苍星", "小风")!;
+  expect(other.id).toBe("b");
+  expect(other.result).toBeUndefined();
+  expect(fresh.api).not.toHaveBeenCalled();
+});
+
+it("rejects stale writes, mismatched receipts and changes of the pinned chat or signed-in operator", async () => {
+  const h = await proposalDesk(), card = h.propose(turn, "a", "小风")!;
+  h.api.mockResolvedValueOnce(profile());
+  const before = await card.load();
+  await expect(card.confirm("旧称呼", card.value)).rejects.toThrow();
+  h.api.mockResolvedValueOnce(h.me()).mockResolvedValueOnce(Response.json({ error: "伙伴资料已变化" }, { status: 409 }));
+  await expect(card.confirm(before, card.value)).rejects.toThrow("资料已变化");
+  h.api.mockResolvedValueOnce(h.me()).mockResolvedValueOnce(profile(card.value, "b"));
+  await expect(card.confirm(before, card.value)).rejects.toThrow("伙伴");
+  expect(h.writes()).toHaveLength(2);
+  expect(h.state.persona?.profile?.owner).toBe(before);
+  expect(card.result).toBeUndefined();
+  expect(h.open()(turn, "a", "小风")!.result).toBeUndefined();
+  h.api.mockClear();
+  h.api.mockImplementationOnce(async () => { h.cache.set(key + "u", "s2"); return h.me(); });
+  await expect(card.confirm(before, card.value)).rejects.toThrow("会话已变化");
+  h.cache.set(key + "u", "s1");
+  h.user.userId = "other";
+  await expect(card.confirm(before, card.value)).rejects.toThrow();
+  expect(h.changed).toHaveBeenCalledOnce();
+  expect(h.api.mock.calls.map(([url]) => url)).toEqual(["/api/me", "/api/me"]);
+  expect(card.result).toBeUndefined();
+});
+
+it("accepts a unique roster name but never redirects a reviewed card after the roster changes", async () => {
+  const h = await proposalDesk();
+  expect(h.propose(turn, "无此人", "小风")).toBeUndefined();
+  h.state.personas[1].displayName = "a";
+  expect(h.propose(later, "a", "小风")!.id).toBe("a");
+  const card = h.propose(turn, "苍星", "小风")!;
+  expect(card).toMatchObject({ id: "a" });
+  h.api.mockResolvedValueOnce(profile());
+  const before = await card.load();
+  h.state.personas[1].displayName = "苍星雪";
+  await expect(card.confirm(before, card.value)).rejects.toThrow();
+  h.state.personas.shift();
+  await expect(card.confirm(before, card.value)).rejects.toThrow();
+  await expect(h.open()(turn, "苍星", "小风")!.load()).rejects.toThrow("重新提议");
+  expect(h.api).toHaveBeenCalledOnce();
+  const fresh = await proposalDesk(h.cache);
+  fresh.state.personas = h.state.personas;
+  const restored = fresh.propose(turn, "苍星", "小风")!;
+  expect(restored.id).toBe("a");
+  expect(restored.name).not.toBe("苍星雪");
+  await expect(restored.load()).rejects.toThrow("重新提议");
+  expect(fresh.api).not.toHaveBeenCalled();
 });

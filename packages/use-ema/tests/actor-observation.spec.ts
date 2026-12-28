@@ -12,9 +12,9 @@ import { pairedRoom, RoomProcess } from "../src/children.js";
 import { WorldProcess } from "../src/world-client.js";
 import {
   actorBinding, actorDigest, DEFAULT_ACTOR_CONTEXT_BYTES, emptyMetrics, ensureEmaGlobalConfig, loadOrCreateCognitiveState,
-  parseSessionTraceTurns, PenguinServerLLMClient, sceneWindow, SimpleEmaInputBatcher,
+  parseSessionTraceTurns, PenguinServerLLMClient, sceneWindow, sharedRoute, SimpleEmaInputBatcher,
 } from "@prism-shadow/EverMemoryArchive";
-import { createPersona } from "../src/services/persona-store.js";
+import { createPersona, updatePersonaProfile } from "../src/services/persona-store.js";
 import { createCompanionMicroDreamCoordinator } from "../src/services/companion-lifecycle.js";
 import { roomView } from "../src/services/room-turn.js";
 import { closeAllBudgetLedgers, getOrCreateBudgetLedgerForPersona } from "../src/services/budget-ledger.js";
@@ -1884,4 +1884,37 @@ it.each(["warm","404","fixed"])("uses the whole exchange in place of one reader,
     .toEqual([original.length,mode==="404"?original.length:0]);
   expect(pick).not.toHaveBeenCalled();
   expect(charge()).toBeUndefined();
+});
+
+it.each([false,true])("offers the current form of address only to the local or bound speaker (trained=%s)",async trained=>{
+  const {contactFor}=await import("../src/services/shared-turn.js");
+  const f=fixture(), {cfg,dir,space,grant}=f;
+  cfg.cognition={personas:{[id]:{dialogue:"native",memory:"standard"}}};
+  if(trained)writeFileSync(join(f.owner.role,"cognitive-state.json"),JSON.stringify(
+    loadOrCreateCognitiveState({statePath:join(home,"fresh.json"),agentId:id,protagonistName:"旧称"})));
+  const set=(owner:string)=>updatePersonaProfile({id,owner},dir,cfg);
+  set("阿舟");
+  await f.studio();
+  const session=f.chat().actorSession!;
+  set("姐姐<&>\n北");
+  const options={globalCfg:cfg,runtime:{dataRoot:home,actors:f.owner.actors},provider:"custom",modelId:"offline"};
+  await sendPersonaChatMessage(id,"小船<&>",undefined,dir,{...options,fromRoom:true});
+  cfg.activities={personas:{[id]:{world,channelId:channel,scope:channel,allowRouteDrift:false}}};
+  cfg.world.bindings={[world]:id};
+  cfg.world.qqbot={appId:"test",dbPath:"",sandbox:true,transport:"passive",defaultPersona:id,
+    observerGroups:["group"],observerGroupMap:{example:"group"},observerUserMap:{visitor:"peer"}};
+  await f.inbound();
+  writeFileSync(join(space,"shared-access.json"),JSON.stringify({...grant,activities:["read"],offset:0,
+    since:Date.now()-1000,route:sharedRoute(contactFor(world,channel,id,cfg)!)}),{mode:0o600});
+  await f.inbound();
+  for(const sender of ["other","visitor"])await dispatchWorldInputToAgentSession(id,[{id:"other-"+sender,world,
+    partId:channel,sender:{id:sender,name:"Reader"},metadata:sender==="visitor"?{partyAudience:"member"}:{},
+    timestamp:Date.now(),content:"你好"}],dir,options);
+  expect(f.tasks[0].text).toContain("阿舟");
+  expect(f.tasks.map(t=>t.text.includes("姐姐&lt;&amp;&gt; 北"))).toEqual([false,true,false,true,false,false]);
+  expect(f.tasks[1].text).not.toContain("姐姐<&>");
+  expect(f.tasks.every(t=>t.session===session.handle)).toBe(true);
+  expect(f.chat().actorSession?.id).toBe(session.id);
+  expect(f.chat().messages).toContainEqual(expect.objectContaining({senderId:"player",senderName:"用户",text:"小船<&>"}));
+  expect(f.sent).toEqual([]);
 });

@@ -74,6 +74,7 @@ export function fillTeacherDraft(text: string | undefined): void {
 // Keep unsent text in this tab only. A late reply cannot change the other composer's state.
 export function switchComposer(next: string | null) {
   if (composer === next) return;
+  studioView.renderReceipt();
   ++chatLoadSeq;
   const input = textAreaById("use-chat-input");
   if (input) {
@@ -287,6 +288,7 @@ export async function resetChatSession() {
       state.osToggleIds.clear();
       state.chat = data.chat;
       if (state.step !== "use") return;
+      studioView.renderReceipt();
       renderUseChatStream();
       showToast("会话已重置");
     }

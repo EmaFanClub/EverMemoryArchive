@@ -4,10 +4,11 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { constants, openSync, fstatSync,closeSync,writeFileSync,renameSync,unlinkSync,existsSync, lstatSync, readFileSync, chmodSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { remoteActivityHint, sharedRoute, type ContextPerception, type ContextSink, type EmaGlobalConfig, type EmaInput, type InboxAttention,
+import { escapeXml, remoteActivityHint, sharedRoute, type ContextPerception, type ContextSink, type EmaGlobalConfig, type EmaInput, type InboxAttention,
   type InboxBasis, type InboxEvent, type InboxMode, type WorldPost,
 } from "@prism-shadow/EverMemoryArchive";
 import { boundActor, contactFor } from "./shared-turn.js";
+import { sanitizeSingleLineText } from "./persona-store.js";
 
 type Target = {personaId:string;latestCfg:EmaGlobalConfig};
 type Resolve = (world:string, preferred?:string)=>Target|null;
@@ -30,14 +31,21 @@ export function priorityBasis(input:EmaInput,target:Target):InboxBasis {
   return "ordinary";
 }
 
+// A preference for this exchange, not a sender name or identity claim.
+export function addressCue(name?:string) {
+  const label=sanitizeSingleLineText(name ?? "");
+  return label ? `\n这次交谈中，若要称呼对方，可以用「${escapeXml(label)}」。` : "";
+}
+
 // A group transport is not proof of a group conversation. Only the
 // existing, independently pinned one-peer projection may supply this cue.
 // It changes neither the recipient, source membership nor permission to post.
-export function conversationCue(batch:readonly EmaInput[],paired:boolean):string {
+export function conversationCue(batch:readonly EmaInput[],paired:boolean,name?:string):string {
   if (!paired || !batch.length || batch.some(m=>m.metadata?.partyAudience==="member" ||
       m.metadata?.audience==="other"))return "";
   return "\n【收信环境】这是你和已绑定联系人的双人对话。对方自然说话也在跟你交谈，不需要点名或 @。"+
-    "当轮 Message 是来信；GroupContext 只是先前的片段，别当作新消息逐条补回。是否回应、怎么回应由你决定。\n";
+    "当轮 Message 是来信；GroupContext 只是先前的片段，别当作新消息逐条补回。是否回应、怎么回应由你决定。"+
+    addressCue(name)+"\n";
 }
 
 export function routePosts(posts: readonly WorldPost[] | undefined, world: string, channel: string) {
