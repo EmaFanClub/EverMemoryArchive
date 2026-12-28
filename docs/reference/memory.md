@@ -35,6 +35,12 @@
 | 活动 | [连续时间线](../../packages/ema/src/cognition/continuous-memory.ts#L80)按得知结果的时间取最近三天的回执，保留完成、中断和失败的区别 | [快照有容量上限](storage.md#世界与适配器)，进入前台时又只使用[其余材料留下的空间](../../packages/ema/src/cognition/actor-turn.ts#L133)。有回执不等于本轮看到了它 |
 | 上文之外的交谈 | [微做梦](memory.md#微做梦)从当时的线索找回相关原话。角色也能[主动核对](memory.md#近期对话的选取) | 转题、后台选取未完成或原话放不下时，可能漏掉关键的更正 |
 
+**行动和感受有各自的时间。** 她读到半页停下来，世界确认她开始休息时就[保留刚才读到的位置](../../packages/ema/runtime/tests/memory-receipts.check.mjs#L226)。她若留下了感想，感想另记。即使那轮回答超时，阅读中断这件事也已发生。
+
+[走到书桌旁](../../packages/ema/runtime/tests/memory-receipts.check.mjs#L305)会留下移动记录，也会更新可选动作，但不会重新取一轮回忆。桌边能勾起的愿望若[还没出现在她的观察里](../../packages/ema/runtime/tests/reading-attention.check.mjs#L331)，下一轮仍能想起。她若接着读同一本书，又立刻休息，[前一次中断已经续上](../../packages/ema/runtime/tests/reading-attention.check.mjs#L317)。
+
+近期经历、30 天回顾和 Room 轨迹[依据同一条回执判断动作结果](../../packages/ema/runtime/actor/journal.mjs#L139)，用途各不相同。轨迹按步展示；回顾分析[常规观察和重试中的选择](../../packages/ema/runtime/actor/review-store.mjs#L27)，可以看见「调灯已开始」。近期经历按[结果时间取最近 72 小时](../../packages/ema/runtime/tests/memory-continuous.check.mjs#L111)，再按开始时间排列。调灯要等[实际完成或取消](../../packages/ema/runtime/tests/memory-receipts.check.mjs#L166)才记结果；查书失败也会留下记录。已经在休息时再选一次休息，不另记一次开始。
+
 ## 在场与入档
 
 你和她在 Room 读书。你把阅读灯调亮，又说「从第三章接着读」。灯光变了，她能否察觉取决于[她能感知的范围](perception.md#现场与见证)；[注意力](attention.md#从感知到行动)结合她正在做的事和先前的牵挂，决定何时把变化交给她判断。你说的那句话则作为来信直接进入前台，不必等下一次观察。
@@ -57,7 +63,7 @@
 
 - **观察中选中了变化。** [执行端接单时](../../packages/use-ema/tests/actor-observation.spec.ts#L803)，后台就可以用这次变化找回旧事，不必等角色说完或做完。候选不限于近 30 天。观察不等结果，也不往已经送出的任务里追加原话。
 - **收到文字来信，近 30 天有缺口。** 先看已有结果能否复用。若还需要按[本轮来信](../../packages/use-ema/tests/actor-observation.spec.ts#L900)另选一次，能[直接带齐](memory.md#回忆的边界)就省去这次请求；否则由模型选，也可以选中更早的旧事。同时可以[准备角色会话](actor.md#前台回合的状态机)，等本轮输入齐备才发任务。
-- **收到文字来信，只有更早的候选。** 前台不等。[交谈提交后](../../packages/use-ema/src/services/actor-runner.ts#L256)，宿主等该角色的[前台队列空闲](../../packages/use-ema/src/services/chat-session.ts#L66)，用已提交的来信和她这轮已确认的发言选取。你说「我想起了那次[归还孔雀蓝折伞](../../packages/use-ema/tests/actor-observation.spec.ts#L1822)的事。」这句是线索。若后台选中了四十天前改约到钟亭的原话，你接着问「最后约在哪？」时她才可能用上。后来的追问没有参与这次选择，找回的原话也不能改变刚才的答复。
+- **收到文字来信，只有更早的候选。** 前台不等。[交谈提交后](../../packages/use-ema/src/services/actor-runner.ts#L259)，宿主等该角色的[前台队列空闲](../../packages/use-ema/src/services/chat-session.ts#L66)，用已提交的来信和她这轮已确认的发言选取。你说「我想起了那次[归还孔雀蓝折伞](../../packages/use-ema/tests/actor-observation.spec.ts#L1822)的事。」这句是线索。若后台选中了四十天前改约到钟亭的原话，你接着问「最后约在哪？」时她才可能用上。后来的追问没有参与这次选择，找回的原话也不能改变刚才的答复。
 
 **先前想到的，不一定就是这次问的。** 怜可能已想到「秋游改去白鹭湖」。你问「从哪站上车？」时，关键的是[「下次改从柳桥站上车」](../../packages/use-ema/tests/actor-observation.spec.ts#L967)。近 30 天有缺口时，宿主先核对角色的逻辑会话和绑定。只有它们没变，且[选取指令、完整目录、线索都相同](../../packages/use-ema/tests/actor-observation.spec.ts#L1043)，才可以复用同一次选取。即便来信一字不变，目录里多了一句更正，也不能照用上次的选择。
 
@@ -87,7 +93,7 @@
 
 [`recallMemory`](../../packages/ema/src/cognition/actor-memory.ts) 先查她自己的聊天记录，再查最近的经历和已归入她名下的场景，最多返回四条。聊天档中已经找到的发言，[不会再用同一回合的归档副本重复列出](../../packages/ema/tests/actor-recall.spec.ts#L91)。结果区分收到的原话、自己说过的话、经历、摘要和记下的事。**摘要不能当作逐字引语。**
 
-**回忆原话不等于可以转述给眼前的人。** 目前，显式 `recall` 的结果没有频道和听者凭据。角色准备当面发言或主动联系 QQ 时，[防止照抄私密内容的检查](../../packages/ema/src/cognition/actor-turn.ts#L144)也会检查[本轮取回的文字](../../packages/use-ema/src/services/actor-runner.ts#L166)。这有时会误拦她自己曾说过的普通短句，例如「那到时候见」。
+**回忆原话不等于可以转述给眼前的人。** 目前，显式 `recall` 的结果没有频道和听者凭据。角色准备当面发言或主动联系 QQ 时，[防止照抄私密内容的检查](../../packages/ema/src/cognition/actor-turn.ts#L144)也会检查[本轮取回的文字](../../packages/use-ema/src/services/actor-runner.ts#L169)。这有时会误拦她自己曾说过的普通短句，例如「那到时候见」。
 
 **「收到的原话」取自单条来信。** 聊天档和新归档都[逐条查找正文](../../packages/ema/tests/actor-recall.spec.ts#L114)。同批来信各自保留时间，查找时从最后一条往前看。日期、来源和群聊署名列在引文外。假如群里小禾说「从第三章」，另一人接了一句「接着读」，查「从第三章接着读」不会把这两条拼成一个人的话。只出现在署名里的「小禾」也不算正文。
 
@@ -121,7 +127,7 @@
 
 **连续联想可以越过邻句。** 你问「谁最后收到了那幅[铜箔画](../../packages/ema/tests/actor-turn.spec.ts#L847)？」目录里有一句她听到的原话：「铜箔画暂存 Juniper 手上。」你没提 Juniper，原话却给了一个新线索。隔了许多句的「Juniper 次日转交阿岚」也可能因此进入候选。人名相同，不能证明转交的就是这幅画。宿主[不会拿这条新候选继续找](../../packages/ema/tests/actor-turn.spec.ts#L866)阿岚的其他消息。模型看完整线索，在同一次请求里取舍，也可以一条不选。
 
-**角色不直接读目录，选中的原话也要有余量才能补入。** 后台选中的要等后续回合。每轮另有[现场事实、来信和行动选项](../../packages/use-ema/src/services/actor-runner.ts#L117)。沿用模型会话时，这些输入、角色的回复和工具结果都可能逐轮累积。单次选取和本轮记忆各有上限，不能据此推算整段会话占了多少上下文。
+**角色不直接读目录，选中的原话也要有余量才能补入。** 后台选中的要等后续回合。每轮另有[现场事实、来信和行动选项](../../packages/use-ema/src/services/actor-runner.ts#L120)。沿用模型会话时，这些输入、角色的回复和工具结果都可能逐轮累积。单次选取和本轮记忆各有上限，不能据此推算整段会话占了多少上下文。
 
 [四天后](../../packages/use-ema/tests/actor-observation.spec.ts#L719)，你们已经在 Room 和工坊又聊了七轮，期间她也向别人发过一句问候。只要篇幅容得下，重建上文时仍能找回「从第三章接着读」。下一轮沿用这个会话，不再重送这段原话。
 

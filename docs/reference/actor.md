@@ -20,7 +20,7 @@
 
 ## 换了现场如何接续
 
-**换了现场，普通回合仍可沿用同一个模型会话。** [Room 私聊、一次观察和 QQ 来信](../../packages/use-ema/tests/actor-observation.spec.ts#L1373)是三个任务。默认入口下，只要绑定不变、原会话空闲可用，宿主就把它们交给同一个 Penguin 会话。每次仍要交代当前现场和许可；从旧档[只补入](../../packages/use-ema/src/services/actor-runner.ts#L183)新增对话、迟到的回执和[这次想起的原话](memory.md#微做梦)。需要新会话时，从角色自己的[近期记录](memory.md#近期对话的选取)接起。
+**换了现场，普通回合仍可沿用同一个模型会话。** [Room 私聊、一次观察和 QQ 来信](../../packages/use-ema/tests/actor-observation.spec.ts#L1373)是三个任务。默认入口下，只要绑定不变、原会话空闲可用，宿主就把它们交给同一个 Penguin 会话。每次仍要交代当前现场和许可；从旧档[只补入](../../packages/use-ema/src/services/actor-runner.ts#L186)新增对话、迟到的回执和[这次想起的原话](memory.md#微做梦)。需要新会话时，从角色自己的[近期记录](memory.md#近期对话的选取)接起。
 
 | 交谈现场 | 上下文怎样接续 | 另行核实的事 |
 | --- | --- | --- |
@@ -47,7 +47,7 @@
 | 回合状态 | 推进条件 | 失败与并发 |
 | --- | --- | --- |
 | 排队 | [`enqueueCompanionTurn`](../../packages/use-ema/src/services/chat-session.ts) 接收请求，取得同一角色的执行权才开始准备 | 前一轮失败不阻塞下一轮。排队中的观察若已取消，轮到它时直接退出 |
-| 准备 | 文字来信需要[微做梦](memory.md#微做梦)时，宿主可以[一边找原话，一边核对或新建 Penguin 会话](../../packages/use-ema/src/services/actor-runner.ts#L172)。[本轮输入备好后](../../packages/ema/src/cognition/llm-client.ts#L619)才打开事件流，确认会话空闲，再由 `beforeSubmit` 复验绑定、登记可用的引用 | 托管观察在出队时和预算预扣前复查事实；过期就以 `expired` 退出，不预扣也不发任务 |
+| 准备 | 文字来信需要[微做梦](memory.md#微做梦)时，宿主可以[一边找原话，一边核对或新建 Penguin 会话](../../packages/use-ema/src/services/actor-runner.ts#L175)。[本轮输入备好后](../../packages/ema/src/cognition/llm-client.ts#L619)才打开事件流，确认会话空闲，再由 `beforeSubmit` 复验绑定、登记可用的引用 | 托管观察在出队时和预算预扣前复查事实；过期就以 `expired` 退出，不预扣也不发任务 |
 | 等接单 | 默认由 Penguin 接单，`POST /api/sessions/{id}/tasks` 成功返回后触发 [`PersistentSessionOptions`](../../packages/ema/src/cognition/sse-stream.ts) 的 `onSubmitted`。此时[选中的变化](attention.md#提交与消费)可触发后台联想。使用可选的 [`SessionHost`](../../packages/use-ema/src/services/actor-context.ts) 时以 `host.run` 成功为准 | 打开事件流和预算预扣都不算接单。请求被拒，注意力不消费这批观察 |
 | 执行中，调用工具 | 角色选择操作，执行方把拒绝、排队、开始或完成等结果交回同一任务，角色可以接着判断 | 工具拒绝不等于任务失败；已发生的效果不因后续断流而撤销 |
 | 执行中，等待结束 | Penguin 主任务的最后一次请求成功且不再调用工具，收到 `task_end` 后回到 `idle`。没有任务标记的旧事件流须先见到本轮运行或输出，再回到 `idle`。可选的 `SessionHost` 以 `completed` 为准 | [空闲不等于成功](../../packages/ema/tests/actor-limits.spec.ts#L81)。取消、重试耗尽、超时或提前断流留下的半句不提交。上下文压缩的摘要也不是回复 |
@@ -69,7 +69,9 @@
 
 [`runForeground`](../../packages/use-ema/src/services/actor-runner.ts) 将任务结果交给发起方提交。宿主按世界、频道和平台消息编号去重。[事件流里看似成功的工具输出](../../packages/use-ema/tests/actor-observation.spec.ts#L1453)不能替代发送回执，[角色的私语](memory.md#角色的私有表达)也不算对外发言。
 
-**会话提交决定下一轮从哪里接起，World 回执说明哪些事已经发生。** 一轮里的几次操作[各有结果](../../packages/ema/runtime/tests/memory-receipts.check.mjs#L83)。下一步成功不会覆盖上一步的失败，任务超时也不会撤销已经执行的动作。
+**会话提交决定下一轮从哪里接起，World 回执说明哪些事已经发生。** 一次观察只给角色一份当时的感知和回忆。她可以在同一任务里接连行动，收到现场执行回执时[更新可选动作](../../packages/use-ema/src/services/actor-runner.ts#L44)，不重新读入一轮记忆。任务只结束一次，已经取得的[各步结果](../../packages/ema/runtime/tests/memory-receipts.check.mjs#L111)各自保留。
+
+Room 在[整句台词显示完毕](../../scripts/expression/room/tests/room-visit.test.mjs#L288)后送出确认，附上那句台词的编号和当时的现场版本。哪怕下一轮已经开始，原客户端在有效期内[确认了上一句](../../packages/ema/runtime/tests/memory-receipts.check.mjs#L280)，那句话仍归上一轮，只记一次。
 
 ## 游标与传输
 

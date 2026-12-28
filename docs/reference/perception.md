@@ -4,7 +4,7 @@
 
 ## 现场与见证
 
-角色在[定时观察前](../../packages/ema/runtime/actor/service.mjs#L451)向[居住世界](world.md)取得一份现场快照。即使房间页面没有打开，[居住世界也会主动送回](../../packages/ema/runtime/hd0/world.mjs#L78)阅读进度和动作完成的结果。角色并不持续订阅所有世界的每次变化。
+角色在[定时观察前](../../packages/ema/runtime/actor/service.mjs#L464)向[居住世界](world.md)取得一份现场快照。即使房间页面没有打开，[居住世界也会主动送回](../../packages/ema/runtime/hd0/world.mjs#L80)阅读进度和动作完成的结果。角色并不持续订阅所有世界的每次变化。
 
 **现场快照交给角色本人。** 她读到了哪一页是现场事实，手机能否使用则影响[可以怎样联系群友](attention.md#观察范围与联系权限)。收到 QQ 来信时，她也能参考自己的[当前活动摘要](world.md#qq-来信与主动联系)。来信的人不会因此获得查看房间的权限。
 
@@ -20,6 +20,8 @@
 明确发给角色的[来信](actor.md)直接进入对话。若 QQ 只送来[获准感知的通知](../../packages/use-ema/src/services/inbox-receipts.ts#L157)，角色只能知道条数。通知不含正文，也不授予回复权。
 
 [任务被接收时](../../packages/ema/runtime/actor/attention.mjs#L102)，感知只移除本次提交的变化和通知，不等角色答复。提交前中断，仍有效的事实可以再用；等候期间[同一物件的新变化、同一来源的新通知](../../packages/ema/runtime/tests/presence-ambient.check.mjs#L79)留给下一次观察。
+
+角色思考期间，Room 仍可确认[两人已经开始共读](../../packages/ema/runtime/tests/memory-reflection.check.mjs#L85)。这条结果留给下一次回顾；正在进行的观察没有收到它，也就不能提前把它标为已看。
 
 ## 时效与断线
 
