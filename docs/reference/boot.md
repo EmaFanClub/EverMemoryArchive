@@ -42,7 +42,9 @@ World 和宿主各有自己的事件循环。适配器执行同步操作时，Pe
 
 **保存不会唤醒 Ema。** 下次你主动给她发消息时，工坊才附上[未告知的修改总数和最近六项记录](../../packages/use-ema/src/services/studio-receipts.ts#L145)。手动修改只带操作类型，限同一账号和项目。Ema 提议的修改只随原会话发送。查询、取消和保存失败都不算。
 
-例如，把卡里的「姐姐」改为「阿姊」再保存，这条回执会注明伙伴的编号、当时的名字和实际保存的「阿姊」。之后若从菜单另改一次，Ema 只知道又改过，不能认定现在仍是「阿姊」。回执不附笔记正文或密钥。工坊在[回复完成并确认收讫](../../packages/use-ema/studio/teacher-session.ts#L161)后才清掉待发送标记；若中途断线，下次消息仍可能带上同一摘要。
+例如，把卡里的「姐姐」改为「阿姊」再保存，这条回执会注明伙伴的编号、当时的名字和实际保存的「阿姊」。之后若从菜单另改一次，Ema 只知道又改过，不能认定现在仍是「阿姊」。回执不附笔记正文或密钥。
+
+工坊只在 Ema 的[主任务完成](../../packages/use-ema/studio/teacher-transcript.ts#L52)并[确认收讫](../../packages/use-ema/studio/teacher-session.ts#L161)后清除摘要的待发送标记。若这一轮只调用工具、没有结束语，所有工具都须明确成功。工具回执不能授权打开编辑卡。任务失败、中断或未确认收讫时，摘要会保留到下次发送。
 
 要核对后台整理是否完成，管理员可以运行 `penguin ema setup memory <id>`。这条[只读命令](../../packages/use-ema/src/services/teacher-setup.ts#L148)只查宿主本次运行已有的[场景整理与索引压缩记录](memory.md#回忆的验证)，不触发整理，也不返回私聊或角色的私有想法。后台自动检查摘要的[评分器](memory.md#角色的私有表达)与 Ema 各自独立。
 
@@ -58,21 +60,23 @@ World 和宿主各有自己的事件循环。适配器执行同步操作时，Pe
 | 观察位置 | 可确认的状态 |
 | --- | --- |
 | [`ema world ls`](../../packages/ema/src/cli/world-commands.ts#L360) → `/world/routes` | 路由归属。标为 `UseEma` 的路由在宿主执行，未匹配的请求经 [`worldFetch`](../../packages/use-ema/src/world-http.ts) 转交 World。没有公开路由的适配器也能挂载 |
-| 工坊 [`GET /world-config`](../../packages/use-ema/src/routes/world-budget.ts#L123) | `server.activeWorlds` 来自宿主当前持有的适配器清单。外部连接另看实时状态，例如 QQ 网关就绪时 `live.qqbot.gatewayState` 为 `ready` |
-| [`ActorHost.status`](../../packages/use-ema/src/services/actor-host.ts#L103) | 指定角色未托管、暂停、启动中、在线或离线。工坊的 `/health` 只反映插件自身的状态 |
+| 工坊 [`GET /world-config`](../../packages/use-ema/src/routes/world-budget.ts#L124) | `server.activeWorlds` 来自宿主当前持有的适配器清单。外部连接另看实时状态，例如 QQ 网关就绪时 `live.qqbot.gatewayState` 为 `ready` |
+| [`ActorHost.status`](../../packages/use-ema/src/services/actor-host.ts#L126) | 指定角色未托管、暂停、启动中、在线或离线。工坊的 `/health` 只反映插件自身的状态 |
+
+**保存 QQ 配置不等于网关上线。** 配置通过检查并写入本地后，若连接失败，工坊会记录[「QQ 配置已保存，网关未连接」](../../packages/use-ema/src/services/studio-changes.ts#L86)。用[同一请求编号重交相同内容](../../packages/use-ema/src/services/studio-receipts.ts#L99)只返回已有回执，不再写配置或重连。
 
 插件只为[确认归属的 EMA 角色](../../packages/use-ema/src/services/actor-mcp-config.ts#L17)接入本机 MCP 工具，不给 Ema 的管理会话或同名的其他 Agent 安装。Penguin 在建立模型会话时识别[发言、行动和回忆](actor.md#任务与回复)三种工具，[当前任务](actor.md#提交与回执)再提供可达的对象、具体行动和记忆来源。初次接入、服务端口或工具定义改变时，下一轮重开[模型会话句柄](actor.md#游标与传输)，保留角色记录。
 
-`ema world` 是命令行客户端，`ls`、`get`、`post` 和 `defer` 都不启动监听服务。`ema world post` 供人工操作，角色[在 QQ 发言](world.md#qq-来信与主动联系)则使用 MCP 工具。未指定 `--url` 时，客户端[查找正在运行的宿主](../../packages/ema/src/world-connection.ts#L218)，找不到就报离线。QQ 的 [`status --no-probe`](../../packages/ema-world-qqbot/src/cli.ts#L173) 只检查配置。
+`ema world` 是命令行客户端，`ls`、`get`、`post` 和 `defer` 都不启动监听服务。`ema world post` 供人工操作，角色[在 QQ 发言](world.md#qq-来信与主动联系)则使用 MCP 工具。未指定 `--url` 时，客户端[查找正在运行的宿主](../../packages/ema/src/world-connection.ts#L218)，找不到就报离线。QQ 的 [`status --no-probe`](../../packages/ema-world-qqbot/src/cli.ts#L174) 只检查配置。
 
 ## 现场变化与动作回执
 
 宿主用 [`WorldCalls.scene`](../../packages/use-ema/src/world-ipc.ts) 向指定场景发命令。World 既能随命令返回结果，也能在场景发生变化时经 `HostCalls.physical` 主动通知宿主。以阅读灯为例：
 
-- **访客调亮灯。** 本机 Room 把操作交给已绑定的角色。[HD0](../../packages/ema/runtime/hd0/world.mjs#L15) 执行后，在同一次响应里返回操作结果 `value` 和现场帧 `frame`。宿主可直接读到新的亮度。
-- **角色调暗灯。** `started` 表示动作已开始。到期后 [HD0 的计时器](../../packages/ema/runtime/hd0/world.mjs#L65) 推送完成事件；如果下一条命令先检查到动作完成，事件也可以随命令返回。两种路径都不依赖 Room 刷新。
+- **访客调亮灯。** 本机 Room 把操作交给已绑定的角色。[HD0](../../packages/ema/runtime/hd0/world.mjs#L16) 执行后，在同一次响应里返回操作结果 `value` 和现场帧 `frame`。宿主可直接读到新的亮度。
+- **角色调暗灯。** `started` 表示动作已开始。到期后 [HD0 的计时器](../../packages/ema/runtime/hd0/world.mjs#L74) 推送完成事件；如果下一条命令先检查到动作完成，事件也可以随命令返回。两种路径都不依赖 Room 刷新。
 
-[`ActorRuntime.receive`](../../packages/ema/runtime/actor/service.mjs#L132) 接收的是状态、变化和事件。完成事件的记录键和动作 ID 都与当前工具匹配，才能更新这次动作的回执。角色对现场变化的筛选见[感知](perception.md)；传输中断后的处理见[运行中断与恢复](resources.md#运行中断与恢复)。
+[`ActorRuntime.receive`](../../packages/ema/runtime/actor/service.mjs#L139) 接收的是状态、变化和事件。完成事件的记录键和动作 ID 都与当前工具匹配，才能更新这次动作的回执。角色对现场变化的筛选见[感知](perception.md)；传输中断后的处理见[运行中断与恢复](resources.md#运行中断与恢复)。
 
 ## 打开与关闭房间
 

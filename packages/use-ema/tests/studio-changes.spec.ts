@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createUseEmaRoutes } from "../src/routes.js";
+import type { WorldClient } from "../src/world-client.js";
 import { resolveEmaConfig } from "../src/shared.js";
 import { writePersonaDraft } from "../src/services/persona-store.js";
 import { listStudioReceipts, runStudioEdit, StudioReceiptConflict, withStudioDb } from "../src/services/studio-receipts.js";
@@ -27,14 +28,14 @@ afterEach(() => {
   rmSync(dataRoot, { recursive: true, force: true });
 });
 
-function studio(user = userId, sessionVia = "desktop", isAdmin = true) {
+function studio(user = userId, sessionVia = "desktop", isAdmin = true, worldClient?: WorldClient) {
   const app = new Hono<{ Variables: { user: { userId: string; isAdmin: boolean }; sessionVia: string } }>();
   app.use("*", async (c, next) => {
     c.set("user", { userId: user, isAdmin });
     c.set("sessionVia", sessionVia);
     await next();
   });
-  app.route(root, createUseEmaRoutes({ dataRoot }));
+  app.route(root, createUseEmaRoutes({ dataRoot, worldClient }));
   const post = (path: string, body: object, edit?: object) => app.request(root + path, {
     method: "POST", body: JSON.stringify(body), headers: {
       "content-type": "application/json",
@@ -60,6 +61,31 @@ it("derives the operator from Penguin, not an asserted identity or a local token
   expect((await app.request(root + log + "?projectId=other")).status).toBe(403);
   expect(await read()).toMatchObject({ receipts: [], count: 0 });
   expect(await (await app.request(root + "/persona?id=" + id)).json()).toMatchObject({ persona: { profile: owner.expected } });
+});
+
+it("records a saved QQ configuration once without claiming a failed gateway reload succeeded", async () => {
+  let verified = false;
+  const rpc = vi.fn(async (path: string) => {
+    if (path === "/world/qqbot/actions/probe") return { ok: verified };
+    throw Error("gateway-offline");
+  });
+  const world = { adapters: new Map([["qqbot", {}]]), router: { read: rpc } } as unknown as WorldClient;
+  const { post, read } = studio(userId, "desktop", true, world);
+  const body = { action: "configure", connector: "qqbot", config: { appId: "1020001", appSecret: "private-fixture" } };
+  const requestId = randomUUID();
+  const save = () => post("/world-config", body, { requestId });
+  expect(await (await save()).json()).toMatchObject({ success: false, saved: false });
+  expect((await read()).count).toBe(0);
+  verified = true;
+  const response = await save();
+  expect(await response.json()).toMatchObject({ success: false, saved: true, connected: false, error: "gateway-offline" });
+  expect(resolveEmaConfig({ dataRoot }).world.qqbot?.appId).toBe("1020001");
+  const log = await read(sessionId, true);
+  expect(log.count).toBe(1);
+  expect(log.summary).toMatch(/已保存.*未连接/);
+  expect(JSON.stringify(log)).not.toMatch(/private-fixture|gateway-offline/);
+  expect((await save()).headers.get("X-Ema-Replayed")).toBe("1");
+  expect(rpc).toHaveBeenCalledTimes(3); // two probes, one reconnect
 });
 
 it("pins one target, rejects stale writes, and restores only the confirmed result after reopening", async () => {

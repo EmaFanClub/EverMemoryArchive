@@ -221,7 +221,8 @@ export function enterTeacher(refresh: () => void, openStudio: (target: StudioTar
       }
       if (session?.sessionId !== next.sessionId) await follow(next);
       if (left || !text || !reconnect.hidden) return;
-      if (next.running || running) { running = true; return; }
+      // A busy snapshot can veto this send, but not undo a newer live task_end.
+      if (next.running || running) return;
       running = true; // Never let a late 202 overwrite an already delivered task_end.
       sent = { sessionId: next.sessionId, text, after: Date.parse(next.lastActiveAt ?? ""), accepted: false };
       controls();

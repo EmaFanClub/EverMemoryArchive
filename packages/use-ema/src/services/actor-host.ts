@@ -186,9 +186,13 @@ export class ActorHost {
   private async sync(id: string) {
     if (this.closed) return;
     try {
-      const { record: initial, home, spaces, role, grant, dir } = this.binding(id);
-      if (!initial.enabled) return await this.workers.get(id)?.stop();
-      if (this.workers.has(id)) return;
+      const binding = this.binding(id);
+      const worker = this.workers.get(id);
+      if (worker?.active(binding)) return;
+      // A disconnected scene still owns the writer until its Room drains.
+      if (worker) await worker.stop();
+      const { record: initial, home, spaces, role, grant, dir } = binding;
+      if (!initial.enabled || this.closed) return;
       this.reports.set(id, { state: "starting" });
       const abort = new AbortController();
       const active: Worker["active"] = verified => {
@@ -232,19 +236,21 @@ export class ActorHost {
         return computeNextOrganicWakeDelayMs({nowMs:now*1000,...activitySettings(pin)}).wakeAtMs / 1000;
       };
       const port = await startActor(home,grant,observe,active,
-        status => this.reports.set(id,{...status,state:"online"}),
-        reason => { abort.abort(); void this.workers.get(id)?.stop(reason); },this.openScene,channel,idleUntil);
+        status => { if (!abort.signal.aborted) this.reports.set(id,{...status,state:"online"}); },
+        reason => {
+          if (abort.signal.aborted) return;
+          abort.abort();
+          void this.workers.get(id)?.stop(reason);
+        },this.openScene,channel,idleUntil);
       let closeRoom: (() => Promise<void>) | undefined;
       let stopping: Promise<void> | undefined;
       const stop = (reason = "disconnected") => stopping ??= (async () => {
         abort.abort();
+        this.reports.set(id, offline(modelFailure(Error(reason))));
         try { await closeRoom?.(); }
         finally {
           try { await port.close(); }
-          finally {
-            this.workers.delete(id);
-            this.reports.set(id, offline(modelFailure(Error(reason))));
-          }
+          finally { this.workers.delete(id); }
         }
       })();
       if (!active()) return await stop();

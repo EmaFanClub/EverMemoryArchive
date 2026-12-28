@@ -101,8 +101,9 @@ export async function studioEdit(
       const refusal = result.body as { ok?: boolean; success?: boolean } | undefined;
       if ((result.status ?? 200) >= 500 && refusal?.ok !== false && refusal?.success !== false)
         throw Error("Unconfirmed Studio edit");
-      if (!kind.success(result.status ?? 200, result.body)) return { result };
-      const change: StudioChange = { summary: kind.summary };
+      const summary = kind.summary(result.status ?? 200, result.body);
+      if (!summary) return { result };
+      const change: StudioChange = { summary };
       const output = result.body as { personaId?: string; persona?: {
         id: string; profile?: { owner?: string; displayName?: string } } };
       if (kind.action === "create" || kind.action === "import") {

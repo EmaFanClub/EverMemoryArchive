@@ -49,7 +49,8 @@ export async function startActor(home,binding,observe,active,report,fail,openSce
     l.emit(l.clock());
   } catch(e) {
     await l?.close();
-    throw Error(e.message==="busy"?"busy":"storage");
+    if (e?.message==="Child IPC disconnected" || e?.message==="HD0 disconnected") throw Error("disconnected");
+    throw Error(["busy","invalid_binding","disconnected"].includes(e?.message)?e.message:"storage");
   }
   l.start(fail);
   const live=()=>!l.closed && active();

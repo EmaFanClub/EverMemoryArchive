@@ -879,7 +879,8 @@ async function postWorldConfig(body: Record<string, unknown>) {
     body: JSON.stringify(body),
   }, standalone ? "manual" : undefined);
   const data = await res.json();
-  if (!res.ok || data.success !== true) throw new Error(data.error || data.message || "世界配置未确认");
+  if (!res.ok || (data.success !== true && !res.headers.get("X-Ema-Edit")))
+    throw new Error(data.error || data.message || "世界配置未确认");
   if (!standalone) finishEdit(scope?.signal, true);
   return data;
 }
@@ -959,7 +960,8 @@ export async function saveWorldConnector(connector: string, testConnection: bool
     delete worldState.draftByKey[connector];
     worldState.savingKey = null;
     worldState.expandedKey = null;
-    showToast(data.message || "配置已保存");
+    if (data.success === false) showError("QQ 配置已保存，网关未连接：" + (data.error || data.message || "请检查网关状态"));
+    else showToast(data.message || "配置已保存");
     await loadWorldConfig();
   } catch (err) {
     if (owner !== visit) return;

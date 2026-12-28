@@ -27,7 +27,7 @@ afterEach(async () => {
   rmSync(root, { recursive: true, force: true });
 });
 
-async function fixture() {
+async function fixture(open = openScene) {
   const cfg = ensureEmaGlobalConfig({ dataRoot: root });
   const role = join(cfg.personasDir, id), key = actorDigest(role), instance = crypto.randomUUID();
   const dir = join(dirname(cfg.configPath), "actors", id), owner = join(dir, "owner.json");
@@ -43,10 +43,10 @@ async function fixture() {
   await scene.close();
   const closeScene = vi.fn();
   host = new ActorHost(root, cfg, async (...args) => {
-    const live = await openScene(...args);
+    const live = await open(...args);
     return { ...live, close: async () => { closeScene(); await live.close(); } };
   });
-  return { dir, owner, instance, home, spaces, grant, source, closeScene };
+  return { dir, owner, instance, home, spaces, grant, source, closeScene, role };
 }
 
 it("only opens the explicit resident in place and drains Room before pausing the actor", async () => {
@@ -123,4 +123,48 @@ it("never opens Room while the previous writer still holds the lease", async () 
     expect(await host.setEnabled(id, true)).toEqual({ state: "offline", reason: "busy" });
     expect(openRoom).not.toHaveBeenCalled();
   } finally { previous.close(); }
+});
+
+it.each(["online", "paused", "replaced"])("drains a failed writer before explicit resume: %s", async outcome => {
+  let disconnect!: () => void;
+  const { owner, instance, closeScene, role } = await fixture((...args) => {
+    disconnect = args[3];
+    return openScene(...args);
+  });
+  write(owner, { instance, resident, enabled: true });
+  let release!: () => void;
+  const drain = new Promise<void>(resolve => { release = resolve; });
+  openRoom.mockResolvedValueOnce(() => drain);
+  await host.setEnabled(id, true);
+  const prior = host.port(id);
+  const fail = disconnect;
+  fail();
+  const during = host.status(id);
+  const resume = host.setEnabled(id, true);
+  try {
+    await vi.advanceTimersByTimeAsync(0);
+    expect(host.port(id)).toBeUndefined();
+    expect(closeScene).not.toHaveBeenCalled();
+    if (outcome === "paused") write(owner, { instance, resident, enabled: false });
+    if (outcome === "replaced") {
+      const replacement = crypto.randomUUID();
+      write(join(role, ".creation.json"), { registered: true, instance: replacement, syncResult: { personaId: id } });
+      write(owner, { instance: replacement, resident, enabled: true });
+    }
+  } finally { release(); }
+  const status = await resume;
+  expect(status).toMatchObject(outcome === "replaced" ? { state: "offline", reason: "invalid_binding" } : { state: outcome });
+  expect(during).toEqual({ state: "offline", reason: "disconnected" });
+  fail(); // A late callback from the old scene cannot close its replacement.
+  expect(!!host.port(id)).toBe(outcome === "online");
+  expect(host.port(id)).not.toBe(prior);
+  expect(closeScene).toHaveBeenCalledOnce();
+  expect(openRoom).toHaveBeenCalledTimes(outcome === "online" ? 2 : 1);
+});
+
+it("reports a failed World connection, not corrupt storage", async () => {
+  const { owner, instance } = await fixture(async () => { throw Error("Child IPC disconnected"); });
+  write(owner, { instance, resident, enabled: true });
+  expect(await host.setEnabled(id, true)).toEqual({ state: "offline", reason: "disconnected" });
+  expect(openRoom).not.toHaveBeenCalled();
 });
