@@ -31,7 +31,7 @@ import {
   updatePersonaAvatar,
   updatePersonaProfile,
 } from "./services/persona-store.js";
-import { ChatArchiveError, chatStore, enqueueCompanionTurn, ensureRegisteredPenguinAgent, getPersonaChatState, prepareWorldDelivery, resetPersonaChatState } from "./services/chat-session.js";
+import { ChatArchiveError, chatStore, enqueueCompanionTurn, ensureRegisteredPenguinAgent, readStudioChat, studioChat, prepareWorldDelivery, resetPersonaChatState } from "./services/chat-session.js";
 import { handleArchiveAndBackupRoute } from "./routes/archive-backup.js";
 import { handleWorldAndBudgetRoute } from "./routes/world-budget.js";
 
@@ -532,8 +532,7 @@ export async function handleWorkbenchRequest(
       if (!personaExists(safeId, personasDir)) {
         return { status: 404, body: { error: `Persona '${safeId}' not found.` } };
       }
-      const chat = getPersonaChatState(safeId, personasDir);
-      return { status: 200, body: { success: true, chat } };
+      return readStudioChat(safeId, personasDir, req.headers?.["if-none-match"]);
     } catch (err: unknown) {
       if (err instanceof ChatArchiveError) return { status: err.status, body: { error: err.message, code: err.code } };
       return { status: 400, body: { error: toErrorMessage(err) } };
@@ -599,7 +598,10 @@ export async function handleWorkbenchRequest(
           globalCfg,
         });
       };
-      if (body.turnId === undefined) return { status: 200, body: { success: true, ...await send() } };
+      if (body.turnId === undefined) {
+        const result = await send();
+        return { status: 200, body: { success: true, ...result, chat: studioChat(result.chat) } };
+      }
       if (typeof body.turnId !== "string" || body.room != null || typeof body.id !== "string" || !body.id.trim() ||
           typeof body.projectId !== "string" || !body.projectId)
         return { status: 400, body: { state: "invalid" } };
@@ -611,7 +613,7 @@ export async function handleWorkbenchRequest(
         const status = state === "invalid" ? 400 : state === "uncertain" ? 503 : state === "failed" ? 500 : 409;
         return { status, body: { state } };
       }
-      return { status: 200, body: { success: true, ...result, recovered: receipt.recovered } };
+      return { status: 200, body: { success: true, ...result, chat: result && studioChat(result.chat), recovered: receipt.recovered } };
     } catch (err: unknown) {
       if (err instanceof ChatArchiveError) return { status: err.status, body: { error: err.message, code: err.code } };
       const msg = toErrorMessage(err);

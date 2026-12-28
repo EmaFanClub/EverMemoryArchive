@@ -1,4 +1,4 @@
-import type { AmspRecord } from "@prismshadow/penguin-core";
+import type { AmspRecord, ErrorCode } from "@prismshadow/penguin-core";
 import type { TeacherRow } from "../workbenches/ema/ui/view.js";
 
 // Penguin's buildSkillsMessage(["ema-teacher"], text) prefix; the page SDK lacks /markers.
@@ -8,17 +8,36 @@ export const TEACHER_BRIEF_PREFIX = "[Ema 工坊已完成的修改，仅作参�
 export type TeacherRecord = AmspRecord;
 export type { TeacherRow };
 
+// Provider messages and legacy abort reasons can contain private data. Only localize stable codes.
+function problem(code: ErrorCode | undefined, interrupted: boolean) {
+  switch (code) {
+    case "auth": return "模型服务认证失败。请检查登录状态和授权设置后重试。";
+    case "denied": return "当前模型不可用。请检查模型名称和账号权限后重试。";
+    case "unsupported": return "当前模型不支持这项设置。请调整模型设置后重试。";
+    case "rejected": return "模型服务拒绝了这次请求。请检查消息内容和模型设置后重试。";
+    case "image_rejected": return "模型未接受图片。请改用文字重试。";
+    case "invalid_input": return "无法提交这条消息。请检查消息内容后重试。";
+    case "rate_limited": return "模型服务限流或额度不足。请检查额度，稍后重试。";
+    case "timeout": return "模型响应超时。请稍后重试。";
+    case "network": return "模型服务连接异常。请检查连接后重试。";
+    case "malformed": return "无法读取模型回复。请稍后重试。";
+    case "output_truncated": return "模型回复超出长度限制。请分步提问。";
+    case "max_turns": return "已达到本轮处理上限。请分步提问。";
+    default: return interrupted ? "本轮已中断。请检查模型服务的登录状态和设置后重试。" : "本轮未完成。请稍后重试。";
+  }
+}
+
 // SessionReader orders history and live records. A reset starts a fresh projection.
 export function teacherTranscript() {
   const rows: TeacherRow[] = [];
   const completed = new Set<string>();
-  const calls = new Map<string, { name: string; row: TeacherRow }>();
-  let running = false, compacting = false;
+  const calls = new Map<string, TeacherRow>();
+  let running = false, compacting = false, stopping = false;
   let draft: TeacherRow | undefined, answer: TeacherRow | undefined;
   let start = 0, request = -1, failure = "", turn = "";
   let input: string | undefined, brief: string | undefined, adjacent = false, answered = false;
 
-  function add(kind: TeacherRow["kind"], text: string) {
+  function add(kind: TeacherRow["kind"], text: string): TeacherRow {
     const row = { kind, text };
     rows.push(row);
     return row;
@@ -42,7 +61,7 @@ export function teacherTranscript() {
       }
     }
     answer = undefined;
-    for (const { name, row } of calls.values()) row.text = name + " · 结果未确认";
+    for (const row of calls.values()) row.tool = "结果未确认";
     calls.clear();
     if (status) add("status", status);
     else if (!rows.slice(start).some(r => r.kind !== "user" && r.text.trim())) add("status", "本轮没有回复");
@@ -59,7 +78,7 @@ export function teacherTranscript() {
       turn = timestamp;
       input = brief = undefined;
       adjacent = answered = false;
-      compacting = false;
+      compacting = stopping = false;
       request = -1;
       failure = "";
       return;
@@ -67,12 +86,13 @@ export function teacherTranscript() {
     if (!running) return;
     const second = adjacent;
     adjacent = false;
-    if (p.type === "abort") return finish("本轮已中断");
+    // Penguin also emits user_abort when the model stream itself ended as aborted.
+    if (p.type === "abort") return finish(stopping ? "本轮已停止。" : failure || problem(p.error_code, true));
     if (p.type === "task_end") return finish(failure);
     if (p.type === "compaction_begin") compacting = true;
     if (p.type === "compaction_end") {
       compacting = false;
-      if (p.status !== "completed") failure = "本轮未完成";
+      if (p.status !== "completed") failure = problem(p.error_code, p.status === "aborted");
     }
     if (compacting) return;
 
@@ -85,8 +105,12 @@ export function teacherTranscript() {
       answered = request >= 0 && p.status === "completed" && !!answer;
       // A rejected attempt, including its streamed text, is not the answer.
       if (p.status !== "completed") {
-        if (request >= 0) rows.length = request;
-        failure = p.status === "aborted" ? "本轮已中断" : "本轮未完成";
+        if (request >= 0) {
+          for (const [id, row] of calls) if (rows.includes(row, request)) calls.delete(id);
+          rows.length = request;
+        }
+        answer = undefined;
+        failure = problem(p.error_code, p.status === "aborted");
       }
       request = -1;
       clearDraft();
@@ -114,21 +138,26 @@ export function teacherTranscript() {
       draft = undefined;
     } else if (p.type === "tool_call") {
       answer = undefined;
-      const row = add("tool", p.name + " · 等待执行");
-      calls.set(p.tool_call_id, { name: p.name, row });
+      const row = add("tool", p.name);
+      row.tool = "等待执行";
+      calls.set(p.tool_call_id, row);
     } else if (p.type === "partial_tool_call_output" || p.type === "tool_call_output") {
       const call = calls.get(p.tool_call_id);
       if (!call) return;
-      if (p.type === "partial_tool_call_output") call.row.text = call.name + " · 执行中";
+      if (p.type === "partial_tool_call_output") call.tool = "执行中";
       else {
         // Legacy tool results predate status. An unfamiliar status is not a success.
-        const status = p.status === "fatal" ? "失败" : p.status === "aborted" ? "已中断" :
+        call.tool = p.status === "fatal" ? "失败" : p.status === "aborted" ? "已中断" :
           p.status === "completed" || p.status === undefined ? "已完成" : "结果未确认";
-        call.row.text = call.name + " · " + status;
         calls.delete(p.tool_call_id);
       }
     }
   }
 
-  return { rows, get running() { return running; }, accept, hasTurn: (id: string) => completed.has(id) };
+  return {
+    rows, accept, hasTurn: (id: string) => completed.has(id),
+    get running() { return running; },
+    get waiting() { return running && !draft && !answer && !calls.size && !failure; },
+    stopRequested() { if (running) stopping = true; },
+  };
 }

@@ -24,7 +24,9 @@ import {
   showStudioComment,
 } from "./sound-stage.js";
 
-let chatLoadSeq = 0;
+let chatRead: AbortController | undefined;
+let chatTimer: ReturnType<typeof setTimeout> | undefined;
+let chatTag: string | undefined;
 const pending = new Set<string>();
 // null is the management conversation, never an Actor id (even an id named "teacher").
 let composer: string | null | undefined;
@@ -74,7 +76,8 @@ export function fillTeacherDraft(text: string | undefined): void {
 export function switchComposer(next: string | null) {
   if (composer === next) return;
   studioView.renderReceipt();
-  ++chatLoadSeq;
+  stopChatRefresh();
+  chatTag = undefined;
   const input = textAreaById("use-chat-input");
   if (input) {
     if (composer !== undefined) drafts.set(composer, input.value);
@@ -92,19 +95,50 @@ export function switchComposer(next: string | null) {
   }
 }
 
+export function stopChatRefresh() {
+  clearTimeout(chatTimer);
+  chatRead?.abort();
+  chatRead = undefined;
+}
 
-export async function loadChatSession(personaId: string): Promise<void> {
-  const seq = ++chatLoadSeq;
+function viewing(id: string) {
+  return state.step === "use" && composer === id && state.currentId === id &&
+    document.visibilityState === "visible" && !pending.has(id);
+}
+
+function readLater(id: string) {
+  if (viewing(id)) chatTimer = setTimeout(() => void loadChatSession(id), 5000);
+}
+
+// One visible desk, one in-flight read. A validator belongs to its GET snapshot only.
+export async function loadChatSession(personaId = state.currentId): Promise<void> {
+  if (!viewing(personaId) || chatRead) return;
+  clearTimeout(chatTimer);
+  // A minimized workbench can keep its frame alive in a visible browser tab.
+  if (window.frameElement?.checkVisibility?.({ visibilityProperty: true }) === false) return readLater(personaId);
+  chatRead = new AbortController();
+  const { signal } = chatRead;
+  let repeat = true;
   try {
-    const res = await fetch(apiUrl(`persona/chat?id=${encodeURIComponent(personaId)}`));
+    const res = await fetch(apiUrl(`persona/chat?id=${encodeURIComponent(personaId)}`), {
+      signal, cache: "no-store", headers: chatTag ? { "If-None-Match": chatTag } : {},
+    });
+    if (res.status === 304) return;
+    repeat = res.status >= 500;
+    if (!res.ok) return;
     const data = await res.json();
-    if (seq !== chatLoadSeq || personaId !== state.currentId) return;
-    if (res.ok && data.chat) {
-      state.chat = data.chat;
-      renderUseChatStream();
-    }
+    if (signal.aborted || !viewing(personaId) || !data.chat) return;
+    chatTag = res.headers.get("ETag") ?? undefined;
+    repeat = !!chatTag; // Never poll full histories on an older host.
+    state.chat = data.chat;
+    renderUseChatStream("refresh");
   } catch {
-    // Non-fatal
+    // Keep the last snapshot on a transient failure.
+  } finally {
+    if (!signal.aborted) {
+      chatRead = undefined;
+      if (repeat) readLater(personaId);
+    }
   }
 }
 
@@ -114,17 +148,21 @@ function toggleOs(id: string) {
   renderUseChatStream();
 }
 
-export function renderUseChatStream(mode?: "clear") {
+export function renderUseChatStream(mode?: "clear" | "refresh") {
   const stream = document.getElementById("use-messages-stream");
   if (!stream) return;
   if (mode === "clear") return studioView.renderCompanionThread([], { id: "", name: "" }, toggleOs);
   if (state.step !== "use") return;
+  const follow = mode !== "refresh" || stream.scrollHeight - stream.clientHeight - stream.scrollTop < 48;
 
   const rows: CompanionRow[] = [];
   for (const m of state.chat?.messages ?? []) {
     const id = m.id ?? "";
     if (m.role === "user") {
-      rows.push({ kind: "user", id, text: m.text });
+      // Only the host's display label crosses into the view, never the external route or account.
+      rows.push(m.byline
+        ? { kind: "incoming", author: m.byline.name, source: m.byline.source, text: m.text }
+        : { kind: "user", id, text: m.text });
       continue;
     }
 
@@ -149,7 +187,7 @@ export function renderUseChatStream(mode?: "clear") {
     avatar: state.persona?.avatarDataUrl,
   }, toggleOs);
   connectStage(stream);
-  if (!editing() && !inspecting()) stream.scrollTop = stream.scrollHeight;
+  if (follow && !editing() && !inspecting()) stream.scrollTop = stream.scrollHeight;
 }
 
 let teacherDraftEpoch = 0;
@@ -203,7 +241,7 @@ export async function sendChatMessage(rawText: string): Promise<void> {
 async function submit(request: ChatRequest, retry: boolean) {
   const { id: targetId, message: text } = request;
   if (targetId !== state.currentId || state.step !== "use" || pending.has(targetId)) return;
-  ++chatLoadSeq;
+  stopChatRefresh();
   retryable.delete(targetId);
   pending.add(targetId);
   refreshSend(targetId);
@@ -223,7 +261,7 @@ async function submit(request: ChatRequest, retry: boolean) {
     renderUseChatStream();
   }
 
-  let unresolved = true;
+  let unresolved = true, failed = false;
   try {
     const res = await fetch(apiUrl("persona/chat"), {
       method: "POST",
@@ -240,13 +278,14 @@ async function submit(request: ChatRequest, retry: boolean) {
     if (!data.success || !data.chat) throw new Error("未收到有效回执。");
     unresolved = false;
     if (targetId !== state.currentId) return;
-    ++chatLoadSeq;
+    chatTag = undefined;
     state.chat = data.chat;
     if (state.step !== "use") return;
     renderUseChatStream();
     narrate?.(!data.recovered && data.reply?.text?.trim() ? data.reply : undefined);
     refreshCurrentSpending();
   } catch (err) {
+    failed = true;
     if (unresolved) retryable.set(targetId, request);
     if (targetId !== state.currentId) return;
     if (state.chat) state.chat.messages = state.chat.messages.filter(m => m.id !== temporary);
@@ -255,10 +294,11 @@ async function submit(request: ChatRequest, retry: boolean) {
     undoComment?.();
     renderUseChatStream();
     showError(unresolved ? "尚未确认上条消息。可核对并重试；直接发送将作为新消息。" : toErrorMessage(err));
-    void loadChatSession(targetId);
   } finally {
     pending.delete(targetId);
     if (composer === targetId) refreshSend(targetId);
+    if (failed) void loadChatSession(targetId);
+    else readLater(targetId);
   }
 }
 
@@ -268,7 +308,7 @@ export async function resetChatSession() {
   const { persona: targetId, signal } = scope;
   if (state.chatSending || pending.has(targetId)) return showError("请等当前回复结束再重置。");
   if (state.step === "use") leaveStage();
-  ++chatLoadSeq;
+  stopChatRefresh();
   pending.add(targetId);
   if (composer === targetId) refreshSend(targetId);
   try {
@@ -281,7 +321,7 @@ export async function resetChatSession() {
     if (!res.ok || !data.success || !data.chat) throw new Error(data.error || "未取得重置结果。");
     retryable.delete(targetId);
     if (signal.aborted || targetId !== state.currentId) return;
-    ++chatLoadSeq;
+    chatTag = undefined;
     state.osToggleIds.clear();
     state.chat = data.chat;
     if (state.step === "use") {
@@ -294,6 +334,7 @@ export async function resetChatSession() {
   } finally {
     pending.delete(targetId);
     if (composer === targetId) refreshSend(targetId);
+    readLater(targetId);
   }
 }
 

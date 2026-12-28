@@ -1,7 +1,8 @@
 import type { Pending } from "../workbenches/ema/ui/view.js";
 import { studioView } from "./view.js";
 
-export function teacherApprovals(sessionId: string, signal: AbortSignal, error: (message: string) => void) {
+export function teacherApprovals(sessionId: string, signal: AbortSignal, error: (message: string) => void,
+  onPending?: (pending: boolean) => void) {
   const url = "/api/sessions/" + encodeURIComponent(sessionId) + "/approvals";
   const sending = new Set<string>();
   let reading: AbortController | undefined, waiting = false;
@@ -9,6 +10,7 @@ export function teacherApprovals(sessionId: string, signal: AbortSignal, error: 
   signal.addEventListener("abort", () => { reading?.abort(); show([]); }, { once: true });
 
   function show(items: readonly Pending[]) {
+    if (!signal.aborted && !!current.length !== !!items.length) onPending?.(items.length > 0);
     current = items;
     studioView.renderApprovals(items, async (id, decision) => {
       if (signal.aborted || current !== items || sending.has(id) || !items.some(p => p.tool_call.tool_call_id === id)) return;

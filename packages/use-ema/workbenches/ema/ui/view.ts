@@ -13,7 +13,13 @@ export type StudioActions = {
   open(action: StudioAction, id?: string): void;
 };
 
-export type TeacherRow = { kind: "user" | "assistant" | "tool" | "status"; text: string; final?: true; turn?: string };
+export type TeacherRow = {
+  kind: "user" | "assistant" | "tool" | "status";
+  text: string;
+  final?: true;
+  turn?: string;
+  tool?: "等待执行" | "执行中" | "已完成" | "已中断" | "失败" | "结果未确认";
+};
 export type StudioTarget = { page: "create" | "voice" } | { page: "budget" | "persona"; id: string };
 export type StudioFields = Readonly<Record<string, string | number | boolean>>;
 export type StudioEdit = { action: StudioEditAction; persona?: string; fields: StudioFields };
@@ -38,7 +44,7 @@ export type Pending = {
 export type StudioView = {
   renderRoster(people: readonly Companion[], choose: (id: string) => void, openAll: () => void): void;
   renderReceipt(result?: StudioResult, previous?: boolean): void;
-  renderThread(rows: readonly TeacherRow[], link?: StudioLink, propose?: StudioPropose): void;
+  renderThread(rows: readonly TeacherRow[], link?: StudioLink, propose?: StudioPropose, waiting?: boolean): void;
   renderCompanionThread(
     rows: readonly CompanionRow[], actor: Pick<Companion, "id" | "name" | "avatar">, toggleOs: (id: string) => void,
   ): void;
@@ -48,7 +54,7 @@ export type StudioView = {
   ): void;
 };
 
-export type CompanionRow = {
+export type CompanionRow = { kind: "incoming"; author: string; source: string; text: string } | {
   kind: "user" | "companion";
   id: string;
   text: string;

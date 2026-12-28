@@ -149,7 +149,7 @@ export async function choosePersona(id: string) {
   closeCompanionDropdown();
   if (state.step === "use" && id === state.currentId) {
     cancelPersonaSelection();
-    closeEditor();
+    void loadChatSession(id);
     return;
   }
   if (await loadPersona(id) !== personaLoadSeq || state.currentId !== id) return;
@@ -554,4 +554,3 @@ export async function saveOrCreateIdentity() {
     if (!signal.aborted) button.disabled = false;
   }
 }
-

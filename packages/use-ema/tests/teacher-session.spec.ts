@@ -9,6 +9,7 @@ const key = "ema.studio.teacher.v1:";
 const chat = "/api/sessions/s1";
 const tasks = chat + "/tasks";
 const receiptsUrl = "/api/plugins/@penguinharness/use-ema/studio/receipts";
+const briefUrl = receiptsUrl + "?sessionId=s1&userId=u&brief=1";
 const session = { projectId: "default_project", agentId: "default_agent", sessionId: "s1", status: "idle" };
 
 async function host(saved?: string) {
@@ -24,6 +25,7 @@ async function host(saved?: string) {
     [agent + "/sessions", { session }],
     [chat, { session }],
     [receiptsUrl + "?userId=u", { receipts: [], count: 0, through: 0, summary: "" }],
+    [briefUrl, { receipts: [], count: 0, through: 0, summary: "" }],
     [tasks, { sessionId: "s1", queued: false }],
   ]);
   const api = vi.fn(async (url: string, init: RequestInit) => {
@@ -201,7 +203,7 @@ it("checks session ownership and installation concurrently, then resolves ambigu
 it("carries the server brief on one native task and waits for both its acceptance and its own completion", async () => {
   const h = await host("s1");
   const text = "\n\n上次改了什么？\n", summary = "2 项已完成：资料、语音。";
-  h.routes.set(receiptsUrl + "?userId=u", { receipts: [], count: 2, through: 9, summary });
+  h.routes.set(briefUrl, { receipts: [], count: 2, through: 9, summary });
   h.routes.set(receiptsUrl, { ok: true });
   let accept!: () => void;
   h.routes.set(tasks, new Promise(resolve => { accept = () => resolve({ sessionId: "s1" }); }));
@@ -212,17 +214,38 @@ it("carries the server brief on one native task and waits for both its acceptanc
   expect(h.writes()).toEqual([[tasks, { input: [
     { type: "text", text: buildSkillsMessage(["ema-teacher"], text) }, { type: "text", text: brief },
   ] }]]);
+  await h.acknowledgeTeacherBrief({ ...desk, userId: "other" }, brief);
   const completion = h.acknowledgeTeacherBrief(desk, brief);
   expect(h.writes()).toHaveLength(1);
   accept();
   await Promise.all([send, completion]);
   await h.acknowledgeTeacherBrief(desk, brief);
-  expect(h.writes().slice(1)).toEqual([[receiptsUrl, { action: "ack", through: 9, userId: "u" }]]);
+  expect(h.writes().slice(1)).toEqual([[receiptsUrl, { action: "ack", through: 9, userId: "u", sessionId: "s1" }]]);
+});
+
+it("finishes the previous ACK before reading the next brief without losing an intervening save", async () => {
+  const h = await host("s1"), ack = Promise.withResolvers<{ ok: boolean }>();
+  h.routes.set(briefUrl, { receipts: [], count: 1, through: 2, summary: "旧内容" });
+  h.routes.set(receiptsUrl, ack.promise);
+  const first = (await h.getTeacherSession(true))!;
+  await h.sendTeacherMessage(first, "第一次");
+  const brief = () => JSON.parse(String(h.api.mock.calls.at(-1)![1].body)).input[1].text;
+  const confirming = h.acknowledgeTeacherBrief(first, brief());
+  const second = h.getTeacherSession(true);
+  await vi.waitFor(() => expect(h.api.mock.calls.filter(([url]) => url === chat)).toHaveLength(2));
+  expect(h.api.mock.calls.filter(([url]) => url === briefUrl)).toHaveLength(1);
+  h.routes.set(briefUrl, { receipts: [], count: 1, through: 3, summary: "刚保存" });
+  ack.resolve({ ok: true });
+  await confirming;
+  await h.sendTeacherMessage((await second)!, "第二次");
+  expect(brief()).toContain("刚保存");
+  expect(brief()).not.toContain("旧内容");
+  expect(h.writes().map(([url]) => url)).toEqual([tasks, receiptsUrl, tasks]);
 });
 
 it("keeps unconfirmed changes on the server for the next send, without retrying a task", async () => {
   const h = await host("s1");
-  h.routes.set(receiptsUrl + "?userId=u", { receipts: [], count: 1, through: 2, summary: "修改资料" });
+  h.routes.set(briefUrl, { receipts: [], count: 1, through: 2, summary: "修改资料" });
   const desk = (await h.getTeacherSession(true))!;
   await h.sendTeacherMessage(desk, "这次呢？");
   const brief = JSON.parse(String(h.api.mock.calls.at(-1)![1].body)).input[1].text;
@@ -233,6 +256,18 @@ it("keeps unconfirmed changes on the server for the next send, without retrying 
   await h.sendTeacherMessage((await h.getTeacherSession(true))!, "下一次");
   expect(h.writes().map(([url]) => url)).toEqual([tasks, receiptsUrl, tasks]);
   expect(JSON.parse(String(h.api.mock.calls.at(-1)![1].body)).input[1].text).toBe(brief);
+});
+
+it("never forwards a concurrent brief for a retired conversation to its replacement", async () => {
+  const h = await host("s1");
+  h.routes.set(briefUrl, { receipts: [], count: 1, through: 2, summary: "旧会话称呼" });
+  h.routes.set(chat, { session: { ...session, archived: true } });
+  h.routes.set(agent + "/sessions", { session: { ...session, sessionId: "s2" } });
+  h.routes.set("/api/sessions/s2/tasks", Response.json({ sessionId: "s2" }, { status: 202 }));
+  await h.sendTeacherMessage((await h.getTeacherSession(true))!, "现在呢？");
+  expect(h.writes().at(-1)).toEqual(["/api/sessions/s2/tasks", {
+    input: [{ type: "text", text: buildSkillsMessage(["ema-teacher"], "现在呢？") }],
+  }]);
 });
 
 it("never redirects a reviewed proposal to a new namesake, including on a history replay", async () => {

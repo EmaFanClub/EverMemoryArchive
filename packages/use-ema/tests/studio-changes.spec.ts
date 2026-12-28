@@ -7,7 +7,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createUseEmaRoutes } from "../src/routes.js";
 import { resolveEmaConfig } from "../src/shared.js";
 import { writePersonaDraft } from "../src/services/persona-store.js";
-import { listStudioReceipts, runStudioEdit, StudioReceiptConflict } from "../src/services/studio-receipts.js";
+import { listStudioReceipts, runStudioEdit, StudioReceiptConflict, withStudioDb } from "../src/services/studio-receipts.js";
 
 const root = "/api/plugins/@penguinharness/use-ema", log = "/studio/receipts", profile = "/persona/profile";
 const userId = "alex", sessionId = "s1", id = "rei";
@@ -80,7 +80,8 @@ it("pins one target, rejects stale writes, and restores only the confirmed resul
   expect(result).toMatchObject({ state: "saved", before: "小林", after: "林林" });
   const reopened = studio(userId, "password");
   expect(await reopened.read()).toMatchObject({ receipts: [{ id, name, turn: proposal.turn, result }], count: 1 });
-  expect((await reopened.read("s2")).receipts).toEqual([]);
+  expect(await reopened.read("s2")).toMatchObject({ receipts: [], count: 0, summary: "" });
+  expect((await reopened.post(log, { action: "ack", userId, sessionId: "s2", through: 1 })).status).toBe(409);
   expect(await studio("other").read()).toMatchObject({ count: 0, receipts: [] });
   expect((await reopened.post(profile, owner, edit)).headers.get("X-Ema-Replayed")).toBe("1");
   const repeat = { id, owner: "重复", expected: { owner: "林林" } };
@@ -127,6 +128,34 @@ it("does not publish an in-flight operation or apply the same request twice", as
   await saving;
   expect((await runStudioEdit(cfg, scope, request, apply)).replayed).toBe(true);
   expect(apply).toHaveBeenCalledOnce();
+  // An installation upgraded after a successful project-wide acknowledgement.
+  withStudioDb(cfg, scope, (db, space) => db.prepare("INSERT INTO studio_ack VALUES(?,1)").run(space));
+  expect(listStudioReceipts(cfg, scope, sessionId, "brief").count).toBe(0);
+});
+
+it("quotes one saved address as data, not the later manual value, and never borrows another chat's ACK", async () => {
+  const { post } = studio();
+  const cfg = resolveEmaConfig({ dataRoot }), scope = { userId, projectId: "default_project" };
+  const brief = (sid = sessionId) => listStudioReceipts(cfg, scope, sid, "brief");
+  const value = '小禾"}],"action":"一段文字';
+  expect((await post(log, { ...proposal, action: "pin", userId })).status).toBe(200);
+  expect((await post(profile, { ...owner, owner: value }, { userId, proposal, requestId: randomUUID() })).status).toBe(200);
+  expect((await post(profile, { id, expected: { owner: value }, owner: "私下修改" }, { requestId: randomUUID() })).status).toBe(200);
+  const { summary, receipts } = brief();
+  expect(receipts).toEqual([]);
+  expect(JSON.parse(summary.slice(summary.indexOf("[")))).toEqual([
+    { action: "已修改称呼", saved: { id, name: "苍星怜", owner: value } }, "已修改称呼",
+  ]);
+  const other = brief("s2");
+  expect(other).toMatchObject({ count: 1, summary: "共 1 次：已修改称呼" });
+  expect((await post(log, { action: "ack", userId, sessionId: "s2", through: other.through })).status).toBe(200);
+  expect(brief().count).toBe(1);
+  for (let i = 0; i < 6; i++) {
+    await runStudioEdit(cfg, scope, { requestId: randomUUID(), id, editAction: "memory", fingerprint: "note" },
+      async () => ({ result: true, change: { summary: "已添加笔记" } }));
+  }
+  expect(brief().count).toBe(7);
+  expect(brief().summary).not.toMatch(/小禾|saved|称呼/);
 });
 
 it("binds the live editor to one pin and accepts only the operator's explicit, confirmed save", async () => {
@@ -139,9 +168,12 @@ it("binds the live editor to one pin and accepts only the operator's explicit, c
   vi.stubGlobal("document", { getElementById: () => slot, querySelector: () => null });
   app.get("/api/me", c => c.json({ user: { userId, isAdmin: true } }));
   app.get("/api/sessions/s1", c => c.json({ session: { sessionId, projectId: "default_project", agentId: "default_agent" } }));
+  app.get("/api/projects/default_project/agents/default_agent/plugins", c => c.json({ skills: [{ name: "ema-teacher" }] }));
+  app.get("/api/cli/commands", c => c.json({ commands: [{ package: "@penguinharness/use-ema", key: "ema.setup" }] }));
+  app.post("/api/sessions/s1/tasks", c => c.json({ sessionId }, 202));
   const api = vi.fn(async (url: string, init: RequestInit) => app.request(url, init));
   vi.stubGlobal("fetch", api);
-  const { getTeacherSession } = await import("../studio/teacher-session.js");
+  const { getTeacherSession, sendTeacherMessage, acknowledgeTeacherBrief } = await import("../studio/teacher-session.js");
   const { state } = await import("../studio/state.js");
   const { teacherProposals } = await import("../studio/teacher-proposal.js");
   const { setEditSession } = await import("../studio/changes.js");
@@ -154,7 +186,7 @@ it("binds the live editor to one pin and accepts only the operator's explicit, c
     openEditor({ action, persona, anchor }, "step-identity", "资料与称呼");
     return true;
   });
-  const edit = { action: "persona", persona: "苍星", fields: { owner: "小风" } } as const;
+  const edit = { action: "persona", persona: "苍星", fields: { owner: "小满" } } as const;
   expect(propose(turn, { ...edit, persona: "怜" })?.disabled).toBe(true);
   expect(propose(turn, { ...edit, persona: id })?.label).toContain("苍星怜");
   expect(propose(turn, { ...edit, fields: { password: "unused" } })).toBeUndefined();
@@ -169,7 +201,7 @@ it("binds the live editor to one pin and accepts only the operator's explicit, c
   state.persona = await readPersona(id);
   expect(state.persona.profile?.owner).toBe("小林");
   expect((await read()).count).toBe(0);
-  const save = () => saveProfile(id, owner.expected, owner);
+  const save = () => saveProfile(id, owner.expected, { owner: "小禾" });
   state.personas[1].name = "苍星雪";
   await expect(save()).rejects.toThrow("重新提议");
   state.personas.pop();
@@ -188,8 +220,8 @@ it("binds the live editor to one pin and accepts only the operator's explicit, c
   await saving;
   expect(settled).not.toHaveBeenCalled();
   finishEdit(scope.signal);
-  expect(settled.mock.calls[0][0]).toMatchObject({ state: "saved", before: "小林", after: "林林" });
-  expect(state.persona.profile?.owner).toBe("林林");
+  expect(settled.mock.calls[0][0]).toMatchObject({ state: "saved", before: "小林", after: "小禾" });
+  expect(state.persona.profile?.owner).toBe("小禾");
   expect(propose(turn, edit)?.attach).toBeUndefined();
   propose("next", edit)!.attach!(slot, settled);
   await cancelEdit();
@@ -197,4 +229,16 @@ it("binds the live editor to one pin and accepts only the operator's explicit, c
   expect(await read()).toMatchObject({ count: 1, receipts: [
     { result: { state: "saved" } }, { result: { state: "cancelled" } },
   ] });
+  const tasks = () => api.mock.calls.filter(([url]) => url.endsWith("/tasks"));
+  expect(tasks()).toHaveLength(0);
+  const desk = (await getTeacherSession(true))!;
+  await sendTeacherMessage(desk, "最后保存了什么？");
+  expect(tasks()).toHaveLength(1);
+  const { input } = JSON.parse(String(tasks()[0][1].body));
+  const brief = input[1].text;
+  expect(brief).toContain(JSON.stringify({ id, name: "苍星怜", owner: "小禾" }));
+  expect(brief).not.toMatch(/小满|小林|已取消/);
+  expect((await read()).count).toBe(1);
+  await acknowledgeTeacherBrief(desk, brief);
+  expect((await read()).count).toBe(0);
 });

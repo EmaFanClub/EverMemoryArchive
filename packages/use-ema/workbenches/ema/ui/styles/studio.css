@@ -82,6 +82,16 @@ img[src="./icon.svg"] {
   display:block; padding:.125rem .25rem .375rem; overflow-wrap:anywhere;
   font-size:var(--ui-text-small-size); color:var(--ui-fg-muted);
 }
+.teacher-typing {
+  display:flex; align-items:center; gap:.25rem;
+  color:var(--ui-fg-muted); font-size:var(--ui-text-small-size);
+}
+.teacher-typing [data-skeleton] {
+  width:.3125rem; height:.3125rem; border-radius:50%; background:currentColor;
+}
+.teacher-typing [data-skeleton]:nth-last-child(2) {animation-delay:.15s}
+.teacher-typing [data-skeleton]:last-child {animation-delay:.3s}
+.teacher-tool {align-self:flex-start; max-width:100%; color:var(--ui-fg-muted)}
 
 /* The same editor can be borrowed by a Markdown reply or opened from the menu. */
 .studio-edit-slot:empty, .studio-edit-slot:not(:empty) + .studio-opening {display:none}

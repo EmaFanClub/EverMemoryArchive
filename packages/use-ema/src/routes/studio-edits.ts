@@ -48,14 +48,15 @@ export function studioReceipts(req: WorkbenchRequest, cfg: EmaGlobalConfig, scop
       if ((userId !== undefined && userId !== scope.userId) ||
           (projectId !== undefined && projectId !== scope.projectId)) return denied();
       if (sessionId && !id(sessionId)) return invalid();
-      return { body: listStudioReceipts(cfg, scope, sessionId, req.query?.recent === "1") };
+      return { body: listStudioReceipts(cfg, scope, sessionId, req.query?.brief === "1" ? "brief" : req.query?.recent === "1") };
     }
     if (req.method !== "POST") return error(405, "GET or POST required.");
     const body = (req.body ?? {}) as Record<string, unknown>;
     if (body.userId !== scope.userId || (body.projectId !== undefined && body.projectId !== scope.projectId))
       return denied();
     if (body.action === "ack" && typeof body.through === "number") {
-      ackStudioReceipts(cfg, scope, body.through);
+      if (body.sessionId !== undefined && !id(body.sessionId)) return invalid();
+      ackStudioReceipts(cfg, scope, body.through, body.sessionId);
       return { body: { ok: true } };
     }
     if (body.action !== "pin" && body.action !== "cancel") return invalid();

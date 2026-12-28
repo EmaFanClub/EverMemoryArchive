@@ -110,4 +110,3 @@ export async function loadAvailableModels() {
   }
   await refresh();
 }
-

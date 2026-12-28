@@ -1,7 +1,7 @@
 import {
   A2uiBlock, type A2uiSpecOf, AgentAvatar, Button, FormBlock, GlyphIcon, ICONS, IconButton, Md,
   a2uiRendererFor, registerA2uiRenderer,
-  MessageBubble, MessageRow, StreamText, Text, TranscriptNote,
+  DisclosureRow, MessageBubble, MessageRow, Skeleton, StatusIcon, StreamText, Text, TranscriptNote, UserAvatar, Waiting,
 } from "@prismshadow/penguin-ui";
 import { createContext, isValidElement, memo, useContext, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
@@ -126,6 +126,18 @@ const components = {
   },
 };
 
+function ToolLog({ rows }: { rows: readonly TeacherRow[] }) {
+  const current = rows.find(r => r.tool === "执行中") ?? rows.find(r => r.tool === "等待执行");
+  const problem = rows.find(r => r.tool !== "已完成");
+  const name = current?.text === "read_file" ? "读取文件" : current?.text;
+  return <div className="teacher-tool">
+    <DisclosureRow icon={current ? <StatusIcon state={current.tool === "执行中" ? "running" : "waiting"} /> : null}
+      label={current?.tool ?? "工具记录"} trailing={name ?? problem?.tool}>
+      {rows.map(({ text, tool }, i) => <Text key={i} as="div" variant="small">{text} · {tool}</Text>)}
+    </DisclosureRow>
+  </div>;
+}
+
 const Row = memo(function Row({ kind, text, final, turn, link, propose }: TeacherRow & ReplyActions) {
   if (kind === "user") return <User text={text} />;
   if (kind === "assistant") {
@@ -137,7 +149,7 @@ const Row = memo(function Row({ kind, text, final, turn, link, propose }: Teache
         : reply}</div>
     </div>;
   }
-  return <TranscriptNote label={text} className={kind === "tool" ? "teacher-tool" : "teacher-event"} />;
+  return <TranscriptNote label={text} className="teacher-event" />;
 });
 
 export function followsTeacher(pane: HTMLElement, first = false): boolean {
@@ -145,15 +157,23 @@ export function followsTeacher(pane: HTMLElement, first = false): boolean {
     (first || pane.scrollHeight - pane.clientHeight - pane.scrollTop < 48);
 }
 
-export function renderThread(rows: readonly TeacherRow[], link?: StudioLink, propose?: StudioPropose): void {
+export function renderThread(rows: readonly TeacherRow[], link?: StudioLink, propose?: StudioPropose, waiting = false): void {
   const pane = document.getElementById("step-teacher")!, thread = document.getElementById("teacher-thread")!;
   const follow = followsTeacher(pane, !thread.firstChild);
   const target = root ??= createRoot(thread);
   // Rows mutate in place; pass their scalar values so only changed rows render.
-  const content = rows.map(({ kind, text, final, turn }, i) =>
-    <Row key={final && turn ? "turn:" + turn : i} kind={kind} text={text} final={final} turn={turn}
-      link={final ? link : undefined} propose={final ? propose : undefined} />);
-  const history = draw(target, content, () => renderThread(rows, link, propose));
+  const content: ReactNode[] = [];
+  for (let i = 0; i < rows.length;) {
+    const start = i, { kind, text, final, turn } = rows[i++];
+    if (kind === "tool") {
+      while (rows[i]?.kind === "tool") ++i;
+      content.push(<ToolLog key={start} rows={rows.slice(start, i)} />);
+    } else {
+      content.push(<Row key={final && turn ? "turn:" + turn : start} kind={kind} text={text} final={final} turn={turn}
+        link={final ? link : undefined} propose={final ? propose : undefined} />);
+    }
+  }
+  const history = draw(target, content, () => renderThread(rows, link, propose, waiting), waiting);
   if (pane.classList.contains("has-history") !== history) {
     pane.classList.toggle("has-history", history);
     const input = document.getElementById("use-chat-input") as HTMLTextAreaElement | null;
@@ -164,9 +184,15 @@ export function renderThread(rows: readonly TeacherRow[], link?: StudioLink, pro
 
 type CompanionProps = CompanionRow & { actorId: string; name: string; avatar?: string; toggleOs(id: string): void };
 
-const Companion = memo(function Companion({
-  kind, id, text, receipt, hasOs, os, voice, actorId, name, avatar, toggleOs,
-}: CompanionProps) {
+const Companion = memo(function Companion(props: CompanionProps) {
+  if (props.kind === "incoming") return <div className="msg-row incoming">
+    <UserAvatar userId={props.author} size={30} className="msg-avatar" />
+    <div className="msg-content">
+      <Text variant="label" className="msg-speaker">{props.source} · <bdi>{props.author}</bdi></Text>
+      <Body text={props.text} />
+    </div>
+  </div>;
+  const { kind, id, text, receipt, hasOs, os, voice, actorId, name, avatar, toggleOs } = props;
   if (kind === "user") return <User text={text} />;
   return <div className="msg-row companion">
     <AgentAvatar id={actorId} src={avatar} fallbackName={name} size={30} className="msg-avatar" />
@@ -193,7 +219,7 @@ export const renderCompanionThread: StudioView["renderCompanionThread"] = (rows,
   const avatar = actor.avatar?.startsWith("data:image/") ? actor.avatar : undefined;
   // An id can repeat across worlds. Pair it with the actor and its position in the thread.
   const content = rows.map((row, i) =>
-    <Companion key={actor.id + ":" + i + ":" + row.id} {...row}
+    <Companion key={actor.id + ":" + i + ":" + (row.kind === "incoming" ? row.kind : row.id)} {...row}
       actorId={actor.id} name={actor.name} avatar={avatar} toggleOs={toggleOs} />);
   draw(target, content, () => renderCompanionThread(rows, actor, toggleOs));
 };
@@ -202,13 +228,18 @@ export const renderCompanionThread: StudioView["renderCompanionThread"] = (rows,
 const receipts: { at: number; result: StudioResult; previous: boolean }[] = [];
 let active: { count: number; redraw(): void } | undefined;
 
-function draw(target: Root, content: ReactNode[], redraw: () => void) {
+function draw(target: Root, content: ReactNode[], redraw: () => void, waiting = false) {
   active = { count: content.length, redraw };
   // Insert after keying the real rows. Two edits at one boundary keep their original order.
   for (let i = receipts.length - 1; i >= 0; --i) {
     const { at, result, previous } = receipts[i];
     content.splice(at, 0, <Receipt key={"edit:" + i} result={result} previous={previous} />);
   }
+  // The temporary tail has no place in the transcript or in a manual receipt's row count.
+  if (waiting) content.push(<Waiting key="waiting" className="teacher-typing" label="等待 Ema 回复">
+    <span aria-hidden="true">Ema</span>
+    <Skeleton /><Skeleton /><Skeleton />
+  </Waiting>);
   flushSync(() => target.render(content));
   return content.length > 0;
 }

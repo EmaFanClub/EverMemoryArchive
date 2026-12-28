@@ -8,10 +8,11 @@ const validId = (id: unknown): id is string =>
 
 export type TeacherSession = { sessionId: string; userId: string; running?: boolean; lastActiveAt?: string };
 type Session = { sessionId: string; agentId: string; projectId: string; archived?: boolean; status?: string; client?: string; lastActiveAt?: string };
-type Brief = { text: string; through: number };
+type Brief = { text: string; through: number; sessionId?: string };
 type Owner = {
   userId: string; key: string; verified?: string; creating?: Promise<TeacherSession | undefined>;
   prepared?: Brief; pending?: Brief & { accepted: Promise<{ sessionId: string }> };
+  acknowledging?: Promise<void>;
 };
 type OwnerChanged = () => void;
 let owner: Owner | undefined;
@@ -87,14 +88,17 @@ function pinned(user: Owner) {
 
 async function resolve(user: Owner, create: boolean, notify?: OwnerChanged): Promise<TeacherSession | undefined> {
   const saved = pinned(user);
+  const id = validId(saved) ? saved : undefined;
   const [session, changes] = await Promise.all([
-    validId(saved) ? lookup(saved, notify) : undefined,
-    create ? readReceipts(undefined, user.userId).catch(() => undefined) : undefined,
+    id ? lookup(id, notify) : undefined,
+    create ? Promise.resolve(user.acknowledging)
+      .then(() => readReceipts(id, user.userId, id ? "brief" : false)).catch(() => undefined) : undefined,
     create ? checkInstallation(notify) : undefined,
   ]);
-  if (owner !== user) throw Error(changed);
-  if (create) user.prepared = changes?.count && changes.summary && changes.through > 0 ?
-    { through: changes.through, text: TEACHER_BRIEF_PREFIX + "截至第 " + changes.through + " 项：" + changes.summary } : undefined;
+  if (owner !== user || (create && pinned(user) !== saved)) throw Error(changed);
+  // A concurrent read for an archived session must never follow its replacement.
+  if (create) user.prepared = (!id || session) && changes?.count && changes.summary && changes.through > 0 ?
+    { sessionId: id, through: changes.through, text: TEACHER_BRIEF_PREFIX + "截至第 " + changes.through + " 项：" + changes.summary } : undefined;
   if (session) return bind(user, session, create);
   if (!create) return;
   const created = await request<{ session: Session }>(agent + "/sessions", notify, { client: "web" });
@@ -155,15 +159,15 @@ export async function teacherRunning(session: TeacherSession, notify?: OwnerChan
 
 // Live completion can beat the POST response. A replay or a 202 alone never advances the cursor.
 export async function acknowledgeTeacherBrief(session: TeacherSession, text: string) {
-  const pending = owner?.pending;
-  if (pending?.text !== text) return;
-  try {
-    const accepted = await pending.accepted;
-    const user = verifiedOwner(session);
-    if (accepted.sessionId !== session.sessionId || user.pending !== pending) return;
-    user.pending = undefined;
-    await ackReceipts(pending.through, session.userId);
-  } catch { /* The server keeps unacknowledged changes for the next natural message. */ }
+  const user = owner, pending = user?.pending;
+  if (user?.userId !== session.userId || pending?.text !== text || (pending.sessionId && pending.sessionId !== session.sessionId)) return;
+  user.pending = undefined;
+  // Reserve the ACK before awaiting acceptance so a fast follow-up cannot read a stale cursor.
+  user.acknowledging = pending.accepted.then(accepted => {
+    if (accepted.sessionId !== session.sessionId || verifiedOwner(session) !== user) return;
+    return ackReceipts(pending.through, session.userId, pending.sessionId);
+  }).catch(() => { /* Unacknowledged edits return on the next natural message. */ });
+  await user.acknowledging;
 }
 
 // Call immediately after getTeacherSession(true). A 202 accepts a task, not a reply.
@@ -172,6 +176,7 @@ export async function sendTeacherMessage(session: TeacherSession, text: string, 
   if (!text.trim()) throw Error("请先输入消息。");
   const brief = user.prepared;
   user.prepared = undefined;
+  if (brief?.sessionId && (brief.sessionId !== session.sessionId || pinned(user) !== brief.sessionId)) throw Error(changed);
   const input = [{ type: "text", text: TEACHER_SKILL_PREFIX + text }];
   if (brief) input.push({ type: "text", text: brief.text });
   const accepted = request<{ sessionId: string }>("/api/sessions/" + session.sessionId + "/tasks", notify, { input });

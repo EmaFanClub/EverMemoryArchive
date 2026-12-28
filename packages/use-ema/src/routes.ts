@@ -186,7 +186,8 @@ export function createUseEmaRoutes(deps: UseEmaRoutesDeps = {}): Hono {
 
     // A local fork supplies its live sink in Hono's per-request bindings.
     // SSH carries the same event and final receipt on its one authenticated POST.
-    const req = { method: c.req.method, path: route, query, body };
+    const tag = route === "/persona/chat" && c.req.method === "GET" && c.req.header("If-None-Match");
+    const req = { method: c.req.method, path: route, query, body, ...(tag && { headers: { "if-none-match": tag } }) };
     const invoke = async (onMotion?: (m: RoomMotion) => void): Promise<WorkbenchResponse> => {
       if (settings) {
         const response = voiceSetup(resolveEmaConfig(deps).configPath, req.method, body);
@@ -227,6 +228,7 @@ export function createUseEmaRoutes(deps: UseEmaRoutesDeps = {}): Hono {
         c.header(k, v);
       }
     }
+    if (res.status === 304) return c.body(null, 304);
     return c.json(res.body ?? {}, status);
   });
 

@@ -17,7 +17,9 @@ import {
   toggleCompanionDropdown,
 } from "./personas.js";
 import {
+  loadChatSession,
   renderUseChatStream,
+  stopChatRefresh,
   onTeacherRejected,
   resetChatSession,
   sendChatMessage,
@@ -223,6 +225,7 @@ document.addEventListener("DOMContentLoaded", async () => {
   void fetchPersonasList();
 
   window.addEventListener("pagehide", () => {
+    stopChatRefresh();
     cancelPersonaSelection();
     closeInspector();
     closeEditor(undefined, false);
@@ -232,7 +235,15 @@ document.addEventListener("DOMContentLoaded", async () => {
   window.addEventListener("pageshow", (e) => {
     if (!e.persisted) return;
     if (state.step === "teacher") syncTeacher(true);
-    if (state.step === "use") renderUseChatStream();
+    if (state.step === "use") {
+      renderUseChatStream("refresh");
+      void loadChatSession();
+    }
   });
-  document.addEventListener("visibilitychange", () => { if (document.hidden) stopSpeech(); });
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) {
+      stopChatRefresh();
+      stopSpeech();
+    } else void loadChatSession();
+  });
 }, { once: true });

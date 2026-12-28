@@ -59,28 +59,64 @@ it("shows only the main conversation and matches tool outcomes by call id", () =
     toolCall({ name: "设置", arguments: "private", toolCallId: "b" }),
     partialToolCallOutput({ eventType: "delta", toolCallId: "a", output: "private" }),
   ].forEach(view.accept);
-  expect(view.rows[1].text).toBe("查找 · 执行中");
+  expect(view.rows[1]).toEqual({ kind: "tool", text: "查找", tool: "执行中" });
+  expect(view.waiting).toBe(false);
   [toolCallOutput({ toolCallId: "b", status: "fatal", output: "成功" }),
     toolCallOutput({ toolCallId: "a", status: "completed", output: "失败", images: ["private"] }),
     toolCallOutput({ toolCallId: "unknown", status: "completed", output: "private" }),
     taskEnd()].forEach(view.accept);
   expect(view.rows).toEqual([
-    { kind: "user", text: "检查" }, { kind: "tool", text: "查找 · 已完成" },
-    { kind: "tool", text: "设置 · 失败" },
+    { kind: "user", text: "检查" }, { kind: "tool", text: "查找", tool: "已完成" },
+    { kind: "tool", text: "设置", tool: "失败" },
   ]);
   [taskBegin(), toolCall({ name: "发布", arguments: "private", toolCallId: "a" }),
     toolCallOutput({ toolCallId: "a", status: "aborted", output: "private" }), taskEnd()].forEach(view.accept);
-  expect(view.rows.at(-1)).toEqual({ kind: "tool", text: "发布 · 已中断" });
+  expect(view.rows.at(-1)).toEqual({ kind: "tool", text: "发布", tool: "已中断" });
 });
 
 it("drops discarded attempts and reports silent, failed and interrupted tasks once", () => {
   const view = teacherTranscript();
-  [taskBegin(), requestBegin(), assistantText("旧稿"), requestEnd("retryable", { retryInMs: 1 }),
-    requestBegin(), assistantText("重试"), requestEnd("completed"), taskEnd(),
+  [taskBegin(), requestBegin(), assistantText("旧稿"), toolCall({ name: "弃用", arguments: "{}", toolCallId: "c" }),
+    requestEnd("retryable", { errorCode: "timeout", retryInMs: 1 }), requestBegin()].forEach(view.accept);
+  expect(view.waiting).toBe(true);
+  view.accept(assistantText("重试"));
+  expect(view.waiting).toBe(false);
+  [requestEnd("completed"), taskEnd(),
     taskBegin(), taskEnd(), taskBegin(), requestBegin(), requestEnd("fatal", { errorMessage: "private" }),
     taskEnd(), taskBegin(), partialText("start", "未确认"), abortEvent(), taskEnd()].forEach(view.accept);
-  expect(view.rows.map(r => r.text)).toEqual(["重试", "本轮没有回复", "本轮未完成", "本轮已中断"]);
+  expect(view.rows[0].final).toBe(true);
+  expect(view.rows.map(r => r.text)).toEqual(["重试", "本轮没有回复", "本轮未完成。请稍后重试。", "本轮已中断。请检查模型服务的登录状态和设置后重试。"]);
   expect(view.running).toBe(false);
+});
+
+it("uses only the classified failure for a status note, even when an abort follows", () => {
+  for (const [errorCode, reason] of [
+    ["auth", "认证失败"], ["denied", "模型名称和账号权限"], ["rejected", "拒绝了这次请求"],
+    ["rate_limited", "限流"], ["timeout", "响应超时"],
+  ] as const) {
+    const view = teacherTranscript();
+    [taskBegin(), requestBegin(), assistantText("草稿"),
+      requestEnd("fatal", { errorCode, errorMessage: "private" })].forEach(view.accept);
+    expect(view.rows).toEqual([]);
+    if (errorCode === "auth") view.accept(abortEvent("user_abort", "private"));
+    view.accept(taskEnd());
+    expect(view.rows).toEqual([{ kind: "status", text: expect.stringContaining(reason) }]);
+    expect(view.rows[0].text).toContain("重试");
+    expect(view.rows[0].text).not.toMatch(/private|未登录/);
+  }
+});
+
+it("distinguishes a local stop from the same aborted request and user_abort on replay", () => {
+  const view = teacherTranscript();
+  for (const local of [true, false]) {
+    [taskBegin(), requestBegin(), partialText("start", "草稿")].forEach(view.accept);
+    if (local) view.stopRequested();
+    [requestEnd("aborted"), abortEvent("user_abort", "private"), taskEnd()].forEach(view.accept);
+  }
+  expect(view.rows).toEqual([
+    { kind: "status", text: "本轮已停止。" },
+    { kind: "status", text: "本轮已中断。请检查模型服务的登录状态和设置后重试。" },
+  ]);
 });
 
 it("binds Studio actions only to the successful main reply and its task start", () => {

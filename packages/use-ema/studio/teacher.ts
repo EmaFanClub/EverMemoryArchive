@@ -47,7 +47,7 @@ export function enterTeacher(refresh: () => void, openStudio: (target: StudioTar
   const stop = button("teacher-stop"), reconnect = button("teacher-reconnect");
   let left = false, busy = true, running = false, stopping = false;
   let warning = "", session: TeacherSession | undefined, sdk: PageSdk;
-  let detach = () => setEditSession(), refreshLinks = () => {};
+  let detach = () => setEditSession(), refreshLinks = () => {}, redraw = () => {};
   let fresh = "", restored = false;
   function restoreManual({ receipts }: ReceiptList) {
     if (left || restored) return;
@@ -69,7 +69,8 @@ export function enterTeacher(refresh: () => void, openStudio: (target: StudioTar
     send.disabled = busy || running || !reconnect.hidden;
     stop.hidden = !running || !reconnect.hidden;
     stop.disabled = stopping || busy;
-    status.textContent = warning || (stopping ? "正在停止…" : running ? "Ema 正在处理…" : busy ? "正在连接…" : "");
+    status.textContent = warning || (stopping ? "正在停止…" : "");
+    redraw();
   }
   function failed(error: unknown) {
     if (left) return;
@@ -103,7 +104,7 @@ export function enterTeacher(refresh: () => void, openStudio: (target: StudioTar
     running = !!next.running;
     const reader = sdk.followSession(next.sessionId), controller = new AbortController();
     const { signal } = controller;
-    let view = teacherTranscript(), frame = 0, checking = false;
+    let view = teacherTranscript(), frame = 0, checking = false, pendingApproval = false;
     const go = (target: StudioTarget) => { if (!signal.aborted) openStudio(target); };
     let link = studioLinks(go), propose: StudioPropose | undefined;
     async function proposals(source = view) {
@@ -118,9 +119,14 @@ export function enterTeacher(refresh: () => void, openStudio: (target: StudioTar
     function render() {
       frame ||= requestAnimationFrame(() => {
         frame = 0;
-        if (!signal.aborted) studioView.renderThread(view.rows, link, state.personasLoaded ? propose : undefined);
+        if (signal.aborted) return;
+        // Only the active task can be waiting. Neither opening a desk nor replaying old rows is a reply.
+        const waiting = running && !stopping && !pendingApproval && !warning &&
+          (view.waiting || (!view.running && sent?.sessionId === next.sessionId));
+        studioView.renderThread(view.rows, link, state.personasLoaded ? propose : undefined, waiting);
       });
     }
+    redraw = render;
     // The roster may finish loading after the first batch of history.
     refreshLinks = () => { if (!signal.aborted) { link = studioLinks(go); render(); } };
     detach = () => {
@@ -128,10 +134,13 @@ export function enterTeacher(refresh: () => void, openStudio: (target: StudioTar
       controller.abort();
       reader.close();
       cancelAnimationFrame(frame);
+      redraw = () => {};
+      if (!left) studioView.renderThread(view.rows);
       detach = () => {};
     };
     void proposals();
-    const approvals = teacherApprovals(next.sessionId, signal, msg => { warning = msg; controls(); });
+    const approvals = teacherApprovals(next.sessionId, signal, msg => { warning = msg; controls(); },
+      pending => { pendingApproval = pending; render(); });
     function finish() {
       running = stopping = false;
       approvals();
@@ -153,6 +162,7 @@ export function enterTeacher(refresh: () => void, openStudio: (target: StudioTar
     }
     reader.on("event", ({ record, source }) => {
       if (signal.aborted) return;
+      if (source === "live" && stopping) view.stopRequested();
       const completed = view.accept(record);
       if (completed && source === "live") {
         fresh = completed.turn;
@@ -214,6 +224,7 @@ export function enterTeacher(refresh: () => void, openStudio: (target: StudioTar
       if (next.running || running) { running = true; return; }
       running = true; // Never let a late 202 overwrite an already delivered task_end.
       sent = { sessionId: next.sessionId, text, after: Date.parse(next.lastActiveAt ?? ""), accepted: false };
+      controls();
       const result = await sendTeacherMessage(next, text, discard);
       reject = undefined;
       if (left) return;

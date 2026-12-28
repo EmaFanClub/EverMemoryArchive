@@ -28,11 +28,11 @@ async function records(query: string, body?: object) {
   return res.json();
 }
 
-export async function readReceipts(sessionId?: string, userId?: string, recent = false): Promise<ReceiptList> {
+export async function readReceipts(sessionId?: string, userId?: string, mode: boolean | "brief" = false): Promise<ReceiptList> {
   const query = new URLSearchParams();
   if (sessionId) query.set("sessionId", sessionId);
   if (userId) query.set("userId", userId);
-  if (recent) query.set("recent", "1");
+  if (mode) query.set(mode === "brief" ? "brief" : "recent", "1");
   const data = await records(query.size ? "?" + query : "");
   if (!Array.isArray(data?.receipts) || typeof data.summary !== "string" ||
       !Number.isSafeInteger(data.count) || !Number.isSafeInteger(data.through)) throw Error(unavailable);
@@ -49,8 +49,8 @@ async function decide(action: "pin" | "cancel", key: ReceiptKey): Promise<Receip
 }
 export const pinReceipt = (key: ReceiptKey) => decide("pin", key);
 export const cancelReceipt = (key: ReceiptKey) => decide("cancel", key);
-export async function ackReceipts(through: number, userId: string): Promise<void> {
-  if (!(await records("", { action: "ack", through, userId }))?.ok) throw Error(unavailable);
+export async function ackReceipts(through: number, userId: string, sessionId?: string): Promise<void> {
+  if (!(await records("", { action: "ack", through, userId, sessionId }))?.ok) throw Error(unavailable);
 }
 
 // This is the controller's real mutation. Only its server-side handler can

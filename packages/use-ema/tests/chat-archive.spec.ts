@@ -29,7 +29,7 @@ function fixture(host?:WorkbenchHost){
   writeFileSync(join(dir,"persona.toml"),'[persona]\nid="sample"\n');
   const app=createUseEmaRoutes({host,appDataDir:root,configPath:join(root,"config.toml"),personasDir});
   const url="/api/plugins/@penguinharness/use-ema/persona/chat";
-  const get=()=>app.request(url+"?id="+id);
+  const get=(tag?:string)=>app.request(url+"?id="+id,{headers:tag?{"If-None-Match":tag}:{}});
   const post=(patch:object,suffix="")=>app.request(url+suffix,{method:"POST",headers:{"content-type":"application/json"},
     body:JSON.stringify({id,...patch})});
   return {id,dir,get,post,personasDir,store:chatStore(dir),file:join(dir,"chat-session.json"), read:()=>getPersonaChatState(id,personasDir)};
@@ -479,4 +479,74 @@ it("follows the current project's model without making chat depend on a price",a
     expect(catalog).not.toHaveBeenCalled();
     expect(await chat("empty_project")).toMatchObject({modelId:"catalog"});
   } finally {vi.unstubAllGlobals();}
+});
+
+describe("Studio chat refresh",()=>{
+  it("keeps a stable greeting without creating an archive; detects a replacement legacy log",async()=>{
+    const f=fixture(), first=await f.get(), tag=first.headers.get("etag")!;
+    expect(first.status).toBe(200);
+    expect(tag).toMatch(/^W\/"[a-f0-9]{64}"$/);
+    expect((await f.get(tag)).status).toBe(304);
+    expect(existsSync(f.store.file)).toBe(false);
+    const log=f.read();
+    log.messages[0].text="before";
+    writeFileSync(f.file,JSON.stringify(log));
+    const legacy=await f.get(tag), previous=legacy.headers.get("etag")!;
+    expect(legacy.status).toBe(200);
+    expect((await f.get(previous)).status).toBe(304);
+    log.messages[0].text="after!";
+    writeFileSync(f.file,JSON.stringify(log));
+    expect(await (await f.get(previous)).json()).toMatchObject({chat:log});
+    expect(existsSync(f.store.file)).toBe(false);
+  });
+
+  it("skips message reads on 304 but detects equal-time ACKs and same-size resets",async()=>{
+    const f=fixture(), at=Date.now(), post=prepareQQDelivery(f.dir,"qqbot:group:sample");
+    post(true,at,"a","first");
+    const tag=(await f.get()).headers.get("etag")!;
+    const sql=vi.spyOn(DatabaseSync.prototype,"prepare");
+    try {
+      const response=await f.get(tag);
+      expect(response.status).toBe(304);
+      expect(response.headers.get("etag")).toBe(tag);
+      expect(await response.text()).toBe("");
+      expect(sql.mock.calls.flat().join(" ")).not.toMatch(/group_concat|select seq,body/i);
+    } finally {sql.mockRestore();}
+    post(true,at,"b","second");
+    const changed=await f.get(tag), latest=changed.headers.get("etag")!;
+    expect(await changed.json()).toMatchObject({chat:{messages:[{text:"first"},{text:"second"}]}});
+    f.store.reset({...f.read(),resetId:randomUUID()});
+    const reset=await f.get(latest);
+    expect(reset.status).toBe(200);
+    f.store.claim(actorDigest("key"),actorDigest("fp"));
+    expect((await f.get(reset.headers.get("etag")!)).status).toBe(304);
+  });
+
+  it("labels outside speakers on read, send and retry, never in the saved log",async()=>{
+    const f=fixture({
+      async createSession(){return {sessionId:"local"};},
+      async run(sessionId){return {sessionId,queued:true};},
+      async sessionResult(){return {status:"completed",text:"",error:null};},
+    });
+    const log=f.read();
+    const visitor={role:"user" as const,speaker:"player",text:"test",at:log.updatedAt};
+    log.messages=[
+      {...visitor,id:"1",world:"qqbot",channel:"qqbot:group:x",senderId:"123",senderName:"小北"},
+      {...visitor,id:"2",world:"qqbot",channel:"qqbot:c2c:y",senderId:"obs:456",senderName:"456"},
+      {...visitor,id:"3",world:"qqbot",senderName:"obs:123456"},
+      {...visitor,id:"4",world:"hd0",channel:"hd0:room",senderId:"player"},
+      {...visitor,id:"5",world:"studio",channel:"studio:chat",senderId:"player"},
+    ];
+    writeFileSync(f.file,JSON.stringify(log));
+    const request={message:"你好",turnId:randomUUID(),projectId:"default_project"};
+    for(const response of [await f.get(),await f.post(request),await f.post(request)]){
+      expect(response.status).toBe(200);
+      const {chat}=await response.json();
+      expect(chat.messages[0].byline).toEqual({name:"小北",source:"QQ 群聊"});
+      expect(chat.messages[1].byline).toEqual({name:expect.stringMatching(/^访客·[a-f0-9]{8}$/),source:"QQ 私聊"});
+      expect(chat.messages[2].byline).toEqual({name:"对方",source:"QQ"});
+      for(const line of chat.messages.slice(3))expect(line).not.toHaveProperty("byline");
+    }
+    expect(f.read().messages.slice(0,5)).toEqual(log.messages);
+  });
 });
