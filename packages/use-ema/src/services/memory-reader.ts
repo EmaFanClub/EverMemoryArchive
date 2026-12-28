@@ -30,13 +30,15 @@ type Forecast = {
   next?: Association;
   draining?: Promise<void>;
   flight?: Promise<void>;
-  reading?: { input:string; limit:AbortSignal };
+  reading?: { input:string; limit:AbortSignal; job:Association };
   question?: Promise<string>;
   cancel: AbortController;
 };
 const owner = (session?:ActorSession) => session && session.id+":"+session.binding;
-const deadline = (slot:Forecast, signal?:AbortSignal) =>
-  AbortSignal.any([slot.cancel.signal,AbortSignal.timeout(8000),...(signal ? [signal] : [])]);
+function deadline(slot:Forecast, signal?:AbortSignal) {
+  const clock=AbortSignal.timeout(8000);
+  return {clock,limit:AbortSignal.any([slot.cancel.signal,clock,...(signal ? [signal] : [])])};
+}
 
 async function associate(slot:Forecast, job:Association) {
   const store=chatStore(job.directory), life=slot.cancel.signal;
@@ -55,7 +57,7 @@ async function associate(slot:Forecast, job:Association) {
     }
   };
   const positions=await job.plan((...args)=>{
-    slot.reading={input:signature(args),limit:deadline(slot,job.signal)};
+    slot.reading={input:signature(args),limit:deadline(slot,job.signal).limit,job};
     return job.request(slot.reading.limit,validate,job.trigger,...args);
   });
   if (!positions.length || !slot.reading || slot.reading.limit.aborted) return;
@@ -184,30 +186,28 @@ export function memoryReader(readers:MemoryReaders, dataRoot:string, cfg:EmaGlob
       input=signature(args);
       slot.next=undefined;
       if (ready?.input===input) return JSON.stringify(ready.positions);
-      const limit=deadline(slot,signal);
-      // An expired prediction cannot supplement another question. Keep its
-      // flight for settlement and same-input serialization, not for this wait.
+      const {clock,limit}=deadline(slot,signal);
+      // A failed observation or expired prediction cannot contribute a result.
+      // Its stream still owns the charge, and cannot be sent a second time.
       const {reading,flight}=slot, same=reading?.input===input;
-      const until=reading && !same ? AbortSignal.any([limit,reading.limit]) : limit;
-      const join=reading && flight && Promise.race([flight,aborted(until,flight)]);
+      const join=reading && flight && reading.job.state!=="failed" &&
+        Promise.race([flight,aborted(AbortSignal.any([limit,reading.limit]),flight)]);
       if (same) {
         await join;
-        // A failed, empty or cancelled prediction cannot answer this turn.
         if (!limit.aborted && slot.selection?.input===input) return JSON.stringify(slot.selection.positions);
+        if (slot.flight===flight) return "";
       }
       if (limit.aborted || slot.question) return "";
       // One admitted foreground question can overlap the already-started
       // background read. A queued prediction cannot start a third request.
       const cover=direct && ((bytes:number)=>complete=direct(bytes));
-      const question=slot.question=request(limit,validate,"user_request",...args,cover).catch(()=>"");
-      try {
-        const answer=await question;
-        // A complete cold view already contains the eligible originals.
-        // Leave a still-running prediction to settle on its own clock.
-        if (!complete) await join;
-        return answer;
-      }
-      finally { slot.question=undefined; drain(slot); }
+      const question=slot.question=request(limit,validate,"user_request",...args,cover).catch(()=>"")
+        .finally(()=>{ slot.question=undefined; drain(slot); });
+      // Preflight cancellation still drains usage, up to this same deadline.
+      const answer=await Promise.race([question,aborted(clock,question)]);
+      // A complete cold view already contains the eligible originals.
+      if (!complete) await join;
+      return answer ?? "";
     };
     const letter=memoryCue(conversation(batch));
     // Incoming lines have speakers and bodies, but no committed positions yet.

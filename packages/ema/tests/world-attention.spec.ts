@@ -33,3 +33,51 @@ it("consumes only the submitted prefix, including for a second sip at the same t
   sip.consume();
   expect(p.sample(2,scope,[],[]).rows).toHaveLength(1);
 });
+
+it("limits the view to four fields without evicting a pending reversal", () => {
+  const p = new Perception();
+  const sample = (now:number)=>p.sample(now,scope,[],[]);
+  for (const field of ["guestPlate","residentPlate"])
+    p.add({fixture:"dishes",field,before:0,after:1},1001,1);
+  p.add(level(2,1),1002);
+  p.add({fixture:"cooler",field:"power",before:0,after:1},1003);
+  const pending = sample(1005);
+  p.add(level(1,2),1006);
+  p.add({fixture:"curtain",field:"position",before:0,after:1},1007);
+  expect(sample(1007).rows.map(r=>r.object)).toEqual(["dishes","dishes","cooler","curtain"]);
+  pending.consume();
+  expect(sample(1008)).toMatchObject({kind:"group",expiresAt:1051,rows:[
+    {object:"lamp",before:1,after:2,count:1},{object:"curtain",count:1},
+  ]});
+  expect(sample(1052).rows).toEqual([]);
+});
+
+it("keeps a reversal after the sampled prefix is admitted, never after abandonment or revocation", () => {
+  const p = new Perception();
+  const sample = (now:number)=>p.sample(now,scope,[],[]);
+  p.add(level(2,1),1);
+  const pending = sample(4);
+  p.add(level(1,2),5);
+  expect(sample(5).rows).toEqual([]);
+  pending.consume();
+  expect(sample(6)).toMatchObject({kind:"none",expiresAt:50,
+    rows:[{object:"lamp",before:1,after:2,count:1}]});
+  expect(sample(50).rows).toEqual([]);
+
+  p.add(level(2,1),51);
+  const abandoned = sample(52);
+  p.add(level(1,2),53);
+  expect(sample(96).rows).toEqual([]); // Expiring the first write must not revive the second.
+  p.clear();
+  p.add(level(2,1),97);
+  abandoned.consume();
+  expect(sample(98).rows).toMatchObject([{before:2,after:1,count:1}]);
+
+  const dimmed = sample(98);
+  p.add(level(1,2),99);
+  p.add(level(2,1),99);
+  p.add(level(1,0),99);
+  dimmed.consume();
+  dimmed.consume();
+  expect(sample(100).rows).toMatchObject([{before:1,after:0,count:1}]);
+});

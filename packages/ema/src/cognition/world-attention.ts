@@ -33,12 +33,13 @@ export interface AttentionOpportunity {
 
 const id = (v:unknown):v is string => typeof v==="string" && v.length>0 && v.length<=128;
 const spans = {delivery:7200, concern:86400, experience:21600} as const;
+const maxFields = 16;
 
 export function evaluateWorldAttention(s: AttentionSample): AttentionOpportunity {
   const none:AttentionOpportunity = {kind:"none",links:[]};
   if (!s || !id(s.actor) || !id(s.world) || !Number.isFinite(s.now) ||
       !Number.isSafeInteger(s.changes) || s.changes<1 ||
-      !Array.isArray(s.observed) || !s.observed.length || s.observed.length>16 ||
+      !Array.isArray(s.observed) || !s.observed.length || s.observed.length>maxFields ||
       !Array.isArray(s.evidence) || !Array.isArray(s.spent)) return none;
   const links:AttentionLink[]=[];
   for (const e of s.evidence.slice(0,32)) {
@@ -62,7 +63,7 @@ export interface VisibleChange {
   delivery?: {instance: string; since: number} | null;
 }
 type Revision = number | symbol;
-type Write = VisibleChange & { at: number; serial: Revision };
+type Write = VisibleChange & { at: number; serial: Revision; reverted?: boolean };
 
 export class Perception {
   private readonly facts = new Map<string,Write[]>();
@@ -71,13 +72,18 @@ export class Perception {
     this.facts.clear();
   }
 
-  // A write can expire or be consumed independently of later writes, even
-  // on the same field. Keep only the bounded, continuous, unobserved suffix.
-  private keep(key:string, writes:Write[]) {
-    const last = writes.at(-1);
-    if (!last || writes[0].before === last.after &&
-        !(last.consumable && writes.some(w=>w.before > last.after))) this.facts.delete(key);
-    else this.facts.set(key,writes);
+  // Hide a round trip, but keep its cut point until a pending observation
+  // is admitted. Expiry alone must never make cancelled writes visible.
+  private keep(key:string, writes:Write[], rebase=false) {
+    if (!writes.length) { this.facts.delete(key); return; }
+    const run = rebase ? writes : writes.filter(w=>!w.reverted);
+    let peak=-Infinity, cut=0;
+    for (const [i,w] of run.entries()) {
+      peak=Math.max(peak,w.before);
+      if (w.after===run[0].before && !(w.consumable && peak>w.after)) cut=i+1;
+    }
+    run.forEach((w,i)=>{ w.reverted=i<cut; });
+    this.facts.set(key,writes);
   }
 
   private expire(now:number) {
@@ -97,7 +103,7 @@ export class Perception {
     writes.push({...delta,at:now,serial});
     this.facts.delete(key);
     this.keep(key,writes);
-    if (this.facts.size > 4) this.facts.delete(this.facts.keys().next().value!);
+    if (this.facts.size > maxFields) this.facts.delete(this.facts.keys().next().value!);
     return true;
   }
 
@@ -106,12 +112,13 @@ export class Perception {
     const rows = [], observed = [], revisions = new Set<Revision>();
     const refs: AttentionEvidence[] = [], seen = new Set<Write>();
     let expiresAt = Infinity, last = -Infinity;
-    for (const writes of this.facts.values()) {
+    const visible = [...this.facts.values()].map(run=>run.filter(w=>!w.reverted));
+    for (const writes of visible.filter(run=>run.length).slice(-4)) {
+      seen.add(writes.at(-1)!);
       const {fixture:target,field,before,at} = writes[0];
       const {after,at:latest} = writes.at(-1)!;
       let delivery: VisibleChange["delivery"], peak = before;
       for (const w of writes) {
-        seen.add(w);
         revisions.add(w.serial);
         peak = Math.max(peak,w.after);
         if (w.delivery !== undefined) delivery = w.delivery;
@@ -129,7 +136,10 @@ export class Perception {
     for (const ref of matched) expiresAt = Math.min(expiresAt,ref.until,ref.since+spans[ref.kind]);
     // Never clear a later observation or another visit, even at the same timestamp.
     const consume = () => {
-      for (const [key,writes] of this.facts) this.keep(key,writes.filter(w=>!seen.has(w)));
+      for (const [key,writes] of this.facts) {
+        const end = writes.findIndex(w=>seen.has(w));
+        if (end >= 0) this.keep(key,writes.slice(end+1),true);
+      }
     };
     return {rows, kind, at:kind === "none" ? Infinity : last+2, expiresAt, links:matched, consume};
   }

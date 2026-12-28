@@ -61,16 +61,16 @@
 
 **先前想到的，不一定就是这次问的。** 怜可能已想到「秋游改去白鹭湖」。你问「从哪站上车？」时，关键的是[「下次改从柳桥站上车」](../../packages/use-ema/tests/actor-observation.spec.ts#L967)。近 30 天有缺口时，宿主先核对角色的逻辑会话和绑定。只有它们没变，且[选取指令、完整目录、线索都相同](../../packages/use-ema/tests/actor-observation.spec.ts#L1043)，才可以复用同一次选取。即便来信一字不变，目录里多了一句更正，也不能照用上次的选择。
 
-- **输入相同。** 已有有效结果就直接用；还在选就等这一份。先前的选取失败或没有选中原话，时限内仍能按本次来信选一次。
+- **输入相同。** 已有有效结果就直接用；还在选且结果仍可用，就等这一份。先前的请求已经结束，但失败或没有选中原话，时限内仍能按本次来信选一次。若发起联想的观察已失败，或那次选取已超时，[前台不等它结算，也不重复发送尚未结束的同一请求](../../packages/use-ema/tests/memory-reader.spec.ts)。
 - **输入不同。** 确实发出本轮选取请求时，它和先前的联想可以并行。只要那份联想仍有效，前台就会在时限内等它；若它已超时或被撤销，本轮仍获准、输入也已备齐，就不必等它结算用量。本轮有选中的原话，就[优先放进上文](../../packages/ema/tests/actor-turn.spec.ts#L573)。先前的联想只用余量，不挤掉本轮原话和已保留的对话，但仍可能带入无关的话。**本轮没选到时，[只有最近一份后台结果](../../packages/use-ema/tests/actor-observation.spec.ts#L1083)可以代替它。** 重建会话时，这份结果按下述时间范围取舍，可能替换较早的对话。更早的联想仍只用余量。
 
 **后台选好后不唤醒角色。** 发起联想的观察须成功提交，结果才能留给后续回合。宿主暂存用来核对输入的指纹和原话位置。[后续的交谈或观察](../../packages/use-ema/tests/actor-observation.spec.ts#L1126)用 [`recollect`](../../packages/ema/src/cognition/memory-association.ts) 按新快照和当前现场重取原话。没有新线索，不再发起选取，仍能用已有结果。
 
 **能补入多少原话，取决于每条原话的时间和本轮的余量。** 对每份结果，[`fitRecollection`](../../packages/ema/src/cognition/memory-association.ts) [先尝试近 30 天的原话](../../packages/ema/tests/actor-turn.spec.ts#L552)，再尝试更早的。各组内按模型给出的次序取舍，最后按入档顺序呈现。复用会话时，只用新增对话和迟到回执留下的余量。重建时，近 30 天的原话可以替换 72 小时以前的交谈；[更早的原话](../../packages/ema/tests/actor-turn.spec.ts#L532)只能替换 30 天以前的交谈。两者都不占用已留给活动回执的篇幅。[一条也放不下](../../packages/ema/tests/actor-turn.spec.ts#L627)时，原有上文不变。
 
-使用 Penguin 传输和默认项目时，[角色配置](../NATIVE.md)中的 `memory = "actor"` 才启用[这项选择](../../packages/use-ema/src/services/actor-context.ts#L188)，默认的 `standard` 不启用。线索来自[文字来信](../../packages/use-ema/src/services/memory-reader.ts#L124)或[注意力选中的变化](attention.md#提交与消费)。一次性取景、图片、[迟到的附件](../../packages/use-ema/tests/actor-observation.spec.ts#L1292)不发起选择。
+使用 Penguin 传输和默认项目时，[角色配置](../NATIVE.md)中的 `memory = "actor"` 才启用[这项选择](../../packages/use-ema/src/services/actor-context.ts#L188)，默认的 `standard` 不启用。线索来自[文字来信](../../packages/use-ema/src/services/memory-reader.ts#L126)或[注意力选中的变化](attention.md#提交与消费)。一次性取景、图片、[迟到的附件](../../packages/use-ema/tests/actor-observation.spec.ts#L1292)不发起选择。
 
-[`memoryReader`](../../packages/use-ema/src/services/memory-reader.ts) 使用同一模型，不带私语或工具，只接受目录里的位置。没有来信，现场变化也可能增加一次模型调用，用量单列为 `memory_recall`。同一宿主上，每个角色[后台一次只选一份](../../packages/use-ema/tests/actor-observation.spec.ts#L1178)，忙时仅保留最新待办。前台最多另选一次，不等排队中的待办。等待已经开始的联想和本轮选取，共用[8 秒取消时限](../../packages/use-ema/src/services/memory-reader.ts#L39)。任务发出后，不再追加迟到的原话。后台排队不计入时限，整轮也不保证在 8 秒内结束。
+[`memoryReader`](../../packages/use-ema/src/services/memory-reader.ts) 使用同一模型，不带私语或工具，只接受目录里的位置。没有来信，现场变化也可能增加一次模型调用，用量单列为 `memory_recall`。同一宿主上，每个角色[后台一次只选一份](../../packages/use-ema/tests/actor-observation.spec.ts#L1178)，忙时仅保留最新待办。前台最多另选一次，不等排队中的待办。已经过期或源回合失败的联想[不再占用前台等待时间](../../packages/use-ema/tests/memory-reader.spec.ts#L29)。等待已经开始的联想和本轮选取，共用[8 秒取消时限](../../packages/use-ema/src/services/memory-reader.ts#L39)。到时前台用已有材料继续，迟到的结果不追加入本轮，实际用量仍结算。后台排队不计入时限，整轮也不保证在 8 秒内结束。
 
 未补入的位置只在进程内暂存，重启、重置会话或更换绑定后不沿用。补入的位置随[会话游标](actor.md#游标与传输)一起提交。复用模型会话时，游标保留最近 [2,048 个位置](../../packages/ema/src/cognition/memory-association.ts#L17)，换频道也不重送这些原话。即使新建会话能[带齐原话](memory.md#回忆的边界)，沿用句柄时也要核实[所有额外位置都在这个句柄的 `recalled` 里](../../packages/use-ema/src/services/actor-context.ts#L67)，才能只送正常增量，省去这次选取。[句柄失效或断流后没有可用句柄](../../packages/use-ema/tests/actor-observation.spec.ts#L850)时，同一逻辑会话仍可用已就绪的位置重建上文。
 
@@ -86,6 +86,8 @@
 **主动回想是角色按记得的片段核对记录。** [`mcp__ema__recall`](#http:现场行动与回忆) 的 `from` 指向本轮提供的本人记忆，`query` 只匹配连续的文字，忽略空白与大小写。比如「第三章 接着读」能找到「从第三章接着读」，「第三章 读书」不会拆成两个词分别查。
 
 [`recallMemory`](../../packages/ema/src/cognition/actor-memory.ts) 先查她自己的聊天记录，再查最近的经历和已归入她名下的场景，最多返回四条。聊天档中已经找到的发言，[不会再用同一回合的归档副本重复列出](../../packages/ema/tests/actor-recall.spec.ts#L91)。结果区分收到的原话、自己说过的话、经历、摘要和记下的事。**摘要不能当作逐字引语。**
+
+**回忆原话不等于可以转述给眼前的人。** 目前，显式 `recall` 的结果没有频道和听者凭据。角色准备当面发言或主动联系 QQ 时，[防止照抄私密内容的检查](../../packages/ema/src/cognition/actor-turn.ts#L144)也会检查[本轮取回的文字](../../packages/use-ema/src/services/actor-runner.ts#L166)。这有时会误拦她自己曾说过的普通短句，例如「那到时候见」。
 
 **「收到的原话」取自单条来信。** 聊天档和新归档都[逐条查找正文](../../packages/ema/tests/actor-recall.spec.ts#L114)。同批来信各自保留时间，查找时从最后一条往前看。日期、来源和群聊署名列在引文外。假如群里小禾说「从第三章」，另一人接了一句「接着读」，查「从第三章接着读」不会把这两条拼成一个人的话。只出现在署名里的「小禾」也不算正文。
 
@@ -107,7 +109,7 @@
 
 **能带齐原话时，按需扩大窗口。** 没有显式上限、近 30 天的缺口需要另发选取请求时，宿主在获准后、发出前先按新建会话试装。既要保留本轮已有的对话、场景和活动回执，又要[完整放下其余可用原话](../../packages/ema/src/cognition/actor-turn.ts#L164)。能做到这两点，才可以省去选取，不再等另一份联想。
 
-对比本轮尚未补入旧事和带齐原话后的两份上文，增加的 UTF-8 字节数不能超过省下的[选取指令、目录、分隔符和线索](../../packages/use-ema/src/services/memory-reader.ts#L152)的总字节数。默认窗口最多[增加 8 KiB](../../packages/use-ema/src/services/actor-context.ts#L61)，连同身份不超过 40 KiB。原来的选取可能换掉长句，所以不能保证比选取后的正文更短，也不能据此推算 token。
+对比本轮尚未补入旧事和带齐原话后的两份上文，增加的 UTF-8 字节数不能超过省下的[选取指令、目录、分隔符和线索](../../packages/use-ema/src/services/memory-reader.ts#L154)的总字节数。默认窗口最多[增加 8 KiB](../../packages/use-ema/src/services/actor-context.ts#L61)，连同身份不超过 40 KiB。原来的选取可能换掉长句，所以不能保证比选取后的正文更短，也不能据此推算 token。
 
 **需要模型选取时，另发一次请求。** 除了固定指令，输入包括最多 16 KiB 的目录和最多 1,024 个字符的线索。[`prepareMicroDream`](../../packages/ema/src/cognition/memory-association.ts) 用当时的快照备好这些材料和可选位置，后台不必带着整个现场或聊天档排队。
 
