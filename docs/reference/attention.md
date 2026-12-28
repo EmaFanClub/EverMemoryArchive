@@ -26,7 +26,7 @@
 
 ## 前台优先级
 
-- **来信优先。** [明确交给角色的消息](world.md#事件与来信)直接排入前台。来信排队后，新的观察让路，正在进行的短判断中断。常规观察若尚未选择主动联系，[只撤下本轮的联系选项](../../packages/ema/runtime/actor/service.mjs#L445)，角色仍能做别的事。若已提交主动联系的草稿，只要还没交给平台，草稿就此失效。已经执行的动作不会撤销。
+- **来信优先。** [明确交给角色的消息](world.md#事件与来信)直接排入前台。来信排队后，新的观察让路，正在进行的短判断中断。常规观察若尚未选择主动联系，[只撤下本轮的联系选项](../../packages/ema/runtime/actor/service.mjs#L444)，角色仍能做别的事。若已提交主动联系的草稿，只要还没交给平台，草稿就此失效。已经执行的动作不会撤销。
 - **在场与忙碌分开判断。** 访客正在输入时，仍在共享范围内的变化可以保留，但不会引发短判断。[明确的忙碌状态](../../packages/ema/runtime/tests/presence-contact.check.mjs#L263)持续到访客更新状态或这次在场记录过期。访客空闲后只考虑仍有效的变化。到访和当面呼唤另按在场和间隔条件处理。
 - **通知不抢占前台。** 获准感知的 QQ 通知只以条数随观察提交，[最多保留 45 秒](../../packages/ema/runtime/actor/attention.mjs#L24)。通知本身不触发判断。
 
@@ -42,13 +42,13 @@
 
 **同一次观察包含眼前的事实和可选的动作。** 例如，访客刚调亮了阅读灯，角色也恰好可以用手机。她能在[同一轮常规观察](../../packages/ema/runtime/tests/presence-association.check.mjs#L44)中注意到灯光变化，并决定继续读书、回应来访者，或联系已授权的群。手机可用只会[增加一个发言目标](../../packages/ema/runtime/tests/presence-ambient.check.mjs#L100)，不改变她能看到的现场和通知。
 
-只有[常规观察](../../packages/ema/runtime/actor/service.mjs#L278)会列出主动联系选项。[退避到期后的第一次观察](../../packages/ema/runtime/tests/delivery.check.mjs#L278)也按当时的授权和设备状态列出选项。角色若选择「用手机在 QQ 群里说话」并写下消息，就会产生一份[待核验的草稿](world.md#qq-来信与主动联系)。
+只有[常规观察](../../packages/ema/runtime/actor/service.mjs#L277)会列出主动联系选项。[退避到期后的第一次观察](../../packages/ema/runtime/tests/delivery.check.mjs#L290)也按当时的授权和设备状态列出选项。角色若选择「用手机在 QQ 群里说话」并写下消息，就会产生一份[待核验的草稿](world.md#qq-来信与主动联系)。
 
-她也可以在同一轮向来访者说「我先回一条消息」。[房间只显示当面说的那句](../../packages/ema/runtime/tests/delivery.check.mjs#L205)，群聊的正文留给群友。若设备已经开始处理草稿，[房间字幕过期](../../packages/ema/runtime/tests/delivery.check.mjs#L264)不会抹去随后收到的 QQ 回执，也不会触发重发。
+她也可以在同一轮向来访者说「我先回一条消息」。[房间只显示当面说的那句](../../packages/ema/runtime/tests/delivery.check.mjs#L210)，群聊的正文留给群友。若设备已经开始处理草稿，[房间字幕过期](../../packages/ema/runtime/tests/delivery.check.mjs#L269)不会抹去随后收到的 QQ 回执，也不会触发重发。
 
 ## 调度与恢复
 
-[宿主](boot.md#进程关系图)为每个托管角色安排[下一次观察](../../packages/ema/runtime/actor/service.mjs#L414)。世界推进动作并送回完成或阅读进度，宿主据此调整常规定时。关闭房间页面不会暂停角色，也无需页面刷新来推动观察。
+[宿主](boot.md#进程关系图)为每个托管角色安排[下一次观察](../../packages/ema/runtime/actor/service.mjs#L413)。世界推进动作并送回完成或阅读进度，宿主据此调整常规定时。关闭房间页面不会暂停角色，也无需页面刷新来推动观察。
 
 `penguin ema setup actor <id>` 显示的 `nextAt` 是常规定时。短判断可以提前发生，排队中的来信或尚未完成的活动可以推迟常规观察。这个时间不预告发信。
 

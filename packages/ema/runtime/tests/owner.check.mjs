@@ -69,6 +69,10 @@ test("HD0 reports the applied revision even when the reading tool says started",
     assert.equal(result.stage,"started");
     assert.deepEqual(result.execution,{action,stage:"applied",at,revision:w.habitat.revision});
   }
+  w.r.line=w.r.lines.length-1;
+  w.r.clock=w.r.duration;
+  w.advance(stamp+4,1);
+  assert.deepEqual(w.frame(stamp+4).events,[{id:"read",status:"page_end",at:stamp+4}]);
   const revision=w.habitat.revision, failed=await perform("shelf",stamp+4.5,()=>stamp+16);
   assert.equal(failed.stage,"failed");
   assert.deepEqual(failed.execution,{action:"shelf",stage:"failed",at:stamp+16});
@@ -86,12 +90,14 @@ test("HD0 reports only the live lease; completion and cancellation belong to the
   const stop=await house("break_activity",3,stamp+2);
   assert(stop.ok && !stop.execution);
   assert.deepEqual([w.dwelling.last.key,w.dwelling.last.status],[1,"cancelled"]);
+  assert.deepEqual(w.frame(stamp+2).events,[w.dwelling.last]);
   const reply=await w.execute({op:"respond",key:4,serial:w.dwelling.rev,
     req:{action:"lamp_off",revision:w.habitat.revision,rows:[{object:"lamp",field:"level"}]}},stamp+3);
   assert.deepEqual(reply.execution,{action:"lamp_off",stage:"started",start:stamp+3,until:w.dwelling.current.end});
   assert.equal(w.dwelling.last.key,1);
   w.advance(reply.execution.until,0);
   assert.deepEqual([w.dwelling.last.key,w.dwelling.last.status],[4,"completed"]);
+  assert.deepEqual(w.frame(reply.execution.until).events,[w.dwelling.last]);
 });
 
 test("conversation, scene edits and scheduled actions commit against one revision",async()=>{

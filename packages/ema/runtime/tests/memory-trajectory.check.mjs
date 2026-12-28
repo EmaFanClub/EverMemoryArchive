@@ -14,7 +14,7 @@ import { installation } from "../actor/identity.mjs";
 
 const { state:STATE }=installation();
 
-const {Journal,NAME,TTL,page,readJournal}=await import("../actor/memory.mjs");
+const {Journal,NAME,TTL,page,readJournal,readRound}=await import("../actor/memory.mjs");
 const {archive,project}=await import("../actor/review-store.mjs");
 const now=1_800_000_000;
 const secret="这段话不能成为公开的材料";
@@ -36,10 +36,10 @@ const offer=l=>({habitat:{...l.habitat,near:[{id:2,zone:"shelf",canTake:true,tit
 test("one durable turn, independent ambient cursor, bounded context and late idempotent evidence",t=>{
   const home=temp(t),l=actor(),j=new Journal(home,now);
   assert.deepEqual(page(home,now),{v:1,rows:[],more:false});
-  j.safe(j.begin,l,now);
+  j.safe(j.begin,l,now,null,offer(l));
   const key=j.key;
-  j.safe(j.offered,l,offer(l));
   const [running]=page(home,now).rows;
+  assert.equal(running.turn,key);
   assert.equal(running.step,"model");
   assert.deepEqual(running.sense.actions,["move","rest"]);
   assert.deepEqual(running.sense.near,[{book:2,zone:"shelf",take:true}]);
@@ -115,8 +115,7 @@ test("a World lease survives a restart before the answer and settles once on its
 test("restart interrupts only unfinished rows; 23 records page once and expire on the strict 30-day cutoff",t=>{
   const home=temp(t),l=actor(),j=new Journal(home,now);
   for(let i=0;i<23;i++){
-    j.begin(l,now+i);
-    j.offered(l,offer(l));
+    j.begin(l,now+i,null,offer(l));
     if(i!==22)j.finish(l,now+i,"ok");
   }
   const resumed=new Journal(home,now+22);
@@ -147,7 +146,9 @@ test("legacy checkpoints, matching leases and timely delivery are different witn
   const p={step:"done",end:now+1,trigger:"timer",plan:{action:"rest"},
     before:{revision:2},after:{revision:3},course:{change:"attempt",ref:9,source:1,
       channel:"outside",delivery:"sent",reported:now+4}};
-  const view=(patch,t=now+8)=>project(1,now,{...p,...patch},t);
+  const view=(patch,t=now+8)=>project(readRound({
+    id:1,started:now,status:"ok",packet:JSON.stringify({...p,...patch})
+  },t),t);
   assert.equal(view({}).result,"applied");
   assert.equal(view({},now+2).course.delivery,undefined);
   assert.equal(view({}).course.delivery,"sent");
@@ -205,8 +206,7 @@ test("only independently scheduled turns contribute to read-only 30-day review",
   const home=temp(t),j=new Journal(home,now),l=actor();
   for(const [trigger,action] of [[null,"move"],["retry","take"],[null,"read"],["call","rest"],
       ["studio","rest"],["ambient","rest"],[null,"attention"],["invitation","rest"]]){
-    j.begin(l,now,trigger);
-    j.offered(l,{...offer(l),allowed:["move","take","read"]});
+    j.begin(l,now,trigger,{...offer(l),allowed:["move","take","read"]});
     j.selected({action,seconds:60});
     if(action!=="attention")j.executed(l,{action,stage:"applied",at:now,revision:++l.habitat.revision});
     j.finish(l,now+1,"ok");
@@ -223,9 +223,9 @@ test("only independently scheduled turns contribute to read-only 30-day review",
   assert.equal(invitation.origin,"invitation");
   assert.equal(archive(home,now-1).rows.length,0);
   assert.deepEqual(readFileSync(j.file),before);
-  const row=project(9,now,{...invitation,trigger:"timer",topic:secret,
+  const row=project({...invitation,id:9,start:now,trigger:"timer",topic:secret,
     review:{feeling:true,prior:2,effect:"echo",events:[
-      {action:"hug",used:true,at:now-10},{action:secret,used:false,at:now-2}]}});
+      {action:"hug",used:true,at:now-10},{action:secret,used:false,at:now-2}]}},now);
   assert.equal(row.experiencedAt,now-10);
   assert.equal(row.ref,2);
   assert.equal(row.effect,"echo");

@@ -7,7 +7,7 @@ import {episodePath,readEpisodeFeed} from "../../src/cognition/continuous-memory
 import {installation,ROOT} from "./identity.mjs";
 import {digest,owned,exact,record,read,save} from "../io.mjs";
 import {live,view} from "../hd0/device.mjs";
-import {NAME,executionOf,readJournal} from "./journal.mjs";
+import {NAME,readJournal,readRound} from "./journal.mjs";
 
 export {digest,owned};
 export const EVENT_WINDOW=72*3600, EVENT_LIMIT=2048, EVENT_BYTES=512*1024;
@@ -110,19 +110,6 @@ function episode(action,previous){
   return labels[action]??action;
 }
 
-export function* _terminal(rows,now){
-  for(const row of rows){
-    const [key,issued,raw]=Array.isArray(row)?row:[row.id,row.started,row.packet];
-    let p;
-    try {p=JSON.parse(raw);} catch {continue;}
-    const e=executionOf(p,issued,now,row.status);
-    if(!positive(key)||!e||e.stage==="started"||e.at<=now-EVENT_WINDOW)continue;
-    const applied=e.stage==="applied";
-    const action=applied?episode(e.action,p.before?.activity):e.action;
-    if(action)yield [e.at,key,e.start??e.at,action,applied?"completed":e.stage];
-  }
-}
-
 function roomEvent(action,outcome,at,asOf){
   if(!Object.values(PAIR_ACTIONS).includes(action)||!["completed","cancelled","failed"].includes(outcome)||
       !positive(at)||at%1000||at<=asOf-EVENT_WINDOW*1000||at>asOf)return null;
@@ -163,18 +150,25 @@ export function timeline(rows,retrospect,now,binding,old=null,legacy=0){
   }
   // Cap by actual finish rather than start. Retain one extra record as the
   // truncation witness and use bounded memory even for a busy journal.
-  const recent=[];
-  const newest=(a,b)=>b[0]-a[0]||b[1]-a[1];
-  for(const row of _terminal(rows,Math.trunc(now))){
-    recent.push(row);
+  const recent=[],end=Math.trunc(now);
+  const newest=(a,b)=>b.at-a.at||b.id-a.id;
+  for(const row of rows){
+    let step;
+    try {step=readRound(row,end);} catch {continue;}
+    const {id,execution:e,before}=step;
+    if(!positive(id)||e?.at==null||e.at<=end-EVENT_WINDOW)continue;
+    const applied=e.stage==="applied";
+    const action=applied?episode(e.action,before?.activity):e.action;
+    if(!action)continue;
+    recent.push({id,world:"hd0",startedAt:(e.start??e.at)*1000,at:e.at*1000,
+      action,outcome:applied?"completed":e.stage,participant:"self"});
     if(recent.length>EVENT_LIMIT*2){
       recent.sort(newest);
       recent.length=EVENT_LIMIT+1;
     }
   }
-  const events=recent.sort(newest).slice(0,EVENT_LIMIT).map(([at,key,start,action,outcome])=>({
-    id:"hd0:"+key,world:"hd0",startedAt:start*1000,at:at*1000,action,outcome,participant:"self"
-  }));
+  const events=recent.sort(newest).slice(0,EVENT_LIMIT);
+  for(const e of events)e.id="hd0:"+e.id;
   events.push(...room.values());
   events.sort((a,b)=>a.at-b.at||(a.id<b.id?-1:a.id>b.id?1:0));
   // Imported IDs are disjoint from hd0: and room:. Keep legacy ties last

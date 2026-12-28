@@ -97,8 +97,6 @@ export class Scene {
   actions(now) { return device.busy(device.project(this,now*1000)) ? [] : activity.actions(this,now); }
   question(now) { return activity.question(this,now); }
 
-  record(...event) { this.events.push(event); }
-
   // Only the current spread crosses IPC, never a library or a network handle.
   frame(now) {
     const r=this.r, book=r.book, homeView=d.project(this,now);
@@ -143,35 +141,23 @@ export class Scene {
     // A visitor still owns their serving; the resident cannot move for them.
     if ((op==="seat" || op==="house" || op==="respond") && device.busy(device.project(this,now*1000,input.held)))
       return reject("busy");
-    let result,action=req?.action;
     switch (op) {
       case "sense": return;
       case "moveBook": return this.moveBook(req);
       case "view": return home.observe(this,now,input.held);
-      case "select": ({result,action}=home.act(this,req,now,key,input.held)); break;
+      case "select": return home.act(this,input,now,clock);
       case "seat": return this.seat(req,now);
       case "serve": return d.serve(this,req,now);
-      case "house": action=req.skill; result=d.studio(this,req,now,key); break;
+      case "house": return d.studio(this,req,now,key);
       case "medium": return device.handle(this,req,now,input.revision);
       case "perform":
         if (req.revision!==this.habitat.revision || input.serial!==this.dwelling.rev) throw Error("stale");
-        result=await activity.perform(this,req,now,key);
-        break;
+        return activity.perform(this,req,now,key,clock);
       case "respond":
         if (req.revision!==this.habitat.revision || input.serial!==this.dwelling.rev ||
             !d.responses(this,now,req.rows).includes(req.action)) return reject("stale");
-        d.begin(this,req.action,now,undefined,{origin:"ambient",key});
-        result={ok:true};
-        break;
+        return {ok:true,execution:d.begin(this,req.action,now,undefined,{origin:"ambient",key})};
       default: throw Error("unknown HD0 operation");
     }
-    if (result.ok===false || result.duplicate || action==="break_activity") return result;
-    // Reading starts a spread, not a timed job. Only a real lease has a deadline.
-    // A shelf lookup can finish well after the request entered the World.
-    const job=this.dwelling.current, at=Math.trunc(clock());
-    if (job?.id===action) result.execution={action,stage:"started",start:job.start,until:job.end};
-    else if (result.stage==="failed") result.execution={action,stage:"failed",at};
-    else result.execution={action,stage:"applied",at,revision:this.habitat.revision};
-    return result;
   }
 }

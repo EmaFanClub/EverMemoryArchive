@@ -37,11 +37,11 @@
 
 **行动和感受有各自的时间。** 她读到半页停下来，世界确认她开始休息时就[保留刚才读到的位置](../../packages/ema/runtime/tests/memory-receipts.check.mjs#L226)。她若留下了感想，感想另记。即使那轮回答超时，阅读中断这件事也已发生。
 
-[走到书桌旁](../../packages/ema/runtime/tests/memory-receipts.check.mjs#L305)会留下移动记录，也会更新可选动作，但不会重新取一轮回忆。桌边能勾起的愿望若[还没出现在她的观察里](../../packages/ema/runtime/tests/reading-attention.check.mjs#L331)，下一轮仍能想起。她若接着读同一本书，又立刻休息，[前一次中断已经续上](../../packages/ema/runtime/tests/reading-attention.check.mjs#L317)。
+[走到书桌旁](../../packages/ema/runtime/tests/memory-receipts.check.mjs#L327)会留下移动记录，也会更新可选动作，但不会重新取一轮回忆。桌边能勾起的愿望若[还没出现在她的观察里](../../packages/ema/runtime/tests/reading-attention.check.mjs#L331)，下一轮仍能想起。她若接着读同一本书，又立刻休息，[前一次中断已经续上](../../packages/ema/runtime/tests/reading-attention.check.mjs#L317)。
 
-**[同一条回执](../../packages/ema/runtime/actor/journal.mjs#L135)在不同时间回答不同问题。** Room 按步展示进度。灯刚开始调暗时，轨迹能显示「已开始」；[近期经历](../../packages/ema/runtime/tests/memory-continuous.check.mjs#L111)要等[完成或取消](../../packages/ema/runtime/tests/memory-receipts.check.mjs#L166)才记结果。它按结果时间取最近 72 小时的记录，再按开始时间排列。查书失败也算一次经历；已经在休息时再选休息，不另记一次开始。
+**Room、近期经历和长期回顾读的是[同一条行动记录](../../packages/ema/runtime/actor/journal.mjs#L134)。** 调灯刚开始时，Room 能显示进度；[近期经历](../../packages/ema/runtime/tests/memory-continuous.check.mjs#L114)等[完成或取消](../../packages/ema/runtime/tests/memory-receipts.check.mjs#L166)才记结果。它按结果时间取最近 72 小时的记录，再按开始时间排列。查书失败也算一次经历；已经在休息时再选休息，不另记一次开始。 角色回想过调灯的经过，再拿起手机发消息，[下一轮不会因为换了设备又回顾同一次调灯](../../packages/ema/runtime/tests/delivery.check.mjs#L280)。
 
-**30 天回顾**从[行动日志](../../packages/ema/runtime/actor/review-store.mjs#L44)读取[常规观察和重试中的选择](../../packages/ema/runtime/actor/review-store.mjs#L18)。统计[跨日重复的行动](../../packages/ema/src/cognition/trajectory-review.ts#L226)时，只算已生效或已完成的步骤。回顾不读取聊天或私有笔记来猜她的偏好。配对 Room 仍能展示[旧版已经提供的主题](../../scripts/expression/room/tests/room-review.test.mjs#L54)。
+**30 天回顾**从[行动日志](../../packages/ema/runtime/actor/review-store.mjs#L53)读取[常规观察和重试中的选择](../../packages/ema/runtime/actor/review-store.mjs#L29)。统计[跨日重复的行动](../../packages/ema/src/cognition/trajectory-review.ts#L226)时，只算已生效或已完成的步骤。回顾不读取聊天或私有笔记来猜她的偏好。配对 Room 仍能展示[旧版已经提供的主题](../../scripts/expression/room/tests/room-review.test.mjs#L54)。
 
 ## 在场与入档
 

@@ -57,6 +57,30 @@ for (const pot of pots) {
 }
 export const hd0Durations: Readonly<Record<string, number>> = Object.freeze({ ...spans, refill: 9 });
 
+const integer=(n:unknown,lo:number,hi:number):n is number=>
+  typeof n==="number" && Number.isSafeInteger(n) && n>=lo && n<=hi;
+
+// The task bounds the instant effect or the start of a lease. The World
+// can confirm completion or cancellation after the task has ended.
+export function readExecution(raw:unknown, action:string, issued:number, end?:number|null) {
+  if (!raw || typeof raw!=="object" || Array.isArray(raw)) return;
+  const receipt=raw as Record<string,unknown>;
+  if (!action || action==="attention" || receipt.action!==action) return;
+  const {stage,at,revision,start,until}=receipt;
+  const duration=hd0Durations[action], latest=end??4102444800;
+  if (!integer(latest,issued,4102444800)) return;
+  if (!duration) {
+    if ((stage!=="applied" && stage!=="failed") || !integer(at,issued,latest)) return;
+    if (revision!=null && !integer(revision,0,Number.MAX_SAFE_INTEGER)) return;
+    return {action,stage,at,...(revision!=null?{revision}:{})};
+  }
+  if (!integer(start,issued,latest) || !integer(until,start+1,start+duration)) return;
+  if (stage==="started" && at==null) return {action,stage,start,until};
+  if (integer(at,start,until) && (stage==="cancelled" || stage==="completed" && at===until))
+    return {action,stage,start,until,at};
+  return;
+}
+
 // Both projections use the same action/target identifiers; a visitor never
 // receives a lease on the resident's body. Eligibility comes from the writer.
 export const hd0Shared = Object.freeze(hd0House.filter(({id,group}) =>
@@ -67,6 +91,7 @@ export const hd0Company = Object.freeze(family("company",{
   pillow:"邀请膝枕",tv:"邀请一起看电视",web_with:"邀请一起上网",game_with:"邀请一起玩游戏",
   meal_with:"邀请一起做饭吃饭",sleep_with:"邀请一起休息",
 }));
+export const hd0RoomActions = Object.freeze([...hd0Social,...hd0Local,...hd0Gestures,...hd0Company].map(d=>d.id));
 export const hd0Stage = Object.freeze([...hd0Gestures,...hd0Social,...hd0Places,...hd0House,
   ...hd0Company,...family("control",{break_activity:"停下自己正在做的事"})]);
 export const hd0Catalog = Object.freeze([...hd0Personal,...hd0Stage]);

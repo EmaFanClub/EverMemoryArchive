@@ -53,7 +53,9 @@ it("a rejected stale command cannot consume the preceding physical receipt; a br
     await world.request(1,brew);
     vi.setSystemTime((now+49)*1000);
     await expect(world.request(1,brew)).rejects.toThrow("stale");
-    expect(frames).toMatchObject([[1,{events:[["brew","completed",now+48,"home",1]]}]]);
+    expect(frames).toMatchObject([[1,{events:[{
+      id:"brew",key:1,start:now,end:now+48,at:now+48,status:"completed",origin:"timer",
+    }]}]]);
     await world.request(2,{op:"open",home:join(home,"two")});
     await world.request(2,brew);
     await vi.advanceTimersByTimeAsync(49000);

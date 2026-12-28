@@ -71,7 +71,7 @@
 
 **会话提交决定下一轮从哪里接起，World 回执说明哪些事已经发生。** 一次观察只给角色一份当时的感知和回忆。她可以在同一任务里接连行动，收到现场执行回执时[更新可选动作](../../packages/use-ema/src/services/actor-runner.ts#L44)，不重新读入一轮记忆。任务只结束一次，已经取得的[各步结果](../../packages/ema/runtime/tests/memory-receipts.check.mjs#L111)各自保留。
 
-Room 在[整句台词显示完毕](../../scripts/expression/room/tests/room-visit.test.mjs#L288)后送出确认，附上那句台词的编号和当时的现场版本。哪怕下一轮已经开始，原客户端在有效期内[确认了上一句](../../packages/ema/runtime/tests/memory-receipts.check.mjs#L280)，那句话仍归上一轮，只记一次。
+Room 在[整句台词显示完毕](../../scripts/expression/room/tests/room-visit.test.mjs#L288)后送出确认，附上那句台词的编号和当时的现场版本。哪怕下一轮已经开始，原客户端在有效期内[确认了上一句](../../packages/ema/runtime/tests/memory-receipts.check.mjs#L302)，那句话仍归上一轮，只记一次。
 
 ## 游标与传输
 

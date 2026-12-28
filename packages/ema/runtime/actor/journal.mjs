@@ -4,8 +4,8 @@ import {planEvidence} from "../../src/action-plan.ts";
 import {chmodSync, closeSync, lstatSync, openSync} from "node:fs";
 import {join} from "node:path";
 import {DatabaseSync} from "node:sqlite";
-import {hd0Local,hd0JournalActions,hd0Durations,hd0Social,hd0Gestures,hd0Company} from "../../src/worlds/hd0-actions.ts";
-import {placeLabel,pulseObjects,readExecution,turnFaults as FAULTS} from "../../src/worlds/hd0-view.ts";
+import {hd0Local,hd0JournalActions,hd0Durations,hd0RoomActions as ROOM,readExecution} from "../../src/worlds/hd0-actions.ts";
+import {placeLabel,pulseObjects,turnFaults as FAULTS} from "../../src/worlds/hd0-view.ts";
 import {record} from "../io.mjs";
 import {habitat} from "../hd0/reading.mjs";
 
@@ -15,8 +15,7 @@ export const ACTIVITY=["reading","resting","browsing"];
 export const ACTIONS=hd0JournalActions;
 export const LOCAL=hd0Local.map(d=>d.id);
 export const CLOSE=["hug","pat","kiss"];
-export const ROOM=[...hd0Social,...hd0Local,...hd0Gestures,...hd0Company].map(d=>d.id);
-export {FAULTS};
+export {FAULTS,ROOM};
 const zones=["shelf","table","night","tray","sofa"];
 const causes=["delivery","concern","experience"];
 const triggers=["timer","retry","visit","call","ambient","studio","invitation"];
@@ -132,17 +131,19 @@ function legacyExecution(p,action,status){
 
 // One read boundary for the Room, recent experience and long review. A
 // missing acknowledgement in a new row is never reconstructed from a plan.
-export function executionOf(p,issued,now,status="ok"){
-  const action=one(p?.plan?.action,ACTIONS);
-  if(!action || action==="attention" || !number(issued) || issued>now)return;
-  if(!Object.hasOwn(p,"execution")){
-    if(!p.turn && number(p.end)>=issued && p.end<=now)return legacyExecution(p,action,status);
-    return;
+export function readRound({id,started:start,status,packet},now){
+  const row={...JSON.parse(packet),id,start,status};
+  if(row.turn===null)row.turn=id; // The first insert allocates its own id.
+  const action=one(row.plan?.action,ACTIONS);
+  let receipt;
+  if(action && action!=="attention" && number(start) && start<=now){
+    if(Object.hasOwn(row,"execution"))receipt=readExecution(row.execution,action,start,row.end);
+    else if(!Object.hasOwn(row,"turn") && number(row.end)>=start && row.end<=now)
+      receipt=legacyExecution(row,action,status);
   }
-  const e=readExecution(p.execution,action,issued,hd0Durations[action]);
-  if(!e || (e.at??e.start)>now)return;
-  if(p.end!=null && (e.start??e.at)>number(p.end))return;
-  return e;
+  if(receipt && (receipt.at??receipt.start)<=now)row.execution=receipt;
+  else delete row.execution;
+  return row;
 }
 
 // All late evidence applies only to the intended committed row. Never append
@@ -163,7 +164,7 @@ function update(j,key,edit,cutoff=-1){
 // Both orders use the actual terminal receipt, never an elapsed deadline.
 function settle(e,{id,start,end,status,at}){
   if(e?.stage!=="started" || e.start!==start || e.until!==end)return false;
-  const terminal=readExecution({...e,stage:status,at},id,start,hd0Durations[id]);
+  const terminal=readExecution({...e,stage:status,at},id,start);
   if(!terminal?.at)return false;
   Object.assign(e,terminal);
   return true;
@@ -274,18 +275,21 @@ export class Journal {
     },Math.trunc(now)-TTL);
   }
 
-  begin(l,now,source=null){
+  begin(l,now,source=null,view){
     this.steps=[];
     const trigger=source??(l.errors?"retry":"timer");
     if(!one(trigger,triggers))throw Error("invalid trigger");
-    this.insert(l,now,trigger,source?now:l.next);
+    this.insert(l,now,{trigger,due:source?now:l.next,view});
   }
 
-  insert(l,now,trigger,due,plan=null){
+  // Reserve the step and record the observation in one write, before inference.
+  insert(l,now,{trigger,due=now,plan=null,view}){
     this.key=null;
-    this.refs=[];
-    this.data={turn:this.steps[0]?.key,step:plan?"execute":"reserve",trigger,due:Math.trunc(due),
-      before:location(l),sense:null,recall:[],plan,after:null,reason:null,end:null,next:null};
+    const seen=Object.entries(view?.onMind??{}).slice(0,5);
+    this.refs=seen.map(([key])=>l.lingering?.[key]?.edition);
+    this.data={turn:this.steps[0]?.key??null,step:view?"model":plan?"execute":"reserve",trigger,due:Math.trunc(due),
+      before:location(l),sense:view?sense(view,l.library):null,recall:seen.map(([,r])=>recall(r)),
+      plan,after:null,reason:null,end:null,next:null};
     this.key=write(this,db=>db.prepare("INSERT INTO rounds(started,status,packet) VALUES(?,'running',?)")
       .run(Math.trunc(now),JSON.stringify(this.data)).lastInsertRowid);
     this.data.turn??=this.key;
@@ -313,16 +317,6 @@ export class Journal {
       if(state&&period&&number(r.ref,2**48-1))shared.push({ref:r.ref,state,period});
     }
     if(shared.length)observation.shared=shared;
-  }
-
-  offered(l,q){
-    this.data.sense=sense(q,l.library);
-    for(const [key,row] of Object.entries(q.onMind??{}).slice(0,5)){
-      this.data.recall.push(recall(row));
-      // Edition identifiers are only needed in RAM, to recognize resumption.
-      this.refs.push(l.lingering?.[key]?.edition);
-    }
-    this.checkpoint("model");
   }
 
   openDevice({via,started}) {
@@ -372,7 +366,7 @@ export class Journal {
   selected(plan,l,now){
     if(this.key==null)return;
     // A prior receipt needs its own row, not a second observation.
-    if(this.data.execution)return this.insert(l,now,this.data.trigger,now,choice(plan));
+    if(this.data.execution)return this.insert(l,now,{trigger:this.data.trigger,plan:choice(plan)});
     this.data.plan=choice(plan);
     this.checkpoint("execute");
   }
@@ -432,11 +426,8 @@ export function page(home,now,before=0){
   const data=readJournal(home,500,db=>db.prepare(`SELECT id,started,status,packet FROM rounds
     WHERE started>? AND id<? AND json_extract(packet,'$.trigger') IS NOT NULL ORDER BY id DESC LIMIT ?`).all(
       Math.trunc(now)-TTL,before||Number.MAX_SAFE_INTEGER,PAGE+1));
-  const rows=data.slice(0,PAGE).map(({packet,id,started,status})=>{
-    const row={...JSON.parse(packet),id,start:started,status};
-    const execution=executionOf(row,started,now,status);
-    if(execution)row.execution=execution;
-    else delete row.execution;
+  const rows=data.slice(0,PAGE).map(record=>{
+    const row=readRound(record,now);
     // Preserve the v1 trigger vocabulary for older exhaustive decoders.
     if(row.trigger==="invitation")Object.assign(row,{trigger:"studio",origin:"invitation"});
     return row;

@@ -193,7 +193,7 @@ for (const status of ["completed","cancelled"]) for (const early of [true,false]
     assert.deepEqual(row.execution,{action:"lamp_dim",start:T,until:T+4,stage:status,at});
     assert.deepEqual(history(r),[["lamp_dim",status]]);
     assert.equal(l.journal.result(l.dwelling.last),false);
-    assert.equal(project(row.id,T,row,r.now).result,status);
+    assert.equal(project(row,r.now).result,status);
     assert.deepEqual(events("episodes.json").map(e=>[e.id,e.action,e.outcome,e.at]),
       [["hd0:"+row.id,"lamp_dim",status,at*1000]]);
   }));
@@ -219,8 +219,8 @@ test("a caption following a physical action needs the original Room receipt, not
   assert.deepEqual(events("experience.json").filter(e=>e.kind==="displayed"),
     [{kind:"displayed",at:(T+3)*1000,text:speech}]);
   const course={change:"attempt",source:id,ref:1,channel:"voice"};
-  assert.equal(project(id,T,{...row,course},T+2).course.delivery,undefined);
-  assert.equal(project(id,T,{...row,course},T+3).course.delivery,"displayed");
+  assert.equal(project({...row,course},T+2).course.delivery,undefined);
+  assert.equal(project({...row,course},T+3).course.delivery,"displayed");
 }));
 
 test("the interrupted page is stored with rest, not with the later answer",()=>withRoom(async r=>{
@@ -259,14 +259,35 @@ test("a visitor can invalidate the next choice without obscuring the last World 
   assert.deepEqual(history(r),[["lamp_dim","completed"]]);
 }));
 
-test("entering a spread takes effect before the reading tool reaches its last line",()=>withRoom(async r=>{
+test("the World can finish a live action even when the journal cannot open",()=>withRoom(async r=>{
   const {l}=r;
+  l.journal.connect=()=>{throw Error("journal offline")};
+  let progress;
+  l.respond=async view=>{
+    await view.act("lamp_dim");
+    r.now=T+5;
+    l.advance_world(r.now,5);
+    progress=view.current();
+    return {usage};
+  };
+  await l.decide(T,()=>r.now);
+  assert.deepEqual(progress.receipt,{id:"lamp_dim",stage:"completed"});
+  assert.ok(progress.offers.some(o=>o.id==="rest"));
+  assert.deepEqual(history(r),[]);
+}));
+
+test("entry takes effect before page end; reading does not settle the last job again",t=>withRoom(async r=>{
+  const {l}=r;
+  const settled=t.mock.method(l.journal,"result");
   let initial,end;
   l.respond=async view=>{
+    await view.act("lamp_dim");
+    r.now=T+5;
+    l.advance_world(r.now,5);
     initial=await view.act("read");
     l.r.line=l.r.lines.length-1;
     l.r.clock=1000;
-    r.now=T+3;
+    r.now=T+8;
     l.advance_world(r.now,3);
     end=view.current()?.receipt;
     return {usage};
@@ -274,7 +295,8 @@ test("entering a spread takes effect before the reading tool reaches its last li
   await l.decide(T,()=>r.now);
   assert.deepEqual(initial,{id:"read",stage:"started"});
   assert.deepEqual(end,{id:"read",stage:"completed",reason:"page_end"});
-  assert.deepEqual(history(r),[["read","applied"]]);
+  assert.equal(settled.mock.callCount(),1);
+  assert.deepEqual(history(r),[["lamp_dim","completed"],["read","applied"]]);
 }));
 
 test("the original caption can be confirmed while a later timer changes the revision",()=>withRoom(async r=>{

@@ -69,6 +69,7 @@ test("long review separates a display receipt, a cancelled plan, and a later unr
     course:{change:"attempt",ref:3,source:1,channel:"voice",delivery:"displayed",theme:"secret"}}],
     encounters:[{turn:1,at:at-10,course:{change:"formed",ref:3,source:1}}],
     receipts:[{at:at-1,action:"hug",status:"cancelled",detail,text:"secret"},
+      {at,action:"attention",status:"completed"},{at,action:"rest",status:"completed"},
       {at:at+2,action:"hug",status:"completed"},{at:at-1,action:"secret",status:"failed"}]};
   const data=readLongReview(batch,7,at);
   assert.equal(data.intentions[0].steps.at(-1).result,"displayed");

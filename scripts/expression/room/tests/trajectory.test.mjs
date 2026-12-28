@@ -161,15 +161,18 @@ test('the bridge checks the action and the receipt shape; missing evidence stays
   assert.doesNotMatch(explain({...r,execution:instant}).result.join(''),/#13/);
   for(const turn of [0,-1,1.5,'secret',r.id+1]) assert.equal(readTrajectory(page({...r,turn})),null);
   for(const execution of [{...instant,action:'move'},{...instant,stage:'started'},
-    {...instant,stage:'unknown'},{...instant,at:null},{...instant,revision:'secret'}])
+    {...instant,stage:'unknown'},{...instant,at:null},{...instant,at:r.end+1},{...instant,revision:'secret'}])
     assert.equal(readTrajectory(page({...r,execution})),null);
   r.plan.action='sleep';
   const timed={action:'sleep',stage:'completed',start:r.start,until:r.end,at:r.end};
   for(const execution of [{...instant,action:'sleep'},{...timed,stage:'started'},
     {...timed,at:r.end-1},{...timed,stage:'cancelled',at:r.end+1},{...timed,at:undefined}])
     assert.equal(readTrajectory(page({...r,execution})),null);
-  const safe=readTrajectory(page({...r,execution:{...timed,token:'private'}})).rows[0];
+  // The task bounds the start, not a later settlement. Old rows can omit its end.
+  assert.equal(readTrajectory(page({...r,end:r.start,execution:{...timed,start:r.start+1}})),null);
+  const safe=readTrajectory(page({...r,end:r.start,execution:{...timed,token:'private'}})).rows[0];
   assert.deepEqual(safe.execution,timed);
+  assert.deepEqual(readTrajectory(page({...r,end:undefined,execution:timed})).rows[0].execution,timed);
   r.plan.action='lamp_dim';
   assert.equal(readTrajectory(page({...r,execution:{...timed,action:'lamp_dim'}})),null);
 });

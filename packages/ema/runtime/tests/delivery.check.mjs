@@ -20,9 +20,9 @@ test("ordinary conversation survives the final post boundary; routes, numbers an
       "example.com","https://test.invalid","换\n行","   ","","　\u00a0","\u200b",long+"验证码：35"]]
   ])for(const text of lines){
     assert.equal(outsideText(text),expected,text);
-    assert.equal(await postOnce(target,target,text,noon,noon,async body=>{
+    assert.deepEqual(await postOnce(target,target,text,noon,noon,async body=>{
       posted.push(body.content);return {ok:true,channelId:target.channel,result:{id:"ack"}};
-    }),expected?"ack":false,text);
+    }),expected?{status:"sent",id:"ack"}:{status:"cancelled"},text);
   }
   assert.deepEqual(posted,allowed);
 });
@@ -47,7 +47,7 @@ test("a device ACK must explicitly confirm one message in the original channel",
   for(const bad of [{channelId:undefined},{blocked:true},{uncertain:true},{success:false},
     {messageIds:["a","b"],sentCount:2},{messageIds:["a","b"],sentCount:1}]){
     const send=async()=>({ok:true,channelId,result:{id:"receipt"},...bad});
-    assert.equal(await postOnce(target,target,"午安",noon,noon,send),false);
+    assert.deepEqual(await postOnce(target,target,"午安",noon,noon,send),{status:"uncertain"});
   }
 });
 
@@ -157,6 +157,7 @@ for(const scenario of ["phone","both","expired-caption","computer","revoked","se
     const observe=async view=>{
       const {event,offers,facts,act}=view;
       calls++;
+      if (scenario==="phone") assert.deepEqual(facts.review.events,[{action:"lamp_dim",status:"completed",ago:0}]);
       assert.equal(event,present?"presence":"clock");
       assert.ok(facts.habitat);
       const target=view.recipient?.targets.find(t=>t.label.includes(via==="phone"?"手机":"电脑"));
@@ -192,6 +193,10 @@ for(const scenario of ["phone","both","expired-caption","computer","revoked","se
     const state=()=>JSON.parse(readFileSync(l.store,"utf8"));
     try {
       l.channel=route;
+      if (scenario==="phone") {
+        await l.perform({action:"lamp_dim"},now);
+        assert.ok(l.advance_world(now=l.dwelling.current.end,0));
+      }
       if (present) {
         l.lingering={w1:{kind:"wish",born:noon-1,text:secret}};
         assert.ok((await l.signal({op:"near",client:randomUUID(),revision:l.habitat.revision,cue:"near",
@@ -271,6 +276,13 @@ for(const scenario of ["phone","both","expired-caption","computer","revoked","se
       assert.ok(!JSON.stringify(row).includes(speech));
       assert.ok(!JSON.stringify(row).includes(secret));
       assert.equal(l.delivery,null);
+      if (scenario==="phone") {
+        const reviews=[];
+        l.respond=({facts})=>{reviews.push(facts.review);return {usage:{cache_read:0,cache_write:80,output:9}};};
+        await l.tick(now=l.next);
+        assert.deepEqual(reviews,[undefined]);
+        assert.equal(posts,1);
+      }
     } finally {await l.close();}
   });
 }

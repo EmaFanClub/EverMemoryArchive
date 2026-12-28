@@ -18,6 +18,7 @@ const {Room,fixtureBook}=await import("../hd0/reading.mjs");
 const {archive}=await import("../actor/review-store.mjs");
 const now=1_800_000_000,cutoff=now-c.EVENT_WINDOW;
 const binding={v:1,actor:ACTOR,space:"studio:chat",source:digest("fixture")};
+const round=(id,started,packet,status="ok")=>({id,started,status,packet:JSON.stringify(packet)});
 function temp(t){
   const root=realpathSync.native(mkdtempSync(join(tmpdir(),"ema-continuous-")));
   t.after(()=>rmSync(root,{recursive:true,force:true}));
@@ -33,9 +34,10 @@ test("legacy instantaneous actions need a matching state transition, not just a 
   const after={...before,revision:11,page:6};
   function observe(action="next",changes={},plan={}){
     const p={step:"done",end:now,before,after,plan:{action,...plan},...changes};
-    return [...c._terminal([[1,now-5,JSON.stringify(p)]],now)];
+    return c.timeline([round(1,now-5,p)],{},now,binding).events;
   }
-  const event=key=>[[now,1,now,key,"completed"]];
+  const event=action=>[{id:"hd0:1",world:"hd0",startedAt:now*1000,at:now*1000,
+    action,outcome:"completed",participant:"self"}];
   assert.deepEqual(observe(),event("turn_page"));
   assert.deepEqual(observe("move",{after:{...after,at:"bed"}},{to:"bed"}),event("move"));
   assert.deepEqual(observe("take",{before:{...before,hand:null}},{book:1}),event("take_book"));
@@ -47,7 +49,7 @@ test("legacy instantaneous actions need a matching state transition, not just a 
   assert.deepEqual(observe("next",{after:{...after,page:7}}),event("turn_page"));
   for(const change of [{page:5},{page:8},{revision:12},{hand:true},{at:"bed"},{hand:2},{activity:"resting"}])
     assert.deepEqual(observe("next",{after:{...after,...change}}),[]);
-  for(const change of [{step:"execute"},{end:now+1},{end:now-6},{execution:null},
+  for(const change of [{step:"execute"},{end:now+1},{end:now-6},{turn:1},{execution:null},
       {execution:{stage:"started"}},{advancedSpread:false},{advancedSpread:1},{atCommit:null}])
     assert.deepEqual(observe("next",change),[]);
 });
@@ -57,7 +59,7 @@ test("instant World receipts use their own time and outcome, not the end of the 
   function events(action,stage="applied",activity=before.activity){
     const packet={trigger:"timer",step:"done",end:now,before:{...before,activity},plan:{action},
       execution:{action,stage,at,...(stage==="applied"?{revision:2}:{})}};
-    return c.timeline([{id:1,started:at-1,status:"failed",packet:JSON.stringify(packet)}],{},now,binding).events;
+    return c.timeline([round(1,at-1,packet,"failed")],{},now,binding).events;
   }
   const expected=(action,outcome="completed")=>[{id:"hd0:1",world:"hd0",participant:"self",
     startedAt:at*1000,at:at*1000,action,outcome}];
@@ -98,14 +100,15 @@ test("real two-page reader and later device travel preserve the witness at commi
   j.access(key,{...device,taken:at+2});
   j.access(key,{...device,taken:at+2,opened:at+3});
   readJournal(home,0,db=>{
-    const rows=db.prepare("SELECT id,started,packet FROM rounds WHERE status='ok' ORDER BY id").iterate();
-    assert.deepEqual([...c._terminal(rows,at+4)].map(r=>r[3]),["turn_page","turn_page","turn_page","begin_rest"]);
+    const rows=db.prepare("SELECT id,started,status,packet FROM rounds WHERE status='ok' ORDER BY id").iterate();
+    assert.deepEqual(c.timeline(rows,{},at+4,binding).events.map(e=>e.action),
+      ["turn_page","turn_page","turn_page","begin_rest"]);
   });
 });
 
 function lease(id,action,start,until,stage,at,extra={}){
-  return [id,start-10,JSON.stringify({step:"done",end:start,plan:{action},
-    execution:{action,start,until,stage,at,...extra}})];
+  return round(id,start-10,{step:"done",end:start,plan:{action},
+    execution:{action,start,until,stage,at,...extra}});
 }
 
 test("72h is measured at terminal receipt; corrupt leases fail closed and the newest 2048 survive",()=>{
@@ -114,7 +117,7 @@ test("72h is measured at terminal receipt; corrupt leases fail closed and the ne
     lease(2,"sleep",cutoff-43000,cutoff+200,"completed",cutoff+200),
     lease(3,"music",now-200,now+40,"cancelled",now-191),
     lease(4,"brew",now-10,now+38,"started"),
-    [5,now-100,'{"execution":']
+    {id:5,started:now-100,status:"ok",packet:'{"execution":'}
   ];
   for(const change of [{action:"moveVase"},{at:now-80},{start:true},{at:now+1,until:now+1},
       {at:now-58,until:now-58},{stage:"failed"},{action:"constructor"}]){

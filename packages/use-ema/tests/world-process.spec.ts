@@ -166,7 +166,7 @@ it("keeps independent clocks and returns one HD0 completion without a Room or ac
     await vi.waitFor(() => expect(frames).toHaveLength(1), {timeout: 4000});
     expect(frames[0]).toMatchObject({ state: { dwelling: {
       cups:[0,150], last:{id:"brew", key:4, status:"completed"},
-    }}, events:[["brew","completed",end,"home",4]] });
+    }}, events:[{id:"brew",key:4,start:end-48,end,at:end,status:"completed",origin:"timer"}] });
     expect((await resumed.send({op:"sense"})).frame).toMatchObject({events:[]});
     expect(frames).toHaveLength(1);
     await Promise.all([resumed.close(), b.close()]);

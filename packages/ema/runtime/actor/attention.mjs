@@ -146,8 +146,6 @@ export async function focus(l,kind,now,clock) {
   const turn=l.turn={kind,start:now,session:l.contact.session,serial:l.dwelling.rev,revision:l.habitat.revision};
   let status="interrupted", fault;
   try {
-    j.safe(j.begin,l,now,timer?null:kind);
-    if (!timer && j.key==null) throw Error("storage");
     if (timer) l.last_call=Math.floor(now);
     const view=l.observation(turn,clock);
     l.persist();

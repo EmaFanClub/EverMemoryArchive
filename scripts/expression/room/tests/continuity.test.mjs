@@ -16,9 +16,10 @@ test("a contact preference changes neither the target nor the rolling attempt li
  const attempt=(g,at=stamp)=>postOnce(target,g,"晚安。",stamp,at,async body=>{
    posts++;return {ok:true,channelId:body.channelId,result:{id:"receipt"}};
  });
- for(const g of [{pin:"bound"},{...grant,anytime:"true"},{...grant,pin:"other"}])assert.ok(!await attempt(g));
- assert.ok(!await attempt(grant,stamp+30));
- assert.ok(await attempt(grant));
+ for(const g of [{pin:"bound"},{...grant,anytime:"true"},{...grant,pin:"other"}])
+   assert.deepEqual(await attempt(g),{status:"cancelled"});
+ assert.deepEqual(await attempt(grant,stamp+30),{status:"cancelled"});
+ assert.deepEqual(await attempt(grant),{status:"sent",id:"receipt"});
  assert.equal(posts,1);
 });
 test("only one pinned group can receive a single request; an unknown acknowledgement is not success",async()=>{
@@ -34,12 +35,13 @@ test("only one pinned group can receive a single request; an unknown acknowledge
  assert.equal(routeFor(actor,config,live),undefined);
  const now=86400+3600,posted=[];
  const attempt=(t,ts=now,when=now,reply={})=>postOnce(t,{pin:target.pin},"晚上好！",ts,when,async body=>{posted.push(body);return reply;});
- for(const v of [undefined,{...target,pin:"mismatch"}])assert.equal(await attempt(v),false);
- assert.equal(await attempt(target,now,now+30),false);
- assert.equal(await attempt(target,now-1,now-1),false);
+ for(const v of [undefined,{...target,pin:"mismatch"}])assert.deepEqual(await attempt(v),{status:"cancelled"});
+ assert.deepEqual(await attempt(target,now,now+30),{status:"cancelled"});
+ assert.deepEqual(await attempt(target,now-1,now-1),{status:"cancelled"});
  assert.equal(posted.length,0);
- assert.equal(await attempt(target),false);assert.equal(posted.length,1);
- assert.equal(await attempt(target,now,now+1,{ok:true,channelId:channel,result:{id:"new"}}),"new");
+ assert.deepEqual(await attempt(target),{status:"uncertain"});
+ assert.equal(posted.length,1);
+ assert.deepEqual(await attempt(target,now,now+1,{ok:true,channelId:channel,result:{id:"new"}}),{status:"sent",id:"new"});
  assert.deepEqual(posted[1],{channelId:channel,content:"晚上好！",proactive:true});
 });
 test("co-presence has no geometry, book, weather, speech or motion rights",()=>{

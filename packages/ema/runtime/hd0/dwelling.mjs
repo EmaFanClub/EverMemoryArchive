@@ -22,7 +22,7 @@ export function begin(l, skill, now, seconds, {origin="timer",key=null}={}) {
   l.pose(current.start,"resting");
   l.event(current.start,"开始"+LABEL[skill]);
   l.habitat.revision++;
-  return current;
+  return {action:current.id,stage:"started",start:current.start,until:current.end};
 }
 
 export function finish(l, now, cancel=false) {
@@ -31,10 +31,10 @@ export function finish(l, now, cancel=false) {
   if (!result) return false;
   if (result.landing != null) l.habitat.at = result.landing;
   l.habitat.revision++;
-  const {id,at,status,key} = l.dwelling.last;
+  const {id,at} = l.dwelling.last;
   l.event(at,(cancel?"中断":"完成")+LABEL[id]);
   l.pose(at,"resting");
-  l.record(id,status,at,"home",key);
+  l.events.push(l.dwelling.last);
   return true;
 }
 const stale = (l,r) => l.habitat.revision !== r.revision || l.dwelling.rev !== r.serial;
@@ -69,7 +69,8 @@ export function studio(l,req,now,key) {
   if (stale(l,req)) return reject("stale");
   const {skill}=req, cancel=skill==="break_activity";
   if (cancel ? !(l.dwelling.current?.end>now) : !choices(l,now).includes(skill)) return reject("stale");
+  let execution;
   if (cancel) finish(l,now,true);
-  else begin(l,skill,now,undefined,{origin:"studio",key});
-  return {ok:true,serial:l.dwelling.rev};
+  else execution=begin(l,skill,now,undefined,{origin:"studio",key});
+  return {ok:true,serial:l.dwelling.rev,...(execution && {execution})};
 }

@@ -141,31 +141,29 @@ export class ActorRuntime {
       this.memo=null;
     this.view=frame;
     if (frame.changes.length) this.attention.changed(this,client,now,frame.changes);
+    const turn=this.turn;
     for (const event of frame.events) {
-      this.record(...event);
-      if (event[0]==="read" && this.until) {
-        const receipt=this.turn?.receipt;
-        if (receipt?.stage==="started")
-          this.turn.receipt={id:receipt.id,stage:"completed",reason:event[1]};
+      const {id,status,at,key}=event;
+      reflection.record(this,id,status,at,id==="read"?"hd0":"home",key);
+      if (id==="read") {
+        if (!this.until) continue;
+        if (turn?.receipt?.stage==="started")
+          turn.receipt={id:turn.receipt.id,stage:"completed",reason:status};
         this.next=pageDeadline(now,this.next,this.last_call);
         this.until=false;
+        continue;
       }
-    }
-    if (frame.events.length) {
-      const last=this.dwelling.last, turn=this.turn;
-      if (last?.key) {
-        this.journal.safe(this.journal.result,last);
-        // A World push may finish this very tool while its task is still
-        // running. Only that operation can advance the tool's version.
-        if (last.key===this.journal.key && last.id===turn?.receipt?.id && turn.receipt.stage==="started") {
-          turn.receipt={id:last.id,stage:last.status};
-          if (this.dwelling.rev===turn.serial+1 && this.habitat.revision===turn.revision+1) {
-            turn.serial=this.dwelling.rev;
-            turn.revision=this.habitat.revision;
-          }
-        }
-      }
+      if (key) this.journal.safe(this.journal.result,event);
       this._continuous_at=undefined;
+      // World owns progress even when the optional journal is unavailable.
+      const job=turn?.job;
+      if (!job || job.id!==id || job.start!==event.start || job.key!==key) continue;
+      turn.job=null;
+      turn.receipt={id,stage:status};
+      if (this.dwelling.rev===turn.serial+1 && this.habitat.revision===turn.revision+1) {
+        turn.serial=this.dwelling.rev;
+        turn.revision=this.habitat.revision;
+      }
     }
   }
 
@@ -227,7 +225,6 @@ export class ActorRuntime {
     }
   }
   publish(now) { return continuity.publish(this,now); }
-  record(...args) { reflection.record(this,...args); }
   health() {
     const limited=this.fault==="budget_limit";
     return {mode:this.turn?"deciding":this.errors||limited?"deferred":"ready",
@@ -269,17 +266,18 @@ export class ActorRuntime {
 
   // A contact adds speech targets, not extra actions or a new observation.
   observation(turn,clock) {
-    const {kind,start:now}=turn, timer=kind==="timer";
+    const {kind,start:now}=turn, timer=kind==="timer", j=this.journal;
     const q=turn.q=this.question(now,turn), presence=company(this,now);
     if (!timer || q.contact && presence!=="occupied") this.contact.offer(this,turn,now);
+    j.safe(j.begin,this,now,timer?null:kind,q);
+    if (!timer && j.key==null) throw Error("storage");
     if (timer) {
       reflection.offer(this,q,now);
       turn.recalled=association.recall(this,q,now);
-      if (this.journal.key && this.channel) q.targets=this.channel.offers(this,now,presence);
+      if (j.key && this.channel) q.targets=this.channel.offers(this,now,presence);
     }
     const {habitat,book,current,time,position,home,lines,items,desk,notice,atEndOfSpread,
       previous,heard,nearbyChanges,recentNearby,visitor,roomActivity,onMind,review}=q;
-    this.journal.safe(this.journal.offered,this,q);
     const live=()=>!this.closed && this.turn===turn && !turn.interrupted && (!this.active || this.active());
     const available=()=>{
       if (!live() || turn.revision!==this.habitat.revision || turn.serial!==this.dwelling.rev) return;
@@ -334,6 +332,7 @@ export class ActorRuntime {
     const memory=lingering.capture(this,turn.q.onMind,now,step);
     const {stage,reading,execution}=await this.command({op:"perform",req:{action,to,index,untilEnd,target,revision},serial,key:j.key},now);
     turn.receipt={id,stage};
+    turn.job=this.dwelling.current;
     turn.serial=this.dwelling.rev;
     turn.revision=this.habitat.revision;
     const at=clock();
@@ -349,7 +348,7 @@ export class ActorRuntime {
       this.next=attentionDeadline(at,this.idleUntil(at),this.dwelling.current?.end,reading);
       turn.scheduled=true;
     }
-    if (execution.at!=null) this.record(execution.action,execution.stage,execution.at,"hd0",j.key);
+    if (execution.at!=null) reflection.record(this,action,execution.stage,execution.at,"hd0",j.key);
     this.persist(execution);
     this.emit(at);
     return turn.receipt;
@@ -357,19 +356,19 @@ export class ActorRuntime {
 
   async finishTurn(turn,answer,clock) {
     if (turn.interrupted) return "expired";
-    if (turn.pending?.via) {
-      const {via,text}=turn.pending, now=clock();
+    const via=turn.pending?.via;
+    if (via) {
+      const {text}=turn.pending, now=clock();
       if (!await this.channel.start(this,via,text,turn.revision,now,company(this,now))) return "expired";
       this.until=false;
       // Delivery owns this draft now. It is not a queued Room gesture.
       turn.pending=undefined;
-      return turn.contact && answer.speech ? this.contact.accept(this,turn,answer,clock) : "ok";
     }
     if (turn.kind==="timer") {
       if (!turn.receipt) perception.remember(this.sight,this.#snapshot());
       reflection.remember(this,turn,clock(),answer);
     }
-    return turn.contact ? this.contact.accept(this,turn,answer,clock) : "ok";
+    return turn.contact && (!via || answer.speech) ? this.contact.accept(this,turn,answer,clock) : "ok";
   }
   move_book(req,now) { return this.#using(()=>this.#moveBook(req,now)); }
   async #moveBook(req,now) {

@@ -56,25 +56,27 @@ export function observe(l,now,held,at=Math.trunc(now*1000)) {
   return snapshot(l,now,held,at).frame;
 }
 
-export function act(l,req,now,key,held) {
+export function act(l,{req,key,held},now,clock) {
   // Execute the concrete offer from this revalidation, never a prior view.
-  let checked,selected;
+  let checked,step;
   function inspect(at) {
     checked=snapshot(l,now,held,at);
     return checked.frame;
   }
   function prepare(choice) {
-    selected=checked.menu.find(o=>o.id===choice);
+    const selected=checked.menu.find(o=>o.id===choice);
     const prev=structuredClone({since:l.since,activity:l.activity,history:l.history,events:l.events});
     const shot=l.r.shot;
     const undo=()=>{Object.assign(l,prev);l.r.shot=shot;};
     try {
-      return {stage:enact(l,selected,now,key,"studio"),undo};
+      step=enact(l,selected,now,{origin:"studio",key},clock);
+      return {stage:step.stage,undo};
     } catch (e) { undo(); throw e; }
   }
 
   try {
     const result=l.world.select(req,Math.trunc(now*1000),inspect,prepare,()=>l.checkpoint());
-    return {result,action:selected?.action};
-  } catch { return {result:reject("failed")}; }
+    if (step?.execution) result.execution=step.execution;
+    return result;
+  } catch { return reject("failed"); }
 }

@@ -122,18 +122,25 @@ async function browse(l,a,idx,now) {
     l.event(now,(r.tab.links[0]?.op==="text"?"查看视频资料 · ":"浏览 · ")+r.tab.title);
   }
 }
+// Opening a spread takes effect immediately. Reading it can outlive the turn.
+function applied(l,action,clock) {
+  const revision=++l.habitat.revision;
+  return {stage:action==="read" || action==="next" ? "started" : "completed",
+    execution:{action,stage:"applied",at:Math.trunc(clock()),revision}};
+}
+
 // Same physical operation for an offered Studio action and an observation.
 // WorldOwner.select can roll this synchronous subset back with its checkpoint.
-export function enact(l,p,now,key,origin) {
+export function enact(l,p,now,trace,clock) {
   const {action:a}=p, r=l.r;
   if (a==="break_activity") {
     if (!d.finish(l,now,true)) throw Error("expired");
-    return "cancelled";
+    return {stage:"cancelled"};
   }
   h.validate_target(l,p);
   if (d.IDS.includes(a)) {
-    d.begin(l,a,now,undefined,{origin,key});
-    return "started";
+    const execution=d.begin(l,a,now,undefined,trace);
+    return {stage:execution.stage,execution};
   }
   if (a==="rest") { l.pose(now,"resting"); l.event(now,"停一会儿"); }
   else if (a==="next" || a==="read") {
@@ -144,23 +151,22 @@ export function enact(l,p,now,key,origin) {
     l.event(now,"读《"+r.book.title+"》 · 第 "+r.cursor.number+" 页");
   } else if (!h.commit(l,p,now)) throw Error("not handled");
   if (["rest","read","next"].includes(a) && p.to) l.habitat.at=p.to;
-  l.habitat.revision++;
-  return a==="read" || a==="next" ? "started" : "completed";
+  return applied(l,a,clock);
 }
 
-export async function perform(l,p,now,key) {
+export async function perform(l,p,now,key,clock) {
   const {action:a}=p, r=l.r;
   if (!l.actions(now).includes(a)) throw Error("not offered");
   l.notice="";
-  const result={stage:"completed"};
+  let result;
   if (["shelf","bili","open","later"].includes(a)) {
     h.validate_target(l,p);
     // A failed fetch is a World result, not a lost inference. Return the
     // updated connection state without moving the actor or advancing a page.
     try { await browse(l,a,p.index,now); }
-    catch { return {stage:"failed"}; }
-    l.habitat.revision++;
-  } else result.stage=enact(l,p,now,key,"timer");
+    catch { return {stage:"failed",execution:{action:a,stage:"failed",at:Math.trunc(clock())}}; }
+    result=applied(l,a,clock);
+  } else result=enact(l,p,now,{origin:"timer",key},clock);
   h.mark(l);
   if (l.activity==="reading" && p.untilEnd===true) {
     result.reading=Math.round(r.lines.slice(r.line).reduce((s,{s:text})=>s+.6+[...text].length/6.3+
@@ -176,7 +182,7 @@ export function advanceWorld(l,now,elapsed) {
   for (let left=Math.min(3,elapsed);left>.0001;left-=.2) r.follow(Math.min(.2,left));
   if (r.end) {
     l.event(now,"视线停在第 "+r.cursor.number+" 页末");
-    l.record("read",r.can_next?"page_end":"last_line",now,"hd0");
+    l.events.push({id:"read",status:r.can_next?"page_end":"last_line",at:now});
   }
   if (r.line===old&&!r.end) return changed;
   return true;

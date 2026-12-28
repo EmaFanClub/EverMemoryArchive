@@ -1,8 +1,8 @@
 import {planEvidence} from "../../../../packages/ema/src/action-plan.ts";
 import { courseEvidence, reviewTrajectory } from "../../../../packages/ema/src/cognition/trajectory-review.ts";
 import { residentIdentity, residentNode } from "./identity.mjs";
-import {hd0Local,hd0Labels,hd0Catalog,hd0JournalActions as actions,hd0Durations} from "../../../../packages/ema/src/worlds/hd0-actions.ts";
-import {pulseObjects,readExecution,turnFaults} from "../../../../packages/ema/src/worlds/hd0-view.ts";
+import {hd0Local,hd0Labels,hd0Catalog,hd0JournalActions as actions,hd0RoomActions,readExecution} from "../../../../packages/ema/src/worlds/hd0-actions.ts";
+import {pulseObjects,turnFaults} from "../../../../packages/ema/src/worlds/hd0-view.ts";
 import {spawn} from 'node:child_process';
 import {residentCommand} from './resident.mjs';
 import {placeLabel} from '../scene/resident-state.mjs';
@@ -84,32 +84,31 @@ function outbound(x) {
   if(x.delivery)row.delivery=code(["cancelled","sent","uncertain"])(x.delivery);
   return row;
 }
-// The journal already resolved the outcome. Only expose the matching public receipt.
-function execution({execution:e,plan,start:issued}) {
-  const action=act(plan?.action);
-  const receipt=readExecution(e,action,issued,hd0Durations[action]);
-  check(receipt);
-  return receipt;
+function round(x){
+  const row={
+    ...(x.outbound?{outbound:outbound(x.outbound)}:{}),
+    ...(x.course?{course:course(x.course)}:{}),
+    ...(x.included?.includes("shared")&&x.shared?{shared:list(v=>({ref:nat(v.ref),
+       state:code(["offered","accepted","deferred","unclear","declined","withdrawn"])(v.state),
+       period:code(["past","before","during"])(v.period)}),3)(x.shared)}:{}),
+    ...(x.weave?{weave:weave(x.weave)}:{}),
+    id:nat(x.id),start:epoch(x.start),end:time(x.end??null),due:epoch(x.due),next:time(x.next),
+    status:code(['running','ok','deferred','blocked','budget','interrupted','expired','failed'])(x.status),
+    step:code(['reserve','model','execute','done'])(x.step),trigger:x.trigger==='studio'&&x.origin==='invitation'?'invitation':code(['timer','retry','call','visit','studio','ambient','invitation'])(x.trigger),
+    ...(x.turn!=null?{turn:nat(x.turn,x.id)}:{}),
+    ...(x.displayed!=null?{displayed:epoch(x.displayed)}:{}),
+    ...(x.included!=null?{included:list(code(['dialogue','activity','reflection','displayed','scene','shared','together','continuous']),8)(x.included)}:{}),
+    ...(x.review?{review:review(x.review)}:{}),
+    ...(x.shown!=null?{shown:epoch(x.shown)}:{}),
+    before:where(x.before),sense:nullable(sense)(x.sense),recall:list(recall,5)(x.recall),
+    plan:nullable(plan)(x.plan),after:nullable(where)(x.after),reason:fault(x.reason)
+  };
+  if(x.execution!=null){
+    row.execution=readExecution(x.execution,row.plan?.action,row.start,row.end);
+    check(row.execution);
+  }
+  return row;
 }
-const round=x=>({
-  ...(x.outbound?{outbound:outbound(x.outbound)}:{}),
-  ...(x.course?{course:course(x.course)}:{}),
-  ...(x.included?.includes("shared")&&x.shared?{shared:list(v=>({ref:nat(v.ref),
-     state:code(["offered","accepted","deferred","unclear","declined","withdrawn"])(v.state),
-     period:code(["past","before","during"])(v.period)}),3)(x.shared)}:{}),
-  ...(x.weave?{weave:weave(x.weave)}:{}),
-  id:nat(x.id),start:epoch(x.start),end:time(x.end),due:epoch(x.due),next:time(x.next),
-  status:code(['running','ok','deferred','blocked','budget','interrupted','expired','failed'])(x.status),
-  step:code(['reserve','model','execute','done'])(x.step),trigger:x.trigger==='studio'&&x.origin==='invitation'?'invitation':code(['timer','retry','call','visit','studio','ambient','invitation'])(x.trigger),
-  ...(x.turn!=null?{turn:nat(x.turn,x.id)}:{}),
-  ...(x.execution!=null?{execution:execution(x)}:{}),
-  ...(x.displayed!=null?{displayed:epoch(x.displayed)}:{}),
-  ...(x.included!=null?{included:list(code(['dialogue','activity','reflection','displayed','scene','shared','together','continuous']),8)(x.included)}:{}),
-  ...(x.review?{review:review(x.review)}:{}),
-  ...(x.shown!=null?{shown:epoch(x.shown)}:{}),
-  before:where(x.before),sense:nullable(sense)(x.sense),recall:list(recall,5)(x.recall),
-  plan:nullable(plan)(x.plan),after:nullable(where)(x.after),reason:fault(x.reason)
-});
 
 export function readTrajectory(batch,before=0){
   try{
@@ -173,8 +172,7 @@ export function readLongReview(batch,days,now=Math.floor(Date.now()/1000)){
     report.links.sort((a,b)=>Number(b.yesterday)-Number(a.yesterday)||Number(b.kind==="contrast")-Number(a.kind==="contrast"));
     report.gaps.sort((a,b)=>Number(b.kind==="unlisted")-Number(a.kind==="unlisted"));
     const start=Math.floor((batch.at+28800)/86400)*86400-28800-(days-1)*86400;
-    const recognized=Object.keys(hd0Labels);
-    const receipts=list(e=>planEvidence(e,recognized),61)(batch.receipts??[])
+    const receipts=list(e=>planEvidence(e,hd0RoomActions),61)(batch.receipts??[])
       .filter(e=>e&&e.at>=start&&e.at<=batch.at);
     const summary={...report,retention:batch.days,receipts:receipts.slice(0,60),
       moreReceipts:receipts.length>60};

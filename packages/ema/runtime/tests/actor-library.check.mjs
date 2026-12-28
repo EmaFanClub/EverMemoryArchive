@@ -34,8 +34,7 @@ test("restored Actors resolve the same spine against their own edition, not the 
     assert.equal(q.habitat.changes[0].title,title);
     assert.equal(q.onMind.w1.title,title);
     assert.deepEqual(q.review.events.map(e=>e.title),[title,"旧"+title]);
-    l.journal.begin(l,now);
-    l.journal.offered(l,q);
+    l.journal.begin(l,now,null,q);
     assert.equal(l.journal.data.sense.catalog,key);
     l.journal.finish(l,now,"ok");
     l.habitat.at="shelf";

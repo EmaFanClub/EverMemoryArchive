@@ -16,23 +16,6 @@ export function readPulse(p:unknown){
 const range=(n:unknown,max:number):n is number=>typeof n==="number"&&Number.isSafeInteger(n)&&n>=0&&n<=max;
 const epoch=(x:unknown)=>range(x,4102444800)&&x>946684800;
 
-// Both the journal reader and the Room bridge expose only the facts a
-// World can confirm. Instant effects have no lease or predicted finish.
-export function readExecution(raw:unknown, action:string, issued:number, duration?:number) {
-  if (!object(raw) || raw.action!==action || action==="attention") return;
-  const {stage,at,revision,start,until}=raw;
-  if (!duration) {
-    if ((stage!=="applied" && stage!=="failed") || !integer(at,issued,4102444800)) return;
-    if (revision!=null && !range(revision,Number.MAX_SAFE_INTEGER)) return;
-    return {action,stage,at,...(revision!=null?{revision}:{})};
-  }
-  if (!integer(start,issued,4102444800) || !integer(until,start+1,start+duration)) return;
-  if (stage==="started" && at==null) return {action,stage,start,until};
-  if (integer(at,start,until) && (stage==="cancelled" || stage==="completed" && at===until))
-    return {action,stage,start,until,at};
-  return;
-}
-
 // Indicator only. A device is not an item grant, a visit or an action.
 function readDevice(d:unknown){
   if(!object(d)||Reflect.ownKeys(d).length!==5||

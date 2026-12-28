@@ -49,10 +49,16 @@ export function routeFor(actor,config,live){
 export async function postOnce(target,grant,text,stamp,now,post){
  const hour=(Math.floor(now/3600)+8)%24;
  if(!target?.pin||!target.channel||grant?.pin!==target.pin||!Number.isSafeInteger(now)||!Number.isSafeInteger(stamp)||now-stamp<0||now-stamp>=30||
-    !contactHour(hour,grant.anytime)||!outsideText(text))return false;
- const res=await post({channelId:target.channel,content:text,proactive:true});
- if(res?.ok!==true||res.channelId!==target.channel)return false;
- return acknowledgedMessageIds(res,"qqbot",target.channel,1)[0]??false;
+    !contactHour(hour,grant.anytime)||!outsideText(text))return {status:"cancelled"};
+ try{
+   const res=await post({channelId:target.channel,content:text,proactive:true});
+   if(res?.ok===false&&res.blocked===true)return {status:"cancelled"};
+   if(res?.ok===true&&res.channelId===target.channel){
+     const [id]=acknowledgedMessageIds(res,"qqbot",target.channel,1);
+     if(id)return {status:"sent",id};
+   }
+ }catch{/* Losing the reply is not proof of non-delivery. */}
+ return {status:"uncertain"};
 }
 // Same grant, receipt and fresh route proof for an embedded caller or the CLI.
 // No request can express a recipient. Grant absence never implies permission.
@@ -87,23 +93,13 @@ export function privateChannel(actor,readGrant,config,request,prepareDelivery){
    l.outbound.phase="submitting";
    l.lineAttempt=now;
    l.persist();
-   let handedOff=false;
-   try{
-     const id=await postOnce(target,grant,text,started,now,async body=>{
-       handedOff=true;
-       const reply=await request("POST","actions/message.post",body);
-       if(reply?.blocked===true&&reply.ok===false)handedOff=false;
-       return reply;
-     });
-     if(id){
-       // A local archive failure cannot undo a platform acknowledgement.
-       try{await finish?.(true,Math.trunc(l.clock()*1000),id,text);}catch{}
-       return "sent";
-     }
-   }catch{}
-   if(handedOff)return "uncertain";
-   l.lineAttempt=previous;
-   return "cancelled";
+   const {status,id}=await postOnce(target,grant,text,started,now,body=>request("POST","actions/message.post",body));
+   if(status==="cancelled")l.lineAttempt=previous;
+   if(status==="sent"){
+     // A local archive failure cannot undo a platform acknowledgement.
+     try{await finish?.(true,Math.trunc(l.clock()*1000),id,text);}catch{}
+   }
+   return status;
  }
  return {ready,audience,accepts:outsideText,offers:contactOptions,anytime:grant.anytime===true,
    start:(...args)=>start(send,...args),open:async()=>!!await inspect()};
