@@ -26,7 +26,7 @@
 
 ## 前台优先级
 
-- **来信优先。** [明确交给角色的消息](world.md#事件与来信)排队后，新观察让路，正在进行的短判断中断。`defer` 到期时，同一世界、同一频道还有[排队或已成批的来信](../../packages/use-ema/src/services/companion-runtime.ts#L265)，就取消这次提醒。常规观察若尚未选择主动联系，[只撤下本轮的联系选项](../../packages/ema/runtime/actor/service.mjs#L463)，角色仍能做别的事。已提交但尚未交给平台的联系草稿失效，已执行的动作不撤销。
+- **来信优先。** [明确交给角色的消息](world.md#事件与来信)排队后，新观察让路，正在进行的短判断中断。`defer` 到期时，同一世界、同一频道还有[排队或已成批的来信](../../packages/use-ema/src/services/companion-runtime.ts#L265)，就取消这次提醒。常规观察若尚未选择主动联系，[只撤下本轮的联系选项](../../packages/ema/runtime/actor/service.mjs#L464)，角色仍能做别的事。已提交但尚未交给平台的联系草稿失效，已执行的动作不撤销。
 - **在场与忙碌分开判断。** 访客正在输入时，仍在共享范围内的变化可以保留，但不引发短判断。[明确的忙碌状态](../../packages/ema/runtime/tests/presence-contact.check.mjs#L248)持续到访客更新状态或在场记录过期。空闲后只考虑仍有效的变化。到访和当面呼唤另按在场和间隔条件处理。
 - **通知不抢占前台。** 获准感知的 QQ 通知只以条数随观察提交，[最多保留 45 秒](../../packages/ema/runtime/actor/attention.mjs#L18)。通知本身不触发判断。
 
@@ -34,7 +34,7 @@
 
 [提交前](../../packages/ema/runtime/actor/attention.mjs#L90)复核在场记录、见证、时效和通知授权。**执行端接收任务时，只把本次提交的变化和通知标为已用。** 即使[没有额外记忆](memory.md#替换角色记忆)或角色没有行动，也不重复提交。
 
-**是否联想，不影响这次观察。** 接单时，[已选中的变化](../../packages/ema/runtime/actor/service.mjs#L315)可以交给[微做梦](memory.md#微做梦)，不附角色私语。[有关联时只取匹配的变化](../../packages/ema/runtime/actor/association.mjs#L28)，如「阅读灯：亮度 2→1」。普通变化成组时取这一组，即使并入常规观察也一样。通知、重复上报或一次无关联的普通变化都不触发联想。
+**是否联想，不影响这次观察。** 接单时，[已选中的变化](../../packages/ema/runtime/actor/service.mjs#L316)可作为[本地检索](memory.md#本地检索与持续联想)或[模型选取](memory.md#微做梦)的后台线索，不附角色私语。[有关联时只取匹配的变化](../../packages/ema/runtime/actor/association.mjs#L28)，如「阅读灯：亮度 2→1」。普通变化成组时取这一组，即使并入常规观察也一样。通知、重复上报或一次无关联的普通变化都不触发联想。
 
 预算不足或提交前中断，仍有效的事实可以留给常规观察。短判断不会[对同一批变化立即重试](../../packages/ema/runtime/tests/presence-ambient.check.mjs#L154)，有新变化时再评估。
 
@@ -48,7 +48,7 @@
 
 ## 调度与恢复
 
-[宿主](boot.md#进程关系图)按每个角色的动作和阅读进度安排[下一次观察](../../packages/ema/runtime/actor/service.mjs#L435)。关闭房间页面不影响调度。托管角色即使[暂停](../../packages/use-ema/src/services/actor-host.ts#L127)，也不另开[旧活动时钟](../../packages/ema/src/activities/scheduler.ts#L151)代为执行排期。`penguin ema setup actor <id>` 中的 `nextAt` 是常规定时，不是发信时间。短判断可以提前，排队的来信或未完的活动可以让常规观察推迟。
+[宿主](boot.md#进程关系图)按每个角色的动作和阅读进度安排[下一次观察](../../packages/ema/runtime/actor/service.mjs#L436)。关闭房间页面不影响调度。托管角色即使[暂停](../../packages/use-ema/src/services/actor-host.ts#L127)，也不另开[旧活动时钟](../../packages/ema/src/activities/scheduler.ts#L151)代为执行排期。`penguin ema setup actor <id>` 中的 `nextAt` 是常规定时，不是发信时间。短判断可以提前，排队的来信或未完的活动可以让常规观察推迟。
 
 **行动生效或开始后，就按当前活动安排下次观察。** 在[走到桌旁和查书](world.md#行动与回执)这一轮里，查书失败或答复超时都不打乱移动后的安排，[交换这两步的顺序](../../packages/ema/runtime/tests/memory-receipts.check.mjs#L126)也一样。
 

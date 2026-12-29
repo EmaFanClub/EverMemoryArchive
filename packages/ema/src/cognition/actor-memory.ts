@@ -186,6 +186,7 @@ export type ActorEvidence<T=unknown> = {
   readonly [signed]:true; readonly chat:T; readonly actor:string; readonly now:number;
   readonly messages:unknown[]; readonly audience?:ActorAudience;
   lines(active?:ActorSession,range?:Range):IterableIterator<Line>;
+  sameSpeaker(i:number,j:number):boolean;
 };
 const isSnapshot=<T>(log:T|ActorEvidence<T>):log is ActorEvidence<T> => (log as ActorEvidence<T>)?.[signed]===true;
 
@@ -232,7 +233,19 @@ export function actorEvidence<T>(input:T|ActorEvidence<T>,actor:string,now:numbe
       yield {i,start,end,...data};
     }
   }
-  return {[signed]:true,chat,actor,now,audience,messages,lines};
+  // Compare only positions returned by lines(). A private exchange is
+  // indexed by its reply; a public reply has no visitor of its own.
+  function visitor(i:number) {
+    if (i>=length) return;
+    const m=row(messages[i]);
+    const sender=m.role==="companion" && (!m.world || privateOrigin(m.world,m.channel)) ? row(messages[i-1]) : m;
+    return sender.role==="user" && words(sender.senderId).trim() ? sender : undefined;
+  }
+  function sameSpeaker(i:number,j:number) {
+    const a=visitor(i), b=visitor(j);
+    return !!a && !!b && a.world===b.world && a.channel===b.channel && a.senderId===b.senderId;
+  }
+  return {[signed]:true,chat,actor,now,audience,messages,lines,sameSpeaker};
 }
 
 export function actorHistory(chat:unknown, actor:string, now:number,

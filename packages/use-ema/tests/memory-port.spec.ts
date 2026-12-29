@@ -1,7 +1,9 @@
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { setImmediate as yieldToBackground } from "node:timers/promises";
 import { expect, it, onTestFinished, vi } from "vitest";
+import * as penguin from "@prismshadow/penguin-core";
 import { actorDigest, EmaMediaScratchpad, emptyMetrics, ensureEmaGlobalConfig, PenguinServerLLMClient } from "@prism-shadow/EverMemoryArchive";
 import { ActorActions } from "../src/services/actor-actions.js";
 import { ActorHost } from "../src/services/actor-host.js";
@@ -11,9 +13,17 @@ import { getPersonaChatState } from "../src/services/chat-session.js";
 import { createCompanionRuntime } from "../src/services/companion-runtime.js";
 import { MemoryReaders } from "../src/services/memory-reader.js";
 import { createPersona } from "../src/services/persona-store.js";
-import { defaultMemory, noMemory, type Memory } from "../src/services/session-memory.js";
+import { defaultMemory, localMemory, noMemory, type Memory } from "../src/services/session-memory.js";
 import { dispatchWorldInputToAgentSession } from "../src/services/world-dispatch.js";
 import { actorTools } from "./actor-tools.js";
+
+vi.mock("@prismshadow/penguin-core", async original => ({
+  ...await original<typeof penguin>(), streamProjectModel: vi.fn(),
+}));
+vi.mock("node:timers/promises", async original => {
+  const timers = await original<typeof import("node:timers/promises")>();
+  return { ...timers, setImmediate: vi.fn(timers.setImmediate) };
+});
 
 const failingLine = "private-commit-error";
 // One volatile last line per audience. Neither a model nor a private archive is needed.
@@ -32,7 +42,7 @@ function pocket(): Memory {
   } };
 }
 
-it("swaps memory without replacing the actor, its live senses or its task grants", async () => {
+function fixture() {
   const home = realpathSync(mkdtempSync(join(tmpdir(), "ema-port-")));
   const actions = new ActorActions();
   const mediaScratchpad = new EmaMediaScratchpad({ dir: join(home, "scratchpad") });
@@ -61,16 +71,9 @@ it("swaps memory without replacing the actor, its live senses or its task grants
     return { role, grant };
   }
   const { role, grant } = register(id);
-  const at = new Date().toISOString();
-  writeFileSync(join(role, "chat-session.json"), JSON.stringify({ ...getPersonaChatState(id, dir), messages: [
-    { id: "old", speaker: "player", role: "user", at, world, channel, text: "old-sentinel" },
-  ] }));
-  const index = JSON.stringify({ memoryIndex: [{ sceneId: "one", scope: channel, summary: "prior-scene" }] });
-  writeFileSync(join(role, "cognitive-state.json"), index);
   cfg.cognition = { personas: { [id]: { dialogue: "assisted", memory: "actor" } } };
   writeFileSync(cfg.configPath, '\n[cognition.personas.resident]\nmemory="actor"\n[model.personas.resident]\nprovider="custom"\nmodel_id="offline"\n', { flag: "a" });
 
-  const first = "Meet at the green bench", second = "Which bench?";
   let expectedActor = id;
   const history = vi.fn(), select = vi.spyOn(MemoryReaders.prototype, "slot");
   const body = { ...grant, at: Date.now(), current: { place: "desk", activity: "reading", book: "live-book", page: 314 },
@@ -94,10 +97,8 @@ it("swaps memory without replacing the actor, its live senses or its task grants
     return { sessionId, createdNewSession: !options.sessionId, text: "", thinking: "", toolCallsCount: 0, metrics: emptyMetrics() };
   });
 
-  for (const memory of [defaultMemory, pocket, noMemory]) {
-    // Replacing open on a spread built-in must not inherit access to the private archive.
-    const host = new ActorHost(home, cfg, () => { throw Error("offline"); }, undefined,
-      actor => actor === "other" ? { ...defaultMemory(), ...pocket() } : memory());
+  function install(memory: (actor: string) => Memory) {
+    const host = new ActorHost(home, cfg, () => { throw Error("offline"); }, undefined, memory);
     onTestFinished(() => host.dispose());
     const actors = { actions, memory: host.memory.bind(host), port: () => undefined, ownsClock: () => true,
       space: () => home, status: () => ({ state: "online" as const }),
@@ -113,9 +114,30 @@ it("swaps memory without replacing the actor, its live senses or its task grants
         globalCfg: cfg, runtime: { dataRoot: home, actors }, provider: model.provider, modelId: model.model_id,
       });
     };
+    const observe = (scene: Parameters<typeof runObservation>[1], persona = id) => {
+      expectedActor = persona;
+      return runObservation({ ...owner, role: join(dir, persona) }, scene);
+    };
+    return { actors, observe, send };
+  }
+  return { home, cfg, role, id, dir, world, channel, mediaScratchpad, register, install, history, select, act, turns, settle };
+}
+
+it("swaps memory without replacing the actor, its live senses or its task grants", async () => {
+  const { home, cfg, role, id, dir, world, channel, mediaScratchpad, register, install, history, select, act, turns, settle } = fixture();
+  const at = new Date().toISOString();
+  writeFileSync(join(role, "chat-session.json"), JSON.stringify({ ...getPersonaChatState(id, dir), messages: [
+    { id: "old", speaker: "player", role: "user", at, world, channel, text: "old-sentinel" },
+  ] }));
+  const index = JSON.stringify({ memoryIndex: [{ sceneId: "one", scope: channel, summary: "prior-scene" }] });
+  writeFileSync(join(role, "cognitive-state.json"), index);
+  const first = "Meet at the green bench", second = "Which bench?";
+  for (const memory of [defaultMemory, pocket, noMemory]) {
+    // Replacing open on a spread built-in must not inherit access to the private archive.
+    const { actors, observe, send } = install(actor => actor === "other" ? { ...defaultMemory(), ...pocket() } : memory());
     await send(first);
     await send(second);
-    await runObservation(owner, { act, event: "clock", offers: [{ id: "rest", label: "rest" }], facts: { lamp: "live-light" } });
+    await observe({ act, event: "clock", offers: [{ id: "rest", label: "rest" }], facts: { lamp: "live-light" } });
     const [cold, warm, alone] = turns.slice(-3);
     expect(cold.text).toContain(first);
     expect(warm.text).toContain(second);
@@ -176,4 +198,47 @@ it("swaps memory without replacing the actor, its live senses or its task grants
   expect(charges.filter(row => /^(dream_d[01]|memory_recall)$/.test(row.category))).toEqual([]);
   expect(act).toHaveBeenCalledTimes(3);
   expect(settle).toHaveBeenCalledTimes(3);
+}, 20_000);
+
+it.each(["ready", "late"])("does not wait for a local association on silent changes (%s)", async timing => {
+  const { install, register, role, id, dir, world, channel, select, act, turns, settle } = fixture();
+  const { observe } = install(localMemory);
+  const at = new Date(Date.now() - 10 * 86400000).toISOString();
+  // Same missing line and position for both actors; only one has already noticed the lamp.
+  const clue = "阅读灯调整亮度前先把折页夹好。", other = "窗帘拉开前要把绿萝移走。";
+  const messages = Array.from({ length: 400 }, (_, i) => ({
+    id: "old-" + i, speaker: "player", role: "user", at, world, channel,
+    text: [clue, other][i] ?? "等车的时候我又顺手拍了一张那条路边的风景，编号" + i,
+  }));
+  for (const [actor, path] of [[id, role], ["other", register("other").role]]) {
+    writeFileSync(join(path, "chat-session.json"), JSON.stringify({ ...getPersonaChatState(actor, dir), messages }));
+  }
+  const gate = Promise.withResolvers<void>(), next = Promise.withResolvers<void>(), submitted = vi.fn();
+  const background = vi.mocked(yieldToBackground).mockClear().mockReturnValueOnce(gate.promise);
+  const watch = (association?: string, actor = id) => observe({
+    act, event: "clock", offers: [], facts: { lamp: 1 }, association, submitted,
+    associationUntil: association ? Date.now() + 120_000 : undefined,
+  }, actor);
+  const ready = timing === "ready", related = "阅读灯：亮度 1→2";
+  try {
+    await watch("阅读灯：亮度 2→1");
+    const pending = select.mock.results[0]?.value?.flight?.done;
+    if (ready) { gate.resolve(); await pending; }
+    await watch(related, "other");
+    // Do not let this new prediction mask a late delivery of the first one.
+    background.mockReturnValueOnce(next.promise);
+    await watch(related + "；窗帘：拉开");
+    expect(submitted).toHaveBeenCalledTimes(3);
+    gate.resolve();
+    await pending;
+    await watch(related);
+    expect(turns.map(t => t.text.includes(clue))).toEqual([false, false, ready, false]);
+    expect(turns[2].text).not.toContain(other); // Recheck earlier choices, do not run a fresh search.
+    expect(turns.map(t => t.sessionId)).toEqual(["h0", "h1", "h0", "h0"]);
+    expect(pending).toBeDefined();
+    expect(background).toHaveBeenCalledAfter(submitted);
+    expect(settle).toHaveBeenCalledTimes(4);
+    expect(act).not.toHaveBeenCalled();
+    expect(penguin.streamProjectModel).not.toHaveBeenCalled();
+  } finally { gate.resolve(); next.resolve(); }
 }, 20_000);

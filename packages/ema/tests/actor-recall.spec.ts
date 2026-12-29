@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  ActorStore, actorProjection, appendColdArchiveRecord, committedActorTurns, echoesPrivate, recallMemory,
+  ActorStore, actorEvidence, actorHistory, actorProjection, appendColdArchiveRecord, committedActorTurns, echoesPrivate, recallMemory,
   turnsToMemoryItems, type ActorStoreChat, type MemoryItem,
 } from "../src/index.js";
 
@@ -17,6 +17,31 @@ beforeEach(() => {
   chat = {personaId:"river", agentId:"river", title:"", updatedAt:at, messages:[]};
 });
 afterEach(() => rmSync(root, {force:true, recursive:true}));
+
+it("keeps corrections tied to the same visitor and route without rewriting old words or exposing identifiers",()=>{
+  const here={world:"qqbot",channel:"qqbot:group:quiet"};
+  function hear(text:string,senderId?:string,senderName="小禾",channel=here.channel) {
+    const actorTurn=chat.messages.length+1;
+    chat.messages.push({...here,channel,actorTurn,id:"m"+actorTurn,at,role:"user",speaker:"player",senderId,senderName,text});
+  }
+  hear("周六在西桥等。","source-A");
+  hear("周六不去西桥，改到东门。","source-A","禾苗");
+  hear("听说周六还是西桥。","source-B");
+  hear("周日再去西桥。","source-A","小禾","qqbot:group:other");
+  hear("上次说的西桥在哪？");
+  const source=actorEvidence(chat,"river",Date.parse(at),here);
+  const [first,change,other,elsewhere,anonymous]=[...source.lines()].reverse();
+  expect(source.sameSpeaker(first.i,change.i)).toBe(true);
+  expect(source.sameSpeaker(first.i,other.i)).toBe(false);
+  expect(source.sameSpeaker(first.i,elsewhere.i)).toBe(false);
+  expect(source.sameSpeaker(first.i,anonymous.i)).toBe(false);
+  const dialogue=actorHistory(source,"river",source.now,here);
+  const wire=actorProjection({actor:"river",dialogue,experience:[],scenes:[]},"message").context;
+  const past=recallMemory(directory,source,"西桥等");
+  expect(wire).toMatch(/小禾.*周六在西桥等。.*禾苗.*周六不去西桥，改到东门。.*小禾.*听说周六还是西桥。/s);
+  expect(past).toContain("「周六在西桥等。」");
+  expect(wire+past).not.toMatch(/source-|qqbot:group:/);
+});
 
 it("finds the speaker's words past the foreground budget but not drafts, stale batches or private thoughts", () => {
   const pair = (text:string, actorTurn = chat.messages.length+1) => {
@@ -32,6 +57,10 @@ it("finds the speaker's words past the foreground budget but not drafts, stale b
   const issued = {world:"qqbot",channel:"qqbot:group:hidden",at,role:"companion" as const};
   chat.messages.push({...issued,id:"ack",speaker:"river",text:"下回去灯塔"},
     {...issued,id:"other",speaker:"another",text:"别人的话"});
+  const source=actorEvidence(chat,"river",Date.now());
+  const [ack,book,first]=[...source.lines()];
+  expect(source.sameSpeaker(book.i,first.i)).toBe(true);
+  expect(source.sameSpeaker(book.i,ack.i)).toBe(false);
   for (let i=0;i<80;i++) pair("字".repeat(80));
   chat.messages.push({world:"hd0",channel:"hd0:room",at,id:"orphan",role:"user",speaker:"player",senderId:"player",text:"没有提交"});
   const reply = recallMemory(directory, chat, "不用emoji");

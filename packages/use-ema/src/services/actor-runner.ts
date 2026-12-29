@@ -1,6 +1,6 @@
 import {
   DEFAULT_PENGUIN_PROJECT_ID, loadEmaGlobalConfig, type EmaGlobalConfig, type EmaInput,
-  DEFAULT_ACTOR_CONTEXT_BYTES, echoesPrivate, emptyMetrics, escapeXml, memoryScope, privateOrigin, runActorSession,
+  DEFAULT_ACTOR_CONTEXT_BYTES, actorEvidence, echoesPrivate, emptyMetrics, escapeXml, memoryScope, privateOrigin, runActorSession,
   type ActorAudience, type ActorSession, type PersistentSessionOptions, type PersistentSessionResponse,
 } from "@prism-shadow/EverMemoryArchive";
 import { realpathSync } from "node:fs";
@@ -177,6 +177,12 @@ export async function runForeground(ctx: ActorContext, view: Observation,
     if (sent===cold) return [];
     const words=[...cold.privateWords];
     const session=chat.actorSession;
+    // A recalled position can represent both sides of an older private exchange.
+    if (session?.recalled?.length) {
+      const range={wanted:new Set(session.recalled),end:session.seen,retain:0};
+      for (const {item} of actorEvidence(chat,safeId,now).lines(undefined,range))
+        if (!item.world) words.push(item.visitor,item.self);
+    }
     if (session?.privateFrom===undefined) return words;
     for (let i=session.privateFrom; i<session.seen; ++i) {
       const m=chat.messages[i];
@@ -193,7 +199,8 @@ export async function runForeground(ctx: ActorContext, view: Observation,
     // runs, but give neither the actor nor its tools an incomplete prompt.
     const pair = read && view.batch?.length && transport.kind==="penguin" ? new AbortController() : undefined;
     const signal = pair && controls.signal ? AbortSignal.any([pair.signal,controls.signal]) : pair?.signal ?? controls.signal;
-    const reading = read?.({now,batch:view.batch??[],active,bound,validate,signal});
+    const reading = read?.({now,batch:view.batch??[],active,bound,validate,signal,
+      cue:scene?.association,associationUntil:scene?.associationUntil});
     async function prepare(sessionId?: string) {
       lookup = await reading ?? memoryView;
       signal?.throwIfAborted();
@@ -226,7 +233,7 @@ export async function runForeground(ctx: ActorContext, view: Observation,
     try {
       const options = { ...controls, signal, beforeSubmit, sessionId:active?.handle, onSubmitted() {
         controls.onSubmitted?.();
-        if (view.scene && controls.onSubmitted) lookup.submitted?.(view.scene.association,checkGrant);
+        if (view.scene && controls.onSubmitted) lookup.submitted?.(checkGrant);
       } };
       if (transport.kind === "host")
         return await runWorkbench(transport.client, chat.agentId, sent.text, options);

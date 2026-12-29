@@ -1,11 +1,13 @@
 // Node 24: node scripts/memory-foreground.mjs [--actor | --standard | --local | --nop] [--smoke]
-// Set EMA_BENCH_REV=f7c20653 to overlay changed modules from Git in memory.
+// Set EMA_BENCH_REV=381d5f27 to overlay changed modules from Git in memory.
 // Synthetic traces only. Real actor task/commit and isolated SQLite, no model or delivery.
 // Run in a dedicated process: the resolver replaces only the reader's provider and pricing.
 // --actor (bench default) opts into the automatic reader. --standard leaves the product profile unset.
-// --local and --nop select new-only factories; neither may call a model selector.
+// --local and --nop require factories at the selected revision (absent in f7c20653).
 // hit: all original lines at target submission. later: cumulative by submission 2. Non-verbal
 // scene/unrelated first receive a change, so their target is already the second submission.
+// first: D = direct, R = session-marked addition (including elastic history); digit =
+// first submission with that exact line, null = absent. Neither proves a causal link.
 // B = selector started after submit, F = before it. UTF-8 payloads and local time to submit,
 // not token billing, model latency or answer accuracy. The 14 EA1 inputs are reused, not its oracle.
 // EMA_BENCH_ROUNDS=3 measured passes after one warm-up. EMA_BENCH_DETAIL=1 adds
@@ -26,7 +28,7 @@ const hash=x=>createHash("sha256").update(JSON.stringify(x)).digest("hex");
 const git=(...argv)=>execFileSync("git",argv,{cwd:fileURLToPath(root),encoding:"utf8",windowsHide:true});
 const rev=process.env.EMA_BENCH_REV;
 if(rev)assert.match(rev,/^[0-9a-f]{8,40}$/i);
-const changed=new Set(rev?git("diff","--name-only",rev,"--","packages/ema","packages/use-ema").split("\n"):[]);
+const changed=new Set(rev?git("diff","--name-only","--no-renames",rev,"--","packages/ema","packages/use-ema").split("\n"):[]);
 const data=s=>"data:text/javascript,"+encodeURIComponent(s);
 const isPackage=url=>url?.startsWith(root+"packages/ema/")||url?.startsWith(root+"packages/use-ema/");
 registerHooks({
@@ -131,6 +133,7 @@ export async function foreground({log,turns,identity="A".repeat(985)},{read=lexi
    }};
    const ctx={safeId,directory,identity,projectId,chat,memory,connection,readMemory,installation:()=>({root:home,source,memory,connection}),transport:{kind:"penguin",client}};
    const view={audience,prompt:t.prompt??text,...(scene!==undefined?{scene:{offers:[],association:scene}}:{batch:[input]})};
+   if(scene && t.associationUntil!==undefined)view.scene.associationUntil=t.associationUntil;
    if(post){
     Object.assign(ctx,{mcpUrl:"local",actions:{open(){}}});
     if(world==="webui"||world==="hd0")view.local=world==="webui"?"chat":"presence";
@@ -146,7 +149,7 @@ export async function foreground({log,turns,identity="A".repeat(985)},{read=lexi
    });
    await tick();
    if(fail)throw fail;
-   out.push({...sent,included:turn.included,bytes:bytes(sent.prompt)});
+   out.push({...sent,included:turn.included,bytes:bytes(sent.prompt),recalled:chat.actorSession?.recalled??[]});
   }
   return out;
  }finally{
@@ -194,8 +197,13 @@ async function measure(c,mode){
  const seen=tasks.slice(0,c.at+1).map(t=>t.prompt).join("\n");
  const has=(i,s=seen)=>s.includes(JSON.stringify(c.log.messages[i].text));
  const full=s=>c.need.length?c.need.every(i=>has(i,s)):null;
+ const first=(indices=[])=>indices.map(i=>{
+  const k=tasks.findIndex(t=>has(i,t.prompt));
+  return k<0?null:(tasks[k].recalled.includes(i)?"R":"D")+(k+1);
+ });
  if(c.tag==="foreign")assert(!has(479,tasks.map(t=>t.prompt).join("\n")));
  return {tag:c.tag,target:c.at+1,hit:full(seen),later:full(tasks.map(t=>t.prompt).join("\n")),
+  first:{need:first(c.need),bait:first(c.bait),optional:first(c.ok)},
   bait:c.bait.some(i=>has(i)),added:current.included?.includes("recalled")??false,
   wire:tasks.map(t=>hash(t.prompt)),bytes:tasks.map(t=>t.bytes),calls:tasks.flatMap(t=>t.calls),ms:tasks.map(t=>[t.ms,t.calls.some(c=>!c.background)])};
 }

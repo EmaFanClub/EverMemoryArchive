@@ -37,7 +37,7 @@
 
 ## 插件卸载与等待范围
 
-[`UseEmaPlugin.setup` 登记的 `stop`](../../packages/use-ema/src/index.ts#L308) 在第一次等待前就通知 Room、World、角色和 Companion 同时停止。[`ActorHost.dispose`](../../packages/use-ema/src/services/actor-host.ts#L323) 撤销工具登记，[释放各角色的记忆实例](../../packages/use-ema/src/services/actor-host.ts#L326)，等启停任务结束后停止其余角色。默认记忆[取消预读和本轮提问的检索](../../packages/use-ema/src/services/memory-reader.ts#L96)，并等在途检索完成记账。即使一项清理失败，插件也等各项都收尾，再逆序释放房间绑定、账本和媒体暂存。
+[`UseEmaPlugin.setup` 登记的 `stop`](../../packages/use-ema/src/index.ts#L308) 在第一次等待前就通知 Room、World、角色和 Companion 同时停止。[`ActorHost.dispose`](../../packages/use-ema/src/services/actor-host.ts#L323) 撤销工具登记，[释放各角色的记忆实例](../../packages/use-ema/src/services/actor-host.ts#L326)，等启停任务结束后停止其余角色。本地和模型检索都[取消未完成的工作](../../packages/use-ema/src/services/memory-reader.ts#L115)，已发出的模型请求还要等用量结算。即使一项清理失败，插件也等各项都收尾，再逆序释放房间绑定、账本和媒体暂存。
 
 **子进程退出。** [`ownChild`](../../packages/use-ema/src/children.ts) 断开 IPC 后等待子进程退出，5 秒未退出就发出 `SIGKILL`。即便父端异常消失，[World](../../packages/use-ema/src/world-main.ts#L177) 和 [Room](../../scripts/expression/room/start.mjs#L502) 也各自监听断开信号，进入清理时另设 3 秒的退出计时器。两者都不限制宿主中所有清理任务的总耗时。
 

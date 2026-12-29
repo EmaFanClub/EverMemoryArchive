@@ -379,6 +379,7 @@ test("Only a selected change carries a recall cue, including a group merged into
     assert.equal(repeated.facts.heard.qq,1);
     assert.equal(single.facts.nearbyChanges[0].after,2);
     assert.match(group.association,/阅读灯.*2→0/);
-    assert.ok(views.every(v=>!v.association?.includes(wish) && !("association" in v.facts)));
+    assert.deepEqual(views.map(v=>v.associationUntil),[(T+46)*1000,undefined,undefined,(T+53)*1000,undefined]);
+    assert.ok(views.every(v=>!v.association?.includes(wish) && !("association" in v.facts) && !("associationUntil" in v.facts)));
     for (const view of [repeated,single,expired]) assert.equal(view.association,undefined);
   }));

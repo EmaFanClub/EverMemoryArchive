@@ -91,6 +91,17 @@ it("fits a selection to the same cold draft without rendering the unused prompt 
   expect(selected.context).toBe(fresh.context);
   expect(selected.privateWords).toEqual(fresh.privateWords);
 });
+it("lends spare bytes only to missing picks without replacing accepted lines",()=>{
+  const frame={actor,dialogue:[{at:now,visitor:"等我去看车",self:"好"}],scenes:[],experience:[]};
+  const budget=Buffer.byteLength(actorProjection(frame,"message").context)+1000;
+  const draft=actorProjection(frame,"message",budget);
+  const pick=(index:number,size:number)=>({index,item:{at:now-3+index,visitor:"x".repeat(size),self:""}});
+  const plan={now,picks:[pick(2,8800),pick(1,840),pick(0,210)],supplement:[pick(3,300)]};
+  expect(draft.withRecall(plan).recalled).toEqual([1]);
+  const extra=draft.withRecall(plan,8*1024);
+  expect(extra.recalled).toEqual([0,1]);
+  expect(extra.context).toContain("等我去看车");
+});
 it("recalls explicit facts and closed epochs without importing a mixed summary or inner speech",()=>{
   const {dir,bind}=fixture();
   writeFileSync(join(dir,"cognitive-state.json"),JSON.stringify({

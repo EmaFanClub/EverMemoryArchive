@@ -26,11 +26,37 @@ const input = { id: "new", world: "local", partId: "local:room", timestamp: now,
 afterEach(() => { vi.restoreAllMocks(); vi.clearAllMocks(); });
 
 it("ranks an eligible original locally, never another actor or a visible line", async () => {
-  const read=(actor:string,visible=0)=>localReader(actorEvidence(chat,actor,now),[input],visible);
-  expect((await read("test")).dream?.picks.map(p=>p.item.visitor)).toEqual(["在桥边集合。"]);
-  expect((await read("other")).dream).toBeUndefined();
-  expect((await read("test",1)).dream).toBeUndefined();
+  const local=localReader(new MemoryReaders(),"fixture");
+  const read=(actor:string,visible=0)=>local(actorEvidence(chat,actor,now),[input],visible,undefined,()=>{});
+  expect((await read("test"))?.dream?.picks.map(p=>p.item.visitor)).toEqual(["在桥边集合。"]);
+  expect((await read("other"))?.dream).toBeUndefined();
+  expect((await read("test",1))?.dream).toBeUndefined();
   expect(stream).not.toHaveBeenCalled();
+});
+
+it.each(["same", "other", "echo"])("only a real new reply can supplement the next local turn: %s", async mode => {
+  vi.spyOn(Date, "now").mockReturnValue(now);
+  const readers = new MemoryReaders(), read = localReader(readers, "fixture");
+  const bound = { ...actorSession, handle: "warm" }, audience = { world: input.world, channel: input.partId };
+  const old = { ...chat.messages[0], text: "旧天文馆那支望远镜交给卢师傅修过了。" };
+  const log = { ...chat, actorSession: bound, messages: [old, ...["试用", "打包", "放映", "票价"].map((event, i) =>
+    ({ ...old, id: "lens-" + i, senderId: "guest-" + i, text: "望远镜" + event }))] };
+  const turn = await read(actorEvidence(log, "test", now, audience), [input], 0, bound, () => {});
+  const saved = { ...log, messages: [...log.messages, { ...old, id: input.id, text: input.content },
+    { ...old, id: "sent", role: "companion" as const, speaker: "test",
+      text: mode === "echo" ? input.content : "旧天文馆的木门开了。" }] };
+  const visible = vi.fn(() => 2);
+  turn!.commit(saved, log.messages.length, visible, () => {});
+  expect(visible).not.toHaveBeenCalled();
+  await setImmediate();
+  expect(visible).toHaveBeenCalledTimes(mode === "echo" ? 0 : 1);
+  const sender = mode === "other" ? { ...input.sender, id: "another" } : input.sender;
+  const next = await read(actorEvidence(saved, "test", now, audience),
+    [{ ...input, sender, content: "望远镜" }], 2, bound, () => {});
+  expect(next?.dream?.picks.map(p => p.index)).toEqual([4, 3, 2, 1]);
+  expect(next?.warm?.supplement?.map(p => p.index)).toEqual(mode === "same" ? [0] : undefined);
+  expect(stream).not.toHaveBeenCalled();
+  await readers.dispose();
 });
 
 // The provider takes time to report usage even after cancellation. The
@@ -49,11 +75,12 @@ it.each(["expired", "expiring", "failed", "foreground"])("does not wait for a di
   });
   const readers = new MemoryReaders();
   const read = memoryReader(readers, "local", { personasDir: "roles" } as EmaGlobalConfig, "test", "local", "mock");
-  const ask = (batch = [input]) => read(actorEvidence(chat, chat.personaId, now), batch, 0, actorSession, () => {});
+  const ask = (batch = [input], cue?: string) =>
+    read(actorEvidence(chat, chat.personaId, now), batch, 0, actorSession, () => {}, undefined, undefined, cue);
   const failed = mode === "failed";
   if (mode !== "foreground") {
-    const previous = (await ask([]))!;
-    previous.submitted(failed ? "灯亮了" : "A：" + input.content, () => {});
+    const previous = (await ask([], failed ? "灯亮了" : "A：" + input.content))!;
+    previous.submitted(() => {});
     await started.promise;
     if (failed) previous.failed();
     else previous.commit(chat, 1, () => 0, () => {});

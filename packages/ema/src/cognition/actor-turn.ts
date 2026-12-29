@@ -209,6 +209,6 @@ export function actorProjection(frame:ActorFrame,event:ActorEvent,limit=DEFAULT_
     const result=project({dialogue:prefix.reverse().concat(data.dialogue),recalled:recalled.reverse(),added:true});
     return Buffer.byteLength(result.context)<=ceiling ? result : undefined;
   }
-  const withRecall=(plan?:MicroDream)=>project(fitRecollection(speech,limit-used,plan,active));
+  const withRecall=(plan?:MicroDream, extra=0)=>project(fitRecollection(speech,limit-used,plan,active,extra));
   return Object.assign(withRecall(dream),{complete,withRecall});
 }

@@ -310,9 +310,10 @@ export class ActorRuntime {
       turn.pending={via:target.via,text};
       return {stage:"queued"};
     };
+    const association=turn.change && this.memory?.cue?.(turn.change);
     return {
       event:q.event,offers:labels(q.offers),contact:turn.contact,
-      association:this.memory?.cue?.(turn.change),
+      association,associationUntil:association ? turn.change.expiresAt*1000 : undefined,
       current:()=>{
         const scene=available();
         // A changed scene retires the offered actions, not a receipt already

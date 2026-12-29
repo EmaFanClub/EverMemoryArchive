@@ -1,25 +1,33 @@
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
+import { setImmediate } from "node:timers/promises";
 import {
   actorEvidence, localRecollection, memoryCue, prepareMicroDream, recollect, worldSpeaker,
-  type ActorEvidence, type ActorSession, type EmaGlobalConfig, type EmaInput, type MemoryReader,
+  type ActorAudience, type ActorEvidence, type ActorSession, type EmaGlobalConfig, type EmaInput, type MemoryReader,
 } from "@prism-shadow/EverMemoryArchive";
 import { pricedModel, recordSessionBudgetSpend } from "./budget-ledger.js";
 import { chatStore, whenCompanionIdle, type PersonaChatSession } from "./chat-session.js";
 import { publishedInstance } from "./persona-store.js";
 
 type Plan = NonNullable<ReturnType<typeof prepareMicroDream>>;
-type Selection = {input:string; positions:number[]};
+type Request = (limit:AbortSignal, validate:()=>void, trigger:Trigger, direct?:Direct)=>MemoryReader;
+type Forecast = {handle?:string; until?:number; audience?:ActorAudience; peer?:string};
+type Selection = {input?:string; positions:number[]; local?:Forecast};
+type Picks = ReturnType<typeof localRecollection>;
+type Lookup = {dream:Picks; warm?:Picks; consumed?:Selection; older?:boolean};
 type Direct = (bytes:number)=>boolean;
 type Trigger = "user_request" | "background_dream";
+type Evidence = ActorEvidence<PersonaChatSession>;
 type Job = {
   id:string; directory:string; agentId:string; resetId?:string; session?:string; signal?:AbortSignal;
-  plan:Plan; request:(limit:AbortSignal, grant:()=>void, trigger:Trigger)=>MemoryReader; grant:()=>void;
-  trigger:Trigger; state:"submitted"|"committed"|"failed"; selection?:Selection;
-};
+  grant:()=>void; trigger:Trigger; state:"submitted"|"committed"|"failed"; selection?:Selection;
+} & (
+  | {local:Forecast; positions:()=>number[]; plan?:never}
+  | {local?:never; plan:Plan; request:Request}
+);
 const owner = (session?:ActorSession) => session && session.id+":"+session.binding;
-const limit = (life:AbortSignal, signal?:AbortSignal, clock=AbortSignal.timeout(8000)) =>
-  AbortSignal.any(signal ? [life,signal,clock] : [life,clock]);
+const limit = (life:AbortSignal, signal?:AbortSignal, clock?:AbortSignal) =>
+  AbortSignal.any([life,...(signal?[signal]:[]),...(clock?[clock]:[])]);
 
 // The wait owns its signal until one side wins. A weak abort listener alone
 // can lose the composite deadline to GC while a late usage report is pending.
@@ -32,7 +40,7 @@ async function until<T>(work:Promise<T>, signal:AbortSignal) {
   finally { signal.removeEventListener("abort",stop); }
 }
 
-// One pending plan, never the log. A submitted observation can pass a letter waiting for idle.
+// One slot per installation. A selected observation can pass a letter waiting for idle.
 export class MemoryReaders {
   private directory?:string;
   cancel=new AbortController();
@@ -56,7 +64,7 @@ export class MemoryReaders {
       return;
     }
     this.next=undefined;
-    const signal=limit(this.cancel.signal,job.signal);
+    const signal=limit(this.cancel.signal,job.signal,job.local ? undefined : AbortSignal.timeout(8000));
     const validate=()=>{
       signal.throwIfAborted();
       if (job.state==="failed") throw Error("failed");
@@ -70,13 +78,24 @@ export class MemoryReaders {
         throw error;
       }
     };
-    const done=job.plan(job.request(signal,validate,job.trigger)).then(positions=>{
-      if (!positions.length || signal.aborted || job.state==="failed") return;
-      validate();
-      const selection={input:job.plan.input,positions};
+    const select=async()=>{
+      let positions:number[];
+      if (job.local) {
+        await setImmediate(undefined,{signal});
+        if (job.local.until!==undefined && Date.now()>=job.local.until) return;
+        validate();
+        positions=job.positions();
+      } else {
+        positions=await job.plan(job.request(signal,validate,job.trigger));
+        if (!positions.length || signal.aborted || job.state==="failed") return;
+        validate();
+      }
+      if (!positions.length) return;
+      const selection={input:job.plan?.input,positions,local:job.local};
       if (job.state==="committed") this.ready=selection;
       else job.selection=selection;
-    }).catch(()=>{}).finally(()=>{ this.flight=undefined; this.drain(); });
+    };
+    const done=select().catch(()=>{}).finally(()=>{ this.flight=undefined; this.drain(); });
     this.flight={job,signal,done};
   }
 
@@ -100,28 +119,35 @@ export class MemoryReaders {
   }
 }
 
-function* conversation(batch:readonly EmaInput[], saved?:PersonaChatSession, start=0) {
+function* conversation(batch:readonly EmaInput[], saved?:PersonaChatSession, start=0, repliesOnly=false) {
   let received=false;
   for (const [i,m] of batch.entries()) {
     if (!m.content.trim() || m.metadata?.lateMediaEnrichFor) continue;
     const row=saved?.messages[start+i];
     if (saved && (row?.role!=="user" || row.id!==m.id || row.world!==m.world || row.channel!==m.partId)) continue;
     received=true;
-    yield {index:start+i,speaker:worldSpeaker(m.world,m.partId,m.sender.id,m.sender.name),
+    if (!repliesOnly) yield {index:start+i,speaker:worldSpeaker(m.world,m.partId,m.sender.id,m.sender.name),
       text:row?.text ?? m.content,body:m.content};
   }
   if (received && saved) for (let index=start+batch.length;index<saved.messages.length;index++) {
     const row=saved.messages[index];
-    if (row.role==="companion" && row.speaker===saved.personaId && row.text.trim()) yield {index,text:"我："+row.text};
+    if (row.role!=="companion" || row.speaker!==saved.personaId || !row.text.trim()) continue;
+    if (repliesOnly && (row.world!==batch[0].world || row.channel!==batch[0].partId ||
+        batch.some(m=>m.content.trim()===row.text.trim()))) continue;
+    yield {index,text:repliesOnly ? row.text : "我："+row.text};
   }
+}
+
+// Only a single correspondent can continue a past exchange by reference.
+function correspondent(batch:readonly EmaInput[]) {
+  const first=batch[0];
+  if (first?.sender.id && batch.every(m=>m.world===first.world && m.partId===first.partId && m.sender.id===first.sender.id))
+    return JSON.stringify([first.world,first.partId,first.sender.id]);
+  return undefined;
 }
 
 // Before commit no incoming line occupies a position in the saved log.
 const incoming=(batch:readonly EmaInput[])=>({...memoryCue(conversation(batch)),positions:new Set<number>()});
-
-export async function localReader(source:ActorEvidence<PersonaChatSession>, batch:readonly EmaInput[], visible:number) {
-  return {dream:localRecollection(source,incoming(batch),visible)};
-}
 
 export function memoryReader(readers:MemoryReaders, dataRoot:string, cfg:EmaGlobalConfig, id:string,
   provider:string, modelId:string, instance?:string) {
@@ -156,80 +182,125 @@ export function memoryReader(readers:MemoryReaders, dataRoot:string, cfg:EmaGlob
       return completed && !limit.aborted ? done || delta : "";
     };
   }
+  return reader(readers,directory,request,id);
+}
 
-  return async (source:ActorEvidence<PersonaChatSession>, batch:readonly EmaInput[], visible:number,
-    bound:ActorSession|undefined, validate:()=>void, signal?:AbortSignal, direct?:Direct) => {
+export function localReader(readers:MemoryReaders,directory:string) {
+  return reader(readers,directory);
+}
+
+async function guided(slot:MemoryReaders, request:Request, source:Evidence, visible:number,
+  letter:ReturnType<typeof incoming>, validate:()=>void, signal?:AbortSignal, direct?:Direct) {
+  const {actor:id,now,audience}=source, life=slot.cancel.signal, ready=slot.ready;
+  const plan=letter.text && prepareMicroDream(source,id,now,audience,letter,visible,"month");
+  let complete=false;
+  const ask=async (question:Plan)=>{
+    slot.next=undefined;
+    if (ready?.input===question.input) return ready.positions;
+    const clock=AbortSignal.timeout(8000), current=limit(life,signal,clock), flight=slot.flight;
+    // Only identical work can answer this question. Other jobs settle independently.
+    if (flight?.job.plan?.input===question.input && flight.job.state!=="failed") {
+      await until(flight.done,AbortSignal.any([current,flight.signal]));
+      if (!current.aborted && slot.ready?.input===question.input) return slot.ready.positions;
+      if (slot.flight===flight) return;
+    }
+    if (current.aborted || slot.question) return;
+    const cover=direct && ((bytes:number)=>complete=direct(bytes));
+    const answer=slot.question=question(request(current,validate,"user_request",cover))
+      .finally(()=>{ slot.question=undefined; slot.drain(); });
+    return until(answer,clock);
+  };
+  const answer=plan ? await ask(plan) : undefined;
+  life.throwIfAborted();
+  const latest=slot.ready, prior=[latest,ready].flatMap(s=>s && (!plan || s.input!==plan.input) ? s.positions : []);
+  const dream=complete ? undefined : recollect(source,id,now,audience,[...answer||[],...prior],visible);
+  if (dream && (answer?.length || latest!==ready)) {
+    const primary=new Set(answer?.length ? answer : latest?.positions);
+    dream.supplement=dream.picks.filter(p=>!primary.has(p.index));
+    dream.picks=dream.picks.filter(p=>primary.has(p.index));
+  }
+  return {dream,consumed:latest,older:!!letter.text && !plan};
+}
+
+// Only a live handle can use the immediately preceding attention result.
+// Look up its positions under the new audience. The current letter always wins.
+function local(slot:MemoryReaders, source:Evidence, visible:number, letter:ReturnType<typeof incoming>,
+  bound?:ActorSession, cue?:string, peer?:string) {
+  if (slot.flight) slot.flight.job.state="failed";
+  const ready=slot.ready, previous=ready?.local;
+  slot.next=slot.ready=undefined;
+  const dream=letter.text ? localRecollection(source,letter,visible) : undefined;
+  const focus=letter.text ? letter : cue;
+  if (!focus || !ready || !previous || !bound?.handle || previous.handle!==bound.handle ||
+      previous.until!==undefined && source.now>=previous.until) return {dream};
+  const route=previous.audience, now=source.audience;
+  if (previous.peer && previous.peer!==peer) return {dream};
+  if (route && (route.world!==now?.world || route.channel!==now.channel || route.scope!==now.scope)) return {dream};
+  const room=5-(dream?.picks.length??0);
+  const missing=ready.positions.filter(i=>!bound.recalled?.includes(i) && !dream?.picks.some(p=>p.index===i));
+  if (!room || !missing.length) return {dream};
+  const prior=localRecollection(source,focus,visible,missing);
+  return {dream,warm:prior && dream ? {...dream,supplement:prior.picks.slice(0,room)} : prior};
+}
+
+function reader(readers:MemoryReaders, directory:string, request?:Request, actor?:string) {
+  return async (source:Evidence, batch:readonly EmaInput[], visible:number, bound:ActorSession|undefined,
+    validate:()=>void, signal?:AbortSignal, direct?:Direct, cue?:string, associationUntil?:number) => {
+    if (actor && source.actor!==actor) return;
     const slot=readers.slot(directory,bound);
     if (!slot) return;
-    const {now,audience}=source, life=slot.cancel.signal, ready=slot.ready;
-    const letter=incoming(batch);
-    const plan=letter.text && prepareMicroDream(source,id,now,audience,letter,visible,"month");
-    let complete=false, observation:Job|undefined;
-    const ask=async (question:Plan)=>{
-      slot.next=undefined;
-      if (ready?.input===question.input) return ready.positions;
-      const clock=AbortSignal.timeout(8000), current=limit(life,signal,clock), flight=slot.flight;
-      // A discarded prediction still owns its usage, but cannot hold up this question.
-      const join=flight && flight.job.state!=="failed" && until(flight.done,AbortSignal.any([current,flight.signal]));
-      if (join && flight.job.plan.input===question.input) {
-        await join;
-        if (!current.aborted && slot.ready?.input===question.input) return slot.ready.positions;
-        if (slot.flight===flight) return;
-      }
-      if (current.aborted || slot.question) return;
-      const cover=direct && ((bytes:number)=>complete=direct(bytes));
-      const answer=slot.question=question(request(current,validate,"user_request",cover))
-        .finally(()=>{ slot.question=undefined; slot.drain(); });
-      const positions=await until(answer,clock);
-      if (!complete) await join;
-      return positions;
-    };
-    const answer=plan ? await ask(plan) : undefined;
-    life.throwIfAborted();
-    const latest=slot.ready, prior=[latest,ready].flatMap(s=>s && (!plan || s.input!==plan.input) ? s.positions : []);
-    const dream=complete ? undefined : recollect(source,id,now,audience,[...answer||[],...prior],visible);
-    if (dream && (answer?.length || latest!==ready)) {
-      const primary=new Set(answer?.length ? answer : latest?.positions);
-      dream.supplement=dream.picks.filter(p=>!primary.has(p.index));
-      dream.picks=dream.picks.filter(p=>primary.has(p.index));
-    }
-
-    const queue=(log:ActorEvidence<PersonaChatSession>, count:number, cue:string|ReturnType<typeof memoryCue>, grant:()=>void)=>{
-      const letter=typeof cue!=="string";
-      const plan=prepareMicroDream(log,id,log.now,audience,cue,count,letter?"older":undefined);
-      if (!plan) return;
+    const {actor:id,audience}=source, life=slot.cancel.signal, letter=incoming(batch);
+    const peer=request ? undefined : correspondent(batch);
+    const result:Lookup=request ? await guided(slot,request,source,visible,letter,validate,signal,direct)
+      : local(slot,source,visible,letter,bound,cue,peer);
+    let observation:Job|undefined;
+    const queue=(log:Evidence, hint:string|ReturnType<typeof memoryCue>, grant:()=>void, count=()=>visible)=>{
+      const letter=typeof hint!=="string";
       const {agentId,resetId,actorSession}=log.chat;
-      const job:Job={id,directory,agentId,resetId,session:owner(actorSession),plan,grant,signal,request,
-        trigger:letter?"user_request":"background_dream",state:letter?"committed":"submitted"};
+      const key={id,directory,agentId,resetId,session:owner(actorSession),grant,signal,
+        state:letter ? "committed" as const : "submitted" as const};
+      let job:Job;
+      if (request) {
+        const plan=prepareMicroDream(log,id,log.now,audience,hint,count(),letter?"older":undefined);
+        if (!plan) return;
+        job={...key,plan,request,trigger:letter?"user_request":"background_dream"};
+      } else {
+        const local={audience,peer,handle:actorSession?.handle,until:associationUntil};
+        job={...key,local,trigger:"background_dream",
+          positions:()=>localRecollection(log,hint,count())?.picks.map(p=>p.index)??[]};
+      }
       slot.next=job;
       slot.drain();
       return job;
     };
-    return {dream,
-      submitted(cue:string|undefined,grant:()=>void) {
+    return {dream:result.dream,warm:result.warm,
+      submitted(grant:()=>void) {
         if (!cue?.trim() || cue.length>1024 || batch.length || observation || life.aborted) return;
         try {
           validate();
-          observation=queue(source,visible,cue,grant);
+          observation=queue(source,cue,grant);
         } catch { /* No prediction. */ }
       },
       failed() {
         if (observation) observation.state="failed";
         if (slot.next===observation) slot.next=undefined;
       },
-      commit(saved:PersonaChatSession,start:number,visibleAfter:(log:ActorEvidence<PersonaChatSession>)=>number,grant:()=>void) {
+      commit(saved:PersonaChatSession,start:number,visibleAfter:(log:Evidence)=>number,grant:()=>void) {
         if (!saved.actorSession || life.aborted) return;
         slot.session=owner(saved.actorSession);
-        if (slot.ready===latest) slot.ready=undefined;
+        if (slot.ready===result.consumed) slot.ready=undefined;
         if (observation) {
           observation.session=slot.session;
+          if (observation.local) observation.local.handle=saved.actorSession.handle;
           observation.state="committed";
           if (observation.selection) slot.ready=observation.selection;
-        } else if (letter.text && !plan) {
+        } else if (result.older || peer && saved.actorSession.handle && saved.messages.length>start+batch.length) {
           try {
-            const cue=memoryCue(conversation(batch,saved,start),start+batch.length);
+            // Local search has already used the letter. Only a confirmed new reply can add a cue.
+            const cue=memoryCue(conversation(batch,saved,start,!request),request ? start+batch.length : undefined);
+            if (!cue.text) return;
             const log=actorEvidence(saved,id,Date.now(),audience);
-            if (cue.text) queue(log,visibleAfter(log),cue,grant);
+            queue(log,cue,grant,()=>visibleAfter(log));
           } catch { /* The conversation is already committed. */ }
         }
       },

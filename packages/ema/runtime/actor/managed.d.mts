@@ -15,8 +15,9 @@ export type ContactTarget = {world:string; channel:string; outgoing:boolean};
 export type ActionReceipt = {stage:string;id?:string;reason?:string};
 export type WorldObservation = {
   valid?():boolean; submitted?():void;
-  /** Selected changes for private recall on submission, not another prompt. */
+  /** Selected changes for private recall, with their original expiry in Unix ms. */
   association?:string;
+  associationUntil?:number;
   recipient?:{
     current():ContactTarget | undefined;
     targets:{label:string;post(text:string):ActionReceipt}[];
