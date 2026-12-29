@@ -124,7 +124,7 @@ for (const kind of ["related","dropped","unrelated","text","old","unknown"])
 for (const kind of ["completed","cancelled","released"])
   test("An association requires a cited, completed, unreleased experience: "+kind, () => withRoom(async r => {
     const {l} = r;
-    reflection.record(l,"curtain_close",kind === "cancelled" ? "cancelled" : "completed",T,"home");
+    l.memory.record({action:"curtain_close",status:kind === "cancelled" ? "cancelled" : "completed",at:T,source:"home"});
     const q = {onMind:{}};
     l.journal.begin(l,T+2);
     reflection.offer(l,q,T+2);

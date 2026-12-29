@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 import {watch} from "./fixture.mjs";
+import {copies} from "../../src/cognition/private-quote.ts";
 import {T,usage,withRoom} from "./presence-fixture.mjs";
 
 const {page,reflection:r}=await import("../actor/memory.mjs");
@@ -132,10 +133,10 @@ test("schema recovery, bounded samples, copy rejection, and only unambiguous com
   const now=1_800_000_000, {journal}=x.l;
   const l={journal,habitat:{at:"desk",revision:9,hand:0},retrospect:r.clean({},now),
     r:{span:()=>"这里只是本次可见的书页片段"}};
-  assert.ok(!r.record(l,"cook","started",now,"home"));
-  assert.ok(r.record(l,"cook","completed",now-1,"home",1));
-  assert.ok(r.record(l,"brew","completed",now,"home",2));
-  for(const action of ["read","next","next","next","rest","next"])r.record(l,action,"applied",now,"hd0");
+  assert.ok(!r.record(l,{action:"cook",status:"started",at:now,source:"home"}));
+  assert.ok(r.record(l,{action:"cook",status:"completed",at:now-1,source:"home",turn:1}));
+  assert.ok(r.record(l,{action:"brew",status:"completed",at:now,source:"home",turn:2}));
+  for(const action of ["read","next","next","next","rest","next"])r.record(l,{action,status:"applied",at:now,source:"hd0"});
   assert.equal(l.retrospect.events.length,6);
   const q={onMind:{},lines:["纸上写着第一片叶子"]};
   r.offer(l,q,now);
@@ -152,8 +153,8 @@ test("schema recovery, bounded samples, copy rejection, and only unambiguous com
   const expired={...l};
   r.remember(expired,{q},now+r.DAY-1,{note:feeling});
   assert.deepEqual(expired.retrospect.memories,[]);
-  assert.ok(r.copies("前𠮷甲乙丙丁戊己庚后","另𠮷甲乙丙丁戊己庚一"));
-  assert.ok(!r.copies("前𠮷甲乙丙丁戊己后","另𠮷甲乙丙丁戊己一"));
+  assert.ok(copies("前𠮷甲乙丙丁戊己庚后","另𠮷甲乙丙丁戊己庚一"));
+  assert.ok(!copies("前𠮷甲乙丙丁戊己后","另𠮷甲乙丙丁戊己一"));
   q.review.events=q.review.events.filter(e=>e.action==="brew");
   r.remember(l,{q},now,{note:feeling});
   journal.finish(x.l,now,"ok");

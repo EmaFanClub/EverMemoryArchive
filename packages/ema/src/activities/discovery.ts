@@ -41,13 +41,6 @@ export interface DiscoveryCard {
   relatedBy?: "byline" | "section";
 }
 const hourly = 3600000;
-const readJson = (file: string, limit: number) => {
-  try {
-    const st = fs.lstatSync(file);
-    if (st.isFile() && st.size <= limit) return JSON.parse(fs.readFileSync(file, "utf8"));
-  } catch {}
-  return undefined;
-};
 function activeProviders(dir: string, pin: Pin) {
   try {
     const { providers, status } = placePlan(dir, pin);
@@ -61,26 +54,15 @@ function cacheFile(dir: string, src: Provider) {
   return path.join(dir, "public-shelf-" + src.key + ".json");
 }
 function clean(v: unknown, limit: number) {
-  return typeof v === "string"
-    ? v
-        .replace(/[\p{Cc}\p{Cf}]+/gu, " ")
-        .replace(/\s+/g, " ")
-        .trim()
-        .slice(0, limit)
-    : "";
+  if (typeof v !== "string") return "";
+  return v.replace(/[\p{Cc}\p{Cf}\s]+/gu, " ").trim().slice(0, limit);
 }
 function card(raw: Partial<DiscoveryCard>, src: Provider, now: number): DiscoveryCard | null {
   try {
     const url = new URL(String(raw.url));
     // Only keep canonical links on the publication's own host. Never follow links in excerpts.
-    if (
-      url.protocol !== "https:" ||
-      url.username ||
-      url.password ||
-      url.port ||
-      url.hostname !== (src.key === "bili" ? "www.bilibili.com" : src.label)
-    )
-      return null;
+    const host = src.key === "bili" ? "www.bilibili.com" : src.label;
+    if (url.protocol !== "https:" || url.username || url.password || url.port || url.hostname !== host) return null;
     url.hash = "";
     url.search = "";
     if (src.key === "bili" && !/^\/video\/BV[a-zA-Z0-9]{10}$/.test(url.pathname)) return null;
@@ -97,15 +79,19 @@ function card(raw: Partial<DiscoveryCard>, src: Provider, now: number): Discover
   }
 }
 function state(dir: string, src: Provider, now: number) {
-  const doc = readJson(cacheFile(dir, src), 128 * 1024);
-  const items: DiscoveryCard[] = [];
-  if (Array.isArray(doc?.items))
-    for (const item of doc.items.slice(0, 24)) {
-      const c = card(item, src, now);
-      if (c) items.push(c);
-    }
-  const checked = Number(doc?.checked);
-  return { items, checked: Number.isFinite(checked) && checked <= now ? checked : 0 };
+  const empty = { items: [] as DiscoveryCard[], checked: 0 };
+  try {
+    const file = cacheFile(dir, src);
+    const stat = fs.lstatSync(file);
+    if (!stat.isFile() || stat.size > 128 * 1024) return empty;
+    const doc = JSON.parse(fs.readFileSync(file, "utf8"));
+    const raw: unknown[] = Array.isArray(doc?.items) ? doc.items.slice(0, 24) : [];
+    const items = raw.map(item => card(item as Partial<DiscoveryCard>, src, now)).filter(c => c !== null);
+    const checked = Number(doc?.checked);
+    return { items, checked: Number.isFinite(checked) && checked <= now ? checked : 0 };
+  } catch {
+    return empty;
+  }
 }
 const pending = new Set<string>();
 /** One least-recently checked provider per eligible wake; usable cache on partial failure. */
@@ -133,12 +119,8 @@ export async function refreshDiscoveryShelf(
         limit: pin.interests?.maxItemsPerBrowse ?? 5,
         timeoutMs: 5500,
       });
-      for (const item of res.items) {
-        const c = card(
-          { url: item.url, title: item.title, excerpt: item.summary, fetchedAt: now, author: item.author, tag: item.tag },
-          next.src,
-          now,
-        );
+      for (const { url, title, summary, author, tag } of res.items) {
+        const c = card({ url, title, excerpt: summary, fetchedAt: now, author, tag }, next.src, now);
         if (c) items.set(c.url, c);
       }
       fresh = items.size;
@@ -182,16 +164,19 @@ export function chooseDiscoveries(dir: string, pin: Pin, store: Seen, now = Date
     return interests.some((t) => text.includes(t)) ? 1 : 0;
   };
   const selected: DiscoveryCard[] = [];
+  // Rank once for the guided first slot. Later slots only prefer new sources.
+  const ranks = fresh.map(score);
+  const high = Math.max(...ranks);
+  let pool = fresh.filter((_, i) => ranks[i] === high);
+  const used = new Set<string>();
   const hour = Math.floor(now / hourly);
   while (selected.length < limit && fresh.length) {
-    const different = fresh.filter((c) => !selected.some((s) => s.source === c.source));
-    const pool = different.length ? different : fresh;
-    // Only one spot is guided; leave room for curiosity outside the suggestions.
-    const high = Math.max(...pool.map(score));
-    const row = selected.length === 0 ? pool.filter((c) => score(c) === high) : pool;
+    const row = pool.length ? pool : fresh;
     const item = row[hour % row.length];
     selected.push(item);
+    used.add(item.source);
     fresh.splice(fresh.indexOf(item), 1);
+    pool = fresh.filter(c => !used.has(c.source));
   }
   return selected;
 }

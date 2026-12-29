@@ -703,6 +703,40 @@ describe("Scene indexing D_0 & Forgetting-Checked Compression D_1", () => {
     expect(fs.readFileSync(agentsMdPath, "utf8")).toBe("UNTOUCHED_AGENTS_MD");
   });
 
+  it("checks the same sample with replacement policies and stops maintenance on disposal", async () => {
+    const tmp = mkTmpDir(), statePath = path.join(tmp, "state.json"), archiveDbPath = path.join(tmp, "archive.sqlite");
+    const state = loadOrCreateCognitiveState({statePath, agentId:"a", companionName:"A", protagonistName:"B"});
+    const scene = {sceneId:"s", title:"title", setting:"here"};
+    const archiveRef = appendColdArchiveRecord(archiveDbPath, {...scene, archiveId:"a", items:[]});
+    state.memoryIndex.push({...scene, archiveRef, chapter:"test", order:1, innerOSArc:"", keyFacts:[], summary:"old".repeat(300)});
+    const client = new PenguinServerLLMClient({baseUrl:"http://fixture.invalid"});
+    let selects = 0, checks = 0, requests = 0;
+    client.complete = async () => ({
+      text: JSON.stringify({activeL0:[{sceneId:"s",summary:"short"}]}),
+      sessionId:String(++requests), thinking:"", metrics:emptyMetrics(),
+    });
+    const engine = new EmaMicroDreamEngine({
+      statePath, archiveDbPath, targetCharacter:"A", companionAgentId:"a", syncAgentOnDisk:false,
+      selector:{id:"first", select(rows) { selects++; return rows.slice(0, 1); }},
+      teacher:{id:"local", async evaluateForgetting({sampledTrajectories:[row]}) {
+        // An accidental pass for the wrong sample must never publish a revision.
+        const sceneId = ++checks === 1 ? "other" : row.sceneId;
+        return {
+          sampledCount:1, forgottenCount:0, avgScore:100, passed:true, inconclusive:false,
+          verdicts:[{sceneId, archiveRef, probeQuestion:"?", blindRecall:"old", forgotten:false, score:100, reason:"ok"}],
+          missingFacts:[], metrics:emptyMetrics(),
+        };
+      }},
+    }, {client});
+    const coordinator = new EmaMicroDreamCoordinator({engine, state});
+    expect(await coordinator.triggerD1()).toMatchObject({accepted:true, attemptsRun:2});
+    expect(state.memoryIndex[0].summary).toBe("short");
+    expect(coordinator.getStatus()).toMatchObject({selectorId:"first", teacherId:"local", d1Runs:1});
+    coordinator.dispose();
+    expect(await coordinator.triggerD1()).toBeNull();
+    expect({selects, checks, requests}).toEqual({selects:1, checks:2, requests:2});
+  });
+
   it("marks BlindReaderForgettingTeacher inconclusive (passed=false) on empty trajectories or malformed JSON", async () => {
     const fakeClient = new PenguinServerLLMClient({ baseUrl: "http://localhost:9999" });
     fakeClient.complete = async (): Promise<LlmCallResponse> => ({

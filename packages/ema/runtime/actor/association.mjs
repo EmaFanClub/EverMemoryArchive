@@ -5,38 +5,21 @@ import { hd0ChangeFacts } from "../../src/worlds/hd0-actions.ts";
 // the reader, memories, observer or wish are used to invent an association.
 import { lingering } from "./reading-awareness.mjs";
 
-export const TARGETS = Object.freeze([...lingering.TARGETS]);
-const scope = l => ({world:"hd0",actor:l?.binding?.persona??"offline"});
+export const TARGETS = lingering.TARGETS;
 export { effect } from "../../src/worlds/resident.ts";
 
-function reference(l, kind, key, target, since, span) {
-  return {...scope(l), kind, key, target, since, until:since+span};
-}
-
-function* evidence(l, now) {
-  for (const [key,v] of Object.entries(lingering.live(l.lingering,now,l.library))) {
-    if (v.kind === "wish" && TARGETS.includes(v.target))
-      yield reference(l,"concern",key,v.target,v.born,lingering.WISH_SPAN);
+export function evidence(l) {
+  const actor=l.binding?.persona??"offline", links=[];
+  function link(kind,key,target,since,span) {
+    if (TARGETS.has(target)) links.push({world:"hd0",actor,kind,key,target,since,until:since+span});
   }
-  for (const m of l.retrospect.memories??[]) {
-    if (TARGETS.includes(m.anchor)) yield reference(l,"experience","r"+m.id,m.anchor,m.at,21600);
+  // Restore/commit already checked the entries. Perception expires each link
+  // at its original deadline, without decoding private text on every tick.
+  for (const [key,v] of Object.entries(l.lingering)) {
+    if (v.kind==="wish") link("concern",key,v.target,v.born,lingering.WISH_SPAN);
   }
-}
-
-export function sample(l,perception,now) {
-  const spent = l.attended.filter(x=>x.until>now).map(x=>x.key);
-  return perception.sample(now,scope(l),[...evidence(l,now)],spent);
-}
-
-export function annotate(l, q, links, now) {
-  for (const {target,kind,key} of links) {
-    for (const x of q.nearbyChanges) {
-      if (x.object === target && !x.via?.includes(kind)) (x.via ??= []).push(kind);
-    }
-    // The inspector receives the finite reason, never a wish or its key.
-    if (kind === "concern" && Object.hasOwn(l.lingering,key))
-      q.onMind[key] = lingering.present(l.lingering[key],now,l.library);
-  }
+  for (const m of l.retrospect?.memories??[]) link("experience","r"+m.id,m.anchor,m.at,21600);
+  return links;
 }
 
 // A related change can share its observation with unrelated, incidental facts.
@@ -49,7 +32,7 @@ export function cue(change) {
 // Older actors could explicitly associate a private word with a scene. Keep
 // those memories until their original expiry, never recreate the old editor.
 export function recall(l,q,now) {
-  if (!l.associations) return;
+  if (!l.associations || !l.binding) return;
   const cues=[];
   const add=(kind,ref)=>cues.push({alias:"s"+cues.length,kind,ref,live:true});
   const c=l.contact;

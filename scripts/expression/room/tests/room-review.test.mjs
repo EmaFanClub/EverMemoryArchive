@@ -90,6 +90,35 @@ test("a slow writer keeps all 64 admitted outcomes in order without accepting a 
   assert.equal(out.length,65);
 });
 
+test("only a busy writer gets the same admitted fact once more, before close and expiry",async()=>{
+  for(const result of ["busy","still-busy","ok","stale","invalid","lost","close","expired","old"]){
+    const out=[],client=randomUUID(),id=randomUUID(),source="studio";
+    let ms=at*1000;
+    const bridge=contactBridge(null,{exchange:async packet=>{
+      out.push(packet);
+      if(result==="lost")throw Error("disconnected");
+      if(result==="ok"||result==="busy"&&out.length===2)return {ok:true};
+      if(result==="invalid"||result==="stale")return {ok:false,reason:result};
+      if(result==="close")setImmediate(()=>broker.close());
+      ms+=result==="expired"?1000:result==="old"?121000:2000;
+      return {ok:false,reason:"busy"};
+    }});
+    const broker=outcomeBroker(null,{bridge,now:()=>ms});
+    const x={client,source,id,status:"cancelled",detail};
+    try{
+      broker.remember(client,source,id,"hug");
+      if(result==="expired")ms+=509500;
+      assert(broker.receive(x));
+      assert(!broker.receive(x));
+      await broker.drain();
+      assert.equal(out.length,result==="busy"||result==="still-busy"?2:1,result);
+      if(out.length===2)assert.deepEqual(out[1],out[0]);
+      broker.remember(client,source,id,"hug");
+      assert(!broker.receive(x));
+    }finally{broker.close();}
+  }
+});
+
 test("paired Room still reads earlier topic labels without displaying private text",()=>{
   const topic="音乐欣赏";
   const report=review({

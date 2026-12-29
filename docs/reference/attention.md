@@ -4,7 +4,7 @@
 
 ## 从感知到行动
 
-[感知](perception.md#现场与见证)提供角色见证的变化。注意力结合时效、经历和当前活动，从中选出值得留心的事。
+[感知](perception.md#现场与见证)提供角色见证的变化。注意力按时效和当前活动挑选时机，记忆可以补充[仍有效的关联](../../packages/ema/runtime/actor/attention.mjs#L48)。一次观察从安排到提交沿用[同一组变化](../../packages/ema/runtime/actor/attention.mjs#L66)。
 
 你在怜身旁[调暗阅读灯，又拉开窗帘](../../packages/ema/runtime/tests/presence-ambient.check.mjs#L357)。两件事她都能看见。若她牵挂的只有这盏灯，注意力就只选中灯光的变化，作为联想的线索。
 
@@ -18,23 +18,23 @@
 | 至少两次相互独立的普通变化 | 可以合成一次短判断。一次操作改变多个属性仍只算一次；角色选择先读到页末时，这类变化让路 |
 | 变化与仍有效的牵挂、经历或交付有关 | [一次也可以提前判断](../../packages/ema/runtime/tests/presence-association.check.mjs#L9)，包括阅读期间。关联必须指向同一物件；交付还要对应实际交给访客的那一份 |
 
-注意力优先[合并观察](../../packages/ema/src/cognition/attention.ts#L16)。灯光变化最多保留 45 秒。见证和关联仍有效时，常规观察在第 44 秒到来就合并处理；第 46 秒才到，就考虑提前判断。等待中若有依据过期，按剩下的事实重新判断。
+注意力优先[合并观察](../../packages/ema/src/cognition/attention.ts#L14)。灯光变化最多保留 45 秒。见证和关联仍有效时，常规观察在第 44 秒到来就合并处理；第 46 秒才到，就考虑提前判断。等待中若有依据过期，按剩下的事实重新判断。
 
 短判断最早在最后一次变化的 2 秒后开始，且距上次常规观察开始、到访或呼唤至少 15 秒。两次短判断至少相隔 180 秒，滚动一小时最多 4 次。几条依据同时成立也只安排一轮。
 
-怜想先读到页末时，灯暗了，窗帘也拉开了。[注意力的离线对照](../../scripts/attention-bench.mjs#L20)分别改变打断阅读和唤起旧事的条件。[结果](../CONTINUOUS-MEMORY.md#L115)同时记录追问时原话是否已进入上文、有没有打断她、有没有带入无关的话。
+怜想先读到页末时，灯暗了，窗帘也拉开了。[注意力的离线对照](../../scripts/attention-bench.mjs#L21)分别改变打断阅读和唤起旧事的条件。[结果](../CONTINUOUS-MEMORY.md#L115)同时记录追问时原话是否已进入上文、有没有打断她、有没有带入无关的话。
 
 ## 前台优先级
 
-- **来信优先。** [明确交给角色的消息](world.md#事件与来信)排队后，新观察让路，正在进行的短判断中断。`defer` 到期时，同一世界、同一频道还有[排队或已成批的来信](../../packages/use-ema/src/services/companion-runtime.ts#L258)，就取消这次提醒。常规观察若尚未选择主动联系，[只撤下本轮的联系选项](../../packages/ema/runtime/actor/service.mjs#L477)，角色仍能做别的事。已提交但尚未交给平台的联系草稿失效，已执行的动作不撤销。
+- **来信优先。** [明确交给角色的消息](world.md#事件与来信)排队后，新观察让路，正在进行的短判断中断。`defer` 到期时，同一世界、同一频道还有[排队或已成批的来信](../../packages/use-ema/src/services/companion-runtime.ts#L265)，就取消这次提醒。常规观察若尚未选择主动联系，[只撤下本轮的联系选项](../../packages/ema/runtime/actor/service.mjs#L463)，角色仍能做别的事。已提交但尚未交给平台的联系草稿失效，已执行的动作不撤销。
 - **在场与忙碌分开判断。** 访客正在输入时，仍在共享范围内的变化可以保留，但不引发短判断。[明确的忙碌状态](../../packages/ema/runtime/tests/presence-contact.check.mjs#L248)持续到访客更新状态或在场记录过期。空闲后只考虑仍有效的变化。到访和当面呼唤另按在场和间隔条件处理。
-- **通知不抢占前台。** 获准感知的 QQ 通知只以条数随观察提交，[最多保留 45 秒](../../packages/ema/runtime/actor/attention.mjs#L24)。通知本身不触发判断。
+- **通知不抢占前台。** 获准感知的 QQ 通知只以条数随观察提交，[最多保留 45 秒](../../packages/ema/runtime/actor/attention.mjs#L18)。通知本身不触发判断。
 
 ## 提交与消费
 
-[提交前](../../packages/ema/runtime/actor/attention.mjs#L90)复核在场记录、见证、时效和通知授权。**执行端接收任务时，只把本次提交的变化和通知标为已用。** 角色即使什么都没做，也已见过这些事实。
+[提交前](../../packages/ema/runtime/actor/attention.mjs#L90)复核在场记录、见证、时效和通知授权。**执行端接收任务时，只把本次提交的变化和通知标为已用。** 即使[没有额外记忆](memory.md#替换角色记忆)或角色没有行动，也不重复提交。
 
-**接单时，只有选中的变化能唤起联想。** [微做梦](memory.md#微做梦)收到的是变化，不含角色私语。[有关联时只取匹配的变化](../../packages/ema/runtime/actor/association.mjs#L43)，如「阅读灯：亮度 2→1」。普通变化成组时取这一组，即使并入常规观察也一样。通知、重复上报或一次无关联的普通变化都不触发联想。
+**是否联想，不影响这次观察。** 接单时，[已选中的变化](../../packages/ema/runtime/actor/service.mjs#L315)可以交给[微做梦](memory.md#微做梦)，不附角色私语。[有关联时只取匹配的变化](../../packages/ema/runtime/actor/association.mjs#L28)，如「阅读灯：亮度 2→1」。普通变化成组时取这一组，即使并入常规观察也一样。通知、重复上报或一次无关联的普通变化都不触发联想。
 
 预算不足或提交前中断，仍有效的事实可以留给常规观察。短判断不会[对同一批变化立即重试](../../packages/ema/runtime/tests/presence-ambient.check.mjs#L154)，有新变化时再评估。
 
@@ -42,17 +42,17 @@
 
 手机可用只会[增加一个发言目标](../../packages/ema/runtime/tests/presence-ambient.check.mjs#L99)，不改变角色能看到的现场和通知。她能在[同一轮常规观察](../../packages/ema/runtime/tests/presence-association.check.mjs#L44)中注意到灯亮了，选择继续读书、回应访客，或联系已授权的群。
 
-只有[常规观察](../../packages/ema/runtime/actor/service.mjs#L308)会列出主动联系选项，[退避到期后的第一次观察](../../packages/ema/runtime/tests/delivery.check.mjs#L282)也按当时的授权和设备状态判断。她选「用手机在 QQ 群里说话」并写下消息，就有了一份[待核验的草稿](world.md#qq-来信与主动联系)。
+只有[常规观察](../../packages/ema/runtime/actor/service.mjs#L293)会列出主动联系选项，[退避到期后的第一次观察](../../packages/ema/runtime/tests/delivery.check.mjs#L282)也按当时的授权和设备状态判断。她选「用手机在 QQ 群里说话」并写下消息，就有了一份[待核验的草稿](world.md#qq-来信与主动联系)。
 
 她也可以同时告诉访客「我先回一条消息」。[房间只显示当面说的那句](../../packages/ema/runtime/tests/delivery.check.mjs#L217)。设备接手后，[房间字幕过期](../../packages/ema/runtime/tests/delivery.check.mjs#L262)不影响 QQ 回执，也不触发重发。
 
 ## 调度与恢复
 
-[宿主](boot.md#进程关系图)按每个角色的动作和阅读进度安排[下一次观察](../../packages/ema/runtime/actor/service.mjs#L445)。关闭房间页面不影响调度。`penguin ema setup actor <id>` 中的 `nextAt` 是常规定时，不是发信时间。短判断可以提前，排队的来信或未完的活动可以让常规观察推迟。
+[宿主](boot.md#进程关系图)按每个角色的动作和阅读进度安排[下一次观察](../../packages/ema/runtime/actor/service.mjs#L435)。关闭房间页面不影响调度。托管角色即使[暂停](../../packages/use-ema/src/services/actor-host.ts#L127)，也不另开[旧活动时钟](../../packages/ema/src/activities/scheduler.ts#L151)代为执行排期。`penguin ema setup actor <id>` 中的 `nextAt` 是常规定时，不是发信时间。短判断可以提前，排队的来信或未完的活动可以让常规观察推迟。
 
 **行动生效或开始后，就按当前活动安排下次观察。** 在[走到桌旁和查书](world.md#行动与回执)这一轮里，查书失败或答复超时都不打乱移动后的安排，[交换这两步的顺序](../../packages/ema/runtime/tests/memory-receipts.check.mjs#L126)也一样。
 
-若尚未排好时间，常规观察遇到模型超时、传输失败等临时故障，宿主从 5 分钟起[逐次延长重试间隔](../../packages/ema/src/cognition/attention.ts#L52)，最长 6 小时。[额度不足](../../packages/ema/runtime/tests/memory-receipts.check.mjs#L53)时，即使已排好时间也要等额度更新。重启时若上次常规任务仍标为进行中，至少等 5 分钟，保留原先更晚的安排，不重放旧任务。
+若尚未排好时间，常规观察遇到模型超时、传输失败等临时故障，宿主从 5 分钟起[逐次延长重试间隔](../../packages/ema/src/cognition/attention.ts#L48)，最长 6 小时。[额度不足](../../packages/ema/runtime/tests/memory-receipts.check.mjs#L53)时，即使已排好时间也要等额度更新。重启时若上次常规任务仍标为进行中，至少等 5 分钟，保留原先更晚的安排，不重放旧任务。
 
 **自动观察等重试，手动呼唤另行判断。** 模型超时或连接暂时中断时，[自动到访不唤醒角色](../../packages/ema/runtime/tests/presence-contact.check.mjs#L263)。现场仍有效时，[Room 的手动呼唤](../../scripts/expression/room/client/contact.mjs#L375)可以单独发起一次判断，只带呼唤、不附画面，[不改变原重试时间](../../packages/ema/runtime/tests/presence-contact.check.mjs#L279)。正在决策、[只有参考画面或额度不足](../../scripts/expression/room/tests/room-watch.test.mjs#L108)时不能借此唤醒。确认[已经同意的落座](world.md#行动与回执)不需要再问模型。
 

@@ -74,7 +74,7 @@ it("context handles stop at revocation, preserve failed turn status, and never a
 });
 it("a scoped contact may supply context, never an ACK; no route, text or sender retained",async()=>{
  const {ContextPerception,buildWorldAgentTurnPrompt,sharedRoute,actorDigest}=await import("@prism-shadow/EverMemoryArchive");
- const {contactFor,encounter}=await import("../src/services/shared-turn.js");
+ const {contactFor,contactTurn,encounter}=await import("../src/services/shared-turn.js");
  const {contextSink}=await import("../src/services/inbox-receipts.js");
  const {mkdirSync}=await import("node:fs");
  const base=mkdtempSync(join(tmpdir(),"context-handoff-")),home=process.env.HOME,profile=process.env.USERPROFILE;
@@ -100,8 +100,18 @@ it("a scoped contact may supply context, never an ACK; no route, text or sender 
   const line={text:"earlier sample",sender:"alias"};
   handle.bind(line);
   const batch=[{...msg("new","official",route,{recentGroupContext:[line],observerFollowUp:true}),timestamp:Date.now()}];
-  const cue=encounter(who,"default_project",actor,cfg,scope.world,route,Date.now(),batch);
-  const paired=!!conversationCue(batch,!!cue.hint);
+  const observe=(messages=batch,at=Date.now())=>contactTurn(who,"default_project",actor,cfg,scope.world,route,at,messages);
+  // The present addressee is known without a memory provider or invitation privileges.
+  save("shared-access",{...binding,route:grant.route,since:grant.since});
+  const current=observe();
+  expect(conversationCue(batch,!!current.peer,"小舟")).toContain("小舟");
+  expect(encounter.remote(current)).toMatchObject({hint:"",choices:[]});
+  const stranger={...batch[0],sender:{id:"other",name:batch[0].sender.name}};
+  expect(observe([stranger]).peer).toBeUndefined();
+  expect(observe([...batch,stranger]).peer).toBeUndefined();
+  expect(observe(batch,batch[0].timestamp+900001).peer).toBeUndefined();
+  save("shared-access",grant);
+  const paired=!!conversationCue(batch,!!observe().peer);
   expect(paired).toBe(true);
   const ctx=tracker.turn(scope,paired);
   const prompt=buildWorldAgentTurnPrompt(batch,Date.now(),{contextLine:ctx.include,pairedConversation:paired});
@@ -114,6 +124,7 @@ it("a scoped contact may supply context, never an ACK; no route, text or sender 
   expect(rows()).toMatchObject([{stage:"contextReturned",attempts:0,posted:null}]);
   expect(JSON.stringify(rows())).not.toMatch(/peer|secret|earlier sample|alias|qqbot|fixture/);
   save("shared-access",{...grant,route:"e".repeat(64)});
+  expect(observe().peer).toBeUndefined();
   expect(tracker.turn(scope,true).include(line)).toBe(false);
   expect(sink(signal)).toBeUndefined();
  } finally{

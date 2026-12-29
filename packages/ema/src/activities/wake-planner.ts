@@ -5,7 +5,7 @@
  * DST-safe quiet-hours remapping, startup warmup/catch-up, and event-driven Open Loop deadlines.
  */
 
-import { getLocalTimeParts, isMinuteInQuietHours } from "./quiet-policy.js";
+import { localClock, isMinuteInQuietHours } from "./quiet-policy.js";
 import type { QuietPolicyConfig } from "./types.js";
 
 export interface OrganicWakePlan {
@@ -87,6 +87,14 @@ export function resolveEffectiveWakeBand(input?: {
   return { minWakeMinutes, maxWakeMinutes };
 }
 
+function wakeClock(policy: QuietPolicyConfig) {
+  const clock = localClock(policy.timeZone);
+  const minute = (at: number) => clock.read(at).minuteOfDay;
+  const inQuiet = (at: number) =>
+    isMinuteInQuietHours(minute(at), policy.quietHoursStartMinute, policy.quietHoursEndMinute);
+  return { minute, inQuiet };
+}
+
 /**
  * Finds the exact DST-safe UTC epoch (to 1-minute resolution) when local time exits quiet hours.
  * Returns `null` if quiet hours are disabled (`start === end`) or cover 24h without exit within 26h.
@@ -95,14 +103,7 @@ export function findNextQuietHoursExitMs(fromMs: number, policy: QuietPolicyConf
   if (policy.quietHoursStartMinute === policy.quietHoursEndMinute) {
     return null;
   }
-  const inQuiet = (tsMs: number): boolean => {
-    const parts = getLocalTimeParts(tsMs, policy.timeZone);
-    return isMinuteInQuietHours(
-      parts.minuteOfDay,
-      policy.quietHoursStartMinute,
-      policy.quietHoursEndMinute,
-    );
-  };
+  const { inQuiet } = wakeClock(policy);
   if (!inQuiet(fromMs)) return fromMs;
 
   const STEP_MS = 30 * 60_000;
@@ -163,18 +164,8 @@ export function computeNextOrganicWakeDelayMs(params: {
     minWakeMinutes: params.minWakeMinutes,
     maxWakeMinutes: params.maxWakeMinutes,
   });
-  const timeParts = getLocalTimeParts(params.nowMs, params.policy.timeZone);
-  const nowMinute = timeParts.minuteOfDay;
-
-  const isTsInQuiet = (tsMs: number): boolean => {
-    if (params.policy.quietHoursStartMinute === params.policy.quietHoursEndMinute) return false;
-    const p = getLocalTimeParts(tsMs, params.policy.timeZone);
-    return isMinuteInQuietHours(
-      p.minuteOfDay,
-      params.policy.quietHoursStartMinute,
-      params.policy.quietHoursEndMinute,
-    );
-  };
+  const { minute, inQuiet: isTsInQuiet } = wakeClock(params.policy);
+  const nowMinute = minute(params.nowMs);
 
   const mapOutOfQuietHours = (targetMs: number): OrganicWakePlan => {
     const exitMs = findNextQuietHoursExitMs(targetMs, params.policy);

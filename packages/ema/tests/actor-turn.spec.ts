@@ -3,9 +3,9 @@ import { openSync,closeSync,mkdtempSync, mkdirSync, readFileSync, rmSync, writeF
 import { ActorStore, historyWindow } from "../src/actor-store.js";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { actorBinding, actorDigest, actorFrame, actorProjection, privateOrigin, sceneWindow, type ActorEvent } from "../src/cognition/actor-turn.js";
+import { actorBinding, actorDigest, actorFrame, actorProjection, echoesPrivate, privateOrigin, sceneWindow, type ActorEvent } from "../src/cognition/actor-turn.js";
 import { prepareEpisodes } from "../src/cognition/continuous-memory.js";
-import { DEFAULT_ACTOR_CONTEXT_BYTES, actorDialogue, actorHistory, committedActorTurns, dialogue, dialogueRow, evidence, memoryScope, recallMemory, type ActorMessage } from "../src/cognition/actor-memory.js";
+import { DEFAULT_ACTOR_CONTEXT_BYTES, actorDialogue, actorEvidence, actorHistory, committedActorTurns, dialogueRow, evidence, memoryScope, recallMemory, type ActorMessage } from "../src/cognition/actor-memory.js";
 import { memoryCue, microDream, prepareMicroDream, recollect } from "../src/cognition/memory-association.js";
 import { runActorSession, type ActorSession } from "../src/cognition/actor-session.js";
 
@@ -48,8 +48,8 @@ it("a visit, a call and an incoming message never select another actor or erase 
   expect(frame.experience).toHaveLength(3);
   const view=actorProjection(frame,"clock");
   expect(view.included).toEqual(["dialogue","scene","activity","reflection","displayed"]);
-  expect(view.allowsUtterance("留了书签")).toBe(false);
-  expect(view.allowsUtterance("夜色真好")).toBe(true);
+  expect(echoesPrivate("留了书签",view.privateWords)).toBe(true);
+  expect(echoesPrivate("夜色真好",view.privateWords)).toBe(false);
   expect(frame.current?.page).toBe(3);
   expect(frame.scenes).toEqual([{scene:"s",summary:"午后"}]);
   expect(views.join("")).not.toContain("excluded");
@@ -67,6 +67,29 @@ it("pairs each supplied category list with its own full or recent prompt",()=>{
   expect(full.included).toEqual([...recent.included,"continuous"]);
   expect(full.recentContext).toBe(recent.context);
   expect(full.recentIncluded).toEqual(recent.included);
+});
+it("fits a selection to the same cold draft without rendering the unused prompt or slicing receipts twice",()=>{
+  const log=lampReceipt(), text="小舟 <雨> & 灯";
+  let slices=0, reads=0;
+  const recorded={...log,slice(limit:number){ ++slices; return log.slice(limit); }};
+  const tail={at:now,world:"qqbot",self:"",get visitor(){ ++reads; return text; }};
+  const frame={actor,space,dialogue:[tail],experience:[],scenes:[],recorded};
+  const plan={now,picks:[{index:3,item:{at:now-86400000,visitor:"东廊还伞",self:"已确认"}}]};
+  const draft=actorProjection(frame,"message",4096);
+  expect(reads).toBe(1); // Accounting only: the solver has not chosen a prompt.
+  const selected=draft.withRecall(plan);
+  expect(selected.recalled).toEqual([3]);
+  expect(selected.context).toContain("东廊还伞");
+  expect(selected.context).toContain("lamp_dim");
+  expect(selected.episodeKey).toBe(draft.episodeKey);
+  expect(slices).toBe(1);
+  const before=reads;
+  expect(selected.context).toContain(selected.recentContext!);
+  expect(reads).toBe(before);
+  expect(draft.context).not.toContain("东廊还伞");
+  const fresh=actorProjection({...frame,recorded:log},"message",4096,plan);
+  expect(selected.context).toBe(fresh.context);
+  expect(selected.privateWords).toEqual(fresh.privateWords);
 });
 it("recalls explicit facts and closed epochs without importing a mixed summary or inner speech",()=>{
   const {dir,bind}=fixture();
@@ -216,7 +239,7 @@ it("predicts positions only, then restores intact earlier words and corrections 
   expect(view.context).toMatch(/南站.*不能漏掉.*到时候见.*小春.*改在北站.*要出门/s);
   expect(view.context).not.toMatch(/杜撰|excluded|hidden-route/);
   expect(view.recalled).toEqual([1,2]);
-  expect(view.allowsUtterance("那到时候见")).toBe(false);
+  expect(echoesPrivate("那到时候见",view.privateWords)).toBe(true);
   const active={id:"live",start:0,binding:"bound",transport:"penguin" as const,seen:6,recalled:view.recalled};
   const warm=actorProjection({...frame,dialogue:[]},"message",8200,dream,active);
   expect(warm.context).not.toMatch(/南站|北站|要出门/);
@@ -475,18 +498,53 @@ it("keeps the old request phase across late dates, oversized records and sparse 
   expect(prepareMicroDream({personaId:actor,messages:sparse},actor,now,here,"记录",0)).toBeDefined();
 });
 
+it("shares one authorized snapshot across history, selection and verbatim recall",async()=>{
+  const {dir}=fixture(false), here={world:"qqbot",channel:"qqbot:book"};
+  let reads=0;
+  const log={personaId:actor,agentId:actor,title:"",updatedAt:at,messages:[
+    {...visitor,...here,id:"a",role:"user" as const,actorTurn:1,get text(){ ++reads; return "蓝  舟"; }},
+  ]};
+  const source=actorEvidence(log,actor,now,here);
+  const [line]=actorHistory(source,actor,now,here);
+  expect(line.visitor).toBe("蓝 舟");
+  const dream=await microDream(source,actor,now,here,"蓝舟",async()=>"[0]",0);
+  expect(dream?.picks[0].item).toBe(line);
+  expect(recallMemory(dir,source,"蓝舟")).toContain("「蓝  舟」");
+  expect(reads).toBe(1);
+  expect(actorHistory(source,"another",now,here)).toEqual([]);
+  expect(actorHistory(source,actor,now-1001,here)).toEqual([]);
+  log.messages.push({...log.messages[0],id:"b",actorTurn:2,text:"更正"});
+  expect(recallMemory(dir,source,"更正")).toBe("没有找到相关经历。");
+  expect(actorHistory(log,actor,now,here)).toHaveLength(2);
+});
+
+it("rechecks only selected old positions after counting the valid visible suffix",()=>{
+  const here={world:"qqbot",channel:"qqbot:book"};
+  const messages=Array.from({length:10000},(_,i)=>({...visitor,...here,actorTurn:i+1,
+    get text(){
+      if (i!==3 && i!==9998) throw Error("unselected history was read");
+      return String(i);
+    },
+  }));
+  messages[9999].at=new Date(now+2000).toISOString();
+  const source=actorEvidence({personaId:actor,messages},actor,now,here);
+  const selected=recollect(source,actor,now,here,[9999,9998,3,3],1);
+  expect(selected?.picks.map(p=>[p.index,p.item.visitor])).toEqual([[3,"3"]]);
+});
+
 it("bounds a lookback without forging a cut pair or accepting a replayed batch",()=>{
   const here={world:"qqbot",channel:"qqbot:book"};
   const log={personaId:actor,messages:[visitor,self,{...visitor,...here,actorTurn:3},{...self,...here,actorTurn:3}]};
-  const indices=(first:number,end:number)=>[...dialogue(log,actor,now,here,undefined,{first,end})].map(r=>r.i);
+  const source=actorEvidence(log,actor,now,here);
+  const indices=(first:number,end:number)=>[...source.lines(undefined,{first,end})].map(r=>r.i);
   expect(indices(0,4)).toEqual([3,2,1]);
   expect(indices(1,3)).toEqual([2]);
   expect(indices(3,4)).toEqual([]);
   expect(indices(0,1)).toEqual([]);
   const large={...visitor,text:"长".repeat(100000)};
   Object.defineProperty(large,"at",{get(){throw Error("over budget before parsing");}});
-  expect([...dialogue({personaId:actor,messages:[large,self]},actor,now,here,undefined,
-    {first:0,end:2,bytes:256*1024,perRow:1})]).toEqual([]);
+  const oversized=actorEvidence({personaId:actor,messages:[large,self]},actor,now,here);
+  expect([...oversized.lines(undefined,{first:0,end:2,bytes:256*1024,perRow:1})]).toEqual([]);
 });
 
 it("keeps a private exchange whole unless both messages are present in the cue",async()=>{
@@ -803,6 +861,23 @@ it("reads the Actor Store without creating it, mutating it or reviving an obsole
   expect(readFileSync(store.file,"utf8")).toBe("damaged");
 });
 
+it("checks an eight-code-point private span even after supplementary characters",()=>{
+  const line="甲乙丙丁戊己庚辛";
+  expect(echoesPrivate("😀".repeat(8)+line,["另"+line+"一"])).toBe(true);
+  expect(echoesPrivate("前𠮷甲乙丙丁戊己后",["另𠮷甲乙丙丁戊己一"])).toBe(false);
+  expect(echoesPrivate("前𠮷甲乙丙丁戊己庚后",["另𠮷甲乙丙丁戊己庚一"])).toBe(true);
+});
+
+it("requires four code points for a whole foreground quote in either direction",()=>{
+  for (const short of ["可以呀","tea","😀好啊"]) {
+    for (const text of [short,short+"!"]) {
+      const full="("+text+")";
+      expect(echoesPrivate(full,[text])).toBe(text!==short);
+      expect(echoesPrivate(text,[full])).toBe(text!==short);
+    }
+  }
+});
+
 it("limits private memories to the actual view without exposing an edit handle", () => {
   const experience = [1, 2, 3].map(at => ({kind:"reflection" as const, at, text:String(at).repeat(100)}));
   const frame = {actor, space, experience, dialogue:[], scenes:[]};
@@ -810,7 +885,7 @@ it("limits private memories to the actual view without exposing an edit handle",
   const short = actorProjection(frame, "clock", Buffer.byteLength(full.context)-1);
   expect(short.context).not.toContain("1".repeat(100));
   expect(short.context).toContain("2".repeat(100));
-  expect(short.allowsUtterance("2".repeat(100))).toBe(false);
+  expect(echoesPrivate("2".repeat(100),short.privateWords)).toBe(true);
 });
 
 it("charges escaped bytes and drops whole exchanges from the oldest end", () => {
@@ -909,8 +984,8 @@ it("completes a cold view at its exact escaped size without spending the activit
   expect(full.context).not.toContain("excluded");
   expect(full.episodeKey).toBe(direct.episodeKey);
   expect(full.recalled).toEqual([1,5]);
-  expect(full.allowsUtterance("更早的暗号")).toBe(false);
-  expect(direct.allowsUtterance("更早的暗号")).toBe(true);
+  expect(echoesPrivate("更早的暗号",full.privateWords)).toBe(true);
+  expect(echoesPrivate("更早的暗号",direct.privateWords)).toBe(false);
 });
 
 it.each(["escaped","clipped"])("charges the actual extra bytes of %s dialogue, not unused capacity",async mode=>{

@@ -144,8 +144,15 @@ const contracts = [
     ActorSession: ["宿主按游标补入新消息和迟到的回执，记住本句柄已经取回的原文位置。句柄失效不改变角色的逻辑会话。", "runActorSession"],
     ActorAudience: "本轮面向的世界、频道和可选范围。它标明听众，不授予角色档案的读取权。",
   }],
-  [core + "cognition/actor-memory.ts", "memory:近期对话的选取", {
+  [host + "services/session-memory.ts", "memory:替换角色记忆", {
+    Memory: ["宿主按角色创建并复用的记忆实现。用 id 标识实现，open 提供本轮内容。可配自主观察时的回顾与卸载时的清理。", "defaultMemory", "localMemory", "noMemory"],
+    MemoryInput: ["自定义记忆本轮可用的角色、项目、实例、事件、时刻、听众与篇幅。会话信息只含重置标识，不含记录正文。", "actorEvents"],
+    MemoryTurn: ["返回本轮的上下文，可提供主动查回和提交回调。提交只通知本轮同一世界和频道新存的非空文字。", "openMemory"],
+  }],
+  [core + "actor-store.ts", "memory:近期对话的选取", {
     ActorMessage: ["角色日志中的一条来信或发言。回想外部来信时，[`worldSpeaker`](../../packages/ema/src/channel.ts) 生成的署名与原话分开，不证明跨世界身份。私聊可提交空回复表示沉默；平台确认的主动发言可以单独入档。", "actorHistory", "committedActorTurns", "recallMemory"],
+  }, core + "cognition/actor-memory.ts"],
+  [core + "cognition/actor-memory.ts", "memory:近期对话的选取", {
     ActorScene: ["从回忆索引选出的场景或时期摘要及关键事实，不含完整原文。", "sceneWindow"],
     DialogueItem: "前台取用的一条外部消息或一对私聊记录。留空的一侧不补写，换现场也保留来源。",
   }],
@@ -154,7 +161,7 @@ const contracts = [
     MicroDream: ["按本轮快照取回的原话、位置和计算时间范围的基准时刻。后台暂存选取输入的指纹和原话位置。本轮选中的原话优先，之前的联想可以补充，按入档顺序呈现。", "microDream", "recollect", "fitRecollection"],
   }],
   [core + "cognition/actor-turn.ts", "actor:换了现场如何接续", {
-    ActorFrame: ["宿主在本地汇集的对话、场景和生活经历。前台按本轮预算选取材料。", "actorFrame", "actorProjection"],
+    ActorFrame: ["默认记忆与本地检索共用的对话、场景和生活经历。前台按本轮预算选取材料。", "actorFrame", "actorProjection"],
     ActorBinding: ["核对角色、项目和安装授权后取得的本地绑定。它决定可读的生活经历，不由来信指定。", "actorBinding"],
   }],
   [core + "cognition/types.ts", "memory:后台整理与回忆索引", {
@@ -167,7 +174,7 @@ const contracts = [
     CompanionCognitiveState: "角色的人格、场景与时期索引、各会话的整理进度。这里的进度不是前台处理来信的游标。",
   }, core + "dreaming/micro-dream.ts"],
   [core + "dreaming/micro-dream-coordinator.ts", "memory:回忆的验证", {
-    MicroDreamCoordinatorStatus: ["本次运行的整理与压缩状态。Teacher 的记忆查询只返回部分统计和最近结果，不返回对话原文。", "EmaMicroDreamCoordinator.getStatus"],
+    MicroDreamCoordinatorStatus: ["既有索引、冷档和本次运行的整理与压缩状态。Teacher 的记忆查询只返回部分统计和最近结果，不返回对话原文。", "EmaMicroDreamCoordinator.getStatus"],
   }],
   [core + "actor-store.ts", "storage:角色正本与整理", {
     ActorStoreMeta: ["会话头，含角色标识、重置标识和可选的会话进度。读取会话头时不返回消息列表。", "ActorStore.head"],
@@ -523,7 +530,7 @@ export function catalog(ctx) {
       inventoryRows(types.filter((t) => pluginIfaces.has(t.name))),
       "## 运行时契约",
       "宿主以 " + iface("EmaInput") + " 接收来信。回合提交后，" + iface("PersonaChatSession") +
-        " 表示可读的会话快照。前台选取近期对话，组成 " + iface("ActorFrame") +
+        " 表示可读的会话快照。宿主按角色选择 " + iface("Memory") + "。默认实现从前台可见的记录组成 " + iface("ActorFrame") +
         "；后台另从符合条件的回合提取场景，更新 " + iface("CompanionCognitiveState") + " 中的索引。",
       inventoryRows(types.filter((t) => !pluginIfaces.has(t.name))),
     ),

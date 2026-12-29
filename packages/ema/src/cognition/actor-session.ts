@@ -13,6 +13,8 @@ export interface ActorSession {
   transport: "penguin" | "host";
   binding: string;
   seen: number;
+  /** First private exchange submitted on this handle, not on an older one. */
+  privateFrom?: number;
   /** Receipts that arrived during inference, before this turn was appended. */
   late?: [number, number];
   episodes?: string;
@@ -42,6 +44,7 @@ interface Connection {
   grant?: string;
   /** One-use material must never enter a transport that another task can resume. */
   transient?: boolean;
+  privateTurn?: boolean;
   episodes?: string;
 }
 
@@ -78,11 +81,14 @@ export async function runActorSession<T extends { sessionId: string }>(
     if (latest.personaId !== start.personaId || latest.agentId !== start.agentId ||
         latest.resetId !== start.resetId || end < before) throw Error("Actor archive changed");
     append();
-    const remembered = episodes ?? (active?.handle === result.sessionId ? active.episodes : undefined);
+    const resumed = active?.handle === result.sessionId ? active : undefined;
+    const remembered = episodes ?? resumed?.episodes;
+    const privateFrom = resumed?.privateFrom ?? (target.privateTurn && end < latest.messages.length ? end : undefined);
     const next: ActorSession = {
       id: previous?.id ?? "actor-" + randomUUID(), start: previous?.start ?? before,
       ...(!transient ? { handle: result.sessionId } : {}),
       transport, binding, seen: latest.messages.length,
+      ...(!transient && privateFrom !== undefined ? {privateFrom} : {}),
       ...(end > before ? { late: [before, end] as [number, number] } : {}),
       ...(!transient && remembered ? { episodes: remembered } : {}),
       ...(!transient && recalled?.length ? { recalled } : {}),

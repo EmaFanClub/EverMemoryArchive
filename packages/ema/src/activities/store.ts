@@ -64,6 +64,23 @@ export class EmaActivityStore {
     }
   }
 
+  private transaction<T>(write: () => T): T {
+    this.assertOpen();
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const result = write();
+      this.db.exec("COMMIT");
+      return result;
+    } catch (err) {
+      try {
+        this.db.exec("ROLLBACK");
+      } catch {
+        // SQLite may already have rolled back the transaction.
+      }
+      throw err;
+    }
+  }
+
   countOpenLoops(statuses: ReadonlyArray<OpenLoopStatus> = ["open", "followed_up"]): number {
     this.assertOpen();
     const row = this.db
@@ -99,41 +116,16 @@ export class EmaActivityStore {
     status: "resolved" | "expired",
     nowMs = Date.now(),
   ): "updated" | "already_same" | "conflict_terminal" | "not_found" {
-    this.assertOpen();
-    this.db.exec("BEGIN IMMEDIATE");
-    try {
-      const existing = this.db
-        .prepare(`SELECT status FROM open_loops WHERE id = ?`)
-        .get(id) as { status?: string } | undefined;
-      if (!existing) {
-        this.db.exec("COMMIT");
-        return "not_found";
-      }
-      if (existing.status === status) {
-        this.db.exec("COMMIT");
-        return "already_same";
-      }
-      if (existing.status !== "open" && existing.status !== "followed_up") {
-        this.db.exec("COMMIT");
-        return "conflict_terminal";
-      }
-      this.db
-        .prepare(`
-          UPDATE open_loops
-          SET status = ?, updated_at_ms = ?
-          WHERE id = ? AND status IN ('open', 'followed_up')
-        `)
-        .run(status, nowMs, id);
-      this.db.exec("COMMIT");
-      return "updated";
-    } catch (err) {
-      try {
-        this.db.exec("ROLLBACK");
-      } catch {
-        // Ignore rollback error
-      }
-      throw err;
-    }
+    return this.transaction(() => {
+      const updated = this.db.prepare(`
+        UPDATE open_loops SET status = ?, updated_at_ms = ?
+        WHERE id = ? AND status IN ('open', 'followed_up')
+      `).run(status, nowMs, id);
+      if (updated.changes) return "updated";
+      const existing = this.db.prepare("SELECT status FROM open_loops WHERE id = ?").get(id);
+      if (!existing) return "not_found";
+      return existing.status === status ? "already_same" : "conflict_terminal";
+    });
   }
 
   expireStaleOpenLoops(nowMs = Date.now(), maxOpenAgeMs = 14 * 24 * 3600_000): number {
@@ -158,11 +150,8 @@ export class EmaActivityStore {
    * Atomically records a confirmed proactive delivery ACK, updates its related Open Loop (if any),
    * and appends the corresponding delivered journal entry in ONE SQLite transaction.
    */
-  commitProactiveDelivery(input: {
+  commitProactiveDelivery(input: RouteKey & {
     intentId: string;
-    world: string;
-    channelId: string;
-    scope: string;
     activityId: string;
     loopId?: string | null;
     mood: string;
@@ -173,14 +162,12 @@ export class EmaActivityStore {
     sentAtMs?: number;
     nowMs?: number;
   }): { delivery: ProactiveDeliveryRecord; journalEntry: DreamJournalEntry } {
-    this.assertOpen();
     const nowMs = input.nowMs ?? Date.now();
     const sentAtMs = input.sentAtMs ?? nowMs;
     const deliveryId = input.intentId || `pro_${nowMs}_${crypto.randomBytes(3).toString("hex")}`;
     const journalId = `jrnl_${nowMs}_${crypto.randomBytes(3).toString("hex")}`;
 
-    this.db.exec("BEGIN IMMEDIATE");
-    try {
+    return this.transaction(() => {
       let loopId: string | null = null;
       if (input.loopId) {
         const updated = this.db
@@ -196,62 +183,37 @@ export class EmaActivityStore {
         if (updated.changes) loopId = input.loopId;
       }
 
-      this.db
-        .prepare(`
-          INSERT INTO proactive_deliveries (
-            id, sent_at_ms, world, channel_id, scope, activity_id, loop_id, message_preview, adapter_message_id
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-        `)
-        .run(
-          deliveryId,
-          sentAtMs,
-          input.world,
-          input.channelId,
-          input.scope,
-          input.activityId,
-          loopId,
-          input.messagePreview.slice(0, 240),
-          input.adapterMessageId ?? null,
-        );
-
-      this.db
-        .prepare(`
-          INSERT INTO dream_journal (
-            id, created_at_ms, kind, scope, mood, title, content, related_loop_id, delivered, surfaced_at_ms
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, NULL)
-        `)
-        .run(
-          journalId,
-          nowMs,
-          loopId ? "open_loop_note" : "activity_diary",
-          input.scope,
-          input.mood.trim().slice(0, 60) || "calm",
-          input.title.trim().slice(0, 120),
-          (input.diaryNote || input.messagePreview).trim().slice(0, 1200),
-          loopId,
-        );
-
-      const jRow = this.db.prepare(`SELECT * FROM dream_journal WHERE id = ?`).get(journalId);
-      this.db.exec("COMMIT");
-
-      return {
-        delivery: {
-          id: deliveryId,
-          sentAtMs,
-          world: input.world,
-          channelId: input.channelId,
-          scope: input.scope,
-          activityId: input.activityId,
-          loopId,
-          messagePreview: input.messagePreview.slice(0, 240),
-          adapterMessageId: input.adapterMessageId ?? null,
-        },
-        journalEntry: mapJournalRow(jRow),
+      const delivery = {
+        id: deliveryId, sentAtMs, world: input.world, channelId: input.channelId, scope: input.scope,
+        activityId: input.activityId, loopId,
+        messagePreview: input.messagePreview.slice(0, 240),
+        adapterMessageId: input.adapterMessageId ?? null,
       };
-    } catch (err) {
-      this.db.exec("ROLLBACK");
-      throw err;
-    }
+      this.db.prepare(`
+        INSERT INTO proactive_deliveries (
+          id, sent_at_ms, world, channel_id, scope, activity_id, loop_id, message_preview, adapter_message_id
+        ) VALUES (
+          ?, ?, ?, ?, ?, ?, ?, ?, ?
+        )
+      `).run(
+        delivery.id, delivery.sentAtMs, delivery.world, delivery.channelId, delivery.scope,
+        delivery.activityId, delivery.loopId, delivery.messagePreview, delivery.adapterMessageId,
+      );
+
+      const journal = this.db.prepare(`
+        INSERT INTO dream_journal (
+          id, created_at_ms, kind, scope, mood, title, content, related_loop_id, delivered, surfaced_at_ms
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, NULL)
+        RETURNING *
+      `).get(
+        journalId, nowMs, loopId ? "open_loop_note" : "activity_diary", input.scope,
+        input.mood.trim().slice(0, 60) || "calm",
+        input.title.trim().slice(0, 120),
+        (input.diaryNote || input.messagePreview).trim().slice(0, 1200),
+        loopId,
+      );
+      return { delivery, journalEntry: mapJournalRow(journal) };
+    });
   }
 
   /**
@@ -289,24 +251,12 @@ export class EmaActivityStore {
   ): ProactiveDeliveryRecord[] {
     this.assertOpen();
     const safeLimit = Math.max(1, Math.min(50, Math.floor(limit)));
-    const rows = route
-      ? (this.db
-          .prepare(
-            `SELECT id, sent_at_ms, world, channel_id, scope, activity_id, loop_id, moment_kind, message_preview, adapter_message_id
-             FROM proactive_deliveries
-             WHERE world = ? AND channel_id = ? AND scope = ?
-             ORDER BY sent_at_ms DESC
-             LIMIT ?`,
-          )
-          .all(route.world, route.channelId, route.scope, safeLimit) as Array<Record<string, any>>)
-      : (this.db
-          .prepare(
-            `SELECT id, sent_at_ms, world, channel_id, scope, activity_id, loop_id, moment_kind, message_preview, adapter_message_id
-             FROM proactive_deliveries
-             ORDER BY sent_at_ms DESC
-             LIMIT ?`,
-          )
-          .all(safeLimit) as Array<Record<string, any>>);
+    const rows = this.db.prepare(`
+      SELECT id, sent_at_ms, world, channel_id, scope, activity_id, loop_id, moment_kind, message_preview, adapter_message_id
+      FROM proactive_deliveries
+      ${route ? "WHERE world = ? AND channel_id = ? AND scope = ?" : ""}
+      ORDER BY sent_at_ms DESC LIMIT ?
+    `).all(...(route ? [route.world, route.channelId, route.scope] : []), safeLimit);
     return rows.map((r) => ({
       id: String(r.id),
       sentAtMs: Number(r.sent_at_ms),
@@ -360,11 +310,9 @@ export class EmaActivityStore {
     nowMs = Date.now(),
     maxRows = 5000,
   ): void {
-    this.assertOpen();
     const safeMaxRows = Math.max(1, Math.min(50_000, Math.floor(maxRows)));
     const cutoffMs = nowMs - 14 * 86_400_000;
-    this.db.exec("BEGIN IMMEDIATE");
-    try {
+    this.transaction(() => {
       const upsert = this.db.prepare(
         `INSERT INTO seen_social_items (item_url, seen_at_ms)
          VALUES (?, ?)
@@ -375,32 +323,12 @@ export class EmaActivityStore {
         if (key) upsert.run(key, nowMs);
       }
       this.db.prepare(`DELETE FROM seen_social_items WHERE seen_at_ms < ?`).run(cutoffMs);
-      const countRow = this.db
-        .prepare(`SELECT COUNT(*) AS cnt FROM seen_social_items`)
-        .get() as { cnt?: number };
-      const totalRows = Number(countRow?.cnt ?? 0);
-      if (totalRows > safeMaxRows) {
-        const excess = totalRows - safeMaxRows;
-        this.db
-          .prepare(
-            `DELETE FROM seen_social_items
-             WHERE item_url IN (
-               SELECT item_url FROM seen_social_items
-               ORDER BY seen_at_ms ASC, item_url ASC
-               LIMIT ?
-             )`,
-          )
-          .run(excess);
-      }
-      this.db.exec("COMMIT");
-    } catch (err) {
-      try {
-        this.db.exec("ROLLBACK");
-      } catch {
-        // Ignore rollback error
-      }
-      throw err;
-    }
+      this.db.prepare(`
+        DELETE FROM seen_social_items WHERE item_url IN (
+          SELECT item_url FROM seen_social_items ORDER BY seen_at_ms DESC, item_url DESC LIMIT -1 OFFSET ?
+        )
+      `).run(safeMaxRows);
+    });
   }
 
   /**
@@ -422,11 +350,9 @@ export class EmaActivityStore {
     },
     maxRows = 200,
   ): void {
-    this.assertOpen();
     const id = `tick_${input.evaluatedAtMs}_${crypto.randomBytes(3).toString("hex")}`;
     const safeMax = Math.max(10, Math.min(2000, Math.floor(maxRows)));
-    this.db.exec("BEGIN IMMEDIATE");
-    try {
+    this.transaction(() => {
       this.db
         .prepare(
           `INSERT INTO activity_ticks (
@@ -458,15 +384,7 @@ export class EmaActivityStore {
            )`,
         )
         .run(safeMax);
-      this.db.exec("COMMIT");
-    } catch (err) {
-      try {
-        this.db.exec("ROLLBACK");
-      } catch {
-        // Ignore rollback error
-      }
-      throw err;
-    }
+    });
   }
 
   listRecentActivityTicks(limit = 15): Array<{
@@ -521,37 +439,24 @@ export class EmaActivityStore {
     lastInboundAtMs: number | null;
   } {
     this.assertOpen();
-    const totalRow = this.db
-      .prepare(`SELECT COUNT(*) AS cnt, MAX(sent_at_ms) AS last_sent FROM proactive_deliveries`)
-      .get() as { cnt?: number; last_sent?: number | null };
-    const tickRow = this.db
-      .prepare(`SELECT MAX(evaluated_at_ms) AS last_tick FROM activity_ticks`)
-      .get() as { last_tick?: number | null };
-    const inboundRow = target
-      ? (this.db
-          .prepare(
-            `SELECT last_inbound_at_ms AS last_in FROM route_inbound_watermarks
-             WHERE world = ? AND channel_id = ? AND scope = ?`,
-          )
-          .get(target.world, target.channelId, target.scope) as { last_in?: number | null } | undefined)
-      : (this.db
-          .prepare(`SELECT MAX(last_inbound_at_ms) AS last_in FROM route_inbound_watermarks`)
-          .get() as { last_in?: number | null } | undefined);
-
+    const row = this.db.prepare(`
+      SELECT (SELECT COUNT(*) FROM proactive_deliveries) AS total,
+             (SELECT MAX(sent_at_ms) FROM proactive_deliveries) AS last_sent,
+             (SELECT MAX(evaluated_at_ms) FROM activity_ticks) AS last_tick,
+             (SELECT MAX(last_inbound_at_ms) FROM route_inbound_watermarks
+              ${target ? "WHERE world = ? AND channel_id = ? AND scope = ?" : ""}) AS last_in
+    `).get(...(target ? [target.world, target.channelId, target.scope] : []))!;
     return {
-      totalProactiveDeliveries: Number(totalRow?.cnt ?? 0),
-      lastDeliveryAtMs: typeof totalRow?.last_sent === "number" ? totalRow.last_sent : null,
-      lastTickAtMs: typeof tickRow?.last_tick === "number" ? tickRow.last_tick : null,
-      lastInboundAtMs: typeof inboundRow?.last_in === "number" ? inboundRow.last_in : null,
+      totalProactiveDeliveries: Number(row.total),
+      lastDeliveryAtMs: typeof row.last_sent === "number" ? row.last_sent : null,
+      lastTickAtMs: typeof row.last_tick === "number" ? row.last_tick : null,
+      lastInboundAtMs: typeof row.last_in === "number" ? row.last_in : null,
     };
   }
 
-  createSelfSchedule(input: {
+  createSelfSchedule(input: RouteKey & {
     id?: string;
     personaId: string;
-    world: string;
-    channelId: string;
-    scope: string;
     kind?: SelfScheduleKind;
     fireAtMs: number;
     note: string;
@@ -567,10 +472,7 @@ export class EmaActivityStore {
     return getSelfScheduleByIdOnDb(this.db, id);
   }
 
-  listSelfSchedules(filter?: {
-    world?: string;
-    channelId?: string;
-    scope?: string;
+  listSelfSchedules(filter?: Partial<RouteKey> & {
     statuses?: SelfScheduleStatus[];
     limit?: number;
   }): SelfScheduleRecord[] {

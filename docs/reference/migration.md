@@ -12,13 +12,13 @@
 
 ## 从独立运行时迁移
 
-Penguin 宿主内的 [`ActorHost`](../../packages/use-ema/src/services/actor-host.ts) 接管角色启停，不再加载 Life。[打开伙伴管理](../../packages/use-ema/src/services/companion-settings.ts#L111)或用 `penguin ema setup actor <id>` 查询，都不会接管旧档。已发布但从未托管的伙伴，只有在[没有旧运行档和旧授权](../../packages/use-ema/src/services/actor-host.ts#L162)时，管理员才能在[工坊](boot.md#工坊里的对话)点「启动」首次开通。
+Penguin 宿主内的 [`ActorHost`](../../packages/use-ema/src/services/actor-host.ts) 接管角色启停，不再加载 Life。[打开伙伴管理](../../packages/use-ema/src/services/companion-settings.ts#L111)或用 `penguin ema setup actor <id>` 查询，都不会接管旧档。已发布但从未托管的伙伴，只有在[没有旧运行档和旧授权](../../packages/use-ema/src/services/actor-host.ts#L176)时，管理员才能在[工坊](boot.md#工坊里的对话)点「启动」首次开通。
 
-- **本地存档。** 新实例使用 `actors/`。已绑定的旧实例可能[沿用原目录](storage.md#旧档和开发输出)，因为授权绑定了绝对路径。[`ActorRuntime.restore`](../../packages/ema/runtime/actor/service.mjs#L111) 可从旧检查点接续未过期的牵挂。中断的设备操作按[提交阶段](storage.md#世界与适配器)恢复，不补发旧草稿。
-- **自主活动。** 宿主只让[已启用的角色](../../packages/use-ema/src/services/actor-host.ts#L236)恢复运行。旧档中因单次费用高于预估而留下的 `prevent` 不代表用户暂停。[恢复时沿用原有时间表和账本](../../packages/ema/runtime/tests/lifecycle.check.mjs#L62)，余额不足仍要等到续额；不重放上一次请求。
+- **本地存档。** 新实例使用 `actors/`。已绑定的旧实例可能[沿用原目录](storage.md#旧档和开发输出)，因为授权绑定了绝对路径。[`ActorRuntime.restore`](../../packages/ema/runtime/actor/service.mjs#L110) 可从旧检查点接续未过期的牵挂。中断的设备操作按[提交阶段](storage.md#世界与适配器)恢复，不补发旧草稿。
+- **自主活动。** 宿主只让[已启用的角色](../../packages/use-ema/src/services/actor-host.ts#L250)恢复运行。旧档中因单次费用高于预估而留下的 `prevent` 不代表用户暂停。[恢复时沿用原有时间表和账本](../../packages/ema/runtime/tests/lifecycle.check.mjs#L62)，余额不足仍要等到续额；不重放上一次请求。
 - **远端配对。** 同步升级本机 `ema-world-room` 和原主机的 `use-ema`，按[配对说明](../../packages/ema-world-room/README.md)核对启动记录。[远端 Room](boot.md#打开与关闭房间) 沿用 `books.sock` 订阅实况，不按名字寻找本地角色。
 
-**先停旧写入者，再接管整个 `state/`。** 旧版的 `writer.sqlite` 可能是空文件。[首次提交](../../packages/ema/src/archive-writer.ts#L111)前，未建表的旧档可从 `resume.json` 恢复。切换后须保留数据库及配套事务日志；[已建表却缺少记录](../../packages/ema/src/archive-writer.ts#L55)或库损坏时停写核查。不要删库、清空或只复制旧 JSON。清空后的库可能无法与未迁入的旧档区分。
+**先停旧写入者，再接管整个 `state/`。** 旧版的 `writer.sqlite` 可能是空文件。[首次提交](../../packages/ema/src/archive-writer.ts#L106)前，未建表的旧档可从 `resume.json` 恢复。切换后须保留数据库及配套事务日志；[已建表却缺少记录](../../packages/ema/src/archive-writer.ts#L55)或库损坏时停写核查。不要删库、清空或只复制旧 JSON。清空后的库可能无法与未迁入的旧档区分。
 
 ### 登记已有的独立常驻角色
 
@@ -44,7 +44,7 @@ Penguin 宿主内的 [`ActorHost`](../../packages/use-ema/src/services/actor-hos
 [`ActorStore`](../../packages/ema/src/actor-store.ts) 按角色切换存档，不批量搬迁。[导入角色卡](../../packages/use-ema/src/services/persona-store.ts#L202)不会复制或覆盖这些会话和回执。
 
 1. **只读时**，没有新库的角色仍读 `chat-session.json`，查[私聊回执](storage.md#私聊回执与重试)时兼容 `.turns/receipts.sqlite` 和更早的单条文件 `.turns/<摘要>`。看历史、查状态不会触发迁移。
-2. **首次写入时**，先在同目录的临时库 `.actor-<UUID>.sqlite` 中用一个事务[导入会话、消息和回执](../../packages/ema/src/actor-store.ts#L297)。旧回执同号同指纹时以单条文件为准，指纹冲突则中止。提交并关闭后用硬链接发布为 `actor.sqlite`，不覆盖已有库。新请求另行提交。
+2. **首次写入时**，先在同目录的临时库 `.actor-<UUID>.sqlite` 中用一个事务[导入会话、消息和回执](../../packages/ema/src/actor-store.ts#L311)。旧回执同号同指纹时以单条文件为准，指纹冲突则中止。提交并关闭后用硬链接发布为 `actor.sqlite`，不覆盖已有库。新请求另行提交。
 3. **切换后**，只认 `actor.sqlite`。[配对的 Room](../../scripts/expression/room/server/studio.mjs#L292) 也遵循这一规则。旧档保留，但不会随新消息、回执或重置而更新。不要删库让旧档重新生效。
 
 **切换中断时先核对发布状态。** 发布前中断，下次写入可从旧档重试，不接续临时库。若已发布却未移除临时文件名，同一文件可能仍有两个硬链接，程序会拒绝打开。遇到这种情况、新库损坏或实例不符，须停写核对，不能回退到旧档。[事务日志的恢复](storage.md#会话与锁)另由 SQLite 处理。
@@ -53,9 +53,9 @@ Penguin 宿主内的 [`ActorHost`](../../packages/use-ema/src/services/actor-hos
 
 需要安全隔离时，须先为各方单独创建 Actor，分别核对存档和授权。
 
-**Room 相伴回执。** 只读旧轨迹不改库。角色首次[以写入者身份打开](../../packages/ema/runtime/actor/journal.mjs#L314)时，在同一事务里迁移 `plan_receipts`。旧回执仍按时间、动作和结果去重，不补造新票。旧版能读但不能继续写这张表；降级须恢复升级前的存档。
+**Room 相伴回执。** 只读旧轨迹不改库。角色首次[以写入者身份打开](../../packages/ema/runtime/actor/journal.mjs#L303)时，在同一事务里迁移 `plan_receipts`。旧回执仍按时间、动作和结果去重，不补造新票。旧版能读但不能继续写这张表；降级须恢复升级前的存档。
 
-**旧 Life 活动。** 接管时先读旧检查点里的 `receipts`。缺少这一项，或上次迁入只留有旧编号标记，才查 `continuous-life.json` 或 `episodes.json`。近 72 小时内、[与原绑定一致](../../packages/ema/runtime/actor/managed.mjs#L15)的 `life:*` 回执按原编号[一次性导入轨迹库](../../packages/ema/runtime/actor/journal.mjs#L348)。旧文件原样保留，不作日常读取或恢复的依据。
+**旧 Life 活动。** 接管时先读旧检查点里的 `receipts`。缺少这一项，或上次迁入只留有旧编号标记，才查 `continuous-life.json` 或 `episodes.json`。近 72 小时内、[与原绑定一致](../../packages/ema/runtime/actor/managed.mjs#L16)的 `life:*` 回执按原编号[一次性导入轨迹库](../../packages/ema/runtime/actor/journal.mjs#L337)。旧文件原样保留，不作日常读取或恢复的依据。
 
 ## 适配器与 SDK
 

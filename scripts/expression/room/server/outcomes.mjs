@@ -1,4 +1,5 @@
 import {createHash} from "node:crypto";
+import {setImmediate as yieldToWriter} from "node:timers/promises";
 import {planEvidence} from "../../../../packages/ema/src/action-plan.ts";
 import {hd0RoomActions,hd0House} from "../../../../packages/ema/src/worlds/hd0-actions.ts";
 import {contactBridge} from "./contact.mjs";
@@ -22,8 +23,17 @@ export function outcomeBroker(host,{bridge=contactBridge(host),now=Date.now}={})
     // it cannot retroactively refuse a result for a ticket already issued.
     ticket.timer=null;
     // Bind the receipt to the admitted source:id, not to a timestamp or a page-supplied field.
-    const digest=createHash("sha256").update(k).digest("hex");
-    tail=tail.then(()=>bridge.outcome({op:"outcome",ticket:digest,...fact})).catch(()=>{}).finally(()=>tickets.delete(k));
+    const packet={op:"outcome",ticket:createHash("sha256").update(k).digest("hex"),...fact};
+    tail=tail.then(async()=>{
+      if(closed)return;
+      const ack=await bridge.outcome(packet);
+      // Only busy says nothing was recorded. Keep the original ticket and
+      // event time, including the Actor's 120-second evidence window.
+      if(ack?.ok!==false||ack.reason!=="busy")return;
+      await yieldToWriter();
+      const ms=now(),age=Math.floor(ms/1000)-fact.at;
+      if(!closed&&ms<ticket.until&&age>=0&&age<=120)await bridge.outcome(packet);
+    }).catch(()=>{}).finally(()=>tickets.delete(k));
     return true;
   }
   return {

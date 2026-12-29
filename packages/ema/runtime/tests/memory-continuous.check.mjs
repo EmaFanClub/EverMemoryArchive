@@ -7,12 +7,13 @@ import {randomUUID} from "node:crypto";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {withRoom} from "./presence-fixture.mjs";
+import {fixture,fixtureHome} from "./fixture.mjs";
 import {installation,privateGrant} from "../actor/identity.mjs";
 import {digest,save} from "../io.mjs";
 
 const { actor:ACTOR, persona:PERSONA, state:STATE }=installation();
 const {actorBinding}=await import("../../src/cognition/actor-turn.ts");
-const {continuity:c,reflection:r,Journal}=await import("../actor/memory.mjs");
+const {continuity:c,bindMemory,Journal}=await import("../actor/memory.mjs");
 const {Room,fixtureBook}=await import("../hd0/reading.mjs");
 const {begin}=await import("../hd0/dwelling.mjs");
 const {archive}=await import("../actor/review-store.mjs");
@@ -142,38 +143,61 @@ test("72h uses the terminal instant; corrupt leases and elapsed deadlines are no
   assert.deepEqual(recent(home,now+73*3600).events,[]);
 });
 
-test("only canonical pair receipts survive a consumed retrospective; forged or replayed rows cannot accrue",t=>{
+test("only canonical pair receipts survive a consumed retrospective; forged or replayed rows cannot accrue",()=>withRoom(async({l})=>{
   const cases=[["read_with","completed","join_reading"],["listen_with","completed","join_listening"],
     ["sit_with","completed","sit_together"],["meal_with","completed","meal_together"],
     ["game_with","completed","join_game"],["read_with","failed","join_reading"],
     ["game_with","cancelled","join_game"],["game_with","unconfirmed"],["read_with","rejected"],["hug","completed"]];
   const expected=(at,action,outcome)=>({id:"room:"+at*1000+":"+action+":"+outcome,world:"room",
     action,at:at*1000,startedAt:at*1000,outcome,participant:outcome==="completed"?"together":"self"});
-  const home=temp(t),l={...host(home),journal:new Journal(home,now),retrospect:r.clean({},now)};
+  const {home}=l;
   const accepted=[],scope={actor:ACTOR,space:"studio:chat",source:digest(home)};
-  l.persist=()=>{};
   for(const [i,[action,status,tag]] of cases.entries()){
     const at=now-cases.length+i;
-    assert.ok(r.outcome(l,{op:"outcome",action,status,at},now).ok);
+    assert.ok((await l.signal({op:"outcome",action,status,at},now)).ok);
     if(tag)accepted.push({...scope,...expected(at,tag,status)});
   }
   assert.deepEqual(recent(home).events,accepted);
-  const game=(status,ticket,at=now)=>r.outcome(l,{op:"outcome",action:"game_with",status,ticket,at},at);
+  const game=(status,ticket,at=now)=>l.signal({op:"outcome",action:"game_with",status,ticket,at},at);
   for(const status of ["rejected","cancelled"]){
     for(const ticket of [digest(status+"1"),digest(status+"2")].sort()){
-      assert.deepEqual(game(status,ticket),{ok:true},status);
+      assert.deepEqual(await game(status,ticket),{ok:true},status);
       if(status==="cancelled")accepted.push({...scope,...expected(now,"join_game",status),id:"room:"+ticket});
     }
   }
-  assert.equal(game("completed","forged").reason,"invalid");
+  assert.equal((await game("completed","forged")).reason,"invalid");
   const refusal={at:now,action:"game_with",status:"rejected"};
   assert.deepEqual(archive(home,now).receipts.filter(e=>e.at===now&&e.status==="rejected"),[refusal,refusal]);
-  l.retrospect=r.clean({},now+1);
-  for(const status of ["rejected","cancelled"])assert.equal(game(status,digest(status+"1"),now+1).reason,"stale");
+  l.retrospect.events=[];
+  for(const status of ["rejected","cancelled"])assert.equal((await game(status,digest(status+"1"),now+1)).reason,"stale");
   const restored=recent(home,now+25*3600);
   assert.deepEqual(restored.events,accepted);
   assert.doesNotMatch(restored.slice(4096).text,/[0-9a-f]{64}/);
   assert.deepEqual(recent(home,now+72*3600).events,[]);
+},{start:now}));
+
+test("a Room receipt must commit before notifying a replaceable notebook",async()=>{
+  const home=fixtureHome(),ticket=digest("confirmed"),calls=[];
+  const req={op:"outcome",action:"read_with",status:"completed",at:now,ticket};
+  // Old writers could save a reflection without the corresponding journal row.
+  const old=await fixture({home,now});
+  old.retrospect.events.push({...req,source:"room",id:1});
+  await old.close();
+  const l=await fixture({home,now,memory:()=>({
+    record(event){calls.push(event);throw Error("unavailable");}
+  })});
+  try {
+    const lock=l.journal.connect();
+    try {
+      lock.exec("BEGIN IMMEDIATE");
+      assert.deepEqual(await l.signal(req,now),{ok:false,reason:"busy"});
+      assert.deepEqual(calls,[]);
+    } finally {lock.close();}
+    assert.deepEqual(await l.signal(req,now),{ok:true});
+    assert.deepEqual(await l.signal(req,now),{ok:false,reason:"stale"});
+    assert.deepEqual(calls,[{source:"room",action:req.action,status:req.status,at:now,ticket}]);
+    assert.equal(recent(home).events.length,1);
+  } finally {await l.close();}
 });
 
 test("a bedside gesture needs a live sleep and the same token; only its receipt survives restart",()=>withRoom(async r=>{
@@ -220,6 +244,7 @@ test("a granted reader sees committed rows only; a busy archive never blocks the
   assert.ok(!existsSync(join(home,"trajectory.sqlite")));
 
   const l={...host(home),binding:access};
+  l.memory=bindMemory(l);
   const j=new Journal(home,now);
   assert.ok(j.witnessed({action:"read_with",status:"completed",at:now}));
   save(grant,{...good,source:digest("other")});

@@ -10,7 +10,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { verbatimScenes } from "./verbatim.js";
+import { archiveScenes, verbatimScenes } from "./verbatim.js";
 import type {
   CompanionCognitiveState,
   CompanionPersonality,
@@ -32,7 +32,12 @@ export interface ColdArchiveEntry {
   items: MemoryItem[];
 }
 
-function openColdArchiveDb(archiveDbPath: string): DatabaseSync {
+/** Only the writer may create files or install the cold archive schema. */
+export function appendColdArchiveRecord(
+  archiveDbPath: string,
+  entry: Omit<ColdArchiveEntry, "archivedAt">,
+): string {
+  const archivedAt = new Date().toISOString();
   if (archiveDbPath !== ":memory:") {
     fs.mkdirSync(path.dirname(archiveDbPath), { recursive: true });
   }
@@ -64,71 +69,19 @@ function openColdArchiveDb(archiveDbPath: string): DatabaseSync {
 
       CREATE INDEX IF NOT EXISTS idx_cold_archive_items_scene_id
         ON cold_archive_items(scene_id, turn_index_in_scene);
+      BEGIN IMMEDIATE;
     `);
-  } catch (err) {
     try {
-      db.close();
-    } catch {}
-    throw err;
-  }
-  return db;
-}
-
-/**
- * Lightweight read-only count of archived scenes without deserializing `items_json` or creating a DB file.
- */
-export function countColdArchiveScenes(archiveDbPath: string): number {
-  if (archiveDbPath === ":memory:" || !fs.existsSync(archiveDbPath)) {
-    return 0;
-  }
-  let db: DatabaseSync | null = null;
-  try {
-    db = new DatabaseSync(archiveDbPath, { readOnly: true });
-    const row = db.prepare(`SELECT COUNT(*) AS cnt FROM cold_archive_scenes`).get() as
-      | { cnt?: number }
-      | undefined;
-    return Number(row?.cnt ?? 0);
-  } catch {
-    return 0;
-  } finally {
-    try {
-      db?.close();
-    } catch {}
-  }
-}
-
-/**
- * Persists a compacted scene's raw `MemoryItem[]` trajectory into the SQLite cold memory archive
- * and returns a stable logical `archiveRef` pointer (`archive://L0/<sceneId>`).
- */
-export function appendColdArchiveRecord(
-  archiveDbPath: string,
-  entry: Omit<ColdArchiveEntry, "archivedAt">,
-): string {
-  const archivedAt = new Date().toISOString();
-  const db = openColdArchiveDb(archiveDbPath);
-  try {
-    db.exec("BEGIN IMMEDIATE");
-    try {
-      const upsertScene = db.prepare(`
-        INSERT INTO cold_archive_scenes (
-          archive_id, scene_id, title, setting, archived_at, items_json
-        ) VALUES (?, ?, ?, ?, ?, ?)
+      db.prepare(`
+        INSERT INTO cold_archive_scenes (archive_id, scene_id, title, setting, archived_at, items_json)
+        VALUES (?, ?, ?, ?, ?, ?)
         ON CONFLICT(scene_id) DO UPDATE SET
           archive_id = excluded.archive_id,
           title = excluded.title,
           setting = excluded.setting,
           archived_at = excluded.archived_at,
           items_json = excluded.items_json
-      `);
-      upsertScene.run(
-        entry.archiveId,
-        entry.sceneId,
-        entry.title,
-        entry.setting,
-        archivedAt,
-        JSON.stringify(entry.items),
-      );
+      `).run(entry.archiveId, entry.sceneId, entry.title, entry.setting, archivedAt, JSON.stringify(entry.items));
 
       const upsertItem = db.prepare(`
         INSERT OR REPLACE INTO cold_archive_items (
@@ -136,17 +89,11 @@ export function appendColdArchiveRecord(
         ) VALUES (?, ?, ?, ?, ?, ?, ?)
       `);
       for (const item of entry.items) {
-        upsertItem.run(
-          item.turnId,
-          entry.sceneId,
-          item.turnIndexInScene,
-          item.inputText,
-          item.committedOS ?? "",
-          item.gtActionText ?? "",
-          archivedAt,
-        );
+        upsertItem.run(item.turnId, entry.sceneId, item.turnIndexInScene, item.inputText,
+          item.committedOS ?? "", item.gtActionText ?? "", archivedAt);
       }
       db.exec("COMMIT");
+      return `archive://L0/${entry.sceneId}`;
     } catch (err) {
       db.exec("ROLLBACK");
       throw err;
@@ -154,141 +101,48 @@ export function appendColdArchiveRecord(
   } finally {
     db.close();
   }
-  return `archive://L0/${entry.sceneId}`;
 }
 
-/**
- * Reads archived scene trajectories from the SQLite cold memory archive.
- */
-export function readColdArchiveRecords(
-  archiveDbPath: string,
-  sceneIdFilter?: string,
-): ColdArchiveEntry[] {
-  if (archiveDbPath !== ":memory:" && !fs.existsSync(archiveDbPath)) {
-    return [];
-  }
-  const db = openColdArchiveDb(archiveDbPath);
+function inspect<T>(file: string, read: (db: DatabaseSync) => T): T | undefined {
+  if (file === ":memory:" || !fs.existsSync(file)) return;
+  const db = new DatabaseSync(file, { readOnly: true });
   try {
-    const rows = sceneIdFilter
-      ? (db
-          .prepare(
-            `SELECT archive_id, scene_id, title, setting, archived_at, items_json
-             FROM cold_archive_scenes
-             WHERE scene_id = ?
-             ORDER BY rowid ASC`,
-          )
-          .all(sceneIdFilter) as Array<{
-          archive_id: string;
-          scene_id: string;
-          title: string;
-          setting: string;
-          archived_at: string;
-          items_json: string;
-        }>)
-      : (db
-          .prepare(
-            `SELECT archive_id, scene_id, title, setting, archived_at, items_json
-             FROM cold_archive_scenes
-             ORDER BY rowid ASC`,
-          )
-          .all() as Array<{
-          archive_id: string;
-          scene_id: string;
-          title: string;
-          setting: string;
-          archived_at: string;
-          items_json: string;
-        }>);
-
-    const entries: ColdArchiveEntry[] = [];
-    for (const row of rows) {
-      try {
-        entries.push({
-          archiveId: row.archive_id,
-          sceneId: row.scene_id,
-          title: row.title,
-          setting: row.setting,
-          archivedAt: row.archived_at,
-          items: JSON.parse(row.items_json) as MemoryItem[],
-        });
-      } catch {
-        // skip malformed entry
-      }
-    }
-    return entries;
+    return read(db);
   } finally {
     db.close();
   }
 }
 
-/**
- * Read-only bounded cold-archive reader for backup exports: opens SQLite `{ readOnly: true }`,
- * applies SQL `LIMIT` and raw-column byte budget BEFORE calling `JSON.parse` so large archives
- * cannot cause unbounded memory allocation during export.
- */
+function sceneCount(db: DatabaseSync) {
+  return Number(db.prepare("SELECT COUNT(*) AS n FROM cold_archive_scenes").get()?.n ?? 0);
+}
+
+export function countColdArchiveScenes(archiveDbPath: string): number {
+  try { return inspect(archiveDbPath, sceneCount) ?? 0; }
+  catch { return 0; }
+}
+
+export function readColdArchiveRecords(archiveDbPath: string, sceneIdFilter?: string): ColdArchiveEntry[] {
+  return inspect(archiveDbPath, db => {
+    // An empty legacy file has no scenes. Reading it must not install a schema.
+    if (!db.prepare("SELECT 1 FROM sqlite_schema WHERE name='cold_archive_scenes' AND type='table'").get()) return [];
+    return [...archiveScenes(db, sceneIdFilter || undefined)];
+  }) ?? [];
+}
+
+/** Backups count all scenes but only decode the bounded prefix, in storage order. */
 export function readColdArchiveRecordsBounded(
   archiveDbPath: string,
   options?: { maxScenes?: number; maxBytes?: number },
 ): { records: ColdArchiveEntry[]; totalCount: number; truncated: boolean } {
-  if (archiveDbPath !== ":memory:" && !fs.existsSync(archiveDbPath)) {
-    return { records: [], totalCount: 0, truncated: false };
-  }
-  const maxScenes = Math.max(1, Math.min(500, options?.maxScenes ?? 500));
-  const maxBytes = Math.max(1024, Math.min(4 * 1024 * 1024, options?.maxBytes ?? 3 * 1024 * 1024));
-  const db = new DatabaseSync(archiveDbPath, { readOnly: true });
-  try {
-    const countRow = db
-      .prepare(`SELECT COUNT(*) AS cnt FROM cold_archive_scenes`)
-      .get() as { cnt: number };
-    const totalCount = Number(countRow?.cnt ?? 0);
-    const rows = db
-      .prepare(
-        `SELECT archive_id, scene_id, title, setting, archived_at, items_json,
-                length(CAST(items_json AS BLOB)) AS items_bytes
-         FROM cold_archive_scenes
-         ORDER BY rowid ASC
-         LIMIT ?`,
-      )
-      .all(maxScenes) as Array<{
-      archive_id: string;
-      scene_id: string;
-      title: string;
-      setting: string;
-      archived_at: string;
-      items_json: string;
-      items_bytes: number;
-    }>;
-
-    const records: ColdArchiveEntry[] = [];
-    let usedBytes = 0;
-    let truncated = totalCount > rows.length;
-    for (const row of rows) {
-      const estRowBytes =
-        Number(row.items_bytes || 0) +
-        Buffer.byteLength(row.archive_id + row.scene_id + row.title + row.setting + row.archived_at, "utf8") +
-        128;
-      if (usedBytes + estRowBytes > maxBytes) {
-        truncated = true;
-        break;
-      }
-      try {
-        records.push({
-          archiveId: row.archive_id,
-          sceneId: row.scene_id,
-          title: row.title,
-          setting: row.setting,
-          archivedAt: row.archived_at,
-          items: JSON.parse(row.items_json) as MemoryItem[],
-        });
-        usedBytes += estRowBytes;
-      } catch {
-        // Skip malformed entry
-      }
-    }
-    return { records, totalCount, truncated };
-  } finally {
-    db.close();
-  }
+  return inspect(archiveDbPath, db => {
+    const totalCount = sceneCount(db);
+    const limit = Math.max(1, Math.min(500, options?.maxScenes ?? 500));
+    const remaining = Math.max(1024, Math.min(4 * 1024 * 1024, options?.maxBytes ?? 3 * 1024 * 1024));
+    const window = { limit, remaining, truncated: totalCount > limit };
+    const records = [...archiveScenes(db, undefined, window)];
+    return { records, totalCount, truncated: window.truncated };
+  }) ?? { records: [], totalCount: 0, truncated: false };
 }
 
 /**
@@ -321,8 +175,8 @@ function archiveIndices(raw: MemoryIndices) {
 /** Read-only archive inspection. Foreground actors use the scoped sceneWindow instead. */
 export function readArchiveIndex(personaDir: string) {
   const file = path.join(personaDir, "cognitive-state.json");
-  if (!fs.existsSync(file)) return;
-  const raw = JSON.parse(fs.readFileSync(file, "utf8")) as CompanionCognitiveState;
+  const raw = readState(file);
+  if (!raw) return;
   return {
     ...archiveIndices(raw),
     updatedAt: typeof raw.updatedAt === "string" ? raw.updatedAt : null,
@@ -370,9 +224,18 @@ export function resolveEpochChildScenes(
   return { epoch, childScenes };
 }
 
-/**
- * Loads an existing `CompanionCognitiveState` from disk, or initializes a fresh one.
- */
+function readState(file: string): CompanionCognitiveState | undefined {
+  if (!fs.existsSync(file)) return;
+  const state = JSON.parse(fs.readFileSync(file, "utf8"));
+  if (!state || typeof state !== "object" || Array.isArray(state)) throw new SyntaxError("Invalid cognitive state");
+  return state;
+}
+
+function cursors(state: CompanionCognitiveState) {
+  const value = state.sessionTurnCursors;
+  return value && typeof value === "object" ? value : {};
+}
+
 export function loadOrCreateCognitiveState(options: {
   statePath: string;
   agentId: string;
@@ -381,62 +244,32 @@ export function loadOrCreateCognitiveState(options: {
   initialPersonality?: CompanionPersonality;
 }): CompanionCognitiveState {
   const { statePath, agentId } = options;
-  if (fs.existsSync(statePath)) {
-    const raw = JSON.parse(fs.readFileSync(statePath, "utf8")) as CompanionCognitiveState;
-    return {
-      schemaVersion: "1.0.0",
-      agentId: raw.agentId || agentId,
-      protagonistName: raw.protagonistName || options.protagonistName || "Owner",
-      personality: raw.personality,
-      anchorPersonality: raw.anchorPersonality || structuredClone(raw.personality),
-      compressionPrompt:
-        raw.compressionPrompt ||
-        createDefaultCompressionPrompt(
-          raw.personality?.name || options.companionName || agentId,
-          raw.protagonistName || options.protagonistName || "Owner",
-        ),
-      ...archiveIndices(raw),
-      sessionTurnCursors:
-        raw.sessionTurnCursors && typeof raw.sessionTurnCursors === "object"
-          ? raw.sessionTurnCursors
-          : {},
-      dreamedSceneIds: Array.isArray(raw.dreamedSceneIds) ? raw.dreamedSceneIds : [],
-      anchorBenchmarkScenes: Array.isArray(raw.anchorBenchmarkScenes)
-        ? raw.anchorBenchmarkScenes
-        : undefined,
-      relationshipPlaybook: Array.isArray(raw.relationshipPlaybook)
-        ? raw.relationshipPlaybook
-        : undefined,
-      softThreads: Array.isArray(raw.softThreads) ? raw.softThreads : undefined,
-      commonGround:
-        raw.commonGround && typeof raw.commonGround === "object" ? raw.commonGround : undefined,
-      updatedAt: raw.updatedAt || new Date().toISOString(),
-    };
-  }
-
-  const companionName =
-    options.initialPersonality?.name || options.companionName || agentId;
-  const protagonistName = options.protagonistName || "Owner";
-  const personality =
-    options.initialPersonality ||
-    createInitialPersonalityTemplate({
-      name: companionName,
-      protagonistName,
-    });
-
-  return {
+  const raw = readState(statePath);
+  const protagonistName = raw?.protagonistName || options.protagonistName || "Owner";
+  const template = raw ? raw.personality : options.initialPersonality;
+  const name = template?.name || options.companionName || agentId;
+  const personality = raw ? raw.personality : structuredClone(
+    template || createInitialPersonalityTemplate({ name, protagonistName })
+  );
+  const state: CompanionCognitiveState = {
     schemaVersion: "1.0.0",
-    agentId,
+    agentId: raw?.agentId || agentId,
     protagonistName,
-    personality: structuredClone(personality),
-    anchorPersonality: structuredClone(personality),
-    compressionPrompt: createDefaultCompressionPrompt(companionName, protagonistName),
-    memoryIndex: [],
-    l1MemoryIndex: [],
-    sessionTurnCursors: {},
-    dreamedSceneIds: [],
-    updatedAt: new Date().toISOString(),
+    personality,
+    anchorPersonality: raw?.anchorPersonality || structuredClone(personality),
+    compressionPrompt: raw?.compressionPrompt || createDefaultCompressionPrompt(name, protagonistName),
+    ...(raw ? archiveIndices(raw) : { memoryIndex: [], l1MemoryIndex: [] }),
+    sessionTurnCursors: raw ? cursors(raw) : {},
+    dreamedSceneIds: Array.isArray(raw?.dreamedSceneIds) ? raw.dreamedSceneIds : [],
+    updatedAt: raw?.updatedAt || new Date().toISOString(),
   };
+  if (raw) {
+    state.anchorBenchmarkScenes = Array.isArray(raw.anchorBenchmarkScenes) ? raw.anchorBenchmarkScenes : undefined;
+    state.relationshipPlaybook = Array.isArray(raw.relationshipPlaybook) ? raw.relationshipPlaybook : undefined;
+    state.softThreads = Array.isArray(raw.softThreads) ? raw.softThreads : undefined;
+    state.commonGround = raw.commonGround && typeof raw.commonGround === "object" ? raw.commonGround : undefined;
+  }
+  return state;
 }
 
 export class StaleCognitiveStateError extends Error {
@@ -446,162 +279,93 @@ export class StaleCognitiveStateError extends Error {
   }
 }
 
-function withCognitiveStateLock<T>(statePath: string, fn: () => T): T {
-  const resolved = path.resolve(statePath);
-  fs.mkdirSync(path.dirname(resolved), { recursive: true });
-  const lockPath = `${resolved}.lock`;
-  const deadline = Date.now() + 5_000;
-  const staleMs = 30_000;
-  let lockFd: number | null = null;
-
-  while (lockFd === null) {
+function lockState(file: string) {
+  const deadline = Date.now() + 5000;
+  const wait = new Int32Array(new SharedArrayBuffer(4));
+  for (;;) {
     try {
-      lockFd = fs.openSync(
-        lockPath,
-        fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_WRONLY,
-        0o600,
-      );
-      fs.writeFileSync(lockFd, `${process.pid}\n${Date.now()}\n`, "utf8");
+      return fs.openSync(file, "wx", 0o600);
     } catch (err: any) {
       if (err?.code !== "EEXIST") throw err;
-      try {
-        const st = fs.statSync(lockPath);
-        if (Date.now() - st.mtimeMs > staleMs) {
-          fs.unlinkSync(lockPath);
-          continue;
-        }
-      } catch {
+      const stat = fs.statSync(file, { throwIfNoEntry: false });
+      if (!stat) continue;
+      if (Date.now() - stat.mtimeMs > 30_000) {
+        fs.rmSync(file, { force: true });
         continue;
       }
-      if (Date.now() >= deadline) {
-        throw new Error(`[EMA Cognitive State] Timed out acquiring lock on ${resolved}`);
-      }
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5);
-    }
-  }
-
-  try {
-    return fn();
-  } finally {
-    try {
-      if (lockFd !== null) fs.closeSync(lockFd);
-    } catch {
-      // Ignore close error
-    }
-    try {
-      fs.unlinkSync(lockPath);
-    } catch {
-      // Ignore unlink error
+      if (Date.now() >= deadline) throw Error(`[EMA Cognitive State] Timed out acquiring lock on ${file}`);
+      Atomics.wait(wait, 0, 0, 5);
     }
   }
 }
 
-function writeCognitiveStateUnlocked(statePath: string, state: CompanionCognitiveState): void {
-  const resolved = path.resolve(statePath);
-  fs.mkdirSync(path.dirname(resolved), { recursive: true });
-  const tmpPath = `${resolved}.tmp-${process.pid}-${crypto.randomBytes(6).toString("hex")}`;
-  const fd = fs.openSync(
-    tmpPath,
-    fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL,
-    0o600,
-  );
+function replaceState(file: string, state: CompanionCognitiveState) {
+  const tmp = `${file}.tmp-${process.pid}-${crypto.randomBytes(6).toString("hex")}`;
+  const fd = fs.openSync(tmp, "wx", 0o600);
   try {
     try {
       fs.writeFileSync(fd, JSON.stringify(state, null, 2), "utf8");
-      try {
-        fs.fsyncSync(fd);
-      } catch {
-        // Ignore fsync failure on virtual FS
-      }
+      try { fs.fsyncSync(fd); } catch { /* Some virtual filesystems cannot fsync. */ }
     } finally {
       fs.closeSync(fd);
     }
-    fs.renameSync(tmpPath, resolved);
+    fs.renameSync(tmp, file);
   } catch (err) {
-    try {
-      fs.rmSync(tmpPath, { force: true });
-    } catch {}
+    try { fs.rmSync(tmp, { force: true }); } catch {}
     throw err;
   }
 }
 
-function generateNextRevisionTimestamp(prevUpdatedAt?: string): string {
-  const nowIso = new Date().toISOString();
-  if (!prevUpdatedAt || nowIso !== prevUpdatedAt) {
-    return nowIso;
-  }
-  // Guarantee strictly distinct monotonic ISO revision even within the same millisecond.
-  const prevMs = Date.parse(prevUpdatedAt);
-  return new Date((Number.isFinite(prevMs) ? prevMs : Date.now()) + 1).toISOString();
-}
+type State = CompanionCognitiveState;
 
-/**
- * Atomically saves `CompanionCognitiveState` to disk under cross-process lock (temp + fsync + rename).
- */
-export function saveCognitiveState(
-  statePath: string,
-  state: CompanionCognitiveState,
-): void {
-  withCognitiveStateLock(statePath, () => {
-    state.updatedAt = generateNextRevisionTimestamp(state.updatedAt);
-    writeCognitiveStateUnlocked(statePath, state);
-  });
-}
-
-/**
- * Compare-and-swap atomic save for `CompanionCognitiveState`: under the cross-process lock,
- * verifies the on-disk `updatedAt` still equals `expectedUpdatedAt` before overwriting.
- * Throws `StaleCognitiveStateError` if another writer (e.g. human ArchiveView edit or concurrent dream)
- * modified the file in the meantime.
- */
-export function saveCognitiveStateIfUnchanged(
-  statePath: string,
-  state: CompanionCognitiveState,
-  expectedUpdatedAt: string,
-): void {
-  withCognitiveStateLock(statePath, () => {
-    if (fs.existsSync(statePath)) {
-      const disk = JSON.parse(fs.readFileSync(statePath, "utf8")) as Partial<CompanionCognitiveState>;
-      if (typeof disk.updatedAt === "string" && disk.updatedAt !== expectedUpdatedAt) {
-        throw new StaleCognitiveStateError(
-          `[EMA Cognitive State] Disk revision (${disk.updatedAt}) != expected (${expectedUpdatedAt}).`,
-        );
-      }
+/** Decide and commit against the very same on-disk revision while holding the writer lock. */
+function commit<T>(statePath: string, update: (disk?: State) => { nextState: State; result: T }, restore = false) {
+  const file = path.resolve(statePath);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const lock = file + ".lock";
+  const fd = lockState(lock);
+  try {
+    fs.writeFileSync(fd, `${process.pid}\n${Date.now()}\n`, "utf8");
+    let disk;
+    try { disk = readState(file); }
+    catch (err) {
+      // Only an unconditional replacement may recover from a malformed JSON file.
+      if (!restore || !(err instanceof SyntaxError)) throw err;
     }
-    state.updatedAt = generateNextRevisionTimestamp(expectedUpdatedAt);
-    writeCognitiveStateUnlocked(statePath, state);
+    const revision = disk?.updatedAt;
+    const { nextState: state, result } = update(disk);
+    // A third save in the same millisecond must not resurrect the first revision.
+    const previous = Date.parse(revision ?? state.updatedAt);
+    state.updatedAt = new Date(Math.max(Date.now(), Number.isFinite(previous) ? previous + 1 : 0)).toISOString();
+    replaceState(file, state);
+    return { state, result };
+  } finally {
+    try { fs.closeSync(fd); } catch {}
+    try { fs.unlinkSync(lock); } catch {}
+  }
+}
+
+export function saveCognitiveState(statePath: string, state: State): void {
+  commit(statePath, () => ({ nextState: state, result: undefined }), true);
+}
+
+export function saveCognitiveStateIfUnchanged(statePath: string, state: State, expectedUpdatedAt: string): void {
+  commit(statePath, disk => {
+    if (typeof disk?.updatedAt === "string" && disk.updatedAt !== expectedUpdatedAt) {
+      throw new StaleCognitiveStateError(
+        `[EMA Cognitive State] Disk revision (${disk.updatedAt}) != expected (${expectedUpdatedAt}).`,
+      );
+    }
+    return { nextState: state, result: undefined };
   });
 }
 
-/**
- * Serialized read-modify-write mutation on `CompanionCognitiveState` under the shared cross-process
- * lock. Always re-reads the latest disk state inside the lock so neither ArchiveView edits nor
- * background D_0/D_1 commits can clobber each other.
- */
 export function mutateCognitiveStateAtomic<T>(
   statePath: string,
-  fallbackState: CompanionCognitiveState,
-  mutator: (latest: CompanionCognitiveState) => { nextState: CompanionCognitiveState; result: T },
-): { state: CompanionCognitiveState; result: T } {
-  return withCognitiveStateLock(statePath, () => {
-    let latest: CompanionCognitiveState = fallbackState;
-    if (fs.existsSync(statePath)) {
-      const parsed = JSON.parse(fs.readFileSync(statePath, "utf8")) as CompanionCognitiveState;
-      if (parsed && typeof parsed === "object" && parsed.personality) {
-        latest = {
-          ...fallbackState,
-          ...parsed,
-          ...archiveIndices(parsed),
-          sessionTurnCursors:
-            parsed.sessionTurnCursors && typeof parsed.sessionTurnCursors === "object"
-              ? parsed.sessionTurnCursors
-              : {},
-        };
-      }
-    }
-    const { nextState, result } = mutator(latest);
-    nextState.updatedAt = generateNextRevisionTimestamp(latest.updatedAt);
-    writeCognitiveStateUnlocked(statePath, nextState);
-    return { state: nextState, result };
-  });
+  fallbackState: State,
+  mutator: (latest: State) => { nextState: State; result: T },
+): { state: State; result: T } {
+  return commit(statePath, disk => mutator(disk?.personality
+    ? { ...fallbackState, ...disk, ...archiveIndices(disk), sessionTurnCursors: cursors(disk) }
+    : fallbackState));
 }

@@ -1,14 +1,12 @@
 // A transcript of typed effects, never an input to a decision. One attempt has
 // one row, even when a lease, device or renderer confirms it much later.
 import {planEvidence} from "../../src/action-plan.ts";
-import {CONTINUOUS_WINDOW_MS} from "../../src/cognition/continuous-memory.ts";
 import {chmodSync, closeSync, lstatSync, openSync} from "node:fs";
 import {join} from "node:path";
 import {DatabaseSync} from "node:sqlite";
 import {hd0Local,hd0JournalActions,hd0Durations,hd0RoomActions as ROOM,readExecution} from "../../src/worlds/hd0-actions.ts";
 import {placeLabel,pulseObjects,turnFaults as FAULTS} from "../../src/worlds/hd0-view.ts";
-import {record} from "../io.mjs";
-import {habitat} from "../hd0/reading.mjs";
+import {exact,record} from "../io.mjs";
 
 export const NAME="trajectory.sqlite", TTL=30*86400, PAGE=10;
 export const PLACES=Object.keys(placeLabel);
@@ -38,7 +36,7 @@ export function sense(q,library){
   // Snapshot the offer before trimming. Don't query the global layout or copy
   // the observed pages, dialogue, prior thought, skill arguments or wish text.
   const h=q.habitat, [page,row]=q.position??[];
-  const catalog=library?.key??habitat.CATALOG_KEY;
+  const catalog=number(library?.key);
   const data={
     ...(catalog?{catalog}:{}),
     contact:one(q.contact,["near","beside","voice","arrival","room"]),
@@ -108,10 +106,10 @@ function receiptKey(db){
   if(columns.length)return columns.some(c=>c.name==="ticket")?"ticket":legacyKey;
 }
 
-function witness({at,action,status,phase,cause},ticket){
+function witness({at,action,status,phase,cause,ticket},proof=ticket){
   const detail=phase==null?undefined:{phase,...(cause==null?{}:{cause})};
   const row={at,action,status,detail};
-  if(ticket!==undefined&&ticket!==witnessKey(row))row.ticket=ticket;
+  if(proof!==undefined&&proof!==witnessKey(row))row.ticket=proof;
   return roomReceipt(row);
 }
 
@@ -120,7 +118,7 @@ export function* witnesses(db,after,now,limit=-1){
   const rows=db.prepare(`SELECT * FROM plan_receipts
     WHERE at>? AND at<=? ORDER BY at DESC,rowid DESC LIMIT ?`);
   for(const row of rows.iterate(after,now,limit)){
-    const fact=witness(row,row.ticket);
+    const fact=witness(row);
     if(!fact)continue;
     delete fact.ticket;
     yield fact;
@@ -177,7 +175,9 @@ function legacyExecution(p,action,status){
 
 // One read boundary for the Room, recent experience and long review. A
 // missing acknowledgement in a new row is never reconstructed from a plan.
-function verifiedExecution(row,start,status,now){
+export function readRound({id,started:start,status,packet},now){
+  const row={...JSON.parse(packet),id,start,status};
+  if(row.turn===null)row.turn=id; // The first insert allocates its own id.
   const action=one(row.plan?.action,ACTIONS);
   let receipt;
   if(action && action!=="attention" && number(start) && start<=now){
@@ -185,14 +185,7 @@ function verifiedExecution(row,start,status,now){
     else if(!Object.hasOwn(row,"turn") && number(row.end)>=start && row.end<=now)
       receipt=legacyExecution(row,action,status);
   }
-  if(receipt && (receipt.at??receipt.start)<=now)return receipt;
-}
-
-export function readRound({id,started:start,status,packet},now){
-  const row={...JSON.parse(packet),id,start,status};
-  if(row.turn===null)row.turn=id; // The first insert allocates its own id.
-  const receipt=verifiedExecution(row,start,status,now);
-  if(receipt)row.execution=receipt;
+  if(receipt && (receipt.at??receipt.start)<=now)row.execution=receipt;
   else delete row.execution;
   return row;
 }
@@ -219,8 +212,7 @@ const terminal=`CASE WHEN json_valid(packet) THEN CASE
   WHEN json_type(packet,'$.execution') IS NOT NULL THEN json_extract(packet,'$.execution.at')
   WHEN json_type(packet,'$.turn') IS NULL THEN json_extract(packet,'$.end') END END`;
 
-export function* recent(db,now){
-  const after=now-CONTINUOUS_WINDOW_MS/1000;
+export function* recent(db,now,after){
   const key=receiptKey(db);
   // One snapshot, newest outcomes first. Text Room keys precede numeric
   // round ids on ties. Stop both index scans as soon as the reader has enough.
@@ -235,15 +227,12 @@ export function* recent(db,now){
       if(row.action!==null){
         const room=witness(row,row.id);
         if(room)yield {room};
-        continue;
-      }
-      const packet=JSON.parse(row.packet);
-      if(row.status==="archived"){
-        const life=lifeReceipt(packet);
+      }else if(row.status==="archived"){
+        const life=lifeReceipt(JSON.parse(row.packet));
         if(life?.id==="life:"+row.id)yield {life};
       }else{
-        const execution=verifiedExecution(packet,row.started,row.status,now);
-        if(execution?.at!=null)yield {round:{id:row.id,execution,before:{activity:packet.before?.activity}}};
+        const {id,execution,before}=readRound(row,now);
+        if(execution?.at!=null)yield {round:{id,execution,before:{activity:before?.activity}}};
       }
     } catch { /* Ignore individual corrupt legacy packets. */ }
   }
@@ -370,12 +359,16 @@ export class Journal {
 
   // A broker receipt has no public correlation ID. Never match it to a
   // nearby turn, advance the decision cursor, or wait for a reflection.
-  witnessed(input){
+  witnessed(input,now){
     const row=roomReceipt(input);
-    if(!row)return false;
+    if(!row)return;
+    if(input.op==="outcome"){
+      const age=Math.trunc(now)-row.at;
+      if(!exact(input,["op",...Object.keys(row)])||!(age>=0&&age<=120))return;
+    }
     const {at,action,status,detail}=row;
     return write(this,db=>db.prepare("INSERT INTO plan_receipts VALUES(?,?,?,?,?,?) ON CONFLICT(ticket) DO NOTHING")
-      .run(at,action,status,detail?.phase??null,detail?.cause??null,witnessKey(row)).changes===1);
+      .run(at,action,status,detail?.phase??null,detail?.cause??null,witnessKey(row)).changes===1) && row;
   }
 
   result(job){
@@ -415,7 +408,7 @@ export class Journal {
     const seen=Object.entries(view?.onMind??{}).slice(0,5);
     row.editions=seen.map(([key])=>l.lingering?.[key]?.edition);
     row.data={turn:steps[0].key,step:view?"model":plan?"execute":"reserve",trigger,due:Math.trunc(due),
-      before:location(l),sense:view?sense(view,l.library):null,recall:seen.map(([,r])=>recall(r)),
+      before:location(l),sense:view?sense(view,l.library??{key:l.habitat.catalog}):null,recall:seen.map(([,r])=>recall(r)),
       plan,after:null,reason:null,end:null,next:null};
     row.key=write(this,db=>{
       // Only a failed finish leaves closed steps. Keep them available for

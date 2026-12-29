@@ -54,28 +54,21 @@ function validate(answer: unknown, view: InterestView | ContinuityView, limit: n
   const accepted: number[] = [];
   for (let i = 0; i < slots.length; i++) {
     const slot: unknown = slots[i];
-    if (
-      typeof slot !== "number" ||
-      !Number.isSafeInteger(slot) ||
-      slot < 0 ||
-      accepted.includes(slot) ||
-      !view.choices.some((c) => c.slot === slot)
-    )
-      return invalid;
+    if (typeof slot !== "number" || !Number.isSafeInteger(slot) || slot < 0) return invalid;
+    if (accepted.includes(slot) || !view.choices.some((c) => c.slot === slot)) return invalid;
     accepted.push(slot);
   }
   return { status: accepted.length ? "accepted" : "abstained", slots: accepted };
 }
 
-// Deadline limits an asynchronous transport; it cannot preempt arbitrary in-process JS.
-// Only trusted cooperative adapters belong here. A remote worker must be isolated.
+// Only an external adviser needs a deadline. The local ranks have no jobs,
+// transport, or authority to cause an action.
 async function consult<V extends InterestView | ContinuityView>(
-  view: V,
-  agent: Agent<V>,
-  limit: number,
-  ms: number,
+  view: V, local: (view: V) => unknown, agent: Agent<V> | undefined, ms: number,
 ): Promise<Advice> {
   if (!view.choices.length) return { status: "empty", slots: [] };
+  const limit = "wander" in view ? 2 : 1;
+  if (!agent) return validate(local(view), view, limit);
   const ctl = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeout = new Promise<Advice>((resolve) => {
@@ -95,28 +88,25 @@ async function consult<V extends InterestView | ContinuityView>(
   }
 }
 
-/**
- * Only the host can turn slots back into Actor offers. Two independent invocation
- * keys prevent reuse even if the same slot is visible in both projections.
- */
+// Independent invocation keys prevent cross-role replay by adapters.
 export async function conveneReading(
   frame: ReadingFrame,
   agents: ReadingAgents = {},
   timeoutMs = 100,
 ): Promise<ReadingDecision> {
   const ms = Number.isFinite(timeoutMs) ? Math.max(1, Math.min(250, timeoutMs)) : 100;
-  const fresh: InterestView = Object.freeze({
+  const fresh: InterestView = agents.interest ? Object.freeze({
     round: randomUUID(),
     wander: frame.wander,
     choices: Object.freeze(frame.fresh.map(({ slot, draw }) => Object.freeze({ slot, draw }))),
-  });
-  const trail: ContinuityView = Object.freeze({
+  }) : { round: "", wander: frame.wander, choices: frame.fresh };
+  const trail: ContinuityView = agents.continuity ? Object.freeze({
     round: randomUUID(),
     choices: Object.freeze(frame.trail.map(({ slot, link }) => Object.freeze({ slot, link }))),
-  });
+  }) : { round: "", choices: frame.trail };
   const [interest, continuity] = await Promise.all([
-    consult(fresh, agents.interest ?? interestAgent, 2, ms),
-    consult(trail, agents.continuity ?? continuityAgent, 1, ms),
+    consult(fresh, interestAgent, agents.interest, ms),
+    consult(trail, continuityAgent, agents.continuity, ms),
   ]);
   const [lead] = continuity.slots;
   const [first, second] = interest.slots;

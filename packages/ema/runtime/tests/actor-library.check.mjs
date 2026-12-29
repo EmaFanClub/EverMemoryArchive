@@ -24,6 +24,7 @@ test("restored Actors resolve the same spine against their own edition, not the 
           edition:habitat.printed(0,library.catalog).edition,page:2,row:2}},
       retrospect:{events:[{id:1,at:now,source:"hd0",action:"read",status:"applied",book:0},
         {id:2,at:now,source:"hd0",action:"put",status:"applied",retiredBook:0}]}},now);
+    l.memory.restore(now);
     return l;
   }
   const a=await resident(777,"甲"), b=await resident(888,"乙");

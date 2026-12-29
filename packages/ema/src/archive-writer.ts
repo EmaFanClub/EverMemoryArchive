@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { DatabaseSync } from "node:sqlite";
+import { DatabaseSync, type StatementSync } from "node:sqlite";
 
 type State = Record<string, unknown>;
 const limit = 1024 * 1024;
@@ -80,6 +80,7 @@ export function acquireArchiveWriter(home: string, source?: string) {
   if (!regular(path)) original(home,source??null,false);
   const db = new DatabaseSync(path);
   let first: boolean;
+  let update: StatementSync | undefined;
   try {
     db.exec("PRAGMA trusted_schema=OFF; PRAGMA synchronous=FULL; PRAGMA locking_mode=EXCLUSIVE; BEGIN EXCLUSIVE; ROLLBACK");
     first = legacy(db);
@@ -102,18 +103,16 @@ export function acquireArchiveWriter(home: string, source?: string) {
     const physical=JSON.stringify(world), personal=JSON.stringify(actor);
     if (Buffer.byteLength(physical)>limit || Buffer.byteLength(personal)>limit) throw Error("storage");
     try {
-      if (!first) {
-        const row = db.prepare("UPDATE checkpoint SET next=?,pending=?,errors=?,world=?,actor=? WHERE id=1 AND source IS ?")
-          .run(next,Number(pending),errors,physical,personal,source??null);
-        if (!row.changes) throw Error("storage");
-        return;
-      }
-      db.exec(`BEGIN EXCLUSIVE; CREATE TABLE checkpoint(id INTEGER PRIMARY KEY CHECK(id=1), source TEXT,
-        next REAL NOT NULL, pending INTEGER NOT NULL CHECK(pending IN(0,1)), errors INTEGER NOT NULL,
-        world TEXT NOT NULL CHECK(json_type(world)='object'), actor TEXT NOT NULL CHECK(json_type(actor)='object')) STRICT`);
-      db.prepare("INSERT INTO checkpoint VALUES(1,?,?,?,?,?,?)")
-        .run(source??null,next,Number(pending),errors,physical,personal);
-      db.exec("COMMIT");
+      if (first) db.exec(`BEGIN EXCLUSIVE;
+        CREATE TABLE checkpoint(id INTEGER PRIMARY KEY CHECK(id=1), source TEXT,
+          next REAL NOT NULL, pending INTEGER NOT NULL CHECK(pending IN(0,1)), errors INTEGER NOT NULL,
+          world TEXT NOT NULL CHECK(json_type(world)='object'), actor TEXT NOT NULL CHECK(json_type(actor)='object')) STRICT`);
+      // A missing row is damage. Reuse the owner-bound update, never upsert.
+      const save = first
+        ? db.prepare("INSERT INTO checkpoint(next,pending,errors,world,actor,source,id) VALUES(?,?,?,?,?,?,1)")
+        : update ??= db.prepare("UPDATE checkpoint SET next=?,pending=?,errors=?,world=?,actor=? WHERE id=1 AND source IS ?");
+      if (!save.run(next,Number(pending),errors,physical,personal,source??null).changes) throw Error("storage");
+      if (first) db.exec("COMMIT");
       first = false;
     } catch (error) {
       if (db.isTransaction) db.exec("ROLLBACK");

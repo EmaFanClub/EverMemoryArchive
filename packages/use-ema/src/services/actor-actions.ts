@@ -17,7 +17,7 @@ export type Speak = (messages: string[], check: () => void) => Promise<unknown>;
 type Grants = {
   posts?: ReadonlyMap<string, Speak>;
   choices: ReadonlyMap<string, Choice>;
-  memory: { from: string; recall(query: string): unknown };
+  memory?: { from: string; recall(query: string): unknown };
   validate(): void;
 };
 type Task = Grants & {
@@ -32,8 +32,9 @@ function resolve(task: Grants, tool: ActorTool, input: Input) {
     const send = task.posts?.get(input.to);
     if (send) return (check: () => void) => send(input.messages, check);
   }
-  if (tool === "recall" && "from" in input && task.memory.from === input.from)
-    return () => task.memory.recall(input.query);
+  const { memory } = task;
+  if (tool === "recall" && memory && "from" in input && memory.from === input.from)
+    return () => memory.recall(input.query);
   if (tool === "act" && "choice" in input) {
     const choice = task.choices.get(input.choice);
     if (choice)

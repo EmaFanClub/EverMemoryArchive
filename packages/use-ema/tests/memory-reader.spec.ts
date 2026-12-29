@@ -1,7 +1,7 @@
 import { setImmediate } from "node:timers/promises";
 import { afterEach, expect, it, vi } from "vitest";
-import type { EmaGlobalConfig } from "@prism-shadow/EverMemoryArchive";
-import { memoryReader, MemoryReaders } from "../src/services/memory-reader.js";
+import { actorEvidence, type EmaGlobalConfig } from "@prism-shadow/EverMemoryArchive";
+import { localReader, memoryReader, MemoryReaders } from "../src/services/memory-reader.js";
 
 const { stream, spend } = vi.hoisted(() => ({ stream: vi.fn(), spend: vi.fn() }));
 vi.mock("@prismshadow/penguin-core", () => ({
@@ -25,6 +25,14 @@ const input = { id: "new", world: "local", partId: "local:room", timestamp: now,
   sender: { id: "guest", name: "A" }, content: "哪里集合？" };
 afterEach(() => { vi.restoreAllMocks(); vi.clearAllMocks(); });
 
+it("ranks an eligible original locally, never another actor or a visible line", async () => {
+  const read=(actor:string,visible=0)=>localReader(actorEvidence(chat,actor,now),[input],visible);
+  expect((await read("test")).dream?.picks.map(p=>p.item.visitor)).toEqual(["在桥边集合。"]);
+  expect((await read("other")).dream).toBeUndefined();
+  expect((await read("test",1)).dream).toBeUndefined();
+  expect(stream).not.toHaveBeenCalled();
+});
+
 // The provider takes time to report usage even after cancellation. The
 // original eight-second clock is advanced explicitly, never by sleeping.
 it.each(["expired", "expiring", "failed", "foreground"])("does not wait for a discarded selection: %s", async mode => {
@@ -41,7 +49,7 @@ it.each(["expired", "expiring", "failed", "foreground"])("does not wait for a di
   });
   const readers = new MemoryReaders();
   const read = memoryReader(readers, "local", { personasDir: "roles" } as EmaGlobalConfig, "test", "local", "mock");
-  const ask = (batch = [input]) => read(chat, now, undefined, batch, 0, actorSession, () => {});
+  const ask = (batch = [input]) => read(actorEvidence(chat, chat.personaId, now), batch, 0, actorSession, () => {});
   const failed = mode === "failed";
   if (mode !== "foreground") {
     const previous = (await ask([]))!;

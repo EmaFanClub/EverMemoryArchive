@@ -10,6 +10,7 @@ import { cpus } from "node:os";
 import "../packages/ema/runtime/tests/resolve.mjs";
 const { initial, serve, deltas } = await import("../packages/ema/src/worlds/resident.ts");
 const { Attention } = await import("../packages/ema/runtime/actor/attention.mjs");
+const { bindMemory } = await import("../packages/ema/runtime/actor/memory.mjs");
 const { cue } = await import("../packages/ema/runtime/actor/association.mjs");
 const { DEFAULT_ACTOR_CONTEXT_BYTES } = await import("../packages/ema/src/cognition/actor-memory.ts");
 const { actorHistory, actorProjection } = await import("../packages/ema/src/cognition/actor-turn.ts");
@@ -47,15 +48,17 @@ function accept({writes,concern,timer=5,source="guest",delay=0}, policy) {
     pulseSlots:[], attended:[], last_attention:0, last_visit:0, last_call:T-61,
     lingering:concern ? {w1:{kind:"wish", target:"lamp", text:"读完留意灯光", born:T-1}} : {},
   });
+  l.memory = bindMemory(l);
   const a = new Attention();
   for (const [i,action] of writes.entries()) {
     const now = T+1+i, previous = structuredClone(l.dwelling);
     assert.ok(serve(l.dwelling,now,action));
     a.changed(l,source,now,deltas(previous,l.dwelling,now));
   }
-  const {at,trigger} = a.next(l,T+writes.length);
+  const now=T+writes.length, change=a.sample(l,now);
+  const {at,trigger} = a.next(l,now,change);
   if (at >= questionAt) return;
-  const turn = l.turn = { kind:trigger, q:{onMind:{}} };
+  const turn = l.turn = { kind:trigger, q:{onMind:{}}, change };
   a.observe(l,turn.q,at,turn);
   const submitted = at+delay;
   if (!a.valid(l,turn,submitted)) return;

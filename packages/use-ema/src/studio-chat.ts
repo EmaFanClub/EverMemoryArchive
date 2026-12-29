@@ -8,7 +8,7 @@ import { receivedMessage } from "./services/world-dispatch.js";
 import { addressCue } from "./services/inbox-receipts.js";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { actorBinding, actorDialogue, escapeXml, privateOrigin, sharedPrivateTurn, sharedHint, formatWorldLocalTimeContext, formatBatchToXml, type EmaInput } from "@prism-shadow/EverMemoryArchive";
+import { actorBinding, actorDialogue, escapeXml, privateOrigin, formatWorldLocalTimeContext, formatBatchToXml, type EmaInput } from "@prism-shadow/EverMemoryArchive";
 import { assertSafeId, getPersonasDir, type WorkbenchHost } from "./shared.js";
 import { noteTurn } from "./services/trajectory-store.js";
 import { recordSessionBudgetSpend } from "./services/budget-ledger.js";
@@ -129,12 +129,6 @@ export async function sendPersonaChatMessage(
     // A missing or rejected scene must not fall back to the private text tools.
     const isText = actor && !fromRoom && !options?.viewChannel;
     const textTurn = isText ? await openTextWorld(directory, project, input.id, () => actors?.port(safeId)) : undefined;
-    const previous = textTurn && chat.messages.filter(m => m.world === route.world && m.channel === route.channel).at(-1);
-    const receipt = previous?.role === "companion" && previous.speaker === safeId ? previous.worldReceipt : undefined;
-    const priorAction = textTurn && receipt && receipt.world === textTurn.frame.world
-      ? "\n上次" + escapeXml(receipt.label || "行动") + "的回执：" + (receipt.stage === "started" ? "开始了，不代表完成" :
-        receipt.stage === "completed" ? "完成" : receipt.stage === "cancelled" ? "已中断" :
-        receipt.stage === "rejected" ? "未执行" : "未确认") + "。以本轮状态为准，不自动重做。" : "";
     const incomingPrompt = buildCompanionChatPrompt({
       charName,
       currentBatch: [input],
@@ -143,10 +137,10 @@ export async function sendPersonaChatMessage(
       noStageBrackets: !!room || ctx.noStageBrackets,
       nowMs,
     });
-    const linked = actor?.shared?.length ? actorBinding(directory, project, "studio:chat", installed?.root) : undefined;
-    const shared = linked ? sharedPrivateTurn(linked, {at:nowMs,inputs:[
-      {id:input.id,at:input.timestamp,sender:input.sender.id,content:input.content}
-    ]}) : undefined;
+    const shared = actor && ctx.encounter?.local({
+      at: nowMs, input, chat, scene: textTurn?.frame.world, visible: actor.shared,
+      binding: actor.shared?.length ? actorBinding(directory, project, "studio:chat", installed.root) : undefined,
+    });
     const channel=options?.viewChannel;
     // Only a standalone pairing can present its own camera grant and meter.
     // A paused, offline or revoked managed actor must not borrow them.
@@ -173,7 +167,7 @@ export async function sendPersonaChatMessage(
     ];
     const observation = incomingPrompt + addressCue(ctx.protagonistName) + (actor || lens ? [
       isText && !textTurn ? "\n本轮暂时没有实时世界回执。旧经历仅供回忆，不据此声称正在执行或已做成新的行动。可以正常聊天。" : "",
-      priorAction, sharedHint(shared,"private"),
+      shared?.hint ?? "",
       lens ? "\n" + dialogueSightHint(lens) : room ? "\n这轮只有现场线索，没有实时画面。不要据此推断自己永远不能看。" : "",
     ].join("") : "");
     const {res, commit, speech} = await runForeground(ctx, {
@@ -203,7 +197,7 @@ export async function sendPersonaChatMessage(
     // Never commit to a directory replaced while the model was running.
     checkDirectory();
     const latestChat = commit(latest => latest.messages.push(receivedMessage(input, nowMs), replyMsg), options?.receiptKey);
-    shared?.finish(!!replyMsg.text?.trim(),Date.now());
+    shared?.finish(!!replyMsg.text?.trim());
     noteTurn(directory, { ...route, kind: "chat",
       started: nowMs, ended: Date.now(), received: 1, posted: speech ? 1 : 0, shown: 0, preview: false, failed: false }, res.toolCalls);
 

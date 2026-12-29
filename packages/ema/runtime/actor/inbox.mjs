@@ -4,7 +4,7 @@ import { lstatSync, readSync, realpathSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { pathToFileURL } from "node:url";
-import { actorBinding, sharedRoute } from "../../src/cognition/actor-turn.ts";
+import { actorBinding } from "../../src/cognition/actor-turn.ts";
 import { contactFor, contactGrant } from "../../src/channel.ts";
 import { DEFAULT_GLOBAL_CONFIG_PATH } from "../../src/config-types.ts";
 import { ROOT, stateHome, privateGrant, permitted, installation } from "./identity.mjs";
@@ -79,7 +79,7 @@ export function replyStatus(b,cfg,g,now) {
   try {
     const channel = cfg.activities.personas[b.persona].channelId;
     const route = contactFor("qqbot",channel,b.persona,cfg);
-    if (!route || !contactGrant(b,g,sharedRoute(route),now)) return "unknown";
+    if (!route || !contactGrant(b,g,route,now)) return "unknown";
     const file = resolve(cfg.world.dataDir,"qqbot-world.sqlite");
     if (file!==resolve(b.directory,"../../worlds/qqbot-world.sqlite") || file!==realpathSync(file) ||
         !lstatSync(file).isFile()) return "unknown";

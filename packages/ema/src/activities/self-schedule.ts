@@ -7,7 +7,7 @@
 
 import crypto from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
-import { getLocalTimeParts } from "./quiet-policy.js";
+import { localClock } from "./quiet-policy.js";
 import type { RouteKey } from "./store-schema.js";
 import type {
   SelfScheduleKind,
@@ -37,64 +37,6 @@ export function normalizeSelfScheduleKind(raw?: string | null): SelfScheduleKind
 
 export function defaultCancelOnUserReply(kind: SelfScheduleKind): boolean {
   return kind === "thought";
-}
-
-function formatZonedParts(
-  epochMs: number,
-  timeZone?: string,
-): { year: number; month: number; day: number; hour: number; minute: number; second: number } {
-  const formatter = new Intl.DateTimeFormat("en-US", {
-    ...(timeZone ? { timeZone } : {}),
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-    hourCycle: "h23",
-  });
-  const parts = formatter.formatToParts(new Date(epochMs));
-  const pick = (t: string) => Number.parseInt(parts.find((p) => p.type === t)?.value || "0", 10);
-  return {
-    year: pick("year"),
-    month: pick("month"),
-    day: pick("day"),
-    hour: pick("hour") % 24,
-    minute: pick("minute"),
-    second: pick("second"),
-  };
-}
-
-function resolveLocalWallClockToUtcMs(
-  wall: { year: number; month: number; day: number; hour: number; minute: number; second: number },
-  timeZone?: string,
-): number {
-  const targetAsUtc = Date.UTC(
-    wall.year,
-    wall.month - 1,
-    wall.day,
-    wall.hour,
-    wall.minute,
-    wall.second,
-    0,
-  );
-  let guess = targetAsUtc;
-  for (let i = 0; i < 4; i++) {
-    const obs = formatZonedParts(guess, timeZone);
-    const obsAsUtc = Date.UTC(
-      obs.year,
-      obs.month - 1,
-      obs.day,
-      obs.hour,
-      obs.minute,
-      obs.second,
-      0,
-    );
-    const diff = obsAsUtc - targetAsUtc;
-    if (diff === 0) break;
-    guess -= diff;
-  }
-  return guess;
 }
 
 /**
@@ -162,26 +104,10 @@ export function parseSelfScheduleTimeSpec(input: {
       if (hour > 23 || minute > 59 || second > 59) {
         throw new Error(`Invalid time-of-day "${raw}".`);
       }
-      const nowLocal = formatZonedParts(nowMs, input.timeZone);
-      let candidate = resolveLocalWallClockToUtcMs(
-        { year: nowLocal.year, month: nowLocal.month, day: nowLocal.day, hour, minute, second },
-        input.timeZone,
-      );
-      if (candidate <= nowMs + 15_000) {
-        const nextDay = new Date(Date.UTC(nowLocal.year, nowLocal.month - 1, nowLocal.day + 1));
-        candidate = resolveLocalWallClockToUtcMs(
-          {
-            year: nextDay.getUTCFullYear(),
-            month: nextDay.getUTCMonth() + 1,
-            day: nextDay.getUTCDate(),
-            hour,
-            minute,
-            second,
-          },
-          input.timeZone,
-        );
-      }
-      targetMs = candidate;
+      const clock = localClock(input.timeZone);
+      const wall = clock.read(nowMs).midnight + (hour * 3600 + minute * 60 + second) * 1000;
+      const today = clock.resolve(wall);
+      targetMs = today <= nowMs + 15_000 ? clock.resolve(wall + 86_400_000) : today;
     } else if (/[zZ]|[+-]\d{2}:?\d{2}$/.test(raw)) {
       const parsed = Date.parse(raw);
       if (!Number.isFinite(parsed)) {
@@ -204,10 +130,7 @@ export function parseSelfScheduleTimeSpec(input: {
       if (month < 1 || month > 12 || day < 1 || day > 31 || hour > 23 || minute > 59 || second > 59) {
         throw new Error(`Out-of-range --at timestamp "${raw}".`);
       }
-      targetMs = resolveLocalWallClockToUtcMs(
-        { year, month, day, hour, minute, second },
-        input.timeZone,
-      );
+      targetMs = localClock(input.timeZone).resolve(Date.UTC(year, month - 1, day, hour, minute, second));
     }
   } else {
     throw new Error("Provide either --in <duration> (e.g. 2h) or --at <time> (e.g. 16:30).");
@@ -249,12 +172,9 @@ export function mapSelfScheduleRow(row: any): SelfScheduleRecord {
 
 export function createSelfScheduleOnDb(
   db: DatabaseSync,
-  input: {
+  input: RouteKey & {
     id?: string;
     personaId: string;
-    world: string;
-    channelId: string;
-    scope: string;
     kind?: SelfScheduleKind;
     fireAtMs: number;
     note: string;
@@ -285,25 +205,20 @@ export function createSelfScheduleOnDb(
       : defaultCancelOnUserReply(kind);
 
   const maxPending = Math.max(1, input.maxPendingPerRoute ?? MAX_PENDING_SELF_SCHEDULES_PER_ROUTE);
-  const pendingRow = db
-    .prepare(
-      `SELECT COUNT(*) AS cnt FROM self_schedules
-       WHERE status = 'pending' AND world = ? AND channel_id = ? AND scope = ?`,
-    )
-    .get(world, channelId, scope) as { cnt: number };
-  if (Number(pendingRow?.cnt ?? 0) >= maxPending) {
+  if (countPendingSelfSchedulesOnDb(db, { world, channelId, scope }) >= maxPending) {
     throw new Error(
       `Pending self-schedule limit reached (${maxPending}) for this channel. Cancel or wait for an existing one first.`,
     );
   }
 
   const id = input.id?.trim() || `sch_${crypto.randomBytes(6).toString("hex")}`;
-  db.prepare(`
+  const row = db.prepare(`
     INSERT INTO self_schedules (
       id, persona_id, world, channel_id, scope, kind, fire_at_ms, note,
       cancel_on_user_reply, status, created_at_ms, updated_at_ms, fired_at_ms
     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, NULL)
-  `).run(
+    RETURNING *
+  `).get(
     id,
     input.personaId.trim() || "default",
     world,
@@ -317,7 +232,6 @@ export function createSelfScheduleOnDb(
     nowMs,
   );
 
-  const row = db.prepare(`SELECT * FROM self_schedules WHERE id = ?`).get(id);
   return mapSelfScheduleRow(row);
 }
 
@@ -331,27 +245,22 @@ export function getSelfScheduleByIdOnDb(
 
 export function listSelfSchedulesOnDb(
   db: DatabaseSync,
-  filter?: {
-    world?: string;
-    channelId?: string;
-    scope?: string;
+  filter?: Partial<RouteKey> & {
     statuses?: SelfScheduleStatus[];
     limit?: number;
   },
 ): SelfScheduleRecord[] {
   const where: string[] = [];
   const params: Array<string | number> = [];
-  if (filter?.world) {
-    where.push("world = ?");
-    params.push(filter.world);
-  }
-  if (filter?.channelId) {
-    where.push("channel_id = ?");
-    params.push(filter.channelId);
-  }
-  if (filter?.scope) {
-    where.push("scope = ?");
-    params.push(filter.scope);
+  for (const [field, value] of [
+    ["world", filter?.world],
+    ["channel_id", filter?.channelId],
+    ["scope", filter?.scope],
+  ]) {
+    if (value) {
+      where.push(`${field} = ?`);
+      params.push(value);
+    }
   }
   if (filter?.statuses && filter.statuses.length > 0) {
     where.push(`status IN (${filter.statuses.map(() => "?").join(", ")})`);
@@ -369,27 +278,22 @@ export function listSelfSchedulesOnDb(
   return rows.map(mapSelfScheduleRow);
 }
 
+const pendingHere = "status = 'pending' AND world = ? AND channel_id = ? AND scope = ?";
+function pending(route?: RouteKey) {
+  return route
+    ? { where: pendingHere, args: [route.world, route.channelId, route.scope] }
+    : { where: "status = 'pending'", args: [] };
+}
+
 export function getNextPendingSelfScheduleOnDb(
   db: DatabaseSync,
   route?: RouteKey,
 ): SelfScheduleRecord | null {
-  const row = route
-    ? db
-        .prepare(
-          `SELECT * FROM self_schedules
-           WHERE status = 'pending' AND world = ? AND channel_id = ? AND scope = ?
-           ORDER BY fire_at_ms ASC, created_at_ms ASC
-           LIMIT 1`,
-        )
-        .get(route.world, route.channelId, route.scope)
-    : db
-        .prepare(
-          `SELECT * FROM self_schedules
-           WHERE status = 'pending'
-           ORDER BY fire_at_ms ASC, created_at_ms ASC
-           LIMIT 1`,
-        )
-        .get();
+  const { where, args } = pending(route);
+  const row = db.prepare(`
+    SELECT * FROM self_schedules WHERE ${where}
+    ORDER BY fire_at_ms ASC, created_at_ms ASC LIMIT 1
+  `).get(...args);
   return row ? mapSelfScheduleRow(row) : null;
 }
 
@@ -399,18 +303,11 @@ export function listDueSelfSchedulesOnDb(
   dueBeforeMs: number,
   limit = 5,
 ): SelfScheduleRecord[] {
-  const rows = db
-    .prepare(
-      `SELECT * FROM self_schedules
-       WHERE status = 'pending'
-         AND world = ? AND channel_id = ? AND scope = ?
-         AND fire_at_ms <= ?
-       ORDER BY
-         CASE WHEN kind = 'commitment' THEN 0 ELSE 1 END ASC,
-         fire_at_ms ASC
-       LIMIT ?`,
-    )
-    .all(route.world, route.channelId, route.scope, dueBeforeMs, Math.max(1, Math.min(20, limit)));
+  const rows = db.prepare(`
+    SELECT * FROM self_schedules WHERE ${pendingHere} AND fire_at_ms <= ?
+    ORDER BY CASE WHEN kind = 'commitment' THEN 0 ELSE 1 END, fire_at_ms ASC
+    LIMIT ?
+  `).all(route.world, route.channelId, route.scope, dueBeforeMs, Math.max(1, Math.min(20, limit)));
   return rows.map(mapSelfScheduleRow);
 }
 
@@ -497,19 +394,11 @@ export function expireStaleSelfSchedulesOnDb(
 }
 
 export function countPendingSelfSchedulesOnDb(db: DatabaseSync, route?: RouteKey): number {
-  const row = route
-    ? (db
-        .prepare(
-          `SELECT COUNT(*) AS cnt FROM self_schedules
-           WHERE status = 'pending' AND world = ? AND channel_id = ? AND scope = ?`,
-        )
-        .get(route.world, route.channelId, route.scope) as { cnt: number })
-    : (db
-        .prepare(`SELECT COUNT(*) AS cnt FROM self_schedules WHERE status = 'pending'`)
-        .get() as { cnt: number });
-  return Number(row?.cnt ?? 0);
+  const { where, args } = pending(route);
+  const row = db.prepare(`SELECT COUNT(*) AS cnt FROM self_schedules WHERE ${where}`).get(...args);
+  return Number(row!.cnt);
 }
 
 export function formatSelfScheduleLocalTime(epochMs: number, timeZone?: string): string {
-  return getLocalTimeParts(epochMs, timeZone).localTimeText;
+  return localClock(timeZone).read(epochMs).localTimeText;
 }

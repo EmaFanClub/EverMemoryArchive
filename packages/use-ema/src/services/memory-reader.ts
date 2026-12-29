@@ -1,128 +1,105 @@
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { join } from "node:path";
-import { aborted } from "node:util";
 import {
-  memoryCue, microDream, prepareMicroDream, recollect, worldSpeaker,
-  type ActorAudience, type ActorSession, type EmaGlobalConfig, type EmaInput, type MemoryReader,
+  actorEvidence, localRecollection, memoryCue, prepareMicroDream, recollect, worldSpeaker,
+  type ActorEvidence, type ActorSession, type EmaGlobalConfig, type EmaInput, type MemoryReader,
 } from "@prism-shadow/EverMemoryArchive";
 import { pricedModel, recordSessionBudgetSpend } from "./budget-ledger.js";
 import { chatStore, whenCompanionIdle, type PersonaChatSession } from "./chat-session.js";
 import { publishedInstance } from "./persona-store.js";
 
-// A plan holds just the bounded directory, cue and eligible positions.
+type Plan = NonNullable<ReturnType<typeof prepareMicroDream>>;
+type Selection = {input:string; positions:number[]};
+type Direct = (bytes:number)=>boolean;
 type Trigger = "user_request" | "background_dream";
-type Direct = (readerBytes:number)=>boolean;
-type Selection = { input:string; positions:number[] };
-// Scoped to the existing session slot. Neither the cue nor the directory
-// survives the read, and an equal cue alone cannot stand in for an equal menu.
-const signature=(args:Parameters<MemoryReader>)=>createHash("sha256").update(JSON.stringify(args)).digest("hex");
-type Association = {
-  id:string; directory:string; agentId:string; resetId?:string; session?:string;
-  plan:NonNullable<ReturnType<typeof prepareMicroDream>>;
-  grant:()=>void; signal?:AbortSignal;
-  request:(limit:AbortSignal, validate:()=>void, trigger:Trigger, ...args:Parameters<MemoryReader>)=>Promise<string>;
+type Job = {
+  id:string; directory:string; agentId:string; resetId?:string; session?:string; signal?:AbortSignal;
+  plan:Plan; request:(limit:AbortSignal, grant:()=>void, trigger:Trigger)=>MemoryReader; grant:()=>void;
   trigger:Trigger; state:"submitted"|"committed"|"failed"; selection?:Selection;
 };
-
-type Forecast = {
-  session?: string;
-  selection?: Selection;
-  next?: Association;
-  draining?: Promise<void>;
-  flight?: Promise<void>;
-  reading?: { input:string; limit:AbortSignal; job:Association };
-  question?: Promise<string>;
-  cancel: AbortController;
-};
 const owner = (session?:ActorSession) => session && session.id+":"+session.binding;
-function deadline(slot:Forecast, signal?:AbortSignal) {
-  const clock=AbortSignal.timeout(8000);
-  return {clock,limit:AbortSignal.any([slot.cancel.signal,clock,...(signal ? [signal] : [])])};
+const limit = (life:AbortSignal, signal?:AbortSignal, clock=AbortSignal.timeout(8000)) =>
+  AbortSignal.any(signal ? [life,signal,clock] : [life,clock]);
+
+// The wait owns its signal until one side wins. A weak abort listener alone
+// can lose the composite deadline to GC while a late usage report is pending.
+async function until<T>(work:Promise<T>, signal:AbortSignal) {
+  if (signal.aborted) return;
+  let stop!:()=>void;
+  const expired=new Promise<undefined>(resolve=>{ stop=()=>resolve(undefined); });
+  signal.addEventListener("abort",stop);
+  try { return await Promise.race([work,expired]); }
+  finally { signal.removeEventListener("abort",stop); }
 }
 
-async function associate(slot:Forecast, job:Association) {
-  const store=chatStore(job.directory), life=slot.cancel.signal;
-  const validate=()=>{
-    life.throwIfAborted();
-    job.signal?.throwIfAborted();
-    if (job.state==="failed") throw Error("failed");
-    try {
-      job.grant();
-      const head=store.head();
-      if (!head || head.agentId!==job.agentId || head.resetId!==job.resetId ||
-          owner(head.actorSession)!==job.session) throw Error("changed");
-    } catch (error) {
-      slot.selection=undefined;
-      throw error;
-    }
-  };
-  const positions=await job.plan((...args)=>{
-    slot.reading={input:signature(args),limit:deadline(slot,job.signal).limit,job};
-    return job.request(slot.reading.limit,validate,job.trigger,...args);
-  });
-  if (!positions.length || !slot.reading || slot.reading.limit.aborted) return;
-  validate();
-  const selection={input:slot.reading.input,positions};
-  if (job.state==="committed") slot.selection=selection;
-  else job.selection=selection;
-}
-
-function drain(slot:Forecast, idle=false) {
-  if (slot.flight || slot.question || !slot.next) return;
-  if (!idle && slot.next.trigger==="user_request") {
-    slot.draining ??= whenCompanionIdle(slot.next.id).then(()=>{
-      slot.draining=undefined;
-      drain(slot,true);
-    });
-    return;
-  }
-  const job=slot.next;
-  slot.next=undefined;
-  slot.flight=associate(slot,job).catch(()=>{}).finally(()=>{
-    slot.flight=undefined;
-    slot.reading=undefined;
-    drain(slot);
-  });
-}
-
+// One pending plan, never the log. A submitted observation can pass a letter waiting for idle.
 export class MemoryReaders {
-  private slots: Map<string, Forecast> | undefined = new Map();
+  private directory?:string;
+  cancel=new AbortController();
+  session?:string;
+  ready?:Selection;
+  next?:Job;
+  private waiting?:Promise<void>;
+  flight?:{job:Job; signal:AbortSignal; done:Promise<void>};
+  question?:Promise<number[]>;
 
-  slot(directory:string, bound?:ActorSession) {
-    if (!this.slots) return;
-    const session=owner(bound);
-    let slot=this.slots.get(directory);
-    if (!slot) this.slots.set(directory, slot={session,cancel:new AbortController()});
-    else if (!bound || slot.session!==session) {
-      slot.cancel.abort();
-      slot.cancel=new AbortController();
-      slot.session=session;
-      slot.next=undefined;
-      slot.selection=undefined;
-      slot.reading=undefined;
+  drain(idle=false) {
+    const job=this.next;
+    if (!job || this.flight || this.question) return;
+    if (!idle && job.trigger==="user_request") {
+      const life=this.cancel.signal;
+      this.waiting??=whenCompanionIdle(job.id).then(()=>{
+        if (life.aborted) return;
+        this.waiting=undefined;
+        this.drain(true);
+      });
+      return;
     }
-    return slot;
+    this.next=undefined;
+    const signal=limit(this.cancel.signal,job.signal);
+    const validate=()=>{
+      signal.throwIfAborted();
+      if (job.state==="failed") throw Error("failed");
+      try {
+        job.grant();
+        const head=chatStore(job.directory).head();
+        if (!head || head.agentId!==job.agentId || head.resetId!==job.resetId ||
+            owner(head.actorSession)!==job.session) throw Error("changed");
+      } catch (error) {
+        this.ready=undefined;
+        throw error;
+      }
+    };
+    const done=job.plan(job.request(signal,validate,job.trigger)).then(positions=>{
+      if (!positions.length || signal.aborted || job.state==="failed") return;
+      validate();
+      const selection={input:job.plan.input,positions};
+      if (job.state==="committed") this.ready=selection;
+      else job.selection=selection;
+    }).catch(()=>{}).finally(()=>{ this.flight=undefined; this.drain(); });
+    this.flight={job,signal,done};
   }
 
-  async dispose() {
-    const slots=this.slots;
-    this.slots=undefined;
-    if (!slots) return;
-    const closing=[];
-    for (const slot of slots.values()) {
-      slot.next=undefined;
-      slot.selection=undefined;
-      slot.cancel.abort();
-      if (slot.flight) closing.push(slot.flight);
-      if (slot.question) closing.push(slot.question);
+  // Installed once per actor. Retire old inputs, not their outstanding usage reports.
+  slot(directory:string, bound?:ActorSession) {
+    if (this.cancel.signal.aborted) return;
+    if (this.directory && (this.directory!==directory || !bound || this.session!==owner(bound))) {
+      this.cancel.abort();
+      if (this.flight) this.flight.job.state="failed";
+      this.cancel=new AbortController();
+      this.waiting=this.next=this.ready=undefined;
     }
-    // Finish accounting before the host closes its ledgers.
-    await Promise.all(closing);
+    this.directory=directory;
+    this.session=owner(bound);
+    return this;
+  }
+  async dispose() {
+    this.next=this.ready=undefined;
+    this.cancel.abort();
+    await Promise.all([this.flight?.done,this.question]);
   }
 }
 
-// Before the turn only the incoming text is known. After commit include
-// this batch's confirmed replies, not concurrent device acknowledgements.
 function* conversation(batch:readonly EmaInput[], saved?:PersonaChatSession, start=0) {
   let received=false;
   for (const [i,m] of batch.entries()) {
@@ -139,139 +116,123 @@ function* conversation(batch:readonly EmaInput[], saved?:PersonaChatSession, sta
   }
 }
 
-/** An isolated model request, not a second actor. No agent, tools, trace
- * session or credentials from a different model/project. */
+// Before commit no incoming line occupies a position in the saved log.
+const incoming=(batch:readonly EmaInput[])=>({...memoryCue(conversation(batch)),positions:new Set<number>()});
+
+export async function localReader(source:ActorEvidence<PersonaChatSession>, batch:readonly EmaInput[], visible:number) {
+  return {dream:localRecollection(source,incoming(batch),visible)};
+}
+
 export function memoryReader(readers:MemoryReaders, dataRoot:string, cfg:EmaGlobalConfig, id:string,
   provider:string, modelId:string, instance?:string) {
   const directory=join(cfg.personasDir,id);
-  async function request(limit:AbortSignal, validate:()=>void, trigger:Trigger, system:string,index:string,cue:string, direct?:Direct) {
-    const core = await import("@prismshadow/penguin-core");
-    const {config,model,price} = await pricedModel(dataRoot,cfg,id);
-    if (model.provider!==provider || model.model_id!==modelId) return "";
-    limit.throwIfAborted();
-    validate();
-    const text=index+"\n眼前："+cue;
-    if (direct?.(Buffer.byteLength(system)+Buffer.byteLength(text))) return "[]";
-    let done="", delta="", completed=false;
-    const stream=core.streamProjectModel({
-      config, model, sessionId:"ema-memory-"+randomUUID(), signal:limit,
-      messages:[{role:"user",content_items:[{type:"text.done",text}]}],
-      uniConfig:{system_prompt:system,tools:[],thinking_level:core.mapThinkingLevel("low"),thinking_summary:false,max_tokens:384},
-    },end=>{
-      completed=end.status==="completed";
-      if (!end.usage || publishedInstance(cfg.personasDir,id)!==instance) return;
-      const {cache_read,cache_write,output}=core.usageToTokenCounts(end.usage);
-      recordSessionBudgetSpend({personaId:id,personasDir:cfg.personasDir,provider,model:modelId,
-        track:"essential",category:"memory_recall",trigger,summary:"微做梦 · 关联经历",
-        metrics:{promptTokens:cache_read+cache_write,responseTokens:output,
-          costUsd:(cache_read*price.cache_read+cache_write*price.cache_write+output*price.output)/1e6}});
-    });
-    for await (const event of stream) for (const item of event.content_items ?? []) {
-      if (item.type==="text.done") done+=item.text;
-      if (item.type==="text.delta") delta+=item.text;
-    }
-    return completed && !limit.aborted ? done || delta : "";
+  function request(limit:AbortSignal, validate:()=>void, trigger:Trigger, direct?:Direct):MemoryReader {
+    return async (system,index,cue)=>{
+      const core = await import("@prismshadow/penguin-core");
+      const {config,model,price} = await pricedModel(dataRoot,cfg,id);
+      if (model.provider!==provider || model.model_id!==modelId) return "";
+      limit.throwIfAborted();
+      validate();
+      const text=index+"\n眼前："+cue;
+      if (direct?.(Buffer.byteLength(system)+Buffer.byteLength(text))) return "[]";
+      let done="", delta="", completed=false;
+      const stream=core.streamProjectModel({
+        config, model, sessionId:"ema-memory-"+randomUUID(), signal:limit,
+        messages:[{role:"user",content_items:[{type:"text.done",text}]}],
+        uniConfig:{system_prompt:system,tools:[],thinking_level:core.mapThinkingLevel("low"),thinking_summary:false,max_tokens:384},
+      },end=>{
+        completed=end.status==="completed";
+        if (!end.usage || publishedInstance(cfg.personasDir,id)!==instance) return;
+        const {cache_read,cache_write,output}=core.usageToTokenCounts(end.usage);
+        recordSessionBudgetSpend({personaId:id,personasDir:cfg.personasDir,provider,model:modelId,
+          track:"essential",category:"memory_recall",trigger,summary:"微做梦 · 关联经历",
+          metrics:{promptTokens:cache_read+cache_write,responseTokens:output,
+            costUsd:(cache_read*price.cache_read+cache_write*price.cache_write+output*price.output)/1e6}});
+      });
+      for await (const event of stream) for (const item of event.content_items ?? []) {
+        if (item.type==="text.done") done+=item.text;
+        if (item.type==="text.delta") delta+=item.text;
+      }
+      return completed && !limit.aborted ? done || delta : "";
+    };
   }
 
-  return async (chat:PersonaChatSession, now:number, audience:ActorAudience|undefined,
-    batch:readonly EmaInput[], visible:number, bound:ActorSession|undefined,
-    validate:()=>void, signal?:AbortSignal, direct?:Direct) => {
+  return async (source:ActorEvidence<PersonaChatSession>, batch:readonly EmaInput[], visible:number,
+    bound:ActorSession|undefined, validate:()=>void, signal?:AbortSignal, direct?:Direct) => {
     const slot=readers.slot(directory,bound);
     if (!slot) return;
-    const life=slot.cancel.signal;
-    const ready=slot.selection;
-    let complete=false;
-    let input:string|undefined, observation:Association|undefined;
-    const read:MemoryReader = async (...args)=>{
-      input=signature(args);
+    const {now,audience}=source, life=slot.cancel.signal, ready=slot.ready;
+    const letter=incoming(batch);
+    const plan=letter.text && prepareMicroDream(source,id,now,audience,letter,visible,"month");
+    let complete=false, observation:Job|undefined;
+    const ask=async (question:Plan)=>{
       slot.next=undefined;
-      if (ready?.input===input) return JSON.stringify(ready.positions);
-      const {clock,limit}=deadline(slot,signal);
-      // A failed observation or expired prediction cannot contribute a result.
-      // Its stream still owns the charge, and cannot be sent a second time.
-      const {reading,flight}=slot, same=reading?.input===input;
-      const join=reading && flight && reading.job.state!=="failed" &&
-        Promise.race([flight,aborted(AbortSignal.any([limit,reading.limit]),flight)]);
-      if (same) {
+      if (ready?.input===question.input) return ready.positions;
+      const clock=AbortSignal.timeout(8000), current=limit(life,signal,clock), flight=slot.flight;
+      // A discarded prediction still owns its usage, but cannot hold up this question.
+      const join=flight && flight.job.state!=="failed" && until(flight.done,AbortSignal.any([current,flight.signal]));
+      if (join && flight.job.plan.input===question.input) {
         await join;
-        if (!limit.aborted && slot.selection?.input===input) return JSON.stringify(slot.selection.positions);
-        if (slot.flight===flight) return "";
+        if (!current.aborted && slot.ready?.input===question.input) return slot.ready.positions;
+        if (slot.flight===flight) return;
       }
-      if (limit.aborted || slot.question) return "";
-      // One admitted foreground question can overlap the already-started
-      // background read. A queued prediction cannot start a third request.
+      if (current.aborted || slot.question) return;
       const cover=direct && ((bytes:number)=>complete=direct(bytes));
-      const question=slot.question=request(limit,validate,"user_request",...args,cover).catch(()=>"")
-        .finally(()=>{ slot.question=undefined; drain(slot); });
-      // Preflight cancellation still drains usage, up to this same deadline.
-      const answer=await Promise.race([question,aborted(clock,question)]);
-      // A complete cold view already contains the eligible originals.
+      const answer=slot.question=question(request(current,validate,"user_request",cover))
+        .finally(()=>{ slot.question=undefined; slot.drain(); });
+      const positions=await until(answer,clock);
       if (!complete) await join;
-      return answer ?? "";
+      return positions;
     };
-    const letter=memoryCue(conversation(batch));
-    // Incoming lines have speakers and bodies, but no committed positions yet.
-    const selected=letter.text ? await microDream(chat,id,now,audience,
-      {...letter,positions:new Set<number>()},read,visible,"month") : undefined;
+    const answer=plan ? await ask(plan) : undefined;
     life.throwIfAborted();
-    const selection=slot.selection;
-    // A newer prediction can land while the question runs. Keep both sets
-    // of positions, re-reading them in the current audience exactly once.
-    const previous=selection && ready && selection!==ready ? [selection,ready] : [selection];
-    const positions=previous.flatMap(s=>s && s.input!==input ? s.positions : []);
-    const prior=complete ? undefined : recollect(chat,id,now,audience,positions,visible);
-    let dream=selected ?? prior;
-    if (selected && prior) dream={...selected,supplement:prior.picks};
-    else if (prior && selection && ready && selection!==ready) {
-      // Only the latest prediction could have replaced ordinary history
-      // before the hand-off. Never promote its predecessor on a cold start.
-      const latest=new Set(selection.positions);
-      dream={...prior,picks:prior.picks.filter(p=>latest.has(p.index)),
-        supplement:prior.picks.filter(p=>!latest.has(p.index))};
+    const latest=slot.ready, prior=[latest,ready].flatMap(s=>s && (!plan || s.input!==plan.input) ? s.positions : []);
+    const dream=complete ? undefined : recollect(source,id,now,audience,[...answer||[],...prior],visible);
+    if (dream && (answer?.length || latest!==ready)) {
+      const primary=new Set(answer?.length ? answer : latest?.positions);
+      dream.supplement=dream.picks.filter(p=>!primary.has(p.index));
+      dream.picks=dream.picks.filter(p=>primary.has(p.index));
     }
 
-    const queue=(log:PersonaChatSession,at:number,count:number,cue:string|ReturnType<typeof memoryCue>,grant:()=>void)=>{
-      const change=typeof cue==="string";
-      const plan=prepareMicroDream(log,id,at,audience,cue,count,change ? undefined : "older");
+    const queue=(log:ActorEvidence<PersonaChatSession>, count:number, cue:string|ReturnType<typeof memoryCue>, grant:()=>void)=>{
+      const letter=typeof cue!=="string";
+      const plan=prepareMicroDream(log,id,log.now,audience,cue,count,letter?"older":undefined);
       if (!plan) return;
-      const job:Association={id,directory,agentId:log.agentId,resetId:log.resetId,
-        session:owner(log.actorSession),plan,grant,signal,request,
-        trigger:change ? "background_dream" : "user_request",state:change ? "submitted" : "committed"};
+      const {agentId,resetId,actorSession}=log.chat;
+      const job:Job={id,directory,agentId,resetId,session:owner(actorSession),plan,grant,signal,request,
+        trigger:letter?"user_request":"background_dream",state:letter?"committed":"submitted"};
       slot.next=job;
-      drain(slot);
+      slot.drain();
       return job;
     };
-    const submitted=(cue:string|undefined,grant:()=>void)=>{
-      if (!cue?.trim() || cue.length>1024 || batch.length || observation || life.aborted) return;
-      try {
-        validate();
-        observation=queue(chat,now,visible,cue,grant);
-      } catch { /* A failed association cannot undo an accepted observation. */ }
-    };
-    const failed=()=>{
-      if (observation) observation.state="failed";
-      if (slot.next===observation) slot.next=undefined;
-    };
-    const commit=(saved:PersonaChatSession, start:number,
-      visibleAfter:(saved:PersonaChatSession,at:number)=>number, checkGrant:()=>void)=>{
-      if (!saved.actorSession || life.aborted) return;
-      slot.session=owner(saved.actorSession);
-      // A prediction that finished during this turn is still for a future turn.
-      if (slot.selection===selection) slot.selection=undefined;
-      // First submission may have no bound session. Only the actual commit
-      // can assign its durable identity or publish an already finished read.
-      if (observation) {
-        observation.session=slot.session;
-        observation.state="committed";
-        if (observation.selection) slot.selection=observation.selection;
-      } else if (letter.text && !input) {
+    return {dream,
+      submitted(cue:string|undefined,grant:()=>void) {
+        if (!cue?.trim() || cue.length>1024 || batch.length || observation || life.aborted) return;
         try {
-          const cue=memoryCue(conversation(batch,saved,start), start+batch.length);
-          const at=Date.now();
-          if (cue.text) queue(saved,at,visibleAfter(saved,at),cue,checkGrant);
-        } catch { /* The conversation is already committed. */ }
-      }
+          validate();
+          observation=queue(source,visible,cue,grant);
+        } catch { /* No prediction. */ }
+      },
+      failed() {
+        if (observation) observation.state="failed";
+        if (slot.next===observation) slot.next=undefined;
+      },
+      commit(saved:PersonaChatSession,start:number,visibleAfter:(log:ActorEvidence<PersonaChatSession>)=>number,grant:()=>void) {
+        if (!saved.actorSession || life.aborted) return;
+        slot.session=owner(saved.actorSession);
+        if (slot.ready===latest) slot.ready=undefined;
+        if (observation) {
+          observation.session=slot.session;
+          observation.state="committed";
+          if (observation.selection) slot.ready=observation.selection;
+        } else if (letter.text && !plan) {
+          try {
+            const cue=memoryCue(conversation(batch,saved,start),start+batch.length);
+            const log=actorEvidence(saved,id,Date.now(),audience);
+            if (cue.text) queue(log,visibleAfter(log),cue,grant);
+          } catch { /* The conversation is already committed. */ }
+        }
+      },
     };
-    return {dream,submitted,failed,commit};
   };
 }

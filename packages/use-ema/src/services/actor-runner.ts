@@ -1,13 +1,14 @@
 import {
   DEFAULT_PENGUIN_PROJECT_ID, loadEmaGlobalConfig, type EmaGlobalConfig, type EmaInput,
-  emptyMetrics, escapeXml, memoryScope, recallMemory, runActorSession,
-  type ActorAudience, type ActorSession, type MicroDream, type PersistentSessionOptions, type PersistentSessionResponse,
+  DEFAULT_ACTOR_CONTEXT_BYTES, echoesPrivate, emptyMetrics, escapeXml, memoryScope, privateOrigin, runActorSession,
+  type ActorAudience, type ActorSession, type PersistentSessionOptions, type PersistentSessionResponse,
 } from "@prism-shadow/EverMemoryArchive";
 import { realpathSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { join, basename, dirname } from "node:path";
 import type { ActionReceipt, WorldObservation } from "../../../ema/runtime/actor/managed.mjs";
-import { assembleActorTurn, resolveActorContext, standaloneMemory, type ActorContext, type SessionHost } from "./actor-context.js";
+import { openMemory, type Reading } from "./session-memory.js";
+import { assembleActorTurn, resolveActorContext, type ActorContext, type SessionHost } from "./actor-context.js";
 import { ChatArchiveError, chatStore, enqueueCompanionTurn, type PersonaChatSession, type ReceiptLookup } from "./chat-session.js";
 import { presentOrigin } from "./origin-store.js";
 import type { Choice, Speak } from "./actor-actions.js";
@@ -101,7 +102,10 @@ export async function runForeground(ctx: ActorContext, view: Observation,
   // The actor's own state comes from the installation, never from the route.
   const frame = view.frame ?? (installed && assembleActorTurn(directory, projectId, "message", now,
     { ...installed, log:chat, audience }));
-  const memoryView = frame ?? standaloneMemory(ctx,now,audience);
+  const memoryView = frame ?? openMemory(ctx.memory,{
+    projectId, instance:ctx.instance, connection:ctx.connection,
+    directory, actor:safeId, now, audience, log:chat, event:"message", budget:DEFAULT_ACTOR_CONTEXT_BYTES, elastic:true,
+  });
 
   const checkGrant=grantCheck(ctx.installation, installed?.source, frame?.fence, frame?.valid);
 
@@ -110,16 +114,18 @@ export async function runForeground(ctx: ActorContext, view: Observation,
     checkGrant();
     view.validate?.();
   }
-  let expanded:ReturnType<typeof memoryView.expand>;
-  function render(dream?:MicroDream,active?: ActorSession) {
-    const slice = active || dream ? memoryView.refit(undefined,active,dream) : expanded ?? memoryView;
+  let lookup:Reading = memoryView;
+  function render(active?:ActorSession) {
+    const slice = lookup.project ? lookup.project(active) : active && memoryView.refit ? memoryView.refit(undefined,active) : memoryView;
     if (!slice) throw Error("invalid_binding");
     const known = active && slice.episodeKey && active.episodes === slice.episodeKey;
-    const context = known ? slice.recentContext : slice.context;
     return {
-      text: presentOrigin(ctx.origin, [view.header, context, view.prompt, ...references].filter(Boolean).join("\n")),
-      included: known ? slice.recentIncluded! : slice.included,
-      episodes: slice.episodeKey, recalled:slice.recalled, shared: slice.shared, canSay:slice.allowsUtterance,
+      get text() {
+        const context = known ? slice.recentContext : slice.context;
+        return presentOrigin(ctx.origin,[view.header,memoryView.current,context,view.prompt,...references].filter(Boolean).join("\n"));
+      },
+      included: (known ? slice.recentIncluded : slice.included) ?? [],
+      episodes: slice.episodeKey, recalled:slice.recalled, shared:slice.shared, privateWords:slice.privateWords ?? [],
     };
   }
 
@@ -130,9 +136,8 @@ export async function runForeground(ctx: ActorContext, view: Observation,
   const posts = new Map<string, Speak>();
   let speech = "";
   const recalled: string[] = [];
-  const from = ref();
-  const memory = { from, recall(query: string) {
-    const result = recallMemory(directory, chat, query, frame?.experience);
+  const memory = memoryView.recall && { from:ref(), recall(query:string) {
+    const result = memoryView.recall!(query);
     recalled.push(result);
     return result;
   } };
@@ -142,7 +147,7 @@ export async function runForeground(ctx: ActorContext, view: Observation,
     references.push(label, "to: " + to);
   };
   if (actions) {
-    references.push("from: " + from);
+    if (memory) references.push("from: " + memory.from);
     for (const choice of view.choices ?? []) choices.set(ref(), choice);
     if (view.batch) {
       for (const choice of actions.mediaChoices?.(safeId, view.batch) ?? []) choices.set(ref(), choice);
@@ -155,7 +160,9 @@ export async function runForeground(ctx: ActorContext, view: Observation,
       speech = text;
       return { stage: "queued" };
     });
-    if (reply) offerPost("回复当前交谈对象：", reply);
+    if (reply) offerPost("回复当前交谈对象：", async (messages,check) =>
+      messages.every(canSay) && (messages.length < 2 || canSay(messages.join("")))
+        ? reply(messages,check) : {stage:"rejected",reason:"message"});
     for (const {label, post} of scene?.recipient?.targets ?? []) {
       offerPost(label + "（限一条）：", async messages =>
         messages.length === 1 && canSay(messages[0])
@@ -164,25 +171,34 @@ export async function runForeground(ctx: ActorContext, view: Observation,
     }
   }
   let cold:ReturnType<typeof render>, sent!:typeof cold;
-  let lookup:Awaited<ReturnType<NonNullable<ActorContext["readMemory"]>>>|undefined;
-  // Resuming omits words already in the session, not their privacy.
-  const canSay = (text:string) => sent.canSay(text, recalled) && (sent === cold || cold.canSay(text));
+  // A reused handle also heard the private turns directly, even without a
+  // memory provider. Check only on outbound speech, never in its prompt.
+  function priorWords() {
+    if (sent===cold) return [];
+    const words=[...cold.privateWords];
+    const session=chat.actorSession;
+    if (session?.privateFrom===undefined) return words;
+    for (let i=session.privateFrom; i<session.seen; ++i) {
+      const m=chat.messages[i];
+      if (m.actorTurn && privateOrigin(m.world,m.channel)) words.push(m.text);
+    }
+    return words;
+  }
+  let prior:string[]|undefined;
+  const canSay=(text:string)=>!echoesPrivate(text,sent.privateWords,recalled,prior??=priorWords());
   async function submit(active?: ActorSession, bound?: ActorSession) {
-    const read = !view.transient && !controls.images?.length ? ctx.readMemory : undefined;
+    const read = !view.transient && !controls.images?.length ? memoryView.prepare : undefined;
     if (read) validate();
     // A question may need a reader. Prepare the same actor session while it
     // runs, but give neither the actor nor its tools an incomplete prompt.
     const pair = read && view.batch?.length && transport.kind==="penguin" ? new AbortController() : undefined;
     const signal = pair && controls.signal ? AbortSignal.any([pair.signal,controls.signal]) : pair?.signal ?? controls.signal;
-    const reading = read?.(chat,now,audience,view.batch ?? [],memoryView.visible,bound,validate,signal,credit=>{
-      expanded = memoryView.expand(credit,chat,now,audience,active);
-      return !!expanded;
-    });
+    const reading = read?.({now,batch:view.batch??[],active,bound,validate,signal});
     async function prepare(sessionId?: string) {
-      lookup = await reading;
+      lookup = await reading ?? memoryView;
       signal?.throwIfAborted();
-      cold = render(lookup?.dream);
-      sent = active && (!sessionId || active.handle===sessionId) ? render(lookup?.dream,active) : cold;
+      cold = render();
+      sent = active && (!sessionId || active.handle===sessionId) ? render(active) : cold;
       return sent.text;
     }
     if (!pair) await prepare();
@@ -210,7 +226,7 @@ export async function runForeground(ctx: ActorContext, view: Observation,
     try {
       const options = { ...controls, signal, beforeSubmit, sessionId:active?.handle, onSubmitted() {
         controls.onSubmitted?.();
-        if (view.scene && controls.onSubmitted) lookup?.submitted(view.scene.association,checkGrant);
+        if (view.scene && controls.onSubmitted) lookup.submitted?.(view.scene.association,checkGrant);
       } };
       if (transport.kind === "host")
         return await runWorkbench(transport.client, chat.agentId, sent.text, options);
@@ -232,10 +248,10 @@ export async function runForeground(ctx: ActorContext, view: Observation,
   }
   const turn = await runActorSession(chat, {
     transport:transport.kind, identity, project:projectId,
-    grant:installed?.source,
+    grant:installed?.source, privateTurn:view.local==="chat",
     transient:view.transient || controls.images?.some(image => !!image.trim()),
   }, submit).catch(error=>{
-    lookup?.failed();
+    lookup.failed?.();
     throw error;
   });
 
@@ -255,13 +271,13 @@ export async function runForeground(ctx: ActorContext, view: Observation,
       if (latest.messages.length !== start) latest.updatedAt = new Date().toISOString();
       return true;
     }, receiptKey);
-    lookup?.commit(saved,start,memoryView.visibleAfter,checkGrant);
+    lookup.commit?.(saved,start,checkGrant);
     return saved;
   }
   // A final model message belongs to this session. Only World posts cross
   // into the conversation, including for a silent turn with a real action.
   const { sessionId, metrics, toolCallsCount, toolCalls } = turn.result;
-  return { res: { sessionId, metrics, toolCallsCount, toolCalls }, commit, speech, failed:lookup?.failed,
+  return { res: { sessionId, metrics, toolCallsCount, toolCalls }, commit, speech, failed:lookup.failed,
     included: sent.included, shared: sent.shared };
 }
 

@@ -1,20 +1,16 @@
-/**
- * Shared experience is a projection of a conversation, not an inbox, run list
- * or account merger. World adapters authenticate their participants & receipts.
- * The same speaker may be familiar without inheriting any other World's rights.
- * Times are milliseconds. No timer, dispatcher, model, transport or side effects
- * from recall. The optional write happens on the originating turn only.
- */
+/** Invitations have one owner and one pinned route. Only the originating
+ * turn can update them; a recalled invitation never grants access. */
 import {createHash, randomBytes} from "node:crypto";
-import {closeSync, constants, fstatSync, openSync, readFileSync, realpathSync, renameSync,
+import {closeSync, openSync, readFileSync, realpathSync, renameSync,
         unlinkSync, writeFileSync, fsyncSync, lstatSync} from "node:fs";
 import {join} from "node:path";
+import {isDeepStrictEqual} from "node:util";
+import {withSnapshot} from "./history-window.js";
 import type {ActorBinding} from "./actor-turn.js";
 
-export type SharedRoute={world:string;channel:string;account:string;people:readonly string[]};
-type Input={id:string;at:number;sender:string;content:string};
-type Access={v:1;actor:string;key:string;space:string;source:string;project:string;
-  route:string;since:number;offset:number;activities:string[]};
+import {contactInputs, sharedAccess, type ContactInput, type ContactAccess, type SharedRoute} from "../channel.js";
+export {sharedRoute, type SharedRoute} from "../channel.js";
+type Access={route:string;since:number;offset:number;activities:string[]};
 const timeLabel={soon:"一会儿",today:"今天",tonight:"今晚",tomorrow:"明天",tomorrowNight:"明晚",later:"改天"};
 const answerLabel={accepted:"明确答应",declined:"明确拒绝",deferred:"改天再说",unclear:"回应未明",different:"并非本人"};
 const times=Object.keys(timeLabel) as (keyof typeof timeLabel)[];
@@ -34,33 +30,25 @@ const digest=(v:unknown):v is string=>typeof v==="string"&&/^[a-f0-9]{64}$/.test
 const obj=(v:unknown):v is Record<string,unknown>=>!!v&&typeof v==="object"&&!Array.isArray(v);
 const oneOf=<T extends string>(a:readonly T[],v:unknown):v is T=>typeof v==="string"&&a.some(k=>k===v);
 const H=3600000,D=24*H;
-export function sharedRoute(p:SharedRoute){
- if(!isConcept(p.world)||!p.channel||!p.account||!p.people.length||p.people.some(x=>!x))return "";
- return hash([p.world,p.channel,p.account,[...p.people].sort()]);
-}
 function load(file:string):unknown{
- let fd:number|undefined;
- try{
-   fd=openSync(file,constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK);
-   const s=fstatSync(fd);
-   if(!s.isFile()||s.nlink!==1||s.size>32768||process.getuid&&(s.uid!==process.getuid()||(s.mode&63)))return null;
-   return JSON.parse(readFileSync(fd,"utf8"));
- }catch(e){return (e as NodeJS.ErrnoException).code==="ENOENT"?undefined:null;}
- finally{if(fd!==undefined)closeSync(fd);}
+ return withSnapshot(file,true,(fd,size)=>size<=32768?JSON.parse(readFileSync(fd,"utf8")):null)??null;
 }
-function access(b:ActorBinding,now:number){
+function access(b:ActorBinding,now:number,route:SharedRoute|null=null,turn?:Turn){
  try{
   if(!stamp(now)||realpathSync(b.privateDir)!==b.privateDir)return;
   const st=lstatSync(b.privateDir);
   if(!st.isDirectory()||process.getuid&&(st.uid!==process.getuid()||(st.mode&63)))return;
   const bound=(v:unknown)=>obj(v)&&v.v===1&&v.actor===b.persona&&v.key===b.key&&v.project===b.project&&v.space===b.space&&v.source===b.source;
   if(!bound(load(join(b.privateDir,"grant.json"))))return;
-  const g=load(join(b.privateDir,"shared-access.json")) as Access;
-  if(!bound(g)||!digest(g.route)||!stamp(g.since)||now<g.since||!Number.isInteger(g.offset)||Math.abs(g.offset)>840||
-     !Array.isArray(g.activities)||!g.activities.length||g.activities.length>48||!g.activities.every(isConcept))return;
+  const permit=sharedAccess(b,route,now,turn?.contact);
+  if(!permit || (turn && !contactInputs(route,permit,turn.inputs)))return;
+  const {offset,activities}=permit;
+  if(typeof offset!=="number"||!Number.isInteger(offset)||Math.abs(offset)>840||
+     !Array.isArray(activities)||!activities.length||activities.length>48||!activities.every(isConcept))return;
+  const g={route:permit.route,since:permit.since,offset,activities};
   const scope=hash([b.key,b.project,b.space,b.source,g.route,g.since,g.activities,g.offset]);
   const file=join(b.privateDir,"shared-moments.json");
-  const raw=load(file) as Index|undefined;
+  const raw=lstatSync(file,{throwIfNoEntry:false})?load(file) as Index|null:undefined;
   const db:Index={scope,seq:0,moments:[]};
   if(raw===null)return;
   if(raw!==undefined&&raw.scope===scope){
@@ -99,38 +87,28 @@ function view(m:Moment,g:Access,now:number):SharedRecall{
    period:now<start?"before":now<end?"during":"past",state:last.state,
    ...(prev?{before:prev.state}:{}),ageMinutes:Math.max(0,Math.floor((now-last.at)/60000))};
 }
-function recall(db:Index,g:Access,now:number):SharedRecall[]{
+function recall(db:Index,g:Access,now:number){
  const weight=(x:SharedRecall)=>x.period==="past"?0:x.state==="accepted"&&x.period==="during"?3:x.state==="accepted"?2:1;
- return db.moments.map(m=>view(m,g,now)).filter(x=>x.state!=="different")
-   .sort((x,y)=>weight(y)-weight(x)||x.ageMinutes-y.ageMinutes||y.ref-x.ref).slice(0,3);
+ return db.moments.map(m=>({m,row:view(m,g,now)})).filter(x=>x.row.state!=="different")
+   .sort(({row:x},{row:y})=>weight(y)-weight(x)||x.ageMinutes-y.ageMinutes||y.ref-x.ref).slice(0,3);
 }
 export function sharedRecall(b:ActorBinding,now:number):SharedRecall[]{
  const a=access(b,now);
- return a?recall(a.db,a.g,now):[];
-}
-function save(file:string,db:Index){
- const f=file+"."+randomBytes(12).toString("hex");
- let fd:number|undefined;
- try{
-  fd=openSync(f,"wx",0o600);
-  writeFileSync(fd,JSON.stringify(db));fsyncSync(fd);closeSync(fd);fd=undefined;
-  renameSync(f,file);
- }finally{if(fd!==undefined)closeSync(fd);try{unlinkSync(f);}catch{}}
+ return a?recall(a.db,a.g,now).map(x=>x.row):[];
 }
 const terminal=(s:State)=>["withdrawn","declined","different"].includes(s);
-type Turn={at:number;inputs:readonly Input[]};
+type Turn={at:number;inputs:readonly ContactInput[];visible?:readonly SharedRecall[];contact?:ContactAccess};
 type Change=(posted:boolean,at:number)=>boolean;
 /** Bind each choice to this grant and a single activity or previously acknowledged offer. */
-function open(b:ActorBinding,route:SharedRoute|undefined,t:Turn) {
- const a=access(b,t.at);
- if(!a||t.inputs.length>10)return;
- const {g,db,file,version}=a;
- if(route&&sharedRoute(route)!==g.route)return;
+function open(b:ActorBinding,route:SharedRoute|null,t:Turn) {
  if(!route&&!t.inputs.length)return;
- if(t.inputs.some(x=>!stamp(x.at)||x.at<g.since||x.at>t.at+1000||t.at-x.at>15*60000||
-    typeof x.id!=="string"||!x.id||!x.content?.trim()||!(route?route.people.includes(x.sender):x.sender==="player")))return;
- const rows=recall(db,g,t.at).filter(x=>x.period!=="past"&&!terminal(x.state)&&(!route||x.from===route.world&&!db.moments.find(m=>m.id===x.ref)?.privateChange));
- if(!route&&!rows.length)return;
+ const a=access(b,t.at,route,t);
+ if(!a)return;
+ const {g,db,file,version}=a;
+ const selected=recall(db,g,t.at).filter(({m,row})=>
+   row.period!=="past"&&!terminal(row.state)&&(route?m.from===route.world&&!m.privateChange:
+     !t.visible||t.visible.some(v=>isDeepStrictEqual(v,row))));
+ if(!route&&!selected.length)return;
  const inputKey=t.inputs.length?hash([!!route,g.route,t.inputs.map(i=>i.id)]):randomBytes(32).toString("hex");
  const choices:{label:string;run(check:()=>void):unknown}[]=[];
  let pending:Change|undefined, closed=false;
@@ -149,8 +127,7 @@ function open(b:ActorBinding,route:SharedRoute|undefined,t:Turn) {
    return true;
   });
  }
- for(const row of rows){
-  const m=db.moments.find(x=>x.id===row.ref)!;
+ for(const {m} of selected){
   const title=timeLabel[m.when]+" "+m.activity+"（#"+m.id+"）";
   const record=(state:State,at:number)=>{
    if(at>=windowOf(m,g.offset)[1])return false;
@@ -171,30 +148,38 @@ function open(b:ActorBinding,route:SharedRoute|undefined,t:Turn) {
   if(closed)return false;
   closed=true;
   if(!pending||!stamp(at)||at<t.at||at-t.at>5*60000)return false;
-  // Synchronous read/replace guarded across service and plugin processes.
+  // The exclusive file is the replacement. Publishing it also releases the lock.
   const lock=file+".lock";
-  let fd:number|undefined;
+  let fd:number|undefined, published=false;
   try{
    fd=openSync(lock,"wx",0o600);
-   const current=access(b,at);
+   const current=access(b,at,route);
    if(!current||current.version!==version||current.db.scope!==db.scope||
       db.moments.some(m=>m.history.some(e=>e.proof===inputKey))||!pending(posted===true,at))return false;
    db.moments=db.moments.sort((x,y)=>x.history.at(-1)!.at-y.history.at(-1)!.at).slice(-12);
-   save(file,db);
+   writeFileSync(fd,JSON.stringify(db));
+   fsyncSync(fd);
+   renameSync(lock,file);
+   published=true;
    return true;
   }catch{return false;}
-  finally{if(fd!==undefined){closeSync(fd);try{unlinkSync(lock);}catch{}}}
+  finally{
+   if(fd!==undefined)closeSync(fd);
+   if(fd!==undefined&&!published)try{unlinkSync(lock);}catch{}
+  }
  }
- return {rows,choices,finish};
+ return {rows:selected.map(x=>x.row),choices,finish};
 }
-export function sharedWorldTurn(b:ActorBinding,route:SharedRoute,t:Turn){return open(b,route,t);}
-export function sharedPrivateTurn(b:ActorBinding,t:Turn){return open(b,undefined,t);}
+export function sharedWorldTurn(b:ActorBinding,route:SharedRoute,t:Turn){return route ? open(b,route,t) : undefined;}
+export function sharedPrivateTurn(b:ActorBinding,t:Turn){return open(b,null,t);}
 
 type Window=NonNullable<ReturnType<typeof open>>;
 
 export function sharedHint(window:Window|undefined,source:"private"|"world",canAnswer=true){
  if(!window)return "";
- const prior=window.rows.length?"此前的邀请（非新消息）："+JSON.stringify(window.rows)+"。":"";
- return "\n"+(source==="world"?"只记录实际发出或撤回的邀请。":"")+prior+
+ const prior=window.rows.length>0;
+ const world=source==="world";
+ return "\n"+(world?"只记录实际发出或撤回的邀请。":"")+
+   (world&&prior?"此前的邀请（非新消息）："+JSON.stringify(window.rows)+"。":"")+
    (prior&&canAnswer?"只按对方本次回应更新。":"")+"邀请不是提醒。转述、假设、含糊应声或沉默都不算答应。";
 }

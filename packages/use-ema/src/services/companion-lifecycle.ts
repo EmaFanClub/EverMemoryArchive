@@ -1,13 +1,11 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import {
-  DEFAULT_D1_MAX_INDEX_BYTES,
-  DEFAULT_D1_TARGET_INDEX_BYTES,
+  inspectMicroDream,
   DEFAULT_QUIET_POLICY,
   chooseDiscoveries,
   readDiscoveryShelf,
   isDiscoveryWindow,
-  reactionSample,
   refreshDiscoveryShelf,
   EmaActivityScheduler,
   EmaActivityStore,
@@ -16,11 +14,9 @@ import {
   PenguinServerLLMClient,
   getLocalTimeParts,
   loadOrCreateCognitiveState,
-  measureMemoryIndexBytes,
   readActivityStoreSnapshot,
-  countColdArchiveScenes,
   readArchiveIndex,
-  readPersonalMemoSnapshot,
+  readOpeningMemos,
   cognitionFor,
   committedActorTurns,
   memoryModelsFor,
@@ -44,6 +40,7 @@ import { recordSessionBudgetSpend } from "./budget-ledger.js";
 import { resolvePenguinServerConnection } from "./model-catalog.js";
 import { personaExists, readActorProfile } from "./persona-store.js";
 import { prepareReading } from "./reading-plan.js";
+import { archiveFor, unmountedMemory } from "./session-memory.js";
 import { claimedWorld } from "./world-dispatch.js";
 
 interface CompanionOptions {
@@ -80,18 +77,10 @@ export function activitySettings(pin: EmaPersonaActivityConfig | undefined, opti
   return { pinnedRoute: routeOf(pin), policy, ...wakeBand };
 }
 
-export function readOpeningContext(personaDir: string, scope: string, native: boolean) {
+export function readOpeningContext(personaDir: string, scope: string, native: boolean): Partial<ReturnType<typeof readOpeningMemos>> {
   if (!scope.trim()) return {}; // empty scope would mean an unfiltered snapshot
   try {
-    const keepsakes = readPersonalMemoSnapshot(path.join(personaDir, "personal-memo.sqlite"), {
-      scope, tag: "keepsake", kind: "memo", status: "open", limit: 3,
-    }).items;
-    if (!native) return { keepsakes };
-    // A question left for myself is not a result, a shared interest or a promise.
-    const pursuits = readPersonalMemoSnapshot(path.join(personaDir, "personal-memo.sqlite"), {
-      scope, tag: "pursuit", kind: "memo", status: "open", limit: 2,
-    }).items;
-    return { keepsakes: keepsakes.filter(item => !item.tags.includes("pursuit")), pursuits };
+    return readOpeningMemos(path.join(personaDir, "personal-memo.sqlite"), scope, native);
   } catch (err) {
     warnNonFatal("companion-opening-context", err);
     return {};
@@ -129,31 +118,10 @@ export function readCompanionDreamStatusSnapshot(options: DreamOptions): MicroDr
   } catch (err) {
     warnNonFatal("companion-lifecycle", err);
   }
-  const { memoryIndex = [], l1MemoryIndex = [] } = index ?? {};
-  const activeL0Count = memoryIndex.filter(m => !m?.rolledUpIntoEpochId).length;
-  const archiveSceneCount = countColdArchiveScenes(path.join(personaDir, "cold-archive.sqlite"));
-
-  return {
-    agentId,
-    routeSessionId: null,
-    running: false,
-    pendingD0: false,
-    indexBytes: measureMemoryIndexBytes(memoryIndex, l1MemoryIndex),
-    maxIndexBytes: options.maxIndexBytes ?? DEFAULT_D1_MAX_INDEX_BYTES,
-    targetIndexBytes: options.targetIndexBytes ?? DEFAULT_D1_TARGET_INDEX_BYTES,
-    activeL0Count,
-    l1Count: l1MemoryIndex.length,
-    archiveSceneCount,
-    stateRevision: 0,
-    syncedRevision: 0,
-    agentsSyncPending: false,
-    d0Runs: 0,
-    d1Runs: 0,
-    selectorId: "random-trajectory-selector",
-    teacherId: "blind-reader-fact-teacher",
-    lastD0: null,
-    lastD1: null,
-  };
+  return inspectMicroDream({
+    companionAgentId: agentId, archiveDbPath: path.join(personaDir, "cold-archive.sqlite"),
+    maxIndexBytes: options.maxIndexBytes, targetIndexBytes: options.targetIndexBytes,
+  }, index);
 }
 
 /**
@@ -197,6 +165,7 @@ export function createCompanionMicroDreamCoordinator(options: DreamOptions &
 
   const client = new PenguinServerLLMClient({ baseUrl, token, projectId });
   const store = chatStore(personaDir);
+  const reset = store.head()?.resetId;
   const pinned = options.globalCfg.activities?.personas?.[safeId];
   const { dialogue } = cognitionFor(options.globalCfg, safeId);
   const engine = new EmaMicroDreamEngine(
@@ -219,6 +188,8 @@ export function createCompanionMicroDreamCoordinator(options: DreamOptions &
     },
     {
       client, readActorTurns: cursors => committedActorTurns(store, cursors),
+      // head() also verifies that the published instance has not been replaced.
+      current: () => store.head()?.resetId === reset,
       onUsage(stage, metrics, model) {
         recordSessionBudgetSpend({
           personaId: safeId, personasDir: options.personasDir, instance: store.instance,
@@ -317,30 +288,30 @@ export function createCompanionActivityScheduler(options: ActivityOptions & {
           input.targetWorld === personaActivityCfg.world &&
           input.targetChannelId === personaActivityCfg.channelId && input.targetScope === personaActivityCfg.scope;
         const native = cognitionFor(options.globalCfg, safeId).dialogue === "native";
+        const memory = archiveFor(options.runtime?.actors?.memory?.(safeId) ?? unmountedMemory)?.reading;
         const opening = outgoing && !(native && (input.preview || input.dueSelfSchedule?.kind === "commitment"))
-          ? readOpeningContext(personaDir, input.targetScope, native) : undefined;
+          ? memory?.opening(personaDir, input.targetScope, native) : undefined;
         const leisure = native && outgoing && isDiscoveryWindow(input);
         const free = leisure && !opening?.pursuits?.length;
         const reading = free && personaActivityCfg?.publicShelf
           ? await prepareReading(
               personaDir, personaActivityCfg,
               chooseDiscoveries(personaDir, personaActivityCfg, store, input.nowMs, 96),
-              readDiscoveryShelf(personaDir, personaActivityCfg, input.nowMs),
+              memory ? readDiscoveryShelf(personaDir, personaActivityCfg, input.nowMs) : [],
               input.nowMs, urls => store.filterUnseenSocialUrls(urls, input.nowMs),
-              options.readingAgents,
+              options.readingAgents, memory?.leads ?? null,
             )
           : undefined;
-        let sample: ReturnType<typeof reactionSample> | undefined;
+        options.signal?.throwIfAborted();
+        const sample = free && personaActivityCfg?.stickerDrawer && options.globalCfg.world?.dataDir
+          ? memory?.sample(options.globalCfg.world.dataDir, personaDir, store, input.nowMs) : undefined;
         let outcome: Awaited<ReturnType<typeof claimedWorld.idle>> | undefined;
         try {
-          options.signal?.throwIfAborted();
           // Refresh the shelf without blocking the conversation.
           if (leisure && personaActivityCfg?.publicShelf) {
             void refreshDiscoveryShelf(personaDir, personaActivityCfg, input.nowMs)
               .catch(() => warnNonFatal("public-shelf", new Error("cache unavailable")));
           }
-          if (free && personaActivityCfg?.stickerDrawer && options.globalCfg.world?.dataDir)
-            sample = reactionSample(options.globalCfg.world.dataDir, personaDir, store, input.nowMs);
           outcome = await claimedWorld.idle(safeId, {
             ...input, interestsTopics: personaActivityCfg?.interests?.topics, sample, ...opening,
           }, options.personasDir, { projectId, runtime: options.runtime, globalCfg: options.globalCfg, reading });

@@ -1,11 +1,11 @@
 import type { ActorPort, Actors } from "./actor-host.js";
 import { useMedium } from "./text-world.js";
 import { randomBytes, randomUUID } from "node:crypto";
-import { constants, openSync, fstatSync, closeSync, existsSync, lstatSync, readFileSync, chmodSync, type Stats } from "node:fs";
+import { existsSync, lstatSync, readFileSync, chmodSync, type Stats } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { contactGrant, escapeXml, remoteActivityHint, sharedRoute, type ContextPerception, type ContextSink, type EmaGlobalConfig, type EmaInput, type InboxAttention,
-  type ActorBinding, type SharedRoute, type InboxBasis, type InboxEvent, type InboxMode,
+import { sharedAccess, escapeXml, remoteActivityHint, type ContextPerception, type ContextSink, type EmaGlobalConfig, type EmaInput, type InboxAttention,
+  type ActorBinding, type InboxBasis, type InboxEvent, type InboxMode,
 } from "@prism-shadow/EverMemoryArchive";
 import { boundActor, contactFor } from "./shared-turn.js";
 export { routePosts } from "./shared-turn.js";
@@ -116,10 +116,7 @@ export function recordReceipt(dir:string, event:InboxEvent){
   } finally {db?.close();}
 }
 
-export function sharedAccess(b:ActorBinding,route:SharedRoute,at?:number) {
-  const g=examine(join(b.privateDir,"shared-access.json"),8192);
-  return contactGrant(b,g,sharedRoute(route),at??Date.now());
-}
+export { sharedAccess };
 
 // The World ID comes from the mounted host, not the event. Use only the
 // already-approved one-peer route, including both identity namespaces. No
@@ -135,7 +132,7 @@ export function contextSink(world:string, resolve:Resolve, personasDir:string, t
       const route=contactFor(world,channel,actor,target.latestCfg);
       if(!route?.people.includes(sender))return;
       const b=boundActor(join(personasDir,actor),"default_project",actors);
-      if(!b||b.persona!==actor||!regular(lstatSync(join(b.privateDir,"shared-access.json"))))return;
+      if(!b||b.persona!==actor)return;
       const g=sharedAccess(b,route);
       return g && {dir:b.privateDir,actor,grant:[b.source,g.route,g.since].join(":")};
     };
@@ -158,15 +155,6 @@ export function contextSink(world:string, resolve:Resolve, personasDir:string, t
       return {...handle,release};
     }catch{return;}
   };
-}
-
-
-function examine(file:string,max:number) {
-  const fd=openSync(file,constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK);
-  try{
-    if(!regular(fstatSync(fd),max))throw Error("untrusted");
-    return JSON.parse(readFileSync(fd,"utf8"));
-  }finally{closeSync(fd);}
 }
 
 // A device belongs to a live actor instance. A replacement, even at the same

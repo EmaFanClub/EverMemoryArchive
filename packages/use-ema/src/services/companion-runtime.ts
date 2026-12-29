@@ -5,16 +5,17 @@ import {
   EmaActivityScheduler,
   EmaChannelDeferManager,
   EmaMediaScratchpad,
-  EmaMicroDreamCoordinator,
   EmaPersonalMemoStore,
   ContextPerception, type ContextSink,
   SimpleEmaInputBatcher,
   loadEmaGlobalConfig,
   type EmaGlobalConfig,
   type EmaInput,
+  type EmaMicroDreamCoordinator,
   type SelfScheduleRecord,
 } from "@prism-shadow/EverMemoryArchive";
-import { createCompanionActivityScheduler, createCompanionMicroDreamCoordinator } from "./companion-lifecycle.js";
+import { createCompanionActivityScheduler } from "./companion-lifecycle.js";
+import { archiveFor, unmountedMemory } from "./session-memory.js";
 import { listPersonaIds } from "./persona-store.js";
 import { claimedWorld } from "./world-dispatch.js";
 import { enqueueCompanionTurn } from "./chat-session.js";
@@ -196,11 +197,17 @@ export function createCompanionRuntime(deps: CompanionRuntimeDeps): CompanionRun
     latestCfg: EmaGlobalConfig,
   ): EmaMicroDreamCoordinator | null => {
     if (signal.aborted) return null;
-    const existing = microDreamCoordinators.get(personaId);
-    if (existing) return existing;
     try {
+      const createCoordinator = archiveFor(actors?.memory?.(personaId) ?? unmountedMemory)?.createCoordinator;
+      if (!createCoordinator) return null;
+      const existing = microDreamCoordinators.get(personaId);
+      if (existing?.isCurrent()) return existing;
+      if (existing) {
+        microDreamCoordinators.delete(personaId);
+        existing.dispose();
+      }
       getOrCreateActivityScheduler(personaId, latestCfg, { startTimer: true });
-      const coordinator = createCompanionMicroDreamCoordinator({
+      const coordinator = createCoordinator({
         personaId,
         personasDir: latestCfg.personasDir,
         globalCfg: latestCfg,

@@ -1,163 +1,76 @@
-/**
- * @prism-shadow/ema - Kernel-Level Quiet Policy & Anti-Disturbance Gate
- *
- * Applies configured pacing, local-day accounting and scope isolation to
- * proactive companion intents:
- * - Scope boundary check (cross-scope mismatch is strictly DROPPED, never written to target diary)
- * - Quiet hours (with midnight wrap-around and same-scope recent-user grace window)
- * - Optional DST-safe `[dayStartMs, dayEndMs)` local calendar day cap
- * - Optional unanswered backoff and cooldown, never inferred from a missing setting
- */
-
 import type { QuietPolicyConfig, QuietPolicyDecision } from "./types.js";
 
 export const DEFAULT_QUIET_POLICY: QuietPolicyConfig = {
-  quietHoursStartMinute: 23 * 60 + 30, // 23:30
-  quietHoursEndMinute: 7 * 60 + 30, // 07:30 (morning wake window: 07:30..08:30, i.e. 08:00 ± 30m)
+  quietHoursStartMinute: 23 * 60 + 30,
+  quietHoursEndMinute: 7 * 60 + 30,
   recentUserGraceMinutes: 30,
 };
 
-/**
- * Validates `QuietPolicyConfig` values and IANA timezone eagerly (fail-fast).
- */
-export function validateQuietPolicyConfig(
-  input?: Partial<QuietPolicyConfig>,
-): QuietPolicyConfig {
-  const cfg: QuietPolicyConfig = { ...DEFAULT_QUIET_POLICY, ...(input || {}) };
-  if (
-    !Number.isInteger(cfg.quietHoursStartMinute) ||
-    cfg.quietHoursStartMinute < 0 ||
-    cfg.quietHoursStartMinute >= 24 * 60
-  ) {
-    throw new Error(`Invalid quietHoursStartMinute: ${cfg.quietHoursStartMinute}`);
+export function validateQuietPolicyConfig(input?: Partial<QuietPolicyConfig>): QuietPolicyConfig {
+  const cfg = { ...DEFAULT_QUIET_POLICY, ...input };
+  for (const key of ["quietHoursStartMinute", "quietHoursEndMinute"] as const) {
+    const minute = cfg[key];
+    if (!Number.isInteger(minute) || minute < 0 || minute >= 1440) {
+      throw new Error(`Invalid ${key}: ${minute}`);
+    }
   }
-  if (
-    !Number.isInteger(cfg.quietHoursEndMinute) ||
-    cfg.quietHoursEndMinute < 0 ||
-    cfg.quietHoursEndMinute >= 24 * 60
-  ) {
-    throw new Error(`Invalid quietHoursEndMinute: ${cfg.quietHoursEndMinute}`);
+  for (const key of ["recentUserGraceMinutes", "minCooldownMinutes"] as const) {
+    const value = cfg[key];
+    if (key === "minCooldownMinutes" && value === undefined) continue;
+    if (value === undefined || !Number.isFinite(value) || value < 0) throw new Error(`Invalid ${key}: ${value}`);
   }
-  if (!Number.isFinite(cfg.recentUserGraceMinutes) || cfg.recentUserGraceMinutes < 0) {
-    throw new Error(`Invalid recentUserGraceMinutes: ${cfg.recentUserGraceMinutes}`);
+  for (const key of ["dailyProactiveCap", "maxConsecutiveUnanswered"] as const) {
+    const value = cfg[key];
+    if (value !== undefined && (!Number.isSafeInteger(value) || value < (key === "dailyProactiveCap" ? 0 : 1))) {
+      throw new Error(`Invalid ${key}: ${value}`);
+    }
   }
-  if (cfg.dailyProactiveCap !== undefined &&
-      (!Number.isSafeInteger(cfg.dailyProactiveCap) || cfg.dailyProactiveCap < 0)) {
-    throw new Error(`Invalid dailyProactiveCap: ${cfg.dailyProactiveCap}`);
-  }
-  if (cfg.minCooldownMinutes !== undefined &&
-      (!Number.isFinite(cfg.minCooldownMinutes) || cfg.minCooldownMinutes < 0)) {
-    throw new Error(`Invalid minCooldownMinutes: ${cfg.minCooldownMinutes}`);
-  }
-  if (cfg.maxConsecutiveUnanswered !== undefined &&
-      (!Number.isSafeInteger(cfg.maxConsecutiveUnanswered) || cfg.maxConsecutiveUnanswered < 1)) {
-    throw new Error(`Invalid maxConsecutiveUnanswered: ${cfg.maxConsecutiveUnanswered}`);
-  }
-  if (cfg.timeZone !== undefined) {
-    // Throws RangeError immediately on invalid IANA timeZone
-    new Intl.DateTimeFormat("en-US", { timeZone: cfg.timeZone }).format(0);
-  }
+  if (cfg.timeZone !== undefined) new Intl.DateTimeFormat("en-US", { timeZone: cfg.timeZone });
   return cfg;
 }
 
-function formatZonedComponents(
-  epochMs: number,
-  timeZone?: string,
-): {
-  year: number;
-  month: number;
-  day: number;
-  hour: number;
-  minute: number;
-  second: number;
-  dayOfWeek: string;
-} {
+// One local calendar for --at, delivery windows and wake planning. Wall times
+// are encoded as UTC fields while doing calendar arithmetic, never as instants.
+export function localClock(timeZone?: string) {
   const formatter = new Intl.DateTimeFormat("en-US", {
-    ...(timeZone ? { timeZone } : {}),
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    weekday: "short",
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-    hourCycle: "h23",
+    timeZone: timeZone || undefined, year: "numeric", month: "2-digit", day: "2-digit",
+    weekday: "short", hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23",
   });
-  const parts = formatter.formatToParts(new Date(epochMs));
-  const pick = (t: string) => parts.find((p) => p.type === t)?.value || "0";
+  function read(ms: number) {
+    const p = Object.fromEntries(formatter.formatToParts(ms).map(({ type, value }) => [type, value]));
+    const midnight = Date.UTC(+p.year, +p.month - 1, +p.day);
+    const minuteOfDay = +p.hour * 60 + +p.minute;
+    return {
+      midnight, minuteOfDay, dayOfWeek: p.weekday,
+      localTimeText: `${p.year}-${p.month}-${p.day} ${p.hour}:${p.minute}`,
+      wallMs: midnight + minuteOfDay * 60_000 + +p.second * 1000,
+    };
+  }
+  function resolve(wallMs: number) {
+    let guess = wallMs;
+    for (let i = 0; i < 4; i++) {
+      const offset = read(guess).wallMs - wallMs;
+      if (!offset) break;
+      guess -= offset;
+    }
+    return guess;
+  }
+  return { read, resolve };
+}
+
+export function getLocalTimeParts(nowMs: number, timeZone?: string) {
+  const clock = localClock(timeZone);
+  const { minuteOfDay, localTimeText, dayOfWeek, midnight } = clock.read(nowMs);
+  // Resolve *both* midnights: the elapsed local day can have 23 or 25 hours.
   return {
-    year: Number.parseInt(pick("year"), 10),
-    month: Number.parseInt(pick("month"), 10),
-    day: Number.parseInt(pick("day"), 10),
-    hour: Number.parseInt(pick("hour"), 10) % 24,
-    minute: Number.parseInt(pick("minute"), 10),
-    second: Number.parseInt(pick("second"), 10),
-    dayOfWeek: pick("weekday"),
+    minuteOfDay, localTimeText, dayOfWeek,
+    dayStartMs: clock.resolve(midnight),
+    dayEndMs: clock.resolve(midnight + 86_400_000),
   };
 }
 
-/**
- * Resolves the exact UTC epoch millisecond of local wall-clock `00:00:00` on `(year, month, day)`
- * in `timeZone`, accurately handling spring-forward (23h) and fall-back (25h) DST transitions.
- */
-function resolveLocalMidnightUtcMs(
-  year: number,
-  month: number,
-  day: number,
-  timeZone?: string,
-): number {
-  const targetUtcAsWall = Date.UTC(year, month - 1, day, 0, 0, 0, 0);
-  // Start with UTC wall guess and refine by comparing observed wall-clock vs target wall-clock.
-  let guess = targetUtcAsWall;
-  for (let i = 0; i < 4; i++) {
-    const obs = formatZonedComponents(guess, timeZone);
-    const obsAsUtc = Date.UTC(obs.year, obs.month - 1, obs.day, obs.hour, obs.minute, obs.second, 0);
-    const diffMs = obsAsUtc - targetUtcAsWall;
-    if (diffMs === 0) break;
-    guess -= diffMs;
-  }
-  return guess;
-}
-
-/**
- * Computes local time fields and exact DST-safe `[dayStartMs, dayEndMs)` boundaries.
- */
-export function getLocalTimeParts(
-  nowMs: number,
-  timeZone?: string,
-): {
-  minuteOfDay: number;
-  localTimeText: string;
-  dayOfWeek: string;
-  dayStartMs: number;
-  dayEndMs: number;
-} {
-  const comp = formatZonedComponents(nowMs, timeZone);
-  const minuteOfDay = comp.hour * 60 + comp.minute;
-  const localTimeText = `${comp.year}-${String(comp.month).padStart(2, "0")}-${String(comp.day).padStart(2, "0")} ${String(comp.hour).padStart(2, "0")}:${String(comp.minute).padStart(2, "0")}`;
-  const dayStartMs = resolveLocalMidnightUtcMs(comp.year, comp.month, comp.day, timeZone);
-  // Advance calendar date by 1 day using UTC date arithmetic (handles month/year rollover cleanly)
-  const nextDate = new Date(Date.UTC(comp.year, comp.month - 1, comp.day + 1));
-  const dayEndMs = resolveLocalMidnightUtcMs(
-    nextDate.getUTCFullYear(),
-    nextDate.getUTCMonth() + 1,
-    nextDate.getUTCDate(),
-    timeZone,
-  );
-  return { minuteOfDay, localTimeText, dayOfWeek: comp.dayOfWeek, dayStartMs, dayEndMs };
-}
-
-export function isMinuteInQuietHours(
-  minuteOfDay: number,
-  startMinute: number,
-  endMinute: number,
-): boolean {
-  if (startMinute === endMinute) return false;
-  if (startMinute < endMinute) {
-    return minuteOfDay >= startMinute && minuteOfDay < endMinute;
-  }
-  // Wraps across midnight (e.g. 23:30 -> 08:30)
-  return minuteOfDay >= startMinute || minuteOfDay < endMinute;
+export function isMinuteInQuietHours(minute: number, start: number, end: number): boolean {
+  return start <= end ? minute >= start && minute < end : minute >= start || minute < end;
 }
 
 export interface QuietPolicyEvalInput {
@@ -177,138 +90,59 @@ export interface QuietPolicyEvalInput {
   policy?: Partial<QuietPolicyConfig>;
 }
 
+function allow(reason: string): QuietPolicyDecision {
+  return { allow: true, action: "deliver", reason };
+}
+
+function defer(reason: string, nextAllowedAtMs?: number): QuietPolicyDecision {
+  const decision: QuietPolicyDecision = { allow: false, action: "record_as_diary_only", reason };
+  if (nextAllowedAtMs !== undefined) decision.nextAllowedAtMs = nextAllowedAtMs;
+  return decision;
+}
+
 export function evaluateQuietPolicy(input: QuietPolicyEvalInput): QuietPolicyDecision {
   const cfg = validateQuietPolicyConfig(input.policy);
-  const { scope, followUp, nowMs } = input;
-
-  // 1. Hard scope isolation: cross-scope violation is DROPPED (NEVER downgraded into target diary!).
+  const { scope, followUp, nowMs, sentTodayCount, lastSentAtMs, lastUserInboundAtMs } = input;
+  const { dailyProactiveCap: cap, maxConsecutiveUnanswered: max } = cfg;
   if (followUp && followUp.scope !== scope) {
-    return {
-      allow: false,
-      action: "drop",
-      reason: `scope_mismatch:${followUp.scope}->${scope}`,
-    };
+    return { allow: false, action: "drop", reason: `scope_mismatch:${followUp.scope}->${scope}` };
   }
+  if (cfg.mode === "advisory") return allow("advisory_mechanism_only");
 
-  // 1a. Advisory (mechanism-only) mode: provide facts to the companion instead of robotic hard blocks.
-  if (cfg.mode === "advisory") {
-    return {
-      allow: true,
-      action: "deliver",
-      reason: "advisory_mechanism_only",
-    };
-  }
-
-  // 1b. Explicit user/companion commitments bypass quiet hours and soft cooldown,
-  //     subject only to hard scope isolation (checked above) and a hard daily sanity ceiling.
+  // An explicit commitment may use a reserve, but cannot override a zero cap.
   if (input.commitment === true) {
-    // Preserve the legacy commitment reserve only for a configured positive cap.
-    const hardCap = cfg.dailyProactiveCap ? cfg.dailyProactiveCap + 2 : cfg.dailyProactiveCap;
-    if (hardCap !== undefined && input.sentTodayCount >= hardCap) {
-      return {
-        allow: false,
-        action: "record_as_diary_only",
-        reason: `commitment_cap_reached:${input.sentTodayCount}/${hardCap}`,
-      };
+    const limit = cap ? cap + 2 : cap;
+    return limit !== undefined && sentTodayCount >= limit
+      ? defer(`commitment_cap_reached:${sentTodayCount}/${limit}`)
+      : allow("allowed_commitment");
+  }
+
+  const { minuteOfDay } = localClock(cfg.timeZone).read(nowMs);
+  const elapsed = lastUserInboundAtMs === null ? Infinity : nowMs - lastUserInboundAtMs;
+  const grace = elapsed >= 0 && elapsed <= cfg.recentUserGraceMinutes * 60_000;
+  if (!grace && isMinuteInQuietHours(minuteOfDay, cfg.quietHoursStartMinute, cfg.quietHoursEndMinute)) {
+    return defer("quiet_hours");
+  }
+  if (cap !== undefined && sentTodayCount >= cap) return defer(`daily_cap_reached:${sentTodayCount}/${cap}`);
+
+  const unanswered = input.consecutiveUnansweredCount;
+  if (max !== undefined && unanswered >= max) {
+    const decay = Math.max(12, cfg.unansweredDecayHours ?? 24);
+    const base = Math.max(decay, cfg.nightlightIntervalHours ?? 48);
+    const wait = (unanswered === max ? decay : Math.min(72, base + (unanswered - max - 1) * 24)) * 3600_000;
+    if (lastSentAtMs !== null && nowMs - lastSentAtMs < wait) {
+      return defer(`unanswered_suppressed:${unanswered}/${max}`, lastSentAtMs + wait);
     }
-    return {
-      allow: true,
-      action: "deliver",
-      reason: "allowed_commitment",
-    };
+    return allow(unanswered === max ? "allowed_graceful_decay_checkin" : "allowed_nightlight_checkin");
   }
 
-  // 2. Quiet hours check (bypassed only if user messaged in this SAME scope within `[0, graceMs]`).
-  const { minuteOfDay } = getLocalTimeParts(nowMs, cfg.timeZone);
-  const inQuiet = isMinuteInQuietHours(
-    minuteOfDay,
-    cfg.quietHoursStartMinute,
-    cfg.quietHoursEndMinute,
-  );
-  const inboundElapsedMs =
-    input.lastUserInboundAtMs !== null ? nowMs - input.lastUserInboundAtMs : null;
-  const withinGrace =
-    inboundElapsedMs !== null &&
-    inboundElapsedMs >= 0 &&
-    inboundElapsedMs <= cfg.recentUserGraceMinutes * 60_000;
-
-  if (inQuiet && !withinGrace) {
-    return {
-      allow: false,
-      action: "record_as_diary_only",
-      reason: "quiet_hours",
-    };
-  }
-
-  // 3. Daily proactive cap (persona-wide across exact local calendar day).
-  if (cfg.dailyProactiveCap !== undefined && input.sentTodayCount >= cfg.dailyProactiveCap) {
-    return {
-      allow: false,
-      action: "record_as_diary_only",
-      reason: `daily_cap_reached:${input.sentTodayCount}/${cfg.dailyProactiveCap}`,
-    };
-  }
-
-  // 4. Consecutive unanswered graceful decay (NEVER permanently silences the companion for quiet users!).
-  // - At `maxConsecutiveUnanswered` (default 2): stop bothering for the rest of today, then unlock
-  //   one gentle zero-pressure check-in after `unansweredDecayHours` (default 24h).
-  // - At 3+: anneal to a gentle "nightlight" cadence (`nightlightIntervalHours` = 48h, capped at 72h)
-  //   so EMA never spams AND never fades out of an introverted user's life.
-  if (cfg.maxConsecutiveUnanswered !== undefined &&
-      input.consecutiveUnansweredCount >= cfg.maxConsecutiveUnanswered) {
-    const decayHours = Math.max(12, cfg.unansweredDecayHours ?? 24);
-    const nightlightBaseHours = Math.max(decayHours, cfg.nightlightIntervalHours ?? 48);
-    const overCount = input.consecutiveUnansweredCount - cfg.maxConsecutiveUnanswered;
-    const requiredWaitHours =
-      overCount === 0 ? decayHours : Math.min(72, nightlightBaseHours + (overCount - 1) * 24);
-    const requiredWaitMs = requiredWaitHours * 3600_000;
-    const elapsedSinceLastSendMs =
-      input.lastSentAtMs !== null ? nowMs - input.lastSentAtMs : Infinity;
-
-    if (elapsedSinceLastSendMs < requiredWaitMs) {
-      return {
-        allow: false,
-        action: "record_as_diary_only",
-        reason: `unanswered_suppressed:${input.consecutiveUnansweredCount}/${cfg.maxConsecutiveUnanswered}`,
-        ...(input.lastSentAtMs !== null
-          ? { nextAllowedAtMs: input.lastSentAtMs + requiredWaitMs }
-          : {}),
-      };
-    }
-
-    return {
-      allow: true,
-      action: "deliver",
-      reason: overCount === 0 ? "allowed_graceful_decay_checkin" : "allowed_nightlight_checkin",
-    };
-  }
-
-  // 5. Per-route minimum cooldown with exponential backoff (minCooldown * 2^unanswered).
-  // Exempt explicit promised follow-ups when the user has already replied after
-  // our last proactive send (`consecutiveUnansweredCount === 0` & user inbound > lastSentAtMs).
-  const isUserAwaitedPromise =
-    Boolean(followUp?.id) &&
-    input.consecutiveUnansweredCount === 0 &&
-    input.lastUserInboundAtMs !== null &&
-    (input.lastSentAtMs === null || input.lastUserInboundAtMs > input.lastSentAtMs);
-
-  if (cfg.minCooldownMinutes && input.lastSentAtMs !== null && !isUserAwaitedPromise) {
-    const backoffFactor = Math.pow(2, Math.max(0, input.consecutiveUnansweredCount));
-    const effectiveCooldownMs = cfg.minCooldownMinutes * 60_000 * backoffFactor;
-    const elapsedMs = nowMs - input.lastSentAtMs;
-    if (elapsedMs < effectiveCooldownMs) {
-      return {
-        allow: false,
-        action: "record_as_diary_only",
-        reason: `cooldown_active:${Math.ceil((effectiveCooldownMs - elapsedMs) / 60_000)}m_remaining`,
-        nextAllowedAtMs: input.lastSentAtMs + effectiveCooldownMs,
-      };
+  if (cfg.minCooldownMinutes && lastSentAtMs !== null) {
+    const awaited = followUp?.id && unanswered === 0 && lastUserInboundAtMs !== null && lastUserInboundAtMs > lastSentAtMs;
+    const cooldown = cfg.minCooldownMinutes * 60_000 * 2 ** Math.max(0, unanswered);
+    const remaining = cooldown - (nowMs - lastSentAtMs);
+    if (!awaited && remaining > 0) {
+      return defer(`cooldown_active:${Math.ceil(remaining / 60_000)}m_remaining`, lastSentAtMs + cooldown);
     }
   }
-
-  return {
-    allow: true,
-    action: "deliver",
-    reason: "allowed",
-  };
+  return allow("allowed");
 }

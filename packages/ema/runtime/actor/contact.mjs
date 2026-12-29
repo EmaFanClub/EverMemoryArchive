@@ -3,9 +3,14 @@ import { hd0Labels, hd0ContactFields, hd0PresenceCue, hd0Nearby as nearby } from
 import { exact, record, reject } from "../io.mjs";
 import { hd0CallDuringBackoff } from "../../src/worlds/hd0-view.ts";
 import { responses } from "../hd0/dwelling.mjs";
-import { LOCAL, number, reflection } from "./memory.mjs";
+import { copies } from "../../src/cognition/private-quote.ts";
+import { LOCAL, number } from "./journal.mjs";
 
 export const LEASE = 25, COOLDOWN = 45, VISIT_GAP = 15*60;
+
+export function copiesPrivate(text,q,note) {
+  return copies(text,[q.onMind,q.lines,q.items,q.book,q.previous,q.memories,q.review,q.events,note]);
+}
 
 // A line of speech is optional, independent of any gesture.
 export function publicLine(q,raw,note) {
@@ -14,7 +19,7 @@ export function publicLine(q,raw,note) {
       /[<>{}\[\]/*\x60]|https?:|www\.|@|\p{Nd}{6}/iu.test(raw)) return null;
   const text = raw.trim();
   if (!text || /^[（(]/u.test(text)) return null;
-  if ([...text].length >= 4 && reflection.copiesPrivate(text,q,note)) return null;
+  if ([...text].length >= 4 && copiesPrivate(text,q,note)) return null;
   return text;
 }
 

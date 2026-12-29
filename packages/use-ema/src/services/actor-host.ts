@@ -7,7 +7,7 @@ import { actorBinding, actorDigest, computeNextOrganicWakeDelayMs, loadEmaGlobal
   DEFAULT_PENGUIN_PROJECT_ID as project, type ActorBinding, type EmaGlobalConfig } from "@prism-shadow/EverMemoryArchive";
 import { readEpisodes, startActor, type ActorPort, type WorldObservation } from "../../../ema/runtime/actor/managed.mjs";
 import { leisureMeter, pricedModel } from "./budget-ledger.js";
-import { MemoryReaders } from "./memory-reader.js";
+import { defaultMemory, type Memory } from "./session-memory.js";
 import { activitySettings } from "./companion-lifecycle.js";
 import { ActorActions } from "./actor-actions.js";
 import { runObservation } from "./actor-runner.js";
@@ -28,7 +28,7 @@ export type ActorStatus = {
 };
 export type { ActorPort };
 export type Actors = Pick<ActorHost,"status"|"space"|"port"|"ownsClock"> &
-  Partial<Pick<ActorHost,"actions"|"readers"|"create"|"canEnrol"|"setEnabled"|"snapshot">>;
+  Partial<Pick<ActorHost,"actions"|"memory"|"create"|"canEnrol"|"setEnabled"|"snapshot">>;
 type Owner = { instance:string; enabled:boolean; resident?:string; version?:string };
 type Worker = { port:ActorPort; active(verified?:{ record:Owner; home:string }):boolean; stop(reason?: string): Promise<void> };
 type ActorSlot = { report: ActorStatus; transition?: Promise<void>; worker?: Worker };
@@ -51,16 +51,29 @@ const modelFailure = (err: unknown) => err instanceof Error &&
 // Keep the switch and the lifetime outside the exportable character package.
 export class ActorHost {
   readonly actions = new ActorActions();
-  readonly readers = new MemoryReaders();
+  private readonly memories = new Map<string, Memory>();
   private readonly slots = new Map<string, ActorSlot>();
   private readonly base: string;
   private readonly previous: string;
   private closed = false;
 
   constructor(private dataRoot: string, private cfg: EmaGlobalConfig, private openScene: OpenScene,
-              private world?: (method: string, path: string, body?: object) => Promise<unknown>) {
+              private world?: (method: string, path: string, body?: object) => Promise<unknown>,
+              private readonly createMemory: (id: string) => Memory = defaultMemory) {
     this.base = join(dirname(cfg.configPath),"actors");
     this.previous = join(dirname(cfg.configPath),"life");
+  }
+
+  // Keep the installation, not a turn's grants, archive or live handle.
+  memory(id: string): Memory {
+    if (this.closed || !SAFE_SEGMENT_RE.test(id)) throw Error("invalid_binding");
+    let memory = this.memories.get(id);
+    if (!memory) {
+      memory = this.createMemory(id);
+      if (!memory?.id || typeof memory.open !== "function") throw Error("invalid_binding");
+      this.memories.set(id, memory);
+    }
+    return memory;
   }
 
   port(id:string): ActorPort | undefined {
@@ -137,7 +150,8 @@ export class ActorHost {
         if (record.resident) residentFile(join(home, "writer.sqlite"));
         if (!readArchiveCheckpoint(home, grant.source)?.source) return;
       }
-      return { recorded: readEpisodes(home, grant, now), body: worker?.port.body() };
+      // A live body does not require reading any historical records.
+      return { get recorded() { return readEpisodes(home, grant, now); }, body: worker?.port.body() };
     } catch { return undefined; }
   };
 
@@ -236,6 +250,7 @@ export class ActorHost {
       if (!initial.enabled || this.closed) return;
       slot.report = { state: "starting" };
       const abort = new AbortController();
+      const memory = this.memory(id);
       const active: Worker["active"] = verified => {
         try {
           if (this.closed || abort.signal.aborted) return false;
@@ -281,7 +296,7 @@ export class ActorHost {
           if (abort.signal.aborted) return;
           abort.abort();
           void slot.worker?.stop(reason);
-        },this.openScene,channel,idleUntil);
+        },this.openScene,channel,idleUntil,memory.autonomous ?? null);
       let closeRoom: (() => Promise<void>) | undefined;
       let stopping: Promise<void> | undefined;
       const stop = (reason = "disconnected") => stopping ??= (async () => {
@@ -308,11 +323,13 @@ export class ActorHost {
   async dispose() {
     this.closed = true;
     this.actions.dispose();
-    const readers = this.readers.dispose();
-    try {
-      const slots = [...this.slots.values()];
-      await Promise.all(slots.map(slot => slot.transition));
-      await Promise.all(slots.map(slot => slot.worker?.stop()));
-    } finally { await readers; }
+    const closing = [...new Set(this.memories.values())].map(async memory => memory.dispose?.());
+    this.memories.clear();
+    for (const slot of this.slots.values()) {
+      closing.push(Promise.resolve(slot.transition).then(() => slot.worker?.stop()));
+    }
+    // Don't close the ledgers while another actor is still accounting for a request.
+    const failed = (await Promise.allSettled(closing)).find(r => r.status === "rejected");
+    if (failed) throw failed.reason;
   }
 }

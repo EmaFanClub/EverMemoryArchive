@@ -8,7 +8,7 @@ import type { EmaAgentConfig, GeneratedAgentPrompt } from "../types.js";
 export const ACTOR_TOOLS = {
   post: "想说给对方听，用 mcp__ema__post({to, messages})。从本轮给出的 to 里选，没给就不发。messages 是正文数组。最后的普通文字只留给自己。",
   act: "要行动，用 mcp__ema__act({choice})。从眼前的选项中选，现场变化后用新引用，以回执为准。",
-  recall: "想核对旧事，用 mcp__ema__recall({from, query})。from 取本轮给出的记忆来源，query 填关键词或一小段原话。摘要不是原话。",
+  recall: "本轮有记忆来源 from 时，可用 mcp__ema__recall({from, query}) 核对旧事。query 填关键词或一小段原话。摘要不是原话。",
 } as const;
 
 export const DEFAULT_EMA_CONFIG: EmaAgentConfig = {

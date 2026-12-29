@@ -2,10 +2,23 @@ import { closeSync, openSync, linkSync, unlinkSync, readdirSync } from "node:fs"
 import { join, resolve, basename } from "node:path";
 import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
-import type { ActorMessage } from "./cognition/actor-memory.js";
 import type { ActorSession } from "./cognition/actor-session.js";
 
 export const ACTOR_STORE_FILE = "actor.sqlite";
+
+export interface ActorMessage {
+  /** One-based start of the committed batch. An independent ACK has no pair. */
+  actorTurn?: number;
+  os?: string;
+  role: "user" | "companion";
+  speaker: string;
+  world?: string;
+  channel?: string;
+  text: string;
+  at: string;
+  senderName?: string;
+  senderId?: string;
+}
 
 export interface ActorStoreMeta {
   personaId: string;
@@ -190,12 +203,13 @@ function makeReader(stream: typeof historyWindow, Failure: typeof ActorStoreErro
     } finally { fs.closeSync(fd); }
   }
   function state(db: DatabaseSync, dir: string, instance: string): State {
-    const info = db.prepare("SELECT persona,instance,meta,n FROM metadata WHERE id=1").get();
+    const info = db.prepare(`SELECT persona,instance,meta,n,
+      (SELECT coalesce(max(seq)+1,0) FROM messages) AS size,
+      (SELECT count(*) FROM sqlite_schema WHERE type='table' AND name IN ('messages','receipts')) AS tables
+      FROM metadata WHERE id=1`).get();
     if (!info || info.persona !== basename(dir) || !Number.isSafeInteger(info.n) ||
         db.prepare("PRAGMA user_version").get()?.user_version !== 1 ||
-        db.prepare("SELECT count(*) AS n FROM sqlite_schema WHERE type='table' AND name IN ('messages','receipts')").get()?.n !== 2 ||
-        db.prepare("SELECT coalesce(max(seq)+1,0) AS n FROM messages").get()?.n !== info.n ||
-        (info.meta === null && info.n !== 0)) throw new Failure("damaged");
+        info.tables !== 2 || info.size !== info.n || (info.meta === null && info.n !== 0)) throw new Failure("damaged");
     if (info.instance !== instance) throw new Failure("changed");
     const meta = info.meta === null ? undefined : parseMeta(JSON.parse(String(info.meta)),dir);
     return {meta, count:info.n as number};
@@ -209,23 +223,28 @@ function makeReader(stream: typeof historyWindow, Failure: typeof ActorStoreErro
     }
     if (from <= count && pos !== count) throw new Failure("damaged");
   }
-  function open<T>(dir: string, instance: string, query: (db:DatabaseSync, info:State)=>T, fallback:()=>T): T {
-    const path = join(dir,filename);
-    if (!database(path)) return fallback();
+  function readOnly<T>(path: string, visit: (db:DatabaseSync)=>T) {
     const db = new DatabaseSync(path,{readOnly:true,timeout:500});
     try {
       db.exec("PRAGMA trusted_schema=OFF; BEGIN");
-      return query(db,state(db,dir,instance));
+      return visit(db);
     } finally { db.close(); }
   }
-  function scan(directory: string, visit?: Visit, from = 0) {
+  function open<T>(dir:string, expected:string|undefined, query:(db:DatabaseSync,info:State)=>T, fallback:()=>T) {
+    return check(()=>{
+      const instance = owner(dir), path = join(dir,filename);
+      if (expected!==undefined && instance!==expected) throw new Failure("changed");
+      return database(path) ? readOnly(path,db=>query(db,state(db,dir,instance))) : fallback();
+    });
+  }
+  function scan(directory:string, visit?:Visit, from=0, expected?:string) {
     const dir = resolve(directory);
-    return check(()=>open(dir, owner(dir), (db,info) => {
+    return open(dir,expected,(db,info)=>{
       if (visit) rows(db,from,info.count,visit);
       return info.meta;
-    }, ()=>legacy(dir,visit,from).meta));
+    },()=>legacy(dir,visit,from).meta);
   }
-  return { check, present, readJSON, owner, database, message, legacy, state, rows, open, scan };
+  return { check, present, readJSON, owner, database, message, legacy, state, rows, readOnly, open, scan };
 }
 
 const reader = makeReader(historyWindow,ActorStoreError,ACTOR_STORE_FILE);
@@ -249,17 +268,13 @@ function oldReceipts(directory: string, visit: (key: string, row: Receipt) => vo
   const dir = join(directory,".turns"), path = join(dir,"receipts.sqlite");
   if (!reader.present(dir,true)) return;
   if (key && !hex.test(key)) throw new ActorStoreError("damaged");
-  if (reader.database(path)) {
-    const db = new DatabaseSync(path,{readOnly:true,timeout:500});
-    try {
-      db.exec("PRAGMA trusted_schema=OFF");
-      const query = db.prepare("SELECT key,fp,phase,at FROM receipts" + (key ? " WHERE key=?" : ""));
-      for (const row of query.iterate(...(key ? [key] : []))) {
-        const id = String(row.key);
-        visit(id,entry(id,row));
-      }
-    } finally { db.close(); }
-  }
+  if (reader.database(path)) reader.readOnly(path,db=>{
+    const sql = "SELECT key,fp,phase,at FROM receipts" + (key ? " WHERE key=?" : "");
+    for (const row of db.prepare(sql).iterate(...(key ? [key] : []))) {
+      const id = String(row.key);
+      visit(id,entry(id,row));
+    }
+  });
   for (const id of key ? [key] : readdirSync(dir)) {
     if (!hex.test(id)) continue;
     const file = join(dir,id);
@@ -293,9 +308,9 @@ function install(directory:string, file:string, instance:string) {
           id TEXT AS (json_extract(body,'$.id')) VIRTUAL);
         CREATE INDEX by_message_id ON messages(id);
         CREATE TABLE receipts(key TEXT PRIMARY KEY,fp TEXT NOT NULL,phase TEXT NOT NULL,at INTEGER NOT NULL) WITHOUT ROWID;`);
-      db.prepare("INSERT INTO metadata VALUES(1,?,?,NULL,0)").run(basename(directory),instance);
       const {meta,count} = reader.legacy(directory,insertRows(db));
-      if (meta) saveMeta(db,meta,count);
+      db.prepare("INSERT INTO metadata VALUES(1,?,?,?,?)")
+        .run(basename(directory),instance,meta ? JSON.stringify(meta) : null,count);
       const put = db.prepare(`INSERT INTO receipts VALUES(?,?,?,?) ON CONFLICT(key) DO UPDATE SET
         phase=excluded.phase,at=excluded.at WHERE receipts.fp=excluded.fp`);
       oldReceipts(directory,(key,{fp,phase,at})=>{
@@ -378,10 +393,7 @@ export class ActorStore<M extends ActorStoreMessage = ActorStoreMessage> {
   }
 
   private query<T>(read:(db: DatabaseSync,info:State)=>T, legacy:()=>T) {
-    return reader.check(()=>{
-      this.verify();
-      return reader.open(this.directory,this.instance,read,legacy);
-    });
+    return reader.open(this.directory,this.instance,read,legacy);
   }
   private transact<T>(write:(db:DatabaseSync,state:State)=>T, beforeInstall?:()=>T|undefined):T {
     return reader.check(()=>{
@@ -415,8 +427,7 @@ export class ActorStore<M extends ActorStoreMessage = ActorStoreMessage> {
   }
 
   scan(visit?:(message:M,index:number)=>unknown, from=0):ActorStoreMeta|undefined {
-    reader.check(()=>this.verify());
-    const meta = reader.scan(this.directory,visit as Visit,from);
+    const meta = reader.scan(this.directory,visit as Visit,from,this.instance);
     return meta && this.bind(meta);
   }
   head() { return this.scan(); }

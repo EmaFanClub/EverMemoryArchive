@@ -1,60 +1,33 @@
-import type {
-  EpochMemoryIndexItem,
-  LiveConversationTurn,
-  LlmCallMetrics,
-  MemoryItem,
-  SceneMemoryIndexItem,
-} from "../cognition/types.js";
+import type { EpochMemoryIndexItem, LiveConversationTurn, LlmCallMetrics, SceneMemoryIndexItem } from "../cognition/types.js";
 import { liveItem } from "../cognition/turn-evidence.js";
 import { formatMemoryIndexMarkdown } from "../cognition/persona-mutator.js";
 import type { ColdArchiveEntry } from "../compaction/archive-store.js";
 
-export const DEFAULT_D1_MAX_INDEX_BYTES = 32 * 1024; // 32 KB trigger threshold
-export const DEFAULT_D1_TARGET_INDEX_BYTES = 24 * 1024; // 24 KB compression target
+export const DEFAULT_D1_MAX_INDEX_BYTES = 32 * 1024;
+export const DEFAULT_D1_TARGET_INDEX_BYTES = 24 * 1024;
 
-/**
- * Measures the exact UTF-8 byte size of the rendered Memory Index Markdown block.
- */
-export function measureMemoryIndexBytes(
-  memoryIndex: SceneMemoryIndexItem[],
-  l1MemoryIndex: EpochMemoryIndexItem[] = [],
-): number {
-  const rendered = formatMemoryIndexMarkdown(memoryIndex, l1MemoryIndex);
-  return Buffer.byteLength(rendered, "utf8");
+export function measureMemoryIndexBytes(scenes: SceneMemoryIndexItem[], epochs: EpochMemoryIndexItem[] = []) {
+  return Buffer.byteLength(formatMemoryIndexMarkdown(scenes, epochs));
 }
 
-// ---------------------------------------------------------------------------
-// Pluggable Module Contracts (Step 1 -> Step 2 / RFC-0009 ready)
-// ---------------------------------------------------------------------------
-
-/**
- * Selects past archived session trajectories for D_1 forgetting verification.
- * Step 1 default: `RandomTrajectorySelector`. Step 2+: swap for weighted tuner `W_k` selector.
- */
 export interface DreamSampleSelector {
   readonly id: string;
-  select(archiveRecords: ReadonlyArray<ColdArchiveEntry>, sampleCount: number): ColdArchiveEntry[];
+  select(records: readonly ColdArchiveEntry[], count: number): ColdArchiveEntry[];
 }
 
 export class RandomTrajectorySelector implements DreamSampleSelector {
-  public readonly id = "random-trajectory-selector";
+  readonly id = "random-trajectory-selector";
   private readonly rng: () => number;
+  constructor(rng = Math.random) { this.rng = rng; }
 
-  constructor(rng: () => number = Math.random) {
-    this.rng = rng;
-  }
-
-  select(archiveRecords: ReadonlyArray<ColdArchiveEntry>, sampleCount: number): ColdArchiveEntry[] {
-    if (archiveRecords.length === 0 || sampleCount <= 0) return [];
-    const copy = [...archiveRecords];
-    const limit = Math.min(sampleCount, copy.length);
-    for (let i = 0; i < limit; i++) {
+  select(records: readonly ColdArchiveEntry[], count: number) {
+    const copy = [...records];
+    const n = Math.max(0, Math.min(count, copy.length));
+    for (let i = 0; i < n; i++) {
       const j = i + Math.floor(this.rng() * (copy.length - i));
-      const tmp = copy[i];
-      copy[i] = copy[j];
-      copy[j] = tmp;
+      [copy[i], copy[j]] = [copy[j], copy[i]];
     }
-    return copy.slice(0, limit);
+    return copy.slice(0, n);
   }
 }
 
@@ -74,7 +47,6 @@ export interface ForgettingEvalResult {
   forgottenCount: number;
   avgScore: number;
   passed: boolean;
-  /** True when empty archive, malformed JSON, or incomplete 1:1 coverage prevented a valid verdict. */
   inconclusive: boolean;
   inconclusiveReason?: string;
   verdicts: ForgettingVerdictItem[];
@@ -82,23 +54,15 @@ export interface ForgettingEvalResult {
   metrics: LlmCallMetrics;
 }
 
-/**
- * Evaluates whether a candidate compressed Memory Index has forgotten facts from sampled past
- * session trajectories. Enforces blind reader isolation (neutral agent seeing only candidate index).
- */
 export interface DreamForgettingTeacher {
   readonly id: string;
-  evaluateForgetting(params: {
+  evaluateForgetting(input: {
     candidateIndexMarkdown: string;
-    sampledTrajectories: ReadonlyArray<ColdArchiveEntry>;
+    sampledTrajectories: readonly ColdArchiveEntry[];
     targetCharacter: string;
     passMinScore?: number;
   }): Promise<ForgettingEvalResult>;
 }
-
-// ---------------------------------------------------------------------------
-// Pure Structural Migration Verifier (Closed L0/L1 Provenance Gate)
-// ---------------------------------------------------------------------------
 
 export interface IndexMigrationPlan {
   valid: boolean;
@@ -114,40 +78,21 @@ export interface EmaMicroDreamConfig {
   targetCharacter: string;
   protagonistCharacter?: string;
   companionAgentId: string;
-  /** Neutral stateless agent ID for Blind Reader & Teacher (default: "default_agent"). */
   evaluatorAgentId?: string;
   archiveDbPath: string;
   statePath: string;
   appDataDir?: string;
-  /** Optional path to persona.toml so AGENTS.md sync refreshes immutable speech style anchors. */
   personaTomlPath?: string;
   syncAgentOnDisk?: boolean;
-  /**
-   * Standalone archive sync. Live Actor turns project their own memory without an idle prefix rewrite.
-   * - `"on_idle_or_d1"` (default): D_0 persists state without busting active chat KV cache;
-   *   `AGENTS.md` is flushed on idle timer or immediately after an accepted D_1 compression.
-   * - `"immediate"`: overwrite `AGENTS.md` after every D_0 run.
-   */
+  /** Live Actor turns normally project their own index, not a rewritten identity. */
   syncAgentsPolicy?: "immediate" | "on_idle_or_d1";
-  /** Trigger D_1 when rendered Memory Index UTF-8 bytes exceed this limit (default: 32 KB). */
   maxIndexBytes?: number;
-  /** Target UTF-8 byte ceiling for D_1 compression (default: 24 KB). */
   targetIndexBytes?: number;
-  /** Maximum compression attempts in D_1 (default: 4). */
   d1MaxAttempts?: number;
-  /** Number of archived session trajectories sampled once per D_1 run (default: 5). */
   d1SampleCount?: number;
-  /** Minimum average Fact-Teacher score for D_1 acceptance (default: 80). */
   d1PassMinScore?: number;
-  /** Model override for single-model D_0 / D_1 (falls back to agent default if omitted). */
-  model?: {
-    provider?: string;
-    modelId?: string;
-    thinkingLevel?: "low" | "medium" | "high" | "xhigh" | "max";
-  };
-  /** Optional model override specifically for incremental D_0 (e.g. `penguin-go` / `gemini-3.8-flash`). */
+  model?: Pick<import("../cognition/llm-client.js").LlmCallOptions, "provider" | "modelId" | "thinkingLevel">;
   d0Model?: EmaMicroDreamConfig["model"];
-  /** Pluggable modules (RFC-0009 ready). */
   selector?: DreamSampleSelector;
   teacher?: DreamForgettingTeacher;
 }
@@ -193,17 +138,12 @@ export interface CompressionDreamD1Result {
   metrics: LlmCallMetrics;
 }
 
-export function turnsToMemoryItems(sceneId: string, turns: LiveConversationTurn[]): MemoryItem[] {
-  return turns.map((t, idx) => liveItem(
-    sceneId, turns, idx, `[${t.timestamp} | ${t.channel} | ${t.sender}] ${t.inputText}`,
-  ));
+export function turnsToMemoryItems(sceneId: string, turns: LiveConversationTurn[]) {
+  return turns.map((t, i) => liveItem(sceneId, turns, i, `[${t.timestamp} | ${t.channel} | ${t.sender}] ${t.inputText}`));
 }
 
-export function formatTurnsSnippet(turns: LiveConversationTurn[]): string {
-  return turns
-    .map(
-      (t) =>
-        `- [${t.turnId} | ${t.timestamp} | ${t.channel} | ${t.sender}] Input: ${t.inputText} => OS: ${t.latentOS || "(未记录)"} => Action: ${t.actionText}`,
-    )
-    .join("\n");
+export function formatTurnsSnippet(turns: LiveConversationTurn[]) {
+  return turns.map(t =>
+    `- [${t.turnId} | ${t.timestamp} | ${t.channel} | ${t.sender}] Input: ${t.inputText} => OS: ${t.latentOS || "(未记录)"} => Action: ${t.actionText}`
+  ).join("\n");
 }

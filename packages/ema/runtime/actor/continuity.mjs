@@ -1,7 +1,7 @@
 // Only the live actor can supply a body. Historical facts come from its journal.
 import {lstatSync} from "node:fs";
 import {join} from "node:path";
-import {prepareEpisodes} from "../../src/cognition/continuous-memory.ts";
+import {CONTINUOUS_WINDOW_MS,prepareEpisodes} from "../../src/cognition/continuous-memory.ts";
 import {digest,owned} from "../io.mjs";
 import {live,view} from "../hd0/device.mjs";
 import {NAME,readJournal,recent} from "./journal.mjs";
@@ -71,6 +71,14 @@ export function body(l,seconds){
   if(!job&&l.activity==="reading"&&l.lost==null){
     Object.assign(current,{book:clip(l.r.book.title,64),page:l.r.cursor.number});
   }
+  const device=deviceView(l,now);
+  if(device?.via==="phone")current.phone="hand";
+  return {v:1,actor,source,space,at:now,current,
+    media:l.pause||l.delivery?[]:[...l.view.media],...(device&&{device:{...device}}),
+    events:l.memory?.events?.(now)??[]};
+}
+
+export function eventsOf(l,now){
   const events=(l.history??[]).slice(-4).map(e=>({
     at:Math.trunc(e.at*1000),kind:"activity",text:clip(e.what,108)
   }));
@@ -90,11 +98,7 @@ export function body(l,seconds){
       text:"收到来信后，我在睡眠中短暂醒来，自动拿起手机查看。"+receipt+"。"});
   }
   for(const {at,text} of l.displayed??[])events.push({at,kind:"displayed",text});
-  const device=deviceView(l,now);
-  if(device?.via==="phone")current.phone="hand";
-  return {v:1,actor,source,space,at:now,current,
-    media:l.pause||l.delivery?[]:[...l.view.media],...(device&&{device:{...device}}),
-    events:events.filter(e=>now-86400000<=e.at&&e.at<=now)};
+  return events.filter(e=>now-86400000<=e.at&&e.at<=now);
 }
 
 // An applied command need not begin a new activity. Keep the episode names
@@ -137,8 +141,9 @@ export function readEpisodes(home,binding,nowMs){
     if(process.platform==="win32" ? !lstatSync(home).isDirectory() :
        !owned(home,true)||!owned(join(home,NAME),false,null))return;
     const scope={actor,space,source};
+    const now=Math.trunc(nowMs/1000);
     return readJournal(home,0,db=>
-      prepareEpisodes(episodes(recent(db,Math.trunc(nowMs/1000)),scope),scope,nowMs));
+      prepareEpisodes(episodes(recent(db,now,now-CONTINUOUS_WINDOW_MS/1000),scope),scope,nowMs));
   } catch { /* A missing or busy journal must not block the live view. */ }
 }
 

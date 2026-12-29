@@ -2,8 +2,8 @@ import {it,expect} from "vitest";
 import {mkdtempSync,writeFileSync,mkdirSync,rmSync} from "node:fs";
 import {join} from "node:path";
 import {tmpdir} from "node:os";
-import {actorDigest,actorBinding,actorFrame,actorProjection,sharedRoute} from "@prism-shadow/EverMemoryArchive";
-import {contactFor,encounter} from "../src/services/shared-turn.js";
+import {actorDigest,actorBinding,actorFrame,actorProjection,contactGrant,sharedRoute} from "@prism-shadow/EverMemoryArchive";
+import {contactFor,contactTurn,encounter} from "../src/services/shared-turn.js";
 const channel="qqbot:group:groupLink",who="demo";
 const config:any={activities:{personas:{[who]:{channelId:channel,world:"qqbot",allowRouteDrift:false}}},
  world:{bindings:{qqbot:who},qqbot:{defaultPersona:who,appId:"example",observerBotUserId:"system",
@@ -24,9 +24,12 @@ it("same existing conversation: ACK-only invitation, observer reply, arrival, re
      writeFileSync(join(store,name+".json"),JSON.stringify(data),{mode:0o600});
    }
    const binding=actorBinding(dir,"p","studio:chat")!;
+   expect(contactGrant(binding,{...grant,since:at,route:""},{...route,people:[]},at)).toBeUndefined();
+   expect(contactGrant(binding,{...grant,since:at,route:sharedRoute(route)},route,NaN)).toBeUndefined();
    const view=()=>actorProjection(actorFrame(binding,Date.now()),"arrival");
    let i=0;
-   const event=(sender?:string,preview=false)=>encounter(dir,"p",who,config,"qqbot",channel,Date.now(),sender?[{id:"id"+(++i),sender:{id:sender,name:"same"},timestamp:Date.now(),world:"qqbot",partId:channel,content:"虚构答复"}]:[],preview);
+   const event=(sender?:string,preview=false)=>encounter.remote(contactTurn(dir,"p",who,config,"qqbot",channel,Date.now(),
+     sender?[{id:"id"+(++i),sender:{id:sender,name:"same"},timestamp:Date.now(),world:"qqbot",partId:channel,content:"虚构答复"}]:[],preview));
    const receipt={world:"qqbot",channel,messageId:"receipt",text:"晚上一起读书吗？"};
    const invite=(posts:typeof receipt[])=>{
       const turn=event();

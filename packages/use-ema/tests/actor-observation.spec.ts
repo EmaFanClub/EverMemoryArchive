@@ -12,7 +12,7 @@ import { createUseEmaRoutes } from "../src/routes.js";
 import { pairedRoom, RoomProcess } from "../src/children.js";
 import { WorldProcess } from "../src/world-client.js";
 import {
-  actorBinding, actorDigest, type ActorBinding, DEFAULT_ACTOR_CONTEXT_BYTES, emptyMetrics, ensureEmaGlobalConfig, loadOrCreateCognitiveState,
+  actorBinding, actorDigest, actorEvidence, type ActorBinding, DEFAULT_ACTOR_CONTEXT_BYTES, emptyMetrics, ensureEmaGlobalConfig, loadOrCreateCognitiveState,
   parseSessionTraceTurns, PenguinServerLLMClient, readArchiveCheckpoint, sceneWindow, sharedRoute, SimpleEmaInputBatcher,
 } from "@prism-shadow/EverMemoryArchive";
 import { createPersona, updatePersonaProfile } from "../src/services/persona-store.js";
@@ -24,7 +24,8 @@ import { openScene } from "./hd0.js";
 import { actorCall, actorTools } from "./actor-tools.js";
 import { ActorActions } from "../src/services/actor-actions.js";
 import { runForeground, runObservation } from "../src/services/actor-runner.js";
-import { MemoryReaders } from "../src/services/memory-reader.js";
+import { memoryReader, MemoryReaders } from "../src/services/memory-reader.js";
+import { localMemory, noMemory, withReaders } from "../src/services/session-memory.js";
 import { assembleActorTurn, resolveActorContext } from "../src/services/actor-context.js";
 import { dispatchWorldIdleWakeupToAgentSession, dispatchWorldInputToAgentSession, receivedMessage } from "../src/services/world-dispatch.js";
 import { chatStore, enqueueCompanionTurn, getPersonaChatState, prepareWorldDelivery, resetPersonaChatState } from "../src/services/chat-session.js";
@@ -72,7 +73,8 @@ function fixture(missing = false, at = new Date().toISOString()) {
   let stream!: ReadableStreamDefaultController<Uint8Array>, created = 0, mode = "read-only";
   const actions=new ActorActions(), act=vi.fn(async (_key:string)=>({stage:"completed"}));
   const state=join(home,"state");
-  const actors={actions,readers:new MemoryReaders(),port:()=>undefined, ownsClock:()=>true,space:()=>home,
+  const readers=new MemoryReaders(), memory=withReaders(readers);
+  const actors={actions,memory:()=>memory,port:()=>undefined, ownsClock:()=>true,space:()=>home,
     status:()=>({state:"online" as "online"|"paused"}),
     snapshot:(binding:ActorBinding,now:number)=>({recorded:readEpisodes(state,binding,now),body:control.body})};
   const policies:string[]=[], approvals:string[]=[];
@@ -172,7 +174,7 @@ function fixture(missing = false, at = new Date().toISOString()) {
     return startActor(state,binding,async()=>({speech:""}),()=>true,()=>{},
       reason=>{throw Error(reason)},openScene,null,now=>now+600);
   }
-  return {owner,actions,control,act,devicePost,recipient,policies,approvals,emit,usage,tick,inbound,studio,tasks,chat,dir,cfg,events,space,grant,
+  return {owner,actions,control,act,devicePost,recipient,policies,approvals,emit,usage,tick,inbound,studio,tasks,chat,dir,cfg,events,space,grant,readers,
     openActor,state,
     options,context,visit,postOnAccept,expectNoDelivery,tools,sent,alone,mode:()=>mode,created:()=>created};
 }
@@ -923,8 +925,7 @@ it.each(["warm","404","disconnect"])("starts one association on accepted Attenti
 });
 
 it.each([[false,false],[true,false],[false,true],[true,true],["dropped",true]] as const)("sends a record once per handle (lost=%s, overflow=%s)",async(missing,overflow)=>{
-  const {f,pick,model,input,context,observe,charge}=memoryFixture(missing===true,overflow,40);
-  expect((await context()).readMemory).toBeDefined();
+  const {f,pick,model,input,observe,charge}=memoryFixture(missing===true,overflow,40);
   f.control.reply="private-draft";
   const reply="我去看车票。".repeat(missing==="dropped"?200:1);
   f.postOnAccept(reply);
@@ -1067,7 +1068,7 @@ it.each(["queued","ready","empty","join","busy","expired","expiring"])("prioriti
   const next=enqueueCompanionTurn(id,async()=>{
     const ctx=await context(),audience={world,channel};
     const frame=assembleActorTurn(f.owner.role,ctx.projectId,"message",Date.now(),
-      {root:home,log:ctx.chat,audience,ceiling:6144})!;
+      {...ctx.installation(),log:ctx.chat,audience,ceiling:6144})!;
     const batch=mode==="queued" ? [{...input,id:"schedule",content:"列车时刻表。".repeat(200)},question] : [question];
     const turn=await runForeground(ctx,{frame,audience,batch,prompt:question.content});
     turn.commit(chat=>chat.messages.push(...batch.map(m=>receivedMessage(m,Date.now()))));
@@ -1095,7 +1096,7 @@ it.each(["queued","ready","empty","join","busy","expired","expiring"])("prioriti
     if(background){
       expect(charge()?.count).toBe(1);
       let closed=false;
-      closing=f.owner.actors.readers.dispose().then(()=>{closed=true;});
+      closing=f.readers.dispose().then(()=>{closed=true;});
       await nextTurn();
       expect(closed).toBe(false);
     }
@@ -1166,8 +1167,9 @@ it.each([true,false])("keeps the earlier of two predictions in spare space only 
     await vi.waitFor(()=>expect(pick).toHaveBeenCalledTimes(2));
     // A is ready, B still running. The fallback for an empty answer is B
     // alone; promoting A too would let a cold rebuild evict another line.
-    const {readMemory,chat}=await context();
-    const current=readMemory!(chat,Date.now(),{world,channel},[input],300,chat.actorSession,()=>{});
+    const {chat,provider,modelId}=await context();
+    const read=memoryReader(f.readers,home,f.cfg,id,provider,modelId,chatStore(f.owner.role).instance);
+    const current=read(actorEvidence(chat,id,Date.now(),{world,channel}),[input],300,chat.actorSession,()=>{});
     await vi.waitFor(()=>expect(pick).toHaveBeenCalledTimes(3));
     b.resolve();
     const dream=(await current)?.dream;
@@ -1185,7 +1187,7 @@ it("closes both concurrent reads before retiring the ledger, without submitting 
   let closed=false,closing:Promise<void>|undefined;
   try{
     await vi.waitFor(()=>expect(pick).toHaveBeenCalledTimes(2));
-    closing=f.owner.actors.readers.dispose().then(()=>{closed=true;});
+    closing=f.readers.dispose().then(()=>{closed=true;});
     expect(pick.mock.calls.every(([req])=>req.signal?.aborted)).toBe(true);
     first.resolve();
     await vi.waitFor(()=>expect(charge()?.count).toBe(1));
@@ -1335,7 +1337,7 @@ it.each(["revoke","session","dispose"])("does not carry a late prediction past %
       const signal=pick.mock.calls[0][0].signal!;
       expect(signal.aborted).toBe(false);
       let disposed=false;
-      closing=f.owner.actors.readers.dispose().then(()=>{disposed=true;});
+      closing=f.readers.dispose().then(()=>{disposed=true;});
       await vi.waitFor(()=>expect(signal.aborted).toBe(true));
       await nextTurn();
       expect(disposed).toBe(false); // The final usage callback still belongs to this host.
@@ -1828,8 +1830,9 @@ it("carries both late QQ receipts once before filling the warm window with older
   expect(f.tasks.slice(1).map(t=>words.map(w=>t.text.split(w).length-1))).toEqual([[1,1],[0,0]]);
 });
 
-it.each(["scene","chat"])("keeps %s private across a resumed observation",async kind=>{
+it.each(["scene","chat","nop"])("keeps %s private across a resumed observation",async kind=>{
   const f=fixture(), line=kind==="scene"?"private-sentinel":"earlier-private-reply";
+  if (kind==="nop") f.owner.actors.memory=noMemory;
   await f.studio(kind==="scene"?"茶".repeat(2700):line);
   f.control.reply=line;
   f.control.accepted=async()=>{
@@ -1843,6 +1846,21 @@ it.each(["scene","chat"])("keeps %s private across a resumed observation",async 
   expect(f.tasks[1].text.includes(line)).toBe(kind==="scene");
   expect(f.devicePost).not.toHaveBeenCalled();
   expect([f.act.mock.calls.length,answer.speech]).toEqual([0,""]);
+});
+
+it.each([true,false])("protects private words in World replies only on the exposed handle (404=%s)",async missing=>{
+  const f=fixture(missing), words=["只在家里","说的口令"], line=words.join("");
+  f.owner.actors.memory=noMemory;
+  f.postOnAccept(line);
+  expect((await f.studio(line)).reply.text).toBe(line);
+  f.control.accepted=async()=>{
+    const t=f.tools();
+    if (!missing) expect(await t.post(words)).toMatchObject({stage:"rejected"});
+    await t.post([missing?line:"一路顺风"]);
+  };
+  await f.inbound();
+  expect(f.tasks[1].text).not.toContain(line);
+  expect(f.sent.map(x=>x.message)).toEqual([missing?line:"一路顺风"]);
 });
 
 it("keeps anonymous QQ speakers distinct across input, memory lookup and archive",async()=>{
@@ -1902,11 +1920,25 @@ it.each(["归还孔雀蓝折伞","修补孔雀蓝折伞","归还琥珀色茶壶"
   expect(f.tasks[1].text.includes(change)).toBe(relevant);
 });
 
+it("recalls a missing line locally and keeps the same handle without a selection call",async()=>{
+  const {f,pick,charge}=memoryFixture(false,true);
+  const memory=localMemory();
+  Object.assign(f.owner.actors,{memory:()=>memory});
+  await f.inbound(channel,"秋游改去哪里了？");
+  expect(f.tasks[0].text).toContain("秋游改去白鹭湖");
+  expect(f.chat().actorSession?.recalled).toContain(3);
+  await f.inbound(channel,"秋游几点集合？");
+  expect(f.tasks[1].session).toBe(f.tasks[0].session);
+  expect(f.tasks[1].text).not.toContain("秋游改去白鹭湖");
+  expect(pick).not.toHaveBeenCalled();
+  expect(charge()).toBeUndefined();
+});
+
 it.each(["warm","404","fixed"])("uses the whole exchange in place of one reader, respecting the handle and ceiling: %s",async mode=>{
   const {f,input,context,pick,charge}=memoryFixture(mode==="404","change");
   const ctx=await context(), audience={world,channel}, now=Date.now();
   const frame=assembleActorTurn(f.owner.role,ctx.projectId,"message",now,
-    {root:home,audience,log:ctx.chat,ceiling:mode==="fixed"?DEFAULT_ACTOR_CONTEXT_BYTES:undefined})!;
+    {...ctx.installation(),audience,log:ctx.chat,ceiling:mode==="fixed"?DEFAULT_ACTOR_CONTEXT_BYTES:undefined})!;
   const original=ctx.chat.messages.filter(m=>m.channel===channel);
   expect(frame.context).not.toContain("青竹湾南门");
   // This short question fits without displacing another old line on the next turn.

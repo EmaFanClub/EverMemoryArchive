@@ -6,7 +6,7 @@ const { run, request, spend, update } = vi.hoisted(() => ({
   run: vi.fn(), request: vi.fn(), spend: vi.fn(), update: vi.fn(),
 }));
 vi.mock("../src/services/actor-context.js", () => ({
-  resolveActorContext: async () => ({ safeId: "fixture", actions: { requestWorld: request } }),
+  resolveActorContext: async () => ({ safeId: "fixture", directory: "fixture", memory: {}, actions: { requestWorld: request } }),
 }));
 vi.mock("../src/services/actor-runner.js", () => ({ runForeground: run }));
 vi.mock("../src/services/budget-ledger.js", () => ({ recordSessionBudgetSpend: spend }));

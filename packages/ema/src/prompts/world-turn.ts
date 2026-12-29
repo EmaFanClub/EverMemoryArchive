@@ -177,7 +177,6 @@ export function buildWorldAgentTurnPrompt(
   const observerFollowUpHint = isObserverLiveFlow && !options?.pairedConversation
     ? `（热聊跟随消息：对方在刚和你聊完的几分钟内继续在群里发言，没有重新 @ 你；若你判断这是接着跟你聊的，请直接自然接话；若明显是别人在跟其他人聊、与你无关，请保持静默。）`
     : null;
-  const flowXml = options?.flowState ? formatFlowStateXml(options.flowState) : null;
   const selfScheduleXml = (() => {
     if (!options?.pendingSelfSchedules) return null;
     const list = options.pendingSelfSchedules;
@@ -187,7 +186,7 @@ export function buildWorldAgentTurnPrompt(
   })();
   return [
     `当前本地时间: ${formatWorldLocalTimeContext(nowMs)}`,
-    ...(flowXml && options?.dialogue !== "native" ? [flowXml] : []),
+    ...(options?.dialogue !== "native" && options?.flowState ? [formatFlowStateXml(options.flowState)] : []),
     ...(selfScheduleXml ? [selfScheduleXml] : []),
     ...contactContext(options),
     ...(options?.placeReceipts?.length ? [

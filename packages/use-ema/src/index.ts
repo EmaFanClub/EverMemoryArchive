@@ -42,6 +42,7 @@ import {
 import { createUseEmaRoutes } from "./routes.js";
 import { RoomProcess, pairedRoom } from "./children.js";
 import { ActorHost } from "./services/actor-host.js";
+import type { Memory } from "./services/session-memory.js";
 import { createActorMcp } from "./services/actor-mcp.js";
 import { mediaChoices } from "./services/media-choices.js";
 import { teacherCommand } from "./services/teacher-setup.js";
@@ -261,6 +262,8 @@ export class UseEmaPlugin {
   @Bind("UseEmaRoutes.routes") routes!: Hono;
   @Bind("UseEmaRoutes.mcp") mcp!: Hono;
   @Bind("use-ema.cli.setup") teacher!: CliCommandCode;
+  /** Installed by the host before setup, never by a chat request. */
+  memory?: (id: string) => Memory;
   private world!: WorldProcess;
 
   handleUpgrade(req: IncomingMessage, socket: Socket, head: Buffer): boolean {
@@ -298,7 +301,7 @@ export class UseEmaPlugin {
     const actors = new ActorHost(dataRoot, emaConfig, world.openScene, (method, path, body) =>
       requestWorld("/world/qqbot/" + path, {
         method, ...(body && { headers: { "content-type": "application/json" }, body: JSON.stringify(body) }),
-      }));
+      }), this.memory);
     const room = new RoomProcess(world, id => pairedRoom(id, actors, this.routes));
     let closeCompanion: (() => Promise<void>) | undefined;
     let stopping: Promise<void> | undefined;
@@ -402,6 +405,8 @@ export type {
   RoomLaunch,
 } from "./world-contract.js";
 export { createUseEmaRoutes } from "./routes.js";
+export { actorEvents, defaultMemory, localMemory, noMemory } from "./services/session-memory.js";
+export type { Memory, MemoryInput, MemoryLine, MemoryTurn } from "./services/session-memory.js";
 export type { UseEmaRoutesDeps } from "./routes.js";
 export * from "./module.js";
 

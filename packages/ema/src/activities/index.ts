@@ -6,7 +6,10 @@ export * from "./types.js";
 export * from "./net-guard.js";
 export * from "./self-schedule.js";
 export * from "./store.js";
-export * from "./quiet-policy.js";
+export {
+  DEFAULT_QUIET_POLICY, validateQuietPolicyConfig, getLocalTimeParts, isMinuteInQuietHours,
+  evaluateQuietPolicy, type QuietPolicyEvalInput,
+} from "./quiet-policy.js";
 export * from "./scheduler-types.js";
 export * from "./scheduler.js";
 export * from "./flow-state.js";

@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  ActorStore, actorProjection, appendColdArchiveRecord, committedActorTurns, recallMemory,
+  ActorStore, actorProjection, appendColdArchiveRecord, committedActorTurns, echoesPrivate, recallMemory,
   turnsToMemoryItems, type ActorStoreChat, type MemoryItem,
 } from "../src/index.js";
 
@@ -39,8 +39,8 @@ it("finds the speaker's words past the foreground budget but not drafts, stale b
   expect(reply).toContain("先说好，不用  \n Emoji。");
   expect(recallMemory(directory,chat,"灯塔")).toContain("自己说过：「下回去灯塔」");
   const view = actorProjection({actor:"river", dialogue:[], experience:[], scenes:[]}, "message");
-  expect(view.allowsUtterance("先说好，不用  \n Emoji。", [reply])).toBe(false);
-  expect(view.allowsUtterance("我们再看看。", [reply])).toBe(true);
+  expect(echoesPrivate("先说好，不用  \n Emoji。", [...view.privateWords,reply])).toBe(true);
+  expect(echoesPrivate("我们再看看。", [...view.privateWords,reply])).toBe(false);
   const fragment = recallMemory(directory,chat,"书签");
   expect(fragment).toContain("书签还在");
   expect(fragment.length).toBeLessThan(200);

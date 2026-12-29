@@ -1,14 +1,3 @@
-/**
- * @prism-shadow/ema - Dual-Mode Conversation Flow State Machine (Ambient ↔ Live Flow)
- *
- * Tracks per-route conversational cadence so the companion knows objectively whether she is in:
- * - `AMBIENT`: asynchronous drip (hours apart, casual single check-in)
- * - `WARMING_UP`: user just broke silence or replied once
- * - `LIVE_FLOW`: active synchronous back-and-forth (rapid replies, multi-turn rhythm; unlocks
- *   `@`-free QQ observer follow-ups and natural 1-2 bubble banter)
- * - `COOLDOWN`: user signaled going busy / goodnight (graceful close, zero nagging)
- */
-
 export type ConversationFlowMode = "AMBIENT" | "WARMING_UP" | "LIVE_FLOW" | "COOLDOWN";
 
 export type EngagementSignal = "high" | "medium" | "low" | "closing";
@@ -25,16 +14,17 @@ export interface ConversationFlowSnapshot {
   engagement: EngagementSignal;
 }
 
+type Route = Pick<ConversationFlowSnapshot, "world" | "channelId">;
+type Turn = Route & { nowMs?: number };
+
+// Facts for assisted dialogue only. No independent clock or attention decision.
 interface FlowRouteState {
-  world: string;
-  channelId: string;
-  mode: ConversationFlowMode;
-  turnsInBurst: number;
   lastUserAtMs: number | null;
   lastCompanionAtMs: number | null;
-  lastUserReplyLatencyMs: number | null;
-  liveFlowUntilMs: number;
-  cooldownUntilMs: number;
+  latencyMs: number | null;
+  turns: number;
+  closing: boolean;
+  until: number;
 }
 
 const CLOSING_CUE_RE =
@@ -57,157 +47,77 @@ export class EmaConversationFlowTracker {
     this.cooldownDurationMs = Math.max(60_000, options?.cooldownDurationMs ?? 30 * 60_000);
   }
 
-  private keyOf(world: string, channelId: string): string {
-    return `${world}::${channelId}`;
-  }
-
-  private getOrInit(world: string, channelId: string): FlowRouteState {
-    const key = this.keyOf(world, channelId);
-    let st = this.routes.get(key);
-    if (!st) {
-      st = {
-        world,
-        channelId,
-        mode: "AMBIENT",
-        turnsInBurst: 0,
-        lastUserAtMs: null,
-        lastCompanionAtMs: null,
-        lastUserReplyLatencyMs: null,
-        liveFlowUntilMs: 0,
-        cooldownUntilMs: 0,
+  private route({ world, channelId }: Route): FlowRouteState {
+    const key = JSON.stringify([world, channelId]);
+    let state = this.routes.get(key);
+    if (!state) {
+      state = {
+        lastUserAtMs: null, lastCompanionAtMs: null, latencyMs: null,
+        turns: 0, closing: false, until: 0,
       };
-      this.routes.set(key, st);
+      this.routes.set(key, state);
     }
-    return st;
+    return state;
   }
 
-  recordUserTurn(input: {
-    world: string;
-    channelId: string;
-    text?: string;
-    nowMs?: number;
-  }): ConversationFlowSnapshot {
-    const nowMs = input.nowMs ?? Date.now();
-    const st = this.getOrInit(input.world, input.channelId);
-    const trimmed = (input.text || "").trim();
-
-    // Measure reply latency if companion spoke before this user message within 30 min
-    if (
-      st.lastCompanionAtMs !== null &&
-      nowMs >= st.lastCompanionAtMs &&
-      nowMs - st.lastCompanionAtMs <= 30 * 60_000 &&
-      (st.lastUserAtMs === null || st.lastCompanionAtMs >= st.lastUserAtMs)
-    ) {
-      st.lastUserReplyLatencyMs = nowMs - st.lastCompanionAtMs;
-    } else if (st.lastUserAtMs !== null && nowMs - st.lastUserAtMs > this.burstResetGapMs) {
-      st.lastUserReplyLatencyMs = null;
+  recordUserTurn(input: Turn & { text?: string }): ConversationFlowSnapshot {
+    const now = input.nowMs ?? Date.now();
+    const state = this.route(input);
+    const { lastUserAtMs: user, lastCompanionAtMs: companion } = state;
+    const reset = user === null || now - user > this.burstResetGapMs;
+    if (companion !== null && (user === null || companion >= user) && now >= companion && now - companion <= 30 * 60_000) {
+      state.latencyMs = now - companion;
+    } else if (reset) {
+      state.latencyMs = null;
     }
-
-    const gapSinceLastUser = st.lastUserAtMs !== null ? nowMs - st.lastUserAtMs : Infinity;
-    if (gapSinceLastUser > this.burstResetGapMs) {
-      st.turnsInBurst = 1;
-    } else {
-      st.turnsInBurst += 1;
-    }
-    st.lastUserAtMs = nowMs;
-
-    if (trimmed && CLOSING_CUE_RE.test(trimmed)) {
-      st.mode = "COOLDOWN";
-      st.liveFlowUntilMs = 0;
-      st.cooldownUntilMs = nowMs + this.cooldownDurationMs;
-    } else if (
-      st.turnsInBurst >= 2 ||
-      (st.lastUserReplyLatencyMs !== null && st.lastUserReplyLatencyMs <= 3 * 60_000)
-    ) {
-      st.mode = "LIVE_FLOW";
-      st.liveFlowUntilMs = nowMs + this.liveFlowWindowMs;
-      st.cooldownUntilMs = 0;
-    } else {
-      st.mode = "WARMING_UP";
-      st.liveFlowUntilMs = nowMs + this.liveFlowWindowMs;
-      st.cooldownUntilMs = 0;
-    }
-
-    return this.buildSnapshot(st, nowMs, trimmed);
+    const text = input.text?.trim() ?? "";
+    state.turns = reset ? 1 : state.turns + 1;
+    state.lastUserAtMs = now;
+    state.closing = CLOSING_CUE_RE.test(text);
+    state.until = now + (state.closing ? this.cooldownDurationMs : this.liveFlowWindowMs);
+    return this.snapshot(input, state, now, text);
   }
 
-  recordCompanionTurn(input: {
-    world: string;
-    channelId: string;
-    nowMs?: number;
-  }): ConversationFlowSnapshot {
-    const nowMs = input.nowMs ?? Date.now();
-    const st = this.getOrInit(input.world, input.channelId);
-    st.lastCompanionAtMs = nowMs;
-    if (st.mode === "WARMING_UP" || st.mode === "LIVE_FLOW") {
-      st.liveFlowUntilMs = Math.max(st.liveFlowUntilMs, nowMs + this.liveFlowWindowMs);
+  recordCompanionTurn(input: Turn): ConversationFlowSnapshot {
+    const now = input.nowMs ?? Date.now();
+    const state = this.route(input);
+    state.lastCompanionAtMs = now;
+    if (!state.closing && state.lastUserAtMs !== null) {
+      state.until = Math.max(state.until, now + this.liveFlowWindowMs);
     }
-    return this.buildSnapshot(st, nowMs);
+    return this.snapshot(input, state, now);
   }
 
   getSnapshot(world: string, channelId: string, nowMs = Date.now()): ConversationFlowSnapshot {
-    const st = this.getOrInit(world, channelId);
-    return this.buildSnapshot(st, nowMs);
+    const route = { world, channelId };
+    return this.snapshot(route, this.route(route), nowMs);
   }
 
-  private buildSnapshot(
-    st: FlowRouteState,
-    nowMs: number,
-    latestUserText = "",
-  ): ConversationFlowSnapshot {
-    let mode: ConversationFlowMode = st.mode;
-    if (mode === "COOLDOWN" && nowMs >= st.cooldownUntilMs) {
-      mode = "AMBIENT";
-    } else if ((mode === "LIVE_FLOW" || mode === "WARMING_UP") && nowMs > st.liveFlowUntilMs) {
-      mode = "AMBIENT";
-    }
-
-    const latencySec =
-      st.lastUserReplyLatencyMs !== null ? Math.round(st.lastUserReplyLatencyMs / 1000) : null;
-    const liveFlowRemainingSec =
-      mode === "LIVE_FLOW" || mode === "WARMING_UP"
-        ? Math.max(0, Math.round((st.liveFlowUntilMs - nowMs) / 1000))
-        : 0;
+  private snapshot({ world, channelId }: Route, state: FlowRouteState, now: number, text = ""): ConversationFlowSnapshot {
+    const { lastUserAtMs, lastCompanionAtMs, latencyMs, turns, closing, until } = state;
+    const latency = latencyMs === null ? null : Math.round(latencyMs / 1000);
+    const active = !closing && lastUserAtMs !== null && now <= until;
+    let mode: ConversationFlowMode = "AMBIENT";
+    if (closing && now < until) mode = "COOLDOWN";
+    if (active) mode = turns >= 2 || (latencyMs ?? Infinity) <= 180_000 ? "LIVE_FLOW" : "WARMING_UP";
 
     let engagement: EngagementSignal = "medium";
-    if (mode === "COOLDOWN") {
-      engagement = "closing";
-    } else if (latestUserText && LOW_ENERGY_RE.test(latestUserText) && (latencySec === null || latencySec > 180)) {
-      engagement = "low";
-    } else if (
-      mode === "LIVE_FLOW" &&
-      (st.turnsInBurst >= 3 || (latencySec !== null && latencySec <= 90))
-    ) {
-      engagement = "high";
-    } else if (mode === "AMBIENT") {
-      engagement = "low";
-    }
+    if (mode === "COOLDOWN") engagement = "closing";
+    else if (!active || (LOW_ENERGY_RE.test(text) && (latency ?? Infinity) > 180)) engagement = "low";
+    else if (mode === "LIVE_FLOW" && (turns >= 3 || (latency ?? Infinity) <= 90)) engagement = "high";
 
     return {
-      world: st.world,
-      channelId: st.channelId,
-      mode,
-      turnsInBurst: mode === "AMBIENT" ? 0 : st.turnsInBurst,
-      lastUserAtMs: st.lastUserAtMs,
-      lastCompanionAtMs: st.lastCompanionAtMs,
-      lastUserReplyLatencySec: latencySec,
-      liveFlowRemainingSec,
+      world, channelId, mode, turnsInBurst: mode === "AMBIENT" ? 0 : turns,
+      lastUserAtMs, lastCompanionAtMs, lastUserReplyLatencySec: latency,
+      liveFlowRemainingSec: active ? Math.round((until - now) / 1000) : 0,
       engagement,
     };
   }
 }
 
 export function formatFlowStateXml(snap: ConversationFlowSnapshot): string {
-  const attrs = [
-    `mode="${snap.mode}"`,
-    `turnsInBurst="${snap.turnsInBurst}"`,
-    `engagement="${snap.engagement}"`,
-    ...(snap.lastUserReplyLatencySec !== null
-      ? [`userReplyLatencySec="${snap.lastUserReplyLatencySec}"`]
-      : []),
-    ...(snap.liveFlowRemainingSec > 0
-      ? [`liveFlowRemainingSec="${snap.liveFlowRemainingSec}"`]
-      : []),
-  ];
+  const attrs = [`mode="${snap.mode}"`, `turnsInBurst="${snap.turnsInBurst}"`, `engagement="${snap.engagement}"`];
+  if (snap.lastUserReplyLatencySec !== null) attrs.push(`userReplyLatencySec="${snap.lastUserReplyLatencySec}"`);
+  if (snap.liveFlowRemainingSec > 0) attrs.push(`liveFlowRemainingSec="${snap.liveFlowRemainingSec}"`);
   return `<FlowState ${attrs.join(" ")} />`;
 }

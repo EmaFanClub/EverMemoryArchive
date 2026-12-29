@@ -5,7 +5,8 @@ import {lingering} from "./reading-awareness.mjs";
 import {ACTIONS,ROOM,PLACES,roomReceipt,witnessKey} from "./journal.mjs";
 import {IDS} from "../hd0/dwelling.mjs";
 import {TARGETS,effect} from "./association.mjs";
-import {record as object,exact,reject} from "../io.mjs";
+import {record as object} from "../io.mjs";
+import {copies} from "../../src/cognition/private-quote.ts";
 
 export {ROOM};
 export const DAY=86400;
@@ -48,7 +49,7 @@ export function clean(data,now,library){
         if(!feeling)continue;
         Object.assign(item,{feeling,offered:r.offered===true,returned:r.returned===true});
         if(ACTIONS.includes(r.cue)||ROOM.includes(r.cue))item.cue=r.cue;
-        if(TARGETS.includes(r.anchor))item.anchor=r.anchor;
+        if(TARGETS.has(r.anchor))item.anchor=r.anchor;
         if(number(r.wishRevision))item.wishRevision=r.wishRevision;
       }
       out.seq=Math.max(out.seq,item.id);
@@ -58,16 +59,17 @@ export function clean(data,now,library){
   return out;
 }
 
-export function record(l,action,status,at,source,turn=null){
-  const event={action,status,at};
-  return valid(event,source)&&append(l,event,source,turn);
-}
-
-function append(l,{action,status,at,ticket},source,turn){
+export function record(l,event){
+  const {action,status,at,ticket,source,turn}=event;
   // The event clock orders facts. It is not a new clock for the actor:
   // an earlier World completion may arrive after a more recent Room event.
   const state=l.retrospect;
   const rows=state.events;
+  if(source==="room"){
+    // A legacy checkpoint could already reflect a ticket missing from its journal.
+    const key=witnessKey(event);
+    if(rows.some(e=>e.source==="room"&&witnessKey(e)===key))return;
+  }else if(!valid(event,source))return false;
   // Repetition of a page flip or unchanged pose has no extra weight.
   if(source==="hd0"&&["read","next","rest"].includes(action)&&status==="applied"&&
       rows.at(-1)?.action===action)return true;
@@ -82,21 +84,8 @@ function append(l,{action,status,at,ticket},source,turn){
   rows.push(item);
   rows.sort((a,b)=>a.at-b.at);
   if(rows.length>8)rows.shift();
+  if(source==="room")l.persist();
   return true;
-}
-
-export function outcome(l,req,now){
-  // A private, authenticated broker receipt. No actor or prose from the page.
-  const fact=roomReceipt(req);
-  const age=Math.trunc(now)-fact?.at;
-  if(!fact||req.op!=="outcome"||!exact(req,["op",...Object.keys(fact)])||!(age>=0&&age<=120))return reject("invalid");
-  const key=witnessKey(fact);
-  // A replay may repair a busy journal, but must not repeat a reflection.
-  if(l.journal?.safe(l.journal.witnessed,fact)===false||l.retrospect.events.some(e=>
-      e.source==="room"&&witnessKey(e)===key))return reject("stale");
-  if(!append(l,fact,"room"))return reject("invalid");
-  l.persist();
-  return {ok:true};
 }
 
 function sample(rows,now,library){
@@ -118,13 +107,16 @@ function sample(rows,now,library){
 
 export function offer(l,q,now){
   now=Math.trunc(now);
-  const state=clean(l.retrospect,now,l.library);
-  const events=sample(state.events,now,l.library);
-  let previous=state.memories.findLast(m=>!m.offered);
+  // Restored and appended rows have already been checked. A preview only
+  // applies the time window; the committed turn rechecks what survived.
+  const recent=(rows=[],ttl)=>rows.filter(r=>r.at<=now&&now-r.at<ttl);
+  const events=sample(recent(l.retrospect.events,DAY),now,l.library);
+  const memories=recent(l.retrospect.memories,3*DAY);
+  let previous=memories.findLast(m=>!m.offered);
   // One later association on a new encounter, not a periodic replay.
   if(!previous&&events.length){
     const cues=new Set(events.map(e=>e.action));
-    previous=state.memories.findLast(m=>!m.returned&&now-m.at>=1800&&cues.has(m.cue));
+    previous=memories.findLast(m=>!m.returned&&now-m.at>=1800&&cues.has(m.cue));
   }
   if(!events.length&&!previous)return;
   q.review={events};
@@ -132,29 +124,6 @@ export function offer(l,q,now){
     const {id,at,feeling}=previous;
     q.review.previous={id,at,feeling,ago:now-at};
   }
-}
-
-export function copiesPrivate(text,q,note) {
-  return copies(text,[q.onMind,q.lines,q.items,q.book,q.previous,q.memories,q.review,q.events,note]);
-}
-
-export function copies(text,value){
-  if(typeof text!=="string")return false;
-  // Match Unicode code points, not UTF-16 halves of supplementary characters.
-  const chars=Array.from(text);
-  const excerpts=[];
-  for(let i=0;i+8<=chars.length;i++)excerpts.push(chars.slice(i,i+8).join(""));
-  const values=[value],seen=new WeakSet();
-  while(values.length){
-    const v=values.pop();
-    if(v&&typeof v==="object"){
-      if(seen.has(v))continue;
-      seen.add(v);
-      for(const child of Object.values(v))values.push(child);
-    }else if(typeof v==="string"&&(v.includes(text)||(Array.from(v).length>=4&&text.includes(v))||
-        excerpts.some(part=>v.includes(part))))return true;
-  }
-  return false;
 }
 
 const wishKey=revision=>"w"+revision.toString(16);

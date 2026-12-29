@@ -23,10 +23,10 @@ function clean(input,library) {
   if (Array.isArray(input.recognized ?? [])) out.recognized = sorted((input.recognized ?? []).filter(validId));
   return out;
 }
-function snapshot(h,library) {
+function snapshot(h,library,seen) {
   const area = surface(h.at);
   if (!Object.hasOwn(AREAS,area)) return null;
-  const seen = nearby(h,library?.catalog);
+  seen ??= nearby(h,library?.catalog);
   const groups = {};
   for (const zone of AREAS[area]) {
     const ids = seen.filter(b => b.zone === zone).map(b => b.id);
@@ -65,13 +65,16 @@ function remember(known,shot) {
   known.recognized = sorted([...(known.recognized ?? []),...contents(view).keys()]);
   known[site] = view;
 }
-export const perception = {AREAS,clean,snapshot,contents,compare,remember};
+const visible=l=>snapshot(l.habitat,l.library,l.view.question.habitat?.near);
+export const perception = {clean,snapshot,visible,compare,remember};
 
 // Only small reader facts cross into the shared rules. The passage is supplied
 // solely to check whether a proposed wish copied text that was actually visible.
 function scene(l) {
   const h = l.habitat;
-  const close = nearby(h,l.library?.catalog).map(b => b.id);
+  const local = l.view.question.habitat;
+  const books = local?.at===h.at ? local.near : nearby(h,l.library?.catalog);
+  const close = books.map(b => b.id);
   if (h.hand !== null) close.push(h.hand);
   return {at:h.at,activity:l.activity,close,held:h.hand,edition:l.view.question.book ? l.r.book.edition : null};
 }
@@ -95,18 +98,24 @@ function commit(l,observation,now) {
 // needs the original, visible page or the object she chose.
 function capture(l,shown,now,step) {
   const state=before(l,undefined,now,shown);
+  const shot=visible(l);
   const span=state.scene.edition ? l.r.spanText??l.r.span() : undefined;
-  const source=step.action==="read" && {view:l.view,r:{cursor:{...l.r.cursor},spanText:span}};
-  return {state,span,source,step,now};
+  const line=step.action==="read" && l.view.question.lines[l.r.cursor.row] && l.r.cursor;
+  return at=>{
+    commit(l,state,at);
+    remember(l.sight,shot);
+    if (["take","put","lower","moveVase"].includes(step.action)) remember(l.sight,visible(l));
+    return {scene:state.scene,span,line,step,now,revision:l.habitat.revision};
+  };
 }
 function impress(l,item,note,at) {
   if (!item || !note) return;
-  const {state,span,source,step,now,revision}=item;
-  const memo=source && readingNote(source,note,now);
+  const {scene,span,line,step,now,revision}=item;
+  const memo=line && readingNote(line,note,now,span);
   if (memo) l.memo=memo;
   const wish=impression(step,note);
   if (!wish) return;
-  const memory=concerns.wish(l.lingering,wish,state.scene,Math.trunc(at),world(l.library),revision,span);
+  const memory=concerns.wish(l.lingering,wish,scene,Math.trunc(at),world(l.library),revision,span);
   if (memory) l.lingering=memory;
   return !!memory;
 }
@@ -135,19 +144,10 @@ export function retireShelf(snapshot) {
     }
 }
 
-function readingNote(l,text,at) {
-  let line=l.r.cursor.row;
-  if (!Number.isInteger(line) || line<0 || !l.view.question.lines[line] ||
-      typeof text!=="string" || /[<>]|https?:|www\./iu.test(text)) return;
+function readingNote({number:n,row,a,b},text,at,span) {
+  if (!span || typeof text!=="string" || /[<>]|https?:|www\./iu.test(text)) return;
   const chars=[...text];
   if (chars.length<2 || chars.length>52) return;
-  const span=l.r.spanText??l.r.span();
   for (let i=0;i<=chars.length-12;i++) if (span.includes(chars.slice(i,i+12).join(""))) return;
-  for (const {number,lines} of l.view.display.room.leaves) {
-    if (line<lines.length) {
-      const {a,b}=lines[line];
-      return {text:text.replace(/[\p{Cc}\u202a-\u202e\u2066-\u2069]/gu," ").trim(),n:number,row:line,at,a,b};
-    }
-    line-=lines.length;
-  }
+  return {text:text.replace(/[\p{Cc}\u202a-\u202e\u2066-\u2069]/gu," ").trim(),n,row,at,a,b};
 }

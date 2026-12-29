@@ -9,6 +9,7 @@ import { handle } from "./gate.mjs";
 import { reduceFrame } from "../hd0/frame.mjs";
 import { digest, reject } from "../io.mjs";
 export { readEpisodes } from "./continuity.mjs";
+export { autonomous } from "./memory.mjs";
 
 // One import, never a recovery source for a live archive. Old Life committed
 // resume.receipts first; only earlier owners and migrated clocks need the file.
@@ -52,13 +53,13 @@ function restore(l,s,now) {
   l.retrospect={memories,events:[],seq:memories.length};
 }
 
-export async function startActor(home,binding,observe,active,report,fail,openScene,channel=null,idleUntil) {
+export async function startActor(home,binding,observe,active,report,fail,openScene,channel=null,idleUntil,memory) {
   const {persona,project,space,source}=binding;
   if (digest(home)!==source || !active()) throw Error("invalid_binding");
   let l;
   try {
     l=await ActorRuntime.open(home,Date.now()/1000,{
-      binding,active,report,observe,idleUntil,restore,openScene,offline:()=>fail("disconnected"),
+      binding,active,report,observe,idleUntil,restore,openScene,memory,offline:()=>fail("disconnected"),
       scope:digest(JSON.stringify(["personas/"+persona,project,space])),
     });
     if (!active()) throw Error("invalid_binding");

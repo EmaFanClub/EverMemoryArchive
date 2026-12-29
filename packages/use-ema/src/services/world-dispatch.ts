@@ -1,5 +1,5 @@
-import { encounter } from "./shared-turn.js";
 import { conversationCue } from "./inbox-receipts.js";
+import { contactTurn, type encounter } from "./shared-turn.js";
 import { runForeground } from "./actor-runner.js";
 import type { ReadingPlan } from "./reading-plan.js";
 import { resolveActorContext, type ActorContext, type ActorOptions } from "./actor-context.js";
@@ -23,7 +23,6 @@ import {
   type IdleWakeupActorSessionOutcome,
 } from "@prism-shadow/EverMemoryArchive";
 import { assertSafeId, getPersonasDir } from "../shared.js";
-import { recallWindow } from "./reading.js";
 import { readingChoices } from "./media-choices.js";
 import { noteTurn, type TurnMeta } from "./trajectory-store.js";
 import { recordSessionBudgetSpend } from "./budget-ledger.js";
@@ -59,7 +58,7 @@ type InboundStage = (stage:"submitted"|"returned"|"posted"|"uncertain"|"phone")=
  * runs or what counts as speech. Only a matching World receipt can speak. */
 async function worldTurn(ctx: ActorContext, meta: Observation, turn: {
   prompt: string;
-  shared: ReturnType<typeof encounter>;
+  shared?: ReturnType<typeof encounter.remote>;
   batch?: readonly EmaInput[];
   original?: readonly EmaInput[];
   discoveries?: readonly DiscoveryCard[];
@@ -83,7 +82,7 @@ async function worldTurn(ctx: ActorContext, meta: Observation, turn: {
     turnResult = await runForeground(ctx, {
       audience:{world,channel}, prompt:turn.prompt, batch: turn.original,
       choices: [
-        ...turn.shared.choices,
+        ...(turn.shared?.choices ?? []),
         ...readingChoices(ctx.safeId, turn.discoveries ?? [], turn.recent, ctx.actions?.requestWorld),
       ],
       reply:request ? async (messages, check) => {
@@ -125,7 +124,7 @@ async function worldTurn(ctx: ActorContext, meta: Observation, turn: {
       posted: posts.length }, turnResult?.res.toolCalls);
   }
   const { res: { sessionId = "", toolCallsCount = 0, metrics }, commit } = turnResult;
-  turn.shared.finish(posts);
+  turn.shared?.finish(posts);
   const log = commit(append);
   const replyText = posts.map(p => p.text).join("\n");
   return { metrics, reply: { actorSessionId: log.actorSession!.id, sessionId, replyText, toolCallsCount } };
@@ -160,13 +159,13 @@ async function defer(
     { ...event, ...dialogueForRoute(options?.globalCfg, ctx.safeId, event.world, event.channelId) },
     nowMs);
 
-  const shared = encounter(ctx.directory,ctx.projectId,ctx.safeId,options?.globalCfg,
-    event.world,event.channelId,nowMs,[],false,options?.runtime?.actors);
+  const shared = ctx.encounter?.remote(contactTurn(ctx.directory,ctx.projectId,ctx.safeId,options?.globalCfg,
+    event.world,event.channelId,nowMs,[],false,options?.runtime?.actors));
   const { reply } = await worldTurn(ctx, {
     world: event.world, channel: event.channelId, kind: "defer",
     received: 0, shown: 0, preview: false,
   }, {
-    shared, prompt: prompt + shared.hint, post: "reply",
+    shared, prompt: prompt + (shared?.hint ?? ""), post: "reply",
   });
 
   return dispatchResult(ctx.safeId, reply);
@@ -198,15 +197,15 @@ async function idle(
     : event.discoveries;
   const prompt = buildWorldIdleWakeupPrompt({ ...event, ...route, discoveries }, nowMs);
 
-  const shared = encounter(ctx.directory,ctx.projectId,ctx.safeId,options?.globalCfg,
-    event.targetWorld,event.targetChannelId,nowMs,[],!!event.preview,options?.runtime?.actors);
+  const shared = ctx.encounter?.remote(contactTurn(ctx.directory,ctx.projectId,ctx.safeId,options?.globalCfg,
+    event.targetWorld,event.targetChannelId,nowMs,[],!!event.preview,options?.runtime?.actors));
   const { metrics, reply } = await worldTurn(ctx, {
     world: event.targetWorld, channel: event.targetChannelId, kind: event.dueSelfSchedule?.kind ?? "idle",
     received: 0, shown: discoveries?.length ?? 0, preview: !!event.preview,
     reaction: Boolean(sample),
     wakeId: event.dueSelfSchedule ? `wakeup_${event.dueSelfSchedule.id}_${event.nowMs}` : `wakeup_${event.nowMs}`,
   }, {
-    shared, prompt: prompt + shared.hint, post: event.canPostProactive === true ? "proactive" : false,
+    shared, prompt: prompt + (shared?.hint ?? ""), post: event.canPostProactive === true ? "proactive" : false,
     discoveries: browsing && route.publicShelf ? discoveries : undefined,
     images: sample ? [sample.image] : undefined,
   }, posts);
@@ -329,11 +328,11 @@ async function inbound(
       placeReceipts = ["去处设置暂不可用，本轮不能确认变更。"];
     }
   }
-  const lookup = route.dialogue === "native" && pin && !placeReceipts.length
-    ? recallWindow(ctx.directory, pin, primaryWorld, primaryChannel, nowMs) : undefined;
-  const shared = encounter(ctx.directory,ctx.projectId,ctx.safeId,options?.globalCfg,
-    primaryWorld,primaryChannel,nowMs,batch,false,options?.runtime?.actors);
-  const cue=conversationCue(batch,!!shared.hint,ctx.protagonistName);
+  const current = contactTurn(ctx.directory,ctx.projectId,ctx.safeId,options?.globalCfg,
+    primaryWorld,primaryChannel,nowMs,batch,false,options?.runtime?.actors,
+    route.dialogue === "native" && !placeReceipts.length ? pin : undefined);
+  const shared = ctx.encounter?.remote(current);
+  const cue=conversationCue(batch,!!current.peer,ctx.protagonistName);
   const context=options?.perception?.turn({actor:ctx.safeId,world:primaryWorld,channel:primaryChannel},!!cue);
   const prompt = buildWorldAgentTurnPrompt(normalizedBatch, nowMs, {
     ...route,
@@ -349,11 +348,11 @@ async function inbound(
     world: primaryWorld, channel: primaryChannel, kind: "chat",
     received: normalizedBatch.length, shown: 0, preview: false,
   }, {
-    shared, prompt: prompt + cue + shared.hint + (contact?.hint ?? ""),
+    shared, prompt: prompt + cue + (shared?.hint ?? "") + (contact?.hint ?? ""),
     post: contact?.canReply === false ? false : "reply",
-    batch: normalizedBatch, original: batch, images: inlineImageUrls, recent: lookup?.id,
+    batch: normalizedBatch, original: batch, images: inlineImageUrls, recent: shared?.lookup?.id,
     context, inboundStage: options?.inboundStage,
-  }).finally(() => { contact?.close(); lookup?.close(); });
+  }).finally(() => { contact?.close(); shared?.lookup?.close(); });
 
   recordSessionBudgetSpend({
     personaId: ctx.safeId,
