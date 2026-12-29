@@ -1,6 +1,6 @@
 import { setImmediate } from "node:timers/promises";
 import { afterEach, expect, it, vi } from "vitest";
-import { actorEvidence, type EmaGlobalConfig } from "@prism-shadow/EverMemoryArchive";
+import { actorEvidence, actorProjection, type EmaGlobalConfig } from "@prism-shadow/EverMemoryArchive";
 import { localReader, memoryReader, MemoryReaders } from "../src/services/memory-reader.js";
 
 const { stream, spend } = vi.hoisted(() => ({ stream: vi.fn(), spend: vi.fn() }));
@@ -56,6 +56,30 @@ it.each(["same", "other", "echo"])("only a real new reply can supplement the nex
   expect(next?.dream?.picks.map(p => p.index)).toEqual([4, 3, 2, 1]);
   expect(next?.warm?.supplement?.map(p => p.index)).toEqual(mode === "same" ? [0] : undefined);
   expect(stream).not.toHaveBeenCalled();
+  await readers.dispose();
+});
+
+it.each([
+  { known: [], ready: true, added: [1, 2, 3, 4, 5] },
+  { known: [4], ready: true, added: [0, 1, 2, 3, 5] },
+  { known: [1, 2, 3, 4, 5], ready: true, added: [0] },
+  { known: [1, 2, 3, 4, 5], ready: false, added: [] },
+])("counts only new positions on a warm handle: $known, ready=$ready", async ({ known, ready, added }) => {
+  const readers = new MemoryReaders(), read = localReader(readers, "fixture");
+  const messages = ["旧天文馆那支望远镜交给卢师傅修过了。", "望远镜试用人把铜钥匙收好", "望远镜打包",
+    "望远镜放映", "望远镜票价", "铜钥匙归商店公用。"].map((text, i) => ({ ...chat.messages[0], id: String(i), text }));
+  const bound = { ...actorSession, handle: "warm", seen: messages.length, recalled: known };
+  const log = { ...chat, actorSession: bound, messages };
+  const turn = await read(actorEvidence(log, "test", now), [], 0, bound, () => {},
+    undefined, undefined, "旧天文馆的木门开了。");
+  turn!.submitted(() => {});
+  turn!.commit(log, messages.length, () => 0, () => {});
+  if (ready) await setImmediate();
+  const next = await read(actorEvidence(log, "test", now + 1), [{ ...input, content: "望远镜" }], 0, bound, () => {});
+  expect(next?.dream?.picks.map(p => p.index).sort((a, b) => a - b)).toEqual([1, 2, 3, 4, 5]);
+  const warm = actorProjection({ actor: "test", dialogue: [], scenes: [], experience: [] }, "message",
+    undefined, next?.warm ?? next?.dream, bound);
+  expect(warm.recalled.slice(known.length)).toEqual(added);
   await readers.dispose();
 });
 

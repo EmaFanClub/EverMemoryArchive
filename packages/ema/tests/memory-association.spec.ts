@@ -5,15 +5,28 @@ import { localRecollection } from "../src/cognition/memory-association.js";
 
 const now=Date.parse("2026-10-10T12:00:00Z"), actor="river";
 const here={world:"studio-club",channel:"studio-club:blue"};
-type Line=[text:string, senderId?:string, senderName?:string];
+type Line=[text:string, senderId?:string, senderName?:string, route?:typeof here];
+
+function archive(history:Line[]) {
+  const messages=history.map(([text,senderId="a",senderName="Noa",route=here],i)=>({
+    ...route,text,senderId,senderName,role:"user",speaker:"guest",actorTurn:i+1,
+    at:new Date(now-10*86400000+i*60000).toISOString(),
+  }));
+  return actorEvidence({personaId:actor,messages},actor,now,here);
+}
 
 function pick(history:Line[], focus:string, visible=0, prior?:number[]) {
-  const messages=history.map(([text,senderId="a",senderName="Noa"],i)=>({
-    ...here,text,senderId,senderName,role:"user",speaker:"guest",actorTurn:i+1,
-    at:new Date(now-10*86400000+i*1000).toISOString(),
-  }));
-  const source=actorEvidence({personaId:actor,messages},actor,now,here);
-  return localRecollection(source,focus,visible,prior)?.picks.map(p=>p.index)??[];
+  return localRecollection(archive(history),focus,visible,prior)?.picks.map(p=>p.index)??[];
+}
+
+function projected(history:Line[], focus:string, latest:Line=["刚刚到场。"]) {
+  // Keep only the latest line in the ordinary window; earlier ones must be retrieved.
+  const source=archive([...history,["x".repeat(32*1024)],latest]);
+  const dialogue=actorHistory(source,actor,now,here);
+  const direct=actorProjection({actor,dialogue,experience:[],scenes:[]},"message");
+  expect(direct.visible).toBe(1);
+  const {context}=direct.withRecall(localRecollection(source,focus,direct.visible));
+  return JSON.parse(context.split("<ActorContext>")[1].split("</ActorContext>")[0]).dialogue as string[][];
 }
 
 it("connects distinct clues through more than one earlier exchange, not through a shared word",()=>{
@@ -46,25 +59,47 @@ it.each([
     expect(pick(log,focus).sort()).toEqual([0,1,3]);
   });
 
-it("does not identify people by a shared nickname or lose a second witness",()=>{
+it("keeps each namesake's actual words, speaker and origin in the projection",()=>{
   const history:Line[]=[["南岸村的阿遥预订了蓝风铃。","a","阿遥"]];
-  expect(pick(history,"西林村的阿遥预订了什么？")).toEqual([]);
+  const west:Line=["西林村的阿遥预订了绿松石。","b","阿遥",{world:"qqbot",channel:"qqbot:off"}];
+  const question="西林村的阿遥预订了什么？";
+  const south=["2026-09-30T12:00Z studio-club","阿遥",history[0][0]];
+  expect(projected(history,question)[0]).toEqual(south);
+  expect(projected([...history,west],question).slice(0,2)).toEqual([
+    south,["2026-09-30T12:01Z 别处:qqbot","阿遥",west[0]],
+  ]);
   expect(pick(history,"南岸村的阿遥预订了什么？")).toEqual([0]);
   expect(pick(history,"昨天阿遥预订了什么？")).toEqual([0]);
   expect(pick(history,"我说的阿遥预订了什么？")).toEqual([0]);
-  const claim="The pink parcel is here.";
-  expect(pick([[claim],[claim],[claim,"b"]],"pink parcel")).toEqual([2,1]);
 });
 
-it("keeps an update with its context until that witness's new account is already visible",()=>{
+it("preserves repeated statements at distinct times and by distinct witnesses",()=>{
+  const claim="The pink parcel is here.";
+  expect(projected([[claim],[claim],[claim,"b","Kira"]],"pink parcel").slice(0,3)).toEqual([
+    ["2026-09-30T12:00Z studio-club","Noa",claim],["12:01","Noa",claim],["12:02","Kira",claim],
+  ]);
+});
+
+it("shows the original plan before the visible update without deciding which is true",()=>{
   const first:Line=["白桦队在天鹅湾集合。"];
   const next:Line=["白桦队改到山顶，天鹅湾取消。","a","Renamed"];
   const ask="白桦队集合地点呢？";
   expect(pick([first,next],ask)).toEqual([0,1]);
-  expect(pick([first,next],ask,1)).toEqual([]);
+  expect(projected([first],ask,next)).toEqual([
+    ["2026-09-30T12:00Z studio-club","Noa",first[0]],["12:02","Renamed",next[0]],
+  ]);
   expect(pick([first,next],"在天鹅湾集合时说了什么？",1)).toEqual([0]);
   expect(pick([first,[next[0],"b"]],ask,1)).toEqual([0]);
-  expect(pick([first,["白桦队下月组织野餐。"]],ask)).toContain(0);
+  expect(projected([["蓝桥工房的陶艺课，围裙在一楼的左柜。"]],"去蓝桥上课，哪里领围裙？",["蓝桥工房的陶艺课，签到在二楼的服务台。"])[0][2]).toContain("围裙在一楼的左柜");
+});
+
+it("makes room for a short recent correction among repeated closer matches",()=>{
+  const old="The Mulberry workshop is in room 301.", newer="Mulberry cancelled.";
+  const history:Line[]=Array.from({length:9},()=>[old]);
+  const rows=projected([...history,[newer]],"Which room for the Mulberry workshop?");
+  expect(rows.slice(-3)).toEqual([
+    ["12:08","Noa",old],["12:09","Noa",newer],["12:11","Noa","刚刚到场。"],
+  ]);
 });
 
 it("does not suppress an earlier plan because the update is past the actual cutoff",()=>{

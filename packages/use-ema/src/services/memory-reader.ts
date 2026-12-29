@@ -236,11 +236,14 @@ function local(slot:MemoryReaders, source:Evidence, visible:number, letter:Retur
   const route=previous.audience, now=source.audience;
   if (previous.peer && previous.peer!==peer) return {dream};
   if (route && (route.world!==now?.world || route.channel!==now.channel || route.scope!==now.scope)) return {dream};
-  const room=5-(dream?.picks.length??0);
-  const missing=ready.positions.filter(i=>!bound.recalled?.includes(i) && !dream?.picks.some(p=>p.index===i));
+  // The cold fallback still needs every pick. A live handle only pays for new evidence.
+  const fresh=(i:number)=>!bound.recalled?.includes(i);
+  const picks=dream?.picks.filter(p=>fresh(p.index))??[];
+  const room=5-picks.length;
+  const missing=ready.positions.filter(i=>fresh(i) && !picks.some(p=>p.index===i));
   if (!room || !missing.length) return {dream};
   const prior=localRecollection(source,focus,visible,missing);
-  return {dream,warm:prior && dream ? {...dream,supplement:prior.picks.slice(0,room)} : prior};
+  return {dream,warm:prior && picks.length ? {...prior,picks,supplement:prior.picks.slice(0,room)} : prior};
 }
 
 function reader(readers:MemoryReaders, directory:string, request?:Request, actor?:string) {

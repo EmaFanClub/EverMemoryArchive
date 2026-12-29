@@ -246,21 +246,6 @@ export function prepareMicroDream(chat:unknown, actor:string, now:number, audien
 }
 
 const substantial=(t:Term)=>typeof t==="number" || t.length>=4;
-const supports=(hits:Term[])=>new Set(hits.filter(substantial)).size>=2;
-
-function distinctQuestion(old:Term[], known:Set<Term>, query:Set<Term>) {
-  const shared=old.some(t=>query.has(t) && known.has(t) && substantial(t));
-  const distinct=(t:Term)=>query.has(t) && !known.has(t) && substantial(t);
-  return old.some((t,i)=>distinct(t) && (!shared || typeof t==="string" || i>0 && distinct(old[i-1])));
-}
-
-// A partially matching qualifier does not identify two people with the same display name.
-function compatible({senderName:name,visitor}:DialogueItem, focus:string) {
-  if (!name || !visitor.includes(name) || !focus.includes(name)) return true;
-  const before=(text:string)=>new Set(terms(text.slice(0,text.indexOf(name))));
-  const a=before(visitor), b=before(focus), shared=[...a].filter(t=>b.has(t));
-  return !shared.length || shared.length===Math.min(a.size,b.size) || supports(shared);
-}
 
 /** Optional prior positions are references only. Recheck them without opening another menu. */
 export function localRecollection(source:ActorEvidence, cue:string|Cue, visible:number, positions?:readonly number[]):MicroDream|undefined {
@@ -281,64 +266,60 @@ export function localRecollection(source:ActorEvidence, cue:string|Cue, visible:
   if (!rows.length) return;
   const {primary,docs}=score(rows);
   const relevant=(doc:Term[])=>doc.some(t=>query.has(t) && (query.size===1 || substantial(t)));
-  const heard=rows.map(({item},i)=>item.self ? terms(item.visitor) : docs[i]);
   // A single oversized exchange can be clipped on screen. Never use its missing tail as evidence.
   const background=direct.map(({item})=>item.visitor.length+item.self.length<=INDEX_BYTES &&
     sizeOf(dialogueRow(item))<=INDEX_BYTES ? terms(item.visitor) : []);
   const matches=hybrid(primary,query,docs).filter(i=>relevant(docs[i]));
-  const seeds=order(sparse(query,background)).filter(i=>relevant(background[i]));
-  const shown=seeds.map(j=>new Set(background[j]));
-  const references=postings(shown,t=>substantial(t) && !query.has(t));
+  const visibleSeed=order(sparse(query,background)).find(i=>relevant(background[i]));
+  if (!matches.length && visibleSeed===undefined) return;
+
+  // Positions identify records, not events. Give both the strongest match and
+  // the latest matching account a chance without deciding which one is true.
   const chosen:number[]=[];
-  function admit(i:number) {
-    const {i:index,item}=rows[i];
-    if (chosen.includes(i) || !compatible(item,focus)) return false;
-    const repeated=(r:Entry)=>r.item.visitor===item.visitor && r.item.self===item.self && source.sameSpeaker(index,r.i);
-    if (chosen.some(j=>repeated(rows[j])) || seeds.some(j=>repeated(direct[j]))) return false;
-    // Only a later, already visible account can cover earlier contextual detail.
-    // When both are missing, keep the history instead of inferring what was corrected.
-    if (references.size) {
-      const overlap=new Array<number>(seeds.length).fill(0);
-      for (const term of new Set(heard[i])) for (const j of references.get(term)?.keys()??[]) {
-        const current=direct[seeds[j]];
-        if (++overlap[j]===2 && current.item.at>item.at && source.sameSpeaker(index,current.i) &&
-          !distinctQuestion(heard[i],shown[j],query)) return false;
-      }
-    }
-    chosen.push(i);
-    return true;
+  if (matches.length) {
+    const latest=matches.reduce((a,b)=>rows[a].item.at>=rows[b].item.at?a:b);
+    const ranked=new Set([matches[0],latest,...matches]);
+    chosen.push(...[...ranked].slice(0,4));
   }
-  for (const i of matches) {
-    if (admit(i) && chosen.length===4) break;
-  }
-  // A clue is spent only once. Prefer a path with an independent witness; keep ties as alternatives.
-  if (!chosen.length && !seeds.length) return;
-  const index=postings(heard,t=>substantial(t) && !query.has(t));
+  const topics=rows.map(({item},i)=>{
+    const heard=item.self ? terms(item.visitor) : docs[i];
+    return [...new Set(heard.filter(substantial))];
+  });
+
+  // A clue is spent once. Prefer a path with further support, keeping ties.
+  const index=postings(topics,t=>!query.has(t));
   const gain=rows.map(()=>0);
-  // One bit: a single link has to distinguish a minority of the scanned rows.
-  function independent(t:Term) {
-    const n=index.get(t)?.size;
-    return n && n>1 && idf(n,heard.length)>Math.LN2;
-  }
   function follow(doc:Term[]) {
-    const seed=new Set(doc);
-    const extra=heard.map(row=>row.some(t=>!seed.has(t)));
-    const onward=heard.map(row=>row.some(t=>!seed.has(t) && independent(t)));
+    const seed=new Set(doc), affinity=rows.map(()=>0);
+    const onward=topics.map(row=>row.some(t=>!seed.has(t) && (index.get(t)?.size??0)>1));
     for (const t of seed) {
       const targets=index.get(t);
       if (!targets) continue;
       index.delete(t);
-      const options=[...targets.keys()].filter(i=>!chosen.includes(i) && extra[i]);
-      const paths=options.filter(i=>onward[i]);
-      for (const i of paths.length ? paths : options) gain[i]+=idf(targets.size,heard.length);
+      const weight=idf(targets.size,topics.length);
+      const links=[...targets.keys()].filter(i=>!chosen.includes(i));
+      const paths=links.filter(i=>onward[i]);
+      for (const i of paths.length ? paths : links) affinity[i]=Math.max(affinity[i],weight);
     }
+    // One source casts one vote: a long template cannot multiply its weight.
+    const scores=affinity.map((value,i)=>{
+      if (!value) return 0;
+      const words=topics[i];
+      let copied=0;
+      for (const t of words) if (seed.has(t)) copied++;
+      return copied ? value*Math.min(1,(words.length-copied)/copied) : value;
+    });
+    const best=scores.reduce((a,b)=>Math.max(a,b),0);
+    if (!best) return;
+    scores.forEach((v,i)=>{ if (v===best) gain[i]+=best; });
   }
-  for (const i of chosen) follow(heard[i]);
-  if (seeds.length) follow(background[seeds[0]]);
+  for (const i of chosen) follow(topics[i]);
+  if (visibleSeed!==undefined) follow(background[visibleSeed]);
   while (chosen.length<5) {
-    const next=order(gain).find(i=>gain[i]>Math.LN2 && admit(i));
+    const next=order(gain).find(i=>gain[i]>Math.LN2 && !chosen.includes(i));
     if (next===undefined) break;
-    if (chosen.length<5) follow(heard[next]);
+    chosen.push(next);
+    if (chosen.length<5) follow(topics[next]);
   }
   const picks=chosen.map(n=>({index:rows[n].i,item:rows[n].item}));
   return picks.length ? {now:source.now,picks} : undefined;
