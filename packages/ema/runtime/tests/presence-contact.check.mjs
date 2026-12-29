@@ -1,11 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { T, CLIENT, attention, usage, withRoom } from "./presence-fixture.mjs";
+import { T, CLIENT, COOLDOWN, LEASE, assertNoEffect, attention, usage, withRoom } from "./presence-fixture.mjs";
 import { watch } from "./fixture.mjs";
 import { digest } from "../io.mjs";
 import { midnight } from "../actor/energy.mjs";
 
-const { COOLDOWN, LEASE, publicLine } = await import("../actor/contact.mjs");
+const { publicLine } = await import("../actor/contact.mjs");
 const { continuity, TTL } = await import("../actor/memory.mjs");
 
 const reader = run => withRoom(run,{reading:true});
@@ -145,7 +145,7 @@ for (const focus of ["stay","glance","listen"]) {
     await r.send(LEASE,"near",beside);
     const before = unchanged(l);
     const {out} = await judge(r,"call",focus,{os:"private"});
-    assert.equal(out.remaining,focus==="listen"?6000:focus==="glance"?3000:8000);
+    assert.equal(out.remaining,focus==="listen"?6000:focus==="glance"?3000:0);
     assert.deepEqual(unchanged(l),before);
     assert.equal((await r.send(LEASE+2,"call",beside)).reason,"cooldown");
     assert.ok(r.rows().length === 1 && !r.rows()[0].shown);
@@ -179,7 +179,7 @@ test("Late visits and exhausted budget cannot produce an effect", async () => {
     };
     const out = await r.send(0,"visit",visit);
     assert.equal(out.reason,reason === "late" ? "expired" : "budget");
-    assert.ok(!l.contact.effect);
+    await assertNoEffect(out,r);
     assert.ok(!(await r.send(LEASE+3,"visit",visit)).ok);
     assert.equal(l.energy.meter(T).calls,reason === "budget" ? 0 : 1);
   });
@@ -475,22 +475,30 @@ for (const change of ["same","next client","busy","interrupted","late"])
     assert.equal(row.plan.action,"refill");
     assert.equal(l.dwelling.current.key,row.id);
     assert.equal(l.energy.meter(T).calls,1);
-    if (change!=="same") assert.ok(!l.contact.effect);
     const poll=change==="late"?29:9;
-    assert.equal((await r.near(poll)).remark,change==="same"?line:undefined);
+    const out=await r.near(poll);
+    assert.ok(out.ok);
+    if (change!=="same") await assertNoEffect(out,r);
+    assert.equal(out.remark,change==="same"?line:undefined);
     assert.equal((await r.near(poll+1)).remark,undefined);
     assert.ok(!JSON.stringify(row).includes(line));
   }));
 
-test("Withdrawing an offer before the first poll drops a queued line, even after resuming", () =>
-  withRoom(async r=>{
+test("Withdrawing an offer before the first poll drops a queued line, even after resuming", async () => {
+  const line="要再喝一点吗？";
+  for (const invited of [true,false]) await withRoom(async r=>{
     await r.tea();
-    r.l.respond=q=>attention(q,"listen",{publicLine:"要再喝一点吗？"});
+    r.l.respond=q=>attention(q,"listen",{publicLine:line});
     await r.tick(6);
-    assert.ok(r.l.contact.effect?.remark);
-    assert.equal((await r.near(7,false)).remark,undefined);
+    assert.ok(r.rows()[0].plan.wantsSpeech);
+    // The matching control receives the queued line at its first poll.
+    const out=await r.near(7,invited);
+    assert.ok(out.ok);
+    assert.equal(out.remark,invited?line:undefined);
+    if (!invited) await assertNoEffect(out,r);
     assert.equal((await r.near(8)).remark,undefined);
-  }));
+  });
+});
 
 test("A scheduled line needs an invitation, not object sharing, and cannot overwrite a physical receipt", async () => {
   for (const [grant,action] of [[{}],[{receive:true}],[{ambient:true}],[{ambient:true},"lamp_dim"]]) await withRoom(async r=>{
@@ -548,8 +556,9 @@ test("Malformed calls, late answers and the midnight hold fence are isolated fro
     assert.equal(l.habitat.at,"sofaWindow");
     assert.equal(l.health().mode,"ready");
     l.respond = q => { r.now+=LEASE+1; return attention(q,"listen"); };
-    assert.equal((await r.send(COOLDOWN+1,"call",voice)).reason,"expired");
-    assert.equal(l.contact.effect,null);
+    const late=await r.send(COOLDOWN+1,"call",voice);
+    assert.equal(late.reason,"expired");
+    await assertNoEffect(late,r);
     const n = midnight(T)-T-10;
     assert.equal((await r.send(n,"call",voice)).reason,"budget");
     assert.equal(r.rows(n)[0].status,"budget");

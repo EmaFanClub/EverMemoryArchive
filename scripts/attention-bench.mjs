@@ -8,10 +8,9 @@
 import assert from "node:assert/strict";
 import { cpus } from "node:os";
 import "../packages/ema/runtime/tests/resolve.mjs";
-const { initial, serve, canRespond } = await import("../packages/ema/runtime/hd0/dwelling.mjs");
-const { Attention } = await import("../packages/ema/runtime/actor/attention.mjs");
-const { Contact } = await import("../packages/ema/runtime/actor/contact.mjs");
-const { bindMemory } = await import("../packages/ema/runtime/actor/memory.mjs");
+const { canRespond } = await import("../packages/ema/runtime/hd0/dwelling.mjs");
+const { Scene } = await import("../packages/ema/runtime/hd0/scene.mjs");
+const { ActorRuntime } = await import("../packages/ema/runtime/actor/service.mjs");
 const { cue } = await import("../packages/ema/runtime/actor/association.mjs");
 const { DEFAULT_ACTOR_CONTEXT_BYTES } = await import("../packages/ema/src/cognition/actor-memory.ts");
 const { actorHistory, actorProjection } = await import("../packages/ema/src/cognition/actor-turn.ts");
@@ -40,36 +39,45 @@ const cases = [
 const client=crypto.randomUUID();
 const here={cue:"near",ambient:true,visitor:{seat:"away",activity:"free"}};
 async function accept({writes,concern,reading=false,timer=5,source=client,delay=0}, attention="current") {
-  let checkpoint;
-  const l = {
-    contact:new Contact(), habitat:{at:"desk",hand:null,revision:0}, dwelling:initial(T),
-    activity:reading?"reading":"resting", until:reading, next:T+timer,
-    pulseSlots:[], attended:[],
-    persist() { checkpoint={until:this.until,next:this.next,slots:[...this.pulseSlots]}; },
-    lingering:concern && attention==="current" ? {w1:{kind:"wish", target:"lamp", text:"读完留意灯光", born:T-1}} : {},
+  let checkpoint, time=T;
+  const world=await Scene.open("",T);
+  world.habitat.at="desk";
+  world.activity=reading?"reading":"resting";
+  const l=new ActorRuntime("",T,{clock:()=>time},{
+    commit(_,state) { checkpoint={until:state.until,next:state.next,slots:[...state.pulseSlots]}; },
+  });
+  l.until=reading;
+  l.next=T+timer;
+  if (concern && attention==="current") l.lingering.w1={kind:"wish", target:"lamp", text:"读完留意灯光", born:T-1};
+  l.view=world.frame(T);
+  l.scene={
+    async send(input,now) {
+      assert.ok(!("witness" in input.req));
+      return {value:await world.execute(input,now),frame:world.frame(now)};
+    },
   };
-  l.memory = bindMemory(l);
-  const a = new Attention();
-  const near = now=>l.contact.signal(l,{op:"near",client,revision:0,...here},now);
+  const a=l.attention;
+  const send=(packet,now)=>{time=now; return l.signal(packet,now);};
+  const near=now=>send({op:"near",client,revision:0,...here},now);
   const report=await near(T);
   assert.ok(report.ok && report.witness);
   for (const [i,skill] of writes.entries()) {
     const now=T+1+i;
-    const {req,witness}=l.contact.serve(l,now,{op:"serve",client:source,revision:0,
-      serial:l.dwelling.rev,skill,...here,witness:report.witness});
-    assert.ok(!("witness" in req));
-    assert.ok(serve(l,req,now).ok);
-    a.changed(l,witness?.(),now,l.changes);
+    const serial=l.dwelling.rev;
+    const result=await send({op:"serve",client:source,revision:0,
+      serial,skill,...here,witness:report.witness},now);
+    assert.deepEqual(result,{ok:true,serial:serial+1});
   }
   const now=T+writes.length, change=a.sample(l,now);
   const {at,trigger} = a.next(l,now,change);
   if (at >= questionAt) return;
-  const turn = l.turn = { kind:trigger, start:at, q:{}, change };
-  l.contact.observe(l,turn.q,at,turn);
-  a.observe(l,turn.q,at,turn);
+  time=at;
+  const turn=l.turn={kind:trigger,start:at,change,visit:l.contact.begin(trigger,undefined,at),
+    serial:l.dwelling.rev,revision:l.habitat.revision};
+  turn.q=l.question(at,turn);
   const submitted = at+delay;
   for (let t=T+6.5; t<submitted; t+=6.5) assert.equal((await near(t)).witness,report.witness);
-  if (delay) assert.ok(l.contact.valid(l,turn,submitted)); // Heartbeats renew presence, not the facts.
+  time=submitted;
   if (!a.valid(l,turn,submitted)) return;
   a.attended(l,turn,submitted);
   return { at:submitted, early:trigger==="ambient", change:turn.change, actor:l, checkpoint };

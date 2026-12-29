@@ -81,8 +81,9 @@ function include(f:Field,w:Write, value=w.before) {
 export class Perception {
   private readonly facts=new Map<string,Field>();
   private observedThrough=0;
+  private skipped?:Revision;
 
-  clear() { this.facts.clear(); }
+  clear() { this.facts.clear(); this.skipped=undefined; }
 
   private expire(now:number) {
     for (const [key,f] of this.facts) {
@@ -117,12 +118,21 @@ export class Perception {
     return true;
   }
 
-  sample(now:number,scope:Scope,evidence:AttentionEvidence[],spent:string[]) {
+  private visible(now:number) {
     this.expire(now);
+    return [...this.facts].filter(([,f])=>f.origin).slice(-4).map(([key,f])=>
+      ({key,f,writes:f.tail.filter(w=>w.seq>=f.origin!.seq)}));
+  }
+
+  // A display counts the same writes without asking what might recall them.
+  pulse(now:number) {
+    return this.visible(now).map(({writes})=>({object:writes[0].fixture,count:writes.length}));
+  }
+
+  sample(now:number,scope:Scope,evidence:Iterable<AttentionEvidence>,spent:Iterable<string>) {
     const refs:AttentionEvidence[]=[], revisions=new Set<Revision>();
     let expiresAt=Infinity, latest:Write|undefined;
-    const observed=[...this.facts].filter(([,f])=>f.origin).slice(-4).map(([key,f])=>{
-      const writes=f.tail.filter(w=>w.seq>=f.origin!.seq);
+    const observed=this.visible(now).map(({key,f,writes})=>{
       const {fixture:target,field,before,at}=writes[0], end=writes.at(-1)!;
       if (!latest || end.at>=latest.at) latest=end;
       expiresAt=Math.min(expiresAt,at+lifetime);
@@ -137,7 +147,9 @@ export class Perception {
       const row={object:target,field,before,after:end.after,peak,count:writes.length};
       return {target,instance:delivery?.instance,row,key,f,end};
     });
-    const {kind,links,via}=select({...scope,now,observed,evidence:refs.concat(evidence),changes:revisions.size,spent});
+    // Do not open the notebook for an empty, expired or net-zero scene.
+    const {kind,links,via}=select({...scope,now,observed,changes:revisions.size,
+      evidence:observed.length ? [...refs,...evidence] : refs,spent:observed.length ? [...spent] : []});
     const rows=observed.map(o=>({...o.row,...(via.has(o)?{via:via.get(o)}:{})}));
     for (const link of links) expiresAt=Math.min(expiresAt,link.until);
     const consume=()=>{
@@ -150,6 +162,8 @@ export class Perception {
         if (!f.tail.length) this.facts.delete(key);
       }
     };
-    return {rows,kind,at:kind==="none"?Infinity:latest!.at+2,expiresAt,latest:latest?.serial,links,consume};
+    const at=kind==="none" || latest?.serial===this.skipped ? Infinity : latest!.at+2;
+    const skip=()=>{this.skipped=latest?.serial;};
+    return {rows,kind,at,expiresAt,latest:latest?.serial,links,consume,skip};
   }
 }

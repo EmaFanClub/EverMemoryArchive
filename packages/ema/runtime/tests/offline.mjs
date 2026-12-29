@@ -54,7 +54,7 @@ export async function openActor(home,now,opts) {
     const {revision=actor.habitat.revision}=step;
     const prior=actor.turn;
     const memory=step.wish && lingering.before(actor,step.wish,now);
-    actor.turn={q:actor.question(now),serial:actor.dwelling.rev,revision,session:actor.contact.session};
+    actor.turn={q:actor.question(now),serial:actor.dwelling.rev,revision};
     try {
       const result=await actor.performWorld(step,()=>now);
       if (result.stage==="failed") throw Error("action");

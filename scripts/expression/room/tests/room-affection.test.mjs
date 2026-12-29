@@ -143,8 +143,15 @@ test("scheduled near decision, not proximity itself; stop in flight or stale rec
     else delete globalThis.document;
   });
   const changedInFlight = ["typing", "seat", "permission", "listen"];
-  for (const mode of ["ok", "wait", "withdraw", "stale", "stay", ...changedInFlight]) {
+  const noTurn = {
+    stay: { touch: "hug" },
+    expired: { touch: "hug", actionRemaining: 0 },
+    hug: { touch: "hug", remaining: 0, actionRemaining: 2200 },
+    stand: { skill: "stand", remaining: 0, actionRemaining: 2200 },
+  };
+  for (const mode of ["ok", "wait", "withdraw", "stale", ...Object.keys(noTurn), ...changedInFlight]) {
     const s = room("sofaInner");
+    if (mode === "stand") ai.setWorldObjects(s, true);
     ai.perform(s, "mySofa");
     tick(s, 24 * 30);
     const id = randomUUID(), sent = [], lines = [], reply = Promise.withResolvers();
@@ -159,8 +166,9 @@ test("scheduled near decision, not proximity itself; stop in flight or stale rec
       return receipt({
         ok: true, id: 4, revision: 2, cue: p.cue,
         remaining: mode === "stale" ? 0 : 3400,
-        focus: mode === "stay" ? "stay" : "listen",
-        touch: mode === "listen" ? undefined : "hug", remark: "在这边。",
+        remark: "在这边。",
+        ...(noTurn[mode] ? { focus: "stay", ...noTurn[mode] } :
+          { focus: "listen", touch: mode === "listen" ? undefined : "hug" }),
       }, p);
     };
     const v = contactView(
@@ -183,6 +191,7 @@ test("scheduled near decision, not proximity itself; stop in flight or stale rec
         visitor: { seat: "sofa", activity: "sit" },
         receive: true,
         touch: "all",
+        ...(mode === "stand" ? { localV2: ai.localMask(s) } : {}),
       },
     ]);
     assert(!s.house.affection);
@@ -198,8 +207,17 @@ test("scheduled near decision, not proximity itself; stop in flight or stale rec
     }
     reply.resolve();
     await new Promise((resolve) => setImmediate(resolve));
-    assert.equal(!!s.house.affection, mode === "ok", mode);
-    if (mode === "ok") {
+    if (noTurn[mode]) {
+      assert(!s.house.attention, mode);
+      await v.rendered(4);
+      assert.deepEqual(sent.map(p => p.op), ["near"], mode);
+      if (mode === "stand") {
+        tick(s, 30 * 45);
+        assert(!s.places.roles[1].seat);
+      }
+    }
+    assert.equal(!!s.house.affection, mode === "ok" || mode === "hug", mode);
+    if (mode === "ok" || mode === "hug") {
       assert.equal(s.house.affection.source, "resident");
       assert.deepEqual(lines, ["在这边。"]);
     }
@@ -229,9 +247,10 @@ test("voice has no touch grant and a bedside reply cannot widen the visitor's gr
   const packet = signalPacket(id, input);
   assert(!packet.touch && !packet.visitor);
   assert(!signalPacket(id, { ...input, cue: "beside" }).touch);
-  const near = signalPacket(id, { ...input, cue: "beside", touch: "gentle" });
-  assert.equal(near.touch, "gentle");
-  assert.deepEqual(near.visitor, { seat: "bed", activity: "read" });
+  const bedside = { ...input, cue: "beside", touch: "gentle" };
+  const call = signalPacket(id, bedside);
+  assert.equal(call.touch, "gentle");
+  assert.deepEqual(call.visitor, { seat: "bed", activity: "read" });
   const x = {
     ok: true,
     id: 9,
@@ -241,6 +260,10 @@ test("voice has no touch grant and a bedside reply cannot widen the visitor's gr
     cue: "beside",
     touch: "hug",
   };
-  assert(!receipt(x, near).touch);
-  assert.equal(receipt({ ...x, touch: "pat" }, near).touch, "pat");
+  assert(!receipt(x, call).touch);
+  const pat = { ...x, touch: "pat" };
+  assert.equal(receipt(pat, call).touch, "pat");
+  const busy = signalPacket(id, { ...bedside, op: "near", ambient: false });
+  assert.deepEqual(busy, { ...call, op: "near", ambient: false });
+  assert.equal(receipt(pat, busy).touch, undefined);
 });

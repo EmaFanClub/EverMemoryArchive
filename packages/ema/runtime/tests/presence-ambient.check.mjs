@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { T, CLIENT, withRoom } from "./presence-fixture.mjs";
+import { T, CLIENT, assertNoEffect, withRoom } from "./presence-fixture.mjs";
 import { Perception } from "../../src/cognition/world-attention.ts";
 const d = await import("../hd0/dwelling.mjs");
 
@@ -339,7 +339,9 @@ for (const reason of ["gone","chat","changed","slow","invalid","restart","sleep"
     assert.equal(r.l.turn,null);
     assert.ok(["expired","failed"].includes(r.rows()[0].status));
     assert.notEqual(r.l.dwelling.current?.id,"refill");
-    assert.ok(!r.l.contact.effect);
+    const out=await r.near(r.now-T);
+    assert.ok(out.ok);
+    await assertNoEffect(out,r);
   }));
 
 test("A foreground turn settles once, without a second heartbeat or a second journal", () =>

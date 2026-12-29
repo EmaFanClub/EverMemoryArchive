@@ -1,12 +1,11 @@
 import test from "node:test";
-import "../../../../packages/ema/runtime/tests/resolve.mjs";
-const {Contact}=await import("../../../../packages/ema/runtime/actor/contact.mjs");
+import { CLIENT, T, withRoom } from "../../../../packages/ema/runtime/tests/presence-fixture.mjs";
 import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import * as ai from "../scene/entry.mjs";
 import { rainOptions } from "../scene/rain-policy.ts";
 import { signalPacket } from "../server/contact.mjs";
-import { hd0VisitorVerbs, hd0ObservationFacts, readHD0Scene, hd0SceneFacts } from "../../../../packages/ema/src/worlds/hd0-actions.ts";
+import { hd0VisitorVerbs, hd0ObservationFacts, readHD0Scene, hd0SceneFacts, readHD0Contact } from "../../../../packages/ema/src/worlds/hd0-actions.ts";
 const {liveStage,initial,perform,step,mergeHome,residentPose,pointRain,expandRain,chooseRain,bindVisit,confirmedVisit}=ai;
 const cfg=JSON.parse(readFileSync(new URL("../client/tuning.json",import.meta.url)));
 const tick=(s,n)=>{for(let i=0;i<n*30;i++)step(s,{x:0,z:0},cfg,1/30)};
@@ -89,13 +88,14 @@ test("live: only current writer offer is forwarded, only success becomes a short
   s.now+=36;perform(s,"meal:cook:0");assert.equal(events.length,2);
   assert.notEqual(ai.surroundings(s).activity,"tea");
 });
-test("a single activity vocabulary reaches Studio, nearby and room-only without granting motor rights",async()=>{
- const client="a".repeat(36), packet={op:"near",cue:"room",ambient:false,revision:1};
- const c=new Contact(), l={habitat:{revision:1,at:"desk",hand:null},dwelling:{current:null}};
+test("a single activity vocabulary reaches Studio, nearby and room-only without granting motor rights",()=>withRoom(async r=>{
+ const {l,client}=r, packet={op:"near",cue:"room",ambient:false,revision:1};
+ await l.perform({action:"move",to:"desk"},T);
+ const base=l.question(T+1);
  const observe=async wire=>{
-   const response=await c.signal(l,wire,1);
+   const response=await l.signal(wire,T+1);
    assert.ok(response.ok);
-   const q={};c.observe(l,q,1);return q;
+   return l.question(T+1);
  };
  for(const [activity,text] of Object.entries(hd0VisitorVerbs)){
    const visitor={seat:"away",activity};
@@ -105,35 +105,42 @@ test("a single activity vocabulary reaches Studio, nearby and room-only without 
    assert.deepEqual(signalPacket(client,{...packet,cue:"near",visitor}).visitor,visitor);
    assert.deepEqual(signalPacket(client,{...packet,roomActivity:activity,visitor,localV2:1,sky:"rain",touch:"all"}),{...packet,client,roomActivity:activity});
    const room=await observe({...packet,client,roomActivity:activity});
-   assert.deepEqual(room,{event:"presence",contact:"room",roomActivity:activity});
+   assert.deepEqual(room,{...base,event:"presence",contact:"room",roomActivity:activity});
    const near=await observe({...packet,client,cue:"near",visitor});
-   assert.deepEqual(near,{event:"presence",contact:"near",visitor,recentNearby:["near"]});
+   assert.deepEqual(near,{...base,event:"presence",contact:"near",visitor,recentNearby:["near"]});
    for (const state of [room,near])
      assert(hd0ObservationFacts(state).flat().join("").includes(text),activity);
  }
  assert.deepEqual(signalPacket(client,{...packet,roomActivity:"private text"}),{...packet,client});
- assert.equal((await c.signal(l,{...packet,client,roomActivity:"private text"},2)).reason,"invalid");
-});
+ assert.equal((await l.signal({...packet,client,roomActivity:"private text"},T+2)).reason,"invalid");
+}));
 
-test("the page projects observations; the paired receiver rejects even hidden extra grants",async()=>{
- const c=new Contact(), client="a".repeat(36), l={habitat:{revision:1,at:"desk"},dwelling:{}};
- const visitor={seat:"desk",activity:"read"}, near={op:"near",revision:1,cue:"beside",ambient:true};
+test("the page projects observations; the paired receiver rejects even hidden extra grants",()=>{
+ const client=CLIENT, visitor={seat:"desk",activity:"read"};
+ const near={op:"near",revision:1,cue:"beside",ambient:true};
  const page={...near,visitor:{...visitor,page:2},allowSky:true,sky:"storm"};
- const packet=signalPacket(client,page);
- assert.deepEqual(packet,{...near,client,visitor});
+ const packet={...near,client,visitor};
  const granted=signalPacket(client,{...page,touch:"gentle"});
  assert.deepEqual(granted,{...packet,touch:"gentle"});
+ assert.deepEqual(readHD0Contact(granted),granted);
  assert.deepEqual(signalPacket(client,{...page,touch:"all"}),packet);
- assert.ok((await c.signal(l,granted,1)).ok);
+
  for(const action of [page,{op:"call",revision:1,cue:"voice",confirm:true},{op:"visit",revision:1,cue:"arrival",confirm:true}]) {
+   const {op,cue,revision}=action;
    const plain=signalPacket(client,action);
+   assert.deepEqual(plain,op==="near"?packet:{op,client,cue,revision});
+   assert.deepEqual(readHD0Contact(plain),plain);
+   assert.equal(signalPacket(client,{...action,client:"b".repeat(36)}),null);
+   assert.equal(readHD0Contact({...plain,client:"invalid"}),undefined);
+   assert.equal(readHD0Contact({...action,client}),undefined);
    assert.deepEqual(signalPacket(client,{...action,lens:"quad-v1"}),plain);
-   for(const lens of [true,"quad-v1"]) assert.equal((await c.signal(l,{...plain,lens},1)).reason,"invalid");
-   const reply=await c.signal(l,plain,1);
-   if(action.op==="near") assert.ok(reply.ok);
-   else assert.deepEqual(reply.request,plain);
+   for(const lens of [true,"quad-v1"]) assert.equal(readHD0Contact({...plain,lens}),undefined);
  }
- for(const raw of [{...page,client},{...packet,touch:"all"},Object.assign(Object.create({touch:"gentle"}),packet),
-     Object.defineProperty({...packet},"localV2",{value:-1})])
-   assert.equal((await c.signal(l,raw,2)).reason,"invalid");
+ for(const raw of [
+   {...packet,visitor:page.visitor},
+   {...packet,touch:"all"},
+   Object.assign(Object.create({touch:"gentle"}),packet),
+   Object.defineProperty({...packet},"localV2",{value:-1}),
+   Object.defineProperty({...packet},"touch",{enumerable:true,get:assert.fail}),
+ ]) assert.equal(readHD0Contact(raw),undefined);
 });

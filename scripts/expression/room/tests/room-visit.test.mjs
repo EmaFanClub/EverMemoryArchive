@@ -1,18 +1,17 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { readFileSync } from "node:fs";
 import { setImmediate as wait } from "node:timers/promises";
 import * as ai from "../scene/entry.mjs";
-import { arrivalGate, chatState, visitStrip } from "../client/visit.mjs";
+import { chatState, visitStrip } from "../client/visit.mjs";
 import { contactView } from "../client/contact.mjs";
 import { speechFlow, speechBeats } from "../client/beats.mjs";
 import { conversation } from "../client/duplex.mjs";
 import { contactBridge, signalPacket, receipt } from "../server/contact.mjs";
-import { cleanView } from "../scene/room-policy.mjs";
+import { tick as advanceFrames, send, reply } from "./room-fixture.mjs";
 import { V, rot } from "../rig/math.mjs";
 import { attend } from "../rig/attention.mjs";
-const cfg = JSON.parse(readFileSync(new URL("../client/tuning.json", import.meta.url)));
+import { withRoom } from "../../../../packages/ema/runtime/tests/presence-fixture.mjs";
 const f = {
   status: "ready",
   age: 0,
@@ -30,9 +29,7 @@ const f = {
     page: null,
   },
 };
-const tick = (s, n = 1) => {
-  for (let i = 0; i < n * 30; i++) ai.step(s, { x: 0, z: 0 }, cfg, 1 / 30);
-};
+const tick = (s, seconds = 1) => advanceFrames(s, seconds * 30);
 function fresh(frame = f) {
   const s = ai.initial();
   ai.liveStage(s);
@@ -50,10 +47,7 @@ function seatedReader(at=f.habitat.at) {
   return s;
 }
 function ask(s, words, skill = "hug") {
-  ai.commitVisitor(s, words);
-  const t = ai.offerTurn(s);
-  assert.deepEqual(t.view, cleanView(t.view, words));
-  const ok=ai.answerTurn(s,t,{skill},randomUUID());
+  const ok = reply(s, send(s, words), skill);
   return skill==="read_with"?ai.confirmCompany(s,true):ok;
 }
 test("a staged lap is not evidence; explicit return takes the visitor's own book and page only", t => {
@@ -161,15 +155,15 @@ function captions(write) {
   return {flow, next:()=>jobs.shift()(), flush(){while(jobs.length) jobs.shift()();}};
 }
 
-test("one visible dwell, no position, no voice cue, no touch, no extras on re-sync, refresh or late receipt", async t => {
+test("one visible dwell, no position, no voice cue, no touch, no extras on re-sync or late receipt", async t => {
   visibleRoom(t);
-  const skipped=["staged","draft","already","disabled"];
-  for (const mode of ["speak","silence","hidden","message","busy","stale",...skipped]) {
-    let s=fresh(), clock=0, withdrawals=0;
+  const skipped=["staged","rehearsal","draft","already","disabled","absent"];
+  for (const mode of ["speak","silence","video","hidden","message","typing","busy","stale",...skipped]) {
+    let s=fresh(), clock=0, withdrawals=0, typing=mode==="draft";
     const sent=[], lines=[], client=randomUUID(), reply=Promise.withResolvers();
-    const tab=new Map();
-    const storage={getItem:key=>tab.get(key),setItem:(key,value)=>tab.set(key,value)};
     if (mode === "staged") s.house.local = true;
+    if (mode === "rehearsal") s.rehearsal = {};
+    if (mode === "video") s.daily = { id: "tv", phase: "doing" };
     if (mode === "already") ai.commitVisitor(s, "在吗");
     const api = async (name, request) => {
       assert.equal(name, "contact");
@@ -183,9 +177,9 @@ test("one visible dwell, no position, no voice cue, no touch, no extras on re-sy
       return receipt({...welcome,...choice},packet);
     };
     const now=()=>clock;
-    const build=()=>contactView(api,()=>({s,ai}),()=>2,()=>{},now,()=>"ready",null,
-      line=>lines.push(line),mode==="disabled"?null:arrivalGate(()=>mode==="draft",now,()=>storage));
-    const c = build();
+    const entry = mode === "absent" ? null : { visit: mode !== "disabled", busy: () => typing };
+    const c = contactView(api,()=>({s,ai}),()=>2,()=>{},now,()=>"ready",null,
+      line=>lines.push(line),entry);
     const sample=(view,...times)=>{
       for(const at of times){clock=at;view.tick();}
     };
@@ -207,11 +201,16 @@ test("one visible dwell, no position, no voice cue, no touch, no extras on re-sy
       assert.equal(withdrawals,1,"the visit is still pending");
     }
     if (mode === "message") ai.commitVisitor(s, "我刚回来");
+    if (mode === "typing") typing = true;
     if (mode === "stale") s.house.revision++;
     reply.resolve();
     await wait();
     document.hidden = false;
-    assert.equal(lines.length, mode === "speak" ? 1 : 0,mode);
+    assert.equal(lines.length, mode === "speak" || mode === "video" ? 1 : 0,mode);
+    if (mode === "typing" || mode === "message") {
+      assert(!s.house.attention && !s.house.visit);
+      typing = false;
+    }
     assert(!s.house.affection);
     if (mode === "speak") {
       assert.equal(s.house.visit.id, 19);
@@ -238,10 +237,49 @@ test("one visible dwell, no position, no voice cue, no touch, no extras on re-sy
     s = fresh();
     sample(c,23000,30100);
     await wait();
-    sample(build(),31000,38500);
+    c.clear({reconnect:true});
+    sample(c,31000,38500);
     await wait();
     assert.deepEqual(sent,[visit],mode);
   }
+});
+test("refresh invokes the same resident's model only once; a second resident in this tab can greet independently", async t => {
+  visibleRoom(t);
+  await withRoom(async a => withRoom(async b => {
+    const lines = [];
+    async function dwell(room, name) {
+      const client = randomUUID(), revision = room.l.habitat.revision;
+      const s = fresh({ ...f, habitat: { ...f.habitat, revision } });
+      room.l.respond = async view => ({ ...(await room.observe(view)), speech: remark });
+      const bridge = contactBridge(null, { exchange: p => room.l.signal(p, room.now, () => room.now) });
+      let clock = 0, pending;
+      const view = contactView((_, p) => pending = bridge.send(client, p),
+        () => ({ s, ai }), () => revision, () => {}, () => clock, () => "ready", null,
+        line => lines.push([name, line.say]), { visit: true, busy: () => false });
+      try {
+        view.tick();
+        clock = 6000;
+        room.now += 6;
+        view.tick();
+        const reply = await pending;
+        await wait();
+        assert.equal(s.house.present, true);
+        return reply;
+      } finally {
+        view.clear();
+        await pending;
+        bridge.close();
+      }
+    }
+    assert.equal((await dwell(a, "A")).ok, true);
+    assert.equal((await dwell(a, "A")).reason, "cooldown");
+    await a.reopen(15);
+    assert.equal((await dwell(a, "A")).reason, "cooldown");
+    b.now = a.now;
+    assert.equal((await dwell(b, "B")).ok, true);
+    assert.deepEqual([a.calls.length, b.calls.length], [1, 1]);
+    assert.deepEqual(lines, [["A", remark], ["B", remark]]);
+  }));
 });
 test("a complete caption keeps its original revision across a new step, not a new visit", async t => {
   visibleRoom(t);

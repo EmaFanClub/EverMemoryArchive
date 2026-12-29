@@ -350,7 +350,8 @@ const server = createServer(async (req, res) => {
     if (key === "contact") {
       if (!attention || x.op==="seated" || x.op==="serve" || x.op==="house") return done(404,{});
       if (x.op==="visit" && !noticeVisit) return done(404,{});
-      if(!lifeLink&&(x.cue==="room"||x.depart))return done(200,{ok:false,reason:"invalid"});
+      if ((!ambient && "ambient" in x) || (!lifeLink && (x.cue==="room" || x.depart)))
+        return done(200,{ok:false,reason:"invalid"});
       const presence=x.op==="call"||x.op==="near"||x.op==="visit";
       const report=presence||x.op==="gone" ? observer.contact(x) : null;
       if(report===undefined)return done(200,{ok:false,reason:"stale"});
@@ -374,9 +375,6 @@ const server = createServer(async (req, res) => {
       }
       if(!affection)delete x.touch;
       if(!objects)delete x.localV2;
-      // Never turn conflicting declarations into a local invitation by
-      // stripping one of them. The common parser rejects the pair.
-      if(!ambient && !("receive" in x))delete x.ambient;
       const result = await attention.send(client,x,skyLink?()=>skyForPresence(reality):undefined,report?.live);
       if(result.ok&&(result.skill||result.touch))
         outcomes?.remember(client,"resident",result.id,result.skill??result.touch,false);

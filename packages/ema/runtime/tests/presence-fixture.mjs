@@ -7,8 +7,22 @@ const { page } = await import("../actor/memory.mjs");
 
 export const T = 1797696200;
 export const CLIENT = "a".repeat(36);
+// Public visit timing in seconds, independent of the implementation under test.
+export const COOLDOWN = 45, LEASE = 25;
 export const usage = {cache_read:3,cache_write:40,output:4};
 const nearby=ambient=>({cue:"near",visitor:{seat:"away",activity:"free"},...(ambient!==null && {ambient})});
+
+// No presentation on the wire, and knowing the journal id grants no receipt.
+export async function assertNoEffect(reply,{l,now,client}) {
+  for (const key of ["id","focus","remaining","remark","touch","skill"])
+    assert.ok(!(key in reply),key);
+  const [{id}]=page(l.home,now).rows;
+  for (const op of ["shown","spoken"])
+    assert.deepEqual(await l.signal({op,client,id,revision:l.habitat.revision},now),{ok:false,reason:"stale"},op);
+  const [row]=page(l.home,now).rows;
+  assert.ok(row.id===id && !row.shown && !row.displayed);
+}
+
 export async function attention(view,focus="stay",{action,object,touch,publicLine="",os}={}) {
   const id=touch||focus;
   const result = id!=="stay" ? await view.room(id,{object:"visitor"},()=>{}) :

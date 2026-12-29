@@ -1,9 +1,15 @@
-import { Perception } from "../../src/cognition/world-attention.ts";
 import { attentionDue, retryAttention } from "../../src/cognition/attention.ts";
 import { reject } from "../io.mjs";
 import { FAULTS } from "./journal.mjs";
 
 const empty={rows:[],kind:"none",at:Infinity};
+
+function* evidence(l,now) {
+  yield* l.memory?.links?.(now)??[];
+}
+function* spent(l,now) {
+  for (const ref of l.attended) if (ref.until>now) yield ref.key;
+}
 
 export class Attention {
   notices=new Set();
@@ -21,24 +27,15 @@ export class Attention {
     return ()=>this.notices.delete(ref);
   }
 
-  changed(l,witness,now,changes) {
-    if (!witness) return;
-    const scene=witness.scene??=new Perception();
-    for (const delta of changes) scene.add(delta,now,l.dwelling.rev);
-  }
-
   sample(l,now) {
-    const c=l.contact, scene=c.available(l,now) && c.session.witness.scene;
+    const scene=l.contact.shared(now);
     if (!scene) return empty;
     const scope={world:"hd0",actor:l.binding?.persona??"offline"};
-    const evidence=l.memory?.links?.(now)??[];
-    const spent=l.attended.filter(x=>x.until>now).map(x=>x.key);
-    return scene.sample(now,scope,evidence,spent);
+    return scene.sample(now,scope,evidence(l,now),spent(l,now));
   }
 
   next(l,now,change=this.sample(l,now)) {
-    const c=l.contact;
-    const early=change.latest!==c.session.witness.skipped && c.company(l,now)==="near";
+    const early=Number.isFinite(change.at) && l.contact.company(now)==="near";
     return attentionDue({
       now,next:l.next,occupied:!!l.dwelling.current,foreground:!!l.delivery || this.foreground.size>0,
       backoff:l.errors>0 || l.fault==="budget_limit",
@@ -70,7 +67,7 @@ export class Attention {
   }
 
   valid(l,turn,now) {
-    return l.contact.valid(l,turn,now) &&
+    return l.here(turn,now) &&
       (!turn.change || now<turn.change.expiresAt) && turn.notices.every(ref=>ref.live(now));
   }
 
@@ -93,7 +90,7 @@ export class Attention {
 
   status(l,now) {
     const active=l.turn?.kind==="ambient" && l.here(l.turn,now);
-    const rows=active ? l.turn.q?.nearbyChanges : this.sample(l,now).rows;
+    const rows=active ? l.turn.q?.nearbyChanges : l.contact.shared(now)?.pulse(now);
     if (rows?.length) return {phase:active?"thinking":"batch", count:rows.reduce((n,x)=>n+x.count,0),
       objects:[...new Set(rows.map(x=>x.object))]};
   }
@@ -110,12 +107,10 @@ function defer(l,now,error,renew) {
   return stage;
 }
 
-export async function focus(l,kind,now,clock,{change,request}) {
-  if (l.turn || l.closed || l.attention.foreground.size) return reject("busy");
+export async function focus(l,clock) {
+  const turn=l.turn, {kind,start:now}=turn;
   const timer=kind==="timer", j=l.journal;
-  const turn=l.turn={kind,start:now,change,request,
-    serial:l.dwelling.rev,revision:l.habitat.revision};
-  let status="interrupted", fault;
+  let status="interrupted", fault, reply;
   try {
     const view=l.observation(turn,clock);
     if (kind!=="ambient") l.persist();
@@ -124,7 +119,7 @@ export async function focus(l,kind,now,clock,{change,request}) {
     if (l.closed && l.active) return;
     if (l.active && !l.active()) throw Error("invalid_binding");
     j.safe(j.context,answer);
-    status=await l.finishTurn(turn,answer,clock);
+    ({status,reply}=await l.finishTurn(turn,answer,clock));
   } catch (error) {
     if (l.closed && l.active) return;
     if (l.binding && ["invalid_binding","disconnected","pricing_missing","model_missing"].includes(error.message)) throw error;
@@ -139,7 +134,7 @@ export async function focus(l,kind,now,clock,{change,request}) {
     const at=clock();
     // Do not spin on an unadmitted batch. After expiry, re-evaluate the surviving writes.
     if (kind==="ambient" && !turn.submitted && at<turn.change?.expiresAt)
-      turn.receiver.skipped=turn.change.latest;
+      turn.change.skip();
     if (timer && ["ok","expired","failed"].includes(status)) {
       if (status!=="expired" || turn.submitted) { l.fault=null; l.errors=0; }
       if (!turn.scheduled || l.next<=at) l.schedule(at);
@@ -151,5 +146,5 @@ export async function focus(l,kind,now,clock,{change,request}) {
     }
   }
   if (status!=="ok") return reject(status==="expired"||status==="budget"?status:"unconfirmed");
-  if (request) return l.contact.reply(l,clock(),request);
+  return reply;
 }

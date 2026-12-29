@@ -57,21 +57,27 @@ test("co-presence has no geometry, book, weather, speech or motion rights",()=>{
  assert.equal(signalPacket(client,{...p,ambient:1}),null);
  assert.deepEqual(signalPacket(client,{op:"gone",revision:1,depart:"yes"}),{client,op:"gone",revision:1});
 });
-test("foreground only: a dwell, a busy bit and an actual caption, never a synthetic glance",async()=>{
+for(const visit of [false,true])
+test("foreground only: a dwell, a busy bit and an actual caption, never a synthetic glance"+(visit?" with greeting":""),async()=>{
  const restore=globalThis.document;
  try{
-  globalThis.document={hidden:false,querySelector:()=>null,documentElement:{hasAttribute:()=>true}};
+  globalThis.document={hidden:false,querySelector:()=>null,documentElement:{hasAttribute:key=>key!=="data-visit"||visit}};
   const s={now:1,p:{x:0,z:0},a:{x:5,z:0,yaw:0},house:{revision:2,pair:true}};
   let t=0;const received=[],remarks=[];
   const bridge=contactView(async (_,packet)=>{
     received.push(packet);
     if(packet.cue==="near")return {ok:true,witness:"a".repeat(32)};
     return packet.ambient?{ok:true,id:2,revision:2,cue:"room",focus:"stay",remaining:3000,remark:"在听吗？"}:{ok:true};
-  },()=>({s,ai:{surroundings:()=>({seat:"away",activity:"read"})}}),()=>2,()=>{},()=>t,()=>null,null,line=>remarks.push(line),{busy:()=>false,claim:()=>false});
+  },()=>({s,ai:{surroundings:()=>({seat:"away",activity:"read"})}}),()=>2,()=>{},()=>t,()=>null,null,line=>remarks.push(line),{busy:()=>false,visit});
   const tick=async at=>{t=at;bridge.tick();await new Promise(r=>setImmediate(r));};
   await tick(0);await tick(5999);assert.equal(received.length,0);
-  await tick(6010);s.house.chatPending=true;await tick(6780);
-  assert.deepEqual(received[0],{op:"near",revision:2,cue:"room",ambient:false,roomActivity:"read"});
+  assert(!s.house.present);
+  await tick(6010);
+  assert.equal(s.house.present,true);
+  const greeting=visit?[{op:"visit",revision:2,cue:"arrival",confirm:true}]:[];
+  assert.deepEqual(received,greeting);
+  s.house.chatPending=true;await tick(6780);
+  assert.deepEqual(received,[...greeting,{op:"near",revision:2,cue:"room",ambient:false,roomActivity:"read"}]);
   s.house.chatPending=false;await tick(7420);
   assert.equal(remarks.length,1);assert.equal(remarks[0].say,"在听吗？");assert.equal(s.house.attention,undefined);
   s.a={x:2.25,z:2,yaw:-Math.PI/2};s.p={x:1.9,z:2};

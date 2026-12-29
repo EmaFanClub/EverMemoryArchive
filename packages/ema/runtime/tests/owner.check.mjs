@@ -12,6 +12,13 @@ const devices=await import("../hd0/device.mjs");
 const {deviceView,gesture}=await import("../actor/continuity.mjs");
 
 const stamp=1797696200;
+async function assertNoVisitor(l,now) {
+  assert.equal(l.question(now).contact,undefined);
+  const client=randomUUID(), revision=l.habitat.revision;
+  assert.ok((await l.signal({op:"near",client,revision,cue:"near"},now)).ok);
+  assert.ok((await l.signal({op:"gone",client,revision},now)).ok);
+}
+
 function select({world,at,revision},action,n,object) {
   return {world,at,revision,action,...(object ? {object}:{}),turn:digest(String(n))};
 }
@@ -282,7 +289,7 @@ test("conversation, scene edits and scheduled actions commit against one revisio
     assert.equal((await choose(select((await view(82)),"read",8),83)).stage,"started");
     assert.equal((await view(84)).self.activity,"读书");
     assert.equal(l.next,stamp+900);
-    assert(!l.contact.client);
+    await assertNoVisitor(l,now);
     await reopen(85);
     assert.deepEqual([l.activity,l.habitat.at,l.next],["reading","desk",stamp+900]);
     assert.deepEqual(d.cups(l.dwelling),[0,150]);
@@ -380,7 +387,8 @@ test("the device handoff precedes display and does not survive a new action or r
     assert((await deviceStep("phone","opening",130,"c")).ok);
     l.habitat.revision++;
     assert(!(await deviceStep("phone","active",132,"c")).ok);
-    assert(!l.contact.client && l.next===stamp+900);
+    await assertNoVisitor(l,now);
+    assert.equal(l.next,stamp+900);
   } finally { await l.close(); }
   b=await fixture({home:l.home,now:stamp+134});
   assert.equal(b.habitat.at,"desk");

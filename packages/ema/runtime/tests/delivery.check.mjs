@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { fixture, fixtureHome } from "./fixture.mjs";
-import { withRoom } from "./presence-fixture.mjs";
+import { LEASE, assertNoEffect, withRoom } from "./presence-fixture.mjs";
 import { digest,save } from "../io.mjs";
 import { hd0Local } from "../../src/worlds/hd0-actions.ts";
 import { outsideText, privateChannel, postOnce, routeFor } from "../../../use-ema/src/services/qq-delivery.mjs";
@@ -139,6 +139,9 @@ for (const [expected,cases] of Object.entries({
     const profile=structuredClone(cfg),secret="只在心里记下的雨声";
     let grant=scenario==="no-grant"?null:{actor:id,pin,anytime:true};
     const present=["phone","both","expired-caption"].includes(scenario), local="我先回一条消息。";
+    const client=randomUUID();
+    const near=()=>l.signal({op:"near",client,revision:l.habitat.revision,cue:"near",
+      ambient:true,visitor:{seat:"away",activity:"free"}},now);
     const speech=scenario==="phone"?"我想在家看电影。":"想和你去看看潮汐。";
     const route=privateChannel(id,()=>grant,()=>profile,async (path,init,owner)=>{
       assert.equal(owner,undefined);
@@ -199,9 +202,9 @@ for (const [expected,cases] of Object.entries({
       if (scenario==="grant-lost-at-commit") grant=null;
       if (scenario==="task-lost") throw Error("SSE lost before commit");
       if (scenario==="second-selection") assert.equal(target.post(speech).stage,"rejected");
-      if (scenario==="expired-caption") now=l.contact.until;
+      if (scenario==="expired-caption") now+=LEASE;
       if (scenario==="both") {
-        assert.ok((await l.signal({op:"serve",client:l.contact.client,skill:"lamp_dim",
+        assert.ok((await l.signal({op:"serve",client,skill:"lamp_dim",
           revision:l.habitat.revision,serial:l.dwelling.rev},now)).ok);
         assert.deepEqual(await room("inspect",{},()=>{}),{stage:"rejected",reason:"expired"});
       }
@@ -221,16 +224,18 @@ for (const [expected,cases] of Object.entries({
     }
     if (present) {
       l.lingering={w1:{kind:"wish",born:noon-1,text:secret}};
-      assert.ok((await l.signal({op:"near",client:randomUUID(),revision:l.habitat.revision,cue:"near",
-        ambient:true,visitor:{seat:"away",activity:"free"}},now)).ok);
+      assert.ok((await near()).ok);
     }
     await l.decide(now,clock);
     assert.equal(posts,0);
-    if (scenario==="phone" || scenario==="expired-caption") assert.ok(!l.contact.effect);
-    if (scenario==="both") {
-      const {id,revision,remark}=l.contact.reply(l,now);
-      assert.equal(remark,local);
-      assert.ok((await l.signal({op:"spoken",client:l.contact.client,id,revision},now)).ok);
+    if (present) {
+      const out=await near();
+      assert.ok(out.ok);
+      if (scenario==="both") {
+        const {id,revision,remark}=out;
+        assert.equal(remark,local);
+        assert.ok((await l.signal({op:"spoken",client,id,revision},now)).ok);
+      } else await assertNoEffect(out,{l,now,client});
     }
     if (scenario!=="task-lost") assert.equal(l.errors,0);
     assert.ok(!JSON.stringify(l.lease.read()).includes(speech));

@@ -1,13 +1,19 @@
-import {test} from 'node:test';
+import {beforeEach,test} from 'node:test';
 import assert from 'node:assert/strict';
-import '../../../../packages/ema/runtime/tests/resolve.mjs';
-const {COOLDOWN}=await import('../../../../packages/ema/runtime/actor/contact.mjs');
+import {COOLDOWN} from '../../../../packages/ema/runtime/tests/presence-fixture.mjs';
 import {contactView} from '../client/contact.mjs';
 const drain=()=>new Promise(resolve=>setImmediate(resolve));
-function fixture(t){
-  const before=globalThis.document;
+// Several calls can share one test. Restore its page once, not once per fixture.
+beforeEach(t=>{
+  const before=Object.getOwnPropertyDescriptor(globalThis,'document');
   globalThis.document={hidden:false,querySelector:()=>null};
-  t.after(()=>{if(before)globalThis.document=before;else delete globalThis.document;});
+  t.after(()=>{
+    if(before)Object.defineProperty(globalThis,'document',before);
+    else delete globalThis.document;
+  });
+});
+
+function fixture(){
   const s={p:{x:4,z:0},a:{x:0,z:0,yaw:0},house:{revision:3},now:0};
   const f={s,now:0,packets:[],notes:[],reads:0};
   const api=async (_,x)=>{
@@ -27,8 +33,8 @@ function fixture(t){
   return f;
 }
 
-test('E at +23s retains the choice and rendered ack without another packet, lease or replay',async t=>{
-  const f=fixture(t),v=f.view;
+test('E at +23s retains the choice and rendered ack without another packet, lease or replay',async()=>{
+  const f=fixture(),v=f.view;
   await v.call();v.rendered(16);await drain();
   assert.match(v.label,/分心听你说.*画面已响应/);
   f.now=23000;f.s.now=23;v.tick();
@@ -44,20 +50,20 @@ test('E at +23s retains the choice and rendered ack without another packet, leas
   assert.equal(f.s.house.attention,undefined);
 });
 
-test('selection is not proof of a render; invalid ack and local stage never claim it',async t=>{
-  const f=fixture(t);f.failAck=true;
+test('selection is not proof of a render; invalid ack and local stage never claim it',async()=>{
+  const f=fixture();f.failAck=true;
   await f.view.call();f.view.rendered(16);await drain();
   await f.view.call();
   assert.doesNotMatch(f.notes.at(-1),/画面已响应/);
-  const g=fixture(t);g.s.house.local=true;
+  const g=fixture();g.s.house.local=true;
   await g.view.call();g.view.rendered(16);await g.view.call();
   assert.match(g.notes.at(-1),/分心听你说.*演练画面不变/);
   assert.deepEqual(g.packets,['call']);
 });
 
 const row=()=>({id:18,start:Math.floor(Date.now()/1000)-19,trigger:'call',status:'ok',plan:{focus:'glance'},shown:null});
-test('cold tab: server cooldown recovers one fresh historical receipt, not an animation',async t=>{
-  const f=fixture(t);f.denied=true;
+test('cold tab: server cooldown recovers one fresh historical receipt, not an animation',async()=>{
+  const f=fixture();f.denied=true;
   f.history=()=>({rows:[{trigger:'timer'},row()]});
   await f.view.call();await drain();await f.view.call();
   assert.equal(f.reads,1);assert.deepEqual(f.packets,['call']);
@@ -66,16 +72,16 @@ test('cold tab: server cooldown recovers one fresh historical receipt, not an an
   assert.equal(f.s.house.attention,undefined);
   assert(f.view.cooldown.seconds<=26&&f.view.cooldown.seconds>23);
 });
-test('never invent success on a failed, old, or out-of-session decision',async t=>{
+test('never invent success on a failed, old, or out-of-session decision',async()=>{
   for(const fields of [{status:'failed'},{start:1},{trigger:'timer'},{plan:{focus:'invalid'}}]){
-    const f=fixture(t);f.denied=true;
+    const f=fixture();f.denied=true;
     f.history=()=>({rows:[{...row(),...fields}]});
     await f.view.call();await drain();
     assert.equal(f.view.cooldown,null);
     assert.doesNotMatch(f.notes.at(-1),/上次选择/);
     assert.equal(f.reads,1);
   }
-  const f=fixture(t);f.denied=true;
+  const f=fixture();f.denied=true;
   let release;
   f.history=()=>new Promise(resolve=>{release=resolve;});
   await f.view.call();await drain();

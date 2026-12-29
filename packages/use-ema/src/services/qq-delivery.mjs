@@ -111,7 +111,7 @@ export function canContact(now,company,lastAttempt,anytime) {
 }
 
 // Offers use the observation. Recheck the same source before each device handoff.
-function available(l,at,company=l.contact.company(l,at)) {
+function available(l,at,company=l.contact.company(at)) {
   const now=Math.floor(at), ch=l.channel;
   return !l.closed && ch &&
     canContact(now,company,l.lineAttempt,ch.anytime) &&

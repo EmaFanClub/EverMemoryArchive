@@ -4,7 +4,7 @@ import { qqScreen } from "./qq-screen.mjs";
 import { residentLabel } from "../scene/label.mjs";
 import { createFrameRuntime } from "./frame-runtime.mjs";
 import {hd0Labels} from "../../../../packages/ema/src/worlds/hd0-actions.ts";
-import { arrivalGate, chatState, visitStrip } from "./visit.mjs";
+import { chatState, visitStrip } from "./visit.mjs";
 import { audioFor, conversation, readStudioReply, speaker } from "./duplex.mjs";
 import { voiceChoice, bindVoice } from "./voice-choice.mjs";
 import { installRainHUD } from "./rain-hud.mjs";
@@ -84,8 +84,10 @@ function echo(words){
 }
 document.addEventListener("visibilitychange",()=>{if(document.hidden)clearEcho();});
 addEventListener("pagehide",clearEcho);
-const busy=()=>!!(dialogue?.busy || output?.busy || (!chat.hidden && msg.value.trim()));
-const entry=document.documentElement.hasAttribute("data-visit")?arrivalGate(busy):{busy};
+const entry = {
+  visit: document.documentElement.hasAttribute("data-visit"),
+  busy: () => !!(dialogue?.busy || output?.busy || (!chat.hidden && msg.value.trim())),
+};
 const sharedRoom = mount ? mount.bind(toast, () => ({s,ai:active?.ai}), () => showChat(true))
   : document.documentElement.hasAttribute('data-together') ?
   together(api,toast,()=>({s,ai:active?.ai}), line => {

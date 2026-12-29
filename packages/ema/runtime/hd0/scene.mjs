@@ -52,7 +52,6 @@ export class Scene {
     if (item) item.by="Penguin  /  只读";
     this.world=home.create(now);
     this.events=[];
-    this.changes=[];
   }
 
   static async open(directory, now, saved, opts={fetch:null,book:new Book("","","","","","\n")}) {
@@ -139,7 +138,7 @@ export class Scene {
         clock:r.clock,end:r.end,can_next:r.can_next,spread:r.spread,spanText:r.span()},
       display:{room:r.observe(),habitat:h.public(this),home:homeView,
         cursor:r.tick(),clock:r.clock,duration:r.duration,title:book.title,edition:book.edition},
-      events:this.events.splice(0),changes:this.changes.splice(0),
+      events:this.events.splice(0),
     };
   }
 

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { T, withRoom, usage } from "../../../../packages/ema/runtime/tests/presence-fixture.mjs";
+import { T, assertNoEffect, withRoom, usage } from "../../../../packages/ema/runtime/tests/presence-fixture.mjs";
 
 for (const kind of ["quiet","glance","voice","unoffered","old-format","expired"]) {
   test("an arrival is an observation, not a request or an activity: "+kind,()=>withRoom(async r=>{
@@ -39,7 +39,7 @@ for (const kind of ["quiet","glance","voice","unoffered","old-format","expired"]
     assert.equal(out.ok,kind!=="expired");
     if(kind==="expired"){
       assert.equal(out.reason,"expired");
-      assert.ok(!l.contact.effect);
+      await assertNoEffect(out,r);
     }
   }));
 }

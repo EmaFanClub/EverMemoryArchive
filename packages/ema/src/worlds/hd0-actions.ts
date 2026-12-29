@@ -1,6 +1,7 @@
 /** Portable HD0 vocabulary. This is metadata, not an executor or a grant.
  * No player words, asset paths, arbitrary targets, command strings or scripts. */
 import type { ActionDefinition, WorldFact, WorldObjectRef } from "../world-actions.js";
+import type { Presence } from "./visit.js";
 const family = (group:string, labels:Record<string,string>):ActionDefinition[] =>
   Object.entries(labels).map(([id,label])=>Object.freeze({id,group,label}));
 
@@ -386,12 +387,55 @@ export const isHD0Sky = (value:unknown):value is string =>
 export const hd0TouchLimit = (seat:unknown,reading:boolean) =>
   !reading && (seat==="sofa" || seat==="away") ? "all" : "gentle";
 
-// Decode the actual offer. Neither the visitor nor the ability to hear a
-// remark implies permission to act.
-export function hd0PresenceMenu({touch,localV2}:{touch?:unknown;localV2?:unknown}) {
+// Only explicit busy withdraws the menu. Calls carry no ambient field.
+export function hd0PresenceMenu({ambient,touch,localV2}:{ambient?:unknown;touch?:unknown;localV2?:unknown}) {
+  if (ambient===false) return {local:[],touches:[]};
   const local=localMask(localV2) ? hd0Local.filter((_,i)=>localV2 & (1<<i)).map(d=>d.id) : [];
   const touches=touch==="all" ? ["hug","pat","kiss"] : touch==="gentle" ? ["pat","kiss"] : [];
   return {local,touches};
+}
+
+type Wishes=Pick<Presence,"sharing"|"available">;
+
+// A shared visit carries availability in ambient (false means busy).
+// Without sharing, only an available listener sends receive.
+export function roomReport(scene:{
+  revision:number; cue:"near"|"beside"|"room"; visitor?:Pick<HD0Scene,"seat"|"activity">;
+  roomActivity?:HD0VisitorActivity; allowSky?:true; touch?:"gentle"|"all"; localV2?:number;
+},wishes:Wishes) {
+  const packet:Record<string,unknown>={op:"near",...scene};
+  if (scene.cue==="room" || scene.visitor) {
+    if (wishes.sharing) packet.ambient=wishes.available;
+    else if (wishes.available) packet.receive=true;
+  }
+  return {packet,presence:presenceAt(packet,wishes)};
+}
+
+/** Only a witnessed object write supplies prior; it can narrow, never renew, the offer. */
+export function roomPresence(packet:Record<string,unknown>,prior?:Presence):Presence {
+  const {ambient,receive}=packet;
+  return presenceAt(packet,{sharing:typeof ambient==="boolean",available:ambient===true || receive===true},prior);
+}
+
+function presenceAt(packet:Record<string,unknown>,{sharing,available}:Wishes,prior?:Presence):Presence {
+  const {cue,visitor}=packet;
+  const near=hd0Nearby(cue);
+  const seat=near && contactRecord(visitor) && typeof visitor.seat==="string" ? visitor.seat : undefined;
+  const spot=seat ? `${cue}:${seat}` : String(cue);
+  if (prior) {
+    const free=sharing && available;
+    return {...prior,spot,available:free && prior.available,
+      allows:free && spot===prior.spot ? prior.allows : []};
+  }
+  const observed=cue==="room" || !!seat;
+  const {local,touches}=hd0PresenceMenu(packet);
+  return {
+    at:near ? "near" : "room",
+    spot,
+    sharing:observed && sharing,
+    available:observed && available,
+    allows:seat ? [...local,...touches] : [],
+  };
 }
 
 // The direct port admits the same data properties as a JSON object, never

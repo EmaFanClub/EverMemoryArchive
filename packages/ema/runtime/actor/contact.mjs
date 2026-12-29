@@ -1,19 +1,292 @@
-// Presence is a short, client-bound lease, not speech, consent or an alarm.
-import { randomBytes } from "node:crypto";
-import { readHD0Contact, hd0PresenceMenu, hd0Nearby as nearby, hd0SkillObject,
-  isHD0Destination } from "../../src/worlds/hd0-actions.ts";
-import { reject } from "../io.mjs";
-import { hd0CallDuringBackoff, hd0Remark } from "../../src/worlds/hd0-view.ts";
+import { hd0Remark } from "../../src/worlds/hd0-view.ts";
 import { copies } from "../../src/cognition/private-quote.ts";
+import { randomBytes } from "node:crypto";
+import { reject } from "../io.mjs";
+import { SEATS } from "../hd0/reading-habitat.mjs";
+import { Visit } from "../../src/worlds/visit.ts";
+import {
+  hd0PresenceMenu, hd0SkillObject, isHD0Destination, roomPresence,
+} from "../../src/worlds/hd0-actions.ts";
 
-export const LEASE = 25, COOLDOWN = 45, VISIT_GAP = 15*60;
-const HANDOFF = 9; // Room deducts round-trip time from the remaining milliseconds.
-const IDLE = 9; // One positive report covers the next Room heartbeat, not the whole visit.
+// Clocks at the actor boundary are Unix seconds. Only the window consumes milliseconds.
+const fresh = 9, heartbeat = 25, caption = 22, day = 86400;
+const focusSpan = {glance:3, listen:6};
+const {touches} = hd0PresenceMenu({touch:"all"});
+const remaining = (until, now) => Math.max(0, Math.min(9000, Math.floor((until - now) * 1000)));
 
-const present=(c,l,now)=>!!c.client && now<c.until && c.place===l.habitat.at;
-const recent=(changes,now)=>changes.filter(([t])=>now>=t && now-t<18);
-const handsFree=l=>!l.dwelling.current && l.habitat.hand===null;
-const situated=(l,cue)=>cue!=="beside" || ["sofaWindow","sofaInner","desk","bed"].includes(l.habitat.at);
+/** One actor port. Presence, shared perception and continuity belong to Visit. */
+export function createContact(l, createShared) {
+  const visit = new Visit(() => ({ perception:createShared(), witness:randomBytes(16).toString("hex") }));
+  const receipts = new Map();
+  let peer, departure, waiting;
+  const nearby = [];
+
+  function disconnect() {
+    visit.report();
+    peer = waiting = undefined;
+    nearby.length = 0;
+    receipts.clear();
+  }
+  function clear() {
+    disconnect();
+    departure = undefined;
+  }
+  function expire(now) {
+    if (peer?.report && now - peer.report.at >= heartbeat) disconnect();
+    if (departure && now - departure.at >= 35) departure = undefined;
+    if (waiting && now >= waiting.until) waiting = undefined;
+    for (const [id, receipt] of receipts) {
+      if (now >= receipt.until) receipts.delete(id);
+    }
+  }
+  // Only an actual presence report occupies the room. A caller with no
+  // report has a return address, not an exclusive claim on the next visit.
+  function pair(client) {
+    if (peer?.client === client) return true;
+    if (peer?.report) return false;
+    if (peer) clear();
+    peer = {client};
+    return true;
+  }
+  function recent(now) {
+    return peer?.report && now - peer.report.at < fresh;
+  }
+  // The window knows the visitor's geometry. The resident can verify only
+  // her own side: a shared seat is impossible while she is at the shelf.
+  function matchesScene(packet) {
+    return packet.revision === l.habitat.revision && (packet.cue !== "beside" || SEATS.includes(l.habitat.at));
+  }
+  function shared(now) {
+    expire(now);
+    return visit.shared?.perception;
+  }
+  function company(now) {
+    expire(now);
+    const job = l.dwelling.current;
+    if (job?.id === "sleep" && job.start <= now && now < job.end) return "occupied";
+    const current = visit.current;
+    if (current?.sharing) {
+      if (!current.available) return "occupied";
+      if (!recent(now)) return "unknown";
+      return current.at === "near" ? "near" : "present";
+    }
+    return l.departed > 0 && now - l.departed < day ? "away" : "unknown";
+  }
+
+  // A write can name the perception it started in. It cannot open or refresh one.
+  function serve(packet, now) {
+    const perception = shared(now);
+    if (perception && peer.client === packet.client && packet.witness === visit.shared.witness && matchesScene(packet)) {
+      // A visitor busy with the object may decline conversation here. Only
+      // their next presence report can reopen it, or offer a new gesture.
+      const here = visit.current;
+      visit.report(roomPresence(packet, {...here, allows:here.allows.filter(visit.offer().can)}));
+      return perception;
+    }
+  }
+
+  function deliver({id, at, step, remark}, packet, now) {
+    const { client, revision, cue } = packet;
+    if (packet.op === "near" && !step && !remark) return {ok:true};
+    const focus = step?.focus;
+    const shown = focus && at + focusSpan[focus];
+    const reply = {ok:true, id, revision, cue, focus:focus ?? "stay", remaining:shown ? remaining(shown, now) : 0};
+    if (step?.skill || step?.touch) {
+      reply.actionRemaining = remaining(at + fresh, now);
+      if (step.skill) reply.skill = step.skill;
+      if (step.touch) reply.touch = step.touch;
+    }
+    if (remark) reply.remark = remark;
+    if (shown || remark) {
+      // The window now owns presentation. A later change in availability
+      // cannot rewrite a completed caption that is still being confirmed.
+      receipts.set(id, {client, revision, until:now + caption, shown, displayed:remark});
+    }
+    return reply;
+  }
+
+  function confirm({op, client, id, revision}, now) {
+    const sent = receipts.get(id);
+    if (!sent || sent.client !== client || sent.revision !== revision) return reject("stale");
+    const field = op === "shown" ? "shown" : "displayed";
+    const proof = sent[field];
+    if (!proof) return reject("stale");
+    if (field === "shown" && (now >= proof || revision !== l.habitat.revision)) return reject("stale");
+    const j = l.journal;
+    if (!j.safe(j.shown, id, now, field)) return reject("unconfirmed");
+    delete sent[field];
+    if (!sent.shown && !sent.displayed) receipts.delete(id);
+    if (field === "displayed") {
+      const at = Math.trunc(now * 1000);
+      l.displayed = [...l.displayed.filter(row => row.at > at - day * 1000), {at, text:proof}].slice(-4);
+      l.persist();
+    }
+    return {ok:true};
+  }
+
+  function report(packet, now) {
+    expire(now);
+    const {op, client} = packet;
+    if (op === "shown" || op === "spoken") return confirm(packet, now);
+    if (op === "gone") {
+      if (peer && peer.client !== client) return reject("stale");
+      const leaving = packet.depart && departure?.client === client;
+      if (!leaving && !peer) return {ok:true};
+      disconnect();
+      if (leaving) {
+        departure = undefined;
+        l.departed = Math.trunc(now);
+        l.persist();
+      }
+      return {ok:true};
+    }
+    if (op !== "near") return reject("invalid");
+    if (!matchesScene(packet)) return reject("stale");
+    if (!pair(client)) return reject("busy");
+    // Three coarse changes are enough to describe how someone arrived here.
+    // Repeated identical heartbeats must not keep a past activity alive.
+    const before = peer.report;
+    const presence = roomPresence(packet);
+    if (presence.at === "near") {
+      const activity = packet.visitor?.activity;
+      if (packet.cue !== before?.cue) nearby.push({at:now, fact:packet.cue});
+      if (before?.visitor && activity && activity !== "free" && activity !== before.visitor.activity) {
+        nearby.push({at:now, fact:activity});
+      }
+      if (nearby.length > 3) nearby.splice(0, nearby.length - 3);
+    } else nearby.length = 0;
+    const {cue, visitor, sky, roomActivity} = packet;
+    peer.report = {at:now, cue, visitor, sky, roomActivity};
+    visit.report(presence);
+    departure = presence.sharing ? {client, at:now} : undefined;
+    if (departure && l.departed) {
+      l.departed = 0;
+      l.persist();
+    }
+    const reply = waiting ? deliver(waiting.read(), packet, now) : {ok:true};
+    waiting = undefined;
+    if (visit.shared) reply.witness = visit.shared.witness;
+    return reply;
+  }
+
+  function begin(kind, packet, now) {
+    expire(now);
+    const explicit = kind === "visit" || kind === "call";
+    if (explicit) {
+      if (!matchesScene(packet)) return reject("stale");
+      const last = kind === "visit" ? "last_visit" : "last_attention";
+      if (l[last] && now - l[last] < (kind === "visit" ? 900 : 45)) return reject("cooldown");
+      if (!pair(packet.client)) return reject("busy");
+      l[last] = Math.trunc(now);
+      l.persist();
+    }
+    const source = explicit ? packet : peer?.report;
+    const presence = explicit ? roomPresence(packet) : visit.current;
+    const cue = source?.cue;
+    const offer = visit.offer(explicit ? presence : undefined);
+    const original = explicit ? undefined : visit.shared;
+    const address = (explicit || recent(now)) && offer.can("say");
+    const maySpeak = () => address && offer.can("say") && (!original || original === visit.shared);
+    const visitor = source?.visitor;
+    const recentNearby = nearby.filter(row => now - row.at < 18).map(row => row.fact);
+    const companyNow = company(now);
+    const seen = {
+      event:explicit ? (kind === "visit" ? "arrival" : "call") : source ? "presence" : "clock",
+      cue, contact:address ? cue : undefined, company:companyNow,
+      sky:companyNow === "near" ? peer.report.sky : undefined,
+      ...(visitor ? {visitor} : {}),
+      ...(source?.roomActivity ? {roomActivity:source.roomActivity} : {}),
+      ...(recentNearby.length ? {recentNearby} : {}),
+    };
+    let done = false;
+
+    function valid(at) {
+      expire(at);
+      if (done) return false;
+      if (explicit) return offer.valid && at - now < heartbeat;
+      if (kind === "ambient") return !!original && offer.inPlace && maySpeak();
+      return !source || offer.valid && (!original || original === visit.shared);
+    }
+
+    // Attention is distinct from physical action. A voice can ask to be
+    // listened to, but can never grant permission to touch a visitor.
+    function attentive() {
+      return maySpeak() && (explicit && presence.at !== "near" || offer.inPlace);
+    }
+    function choices(at) {
+      if (!valid(at)) return [];
+      const list = attentive() ? ["glance", "listen"].map(focus =>
+        ({verb:focus, target:{id:"visitor"}, step:{id:"room." + focus, focus}})) : [];
+      if (kind === "ambient") return list;
+      for (const id of presence?.allows ?? []) {
+        if (!offer.can(id)) continue;
+        if (touches.includes(id)) {
+          list.push({verb:id, target:{id:"visitor"}, step:{id, touch:id}});
+        } else if (explicit || id === "stand") {
+          const target = hd0SkillObject(id);
+          list.push({verb:isHD0Destination(id) ? "move" : id, target, step:{id, skill:id}});
+        }
+      }
+      return list;
+    }
+
+    function inspect({action, object, scene}, at) {
+      const available = choices(at);
+      const objects = new Map((scene?.objects ?? []).map(o => [o.id, o]));
+      const verbs = new Set(scene?.verbs);
+      for (const {target,verb} of available) {
+        verbs.add(verb);
+        if (!target) continue;
+        const {id} = target;
+        const ref = objects.get(id) ??
+          (id === "visitor" ? {id, label:"访客", state:cue} : {...target, state:""});
+        objects.set(id, {...ref, verbs:[...(ref.verbs ?? []), verb]});
+      }
+      if (object) return objects.get(object);
+      const view = {objects:[...objects.values()], verbs:[...verbs]};
+      if (action !== "inspect") view.description = scene?.description ?? "房间";
+      return view;
+    }
+
+    function act(action, object, at) {
+      return choices(at).find(option => option.verb === action &&
+        (option.target?.id === object || object === undefined && option.step.focus))?.step;
+    }
+
+    function permitted(step) {
+      if (step && (step.focus ? attentive() : offer.can(step.id))) return step;
+    }
+
+    function finish(turn, answer, clock) {
+      const at = clock();
+      const expired = {status:"expired", reply:explicit ? reject("expired") : undefined};
+      if (!valid(at)) return turn.receipt ? {status:"ok"} : expired;
+      done = true;
+      const remark = maySpeak() && publicLine(turn.q, answer.speech, answer.note);
+      const step = permitted(turn.pending);
+      const j = l.journal;
+      if (!turn.receipt) {
+        // Only a standalone remark survives a changed object in an otherwise
+        // unchanged physical scene. A completed World action already has its own row.
+        if (!l.currentFrame(turn) && (turn.revision !== l.habitat.revision || turn.pending || !remark)) return expired;
+        if (!remark && !step && (turn.pending || answer.speech && address && !maySpeak())) return expired;
+        if (remark || step) j.safe(j.selected, {...step, publicLine:remark}, l, at);
+      }
+      const id = j.key;
+      if (!explicit && (!id || !step && !remark)) return {status:"ok"};
+      if (!id) return {status:"failed", reply:reject("unconfirmed")};
+      if (explicit) return {status:"ok", reply:deliver({id, at, step, remark}, packet, at)};
+      // A later poll can revoke either part independently, never add a choice.
+      waiting = {until:at + fresh, read:() => ({id, at, step:permitted(step), remark:maySpeak() && remark})};
+      return {status:"ok"};
+    }
+
+    return {observe:() => seen, valid, inspect, act, finish};
+  }
+  return {begin, report, serve, shared, company, clear};
+}
+
+// Public-line validation is shared with the publishing boundary.
 
 export function copiesPrivate(text,q,note) {
   return copies(text,[q.onMind,q.lines,q.items,q.book,q.previous,q.memories,q.review,q.events,note]);
@@ -26,333 +299,4 @@ export function publicLine(q,raw,note) {
   if (/^[（(]/u.test(text)) return null;
   if ([...text].length >= 4 && copiesPrivate(text,q,note)) return null;
   return text;
-}
-
-export class Contact {
-  constructor() {
-    this.receipts = new Map();
-    this.report = null;
-    this.clear();
-  }
-
-  clear() {
-    this.offer = undefined;
-    this.client = this.place = null;
-    this.sky = this.cue = this.visitor = this.room_activity = null;
-    this.until = 0;
-    this.changes = [];
-    this.#retire();
-  }
-
-  #retire(witness = {}) {
-    this.session = {witness};
-    this.effect = null;
-    this.receipts.clear();
-    this.grant = hd0PresenceMenu({});
-  }
-
-  available(l,now) {
-    if (this.client && !present(this,l,now)) this.clear();
-    // A direct reply has its own deadline; it never extends a prior heartbeat.
-    return this.cue && now<this.report.at+LEASE ? this.cue : null;
-  }
-
-  #open(now) {
-    return (this.offer==="shared" || this.offer==="local") &&
-      now>=this.report.at && now<this.report.at+IDLE;
-  }
-
-  company(l,now) {
-    if (this.available(l,now)) {
-      if (this.offer==="busy" || l.dwelling.current?.id==="sleep") return "occupied";
-      if (this.offer==="shared" && this.#open(now))
-        return this.cue==="room" ? "present" : "near";
-    }
-    const away=l.departed;
-    return Number.isSafeInteger(away) && away>0 && !this.client && away<=now && now-away<86400 ? "away" : "unknown";
-  }
-
-  observe(l,q,now,turn) {
-    const request=turn?.request;
-    const cue = request?.cue ?? this.available(l,now);
-    const visitor=request ? request.visitor : this.visitor;
-    q.event=cue?"presence":"clock";
-    if (cue) q.contact=cue;
-    if (cue==="room" && this.room_activity) q.roomActivity=this.room_activity;
-    if (cue && visitor) {
-      q.visitor = {...visitor};
-      const trail=recent(this.changes,now);
-      if (trail.length) q.recentNearby = trail.map(([,v]) => v);
-    }
-    if (!turn?.kind) return;
-    const {kind}=turn;
-    turn.session=this.session;
-    turn.receiver=request??this.session.witness;
-    turn.company=this.company(l,now);
-    if (turn.company==="near") turn.sky=this.sky??undefined;
-    if (request) {
-      this.effect=null;
-      q.event=kind==="visit"?"arrival":"call";
-      if (kind==="visit") l.last_visit=Math.trunc(now);
-      else l.last_attention=Math.trunc(now);
-    } else if (!cue || turn.company==="occupied") return;
-    if (request || this.#open(now)) turn.contact=cue;
-    if ((kind==="call" || kind==="timer") && nearby(cue) && handsFree(l))
-      turn.grant=request ? hd0PresenceMenu(request) : this.grant;
-  }
-
-  reply(l,now,receiver=this.session.witness) {
-    const f = this.effect;
-    if (!f || f.receiver!==receiver || f.revision !== l.habitat.revision || !present(this,l,now)) return {ok:true};
-    const grant=f.grant??this.grant;
-    const free = handsFree(l) && now < f.expires;
-    const remark = now < f.expires && f.remark;
-    const touch = free && grant.touches.includes(f.touch) && f.touch;
-    const skill = free && grant.local.includes(f.skill) && f.skill;
-    if ((f.touch || f.skill) && !touch && !skill) {
-      this.effect=null;
-      if (!remark) return {ok:true};
-      f.focus="stay";
-    }
-    this.effect=null;
-    if (f.end <= now && !remark && !touch && !skill) return {ok:true};
-    const remaining = end => Math.max(0,Math.min(HANDOFF*1000,Math.trunc((end-now)*1000)));
-    const out = {ok:true, id:f.id, focus:f.focus, revision:f.revision, cue:f.cue, remaining:remaining(f.end)};
-    if (f.focus!=="stay" && f.end>now)
-      this.effect={id:f.id,revision:f.revision,end:f.end,delivered:true};
-    if (touch || skill) out.actionRemaining = remaining(f.expires);
-    if (touch) out.touch = touch;
-    if (skill) out.skill = skill;
-    if (remark) {
-      for (const [id,r] of this.receipts) if (r.until <= now) this.receipts.delete(id);
-      // The display receipt starts at handoff, not at the original observation.
-      this.receipts.set(f.id,{until:Math.min(now+22,this.until), revision:f.revision, remark});
-      out.remark = remark;
-    }
-    return out;
-  }
-
-  async seated(l,req,now) {
-    if (l.dwelling.current) return reject("busy");
-    this.available(l,now);
-    if (this.client && this.client !== req.client) return reject("busy");
-    if (req.revision !== l.habitat.revision) return reject("stale");
-    if (l.pause || l.habitat.hand !== null) return reject("busy");
-    // A receipt for an observed arrival. No inference, reading progress,
-    // visitor book, new clock, or action until both servings have arrived.
-    const res=await l.interact({...req,op:"seat"},now);
-    if (res?.ok) this.clear();
-    return res;
-  }
-
-  #acknowledge(l,req,now) {
-    const key = req.id, j = l.journal;
-    // A caption belongs to its original frame. A pose must still be current.
-    const spoken = req.op === "spoken";
-    const proof = spoken ? this.receipts.get(key) : this.effect;
-    if (spoken) {
-      if (!proof || proof.until <= now || proof.revision !== req.revision)
-        return reject("stale");
-      this.receipts.delete(key);
-    } else {
-      if (!proof?.delivered || key!==proof.id || now>=proof.end ||
-          proof.revision!==req.revision || req.revision!==l.habitat.revision) return reject("stale");
-      this.effect = null;
-    }
-    if (!j.safe(j.shown,key,now,spoken ? "displayed" : "shown")) return reject("unconfirmed");
-    if (spoken) {
-      l.displayed.push({at:Math.trunc(now*1000),text:proof.remark});
-      if (l.displayed.length>4) l.displayed.shift();
-      l.persist();
-    }
-    return {ok:true};
-  }
-
-  signal(l,input,now) {
-    // All physical writes, including direct ones, pass through serve before World I/O.
-    if (Object.getOwnPropertyDescriptor(input??{},"op")?.value==="serve") return l.interact(input,now);
-    const req=readHD0Contact(input);
-    if (!req) return reject("invalid");
-    const {op,client,cue} = req;
-    if (op === "house") return l.interact(req,now);
-    if (op === "seated") return this.seated(l,req,now);
-    const available=this.available(l,now);
-    if (this.client && this.client !== client) return reject("busy");
-    if (op === "gone") {
-      const w = this.report;
-      if (req.depart === true && w?.client === client && now >= w.at && now-w.at < 35) {
-        l.departed = Math.trunc(now);
-        this.report = null;
-        l.persist();
-      }
-      this.clear();
-      return {ok:true};
-    }
-    if (op === "spoken" || op === "shown") return this.#acknowledge(l,req,now);
-    if (req.revision !== l.habitat.revision) return reject("stale");
-    if (op !== "near" && (l.turn || l.stepping)) return reject("busy");
-    if (op === "visit") {
-      if (l.dwelling.current?.id === "sleep" || available && this.offer==="busy") return reject("busy");
-      if (now-l.last_visit < VISIT_GAP) return reject("cooldown");
-      if (l.errors || now-l.last_attention < COOLDOWN) return reject("busy");
-    }
-    if (!situated(l,cue)) return reject("invalid");
-    if (op === "call") {
-      if (l.errors && (cue !== "voice" || !hd0CallDuringBackoff(l.fault))) return reject("busy");
-      if (now-l.last_attention < COOLDOWN) return reject("cooldown");
-    }
-
-    if (l.departed) {
-      l.departed=0;
-      l.persist();
-    }
-    // A direct invitation binds the audience for this reply only. It is not
-    // a heartbeat, and cannot replace an existing busy or sharing declaration.
-    this.client=client;
-    this.place=l.habitat.at;
-    this.until=now+LEASE;
-    if (op!=="near") return {request:req};
-    this.#share(l,req,now,available);
-    this.report = {client,at:now};
-    const result=this.reply(l,now);
-    if (req.visitor && req.ambient!==undefined)
-      result.witness=this.session.witness.id??=randomBytes(16).toString("hex");
-    return result;
-  }
-
-  // A write can attest its own scene, never start a visit or extend an offer.
-  // Return the original witness by identity; a later client cannot inherit it.
-  serve(l,now,input) {
-    const packet=readHD0Contact(input);
-    if (packet?.op!=="serve") return;
-    const {cue,ambient,visitor,witness,...req}=packet;
-    if (!witness || this.available(l,now)!==cue || this.visitor?.seat!==visitor.seat || this.client!==req.client ||
-        this.session.witness.id!==witness || now<this.report.at) return {req};
-    const {session,report}=this, shared=session.witness;
-    const seen=l.dwelling.current?.id!=="sleep";
-    return {req,witness:()=>{
-      // World accepted the operation. A late result cannot veto a newer report.
-      if (this.report===report && this.session===session) {
-        if (this.#changed(visitor) || !ambient && this.offer==="shared") this.#retire(shared);
-        if (!ambient) this.offer="busy";
-      }
-      return seen ? shared : undefined;
-    }};
-  }
-
-  #changed(visitor) {
-    return this.visitor?.seat!==visitor?.seat || this.visitor?.activity!==visitor?.activity;
-  }
-
-  #share(l,req,now,available) {
-    const {cue,visitor,ambient}=req;
-    const sameVisitor = available && this.visitor && visitor;
-    const trail = sameVisitor ? recent(this.changes,now) : [];
-    if (visitor && (!sameVisitor || cue !== this.cue)) trail.push([now,cue]);
-    if (sameVisitor && visitor.activity !== this.visitor.activity) trail.push([now,visitor.activity]);
-    // A new distance or a withdrawn offer retires any pending caption, not
-    // what the same visitor and actor still see together at this place.
-    const offer=ambient===false ? "busy" : ambient ? "shared" : req.receive ? "local" : undefined;
-    if (this.cue && (this.cue!==cue || this.#changed(visitor) || offer!==this.offer))
-      this.#retire(sameVisitor && ambient !== undefined ? this.session.witness : undefined);
-    // A heartbeat gap ends the shared view, not a later explicit call.
-    else if (!available) this.session.witness={};
-    this.changes = trail.slice(-3);
-    this.cue = cue;
-    this.visitor = visitor ? {...visitor} : null;
-    this.room_activity = req.roomActivity ?? null;
-    this.offer=offer;
-    this.sky = req.sky ?? null;
-    this.grant=hd0PresenceMenu(req);
-    // An in-flight proposal can only lose rights, even if later offered again.
-    const grant=l.turn?.grant??this.effect?.grant;
-    if (grant) {
-      grant.touches=grant.touches.filter(id=>this.grant.touches.includes(id));
-      grant.local=grant.local.filter(id=>this.grant.local.includes(id));
-    }
-  }
-
-  interaction(l,turn,now,{action,object,scene}) {
-    if (turn.contact==="room" || turn.receipt || !l.here(turn,now)) return scene;
-    const grant=handsFree(l) && turn.grant;
-    const touches=grant?.touches??[];
-    // During a regular turn only World can operate a fixture or move to a
-    // place. Standing up is a local pose, not a second physical writer.
-    const local=(grant?.local??[]).filter(id=>turn.kind==="call" || id==="stand");
-    if (!turn.contact && !touches.length && !local.length) return scene;
-    if (action!==undefined) {
-      if (turn.contact && (action==="glance" || action==="listen") && (!object || object==="visitor"))
-        return {id:"room."+action,focus:action};
-      if (object==="visitor" && touches.includes(action)) return {id:"room."+action,touch:action,focus:"glance"};
-      const skill=action==="move"?object:action;
-      if (local.includes(skill) && isHD0Destination(skill)===(action==="move") &&
-          (!object || hd0SkillObject(skill)?.id===object)) return {id:"room."+skill,skill,focus:"glance"};
-      return;
-    }
-    const visitor=turn.contact || touches.length ? {id:"visitor",label:"现场交流",state:turn.q.contact,
-      verbs:turn.contact ? ["glance","listen",...touches] : touches} : undefined;
-    if (object==="visitor") return visitor;
-    const objects=new Map(), verbs=[...(scene?.verbs??[])];
-    for (const skill of local) {
-      const ref=hd0SkillObject(skill);
-      if (!ref) { verbs.push(skill); continue; }
-      if (!objects.has(ref.id)) objects.set(ref.id,{...ref,verbs:[]});
-      objects.get(ref.id).verbs.push(isHD0Destination(skill)?"move":skill);
-    }
-    if (object) return objects.get(object);
-    return {...(scene??{description:"inspect 查看本次到访的对象。动作只排入现场，执行以回执为准。"}),verbs,
-      objects:[...(scene?.objects??[]),...objects.values(),...(visitor?[visitor]:[])]};
-  }
-
-  valid(l,turn,now) {
-    const {kind,session,start}=turn;
-    if (!turn.q.contact) return kind==="timer";
-    if (session!==this.session || now<start) return false;
-    if (turn.request) return present(this,l,now) && now<start+LEASE;
-    if (!this.available(l,now) || turn.receiver!==this.session.witness) return false;
-    if (kind==="timer") return !turn.contact || this.offer!=="busy";
-    // A heartbeat renews presence, not the decision already in flight.
-    return kind!=="ambient" || this.offer==="shared" && now-start<21 && l.dwelling.current?.id!=="sleep";
-  }
-
-  async accept(l,turn,answer,clock) {
-    const {q,pending,receipt,revision,serial}=turn, j=l.journal;
-    if (!turn.contact && !pending?.touch && !pending?.skill) return "ok";
-    let now=clock();
-    if (!l.here(turn,now)) return "expired";
-    const remark=turn.contact && publicLine(q,answer.speech,answer.note);
-    // Speech alone never selects from the household menu.
-    if (!receipt && (revision!==l.habitat.revision ||
-        (pending || !remark) && serial!==l.dwelling.rev)) return "expired";
-    const {action,focus="stay",touch,skill}=pending??{};
-    const pose={focus};
-    if (handsFree(l)) {
-      if (turn.grant?.touches.includes(touch)) pose.touch=touch;
-      if (turn.grant?.local.includes(skill)) pose.skill=skill;
-    }
-    if ((touch || skill) && !pose.touch && !pose.skill) {
-      if (!remark) return "expired";
-      pose.focus="stay";
-    }
-    // "stay" keeps the Room camera still. Silence is not a chosen action.
-    if (!receipt && (pending || remark)) j.safe(j.selected,{...pose,action,publicLine:remark});
-    if (action) {
-      const res=await l.command({op:"respond",key:j.key,serial,
-        req:{action,revision,rows:q.nearbyChanges??[]}},now);
-      if (!res.ok) return "expired";
-      // World has started the action. Its revision is now different. The
-      // original audience and permission, however, must still be the same.
-      turn.receipt={id:pending.id,stage:res.execution.stage};
-      l.persist(res.execution);
-      now=clock();
-      if (!l.here(turn,now)) return "expired";
-    }
-    const duration=pose.focus==="listen"?6:pose.focus==="glance"?3:8;
-    // Only the initiating request can collect a direct reply, even if a
-    // subscriber polls synchronously during the final frame notification.
-    if (j.key!=null) this.effect={id:j.key,...pose,revision:l.habitat.revision,cue:q.contact,
-      receiver:turn.receiver,grant:turn.request && turn.grant,
-      end:now+duration,expires:Math.min(this.until,now+HANDOFF),remark};
-    return "ok";
-  }
 }

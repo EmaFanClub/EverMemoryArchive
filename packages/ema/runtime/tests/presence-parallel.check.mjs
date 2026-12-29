@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { T, CLIENT, attention, withRoom } from "./presence-fixture.mjs";
+import { T, CLIENT, assertNoEffect, attention, withRoom } from "./presence-fixture.mjs";
 import { watch } from "./fixture.mjs";
 
 // Simulate one physical frame arriving from World during a foreground call.
@@ -44,10 +44,11 @@ test("World completion wins over a late gaze and both decisions remain accounted
     await l.decide(T,() => T);
     assert.equal(l.dwelling.current.id,"cook");
     l.dwelling.current.end = T+.27;
-    const {reply} = await duringCall(l);
+    const {reply,elapsed} = await duringCall(l);
     assert.deepEqual(reply,{ok:false,reason:"expired"});
     assert.equal(l.dwelling.last.status,"completed");
-    assert.ok(!l.dwelling.current && !l.contact.effect);
+    assert.ok(!l.dwelling.current);
+    await assertNoEffect(reply,{l,now:T+elapsed,client:CLIENT});
     assert.equal(l.energy.meter(T).calls,2);
   }));
 
@@ -72,8 +73,10 @@ test("Only three coarse observations survive for 18 seconds; no extra wake, tran
     assert.equal(old.contact,"beside");
     assert.ok(!old.recentNearby);
     await move(23,"near","away","free");
-    assert.ok((await r.send(23,"gone")).ok && !l.contact.changes.length);
+    assert.ok((await r.send(23,"gone")).ok);
     assert.ok(!l.question(T+23).recentNearby);
+    await move(23,"beside","sofa","sit");
+    assert.deepEqual(l.question(T+23).recentNearby,["beside"]);
   },{reading:true}));
 
 test("End of page is a valid standalone wake, not a fallback for malformed intervals", () =>

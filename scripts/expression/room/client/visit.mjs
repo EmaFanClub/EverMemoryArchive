@@ -1,27 +1,4 @@
 import { residentLabel } from "../scene/label.mjs";
-// A per-tab fence plus a service-side budgeted fence. No session cookies,
-// tracking identifiers, room state or visitor text in browser storage.
-export function arrivalGate(busy, now = Date.now, store = () => globalThis.sessionStorage) {
-  const key = "hd0.visited.at";
-  let done = false;
-  return {
-    busy,
-    claim() {
-      if (done) return false;
-      done = true;
-      try {
-        const storage = store(),
-          last = Number(storage.getItem(key)),
-          t = now();
-        if (last > 0 && t - last < 900000) return false;
-        storage.setItem(key, String(t));
-      } catch {
-        /* Private browsing still has the service-side gate. */
-      }
-      return true;
-    },
-  };
-}
 
 // Keep the real chat and the source of its gestures distinguishable in
 // the same panel. In particular, never interpret "yes" as a motion receipt.

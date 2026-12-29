@@ -60,18 +60,19 @@ export function serve(l,req,now) {
   const result = house.serve(structuredClone(previous),now,req.skill,req.bite);
   if (!result) return reject("stale");
   l.dwelling=result.dwelling;
-  if (result.pulse) {
-    l.changes = house.deltas(previous,l.dwelling,now);
-    // Only the world can attest that this write consumed this exact handoff.
-    for (const delta of l.changes) {
-      const {fixture,field,before,after}=delta, gift=previous.handoffs?.[fixture];
-      if (field==="otherCupMl" && after>before) delta.delivery=null;
-      if (gift && !l.dwelling.handoffs?.[fixture] &&
-          (field==="otherCupMl" && after<before || field==="guestPlate" && before===1 && after===2))
-        delta.delivery={instance:"g"+gift.rev,since:gift.at};
-    }
+  const receipt={ok:true,serial:l.dwelling.rev};
+  if (!result.pulse) return receipt;
+  // Only the World can attest which handoff this particular write consumed.
+  const changes=house.deltas(previous,l.dwelling,now);
+  for (const delta of changes) {
+    const {fixture,field,before,after}=delta, gift=previous.handoffs?.[fixture];
+    if (field==="otherCupMl" && after>before) delta.delivery=null;
+    if (gift && !l.dwelling.handoffs?.[fixture] &&
+        (field==="otherCupMl" && after<before || field==="guestPlate" && before===1 && after===2))
+      delta.delivery={instance:"g"+gift.rev,since:gift.at};
   }
-  return {ok:true,serial:l.dwelling.rev};
+  if (changes.length) receipt.changes=changes;
+  return receipt;
 }
 
 export function studio(l,req,now,key) {

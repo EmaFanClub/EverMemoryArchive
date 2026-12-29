@@ -1,5 +1,5 @@
 import { residentNode } from "./identity.mjs";
-import {hd0PresenceMenu,isHD0Sky,isHD0Witness,readHD0Contact} from "../../../../packages/ema/src/worlds/hd0-actions.ts";
+import {hd0PresenceMenu,isHD0Sky,isHD0Witness,readHD0Contact,roomPresence} from "../../../../packages/ema/src/worlds/hd0-actions.ts";
 import {hd0Remark} from "../../../../packages/ema/src/worlds/hd0-view.ts";
 import {frames,ROOM_BYTES,ROOM_PENDING,ROOM_REPLY_BYTES} from "../../../../packages/ema/src/worlds/room-wire.ts";
 import {spawn} from 'node:child_process';
@@ -11,22 +11,32 @@ const presence=op=>op==='visit'||op==='near'||op==='call';
 export function signalPacket(client,x){
   return readHD0Contact(x,{client})??null;
 }
+function sharedObservation(packet) {
+  if(packet.op!=="near")return;
+  const here=roomPresence(packet);
+  if(here.at==="near" && here.sharing)return here;
+}
 export function receipt(v,p){
   if(v?.ok!==true)return fail(['cooldown','budget','expired','busy','invalid','stale'].includes(v?.reason)?v.reason:'unconfirmed');
   if(p.op==="house"||p.op==="serve")return v.serial===p.serial+1?{ok:true,serial:v.serial}:fail("unconfirmed");
-  const ack=p.op==="near"&&p.visitor&&typeof p.ambient==="boolean"&&isHD0Witness(v.witness)?
+  const ack=isHD0Witness(v.witness)&&sharedObservation(p)?
     {ok:true,witness:v.witness}:{ok:true};
   if(v.focus===undefined)return ['visit','call'].includes(p.op)?fail('unconfirmed'):ack;
-  const {id,revision,remaining,focus,cue}=v;
-  if(!integer(id)||!id||!integer(remaining)||remaining>9000||revision!==p.revision||
-    !['glance','stay','listen'].includes(focus)||cue!==p.cue)return fail('unconfirmed');
-  const {remark}=v;
-  const grant=focus!=="stay"?hd0PresenceMenu(p):null;
-  const touch=grant?.touches.includes(v.touch)?v.touch:null;
-  const skill=!touch&&grant?.local.includes(v.skill)?v.skill:null;
-  const ttl=v.actionRemaining;
-  if(ttl!==undefined&&(!integer(ttl)||ttl>9000))return fail("unconfirmed");
-  return {...ack,id,revision,remaining,focus,cue,...((touch||skill)&&ttl!==undefined?{actionRemaining:ttl}:{}),...(skill?{skill}:{}),...(hd0Remark(remark)?{remark}:{}),...(touch?{touch}:{})};
+  const {id,revision,remaining,focus,cue,remark,touch,skill,actionRemaining}=v;
+  const turn=focus==="glance"||focus==="listen";
+  if(!integer(id)||!id||revision!==p.revision||cue!==p.cue||(!turn&&focus!=="stay")||
+     !integer(remaining)||remaining>9000||
+     actionRemaining!==undefined&&(!integer(actionRemaining)||actionRemaining>9000))return fail("unconfirmed");
+  const reply={...ack,id,revision,remaining,focus,cue};
+  if(hd0Remark(remark))reply.remark=remark;
+  // Only older combined gestures borrow the lifetime of a head turn.
+  if(actionRemaining===undefined&&!turn)return reply;
+  const grant=hd0PresenceMenu(p);
+  if(grant.touches.includes(touch))reply.touch=touch;
+  else if(grant.local.includes(skill))reply.skill=skill;
+  else return reply;
+  if(actionRemaining!==undefined)reply.actionRemaining=actionRemaining;
+  return reply;
 }
 
 // One lazy stream: the owner admits requests in order, but a departure
@@ -103,8 +113,7 @@ export function contactBridge(host,{launch=spawn,exchange}={}){
       // Flush the preceding declaration first. Leaving cancels an unsent
       // observation outright; it must never be sent after a departure.
       if(presence(packet.op)||packet.op==="gone")skyReads?.get(client)?.(packet.op==="gone");
-      if(!closed&&typeof sky==="function"&&x.allowSky===true&&
-         packet.op==="near"&&packet.ambient===true&&packet.visitor){
+      if(!closed&&typeof sky==="function"&&x.allowSky===true&&sharedObservation(packet)?.available){
         const {promise,resolve}=Promise.withResolvers();
         function finish(cancel,value){
           if(skyReads?.get(client)!==finish)return;

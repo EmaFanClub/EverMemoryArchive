@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {sample,T,withRoom} from "../../../../packages/ema/runtime/tests/presence-fixture.mjs";
+import {sample,T,usage,withRoom} from "../../../../packages/ema/runtime/tests/presence-fixture.mjs";
 import {watch} from "../../../../packages/ema/runtime/tests/fixture.mjs";
 import {reduceFrame} from "../../../../packages/ema/runtime/hd0/frame.mjs";
 import {contactBridge,signalPacket} from '../server/contact.mjs';
@@ -76,7 +76,10 @@ test('only the current visitor’s two witnessed sips reach the actor; typing ve
   await advance(8);
   const direct={op:'near',revision,cue:'near',visitor:seen};
   assert.deepEqual(sent.at(-1),{...direct,receive:true});
-  assert.equal(r.l.contact.company(r.l,r.now),'unknown');
+  let company;
+  r.l.respond=({facts})=>{company=facts.company;return {usage};};
+  await r.l.decide(r.now);
+  assert.equal(company,'unknown');
   s.house.chatPending=true;await advance(9);
   assert.deepEqual(sent.at(-1),direct);
   s.house.chatPending=false;flags.add('data-attune');await advance(10);

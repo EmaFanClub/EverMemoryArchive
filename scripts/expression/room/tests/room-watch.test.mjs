@@ -241,10 +241,22 @@ test('a matching seat grant survives planner backoff but not a stale or occupied
   now=56000;
   assert(!gate.consume(receipt,later));
 });
+const visiting={visit:true,busy:()=>false};
+test('a ready observer announces a visit after a visible dwell',async t=>{
+  const {s,tick,contacts,close}=await openWatch(t,project(idle()),visiting);
+  tick(5900);
+  await flush();
+  assert(!s.house.present);
+  assert.deepEqual(contacts,[]);
+  tick(200);
+  await flush();
+  assert.equal(s.house.present,true);
+  assert.deepEqual(contacts,[{op:'visit',cue:'arrival',revision:1,confirm:true}]);
+  close();
+});
 test('a physical-only observer can talk against the live scene but does not announce a visit or submit a book move',async t=>{
   const f=project(monitored());
-  const claim=t.mock.fn(()=>true);
-  const {s,view,tick,sent,label,checkReadOnly,close}=await openWatch(t,f,{claim,busy:()=>false});
+  const {s,view,tick,sent,label,checkReadOnly,close}=await openWatch(t,f,visiting);
   tick(6100);
   await flush();
   assert(view.synced(s));assert(!view.writable(s));
@@ -255,7 +267,7 @@ test('a physical-only observer can talk against the live scene but does not anno
   assert.match(facts.sync,/已同步/);assert.match(facts.health,/timeout/);
   assert.doesNotMatch(facts.formal,/上次状态/);
   await checkReadOnly();
-  assert.equal(claim.mock.callCount(),0);
+  assert(!s.house.present);
   assert(sent.length>0&&sent.every(([name,op])=>name==='resident'&&op==='read'));
   s.house.pair={id:'invite',kind:'read',phase:'joined'};
   s.house.arrival={id:'invite',kind:'read',seat:'sofaInner',revision:1};
