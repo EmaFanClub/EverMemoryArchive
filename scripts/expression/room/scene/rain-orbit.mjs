@@ -72,7 +72,7 @@ function catalogue(s, card) {
     seat = s.places?.roles?.[0]?.seat;
   const visit = visiting(s);
   const local = !!(s.house?.local || s.rehearsal),
-    partner = s.house?.affection || s.house?.pair || s.house?.readSeat || s.house?.joint;
+    partner = s.house?.affection || s.house?.pair || s.house?.joint;
   const reading = !!me?.book,
     bookID = me?.book?.id;
   const paused = me?.paused?.some((m) => m.id === "read"),
@@ -146,7 +146,7 @@ function catalogue(s, card) {
     !local &&
     !s.library.loans?.includes(bookIndex) &&
     s.house.held !== bookIndex &&
-    typeof globalThis[Symbol.for("HD0.shared.books")] === "function";
+    globalThis[Symbol.for("HD0.shared.books")]?.writable(s);
   const origin = movable ? locationOf(s.library, bookIndex) : null;
   // Visitor reading takes the top *table* book. Never translate a click on
   // another cover into reading that default book. Stage a physical move via
@@ -470,7 +470,7 @@ function catalogue(s, card) {
   // Four spokes throughout. Only a typed capability projected by the live
   // writer may become a real action; rehearsal never falls through to it.
   const home = !local && s.house?.objectsGranted && s.house.dwelling;
-  const live = visit && home?.visitor && home?.cups && s.now-s.house.receivedAt<=32;
+  const live = visit && home?.visitor && home?.cups;
   const labels = { brew:"给自己泡茶", drink:"喝一口", refill:"给她续杯",
     climate:"开空调", climate_off:"关空调", cook:"做饭", meal:"吃我的这份", clear:home?.plates?.every(x=>x===1)?"撤下整餐":"收空碗",
     laundry:"晾毛巾", collect:"收毛巾", lamp_bright:"调亮", lamp_dim:"调暗", lamp_off:"关灯",

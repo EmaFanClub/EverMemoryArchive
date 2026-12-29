@@ -62,8 +62,13 @@ test("a migrated shelf and exact public chapter resume only in the bound scene",
   assert.ok(can(b,{action:"shelf"},now));
   assert.equal(fetch.mock.callCount(),1);
   assert.equal(fetch.mock.calls[0].arguments[0],link.url);
-  const {layout,revision}=b.habitat;
-  b.moveBook({book:0,source:"shelf",dest:"tray",revision,layout});
+  const {layout,revision,spines}=b.frame(now).display.habitat;
+  assert.equal(spines,1);
+  const lower=book=>b.execute({op:"use",req:{move:{book,source:"shelf",dest:"tray",revision,layout}}},now);
+  assert.deepEqual(await lower(1),{ok:false,reason:"invalid"});
+  assert.deepEqual(await lower(0),{ok:true,layout:layout+1});
+  assert.deepEqual(b.habitat.bins.tray,[0]);
+  assert.deepEqual(cursor(b),cursor(a));
   await b.execute({op:"perform",req:{action:"take",index:0,revision},serial:b.dwelling.rev},now);
   assert.equal(b.frame(now).display.habitat.version,key);
   const paper=await Scene.open(dir,now,b.checkpoint(),{book,library,fetch});

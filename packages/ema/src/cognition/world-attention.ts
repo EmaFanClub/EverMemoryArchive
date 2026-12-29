@@ -1,14 +1,15 @@
 /** Evidence is scoped to one actor and world. Opaque keys never authorize actions. */
 type Scope = { actor:string; world:string };
 type Target = { target:string; instance?:string };
-const spans = { delivery:7200, concern:86400, experience:21600 };
-export type AttentionBasis = keyof typeof spans;
+const bases = ["delivery","concern","experience"] as const;
+export type AttentionBasis = typeof bases[number];
 export interface AttentionLink {target:string; kind:AttentionBasis; key:string}
-export interface AttentionEvidence extends Scope, AttentionLink {
-  instance?:string;
-  since:number;
-  until:number;
-}
+// Only a witnessed handoff has no intrinsic deadline. If a source supplies
+// an expiry (including for a delivery), that source owns the entire window.
+export type AttentionEvidence = Scope & AttentionLink & {since:number} & (
+  {kind:"delivery"; instance:string; until?:number} |
+  {kind:"concern" | "experience"; instance?:string; until:number}
+);
 export interface AttentionSample extends Scope {
   now:number;
   observed:Target[];
@@ -22,8 +23,7 @@ export interface AttentionOpportunity {
 }
 
 const id = (v:unknown) => typeof v==="string" && v.length>0 && v.length<=128;
-const maxFields = 16;
-const lifetime = 45;
+const maxFields = 16, maxSteps = 15;
 
 // Return the exact observations matched, not just their shared fixture name.
 function select(s:AttentionSample) {
@@ -34,14 +34,13 @@ function select(s:AttentionSample) {
       !Array.isArray(s.evidence) || !Array.isArray(s.spent)) return {kind:"none" as const,links,via};
   for (const e of s.evidence.slice(0,32)) {
     if (!e || e.actor!==s.actor || e.world!==s.world || !id(e.target) || !id(e.key) ||
-        !Object.hasOwn(spans,e.kind) || !Number.isFinite(e.since) || !Number.isFinite(e.until) ||
+        !bases.includes(e.kind) || !Number.isFinite(e.since) ||
         e.since>s.now || s.spent.includes(e.key) || links.some(v=>v.key===e.key)) continue;
     if (e.kind==="delivery" && !id(e.instance)) continue;
-    const until=Math.min(e.until,e.since+spans[e.kind]);
-    if (s.now>=until) continue;
+    if (e.until===undefined ? e.kind!=="delivery" : !Number.isFinite(e.until) || s.now>=e.until) continue;
     const hits=s.observed.filter(o=>o?.target===e.target && (e.instance===undefined || e.instance===o.instance));
     if (!hits.length) continue;
-    links.push({...e,until});
+    links.push(e);
     for (const o of hits) {
       const kinds=via.get(o)??[];
       if (!kinds.includes(e.kind)) kinds.push(e.kind);
@@ -62,108 +61,116 @@ export interface VisibleChange {
   consumable?:boolean;
   delivery?:{instance:string; since:number} | null;
 }
-type Revision = number | symbol;
-type Write = VisibleChange & {at:number; serial:Revision; seq:number};
-type Field = {
-  tail:Write[];
-  cut:number; // Last admitted write, even if it has left the tail.
-  origin?:{at:number; seq:number; value:number; raised:boolean};
+type Step = { serial:number | symbol; after:number };
+type Track = {
+  object:string;
+  field:string;
+  before:number;
+  steps:Step[];
+  closed?:boolean;
+  consumed?:Step;
+  delivery?:NonNullable<VisibleChange["delivery"]>;
 };
 
-// Keep the net origin even if it predates the bounded tail. Returning to
-// that value cancels a change unless the cup was filled and actually used.
-function include(f:Field,w:Write, value=w.before) {
-  const start=f.origin??={seq:w.seq,at:w.at,value,raised:false};
-  start.raised ||= w.before>start.value;
-  if (w.after===start.value && !(w.consumable && start.raised)) f.origin=undefined;
-}
-
+// One continuous shared view. A withdrawal discards even a batch already
+// offered to attention; it cannot be acknowledged against the next visit.
 export class Perception {
-  private readonly facts=new Map<string,Field>();
-  private observedThrough=0;
-  private skipped?:Revision;
+  private tracks:Track[] = [];
+  private skipped?:Step;
 
-  clear() { this.facts.clear(); this.skipped=undefined; }
+  clear() { this.tracks=[]; this.skipped=undefined; }
 
-  private expire(now:number) {
-    for (const [key,f] of this.facts) {
-      const {tail,origin}=f, rewind=now<tail.at(-1)!.at;
-      if (!rewind && now<tail[0].at+lifetime && (!origin || now<origin.at+lifetime)) continue;
-      // A new identity prevents old snapshots spending writes added after a rewind.
-      const live:Field=rewind ? {tail:[],cut:0} : f;
-      if (rewind) this.facts.set(key,live);
-      live.tail=tail.filter(w=>w.at<=now && now<w.at+lifetime);
-      if (!live.tail.length) this.facts.delete(key);
-      else if (origin && (rewind || now>=origin.at+lifetime)) {
-        live.origin=undefined;
-        for (const w of live.tail) if (w.seq>=origin.seq) include(live,w);
+  // All fields in a single World receipt count as one action.
+  add(input:VisibleChange | VisibleChange[], serial:Step["serial"]=Symbol()) {
+    let accepted=false;
+    for (const {fixture,field,before,after,consumable,delivery} of Array.isArray(input) ? input : [input]) {
+      if (before===after) continue;
+      const same=(t:Track)=>t.object===fixture && t.field===field;
+      let track=this.tracks.find(t=>!t.closed && same(t));
+      if (track && track.steps.at(-1)!.after!==before) {
+        // No witness for the intervening change: don't join across the gap.
+        this.tracks=this.tracks.filter(t=>!same(t));
+        track=undefined;
       }
+      if (track) {
+        if (delivery===null || (delivery && track.consumed && track.delivery?.instance!==delivery.instance)) {
+          // Keep the witnessed consumption, not its attribution on the next serving.
+          track.closed=true;
+          track=undefined;
+        } else this.tracks.splice(this.tracks.indexOf(track),1);
+      }
+      track??={object:fixture,field,before,steps:[]};
+      const step={serial,after};
+      if (delivery || (consumable && after<before)) track.consumed=step;
+      if (delivery) track.delivery={instance:delivery.instance,since:delivery.since};
+      track.steps.push(step);
+      if (track.steps.length>maxSteps) track.steps.shift();
+      this.tracks.push(track);
+      if (this.tracks.length>maxFields) this.tracks.shift();
+      accepted=true;
     }
-    // While any write survives, rewinding cannot revive an expired snapshot.
-    this.observedThrough=this.facts.size ? Math.max(this.observedThrough,now) : now;
+    return accepted;
   }
 
-  add(delta:VisibleChange, now:number, serial:Revision=Symbol()) {
-    this.expire(now);
-    if (delta.before===delta.after) return false;
-    const key=delta.fixture+":"+delta.field, previous=this.facts.get(key);
-    const f:Field=previous && previous.tail.at(-1)?.after===delta.before ? previous : {tail:[],cut:0};
-    const w={...delta,at:now,serial,seq:(f.tail.at(-1)?.seq??0)+1};
-    f.tail.push(w);
-    if (f.tail.length>15) f.tail.shift();
-    include(f,w);
-    this.facts.delete(key);
-    this.facts.set(key,f);
-    if (this.facts.size>maxFields) this.facts.delete(this.facts.keys().next().value!);
-    return true;
+  private visible() {
+    // The tracks are already bounded. Offer them together so an older
+    // serving cannot reappear as a second invitation after admission.
+    return this.tracks.flatMap(track=>{
+      const {steps,before,consumed,delivery}=track;
+      // Hide cancelled changes without discarding a reversal needed if an
+      // earlier batch is accepted. Drinking isn't undone by a refill.
+      let start=0;
+      if (!consumed) {
+        start=steps.length;
+        while (start && steps[start-1].after!==before) start--;
+      }
+      return start===steps.length ? [] : [{track,end:steps.at(-1)!,consumed,delivery,steps:steps.slice(start)}];
+    });
   }
 
-  private visible(now:number) {
-    this.expire(now);
-    return [...this.facts].filter(([,f])=>f.origin).slice(-4).map(([key,f])=>
-      ({key,f,writes:f.tail.filter(w=>w.seq>=f.origin!.seq)}));
-  }
-
-  // A display counts the same writes without asking what might recall them.
-  pulse(now:number) {
-    return this.visible(now).map(({writes})=>({object:writes[0].fixture,count:writes.length}));
+  pulse() {
+    return this.visible().map(({track,steps})=>({object:track.object,count:steps.length}));
   }
 
   sample(now:number,scope:Scope,evidence:Iterable<AttentionEvidence>,spent:Iterable<string>) {
-    const refs:AttentionEvidence[]=[], revisions=new Set<Revision>();
-    let expiresAt=Infinity, latest:Write|undefined;
-    const observed=this.visible(now).map(({key,f,writes})=>{
-      const {fixture:target,field,before,at}=writes[0], end=writes.at(-1)!;
-      if (!latest || end.at>=latest.at) latest=end;
-      expiresAt=Math.min(expiresAt,at+lifetime);
-      let delivery:VisibleChange["delivery"], peak=before;
-      for (const w of writes) {
-        revisions.add(w.serial);
-        if (w.delivery!==undefined) delivery=w.delivery;
-        peak=Math.max(peak,w.after);
+    const selected=this.visible();
+    const refs:AttentionEvidence[]=[], revisions=new Set<Step["serial"]>();
+    const observed=selected.map(({track,end,delivery,steps})=>{
+      const {object:target,field,before}=track;
+      let peak=before;
+      for (const step of steps) {
+        revisions.add(step.serial);
+        peak=Math.max(peak,step.after);
       }
-      if (delivery) refs.push({...scope,target,kind:"delivery",key:delivery.instance,
-        instance:delivery.instance,since:delivery.since,until:delivery.since+spans.delivery});
-      const row={object:target,field,before,after:end.after,peak,count:writes.length};
-      return {target,instance:delivery?.instance,row,key,f,end};
+      if (delivery) refs.push({...scope,target,kind:"delivery",key:delivery.instance,...delivery});
+      const row={object:target,field,before,after:end.after,peak,count:steps.length};
+      return {target,instance:delivery?.instance,row};
     });
-    // Do not open the notebook for an empty, expired or net-zero scene.
+    // Do not open the notebook for an empty or net-zero scene.
     const {kind,links,via}=select({...scope,now,observed,changes:revisions.size,
       evidence:observed.length ? [...refs,...evidence] : refs,spent:observed.length ? [...spent] : []});
     const rows=observed.map(o=>({...o.row,...(via.has(o)?{via:via.get(o)}:{})}));
-    for (const link of links) expiresAt=Math.min(expiresAt,link.until);
+    const latest=selected.at(-1)?.end;
+    // A missed invitation doesn't erase the scene from a regular observation.
+    const ambient=kind!=="none" && latest!==this.skipped;
+    const skip=()=>{this.skipped=latest;};
+
+    // Only the accepted prefix is gone. If its last step already rolled out
+    // of the bounded tail, all retained steps came later. The sampled value,
+    // not the edge of that tail, is still the next observation's origin.
     const consume=()=>{
-      for (const {key,f,end} of observed) {
-        if (this.facts.get(key)!==f || f.cut>=end.seq || this.observedThrough>=end.at+lifetime) continue;
-        f.cut=end.seq;
-        f.tail=f.tail.filter(w=>w.seq>f.cut);
-        f.origin=undefined;
-        for (const w of f.tail) include(f,w,end.after);
-        if (!f.tail.length) this.facts.delete(key);
+      for (const {track,end,consumed,delivery} of selected.splice(0)) {
+        const index=this.tracks.indexOf(track);
+        if (index<0) continue;
+        const steps=track.steps.slice(track.steps.indexOf(end)+1);
+        if (!steps.length) this.tracks.splice(index,1);
+        else this.tracks[index]={
+          ...track,steps,before:end.after,
+          consumed:track.consumed===consumed ? undefined : track.consumed,
+          delivery:track.delivery===delivery ? undefined : track.delivery,
+        };
       }
     };
-    const at=kind==="none" || latest?.serial===this.skipped ? Infinity : latest!.at+2;
-    const skip=()=>{this.skipped=latest?.serial;};
-    return {rows,kind,at,expiresAt,latest:latest?.serial,links,consume,skip};
+    return {rows,kind,ambient,links,consume,skip};
   }
 }

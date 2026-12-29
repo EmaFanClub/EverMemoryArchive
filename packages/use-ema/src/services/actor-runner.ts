@@ -101,7 +101,7 @@ export async function runForeground(ctx: ActorContext, view: Observation,
   // One task owns the current scene, its own memories and zero or more
   // destinations. The transport handle and reference values never leave it.
   const references: string[] = [];
-  const facts: string[] | undefined = scene?.event === "clock" && !scene.contact && view.discover &&
+  const facts: string[] | undefined = scene?.event === "clock" && !scene.addressed && view.discover &&
     actions?.requestWorld && ctx.instance && installed?.offline === false ? [] : undefined;
   let environment: Environment | undefined;
   const posts = new Map<string, Speak>();
@@ -179,7 +179,7 @@ export async function runForeground(ctx: ActorContext, view: Observation,
     const pair = (facts || (read && view.batch?.length)) && transport.kind==="penguin" ? new AbortController() : undefined;
     const signal = pair && controls.signal ? AbortSignal.any([pair.signal,controls.signal]) : pair?.signal ?? controls.signal;
     const reading = read?.({now,batch:view.batch??[],active,bound,validate,signal,
-      cue:scene?.association,associationUntil:scene?.associationUntil});
+      cue:scene?.association});
     async function prepare(sessionId?: string) {
       lookup = await reading ?? memoryView;
       signal?.throwIfAborted();
@@ -296,7 +296,7 @@ export function runObservation(owner:ObservationOwner, observation:WorldObservat
       runtime:{dataRoot,actors:owner.actors},globalCfg:cfg,projectId:DEFAULT_PENGUIN_PROJECT_ID,registered:true,
       provider:model.provider,modelId:model.model_id,
     });
-    const {event,contact,facts,recipient}=observation;
+    const {event,addressed,facts,recipient}=observation;
     const installed=ctx.installation();
     const actor=installed && assembleActorTurn(role,ctx.projectId,event,Date.now(),{...installed,log:ctx.chat});
     if (!actor?.valid()) throw Error("invalid_binding");
@@ -315,13 +315,13 @@ export function runObservation(owner:ObservationOwner, observation:WorldObservat
       }
     }
     const prompt = [
-      contact ? "有人在场。" : "现在没有人在和你说话。",
+      event==="call" ? "有人在叫你。" : event==="arrival" ? "有人来访。" : undefined,
       facts !== undefined && "<Observation>" + escapeXml(JSON.stringify(facts)) + "</Observation>",
       peer?.outgoing && "对方欢迎你主动来聊天。",
     ].filter(Boolean).join("\n");
     const {res,commit,included,speech,shared,failed}=await runForeground(ctx,{
       frame: actor, prompt, header: '<Event kind="' + event + '"/>', validate: validateAudience,
-      local: contact ? "presence" : undefined,
+      local: addressed ? "presence" : undefined,
       scene: observation, discover: event === "clock" && cfg.activities?.personas[id]?.publicShelf,
     },{
       signal,

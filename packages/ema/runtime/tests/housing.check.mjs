@@ -1,21 +1,50 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
 import { fixture,watch } from "./fixture.mjs";
+import { pageFor } from "./presence-page.mjs";
+import { openStudio } from "./studio-peer.mjs";
 const {page}=await import("../actor/journal.mjs");
 const {project,can,IDS}=await import("../hd0/dwelling.mjs");
 const {reduceFrame}=await import("../hd0/frame.mjs");
 
+test("thinking changes the resident's status, not the monitored World or the public audience",async()=>{
+  const now=1797696200;
+  let deciding;
+  const l=await fixture({now,observe:async()=>{
+    deciding=latest();
+    return {usage:{cache_write:0,cache_read:20,output:18}};
+  }});
+  const latest=watch(l);
+  try {
+    const start=latest(), {spines,...pose}=start.habitat;
+    assert.equal(spines,l.body.catalog.length);
+    const ordinary=reduceFrame(start,false,now);
+    assert.deepEqual(ordinary.habitat,pose);
+    assert(!ordinary.home && !ordinary.timing);
+    await l.decide(now);
+    const live=reduceFrame(deciding,true,now);
+    assert.equal(live.status,"deciding");
+    assert.equal(live.activity,start.activity);
+    assert.deepEqual(live.habitat,start.habitat);
+    assert.deepEqual(live.home,start.home);
+    const quiet=reduceFrame(deciding,false,now);
+    assert.equal(quiet.status,"deciding");
+    assert(!quiet.activity && !quiet.habitat && !quiet.home && !quiet.timing);
+    const denied=reduceFrame({...deciding,attention:{mode:"deciding",fault:"auth"}},true,now);
+    assert.deepEqual(denied.habitat,pose);
+    assert(!denied.home);
+  } finally { await l.close(); }
+});
+
 test("household effects are visible once, including interruption or a closed room",async()=>{
-  const client=randomUUID(),chosen=new Set();
+  const chosen=new Set();
   let now=Date.parse("2026-12-18T13:19:00+08:00")/1000;
   const open=home=>fixture({home,now,clock:()=>now});
   let l=await open(),frame=watch(l);
-  const signal=(skill,op="house",extra)=>l.signal({client,op,skill,revision:l.habitat.revision,serial:l.dwelling.rev,...extra},now);
   const recent=()=>page(l.home,now).rows[0];
   async function choose(action,restart=false) {
     const q=l.question(now);
-    assert(!q.contact && !q.visitor && !q.nearbySkills);
+    assert(!q.call && !q.visitor && !q.nearbyChanges);
     assert(can(l.body,action,now),action);
     chosen.add(action);
     l.respond=async view=>{
@@ -65,7 +94,9 @@ test("household effects are visible once, including interruption or a closed roo
     assert.deepEqual(after.plates,[1,2]);
     assert(!after.available.includes("meal") && after.visitor.includes("meal"));
     assert.deepEqual((await choose("clear")).plates,[1,0]);
-    assert((await signal("meal","serve")).ok);
+    const guest=pageFor(l);
+    assert((await guest.page.use({skill:"meal",revision:l.habitat.revision,serial:l.dwelling.rev})).ok);
+    guest.disconnect();
     assert.equal(project(l,now).state[0],2);
     assert.equal((await choose("clear")).state[0],0);
     assert.equal((await choose("brew")).state[1],1);
@@ -91,16 +122,24 @@ test("household effects are visible once, including interruption or a closed roo
     }
     assert.equal(l.dwelling.pots.living.dose,180);
     const budget=l.energy.meter(now),alarm=l.next=now+180;
-    assert(!(await signal("tv")).ok && !(await signal("cook","house",{text:"x"})).ok);
-    const req={op:"house",skill:"cook",client,revision:l.habitat.revision,serial:l.dwelling.rev};
-    assert((await l.signal(req,now)).ok);
+    const studio=await openStudio(l);
+    const choice=skill=>({skill,revision:l.habitat.revision,serial:l.dwelling.rev});
+    const chooseHere=skill=>studio.activate(choice(skill));
+    assert(!(await chooseHere("tv")).ok && !(await studio.activate({...choice("cook"),text:"x"})).ok);
+    const req=choice("cook");
+    const started=await studio.activate(req);
+    assert(started.ok);
     const selected=l.dwelling.current.key;
-    assert(!(await l.signal(req,now)).ok && !(await signal("cook")).ok);
+    const count=studio.frames.length;
+    await studio.onEvent({type:"activate",id:started.id,...req});
+    assert(!(await studio.activate(req)).ok && !(await chooseHere("cook")).ok);
+    assert.equal(studio.frames.length,count+2);
+    assert.equal(l.dwelling.current.key,selected);
     now+=4;
-    assert((await signal("break_activity")).ok);
+    assert((await chooseHere("break_activity")).ok);
     assert.equal(page(l.home,now).rows.find(r=>r.id===selected).execution.stage,"cancelled");
     assert.equal(l.dwelling.kitchen,"clean");
-    assert((await signal("cook")).ok);
+    assert((await chooseHere("cook")).ok);
     assert.equal(recent().trigger,"studio");
     await l.tick(now+=65,1);
     assert.equal(recent().execution.stage,"completed");

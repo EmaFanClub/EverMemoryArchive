@@ -1,150 +1,67 @@
-import { residentNode } from "./identity.mjs";
-import {hd0PresenceMenu,isHD0Sky,isHD0Witness,readHD0Contact,roomPresence} from "../../../../packages/ema/src/worlds/hd0-actions.ts";
-import {hd0Remark} from "../../../../packages/ema/src/worlds/hd0-view.ts";
-import {frames,ROOM_BYTES,ROOM_PENDING,ROOM_REPLY_BYTES} from "../../../../packages/ema/src/worlds/room-wire.ts";
-import {spawn} from 'node:child_process';
-import {residentCommand} from './resident.mjs';
+import { spawn } from "node:child_process";
+import { encounterGreeting, FRAME_BYTES, frames, readFrame, replaced, roomFrame } from "../../../../packages/ema/src/worlds/room-wire.ts";
+import { residentCommand } from "./resident.mjs";
 
-const fail=reason=>({ok:false,reason});
-const integer=n=>Number.isSafeInteger(n)&&n>=0;
-const presence=op=>op==='visit'||op==='near'||op==='call';
-export function signalPacket(client,x){
-  return readHD0Contact(x,{client})??null;
-}
-function sharedObservation(packet) {
-  if(packet.op!=="near")return;
-  const here=roomPresence(packet);
-  if(here.at==="near" && here.sharing)return here;
-}
-export function receipt(v,p){
-  if(v?.ok!==true)return fail(['cooldown','budget','expired','busy','invalid','stale'].includes(v?.reason)?v.reason:'unconfirmed');
-  if(p.op==="house"||p.op==="serve")return v.serial===p.serial+1?{ok:true,serial:v.serial}:fail("unconfirmed");
-  const ack=isHD0Witness(v.witness)&&sharedObservation(p)?
-    {ok:true,witness:v.witness}:{ok:true};
-  if(v.focus===undefined)return ['visit','call'].includes(p.op)?fail('unconfirmed'):ack;
-  const {id,revision,remaining,focus,cue,remark,touch,skill,actionRemaining}=v;
-  const turn=focus==="glance"||focus==="listen";
-  if(!integer(id)||!id||revision!==p.revision||cue!==p.cue||(!turn&&focus!=="stay")||
-     !integer(remaining)||remaining>9000||
-     actionRemaining!==undefined&&(!integer(actionRemaining)||actionRemaining>9000))return fail("unconfirmed");
-  const reply={...ack,id,revision,remaining,focus,cue};
-  if(hd0Remark(remark))reply.remark=remark;
-  // Only older combined gestures borrow the lifetime of a head turn.
-  if(actionRemaining===undefined&&!turn)return reply;
-  const grant=hd0PresenceMenu(p);
-  if(grant.touches.includes(touch))reply.touch=touch;
-  else if(grant.local.includes(skill))reply.skill=skill;
-  else return reply;
-  if(actionRemaining!==undefined)reply.actionRemaining=actionRemaining;
-  return reply;
-}
+// One authenticated page owns one SSH stream. Never route a response by
+// a client field, share a mailbox, reconnect a failed write or replay it.
+export function remoteRoom(host,{launch=spawn}={}) {
+  const args=residentCommand(host,{encounter:true});
+  const links=new Set();
+  let closed=false;
 
-// One lazy stream: the owner admits requests in order, but a departure
-// need not wait for the reply to a call or a physical write.
-function pairedLine(host,launch){
-  const args=residentCommand(host).slice(0,-1);
-  args.push(residentNode()+"owner.mjs --attention");
-  const pending=new Map();
-  let proc=null,id=0,idle=null;
-  function reset(){
-    clearTimeout(idle);
-    const old=proc;proc=null;id=0;
-    if(old&&!old.killed)old.kill();
-    for(const {timer,end} of pending.values()){
-      clearTimeout(timer);
-      end(fail('unconfirmed'));
+  function open({send,close}) {
+    if (closed || links.size>=4) throw Error("busy");
+    const child=launch("ssh",args,{stdio:["pipe","pipe","ignore"],shell:false,windowsHide:true});
+    const ready=Promise.withResolvers();
+    let paired=false, ended=false;
+    // Wait for the actor's admission before disclosing a single page event.
+    // A quiet admitted page has no idle deadline.
+    const admission=setTimeout(disconnected,15000);
+    admission.unref();
+    function end(reason,local=false) {
+      if (ended) return;
+      ended=true;
+      clearTimeout(admission);
+      links.delete(disconnected);
+      ready.resolve();
+      if (local && paired) child.stdin.end();
+      else if (!child.killed) child.kill();
+      if (!local) close(reason);
     }
-    pending.clear();
-  }
-  function connect(){
-    const child=launch('ssh',args,{stdio:['pipe','pipe','ignore'],shell:false,windowsHide:true});
-    proc=child;
-    const died=()=>{if(proc===child)reset();};
-    child.once('error',died);child.once('close',died);
-    child.stdin.on('error',died);
-    frames(child.stdout,ROOM_REPLY_BYTES,text=>{
-      if(proc!==child)return;
-      const row=JSON.parse(text);
-      if(!Array.isArray(row)||row.length!==2||!pending.has(row[0])||
-         !row[1]||typeof row[1]!=='object'||Array.isArray(row[1]))throw Error('bad reply');
-      const [key,value]=row,{packet,timer,end}=pending.get(key);
-      end(receipt(value,packet));
-      clearTimeout(timer);
-      pending.delete(key);
-      if(!pending.size){idle=setTimeout(reset,35000);idle.unref();}
-    }).then(died,died);
-  }
-  return {
-    send(packet){
-      // Leave the last slot free for withdrawal; never queue or retry.
-      if(pending.size>=ROOM_PENDING-(packet.op==='gone'?0:1))return fail('busy');
-      const text=JSON.stringify(packet);
-      if(Buffer.byteLength(text)>ROOM_BYTES)return fail('invalid');
-      clearTimeout(idle);
-      return new Promise(end=>{
-        pending.set(++id,{end,packet,timer:setTimeout(reset,['visit','call'].includes(packet.op)?68000:15500)});
-        try{
-          if(!proc)connect();
-          proc.stdin.write(text+'\n');
-        }catch{reset();}
-      });
-    },
-    close:reset
-  };
-}
+    function disconnected() { end(); }
+    async function onEvent(frame) {
+      // Return a closable connection immediately, not an orphaned SSH open.
+      // Only writers wait for admission, in their original order.
+      await ready.promise;
+      if (ended) throw Error("disconnected");
+      try {
+        if (child.stdin.write(roomFrame(frame))) return;
+      } catch { /* Never retry an unconfirmed write. */ }
+      disconnected();
+      throw Error("disconnected");
+    }
 
-export function contactBridge(host,{launch=spawn,exchange}={}){
-  const line=exchange?null:pairedLine(host,launch);
-  let closed=false,skyReads=null;
-  async function transmit(packet){
-    if(!packet)return fail('invalid');
-    if(closed)return fail('unconfirmed');
-    if(line)return line.send(packet);
-    try{
-      const value=await exchange(packet);
-      return closed?fail('unconfirmed'):receipt(value,packet);
-    }catch{return fail('unconfirmed');}
+    links.add(disconnected);
+    child.once("error",disconnected).once("close",disconnected);
+    child.stdin.on("error",disconnected);
+    frames(child.stdout,FRAME_BYTES,text=>{
+      if (ended) return;
+      if (!paired) {
+        if (text!==encounterGreeting) throw Error("unpaired");
+        clearTimeout(admission);
+        paired=true;
+        ready.resolve();
+      } else if (text===replaced) end("replaced");
+      else if (send(readFrame(text))===false) disconnected();
+    }).then(disconnected,disconnected);
+    return {onEvent,close:()=>end(undefined,true)};
   }
+
   return {
-    async send(client,x,sky,live){
-      const packet=signalPacket(client,x);
-      if(!packet)return fail("invalid");
-      // Weather may be omitted, not a change of permission or position.
-      // Flush the preceding declaration first. Leaving cancels an unsent
-      // observation outright; it must never be sent after a departure.
-      if(presence(packet.op)||packet.op==="gone")skyReads?.get(client)?.(packet.op==="gone");
-      if(!closed&&typeof sky==="function"&&x.allowSky===true&&sharedObservation(packet)?.available){
-        const {promise,resolve}=Promise.withResolvers();
-        function finish(cancel,value){
-          if(skyReads?.get(client)!==finish)return;
-          skyReads.delete(client);
-          if(!skyReads.size)skyReads=null;
-          // The original viewer must still be live. A later report on
-          // that same subscription does not invalidate this transition.
-          if(cancel||live&&!live())return resolve(fail("stale"));
-          if(isHD0Sky(value))packet.sky=value;
-          resolve(transmit(packet));
-        }
-        (skyReads??=new Map()).set(client,finish);
-        async function read(){
-          let value;
-          try{value=await sky();}catch{/* No observation. */}
-          finish(false,value);
-        }
-        void read();
-        return promise;
-      }
-      return transmit(packet);
-    },
-    // Only the local broker can produce this packet, never signalPacket().
-    outcome({op,ticket,action,status,at,detail}){
-      if(op!=="outcome"||typeof ticket!=="string"||!/^[a-f0-9]{64}$/.test(ticket))return transmit(null);
-      return transmit({op:"outcome",ticket,action,status,at,...(detail===undefined?{}:{detail})});
-    },
-    close(){
+    open,
+    close() {
       closed=true;
-      skyReads?.forEach(finish=>finish(true));
-      line?.close();
-    }
+      for (const disconnect of links) disconnect();
+    },
   };
 }

@@ -35,16 +35,14 @@ it("uses the actual lease, page or configured idle opportunity, never model-supp
   expect(idle.mock.calls).toEqual([[100]]);
 });
 
-const quiet={now:100,next:500,lastCall:0,slots:[]};
-const change={at:102,expiresAt:145};
+const quiet={now:100,next:500,slots:[]};
+const change={ambient:true};
 
-it("selects one deadline: quiet intent, concern, or coalesced arrival; a foreground interrupts both", () => {
+it("uses an open moment now, with priority for a due observation and foreground input", () => {
   expect(attentionDue(quiet)).toEqual({at:500,trigger:"timer"});
-  // Older callers may still send the previous clock time; it is not a lease.
-  expect(attentionDue({...quiet,change,lastCall:97})).toEqual({at:102,trigger:"ambient"});
-  expect(attentionDue({...quiet,change,next:144.9})).toEqual({at:144.9,trigger:"timer"});
-  for (const next of [145,146])
-    expect(attentionDue({...quiet,change,next})).toEqual({at:102,trigger:"ambient"});
+  for (const next of [99,100])
+    expect(attentionDue({...quiet,change,next})).toEqual({at:next,trigger:"timer"});
+  expect(attentionDue({...quiet,change,next:101})).toEqual({at:100,trigger:"ambient"});
   expect(attentionDue({...quiet,change,foreground:true}).at).toBe(Infinity);
   expect(attentionDue({...quiet,change,blocked:true}).at).toBe(Infinity);
   expect(attentionDue({...quiet,change,backoff:true}).at).toBe(500);
@@ -52,8 +50,7 @@ it("selects one deadline: quiet intent, concern, or coalesced arrival; a foregro
 });
 
 it("counts four admissions in a rolling hour, not a fixed delay after each one", () => {
-  const due=(now:number,slots:number[])=>attentionDue({...quiet,now,slots,next:now+500,
-    change:{at:now,expiresAt:now+42}});
+  const due=(now:number,slots:number[])=>attentionDue({...quiet,now,slots,next:now+500,change});
   for (const bad of [null,[-1],[1.2],[true],["0"]])
     expect(due(199,bad as number[]).trigger).toBe("timer");
   expect(due(184,[5])).toEqual({at:184,trigger:"ambient"});
@@ -61,28 +58,32 @@ it("counts four admissions in a rolling hour, not a fixed delay after each one",
   expect(due(100,[99,99,99,99])).toEqual({at:600,trigger:"timer"});
   expect(due(3599,[3430,180,360,0])).toEqual({at:3600,trigger:"ambient"});
   expect(due(3600,[0,180,360,3599])).toEqual({at:3600,trigger:"ambient"});
-  expect(due(3600,[0,180,360,3599,3600])).toEqual({at:3642,trigger:"idle"});
+  expect(due(3600,[0,180,360,3599,3600])).toEqual({at:3780,trigger:"ambient"});
 });
 
-it("rechecks a partially expired frame without scheduling an expired observation", () => {
-  const waiting={...quiet,change:{at:146,expiresAt:145}};
-  expect(attentionDue(waiting)).toEqual({at:145,trigger:"idle"});
-  expect(attentionDue({...waiting,now:145})).toEqual({at:500,trigger:"timer"});
-  expect(attentionDue({...waiting,now:145,change:{at:146,expiresAt:189}}))
-    .toEqual({at:146,trigger:"ambient"});
+it("rechecks a held observation on release; withdrawing it leaves only the original clock", () => {
+  const p=new Perception(), scope={actor:"iris",world:"player"};
+  p.add({fixture:"lamp",field:"level",before:2,after:1});
+  p.add({fixture:"curtain",field:"position",before:0,after:1});
+  const due=(now:number,foreground=false)=>attentionDue({...quiet,now,foreground,change:p.sample(now,scope,[],[])});
+  expect(due(101,true)).toEqual({at:Infinity,trigger:"idle"});
+  expect(due(401)).toEqual({at:401,trigger:"ambient"});
+  p.clear();
+  expect(due(401)).toEqual({at:500,trigger:"timer"});
+  expect(due(500)).toEqual({at:500,trigger:"timer"});
 });
 
 it("works for a non-room World, combining one actor's interests without importing another's", () => {
   const p=new Perception(), scope={actor:"iris",world:"player"};
   const event={fixture:"station",field:"track",before:2,after:3};
-  p.add(event,100,8);
+  p.add(event,8);
   const wish={...scope,kind:"concern" as const,key:"w1",target:"station",since:70,until:200};
   expect(p.sample(100,scope,[],[]).kind).toBe("none");
   expect(p.sample(100,scope,[{...wish,actor:"other"}],[]).kind).toBe("none");
   expect(p.sample(100,scope,[{...wish,world:"hd0"}],[]).kind).toBe("none");
-  expect(p.sample(100,scope,[wish],[])).toMatchObject({at:102,kind:"related",links:[wish]});
+  expect(p.sample(100,scope,[wish],[])).toMatchObject({ambient:true,kind:"related",links:[wish]});
   expect(p.sample(100,scope,[wish],["w1"]).kind).toBe("none");
-  p.add({...event,before:3,after:2},101,9);
+  p.add({...event,before:3,after:2},9);
   expect(p.sample(102,scope,[wish],[]).rows).toEqual([]);
 });
 

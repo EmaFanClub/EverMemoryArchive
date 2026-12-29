@@ -73,7 +73,7 @@ test("a free hand may wave, a book keeps its grip, listening does not reset legs
   const m = createMotionComposer(),
     s = make();
   s.house.beat = { kind: "wave", start: 2.2 };
-  s.house.attention = { id: 18, start: 2, kind: "listen", duration: 4, revision: 1 };
+  s.house.attention = { id: 18, start: 2, kind: "listen", duration: 4 };
   for (const carrying of [false, true]) {
     const [v, r] = m.begin(poseView(s), base);
     m.layer("seat", () => {

@@ -7,12 +7,15 @@ import { recordStack } from "./record-surface.mjs";
 import { visiting } from "./visit-actions.mjs";
 import { topBook } from "./loan.mjs";
 
+const placements=["sofa","night","table","lower","home"];
+
 // The live gateway can move a real volume, not a rehearsal drawer or
 // a stack in one click. Personal reading always takes the top table book.
 export function shelfControls(s,view){
   if(!visiting(s))return view.actions;
   return view.actions.filter(cmd=>{
     if(["bin","label","vase","unstack","returnPin","pin","close"].includes(cmd))return false;
+    if(placements.includes(cmd))return globalThis[Symbol.for("HD0.shared.books")]?.writable(s);
     if(cmd==="read")return topBook(s.library)===view.id;
     return true;
   });
@@ -121,7 +124,7 @@ export function installShelf(panel, opts, { close, focus, vinyl }) {
     if (!cmd) return;
     if(visiting(current) && ["bin","label","vase","unstack","read","returnPin","pin","close"].includes(cmd)
         && !shelfControls(current,shelfSnapshot(current)).includes(cmd))return;
-    if(current?.house && ["sofa","night","table","lower","home"].includes(cmd)){
+    if(current?.house && placements.includes(cmd)){
       const place=globalThis[Symbol.for("HD0.shared.books")];
       const i=current.library.selected;
       const target={home:"shelf",lower:"tray"}[cmd]??cmd;
@@ -238,7 +241,7 @@ export function installShelf(panel, opts, { close, focus, vinyl }) {
       ...commands.map((cmd) => {
         const b = document.createElement("button");
         b.dataset.lib = cmd;
-        const publishes=s.house&&["sofa","night","table","lower","home"].includes(cmd);
+        const publishes=s.house&&placements.includes(cmd);
         b.textContent = labels[cmd]+(publishes?" · 共享":"");
         if(publishes)b.title=`更改同住房间里的实际书位，不会叫醒${residentLabel}`;
         return b;

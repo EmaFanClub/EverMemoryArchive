@@ -8,7 +8,7 @@
 import assert from "node:assert/strict";
 import { cpus } from "node:os";
 import "../packages/ema/runtime/tests/resolve.mjs";
-const { canRespond } = await import("../packages/ema/runtime/hd0/dwelling.mjs");
+const { pageFor } = await import("../packages/ema/runtime/tests/presence-page.mjs");
 const { Scene } = await import("../packages/ema/runtime/hd0/scene.mjs");
 const { ActorRuntime } = await import("../packages/ema/runtime/actor/service.mjs");
 const { cue } = await import("../packages/ema/runtime/actor/association.mjs");
@@ -36,9 +36,7 @@ const cases = [
   { id:"visible", writes:off, short:true },
 ];
 
-const client=crypto.randomUUID();
-const here={cue:"near",ambient:true,visitor:{seat:"away",activity:"free"}};
-async function accept({writes,concern,reading=false,timer=5,source=client,delay=0}, attention="current") {
+async function accept({writes,concern,reading=false,timer=5,share=true,delay=0,withdraw=false}, attention="current") {
   let checkpoint, time=T;
   const world=await Scene.open("",T);
   world.habitat.at="desk";
@@ -52,59 +50,62 @@ async function accept({writes,concern,reading=false,timer=5,source=client,delay=
   l.view=world.frame(T);
   l.scene={
     async send(input,now) {
-      assert.ok(!("witness" in input.req));
+      assert.ok(!("share" in input.req) && !("client" in input.req));
       return {value:await world.execute(input,now),frame:world.frame(now)};
     },
   };
   const a=l.attention;
-  const send=(packet,now)=>{time=now; return l.signal(packet,now);};
-  const near=now=>send({op:"near",client,revision:0,...here},now);
-  const report=await near(T);
-  assert.ok(report.ok && report.witness);
+  // An existing visitor, not an arrival or a call. End typing before the
+  // first write. Each arm uses the production page and resident connection.
+  const {page,view}=pageFor(l,{view:{at:"near",share,busy:true}});
+  page.enter();
+  view.busy=false;
+  page.sample();
   for (const [i,skill] of writes.entries()) {
-    const now=T+1+i;
+    time=T+1+i;
     const serial=l.dwelling.rev;
-    const result=await send({op:"serve",client:source,revision:0,
-      serial,skill,...here,witness:report.witness},now);
+    const result=await page.use({revision:l.habitat.revision,serial,skill});
     assert.deepEqual(result,{ok:true,serial:serial+1});
   }
   const now=T+writes.length, change=a.sample(l,now);
-  const {at,trigger} = a.next(l,now,change);
+  const scene=l.encounter.observe();
+  const {at,trigger} = a.next(l,now,change,scene);
   if (at >= questionAt) return;
   time=at;
-  const turn=l.turn={kind:trigger,start:at,change,visit:l.contact.begin(trigger,undefined,at),
+  const turn=l.turn={kind:trigger,start:at,change,scene,
     serial:l.dwelling.rev,revision:l.habitat.revision};
   turn.q=l.question(at,turn);
   const submitted = at+delay;
-  for (let t=T+6.5; t<submitted; t+=6.5) assert.equal((await near(t)).witness,report.witness);
   time=submitted;
-  if (!a.valid(l,turn,submitted)) return;
+  if (withdraw) {
+    view.share=false;
+    page.sample();
+    view.share=true;
+    page.sample();
+  }
+  if (!a.valid(l,turn)) return;
   a.attended(l,turn,submitted);
   return { at:submitted, early:trigger==="ambient", change:turn.change, actor:l, checkpoint };
 }
 
-// Admission controls outside the score. First write at +1, foreground at +5:
-// the same witness remains present but the oldest fact expires at +46.
-assert.equal((await accept({writes:off,source:crypto.randomUUID()}))?.change,undefined);
-assert.equal((await accept({writes:off,delay:40}))?.change.kind,"group");
-assert.equal(await accept({writes:off,delay:41}),undefined);
+// Controls outside the score: latency does not grant or withdraw sharing.
+assert.equal((await accept({writes:off,share:false})).change,undefined);
+assert.equal((await accept({writes:off,delay:300})).change.kind,"group");
+assert.equal(await accept({writes:off,withdraw:true}),undefined);
 
-// Reading changes what the actor can do, not what reaches the actor.
-for (const timer of [5,60]) {
+// Both changes are available at +2. A simultaneous timer absorbs them;
+// even one second of room lets an observation precede the reading alarm.
+for (const timer of [2,3,4,5,60]) {
   const idle=await accept({writes:both,timer});
   const page=await accept({writes:both,timer,reading:true});
   assert.ok(page && idle,"the same writes must reach both observations");
   assert.equal(page.at,idle.at);
   assert.deepEqual(page.actor.turn.q.nearbyChanges,idle.change.rows);
-  if (timer===5) {
-    assert.equal(page.at,T+5);
-    assert.deepEqual(page.actor.pulseSlots,[]);
-  } else {
-    assert.equal(page.at,T+4);
-    assert.deepEqual(page.checkpoint,{until:true,next:T+60,slots:[T+4]});
-    assert.ok(canRespond(idle.actor,"lamp_off",idle.at,idle.change.rows));
-    assert.ok(!canRespond(page.actor,"lamp_off",page.at,page.change.rows));
-  }
+  assert.equal(page.at,T+2);
+  assert.equal(page.actor.turn.kind,timer===2?"timer":"ambient");
+  assert.equal(page.actor.activity,"reading");
+  assert.deepEqual(page.actor.pulseSlots,timer===2?[]:[T+2]);
+  assert.deepEqual(page.checkpoint,{until:true,next:T+timer,slots:page.actor.pulseSlots});
 }
 
 const id = "example", audience = {world:"qqbot",channel:"qqbot:group:fiction"};
@@ -153,6 +154,14 @@ async function run(c,policy,route) {
   };
 }
 
+// Unscored controls: the former four-second miss now fits. At +7 a reply
+// is still usable; at +8 it is too late. The scored slow case stays at 3s.
+const slow=cases.find(c=>c.id==="slow");
+for (const [latency,returned,hit,late] of [[4,6,1,0],[5,7,1,0],[6,8,0,1]]) {
+  const r=await run({...slow,latency},"current",routes.all);
+  assert.deepEqual([r.submittedAt,r.returnedAt,r.hit,r.late],[2,returned,hit,late]);
+}
+
 // Hits include one direct-history control. "extra" counts non-answer rows,
 // "early" counts extra observations before the timer, not interruptions.
 // Only incremental non-text selection requests are charged. The deadline
@@ -169,12 +178,12 @@ for (const attention of policies) {
     const total = field => Object.values(trace).reduce((n,r)=>n+r[field],0);
     assert.equal(trace.visible.hit,1);
     assert.equal(trace.visible.calls,0);
-    assert.equal(trace.slow.hit,0);
+    assert.equal(trace.slow.hit,Number(bridge==="group" || bridge==="all"));
     if (bridge==="off") assert.equal(total("calls"),0);
     if (attention==="current" && bridge==="all") {
       assert.equal(trace.urgent.hit,1);
       assert.equal(trace.overlap.extra,0);
-      assert.equal(trace.slow.late,1);
+      assert.deepEqual([trace.slow.submittedAt,trace.slow.returnedAt,trace.slow.late],[2,5,0]);
       assert.equal(trace.reading.hit,1);
     }
     if (attention==="noConcern" && bridge==="all") assert.equal(trace.urgent.hit,0);

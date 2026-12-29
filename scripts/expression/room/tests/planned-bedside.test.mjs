@@ -1,14 +1,12 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
+import { setImmediate as flush } from "node:timers/promises";
 import * as ai from "../scene/entry.mjs";
 import { cleanView } from "../scene/room-policy.mjs";
+import { checkEmbrace, paint, tick } from "./room-fixture.mjs";
 
-const cfg = JSON.parse(readFileSync(new URL("../client/tuning.json", import.meta.url)));
 const epoch = 1797696200;
-const tick = s => ai.step(s, { x: 0, z: 0 }, cfg, 1 / 30);
-const flush = () => new Promise(resolve => setImmediate(resolve));
 
 function frame(rev, seq, age = 0) {
   // Cancelling a job changes both revisions but NOT habitat.at. "night" is
@@ -34,7 +32,7 @@ function bedside(x, z, objects = true, affection = true) {
   ai.setAffection(s, affection);
   assert.ok(ai.mergeHome(s, frame(1, 1), ai.residentPose));
   Object.assign(s.p, { x, z });
-  for (let i = 0; i < 45; i++) tick(s);
+  tick(s, 45);
   assert.equal(ai.homePose(s).residentWork?.id, "sleep");
   assert.equal(s.places.roles[1].seat, "bed");
   const turn = ai.offerTurn(s);
@@ -50,7 +48,7 @@ for (const [x, z] of [[3.29, 3.67], [3.25, 2.87], [4.35, 1.96], [3.9, 3.15], [3.
     const { s, turn } = bedside(x, z);
     assert.ok(turn.view.goals?.includes("hug"));
     const id = randomUUID(), commits = [], terminal = [];
-    turn.trace.onEnd = stage => terminal.push(stage);
+    turn.trace.onEnd = (stage, detail, shown) => terminal.push([stage, shown]);
     const commit = async key => {
       commits.push(key);
       return { ok: true, serial: 2 };
@@ -64,6 +62,7 @@ for (const [x, z] of [[3.29, 3.67], [3.25, 2.87], [4.35, 1.96], [3.9, 3.15], [3.
     const sync = age => ai.mergeHome(s, frame(2, ++seq, age), ai.residentPose);
     assert.ok(sync(1));
     assert.deepEqual([s.a.x, s.a.z], start, "authoritative frame must not teleport to nightstand");
+    assert(!paint(s).touch, "a displayed release of the bed is not a hug");
     let rose = false, walked = false, touched = false;
     for (let i = 1; i <= 1200; i++) {
       const prev = [s.a.x, s.a.z];
@@ -77,13 +76,16 @@ for (const [x, z] of [[3.29, 3.67], [3.25, 2.87], [4.35, 1.96], [3.9, 3.15], [3.
         assert.ok(walked);
         assert.ok(s.hug?.response > 0.9, "actual reciprocal hold, not an intent flag");
         assert.equal(s.house.dwelling.active, null);
+        assert.equal(paint(s).touch, s.house.affection);
+        checkEmbrace(s, 2);
+        assert.deepEqual(terminal, [], "showing contact is not the end of the hug");
         touched = true;
       }
       if (terminal.length) break;
     }
     await flush();
     assert.ok(touched, "no completion without physical contact");
-    assert.deepEqual(terminal, ["completed"]);
+    assert.deepEqual(terminal, [["completed", true]]);
     assert.deepEqual(commits, [id], "heartbeat cannot rerun prerequisites");
     assert.ok(!s.house.affection && !s.hug);
     assert.equal(s.house.dwelling.rev, 2);
@@ -103,7 +105,7 @@ for (const [objects, affection] of [[false, true], [true, false]]) {
       return { ok: true, serial: 2 };
     });
     await flush();
-    for (let i = 0; i < 90; i++) tick(s);
+    tick(s, 90);
     assert.ok(!result);
     assert.equal(calls, 0);
     assert.equal(ai.homePose(s).residentWork?.id, "sleep");

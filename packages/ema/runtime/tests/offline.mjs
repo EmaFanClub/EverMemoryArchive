@@ -12,7 +12,7 @@ export async function openActor(home,now,opts) {
   loadLibrary();
   let body;
   let prior=now;
-  const openScene=async (root,saved) => {
+  const openScene=async (root,saved,publish) => {
     body=await Scene.open(root,now,saved,opts);
     const frame=at=>{
       const snapshot=body.frame(at);
@@ -20,10 +20,17 @@ export async function openActor(home,now,opts) {
       return snapshot;
     };
     return {frame:frame(now),async send(input,at) {
-      if (input.op==="sense") body.advance(at,Math.max(0,at-prior));
+      // HD0 advances before every request, including a visitor's write while
+      // the actor is thinking. A repeat tick at this instant owes no time.
+      const changed=body.advance(at,Math.max(0,at-prior));
       prior=at;
-      const value=await body.execute(input,at);
-      return {value,frame:frame(at)};
+      try {
+        const value=await body.execute(input,at);
+        return {value,frame:frame(at)};
+      } catch (error) {
+        if (changed) publish(frame(at));
+        throw error;
+      }
     },async close(){}};
   };
   // Meter the fake transport here. A real actor only uses the host ledger.
@@ -52,7 +59,9 @@ export async function openActor(home,now,opts) {
   // can arrange a prior observation independently of the foreground task.
   actor.perform=async (step,now)=>{
     const {revision=actor.habitat.revision}=step;
-    const prior=actor.turn;
+    // Placing a book or an earlier experience is setup, not elapsed reading.
+    prior=now;
+    const current=actor.turn;
     const memory=step.wish && lingering.before(actor,step.wish,now);
     actor.turn={q:actor.question(now),serial:actor.dwelling.rev,revision};
     try {
@@ -61,7 +70,7 @@ export async function openActor(home,now,opts) {
       if (result.stage==="rejected") throw Error(result.reason);
       lingering.impress(actor,actor.turn.memory,step.os,now);
       if(memory) lingering.commit(actor,memory,now);
-    } finally { actor.turn=prior; }
+    } finally { actor.turn=current; }
   };
   for (const key of ["habitat","dwelling","r","activity","since","history","bili","lost","world"])
     Object.defineProperty(actor,key,{get:()=>body[key], set:v=>{body[key]=v;}});

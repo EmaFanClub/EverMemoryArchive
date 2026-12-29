@@ -1,16 +1,14 @@
 // The owner commits writes. Timing, occupancy and object effects come from
-// the same household rules for timers, Studio and short attention windows.
+// the same household rules for self-directed work, Studio and visits.
 import * as house from "../../src/worlds/resident.ts";
 import { hd0Labels } from "../../src/worlds/hd0-actions.ts";
 import { exact, reject } from "../io.mjs";
 
-export { initial, validate, levels, cups, plates, deltas, summary, local, responds, durations as DURATION }
+export { initial, validate, levels, cups, plates, deltas, summary, local, durations as DURATION }
   from "../../src/worlds/resident.ts";
 export const IDS = Object.freeze(Object.keys(house.durations));
 export const LABEL = Object.freeze({...hd0Labels, brew:"泡茶", drink:"喝茶", sleep:"睡觉", refill:"给对方续茶"});
 export const can = (l,id,now) => house.can(l.dwelling,id,now,l.habitat.hand != null);
-export const canRespond = (l,id,now,rows) => l.activity==="resting" && Array.isArray(rows) &&
-  house.responds(id,rows) && can(l,id,now);
 
 export function project(l,now) {
   return house.project(l.dwelling,now,l.habitat.hand != null);
@@ -48,35 +46,25 @@ export function control(l,skill,now,trace) {
 }
 
 export const stale = (l,revision,serial) => l.habitat.revision !== revision || l.dwelling.rev !== serial;
-const valid = (r,extra=[]) => exact(r,["op","client","revision","serial","skill",...extra]) &&
+const valid = (r,extra=[]) => exact(r,["revision","serial","skill",...extra]) &&
   Number.isSafeInteger(r.revision) && Number.isSafeInteger(r.serial) && typeof r.skill === "string";
 
-export function serve(l,req,now) {
+export function use(l,req,now) {
   const bite = Object.hasOwn(req,"bite");
-  if (!valid(req,bite?["bite"]:[]) || req.op!=="serve" ||
+  if (!valid(req,bite?["bite"]:[]) ||
       bite && (req.skill!=="meal" || !Number.isInteger(req.bite) || req.bite<1 || req.bite>4)) return reject("invalid");
   if (stale(l,req.revision,req.serial)) return reject("stale");
-  const previous = l.dwelling;
-  const result = house.serve(structuredClone(previous),now,req.skill,req.bite);
+  const result = house.serve(structuredClone(l.dwelling),now,req.skill,req.bite);
   if (!result) return reject("stale");
   l.dwelling=result.dwelling;
   const receipt={ok:true,serial:l.dwelling.rev};
-  if (!result.pulse) return receipt;
-  // Only the World can attest which handoff this particular write consumed.
-  const changes=house.deltas(previous,l.dwelling,now);
-  for (const delta of changes) {
-    const {fixture,field,before,after}=delta, gift=previous.handoffs?.[fixture];
-    if (field==="otherCupMl" && after>before) delta.delivery=null;
-    if (gift && !l.dwelling.handoffs?.[fixture] &&
-        (field==="otherCupMl" && after<before || field==="guestPlate" && before===1 && after===2))
-      delta.delivery={instance:"g"+gift.rev,since:gift.at};
-  }
-  if (changes.length) receipt.changes=changes;
+  const {changes}=result;
+  if (changes.length) receipt.fact={changes,serial:receipt.serial};
   return receipt;
 }
 
-export function studio(l,req,now,key) {
-  if (!valid(req) || req.op!=="house" || !(IDS.includes(req.skill)||req.skill==="break_activity")) return reject("invalid");
+export function activate(l,req,now,key) {
+  if (!valid(req) || !(IDS.includes(req.skill)||req.skill==="break_activity")) return reject("invalid");
   if (stale(l,req.revision,req.serial)) return reject("stale");
   const {skill}=req, cancel=skill==="break_activity";
   if (cancel ? !(l.dwelling.current?.end>now) : !can(l,skill,now)) return reject("stale");

@@ -20,7 +20,7 @@ for (const skill of d.IDS) {
   fixtures.get(id).skills.push(skill);
 }
 
-function objects(l,now,{held,rows,local},full) {
+function objects(l,now,{held,local},full) {
   const a=l.habitat, w=l.dwelling, here=h.surface(a.at);
   const medium=device.project(l,now*1000,held);
   const out=new Map(), put=(id,label,state)=>out.set(id,{id,label,state});
@@ -62,9 +62,7 @@ function objects(l,now,{held,rows,local},full) {
     const [wet,dust]=d.levels(w,now)[k];
     put("plant."+k,"身边的盆栽","湿润度"+wet+"%，积灰"+dust+"%");
   }
-  const inventory=[...out.values()];
-  return rows===undefined ? inventory : inventory.filter(({id})=>
-    fixtures.get(id)?.skills.some(skill=>d.responds(skill,rows)));
+  return [...out.values()];
 }
 
 const general=["rest","read","next","put","break_activity"];
@@ -72,14 +70,13 @@ const general=["rest","read","next","put","break_activity"];
 // Discovery is optional. An unqualified inspection reports material objects,
 // not the Cartesian product of operations and destinations. A named lookup
 // describes just that object, under the same permissions as a direct write.
-export function inspect(l,now,{action,object,rows},{held,local=false}={}) {
-  const scope={held,local,rows};
-  if (rows!==undefined && !Array.isArray(rows)) return null;
+export function inspect(l,now,{action,object},{held,local=false}={}) {
+  const scope={held,local};
   const q=surroundings(l);
   const allowed=verb=>can(l,resolve(q,verb,object,scope),now,scope);
   if (action===undefined || action==="describe") return {
     description:"inspect 查看房间；指定 object 查看该物件及其动词。可直接用动词和物件 id 操作，无需先查。"+
-      (!local && !rows && q.desk ? "link.数字 只指当前屏幕位置，切屏后会变化。":""),
+      (!local && q.desk ? "link.数字 只指当前屏幕位置，切屏后会变化。":""),
     verbs:general.filter(allowed),
   };
   if (action!=="inspect") return null;

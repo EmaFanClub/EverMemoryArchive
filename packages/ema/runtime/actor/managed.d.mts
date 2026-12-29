@@ -15,15 +15,23 @@ export type ContactTarget = {world:string; channel:string; outgoing:boolean};
 export type ActionReceipt = {stage:string;id?:string;reason?:string};
 export type WorldObservation = {
   valid?():boolean; submitted?():void;
-  /** Selected changes for private recall, with their original expiry in Unix ms. */
+  /** Selected changes for private recall. */
   association?:string;
-  associationUntil?:number;
   recipient?:{
     current():ContactTarget | undefined;
     targets:{label:string;post(text:string):ActionReceipt}[];
   };
   room?(action:string|undefined,args:Record<string,unknown>,check:()=>void):unknown;
-  event:ActorEvent; contact?:string; facts?:unknown;
+  event:ActorEvent; addressed?:boolean; facts?:unknown;
+};
+export type RoomPeer = {
+  client:string;
+  send(frame:object):boolean|void;
+  close(reason?:string):void;
+};
+export type RoomSession = {
+  onEvent(frame:object):void|Promise<void>;
+  close(reason?:string):void;
 };
 export type ActorPort = {
   readonly directory:string;
@@ -34,7 +42,7 @@ export type ActorPort = {
   world(request:object):Promise<{ok?:unknown;reason?:unknown;device?:unknown;delay?:unknown;frame?:unknown;stage?:unknown;id?:unknown;label?:unknown}>;
   body():unknown;
   glance(token:string,phase:"begin"|"posted"|"end"):boolean;
-  room(packet:object):Promise<unknown>;
+  open(peer:RoomPeer):RoomSession|Promise<RoomSession>;
   watch(listener:(frame:object|null)=>void,monitor?:boolean):()=>void;
 };
 

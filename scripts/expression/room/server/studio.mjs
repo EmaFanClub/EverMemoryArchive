@@ -2,14 +2,13 @@ import {turnPerception} from "../../../../packages/ema/src/cognition/turn-percep
 import {scanActorLogSource} from "../../../../packages/ema/src/actor-store.ts";
 import {chooseView,createVision,visualPacket} from "../../../../packages/ema/src/cognition/vision.ts";
 import {roomEntities,details} from "../../../../packages/ema/src/worlds/hd0-vision.ts";
-import {alongsideDevice,contactFacts,factsOf,persistent,transient,physicalSkill} from "../scene/witness.mjs";
 import { residentIdentity } from "./identity.mjs";
 import { cleanView, cleanMotion } from "../scene/room-policy.mjs";
 import { readStudioReply } from "../client/duplex.mjs";
-import {hd0Company,hd0Local,hd0DeviceBusy} from "../../../../packages/ema/src/worlds/hd0-actions.ts";
+import {hd0Company,hd0DeviceBusy,hd0Gestures,hd0HandsFree,hd0Local,hd0Writes} from "../../../../packages/ema/src/worlds/hd0-actions.ts";
 import {touches} from "../scene/affection-policy.mjs";
 import { spawn } from "node:child_process";
-import { physicalFrame,residentCommand } from "./resident.mjs";
+import { residentCommand } from "./resident.mjs";
 
 // A read projection, not another conversation. Bind the page to the
 // resident and cut it at the earliest live turn still visible in this tab.
@@ -154,78 +153,56 @@ async function postOnHost(residentId,service,readReply,projectHistory,scan) {
 }
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
-// Presence can expire between the browser's last poll and the POST. Never
-// discard the action silently or ask the model twice to repair a lost lease.
-export async function dispatchStudio(x,{studio,observer,affection,objects,seats,household,outcomes,onMotion,connected}) {
+// A Studio turn may outlast its connection to the scene. Never discard the
+// action silently or ask the model twice to repair a detached turn.
+export async function dispatchStudio(x,{studio,observer,affection,objects,grants,onMotion,connected}) {
   const {revision,textIfStale,lens,...message}=x;
-  const frame=x.room ? physicalFrame(observer.read(x.client)) : null;
-  const deviceWasBusy=hd0DeviceBusy(frame?.home?.device);
+  const frame=x.room ? observer?.read() : null;
   const view=cleanView(message.room);
-  // An explicit Studio submission is still language if the activity
-  // changed in transit. Detached text has no room capability at all.
-  const detached=async()=>{
-    if(textIfStale!==true||!view?.awareness)return {ok:false,reason:"unsynced"};
-    const {room,...plain}=message;
-    const reply=await studio.send(plain);
-    const {motion,...safe}=reply;
-    return {...safe,sceneChanged:true};
-  };
+  // The page offers a single physical menu. It cannot expand installation
+  // permissions, turn a read-only projection into a writer, or borrow a device.
+  function authorized(id,live) {
+    if(hd0DeviceBusy(live.home.device)&&!hd0HandsFree(id))return false;
+    if(touches.includes(id))return !!affection;
+    if(hd0Gestures.some(d=>d.id===id)||id==="invite")return true;
+    if(live.status!=="ready")return false;
+    if(hd0Company.some(d=>d.id===id))return !!objects;
+    if(hd0Writes(id))
+      return objects&&(id==="break_activity"?!!live.home.active:live.home.available.includes(id));
+    if(hd0Local.some(d=>d.id===id))return objects&&id==="stand";
+    return true;
+  }
   if(x.room){
-    if(frame?.status!=="ready"||revision!==frame.habitat?.revision)
-      return detached();
     if(!view)return {ok:false,reason:"invalid"};
-    // Never advertise a protected / persistent effect if the writer has
-    // withdrawn it or a prior viewer still holds a stale frame.
-    if(view.doing!==frame.home?.active?.[0])return detached();
-    if(view.awareness){
-      const real=frame.home?.active?"working":frame.activity;
-      if(!frame.home||view.awareness.activity!==real)return detached();
+    if(!frame?.home||revision!==frame.habitat?.revision||view.doing!==frame.home.active?.[0]||
+        view.awareness&&view.awareness.activity!==(frame.home.active?"working":frame.activity)){
+      // Explicit fallback is a text turn, never a silent retry or a new invitation.
+      if(textIfStale!==true||!view.awareness)return {ok:false,reason:"unsynced"};
+      const {room,...plain}=message;
+      const {motion,...safe}=await studio.send(plain);
+      return {...safe,sceneChanged:true};
     }
-    const canTouch=id=>affection||!touches.includes(id);
-    const company=id=>hd0Company.some(d=>d.id===id);
-    const canJoin=objects&&frame.home&&!frame.home.active;
-    view.actions=view.actions.filter(id=>{
-      if(frame.physicalOnly&&!physicalSkill(id) || deviceWasBusy&&!alongsideDevice(id))return false;
-      if(!canTouch(id) || id==="wave"&&view.awareness&&view.awareness.activity!=="resting")return false;
-      if(id==="break_activity")return objects&&!!frame.home?.active;
-      if(company(id))return canJoin;
-      if(!persistent(id))return objects||!hd0Local.some(d=>d.id===id);
-      return objects&&(frame.home?frame.home.available.includes(id):hd0Local.some(d=>d.id===id));
-    });
+    view.actions=view.actions.filter(id=>authorized(id,frame));
     if(view.goals){
-      view.goals=view.goals.filter(canTouch);
+      view.goals=view.goals.filter(id=>authorized(id,frame));
       if(!view.actions.includes("break_activity")||!view.goals.length)delete view.goals;
     }
-    if(view.requested&&![...view.actions,...(view.goals??[])].some(id=>touches.includes(id)))delete view.requested;
-    if(view.pending&&(frame.physicalOnly||deviceWasBusy||company(view.pending)&&!canJoin))
-      delete view.pending;
+    if(view.pending&&!authorized(view.pending,frame))delete view.pending;
     message.room=view;
   }
-  const beforeFacts=factsOf(frame),beforeContact=contactFacts(frame),beforeHome=frame?.home?.rev;
-  const open=f=>!!(message.room?.awareness&&f?.status==="ready"&&!f.physicalOnly&&
+  // A camera grant is narrower than an action. Never move it to a new scene.
+  const beforeHome=frame?.home?.rev;
+  const open=f=>!!(view?.awareness&&f?.status==="ready"&&
     f.habitat?.revision===revision&&f.home&&f.home.rev===beforeHome&&
     !["sleep","shower","wash"].includes(f.home.active?.[0])&&
-    !["sleep","shower","wash"].includes(message.room.activity));
+    !["sleep","wash","groom"].includes(view.activity));
   function validate(result) {
-    if(!x.room)return;
-    const after=physicalFrame(observer.read(x.client));
-    const changed=after?.habitat?.revision!==revision||after?.home?.rev!==beforeHome||
-      hd0DeviceBusy(after?.home?.device)!==deviceWasBusy;
-    // A semantic refresh can keep ephemeral choices, never transfer a
-    // persistent write, an arrival token, or an expired/incomplete grant.
-    const id=result.motion?.skill;
-    const ephemeral=transient(id)||(!id&&result.motion?.focus&&!result.motion?.answer);
-    const unchanged=ephemeral&&beforeFacts&&after?.habitat?.revision>=revision&&after?.home?.rev>=beforeHome&&
-      (!id||message.room?.actions.includes(id))&&
-      (id?!!beforeContact&&contactFacts(after)===beforeContact:factsOf(after)===beforeFacts);
-    // Withdrawal is bound again to the identical in-memory handle. It may
-    // arrive across its own prerequisite, but never grant a new movement.
-    const withdrawal=result.motion?.cancelGoal===true&&!id&&
-      ["preparing","acting"].includes(message.room?.feedback?.status)&&
-      after?.habitat?.revision>=revision&&after?.home?.rev>=beforeHome;
-    if(!message.room || after?.status!=="ready" || (changed&&!unchanged&&!withdrawal) ||
-       ((frame?.physicalOnly||after?.physicalOnly) &&
-        (result.motion?.answer || (id&&(!physicalSkill(id)||!message.room.actions.includes(id)))))){
+    if(!view)return;
+    const live=observer.read();
+    const skill=result.motion?.answer?view.pending:result.motion?.skill;
+    // Revoke if the connection or its authority vanished. Do not replay the
+    // page's body here. The World checks the original revision/serial on use.
+    if(!live?.home||skill&&!authorized(skill,live)){
       delete result.motion;
       result.sceneChanged=true;
     }
@@ -235,12 +212,7 @@ export async function dispatchStudio(x,{studio,observer,affection,objects,seats,
   function authorize(result) {
     validate(result);
     if(!result.ok||result.recovered)return;
-    if(!frame?.physicalOnly){
-      const checked={...x,room:message.room};
-      seats.remember(checked,result,frame);
-      if(message.room)household?.remember(checked,result,frame);
-    }
-    if(result.motion?.skill)outcomes?.remember(x.client,"studio",x.id,result.motion.skill);
+    grants?.remember({id:x.id,room:message.room,revision},result,frame);
   }
   let early;
   const offer=onMotion&&message.room ? raw=>{
@@ -252,8 +224,15 @@ export async function dispatchStudio(x,{studio,observer,affection,objects,seats,
     if(!early.motion)return false;
     return onMotion(early)??true;
   } : undefined;
+  const admit=observer?.activate && view ? async()=>{
+    if(observer.client!==x.client||connected?.()===false)return false;
+    const session=await observer.activate();
+    if(!session||observer.peer!==session||connected?.()===false)return false;
+    grants=session.grants;
+    return true;
+  } : undefined;
   const result=await studio.send(message,lens===true&&open(frame)
-    ? ()=>open(physicalFrame(observer.read(x.client))) : undefined,offer);
+    ? ()=>open(observer.read()) : undefined,offer,admit);
   if(!early) {
     if(connected?.()!==false)authorize(result);
   }
@@ -354,7 +333,7 @@ export function studioBridge(host, { launch = spawn, exchange, register } = {}) 
 
   // Only the live call owns a room, an exposure and the early motion port.
   // A status lookup and a recovered send both end at the same text receipt.
-  async function turn(x,lookup,current,onMotion) {
+  async function turn(x,lookup,current,onMotion,admit) {
     const {client,id}=x??{};
     const fields=lookup ? ["client","id"] : ["client","id","words","confirm","room"];
     if(closed || typeof client!=="string" || !uuid.test(client) || typeof id!=="string" || !uuid.test(id) ||
@@ -369,6 +348,7 @@ export function studioBridge(host, { launch = spawn, exchange, register } = {}) 
     if(!lookup && x.room!==undefined && !view)return {ok:false,reason:"invalid"};
     busy=true;
     try {
+      if(view && admit && !await admit())return {ok:false,reason:"unsynced"};
       if(!lookup){
         // Retain only nonces, including ambiguous deliveries. Never retry.
         sent.add(id);
@@ -409,7 +389,7 @@ export function studioBridge(host, { launch = spawn, exchange, register } = {}) 
 
   return {
     lookup:x=>turn(x,true),
-    send:(x,current,onMotion)=>turn(x,false,current,onMotion),
+    send:(x,current,onMotion,admit)=>turn(x,false,current,onMotion,admit),
     async screen(x){
       const {client,via,begin}=x;
       if(closed||reading||!uuid.test(client)||!["phone","computer"].includes(via)||!Number.isSafeInteger(begin)||

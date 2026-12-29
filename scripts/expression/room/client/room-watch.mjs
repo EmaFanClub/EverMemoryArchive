@@ -29,7 +29,7 @@ export function mountWatch(trace,current,toast,readHistory,synced=()=>false){
     '<div class="rw-issue" data-rw="health"></div><div class="rw-pose" data-rw="formal"></div>'+
     '<div data-rw="pulse" class="rw-dim" hidden></div>'+
     '<div data-rw="schedule"></div><div class="rw-dim" data-rw="detail"></div></div>'+
-    `<div id="rwContact" class="rw-dim">仅观察 · 走近后提供附近线索，按 E 叫${residentLabel}</div>`+
+    '<div id="rwContact" class="rw-dim">仅观察</div>'+
     '<button data-rw="inspect" type="button" aria-haspopup="dialog"><b>生活轨迹</b><span>最近 30 天</span><i aria-hidden="true">›</i></button>'+
     '<div class="rw-line"><em>画面</em><span data-rw="stage"></span></div>'+
     '<div class="rw-line"><em>同步</em><span data-rw="sync"></span></div>'+
@@ -45,7 +45,7 @@ export function mountWatch(trace,current,toast,readHistory,synced=()=>false){
     '<ol aria-label="最近观测"></ol><div class="rw-end"><span>最新在上 · 最多 40 条 · 刷新即清空</span>'+
     '<button type="button" data-rw="clear">清空</button></div></details>'+
     '<details><summary>同步详情</summary><div data-rw="numbers"></div>'+
-    '<div class="rw-dim">心跳只表示服务更新过。决定编号变化表示完成了新决定；布局编号记录手动移书。倒计时是计划时间，不承诺届时成功。</div></details>';
+    '<div class="rw-dim">状态编号记录房间变化，布局编号记录手动移书。倒计时是计划时间，不承诺届时成功。</div></details>';
   const find=k=>root.querySelector('[data-rw="'+k+'"]');
   const list=root.querySelector('ol'), select=root.querySelector('select');
   const textTop=root.querySelector('small');
@@ -100,7 +100,7 @@ export function mountWatch(trace,current,toast,readHistory,synced=()=>false){
     const info=synced(s)?pulseHint(s?.house?.dwelling?.pulse):"";
     if(find("pulse")){find("pulse").hidden=!info;text("pulse",info);}
     for(const k of ['state','health','stamp','formal','schedule','stage','sync','detail'])text(k,snapshot[k]);
-    text('numbers',[snapshot.remote,snapshot.seq!=null?'心跳 #'+snapshot.seq:'',snapshot.since?'活动起点 '+snapshot.since:''].filter(Boolean).join('　')||'暂无数据');
+    text('numbers',[snapshot.remote,snapshot.seq!=null?'更新 #'+snapshot.seq:'',snapshot.since?'活动起点 '+snapshot.since:''].filter(Boolean).join('　')||'暂无数据');
     const n=id(s), b=trace.book(s,n);
     const visible=find('objects').open;
     text("refs",!visible?"":synced(s)?current().ai?.objectPreview?.(s)||"当前没有可引用的物件":"等待房间实况同步");

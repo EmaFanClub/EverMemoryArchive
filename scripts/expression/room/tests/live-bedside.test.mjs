@@ -34,10 +34,7 @@ function room(asleep = true) {
   };
   assert.ok(sync());
   const tick = (sec, input = { x: 0, z: 0 }) => {
-    for (let n = 0; n < sec * 30; n++) {
-      step(s, input, cfg, 1 / 30);
-      if (n % 90 === 0) sync();
-    }
+    for (let n = 0; n < sec * 30; n++) step(s, input, cfg, 1 / 30);
   };
   const menu = (trail = path) => expandRain(s, pointRain(s), trail);
   const use = (id, trail = path) => {
@@ -136,7 +133,7 @@ test("bedside: bedtime wash, water and return, morning wash run without rewritin
   assert.equal(homePose(s).night.slots[1].id, "sleep");
 });
 
-test("bedside: active invitation is a draft only; stale, changed or missing evidence does not invite", () => {
+test("bedside: sleep blocks new invitations; passing the planned end is not proof she woke", () => {
   const { s, tick, menu, f, sync } = room(false);
   const card = pointRain(s), token = menu().token;
   let drafts = 0;
@@ -153,11 +150,11 @@ test("bedside: active invitation is a draft only; stale, changed or missing evid
   assert.ok(!chooseRain(s, card, path, "invite", token, ports));
   assert.equal(drafts, 1);
   assert.ok(!menu().choices.some(c => c.id === "invite"));
-  s.now += 35;
-  assert.equal(menu().choices[0].label, "我先睡");
+  tick(35);
+  assert.equal(menu().choices[0].label, "在她身边睡");
   assert.ok(!menu().choices.some(c => c.id === "invite"));
-  s.now += 10;
-  sync();
+  tick(10);
+  assert.equal(menu().choices[0].label, "我先睡");
   assert.ok(!menu().choices.some(c => c.id === "invite"));
 });
 

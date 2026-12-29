@@ -173,7 +173,7 @@ export function installRainHUD({
       const text=[debugHit||"物件检查 · 移到物品上查看 · F8 关闭",...details].join("　|　");
       if(debugItems.textContent!==text)debugItems.textContent=text;
     }
-    const busy = !!(trip || h?.affection || h?.pair || h?.readSeat);
+    const busy = !!(trip || h?.affection || h?.pair);
     const stopText=trip?"停下　Esc":"停止配合　Esc";
     if(halt.textContent!==stopText)halt.textContent=stopText;
     if (halt.hidden === busy) halt.hidden = !busy;

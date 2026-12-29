@@ -34,6 +34,15 @@ the title screen; **回家** reconnects. A failed live connection does not
 launch a simulated resident. Other rooms opened from files are independent
 foreground scenes. Their starting pose is not a report from a life service.
 
+**Watching is not a visit.** In a visit-enabled room, press **C** →
+**实况与调试** → **来访设置** to choose what to share and whether to allow unsolicited
+speech and gestures. Choose **开始来访** to enter. Moving, choosing a
+seat, using a household item or sending a message with the scene can also start
+a visit. Drafts, menus, **E** calls and moving a physical book do
+not. The latest call invites at most one reply. **离开** returns to
+watching. A lost connection is not a departure. See
+[visiting and calling](../../scripts/expression/room/RESIDENT.md#visiting-and-calling).
+
 Pairing is provisioned on the local device outside the package: the
 owner's home host installs the two packs under its own `installed/`
 directory and pins their digests and resident in a local .workbench file.
@@ -57,10 +66,16 @@ node tools/pair.mjs --project PROJECT --visit VISIT --actor ACTOR --room FILE.em
 ```
 
 VISIT names an existing provisioned visit. ENTRY is the absolute path to that release's
-`scripts/expression/room/start.mjs`; HOST is the configured SSH alias for an existing remote home.\nFor a local companion managed by this plugin, set `--host "@actor"` explicitly.
+`scripts/expression/room/start.mjs`; HOST is the configured SSH alias for an existing remote home.
+For a local companion managed by this plugin, set `--host "@actor"` explicitly.
 The Room uses the pinned actor over IPC, never SSH. It opens with an empty shelf,
 not the remote library or rehearsal books. Remote-only voice, history, trajectory
 and QQ screen access are not part of this binding.
+
+Update the installed Room entry and UseEma together. An existing SSH
+pairing also needs the matching remote pairing service and host. Remote
+interaction requires `encounter-v1`; a working read-only projection does
+not establish compatibility. Reopen the workbench after the update.
 
 For an already paired device (including a legacy launcher), replace **only**
 the launch record after installing a new release:
@@ -70,12 +85,18 @@ node tools/pair.mjs --project PROJECT --visit VISIT --actor ACTOR --update-launc
 ```
 
 Include the owner's optional `--assets DIR` and comma-separated `--features`
-on each update. Features (`notice-visit`, `world-actions`, `world-attention`,
-`affection`, `real-world`, `share-life`, `share-sky`) are opt-in. Attention
-needs visits and object actions. Sharing needs attention; sky also needs
-the reality bridge. With `real-world`, the paired Room can request and
-read fields from the existing [Real World](../ema-real-world/README.md)
-adapter through UseEma. Configuration and approvals stay in Penguin.
+on every update. Features are opt-in. For example,
+`--features notice-visit,world-actions,world-attention` allows visits, use
+of household items and sharing nearby changes. Using an item by itself
+does not share the action. `affection` is a separate grant; a particular
+gesture must still be welcome at that position.
+
+`world-attention` requires both `notice-visit` and `world-actions`.
+`share-life` (activities across the room) and `share-sky` (local weather)
+require `world-attention`; weather also requires `real-world`. The paired
+Room can request and read approved fields from the existing
+[Real World](../ema-real-world/README.md) adapter through UseEma.
+Configuration and approvals stay in Penguin.
 The old standalone grant database is not imported. Pairing verifies the installed asset digests and
 pins the entry, without starting a session. Opening a cold room uses Penguin's
 own JavaScript runtime; users do not install Node.js or Python separately.

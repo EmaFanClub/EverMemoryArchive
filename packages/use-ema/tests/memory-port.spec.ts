@@ -221,7 +221,6 @@ it.each(["ready", "late"])("does not wait for a local association on silent chan
   const background = vi.mocked(yieldToBackground).mockClear().mockReturnValueOnce(gate.promise);
   const watch = (association?: string, actor = id) => observe({
     room, event: "clock", facts: { lamp: 1 }, association, submitted,
-    associationUntil: association ? Date.now() + 120_000 : undefined,
   }, actor);
   const ready = timing === "ready", related = "阅读灯：亮度 1→2";
   try {

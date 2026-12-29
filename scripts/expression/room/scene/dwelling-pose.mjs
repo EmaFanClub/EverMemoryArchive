@@ -31,22 +31,20 @@ function site(id){
 }
 export function observeHouse(s,frame){
   const h=s.house,w=household(frame.home);
-  if(!w||!Number.isFinite(frame.timing?.at)||!Number.isFinite(frame.age))return;
-  if(h.dwelling?.rev>w.rev)return;
-  const stamp=frame.timing.at+frame.age;
-  // The owner can acknowledge a phone between two integer-second
-  // heartbeats. Accept a newer sequence once, never replay its opening.
-  const seq=frame.timing.seq,same=h.dwelling?.rev===w.rev;
+  if(!w||h.dwelling?.rev>w.rev)return;
+  const stamp=frame.timing?.at+frame.age;
+  // Two phone updates can arrive within one second. Accept a newer
+  // sequence once, never replay its opening.
+  const seq=frame.timing?.seq,same=h.dwelling?.rev===w.rev;
   const deviceEdge=w.device||h.dwelling?.device;
-  if(same&&deviceEdge&&Number.isSafeInteger(h.dwellingSeq)&&
-    (!Number.isSafeInteger(seq)||seq<h.dwellingSeq))return;
+  if(same&&deviceEdge&&seq<h.dwellingSeq)return;
   const edge=same&&(deviceEdge||w.glance||h.dwelling?.glance)&&Number.isSafeInteger(seq)&&seq>h.dwellingSeq;
   if(same&&stamp<=h.recordedAt&&!(edge&&(deviceEdge||stamp>=h.recordedAt-1)))return;
-  if(Number.isSafeInteger(seq))h.dwellingSeq=seq;
-  h.recordedAt=h.dwelling?.rev===w.rev?Math.max(liveNow(s),stamp):stamp;
+  h.dwellingSeq=seq;
+  // No clock means no animation progress. The objects are still real.
+  if(!Number.isFinite(stamp))delete h.recordedAt;
+  else h.recordedAt=same&&Number.isFinite(h.recordedAt)?Math.max(liveNow(s),stamp):stamp;
   h.receivedAt=s.now;
-  if(w.device)h.deviceAt=s.now-frame.age;
-  else delete h.deviceAt;
   if(w.state[0])h.diningSide=diningSide(s);
   else delete h.diningSide;
   observeCups(s,w);
@@ -79,8 +77,9 @@ export function stageHouse(s,pose,frame){
 export function walkToWork(s,frame,mark){
   if(!mark||s.house.revision<0||!s.places||!frame.home.active)return false;
   const [,start,end]=frame.home.active;
-  const t=frame.timing.at+frame.age;
-  const continuous=s.house.projection && s.now-s.house.receivedAt<=32 &&
+  const t=frame.timing?.at+frame.age;
+  if(!Number.isFinite(t))return false;
+  const continuous=s.house.projection && s.house.dwelling &&
     start>=s.house.recordedAt-1 && !s.rehearsal;
   if((t-start>2&&!continuous)||end-t<10)return false;
   const r=s.places.roles[1];
@@ -144,9 +143,6 @@ function projectDevice(s,v){
 export function homePose(s){
   const h=s.house,w=h?.dwelling;
   if(!w||h.local||s.rehearsal)return s;
-  // A stale clock withdraws activity/permission, not physical objects.
-  // Keep the last confirmed still life; residentJob still gates moving poses.
-  const fresh=s.now-h.receivedAt<=32;
   const v=poseView(s), [food,tea,hung,power,level]=w.state;
   projectDevice(s,v);
   // Use transient state, including when no previous local preferences exist.
@@ -167,7 +163,7 @@ export function homePose(s){
     v.objects={...v.objects,night:[v.objects.night[0],w.night]};
   }
   const me=s.places?.roles?.[0], elapsed=s.now-h.mealAt;
-  const guestTime=fresh&&elapsed>=0&&elapsed<15.25&&w.plates?.[0]===2&&
+  const guestTime=elapsed>=0&&elapsed<15.25&&w.plates?.[0]===2&&
     (!w.active||w.active[0]==="meal")&&!s.daily&&!s.night&&!h.affection&&
     !s.activities?.actors?.[0]?.book&&atTray(s.p,me,diningSide(s))&&me.phase==="idle"&&
     (!s.tea||s.tea.phase==="served")?elapsed:null;
@@ -180,17 +176,17 @@ export function homePose(s){
   // A confirmed visitor sip is presentation only. Never commandeer their
   // hands while reading, moving, in a paired gesture or in another activity.
   const sipTime=s.now-h.sipAt,role=s.places?.roles?.[0];
-  if(fresh&&w.cups&&sipTime>=0&&sipTime<4.4&&!w.active&&!s.daily&&!s.night&&!s.meal&&
+  if(w.cups&&sipTime>=0&&sipTime<4.4&&!w.active&&!s.daily&&!s.night&&!s.meal&&
      !h.affection&&!s.activities?.actors?.[0]?.book&&role?.seat==="sofa"&&role.phase==="idle"&&
      (!s.tea||delivered))
     v.tea={phase:"sip",maker:0,guest:1,cups,t:sipTime,slot:0,temp:64,drink:[0],repeat:true};
   const job = residentJob(s);
-  if(!job&&fresh&&s.now<h.riseUntil&&s.places?.roles[1].seat==="bed"&&!s.night?.slots?.[1]&&!s.house.affection){
+  if(!job&&s.now<h.riseUntil&&s.places?.roles[1].seat==="bed"&&!s.night?.slots?.[1]&&!s.house.affection){
     const k=clamp((h.riseUntil-s.now)/1.45);
     const a={id:"sleep",phase:"leaving",time:1.45*(1-k),k,press:-1};
     v.night={freeView:true,...s.night,slots:[s.night?.slots[0]??null,a],focus:s.night?.focus??1};
   }
-  if(!job||s.house.affection||(s.daily&&!s.daily.solo)||s.night?.slots[1]||s.meal||(s.tea&&!delivered)||p.job||l.job)return visitorProps(s,v,w,kitchen,cups);
+  if(!job||!Number.isFinite(h.recordedAt)||s.house.affection||(s.daily&&!s.daily.solo)||s.night?.slots[1]||s.meal||(s.tea&&!delivered)||p.job||l.job)return visitorProps(s,v,w,kitchen,cups);
   const [id,start,end]=job;
   const t=Math.max(0,Math.min(liveNow(s),end)-start),u=clamp(t/(end-start));
   const {mark,plant,action,yaw}=site(id);

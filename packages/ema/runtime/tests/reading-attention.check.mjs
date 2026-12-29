@@ -1,11 +1,13 @@
-// Exercise the actual service, including disk recovery, with synthetic content,
+// Exercise the actual service, including disk recovery, with local content,
 // an explicit clock and no network, credentials, model or message transport.
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { fixture, watch } from "./fixture.mjs";
+import { pageFor } from "./presence-page.mjs";
 import { HOLD, CNY } from "../actor/energy.mjs";
 import { lingering } from "../actor/reading-awareness.mjs";
-import { habitat, node, item, BASE, LIST } from "../hd0/reading.mjs";
+import { Book, habitat, node, item, BASE, LIST } from "../hd0/reading.mjs";
 const { page } = await import("../actor/journal.mjs");
 const {can,resolve}=await import("../hd0/activity.mjs");
 const {inspect}=await import("../hd0/home.mjs");
@@ -77,20 +79,27 @@ async function visit(run,options={}) {
     },
     async reboot(check=true) {
       const {home}=this.l, before=structuredClone(state(this.l));
+      this.guest?.disconnect();
+      this.guest=undefined;
       await this.l.close();
       this.l=await open(home);
       this.frame=watch(this.l);
       if (check) assert.deepEqual(state(this.l),before);
     },
-    async move(dest,source="night",book=2) {
-      const {revision,layout}=this.l.habitat;
-      const packet={revision,layout,source,dest,book};
-      await this.l.move_book(packet,this.now);
-      return packet;
+    place(move) {
+      this.guest??=pageFor(this.l);
+      return this.guest.page.use({move});
     },
-    async reject(packet) {
+    async move(dest,source="night",book=2) {
+      const {revision,layout}=this.frame().habitat;
+      const move={revision,layout,source,dest,book};
+      assert.deepEqual(await this.place(move),{ok:true,layout:layout+1});
+      assert.equal(this.frame().habitat.layout,layout+1);
+      return move;
+    },
+    async reject(move,reason) {
       const previous=structuredClone(state(this.l));
-      await assert.rejects(() => this.l.move_book(packet,this.now));
+      assert.deepEqual(await this.place(move),{ok:false,reason});
       assert.deepEqual(state(this.l),previous);
     }
   };
@@ -99,7 +108,7 @@ async function visit(run,options={}) {
   v.l=await open();
   v.frame=watch(v.l);
   try { return await run(v); }
-  finally { await v.l.close(); }
+  finally { v.guest?.disconnect(); await v.l.close(); }
 }
 
 test("a completed book authorizes no next page or new title; one simulated rest keeps its own timer", () => visit(async v => {
@@ -207,9 +216,15 @@ test("three unseen destinations have identical input; only local observation rec
     assert.deepEqual(state(v.l).slice(2),before);
     assert.deepEqual(v.l.habitat.marks,marks);
     assert.deepEqual(v.view(),q);
-    await v.reject(packet);
-    await v.reject({...packet,layout:1,source:dest,book:true});
-    await v.reject({...packet,layout:1,source:dest,path:"extra"});
+    await v.reject(packet,"stale");
+    const back={...packet,layout:packet.layout+1,source:dest,dest:"night"};
+    await v.reject({...back,revision:back.revision-1},"stale");
+    await v.reject({...back,source:"shelf"},"moved");
+    // The page only copies placement fields. World must also reject a
+    // malformed command arriving below that boundary, not apply its prefix.
+    for(const extra of [{book:true},{path:"extra"}])
+      assert.deepEqual(await v.l.interact({op:"use",move:{...back,...extra}},v.now),{ok:false,reason:"invalid"});
+    assert.deepEqual(v.l.habitat.bins[dest].slice(-1),[2]);
     await v.reboot();
     assert.deepEqual(v.view(),q);
     await v.step("move",{to:"night"});
@@ -231,7 +246,7 @@ test("three unseen destinations have identical input; only local observation rec
       await v.step("take",{index:2});
       assert.equal(v.l.r.cursor.a,marks[2].at);
       assert.deepEqual(v.changes(),[]);
-      await v.reject({layout:1,revision:v.l.habitat.revision,source:"hand",book:2,dest:"night"});
+      await v.reject({...back,revision:v.l.habitat.revision},"moved");
       await v.step("put");
       assert.deepEqual(v.l.habitat.bins.sofa,[2]);
       assert.deepEqual(v.changes(),[]);
@@ -258,8 +273,31 @@ test("return before sight is invisible; failed decision does not acknowledge; st
   assert.deepEqual(v.changes(),[]);
   await v.move("night","sofa");
   assert.equal(v.changes()[0].kind,"familiar");
-  for (const [book,dest] of [[8,"night"],[10,"sofa"]])
-    await v.reject({layout:4,revision:v.l.habitat.revision,source:"table",book,dest});
+  for (const [book,dest,reason] of [[8,"night","full"],[10,"sofa","covered"]])
+    await v.reject({layout:4,revision:v.l.habitat.revision,source:"table",book,dest},reason);
+}));
+
+test("while she considers a book, the visitor can move it; her later reach checks the real shelf", () => visit(async v => {
+  await v.step("move",{to:"shelf"});
+  const {revision,layout}=v.frame().habitat;
+  const move={revision,layout,book:2,source:"shelf",dest:"night"};
+  let offered, placed, reached;
+  v.l.respond=async ({facts,room})=>{
+    offered=facts.habitat.near.find(book=>book.id===2);
+    placed=await v.place(move);
+    reached=await room("take",{object:"book.2"},()=>{});
+    return {usage};
+  };
+  await v.l.decide(++v.now,()=>v.now);
+  assert.ok(offered.canTake);
+  assert.deepEqual(placed,{ok:true,layout:layout+1});
+  assert.equal(reached.stage,"rejected");
+  assert.equal(v.l.habitat.hand,null);
+  assert.deepEqual(v.l.habitat.bins.night,[2]);
+  await v.reboot();
+  await v.step("move",{to:"night"});
+  await v.step("take",{index:2});
+  assert.equal(v.l.habitat.hand,2);
 }));
 
 test("a cue can be ignored, revisited after restart, and expire without being published", () => visit(async v => {
@@ -505,6 +543,53 @@ test("remote chapter recovery verifies the edition; failure retains the referenc
     assert.equal(v.l.r.book.edition,edition);
     assert.equal(v.l.r.cursor.a,at);
   },{fetch});
+});
+
+test("alone, the resident can discover a local text, read and turn it without a Room or a message",async()=>{
+  const text=readFileSync(new URL("../../../../LICENSE",import.meta.url),"utf8").replaceAll("\r\n","\n");
+  const book=new Book("Apache License","Apache Software Foundation","2.0","本地文档","ema://docs/license",text);
+  const observed=[],choices=[];
+  let now=1797573934;
+  const l=await fixture({now,clock:()=>now,book,fetch:forbid,bili:forbid,async observe(view){
+    const {facts,room,event,addressed}=view;
+    observed.push({event,addressed,facts});
+    const {objects}=await room("inspect",{},()=>{});
+    const item=objects.find(o=>o.label===book.title);
+    const reader=await room("inspect",{object:item.id},()=>{});
+    if (observed.length<=2) {
+      const action=observed.length===1?"read":"next";
+      if (reader.verbs.includes(action)) choices.push(await room(action,{object:reader.id},()=>{}));
+    }
+    return {usage}; // Nothing is spoken, including the last observation.
+  }});
+  try {
+    await l.tick(now=l.next);
+    assert.equal(l.activity,"reading");
+    const due=l.next;
+    for (let i=0;i<10;i++) await l.tick(++now);
+    assert.equal(observed.length,1);
+    assert.ok(l.r.cursor.row>0);
+    assert.equal(l.next,due);
+    await l.tick(now=due);
+    assert.equal(l.r.cursor.number,2);
+    await l.tick(now=l.next);
+    assert.deepEqual(choices,[{id:"read",stage:"started"},{id:"next",stage:"started"}]);
+    assert.deepEqual(observed.map(v=>[v.event,v.addressed,v.facts.position[0]]),
+      [["clock",false,1],["clock",false,1],["clock",false,2]]);
+    for (const {facts} of observed) {
+      assert.equal(facts.visitor,undefined);
+      assert.equal(facts.call,undefined);
+      assert.equal(facts.nearbyChanges,undefined);
+      assert.deepEqual(facts.book,[book.title,book.section]);
+    }
+    const compact=s=>s.replace(/\s/g,"");
+    const read=observed.map(({facts})=>compact(facts.lines.join("")));
+    assert.equal(read[0],read[1]);
+    assert.ok(read[0] && read[2] && read[0]!==read[2]);
+    assert.ok(compact(text).startsWith(read[0]+read[2]));
+    assert.ok(!JSON.stringify(observed).includes("END OF TERMS AND CONDITIONS"));
+    assert.deepEqual(page(l.home,now).rows.map(row=>row.execution?.action),[undefined,"next","read"]);
+  } finally { await l.close(); }
 });
 
 test("headless read, memo, timer, restart, then browse and inspect; expired login keeps the last desk", () => visit(async v => {

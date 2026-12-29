@@ -66,10 +66,9 @@ export function resolve(q,action,object,{local=false}={}) {
 
 // Apply all physical and scope constraints to the one requested operation.
 // The same check serves a direct write and an optional object inspection.
-export function can(l,p,now,{held,local=false,rows}={}) {
+export function can(l,p,now,{held,local=false}={}) {
   if (!p || device.busy(device.project(l,now*1000,held)) || !h.reachable(l,p)) return false;
   const {action:a,index}=p;
-  if (rows!==undefined) return d.canRespond(l,a,now,rows);
   if (l.dwelling.current) return local && a==="break_activity" && l.dwelling.current.end>now;
   if (d.IDS.includes(a)) return (!local || d.local(a)) && d.can(l,a,now);
   if (a==="rest") return !local || l.activity!=="resting";

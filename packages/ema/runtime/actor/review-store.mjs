@@ -30,7 +30,7 @@ export function project(packet,now){
     return course && {turn,at,course};
   const row={turn,at,action,result:execution?.stage??"unconfirmed"};
   if(course)row.course=course;
-  if((execution||menu?.length)&&sense&&!sense.contact&&one(before?.activity,ACTIVITY)&&one(before.at,PLACES)){
+  if((execution||menu?.length)&&sense&&!sense.visitor&&!sense.contact&&one(before?.activity,ACTIVITY)&&one(before.at,PLACES)){
     row.situation=[before.at,before.activity,before.hand==null?"free":"book"].join(":");
     if(menu?.length)row.menu=menu.filter(a=>activities.has(a)).slice(0,64);
   }

@@ -21,10 +21,6 @@ export interface WorldActionAccess {
 export interface ActionObservation {
   actor: string;
   revision: string | number;
-  /** Optional host-only stamps for transient actions. Each stamp covers all
-   * facts required by that action, not unrelated transport revisions.
-   * Permissions, live availability and the original offer are still checked. */
-  readonly actionKeys?: Readonly<Record<string,string>>;
   /** Absence is not a grant. Only explicit true enables a registered skill. */
   availability(id: string): true | ActionBlock;
 }
@@ -54,7 +50,10 @@ const blocks = new Set(["permission","offline","busy","location","occupied","req
 const reasons = new Set([...blocks,"changed","expired","unknown","interrupted","unconfirmed","failed","no_choice","declined"]);
 
 export interface TurnOptions {
-  now?: () => number; ttlMs?: number; onReceipt?: (r:ActionReceipt)=>void;
+  /** Local choices follow live availability unless the caller supplies a time limit. */
+  ttlMs?: number;
+  now?: () => number;
+  onReceipt?: (r:ActionReceipt)=>void;
 }
 export interface WorldActionProvider {
   observe(actor:string):Omit<ActionObservation,"actor">;
@@ -111,7 +110,10 @@ export class WorldActionRegistry {
   offer(actor:string, options:TurnOptions={}) {
     const provider=this.#binding;
     if(!provider || !actor || this.#disposed)return;
-    const turn=this.open(()=>({...provider.observe(actor),actor}),options);
+    // An offer routed out to a bound provider retains its response deadline.
+    const turn=this.open(()=>({...provider.observe(actor),actor}), {
+      ...options, ttlMs: options.ttlMs ?? 60_000,
+    });
     return Object.freeze({
       menu:turn.menu,
       description:describeWorldActions(this.world,this.catalog(),turn.menu),
@@ -167,20 +169,14 @@ export class WorldActionRegistry {
     return Object.freeze({world:this.world,available:Object.freeze(available),blocked:Object.freeze(blocked)});
   }
   open(observe: () => ActionObservation, options: TurnOptions = {}): ActorActionTurn {
-    const now=options.now ?? Date.now, start=now(), ttl=options.ttlMs ?? 60000;
+    const now = options.now ?? Date.now;
+    const timer = options.ttlMs === undefined ? undefined : { start: now(), ttl: options.ttlMs };
     const generation=this.#generation, world=this.world;
     const initial=observe(), {actor,revision}=initial;
-    if (this.#disposed || !actor || !Number.isFinite(start) || !Number.isFinite(ttl) || ttl<=0 ||
+    if (this.#disposed || !actor ||
+        (timer && (!Number.isFinite(timer.start) || !Number.isFinite(timer.ttl) || timer.ttl <= 0)) ||
         !(typeof revision==="string" && revision.length || Number.isSafeInteger(revision))) throw Error("invalid turn");
     const menu=this.inspect(initial);
-    // Snapshot strings, not an adapter's mutable map. Protected operations
-    // and actions without a stamp retain the full revision fence.
-    const stamps=new Map<string,string>();
-    if(initial.actionKeys)for(const id of menu.available){
-      const stamp=initial.actionKeys[id];
-      if(!this.#definitions.get(id)?.permission && Object.hasOwn(initial.actionKeys,id) &&
-          typeof stamp==="string" && stamp.length)stamps.set(id,stamp);
-    }
     let receipt:ActionReceipt=Object.freeze({world,stage:"offered"});
     let selected:ActionDefinition|undefined;
     const emit=(stage:ActionStage, reason?:ActionReason) => {
@@ -191,16 +187,13 @@ export class WorldActionRegistry {
     };
     const check=():ActionReason|undefined=>{
       try {
-        const age=now()-start;
-        if (!Number.isFinite(age)||age<0||age>=ttl) return "expired";
+        if (timer) {
+          const age = now() - timer.start;
+          if (!Number.isFinite(age) || age < 0 || age >= timer.ttl) return "expired";
+        }
         if (!selected || generation!==this.#generation) return "changed";
         const live=observe();
-        if (live.actor!==actor) return "changed";
-        const stamp=stamps.get(selected.id);
-        if(stamp===undefined){
-          if(live.revision!==revision)return "changed";
-        }else if(!live.actionKeys || !Object.hasOwn(live.actionKeys,selected.id) ||
-            live.actionKeys[selected.id]!==stamp)return "changed";
+        if (live.actor !== actor || live.revision !== revision) return "changed";
         const why=this.#allowed(live,selected);
         if (why!==true) return why;
         return undefined;

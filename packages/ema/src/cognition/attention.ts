@@ -6,26 +6,20 @@ export interface AttentionState {
   blocked?:boolean;
   foreground?:boolean;
   backoff?:boolean;
-  /** @deprecated A previous call no longer delays a new observation. */
-  lastCall?:number;
   slots:readonly number[];
-  change?:{at:number; expiresAt:number};
+  change?:{ambient:boolean};
 }
 
 export function attentionDue(s:AttentionState) {
   if (s.blocked || s.foreground) return {at:Infinity,trigger:"idle" as const};
   const timer={at:s.occupied ? Infinity : s.next,trigger:"timer" as const};
   const {now,change,slots}=s;
-  // A regular turn can absorb changes only while the whole snapshot survives.
-  if (s.backoff || !change || !(now<change.expiresAt) || timer.at<change.expiresAt ||
-      !Number.isFinite(change.at) || !Array.isArray(slots) ||
+  if (s.backoff || change?.ambient!==true || !Array.isArray(slots) ||
       !slots.every(t=>Number.isSafeInteger(t) && t>=0)) return timer;
   // The fourth most recent admission is a spending bound, not a cadence.
   const [,,,fourth=-Infinity]=[...slots].sort((a,b)=>b-a);
-  const at=Math.max(now,change.at,fourth+3600);
+  const at=Math.max(now,fourth+3600);
   if (!(at<timer.at)) return timer;
-  // A newer cause can survive the expiry of the oldest part. Recheck, don't buy.
-  if (at>=change.expiresAt) return {at:change.expiresAt,trigger:"idle" as const};
   return {at,trigger:"ambient" as const};
 }
 

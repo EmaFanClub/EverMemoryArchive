@@ -1,12 +1,12 @@
 import test from "node:test";
-import { CLIENT, T, withRoom } from "../../../../packages/ema/runtime/tests/presence-fixture.mjs";
+import { withRoom } from "../../../../packages/ema/runtime/tests/presence-fixture.mjs";
 import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import * as ai from "../scene/entry.mjs";
 import { rainOptions } from "../scene/rain-policy.ts";
-import { signalPacket } from "../server/contact.mjs";
-import { hd0VisitorVerbs, hd0ObservationFacts, readHD0Scene, hd0SceneFacts, readHD0Contact } from "../../../../packages/ema/src/worlds/hd0-actions.ts";
-const {liveStage,initial,perform,step,mergeHome,residentPose,pointRain,expandRain,chooseRain,bindVisit,confirmedVisit}=ai;
+import { pairedActor } from "./paired-fixture.mjs";
+import { hd0VisitorVerbs, hd0ObservationFacts, readHD0Scene, hd0SceneFacts } from "../../../../packages/ema/src/worlds/hd0-actions.ts";
+const {liveStage,initial,perform,step,mergeHome,residentPose,pointRain,expandRain,chooseRain,bindVisit}=ai;
 const cfg=JSON.parse(readFileSync(new URL("../client/tuning.json",import.meta.url)));
 const tick=(s,n)=>{for(let i=0;i<n*30;i++)step(s,{x:0,z:0},cfg,1/30)};
 
@@ -54,8 +54,8 @@ test("live: no stage anywhere in the wheel (including stale, cold and ungranted 
       if(item.branch)check(card,[...path,item.id]);
     }
   };
-  for(const state of [{},{now:50},{objectsGranted:false},{revision:-1}]){
-    Object.assign(s.house,state);s.now=state.now??0;
+  for(const state of [{},{dwelling:undefined},{objectsGranted:false},{revision:-1}]){
+    Object.assign(s.house,state);
     check(pointRain(s));
     for (const kind of ["shower","sofa","resident","bed","cup","television","window","screen","desk","pillow","kitchen","table","fridge","bedside","linen","basin","me"]){
        const hit={kind,key:0,slot:1},base=rainOptions(hit,{});
@@ -78,69 +78,56 @@ test("live and legacy: no forced partner, invitations are drafts, sleep is not c
   perform(s,"life:sleep");perform(s,"hug");
   assert.equal(drafts.length,before);
 });
-test("live: only current writer offer is forwarded, only success becomes a short observation",()=>{
+test("live: forwarding a current writer offer is not itself a visitor activity",()=>{
   const s=setup(), events=[];
   bindVisit(s,{serve:e=>events.push(e),compose:assert.fail});
   perform(s,"tea:brew:0");perform(s,"meal:cook:0");perform(s,"plant:water:0:leaf");
   assert.deepEqual(events,[{skill:"brew",revision:2,serial:1},{skill:"cook",revision:2,serial:1}]);
-  assert(!s.tea&&!s.meal&&!s.house.recentUse&&!s.house.local);
-  confirmedVisit(s,"brew");assert.equal(ai.surroundings(s).activity,"tea");
-  s.now+=36;perform(s,"meal:cook:0");assert.equal(events.length,2);
+  assert(!s.tea&&!s.meal&&!s.house.local);
+  assert.equal(ai.surroundings(s).activity,"free");
+  s.now+=36;perform(s,"meal:cook:0");assert.equal(events.length,3);
+  delete s.house.dwelling;
+  perform(s,"meal:cook:0");assert.equal(events.length,3);
   assert.notEqual(ai.surroundings(s).activity,"tea");
 });
-test("a single activity vocabulary reaches Studio, nearby and room-only without granting motor rights",()=>withRoom(async r=>{
- const {l,client}=r, packet={op:"near",cue:"room",ambient:false,revision:1};
- await l.perform({action:"move",to:"desk"},T);
- const base=l.question(T+1);
- const observe=async wire=>{
-   const response=await l.signal(wire,T+1);
-   assert.ok(response.ok);
-   return l.question(T+1);
- };
+test("the same activities can be described in Studio, across the room, or nearby, without granting actions",t=>withRoom(async r=>{
+ const p=await pairedActor(t,r,{lifeLink:true});
+ Object.assign(p.view,{at:"room",chat:false});
+ p.page.enter();
  for(const [activity,text] of Object.entries(hd0VisitorVerbs)){
-   const visitor={seat:"away",activity};
-   const studio=readHD0Scene({v:2,...visitor,fish:"desk",phase:"solo",actions:[]});
+   const studio=readHD0Scene({v:2,seat:"away",activity,fish:"desk",phase:"solo",actions:[]});
    assert(studio,activity);
-   assert(hd0SceneFacts(studio).flat().join("").includes(text));
-   assert.deepEqual(signalPacket(client,{...packet,cue:"near",visitor}).visitor,visitor);
-   assert.deepEqual(signalPacket(client,{...packet,roomActivity:activity,visitor,localV2:1,sky:"rain",touch:"all"}),{...packet,client,roomActivity:activity});
-   const room=await observe({...packet,client,roomActivity:activity});
-   assert.deepEqual(room,{...base,event:"presence",contact:"room",roomActivity:activity});
-   const near=await observe({...packet,client,cue:"near",visitor});
-   assert.deepEqual(near,{...base,event:"presence",contact:"near",visitor,recentNearby:["near"]});
-   for (const state of [room,near])
-     assert(hd0ObservationFacts(state).flat().join("").includes(text),activity);
+   assert(hd0SceneFacts(studio).flat().join("").includes(text),activity);
+   for(const at of ["room","near"]){
+     Object.assign(p.view,{at,activity});
+     p.page.sample();
+     const question=r.l.question(r.now);
+     assert.deepEqual(question.visitor,{at,activity});
+     assert.deepEqual(r.l.encounter.observe().actions,[]);
+     assert(hd0ObservationFacts(question).flat().join("").includes(text),at+":"+activity);
+   }
  }
- assert.deepEqual(signalPacket(client,{...packet,roomActivity:"private text"}),{...packet,client});
- assert.equal((await l.signal({...packet,client,roomActivity:"private text"},T+2)).reason,"invalid");
+ p.view.share=false;
+ p.page.sample();
+ assert.equal(r.l.question(r.now).visitor,undefined);
 }));
 
-test("the page projects observations; the paired receiver rejects even hidden extra grants",()=>{
- const client=CLIENT, visitor={seat:"desk",activity:"read"};
- const near={op:"near",revision:1,cue:"beside",ambient:true};
- const page={...near,visitor:{...visitor,page:2},allowSky:true,sky:"storm"};
- const packet={...near,client,visitor};
- const granted=signalPacket(client,{...page,touch:"gentle"});
- assert.deepEqual(granted,{...packet,touch:"gentle"});
- assert.deepEqual(readHD0Contact(granted),granted);
- assert.deepEqual(signalPacket(client,{...page,touch:"all"}),packet);
-
- for(const action of [page,{op:"call",revision:1,cue:"voice",confirm:true},{op:"visit",revision:1,cue:"arrival",confirm:true}]) {
-   const {op,cue,revision}=action;
-   const plain=signalPacket(client,action);
-   assert.deepEqual(plain,op==="near"?packet:{op,client,cue,revision});
-   assert.deepEqual(readHD0Contact(plain),plain);
-   assert.equal(signalPacket(client,{...action,client:"b".repeat(36)}),null);
-   assert.equal(readHD0Contact({...plain,client:"invalid"}),undefined);
-   assert.equal(readHD0Contact({...action,client}),undefined);
-   assert.deepEqual(signalPacket(client,{...action,lens:"quad-v1"}),plain);
-   for(const lens of [true,"quad-v1"]) assert.equal(readHD0Contact({...plain,lens}),undefined);
+test("a projected activity cannot smuggle private text or grant a disabled motor or object",t=>withRoom(async r=>{
+ const p=await pairedActor(t,r);
+ Object.assign(p.view,{activity:"read",actions:["hug","stand","sofa","lamp_dim","nod"]});
+ p.page.enter();
+ const offered=r.l.encounter.observe();
+ assert.deepEqual(offered.visitor,{at:"near",activity:"read"});
+ assert.deepEqual(offered.actions,["nod"]);
+ for(const extra of [{activity:"private note"},{page:2},{text:"draft"},{share:"not a token"},
+   {weather:"rain"},{at:"seat",seat:"desk"},{busy:true,chat:"yes"}]){
+   assert.equal(p.link.onEvent({type:"view",at:"near",share:"S",...extra}),false);
  }
- for(const raw of [
-   {...packet,visitor:page.visitor},
-   {...packet,touch:"all"},
-   Object.assign(Object.create({touch:"gentle"}),packet),
-   Object.defineProperty({...packet},"localV2",{value:-1}),
-   Object.defineProperty({...packet},"touch",{enumerable:true,get:assert.fail}),
- ]) assert.equal(readHD0Contact(raw),undefined);
-});
+ assert.deepEqual(r.l.question(r.now).visitor,offered.visitor);
+ assert(!(await p.page.use({skill:"lamp_dim",revision:r.l.habitat.revision,serial:r.l.dwelling.rev})).ok);
+ assert.equal(p.session.observer.read().home.state[4],2);
+ p.view.at="room";
+ p.page.sample();
+ assert.equal(r.l.question(r.now).visitor,undefined);
+ assert.deepEqual(r.l.encounter.observe().actions,[]);
+}));

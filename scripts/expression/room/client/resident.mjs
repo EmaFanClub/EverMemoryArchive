@@ -7,7 +7,7 @@ const find = selector=> document.querySelector(selector);
 const canvas=find("#room"), client=crypto.randomUUID();
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
 async function request(endpoint,{op}) {
-  const r=await fetch(endpoint,{method:"POST",cache:"no-store",keepalive:op==="disconnect",
+  const r=await fetch(endpoint,{method:"POST",cache:"no-store",
     headers:{"Content-Type":"application/json","x-snow-live":"1"},
     body:JSON.stringify({op,client}),signal:AbortSignal.timeout(7200)});
   if(!r.ok)throw Error("local link");
@@ -20,7 +20,13 @@ function update(next){
   const info=describe(next),before=describe(frame);
   frame=next;
   boundary.optional("residentHUD",()=>{
-    document.body.dataset.state=info.activity?"ready":next?.status==="ready"?"stale":next?.status;
+    if(next?.status==="offline"){
+      enabled=false;
+      find("#toggle").textContent="重新连接";
+      feed.stop();
+      weather.suspend();
+    }
+    document.body.dataset.state=next?.status==="ready"&&!info.activity?"stale":next?.status;
     find("#stamp span").textContent=info.stamp;
     if(find("h1").textContent!==info.title||find("p").textContent!==info.detail){
       find("h1").textContent=info.title;
@@ -30,7 +36,7 @@ function update(next){
   if(renderView && (before.activity!==info.activity||before.title!==info.title||before.detail!==info.detail||
     renderView.changed(next)))renderView.accept(frame);
 }
-const feed=observeResident(op=>request("resident",{op}),update);
+const feed=observeResident({client,observe:update});
 function sync(){
   if(enabled && !document.hidden){feed.start();weather.start();}
   else{feed.stop();weather.suspend();}
@@ -42,7 +48,6 @@ find("#toggle").onclick=()=>{
 addEventListener("pagehide",()=>{feed.stop();weather.suspend();});
 addEventListener("pageshow",sync);
 document.addEventListener("visibilitychange",sync);
-setInterval(()=>{if(!document.hidden&&enabled){boundary.optional("feed",()=>feed.tick());boundary.optional("weather",()=>weather.tick());}},350);
 sync();
 
 async function mount(){
@@ -73,15 +78,10 @@ async function mount(){
   pose.actors[0].base.visible=false;
   renderView={
     weather(f){ambience=f; if(state)scene.applyRealWorld(state,f);},
-    changed(next){return next?.status==="ready" && next.habitat &&
+    changed(next){return next?.habitat &&
       ((state?.trip?.d.h?.revision??state?.residentRev)!==next.habitat.revision||
       (state?.trip?.d.h?.layout??state?.residentLayout)!==next.habitat.layout);},
     accept(next){
-      if(next.status==="deciding"&&state){
-        env.stage.visible=false;
-        for(const piece of env.shade[1])piece.visible=false;
-        return;
-      }
       if(!scene.followResident(state,next))state=scene.residentPose(next);
       env.stage.visible=!!state;
       if(state)scene.applyRealWorld(state,ambience);
@@ -94,6 +94,7 @@ async function mount(){
   function paint(ms){
     requestAnimationFrame(paint);
     if(!document.hidden && ms-last>=1000/(state?24:6)-1){
+      if(enabled)boundary.optional("weather",()=>weather.tick());
       const dt=clamp((ms-last)/1000,.001,.18);
       last=ms;wall+=dt;
       if(state){

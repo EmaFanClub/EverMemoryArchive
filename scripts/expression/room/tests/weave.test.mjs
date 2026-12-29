@@ -1,8 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {recallAssociations} from "../../../../packages/ema/src/cognition/semantic-memory.ts";
-import {skyForPresence} from "../server/real-world.mjs";
-import {contactBridge} from "../server/contact.mjs";
+import {skyForEncounter} from "../server/real-world.mjs";
+import {pair} from "./paired-fixture.mjs";
 
 test("stored links recall from live matching cues only; no editing turn, crossover or renewal",()=>{
   const now=1797696200, scope="one";
@@ -17,54 +17,115 @@ test("stored links recall from live matching cues only; no editing turn, crossov
   assert.equal(graph.links[0].seen,0);
   assert.equal(graph.links[0].confirmed,now-1);
 });
-test("weather is a current authorized categorical observation, never a browser value, preview, or permission request",async()=>{
- const client="a".repeat(36),visitor={seat:"sofa",activity:"read"};
- const p={op:"near",cue:"near",visitor,ambient:true,revision:1,allowSky:true,sky:"rain",city:"invalid"};
- let n=0,granted=true,source="model",condition="snow";
- const broker={read:async()=>{n++;return {connected:true,permissions:{weather:granted?"granted":"revoked"},
-   data:{weather:{source,condition},outdoor:{temperature:3}}}}};
- const sent=[],bridge=contactBridge(null,{exchange:async packet=>{sent.push(packet);return {ok:true};}});
- const sky=async(patch={},enabled=true)=>{
-   const i=sent.length;
-   await bridge.send(client,{...p,...patch},enabled?()=>skyForPresence(broker):undefined);
-   return sent[i]?.sky;
- };
- for(const item of [{ambient:false},{op:"call",confirm:true},{allowSky:false},{cue:"voice"},
-   {visitor:null},{visitor:{...visitor,activity:"bogus"}},{receive:true}])assert.equal(await sky(item),undefined);
- assert.equal(await sky({},false),undefined);
- assert.equal(n,0);
- assert.equal(await sky(),"snow");
- assert.deepEqual(sent.at(-1),{client,op:"near",cue:"near",visitor,revision:1,ambient:true,sky:"snow"});
- granted=false;assert.equal(await sky(),undefined);
- granted=true;source="manual";assert.equal(await sky(),undefined);
- source="model";condition="other";assert.equal(await sky(),undefined);
- assert.equal(await skyForPresence({read:async()=>{throw Error()}}),undefined);
- // A delayed lookup cannot reopen a departed visit or cancel a different page's report.
- const other="b".repeat(36),gate=Promise.withResolvers(),i=sent.length;
- const left=bridge.send(client,p,()=>gate.promise),here=bridge.send(other,p,()=>gate.promise);
- assert(!(await bridge.send(other,{...p,receive:true})).ok);
- await bridge.send(client,{op:"gone",revision:1});
- gate.resolve("fog");
- assert.deepEqual(await left,{ok:false,reason:"stale"});
- assert.ok((await here).ok);
- assert.deepEqual(sent.slice(i).map(x=>[x.client,x.op,x.sky]),[[client,"gone",undefined],[other,"near","fog"]]);
- // Waiting for weather must not erase a withdrawn permission, even if
- // the next sample restores it before the old read completes.
- const offer={...p,visitor:{seat:"sofa",activity:"free"},touch:"all"};
- const pending=Promise.withResolvers(),start=sent.length;
- await bridge.send(client,offer,async()=>"rain");
- const changed=bridge.send(client,{...offer,touch:"gentle"},()=>pending.promise);
- await bridge.send(client,offer,async()=>"snow");
- assert.deepEqual(sent.slice(start).map(x=>[x.touch,x.sky]),[["all","rain"],["gentle",undefined],["all","snow"]]);
- assert.ok((await changed).ok);
- pending.resolve("fog");
- await pending.promise;
- assert.equal(sent.length,start+3);
- let live=true;
- const reading=Promise.withResolvers();
- const expired=bridge.send(client,p,()=>reading.promise,()=>live);
- live=false;reading.resolve("fog");
- assert.deepEqual(await expired,{ok:false,reason:"stale"});
- assert.equal(sent.length,start+3);
- bridge.close();
+test("the weather port reads one authorized model category, not a preview or a permission request",async()=>{
+  let connected=true, granted=true, source="model", condition="snow";
+  const port={
+    request:assert.fail,
+    read:async()=>({connected,permissions:{weather:granted?"granted":"revoked"},
+      data:{weather:{source,condition,city:"private"},outdoor:{temperature:3}}}),
+  };
+  assert.equal(await skyForEncounter(port),"snow");
+  connected=false;
+  assert.equal(await skyForEncounter(port),undefined);
+  connected=true;
+  granted=false;
+  assert.equal(await skyForEncounter(port),undefined);
+  granted=true;
+  source="manual";
+  assert.equal(await skyForEncounter(port),undefined);
+  source="model";
+  condition="other";
+  assert.equal(await skyForEncounter(port),undefined);
+  assert.equal(await skyForEncounter({read:async()=>{throw Error("unavailable")}}),undefined);
 });
+
+test("only a nearby, available visitor sharing weather triggers a lookup; the browser cannot supply it",async t=>{
+  let reads=0;
+  const sky=async()=>{reads++;return "snow";};
+  const p=await pair(t,{sky,lifeLink:true});
+  Object.assign(p.view,{at:"room",activity:"read",weather:true,city:"private",draft:"private"});
+  p.page.enter();
+  await p.flush();
+  assert.equal(p.actor.observe().visitor.activity,"read");
+  const change=async patch=>{
+    Object.assign(p.view,patch);
+    p.page.sample();
+    await p.flush();
+    return p.actor.observe().visitor;
+  };
+  await change({at:"near",busy:true});
+  await change({busy:false,share:false});
+  await change({share:true,weather:false});
+  await change({weather:"rain"});
+  assert.equal(p.link.onEvent({type:"view",at:"near",share:"A",weather:"rain"}),false);
+  assert.equal(p.link.onEvent({type:"weather",share:"A",weather:"rain"}),false);
+  assert.equal(reads,0);
+  const before=p.events.length;
+  assert.deepEqual(await change({weather:true}),
+    {at:"near",activity:"read",weather:"snow"});
+  assert.equal(p.events.length,before+1); // A supplement is not a second observation.
+  assert.equal(reads,1);
+  assert.doesNotMatch(JSON.stringify(p.events),/private|rain/);
+  const disabled=await pair(t,{sky,ambient:false});
+  disabled.view.weather=true;
+  disabled.page.enter();
+  await disabled.flush();
+  assert.equal(disabled.actor.observe().visitor,undefined);
+  assert.equal(reads,1);
+});
+
+for (const change of ["withdraw and restore","busy","leave","disconnect","replacement","moved away","resident moved"]) {
+  test("delayed weather cannot revive the previous view: "+change,async t=>{
+    const gate=Promise.withResolvers();
+    let calls=0;
+    const p=await pair(t,{sky:()=>++calls===1?gate.promise:"snow"});
+    function chatOnly() {
+      const {visitor,actions,addressed}=p.actor.observe();
+      assert.equal(visitor,undefined);
+      assert.deepEqual(actions,[]);
+      assert.equal(addressed,true);
+    }
+    Object.assign(p.view,{activity:"read",weather:true});
+    if (change==="resident moved") p.view.actions=["glance"];
+    p.page.enter();
+    await p.flush();
+    assert.equal(calls,1);
+    assert.equal(p.actor.observe().visitor.weather,undefined);
+    if (change==="withdraw and restore") {
+      p.view.share=false;
+      p.page.sample();
+      assert(!p.actor.observe().visitor);
+      p.view.share=true;
+      p.page.sample();
+    } else if(change==="busy") {
+      p.view.busy=true;
+      p.page.sample();
+      assert(p.actor.observe().visitor.busy);
+    } else if(change==="resident moved") {
+      // The resident moved first; the page has not sampled a new view yet.
+      assert.deepEqual(p.actor.observe().actions,["glance"]);
+      p.actor.invalidate();
+      chatOnly();
+    } else if(change==="leave") p.page.leave();
+    else if(change==="disconnect") await p.disconnect();
+    else if(change==="replacement") {
+      const next=await p.replace();
+      Object.assign(next.view,{activity:"read",weather:true});
+      next.page.enter();
+      await next.flush();
+      assert(!p.page.online);
+    } else { p.view.at="room"; p.page.sample(); }
+    await p.flush();
+    const before=p.events.length;
+    gate.resolve("fog");
+    await p.flush();
+    if (change==="resident moved") {
+      assert(p.page.online);
+      chatOnly();
+    }
+    assert.equal(p.events.length,before);
+    assert.equal(p.actor.observe()?.visitor?.weather,
+      ["withdraw and restore","replacement"].includes(change)?"snow":undefined);
+    assert.equal(p.events.filter(e=>e.arrived).length,1);
+  });
+}

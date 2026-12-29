@@ -1,93 +1,134 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {sample,T,usage,withRoom} from "../../../../packages/ema/runtime/tests/presence-fixture.mjs";
+import {T,sample,withRoom} from "../../../../packages/ema/runtime/tests/presence-fixture.mjs";
 import {watch} from "../../../../packages/ema/runtime/tests/fixture.mjs";
-import {reduceFrame} from "../../../../packages/ema/runtime/hd0/frame.mjs";
-import {contactBridge,signalPacket} from '../server/contact.mjs';
-import {houseBroker} from '../server/household.mjs';
+import {sense} from "../../../../packages/ema/runtime/actor/journal.mjs";
+import {Perception} from "../../../../packages/ema/src/cognition/world-attention.ts";
+import {pulseFields,pulseObjects,pulseSteps} from "../../../../packages/ema/src/worlds/hd0-view.ts";
+import {pairedActor} from './paired-fixture.mjs';
 import {readTrajectory} from '../server/trajectory.mjs';
 import {explain} from '../client/trajectory.mjs';
 import {pulseHint} from '../client/room-watch.mjs';
 import {readPulse} from '../scene/household-state.mjs';
-import {contactView} from '../client/contact.mjs';
 
-const id='a'.repeat(36);
-const visitor={seat:'sofa',activity:'free'};
-const near={op:'near',revision:2,cue:'beside',visitor};
-test('ambient permission is neither implicit nor delegated to a chat or object payload',()=>{
-  assert.deepEqual(signalPacket(id,{...near,ambient:true,words:'ignored'}),{...near,client:id,ambient:true});
-  for(const x of [{...near,visitor:null,ambient:true},{...near,ambient:1},near,
-    {...near,op:'call',confirm:true,ambient:true}])assert.equal(signalPacket(id,x)?.ambient,undefined);
-  assert.equal(signalPacket(id,{...near,ambient:false}).ambient,false);
-  const direct={...near,receive:true};
-  assert.deepEqual(signalPacket(id,{...direct,allowSky:true,sky:'rain'}),{...direct,client:id});
-  for(const extra of [{ambient:true},{ambient:false},{cue:'room'},{op:'call',confirm:true},{visitor:null},{witness:'a'.repeat(32)}])
-    assert.equal(signalPacket(id,{...direct,...extra}),null);
+test('the inspector reports changes, never a conclusion or private content',()=>{
   const valid={phase:'batch',count:2,objects:['tea']};
   assert.deepEqual(readPulse({...valid,words:'ignored'}),valid);
+  assert.deepEqual(readPulse({...valid,objects:['tea','tea']}),valid);
   assert.equal(readPulse({...valid,objects:['unknown']}),undefined);
   assert.match(pulseHint(valid),/2 次变化.*未调用/);
   assert.match(pulseHint({...valid,phase:'thinking'}),/不代表已注意/);
 });
 
-test('only the current visitor’s two witnessed sips reach the actor; typing vetoes an interruption',t=>withRoom(async r=>{
-  const saved=globalThis.document,frame=watch(r.l),revision=r.l.habitat.revision;
-  const bridge=contactBridge(null,{exchange:p=>r.l.signal(p,r.now,()=>r.now)});
-  t.after(()=>{bridge.close();globalThis.document=saved;});
-  const flags=new Set(['data-attune']);
-  globalThis.document={hidden:false,documentElement:{hasAttribute:x=>flags.has(x)},querySelector:()=>null};
-  const desk=houseBroker({read:()=>reduceFrame(frame(),true,r.now)},bridge,Date.now,{ambient:true});
-  const s={now:0,p:{x:1.9,z:2},a:{x:2.25,z:2,yaw:-Math.PI/2},house:{present:true,revision}};
-  const seen={seat:'away',activity:'free'};
-  const sent=[];
-  const cv=contactView((_,p)=>{sent.push(p);return bridge.send(r.client,p);},
-    ()=>({s,ai:{surroundings:()=>seen}}),()=>revision,()=>{},()=>s.now*1000);
-  async function advance(n){s.now=n;r.now=T+n;cv.tick();await new Promise(resolve=>setImmediate(resolve));}
-  const use=(skill,client,proof)=>desk.serve({client,revision,serial:r.l.dwelling.rev,skill,...proof});
-  await advance(0);
-  s.now=1;
-  assert.equal(cv.witness(s),undefined);
-  const publishing=advance(1);
-  assert.equal(cv.witness(s),undefined);
-  await publishing;
-  const original=cv.witness(s);
-  assert.match(original.witness,/^[0-9a-f]{32}$/);
-  assert.deepEqual(original,{cue:'near',visitor:seen,ambient:true,witness:original.witness});
-  assert.ok((await use('brew',r.client)).ok);
-  assert.ok((await use('drink','b'.repeat(36),original)).ok);
+test('the public indicator and journal fit one full observation, not an unbounded list',async()=>{
+  const p=new Perception();
+  for(let i=0;i<=pulseFields;i++)for(let n=0;n<=pulseSteps;n++)
+    p.add({fixture:pulseObjects[i%pulseObjects.length],field:String(i),before:n,after:n+1});
+  const rows=p.pulse();
+  assert.equal(rows.length,pulseFields);
+  assert.ok(rows.every(x=>x.count===pulseSteps));
+  const pulse={phase:'batch',count:rows.reduce((n,x)=>n+x.count,0),objects:[...new Set(rows.map(x=>x.object))]};
+  assert.deepEqual(readPulse(pulse),pulse);
+  assert.equal(readPulse({...pulse,count:pulse.count+1}),undefined);
+  const batch=await sample();
+  const {ambient}=sense({habitat:{},nearbyChanges:rows});
+  batch.rows[0].sense.ambient=ambient;
+  assert.deepEqual(readTrajectory(batch).rows[0].sense.ambient,rows);
+  ambient.push(rows[0]);
+  assert.equal(readTrajectory(batch),null);
+  ambient.pop();
+  ambient[0].count++;
+  assert.equal(readTrajectory(batch),null);
+});
+
+test('six servings while typing are one observation; only fresh changes can reopen it',()=>withRoom(async r=>{
+  const {l}=r, frame=watch(l), wake=l.next;
+  r.connect();
+  let n=0;
+  await r.enterWhileTyping(async()=>{
+    for(let i=0;i<6;i++)for(const skill of ['brew','drink','drink','drink'])
+      assert.ok((await r.use(++n,skill)).ok);
+    assert.deepEqual(readPulse(frame().home.pulse),{phase:'batch',count:24,objects:['tea']});
+    assert.equal(r.calls.length,0);
+  });
+  await r.turn(n);
+  assert.deepEqual(r.calls[0].nearbyChanges,Array(6).fill(
+    {object:'tea',field:'otherCupMl',before:0,after:0,peak:150,count:4}));
+  assert.deepEqual(readTrajectory(r.batch()).rows[0].sense.ambient,Array(6).fill({object:'tea',count:4}));
+  await r.tick(n);
+  assert.equal(r.calls.length,1);
+  assert.deepEqual(l.pulseSlots,[T+n]);
+  assert.deepEqual(l.attention.next(l,r.now),{at:wake,trigger:'timer'});
+  assert.ok((await r.use(++n,'lamp_dim')).ok);
+  assert.ok((await r.use(++n,'curtain_open')).ok);
+  await r.turn(n);
+  assert.deepEqual(r.calls[1].nearbyChanges.map(x=>x.object),['lamp','curtain']);
+  assert.equal(l.next,wake);
+}));
+
+test('only the two shared sips reach the actor, even when typing and taking the next seat',t=>withRoom(async r=>{
+  Object.assign(r.view,{busy:true,share:false,draft:"private"});
+  const {page,session,view}=await pairedActor(t,r,{objects:true});
+  const read=session.observer.read;
+  const use=async(n,skill)=>{
+    r.at(n);
+    const {habitat,home}=read();
+    assert.deepEqual(await page.use({skill,revision:habitat.revision,serial:home.rev}),
+      {ok:true,serial:home.rev+1});
+    return read().home.cups;
+  };
+  // The first two changes are real, but neither is a shared observation.
+  assert.deepEqual(await use(0,"brew"),[150,0]);
+  page.enter();
+  assert.deepEqual(await use(1,"drink"),[100,0]);
   assert.equal(r.l.question(r.now).nearbyChanges,undefined);
-  // No heartbeat: a write can report a draft but cannot renew permission when it clears.
-  for(const typing of [true,false]){
-    s.house.chatPending=typing;
-    assert.ok((await use('drink',r.client,cv.witness(s))).ok);
-  }
-  const [sips]=r.l.question(r.now).nearbyChanges;
-  assert.deepEqual([sips.object,sips.before,sips.after,sips.count],['tea',100,0,2]);
-  await r.tick(4);
-  assert.equal(r.calls.length,0);
-  s.night={slots:[{id:'sleep',phase:'doing'},null]};
-  await advance(5);assert.equal(cv.witness(s).ambient,false);
-  s.night=null;await advance(6);assert.equal(cv.witness(s).ambient,true);
+  view.share=true;
+  assert.deepEqual(await use(2,"drink"),[50,0]);
+  assert.equal(read().habitat.at,"sofaWindow");
+  Object.assign(view,{at:"seat",seat:"sofaInner",activity:"read"});
+  assert.deepEqual(await use(3,"drink"),[0,0]);
+  await r.tick(5);
+  assert.deepEqual(read().home.pulse,{phase:"batch",count:2,objects:["tea"]});
+  assert.equal(r.calls.length,0,"being seen does not authorize an interruption");
+  view.busy=false;
+  page.sample();
   await r.turn(7);
-  assert.deepEqual(r.calls[0].nearbyChanges,[sips]);
-  assert(!JSON.stringify([r.calls,r.rows()]).includes(original.witness));
-  flags.delete('data-attune');
-  assert.equal(cv.witness(s),undefined);
-  await advance(8);
-  const direct={op:'near',revision,cue:'near',visitor:seen};
-  assert.deepEqual(sent.at(-1),{...direct,receive:true});
-  let company;
-  r.l.respond=({facts})=>{company=facts.company;return {usage};};
-  await r.l.decide(r.now);
-  assert.equal(company,'unknown');
-  s.house.chatPending=true;await advance(9);
-  assert.deepEqual(sent.at(-1),direct);
-  s.house.chatPending=false;flags.add('data-attune');await advance(10);
-  assert.notEqual(cv.witness(s).witness,original.witness);
-  assert.ok((await use('lamp_dim',r.client,original)).ok);
+  assert.deepEqual(r.calls[0].nearbyChanges,[
+    {object:"tea",field:"otherCupMl",before:100,after:0,peak:100,count:2},
+  ]);
+  assert.deepEqual(r.calls[0].visitor,{at:"seat",seat:"sofaInner",activity:"read"});
+  assert.doesNotMatch(JSON.stringify([r.calls,r.rows()]),/private/);
   assert.equal(r.l.question(r.now).nearbyChanges,undefined);
-  document.hidden=true;await advance(11);
-  assert.equal(r.l.question(r.now).contact,undefined);
+}));
+
+test('withdrawing sharing during a light change does not undo the switch or permit a late sighting',t=>withRoom(async r=>{
+  r.view.busy=true;
+  const {page,session,view}=await pairedActor(t,r,{objects:true});
+  const read=session.observer.read;
+  const change=skill=>{
+    const {habitat,home}=read();
+    return page.use({skill,revision:habitat.revision,serial:home.rev});
+  };
+  page.enter();
+  const pending=change("lamp_dim");
+  view.share=false;
+  page.sample();
+  view.share=true;
+  page.sample();
+  assert((await pending).ok);
+  assert.equal(read().home.state[4],1);
+  assert.equal(r.l.question(r.now).nearbyChanges,undefined);
+  assert((await change("lamp_off")).ok);
+  assert.equal(read().home.state[4],0);
+  assert.deepEqual(r.l.question(r.now).nearbyChanges,[
+    {object:"lamp",field:"level",before:1,after:0,peak:1,count:1},
+  ]);
+  view.at="room";
+  page.sample();
+  assert((await change("lamp_bright")).ok);
+  assert.equal(read().home.state[4],2);
+  assert.equal(r.l.question(r.now).nearbyChanges,undefined);
+  assert.equal(r.calls.length,0);
 }));
 
 test("device receipts have no second decision, draft or destination",async()=>{

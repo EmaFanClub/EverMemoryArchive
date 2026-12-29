@@ -199,7 +199,7 @@ export function endpoints(
       "`here` 是" + link("本轮现场凭证", "interfaces/Environment") + "。只传 `here` 返回 `worlds`；加上 `world` 可查这个世界的操作和参数。",
       "已知操作可以直接调用。`action` 必须指明 `world`，`args` 只能跟随 `action`。下表是" + link("现有 World 的例子", "world:世界与适配器") + "，当下能用哪些，以本轮授权和执行时的现场为准。",
       table(["world", "action 与 args", "实际含义"], [
-        [code("room"), "`inspect({object?})` · `move({object})` · `nod`", "自述含 `description` 和无需指定物件的 `verbs`。用 `inspect` 查现场，指定 `object` 则查该物件及其动词。访客互动可查 `object: 'visitor'`，以当时的许可为准。"],
+        [code("room"), "`inspect({object?})` · `move({object})` · `listen({object: 'visitor'})`", "自述含 `description` 和无需指定物件的 `verbs`。用 `inspect` 查现场，指定 `object` 则查该对象的动词。侧耳听时，`action` 填 `listen`，`args` 填 `{object: 'visitor'}`，仍须核对" + link("当时的许可", "perception:交谈与原位动作") + "。"],
         [code("shelf"), "`list({q?, offset?})` · `open({item})`", "`q` 在来源、标题、作者和分类中查" + link("在架条目", "world:公共书架") + "。有 `nextOffset` 时用它作下次的 `offset`；已有 `item` 可直接翻开。"],
         [code("bilibili"), "`inspect` · `watch` · `listen`，传 `{url}`", "只查本批来信中可用的视频，分别取文字、抽样画面或音频片段。"],
         [code("sight"), "`observe` · `lookAround` · `lookAt` · `inspect` · `keepPhoto`", "环视的 `target` 填 left 或 right；看向和细看用目标 ID。取景时可用 `focus` 指定细节。"],

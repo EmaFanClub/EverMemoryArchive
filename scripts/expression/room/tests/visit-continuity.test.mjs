@@ -1,18 +1,15 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import * as ai from "../scene/entry.mjs";
+import { paint, roomFrame, tick as step, until } from "./room-fixture.mjs";
 
-const cfg=JSON.parse(readFileSync(new URL("../client/tuning.json",import.meta.url)));
 const gap=(a,b)=>Math.hypot(a.x-b.x,a.z-b.z);
-const step=(s,n=1)=>{for(let i=0;i<n;i++)ai.step(s,{x:0,z:0},cfg,1/30);};
 function fixture(){
   const s=ai.initial();
   ai.liveStage(s);
   ai.setAffection(s,true);
   ai.setWorldObjects(s,true);
-  const f={status:"ready",activity:"resting",age:0,timing:{at:1797696200,seq:1},
-    habitat:{v:1,at:"desk",hand:null,revision:2,layout:0,vase:false,bins:{table:[10,9,8],tray:[],night:[2],sofa:[]},version:null,page:null},
+  const f={...roomFrame(),timing:{at:1797696200,seq:1},
     home:{v:1,rev:1,active:null,available:[],state:[0,0,0,0,2,0],plants:[[0,87],[5,3],[80,50],[15,31]]}};
   const sync=()=>ai.mergeHome(s,f,ai.residentPose);
   const next=()=>{f.habitat.revision++;f.timing.seq++;f.timing.at+=1;return sync();};
@@ -50,6 +47,8 @@ test("live spokes and legacy prompts agree on the requester and never perform a 
 for(const kind of ["hug","pat","kiss","sofa"])test("same destination stays put across and after a live "+kind,()=>{
   const {s,f,next,sync}=fixture(), visitor={...s.p}, initial=structuredClone(f);
   const t=act(s,kind);
+  const reports = [];
+  t.trace.onEnd = (status, detail, shown) => reports.push([status, shown]);
   let contact=false, peak=0;
   for(let i=0;i<1500 && t.port.receipt.stage!=="completed";i++){
     const prev={...s.a};
@@ -58,6 +57,8 @@ for(const kind of ["hug","pat","kiss","sofa"])test("same destination stays put a
       const here={...s.a};
       assert(next());
       assert.equal(gap(s.a,here),0);
+      const shot = paint(s);
+      if (s.house.affection?.contact) assert.equal(shot.touch, s.house.affection);
     }
     if(s.house.affection?.contact){
       contact=true;
@@ -66,6 +67,7 @@ for(const kind of ["hug","pat","kiss","sofa"])test("same destination stays put a
     peak=Math.max(peak,gap(prev,s.a));
   }
   assert.equal(t.port.receipt.stage,"completed");
+  assert.deepEqual(reports, [["completed", true]]);
   assert(contact||kind==="sofa");
   assert(peak<.09,kind+" peak "+peak);
   const landed={...s.a}, late=ai.offerTurn(s);
@@ -89,7 +91,10 @@ for(const kind of ["hug","pat","kiss","sofa"])test("same destination stays put a
 test("the next genuinely different seat is reached on foot; a fresh viewer sees only the destination",()=>{
   const {s,f,next}=fixture(), visitor={...s.p};
   const turn=act(s,"pat");
-  step(s,590);assert.equal(turn.port.receipt.stage,"completed");
+  until(s, () => s.house.affection?.contact);
+  assert.equal(paint(s).touch, s.house.affection);
+  until(s, () => !s.house.affection);
+  assert.equal(turn.port.receipt.stage,"completed");
   const here={...s.a};
   f.habitat.at="sofaWindow";
   assert(next());

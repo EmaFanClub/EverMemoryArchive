@@ -22,8 +22,9 @@ export function installation(directory=import.meta.dirname) {
       typeof BINDING.root !== "string" || !/^[a-z0-9_-]+(?:\/[a-z0-9_-]+)+$/.test(BINDING.root) ||
       basename(BINDING.root) !== ACTOR) throw Error("invalid resident binding");
   // A stale "current" link must not return a different resident's data.
-  if (process.env.EMA_EXPECTED_SERVICE!==undefined &&
-      (!INSTALLED || BINDING.service!==process.env.EMA_EXPECTED_SERVICE)) throw Error("resident mismatch");
+  const {EMA_EXPECTED_SERVICE:service,EMA_EXPECTED_ACTOR:actor}=process.env;
+  if (service!==undefined && (!INSTALLED || BINDING.service!==service) ||
+      actor!==undefined && (!INSTALLED || ACTOR!==actor)) throw Error("resident mismatch");
   const STATE = join(".local/share", BINDING.service, "state");
   const PERSONA = join(".penguin/data/projects/default_project/agents/system_agent/app/data/ema", BINDING.root);
   return {actor:ACTOR,installed:INSTALLED,state:STATE,persona:PERSONA};

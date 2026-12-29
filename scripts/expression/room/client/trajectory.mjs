@@ -6,7 +6,7 @@ import {catalog,retired} from "../scene/editions.mjs";
 import {activities,issues,stamp,title,zones} from './room-log.mjs';
 
 const attentionLabel={stay:'保持原来的注意力',glance:'看你一眼',listen:'分心听你说 · 手头活动继续'};
-const contactLabel={room:"同室 · 不知道具体位置",arrival:'到访 · 没有呼唤，也没有发言',near:'你在她近旁',beside:'你坐在邻座',voice:'只有呼唤声，不提供位置'};
+const contactLabel={seat:"你坐在邻座",room:"同室 · 不知道具体位置",arrival:'到访 · 没有呼唤，也没有发言',near:'你在她近旁',beside:'你坐在邻座',voice:'只有呼唤声，不提供位置'};
 const names={attention:'判断注意力',
   move:'移动',reader:'拿起阅读器',read:'读书',put:'放下书',
   lower:'把书降到取书托',moveVase:'移开花瓶',shelf:'浏览线上小说目录',bili:'查看 B 站推荐',
@@ -58,7 +58,7 @@ const action=r=>{
   const p=r.plan;
   if(!physical(p)){
     if(r.outbound?.via)return '尝试用'+devices[r.outbound.via]+'联系';
-    const focus=attentionLabel[p?.focus];
+    const focus=p?.gesture ? attentionLabel[p.gesture]??hd0Labels[p.gesture] : attentionLabel[p?.focus];
     if(r.trigger==='ambient')return join(r.course?.opening?"一次交互机会":"物件变化",focus);
     if(r.trigger==='visit')return join('到访',focus);
     if(r.trigger==='call')return join('呼唤',focus);
@@ -79,6 +79,7 @@ const viewOf=r=>{
   const lines=[at(r,r.before,false),...s.changes.map(c=>change(r,c))];
   for(const delta of s.ambient||[])lines.push(join(hd0Fixture(delta.object)?.label||"物件",
     delta.count===1?"1 次变化 · 不是呼唤":delta.count+" 次变化合并带入 · 不是呼唤",...(delta.via||[]).map(k=>({delivery:"关联：她交给你的这一份",concern:"关联：还在惦记",experience:"关联：她回顾过的经历"})[k])));
+  if(s.visitor)lines.push(contactLabel[s.visitor]);
   if(s.contact)lines.push(join(r.trigger==='visit'?'在房间停留':r.trigger==='call'?'收到一次呼唤':'附近线索（没有呼唤）',contactLabel[s.contact]));
   if(!s.near.length&&!s.changes.length)lines[0]+=' · 附近未见实体书';
   const material=join(s.items&&'可选条目 '+s.items+' 项',s.page!=null&&'阅读位置：'+progress(s),s.lines&&'本轮可见 '+s.lines+' 行');
@@ -97,7 +98,7 @@ export function reviewHints(v){
   return lines;
 }
 function memories(r){
-  const passive=['ambient','call','visit'].includes(r.trigger);
+  const passive=!r.execution && ['ambient','call','visit'].includes(r.trigger);
   const hints=r.recall.map(o=>join(kind[o.kind],o.book!=null&&recordedTitle(r,o.book),placeLabel[o.at],progress(o),
     passive?'仅带入，不改进度':follow[o.follow]||'后续未确认'));
   const sources={continuous:'近 72 小时活动回执',dialogue:'工坊近期对话',activity:'自己的活动',reflection:'自己的感受',displayed:'房间已显示的话',scene:'同空间经历',shared:'跨世界经历',together:'共同活动回执'};
@@ -118,7 +119,7 @@ function memories(r){
     if(act)hints.push(join(act+"联想 #"+r.weave.id,names(r.weave.kinds),"主题仅本人可见"));
     if(r.weave.change==="ignored")hints.push("这次没有写入新的联想。");
   }
-  if(passive)hints.push('只判断此刻要不要回应，不改变下次安排。');
+  if(passive)hints.push('本步没有住处动作回执。');
   if(r.sense?.previous)hints.push('带入了先前的读书笔记（仅记录有无）。');
   if(r.sense&&!r.recall.length)hints.push('本轮没有召回短期心愿或未完成的事。');
   if(!hints.length&&!laterStep(r))hints.push('没有本轮召回记录。');
@@ -161,16 +162,20 @@ export function explain(r){
   }
   if(m)value.result.push((m.reported?stamp(m.reported)+"  ":"")+(deliveries[m.delivery]||"选择联系，尚无回执"));
   const choice=r.plan?.focus;
-  if(r.sense?.contact||r.trigger==='call'||r.trigger==='visit'||choice||r.shown||r.displayed||r.plan?.wantsSpeech){
-    if(!choice)value.attention=['未确认是否转移注意力。'];
+  if(r.sense?.visitor||r.sense?.contact||r.trigger==='call'||r.trigger==='visit'||choice||r.plan?.gesture||r.shown||r.displayed||r.plan?.wantsSpeech){
+    if(r.plan?.gesture)value.attention=[join('她选择',attentionLabel[r.plan.gesture]??hd0Labels[r.plan.gesture])];
+    else if(!choice)value.attention=['未确认是否转移注意力。'];
     else if(r.sense?.contact==="room")value.attention=["只知道同室，不推断视线。"];
     else if(choice==='stay')value.attention=['没有请求转头。'];
     else value.attention=[join('她选择',attentionLabel[choice])];
-    if(r.shown)value.attention.push('本机已渲染转头 · '+stamp(r.shown));
+    if(r.shown)value.attention.push((r.plan?.gesture?'原页已确认动作 · ':'本机已渲染转头 · ')+stamp(r.shown));
+    else if(r.notShown)value.attention.push('原页确认动作未呈现 · '+stamp(r.notShown));
+    else if(r.plan?.gesture)value.attention.push('没有动作回执，不能确认动作已呈现。');
     else if(choice==='glance'||choice==='listen')value.attention.push('尚无画面回执，不能确认动作已显示。');
     if(r.plan?.skill)value.attention.push("选择了"+hd0Labels[r.plan.skill]+"。现场是否执行请查现场动作。");
     if(r.plan?.touch)value.attention.push('她想'+({hug:'抱抱你',pat:'摸摸你的头',kiss:'亲一下你的脸颊'})[r.plan.touch]+'。这是本轮选择，不代表已完成接触。');
     if(r.displayed)value.attention.push('房间文字已完整显示 · '+stamp(r.displayed)+'。不表示已听见。');
+    else if(r.notDisplayed)value.attention.push('房间文字未完整显示 · '+stamp(r.notDisplayed));
     else if(r.plan?.wantsSpeech)value.attention.push('她选择在房间里开口，尚无完整文字回执。');
   }
   return value;

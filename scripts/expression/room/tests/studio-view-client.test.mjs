@@ -33,7 +33,7 @@ after(()=>{close();if(oldDocument)globalThis.document=oldDocument;else delete gl
 test("a live Studio turn can choose one view and verify its private receipt",async t=>{
   const id=randomUUID(),client=randomUUID(),viewId="a".repeat(24);
   const room={v:2,activity:"free",seat:"away",fish:"desk",phase:"solo",actions:["nod"],
-    awareness:{activity:"resting",near:"near",recent:[]}};
+    awareness:{activity:"resting",near:"near"}};
   const frame={status:"ready",activity:"resting",habitat:{revision:7},home:{rev:3,available:[]}};
   const s={house:{revision:7},now:0},poll=Promise.withResolvers(),calls=[];
   let observed,parts;
@@ -63,7 +63,7 @@ test("a live Studio turn can choose one view and verify its private receipt",asy
   const api=async(name,data)=>{
     calls.push(name);
     if(name==="studio-chat")return dispatchStudio({client,...data},
-      {studio,observer:{read:()=>frame},objects:true,seats:{remember(){}}});
+      {studio,observer:{read:()=>frame},objects:true});
     const reply=studio.view({client,...data});
     if(data.op==="poll")poll.resolve(reply);
     return reply;

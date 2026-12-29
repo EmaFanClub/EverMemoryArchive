@@ -1,7 +1,6 @@
 /** Portable HD0 vocabulary. This is metadata, not an executor or a grant.
  * No player words, asset paths, arbitrary targets, command strings or scripts. */
 import type { ActionDefinition, WorldFact, WorldObjectRef } from "../world-actions.js";
-import type { Presence } from "./visit.js";
 const family = (group:string, labels:Record<string,string>):ActionDefinition[] =>
   Object.entries(labels).map(([id,label])=>Object.freeze({id,group,label}));
 
@@ -34,15 +33,31 @@ export const hd0Local = Object.freeze([...hd0Places,...hd0Objects,...hd0Plants])
 // Opening and using a device reserve the actor. A visible receipt does not.
 export const hd0DeviceBusy = (device?: { phase: string } | null) => !!device && device.phase !== "posted";
 
-// localV2 was shipped as a bitset. Keep its ordering frozen; portable actions
-// use identifiers instead. Joint actions can only REQUEST owner participation.
+// Joint actions can only request owner participation.
 export const hd0House = Object.freeze([...hd0Objects,...hd0Plants,...family("house",{
   water_break:"去喝一杯水",night_on:"开自己的床头灯",night_off:"关自己的床头灯",
   cook:"做一顿饭",meal:"吃已备好的饭",clear:"收拾餐具",laundry:"晾晒衣物",collect:"收干衣物",
   wash:"洗漱",shower:"淋浴",sleep:"上床睡觉",music:"听一面唱片（虚拟）",climate:"开房间空调",
   climate_off:"关房间空调",game:"自己玩游戏",brew:"为自己泡茶",drink:"喝泡好的茶",
-  refill:"给对方刚喝过的茶杯续茶（只添茶，不代喝）",
+  refill:"给对方喝过的茶杯续茶（只添茶，不代喝）",
 })]);
+const writes = new Set([...hd0House.map(d=>d.id),"break_activity"]);
+const handsFree = new Set([...hd0Gestures.map(d=>d.id).filter(id=>id!=="wave"),"glance","listen","invite","leave"]);
+export const hd0Writes = (id:string) => writes.has(id);
+export const hd0HandsFree = (id:string) => handsFree.has(id);
+
+// A glance or a nod uses neither hand. A direct gesture cannot put down a
+// book, release a device or interrupt a job on the resident's behalf.
+export function hd0CanGesture(id:string,{doing,activity,hand,device}:{
+  doing?:string; activity?:string; hand?:number|null; device?:{phase:string}
+}) {
+  if (doing==="sleep") return false;
+  if (hd0HandsFree(id)) return true;
+  if (doing || hd0DeviceBusy(device)) return false;
+  if (id==="wave" && activity==="browsing") return false;
+  return id!=="hug" && id!=="wave" || hand==null && activity!=="reading";
+}
+
 export const hd0JournalActions = Object.freeze([...hd0Personal,...hd0House].map(d=>d.id));
 // The World and readers of its receipts share the same lease durations.
 const spans: Record<string, number> = {
@@ -135,14 +150,14 @@ export function hd0Book(id:unknown):WorldObjectRef|undefined {
   if(typeof id==="number"&&Number.isInteger(id)&&id>=0&&id<=10)return {id:"book."+id,label:"实体书"};
   return undefined;
 }
-type Visitor={seat?:unknown;activity?:unknown};
+type Visitor={at?:unknown;seat?:unknown;activity?:unknown;busy?:true;weather?:string};
 type Habitat={at?:unknown;hand?:unknown;near?:readonly {id:number;zone:string;canTake:boolean}[]};
-type HD0Observation={current?:string;contact?:unknown;roomActivity?:unknown;visitor?:Visitor;habitat?:Habitat;home?:{nowDoing?:string|null}};
+type HD0Observation={current?:string;visitor?:Visitor;habitat?:Habitat;home?:{nowDoing?:string|null}};
 // What is visible is separate from the action registry. An observation
 // never grants a motor skill, a partner, a message or a look at the screen.
 export const hd0VisitorVerbs = Object.freeze({
   read:"正在看书", listen:"正在听歌", sit:"坐着", free:"",
-  game:"在玩游戏",tv:"在看电视",web:"在用电脑上网",sleep:"已睡下",wash:"在洗澡",groom:"在洗漱",water:"在倒水",sip:"在喝水",cup:"拿着水杯",carry:"带着书",nap:"在小憩",window:"在看窗外",cushion:"抱着抱枕",blanket:"盖着毯子",record:"在操作唱机",memo:"在整理便签",walk:"在走动",tea:"在泡茶",drink:"在喝茶",refill:"刚续了茶",cook:"做了饭",meal:"在吃饭",clear:"在收拾餐具",plant:"在照料植物",laundry:"在整理晾晒",climate:"在调节空调",curtain:"在调节窗帘",lamp:"在调灯光",shelf:"在整理书架",
+  game:"在玩游戏",tv:"在看电视",web:"在用电脑上网",sleep:"在睡觉",wash:"在洗澡",groom:"在洗漱",water:"在倒水",sip:"在喝水",cup:"拿着水杯",carry:"带着书",nap:"在小憩",window:"在看窗外",cushion:"抱着抱枕",blanket:"盖着毯子",record:"在操作唱机",memo:"在整理便签",walk:"在走动",tea:"在泡茶",drink:"在喝茶",refill:"在续茶",cook:"在做饭",meal:"在吃饭",clear:"在收拾餐具",plant:"在照料植物",laundry:"在整理晾晒",climate:"在调节空调",curtain:"在调节窗帘",lamp:"在调灯光",shelf:"在整理书架",
 });
 export type HD0VisitorActivity = keyof typeof hd0VisitorVerbs;
 export const isHD0VisitorActivity = (x:unknown): x is HD0VisitorActivity =>
@@ -186,10 +201,17 @@ export function hd0ChangeFacts(rows:readonly {
 export function hd0ObservationFacts(q:HD0Observation):WorldFact[] {
   const h=q.habitat;
   const rows=[here(h?.at,q.current,q.home?.nowDoing)];
-  if(q.visitor&&(q.contact==="near"||q.contact==="beside"))
-    rows.push(location("对方",q.visitor.seat,q.visitor.activity));
-  else if(q.contact==="room"&&isHD0VisitorActivity(q.roomActivity))
-    rows.push(["同室动态：对方",hd0VisitorVerbs[q.roomActivity],"。这不是近距离目击，也不表示对方在邀请你。"]);
+  // Only a shared observation locates the visitor. Being addressed is not sight.
+  const v=q.visitor;
+  if(v){
+    const doing=isHD0VisitorActivity(v.activity)?hd0VisitorVerbs[v.activity]:"";
+    if(v.at==="room")
+      rows.push(["同室动态：对方",doing||"在同一房间","。这不是近距离目击，也不表示对方在邀请你。"]);
+    else if(v.at==="near")
+      rows.push(["对方在近旁",doing?"，"+doing:"","。"]);
+    else if(v.at==="seat"&&(v.seat==="sofaWindow"||v.seat==="sofaInner"))
+      rows.push(location("对方",v.seat,isHD0VisitorActivity(v.activity)?v.activity:undefined));
+  }
   const held=hd0Book(h?.hand);
   if(held)rows.push(["手中：",held,"。"]);
   // Missing books in changes, off-screen bins and recalled wishes are not sight.
@@ -217,7 +239,6 @@ export function matchesHD0Target(s:HD0Observation,skill:string,target:unknown,in
 export type HD0Awareness = {
   activity:"reading"|"browsing"|"resting"|"working";
   near:"near"|"beside"|"none";
-  recent:("near"|"beside"|HD0VisitorActivity)[];
 };
 export interface HD0Scene {
   v:2;
@@ -237,7 +258,7 @@ function possible({doing,phase,seat,activity}:HD0Scene,id:string) {
   const group=stageGroups.get(id);
   if(!group)return false;
   if(id==="break_activity")return doing!==undefined && phase!=="interrupted";
-  if(group==="gesture")return doing!=="sleep";
+  if(group==="gesture")return hd0CanGesture(id,{doing});
   if(doing!==undefined || phase==="blocked" || phase==="interrupted")return false;
   if(id==="leave")return phase==="joined" || phase==="joining";
   if(phase==="joining")return false;
@@ -258,11 +279,9 @@ export function readHD0Scene(input:unknown):HD0Scene|undefined {
   // text, hand content, coordinates or action-granting fields.
   const a=o.awareness;
   if(a!==undefined){
-    if(!a||typeof a!=="object"||Array.isArray(a)||Object.keys(a).length!==3||
+    if(!a||typeof a!=="object"||Array.isArray(a)||Object.keys(a).length!==2||
       !["reading","browsing","resting","working"].includes(a.activity)||
-      (a.activity==="working")!==busy||!["near","beside","none"].includes(a.near)||
-      !Array.isArray(a.recent)||a.recent.length>3||a.near==="none"&&a.recent.length||
-      !a.recent.every(v=>v==="near"||v==="beside"||isHD0VisitorActivity(v)))return;
+      (a.activity==="working")!==busy||!["near","beside","none"].includes(a.near))return;
   }
   if(o.v!==2 || Object.keys(o).length!==6+Number(busy)+Number(a!==undefined) || !seats.includes(o.seat) || !seats.includes(o.fish) ||
     !isHD0VisitorActivity(o.activity) ||
@@ -270,16 +289,16 @@ export function readHD0Scene(input:unknown):HD0Scene|undefined {
     !Array.isArray(o.actions)||o.actions.length>stageGroups.size||new Set(o.actions).size!==o.actions.length)return;
   for(const id of o.actions)if(!possible(o,id))return;
   return {v:2,seat:o.seat,fish:o.fish,activity:o.activity,phase:o.phase,actions:[...o.actions],...(busy?{doing:o.doing}:{}),
-    ...(a?{awareness:{activity:a.activity,near:a.near,recent:[...a.recent]}}:{})};
+    ...(a?{awareness:{activity:a.activity,near:a.near}}:{})};
 }
 
 const planChoices = ["stand","sofa","desk","bed","hug","pat","kiss","sleep_with"];
 const planStates = ["preparing","acting","completed","failed","cancelled","rejected","unconfirmed"];
 type Feedback = {goal:string;status:string;step:string};
-export type HD0View = HD0Scene & {pending?:string;requested?:true;goals?:string[];feedback?:Feedback};
+export type HD0View = HD0Scene & {pending?:string;goals?:string[];feedback?:Feedback};
 export function readHD0View(input:unknown):HD0View|undefined {
   if(!input||typeof input!=="object"||Array.isArray(input))return;
-  const {pending,requested,goals,feedback,...base}=input as Record<string,unknown>;
+  const {pending,goals,feedback,...base}=input as Record<string,unknown>;
   const live: HD0View|undefined=readHD0Scene(base);
   if(!live)return;
   // Future goals are NOT available skills. Validate against a free actor
@@ -299,14 +318,10 @@ export function readHD0View(input:unknown):HD0View|undefined {
     live.feedback={goal,status,step};
   }
   if(pending!==undefined){
-    if(typeof pending!=="string"||live.phase!=="solo"||live.doing||live.feedback||requested!==undefined||
+    if(typeof pending!=="string"||live.phase!=="solo"||live.doing||live.feedback||
        !["tea","read_with","listen_with","pillow","tv","web_with","game_with","meal_with","sleep_with"].includes(pending)||
        !possible(live,pending))return;
     return {...live,pending};
-  }
-  if(requested!==undefined){
-    if(requested!==true||![...live.actions,...(live.goals??[])].some(k=>["pat","kiss","hug"].includes(k)))return;
-    return {...live,requested:true};
   }
   return live;
 }
@@ -354,8 +369,7 @@ function projectMotion(view: HD0View, skills: Set<string>, motion: unknown): HD0
     if (!view.pending || (answer !== "accept" && answer !== "decline") || skill || reply !== undefined) return;
     safe.answer = answer;
   }
-  const requested = view.requested && (skill === "hug" || skill === "pat" || skill === "kiss");
-  if (requested || (skill === "sleep_with" && (reply !== undefined || view.goals?.includes(skill)))) {
+  if (skill === "sleep_with" && (reply !== undefined || view.goals?.includes(skill))) {
     if (reply !== "request" || view.pending) return;
     safe.reply = reply;
   } else if (reply !== undefined) return;
@@ -371,14 +385,6 @@ function projectMotion(view: HD0View, skills: Set<string>, motion: unknown): HD0
   return Object.keys(safe).length ? safe : undefined;
 }
 
-export const hd0Nearby = (cue:unknown) => cue==="near" || cue==="beside";
-const hd0PresenceCue = (op:unknown,cue:unknown) =>
-  op==="near" ? hd0Nearby(cue)||cue==="room" : op==="call" ? hd0Nearby(cue)||cue==="voice" :
-  op==="visit" ? cue==="arrival" : op==="serve" && hd0Nearby(cue);
-
-const localMask = (mask:unknown):mask is number => integer(mask,1,2**hd0Local.length-1);
-export const isHD0Witness = (value:unknown):value is string =>
-  typeof value==="string" && /^[a-f0-9]{32}$/.test(value);
 export const isHD0Sky = (value:unknown):value is string =>
   typeof value==="string" && ["clear","cloudy","rain","snow","fog","storm"].includes(value);
 
@@ -386,145 +392,3 @@ export const isHD0Sky = (value:unknown):value is string =>
 // executor can establish stability, hands free or an invited side embrace.
 export const hd0TouchLimit = (seat:unknown,reading:boolean) =>
   !reading && (seat==="sofa" || seat==="away") ? "all" : "gentle";
-
-// Only explicit busy withdraws the menu. Calls carry no ambient field.
-export function hd0PresenceMenu({ambient,touch,localV2}:{ambient?:unknown;touch?:unknown;localV2?:unknown}) {
-  if (ambient===false) return {local:[],touches:[]};
-  const local=localMask(localV2) ? hd0Local.filter((_,i)=>localV2 & (1<<i)).map(d=>d.id) : [];
-  const touches=touch==="all" ? ["hug","pat","kiss"] : touch==="gentle" ? ["pat","kiss"] : [];
-  return {local,touches};
-}
-
-type Wishes=Pick<Presence,"sharing"|"available">;
-
-// A shared visit carries availability in ambient (false means busy).
-// Without sharing, only an available listener sends receive.
-export function roomReport(scene:{
-  revision:number; cue:"near"|"beside"|"room"; visitor?:Pick<HD0Scene,"seat"|"activity">;
-  roomActivity?:HD0VisitorActivity; allowSky?:true; touch?:"gentle"|"all"; localV2?:number;
-},wishes:Wishes) {
-  const packet:Record<string,unknown>={op:"near",...scene};
-  if (scene.cue==="room" || scene.visitor) {
-    if (wishes.sharing) packet.ambient=wishes.available;
-    else if (wishes.available) packet.receive=true;
-  }
-  return {packet,presence:presenceAt(packet,wishes)};
-}
-
-/** Only a witnessed object write supplies prior; it can narrow, never renew, the offer. */
-export function roomPresence(packet:Record<string,unknown>,prior?:Presence):Presence {
-  const {ambient,receive}=packet;
-  return presenceAt(packet,{sharing:typeof ambient==="boolean",available:ambient===true || receive===true},prior);
-}
-
-function presenceAt(packet:Record<string,unknown>,{sharing,available}:Wishes,prior?:Presence):Presence {
-  const {cue,visitor}=packet;
-  const near=hd0Nearby(cue);
-  const seat=near && contactRecord(visitor) && typeof visitor.seat==="string" ? visitor.seat : undefined;
-  const spot=seat ? `${cue}:${seat}` : String(cue);
-  if (prior) {
-    const free=sharing && available;
-    return {...prior,spot,available:free && prior.available,
-      allows:free && spot===prior.spot ? prior.allows : []};
-  }
-  const observed=cue==="room" || !!seat;
-  const {local,touches}=hd0PresenceMenu(packet);
-  return {
-    at:near ? "near" : "room",
-    spot,
-    sharing:observed && sharing,
-    available:observed && available,
-    allows:seat ? [...local,...touches] : [],
-  };
-}
-
-// The direct port admits the same data properties as a JSON object, never
-// inherited, hidden or computed capabilities that disappear across a process.
-function contactRecord(x:unknown):x is Record<string,unknown> {
-  if (!x || typeof x!=="object" || Array.isArray(x)) return false;
-  const proto=Object.getPrototypeOf(x);
-  return (proto===null || proto===Object.prototype) && Reflect.ownKeys(x).every(k=>{
-    const d=Object.getOwnPropertyDescriptor(x,k)!;
-    return typeof k==="string" && d.enumerable && "value" in d;
-  });
-}
-
-// A write may carry the same observation as a heartbeat but no offer of
-// motor rights, camera or weather. Explicit busy is still an observation.
-function hd0ContactFields(x:Record<string,unknown>,sky:unknown) {
-  const {op,cue,ambient,roomActivity,touch,localV2}=x;
-  if (op==="near" && cue==="room") {
-    if (typeof ambient!=="boolean") return;
-    return {ambient,...(isHD0VisitorActivity(roomActivity)?{roomActivity}:{})};
-  }
-  if (!hd0Nearby(cue) || !contactRecord(x.visitor)) return {};
-  const {seat,activity}=x.visitor;
-  if (typeof seat!=="string" || !["sofa","desk","bed","away"].includes(seat) ||
-      !isHD0VisitorActivity(activity)) return {};
-  const fields:Record<string,unknown>={visitor:{seat,activity}};
-  if (op==="serve") return typeof ambient==="boolean" ? {...fields,ambient} : undefined;
-  if (op==="near" && x.receive===true && !("ambient" in x)) fields.receive=true;
-  if (op==="near" && typeof ambient==="boolean") {
-    fields.ambient=ambient;
-    if (ambient && isHD0Sky(sky)) fields.sky=sky;
-  }
-  if (localMask(localV2)) fields.localV2=localV2;
-  if (touch==="gentle" || touch===hd0TouchLimit(seat,activity==="read")) fields.touch=touch;
-  return fields;
-}
-
-/** One Room packet on either transport. Only the page boundary consumes a
- * confirmation and binds the client. A browser cannot supply weather.
- * The receiving port rejects anything outside the packet, never downgrades it. */
-export function readHD0Contact(input:unknown,page?:{client:string}) {
-  if (!contactRecord(input)) return;
-  const {op,revision,cue,serial,skill,bite,seat,kind,id}=input;
-  const presence=op==="visit" || op==="call" || op==="near";
-  const client=page ? page.client : input.client;
-  if (typeof client!=="string" || !/^[a-f0-9-]{36}$/.test(client) ||
-      ("client" in input && input.client!==client) || !integer(revision,0,Number.MAX_SAFE_INTEGER)) return;
-  const packet:Record<string,unknown>={op,client,revision};
-  if (op==="house" || op==="serve") {
-    const skills=op==="serve" ? hd0Shared : hd0House;
-    if (!integer(serial,0,Number.MAX_SAFE_INTEGER) ||
-        !(op==="house" && skill==="break_activity") && !skills.some(d=>d.id===skill)) return;
-    Object.assign(packet,{serial,skill});
-    if ("bite" in input) {
-      if (op!=="serve" || skill!=="meal" || !integer(bite,1,4)) return;
-      packet.bite=bite;
-    }
-  } else if (op==="seated") {
-    if ((seat!=="sofaInner" && seat!=="sofaWindow") || typeof kind!=="string" ||
-        !["read","listen","sit","tea"].includes(kind)) return;
-    Object.assign(packet,{seat,kind});
-  } else if (op==="gone") {
-    if (input.depart===true) packet.depart=true;
-  } else if (op==="shown" || op==="spoken") {
-    if (!integer(id,1,Number.MAX_SAFE_INTEGER)) return;
-    packet.id=id;
-  } else if (presence) {
-    if (page && op!=="near" && input.confirm!==true) return;
-  } else return;
-
-  if (presence || op==="serve" && "cue" in input) {
-    if (!hd0PresenceCue(op,cue)) return;
-    const fields=hd0ContactFields(input,page ? undefined : input.sky);
-    if (!fields || op==="serve" && !("ambient" in fields)) return;
-    Object.assign(packet,{cue},fields);
-  }
-  if ("receive" in input && packet.receive!==true) return;
-  // Echo only on a contemporaneous nearby write. The actor alone can
-  // match the identity; a well-formed value is not an authorization.
-  if ("witness" in input) {
-    if (op!=="serve" || !packet.visitor || !isHD0Witness(input.witness)) return;
-    packet.witness=input.witness;
-  }
-  if (!page || op==="serve" || op==="visit" || op==="house") {
-    // An older page may announce its renderer on arrival. It is not a
-    // contact capability and never enters the packet.
-    const pageOnly=(k:string)=>page && op==="visit" && (k==="confirm" || k==="lens" && input.lens==="quad-v1");
-    if (Object.keys(input).some(k=>!Object.hasOwn(packet,k) && !pageOnly(k))) return;
-    if ("visitor" in packet && Object.keys(input.visitor as object).length!==2) return;
-  }
-  return packet;
-}

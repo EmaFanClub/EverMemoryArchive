@@ -74,11 +74,14 @@ it("recognizes the household lease without granting permission over another pers
   expect(roomView({...home,actions:["pillow"]})).toBeUndefined();
 });
 it("allows attention during speech without granting a second motor or cancelling the activity",()=>{
-  const awareness={activity:"working",near:"near",recent:["near","read"]};
+  const awareness={activity:"working",near:"near"};
   const frame={v:2,seat:"sofa",activity:"read",fish:"away",phase:"solo",doing:"cook",
     actions:["nod","break_activity"],awareness};
   const v=roomView(frame)!;
-  expect(roomHint(v)).toContain("near→read");
+  const apart=roomView({...frame,awareness:{...awareness,near:"none"}})!;
+  expect(apart).toBeDefined();
+  expect(roomHint(v)).not.toBe(roomHint(apart));
+  expect(roomHint(v)).not.toMatch(/最近变化|→/);
   for(const focus of ["glance","listen","stay"]) expect(scene(v).act(focus)).toEqual({focus});
   const first=scene(v),second=scene(v);
   expect(first.act("nod")).toEqual({skill:"nod"});
@@ -94,12 +97,12 @@ it("allows attention during speech without granting a second motor or cancelling
   expect(first.motors).toEqual([{skill:"nod"}]);
   expect(second.motors).toEqual([{skill:"nod",focus:"glance"}]);
   for(const a of [{...awareness,words:"private"},{...awareness,activity:"reading"},
-    {...awareness,near:"none"},{...awareness,recent:["free","near","sit","near"]}])
+    {...awareness,near:"desk"},{activity:"working"}])
     expect(roomView({...frame,awareness:a})).toBeUndefined();
 });
 it("objects come from the scene, not a visitor-supplied ID or text directive",()=>{
  const frame={v:2,seat:"desk",activity:"free",fish:"sofa",phase:"solo",actions:["water_living","nod"],
-   awareness:{activity:"reading",near:"none",recent:[]}};
+   awareness:{activity:"reading",near:"none"}};
  const v=roomView(frame)!;
  const hint=roomHint(v);
  expect(hint).toContain('你在<X id="sofa">沙发</X>上，正在看书。');
@@ -151,6 +154,7 @@ it("distinguishes the acting body without granting permission",()=>{
     expect(scene(v).inspect("visitor")).toMatchObject({description:expect.stringContaining(direction)});
     expect(scene(v).act(skill)).toEqual({skill});
     expect(scene(v).act(skill,{object:"visitor"})).toEqual({skill});
+    expect(scene(v).act(skill,{object:"visitor",reply:"request"})).toBeUndefined();
     const locked=roomView({...v,actions:["nod"]})!;
     expect(scene(locked).act(skill)).toBeUndefined();
     expect(scene(locked).act(skill,{object:"visitor"})).toBeUndefined();
@@ -173,18 +177,6 @@ it("keeps one live invitation without deriving consent from speech",()=>{
   expect(roomView({...base,pending:"read_with"})).toBeUndefined();
   expect(roomView({...base,pending:"sleep_with",phase:"joined"})).toBeUndefined();
 });
-it("a conditional response never upgrades a new initiative",()=>{
-  const v=roomView({v:2,seat:"away",activity:"free",fish:"desk",phase:"solo",actions:["pat","smile"],requested:true})!;
-  expect(roomHint(v)).toContain("本轮亲近仅限对方明确请求");
-  expect(scene(v).inspect("visitor")).toMatchObject({verbs:["pat"],description:expect.stringContaining('args.reply="request"')});
-  expect(scene(v).act("pat")).toBeUndefined();
-  expect(scene(v).act("pat",{object:"visitor"})).toBeUndefined();
-  expect(scene(v).act("pat",{object:"visitor",reply:"request"})).toEqual({skill:"pat",reply:"request"});
-  expect(scene(v).act("smile",{object:"visitor"})).toBeUndefined();
-  expect(scene(v).act("pat",{reply:"request"})).toEqual({skill:"pat",reply:"request"});
-  expect(scene(v).act("smile",{reply:"request"})).toBeUndefined();
-});
-
 it("rechecks the scene even after describing it and never queues a revoked action",()=>{
   const v=roomView(room)!;
   const act=roomWorld(v,()=>undefined,()=>{throw Error("unexpected motion")});
@@ -194,7 +186,16 @@ it("rechecks the scene even after describing it and never queues a revoked actio
   expect(act("nod",{},()=>{})).toBeUndefined();
   expect(act(undefined,{},()=>{})).toMatchObject({verbs:[]});
 
-  const live=roomView({...room,actions:["nod"],awareness:{activity:"reading",near:"near",recent:["near","read"]}})!;
+  const offered=roomView({...room,actions:["pat","sleep_with"]})!;
+  const invite=scene(offered);
+  expect(invite.inspect("visitor")).toMatchObject({verbs:["pat"]});
+  expect(invite.inspect("bed")).toMatchObject({verbs:["sleep_with"]});
+  offered.actions=[];
+  expect(invite.act("pat",{object:"visitor"})).toBeUndefined();
+  expect(invite.act("sleep_with",{reply:"request"})).toBeUndefined();
+  expect(invite.motors).toEqual([]);
+
+  const live=roomView({...room,actions:["nod"],awareness:{activity:"reading",near:"near"}})!;
   const turn=scene(live);
   expect(turn.act("nod")).toEqual({skill:"nod"});
   expect(turn.inspect("visitor")).toMatchObject({verbs:["glance","listen"]});

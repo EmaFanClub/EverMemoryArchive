@@ -2,8 +2,9 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 import * as ai from "../scene/entry.mjs";
-import {houseBroker} from "../server/household.mjs";
-import {contactBridge,signalPacket} from "../server/contact.mjs";
+import {withRoom} from "../../../../packages/ema/runtime/tests/presence-fixture.mjs";
+import {pairedActor} from "./paired-fixture.mjs";
+import {paint} from "./room-fixture.mjs";
 import {household} from "../scene/household-state.mjs";
 const cfg=JSON.parse(readFileSync(new URL("../client/tuning.json",import.meta.url)));
 function sim(at="desk"){
@@ -12,7 +13,7 @@ function sim(at="desk"){
    home:{v:1,rev:1,night:false,active:null,available:[],plates:[1,2],bites:0,cups:[150,0],visitor:["meal","clear","drink"],state:[1,0,0,0,2,0],plants:[[0,87],[5,3],[80,50],[15,31]]}};
  const s=ai.initial();ai.liveStage(s);ai.setWorldObjects(s,true);assert.ok(ai.mergeHome(s,frame,ai.residentPose));
  const h=s.house,w=h.dwelling;h.objectsGranted=true;
- const tick=(n,stop=()=>false)=>{while(n-->0&&!stop()){h.receivedAt=s.now;ai.step(s,{x:0,z:0},cfg,1/30)}};
+ const tick=(n,stop=()=>false)=>{while(n-->0&&!stop())ai.step(s,{x:0,z:0},cfg,1/30)};
  tick(20);
  const finish=()=>{tick(3000,()=>!s.itemTrip);assert.equal(s.itemTrip?.mark,undefined)};
  const use=(skill,send)=>ai.startUse(s,{skill,serial:w.rev,revision:h.revision},send);
@@ -66,20 +67,33 @@ test("concurrent book lease invalidates the visitor claim",()=>{
  const {s,h,tick}=sim();assert.ok(ai.moveItem(s,0,"table","night",()=>assert.fail()));
  h.held=0;tick(1);assert.ok(!s.itemTrip);
 });
-test("broker/IPC enforce exact next unit and reject cross-action packets",async()=>{
- const {frame}=sim();const client="a".repeat(36),seen=[];
- const channel=contactBridge(null,{exchange:async p=>{seen.push(p);return {ok:true,serial:2}}});
- const broker=houseBroker({read:()=>frame},channel);
- const req={client,skill:"meal",serial:1,revision:5};
- for(const extra of [{},{bite:0},{bite:2},{bite:1.5},{bite:1,skill:"drink"},{bite:1,actor:"other"}])
-   assert.equal((await broker.serve({...req,...extra})).ok,false);
- assert.ok((await broker.serve({...req,bite:1})).ok);
- channel.close();
- assert.deepEqual(seen,[{...req,op:"serve",bite:1}]);
- assert.equal(signalPacket(client,{...req,op:"house",bite:1}),null);
- assert.equal(household({...frame.home,bites:4}),undefined);
- assert.equal(household({...frame.home,bites:2}).bites,2);
-});
+test("a shared meal accepts only the next bite of the visitor's own serving",t=>withRoom(async r=>{
+ const p=await pairedActor(t,r,{objects:true});
+ const read=p.session.observer.read;
+ const use=(skill,extra={})=>{
+   const {habitat,home}=read();
+   return p.page.use({skill,serial:home.rev,revision:habitat.revision,...extra});
+ };
+ assert((await use("cook")).ok);
+ const {habitat,home}=read();
+ assert.deepEqual(home.plates,[1,1]);
+ assert.equal(home.bites,0);
+ const packet={type:"use",id:"1",skill:"meal",serial:home.rev,revision:habitat.revision,bite:1};
+ for(const extra of [{actor:"resident"},{bite:0},{bite:1.5},{bite:5}])
+   assert.equal(p.link.onEvent({...packet,...extra}),false);
+ assert(!(await use("meal",{bite:2})).ok);
+ assert(!(await use("lamp_dim",{bite:1})).ok);
+ assert.equal(read().home.rev,home.rev);
+ for(let bite=1;bite<=4;bite++){
+   assert((await use("meal",{bite})).ok);
+   assert.deepEqual(read().home.plates,[bite===4?2:1,1]);
+   assert(!(await use("meal",{bite})).ok);
+   if(bite===1)assert(!(await use("meal")).ok,"no whole-plate shortcut after a bite");
+ }
+ assert.equal(read().home.rev,home.rev+4);
+ assert.equal(household({...home,bites:4}),undefined);
+ assert.equal(household({...home,bites:2}).bites,2);
+}));
 test("sink steps support both feet, handle a single bowl and fold before receipt",()=>{
  const {s,w,use,tick}=sim();
  const phases=new Set();let committed=false;
@@ -130,9 +144,9 @@ test("moving away releases the visitor claim with no phantom sip",()=>{
  assert.equal(s.itemLedger.active.length,0);
  assert.equal(s.visitorUses,undefined);
 });
-test("a quiet household cannot freeze personal props or authorize stale shared writes",()=>{
+test("a disconnected household cannot authorize shared writes; personal props still work",()=>{
  const {s,h,use}=sim();
- h.receivedAt=s.now-40;
+ delete h.dwelling;
  assert.equal(use("meal",()=>assert.fail("stale write")),false);
  assert(ai.handAction(s,"phone"));
  for(let i=0;i<650&&s.itemTrip?.claim.phase!=="use";i++)ai.step(s,{x:0,z:0},cfg,1/30);
@@ -174,8 +188,8 @@ test("brew, late snapshot, pick up the same cup, finish on the sofa, return it t
  assert.equal(view().cups[0].ml,150);
  sync(150);finish();assert.deepEqual(h.cupDocks,["bench","bench"]);
  assert.equal(view().cups[0].ml,150);
- h.receivedAt=s.now-33;
- assert.equal(view().cups[0].dock,"bench");assert.equal(view().phase,"served");h.receivedAt=s.now;
+ tick(1200);
+ assert.equal(view().cups[0].dock,"bench");assert.equal(view().phase,"served");
  start("drink");until("grasp");assert.equal(s.itemTrip.mark,"TeaBench");assert.equal(view().phase,"lift");
  until("carry");assert.equal(view().phase,"carry");assert.equal(seen.length,1);
  until("commit");assert.equal(s.places.roles[0].seat,"sofa");assert.equal(view().phase,"sip");
@@ -309,7 +323,10 @@ test("desk coffee: a blocked primary exit uses a side step, without moving the v
      assert(Math.hypot(s.p.x-s.a.x,s.p.z-s.a.z)>=.398);
    }
    assert.deepEqual([s.p.x,s.p.z],here);
-   contact||=!!s.house.affection?.contact;
+   if(!contact&&s.house.affection?.contact){
+     assert.equal(paint(s).touch,s.house.affection);
+     contact=true;
+   }
  }
  assert(out>30&&contact);
  assert.equal(turn.port.receipt.stage,"completed");

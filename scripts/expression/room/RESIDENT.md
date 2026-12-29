@@ -1,64 +1,62 @@
-# Resident room · an observed place, not a quest
+# Resident room · visiting a running Actor
 
-Room displays a projection and submits interactions. UseEma owns the Actor Session and archive; World owns the physical scene. Opening a viewer never starts another writer. See the [process diagram](../../../docs/reference/boot.md).
+[UseEma](../../../packages/ema/runtime/README.md) owns the Actor Session and the
+archive. World owns the home, its clock and the actual results of actions.
+Room shows the home and carries the choices of the visiting page. Opening
+a viewer starts neither a second Actor nor another writer.
 
-## Boundary
+## Open the right room
 
-* The model receives a map, an occupied place, a hand, nearby spines and
-  their availability, a revision, the current reading position and the actions
-  available now. Only the last line on the last spread can indicate end of
-  text. No inference about enjoyment, understanding or a desire to switch follows.
-* The headless host binds one typed action to that observation. No action can
-  name a URL, script, other actor, coordinates, chat or an unobserved title.
-  The same offer is checked again before effects. One scheduled turn is one
-  decision, not a plan that runs until a desired outcome.
-* Reading and places are independent. A move between seats preserves the
-  open spread; leaving a seat can close the book without returning it.
-  Taking, reading and putting down are separate. The current hand, arrangement,
-  page, line, reading clock, last-page flag and next wake survive a restart.
-  A closed book does not expose its lines. An edition mismatch is not consent
-  to transfer a bookmark to another text.
-* The 11 authored volumes come from the shipped room text, never a runtime
-  replacement book or browser data. The existing online catalog is a separate
-  screen action, not the physical shelf. Taking or shelving does not fetch a page.
-* The SSH reader outputs only bounded scalar state, public edition indices,
-  layout and revision. Public page text is looked up locally with a version check.
-  It never forwards actual remote prose, notes, URLs, history, or prompts.
-  The viewer may interpolate only two adjacent decisions while connected.
-  It never advances a page, modifies the user's local room, or pays for a turn.
+Use the [paired workbench](../../../packages/ema-world-room/README.md) for
+a live visit. The launcher checks the project, resident and installed
+assets. An appearance file, a name or a browser-generated client ID cannot
+choose a resident. A room opened from files is a foreground scene; the
+[local lab](README.md) is a rehearsal, not evidence of a visit.
 
-## Attention and memory
+- **Local** (`--host @actor`): the owned child uses IPC to the running host.
+  There is no SSH fallback and no remote book collection.
+- **Remote**: use the configured SSH alias. The resident and archive stay
+  on their original host. Update Room, the pairing service and UseEma
+  together. Check the [installed relay](../../../docs/reference/migration.md#升级配对房间)
+  on the original host. Read-only subscriptions are separate
+  from the [`encounter-v1` interaction stream](../../../packages/ema/src/worlds/room-wire.ts).
+  Moving a book uses that same interaction stream, not a separate SSH
+  command. A picture alone is not a successful interaction check.
 
-The [same session](../../../docs/reference/actor.md) receives an observation, not a fabricated incoming message. The Actor can keep quiet, leave work alone or select one offered Action. The World rechecks it. Current concerns, prior experience and observed changes can [attract attention](../../../docs/reference/attention.md); they do not prescribe an action. Neither Room nor HD0 writes wishes or schedules a model call. A bookmark records position, not enjoyment. Private thoughts, book text and chat are not Inspector data.
+Keep visit files, entry URLs, credentials and personal assets private.
+Use `pnpm test:runtime` and `pnpm test:room` from the repository root
+with isolated fixtures. Do not call a live resident or move a real book
+to test the connection.
 
-## Host integration
+## What the resident can see
 
-[UseEma](../../../packages/ema/runtime/README.md) owns the local binding. The UI does not own an installed identity, book cache, grants, credentials or ledger. Use `pnpm test:runtime` for isolated fixtures. The instructions below for an existing SSH pairing do not apply to the attached local Room.
+Each page receives a view of the home over its [live connection](../../../docs/reference/boot.md#打开与关闭房间).
+Watching does not claim the interaction or report a visit. If another
+page takes over, this page keeps the public view but receives no more
+private replies. A page ID, a nickname or a matching avatar is not proof
+of identity.
 
-Serve the local viewer with node start.mjs --sakana <configured-SSH-alias>
---assets <local-Assets-directory>. Do not pass chat, cue or book bindings.
-The remote host needs no display. Update both ends of a paired visit together:
-Room subscribes to the running Actor over SSH. The local lab still works without --sakana.
+During a visit the page computes proximity locally and reports relative
+position, availability and current choices. It sends no camera image,
+coordinates, microphone input or draft text in this report. The resident
+can see a shared activity such as reading, not the visitor's book text.
 
-For the pinned local home, set EMA_ROOM_VISIT_FILE to the owner's existing
-private visit file and add --together. Without this explicit flag the viewer
-remains read-only. Never distribute this file, the URL or room/model assets.
+The resident's own open page is different. World supplies the current
+reading position and visible text. A move between seats can preserve the
+spread. Taking, opening and returning a book are separate actions. A
+bookmark records progress, not enjoyment. A different edition cannot
+inherit a position by title alone. Public shelf search, opening an excerpt
+and telling someone about it are [separate choices](../../../docs/reference/world.md#公共书架).
 
-In the full room: WASD to walk, E for a local call, O → 书架 for books, Enter
-for live status, C → 回到实况 to end staging. Only the book buttons marked
-共享 can submit a placement. A local pair scene is neither a decision nor a
-memory. No sensor, chat, model, schedule or external browser access is added.
-The single resident writer accepts a typed, versioned move on its private
-local socket. Do not retry lost replies. Confirm from subsequent observations.
-Actual placements are distinct from the resident's prior observations: the
-planner sees only nearby differences, not the layout counter or a move log.
-Use the repository's `pnpm test:runtime` fixtures; never move a real book as
-a health check. An occupied sofa requires the new reader on rollback.
-
+[Attention](../../../docs/reference/attention.md) decides when to present
+an observation to the [same Actor Session](../../../docs/reference/actor.md).
+A witnessed change is not an incoming message. The Actor may continue
+reading, speak, act, or do nothing. The home rechecks its own actions;
+the renderer confirms only what it actually displayed.
 
 ## Trajectory Inspector
 
-In the owner's full room, open C → 生活轨迹. This list is independent of
+In the owner's remote shared room, open **C** → **生活轨迹**. This list is independent of
 本页时间线 and of 复制诊断. Closing the room does not pause the resident
 or collection; opening history never sends her a message or a wake-up. Use
 刷新最新 to reread the latest attempts and 更早 to page backwards. The live
@@ -71,7 +69,7 @@ Each step refers to the first id of its turn. The journal records reservation,
 observation, the selected command before execution and
 the resulting state after persistence. A stored receipt survives interruption;
 startup closes unfinished turns without replaying their actions. An
-unavailable recorder must not prevent an action. No synthetic backfill.
+unconfirmed action is not treated as a success. No synthetic backfill.
 
 - 感知: only the local observations offered, including visible book ids,
   changes and input counts. No global layout or visitor move history.
@@ -80,7 +78,8 @@ unavailable recorder must not prevent an action. No synthetic backfill.
   No private wording; absence of a link does not mean rejection.
 - 决定: selected command and timing, not inner reasoning.
 - 执行: resulting location, activity, held item, revision, next check and
-  bounded fault/status codes. Not a claim about a local animation.
+  bounded fault/status codes. A home receipt does not prove that an
+  animation was shown. Look for the separate gesture and caption results.
 
 The rolling 30-day window uses the attempt start time. Reads exclude expired
 rows immediately. The writer prunes on startup and about once per minute
@@ -90,95 +89,87 @@ URLs, external titles or personal configuration. No browser storage.
 Use the disposable journal fixtures in the runtime test suite and
 node --test tests/trajectory.test.mjs for projection and privacy checks.
 
-## Contact: presence and attention (P0 / P1)
+## Visiting and calling
 
-Opening the room or inspecting history does not announce an arrival. Walk
-or choose your own seat. In live projection, a stable near/adjacent cue can
-be offered at the resident's next scheduled decision. The client computes
-range, occlusion, direction and distinct occupied seats locally; it sends
-no player pose, pixels, microphone, chat, or camera data. Later renewals
-are ephemeral (25 s lease). A cue is not proof of recognition.
+A read-only room has no interaction controls. A shared room without
+Studio chat supports **E** and explicit book moves, not conversation.
+Neither a call nor a move of a book announces a visit.
 
-E / 叫鱼鱼 requests one decision about attention and optional speech. It is not the old come
-animation, an instruction to move, or a chat message. There is no response
-script or fallback animation. The same actor chooses stay/glance/listen;
-only listen can hold reading briefly. The call is independently reserved
-against the same daily cap with a 45 s cooldown, no automatic retries and
-no autonomous schedule replacement. The actor may also choose a
-focus when a visitor is nearby. A hidden/disconnected page loses its lease.
-Local pair choreography is never a sensor. E / 叫鱼鱼 still reaches the
-resident during a local pair action as a voice cue (an enum, not audio)
-at the current **server** revision. No staged position, automatic near
-signal, scripted reaction or shown receipt is sent. The reply is visible
-as text with a trajectory number. C → 回到实况 is optional. Scripted debug
-timelines, hidden tabs and stale feeds cannot initiate a call.
+In a paired Studio room with visits enabled, press **C** → **实况与调试** → **来访设置**.
+Set **共享现场**, **允许主动搭话** and **允许主动动作** independently.
+Choose **开始来访** or move, take a seat, use a household item or send a message
+with the scene to start a visit. Opening the menu or drafting a message
+does not start one.
 
-A cold open or return to the tab may have no first observation yet. An
-explicit E during connecting can wait up to seven seconds for that same
-visible visit. Esc, hiding, switching the scene or a failed feed cancels
-it. Never send after expiry, call automatically on reconnect, or retry a
-dispatched call. A fresh server revision with an unapplied pose allows
-voice only; reference frames never authorize a call.
+While visiting, **暂时忙** or a visible draft pauses unsolicited speech
+and gestures without ending an existing share. Position and both
+participants' activities determine which gestures are possible. A book or
+phone in the resident's hands can prevent a wave or hug without stopping
+a nod. If the resident chooses a permitted hug in Studio chat while
+reading, she first closes the book and sets it down. That does not
+return the book to the shelf.
 
-The call button estimates the cooldown from dispatch, not from the end of
-the pose. During that interval E recalls the last choice and any verified
-render receipt locally. It does not call again, repeat an animation, or
-send when the timer expires. Only if the server reports a cooldown with
-no local receipt can the room consult one Inspector page, never a model.
-The server remains authoritative; no automatic retries or browser storage.
+Changing seats or turning off **共享现场** does not stop the
+resident from speaking if you still welcome it. Turning off **允许主动搭话**
+cancels the earlier invitation to speak, even if you turn it back on.
 
-Inspector distinguishes contact in the actual input, structured attention
-choice and a separate post-render acknowledgement from the initiating
-viewer. The acknowledgement does not prove the human saw the frame or
-that a model has subjective awareness. Past rows are never replayed.
-Run the runtime test suite and
-node --test tests/contact.test.mjs with disposable fixtures, not live calls.
+For example, the home can accept a sip of tea even with sharing off.
+Only a change confirmed within the same continuous stretch of shared
+proximity can become a sighting. Sitting down beside the resident
+preserves that sighting, not permission for a hug at the old position.
+Turning sharing back on cannot recover the earlier sip.
 
-## Optional Workbench text channel
+Press **E** outside the composer to call the resident by name. The
+latest call invites at most one reply, not a standing conversation or
+permission to touch you. **离开** ends the visit without closing the
+viewer. Losing focus or the link is not a departure. Returning to the
+foreground or choosing **重新连接** resumes observation. You can start
+a new visit. No call, gesture or unfinished line is replayed.
 
-Add --studio-chat to an explicitly pinned --sakana <ssh-alias> --together
-visit only for its owner. This is write access to sakana-kawaii's existing
-EMA Studio conversation (default_project), not a sandbox or a new persona.
-Enter opens the composer; Enter sends, Shift+Enter inserts a new line and
-Esc keeps the draft in the tab. E remains an independent call. A listen
-can follow an approach or a change of seat, but chat never extends a gaze
-or supplies a fabricated reaction, even during a local rehearsal.
+## What a receipt proves
 
-Only an explicit send invokes the existing host-side Penguin client. The
-room sends just the submitted text, without coordinates, room history or
-drafts. No microphone, development Chat binding, QQ delivery, automatic
-retry or chat transcript in the resident Inspector. The room shows this
-tab's messages; Studio retains the canonical conversation. If delivery
-is uncertain, check Studio before sending again. Omit --studio-chat to
-restore the read-only status button without changing Studio history.
+The [page events](../../../packages/ema/src/worlds/encounter.ts) separate
+the current view, a call, a home request and a presentation receipt.
+A `used` result belongs to the original home request. An `offer` is a
+choice, not evidence of display. The originating page checks the
+permission again and reports `result` separately for each gesture and
+caption. A fully displayed caption is not proof of hearing or reading.
 
-## Typed interruption and optional voice
+Moving a book and drinking tea both send `use`. The home answers `used`.
+With a live bookshelf, select an accessible book on the shelf and choose
+**挪这本书** → **放床头柜**. The home checks the layout and scene versions,
+the book's position and the space at the destination. Success increments
+`layout`. It works without sharing and does not identify the person who
+moved the book. If you already share your activity, the resident may
+still see you handling a book.
 
-In an owner Studio visit, the voice switch is off on every page load. It
-enables only new speech in this tab. No microphone. MiniMax usage is billed
-separately from the autonomous model budget. Studio speech uses an existing
-companion message id; actions alone, drafts and user messages are not TTS
-inputs. The browser can spend a short-lived one-use ticket for its own turn
-only. There is no retry; stopping playback may not stop provider billing.
+An invitation to read together is not an arrival. The other participant
+must agree to that activity. Sharing the same book requires both people to
+reach their seats. A change of book or position can cancel a pending
+invitation; simply waiting does not count as agreement.
 
-Typing ducks the current voice. Enter fades it out, including any pending
-decode, and commits the input. During a Studio request, additions (480
-characters total) merge into one follow-up after confirmed delivery; an
-uncertain delivery stops the sequence. Earlier text remains visible, but
-only the newest eligible reply is spoken. The room uses measured output
-levels for the mouth, not the length of subtitles. A hidden tab cancels
-pending audio and cannot replay it on return.
+Never retry an uncertain operation or replay the last choice as a response.
+See [the visit and receipt rules](../../../docs/reference/perception.md).
 
-A live visitor near her on a regular decision, or an explicit E call, can
-elicit one optional spoken line (up to 48 characters), independent of the
-three focus choices. No extra polling inference, no invented listener
-reaction, no speech if the lease ends or the context is stale. This aside
-is transient, marked 鱼鱼 · 房间, and is not silently injected into Studio.
-The same EMA voice adapter can read it only with output enabled. The
-Inspector records an affirmative wantsSpeech bit, not the text or proof
-of playback. A scheduled action, an E judgement and a Studio message
-remain distinct. Test with node --test tests/duplex.test.mjs and the
-disposable contact and delivery checks, not a live call.
+## Studio chat and optional voice
+
+Use **Enter** to open the composer or submit a message. **Shift+Enter**
+inserts a line break. Opening the composer, typing and calling do not
+submit chat. The composer indicates whether the scene accompanies
+the message. Turn off **共享现场** to send only the text. With visits
+disabled this switch is under **房间连接**. A one-turn scene does not
+authorize ongoing observation. The two proactive switches apply to
+unsolicited speech and actions, not to responses to your own message.
+
+Private chat is recorded separately from the visit and its display
+receipts. Check a submitted turn under its original ID instead of
+resending it. Recovering text does not authorize an action.
+
+On a remote pairing with voice enabled, the browser may remember the
+voice choice for this resident. Synthesis uses an eligible new reply or
+in-room line, not a draft or a gesture. It can incur a separate provider
+charge. Stopping playback may not stop billing. A hidden tab cancels
+pending audio and does not replay it on return.
 
 ## Point at a target, then confirm an action
 

@@ -111,20 +111,22 @@ export function canContact(now,company,lastAttempt,anytime) {
 }
 
 // Offers use the observation. Recheck the same source before each device handoff.
-function available(l,at,company=l.contact.company(at)) {
+function available(l,at) {
   const now=Math.floor(at), ch=l.channel;
+  const occupied=l.encounter.observe()?.busy || l.dwelling.current?.id==="sleep";
+  const company=occupied ? "occupied" : l.awaySince ? "away" : "unknown";
   return !l.closed && ch &&
     canContact(now,company,l.lineAttempt,ch.anytime) &&
-    (ch.anytime || now-l.departed>=300);
+    (ch.anytime || l.awaySince>0 && now-l.awaySince>=300 && now-l.awaySince<86400);
 }
 
-function devices(l,now,company) {
+function devices(l,now) {
   // audience checks both the current grant and its route.
-  return !l.delivery && available(l,now,company) && l.channel.audience() ? l.view.media : [];
+  return !l.delivery && available(l,now) && l.channel.audience() ? l.view.media : [];
 }
 
-export function contactOptions(l,now,company) {
-  return devices(l,now,company).map(via=>({via,label:via==="phone"?"用手机在 QQ 群里说话":"到书桌前用电脑在 QQ 群里说话"}));
+export function contactOptions(l,now) {
+  return devices(l,now).map(via=>({via,label:via==="phone"?"用手机在 QQ 群里说话":"到书桌前用电脑在 QQ 群里说话"}));
 }
 
 // The sole alarm is owned by the actor. The token and text never enter

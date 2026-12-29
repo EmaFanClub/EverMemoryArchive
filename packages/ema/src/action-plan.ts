@@ -24,16 +24,24 @@ export function planDetail(status: unknown, raw: unknown): PlanDetail | undefine
   }
   return {phase,...(cause ? {cause} : {})};
 }
-export type PlanEvidence = {at:number; action:string; status:PlanResult; detail?:PlanDetail};
+type PlanFact = {action:string; status:PlanResult; detail?:PlanDetail};
+export type PlanEvidence = PlanFact & {at:number};
 
 /** Project a broker-bound terminal event without carrying a ticket, a
  * participant identity, free-form reasons, or a guessed link to another turn. */
-export function planEvidence(raw: unknown, actions: readonly string[]): PlanEvidence | undefined {
+export function planFact(raw: unknown, actions: readonly string[]): PlanFact | undefined {
   if (!raw || typeof raw!=="object") return;
-  const {at,action,status,detail}=raw as PlanEvidence;
-  if (!Number.isSafeInteger(at) || at<1 || typeof action!=="string" || !actions.includes(action) ||
+  const {action,status,detail}=raw as PlanFact;
+  if (typeof action!=="string" || !actions.includes(action) ||
       !["completed","cancelled","failed","rejected","unconfirmed"].includes(status)) return;
   const clean=planDetail(status,detail);
   if (detail!==undefined && !clean) return;
-  return {at,action,status,...(clean ? {detail:clean} : {})};
+  return {action,status,...(clean ? {detail:clean} : {})};
+}
+
+export function planEvidence(raw: unknown, actions: readonly string[]): PlanEvidence | undefined {
+  const fact=planFact(raw,actions);
+  if (!fact) return;
+  const {at}=raw as PlanEvidence;
+  return Number.isSafeInteger(at) && at>=1 ? {at,...fact} : undefined;
 }

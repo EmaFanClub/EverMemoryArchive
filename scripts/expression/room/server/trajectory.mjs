@@ -1,8 +1,8 @@
 import {planEvidence} from "../../../../packages/ema/src/action-plan.ts";
 import { reviewEffects, reviewResults, reviewTrajectory } from "../../../../packages/ema/src/cognition/trajectory-review.ts";
 import { residentIdentity, residentNode } from "./identity.mjs";
-import {hd0Local,hd0Labels,hd0JournalActions as actions,hd0RoomActions,readExecution} from "../../../../packages/ema/src/worlds/hd0-actions.ts";
-import {pulseObjects,turnFaults} from "../../../../packages/ema/src/worlds/hd0-view.ts";
+import {hd0Gestures,hd0Local,hd0Labels,hd0JournalActions as actions,hd0RoomActions,readExecution} from "../../../../packages/ema/src/worlds/hd0-actions.ts";
+import {pulseFields,pulseObjects,pulseSteps,turnFaults} from "../../../../packages/ema/src/worlds/hd0-view.ts";
 import {spawn} from 'node:child_process';
 import {residentCommand} from './resident.mjs';
 import {placeLabel} from '../scene/resident-state.mjs';
@@ -23,6 +23,7 @@ const zone=code(['shelf','night','table','tray','sofa']);
 const act=code(actions), result=code(reviewResults), effect=code(reviewEffects);
 const catalog=Object.keys(hd0Labels),local=hd0Local.map(d=>d.id);
 const touch=['hug','pat','kiss'];
+const gesture=code(['glance','listen','stand',...touch,...hd0Gestures.map(x=>x.id)]);
 const skills=list(code([...local,...touch]),25);
 const num=nullable(nat),epoch=x=>nat(x,4102444800),time=nullable(epoch);
 const fault=nullable(code(turnFaults));
@@ -31,10 +32,13 @@ const where=x=>({at:place(x.at),hand:hand(x.hand),revision:nat(x.revision),page:
 const near=x=>({book:book(x.book),zone:zone(x.zone),take:bit(x.take)});
 const change=x=>({book:hand(x.book),zone:zone(x.zone),
   kind:code(['added','missing','shifted','reordered','familiar'])(x.kind)});
+const ambient=list(v=>({object:code(pulseObjects)(v.object),count:nat(v.count,pulseSteps),
+  ...(v.via?.length?{via:list(code(['delivery','concern','experience']),3)(v.via)}:{})}),pulseFields);
 const sense=x=>({
   ...(x.catalog!=null?{catalog:nat(x.catalog,0xffffffff)}:{}),
+  ...(x.visitor!=null?{visitor:code(["room","near","seat"])(x.visitor)}:{}),
   ...(x.contact!=null?{contact:code(['beside','near','voice','arrival','room'])(x.contact)}:{}),at:place(x.at),hand:hand(x.hand),near:list(near,11)(x.near),
-  ...(x.ambient?.length?{ambient:list(v=>({object:code(pulseObjects)(v.object),count:nat(v.count,15),...(v.via?.length?{via:list(code(['delivery','concern','experience']),3)(v.via)}:{})}),4)(x.ambient)}:{}),
+  ...(x.ambient?.length?{ambient:ambient(x.ambient)}:{}),
   changes:list(change,28)(x.changes),
   ...(x.actions!==undefined?{actions:list(act,64)(x.actions)}:{}),
   ...(x.skills!==undefined?{skills:skills(x.skills)}:{}),
@@ -43,6 +47,7 @@ const recall=x=>({kind:code(['wish','reading','desk'])(x.kind),book:hand(x.book)
   page:num(x.page),row:num(x.row),
   follow:nullable(code(['changed','released','resumed','not_resumed','no_link']))(x.follow)});
 const plan=x=>({
+  ...(x.gesture!=null?{gesture:gesture(x.gesture)}:{}),
   ...(x.skill!=null?{skill:code(local)(x.skill)}:{}),
   ...(x.touch!=null?{touch:code(touch)(x.touch)}:{}),
   ...(x.wantsSpeech===true?{wantsSpeech:true}:{}),
@@ -102,6 +107,8 @@ function round(x){
     ...(x.included!=null?{included:list(code(['dialogue','activity','reflection','displayed','scene','shared','together','continuous']),8)(x.included)}:{}),
     ...(x.review?{review:review(x.review)}:{}),
     ...(x.shown!=null?{shown:epoch(x.shown)}:{}),
+    ...(x.notDisplayed!=null?{notDisplayed:epoch(x.notDisplayed)}:{}),
+    ...(x.notShown!=null?{notShown:epoch(x.notShown)}:{}),
     before:where(x.before),sense:nullable(sense)(x.sense),recall:list(recall,5)(x.recall),
     plan:nullable(plan)(x.plan),after:nullable(where)(x.after),reason:fault(x.reason)
   };

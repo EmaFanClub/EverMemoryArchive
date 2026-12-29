@@ -116,20 +116,20 @@ const contracts = [
     HostCalls: "World 子进程回调宿主，报告现场变化、递交来信或核对回复条件。",
   }],
   [core + "cognition/attention.ts", "attention", {
-    AttentionState: ["用角色的活动、常规观察时间和可提前判断的变化确定下次检查时刻。`slots` 是短判断的接单时间（秒），`lastCall` 只为兼容旧调用保留。返回 `at: Infinity` 表示暂时没有可开始的时刻。", "attentionDue"],
+    AttentionState: ["结合活动、前台占用、常规观察时间和物件变化，确定下次检查时刻。`slots` 记短判断的接单时间（秒），不决定访客的许可。返回 `at: Infinity` 表示暂时没有可开始的时刻。", "attentionDue"],
   }],
   [core + "cognition/world-attention.ts", "attention", {
-    VisibleChange: ["World 确认的物件属性变化。只汇总[当时见证的变化](perception.md#现场与见证)，同一动作造成的各项变化用同一编号传入。", "Perception.add"],
-    AttentionEvidence: "同一角色在同一世界里与物件有关的限时线索。交到访客手里的物品还要核对具体是哪一份。",
+    VisibleChange: ["World 确认的物件属性变化。只汇总[同一段近旁共享中见证的变化](perception.md#现场与见证)，同一动作造成的各项变化用同一编号传入。", "Perception.add"],
+    AttentionEvidence: "同一角色在同一世界里与物件有关的线索。牵挂和经历沿用来源的有效期。交到访客手里的那份茶点，按[实际交付和第一次取用](attention.md#常规观察与短判断)核对。",
     AttentionSample: ["一次判断所见的目标、独立变化次数、候选线索及已用的线索标识。", "Perception.sample"],
-    AttentionOpportunity: ["变化有关联、普通变化成组，或不足以单独引发判断。即使有关联，能等到常规观察也不另开一轮。", "evaluateWorldAttention"],
+    AttentionOpportunity: ["变化与某条线索有关、普通变化成组，或不足以单独引发判断。常规观察先到或同时到，就不另开一轮短判断。", "evaluateWorldAttention"],
   }],
   [host + "services/actor-host.ts", "boot:挂载与运行状态", {
     ActorStatus: ["宿主对外报告的托管状态、当前活动和下次检查时间。角色在线与本轮能否发言是两项判断。", "ActorHost.status"],
   }],
   ["packages/ema/runtime/actor/managed.d.mts", "actor", {
-    ActorPort: ["宿主启动常驻角色后取得的本地端口。它转交来信通知和房间请求，也可订阅现场变化。", "startActor"],
-    WorldObservation: "常驻角色交给前台的一次观察。`facts` 描述现场，`contact` 表示本轮可以当面回应，`recipient` 列出可主动联系的目标。发言和操作仍须核实当前许可。注意力选中的变化另作联想线索，接单后才可用。",
+    ActorPort: ["宿主启动常驻角色后取得的端口。房间用 `watch` 订阅只读实况，用 `open` 与[发起互动的原页](boot.md#打开与关闭房间)双向传递现场事件。移书和喝茶都通过原页提交。", "startActor"],
+    WorldObservation: "常驻角色交给前台的一次观察。`facts` 是此刻可见的事实，`addressed` 表示这次能当面回应，`recipient` 另列获准主动联系的对象。`room` 处理住处和访客的查询与行动，发言和动作分别复核[当时的许可](perception.md#交谈与原位动作)。注意力选中的变化在接单后才可用于联想。",
   }, "packages/ema/runtime/actor/managed.mjs"],
   [core + "world-state.ts", "world", {
     WorldState: "某一时刻的位置、活动、物件和上一次操作结果。快照用来描述现场，不授予行动权。",

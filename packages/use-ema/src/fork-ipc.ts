@@ -22,9 +22,11 @@ export function connect<Remote extends Methods<Remote>>(
   upgrade?: (input: Upgrade, socket: Socket) => void,
 ): Call<Remote> {
   let sequence = 0;
+  let closed = false;
   const pending = new Map<number, { resolve: (result: any) => void; reject: (error: Error) => void }>();
   const offline = () => Error("Child IPC disconnected");
   function close() {
+    closed = true;
     for (const item of pending.values()) item.reject(offline());
     pending.clear();
   }
@@ -34,17 +36,19 @@ export function connect<Remote extends Methods<Remote>>(
     port.once("error", close);
   }
   function send(packet: Packet, fail: (error: Error) => void) {
-    if (!port.connected || !port.send) return fail(offline());
+    if (closed || !port.connected || !port.send) return fail(offline());
     try {
       port.send(packet, undefined, undefined, error => { if (error) fail(error); });
     } catch (error) { fail(error as Error); }
   }
   port.on("message", async (packet: Packet, socket?: Socket) => {
+    if (closed || !packet || typeof packet!=="object") return;
     if ("upgrade" in packet) {
       if (socket && upgrade) upgrade(packet.upgrade, socket);
       return;
     }
     const { id } = packet;
+    if (!Number.isSafeInteger(id)) return;
     if ("method" in packet) {
       const fail = (error: Error) => send({ id, error: error?.message || "Child IPC error" }, close);
       try {

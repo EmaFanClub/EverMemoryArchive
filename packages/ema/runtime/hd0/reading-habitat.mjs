@@ -2,14 +2,16 @@
 import { existsSync, realpathSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { installation, ROOT } from "../actor/identity.mjs";
-import { digest, exact, read } from "../io.mjs";
+import { digest, exact, read, reject } from "../io.mjs";
 import { Book, classic } from "./reading-library.mjs";
 import { matchesHD0Target } from "../../src/worlds/hd0-actions.ts";
+import { bookCapacity as CAPACITY, bookLocation as where, bookBlock, bookConflict,
+  bookStack, highBooks } from "../../src/worlds/hd0-view.ts";
 
 export const SEATS = Object.freeze(["sofaWindow","sofaInner","desk","bed"]);
 export const PLACES = Object.freeze({sofaWindow:"沙发靠窗",sofaInner:"沙发内侧",desk:"书桌椅",bed:"床边",
   shelf:"书架和取书托",table:"茶几",night:"床头柜"});
-export const CAPACITY = {table:11,night:1,tray:3,sofa:1};
+export { CAPACITY, where };
 export let CATALOG = [], CATALOG_KEY = 0, RETIRED_TITLES = [], STACK = [], HIGH = [];
 const hasBin = name => Object.hasOwn(CAPACITY,name);
 const inCatalog = (id,catalog) => Number.isInteger(id) && id >= 0 && id < catalog.length;
@@ -98,8 +100,8 @@ export function installedLibrary(home,saved,persona) {
 // Single-scene fixture harness. Managed worlds always use their own catalog.
 export function loadLibrary(options) {
   ({catalog:CATALOG,key:CATALOG_KEY,retired:RETIRED_TITLES}=readLibrary(options));
-  STACK = [5,4,3].filter(validId);
-  HIGH = [6,7].filter(validId);
+  STACK = bookStack.filter(validId);
+  HIGH = highBooks.filter(validId);
   return CATALOG;
 }
 
@@ -150,22 +152,10 @@ export function validate(h,catalog=CATALOG) {
   if (h.hand !== null && (!inCatalog(h.hand,catalog) || seen.has(h.hand) || h.hand !== h.mounted))
     throw Error("invalid loan");
 }
-export function where(h,i) {
-  if (h.hand === i) return "hand";
-  return Object.keys(h.bins).find(k => h.bins[k].includes(i)) ?? "shelf";
-}
 export function spine(h,b) {
   const {id,title,blurb:clue,version} = b;
   const zone = where(h,id);
-  let blocked;
-  if (hasBin(zone) && h.bins[zone].at(-1) !== id) blocked = "上面还有书";
-  if (zone === "shelf") {
-    if (HIGH.includes(id)) blocked = "高层，先降到取书托";
-    if (STACK.includes(id)) {
-      if (!h.vase) blocked = "先移开花瓶";
-      else if (STACK.slice(STACK.indexOf(id)+1).some(j => where(h,j) === "shelf")) blocked = "先取上面那本";
-    }
-  }
+  const blocked = bookBlock(h,id,zone);
   const m = h.marks[id]?.version === version ? h.marks[id] : null;
   return {id,title,clue,zone,atPage:m?.page ?? null,lastPageRead:!!m?.done,
     canTake:!blocked && h.hand === null && zone !== "hand",...(blocked ? {blocked}:{})};
@@ -301,27 +291,23 @@ export function commit(l,p,now) {
   return true;
 }
 function projected(l) {
-  const {at,hand,layout,bins,vase,revision} = l.habitat;
-  return {v:1,at,hand,layout,bins:structuredClone(bins),vase,revision,version:(l.catalog??CATALOG)[hand]?.version ?? null,
+  const {at,hand,layout,bins,vase,revision} = l.habitat, catalog=l.catalog??CATALOG;
+  return {v:1,at,hand,layout,bins:structuredClone(bins),vase,revision,spines:catalog.length,version:catalog[hand]?.version ?? null,
     page:hand === null ? null : l.r.cursor.number};
 }
 export { projected as public };
 
-export function relocate(h,req,catalog=CATALOG) {
-  if (!exact(req,["revision","layout","book","source","dest"])) throw Error("bad-request");
-  for (const k of ["revision","layout"])
-    if (!Number.isSafeInteger(req[k]) || req[k] !== h[k]) throw Error("stale");
+export function relocate(l,req) {
+  if (!exact(req,["revision","layout","book","source","dest"])) return reject("invalid");
+  const {habitat:h,catalog=CATALOG}=l;
+  const reason=bookConflict(h,req,catalog.length);
+  if (reason) return reject(reason);
   const {book:i,source:src,dest:dst} = req;
-  if (!inCatalog(i,catalog) || typeof dst !== "string" || typeof src !== "string") throw Error("bad-request");
-  if (h.hand === i || src === "hand" || src !== where(h,i) || src === dst) throw Error("moved");
-  if (!hasBin(dst) && !(dst === "shelf" && i <= 2)) throw Error("surface");
-  if (hasBin(dst) && h.bins[dst].length >= CAPACITY[dst]) throw Error("full");
-  if (spine(h,catalog[i]).blocked && !(src === "shelf" && HIGH.includes(i) && dst === "tray"))
-    throw Error("covered");
   const out = structuredClone(h);
   if (hasBin(src)) out.bins[src].pop();
   if (hasBin(dst)) out.bins[dst].push(i);
   out.layout++;
   validate(out,catalog);
-  return out;
+  l.habitat=out;
+  return {ok:true,layout:out.layout};
 }

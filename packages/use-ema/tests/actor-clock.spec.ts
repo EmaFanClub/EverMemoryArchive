@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { actorDigest, actorFrame, type ActorBinding, ContextPerception, readArchiveCheckpoint, sharedRoute } from "@prism-shadow/EverMemoryArchive";
 import { HD0World } from "../../ema/runtime/hd0/world.mjs";
+import { pageFor } from "../../ema/runtime/tests/presence-page.mjs";
 import { openScene } from "./hd0.js";
 import { readEpisodes, startActor, type ActorPort } from "../../ema/runtime/actor/managed.mjs";
 
@@ -81,7 +82,7 @@ it("a rejected stale command cannot consume the preceding physical receipt; a br
   } finally { world.dispose(); }
 });
 
-it("ends the lease once after restart; a heartbeat is neither a decision nor a receipt", async () => {
+it("resuming a finished lease yields one receipt and no extra decision before the next alarm", async () => {
   await boot();
   await vi.advanceTimersByTimeAsync(6000);
   expect(port.body()).toMatchObject({current:{activity:"brew"}});
@@ -155,12 +156,13 @@ it("rejects a late answer even after a new owner takes over; an interrupted turn
   expect(readArchiveCheckpoint(home)).toMatchObject({dwelling:{current:null},next:now+305});
 });
 
-it.each([false,true])("notices a handoff two seconds after a clock and counts only admission (%s)", async submitted => {
+it.each([false,true])("notices only the shared sip, counts one admission and moves only by choice (%s)", async submitted => {
   const calls: any[]=[];
-  let motion: unknown;
+  let motion: unknown, noticed=0;
   const actor=await boot(async (q:any)=>{
     calls.push(q);
     if (q.event==="presence" && submitted && q.valid()) {
+      noticed=Math.ceil(Date.now()/1000);
       q.submitted();
       q.submitted(); // Duplicate acknowledgement of the same task.
       motion=await q.room("move",{object:"desk"},()=>{});
@@ -168,45 +170,46 @@ it.each([false,true])("notices a handoff two seconds after a clock and counts on
     return {speech:""};
   });
   await vi.advanceTimersByTimeAsync(5000);
-  const client=crypto.randomUUID();
+  const client=crypto.randomUUID(), turn=actorDigest(crypto.randomUUID());
   const projected:any[]=[];
   const leave=actor.watch(frame=>projected.push(frame));
-  const send=(op:string, fields:object)=>actor.room({op,client,revision:projected.at(-1).habitat.revision,...fields});
-  expect(await send("seated",{kind:"tea",seat:"sofaInner"})).toMatchObject({ok:true});
-  const here={cue:"near",ambient:true,visitor:{seat:"away",activity:"free"}};
-  const share=async()=>{
-    const report=await send("near",here) as {witness:unknown};
-    expect(report).toMatchObject({ok:true,witness:expect.anything()});
-    return report.witness;
-  };
-  const delayed={serial:projected.at(-1).home.rev,skill:"curtain_open",...here,witness:await share()};
-  expect(await send("near",{cue:here.cue,visitor:here.visitor,receive:true})).toMatchObject({ok:true});
-  const witness=await share();
-  expect(witness).not.toEqual(delayed.witness);
-  // Both a delayed write from before revocation and a bare write still apply physically.
-  expect(await send("serve",delayed)).toMatchObject({ok:true});
-  expect(await send("serve",{serial:projected.at(-1).home.rev,skill:"lamp_dim"})).toMatchObject({ok:true});
-  expect(await send("serve",{serial:projected.at(-1).home.rev,skill:"drink",...here,witness})).toMatchObject({ok:true});
-  await vi.advanceTimersByTimeAsync(1999);
+  const guest=await pageFor(actor,{client});
+  const revision=()=>projected.at(-1).habitat.revision;
+  const use=(skill:string)=>guest.page.use({skill,revision:revision(),serial:projected.at(-1).home.rev});
+  expect(await guest.page.seat({id:turn,kind:"tea",seat:"sofaInner",revision:revision()})).toMatchObject({ok:true});
+  guest.view.busy=true;
+  guest.page.enter();
+  // Revocation precedes the World reply. The curtain and the private lamp
+  // edit still commit, but neither can be attributed after sharing resumes.
+  const delayed=use("curtain_open");
+  guest.view.share=false;
+  guest.page.sample();
+  expect(await delayed).toMatchObject({ok:true});
+  expect(await use("lamp_dim")).toMatchObject({ok:true});
+  guest.view.share=true;
+  expect(await use("drink")).toMatchObject({ok:true});
   expect(calls).toHaveLength(1);
-  await vi.advanceTimersByTimeAsync(1);
+  Object.assign(guest.view,{busy:false,at:"seat",seat:"sofaWindow"});
+  guest.page.sample();
+  await vi.advanceTimersByTimeAsync(3000);
   expect(calls).toHaveLength(2);
-  expect(calls[1].facts).toMatchObject({company:"near",visitor:here.visitor,
-    nearbyChanges:[{object:"tea",via:["delivery"]}]});
-  if (submitted) expect(motion).toMatchObject({stage:"rejected"});
-  expect(projected.at(-1)).toMatchObject({status:"ready",habitat:{at:"sofaInner"}});
+  expect(calls[1].facts).toMatchObject({visitor:{at:"seat",seat:"sofaWindow"},
+    nearbyChanges:[{object:"tea",before:150,after:100,count:1,via:["delivery"]}]});
+  if (submitted) expect(motion).toMatchObject({id:"move.desk",stage:"completed"});
+  expect(projected.at(-1)).toMatchObject({status:"ready",habitat:{at:submitted?"desk":"sofaInner"}});
   expect(JSON.stringify(projected)).not.toMatch(/handoffs|courseFrame|associationBook|sight|nearbyChanges/);
+  guest.disconnect();
   leave();
   await vi.advanceTimersByTimeAsync(120000);
   expect(calls).toHaveLength(2);
-  expect(status.nextAt).toBe(now+605);
+  expect(status.nextAt).toBe(submitted?noticed+600:now+605);
   await vi.advanceTimersByTimeAsync(status.nextAt*1000-Date.now());
   expect(calls.map(x=>x.event)).toEqual(["clock","presence","clock"]);
   await stop!();
   const saved=readArchiveCheckpoint(home);
-  expect(saved).toMatchObject({dwelling:{lamp:1,curtain:1},pulseSlots:submitted ? [now+7] : []});
+  expect(saved).toMatchObject({dwelling:{lamp:1,curtain:1},pulseSlots:submitted ? [noticed] : []});
   const visible=JSON.stringify([projected,calls[1].facts,saved])+readFileSync(join(home,"trajectory.sqlite"),"utf8");
-  for (const id of [delayed.witness,witness]) expect(visible).not.toContain(JSON.stringify(id));
+  for (const id of [client,turn]) expect(visible).not.toContain(id);
 });
 
 it("holds a due quiet turn behind an inbound message and consumes only live cues", async () => {
@@ -224,7 +227,12 @@ it("holds a due quiet turn behind an inbound message and consumes only live cues
     world:{bindings:{qqbot:"iris"},qqbot:{appId:"app",defaultPersona:"iris",observerGroups:["group"],
       observerGroupMap:{pair:"group"},observerUserMap:{official:"peer"},observerBotUserId:"self"}}};
   const resolve=()=>({personaId:"iris",latestCfg});
-  const actor=await boot(async (q:any)=>{calls.push(q);await q.room("rest",{},()=>{});return {speech:""};},60);
+  const actor=await boot(async (q:any)=>{
+    calls.push(q);
+    q.submitted();
+    await q.room("rest",{},()=>{});
+    return {speech:""};
+  },60);
   const actors={status:()=>({state:"online" as const}),space:()=>spaces,port:()=>actor};
   const sink=contextSink(world,resolve,home,new ContextPerception(),actors);
   const signal={channel,sender:"obs:peer",reason:"reply-unavailable" as const};
@@ -262,7 +270,8 @@ it.each([false,true])("a text turn acts once in the same HD0 archive without a v
   mkdirSync(privateDir,{recursive:true,mode:0o700});
   binding={...binding,privateDir};
   const actor=await boot();
-  expect(await actor.room({op:"world.act",selection:{action:"brew"}})).toMatchObject({ok:false,reason:"unbound"});
+  // A text session cannot spend a visitor's object permission.
+  expect(await actor.world({op:"use",skill:"brew",revision:0,serial:0})).toEqual({ok:false,reason:"unbound"});
   expect(await actor.world({op:"world.view",action:"brew"})).toMatchObject({ok:false,reason:"invalid"});
   const text=await openTextWorld(home,binding.project,"msg-1",()=>actor);
   expect(text?.frame).not.toHaveProperty("offers");

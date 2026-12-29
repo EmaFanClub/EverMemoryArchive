@@ -1,4 +1,6 @@
 import {test} from 'node:test';
+import {usage,withRoom} from '../../../../packages/ema/runtime/tests/presence-fixture.mjs';
+import {pairedActor} from './paired-fixture.mjs';
 import {residentNode} from '../server/identity.mjs';
 import assert from 'node:assert/strict';
 import {EventEmitter} from 'node:events';
@@ -297,7 +299,30 @@ test('manual page requests only; a fixed read-only command, single in-flight, cu
   assert.equal(await review,null);
 });
 
-test("visit never looks like a call or message; silence, speech choice, actual display are distinct",()=>{
+test("the inspector keeps the original page's movement and caption receipts independent",t=>withRoom(async r=>{
+  Object.assign(r.view,{at:"seat",seat:"sofaInner",activity:"read",actions:["listen"]});
+  r.l.respond=async view=>{
+    await view.room("listen",{object:"visitor"},()=>{});
+    return {usage,speech:"等我看完这一页。",note:"private note"};
+  };
+  const p=await pairedActor(t,r,{present:offer=>offer.kind==="say"});
+  p.page.enter();
+  await r.tick(1);
+  await p.flush();
+  assert.deepEqual(p.offers.map(x=>x.kind),["listen","say"]);
+  const [row]=readTrajectory(r.batch(2)).rows;
+  assert.equal(row.trigger,"visit");
+  assert.equal(row.sense.visitor,"seat");
+  assert.equal(row.plan.gesture,"listen");
+  assert(row.notShown && row.displayed);
+  assert(!row.shown && !row.notDisplayed);
+  const shown=explain(row);
+  assert.match(shown.sense.join(""),/邻座/);
+  assert.match(shown.attention.join(""),/动作未呈现.*文字已完整显示/);
+  assert.doesNotMatch(JSON.stringify([row,shown]),/private note|等我看完这一页|动作已呈现/);
+}));
+
+test("an earlier visit remains readable without confusing it with a call or message",()=>{
   const r=round();
   r.trigger="visit";r.sense.contact="arrival";r.plan.action="attention";
   r.plan.focus="stay";r.recall=[];r.plan.publicLine="should-not-be-stored";

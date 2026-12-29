@@ -89,7 +89,7 @@ export function qqScreen(api,name){
     }
     if(current?.until!==d.until){
       clearTimeout(expiry);
-      expiry=setTimeout(hide,Math.min(32000,d.until-liveNow(s)*1000));
+      expiry=setTimeout(hide,d.until-liveNow(s)*1000);
     }
     const posted=current?.phase==="active"&&d.phase==="posted";
     current=d;

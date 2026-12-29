@@ -1,87 +1,80 @@
-import {test} from 'node:test';
-import assert from 'node:assert/strict';
-import {initial,liveStage,mergeHome,residentPose} from '../scene/entry.mjs';
-import {together} from '../client/together.mjs';
+import test from "node:test";
+import assert from "node:assert/strict";
+import { setImmediate as flush } from "node:timers/promises";
+import { adjacent, page } from "./page-fixture.mjs";
+import { pose, tick } from "./room-fixture.mjs";
 
-const drain=()=>new Promise(r=>setImmediate(r));
-function create(t){
-  const saved=[globalThis.document,globalThis.addEventListener,globalThis.performance,globalThis[Symbol.for('HD0.shared.books')]];
-  const state=initial();liveStage(state);
-  const keys=['document','addEventListener','performance',Symbol.for('HD0.shared.books')];
-  const hooks={},calls=[],notes=[];
-  const f={time:0,s:state,calls,notes,reads:0,status:'connecting',apply:true};
-  globalThis.performance={now:()=>f.time};
-  globalThis.document={hidden:false,addEventListener:(k,v)=>hooks[k]=v,querySelector:()=>({})};
-  globalThis.addEventListener=(k,v)=>hooks[k]=v;
-  const frame={status:'ready',activity:'reading',age:2,seq:10,
-    habitat:{v:1,at:'sofaWindow',hand:null,revision:11,layout:0,vase:false,bins:{table:[10,9,8],tray:[],night:[],sofa:[]},version:null,page:null}};
-  const api=async (key,x)=>{
-    if(key==='resident'){
-      if(x.op==='disconnect')return {status:'off'};
-      f.reads++;
-      return f.status==='ready'?frame:{status:f.status,age:0,reference:frame};
-    }
-    if(x.op!=='call')return {ok:true};
-    calls.push(x);
-    return {ok:true,cue:x.cue,revision:x.revision,id:58,focus:'glance',remaining:4800};
-  };
-  const room=together(api,x=>notes.push(x),()=>({s:state,ai:{mergeHome:(...args)=>f.apply&&mergeHome(...args),residentPose}}));
-  f.view=room.contact;
-  f.tick=async ms=>{f.time+=ms;room.tick();await drain();};
-  f.hide=()=>{document.hidden=true;hooks.visibilitychange();};
-  f.show=()=>{document.hidden=false;hooks.visibilitychange();};
-  t.after(()=>{
-    hooks.pagehide();
-    keys.forEach((key,i)=>{if(saved[i]===undefined)delete globalThis[key];else globalThis[key]=saved[i];});
-  });
-  return f;
-}
-test('cold return: only an explicit E waits; 3.2 seconds of connecting, one call with a fresh revision',async t=>{
-  const f=create(t);
-  await drain();await f.tick(240);
-  const first=f.view.call(),second=f.view.call();
-  assert(f.view.waiting);assert.match(f.notes[0],/Esc/);
-  for(let i=0;i<7;i++)await f.tick(400);
-  assert.equal(f.calls.length,0);
-  assert(f.reads>=6&&f.reads<=9);
-  f.status='ready';await f.tick(400);await f.tick(230);
-  await Promise.all([first,second]);
-  assert.deepEqual(f.calls,[{op:'call',cue:'voice',revision:11,confirm:true}]);
-  assert.equal(f.view.waiting,false);assert.equal(f.view.calling,false);
-  assert.equal(f.s.house.attention.kind,'glance');
-  const reads=f.reads;await f.tick(420);assert.equal(f.reads,reads);
+test("E while loading, waiting for connection or refocusing is not queued for the next picture", t => {
+  let live = false;
+  const p = page(t, { synced: () => live });
+  p.view.frame();
+  p.view.call();
+  assert.match(p.notes.at(-1), /没有呼唤/);
+  live = true;
+  p.view.call();
+  assert.deepEqual(p.wire, [], "the live scene has not yet been painted");
+  p.view.frame();
+  p.view.call();
+  assert.match(p.notes.at(-1), /没有自动重发/);
+  assert.equal(p.links.length, 1, "a pending handshake is not a replaced page");
+  p.links[0].connected();
+  assert.deepEqual(p.wire, []);
+  p.hide(true);
+  p.view.call();
+  p.hide(false);
+  p.view.call();
+  assert.deepEqual(p.wire, [], "resuming a tab is not a rendered frame");
+  p.watch();
+  assert.deepEqual(p.wire, []);
+  p.view.call();
+  assert.deepEqual(p.wire.map(x => x.type), ["call"]);
 });
 
-for(const mode of ['esc','hide','deadline','stage','offline','stale','deciding','blocked','deferred']){
-  test('pending E never dispatches later: '+mode,async t=>{
-    const f=create(t);
-    await drain();await f.tick(300);
-    const pending=f.view.call();
-    assert(f.view.waiting);
-    if(mode==='esc')assert(f.view.cancel());
-    else if(mode==='hide'){f.hide();f.show();}
-    else if(mode==='deadline')await f.tick(7000);
-    else if(mode==='stage')f.s.house.local=true;
-    else f.status=mode;
-    await f.tick(550);await f.tick(250);
-    assert(!f.view.waiting);
-    await pending;
-    f.status='ready';await f.tick(2300);await f.tick(300);
-    assert.equal(f.calls.length,0);
-    assert(!f.s.house.attention);
-    if(mode==='deadline')assert.match(f.notes.at(-1),/7 秒内未同步/);
-  });
-}
+test("losing the picture closes once and never replays a gaze, key or movement from a blank canvas", async t => {
+  const p = adjacent(t);
+  const visit = p.latest;
+  p.receive({ type: "offer", id: "1", kind: "glance", permit: visit.actions.glance });
+  tick(p.s, 15);
+  const late = pose(p.s).attention;
+  assert.equal(late, 1);
+  p.view.frame(false);
+  assert(p.links[0].closed && !p.s.house.attention);
+  p.view.rendered(late);
+  tick(p.s, 3, { x: 1, z: 0 });
+  p.view.frame(false);
+  p.view.call();
+  tick(p.s);
+  p.view.frame(false);
+  assert.equal(p.links.length, 1);
+  p.view.frame();
+  p.watch();
+  await flush();
+  assert.equal(p.links.length, 2);
+  assert.deepEqual(p.wire, [visit]);
+  assert.match(p.status.textContent, /仅观察/);
+});
 
-test('remote pose blocked by local activity: voice only, no false animation or later replay',async t=>{
-  const f=create(t);
-  await drain();f.apply=false;f.status='ready';
-  await f.tick(450);await f.tick(300);
-  assert.equal(f.s.house.revision,-1);assert.equal(f.calls.length,0);
-  await f.view.call();
-  assert.deepEqual(f.calls,[{op:'call',cue:'voice',revision:11,confirm:true}]);
-  assert.match(f.view.label,/不补演/);
-  f.apply=true;await f.tick(400);
-  assert.equal(f.s.house.revision,11);assert.equal(f.s.house.attention,undefined);
-  assert.equal(f.calls.length,1);
+test("a staged scene cannot call and returning to live cannot replay a pending answer or gaze", async t => {
+  const done = Promise.withResolvers();
+  let caption;
+  const p = adjacent(t, { remark(line) { caption = line; return done.promise; } });
+  const replyTo = p.view.call();
+  p.receive({ type: "offer", id: "1", kind: "say", text: "你来啦。", replyTo });
+  p.receive({ type: "offer", id: "2", kind: "glance", permit: p.latest.actions.glance });
+  assert(caption.current() && p.s.house.attention);
+  p.s.house.local = true;
+  p.view.frame();
+  p.view.call();
+  assert(caption.signal.aborted && !p.s.house.attention);
+  p.s.house.local = false;
+  p.s.rehearsal = {};
+  p.view.frame();
+  p.view.call();
+  delete p.s.rehearsal;
+  p.open();
+  done.resolve(true);
+  p.view.rendered(2);
+  await flush();
+  assert(!p.s.house.attention);
+  assert.deepEqual(p.wire.map(x => x.type), ["view", "call", "view"]);
 });

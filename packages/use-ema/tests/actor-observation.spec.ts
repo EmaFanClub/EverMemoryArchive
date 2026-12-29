@@ -20,6 +20,8 @@ import { createCompanionMicroDreamCoordinator } from "../src/services/companion-
 import { roomView } from "../src/services/room-turn.js";
 import { closeAllBudgetLedgers, getOrCreateBudgetLedgerForPersona, leisureMeter } from "../src/services/budget-ledger.js";
 import { readEpisodes, startActor } from "../../ema/runtime/actor/managed.mjs";
+import { ActorRuntime } from "../../ema/runtime/actor/service.mjs";
+import { openStudio } from "../../ema/runtime/tests/studio-peer.mjs";
 import { openScene } from "./hd0.js";
 import { actorCall, actorTools } from "./actor-tools.js";
 import { ActorActions } from "../src/services/actor-actions.js";
@@ -171,14 +173,12 @@ function fixture(missing = false, at = new Date().toISOString()) {
     expect(sent).toEqual([]);
     expect(chat().messages).toHaveLength(3);
   }
-  function openActor() {
-    const binding=actorBinding(role,"default_project","studio:chat",home)!;
+  function bindActor() {
     mkdirSync(state,{recursive:true,mode:0o700});
-    return startActor(state,binding,async()=>({speech:""}),()=>true,()=>{},
-      reason=>{throw Error(reason)},openScene,null,now=>now+600);
+    return actorBinding(role,"default_project","studio:chat",home)!;
   }
   return {owner,actions,control,room,devicePost,recipient,policies,approvals,emit,usage,tick,inbound,studio,tasks,chat,dir,cfg,events,space,grant,readers,
-    openActor,state,
+    bindActor,state,
     options,context,visit,postOnAccept,expectNoDelivery,tools,sent,alone,mode:()=>mode,created:()=>created};
 }
 
@@ -322,8 +322,9 @@ function sentContext(prompt:string) {
 }
 
 it.each([false,true])("reports only memory on the wire and updates episodes without rotating the handle, 404=%s",async missing=>{
-  const f=fixture(missing), port=await f.openActor();
-  const at=Math.trunc(Date.now()/1000);
+  const f=fixture(missing), binding=f.bindActor(), at=Math.trunc(Date.now()/1000);
+  let accepted=at-2;
+  const resident=await ActorRuntime.open(f.state,accepted,{binding,openScene,clock:()=>accepted});
   const observe=async(expected:boolean)=>{
     const result=await runObservation(f.owner,{room:f.room,event:"clock"});
     expect(/\+共join_(reading|listening)/.test(f.tasks.at(-1)!.text)).toBe(expected);
@@ -331,15 +332,20 @@ it.each([false,true])("reports only memory on the wire and updates episodes with
     expect(result.included).toContain("scene");
   };
   try {
-    await expect(port.room({op:"outcome",at:at-2,action:"read_with",status:"completed"})).resolves.toEqual({ok:true});
+    const studio=await openStudio(resident);
+    await studio.onEvent({type:"record",ticket:actorDigest("reading"),action:"read_with",status:"completed"});
     await observe(true);
     await observe(missing);
     await observe(false);
-    await expect(port.room({op:"outcome",at,action:"listen_with",status:"completed"})).resolves.toEqual({ok:true});
+    accepted=at;
+    await studio.onEvent({type:"record",ticket:actorDigest("listening"),action:"listen_with",status:"completed"});
+    expect(readEpisodes(f.state,binding,at*1000)?.events).toMatchObject([
+      {action:"join_reading",at:(at-2)*1000}, {action:"join_listening",at:at*1000},
+    ]);
     await observe(true);
     expect(f.tasks.at(-1)!.text).toContain("+共join_listening");
     expect(f.created()).toBe(missing?2:1);
-  } finally { await port.close(); }
+  } finally { await resident.close(); }
 });
 
 it("fits a late device ACK under the host allocation and under an explicit smaller ceiling",async()=>{
@@ -349,13 +355,16 @@ it("fits a late device ACK under the host allocation and under an explicit small
   await f.inbound();
   expect(f.chat().actorSession?.late).toEqual([3,4]);
   f.control.body={...f.grant,at:now,events:Array.from({length:20},()=>({at:now,kind:"activity",text:"读".repeat(107)}))};
-  const port=await f.openActor();
+  const binding=f.bindActor(), accepted=Math.trunc(now/1000);
+  const resident=await ActorRuntime.open(f.state,accepted,{binding,openScene,clock:()=>accepted});
   try {
+    const studio=await openStudio(resident);
     for(let i=0;i<4;i++) {
-      await expect(port.room({op:"outcome",at:Math.trunc(now/1000),action:"listen_with",status:"completed",
-        ticket:actorDigest(String(i))})).resolves.toEqual({ok:true});
+      await studio.onEvent({type:"record",action:"listen_with",status:"completed",
+        ticket:actorDigest(String(i))});
     }
-  } finally { await port.close(); }
+    expect(readEpisodes(f.state,binding,now)?.events.map(e=>e.at)).toEqual(Array(4).fill(accepted*1000));
+  } finally { await resident.close(); }
   const full=assembleActorTurn(f.owner.role,"default_project","clock",now,{root:home,log:f.chat(),snapshot:f.owner.actors.snapshot})!;
   const tight=full.refit(8200,f.chat().actorSession);
   expect(tight?.context).toContain(words);
@@ -1654,7 +1663,7 @@ it("ignores shell and MCP-shaped SSE receipts even with a current destination",a
 
 it("speaks during a Room visit only through its live post, not from the final thought",async()=>{
   const f=fixture(), line="这边坐。";
-  const visit=()=>runObservation(f.owner,{room:f.room,event:"presence",contact:"room"});
+  const visit=()=>runObservation(f.owner,{room:f.room,event:"presence",addressed:true});
   f.control.reply="我想留她一起喝杯茶。";
   expect((await visit()).speech).toBe("");
   const first=f.tools().to;
@@ -1691,7 +1700,7 @@ it("keeps a local visitor and a device recipient distinct in the same observatio
     expect(await t.post([spoken],local)).toMatchObject({stage:"queued"});
     expect(await t.post([remote],computer)).toMatchObject({stage:"queued"});
   };
-  const result=await runObservation(f.owner,{room:f.room,event:"presence",contact:"room",
+  const result=await runObservation(f.owner,{room:f.room,event:"presence",addressed:true,
     recipient:f.recipient("手机","电脑")});
   expect(result.speech).toBe(spoken);
   expect(f.devicePost).toHaveBeenCalledExactlyOnceWith("电脑",remote);
@@ -1753,7 +1762,7 @@ function liveRoom() {
   writeFileSync(f.cfg.configPath,'\n[model.personas.resident]\nprovider="custom"\nmodel_id="offline"\n',{flag:"a"});
   const routes=createUseEmaRoutes({dataRoot:home,actors:f.owner.actors});
   const room=roomView({v:2,seat:"sofa",activity:"read",fish:"away",phase:"solo",doing:"cook",
-    actions:["nod","break_activity"],awareness:{activity:"working",near:"near",recent:["near","read"]}})!;
+    actions:["nod","break_activity"],awareness:{activity:"working",near:"near"}})!;
   const request=(op="send")=>routes.request("/persona/chat/receipt?stream=1",{
     method:"POST",headers:{"content-type":"application/octet-stream"},
     body:JSON.stringify({id,projectId:"default_project",turnId,op,message:"probe",room}),
@@ -1765,7 +1774,7 @@ function liveRoom() {
 it("hands the first motor to the paired Room before a silent task finishes; a late focus is not a second motor",async()=>{
   const {f,routes,room,turnId,receipt}=liveRoom();
   const world=new WorldProcess(), bind=vi.spyOn(world,"bindRoom");
-  const port={watch:()=>()=>{},room:async()=>({})};
+  const port={watch:()=>()=>{},open:vi.fn()};
   const pair=new RoomProcess(world,id=>pairedRoom(id,{port:()=>port},routes));
   const gate=Promise.withResolvers<void>();
   try {
@@ -1848,7 +1857,8 @@ it.each(["revoke","reset"])("rechecks the live Room claim before hand-off (%s)",
 });
 
 it("lets a private Studio task see a real HD0 receipt before finishing, even without a spoken line",async()=>{
-  const f=fixture(), port=await f.openActor();
+  const f=fixture(), port=await startActor(f.state,f.bindActor(),async()=>({speech:""}),()=>true,()=>{},
+    reason=>{throw Error(reason)},openScene,null,now=>now+600);
   try {
     const actors={...f.owner.actors,port:()=>port,status:()=>({state:"online" as const})};
     const send=()=>sendPersonaChatMessage(id,"我在这儿",undefined,f.dir,{...f.options,runtime:{dataRoot:home,actors}});
@@ -1943,7 +1953,7 @@ it.each(["scene","chat","nop"])("keeps %s private across a resumed observation",
     expect(await t.post([line],t.target(/在房间里说话/))).toMatchObject({stage:"rejected"});
     expect(await t.post([line],t.target(/手机/))).toMatchObject({stage:"rejected"});
   };
-  const answer=await runObservation(f.owner,{room:f.room,event:"presence",contact:"room",
+  const answer=await runObservation(f.owner,{room:f.room,event:"presence",addressed:true,
     recipient:f.recipient("手机")});
   expect(f.tasks[1].session).toBe("live");
   expect(f.tasks[1].text.includes(line)).toBe(kind==="scene");

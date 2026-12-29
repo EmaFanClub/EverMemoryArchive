@@ -11,7 +11,7 @@ import { publishedInstance } from "./persona-store.js";
 
 type Plan = NonNullable<ReturnType<typeof prepareMicroDream>>;
 type Request = (limit:AbortSignal, validate:()=>void, trigger:Trigger, direct?:Direct)=>MemoryReader;
-type Forecast = {handle?:string; until?:number; audience?:ActorAudience; peer?:string};
+type Forecast = {handle?:string; audience?:ActorAudience; peer?:string};
 type Selection = {input?:string; positions:number[]; local?:Forecast};
 type Picks = ReturnType<typeof localRecollection>;
 type Lookup = {dream:Picks; warm?:Picks; consumed?:Selection; older?:boolean};
@@ -82,7 +82,6 @@ export class MemoryReaders {
       let positions:number[];
       if (job.local) {
         await setImmediate(undefined,{signal});
-        if (job.local.until!==undefined && Date.now()>=job.local.until) return;
         validate();
         positions=job.positions();
       } else {
@@ -232,8 +231,7 @@ function local(slot:MemoryReaders, source:Evidence, visible:number, letter:Retur
   slot.next=slot.ready=undefined;
   const dream=letter.text ? localRecollection(source,letter,visible) : undefined;
   const focus=letter.text ? letter : cue;
-  if (!focus || !ready || !previous || !bound?.handle || previous.handle!==bound.handle ||
-      previous.until!==undefined && source.now>=previous.until) return {dream};
+  if (!focus || !ready || !previous || !bound?.handle || previous.handle!==bound.handle) return {dream};
   const route=previous.audience, now=source.audience;
   if (previous.peer && previous.peer!==peer) return {dream};
   if (route && (route.world!==now?.world || route.channel!==now.channel || route.scope!==now.scope)) return {dream};
@@ -249,7 +247,7 @@ function local(slot:MemoryReaders, source:Evidence, visible:number, letter:Retur
 
 function reader(readers:MemoryReaders, directory:string, request?:Request, actor?:string) {
   return async (source:Evidence, batch:readonly EmaInput[], visible:number, bound:ActorSession|undefined,
-    validate:()=>void, signal?:AbortSignal, direct?:Direct, cue?:string, associationUntil?:number) => {
+    validate:()=>void, signal?:AbortSignal, direct?:Direct, cue?:string) => {
     if (actor && source.actor!==actor) return;
     const slot=readers.slot(directory,bound);
     if (!slot) return;
@@ -269,7 +267,7 @@ function reader(readers:MemoryReaders, directory:string, request?:Request, actor
         if (!plan) return;
         job={...key,plan,request,trigger:letter?"user_request":"background_dream"};
       } else {
-        const local={audience,peer,handle:actorSession?.handle,until:associationUntil};
+        const local={audience,peer,handle:actorSession?.handle};
         job={...key,local,trigger:"background_dream",
           positions:()=>localRecollection(log,hint,count())?.picks.map(p=>p.index)??[]};
       }

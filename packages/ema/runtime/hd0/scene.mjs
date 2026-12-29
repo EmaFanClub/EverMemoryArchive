@@ -2,7 +2,7 @@ import { lstatSync } from "node:fs";
 import { join } from "node:path";
 import { Book, Room, chapter, isChapter, habitat as h } from "./reading.mjs";
 import { sharedTea } from "../../src/worlds/resident.ts";
-import { key, read, record, reject } from "../io.mjs";
+import { exact, key, read, record, reject } from "../io.mjs";
 import * as d from "./dwelling.mjs";
 import * as home from "./home.mjs";
 import * as activity from "./activity.mjs";
@@ -142,12 +142,9 @@ export class Scene {
     };
   }
 
-  moveBook(req) {
-    this.habitat=h.relocate(this.habitat,req,this.catalog);
-    return this.habitat.layout;
-  }
-
   seat(req,now) {
+    if (!exact(req,["id","revision","seat","kind"]) || !["sofaWindow","sofaInner"].includes(req.seat) ||
+        !["read","listen","sit","tea"].includes(req.kind)) return reject("invalid");
     if (this.dwelling.current || this.habitat.hand !== null) return reject("busy");
     if (req.revision !== this.habitat.revision) return reject("stale");
     if (req.seat !== this.habitat.at) {
@@ -166,27 +163,22 @@ export class Scene {
     const {op,req,key}=input;
     // Room confirmations may predate a device opening at the same revision.
     // A visitor still owns their serving; the resident cannot move for them.
-    if ((op==="seat" || op==="house" || op==="respond") && device.busy(device.project(this,now*1000,input.held)))
+    if ((op==="seat" || op==="activate") && device.busy(device.project(this,now*1000,input.held)))
       return reject("busy");
     switch (op) {
       case "sense": return;
-      case "moveBook": return this.moveBook(req);
       case "room":
         if (d.stale(this,req.revision,input.serial)) return reject("stale");
         return home.inspect(this,now,req,{held:input.held});
       case "view": return home.observe(this,now,input.held,req);
       case "select": return home.act(this,input,now,clock);
       case "seat": return this.seat(req,now);
-      case "serve": return d.serve(this,req,now);
-      case "house": return d.studio(this,req,now,key);
+      case "use": return exact(req,["move"]) ? h.relocate(this,req.move) : d.use(this,req,now);
+      case "activate": return d.activate(this,req,now,key);
       case "medium": return device.handle(this,req,now,input.revision);
       case "perform":
         if (d.stale(this,req.revision,input.serial)) return reject("stale");
         return activity.perform(this,req,now,key,clock);
-      case "respond":
-        if (d.stale(this,req.revision,input.serial) ||
-            !d.canRespond(this,req.action,now,req.rows)) return reject("stale");
-        return {ok:true,execution:d.begin(this,req.action,now,undefined,{origin:"ambient",key})};
       default: throw Error("unknown HD0 operation");
     }
   }

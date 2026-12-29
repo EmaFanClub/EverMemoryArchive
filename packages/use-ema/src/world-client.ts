@@ -2,6 +2,8 @@ import type { ChildProcess } from "node:child_process";
 import type { IncomingMessage } from "node:http";
 import type { Socket } from "node:net";
 import { SimpleEmaRouter, type ContextHandle, type EmaInput, type ResponseAction } from "@prism-shadow/EverMemoryArchive";
+import type { RoomSession } from "../../ema/runtime/actor/managed.mjs";
+import { roomEvent } from "../../ema/runtime/actor/protocol.mjs";
 import type { CompanionRuntime } from "./services/companion-runtime.js";
 import { ownChild, type BoundRoom } from "./children.js";
 import type { RoomMotion } from "./services/room-turn.js";
@@ -22,10 +24,10 @@ export type WorldClient = Pick<WorldProcess, "router" | "mounted" | "inspect" | 
 // Windows may emit only exit. A late second signal must not detach a replacement Room.
 function onOffline(child: ChildProcess, release: () => void) {
   const close = () => {
-    child.off("disconnect", close).off("exit", close);
+    child.off("disconnect", close).off("exit", close).off("error", close);
     release();
   };
-  child.once("disconnect", close).once("exit", close);
+  child.once("disconnect", close).once("exit", close).once("error", close);
   if (!child.connected) close();
 }
 
@@ -154,13 +156,86 @@ export class WorldProcess {
 
   /** One channel for the paired viewer. The two grants are independent. */
   bindRoom(child: ChildProcess, installation?: string, actor?: BoundRoom) {
-    const send=connect<{project(frame:object):void; motion(turnId:string,m:RoomMotion,nonce:string):boolean}>(child, {
+    // The paired server assigns client on open; a browser frame never supplies it.
+    // The map belongs to this fork. An undefined entry is still opening.
+    const sessions = new Map<string, RoomSession | undefined>();
+    function leave(client: string, reason?: string) {
+      const session = sessions.get(client);
+      sessions.delete(client);
+      session?.close(reason);
+    }
+    function disconnect(client: string, reason?: string) {
+      if (!sessions.has(client)) return;
+      leave(client, reason);
+      void send("deliver", client, null, reason).catch(() => {});
+    }
+
+    // One public source per fork, acquired only while it has viewers.
+    type Feed = { id: number; cancel?: () => void };
+    let feed: Feed | undefined;
+    function unwatch(current: Feed) {
+      if (feed!==current) return;
+      feed=undefined;
+      current.cancel?.();
+    }
+    const send=connect<{
+      project(id:number,frame:object):void;
+      deliver(client:string, frame:object|null, reason?:string):void;
+      motion(turnId:string,m:RoomMotion,nonce:string):boolean;
+    }>(child, {
       ...(installation && {
         read: () => this.call("reality", installation),
         request: (fields: string[]) => this.call("reality", installation, fields),
       }),
       ...(actor && {
-        signal:actor.room,
+        watch(id:number) {
+          if (!child.connected || !Number.isSafeInteger(id) || feed) throw Error("Room unavailable");
+          const current:Feed=feed={id};
+          // A retired actor cannot be rebound by the old fork. A normal
+          // last-viewer cancellation releases only the projection.
+          const retired=()=>{ if (feed===current && child.connected) child.disconnect(); };
+          try {
+            current.cancel=actor.watch(frame=>{
+              if (feed!==current) return;
+              if (frame===null) return retired();
+              void send("project",id,frame).catch(retired);
+            });
+            if (feed!==current) current.cancel();
+          } catch (error) {
+            retired();
+            throw error;
+          }
+        },
+        unwatch(id:number) {
+          if (feed && feed.id===id) unwatch(feed);
+        },
+        async open(client: string) {
+          if (!child.connected || sessions.has(client)) throw Error("Room unavailable");
+          sessions.set(client, undefined);
+          try {
+            const session = await actor.open({
+              client,
+              send(frame) {
+                if (!sessions.has(client) || !child.connected) return false;
+                void send("deliver", client, frame).catch(() => disconnect(client));
+                return true;
+              },
+              close: reason => disconnect(client, reason),
+            });
+            if (sessions.has(client)) sessions.set(client, session);
+            else session.close();
+          } catch (error) {
+            sessions.delete(client);
+            throw error;
+          }
+        },
+        event(client: string, frame: object) {
+          const session = sessions.get(client);
+          if (!session) return false;
+          roomEvent(session, frame, () => disconnect(client));
+          return sessions.has(client);
+        },
+        leave,
         // A receipt id can be retried. This nonce belongs to one open call on this fork.
         chat:(words,scene,id,lookup,nonce):Promise<unknown> => actor.chat(words,scene,id,lookup,
           !lookup && typeof nonce==="string" && nonce.length===36 ? motion=>{
@@ -168,12 +243,9 @@ export class WorldProcess {
           } : undefined),
       }),
     });
-    const unwatch=actor?.watch(frame=>{
-      if (frame===null) { if (child.connected) child.disconnect(); return; }
-      void send("project",frame).catch(()=>{});
-    });
     onOffline(child, () => {
-      unwatch?.();
+      for (const client of sessions.keys()) leave(client);
+      if (feed) unwatch(feed);
       if (installation) void this.call("leaveRoom").catch(() => {});
     });
   }

@@ -92,7 +92,8 @@ test("cover click never reads another volume: preserve ID zero, stack order and 
   const {point,s,stage}=setup(),cam=lens([0,.7,7],[0,.7,-2]);
   const group=new T.Group();group.name="HD0.shelves";stage.add(group);
   const mesh=box(group,"cover"),access=Symbol.for("HD0.shared.books"),old=globalThis[access],writes=[];
-  globalThis[access]=(...a)=>writes.push(a);t.after(()=>{globalThis[access]=old});
+  globalThis[access]=Object.assign((...a)=>writes.push(a),{writable:page=>page===s});
+  t.after(()=>{globalThis[access]=old});
   mesh.userData.shelf=0;
   const card=point(cam,[0,.7,-2]);
   assert(card.wheel);

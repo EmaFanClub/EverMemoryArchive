@@ -1,18 +1,16 @@
 import { residentIdentity } from "./server/identity.mjs";
 import { installedHome } from "./server/penguin.mjs";
 import { readPartner } from "./server/partner.mjs";
-import { arrivals } from "./server/room-arrival.mjs";
 import { voiceBridge } from "./server/voice.mjs";
 import { studioBridge, studioResponse } from "./server/studio.mjs";
-import { outcomeBroker } from "./server/outcomes.mjs";
-import { contactBridge } from "./server/contact.mjs";
-import { deferredCallRevision, hd0ReportRevision } from "../../../packages/ema/src/worlds/hd0-view.ts";
+import { remoteRoom } from "./server/contact.mjs";
+import { createEncounterLinkServer } from "./server/encounter-link.mjs";
+import { pairedRoom } from "./server/paired.mjs";
 import { trajectoryReader } from "./server/trajectory.mjs";
-import {houseBroker} from "./server/household.mjs";
-import { residentCommand, residentReader, bookWriter } from "./server/resident.mjs";
-import { actorLink, openReality, roomReality, skyForPresence } from "./server/real-world.mjs";
+import { residentCommand, residentSource } from "./server/resident.mjs";
+import { actorLink, openReality, roomReality, skyForEncounter } from "./server/real-world.mjs";
 import { createServer } from "node:http";
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import {
   createReadStream as stream,
   readFileSync,
@@ -146,8 +144,7 @@ const binding = args.binding ? loadBinding(resolve(args.binding)) : null;
 if (args.binding && !binding) throw Error("Invalid local chat binding");
 const actor=local ? actorLink() : undefined;
 const reality = openReality(args["real-world"],actor?.call);
-const exchange=actor?.signal;
-const observer = resident ? residentReader(host,{monitor:together,subscribe:actor?.subscribe}) : null;
+const subscribe = resident ? residentSource(host, { monitor: together, subscribe: actor?.subscribe }) : null;
 // Only a remote visit keeps its endpoint while the browser is idle.
 // Its private endpoint is local to this installation, not part of the room or its assets.
 function readVisit(file) {
@@ -159,16 +156,20 @@ function readVisit(file) {
 }
 const visit = visitFile ? readVisit(visitFile) : null;
 const voice = args["studio-chat"] && !local ? voiceBridge(host) : null;
-const seats = arrivals();
+// Detached text may be sent without a live page. It cannot mint a paid
+// voice ticket for a browser-supplied identity.
+const textOnly = randomUUID();
 const studio = args["studio-chat"] ? studioBridge(host, {
-  register: voice?.register,
+  register: (client, id, source) => client !== textOnly && voice?.register(client, id, source),
   exchange:actor?.chat,
 }) : null;
-const attention = together ? contactBridge(host,{exchange}) : null;
-const outcomes=reportOutcomes?outcomeBroker(host,{bridge:contactBridge(host,{exchange})}):null;
-const household = objects ? houseBroker(observer,attention,Date.now,{ambient}) : null;
+const transport = together ? (actor ?? remoteRoom(host)) : null;
+const paired = transport && pairedRoom({
+  transport, voice, objects, affection, noticeVisit, ambient, lifeLink, reportOutcomes,
+  sky: skyLink ? () => skyForEncounter(reality) : undefined,
+});
+const encounter = resident ? createEncounterLinkServer({ subscribe, ...paired }) : null;
 const readHistory = together && !local ? trajectoryReader(host) : null;
-const writeBook = together ? bookWriter(host,{exchange}) : null;
 const base = "/" + (visit?.key ?? randomBytes(21).toString("hex")) + "/";
 const body = Object.create(null);
 let lastSeen = Date.now(),
@@ -277,7 +278,7 @@ const server = createServer(async (req, res) => {
       if (Object.hasOwn(body, key)) return done(200, body[key], mime);
       const compiled = publisher.get(path);
       if (compiled && together && key==="index.html") {
-        const html=compiled.toString().replace('<html lang="zh-CN"', studio ? '<html data-together data-studio-chat lang="zh-CN"'+(outcomes?' data-outcomes':'')+(objects?' data-world-actions':'')+(affection?' data-affection':'')+(noticeVisit?' data-visit':'')+(ambient?' data-attune':'')+(skyLink?' data-sky-link':'')+(lifeLink?' data-life-link':'')+' data-shell="'+shellKey()+'"' : '<html data-together lang="zh-CN"')
+        const html=compiled.toString().replace('<html lang="zh-CN"', studio ? '<html data-together data-studio-chat lang="zh-CN"'+(reportOutcomes?' data-outcomes':'')+(objects?' data-world-actions':'')+(affection?' data-affection':'')+(noticeVisit?' data-visit':'')+(ambient?' data-attune':'')+(skyLink?' data-sky-link':'')+(lifeLink?' data-life-link':'')+' data-shell="'+shellKey()+'"' : '<html data-together lang="zh-CN"')
           .replace('夜雨 · Astra 的房间','鱼鱼在家 · 一起生活')
           .replace('SNOW &nbsp; × &nbsp; ASTRA','鱼鱼 &nbsp; · &nbsp; 同住')
           .replace('<b>Astra</b>','<b>鱼鱼</b>').replace('看向 Astra','看向鱼鱼').replace('E 呼唤 Astra','E 呼唤鱼鱼');
@@ -311,77 +312,39 @@ const server = createServer(async (req, res) => {
     req.setEncoding("utf8");
     for await (const b of req) {
       buf += b;
-      if (buf.length > (key==="studio-view"&&studio ? 192000 : key==="studio-chat"&&studio ? 16384 : 2600)) return done(413, {});
+      if (buf.length > (key==="studio-view"&&studio ? 192000 : key==="studio-chat"&&studio ? 16384 : key==="encounter"&&encounter ? 65536 : 2600)) return done(413, {});
     }
     const x = JSON.parse(buf),
-      client = x.client;
+      client = x?.client;
     if (typeof client !== "string" || !/^[0-9a-f-]{36}$/.test(client)) return done(400, {});
-    if (key === "studio-voice") {
-      if (!voice || res.destroyed) return done(404, {});
-      const audio = await voice.take(x);
-      return audio ? done(200, audio, "audio/mpeg") : done(422, { ok: false });
+    // Both entry paths have already been authenticated above. Keep that
+    // identity local, and never treat a browser-supplied tab label as a grant.
+    const principal = embedded ? req.url.slice(1,49) : base;
+    if (key === "encounter") {
+      if (!encounter || res.destroyed) return done(404, {});
+      return await encounter.handle(x, { req, res, principal });
+    }
+    if (["studio-chat","studio-voice","studio-view"].includes(key)) {
+      if (!studio || res.destroyed) return done(404, {});
+      const { stream, ...message } = x;
+      const page = encounter.page({ principal, client, stream });
+      message.client = page?.client ?? textOnly;
+      if (key === "studio-chat") {
+        // A spectator may supply its public view. Only Studio admitting a new
+        // live turn can claim the private link, never a lookup or rejected send.
+        return await studioResponse(message, { studio, affection, objects, observer: page }, req, res);
+      }
+      if (key === "studio-voice") {
+        if (!voice || !page) return done(404, {});
+        const audio = await voice.take(message);
+        if (!page.client) return done(403, {});
+        return audio ? done(200, audio, "audio/mpeg") : done(422, { ok: false });
+      }
+      return page?.peer ? done(200, studio.view(message)) : done(403, {});
     }
     if(key==="qq-screen")return lifeLink&&studio&&!res.destroyed?done(200,await studio.screen(x)):done(404,{});
     if(key==="studio-history")return embedded&&studio&&!res.destroyed?done(200,await studio.history(x)):done(404,{});
-    if(key==="studio-view")return studio&&attention&&!res.destroyed?done(200,studio.view(x)):done(404,{});
     if(key==="studio-receipt")return studio?done(200,await studio.lookup(x)):done(404,{});
-    if (key === "studio-chat") {
-      if (!studio) return done(404, {});
-      return await studioResponse(x,{studio,observer,affection,objects,seats,household,outcomes},req,res);
-    }
-    if (key === "action-outcome") {
-      if(!outcomes)return done(404,{});
-      return done(200,{ok:outcomes.receive(x)});
-    }
-    if(key==="house-use"){
-      if(!household||!studio)return done(404,{});
-      return done(200,await household.serve(x));
-    }
-    if(key==="house-confirm"){
-      if(!household||!studio||Object.keys(x).some(k=>!["client","id"].includes(k)))return done(404,{});
-      return done(200,await household.confirm(x));
-    }
-    if (key === "room-arrival") {
-      if (!studio || !attention) return done(404,{});
-      const packet=seats.consume(x,observer.read(client));
-      if (!packet) return done(200,{ok:false,reason:"stale"});
-      return done(200,await attention.send(client,packet));
-    }
-    if (key === "contact") {
-      if (!attention || x.op==="seated" || x.op==="serve" || x.op==="house") return done(404,{});
-      if (x.op==="visit" && !noticeVisit) return done(404,{});
-      if ((!ambient && "ambient" in x) || (!lifeLink && (x.cue==="room" || x.depart)))
-        return done(200,{ok:false,reason:"invalid"});
-      const presence=x.op==="call"||x.op==="near"||x.op==="visit";
-      const report=presence||x.op==="gone" ? observer.contact(x) : null;
-      if(report===undefined)return done(200,{ok:false,reason:"stale"});
-      delete x.viewer;
-      delete x.order;
-      // An unseen declaration may have withdrawn sharing. Only an explicit
-      // departure can tell the resident the visitor is away.
-      if(report?.gap||x.op==="gone"){
-        const reset=await attention.send(client,presence?{op:"gone",revision:x.revision}:x);
-        if(!reset.ok)return done(200,reset);
-        report.cleared?.();
-        if(!presence)return done(200,reset);
-      }
-      if (presence) {
-        const frame=report.frame();
-        const voice=x.op==="call" && x.confirm===true && x.cue==="voice";
-        const revision=x.op==="near" ? hd0ReportRevision(frame) :
-          frame.status==="ready" ? frame.habitat?.revision : voice ? deferredCallRevision(frame) : undefined;
-        if (!Number.isSafeInteger(revision) || revision!==x.revision)
-          return done(200,{ok:false,reason:"stale"});
-      }
-      if(!affection)delete x.touch;
-      if(!objects)delete x.localV2;
-      const result = await attention.send(client,x,skyLink?()=>skyForPresence(reality):undefined,report?.live);
-      if(result.ok&&(result.skill||result.touch))
-        outcomes?.remember(client,"resident",result.id,result.skill??result.touch,false);
-      if (result.remark && voice?.register(client, "attention:" + result.id, { remark: result.remark }))
-        result.voice = true;
-      return done(200,result);
-    }
     if (key === "trajectory") {
       if (!readHistory) return done(404,{});
       if(x.op==="inbox"){
@@ -402,22 +365,8 @@ const server = createServer(async (req, res) => {
       const page=await readHistory(x.before);
       return page ? done(200,page) : done(503,{});
     }
-    if (observer) {
-      if (key === "resident") {
-        if(x.op!=="read"&&x.op!=="disconnect")return done(400,{});
-        if(together&&x.op==="read"&&x.follow===true){
-          if(!Number.isSafeInteger(x.after)||x.after< -1)return done(400,{});
-          return done(200,await observer.follow(client,x.after));
-        }
-        return done(200,observer.read(client,x.op,together?x:undefined));
-      }
-      if (key==="book-move" && writeBook && x.op==="place" && x.confirm===true) {
-        return done(200,await writeBook(x.move,observer.read(client)));
-      }
-      if (key !== "reality" || (x.op !== "read" && !(embedded && reality && x.op === "request")))
-        return done(403,{});
-    }
-    if (key === "resident") return done(404,{});
+    if (resident && (key !== "reality" || (x.op !== "read" && !(embedded && reality && x.op === "request"))))
+      return done(403,{});
     if (key === "reality") return done(200, await roomReality(reality, x));
     if (key === "mark" && x.confirm === true) {
       mark(x.sample);
@@ -519,9 +468,8 @@ function stop() {
   detach();
   voice?.close();
   studio?.close();
-  outcomes?.close();
-  attention?.close();
-  observer?.close();
+  encounter?.close();
+  transport?.close?.();
   server.close();
   server.closeAllConnections();
 }
@@ -530,10 +478,12 @@ process.once("SIGTERM", stop);
 setInterval(() => {
   if (!opening && !connecting) {
     if (link && Date.now() - lease > 130000) detach();
+    // A quiet page is still connected; it owes the service no polling.
+    if (encounter?.size) lastSeen = Date.now();
     if (Date.now() - lastSeen > 155000) {
       if (local || !visit) return stop();
-      // residentReader independently expires the SSH lease. Keep only the
-      // loopback listener; rebuild the heavy binary responses on demand.
+      // The last page closes the source. Keep only the loopback listener;
+      // rebuild the heavy binary responses on demand.
       delete body["room.bin"];
       delete body["snow.bin"];
     }

@@ -1,23 +1,22 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {setImmediate as flush} from 'node:timers/promises';
-import {readFrame,residentCommand,physicalFrame} from '../server/resident.mjs';
-import {arrivals} from '../server/room-arrival.mjs';
+import {readFrame,residentCommand,residentSource} from '../server/resident.mjs';
+import {studioGrants} from '../server/studio-grants.mjs';
 import {createTrace,stamp} from '../client/room-log.mjs';
 import {together} from '../client/together.mjs';
 import * as ai from '../scene/entry.mjs';
-import {contactBridge} from '../server/contact.mjs';
-import {houseBroker} from '../server/household.mjs';
-import {withRoom,T,attention} from '../../../../packages/ema/runtime/tests/presence-fixture.mjs';
-import {watch} from '../../../../packages/ema/runtime/tests/fixture.mjs';
-import {reduceFrame} from '../../../../packages/ema/runtime/hd0/frame.mjs';
-import {hd0ReportRevision} from '../../../../packages/ema/src/worlds/hd0-view.ts';
+import {randomUUID} from 'node:crypto';
+import {browser, channel} from './page-fixture.mjs';
+import {tick, until, send, reply} from './room-fixture.mjs';
 
-const habitat=()=>({v:1,at:'sofaWindow',hand:null,version:null,page:null,revision:1,layout:0,
+const habitat=()=>({v:1,at:'sofaWindow',hand:null,version:null,page:null,revision:1,layout:0,spines:11,
   bins:{tray:[],table:[10,9,8],night:[2],sofa:[]},vase:false});
-const idle=()=>({status:'ready',activity:'resting',age:0,seq:20,auth:false,habitat:habitat(),
+const home=()=>({v:1,rev:9,active:null,available:[],
+  state:[0,0,0,0,2,0],plants:[[0,87],[5,3],[80,50],[15,31]]});
+const idle=()=>({status:'ready',activity:'resting',age:0,seq:20,auth:false,habitat:habitat(),home:home(),
   timing:{at:1797581950,since:1797573934,next:1797581956,untilEnd:false}});
-const failure=()=>({status:'deferred',activity:null,reference:{activity:'resting',habitat:habitat()},age:3,
+const failure=()=>({status:'deferred',activity:'resting',habitat:habitat(),age:3,
   seq:22,auth:false,timing:{at:1797582000,since:1797573934,next:1797582300,untilEnd:false,fault:'timeout'}});
 const project=x=>({...readFrame(x,true).value,age:x.age});
 test('a bounded clock only for the operator, never a raw error, budget, model text or private thought',()=>{
@@ -26,32 +25,38 @@ test('a bounded clock only for the operator, never a raw error, budget, model te
   assert.deepEqual(ordinary,{status:'deferred'});
   const cmd=residentCommand('test',{monitor:true}).at(-1);
   assert(!/resume\.json|memo|history|lingering|onMind|budget|sight|last_call/.test(cmd));
-  f.timing.fault='private';f.timing.memo='private';f.reference.habitat.txt='private';
-  f.history=['private'];f.sight={note:'private'};f.reference.budget='private';
+  f.timing.fault='private';f.timing.memo='private';f.habitat.txt='private';
+  f.history=['private'];f.sight={note:'private'};f.budget='private';
   const p=project(f);
   assert(!JSON.stringify(p).includes('private'));
-  assert.equal(p.status,'deferred');assert(!p.activity&&!p.habitat);
+  assert.equal(p.status,'deferred');
+  assert.equal(p.activity,'resting');
+  assert.equal(p.habitat.at,'sofaWindow');
+  assert.equal(p.habitat.spines,undefined);
+  assert(!p.home);
   assert.equal(p.timing.seq,22);
   f.timing.next=NaN;assert(!project(f).timing);
-  f.reference.habitat.bins.sofa=[2];assert(!project(f).reference);
+  f.habitat.bins.sofa=[2];assert.equal(readFrame(f,true),null);
   assert.equal(stamp(1797582300),'16:25:00');
 });
-test('observed timeout is not an extra rest decision; countdown uses producer time and snapshot age',()=>{
-  let clock=90000;
+test('observed timeout is not an extra rest decision; countdown uses producer time and snapshot age',t=>{
+  let clock=90000,push;
   const trace=createTrace(()=>clock);
-  trace.receive(project(idle()));
-  trace.receive({...project(failure()),status:'deciding',timing:null});
+  const watch=residentSource('@actor',{monitor:true,subscribe(send){push=send;return ()=>{};}});
+  t.after(watch(trace.receive));
+  push(idle());
+  push({...idle(),seq:21,status:'deciding',timing:null});
   trace.receive({status:'stale'});
   assert(!trace.facts().schedule);
   const f=failure();
-  trace.receive(project(f));
+  push(f);
   clock+=5000;
   assert.match(trace.facts().health,/超时.*timeout/);
   assert.match(trace.facts().formal,/上次状态.*靠窗/);
   assert.match(trace.facts().schedule,/重试 16:25:00.*4分52秒/);
   assert(!trace.events().some(e=>e.type==='revision'));
   const fresh=idle();fresh.seq=23;fresh.habitat.revision=2;
-  trace.receive(project(fresh));trace.receive(project(fresh));trace.receive(project(f));
+  push(fresh);push(fresh);push(f);
   assert.equal(trace.events().filter(e=>e.type==='revision').length,1);
   assert.equal(trace.facts().code,'ready');
 });
@@ -70,213 +75,333 @@ test('shelf and reader: compare official vs staged, not a claim of awareness; st
   trace.clear();assert.equal(trace.events().length,0);
   assert(!trace.report(player,2).includes('床头柜'));
 });
-async function openWatch(t,frame,entry,onRemark) {
-  const books=Symbol.for('HD0.shared.books'),listeners={},sent=[],notes=[],label={},contacts=[];
-  const old=['document','addEventListener','performance',books].map(k=>[k,globalThis[k]]);
-  t.after(()=>{
-    for(const [k,v] of old) {
-      if(v===undefined)delete globalThis[k];else globalThis[k]=v;
-    }
-  });
-  const s=ai.initial();
+function openWatch(t, frame, interactive = false, share = false) {
+  const flags = ['data-together'];
+  if (interactive) flags.push('data-studio-chat', 'data-visit');
+  if (share) flags.push('data-attune', 'data-life-link');
+  const tab = browser(t, flags);
+  const {links, wire, connect} = channel();
+  const books = Symbol.for('HD0.shared.books'), original = globalThis[books];
+  const label = {}, button = {}, notes = [], lines = [];
+  const find = tab.document.querySelector;
+  tab.document.querySelector = q => q === 'header .id small' ? label : q === '#call' ? button : find(q) ?? {};
+  const s = ai.initial(), live = {s, ai};
   ai.liveStage(s);
-  let clock=12000;
-  const add=(k,f)=>{listeners[k]=f;};
-  globalThis.performance={now:()=>clock};
-  globalThis.addEventListener=add;
-  globalThis.document={hidden:false,querySelector:q=>q==='header .id small'?label:{},addEventListener:add};
-  const view=together(async(name,p)=>{
-    sent.push([name,p.op]);
-    if(name==='contact')contacts.push(p);
-    if(typeof frame==='function')return frame(name,p);
-    return name==='room-arrival'?{ok:true}:frame;
-  },m=>notes.push(m),()=>({s,ai}),onRemark,entry);
-  const tick=ms=>{clock+=ms;view.tick();};
-  await flush();
-  tick(0);
-  const checkReadOnly=async()=>{
-    assert.equal(s.places.roles[1].seat,'sofa');
-    await globalThis[books](2,'night','sofa');
-    assert.match(notes.at(-1),/暂时没动书/);
-  };
-  return {s,view,sent,notes,label,tick,checkReadOnly,contacts,close:listeners.pagehide,show:listeners.pageshow};
+  const view = together(assert.fail, text => notes.push(text), () => live,
+    line => { lines.push(line.say); return true; }, {client: randomUUID(), connect, busy: () => !!live.draft});
+  const close = () => tab.window.dispatchEvent(new Event('pagehide'));
+  t.after(() => {
+    if (original === undefined) delete globalThis[books];
+    else globalThis[books] = original;
+  });
+  assert.equal(links.length, 1);
+  links[0].connected();
+  links[0].observe(frame);
+  view.tick();
+  async function checkReadOnly() {
+    assert.equal(s.places.roles[1].seat, 'sofa');
+    await globalThis[books](2, 'night', 'sofa');
+    assert(!s.itemTrip);
+    assert.match(notes.at(-1), /暂时没动书/);
+  }
+  return {s, live, view, notes, lines, label, button, tab, checkReadOnly, place:globalThis[books], links, wire, close};
 }
-for(const [change,reports] of Object.entries({
-  steady:[],draft:[false,true],unshare:['receive',true],reconnect:['gone',true],close:['depart'],
-}))
-test('a live decision and a delayed report: '+change,t=>withRoom(async r=>{
-  const latest=watch(r.l),read=()=>project(reduceFrame(latest(),true,r.now));
-  const lines=[],ack=Promise.withResolvers(),hold=Promise.withResolvers();
-  let typing=false,sharing=true,delay=false;
-  const bridge=contactBridge(null,{exchange:async p=>{
-    const reply=await r.l.signal(p,r.now,()=>r.now);
-    if((delay&&p.op==='near')||p.op==='gone'){delay=false;await ack.promise;}
-    return reply;
-  }});
-  const {s,view,contacts,tick,close,show}=await openWatch(t,
-    (name,p)=>name==='contact'?bridge.send(r.client,p):read(),{busy:()=>typing},line=>lines.push(line.say));
-  const step=async ms=>{tick(ms);await flush();};
-  document.documentElement={hasAttribute:x=>x==='data-life-link'||x==='data-attune'&&sharing};
-  s.house.present=true;
-  Object.assign(s.p,{x:1.9,z:2});
-  await step(240);await step(760);
-  r.l.respond=async q=>{q.submitted();await hold.promise;return attention(q,'stay',{publicLine:'还在吗？'});};
-  r.now=T+2;
-  const pending=r.l.decide(r.now,()=>r.now);
-  try {
-    await flush();await step(500);
-    assert.equal(read().status,'deciding');
-    assert(view.synced(s)&&!view.writable(s));
-    await view.contact.call();
-    const {revision,dwelling}=s.house;
-    const write=await houseBroker({read},bridge).serve({client:r.client,revision,serial:dwelling.rev,skill:'lamp_dim'});
-    assert.equal(write.reason,'stale');
-    // The actor accepted the heartbeat. Its reply alone is still in transit.
-    r.now=T+8;delay=true;await step(6500);
-    assert(!delay);
-    if(change==='reconnect'||change==='close'){
-      close({persisted:change==='reconnect'});await flush();
-      if(change==='reconnect'){
-        show();s.house.present=true;await flush();await step(240);await step(900);
-      }
-    }else for(const active of [true,false]){
-      typing=change==='draft'&&active;
-      sharing=!(change==='unshare'&&active);
-      await step(240);
-    }
-    assert.deepEqual(contacts.map(p=>p.depart?'depart':p.receive?'receive':p.ambient??p.op),[true,true,...reports]);
-  }finally{ack.resolve();await flush();hold.resolve();await pending;}
-  const stable=change==='steady';
-  r.now=T+15;await step(6700);await step(240);
-  assert.deepEqual(lines,stable?['还在吗？']:[]);
-  assert.equal((await r.near(15)).remark,undefined);
-  assert.equal(r.rows()[0].status,stable?'ok':'expired');
-  close();bridge.close();
-}));
-test('cold open during a failed decision restores last reported seat, never grants write access',async t=>{
-  const {view,notes,sent,checkReadOnly,close}=await openWatch(t,project(failure()));
+
+test('a last reported pose helps the visitor find her but is not a live scene to call or write into', async t => {
+  const {s, view, notes, wire, checkReadOnly, close} = openWatch(t, project(failure()), true);
   view.info();
-  assert.match(notes[0],/timeout.*16:25/);
+  assert.match(notes[0], /timeout.*16:25/);
+  assert(!view.synced(s));
+  view.frame();
+  view.contact.call();
   await checkReadOnly();
-  assert.deepEqual(sent,[['resident','read']]);
+  assert.deepEqual(wire, []);
   close();
 });
 
-const monitored=()=>({...failure(),home:{v:1,rev:9,active:null,available:[],
-  state:[0,0,0,0,2,0],plants:[[0,87],[5,3],[80,50],[15,31]]}});
-test('a deliberate call during timer backoff sends only voice with the live revision',async t=>{
-  const f=project(monitored());
-  const {s,view,contacts,close}=await openWatch(t,f);
-  const room=f.room;
-  delete f.room;
-  await view.contact.call(); // a reference is not a live room
-  f.room=room;
-  f.status='deciding';
-  await view.contact.call();
-  f.status='deferred';
-  f.timing.fault='budget_limit';
-  await view.contact.call();
-  assert.deepEqual(contacts,[]);
-  f.timing.fault='timeout';
-  await view.contact.call();
-  assert.deepEqual(contacts,[{op:'call',revision:1,cue:'voice',confirm:true}]);
-  assert(!view.writable(s));
+test('without Studio, sitting beside a reader does not call her or open a visit', t => {
+  const reader = project({...idle(), activity: 'reading'});
+  const {s, view, links, wire, button, close} = openWatch(t, reader);
+  assert(view.synced(s));
+  view.info();
+  view.frame();
+  const pose = [s.a.x, s.a.z, s.a.yaw];
+  ai.perform(s, 'mySofa');
+  tick(s, 22 * 30);
+  view.tick();
+  view.frame();
+  assert.equal(s.places.roles[0].seat, 'sofa');
+  assert.equal(s.activities.actors[1].task, 'read');
+  assert.deepEqual([s.a.x, s.a.z, s.a.yaw], pose);
+  assert(!button.hidden && view.contact);
+  assert(view.writable(s));
+  assert.equal(links.length, 1);
+  assert.deepEqual(wire, []);
   close();
 });
+
+test('a page replaced by another visitor keeps the public picture, not private speech or the right to reclaim it', t => {
+  const {s, view, tab, links, wire, lines, close} = openWatch(t, project(idle()), true);
+  view.frame();
+  assert.deepEqual(wire, []);
+  tab.button("开始来访").onclick();
+  const [visit] = wire;
+  assert(visit.chat);
+  const [original] = links;
+  original.replaced();
+  assert(!view.contact.stream);
+  assert.match(tab.status.textContent, /另一页.*仅观察/);
+  original.receive({type: 'offer', kind: 'say', id: '1', text: '另一页的私语。', chat: visit.chat});
+  const next = idle();
+  next.habitat.at = 'desk';
+  next.habitat.revision++;
+  next.seq++;
+  original.observe(project(next));
+  view.tick();
+  view.frame();
+  view.info();
+  assert(view.synced(s) && !view.writable(s));
+  assert.equal(s.house.revision, next.habitat.revision);
+  assert(!original.closed);
+  assert.equal(links.length, 1);
+  assert.deepEqual(wire, [visit]);
+  assert.deepEqual(lines, []);
+  tab.button("开始来访").onclick();
+  assert(original.closed);
+  assert.equal(links.length, 2);
+  links[1].connected();
+  links[1].observe(project(next));
+  view.tick();
+  view.frame();
+  assert(view.writable(s));
+  assert(wire[1].chat && wire[1].chat !== visit.chat);
+  close();
+});
+
+const monitored=()=>({...failure(),home:home()});
+const thinking=()=>({...idle(),status:'deciding'});
 test('a fresh observed room survives a transient planner failure without upgrading the planner',()=>{
   const raw=monitored();
   raw.home.memo='private';
   assert.deepEqual(readFrame(raw).value,{status:'deferred'});
   for(const fault of ['timeout','transport','connection','stream','upstream']){
     raw.timing.fault=fault;
-    const f=project(raw),room=physicalFrame(f);
-    assert.equal(f.status,'deferred');assert(!f.home&&!f.habitat&&!f.activity);
-    assert.equal(hd0ReportRevision(f),undefined);
-    assert.deepEqual(f.reference,failure().reference);
-    assert.equal(room.home.rev,9);assert.equal(room.habitat.at,'sofaWindow');
-    assert.equal(room.physicalOnly,true);assert.equal(room.timing.fault,fault);
+    const f=project(raw);
+    assert.equal(f.status,'deferred');assert.equal(f.activity,'resting');
+    assert.deepEqual(f.habitat,habitat());
+    assert.equal(f.home.rev,9);assert.equal(f.timing.fault,fault);
     assert(!JSON.stringify(f).includes('private'));
-    assert(!physicalFrame({...f,age:32}));
   }
-  const thinking=monitored();thinking.status='deciding';delete thinking.timing.fault;
-  const t=project(thinking);assert.equal(t.status,'deciding');assert(physicalFrame(t).physicalOnly);
-  assert.equal(hd0ReportRevision(t),1);
-  for(const invalid of [physicalFrame(t),{...t,room:null},{...t,age:32}])
-    assert.equal(hd0ReportRevision(invalid),undefined);
-  const ready=project(idle());assert.equal(physicalFrame(ready),ready);
+  const t=thinking();delete t.timing;
+  assert.equal(project(t).status,'deciding');
+  assert.deepEqual(project(t).home,home());
+  assert(!readFrame(idle()).value.home,'ordinary viewers do not receive object permissions');
 });
-test('a reference, expired feed, incomplete state, blocked planner or denied account cannot become a physical room',()=>{
-  for(const alter of [f=>delete f.home,f=>delete f.reference,f=>delete f.timing,f=>f.status='blocked',
-    f=>f.auth=true,f=>f.home.state[0]=9,f=>f.reference.habitat.bins.sofa=[2],
+test('a pose, incomplete state, blocked planner or denied account cannot authorize use of the room',()=>{
+  for(const alter of [f=>delete f.home,f=>delete f.habitat,f=>delete f.timing,f=>f.status='blocked',
+    f=>f.auth=true,
     ...['auth','quota','usage','action','request','setup','format'].map(k=>f=>f.timing.fault=k)]){
     const raw=monitored();alter(raw);
-    const f=project(raw);assert(!f.room);assert(!physicalFrame(f));
+    assert(!project(raw).home);
   }
-  assert(!readFrame({...monitored(),age:32},true));assert(!readFrame({...monitored(),status:'stale'},true));
-});
-test('a matching seat grant survives planner backoff but not a stale or occupied actor',()=>{
-  let now=0;
-  const gate=arrivals(()=>now),ready=project({...idle(),home:{...monitored().home,rev:8}}),later=project(monitored());
-  const req={client:'visitor',id:'invite',revision:1,room:{v:2,actions:['read_with']}};
-  const accepted={ok:true,id:req.id,motion:{skill:'read_with'}};
-  const receipt={client:req.client,id:req.id,kind:'read',seat:'sofaInner',revision:1};
-  for(const f of [later,physicalFrame(later)]){
-    gate.remember(req,accepted,f);
-    assert(!gate.consume(receipt,ready));
+  for(const alter of [f=>f.home.state[0]=9,f=>f.habitat.bins.sofa=[2],f=>f.habitat.spines=1]){
+    const raw=monitored();alter(raw);
+    assert.equal(readFrame(raw,true),null);
   }
-  gate.remember(req,accepted,ready);
-  assert(!gate.consume({...receipt,client:'other'},later));
-  assert(!gate.consume(receipt,{...later,status:'deciding'}));
-  assert.equal(gate.consume(receipt,later)?.op,'seated');
-  assert(!gate.consume(receipt,later));
-  const changed=diff=>({...later,room:{...later.room,habitat:{...habitat(),...diff}}});
-  gate.remember(req,accepted,ready);
-  assert.equal(gate.consume(receipt,changed({layout:1}))?.op,'seated');
-  for(const f of [project(failure()),{...later,age:32},{...later,reason:'auth'},
-    changed({hand:2}),changed({at:'desk',revision:2})]){
-    gate.remember(req,accepted,ready);
-    assert(!gate.consume(receipt,f));
+  assert(!readFrame({...monitored(),status:'stale'},true));
+});
+test('a cached, staged or already occupied seat cannot authorize a shared reading', () => {
+  const id = randomUUID(), revision = 1;
+  const invite = {id, revision, room: {actions: ['read_with']}};
+  const reply = {id, ok: true, motion: {skill: 'read_with'}};
+  const request = {type: 'seat', id: '1', request: {id, revision, seat: 'sofaInner', kind: 'read'}};
+  const ready = project(idle());
+  const occupied = project({...idle(), habitat: {...habitat(), hand: 3, version: 1, page: 1}});
+  for (const frame of [project(monitored()), project(thinking()), readFrame(idle()).value, occupied]) {
+    const grants = studioGrants();
+    grants.remember(invite, reply, frame);
+    assert(!grants.consume(request));
   }
-  gate.remember(req,accepted,ready);
-  now=56000;
-  assert(!gate.consume(receipt,later));
+  const grants = studioGrants();
+  grants.remember(invite, {...reply, recovered: true}, ready);
+  assert(!grants.consume(request));
+  grants.remember(invite, reply, ready);
+  for (const change of [{kind: 'tea'}, {id: randomUUID()}, {revision: 2}])
+    assert(!grants.consume({...request, request: {...request.request, ...change}}));
+  assert(!studioGrants().consume(request), 'a different page has no invitation');
+  assert.deepEqual(grants.consume(request), request);
+  assert(!grants.consume(request));
 });
-const visiting={visit:true,busy:()=>false};
-test('a ready observer announces a visit after a visible dwell',async t=>{
-  const {s,tick,contacts,close}=await openWatch(t,project(idle()),visiting);
-  tick(5900);
-  await flush();
-  assert(!s.house.present);
-  assert.deepEqual(contacts,[]);
-  tick(200);
-  await flush();
-  assert.equal(s.house.present,true);
-  assert.deepEqual(contacts,[{op:'visit',cue:'arrival',revision:1,confirm:true}]);
-  close();
-});
-test('a physical-only observer can talk against the live scene but does not announce a visit or submit a book move',async t=>{
-  const f=project(monitored());
-  const {s,view,tick,sent,label,checkReadOnly,close}=await openWatch(t,f,visiting);
-  tick(6100);
-  await flush();
-  assert(view.synced(s));assert(!view.writable(s));
-  assert.equal(s.house.dwelling.rev,9);
-  assert.match(label.textContent,/房间已同步.*自主决定超时/);
-  const trace=createTrace();trace.receive(f);
-  const facts=trace.facts(s);
-  assert.match(facts.sync,/已同步/);assert.match(facts.health,/timeout/);
-  assert.doesNotMatch(facts.formal,/上次状态/);
+
+test('a delayed planner does not stop a deliberate call or turn viewing into a visit', async t => {
+  const f = project(monitored());
+  const {s, view, label, wire, checkReadOnly, close} = openWatch(t, f, true);
+  assert(view.synced(s) && !view.writable(s));
+  assert.equal(s.house.dwelling.rev, 9);
+  assert.match(label.textContent, /房间已同步.*自主决定超时/);
+  const trace = createTrace();
+  trace.receive(f);
+  const facts = trace.facts(s);
+  assert.match(facts.sync, /已同步/);
+  assert.match(facts.health, /timeout/);
+  assert.doesNotMatch(facts.formal, /上次状态/);
   await checkReadOnly();
-  assert(!s.house.present);
-  assert(sent.length>0&&sent.every(([name,op])=>name==='resident'&&op==='read'));
-  s.house.pair={id:'invite',kind:'read',phase:'joined'};
-  s.house.arrival={id:'invite',kind:'read',seat:'sofaInner',revision:1};
-  f.status='deciding';tick(220);
-  assert(s.house.arrival);
-  f.status='deferred';tick(220);
-  await flush();
-  assert.equal(sent.filter(([name])=>name==='room-arrival').length,1);
-  assert(s.house.pair.confirmed&&!s.house.arrival);
+  view.frame();
+  assert(view.writable(s));
+  assert.deepEqual(wire, []);
+  view.contact.call();
+  assert.deepEqual(wire.map(frame => frame.type), ['call']);
+  assert(view.writable(s));
   close();
   assert(!view.synced(s));
 });
+
+test('while she is deciding, placing a book needs neither tea access nor activity sharing', async t => {
+  const f = thinking();
+  const {s, view, tab, links, wire, place, close} = openWatch(t, project(f), true, true);
+  view.frame();
+  tab.toggle('共享现场');
+  tab.button('开始来访').onclick();
+  assert.equal(wire[0].type, 'view');
+  assert(view.writable(s));
+  assert(!s.house.objectsGranted);
+  place(2, 'night', 'sofa');
+  const uses = () => wire.filter(frame => frame.type === 'use');
+  until(s, () => uses().length, 60, view.frame);
+  const [{id}] = uses();
+  const move = {book:2, source:'night', dest:'sofa', layout:0, revision:1};
+  assert.deepEqual(uses(), [{type:'use', id, move}]);
+  assert.deepEqual(s.library.bins.night, [2]);
+  links[0].receive({type:'used', id, ok:true, layout:1});
+  await flush();
+  f.habitat.bins.sofa.push(f.habitat.bins.night.pop());
+  f.habitat.layout++;
+  f.seq++;
+  links[0].observe(project(f));
+  view.tick();
+  until(s, () => !s.itemTrip, 10, view.frame);
+  assert.deepEqual(s.library.bins.sofa, [2]);
+  assert.equal(s.house.dwelling.rev, f.home.rev);
+  assert.equal(uses().length, 1);
+  assert(!wire.some(frame => frame.share || frame.activity));
+  close();
+});
+
+for (const [change, outcome] of [
+  ['none', 'a sip can finish without a confirmed book count'],
+  ['scene', 'a reset room cannot inherit the old sip'],
+  ['stream', 'a reconnected visitor cannot inherit the old sip'],
+]) {
+  test('while she is deciding, ' + outcome, async t => {
+    const f = thinking();
+    if (change === 'scene') delete f.habitat.layout;
+    else delete f.habitat.spines;
+    if (change === 'none') delete f.timing;
+    Object.assign(f.home, {cups: [150, 0], visitor: ['drink']});
+    const {s, live, view, tab, links, wire, notes, checkReadOnly, close} = openWatch(t, project(f), true, true);
+    ai.setWorldObjects(s, true);
+    tick(s, 20);
+    view.frame();
+    const stream = view.contact.stream;
+    assert(stream && view.synced(s) && !view.writable(s));
+    await checkReadOnly();
+    const request = {skill: 'drink', serial: f.home.rev, revision: f.habitat.revision};
+    const uses = () => wire.filter(frame => frame.type === 'use');
+    tab.toggle('共享现场');
+    view.useHouse(request);
+    until(s, () => s.itemTrip?.claim.phase === 'use', 60, view.frame);
+    assert.equal(s.places.roles[0].seat, 'sofa');
+    assert.equal(ai.surroundings(s).activity, 'drink');
+    assert.deepEqual(uses(), [], 'walking up to the cup has not taken a sip');
+
+    // Even an identical layout, revision and full cup cannot transfer the old gesture.
+    if (change === 'scene') {
+      live.s = ai.initial();
+      ai.liveStage(live.s);
+      ai.setWorldObjects(live.s, true);
+    } else if (change === 'stream') {
+      links[0].replaced();
+      tab.button('开始来访').onclick();
+      links[1].connected();
+      links[1].observe(project(f));
+    }
+    view.tick();
+    view.frame();
+    assert(view.synced(live.s) && view.contact.stream);
+    assert.equal(view.contact.stream === stream, change !== 'stream');
+    assert.equal(live.s.house.dwelling.cups[0], 150);
+    until(s, () => s.itemTrip?.claim.phase === 'commit');
+    assert.notEqual(ai.surroundings(s).activity, 'drink');
+    await flush();
+    if (change !== 'none') {
+      assert.deepEqual(uses(), []);
+      assert(!s.itemTrip);
+      assert.notEqual(ai.surroundings(live.s).activity, 'drink');
+      assert.match(notes.at(-1), /实况已变化.*重新选择/);
+    } else {
+      const [use] = uses();
+      assert(use?.id);
+      assert.deepEqual(uses(), [{type: 'use', id: use.id, ...request}]);
+      live.draft = '只在输入框里';
+      view.contact.sample();
+      assert(wire.at(-1).busy);
+      links[0].receive({type: 'used', id: use.id, ok: true, serial: ++f.home.rev});
+      await flush();
+      assert.notEqual(ai.surroundings(s).activity, 'drink');
+      f.home.cups[0] = 100;
+      f.seq++;
+      links[0].observe(project(f));
+      // Esc clears this busy flag between the world event and the next draw.
+      live.draft = '';
+      view.contact.sample();
+      assert.equal(view.contact.stream, stream, 'a cup update is not a loss of access');
+      assert.equal(links.length, 1);
+      assert.equal(wire.at(-1).type, 'view');
+      assert(!wire.at(-1).busy);
+      assert(!JSON.stringify(wire).includes('只在输入框里'));
+      view.tick();
+      until(s, () => !s.itemTrip);
+      assert.equal(s.house.dwelling.cups[0], 100);
+      assert.equal(uses().length, 1);
+      assert(!wire.some(frame => frame.share || frame.activity));
+      tab.toggle('共享现场');
+      const latest = wire.findLast(frame => frame.type === 'view');
+      assert(latest.share);
+      assert.equal(latest.activity, ai.surroundings(s).activity);
+      assert(!wire.some(frame => frame.activity === 'drink'), 'later sharing cannot reveal a private sip');
+    }
+    close();
+  });
+}
+
+for (const leave of [false, true]) {
+  test('an accepted reading seat is confirmed only for the same finished approach, leave=' + leave, async t => {
+    const {s, view, links, wire, close} = openWatch(t, project(idle()), true);
+    view.frame();
+    ai.perform(s, 'mySofa');
+    tick(s, 22 * 30);
+    ai.perform(s, 'activity:task:0:read');
+    tick(s, 25 * 30);
+    const book = s.activities.actors[0].book;
+    assert(book);
+    reply(s, send(s, '和我一起看吗？'), 'read_with');
+    view.frame();
+    assert(!wire.some(frame => frame.type === 'seat'));
+    assert(ai.confirmCompany(s, true));
+    until(s, () => s.house.pair?.phase === 'joined');
+    const {pair, arrival} = s.house;
+    assert(arrival && !pair.confirmed);
+    view.frame();
+    view.frame();
+    const seating = wire.filter(frame => frame.type === 'seat');
+    assert.equal(seating.length, 1);
+    const [request] = seating;
+    assert.deepEqual(request.request, arrival);
+    if (leave) ai.endCompany(s);
+    links[0].receive({type: 'used', id: request.id, ok: true});
+    await flush();
+    assert.equal(!!pair.confirmed, !leave);
+    assert.equal(s.activities.actors[0].book, book);
+    close();
+  });
+}

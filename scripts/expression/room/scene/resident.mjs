@@ -16,7 +16,7 @@ const destinations={
 };
 export const residentSite = place => destinations[place]?.[0];
 function decode(frame){
-  if(frame?.status!=="ready" || !["reading","resting","browsing"].includes(frame.activity))return null;
+  if(!["reading","resting","browsing"].includes(frame?.activity))return null;
   const h=frame.habitat===undefined?null:readHabitat(frame.habitat);
   if(frame.habitat!==undefined&&!h)return null;
   const place=h?.at??(frame.activity==="browsing"?"desk":"sofaWindow");

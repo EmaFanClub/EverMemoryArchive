@@ -2,14 +2,15 @@ import { basename } from "node:path";
 import { exact, reject } from "../io.mjs";
 import { permitted } from "./identity.mjs";
 
-// Keep the whole private namespace off the visitor port. Only the exact
-// operations below can reach the writer, even from a bound owner.
+// Only the exact private World operations below can reach the writer.
 export const privateOp = op => typeof op==="string" && op.startsWith("world.");
 
-async function privateWorld(l,req,now,grant) {
+export async function handle(l,req,grant) {
+  if (!privateOp(req?.op)) return reject("invalid");
   const binding=grant?.(l.home);
   if (!binding || req.key!==basename(binding[0]) || req.source!==binding[1].source)
     return reject("unbound");
+  const now=l.clock();
   const keys=["op","key","source"];
   if (req.op==="world.view") {
     const {action,object}=req;
@@ -22,20 +23,4 @@ async function privateWorld(l,req,now,grant) {
     return permitted(binding,req.session,Math.trunc(now*1000)) ?
       l.interact({op:"medium",selection:req.session},now) : reject("unbound");
   return reject("invalid");
-}
-
-// Both Room transports get the same refusal. A lost reply is not evidence
-// that World rejected the action: it may already have happened.
-const roomRefusals = new Set(["full","covered","moved","surface","stale","busy"]);
-export async function handle(l,req,grant) {
-  const now=l.clock();
-  if (privateOp(req.op)) return privateWorld(l,req,now,grant);
-  try {
-    if (!Object.hasOwn(req,"op")) return {ok:true,layout:await l.move_book(req,now)};
-    return await l.signal(req,now,l.clock);
-  } catch (error) {
-    const reason=error instanceof Error && error.message;
-    if (roomRefusals.has(reason)) return reject(reason);
-    return reject(reason==="bad-request" ? "invalid" : "unconfirmed");
-  }
 }

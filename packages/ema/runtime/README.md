@@ -1,8 +1,8 @@
 # EMA · Actor 与 HD0
 
-同一个角色有一个 Actor Session。UseEma 接受前台输入、管理感知和注意力、持有存档写锁。World 子进程负责推进 HD0；Room 只送来互动意图、展示收到的投影。关闭 Room 不停止角色，打开 Room 不创建第二份世界。
+同一个角色有一个 Actor Session。UseEma 接受前台输入、管理感知和注意力、持有存档写锁。World 子进程推进 HD0。Room 展示实况，把互动送给角色，由原页面确认呈现。关闭 Room 不停止角色，打开 Room 不创建第二份世界。
 
-见 [进程关系](../../../docs/reference/boot.md)、[持续感知与注意力](../../../docs/reference/attention.md) 和 [资源与退出](../../../docs/reference/resources.md)。
+见[进程关系](../../../docs/reference/boot.md)、[来访与见闻](../../../docs/reference/perception.md)、[注意力](../../../docs/reference/attention.md)和[资源与退出](../../../docs/reference/resources.md)。
 
 | 边界 | 入口与职责 |
 | --- | --- |
@@ -11,13 +11,13 @@
 | 什么能被注意 | [Perception](../src/cognition/world-attention.ts) 合并可见的变化，[Attention](actor/attention.mjs) 结合牵挂、经历和前台输入，[attentionDue](../src/cognition/attention.ts) 选择下一次机会。 |
 | 谁判断 | [ActorRuntime](actor/service.mjs) 持有一个可重排的等待。[focus](actor/attention.mjs) 处理到期、到访、呼唤与临时注意，交给 [同一个会话](../../use-ema/src/services/actor-runner.ts)。 |
 | 谁提交 | [WorldOwner](../src/world-state.ts) 重验可执行动作并给出回执。Actor 持有 [写锁](../src/archive-writer.ts)，在 `writer.sqlite` 的同一事务里保存物理状态、书签和角色进度。感想不交给 HD0。 |
-| 谁能看到 | [reduceFrame](hd0/frame.mjs) 裁剪房间投影；[Room](../../../scripts/expression/room) 呈现、传递意图、上报展示结果，不创建时钟。 |
+| 谁能看到 | [reduceFrame](hd0/frame.mjs) 裁剪房间投影。[现场连接](actor/encounter.mjs)把当面的话、动作和操作结果只交给原页，不借公开画面转交。 |
 
 ## 同一份世界，多个入口
 
-- 私人工坊对话可以用 `world.view` 观察本人可知的事实，用 `world.choose` 提交本次提供的选项。纯文字对话不会自动制造一次房间到访。动作标识、观察版本、回执一起核对，不自动重放。
-- 本地角色的已配对 Room 使用 `--host @actor`。旧 SSH 配对仍访问原主机；两端[同步更新](../../../docs/reference/migration.md#从独立运行时迁移)后，直接订阅在线角色的实况。无绑定、旧版或设备不可用时，不伪造动作。
-- “正在泡茶”不代表茶已经泡好。完成由 World 计时并回传，即使没开房间或模型还在思考。只看见一口茶不一定需要单独判断；如果能对上自己交出去的那一杯，意义就不同。
+- 角色用 `act` 查询和行动，用 `post` 发言。工坊文字对话不产生来访。观察时可以查看住处；要对来访者做动作，还得看[原页此刻允许什么](../../../docs/reference/perception.md#交谈与原位动作)。
+- 已配对的本机房间使用 `--host @actor`。SSH 配对仍访问原主机。[配套更新](../../../docs/reference/migration.md#升级配对房间)后，实况和交互共用页面连接。只看不占用互动位置，断线也不是离开。
+- 「正在泡茶」不代表茶已经泡好。完成由 World 计时并回传，即使没开房间或角色还在思考。她看见你喝了一口茶，也可以选择继续读书。
 - 旧存档沿用 `habitat`、`dwelling` 和 `worldState`。后者保存版本与最近 16 条幂等回执，不另存一份房间。暂停或退出不会补演错过的推理。
 
 ## 开发与验证

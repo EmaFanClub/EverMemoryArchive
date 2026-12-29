@@ -15,8 +15,9 @@ test("EMA opportunity is world / actor / instance scoped and has no action",()=>
  const scope={world:'workshop',actor:'one'};
  const e={...scope,kind:'delivery',target:'canvas',instance:'x1',key:'r2',since:1,until:50000};
  const x={...scope,observed:[{target:'canvas',instance:'x1'}],changes:1,now:3,evidence:[e],spent:[]};
- assert.deepEqual(evaluate(x),{kind:'related',links:[{target:'canvas',kind:'delivery',key:'r2'}]});
- for(const p of [{actor:'two'},{world:'other'},{observed:[{target:'canvas',instance:'y'}]},{observed:[]},{now:0},{now:7201},{spent:['r2']},{changes:0}])
+ for(const now of [e.since,7201,e.until-1])
+   assert.deepEqual(evaluate({...x,now}),{kind:'related',links:[{target:'canvas',kind:'delivery',key:'r2'}]});
+ for(const p of [{actor:'two'},{world:'other'},{observed:[{target:'canvas',instance:'y'}]},{observed:[]},{now:0},{now:e.until},{spent:['r2']},{changes:0}])
    assert.equal(evaluate({...x,...p}).kind,'none');
  assert.equal(evaluate({...x,evidence:[],changes:2}).kind,'group');
  assert.equal(evaluate({...x,evidence:[e,e]}).links.length,1);

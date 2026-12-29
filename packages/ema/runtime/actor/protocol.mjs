@@ -1,59 +1,70 @@
 // Resident socket protocol. This module must never run a CLI when bundled.
 import { join } from "node:path";
-import { exact, record, reject } from "../io.mjs";
-import { frames, ROOM_BYTES, ROOM_PENDING, ROOM_REPLY_BYTES } from "../../src/worlds/room-wire.ts";
+import { randomUUID } from "node:crypto";
+import { record } from "../io.mjs";
+import { frames, FRAME_BYTES, encounterGreeting, readFrame, replaced, roomFrame } from "../../src/worlds/room-wire.ts";
 
-export { ROOM_BYTES, ROOM_PENDING, ROOM_REPLY_BYTES };
+export { FRAME_BYTES, encounterGreeting, roomFrame };
+export { projectionFrame } from "../../src/worlds/room-wire.ts";
+// The paired installation and the offline adoption check share this filename.
 export const pipe = home => join(home,"books.sock");
-export const greeting = "book-v1";
-export const attentionGreeting = "attention-v1";
-const signals = new Set(["call","visit","near","gone","shown","spoken","seated","house","serve","outcome"]);
-export function roomKind(packet) {
-  if (signals.has(packet.op)) return "attention";
-  if (exact(packet,["book","source","dest","layout","revision"])) return "move";
+
+// Start in order. A slow action must never delay or consume a withdrawal.
+export function roomEvent(session,frame,fail) {
+  if (!record(frame) || typeof frame.type!=="string" ||
+      Object.hasOwn(frame,"op") || Object.hasOwn(frame,"client")) return fail();
+  try {
+    const work=session.onEvent(frame);
+    if (work) Promise.resolve(work).catch(()=>fail());
+  } catch { fail(); }
 }
 
-export function bounded(buf) {
-  if (buf.length>ROOM_BYTES || buf.includes(10)) throw Error("bad length");
-  const req=JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(buf));
-  if (!record(req)) throw Error("invalid");
-  return req;
-}
-
-// Start each command in input order. A slow decision must not hold a later
-// withdrawal. The serial identifies a reply on this one connection only.
-export async function serveAttention(socket,dispatch) {
-  const active=new Set();
-  let serial=0;
-  function send(id,result) {
-    if (socket.destroyed) return;
-    let text=JSON.stringify([id,result]);
-    if (Buffer.byteLength(text)>ROOM_REPLY_BYTES) text=JSON.stringify([id,reject("unconfirmed")]);
-    if (!socket.write(text+"\n")) socket.destroy();
+// Each admitted socket owns exactly one peer. There is no address field,
+// reply lookup or other capability reachable from the live frame reader.
+export async function serveEncounter(socket,open) {
+  let session, closed=false, admitted=false;
+  const early=()=>socket.destroy();
+  function admit() {
+    if (admitted) return;
+    socket.pause().off("data",early).off("end",early);
+    admitted=true;
+    socket.write(encounterGreeting+"\n");
   }
-  async function run(id,packet) {
+  function close(reason) {
+    if (closed) return;
+    closed=true;
+    // A normal net.Socket already ends its writer on incoming EOF.
+    if (!socket.destroyed && !socket.writableEnded)
+      socket.end(reason==="replaced" ? replaced+"\n" : undefined,()=>socket.destroy());
+  }
+  function send(value) {
+    if (closed || socket.destroyed || socket.writableEnded) return false;
     try {
-      const reply=await dispatch(packet);
-      send(id,record(reply) ? reply : reject("unconfirmed"));
-    } catch { send(id,reject("unconfirmed")); }
+      const text=roomFrame(value);
+      admit(); // The actor can push while opening, before returning a session.
+      if (socket.write(text)) return true;
+    }
+    catch { /* A bad frame is not a successful delivery. */ }
+    socket.destroy();
+    return false;
   }
   try {
-    socket.write(attentionGreeting+"\n");
-    await frames(socket.iterator({destroyOnReturn:false}),ROOM_BYTES,text=>{
-      if (socket.destroyed) return;
-      const id=++serial;
-      let packet;
-      try { packet=JSON.parse(text); } catch { return send(id,reject("invalid")); }
-      if (!record(packet) || roomKind(packet)!=="attention") return send(id,reject("invalid"));
-      if (active.size>=ROOM_PENDING) return send(id,reject("busy"));
-      const task=run(id,packet);
-      active.add(task);
-      task.then(()=>active.delete(task));
+    // Refuse pipelined input while the actor is still opening this page.
+    socket.once("data",early).once("end",early).resume();
+    session=await open({client:randomUUID(),send,close});
+    if (closed || socket.destroyed || socket.writableEnded) return;
+    admit();
+    await frames(socket.iterator({destroyOnReturn:false}),FRAME_BYTES,text=>{
+      if (!closed && !socket.destroyed) roomEvent(session,readFrame(text),close);
     });
   } catch { socket.destroy(); }
-  await Promise.all(active);
-  if (!socket.destroyed) socket.end();
+  finally {
+    close();
+    session?.close();
+  }
 }
+
+// Unlike live frames the mode must be a single line, with no queued event.
 export function line(socket,limit,timeout) {
   return new Promise((resolve,reject)=>{
     let data=Buffer.alloc(0);

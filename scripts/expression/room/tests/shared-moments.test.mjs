@@ -16,7 +16,8 @@ test("trajectory distinguishes offered vs earlier assent; only delivered, bounde
  r.l.respond=async()=>({usage,included:["shared","together"],shared:[
    {ref:3,state:"accepted",period:"during",member:"private",raw:"private",activity:"private"},
    {ref:1,state:"spoof",period:"past"}]});
- assert.ok((await r.send(0,"visit",{cue:"arrival"})).ok);
+ r.connect().enter();
+ await r.tick(0);
  const [row]=r.rows(0);
  assert.deepEqual(row.shared,[{ref:3,state:"accepted",period:"during"}]);
  const wire=readTrajectory({v:1,more:false,rows:[{...row,source:"private",shared:[{...row.shared[0],nickname:"private"}]}]});

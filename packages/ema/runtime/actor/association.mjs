@@ -35,10 +35,9 @@ export function recall(l,q,now) {
   if (!l.associations || !l.binding) return;
   const cues=[];
   const add=(kind,ref)=>cues.push({alias:"s"+cues.length,kind,ref,live:true});
-  const {company,sky}=l.turn;
-  if (company==="near") {
+  if (q.visitor && q.visitor.at!=="room") {
     add("person","companion");
-    if (sky) add("weather",sky);
+    if (typeof q.visitor.weather==="string") add("weather",q.visitor.weather);
   }
   for (const key of new Set((q.nearbyChanges??[]).map(x=>x.object))) add("object",key);
   const {recalled,graph}=recallAssociations({

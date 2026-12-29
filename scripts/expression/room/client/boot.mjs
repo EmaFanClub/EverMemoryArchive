@@ -55,16 +55,17 @@ const api = (name, data, signal, onMotion) =>
   json(name, {
     method: "POST",
     headers: { "Content-Type": "application/json", "x-snow-live": "1" },
-    ...(name==="contact" && data.op==="gone" ? {keepalive:true} : {}),
-    ...(["reality","resident","book-move","trajectory","contact","house-confirm","house-use","action-outcome"].includes(name) ? { signal: AbortSignal.timeout(name==="contact"?70000:name==="trajectory"?18000:name==="book-move"?15500:7300) } : {}),
+    ...(["reality","trajectory"].includes(name) ? { signal: AbortSignal.timeout(name==="trajectory"?18000:7300) } : {}),
     ...(name==="qq-screen"?{signal:AbortSignal.any([signal,AbortSignal.timeout(19000)]),redirect:"error",cache:"no-store"}:{}),
     ...(name === "studio-view" ? { signal: signal ? AbortSignal.any([signal,AbortSignal.timeout(5000)]) : AbortSignal.timeout(5000),
       redirect:"error",cache:"no-store" } : {}),
     ...(["studio-history","studio-receipt"].includes(name)?{signal:AbortSignal.timeout(23000),redirect:"error"}:{}),
     ...(name === "studio-chat" ? { signal: AbortSignal.timeout(130000), redirect: "error" } : {}),
-    body: JSON.stringify({client,...data}),
+    body: JSON.stringify({client,...data,
+      ...((name==="studio-view" || name==="studio-chat" && data?.room) &&
+        sharedRoom?.contact?.stream?{stream:sharedRoom.contact.stream}:{})}),
   }, data?.id, onMotion);
-let output, dialogue, strip, waitingInvite, bar, outdated=false;
+let output, dialogue, strip, bar, outdated=false;
 let echoTimer;
 function clearEcho(){
   clearTimeout(echoTimer);
@@ -85,14 +86,18 @@ function echo(words){
 document.addEventListener("visibilitychange",()=>{if(document.hidden)clearEcho();});
 addEventListener("pagehide",clearEcho);
 const entry = {
-  visit: document.documentElement.hasAttribute("data-visit"),
-  busy: () => !!(dialogue?.busy || output?.busy || (!chat.hidden && msg.value.trim())),
+  client, outdated:()=>outdated, closeStudio:interruptStudioView,
+  // A draft is a local busy bit. Its text never enters the room connection.
+  busy: () => !!(dialogue?.busy || (!chat.hidden && msg.value.length)),
 };
 const sharedRoom = mount ? mount.bind(toast, () => ({s,ai:active?.ai}), () => showChat(true))
   : document.documentElement.hasAttribute('data-together') ?
   together(api,toast,()=>({s,ai:active?.ai}), line => {
-    if (!document.hidden && dialogue)
-      dialogue.remark(line, output.busy || (!!msg.value.trim() && !chat.hidden));
+    if (document.hidden) return false;
+    if (studio) return dialogue.remark(line, output.busy || !line.requested && entry.busy());
+    if (!line.current()) return false;
+    $("#say .who").textContent=residentLabel;
+    return writeRoomLine(residentLabel,line.say);
   },entry,boundary) : null;
 const studio = !!sharedRoom && document.documentElement.hasAttribute("data-studio-chat");
 const deviceScreen=studio&&!mount&&document.documentElement.hasAttribute("data-life-link")?qqScreen(api,residentLabel):null;
@@ -137,7 +142,7 @@ if (studio) {
     : "Enter 发送或插话　Shift + Enter 换行　Esc 收起　不开麦";
   output = speaker({
     choice, unsaved:()=>toast("浏览器无法保存语音设置，本页的选择仍有效。"),
-    fetchAudio: (id, signal) => audioFor(client, id, signal),
+    fetchAudio: (id, signal) => audioFor(client, id, signal, sharedRoom.contact?.stream),
     update({ enabled, wanted, opening, state, error }) {
       toggle.setAttribute("aria-pressed", String(wanted));
       toggle.setAttribute("aria-label",(wanted ? "关闭语音" : "开启语音")+"，MiniMax 按量计费，在此浏览器记住选择");
@@ -158,42 +163,11 @@ if (studio) {
   };
   addEventListener("pagehide", () => {dialogue?.interruptSpeech();output.stop(true);});
 }
-// The overlay reads the current behavior module, never a second copy of its
-// queues. Start in legacy mode if presentation setup fails on this device.
-let usingHouse = false;
-function useHouse(packet){
-  if(["meal","drink","clear","brew","cook","refill"].includes(packet.skill))
-    return active.ai.startUse(s,packet,(effect,done)=>writeHouse(effect,true).then(done));
-  return writeHouse(packet,false);
-}
-async function writeHouse({skill,serial,revision,bite},physical) {
-  const scene=s, h=s?.house;
-  if(usingHouse)return toast("正在确认上一项");
-  if(document.hidden||outdated||!h?.objectsGranted||!sharedRoom?.writable(s)||
-     h.revision!==revision||h.dwelling?.rev!==serial||!h.dwelling.visitor?.includes(skill))
-    return toast("实况已变化 · 请重新选择");
-  usingHouse=true;
-  try {
-    // Sample at the physical commit, never at menu selection or from the
-    // previous heartbeat. A missing witness leaves the ordinary write intact.
-    const reply=await api("house-use",{skill,serial,revision,...(bite?{bite}:{}),
-      ...sharedRoom.contact?.witness?.(s)}).catch(()=>null);
-    if(scene!==s||document.hidden)return;
-    if(reply?.ok===true && reply.serial===serial+1){
-      if(physical)return reply;
-      active.ai.confirmedVisit?.(s,skill);
-      if(skill==="drink"&&!h.local){h.sipAt=s.now;delete h.mealAt;}
-      if(skill==="meal"&&!h.local){h.mealAt=s.now;delete h.sipAt;}
-      toast(skill==="meal"?"吃了自己的这份饭":skill==="refill"?"已给她续杯":skill==="drink"?"喝了一口茶":skill==="brew"?"茶泡好了":
-        "已同步 · "+hd0Labels[skill]);
-    }else if(physical)return reply;else toast(reply?.reason==="busy"?"现在有点忙 · 未执行":reply?.reason==="stale"?
-      "物件已变化 · 请重新选择":"未收到确认 · 不会自动重试");
-  }finally{usingHouse=false;}
-}
+const useHouse=sharedRoom?.useHouse;
 let rain;
 const roomControls = createRoomControls({
   $, canvas, panel, chat, sharedRoom, studio, output, bar, boundary, api,
-  read: () => ({ s, active, env, config, ready, rate, waitingInvite, rain }),
+  read: () => ({ s, active, env, config, ready, rate, rain }),
   toast, showChat, ui, clamp, onOverride: () => { override = true; },
 });
 const { act, controls, clearKeys, focusRoom, togglePanel, switchView, report, input, camera, view } = roomControls;
@@ -210,7 +184,6 @@ rain=studio ? boundary.optional("rainHUD",()=>installRainHUD({
     active?.ai.pauseCompany?.(s);
   },
 })) : null;
-const callHint=$("#call").title;
 const feed = roomFeed(api, (frame) => {
   if (s) active?.ai.applyRealWorld?.(s, frame);
 });
@@ -237,16 +210,10 @@ function ui() {
   if (title.firstChild.nodeValue !== badge + " ") title.firstChild.nodeValue = badge + " ";
   const d = active.ai.description(s, boundary.optional);
   $("#status").textContent = sharedRoom ? d.replaceAll("Astra",residentLabel) : d;
-  const contact=sharedRoom?.contact,cool=contact?.cooldown;
-  const button=$("#call"),caption=$("#call span");
-  const label=contact ? contact.waiting?"同步中…":contact.calling?"等待回应…":
-      cool?cool.seconds+" 秒后再叫":`叫${residentLabel}`
+  const caption=$("#call span");
+  const label=sharedRoom ? `叫${residentLabel}`
     : ["game","return","sit"].includes(s.mode)?"叫 Astra":s.mode==="talk"?"再叫一声":"正在过来";
   if(caption.textContent!==label)caption.textContent=label;
-  if(contact){
-    const hint=cool?cool.text+" · 按 E 查看上次回应，不重复呼唤":callHint;
-    if(button.title!==hint)button.title=hint;
-  }
   $("#revision").textContent =
     "版本 " +
     active.seq.slice(0, 8) +
@@ -285,32 +252,41 @@ const updater = createRoomPatcher({
   setOutdated: value => { outdated = value; }, updateTuning: roomControls.updateTuning,
 });
 const { patch, fallBack } = updater;
+function refreshChatStrip() {
+  if (!strip || chat.hidden) return;
+  const contact=sharedRoom.contact;
+  const includeRoom=!sharedRoom.textOnly && contact?.sharing!==false && !!(mount||contact?.stream);
+  strip(chatState(s,sharedRoom.synced(s),outdated,includeRoom));
+}
 function showChat(open) {
   rain?.reset();
-  if (!open) waitingInvite?.cancel();
   clearKeys();
   if(sharedRoom && !studio && open){sharedRoom.info();focusRoom();return;}
   chat.hidden = !open;
+  sharedRoom?.contact?.sample?.();
   $("#dock").hidden = open;
   bar?.show(open);
   if (open) {
+    refreshChatStrip();
     panel.hidden = true;
     msg.focus();
     $("#lines").scrollTop = 1e6;
   } else focusRoom();
 }
-addEventListener("blur", clearKeys);
+addEventListener("blur", () => {
+  clearKeys();
+  dialogue?.interruptSpeech();
+  output?.stop(true);
+});
 document.addEventListener("visibilitychange", () => {
   clearKeys();
   lastTick = 0;
   if (document.hidden) {
-    waitingInvite?.cancel();
     output?.stop(true);
     dialogue?.interruptSpeech();
     if (studio) {
       active?.ai.softenSpeech?.(s);
-      if(s?.house?.affection)active.ai.cancelAffection(s);
-      if (s?.house?.pair?.phase==="joining" || s?.house?.readSeat) active?.ai.endCompany?.(s);
+      if(s?.house?.affection)active.ai.cancelAffection(s,false);
     }
   }
   if (!document.hidden && ready) patch();
@@ -324,6 +300,7 @@ addEventListener("hashchange", e => {
 $("#restart").onclick = () => {
   switchView(0);
   const previous=s;
+  if (!previous?.house?.local) sharedRoom?.contact?.reset?.();
   let kept=false;
   s = active.ai.initial();
   if(sharedRoom){
@@ -369,8 +346,7 @@ function resetSize() {
 }
 msg.oninput = () => {
   // A draft can be entered and cleared between two frame samples.
-  boundary.optional("attention",()=>sharedRoom?.contact?.tick?.());
-  waitingInvite?.cancel();
+  boundary.optional("attention",()=>sharedRoom?.contact?.sample?.());
   resetSize();
   output?.typing();
   if (!dialogue?.busy && !sceneState.waiting) notice("");
@@ -446,9 +422,15 @@ if (studio) {
     send: (words, id,turn,onMotion) => {
       if(turn.recovering)return deliverTurn(turn,undefined,ports);
       const row=turns.get(id);
+      if(row?.ticket && sharedRoom.contact?.sharing===false) {
+        row.ticket.port.choose(null,()=>false);
+        row.ticket=null;
+        row.note="仅文字 · 未共享现场";
+      }
       const ticket=row?.ticket;
       const here=ticket && row.scene===s && sharedRoom.synced(s) && !document.hidden &&
-        !s.house.local && (s.house.turn??0)===ticket.epoch;
+        row.stream===sharedRoom.contact?.stream &&
+        !s.house.local && active.ai.currentTurn(s,ticket);
       if(row?.scene?.house&&(row.scene!==s||document.hidden||outdated))
         return {ok:false,reason:"unsynced"};
       if(ticket&&(s.house.local||s.rehearsal))
@@ -456,8 +438,9 @@ if (studio) {
       const fresh=here&&s.house.revision===row.revision;
       if(ticket&&!fresh&&!ticket.view.awareness)return {ok:false,reason:"unsynced"};
       if(ticket&&!fresh){ticket.port.choose(null,()=>false);row.note="场景变化 · 仅聊天";row.ticket=null;}
-      const live=fresh&&!mount?()=>!outdated&&row.scene===s&&s.house.revision===row.revision&&
-        (s.house.turn??0)===ticket.epoch&&sharedRoom.synced(s):undefined;
+      const live=fresh&&!mount?()=>!outdated&&row.scene===s&&sharedRoom.contact?.sharing!==false&&
+        row.stream===sharedRoom.contact?.stream&&s.house.revision===row.revision&&
+        active.ai.currentTurn(s,ticket)&&sharedRoom.synced(s):undefined;
       const post=(name,data,signal)=>api(name,data,signal,fresh&&name==="studio-chat"?onMotion:undefined);
       return deliverTurn(turn,()=>studioTurn(post,{ id, words, confirm:true,
         ...(fresh?{room:ticket.view,revision:s.house.revision,...(ticket.view.awareness?{textIfStale:true}:{})}:{}) },s,live),ports);
@@ -482,6 +465,8 @@ if (studio) {
         return;
       }
       bar.back();
+      const sharing=sharedRoom.contact?.sharing!==false;
+      if(sharing) sharedRoom.contact?.enter?.();
       const prev = turns.get(turn.id);
       prev?.line.remove();
       const line = log("你", turn.words);
@@ -491,16 +476,17 @@ if (studio) {
       const fresh = prev ? turn.words.slice(prev.words.length+1) : turn.words;
       bar.echo?.(fresh);
       let ticket;
-      if(s?.house && !sharedRoom.synced(s)){
+      if(sharing && s?.house && !sharedRoom.synced(s)){
         active.ai.visitorBoundary?.(s,fresh);
         active.ai.softenSpeech?.(s);
       }
-      if (!document.hidden && sharedRoom.synced(s)) {
+      const stream=sharing?sharedRoom.contact?.stream:undefined;
+      if (sharing && !document.hidden && sharedRoom.synced(s)) {
         active.ai.commitVisitor(s,fresh);
-        if (!sharedRoom.textOnly) ticket=active.ai.offerTurn(s);
+        if (!sharedRoom.textOnly && (mount||stream)) ticket=active.ai.offerTurn(s,sharedRoom.contact?.near);
       }
-      const note=ticket?"":sharedRoom.textOnly?"前台文字对话":"仅聊天 · 未连接实况";
-      turns.set(turn.id, {line,badge,scene:s,ticket,revision:s?.house?.revision,words:turn.words,note});
+      const note=ticket?"":!sharing?"仅文字 · 未共享现场":sharedRoom.textOnly?"前台文字对话":"仅聊天 · 未连接实况";
+      turns.set(turn.id, {line,badge,scene:s,stream,ticket,revision:s?.house?.revision,words:turn.words,note});
       mark(turn.id, queued ? "补充 · 等上句确认后一起发" : "发送中");
       msg.value = "";
       resetSize();
@@ -508,6 +494,7 @@ if (studio) {
     },
     pending(active, id) {
       if (s?.house) s.house.chatPending=active;
+      sharedRoom.contact?.sample?.();
       if (active) mark(id, `等${residentLabel}回复`);
       notice("");
       msg.placeholder = active ? "可以接着说…" : "说点什么…";
@@ -516,12 +503,14 @@ if (studio) {
       const row=turns.get(line.id);
       if(aside||!row)return;
       const early=typeof line.say!=="string";
-      const live=row.ticket&&row.scene===s&&!outdated&&!document.hidden&&sharedRoom.synced(s)&&!line.sceneChanged;
+      const sameLink=()=>row.stream===sharedRoom.contact?.stream;
+      const live=row.ticket&&row.scene===s&&!outdated&&!document.hidden&&sharedRoom.contact?.sharing!==false&&
+        sameLink()&&sharedRoom.synced(s)&&!line.sceneChanged;
       if(row.early){
         if(early)return;
         const focus=line.motion?.focus;
-        if(live&&!line.recovered&&row.early.epoch!==undefined&&focus&&focus!==row.early.focus)
-          active.ai.finishFocus(s,row.ticket,row.early.epoch,focus);
+        if(live&&!line.recovered&&focus&&focus!==row.early.focus)
+          active.ai.finishFocus(s,row.ticket,focus);
         turns.delete(line.id);
         return;
       }
@@ -531,7 +520,6 @@ if (studio) {
         turns.delete(line.id);
         return;
       }
-      const sameTurn=early&&live&&row.ticket.epoch===(s.house.turn??0);
       const report=!!line.motion?.skill&&document.documentElement?.hasAttribute?.("data-outcomes");
       let sent=false;
       const end=(status,detail)=>{
@@ -541,16 +529,19 @@ if (studio) {
         }else if(row?.ticket?.view?.goals?.includes(line.motion?.skill))
           row.badge.textContent=hd0Labels[line.motion.skill]+" · "+({completed:"已完成",cancelled:"已中断",failed:"未完成",rejected:"未执行",unconfirmed:"结果未确认"}[status]??"结果未确认");
         sent=true;
-        if(!report)return;
-        void api("action-outcome",{source:"studio",id:line.id,status,...(detail?{detail}:{})}).catch(()=>{});
+        if(!line.motion?.skill || !row.stream || !sameLink())return;
+        if(report) sharedRoom.contact.outcome(line.id,status,detail);
+        // Declining closes the outstanding invitation even if keeping a
+        // history of action outcomes is disabled. Never send a reason here.
+        else if(status!=="completed") sharedRoom.contact.outcome?.(line.id,"cancelled");
       };
       if(live&&row.ticket.trace)row.ticket.trace.onEnd=end;
       const acted=live&&active.ai.answerTurn(s,row.ticket,line.motion,line.id,async id=>{
-        const r=await api("house-confirm",{id}).catch(()=>null);
+        const r=await sharedRoom.contact.activate(id);
         if(row.scene===s&&!sent)row.badge.textContent=r?.ok&&row.ticket.view.goals?.includes(line.motion?.skill)?"已确认结束原活动 · 等待实况":r?.ok?"生活服务已确认 · 进度见轨迹":
           r?.reason==="busy"?"暂时忙 · 未执行":"没有收到确认 · 不重发";
         return r;
-      },waiting=>row.scene===s&&!document.hidden&&!outdated&&(waiting||sharedRoom.synced(s)));
+      },waiting=>row.scene===s&&sameLink()&&!document.hidden&&!outdated&&(waiting||sharedRoom.synced(s)));
       if(row?.ticket&&!live)row.ticket.port.choose(null,()=>false);
       if(!acted&&(!live||s?.house?.ask?.id!==line.id))end("rejected");
       const skill=line.motion?.skill;
@@ -561,7 +552,7 @@ if (studio) {
         mark(line.id,invitation);
         const choose=agree=>()=>{
           if(row.scene!==s||s.house?.ask!==ask)return "邀请已结束";
-          const ok=active.ai.confirmCompany(s,agree&&!document.hidden&&sharedRoom.synced(s));
+          const ok=active.ai.confirmCompany(s,agree&&!document.hidden&&sameLink()&&sharedRoom.synced(s));
           return !agree ? "已谢绝" : ok ? "已接受" : "现场已变化 · 未执行";
         };
         bar.invite(ask,invitation,[["一起",choose(true)],["先不了",choose(false)]],row.badge);
@@ -572,23 +563,16 @@ if (studio) {
       else if(!line.say&&(!live||!line.motion))mark(line.id,"已送达");
       else mark(line.id,row?.note||(!live?"现场已变化 · 仅聊天":!skill?({stay:"边做边聊",glance:"看一眼",listen:"边做边听"}[line.motion?.focus]||"仅回复 · 未选动作"):
         acted?`${residentLabel}选了「`+label+"」":(row.ticket.trace?.blocked||"现场已变化")+" · 未执行"));
-      if(early)row.early={focus:line.motion?.focus,epoch:sameTurn?s.house.turn:undefined};
+      if(early)row.early={focus:line.motion?.focus};
       else turns.delete(line.id);
     },
-    speak(name, text, textOnly) {
-      log(name,text);
-      if (textOnly || document.hidden) return false;
-      $("#say p").textContent = text;
-      $("#say").hidden = false;
-      $("#say").scrollTop = $("#say p").scrollTop = 0;
-      lastSpeech = now() + clamp(1.5 + text.length * 0.155, 3.7, 26);
-    },
+    speak:writeRoomLine,
     failed(turn, reason, next) {
       const reasonText=({
         unsynced:"实况不同步 · 未发送",unavailable:"当前动作不适合 · 未发送",
         failed:"这次处理没有完成 · 未收到回复",conflict:"消息编号冲突 · 未重发",
         retired:"原对话已清除 · 未重发",uncertain:"处理曾中断，无法确认结果 · 未重发",
-        stale:"离线超过 15 分钟 · 未发送",invalid:"消息格式不符 · 未发送"
+        stale:"消息时间超出自动补发范围 · 请确认后重发",invalid:"消息格式不符 · 未发送"
       })[reason]??"未能确认送达 · 已保留文字";
       const retain=(t,label)=>{
         const row=turns.get(t.id);
@@ -616,47 +600,28 @@ if (studio) {
     },
   });
 }
+function writeRoomLine(name,text,textOnly) {
+  const row=log(name,text);
+  if (textOnly || document.hidden) return false;
+  const caption=$("#say p");
+  caption.textContent = text;
+  $("#say").hidden = false;
+  $("#say").scrollTop = caption.scrollTop = 0;
+  lastSpeech = now() + clamp(1.5 + text.length * 0.155, 3.7, 26);
+  return !caption.getClientRects || caption.getClientRects().length>0 || !!row.getClientRects?.().length;
+}
 function submitStudio() {
   if (sharedRoom.canSend === false) return notice("当前只看房间；请返回入口选择要对话的 EMA。未发送。");
   if (!msg.value.trim()) return msg.focus();
-  // Hold a submitted message across initial sync, independent of phrasing.
   // Safety stops always run now, even when transport/backpressure blocks chat.
   const stop=active?.ai?.stopWords?.(msg.value);
   if(stop&&s?.house){
-    waitingInvite?.cancel();
-    active.ai.visitorBoundary?.(s,msg.value);
+    active.ai.cancelAffection?.(s);
     active.ai.pauseCompany?.(s);
+    sharedRoom.contact?.sample?.();
   }
-  if(!stop&&s?.house&&!s.house.local&&!s.rehearsal){
-    if (waitingInvite) return;
-    if (outdated) return notice("入口已更新 · 这句未发出，请刷新房间后再发。");
-
-    if (!sharedRoom.synced(s) && (s.house.revision<0||!s.house.dwelling)) {
-      const scene=s, epoch=s.house.turn, draft=msg.value, until=performance.now()+9000;
-      const hold=waitingInvite={cancel:()=>finish("已取消等待 · 消息未发送。")};
-      function finish(reason) {
-        if (waitingInvite!==hold) return;
-        waitingInvite=null;
-        if (reason) notice(reason);
-      }
-      function poll() {
-        if(waitingInvite!==hold)return;
-        if(scene!==s || document.hidden || chat.hidden || msg.value!==draft ||
-           s.house?.turn!==epoch || s.house?.local || s.rehearsal || outdated)
-          return hold.cancel();
-        if(performance.now()>=until)return finish("没能同步实况 · 消息未发送，草稿已保留。");
-        if(!sharedRoom.synced(s))return setTimeout(poll,100);
-        finish();
-        submitStudio();
-      }
-      notice("正在同步房间 · 同步后只发一次，Esc 可取消。");
-      setTimeout(poll,100);
-      return;
-    }
-  }
+  if (outdated) return notice("入口已更新 · 这句未发出，请刷新房间后再发。");
   if (!dialogue.submit(msg.value)) {
-    // A full queue can reject a message, never the local stop.
-    if (s?.house?.affection) active.ai.visitorBoundary?.(s,msg.value);
     notice("补充合计不能超过 480 字，已保留草稿。");
   }
 }
@@ -726,11 +691,12 @@ function resize() {
 }
 function render(dt) {
   const k = input();
+  let shot;
   const subtitle = now() < lastSpeech || output?.busy;
-  boundary.run(s, {
+  const visible=boundary.run(s, {
     sync: () => sharedRoom?.tick(),
     hud() {
-      if (strip && !chat.hidden) strip(chatState(s,sharedRoom.synced(s),outdated));
+      refreshChatStrip();
       bar?.sync(s?.house?.ask);
       rain?.sync(s?.house);
       if (!subtitle && (!studio || chat.hidden)) $("#say").hidden = true;
@@ -749,7 +715,7 @@ function render(dt) {
       }
     },
     project: () => active.ai.homePose?.(s) ?? s,
-    pose: frame => active.rig.driveLive(frame, config),
+    pose: frame => shot=active.rig.driveLive(frame, config),
     scenery(shot) {
       for (let j = 0; j < 2; j++)
         for (let n = 0; n < 3; n++) {
@@ -777,16 +743,22 @@ function render(dt) {
       drawn++;
       return true;
     },
-    receipt: id => sharedRoom?.contact.rendered(id),
+    receipt: id => sharedRoom?.contact?.rendered(id),
     ui() {
       if (drawn % 5 === 0 || drawn === 1) ui();
     },
     fallback: fallBack,
   });
+  if (ready && sharedRoom) boundary.optional("encounter",()=>{
+    if (!visible) return sharedRoom.contact?.frame(false);
+    if (sharedRoom.synced(s) && !document.hidden && document.hasFocus())
+      active.ai.presentedSkill?.(s,shot);
+    sharedRoom.frame?.();
+  });
+  return visible;
 }
 // A paired workbench must not display the idle lab pose as a live activity
 // while waiting for the first snapshot. The normal feed handles reconnection.
-let waitingSince=0;
 function reveal() {
   ready = true;
   $("#loading").hidden = true;
@@ -799,14 +771,8 @@ function loop(ms) {
   if (lastTick && ms - lastTick < 1000 / config.fps - 1.2) return;
   const dt = clamp(lastTick ? (ms - lastTick) / 1000 : 0.017, 0.0001, 0.072);
   lastTick = ms;
-  boundary.optional("frame", () => render(dt));
-  if (!ready && waitingSince) {
-    if (s?.house?.revision>=0 && !s.house.local) reveal();
-    else if (ms-waitingSince>10000) {
-      $("#loading p").textContent="还没连上，正在重试…";
-      waitingSince=Infinity;
-    }
-  }
+  const visible=boundary.optional("frame", () => render(dt));
+  if (!ready && visible && s?.house?.revision>=0 && !s.house.local) reveal();
   if (ms - measured >= 1000) {
     rate = (frames * 1000) / (ms - measured);
     frames = 0;
@@ -825,8 +791,14 @@ async function main() {
   boundary.optional("weatherStart", () => feed.start());
   boundary.optional("initial", () => render(0.016));
   if (document.documentElement.dataset.parent && sharedRoom && !(s?.house?.revision>=0)) {
-    waitingSince=performance.now();
     $("#loading p").textContent="正在同步房间…";
+    if (sharedRoom.retry) {
+      const retry=document.createElement("button");
+      retry.type="button";
+      retry.textContent="重新连接";
+      retry.onclick=sharedRoom.retry;
+      $("#loading").append(retry);
+    }
   } else reveal();
   window.snowStatus = () => ({
     rev: active.seq,
@@ -865,7 +837,7 @@ async function main() {
     else resume();
   }
   if (!mount) setInterval(() => patch(), 1950);
-  if (mount) return;
+  if (sharedRoom) return;
   setInterval(pollReplies, 2400);
   setInterval(async () => {
     if (!sceneState.connected || sceneState.waiting) return;

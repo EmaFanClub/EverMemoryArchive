@@ -4,6 +4,8 @@ import { mkdtempSync,realpathSync,rmSync,symlinkSync,existsSync,mkdirSync,writeF
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fixture,watch } from "./fixture.mjs";
+import { pageFor } from "./presence-page.mjs";
+import { openStudio } from "./studio-peer.mjs";
 import { digest,save } from "../io.mjs";
 import { CNY,CAP,HOLD,Energy,day,midnight,price } from "../actor/energy.mjs";
 import { acquireArchiveWriter,readArchiveCheckpoint } from "../../src/archive-writer.ts";
@@ -144,78 +146,84 @@ async function projecting(t,options) {
   const l=await open(t,{clock,...options});
   t.mock.timers.enable({apis:["setTimeout"]});
   const send=t.mock.method(l.scene,"send");
-  function tick(seconds=25) {
+  function tick(seconds) {
     at+=seconds;
     t.mock.timers.tick(seconds*1000);
   }
   return {l,clock,send,tick};
 }
 
-test("a sleeping resident keeps the remote Room live without sampling the World or waking the model",async t=>{
-  let active=true,failure;
+test("watching sleep needs only an initial snapshot, not a clock, a World sample or a model call",async t=>{
+  let active=true;
   const {l,clock,send,tick}=await projecting(t,{active:()=>active});
   begin(l.body,"sleep",now,600);
   const alarm=l.next,meter=l.energy.meter(now);
   l.advance_world(now,0);
-  l.start(reason=>{failure=reason});
+  l.start(assert.fail);
   assert.equal(l.attention.next(l,now).at,Infinity);
   assert.equal(l.alarm,undefined);
-  let detached;
-  const leave=l.watch(value=>{detached=value.at;});
-  const frame=watch(l);
+  const frames=[];
+  const leave=l.watch(value=>frames.push(value));
+  assert.equal(frames.length,1);
+  assert.equal(frames[0].at,now);
+  assert.equal(l.alarm,undefined);
+  tick(90);
+  const late=watch(l);
+  assert.equal(late().at,clock());
+  assert.equal(late().seq,frames[0].seq);
+  assert.deepEqual(late().habitat,frames[0].habitat);
   leave();
-  for (let i=1;i<=2;i++) {
-    tick();
-    assert.equal(frame().at,clock());
-  }
-  assert.equal(detached,now);
+  tick(90);
+  assert.equal(frames.length,1);
+  assert.equal(late().at,now+90);
+  assert.equal(l.alarm,undefined);
   active=false;
-  tick();
-  assert.equal(failure,"invalid_binding");
-  assert.equal(frame().at,now+50);
+  await assert.rejects(l.step(clock(),clock),/invalid_binding/);
+  assert.equal(late().at,now+90);
   assert.equal(send.mock.callCount(),0);
   assert.equal(l.next,alarm);
   assert.equal(l.dwelling.current.id,"sleep");
   assert.deepEqual(l.energy.meter(now),meter);
 });
 
-test("a long observation keeps projecting deciding, never a second observation or an invented completion",async t=>{
+test("a late viewer sees the same pending decision; only a real completion changes it",async t=>{
   const {observe,ready,release}=pausedObserver(t);
   const {l,clock,send,tick}=await projecting(t,{observe}),frame=watch(l);
   l.start(assert.fail);
   const task=l.decide(now,clock);
   await ready;
   const first=frame();
-  for (let i=1;i<=2;i++) {
-    tick();
-    const current=frame();
-    assert.equal(current.at,clock());
-    assert.equal(current.seq,first.seq+i);
-    assert.equal(current.attention.mode,"deciding");
-    assert.deepEqual(current.habitat,first.habitat);
-  }
+  assert.equal(first.attention.mode,"deciding");
+  tick(50);
+  const late=watch(l);
+  assert.equal(late().seq,first.seq);
+  assert.equal(late().attention.mode,"deciding");
+  assert.deepEqual(late().habitat,first.habitat);
+  assert.equal(frame(),first);
   assert.equal(send.mock.callCount(),1); // initial sense only
   assert.equal(l.energy.meter(clock()).calls,1);
-  // A live World can refuse a view as busy. Neither reply renews it early.
+  // The World may refuse a view as busy. Neither reply completes a decision.
   const execute=t.mock.method(l.body,"execute");
   for (const busy of [false,true]) {
     const world=Promise.withResolvers();
     execute.mock.mockImplementationOnce(()=>world.promise);
     const pending=l.interact({op:"view"},clock());
-    tick();
-    const beforeReply=frame().at;
+    tick(30);
+    assert.equal(frame(),first);
     if (busy) {
       world.reject(Error("busy"));
       await assert.rejects(pending,/busy/);
     } else { world.resolve(); await pending; }
-    assert.equal(beforeReply,clock()-25);
     tick(1);
-    assert.equal(frame().at,clock());
-    assert.equal(frame().attention.mode,"deciding");
+    assert.equal(frame(),first);
+    assert.equal(late().attention.mode,"deciding");
   }
   release();
   await task;
   assert.equal(frame().attention.mode,"ready");
+  assert.ok(frame().seq>first.seq);
+  assert.deepEqual(late(),frame());
+  assert.equal(observe.mock.callCount(),1);
   assert.equal(l.next,clock()+600);
 });
 
@@ -267,7 +275,17 @@ test("a refused reservation is a deferral, not a successful decision or a model 
   assert.equal(out.status,"deferred");
   assert.equal(out.timing.fault,"budget_limit");
   assert.equal(out.budget,undefined);
-  assert.equal(reduceFrame(frame,false,now).timing,undefined);
+  assert.deepEqual(out.home,frame.home);
+  assert.deepEqual(out.habitat,frame.habitat);
+  const publicView=reduceFrame(frame,false,now);
+  assert(!publicView.timing && !publicView.home && !publicView.habitat && !publicView.activity);
+  for(const [mode,fault] of [["deferred","auth"],["blocked","timeout"]]){
+    const denied=reduceFrame({...frame,attention:{mode,fault}},true,now);
+    assert.equal(denied.status,mode);
+    assert.equal(denied.auth,fault==="auth");
+    assert.equal(denied.habitat.at,frame.habitat.at);
+    assert(!denied.home && denied.habitat.spines===undefined);
+  }
 });
 
 test("a switched parent directory cannot create a writer in a different home",t=>{
@@ -280,7 +298,8 @@ test("a switched parent directory cannot create a writer in a different home",t=
 
 test("describing and inspecting an empty room never reserve a World action", async t=>{
   const {l,view,finish}=await deciding(t,l=>l.decide(now));
-  assert.equal(view.contact,undefined);
+  assert.equal(view.addressed,false);
+  assert.equal(view.facts.visitor,undefined);
   assert.ok(!("offers" in view));
   const before=structuredClone(l.body.checkpoint());
   const self=await view.room(undefined,{},()=>{});
@@ -329,31 +348,35 @@ test("a World push refreshes the current task, not a second model turn",async ct
   assert.equal(l.energy.meter(now).calls,1);
 });
 
-function request(l,op,skill) {
-  return {op,skill,client:"a".repeat(36),revision:l.habitat.revision,serial:l.dwelling.rev};
+function request(l,skill) {
+  return {skill,revision:l.habitat.revision,serial:l.dwelling.rev};
 }
 
 test("a stale Room request still projects the completion carried by its reply once",async ctx=>{
   let t=now;
   const l=await open(ctx,{clock:()=>t}),latest=watch(l);
-  assert.ok((await l.signal(request(l,"house","lamp_dim"),t)).ok);
-  const stale=request(l,"serve","curtain_open");
+  const studio=await openStudio(l);
+  assert.ok((await studio.activate(request(l,"lamp_dim"))).ok);
+  studio.close();
+  const {page}=pageFor(l);
+  const stale=request(l,"curtain_open");
   t=l.dwelling.current.end;
   // HD0 advances before checking the request. No separate timer push follows.
   assert.ok(l.body.advance(t,t-now));
-  assert.equal((await l.signal(stale,t)).reason,"stale");
+  assert.equal((await page.use(stale)).reason,"stale");
   const frame=latest();
   assert.equal(l.lease.read().dwelling.last.status,"completed");
   assert.equal(frame.habitat.revision,l.habitat.revision);
   assert.ok(!frame.home.active);
-  assert.equal((await l.signal(stale,t)).reason,"stale");
+  assert.equal((await page.use(stale)).reason,"stale");
   assert.equal(latest().seq,frame.seq);
   assert.equal(l.energy.meter(t).calls,0);
 });
 
 test("another visitor's World change does not grant a stale task fresh authority",async t=>{
   const {l,view,finish}=await deciding(t,l=>l.decide(now));
-  const reply=await l.signal(request(l,"serve","lamp_dim"),now);
+  const {page}=pageFor(l);
+  const reply=await page.use(request(l,"lamp_dim"));
   assert.equal(reply.ok,true);
   for (const action of ["inspect","lamp_bright"])
     assert.deepEqual(await view.room(action,{},()=>{}),{stage:"rejected",reason:"expired"});
@@ -365,7 +388,7 @@ test("a withdrawn notice expires before admission without clearing or repeating 
   const l=await open(t,{observe:()=>({error:"transport"})});
   await l.decide(now);
   assert.equal(l.next,now+300);
-  const withdraw=l.attention.notice("qq",l.next,()=>true), submit=l.observe;
+  const withdraw=l.attention.notice("qq",()=>true), submit=l.observe;
   l.observe=view=>{withdraw();return submit(view);};
   await l.tick(l.next,1);
   const [retry]=page(l.home,now+300).rows;

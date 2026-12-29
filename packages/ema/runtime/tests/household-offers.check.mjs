@@ -3,6 +3,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { T, withRoom } from "./presence-fixture.mjs";
+import { openStudio } from "./studio-peer.mjs";
 import { Book, node, habitat } from "../hd0/reading.mjs";
 const d=await import("../hd0/dwelling.mjs");
 const {inspect}=await import("../hd0/home.mjs");
@@ -19,30 +20,47 @@ function probe(r,check) {
   };
 }
 
+// Pouring or clearing a plate is the visitor's own choice. Only the changes
+// made while sharing are visible, even while the visitor is typing.
+async function together(r,skills,prepare) {
+  const page=r.connect();
+  if (prepare) assert.ok((await r.use(-1,prepare)).ok);
+  r.at(0);
+  r.view.busy=true;
+  page.enter();
+  for (const [i,skill] of skills.entries()) assert.ok((await r.use(i+1,skill)).ok,skill);
+  r.view.busy=false;
+  page.sample();
+}
+
 for (const action of ["meal","cook","lamp_bright","curtain_close"]) {
   test("an observed object offers a real but optional action: "+action,()=>withRoom(async r=>{
-    const {l}=r, alarm=l.next;
-    if (action==="cook") await r.serve(-1,"cook");
-    await r.near(0);
-    await r.serve(1,action==="cook"?"clear":action==="meal"?"cook":"curtain_open");
-    await r.serve(2,"lamp_dim");
+    const {l}=r;
+    await together(r,[action==="cook"?"clear":action==="meal"?"cook":"curtain_open","lamp_dim"],
+      action==="cook"?"cook":undefined);
     const before=structuredClone(l.dwelling);
     assert.equal(before.current,null);
     assert.equal(r.calls.length,0);
     r.action=action;
     const target={meal:"dishes",cook:"stove",lamp_bright:"lamp",curtain_close:"curtain"}[action];
+    r.object=target;
     probe(r,async(room,view)=>{
       const visible=await room();
       assert.ok(visible.objects.some(o=>o.id===target));
       assert.ok((await room(target)).verbs.includes(action));
+      assert.ok((await room("tea")).verbs.includes("brew"));
+      // The resident is free to act on unrelated fixtures. No such choice
+      // can ever be executed by treating the visitor as that fixture.
       for (const id of ["sleep","game","refill","brew","water_desk","lamp_dim","attention"])
-        assert.equal((await view.room(id,{},()=>{})).stage,"rejected");
+        assert.equal((await view.room(id,{object:"visitor"},()=>{})).stage,"rejected");
+      assert.equal(l.dwelling.current,null);
     });
     await r.turn(5);
     const q=r.calls[0];
     assert.ok(!("allowed" in q) && !("offers" in q));
     const job=l.dwelling.current;
-    assert.equal(job.origin,"ambient");
+    const [row]=r.rows();
+    assert.deepEqual([row.trigger,row.id,row.execution.stage],["ambient",job.key,"started"]);
     assert.equal(job.id,action);
     assert.deepEqual([l.dwelling.kitchen,l.dwelling.lamp,l.dwelling.curtain],
       [before.kitchen,before.lamp,before.curtain]);
@@ -53,26 +71,28 @@ for (const action of ["meal","cook","lamp_bright","curtain_close"]) {
     if (action==="meal") assert.deepEqual(d.plates(l.dwelling),[1,2]);
     if (action==="lamp_bright") assert.equal(l.dwelling.lamp,2);
     if (action==="curtain_close") assert.equal(l.dwelling.curtain,2);
-    assert.equal(l.next,alarm);
+    assert.equal(l.next,Math.max(job.start+60,job.end));
+    assert.deepEqual(r.offers,[]);
     assert.equal(l.energy.meter(T).calls,1);
   }));
 }
 
-test("a physical action is independent of the next time the actor wants to think",()=>withRoom(async r=>{
+test("the resident can choose unrelated work that outlasts the old alarm",()=>withRoom(async r=>{
   const {l}=r;
-  await r.serve(-1,"cook");
-  await r.near(0);
-  await r.serve(1,"clear");
-  await r.serve(2,"climate");
+  await together(r,["clear","climate"],"cook");
   l.next=T+59;
-  r.action="cook";
+  r.action="game";
   probe(r,async room=>{
     assert.ok((await room("stove")).verbs.includes("cook"));
     assert.ok((await room("cooler")).verbs.includes("climate_off"));
   });
   await r.turn(5);
-  assert.equal(l.dwelling.current.id,"cook");
-  assert.equal(l.next,T+59);
+  const job=l.dwelling.current;
+  assert.deepEqual([job.id,job.end-job.start],["game",d.DURATION.game]);
+  assert.equal(l.next,job.end);
+  await r.tick(59);
+  assert.equal(r.calls.length,1);
+  assert.equal(l.dwelling.current.id,"game");
   assert.equal(r.rows()[0].status,"ok");
 }));
 
@@ -119,15 +139,16 @@ test("a real book survives a one-hand lease; two-hand work needs a separate, rea
 
 test("nearby changes cannot take over a reader, move the book or replace the alarm",()=>withRoom(async r=>{
   const {l}=r, before=held(l), alarm=l.next;
-  await r.near(0); await r.serve(1,"lamp_dim"); await r.serve(2,"curtain_open");
+  await together(r,["lamp_dim","curtain_open"]);
   probe(r,async room=>{
-    assert.deepEqual((await room("lamp")).verbs,[]);
-    assert.deepEqual((await room("curtain")).verbs,[]);
+    assert.ok((await room("lamp")).verbs.includes("lamp_bright"));
+    assert.ok((await room("curtain")).verbs.includes("curtain_close"));
+    assert.ok(!(await room("stove")).verbs.includes("cook"));
   });
   await r.turn(5);
   assert.equal(l.activity,"reading");
   assert.deepEqual(held(l).slice(0,3),before.slice(0,3));
-  assert.ok(l.r.clock>before[4],"reading continues while noticing the change");
+  assert.ok(l.r.cursor.a>before[3] || l.r.clock>before[4],"reading continues while noticing the change");
   assert.equal(l.next,alarm);
   assert.equal(l.dwelling.current,null);
 },{reading:true}));
@@ -137,7 +158,7 @@ test("a held book permits a chosen control, not a visitor's cup or a compulsory 
   await perform(l,"rest");
   const before=held(l), alarm=l.next;
   await r.tea();
-  await r.serve(4,"lamp_dim");
+  assert.ok((await r.use(4,"lamp_dim")).ok);
   r.action="lamp_off";
   probe(r,async room=>{
     assert.deepEqual((await room("lamp")).verbs.sort(),["lamp_bright","lamp_off"]);
@@ -145,10 +166,11 @@ test("a held book permits a chosen control, not a visitor's cup or a compulsory 
   });
   await r.turn(7);
   assert.equal(l.dwelling.current.id,"lamp_off");
+  assert.equal(l.next,l.dwelling.current.start+60);
+  assert.ok(l.next<alarm);
   assert(l.advance_world(T+12,0));
   assert.deepEqual(held(l),before);
   assert.deepEqual(d.cups(l.dwelling),[50,0]);
-  assert.equal(l.next,alarm);
   await perform(l,"put",{},T+13);
   assert(d.can(l,"refill",T+13));
   assert(!local(l,T+13,"tea").verbs.includes("refill"));
@@ -156,7 +178,10 @@ test("a held book permits a chosen control, not a visitor's cup or a compulsory 
 
 test("studio still rejects stale observations but never clips the physical lease to an alarm",()=>withRoom(async r=>{
   const {l}=r;
-  const choose=(skill,extra={})=>r.send(1.5,"house",{skill,serial:l.dwelling.rev,...extra});
+  const studio=await openStudio(l);
+  r.at(1.5);
+  const choose=(skill,extra={})=>studio.activate({
+    skill,serial:l.dwelling.rev,revision:l.habitat.revision,...extra});
   l.next=T+2;
   assert.equal((await choose("game",{serial:99})).reason,"stale");
   assert((await choose("game")).ok);

@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import { speaker, conversation } from "../client/duplex.mjs";
 import { voiceBridge } from "../server/voice.mjs";
 import { studioBridge } from "../server/studio.mjs";
-import { receipt } from "../server/contact.mjs";
+import { pair } from "./paired-fixture.mjs";
 const flush = () => new Promise(r => setImmediate(r));
 function gate() {
   let release;
@@ -51,7 +51,7 @@ test("a silent nod reaches Room once, without audio, an empty bubble or a replay
 test("a lost synthesis response cannot be retried; no text input in the audio route", async () => {
   let count = 0;
   const voice = voiceBridge("offline", { exchange: async () => { count++; throw Error(); } });
-  const x = { ...packet(), id: "attention:29" };
+  const x = { ...packet(), id: "encounter:29" };
   assert(!voice.register(x.client, x.id, { remark: "<tag>" }));
   assert(voice.register(x.client, x.id, { remark: "公开的短句" }));
   assert.equal(await voice.take(x), null);
@@ -59,13 +59,30 @@ test("a lost synthesis response cannot be retried; no text input in the audio ro
   assert.equal(count, 1);
   voice.close();
 });
-test("attention receipt is explicit, same revision only; never copy another field", () => {
-  const q = { op: "near", revision: 2, cue: "near" };
-  const r = { ok: true, id: 29, focus: "stay", remaining: 0, cue: "near", revision: 2 };
-  assert.deepEqual(receipt({ ...r, say: "hidden", note: "hidden", wish: "hidden" }, q), r);
-  assert.deepEqual(receipt({ ...r, remark: "a\nb" }, q), r);
-  assert.deepEqual(receipt({ ...r, remark: "短句" }, q), { ...r, remark: "短句" });
-  assert(!receipt({ ...r, revision: 3, remark: "过期" }, q).ok);
+test("an unplayed line belongs to the open connection, not to its successor", async t => {
+  const calls = [];
+  const voice = voiceBridge("offline", { exchange: async src => { calls.push(src); return Buffer.of(9); } });
+  t.after(() => voice.close());
+  async function aside(p, text) {
+    p.page.enter();
+    assert.equal(p.actor.observe().offer("turn", "say", text), true);
+    await p.flush();
+    const [line] = p.offers;
+    assert.equal(line.voice, true);
+    return { client: p.client, id: "encounter:" + line.id, confirm: true };
+  }
+  const p = await pair(t, { voice });
+  const old = await aside(p, "刚才那句。");
+  const next = await p.replace();
+  assert.equal(await voice.take(old), null);
+  const ticket = await aside(next, "新一句。");
+  assert.equal(ticket.id, old.id);
+  assert.notEqual(ticket.client, old.client);
+  assert.equal(await voice.take(old), null);
+  assert.equal(await voice.take({ ...ticket, text: "草稿" }), null);
+  assert.deepEqual(await voice.take(ticket), Buffer.of(9));
+  assert.equal(await voice.take(ticket), null);
+  assert.deepEqual(calls, [{ remark: "新一句。" }]);
 });
 function chat(send) {
   const calls = [], seen = [], heard = [], errors = [];

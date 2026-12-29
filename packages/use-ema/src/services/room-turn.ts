@@ -25,10 +25,9 @@ export function roomHint(view?: RoomView) {
     describeWorldFacts(hd0SceneFacts(v)),
     f && "最近一次身体回执："+hd0Labels[f.goal]+"，步骤="+hd0Labels[f.step]+"，结果="+f.status+"。",
     v.doing && "你正在"+hd0Labels[v.doing]+"。",
-    a && v.doing!=="sleep" && "在场线索="+a.near+"，最近变化="+a.recent.join("→")+"。",
+    a && v.doing!=="sleep" && "当前距离="+a.near+"。",
     "共同活动须双方明确同意。在场、问候或转述不代表邀请。",
     pending && "你的邀请「"+hd0Labels[pending]+"」仍待回应。对方明确答应且你也愿意时才能确认。",
-    v.requested && "本轮亲近仅限对方明确请求且你也同意。",
   ].filter(Boolean).join("\n");
 }
 
@@ -54,13 +53,13 @@ function describe(view: RoomView, busy: boolean, prior: RoomMotion | undefined, 
     if (inspect && ref) objects.set(ref.id, ref);
     if (busy || ref?.id !== object) continue;
     const direct = accepts({ skill });
-    const reply = (!direct || skill === "sleep_with") && accepts({ skill, reply: "request" });
+    const reply = skill === "sleep_with" && accepts({ skill, reply: "request" });
     if (!direct && !reply) continue;
     const verb = verbOf(skill);
     verbs.push(verb);
     if (verb === "move") notes.push("move 指定 args.object="+object+"。");
     if (direction[skill]) notes.push(verb+"："+direction[skill]+"。");
-    if (reply && skill === "sleep_with") {
+    if (reply) {
       const invitation = direct ? "不带 reply 表示"+hd0Labels[skill]+"；" : "仅可回应。";
       notes.push(verb+"："+invitation+'对方明确请你现在一起休息且你也愿意时传 args.reply="request"。');
     }
@@ -68,8 +67,6 @@ function describe(view: RoomView, busy: boolean, prior: RoomMotion | undefined, 
   }
   if (object && !objects.has(object)) return;
   if (!busy) {
-    if (object === visitor.id && view.requested && verbs.length)
-      notes.push('本轮亲近仅可回应对方明确请求，传 args.reply="request"。');
     if (goals.length) notes.push(goals.join("、")+" 需先结束手上活动。");
     if (!object && view.pending) {
       verbs.push("accept","decline");

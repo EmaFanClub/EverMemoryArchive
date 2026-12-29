@@ -1,90 +1,117 @@
-import {beforeEach,test} from 'node:test';
-import assert from 'node:assert/strict';
-import {COOLDOWN} from '../../../../packages/ema/runtime/tests/presence-fixture.mjs';
-import {contactView} from '../client/contact.mjs';
-const drain=()=>new Promise(resolve=>setImmediate(resolve));
-// Several calls can share one test. Restore its page once, not once per fixture.
-beforeEach(t=>{
-  const before=Object.getOwnPropertyDescriptor(globalThis,'document');
-  globalThis.document={hidden:false,querySelector:()=>null};
-  t.after(()=>{
-    if(before)Object.defineProperty(globalThis,'document',before);
-    else delete globalThis.document;
+import test from "node:test";
+import assert from "node:assert/strict";
+import { setImmediate as flush } from "node:timers/promises";
+import { conversation } from "../client/duplex.mjs";
+import { mergeHome, residentPose } from "../scene/entry.mjs";
+import { pose, roomFrame, tick } from "./room-fixture.mjs";
+import { adjacent } from "./page-fixture.mjs";
+
+const results = p => p.wire.filter(x => x.type === "result");
+
+test("a call's answer and a glance finish independently, once, and only after each is visible", async t => {
+  const words = "我在看书。你也想听吗？";
+  const visible = [], clips = [];
+  const chat = conversation({
+    reply() {}, interrupt() {}, send: assert.fail,
+    speak: (_, text) => visible.push(text),
+    play: (_, sync) => { clips.push(sync); return true; },
   });
+  const p = adjacent(t, { remark: chat.remark });
+  const replyTo = p.view.call();
+  p.receive({ type: "offer", kind: "say", id: "1", text: words, replyTo, voice: true });
+  const look = { type: "offer", kind: "glance", id: "2", permit: p.latest.actions.glance };
+  p.receive(look);
+  assert.deepEqual(visible, ["我在看书。"]);
+  assert.equal(pose(p.s).attention, null);
+  p.view.rendered(1);
+  await flush();
+  assert.deepEqual(results(p), []);
+  tick(p.s, 15);
+  const hit = pose(p.s).attention;
+  assert.equal(hit, 2);
+  await flush();
+  assert.deepEqual(results(p), [], "solving a pose does not present it");
+  p.view.rendered(hit);
+  p.view.rendered(hit);
+  p.receive(look);
+  await flush();
+  assert.deepEqual(results(p), [{ type: "result", id: "2", shown: true }]);
+  assert.equal(clips.length, 1);
+  clips[0].ended();
+  clips[0].ended();
+  await flush();
+  assert.equal(visible.join(""), words);
+  assert.deepEqual(results(p).map(x => [x.id, x.shown]), [["2", true], ["1", true]]);
 });
 
-function fixture(){
-  const s={p:{x:4,z:0},a:{x:0,z:0,yaw:0},house:{revision:3},now:0};
-  const f={s,now:0,packets:[],notes:[],reads:0};
-  const api=async (_,x)=>{
-    f.packets.push(x.op);
-    if(x.op==='shown')return {ok:!f.failAck};
-    if(x.op==='call'){
-      if(f.denied)return {ok:false,reason:'cooldown'};
-      f.now+=3000;
-      return {ok:true,cue:x.cue,revision:x.revision,id:16,focus:'listen',remaining:5400};
+for (const moved of [false,true]) {
+  test("a listening pose follows the actual place, not a revision: moved=" + moved, async t => {
+    const p = adjacent(t);
+    const permit = p.latest.actions.listen;
+    p.receive({ type: "offer", kind: "listen", id: "1", permit });
+    tick(p.s, 21);
+    const pending = pose(p.s).attention;
+    assert.equal(pending, 1);
+    const update = roomFrame(moved ? "desk" : "sofaWindow");
+    update.habitat.revision = p.s.house.revision + 1;
+    assert(mergeHome(p.s, update, residentPose));
+    p.view.frame();
+    if (moved) {
+      assert(!p.s.house.attention);
+      p.view.rendered(pending);
+    } else {
+      assert.equal(p.latest.actions.listen, permit);
+      assert.equal(p.paint().attention, 1);
     }
-    return {ok:true};
-  };
-  f.view=contactView(api,()=>({s}),()=>3,x=>f.notes.push(x),()=>f.now,()=> 'ready',async()=>{
-    f.reads++;return f.history?.();
+    await flush();
+    assert.deepEqual(results(p).map(x => [x.id, x.shown]), [["1", !moved]]);
   });
-  f.view.tick();
-  return f;
 }
 
-test('E at +23s retains the choice and rendered ack without another packet, lease or replay',async()=>{
-  const f=fixture(),v=f.view;
-  await v.call();v.rendered(16);await drain();
-  assert.match(v.label,/分心听你说.*画面已响应/);
-  f.now=23000;f.s.now=23;v.tick();
-  assert.equal(f.s.house.attention,undefined);
-  await v.call();await v.call();
-  assert.match(f.notes.at(-1),/上次选择：分心听你说.*画面已响应.*22 秒/);
-  assert.equal(f.reads,0);
-  const limit=COOLDOWN*1000;
-  f.now=limit-1;assert.equal(v.cooldown.seconds,1);
-  f.now=limit;v.tick();await drain();
-  assert.equal(v.cooldown,null);
-  assert.deepEqual(f.packets,['call','shown']);
-  assert.equal(f.s.house.attention,undefined);
+test("a pose prepared before a visitor switches off actions is not a visible turn", async t => {
+  const p = adjacent(t);
+  p.receive({ type: "offer", kind: "listen", id: "1", permit: p.latest.actions.listen });
+  assert.equal(p.s.house.attention.kind, "listen");
+  tick(p.s, 21);
+  const late = pose(p.s).attention;
+  assert.equal(late, 1);
+  p.toggle("允许主动动作");
+  assert(!p.s.house.attention);
+  assert.equal(pose(p.s).attention, null);
+  p.toggle("允许主动动作");
+  p.view.rendered(late);
+  await flush();
+  assert.deepEqual(results(p).map(x => [x.id, x.shown]), [["1", false]]);
 });
 
-test('selection is not proof of a render; invalid ack and local stage never claim it',async()=>{
-  const f=fixture();f.failAck=true;
-  await f.view.call();f.view.rendered(16);await drain();
-  await f.view.call();
-  assert.doesNotMatch(f.notes.at(-1),/画面已响应/);
-  const g=fixture();g.s.house.local=true;
-  await g.view.call();g.view.rendered(16);await g.view.call();
-  assert.match(g.notes.at(-1),/分心听你说.*演练画面不变/);
-  assert.deepEqual(g.packets,['call']);
-});
-
-const row=()=>({id:18,start:Math.floor(Date.now()/1000)-19,trigger:'call',status:'ok',plan:{focus:'glance'},shown:null});
-test('cold tab: server cooldown recovers one fresh historical receipt, not an animation',async()=>{
-  const f=fixture();f.denied=true;
-  f.history=()=>({rows:[{trigger:'timer'},row()]});
-  await f.view.call();await drain();await f.view.call();
-  assert.equal(f.reads,1);assert.deepEqual(f.packets,['call']);
-  assert.match(f.notes.at(-1),/#18.*上次选择：看一眼/);
-  assert.doesNotMatch(f.notes.at(-1),/画面已响应/);
-  assert.equal(f.s.house.attention,undefined);
-  assert(f.view.cooldown.seconds<=26&&f.view.cooldown.seconds>23);
-});
-test('never invent success on a failed, old, or out-of-session decision',async()=>{
-  for(const fields of [{status:'failed'},{start:1},{trigger:'timer'},{plan:{focus:'invalid'}}]){
-    const f=fixture();f.denied=true;
-    f.history=()=>({rows:[{...row(),...fields}]});
-    await f.view.call();await drain();
-    assert.equal(f.view.cooldown,null);
-    assert.doesNotMatch(f.notes.at(-1),/上次选择/);
-    assert.equal(f.reads,1);
-  }
-  const f=fixture();f.denied=true;
-  let release;
-  f.history=()=>new Promise(resolve=>{release=resolve;});
-  await f.view.call();await drain();
-  f.view.clear();release({rows:[row()]});await drain();
-  assert.equal(f.view.cooldown,null);
-});
+for (const cut of ["called again", "hidden", "write refused"]) {
+  test("an unfinished answer never acquires a caption receipt from late playback: " + cut, async t => {
+    let audio;
+    const visible = [];
+    const chat = conversation({
+      reply() {}, interrupt() {}, send: assert.fail,
+      play(_, sync) { audio = sync; return true; },
+      speak(_, text) {
+        if (cut === "write refused" && visible.length) return false;
+        visible.push(text);
+      },
+    });
+    const p = adjacent(t, { remark: chat.remark });
+    const replyTo = p.view.call();
+    p.receive({ type: "offer", kind: "say", id: "1", text: "我在看书。你也想听吗？", replyTo, voice: true });
+    assert.deepEqual(visible, ["我在看书。"]);
+    const next = cut === "called again" ? p.view.call() : undefined;
+    if (cut === "hidden") p.hide(true);
+    audio.ended();
+    await flush();
+    assert.deepEqual(visible, ["我在看书。"]);
+    assert.deepEqual(results(p).map(x => x.shown), cut === "hidden" ? [] : [false]);
+    if (cut === "called again") {
+      assert(next && next !== replyTo);
+      p.receive({ type: "offer", kind: "say", id: "2", text: "怎么啦？", replyTo: next });
+      await flush();
+      assert.deepEqual(visible, ["我在看书。", "怎么啦？"]);
+      assert.deepEqual(results(p).map(x => [x.id, x.shown]), [["1", false], ["2", true]]);
+    }
+  });
+}

@@ -12,7 +12,7 @@ import {turnPerception} from "../../../../packages/ema/src/cognition/turn-percep
 const hash=x=>createHash("sha256").update(x).digest("hex");
 const scan=messages=>visit=>{messages.forEach(visit);return {personaId:"x"};};
 const message=()=>({client:randomUUID(),id:randomUUID(),words:"test",confirm:true,revision:11,lens:true,
-  room:{v:2,activity:"free",seat:"away",fish:"desk",phase:"solo",actions:["nod"],awareness:{activity:"resting",near:"near",recent:[]}}});
+  room:{v:2,activity:"free",seat:"away",fish:"desk",phase:"solo",actions:["nod"],awareness:{activity:"resting",near:"near"}}});
 test("other clients, stale turns, repeated polls or a later submission cannot claim a chat frame",async()=>{
   const {client,id}=message(),viewId="f".repeat(24);
   let live=true;
@@ -44,7 +44,7 @@ test("only a confirmed live Studio continuation relays the private photo choice"
     }});
     try{
       const frame={status:"ready",activity:"resting",habitat:{revision:11},home:{rev:3,available:[]}};
-      const r=await dispatchStudio(m,{studio,observer:{read:()=>frame},objects:true,seats:{remember(){}}});
+      const r=await dispatchStudio(m,{studio,observer:{read:()=>frame},objects:true});
       if(mode==="keep")assert.deepEqual(r.eyes,eyes);
       else if(mode==="ignore")assert.deepEqual(r.eyes,{id,phase:"used",proof});
       else if(mode==="invalid")assert.deepEqual(r.eyes,{id,phase:"failed"});
@@ -63,7 +63,7 @@ test("the viewer never forces an exposure; no implicit second attempt, motion or
    }else assert(!see);
    return {state:"done",say:"test",eyes:{phase:"used",proof:"x"}};
  }});
- const res=await dispatchStudio(m,{studio,observer:{read:()=>a},objects:true,seats:{remember(){}}});
+ const res=await dispatchStudio(m,{studio,observer:{read:()=>a},objects:true});
  assert(res.ok&&!res.eyes);
  const prior=await studio.lookup({id:m.id,client:m.client});assert(prior.recovered&&!prior.eyes);
  assert.equal(n,1);

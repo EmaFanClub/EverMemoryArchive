@@ -1,43 +1,34 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
 import {randomUUID} from "node:crypto";
-import {attention,withRoom} from "../../../../packages/ema/runtime/tests/presence-fixture.mjs";
-import {contactBridge} from "../server/contact.mjs";
+import {createEncounter} from "../client/encounter.mjs";
 import {studioBridge} from "../server/studio.mjs";
 
-test("a visit, heartbeat and gaze can never request a camera frame",()=>withRoom(async r=>{
-  const sent=[];
-  const bridge=contactBridge(null,{exchange:packet=>{
-    sent.push(packet);
-    return r.l.signal(packet,r.now);
-  }});
-  r.l.respond=view=>attention(view,"glance");
-  const revision=r.l.habitat.revision,visitor={seat:"away",activity:"free"};
-  try {
-    for(const request of [
-      {op:"visit",cue:"arrival",confirm:true},
-      {op:"near",cue:"near",visitor,ambient:true},
-      {op:"call",cue:"near",visitor,confirm:true},
-    ]){
-      // Old pages may advertise a lens. Their attention and physical evidence
-      // still work, but the actor port never receives the legacy capability.
-      const reply=await bridge.send(r.client,{...request,revision,lens:"quad-v1"});
-      assert.equal(reply.ok,true,request.op);
-      if(request.op==="near")assert.match(reply.witness,/^[a-f0-9]{32}$/);
-      else assert.equal(reply.focus,"glance");
-      assert(!("eyes" in reply));
-      const packet=sent.at(-1);
-      assert.equal(packet.op,request.op);
-      assert(!("lens" in packet));
-      for(const lens of [true,"quad-v1"])
-        assert.equal((await r.l.signal({...packet,lens},r.now)).reason,"invalid");
-    }
-    const frame={op:"eye",client:r.client,id:"f".repeat(24),image:"data:image/jpeg;base64,"+"A".repeat(200),marks:[]};
-    assert.equal((await bridge.send(r.client,frame)).reason,"invalid");
-    assert.equal((await r.l.signal(frame,r.now)).reason,"invalid");
-    assert.equal(sent.length,3);
-  } finally {bridge.close();}
-}));
+test("a glance and a call do not grant a camera or send an image", () => {
+  const wire = [], presented = [];
+  const image = "data:image/jpeg;base64," + "A".repeat(200);
+  const visitor = createEncounter({
+    read: () => ({ at: "near", actions: ["glance"], chat: true, image, marks: ["visitor"] }),
+    send: frame => wire.push(frame),
+    present: offer => { presented.push(offer); return true; },
+  });
+  visitor.connected();
+  visitor.enter();
+  const [view] = wire;
+  assert.deepEqual(view, {
+    type: "view", at: "near", actions: { glance: view.actions.glance }, chat: view.chat,
+  });
+  const call = visitor.call("在吗？");
+  const gaze = { type: "offer", id: "1", kind: "glance", permit: view.actions.glance };
+  const answer = { type: "offer", id: "4", kind: "say", text: "在呀。", replyTo: call };
+  visitor.receive(gaze);
+  visitor.receive({ ...gaze, id: "2", kind: "observe" });
+  visitor.receive({ ...answer, id: "3", image });
+  visitor.receive(answer);
+  assert.deepEqual(presented, [gaze, answer]);
+  assert.deepEqual(wire.filter(frame => frame.shown).map(frame => frame.id), ["1", "4"]);
+  assert.doesNotMatch(JSON.stringify(wire), /image|jpeg|marks|visitor/);
+});
 
 test("only the issuing Studio turn may submit one frame, including a rejected frame",async()=>{
   const image="data:image/jpeg;base64,"+"A".repeat(200);

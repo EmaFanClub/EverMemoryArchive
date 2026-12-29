@@ -78,7 +78,7 @@ export async function startActor(home,binding,observe,active,report,fail,openSce
     directory:binding.directory,key:binding.key,source,
     close:()=>l.close(),
     input(ref,stage) { if (live()) l.input(ref,stage); },
-    notice(world,valid) { return l.attention.notice(world,l.clock(),()=>live() && valid()); },
+    notice(world,valid) { return l.attention.notice(world,()=>live() && valid()); },
     body() {
       try { if (live()) return body(l,l.clock()); }
       catch { /* A missing live view does not invalidate the journal. */ }
@@ -94,9 +94,9 @@ export async function startActor(home,binding,observe,active,report,fail,openSce
       if (!live() || !privateOp(request?.op)) return reject("unbound");
       return handle(l,{...request,key:binding.key,source},privateGrant);
     },
-    room(packet) {
-      if (!live() || privateOp(packet?.op)) return reject("unbound");
-      return handle(l,packet,null);
+    open(peer) {
+      if (!live()) throw Error("disconnected");
+      return l.open(peer);
     },
     watch(listener,monitor=true) {
       if (!live()) throw Error("disconnected");

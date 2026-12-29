@@ -2,6 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 import {watch} from "./fixture.mjs";
+import {openStudio} from "./studio-peer.mjs";
+import {digest} from "../io.mjs";
 import {copies} from "../../src/cognition/private-quote.ts";
 import {T,usage,withRoom} from "./presence-fixture.mjs";
 
@@ -10,7 +12,9 @@ const {archive}=await import("../actor/review-store.mjs");
 const {publicLine}=await import("../actor/contact.mjs");
 const feeling="这点遗憾倒让我舍不得走",wish="哪天想在屋顶放一只风筝",later="还想给风筝画上两片云";
 
-const signal=(x,action)=>x.l.signal({op:"outcome",action,status:"completed",at:x.now},x.now);
+const completed=(studio,action,turn)=>studio.onEvent({
+  type:"record",ticket:digest(action+":"+turn),action,status:"completed",
+});
 async function step(x,note,action="rest"){
   const {l}=x;
   x.now=Math.max(x.now+1,l.next);
@@ -27,21 +31,28 @@ async function step(x,note,action="rest"){
 
 test("bounded receipts and a private impression survive restart without replaying the action",()=>withRoom(async x=>{
   const l=x.l,detail={phase:"prepare",cause:"withdrawn"};
-  const req={op:"outcome",action:"hug",status:"cancelled",at:x.now,detail};
+  const studio=await openStudio(l);
+  const missing={type:"record",action:"hug",status:"cancelled",detail};
+  const req={...missing,ticket:digest("hug")};
   const mark=()=>[l.next,structuredClone(l.habitat),l.energy.meter(x.now)];
   const before=mark();
-  for(const bad of [{action:"cook"},{status:"started"},{action:"HUG"},{at:true},{at:x.now-121},
+  await studio.onEvent(missing);
+  for(const bad of [{action:"cook"},{status:"started"},{action:"HUG"},{at:true},{at:x.now-121},{at:x.now},
+      {ticket:"A".repeat(64)},{ticket:undefined},
       {detail:{phase:"no"}},{detail:{...detail,comment:"untrusted"}},{at:x.now+1},{words:"test"},{client:"fake"},{action:["hug"]}]){
-    assert.equal((await l.signal({...req,...bad},x.now)).ok,false);
+    await studio.onEvent({...req,...bad});
   }
   assert.deepEqual(l.retrospect.events,[]);
-  assert.ok((await l.signal(req,x.now)).ok);
-  assert.equal((await l.signal(req,x.now)).reason,"stale");
+  assert.equal(archive(l.home,x.now).receipts,undefined);
+  await studio.onEvent(req);
+  await studio.onEvent(req);
+  assert.equal(l.retrospect.events.length,1);
   assert.deepEqual(mark(),before);
   assert.equal(l.question(x.now).review,undefined);
-  await x.reopen(x.now-T);
-
-  assert.deepEqual(archive(x.l.home,x.now).receipts,[{action:"hug",status:"cancelled",at:x.now,detail}]);
+  await x.reopen(1);
+  const restarted=await openStudio(x.l);
+  await restarted.onEvent(req);
+  assert.deepEqual(archive(x.l.home,x.now).receipts,[{action:"hug",status:"cancelled",at:T,detail}]);
   const {q,row}=await step(x,feeling);
   assert.equal(q.review.events.length,1);
   assert.equal(q.review.events[0].status,"cancelled");
@@ -52,7 +63,7 @@ test("bounded receipts and a private impression survive restart without replayin
   const frame=watch(x.l);
   const again=await step(x);
   assert.equal(again.q.review.previous.feeling,feeling);
-  assert.equal(publicLine({...again.q,contact:"near"},feeling),null);
+  assert.equal(publicLine(again.q,feeling),null);
   assert.equal(again.row.review.prior,row.id);
   assert.equal(again.row.review.effect,"offered");
   assert.equal(x.l.activity,"resting");
@@ -61,9 +72,11 @@ test("bounded receipts and a private impression survive restart without replayin
     assert.ok(!JSON.stringify(frame()).includes(text));
     assert.ok(!readFileSync(x.l.journal.file).includes(Buffer.from(text)));
   }
+  const resumed=await openStudio(x.l);
   for(const os of ["<prompt>","http://test",feeling]){
-    assert.ok((await signal(x,"nod")).ok);
+    await completed(resumed,"nod",x.now);
     const attempt=await step(x,os);
+    assert.equal(attempt.q.review.events.filter(e=>e.action==="nod").length,1);
     assert.equal(attempt.row.review.feeling,false);
     assert.equal(x.l.retrospect.memories.length,1);
   }
@@ -71,22 +84,21 @@ test("bounded receipts and a private impression survive restart without replayin
 
 test("a Room completion during a timer belongs to the next review, not the active one",()=>withRoom(async x=>{
   const {l}=x;
-  assert.ok((await signal(x,"nod")).ok);
-  const receipt={op:"outcome",action:"read_with",status:"completed",at:x.now-1};
-  let accepted,replay;
+  const studio=await openStudio(l);
+  await completed(studio,"nod",x.now);
+  const receipt={type:"record",ticket:digest("read"),action:"read_with",status:"completed"};
   l.respond=async ({facts})=>{
     x.calls.push(facts);
-    accepted=await l.signal(receipt,x.now);
-    replay=await l.signal(receipt,x.now);
+    await studio.onEvent(receipt);
+    await studio.onEvent(receipt);
     return {usage};
   };
   await l.decide(x.now);
-  assert.deepEqual(accepted,{ok:true});
-  assert.equal(replay.reason,"stale");
+  assert.equal(archive(l.home,x.now).receipts.filter(e=>e.action==="read_with").length,1);
   assert.deepEqual(x.calls[0].review.events.map(e=>e.action),["nod"]);
   assert.equal(l.next,x.now+600);
   const {q}=await step(x);
-  assert.deepEqual(q.review.events,[{action:"read_with",status:"completed",ago:601}]);
+  assert.deepEqual(q.review.events,[{action:"read_with",status:"completed",ago:600}]);
   assert.equal((await step(x)).q.review,undefined);
   assert.equal(x.calls.length,3);
 }));
@@ -96,7 +108,9 @@ test("a household plan is not an experience; finish/cancel is recorded exactly o
   assert.deepEqual(x.l.retrospect.events,[]);
   const stop=x.now-T+3;
   await x.reopen(stop);
-  assert.ok((await x.send(stop,"house",{skill:"break_activity",serial:x.l.dwelling.rev})).ok);
+  const studio=await openStudio(x.l);
+  assert.ok((await studio.activate({skill:"break_activity",
+    serial:x.l.dwelling.rev,revision:x.l.habitat.revision})).ok);
   assert.equal(x.l.retrospect.events.at(-1).status,"cancelled");
   // The next observation saw the cancellation, not a completion.
   const retry=await step(x,undefined,"cook");
@@ -115,7 +129,7 @@ test("one subsequent association requires the original cue; a different action c
   const turns=[];
   for(const action of ["hug",null,"nod","hug","hug"]){
     x.now+=1900;
-    if(action)assert.ok((await signal(x,action)).ok);
+    if(action)await completed(await openStudio(x.l),action,x.now);
     turns.push(await step(x,turns.length===0?feeling:undefined));
     await x.reopen(x.now-T);
   }

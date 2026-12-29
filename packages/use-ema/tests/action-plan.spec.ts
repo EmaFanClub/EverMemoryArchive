@@ -5,7 +5,7 @@ function select(v:RoomView,action:string,args={},motion?:RoomMotion){
   return act(action,args,()=>{})?motion:undefined;
 }
 const asleep={v:2,fish:"bed",seat:"away",activity:"free",phase:"solo",doing:"sleep",
-  actions:["break_activity"],goals:["hug","stand"],awareness:{activity:"working",near:"near",recent:[]}};
+  actions:["break_activity"],goals:["hug","stand"],awareness:{activity:"working",near:"near"}};
 it("goals and executable operations come from the scene, not prose",()=>{
   const v=roomView(asleep)!;
   const describe=roomWorld(v,()=>undefined,()=>{throw Error("unexpected motion")});
@@ -26,12 +26,13 @@ it("goals and executable operations come from the scene, not prose",()=>{
   expect(roomView({...asleep,goals:["cook"]})).toBeUndefined();
   expect(roomView({...asleep,seat:"desk"})).toBeUndefined();
 });
-it("request-only and observational feedback never authorize a future action",()=>{
+it("a receipt for an earlier hug cannot put it back among the current goals",()=>{
   const feedback={goal:"hug",step:"break_activity",status:"unconfirmed"};
-  const v=roomView({...asleep,feedback,requested:true})!;
+  const v=roomView({...asleep,feedback,goals:["stand"]})!;
   expect(roomHint(v)).toContain("unconfirmed");
   expect(select(v,"hug")).toBeUndefined();
-  expect(select(v,"hug",{reply:"request"})).toEqual({skill:"hug",reply:"request"});
+  expect(select(v,"hug",{reply:"request"})).toBeUndefined();
+  expect(select(v,"stand")).toEqual({skill:"stand"});
   expect(roomView({...asleep,feedback:{...feedback,note:"extra"}})).toBeUndefined();
   expect(roomView({...asleep,feedback:{...feedback,status:"words"}})).toBeUndefined();
 });

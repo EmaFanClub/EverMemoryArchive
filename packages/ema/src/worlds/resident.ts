@@ -17,7 +17,7 @@ const soil: Record<string, [number, number]> = {
 };
 const pots = Object.keys(soil);
 
-// A receipt and an immediate response refer to the same observable object.
+// Changes and receipts refer to the same observable object.
 // Cooking and clearing change the dishes, not the stove or sink. The two
 // cups have independent users even though they share a fixture.
 const effects = new Map(hd0Shared.map(({ id }) =>
@@ -88,9 +88,10 @@ function canShare(w: Dwelling, id: string, now: number, who: Side, readings: Ret
     case "drink": return !!cups(w)[who];
     case "brew": return !cups(w)[who];
     case "refill": {
-      const j = w.current, other = 1 - who, recent = w.sips?.[other];
+      // Brewing or topping up clears this serving's sip, not a clock tick.
+      const j = w.current, other = 1 - who, tasted = w.sips?.[other];
       return (!who && j?.id === "drink" && j.start <= now && now < j.end && !j.topped) ||
-        (cups(w)[other] < 150 && !!recent && recent <= now && now - recent < 1200);
+        (cups(w)[other] < 150 && !!tasted && tasted <= now);
     }
     case "cook": return !plates(w)[who] && !plates(w).includes(2);
     case "meal": return plates(w)[who] === 1;
@@ -143,11 +144,6 @@ export function fits(id: string, now: number, next: number) {
 }
 export function local(id: string) {
   return Object.hasOwn(durations, id) && cupField.get(id) !== "otherCupMl";
-}
-
-export function responds(id: string, rows: readonly { object: string; field: string }[]) {
-  const object = effect(id), field = cupField.get(id);
-  return !!object && rows.some(row => row.object === object && (!field || row.field === field));
 }
 
 function validLease(j: Lease) {
@@ -206,7 +202,20 @@ function delivered(w: Dwelling, item: "dishes" | "tea", at: number) {
   (w.handoffs ??= {})[item] = { at: Math.trunc(at), rev: w.rev + 1 };
 }
 
+// Return proof on the write which actually consumed this serving. A fresh
+// serving replaces the previous one without claiming it was tasted.
+function takeServing(w: Dwelling, item: "dishes" | "tea", replaced = false) {
+  const gift = w.handoffs?.[item];
+  delete w.handoffs?.[item];
+  if (!replaced && !gift) return;
+  return {
+    field: item === "tea" ? "otherCupMl" : "guestPlate",
+    delivery: !replaced && gift ? { instance: "g" + gift.rev, since: gift.at } : null,
+  };
+}
+
 function apply(w: Dwelling, { id, start, end, topped }: Lease, who: Side) {
+  let serving;
   if (id === "water_break") w.water = end;
   else if (id === "night_on" || id === "night_off") w.night = id === "night_on";
   else if (id === "cook" || id === "meal" || id === "clear") {
@@ -217,12 +226,13 @@ function apply(w: Dwelling, { id, start, end, topped }: Lease, who: Side) {
     if (id === "cook") {
       w.chef = guest || own ? null : who;
       if (who && !guest) delivered(w, "dishes", end);
+      if (!who && !guest) serving = takeServing(w, "dishes", true);
       sides[0] ||= 1;
       sides[1] ||= 1;
     } else if (id === "meal") {
       if (sides[who] !== 1) throw RangeError("missing serving");
       sides[who] = 2;
-      if (!who) delete w.handoffs?.dishes;
+      if (!who) serving = takeServing(w, "dishes");
     } else {
       // Leave a saved serving intact unless its visitor chef explicitly
       // withdraws the entire untouched batch.
@@ -243,7 +253,7 @@ function apply(w: Dwelling, { id, start, end, topped }: Lease, who: Side) {
       amounts[1 - who] = 150;
       sips[1 - who] = 0;
     } else {
-      if (!who) delete w.handoffs?.tea;
+      if (!who) serving = takeServing(w, "tea", id === "brew");
       if (id === "drink") {
         amounts[who] = who ? (topped ? 150 : 0) : Math.max(0, amounts[who] - 50);
         sips[who] = end;
@@ -278,6 +288,7 @@ function apply(w: Dwelling, { id, start, end, topped }: Lease, who: Side) {
     if (verb === "wipe") pot.dust = end;
     pot.checked = end;
   }
+  return serving;
 }
 
 export function finish(w: Dwelling, now: number, cancel: boolean) {
@@ -301,7 +312,7 @@ export function project(w: Dwelling, now: number, held: boolean) {
 }
 
 // Compare both versions at the same instant. Ambient drying and time passing
-// must not create a fresh interaction for the resident's attention window.
+// must not be mistaken for an interaction.
 function facts(w: Dwelling, now: number) {
   const [guest, own] = cups(w), [otherPlate, myPlate] = plates(w);
   const rows: [string, string, number][] = [
@@ -316,12 +327,16 @@ function facts(w: Dwelling, now: number) {
   return rows;
 }
 
-export function deltas(previous: Dwelling, w: Dwelling, now: number) {
-  const prior = facts(previous, now);
+function compare(prior: ReturnType<typeof facts>, w: Dwelling, now: number, serving?: ReturnType<typeof takeServing>) {
   return facts(w, now).flatMap(([fixture, field, after], i) => {
     const before = prior[i][2];
-    return before === after ? [] : [{ fixture, field, before, after, consumable: field === "otherCupMl" }];
+    return before === after ? [] : [{ fixture, field, before, after, consumable: field === "otherCupMl",
+      ...(field === serving?.field ? { delivery: serving.delivery } : {}) }];
   });
+}
+
+export function deltas(previous: Dwelling, w: Dwelling, now: number) {
+  return compare(facts(previous, now), w, now);
 }
 
 // Visitor writes touch object state only. A partial bite cannot be bypassed
@@ -332,11 +347,14 @@ export function serve(w: Dwelling, now: number, skill: string, bite?: number) {
   if (bite !== undefined && bite !== bites(w) + 1) return null;
   if (bite === undefined && skill === "meal" && bites(w)) return null;
   const pulse = bite === undefined || bite === 4;
-  const t = Math.trunc(now);
-  if (pulse) apply(w, { id: skill, start: t, end: t }, 0);
-  else w.bites = bite;
+  let changes: ReturnType<typeof compare> = [];
+  if (pulse) {
+    const t = Math.trunc(now), prior = facts(w, now);
+    const serving = apply(w, { id: skill, start: t, end: t }, 0);
+    changes = compare(prior, w, now, serving);
+  } else w.bites = bite;
   w.rev++;
-  return { dwelling: w, pulse };
+  return { dwelling: w, pulse, changes };
 }
 
 // Only an explicit, confirmed shared seating receipt calls this operation.

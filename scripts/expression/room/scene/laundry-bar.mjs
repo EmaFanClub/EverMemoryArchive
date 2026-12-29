@@ -48,8 +48,7 @@ export function installLaundry(panel, opts, near) {
     if (!on) return;
     const { items, job: v, air, last, floor, volatile } = laundrySnapshot(s);
     const live = visiting(s);
-    const room = live && s.house.objectsGranted && !s.house.local &&
-      s.now - s.house.receivedAt <= 32 ? s.house.dwelling : null;
+    const room = live && s.house.objectsGranted && !s.house.local ? s.house.dwelling : null;
     if (live) {
       const towel = items.find(a => a.id === "towel");
       towel.at = room?.state[2] ? "line" : "home";

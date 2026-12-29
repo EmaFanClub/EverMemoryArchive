@@ -30,13 +30,13 @@ function actor(){
 const offer=l=>({habitat:{...l.habitat,near:[{id:2,zone:"shelf",canTake:true,title:secret}],
     changes:[{kind:"missing",id:2,zone:"night",title:secret}]},
   allowed:["move","rest",secret],items:[secret],previous:{text:secret},lines:[secret],
-  onMind:{w2:{wish:secret,book:1}},nearbySkills:["sofa","lamp_off",secret],touches:["pat",secret],
+  onMind:{w2:{wish:secret,book:1}},
   nearbyChanges:[{object:"lamp",count:1,via:["experience",secret]},{object:secret,count:1}]});
 
 test("one durable turn, independent ambient cursor, bounded context and late idempotent evidence",t=>{
   const home=temp(t),l=actor(),j=new Journal(home,now);
   assert.deepEqual(page(home,now),{v:1,rows:[],more:false});
-  j.safe(j.begin,l,now,null,offer(l));
+  j.safe(j.begin,l,now,null,{...offer(l),call:secret,visitor:{at:"near",activity:secret},actions:{pat:secret}});
   const key=j.key;
   const [running]=page(home,now).rows;
   assert.equal(running.turn,key);
@@ -55,19 +55,22 @@ test("one durable turn, independent ambient cursor, bounded context and late ide
   j.context({included:["shared","continuous",secret],shared:[
     {ref:3,state:"accepted",period:"during",body:secret},{ref:true,state:"offered",period:"past"},
     {ref:2**48,state:"offered",period:"past"}]});
-  j.selected({action:"rest",seconds:90,focus:"glance",publicLine:secret,skill:secret,note:secret});
+  j.selected({action:"rest",seconds:90,speech:secret,skill:secret,note:secret});
   const medium={via:"computer",started:now};
   j.openDevice({...medium,body:secret});
   j.reviewed({events:[{action:"hug",source:"room",status:"cancelled",at:now-1,used:true,body:secret}],
     feeling:true,wish:true,wishes:[1,secret],private:secret});
   l.habitat.revision++;
   j.executed(l,{action:"rest",stage:"applied",at:now,revision:l.habitat.revision});
+  j.offered("glance",true);
   j.finish(l,now+1,"ok");
   assert.equal(j.key,null);
-  assert.ok(j.shown(key,now+1));
-  assert.ok(!j.shown(key,now+2));
-  assert.ok(!j.shown(key,now+2,secret));
-  assert.ok(j.shown(key,now+2,"displayed"));
+  assert.ok(!j.presented(key,now+1,"pat",true));
+  assert.ok(j.presented(key,now+1,"glance",true));
+  assert.ok(!j.presented(key,now+2,"glance",false));
+  assert.ok(!j.presented(key,now+2,secret,true));
+  assert.ok(j.presented(key,now+2,"say",true));
+  assert.ok(!j.presented(key,now+3,"say",true));
   l.habitat.at="bed";
   l.habitat.revision++;
   assert.ok(!j.access(key,{...medium,via:"phone",taken:now+3}));
@@ -87,7 +90,7 @@ test("one durable turn, independent ambient cursor, bounded context and late ide
   assert.equal(row.after.at,"desk","a later device move cannot replace the action snapshot");
   assert.equal(row.execution.revision,row.after.revision);
   assert.equal(row.atCommit,undefined);
-  assert.equal(row.displayed,now+2);
+  assert.deepEqual([row.plan.gesture,row.plan.wantsSpeech,row.shown,row.displayed],["glance",true,now+1,now+2]);
   assert.ok(!JSON.stringify(row).includes(secret));
   assert.ok(!readFileSync(j.file).includes(Buffer.from(secret)));
 });
@@ -282,7 +285,11 @@ test("return to a moved book: the journal sees only local discovery and never dr
   for(let i=0;i<10;i++)await x.l.tick(++x.now,1,()=>x.now);
   await arrange(x,{action:"move",to:"night"},{action:"put"},{action:"move",to:"desk"});
   const {revision,layout}=x.l.habitat;
-  await x.l.move_book({revision,layout,book:2,source:"night",dest:"sofa"},x.now);
+  const visitor=x.connect();
+  const move={revision,layout,book:2,source:"night",dest:"sofa"};
+  assert.deepEqual(await visitor.use({move}),{ok:true,layout:layout+1});
+  assert.deepEqual(x.l.habitat.bins.sofa,[2]);
+  assert.equal(x.calls.length,0);
   assert.deepEqual(page(x.l.home,x.now).rows,[]);
   const turns=[];
   for(const [action,object] of [["move","night"],["rest"],["move","sofaWindow"],["take","book.2"],["read"]])
@@ -342,11 +349,15 @@ test("private recollections are not commands; rejected action, model timeout and
 test("a legacy SQLite journal remains readable without schema rewrite; only one valid job receipt may settle it",t=>{
   const home=temp(t),file=join(home,NAME),db=new DatabaseSync(file);
   const plan={action:"brew"},start=now-100,end=start+48;
+  const previous={at:start,action:"hug",status:"cancelled",detail:{phase:"prepare",cause:"withdrawn"}};
   const packet={step:"done",trigger:"timer",plan,end:start,sense:{actions:["rest"],skills:["pat"]},
     execution:{action:"brew",stage:"started",start,until:end}};
   try {
     db.exec(`CREATE TABLE rounds(id INTEGER PRIMARY KEY AUTOINCREMENT,started INTEGER NOT NULL,
-      status TEXT NOT NULL,packet TEXT NOT NULL); CREATE INDEX cutoff ON rounds(started)`);
+      status TEXT NOT NULL,packet TEXT NOT NULL); CREATE INDEX cutoff ON rounds(started);
+      CREATE TABLE plan_receipts(at INTEGER,action TEXT,status TEXT,phase TEXT,cause TEXT,
+        PRIMARY KEY(at,action,status))`);
+    db.prepare("INSERT INTO plan_receipts VALUES(?,?,?,?,?)").run(start,"hug","cancelled","prepare","withdrawn");
     const add=db.prepare("INSERT INTO rounds(id,started,status,packet) VALUES(?,?,?,?)");
     add.run(47,start-4,"ok",JSON.stringify(packet));
     add.run(48,now-2,"running",JSON.stringify({step:"reserve",trigger:"timer"}));
@@ -354,8 +365,11 @@ test("a legacy SQLite journal remains readable without schema rewrite; only one 
   } finally {db.close();}
   const before=readFileSync(file);
   assert.deepEqual(page(home,now).rows.map(r=>r.status),["running","ok"]);
+  assert.deepEqual(archive(home,now).receipts,[previous]);
   assert.deepEqual(readFileSync(file),before);
   const j=new Journal(home,now);
+  assert(!j.witnessed(previous));
+  assert.deepEqual(archive(home,now).receipts,[previous]);
   const job={key:47,id:"brew",start,end,status:"completed",at:end};
   for(const change of [{id:"music"},{start:start+1},{at:end-1},{at:end+1},{status:"started"}]){
     assert.equal(j.result({...job,...change}),false);

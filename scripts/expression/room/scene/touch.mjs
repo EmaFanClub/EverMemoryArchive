@@ -40,7 +40,6 @@ function queueForHug(s) {
   for (const h of layers(s))
     if (!h.cancelled) {
       h.phase = "seek";
-      h.limit = s.now + 60;
       h.rebasing = true;
       h.path = null;
       h.detour = null;
@@ -330,7 +329,6 @@ function patAction(s, cmd, mode = "once", owner) {
     giver: cmd.endsWith("Me") ? 1 : 0,
     both: cmd.endsWith("Both"),
     phase: "seek",
-    limit: s.now + 46,
     weight: 0,
     time: 0,
     context: "",
@@ -442,14 +440,14 @@ function patTick(s, inp, c, dt, h) {
   if (!h) return;
   const k = touchContext(s);
   if (Math.hypot(inp.x, inp.z) > 0.0001 && !s.places?.roles[0].seat) {
-    // Don't steer against held WASD. A request while walking waits briefly
-    // for a stop; moving after approach has begun always means disengage.
-    if (h.phase === "seek" && !h.detour && !h.path && s.now < h.limit - 42) return;
+    // Never steer against a visitor's movement or replay a reach on keyup.
     cancelPat(s, true, h);
     if (layer(s, h.kind) !== h) return;
   }
   if (h.phase === "seek") {
-    if (s.now > h.limit) {
+    if ((h.detour && (s.places?.blocked > s.now ||
+        (s.places && s.places.roles[h.detour.j].want !== h.detour.to))) ||
+        (h.rebasing && !s.hug && !s.wantHug && s.noLane > s.now)) {
       missTouch(s, h);
       return;
     }

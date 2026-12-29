@@ -140,7 +140,7 @@ it("only an explicitly unmanaged Room can present its separate camera grant", as
   try {
     const {runtime,globalCfg}=workshop(home,"demo");
     const room=roomView({v:2,seat:"sofa",activity:"read",fish:"away",phase:"solo",doing:"cook",
-      actions:["nod","break_activity"],awareness:{activity:"working",near:"near",recent:["near","read"]}})!;
+      actions:["nod","break_activity"],awareness:{activity:"working",near:"near"}})!;
     const host={createSession:async()=>({sessionId:"local"}),run:async (sessionId:string)=>({sessionId,queued:false}),
       sessionResult:async()=>({status:"completed" as const,text:"",error:null})};
     for(const state of ["offline","paused","starting","online","unmanaged"] as const) {

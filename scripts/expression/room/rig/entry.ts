@@ -34,7 +34,7 @@ import { createSofa } from "./sofa.mjs";
 import { createBook } from "./book.mjs";
 import { createActivities } from "./activities.mjs";
 import { nest, bedArms } from "./bed.mjs";
-import { createTouch } from "./touch.mjs";
+import { createTouch, drawnContact } from "./touch.mjs";
 
 export { loadSnow, decode } from "./avatar.mjs";
 
@@ -177,9 +177,10 @@ export function createRoomRig(stage: Group, assets: RigAssets, onFault?: (stage:
     const attention = s.house?.affection
       ? null
       : layer("attention", () => attend(s, me, self, motion.bodies[1].focus));
-    if (!s.house?.affection || s.house.affection.phase === "walking")
-      layer("gesture", () => roomGesture(s, me, self));
-    if (s.house?.affection?.side) layer("sideEmbrace", (p) => sideEmbrace(s, p));
+    const beat = !s.house?.affection || s.house.affection.phase === "walking"
+      ? layer("gesture", () => roomGesture(s, me, self)) : undefined;
+    const side = s.house?.affection?.side
+      ? layer("sideEmbrace", (p) => sideEmbrace(s, p)) : undefined;
     layer("seatFit", () => dressLive(me, self, s));
 
     // Stage 4: refine contacts against the actual deformed head and hands.
@@ -276,7 +277,14 @@ export function createRoomRig(stage: Group, assets: RigAssets, onFault?: (stage:
     dressBath(s, me, self);
     player?.sync(me, t);
     partner?.sync(self, t);
-    return { swivel, contact, kiss, attention: motion.healthy() ? attention : null };
+    // Solving a pose is not a receipt. Only a successful foreground paint
+    // may return these same-frame witnesses to the live action owner.
+    if (preview || !motion.healthy()) return { swivel, contact, kiss, attention: null };
+    const owners = motion.bodies[1].owners;
+    const channel = beat?.kind === "wave" ? "leftHand" : beat?.kind === "smile" ? "expression" : "head";
+    const gesture = owners[channel] === "gesture" ? beat : undefined;
+    const touch = drawnContact(s, side, contact, kiss);
+    return { swivel, contact, kiss, attention, gesture, touch, body: s.house, now: t };
   }
   return {
     actors,

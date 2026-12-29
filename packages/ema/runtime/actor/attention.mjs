@@ -1,8 +1,7 @@
 import { attentionDue, retryAttention } from "../../src/cognition/attention.ts";
-import { reject } from "../io.mjs";
+import { transient } from "../../src/worlds/hd0-view.ts";
+import { Perception } from "../../src/cognition/world-attention.ts";
 import { FAULTS } from "./journal.mjs";
-
-const empty={rows:[],kind:"none",at:Infinity};
 
 function* evidence(l,now) {
   yield* l.memory?.links?.(now)??[];
@@ -14,38 +13,60 @@ function* spent(l,now) {
 export class Attention {
   notices=new Set();
   foreground=new Set();
+  perception=new Perception();
+  arrival=false;
 
   input(ref,stage) {
     if (stage==="queued" || stage==="batched") this.foreground.add(ref);
     if (["done","failed","unrouted","changed"].includes(stage)) this.foreground.delete(ref);
   }
 
-  notice(world,now,valid) {
-    const ref={world,live:at=>at<now+45 && this.notices.has(ref) && valid()};
+  notice(world,valid) {
+    const ref={world,live:()=>this.notices.has(ref) && valid()};
     this.notices.add(ref);
     if (this.notices.size>16) this.notices.delete(this.notices.values().next().value);
     return ()=>this.notices.delete(ref);
   }
 
+  record(event) {
+    if (event.type==="seen") {
+      this.perception.add(event.fact.changes,event.fact.serial);
+    } else if (event.type==="view") {
+      if (event.reset || event.visitor?.at==="room") this.perception.clear();
+      if (!event.visitor && !event.addressed && !event.actions.length) this.arrival=false;
+      else if (event.arrived && !event.busy) this.arrival=true;
+    } else if (["leave","disconnect","invalidate"].includes(event.type)) {
+      this.perception.clear();
+      this.arrival=false;
+    }
+  }
+
   sample(l,now) {
-    const scene=l.contact.shared(now);
-    if (!scene) return empty;
     const scope={world:"hd0",actor:l.binding?.persona??"offline"};
-    return scene.sample(now,scope,evidence(l,now),spent(l,now));
+    return this.perception.sample(now,scope,evidence(l,now),spent(l,now));
   }
 
-  next(l,now,change=this.sample(l,now)) {
-    const early=Number.isFinite(change.at) && l.contact.company(now)==="near";
-    return attentionDue({
-      now,next:l.next,occupied:!!l.dwelling.current,foreground:!!l.delivery || this.foreground.size>0,
-      backoff:l.errors>0 || l.fault==="budget_limit",
-      slots:l.pulseSlots,change:early ? change : undefined,
+  next(l,now,change=this.sample(l,now),scene=l.encounter.observe()) {
+    const {visitor,call,busy}=scene??{};
+    const foreground=!!l.delivery || this.foreground.size>0;
+    const backoff=l.errors>0 || l.fault==="budget_limit";
+    const ready=!foreground && l.dwelling.current?.id!=="sleep";
+    const nearby=visitor && visitor.at!=="room" && !busy;
+    const due=attentionDue({
+      now,next:l.next,occupied:!!l.dwelling.current,foreground,backoff,blocked:l.dwelling.current?.id==="sleep",
+      slots:l.pulseSlots,change:nearby ? change : undefined,
     });
+    // One observation absorbs simultaneous events. A repeated view is not
+    // another arrival, and the event itself never buys a second inference.
+    if (ready && !(due.trigger==="timer" && due.at<=now)) {
+      if (call && (!backoff || l.fault!=="budget_limit" && transient.includes(l.fault)))
+        return {at:now,trigger:"call"};
+      if (!backoff && this.arrival && scene && !busy) return {at:now,trigger:"visit"};
+    }
+    return due;
   }
 
-  // A timed choice already sampled these changes. Never reselect between
-  // deciding to wake, displaying the facts and admitting their references.
-  observe(l,q,now,turn={}) {
+  observe(l,q,now,turn) {
     const change=turn.change ?? this.sample(l,now);
     turn.change=change.rows.length ? change : undefined;
     if (turn.change) {
@@ -57,7 +78,7 @@ export class Attention {
     }
     turn.notices=[];
     for (const ref of this.notices) {
-      if (!ref.live(now)) this.notices.delete(ref);
+      if (!ref.live()) this.notices.delete(ref);
       else {
         turn.notices.push(ref);
         const heard=q.heard??=Object.create(null);
@@ -66,9 +87,8 @@ export class Attention {
     }
   }
 
-  valid(l,turn,now) {
-    return l.here(turn,now) &&
-      (!turn.change || now<turn.change.expiresAt) && turn.notices.every(ref=>ref.live(now));
+  valid(l,turn) {
+    return l.live(turn) && (!turn.scene || turn.scene.isCurrent()) && turn.notices.every(ref=>ref.live());
   }
 
   attended(l,turn,now) {
@@ -84,13 +104,13 @@ export class Attention {
     for (const ref of turn.notices) this.notices.delete(ref);
     if (ambient || fresh.length) {
       try { l.persist(); }
-      catch { /* Let the accepted task settle. Turn completion writes the same checkpoint. */ }
+      catch { /* The submitted turn will write this same checkpoint on completion. */ }
     }
   }
 
-  status(l,now) {
-    const active=l.turn?.kind==="ambient" && l.here(l.turn,now);
-    const rows=active ? l.turn.q?.nearbyChanges : l.contact.shared(now)?.pulse(now);
+  status(l) {
+    const active=l.turn?.kind==="ambient" && l.turn.scene?.isCurrent();
+    const rows=active ? l.turn.q?.nearbyChanges : this.perception.pulse();
     if (rows?.length) return {phase:active?"thinking":"batch", count:rows.reduce((n,x)=>n+x.count,0),
       objects:[...new Set(rows.map(x=>x.object))]};
   }
@@ -110,16 +130,16 @@ function defer(l,now,error,renew) {
 export async function focus(l,clock) {
   const turn=l.turn, {kind,start:now}=turn;
   const timer=kind==="timer", j=l.journal;
-  let status="interrupted", fault, reply;
+  let status="interrupted", fault;
   try {
     const view=l.observation(turn,clock);
-    if (kind!=="ambient") l.persist();
+    if (timer) l.persist();
     l.emit(now);
     const answer=await l.observe(view)??{};
     if (l.closed && l.active) return;
     if (l.active && !l.active()) throw Error("invalid_binding");
     j.safe(j.context,answer);
-    ({status,reply}=await l.finishTurn(turn,answer,clock));
+    status=await l.finishTurn(turn,answer,clock);
   } catch (error) {
     if (l.closed && l.active) return;
     if (l.binding && ["invalid_binding","disconnected","pricing_missing","model_missing"].includes(error.message)) throw error;
@@ -130,11 +150,13 @@ export async function focus(l,clock) {
       status=timer && !turn.scheduled ? defer(l,clock(),fault) : "failed";
     }
   } finally {
+    // Silence (including failure) ends just this invitation. A later call
+    // belongs to the next observation, even within the same connection.
+    const withdrawn=!turn.submitted && status==="expired" && turn.scene && !turn.scene.isCurrent();
+    if (!withdrawn) turn.scene?.finish();
     l.turn=null;
     const at=clock();
-    // Do not spin on an unadmitted batch. After expiry, re-evaluate the surviving writes.
-    if (kind==="ambient" && !turn.submitted && at<turn.change?.expiresAt)
-      turn.change.skip();
+    if (kind==="ambient" && !turn.submitted && !withdrawn) turn.change?.skip();
     if (timer && ["ok","expired","failed"].includes(status)) {
       if (status!=="expired" || turn.submitted) { l.fault=null; l.errors=0; }
       if (!turn.scheduled || l.next<=at) l.schedule(at);
@@ -145,6 +167,4 @@ export async function focus(l,clock) {
       l.emit(at);
     }
   }
-  if (status!=="ok") return reject(status==="expired"||status==="budget"?status:"unconfirmed");
-  return reply;
 }

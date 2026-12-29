@@ -4,16 +4,15 @@ import {planEvidence} from "../../src/action-plan.ts";
 import {chmodSync, closeSync, lstatSync, openSync} from "node:fs";
 import {join} from "node:path";
 import {DatabaseSync} from "node:sqlite";
-import {hd0Local,hd0JournalActions,hd0Durations,hd0RoomActions as ROOM,readExecution} from "../../src/worlds/hd0-actions.ts";
-import {placeLabel,pulseObjects,turnFaults as FAULTS} from "../../src/worlds/hd0-view.ts";
-import {exact,record} from "../io.mjs";
+import {hd0Gestures,hd0JournalActions,hd0Durations,hd0RoomActions as ROOM,readExecution} from "../../src/worlds/hd0-actions.ts";
+import {placeLabel,pulseFields,pulseObjects,pulseSteps,turnFaults as FAULTS} from "../../src/worlds/hd0-view.ts";
+import {key,record} from "../io.mjs";
 
 export const NAME="trajectory.sqlite", TTL=30*86400, PAGE=10;
 export const PLACES=Object.keys(placeLabel);
 export const ACTIVITY=["reading","resting","browsing"];
 export const ACTIONS=hd0JournalActions;
-export const LOCAL=hd0Local.map(d=>d.id);
-export const CLOSE=["hug","pat","kiss"];
+export const GESTURES=["glance","listen","hug","pat","kiss","stand",...hd0Gestures.map(d=>d.id)];
 export {FAULTS,ROOM};
 const zones=["shelf","table","night","tray","sofa"];
 const causes=["delivery","concern","experience"];
@@ -39,7 +38,7 @@ export function sense(q,library){
   const catalog=number(library?.key);
   const data={
     ...(catalog?{catalog}:{}),
-    contact:one(q.contact,["near","beside","voice","arrival","room"]),
+    visitor:one(q.visitor?.at,["near","seat","room"]),
     at:one(h.at,PLACES),hand:book(h.hand),
     near:list(h.near,11).map(v=>({book:book(v.id),zone:one(v.zone,zones),take:v.canTake===true})),
     changes:list(h.changes,28).map(v=>({book:book(v.id),zone:one(v.zone,zones),
@@ -48,7 +47,7 @@ export function sense(q,library){
     page:number(page),row:number(row)
   };
   if(q.nearbyChanges?.length){
-    data.ambient=list(q.nearbyChanges,4).filter(x=>one(x.object,pulseObjects)&&number(x.count,15))
+    data.ambient=list(q.nearbyChanges,pulseFields).filter(x=>one(x.object,pulseObjects)&&number(x.count,pulseSteps))
       .map(({object,count,via})=>({object,count,...(via?.length?{via:pick(causes,via)}:{})}));
   }
   return data;
@@ -62,9 +61,7 @@ export function recall(row){
 export function choice(plan){
   if(!record(plan))return null;
   const action=one(plan.action,ACTIONS);
-  return {action,...(one(plan.skill,LOCAL)?{skill:plan.skill}:{}),
-    ...(one(plan.touch,CLOSE)?{touch:plan.touch}:{}),...(plan.publicLine?{wantsSpeech:true}:{}),
-    focus:one(plan.focus,["stay","listen","glance"]),to:one(plan.to,PLACES),
+  return {action,to:one(plan.to,PLACES),
     book:["take","lower"].includes(action)?book(plan.index):null,
     item:action==="open"?number(plan.index,4):null,
     untilEnd:plan.untilEnd===true};
@@ -90,7 +87,7 @@ export function readJournal(home,timeout,fn){
 export function roomReceipt(raw){
   const fact=planEvidence(raw,ROOM);
   if(!fact||!Object.hasOwn(raw,"ticket"))return fact;
-  if(typeof raw.ticket==="string"&&/^[0-9a-f]{64}$/.test(raw.ticket))return {...fact,ticket:raw.ticket};
+  if(key(raw.ticket))return {...fact,ticket:raw.ticket};
 }
 
 export function witnessKey({ticket,at,action,status}){
@@ -357,13 +354,9 @@ export class Journal {
 
   // A broker receipt has no public correlation ID. Never match it to a
   // nearby turn, advance the decision cursor, or wait for a reflection.
-  witnessed(input,now){
+  witnessed(input){
     const row=roomReceipt(input);
     if(!row)return;
-    if(input.op==="outcome"){
-      const age=Math.trunc(now)-row.at;
-      if(!exact(input,["op",...Object.keys(row)])||!(age>=0&&age<=120))return;
-    }
     const {at,action,status,detail}=row;
     return write(this,db=>db.prepare("INSERT INTO plan_receipts VALUES(?,?,?,?,?,?) ON CONFLICT(ticket) DO NOTHING")
       .run(at,action,status,detail?.phase??null,detail?.cause??null,witnessKey(row)).changes===1) && row;
@@ -381,15 +374,31 @@ export class Journal {
     return true;
   }
 
-  shown(key,now,field="shown"){
-    return update(this,key,(p,status)=>{
-      if(status!=="ok"||!["shown","displayed"].includes(field)||p[field])return false;
-      // Contact already matched the caption's one-use client/revision proof.
-      // A physical plan need not predict a later line of speech.
-      if(field==="shown"&&!["glance","listen"].includes(p.plan?.focus))return false;
-      p[field]=Math.trunc(now);
+  offered(gesture,speech){
+    if(!this.data)return;
+    const plan=this.data.plan??=choice({});
+    if(one(gesture,GESTURES))plan.gesture=gesture;
+    if(speech===true)plan.wantsSpeech=true;
+    this.save();
+  }
+
+  // Offers are delivered independently. In-process renderers may answer
+  // before finish(); a remote renderer can answer during a later task.
+  presented(key,now,kind,shown){
+    const speech=kind==="say";
+    if(typeof shown!=="boolean" || !speech&&!one(kind,GESTURES))return false;
+    const yes=speech?"displayed":"shown", no=speech?"notDisplayed":"notShown";
+    const edit=p=>{
+      if(p[yes] || p[no] || (speech ? !p.plan?.wantsSpeech : p.plan?.gesture!==kind))return false;
+      p[shown?yes:no]=Math.trunc(now);
       return true;
-    },Math.trunc(now)-TTL);
+    };
+    if(key===this.key && this.data){
+      if(!edit(this.data))return false;
+      this.save();
+      return true;
+    }
+    return update(this,key,edit,Math.trunc(now)-TTL);
   }
 
   begin(l,now,source=null,view){
@@ -492,8 +501,7 @@ export class Journal {
     if(this.data.execution)return this.insert(l,now,{trigger:this.data.trigger,plan:choice(plan)});
     this.data.plan=choice(plan);
     this.data.step="execute";
-    // Room-only gestures and speech have no World command to wait for.
-    if(this.data.plan?.action)this.save();
+    this.save();
   }
 
   // Save the World acknowledgement while its task is still open. A restart

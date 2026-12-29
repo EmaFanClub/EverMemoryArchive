@@ -47,7 +47,7 @@ export type OpenTurn = Slice & Reading & {
   current?:string;
   refit?(limit?:number, active?:ActorSession):Slice|undefined;
   prepare?(request:{now:number; batch:readonly EmaInput[]; active?:ActorSession; bound?:ActorSession;
-    validate():void; signal?:AbortSignal; cue?:string; associationUntil?:number}):Promise<Reading|undefined>;
+    validate():void; signal?:AbortSignal; cue?:string}):Promise<Reading|undefined>;
 };
 
 // An adapter may spread a built-in and replace open. Only the original
@@ -130,7 +130,7 @@ function archive(input:ArchiveInput, read?:ReturnType<typeof memoryReader>, extr
   return Object.assign(direct,{
     refit,
     recall:source && (query=>recallMemory(directory,source,query,frame.experience)),
-    prepare:read && source ? async ({now:at,batch,active,bound,validate,signal,cue,associationUntil}) => {
+    prepare:read && source ? async ({now:at,batch,active,bound,validate,signal,cue}) => {
       const current=at===now ? source : actorEvidence(log!,actor,at,audience);
       let expanded:Slice|undefined;
       const lookup=await read(current,batch,direct.visible,bound,validate,signal,credit=>{
@@ -141,7 +141,7 @@ function archive(input:ArchiveInput, read?:ReturnType<typeof memoryReader>, extr
         if (!full?.recalled.length || (active && !full.recalled.every(i=>active.recalled?.includes(i)))) return false;
         expanded=full;
         return true;
-      },cue,associationUntil);
+      },cue);
       if (!lookup) return;
       const project=(resume?:ActorSession)=>{
         // A cold retry still gets the current local lookup, not the previous handle's prediction.

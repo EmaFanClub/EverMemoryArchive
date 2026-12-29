@@ -149,7 +149,7 @@ function describe(s, hit) {
     seats,
     resting: s.night?.slots?.[0]?.id === "sleep" || s.daily?.id === "sleep",
     reading: !!s.activities?.actors?.[1]?.book,
-    together: !!(s.house?.pair || s.house?.readSeat || s.house?.affection),
+    together: !!(s.house?.pair || s.house?.affection),
     local: !!(s.house?.local || s.rehearsal),
     dish: kind === "dish" ? s.house?.dwelling?.plates?.[hit.slot] : undefined,
     holdingPhone: kind==="phone" && s.itemTrip?.hand==="phone",

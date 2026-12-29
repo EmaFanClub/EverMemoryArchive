@@ -1,12 +1,11 @@
 import type { Socket } from "node:net";
+import type { ActorPort, RoomSession } from "./managed.mjs";
 
-export const greeting: string;
-export const attentionGreeting: string;
-export const ROOM_BYTES: number;
-export const ROOM_REPLY_BYTES: number;
-export const ROOM_PENDING: number;
-export function serveAttention(socket: Socket, dispatch: (packet: object) => unknown): Promise<void>;
+export const encounterGreeting: string;
+export const FRAME_BYTES: number;
+export function roomFrame(value: unknown): string;
+export function projectionFrame(value: unknown, monitor: boolean): string;
+export function roomEvent(session: RoomSession, frame: object, fail: () => void): void;
+export function serveEncounter(socket: Socket, open: ActorPort["open"]): Promise<void>;
 export function pipe(home: string): string;
-export function bounded(data: Buffer): object;
-export function roomKind(packet: object): "attention" | "move" | undefined;
 export function line(socket: Socket, limit: number, timeout: number): Promise<Buffer>;
