@@ -6,6 +6,7 @@ import {faults,transient} from "../../../../packages/ema/src/worlds/hd0-view.ts"
 // URLs, history, model output, budget, or persona contents to the renderer.
 import { readHabitat } from "../scene/resident-state.mjs";
 import { spawn } from "node:child_process";
+import { randomInt } from "node:crypto";
 
 // The SSH alias is supplied only when starting this dedicated process. No HTTP
 // request can supply a destination, remote command, file name or identity.
@@ -125,13 +126,39 @@ export function residentReader(host,{monitor=false,launch=spawn,clock=()=>perfor
   }
   function expire(){
     const now=clock();
-    for(const [key,t] of viewers)if(now-t>=lease)viewers.delete(key);
+    for(const [key,v] of viewers)if(now-v.at>=lease)viewers.delete(key);
     if(!viewers.size){if(process)stop();return;}
     if(process && now-(latest?observed:started)>freshness+10000)stop(10000);
   }
   const timer=setInterval(expire,2000);
   timer.unref();
+  function currentFrame(){
+    if(!process&&!subscribe)return {status:"offline"};
+    if(!latest)return !subscribe&&clock()-started>=freshness ? stale() : {status:"connecting"};
+    const age=clock()-observed;
+    if(age<0||age>=freshness||latest.status==="stale")return stale();
+    return {...latest,age:Math.floor(age/1000)};
+  }
   return {
+    // A declaration can consume a live read lease, never open or renew it.
+    // A final withdrawal can arrive after the read-side disconnect.
+    contact({client,viewer,order,op}){
+      if(closed||!Number.isSafeInteger(viewer)||viewer<1||!Number.isSafeInteger(order)||order<1)return;
+      expire();
+      const v=viewers.get(client);
+      if(!v)return op==="gone"?{}:undefined;
+      if(v.id!==viewer||order<=v.order)return;
+      const gap=v.gap||order!==v.order+1;
+      v.order=order;
+      v.gap=gap||op==="gone";
+      const live=()=>{expire();return viewers.get(client)===v;};
+      return {
+        gap,live,
+        // A newer report must not inherit an unconfirmed withdrawal.
+        cleared(){if(v.order===order)v.gap=false;},
+        frame:()=>live()&&v.order===order ? currentFrame() : stale(),
+      };
+    },
     async follow(client,after){
       const first=this.read(client,"read");
       if(!monitor||!first.home||!Number.isSafeInteger(first.timing?.seq))return first;
@@ -142,25 +169,30 @@ export function residentReader(host,{monitor=false,launch=spawn,clock=()=>perfor
         const timer=setTimeout(done,1800);
         waits.set(client,done);
       });
-      if(closed||!viewers.has(client))return {status:"off"};
+      if(viewers.get(client)?.id!==first.viewer)return {status:"off"};
       if(!process&&!subscribe)return {status:"offline"};
       const next=this.read(client,"read");
       return next.home?{...next,watch:true}:next;
     },
-    read(client, op) {
+    read(client, op, closing) {
       if(closed)return {status:"offline"};
       expire();
+      let v=viewers.get(client);
+      // Consumers only inspect the page's existing feed. Only an explicit
+      // resident read or follow can open a subscription or extend its lease.
+      if(op===undefined)return v ? currentFrame() : stale();
       if(op==="disconnect") {
+        if(v&&closing&&(closing.viewer!==v.id||!Number.isSafeInteger(closing.order)||closing.order<v.order))
+          return stale();
         viewers.delete(client);waits.get(client)?.();expire();return {status:"off"};
       }
       if(op!=="read")throw Error("只支持读取当前活动");
-      viewers.set(client,clock());
+      if(!v)viewers.set(client,v={id:randomInt(1,2**48),order:0});
+      v.at=clock();
       if(!subscribe && !process && clock()>=retryAt)connect();
-      if(!process&&!subscribe)return {status:"offline"};
-      if(!latest)return !subscribe&&clock()-started>=freshness ? stale() : {status:"connecting"};
-      const age=clock()-observed;
-      if(age<0||age>=freshness||latest.status==="stale")return stale();
-      return {...latest,age:Math.floor(age/1000)};
+      const value=currentFrame();
+      if(monitor&&value.age!==undefined)value.viewer=v.id;
+      return value;
     },
     close(){closed=true;unsubscribe?.();clearInterval(timer);viewers.clear();stop();}
   };

@@ -19,7 +19,8 @@ function room(local) {
     desk: { resolve() {}, issue: headers => headers.valid && { id: "ticket" } },
     process: { once() {}, connected: true, disconnect() { closed.push("ipc"); } },
     observer: { close() { closed.push("reader"); } },
-    voice: null, studio: null, outcomes: null, attention: null,
+    voice: null, studio: null, outcomes: null,
+    attention: { close() { closed.push("contact"); } },
     createServer(fn) { handle = fn; return server; },
     setInterval(fn, ms) { assert.equal(ms, 15000); tick = fn; return timer; },
     setTimeout: () => timer,
@@ -34,7 +35,7 @@ function room(local) {
   };
 }
 
-test("idle local Room releases IPC and its reader once; an external pairing keeps its listener", async () => {
+test("idle local Room releases IPC, contact and the reader once; an external pairing stays open", async () => {
   for (const local of [true, false]) {
     const r = room(local);
     r.tick(150000);
@@ -42,7 +43,7 @@ test("idle local Room releases IPC and its reader once; an external pairing keep
     await r.open(false);
     r.tick(165000);
     r.tick(180000);
-    assert.deepEqual(r.closed, local ? ["ipc", "reader", "server"] : []);
+    assert.deepEqual(r.closed, local ? ["ipc", "contact", "reader", "server"] : []);
   }
 });
 
@@ -53,5 +54,5 @@ test("a new local frame ticket covers the gap until the iframe arrives", async (
   r.tick(300000);
   assert.deepEqual(r.closed, []);
   r.tick(315000);
-  assert.deepEqual(r.closed, ["ipc", "reader", "server"]);
+  assert.deepEqual(r.closed, ["ipc", "contact", "reader", "server"]);
 });

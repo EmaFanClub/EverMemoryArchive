@@ -1,85 +1,50 @@
 import { residentNode } from "./identity.mjs";
-import {houseIds,sharedIds} from "../scene/household-state.mjs";
-import {hd0Local,hd0ContactFields,hd0PresenceCue} from "../../../../packages/ema/src/worlds/hd0-actions.ts";
-import { permits } from "../scene/affection-policy.mjs";
+import {hd0PresenceMenu,isHD0Sky,isHD0Witness,readHD0Contact} from "../../../../packages/ema/src/worlds/hd0-actions.ts";
+import {hd0Remark} from "../../../../packages/ema/src/worlds/hd0-view.ts";
+import {frames,ROOM_BYTES,ROOM_PENDING,ROOM_REPLY_BYTES} from "../../../../packages/ema/src/worlds/room-wire.ts";
 import {spawn} from 'node:child_process';
-import {visualPacket} from "../../../../packages/ema/src/cognition/vision.ts";
-import {roomEntities,details} from "../../../../packages/ema/src/worlds/hd0-vision.ts";
 import {residentCommand} from './resident.mjs';
 
 const fail=reason=>({ok:false,reason});
 const integer=n=>Number.isSafeInteger(n)&&n>=0;
 const presence=op=>op==='visit'||op==='near'||op==='call';
-export function signalPacket(client,x,sky){
-  if(typeof client!=='string'||!/^[a-f0-9-]{36}$/.test(client)||!integer(x?.revision))return null;
-  const {op,revision}=x;
-  if(op==='visit')return x.confirm===true && x.cue==='arrival' &&
-    Object.keys(x).every(k=>['op','client','revision','cue','confirm'].includes(k)) ?
-    {op,client,revision,cue:'arrival'}:null;
-  if(op==='serve')return integer(x.serial)&&sharedIds.includes(x.skill)&&
-    (!("bite" in x)||(x.skill==="meal"&&integer(x.bite)&&x.bite>=1&&x.bite<=4))&&
-    Object.keys(x).every(k=>['op','client','revision','serial','skill','bite'].includes(k))?
-    {op,client,revision,skill:x.skill,serial:x.serial,...("bite" in x?{bite:x.bite}:{})}:null;
-  if(op==='house')return !("bite" in x)&&integer(x.serial)&&[...houseIds,"break_activity"].includes(x.skill)?
-    {op,client,revision,skill:x.skill,serial:x.serial}:null;
-  if(op==='seated')return ['sofaWindow','sofaInner'].includes(x.seat) && ['read','listen','sit','tea'].includes(x.kind)?
-    {op,client,revision,seat:x.seat,kind:x.kind}:null;
-  if(op==='gone')return {op,client,revision,...(x.depart===true?{depart:true}:{})};
-  if(op==='shown'||op==='spoken')return integer(x.id)&&x.id>0?{op,client,revision,id:x.id}:null;
-  if(!hd0PresenceCue(op,x.cue) || op==='call' && x.confirm!==true)return null;
-  const fields=hd0ContactFields(x,sky);
-  return fields?{op,client,revision,cue:x.cue,...fields}:null;
+export function signalPacket(client,x){
+  return readHD0Contact(x,{client})??null;
 }
 export function receipt(v,p){
   if(v?.ok!==true)return fail(['cooldown','budget','expired','busy','invalid','stale'].includes(v?.reason)?v.reason:'unconfirmed');
   if(p.op==="house"||p.op==="serve")return v.serial===p.serial+1?{ok:true,serial:v.serial}:fail("unconfirmed");
-  if(v.focus===undefined)return ['visit','call'].includes(p.op)?fail('unconfirmed'):{ok:true};
+  const ack=p.op==="near"&&p.visitor&&typeof p.ambient==="boolean"&&isHD0Witness(v.witness)?
+    {ok:true,witness:v.witness}:{ok:true};
+  if(v.focus===undefined)return ['visit','call'].includes(p.op)?fail('unconfirmed'):ack;
   const {id,revision,remaining,focus,cue}=v;
   if(!integer(id)||!id||!integer(remaining)||remaining>9000||revision!==p.revision||
     !['glance','stay','listen'].includes(focus)||cue!==p.cue)return fail('unconfirmed');
-  const line=v.remark;
-  const ok=typeof line==='string'&&line.trim()&&Array.from(line).length<=108&&
-    !/[\p{C}<>{}\[\]/*@]|https?:|www\.|\d{6}/iu.test(line);
-  const gesture=focus!=="stay"&&cue!=="voice";
-  const touch=gesture&&p.op!=='visit'&&permits(p.touch,v.touch)?v.touch:null;
-  const skill=gesture&&p.localV2&&!touch&&
-    hd0Local.some((d,i)=>d.id===v.skill&&(p.localV2&(1<<i)))?v.skill:null;
+  const {remark}=v;
+  const grant=focus!=="stay"?hd0PresenceMenu(p):null;
+  const touch=grant?.touches.includes(v.touch)?v.touch:null;
+  const skill=!touch&&grant?.local.includes(v.skill)?v.skill:null;
   const ttl=v.actionRemaining;
   if(ttl!==undefined&&(!integer(ttl)||ttl>9000))return fail("unconfirmed");
-  return {ok:true,id,revision,remaining,focus,cue,...((touch||skill)&&ttl!==undefined?{actionRemaining:ttl}:{}),...(skill?{skill}:{}),...(ok?{remark:line}:{}),...(touch?{touch}:{})};
+  return {...ack,id,revision,remaining,focus,cue,...((touch||skill)&&ttl!==undefined?{actionRemaining:ttl}:{}),...(skill?{skill}:{}),...(hd0Remark(remark)?{remark}:{}),...(touch?{touch}:{})};
 }
 
-// A single non-replaying line channel, opened on the first intentional interaction.
-// No per-frame SSH processes. No retries, and nothing is sent over the read feed.
-export function contactBridge(host,{launch=spawn,exchange}={}){
-  const args=exchange?[]:residentCommand(host).slice(0,-1);
-  if (!exchange) args.push(residentNode()+"owner.mjs --attention");
-  let proc=null,pending=null,idle=null,closed=false,grant=null;
-  // Both transports project the same receipt before it reaches the page.
-  function receive(p,raw){
-    if(closed)return fail('unconfirmed');
-    const answer=receipt(raw,p);
-    if(!answer.ok||!presence(p.op))return answer;
-    const v=raw.eyes;
-    if(grant?.client===p.client && grant.id!==v?.id)grant=null;
-    if(!v||!/^[a-f0-9]{24}$/.test(v.id)||!['chosen','queued','spent','used','expired','skipped'].includes(v.phase)||
-       !['observe','lookAt','inspect','lookAround'].includes(v.action))return answer;
-    const {id,action,phase,target,previous}=v;
-    if(target!=null&&!['visitor','desk','sofa','bed','shelf','table','window','left','right'].includes(target))return answer;
-    if(v.focus!=null&&!details.includes(v.focus))return answer;
-    const proof=r=>r.phase==='used'&&typeof r.proof==='string'&&/^[a-f0-9]{64}$/.test(r.proof)?
-      {proof:r.proof,...(r.keepPhoto===true?{keepPhoto:true}:{})}:{};
-    answer.eyes={id,action,phase,target,...(v.focus?{focus:v.focus}:{}),...proof(v)};
-    if(/^[a-f0-9]{24}$/.test(previous?.id)&&['used','spent','skipped'].includes(previous.phase))
-      answer.eyes.previous={id:previous.id,phase:previous.phase,...proof(previous)};
-    if(phase==='chosen'&&grant?.id!==id)grant={client:p.client,id,focus:v.focus,until:Date.now()+20000};
-    return answer;
-  }
+// One lazy stream: the owner admits requests in order, but a departure
+// need not wait for the reply to a call or a physical write.
+function pairedLine(host,launch){
+  const args=residentCommand(host).slice(0,-1);
+  args.push(residentNode()+"owner.mjs --attention");
+  const pending=new Map();
+  let proc=null,id=0,idle=null;
   function reset(){
     clearTimeout(idle);
-    const old=proc;proc=null;
+    const old=proc;proc=null;id=0;
     if(old&&!old.killed)old.kill();
-    if(pending){clearTimeout(pending.timer);pending.end(fail('unconfirmed'));pending=null;}
+    for(const {timer,end} of pending.values()){
+      clearTimeout(timer);
+      end(fail('unconfirmed'));
+    }
+    pending.clear();
   }
   function connect(){
     const child=launch('ssh',args,{stdio:['pipe','pipe','ignore'],shell:false,windowsHide:true});
@@ -87,58 +52,90 @@ export function contactBridge(host,{launch=spawn,exchange}={}){
     const died=()=>{if(proc===child)reset();};
     child.once('error',died);child.once('close',died);
     child.stdin.on('error',died);
-    child.stdout.on('error',died).setEncoding('utf8');
-    let raw='';
-    child.stdout.on('data',chunk=>{
+    frames(child.stdout,ROOM_REPLY_BYTES,text=>{
       if(proc!==child)return;
-      raw+=chunk;
-      if(!pending||raw.length>2048)return died();
-      if(!raw.includes('\n'))return;
-      try{
-        const answer=receive(pending.packet,JSON.parse(raw));
-        raw='';
-        clearTimeout(pending.timer);pending.end(answer);pending=null;
-        idle=setTimeout(reset,35000);idle.unref();
-      }catch{died();}
-    });
-  }
-  function transmit(packet){
-      if(!packet)return Promise.resolve(fail('invalid'));
-      if(closed||pending)return Promise.resolve(fail('busy'));
-      if(exchange)return exchange(packet).then(v=>receive(packet,v)).catch(()=>fail("unconfirmed"));
-      if(!proc&&packet.op==='gone'&&!packet.depart)return Promise.resolve({ok:true});
-      return new Promise(end=>{
-        clearTimeout(idle);
-        pending={end,packet,timer:setTimeout(reset,['visit','call'].includes(packet.op)?68000:15500)};
-        try{
-          if(!proc)connect();
-          proc.stdin.write(JSON.stringify(packet)+'\n');
-        }catch{reset();}
-      });
+      const row=JSON.parse(text);
+      if(!Array.isArray(row)||row.length!==2||!pending.has(row[0])||
+         !row[1]||typeof row[1]!=='object'||Array.isArray(row[1]))throw Error('bad reply');
+      const [key,value]=row,{packet,timer,end}=pending.get(key);
+      end(receipt(value,packet));
+      clearTimeout(timer);
+      pending.delete(key);
+      if(!pending.size){idle=setTimeout(reset,35000);idle.unref();}
+    }).then(died,died);
   }
   return {
-    send(client,x,sky){
-      if(x?.op==='gone'&&grant?.client===client)grant=null;
-      if(x?.lens==='quad-v1'&&presence(x.op)){
-        const {lens,...data}=x;
-        const packet=signalPacket(client,data,sky);
-        return transmit(packet?{...packet,lens}:null);
-      }
-      return transmit(signalPacket(client,x,sky));
+    send(packet){
+      // Leave the last slot free for withdrawal; never queue or retry.
+      if(pending.size>=ROOM_PENDING-(packet.op==='gone'?0:1))return fail('busy');
+      const text=JSON.stringify(packet);
+      if(Buffer.byteLength(text)>ROOM_BYTES)return fail('invalid');
+      clearTimeout(idle);
+      return new Promise(end=>{
+        pending.set(++id,{end,packet,timer:setTimeout(reset,['visit','call'].includes(packet.op)?68000:15500)});
+        try{
+          if(!proc)connect();
+          proc.stdin.write(text+'\n');
+        }catch{reset();}
+      });
     },
-    see(client,{id,image,marks}){
-      if(!grant||grant.client!==client||grant.id!==id||grant.spent||Date.now()>grant.until)
-        return Promise.resolve(fail('invalid'));
-      const input=visualPacket({image,marks,focus:grant.focus},roomEntities);
-      if(!input)return Promise.resolve(fail('invalid'));
-      grant.spent=true;
-      return transmit({op:'eye',client,id,image,marks:input.marks});
+    close:reset
+  };
+}
+
+export function contactBridge(host,{launch=spawn,exchange}={}){
+  const line=exchange?null:pairedLine(host,launch);
+  let closed=false,skyReads=null;
+  async function transmit(packet){
+    if(!packet)return fail('invalid');
+    if(closed)return fail('unconfirmed');
+    if(line)return line.send(packet);
+    try{
+      const value=await exchange(packet);
+      return closed?fail('unconfirmed'):receipt(value,packet);
+    }catch{return fail('unconfirmed');}
+  }
+  return {
+    async send(client,x,sky,live){
+      const packet=signalPacket(client,x);
+      if(!packet)return fail("invalid");
+      // Weather may be omitted, not a change of permission or position.
+      // Flush the preceding declaration first. Leaving cancels an unsent
+      // observation outright; it must never be sent after a departure.
+      if(presence(packet.op)||packet.op==="gone")skyReads?.get(client)?.(packet.op==="gone");
+      if(!closed&&typeof sky==="function"&&x.allowSky===true&&
+         packet.op==="near"&&packet.ambient===true&&packet.visitor){
+        const {promise,resolve}=Promise.withResolvers();
+        function finish(cancel,value){
+          if(skyReads?.get(client)!==finish)return;
+          skyReads.delete(client);
+          if(!skyReads.size)skyReads=null;
+          // The original viewer must still be live. A later report on
+          // that same subscription does not invalidate this transition.
+          if(cancel||live&&!live())return resolve(fail("stale"));
+          if(isHD0Sky(value))packet.sky=value;
+          resolve(transmit(packet));
+        }
+        (skyReads??=new Map()).set(client,finish);
+        async function read(){
+          let value;
+          try{value=await sky();}catch{/* No observation. */}
+          finish(false,value);
+        }
+        void read();
+        return promise;
+      }
+      return transmit(packet);
     },
     // Only the local broker can produce this packet, never signalPacket().
     outcome({op,ticket,action,status,at,detail}){
       if(op!=="outcome"||typeof ticket!=="string"||!/^[a-f0-9]{64}$/.test(ticket))return transmit(null);
       return transmit({op:"outcome",ticket,action,status,at,...(detail===undefined?{}:{detail})});
     },
-    close(){closed=true;reset();}
+    close(){
+      closed=true;
+      skyReads?.forEach(finish=>finish(true));
+      line?.close();
+    }
   };
 }

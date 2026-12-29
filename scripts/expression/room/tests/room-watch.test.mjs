@@ -6,6 +6,12 @@ import {arrivals} from '../server/room-arrival.mjs';
 import {createTrace,stamp} from '../client/room-log.mjs';
 import {together} from '../client/together.mjs';
 import * as ai from '../scene/entry.mjs';
+import {contactBridge} from '../server/contact.mjs';
+import {houseBroker} from '../server/household.mjs';
+import {withRoom,T,attention} from '../../../../packages/ema/runtime/tests/presence-fixture.mjs';
+import {watch} from '../../../../packages/ema/runtime/tests/fixture.mjs';
+import {reduceFrame} from '../../../../packages/ema/runtime/hd0/frame.mjs';
+import {hd0ReportRevision} from '../../../../packages/ema/src/worlds/hd0-view.ts';
 
 const habitat=()=>({v:1,at:'sofaWindow',hand:null,version:null,page:null,revision:1,layout:0,
   bins:{tray:[],table:[10,9,8],night:[2],sofa:[]},vase:false});
@@ -64,7 +70,7 @@ test('shelf and reader: compare official vs staged, not a claim of awareness; st
   trace.clear();assert.equal(trace.events().length,0);
   assert(!trace.report(player,2).includes('床头柜'));
 });
-async function openWatch(t,frame,entry) {
+async function openWatch(t,frame,entry,onRemark) {
   const books=Symbol.for('HD0.shared.books'),listeners={},sent=[],notes=[],label={},contacts=[];
   const old=['document','addEventListener','performance',books].map(k=>[k,globalThis[k]]);
   t.after(()=>{
@@ -82,8 +88,9 @@ async function openWatch(t,frame,entry) {
   const view=together(async(name,p)=>{
     sent.push([name,p.op]);
     if(name==='contact')contacts.push(p);
+    if(typeof frame==='function')return frame(name,p);
     return name==='room-arrival'?{ok:true}:frame;
-  },m=>notes.push(m),()=>({s,ai}),null,entry);
+  },m=>notes.push(m),()=>({s,ai}),onRemark,entry);
   const tick=ms=>{clock+=ms;view.tick();};
   await flush();
   tick(0);
@@ -92,8 +99,60 @@ async function openWatch(t,frame,entry) {
     await globalThis[books](2,'night','sofa');
     assert.match(notes.at(-1),/暂时没动书/);
   };
-  return {s,view,sent,notes,label,tick,checkReadOnly,contacts,close:listeners.pagehide};
+  return {s,view,sent,notes,label,tick,checkReadOnly,contacts,close:listeners.pagehide,show:listeners.pageshow};
 }
+for(const [change,reports] of Object.entries({
+  steady:[],draft:[false,true],unshare:['receive',true],reconnect:['gone',true],close:['depart'],
+}))
+test('a live decision and a delayed report: '+change,t=>withRoom(async r=>{
+  const latest=watch(r.l),read=()=>project(reduceFrame(latest(),true,r.now));
+  const lines=[],ack=Promise.withResolvers(),hold=Promise.withResolvers();
+  let typing=false,sharing=true,delay=false;
+  const bridge=contactBridge(null,{exchange:async p=>{
+    const reply=await r.l.signal(p,r.now,()=>r.now);
+    if((delay&&p.op==='near')||p.op==='gone'){delay=false;await ack.promise;}
+    return reply;
+  }});
+  const {s,view,contacts,tick,close,show}=await openWatch(t,
+    (name,p)=>name==='contact'?bridge.send(r.client,p):read(),{busy:()=>typing},line=>lines.push(line.say));
+  const step=async ms=>{tick(ms);await flush();};
+  document.documentElement={hasAttribute:x=>x==='data-life-link'||x==='data-attune'&&sharing};
+  s.house.present=true;
+  Object.assign(s.p,{x:1.9,z:2});
+  await step(240);await step(760);
+  r.l.respond=async q=>{q.submitted();await hold.promise;return attention(q,'stay',{publicLine:'还在吗？'});};
+  r.now=T+2;
+  const pending=r.l.decide(r.now,()=>r.now);
+  try {
+    await flush();await step(500);
+    assert.equal(read().status,'deciding');
+    assert(view.synced(s)&&!view.writable(s));
+    await view.contact.call();
+    const {revision,dwelling}=s.house;
+    const write=await houseBroker({read},bridge).serve({client:r.client,revision,serial:dwelling.rev,skill:'lamp_dim'});
+    assert.equal(write.reason,'stale');
+    // The actor accepted the heartbeat. Its reply alone is still in transit.
+    r.now=T+8;delay=true;await step(6500);
+    assert(!delay);
+    if(change==='reconnect'||change==='close'){
+      close({persisted:change==='reconnect'});await flush();
+      if(change==='reconnect'){
+        show();s.house.present=true;await flush();await step(240);await step(900);
+      }
+    }else for(const active of [true,false]){
+      typing=change==='draft'&&active;
+      sharing=!(change==='unshare'&&active);
+      await step(240);
+    }
+    assert.deepEqual(contacts.map(p=>p.depart?'depart':p.receive?'receive':p.ambient??p.op),[true,true,...reports]);
+  }finally{ack.resolve();await flush();hold.resolve();await pending;}
+  const stable=change==='steady';
+  r.now=T+15;await step(6700);await step(240);
+  assert.deepEqual(lines,stable?['还在吗？']:[]);
+  assert.equal((await r.near(15)).remark,undefined);
+  assert.equal(r.rows()[0].status,stable?'ok':'expired');
+  close();bridge.close();
+}));
 test('cold open during a failed decision restores last reported seat, never grants write access',async t=>{
   const {view,notes,sent,checkReadOnly,close}=await openWatch(t,project(failure()));
   view.info();
@@ -132,6 +191,7 @@ test('a fresh observed room survives a transient planner failure without upgradi
     raw.timing.fault=fault;
     const f=project(raw),room=physicalFrame(f);
     assert.equal(f.status,'deferred');assert(!f.home&&!f.habitat&&!f.activity);
+    assert.equal(hd0ReportRevision(f),undefined);
     assert.deepEqual(f.reference,failure().reference);
     assert.equal(room.home.rev,9);assert.equal(room.habitat.at,'sofaWindow');
     assert.equal(room.physicalOnly,true);assert.equal(room.timing.fault,fault);
@@ -140,6 +200,9 @@ test('a fresh observed room survives a transient planner failure without upgradi
   }
   const thinking=monitored();thinking.status='deciding';delete thinking.timing.fault;
   const t=project(thinking);assert.equal(t.status,'deciding');assert(physicalFrame(t).physicalOnly);
+  assert.equal(hd0ReportRevision(t),1);
+  for(const invalid of [physicalFrame(t),{...t,room:null},{...t,age:32}])
+    assert.equal(hd0ReportRevision(invalid),undefined);
   const ready=project(idle());assert.equal(physicalFrame(ready),ready);
 });
 test('a reference, expired feed, incomplete state, blocked planner or denied account cannot become a physical room',()=>{

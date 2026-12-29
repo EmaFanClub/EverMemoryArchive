@@ -55,20 +55,14 @@ const api = (name, data, signal, onMotion) =>
   json(name, {
     method: "POST",
     headers: { "Content-Type": "application/json", "x-snow-live": "1" },
+    ...(name==="contact" && data.op==="gone" ? {keepalive:true} : {}),
     ...(["reality","resident","book-move","trajectory","contact","house-confirm","house-use","action-outcome"].includes(name) ? { signal: AbortSignal.timeout(name==="contact"?70000:name==="trajectory"?18000:name==="book-move"?15500:7300) } : {}),
     ...(name==="qq-screen"?{signal:AbortSignal.any([signal,AbortSignal.timeout(19000)]),redirect:"error",cache:"no-store"}:{}),
-    ...(name === "eye" ? { signal: AbortSignal.timeout(16500), redirect:"error", cache:"no-store" } : {}),
     ...(name === "studio-view" ? { signal: signal ? AbortSignal.any([signal,AbortSignal.timeout(5000)]) : AbortSignal.timeout(5000),
       redirect:"error",cache:"no-store" } : {}),
     ...(["studio-history","studio-receipt"].includes(name)?{signal:AbortSignal.timeout(23000),redirect:"error"}:{}),
     ...(name === "studio-chat" ? { signal: AbortSignal.timeout(130000), redirect: "error" } : {}),
-    // An opted-in view can veto the local broker, never supply a weather value.
-    body: JSON.stringify({ client, ...data,
-      ...(name==="contact"&&data?.op==="near"&&data.ambient===true&&
-        document.documentElement.hasAttribute("data-sky-link")&&!document.hidden&&
-        !s?.windowPreview&&!s?.rehearsal&&!s?.house?.local&&
-        s?.realWorld?.permissions?.weather==="granted"&&s.realWorld.data?.weather?.source==="model"
-        ?{allowSky:true}:{}) }),
+    body: JSON.stringify({client,...data}),
   }, data?.id, onMotion);
 let output, dialogue, strip, waitingInvite, bar, outdated=false;
 let echoTimer;
@@ -90,16 +84,8 @@ function echo(words){
 }
 document.addEventListener("visibilitychange",()=>{if(document.hidden)clearEcho();});
 addEventListener("pagehide",clearEcho);
-// Leaving proximity, backgrounding a tab and losing a network connection
-// are NOT departure proofs. A reload will invalidate this before any route opens.
-addEventListener("pagehide",e=>{
-  if(e.persisted||!document.documentElement.hasAttribute("data-life-link")||
-    !s?.house||s.house.local||s.rehearsal||!(s.house.revision>=0))return;
-  fetch("contact",{method:"POST",keepalive:true,headers:{"Content-Type":"application/json","x-snow-live":"1"},
-    body:JSON.stringify({client,op:"gone",depart:true,revision:s.house.revision})}).catch(()=>{});
-});
-const entry = document.documentElement.hasAttribute("data-visit")
-  ? arrivalGate(()=>!!(dialogue?.busy || output?.busy || (!chat.hidden && msg.value.trim()))) : null;
+const busy=()=>!!(dialogue?.busy || output?.busy || (!chat.hidden && msg.value.trim()));
+const entry=document.documentElement.hasAttribute("data-visit")?arrivalGate(busy):{busy};
 const sharedRoom = mount ? mount.bind(toast, () => ({s,ai:active?.ai}), () => showChat(true))
   : document.documentElement.hasAttribute('data-together') ?
   together(api,toast,()=>({s,ai:active?.ai}), line => {
@@ -186,20 +172,16 @@ async function writeHouse({skill,serial,revision,bite},physical) {
     return toast("实况已变化 · 请重新选择");
   usingHouse=true;
   try {
-    const reply=await api("house-use",{skill,serial,revision,...(bite?{bite}:{})}).catch(()=>null);
+    // Sample at the physical commit, never at menu selection or from the
+    // previous heartbeat. A missing witness leaves the ordinary write intact.
+    const reply=await api("house-use",{skill,serial,revision,...(bite?{bite}:{}),
+      ...sharedRoom.contact?.witness?.(s)}).catch(()=>null);
     if(scene!==s||document.hidden)return;
     if(reply?.ok===true && reply.serial===serial+1){
-      if(physical){
-        if(!h.local&&document.documentElement.hasAttribute("data-attune"))h.sampleAfter=performance.now()+2250;
-        return reply;
-      }
+      if(physical)return reply;
       active.ai.confirmedVisit?.(s,skill);
       if(skill==="drink"&&!h.local){h.sipAt=s.now;delete h.mealAt;}
       if(skill==="meal"&&!h.local){h.mealAt=s.now;delete h.sipAt;}
-      // No call to the actor; only bring the next spatial sample forward
-      // after the group settles. The writer already owns the object delta.
-      if(!h.local&&document.documentElement.hasAttribute("data-attune"))
-        h.sampleAfter=performance.now()+2250;
       toast(skill==="meal"?"吃了自己的这份饭":skill==="refill"?"已给她续杯":skill==="drink"?"喝了一口茶":skill==="brew"?"茶泡好了":
         "已同步 · "+hd0Labels[skill]);
     }else if(physical)return reply;else toast(reply?.reason==="busy"?"现在有点忙 · 未执行":reply?.reason==="stale"?
@@ -384,6 +366,8 @@ function resetSize() {
   msg.style.height = msg.scrollHeight + "px";
 }
 msg.oninput = () => {
+  // A draft can be entered and cleared between two frame samples.
+  boundary.optional("attention",()=>sharedRoom?.contact?.tick?.());
   waitingInvite?.cancel();
   resetSize();
   output?.typing();
@@ -787,7 +771,7 @@ function render(dt) {
       if (env.r.getContext().isContextLost()) return false;
       // Only the foreground live scene can expose a vision ticket. Never the player's canvas.
       if(deviceScreen)boundary.optional("qq-screen",()=>deviceScreen.sync(sharedRoom.synced(s)?s:null,env));
-      if(sharedRoom)boundary.optional("eyes",()=>renderResidentEvidence({T,env,active,s},scene=>sharedRoom.synced(scene),captureEyes,api));
+      if(sharedRoom)boundary.optional("eyes",()=>renderResidentEvidence({T,env,active,s},scene=>sharedRoom.synced(scene),captureEyes));
       drawn++;
       return true;
     },

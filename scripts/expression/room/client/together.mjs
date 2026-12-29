@@ -1,5 +1,5 @@
 import { residentLabel } from "../scene/label.mjs";
-import {deferredCallRevision} from "../../../../packages/ema/src/worlds/hd0-view.ts";
+import {deferredCallRevision,hd0ReportRevision} from "../../../../packages/ema/src/worlds/hd0-view.ts";
 import {residentDevice} from "../scene/household-state.mjs";
 import {createFrameRuntime} from "./frame-runtime.mjs";
 import {contactView} from './contact.mjs';
@@ -22,8 +22,18 @@ export function together(api, toast, current, onRemark, entry=null, boundary=cre
   if(document.documentElement?.hasAttribute?.("data-life-link"))
     history.inbox=req=>api('trajectory',{op:'inbox',...req});
   const trace=createTrace(), draw=mountWatch(trace,current,toast,history,synced);
-  const send=(op,after)=>api('resident',op==='read'?{op,follow:true,after}:{op});
+  // Only a frame accepted by the read feed can pair this page. Keep its
+  // viewer through stop so the final withdrawal cannot borrow a new one.
+  // The send order belongs to the page, across all of its read leases.
+  let viewer,order=0;
+  const send=(op,after)=>api('resident',op==='read'?{op,follow:true,after}:viewer?{op,viewer,order}:{op});
+  const post=(name,p)=>api(name,viewer&&name==='contact'&&['near','call','visit','gone'].includes(p.op)
+    ?{...p,viewer,order:++order}:p);
   const feed=observeResident(send,f=>{
+    if(Number.isSafeInteger(f?.viewer)&&f.viewer>0&&f.viewer!==viewer){
+      if(viewer)contact.clear({reconnect:true});
+      viewer=f.viewer;
+    }
     if(f?.watch&&f.timing?.seq!==latest?.timing?.seq)lastCheck=-Infinity;
     latest=f;
     // A hidden tab stops advancing simulation time. Discard its transient
@@ -36,13 +46,19 @@ export function together(api, toast, current, onRemark, entry=null, boundary=cre
   });
   const ready=()=>latest?.status==='ready'&&Number.isSafeInteger(latest?.habitat?.layout);
   // The host offers room only for validated, fresh physical frames.
-  // A reference only paints a pose. Automatic presence, visits and writes
-  // still require the original ready planner frame.
+  // A reference only paints a pose. A merged room can carry a change of
+  // presence while she decides; it cannot initiate a visit, call or write.
   const physical=()=>ready()?latest:
     latest?.room && latest.timing && ["deferred","deciding"].includes(latest.status) && !latest.reason
       ? {status:"ready",...latest.room,timing:latest.timing,age:latest.age,physicalOnly:true}:null;
-  const liveRevision=op=>ready()?latest.habitat.revision:op==='call'?deferredCallRevision(latest):null;
-  const contact=contactView(api,current,liveRevision,toast,undefined,
+  function liveRevision(op){
+    if(op==='near'){
+      const revision=hd0ReportRevision(latest);
+      return revision!==undefined&&matchesScene(current().s,physical())?revision:null;
+    }
+    return ready()?latest.habitat.revision:op==='call'?deferredCallRevision(latest):null;
+  }
+  const contact=contactView(post,current,liveRevision,toast,undefined,
     ()=>latest?.status==='deferred'&&latest.reason==='auth'?'auth':latest?.status,()=>history(0),onRemark,entry);
   function sync(){
     if(document.hidden){
@@ -133,7 +149,7 @@ export function together(api, toast, current, onRemark, entry=null, boundary=cre
   }
   globalThis[apiName]=place;
   document.addEventListener('visibilitychange',sync);
-  addEventListener('pagehide',()=>{contact.clear();open=false;feed.stop();});
+  addEventListener('pagehide',e=>{contact.clear({final:e?.persisted===false});open=false;feed.stop();});
   addEventListener('pageshow',sync);
   sync();
   function info(){
@@ -146,7 +162,7 @@ export function together(api, toast, current, onRemark, entry=null, boundary=cre
   function matchesScene(s,f){
     return !!s?.house && !!f && f.habitat.revision===s.house.revision &&
       f.habitat.layout===s.house.layout && s.house.layout>=confirmed && !s.house.local && !s.rehearsal &&
-      (!f.physicalOnly||f.home.rev===s.house.dwelling?.rev);
+      (!f.physicalOnly||!!f.home&&f.home.rev===s.house.dwelling?.rev);
   }
   function synced(s){return matchesScene(s,physical());}
   const writable=s=>ready()&&matchesScene(s,latest);

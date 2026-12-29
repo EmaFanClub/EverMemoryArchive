@@ -1,7 +1,10 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {sample} from "../../../../packages/ema/runtime/tests/presence-fixture.mjs";
-import {signalPacket} from '../server/contact.mjs';
+import {sample,T,withRoom} from "../../../../packages/ema/runtime/tests/presence-fixture.mjs";
+import {watch} from "../../../../packages/ema/runtime/tests/fixture.mjs";
+import {reduceFrame} from "../../../../packages/ema/runtime/hd0/frame.mjs";
+import {contactBridge,signalPacket} from '../server/contact.mjs';
+import {houseBroker} from '../server/household.mjs';
 import {readTrajectory} from '../server/trajectory.mjs';
 import {explain} from '../client/trajectory.mjs';
 import {pulseHint} from '../client/room-watch.mjs';
@@ -16,6 +19,10 @@ test('ambient permission is neither implicit nor delegated to a chat or object p
   for(const x of [{...near,visitor:null,ambient:true},{...near,ambient:1},near,
     {...near,op:'call',confirm:true,ambient:true}])assert.equal(signalPacket(id,x)?.ambient,undefined);
   assert.equal(signalPacket(id,{...near,ambient:false}).ambient,false);
+  const direct={...near,receive:true};
+  assert.deepEqual(signalPacket(id,{...direct,allowSky:true,sky:'rain'}),{...direct,client:id});
+  for(const extra of [{ambient:true},{ambient:false},{cue:'room'},{op:'call',confirm:true},{visitor:null},{witness:'a'.repeat(32)}])
+    assert.equal(signalPacket(id,{...direct,...extra}),null);
   const valid={phase:'batch',count:2,objects:['tea']};
   assert.deepEqual(readPulse({...valid,words:'ignored'}),valid);
   assert.equal(readPulse({...valid,objects:['unknown']}),undefined);
@@ -23,33 +30,62 @@ test('ambient permission is neither implicit nor delegated to a chat or object p
   assert.match(pulseHint({...valid,phase:'thinking'}),/不代表已注意/);
 });
 
-test('spatial samples coalesce visits to a cup, yield to typing, and stop on hide',async()=>{
-  const saved=globalThis.document,sent=[];
-  let ms=0;
-  try{
-    globalThis.document={hidden:false,documentElement:{hasAttribute:x=>x==='data-attune'},querySelector:()=>null};
-    const s={p:{x:0,z:0},a:{x:.3,z:0},now:0,house:{present:true,revision:2},
-      places:{roles:[0,1].map(slot=>({slot,seat:'sofa',down:1,phase:'idle'}))}};
-    const cv=contactView(async(k,p)=>{sent.push(p);return {ok:true};},
-      ()=>({s,ai:{surroundings:()=>visitor}}),()=>2,()=>{},()=>ms);
-    async function advance(n){ms=n;s.now=ms/1000;cv.tick();await new Promise(resolve=>setImmediate(resolve));}
-    await advance(0);await advance(800);
-    assert.deepEqual(sent,[{...near,ambient:true}]);
-    s.house.sampleAfter=3250;await advance(1500);
-    s.house.sampleAfter=3850;await advance(3300);
-    assert.equal(sent.length,1);
-    await advance(3900);assert.equal(sent.length,2);
-    s.house.dwelling={pulse:{phase:'thinking'}};
-    await advance(4200);assert.equal(sent.length,2);
-    s.house.chatPending=true;await advance(4460);
-    assert.equal(sent.at(-1).ambient,false);
-    s.house.chatPending=false;s.night={slots:[{id:'sleep',phase:'doing'},null]};
-    await advance(5600);assert.equal(sent.at(-1).ambient,false);
-    s.night=null;await advance(6210);assert.equal(sent.at(-1).ambient,true);
-    globalThis.document.hidden=true;await advance(6400);await advance(26000);
-    assert.deepEqual(sent.map(x=>x.op),['near','near','near','near','near','gone']);
-  }finally{globalThis.document=saved;}
-});
+test('only the current visitor’s two witnessed sips reach the actor; typing vetoes an interruption',t=>withRoom(async r=>{
+  const saved=globalThis.document,frame=watch(r.l),revision=r.l.habitat.revision;
+  const bridge=contactBridge(null,{exchange:p=>r.l.signal(p,r.now,()=>r.now)});
+  t.after(()=>{bridge.close();globalThis.document=saved;});
+  const flags=new Set(['data-attune']);
+  globalThis.document={hidden:false,documentElement:{hasAttribute:x=>flags.has(x)},querySelector:()=>null};
+  const desk=houseBroker({read:()=>reduceFrame(frame(),true,r.now)},bridge,Date.now,{ambient:true});
+  const s={now:0,p:{x:1.9,z:2},a:{x:2.25,z:2,yaw:-Math.PI/2},house:{present:true,revision}};
+  const seen={seat:'away',activity:'free'};
+  const sent=[];
+  const cv=contactView((_,p)=>{sent.push(p);return bridge.send(r.client,p);},
+    ()=>({s,ai:{surroundings:()=>seen}}),()=>revision,()=>{},()=>s.now*1000);
+  async function advance(n){s.now=n;r.now=T+n;cv.tick();await new Promise(resolve=>setImmediate(resolve));}
+  const use=(skill,client,proof)=>desk.serve({client,revision,serial:r.l.dwelling.rev,skill,...proof});
+  await advance(0);
+  s.now=1;
+  assert.equal(cv.witness(s),undefined);
+  const publishing=advance(1);
+  assert.equal(cv.witness(s),undefined);
+  await publishing;
+  const original=cv.witness(s);
+  assert.match(original.witness,/^[0-9a-f]{32}$/);
+  assert.deepEqual(original,{cue:'near',visitor:seen,ambient:true,witness:original.witness});
+  assert.ok((await use('brew',r.client)).ok);
+  assert.ok((await use('drink','b'.repeat(36),original)).ok);
+  assert.equal(r.l.question(r.now).nearbyChanges,undefined);
+  // No heartbeat: a write can report a draft but cannot renew permission when it clears.
+  for(const typing of [true,false]){
+    s.house.chatPending=typing;
+    assert.ok((await use('drink',r.client,cv.witness(s))).ok);
+  }
+  const [sips]=r.l.question(r.now).nearbyChanges;
+  assert.deepEqual([sips.object,sips.before,sips.after,sips.count],['tea',100,0,2]);
+  await r.tick(4);
+  assert.equal(r.calls.length,0);
+  s.night={slots:[{id:'sleep',phase:'doing'},null]};
+  await advance(5);assert.equal(cv.witness(s).ambient,false);
+  s.night=null;await advance(6);assert.equal(cv.witness(s).ambient,true);
+  await r.turn(7);
+  assert.deepEqual(r.calls[0].nearbyChanges,[sips]);
+  assert(!JSON.stringify([r.calls,r.rows()]).includes(original.witness));
+  flags.delete('data-attune');
+  assert.equal(cv.witness(s),undefined);
+  await advance(8);
+  const direct={op:'near',revision,cue:'near',visitor:seen};
+  assert.deepEqual(sent.at(-1),{...direct,receive:true});
+  assert.equal(r.l.contact.company(r.l,r.now),'unknown');
+  s.house.chatPending=true;await advance(9);
+  assert.deepEqual(sent.at(-1),direct);
+  s.house.chatPending=false;flags.add('data-attune');await advance(10);
+  assert.notEqual(cv.witness(s).witness,original.witness);
+  assert.ok((await use('lamp_dim',r.client,original)).ok);
+  assert.equal(r.l.question(r.now).nearbyChanges,undefined);
+  document.hidden=true;await advance(11);
+  assert.equal(r.l.question(r.now).contact,undefined);
+}));
 
 test("device receipts have no second decision, draft or destination",async()=>{
   const batch=await sample();

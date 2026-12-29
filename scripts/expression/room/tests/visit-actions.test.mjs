@@ -105,9 +105,9 @@ test("a single activity vocabulary reaches Studio, nearby and room-only without 
    assert.deepEqual(signalPacket(client,{...packet,cue:"near",visitor}).visitor,visitor);
    assert.deepEqual(signalPacket(client,{...packet,roomActivity:activity,visitor,localV2:1,sky:"rain",touch:"all"}),{...packet,client,roomActivity:activity});
    const room=await observe({...packet,client,roomActivity:activity});
-   assert.deepEqual(room,{contact:"room",roomActivity:activity});
+   assert.deepEqual(room,{event:"presence",contact:"room",roomActivity:activity});
    const near=await observe({...packet,client,cue:"near",visitor});
-   assert.deepEqual(near,{contact:"near",visitor,recentNearby:["near"]});
+   assert.deepEqual(near,{event:"presence",contact:"near",visitor,recentNearby:["near"]});
    for (const state of [room,near])
      assert(hd0ObservationFacts(state).flat().join("").includes(text),activity);
  }
@@ -118,11 +118,22 @@ test("a single activity vocabulary reaches Studio, nearby and room-only without 
 test("the page projects observations; the paired receiver rejects even hidden extra grants",async()=>{
  const c=new Contact(), client="a".repeat(36), l={habitat:{revision:1,at:"desk"},dwelling:{}};
  const visitor={seat:"desk",activity:"read"}, near={op:"near",revision:1,cue:"beside",ambient:true};
- const page={...near,visitor:{...visitor,page:2},touch:"all",sky:"storm"};
- const packet=signalPacket(client,page,"rain");
- assert.deepEqual(packet,{...near,client,visitor,sky:"rain"});
- for(const lens of [true,"quad-v1"]) assert.ok((await c.signal(l,{...packet,lens},1)).ok);
- for(const raw of [{...page,client},{...packet,touch:"all"},Object.assign(Object.create({touch:"all"}),packet),
+ const page={...near,visitor:{...visitor,page:2},allowSky:true,sky:"storm"};
+ const packet=signalPacket(client,page);
+ assert.deepEqual(packet,{...near,client,visitor});
+ const granted=signalPacket(client,{...page,touch:"gentle"});
+ assert.deepEqual(granted,{...packet,touch:"gentle"});
+ assert.deepEqual(signalPacket(client,{...page,touch:"all"}),packet);
+ assert.ok((await c.signal(l,granted,1)).ok);
+ for(const action of [page,{op:"call",revision:1,cue:"voice",confirm:true},{op:"visit",revision:1,cue:"arrival",confirm:true}]) {
+   const plain=signalPacket(client,action);
+   assert.deepEqual(signalPacket(client,{...action,lens:"quad-v1"}),plain);
+   for(const lens of [true,"quad-v1"]) assert.equal((await c.signal(l,{...plain,lens},1)).reason,"invalid");
+   const reply=await c.signal(l,plain,1);
+   if(action.op==="near") assert.ok(reply.ok);
+   else assert.deepEqual(reply.request,plain);
+ }
+ for(const raw of [{...page,client},{...packet,touch:"all"},Object.assign(Object.create({touch:"gentle"}),packet),
      Object.defineProperty({...packet},"localV2",{value:-1})])
    assert.equal((await c.signal(l,raw,2)).reason,"invalid");
 });

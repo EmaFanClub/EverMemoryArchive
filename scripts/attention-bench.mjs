@@ -8,10 +8,9 @@
 import assert from "node:assert/strict";
 import { cpus } from "node:os";
 import "../packages/ema/runtime/tests/resolve.mjs";
-const { initial, serve, deltas } = await import("../packages/ema/src/worlds/resident.ts");
+const { initial, serve, canRespond } = await import("../packages/ema/runtime/hd0/dwelling.mjs");
 const { Attention } = await import("../packages/ema/runtime/actor/attention.mjs");
 const { Contact } = await import("../packages/ema/runtime/actor/contact.mjs");
-const { canRespond } = await import("../packages/ema/runtime/hd0/dwelling.mjs");
 const { bindMemory } = await import("../packages/ema/runtime/actor/memory.mjs");
 const { cue } = await import("../packages/ema/runtime/actor/association.mjs");
 const { DEFAULT_ACTOR_CONTEXT_BYTES } = await import("../packages/ema/src/cognition/actor-memory.ts");
@@ -38,30 +37,39 @@ const cases = [
   { id:"visible", writes:off, short:true },
 ];
 
-function accept({writes,concern,reading=false,timer=5,source="guest",delay=0}, attention="current") {
+const client=crypto.randomUUID();
+const here={cue:"near",ambient:true,visitor:{seat:"away",activity:"free"}};
+async function accept({writes,concern,reading=false,timer=5,source=client,delay=0}, attention="current") {
   let checkpoint;
   const l = {
-    contact:Object.assign(new Contact(),{enabled:true,cue:"near",visitor:{},client:"guest",sampled:T,place:"desk",until:T+90}),
-    habitat:{at:"desk",hand:null}, dwelling:initial(T), activity:reading?"reading":"resting", until:reading, next:T+timer,
+    contact:new Contact(), habitat:{at:"desk",hand:null,revision:0}, dwelling:initial(T),
+    activity:reading?"reading":"resting", until:reading, next:T+timer,
     pulseSlots:[], attended:[],
     persist() { checkpoint={until:this.until,next:this.next,slots:[...this.pulseSlots]}; },
     lingering:concern && attention==="current" ? {w1:{kind:"wish", target:"lamp", text:"读完留意灯光", born:T-1}} : {},
   };
   l.memory = bindMemory(l);
   const a = new Attention();
-  for (const [i,action] of writes.entries()) {
-    const now = T+1+i, previous = structuredClone(l.dwelling);
-    assert.ok(serve(l.dwelling,now,action));
-    a.changed(l,source,now,deltas(previous,l.dwelling,now));
+  const near = now=>l.contact.signal(l,{op:"near",client,revision:0,...here},now);
+  const report=await near(T);
+  assert.ok(report.ok && report.witness);
+  for (const [i,skill] of writes.entries()) {
+    const now=T+1+i;
+    const {req,witness}=l.contact.serve(l,now,{op:"serve",client:source,revision:0,
+      serial:l.dwelling.rev,skill,...here,witness:report.witness});
+    assert.ok(!("witness" in req));
+    assert.ok(serve(l,req,now).ok);
+    a.changed(l,witness?.(),now,l.changes);
   }
   const now=T+writes.length, change=a.sample(l,now);
   const {at,trigger} = a.next(l,now,change);
   if (at >= questionAt) return;
-  const turn = l.turn = { kind:trigger, start:at, session:l.contact.session, q:{}, change };
-  l.contact.observe(l,turn.q,at);
+  const turn = l.turn = { kind:trigger, start:at, q:{}, change };
+  l.contact.observe(l,turn.q,at,turn);
   a.observe(l,turn.q,at,turn);
-  l.contact.admit(l,turn,at);
   const submitted = at+delay;
+  for (let t=T+6.5; t<submitted; t+=6.5) assert.equal((await near(t)).witness,report.witness);
+  if (delay) assert.ok(l.contact.valid(l,turn,submitted)); // Heartbeats renew presence, not the facts.
   if (!a.valid(l,turn,submitted)) return;
   a.attended(l,turn,submitted);
   return { at:submitted, early:trigger==="ambient", change:turn.change, actor:l, checkpoint };
@@ -69,14 +77,14 @@ function accept({writes,concern,reading=false,timer=5,source="guest",delay=0}, a
 
 // Admission controls outside the score. First write at +1, foreground at +5:
 // the same witness remains present but the oldest fact expires at +46.
-assert.equal(accept({writes:off,source:"another"})?.change,undefined);
-assert.equal(accept({writes:off,delay:40})?.change.kind,"group");
-assert.equal(accept({writes:off,delay:41}),undefined);
+assert.equal((await accept({writes:off,source:crypto.randomUUID()}))?.change,undefined);
+assert.equal((await accept({writes:off,delay:40}))?.change.kind,"group");
+assert.equal(await accept({writes:off,delay:41}),undefined);
 
 // Reading changes what the actor can do, not what reaches the actor.
 for (const timer of [5,60]) {
-  const idle=accept({writes:both,timer});
-  const page=accept({writes:both,timer,reading:true});
+  const idle=await accept({writes:both,timer});
+  const page=await accept({writes:both,timer,reading:true});
   assert.ok(page && idle,"the same writes must reach both observations");
   assert.equal(page.at,idle.at);
   assert.deepEqual(page.actor.turn.q.nearbyChanges,idle.change.rows);
@@ -112,7 +120,7 @@ assert.ok(!long.direct.context.includes(evidence) && short.direct.context.includ
 async function run(c,policy,route) {
   const {chat,active,direct,warm} = c.short ? short : long;
   const start = performance.now();
-  const view = accept(c,policy);
+  const view = await accept(c,policy);
   const signal = view?.change && route(view.change) && cue(view.change);
   const decisionUs = (performance.now()-start)*1000;
   const plan = signal && prepareMicroDream(chat,id,view.at*1000,audience,signal,direct.visible);

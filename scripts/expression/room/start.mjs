@@ -6,7 +6,7 @@ import { voiceBridge } from "./server/voice.mjs";
 import { studioBridge, studioResponse } from "./server/studio.mjs";
 import { outcomeBroker } from "./server/outcomes.mjs";
 import { contactBridge } from "./server/contact.mjs";
-import { deferredCallRevision } from "../../../packages/ema/src/worlds/hd0-view.ts";
+import { deferredCallRevision, hd0ReportRevision } from "../../../packages/ema/src/worlds/hd0-view.ts";
 import { trajectoryReader } from "./server/trajectory.mjs";
 import {houseBroker} from "./server/household.mjs";
 import { residentCommand, residentReader, bookWriter } from "./server/resident.mjs";
@@ -166,7 +166,7 @@ const studio = args["studio-chat"] ? studioBridge(host, {
 }) : null;
 const attention = together ? contactBridge(host,{exchange}) : null;
 const outcomes=reportOutcomes?outcomeBroker(host,{bridge:contactBridge(host,{exchange})}):null;
-const household = objects?houseBroker(observer,attention):null;
+const household = objects ? houseBroker(observer,attention,Date.now,{ambient}) : null;
 const readHistory = together && !local ? trajectoryReader(host) : null;
 const writeBook = together ? bookWriter(host,{exchange}) : null;
 const base = "/" + (visit?.key ?? randomBytes(21).toString("hex")) + "/";
@@ -311,12 +311,11 @@ const server = createServer(async (req, res) => {
     req.setEncoding("utf8");
     for await (const b of req) {
       buf += b;
-      if (buf.length > ((key==="eye"&&attention||key==="studio-view"&&studio) ? 192000 : key==="studio-chat"&&studio ? 16384 : 2600)) return done(413, {});
+      if (buf.length > (key==="studio-view"&&studio ? 192000 : key==="studio-chat"&&studio ? 16384 : 2600)) return done(413, {});
     }
     const x = JSON.parse(buf),
       client = x.client;
     if (typeof client !== "string" || !/^[0-9a-f-]{36}$/.test(client)) return done(400, {});
-    if(key==="eye")return attention&&!res.destroyed?done(200,await attention.see(client,x)):done(404,{});
     if (key === "studio-voice") {
       if (!voice || res.destroyed) return done(404, {});
       const audio = await voice.take(x);
@@ -344,26 +343,41 @@ const server = createServer(async (req, res) => {
     }
     if (key === "room-arrival") {
       if (!studio || !attention) return done(404,{});
-      const packet=seats.consume(x,observer.read(client,"read"));
+      const packet=seats.consume(x,observer.read(client));
       if (!packet) return done(200,{ok:false,reason:"stale"});
       return done(200,await attention.send(client,packet));
     }
     if (key === "contact") {
       if (!attention || x.op==="seated" || x.op==="serve" || x.op==="house") return done(404,{});
       if (x.op==="visit" && !noticeVisit) return done(404,{});
-      if (x.op==="call"||x.op==="near"||x.op==="visit") {
-        const frame=observer.read(client,"read");
-        const voice=x.op==="call" && x.confirm===true && x.cue==="voice" && !x.lens;
-        const revision=frame.status==="ready" ? frame.habitat?.revision : voice ? deferredCallRevision(frame) : undefined;
+      if(!lifeLink&&(x.cue==="room"||x.depart))return done(200,{ok:false,reason:"invalid"});
+      const presence=x.op==="call"||x.op==="near"||x.op==="visit";
+      const report=presence||x.op==="gone" ? observer.contact(x) : null;
+      if(report===undefined)return done(200,{ok:false,reason:"stale"});
+      delete x.viewer;
+      delete x.order;
+      // An unseen declaration may have withdrawn sharing. Only an explicit
+      // departure can tell the resident the visitor is away.
+      if(report?.gap||x.op==="gone"){
+        const reset=await attention.send(client,presence?{op:"gone",revision:x.revision}:x);
+        if(!reset.ok)return done(200,reset);
+        report.cleared?.();
+        if(!presence)return done(200,reset);
+      }
+      if (presence) {
+        const frame=report.frame();
+        const voice=x.op==="call" && x.confirm===true && x.cue==="voice";
+        const revision=x.op==="near" ? hd0ReportRevision(frame) :
+          frame.status==="ready" ? frame.habitat?.revision : voice ? deferredCallRevision(frame) : undefined;
         if (!Number.isSafeInteger(revision) || revision!==x.revision)
           return done(200,{ok:false,reason:"stale"});
       }
-      if(!lifeLink&&(x.cue==="room"||x.depart))return done(200,{ok:false,reason:"invalid"});
       if(!affection)delete x.touch;
       if(!objects)delete x.localV2;
-      if(!ambient||x.op!=="near")delete x.ambient;
-      const sky=await skyForPresence(reality,x,skyLink);
-      const result = await attention.send(client,x,sky);
+      // Never turn conflicting declarations into a local invitation by
+      // stripping one of them. The common parser rejects the pair.
+      if(!ambient && !("receive" in x))delete x.ambient;
+      const result = await attention.send(client,x,skyLink?()=>skyForPresence(reality):undefined,report?.live);
       if(result.ok&&(result.skill||result.touch))
         outcomes?.remember(client,"resident",result.id,result.skill??result.touch,false);
       if (result.remark && voice?.register(client, "attention:" + result.id, { remark: result.remark }))
@@ -392,14 +406,15 @@ const server = createServer(async (req, res) => {
     }
     if (observer) {
       if (key === "resident") {
+        if(x.op!=="read"&&x.op!=="disconnect")return done(400,{});
         if(together&&x.op==="read"&&x.follow===true){
           if(!Number.isSafeInteger(x.after)||x.after< -1)return done(400,{});
           return done(200,await observer.follow(client,x.after));
         }
-        return done(200,observer.read(client,x.op));
+        return done(200,observer.read(client,x.op,together?x:undefined));
       }
       if (key==="book-move" && writeBook && x.op==="place" && x.confirm===true) {
-        return done(200,await writeBook(x.move,observer.read(client,"read")));
+        return done(200,await writeBook(x.move,observer.read(client)));
       }
       if (key !== "reality" || (x.op !== "read" && !(embedded && reality && x.op === "request")))
         return done(403,{});

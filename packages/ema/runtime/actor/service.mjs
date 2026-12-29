@@ -12,7 +12,7 @@ import { busy as deviceBusy } from "../hd0/device.mjs";
 import { installedLibrary } from "../hd0/reading-habitat.mjs";
 import { FAULTS, Journal, NAME as JOURNAL, continuity, bindMemory } from "./memory.mjs";
 import { Attention, focus } from "./attention.mjs";
-import { Contact, company, copiesPrivate } from "./contact.mjs";
+import { Contact, copiesPrivate } from "./contact.mjs";
 
 const clock=()=>Date.now()/1000;
 const frameInterval=25; // Both the paired feed and the local viewer expire at 32s.
@@ -132,14 +132,14 @@ export class ActorRuntime {
     catch { /* The physical checkpoint and its journal still own the receipt. */ }
   }
 
-  receive(frame,now,write=true,client) {
+  receive(frame,now,write=true,witness) {
     // The same command can finish a spread and start a different activity.
     const since=this.view.state.since;
     if (frame.state.edition!==this.view.state.edition || frame.display.room.spread!==this.view.display.room.spread)
       this.memo=null;
     this.view=frame;
     this.contact.available(this,now);
-    if (frame.changes.length) this.attention.changed(this,client,now,frame.changes);
+    if (frame.changes.length) this.attention.changed(this,witness,now,frame.changes);
     const turn=this.turn;
     for (const event of frame.events) {
       const {id,status,at,key}=event;
@@ -187,6 +187,14 @@ export class ActorRuntime {
 
   #commands=0;
   async command(input,now) {
+    // Bind the witness before World I/O. A later visitor cannot inherit this write.
+    let witness;
+    if (input.op==="serve") {
+      const serving=this.contact.serve(this,now,input.req);
+      if (!serving) return reject("invalid");
+      witness=serving.witness;
+      input={...input,req:serving.req};
+    }
     this.#commands++;
     try {
       const {value,frame}=await this.scene.send(input,now);
@@ -194,7 +202,7 @@ export class ActorRuntime {
       // subsequent action commit, but a newly reached line still belongs to it.
       const advanced=frame.state.at!==this.view.state.at &&
         (input.op==="view" || input.op==="sense" || input.op==="room" || value?.ok===false || value?.duplicate===true);
-      this.receive(frame,now,advanced,input.req?.client);
+      this.receive(frame,now,advanced,value?.ok && !value.duplicate ? witness?.() : undefined);
       return value;
     } finally {
       if (--this.#commands===0 && this.turn && this.alarm===undefined) this.arm();
@@ -206,14 +214,15 @@ export class ActorRuntime {
     const {op}=req;
     if (this.closed || (this.turn && op!=="serve" && op!=="view")) return reject("busy");
     if (op==="medium" && this.delivery) return reject("busy");
-    const stop=(req.skill??req.selection?.action)==="break_activity";
+    const command=op==="select" || op==="medium" ? req.selection : req;
+    const stop=op==="house" && req.skill==="break_activity" || op==="select" && command?.action==="break_activity";
     const change=(op==="house"||op==="select") && !stop;
     const j=change ? this.journal.fork() : null;
     if (change) j.safe(j.begin,this,now,"studio");
     const held=continuity.heldDevice(this,Math.trunc(now*1000));
     let result;
     try {
-      result=await this.command({op,held,key:j?.key??null,req:req.selection??req},now);
+      result=await this.command({op,held,key:j?.key??null,req:command},now);
       const applied=result?.ok && !result.duplicate && op!=="view";
       if (applied && (op==="seat" || change)) this.until=false;
       // A stop only settles the previous job, already saved with the frame.
@@ -280,32 +289,37 @@ export class ActorRuntime {
   question(now,turn) {
     const q=structuredClone(this.view.question);
     if (this.notice) q.notice=this.notice;
+    this.contact.observe(this,q,now,turn);
     this.memory?.orient?.(q,now);
-    this.contact.observe(this,q,now);
     this.attention.observe(this,q,now,turn);
-    q.event=q.contact?"presence":"clock";
     return q;
+  }
+
+  live(turn) {
+    return this.turn===turn && !this.closed && !turn.interrupted && (!this.active || this.active());
+  }
+
+  here(turn,now) {
+    return this.live(turn) && this.contact.valid(this,turn,now);
   }
 
   // A contact adds speech targets, not extra actions or a new observation.
   observation(turn,clock) {
     const {kind,start:now}=turn, timer=kind==="timer", j=this.journal;
-    const q=turn.q=this.question(now,turn), presence=company(this,now);
-    if (!timer || q.contact && presence!=="occupied") this.contact.admit(this,turn,now);
+    const q=turn.q=this.question(now,turn);
     j.safe(j.begin,this,now,timer?null:kind,q);
     if (!timer && j.key==null) throw Error("storage");
-    if (timer && j.key && this.channel) q.targets=this.channel.offers(this,now,presence);
+    if (timer && j.key && this.channel) q.targets=this.channel.offers(this,now,turn.company);
     const {habitat,book,current,time,position,home,lines,items,desk,notice,atEndOfSpread,
       previous,heard,nearbyChanges,recentNearby,visitor,roomActivity,onMind}=q;
     const facts={time,current,home,habitat,book,position,atEndOfSpread,desk,notice,
       lines:lines?.slice(0,24).map(x=>x.slice(0,120)),items,heard,nearbyChanges,
-      recentNearby,visitor,roomActivity,company:presence,sky:this.contact.sky??undefined};
+      recentNearby,visitor,roomActivity,company:turn.company,sky:turn.sky};
     try { q.memories=this.memory?.observe({at:now,kind,facts}); }
     catch { /* Unavailable recall does not remove the live scene. */ }
     const {review}=q;
-    const live=()=>this.turn===turn && (timer
-      ? !this.closed && !turn.interrupted && (!this.active || this.active())
-      : this.contact.valid(this,turn,clock()));
+    // A visitor can leave without revoking the actor's own work.
+    const live=()=>timer ? this.live(turn) : this.here(turn,clock());
     const currentFrame=()=>turn.revision===this.habitat.revision && turn.serial===this.dwelling.rev;
     const post=(target,text)=>{
       if (!live() || !currentFrame() || turn.pending || turn.receipt || !q.targets?.includes(target)) return rejected();
@@ -337,7 +351,7 @@ export class ActorRuntime {
         current:this.channel.audience,
         targets:q.targets.map(t=>({label:t.label,post:text=>post(t,text)})),
       } : undefined,
-      valid:()=>this.attention.valid(this,turn,clock()),
+      valid:()=>this.live(turn) && this.attention.valid(this,turn,clock()),
       submitted:()=>this.attention.attended(this,turn,clock()),
       facts:{...facts,previous,onMind:onMind && Object.values(onMind),memories:q.memories,
         review:review && {events:review.events.map(({id,...fact})=>fact),
@@ -409,14 +423,14 @@ export class ActorRuntime {
     if (turn.interrupted) return "expired";
     const via=turn.pending?.via;
     if (via) {
-      const {text}=turn.pending, now=clock();
-      if (!await this.channel.start(this,via,text,turn.revision,now,company(this,now))) return "expired";
+      const {text}=turn.pending;
+      if (!await this.channel.start(this,via,text,turn.revision,clock())) return "expired";
       this.until=false;
       // Delivery owns this draft now. It is not a queued Room gesture.
       turn.pending=undefined;
     }
     if (turn.kind==="timer") this.memory?.remember?.(turn,clock(),answer);
-    return turn.contact && (!via || answer.speech) ? this.contact.accept(this,turn,answer,clock) : "ok";
+    return via && !answer.speech ? "ok" : this.contact.accept(this,turn,answer,clock);
   }
   move_book(req,now) { return this.#using(()=>this.#moveBook(req,now)); }
   async #moveBook(req,now) {
@@ -439,7 +453,7 @@ export class ActorRuntime {
     }
   }
   signal(req,now,clock=this.clock) {
-    return this.#using(async()=>{
+    return this.#using(()=>{
       if (req?.op==="outcome") {
         // witnessed: no row for invalid input, false for a duplicate; safe returns null on storage failure.
         const row=this.journal.safe(this.journal.witnessed,req,now);
@@ -448,9 +462,8 @@ export class ActorRuntime {
         this.#record({...event,source:"room"});
         return {ok:true};
       }
-      const result=await this.contact.signal(this,req,now,clock);
-      if (result?.attention) return focus(this,result.attention,now,clock);
-      return result;
+      const result=this.contact.signal(this,req,now);
+      return result?.request ? focus(this,result.request.op,now,clock,result) : result;
     });
   }
 
@@ -514,10 +527,10 @@ export class ActorRuntime {
         this.journal.prune(now);
         await this.command({op:"sense"},now);
         if (this.closed) return;
-        if (this.delivery) await this.delivery.advance(now,at=>company(this,at));
+        if (this.delivery) await this.delivery.advance();
         const change=this.attention.sample(this,now);
         const {at,trigger}=this.attention.next(this,now,change);
-        if (trigger!=="idle" && at<=now) return await focus(this,trigger,now,clock,change);
+        if (trigger!=="idle" && at<=now) return await focus(this,trigger,now,clock,{change});
         this.emit(now);
       } finally { this.stepping=false; }
     });

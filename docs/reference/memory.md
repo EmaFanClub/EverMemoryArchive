@@ -36,7 +36,7 @@ export function emaModule(manifests: ManifestTable) {
 
 例如，[只记上次交谈第一句的实现](../../packages/use-ema/tests/memory-port.spec.ts#L30)可以按项目、角色实例、重置标识和频道分开保存。交谈[提交后](../../packages/use-ema/src/services/actor-runner.ts#L258)，`commit` 才收到本轮同一世界和频道的[非空文字](../../packages/use-ema/src/services/session-memory.ts#L101)，每条 [MemoryLine](../../packages/use-ema/src/services/session-memory.ts#L20) 只含发言方、正文和时间。期间由设备单独写入的发言不算本轮内容；[中途断线](../../packages/use-ema/tests/memory-port.spec.ts#L178)不会把上一句盖掉，[通知失败](../../packages/use-ema/src/services/session-memory.ts#L105)也不会撤销已经提交的交谈。
 
-要让角色独处时也能回顾，可实现 [`autonomous`](../../packages/ema/runtime/actor/managed.d.mts#L5)。角色启动时创建一份记录本：`observe` 根据[眼前的事实](../../packages/ema/runtime/actor/service.mjs#L303)补充回忆，`record` 接收动作结果。HD0 按[世界的执行结果](../../packages/ema/runtime/actor/service.mjs#L402)通知，早于角色保存检查点；Room 共读则在[相伴回执入账](../../packages/ema/runtime/actor/service.mjs#L445)后通知，[同一张票只通知一次](../../packages/ema/runtime/tests/memory-continuous.check.mjs#L179)。记忆接收失败不改变已发生的事。
+要让角色独处时也能回顾，可实现 [`autonomous`](../../packages/ema/runtime/actor/managed.d.mts#L5)。角色启动时创建一份记录本：`observe` 根据[眼前的事实](../../packages/ema/runtime/actor/service.mjs#L318)补充回忆，`record` 接收动作结果。HD0 按[世界的执行结果](../../packages/ema/runtime/actor/service.mjs#L416)通知，早于角色保存检查点；Room 共读则在[相伴回执入账](../../packages/ema/runtime/actor/service.mjs#L459)后通知，[同一张票只通知一次](../../packages/ema/runtime/tests/memory-continuous.check.mjs#L179)。记忆接收失败不改变已发生的事。
 
 ## 连续记忆与联想
 
@@ -75,7 +75,7 @@ export function emaModule(manifests: ManifestTable) {
 
 [走到书桌旁](../../packages/ema/runtime/tests/memory-receipts.check.mjs#L285)会留下移动记录，改变她接下来能做的事，不重新取一轮回忆。桌边勾起的愿望若[还没出现在她的观察里](../../packages/ema/runtime/tests/reading-attention.check.mjs#L337)，就留给下一轮。接着读同一本书又立刻休息时，[前一次中断已经续上](../../packages/ema/runtime/tests/reading-attention.check.mjs#L323)。
 
-**进度与结果属于[同一次行动](../../packages/ema/runtime/actor/journal.mjs#L176)。** Room 能显示调灯进度，[近期经历](../../packages/ema/runtime/tests/memory-continuous.check.mjs#L110)等[完成或取消](../../packages/ema/runtime/tests/memory-receipts.check.mjs#L182)才记结果。查书失败算一次经历，已经在休息时再选休息不另记一次开始。她回想过调灯，后来拿起手机发消息，[换了设备也不重复回顾](../../packages/ema/runtime/tests/delivery.check.mjs#L280)。
+**进度与结果属于[同一次行动](../../packages/ema/runtime/actor/journal.mjs#L176)。** Room 能显示调灯进度，[近期经历](../../packages/ema/runtime/tests/memory-continuous.check.mjs#L110)等[完成或取消](../../packages/ema/runtime/tests/memory-receipts.check.mjs#L182)才记结果。查书失败算一次经历，已经在休息时再选休息不另记一次开始。她回想过调灯，后来拿起手机发消息，[换了设备也不重复回顾](../../packages/ema/runtime/tests/delivery.check.mjs#L300)。
 
 **回顾不会消耗经历。** 在 Room 一起读过书，近期经历和长期回顾都取自[同一份相伴回执](../../packages/ema/runtime/actor/journal.mjs#L114)。供反思的短清单只留最近[八条](../../packages/ema/runtime/actor/reflection.mjs#L86)。[清单用完，回执仍在](../../packages/ema/runtime/tests/memory-receipts.check.mjs#L313)；只出现在清单里的事也不能据此补进历史。
 

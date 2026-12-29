@@ -116,10 +116,10 @@ const contracts = [
     HostCalls: "World 子进程回调宿主，报告现场变化、递交来信或核对回复条件。",
   }],
   [core + "cognition/attention.ts", "attention", {
-    AttentionState: ["用角色的忙闲、常规观察时间和变化的有效期确定下次检查时刻。`slots` 是短判断的接单时间（秒），`lastCall` 只为兼容旧调用保留。返回 `at: Infinity` 表示暂时没有可开始的时刻。", "attentionDue"],
+    AttentionState: ["用角色的活动、常规观察时间和可提前判断的变化确定下次检查时刻。`slots` 是短判断的接单时间（秒），`lastCall` 只为兼容旧调用保留。返回 `at: Infinity` 表示暂时没有可开始的时刻。", "attentionDue"],
   }],
   [core + "cognition/world-attention.ts", "attention", {
-    VisibleChange: ["World 确认的物件属性变化。同一动作涉及多个物件或属性，仍只算一次。", "Perception.add"],
+    VisibleChange: ["World 确认的物件属性变化。只汇总[当时见证的变化](perception.md#现场与见证)，同一动作造成的各项变化用同一编号传入。", "Perception.add"],
     AttentionEvidence: "同一角色在同一世界里与物件有关的限时线索。交到访客手里的物品还要核对具体是哪一份。",
     AttentionSample: ["一次判断所见的目标、独立变化次数、候选线索及已用的线索标识。", "Perception.sample"],
     AttentionOpportunity: ["变化有关联、普通变化成组，或不足以单独引发判断。即使有关联，能等到常规观察也不另开一轮。", "evaluateWorldAttention"],
@@ -129,7 +129,7 @@ const contracts = [
   }],
   ["packages/ema/runtime/actor/managed.d.mts", "actor", {
     ActorPort: ["宿主启动常驻角色后取得的本地端口。它转交来信通知和房间请求，也可订阅现场变化。", "startActor"],
-    WorldObservation: "常驻角色交给前台的一次观察。它带来眼前的事实，按授权提供联系对象与房间操作。注意力选中的变化另作联想线索，接单后才可用。",
+    WorldObservation: "常驻角色交给前台的一次观察。`facts` 描述现场，`contact` 表示本轮可以当面回应，`recipient` 列出可主动联系的目标。发言和操作仍须核实当前许可。注意力选中的变化另作联想线索，接单后才可用。",
   }, "packages/ema/runtime/actor/managed.mjs"],
   [core + "world-state.ts", "world", {
     WorldState: "某一时刻的位置、活动、物件和上一次操作结果。快照用来描述现场，不授予行动权。",

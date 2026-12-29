@@ -1,8 +1,8 @@
 import {hd0SkillObject} from "../../../../packages/ema/src/worlds/hd0-actions.ts";
-import {houseIds,sharedIds} from "../scene/household-state.mjs";
+import {houseIds} from "../scene/household-state.mjs";
 // Bind an authenticated Studio reply, not a guessed message or client action,
 // to the one physical writer. A closed/stale page cannot start it later.
-export function houseBroker(observer,channel,clock=Date.now){
+export function houseBroker(observer,channel,clock=Date.now,{ambient=false}={}){
   const pending=new Map();
   function remember(x,r,frame){
     pending.delete(x.client);
@@ -22,24 +22,24 @@ export function houseBroker(observer,channel,clock=Date.now){
     const expired={ok:false,reason:"stale"};
     if(!p||id!==p.id)return expired;
     pending.delete(client);
-    const f=observer.read(client,"read");
+    const f=observer.read(client);
     if(clock()>=p.until||f?.status!=="ready"||p.revision!==f.habitat?.revision||p.serial!==f.home?.rev)return expired;
     const answer=await channel.send(client,{op:"house",revision:p.revision,serial:p.serial,skill:p.skill});
     if(answer?.ok===true&&answer.serial===p.serial+1)return {ok:true,serial:answer.serial};
     return {ok:false,reason:answer?.reason==="busy"?"busy":"unconfirmed"};
   }
-  async function serve(x){
-    const {client,revision,serial,skill}=x;
+  async function serve({client,...request}){
+    const {revision,serial,skill}=request;
     const stale={ok:false,reason:"stale"};
-    if(Object.keys(x).some(k=>!["client","revision","serial","skill","bite"].includes(k))||
-       !sharedIds.includes(skill)||!Number.isSafeInteger(serial)||!Number.isSafeInteger(revision))return stale;
-    const f=observer.read(client,"read");
+    // Permission to use an object is not permission to send an observation.
+    // Bind the operation here; the channel checks its exact wire shape.
+    if("op" in request || "cue" in request && !ambient)
+      return {ok:false,reason:"invalid"};
+    const f=observer.read(client);
     if(f?.status!=="ready"||revision!==f.habitat?.revision||serial!==f.home?.rev||
-       !f.home.visitor?.includes(skill))return stale;
-    if("bite" in x && (skill!=="meal" || !Number.isInteger(x.bite) || x.bite<1 ||
-       x.bite>4 || x.bite!==f.home.bites+1))return stale;
-    if(skill==="meal"&&"bites" in f.home&&!("bite" in x))return stale;
-    return channel.send(client,{op:"serve",revision,serial,skill,...("bite" in x?{bite:x.bite}:{})});
+       !f.home?.visitor?.includes(skill))return stale;
+    if("bite" in request ? request.bite!==f.home.bites+1 : skill==="meal" && "bites" in f.home)return stale;
+    return channel.send(client,{op:"serve",...request});
   }
   return {remember,confirm,serve};
 }

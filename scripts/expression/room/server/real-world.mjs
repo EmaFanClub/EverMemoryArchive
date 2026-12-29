@@ -1,4 +1,5 @@
 import { connect } from "../../../../packages/use-ema/src/fork-ipc.ts";
+import { isHD0Sky } from "../../../../packages/ema/src/worlds/hd0-actions.ts";
 import { randomUUID } from "node:crypto";
 
 // A local actor and real-world grants share one bidirectional fork channel.
@@ -40,17 +41,16 @@ export function openReality(enabled, channel) {
     request: fields => call("request", fields),
   };
 }
-// A separate actor-scoped opt-in only permits a current, granted *category*.
-// No location, timestamp, simulated weather, city, or previously cached value.
-export async function skyForPresence(port, packet, enabled) {
-  if (!enabled || !port || packet?.op!=="near" || packet.ambient!==true ||
-      packet.allowSky!==true || !packet.visitor || !["near","beside"].includes(packet.cue))return;
+// Called only for an authorized, validated observation. This port owns the
+// weather grant and current category, never the visitor's location or offer.
+export async function skyForPresence(port) {
+  if (!port)return;
   let timer;
   try {
     const frame=await Promise.race([port.read(),new Promise(resolve=>{timer=setTimeout(resolve,350);})]);
     const w=frame?.data?.weather;
     if(frame?.connected===true && frame.permissions?.weather==="granted" && w?.source==="model" &&
-       ["clear","cloudy","fog","rain","snow","storm"].includes(w.condition))return w.condition;
+       isHD0Sky(w.condition))return w.condition;
   } catch { /* No data is not a weather condition. */ }
   finally {clearTimeout(timer);}
 }

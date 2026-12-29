@@ -3,11 +3,11 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { fixture, fixtureHome } from "./fixture.mjs";
+import { withRoom } from "./presence-fixture.mjs";
 import { digest,save } from "../io.mjs";
 import { hd0Local } from "../../src/worlds/hd0-actions.ts";
 import { outsideText, privateChannel, postOnce, routeFor } from "../../../use-ema/src/services/qq-delivery.mjs";
 const { Journal, LOCAL, page }=await import("../actor/memory.mjs");
-const { company }=await import("../actor/contact.mjs");
 const noon=Date.parse("2026-06-18T12:00:00+08:00")/1000;
 test("ordinary conversation survives the final post boundary; routes, numbers and secrets do not", async()=>{
   const target={channel:"fixture",pin:"bound"},posted=[];
@@ -65,7 +65,7 @@ test("a grant and an outgoing preference are distinct from a live device opportu
   try {
     l.channel=channel;
     const client=randomUUID(),revision=l.habitat.revision;
-    const offered=at=>channel.offers(l,at,company(l,at)).map(o=>o.via);
+    const offered=at=>channel.offers(l,at).map(o=>o.via);
     assert.deepEqual(offered(noon),[]);
     assert.ok((await l.signal({op:"near",client,revision,cue:"room",ambient:true},noon)).ok);
     assert.ok((await l.signal({op:"gone",client,revision,depart:true},noon+1)).ok);
@@ -81,6 +81,17 @@ test("a grant and an outgoing preference are distinct from a live device opportu
     assert.equal(routeFor(id,cfg,{...live,proactiveGroupPermissions:[{channelId,status:"denied"}]}),undefined);
   } finally {await l.close();}
 });
+
+test("answering a voice call does not lift a busy lease for QQ",()=>withRoom(async r=>{
+  const offers=[];
+  r.l.channel=privateChannel(id,()=>({actor:id,pin,anytime:true}),()=>cfg,assert.fail);
+  r.l.respond=({recipient})=>{ offers.push(!!recipient); return {speech:"我在。",usage}; };
+  await r.near(0,false);
+  assert.equal((await r.send(1,"call",{cue:"voice"})).remark,"我在。");
+  await r.l.decide(r.now=noon+2);
+  await r.l.decide(r.now=noon+26);
+  assert.deepEqual(offers,[false,false,true]);
+},{start:noon}));
 
 for (const phase of ["opening","submitting"]) test("old "+phase+" checkpoint is evidence, never a send queue",async t=>{
   let now=noon;
@@ -111,7 +122,7 @@ for (const [expected,cases] of Object.entries({
   sent:["phone","both","expired-caption","computer","second-selection","archive-failure"],
   uncertain:["lost-ack","wrong-channel","wrong-world","empty-id"],
   cancelled:["revoked","restart","blocked","busy","already-answered","during-open","before-post",
-    "lost-proof","expired","occupied","route-drift"],
+    "lost-proof","expired","late-sense","occupied","route-drift"],
   retired:["during-observation","after-selection","grant-lost-at-commit"],
   noDraft:["silent","no-choice","bad-id","no-grant","task-lost"],
 })) {
@@ -248,7 +259,16 @@ for (const [expected,cases] of Object.entries({
     if (scenario==="busy") l.input("fresh","queued");
     if (scenario==="already-answered") incoming();
     if (scenario==="restart") await open();
+    if (scenario==="late-sense") {
+      const send=l.scene.send;
+      t.mock.method(l.scene,"send",async(input,at)=>{
+        const reply=await send(input,at);
+        now=noon+31;
+        return reply;
+      },{times:1});
+    }
     await l.tick(++now);
+    if (scenario==="late-sense") assert.equal(checks,1);
     // A cancelled draft or an observed post cannot block the next reply.
     assert.ok(l.view.media.includes("phone"));
     if (scenario==="already-answered" || scenario==="during-open" || scenario==="before-post")

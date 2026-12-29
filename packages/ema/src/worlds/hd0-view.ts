@@ -106,3 +106,24 @@ export function readHabitat(h:unknown,limit=11){
   }
   return {v:1,at,revision,hand,version,page,vase,bins,...(h.layout===undefined?{}:{layout:h.layout})};
 }
+
+// Public caption syntax only. The actor also checks its private context
+// before publishing; no private fields travel to the Room for comparison.
+export function hd0Remark(raw:unknown):raw is string {
+  return typeof raw==="string" && !!raw.trim() && Array.from(raw).length<=108 &&
+    !/[\p{C}<>{}\[\]/*@]|https?:|www\.|\d{6}/iu.test(raw);
+}
+
+// A validated physical scene can still report presence while a decision is
+// in flight. Never promote a reference pose or a display-only retry frame
+// to a heartbeat, an invitation or a write.
+export function hd0ReportRevision(frame:unknown) {
+  if (!object(frame) || frame.physicalOnly || frame.reason || frame.auth ||
+      frame.age!==undefined && !range(frame.age,31)) return;
+  const scene=frame.status==="ready" ? frame :
+    frame.status==="deciding" && object(frame.timing) && !frame.timing.fault ? frame.room : undefined;
+  if (!object(scene) || !object(scene.habitat)) return;
+  const {layout,revision}=scene.habitat;
+  if (range(layout,Number.MAX_SAFE_INTEGER) && range(revision,Number.MAX_SAFE_INTEGER)) return revision;
+  return;
+}

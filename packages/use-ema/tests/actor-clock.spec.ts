@@ -1,7 +1,7 @@
 import { contextSink, createInbox } from "../src/services/inbox-receipts.js";
 import { contactFor } from "../src/services/shared-turn.js";
 import { openTextWorld } from "../src/services/text-world.js";
-import { mkdirSync, mkdtempSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -173,13 +173,26 @@ it.each([false,true])("notices a handoff two seconds after a clock and counts on
   const leave=actor.watch(frame=>projected.push(frame));
   const send=(op:string, fields:object)=>actor.room({op,client,revision:projected.at(-1).habitat.revision,...fields});
   expect(await send("seated",{kind:"tea",seat:"sofaInner"})).toMatchObject({ok:true});
-  expect(await send("near",{cue:"near",ambient:true,visitor:{seat:"away",activity:"free"}})).toMatchObject({ok:true});
-  expect(await send("serve",{serial:projected.at(-1).home.rev,skill:"drink"})).toMatchObject({ok:true});
+  const here={cue:"near",ambient:true,visitor:{seat:"away",activity:"free"}};
+  const share=async()=>{
+    const report=await send("near",here) as {witness:unknown};
+    expect(report).toMatchObject({ok:true,witness:expect.anything()});
+    return report.witness;
+  };
+  const delayed={serial:projected.at(-1).home.rev,skill:"curtain_open",...here,witness:await share()};
+  expect(await send("near",{cue:here.cue,visitor:here.visitor,receive:true})).toMatchObject({ok:true});
+  const witness=await share();
+  expect(witness).not.toEqual(delayed.witness);
+  // Both a delayed write from before revocation and a bare write still apply physically.
+  expect(await send("serve",delayed)).toMatchObject({ok:true});
+  expect(await send("serve",{serial:projected.at(-1).home.rev,skill:"lamp_dim"})).toMatchObject({ok:true});
+  expect(await send("serve",{serial:projected.at(-1).home.rev,skill:"drink",...here,witness})).toMatchObject({ok:true});
   await vi.advanceTimersByTimeAsync(1999);
   expect(calls).toHaveLength(1);
   await vi.advanceTimersByTimeAsync(1);
   expect(calls).toHaveLength(2);
-  expect(calls[1].facts.nearbyChanges).toMatchObject([{object:"tea",via:["delivery"]}]);
+  expect(calls[1].facts).toMatchObject({company:"near",visitor:here.visitor,
+    nearbyChanges:[{object:"tea",via:["delivery"]}]});
   if (submitted) expect(motion).toMatchObject({stage:"rejected"});
   expect(projected.at(-1)).toMatchObject({status:"ready",habitat:{at:"sofaInner"}});
   expect(JSON.stringify(projected)).not.toMatch(/handoffs|courseFrame|associationBook|sight|nearbyChanges/);
@@ -190,7 +203,10 @@ it.each([false,true])("notices a handoff two seconds after a clock and counts on
   await vi.advanceTimersByTimeAsync(status.nextAt*1000-Date.now());
   expect(calls.map(x=>x.event)).toEqual(["clock","presence","clock"]);
   await stop!();
-  expect(readArchiveCheckpoint(home)).toMatchObject({pulseSlots:submitted ? [now+7] : []});
+  const saved=readArchiveCheckpoint(home);
+  expect(saved).toMatchObject({dwelling:{lamp:1,curtain:1},pulseSlots:submitted ? [now+7] : []});
+  const visible=JSON.stringify([projected,calls[1].facts,saved])+readFileSync(join(home,"trajectory.sqlite"),"utf8");
+  for (const id of [delayed.witness,witness]) expect(visible).not.toContain(JSON.stringify(id));
 });
 
 it("holds a due quiet turn behind an inbound message and consumes only live cues", async () => {

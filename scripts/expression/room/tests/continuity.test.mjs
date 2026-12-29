@@ -53,7 +53,7 @@ test("only one pinned group can receive a single request; an unknown acknowledge
 });
 test("co-presence has no geometry, book, weather, speech or motion rights",()=>{
  const client="f".repeat(36),p={revision:1,op:"near",cue:"room",ambient:false};
- assert.deepEqual(signalPacket(client,{...p,visitor:{seat:"desk",activity:"read"},touch:"all",localV2:2,x:7,draft:"abc"},"rain"),{client,...p});
+ assert.deepEqual(signalPacket(client,{...p,visitor:{seat:"desk",activity:"read"},touch:"all",localV2:2,x:7,draft:"abc",allowSky:true,sky:"rain"}),{client,...p});
  assert.equal(signalPacket(client,{...p,ambient:1}),null);
  assert.deepEqual(signalPacket(client,{op:"gone",revision:1,depart:"yes"}),{client,op:"gone",revision:1});
 });
@@ -65,15 +65,23 @@ test("foreground only: a dwell, a busy bit and an actual caption, never a synthe
   let t=0;const received=[],remarks=[];
   const bridge=contactView(async (_,packet)=>{
     received.push(packet);
+    if(packet.cue==="near")return {ok:true,witness:"a".repeat(32)};
     return packet.ambient?{ok:true,id:2,revision:2,cue:"room",focus:"stay",remaining:3000,remark:"在听吗？"}:{ok:true};
-  },()=>({s,ai:{}}),()=>2,()=>{},()=>t,()=>null,null,line=>remarks.push(line),{busy:()=>false,claim:()=>false});
+  },()=>({s,ai:{surroundings:()=>({seat:"away",activity:"read"})}}),()=>2,()=>{},()=>t,()=>null,null,line=>remarks.push(line),{busy:()=>false,claim:()=>false});
   const tick=async at=>{t=at;bridge.tick();await new Promise(r=>setImmediate(r));};
   await tick(0);await tick(5999);assert.equal(received.length,0);
   await tick(6010);s.house.chatPending=true;await tick(6780);
-  assert.deepEqual(received[0],{op:"near",revision:2,cue:"room",ambient:false});
+  assert.deepEqual(received[0],{op:"near",revision:2,cue:"room",ambient:false,roomActivity:"read"});
   s.house.chatPending=false;await tick(7420);
   assert.equal(remarks.length,1);assert.equal(remarks[0].say,"在听吗？");assert.equal(s.house.attention,undefined);
-  document.hidden=true;await tick(7600);
+  s.a={x:2.25,z:2,yaw:-Math.PI/2};s.p={x:1.9,z:2};
+  await tick(8000);assert.equal(bridge.witness(s),undefined);
+  await tick(9000);assert.equal(bridge.witness(s).cue,"near");
+  s.p.x=0;await tick(9100);
+  assert.deepEqual(received.at(-1),{op:"near",revision:2,cue:"room",roomActivity:"read",ambient:true});
+  assert.equal(bridge.witness(s),undefined);
+  assert.equal(remarks.length,1);
+  document.hidden=true;await tick(9200);
   assert.equal(received.at(-1).op,"gone");assert.equal(received.at(-1).depart,undefined);
  }finally{globalThis.document=restore;}
 });

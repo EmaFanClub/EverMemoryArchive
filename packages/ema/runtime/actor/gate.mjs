@@ -24,9 +24,18 @@ async function privateWorld(l,req,now,grant) {
   return reject("invalid");
 }
 
+// Both Room transports get the same refusal. A lost reply is not evidence
+// that World rejected the action: it may already have happened.
+const roomRefusals = new Set(["full","covered","moved","surface","stale","busy"]);
 export async function handle(l,req,grant) {
   const now=l.clock();
-  if (!Object.hasOwn(req,"op")) return {ok:true,layout:await l.move_book(req,now)};
   if (privateOp(req.op)) return privateWorld(l,req,now,grant);
-  return l.signal(req,now,l.clock);
+  try {
+    if (!Object.hasOwn(req,"op")) return {ok:true,layout:await l.move_book(req,now)};
+    return await l.signal(req,now,l.clock);
+  } catch (error) {
+    const reason=error instanceof Error && error.message;
+    if (roomRefusals.has(reason)) return reject(reason);
+    return reject(reason==="bad-request" ? "invalid" : "unconfirmed");
+  }
 }

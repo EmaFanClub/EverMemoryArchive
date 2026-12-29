@@ -1,7 +1,6 @@
 import { Perception } from "../../src/cognition/world-attention.ts";
 import { attentionDue, retryAttention } from "../../src/cognition/attention.ts";
 import { reject } from "../io.mjs";
-import { visibleVisitor } from "./contact.mjs";
 import { FAULTS } from "./journal.mjs";
 
 const empty={rows:[],kind:"none",at:Infinity};
@@ -22,17 +21,15 @@ export class Attention {
     return ()=>this.notices.delete(ref);
   }
 
-  changed(l,client,now,changes) {
-    const c=l.contact;
-    if (!visibleVisitor(l,now) || client!==c.client || now<c.sampled ||
-        now-c.sampled>11 || l.dwelling.current?.id==="sleep") return;
-    const scene=c.session.witness.scene??=new Perception();
+  changed(l,witness,now,changes) {
+    if (!witness) return;
+    const scene=witness.scene??=new Perception();
     for (const delta of changes) scene.add(delta,now,l.dwelling.rev);
   }
 
   sample(l,now) {
-    const {scene}=l.contact.session.witness;
-    if (!scene || !visibleVisitor(l,now)) return empty;
+    const c=l.contact, scene=c.available(l,now) && c.session.witness.scene;
+    if (!scene) return empty;
     const scope={world:"hd0",actor:l.binding?.persona??"offline"};
     const evidence=l.memory?.links?.(now)??[];
     const spent=l.attended.filter(x=>x.until>now).map(x=>x.key);
@@ -40,12 +37,12 @@ export class Attention {
   }
 
   next(l,now,change=this.sample(l,now)) {
-    const {current}=l.dwelling;
-    const {enabled,session}=l.contact;
+    const c=l.contact;
+    const early=change.latest!==c.session.witness.skipped && c.company(l,now)==="near";
     return attentionDue({
-      now,next:l.next,occupied:!!current,foreground:!!l.delivery || this.foreground.size>0,
-      backoff:l.errors>0 || l.fault==="budget_limit" || current?.id==="sleep",
-      slots:l.pulseSlots,change:enabled && session.witness.skipped!==change.latest ? change : undefined,
+      now,next:l.next,occupied:!!l.dwelling.current,foreground:!!l.delivery || this.foreground.size>0,
+      backoff:l.errors>0 || l.fault==="budget_limit",
+      slots:l.pulseSlots,change:early ? change : undefined,
     });
   }
 
@@ -73,11 +70,8 @@ export class Attention {
   }
 
   valid(l,turn,now) {
-    if (l.closed || l.turn!==turn || turn.interrupted || !turn.notices.every(ref=>ref.live(now))) return false;
-    const c=l.contact;
-    if (turn.change && (now>=turn.change.expiresAt || !visibleVisitor(l,now))) return false;
-    if (turn.contact) return c.valid(l,turn,now);
-    return !turn.q.contact || turn.session===c.session && now<c.until && c.place===l.habitat.at;
+    return l.contact.valid(l,turn,now) &&
+      (!turn.change || now<turn.change.expiresAt) && turn.notices.every(ref=>ref.live(now));
   }
 
   attended(l,turn,now) {
@@ -98,7 +92,7 @@ export class Attention {
   }
 
   status(l,now) {
-    const active=l.turn?.kind==="ambient" && l.turn.session===l.contact.session && visibleVisitor(l,now);
+    const active=l.turn?.kind==="ambient" && l.here(l.turn,now);
     const rows=active ? l.turn.q?.nearbyChanges : this.sample(l,now).rows;
     if (rows?.length) return {phase:active?"thinking":"batch", count:rows.reduce((n,x)=>n+x.count,0),
       objects:[...new Set(rows.map(x=>x.object))]};
@@ -116,10 +110,11 @@ function defer(l,now,error,renew) {
   return stage;
 }
 
-export async function focus(l,kind,now,clock,change) {
+export async function focus(l,kind,now,clock,{change,request}) {
   if (l.turn || l.closed || l.attention.foreground.size) return reject("busy");
   const timer=kind==="timer", j=l.journal;
-  const turn=l.turn={kind,start:now,change,session:l.contact.session,serial:l.dwelling.rev,revision:l.habitat.revision};
+  const turn=l.turn={kind,start:now,change,request,
+    serial:l.dwelling.rev,revision:l.habitat.revision};
   let status="interrupted", fault;
   try {
     const view=l.observation(turn,clock);
@@ -144,7 +139,7 @@ export async function focus(l,kind,now,clock,change) {
     const at=clock();
     // Do not spin on an unadmitted batch. After expiry, re-evaluate the surviving writes.
     if (kind==="ambient" && !turn.submitted && at<turn.change?.expiresAt)
-      turn.session.witness.skipped=turn.change.latest;
+      turn.receiver.skipped=turn.change.latest;
     if (timer && ["ok","expired","failed"].includes(status)) {
       if (status!=="expired" || turn.submitted) { l.fault=null; l.errors=0; }
       if (!turn.scheduled || l.next<=at) l.schedule(at);
@@ -156,5 +151,5 @@ export async function focus(l,kind,now,clock,change) {
     }
   }
   if (status!=="ok") return reject(status==="expired"||status==="budget"?status:"unconfirmed");
-  if (kind==="visit" || kind==="call") return l.contact.reply(l,clock());
+  if (request) return l.contact.reply(l,clock(),request);
 }

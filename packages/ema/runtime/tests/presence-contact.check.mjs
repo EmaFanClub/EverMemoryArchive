@@ -5,7 +5,7 @@ import { watch } from "./fixture.mjs";
 import { digest } from "../io.mjs";
 import { midnight } from "../actor/energy.mjs";
 
-const { COOLDOWN, LEASE, company, publicLine } = await import("../actor/contact.mjs");
+const { COOLDOWN, LEASE, publicLine } = await import("../actor/contact.mjs");
 const { continuity, TTL } = await import("../actor/memory.mjs");
 
 const reader = run => withRoom(run,{reading:true});
@@ -14,6 +14,7 @@ const beside = {cue:"beside"};
 const visit = {cue:"arrival"};
 const seated = {kind:"read",seat:"sofaInner"};
 const visitor = {seat:"sofa",activity:"sit"};
+const seatOffer = {...beside,visitor,receive:true};
 const unchanged = l => structuredClone([l.activity,l.next,l.since,l.outcome,l.habitat,l.r.cursor.a,l.until]);
 
 test("Public speech is optional, printable, code-point bounded and never a private passage", () => {
@@ -58,7 +59,7 @@ test("Only displayed captions and the actor's own impression enter the private l
   const {l}=r;
   for(let i=1;i<=5;i++){
     const text="caption "+i,n=await scheduledGlance(r,text);
-    const out=await r.send(n+2,"near",beside);
+    const out=await r.send(n+2,"near",seatOffer);
     assert.equal(out.remark,text);
     assert.ok(!continuity.body(l,r.now).events.some(e=>e.text===text));
     assert.ok((await r.send(n+3,"spoken",{id:out.id})).ok);
@@ -194,11 +195,14 @@ test("Touch authority narrows on every sample; a clock decision is delivered onl
   assert.ok((await r.send(n,"near",packet)).ok);
   l.respond = async q => {
     const visitor=await q.room("inspect",{object:"visitor"},()=>{});
-    assert.deepEqual(visitor.verbs,["glance","listen","hug","pat","kiss"]);
-    return attention(q,"glance",{touch:"hug"});
+    assert.equal(q.contact,undefined);
+    assert.deepEqual(visitor.verbs,["hug","pat","kiss"]);
+    return attention(q,"glance",{touch:"hug",publicLine:"一起看这页吧。"});
   };
   await l.decide(T+n,() => T+n+1);
-  assert.equal((await r.send(n+7,"near",packet)).touch,"hug");
+  const out=await r.send(n+7,"near",packet);
+  assert.equal(out.touch,"hug");
+  assert.equal(out.remark,undefined); // A touch grant is not an invitation to speak.
   assert.ok(!("touch" in await r.send(n+7,"near",packet)));
   assert.equal(r.rows()[0].plan.touch,"hug");
   const wake = l.next;
@@ -248,9 +252,10 @@ test("a call hands off only granted objects; a clock turn operates the same lamp
       const info=await room("inspect");
       assert.equal(info.objects.filter(x=>x.id==="lamp").length,1);
       assert.ok(info.verbs.includes("stand"));
-      assert.deepEqual((await room("inspect","visitor")).verbs,["glance","listen"]);
+      assert.equal(info.objects.some(x=>x.id==="visitor"),kind==="call");
       assert.equal((await room("lamp_dim","visitor")).stage,"rejected");
       if (kind==="call") {
+        assert.deepEqual((await room("inspect","visitor")).verbs,["glance","listen"]);
         assert.deepEqual((await room("inspect","desk")).verbs,["move"]);
         assert.deepEqual((await room("inspect","lamp")).verbs,["lamp_dim"]);
         assert.equal((await room("move","bed")).stage,"rejected");
@@ -290,20 +295,37 @@ test("A seating receipt does not invent reading progress or permission and canno
   await reader(async r => assert.equal((await r.send(0,"seated",seated)).reason,"busy"));
 });
 
-test("A busy lease keeps a delayed timer private, not blind", () => withRoom(async r => {
-  const {l} = r;
-  await r.near(0,false);
-  await r.serve(1,"lamp_dim");
-  l.next=T+LEASE-1;
-  let seen;
-  l.respond=view=>{ seen=view; return r.observe(view); };
-  await r.turn(LEASE-1);
-  assert.equal(seen.contact,undefined);
-  assert.equal(seen.facts.nearbyChanges[0].after,1);
-  assert.equal(company(l,T+LEASE),"unknown");
-  await r.near(LEASE+1);
-  assert.equal(company(l,T+LEASE+11),"unknown"); // Positive availability still requires a fresh report.
-}));
+for (const [idle,company] of [[true,"unknown"],[false,"occupied"]])
+  test("An action can attest its own scene but never reopen contact or extend the lease: "+company,()=>withRoom(async r=>{
+    const {l}=r, views=[];
+    await r.near(0,true,{sky:"rain"});
+    l.respond=async view=>{
+      if (view.event==="call") return {usage,speech:"我在。"};
+      const target=await view.room("inspect",{object:"visitor"},()=>{});
+      views.push([view.facts.company,view.contact,view.facts.sky,!!target.verbs?.includes("glance")]);
+      return r.observe(view);
+    };
+    await l.decide(r.now=T+8.99);
+    await r.serve(9,"lamp_dim",idle);
+    await l.decide(r.now);
+    assert.equal(r.calls[1].nearbyChanges[0].after,1);
+    await r.serve(10,"brew",idle);
+    await r.serve(11,"drink");
+    await r.serve(12,"drink");
+    await r.tick(14);
+    assert.equal(r.calls.length,2); // No unsolicited turn, even though all three writes were seen.
+    await l.decide(r.now=T+LEASE-1);
+    assert.equal(r.calls[2].nearbyChanges[0].count,3);
+    assert.equal((await r.send(LEASE-1,"call",{cue:"voice"})).remark,"我在。");
+    await r.serve(LEASE,"curtain_open");
+    await l.decide(r.now);
+    assert.equal(r.calls[3].visitor,undefined);
+    assert.equal(r.calls[3].nearbyChanges,undefined);
+    assert.deepEqual(views,[
+      ["near","near","rain",true], [company,undefined,undefined,false],
+      [company,undefined,undefined,false], ["unknown",undefined,undefined,false],
+    ]);
+  }));
 
 test("Timer backoff still admits a seat and an explicit voice call, never an automatic visit", () => withRoom(async r => {
   const {l} = r;
@@ -326,7 +348,7 @@ test("Timer backoff still admits a seat and an explicit voice call, never an aut
 
 async function scheduledGlance(r,publicLine) {
   const {l} = r, n = l.next-T;
-  await r.send(n,"near",beside);
+  await r.send(n,"near",seatOffer);
   l.respond = q => attention(q,"glance",{publicLine});
   await l.decide(T+n,() => T+n+1);
   return n;
@@ -335,10 +357,10 @@ async function scheduledGlance(r,publicLine) {
 test("A caption may outlive a glance, not its one-shot receipt; neither is saved as speech", () => reader(async r => {
   const {l} = r, frame=watch(l), publicLine = "测试现场短句。";
   const n = await scheduledGlance(r,publicLine);
-  const out = await r.send(n+8,"near",beside);
+  const out = await r.send(n+8,"near",seatOffer);
   assert.equal(out.remark,publicLine);
   assert.equal(out.remaining,0);
-  assert.ok(!("remark" in await r.send(n+8,"near",beside)));
+  assert.ok(!("remark" in await r.send(n+8,"near",seatOffer)));
   assert.equal(l.energy.meter(T).calls,1);
   assert.ok(r.rows()[0].plan.wantsSpeech);
   for (const value of [r.rows(),l.lease.read(),frame()]) assert.ok(!JSON.stringify(value).includes(publicLine));
@@ -347,7 +369,7 @@ test("A caption may outlive a glance, not its one-shot receipt; neither is saved
 
 test("Scheduled attention leaves the reader active and needs no second decision", () => reader(async r => {
   const {l} = r, n = await scheduledGlance(r);
-  const out = await r.send(n+2,"near",beside);
+  const out = await r.send(n+2,"near",seatOffer);
   assert.equal(out.focus,"glance");
   assert.equal(l.activity,"reading");
   const [row] = r.rows();
@@ -357,20 +379,57 @@ test("Scheduled attention leaves the reader active and needs no second decision"
   assert.equal(l.energy.meter(T).calls,1);
 }));
 
-test("The same visitor keeps the witnessed sip across distance and availability changes, not the old touch grant", () => withRoom(async r => {
-  const {l}=r, nearby={...beside,visitor};
-  assert.ok((await r.send(0,"seated",{seat:"sofaInner",kind:"tea"})).ok);
-  await r.near(1,true,{touch:"all"});
+test("A delayed pour cannot borrow the same page's new visit; the next sip is witnessed",()=>withRoom(async r=>{
+  const {l}=r, {witness}=await r.near(0);
+  const pour={skill:"brew",serial:l.dwelling.rev,revision:l.habitat.revision,witness,
+    cue:"near",visitor:{seat:"away",activity:"free"},ambient:true};
+  assert.ok((await r.send(1,"gone")).ok);
+  const back=await r.near(1);
+  assert.ok(witness && back.witness && back.witness!==witness);
+  assert.ok((await r.send(1,"serve",pour)).ok);
   await r.serve(2,"drink");
-  await r.near(3,true,nearby);
-  assert.deepEqual(l.contact.allow,[]);
-  await r.near(4,false,nearby);
-  await r.near(5,true,nearby);
-  assert.deepEqual(l.question(T+5).nearbyChanges[0].via,["delivery"]);
-  await r.near(6,null);
-  await r.near(7);
-  assert.equal(l.question(T+7).nearbyChanges,undefined);
+  const q=l.question(T+2);
+  assert.equal(q.home.otherCupMl,100);
+  assert.deepEqual(q.nearbyChanges,[{object:"tea",field:"otherCupMl",before:150,after:100,peak:150,count:1}]);
 }));
+
+// World has applied the action, but the actor has not yet received its frame.
+function beforeReceipt(l,op,run) {
+  const send=l.scene.send.bind(l.scene);
+  l.scene.send=async (input,at)=>{
+    const receipt=await send(input,at);
+    if (input.op===op && receipt.value.ok) await run();
+    return receipt;
+  };
+}
+
+for (const change of ["beside","busy","revoked","disconnected","gone","next client"])
+  test("Only a continuous shared view keeps a sip in flight: "+change,()=>withRoom(async r=>{
+    const {l}=r, leave=l.watch(()=>{});
+    assert.ok((await r.send(0,"seated",{seat:"sofaInner",kind:"tea"})).ok);
+    await r.near(1,true,{touch:"all"});
+    beforeReceipt(l,"serve",async()=>{
+      if (change==="beside") return r.near(3,true,{...beside,visitor});
+      if (change==="busy") return r.near(3,false);
+      if (change==="revoked") await r.near(2,null);
+      if (change==="disconnected") { leave(); l.watch(()=>{}); }
+      if (change==="gone" || change==="next client") await r.send(2,"gone");
+      if (change==="next client") r.client=other;
+      assert.ok((await r.near(2)).ok); // Same timestamp, different authority.
+    });
+    await r.serve(2,"drink");
+    let seen,hug;
+    l.respond=async view=>{
+      seen=view;
+      hug=await view.room("hug",{object:"visitor"},()=>{});
+      return {usage};
+    };
+    await l.decide(r.now=T+4);
+    assert.equal(seen.contact,change==="busy"?undefined:change==="beside"?"beside":"near");
+    assert.equal(hug.stage,"rejected");
+    if (change==="busy" || change==="beside") assert.deepEqual(seen.facts.nearbyChanges[0].via,["delivery"]);
+    else assert.equal(seen.facts.nearbyChanges,undefined);
+  }));
 
 test("Returning to the same place cannot revive a caption receipt or a witnessed change", () => withRoom(async r => {
   const {l}=r, speech="等会儿再读。";
@@ -399,21 +458,16 @@ for (const change of ["same","next client","busy","interrupted","late"])
     assert.ok((await r.send(0,"seated",{seat:"sofaInner",kind:"tea"})).ok);
     await r.near(1);
     await r.serve(2,"drink");
-    const send=l.scene.send.bind(l.scene);
-    l.scene.send=async (input,at)=>{
-      const receipt=await send(input,at);
-      if (input.op==="respond" && receipt.value.ok) {
-        if (change==="next client") {
-          await r.send(7,"gone");
-          r.client=other;
-          await r.near(8);
-        }
-        if (change==="busy") await r.near(7,false);
-        if (change==="interrupted") l.input("chat","queued");
-        if (change==="late") r.now=T+28;
+    beforeReceipt(l,"respond",async()=>{
+      if (change==="next client") {
+        await r.send(7,"gone");
+        r.client=other;
+        await r.near(8);
       }
-      return receipt;
-    };
+      if (change==="busy") await r.near(7,false);
+      if (change==="interrupted") l.input("chat","queued");
+      if (change==="late") r.now=T+28;
+    });
     l.respond=q=>attention(q,"stay",{action:"refill",publicLine:line});
     await r.tick(6);
     const [row]=r.rows();
@@ -438,15 +492,25 @@ test("Withdrawing an offer before the first poll drops a queued line, even after
     assert.equal((await r.near(8)).remark,undefined);
   }));
 
-test("A scheduled line needs no fake action and cannot overwrite a physical receipt", async () => {
-  for (const action of [undefined,"lamp_dim"]) await withRoom(async r=>{
+test("A scheduled line needs an invitation, not object sharing, and cannot overwrite a physical receipt", async () => {
+  for (const [grant,action] of [[{}],[{receive:true}],[{ambient:true}],[{ambient:true},"lamp_dim"]]) await withRoom(async r=>{
     const line="这一页很好看。";
-    await r.near(1);
-    r.l.respond=q=>attention(q,"stay",{action,publicLine:line});
+    const near=n=>r.near(n,null,grant);
+    assert.ok((await near(1)).ok);
+    await r.serve(1,"brew");
+    let seen;
+    r.l.respond=q=>{ seen=q; return attention(q,"stay",{action,publicLine:line}); };
     await r.l.decide(T+2,()=>T+2);
-    const out=await r.near(3);
+    assert.equal(seen.facts.company,grant.ambient?"near":"unknown");
+    assert.equal(seen.facts.nearbyChanges?.[0].object,grant.ambient?"tea":undefined);
+    const out=await near(3);
+    if (!grant.receive && !grant.ambient) {
+      assert.equal(out.remark,undefined);
+      assert.equal(r.rows()[0].status,"ok");
+      return;
+    }
     assert.equal(out.remark,line);
-    assert.equal((await r.near(3)).remark,undefined);
+    assert.equal((await near(3)).remark,undefined);
     assert.ok((await r.send(4,"spoken",{id:out.id})).ok);
     const [row]=r.rows();
     assert.equal(row.plan.action,action??null);

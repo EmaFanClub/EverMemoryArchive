@@ -5,24 +5,24 @@ import {roomEntities,details} from "../../../../packages/ema/src/worlds/hd0-visi
 // Only a scoped ticket starts an exposure. The Inspector is a read-only
 // subscriber and never reads from the live world, even on view changes.
 const targets={visitor:"你",desk:"书桌",sofa:"沙发",bed:"床",shelf:"书架",table:"茶几",window:"窗外",left:"左边",right:"右边"};
-const phase={chosen:"正在转头",captured:"画面已取得 · 正在传送",queued:"已到生活服务 · 等下次判断",
+const phase={chosen:"正在转头",captured:"画面已取得 · 正在传送",
   submitted:"画面已交给本轮对话 · 等待回执",unconfirmed:"本轮未确认用图",rejected:"本轮未能使用画面",
-  spent:"尚未确认 Astra 收到画面",used:"请求已完成 · 正在核对",
+  used:"请求已完成 · 正在核对",
   matched:"Astra 请求已完成 · 原图与标注已核对",mismatch:"回执与本机画面不符 · 未核实",
-  skipped:"这次判断没有附图",expired:"已过期，未提交",unavailable:"未取得可用画面",
-  outside:"超出转头范围",private:"当前场景不取景",hidden:"页面已隐藏",cancelled:"现场已变化",failed:"未收到传送回执"};
+  expired:"已过期，未提交",unavailable:"未取得可用画面",
+  outside:"超出转头范围",private:"当前场景不取景",hidden:"页面已隐藏",cancelled:"现场已变化"};
 const action={observe:"看向前方",lookAt:"看向",inspect:"细看",lookAround:"转向"};
 let lens=()=>false;
 export function provideLens(available){lens=available;}
-export function lensAvailable(s){return !!lens(s);}
-const sight=createVision(),rows=[];
-let pending,studio,refresh=()=>{};
-function settle(p,status){
-  pending=undefined;
+const rows=[];
+let studio,refresh=()=>{};
+function settle(chat,status){
+  const p=chat.pending;
+  chat.pending=undefined;
   settleView(p.channel,p.view,{status,now:performance.now()});
   p.row.phase=status;
   if(status!=="captured"&&p.scene.house.gaze===p.pose)delete p.scene.house.gaze;
-  p.chat?.submit(status==="captured"?p.row.packet:null);
+  void chat.submit(status==="captured"?p.row.packet:null);
   refresh();
 }
 function redact(row){
@@ -31,49 +31,36 @@ function redact(row){
   delete row.digest;
   delete row.verified;
   delete row.lease;
-  if(["queued","captured","spent","used","submitted"].includes(row.phase))row.cleared=true;
+  if(["captured","used","submitted"].includes(row.phase))row.cleared=true;
   refresh();
 }
-function update(receipt,chat=false){
-  const row=rows.find(r=>r.id===receipt?.id&&r.chat===chat);
-  if(!row?.packet||!["used","spent","expired","skipped"].includes(receipt.phase)||
-     ["matched","mismatch"].includes(row.phase)||row.phase===receipt.phase)return;
-  row.phase=receipt.phase;
-  if(receipt.phase==="used"){
-    void row.digest.then(hash=>{
-      if(!row.packet||row.phase!=="used")return;
-      row.phase=hash&&hash===receipt.proof?"matched":"mismatch";
-      if(row.phase==="matched"&&receipt.keepPhoto===true){
-        row.verified=hash;
-        void keepPhotograph(row,receipt).then(result=>{
-          if(result){row.album=result;refresh();}
-        });
-      }
-      refresh();
-    });
+async function verify(row,receipt){
+  row.phase="used";
+  refresh();
+  const hash=await row.digest;
+  if(!row.packet)return;
+  row.phase=hash&&hash===receipt.proof?"matched":"mismatch";
+  refresh();
+  if(row.phase==="matched"&&receipt.keepPhoto===true){
+    row.verified=hash;
+    const result=await keepPhotograph(row,receipt);
+    if(result){row.album=result;refresh();}
   }
-  refresh();
-}
-export function receiveSight(s,x){
-  update(x?.previous);update(x);
-  // Receipts are always processed. A fresh life exposure can be offered
-  // again by its own heartbeat, never substituted for a chat observation.
-  if(!studio||studio.released)beginView(s,x);
 }
 function beginView(s,x,chat){
-  if(!x||x.phase!=="chosen"||!/^[0-9a-f]{24}$/.test(x.id)||pending||rows.some(r=>r.id===x.id))return;
-  const channel=chat?createVision():sight;
+  if(rows.some(r=>r.id===x.id))return;
+  const channel=createVision();
   const view=chooseView(channel,{action:x.action,target:x.target??undefined,focus:x.focus},{
-    actor:"resident",world:"hd0",available:lensAvailable(s)&&!document.hidden&&!s.rehearsal&&!s.house.local,
+    actor:"resident",world:"hd0",available:chat.valid(),
     visible:Object.keys(targets).filter(x=>x!=="left"&&x!=="right"),details,now:performance.now()
   });
   if(!view)return;
-  const row={id:x.id,lease:photoLease(),chat:!!chat,phase:"chosen",label:(chat?"对话 · ":"")+action[view.action]+(targets[view.target]??""),
+  const row={id:x.id,lease:photoLease(),phase:"chosen",label:"对话 · "+action[view.action]+(targets[view.target]??""),
     at:new Date().toLocaleTimeString("zh-CN",{hour12:false})};
   rows.unshift(row);
   if(rows.length>4)redact(rows.pop());
   const pose={action:view.action,target:view.target,start:s.now,until:s.now+1.55,revision:s.house.revision};
-  pending={channel,chat,view,scene:s,pose,row};
+  chat.pending={channel,view,scene:s,pose,row};
   s.house.gaze=pose;
   refresh();
   return row;
@@ -84,24 +71,23 @@ function beginView(s,x,chat){
 export function interruptStudioView(reason="cancelled"){studio?.stop(reason);}
 export async function studioTurn(api,payload,s,live){
   const valid=()=>live?.()&&!document.hidden&&!s.rehearsal&&!s.house.local&&
-    !s.house.affection&&lensAvailable(s);
+    !s.house.affection&&lens(s);
   if(studio||!valid())return api("studio-chat",payload);
   const {id}=payload;
   const controller=new AbortController();
   let timer,viewId,row,submitted=false;
-  const chat=studio={valid,submit,stop,released:false};
+  const chat=studio={valid,submit,stop};
   function stop(reason,ended=false){
     if(studio!==chat)return;
     studio=undefined;
     clearTimeout(timer);
     controller.abort();
     if(ended)submitted=true;
-    if(pending?.chat===chat)settle(pending,reason);
+    if(chat.pending)settle(chat,reason);
   }
   async function submit(packet){
     if(submitted||!viewId)return;
     submitted=true;
-    chat.released=true;
     clearTimeout(timer);
     const send=packet&&studio===chat&&valid();
     let receipt;
@@ -117,9 +103,6 @@ export async function studioTurn(api,payload,s,live){
   async function poll(){
     if(studio!==chat)return;
     if(!valid())return stop("cancelled");
-    // A shot already in progress keeps its own ticket. Don't drain the
-    // chat ticket until the camera is actually free.
-    if(pending){timer=setTimeout(poll,80);return;}
     let response;
     try{response=await api("studio-view",{op:"poll",id},controller.signal);}catch{}
     if(studio!==chat)return;
@@ -128,7 +111,7 @@ export async function studioTurn(api,payload,s,live){
     if(!x){timer=setTimeout(poll,350);return;}
     if(x.phase!=="chosen"||typeof x.id!=="string"||!/^[0-9a-f]{24}$/.test(x.id))return stop("unavailable");
     viewId=x.id;
-    if(valid()&&(x.focus==null||details.includes(x.focus)))row=beginView(s,x,chat);
+    if(x.focus==null||details.includes(x.focus))row=beginView(s,x,chat);
     if(!row)return submit(null);
     timer=setTimeout(()=>stop("expired"),4500);
   }
@@ -140,41 +123,38 @@ export async function studioTurn(api,payload,s,live){
   }finally{
     stop("cancelled",true);
     if(row?.packet){
-      const receipt=result?.id===id&&result.eyes?.id===viewId?result.eyes:null;
-      if(receipt?.phase==="used")update(receipt,true);
+      const receipt=result?.ok===true&&!result.recovered&&result.id===id&&result.eyes?.id===viewId?result.eyes:null;
+      if(receipt?.phase==="used")void verify(row,receipt);
       else{row.phase=receipt?.phase==="failed"?"rejected":"unconfirmed";refresh();}
     }
   }
 }
-export function residentView(ctx,synced,capture,api){
-  if(studio&&!studio.valid())interruptStudioView();
-  const p=pending;
-  if(!p)return;
+export function residentView(ctx,synced,capture){
+  const chat=studio;
+  if(!chat)return;
+  if(!chat.valid())return interruptStudioView();
+  if(!chat.pending)return;
+  const p=chat.pending;
   const {s}=ctx,{view,pose,row}=p;
-  if(document.hidden||p.scene!==s||!synced(s)||s.rehearsal||s.house.local||s.house.affection||
+  if(p.scene!==s||!synced(s)||
      s.house.revision!==pose.revision||s.house.gaze!==pose||s.now>pose.until||
-     performance.now()-view.at>4500)return settle(p,"cancelled");
+     performance.now()-view.at>4500)return settle(chat,"cancelled");
   if(s.now-pose.start<0.85)return;
   let shot;
   try{shot=capture(ctx,view);}catch{}
+  // A synchronous interruption during rendering already closed this ticket.
+  if(chat.pending!==p)return;
   const packet=shot?.image&&visualPacket({image:shot.image,marks:shot.marks,focus:view.focus},roomEntities);
-  if(!packet)return settle(p,shot?.reason??"unavailable");
+  if(!packet)return settle(chat,shot?.reason??"unavailable");
   row.packet=packet;
   row.capturedAt=Date.now();
   row.digest=visualDigest(packet.part.image_url,packet.text).catch(()=>null);
   row.timer=setTimeout(()=>redact(row),120000);
-  settle(p,"captured");
-  if(p.chat)return;
-  const done=r=>{
-    if(row.phase==="captured")row.phase=r?.ok?"queued":"failed";
-    refresh();
-  };
-  void api("eye",{id:row.id,image:packet.part.image_url,marks:packet.marks}).then(done,()=>done(null));
+  settle(chat,"captured");
 }
 if(typeof document!=="undefined"){
   const hide=()=>{
     interruptStudioView("hidden");
-    if(pending)settle(pending,"hidden");
     for(const row of rows)redact(row);
   };
   document.addEventListener("visibilitychange",()=>{if(document.hidden)hide();});

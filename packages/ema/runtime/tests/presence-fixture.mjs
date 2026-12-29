@@ -8,6 +8,7 @@ const { page } = await import("../actor/memory.mjs");
 export const T = 1797696200;
 export const CLIENT = "a".repeat(36);
 export const usage = {cache_read:3,cache_write:40,output:4};
+const nearby=ambient=>({cue:"near",visitor:{seat:"away",activity:"free"},...(ambient!==null && {ambient})});
 export async function attention(view,focus="stay",{action,object,touch,publicLine="",os}={}) {
   const id=touch||focus;
   const result = id!=="stay" ? await view.room(id,{object:"visitor"},()=>{}) :
@@ -20,29 +21,32 @@ export async function withRoom(run,{reading = false,start = T,bound = false} = {
   const home=fixtureHome();
   const binding=bound ? {persona:"fixture",space:"studio:chat",source:digest(home)} : undefined;
   const open=now=>fixture({home,now,clock:()=>r.now,observe:r.observe,binding,active:bound?()=>true:undefined});
+  let witness;
   const r = {
     client:CLIENT, calls:[], now:start,
     observe(view) {
       r.calls.push(structuredClone(r.l.turn.q));
       return attention(view,"stay",{action:r.action,object:r.object});
     },
-    send(n,op,fields = {}) {
+    async send(n,op,fields = {}) {
       r.now = start+n;
-      return r.l.signal({op,client:r.client,revision:r.l.habitat.revision,...fields},r.now,() => r.now);
+      const reply=await r.l.signal({op,client:r.client,revision:r.l.habitat.revision,...fields},r.now,() => r.now);
+      if (reply.ok && (op==="near" || op==="gone")) witness=reply.witness;
+      return reply;
     },
     near(n,ambient = true,fields = {}) {
-      return r.send(n,"near",{cue:"near", visitor:{seat:"away",activity:"free"},
-        ...(ambient !== null && {ambient}), ...fields});
+      return r.send(n,"near",{...nearby(ambient),...fields});
     },
-    async serve(n,skill) {
-      const reply = await r.send(n,"serve",{serial:r.l.dwelling.rev,skill});
+    async serve(n,skill,ambient = true) {
+      const scene=ambient!==null && {...nearby(ambient),...(witness && {witness})};
+      const reply = await r.send(n,"serve",{serial:r.l.dwelling.rev,skill,...scene});
       assert.equal(reply.ok,true,skill+": "+reply.reason);
     },
     async tea(idle = true) {
       assert.ok((await r.near(0,idle)).ok);
-      await r.serve(1,"brew");
-      await r.serve(2,"drink");
-      await r.serve(3,"drink");
+      await r.serve(1,"brew",idle);
+      await r.serve(2,"drink",idle);
+      await r.serve(3,"drink",idle);
     },
     tick(n) {
       r.now=start+n;
@@ -56,6 +60,7 @@ export async function withRoom(run,{reading = false,start = T,bound = false} = {
     },
     async reopen(n) {
       await r.l.close();
+      witness=undefined;
       r.now = start+n;
       r.l = await open(r.now);
     },

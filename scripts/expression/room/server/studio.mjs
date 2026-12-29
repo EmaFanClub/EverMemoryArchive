@@ -158,7 +158,7 @@ const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{1
 // discard the action silently or ask the model twice to repair a lost lease.
 export async function dispatchStudio(x,{studio,observer,affection,objects,seats,household,outcomes,onMotion,connected}) {
   const {revision,textIfStale,lens,...message}=x;
-  const frame=x.room ? physicalFrame(observer.read(x.client,"read")) : null;
+  const frame=x.room ? physicalFrame(observer.read(x.client)) : null;
   const deviceWasBusy=hd0DeviceBusy(frame?.home?.device);
   const view=cleanView(message.room);
   // An explicit Studio submission is still language if the activity
@@ -208,7 +208,7 @@ export async function dispatchStudio(x,{studio,observer,affection,objects,seats,
     !["sleep","shower","wash"].includes(message.room.activity));
   function validate(result) {
     if(!x.room)return;
-    const after=physicalFrame(observer.read(x.client,"read"));
+    const after=physicalFrame(observer.read(x.client));
     const changed=after?.habitat?.revision!==revision||after?.home?.rev!==beforeHome||
       hd0DeviceBusy(after?.home?.device)!==deviceWasBusy;
     // A semantic refresh can keep ephemeral choices, never transfer a
@@ -253,7 +253,7 @@ export async function dispatchStudio(x,{studio,observer,affection,objects,seats,
     return onMotion(early)??true;
   } : undefined;
   const result=await studio.send(message,lens===true&&open(frame)
-    ? ()=>open(physicalFrame(observer.read(x.client,"read"))) : undefined,offer);
+    ? ()=>open(physicalFrame(observer.read(x.client))) : undefined,offer);
   if(!early) {
     if(connected?.()!==false)authorize(result);
   }

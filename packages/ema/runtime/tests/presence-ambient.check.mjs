@@ -278,7 +278,7 @@ test("An imminent scheduled turn gets nearby facts without a second debit", () =
     assert.equal(l.energy.meter(T).calls,1);
   }));
 
-for (const reason of ["sleep","gone","chat","off","mismatch","budget","imminent","undo","old"])
+for (const reason of ["sleep","gone","chat","off","mismatch","budget","imminent","undo","legacy","room"])
   test("No ambient launch: "+reason, () => withRoom(async r => {
     const {l} = r;
     if (reason === "sleep") d.begin(l.body,"sleep",T,300);
@@ -286,23 +286,27 @@ for (const reason of ["sleep","gone","chat","off","mismatch","budget","imminent"
     if (reason === "budget") { l.energy.cap=0; l.attention.notice("qq",T,()=>true); }
     if (reason === "undo") {
       await r.near(0); await r.serve(1,"lamp_dim"); await r.serve(2,"lamp_bright");
-    } else if (["old","mismatch"].includes(reason)) {
-      await r.near(0);
+    } else if (["legacy","mismatch","off","room"].includes(reason)) {
+      if (reason === "room") assert.deepEqual(await r.send(0,"near",{cue:"room",ambient:true}),{ok:true});
+      else await r.near(0,reason==="off"?null:true);
       if (reason === "mismatch") r.client = "b".repeat(36);
-      const n = reason === "old" ? 12 : 1;
-      await r.serve(n,"brew"); await r.serve(n+1,"drink");
+      const shared = reason === "legacy" ? null : true;
+      await r.serve(1,"brew",shared); await r.serve(2,"drink",shared);
       r.client = CLIENT;
-    } else await r.tea(reason === "off" ? null : true);
+      const q=l.question(T+2);
+      assert.equal(q.home.otherCupMl,100); // The action took effect, even without a witness.
+      assert.equal(q.nearbyChanges,undefined);
+    } else await r.tea();
     if (reason === "gone") await r.send(4,"gone");
     if (reason === "chat") await r.near(4,false);
-    await r.tick(15);
+    await r.tick(6); // Still inside the initial availability report.
     assert.ok(!r.calls.length && !l.turn && !l.pulseSlots.length);
-    if (reason === "imminent") assert.ok(l.question(T+16).nearbyChanges);
+    if (reason === "imminent") assert.ok(l.question(T+7).nearbyChanges);
     if (reason === "budget") {
       assert.equal(r.rows()[0].status,"budget");
-      assert.equal(l.question(T+16).heard.qq,1);
-      assert.ok(l.question(T+16).nearbyChanges);
-      assert.equal(l.attention.next(l,T+16).at,l.next);
+      assert.equal(l.question(T+7).heard.qq,1);
+      assert.ok(l.question(T+7).nearbyChanges);
+      assert.equal(l.attention.next(l,T+7).at,l.next);
     }
   }));
 

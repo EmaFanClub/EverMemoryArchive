@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { residentPose, tickResident, followResident, initial } from '../scene/entry.mjs';
 import { editions } from '../scene/editions.mjs';
-import { readFrame } from '../server/resident.mjs';
+import { readFrame, residentReader } from '../server/resident.mjs';
 import { describe } from '../client/resident-feed.mjs';
 import { placeLabel } from '../scene/resident-state.mjs';
 
@@ -12,6 +12,42 @@ function frame(at,revision=1,hand=0,activity='resting') {
     habitat:{v:1,at,hand,revision,version:editions[hand]?.version??null,page:hand==null?null:1,
       bins:{table:[10,9,8],tray:[],night:[]},vase:false}};
 }
+test('only a live viewer can declare presence; late bodies cannot undo a withdrawal',async()=>{
+  let now=0;
+  const r=residentReader(null,{monitor:true,clock:()=>now,subscribe:receive=>{receive(frame('desk'));}});
+  const client='page';
+  const send=(viewer,order,op='near')=>r.contact({client,viewer,order,op});
+  try{
+    const {viewer}=await r.follow(client,-1);
+    assert.equal(r.read('another page').status,'stale');
+    const first=send(viewer,1);
+    assert.equal(first.frame().status,'ready');
+    const gap=send(viewer,3);
+    assert.equal(gap.gap,true);
+    assert.equal(first.frame().status,'stale');
+    assert.ok(first.live());
+    assert.equal(send(viewer,2),undefined);
+    const nextReport=send(viewer,4);
+    assert.equal(nextReport.gap,true);
+    nextReport.cleared();
+    assert.equal(send(viewer,5).gap,false);
+    assert.equal(r.read(client,'disconnect',{viewer,order:3}).status,'stale');
+    assert.equal(r.read(client,'disconnect',{viewer,order:6}).status,'off');
+    assert.equal(first.live(),false);
+    assert.equal(r.read(client).status,'stale');
+    assert.ok(send(viewer,6,'gone'));
+    for(const op of ['near','call','visit'])assert.equal(send(viewer,4,op),undefined);
+    const next=r.read(client,'read').viewer;
+    assert.notEqual(next,viewer);
+    assert.equal(send(next,7).gap,true);
+    assert.equal(send(viewer,7,'gone'),undefined);
+    assert.equal(r.read(client,'disconnect',{viewer,order:7}).status,'stale');
+    now=29000;
+    assert.equal(r.read(client).status,'ready');
+    now=38000;
+    assert.equal(send(next,8),undefined);
+  }finally{r.close();}
+});
 test('the reader accepts only structured objects, not titles, snapshots or text',()=>{
   const f=frame("shelf");
   f.habitat.text="PRIVATE";

@@ -53,23 +53,26 @@ test('staged desk / shared reading: no passive call, E reaches the real revision
   assert.equal(view.label,f.messages.at(-1));
 });
 
-test('E right after a pair action drains an in-flight near cue and departure before sending once',async t=>{
+for(const late of ['near','gone'])
+test('E after a pair action waits for the withdrawal and ignores stale gestures; late '+late,async t=>{
   const f=fixture(t),{view,s}=f;
   s.house.present=true;
-  let reply;
+  const replies={near:Promise.withResolvers(),gone:Promise.withResolvers()};
   // A stay receipt leaves the camera alone; it says nothing about her next activity.
   f.respond=x=>x.op==='call'?receipt({ok:true,id:73,revision:x.revision,focus:'stay',cue:x.cue,remaining:8000},x):
-    new Promise(resolve=>{reply=resolve;});
+    replies[x.op].promise;
   f.tick();f.tick();
   assert.deepEqual(f.sent.map(x=>x.op),['near']);
   s.house.local=true;
   const decision=view.call();
   assert.equal(view.calling,true);
-  reply({ok:true,id:72,revision:8,focus:'glance',cue:'beside',remaining:3000});
+  const answer=()=>replies.near.resolve({ok:true,id:72,revision:8,focus:'glance',cue:'beside',remaining:3000});
+  if(late==='gone')answer();
   await drain();
   assert.deepEqual(f.sent.map(x=>x.op),['near','gone']);
   assert.equal(s.house.attention,undefined);
-  reply({ok:true});await decision;
+  replies.gone.resolve({ok:true});await decision;
+  if(late==='near'){answer();await drain();}
   assert.equal(s.house.attention,undefined);
   view.rendered(73);await drain();
   assert.deepEqual(f.sent.map(x=>x.op),['near','gone','call']);

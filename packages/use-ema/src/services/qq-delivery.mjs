@@ -110,11 +110,12 @@ export function canContact(now,company,lastAttempt,anytime) {
       Number.isSafeInteger(lastAttempt) && lastAttempt>0 && now-lastAttempt>=86400);
 }
 
-function available(l,at,company) {
+// Offers use the observation. Recheck the same source before each device handoff.
+function available(l,at,company=l.contact.company(l,at)) {
   const now=Math.floor(at), ch=l.channel;
   return !l.closed && ch &&
     canContact(now,company,l.lineAttempt,ch.anytime) &&
-    (ch.anytime || l.departed>0 && now-l.departed>=300 && now-l.departed<86400);
+    (ch.anytime || now-l.departed>=300);
 }
 
 function devices(l,now,company) {
@@ -128,9 +129,9 @@ export function contactOptions(l,now,company) {
 
 // The sole alarm is owned by the actor. The token and text never enter
 // resume.json, a World frame, a history entry or a retry queue.
-async function start(send,l,via,text,revision,at,company) {
+async function start(send,l,via,text,revision,at) {
   const key=l.journal.key, started=Math.floor(at), channel=l.channel;
-  if (!key || !outsideText(text) || !devices(l,at,company).includes(via)) return;
+  if (!key || !outsideText(text) || !devices(l,at).includes(via)) return;
   const token=randomBytes(32).toString('hex');
   const medium=(phase,now)=>l.command({op:"medium",revision,req:{via,token,phase}},now);
   const opening=await medium("opening",at);
@@ -138,23 +139,23 @@ async function start(send,l,via,text,revision,at,company) {
   const trace={via,started};
   l.journal.safe(l.journal.openDevice,trace);
   l.outbound={key,phase:"opening"};
-  const ticket={interrupted:l.turn?.interrupted,at:Math.max(started+1,at+opening.delay/1000),async advance(now,presence) {
-    const live=(time,verify=channel.ready)=>!ticket.interrupted && l.channel===channel &&
-      available(l,time,presence(time)) && verify() && Math.floor(time)>started && Math.floor(time)-started<30;
+  const ticket={interrupted:l.turn?.interrupted,at:Math.max(started+1,at+opening.delay/1000),async advance() {
+    const now=l.clock();
     if (now<ticket.at) return;
+    const live=(time,verify=channel.ready)=>!ticket.interrupted && l.channel===channel &&
+      available(l,time) && verify() && Math.floor(time)>started && Math.floor(time)-started<30;
     let result="cancelled";
-    if (live(now)) {
-      if (trace.opened) result=await send(l,text,started,medium,live);
-      else {
-        const opening=!!trace.taken;
-        const ready=!opening || await channel.open().catch(()=>false);
-        const at=l.clock();
-        if (ready && live(at) && (await medium(opening?"opened":"active",at))?.ok) {
-          trace[opening?"opened":"taken"]=Math.floor(at);
-          ticket.at=Math.floor(at)+1;
-          l.journal.safe(l.journal.access,key,trace);
-          return;
-        }
+    if (trace.opened) {
+      if (live(now)) result=await send(l,text,started,medium,live);
+    } else {
+      const opening=!!trace.taken;
+      const ready=!opening || live(now) && await channel.open().catch(()=>false);
+      const at=l.clock();
+      if (ready && live(at) && (await medium(opening?"opened":"active",at))?.ok) {
+        trace[opening?"opened":"taken"]=Math.floor(at);
+        ticket.at=Math.floor(at)+1;
+        l.journal.safe(l.journal.access,key,trace);
+        return;
       }
     }
     const done=l.clock();

@@ -102,7 +102,7 @@ Qt3 5966 12446 0 24 [2,1,0]
 
 #### 联想的输入开销
 
-**本节记录 `99382b64`，链接定位当前用例，复核旧数值须用当时的目录。** 离线回放串联[现场选取](../packages/ema/runtime/tests/presence-ambient.check.mjs#L388)和[接单后找回](../packages/use-ema/tests/actor-observation.spec.ts#L985)，用线索与原话中重合的连续两个汉字模拟选取。按 UTF-8 计文本字节，不是单项测试输出、计费 token 或语义命中率。
+**本节记录 `99382b64`，链接定位当前用例，复核旧数值须用当时的目录。** 离线回放串联[现场选取](../packages/ema/runtime/tests/presence-ambient.check.mjs#L392)和[接单后找回](../packages/use-ema/tests/actor-observation.spec.ts#L985)，用线索与原话中重合的连续两个汉字模拟选取。按 UTF-8 计文本字节，不是单项测试输出、计费 token 或语义命中率。
 
 **同一段经历换版本。** 回放茶具成组变化、喝茶、灯光变化、QQ 追问和定时观察共 5 轮，40 天前说好选青瓷的原话从第 5 轮提前到第 2 轮带入。`4a97ad1d` 只在追问提交后选一次，`99382b64` 的前三次观察各多选一次，合计输入从 5,690 增至 22,133 字节。换成 80 条短历史，首轮就有原话，两版都不发选取请求。
 
@@ -114,8 +114,8 @@ Qt3 5966 12446 0 24 [2,1,0]
 
 #### 注意力的选择与时机
 
-- **离线复核。** 用 Node 24.6 或更高版本运行 `node scripts/attention-bench.mjs`，加 `--json` 看[七例](../scripts/attention-bench.mjs#L31)明细。脚本按连续两个汉字重合模拟选取，假设同一会话成功提交。只计非文字变化触发的选取，返回时间是模拟值；不调用模型，不测答对率、真实延迟或并发取消。
-- **追问时所需原话已在上文。** 当前脚本（SHA-256 前缀 `d20271da`）的 `current/all` 为 5/7（含直接可见的 1 例），5 次选取共输入 23,016 字节，多带 1 句，模拟迟到 1 次。`current/off` 为 1/7，`noConcern/all` 为 4/7。提前观察（`early`）有 2 次，其中[阅读一例](../scripts/attention-bench.mjs#L77)（`reading`）在第 4 秒提交，第 5 秒模拟返回，[没有中断阅读](../packages/ema/runtime/tests/presence-ambient.check.mjs#L239)，也没有获得关灯权限。
+- **离线复核。** 用 Node 24.6 或更高版本运行 `node scripts/attention-bench.mjs`，加 `--json` 看[七例](../scripts/attention-bench.mjs#L30)明细。回放中，访客[先报告在场，再随操作附上共享凭据](../scripts/attention-bench.mjs#L53)，另验[续报位置不会延长变化的时效](../scripts/attention-bench.mjs#L71)。脚本按连续两个汉字重合模拟选取，假设同一会话成功提交。只计非文字变化触发的选取，返回时间是模拟值；不调用模型，不测答对率、真实延迟或并发取消。
+- **追问时所需原话已在上文。** 当前脚本（SHA-256 前缀 `cda6ff9a`）的 `current/all` 为 5/7（含直接可见的 1 例），5 次选取共输入 23,016 字节，多带 1 句，模拟迟到 1 次。`current/off` 为 1/7，`noConcern/all` 为 4/7。提前观察（`early`）有 2 次，其中[阅读一例](../scripts/attention-bench.mjs#L85)（`reading`）在第 4 秒提交，第 5 秒模拟返回，[没有中断阅读](../packages/ema/runtime/tests/presence-ambient.check.mjs#L239)，也没有获得关灯权限。
 - **历史对照（`670642e2`，目录源码 SHA-256 前缀 `7ab504b9`）。** 当时 `current/all` 为 4/7，4 次选取输入 18,402 字节，1 次模拟迟到，未多带原话；`current/off` 为 1/7，`noConcern/all` 为 3/7。旧版去掉「先读到页末」的限制后，`noFocus/all` 为 5/7，多选一次、多带一句。`finishPage` 把这次提前判断标为 `unwanted`，并未验证阅读被打断。当时本机平均每步用 CPU 893 微秒，决策耗时 p95 为 159 微秒，整步 p50/p95 为 970/2,465 微秒。
 
 #### 目录容量与触发时机

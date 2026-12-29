@@ -22,7 +22,7 @@
 
 ## 换了现场如何接续
 
-**换了现场，仍可沿用原来的模型会话。** [Room 私聊、一次观察和 QQ 来信](../../packages/use-ema/tests/actor-observation.spec.ts#L1565)是三个任务。绑定不变、原会话空闲可用时，默认交给同一个 Penguin 会话。每次带上当前现场和许可，[默认记忆和本地检索](memory.md#替换角色记忆)从旧档[只补入](../../packages/use-ema/src/services/session-memory.ts#L123)新增对话、迟到的回执和这次想起的原话。新会话从[近期记录](memory.md#近期对话的选取)接起。
+**换了现场，仍可沿用原来的模型会话。** [Room 私聊、一次观察和 QQ 来信](../../packages/use-ema/tests/actor-observation.spec.ts#L1565)是三个任务。绑定不变、原会话空闲可用时，默认交给同一个 Penguin 会话。[谁在场、允许怎样互动](perception.md#现场与见证)以本轮为准。[默认记忆和本地检索](memory.md#替换角色记忆)从旧档[只补入](../../packages/use-ema/src/services/session-memory.ts#L123)新增对话、迟到的回执和这次想起的原话。新会话从[近期记录](memory.md#近期对话的选取)接起。
 
 | 交谈现场 | 上下文怎样接续 | 另行核实的事 |
 | --- | --- | --- |
@@ -61,9 +61,9 @@
 
 [`runForeground`](../../packages/use-ema/src/services/actor-runner.ts) 返回后，由发起方[提交会话进度](../../packages/use-ema/src/services/actor-runner.ts#L244)。[事件流里看似成功的工具输出](../../packages/use-ema/tests/actor-observation.spec.ts#L1640)不能替代原频道的回执。
 
-**同一轮只取一次经历。** 默认记忆和本地检索按[本轮的身份、空间、来源和时刻](../../packages/ema/src/cognition/actor-turn.ts#L91)取用已经入档的行动结果。后续步骤可以[再看当前现场](../../packages/ema/runtime/actor/service.mjs#L325)，调整篇幅时仍沿用[同一批回执](../../packages/ema/src/cognition/continuous-memory.ts#L69)。任务只提交一次，[各步结果](world.md#行动与回执)由执行方分别确认。
+**同一轮只取一次经历。** 默认记忆和本地检索按[本轮的身份、空间、来源和时刻](../../packages/ema/src/cognition/actor-turn.ts#L91)取用已经入档的行动结果。后续步骤可以[再看当前现场](../../packages/ema/runtime/actor/service.mjs#L339)，调整篇幅时仍沿用[同一批回执](../../packages/ema/src/cognition/continuous-memory.ts#L69)。任务只提交一次，[各步结果](world.md#行动与回执)由执行方分别确认。
 
-[姿态](../../packages/ema/runtime/actor/contact.mjs#L153)只能按当前现场确认。Room 在[整句台词显示完毕](../../scripts/expression/room/tests/room-visit.test.mjs#L242)后，送回原编号和当时的现场版本。即使下一轮已开始，原客户端在有效期内[确认了上一句](../../packages/ema/runtime/tests/memory-receipts.check.mjs#L263)，也只在原来那一轮的最后一步记一次。
+确认[姿态](../../packages/ema/runtime/actor/contact.mjs#L159)要核对当前现场版本。确认台词则看交付时的版本：Room 在[整句显示完毕](../../scripts/expression/room/tests/room-visit.test.mjs#L246)后送回原编号和原版本。原客户端在有效期内[确认上一句](../../packages/ema/runtime/tests/memory-receipts.check.mjs#L263)，即使下一轮已开始，也只在原来那一轮的最后一步记一次。
 
 ## 游标与传输
 
@@ -111,7 +111,7 @@
 **私聊断线。** [`privateTurn`](../../packages/use-ema/src/module.ts) 按[角色、项目、来源和回合编号](storage.md#私聊回执与重试)查回已提交的答复。重发时核对去掉首尾空白的正文。换正文会[报冲突](../../packages/use-ema/src/services/turn-receipts.ts#L39)；只改附件字段仍取原答复，不会重新看图。只有认领记录时不自动重做，旧式无编号请求不保证防重。
 
 - **工坊。** 点击「核对并重试上条」，[`submit`](../../packages/use-ema/studio/chat.ts) 沿用原编号和原请求，不重跑已提交的任务或朗读。直接再发会开启新一轮。
-- **配对房间。** 同一页面已收到动作，随后却[查不到该编号](../../scripts/expression/room/client/boot.mjs#L447)，就按结果不明处理，不再补发来信。
+- **配对房间。** 同一页面已收到动作，随后却[查不到该编号](../../scripts/expression/room/client/boot.mjs#L431)，就按结果不明处理，不再补发来信。
 - **独立前台。** 无论是否共享现场，页面仍活跃时只核对[当前这次交谈的编号](../../packages/ema-world-room/workbenches/room/ui/bridge.mjs#L49)。查回的结果只含文字，查不到也不重发。
 
 Room 客户端 [`deliverTurn`](../../packages/ema/src/turn-delivery.ts) 以成功、编号匹配且 `say` 为字符串的回执确认答复。空串表示沉默。她只选了点头时，[前台 Room](../../packages/ema-world-room/tests/packages.test.mjs#L57) 只显示点头，不把动作念出来。先有动作、随后任务失败，仍不能把缺失的台词算作沉默。

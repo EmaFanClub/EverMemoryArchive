@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {randomUUID} from "node:crypto";
 import "../../../../packages/ema/runtime/tests/memory-shared.check.mjs";
-import {signalPacket, receipt} from "../server/contact.mjs";
+import {contactBridge, signalPacket, receipt} from "../server/contact.mjs";
 import {houseBroker} from "../server/household.mjs";
 import {household} from "../scene/household-state.mjs";
 import {dispatchOrbit,expandRain} from "../scene/rain-orbit.mjs";
@@ -30,19 +30,30 @@ test("live wheel uses the same tea target and lease; no visitor access to reside
   assert(dispatchOrbit(s,card,["tea"],"refill",first.token,ports));
   const x={client,...sent[0]};
   const queue=[];
-  const broker=houseBroker({read:()=>frame},{send:(_,raw)=>{queue.push(raw);return {ok:true,serial:5};}});
-  for(const illegal of [{actor:"resident"},{skill:"sleep"},{serial:3},{skill:"drink"},{revision:13}]){
+  const channel=contactBridge(null,{exchange:async p=>{queue.push(p);return {ok:true,serial:5};}});
+  const observer={read:()=>frame},broker=houseBroker(observer,channel);
+  const sample={cue:"near",ambient:true,visitor:{seat:"away",activity:"tea"}};
+  for(const illegal of [{actor:"resident"},{skill:"sleep"},{serial:3},{skill:"drink"},{revision:13},sample]){
     assert(!(await broker.serve({...x,...illegal})).ok);
   }
   assert((await broker.serve(x)).ok);
-  assert.deepEqual(queue,[{op:"serve",revision,serial:4,skill:"refill"}]);
-  const packet=signalPacket(client,queue[0]);
-  assert.equal(packet.client,client);
-  assert.equal(signalPacket(client,{...x,actor:"resident",op:"serve"}),null);
+  const packet={op:"serve",...x};
+  assert.deepEqual(queue,[packet]);
+  const shared=houseBroker(observer,channel,Date.now,{ambient:true});
+  assert(!(await shared.serve({...x,cue:"room",ambient:true,roomActivity:"tea"})).ok);
+  for(const extra of [{ambient:1},{visitor:null},{touch:"all"},{roomActivity:"tea"},
+    {localV2:1},{lens:"quad-v1"},{sky:"rain"},{confirm:true},{receive:true},{witness:"invalid"}]){
+    assert(!(await shared.serve({...x,...sample,...extra})).ok);
+  }
+  assert((await shared.serve({...x,...sample})).ok);
+  assert.deepEqual(queue,[packet,{...packet,...sample}]);
+  assert.equal(signalPacket(randomUUID(),packet),null);
+  assert.equal(signalPacket(client,{...packet,actor:"resident"}),null);
   assert(!receipt({ok:true,serial:6},packet).ok);
   home.rev++;
   assert(!dispatchOrbit(s,card,["tea"],"refill",first.token,ports));
   assert(!(await broker.serve(x)).ok);
+  channel.close();
   s.house.local=true;
   assert(!expandRain(s,card,["tea"]).choices.some(x=>x.scope==="world"));
   assert.equal(sent.length,1);

@@ -371,30 +371,116 @@ function projectMotion(view: HD0View, skills: Set<string>, motion: unknown): HD0
 }
 
 export const hd0Nearby = (cue:unknown) => cue==="near" || cue==="beside";
-export const hd0PresenceCue = (op:unknown,cue:unknown) =>
-  op==="near" ? hd0Nearby(cue)||cue==="room" : op==="call" && (hd0Nearby(cue)||cue==="voice");
+const hd0PresenceCue = (op:unknown,cue:unknown) =>
+  op==="near" ? hd0Nearby(cue)||cue==="room" : op==="call" ? hd0Nearby(cue)||cue==="voice" :
+  op==="visit" ? cue==="arrival" : op==="serve" && hd0Nearby(cue);
 
-// Project optional observations only. The page supplies neither a trusted sky
-// nor extra rights. The actor also checks that nothing was projected away.
-export function hd0ContactFields(x:Record<string,unknown>,sky:unknown) {
+const localMask = (mask:unknown):mask is number => integer(mask,1,2**hd0Local.length-1);
+export const isHD0Witness = (value:unknown):value is string =>
+  typeof value==="string" && /^[a-f0-9]{32}$/.test(value);
+export const isHD0Sky = (value:unknown):value is string =>
+  typeof value==="string" && ["clear","cloudy","rain","snow","fog","storm"].includes(value);
+
+// Upper bound for an unsolicited offer, never a grant. Only the physical
+// executor can establish stability, hands free or an invited side embrace.
+export const hd0TouchLimit = (seat:unknown,reading:boolean) =>
+  !reading && (seat==="sofa" || seat==="away") ? "all" : "gentle";
+
+// Decode the actual offer. Neither the visitor nor the ability to hear a
+// remark implies permission to act.
+export function hd0PresenceMenu({touch,localV2}:{touch?:unknown;localV2?:unknown}) {
+  const local=localMask(localV2) ? hd0Local.filter((_,i)=>localV2 & (1<<i)).map(d=>d.id) : [];
+  const touches=touch==="all" ? ["hug","pat","kiss"] : touch==="gentle" ? ["pat","kiss"] : [];
+  return {local,touches};
+}
+
+// The direct port admits the same data properties as a JSON object, never
+// inherited, hidden or computed capabilities that disappear across a process.
+function contactRecord(x:unknown):x is Record<string,unknown> {
+  if (!x || typeof x!=="object" || Array.isArray(x)) return false;
+  const proto=Object.getPrototypeOf(x);
+  return (proto===null || proto===Object.prototype) && Reflect.ownKeys(x).every(k=>{
+    const d=Object.getOwnPropertyDescriptor(x,k)!;
+    return typeof k==="string" && d.enumerable && "value" in d;
+  });
+}
+
+// A write may carry the same observation as a heartbeat but no offer of
+// motor rights, camera or weather. Explicit busy is still an observation.
+function hd0ContactFields(x:Record<string,unknown>,sky:unknown) {
   const {op,cue,ambient,roomActivity,touch,localV2}=x;
   if (op==="near" && cue==="room") {
     if (typeof ambient!=="boolean") return;
     return {ambient,...(isHD0VisitorActivity(roomActivity)?{roomActivity}:{})};
   }
-  if (!hd0Nearby(cue) || !x.visitor || typeof x.visitor!=="object") return {};
-  const {seat,activity}=x.visitor as Record<string,unknown>;
+  if (!hd0Nearby(cue) || !contactRecord(x.visitor)) return {};
+  const {seat,activity}=x.visitor;
   if (typeof seat!=="string" || !["sofa","desk","bed","away"].includes(seat) ||
       !isHD0VisitorActivity(activity)) return {};
-  const fields:Record<string,unknown>={};
+  const fields:Record<string,unknown>={visitor:{seat,activity}};
+  if (op==="serve") return typeof ambient==="boolean" ? {...fields,ambient} : undefined;
+  if (op==="near" && x.receive===true && !("ambient" in x)) fields.receive=true;
   if (op==="near" && typeof ambient==="boolean") {
     fields.ambient=ambient;
-    if (ambient && typeof sky==="string" && ["clear","cloudy","rain","snow","fog","storm"].includes(sky)) fields.sky=sky;
+    if (ambient && isHD0Sky(sky)) fields.sky=sky;
   }
-  if (typeof localV2==="number" && Number.isSafeInteger(localV2) && localV2>0 && localV2<2**hd0Local.length)
-    fields.localV2=localV2;
-  fields.visitor={seat,activity};
-  if (touch==="gentle" || touch==="all" && activity!=="read" && (seat==="sofa" || seat==="away"))
-    fields.touch=touch;
+  if (localMask(localV2)) fields.localV2=localV2;
+  if (touch==="gentle" || touch===hd0TouchLimit(seat,activity==="read")) fields.touch=touch;
   return fields;
+}
+
+/** One Room packet on either transport. Only the page boundary consumes a
+ * confirmation and binds the client. A browser cannot supply weather.
+ * The receiving port rejects anything outside the packet, never downgrades it. */
+export function readHD0Contact(input:unknown,page?:{client:string}) {
+  if (!contactRecord(input)) return;
+  const {op,revision,cue,serial,skill,bite,seat,kind,id}=input;
+  const presence=op==="visit" || op==="call" || op==="near";
+  const client=page ? page.client : input.client;
+  if (typeof client!=="string" || !/^[a-f0-9-]{36}$/.test(client) ||
+      ("client" in input && input.client!==client) || !integer(revision,0,Number.MAX_SAFE_INTEGER)) return;
+  const packet:Record<string,unknown>={op,client,revision};
+  if (op==="house" || op==="serve") {
+    const skills=op==="serve" ? hd0Shared : hd0House;
+    if (!integer(serial,0,Number.MAX_SAFE_INTEGER) ||
+        !(op==="house" && skill==="break_activity") && !skills.some(d=>d.id===skill)) return;
+    Object.assign(packet,{serial,skill});
+    if ("bite" in input) {
+      if (op!=="serve" || skill!=="meal" || !integer(bite,1,4)) return;
+      packet.bite=bite;
+    }
+  } else if (op==="seated") {
+    if ((seat!=="sofaInner" && seat!=="sofaWindow") || typeof kind!=="string" ||
+        !["read","listen","sit","tea"].includes(kind)) return;
+    Object.assign(packet,{seat,kind});
+  } else if (op==="gone") {
+    if (input.depart===true) packet.depart=true;
+  } else if (op==="shown" || op==="spoken") {
+    if (!integer(id,1,Number.MAX_SAFE_INTEGER)) return;
+    packet.id=id;
+  } else if (presence) {
+    if (page && op!=="near" && input.confirm!==true) return;
+  } else return;
+
+  if (presence || op==="serve" && "cue" in input) {
+    if (!hd0PresenceCue(op,cue)) return;
+    const fields=hd0ContactFields(input,page ? undefined : input.sky);
+    if (!fields || op==="serve" && !("ambient" in fields)) return;
+    Object.assign(packet,{cue},fields);
+  }
+  if ("receive" in input && packet.receive!==true) return;
+  // Echo only on a contemporaneous nearby write. The actor alone can
+  // match the identity; a well-formed value is not an authorization.
+  if ("witness" in input) {
+    if (op!=="serve" || !packet.visitor || !isHD0Witness(input.witness)) return;
+    packet.witness=input.witness;
+  }
+  if (!page || op==="serve" || op==="visit" || op==="house") {
+    // An older page may announce its renderer on arrival. It is not a
+    // contact capability and never enters the packet.
+    const pageOnly=(k:string)=>page && op==="visit" && (k==="confirm" || k==="lens" && input.lens==="quad-v1");
+    if (Object.keys(input).some(k=>!Object.hasOwn(packet,k) && !pageOnly(k))) return;
+    if ("visitor" in packet && Object.keys(input.visitor as object).length!==2) return;
+  }
+  return packet;
 }

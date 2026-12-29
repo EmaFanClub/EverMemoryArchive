@@ -10,6 +10,8 @@ import { speechFlow, speechBeats } from "../client/beats.mjs";
 import { conversation } from "../client/duplex.mjs";
 import { contactBridge, signalPacket, receipt } from "../server/contact.mjs";
 import { cleanView } from "../scene/room-policy.mjs";
+import { V, rot } from "../rig/math.mjs";
+import { attend } from "../rig/attention.mjs";
 const cfg = JSON.parse(readFileSync(new URL("../client/tuning.json", import.meta.url)));
 const f = {
   status: "ready",
@@ -163,7 +165,7 @@ test("one visible dwell, no position, no voice cue, no touch, no extras on re-sy
   visibleRoom(t);
   const skipped=["staged","draft","already","disabled"];
   for (const mode of ["speak","silence","hidden","message","busy","stale",...skipped]) {
-    let s=fresh(), clock=0;
+    let s=fresh(), clock=0, withdrawals=0;
     const sent=[], lines=[], client=randomUUID(), reply=Promise.withResolvers();
     const tab=new Map();
     const storage={getItem:key=>tab.get(key),setItem:(key,value)=>tab.set(key,value)};
@@ -171,7 +173,7 @@ test("one visible dwell, no position, no voice cue, no touch, no extras on re-sy
     if (mode === "already") ai.commitVisitor(s, "在吗");
     const api = async (name, request) => {
       assert.equal(name, "contact");
-      if (request.op === "gone") return { ok: true };
+      if (request.op === "gone") { withdrawals++;return { ok: true }; }
       sent.push(request);
       if (request.op === "spoken") return {ok:true};
       const packet=signalPacket(client,request);
@@ -201,6 +203,8 @@ test("one visible dwell, no position, no voice cue, no touch, no extras on re-sy
     if (mode === "hidden") {
       document.hidden = true;
       c.clear();
+      await wait();
+      assert.equal(withdrawals,1,"the visit is still pending");
     }
     if (mode === "message") ai.commitVisitor(s, "我刚回来");
     if (mode === "stale") s.house.revision++;
@@ -241,9 +245,10 @@ test("one visible dwell, no position, no voice cue, no touch, no extras on re-sy
 });
 test("a complete caption keeps its original revision across a new step, not a new visit", async t => {
   visibleRoom(t);
-  for(const mode of ["complete","refreshing","cut","cancel","hidden","switched","left"]){
+  for(const mode of ["complete","refreshing","cut","cancel","hidden","switched","left","pending"]){
     const complete=mode==="complete"||mode==="refreshing";
     const client=randomUUID(),wire=[],packets=[],shown=[];
+    const pending=mode==="pending"&&Promise.withResolvers();
     let s=fresh(),clock=0,line;
     Object.assign(s.p,{x:1,z:4.5});
     Object.assign(s.a,{x:1,z:4.3,yaw:Math.PI});
@@ -251,7 +256,10 @@ test("a complete caption keeps its original revision across a new step, not a ne
     const bridge=contactBridge("fixture",{exchange:async p=>{
       packets.push(p);
       const base={ok:true,revision:p.revision,cue:p.cue,focus:"stay",remaining:2000};
-      if(p.op==="call")return {...base,id:19,remark};
+      if(p.op==="call"){
+        if(pending)await pending.promise;
+        return {...base,id:19,remark};
+      }
       if(p.op==="near")return {...base,id:20};
       return {ok:true};
     }});
@@ -264,7 +272,16 @@ test("a complete caption keeps its original revision across a new step, not a ne
         line=x;
         flow.start("fixture",x.say,false,x.displayed);
       });
-    await view.call();
+    const call=view.call();
+    if(pending){
+      document.hidden=true;view.clear();await wait();
+      assert.deepEqual(packets.map(p=>p.op),["call","gone"]);
+      pending.resolve();await call;
+      assert.deepEqual(shown,[]);
+      document.hidden=false;bridge.close();
+      continue;
+    }
+    await call;
     assert.deepEqual(shown,["我在看书。"]);
     view.tick();
     if(mode==="left"){
@@ -294,6 +311,36 @@ test("a complete caption keeps its original revision across a new step, not a ne
     assert.deepEqual(wire.filter(p=>p.op==="spoken"),expected,mode);
     assert.deepEqual(packets.filter(p=>p.op==="spoken"),expected.map(p=>({...p,client})),mode);
   }
+});
+test("a displayed answer is acknowledged before an earlier observation returns",async t=>{
+  visibleRoom(t);
+  const s=fresh(),client=randomUUID(),old=Promise.withResolvers(),packets=[],shown=[];
+  ai.perform(s,"mySofa");tick(s,22);
+  const bridge=contactBridge(null,{exchange:async p=>{
+    packets.push(p);
+    if(p.op!=="near")return {ok:true};
+    if(packets.length===1)return old.promise;
+    return {ok:true,id:88,revision:p.revision,cue:p.cue,focus:"listen",remark,remaining:3200};
+  }});
+  let line;
+  const {flow,flush}=captions((_,text)=>shown.push(text));
+  const view=contactView((_,p)=>bridge.send(client,p),()=>({s,ai}),
+    ()=>s.house.revision,()=>{},()=>s.now*1000,()=>"ready",null,x=>{
+      line=x;flow.start("fixture",x.say,false,x.displayed);
+    });
+  view.tick();tick(s,.8);view.tick();
+  ai.perform(s,"activity:task:0:read");tick(s,.2);view.tick();await wait();
+  assert.deepEqual(packets.map(p=>p.touch),["all","gentle"]);
+  tick(s,.5);
+  const pose={q:rot(0,-Math.PI/2),head:rot(.32,-Math.PI/2),hip:V(s.a.x,.46,-s.a.z)};
+  const hit=attend(s,{hip:V(s.p.x,.46,-s.p.z)},pose);
+  assert.equal(hit,88);
+  view.rendered(hit);flush();await wait();
+  assert.equal(shown.join(""),remark);
+  const receipts=["shown","spoken"].map(op=>({op,id:88,revision:2,client}));
+  assert.deepEqual(packets.slice(2),receipts);
+  view.rendered(hit);line.displayed();old.resolve({ok:true});await wait();bridge.close();
+  assert.deepEqual(packets.slice(2),receipts);
 });
 test("entrance packet accepts nothing but a confirmed arrival and cannot smuggle a gesture", () => {
   const client = randomUUID();

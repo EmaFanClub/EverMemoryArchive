@@ -14,7 +14,7 @@ World 有独立的事件循环。适配器执行同步操作时，Penguin 仍能
 | --- | --- | --- |
 | Penguin 宿主 | 加载插件，调用 [`UseEmaPlugin.setup`](../../packages/use-ema/src/index.ts) | 工坊（管理角色和私聊的工作台）、[外部收件箱](world.md#事件与来信)及每个角色的[感知](perception.md)、[注意力](attention.md)、[会话](actor.md)和[记忆](memory.md) |
 | World 子进程 | 插件调用 [`WorldProcess.start`](../../packages/use-ema/src/world-client.ts)，通过 IPC 请求 [`boot`](../../packages/use-ema/src/world-main.ts) | 该实例唯一的 WorldHub、内置 Channel、[公共书架](world.md#公共书架)、居住世界 [`HD0World`](../../packages/ema/runtime/hd0/world.mjs)、已挂载的适配器及访问权限 |
-| Room 子进程 | 本机配对通过校验后，[`RoomProcess.start`](../../packages/use-ema/src/children.ts#L79) 启动 [start.mjs](../../scripts/expression/room/start.mjs#L480) | 本机 HTTP 服务、显示资源和访问连接。角色存档和物件状态仍由宿主与 World 持有 |
+| Room 子进程 | 本机配对通过校验后，[`RoomProcess.start`](../../packages/use-ema/src/children.ts#L79) 启动 [start.mjs](../../scripts/expression/room/start.mjs#L495) | 本机 HTTP 服务、显示资源和访问连接。角色存档和物件状态仍由宿主与 World 持有 |
 
 宿主编译工坊的 `ui/*.tsx` 视图，沿用 Penguin 的组件和主题；预构建的 `studio/` 控制器通过 [`mount`](../../packages/use-ema/studio/view.ts) 挂载视图，处理伙伴私聊、老师 Ema 的管理会话和审批。已有工坊见[升级工坊](migration.md#升级工坊)。
 
@@ -85,8 +85,10 @@ World 有独立的事件循环。适配器执行同步操作时，Penguin 仍能
 
 宿主用 [`WorldCalls.scene`](../../packages/use-ema/src/world-ipc.ts) 向指定场景发命令。[调灯](world.md#行动与回执)的结果有两种返回方式：
 
-- **随命令返回。** 访客调亮灯，[HD0](../../packages/ema/runtime/hd0/world.mjs#L18) 在同一次响应中返回操作结果 `value` 和现场帧 `frame`。
+- **随命令返回。** 访客调亮灯时，若页面附上[本次共享的凭据](perception.md#现场与见证)，宿主[在发出命令前核对](../../packages/ema/runtime/actor/service.mjs#L193)。[HD0](../../packages/ema/runtime/hd0/world.mjs#L18) 一并返回操作结果 `value` 和现场帧 `frame`。期间若换了访客，这次变化不会记到新访客名下。
 - **由现场推送。** 角色调暗灯，命令先返回 `started`。到期时 [HD0 的计时器](../../packages/ema/runtime/hd0/world.mjs#L76) 经 `HostCalls.physical` 推送完成事件。若下一条命令先发现动作完成，也能随命令带回事件。
+
+**访客不必等灯亮或怜答话，就能报告忙碌或离开。** 本机 Room [通过进程间通信](../../packages/use-ema/src/world-client.ts#L163)转交请求。远端配对[核实身份后](../../packages/ema/runtime/actor/owner.mjs#L12)，在场消息、呼唤和物件操作共用[一条连接](../../packages/use-ema/src/services/resident-room.ts#L51)。宿主[按收到的顺序](../../packages/ema/runtime/actor/protocol.mjs#L25)交给角色，仍须逐次核对[当下的许可](perception.md#现场与见证)。后发的请求可以先有结果，Room 按这条连接上的序号匹配答复。
 
 [`ActorRuntime.receive`](../../packages/ema/runtime/actor/service.mjs#L135) 按动作名称、开始时间和记录编号把事件交给[对应的动作](../../packages/ema/runtime/actor/service.mjs#L156)。[轨迹库暂时不可写](../../packages/ema/runtime/tests/memory-receipts.check.mjs#L241)时，角色仍能得知结果。下一步能否执行，要按当前现场重新核验。见[感知](perception.md)和[运行中断与恢复](resources.md#运行中断与恢复)。
 
@@ -95,6 +97,6 @@ World 有独立的事件循环。适配器执行同步操作时，Penguin 仍能
 宿主里的 [`homeRoutes`](../../packages/ema-world-room/src/device.ts) 校验本机配对，按 [`launchPlan`](../../packages/ema-world-room/src/launcher.ts) 启动 Room。首次启动时，回环端口已占用就拒绝启动。Room 监听成功并回报端口后，工坊才向本机 `/workbench` 取票。[同时打开同一端口](../../packages/use-ema/src/children.ts#L81)只启动一次，每页单独取票。
 
 - **本地角色。** 启动记录指定 `--host @actor` 时，宿主将[实况、访客动作和对话](../../packages/use-ema/src/world-client.ts#L156)绑定到启动时的角色。对话经 [`/persona/chat/receipt`](../../packages/use-ema/src/children.ts#L57) 提交。角色不在线时打开失败，不转到远端。启用现实环境的房间另经宿主向 World 申请并读取获准字段。
-- **已有远程配对。** [`residentReader`](../../scripts/expression/room/server/resident.mjs) 通过 SSH 向配对主机[订阅角色实况](../../packages/use-ema/src/services/resident-room.ts#L43)，[`studioBridge`](../../scripts/expression/room/server/studio.mjs) 把对话交给对应的 Penguin。[回看历史](../../scripts/expression/room/server/studio.mjs#L16)只读该角色在 Room 和旧 Studio 的对话，每页最多 48 条非空文字，不含私有笔记。本机启动 Room 不会启动或迁移远端角色。断开时结束订阅。
+- **已有远程配对。** [`residentReader`](../../scripts/expression/room/server/resident.mjs) 通过 SSH 向配对主机[订阅角色实况](../../packages/use-ema/src/services/resident-room.ts#L53)，[`studioBridge`](../../scripts/expression/room/server/studio.mjs) 把对话交给对应的 Penguin。[回看历史](../../scripts/expression/room/server/studio.mjs#L16)只读该角色在 Room 和旧 Studio 的对话，每页最多 48 条非空文字，不含私有笔记。本机启动 Room 不会启动或迁移远端角色。断开时结束订阅。
 
 关页后，[本地角色的 Room 会在空闲时退出](resources.md#生命周期表)，已有远程配对则可保留本机监听。两者都不靠页面维持角色和 World 的运行。

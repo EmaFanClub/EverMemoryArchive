@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {recallAssociations} from "../../../../packages/ema/src/cognition/semantic-memory.ts";
 import {skyForPresence} from "../server/real-world.mjs";
-import {signalPacket} from "../server/contact.mjs";
+import {contactBridge} from "../server/contact.mjs";
 
 test("stored links recall from live matching cues only; no editing turn, crossover or renewal",()=>{
   const now=1797696200, scope="one";
@@ -23,14 +23,48 @@ test("weather is a current authorized categorical observation, never a browser v
  let n=0,granted=true,source="model",condition="snow";
  const broker={read:async()=>{n++;return {connected:true,permissions:{weather:granted?"granted":"revoked"},
    data:{weather:{source,condition},outdoor:{temperature:3}}}}};
- const sky=(patch={},enabled=true)=>skyForPresence(broker,{...p,...patch},enabled);
- for(const item of [{ambient:false},{op:"call"},{allowSky:false},{cue:"voice"},{visitor:null}])assert.equal(await sky(item),undefined);
+ const sent=[],bridge=contactBridge(null,{exchange:async packet=>{sent.push(packet);return {ok:true};}});
+ const sky=async(patch={},enabled=true)=>{
+   const i=sent.length;
+   await bridge.send(client,{...p,...patch},enabled?()=>skyForPresence(broker):undefined);
+   return sent[i]?.sky;
+ };
+ for(const item of [{ambient:false},{op:"call",confirm:true},{allowSky:false},{cue:"voice"},
+   {visitor:null},{visitor:{...visitor,activity:"bogus"}},{receive:true}])assert.equal(await sky(item),undefined);
  assert.equal(await sky({},false),undefined);
  assert.equal(n,0);
- assert(!("sky" in signalPacket(client,p)));
- assert.deepEqual(signalPacket(client,p,await sky()),{client,op:"near",cue:"near",visitor,revision:1,ambient:true,sky:"snow"});
+ assert.equal(await sky(),"snow");
+ assert.deepEqual(sent.at(-1),{client,op:"near",cue:"near",visitor,revision:1,ambient:true,sky:"snow"});
  granted=false;assert.equal(await sky(),undefined);
  granted=true;source="manual";assert.equal(await sky(),undefined);
  source="model";condition="other";assert.equal(await sky(),undefined);
- assert.equal(await skyForPresence({read:async()=>{throw Error()}},p,true),undefined);
+ assert.equal(await skyForPresence({read:async()=>{throw Error()}}),undefined);
+ // A delayed lookup cannot reopen a departed visit or cancel a different page's report.
+ const other="b".repeat(36),gate=Promise.withResolvers(),i=sent.length;
+ const left=bridge.send(client,p,()=>gate.promise),here=bridge.send(other,p,()=>gate.promise);
+ assert(!(await bridge.send(other,{...p,receive:true})).ok);
+ await bridge.send(client,{op:"gone",revision:1});
+ gate.resolve("fog");
+ assert.deepEqual(await left,{ok:false,reason:"stale"});
+ assert.ok((await here).ok);
+ assert.deepEqual(sent.slice(i).map(x=>[x.client,x.op,x.sky]),[[client,"gone",undefined],[other,"near","fog"]]);
+ // Waiting for weather must not erase a withdrawn permission, even if
+ // the next sample restores it before the old read completes.
+ const offer={...p,visitor:{seat:"sofa",activity:"free"},touch:"all"};
+ const pending=Promise.withResolvers(),start=sent.length;
+ await bridge.send(client,offer,async()=>"rain");
+ const changed=bridge.send(client,{...offer,touch:"gentle"},()=>pending.promise);
+ await bridge.send(client,offer,async()=>"snow");
+ assert.deepEqual(sent.slice(start).map(x=>[x.touch,x.sky]),[["all","rain"],["gentle",undefined],["all","snow"]]);
+ assert.ok((await changed).ok);
+ pending.resolve("fog");
+ await pending.promise;
+ assert.equal(sent.length,start+3);
+ let live=true;
+ const reading=Promise.withResolvers();
+ const expired=bridge.send(client,p,()=>reading.promise,()=>live);
+ live=false;reading.resolve("fog");
+ assert.deepEqual(await expired,{ok:false,reason:"stale"});
+ assert.equal(sent.length,start+3);
+ bridge.close();
 });

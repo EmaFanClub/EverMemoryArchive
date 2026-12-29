@@ -1,5 +1,6 @@
 import {mealBusy} from "./service.mjs";
 import {advanceInterlude,suspendActivity,contactLane} from "../../../../packages/ema/src/cognition/encounter.ts";
+import {hd0TouchLimit} from "../../../../packages/ema/src/worlds/hd0-actions.ts";
 import { actors, placeOf } from "./activity-model.mjs";
 import { available } from "./transitions.mjs";
 import { assignLeg, legReady, ownsLeg, retireJourney } from "./places.mjs";
@@ -68,15 +69,14 @@ export function scopeFor(s, invited = false, requested, source) {
   const place = placeOf(s, 0);
   if (h.pair && h.pair.phase !== "joined") return;
   if (s.activities.shared && !h.pair) return;
-  if (place === "sofa" && stable(s, 0, place))
-    return me.book || s.activities.shared?.id === "read"
-      ? invited && requested === "hug" && me.book?.phase === "read" && !me.book.newLines
-        ? "side" : "gentle"
-      : "all";
-  if ((place === "desk" || place === "bed") && stable(s, 0, place)) return "gentle";
+  if (["sofa","desk","bed"].includes(place) && stable(s, 0, place)) {
+    if (place === "sofa" && invited && requested === "hug" && me.book?.phase === "read" && !me.book.newLines)
+      return "side";
+    return hd0TouchLimit(place, !!me.book || s.activities.shared?.id === "read");
+  }
   // A standing surface is not a free approach lane.
   if (place === "bed" || place === "desk") return;
-  if (!s.places?.roles[0].seat && !me.book && !h.pair) return "all";
+  if (!s.places?.roles[0].seat && !me.book && !h.pair) return hd0TouchLimit("away",false);
 }
 function note(s, text) {
   s.house.pairNote = { text, at: s.now };

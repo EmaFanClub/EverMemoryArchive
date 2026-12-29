@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 import * as ai from "../scene/entry.mjs";
 import {houseBroker} from "../server/household.mjs";
-import {signalPacket} from "../server/contact.mjs";
+import {contactBridge,signalPacket} from "../server/contact.mjs";
 import {household} from "../scene/household-state.mjs";
 const cfg=JSON.parse(readFileSync(new URL("../client/tuning.json",import.meta.url)));
 function sim(at="desk"){
@@ -68,11 +68,14 @@ test("concurrent book lease invalidates the visitor claim",()=>{
 });
 test("broker/IPC enforce exact next unit and reject cross-action packets",async()=>{
  const {frame}=sim();const client="a".repeat(36),seen=[];
- const broker=houseBroker({read:()=>frame},{send:(id,x)=>{seen.push(signalPacket(id,x));return {ok:true}}});
+ const channel=contactBridge(null,{exchange:async p=>{seen.push(p);return {ok:true,serial:2}}});
+ const broker=houseBroker({read:()=>frame},channel);
  const req={client,skill:"meal",serial:1,revision:5};
  for(const extra of [{},{bite:0},{bite:2},{bite:1.5},{bite:1,skill:"drink"},{bite:1,actor:"other"}])
    assert.equal((await broker.serve({...req,...extra})).ok,false);
- await broker.serve({...req,bite:1});assert.deepEqual(seen,[{...req,op:"serve",bite:1}]);
+ assert.ok((await broker.serve({...req,bite:1})).ok);
+ channel.close();
+ assert.deepEqual(seen,[{...req,op:"serve",bite:1}]);
  assert.equal(signalPacket(client,{...req,op:"house",bite:1}),null);
  assert.equal(household({...frame.home,bites:4}),undefined);
  assert.equal(household({...frame.home,bites:2}).bites,2);

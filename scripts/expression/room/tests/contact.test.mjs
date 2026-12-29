@@ -107,30 +107,66 @@ test('walls, behind, distant: no nearby sight; gaze tracks left and right with n
   assert.equal(attend(s,{},{}),null);
 });
 
-test('bridge: bounded channel and explicit calls only, no replay',async()=>{
+test('bridge: one ordered stream, independent replies, no replay on failure',async t=>{
   const jobs=[];
   function launch(cmd,args){
     const child=Object.assign(new EventEmitter(),{stdin:new PassThrough(),stdout:new PassThrough(),kill(){this.killed=true;}});
     jobs.push({cmd,args,child});return child;
   }
   const gate=contactBridge('room-host',{launch});
+  t.after(()=>gate.close());
   const payload={op:'call',cue:'beside',revision:2};
   assert.equal((await gate.send(uuid,payload)).ok,false);
+  assert.equal((await gate.send(uuid,{op:'gone',revision:-1})).reason,'invalid');
   assert.equal(signalPacket(uuid,{...payload,op:'near',cue:'voice'}),null);
   assert.equal(jobs.length,0);
+  // A delayed refusal of a visit does not say whether a new call can run.
+  const visit=gate.send(uuid,{op:'visit',cue:'arrival',revision:2,confirm:true});
   const first=gate.send(uuid,{...payload,confirm:true,name:'private',text:'private',x:1});
-  assert.equal((await gate.send(uuid,{...payload,confirm:true})).reason,'busy');
   const {cmd,args,child}=jobs[0];
   assert.equal(cmd,'ssh');assert.match(args.at(-1),/owner\.mjs --attention$/);
-  assert.deepEqual(JSON.parse(child.stdin.read().toString()),{...payload,client:uuid});
+  const report={op:'near',cue:'near',revision:2,visitor:{seat:'sofa',activity:'free'},ambient:true};
+  const leave={op:'gone',revision:2};
+  const write=gate.send(uuid,{op:'serve',revision:2,serial:0,skill:'drink'});
+  const near=gate.send(uuid,report);
+  const busy=gate.send(uuid,{...report,ambient:false});
+  const free=gate.send(uuid,{...report,cue:'beside'});
+  const gone=gate.send(uuid,leave);
+  const packets=child.stdin.read().toString().trim().split('\n').map(JSON.parse);
+  assert.deepEqual(packets[1],{...payload,client:uuid});
+  assert.equal((await gate.send(uuid,report)).reason,'busy'); // last slot reserved for withdrawal
+  const depart=gate.send(uuid,{...leave,depart:true});
+  assert.equal(jobs.length,1);
+  packets.push(JSON.parse(child.stdin.read()));
+  assert.deepEqual(packets.map(p=>[p.op,p.ambient??p.depart]),[
+    ['visit',undefined],['call',undefined],['serve',undefined],['near',true],
+    ['near',false],['near',true],['gone',undefined],['gone',true]]);
+  assert.equal(packets[5].cue,'beside');
   const r={ok:true,id:44,focus:'glance',remaining:2500,revision:2,cue:'beside'};
-  child.stdout.write(JSON.stringify({...r,memo:'private'})+'\n');
+  child.stdout.write('[8,{"ok":true}]\n[5,{"ok":false,"reason":"bu');
+  child.stdout.write('sy"}]\n[6,{"ok":true}]\n'+JSON.stringify([2,{...r,memo:'private'}])+'\n[1,{"ok":false,"reason":"busy"}]\n');
+  assert.deepEqual(await depart,{ok:true});
+  assert.deepEqual(await busy,{ok:false,reason:'busy'});
+  assert.deepEqual(await free,{ok:true});
   assert.deepEqual(await first,r);
+  assert.equal((await visit).reason,'busy');
   assert.equal(receipt({...r,focus:'private'},payload).ok,false);
-  const second=gate.send(uuid,{op:'shown',id:44,revision:2});
   child.emit('close',1);
-  assert.equal((await second).reason,'unconfirmed');assert.equal(jobs.length,1);
+  for(const result of await Promise.all([write,near,gone]))assert.equal(result.reason,'unconfirmed');
+  assert.equal(jobs.length,1);
+  // A new stream restarts its line numbers. A legacy reply or a foreign
+  // number must never be assigned to the new request.
+  for(const raw of ['{"ok":true}\n','[2,{"ok":true}]\n']){
+    const withdraw=gate.send(uuid,leave),fresh=jobs.at(-1).child;
+    assert.deepEqual(JSON.parse(fresh.stdin.read()),{...leave,client:uuid});
+    fresh.stdout.write(raw);
+    assert.equal((await withdraw).reason,'unconfirmed');
+    assert.ok(fresh.killed);
+  }
+  const last=gate.send(uuid,leave);
   gate.close();
+  assert.equal((await last).reason,'unconfirmed');
+  assert.ok(jobs.every(j=>j.child.killed));
 });
 test('inspector separates a cue, a choice and a rendered pose, and excludes free text',()=>{
   const at={at:'sofaWindow',hand:null,page:4,revision:2,activity:'reading'};

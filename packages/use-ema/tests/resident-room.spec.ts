@@ -5,7 +5,7 @@ import { createConnection } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { line, pipe } from "../../ema/runtime/actor/protocol.mjs";
+import { line, pipe, ROOM_BYTES, ROOM_PENDING, ROOM_REPLY_BYTES } from "../../ema/runtime/actor/protocol.mjs";
 import { openResidentRoom } from "../src/services/resident-room.js";
 
 // Windows has named pipes but no Unix socket inode. Only substitute its
@@ -41,17 +41,28 @@ async function request(packet: object | string) {
   } finally { client.destroy(); }
 }
 
+async function attention() {
+  const client = createConnection(pipe(home));
+  expect((await line(client, 512, 2000)).toString()).toBe("book-v1");
+  const ack = line(client, 512, 2000);
+  client.write('{"op":"attention"}\n');
+  expect((await ack).toString()).toBe("attention-v1");
+  return client;
+}
+
 const move = { book: "story", source: "desk", dest: "shelf", layout: 1, revision: 2 };
 const near = { op: "near", client: randomUUID(), cue: "room", ambient: true, revision: 2 };
 
-it("passes one Room packet unchanged and returns the actor's actual receipt or refusal", async () => {
+it("passes a single move unchanged and returns the actor's actual receipt or refusal", async () => {
   const room = vi.fn().mockResolvedValueOnce({ ok: true, layout: 3 })
-    .mockResolvedValueOnce({ ok: false, reason: "busy" }).mockRejectedValueOnce(Error("stale"));
+    .mockResolvedValueOnce({ ok: false, reason: "busy" }).mockResolvedValueOnce({ ok: false, reason: "stale" })
+    .mockRejectedValueOnce(Error("HD0 disconnected"));
   close = await openResidentRoom(home, { room, watch: vi.fn() });
   expect(await request(move)).toEqual({ ok: true, layout: 3 });
-  expect(await request(near)).toEqual({ ok: false, reason: "busy" });
+  expect(await request(JSON.stringify(move).padEnd(ROOM_BYTES))).toEqual({ ok: false, reason: "busy" });
   expect(await request(move)).toEqual({ ok: false, reason: "stale" });
-  expect(room.mock.calls).toEqual([[move], [near], [move]]);
+  expect(await request(move)).toEqual({ ok: false, reason: "unconfirmed" });
+  expect(room.mock.calls).toEqual([[move], [move], [move], [move]]);
 });
 
 it("streams both Room views without blocking actions and removes each subscription", async () => {
@@ -80,7 +91,7 @@ it("streams both Room views without blocking actions and removes each subscripti
     const next = line(clients[1]!, 2048, 2000);
     watch.mock.calls[1]![0]({ frame:2 });
     expect(JSON.parse((await next).toString())).toEqual({ frame:2 });
-    clients[1]!.destroy();
+    clients[1]!.end();
     await vi.waitFor(() => expect(stop.mock.calls).toEqual([[false], [true]]));
   } finally { for (const client of clients) client.destroy(); }
 });
@@ -91,19 +102,62 @@ it("never dispatches a World operation, malformed subscription or move, oversize
   for (const packet of [{ op: "world.device" }, { op: "world.act", selection:{action:"brew"} }, { op: "world.view" },
     { op: "world.view", action:"inspect", object:"tea" },
     { op:"watch" }, { op:"watch", monitor:1 }, { op:"watch", monitor:false, actor:"other" },
-    { op: "operator.invitation" }, { ...move, extra: true }, { ...near, cue: "x".repeat(513) },
-    JSON.stringify(move) + "\n{}"]) {
+    near, { op:"attention", monitor:true }, '{"op":"attention"}\n' + JSON.stringify(near),
+    { op: "operator.invitation" }, { ...move, extra: true },
+    JSON.stringify(move).padEnd(ROOM_BYTES + 1), JSON.stringify(move) + "\n{}"]) {
     expect(await request(packet)).toEqual({ ok: false, reason: "invalid" });
   }
   expect(room).not.toHaveBeenCalled();
   expect(watch).not.toHaveBeenCalled();
 });
 
-it("does not run a queued packet written before the book-v1 greeting", async () => {
+it.each([
+  [{ op: "serve", serial: 1, skill: "lamp_dim" }, { op: "gone" }],
+  [{ op: "call", cue: "voice" }, { op: "near", cue: "near", visitor: { seat: "away", activity: "free" }, receive: true }],
+])("admits %j before revocation but can answer it last", async (action, revoke) => {
+  const { client, revision } = near;
+  const finish = Promise.withResolvers<void>();
+  const room = vi.fn(async (packet: object) => {
+    if ("op" in packet && packet.op === action.op) await finish.promise;
+    return { ok: true };
+  });
+  close = await openResidentRoom(home, { room, watch: vi.fn() });
+  const stream = await attention();
+  const first = { client, revision, ...action }, next = { client, revision, ...revoke };
+  try {
+    const withdrawal = line(stream, ROOM_REPLY_BYTES + 1, 2000);
+    stream.write(JSON.stringify(first).padEnd(ROOM_BYTES) + "\n" + JSON.stringify(next) + "\n");
+    expect(JSON.parse((await withdrawal).toString())).toEqual([2, { ok: true }]);
+    expect(room.mock.calls).toEqual([[first], [next]]);
+    const original = line(stream, ROOM_REPLY_BYTES + 1, 2000);
+    stream.end();
+    finish.resolve();
+    expect(JSON.parse((await original).toString())).toEqual([1, { ok: true }]);
+  } finally { finish.resolve(); stream.destroy(); }
+});
+
+it("keeps a visitor stream off the private, book and watch paths and drops incomplete input", async () => {
+  const room = vi.fn(), watch = vi.fn();
+  close = await openResidentRoom(home, { room, watch });
+  const stream = await attention();
+  let seq = 0;
+  for (const packet of [move, { op:"world.view" }, { op:"watch", monitor:true }, { op:"attention" }]) {
+    const reply = line(stream, ROOM_REPLY_BYTES + 1, 2000);
+    stream.write(JSON.stringify(packet) + "\n");
+    expect(JSON.parse((await reply).toString())).toEqual([++seq, { ok:false, reason:"invalid" }]);
+  }
+  const closed = once(stream, "close");
+  stream.end(JSON.stringify(near));
+  await closed;
+  expect(room).not.toHaveBeenCalled();
+  expect(watch).not.toHaveBeenCalled();
+});
+
+it("does not run a packet written before the book-v1 greeting", async () => {
   const started = Promise.withResolvers<void>(), finish = Promise.withResolvers<void>();
   const room = vi.fn(async () => { started.resolve(); await finish.promise; return { ok: true }; });
   close = await openResidentRoom(home, { room, watch: vi.fn() });
-  const first = request(near);
+  const first = request(move);
   await started.promise;
   const early = createConnection(pipe(home));
   try {
@@ -115,26 +169,37 @@ it("does not run a queued packet written before the book-v1 greeting", async () 
     finish.resolve();
   }
   expect(await first).toEqual({ ok: true });
-  expect(await request(near)).toEqual({ ok: true });
-  expect(room.mock.calls).toEqual([[near], [near]]);
+  expect(await request(move)).toEqual({ ok: true });
+  expect(room.mock.calls).toEqual([[move], [move]]);
 });
 
-it("drains the admitted request, abandons the queue and gives back the address", async () => {
-  const started = Promise.withResolvers<void>(), finish = Promise.withResolvers<void>();
-  const room = vi.fn(async () => { started.resolve(); await finish.promise; return { ok: true }; });
+it("rejects saturation without queueing and drains admitted work before shutdown", async () => {
+  const finish = Promise.withResolvers<void>();
+  const room = vi.fn(async () => { await finish.promise; return { ok: true }; });
   close = await openResidentRoom(home, { room, watch: vi.fn() });
-  const first = request(near).catch(() => undefined);
-  await started.promise;
-  const queued = createConnection(pipe(home));
-  queued.on("error", () => {});
-  await once(queued, "connect");
-  const stop = close();
-  finish.resolve();
-  await Promise.all([stop, first]);
-  queued.destroy();
-  expect(room).toHaveBeenCalledTimes(1);
+  const stream = await attention();
+  const waiting = Array.from({ length: 3 }, () => createConnection(pipe(home)));
+  const drained = vi.fn();
+  try {
+    await Promise.all(waiting.map(client => line(client, 512, 2000)));
+    const refused = line(stream, ROOM_REPLY_BYTES + 1, 2000);
+    stream.write((JSON.stringify(near) + "\n").repeat(ROOM_PENDING + 1));
+    expect(JSON.parse((await refused).toString())).toEqual([ROOM_PENDING + 1, { ok:false, reason:"busy" }]);
+    await expect(request(move)).rejects.toThrow("bad line");
+    const closed = once(stream, "close");
+    const stop = close().then(drained);
+    await closed;
+    expect(drained).not.toHaveBeenCalled();
+    finish.resolve();
+    await stop;
+  } finally {
+    finish.resolve();
+    stream.destroy();
+    for (const client of waiting) client.destroy();
+  }
+  expect(room).toHaveBeenCalledTimes(ROOM_PENDING);
   close = await openResidentRoom(home, { room, watch: vi.fn() });
-  expect(await request(near)).toEqual({ ok: true });
+  expect(await request(move)).toEqual({ ok: true });
 });
 
 it.skipIf(windows)("requires an owned private home, refuses a regular file and removes only its socket", async () => {

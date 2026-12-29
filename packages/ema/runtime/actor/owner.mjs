@@ -2,19 +2,19 @@
 // account, arbitrary writer operation, operator capability or path on stdin.
 import { stateHome, installation } from "./identity.mjs";
 import { lstatSync } from "node:fs";
+import { createConnection } from "node:net";
+import { finished } from "node:stream/promises";
 import { reject } from "../io.mjs";
-import { bookRequest, bounded, pipe, roomKind } from "./protocol.mjs";
+import { attentionGreeting, bounded, greeting, line, pipe, roomKind, ROOM_BYTES } from "./protocol.mjs";
 
 const { installed:INSTALLED }=installation();
 
-const unknown = () => reject("unconfirmed");
-async function request(data,live) {
-  if (roomKind(bounded(data))!==(live?"attention":"move")) return unknown();
-  if (!INSTALLED) return unknown();
+function endpoint() {
+  if (!INSTALLED) throw Error("not installed");
   const path=pipe(stateHome());
   const stat=lstatSync(path);
-  if (!stat.isSocket() || stat.uid!==process.getuid() || stat.mode & 0o077) return unknown();
-  return bookRequest(path,data,live?2048:512,live?55000:2000);
+  if (!stat.isSocket() || stat.uid!==process.getuid() || stat.mode & 0o077) throw Error("invalid socket");
+  return path;
 }
 
 // A move is exactly one document. Waiting for EOF avoids accepting a valid
@@ -22,38 +22,39 @@ async function request(data,live) {
 export async function readMove(stream) {
   let data=Buffer.alloc(0);
   for await (const chunk of stream) {
-    if (chunk.length+data.length>514) throw Error("bad length");
+    if (chunk.length+data.length>ROOM_BYTES+2) throw Error("bad length");
     data=Buffer.concat([data,chunk]);
   }
   if (data.at(-1)===10) data=data.subarray(0,-1);
   if (data.at(-1)===13) data=data.subarray(0,-1);
-  if (!data.length || data.length>512 || data.includes(10)) throw Error("bad move");
+  if (!data.length || data.length>ROOM_BYTES || data.includes(10)) throw Error("bad move");
   return data;
 }
 async function channel(live) {
-  const send=async data=>{
-    let result;
-    try { result=await request(data,live); } catch { result=unknown(); }
-    process.stdout.write(JSON.stringify(result)+"\n");
-  };
-  if (!live) {
-    try { await send(await readMove(process.stdin)); }
-    catch { process.stdout.write(JSON.stringify(unknown())+"\n"); }
-    return;
-  }
-  let data=Buffer.alloc(0);
-  for await (const chunk of process.stdin) {
-    let from=0;
-    while (from<chunk.length) {
-      const eol=chunk.indexOf(10,from);
-      const part=chunk.subarray(from,eol===-1?chunk.length:eol);
-      if (part.length+data.length>191998) return;
-      data=Buffer.concat([data,part]);
-      if (eol===-1) break;
-      await send(data);
-      from=eol+1;
-      data=Buffer.alloc(0);
+  const move=live ? null : await readMove(process.stdin);
+  if (move && roomKind(bounded(move))!=="move") throw Error("bad move");
+  const socket=createConnection(endpoint());
+  const read=()=>line(socket,ROOM_BYTES,2000);
+  try {
+    if ((await read()).toString()!==greeting) throw Error("bad greeting");
+    const reply=read();
+    socket.write(move ? Buffer.concat([move,Buffer.from("\n")]) : '{"op":"attention"}\n');
+    const answer=(await reply).toString();
+    if (move) return JSON.parse(answer);
+    if (answer!==attentionGreeting) throw Error("unpaired");
+    // No visitor bytes cross before the socket is confined to this stream.
+    socket.pipe(process.stdout,{end:false});
+    process.stdin.pipe(socket);
+    await finished(socket,{cleanup:true});
+  } finally {
+    if (live) {
+      process.stdin.unpipe(socket);
+      process.stdin.pause();
     }
+    socket.destroy();
   }
 }
-if (import.meta.main) await channel(process.argv[2]==="--attention");
+if (import.meta.main) {
+  if (process.argv[2]==="--attention") await channel(true).catch(()=>{process.exitCode=1;});
+  else process.stdout.write(JSON.stringify(await channel(false).catch(()=>reject("unconfirmed")))+"\n");
+}

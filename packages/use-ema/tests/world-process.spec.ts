@@ -252,11 +252,13 @@ it("routes a paired Room's first sip to the same actor without a second near or 
     });
     await vi.waitFor(async()=>expect(await send({op:"read"})).toMatchObject({status:"ready"}),{timeout:3000});
     expect(await send({op:"seated",kind:"tea",seat:"sofaInner"})).toMatchObject({ok:true});
-    expect(await send({op:"near",cue:"near",ambient:true,visitor:{seat:"away",activity:"free"}})).toMatchObject({ok:true});
-    expect(await send({op:"serve",skill:"drink"})).toMatchObject({ok:true});
+    const here={cue:"near",ambient:true,visitor:{seat:"away",activity:"free"}};
+    const near=await send({op:"near",...here});
+    expect(near).toMatchObject({ok:true,witness:expect.anything()});
+    expect(await send({op:"serve",skill:"drink",...here,witness:near.witness})).toMatchObject({ok:true});
     expect(brain).not.toHaveBeenCalled();
     await vi.waitFor(()=>expect(brain).toHaveBeenCalledTimes(1),{timeout:5000});
-    expect(brain.mock.calls[0][0]).toMatchObject({event:"presence",facts:{
+    expect(brain.mock.calls[0][0]).toMatchObject({event:"presence",facts:{company:"near",visitor:here.visitor,
       nearbyChanges:[{object:"tea",via:["delivery"]}]}});
     const frame=await send({op:"read"});
     expect(frame).toMatchObject({status:"ready",timing:{next}});

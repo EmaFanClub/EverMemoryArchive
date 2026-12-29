@@ -116,6 +116,7 @@ test("reading: the granted side hug preserves a book and cannot be triggered by 
   tick(s, 30 * 26);
   const book = s.activities.actors[0].book;
   assert(book);
+  assert.equal(ai.scopeFor(s), "gentle");
   const offer = send(s, "抱抱我");
   assert(offer.view.actions.includes("hug"));
   assert(!cleanView({...offer.view, seat:"bed"}, "抱抱我"));
@@ -141,36 +142,26 @@ test("scheduled near decision, not proximity itself; stop in flight or stale rec
     if (previous) globalThis.document = previous;
     else delete globalThis.document;
   });
-  for (const mode of ["ok", "wait", "withdraw", "stale", "stay"]) {
+  const changedInFlight = ["typing", "seat", "permission", "listen"];
+  for (const mode of ["ok", "wait", "withdraw", "stale", "stay", ...changedInFlight]) {
     const s = room("sofaInner");
     ai.perform(s, "mySofa");
     tick(s, 24 * 30);
-    const id = randomUUID(),
-      sent = [];
-    let clock = 0,
-      finish;
-    const api = (_, data) => {
+    const id = randomUUID(), sent = [], lines = [], reply = Promise.withResolvers();
+    let clock = 0;
+    const api = async (_, data) => {
       const p = signalPacket(id, data);
       sent.push(p);
-      return new Promise((res) => {
-        finish = () =>
-          res(
-            mode === "wait"
-              ? { ok: true }
-              : receipt(
-                  {
-                    ok: true,
-                    id: 4,
-                    revision: 2,
-                    remaining: mode === "stale" ? 0 : 3400,
-                    cue: p.cue,
-                    focus: mode === "stay" ? "stay" : "listen",
-                    touch: "hug",
-                  },
-                  p,
-                ),
-          );
-      });
+      // Later observations can finish before the first one. They have no second decision.
+      if (sent.length > 1) return { ok: true };
+      await reply.promise;
+      if (mode === "wait") return { ok: true };
+      return receipt({
+        ok: true, id: 4, revision: 2, cue: p.cue,
+        remaining: mode === "stale" ? 0 : 3400,
+        focus: mode === "stay" ? "stay" : "listen",
+        touch: mode === "listen" ? undefined : "hug", remark: "在这边。",
+      }, p);
     };
     const v = contactView(
       api,
@@ -178,6 +169,7 @@ test("scheduled near decision, not proximity itself; stop in flight or stale rec
       () => 2,
       () => {},
       () => clock,
+      undefined, null, line => lines.push(line.say),
     );
     v.tick();
     clock = 1000;
@@ -189,18 +181,42 @@ test("scheduled near decision, not proximity itself; stop in flight or stale rec
         cue: "beside",
         revision: 2,
         visitor: { seat: "sofa", activity: "sit" },
+        receive: true,
         touch: "all",
       },
     ]);
     assert(!s.house.affection);
     if (mode === "withdraw") ai.cancelAffection(s);
-    finish();
+    // Restoring the same values cannot revive an interrupted offer.
+    if (changedInFlight.includes(mode)) {
+      for (const changed of [true, false]) {
+        if (mode === "typing") s.house.chatPending = changed;
+        if (mode === "seat" || mode === "listen") s.places.roles[0].seat = changed ? "desk" : "sofa";
+        if (mode === "permission") ai.setAffection(s, !changed);
+        v.tick();
+      }
+    }
+    reply.resolve();
     await new Promise((resolve) => setImmediate(resolve));
-    assert.equal(!!s.house.affection, mode === "ok");
-    if (mode === "ok") assert.equal(s.house.affection.source, "resident");
+    assert.equal(!!s.house.affection, mode === "ok", mode);
+    if (mode === "ok") {
+      assert.equal(s.house.affection.source, "resident");
+      assert.deepEqual(lines, ["在这边。"]);
+    }
+    if (changedInFlight.includes(mode)) {
+      // A revoked hug is not a glance. Only an independent listen follows the same visitor.
+      assert.deepEqual(lines, mode === "typing" ? [] : ["在这边。"], mode);
+      assert.equal(s.house.attention?.kind, mode === "listen" ? "listen" : undefined, mode);
+      v.rendered(4);
+      if (mode === "typing" || mode === "permission") {
+        assert.deepEqual(sent.map(p => p.op), ["near", "near", "near"]);
+        assert.deepEqual(sent.map(p => p.touch), ["all", undefined, "all"]);
+        assert.equal(sent[1].receive, mode === "typing" ? undefined : true);
+      } else assert.deepEqual(sent.map(p => p.op), mode === "listen" ? ["near", "shown"] : ["near"], mode);
+    }
   }
 });
-test("voice only, busy reading and unrelated callers cannot widen the grant", () => {
+test("voice has no touch grant and a bedside reply cannot widen the visitor's grant", () => {
   const id = randomUUID(),
     input = {
       op: "call",
@@ -212,8 +228,9 @@ test("voice only, busy reading and unrelated callers cannot widen the grant", ()
     };
   const packet = signalPacket(id, input);
   assert(!packet.touch && !packet.visitor);
-  const near = signalPacket(id, { ...input, cue: "beside" });
-  assert(!near.touch);
+  assert(!signalPacket(id, { ...input, cue: "beside" }).touch);
+  const near = signalPacket(id, { ...input, cue: "beside", touch: "gentle" });
+  assert.equal(near.touch, "gentle");
   assert.deepEqual(near.visitor, { seat: "bed", activity: "read" });
   const x = {
     ok: true,
@@ -224,6 +241,6 @@ test("voice only, busy reading and unrelated callers cannot widen the grant", ()
     cue: "beside",
     touch: "hug",
   };
-  assert(!receipt(x, { ...near, touch: "gentle" }).touch);
-  assert.equal(receipt({ ...x, touch: "pat" }, { ...near, touch: "gentle" }).touch, "pat");
+  assert(!receipt(x, near).touch);
+  assert.equal(receipt({ ...x, touch: "pat" }, near).touch, "pat");
 });
