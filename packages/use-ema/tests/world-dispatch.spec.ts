@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { chatStore } from "../src/services/chat-session.js";
-import { claimedWorld, sharedConversationFlowTracker } from "../src/services/world-dispatch.js";
+import { claimedWorld } from "../src/services/world-dispatch.js";
 
 const { run, request, spend, finish } = vi.hoisted(() => ({
   run: vi.fn(), request: vi.fn(), spend: vi.fn(), finish: vi.fn(),
@@ -38,7 +38,7 @@ function replies(lines: string[], disconnect: boolean) {
 }
 
 it.each(["silent", "blocked", "wrong-channel", "wrong-world", "empty-id", "missing-id", "sent", "sent-before-drop"])(
-  "uses only an acknowledged post for the next reply interval: %s", async channel => {
+  "records only an acknowledged post, including one before a disconnect: %s", async channel => {
     const dropped = channel === "sent-before-drop";
     const sent = channel === "sent" || dropped;
     request.mockResolvedValue(channel === "blocked" ? { ok: false, blocked: true }
@@ -55,8 +55,8 @@ it.each(["silent", "blocked", "wrong-channel", "wrong-world", "empty-id", "missi
       expect(finish).toHaveBeenCalledExactlyOnceWith(sent);
     }
     if (!sent) expect.soft(spend.mock.lastCall![0].summary).not.toContain("回复");
-    const next = sharedConversationFlowTracker.recordUserTurn({ world: "web", channelId: channel });
-    expect(next.lastUserReplyLatencySec !== null).toBe(sent);
+    const posts = chatStore(directory).read()?.messages.filter(m => m.role === "companion") ?? [];
+    expect(posts.map(m => [m.world, m.channel, m.text])).toEqual(sent ? [["web", channel, "hello"]] : []);
   },
 );
 

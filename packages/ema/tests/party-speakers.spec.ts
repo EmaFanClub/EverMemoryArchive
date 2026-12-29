@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   buildWorldAgentTurnPrompt,
+  ContextPerception,
   formatBatchToXml,
   parseSessionTraceTurns,
   type EmaInput,
@@ -77,5 +78,21 @@ describe("group turn attribution", () => {
     expect(prompt).toContain('replyTo="unresolved"');
     expect(prompt).toContain("引用不是同意");
     expect(recap(prompt).inputText).toBe("我不去");
+  });
+  it("windows the latest admitted context through the final message, crediting only what was shown", () => {
+    const tracker = new ContextPerception(), scope = { actor: "reader", world: "qqbot", channel: "room" };
+    const shown: string[] = [];
+    const head = [{ text: "older" }, { text: "between", eventTime: t + 1 }, { text: "revoked" }, { text: "elsewhere" }];
+    for (const line of head) {
+      tracker.capture(line.text === "elsewhere" ? { ...scope, channel: "other" } : scope,
+        stage => { if (stage === "included") shown.push(line.text); }, () => line.text !== "revoked").bind(line);
+    }
+    const tail = Array.from({ length: 14 }, (_, i) => ({ text: "line " + i }));
+    const recentGroupContext = [...head, ...tail, { text: "future", eventTime: t + 3 }];
+    const turn = tracker.turn(scope, true);
+    const xml = formatBatchToXml([{ ...group[0], metadata: { recentGroupContext } }, group[2]], { contextLine: turn.include });
+    turn.submitted();
+    expect(shown).toEqual(["between"]);
+    expect([...xml.matchAll(/<Line [^>]*>([^<]*)<\/Line>/g)].map(m => m[1])).toEqual(["between", ...tail.map(l => l.text)]);
   });
 });

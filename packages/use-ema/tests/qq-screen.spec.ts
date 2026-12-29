@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { routePin } from "../src/services/qq-delivery.mjs";
 import { join } from "node:path";
 import { mkdirSync, mkdtempSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
-import { actorBinding, actorDigest, sharedRoute, type EmaGlobalConfig, type EmaInput } from "@prism-shadow/EverMemoryArchive";
+import { actorBinding, actorDigest, sharedRoute, type EmaGlobalConfig, type EmaInput, type ResponseAction } from "@prism-shadow/EverMemoryArchive";
 import { startActor, type ActorPort } from "../../ema/runtime/actor/managed.mjs";
 import { openScene } from "./hd0.js";
 import { responseAccess } from "../src/services/inbox-receipts.js";
@@ -254,4 +254,71 @@ it("only the current bedside pickup can acknowledge a reply",async()=>{
   next.close();
   await vi.advanceTimersByTimeAsync(26000);
   expect(actor.body()).toMatchObject({current:{activity:"sleep"}});
+});
+
+it("releases an unfinished reply, never a newer device or an acknowledged post",async()=>{
+  const {actor,start,gate}=await managed();
+  const open=async (via:"phone"|"computer")=>{
+    const pending=gate.prepare(channel,true,via);
+    await vi.advanceTimersByTimeAsync(via==="phone"?1200:3100);
+    const action:ResponseAction=await pending;
+    expect(action.valid()).toBe(true);
+    return action;
+  };
+  const first=start(), failed=await open("phone");
+  await failed.cancel?.();
+  expect(failed.valid()).toBe(false);
+  expect(actor.body()).not.toHaveProperty("device");
+  expect(actor.body()).toMatchObject({media:["phone","computer"]});
+  first.close();
+
+  const next=start();
+  expect(next.canReply).toBe(true);
+  const other=await open("computer");
+  await failed.cancel?.();
+  expect(other.valid()).toBe(true);
+  await other.posted();
+  await other.cancel?.();
+  expect(actor.body()).toMatchObject({device:{via:"computer",phase:"posted"},media:["phone","computer"]});
+  const newer=await open("phone");
+  await failed.cancel?.();
+  expect(newer.valid()).toBe(true);
+  await newer.cancel?.();
+  next.close();
+});
+
+it("releases a device when its turn expires while opening",async()=>{
+  const {actor,start,gate}=await managed();
+  const turn=start();
+  const pending=expect(gate.prepare(channel,true)).rejects.toThrow("Device turn expired");
+  await vi.advanceTimersByTimeAsync(10);
+  expect(actor.body()).toMatchObject({device:{phase:"opening"},media:[]});
+  turn.close();
+  await vi.advanceTimersByTimeAsync(1200);
+  await pending;
+  expect(actor.body()).not.toHaveProperty("device");
+  expect(actor.body()).toMatchObject({media:["phone","computer"]});
+  expect((await actor.world({op:"world.view"})).frame).toMatchObject({
+    offers:expect.arrayContaining([expect.objectContaining({id:"lamp_dim"})]),
+  });
+});
+
+it("refreshes an abandoned device at its deadline without a Room watcher or a new request",async()=>{
+  const {actor,start,gate}=await managed();
+  await vi.advanceTimersByTimeAsync(7000); // past the initial attention deadline
+  const turn=start();
+  const pending=gate.prepare(channel,true);
+  await vi.advanceTimersByTimeAsync(1200);
+  const action=await pending;
+  expect(action.valid()).toBe(true);
+  // The host vanished without sending either a positive receipt or a cancellation.
+  turn.close();
+  await vi.advanceTimersByTimeAsync(31799);
+  expect(actor.body()).toMatchObject({media:[],device:{phase:"active"}});
+  await vi.advanceTimersByTimeAsync(1);
+  expect(actor.body()).not.toHaveProperty("device");
+  expect(actor.body()).toMatchObject({media:["phone","computer"]});
+  const next=start();
+  expect(next.canReply).toBe(true);
+  next.close();
 });

@@ -4,13 +4,14 @@ import { join } from "node:path";
 import { projectConfigPath } from "@prismshadow/penguin-core";
 import {
   DiscoveryShelf, emptyMetrics, ensureEmaGlobalConfig, loadEmaGlobalConfig, PenguinServerLLMClient,
-  SimpleEmaRouter, updateEmaActivitiesPersonaSection, type browseSurfFeed,
+  receivePlaceGuidance, SimpleEmaRouter, updateEmaActivitiesPersonaSection, type browseSurfFeed,
 } from "@prism-shadow/EverMemoryArchive";
 import { stringify } from "smol-toml";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { getAgentStateDir } from "../src/shared.js";
 import { ActorHost } from "../src/services/actor-host.js";
 import { closeAllBudgetLedgers } from "../src/services/budget-ledger.js";
+import { originRequest } from "../src/services/origin-store.js";
 import { createPersona } from "../src/services/persona-store.js";
 import { getTrajectory } from "../src/services/trajectory.js";
 import { registerHubStickerAndSurfRoutes } from "../src/routes/hub-sticker-surf-routes.js";
@@ -35,7 +36,9 @@ it("a quiet managed clock reaches the public shelf without an inbound message", 
   const { configPath, personasDir } = ensureEmaGlobalConfig({ dataRoot: home });
   const config = () => loadEmaGlobalConfig(configPath);
   updateEmaActivitiesPersonaSection(configPath, id, () => ({
-    world: "web", channel_id: "private", public_shelf: true, interests: { bilibili_enabled: true },
+    world: "web", channel_id: "private", public_shelf: true,
+    place_guides: [{ world: "web", channel_id: "desk", sender_id: "owner" }],
+    interests: { bilibili_enabled: true, max_items_per_browse: 10 },
     min_wake_minutes: 30, max_wake_minutes: 30,
   }));
   const allow = (public_shelf: boolean) => updateEmaActivitiesPersonaSection(configPath, id, p => ({...p, public_shelf}));
@@ -50,9 +53,17 @@ it("a quiet managed clock reaches the public shelf without an inbound message", 
   const pricing = { unit: "usd_per_mtok", cache_write: 2, cache_read: 0.2, output: 10 };
   writeFileSync(projectConfigPath(home, "default_project"), stringify({ default_model: model, models: [{ ...model, pricing }] }));
 
+  const pin = config().activities!.personas[id];
+  expect(originRequest(role, "POST", { id, confirm: true, revision: 0,
+    taste: { facets: [], skipGags: false, seek: [], skip: ["旧刊"] } }).status).toBe(200);
+  expect(receivePlaceGuidance(role, pin, [{
+    id: "note", world: "web", partId: "desk", sender: { id: "owner", name: "owner" },
+    timestamp: Date.now(), content: "去逛：B站 / 灯塔",
+  }])).toHaveLength(1);
+  const titles = ["风铃", "港口", "纸船", "灯塔", "潮音", "溯溪", "旧刊雨滴"];
   const browse = vi.fn<typeof browseSurfFeed>(async () => ({
-    source: "bilibili_popular", ok: true, count: 2,
-    items: ["雨滴", "风铃"].map((title, i) => ({
+    source: "bilibili_popular", ok: true, count: titles.length,
+    items: titles.map((title, i) => ({
       id: String(i), source: "bilibili_popular", title, summary: "excerpt-" + i,
       url: "https://www.bilibili.com/video/BV1TEST0012" + i,
     })),
@@ -71,25 +82,29 @@ it("a quiet managed clock reaches the public shelf without an inbound message", 
       return res.json();
     };
   }
-  const pin = config().activities!.personas[id];
   const pages = () => getTrajectory(role, id, pin, 4).events.filter(e => e.kind === "page");
-  type Decision = "pass" | "open" | "revoke" | "pause";
-  let decision: Decision, result: unknown, text = "";
+  type Decision = "pass" | "expand" | "open" | "revoke" | "pause";
+  let decision: Decision, result: unknown, text = "", more = "";
   let pause: ReturnType<ActorHost["setEnabled"]> | undefined;
   const run = vi.spyOn(PenguinServerLLMClient.prototype, "runInPersistentSession").mockImplementation(async (prompt, opts) => {
     const sessionId = opts!.sessionId ?? "reading";
     text = typeof prompt === "function" ? await prompt(sessionId) : opts!.resumedPrompt ?? prompt;
     opts!.beforeSubmit!(sessionId);
     opts!.onSubmitted?.();
-    if (decision !== "pass") {
-      const tools = actorTools(host.actions, sessionId, text);
-      const choice = tools.choice(/雨滴/);
+    const tools = actorTools(host.actions, sessionId, text);
+    if (decision === "expand" || decision === "open") {
+      const list = await tools.act(tools.choice(/^展开后续目录/)) as { choices: string };
+      more = list.choices;
+    }
+    if (decision !== "pass" && decision !== "expand") {
+      const choice = more ? actorTools(host.actions, sessionId, more).choice(/旧刊雨滴/) : tools.choice(/风铃/);
       if (decision === "revoke") allow(false);
       // Pausing drains the active task; ask for the action while its old handle still exists.
       if (decision === "pause") pause = host.setEnabled(id, false);
       result = await tools.act(choice).catch(error => error);
     }
-    return { sessionId, createdNewSession: !opts!.sessionId, text: "", thinking: "", toolCallsCount: Number(decision !== "pass"),
+    return { sessionId, createdNewSession: !opts!.sessionId, text: "", thinking: "",
+      toolCallsCount: Number(!!more) + Number(result !== undefined),
       metrics: { ...emptyMetrics(), promptTokens: 200, responseTokens: 30, totalTokens: 230 } };
   });
 
@@ -97,6 +112,7 @@ it("a quiet managed clock reaches the public shelf without an inbound message", 
   async function tick(action: Decision = "pass") {
     decision = action;
     result = undefined;
+    more = "";
     const count = run.mock.calls.length, next = host.status(id).nextAt!;
     await vi.advanceTimersByTimeAsync(next * 1000 - Date.now() - 1);
     const settled = Promise.withResolvers<void>();
@@ -110,7 +126,7 @@ it("a quiet managed clock reaches the public shelf without an inbound message", 
     else expect(host.status(id)).toMatchObject({ state: "online", attention: "ready" });
     expect(run).toHaveBeenCalledTimes(count + 1);
     expect(text).toContain('<Event kind="clock"');
-    expect(text).not.toMatch(/<Input>|^to:|excerpt-/m);
+    expect(text + "\n" + more).not.toMatch(/<Input>|^to:|excerpt-/m);
     return result;
   }
 
@@ -120,11 +136,17 @@ it("a quiet managed clock reaches the public shelf without an inbound message", 
   expect(browse).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ source: "bilibili_popular" }));
   expect(text).not.toMatch(/雨滴|风铃/);
   await tick();
-  expect(text).toContain("雨滴");
   expect(text).toContain("风铃");
+  expect(text).toContain('<Suggestion source="B站">灯塔</Suggestion>');
+  expect(pages()).toEqual([]);
+  await tick("expand");
+  const headlines = [...(text + more).matchAll(/<Headline source="B站"[^>]*>([^<]+)<\/Headline>/g)];
+  expect(headlines.map(m => m[1])).toEqual(titles);
+  expect(more).toContain("旧刊雨滴");
+  expect(more).not.toContain("openedAt");
   expect(pages()).toEqual([]);
 
-  const receipt = { stage: "completed", items: [{ title: "雨滴", excerpt: "excerpt-0" }] };
+  const receipt = { stage: "completed", items: [{ title: "旧刊雨滴", excerpt: "excerpt-6" }] };
   expect(await tick("open")).toMatchObject(receipt);
   const first = Date.now();
   expect(pages()).toMatchObject([{ at: first }]);
@@ -135,7 +157,8 @@ it("a quiet managed clock reaches the public shelf without an inbound message", 
   boot();
   expect(await host.setEnabled(id, true)).toMatchObject({ state: "online" });
   expect(await tick("open")).toMatchObject(receipt);
-  expect(pages()).toMatchObject([{ via: "revisit", previous: first }, { at: first }]);
+  expect(more).toContain(`openedAt="${new Date(first).toISOString()}">旧刊雨滴`);
+  expect(pages()).toMatchObject([{ via: "revisit", previous: first, fromPage: first }, { at: first }]);
 
   expect(await tick("revoke")).toMatchObject({ stage: "rejected" });
   expect(pages()).toHaveLength(2);
@@ -144,7 +167,7 @@ it("a quiet managed clock reaches the public shelf without an inbound message", 
   allow(true);
   expect(await tick("pause")).toMatchObject({ name: "AbortError" });
   await vi.advanceTimersByTimeAsync(3 * 3600_000);
-  expect(run).toHaveBeenCalledTimes(7);
+  expect(run).toHaveBeenCalledTimes(8);
   expect(browse).toHaveBeenCalledTimes(2);
   expect(pages()).toHaveLength(2);
 }, 15_000);

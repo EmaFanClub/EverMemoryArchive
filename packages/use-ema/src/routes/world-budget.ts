@@ -36,7 +36,7 @@ export interface WorldBudgetRouteContext {
 // is a configuration choice, not evidence that an adapter is running.
 function savedWorlds(configPath: string) {
   const { world } = parseToml(fs.readFileSync(configPath, "utf-8")) as {
-    world?: { installed?: unknown; installed_by_persona?: unknown; bindings?: unknown; qqbot?: { app_secret?: unknown } };
+    world?: { installed?: unknown; installed_by_persona?: unknown; qqbot?: { app_secret?: unknown } };
   };
   const installed = new Set(Array.isArray(world?.installed) ? world.installed.map(String).filter(Boolean) : []);
   if (world?.installed_by_persona && typeof world.installed_by_persona === "object") {
@@ -45,10 +45,7 @@ function savedWorlds(configPath: string) {
       for (const item of list) if (typeof item === "string" && item.trim()) installed.add(item.trim());
     }
   }
-  const bindings = world?.bindings && typeof world.bindings === "object"
-    ? Object.fromEntries(Object.entries(world.bindings).map(([k, v]) => [k, String(v || "").trim()]))
-    : {};
-  return { installed: [...installed], bindings, hasInlineSecret: Boolean(world?.qqbot?.app_secret) };
+  return { installed: [...installed], hasInlineSecret: Boolean(world?.qqbot?.app_secret) };
 }
 
 export async function handleWorldAndBudgetRoute(
@@ -62,10 +59,10 @@ export async function handleWorldAndBudgetRoute(
   if (req.method === "GET" && routePath === "/world-config") {
     const personaId = resolveTargetPersonaId(req.query?.id, personasDir);
     const activeWorlds = client ? [...client.mounted.keys()] : [];
-    const { installed, bindings } = savedWorlds(globalCfg.configPath);
-    if (globalCfg.world.qqbot?.defaultPersona) {
-      bindings.qqbot = globalCfg.world.qqbot.defaultPersona;
-    }
+    const { installed } = savedWorlds(globalCfg.configPath);
+    const bindings = { ...globalCfg.world.bindings };
+    const defaultPersona = worldBindingCandidates(globalCfg, "qqbot").find(Boolean) ?? "";
+    if (defaultPersona) bindings.qqbot = defaultPersona;
 
     const availablePersonas = listPersonas(personasDir).map((p) => ({
       id: p.id,
@@ -134,7 +131,7 @@ export async function handleWorldAndBudgetRoute(
             ),
             transport: globalCfg.world.qqbot?.transport || "websocket",
             sandbox: Boolean(globalCfg.world.qqbot?.sandbox),
-            defaultPersona: globalCfg.world.qqbot?.defaultPersona || "",
+            defaultPersona,
           },
           bilibili: {
             rooms: globalCfg.world.bilibili.rooms,

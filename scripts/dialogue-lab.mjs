@@ -13,7 +13,6 @@ import {
   buildPersonaStyleAnchorBlock,
   renderCompanionAgentsMd,
   buildWorldAgentTurnPrompt,
-  EmaConversationFlowTracker,
 } from "../packages/ema/dist/index.js";
 
 const flags = new Set(process.argv.slice(2));
@@ -133,9 +132,6 @@ for (const [key, utterance, rubric] of cases) {
       {
         dialogue,
         initiative: "outgoing",
-        flowState: new EmaConversationFlowTracker().recordUserTurn({
-          world: "qqbot", channelId: route, nowMs: now, text: utterance,
-        }),
       },
     );
     const prompt = [

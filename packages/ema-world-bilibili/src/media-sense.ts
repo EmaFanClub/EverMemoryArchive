@@ -574,7 +574,7 @@ export async function inspectBilibiliVideoViaBrowser(options: {
 }
 
 /**
- * L2 (`frames`): captures up to `maxFrames` JPEG screenshots from the video player (or cover)
+ * L2 (`frames`): captures up to `maxFrames` JPEG screenshots from the video player
  * and obtains an objective visual observation from the configured sensory vision model.
  */
 export async function watchBilibiliVideoFramesViaBrowser(options: {
@@ -596,7 +596,7 @@ export async function watchBilibiliVideoFramesViaBrowser(options: {
       modality: "metadata_only",
       bvid: options.bvid,
       url: "",
-      honestyHint: "未能打开视频，严禁伪造观感。",
+      honestyHint: "视频地址无效，未取得画面。",
       message: `Invalid Bilibili BV id or URL: ${options.bvid}`,
     };
   }
@@ -622,22 +622,29 @@ export async function watchBilibiliVideoFramesViaBrowser(options: {
     }
 
     const frames: Buffer[] = [];
-    const playerLocator = session.page.locator("#bilibili-player video, .bpx-player-video-wrap, #bilibili-player").first();
+    const selector = "#bilibili-player video, .bpx-player-video-wrap video";
+    const playerLocator = session.page.locator(selector).first();
     const hasPlayer = (await playerLocator.count().catch(() => 0)) > 0;
 
     if (hasPlayer) {
       const ratios = maxFrames === 1 ? [0.25] : maxFrames === 2 ? [0.2, 0.65] : [0.15, 0.45, 0.75, 0.9].slice(0, maxFrames);
       for (const ratio of ratios) {
         await session.page
-          .evaluate((r: number) => {
-            const v = document.querySelector("video") as HTMLVideoElement | null;
+          .evaluate(({ selector, ratio }: { selector: string; ratio: number }) => {
+            const v = document.querySelector<HTMLVideoElement>(selector);
             if (v && Number.isFinite(v.duration) && v.duration > 2) {
               v.muted = true;
-              v.currentTime = Math.max(0.5, Math.min(v.duration - 0.5, v.duration * r));
+              v.currentTime = Math.max(0.5, Math.min(v.duration - 0.5, v.duration * ratio));
             }
-          }, ratio)
+          }, { selector, ratio })
           .catch(() => {});
         await session.page.waitForTimeout(550);
+        // A page, poster or loading player is not a sampled video frame.
+        const ready = await session.page.evaluate((selector: string) => {
+          const v = document.querySelector<HTMLVideoElement>(selector);
+          return v && !v.seeking && v.readyState >= 2 && v.videoWidth > 0 && v.videoHeight > 0;
+        }, selector).catch(() => false);
+        if (!ready) continue;
         const shot = await playerLocator
           .screenshot({ type: "jpeg", quality: 68 })
           .catch(() => null);
@@ -645,12 +652,6 @@ export async function watchBilibiliVideoFramesViaBrowser(options: {
           frames.push(shot);
         }
       }
-    }
-
-    // Fallback: screenshot upper viewport if player wasn't captured
-    if (frames.length === 0) {
-      const shot = await session.page.screenshot({ type: "jpeg", quality: 68 }).catch(() => null);
-      if (shot && Buffer.isBuffer(shot)) frames.push(shot);
     }
 
     if (frames.length === 0) {
@@ -661,7 +662,7 @@ export async function watchBilibiliVideoFramesViaBrowser(options: {
         bvid,
         url: session.url,
         metadata,
-        honestyHint: "未能截取到视频画面，仅读取到页面文本元数据。",
+        honestyHint: "只取得元数据，未取得视频画面。",
         message: "Failed to capture video frames.",
       };
     }
@@ -672,9 +673,8 @@ export async function watchBilibiliVideoFramesViaBrowser(options: {
       model: options.model,
       inlineItems: frames.map((data) => ({ mimeType: "image/jpeg", data })),
       prompt: [
-        `你是一个客观的视觉感知器（不要扮演任何角色，也不要用第一人称聊天）。`,
-        `视频标题：${metadata.title}（UP主：${metadata.author || "未知"}）。`,
-        `上面是该视频的 ${frames.length} 张关键帧截图。请用 2-4 句简明中文客观描述画面风格、主要内容、情绪氛围以及画面里出现的文字/歌词（如有）。`,
+        `仅依据这 ${frames.length} 张抽样画面，用简短中文记录可见的物体、动作和画面之间的变化。`,
+        "看不清的内容略去，不推测人物想法或画面外的过程，不转录对白或歌词。",
       ].join("\n"),
       maxTokens: 1024,
       projectConfigPath: options.projectConfigPath,
@@ -694,8 +694,8 @@ export async function watchBilibiliVideoFramesViaBrowser(options: {
       costUsd: senseRes.costUsd,
       metadata,
       observation: senseRes.text,
-      honestyHint: `已查看 ${frames.length} 张真实视频关键帧（但未听音频，不要假装听过旋律或声线）。`,
-      message: `Watched ${frames.length} keyframes of ${bvid} via ${senseRes.model}.`,
+      honestyHint: `仅采样 ${frames.length} 张视频画面，未采样音频。`,
+      message: `Sampled ${frames.length} video frames from ${bvid} via ${senseRes.model}.`,
     };
   } finally {
     await session.close();
@@ -728,7 +728,7 @@ export async function listenBilibiliVideoAudioViaBrowser(options: {
       modality: "metadata_only",
       bvid: options.bvid,
       url: "",
-      honestyHint: "未能打开视频，严禁伪造听感。",
+      honestyHint: "视频地址无效，未取得音频。",
       message: `Invalid Bilibili BV id or URL: ${options.bvid}`,
     };
   }
@@ -753,7 +753,7 @@ export async function listenBilibiliVideoAudioViaBrowser(options: {
         bvid,
         url: session.url,
         captchaRequired: true,
-        honestyHint: "B站触发验证，未实际听过音频。",
+        honestyHint: "B站触发验证，未取得音频。",
         message: "Bilibili triggered a verification/CAPTCHA gate while opening this video.",
       };
     }
@@ -766,7 +766,7 @@ export async function listenBilibiliVideoAudioViaBrowser(options: {
         bvid,
         url: session.url,
         metadata,
-        honestyHint: "该视频未暴露 DASH 音频轨，仅读取了页面元数据（未实际听过音频，严禁假装听过）。",
+        honestyHint: "未找到 DASH 音频轨，只取得元数据。",
         message: `No DASH audio stream found in __playinfo__ for ${bvid}.`,
       };
     }
@@ -796,7 +796,7 @@ export async function listenBilibiliVideoAudioViaBrowser(options: {
         bvid,
         url: session.url,
         metadata,
-        honestyHint: "音频流域名未通过白名单校验，仅读取了页面元数据（未实际听过音频）。",
+        honestyHint: "音频流域名未通过白名单校验，只取得元数据。",
         message: `Blocked untrusted DASH audio stream URL for ${bvid}.`,
       };
     }
@@ -955,7 +955,7 @@ export async function listenBilibiliVideoAudioViaBrowser(options: {
         bvid,
         url: session.url,
         metadata,
-        honestyHint: "音频流解码失败，仅读取了页面元数据（未实际听过音频，严禁假装听过）。",
+        honestyHint: "音频流解码失败，只取得元数据。",
         message: `Audio slice decode failed: ${decoded?.error || "unknown"}`,
       };
     }
@@ -967,9 +967,8 @@ export async function listenBilibiliVideoAudioViaBrowser(options: {
       model: options.model,
       inlineItems: [{ mimeType: "audio/wav", data: wavBuffer }],
       prompt: [
-        `你是一个客观的听觉感知器（不要扮演任何角色，也不要用第一人称和用户聊天）。`,
-        `这是 B站视频「${metadata.title}」（UP主：${metadata.author || "未知"}）从第 ${decoded.startSec} 秒起的 ${decoded.actualSec} 秒真实音频片段。`,
-        `请用 3-4 句直白、接地气的日常中文如实描述你听到的（少用生硬的乐理/乐评术语）：1) 是唱歌、翻唱、说话还是纯音乐；2) 大概有什么乐器、节奏轻快还是舒缓、哪一处突然变好听或有起伏；3) 声音听起来什么感觉（软软的/清亮/温柔/有力量等，纯音乐注明没人唱）；4) 让人印象最深的一个小瞬间。`,
+        `仅依据从第 ${decoded.startSec} 秒起的约 ${decoded.actualSec} 秒音频，用简短中文记录是否有人声、可辨认的声源、音色和节奏或响度的变化。`,
+        "无法辨认的内容略去，不转录人声内容或复原旋律。",
       ].join("\n"),
       maxTokens: 1024,
       projectConfigPath: options.projectConfigPath,
@@ -989,8 +988,8 @@ export async function listenBilibiliVideoAudioViaBrowser(options: {
       costUsd: senseRes.costUsd,
       metadata,
       observation: senseRes.text,
-      honestyHint: `已真实听过该视频 ${decoded.startSec}s–${decoded.startSec + decoded.actualSec}s 共 ${decoded.actualSec} 秒音频；分享时请消化成你自己的自然口语感受，不要照抄乐评腔术语。`,
-      message: `Listened to ${decoded.actualSec}s audio of ${bvid} via ${senseRes.model}.`,
+      honestyHint: `仅采样第 ${decoded.startSec}–${decoded.startSec + decoded.actualSec} 秒的音频，约 ${decoded.actualSec} 秒，未采样画面。`,
+      message: `Sampled ${decoded.actualSec}s of audio from ${bvid} via ${senseRes.model}.`,
     };
   } finally {
     await session.close();

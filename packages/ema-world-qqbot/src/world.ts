@@ -123,6 +123,7 @@ export class QQBotWorld extends EmaWorld {
     this.observerBridge = new QQBotObserverBridge({
       party: options.party,
       getConfig: () => this.config,
+      targetPersona: channel => this.targetPersona(channel),
       store: this.store,
       now: this.now,
       liveFlowByChannel: this.liveFlowByChannel,
@@ -155,12 +156,22 @@ export class QQBotWorld extends EmaWorld {
     return this.getTtsSynthesizerFn ? this.getTtsSynthesizerFn() : (this.ttsSynthesizer ?? null);
   }
 
+  private targetPersona(channelId: string): string | undefined {
+    if (!this.config.defaultPersona && !this.config.personaByOpenId && !this.importedPersonas.length) return;
+    try {
+      return resolveQQBotTargetPersona(this.config, channelId, this.importedPersonas);
+    } catch {
+      return undefined;
+    }
+  }
+
   private scheduleOnInboundHook(input: EmaInput, envelope: QQBotEventEnvelope): void {
     if (!this.onInbound) return;
     const hook = this.onInbound;
     setImmediate(() => {
       void Promise.resolve()
         .then(async () => {
+          if (input.metadata?.targetPersona !== this.targetPersona(input.partId)) return;
           await hook(input, envelope);
           this.lastDispatchError = null;
         })
@@ -380,13 +391,7 @@ export class QQBotWorld extends EmaWorld {
       lastError: this.lastError,
       lastDispatchError: this.lastDispatchError,
       voiceCapable: Boolean(this.resolveTtsSynthesizer()?.isConfigured),
-      proactiveGroupPermissions: [...this.proactiveGroupPermissions.values()].map((p) => ({
-        channelId: p.channelId,
-        status: p.status,
-        code: p.code,
-        detectedAt: p.detectedAt,
-        guidance: p.guidance,
-      })),
+      proactiveGroupPermissions: [...this.proactiveGroupPermissions.values()].map(p => ({ ...p })),
       observer,
       alerts,
       warnings,
@@ -671,7 +676,6 @@ export class QQBotWorld extends EmaWorld {
       if (gId) {
         const chId = `qqbot:group:${gId}`;
         if (eventType === "GROUP_MSG_REJECT") {
-          const prev = this.proactiveGroupPermissions.get(chId);
           this.proactiveGroupPermissions.set(chId, {
             channelId: chId,
             status: "denied",
@@ -679,7 +683,6 @@ export class QQBotWorld extends EmaWorld {
             detectedAt: this.now(),
             guidance:
               "群主已关闭主动发言推送，请在手机 QQ 群成员列表中点开机器人资料卡 -> 右上角设置 -> 开启「机器人主动在群聊内发言」开关",
-            passiveHintSent: prev?.passiveHintSent ?? false,
           });
         } else {
           this.proactiveGroupPermissions.set(chId, {
@@ -688,7 +691,6 @@ export class QQBotWorld extends EmaWorld {
             code: "GROUP_MSG_RECEIVE",
             detectedAt: this.now(),
             guidance: "群主已开启机器人主动发言权限",
-            passiveHintSent: false,
           });
         }
       }
@@ -731,18 +733,7 @@ export class QQBotWorld extends EmaWorld {
         ? Date.parse(data.timestamp)
         : nowMs;
 
-    let targetPersona: string | undefined;
-    if (
-      this.config.defaultPersona ||
-      this.config.personaByOpenId ||
-      this.importedPersonas.length > 0
-    ) {
-      try {
-        targetPersona = resolveQQBotTargetPersona(this.config, channelId, this.importedPersonas);
-      } catch {
-        targetPersona = undefined;
-      }
-    }
+    const targetPersona = this.targetPersona(channelId);
 
     const baseAttachments = normalizeAttachments(data.attachments) ?? [];
     const marketFaceLabels = extractOfficialMarketFaceLabels(rawContent);
@@ -785,15 +776,6 @@ export class QQBotWorld extends EmaWorld {
       }
     }
 
-    let permissionHint: string | undefined;
-    if (isGroup) {
-      const perm = this.proactiveGroupPermissions.get(channelId);
-      if (perm && perm.status === "denied" && !perm.passiveHintSent) {
-        perm.passiveHintSent = true;
-        permissionHint = `（系统一次性提醒：之前在本群主动冒泡时因腾讯权限限制 ${perm.code} 被拦下，你可以在本轮回复里顺口自然提一句，请群主在手机 QQ 点开你的机器人资料卡 -> 右上角设置 -> 打开「机器人主动在群聊内发言」开关，之后不必重复提醒。）`;
-      }
-    }
-
     const input: EmaInput = {
       id: msgId,
       world: "qqbot",
@@ -809,7 +791,6 @@ export class QQBotWorld extends EmaWorld {
         ...(marketFaceLabels.length > 0 ? { rawMarketFaceLabels: marketFaceLabels } : {}),
         ...(targetPersona ? { targetPersona } : {}),
         ...(faceEnrichmentWarning ? { faceEnrichmentWarning } : {}),
-        ...(permissionHint ? { permissionHint } : {}),
       },
     };
 
@@ -840,11 +821,7 @@ export class QQBotWorld extends EmaWorld {
           ? this.observerBridge.pairOfficial(input, nowMs)
           : hasRecentFlowMessage(prevFlow?.recentObserverMessages, normOfficial, nowMs, 5_000);
         this.liveFlowByChannel.set(channelId, {
-          channelId,
-          groupOpenId,
-          lastAtMs: nowMs,
           lastBotReplyMs: prevFlow?.lastBotReplyMs ?? 0,
-          lastOfficialText: content.trim(),
           lastBotReplyText: prevFlow?.lastBotReplyText ?? "",
           recentOfficialMessages: recordRecentFlowMessage(
             prevFlow?.recentOfficialMessages,
@@ -852,8 +829,6 @@ export class QQBotWorld extends EmaWorld {
             nowMs,
           ),
           recentObserverMessages: prevFlow?.recentObserverMessages,
-          targetPersona,
-          closingCueSeen: false,
         });
       }
       if (!duplicateOfRecentObserverFlow) {

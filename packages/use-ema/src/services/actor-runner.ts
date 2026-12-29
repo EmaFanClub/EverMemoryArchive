@@ -36,16 +36,18 @@ function describeChoices(choices: ReadonlyMap<string, Choice>, keys: Iterable<st
   return Array.from(keys, id => "choice: " + id + " " + choices.get(id)!.label.replace(/[\r\n\u2028\u2029]+/g, " ")).join("\n");
 }
 
+function grant(choices: Map<string, Choice>, choice: Choice) {
+  const id = ref();
+  choices.set(id, choice);
+  return id;
+}
+
 // A failed or cancelled action can change the menu too. Only World
 // receipts replace choices; a refusal or queued gesture is not a new scene.
 function bindScene(scene: WorldObservation, choices: Map<string, Choice>) {
   // A change in the room replaces its own actions, not another World's offers.
   const keys = new Set<string>();
-  function add(choice: Choice) {
-    const id = ref();
-    keys.add(id);
-    choices.set(id, choice);
-  }
+  const add = (choice: Choice) => keys.add(grant(choices, choice));
   function bind(offers: WorldObservation["offers"]) {
     for (const {id, label} of offers)
       add({ label, async run() {
@@ -142,7 +144,6 @@ export async function runForeground(ctx: ActorContext, view: Observation,
   const references: string[] = [];
   const choices = new Map<string, Choice>();
   if (scene) bindScene(scene, choices);
-  let presented = false;
   const posts = new Map<string, Speak>();
   let speech = "";
   const recalled: string[] = [];
@@ -162,8 +163,20 @@ export async function runForeground(ctx: ActorContext, view: Observation,
   });
   if (actions) {
     if (memory) references.push("from: " + memory.from);
-    for (const choice of view.choices ?? []) choices.set(ref(), choice);
-    for (const choice of media?.choices ?? []) choices.set(ref(), choice);
+    for (const choice of view.choices ?? []) grant(choices, choice);
+    if (media) {
+      if (media.guidance) references.push(media.guidance);
+      if (media.heading) references.push(media.heading);
+      for (const choice of media.choices) grant(choices, choice);
+      for (const { label, entries } of media.sections ?? []) {
+        const key = grant(choices, { label, run(check) {
+          check();
+          choices.delete(key);
+          const added = entries.map(entry => grant(choices, entry));
+          return { stage: "completed", externalData: true, choices: media.heading + "\n" + describeChoices(choices, added) };
+        } });
+      }
+    }
     if (choices.size) references.push(describeChoices(choices));
     if (view.local) offerPost(view.local === "presence" ? "在房间里说话（限一条）：" : "回复当前私聊（多段合为一句台词）：", async messages => {
       const text = messages.join("\n");
@@ -244,7 +257,6 @@ export async function runForeground(ctx: ActorContext, view: Observation,
     let task: Promise<PersistentSessionResponse> | undefined;
     try {
       const options = { ...controls, signal, beforeSubmit, sessionId:active?.handle, onSubmitted() {
-        presented = true;
         controls.onSubmitted?.();
         if (view.scene && controls.onSubmitted) lookup.submitted?.(checkGrant);
       } };
@@ -273,7 +285,7 @@ export async function runForeground(ctx: ActorContext, view: Observation,
   }, submit).catch(error=>{
     lookup.failed?.();
     throw error;
-  }).finally(() => media?.close?.(presented));
+  }).finally(media?.close);
 
   function commit(append?: (log: PersonaChatSession) => void, receiptKey?: string) {
     checkGrant();

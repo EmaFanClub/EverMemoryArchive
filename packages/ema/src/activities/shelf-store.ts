@@ -86,12 +86,11 @@ export function saveShelfSource(dir: string, key: string, data: Shelf) {
   }, 120);
 }
 
-type Prior = { at: number; link: "byline" | "section" | "revisit" };
-type Page = { item: string; at: number; offered: number; via: Prior["link"] | null; prior: number | null };
+const retention = 90 * 24 * hour;
+type Page = { item: string; at: number; offered?: number; via?: "byline" | "section" | "revisit" | null; prior?: number | null };
 
-// The table itself marks takeover. An empty table still owns the history after
-// expiry; never merge old rows back in, or set an already consumed lead free.
-function changePages(dir: string, change: Read<void>) {
+/** Only a real opening is a receipt. Even an empty pages table owns the history after expiry. */
+export function recordPageReceipt(dir: string, route: string, item: string, at: number) {
   writePlaces(dir, db => {
     if (!hasTable(db, "pages")) {
       db.exec(`CREATE TABLE pages(
@@ -107,43 +106,27 @@ function changePages(dir: string, change: Read<void>) {
           copy.run(row.rowid, row.route, row.item, row.at, row.offered, row.via, row.prior);
       });
     }
-    change(db);
+    // The old schema requires offered. Never infer a link from the catalogue or another item.
+    db.prepare(`INSERT INTO pages(route,item,at,offered,via,prior)
+      SELECT ?,?,?,0,CASE WHEN MAX(at) IS NOT NULL THEN 'revisit' END,MAX(at)
+      FROM pages WHERE route=? AND item=? AND at>=? AND at<?
+      ON CONFLICT(route,item,at) DO NOTHING`).run(route, item, at, route, item, at - retention, at);
+    db.prepare(`DELETE FROM pages WHERE at < ? OR rowid IN (
+      SELECT rowid FROM pages ORDER BY at DESC,rowid DESC LIMIT -1 OFFSET 6000)`).run(at - retention);
   }, 120);
 }
 
-/** Without a lower bound, return only the last opening per item (up to eight). */
-export function readPageReceipts(dir: string, route: string, now: number, since?: number): Page[] {
+/** A time range is a trajectory. A catalogue needs only the last opening of its visible items. */
+export function readPageReceipts(dir: string, route: string, now: number, filter: number | readonly string[]): Page[] {
+  if (typeof filter !== "number" && !filter.length) return [];
   const read = (db: DatabaseSync) => {
-    const query = since !== undefined
-      ? "SELECT item,at,offered,via,prior FROM pages WHERE route=? AND at BETWEEN ? AND ? ORDER BY at,rowid"
-      : `SELECT item,at,offered,via,prior FROM (
-           SELECT rowid,*,row_number() OVER (PARTITION BY item ORDER BY at DESC,rowid DESC) AS n
-           FROM pages WHERE route=? AND at BETWEEN ? AND ?
-         ) WHERE n=1 ORDER BY at DESC,rowid DESC LIMIT 8`;
-    return db.prepare(query).all(route, since ?? now - 48 * hour, now) as Page[];
+    if (typeof filter === "number") return db.prepare(
+      "SELECT item,at,offered,via,prior FROM pages WHERE route=? AND at BETWEEN ? AND ? ORDER BY at,rowid"
+    ).all(route, filter, now) as Page[];
+    return db.prepare(`SELECT item, MAX(at) AS at FROM pages
+      WHERE route=? AND item IN (SELECT value FROM json_each(?)) AND at BETWEEN ? AND ? GROUP BY item`)
+      .all(route, JSON.stringify(filter), now - retention, now) as Page[];
   };
   return readPlaces(dir, db => hasTable(db, "pages") ? read(db) : undefined)
     ?? readExisting(join(dir, "reading.sqlite"), read) ?? [];
-}
-
-export function recordPageReceipt(dir: string, route: string, item: string, at: number, prior?: Prior) {
-  changePages(dir, db => {
-    const via = prior?.link ?? null, previous = prior?.at ?? null;
-    const saved = db.prepare(`INSERT INTO pages VALUES(?,?,?,
-      ? OR EXISTS(SELECT 1 FROM pages WHERE route=? AND item=? AND at BETWEEN ? AND ?),?,?)
-      ON CONFLICT(route,item,at) DO NOTHING`).run(
-      route, item, at, Number(!!prior), route, item, at - 72 * hour, at, via, previous,
-    );
-    if (!saved.changes && !db.prepare(
-      "SELECT 1 FROM pages WHERE route=? AND item=? AND at=? AND via IS ? AND prior IS ?",
-    ).get(route, item, at, via, previous)) throw Error("Conflicting page receipt");
-    db.prepare(`DELETE FROM pages WHERE at < ? OR rowid IN (
-      SELECT rowid FROM pages ORDER BY at DESC,rowid DESC LIMIT -1 OFFSET 6000)`).run(at - 90 * 24 * hour);
-  });
-}
-
-export function consumePageLead(dir: string, route: string, item: string) {
-  changePages(dir, db => {
-    db.prepare("UPDATE pages SET offered=1 WHERE route=? AND item=? AND offered=0").run(route, item);
-  });
 }

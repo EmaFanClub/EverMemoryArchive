@@ -16,6 +16,7 @@ import {
   type EmaTemporalEnvelope,
 } from "./types.js";
 import type { BilibiliBrowseFeedOptions, BilibiliBrowseFeedResult } from "./login.js";
+import type { BilibiliInteraction } from "./world-outbound.js";
 import type { BilibiliAuthMediaController, BilibiliAuthStatus, BilibiliMediaSource } from "./world-auth-media.js";
 
 export interface BilibiliRouteHost extends Pick<BilibiliAuthMediaController, "inspectVideo" | "watchVideoFrames" | "listenVideoAudio"> {
@@ -56,7 +57,7 @@ export interface BilibiliRouteHost extends Pick<BilibiliAuthMediaController, "in
   cancelQrLoginForWorkbench(): Promise<BilibiliAuthStatus>;
   logoutWorkbenchAuth(): Promise<BilibiliAuthStatus>;
   browseFeedViaBrowser(options?: BilibiliBrowseFeedOptions): Promise<BilibiliBrowseFeedResult>;
-  interact(actor: EmaActor, id: Id, ...args: unknown[]): unknown;
+  interact(actor: EmaActor, id: Id, ...args: unknown[]): BilibiliInteraction;
 }
 
 export async function dispatchBilibiliActionEndpoint(
@@ -69,6 +70,8 @@ export async function dispatchBilibiliActionEndpoint(
   target?: string;
   message?: string;
   dispatchId?: string;
+  status?: BilibiliDispatchRecord["status"];
+  dynamicId?: string;
   result?: unknown;
 }> {
   const actionDoc = host.getAction(actionName);
@@ -129,16 +132,16 @@ export async function dispatchBilibiliActionEndpoint(
     session: (body.session as string) || "session-bilibili-endpoint",
   };
 
-  host.interact(actor, actionName, body);
-
-  const lastDispatch = host.dispatchesHistory[host.dispatchesHistory.length - 1];
+  const dispatch = await host.interact(actor, action, body).completion;
 
   return {
     success: true,
     action: actionName,
-    target: lastDispatch?.target,
-    message: lastDispatch?.message,
-    dispatchId: lastDispatch?.id,
+    target: dispatch.target,
+    message: dispatch.message,
+    dispatchId: dispatch.id,
+    status: dispatch.status,
+    dynamicId: dispatch.dynamicId,
   };
 }
 

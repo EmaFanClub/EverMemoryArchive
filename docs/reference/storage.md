@@ -38,26 +38,26 @@
 | `personal-memo.sqlite` | [`EmaPersonalMemoStore`](../../packages/ema/src/personal/memo-store.ts) 独立保存备忘、待办与书签。可手动查阅，不触发自主活动 | [单条更新](../../packages/ema/src/personal/memo-store.ts#L386)同时检查编号和范围；[列表与汇总](../../packages/ema/src/personal/memo-store.ts#L414)可在同一读事务中查看 |
 | `stickers.sqlite` 与 `stickers/` | [`EmaStickerStore`](../../packages/ema/src/personal/sticker-store.ts) 按内容去重，索引图片、标签和备注 | 导入外部图片时[先写文件再插入索引](../../packages/ema/src/personal/sticker-store.ts#L266)，中断可能留下未索引图片。目录也可含手动加入的原件，重扫不能还原全部备注 |
 | `activities.sqlite` | [`EmaActivityStore`](../../packages/ema/src/activities/store.ts) 保存未完事项、日记、来信时间、主动投递与浏览记录。[旧排期](migration.md#兼容路径的删除条件)仍可查看和取消 | 记录[已看网址](../../packages/ema/src/activities/store.ts#L223)时默认保留 14 天内至多 5000 条。此限额不适用于日记或投递 |
-| `places.sqlite` | [订阅和偏好](../../packages/ema/src/activities/places.ts#L185)按浏览范围保存。[公开书架](world.md#公共书架)按来源缓存至多 24 条摘录，仅使用 72 小时内的内容 | [翻阅记录](../../packages/ema/src/activities/shelf-store.ts#L129)只留时间、散列标识和关联信息，保留 90 天内最近 6000 条。记录失败仍可翻开，不能凭历史还原摘录 |
-| `budget.sqlite` | [`getOrCreateBudgetLedgerForPersona`](../../packages/use-ema/src/services/budget-ledger.ts) 管理本地账本。[外部来信与延迟提醒](../../packages/use-ema/tests/world-dispatch.spec.ts#L96)、[关联回忆](../../packages/use-ema/src/services/memory-reader.ts#L174)和[后台整理](../../packages/use-ema/src/services/companion-lifecycle.ts#L154)直接记账。[首次查询](../../packages/use-ema/src/routes/world-budget.ts#L578)也可能建库 | D0 归档、D1 压缩按[每次调用返回的用量](../../packages/ema/src/dreaming/micro-dream.ts#L97)记到原实例，不以摘要采纳为前提。自主活动先[核额并预留](../../packages/ema/src/budget/index.ts#L287)，中断可留下预留额。账面费用是估算，并非平台账单 |
+| `places.sqlite` | [订阅和偏好](../../packages/ema/src/activities/places.ts#L185)按浏览范围保存。[公共书架](world.md#公共书架)按来源缓存至多 24 条，仅用 72 小时内的内容 | 翻阅记录按时间和内容标识保存。同一范围、同一内容有[更早的打开记录](../../packages/ema/src/activities/shelf-store.ts#L110)才标重读。写入时保留 90 天内最近 6000 条。记录失败仍可翻开，不能凭历史还原摘录 |
+| `budget.sqlite` | [`getOrCreateBudgetLedgerForPersona`](../../packages/use-ema/src/services/budget-ledger.ts) 管理本地账本。[外部来信与延迟提醒](../../packages/use-ema/tests/world-dispatch.spec.ts#L96)、[关联回忆](../../packages/use-ema/src/services/memory-reader.ts#L174)和[后台整理](../../packages/use-ema/src/services/companion-lifecycle.ts#L154)直接记账。[首次查询](../../packages/use-ema/src/routes/world-budget.ts#L575)也可能建库 | D0 归档、D1 压缩按[每次调用返回的用量](../../packages/ema/src/dreaming/micro-dream.ts#L97)记到原实例，不以摘要采纳为前提。自主活动先[核额并预留](../../packages/ema/src/budget/index.ts#L287)，中断可留下预留额。账面费用是估算，并非平台账单 |
 | `trajectory.sqlite` | [`noteTurn`](../../packages/use-ema/src/services/trajectory-store.ts) 记时间、路线摘要和工具尝试，不存聊天全文 | 写入和清理在同一事务内，按结束时间保留 90 天内最近 6000 条。轨迹漏记不回滚聊天 |
 
 **一次事务只保证其中的写入一起生效。** [主动投递记录](../../packages/ema/src/activities/store.ts#L120)按世界、频道、范围和平台消息号防重，供[发送前核对联系间隔和限额](../../packages/ema/src/activities/store.ts#L37)。它既不安排下一次联系，也不能代替聊天原文。
 
 **持久性取决于写入方式。** [冷档](../../packages/ema/src/compaction/verbatim.ts#L39)、[活动](../../packages/ema/src/activities/store-schema.ts#L34)、[备忘](../../packages/ema/src/personal/memo-store.ts#L304)、[贴图](../../packages/ema/src/personal/sticker-store.ts#L211)和[预算](../../packages/ema/src/budget/index.ts#L90)显式启用预写日志（WAL）。活动库还设置 `synchronous=NORMAL`：应用进程崩溃后可以恢复已提交的事务，断电或系统崩溃则可能丢失最近的提交。
 
-**分库的取舍。** 整理、预算和轨迹各自提交，不与对话一起回滚。不同库不争用同一把 SQLite 写锁，但各有连接、索引与日志。宿主可复用[备忘存储](../../packages/use-ema/src/services/companion-runtime.ts#L82)和[投递存储](../../packages/use-ema/src/services/companion-runtime.ts#L105)，轨迹库则每次写完就关闭。
+**分库的取舍。** 整理、预算和轨迹各自提交，不与对话一起回滚。不同库不争用同一把 SQLite 写锁，但各有连接、索引与日志。宿主可复用[备忘存储](../../packages/use-ema/src/services/companion-runtime.ts#L83)和[投递存储](../../packages/use-ema/src/services/companion-runtime.ts#L106)，轨迹库则每次写完就关闭。
 
 ## 会话与锁
 
-**回合锁管谁可以推理，短事务管哪些记录一起生效。** [复用模型会话](actor.md#游标与传输)时，[取下旧句柄](../../packages/use-ema/src/services/actor-runner.ts#L239)和随提交写回分属两次短事务。等待模型或平台时不占用 `actor.sqlite` 的写锁。
+**回合锁管谁可以推理，短事务管哪些记录一起生效。** [复用模型会话](actor.md#游标与传输)时，[取下旧句柄](../../packages/use-ema/src/services/actor-runner.ts#L252)和随提交写回分属两次短事务。等待模型或平台时不占用 `actor.sqlite` 的写锁。
 
 [外部发言](actor.md#提交与回执)按世界、频道和平台消息号防重。前台和[独立设备](../../packages/use-ema/src/services/chat-session.ts#L178)收到确认后都用 [`ActorStore.append`](../../packages/ema/src/actor-store.ts) 只追加新记录，不能跨重置写入。前台给本批记录标明回合，设备只写自己的发言。收尾时 [`ActorStore.update`](../../packages/ema/src/actor-store.ts) 才读入其间[交错到达的记录](../../packages/ema/tests/actor-store.spec.ts#L93)，提交会话进度。
 
 | 位置 | 保护范围 | 冲突与恢复 |
 | --- | --- | --- |
 | 角色目录 `.actor-turn.sqlite` | [`enqueueCompanionTurn`](../../packages/use-ema/src/services/chat-session.ts) 在进程内按角色排队；指定角色目录时也跨插件实例互斥，覆盖推理到提交 | 遇 `SQLITE_BUSY` 等 40 毫秒再试，等待可中止；回合结束时释放 |
-| `actors/<角色 ID>/state/writer.sqlite` | [`acquireArchiveWriter`](../../packages/ema/src/archive-writer.ts) 在读取检查点前取得独占锁，直至[现场关闭](../../packages/ema/runtime/actor/service.mjs#L503)。提交检查点不释放锁 | 启动失败即释放；运行中第二个写入者不能接管，其他连接也不能用这个库查看实况 |
+| `actors/<角色 ID>/state/writer.sqlite` | [`acquireArchiveWriter`](../../packages/ema/src/archive-writer.ts) 在读取检查点前取得独占锁，直至[现场关闭](../../packages/ema/runtime/actor/service.mjs#L507)。提交检查点不释放锁 | 启动失败即释放；运行中第二个写入者不能接管，其他连接也不能用这个库查看实况 |
 
 `.actor-turn.sqlite` 只用于互斥；`writer.sqlite` 还负责[恢复现场](storage.md#世界与适配器)，采用[独占模式和 `synchronous=FULL`](../../packages/ema/src/archive-writer.ts#L85)，每次[原子更新](../../packages/ema/src/archive-writer.ts#L113) `checkpoint` 的唯一一行。关闭连接或进程退出会释放锁，不要删文件解锁。
 
@@ -75,7 +75,7 @@
 
 **先查旧答复，再认领编号。** 取消息对的 [`ActorStore.pair`](../../packages/ema/src/actor-store.ts) 和认领编号的 [`ActorStore.claim`](../../packages/ema/src/actor-store.ts) 共用 [`ActorStore.turn`](../../packages/ema/src/actor-store.ts)。发送时，两步在[同一事务](../../packages/use-ema/tests/turn-receipts.spec.ts#L113)里完成。只有认领成功的一方执行，不持锁等待模型。[私聊成功](../../packages/use-ema/src/studio-chat.ts#L199)时，来信、答复（可为空）、游标和 `done` 在同一事务内生效。认领后若进程中断，模型或平台可能已处理请求，不能据此重发。
 
-[断线回查](actor.md#中断与恢复)只读不认领。回执、消息对和工坊需要的对话记录都来自[同一份快照](../../packages/ema/src/actor-store.ts#L487)。重置不会把旧答复接到新对话里。旧档已有[相邻的来信和答复](../../packages/use-ema/src/module.ts#L638)时，即使回执仍为 `claimed` 也可恢复。
+[断线回查](actor.md#中断与恢复)只读不认领。回执、消息对和工坊需要的对话记录都来自[同一份快照](../../packages/ema/src/actor-store.ts#L487)。重置不会把旧答复接到新对话里。旧档已有[相邻的来信和答复](../../packages/use-ema/src/module.ts#L637)时，即使回执仍为 `claimed` 也可恢复。
 
 - **重置后**，[`ActorStore.reset`](../../packages/ema/src/actor-store.ts) 将 `claimed` 改为 `failed`。`done` 对应的消息对已清除时返回 `retired`。保留凭据的编号仍能防重，只有消息、没有凭据的旧对话不能。
 - **只有认领记录时**，本进程仍在执行或认领未满 150 秒，查询返回 `working`；否则返回 `uncertain`。这不是清理期限。[失败或结果未明](../../packages/use-ema/tests/turn-receipts.spec.ts)都不自动重试。
@@ -88,7 +88,7 @@
 | 位置 | 谁在何时写入 | 恢复边界 |
 | --- | --- | --- |
 | `owner.json`、`spaces/<摘要>/grant.json` | 分别保存实例与启用状态、角色路径与现场来源。首次托管时[一同发布](../../packages/use-ema/src/services/actor-host.ts#L195)，此后启停只更新 `owner.json` | 路径、项目或实例不匹配时不接入 |
-| `state/writer.sqlite` | [`ActorRuntime.persist`](../../packages/ema/runtime/actor/service.mjs) 将物理状态、书签、角色状态和下次行动时间存为同一个检查点 | 恢复[一天内最近四条已展示的台词和上次床边动作](../../packages/ema/runtime/actor/service.mjs#L115)。有轨迹却缺检查点时[拒绝启动](../../packages/ema/runtime/actor/service.mjs#L42) |
+| `state/writer.sqlite` | [`ActorRuntime.persist`](../../packages/ema/runtime/actor/service.mjs) 将物理状态、书签、角色状态和下次行动时间存为同一个检查点 | 恢复[一天内最近四条已展示的台词和上次床边动作](../../packages/ema/runtime/actor/service.mjs#L116)。有轨迹却缺检查点时[拒绝启动](../../packages/ema/runtime/actor/service.mjs#L43) |
 | `state/trajectory.sqlite` | [`Journal`](../../packages/ema/runtime/actor/journal.mjs) 在 `rounds` 里按步记行动，`execution` 只存本步回执；Room 的 `plan_receipts` [按票据去重](../../packages/ema/runtime/actor/journal.mjs#L370) | 不同票同秒送达也分开记，同一张票重传仍是一条。[无票旧档](migration.md#旧会话与回执)保留原规则。打开及运行中按 30 天清理 |
 | `outside-grant.json`、`spaces/<摘要>/shared-access.json` | 前者只在[接管旧实例](../../packages/use-ema/scripts/adopt-resident.mjs#L98)时可带入已有外部联系授权；后者由[共享访问检查](../../packages/ema/src/channel.ts#L75)读取 | 运行时不因收到来信就签发授权 |
 | `spaces/<摘要>/shared-moments.json` | 角色[记下邀请、时段或回应](world.md#qq-来信与主动联系)后[加锁、复验授权再替换](../../packages/ema/src/cognition/shared-moments.ts#L155)，最多 12 组，每组至多 6 次状态 | [`sharedRecall`](../../packages/ema/src/cognition/shared-moments.ts) 只看最近 7 天有更新的记录，一次最多取 3 组 |
@@ -96,9 +96,9 @@
 
 **书签与书分开。** HD0 [随现场保存](../../packages/ema/runtime/hd0/scene.mjs#L109)版本、阅读位置、行内进度和页末状态。纸书的书签归 `habitat.marks`，电子书按版本记入 `bookmarks`，不存章节正文。只有[旧检查点缺少书签字段](../../packages/ema/runtime/hd0/scene.mjs#L81)时才读 `state/reader/marks.json`。恢复时若[章节打不开或版本变化](../../packages/ema/runtime/hd0/scene.mjs#L90)，保留原位，不把旧进度套在新版上。
 
-**观察按轮记，行动按步记。** 推理前，[同一次写入](../../packages/ema/runtime/actor/journal.mjs#L417)为首步分配编号，记下观察和召回。各步的 `turn` 指向首行，不复制观察。宿主在[保存现场后记录动作的开始或即时结果](../../packages/ema/runtime/actor/service.mjs#L178)。收尾时，[一次事务](../../packages/ema/runtime/actor/journal.mjs#L143)写入各步共同的任务结局。重启时未收尾的任务记为中断；已开始的家务仍按[原动作编号和起止时间](../../packages/ema/runtime/tests/memory-trajectory.check.mjs#L95)接收一次终态。
+**观察按轮记，行动按步记。** 推理前，[同一次写入](../../packages/ema/runtime/actor/journal.mjs#L417)为首步分配编号，记下观察和召回。各步的 `turn` 指向首行，不复制观察。宿主在[保存现场后记录动作的开始或即时结果](../../packages/ema/runtime/actor/service.mjs#L179)。收尾时，[一次事务](../../packages/ema/runtime/actor/journal.mjs#L143)写入各步共同的任务结局。重启时未收尾的任务记为中断；已开始的家务仍按[原动作编号和起止时间](../../packages/ema/runtime/tests/memory-trajectory.check.mjs#L95)接收一次终态。
 
-`writer.sqlite` 和 `trajectory.sqlite` 没有跨库事务。动作完成时若轨迹库被占用，[原记录仍是「已开始」](../../packages/ema/runtime/actor/journal.mjs#L374)。下次发布或重启只补记结果，不重做动作。依据是检查点里的[最后一次回执](../../packages/ema/runtime/actor/service.mjs#L180) `dwelling.last`。缺少回执的结果保留未知；只有读取旧格式时，才按[旧档的前后状态](../../packages/ema/runtime/tests/memory-continuous.check.mjs#L45)核实行动。
+`writer.sqlite` 和 `trajectory.sqlite` 没有跨库事务。动作完成时若轨迹库被占用，[原记录仍是「已开始」](../../packages/ema/runtime/actor/journal.mjs#L374)。下次发布或重启只补记结果，不重做动作。依据是检查点里的[最后一次回执](../../packages/ema/runtime/actor/service.mjs#L181) `dwelling.last`。缺少回执的结果保留未知；只有读取旧格式时，才按[旧档的前后状态](../../packages/ema/runtime/tests/memory-continuous.check.mjs#L45)核实行动。
 
 **历史来自回执，当前状态来自正在运行的现场。** 宿主[核对角色和授权](../../packages/use-ema/src/services/actor-host.ts#L138)，从[只读轨迹库](../../packages/ema/runtime/actor/journal.mjs#L82)取最近 72 小时内已知的结果。写入尚未提交时[只看到此前已提交的行](../../packages/ema/runtime/tests/memory-continuous.check.mjs#L261)；遇到独占锁不等解锁。暂停后，先[以只读方式核对检查点](../../packages/ema/src/archive-writer.ts#L64)，来源与授权一致才能取历史；[当前状态](../../packages/ema/runtime/actor/managed.mjs#L82)和设备权限不从旧档恢复。历史和实况不再另写 `episodes.json` 或 `experience.json`。见[记忆的覆盖范围](memory.md#当前覆盖)。
 
@@ -114,7 +114,7 @@
 | `qqbot-world.sqlite` | [`SqliteWorldStore`](../../packages/ema/src/worlds/sqlite-store.ts) 存消息、回复窗口、观察与每日额度。写入时清同频道过期窗口及超过 24 小时的观察记录，不按此期限删消息 |
 | `web-world.sqlite` | [Web 聊天室](world.md#世界与适配器)保留消息和事件。工坊与 Room 新私聊不再写副本；[旧索引仍可查](../../packages/ema-world-web/tests/web-world.spec.ts#L739)，升级不回收这部分空间。[`WebWorldStorage.deleteSession`](../../packages/ema-world-web/src/web-storage.ts) 只删会话，不删事件和索引 |
 | `bilibili-world.sqlite` | [`BilibiliSocialStore`](../../packages/ema-world-bilibili/src/world-social-store.ts) 存社交内容与已见事件；内存去重上限不限制磁盘占用 |
-| 登录与连接 | QQ 密钥可由 `app_secret_file` 指定，也可能[直接写在插件配置里](../../packages/use-ema/src/routes/world-budget.ts#L390)。B 站的 [`bilibili-profile/`](../../packages/ema-world-bilibili/src/index.ts#L78)、[登录文件](../../packages/ema-world-bilibili/src/world-auth-media.ts#L184) `bilibili-cookies.json`、`bilibili-storage-state.json` 和二维码与社交库分开。不要公开这些文件 |
+| 登录与连接 | QQ 密钥可由 `app_secret_file` 指定，也可能[直接写在插件配置里](../../packages/use-ema/src/routes/world-budget.ts#L387)。B 站的 [`bilibili-profile/`](../../packages/ema-world-bilibili/src/index.ts#L78)、[登录文件](../../packages/ema-world-bilibili/src/world-auth-media.ts#L184) `bilibili-cookies.json`、`bilibili-storage-state.json` 和二维码与社交库分开。不要公开这些文件 |
 | `media-scratchpad/`、`surf-cache/` | [`EmaMediaScratchpad.prune`](../../packages/ema/src/media-scratchpad.ts) 保存时默认按最后访问时间（7 天）和容量（500 MiB）清理 `index.sqlite` 索引的 `orig/` 和 `preview/`，保护当前项。[浏览图片](../../packages/ema/src/activities/surf-feeds.ts#L501)另按内容去重，单张限 5 MiB，无同等总限额 |
 | `real-world/settings.json`、VRC | 现实适配器[覆盖保存设置](../../packages/ema-real-world/src/broker.ts#L100)。[`VrcWorld`](../../packages/ema/src/worlds/vrc.ts) 的连接状态不证明聊天已归档 |
 

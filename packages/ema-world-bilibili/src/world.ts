@@ -22,16 +22,12 @@ import {
   type BilibiliBrowseFeedOptions,
   type BilibiliBrowseFeedResult,
   type BilibiliLoginOptions,
-  type BilibiliPublishDynamicResult,
 } from "./login.js";
 import type { BilibiliInspectResult, BilibiliMediaSenseResult } from "./media-sense.js";
 import {
   type BilibiliChannel,
-  type BilibiliCommentSendOptions,
   type BilibiliContentFilterConfig,
-  type BilibiliDanmakuSendOptions,
   type BilibiliDispatchRecord,
-  type BilibiliDmSendOptions,
   type BilibiliLiveRawEvent,
   type BilibiliRateLimitConfig,
   type BilibiliWorldOptions,
@@ -39,9 +35,6 @@ import {
   type EmaChannelItem,
   type EmaNode,
   type EmaTemporalEnvelope,
-  type ThankGiftOptions,
-  type ThankGuardOptions,
-  type ThankSuperChatOptions,
 } from "./types.js";
 import { checkBilibiliContentFilter } from "./filter.js";
 import { getBilibiliActionDoc, listBilibiliActions } from "./world-action-docs.js";
@@ -51,15 +44,9 @@ import {
   type BilibiliBudgetRuntimeOptions,
   type BilibiliMediaSource,
 } from "./world-auth-media.js";
-import {
-  BilibiliRateLimiter,
-  formatBilibiliThankGift,
-  formatBilibiliThankGuard,
-  formatBilibiliThankSuperChat,
-  normalizeBilibiliPartTarget,
-} from "./world-guards.js";
+import { BilibiliRateLimiter, normalizeBilibiliPartTarget } from "./world-guards.js";
 import { BilibiliInboundIngestor } from "./world-ingest.js";
-import { dispatchBilibiliInteraction } from "./world-outbound.js";
+import { dispatchBilibiliInteraction, type BilibiliSenders } from "./world-outbound.js";
 import { createBilibiliRouteHandler } from "./world-routes.js";
 import { BilibiliSocialStore } from "./world-social-store.js";
 
@@ -79,25 +66,7 @@ export class BilibiliWorld extends EmaWorld {
   private commentPollInterval: number;
   private dmPollInterval: number;
 
-  private danmakuSender: (
-    roomId: string,
-    message: string,
-    options?: BilibiliDanmakuSendOptions,
-  ) => Promise<void> | void;
-  private commentSender: (
-    targetId: string,
-    message: string,
-    options?: BilibiliCommentSendOptions,
-  ) => Promise<void> | void;
-  private dmSender: (
-    mid: string,
-    message: string,
-    options?: BilibiliDmSendOptions,
-  ) => Promise<void> | void;
-  private dynamicSender: (
-    text: string,
-    options?: Record<string, unknown>,
-  ) => Promise<BilibiliPublishDynamicResult> | void;
+  private readonly senders: BilibiliSenders;
 
   private danmakuSubscriber?: (
     roomId: string,
@@ -105,7 +74,6 @@ export class BilibiliWorld extends EmaWorld {
   ) => Disposable;
   private hasCommentFetcher: boolean;
   private hasDmFetcher: boolean;
-  private commentLikeSender?: (targetId: string, commentId: string) => Promise<void> | void;
 
   private bannedWords: string[];
   private bannedWordAction: "reject" | "mask";
@@ -134,7 +102,7 @@ export class BilibiliWorld extends EmaWorld {
   constructor(options: BilibiliWorldOptions = {}) {
     super();
 
-    this.rooms = (options.rooms ?? ["123456"]).map((r) => r.replace(/^room:/, "").trim());
+    this.rooms = (options.rooms ?? []).map((r) => r.replace(/^room:/, "").trim()).filter(Boolean);
     this.videoTargets = (options.videoTargets ?? []).map((v) => {
       const trimmed = v.trim();
       if (trimmed.startsWith("video:") || trimmed.startsWith("opus:")) return trimmed;
@@ -232,22 +200,24 @@ export class BilibiliWorld extends EmaWorld {
       dynamicMinIntervalMs: options.rateLimits?.dynamicMinIntervalMs ?? 15000,
     };
 
-    this.danmakuSender = options.danmakuSender ?? (() => {});
-    this.commentSender = options.commentSender ?? (() => {});
-    this.dmSender = options.dmSender ?? (() => {});
-    this.dynamicSender =
-      options.dynamicSender ??
-      ((text, opt) =>
-        publishBilibiliDynamic(text, {
-          userDataDir: this.userDataDir,
-          storageStatePath: this.storageStatePath,
-          ...opt,
-        }));
+    this.senders = {
+      danmakuSender: options.danmakuSender,
+      commentSender: options.commentSender,
+      commentLikeSender: options.commentLikeSender,
+      dmSender: options.dmSender,
+      dynamicSender:
+        options.dynamicSender ??
+        ((text, opt) =>
+          publishBilibiliDynamic(text, {
+            userDataDir: this.userDataDir,
+            storageStatePath: this.storageStatePath,
+            ...opt,
+          })),
+    };
 
     this.danmakuSubscriber = options.danmakuSubscriber;
     this.hasCommentFetcher = Boolean(options.commentFetcher);
     this.hasDmFetcher = Boolean(options.dmFetcher);
-    this.commentLikeSender = options.commentLikeSender;
     this.timezone = options.timezone ?? "Asia/Shanghai";
 
     this.rateLimiter = new BilibiliRateLimiter(this.rateLimits);
@@ -546,24 +516,14 @@ export class BilibiliWorld extends EmaWorld {
     this.socialStore.close();
   }
 
-  interact(ctx: EmaCtx, actor: EmaActor, id: Id, ...args: unknown[]): Disposable {
+  interact(ctx: EmaCtx, actor: EmaActor, id: Id, ...args: unknown[]) {
     return dispatchBilibiliInteraction(
       {
         env: this.env,
         ownerUid: this.ownerUid,
-        rooms: this.rooms,
-        videoTargets: this.videoTargets,
-        dmTargets: this.dmTargets,
         dispatchesHistory: this.dispatchesHistory,
-        danmakuSender: this.danmakuSender,
-        commentSender: this.commentSender,
-        dmSender: this.dmSender,
-        dynamicSender: this.dynamicSender,
-        commentLikeSender: this.commentLikeSender,
+        senders: this.senders,
         normalizePartTarget: (raw) => this.normalizePartTarget(raw),
-        formatThankGift: (opts) => this.formatThankGift(opts),
-        formatThankSuperChat: (opts) => this.formatThankSuperChat(opts),
-        formatThankGuard: (opts) => this.formatThankGuard(opts),
         checkContentFilter: (text) => this.checkContentFilter(text),
         checkDanmakuRateLimit: (roomId, now) => this.checkDanmakuRateLimit(roomId, now),
         checkCommentRateLimit: (targetId, now) => this.checkCommentRateLimit(targetId, now),
@@ -576,18 +536,6 @@ export class BilibiliWorld extends EmaWorld {
       id,
       ...args,
     );
-  }
-
-  formatThankGift(opts: ThankGiftOptions): string {
-    return formatBilibiliThankGift(opts);
-  }
-
-  formatThankSuperChat(opts: ThankSuperChatOptions): string {
-    return formatBilibiliThankSuperChat(opts);
-  }
-
-  formatThankGuard(opts: ThankGuardOptions): string {
-    return formatBilibiliThankGuard(opts);
   }
 
   private checkContentFilter(text: string): string {

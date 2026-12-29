@@ -106,8 +106,10 @@ export const createWorld = (deps: {
     transport: "websocket" as const,
     sandbox: false,
   };
+  const bindings = deps.config.world.bindings;
+  const defaultPersona = bindings && Object.hasOwn(bindings, WORLD_ID) && bindings[WORLD_ID]?.trim();
   return createQQBotWorld({
-    config: qqbotCfg,
+    config: defaultPersona ? { ...qqbotCfg, defaultPersona } : qqbotCfg,
     store: deps.store,
     exposeRouterWebhook: true,
     getTtsSynthesizer: deps.getTtsSynthesizer,

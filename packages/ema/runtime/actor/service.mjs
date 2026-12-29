@@ -6,6 +6,7 @@ import { acquireArchiveWriter } from "../../src/archive-writer.ts";
 import { reject } from "../io.mjs";
 import { retireShelf } from "./reading-awareness.mjs";
 import { worldCheckpoint } from "../hd0/checkpoint.mjs";
+import { busy as deviceBusy } from "../hd0/device.mjs";
 import { installedLibrary } from "../hd0/reading-habitat.mjs";
 import { FAULTS, Journal, NAME as JOURNAL, continuity, bindMemory } from "./memory.mjs";
 import { Attention, focus } from "./attention.mjs";
@@ -432,9 +433,12 @@ export class ActorRuntime {
   arm() {
     if (!this.fail || this.closed) return;
     const now=this.clock();
-    // An expired device may be available again. Refresh its World projection too.
+    // The active lease masks the next reply's media even without a Room viewer.
+    // A posted receipt, in contrast, needs only a display refresh.
+    const device=this.view.display.home.device;
+    const refresh=deviceBusy(device) ? device.until/1000 : this.#viewers.size ? continuity.displayDeadline(this) : Infinity;
     const wake=this.#active ? Infinity : Math.min(this.attention.next(this,now).at,
-      this.delivery?.at??Infinity,this.#viewers.size ? continuity.displayDeadline(this) : Infinity);
+      this.delivery?.at??Infinity,refresh);
     const next=this.#viewers.size || this.#unsettled ? Math.min(wake,this.emitted+frameInterval) : wake;
     if (next===this.alarm && next!==wake) return;
     clearTimeout(this.timer);

@@ -119,7 +119,7 @@ it("a scoped contact may supply context, never an ACK; no route, text or sender 
   const ctx=tracker.turn(scope,paired);
   const prompt=buildWorldAgentTurnPrompt(batch,Date.now(),{contextLine:ctx.include,pairedConversation:paired});
   expect(prompt).toContain("earlier sample");
-  expect(prompt).not.toContain("热聊跟随消息");
+  expect(prompt).not.toContain("没有重新 @ 你");
   const rows=()=>{const db=new DatabaseSync(join(folder,"inbox.sqlite"),{readOnly:true});
    try{return db.prepare("SELECT * FROM inbox").all();}finally{db.close();}};
   expect(rows()).toMatchObject([{stage:"observed",posted:null,submitted:null}]);
@@ -211,6 +211,7 @@ it("keeps incoming mail visible to the send gate while the actor is handling it"
 });
 
 it("only a new arrival changes the last recipient and interrupts a channel defer",async()=>{
+  const world="other", channelId="room";
   const dataRoot=mkdtempSync(join(tmpdir(),"ema-inbox-route-"));
   const emaConfig=ensureEmaGlobalConfig({dataRoot});
   for(const id of ["old","new"]){
@@ -221,24 +222,24 @@ it("only a new arrival changes the last recipient and interrupts a channel defer
   const mediaScratchpad=new EmaMediaScratchpad({dir:join(dataRoot,"scratchpad")});
   const runtime=createCompanionRuntime({dataRoot,emaConfig,mediaScratchpad});
   const send=(messageId:string,preferredPersonaId:string)=>runtime.dispatchToCompanion({
-    worldId:"qqbot",channelId:route,preferredPersonaId,messageId,senderName:"visitor",content:"hello",
+    worldId:world,channelId,preferredPersonaId,messageId,senderName:"visitor",content:"hello",
     metadata:preferredPersonaId==="new"?{audience:"mention"}:{},
   });
   const inbound=vi.spyOn(claimedWorld,"inbound").mockImplementation(async personaId=>({
     personaId,actorSessionId:"",sessionId:"",replyText:"",toolCallsCount:0,handledByAgent:true as const,
   }));
-  const last=()=>runtime.inputBatcher.latestRecipient("qqbot",route);
+  const last=()=>runtime.inputBatcher.latestRecipient(world,channelId);
   try{
     runtime.start();
     await send("one","old");
     await send("two","new");
-    expect(runtime.checkProactiveOutboundBrake({world:"qqbot",channelId:route}))
+    expect(runtime.checkProactiveOutboundBrake({world,channelId}))
       .toEqual({allow:false,reason:"pending_inbound_on_channel"});
     expect(runtime.deliveryStores.size).toBe(0);
     await runtime.inputBatcher.flush();
     expect(runtime.deliveryStores.size).toBe(2);
     const afterDrain=last();
-    runtime.deferManager.schedule({world:"qqbot",channelId:route,seconds:60});
+    runtime.deferManager.schedule({world,channelId,seconds:60});
     await send("one","old");
     expect([afterDrain,last(),runtime.deferManager.list().length]).toEqual(["new","new",1]);
     expect(runtime.inputBatcher.peekPending()).toEqual([]);

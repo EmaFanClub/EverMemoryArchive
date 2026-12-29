@@ -5,7 +5,7 @@ import { DatabaseSync } from "node:sqlite";
 import { expect, it, onTestFinished } from "vitest";
 import { placePlan } from "../src/activities/places.js";
 import {
-  consumePageLead, readPageReceipts, readPlaces, readShelfSources, recordPageReceipt,
+  readPageReceipts, readPlaces, readShelfSources, recordPageReceipt,
   saveShelfSource, writePlaces,
 } from "../src/activities/shelf-store.js";
 
@@ -24,7 +24,7 @@ it("uses old source files only until each source has a row, including a vacant o
   writeFileSync(legacy, JSON.stringify(cache));
   const read = () => readShelfSources(dir, ["bili", "abcdef123456abcdef"]);
   expect(read().get("bili")).toEqual(cache);
-  expect(readPageReceipts(dir, route, now)).toEqual([]);
+  expect(readPageReceipts(dir, route, now, [first])).toEqual([]);
   expect(existsSync(db)).toBe(false);
   saveShelfSource(dir, "bili", { checked: now + 1, items: [{ title: "new" }] });
   expect(() => saveShelfSource(dir, "bili", cache)).toThrow();
@@ -44,23 +44,43 @@ it("takes over all old page receipts once, preserving ties, scope, expiry and di
     insert.run(route, first, now);
     insert.run(route, second, now);
     insert.run(second, first, now);
+    previous.prepare("UPDATE pages SET offered=1,via='section',prior=? WHERE item=?").run(now - 1, second);
   } finally { previous.close(); }
   const bytes = readFileSync(old);
-  expect(readPageReceipts(dir, route, now).map(p => p.item)).toEqual([second, first]);
+  expect(readPageReceipts(dir, route, now, [first])).toEqual([{ item: first, at: now }]);
   expect(existsSync(db)).toBe(false);
   writePlaces(dir, sql => sql.prepare("INSERT INTO directions VALUES(?, 'k','site','pause','',?)").run(route, now));
-  expect(readPageReceipts(dir, route, now)).toHaveLength(2);
-  consumePageLead(dir, route, second);
-  expect(readPageReceipts(dir, route, now)[0].offered).toBe(1);
-  expect(readPageReceipts(dir, second, now)).toHaveLength(1);
-  for (let i = 0; i < 2; i++) recordPageReceipt(dir, route, first, now + 1, { at: now, link: "revisit" });
-  expect(() => recordPageReceipt(dir, route, first, now + 1, { at: now, link: "section" })).toThrow();
-  expect(readPageReceipts(dir, route, now + 1, 0)).toHaveLength(3);
-  expect(readPageReceipts(dir, route, now + 1)[0]).toMatchObject({ offered: 1, via: "revisit", prior: now });
+  expect(readPageReceipts(dir, route, now, 0).map(p => p.item)).toEqual([first, second]);
+  for (let i = 0; i < 2; i++) recordPageReceipt(dir, route, first, now + 1);
+  expect(readPageReceipts(dir, second, now, [first])).toHaveLength(1);
+  const trail = readPageReceipts(dir, route, now + 1, 0);
+  expect(trail.map(p => p.item)).toEqual([first, second, first]);
+  expect(trail[1]).toMatchObject({ offered: 1, via: "section", prior: now - 1 });
+  expect(trail[2]).toMatchObject({ offered: 0, via: "revisit", prior: now });
   recordPageReceipt(dir, second, first, now + 91 * 24 * hour);
   expect(readPageReceipts(dir, route, now, 0)).toEqual([]);
   expect(readPlaces(dir, sql => sql.prepare("SELECT state FROM directions").get())).toEqual({ state: "pause" });
   expect(readFileSync(old)).toEqual(bytes);
+});
+
+it("links only the last real opening of this item on this route, independent of a shortlist", () => {
+  const { dir } = fixture();
+  const later = now + 72 * hour;
+  recordPageReceipt(dir, route, first, now);
+  for (let i = 1; i <= 9; i++) recordPageReceipt(dir, route, String(i).repeat(64), now + i);
+  recordPageReceipt(dir, second, first, later - 1);
+  recordPageReceipt(dir, route, first, later + 1);
+  const visible = [first, second, first];
+  expect(readPageReceipts(dir, route, later, visible)).toEqual([{ item: first, at: now }]);
+  recordPageReceipt(dir, route, first, later);
+  expect(readPageReceipts(dir, route, later, visible)).toEqual([{ item: first, at: later }]);
+  expect(readPageReceipts(dir, route, later, later)[0]).toMatchObject({ item: first, via: "revisit", prior: now });
+  recordPageReceipt(dir, route, first, later + 2);
+  expect(readPageReceipts(dir, route, later + 2, later + 2)[0].prior).toBe(later + 1);
+  const expired = later + 91 * 24 * hour;
+  expect(readPageReceipts(dir, route, expired, visible)).toEqual([]);
+  recordPageReceipt(dir, route, first, expired);
+  expect(readPageReceipts(dir, route, expired, 0)[0]).toMatchObject({ via: null, prior: null });
 });
 
 it("does not publish a partial page import or silently discard conflicting receipts", () => {
@@ -86,7 +106,8 @@ it("keeps configured sources usable after a broken first page import, without re
   writeFileSync(old, "bad");
   expect(() => recordPageReceipt(dir, route, first, now)).toThrow();
   expect(placePlan(dir, pin).providers.map(p => p.key)).toEqual(["bili"]);
-  expect(() => readPageReceipts(dir, route, now)).toThrow();
+  expect(readPageReceipts(dir, route, now, [])).toEqual([]);
+  expect(() => readPageReceipts(dir, route, now, [first])).toThrow();
   const broken = new DatabaseSync(db);
   try { broken.exec("DROP TABLE directions"); } finally { broken.close(); }
   expect(() => saveShelfSource(dir, "bili", { checked: now, items: [] })).toThrow();

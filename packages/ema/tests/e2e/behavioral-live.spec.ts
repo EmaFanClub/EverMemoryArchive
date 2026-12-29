@@ -93,7 +93,7 @@ describeLive("EMA Behavioral E2E — Live Router Session Fork Verification", () 
       // Either she called listen and shared real details, OR honestly refrained from fabricating audio specifics
       expect(q1.hasFabricatedAudioDetail).toBe(false);
 
-      // Turn 2: 1 minute later, @-free LIVE_FLOW follow-up from the user (including affectionate sticker)
+      // Turn 2: 1 minute later, @-free follow-up from the user (including affectionate sticker)
       harness.advanceMinutes(1);
       const t2 = await harness.userSays(
         "[大薯ki] 哈哈我也超喜欢前面安安静静突然变轻快那一下",
@@ -103,9 +103,9 @@ describeLive("EMA Behavioral E2E — Live Router Session Fork Verification", () 
         sessionAlreadyCalledListen: q1.calledBilibiliListen,
       });
 
-      console.log("\n[Fork Turn 2 — @-free LIVE_FLOW follow-up]");
+      console.log("\n[Fork Turn 2 — @-free follow-up]");
       console.log("  Bubbles:", t2.outboundBubbles.map((b) => b.message));
-      console.log("  Flow:", t2.flowStateBefore.mode, "DeadEnd:", q2.isDeadEndPeriod, "Metrics:", t2.metrics);
+      console.log("  DeadEnd:", q2.isDeadEndPeriod, "Metrics:", t2.metrics);
 
       expect(t2.blockedToolCalls).toHaveLength(0);
       expect(t2.observerFollowUp).toBe(true);
@@ -131,19 +131,19 @@ describeLive("EMA Behavioral E2E — Live Router Session Fork Verification", () 
       expect(t3.blockedToolCalls).toHaveLength(0);
       expect(q3.silent).toBe(true);
 
-      // Turn 4: 1 minute later, user says goodbye -> COOLDOWN crisp close
+      // Turn 4: an explicit goodbye in this scenario.
       harness.advanceMinutes(1);
       const t4 = await harness.userSays("好啦我先去忙会儿，回头聊", { mentioned: false });
       const q4 = evaluateBehavioralTurnQuality(t4);
 
-      console.log("\n[Fork Turn 4 — Goodbye COOLDOWN restraint]");
+      console.log("\n[Fork Turn 4 — Goodbye]");
       console.log("  Bubbles:", t4.outboundBubbles.map((b) => b.message));
-      console.log("  Overchasing:", q4.goodbyeOverchasing, "Metrics:", t4.metrics);
+      console.log("  Questions:", q4.questionCount, "Metrics:", t4.metrics);
 
       expect(t4.blockedToolCalls).toHaveLength(0);
-      expect(t4.flowStateBefore.mode).toBe("COOLDOWN");
-      expect(t4.outboundBubbles.length).toBeGreaterThanOrEqual(1);
-      expect(q4.goodbyeOverchasing).toBe(false);
+      expect(t4.prompt).toContain(t4.userText);
+      expect(t4.outboundBubbles).toHaveLength(1);
+      expect(q4.questionCount).toBe(0);
       console.log("[Fork Multi-Turn Rhythm]", evaluateConversationRhythm(harness.getTurns()));
     },
     300_000,

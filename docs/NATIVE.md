@@ -16,8 +16,8 @@ memory = "actor"
 
 | 值 | 作用 |
 | --- | --- |
-| `dialogue = "assisted"`（默认） | 保留旧示例、输出格式和节奏指导。 |
-| `dialogue = "native"` | 保留身份、情感特质、TOML 语气与边界、记忆索引和回源方式。移除脚本示例、强制内心独白格式、气泡数量建议和对热聊程度的猜测。 |
+| `dialogue = "assisted"`（默认） | 角色说明里保留语气、习惯和示例。 |
+| `dialogue = "native"` | 使用精简的身份、语气和边界说明，不带脚本示例。两种模式都呈现来信、发信人与时间，不替她判断话题是否结束。 |
 | `memory = "standard"`（默认） | [默认记忆](reference/memory.md#替换角色记忆)仍接续近期对话、整理场景和压缩索引，不另请模型选取原话。 |
 | `memory = "actor"` | 明确绑定 `[model.personas.example]` 或 `[model]` 的 provider/model_id；增量整理 low，深度整理 high。未配置模型时拒绝启动这套配置。Penguin 默认项目可用[微做梦](reference/memory.md#微做梦)找回原话：文字来信有近 30 天的候选时当轮选取，只有更早的候选时交谈提交后再选。观察接单时，注意力选中的现场变化也可触发一次后台选取。共用同一已定价模型，不带工具，按实际用量单列为 `memory_recall`。 |
 
@@ -95,13 +95,12 @@ public_shelf = true
 sticker_drawer = true
 
 [activities.personas.example.interests]
-topics = []
 bilibili_enabled = true
 rss_feeds = ["https://www.gcores.com/rss", "https://sspai.com/feed"]
 ```
 
-- `public_shelf` 允许[从公开来源发现和翻阅摘录](reference/world.md#公共书架)。自主活动开启时，角色在无人交谈的常规观察中也能选页。World 先给现有标题，后台按需刷新来源；没有缓存时，第一轮可能没有可读的选项。
-- 使用 `native` 对话时，绑定世界、频道的普通来信也能带出同一书架。阅读不要求 `initiative = "outgoing"`，也不授予主动发信权。`ema world get "/world/personal/discoveries?persona=example&q=关键词"` 只查缓存，不刷新、不记翻阅。
+- `public_shelf` 允许[发现和翻阅公开摘录](reference/world.md#公共书架)。在线伙伴可在常规观察时自己翻阅。绑定频道收到普通来信时，`assisted` 和 `native` 都可用，不要求主动发信权。World 先给已有标题，后台按需刷新；第一次可能没有内容。查询或修改去处设置不会触发刷新。
+- `ema world get "/world/personal/discoveries?persona=example&q=关键词&offset=0"` 在缓存的来源、标题、摘录中查找。`count` 是匹配总数，最多返回 24 条，下一页用 `offset=24`。查询不刷新、不算她读过。
 - `sticker_drawer` 允许查询公共表情，不自动推荐或导入。可在世界数据目录的 `public-reactions/` 安装 Microsoft Fluent Emoji 子集（[来源与 MIT 许可](https://github.com/microsoft/fluentui-emoji)），包含 LICENSE、PNG 和 index.json；索引字段为 repository（microsoft/fluentui-emoji）、items（name、file 为 40 位小写 Git 哈希加 .png、sha256）。用 `ema world get "/world/personal/reactions?persona=example&q=smile&offset=0"` 查找。
   个人图库 `stickers/` 独立保存。用 `ema sticker save` 收藏、标注后，可用 `ema sticker ls --tag` 查找。关闭公共表情不会删除已有收藏。
 

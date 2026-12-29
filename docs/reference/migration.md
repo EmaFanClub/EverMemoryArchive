@@ -14,7 +14,7 @@
 
 Penguin 宿主内的 [`ActorHost`](../../packages/use-ema/src/services/actor-host.ts) 接管角色启停，不再加载 Life。[打开伙伴管理](../../packages/use-ema/src/services/companion-settings.ts#L111)或用 `penguin ema setup actor <id>` 查询，都不会接管旧档。已发布但从未托管的伙伴，只有在[没有旧运行档和旧授权](../../packages/use-ema/src/services/actor-host.ts#L170)时，管理员才能在[工坊](boot.md#工坊里的对话)点「启动」首次开通。
 
-- **本地存档。** 新实例使用 `actors/`。已绑定的旧实例可能[沿用原目录](storage.md#旧档和开发输出)，因为授权绑定了绝对路径。[`ActorRuntime.restore`](../../packages/ema/runtime/actor/service.mjs#L110) 可从旧检查点接续未过期的牵挂。中断的设备操作按[提交阶段](storage.md#世界与适配器)恢复，不补发旧草稿。
+- **本地存档。** 新实例使用 `actors/`。已绑定的旧实例可能[沿用原目录](storage.md#旧档和开发输出)，因为授权绑定了绝对路径。[`ActorRuntime.restore`](../../packages/ema/runtime/actor/service.mjs#L111) 可从旧检查点接续未过期的牵挂。中断的设备操作按[提交阶段](storage.md#世界与适配器)恢复，不补发旧草稿。
 - **自主活动。** 宿主只让[已登记且启用的角色](../../packages/use-ema/src/services/actor-host.ts#L251)恢复运行。旧档中因单次费用高于预估而留下的 `prevent` 不代表用户暂停。[恢复时沿用角色自己的观察时间和账本](../../packages/ema/runtime/tests/lifecycle.check.mjs#L62)，余额不足仍要等到续额；不重放上一次请求。
 - **远端配对。** 同步升级本机 `ema-world-room` 和原主机的 `use-ema`，按[配对说明](../../packages/ema-world-room/README.md)核对启动记录。[远端 Room](boot.md#打开与关闭房间) 沿用 `books.sock` 订阅实况，不按名字寻找本地角色。
 
@@ -61,7 +61,7 @@ Penguin 宿主内的 [`ActorHost`](../../packages/use-ema/src/services/actor-hos
 
 新场景按[完整会话和首末位置](../../packages/ema/src/dreaming/micro-dream.ts#L126)编号。旧版整理中断留下的原文，只有逐条核对会话、位置和[原话](../../packages/ema/src/compaction/archive-store.ts#L90)后，才能沿用旧编号补全索引。
 
-**公共书架。** `places.sqlite` 按来源接管缓存。只有尚未接管的来源才读[旧 `public-shelf-<key>.json`](../../packages/ema/src/activities/shelf-store.ts#L56)。[首次写翻阅记录](../../packages/ema/src/activities/shelf-store.ts#L94)时，在同一事务内导入 `reading.sqlite`。缓存过期或记录清理后，都不从旧件补回。
+**公共书架。** `places.sqlite` 按来源接管缓存。只有尚未接管的来源才读[旧 `public-shelf-<key>.json`](../../packages/ema/src/activities/shelf-store.ts#L56)。[首次写翻阅记录](../../packages/ema/src/activities/shelf-store.ts#L93)时，在同一事务内导入 `reading.sqlite`。缓存过期或记录清理后，都不从旧件补回。
 
 ## 适配器与 SDK
 
@@ -70,6 +70,12 @@ Penguin 宿主内的 [`ActorHost`](../../packages/use-ema/src/services/actor-hos
 WorldHub 不再自建输入队列。托管角色使用宿主的 [`CompanionRuntime`](../../packages/use-ema/src/services/companion-runtime.ts)；独立使用 SDK 时，如需本地收集事件，须显式传入 `ctx.inputBatcher`。未指定存储时不再读写旧原型目录。
 
 [`openQueue`](../../packages/ema/src/input-batcher.ts) 在打开旧队列时用一个事务把 `input_queue` 的单一消息号主键改成 `(id, world)`，保留原顺序、时间和已有的来信凭据。重启后按[交接状态](storage.md#世界与适配器)恢复，不重排可能已经发言的批次。旧版已忽略的同号来信无法靠迁移找回。
+
+**书架。** 用 [`readDiscoveryShelf`](../../packages/ema/src/activities/discovery.ts#L109) 查缓存；`DiscoveryShelf.read` 返回 `{ cards, guidance }`，不再提供 `chooseDiscoveries`。调用 [`readPageReceipts`](../../packages/ema/src/activities/shelf-store.ts#L120)时，第四个参数传起始时间或待查的内容标识数组。`recordPageReceipt` 只传角色目录、浏览范围、内容标识和打开时间，由存储核对前一次打开。
+
+**对话。** 构造来信时不再传 `flowState` 或维护 `EmaConversationFlowTracker`，[提供原消息与时间](../../packages/ema/src/prompts/world-turn.ts#L71)即可。
+
+**B 站直播。** [订阅时指定房间](../../packages/ema-world-bilibili/src/world.ts#L105)。收到礼物、醒目留言或大航海事件后，若要致谢，用 [`danmaku.send`](../../packages/ema-world-bilibili/src/world-action-docs.ts#L61) 明确给出房间 `roomId` 和正文 `message`。原 `danmaku.thank_*` 和对应短名不再可用。
 
 ## 兼容路径的删除条件
 

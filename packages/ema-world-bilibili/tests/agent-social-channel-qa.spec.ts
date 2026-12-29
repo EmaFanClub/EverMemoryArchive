@@ -387,9 +387,8 @@ describe("RFC-0002 Design QA - Agent Cognition, Multi-Channel Navigation & Actio
       expect(actionMap.has("comment.like")).toBe(true);
       expect(actionMap.has("danmaku.send")).toBe(true);
       expect(actionMap.has("dm.send")).toBe(true);
-      expect(actionMap.has("danmaku.thank_gift")).toBe(true);
-      expect(actionMap.has("danmaku.thank_superchat")).toBe(true);
-      expect(actionMap.has("danmaku.thank_guard")).toBe(true);
+      expect(actionMap.get("danmaku.send")!.parameters.roomId.required).toBe(true);
+      expect(actionMap.get("danmaku.send")!.parameters.message.required).toBe(true);
 
       // Agent inspects schema for comment.reply
       const replyDoc = actionMap.get("comment.reply")!;
@@ -452,15 +451,10 @@ describe("RFC-0002 Design QA - Agent Cognition, Multi-Channel Navigation & Actio
       expect(capturedOutbound.likes.length).toBe(1);
       expect(capturedOutbound.likes[0].commentId).toBe("comment-fan-star");
 
-      // --- Scenario C: Agent broadcasts thank-you danmaku for gift ---
-      world.interact(ctx, companionActor, "danmaku.thank_gift", {
-        roomId: "123456",
-        uname: "夜神月",
-        giftName: "小电视飞船",
-        num: 1,
-      });
-      expect(capturedOutbound.danmaku.length).toBe(1);
-      expect(capturedOutbound.danmaku[0].message).toContain("感谢 夜神月 赠送的 小电视飞船");
+      // --- Scenario C: The agent chooses if and how to respond to a gift ---
+      const message = "小电视刚好赶上这一段！";
+      world.interact(ctx, companionActor, "danmaku.send", { roomId: "123456", message });
+      expect(capturedOutbound.danmaku).toEqual([{ roomId: "123456", message }]);
 
       // --- Scenario D: Agent publishes companion milestone dynamic ---
       world.interact(ctx, companionActor, "post.publish", {
@@ -490,6 +484,8 @@ describe("RFC-0002 Design QA - Agent Cognition, Multi-Channel Navigation & Actio
         dbPath,
         rooms: ["123456"],
         rateLimits: { danmakuMinIntervalMs: 3000 },
+        danmakuSender: () => {},
+        dynamicSender: () => {},
         passive: true,
         env: mockEnv,
       });

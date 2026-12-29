@@ -64,5 +64,12 @@ export async function useMedium(directory:string,source:string,session:{
      !Number.isSafeInteger(view.begin)||!Number.isSafeInteger(view.until)||view.until<=Date.now()||
      typeof ack.delay!=="number"||!Number.isSafeInteger(ack.delay)||ack.delay<0||ack.delay>3000)
     throw Error("Device unavailable");
-  return {begin:view.begin,delay:ack.delay};
+  // Only the same live owner and token can release an unfinished attempt.
+  // A lost connection leaves the bounded World lease to expire; never retry.
+  const cancel=async()=>{
+    try {
+      if(owner()===peer) await peer.world({op:"world.device",session:{...session,phase:"cancelled"}});
+    } catch { /* The original transport result is authoritative. */ }
+  };
+  return {begin:view.begin,delay:ack.delay,cancel};
 }

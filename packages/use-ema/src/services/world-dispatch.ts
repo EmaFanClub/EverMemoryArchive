@@ -5,7 +5,6 @@ import { resolveActorContext, type ActorContext, type ActorOptions } from "./act
 export { computeAgentsStylePrefixHash } from "./actor-context.js";
 import * as path from "node:path";
 import {
-  EmaConversationFlowTracker,
   worldSpeaker,
   receivePlaceGuidance,
   dialogueForRoute,
@@ -22,8 +21,6 @@ import { recordSessionBudgetSpend } from "./budget-ledger.js";
 import {
   enqueueCompanionTurn, recordWorldPost, chatStore, type PersonaChatMessage,
 } from "./chat-session.js";
-
-export const sharedConversationFlowTracker = new EmaConversationFlowTracker();
 
 export { buildWorldAgentTurnPrompt, buildWorldDeferElapsedPrompt };
 
@@ -84,10 +81,7 @@ async function worldTurn(ctx: ActorContext, meta: Observation, turn: {
           return response;
         }, { world, channel, messages }, post => {
           const sentAtMs = Date.now();
-          if (!posted) {
-            turn.inboundStage?.("posted");
-            sharedConversationFlowTracker.recordCompanionTurn({ world, channelId: channel, nowMs: sentAtMs });
-          }
+          if (!posted) turn.inboundStage?.("posted");
           replyText += (posted ? "\n" : "") + post.text;
           posted++;
           // An archive failure must stop further sends, not turn an actual ACK
@@ -221,14 +215,6 @@ async function inbound(
     }
   }
 
-  const joinedUserText = effectiveBatch.map((m) => m.content || "").join(" ").trim();
-  const flowState = sharedConversationFlowTracker.recordUserTurn({
-    world: primaryWorld,
-    channelId: primaryChannel,
-    text: joinedUserText,
-    nowMs,
-  });
-
   const normalizedBatch: ReadonlyArray<EmaInput> = effectiveBatch.map((item) => {
     const name = worldSpeaker(item.world, item.partId, item.sender.id, item.sender.name);
     return name === item.sender.name ? item : { ...item, sender: { ...item.sender, name } };
@@ -255,7 +241,6 @@ async function inbound(
     pairedConversation:!!cue,contextLine:context?.include,
     placeReceipts,
     inlineImagesCount: inlineImageUrls.length,
-    flowState,
   });
 
   const contact = options?.responses?.begin(ctx.safeId, batch, () => options?.inboundStage?.("phone"));
@@ -263,7 +248,7 @@ async function inbound(
     world: primaryWorld, channel: primaryChannel, kind: "chat",
     received: normalizedBatch.length, shown: 0, preview: false,
   }, {
-    discover: route.publicShelf && current.eligible && route.dialogue === "native" && !placeReceipts.length,
+    discover: route.publicShelf && current.eligible && !placeReceipts.length,
     shared, prompt: prompt + cue + (shared?.hint ?? "") + (contact?.hint ?? ""),
     canReply: contact?.canReply !== false,
     batch: normalizedBatch, original: batch, images: inlineImageUrls,

@@ -103,6 +103,7 @@ it.each([
   const binding = qq.start({ router });
   router.serve("/world/pending", () => ({ pendingInbound: [] }));
   try {
+    qq.injectGroupMessage({ channelId: channel, content: "test", mentioned: true });
     const send: Speak = (messages, check) => postWorldMessages(async (path, init) => {
       check();
       return (await router.app.request(path, init)).json();

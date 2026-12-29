@@ -11,7 +11,7 @@ import {
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { DatabaseSync } from "node:sqlite";
-import { ActorStore, ACTOR_STORE_FILE } from "@prism-shadow/EverMemoryArchive";
+import { ActorStore, ACTOR_STORE_FILE, readingRoute, recordPageReceipt } from "@prism-shadow/EverMemoryArchive";
 import { getTrajectory } from "../src/services/trajectory.js";
 import { decodeAttempts, noteTurn, type TurnMeta } from "../src/services/trajectory-store.js";
 import { handleWorkbenchRequest } from "../src/module.js";
@@ -202,6 +202,34 @@ describe("ordinary-user trajectory", () => {
     expect(readFileSync(join(d, "trajectory.sqlite")).includes(Buffer.from(marker))).toBe(false);
     expect(r.weeks.at(-1)?.totals.initiative).toBe(0);
     expect(r.weeks.at(-1)?.actorDays).toBe(0);
+  });
+  it("counts a recorded repeat across the chart boundary, not a same-day repeat or another route", () => {
+    const d = dir(), item = "a".repeat(64), route = readingRoute(pin);
+    const first = at - 85 * day;
+    recordPageReceipt(d, route, item, first);
+    recordPageReceipt(d, readingRoute({ ...pin, scope: "other" }), item, at - day);
+    recordPageReceipt(d, route, item, at - 1000);
+    recordPageReceipt(d, route, item, at);
+    const result = getTrajectory(d, id, pin, 12, at);
+    expect(result.weeks.at(-1)).toMatchObject({ page: 2, related: 0, returned: 1 });
+    expect(result.events).toEqual([
+      { kind: "page", at, result: "recorded", via: "revisit", fromPage: at - 1000 },
+      { kind: "page", at: at - 1000, result: "recorded", via: "revisit", fromPage: first, previous: first },
+    ]);
+  });
+  it("keeps old page links readable without counting different items as repeat visits", () => {
+    const d = dir(), route = readingRoute(pin);
+    db(d, "reading", `CREATE TABLE pages(route TEXT,item TEXT,at INTEGER,offered INTEGER,via TEXT,prior INTEGER);
+      INSERT INTO pages VALUES
+        ('${route}','${"a".repeat(64)}',${at - day},1,NULL,NULL),
+        ('${route}','${"b".repeat(64)}',${at - 1},1,'section',${at - day}),
+        ('${route}','${"c".repeat(64)}',${at},1,'byline',${at - day});`);
+    const result = getTrajectory(d, id, pin, 4, at);
+    expect(result.weeks.at(-1)).toMatchObject({ page: 3, related: 2, returned: 0 });
+    expect(result.events.slice(0, 2)).toMatchObject([
+      { via: "byline", fromPage: at - day }, { via: "section", fromPage: at - day },
+    ]);
+    expect(readdirSync(d)).toEqual(["reading.sqlite"]);
   });
   it("reports a real cross-day revisit, not two hits on one day or a manual test", () => {
     const d = dir();

@@ -10,7 +10,7 @@ import { boundActor, contactFor } from "./shared-turn.js";
 import { sanitizeSingleLineText } from "./persona-store.js";
 
 type Target = {personaId:string;latestCfg:EmaGlobalConfig};
-type Resolve = (world:string, preferred?:string)=>Target|null;
+type Resolve = (world:string, channel:string, preferred?:string)=>Target|null;
 
 // These are dispatch hints, not authorizations or inferences from message text.
 // A transport may declare the intended audience in its normalized envelope.
@@ -54,7 +54,7 @@ export function contextSink(world:string, resolve:Resolve, personasDir:string, t
     if(notice.reason!=="reply-unavailable")return;
     const channel=notice.channel,sender=notice.sender;
     const check=()=>{
-      const target=resolve(world);
+      const target=resolve(world,channel);
       if(!target || target.latestCfg.personasDir!==personasDir)return;
       const actor=target.personaId;
       const route=contactFor(world,channel,actor,target.latestCfg);
@@ -108,7 +108,7 @@ export function responseAccess(resolve:Resolve,personasDir:string,actors?:Actors
   const key=(world:string,channel:string)=>JSON.stringify([world,channel]);
   const connected=new Set<string>();
   function inspect(world:string,channel:string){
-    const target=resolve(world);
+    const target=resolve(world,channel);
     if(!target||target.latestCfg.personasDir!==personasDir)throw Error("route unavailable");
     const actor=target.personaId;
     const b=boundActor(join(personasDir,actor),"default_project",actors);
@@ -202,16 +202,21 @@ export function responseAccess(resolve:Resolve,personasDir:string,actors?:Actors
         const change=(phase:"opening"|"active"|"posted")=>
           useMedium(s.port.directory,s.port.source,{...session,phase},
             ()=>actors?.port(s.actor)===s.port ? s.port : undefined);
-        const {begin,delay}=await change("opening");
-        if(delay)await new Promise<void>(ok=>setTimeout(ok,delay+20));
-        if(check(channel)?.turn!==s.turn)throw Error("Device turn expired");
-        await change("active");
+        const {begin,delay,cancel}=await change("opening");
+        try {
+          if(delay)await new Promise<void>(ok=>setTimeout(ok,delay+20));
+          if(check(channel)?.turn!==s.turn)throw Error("Device turn expired");
+          await change("active");
+        } catch (error) {
+          await cancel();
+          throw error;
+        }
         const valid=()=>{
           const state=check(channel);
           return !!(state?.awake && state.turn===s.turn && state.device?.via===choice &&
             state.device.phase==="active" && state.device.begin===begin && Date.now()<state.device.until);
         };
-        return {valid,async posted(){await change("posted")}};
+        return {valid,async posted(){await change("posted")},cancel};
       }
       if(via && via!=="phone")throw Error("Only the bedside phone is reachable");
       const token=randomUUID();
@@ -254,7 +259,7 @@ export function createInbox(resolve:Resolve,personasDir:string,actors?:Actors): 
   return {
     classify(input){
       const preferred=input.metadata?.targetPersona;
-      const target=resolve(input.world,typeof preferred==="string"?preferred:undefined);
+      const target=resolve(input.world,input.partId,typeof preferred==="string"?preferred:undefined);
       if(!target || target.latestCfg.personasDir!==personasDir)return;
       const actor=target.personaId;
       return { actor, basis:priorityBasis(input,target), mode:modeFor(folder(actor)) };

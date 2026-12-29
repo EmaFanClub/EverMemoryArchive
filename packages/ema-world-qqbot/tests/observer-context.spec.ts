@@ -258,7 +258,7 @@ describe("SnowLuma / OneBot Observer Group Context Buffer & Strict Fail-Closed I
     }
   });
 
-  it("forwards @-free observer group follow-up messages during an active 8-minute Live Flow window while skipping self-echoes and explicit @ duplicates", async () => {
+  it("forwards @-free observer group messages during the QQ reply window, skipping self-echoes and explicit @ duplicates", async () => {
     const router = new SimpleEmaRouter();
     const batcher = new SimpleEmaInputBatcher({ dbPath: ":memory:", debounceMs: 5, maxWaitMs: 10 });
     const receivedBatches: any[][] = [];
@@ -285,7 +285,7 @@ describe("SnowLuma / OneBot Observer Group Context Buffer & Strict Fail-Closed I
     });
     const disp = world.start(ctx);
     try {
-      // 1. User @-mentions the bot -> opens passive reply window + 8-min live flow window
+      // 1. User @-mentions the bot -> opens the passive reply window.
       await world.handleInboundEvent({
         eventType: "GROUP_AT_MESSAGE_CREATE",
         data: {
@@ -411,24 +411,28 @@ describe("paired official / relay delivery", () => {
     vi.useFakeTimers({toFake: ["setTimeout", "clearTimeout"]});
     const store = SqliteWorldStore.open(":memory:", "qqbot");
     const hooks: string[] = [], batches: string[] = [];
+    const delivered: [string, unknown][] = [];
     let now = 1_760_000_000_000, sequence = 0;
     const world = createQQBotWorld({
       config: { dbPath: ":memory:", appId: "fixture", transport: "passive", sandbox: true,
         observerToken: "fixture", observerContextMessages: 6, observerBotUserId: "801",
         observerGroupMap: { ROOM: "700" }, observerUserMap: { PERSON: "800" } },
-      store, now: () => now, onInbound: m => { hooks.push(m.sender.id); },
+      store, now: () => now, onInbound: m => {
+        hooks.push(m.sender.id);
+        delivered.push([m.content, m.metadata?.targetPersona]);
+      },
     });
     const ctx = { router: new SimpleEmaRouter(), inputBatcher: {
       push(m: {sender: {id: string}}) { batches.push(m.sender.id); },
     } } as unknown as EmaCtx;
     const disp = world.start(ctx);
-    const official = (content: string, openId = "PERSON") => world.handleInboundEvent({
+    const official = (content: string, openId = "PERSON", group = "ROOM") => world.handleInboundEvent({
       eventType: "GROUP_AT_MESSAGE_CREATE",
-      data: { id: "official-" + (++sequence), group_openid: "ROOM", content,
+      data: { id: "official-" + (++sequence), group_openid: group, content,
         author: { member_openid: openId }, timestamp: new Date(now).toISOString() },
     });
-    const relay = (content: string, id = 800, mid = ++sequence) => world.ingestObserverPush({
-      post_type: "message", message_type: "group", group_id: 700, self_id: 888,
+    const relay = (content: string, id = 800, mid = ++sequence, group = 700) => world.ingestObserverPush({
+      post_type: "message", message_type: "group", group_id: group, self_id: 888,
       user_id: id, message_id: mid, time: Math.floor(now / 1000), raw_message: content,
       sender: { nickname: "same" },
     });
@@ -439,9 +443,76 @@ describe("paired official / relay delivery", () => {
     };
     await official("open");
     await advance(10_000);
-    hooks.length = batches.length = 0;
-    return { hooks, batches, official, relay, advance, world, store, disp };
+    hooks.length = batches.length = delivered.length = 0;
+    return { hooks, batches, delivered, official, relay, advance, world, store, disp };
   }
+
+  it("uses the live QQ binding for new observations without rerouting held input", async () => {
+    const { delivered, official, relay, advance, world, store, disp } = await fixture();
+    try {
+      world.setDefaultPersona("A");
+      world.config.observerGroupMap = { ROOM: "700", SIDE: "701" };
+      world.config.personaByOpenId = { SIDE: "raw", "qqbot:group:SIDE": "fixed" };
+      await official("before");
+      await official("side", "PERSON", "SIDE");
+      await advance(0);
+      relay("held for A");
+      relay("still fixed", 800, 99, 701);
+      await official("hook for A");
+      world.setDefaultPersona("B");
+      await advance(900);
+      relay("new");
+      await advance(900);
+      relay("held for B");
+      world.setDefaultPersona(null);
+      await advance(900);
+      relay("unbound");
+      await advance(900);
+      expect(delivered).toEqual([
+        ["before", "A"], ["side", "fixed"], ["still fixed", "fixed"],
+        ["new", "B"], ["unbound", undefined],
+      ]);
+    } finally { disp.dispose(); store.close(); vi.useRealTimers(); }
+  });
+
+  it.each(["晚安", "早安"])("uses the official timestamp for unpaired echoes, regardless of an intervening %s", async text => {
+    const { hooks, batches, official, relay, advance, world, store, disp } = await fixture();
+    try {
+      delete world.config.observerUserMap;
+      await official("again");
+      await advance(7000);
+      relay("again"); // inside the eight-second official echo window
+      relay(text);
+      await advance(2000);
+      relay("again"); // a new message outside that window
+      await advance(0);
+      expect(hooks).toEqual(["PERSON", "obs:800", "obs:800"]);
+      expect(batches).toEqual(hooks);
+    } finally { disp.dispose(); store.close(); vi.useRealTimers(); }
+  });
+
+  it("ends a group recap at the last input in the batch, not a later observation", async () => {
+    const { official, relay, advance, world, store, disp } = await fixture();
+    try {
+      const first = (await official("first"))!;
+      await advance(1000);
+      relay("after first", 802);
+      await advance(2000);
+      relay("before last", 802);
+      await advance(1000);
+      const last = (await official("last"))!;
+      await advance(1000);
+      relay("future", 802);
+      const recap = async (...batch: typeof first[]) => {
+        const [head] = await world.ensureBatchFacesEnriched(batch);
+        return (head.metadata?.recentGroupContext as { text: string }[] | undefined)?.map(m => m.text);
+      };
+      expect(await recap(first)).toBeUndefined();
+      expect(await recap(first, last)).toEqual(["after first", "before last"]);
+      expect(await recap({ ...last, world: "another" })).toBeUndefined();
+      expect(await recap(first, { ...last, partId: "qqbot:group:OTHER" })).toBeUndefined();
+    } finally { disp.dispose(); store.close(); vi.useRealTimers(); }
+  });
 
   it("prefers the official envelope in either order and consumes one match per occurrence", async () => {
     const { hooks, batches, official, relay, advance, world, store, disp } = await fixture();

@@ -11,6 +11,7 @@ import {
   ContextPerception,
   SimpleEmaInputBatcher,
   loadEmaGlobalConfig,
+  qqChannelPersona,
   type EmaGlobalConfig,
   type EmaInput,
   type EmaMicroDreamCoordinator,
@@ -152,19 +153,30 @@ export function createCompanionRuntime(deps: CompanionRuntimeDeps) {
   };
 
   type Target = { personaId: string; latestCfg: EmaGlobalConfig };
-  function resolveTargetPersona(worldId: string, preferredPersonaId?: string): Target | null {
+  function resolveTargetPersona(worldId: string, channelId: string, preferredPersonaId?: string): Target | null {
     if (signal.aborted) return null;
     const latestCfg = loadLatestConfig();
     const validIds = listPersonaIds(latestCfg.personasDir);
-    const candidates = [preferredPersonaId, ...worldBindingCandidates(latestCfg, worldId)];
+    // QQ names the recipient it observed. This constrains delivery, never overrides a changed binding.
+    const qq = worldId === "qqbot";
+    const override = qq ? qqChannelPersona(latestCfg.world.qqbot?.personaByOpenId, channelId) : preferredPersonaId;
+    const candidates = [override, ...worldBindingCandidates(latestCfg, worldId)];
     for (const id of candidates) {
       if (typeof id !== "string" || !id.trim()) continue;
-      const personaId = worldId === "qqbot" ? id.trim() : id;
+      const personaId = qq ? id.trim() : id;
+      if (qq && preferredPersonaId?.trim() && preferredPersonaId.trim() !== personaId) return null;
       if (validIds.includes(personaId)) return { personaId, latestCfg };
       // A deleted QQ group/contact binding must not leak its input to the default actor.
-      if (worldId === "qqbot") return null;
+      if (qq) return null;
     }
     return null;
+  }
+
+  // A QQ binding can change while a wake waits for the actor or for attachments.
+  function currentTarget(queued: Target, world: string, channelId: string): Target | null {
+    if (world !== "qqbot") return queued;
+    const current = resolveTargetPersona(world, channelId, queued.personaId);
+    return current?.latestCfg.personasDir === queued.latestCfg.personasDir ? current : null;
   }
 
   function deliveryFor({ personaId, latestCfg }: Target, world: string, channelId: string) {
@@ -192,13 +204,15 @@ export function createCompanionRuntime(deps: CompanionRuntimeDeps) {
         partId: channelId,
       }),
     onExpire: async ({ world, channelId, personaId: preferred, seconds, reason }) => {
-      const resolved = resolveTargetPersona(world, preferred ?? inputBatcher.latestRecipient(world, channelId));
+      const resolved = resolveTargetPersona(world, channelId, preferred ?? inputBatcher.latestRecipient(world, channelId));
       if (!resolved) return;
-      const { personaId, latestCfg } = resolved;
       await wake(resolved, async () => {
         // While this wake waited for the actor, the same route's input may
         // already have moved from the pending queue into a batch behind us.
         if (inputBatcher.hasUnanswered(world, channelId)) return;
+        const current = currentTarget(resolved, world, channelId);
+        if (!current) return;
+        const { personaId, latestCfg } = current;
         return claimedWorld.defer(personaId, {
           world, channelId, waitedSeconds: seconds, reason,
         }, latestCfg.personasDir, { runtime, globalCfg: latestCfg });
@@ -211,15 +225,14 @@ export function createCompanionRuntime(deps: CompanionRuntimeDeps) {
     const first = batch[0];
     const preferred =
       typeof first.metadata?.targetPersona === "string" ? first.metadata.targetPersona : undefined;
-    const resolved = resolveTargetPersona(first.world, preferred);
-    if (!resolved) { inputBatcher.note(batch,"unrouted"); return; }
-    const original=inputBatcher.recipient(batch);
-    if(original && (resolved.personaId!==original || resolved.latestCfg.personasDir!==emaConfig.personasDir)){
-      inputBatcher.note(batch,"changed");
+    const original = inputBatcher.recipient(batch);
+    const resolved = resolveTargetPersona(first.world, first.partId, preferred);
+    if (!resolved || original && (resolved.personaId !== original || resolved.latestCfg.personasDir !== emaConfig.personasDir)) {
+      inputBatcher.note(batch, original ? "changed" : "unrouted");
       return;
     }
 
-    const { personaId, latestCfg } = resolved;
+    const { personaId } = resolved;
     await wake(resolved, async () => {
       inputBatcher.note(batch,"session");
       let enrichedBatch = batch;
@@ -229,10 +242,16 @@ export function createCompanionRuntime(deps: CompanionRuntimeDeps) {
         } catch { /* Missing attachments must not drop the original message. */ }
         signal.throwIfAborted();
       }
+      const current = currentTarget(resolved, first.world, first.partId);
+      if (!current) {
+        inputBatcher.note(batch, "changed");
+        return;
+      }
+      const { latestCfg } = current;
       // The batcher already selects one actor, world and channel, in timestamp order.
       // Attachments can enrich the observation but do not set the inbound watermark.
       try {
-        const delivery = deliveryFor(resolved, first.world, first.partId);
+        const delivery = deliveryFor(current, first.world, first.partId);
         if (delivery) {
           const at = batch[batch.length - 1].timestamp;
           delivery.store.recordUserInbound({ ...delivery.route, nowMs: Number.isFinite(at) ? at : Date.now() });
@@ -252,7 +271,7 @@ export function createCompanionRuntime(deps: CompanionRuntimeDeps) {
   }
 
   function enqueue(req: EmaWorldCompanionDispatchRequest, replyTo?: string) {
-    const resolved = resolveTargetPersona(req.worldId, req.preferredPersonaId);
+    const resolved = resolveTargetPersona(req.worldId, req.channelId, req.preferredPersonaId);
     if (!resolved) return null;
 
     const worldInput: EmaInput = {
@@ -314,8 +333,8 @@ export function createCompanionRuntime(deps: CompanionRuntimeDeps) {
     if (inputBatcher.hasUnanswered(world, channelId)) {
       return { allow: false, reason: "pending_inbound_on_channel" };
     }
-    const preferred = inputBatcher.latestRecipient(world, channelId);
-    const resolved = resolveTargetPersona(world, preferred);
+    const preferred = world === "qqbot" ? undefined : inputBatcher.latestRecipient(world, channelId);
+    const resolved = resolveTargetPersona(world, channelId, preferred);
     if (!resolved) {
       return { allow: false, reason: "no_bound_persona" };
     }

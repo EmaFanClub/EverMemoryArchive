@@ -274,7 +274,7 @@ export function getTrajectory(
         const at = numberOf(row.at);
         if (!at || typeof row.item !== "string" || !/^[0-9a-f]{64}$/.test(row.item)) continue;
         bottom("explore", at);
-        const before = last.get(row.item);
+        let before = last.get(row.item);
         last.set(row.item, at);
         const w = week(at);
         if (!w) continue;
@@ -289,7 +289,9 @@ export function getTrajectory(
         ) {
           entry.fromPage = prior;
           entry.via = row.via;
-          if (row.via !== "revisit") w.related++;
+          // Only a same-item receipt can reach back beyond the chart window.
+          if (row.via === "revisit") before ??= prior;
+          else w.related++; // Legacy link metadata, not a repeat visit.
         }
         if (before && dateStart(before) !== dateStart(at)) {
           w.returned++;

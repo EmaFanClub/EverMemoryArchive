@@ -725,7 +725,7 @@ export class BilibiliAuthMediaController {
             cached: fallback.cached,
             budgetDecision: decision,
             ...(approvalRequestId ? { approvalRequestId } : {}),
-            honestyHint: `因预算/授权策略（${decision.reason}）降级为仅文本详情，未查看画面，严禁声称看过视频画面。`,
+            honestyHint: fallback.metadata ? "只取得元数据，未看画面。" : "未取得元数据，未看画面。",
             message: `Watch frames blocked by budget policy (${decision.reason}); degraded to L1 inspect.`,
           };
         }
@@ -893,7 +893,7 @@ export class BilibiliAuthMediaController {
             cached: fallback.cached,
             budgetDecision: decision,
             ...(approvalRequestId ? { approvalRequestId } : {}),
-            honestyHint: `因预算/授权策略（${decision.reason}）降级为仅文本详情，未实际听过音频，严禁声称听过旋律或声线！`,
+            honestyHint: fallback.metadata ? "只取得元数据，未听音频。" : "未取得元数据，未听音频。",
             message: `Listen blocked by budget policy (${decision.reason}); degraded to L1 inspect.`,
           };
         }

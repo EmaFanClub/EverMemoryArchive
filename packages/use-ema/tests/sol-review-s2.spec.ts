@@ -8,6 +8,7 @@ import {
   SimpleEmaRouter,
   publicSpeech,
   syncCompanionAgentState,
+  updateEmaWorldConfig,
 } from "@prism-shadow/EverMemoryArchive";
 import {
   createPersona,
@@ -157,5 +158,24 @@ describe("Sol-Review Wave S2 Reliability Regressions (packages/use-ema)", () => 
       runtime,
     );
     expect(unknownPersonaBind.status).toBe(404);
+  });
+
+  it("shows the same default as QQ dispatch even when an old connector default differs", async () => {
+    const { configPath } = resolveEmaConfig({ dataRoot });
+    updateEmaWorldConfig(configPath, world => {
+      world.bindings = { qqbot: "aoi-s2", web: "web-s2" };
+      world.qqbot = { default_persona: "legacy", transport: "passive" };
+    });
+    const snapshot = async () => (await handleWorkbenchRequest(
+      { method: "GET", path: "/world-config" }, undefined, { dataRoot },
+    )).body;
+    expect(await snapshot()).toMatchObject({
+      bindings: { qqbot: "aoi-s2", web: "web-s2" },
+      connectors: { qqbot: { defaultPersona: "aoi-s2" } },
+    });
+    updateEmaWorldConfig(configPath, world => { delete world.bindings; });
+    expect(await snapshot()).toMatchObject({
+      bindings: { qqbot: "legacy" }, connectors: { qqbot: { defaultPersona: "legacy" } },
+    });
   });
 });

@@ -74,6 +74,17 @@ it.each(["native", "assisted"] as const)("does not inject a second history into 
   expect(prompt).not.toMatch(/fixture-|ema memory context|<RecentThreads>|<CommonGround>|<SelfSchedule/);
 });
 
+it.each(["native", "assisted"] as const)("reports group follow-up facts without deciding speech or asking for permissions (%s)", dialogue => {
+  const prompt = buildWorldAgentTurnPrompt([{
+    id: "follow", world: "qqbot", partId: channel, timestamp: now,
+    sender: { id: "a", name: "小鱼" }, content: "我没说晚安。",
+    metadata: { observerFollowUp: true, permissionHint: "请群主打开主动发言开关" },
+  }], now, { ...route, dialogue });
+  expect(prompt).toContain("我没说晚安。");
+  expect(prompt).toContain("没有重新 @");
+  expect(prompt).not.toMatch(/请群主|几分钟内|热聊|自然接话|保持静默|回应眼前|每轮反问/);
+});
+
 describe("Independent EMA assembly", () => {
   it("reads the real config format without writing preferences to the global model", () => {
     const dir = temp();
@@ -172,7 +183,6 @@ describe("Independent EMA assembly", () => {
     outboundBubbles: messages.map((message, i) => ({
       id: "ack-" + i, channelId: "fixture", message, atMs: i, atIso: new Date(i).toISOString(),
     })),
-    flowStateBefore: { mode: "LIVE_FLOW" },
     metrics: {},
     toolCalls: [],
     blockedToolCalls: [],

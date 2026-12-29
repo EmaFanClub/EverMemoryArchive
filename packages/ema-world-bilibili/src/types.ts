@@ -134,27 +134,6 @@ export interface BilibiliDmSendOptions {
   replyMsgId?: string | number;
 }
 
-export interface ThankGiftOptions {
-  uname: string;
-  giftName: string;
-  num?: number;
-  message?: string;
-}
-
-export interface ThankSuperChatOptions {
-  uname: string;
-  price: number;
-  message?: string;
-  customMessage?: string;
-}
-
-export interface ThankGuardOptions {
-  uname: string;
-  guardLevel?: number;
-  guardName?: string;
-  message?: string;
-}
-
 export interface BilibiliRateLimitConfig {
   danmakuMinIntervalMs?: number; // default: 1000ms
   danmakuMaxPerMinute?: number; // default: 30
@@ -198,6 +177,9 @@ export interface BilibiliContentFilterConfig {
 
 export interface BilibiliDispatchRecord {
   id: string;
+  /** accepted is a sender handoff, not evidence of publication or receipt. */
+  status: "accepted" | "published";
+  dynamicId?: string;
   target: string;
   action: string;
   message: string;

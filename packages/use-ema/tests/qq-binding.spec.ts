@@ -30,6 +30,12 @@ function setup(...actors: string[]) {
   return { runtime, emaConfig, open };
 }
 
+function boundActor(other?: string) {
+  const fixture = other ? setup("actor", other) : setup("actor");
+  updateEmaWorldConfig(fixture.emaConfig.configPath, world => { world.bindings = { qqbot: "actor" }; });
+  return fixture;
+}
+
 it("targets a late attachment to the original World and channel rather than a namesake", async () => {
   const preferredPersonaId = "actor";
   const { runtime } = setup(preferredPersonaId);
@@ -45,10 +51,11 @@ it("targets a late attachment to the original World and channel rather than a na
 
 it("a stale explicit QQ binding cannot put a group message in the default actor's inbox", async () => {
   const { runtime, emaConfig } = setup("default-actor", "group-actor");
+  const channelId = "qqbot:group:room-b";
   const send = (messageId: string, preferredPersonaId?: string) =>
     runtime.dispatchToCompanion({
       worldId: "qqbot",
-      channelId: "qqbot:group:room-b",
+      channelId,
       senderName: "fixture",
       content: "fixture input",
       messageId,
@@ -61,13 +68,24 @@ it("a stale explicit QQ binding cannot put a group message in the default actor'
   });
   expect(await send("stale-override", "deleted-actor")).toBeNull();
   expect(runtime.inputBatcher.peekPending()).toEqual([]);
-  expect(runtime.inputBatcher.latestRecipient("qqbot", "qqbot:group:room-b")).toBeUndefined();
+  expect(runtime.inputBatcher.latestRecipient("qqbot", channelId)).toBeUndefined();
   expect(await send("empty", " ")).toMatchObject({ personaId: "default-actor" });
   expect(await send("absent")).toMatchObject({ personaId: "default-actor" });
+  updateEmaWorldConfig(emaConfig.configPath, world => {
+    world.qqbot = { persona_by_openid: { [channelId]: "deleted-actor", "room-b": "group-actor" } };
+  });
+  const gate = runtime.perceptionFor("qqbot");
+  expect(gate.available(channelId)).toBe(false);
+  expect(gate.available("qqbot:group:room-a")).toBe(true);
+  expect(await send("deleted-channel")).toBeNull();
+  updateEmaWorldConfig(emaConfig.configPath, world => {
+    world.qqbot = { default_persona: "default-actor", persona_by_openid: { "room-b": "group-actor" } };
+  });
   expect(await send("override", "group-actor")).toMatchObject({ personaId: "group-actor" });
 
   updateEmaWorldConfig(emaConfig.configPath, (world) => {
     world.bindings = { qqbot: "deleted-actor" };
+    world.qqbot = { default_persona: "default-actor" };
   });
   expect(await send("stale-binding")).toBeNull();
   const pending = runtime.inputBatcher.peekPending();
@@ -80,8 +98,45 @@ const silent = {
   replyText: "", toolCallsCount: 0, handledByAgent: true as const,
 };
 
+it.each(["waiting", "reopened"])("does not deliver queued mail to either actor after QQ rebind (%s)", async phase => {
+  const { runtime, emaConfig, open } = setup("old", "next");
+  const bind = (id: string) => updateEmaWorldConfig(emaConfig.configPath, world => {
+    world.bindings = { qqbot: id };
+    world.qqbot = { default_persona: id };
+  });
+  const inbound = vi.spyOn(claimedWorld, "inbound").mockResolvedValue(silent);
+  bind("old");
+  const mail = { worldId: "qqbot", channelId: "qqbot:group:room", senderName: "sender", content: "private",
+    preferredPersonaId: "old", metadata: { targetPersona: "old", observerFollowUp: true } };
+  runtime.start();
+  expect(await runtime.dispatchToCompanion({ ...mail, messageId: "first" })).toMatchObject({ personaId: "old" });
+  if (phase === "waiting") {
+    const { drain } = await enqueueCompanionTurn("old", async () => {
+      const drain = runtime.inputBatcher.flush();
+      bind("next");
+      return { drain };
+    }, emaConfig.personasDir);
+    await drain;
+  } else {
+    await runtime.dispose();
+    bind("next");
+  }
+  const live = phase === "waiting" ? runtime : open();
+  try {
+    live.start();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(inbound.mock.calls.map(([id]) => id)).toEqual([]);
+    expect(await live.dispatchToCompanion({ ...mail, messageId: "cached" })).toBeNull();
+    expect(live.inputBatcher.hasUnanswered(mail.worldId, mail.channelId)).toBe(false);
+    await live.dispatchToCompanion({ ...mail, messageId: "fresh", preferredPersonaId: "next",
+      metadata: { targetPersona: "next", observerFollowUp: true } });
+    await live.inputBatcher.flush();
+    expect(inbound.mock.calls.map(([id, batch]) => [id, batch.map(m => m.id)])).toEqual([["next", ["fresh"]]]);
+  } finally { if (live !== runtime) await live.dispose(); }
+});
+
 it.each([false, true])("holds the first arrival until boot succeeds (reopened=%s)", async reopened => {
-  const { runtime, open } = setup("actor");
+  const { runtime, open } = boundActor();
   const inbound = vi.spyOn(claimedWorld, "inbound").mockResolvedValue(silent);
   await runtime.dispatchToCompanion({
     worldId: "qqbot", channelId: "room", preferredPersonaId: "actor", messageId: "first",
@@ -105,8 +160,9 @@ it.each([
   { worldId: "qqbot", channelId: "room", expected: ["inbound"] },
   { worldId: "other", channelId: "room", expected: ["defer", "inbound"] },
   { worldId: "qqbot", channelId: "other", expected: ["defer", "inbound"] },
-])("checks a queued QQ defer against batched input from $worldId/$channelId", async ({ worldId, channelId, expected }) => {
-  const { runtime, emaConfig } = setup("actor");
+  { worldId: "other", channelId: "rebind", rebind: "next", expected: ["inbound"] },
+])("checks a queued QQ defer against batched input from $worldId/$channelId", async ({ worldId, channelId, expected, rebind }) => {
+  const { runtime, emaConfig } = boundActor(rebind);
   runtime.start();
   const calls: string[] = [];
   for (const method of ["defer", "inbound"] as const) {
@@ -120,6 +176,7 @@ it.each([
   const { drain, pending } = await enqueueCompanionTurn("actor", async () => {
     runtime.deferManager.schedule({ world: "qqbot", channelId: "room", personaId: "actor", seconds: 1 });
     await vi.advanceTimersByTimeAsync(1000);
+    if (rebind) updateEmaWorldConfig(emaConfig.configPath, world => { world.bindings = { qqbot: rebind }; });
     await runtime.dispatchToCompanion({
       worldId, channelId, preferredPersonaId: "actor", messageId: "in1", senderName: "sender", content: "hi",
     });
@@ -132,7 +189,7 @@ it.each([
 });
 
 it.each([false, true])("on reload only an unstarted arrival runs again (entered=%s)", async entered => {
-  const { runtime, open } = setup("actor");
+  const { runtime, open } = boundActor();
   const running = Promise.withResolvers<void>(), finish = Promise.withResolvers<void>();
   runtime.start();
   const inbound = vi.spyOn(claimedWorld, "inbound").mockImplementation(async () => {

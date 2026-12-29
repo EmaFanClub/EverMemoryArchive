@@ -85,7 +85,7 @@ export function endpoints(
     [
       "World 子进程 · 书架、贴图与浏览",
       [host + "routes/hub-sticker-surf-routes.ts"],
-      "公开的 `GET /world/personal/discoveries` 只查本地缓存，不刷新来源或登记翻阅。只有宿主的角色通道可以在同一个路径上提交翻阅请求。",
+      "`GET /world/personal/discoveries?persona=ID` 只查获准来源的本地缓存。`q` 匹配来源、标题或摘录，`count` 为匹配总数。`offset` 从 0 起，每页最多 24 条。查询不刷新来源、不开页、不记翻阅。只有宿主的角色通道可以提交翻阅请求。",
     ],
     [
       "Penguin 宿主 · 认知、记忆与备忘",
@@ -97,7 +97,7 @@ export function endpoints(
     [
       "QQ Bot",
       ["packages/ema-world-qqbot/src/world-routes.ts"],
-      "适配器接收平台事件，按频道查询、发送或撤回消息。发送结果要核对回复所在的频道和平台返回的消息编号。",
+      "适配器按频道查询、发送或撤回消息。被动回复受平台窗口约束；主动发言受限时查连接状态。发送结果核对原频道和平台返回的消息编号。",
     ],
     [
       "Web",
@@ -110,7 +110,7 @@ export function endpoints(
         "packages/ema-world-bilibili/src/world.ts",
         "packages/ema-world-bilibili/src/world-routes.ts",
       ],
-      "可按频道读取弹幕、评论或私信，也可查询可用动作并提交请求。账户登录状态与具体动作的结果分别返回。",
+      "弹幕、私信、评论回复和点赞分别指定 `roomId`、`mid`、`targetId` 和 `postId`，点赞另需 `commentId`。`accepted` 仅表示发送端接受了请求，不代表送达。发布动态取得 `dynamicId` 才记为 `published`。",
     ],
   ];
   const hub = groups.flatMap(([title, files, purpose]) => {
@@ -198,7 +198,7 @@ export function endpoints(
       "`choice` 指向本轮的一项" + link("具体行动", "interfaces/Choice") +
         "。记录指定时段的邀请、记下对方的回应、放大看一处细节，各有自己的引用。记录邀请不能代替发言。",
       "工具返回的是行动进度：`started` 表示正在进行，`completed` 表示完成。例如，HD0 的书已经翻开时，阅读仍可处于 `started`，到达页末才报告 `completed`。" + link("公共书架", "world:公共书架") + "返回摘录就算这次翻阅完成，不代表读完全文。常规观察中若列出「查看刚才行动的进展」，用新引用查询原动作，无需再执行一次。",
-      "回执中的 `choices` 替换上次的选项，每行是 `choice: 引用 说明`。即使动作失败、取消或新列表为空，收到新列表后旧引用也已失效。",
+      "`choices` 每行是 `choice: 引用 说明`。现场回执带回的新选项只替换该现场的旧选项，失败、取消或列表为空时也一样。展开书架中指定来源的目录段时只追加该段的标题：用过的展开引用失效，先前列出的标题仍可选。",
       tool("recall", "RecallInput", "现场行动与回忆"),
       "本轮给出 `from` 才能回想，与是否有收件对象 `to` 无关。`query` 填记得的一段原话。默认记忆忽略大小写和空白后按连续文字匹配，不分词，也不做语义搜索。例如「约定 第三章」匹配不到「约定明天读第三章」。 " +
         link("近期对话与主动回想", "memory:近期对话的选取"),

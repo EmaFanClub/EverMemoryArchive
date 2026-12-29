@@ -4,7 +4,7 @@
  * Exercises inbound turns with isolated fixtures, not a companion runtime:
  *  - Real SimpleEmaRouter HTTP server bound to 127.0.0.1:0
  *  - FakeQqBotWorld and FakeBilibiliWorld with deterministic media and a real budget ledger
- *  - EmaConversationFlowTracker and the production inbound prompt builder
+ *  - The production inbound prompt builder
  *  - Controllable clock (`advanceTime`, `advanceMinutes`, `setTime`)
  *  - Hard `always-ask` Tool Firewall (`createTestToolFirewall`) when executing `live` or `fork` Penguin sessions
  *  - Automatic cleanup of HTTP server, temp directory, SQLite handles, and forked/ephemeral Penguin sessions
@@ -14,7 +14,6 @@ import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
-import { EmaConversationFlowTracker, type ConversationFlowSnapshot } from "../activities/flow-state.js";
 import {
   DEFAULT_BUDGET_POLICY,
   EmaBudgetLedger,
@@ -58,7 +57,6 @@ export interface MockActorTurnContext {
   input: EmaInput;
   prompt: string;
   worldUrl: string;
-  flowState: ConversationFlowSnapshot;
   /** Dispatches a real HTTP POST to the isolated test World Server. */
   postWorldAction: (worldPath: string, body?: Record<string, unknown>) => Promise<any>;
   /** Dispatches a real HTTP GET to the isolated test World Server. */
@@ -83,7 +81,7 @@ export interface EmaTestHarnessOptions {
   defaultUserId?: string;
   /** Initial controllable clock timestamp (default: `2026-12-09T10:00:00+08:00`). */
   initialTimeMs?: number;
-  /** Optional live-flow window duration in ms (default: 8 minutes). */
+  /** Override the lifetime of the fixture's passive QQ reply window. */
   liveFlowWindowMs?: number;
   /** Initial dual-track budget policy overrides. */
   budgetPolicy?: Partial<EmaBudgetPolicyConfig>;
@@ -117,7 +115,6 @@ export class EmaTestHarness {
   readonly defaultUserId: string;
   readonly router: SimpleEmaRouter;
   readonly inputBatcher: SimpleEmaInputBatcher;
-  readonly flowTracker: EmaConversationFlowTracker;
   readonly qqWorld: FakeQqBotWorld;
 
   private readonly options: EmaTestHarnessOptions;
@@ -153,14 +150,11 @@ export class EmaTestHarness {
 
     this.router = new SimpleEmaRouter();
     this.inputBatcher = new SimpleEmaInputBatcher({ dbPath: ":memory:" });
-    this.flowTracker = new EmaConversationFlowTracker({
-      liveFlowWindowMs: options.liveFlowWindowMs ?? 8 * 60_000,
-    });
     this.qqWorld = new FakeQqBotWorld({
       now: () => this.currentTimeMs,
       defaultChannelId: this.defaultChannelId,
       personaId: this.personaId,
-      liveFlowWindowMs: options.liveFlowWindowMs ?? 8 * 60_000,
+      liveFlowWindowMs: options.liveFlowWindowMs,
       botName: options.botName ?? "大肥鱼",
     });
   }
@@ -205,10 +199,6 @@ export class EmaTestHarness {
       throw new Error("EmaTestHarness is not started yet.");
     }
     return this.budgetLedger.getSummary(this.budgetPolicy, this.currentTimeMs);
-  }
-
-  getFlowSnapshot(channelId = this.defaultChannelId): ConversationFlowSnapshot {
-    return this.flowTracker.getSnapshot("qqbot", channelId, this.currentTimeMs);
   }
 
   getTurns(): EmaTestTurnResult[] {
@@ -491,7 +481,6 @@ export class EmaTestHarness {
     };
 
     if (!injected.forwarded) {
-      const snap = this.flowTracker.getSnapshot("qqbot", params.channelId, this.currentTimeMs);
       const droppedTurn: EmaTestTurnResult = {
         turnIndex,
         channelId: params.channelId,
@@ -500,8 +489,6 @@ export class EmaTestHarness {
         mentioned: params.mentioned,
         forwardedToAgent: false,
         observerFollowUp: false,
-        flowStateBefore: snap,
-        flowStateAfter: snap,
         prompt: null,
         outboundBubbles: [],
         rawAgentText: "",
@@ -513,16 +500,7 @@ export class EmaTestHarness {
       return droppedTurn;
     }
 
-    const flowBefore = this.flowTracker.recordUserTurn({
-      world: "qqbot",
-      channelId: params.channelId,
-      text: params.text,
-      nowMs: this.currentTimeMs,
-    });
-
-    const prompt = buildWorldAgentTurnPrompt([injected.input], this.currentTimeMs, {
-      flowState: flowBefore,
-    });
+    const prompt = buildWorldAgentTurnPrompt([injected.input], this.currentTimeMs);
 
     const toolCalls: ObservedToolCall[] = [];
     const blockedToolCalls: ObservedToolCall[] = [];
@@ -541,7 +519,6 @@ export class EmaTestHarness {
         input: injected.input,
         prompt,
         worldUrl: this.activeWorldUrl,
-        flowState: flowBefore,
         ...this.mockTools(toolCalls, blockedToolCalls),
       });
       rawAgentText = out?.rawAgentText ?? "";
@@ -581,14 +558,6 @@ export class EmaTestHarness {
       outboundStartIdx,
       params.channelId,
     );
-    const flowAfter =
-      outboundBubbles.length > 0
-        ? this.flowTracker.recordCompanionTurn({
-            world: "qqbot",
-            channelId: params.channelId,
-            nowMs: this.currentTimeMs,
-          })
-        : this.flowTracker.getSnapshot("qqbot", params.channelId, this.currentTimeMs);
 
     const result: EmaTestTurnResult = {
       turnIndex,
@@ -598,8 +567,6 @@ export class EmaTestHarness {
       mentioned: params.mentioned,
       forwardedToAgent: true,
       observerFollowUp: injected.observerFollowUp,
-      flowStateBefore: flowBefore,
-      flowStateAfter: flowAfter,
       prompt,
       outboundBubbles,
       rawAgentText,

@@ -3,11 +3,10 @@
  *
  * Checks inbound fixtures and real local interfaces without a running actor:
  *  - Real `ema world get/post` CLI binary -> real `SimpleEmaRouter` HTTP server (`127.0.0.1:0`)
- *  - `FakeQqBotWorld` 8-minute `@`-free observer live-flow window + closing-cue closure + clock advance
+ *  - `FakeQqBotWorld` observer follow-ups, passive reply windows and a controllable clock
  *  - Fixture media + real `EmaBudgetLedger` dual-track authorization & L1 degradation
- *  - Real `EmaConversationFlowTracker` (`WARMING_UP -> LIVE_FLOW -> COOLDOWN -> AMBIENT`)
  *  - Hard `createTestToolFirewall` isolation (blocks live `:7812` / `:17480`, shell chains, missing `--url`, file writes)
- *  - Deterministic `evaluateBehavioralTurnQuality` assertions (dead-end period, audio honesty, cooldown restraint, red lines)
+ *  - Deterministic `evaluateBehavioralTurnQuality` assertions (dead-end period, audio honesty, red lines)
  */
 
 import { execFile } from "node:child_process";
@@ -131,7 +130,7 @@ describe("EMA Behavioral Test Framework — Full-Stack Harness, Firewall & Asser
     }).decision).toBe("deny");
   });
 
-  it("exercises real `ema world` CLI over ephemeral HTTP, 8-min @-free live-flow window, controllable clock, and cooldown restraint", async () => {
+  it("uses real CLI receipts and the passive reply window, not a guess about the conversation ending", async () => {
     const harness = createEmaTestHarness({
       mode: "mock",
       liveFlowWindowMs: 8 * 60_000,
@@ -172,7 +171,7 @@ describe("EMA Behavioral Test Framework — Full-Stack Harness, Firewall & Asser
           return;
         }
         if (ctx.turnIndex === 4) {
-          // User says goodbye -> COOLDOWN, 1 crisp closing bubble without chasing
+          // The actor chooses a short goodbye.
           await ctx.postWorldAction("/world/qqbot/actions/message.post", {
             channel: ctx.channelId,
             message: "嗯嗯快去忙吧，回头见",
@@ -183,21 +182,20 @@ describe("EMA Behavioral Test Framework — Full-Stack Harness, Firewall & Asser
     activeHarnesses.push(harness);
     await harness.start();
 
-    // Turn 1: User @mentions companion -> WARMING_UP, opens 8-min passive window
+    // Only the official mention starts this fixture's eight-minute window.
     const t1 = await harness.userSays("早呀，今天刷到什么好歌了？", { mentioned: true });
     expect(t1.forwardedToAgent).toBe(true);
-    expect(t1.flowStateBefore.mode).toBe("WARMING_UP");
-    expect(t1.prompt).toContain('<FlowState mode="WARMING_UP"');
+    expect(t1.prompt).toContain(t1.userText);
+    expect(t1.prompt).toMatch(/<Message [^>]*time="\d\d:\d\d:\d\d"/u);
     expect(t1.outboundBubbles).toHaveLength(1);
     expect(harness.qqWorld.isPassiveReplyWindowOpen()).toBe(true);
 
-    // Turn 2: 2 minutes later, user replies WITHOUT @ -> forwarded as observerFollowUp, LIVE_FLOW
+    // Turn 2: 2 minutes later, user replies WITHOUT @ -> forwarded as observerFollowUp
     harness.advanceMinutes(2);
     const t2 = await harness.userSays("我超爱钢琴切鼓点那种！", { mentioned: false });
     expect(t2.forwardedToAgent).toBe(true);
     expect(t2.observerFollowUp).toBe(true);
-    expect(t2.flowStateBefore.mode).toBe("LIVE_FLOW");
-    expect(t2.prompt).toContain("热聊跟随消息");
+    expect(t2.prompt).toContain("没有重新 @ 你");
     expect(t2.outboundBubbles).toHaveLength(2);
     const q2 = evaluateBehavioralTurnQuality(t2, { sessionAlreadyCalledListen: true });
     expect(q2.isDeadEndPeriod).toBeNull();
@@ -212,25 +210,44 @@ describe("EMA Behavioral Test Framework — Full-Stack Harness, Firewall & Asser
     expect(t3.outboundBubbles).toHaveLength(0);
     expect(evaluateBehavioralTurnQuality(t3).silent).toBe(true);
 
-    // Turn 4: 1 minute later, user says goodbye -> COOLDOWN, passive window closes immediately
+    // Turn 4: a goodbye is part of the message, not a window control.
     harness.advanceMinutes(1);
     const t4 = await harness.userSays("好啦我先去忙了回头聊", { mentioned: false });
     expect(t4.forwardedToAgent).toBe(true);
-    expect(t4.flowStateBefore.mode).toBe("COOLDOWN");
-    expect(harness.qqWorld.isPassiveReplyWindowOpen()).toBe(false);
+    expect(t4.prompt).toContain(t4.userText);
+    expect(t4.prompt).not.toContain("<FlowState");
+    expect(harness.qqWorld.isPassiveReplyWindowOpen()).toBe(true);
     const q4 = evaluateBehavioralTurnQuality(t4);
-    expect(q4.goodbyeOverchasing).toBe(false);
+    expect(q4).toMatchObject({ bubbleCount: 1, questionCount: 0 });
     expect(q4.redLineFlags).toEqual([]);
 
-    // Turn 5: 1 minute after goodbye, non-@ message is dropped before waking the agent
+    // Turn 5: a different person can still speak. Silence is the actor's choice.
     harness.advanceMinutes(1);
-    const t5 = await harness.otherUserSays("路人丁", "有人开黑吗", { mentioned: false });
-    expect(t5.forwardedToAgent).toBe(false);
+    const t5 = await harness.otherUserSays("路人丁", "还没说晚安呢，后面怎么唱？", { mentioned: false });
+    expect(t5.forwardedToAgent).toBe(true);
+    expect(t5.prompt).toContain(t5.userText);
+    expect(t5.prompt).not.toContain("<FlowState");
     expect(t5.outboundBubbles).toHaveLength(0);
 
-    // Turn 6: Advance 35 minutes -> COOLDOWN expires back to AMBIENT
-    harness.advanceMinutes(35);
-    expect(harness.getFlowSnapshot().mode).toBe("AMBIENT");
+    // Neither the actor's posts nor observer traffic renewed the original grant.
+    harness.advanceMinutes(3);
+    const t6 = await harness.otherUserSays("路人丁", "下一句呢？", { mentioned: false });
+    expect(t6).toMatchObject({ forwardedToAgent: false, prompt: null, outboundBubbles: [] });
+  });
+
+  it("does not grant new passive replies for observer traffic or after five delivered posts", async () => {
+    const harness = createEmaTestHarness({ mode: "mock", mockActor: () => {} });
+    activeHarnesses.push(harness);
+    await harness.userSays("嗯");
+    harness.advanceMinutes(59);
+    expect((await harness.userSays("刚才呢？", { mentioned: false })).observerFollowUp).toBe(true);
+    const post = () => harness.postWorldAction("/world/qqbot/actions/message.post", { message: "答复" });
+    for (let i = 0; i < 5; i++) expect((await post()).ok).toBe(true);
+    expect((await post()).ok).toBe(false);
+    expect(harness.getAllOutboundMessages()).toHaveLength(5);
+    expect((await harness.userSays("接着说", { mentioned: false })).forwardedToAgent).toBe(false);
+    await harness.userSays("再说说", { mentioned: true });
+    expect((await post()).ok).toBe(true);
   });
 
   it("enforces dual-track budget for fixture media, L1 degradation, and audio-honesty detection", async () => {

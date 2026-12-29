@@ -1,6 +1,5 @@
 import { readShelfSources, saveShelfSource } from "./shelf-store.js";
 import type { EmaPersonaActivityConfig as Pin } from "../config-types.js";
-import type { EmaActivityStore } from "./store.js";
 import { placePlan, type Provider } from "./places.js";
 import { browseSurfFeed } from "./surf-feeds.js";
 
@@ -12,12 +11,8 @@ export interface DiscoveryCard {
   title: string;
   excerpt: string;
   fetchedAt: number;
-  /** Bound to a single live reading window, never populated from a feed. */
-  page?: string;
-  revisit?: boolean;
   author?: string;
   tag?: string;
-  relatedBy?: "byline" | "section";
 }
 const hourly = 3600000;
 function clean(v: unknown, limit: number) {
@@ -48,7 +43,6 @@ function card(raw: Partial<DiscoveryCard>, src: Provider, now: number): Discover
 type Source = { src: Provider; checked: number; items: DiscoveryCard[] };
 function snapshot(dir: string, pin: Pin, now: number) {
   const sources: Source[] = [];
-  const cards: DiscoveryCard[] = [];
   try {
     const { providers, status } = placePlan(dir, pin);
     const cached = readShelfSources(dir, providers.map(src => src.key));
@@ -59,12 +53,11 @@ function snapshot(dir: string, pin: Pin, now: number) {
       const checked = Number(doc?.checked);
       sources.push({ src, items, checked: Number.isFinite(checked) && checked <= now ? checked : -Infinity });
     }
-    // Round robin so one prolific publisher cannot fill the front page.
-    for (let i = 0; i < 24; i++) for (const { items } of sources) if (items[i]) cards.push(items[i]);
-    return { sources, preferred: status.preferred, cards };
+    const guidance = status.preferred.filter(g => !status.paused.includes(g.source));
+    return { sources, guidance, cards: sources.flatMap(s => s.items) };
   } catch {
     // An unreadable pause or check time is not permission to fetch.
-    return { sources: [], preferred: [], cards: [] };
+    return { sources: [], guidance: [], cards: [] };
   }
 }
 
@@ -124,14 +117,13 @@ export class DiscoveryShelf {
   constructor(browse = browseSurfFeed) { this.browse = browse; }
 
   read(dir: string, pin: Pin, current?: Current, now = Date.now()) {
-    if (this.closed) return { cards: [] as DiscoveryCard[] };
-    const { sources, cards, preferred } = snapshot(dir, pin, now);
+    if (this.closed) return { cards: [], guidance: [] };
+    const { sources, cards, guidance } = snapshot(dir, pin, now);
     const running = pending.get(dir);
     if (running && !sources.some(s => s.src.key === running.key)) this.stop(dir);
     if (current) void refresh(dir, pin, now, sources, this.browse, current, this)
       .catch(() => { /* A missing grant or unavailable store cannot interrupt observation. */ });
-    // The caller first removes unreadable or declined pages and reserves the real reading trail.
-    return { cards, recommend: (eligible: DiscoveryCard[]) => recommend(eligible, preferred, pin, now) };
+    return { cards, guidance };
   }
 
   stop(dir: string) {
@@ -145,43 +137,4 @@ export class DiscoveryShelf {
     this.closed = true;
     for (const dir of pending.keys()) this.stop(dir);
   }
-}
-
-function recommend(cards: DiscoveryCard[], guide: ReturnType<typeof snapshot>["preferred"], pin: Pin, now: number) {
-  const interests = [...(pin.interests?.topics ?? []), ...(pin.interests?.bilibiliKeywords ?? [])]
-    .map((t) => t.trim().toLowerCase())
-    .filter(Boolean);
-  const score = (c: DiscoveryCard) => {
-    const text = (c.title + " " + c.excerpt).toLowerCase();
-    const choice = guide.find((g) => g.source === c.source);
-    if (choice) return choice.topic && text.includes(choice.topic.toLowerCase()) ? 3 : 2;
-    return interests.some((t) => text.includes(t)) ? 1 : 0;
-  };
-  const ranks = cards.map(score);
-  const high = Math.max(0, ...ranks);
-  if (!high) return undefined;
-  const best = cards.filter((_, i) => ranks[i] === high);
-  return best[Math.floor(now / hourly) % best.length];
-}
-
-type Seen = Pick<EmaActivityStore, "filterUnseenSocialUrls">;
-export function chooseDiscoveries(dir: string, pin: Pin, store: Seen, now = Date.now(), limit = 2) {
-  const { cards, preferred } = snapshot(dir, pin, now);
-  const byUrl = new Map(cards.slice(0, 96).map(c => [c.url, c]));
-  const fresh = store.filterUnseenSocialUrls([...byUrl.keys()], now).map(u => byUrl.get(u)!);
-  const selected: DiscoveryCard[] = [];
-  // Only the first slot is guided. Later slots prefer new sources.
-  const first = recommend(fresh, preferred, pin, now);
-  let pool = first ? [first] : [];
-  const used = new Set<string>();
-  const hour = Math.floor(now / hourly);
-  while (selected.length < limit && fresh.length) {
-    const row = pool.length ? pool : fresh;
-    const item = row[hour % row.length];
-    selected.push(item);
-    used.add(item.source);
-    fresh.splice(fresh.indexOf(item), 1);
-    pool = fresh.filter(c => !used.has(c.source));
-  }
-  return selected;
 }

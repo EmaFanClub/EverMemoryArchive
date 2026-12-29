@@ -3,7 +3,8 @@
  */
 
 import crypto from "node:crypto";
-import type { PartyListener } from "@prism-shadow/EverMemoryArchive/world-sdk";
+import { qqChannelPersona, type PartyListener } from "@prism-shadow/EverMemoryArchive/world-sdk";
+export { parseQQBotChannelId } from "@prism-shadow/EverMemoryArchive/world-sdk";
 import type {
   EmaAttachment,
   EmaInput,
@@ -68,7 +69,6 @@ export interface ProactiveGroupPermissionState {
   code: string;
   detectedAt: number;
   guidance: string;
-  passiveHintSent: boolean;
 }
 
 export interface LiveFlowRecentMessage {
@@ -77,16 +77,10 @@ export interface LiveFlowRecentMessage {
 }
 
 export interface LiveFlowChannelState {
-  channelId: string;
-  groupOpenId: string;
-  lastAtMs: number;
   lastBotReplyMs: number;
-  lastOfficialText: string;
   lastBotReplyText: string;
   recentOfficialMessages?: LiveFlowRecentMessage[];
   recentObserverMessages?: LiveFlowRecentMessage[];
-  targetPersona?: string;
-  closingCueSeen: boolean;
 }
 
 /**
@@ -145,18 +139,8 @@ export function resolveQQBotTargetPersona(
   channelId: string,
   importedPersonas: readonly string[],
 ): string {
-  const openId = parseQQBotChannelId(channelId)?.openId;
-  if (config.personaByOpenId) {
-    if (config.personaByOpenId[channelId]) {
-      return config.personaByOpenId[channelId];
-    }
-    if (openId && config.personaByOpenId[openId]) {
-      return config.personaByOpenId[openId];
-    }
-  }
-  if (config.defaultPersona && config.defaultPersona.trim()) {
-    return config.defaultPersona.trim();
-  }
+  const configured = qqChannelPersona(config.personaByOpenId, channelId) || config.defaultPersona?.trim();
+  if (configured) return configured;
   if (importedPersonas.length === 1) {
     return importedPersonas[0];
   }
@@ -168,20 +152,6 @@ export function resolveQQBotTargetPersona(
   throw new Error(
     `[EMA QQBot Routing] Multiple personas exist (${importedPersonas.join(", ")}) and no default_persona or persona_by_openid mapping is configured for '${channelId}'.`,
   );
-}
-
-export function parseQQBotChannelId(
-  channelId: string,
-): { scope: "c2c" | "group"; openId: string } | null {
-  if (channelId.startsWith("qqbot:c2c:")) {
-    const openId = channelId.slice("qqbot:c2c:".length).trim();
-    return openId ? { scope: "c2c", openId } : null;
-  }
-  if (channelId.startsWith("qqbot:group:")) {
-    const openId = channelId.slice("qqbot:group:".length).trim();
-    return openId ? { scope: "group", openId } : null;
-  }
-  return null;
 }
 
 /**

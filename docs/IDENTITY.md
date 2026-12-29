@@ -2,7 +2,7 @@
 
 设计背景：[RFC-0010 · 多 Agent 协作协议：单一 Actor、推理预算与响应时延](../rfcs/RFC-0010-shared-identity.zh.md)。
 
-这是一个**独立 SDK 实验**。两个协作者分别按兴趣和阅读延续性建议候选，选择权仍在角色。实验用工作线程交换答复，不唤醒角色、不翻开作品、不追加模型调用，也没有 World 发言权。工作线程不是运行不可信代码的安全边界。宿主的[公开书架](./NATIVE.md#自己逛决定要不要留)不调用这套合议。
+这是一个**独立 SDK 实验**。两个协作者分别按兴趣和阅读延续性建议候选，选择权仍在角色。实验用工作线程交换答复，不唤醒角色、不翻开作品、不追加模型调用，也没有 World 发言权。工作线程不是运行不可信代码的安全边界。宿主的[公共书架](./NATIVE.md#自己逛决定要不要留)不调用这套合议。
 
 ## 先亲眼看一次
 
@@ -21,7 +21,7 @@ pnpm --dir packages/use-ema exec vitest run tests/shared-identity.spec.ts tests/
 
 1. [SDK 导出](../packages/ema/src/activities/index.ts)的 `conveneReading(frame, agents, timeoutMs)` 接受宿主准备的槽位和可选的协作者。缺省使用两个进程内的确定性策略。
 2. [核心协作协议](../packages/ema/src/activities/reading-council.ts)只分发最小投影：兴趣方知道吸引力和是否留出探索空间；延续方知道关系类别。答复为 `{ round, slots }`。两方的随机标识不同，迟到、夹带额外字段、重复槽位或越界答复不生效。异步等待默认 100 ms、上限 250 ms，不能抢占同步死循环。
-3. 实际运行时，开启公共书架的角色在[常规观察或收到绑定频道的普通来信时](./reference/world.md#公共书架)可用同一套翻阅选项。World [从书架和已翻开的记录中选页](../packages/use-ema/src/services/reading.ts)，不调用实验里的协作者。
+3. 实际运行时，[公共书架](./reference/world.md#公共书架)按[获准来源的原顺序](../packages/ema/src/activities/discovery.ts)提供目录，人的建议另列。选哪一篇由角色决定，不调用实验里的协作者。
 4. [出场修订](../packages/use-ema/src/services/origin-store.ts)注明来源和类型，不给兴趣虚构起始日期，不回写过去。旧版本留在历史里，既不清空常驻会话，也不保证消除以前每一句话的影响。
 
 ## 边界

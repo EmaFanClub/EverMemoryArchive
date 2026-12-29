@@ -102,7 +102,7 @@ const contracts = [
     WorldAccessPort: "世界通过此端口提供操作、申请访问或使用已获准的操作。",
   }],
   [core + "activities/discovery.ts", "world:公共书架", {
-    DiscoveryCard: ["World 缓存的公开条目，含来源、地址、标题、摘录和抓取时间。角色先看到来源和标题。`page` 只在[本轮开出的选项](../../packages/use-ema/src/services/reading.ts#L163)中有效，按角色实例和浏览范围核对，至多翻开一次。不能靠缓存或网址取得翻阅权。", "DiscoveryShelf.read", "readDiscoveryShelf"],
+    DiscoveryCard: ["公共书架里的来源、地址、标题、摘录、抓取时间以及可选的作者和分类。`DiscoveryShelf.read` 按来源和缓存顺序给出目录，另列人的建议。角色看到的是标题和已有的附注，[本轮翻阅凭据](../../packages/use-ema/src/services/reading.ts#L91)由 World 另行签发，不在缓存中。", "DiscoveryShelf.read", "readDiscoveryShelf"],
   }],
   ["packages/ema-world-bilibili/src/media-sense.ts", "world", {
     BilibiliMediaSenseResult: "B 站视听请求的结果，含处理方式、成功状态和可用的观察内容。",
@@ -138,7 +138,7 @@ const contracts = [
     ActorTool: ["角色的三种工具：发言、行动、回忆。接入不同世界时，工具名称和参数结构保持不变。", "ActorActions.call"],
     PostInput: "向本轮可达的对象发言。正文按段提交，工坊和 Room 私聊合成一句台词，QQ 回复逐条发送。",
     ActInput: "用本轮的引用选择一项具体行动。行动所针对的对象、时段等由该选项确定。",
-    Choice: "宿主把一项行动的说明和执行函数绑定在一起。角色用临时引用选择这项行动。",
+    Choice: "宿主为一项行动绑定说明和执行函数。角色凭本轮引用选取；展开目录只追加选项，现场动作则随现场更新。",
     RecallInput: "从自己的经历中查找一段连续文字，忽略大小写与空白。回忆来源独立于收件对象。",
   }],
   [host + "world-client.ts", "world", {

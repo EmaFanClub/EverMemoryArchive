@@ -4,7 +4,6 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { createHash } from "node:crypto";
 import {
-  chooseDiscoveries,
   DiscoveryShelf,
   refreshDiscoveryShelf,
   readDiscoveryShelf,
@@ -144,7 +143,7 @@ describe("passive discovery and intentional curation", () => {
         ),
       ).toThrow(key);
   });
-  it("rotates one source at a time; keeps canonical publication links only", async () => {
+  it("refreshes one due source at a time; keeps canonical publication links only", async () => {
     const dir = tmp();
     const [first, racing] = await Promise.all([
       refreshDiscoveryShelf(dir, pin, now, browse),
@@ -155,31 +154,31 @@ describe("passive discovery and intentional curation", () => {
     expect((await refreshDiscoveryShelf(dir, pin, now + 1, browse))?.fresh).toBe(1);
     expect(await refreshDiscoveryShelf(dir, pin, now + 2, browse)).toBeUndefined();
     const all = readDiscoveryShelf(dir, pin, now + 5);
-    expect(all.map((c) => c.title)).toEqual(["music <sample>", "flower", "rabbits"]);
-    expect(all[1].url).toBe("https://example.org/a");
+    expect(all.map((c) => c.title)).toEqual(["music <sample>", "rabbits", "flower"]);
+    expect(all[2].url).toBe("https://example.org/a");
     expect(readDiscoveryShelf(dir, { ...pin, publicShelf: false }, now + 5)).toEqual([]);
   });
-  it("does not consume items on selection; presenting them is not a memo", async () => {
+  it("keeps the entire catalogue in publication order regardless of interests, hour or social sightings", async () => {
     const dir = tmp(),
+      shelf = new DiscoveryShelf(browse),
       seen = new EmaActivityStore(":memory:");
     try {
       await refreshDiscoveryShelf(dir, pin, now, browse);
       await refreshDiscoveryShelf(dir, pin, now, browse);
-      const cards = chooseDiscoveries(dir, pin, seen, now);
-      expect(cards.map((c) => c.title)).toEqual(["music <sample>", "flower"]);
-      expect(chooseDiscoveries(dir, pin, seen, now)).toEqual(cards);
-      seen.markSocialItemsSeen(
-        cards.map((c) => c.url),
-        now,
-      );
-      expect(chooseDiscoveries(dir, pin, seen, now + hour).map((c) => c.title)).toEqual([
-        "rabbits",
-      ]);
+      const cards = readDiscoveryShelf(dir, pin, now);
+      const catalogue = { cards, guidance: [] };
+      expect(cards).toHaveLength(3);
+      expect(shelf.read(dir, pin, undefined, now)).toEqual(catalogue);
+      seen.markSocialItemsSeen([cards[0].url], now);
+      expect(seen.filterUnseenSocialUrls([cards[0].url], now)).toEqual([]);
+      const other = { ...pin, interests: { ...pin.interests, topics: ["flower"] } };
+      expect(shelf.read(dir, other, undefined, now + hour)).toEqual(catalogue);
       expect(existsSync(join(dir, "personal-memo.sqlite"))).toBe(false);
       expect(seen.filterUnseenSocialUrls([cards[0].url], now + 15 * 24 * hour)).toEqual([
         cards[0].url,
       ]);
     } finally {
+      shelf.dispose();
       seen.dispose();
     }
   });

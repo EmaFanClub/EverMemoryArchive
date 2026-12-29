@@ -1,6 +1,6 @@
 # 注意力：观察时机与前台优先级
 
-**注意力决定角色何时看一看周围。** 没有来信时，角色也会按活动进度和空闲安排常规观察。值得留心的事若等不到那时，可以提前做一次短判断。两种观察和交谈都进入同一个 [Actor Session](actor.md)。
+**注意力决定何时思考。** 活动进度和空闲时间决定下一次常规观察。有些变化等不到那时，可以提前做一次短判断。两种观察和交谈都交给同一个 [Actor Session](actor.md)。
 
 ## 从感知到行动
 
@@ -26,7 +26,7 @@
 
 ## 前台优先级
 
-- **来信优先。** [明确交给角色的消息](world.md#事件与来信)排队后，新观察让路，正在进行的短判断中断。[同一频道的新来信](../../packages/use-ema/tests/inbox-receipts.spec.ts#L213)会打断 `defer` 的等待，重复投递不会。提醒到期后轮到她时，若还有[排队或已成批的来信](../../packages/use-ema/src/services/companion-runtime.ts#L201)，仍让来信先行。常规观察若尚未选择主动联系，[只撤下本轮的联系选项](../../packages/ema/runtime/actor/service.mjs#L464)，角色仍能做别的事。已提交但尚未交给平台的联系草稿失效，已执行的动作不撤销。
+- **来信优先。** [明确交给角色的消息](world.md#事件与来信)排队后，新观察让路，正在进行的短判断中断。[同一频道的新来信](../../packages/use-ema/tests/inbox-receipts.spec.ts#L213)会打断 `defer` 的等待，重复投递不会。提醒到期后轮到她时，若还有[排队或已成批的来信](../../packages/use-ema/src/services/companion-runtime.ts#L212)，仍让来信先行。QQ 提醒还要[复核原收件人](../../packages/use-ema/src/services/companion-runtime.ts#L213)，改绑后不再唤起这一轮。常规观察若尚未选择主动联系，[只撤下本轮的联系选项](../../packages/ema/runtime/actor/service.mjs#L468)，角色仍能做别的事。已提交但尚未交给平台的联系草稿失效，已执行的动作不撤销。
 - **在场与忙碌分开判断。** 访客正在输入时，仍在共享范围内的变化可以保留，但不引发短判断。[明确的忙碌状态](../../packages/ema/runtime/tests/presence-contact.check.mjs#L248)持续到访客更新状态或在场记录过期。空闲后只考虑仍有效的变化。到访和当面呼唤另按在场和间隔条件处理。
 - **通知不抢占前台。** 获准感知的 QQ 通知只以条数随观察提交，[最多保留 45 秒](../../packages/ema/runtime/actor/attention.mjs#L18)。通知本身不触发判断。
 
@@ -34,15 +34,15 @@
 
 [提交前](../../packages/ema/runtime/actor/attention.mjs#L90)复核在场记录、见证、时效和通知授权。**执行端接收任务时，只把本次提交的变化和通知标为已用。** 即使[没有额外记忆](memory.md#替换角色记忆)或角色没有行动，也不重复提交。
 
-**是否联想，不影响这次观察。** 接单时，[已选中的变化](../../packages/ema/runtime/actor/service.mjs#L316)可作为[本地检索](memory.md#本地检索与持续联想)或[模型选取](memory.md#微做梦)的后台线索，不附角色私语。[有关联时只取匹配的变化](../../packages/ema/runtime/actor/association.mjs#L28)，如「阅读灯：亮度 2→1」。普通变化成组时取这一组，即使并入常规观察也一样。通知、重复上报或一次无关联的普通变化都不触发联想。
+**是否联想，不影响这次观察。** 接单时，[已选中的变化](../../packages/ema/runtime/actor/service.mjs#L317)可作为[本地检索](memory.md#本地检索与持续联想)或[模型选取](memory.md#微做梦)的后台线索，不附角色私语。[有关联时只取匹配的变化](../../packages/ema/runtime/actor/association.mjs#L28)，如「阅读灯：亮度 2→1」。普通变化成组时取这一组，即使并入常规观察也一样。通知、重复上报或一次无关联的普通变化都不触发联想。
 
 预算不足或提交前中断，仍有效的事实可以留给常规观察。短判断不会[对同一批变化立即重试](../../packages/ema/runtime/tests/presence-ambient.check.mjs#L154)，有新变化时再评估。
 
 ## 观察范围与联系权限
 
-手机可用只会[增加一个发言目标](../../packages/ema/runtime/tests/presence-ambient.check.mjs#L99)，不改变角色能看到的现场和通知。她能在[同一轮常规观察](../../packages/ema/runtime/tests/presence-association.check.mjs#L44)中注意到灯亮了，选择继续读书、回应访客，或联系已授权的群。
+短判断只提供[眼前可回应的事](../../packages/ema/runtime/hd0/dwelling.mjs#L12)。例如，客人的茶杯空了。即使她说了「我去续茶」，也要[选中续茶](../../packages/ema/runtime/actor/service.mjs#L338)，才会把这件事交给 World。[常规观察](../../packages/ema/runtime/tests/presence-association.check.mjs#L44)中，她还可以继续读书、回应访客，或联系已授权的群。
 
-只有[常规观察](../../packages/ema/runtime/actor/service.mjs#L293)会列出主动联系选项，[退避到期后的第一次观察](../../packages/ema/runtime/tests/delivery.check.mjs#L285)也按当时的授权和设备状态判断。她选「用手机在 QQ 群里说话」并写下消息，就有了一份[待核验的草稿](world.md#qq-来信与主动联系)。
+手机可用只会[增加一个发言目标](../../packages/ema/runtime/tests/presence-ambient.check.mjs#L99)，不改变她看到的现场。只有[常规观察](../../packages/ema/runtime/actor/service.mjs#L294)会列出主动联系选项，[退避到期后的第一次观察](../../packages/ema/runtime/tests/delivery.check.mjs#L285)也按当时的授权和设备状态判断。她选「用手机在 QQ 群里说话」并写下消息，就有了一份[待核验的草稿](world.md#qq-来信与主动联系)。
 
 她也可以同时告诉访客「我先回一条消息」。[房间只显示当面说的那句](../../packages/ema/runtime/tests/delivery.check.mjs#L220)。设备接手后，[房间字幕过期](../../packages/ema/runtime/tests/delivery.check.mjs#L265)不影响 QQ 回执，也不触发重发。
 

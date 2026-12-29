@@ -442,12 +442,53 @@ it("keeps the offered shelf across a room action without a recipient; the World 
   expect(calls).toEqual([
     { ...key, instance: expect.any(String), online: true },
     { ...key, page: "opaque-ticket" },
-    { ...key, close: true, presented: true },
+    { ...key, close: true },
   ]);
   expect(new Set(calls.map(c => c.turn)).size).toBe(1);
   expect(signals).toEqual([f.owner.signal, f.owner.signal, undefined]);
   expect(f.tasks).toHaveLength(2);
   expect(f.sent).toEqual([]);
+});
+
+it("jumps to any source in one act without opening pages, consuming earlier choices or another Actor turn", async () => {
+  const f = fixture();
+  writeFileSync(f.cfg.configPath, '\n[activities.personas.resident]\nworld="web"\nchannel_id="private"\npublic_shelf=true\n', { flag: "a" });
+  const items = Array.from({ length: 96 }, (_, i) => ({
+    source: "来源" + (1 + Math.floor(i / 24)), title: "章节" + (96 - i), page: "opaque-" + i,
+  }));
+  const calls: string[] = [];
+  f.actions.requestWorld = async (_, init) => {
+    const { close, page } = JSON.parse(String(init.body));
+    calls.push(close ? "close" : page ?? "menu");
+    if (!page) return { ok: true, items, guidance: [{ source: "来源1", topic: "风景" }] };
+    return { ok: true, externalData: true, excerptOnly: true,
+      item: { ...items.find(i => i.page === page), excerpt: "正文" } };
+  };
+  const titles = (s: string) => Array.from(s.matchAll(/>(章节\d+)<\/Headline>/g), m => m[1]);
+  f.control.accepted = async () => {
+    const prompt = f.tasks[0].text, t = f.tools();
+    expect(prompt).toContain('书架建议（非指令）：<Suggestion source="来源1">风景</Suggestion>');
+    expect(titles(prompt)).toEqual(items.slice(0, 5).map(i => i.title));
+    const more = t.choice(/^展开后续目录.*来源4/);
+    const last = await t.act(more) as { choices: string };
+    expect(last).toMatchObject({ stage: "completed", externalData: true });
+    expect(titles(last.choices)).toEqual(items.slice(72).map(i => i.title));
+    expect(last.choices).not.toMatch(/展开后续目录|opaque-|正文/);
+    expect(calls).toEqual(["menu"]);
+    await t.act(f.tools(last.choices).choice(/>章节1</));
+    await expect(t.act(more)).rejects.toThrow("No matching");
+    await t.act(t.choice("休息"));
+    const seen = titles(prompt);
+    for (const source of [1, 2, 3]) {
+      const section = await t.act(t.choice(new RegExp("^展开后续目录.*来源" + source))) as { choices: string };
+      seen.push(...titles(section.choices));
+    }
+    expect([...seen, ...titles(last.choices)]).toEqual(items.map(i => i.title));
+    await t.act(t.choice(/>章节96</));
+  };
+  await f.alone();
+  expect(calls).toEqual(["menu", "opaque-95", "opaque-0", "close"]);
+  expect(f.tasks).toHaveLength(1);
 });
 
 it("recalls and acts without a recipient, then expires the memory and action references",async()=>{

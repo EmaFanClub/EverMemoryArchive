@@ -20,8 +20,6 @@ import {
   type SurfFeedSource,
 } from "@prism-shadow/EverMemoryArchive";
 import { assertSafeId } from "../shared.js";
-import { affinity } from "../origin-taste.js";
-import { currentOrigin } from "../services/origin-store.js";
 import { listPersonaIds } from "../services/persona-store.js";
 import { ReadingDesk } from "../services/reading.js";
 
@@ -110,17 +108,14 @@ export function registerHubStickerAndSurfRoutes(
       const resolved = resolvePersonaId(id, cfg);
       if (!resolved.ok) return resolved.response;
       const pin = cfg.activities?.personas[resolved.personaId];
-      if (!pin?.publicShelf) return jsonRes({ error: "Shelf disabled." }, 404);
-      const q = (ctx.query.get("q") || "").slice(0, 64).toLowerCase();
-      const dir = path.join(cfg.personasDir, resolved.personaId);
-      const origin = currentOrigin(dir);
-      if (!origin || ctx.query.has("recent") || ctx.query.has("page"))
+      if (!pin?.publicShelf || !pin.scope?.trim()) return jsonRes({ error: "Shelf disabled." }, 404);
+      if (ctx.query.has("recent") || ctx.query.has("page"))
         return jsonRes({ error: "Unavailable." }, 404);
-      const taste = origin.editions[0]?.taste;
-      const items = readDiscoveryShelf(dir, pin).filter(c =>
-        (!taste || affinity(c, taste) !== "pass") &&
-        (!q || (c.source + " " + c.title + " " + c.excerpt).toLowerCase().includes(q)));
-      return jsonRes({ ok: true, externalData: true, count: items.length, items: items.slice(0, 24) });
+      const q = (ctx.query.get("q") || "").slice(0, 64).toLowerCase();
+      const offset = Math.max(0, Math.floor(Number(ctx.query.get("offset")) || 0));
+      const items = readDiscoveryShelf(path.join(cfg.personasDir, resolved.personaId), pin)
+        .filter(c => !q || (c.source + " " + c.title + " " + c.excerpt).toLowerCase().includes(q));
+      return jsonRes({ ok: true, externalData: true, count: items.length, items: items.slice(offset, offset + 24) });
     },
     "Browse cached public headlines, not user messages or personal memories",
   );

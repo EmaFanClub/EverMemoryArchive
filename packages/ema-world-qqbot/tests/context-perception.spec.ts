@@ -34,7 +34,7 @@ function setup(accepted?:Promise<boolean>,nickname="fixture"){
   const xml=formatBatchToXml(batch,{contextLine:turn.include});
   return {xml,turn};
  }
- return {store,live,queued,stages,notices,relay,official,advance,read,names,
+ return {world,store,live,queued,stages,notices,relay,official,advance,read,names,
   close(){service.dispose();store.close();vi.useRealTimers();}};
 }
 
@@ -78,10 +78,11 @@ it("closed relay is a passive observation, not an input, a wake or permission; o
   expect(x.notices).toHaveLength(3);
  }finally{x.close();}
 });
-it.each(["denied","rejected","accepted","official","stale"] as const)(
+it.each(["denied","rejected","accepted","official","stale","rebound"] as const)(
  "only confirmed context suppresses a real open-window retry (%s)",async outcome=>{
  const ack=Promise.withResolvers<boolean>(), x=setup(ack.promise);
  try{
+  if(outcome==="rebound")x.world.setDefaultPersona("A");
   x.relay("follow",101);
   if(outcome==="denied")ack.resolve(false);
   await x.advance(10);
@@ -94,6 +95,7 @@ it.each(["denied","rejected","accepted","official","stale"] as const)(
   await x.advance(900);
   if(outcome!=="denied")expect(x.queued).toEqual([official.id]);
   if(outcome==="stale"){await x.advance(120001);ack.resolve(false);}
+  else if(outcome==="rebound"){x.world.setDefaultPersona("B");ack.resolve(false);}
   else if(outcome==="rejected")ack.reject(Error("IPC failed"));
   else if(outcome!=="denied")ack.resolve(true);
   await x.advance(1000);

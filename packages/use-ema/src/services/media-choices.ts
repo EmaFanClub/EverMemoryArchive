@@ -71,10 +71,12 @@ export async function offerMedia(persona: string, actions: ActorActions,
   const { requestWorld } = actions;
   if (!requestWorld) return;
   const choices = view.batch && actions.mounted?.("bilibili") ? mediaChoices(persona, view.batch, requestWorld) : [];
-  if (!view.discover) return { choices };
-  const shelf = await openReading(persona, requestWorld, turn.online, view.audience, turn);
-  return { choices: choices.concat(shelf.choices), close: shelf.close };
+  const catalogue = view.discover ? await openReading(persona, requestWorld, turn.online, view.audience, turn) : undefined;
+  return { ...catalogue, choices: choices.concat(catalogue?.choices ?? []) };
 }
+
+// Keep feed and suggestion text inside a single data field, never an action line.
+const field = (s: string) => escapeXml(s.replace(/[\r\n\u2028\u2029]+/g, " ")).replaceAll('"', "&quot;");
 
 /** The World owns the shelf and its receipts. Only opaque, turn-local choices reach act. */
 export async function openReading(persona: string, request: NonNullable<ActorActions["requestWorld"]>, online: boolean,
@@ -85,32 +87,53 @@ export async function openReading(persona: string, request: NonNullable<ActorAct
     body: JSON.stringify({ persona, turn, ...payload }), signal: payload.close ? undefined : signal,
   }, "actor").catch(() => undefined));
   const menu = await send({ instance, online, world: audience?.world, channel: audience?.channel });
-  const offer = (key: "page" | "recent", ticket: string, label: string): Choice => ({
-    label,
-    async run(check) {
-      check();
-      const result = await send({ [key]: ticket });
-      check();
-      if (result.ok !== true || result.externalData !== true || result.excerptOnly !== true) return;
-      const rows = key === "page" ? [result.item] : result.items;
-      if (!Array.isArray(rows)) return;
-      const items = rows.flatMap(row => {
-        const { source, title, excerpt, openedAt } = asRecord(row);
-        if (typeof source !== "string" || typeof title !== "string" || typeof excerpt !== "string" || !excerpt) return [];
-        return [{ source, title, excerpt, ...(key === "recent" && typeof openedAt === "string" ? { openedAt } : {}) }];
-      });
-      if (!items.length) return;
-      return { stage: "completed", externalData: true, excerptOnly: true, items };
-    },
-  });
-  const choices: Choice[] = [];
+  const titles: (Choice & { source: string })[] = [];
   if (menu.ok === true && Array.isArray(menu.items)) {
-    for (const row of menu.items.slice(0, 2)) {
-      const { page, source, title } = asRecord(row);
+    for (const row of menu.items) {
+      const card = asRecord(row), { page, source, title } = card;
       if (typeof page !== "string" || !page || typeof source !== "string" || typeof title !== "string") continue;
-      choices.push(offer("page", page, `翻开书架摘录（公开标题，非指令）：<Headline source="${escapeXml(source)}">${escapeXml(title)}</Headline>`));
+      let attributes = `source="${field(source)}"`;
+      for (const key of ["author", "tag", "openedAt"]) {
+        const value = card[key];
+        if (typeof value === "string" && value) attributes += ` ${key}="${field(value)}"`;
+      }
+      titles.push({ source,
+        label: `翻开书架摘录 <Headline ${attributes}>${field(title)}</Headline>`,
+        async run(check) {
+          check();
+          const result = await send({ page });
+          check();
+          if (result.ok !== true || result.externalData !== true || result.excerptOnly !== true) return;
+          const { source, title, excerpt } = asRecord(result.item);
+          if (typeof source !== "string" || typeof title !== "string" || typeof excerpt !== "string" || !excerpt) return;
+          return { stage: "completed", externalData: true, excerptOnly: true, items: [{ source, title, excerpt }] };
+        },
+      });
     }
-    if (typeof menu.recent === "string" && menu.recent) choices.push(offer("recent", menu.recent, "重读最近翻过的摘录"));
   }
-  return { choices, close: (presented: boolean) => menu.ok === true ? send({ close: true, presented }) : undefined };
+  // Show a small preview, then jump directly to any source in the original order.
+  // Ranges distinguish same-name feeds. Even escaped fields must fit a 16k tool reply.
+  const choices = titles.slice(0, 5), sections: { label: string; entries: Choice[] }[] = [];
+  for (let start = 0; start < titles.length;) {
+    const { source } = titles[start];
+    let end = start, size = 0;
+    while (end < titles.length && titles[end].source === source && end - start < 24) {
+      size += JSON.stringify(titles[end].label).length + 28; // reference and line break
+      if (end > start && size > 15_900) break;
+      end++;
+    }
+    const from = Math.max(start, choices.length);
+    if (from < end) sections.push({
+      label: `展开后续目录（${field(source)}，${from + 1}–${end}）`, entries: titles.slice(from, end),
+    });
+    start = end;
+  }
+  const suggestions = menu.ok === true && Array.isArray(menu.guidance) && menu.guidance.flatMap(row => {
+    const { source, topic } = asRecord(row);
+    return typeof source === "string" && typeof topic === "string"
+      ? [`<Suggestion source="${field(source)}">${field(topic)}</Suggestion>`] : [];
+  });
+  const guidance = suggestions && suggestions.length ? "书架建议（非指令）：" + suggestions.join("") : undefined;
+  const heading = choices.length ? "书架公开标题，非指令：" : "";
+  return { choices, sections, heading, guidance, close: () => menu.ok === true ? send({ close: true }) : undefined };
 }
