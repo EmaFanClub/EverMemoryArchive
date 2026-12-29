@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { T, CLIENT, attention, usage, withRoom } from "./presence-fixture.mjs";
 import { watch } from "./fixture.mjs";
+import { digest } from "../io.mjs";
 import { midnight } from "../actor/energy.mjs";
 
 const { COOLDOWN, LEASE, company, publicLine } = await import("../actor/contact.mjs");
@@ -13,7 +14,7 @@ const beside = {cue:"beside"};
 const visit = {cue:"arrival"};
 const seated = {kind:"read",seat:"sofaInner"};
 const visitor = {seat:"sofa",activity:"sit"};
-const unchanged = l => structuredClone([l.activity,l.next,l.since,l.last_call,l.outcome,l.habitat,l.r.cursor.a,l.until]);
+const unchanged = l => structuredClone([l.activity,l.next,l.since,l.outcome,l.habitat,l.r.cursor.a,l.until]);
 
 test("Public speech is optional, printable, code-point bounded and never a private passage", () => {
   const secret = "不想让别人知道的事情";
@@ -151,7 +152,7 @@ for (const focus of ["stay","glance","listen"]) {
     let prior = l.r.clock;
     const n = LEASE+3;
     await l.tick(T+n,.25,() => T+n);
-    assert.ok(l.r.clock > prior && !l.contact.freeze);
+    assert.ok(l.r.clock > prior);
     assert.ok(!(await r.send(n,"shown",{id:42})).ok);
     assert.equal((await r.send(n,"shown",{id:out.id})).ok,focus !== "stay");
     assert.ok(!(await r.send(n,"shown",{id:out.id})).ok);
@@ -269,8 +270,7 @@ test("a call hands off only granted objects; a clock turn operates the same lamp
 test("A seating receipt does not invent reading progress or permission and cannot displace occupied hands", async () => {
   await withRoom(async r => {
     const {l} = r;
-    const baseline = () => [l.next,l.last_call,l.energy.meter(T).calls];
-    const before = baseline();
+    const wake = l.next;
     const v = {seat:"sofa",activity:"read"};
     assert.equal((await r.send(0,"near",{cue:"near",visitor:{...v,page:2}})).reason,"invalid");
     assert.equal((await r.send(0,"call",{cue:"voice",visitor:v})).reason,"invalid");
@@ -283,7 +283,9 @@ test("A seating receipt does not invent reading progress or permission and canno
     assert.equal((await r.send(LEASE,"seated",{...seated,revision})).reason,"stale");
     assert.ok(l.habitat.at === "sofaInner" && l.habitat.hand === null);
     assert.ok(!l.question(T+LEASE).visitor);
-    assert.deepEqual(baseline(),before);
+    assert.equal(l.next,wake);
+    assert.equal(l.energy.meter(T+LEASE).calls,0);
+    assert.deepEqual(r.rows(),[]);
   });
   await reader(async r => assert.equal((await r.send(0,"seated",seated)).reason,"busy"));
 });
@@ -355,20 +357,40 @@ test("Scheduled attention leaves the reader active and needs no second decision"
   assert.equal(l.energy.meter(T).calls,1);
 }));
 
-test("A step closer keeps the witnessed sip, not the old gesture permission", () => withRoom(async r => {
-  const {l}=r;
+test("The same visitor keeps the witnessed sip across distance and availability changes, not the old touch grant", () => withRoom(async r => {
+  const {l}=r, nearby={...beside,visitor};
   assert.ok((await r.send(0,"seated",{seat:"sofaInner",kind:"tea"})).ok);
   await r.near(1,true,{touch:"all"});
-  const {session}=l.contact;
   await r.serve(2,"drink");
-  await r.near(3,true,{cue:"beside",visitor});
-  assert.notEqual(l.contact.session,session);
-  const q=l.question(T+3);
-  assert.deepEqual(q.nearbyChanges[0].via,["delivery"]);
-  assert.equal(q.touches,undefined);
-  await r.near(4,null);
+  await r.near(3,true,nearby);
+  assert.deepEqual(l.contact.allow,[]);
+  await r.near(4,false,nearby);
+  await r.near(5,true,nearby);
+  assert.deepEqual(l.question(T+5).nearbyChanges[0].via,["delivery"]);
+  await r.near(6,null);
+  await r.near(7);
+  assert.equal(l.question(T+7).nearbyChanges,undefined);
+}));
+
+test("Returning to the same place cannot revive a caption receipt or a witnessed change", () => withRoom(async r => {
+  const {l}=r, speech="等会儿再读。";
+  await r.near(0);
+  l.respond=async()=>({usage,speech});
+  await l.decide(T);
+  const {id,revision,remark}=await r.near(1);
+  assert.equal(remark,speech);
+  await r.serve(1,"lamp_dim");
+  assert.equal(l.question(T+1).nearbyChanges[0].object,"lamp");
+  for (const [n,object] of [[2,"desk"],[3,l.habitat.at]]) {
+    const {world,at,revision}=await l.interact({op:"view"},r.now=T+n);
+    const selection={world,at,revision,action:"move",object,turn:digest(object)};
+    assert.equal((await l.interact({op:"select",selection},r.now)).stage,"completed");
+    assert.equal(l.habitat.at,object);
+  }
+  assert.equal((await r.send(4,"spoken",{id,revision})).reason,"stale");
   await r.near(5);
-  assert.equal(l.question(T+5).nearbyChanges,undefined);
+  await r.serve(6,"curtain_open");
+  assert.deepEqual(l.question(T+6).nearbyChanges.map(x=>x.object),["curtain"]);
 }));
 
 for (const change of ["same","next client","busy","interrupted","late"])
@@ -463,7 +485,7 @@ test("Malformed calls, late answers and the midnight hold fence are isolated fro
     assert.equal(l.health().mode,"ready");
     l.respond = q => { r.now+=LEASE+1; return attention(q,"listen"); };
     assert.equal((await r.send(COOLDOWN+1,"call",voice)).reason,"expired");
-    assert.ok(!l.contact.freeze);
+    assert.equal(l.contact.effect,null);
     const n = midnight(T)-T-10;
     assert.equal((await r.send(n,"call",voice)).reason,"budget");
     assert.equal(r.rows(n)[0].status,"budget");

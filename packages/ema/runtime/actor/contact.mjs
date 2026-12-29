@@ -7,6 +7,16 @@ import { copies } from "../../src/cognition/private-quote.ts";
 import { LOCAL, number } from "./journal.mjs";
 
 export const LEASE = 25, COOLDOWN = 45, VISIT_GAP = 15*60;
+const HANDOFF = 9; // Room deducts round-trip time from the remaining milliseconds.
+
+const present=(c,l,now)=>!!c.client && now<c.until && c.place===l.habitat.at;
+const handsFree=l=>!l.dwelling.current && l.habitat.hand===null;
+
+// Both idle and busy visitors can be seen. Neither grants a gesture.
+export function visibleVisitor(l,now) {
+  const c=l.contact;
+  return present(c,l,now) && c.enabled!==undefined && nearby(c.cue) && c.visitor!=null;
+}
 
 export function copiesPrivate(text,q,note) {
   return copies(text,[q.onMind,q.lines,q.items,q.book,q.previous,q.memories,q.review,q.events,note]);
@@ -57,12 +67,11 @@ export class Contact {
   }
 
   clear(witness = {}) {
-    this.enabled = this.occupied = false;
+    this.enabled = undefined; // The reported ambient bit: false = busy, absent = no offer.
     this.client = this.place = null;
     this.sky = this.cue = this.effect = this.visitor = this.room_activity = null;
-    this.sampled = this.until = this.freeze = 0; // A gaze never suspends the reader.
-    this.witness = witness;
-    this.session = {};
+    this.sampled = this.until = 0;
+    this.session = {witness};
     this.receipts.clear();
     this.changes = [];
     this.local = [];
@@ -70,10 +79,10 @@ export class Contact {
   }
 
   available(l,now) {
-    if (this.client && (this.until <= now || this.place !== l.habitat.at)) this.clear();
+    if (this.client && !present(this,l,now)) this.clear();
     if (!this.client) return null;
     this.changes = this.changes.filter(([t]) => now >= t && now-t < 18);
-    return nearby(this.cue) || this.cue === "room" ? this.cue : null;
+    return hd0PresenceCue("near",this.cue) ? this.cue : null;
   }
 
   observe(l,q,now) {
@@ -92,8 +101,8 @@ export class Contact {
 
   reply(l,now) {
     const f = this.effect;
-    if (!f || f.revision !== l.habitat.revision || this.until <= now) return {ok:true};
-    const free = l.habitat.hand === null && !l.dwelling.current && now < f.expires;
+    if (!f || f.revision !== l.habitat.revision || !present(this,l,now)) return {ok:true};
+    const free = handsFree(l) && now < f.expires;
     const remark = now < f.expires && f.remark;
     const touch = free && this.allow.includes(f.touch) && f.touch;
     const skill = free && this.local.includes(f.skill) && f.skill;
@@ -101,14 +110,15 @@ export class Contact {
     delete f.touch;
     delete f.skill;
     if (f.end <= now && !remark && !touch && !skill) return {ok:true};
-    const remaining = end => Math.max(0,Math.min(9000,Math.trunc((end-now)*1000)));
-    const out = {ok:true, id:f.id, focus:f.focus, revision:f.revision, cue:f.cue, remaining:remaining(f.end)};
+    const remaining = end => Math.max(0,Math.min(HANDOFF*1000,Math.trunc((end-now)*1000)));
+    const out = {ok:true, id:f.id, focus:f.focus, revision:f.revision, cue:this.cue, remaining:remaining(f.end)};
     if (touch || skill) out.actionRemaining = remaining(f.expires);
     if (touch) out.touch = touch;
     if (skill) out.skill = skill;
     if (remark) {
       for (const [id,r] of this.receipts) if (r.until <= now) this.receipts.delete(id);
-      this.receipts.set(f.id,{until:Math.min(now+22,this.until), client:this.client, revision:f.revision, remark});
+      // The display receipt starts at handoff, not at the original observation.
+      this.receipts.set(f.id,{until:Math.min(now+22,this.until), revision:f.revision, remark});
       out.remark = remark;
     }
     return out;
@@ -130,13 +140,13 @@ export class Contact {
     return res;
   }
 
-  acknowledge(l,req,now) {
+  #acknowledge(l,req,now) {
     const key = number(req.id), j = l.journal;
     // A caption belongs to its original frame. A pose must still be current.
     const spoken = req.op === "spoken";
     const proof = spoken ? this.receipts.get(key) : this.effect;
     if (spoken) {
-      if (!proof || proof.until <= now || proof.client !== req.client || proof.revision !== req.revision)
+      if (!proof || proof.until <= now || proof.revision !== req.revision)
         return reject("stale");
       this.receipts.delete(key);
     } else {
@@ -172,7 +182,7 @@ export class Contact {
       this.clear();
       return {ok:true};
     }
-    if (op === "spoken" || op === "shown") return this.acknowledge(l,req,now);
+    if (op === "spoken" || op === "shown") return this.#acknowledge(l,req,now);
     if (l.departed) {
       l.departed = 0;
       l.persist();
@@ -181,7 +191,7 @@ export class Contact {
     if (op === "visit") {
       if (cue !== "arrival") return reject("invalid");
       // Check a live busy indication before replacing its lease.
-      if (l.dwelling.current?.id === "sleep" || this.occupied) return reject("busy");
+      if (l.dwelling.current?.id === "sleep" || this.enabled===false) return reject("busy");
       if (now-l.last_visit < VISIT_GAP) return reject("cooldown");
       if (l.errors || now-l.last_attention < COOLDOWN) return reject("busy");
     } else if (!hd0PresenceCue(op,cue)) return reject("invalid");
@@ -200,10 +210,9 @@ export class Contact {
     // A new distance or a withdrawn offer retires any pending caption, not
     // what the same visitor and actor still see together at this place.
     const changed = this.visitor?.seat !== visitor?.seat || this.visitor?.activity !== visitor?.activity;
-    const paused = req.ambient === false && !this.occupied;
-    const withdrawn = req.ambient === undefined && (this.enabled || this.occupied);
-    if (this.cue !== cue || op === "near" && (changed || paused || withdrawn))
-      this.clear(sameVisitor && req.ambient !== undefined ? this.witness : undefined);
+    const withdrawn = req.ambient !== true && req.ambient !== this.enabled;
+    if (this.cue !== cue || op === "near" && (changed || withdrawn))
+      this.clear(sameVisitor && req.ambient !== undefined ? this.session.witness : undefined);
     this.changes = trail.slice(-3);
     this.client = client;
     this.cue = cue;
@@ -217,8 +226,7 @@ export class Contact {
     if (op !== "near") return {attention:op};
 
     this.departureWitness = {client,at:now};
-    this.enabled = req.ambient === true;
-    this.occupied = req.ambient === false;
+    this.enabled = req.ambient;
     this.sampled = now;
     return this.reply(l,now);
   }
@@ -234,7 +242,7 @@ export class Contact {
       if (kind==="visit") l.last_visit=Math.trunc(now);
       else l.last_attention=Math.trunc(now);
     }
-    if ((kind==="call" || kind==="timer") && nearby(this.cue) && !l.dwelling.current && l.habitat.hand===null) {
+    if ((kind==="call" || kind==="timer") && nearby(this.cue) && handsFree(l)) {
       turn.touches=this.allow;
       turn.local=this.local;
     }
@@ -242,7 +250,7 @@ export class Contact {
 
   interaction(l,turn,now,{action,object,scene}) {
     if (!turn.contact || turn.contact==="room" || turn.receipt || !this.valid(l,turn,now)) return scene;
-    const free=!l.dwelling.current && l.habitat.hand===null;
+    const free=handsFree(l);
     const touch=id=>free && turn.touches?.includes(id) && this.allow.includes(id);
     // During a regular turn only World can operate a fixture or move to a
     // place. Standing up is a local pose, not a second physical writer.
@@ -273,12 +281,12 @@ export class Contact {
   }
 
   valid(l,turn,now) {
-    const {kind,q,session,start,contact}=turn;
-    if (l.closed || l.active && !l.active() || turn.interrupted || !this.client || session!==this.session ||
-        now<start || now>=this.until || this.place!==l.habitat.at || this.cue!==contact ||
-        q.visitor?.seat!==this.visitor?.seat || q.visitor?.activity!==this.visitor?.activity) return false;
-    if (kind==="timer") return !this.occupied;
-    return kind!=="ambient" || this.enabled && now-start<21 && l.dwelling.current?.id!=="sleep";
+    const {kind,session,start}=turn;
+    if (l.closed || l.active && !l.active() || turn.interrupted || session!==this.session ||
+        now<start || !present(this,l,now)) return false;
+    if (kind==="timer") return this.enabled!==false;
+    // A heartbeat renews presence, not the decision already in flight.
+    return kind!=="ambient" || this.enabled===true && now-start<21 && l.dwelling.current?.id!=="sleep";
   }
 
   async accept(l,turn,answer,clock) {
@@ -291,7 +299,7 @@ export class Contact {
         (pending || !remark) && serial!==l.dwelling.rev)) return "expired";
     const {action,focus="stay",touch,skill}=pending??{};
     const pose={focus};
-    if (l.habitat.hand===null && !l.dwelling.current) {
+    if (handsFree(l)) {
       if (this.allow.includes(touch)) pose.touch=touch;
       if (this.local.includes(skill)) pose.skill=skill;
     }
@@ -309,8 +317,8 @@ export class Contact {
       if (!this.valid(l,turn,now)) return "expired";
     }
     const duration=focus==="listen"?6:focus==="glance"?3:8;
-    if (j.key!=null) this.effect={id:j.key,...pose,revision:l.habitat.revision,cue:turn.contact,
-      end:now+duration,expires:Math.min(this.until,now+9),remark};
+    if (j.key!=null) this.effect={id:j.key,...pose,revision:l.habitat.revision,
+      end:now+duration,expires:Math.min(this.until,now+HANDOFF),remark};
     return "ok";
   }
 }
@@ -318,9 +326,9 @@ export class Contact {
 export function company(l,now) {
   const c=l.contact;
   // A stale availability hint cannot grant contact or lift an explicit busy lease.
-  if (c.client && c.until>now && c.place===l.habitat.at && ["room","near","beside"].includes(c.cue) &&
-      now>=c.sampled && (c.occupied || now-c.sampled<10)) {
-    if (c.occupied || l.dwelling.current?.id==="sleep") return "occupied";
+  if (present(c,l,now) && hd0PresenceCue("near",c.cue) &&
+      now>=c.sampled && (c.enabled===false || now-c.sampled<10)) {
+    if (c.enabled===false || l.dwelling.current?.id==="sleep") return "occupied";
     if (!c.enabled) return "unknown";
     if (c.cue==="room") return "present";
     if (c.visitor) return "near";

@@ -116,13 +116,13 @@ const contracts = [
     HostCalls: "World 子进程回调宿主，报告现场变化、递交来信或核对回复条件。",
   }],
   [core + "cognition/attention.ts", "attention", {
-    AttentionState: "用于决定下次观察时机的忙闲状态、时限和近期调用记录。",
+    AttentionState: ["用角色的忙闲、常规观察时间和变化的有效期确定下次检查时刻。`slots` 是短判断的接单时间（秒），`lastCall` 只为兼容旧调用保留。返回 `at: Infinity` 表示暂时没有可开始的时刻。", "attentionDue"],
   }],
   [core + "cognition/world-attention.ts", "attention", {
-    VisibleChange: "一件可见物件的某项属性在变化前后的值。",
-    AttentionEvidence: "把目标与交付、牵挂或经历关联起来的限时线索。",
-    AttentionSample: "一次判断所用的可见目标、变化次数、相关线索和已用线索标识。",
-    AttentionOpportunity: "判断结果：有关联、多项变化或暂无机会，并列出匹配的线索。",
+    VisibleChange: ["World 确认的物件属性变化。同一动作涉及多个物件或属性，仍只算一次。", "Perception.add"],
+    AttentionEvidence: "同一角色在同一世界里与物件有关的限时线索。交到访客手里的物品还要核对具体是哪一份。",
+    AttentionSample: ["一次判断所见的目标、独立变化次数、候选线索及已用的线索标识。", "Perception.sample"],
+    AttentionOpportunity: ["变化有关联、普通变化成组，或不足以单独引发判断。即使有关联，能等到常规观察也不另开一轮。", "evaluateWorldAttention"],
   }],
   [host + "services/actor-host.ts", "boot:挂载与运行状态", {
     ActorStatus: ["宿主对外报告的托管状态、当前活动和下次检查时间。角色在线与本轮能否发言是两项判断。", "ActorHost.status"],

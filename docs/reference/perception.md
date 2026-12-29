@@ -1,34 +1,36 @@
 # 感知
 
-**感知区分眼前的状态和亲历的变化。** 重连后看见窗帘开着，不代表她见过谁拉开窗帘。即使亲眼看见来访者拉开了窗帘，也不能把「他想让屋里亮些」记作事实。
+**感知让角色知道眼前是什么样，自己在场时又见证了哪些变化。** 重连后，怜能看见一只空杯子。要说她见过你喝完最后一口，还得有当时的在场记录和水量变化。至于你还想不想喝，现场没有给出答案。
 
 ## 现场与见证
 
-角色在[定时观察前](../../packages/ema/runtime/actor/service.mjs#L514)向[居住世界](world.md)取得现场快照，不必持续订阅每个世界的变化。即使没有打开房间页面，[居住世界也会主动送回](../../packages/ema/runtime/hd0/world.mjs#L80)阅读进度和动作结果。
+[决定是否观察前](../../packages/ema/runtime/actor/service.mjs#L515)，怜向[居住世界](world.md)取得现场快照。即使 Room 页面没开，世界也会[送回阅读进度和动作结果](../../packages/ema/runtime/hd0/world.mjs#L80)。
 
-**现场快照交给角色本人。** 她读到了哪一页是现场事实，手机能否使用则影响[可以怎样联系群友](attention.md#观察范围与联系权限)。收到 QQ 来信时，她也能参考自己的[当前活动摘要](world.md#qq-来信与主动联系)。来信的人不会因此获得查看房间的权限。
+你在怜身边倒了杯茶。要让这一刻成为她见证的变化，须把两件事对上：
 
-要认定角色见证了来访者的操作，需要两条信息对得上：
+- 房间已获准[共享物件变化](../../packages/ema-world-room/src/launcher.ts#L37)，发起操作的页面在过去 [11 秒](../../packages/ema/runtime/actor/attention.mjs#L28)内[报告过位置](../../scripts/expression/room/client/contact.mjs#L315)。你就在近旁或邻座，怜还在原处，也醒着。[只知道你在房间里](../../packages/ema/src/worlds/hd0-actions.ts#L379)，不能推定你坐在哪里或允许怎样的接触。
+- [世界确认这次操作](../../packages/ema/runtime/hd0/dwelling.mjs#L64)，杯里的水量确实变了。点击按钮、请求被拒或画面刷新都不算。
 
-- **在场线索。** 房间获准[共享物件变化](../../packages/ema-world-room/src/launcher.ts#L37)后，页面[定期采样](../../scripts/expression/room/client/contact.mjs#L306)双方的相对位置。[只知道来访者在房间里](../../packages/ema/src/worlds/hd0-actions.ts#L379)，不能推定座位或接触权限。角色要醒着，仍在原处。发起操作的页面须在过去 [11 秒](../../packages/ema/runtime/actor/attention.mjs#L41)内报告过来访者在近旁或邻座。
-- **操作结果。** [世界确认操作](../../packages/ema/runtime/hd0/dwelling.mjs#L64)后，随回执送回物件变化前后的值。点击本身、被拒绝的请求和画面刷新都不算物件变化。
+怜正读到哪一页是她眼下的状态，手机能不能用则影响[可以怎样联系群友](attention.md#观察范围与联系权限)。她回复 QQ 来信时也能参考[当前活动](world.md#qq-来信与主动联系)。对方并不因此获得查看房间的权限。
 
 ## 交给注意力的事实
 
-感知按物件和属性[汇总变化](../../packages/ema/src/cognition/world-attention.ts#L116)，把前后值、次数和有效期限交给[注意力](attention.md)。一次操作改变多个属性仍只算一次。窗帘拉开又合上，两次变化在同一批里会抵消。若观察只取到了拉开的那一步，合上就留给下一轮。茶杯添满又喝空，[喝过茶](../../packages/ema/src/cognition/world-attention.ts#L69)的变化仍在。
+你倒满一杯茶，接着喝了两口。[感知](../../packages/ema/runtime/tests/presence-ambient.check.mjs#L31)把水量变化合在一行：原先是空的，一度有 150 毫升，现在剩 50 毫升，水量变了三次。[注意力](attention.md#从感知到行动)据此判断要不要提前想一想。
 
-明确交给角色的[来信](world.md#事件与来信)直接进入对话。获准旁听的[群聊片段](../../packages/ema/src/input-xml.ts#L94)只是背景，QQ [以当前时间和同群末句中较早的时刻为界](../../packages/ema-world-qqbot/src/observer-bridge.ts#L279)，最多取最近十五条有效内容，按原序呈现。若 QQ 只送来[通知](../../packages/use-ema/src/services/inbox-receipts.ts#L78)，她只能知道条数，不会因此获得回复权。
+窗帘拉开又合上，两次变化在同一批里会抵消。若任务只接收了拉开的那一步，[合上仍留给下一轮](../../packages/ema/tests/world-attention.spec.ts#L55)。茶杯添满又喝空，水量虽然回到了原点，仍能看出[中间喝过茶](../../packages/ema/src/cognition/world-attention.ts#L78)。
 
-[任务被接收时](../../packages/ema/runtime/actor/attention.mjs#L98)只移除本次提交的事实。等候期间，[同一物件的新变化、同一来源的新通知](../../packages/ema/runtime/tests/presence-ambient.check.mjs#L79)留给下一次观察。哪些变化会引发联想，见[提交与消费](attention.md#提交与消费)。
+[来信](world.md#事件与来信)直接交给她处理。获准旁听的[群聊片段](../../packages/ema/src/input-xml.ts#L94)只是背景，QQ [以当前时间和同群末句中较早的时刻为界](../../packages/ema-world-qqbot/src/observer-bridge.ts#L279)，最多取最近十五条有效内容，按原序呈现。只收到[通知](../../packages/use-ema/src/services/inbox-receipts.ts#L78)时，她知道的是条数，不会因此获得回复权。
 
-例如，角色思考时 Room 才确认[两人已经开始共读](../../packages/ema/runtime/tests/memory-reflection.check.mjs#L72)。她在这轮观察里还没见到结果，下一次回顾时才能读到。
+一轮观察[只用准备时取到的事实](attention.md#提交与消费)。比如，怜开始思考后 Room 才确认[两人已经开始共读](../../packages/ema/runtime/tests/memory-reflection.check.mjs#L72)，这轮没有这条结果，下一次回顾才可能读到。
 
 ## 时效与断线
 
-现场最多暂存 [16 个属性](../../packages/ema/src/cognition/world-attention.ts#L26)的变化，每个属性只显示最近 15 次变化，但仍按[最初的值](../../packages/ema/tests/world-attention.spec.ts#L101)判断是否抵消。每轮选[最近 4 个仍有变化的属性](../../packages/ema/src/cognition/world-attention.ts#L121)，未选中的变化各自保留到过期或被挤出。每次物件变化[最多保留 45 秒](../../packages/ema/src/cognition/world-attention.ts#L92)，各自计时。
+为免把旧事当作眼前的新动静，每次变化从发生起[最多保留 45 秒](../../packages/ema/src/cognition/world-attention.ts#L26)。再喝一口茶，不会让前一口重新计时。每轮取[最近 4 个仍有变化的属性](../../packages/ema/src/cognition/world-attention.ts#L124)。没取到的可以留到下一轮，直到过期或被挤出。
 
-同一位来访者从近旁移到邻座，刚才见证的变化仍然有效。离开近旁、关闭共享或[最后一个房间断开实况订阅](../../packages/ema/runtime/actor/service.mjs#L240)会清除这段现场的待处理变化。
+现场最多暂存 [16 个属性](../../packages/ema/src/cognition/world-attention.ts#L25)，每个属性最多显示最近 15 次变化。判断窗帘是否回到原样，仍看[这段变化最初的值](../../packages/ema/tests/world-attention.spec.ts#L114)。
 
-即使退出通知丢失，在场记录连续 [25 秒](../../packages/ema/runtime/actor/contact.mjs#L9)没有更新也会失效。待处理的变化只留在内存里，重启后不会重放。
+你[从近旁挪到邻座](../../packages/ema/runtime/tests/presence-contact.check.mjs#L360)，或者从空闲转为忙碌，[刚才见证的变化](../../packages/ema/runtime/actor/contact.mjs#L215)仍然有效，但她得按你当下的许可互动。你离开近旁、关闭共享或[最后一个房间断开实况订阅](../../packages/ema/runtime/actor/service.mjs#L242)，都会清掉待处理的变化。[怜离开原处再回来](../../packages/ema/runtime/tests/presence-contact.check.mjs#L375)也不会恢复旧现场。
 
-**留下观察轨迹，不等于角色已经读到。** 例如，访客倒茶又喝了两口。[回合轨迹](../../packages/ema/runtime/actor/journal.mjs#L50)可记下茶具变化三次，不保存这三次的水量明细。[记录早于接单](../../packages/ema/runtime/actor/service.mjs#L293)，即便任务过期也可能留下。没有角色自己的[动作回执](../../packages/ema/runtime/actor/continuity.mjs#L125)，这些变化不会变成她的行动经历。
+旧页面可能来不及报告离开。在场记录连续 [25 秒](../../packages/ema/runtime/actor/contact.mjs#L9)没更新也会失效。这些变化只存在内存里，不随角色重启而恢复。
+
+[回合轨迹](../../packages/ema/runtime/actor/journal.mjs#L50)可以记下茶具变化三次，不保存三次的水量明细。[记录时](../../packages/ema/runtime/actor/service.mjs#L295) Penguin 还没接下这轮观察任务，不能据此断言怜已经想过。没有[她自己的动作回执](../../packages/ema/runtime/actor/continuity.mjs#L125)，也不能把你的操作记成她的行动。

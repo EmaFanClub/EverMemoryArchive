@@ -56,14 +56,14 @@
 | --- | --- | --- |
 | [`sendPersonaChatMessage`](../../packages/use-ema/src/studio-chat.ts)：工坊与 Room 私聊 | 来信和答复成对提交，[未发言就记空回复](../../packages/use-ema/tests/actor-observation.spec.ts#L684)。带编号时一并提交完成标记 | Room 可先收到[本轮选定的动作](../../packages/use-ema/src/studio-chat.ts#L160)，台词仍须等提交 |
 | [`worldTurn`](../../packages/use-ema/src/services/world-dispatch.ts)：World 来信或延迟提醒 | [`recordWorldPost`](../../packages/use-ema/src/services/chat-session.ts) 把首条确认和本批来信一起入档，随后逐条追加确认。任务成功时[推进会话](../../packages/use-ema/src/services/world-dispatch.ts#L120)，仅在没有确认时补记来信。提醒不伪造来信 | 只认原频道的消息编号。交付结果不明时不记发言，也不自动补发 |
-| [`runObservation`](../../packages/use-ema/src/services/actor-runner.ts)：到访、变化或定时观察 | 不补来信，可以只更新游标 | [当面发言](../../packages/use-ema/tests/actor-observation.spec.ts#L1655)由原客户端确认展示，设备草稿在提交后重新核验 |
+| [`runObservation`](../../packages/use-ema/src/services/actor-runner.ts#L278)：常规观察、短判断、到访或呼唤 | 不补来信，可以只更新游标 | [当面发言](../../packages/use-ema/tests/actor-observation.spec.ts#L1655)由原客户端确认展示，设备草稿在提交后重新核验 |
 | [`prepareWorldDelivery`](../../packages/use-ema/src/services/chat-session.ts)：独立设备回执 | 核对发送时的会话代次，单独追加已确认的发言，不开新任务、不推进游标 | [主动联系 QQ](world.md#qq-来信与主动联系)的投递结果不明时不自动补发 |
 
 [`runForeground`](../../packages/use-ema/src/services/actor-runner.ts) 返回后，由发起方[提交会话进度](../../packages/use-ema/src/services/actor-runner.ts#L244)。[事件流里看似成功的工具输出](../../packages/use-ema/tests/actor-observation.spec.ts#L1640)不能替代原频道的回执。
 
-**同一轮只取一次经历。** 默认记忆和本地检索按[本轮的身份、空间、来源和时刻](../../packages/ema/src/cognition/actor-turn.ts#L91)取用已经入档的行动结果。后续步骤可以[再看当前现场](../../packages/ema/runtime/actor/service.mjs#L323)，调整篇幅时仍沿用[同一批回执](../../packages/ema/src/cognition/continuous-memory.ts#L69)。任务只提交一次，[各步结果](world.md#行动与回执)由执行方分别确认。
+**同一轮只取一次经历。** 默认记忆和本地检索按[本轮的身份、空间、来源和时刻](../../packages/ema/src/cognition/actor-turn.ts#L91)取用已经入档的行动结果。后续步骤可以[再看当前现场](../../packages/ema/runtime/actor/service.mjs#L325)，调整篇幅时仍沿用[同一批回执](../../packages/ema/src/cognition/continuous-memory.ts#L69)。任务只提交一次，[各步结果](world.md#行动与回执)由执行方分别确认。
 
-[姿态](../../packages/ema/runtime/actor/contact.mjs#L143)只能按当前现场确认。Room 在[整句台词显示完毕](../../scripts/expression/room/tests/room-visit.test.mjs#L242)后，送回原编号和当时的现场版本。即使下一轮已开始，原客户端在有效期内[确认了上一句](../../packages/ema/runtime/tests/memory-receipts.check.mjs#L263)，也只在原来那一轮的最后一步记一次。
+[姿态](../../packages/ema/runtime/actor/contact.mjs#L153)只能按当前现场确认。Room 在[整句台词显示完毕](../../scripts/expression/room/tests/room-visit.test.mjs#L242)后，送回原编号和当时的现场版本。即使下一轮已开始，原客户端在有效期内[确认了上一句](../../packages/ema/runtime/tests/memory-receipts.check.mjs#L263)，也只在原来那一轮的最后一步记一次。
 
 ## 游标与传输
 

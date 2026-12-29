@@ -14,7 +14,7 @@
 
 Penguin 宿主内的 [`ActorHost`](../../packages/use-ema/src/services/actor-host.ts) 接管角色启停，不再加载 Life。[打开伙伴管理](../../packages/use-ema/src/services/companion-settings.ts#L111)或用 `penguin ema setup actor <id>` 查询，都不会接管旧档。已发布但从未托管的伙伴，只有在[没有旧运行档和旧授权](../../packages/use-ema/src/services/actor-host.ts#L170)时，管理员才能在[工坊](boot.md#工坊里的对话)点「启动」首次开通。
 
-- **本地存档。** 新实例使用 `actors/`。已绑定的旧实例可能[沿用原目录](storage.md#旧档和开发输出)，因为授权绑定了绝对路径。[`ActorRuntime.restore`](../../packages/ema/runtime/actor/service.mjs#L113) 可从旧检查点接续未过期的牵挂。中断的设备操作按[提交阶段](storage.md#世界与适配器)恢复，不补发旧草稿。
+- **本地存档。** 新实例使用 `actors/`。已绑定的旧实例可能[沿用原目录](storage.md#旧档和开发输出)，因为授权绑定了绝对路径。[`ActorRuntime.restore`](../../packages/ema/runtime/actor/service.mjs#L112) 可从旧检查点接续未过期的牵挂。中断的设备操作按[提交阶段](storage.md#世界与适配器)恢复，不补发旧草稿。
 - **自主活动。** 宿主只让[已登记且启用的角色](../../packages/use-ema/src/services/actor-host.ts#L251)恢复运行。旧档中因单次费用高于预估而留下的 `prevent` 不代表用户暂停。[恢复时沿用角色自己的观察时间和账本](../../packages/ema/runtime/tests/lifecycle.check.mjs#L62)，余额不足仍要等到续额；不重放上一次请求。
 - **远端配对。** 同步升级本机 `ema-world-room` 和原主机的 `use-ema`，按[配对说明](../../packages/ema-world-room/README.md)核对启动记录。[远端 Room](boot.md#打开与关闭房间) 沿用 `books.sock` 订阅实况，不按名字寻找本地角色。
 

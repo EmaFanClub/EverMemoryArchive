@@ -20,9 +20,9 @@
 
 **工坊文字私聊。** 她可以直接[请求调暗阅读灯](#http:现场行动与回忆)，不用先查。宿主把请求交给[当前绑定的住处](../../packages/use-ema/src/services/text-world.ts#L15)，HD0 [复核现场版本和操作条件](../../packages/ema/runtime/hd0/home.mjs#L111)。这一轮[只接受一次改变现场的请求](../../packages/use-ema/src/services/text-world.ts#L47)，前后都能查询，没拿到确认也不重发。
 
-`started` 表示已经动手，灯还亮着。HD0 继续计时，[完成时才调低亮度](../../packages/ema/src/worlds/resident.ts#L283)，中途取消则不调。即使对话结束、Room 关闭，只要住处还在运行，角色仍能收到[这次动作的结果](../../packages/ema/runtime/actor/service.mjs#L154)。
+`started` 表示已经动手，灯还亮着。HD0 继续计时，[完成时才调低亮度](../../packages/ema/src/worlds/resident.ts#L283)，中途取消则不调。即使对话结束、Room 关闭，只要住处还在运行，角色仍能收到[这次动作的结果](../../packages/ema/runtime/actor/service.mjs#L156)。
 
-**常规观察。** 没有人发来消息时，她也可以在一次[观察](../../packages/ema/runtime/actor/service.mjs#L358)里接连做几件事。例如走到桌旁，[接着泡茶](../../packages/use-ema/tests/actor-observation.spec.ts#L404)。查看进展拿到的是[原动作的回执](../../packages/ema/runtime/actor/service.mjs#L326)，不用再泡一壶。若只是对附近变化做[短判断](attention.md#观察范围与联系权限)，能操作的物件也限于这次变化。
+**常规观察。** 没有人发来消息时，她也可以在一次[观察](../../packages/ema/runtime/actor/service.mjs#L360)里接连做几件事。例如走到桌旁，[接着泡茶](../../packages/use-ema/tests/actor-observation.spec.ts#L404)。查看进展拿到的是[原动作的回执](../../packages/ema/runtime/actor/service.mjs#L328)，不用再泡一壶。若只是对附近变化做[短判断](attention.md#观察范围与联系权限)，能操作的物件也限于这次变化。
 
 [翻到下一页](../../packages/ema/runtime/hd0/activity.mjs#L155)时，阅读才开始；[视线移至页末](../../packages/ema/runtime/hd0/activity.mjs#L197)时，World 才报告这一页读完了。
 
@@ -36,7 +36,7 @@
 
 **台词和动作分别确认。** 她用 [`post`](#http:角色的对外发言) 发言。工坊和 Room 私聊把多段正文合成一句台词，[提交](actor.md#提交与回执)后由客户端决定是否朗读。支持[分步交付](../../scripts/expression/room/server/studio.mjs#L246)时，你可以[先看见她歪头，稍后收到「可以了」](../../scripts/expression/room/tests/room-handshake.test.mjs#L187)。
 
-同一次答复里，点头这类动作选定后不能再换，[视线](../../packages/use-ema/src/services/room-turn.ts#L104)可以随答复更新。断线后按[原编号查回文字](storage.md#私聊回执与重试)，不重播动作或语音。[访客在她开口前调了灯](../../packages/ema/runtime/tests/presence-contact.check.mjs#L436)，台词仍可能送达。要和访客互动，须有[本轮开始和执行时都有效的许可](../../packages/ema/runtime/actor/contact.mjs#L243)。
+同一次答复里，点头这类动作选定后不能再换，[视线](../../packages/use-ema/src/services/room-turn.ts#L104)可以随答复更新。断线后按[原编号查回文字](storage.md#私聊回执与重试)，不重播动作或语音。[访客在她开口前调了灯](../../packages/ema/runtime/tests/presence-contact.check.mjs#L458)，台词仍可能送达。要和访客互动，须有[本轮开始和执行时都有效的许可](../../packages/ema/runtime/actor/contact.mjs#L251)。
 
 [配对房间的实况快照](../../packages/ema/runtime/tests/lifecycle.check.mjs#L154)通常每 25 秒更新一次，连续 [32 秒未更新](../../scripts/expression/room/server/resident.mjs#L162)就过期。发送快照无需唤醒角色。
 
@@ -78,12 +78,12 @@ QQ 群消息和私聊优先按[频道绑定](../../packages/ema-world-qqbot/src/
 
 **回复原频道。** `to` 是本轮回复对象的临时引用，不是群号。已绑定共享访问时，World [优先沿用手边仍获准的设备](../../packages/use-ema/src/services/inbox-receipts.ts#L197)，否则按现场顺序取第一台可用设备。清醒时没有可用设备就[不提供该回复对象](../../packages/use-ema/src/services/world-dispatch.ts#L253)。取消投递时，[只释放这次尚未发出的设备占用](../../packages/ema/runtime/hd0/device.mjs#L66)。睡眠中只能[临时拿起床边手机](../../packages/use-ema/src/services/inbox-receipts.ts#L223)回复来信。[上次拿过手机](storage.md#世界与适配器)不代表此刻可以用。访客在场时可以回复群友，却未必可以主动闲聊。
 
-**主动联系。** [常规观察](attention.md#观察范围与联系权限)时，来访者和获准联系的 QQ 群有[不同的发言目标](../../packages/use-ema/tests/actor-mcp-session.spec.ts#L158)。她可以当面说「等我一下」，再用手机联系群友。改用电脑可能要走到桌前，所以 [World 将这两种行动分别列出](../../packages/use-ema/src/services/qq-delivery.mjs#L125)，各自[绑定到对应的 `to`](../../packages/ema/runtime/actor/service.mjs#L336)。草稿只写[「嗯」](../../packages/ema/runtime/tests/delivery.check.mjs#L12)也可以，但不能为空，投递前仍须核对[隐私内容](../../packages/use-ema/src/services/qq-delivery.mjs#L9)和下列条件。
+**主动联系。** [常规观察](attention.md#观察范围与联系权限)时，来访者和获准联系的 QQ 群有[不同的发言目标](../../packages/use-ema/tests/actor-mcp-session.spec.ts#L158)。她可以当面说「等我一下」，再用手机联系群友。改用电脑可能要走到桌前，所以 [World 将这两种行动分别列出](../../packages/use-ema/src/services/qq-delivery.mjs#L125)，各自[绑定到对应的 `to`](../../packages/ema/runtime/actor/service.mjs#L338)。草稿只写[「嗯」](../../packages/ema/runtime/tests/delivery.check.mjs#L12)也可以，但不能为空，投递前仍须核对[隐私内容](../../packages/use-ema/src/services/qq-delivery.mjs#L9)和下列条件。
 
 | 主动联系的条件 | 约束 |
 | --- | --- |
 | 对象 | [本机授权](../../packages/use-ema/src/services/actor-host.ts#L269)绑定角色实例，[接收方](../../packages/use-ema/src/services/qq-delivery.mjs#L26)限定 QQ 应用、频道和唯一的群。`initiative = "outgoing"` 只表示对方欢迎联系，不授予发送权 |
-| 时机 | 默认限北京时间 09:00（含）至 22:00（不含），且[确认访客离开](../../packages/ema/runtime/actor/contact.mjs#L168)满 5 分钟、未满 24 小时。掉线不算离开。`anytime: true` 只免去[这两项要求](../../packages/use-ema/src/services/qq-delivery.mjs#L106) |
+| 时机 | 默认限北京时间 09:00（含）至 22:00（不含），且[确认访客离开](../../packages/ema/runtime/actor/contact.mjs#L178)满 5 分钟、未满 24 小时。掉线不算离开。`anytime: true` 只免去[这两项要求](../../packages/use-ema/src/services/qq-delivery.mjs#L106) |
 | 忙碌与间隔 | 访客忙碌时仍不能联系。上次设备投递已发送或结果不明，须间隔至少 24 小时 |
 | 发送 | 仅可用当下空闲的[手机或电脑](../../packages/ema/runtime/hd0/device.mjs#L44)，交出前[复核授权、设备凭据、网关和时机](../../packages/use-ema/src/services/qq-delivery.mjs#L76)。从开始使用到交出消息须少于 30 秒。仍受[待答来信](../../packages/use-ema/src/services/companion-runtime.ts#L333)、[静默时段、冷却与日限额](../../packages/ema/src/activities/store.ts#L37)约束 |
 
@@ -93,6 +93,6 @@ QQ 群消息和私聊优先按[频道绑定](../../packages/ema-world-qqbot/src/
 
 [启用邀请记忆](../../packages/use-ema/src/services/actor-context.ts#L164)后，她可以在群里问「今晚一起读书吗？」。`invitation` [按授权列出可约的活动、时段和可见的邀请](../../packages/ema/src/cognition/shared-moments.ts#L120)。`offer` 记下她提出的活动和时段，`withdraw` 撤回邀请，两者都要等[原频道的发言确认](../../packages/use-ema/src/services/world-dispatch.ts#L119)才生效。有了新来信，才可用 [`answer`](../../packages/ema/src/cognition/shared-moments.ts#L142) 记下对方的回应。记录不会替对方答应，也不会到点自动发消息。
 
-设备接下草稿只表示排队（[`queued`](../../packages/ema/runtime/actor/service.mjs#L312)）。[本地日限额已满](../../packages/ema-world-qqbot/src/outbound.ts#L198)等明确拦截算取消（`cancelled`），不占联系间隔；拿到[原频道的有效消息编号](../../packages/use-ema/src/services/qq-delivery.mjs#L56)才算发出（`sent`）；交出后回执丢失或对不上则结果不明（`uncertain`），按一次尝试计。取消和结果不明都不自动补发。
+设备接下草稿只表示排队（[`queued`](../../packages/ema/runtime/actor/service.mjs#L314)）。[本地日限额已满](../../packages/ema-world-qqbot/src/outbound.ts#L198)等明确拦截算取消（`cancelled`），不占联系间隔；拿到[原频道的有效消息编号](../../packages/use-ema/src/services/qq-delivery.mjs#L56)才算发出（`sent`）；交出后回执丢失或对不上则结果不明（`uncertain`），按一次尝试计。取消和结果不明都不自动补发。
 
 角色[打开或使用设备](../../packages/ema/src/worlds/hd0-actions.ts#L34)时，暂时不能调灯。消息发出后，只要灯仍可调，她就能动手，即使 Room 还在[显示「已发送」](../../scripts/expression/room/client/together.mjs#L96)。来访者能否自己调灯，取决于[访客权限和物件状态](../../scripts/expression/room/scene/visit-actions.mjs#L61)。

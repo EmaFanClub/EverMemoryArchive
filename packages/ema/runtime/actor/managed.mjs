@@ -88,7 +88,6 @@ export async function startActor(home,binding,observe,active,report,fail,openSce
       const now=l.clock();
       if (!gesture(l,token,phase,now)) return false;
       l.emit(now);
-      l.arm();
       return true;
     },
     world(request) {

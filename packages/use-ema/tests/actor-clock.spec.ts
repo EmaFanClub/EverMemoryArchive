@@ -155,16 +155,19 @@ it("rejects a late answer even after a new owner takes over; an interrupted turn
   expect(readArchiveCheckpoint(home)).toMatchObject({dwelling:{current:null},next:now+305});
 });
 
-it("notices one exact handoff on its own deadline without a second Room packet", async () => {
+it.each([false,true])("notices a handoff two seconds after a clock and counts only admission (%s)", async submitted => {
   const calls: any[]=[];
+  let motion: unknown;
   const actor=await boot(async (q:any)=>{
     calls.push(q);
-    if (q.event==="presence")
-      expect(await q.room("move",{object:"desk"},()=>{})).toMatchObject({stage:"rejected"});
+    if (q.event==="presence" && submitted && q.valid()) {
+      q.submitted();
+      q.submitted(); // Duplicate acknowledgement of the same task.
+      motion=await q.room("move",{object:"desk"},()=>{});
+    }
     return {speech:""};
   });
   await vi.advanceTimersByTimeAsync(5000);
-  await vi.advanceTimersByTimeAsync(16000);
   const client=crypto.randomUUID();
   const projected:any[]=[];
   const leave=actor.watch(frame=>projected.push(frame));
@@ -177,14 +180,17 @@ it("notices one exact handoff on its own deadline without a second Room packet",
   await vi.advanceTimersByTimeAsync(1);
   expect(calls).toHaveLength(2);
   expect(calls[1].facts.nearbyChanges).toMatchObject([{object:"tea",via:["delivery"]}]);
+  if (submitted) expect(motion).toMatchObject({stage:"rejected"});
   expect(projected.at(-1)).toMatchObject({status:"ready",habitat:{at:"sofaInner"}});
   expect(JSON.stringify(projected)).not.toMatch(/handoffs|courseFrame|associationBook|sight|nearbyChanges/);
   leave();
   await vi.advanceTimersByTimeAsync(120000);
   expect(calls).toHaveLength(2);
   expect(status.nextAt).toBe(now+605);
-  await vi.advanceTimersByTimeAsync(462000);
+  await vi.advanceTimersByTimeAsync(status.nextAt*1000-Date.now());
   expect(calls.map(x=>x.event)).toEqual(["clock","presence","clock"]);
+  await stop!();
+  expect(readArchiveCheckpoint(home)).toMatchObject({pulseSlots:submitted ? [now+7] : []});
 });
 
 it("holds a due quiet turn behind an inbound message and consumes only live cues", async () => {

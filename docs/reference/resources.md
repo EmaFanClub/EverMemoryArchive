@@ -8,7 +8,7 @@
 | --- | --- | --- |
 | 写锁和检查点 `writer.sqlite` | [`ActorRuntime.open`](../../packages/ema/runtime/actor/service.mjs) 在读取检查点之前取得[独占写锁](../../packages/ema/src/archive-writer.ts#L77)，持续到该角色关闭 | 恢复失败也要释放。正常关闭时先等在途操作结束，再尝试关闭场景，最后释放写锁 |
 | 居住场景和动作计时器 | [HD0](../../packages/ema/runtime/hd0/world.mjs) 按打开的存档持有场景，宿主为每次打开分配[独立句柄](../../packages/use-ema/src/world-client.ts#L136) | 关闭场景清除计时器。旧句柄收到的迟到帧不能进入重开的场景 |
-| 房间实况与临时在场关系 | 本机由 [`WorldProcess.bindRoom`](../../packages/use-ema/src/world-client.ts) 订阅[角色端口](../../packages/ema/runtime/actor/managed.mjs#L102)，[有人订阅才组装实况帧](../../packages/ema/runtime/actor/service.mjs#L264) | [断开或退出](../../packages/use-ema/src/world-client.ts#L23)只解除自己的订阅。最后一份订阅结束才清除临时在场关系。角色端口关闭也会断开绑定的 Room |
+| 房间实况与临时在场关系 | 本机由 [`WorldProcess.bindRoom`](../../packages/use-ema/src/world-client.ts) 订阅[角色端口](../../packages/ema/runtime/actor/managed.mjs#L101)，[有人订阅才组装实况帧](../../packages/ema/runtime/actor/service.mjs#L264) | [断开或退出](../../packages/use-ema/src/world-client.ts#L23)只解除自己的订阅。最后一份订阅结束才清除临时在场关系。角色端口关闭也会断开绑定的 Room |
 | 房间的环境读取权限 | 启用现实环境后，首次读取或申请时，World 为 `hd0` [挂载访问端口](../../packages/use-ema/src/world-main.ts#L147) | Room 断开后宿主请求 `leaveRoom`，移除该端口及[内存中的规则](../../packages/ema/src/world-access.ts#L379)。这不会关闭 HD0 场景 |
 | 前台回合租约 | [`enqueueCompanionTurn`](../../packages/use-ema/src/services/chat-session.ts) 用[回合锁](storage.md#会话与锁)按角色串行执行，租约覆盖推理到提交 | 无论成功或失败都在 `finally` 中释放，不阻塞设备回执写入 |
 | 本轮工具调用权 | [`ActorActions.open`](../../packages/use-ema/src/services/actor-actions.ts) 为实际模型会话登记本轮的收件对象、[现场凭证和可用的 World](../../packages/use-ema/src/services/actor-actions.ts#L13)、可选的记忆来源 | [`runForeground`](../../packages/use-ema/src/services/actor-runner.ts) 在任务结束、失败或取消时撤销登记，再等在途操作结束。排队中尚未执行的调用随登记失效；卸载时清空登记 |
@@ -32,7 +32,7 @@
 
 ## 运行中断与恢复
 
-- **暂停角色。** [`ActorHost.setEnabled`](../../packages/use-ema/src/services/actor-host.ts) 先保存停用状态，再按该角色的启停顺序执行关闭。宿主中断观察，[`ActorRuntime.close`](../../packages/ema/runtime/actor/service.mjs) 停表并等待在途操作。绑定已失效或定时回合仍在决策时，不用关闭时的状态覆盖已保存的进度。
+- **暂停角色。** [`ActorHost.setEnabled`](../../packages/use-ema/src/services/actor-host.ts) 先保存停用状态，再按该角色的启停顺序执行关闭。宿主中断观察，[`ActorRuntime.close`](../../packages/ema/runtime/actor/service.mjs#L526) 停表并等待在途操作。绑定已失效或常规观察仍在决策时，不用关闭时的状态覆盖已保存的进度。
 - **单个场景失效。** [HD0 的计时回调](../../packages/ema/runtime/hd0/world.mjs#L76) 在推进或发布失败时移除该场景，发送空帧通知宿主停止对应角色。其他场景可以继续运行。若此时手动恢复该角色，宿主会[等旧场景释放写锁](../../packages/use-ema/src/services/actor-host.ts#L249)，再核对角色实例、授权和启用状态。等待期间已暂停或重建的角色不会被这次请求启动。
 - **World 进程断开。** [IPC 通道](../../packages/use-ema/src/fork-ipc.ts#L27) 拒绝尚未完成的调用，不自动重发。宿主[清空挂载清单](../../packages/use-ema/src/world-client.ts#L95)，通知关联角色离线，释放上下文句柄，取消待确认的响应动作。新的适配器请求返回 `503`。插件不会自动重启 World。
 

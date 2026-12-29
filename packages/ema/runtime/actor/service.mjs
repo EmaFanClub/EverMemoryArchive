@@ -21,7 +21,7 @@ const rejected=(reason="unavailable")=>({stage:"rejected",reason});
 // World lease; neither a second job nor a journal row owns live progress.
 const publicReceipt=({id,stage,reason})=>reason ? {id,stage,reason} : {id,stage};
 const defaults=()=>({
-  fault:null,until:false,last_call:0,errors:0,outcome:"",
+  fault:null,until:false,errors:0,outcome:"",
   memo:null,lingering:{},sight:{},associations:undefined,last_attention:0,last_visit:0,retrospect:{},pulseSlots:[],attended:[],
   outbound:null,lineAttempt:0,departed:0,displayed:[],bedside:null,
 });
@@ -52,7 +52,6 @@ export class ActorRuntime {
         const at=l.clock();
         l.receive(frame,at);
         l.emit(at);
-        l.arm();
       },options.offline);
       l.view=l.scene.frame;
       if (l.view.catalogChanged) retireShelf(l);
@@ -92,7 +91,7 @@ export class ActorRuntime {
     Object.assign(this,defaults(),{next:resumeAttention(now),notice:"",
       channel:null,delivery:null,glance:null});
     this.clock=opts.clock??clock;
-    this.observe=opts.observe;
+    this.observe=opts.observe; // submitted() consumes the snapshot on host acceptance, not on reply or World success.
     this.idleUntil=opts.idleUntil;
     this.contact=new Contact();
     this.attention=new Attention();
@@ -100,7 +99,7 @@ export class ActorRuntime {
   }
 
   // Projection only. No physical reducer is constructed in the actor process.
-  get pause() { return this.turn?.kind==="timer" ? "在想下一件事" : ""; }
+  get pause() { return this.turn?.kind==="timer"; }
   get habitat() { return this.view.state.habitat; }
   get dwelling() { return this.view.state.dwelling; }
   get activity() { return this.view.state.activity; }
@@ -134,9 +133,12 @@ export class ActorRuntime {
   }
 
   receive(frame,now,write=true,client) {
+    // The same command can finish a spread and start a different activity.
+    const since=this.view.state.since;
     if (frame.state.edition!==this.view.state.edition || frame.display.room.spread!==this.view.display.room.spread)
       this.memo=null;
     this.view=frame;
+    this.contact.available(this,now);
     if (frame.changes.length) this.attention.changed(this,client,now,frame.changes);
     const turn=this.turn;
     for (const event of frame.events) {
@@ -146,7 +148,7 @@ export class ActorRuntime {
         if (!this.until) continue;
         if (turn?.receipt?.stage==="started")
           turn.receipt={id:turn.receipt.id,stage:"completed",reason:status};
-        this.next=pageDeadline(now,this.next,this.last_call);
+        this.next=pageDeadline(now,this.next,since);
         this.until=false;
         continue;
       }
@@ -177,7 +179,7 @@ export class ActorRuntime {
 
   persist(execution,j=this.journal) {
     const data=Object.fromEntries(keys.map(k=>[k,this[k]]));
-    data.pending=!!this.pause;
+    data.pending=this.pause;
     this.lease.commit(this.view.state,data);
     if (execution) j.safe(j.executed,this,execution);
     this.#settle(this.dwelling.last);
@@ -239,7 +241,6 @@ export class ActorRuntime {
     const leave=()=>{
       if (!this.#viewers.delete(send) || this.#viewers.size || this.closed) return;
       this.contact.clear();
-      this.attention.visible(this,this.clock());
       this.arm();
     };
     const send=frame=>{
@@ -249,7 +250,6 @@ export class ActorRuntime {
     this.#viewers.add(send);
     try {
       this.emit(this.clock());
-      this.arm();
     } catch (error) {
       this.#viewers.delete(send);
       throw error;
@@ -273,7 +273,9 @@ export class ActorRuntime {
         activity:this.activity,attention,home,habitat,since:this.since,next_at:Math.trunc(this.next),untilEnd:this.until};
       for (const viewer of this.#viewers) viewer(frame);
     }
-    if (this.turn) this.arm();
+    // While deciding only the viewer heartbeat is armed. Other active
+    // operations rearm on drain, once their last World frame is committed.
+    if (this.turn || !this.#active) this.arm();
   }
   question(now,turn) {
     const q=structuredClone(this.view.question);
@@ -371,6 +373,10 @@ export class ActorRuntime {
     return {id:step.id,stage:"queued"};
   }
 
+  schedule(now,reading) {
+    this.next=attentionDeadline(now,this.idleUntil,this.dwelling.current?.end,reading);
+  }
+
   async performWorld(step,clock) {
     const turn=this.turn, j=this.journal, now=clock();
     const {serial,revision}=turn, {id,action,to,index,untilEnd,target}=step;
@@ -390,7 +396,7 @@ export class ActorRuntime {
       this.until=reading!=null;
       this.outcome=action;
       this.notice="";
-      this.next=attentionDeadline(at,this.idleUntil(at),this.dwelling.current?.end,reading);
+      this.schedule(at,reading);
       turn.scheduled=true;
     }
     if (execution.at!=null) this.#record({action,status:execution.stage,at:execution.at,source:"hd0",turn:key});
@@ -444,10 +450,6 @@ export class ActorRuntime {
       }
       const result=await this.contact.signal(this,req,now,clock);
       if (result?.attention) return focus(this,result.attention,now,clock);
-      if (result?.ok && ["near","gone"].includes(req.op)) {
-        this.attention.visible(this,now);
-        if (!this.contact.enabled && this.turn?.kind==="ambient") this.turn.interrupted=true;
-      }
       return result;
     });
   }
@@ -480,7 +482,7 @@ export class ActorRuntime {
       if (this.active && !this.active()) return this.fail("invalid_binding");
       if (!this.#active && at>=wake) void this.step(at,this.clock).catch(err=>this.fail(err.message));
       else {
-        try { this.emit(at); this.arm(); }
+        try { this.emit(at); }
         catch { this.fail("storage"); }
       }
     },Math.max(1,Math.ceil((next-now)*1000)));
@@ -510,7 +512,6 @@ export class ActorRuntime {
       try {
         if (this.active && !this.active()) throw Error("invalid_binding");
         this.journal.prune(now);
-        this.contact.available(this,now);
         await this.command({op:"sense"},now);
         if (this.closed) return;
         if (this.delivery) await this.delivery.advance(now,at=>company(this,at));
@@ -530,7 +531,7 @@ export class ActorRuntime {
     clearTimeout(this.timer);
     // A managed timer saved pending before submission. Draining releases
     // the turn, but does not make an unanswered submission safe to replay.
-    const deciding=this.turn?.kind==="timer";
+    const deciding=this.pause;
     if (this.#active) await new Promise(resolve=>{this.#drained=resolve;});
     try { if (!this.active || !deciding && this.active()) this.persist(); }
     finally { try { await this.scene.close(); } finally { this.lease.close(); } }

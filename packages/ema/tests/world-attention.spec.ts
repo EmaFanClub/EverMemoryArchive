@@ -98,6 +98,19 @@ it.each([15,16])("settles at the sampled value after %i later writes displaced t
     {kind:"none",rows:[curtain]});
 });
 
+it.each([15,16])("cannot revive an expired acknowledgement by rewinding after %i later writes", count => {
+  const p = new Perception();
+  const sample = (now:number) => p.sample(now,scope,[],[]);
+  p.add(level(2,1),0);
+  const stale = sample(0);
+  for (let i=0; i<count; i++) p.add(i%2 ? level(2,1) : level(1,2),2);
+  const {rows} = sample(45);
+  expect(rows).toMatchObject(count%2 ? [] : [{object:"lamp",before:2,after:1,count:1}]);
+  expect(sample(44).rows).toEqual(rows);
+  stale.consume();
+  expect(sample(44).rows).toEqual(rows);
+});
+
 it("does not mistake the edge of the display window for the original value", () => {
   const p = new Perception();
   p.add(level(1,2),0);

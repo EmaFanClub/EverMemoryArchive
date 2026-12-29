@@ -1,12 +1,12 @@
 import { Perception } from "../../src/cognition/world-attention.ts";
-import { attentionDue, attentionDeadline, retryAttention } from "../../src/cognition/attention.ts";
+import { attentionDue, retryAttention } from "../../src/cognition/attention.ts";
 import { reject } from "../io.mjs";
+import { visibleVisitor } from "./contact.mjs";
 import { FAULTS } from "./journal.mjs";
 
 const empty={rows:[],kind:"none",at:Infinity};
 
 export class Attention {
-  scene=new Perception();
   notices=new Set();
   foreground=new Set();
 
@@ -22,42 +22,30 @@ export class Attention {
     return ()=>this.notices.delete(ref);
   }
 
-  // A busy visitor can be witnessed without offering an action.
-  visible(l,now) {
-    const c=l.contact;
-    const seen=(c.enabled || c.occupied) && c.until>now && c.place===l.habitat.at &&
-      (c.cue==="near" || c.cue==="beside") && c.visitor!=null;
-    if (!seen || this.witness!==c.witness) {
-      this.scene.clear();
-      this.witness=c.witness;
-      this.skipped=null;
-    }
-    return seen;
-  }
-
   changed(l,client,now,changes) {
     const c=l.contact;
-    if (!this.visible(l,now) || client!==c.client || now<c.sampled ||
+    if (!visibleVisitor(l,now) || client!==c.client || now<c.sampled ||
         now-c.sampled>11 || l.dwelling.current?.id==="sleep") return;
-    for (const delta of changes) this.scene.add(delta,now,l.dwelling.rev);
+    const scene=c.session.witness.scene??=new Perception();
+    for (const delta of changes) scene.add(delta,now,l.dwelling.rev);
   }
 
   sample(l,now) {
-    if (!this.visible(l,now)) return empty;
+    const {scene}=l.contact.session.witness;
+    if (!scene || !visibleVisitor(l,now)) return empty;
     const scope={world:"hd0",actor:l.binding?.persona??"offline"};
     const evidence=l.memory?.links?.(now)??[];
     const spent=l.attended.filter(x=>x.until>now).map(x=>x.key);
-    return this.scene.sample(now,scope,evidence,spent);
+    return scene.sample(now,scope,evidence,spent);
   }
 
   next(l,now,change=this.sample(l,now)) {
-    const {current,rev}=l.dwelling;
-    const interrupt=l.contact.enabled && rev!==this.skipped && (!l.until || change.kind!=="group");
+    const {current}=l.dwelling;
+    const {enabled,session}=l.contact;
     return attentionDue({
       now,next:l.next,occupied:!!current,foreground:!!l.delivery || this.foreground.size>0,
       backoff:l.errors>0 || l.fault==="budget_limit" || current?.id==="sleep",
-      lastCall:Math.max(l.last_visit,l.last_attention,l.last_call),slots:l.pulseSlots,
-      change:interrupt ? change : undefined,
+      slots:l.pulseSlots,change:enabled && session.witness.skipped!==change.latest ? change : undefined,
     });
   }
 
@@ -67,11 +55,8 @@ export class Attention {
     const change=turn.change ?? this.sample(l,now);
     turn.change=change.rows.length ? change : undefined;
     if (turn.change) {
-      turn.witness=this.witness;
       q.nearbyChanges=change.rows;
-      for (const {target,kind,key} of change.links) {
-        for (const row of change.rows)
-          if (row.object===target && !row.via?.includes(kind)) (row.via??=[]).push(kind);
+      for (const {kind,key} of change.links) {
         const concern=kind==="concern" && l.memory?.concern?.(key,now);
         if (concern) (q.onMind??=Object.create(null))[key]=concern;
       }
@@ -90,7 +75,7 @@ export class Attention {
   valid(l,turn,now) {
     if (l.closed || l.turn!==turn || turn.interrupted || !turn.notices.every(ref=>ref.live(now))) return false;
     const c=l.contact;
-    if (turn.change && (now>=turn.change.expiresAt || turn.witness!==c.witness || !this.visible(l,now))) return false;
+    if (turn.change && (now>=turn.change.expiresAt || !visibleVisitor(l,now))) return false;
     if (turn.contact) return c.valid(l,turn,now);
     return !turn.q.contact || turn.session===c.session && now<c.until && c.place===l.habitat.at;
   }
@@ -98,17 +83,22 @@ export class Attention {
   attended(l,turn,now) {
     if (turn.submitted) return;
     turn.submitted=true;
-    if (turn.kind==="ambient") l.pulseSlots=[...l.pulseSlots.filter(t=>now-t<3600),Math.ceil(now)];
+    const ambient=turn.kind==="ambient";
+    if (ambient) l.pulseSlots=[...l.pulseSlots.filter(t=>now-t<3600),Math.ceil(now)];
+    const fresh=turn.change?.links.filter(x=>x.kind!=="delivery" && x.until>now)??[];
     if (turn.change) {
-      const fresh=turn.change.links.filter(x=>x.kind!=="delivery" && x.until>now);
       l.attended=l.attended.filter(x=>x.until>now).concat(fresh.map(({key,until})=>({key,until}))).slice(-24);
       turn.change.consume();
     }
     for (const ref of turn.notices) this.notices.delete(ref);
+    if (ambient || fresh.length) {
+      try { l.persist(); }
+      catch { /* Let the accepted task settle. Turn completion writes the same checkpoint. */ }
+    }
   }
 
   status(l,now) {
-    const active=l.turn?.kind==="ambient" && l.turn.session===l.contact.session && this.visible(l,now);
+    const active=l.turn?.kind==="ambient" && l.turn.session===l.contact.session && visibleVisitor(l,now);
     const rows=active ? l.turn.q?.nearbyChanges : this.sample(l,now).rows;
     if (rows?.length) return {phase:active?"thinking":"batch", count:rows.reduce((n,x)=>n+x.count,0),
       objects:[...new Set(rows.map(x=>x.object))]};
@@ -132,9 +122,8 @@ export async function focus(l,kind,now,clock,change) {
   const turn=l.turn={kind,start:now,change,session:l.contact.session,serial:l.dwelling.rev,revision:l.habitat.revision};
   let status="interrupted", fault;
   try {
-    if (timer) l.last_call=Math.floor(now);
     const view=l.observation(turn,clock);
-    l.persist();
+    if (kind!=="ambient") l.persist();
     l.emit(now);
     const answer=await l.observe(view)??{};
     if (l.closed && l.active) return;
@@ -153,10 +142,12 @@ export async function focus(l,kind,now,clock,change) {
   } finally {
     l.turn=null;
     const at=clock();
-    if (kind==="ambient" && !turn.submitted && turn.session===l.contact.session) l.attention.skipped=turn.serial;
+    // Do not spin on an unadmitted batch. After expiry, re-evaluate the surviving writes.
+    if (kind==="ambient" && !turn.submitted && at<turn.change?.expiresAt)
+      turn.session.witness.skipped=turn.change.latest;
     if (timer && ["ok","expired","failed"].includes(status)) {
       if (status!=="expired" || turn.submitted) { l.fault=null; l.errors=0; }
-      if (!turn.scheduled || l.next<=at) l.next=attentionDeadline(at,l.idleUntil(at),l.dwelling.current?.end);
+      if (!turn.scheduled || l.next<=at) l.schedule(at);
     }
     j.safe(j.finish,l,at,status,fault);
     if (status!=="interrupted") {

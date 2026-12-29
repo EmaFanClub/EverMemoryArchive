@@ -23,8 +23,7 @@ async function duringCall(l) {
 test("Reader advances during a slow call, then the owner's next tick deducts that exact time once", () =>
   withRoom(async r => {
     const {l} = r;
-    const wake = l.next = T+900;
-    l.last_call = T;
+    const wake = l.next;
     const frame=watch(l),seq=frame().seq,before=l.r.clock;
     const {reply,elapsed} = await duringCall(l);
     assert.ok(reply.ok && reply.focus === "listen");
@@ -35,7 +34,7 @@ test("Reader advances during a slow call, then the owner's next tick deducts tha
     assert.ok(Math.abs(l.r.clock-before-elapsed) < .08);
     assert.equal(l.energy.meter(T).calls,1);
     assert.equal(l.next,wake);
-    assert.ok(!l.contact.freeze && r.rows()[0].status === "ok");
+    assert.equal(r.rows()[0].status,"ok");
   },{reading:true}));
 
 test("World completion wins over a late gaze and both decisions remain accounted", () =>

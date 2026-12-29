@@ -6,7 +6,8 @@ export interface AttentionState {
   blocked?:boolean;
   foreground?:boolean;
   backoff?:boolean;
-  lastCall:number;
+  /** @deprecated A previous call no longer delays a new observation. */
+  lastCall?:number;
   slots:readonly number[];
   change?:{at:number; expiresAt:number};
 }
@@ -19,8 +20,9 @@ export function attentionDue(s:AttentionState) {
   if (s.backoff || !change || !(now<change.expiresAt) || timer.at<change.expiresAt ||
       !Number.isFinite(change.at) || !Array.isArray(slots) ||
       !slots.every(t=>Number.isSafeInteger(t) && t>=0)) return timer;
-  const [last=-Infinity,,,fourth=-Infinity]=[...slots].sort((a,b)=>b-a);
-  const at=Math.max(now,change.at,s.lastCall+15,last+180,fourth+3600);
+  // The fourth most recent admission is a spending bound, not a cadence.
+  const [,,,fourth=-Infinity]=[...slots].sort((a,b)=>b-a);
+  const at=Math.max(now,change.at,fourth+3600);
   if (!(at<timer.at)) return timer;
   // A newer cause can survive the expiry of the oldest part. Recheck, don't buy.
   if (at>=change.expiresAt) return {at:change.expiresAt,trigger:"idle" as const};
@@ -45,13 +47,14 @@ export function idleDeadline(now: number, cadence: Cadence = {}, sample = Math.r
   return Math.floor(now) + 60 * Math.round(from + (to - from) * sample);
 }
 
-export function attentionDeadline(now:number,idle:number,end?:number,reading?:number) {
-  const wake=reading && Number.isSafeInteger(reading) ? Math.floor(now)+reading : idle;
-  return Math.max(Math.floor(now)+60,Math.ceil(Number.isFinite(end) ? end! : wake));
+export function attentionDeadline(now:number,idle:number|((now:number)=>number),end?:number,reading?:number) {
+  const wake=Number.isFinite(end) ? end! : reading && Number.isSafeInteger(reading) ? Math.floor(now)+reading :
+    typeof idle==="function" ? idle(now) : idle;
+  return Math.max(Math.floor(now)+60,Math.ceil(wake));
 }
 
-export function pageDeadline(now:number,next:number,last:number) {
-  return Math.max(last+60,Math.min(next,Math.floor(now)+1));
+export function pageDeadline(now:number,next:number,started:number) {
+  return Math.max(started+60,Math.min(next,Math.floor(now)+1));
 }
 
 export function retryAttention(previous:number,f:{error:string; now:number; renew?:number; blocked?:boolean}) {

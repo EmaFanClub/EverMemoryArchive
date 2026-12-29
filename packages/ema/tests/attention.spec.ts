@@ -1,4 +1,4 @@
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { attentionDue, attentionDeadline, idleDeadline, pageDeadline, retryAttention, resumeAttention } from "../src/cognition/attention.js";
 import { Perception } from "../src/cognition/world-attention.js";
 
@@ -23,12 +23,16 @@ it("preserves future alarms and quarantines interrupted turns instead of replayi
 });
 
 it("uses the actual lease, page or configured idle opportunity, never model-supplied seconds", () => {
+  const idle = vi.fn((now: number) => now + 300);
   expect(pageDeadline(101.4, 230, 100)).toBe(160);
   expect(pageDeadline(200, 230, 100)).toBe(201);
   expect(attentionDeadline(100,400)).toBe(400);
-  expect(attentionDeadline(100,400,190)).toBe(190);
+  expect(attentionDeadline(100,idle,190)).toBe(190);
   expect(attentionDeadline(100,400,109)).toBe(160);
-  expect(attentionDeadline(100,400,undefined,421)).toBe(521);
+  expect(attentionDeadline(100,idle,undefined,421)).toBe(521);
+  expect(idle).not.toHaveBeenCalled();
+  expect(attentionDeadline(100,idle)).toBe(400);
+  expect(idle.mock.calls).toEqual([[100]]);
 });
 
 const quiet={now:100,next:500,lastCall:0,slots:[]};
@@ -36,7 +40,8 @@ const change={at:102,expiresAt:145};
 
 it("selects one deadline: quiet intent, concern, or coalesced arrival; a foreground interrupts both", () => {
   expect(attentionDue(quiet)).toEqual({at:500,trigger:"timer"});
-  expect(attentionDue({...quiet,change,lastCall:97})).toEqual({at:112,trigger:"ambient"});
+  // Older callers may still send the previous clock time; it is not a lease.
+  expect(attentionDue({...quiet,change,lastCall:97})).toEqual({at:102,trigger:"ambient"});
   expect(attentionDue({...quiet,change,next:144.9})).toEqual({at:144.9,trigger:"timer"});
   for (const next of [145,146])
     expect(attentionDue({...quiet,change,next})).toEqual({at:102,trigger:"ambient"});
@@ -46,16 +51,17 @@ it("selects one deadline: quiet intent, concern, or coalesced arrival; a foregro
   expect(attentionDue({...quiet,occupied:true}).at).toBe(Infinity);
 });
 
-it("waits for the 180s and four-per-hour limits, not for another signal", () => {
+it("counts four admissions in a rolling hour, not a fixed delay after each one", () => {
   const due=(now:number,slots:number[])=>attentionDue({...quiet,now,slots,next:now+500,
     change:{at:now,expiresAt:now+42}});
   for (const bad of [null,[-1],[1.2],[true],["0"]])
     expect(due(199,bad as number[]).trigger).toBe("timer");
-  expect(due(184,[5])).toEqual({at:185,trigger:"ambient"});
-  expect(due(185,[5])).toEqual({at:185,trigger:"ambient"});
-  expect(due(3599,[540,180,360,0])).toEqual({at:3600,trigger:"ambient"});
-  expect(due(3600,[0,180,360,540])).toEqual({at:3600,trigger:"ambient"});
-  expect(due(3599,[0,180,360,3430])).toEqual({at:3610,trigger:"ambient"});
+  expect(due(184,[5])).toEqual({at:184,trigger:"ambient"});
+  expect(due(100,[99,99,99])).toEqual({at:100,trigger:"ambient"});
+  expect(due(100,[99,99,99,99])).toEqual({at:600,trigger:"timer"});
+  expect(due(3599,[3430,180,360,0])).toEqual({at:3600,trigger:"ambient"});
+  expect(due(3600,[0,180,360,3599])).toEqual({at:3600,trigger:"ambient"});
+  expect(due(3600,[0,180,360,3599,3600])).toEqual({at:3642,trigger:"idle"});
 });
 
 it("rechecks a partially expired frame without scheduling an expired observation", () => {

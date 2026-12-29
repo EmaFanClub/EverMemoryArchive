@@ -166,11 +166,34 @@ test("a book put away before shutdown recovers its paper mark when taken later",
   assert.deepEqual(cursor(b),expected);
 });
 
+test("a short page across restart waits a minute from opening, not from the earlier decision",async t=>{
+  const open=session(t), idle=[], usage={cache_write:500,cache_read:20,output:18};
+  const options={book:fixtureBook("最后一行。"),idleUntil:at=>{idle.push(at);return at+600;}};
+  let at;
+  const a=await open({...options,observe:async view=>{
+    at+=11;
+    await view.room("read",{},()=>{});
+    return {usage};
+  }});
+  at=a.next;
+  await a.tick(at,1,()=>at);
+  assert.ok(a.until && a.since===at);
+  const b=await open({...options,now:at+1,observe:()=>({usage})});
+  await b.tick(at+4,1);
+  assert.ok(b.r.end && !b.until);
+  assert.equal(b.next,at+60);
+  await b.tick(at+59,1);
+  assert.equal(b.energy.meter(at).calls,1);
+  await b.tick(at+60,1);
+  assert.equal(b.energy.meter(at).calls,2);
+  assert.deepEqual(idle,[at+60]);
+  assert.equal(b.next,at+660);
+});
+
 test("a pending restart cancels the old page-end alarm but keeps the later deadline",async t=>{
   const book=fixtureBook("最后一行。");
   const open=session(t), a=await open({book});
   await a.perform({action:"read",untilEnd:true},now);
-  a.last_call=now-240;
   a.r.clock=a.r.duration-.1;
   await a.close();
   const original=readArchiveCheckpoint(a.home);

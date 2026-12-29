@@ -10,19 +10,16 @@ import { cpus } from "node:os";
 import "../packages/ema/runtime/tests/resolve.mjs";
 const { initial, serve, deltas } = await import("../packages/ema/src/worlds/resident.ts");
 const { Attention } = await import("../packages/ema/runtime/actor/attention.mjs");
+const { Contact } = await import("../packages/ema/runtime/actor/contact.mjs");
+const { canRespond } = await import("../packages/ema/runtime/hd0/dwelling.mjs");
 const { bindMemory } = await import("../packages/ema/runtime/actor/memory.mjs");
 const { cue } = await import("../packages/ema/runtime/actor/association.mjs");
 const { DEFAULT_ACTOR_CONTEXT_BYTES } = await import("../packages/ema/src/cognition/actor-memory.ts");
 const { actorHistory, actorProjection } = await import("../packages/ema/src/cognition/actor-turn.ts");
 const { prepareMicroDream, recollect } = await import("../packages/ema/src/cognition/memory-association.ts");
 
-// Remove one input at a time, before selection. Each replay owns its clock,
-// memory of consumed changes and reading focus. Never replay the old decisions.
-const policies = {
-  current: actor => actor,
-  noConcern: actor => ({ ...actor, lingering:{} }),
-  noFocus: actor => ({ ...actor, until:false }),
-};
+// Remove the concern before sampling. Each replay owns its clock and changes.
+const policies = ["current","noConcern"];
 const routes = {
   off: () => false,
   related: change => change.kind === "related",
@@ -36,18 +33,20 @@ const cases = [
   { id:"cluster", writes:off },
   { id:"overlap", writes:both, concern:true },
   { id:"urgent", writes:dim, concern:true, timer:60 },
-  { id:"finishPage", writes:both, timer:60, protect:true },
+  { id:"reading", writes:both, timer:60, reading:true },
   { id:"slow", writes:off, latency:3 },
   { id:"visible", writes:off, short:true },
 ];
 
-function accept({writes,concern,timer=5,source="guest",delay=0}, policy) {
-  const l = policy({
-    contact:{enabled:true, cue:"near", visitor:{}, client:"guest", sampled:T, place:"desk", until:T+90},
-    habitat:{at:"desk"}, dwelling:initial(T), until:true, next:T+timer,
-    pulseSlots:[], attended:[], last_attention:0, last_visit:0, last_call:T-61,
-    lingering:concern ? {w1:{kind:"wish", target:"lamp", text:"读完留意灯光", born:T-1}} : {},
-  });
+function accept({writes,concern,reading=false,timer=5,source="guest",delay=0}, attention="current") {
+  let checkpoint;
+  const l = {
+    contact:Object.assign(new Contact(),{enabled:true,cue:"near",visitor:{},client:"guest",sampled:T,place:"desk",until:T+90}),
+    habitat:{at:"desk",hand:null}, dwelling:initial(T), activity:reading?"reading":"resting", until:reading, next:T+timer,
+    pulseSlots:[], attended:[],
+    persist() { checkpoint={until:this.until,next:this.next,slots:[...this.pulseSlots]}; },
+    lingering:concern && attention==="current" ? {w1:{kind:"wish", target:"lamp", text:"读完留意灯光", born:T-1}} : {},
+  };
   l.memory = bindMemory(l);
   const a = new Attention();
   for (const [i,action] of writes.entries()) {
@@ -58,20 +57,38 @@ function accept({writes,concern,timer=5,source="guest",delay=0}, policy) {
   const now=T+writes.length, change=a.sample(l,now);
   const {at,trigger} = a.next(l,now,change);
   if (at >= questionAt) return;
-  const turn = l.turn = { kind:trigger, q:{onMind:{}}, change };
+  const turn = l.turn = { kind:trigger, start:at, session:l.contact.session, q:{}, change };
+  l.contact.observe(l,turn.q,at);
   a.observe(l,turn.q,at,turn);
+  l.contact.admit(l,turn,at);
   const submitted = at+delay;
   if (!a.valid(l,turn,submitted)) return;
   a.attended(l,turn,submitted);
-  return { at:submitted, early:trigger==="ambient", change:turn.change };
+  return { at:submitted, early:trigger==="ambient", change:turn.change, actor:l, checkpoint };
 }
 
 // Admission controls outside the score. First write at +1, foreground at +5:
 // the same witness remains present but the oldest fact expires at +46.
-for (const policy of Object.values(policies)) {
-  assert.equal(accept({writes:off,source:"another"},policy)?.change,undefined);
-  assert.equal(accept({writes:off,delay:40},policy)?.change.kind,"group");
-  assert.equal(accept({writes:off,delay:41},policy),undefined);
+assert.equal(accept({writes:off,source:"another"})?.change,undefined);
+assert.equal(accept({writes:off,delay:40})?.change.kind,"group");
+assert.equal(accept({writes:off,delay:41}),undefined);
+
+// Reading changes what the actor can do, not what reaches the actor.
+for (const timer of [5,60]) {
+  const idle=accept({writes:both,timer});
+  const page=accept({writes:both,timer,reading:true});
+  assert.ok(page && idle,"the same writes must reach both observations");
+  assert.equal(page.at,idle.at);
+  assert.deepEqual(page.actor.turn.q.nearbyChanges,idle.change.rows);
+  if (timer===5) {
+    assert.equal(page.at,T+5);
+    assert.deepEqual(page.actor.pulseSlots,[]);
+  } else {
+    assert.equal(page.at,T+4);
+    assert.deepEqual(page.checkpoint,{until:true,next:T+60,slots:[T+4]});
+    assert.ok(canRespond(idle.actor,"lamp_off",idle.at,idle.change.rows));
+    assert.ok(!canRespond(page.actor,"lamp_off",page.at,page.change.rows));
+  }
 }
 
 const id = "example", audience = {world:"qqbot",channel:"qqbot:group:fiction"};
@@ -116,22 +133,21 @@ async function run(c,policy,route) {
   return { decisionUs, stepUs:(performance.now()-start)*1000, submittedAt, returnedAt,
     hit:Number(direct.context.includes(evidence) || sent.context.includes(evidence)),
     extra:sent.recalled.filter(i=>i!==0).length, early:Number(!!view?.early),
-    unwanted:Number(!!c.protect && !!view?.early), calls:Number(bytes>0), bytes, late:Number(late),
+    calls:Number(bytes>0), bytes, late:Number(late),
   };
 }
 
-// Hits include one direct-history control. "unwanted" is a breach of the
-// explicit finish-page case, not a claim about subjective preference.
-// "extra" counts non-answer rows, "early" ambient interruptions before timer.
+// Hits include one direct-history control. "extra" counts non-answer rows,
+// "early" counts extra observations before the timer, not interruptions.
 // Only incremental non-text selection requests are charged. The deadline
 // and reader delays above are virtual seconds, independent of CPU timings.
 const repeats=160, rows=[];
 const cost = (values,p) => Math.round(values.sort((a,b)=>a-b)[Math.ceil(values.length*p)-1]);
-for (const [attention,policy] of Object.entries(policies)) {
+for (const attention of policies) {
   for (const [bridge,route] of Object.entries(routes)) {
     const trace = {};
     for (const c of cases) {
-      const {decisionUs,stepUs,...result}=await run(c,policy,route);
+      const {decisionUs,stepUs,...result}=await run(c,attention,route);
       trace[c.id]=result;
     }
     const total = field => Object.values(trace).reduce((n,r)=>n+r[field],0);
@@ -143,20 +159,19 @@ for (const [attention,policy] of Object.entries(policies)) {
       assert.equal(trace.urgent.hit,1);
       assert.equal(trace.overlap.extra,0);
       assert.equal(trace.slow.late,1);
-      assert.equal(trace.finishPage.unwanted,0);
+      assert.equal(trace.reading.hit,1);
     }
-    if (attention==="noFocus") assert.equal(trace.finishPage.unwanted,1);
     if (attention==="noConcern" && bridge==="all") assert.equal(trace.urgent.hit,0);
     // Time the warmed single-thread replay separately from the one-pass counts.
     const decision=[], step=[], before=process.threadCpuUsage();
     for (let i=0;i<repeats;i++) for (const c of cases) {
-      const {decisionUs,stepUs}=await run(c,policy,route);
+      const {decisionUs,stepUs}=await run(c,attention,route);
       decision.push(decisionUs);
       step.push(stepUs);
     }
     const cpu=process.threadCpuUsage(before);
     rows.push({attention,bridge,hit:total("hit"),extra:total("extra"),early:total("early"),
-      unwanted:total("unwanted"),calls:total("calls"),late:total("late"),bytes:total("bytes"),
+      calls:total("calls"),late:total("late"),bytes:total("bytes"),
       cpuUs:Math.round((cpu.user+cpu.system)/step.length)||null,decisionP95us:cost(decision,.95),
       stepP50us:cost(step,.50),stepP95us:cost(step,.95),trace});
   }

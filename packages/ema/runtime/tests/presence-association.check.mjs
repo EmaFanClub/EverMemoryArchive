@@ -31,7 +31,7 @@ for (const [intent,change,reason] of [
   await r.near(end+1);
   await r.serve(end+2,change);
   assert.equal(views.length,1);
-  await r.tick(17);
+  await r.tick(end+4);
   assert.equal(views.length,2);
   assert.ok(views[1].facts.nearbyChanges[0].via.includes(reason));
   assert.ok(views[1].facts.onMind.some(x=>x.wish===note));
@@ -70,7 +70,22 @@ test("Only the consumed handoff survives restart as a single reason, not a recei
     assert.equal(effect(value),null);
 });
 
-for (const reason of ["plain","cancelled","lost","rebuilt","away","cooldown","sleep","chat","expired"])
+test("A shared tea set does not make both cups a delivery",()=>withRoom(async r=>{
+  const {l}=r;
+  assert.ok((await r.send(0,"seated",{seat:"sofaInner",kind:"tea"})).ok);
+  await l.perform({action:"drink"},T+1);
+  await r.tick(13);
+  await r.near(14); await r.serve(15,"drink"); await r.serve(16,"refill");
+  let cue;
+  l.respond=view=>{ cue=view.association; return r.observe(view); };
+  await r.turn(18);
+  assert.deepEqual(r.calls[0].nearbyChanges.map(x=>[x.field,x.via]),
+    [["otherCupMl",["delivery"]],["myCupMl",undefined]]);
+  assert.match(cue,/对方杯中/);
+  assert.doesNotMatch(cue,/自己杯中/);
+}));
+
+for (const reason of ["plain","cancelled","lost","rebuilt","away","quota","sleep","chat","expired"])
   test("A sip alone is not an opportunity: "+reason, () => withRoom(async r => {
     const {l} = r;
     if (["plain","cancelled"].includes(reason)) await r.serve(0,"brew");
@@ -86,7 +101,7 @@ for (const reason of ["plain","cancelled","lost","rebuilt","away","cooldown","sl
       await r.serve(4,"brew");
     }
     if (reason === "sleep") d.begin(l.body,"sleep",T+1,120);
-    if (reason === "cooldown") l.pulseSlots = [T];
+    if (reason === "quota") l.pulseSlots = [T-40,T-30,T-20,T-10];
     const n = reason === "expired" ? 7250 : 6;
     l.next = T+n+120;
     await r.near(n); await r.serve(n+1,"drink");

@@ -1,6 +1,7 @@
 import { recallAssociations } from "../../src/cognition/semantic-memory.ts";
 import { describeWorldFacts } from "../../src/world-actions.ts";
 import { hd0ChangeFacts } from "../../src/worlds/hd0-actions.ts";
+import { visibleVisitor } from "./contact.mjs";
 // The attention policy sees scoped, opaque references only. No words from
 // the reader, memories, observer or wish are used to invent an association.
 import { lingering } from "./reading-awareness.mjs";
@@ -36,7 +37,7 @@ export function recall(l,q,now) {
   const cues=[];
   const add=(kind,ref)=>cues.push({alias:"s"+cues.length,kind,ref,live:true});
   const c=l.contact;
-  if (c.enabled && q.visitor && ["near","beside"].includes(q.contact) && now-c.sampled<9) {
+  if (c.enabled && visibleVisitor(l,now) && now>=c.sampled && now-c.sampled<9) {
     add("person","companion");
     if (c.sky) add("weather",c.sky);
   }

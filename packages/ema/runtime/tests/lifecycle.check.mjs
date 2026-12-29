@@ -249,7 +249,9 @@ test("shutdown disarms an idle actor without scheduling another decision",async(
   assert.equal(life.alarm,now+5);
   await life.close();
   assert.equal(life.timer.hasRef(),false);
-  assert.equal(readArchiveCheckpoint(life.home).last_call,0);
+  const saved=readArchiveCheckpoint(life.home);
+  assert.equal(saved.next,now+5);
+  assert.equal(saved.pending,false);
 });
 
 test("a refused reservation is a deferral, not a successful decision or a model failure",async t=>{
