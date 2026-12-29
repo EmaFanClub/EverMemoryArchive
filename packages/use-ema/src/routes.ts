@@ -57,7 +57,9 @@ export function createUseEmaRoutes(deps: UseEmaRoutesDeps = {}): Hono {
     const settings = route === "/settings/voice";
     const edit = c.req.header("X-Ema-Edit");
     const actorSetting = route === "/persona/tone" || route === "/persona/activity";
-    const scoped = edit !== undefined || route === "/studio/receipts" || route === "/persona/model" || actorSetting;
+    // Publishing a companion also starts its clock, even without an edit receipt.
+    const provision = route === "/persona/create" || route === "/persona/import";
+    const scoped = edit !== undefined || route === "/studio/receipts" || route === "/persona/model" || actorSetting || provision;
     // The Studio is installed on the default project. Penguin supplies the person,
     // not a browser field, the calling model, or the machine's local API token.
     const { user, sessionVia } = c.var as { user?: { isAdmin?: boolean; userId?: string }; sessionVia?: string };
@@ -179,6 +181,10 @@ export function createUseEmaRoutes(deps: UseEmaRoutesDeps = {}): Hono {
         }
       }
     }
+
+    if ((provision || actorSetting) && [query.projectId, (body as {projectId?:unknown} | undefined)?.projectId]
+      .some(project => project !== undefined && project !== scope!.projectId))
+      return c.json({ error: "Wrong project." }, 403);
 
     if(subPath==="/persona/origin-taste"&&c.req.method==="POST"&&
       !/^application\/json(?:\s*;|$)/i.test(c.req.header("content-type")??""))

@@ -34,7 +34,7 @@ export function classifyStudioChange(route: string, method: string, body: unknow
       return change("create", "", "已创建伙伴", r => r.success === true && r.stage === "ready" &&
         r.replayed === false && typeof fields(r.persona).id === "string");
     case "/persona/import":
-      return change("create", "", "已从伙伴卡创建伙伴", r => r.success === true && !!r.id && fields(r.persona).id === r.id);
+      return change("create", "", "已从伙伴卡创建伙伴", r => r.success === true && r.replayed === false && !!r.id && fields(r.persona).id === r.id);
     case "/persona/backup/restore":
       if (typeof targetPersonaId !== "string" || !SAFE_SEGMENT_RE.test(targetPersonaId)) return;
       return change("import", "", "已从备份导入伙伴", r => r.ok === true && r.personaId === targetPersonaId);

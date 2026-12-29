@@ -22,7 +22,7 @@ import {
   appendChapterLine,
   compileAndSyncPersona,
   getPersona,
-  importPersonaCard,
+  parsePersonaCard,
   listPersonaCards,
   listPersonas,
   personaExists,
@@ -31,7 +31,7 @@ import {
   updatePersonaAvatar,
   updatePersonaProfile,
 } from "./services/persona-store.js";
-import { ChatArchiveError, chatStore, enqueueCompanionTurn, ensureRegisteredPenguinAgent, readStudioChat, studioChat, prepareWorldDelivery, resetPersonaChatState } from "./services/chat-session.js";
+import { ChatArchiveError, chatStore, enqueueCompanionTurn, readStudioChat, studioChat, prepareWorldDelivery, resetPersonaChatState } from "./services/chat-session.js";
 import { handleArchiveAndBackupRoute } from "./routes/archive-backup.js";
 import { handleWorldAndBudgetRoute } from "./routes/world-budget.js";
 
@@ -316,7 +316,6 @@ export async function handleWorkbenchRequest(
       cardId?: string;
       id?: string;
       targetId?: string;
-      overwrite?: boolean;
       projectId?: string;
     };
     const cardId = (body.cardId || body.id || "").trim();
@@ -324,30 +323,8 @@ export async function handleWorkbenchRequest(
       return { status: 400, body: { error: "Missing required 'cardId' parameter." } };
     }
     try {
-      const targetId = assertSafeId(body.targetId?.trim() || cardId, "persona id");
-      const res = await enqueueCompanionTurn(targetId, async () =>
-        importPersonaCard(cardId, personasDir, builtinPersonas, globalCfg, {
-          targetId, overwrite: body.overwrite,
-        }),
-      );
-      const charName =
-        res.persona?.profile?.displayName || res.persona?.profile?.name || res.id;
-      const projectId = (body.projectId || "default_project").trim() || "default_project";
-      await ensureRegisteredPenguinAgent(
-        res.id,
-        charName,
-        personasDir,
-        globalCfg,
-        runtime,
-        projectId,
-      );
-      return {
-        status: 200,
-        body: {
-          ...res,
-          persona: getPersona(res.id, personasDir, globalCfg),
-        },
-      };
+      const card = parsePersonaCard(cardId, builtinPersonas, body.targetId);
+      return await provisionPersona({ projectId: body.projectId }, globalCfg, runtime, { card });
     } catch (err: unknown) {
       const msg = toErrorMessage(err);
       const status = msg.includes("not found") ? 404 : msg.includes("already exists") ? 409 : 400;

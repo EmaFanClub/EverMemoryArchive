@@ -51,6 +51,7 @@ export function StudioMenu({ mode, actions }: { mode: "modify" | "view"; actions
             src={p.avatar?.startsWith("data:image/") ? p.avatar : undefined} />}
           onSelect={() => run(pick.action, p.id)} />)}
       </> : view ? <>
+        {item("activity", "伙伴管理", ICONS.sunrise)}
         {item("spending", "今日开销", ICONS.coin)}
         {item("archive", "记忆档案", ICONS.bookOpen)}
         {item("trajectory", "活动足迹", ICONS.history)}
@@ -69,7 +70,7 @@ export function StudioMenu({ mode, actions }: { mode: "modify" | "view"; actions
           <MenuLabel><span className="block truncate">{single ? "伙伴 · " + single.label : "伙伴"}</span></MenuLabel>
           {item("persona", "资料与称呼", ICONS.user)}
           {item("tone", "调整音色", ICONS.microphone)}
-          {item("activity", "自主活动", ICONS.sunrise)}
+          {!current && item("activity", "伙伴管理", ICONS.sunrise)}
           {item("origin", "出场设定", ICONS.bookOpen)}
           {item("memory", "记忆与待办", ICONS.brain)}
           <MenuLabel>连接与使用</MenuLabel>

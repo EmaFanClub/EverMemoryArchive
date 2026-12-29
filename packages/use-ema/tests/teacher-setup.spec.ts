@@ -382,6 +382,22 @@ it.each([true, false])("sets one Studio voice without audition (has default: %s)
   expect(fetchMock).toHaveBeenCalledTimes(hasDefault ? 2 : 1);
 });
 
+// A failed registration leaves an unpublished draft. A plain Studio request
+// for the same persona must not silently drop its pause or confirmed cap.
+async function retryQuiet(host: ReturnType<typeof mountActor>, input: Record<string, unknown>) {
+  const app = studio(true, "desktop", {
+    actors: { ...host, ownsClock: () => true, space: () => undefined, port: () => undefined },
+  });
+  fetchMock.mockResolvedValueOnce(Response.json({}, { status: 503 }));
+  expect((await call("create", "quiet", input)).stage).toBe("registration_pending");
+  const cross = await app.request("/api/plugins/@penguinharness/use-ema/persona/create", {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ id: "quiet", name: input.name }),
+  });
+  expect(cross.status).toBe(409);
+  return call("create", "quiet", input);
+}
+
 it("applies the approved allowance before the actor, shares it with Studio and leaves the other actor alone", async () => {
   const host = mountActor();
   const { configPath, personasDir } = cfg();
@@ -392,7 +408,9 @@ it("applies the approved allowance before the actor, shares it with Studio and l
     return { state: "online" };
   });
   const create = { name: "Quiet", dailyCny: "0.25", confirm: true };
-  expect(await call("create", "quiet", create)).toMatchObject({ actor: { state: "online" } });
+  expect(await retryQuiet(host, create)).toMatchObject({ actor: { state: "online" } });
+  expect(fetchMock).toHaveBeenCalledTimes(2); // one 503, one registration
+  expect(host.create).toHaveBeenCalledOnce();
   expect(before).toHaveBeenCalledOnce();
   await call("create", "other", { name: "Other", pause: true, confirm: true });
   await call("create", "quiet", { ...create, dailyCny: "100" });
@@ -461,7 +479,7 @@ it("starts the actor only on first publication, reports each actor and keeps con
     replayed: false,
     actor: { state: "online" },
   });
-  expect(await call("create", "quiet", { ...opts, pause: true })).toMatchObject({
+  expect(await retryQuiet(host, { ...opts, pause: true })).toMatchObject({
     ok: true,
     actor: { state: "paused" },
   });
@@ -492,7 +510,7 @@ it("starts the actor only on first publication, reports each actor and keeps con
   expect((await call("actor", "quiet")).actor).toEqual({ state: "paused" });
   expect(host.create).toHaveBeenCalledTimes(2);
   expect(host.setEnabled).not.toHaveBeenCalled();
-  expect(fetchMock).toHaveBeenCalledTimes(2);
+  expect(fetchMock).toHaveBeenCalledTimes(3); // one 503, two distinct companions
 });
 
 it("requires a managed actor, authorized caller and explicit, unambiguous change", async () => {

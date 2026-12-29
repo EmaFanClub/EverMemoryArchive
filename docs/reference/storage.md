@@ -21,11 +21,11 @@
 
 ## 角色正本与整理
 
-[`publishedInstance`](../../packages/use-ema/src/services/persona-store.ts) 从角色目录的 `.creation.json` 取实例标识。[创建角色](../../packages/use-ema/src/services/provision-persona.ts#L163)时登记，同名重建不继承旧实例的授权。
+[`publishedInstance`](../../packages/use-ema/src/services/persona-store.ts) 从角色目录的 `.creation.json` 取实例标识。[创建角色](../../packages/use-ema/src/services/provision-persona.ts#L188)时登记，同名重建不继承旧实例的授权。
 
 | 角色定义与选择 | 谁在何时保存 |
 | --- | --- |
-| `package.json`、`persona.toml`、`script/*.toml`、`avatar.png` | [创建或修改角色](../../packages/use-ema/src/services/persona-store.ts#L702)时写入。训练工具按配置生成数据集、[训练检查点 `trained-checkpoint.json`](../../packages/ema/src/training/unified-cli.ts#L622)和 `AGENTS.md`，不是每轮对话都生成 |
+| `package.json`、`persona.toml`、`script/*.toml`、`avatar.png` | [创建或修改角色](../../packages/use-ema/src/services/persona-store.ts#L687)时写入。训练工具按配置生成数据集、[训练检查点 `trained-checkpoint.json`](../../packages/ema/src/training/unified-cli.ts#L622)和 `AGENTS.md`，不是每轮对话都生成 |
 | `origin-taste.json` | [确认出场设定](../../packages/use-ema/src/services/origin-store.ts#L69)时核对版本并保留最近 8 版 |
 | 插件下的 `studio-voices/<角色 ID>-<实例>` | [`studioVoice`](../../packages/use-ema/src/services/studio-voice.ts) 在选音色时记录语音 ID，改回继承时移除。不含录音或密钥 |
 
@@ -76,7 +76,7 @@
 
 **先查旧答复，再认领编号。** 取消息对的 [`ActorStore.pair`](../../packages/ema/src/actor-store.ts) 和认领编号的 [`ActorStore.claim`](../../packages/ema/src/actor-store.ts) 共用 [`ActorStore.turn`](../../packages/ema/src/actor-store.ts)。发送时，两步在[同一事务](../../packages/use-ema/tests/turn-receipts.spec.ts#L113)里完成。只有认领成功的一方执行，不持锁等待模型。[私聊成功](../../packages/use-ema/src/studio-chat.ts#L205)时，来信、答复（可为空）、游标和 `done` 在同一事务内生效。认领后若进程中断，模型或平台可能已处理请求，不能据此重发。
 
-[断线回查](actor.md#中断与恢复)只读不认领。回执、消息对和工坊需要的对话记录都来自[同一份快照](../../packages/ema/src/actor-store.ts#L476)。重置不会把旧答复接到新对话里。旧档已有[相邻的来信和答复](../../packages/use-ema/src/module.ts#L665)时，即使回执仍为 `claimed` 也可恢复。
+[断线回查](actor.md#中断与恢复)只读不认领。回执、消息对和工坊需要的对话记录都来自[同一份快照](../../packages/ema/src/actor-store.ts#L476)。重置不会把旧答复接到新对话里。旧档已有[相邻的来信和答复](../../packages/use-ema/src/module.ts#L642)时，即使回执仍为 `claimed` 也可恢复。
 
 - **重置后**，[`ActorStore.reset`](../../packages/ema/src/actor-store.ts) 将 `claimed` 改为 `failed`。`done` 对应的消息对已清除时返回 `retired`。保留凭据的编号仍能防重，只有消息、没有凭据的旧对话不能。
 - **只有认领记录时**，本进程仍在执行或认领未满 150 秒，查询返回 `working`；否则返回 `uncertain`。这不是清理期限。[失败或结果未明](../../packages/use-ema/tests/turn-receipts.spec.ts)都不自动重试。
@@ -88,7 +88,7 @@
 
 | 位置 | 谁在何时写入 | 恢复边界 |
 | --- | --- | --- |
-| `owner.json`、`spaces/<摘要>/grant.json` | [创建生活现场](../../packages/use-ema/src/services/actor-host.ts#L169)时分别写入实例与启用状态、角色路径与现场来源。启停只更新 `owner.json` | 路径、项目或实例不匹配时不接入 |
+| `owner.json`、`spaces/<摘要>/grant.json` | 分别保存实例与启用状态、角色路径与现场来源。首次托管时[一同发布](../../packages/use-ema/src/services/actor-host.ts#L187)，此后启停只更新 `owner.json` | 路径、项目或实例不匹配时不接入 |
 | `state/writer.sqlite` | [`ActorRuntime.persist`](../../packages/ema/runtime/actor/service.mjs) 将物理状态、书签、角色状态和下次行动时间存为同一个检查点 | 恢复[一天内最近四条已展示的台词和上次床边动作](../../packages/ema/runtime/actor/service.mjs#L117)。有轨迹却缺检查点时[拒绝启动](../../packages/ema/runtime/actor/service.mjs#L44) |
 | `state/trajectory.sqlite` | [`Journal`](../../packages/ema/runtime/actor/journal.mjs) 在 `rounds` 里按步记行动，`execution` 只存本步回执；Room 的 `plan_receipts` [按票据去重](../../packages/ema/runtime/actor/journal.mjs#L377) | 不同票同秒送达也分开记，同一张票重传仍是一条。[无票旧档](migration.md#旧会话与回执)保留原规则。打开及运行中按 30 天清理 |
 | `outside-grant.json`、`spaces/<摘要>/shared-access.json` | 前者只在[接管旧实例](../../packages/use-ema/scripts/adopt-resident.mjs#L98)时可带入已有外部联系授权；后者由[共享访问检查](../../packages/use-ema/src/services/inbox-receipts.ts#L119)读取 | 运行时不因收到来信就签发授权 |

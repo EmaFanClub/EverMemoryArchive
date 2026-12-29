@@ -1,16 +1,45 @@
 import { editFetch } from "./changes.js";
-import { editFields, editScope, finishEdit } from "./panels.js";
-import { apiUrl } from "./state.js";
+import { editScope, finishEdit } from "./panels.js";
+import { apiUrl, showError, showToast } from "./state.js";
 
-const activity = { online: "正在运行", starting: "正在启动", paused: "已暂停", offline: "当前离线" };
+const activity = { online: "正在运行", starting: "正在启动", paused: "已暂停", offline: "当前离线", unmanaged: "尚未启动" };
+const reasons: Record<string, string> = {
+  pricing_missing: "尚未配置模型价格", model_missing: "尚未配置模型", budget_limit: "预算不足",
+  disconnected: "连接已断开", host_missing: "运行服务不可用", busy: "服务繁忙",
+  storage: "无法访问存档", invalid_binding: "无法核实伙伴归属",
+};
+function reason(key?: string) {
+  return key && Object.hasOwn(reasons, key) ? reasons[key] : "";
+}
+type Actor = { state: keyof typeof activity; reason?: string };
+function describe(actor: Actor) {
+  const detail = reason(actor.reason);
+  return activity[actor.state] + (detail ? " · " + detail : "");
+}
+
+export function finishCreation(signal: AbortSignal | undefined, data: { actor?: Actor; replayed?: boolean }) {
+  const scope = editScope();
+  if (!scope || scope.signal !== signal) return;
+  const { actor, replayed } = data;
+  if (actor && Object.hasOwn(activity, actor.state)) {
+    const message = (replayed ? "伙伴已存在，未重复创建。" : "伙伴已创建，") + describe(actor);
+    if (actor.state === "offline" || actor.state === "unmanaged") {
+      showError(message + "。请在伙伴的「查看 → 伙伴管理」中重试。");
+    } else showToast(message + "。");
+  }
+  // Re-reading an existing partner does not settle another proposal.
+  if (!replayed || !scope.anchor || scope.result) finishEdit(signal);
+}
+
 const publicId = (id: string) => /^[a-zA-Z0-9][a-zA-Z0-9_. ()-]{0,127}$/.test(id) && !/^(sk[-_]|bearer )/i.test(id);
 
-// A manual edit and a suggestion share the same controls. A suggestion only
-// supplies draft fields; the target and current revision come from Studio.
-export function openCompanionSettings(action: "tone" | "activity", id: string) {
-  const scope = editScope();
-  if (!scope || scope.action !== action || scope.persona !== id) throw Error("请重新选择伙伴。");
-  const { signal } = scope, draft = editFields();
+// Both panels use the same versioned read and explicit save. A proposal can
+// suggest a direction, but never supply the revision or cause a write.
+export function openCompanionSettings(action: "tone" | "activity", id: string, origin?: "inspector") {
+  const scope = origin ? undefined : editScope();
+  if (!origin && (scope?.action !== action || scope.persona !== id)) throw Error("请重新选择伙伴。");
+  const controller = new AbortController(), { signal } = controller;
+  const draft = scope?.anchor?.fields ?? {};
   const url = apiUrl("persona/" + action);
   const form = document.querySelector<HTMLFormElement>("#companion-" + action)!;
   const current = form.querySelector<HTMLElement>("[data-current]")!;
@@ -18,105 +47,114 @@ export function openCompanionSettings(action: "tone" | "activity", id: string) {
   const submit = form.querySelector<HTMLButtonElement>("button[type=submit]")!;
   const input = form.querySelector<HTMLInputElement>("[name=voice_id]");
   const inherit = form.querySelector<HTMLInputElement>("[name=inherit]");
-  const enabled = form.querySelector<HTMLSelectElement>("[name=enabled]");
-  let revision = "", selected = "", canSelect = false;
-  let state: keyof typeof activity | undefined;
+  const hint = form.querySelector<HTMLElement>("[data-start-hint]");
+  let revision = "", selected = "", canSelect = false, enabled = false;
 
-  function lock() {
+  function updateTone() {
+    if (!input || !inherit || !revision) return;
+    const value = input.value.trim();
+    inherit.disabled = !selected;
+    input.disabled = inherit.checked || !canSelect;
+    submit.disabled = inherit.checked ? !selected : !canSelect || !publicId(value) || selected === value;
+    status.textContent = !canSelect && !inherit.checked ? "选择新音色前，请先在「修改 → 设置语音」中接入 MiniMax。" :
+      value && !inherit.checked && !publicId(value) ? "请填写公开音色 ID，不要填写密钥或链接。" : "";
+  }
+
+  function showActivity(actor: Actor, version: string) {
+    if (!Object.hasOwn(activity, actor.state)) throw Error();
+    revision = version;
+    current.textContent = describe(actor);
+    const running = actor.state === "online" || actor.state === "starting";
+    enabled = typeof draft.enabled === "boolean" ? draft.enabled : !running;
+    submit.textContent = enabled ? "启动" : "暂停";
+    submit.disabled = enabled ? running : actor.state === "paused" || actor.state === "unmanaged";
+    if (hint) hint.hidden = !enabled || submit.disabled;
+    if (submit.disabled && !status.textContent) status.textContent = "当前无需执行此操作。";
+  }
+
+  async function load(notice = "") {
+    revision = "";
     submit.disabled = true;
-    for (const control of [input, inherit, enabled]) if (control) control.disabled = true;
-  }
-  function update() {
-    if (!revision || signal.aborted) return;
-    if (input && inherit) {
-      const value = input.value.trim();
-      inherit.disabled = !selected;
-      input.disabled = inherit.checked || !canSelect;
-      submit.disabled = inherit.checked ? !selected : !canSelect || !publicId(value) || selected === value;
-      status.textContent = !canSelect && !inherit.checked ? "选择新音色前，请先在「修改 → 设置语音」中接入 MiniMax。" :
-        value && !inherit.checked && !publicId(value) ? "请填写公开音色 ID，不要填写密钥或链接。" : "";
-    } else if (enabled) {
-      const resume = enabled.value === "true";
-      const same = resume ? state === "online" || state === "starting" : state === "paused";
-      submit.disabled = !enabled.value || same;
-      submit.textContent = !enabled.value ? "确认更改自主活动" : resume ? "确认恢复自主活动" : "确认暂停自主活动";
-      status.textContent = enabled.value && same ? "当前已是这一状态。" : "";
+    if (input && inherit) input.disabled = inherit.disabled = true;
+    if (hint) {
+      hint.hidden = true;
+      submit.textContent = "读取中…";
     }
-  }
-
-  async function load() {
+    current.textContent = "";
+    status.textContent = notice;
+    let error = "暂时无法读取设置，请重试。";
     try {
-      const response = await fetch(url + "?id=" + encodeURIComponent(id), {
+      const res = await fetch(url + "?id=" + encodeURIComponent(id), {
         cache: "no-store", mode: "same-origin", redirect: "error", signal,
       });
-      const data = await response.json();
+      const data = await res.json();
       if (signal.aborted) return;
-      if (!response.ok || !data.ok || data.id !== id || typeof data.revision !== "string" || !data.revision) {
-        status.textContent = response.status === 403 ? "请用 Penguin 管理员账号打开。" :
-          data.stage === "unmanaged" ? "这位伙伴尚未接入此设置。" : "暂时无法读取设置，请稍后重新打开。";
-        return;
+      if (!res.ok || !data.ok || data.id !== id || data.stage !== "status" || typeof data.revision !== "string" || !data.revision) {
+        if (res.status === 403) error = "请用 Penguin 管理员账号打开。";
+        else if (data.stage === "unmanaged") error = "无法核实伙伴归属。";
+        else error = reason(data.reason ?? data.stage) || error;
+        throw Error();
       }
       if (input && inherit) {
+        revision = data.revision;
         selected = data.selected ?? "";
         canSelect = data.canSelectVoice === true;
         current.textContent = "当前：" + (selected || "跟随默认音色") + (data.configured ? "" : "（语音暂不可用）");
         inherit.checked = draft.inherit === true && !!selected;
         input.value = typeof draft.voice_id === "string" && publicId(draft.voice_id) ? draft.voice_id : selected;
-      } else if (enabled && Object.hasOwn(activity, data.state)) {
-        state = data.state as keyof typeof activity;
-        current.textContent = "当前：" + activity[state];
-        enabled.value = typeof draft.enabled === "boolean" ? String(draft.enabled) : "";
-        enabled.disabled = false;
-      } else throw Error();
-      revision = data.revision;
-      update();
+        submit.textContent = "确认保存音色";
+        updateTone();
+      } else showActivity(data, data.revision);
     } catch {
-      if (!signal.aborted) status.textContent = "暂时无法读取设置，请重新打开。";
+      if (signal.aborted) return;
+      status.textContent = notice + error;
+      submit.textContent = "重试";
+      submit.disabled = false;
     }
   }
 
   async function save(event: SubmitEvent) {
     event.preventDefault();
-    if (signal.aborted || submit.disabled || !revision || editScope() !== scope) return;
-    const change = enabled ? { enabled: enabled.value === "true" } :
-      inherit?.checked ? { inherit: true } : { voice_id: input!.value.trim() };
-    const expected = enabled ? enabled.value === "true" ? ["online", "starting"] : ["paused"] :
-      [inherit?.checked ? "inherited" : "selected"];
+    if (signal.aborted || submit.disabled) return;
+    if (!revision) return load(); // Failed reads can only retry the read.
+    const toggle = action === "activity";
+    const change = toggle ? { enabled } : inherit?.checked ? { inherit: true } : { voice_id: input!.value.trim() };
+    const expected = toggle ? enabled ? ["online", "starting"] : ["paused"] : [inherit?.checked ? "inherited" : "selected"];
     const body = JSON.stringify({ id, revision, confirm: true, ...change });
     revision = "";
-    lock();
+    submit.disabled = true;
+    if (input && inherit) input.disabled = inherit.disabled = true;
     status.textContent = "正在保存…";
+    let notice = "未能确认更改，请核对当前状态。";
     try {
-      const response = await editFetch(url, {
+      const res = await editFetch(url, {
         method: "POST", headers: { "Content-Type": "application/json" }, signal, body,
-      });
-      const data = await response.json();
+      }, origin);
+      const data = await res.json();
       if (signal.aborted) return;
-      if (response.ok && data.ok && data.id === id && expected.includes(data.stage)) {
-        finishEdit(signal);
-        return;
+      if (res.ok && data.ok && data.id === id && expected.includes(data.stage)) {
+        if (scope) return finishEdit(scope.signal);
+        status.textContent = "";
+        if (typeof data.revision === "string" && data.revision) return showActivity({ state: data.stage }, data.revision);
+        return load();
       }
-      status.textContent = data.stage === "unchanged" ? "设置没有变化。" :
-        data.stage === "stale" ? "此设置已变化，请重新打开核对。" :
-        data.stage === "invalid_voice" ? "音色 ID 无效，请重新打开并填写公开 ID。" :
-        "未能确认更改，请重新打开核对当前状态。";
-    } catch {
-      if (!signal.aborted) status.textContent = "未能确认更改，请重新打开核对当前状态。";
-    }
+      if (data.stage === "stale" || data.stage === "unchanged") notice = "状态已变化，请重新核对。";
+      else if (data.stage === "invalid_voice") notice = "音色 ID 无效，请重新打开并填写公开 ID。";
+      else if (reason(data.reason)) notice = reason(data.reason) + "。";
+    } catch { /* A lost reply permits a read, never an automatic resend. */ }
+    if (signal.aborted) return;
+    if (toggle) return load(notice);
+    status.textContent = notice;
   }
 
   form.reset();
-  lock();
-  if (enabled) submit.textContent = "确认更改自主活动";
-  current.textContent = "";
-  status.textContent = "正在读取设置…";
   form.addEventListener("submit", save, { signal });
-  form.addEventListener("input", update, { signal });
-  form.addEventListener("change", update, { signal });
+  form.addEventListener("input", updateTone, { signal });
+  form.addEventListener("change", updateTone, { signal });
+  submit.addEventListener("click", event => { if (event.detail > 1) event.preventDefault(); }, { signal });
   void load();
   return () => {
+    controller.abort();
     form.reset();
-    lock();
-    current.textContent = status.textContent = "";
   };
 }

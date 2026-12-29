@@ -1,4 +1,4 @@
-import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { homedir } from "node:os";
 import { isDeepStrictEqual } from "node:util";
@@ -20,14 +20,16 @@ import { SAFE_SEGMENT_RE } from "../shared.js";
 
 export type ActorStatus = {
   state: "online" | "offline" | "paused" | "unmanaged" | "starting";
+  version?: string;
   activity?: string;
   attention?: string;
   reason?: string;
   nextAt?: number;
 };
 export type { ActorPort };
-export type Actors = Pick<ActorHost,"status"|"space"|"port"|"ownsClock"> & Partial<Pick<ActorHost,"actions"|"readers"|"setEnabled"|"snapshot">>;
-type Owner = { instance:string; enabled:boolean; resident?:string };
+export type Actors = Pick<ActorHost,"status"|"space"|"port"|"ownsClock"> &
+  Partial<Pick<ActorHost,"actions"|"readers"|"create"|"canEnrol"|"setEnabled"|"snapshot">>;
+type Owner = { instance:string; enabled:boolean; resident?:string; version?:string };
 type Worker = { port:ActorPort; active(verified?:{ record:Owner; home:string }):boolean; stop(reason?: string): Promise<void> };
 type ActorSlot = { report: ActorStatus; transition?: Promise<void>; worker?: Worker };
 const offline = (reason: string): ActorStatus => ({ state: "offline", reason });
@@ -45,7 +47,7 @@ const modelFailure = (err: unknown) => err instanceof Error &&
   ["pricing_missing", "invalid_binding", "budget_limit", "disconnected", "busy", "storage"].includes(err.message)
   ? err.message : "model_missing";
 
-// The teacher enrols a published creation, not a name from a directory scan.
+// Enrol a published creation, not a name from a directory scan.
 // Keep the switch and the lifetime outside the exportable character package.
 export class ActorHost {
   readonly actions = new ActorActions();
@@ -60,8 +62,6 @@ export class ActorHost {
     this.base = join(dirname(cfg.configPath),"actors");
     this.previous = join(dirname(cfg.configPath),"life");
   }
-
-  onClaim?: (id:string) => void;
 
   port(id:string): ActorPort | undefined {
     const worker=this.slots.get(id)?.worker;
@@ -145,31 +145,50 @@ export class ActorHost {
     try {
       if (!existsSync(this.paths(id).file)) return { state: "unmanaged" };
       const binding = this.binding(id);
-      if (!binding.record.enabled) return { state: "paused" };
-      if (this.closed) return offline("disconnected");
+      const { enabled, version } = binding.record;
       const slot = this.slots.get(id);
-      if (!slot) return offline("disconnected");
-      const { report, worker } = slot;
-      if (report.state !== "online") return report;
-      if (!worker) return { state: "starting" };
-      return worker.active(binding) ? report : offline("invalid_binding");
+      let status: ActorStatus;
+      if (!enabled) status = { state: "paused" };
+      else if (this.closed || !slot) status = offline("disconnected");
+      else if (slot.report.state !== "online") status = slot.report;
+      else if (!slot.worker) status = { state: "starting" };
+      else status = slot.worker.active(binding) ? slot.report : offline("invalid_binding");
+      return version ? { ...status, version } : status;
     } catch { return offline("invalid_binding"); }
   }
 
+  // An old clock, even without a readable owner, needs a deliberate handoff.
+  // Merely opening Studio never adopts an existing archive.
+  canEnrol(id: string) {
+    const { dir, role } = this.paths(id);
+    return !this.closed && !this.slots.has(id) && ![
+      dir, join(this.previous, id), join(role, "activities.sqlite"),
+      join(homedir(), ".local/share/ema/actor-spaces", actorDigest(role)),
+    ].some(path => lstatSync(path, { throwIfNoEntry: false }));
+  }
+
   async create(id: string, enabled: boolean) {
-    const { dir, file, role, home, spaces } = this.paths(id);
+    if (this.closed) return offline("disconnected");
+    const { dir, role, home } = this.paths(id);
+    let draft: string | undefined;
     try {
+      if (!this.canEnrol(id)) return offline("invalid_binding");
       const instance = this.identity(id);
       directory(this.base);
-      mkdirSync(dir, { mode: 0o700 });
-      directory(home);
+      // Publish the owner and grant together so a failed first attempt is retryable.
+      draft = mkdtempSync(join(this.base, ".new-"));
+      directory(join(draft, "state"));
       const key = actorDigest(role);
-      directory(join(spaces, key));
+      const space = join(draft, "spaces", key);
+      directory(space);
       const grant = { v: 1, actor: id, key, project, space: "studio:chat", source: actorDigest(home) };
-      writeFileSync(join(spaces, key, "grant.json"), JSON.stringify(grant), { flag: "wx", mode: 0o600 });
-      writeFileSync(file, JSON.stringify({ instance, enabled }), { flag: "wx", mode: 0o600 });
-    } catch { return offline("invalid_binding"); }
-    this.onClaim?.(id);
+      writeFileSync(join(space, "grant.json"), JSON.stringify(grant), { flag: "wx", mode: 0o600 });
+      writeFileSync(join(draft, "owner.json"), JSON.stringify({ instance, enabled }), { flag: "wx", mode: 0o600 });
+      renameSync(draft, dir);
+    } catch (error) {
+      if (draft) rmSync(draft, { recursive: true, force: true });
+      return offline(error instanceof Error && error.message === "invalid_binding" ? "invalid_binding" : "storage");
+    }
     if (enabled) await this.start(id);
     return this.status(id);
   }
@@ -178,8 +197,9 @@ export class ActorHost {
     if (this.closed) return offline("disconnected");
     const { file, record } = this.binding(id);
     if (record.enabled !== enabled) {
-      const temp = file + "-" + crypto.randomUUID();
-      writeFileSync(temp, JSON.stringify({ ...record, enabled }), { flag: "wx", mode: 0o600 });
+      // A second pause must invalidate a start offered during the first one.
+      const version = crypto.randomUUID(), temp = file + "-" + version;
+      writeFileSync(temp, JSON.stringify({ ...record, enabled, version }), { flag: "wx", mode: 0o600 });
       renameSync(temp, file);
     }
     await this.start(id);

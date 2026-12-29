@@ -2,7 +2,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { parse as parseToml, stringify as stringifyToml } from "smol-toml";
-import { ACTOR_STORE_FILE, ActorStore, ActorStoreError, type EmaGlobalConfig } from "@prism-shadow/EverMemoryArchive";
+import { ActorStore, ActorStoreError, type EmaGlobalConfig } from "@prism-shadow/EverMemoryArchive";
 import type { BuiltinPersonaEntry } from "../persona-contract.js";
 import {
   SAFE_SEGMENT_RE,
@@ -148,6 +148,23 @@ export interface PersonaCardCatalogItem {
   imported: boolean;
 }
 
+// Both galleries read only the package header and check for authored assets.
+function cardPreview(dir: string) {
+  let pkg: { name?: string; fullName?: string; description?: string; archetype?: string; avatar?: string };
+  try {
+    pkg = JSON.parse(fs.readFileSync(path.join(dir, "package.json"), "utf8"));
+  } catch {
+    pkg = {};
+  }
+  const assets = {
+    archetype: pkg.archetype || "",
+    avatarDataUrl: resolvePersonaAvatarDataUrl(dir, pkg),
+    hasScript: ["index.toml", "chapters.toml"].every(file => fs.existsSync(path.join(dir, "script", file))),
+    hasConstraints: fs.existsSync(path.join(dir, "persona.toml")),
+  };
+  return { pkg, assets };
+}
+
 /**
  * Lists built-in persona cards registered via `UseEmaPlugin.personas` contribution slot.
  * Contributed cards stay in the import catalog until the user explicitly imports them.
@@ -164,28 +181,13 @@ export function listPersonaCards(
     if (!fs.existsSync(entry.personaDir)) continue;
     seen.add(entry.personaId);
 
-    let pkg: any = {};
-    const pkgPath = path.join(entry.personaDir, "package.json");
-    if (fs.existsSync(pkgPath)) {
-      try {
-        pkg = JSON.parse(fs.readFileSync(pkgPath, "utf-8"));
-      } catch {
-        pkg = {};
-      }
-    }
-    const personaTomlPath = path.join(entry.personaDir, "persona.toml");
-    const scriptIndexPath = path.join(entry.personaDir, "script", "index.toml");
-    const scriptChaptersPath = path.join(entry.personaDir, "script", "chapters.toml");
-
+    const { pkg, assets } = cardPreview(entry.personaDir);
     cards.push({
       id: entry.personaId,
       name: entry.name || pkg.name || entry.personaId,
       displayName: entry.displayName || pkg.fullName || entry.name || entry.personaId,
       description: entry.description || pkg.description || "",
-      archetype: pkg.archetype || "",
-      avatarDataUrl: resolvePersonaAvatarDataUrl(entry.personaDir, pkg),
-      hasScript: fs.existsSync(scriptIndexPath) && fs.existsSync(scriptChaptersPath),
-      hasConstraints: fs.existsSync(personaTomlPath),
+      ...assets,
       ...(entry.packageName ? { packageName: entry.packageName } : {}),
       imported: fs.existsSync(path.join(personasDir, entry.personaId)),
     });
@@ -193,19 +195,47 @@ export function listPersonaCards(
   return cards;
 }
 
-// Registration, chat, receipts and their SQLite sidecars belong to the
-// installation. Never inherit them from a card or replace them on import.
-function localArchive(name: string) {
-  const key = name.toLowerCase();
-  return [".creation.json", "chat-session.json", ".turns", ACTOR_STORE_FILE].includes(key) ||
-    key.startsWith(ACTOR_STORE_FILE + "-") || key.startsWith(".chat-session.") ||
-    (key.startsWith(".actor-") && key.includes(".sqlite"));
+// A card carries authored assets, not an installed actor's state.
+const CARD_FILES = new Set([
+  "package.json", "persona.toml", "AGENTS.md", "trained-checkpoint.json", "training-sessions.json",
+]);
+function cardAsset(root: string, file: string) {
+  const relative = path.relative(root, file);
+  const stat = fs.lstatSync(file);
+  if (relative === "script") return stat.isDirectory();
+  if (!stat.isFile()) return false;
+  const { dir, ext } = path.parse(relative);
+  if (dir) return dir === "script" && ext === ".toml";
+  return CARD_FILES.has(relative) || ALLOWED_AVATAR_EXTS.has(ext.toLowerCase());
 }
 
-/**
- * Explicitly imports a contributed persona card into the user's writable `personasDir`.
- * Package assets remain immutable; the user receives an independent editable copy.
- */
+/** Resolve only a registered package. Parsing it never consults the current installation. */
+export function parsePersonaCard(
+  cardId: string,
+  builtinPersonas?: readonly BuiltinPersonaEntry[],
+  targetId?: string,
+) {
+  const safeCardId = assertSafeId(cardId, "card id");
+  const entry = builtinPersonas?.find(b => b.personaId === safeCardId);
+  if (!entry || !fs.lstatSync(entry.personaDir, { throwIfNoEntry: false })?.isDirectory()) {
+    throw new Error(`Persona card '${safeCardId}' not found`);
+  }
+  const id = assertSafeId(targetId?.trim() || safeCardId, "persona id");
+  const { profile } = readPersona(id, entry.personaDir);
+  return {
+    cardId: safeCardId, id, name: profile.displayName || profile.name || id,
+    importedFrom: entry.packageName || entry.contributionId, personaDir: entry.personaDir,
+  };
+}
+
+export function writePersonaCard(card: ReturnType<typeof parsePersonaCard>, dir: string) {
+  fs.cpSync(card.personaDir, dir, {
+    recursive: true,
+    filter: source => source === card.personaDir || cardAsset(card.personaDir, source),
+  });
+}
+
+/** Offline template copy only. Studio publishes through provisionPersona. */
 export function importPersonaCard(
   cardId: string,
   personasDir = getPersonasDir(),
@@ -213,42 +243,28 @@ export function importPersonaCard(
   cfg?: EmaGlobalConfig,
   options?: { targetId?: string; overwrite?: boolean },
 ) {
-  const safeCardId = assertSafeId(cardId, "card id");
-  const entry = (builtinPersonas ?? []).find((b) => b.personaId === safeCardId);
-  if (!entry || !fs.existsSync(entry.personaDir)) {
-    throw new Error(`Persona card '${safeCardId}' not found`);
-  }
-
-  const targetId = assertSafeId(options?.targetId?.trim() || safeCardId, "persona id");
+  const card = parsePersonaCard(cardId, builtinPersonas, options?.targetId);
+  const targetId = card.id;
   const targetDir = path.join(personasDir, targetId);
   const target = fs.lstatSync(targetDir, { throwIfNoEntry: false });
   if (target && (!target.isDirectory() || !options?.overwrite)) {
     throw new Error(`Persona '${targetId}' already exists`);
   }
-  if (target && fs.readdirSync(targetDir).some(localArchive)) {
+  if (target && fs.readdirSync(targetDir, { encoding: "utf8", recursive: true }).some(
+    file => !cardAsset(targetDir, path.join(targetDir, file)),
+  )) {
     throw new Error("已有注册、聊天或投递记录，请为角色卡选择新的 ID。");
   }
-  const targetAgentId = toAgentId(targetId);
-  assertNotProvisioning(personasDir, targetAgentId);
-  const collidingPersona = listPersonaIds(personasDir).find(
-    id => id !== targetId && toAgentId(id) === targetAgentId,
-  );
-  if (collidingPersona) {
-    throw new Error(
-      `Persona '${targetId}' maps to the same agent ID '${targetAgentId}' as existing persona '${collidingPersona}'`,
-    );
-  }
+  assertAgentAvailable(personasDir, targetId);
 
   fs.mkdirSync(personasDir, { recursive: true });
   if (target) fs.rmSync(targetDir, { recursive: true, force: true });
-  fs.cpSync(entry.personaDir, targetDir, {
-    recursive: true, filter: source => source === entry.personaDir || !localArchive(path.basename(source)),
-  });
+  writePersonaCard(card, targetDir);
 
   return {
     success: true,
     id: targetId,
-    importedFrom: entry.packageName || entry.contributionId,
+    importedFrom: card.importedFrom,
     persona: getPersona(targetId, personasDir, cfg),
   };
 }
@@ -277,28 +293,14 @@ export function listPersonaIds(personasDir = getPersonasDir()): string[] {
 export function listPersonas(personasDir = getPersonasDir()) {
   return listPersonaIds(personasDir).map(id => {
     const personaPath = path.join(personasDir, id);
-    let pkg: { name?: string; fullName?: string; description?: string; archetype?: string; avatar?: string } = {};
-    const pkgPath = path.join(personaPath, "package.json");
-    if (fs.existsSync(pkgPath)) {
-      try {
-        pkg = JSON.parse(fs.readFileSync(pkgPath, "utf-8"));
-      } catch {
-        pkg = {};
-      }
-    }
-    const personaTomlPath = path.join(personaPath, "persona.toml");
-    const scriptIndexPath = path.join(personaPath, "script", "index.toml");
-    const scriptChaptersPath = path.join(personaPath, "script", "chapters.toml");
-
+    const { pkg, assets } = cardPreview(personaPath);
+    const name = pkg.fullName || pkg.name || id;
     return {
       id,
-      name: pkg.fullName || pkg.name || id,
-      fullName: pkg.fullName || pkg.name || id,
+      name,
+      fullName: name,
       description: pkg.description || "",
-      archetype: pkg.archetype || "",
-      avatarDataUrl: resolvePersonaAvatarDataUrl(personaPath, pkg),
-      hasScript: fs.existsSync(scriptIndexPath) && fs.existsSync(scriptChaptersPath),
-      hasConstraints: fs.existsSync(personaTomlPath),
+      ...assets,
       path: personaPath,
     };
   });
@@ -414,34 +416,21 @@ export function getPersona(
 ) {
   const safeId = assertSafeId(id, "persona id");
   const personaPath = path.join(personasDir, safeId);
-  if (!fs.existsSync(personaPath)) {
-    return null;
-  }
+  if (!fs.existsSync(personaPath)) return null;
+  return readPersona(safeId, personaPath, personasDir, cfg);
+}
 
-  const pkgPath = path.join(personaPath, "package.json");
+function readPersona(safeId: string, personaPath: string, personasDir?: string, cfg?: EmaGlobalConfig) {
   const personaTomlPath = path.join(personaPath, "persona.toml");
-  const scriptIndexPath = path.join(personaPath, "script", "index.toml");
-  const scriptChaptersPath = path.join(personaPath, "script", "chapters.toml");
-  const scriptAutonomyPath = path.join(personaPath, "script", "autonomy.toml");
   const trainedAgentsMdPath = path.join(personaPath, "AGENTS.md");
   const trainedCheckpointPath = path.join(personaPath, "trained-checkpoint.json");
-
-  const rawPackageJson = fs.existsSync(pkgPath) ? fs.readFileSync(pkgPath, "utf-8") : "";
-  const rawPersonaToml = fs.existsSync(personaTomlPath)
-    ? fs.readFileSync(personaTomlPath, "utf-8")
-    : "";
-  const rawIndexToml = fs.existsSync(scriptIndexPath)
-    ? fs.readFileSync(scriptIndexPath, "utf-8")
-    : "";
-  const rawChaptersToml = fs.existsSync(scriptChaptersPath)
-    ? fs.readFileSync(scriptChaptersPath, "utf-8")
-    : "";
-  const rawAutonomyToml = fs.existsSync(scriptAutonomyPath)
-    ? fs.readFileSync(scriptAutonomyPath, "utf-8")
-    : "";
-  const trainedAgentsMd = fs.existsSync(trainedAgentsMdPath)
-    ? fs.readFileSync(trainedAgentsMdPath, "utf-8")
-    : "";
+  const read = (file: string) => fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "";
+  const rawPackageJson = read(path.join(personaPath, "package.json"));
+  const rawPersonaToml = read(personaTomlPath);
+  const rawIndexToml = read(path.join(personaPath, "script", "index.toml"));
+  const rawChaptersToml = read(path.join(personaPath, "script", "chapters.toml"));
+  const rawAutonomyToml = read(path.join(personaPath, "script", "autonomy.toml"));
+  const trainedAgentsMd = read(trainedAgentsMdPath);
 
   let trainedSummary: any = null;
   let episodicMemories: Array<any> = [];
@@ -505,7 +494,7 @@ export function getPersona(
     agentId: toAgentId(safeId),
     path: personaPath,
     avatarDataUrl: resolvePersonaAvatarDataUrl(personaPath, parsedPackageJson),
-    speakerAvatars: getSpeakerAvatarsMap(personasDir),
+    speakerAvatars: personasDir ? getSpeakerAvatarsMap(personasDir) : {},
     profile: {
       id: safeId,
       name: pBlock.name || parsedPackageJson?.fullName || parsedPackageJson?.name || safeId,
@@ -612,9 +601,14 @@ export function pendingPersonaDir(personasDir: string, agentId: string) {
   return path.join(personasDir, ".creating-" + agentId);
 }
 
-function assertNotProvisioning(personasDir: string, agentId: string) {
+function assertAgentAvailable(personasDir: string, id: string) {
+  const agentId = toAgentId(id);
   if (fs.existsSync(pendingPersonaDir(personasDir, agentId))) {
     throw new Error("该 Agent 正在创建，请先完成原请求。");
+  }
+  const alias = listPersonaIds(personasDir).find(existing => existing !== id && toAgentId(existing) === agentId);
+  if (alias) {
+    throw new Error(`角色 ID '${id}' 与已有角色 '${alias}' 映射到相同的 Agent ID '${agentId}'，请换一个标识`);
   }
 }
 
@@ -637,16 +631,7 @@ export function createPersona(body: PersonaDraft, personasDir = getPersonasDir()
   if (fs.existsSync(targetDir)) {
     throw new Error(`角色 ID '${normalizedId}' 已存在，请换一个标识`);
   }
-  const targetAgentId = toAgentId(normalizedId);
-  assertNotProvisioning(personasDir, targetAgentId);
-  const collidingPersona = listPersonaIds(personasDir).find(
-    id => id !== normalizedId && toAgentId(id) === targetAgentId,
-  );
-  if (collidingPersona) {
-    throw new Error(
-      `角色 ID '${normalizedId}' 与已有角色 '${collidingPersona}' 映射到相同的 Agent ID '${targetAgentId}'，请换一个标识`,
-    );
-  }
+  assertAgentAvailable(personasDir, normalizedId);
 
   writePersonaDraft(body, normalizedId, targetDir, personasDir);
   const syncResult = compileAndSyncPersona(normalizedId, personasDir, cfg);

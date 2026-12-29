@@ -345,10 +345,6 @@ export class UseEmaPlugin {
         dataRoot, emaConfig, worldClient: world, mediaScratchpad,
       });
       closeCompanion = companion.dispose;
-      actors.onClaim=id=>{
-        // A live persona can become managed after an activity timer was cached.
-        if (companion.activitySchedulers.has(id)) companion.getOrCreateActivityScheduler(id,emaConfig);
-      };
       registerHubCognitiveRoutes(world, { companion, senses, actors });
       registerHubMemoryAndMemoRoutes(world, companion);
       registerHubStickerAndSurfRoutes(world, companion);

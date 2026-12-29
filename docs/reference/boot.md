@@ -24,11 +24,15 @@ World 有独立的事件循环。适配器执行同步操作时，Penguin 仍能
 
 重选伙伴或回到页面时，工坊会核对记录。停留时约每五秒[检查一次更新](../../packages/use-ema/studio/chat.ts#L110)，[没有变化](../../packages/use-ema/src/services/chat-session.ts#L135)就不再下载整段对话。切走或隐藏页面会暂停检查。发送后若断线，「核对并重试上条」沿用[原编号](storage.md#私聊回执与重试)，见[恢复规则](actor.md#中断与恢复)。
 
-**在对话里修改设置。** Ema 和伙伴的输入区都有「修改」菜单，选「资料与称呼」「调整音色」或「自主活动」，[编辑卡](../../packages/use-ema/studio/panels.ts#L81)就在对话末尾展开。在 Ema 这里可以直接选伙伴，不用切换对话。
+**新伙伴建好后直接启动。** 手动创建、[导入角色卡](../../packages/use-ema/src/module.ts#L327)和确认 Ema 预填的创建卡都在[首次保存成功](../../packages/use-ema/src/services/provision-persona.ts#L104)时启用自主活动。若启动失败，伙伴资料仍在，按[离线提示](../../packages/use-ema/studio/companion-settings.ts#L26)排查后再启动。重交已完成的创建请求[不会唤醒已暂停的伙伴](../../packages/use-ema/tests/workbench.spec.ts#L355)。
+
+**启停自主活动。** 选中伙伴，点右上角[「查看 → 伙伴管理」](../../packages/use-ema/studio/personas.ts#L216)。面板按[当前状态](../../packages/use-ema/studio/companion-settings.ts#L67)显示一个按钮：「启动」或「暂停」。暂停后仍可私聊。在 Ema 对话里，也可以从「修改 → 伙伴管理」选人。
+
+**在对话里修改设置。** Ema 和伙伴的输入区都有「修改」菜单，选「资料与称呼」或「调整音色」，[编辑卡](../../packages/use-ema/studio/panels.ts#L81)就在对话末尾展开。在 Ema 这里可以直接选伙伴，不用切换对话。
 
 **在弹窗里查记录。** 伙伴对话右上角的「查看」用[弹窗](../../packages/use-ema/studio/panels.ts#L110)展示今日开销、记忆档案、活动足迹、日常作息、世界状态或塑造记录。点顶部金额也能查开销。「显示已留感想」只切换本地显示。
 
-从菜单查看或修改不调用模型，不向 Ema 发消息。「试试这句话」只填草稿，发给 Ema 才调用模型。恢复自主活动和使用语音合成可能产生后续费用。
+从菜单查看或修改不调用模型，不向 Ema 发消息。「试试这句话」只填草稿，发给 Ema 才调用模型。伙伴启动后沿用已有授权和预算。自主活动和语音合成可能产生后续费用。
 
 **请 Ema 预填。** 说「我想让怜叫我姐姐」，Ema 可以在回复里展开同一张「资料与称呼」编辑卡。工坊用本地名单[匹配「怜」](../../packages/use-ema/studio/teacher-proposal.ts#L45)。唯一匹配后，核对全名和称呼，再决定修改、保存或取消。
 
@@ -53,7 +57,7 @@ World 有独立的事件循环。适配器执行同步操作时，Penguin 仍能
 1. **确定数据位置。** 插件解析项目数据目录，准备 [EMA 配置](../../packages/ema/src/config.ts#L49)，创建 [`ActorHost`](../../packages/use-ema/src/services/actor-host.ts) 和子进程管理对象。此时尚未创建子进程。
 2. **先接好宿主侧。** [插件](../../packages/use-ema/src/index.ts#L314)收集已安装的世界与角色卡，创建 [Companion 运行时](../../packages/use-ema/src/services/companion-runtime.ts)，挂载认知、记忆、备忘等路由。宿主在发送 `boot` 请求前就登记来信和现场变化的回调。
 3. **装配 World。** 子进程按宿主给出的模块地址加载工厂，创建适配器并绑定回调。[`createWorldHubInstance`](../../packages/ema/src/world-hub.ts#L97) 先为 Channel 和外部适配器挂好访问端口，再逐一启动，最后启动 HD0。宿主只接收注册项的 ID 和能力清单。
-4. **开放入口，恢复角色。** [插件](../../packages/use-ema/src/index.ts#L356)绑定 Room 启动函数、[工坊路由](../../packages/use-ema/src/routes.ts)、[`createActorMcp`](../../packages/use-ema/src/services/actor-mcp.ts) 提供的角色工具和管理命令，登记卸载回调。[`ActorHost.restore`](../../packages/use-ema/src/services/actor-host.ts) 按角色排入恢复任务；[`companion.start`](../../packages/use-ema/src/services/companion-runtime.ts#L439) 随即处理积压输入，不等所有角色上线。下次观察由[注意力](attention.md#调度与恢复)安排。
+4. **开放入口，恢复角色。** [插件](../../packages/use-ema/src/index.ts#L352)绑定 Room 启动函数、[工坊路由](../../packages/use-ema/src/routes.ts)、[`createActorMcp`](../../packages/use-ema/src/services/actor-mcp.ts) 提供的角色工具和管理命令，登记卸载回调。[`ActorHost.restore`](../../packages/use-ema/src/services/actor-host.ts) 按角色排入恢复任务；[`companion.start`](../../packages/use-ema/src/services/companion-runtime.ts#L439) 随即处理积压输入，不等所有角色上线。下次观察由[注意力](attention.md#调度与恢复)安排。
 
 ## 挂载与运行状态
 

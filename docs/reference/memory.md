@@ -39,7 +39,7 @@
 
 [走到书桌旁](../../packages/ema/runtime/tests/memory-receipts.check.mjs#L284)会留下移动记录，更新可选动作，不重新取一轮回忆。桌边勾起的愿望若[还没出现在她的观察里](../../packages/ema/runtime/tests/reading-attention.check.mjs#L331)，就留给下一轮。接着读同一本书又立刻休息时，[前一次中断已经续上](../../packages/ema/runtime/tests/reading-attention.check.mjs#L317)。
 
-**进度与结果属于[同一次行动](../../packages/ema/runtime/actor/journal.mjs#L191)。** Room 能显示调灯进度，[近期经历](../../packages/ema/runtime/tests/memory-continuous.check.mjs#L109)等[完成或取消](../../packages/ema/runtime/tests/memory-receipts.check.mjs#L181)才记结果。查书失败算一次经历，已经在休息时再选休息不另记一次开始。她回想过调灯，后来拿起手机发消息，[换了设备也不重复回顾](../../packages/ema/runtime/tests/delivery.check.mjs#L273)。
+**进度与结果属于[同一次行动](../../packages/ema/runtime/actor/journal.mjs#L191)。** Room 能显示调灯进度，[近期经历](../../packages/ema/runtime/tests/memory-continuous.check.mjs#L109)等[完成或取消](../../packages/ema/runtime/tests/memory-receipts.check.mjs#L181)才记结果。查书失败算一次经历，已经在休息时再选休息不另记一次开始。她回想过调灯，后来拿起手机发消息，[换了设备也不重复回顾](../../packages/ema/runtime/tests/delivery.check.mjs#L276)。
 
 **回顾不会消耗经历。** 在 Room 一起读过书，近期经历和长期回顾都取自[同一份相伴回执](../../packages/ema/runtime/actor/journal.mjs#L118)。供反思的短清单只留最近[八条](../../packages/ema/runtime/actor/reflection.mjs#L84)。[清单用完，回执仍在](../../packages/ema/runtime/tests/memory-receipts.check.mjs#L312)；只出现在清单里的事也不能据此补进历史。
 
@@ -63,7 +63,7 @@ HD0 行动结果、Room 相伴回执
 
 她可以接着自己的[私语](actor.md#任务与回复)往下想，**不必把每个念头写成笔记。** 换会话后未必找得回没留档的私语。聊天档里没写，不代表她没想过，也不代表 Penguin 没有[会话追踪](storage.md#运行与退出)。
 
-按设计，用户授权后，老师 Ema 可以旁观角色当轮表达的想法，不能读取模型的隐藏推理。**目前 Ema 还不能实时旁观。** 后台的[自动评分器](../../packages/ema/src/dreaming/forgetting-teacher.ts#L17)事后抽查已保存的材料，与 Ema 的管理会话无关。
+按设计，用户授权后，老师 Ema 可以旁观角色当轮表达的想法，不能读取模型的隐藏推理。**目前 Ema 还不能实时旁观。** 后台的[自动评分器](../../packages/ema/src/dreaming/forgetting-teacher.ts#L70)事后抽查已保存的材料，与 Ema 的管理会话无关。
 
 ## 微做梦
 

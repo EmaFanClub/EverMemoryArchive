@@ -18,7 +18,7 @@ import type { PenguinSetupUsage } from "../index.js";
 import { teacherMeter } from "./teacher-budget.js";
 import { actorResult, setActivity, toneSetting } from "./companion-settings.js";
 import { handleWorldAndBudgetRoute } from "../routes/world-budget.js";
-import type { ActorHost } from "./actor-host.js";
+import type { ActorHost, ActorStatus } from "./actor-host.js";
 import { listPersonaIds, listPersonas, publishedInstance } from "./persona-store.js";
 import { getOrCreateBudgetLedgerForPersona } from "./budget-ledger.js";
 import { allowanceUsd, USD_TO_RMB } from "../currency.js";
@@ -183,28 +183,18 @@ async function execute(
   }
   if (verb === "create" && target && name?.trim() && !persona) {
     if (opts.confirm !== true) return { ok: false, stage: "confirmation_required" };
-    const result = await provisionPersona({ id: target, name, owner, summary, tone }, cfg, runtime);
-    const { stage, replayed, retryable } = result.body as {
+    const result = await provisionPersona({ id: target, name, owner, summary, tone }, cfg, runtime, {
+      host, pause, budget: hasCap ? { limits: patch, save: id => allowance(cfg, id, patch).ok } : undefined,
+    });
+    const { stage, replayed, retryable, actor } = result.body as {
       stage: string;
       replayed?: boolean;
       retryable?: boolean;
+      actor?: ActorStatus;
     };
     const id = target.toLowerCase();
     const ok = result.status === 200 && stage === "ready";
-    if (!ok) return { ok, id, stage, replayed, retryable };
-    // A requested cap must be durable BEFORE the first paid turn. Keep the
-    // creation and a paused switch even if the settings store is unavailable.
-    if (hasCap && replayed === false) {
-      try {
-        if (!allowance(cfg, id, patch).ok) throw Error("unmanaged");
-      } catch {
-        return { ok: false, id, stage: "budget_not_saved", replayed,
-          actor: await actorResult(host, id, { action: "create", enabled: false }) };
-      }
-    }
-    // Replaying a receipt cannot opt in a paused or previously unmanaged actor.
-    const change = replayed === false ? { action: "create" as const, enabled: !pause } : undefined;
-    return { ok, id, stage, replayed, actor: await actorResult(host, id, change) };
+    return { ok, id, stage, replayed, retryable, actor };
   }
   const personas = listPersonas(cfg.personasDir).map((p) => ({
     id: p.id,

@@ -83,17 +83,9 @@ function Editors() {
     </form>
     <form id="companion-activity" className="studio-form">
       <p data-current />
-      <label className="field-group">
-        <span className="field-label">自主活动</span>
-        <select name="enabled" className="field-select-sm" required>
-          <option value="">选择要执行的操作</option>
-          <option value="false">暂停自主活动</option>
-          <option value="true">恢复自主活动</option>
-        </select>
-      </label>
-      <p>恢复后伙伴可再次自主运行，后续可能产生模型费用。</p>
+      <p data-start-hint hidden>启动后伙伴可自主活动，可能产生模型费用。</p>
       <p role="status" />
-      <Button type="submit" variant="primary" disabled>确认更改自主活动</Button>
+      <Button id="btn-toggle-activity" type="submit" variant="primary" disabled>读取中…</Button>
     </form>
     <form id="import-backup" className="studio-form">
       <input type="file" id="input-import-backup" accept="application/json,.json" hidden />

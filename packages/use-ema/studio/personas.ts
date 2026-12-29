@@ -4,7 +4,7 @@ import { studioEditActions, type StudioActions, type StudioEditAction } from "..
 import { studioView } from "./view.js";
 import { readPersona, saveProfile } from "./profile.js";
 import { openVoiceSetup } from "./voice-setup.js";
-import { openCompanionSettings } from "./companion-settings.js";
+import { finishCreation, openCompanionSettings } from "./companion-settings.js";
 import { editFetch } from "./changes.js";
 import { renderModelSelector } from "./models.js";
 import {
@@ -212,6 +212,9 @@ export const studioActions: StudioActions = {
     try {
       if (action === "create" || action === "import" || action === "voice") return await openEdit(action);
       if (!id || (state.step === "use" && state.currentId !== id)) return;
+      if (action === "activity" && state.step === "use") {
+        return inspect("companion-activity", companionLabel(id) + " · 伙伴管理", () => openCompanionSettings(action, id, "inspector"));
+      }
       const edit = studioEditActions.find(key => key === action);
       if (edit) return await openEdit(edit, id);
       const who = companionLabel(id);
@@ -317,7 +320,7 @@ async function openEdit(action: StudioEditAction, id?: string, anchor?: StudioAn
     case "workspace": return edit("workspace-editor", "工作区", renderWorkspaceBar);
     case "model": return edit("model-dropdown", "对话模型", renderModelSelector);
     case "tone": case "activity":
-      return edit("companion-" + action, action === "tone" ? "音色" : "自主活动", () => openCompanionSettings(action, id));
+      return edit("companion-" + action, action === "tone" ? "音色" : "伙伴管理", () => openCompanionSettings(action, id));
     case "reset": return edit("reset-editor", "重置会话");
   }
 }
@@ -404,8 +407,7 @@ export async function importBuiltinCard(
     }
     if (signal?.aborted) return;
     await Promise.all([fetchPersonaCards(), fetchPersonasList(undefined, true)]);
-    if (signal?.aborted) return;
-    finishEdit(signal);
+    finishCreation(signal, data);
   } catch (err) {
     if (!signal?.aborted) showError(`导入角色卡失败: ${toErrorMessage(err)}`);
     if (triggerBtn) {
@@ -505,6 +507,7 @@ function setIdentityMode(mode: IdentityMode) {
   state.pendingCreateAvatarDataUrl = null;
   const submit = document.getElementById("btn-identity-to-train") as HTMLButtonElement;
   const save = document.getElementById("btn-save-identity") as HTMLButtonElement;
+  document.getElementById("creation-activity-note")!.hidden = !create;
   submit.hidden = !create;
   save.hidden = create;
   save.disabled = submit.disabled = false;
@@ -540,13 +543,15 @@ export async function saveOrCreateIdentity() {
       if (!res.ok || !data.success || data.persona?.id !== id.toLowerCase().replace(/[^a-z0-9_-]/g, "-")) {
         throw new Error(data.error || "无法核实伙伴创建结果。");
       }
+      if (signal.aborted) return;
       void fetchPersonaCards();
-    } else {
-      await saveProfile(id, before, { displayName: name, owner });
+      void fetchPersonasList(undefined, true);
+      return finishCreation(signal, data);
     }
+    await saveProfile(id, before, { displayName: name, owner });
     if (signal.aborted) return;
     void fetchPersonasList(undefined, true);
-    if (!create) refreshHeader();
+    refreshHeader();
     finishEdit(signal);
   } catch (err) {
     if (!signal.aborted) showError(toErrorMessage(err));

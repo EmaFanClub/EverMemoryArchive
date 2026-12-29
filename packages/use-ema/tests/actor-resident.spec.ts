@@ -6,6 +6,8 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { actorBinding, actorDigest, ensureEmaGlobalConfig, readArchiveCheckpoint, runActorSession } from "@prism-shadow/EverMemoryArchive";
 import { resolveActorContext } from "../src/services/actor-context.js";
 import { ActorHost } from "../src/services/actor-host.js";
+import { pricedModel } from "../src/services/budget-ledger.js";
+import { studioActorSetting } from "../src/services/companion-settings.js";
 import { openScene } from "./hd0.js";
 
 const openRoom = vi.hoisted(() => vi.fn());
@@ -51,11 +53,39 @@ async function fixture({ managed = true } = {}) {
   return { dir, owner, instance, home, spaces, grant, source, open, closeScene, role };
 }
 
+it("only an explicit Studio start enrols a published profile, and retry uses the same owner", async () => {
+  const cfg = ensureEmaGlobalConfig({ dataRoot: root }), role = join(cfg.personasDir, id);
+  host = new ActorHost(root, cfg, openScene);
+  mkdirSync(role, { recursive: true });
+  const instance = crypto.randomUUID(), owner = join(dirname(cfg.configPath), "actors", id, "owner.json");
+  write(join(role, ".creation.json"), { registered:true, instance, syncResult:{ personaId:id } });
+  const status = () => studioActorSetting(cfg, host, "/persona/activity", "GET", { id }, null);
+  const change = (revision: string, enabled: boolean) => studioActorSetting(cfg, host, "/persona/activity",
+    "POST", {}, { id, revision, confirm:true, enabled });
+  const before = (await status()).body as { revision:string };
+  expect(before).toMatchObject({ state:"unmanaged" });
+  expect(existsSync(owner)).toBe(false);
+  vi.mocked(pricedModel).mockRejectedValueOnce(Error("pricing_missing"));
+  expect(await change(before.revision, true)).toMatchObject({ status:503, body:{ stage:"offline", reason:"pricing_missing" } });
+  const original = readFileSync(owner);
+  expect(JSON.parse(original.toString())).toEqual({ instance, enabled:true });
+  const failed = (await status()).body as { revision:string };
+  const ready = (await change(failed.revision, true)).body as { revision:string };
+  expect(ready).toMatchObject({ stage:"online" });
+  expect(readFileSync(owner)).toEqual(original);
+  const paused = (await change(ready.revision, false)).body as { revision:string };
+  const restarted = (await change(paused.revision, true)).body as { revision:string };
+  expect(await change(restarted.revision, false)).toMatchObject({ body:{ stage:"paused" } });
+  expect(await change(paused.revision, true)).toMatchObject({ status:409, body:{ stage:"stale" } });
+  expect((await status()).body).toMatchObject({ state:"paused" });
+});
+
 it("drains Room on pause and retires the handle only when the resident loses its owner", async () => {
   const { dir, owner, instance, home, spaces, source, closeScene, role, grant } = await fixture({ managed: false });
   const close = vi.fn();
   openRoom.mockResolvedValueOnce(close);
   expect(host.status(id).state).toBe("unmanaged");
+  expect(host.canEnrol(id)).toBe(false);
   write(owner, { instance, resident, enabled: false });
   expect(host.status(id).state).toBe("paused");
   expect(host.space(id)).toBe(spaces);
@@ -84,7 +114,7 @@ it("drains Room on pause and retires the handle only when the resident loses its
   write(join(home, "resume.json"), {source:actorDigest("retired")});
   expect(snapshot()?.body).toBeUndefined();
   expect(snapshot()?.recorded?.events).toMatchObject([{action:"join_reading"}]);
-  expect(JSON.parse(readFileSync(owner, "utf8"))).toEqual({ instance, resident, enabled: false });
+  expect(JSON.parse(readFileSync(owner, "utf8"))).toEqual({ instance, resident, enabled: false, version:expect.any(String) });
   expect((await open()).result.sessionId).toBe(first.result.sessionId);
   rmSync(owner);
   expect(existsSync(grant)).toBe(true);
