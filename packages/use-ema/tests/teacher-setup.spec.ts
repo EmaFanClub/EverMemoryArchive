@@ -16,6 +16,7 @@ import { beforeEach, afterEach, it, expect, vi } from "vitest";
 import {
   EmaBudgetLedger,
   actorDigest,
+  readArchiveCheckpoint,
   PenguinServerLLMClient,
   emptyMetrics,
   type EmaWorld,
@@ -742,8 +743,7 @@ it("runs the published actor from Teacher without a room, resumes once and respe
   const project = penguin.projectConfigPath(dataRoot, caller.projectId);
   const model = { provider: "custom", model_id: "offline-model" };
   const pricing = { unit: "usd_per_mtok", cache_write: 2, cache_read: 0.2, output: 10 };
-  const file = join(dirname(cfg().configPath), "actors", id, "state", "resume.json");
-  const snapshot = () => JSON.parse(readFileSync(file, "utf8"));
+  const home = join(dirname(cfg().configPath), "actors", id, "state");
   const movement = offlineActor(async tools => {
     expect(await tools.act(tools.choice("走到书桌椅"))).toMatchObject({stage:"completed"});
   });
@@ -759,8 +759,7 @@ it("runs the published actor from Teacher without a room, resumes once and respe
     expect((await rival.setEnabled(id, true))).toEqual({ state: "offline", reason: "busy" });
     await vi.waitFor(() => expect(calls).toHaveLength(1), { timeout: 12000 });
     await movement.mock.results[0].value;
-    await vi.waitFor(() => expect(snapshot().habitat.at).toBe("desk"), { timeout: 12000 });
-    const saved = snapshot();
+    await vi.waitFor(() => expect(host.port(id)?.body()).toMatchObject({current:{place:"desk"}}), { timeout: 12000 });
     expect(calls).toHaveLength(1);
     expect(calls[0][1]?.approvalMode).toBeUndefined();
     expect(calls[0][0]).not.toMatch(/<OS>|<Action|intent=/);
@@ -773,6 +772,8 @@ it("runs the published actor from Teacher without a room, resumes once and respe
       { world: "hd0", costUsd: 0.0007, promptTokens: 200, responseTokens: 30 },
     ]);
     await host.dispose();
+    const saved = readArchiveCheckpoint(home)!;
+    expect(saved.habitat).toMatchObject({at:"desk"});
     expect((await call("actor", id)).actor.state).toBe("offline");
     closeAllBudgetLedgers();
     host = offlineHost();
@@ -785,8 +786,8 @@ it("runs the published actor from Teacher without a room, resumes once and respe
     const turn = () => assembleActorTurn(role, caller.projectId, "message", Date.now(),
       { root: host.space(id), snapshot: host.snapshot });
     expect(turn()?.context).toContain("desk");
-    expect(snapshot().habitat).toEqual(saved.habitat);
     expect((await call("actor", id, { pause: true, confirm: true })).actor.state).toBe("paused");
+    expect(readArchiveCheckpoint(home)?.habitat).toEqual(saved.habitat);
     const paused = turn();
     expect(paused?.context).not.toContain('"current":');
     expect(paused?.context).toContain("+move");
@@ -890,13 +891,13 @@ it("a separately granted Teacher resident uses the same first-turn device proof 
     expect(sent).toEqual([]);
     expect(savedChat().messages).toHaveLength(6);
     await vi.advanceTimersByTimeAsync(13000);
-    const saved = JSON.parse(readFileSync(join(dir, "state", "resume.json"), "utf8"));
     expect(seen).toEqual(["GET status","GET status","POST actions/message.post"]);
     expect(sent).toEqual([{ channelId: channel, content: message, proactive: true }]);
+    await host.setEnabled(id, false);
+    const saved = readArchiveCheckpoint(join(dir, "state"))!;
     expect(saved.outbound).toBeNull();
     expect(saved).not.toHaveProperty("course");
     expect(JSON.stringify(saved)).not.toContain(message);
-    await host.setEnabled(id, false);
     await host.setEnabled(id, true);
     await vi.advanceTimersByTimeAsync(20000);
     expect(seen).toHaveLength(3);

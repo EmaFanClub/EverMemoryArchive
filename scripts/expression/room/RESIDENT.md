@@ -33,12 +33,12 @@ The [same session](../../../docs/reference/actor.md) receives an observation, no
 
 ## Host integration
 
-[UseEma](../../../packages/ema/runtime/README.md) owns the local binding. The UI does not own an installed identity, book cache, grants, credentials or ledger. Use `pnpm test:runtime` for isolated fixtures. The instructions below for viewing an older remote host do not apply to the attached local Room.
+[UseEma](../../../packages/ema/runtime/README.md) owns the local binding. The UI does not own an installed identity, book cache, grants, credentials or ledger. Use `pnpm test:runtime` for isolated fixtures. The instructions below for an existing SSH pairing do not apply to the attached local Room.
 
 Serve the local viewer with node start.mjs --sakana <configured-SSH-alias>
 --assets <local-Assets-directory>. Do not pass chat, cue or book bindings.
-The observer works without a display on the remote host. The local lab still
-works independently when --sakana is omitted.
+The remote host needs no display. Update both ends of a paired visit together:
+Room subscribes to the running Actor over SSH. The local lab still works without --sakana.
 
 For the pinned local home, set EMA_ROOM_VISIT_FILE to the owner's existing
 private visit file and add --together. Without this explicit flag the viewer
@@ -66,7 +66,7 @@ room may change between the start of an attempt and its receipt. A planned
 time is not a guarantee, especially with an end-of-spread trigger.
 
 The resident is the only writer of state/trajectory.sqlite, independent of
-resume.json, book placement and persona memory. Each action has an id.
+the checkpoint in state/writer.sqlite and persona memory. Each action has an id.
 Each step refers to the first id of its turn. The journal records reservation,
 observation, the selected command before execution and
 the resulting state after persistence. A stored receipt survives interruption;

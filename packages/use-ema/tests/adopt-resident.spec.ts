@@ -1,10 +1,11 @@
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { stringify } from "smol-toml";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { ActorStore } from "../../ema/src/actor-store.js";
+import { readArchiveCheckpoint } from "../../ema/src/archive-writer.js";
 import { routePin } from "../src/services/qq-delivery.mjs";
 
 vi.mock("node:os", async original => ({ ...await original<typeof import("node:os")>(), homedir: vi.fn() }));
@@ -12,9 +13,9 @@ vi.mock("../../ema/runtime/io.mjs", async original => {
   const io = await original<typeof import("../../ema/runtime/io.mjs")>();
   if (process.getuid) return io;
   // Windows lacks a POSIX owner/mode. Keep the real type, link and size checks.
-  return { ...io, owned(path: string, dir = false, max = 32768) {
+  return { ...io, owned(path: string, dir = false, max: number | null = 32768) {
     const s = lstatSync(path);
-    return dir ? s.isDirectory() : s.isFile() && s.nlink === 1 && s.size <= max;
+    return dir ? s.isDirectory() : s.isFile() && s.nlink === 1 && (max === null || s.size <= max);
   } };
 });
 const shelf = vi.hoisted(() => vi.fn());
@@ -77,7 +78,9 @@ async function fixture(contact = true) {
     activities: { personas: { [id]: { world: "qqbot", channel_id: channel, allow_route_drift: false } } },
   }));
   const writer = join(home, "writer.sqlite"), queue = join(app, "input-batcher.sqlite");
-  sql(writer, "CREATE TABLE lease(id)");
+  // Before checkpoints, the resident only used this file for a write lock.
+  sql(writer, "BEGIN IMMEDIATE; ROLLBACK");
+  chmodSync(writer, 0o600);
   sql(queue, "CREATE TABLE input_queue(status); INSERT INTO input_queue VALUES ('done')");
   sql(join(role, "budget.sqlite"), "CREATE TABLE budget_ledger(cost_usd); INSERT INTO budget_ledger VALUES (0.25)");
   const proof = digest("proof"), receipt = { fp: digest("turn"), phase: "done", at: 1 };
@@ -96,6 +99,7 @@ async function fixture(contact = true) {
   scene.habitat.catalog = library.key;
   expect(scene.r.turn(1)).toBe(true);
   const saved = { ...scene.checkpoint(), next: Math.ceil(Date.now() / 1000), pending: false, memo: "keep" };
+  delete saved.bookmarks;
   write(resume, saved);
   const snapshot = () => Object.fromEntries(readdirSync(root, { recursive: true, withFileTypes: true })
     .filter(entry => entry.isFile()).map(entry => {
@@ -103,7 +107,8 @@ async function fixture(contact = true) {
       return [path, digest(readFileSync(path))];
     }));
   return { run: (mode: string) => adopt(mode, resident, id), source, owner, marker, role, grant,
-    snapshot, resume, saved, qq, writer, queue, proof, receipt, chat };
+    snapshot, resume, saved, qq, writer, queue, proof, receipt, chat, scene, library,
+    checkpoint: () => readArchiveCheckpoint(home) };
 }
 
 it.each([true, false])("adopts the existing paused archive without changing contact authority (%s)", async contact => {
@@ -120,18 +125,70 @@ it.each([true, false])("adopts the existing paused archive without changing cont
   expect(json(owner)).toEqual({ instance, resident, enabled: false });
   if (contact) expect(json(outside)).toEqual({ ...f.qq, instance });
   else expect(existsSync(outside)).toBe(false);
-  expect(json(f.resume)).toEqual({ ...f.saved, source: f.source });
+  expect(f.checkpoint()).toMatchObject({ ...f.saved, source: f.source });
   expect(store.read()).toEqual(f.chat);
   expect(store.receipt(f.proof)).toEqual(f.receipt);
   expect(store.pair(f.proof)).toEqual(f.chat.messages);
   const after = f.snapshot();
-  expect(after).toEqual({ ...before, [f.resume]: expect.any(String), [f.marker]: expect.any(String),
+  expect(after).toEqual({ ...before, [f.writer]: expect.any(String), [f.marker]: expect.any(String),
     [owner]: expect.any(String), ...(contact && { [outside]: expect.any(String) }) });
   expect(await f.run("verify")).toEqual({ ...status, mode: "verify", bound: true });
   await expect(f.run("adopt")).rejects.toThrow("already_bound");
   expect(f.snapshot()).toEqual(after);
+  write(f.resume, "old file no longer readable");
+  expect(await f.run("verify")).toEqual({ ...status, mode:"verify", bound:true });
   write(outside, { ...f.qq, instance, anytime: true });
   await expect(f.run("verify")).rejects.toThrow("contact_changed");
+});
+
+it("never replaces a missing or foreign database checkpoint with the old JSON", async () => {
+  const f = await fixture();
+  await f.run("adopt");
+  write(f.resume, { ...f.saved, source:f.source });
+  for (const [command, reason] of [
+    ["UPDATE checkpoint SET source='another'", "invalid_binding"],
+    ["DELETE FROM checkpoint", "storage"],
+  ] as const) {
+    sql(f.writer, command);
+    const before = f.snapshot();
+    for (const mode of ["check", "adopt", "verify"]) await expect(f.run(mode)).rejects.toThrow(reason);
+    expect(f.snapshot()).toEqual(before);
+  }
+});
+
+it("accepts a valid later line from the previous reader without rewriting the old marks", async () => {
+  const f = await fixture();
+  const reader = join(dirname(f.resume), "reader"), marks = join(reader, "marks.json");
+  mkdirSync(reader, { recursive:true, mode:0o700 });
+  f.scene.r.clock = f.scene.r.duration;
+  f.scene.r.follow(0.1);
+  const {a,number,row} = f.scene.r.cursor;
+  write(marks, { [f.saved.edition]:{ at:a, n:number, row, ts:Date.now()*1e6 } });
+  write(f.resume, { ...f.saved, at:-1 });
+  await expect(f.run("adopt")).rejects.toThrow("cursor");
+  write(f.resume, f.saved);
+  const before = f.snapshot(), at = f.scene.r.cursor.a;
+  expect(at).not.toBe(f.saved.at);
+  await f.run("check");
+  expect(f.snapshot()).toEqual(before);
+  await f.run("adopt");
+  expect(f.checkpoint()).toMatchObject({ source:f.source, edition:f.saved.edition, at, bookmarks:{[f.saved.edition]:{at}} });
+  expect(f.snapshot()[marks]).toBe(before[marks]);
+  write(marks, "stale");
+  expect(await f.run("verify")).toMatchObject({ bound:true });
+  expect(f.checkpoint()?.at).toBe(at);
+});
+
+it.each(["grant", "chat"])("rejects a changed %s during preflight and leaves the previous archive unbound", async change => {
+  const f = await fixture();
+  shelf.mockImplementationOnce(() => {
+    if (change === "grant") write(f.grant, { ...json(f.grant), source: "b".repeat(64) });
+    else write(join(f.role, "chat-session.json"), { ...f.chat, title:"changed" });
+    return f.library;
+  });
+  await expect(f.run("adopt")).rejects.toThrow(change === "grant" ? "grant" : "changed");
+  expect(existsSync(f.marker) || existsSync(f.owner)).toBe(false);
+  expect(f.checkpoint()).toEqual(f.saved);
 });
 
 it("rejects a scene without a restorable actor clock before registration", async () => {

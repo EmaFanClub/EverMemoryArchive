@@ -1,19 +1,51 @@
+import { lstatSync } from "node:fs";
 import { join } from "node:path";
-import { Book, Room, chapter, habitat as h } from "./reading.mjs";
+import { Book, Room, chapter, isChapter, habitat as h } from "./reading.mjs";
 import { sharedTea } from "../../src/worlds/resident.ts";
-import { reject } from "../io.mjs";
+import { key, read, record, reject } from "../io.mjs";
 import * as d from "./dwelling.mjs";
 import * as home from "./home.mjs";
 import * as activity from "./activity.mjs";
 import * as device from "./device.mjs";
 import { physical } from "./checkpoint.mjs";
 
+// Old readers could advance a line after the last World checkpoint. Import
+// those exact editions once, leaving the original file untouched.
+function legacyBookmarks(scene) {
+  const dir=join(scene.directory,"reader");
+  const stat=lstatSync(dir,{throwIfNoEntry:false});
+  if (!stat) return {};
+  if (!stat.isDirectory()) throw Error("invalid reader directory");
+  const old=read(join(dir,"marks.json"));
+  if (!record(old)) throw Error("invalid bookmarks");
+  const bookmarks={};
+  for (const [edition,m] of Object.entries(old).sort(([,a],[,b])=>a.ts-b.ts)) {
+    if (!key(edition) || !Number.isSafeInteger(m.at) || m.at<0) throw Error("invalid bookmark");
+    if (edition===scene.r.origin.edition) bookmarks[edition]={at:m.at};
+    else if (m.link?.op==="chapter" && isChapter(m.link.url)) {
+      const {op,url,work,by,label}=m.link;
+      bookmarks[edition]={at:m.at,n:m.n,link:{op,url,work,by,label}};
+    }
+  }
+  const {marks}=scene.habitat;
+  for (const {id,version} of scene.catalog) {
+    const volume=h.printed(id,scene.catalog), m=old[volume.edition];
+    if (!m) continue;
+    const last=marks[id]?.version===version ? marks[id] : null;
+    if (last?.at===m.at) continue;
+    const page=volume.sheets.find(p=>p.lines.some(line=>line.a===m.at));
+    if (page) marks[id]={version,page:page.number,at:m.at,clock:0,end:false,done:!!last?.done};
+  }
+  return bookmarks;
+}
+
 // The Hub is the only mutable owner of HD0. The host commits the returned
-// checkpoint verbatim beside the actor in resume.json, never a second store.
+// checkpoint alongside the actor, never a second reader store.
 export class Scene {
   constructor(directory, now, opts) {
     Object.assign(this, physical, {since:Math.floor(now),history:[]});
-    this.r = new Room(join(directory,"reader"),opts);
+    this.directory=directory;
+    this.r = new Room(opts);
     this.catalog = opts.library?.catalog ?? h.CATALOG;
     this.can_browse = typeof opts.bili==="function";
     const item=this.r.tab.links.find(x=>x.op==="bili");
@@ -46,46 +78,44 @@ export class Scene {
     if (!saved.habitat && this.activity==="browsing") this.habitat.at="desk";
     h.upgrade(this.habitat);
     h.validate(this.habitat,this.catalog);
-    // A returned volume may not be mounted again until long after startup.
-    for (const {id,version} of this.catalog) {
-      const mark=this.habitat.marks[id];
-      if (mark?.version===version) r.recovery.set(h.printed(id,this.catalog).edition,mark);
-    }
+    r.bookmarks=Object.hasOwn(saved,"bookmarks") ? saved.bookmarks : legacyBookmarks(this);
+    if (!record(r.bookmarks)) throw Error("invalid bookmarks");
     const point={at:saved.at,clock:saved.clock,end:saved.end};
+    // An unavailable chapter may still have a more recent, as-yet unverified
+    // legacy line. Match it against the original text once it is readable.
+    const resume=r.bookmarks[saved.edition] ?? point;
     if (this.habitat.mounted!=null) {
-      const b=h.printed(this.habitat.mounted,this.catalog);
-      if (b.edition!==saved.edition) throw Error("room edition mismatch");
-      if (!this.habitat.marks[this.habitat.mounted]) r.recovery.set(b.edition,point);
-      r.mount(b);
+      h.mount(this,this.habitat.mounted,point);
+      if (r.book.edition!==saved.edition) throw Error("room edition mismatch");
     } else if (saved.link) {
-      r.recovery.set(saved.edition,point);
       try {
         const b=await chapter(saved.link,r.fetch);
         if (b.edition!==saved.edition) throw Error("changed edition");
-        r.mount(b,saved.link);
+        r.mount(b,saved.link,resume);
       } catch {
         this.lost=saved.link;
-        this.lostEdition=saved.edition;
+        this.lostEdition={edition:saved.edition,...point};
         this.activity="resting";
         this.notice="上次的章节暂时打不开，保留原书签";
       }
-    } else if (saved.edition===r.book.edition && !Object.hasOwn(r.marks,r.book.edition)) {
-      r.recovery.set(saved.edition,point);
-      r.mount(r.book);
+    } else r.mount(r.origin,null,saved.edition===r.origin.edition ? resume : undefined);
+    if (!this.lost && saved.edition===r.book.edition) {
+      if (resume!==point && resume.at!==r.cursor.a) throw Error("invalid bookmark");
+      r.restoreClock(point);
     }
-    if (!this.lost && saved.edition===r.book.edition) r.restoreClock(point);
     r.shot=this.activity==="browsing"?2:0;
   }
 
   checkpoint() {
     const r=this.r;
     h.mark(this);
+    r.remember();
     const data=Object.fromEntries(Object.keys(physical).map(k=>[k,this[k]]));
     const tab=r.tab.links.length>250?{...r.tab,offset:0,links:r.tab.links.slice(r.tab.offset,r.tab.offset+80)}:r.tab;
     const world=this.world.fields();
-    const point=this.lost?r.recovery.get(this.lostEdition):{at:r.cursor.a,clock:r.clock,end:r.end};
-    return {...data,since:this.since,...world,tab,
-      edition:this.lostEdition??r.book.edition,link:this.lost??r.marks[r.book.edition]?.link??null,...point};
+    const point=this.lostEdition ?? {edition:r.book.edition,at:r.cursor.a,clock:r.clock,end:r.end};
+    return {...data,since:this.since,...world,tab,bookmarks:r.bookmarks,
+      link:this.lost??r.bookmark?.link??null,...point};
   }
 
   event(now,what) { this.history=[...this.history,{at:Math.floor(now),what:activity.short(what)}].slice(-10); }

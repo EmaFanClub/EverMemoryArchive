@@ -1,8 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { fixture } from "./fixture.mjs";
-import { read } from "../io.mjs";
+import { fixture,watch } from "./fixture.mjs";
 const {page}=await import("../actor/journal.mjs");
 const {project,finish,IDS}=await import("../hd0/dwelling.mjs");
 const {reduceFrame}=await import("../hd0/frame.mjs");
@@ -11,7 +10,7 @@ test("household effects are visible once, including interruption or a closed roo
   const client=randomUUID(),chosen=new Set();
   let now=Date.parse("2026-12-18T13:19:00+08:00")/1000;
   const open=home=>fixture({home,now,clock:()=>now});
-  let l=await open();
+  let l=await open(),frame=watch(l);
   const signal=(skill,op="house",extra)=>l.signal({client,op,skill,revision:l.habitat.revision,serial:l.dwelling.rev,...extra},now);
   const recent=()=>page(l.home,now).rows[0];
   async function choose(action,restart=false) {
@@ -33,6 +32,7 @@ test("household effects are visible once, including interruption or a closed roo
     if (restart) {
       await l.close();
       l=await open(l.home);
+      frame=watch(l);
       assert.deepEqual(l.dwelling.current,job);
     }
     if (job.end===alarm) {
@@ -53,7 +53,7 @@ test("household effects are visible once, including interruption or a closed roo
     assert.equal(l.next,alarm);
     assert.equal(l.energy.meter(job.start).calls,before);
     l.emit(now);
-    assert.deepEqual(reduceFrame(read(l.out),true,now).home,project(l,now));
+    assert.deepEqual(reduceFrame(frame(),true,now).home,project(l,now));
     return project(l,now);
   }
   try {
@@ -106,7 +106,7 @@ test("household effects are visible once, including interruption or a closed roo
     assert.equal(recent().execution.stage,"completed");
     assert.equal(l.next,alarm);
     assert.deepEqual(l.energy.meter(now),budget);
-    assert.equal(read(l.out).home.state[0],1);
+    assert.equal(frame().home.state[0],1);
     assert.deepEqual(IDS.filter(i=>!chosen.has(i)),["refill"]);
   } finally { await l.close(); }
 });

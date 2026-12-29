@@ -1,7 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {usage,withRoom} from "../../../../packages/ema/runtime/tests/presence-fixture.mjs";
-import {digest} from "../../../../packages/ema/runtime/io.mjs";
 import {readTrajectory} from "../server/trajectory.mjs";
 import {explain} from "../client/trajectory.mjs";
 const {continuity}=await import("../../../../packages/ema/runtime/actor/memory.mjs");
@@ -9,11 +8,10 @@ test("room evidence: not a shared activity until the broker confirms the pair ac
  const events=[["applied","life","read"],["completed","room","invite"],["rejected","room","read_with"],
    ["completed","room","read_with"],["completed","room","listen_with"],["unconfirmed","room","game_with"]]
    .map(([status,source,action],i)=>({status,source,action,at:80+i}));
- l.binding={persona:"fixture",space:"studio:chat",source:digest(l.home)};
  l.retrospect.events=events;
  const together=continuity.body(l,100).events;
  assert.deepEqual(together.map(x=>[x.kind,x.at]),[["together",83000],["together",84000]]);
-},{start:100}));
+},{start:100,bound:true}));
 test("trajectory distinguishes offered vs earlier assent; only delivered, bounded structure is visible",()=>withRoom(async r=>{
  r.l.respond=async()=>({usage,included:["shared","together"],shared:[
    {ref:3,state:"accepted",period:"during",member:"private",raw:"private",activity:"private"},

@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { resumeAttention, attentionDeadline, pageDeadline } from "../../src/cognition/attention.ts";
 import { acquireArchiveWriter } from "../../src/archive-writer.ts";
 import { readAssociations } from "../../src/cognition/semantic-memory.ts";
-import { read, save, record, reject, digest } from "../io.mjs";
+import { record, reject, digest } from "../io.mjs";
 import { perception, lingering, retireShelf } from "./reading-awareness.mjs";
 import { worldCheckpoint } from "../hd0/checkpoint.mjs";
 import { installedLibrary } from "../hd0/reading-habitat.mjs";
@@ -33,18 +33,19 @@ export function restorableClock({next, pending=false, errors=0}) {
 
 export class ActorRuntime {
   static async open(home,now=clock(),options={}) {
-    const lease=acquireArchiveWriter(home);
+    const lease=acquireArchiveWriter(home,options.binding?.source);
     let l;
     try {
-      const file=join(home,"resume.json"), saved=read(file,null);
+      const saved=lease.read(), legacy=lease.legacy;
+      if (options.binding?.resident && !saved?.source) throw Error("invalid_binding");
+      // Only the original archive may predate World receipts or reader marks.
+      if (!legacy && (!saved?.worldState || !Object.hasOwn(saved,"bookmarks"))) throw Error("storage");
       // Check before Journal opens or creates the archive.
       if (!saved && existsSync(join(home,JOURNAL))) throw Error("missing checkpoint");
-      if (existsSync(file) && (!record(saved) || !Object.hasOwn(saved,"next") ||
-          (Object.hasOwn(saved,"source") && saved.source!==options.binding?.source)))
-        throw Error("foreign checkpoint");
       l=new ActorRuntime(home,now,options,lease);
       l.library=installedLibrary(home,saved,options.binding?.persona);
-      if (saved) l.restore(saved,now);
+      const course=legacy && options.scope && saved?.course?.scope===options.scope ? saved.course : null;
+      if (saved) l.restore(saved,now,course?.social);
       l.scene=await options.openScene(home,worldCheckpoint(saved),frame=>{
         if (l.closed || l.active && !l.active()) return;
         const at=l.clock();
@@ -60,17 +61,16 @@ export class ActorRuntime {
         x.until>now && x.until<=now+86400 && typeof x.key==="string" && x.key.length<40)
         .slice(-24).map(({key,until})=>({key,until}));
       l.journal=new Journal(home,now);
-      options.restore?.(l,saved,now);
+      if (legacy) options.restore?.(l,saved,now);
       // Interrupted device work is a receipt, never something to replay.
-      const old=saved?.course?.scope===l.scope && saved.course.last;
+      const old=course?.last;
       const pending=l.outbound ?? (old?.via && old.result==="attempt" &&
         {key:saved.courseTurn,phase:old.phase});
-      if (pending) {
-        const status=pending.phase==="submitting"?"uncertain":"cancelled";
-        l.journal.safe(l.journal.delivery,pending.key,status,Math.floor(now));
-        l.outbound=null;
-      }
-      l.receive(l.view,now,!!(pending || saved?.course || l.view.catalogChanged));
+      if (pending) l.outbound=null;
+      if (l.dwelling.last?.key) l.#unsettled=l.dwelling.last;
+      l.receive(l.view,now,!!(pending || course || l.view.catalogChanged));
+      if (pending) l.journal.safe(l.journal.delivery,pending.key,
+        pending.phase==="submitting"?"uncertain":"cancelled",Math.floor(now));
       return l;
     } catch (error) {
       await l?.scene?.close().catch(()=>{});
@@ -82,14 +82,11 @@ export class ActorRuntime {
   constructor(home,now,opts,lease) {
     if (!lease) throw Error("lease required");
     this.home=home;
-    this.scope=opts.scope;
     this.binding=opts.binding;
     this.active=opts.active;
     this.report=opts.report;
     this.lease=lease;
-    this.out=join(home,"now.json");
-    this.store=join(home,"resume.json");
-    this.seq=read(this.out).seq??0;
+    this.seq=0;
     Object.assign(this,defaults(),{next:resumeAttention(now),notice:"",
       channel:null,delivery:null,glance:null});
     this.clock=opts.clock??clock;
@@ -111,7 +108,7 @@ export class ActorRuntime {
   get lost() { return this.view.lost; }
   get bili() { return this.view.state.bili; }
 
-  restore(saved,now) {
+  restore(saved,now,prior) {
     if (!restorableClock(saved)) throw Error("bad checkpoint");
     const {pending=false}=saved;
     for (const k of keys) if (Object.hasOwn(saved,k)) this[k]=saved[k];
@@ -129,7 +126,6 @@ export class ActorRuntime {
       const graph=readAssociations({scope,now:Math.floor(now),graph:saved.associations,cues:[]});
       if (graph.links.length) this.associations=graph;
     }
-    const prior=saved.course?.scope===this.scope && saved.course.social;
     if (prior && lingering.safe(prior.theme) && Number.isSafeInteger(prior.born) && prior.born<=now &&
         now-prior.born<86400 && record(this.lingering)) {
       const key="w"+prior.born.toString(16);
@@ -174,19 +170,23 @@ export class ActorRuntime {
   // The same checkpoint settles the job live, after a busy journal, or on
   // restart. Retrying this write never issues another World command.
   #settled;
-  #settle() {
-    const last=this.dwelling.last;
+  #unsettled;
+  #settle(last=this.#unsettled) {
     if (!last?.key || last.key===this.#settled) return;
-    if (this.journal.safe(this.journal.result,last)!==null) this.#settled=last.key;
+    if (this.journal.safe(this.journal.result,last)===null) this.#unsettled=last;
+    else {
+      this.#settled=last.key;
+      this.#unsettled=null;
+    }
   }
 
   persist(execution,j=this.journal) {
     const data=Object.fromEntries(keys.map(k=>[k,this[k]]));
-    if (this.binding) data.source=this.binding.source;
     if (this.associations?.links.length) data.associations=this.associations;
-    save(this.store,{...this.view.state,...data,pending:!!this.pause});
+    data.pending=!!this.pause;
+    this.lease.commit(this.view.state,data);
     if (execution) j.safe(j.executed,this,execution);
-    this.#settle();
+    this.#settle(this.dwelling.last);
   }
 
   #commands=0;
@@ -194,7 +194,11 @@ export class ActorRuntime {
     this.#commands++;
     try {
       const {value,frame}=await this.scene.send(input,now);
-      this.receive(frame,now,false,input.req?.client);
+      // HD0 advances before inspecting a command. A read or refusal has no
+      // subsequent action commit, but a newly reached line still belongs to it.
+      const advanced=frame.state.at!==this.view.state.at &&
+        (input.op==="view" || input.op==="sense" || value?.ok===false || value?.duplicate===true);
+      this.receive(frame,now,advanced,input.req?.client);
       return value;
     } finally {
       if (--this.#commands===0 && this.turn && this.alarm===undefined) this.arm();
@@ -235,23 +239,46 @@ export class ActorRuntime {
     return {mode:this.turn?"deciding":this.errors||limited?"deferred":"ready",
       fault:limited||FAULTS.includes(this.fault)?this.fault:null};
   }
+  #viewers=new Set();
+  watch(listener) {
+    if (this.closed) throw Error("disconnected");
+    const leave=()=>{
+      if (!this.#viewers.delete(send) || this.#viewers.size || this.closed) return;
+      this.contact.clear();
+      this.attention.visible(this,this.clock());
+      this.arm();
+    };
+    const send=frame=>{
+      try { listener(frame); }
+      catch { leave(); } // A broken display must not interrupt another viewer or the writer.
+    };
+    this.#viewers.add(send);
+    try {
+      this.emit(this.clock());
+      this.arm();
+    } catch (error) {
+      this.#viewers.delete(send);
+      throw error;
+    }
+    return leave;
+  }
   emit(now) {
     this.emitted=now;
     this.#settle();
-    const {home,...display}=structuredClone(this.view.display);
-    continuity.respond_in_bed(this,home,now);
-    const pulse=this.attention.status(this,now);
-    if (pulse) home.pulse=pulse;
-    const medium=continuity.deviceView(this,Math.trunc(now*1000));
-    if (medium) home.device=medium;
-    else delete home.device;
     const attention=this.health();
     this.report?.({activity:this.dwelling.current?.id??this.activity,nextAt:this.next,attention:attention.mode,reason:attention.fault??undefined});
-    const frame={schema:1,at:Math.trunc(now),seq:++this.seq,status:attention.mode==="deferred"?"deferred":"active",
-      activity:this.activity,attention,home,...display,since:this.since,next_at:Math.trunc(this.next),
-      untilEnd:this.until,history:this.history,memo:this.memo,bili:this.bili,busy:this.pause,notice:this.notice||this.view.state.notice};
-    save(this.out,frame);
-    this.viewer?.(frame);
+    if (this.#viewers.size) {
+      const {habitat,home:house}=this.view.display, home={...house};
+      continuity.respond_in_bed(this,home,now);
+      const pulse=this.attention.status(this,now);
+      if (pulse) home.pulse=pulse;
+      const medium=continuity.deviceView(this,Math.trunc(now*1000));
+      if (medium) home.device=medium;
+      else delete home.device;
+      const frame={schema:1,at:Math.trunc(now),seq:++this.seq,status:attention.mode==="deferred"?"deferred":"active",
+        activity:this.activity,attention,home,habitat,since:this.since,next_at:Math.trunc(this.next),untilEnd:this.until};
+      for (const viewer of this.#viewers) viewer(frame);
+    }
     if (this.turn) this.arm();
   }
   actions() { return this.view.question.allowed; }
@@ -419,11 +446,12 @@ export class ActorRuntime {
     if (!this.fail || this.closed) return;
     const now=this.clock();
     // An expired device may be available again. Refresh its World projection too.
-    const wake=this.#active ? Infinity :
-      Math.min(this.attention.next(this,now).at,this.delivery?.at??Infinity,continuity.displayDeadline(this));
-    const next=Math.min(wake,this.emitted+frameInterval);
+    const wake=this.#active ? Infinity : Math.min(this.attention.next(this,now).at,
+      this.delivery?.at??Infinity,this.#viewers.size ? continuity.displayDeadline(this) : Infinity);
+    const next=this.#viewers.size || this.#unsettled ? Math.min(wake,this.emitted+frameInterval) : wake;
     if (next===this.alarm && next!==wake) return;
     clearTimeout(this.timer);
+    if (!Number.isFinite(next)) { this.alarm=undefined; return; }
     this.alarm=next;
     this.timer=setTimeout(()=>{
       this.alarm=undefined;
@@ -476,8 +504,8 @@ export class ActorRuntime {
   close() { return this.#closing??=this.#shutdown(); }
   async #shutdown() {
     this.closed=true;
-    this.viewer?.(null);
-    this.viewer=null;
+    for (const viewer of this.#viewers) viewer(null);
+    this.#viewers.clear();
     clearTimeout(this.timer);
     // A managed timer saved pending before submission. Draining releases
     // the turn, but does not make an unanswered submission safe to replay.

@@ -5,6 +5,6 @@ export const physical = {
   bili:"unverified", failed_until:0,
 };
 const fields=[...Object.keys(physical),"since","habitat","dwelling","worldState",
-  "tab","edition","link","at","clock","end","pending"];
+  "tab","edition","link","at","clock","end","bookmarks","pending"];
 export const worldCheckpoint = saved => saved && Object.fromEntries(
   fields.filter(k=>Object.hasOwn(saved,k)).map(k=>[k,saved[k]]));

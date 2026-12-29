@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
+import {watch} from "./fixture.mjs";
 import {T,usage,withRoom} from "./presence-fixture.mjs";
 
 const {page,reflection:r}=await import("../actor/memory.mjs");
@@ -47,6 +48,7 @@ test("bounded receipts and a private impression survive restart without replayin
   assert.ok(!x.l.retrospect.memories[0].anchor);
   await x.reopen(x.now-T);
   assert.equal(x.l.retrospect.memories[0].at,x.now);
+  const frame=watch(x.l);
   const again=await step(x);
   assert.equal(again.q.review.previous.feeling,feeling);
   assert.equal(publicLine({...again.q,contact:"near"},feeling),null);
@@ -55,7 +57,7 @@ test("bounded receipts and a private impression survive restart without replayin
   assert.equal(x.l.activity,"resting");
   for(const text of [feeling,wish,later]){
     assert.ok(!JSON.stringify(page(x.l.home,x.now)).includes(text));
-    assert.ok(!readFileSync(x.l.out,"utf8").includes(text));
+    assert.ok(!JSON.stringify(frame()).includes(text));
     assert.ok(!readFileSync(x.l.journal.file).includes(Buffer.from(text)));
   }
   for(const os of ["<prompt>","http://test",feeling]){

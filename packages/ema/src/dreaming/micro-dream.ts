@@ -11,7 +11,6 @@
  *   structural verifier. Never commits failing, inconclusive, unclosed, or larger candidates.
  */
 
-import path from "node:path";
 import {
   type CompanionCognitiveState,
   type LlmCallMetrics,
@@ -47,7 +46,6 @@ import {
   DEFAULT_D1_MAX_INDEX_BYTES,
   DEFAULT_D1_TARGET_INDEX_BYTES,
   RandomTrajectorySelector,
-  appendTelemetryRecord,
   measureMemoryIndexBytes,
   turnsToMemoryItems,
   type CompressionDreamD1Attempt,
@@ -80,12 +78,15 @@ function compressionCandidate(text: string) {
   }
 }
 
+type ReportUsage = (stage: "D0" | "D1", metrics: LlmCallMetrics, model: LlmCallOptions) => void;
+
 export class EmaMicroDreamEngine {
   public readonly config;
   public readonly client: PenguinServerLLMClient;
   public readonly selector: DreamSampleSelector;
   public readonly teacher: DreamForgettingTeacher;
   private readonly readActorTurns?: ReadActorTurns;
+  private readonly onUsage?: ReportUsage;
 
   // A live scene is projected on the next turn, not installed as identity.
   // Standalone archive maintenance retains its prefix sync policy.
@@ -98,6 +99,7 @@ export class EmaMicroDreamEngine {
     options?: {
       client?: PenguinServerLLMClient;
       readActorTurns?: ReadActorTurns;
+      onUsage?: ReportUsage;
     },
   ) {
     const maxIndexBytes = config.maxIndexBytes ?? DEFAULT_D1_MAX_INDEX_BYTES;
@@ -121,8 +123,6 @@ export class EmaMicroDreamEngine {
       protagonistCharacter: config.protagonistCharacter || "Owner",
       // Neutral stateless agent by default so Blind Reader never inherits companion AGENTS.md memory.
       evaluatorAgentId: config.evaluatorAgentId || "default_agent",
-      telemetryPath:
-        config.telemetryPath || path.join(path.dirname(config.statePath), "dream-telemetry.jsonl"),
       syncAgentOnDisk: config.syncAgentOnDisk ?? true,
       syncAgentsPolicy: config.syncAgentsPolicy ?? "on_idle_or_d1",
       maxIndexBytes,
@@ -133,15 +133,25 @@ export class EmaMicroDreamEngine {
     };
 
     this.client = options?.client || new PenguinServerLLMClient();
+    this.onUsage = options?.onUsage;
     this.selector = selector || new RandomTrajectorySelector();
     this.teacher =
       teacher ||
       new BlindReaderForgettingTeacher({
-        client: this.client,
+        client: { complete: (prompt, opts) => this.complete("D1", prompt, opts) },
         evaluatorAgentId: this.config.evaluatorAgentId,
         model: this.config.model,
       });
     this.readActorTurns = options?.readActorTurns;
+  }
+
+  // Charge the returned call before parsing or beginning the next attempt.
+  // Stage totals also include child calls; those are diagnostics, not bills.
+  private async complete(stage: "D0" | "D1", prompt: string, options: LlmCallOptions = {}) {
+    const result = await this.client.complete(prompt, options);
+    const m = result.metrics;
+    if (m.promptTokens || m.cachedTokens || m.responseTokens || m.costUsd) this.onUsage?.(stage, m, options);
+    return result;
   }
 
   private callOpts(): LlmCallOptions {
@@ -226,7 +236,7 @@ export class EmaMicroDreamEngine {
       newTurns,
     });
 
-    const result = await this.client.complete(d0Prompt, {
+    const result = await this.complete("D0", d0Prompt, {
       agentId: this.config.evaluatorAgentId,
       provider: this.config.d0Model?.provider ?? this.config.model?.provider,
       modelId: this.config.d0Model?.modelId ?? this.config.model?.modelId,
@@ -238,7 +248,6 @@ export class EmaMicroDreamEngine {
     if (!summary) {
       // Keep the cursor where it was. No fabricated scene on malformed output.
       const status = "rejected_invalid_output";
-      appendTelemetryRecord(this.config.telemetryPath, { kind: "D0", status, ...batch, sceneId, metrics: result.metrics });
       return { ...unchanged, status, skipped: false, reason: "invalid_d0_json_output", metrics: result.metrics };
     }
 
@@ -279,7 +288,6 @@ export class EmaMicroDreamEngine {
       indexBytesAfter: d1Result?.bytesAfter ?? bytes, agentsMdSynced, d1Triggered: !!d1Result,
     };
     // D1 writes its own spend. Only the caller gets the combined cost.
-    appendTelemetryRecord(this.config.telemetryPath, { kind: "D0", ...outcome, sceneId, archiveRef, metrics: result.metrics });
     const metrics = sumMetrics(d1Result ? [result.metrics, d1Result.metrics] : [result.metrics]);
     return { ...outcome, skipped: false, newSceneItem, d1Result, metrics };
   }
@@ -355,7 +363,7 @@ export class EmaMicroDreamEngine {
         activeL0,
       });
 
-      const compRes = await this.client.complete(compressPrompt, this.callOpts());
+      const compRes = await this.complete("D1", compressPrompt, this.callOpts());
       metricsList.push(compRes.metrics);
 
       const candidate = compressionCandidate(compRes.text);
@@ -457,10 +465,6 @@ export class EmaMicroDreamEngine {
       bestAvgScore: acceptedCandidate?.evalResult.avgScore ?? bestObservedAvgScore,
       metrics: sumMetrics(metricsList),
     };
-    appendTelemetryRecord(this.config.telemetryPath, {
-      kind: "D1", ...outcome, selectorId: this.selector.id, teacherId: this.teacher.id,
-      missingFactCount: acceptedCandidate ? 0 : feedbackMissingFacts.length,
-    });
     return { ...outcome, skipped: false, attempts };
   }
 

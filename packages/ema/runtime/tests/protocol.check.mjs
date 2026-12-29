@@ -2,8 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { Readable } from "node:stream";
 import { once } from "node:events";
-import { execFileSync, spawn } from "node:child_process";
-import { mkdtempSync, mkdirSync, chmodSync, rmSync, writeFileSync, renameSync, symlinkSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { mkdtempSync, mkdirSync, chmodSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { tmpdir } from "node:os";
@@ -25,12 +25,12 @@ test("a one-shot book operation must not commit a valid prefix before EOF",async
   assert.throws(()=>bounded(Buffer.from([0xff])));
 });
 
-test("read-only clients check the installed identity; neither starts an actor",async t=>{
+test("book and attention clients check the installed identity and never start an actor",async t=>{
   const root=mkdtempSync(join(tmpdir(),"ema-bind-"));
   t.after(()=>rmSync(root,{recursive:true,force:true}));
   const cwd=join(root,"clients"),now=1797696200;
   await build({absWorkingDir:fileURLToPath(new URL("../actor/",import.meta.url)),
-    entryPoints:["owner.mjs","feed.mjs"],outdir:cwd,outExtension:{".js":".mjs"},
+    entryPoints:["owner.mjs"],outdir:cwd,outExtension:{".js":".mjs"},
     format:"esm",platform:"node",target:"node24",bundle:true});
   const service="ema-example-life";
   const env={...process.env,HOME:root,USERPROFILE:root,EMA_EXPECTED_SERVICE:service};
@@ -69,13 +69,4 @@ test("read-only clients check the installed identity; neither starts an actor",a
     assert.deepEqual((await stream).out.trim().split("\n").map(s=>JSON.parse(s)),[{ok:true},refusal]);
     assert.equal(writes,1);
   } finally { await gate.close(); }
-
-  const feed=()=>JSON.parse(execFileSync(process.execPath,["--no-warnings","feed.mjs","--once"],{cwd,env}));
-  writeFileSync(join(home,"now.json"),JSON.stringify({schema:1,seq:1,at:Math.floor(Date.now()/1000),
-    activity:"resting",status:"active",planner:{mode:"ready"}}));
-  assert.equal(feed().status,"ready");
-  const other=join(root,"alternate");
-  renameSync(home,other);
-  symlinkSync(other,home,"dir");
-  assert.deepEqual(feed(),{});
 });

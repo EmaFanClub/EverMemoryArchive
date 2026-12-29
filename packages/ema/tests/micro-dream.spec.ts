@@ -264,7 +264,6 @@ describe("Scene indexing D_0 & Forgetting-Checked Compression D_1", () => {
 
     const statePath = path.join(tmp, "cognitive-state.json");
     const archiveDbPath = path.join(tmp, "cold-archive.sqlite");
-    const telemetryPath = path.join(tmp, "dream-telemetry.jsonl");
     const state = loadOrCreateCognitiveState({
       statePath,
       agentId: "sakana_test",
@@ -281,7 +280,6 @@ describe("Scene indexing D_0 & Forgetting-Checked Compression D_1", () => {
         companionAgentId: "sakana_test",
         archiveDbPath,
         statePath,
-        telemetryPath,
         appDataDir,
         syncAgentOnDisk: true,
         syncAgentsPolicy: "on_idle_or_d1",
@@ -347,7 +345,7 @@ describe("Scene indexing D_0 & Forgetting-Checked Compression D_1", () => {
 
     const statePath = path.join(tmp, "cognitive-state.json");
     const archiveDbPath = path.join(tmp, "cold-archive.sqlite");
-    const telemetryPath = path.join(tmp, "dream-telemetry.jsonl");
+    const usage: [string, number, number][] = [];
     const tracePath = path.join(tmp, "sess-test-2_001.jsonl");
     const rawSecretToken = "RAW_TRAJECTORY_UNIQUE_MARKER_847291";
     const judgeUniqueMarker = "JUDGE_MISSING_FACT_TOKEN_9911";
@@ -508,7 +506,7 @@ describe("Scene indexing D_0 & Forgetting-Checked Compression D_1", () => {
           }),
           thinking: "",
           sessionId: "teacher-judge",
-          metrics: emptyMetrics(),
+          metrics: { ...emptyMetrics(), promptTokens: 3, costUsd: 0.003 },
         };
       }
 
@@ -523,7 +521,6 @@ describe("Scene indexing D_0 & Forgetting-Checked Compression D_1", () => {
         // Default evaluatorAgentId MUST be neutral "default_agent", not "sakana_test"
         archiveDbPath,
         statePath,
-        telemetryPath,
         appDataDir,
         syncAgentOnDisk: true,
         maxIndexBytes: 900,
@@ -533,7 +530,7 @@ describe("Scene indexing D_0 & Forgetting-Checked Compression D_1", () => {
         d1PassMinScore: 85,
         selector: new RandomTrajectorySelector(() => 0.1),
       },
-      { client: fakeClient },
+      { client: fakeClient, onUsage(stage, m) { usage.push([stage, m.promptTokens, m.costUsd]); } },
     );
 
     const res = await engine.runMicroDreamD0(state, {
@@ -544,12 +541,9 @@ describe("Scene indexing D_0 & Forgetting-Checked Compression D_1", () => {
     expect(res.d1Triggered).toBe(true);
     expect(res.d1Result?.accepted).toBe(true);
     expect(res.d1Result?.attemptsRun).toBe(2);
-    expect(res.metrics).toMatchObject({ promptTokens: 30, costUsd: 0.03 });
-    const stages = fs.readFileSync(telemetryPath, "utf8").trim().split("\n").map(line => JSON.parse(line));
-    expect(stages).toMatchObject([
-      { kind: "D1", metrics: { promptTokens: 20, costUsd: 0.02 } },
-      { kind: "D0", metrics: { promptTokens: 10, costUsd: 0.01 } },
-    ]);
+    expect(res.metrics).toMatchObject({ promptTokens: 36, costUsd: 0.036 });
+    expect(usage).toEqual([["D0",10,0.01], ["D1",20,0.02], ["D1",3,0.003], ["D1",3,0.003]]);
+    expect(fs.existsSync(path.join(tmp, "dream-telemetry.jsonl"))).toBe(false);
     expect(JSON.parse(fs.readFileSync(statePath, "utf8"))).toMatchObject({
       protagonistName: "新称呼", personality: { coreIdentity: "作者刚改过的身份" },
     });

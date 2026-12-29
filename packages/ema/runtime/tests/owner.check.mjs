@@ -1,9 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { readFileSync } from "node:fs";
-import { fixture } from "./fixture.mjs";
-import { digest, read, save } from "../io.mjs";
+import { join } from "node:path";
+import { fixture, fixtureHome, watch } from "./fixture.mjs";
+import { digest, save } from "../io.mjs";
 import { WorldOwner } from "../../src/world-state.ts";
 const d=await import("../hd0/dwelling.mjs");
 const devices=await import("../hd0/device.mjs");
@@ -104,7 +104,9 @@ test("HD0 reports only the live lease; completion and cancellation belong to the
 });
 
 test("conversation, scene edits and scheduled actions commit against one revision",async t=>{
-  let now=stamp,l=await fixture({now,clock:()=>now});
+  const home=fixtureHome();
+  save(join(home,"resume.json"),{next:stamp+900,dwelling:d.initial(stamp)});
+  let now=stamp,l=await fixture({home,now,clock:()=>now});
   const reopen=async at=>{
     await l.close();
     l=await fixture({home:l.home,now:now=stamp+at,clock:()=>now});
@@ -112,12 +114,6 @@ test("conversation, scene edits and scheduled actions commit against one revisio
   const view=t=>l.interact({op:"view"},stamp+t), choose=(req,t)=>l.interact({op:"select",selection:req},now=stamp+t);
   const offered=x=>x.offers.map(o=>o.id);
   try {
-    l.next=stamp+900;
-    await l.close();
-    const legacy=read(l.store);
-    delete legacy.worldState;
-    save(l.store,legacy);
-    await reopen(0);
     const first=(await view(0));
     for (const id of ["brew","move.desk","read"]) assert(offered(first).includes(id));
     for (const id of ["refill","bili","hug","drink","send"]) assert(!offered(first).includes(id));
@@ -154,7 +150,7 @@ test("conversation, scene edits and scheduled actions commit against one revisio
     l.advance_world(now=stamp+78,1);
     assert.deepEqual(d.cups(l.dwelling),[0,150]);
     const move=select(await view(79),"move.desk",7);
-    const snapshot=()=>structuredClone([l.habitat,l.since,l.history,readFileSync(l.store)]);
+    const snapshot=()=>structuredClone([l.habitat,l.since,l.history,l.lease.read()]);
     const saved=snapshot();
     t.mock.method(l.body,"checkpoint",()=>{throw Error("full")},{times:1});
     assert.equal((await choose(move,80)).reason,"failed");
@@ -213,7 +209,7 @@ test("a device reserves the resident across Room, Studio and the timer, not the 
 test("the device handoff precedes display and does not survive a new action or restart",async t=>{
   let now=stamp,b;
   t.after(()=>b?.close());
-  const l=await fixture({now,clock:()=>now});
+  const l=await fixture({now,clock:()=>now}),frame=watch(l);
   const deviceStep=(via,phase,elapsed,token)=>l.interact(medium(via,phase,token),now=stamp+elapsed);
   try {
     l.next=stamp+900;
@@ -234,7 +230,7 @@ test("the device handoff precedes display and does not survive a new action or r
     assert((await deviceStep("computer","active",99,"b")).ok && l.habitat.at==="desk");
     assert(!(await deviceStep("computer","posted",100)).ok);
     assert((await deviceStep("computer","posted",101,"b")).ok);
-    const device=read(l.out).home.device;
+    const device=frame().home.device;
     assert.deepEqual(Object.keys(device).sort(),["begin","phase","until","via","world"]);
     assert.equal(device.via,"computer");
     assert.equal(device.phase,"posted");

@@ -260,6 +260,14 @@ describe("Dual-Track Budget Ledger, Gate & Bilibili Watch/Listen Senses", () => 
     expect(fullBlocked.allow).toBe(false);
     expect(fullBlocked.reason).toBe("leisure_full_audio_requires_approval");
 
+    // The same expiry boundary applies whether or not anyone checked the dashboard.
+    const ticket = (itemId: string) => ledger.createApprovalRequest({ ...req, itemId, nowMs: baseMs + 100_000 });
+    const stale = ticket("stale"), listed = ticket("listed"), decline = ticket("decline");
+    expect(ledger.resolveApproval(decline.id, "denied", decline.expiresAtMs - 1)?.status).toBe("denied");
+    expect(ledger.resolveApproval(stale.id, "approved", stale.expiresAtMs)).toBeNull();
+    expect(ledger.getSummary(policy, listed.expiresAtMs).pendingApprovals).toEqual([]);
+    expect(ledger.resolveApproval(listed.id, "approved", listed.expiresAtMs)).toBeNull();
+
     ledger.close();
   });
 

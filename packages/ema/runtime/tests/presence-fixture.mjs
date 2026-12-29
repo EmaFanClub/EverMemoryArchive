@@ -1,7 +1,8 @@
 // Disposable homes with real journals, meters, reading and world state. Only
 // clocks, books, visitor packets and model decisions are supplied by the test.
 import assert from "node:assert/strict";
-import { fixture } from "./fixture.mjs";
+import { fixture,fixtureHome } from "./fixture.mjs";
+import { digest } from "../io.mjs";
 const { page } = await import("../actor/memory.mjs");
 
 export const T = 1797696200;
@@ -15,7 +16,10 @@ export async function attention(view,focus="stay",{action,touch,skill,publicLine
   return {usage,speech:publicLine,note:os};
 }
 
-export async function withRoom(run,{reading = false,start = T} = {}) {
+export async function withRoom(run,{reading = false,start = T,bound = false} = {}) {
+  const home=fixtureHome();
+  const binding=bound ? {persona:"fixture",space:"studio:chat",source:digest(home)} : undefined;
+  const open=now=>fixture({home,now,clock:()=>r.now,observe:r.observe,binding,active:bound?()=>true:undefined});
   const r = {
     client:CLIENT, calls:[], now:start,
     observe(view) {
@@ -51,15 +55,14 @@ export async function withRoom(run,{reading = false,start = T} = {}) {
       assert.equal(r.l.turn,null);
     },
     async reopen(n) {
-      const { home } = r.l;
       await r.l.close();
       r.now = start+n;
-      r.l = await fixture({home,now:r.now,clock:() => r.now,observe:r.observe});
+      r.l = await open(r.now);
     },
     batch(n = 4000) { return page(r.l.home,start+n); },
     rows(n) { return r.batch(n).rows; },
   };
-  r.l = await fixture({now:reading ? start-183 : start, clock:() => r.now, observe:r.observe});
+  r.l = await open(reading ? start-183 : start);
   try {
     if (reading) {
       for (const [n,plan] of [[-122,{action:"move",to:"shelf"}],[-61,{action:"take",index:0}],

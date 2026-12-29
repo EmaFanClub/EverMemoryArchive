@@ -8,7 +8,7 @@ import {tmpdir} from "node:os";
 import {DatabaseSync} from "node:sqlite";
 import {fileURLToPath} from "node:url";
 import {withRoom} from "./presence-fixture.mjs";
-import {read} from "../io.mjs";
+import {watch} from "./fixture.mjs";
 import {midnight} from "../actor/energy.mjs";
 import { installation } from "../actor/identity.mjs";
 
@@ -296,11 +296,11 @@ test("return to a moved book: the journal sees only local discovery and never dr
   assert.equal(reading.after.activity,"reading");
   assert.equal(reading.status,"ok");
   await x.reopen(x.now-start);
-  const l=x.l;
+  const l=x.l,frame=watch(l);
   assert.deepEqual(page(l.home,x.now+4).rows,turns.toReversed());
-  assert.ok(!Object.hasOwn(read(l.store),"journal"));
-  assert.ok(!Object.hasOwn(read(l.out),"trajectory"));
-  const mark=()=>[l.next,structuredClone(l.habitat),l.energy.meter(x.now),readFileSync(l.store)];
+  assert.ok(!Object.hasOwn(l.lease.read(),"journal"));
+  assert.ok(!Object.hasOwn(frame(),"trajectory"));
+  const mark=()=>[l.next,structuredClone(l.habitat),l.energy.meter(x.now),l.lease.read()];
   const before=mark();
   const review=archive(l.home,x.now+60);
   assert.deepEqual(review.rows.map(e=>e.action),["move","rest","move","take","read"]);

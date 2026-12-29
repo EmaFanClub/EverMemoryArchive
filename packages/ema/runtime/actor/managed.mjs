@@ -98,19 +98,9 @@ export async function startActor(home,binding,observe,active,report,fail,openSce
       if (!live() || packet?.op?.startsWith?.("world.")) return reject("unbound");
       return handle(l,packet,null);
     },
-    watch(listener) {
+    watch(listener,monitor=true) {
       if (!live()) throw Error("disconnected");
-      const send=frame=>listener(frame && live() ? reduceFrame(frame,true) : null);
-      l.viewer=send;
-      l.emit(l.clock());
-      l.arm();
-      return ()=>{
-        if (l.viewer!==send) return;
-        l.viewer=null;
-        l.contact.clear();
-        l.attention.visible(l,l.clock());
-        l.arm();
-      };
+      return l.watch(frame=>listener(frame && live() ? reduceFrame(frame,monitor===true) : null));
     },
   };
 }

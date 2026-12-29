@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { T, CLIENT, attention, withRoom } from "./presence-fixture.mjs";
-import { read } from "../io.mjs";
+import { watch } from "./fixture.mjs";
 
 // Simulate one physical frame arriving from World during a foreground call.
 async function duringCall(l) {
@@ -25,11 +25,12 @@ test("Reader advances during a slow call, then the owner's next tick deducts tha
     const {l} = r;
     const wake = l.next = T+900;
     l.last_call = T;
-    l.emit(T);
-    const before = l.r.clock;
+    const frame=watch(l),seq=frame().seq,before=l.r.clock;
     const {reply,elapsed} = await duringCall(l);
     assert.ok(reply.ok && reply.focus === "listen");
-    assert.ok(l.r.clock-before >= .38 && read(l.out).clock > before);
+    assert.ok(l.r.clock-before >= .38);
+    assert.ok(frame().seq>seq);
+    assert.equal(frame().activity,"reading");
     await l.tick(T+elapsed,elapsed);
     assert.ok(Math.abs(l.r.clock-before-elapsed) < .08);
     assert.equal(l.energy.meter(T).calls,1);
@@ -54,6 +55,7 @@ test("World completion wins over a late gaze and both decisions remain accounted
 test("Only three coarse observations survive for 18 seconds; no extra wake, transcript or persistence", () =>
   withRoom(async r => {
     const {l} = r;
+    const frame=watch(l);
     const move = async (n,cue,seat,activity) => {
       assert.ok((await r.send(n,"near",{cue,visitor:{seat,activity}})).ok);
     };
@@ -65,7 +67,7 @@ test("Only three coarse observations survive for 18 seconds; no extra wake, tran
     assert.ok(!(await r.send(4,"near",{cue:"beside",visitor:{seat:"sofa",activity:"read",draft:"private"}})).ok);
     assert.equal(l.energy.meter(T).calls,0);
     l.persist();
-    for (const value of [r.rows(),read(l.store),read(l.out)])
+    for (const value of [r.rows(),l.lease.read(),frame()])
       assert.doesNotMatch(JSON.stringify(value),/recentNearby|private/);
     const old = l.question(T+22);
     assert.equal(old.contact,"beside");

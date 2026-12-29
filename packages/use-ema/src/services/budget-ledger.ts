@@ -6,34 +6,34 @@ import {
   type EmaBudgetCategory,
   type EmaBudgetTrack,
 } from "@prism-shadow/EverMemoryArchive";
-import { asRecord, assertSafeId, warnNonFatal } from "../shared.js";
+import { assertSafeId, warnNonFatal } from "../shared.js";
 
 import { actorModelPreference, projectChatModel } from "./model-catalog.js";
 import { publishedInstance } from "./persona-store.js";
 
 const budgetLedgersByPath = new Map<string, EmaBudgetLedger>();
-const syncedDreamTelemetryCursorByPath = new Map<
-  string,
-  { ino: number; offset: number; remainder: string }
->();
 
-export function getOrCreateBudgetLedgerForPersona(
-  personaId: string,
-  personasDir: string,
-): EmaBudgetLedger | null {
+function ledgerFor(personaId: string, personasDir: string, instance?: string): EmaBudgetLedger | null {
   const safeId = assertSafeId(personaId, "persona id");
   const personaDir = path.join(personasDir, safeId);
   if (!fs.existsSync(personaDir)) return null;
   const dbPath = path.join(personaDir, "budget.sqlite");
   const subject = publishedInstance(personasDir, safeId) ?? "";
+  if (instance !== undefined && instance !== subject) throw Error("Actor changed before settlement");
   let ledger = budgetLedgersByPath.get(dbPath);
   if (!ledger || ledger.subject !== subject) {
     ledger?.close();
-    syncedDreamTelemetryCursorByPath.delete(path.join(personaDir, "dream-telemetry.jsonl"));
+    budgetLedgersByPath.delete(dbPath);
     ledger = new EmaBudgetLedger(dbPath, { subject });
-    budgetLedgersByPath.set(dbPath, ledger);
+    // An in-flight receipt may outlive shutdown. Borrow an existing ledger,
+    // but never resurrect the cache just to settle that receipt.
+    if (instance === undefined) budgetLedgersByPath.set(dbPath, ledger);
   }
   return ledger;
+}
+
+export function getOrCreateBudgetLedgerForPersona(personaId: string, personasDir: string) {
+  return ledgerFor(personaId, personasDir);
 }
 
 export function closeAllBudgetLedgers(): void {
@@ -45,107 +45,12 @@ export function closeAllBudgetLedgers(): void {
     }
   }
   budgetLedgersByPath.clear();
-  syncedDreamTelemetryCursorByPath.clear();
-}
-
-export function syncDreamTelemetryIntoBudgetLedger(
-  personaId: string,
-  personasDir: string,
-  ledger: EmaBudgetLedger,
-): void {
-  try {
-    const safeId = assertSafeId(personaId, "persona id");
-    const telemetryPath = path.join(personasDir, safeId, "dream-telemetry.jsonl");
-    if (!fs.existsSync(telemetryPath)) return;
-    const stat = fs.statSync(telemetryPath);
-    const prev = syncedDreamTelemetryCursorByPath.get(telemetryPath);
-    const rotatedOrTruncated = !prev || prev.ino !== stat.ino || stat.size < prev.offset;
-    const startOffset = rotatedOrTruncated ? 0 : prev.offset;
-    if (stat.size <= startOffset) return;
-
-    const bytesToRead = stat.size - startOffset;
-    const buf = Buffer.allocUnsafe(bytesToRead);
-    const fd = fs.openSync(telemetryPath, "r");
-    let bytesRead = 0;
-    try {
-      bytesRead = fs.readSync(fd, buf, 0, bytesToRead, startOffset);
-    } finally {
-      fs.closeSync(fd);
-    }
-    const chunk = (rotatedOrTruncated ? "" : prev.remainder) + buf.subarray(0, bytesRead).toString("utf8");
-    const lastNewlineIdx = chunk.lastIndexOf("\n");
-    const completePortion = lastNewlineIdx >= 0 ? chunk.slice(0, lastNewlineIdx) : "";
-    const nextRemainder = lastNewlineIdx >= 0 ? chunk.slice(lastNewlineIdx + 1) : chunk;
-    const lines = completePortion
-      .split(/\r?\n/)
-      .filter((l) => l.trim().length > 0);
-    const existingKeys = new Set(
-      ledger
-        .listRecentEntries(200)
-        .filter((e) => e.category === "dream_d0" || e.category === "dream_d1")
-        .map((e) => `${e.category}:${e.createdAtMs}`),
-    );
-    for (const line of lines.slice(-100)) {
-      try {
-        const rec = asRecord(JSON.parse(line));
-        const metrics = asRecord(rec.metrics);
-        const ts =
-          typeof rec.timestamp === "string"
-            ? Date.parse(rec.timestamp)
-            : typeof rec.atMs === "number"
-              ? rec.atMs
-              : Date.now();
-        if (!Number.isFinite(ts)) continue;
-        const kindRaw = String(rec.kind || rec.phase || rec.stage || "").toLowerCase();
-        const category: EmaBudgetCategory = kindRaw.includes("d1") ? "dream_d1" : "dream_d0";
-        const key = `${category}:${Math.floor(ts)}`;
-        if (existingKeys.has(key)) continue;
-
-        const promptTokens = Number(rec.promptTokens || metrics.promptTokens || 0);
-        const responseTokens = Number(rec.responseTokens || metrics.responseTokens || 0);
-        const recCost = typeof rec.costUsd === "number" ? rec.costUsd : 0;
-        const metricCost = typeof metrics.costUsd === "number" ? metrics.costUsd : 0;
-        const costUsd =
-          recCost > 0
-            ? recCost
-            : metricCost > 0
-              ? metricCost
-              : computeActualTokenCostUsd({
-                  modelId: String(rec.modelId || rec.model || "deepseek-flash"),
-                  promptTokens: promptTokens || 1200,
-                  responseTokens: responseTokens || 240,
-                });
-
-        ledger.recordSpend({
-          track: "essential",
-          category,
-          createdAtMs: Math.floor(ts),
-          provider: rec.provider ? String(rec.provider) : null,
-          model: rec.modelId || rec.model ? String(rec.modelId || rec.model) : null,
-          promptTokens,
-          responseTokens,
-          costUsd,
-          summary: category === "dream_d1" ? "后台长期记忆压缩 (D1)" : "后台短期记忆归档 (D0)",
-          trigger: "background_dream",
-        });
-        existingKeys.add(key);
-      } catch (err) {
-        warnNonFatal("budget-ledger:telemetry-line", err);
-      }
-    }
-    syncedDreamTelemetryCursorByPath.set(telemetryPath, {
-      ino: stat.ino,
-      offset: startOffset + bytesRead,
-      remainder: nextRemainder,
-    });
-  } catch (err) {
-    warnNonFatal("budget-ledger:telemetry-sync", err);
-  }
 }
 
 export function recordSessionBudgetSpend(input: {
   personaId: string;
   personasDir: string;
+  instance?: string;
   track: EmaBudgetTrack;
   category: EmaBudgetCategory;
   world?: string;
@@ -159,13 +64,14 @@ export function recordSessionBudgetSpend(input: {
   summary: string;
   trigger: "user_request" | "idle_wakeup" | "background_dream" | "manual_test";
 }): void {
+  let ledger: EmaBudgetLedger | null = null;
   try {
-    const ledger = getOrCreateBudgetLedgerForPersona(input.personaId, input.personasDir);
+    ledger = ledgerFor(input.personaId, input.personasDir, input.instance);
     if (!ledger) return;
     const promptTokens = Number(input.metrics?.promptTokens || 0);
     const responseTokens = Number(input.metrics?.responseTokens || 0);
     const rawCost =
-      typeof input.metrics?.costUsd === "number" && input.metrics.costUsd > 0
+      typeof input.metrics?.costUsd === "number" && (input.metrics.costUsd > 0 || input.instance !== undefined)
         ? input.metrics.costUsd
         : promptTokens > 0 || responseTokens > 0
           ? computeActualTokenCostUsd({
@@ -192,6 +98,8 @@ export function recordSessionBudgetSpend(input: {
     });
   } catch (err) {
     warnNonFatal("budget-ledger:record-spend", err);
+  } finally {
+    if (ledger && !budgetLedgersByPath.has(ledger.dbPath)) ledger.close();
   }
 }
 

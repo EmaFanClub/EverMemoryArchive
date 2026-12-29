@@ -24,7 +24,7 @@ function formatTrajectoryForTeacher(entry: ColdArchiveEntry, maxChars = 1400): s
 }
 
 export interface BlindReaderTeacherOptions {
-  client: PenguinServerLLMClient;
+  client: Pick<PenguinServerLLMClient, "complete">;
   /**
    * Neutral, memory-free agent ID used for Blind Reader & Teacher calls.
    * MUST NOT be the companion agent (which loads its own `AGENTS.md` memory into system prompt).
@@ -47,7 +47,7 @@ export interface BlindReaderTeacherOptions {
  */
 export class BlindReaderForgettingTeacher implements DreamForgettingTeacher {
   public readonly id = "blind-reader-fact-teacher";
-  private readonly client: PenguinServerLLMClient;
+  private readonly client: BlindReaderTeacherOptions["client"];
   private readonly evaluatorAgentId: string;
   private readonly model?: BlindReaderTeacherOptions["model"];
 

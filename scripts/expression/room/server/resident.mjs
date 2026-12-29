@@ -1,4 +1,4 @@
-import { residentNode } from "./identity.mjs";
+import { residentFeed, residentNode } from "./identity.mjs";
 import {household} from "../scene/household-state.mjs";
 import {faults,transient} from "../../../../packages/ema/src/worlds/hd0-view.ts";
 // A local operator's one-way view of the existing resident service. Not a chat session.
@@ -14,7 +14,7 @@ export function residentCommand(host,{monitor=false}={}) {
     throw Error("请指定本机已配置的 SSH 别名");
   return ["-T","-o","BatchMode=yes","-o","StrictHostKeyChecking=yes","-o","ClearAllForwardings=yes",
     "-o","ConnectTimeout=12","-o","ServerAliveInterval=12","-o","ServerAliveCountMax=2",host,
-    residentNode(true)+`feed.mjs${monitor?" --monitor":""}`];
+    residentFeed(monitor)];
 }
 
 const statuses = ["ready","deciding","deferred","blocked","stale"];
@@ -108,7 +108,7 @@ export function residentReader(host,{monitor=false,launch=spawn,clock=()=>perfor
     const ended=()=>{if(process===child)stop(20000);};
     child.once("error",ended);
     child.once("close",ended);
-    child.stdout.on("error", ended);
+    child.stdout.once("end",ended).on("error", ended);
     child.stdout.setEncoding("utf8");
     let partial="";
     child.stdout.on("data", chunk=>{

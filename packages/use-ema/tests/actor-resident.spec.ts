@@ -3,7 +3,7 @@ import { homedir, tmpdir } from "node:os";
 import { DatabaseSync } from "node:sqlite";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { actorDigest, ensureEmaGlobalConfig, runActorSession } from "@prism-shadow/EverMemoryArchive";
+import { actorBinding, actorDigest, ensureEmaGlobalConfig, readArchiveCheckpoint, runActorSession } from "@prism-shadow/EverMemoryArchive";
 import { resolveActorContext } from "../src/services/actor-context.js";
 import { ActorHost } from "../src/services/actor-host.js";
 import { openScene } from "./hd0.js";
@@ -64,6 +64,12 @@ it("drains Room on pause and retires the handle only when the resident loses its
   expect(host.port(id)?.source).toBe(source);
   expect(openRoom).toHaveBeenCalledWith(home, host.port(id));
   expect(existsSync(join(dir, "state"))).toBe(false);
+  const binding = actorBinding(role, "default_project", "studio:chat", spaces)!;
+  const snapshot = () => host.snapshot(binding, Date.now());
+  await expect(host.port(id)!.room({op:"outcome",at:Math.trunc(Date.now()/1000),action:"read_with",status:"completed"}))
+    .resolves.toEqual({ok:true});
+  expect(snapshot()?.body).toMatchObject({actor:id,source});
+  expect(snapshot()?.recorded?.events).toMatchObject([{action:"join_reading"}]);
   const ctx = await resolveActorContext(id, dirname(role), { runtime: { actors: host } },
     { createSession: vi.fn(), run: vi.fn(), sessionResult: vi.fn() });
   const open = () => runActorSession(ctx.chat, {
@@ -74,10 +80,15 @@ it("drains Room on pause and retires the handle only when the resident loses its
   expect((await host.setEnabled(id, false)).state).toBe("paused");
   expect(close).toHaveBeenCalledBefore(closeScene);
   expect(host.port(id)).toBeUndefined();
+  expect(readArchiveCheckpoint(home)?.source).toBe(source);
+  write(join(home, "resume.json"), {source:actorDigest("retired")});
+  expect(snapshot()?.body).toBeUndefined();
+  expect(snapshot()?.recorded?.events).toMatchObject([{action:"join_reading"}]);
   expect(JSON.parse(readFileSync(owner, "utf8"))).toEqual({ instance, resident, enabled: false });
   expect((await open()).result.sessionId).toBe(first.result.sessionId);
   rmSync(owner);
   expect(existsSync(grant)).toBe(true);
+  expect(snapshot()).toBeUndefined();
   expect((await open()).result.sessionId).not.toBe(first.result.sessionId);
 });
 
@@ -95,6 +106,8 @@ it("will not adopt an unbound, missing or replaced archive", async () => {
   write(grant, original);
   const resume = join(home, "resume.json");
   write(resume, { source: actorDigest("foreign") });
+  expect(await host.setEnabled(id, true)).toEqual({ state: "offline", reason: "invalid_binding" });
+  rmSync(resume);
   expect(await host.setEnabled(id, true)).toEqual({ state: "offline", reason: "invalid_binding" });
   write(resume, { source });
   const writer = join(home, "writer.sqlite");
@@ -127,11 +140,14 @@ it("releases the writer if Room fails and revokes the old port if the resident c
 });
 
 it("never opens Room while the previous writer still holds the lease", async () => {
-  const { home } = await fixture();
+  const { home, role, spaces } = await fixture();
+  const binding = actorBinding(role, "default_project", "studio:chat", spaces)!;
   const previous = new DatabaseSync(join(home, "writer.sqlite"));
   try {
     previous.exec("BEGIN IMMEDIATE");
     expect(await host.setEnabled(id, true)).toEqual({ state: "offline", reason: "busy" });
+    previous.exec("ROLLBACK; BEGIN EXCLUSIVE");
+    expect(host.snapshot(binding, Date.now())).toBeUndefined();
     expect(openRoom).not.toHaveBeenCalled();
   } finally { previous.close(); }
 });

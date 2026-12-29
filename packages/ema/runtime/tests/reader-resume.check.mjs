@@ -1,9 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { fixture } from "./fixture.mjs";
+import { fixture, fixtureHome } from "./fixture.mjs";
+import { readArchiveCheckpoint } from "../../src/archive-writer.ts";
 import { read, save } from "../io.mjs";
 import { BASE, chapter, fixtureBook, habitat, node } from "../hd0/reading.mjs";
 
@@ -11,9 +12,18 @@ const now=1797573934;
 const offline=()=>{ throw Error("offline"); };
 const cursor=l=>[l.r.book.edition,l.r.cursor.a,l.r.clock,l.r.end];
 const saved=l=>{
-  const {edition,at,clock,end}=read(l.store);
+  const {edition,at,clock,end}=readArchiveCheckpoint(l.home);
   return [edition,at,clock,end];
 };
+function legacy(state,marks) {
+  const home=fixtureHome();
+  save(join(home,"resume.json"),state);
+  if (marks) {
+    mkdirSync(join(home,"reader"));
+    save(join(home,"reader","marks.json"),marks);
+  }
+  return home;
+}
 function session(t) {
   let l;
   t.after(()=>l?.close());
@@ -67,6 +77,19 @@ test("a migrated shelf and exact public chapter resume only in the bound scene",
   assert.equal(fetch.mock.callCount(),2);
   await assert.rejects(Scene.open(join(dir,"other"),now,state),/shelf change/);
   assert.equal(fetch.mock.callCount(),2);
+
+  // On the first migration the old reader can be ahead of the World.
+  // A failed fetch must neither erase that line nor assume it is valid yet.
+  const prior=structuredClone(state);
+  delete prior.bookmarks;
+  const later=a.r.lines[3].a;
+  const home=legacy(prior,{[edition]:{at:later,n:2,link}});
+  const paused=await Scene.open(home,now,prior,{book,library,fetch:offline});
+  const parked=paused.checkpoint();
+  assert.deepEqual(parked.bookmarks[edition],{at:later,n:2,link});
+  save(join(home,"reader","marks.json"),{});
+  const resumed=await Scene.open(home,now,parked,{book,library,fetch:get});
+  assert.deepEqual(cursor(resumed),[edition,later,0,false]);
 });
 
 test("an unreachable or changed chapter keeps its own line, clock and page end across restarts",async t=>{
@@ -82,7 +105,6 @@ test("an unreachable or changed chapter keeps its own line, clock and page end a
   a.r.line=a.r.lines.length-1;
   a.r.clock=a.r.duration;
   a.r.end=true;
-  a.r.mark();
   const expected=cursor(a);
   await a.close();
   for (const get of [offline,page("改版。")]) {
@@ -106,19 +128,22 @@ test("missing paper reader marks fall back only to the same edition and an exact
   a.r.clock=.64;
   const expected=cursor(a);
   await a.close();
-  const original=read(a.store), marks=read(a.r.file);
-  delete marks[expected[0]];
+  const original=readArchiveCheckpoint(a.home);
+  assert.ok(!existsSync(join(a.home,"reader")));
+  assert.ok(!Object.hasOwn(original.bookmarks,expected[0]));
+  delete original.bookmarks;
   for (const change of ["same","version","midline","newer"]) {
     const snapshot=structuredClone(original), m=snapshot.habitat.marks[2];
     if (change==="version") m.version++;
     if (change==="midline") m.at++;
     const newer=a.r.lines[4].a;
-    if (change==="newer") marks[expected[0]]={at:newer};
-    save(a.r.file,marks);
-    save(a.store,snapshot);
-    const b=await open();
+    const marks=change==="newer"?{[expected[0]]:{at:newer}}:{};
+    const home=legacy(snapshot,marks);
+    const b=await open({home});
     assert.deepEqual(cursor(b),change==="same"?expected:[expected[0],change==="newer"?newer:0,0,false]);
     await b.close();
+    assert.deepEqual(read(join(home,"reader","marks.json")),marks);
+    assert.equal(readArchiveCheckpoint(home).habitat.marks[2].at,b.r.cursor.a);
   }
 });
 
@@ -134,7 +159,7 @@ test("a book put away before shutdown recovers its paper mark when taken later",
   await a.perform({action:"take",index:2,seconds:60},now);
   await a.perform({action:"put",seconds:60},now);
   await a.close();
-  save(a.r.file,{});
+  assert.ok(!existsSync(join(a.home,"reader")));
   const b=await open();
   await b.perform({action:"take",index:1,seconds:60},now);
   assert.deepEqual(cursor(b),expected);
@@ -147,10 +172,10 @@ test("a pending restart cancels the old page-end alarm but keeps the later deadl
   a.last_call=now-240;
   a.r.clock=a.r.duration-.1;
   await a.close();
-  const original=read(a.store);
+  const original=readArchiveCheckpoint(a.home);
   for (const delay of [0,600]) {
-    save(a.store,{...original,pending:true,next:now+delay});
-    const b=await open({book});
+    const home=legacy({...original,pending:true,next:now+delay});
+    const b=await open({book,home});
     await b.tick(now+1,1);
     assert.ok(b.r.end && !b.until);
     assert.equal(b.next,now+Math.max(300,delay));
@@ -163,16 +188,14 @@ test("a pending restart cancels the old page-end alarm but keeps the later deadl
 test("only an absent legacy pending flag defaults to false",async t=>{
   const open=session(t), a=await open();
   await a.close();
-  const old=read(a.store);
+  const old=readArchiveCheckpoint(a.home);
   delete old.pending;
   old.next=now;
-  save(a.store,old);
-  const b=await open();
+  const b=await open({home:legacy(old)});
   assert.equal(b.next,now+2);
   await b.close();
   for (const pending of [null,0,"false",{}]) {
-    save(a.store,{...old,pending});
-    await assert.rejects(open(),/bad checkpoint/);
+    await assert.rejects(open({home:legacy({...old,pending})}),/bad checkpoint/);
   }
 });
 
@@ -183,15 +206,16 @@ test("a missing local edition mark recovers from an exact line, never a changed 
   a.r.clock=.26;
   const expected=cursor(a);
   await a.close();
-  const snapshot=read(a.store);
+  const snapshot=readArchiveCheckpoint(a.home);
+  delete snapshot.bookmarks;
+  await assert.rejects(open({home:legacy(snapshot,{[expected[0]]:{at:expected[1]+1}})}),/invalid bookmark/);
   for (const variant of ["same","newer","wrong","middle"]) {
     const state=structuredClone(snapshot);
     const later=a.r.lines[3].a;
     if (variant==="wrong") state.edition="a".repeat(64);
     if (variant==="middle") state.at++;
-    save(a.r.file,variant==="newer"?{[expected[0]]:{at:later}}:{});
-    save(a.store,state);
-    const b=await open();
+    const home=legacy(state,variant==="newer"?{[expected[0]]:{at:later}}:{});
+    const b=await open({home});
     assert.deepEqual(cursor(b),variant==="same"?expected:[expected[0],variant==="newer"?later:0,0,false]);
     await b.close();
   }

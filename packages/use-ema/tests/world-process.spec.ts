@@ -1,10 +1,10 @@
 import { expect, it, vi } from "vitest";
 import { startActor } from "../../ema/runtime/actor/managed.mjs";
-import { mkdtempDisposableSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdtempDisposableSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { actorDigest, ensureEmaGlobalConfig, type EmaInput } from "@prism-shadow/EverMemoryArchive";
+import { acquireArchiveWriter, actorDigest, ensureEmaGlobalConfig, type EmaInput } from "@prism-shadow/EverMemoryArchive";
 import { WorldProcess } from "../src/world-client.js";
 import { RoomProcess } from "../src/children.js";
 import type { CompanionRuntime } from "../src/services/companion-runtime.js";
@@ -216,11 +216,13 @@ it("routes a paired Room's first sip to the same actor without a second near or 
   try {
     await world.start({configPath,dataRoot:root.path,entries:[]},{} as never);
     // Reopen a resident who has independently chosen a quiet half-hour.
-    actor=await boot();
-    await actor.close();
-    const file=join(home,"resume.json");
     const next=Math.floor(Date.now()/1000)+1800;
-    writeFileSync(file,JSON.stringify({...JSON.parse(readFileSync(file,"utf8")),next}));
+    const writer=acquireArchiveWriter(home,source);
+    try {
+      const previous=await world.openScene(home,undefined,vi.fn(),fail);
+      try { writer.commit((previous.frame as {state:Record<string,unknown>}).state, {next}); }
+      finally { await previous.close(); }
+    } finally { writer.close(); }
     actor=await boot();
     const args=[fileURLToPath(new URL("./fixtures/actor-room.mjs",import.meta.url)),"--host","@actor"];
     const env={ELECTRON_RUN_AS_NODE:"1",EMA_ROOM_LOCAL:"1",EMA_ROOM_ACTOR:"iris"};

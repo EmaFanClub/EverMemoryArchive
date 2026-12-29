@@ -26,10 +26,10 @@ export type ActorPort = {
   body():unknown;
   glance(token:string,phase:"begin"|"posted"|"end"):boolean;
   room(packet:object):Promise<unknown>;
-  watch(listener:(frame:object|null)=>void):()=>void;
+  watch(listener:(frame:object|null)=>void,monitor?:boolean):()=>void;
 };
 
-export function startActor(home:string, binding:ActorBinding, observe:(view:WorldObservation)=>Promise<{
+export function startActor(home:string, binding:ActorBinding & {resident?:boolean}, observe:(view:WorldObservation)=>Promise<{
     speech?:string; note?:string;
   }>, active:()=>boolean, report:(status:{activity:string;nextAt:number;attention:string;reason?:string})=>void,
   fail:(reason:string)=>void, openScene:Function, channel?:unknown, idleUntil?:(now:number)=>number

@@ -3,8 +3,8 @@ import { dirname, join, resolve } from "node:path";
 import { homedir } from "node:os";
 import { isDeepStrictEqual } from "node:util";
 import { parse } from "smol-toml";
-import { actorBinding, actorDigest, computeNextOrganicWakeDelayMs, loadEmaGlobalConfig, DEFAULT_PENGUIN_PROJECT_ID as project,
-  type ActorBinding, type EmaGlobalConfig } from "@prism-shadow/EverMemoryArchive";
+import { actorBinding, actorDigest, computeNextOrganicWakeDelayMs, loadEmaGlobalConfig, readArchiveCheckpoint,
+  DEFAULT_PENGUIN_PROJECT_ID as project, type ActorBinding, type EmaGlobalConfig } from "@prism-shadow/EverMemoryArchive";
 import { readEpisodes, startActor, type ActorPort, type WorldObservation } from "../../../ema/runtime/actor/managed.mjs";
 import { leisureMeter, pricedModel } from "./budget-ledger.js";
 import { MemoryReaders } from "./memory-reader.js";
@@ -36,10 +36,6 @@ function residentFile(path:string) {
   const stat = lstatSync(path, { throwIfNoEntry:false });
   if (!stat?.isFile() || stat.nlink !== 1 || (process.getuid && stat.uid !== process.getuid()))
     throw Error("invalid_binding");
-  return path;
-}
-function residentSource(home: string, source: string) {
-  if (json(residentFile(join(home, "resume.json"))).source !== source) throw Error("invalid_binding");
 }
 const directory = (path: string) => {
   mkdirSync(path, { recursive: true, mode: 0o700 });
@@ -129,11 +125,19 @@ export class ActorHost {
   // Pausing closes the writer, not access to the actor's own committed history.
   readonly snapshot = (binding: ActorBinding, now: number) => {
     try {
-      const { home, grant, record } = this.binding(binding.persona);
+      const owner = this.binding(binding.persona);
+      const { home, grant, record } = owner;
       if (!isDeepStrictEqual(grant, binding)) return;
-      const port = this.port(binding.persona);
-      if (record.resident && !port) residentSource(home, grant.source);
-      return { recorded: readEpisodes(home, grant, now), body: port?.body() };
+      const slot = this.slots.get(binding.persona), worker = slot?.worker;
+      if (worker) {
+        if (!worker.active(owner)) return;
+      } else {
+        // Starting and draining can still hold the exclusive checkpoint.
+        if (slot?.transition) return;
+        if (record.resident) residentFile(join(home, "writer.sqlite"));
+        if (!readArchiveCheckpoint(home, grant.source)?.source) return;
+      }
+      return { recorded: readEpisodes(home, grant, now), body: worker?.port.body() };
     } catch { return undefined; }
   };
 
@@ -222,10 +226,9 @@ export class ActorHost {
       };
       await pricedModel(this.dataRoot, this.cfg, id);
       if (!active()) throw Error("invalid_binding");
-      if (initial.resident) {
-        residentFile(join(home, "writer.sqlite"));
-        residentSource(home, grant.source);
-      }
+      // Validate file ownership here; the writer must recover any hot journal
+      // before it can require an existing checkpoint for a resident.
+      if (initial.resident) residentFile(join(home, "writer.sqlite"));
       // The grant lives beside the owner, not in an imported persona or in a prompt.
       const file = join(dir, "outside-grant.json");
       let channel: ReturnType<typeof privateChannel> = null;
@@ -252,7 +255,7 @@ export class ActorHost {
         const pin = loadEmaGlobalConfig(this.cfg.configPath).activities?.personas?.[id];
         return computeNextOrganicWakeDelayMs({nowMs:now*1000,...activitySettings(pin)}).wakeAtMs / 1000;
       };
-      const port = await startActor(home,grant,observe,active,
+      const port = await startActor(home, { ...grant, resident: initial.resident !== undefined }, observe, active,
         status => { if (!abort.signal.aborted) slot.report = {...status,state:"online"}; },
         reason => {
           if (abort.signal.aborted) return;

@@ -212,14 +212,11 @@ export function mark(l) {
   h.marks[i] = {version,page:r.cursor.number,at:r.cursor.a,clock:r.clock,end:r.end,
     done:!!(r.end && !r.can_next || last?.version === version && last.done)};
 }
-export function mount(l,i) {
+export function mount(l,i,fallback=null) {
   const {habitat:h,r,catalog=CATALOG} = l;
-  r.mount(printed(i,catalog));
   const m = h.marks[i];
-  if (m?.version === catalog[i].version && m.at === r.cursor.a) {
-    r.end = !!m.end;
-    r.clock = Math.min(m.clock ?? 0,r.duration);
-  }
+  const saved = m?.version === catalog[i].version ? m : null;
+  r.mount(printed(i,catalog),null,m ? saved : fallback);
   delete l.lost;
   delete l.lostEdition;
 }
@@ -254,10 +251,7 @@ export function commit(l,p,now) {
     case "next":
       if (p.action === "next") {
         if (!r.turn(1)) throw Error("last page");
-      } else if (r.end) {
-        r.reflow();
-        r.mark();
-      }
+      } else if (r.end) r.reflow();
       l.pose(now,"reading");
       event = "读《"+r.book.title+"》 · 第 "+r.cursor.number+" 页";
       break;

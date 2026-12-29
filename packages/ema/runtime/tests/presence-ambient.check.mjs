@@ -2,7 +2,6 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { T, CLIENT, withRoom } from "./presence-fixture.mjs";
 import { Perception } from "../../src/cognition/world-attention.ts";
-import { read } from "../io.mjs";
 const d = await import("../hd0/dwelling.mjs");
 
 test("Committed observations settle as writes, not fields; reversals and gaps do not accumulate", () => {
@@ -59,7 +58,7 @@ test("Batched cup changes wake on their own deadline within a live lease; the In
     assert.equal(row.status,"ok");
     assert.deepEqual(row.sense.ambient,[{object:"tea",count:3}]);
     assert.ok(!JSON.stringify(row).includes("otherCupMl"));
-    assert.ok(!("nearbyChanges" in read(l.store)));
+    assert.ok(!("nearbyChanges" in l.lease.read()));
     await r.near(12); await r.near(20);
     assert.equal(r.calls.length,1);
   }));

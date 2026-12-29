@@ -4,7 +4,7 @@
 
 ## 现场与见证
 
-角色在[定时观察前](../../packages/ema/runtime/actor/service.mjs#L466)向[居住世界](world.md)取得现场快照，不必持续订阅每个世界的变化。即使没有打开房间页面，[居住世界也会主动送回](../../packages/ema/runtime/hd0/world.mjs#L80)阅读进度和动作结果。
+角色在[定时观察前](../../packages/ema/runtime/actor/service.mjs#L494)向[居住世界](world.md)取得现场快照，不必持续订阅每个世界的变化。即使没有打开房间页面，[居住世界也会主动送回](../../packages/ema/runtime/hd0/world.mjs#L80)阅读进度和动作结果。
 
 **现场快照交给角色本人。** 她读到了哪一页是现场事实，手机能否使用则影响[可以怎样联系群友](attention.md#观察范围与联系权限)。收到 QQ 来信时，她也能参考自己的[当前活动摘要](world.md#qq-来信与主动联系)。来信的人不会因此获得查看房间的权限。
 
@@ -19,14 +19,14 @@
 
 明确发给角色的[来信](actor.md)直接进入对话。若 QQ 只送来[获准感知的通知](../../packages/use-ema/src/services/inbox-receipts.ts#L153)，角色只能知道条数。通知不含正文，也不授予回复权。
 
-[任务被接收时](../../packages/ema/runtime/actor/attention.mjs#L102)只移除本次提交的事实。等候期间，[同一物件的新变化、同一来源的新通知](../../packages/ema/runtime/tests/presence-ambient.check.mjs#L79)留给下一次观察。哪些变化会引发联想，见[提交与消费](attention.md#提交与消费)。
+[任务被接收时](../../packages/ema/runtime/actor/attention.mjs#L102)只移除本次提交的事实。等候期间，[同一物件的新变化、同一来源的新通知](../../packages/ema/runtime/tests/presence-ambient.check.mjs#L78)留给下一次观察。哪些变化会引发联想，见[提交与消费](attention.md#提交与消费)。
 
-例如，角色思考时 Room 才确认[两人已经开始共读](../../packages/ema/runtime/tests/memory-reflection.check.mjs#L69)。她在这轮观察里还没见到结果，下一次回顾时才能读到。
+例如，角色思考时 Room 才确认[两人已经开始共读](../../packages/ema/runtime/tests/memory-reflection.check.mjs#L71)。她在这轮观察里还没见到结果，下一次回顾时才能读到。
 
 ## 时效与断线
 
 现场最多暂存 [16 个属性](../../packages/ema/src/cognition/world-attention.ts#L36)的变化，每个属性只显示最近 15 次变化，但仍按[最初的值](../../packages/ema/tests/world-attention.spec.ts#L101)判断是否抵消。每轮选[最近 4 个仍有变化的属性](../../packages/ema/src/cognition/world-attention.ts#L131)，未选中的变化各自保留到过期或被挤出。每次物件变化[最多保留 45 秒](../../packages/ema/src/cognition/world-attention.ts#L95)，各自计时。
 
-同一位来访者从近旁移到邻座，刚才见证的变化仍然有效。离开近旁、关闭共享或[断开配对房间](../../packages/ema/runtime/actor/managed.mjs#L110)会清除这段现场的待处理变化。
+同一位来访者从近旁移到邻座，刚才见证的变化仍然有效。离开近旁、关闭共享或[最后一个房间断开实况订阅](../../packages/ema/runtime/actor/service.mjs#L246)会清除这段现场的待处理变化。
 
 即使退出通知丢失，在场记录连续 [25 秒](../../packages/ema/runtime/actor/contact.mjs#L8)没有更新也会失效。这些待处理的变化不写入存档，角色重启后不会重放。

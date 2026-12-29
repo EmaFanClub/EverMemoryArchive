@@ -24,7 +24,7 @@ export async function openActor(home,now,opts) {
       prior=at;
       const value=await body.execute(input,at);
       return {value,frame:frame(at)};
-    },async close(){body.r.mark();}};
+    },async close(){}};
   };
   // Meter the fake transport here. A real actor only uses the host ledger.
   async function observe(view) {

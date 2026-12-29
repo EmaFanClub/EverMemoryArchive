@@ -21,10 +21,7 @@ import {
   type WorkbenchRequest,
   type WorkbenchResponse,
 } from "../shared.js";
-import {
-  getOrCreateBudgetLedgerForPersona,
-  syncDreamTelemetryIntoBudgetLedger,
-} from "../services/budget-ledger.js";
+import { getOrCreateBudgetLedgerForPersona } from "../services/budget-ledger.js";
 import { listPersonas, personaExists, resolveTargetPersonaId } from "../services/persona-store.js";
 
 export interface WorldBudgetRouteContext {
@@ -619,9 +616,6 @@ export async function handleWorldAndBudgetRoute(
     })();
     const policy = validateBudgetPolicyConfig(latestCfg.budget);
     const ledger = safePid ? getOrCreateBudgetLedgerForPersona(safePid, personasDir) : null;
-    if (ledger && safePid) {
-      syncDreamTelemetryIntoBudgetLedger(safePid, personasDir, ledger);
-    }
     const summary = (() => {
       if (ledger) return ledger.getSummary(policy);
       const tempLedger = new EmaBudgetLedger(":memory:");

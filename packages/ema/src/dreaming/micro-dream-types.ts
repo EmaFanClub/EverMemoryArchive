@@ -1,5 +1,3 @@
-import fs from "node:fs";
-import path from "node:path";
 import type {
   EpochMemoryIndexItem,
   LiveConversationTurn,
@@ -120,7 +118,6 @@ export interface EmaMicroDreamConfig {
   evaluatorAgentId?: string;
   archiveDbPath: string;
   statePath: string;
-  telemetryPath?: string;
   appDataDir?: string;
   /** Optional path to persona.toml so AGENTS.md sync refreshes immutable speech style anchors. */
   personaTomlPath?: string;
@@ -209,23 +206,4 @@ export function formatTurnsSnippet(turns: LiveConversationTurn[]): string {
         `- [${t.turnId} | ${t.timestamp} | ${t.channel} | ${t.sender}] Input: ${t.inputText} => OS: ${t.latentOS || "(未记录)"} => Action: ${t.actionText}`,
     )
     .join("\n");
-}
-
-export function appendTelemetryRecord(
-  telemetryPath: string,
-  payload: Record<string, unknown>,
-): void {
-  try {
-    fs.mkdirSync(path.dirname(telemetryPath), { recursive: true });
-    fs.appendFileSync(
-      telemetryPath,
-      `${JSON.stringify({ timestamp: new Date().toISOString(), ...payload })}\n`,
-      "utf8",
-    );
-  } catch (err) {
-    console.warn(
-      `[EMA MicroDream] Telemetry append failed (${telemetryPath}):`,
-      err instanceof Error ? err.message : String(err),
-    );
-  }
 }

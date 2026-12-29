@@ -1,8 +1,5 @@
 // The cursor uses Python-compatible Unicode scalar offsets, not UTF-16 indices.
 // Page turns are explicit. The line clock stops at the end of the current spread.
-import { mkdirSync } from "node:fs";
-import { join } from "node:path";
-import { read, save } from "../io.mjs";
 import { Book, LIST, classic, recent, contents, chapter, isChapter, node, item } from "./reading-library.mjs";
 
 export * from "./reading-library.mjs";
@@ -36,12 +33,8 @@ export function paginate(text) {
 }
 
 export class Room {
-  constructor(readerDir, {book = classic(), bili = null, fetch = globalThis.fetch} = {}) {
-    this.root = readerDir;
-    if (readerDir) mkdirSync(readerDir,{recursive:true,mode:0o700});
-    this.file = readerDir ? join(readerDir,"marks.json") : null;
-    this.marks = this.file ? read(this.file) : {};
-    this.recovery = new Map();
+  constructor({book = classic(), bili = null, fetch = globalThis.fetch} = {}) {
+    this.bookmarks = {};
     this.bili = bili;
     this.fetch = fetch;
     this.origin = book;
@@ -49,33 +42,32 @@ export class Room {
     this.shot = 0;
     this.history = [];
     this.nodes = new Map();
-    // An initial placeholder must not overwrite a still-restorable mark.
-    this.mount(book,null,false);
+    this.mount(book);
     this.home();
   }
-  mount(book,link=null,remember=true) {
+  mount(book,link=null,saved=this.bookmarks[book.edition]) {
+    this.remember();
     const sheets = book.sheets;
     const chars = [...book.text];
     const pages = sheets ?? paginate(chars);
-    // The reader writes each line before the world checkpoint. Never roll
-    // a live mark back; recover a missing one only at an exact source row.
-    const saved = this.recovery.get(book.edition);
-    const hint = Number.isSafeInteger(saved?.at) && pages.some(p =>
-      (saved.page == null || saved.page === p.number) && p.lines.some(line => line.a === saved.at)) ? saved : null;
-    const at = this.marks[book.edition]?.at ?? hint?.at ?? 0;
-    const contains = row => row.a <= at && at < row.b;
-    const page = pages.find(contains) ?? pages[0];
+    const page = pages.find(p => saved && (saved.page == null || saved.page === p.number)
+      && p.a <= saved.at && saved.at < p.b && p.lines.some(line => line.a === saved.at)) ?? pages[0];
     this.book = book;
     this.chars = chars;
     this.pages = pages;
     this.spread = sheets ? page.number - (page.number+1)%2 : page.number - page.number%2;
     this.reflow();
-    this.line = Math.max(0,this.lines.findIndex(contains));
-    this.restoreClock(hint);
-    this.recovery.delete(book.edition);
+    this.line = Math.max(0,this.lines.findIndex(line => line.number === page.number && line.a === saved?.at));
+    this.restoreClock(saved);
+    // Printed books already belong to habitat.marks. Reopening an electronic
+    // edition moves it to the end of the resume list, without a second clock.
+    this.bookmark = null;
+    if (!sheets && !book.empty) {
+      delete this.bookmarks[book.edition];
+      this.bookmark = this.bookmarks[book.edition] = link ? {link} : {};
+    }
     this.nodes.set(book.edition,book);
     this.rev++;
-    if (remember) this.mark(link);
   }
   restoreClock(point) {
     if (point?.at !== this.cursor.a) return;
@@ -90,15 +82,10 @@ export class Room {
     this.clock = 0;
     this.end = false;
   }
-  mark(link=null) {
-    const {a,number,row} = this.cursor;
-    const mark = this.marks[this.book.edition] ??= {};
-    if (link) mark.link = link;
-    // Keep the previous reader's nanosecond time base, including when several
-    // pages are visited in one JS clock tick. Timestamps order resume links only.
-    this.stamp = Math.max(Date.now()*1e6,(this.stamp ?? 0)+1e3);
-    Object.assign(mark,{at:a,n:number,row,ts:this.stamp});
-    if (this.file) save(this.file,this.marks);
+  remember() {
+    if (!this.bookmark) return;
+    this.bookmark.at = this.cursor.a;
+    if (this.bookmark.link) this.bookmark.n = this.cursor.number;
   }
   get cursor() { return this.lines[this.line]; }
   get can_next() { return this.spread+2 <= this.pages.length; }
@@ -110,7 +97,6 @@ export class Room {
     this.spread = n;
     this.reflow();
     this.rev++;
-    this.mark();
     return true;
   }
   follow(seconds) {
@@ -121,7 +107,6 @@ export class Room {
     else {
       this.line++;
       this.clock = 0;
-      this.mark();
     }
   }
   get duration() {
@@ -140,8 +125,9 @@ export class Room {
     const links = [item("百合会","原创小说  /  最近更新","recent",LIST)];
     if (!this.origin.empty) links.push(item(this.origin.title,this.origin.author+"  /  "+this.origin.source,"classic",this.origin.url));
     if (this.bili) links.push(item("哔哩哔哩","游客浏览  /  未接账号","bili"));
-    const resume = Object.values(this.marks).filter(m => m.link).sort((a,b) => b.ts-a.ts);
-    for (const {link,n} of resume.slice(0,10))
+    this.remember();
+    const resume = Object.values(this.bookmarks).filter(m => m.link);
+    for (const {link,n} of resume.slice(-10).reverse())
       if (link.op === "chapter" && isChapter(link.url))
         links.push(item(link.work+"  ·  "+link.label,"续读  /  第 "+n+" 页","resume",link.url,{link}));
     this.history = [];

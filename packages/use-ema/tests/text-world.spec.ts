@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { startActor } from "../../ema/runtime/actor/managed.mjs";
 import { openScene } from "./hd0.js";
 import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync, unlinkSync } from "node:fs";
-import { actorBinding, actorDigest, ensureEmaGlobalConfig, type WorldState } from "@prism-shadow/EverMemoryArchive";
+import { actorBinding, actorDigest, ensureEmaGlobalConfig, readArchiveCheckpoint, type WorldState } from "@prism-shadow/EverMemoryArchive";
 import { createUseEmaRoutes } from "../src/routes.js";
 import { getAgentStateDir } from "../src/shared.js";
 import { createPersona } from "../src/services/persona-store.js";
@@ -159,12 +159,12 @@ it("commits a live actor choice once, shares it with the next turn, respects rev
     writeFileSync(grant,JSON.stringify({v:1,key,source:actorDigest(state),actor:"offline",
       space:"studio:chat",project:"default_project"}),{mode:0o600});
     const binding=()=>actorBinding(dir,"default_project","studio:chat",spaces);
+    let nextAt=0;
     actor=await startActor(state,binding()!,async()=>{throw Error("unexpected observation")},
-      ()=>!!binding(),()=>{},reason=>{throw Error(reason)},openScene,null,now=>now+600);
+      ()=>!!binding(),status=>{nextAt=status.nextAt;},reason=>{throw Error(reason)},openScene,null,now=>now+600);
     const port=()=>binding()?actor:undefined;
     const actors={actions,port,ownsClock:()=>true,space:()=>spaces,status:()=>({state:"online" as const})};
-    const snapshot=()=>JSON.parse(readFileSync(join(state,"resume.json"),"utf8"));
-    const before=snapshot();
+    const before=nextAt;
     const prompts:string[]=[];
     let response="可以说泡茶，但先不做。";
     const host={
@@ -184,31 +184,35 @@ it("commits a live actor choice once, shares it with the next turn, respects rev
     expect((await send()).reply.worldReceipt).toBeUndefined();
     expect(prompts[0]).toMatch(/^choice: [\w-]+ 泡茶$/m);
     expect(prompts[0]).not.toContain(actorDigest(state));
-    expect(snapshot().dwelling.current).toBeNull();
+    expect(actor.body()).toMatchObject({current:{activity:"resting"}});
     response='<Action intent="brew">不执行。</Action>';
     const silent=await send();
     expect(silent.reply.worldReceipt).toBeUndefined();
     expect(silent.reply.text).toBe("");
-    expect(snapshot().dwelling.current).toBeNull();
+    expect(actor.body()).toMatchObject({current:{activity:"resting"}});
     response='我去泡壶茶。';
     const result=await send();
     expect(result.reply).toMatchObject({text:"我去泡壶茶。",
       worldReceipt:{stage:"started",id:"brew",label:"泡茶"}});
     expect(result.motion).toBeUndefined();
-    expect(snapshot().dwelling.current.id).toBe("brew");
-    expect(snapshot().next).toBe(before.next);
+    expect(actor.body()).toMatchObject({current:{activity:"brew"}});
+    expect(nextAt).toBe(before);
     response='还在泡呢。';
     await send();
     expect(prompts[3]).toContain("当前活动：泡茶");
     expect(prompts[3]).toContain("开始了，不代表完成");
-    expect(snapshot().worldState.receipts).toHaveLength(1);
     const pending=await openTextWorld(dir,"default_project","last",port);
     expect(pending?.frame.offers.map(k=>k.id)).toEqual(["break_activity"]);
     unlinkSync(grant);
     expect((await pending?.choose("break_activity"))?.reason).toBe("permission");
-    expect(snapshot().dwelling.current.id).toBe("brew");
+    expect(actor.body()).toBeUndefined();
     expect(await openTextWorld(dir,"default_project","again",port)).toBeUndefined();
     expect(prompts).toHaveLength(4);
+    await actor.close();
+    actor=undefined;
+    expect(readArchiveCheckpoint(state)).toMatchObject({
+      dwelling:{current:{id:"brew"}}, worldState:{receipts:[expect.anything()]}, next:before,
+    });
   } finally {
     await actor?.close();
     vi.unstubAllEnvs();

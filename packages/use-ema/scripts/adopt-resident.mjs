@@ -8,11 +8,11 @@ import { DatabaseSync } from "node:sqlite";
 import { isDeepStrictEqual as equal } from "node:util";
 import { parse } from "smol-toml";
 import { ActorStore } from "../../ema/src/actor-store.ts";
-import { acquireArchiveWriter } from "../../ema/src/archive-writer.ts";
+import { acquireArchiveWriter, readArchiveCheckpoint } from "../../ema/src/archive-writer.ts";
 import { actorBinding } from "../../ema/src/cognition/actor-turn.ts";
 import { installation } from "../../ema/runtime/actor/identity.mjs";
 import { restorableClock } from "../../ema/runtime/actor/service.mjs";
-import { digest, owned, read, save } from "../../ema/runtime/io.mjs";
+import { digest, owned, read } from "../../ema/runtime/io.mjs";
 import { worldCheckpoint } from "../../ema/runtime/hd0/checkpoint.mjs";
 import { installedLibrary } from "../../ema/runtime/hd0/reading-habitat.mjs";
 import { Scene } from "../../ema/runtime/hd0/scene.mjs";
@@ -39,14 +39,14 @@ function residentPaths(resident, id) {
     lstatSync(join(agent, "skills/ema-world/SKILL.md")).isFile() &&
     !existsSync(join(agent,"skills/ema-teacher/SKILL.md")), "identity");
   check([role, home, app, agent].every(d => realpathSync(d) === d) && owned(home, true) &&
-    owned(join(home, "writer.sqlite")) && owned(join(home, "resume.json")), "archive");
+    owned(join(home, "writer.sqlite"), false, null), "archive");
   const grant = actorBinding(role, "default_project", "studio:chat", join(share, "ema/actor-spaces"));
   check(grant?.source === digest(home), "grant");
   const file = join(code, "outside-grant.json");
   const contact = existsSync(file) ? read(file) : null;
   if (contact) check(owned(file, false, 1024) && audienceFor(id, cfg, contact), "contact");
   return { id, agentId, resident, role, home, cfg, contact, source: grant.source,
-    owner: join(app, "actors", id), marker: join(role, ".creation.json"), resume: join(home, "resume.json") };
+    owner: join(app, "actors", id), marker: join(role, ".creation.json") };
 }
 
 function idle(cfg, saved) {
@@ -60,20 +60,29 @@ function idle(cfg, saved) {
 // Restore in memory. Never write a mark, advance the clock, open a gate or
 // substitute a different edition for an unavailable chapter.
 async function checkScene({ home, id }, saved, readChapter) {
-  check(restorableClock(saved) && saved.worldState?.v === 1 && saved.habitat && saved.dwelling, "checkpoint");
   const library = installedLibrary(home, saved, id);
-  check(library && realpathSync(join(home, "reader")) === join(home, "reader"), "library");
+  check(library, "library");
+  const reader = join(home, "reader"), marks = join(reader, "marks.json");
+  const legacy = !Object.hasOwn(saved, "bookmarks") && existsSync(reader);
+  if (legacy)
+    check(realpathSync(reader) === reader && owned(reader, true) &&
+      (!existsSync(marks) || owned(marks, false, null)), "library");
   const now = Date.now()/1000;
   if (saved.link && !readChapter) throw Error("chapter_check_required");
   const scene = new Scene(home, now, { library, book: library.book, fetch: readChapter ? globalThis.fetch : null });
-  scene.r.file = null;
-  await scene.restore(structuredClone(worldCheckpoint(saved)), now, library);
+  const world = worldCheckpoint(saved);
+  await scene.restore(structuredClone(world), now, library);
   check(!scene.lost && !scene.catalogChanged && scene.r.book.edition === saved.edition, "edition");
-  check(scene.r.cursor.a === saved.at && scene.activity === saved.activity, "cursor");
+  check(scene.activity === saved.activity && (scene.r.cursor.a === saved.at ||
+    legacy && existsSync(marks) && scene.r.pages.some(page => page.lines.some(row => row.a === saved.at))), "cursor");
+  // Old readers could persist a later line than the last World snapshot.
+  const { bookmarks, habitat, at, clock, end } = scene.checkpoint();
+  delete world.pending;
+  return { ...world, bookmarks, habitat: { ...saved.habitat, marks: habitat.marks }, at, clock, end };
 }
 
-function register(p, saved) {
-  const { home, owner, marker, resume, contact, id, agentId, resident, source } = p;
+function register(p, saved, world, lease, chat) {
+  const { home, owner, marker, contact, id, agentId, resident, source } = p;
   check(!existsSync(join(home, "books.sock")) && idle(p.cfg, saved), "writer_or_input_active");
   const base = join(app, "actors");
   mkdirSync(base, { recursive: true, mode: 0o700 });
@@ -88,8 +97,10 @@ function register(p, saved) {
     put(marker, { registered:true, instance, syncResult:{personaId:id,agentId} });
     if (contact) put(join(owner, "outside-grant.json"), { ...contact, instance });
     put(join(owner, "owner.json"), { instance, resident, enabled:false });
-    check(equal(saved, read(resume)) && new ActorStore(p.role).instance === instance, "changed");
-    save(resume, { ...saved, source });
+    const store = new ActorStore(p.role);
+    check(equal(saved, lease.read()) && store.instance === instance && equal(chat, store.read()), "changed");
+    const actor = Object.fromEntries(Object.entries(saved).filter(([k]) => !Object.hasOwn(world, k)));
+    lease.commit(world, { ...actor, source });
   } catch (e) {
     for (const file of created.reverse()) unlinkSync(file);
     rmdirSync(owner);
@@ -100,17 +111,23 @@ function register(p, saved) {
 export async function adopt(mode, resident, id, option) {
   check(["check", "adopt", "verify"].includes(mode), "mode");
   const p = residentPaths(resident, id);
-  const lease = mode === "adopt" ? acquireArchiveWriter(p.home) : null;
+  const lease = mode === "adopt" ? acquireArchiveWriter(p.home, p.source) : null;
+  const checkpoint = () => lease ? lease.read() : readArchiveCheckpoint(p.home, p.source);
   try {
-    const saved = read(p.resume), chat = new ActorStore(p.role).read();
+    const saved = checkpoint(), chat = new ActorStore(p.role).read();
+    check(saved && restorableClock(saved) && saved.worldState?.v === 1 && saved.habitat && saved.dwelling, "checkpoint");
     check(chat?.personaId === id && chat.agentId === p.agentId, "chat_owner");
+    let world;
     if (mode !== "verify") {
       check(!existsSync(p.marker) && !existsSync(p.owner) && !existsSync(join(app,"life",id)) &&
         !existsSync(join(p.role,"actor.sqlite")) && !Object.hasOwn(saved,"source"), "already_bound");
-      await checkScene(p, saved, option === "--check-current-chapter");
-      if (mode === "adopt") register(p, saved);
+      world = await checkScene(p, saved, option === "--check-current-chapter");
+      if (mode === "adopt") {
+        check(equal(p, residentPaths(resident, id)), "changed");
+        register(p, saved, world, lease, chat);
+      }
     }
-    const current = read(p.resume);
+    const current = mode === "adopt" ? checkpoint() : saved;
     if (mode !== "check") {
       const record = read(join(p.owner, "owner.json")), store = new ActorStore(p.role);
       check(current.source === p.source && record.resident === resident &&
@@ -118,8 +135,8 @@ export async function adopt(mode, resident, id, option) {
       const pin = join(p.owner, "outside-grant.json");
       check(p.contact ? equal(read(pin), { ...p.contact, instance:record.instance }) :
         !existsSync(pin), "contact_changed");
-      if (mode === "adopt") check(equal(current, {...saved, source:p.source}) &&
-        equal(chat, store.read()) && record.enabled === false, "state_changed");
+      if (mode === "adopt") check(equal(current, {errors:0, ...saved, ...world, source:p.source}) &&
+        record.enabled === false, "state_changed");
     }
     return { mode, bound:current.source === p.source, idle:idle(p.cfg,current), messages:chat.messages.length,
       authorizedContact:!!p.contact, checkpoint:!!current.worldState,

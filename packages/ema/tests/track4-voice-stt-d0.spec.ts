@@ -342,7 +342,6 @@ describe("Track 4: Bidirectional SILK Voice, STT Sense, GroupContext XML & D0 ro
     const dir = makeTmpDir();
     const statePath = path.join(dir, "cognitive-state.json");
     const archiveDbPath = path.join(dir, "cold-archive.sqlite");
-    const telemetryPath = path.join(dir, "telemetry.jsonl");
     const state = loadOrCreateCognitiveState({
       statePath,
       agentId: "sakana_d0",
@@ -365,7 +364,7 @@ describe("Track 4: Bidirectional SILK Voice, STT Sense, GroupContext XML & D0 ro
     });
     const engine = new EmaMicroDreamEngine({
       companionAgentId: "sakana_d0", targetCharacter: "Sakana", statePath,
-      archiveDbPath, telemetryPath, syncAgentOnDisk: false,
+      archiveDbPath, syncAgentOnDisk: false,
       memoryRoute: { channelId: group, scope: group },
     }, { client });
     const result = await engine.runMicroDreamD0(state, { routeSessionId: "session" });

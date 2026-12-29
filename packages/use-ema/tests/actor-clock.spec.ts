@@ -1,11 +1,11 @@
 import { contextSink, createInbox } from "../src/services/inbox-receipts.js";
 import { contactFor } from "../src/services/shared-turn.js";
 import { openTextWorld } from "../src/services/text-world.js";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { actorDigest, actorFrame, type ActorBinding, ContextPerception, sharedRoute } from "@prism-shadow/EverMemoryArchive";
+import { actorDigest, actorFrame, type ActorBinding, ContextPerception, readArchiveCheckpoint, sharedRoute } from "@prism-shadow/EverMemoryArchive";
 import { HD0World } from "../../ema/runtime/hd0/world.mjs";
 import { openScene } from "./hd0.js";
 import { readEpisodes, startActor, type ActorPort } from "../../ema/runtime/actor/managed.mjs";
@@ -13,8 +13,7 @@ import { readEpisodes, startActor, type ActorPort } from "../../ema/runtime/acto
 const now = 1800000000;
 let home: string, binding: ActorBinding;
 let stop: (() => Promise<void>) | undefined;
-const file = () => join(home, "resume.json");
-const read = () => JSON.parse(readFileSync(file(), "utf8"));
+let port: ActorPort, status: {attention:string; nextAt:number};
 function frame(port?: ActorPort) {
   const at = Date.now();
   return actorFrame(binding, at, undefined, undefined, undefined, {
@@ -24,12 +23,14 @@ function frame(port?: ActorPort) {
 const decision = vi.fn(async (v:any) => {
   if(v.offers.some((o:any)=>o.id==="brew")) {
     expect(await v.act("brew")).toMatchObject({stage:"started"});
-    expect(read().dwelling.current.id).toBe("brew");
+    expect(port.body()).toMatchObject({current:{activity:"brew"}});
   }
   return {speech:""};
 });
 async function boot(decide: (view:any)=>Promise<object> = decision, seconds=600) {
-  const actor = await startActor(home, binding, decide, () => true, () => {}, (reason: string) => { throw Error(reason); }, openScene,null,(now:number)=>now+seconds);
+  const actor = await startActor(home, binding, decide, () => true, update => {status=update;},
+    reason => { throw Error(reason); }, openScene,null,now=>now+seconds);
+  port=actor;
   stop=actor.close;
   return actor;
 }
@@ -75,35 +76,37 @@ it("a rejected stale command cannot consume the preceding physical receipt; a br
 it("ends the lease once after restart; a heartbeat is neither a decision nor a receipt", async () => {
   await boot();
   await vi.advanceTimersByTimeAsync(6000);
-  expect(read().dwelling.current.id).toBe("brew");
+  expect(port.body()).toMatchObject({current:{activity:"brew"}});
   expect(frame().recorded).toBeUndefined();
   await stop!();
   await boot();
   await vi.advanceTimersByTimeAsync(47000);
-  expect(read().dwelling.cups).toEqual([0, 150]);
   await stop!();
+  expect(readArchiveCheckpoint(home)).toMatchObject({dwelling:{cups:[0,150]}});
   const resumed = await boot();
   await vi.advanceTimersByTimeAsync(11000);
   const current = frame(resumed);
   expect(current.recorded?.events.map(e => e.action)).toEqual(["brew"]);
   expect(current.current?.place).toBe("table");
   expect(decision).toHaveBeenCalledTimes(1);
-  expect(read().next).toBe(now + 65);
+  expect(status.nextAt).toBe(now + 65);
   await vi.advanceTimersByTimeAsync(2000);
   expect(decision).toHaveBeenCalledTimes(2);
-  expect(read().dwelling.current).toBeNull();
+  await stop!();
+  expect(readArchiveCheckpoint(home)).toMatchObject({dwelling:{current:null}});
 });
 
 it("does not reuse a receipt id from a previously managed writer or reset a missing checkpoint", async () => {
-  await boot();
-  await stop!();
-  const {habitat, dwelling} = read();
-  const world = {habitat, dwelling};
-  world.habitat.revision = 2;
+  const scene = await openScene(home, undefined, vi.fn(), vi.fn());
+  const {habitat, dwelling} = (scene.frame as {state:{habitat:object; dwelling:object}}).state;
+  await scene.close();
   const job = { id: "brew", start: now - 60, end: now - 12, key: 3 };
-  world.dwelling.current = job;
-  writeFileSync(file(), JSON.stringify({ ...world, next: now + 900, pending: false, activity: "resting",
-    history: [], errors: 0 }));
+  const writer = join(home, "writer.sqlite");
+  writeFileSync(writer, "", { mode: 0o600 });
+  writeFileSync(join(home, "resume.json"), JSON.stringify({
+    habitat:{...habitat, revision:2}, dwelling:{...dwelling, current:job},
+    next:now+900, pending:false, activity:"resting", history:[], errors:0,
+  }), { mode:0o600 });
   const legacy = join(home, "continuous-life.json");
   writeFileSync(legacy, JSON.stringify({ v: 1, actor: "iris", space: binding.space,
     source: binding.source, asOf: now * 1000, truncated: false, events: [
@@ -116,7 +119,7 @@ it("does not reuse a receipt id from a previously managed writer or reset a miss
   rmSync(legacy, {force:true});
   const receipts = () => frame().recorded?.events.map(e => e.id);
   expect(receipts()).toEqual(["life:2", "hd0:3"]);
-  unlinkSync(file());
+  unlinkSync(writer);
   await expect(boot()).rejects.toThrow("storage");
   expect(receipts()).toEqual(["life:2", "hd0:3"]);
   expect(decision).not.toHaveBeenCalled();
@@ -130,18 +133,18 @@ it("rejects a late answer even after a new owner takes over; an interrupted turn
     return answer;
   });
   await vi.advanceTimersByTimeAsync(5000);
-  expect(read().pending).toBe(true);
+  expect(status.attention).toBe("deciding");
   const closing = stop!();
   await expect(boot()).rejects.toThrow("busy");
   pending.resolve({speech:""});
   await closing;
-  expect(read().pending).toBe(true);
+  expect(readArchiveCheckpoint(home)?.pending).toBe(true);
   await boot();
   await vi.advanceTimersByTimeAsync(299000);
   expect(decision).not.toHaveBeenCalled();
-  expect(read().dwelling.current).toBeNull();
+  await stop!();
   expect(frame().recorded).toBeUndefined();
-  expect(read().next).toBe(now + 305);
+  expect(readArchiveCheckpoint(home)).toMatchObject({dwelling:{current:null},next:now+305});
 });
 
 it("notices one exact handoff on its own deadline without a second Room packet", async () => {
@@ -153,12 +156,12 @@ it("notices one exact handoff on its own deadline without a second Room packet",
   await vi.advanceTimersByTimeAsync(5000);
   await vi.advanceTimersByTimeAsync(16000);
   const client=crypto.randomUUID();
-  const send=(op:string, fields:object)=>actor.room({op,client,revision:read().habitat.revision,...fields});
   const projected:any[]=[];
-  const leave=actor.watch((frame:object)=>projected.push(frame));
+  const leave=actor.watch(frame=>projected.push(frame));
+  const send=(op:string, fields:object)=>actor.room({op,client,revision:projected.at(-1).habitat.revision,...fields});
   expect(await send("seated",{kind:"tea",seat:"sofaInner"})).toMatchObject({ok:true});
   expect(await send("near",{cue:"near",ambient:true,visitor:{seat:"away",activity:"free"}})).toMatchObject({ok:true});
-  expect(await send("serve",{serial:read().dwelling.rev,skill:"drink"})).toMatchObject({ok:true});
+  expect(await send("serve",{serial:projected.at(-1).home.rev,skill:"drink"})).toMatchObject({ok:true});
   await vi.advanceTimersByTimeAsync(1999);
   expect(calls).toHaveLength(1);
   await vi.advanceTimersByTimeAsync(1);
@@ -170,7 +173,7 @@ it("notices one exact handoff on its own deadline without a second Room packet",
   leave();
   await vi.advanceTimersByTimeAsync(120000);
   expect(calls).toHaveLength(2);
-  expect(read().next).toBe(now+605);
+  expect(status.nextAt).toBe(now+605);
   await vi.advanceTimersByTimeAsync(462000);
   expect(calls.map(x=>x.event)).toEqual(["clock","presence","clock"]);
 });
@@ -216,10 +219,11 @@ it("holds a due quiet turn behind an inbound message and consumes only live cues
   expect(calls[0]?.facts.heard).toEqual({qqbot:1});
   expect(JSON.stringify(calls[0])).not.toMatch(/obs:peer|qqbot:group:pair|official/);
   expect(calls[0].recipient).toBeUndefined();
-  expect(JSON.stringify(read())).not.toContain("heard");
-  await vi.advanceTimersByTimeAsync(read().next*1000-Date.now()+1);
+  await vi.advanceTimersByTimeAsync(status.nextAt*1000-Date.now()+1);
   expect(calls).toHaveLength(2);
   expect(calls[1].facts.heard).toBeUndefined();
+  await stop!();
+  expect(JSON.stringify(readArchiveCheckpoint(home))).not.toContain("heard");
 });
 
 it("a text turn can choose an offered HD0 action once, with the same archive and no synthetic visit", async () => {
@@ -231,12 +235,13 @@ it("a text turn can choose an offered HD0 action once, with the same archive and
   expect(text?.frame.offers.some(x=>x.id==="brew")).toBe(true);
   expect(await text?.choose("brew")).toMatchObject({id:"brew",stage:"started"});
   expect(await text?.choose("brew")).toMatchObject({stage:"rejected"});
-  expect(read().dwelling.current.id).toBe("brew");
+  expect(actor.body()).toMatchObject({current:{activity:"brew"}});
   await vi.advanceTimersByTimeAsync(47000);
-  expect(read().dwelling.current.id).toBe("brew");
+  expect(actor.body()).toMatchObject({current:{activity:"brew"}});
   expect(decision).not.toHaveBeenCalled();
   await vi.advanceTimersByTimeAsync(1002);
-  expect(read().dwelling.cups).toEqual([0,150]);
+  await stop!();
+  expect(readArchiveCheckpoint(home)).toMatchObject({dwelling:{cups:[0,150]}});
   expect(decision).toHaveBeenCalledTimes(1);
 });
 
@@ -249,7 +254,7 @@ it.each([
     if (!lost) {
       const moved = { id: "move.desk", stage: "completed" };
       expect(await view.act(moved.id)).toEqual(moved);
-      expect(read().habitat.at).toBe("desk");
+      expect(port.body()).toMatchObject({current:{place:"desk"}});
       const current = view.current();
       expect(current.receipt).toEqual(moved);
       expect(current.offers).not.toContainEqual(expect.objectContaining({ id: moved.id }));
@@ -260,18 +265,17 @@ it.each([
     stages.push(receipt.stage);
     if (lost) throw Error("lost SSE");
     expect(receipt).toEqual({ id: "brew", stage: "started" });
-    expect(read().dwelling.current.id).toBe("brew");
+    expect(port.body()).toMatchObject({current:{activity:"brew"}});
     return { speech: "" };
   });
   await boot(decide);
   await vi.advanceTimersByTimeAsync(6000);
   expect(decide).toHaveBeenCalledOnce();
   expect(stages).toEqual(["started"]);
-  expect(read().dwelling.current.id).toBe("brew");
-  expect(read().outcome).toBe("brew");
-  expect(read().errors).toBe(0);
+  expect(port.body()).toMatchObject({current:{activity:"brew"}});
   await vi.advanceTimersByTimeAsync(48000);
-  expect(read().dwelling.cups).toEqual([0, 150]);
+  await stop!();
+  expect(readArchiveCheckpoint(home)).toMatchObject({outcome:"brew",errors:0,dwelling:{cups:[0,150]}});
   expect(frame().recorded?.events.map(e => e.action)).toEqual(lost ? ["brew"] : ["move", "brew"]);
   expect(decide).toHaveBeenCalledOnce();
   expect(stages).toEqual(["started"]);

@@ -40,6 +40,7 @@ import {
   type UseEmaRuntimeOptions,
 } from "../shared.js";
 import { chatStore, enqueueCompanionTurn } from "./chat-session.js";
+import { recordSessionBudgetSpend } from "./budget-ledger.js";
 import { resolvePenguinServerConnection } from "./model-catalog.js";
 import { personaExists, readActorProfile } from "./persona-store.js";
 import { prepareReading } from "./reading-plan.js";
@@ -216,7 +217,18 @@ export function createCompanionMicroDreamCoordinator(options: DreamOptions &
       d1MaxAttempts: options.d1MaxAttempts,
       d1SampleCount: options.d1SampleCount,
     },
-    { client, readActorTurns: cursors => committedActorTurns(store, cursors) },
+    {
+      client, readActorTurns: cursors => committedActorTurns(store, cursors),
+      onUsage(stage, metrics, model) {
+        recordSessionBudgetSpend({
+          personaId: safeId, personasDir: options.personasDir, instance: store.instance,
+          track: "essential", trigger: "background_dream", category: stage === "D0" ? "dream_d0" : "dream_d1",
+          provider: model.provider, model: model.modelId,
+          metrics: { ...metrics, promptTokens: metrics.promptTokens + metrics.cachedTokens },
+          summary: stage === "D0" ? "后台短期记忆归档 (D0)" : "后台长期记忆压缩 (D1)",
+        });
+      },
+    },
   );
 
   return new EmaMicroDreamCoordinator({

@@ -13,7 +13,7 @@ import { pairedRoom, RoomProcess } from "../src/children.js";
 import { WorldProcess } from "../src/world-client.js";
 import {
   actorBinding, actorDigest, type ActorBinding, DEFAULT_ACTOR_CONTEXT_BYTES, emptyMetrics, ensureEmaGlobalConfig, loadOrCreateCognitiveState,
-  parseSessionTraceTurns, PenguinServerLLMClient, sceneWindow, sharedRoute, SimpleEmaInputBatcher,
+  parseSessionTraceTurns, PenguinServerLLMClient, readArchiveCheckpoint, sceneWindow, sharedRoute, SimpleEmaInputBatcher,
 } from "@prism-shadow/EverMemoryArchive";
 import { createPersona, updatePersonaProfile } from "../src/services/persona-store.js";
 import { createCompanionMicroDreamCoordinator } from "../src/services/companion-lifecycle.js";
@@ -629,6 +629,52 @@ function dreamFixture(fact: string, scope?: string) {
   onTestFinished(() => coordinator.dispose());
   return {...f, coordinator, complete};
 }
+
+it("charges each reported dream call once, even at one instant or before a later compression failure", async () => {
+  const f = dreamFixture("a fact");
+  const { actorSessionId } = await f.inbound();
+  const ledger = getOrCreateBudgetLedgerForPersona(id, f.dir)!;
+  const charges = () => ledger.listRecentEntries().filter(e => e.category.startsWith("dream_"));
+  const paid = (costUsd: number) => ({ sessionId:"worker", thinking:"", text:"{}",
+    metrics:{ ...emptyMetrics(), promptTokens:7, cachedTokens:3, responseTokens:2, costUsd } });
+  vi.spyOn(Date,"now").mockReturnValue(Date.now());
+  for (const amount of [0.02, 0.04]) {
+    f.complete.mockResolvedValueOnce(paid(amount));
+    expect((await f.coordinator.triggerD0(actorSessionId))?.status).toBe("rejected_invalid_output");
+  }
+  expect(charges().map(e => e.costUsd).sort()).toEqual([0.02, 0.04]);
+  expect(new Set(charges().map(e => e.createdAtMs)).size).toBe(1);
+  // The successful next summary reports no usage. Never invent a charge.
+  expect((await f.coordinator.triggerD0(actorSessionId))?.status).toBe("committed");
+  f.complete.mockResolvedValueOnce(paid(0.05)).mockRejectedValueOnce(Error("fixture disconnected"));
+  vi.spyOn(console,"error").mockImplementation(() => {});
+  expect(await f.coordinator.triggerD1()).toBeNull();
+  expect(charges()).toHaveLength(3);
+  expect(charges().find(e => e.category === "dream_d1")).toMatchObject({
+    promptTokens:10, responseTokens:2, costUsd:0.05, track:"essential",
+  });
+});
+
+it.each([false,true])("settles a late dream only for the original published actor, replaced=%s", async replaced => {
+  const f = dreamFixture("a fact");
+  const { actorSessionId } = await f.inbound();
+  const started = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
+  f.complete.mockImplementationOnce(async () => {
+    started.resolve();
+    await release.promise;
+    return {sessionId:"worker", thinking:"", text:"{}", metrics:{...emptyMetrics(), promptTokens:8, costUsd:0.01}};
+  });
+  const task = f.coordinator.triggerD0(actorSessionId);
+  await started.promise;
+  f.coordinator.dispose();
+  closeAllBudgetLedgers();
+  if (replaced) writeFileSync(join(f.owner.role,".creation.json"),
+    JSON.stringify({registered:true,instance:crypto.randomUUID(),syncResult:{personaId:id}}));
+  release.resolve();
+  await task;
+  const charges = getOrCreateBudgetLedgerForPersona(id,f.dir)!.listRecentEntries().filter(e => e.category === "dream_d0");
+  expect(charges.map(e => e.costUsd)).toEqual(replaced ? [] : [0.01]);
+});
 
 it("takes a new World promise through its receipt, real D0 coordinator and the next actor decision", async () => {
   const input = "下次可以叫我小桥吗", answer = "好呀，小桥。", fact = "我答应以后叫她小桥。";
@@ -1701,31 +1747,30 @@ it("lets a private Studio task see a real HD0 receipt before finishing, even wit
   try {
     const actors={...f.owner.actors,port:()=>port,status:()=>({state:"online" as const})};
     const send=()=>sendPersonaChatMessage(id,"我在这儿",undefined,f.dir,{...f.options,runtime:{dataRoot:home,actors}});
-    const saved=()=>JSON.parse(readFileSync(join(f.state,"resume.json"),"utf8"));
     f.control.reply='<Action intent="brew" cue="joy.soft">这只是文本。</Action>';
     const first=await send();
     expect(first.reply.text).toBe("");
     expect(first.reply.delivery).toBeUndefined();
-    expect(saved().dwelling.current).toBeNull();
+    expect(port.body()).toMatchObject({current:{activity:"resting"}});
     const stale=f.tools().choice("泡茶");
     f.control.accepted=async()=>{
       const t=f.tools(), brew=t.choice("泡茶");
       expect(f.tasks.at(-1)!.text).not.toContain("scene.revision");
       await expect(t.act(stale)).rejects.toThrow("No matching");
       expect(await t.act(brew)).toMatchObject({id:"brew",stage:"started"});
-      expect(saved().dwelling.current.id).toBe("brew");
+      expect(port.body()).toMatchObject({current:{activity:"brew"}});
       expect(await t.act(brew)).toMatchObject({stage:"rejected"});
     };
     f.control.reply="只泡茶，不说话。";
     const second=await send();
     expect(second.reply).toMatchObject({text:"",worldReceipt:{stage:"started",id:"brew",label:"泡茶"}});
     expect(second.chat.actorSession?.id).toBe(first.chat.actorSession?.id);
-    expect(saved().worldState.receipts).toHaveLength(1);
     f.postOnAccept("茶还在泡呢。");
     expect((await send()).reply.text).toBe("茶还在泡呢。");
     expect(f.tasks.map(t=>t.session)).toEqual(["live","live","live"]);
     expect(f.tasks[2].text).toContain("开始了，不代表完成");
   } finally {await port.close()}
+  expect(readArchiveCheckpoint(f.state)).toMatchObject({worldState:{receipts:[expect.anything()]}});
 });
 
 it("drops task bindings on disposal and does not reopen them for a late submission",async()=>{

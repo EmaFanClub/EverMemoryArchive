@@ -3,14 +3,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {randomUUID} from "node:crypto";
-import {fixture} from "./fixture.mjs";
-import {read} from "../io.mjs";
+import {fixture,watch} from "./fixture.mjs";
 
 test("shared cups and household effects survive two restores without a guest scheduling a turn",async()=>{
   const d=await import("../hd0/dwelling.mjs");
   let now=1797696200;
   let l=await fixture({now,clock:()=>now});
-  const home=l.home,client=randomUUID();
+  const home=l.home,client=randomUUID(),frame=watch(l);
   const change=async(skill,extra={})=>(await l.signal({op:"serve",client,skill,
     revision:l.habitat.revision,serial:l.dwelling.rev,...extra},now)).ok;
   const reboot=async()=>{
@@ -41,7 +40,7 @@ test("shared cups and household effects survive two restores without a guest sch
     assert.ok(!l.question(now).allowed.includes("refill"));
     assert.ok(!await change("drink",{serial:0}));
     assert.ok(await change("drink"));
-    assert.deepEqual(read(l.out).home.cups,[100,0]);
+    assert.deepEqual(frame().home.cups,[100,0]);
     assert.deepEqual(mark(),before);
     assert.ok(!l.dwelling.current&&l.question(now).allowed.includes("refill"));
     assert.ok(!d.choices(l,now+1201).includes("refill"));

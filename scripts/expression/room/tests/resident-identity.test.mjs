@@ -1,6 +1,7 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
 import {residentNode, residentIdentity, resolveIdentity} from "../server/identity.mjs";
+import {residentCommand} from "../server/resident.mjs";
 import {EventEmitter} from "node:events";
 import {runInNewContext} from "node:vm";
 import {stopWords} from "../scene/affection-policy.mjs";
@@ -37,7 +38,7 @@ test("the paired writer must answer book-v1 without receiving an operation",()=>
     const fs={realpathSync:p=>p,lstatSync:p=>p===home?{uid:5,mode:0o700,isDirectory:()=>true}:
       {uid:5,mode:0o600,isSocket:()=>p===path,...overrides}};
     const net={createConnection:p=>{assert.equal(p,path);return peer}};
-    const process={env:{HOME:"/fixture",EMA_EXPECTED_SERVICE:service},getuid:()=>5,exit:code=>{throw code}};
+    const process={argv:["node"],env:{HOME:"/fixture",EMA_EXPECTED_SERVICE:service},getuid:()=>5,exit:code=>{throw code}};
     let expire;
     try {
       runInNewContext(probe,{process,require:id=>({"node:fs":fs,"node:net":net})[id],
@@ -50,6 +51,38 @@ test("the paired writer must answer book-v1 without receiving an operation",()=>
   assert.equal(check(["book-","v1\n"]),0);
   for (const parts of [null,[],["book-v1"],["book-v2\n"],["book-v1\nextra"]])assert.equal(check(parts),1);
   for (const stat of [{uid:6},{mode:0o666},{isSocket:()=>false}])assert.equal(check(["book-v1\n"],stat),1);
+});
+test("SSH binds the selected installation, subscribes after book-v1 and never reuses a switched home",()=>{
+  const {service,id}=residentIdentity;
+  const home="/fixture/.local/share/"+service+"/state";
+  for(const monitor of [false,true]){
+    const command=residentCommand("fixture",{monitor}).at(-1);
+    const [,code,args]=command.match(/node --no-warnings -e '([^']+)' (.+)$/);
+    const writes=[],frames=[];
+    const peer=new EventEmitter();
+    peer.write=line=>writes.push(JSON.parse(line));
+    let current=home,marker=id;
+    const fs={realpathSync:()=>current,lstatSync:p=>p===home?{uid:5,mode:0o700,isDirectory:()=>true}:
+      p===home+"/books.sock"?{uid:5,mode:0o600,isSocket:()=>true}:{isFile:()=>true,nlink:1,size:50},
+      readFileSync:p=>p.endsWith("/installed-resident")?marker:JSON.stringify({[id]:{root:"fixtures/"+id,service}})};
+    const net={createConnection:p=>{assert.equal(p,home+"/books.sock");return peer}};
+    const process={argv:["node",...args.split(" ")],env:{HOME:"/fixture",EMA_EXPECTED_SERVICE:service},
+      getuid:()=>5,exit:code=>{throw Error("exit "+code)},stdout:{write:b=>{frames.push(b);return true}}};
+    const start=()=>runInNewContext(code,{process,require:key=>({"node:fs":fs,"node:net":net})[key],
+      setTimeout:()=>0,clearTimeout(){}});
+    marker="other";
+    assert.throws(start,/exit 1/);
+    marker=id;
+    start();
+    peer.emit("data","book-");
+    assert.deepEqual(writes,[]);
+    peer.emit("data","v1\n");
+    assert.deepEqual(writes,[{op:"watch",monitor}]);
+    peer.emit("data","{}\n");
+    current="/fixture/alternate";
+    assert.throws(()=>peer.emit("data","{}\n"),/exit 1/);
+    assert.deepEqual(frames,["{}\n"]);
+  }
 });
 test("model pack from a different identity is refused before allocation",()=>{
   const a=Buffer.from(JSON.stringify({actor:"wrong",format:"ema.partner.v1",bones:[],meshes:[]}));

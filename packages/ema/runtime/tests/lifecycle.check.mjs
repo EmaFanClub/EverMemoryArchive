@@ -1,12 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync,rmSync,symlinkSync,existsSync,mkdirSync } from "node:fs";
+import { mkdtempSync,realpathSync,rmSync,symlinkSync,existsSync,mkdirSync,writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fixture } from "./fixture.mjs";
-import { read,save } from "../io.mjs";
+import { fixture,watch } from "./fixture.mjs";
+import { digest,save } from "../io.mjs";
 import { CNY,CAP,HOLD,Energy,day,midnight,price } from "../actor/energy.mjs";
-import { acquireArchiveWriter } from "../../src/archive-writer.ts";
+import { acquireArchiveWriter,readArchiveCheckpoint } from "../../src/archive-writer.ts";
 
 const {page}=await import("../actor/journal.mjs");
 const {handle}=await import("../actor/gate.mjs");
@@ -14,7 +14,7 @@ const {begin}=await import("../hd0/dwelling.mjs");
 const now=1797819000;
 const usage={cache_read:4500,cache_write:2000,output:130};
 function temp(t) {
-  const home=mkdtempSync(join(tmpdir(),"lease-"));
+  const home=realpathSync.native(mkdtempSync(join(tmpdir(),"lease-")));
   t.after(()=>rmSync(home,{recursive:true,force:true}));
   return home;
 }
@@ -62,18 +62,18 @@ test("the shared monetary reservation survives restarts, competing writers and t
 test("an old reservation overrun no longer freezes the actor, but the ledger still defers until renewal",async t=>{
   let l;
   t.after(()=>l?.close());
-  l=await fixture({now});
-  l.energy.settle(l.energy.hold(now),{...usage,output:20000});
-  await l.close();
-  save(l.store,{...read(l.store),prevent:true});
+  const home=temp(t),energy=new Energy(home);
+  try { energy.settle(energy.hold(now),{...usage,output:20000}); }
+  finally { energy.close(); }
+  save(join(home,"resume.json"),{next:now+5,prevent:true});
   let calls=0;
-  l=await fixture({home:l.home,now,observe:()=>{ calls++; return {usage}; }});
+  l=await fixture({home,now,observe:()=>{ calls++; return {usage}; }});
   l.energy.cap=2*HOLD;
   await l.tick(l.next,1);
   assert.equal(l.next,midnight(now)+2);
   assert.equal(l.fault,"budget_limit");
   assert.equal(calls,0);
-  assert.ok(!Object.hasOwn(read(l.store),"prevent"));
+  assert.ok(!Object.hasOwn(l.lease.read(),"prevent"));
   await l.tick(l.next,1);
   assert.equal(calls,1);
 });
@@ -90,11 +90,12 @@ test("a crash after applying a plan preserves the longer deadline; fractional ch
   const l=await fixture({now,idleUntil:t=>t+3600,observe:async view=>{await view.act("rest");return {usage};}});
   let snapshot;
   const persist=l.persist.bind(l);
-  l.persist=(...args)=>{persist(...args);if(l.pause)snapshot=read(l.store)};
+  l.persist=(...args)=>{persist(...args);if(l.pause)snapshot=l.lease.read()};
   try { await l.decide(now); } finally { await l.close(); }
   assert(snapshot.pending && snapshot.next===now+3600);
-  snapshot.next+=.25;
-  save(l.store,snapshot);
+  const writer=acquireArchiveWriter(l.home);
+  try { writer.commit({},{...snapshot,next:snapshot.next+.25}); }
+  finally { writer.close(); }
   b=await fixture({home:l.home,now:now+1});
   assert.equal(b.next,now+3601);
   await b.tick(now+301,1);
@@ -151,21 +152,27 @@ async function projecting(t,options) {
 }
 
 test("a sleeping resident keeps the remote Room live without sampling the World or waking the model",async t=>{
-  let active=true, failure;
+  let active=true,failure;
   const {l,clock,send,tick}=await projecting(t,{active:()=>active});
   begin(l.body,"sleep",now,600);
   const alarm=l.next,meter=l.energy.meter(now);
   l.advance_world(now,0);
   l.start(reason=>{failure=reason});
   assert.equal(l.attention.next(l,now).at,Infinity);
+  assert.equal(l.alarm,undefined);
+  let detached;
+  const leave=l.watch(value=>{detached=value.at;});
+  const frame=watch(l);
+  leave();
   for (let i=1;i<=2;i++) {
     tick();
-    assert.equal(read(l.out).at,clock());
+    assert.equal(frame().at,clock());
   }
+  assert.equal(detached,now);
   active=false;
   tick();
   assert.equal(failure,"invalid_binding");
-  assert.equal(read(l.out).at,now+50);
+  assert.equal(frame().at,now+50);
   assert.equal(send.mock.callCount(),0);
   assert.equal(l.next,alarm);
   assert.equal(l.dwelling.current.id,"sleep");
@@ -174,15 +181,14 @@ test("a sleeping resident keeps the remote Room live without sampling the World 
 
 test("a long observation keeps projecting deciding, never a second observation or an invented completion",async t=>{
   const {observe,ready,release}=pausedObserver(t);
-  const {l,clock,send,tick}=await projecting(t,{observe});
-  l.emit(now);
+  const {l,clock,send,tick}=await projecting(t,{observe}),frame=watch(l);
   l.start(assert.fail);
   const task=l.decide(now,clock);
   await ready;
-  const first=read(l.out);
+  const first=frame();
   for (let i=1;i<=2;i++) {
     tick();
-    const current=read(l.out);
+    const current=frame();
     assert.equal(current.at,clock());
     assert.equal(current.seq,first.seq+i);
     assert.equal(current.attention.mode,"deciding");
@@ -197,19 +203,19 @@ test("a long observation keeps projecting deciding, never a second observation o
     execute.mock.mockImplementationOnce(()=>world.promise);
     const pending=l.interact({op:"view"},clock());
     tick();
-    const beforeReply=read(l.out).at;
+    const beforeReply=frame().at;
     if (busy) {
       world.reject(Error("busy"));
       await assert.rejects(pending,/busy/);
     } else { world.resolve(); await pending; }
     assert.equal(beforeReply,clock()-25);
     tick(1);
-    assert.equal(read(l.out).at,clock());
-    assert.equal(read(l.out).attention.mode,"deciding");
+    assert.equal(frame().at,clock());
+    assert.equal(frame().attention.mode,"deciding");
   }
   release();
   await task;
-  assert.equal(read(l.out).attention.mode,"ready");
+  assert.equal(frame().attention.mode,"ready");
   assert.equal(l.next,clock()+600);
 });
 
@@ -218,7 +224,7 @@ for (const managed of [false,true]) test("shutdown drains a pending decision, ma
   const a=life.close(), b=life.close();
   try {
     await new Promise(resolve=>setImmediate(resolve));
-    assert.equal(read(life.store).pending,true);
+    assert.equal(life.lease.read().pending,true);
     await assert.rejects(fixture({home:life.home,now}),/busy/);
     await life.tick(now+100,10);
     assert.deepEqual(await view.act("rest"),{stage:"rejected",reason:"expired"});
@@ -226,14 +232,14 @@ for (const managed of [false,true]) test("shutdown drains a pending decision, ma
     await Promise.all([finish(),a,b]);
   }
   assert.equal(page(life.home,now).rows[0].status,managed?"interrupted":"ok");
-  assert.equal(read(life.store).pending,managed);
+  assert.equal(readArchiveCheckpoint(life.home).pending,managed);
   const successor=await fixture({home:life.home,now:now+1});
   try {
     assert.equal(successor.next,now+(managed?301:600));
     await successor.tick(now+300,1);
     assert.equal(successor.energy.meter(now).calls,1);
   } finally { await successor.close(); }
-  assert.equal(read(life.store).pending,false);
+  assert.equal(readArchiveCheckpoint(life.home).pending,false);
 });
 
 test("shutdown disarms an idle actor without scheduling another decision",async()=>{
@@ -243,18 +249,18 @@ test("shutdown disarms an idle actor without scheduling another decision",async(
   assert.equal(life.alarm,now+5);
   await life.close();
   assert.equal(life.timer.hasRef(),false);
-  assert.equal(read(life.store).last_call,0);
+  assert.equal(readArchiveCheckpoint(life.home).last_call,0);
 });
 
 test("a refused reservation is a deferral, not a successful decision or a model failure",async t=>{
   const {reduceFrame}=await import("../hd0/frame.mjs");
-  const life=await open(t);
+  const life=await open(t),latest=watch(life);
   life.energy.cap=0;
   await life.decide(now);
   assert.equal(life.next,midnight(now)+2);
   assert.equal(life.energy.meter(now).calls,0);
   assert.equal(page(life.home,now).rows[0].reason,null);
-  const frame=read(life.out);
+  const frame=latest();
   const out=reduceFrame(frame,true,now);
   assert.equal(out.status,"deferred");
   assert.equal(out.timing.fault,"budget_limit");
@@ -305,19 +311,19 @@ function request(l,op,skill) {
 
 test("a stale Room request still projects the completion carried by its reply once",async ctx=>{
   let t=now;
-  const l=await open(ctx,{clock:()=>t});
+  const l=await open(ctx,{clock:()=>t}),latest=watch(l);
   assert.ok((await l.signal(request(l,"house","lamp_dim"),t)).ok);
   const stale=request(l,"serve","curtain_open");
   t=l.dwelling.current.end;
   // HD0 advances before checking the request. No separate timer push follows.
   assert.ok(l.body.advance(t,t-now));
   assert.equal((await l.signal(stale,t)).reason,"stale");
-  const frame=read(l.out);
-  assert.equal(read(l.store).dwelling.last.status,"completed");
+  const frame=latest();
+  assert.equal(l.lease.read().dwelling.last.status,"completed");
   assert.equal(frame.habitat.revision,l.habitat.revision);
   assert.ok(!frame.home.active);
   assert.equal((await l.signal(stale,t)).reason,"stale");
-  assert.equal(read(l.out).seq,frame.seq);
+  assert.equal(latest().seq,frame.seq);
   assert.equal(l.energy.meter(t).calls,0);
 });
 
@@ -341,4 +347,24 @@ test("a withdrawn notice expires before admission without clearing or repeating 
   const [retry]=page(l.home,now+300).rows;
   assert.deepEqual([retry.status,retry.reason,l.errors,l.fault,l.energy.meter(now).calls],
     ["expired",null,1,"transport",1]);
+});
+
+test("a legacy lease becomes one checkpoint; neither late writes nor damage revive old JSON",t=>{
+  const home=temp(t), writer=join(home,"writer.sqlite"), source=digest(home);
+  const data={source,next:now,errors:0,pending:false};
+  writeFileSync(writer,"",{mode:0o600});
+  save(join(home,"resume.json"),data);
+  const first=acquireArchiveWriter(home,source);
+  try {
+    assert.equal(first.read().next,now);
+    first.commit({activity:"resting"},{...data,next:now+5});
+    assert.throws(()=>readArchiveCheckpoint(home),/busy/);
+  } finally { first.close(); }
+  const next=acquireArchiveWriter(home,source);
+  try {
+    assert.throws(()=>first.commit({},data));
+    assert.deepEqual(next.read(),{...data,activity:"resting",next:now+5});
+  } finally { next.close(); }
+  writeFileSync(writer,"not a database");
+  assert.throws(()=>readArchiveCheckpoint(home),/storage/);
 });

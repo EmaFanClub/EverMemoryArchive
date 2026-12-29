@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { T, CLIENT, attention, usage, withRoom } from "./presence-fixture.mjs";
-import { digest, read } from "../io.mjs";
+import { watch } from "./fixture.mjs";
 import { midnight } from "../actor/energy.mjs";
 
 const { COOLDOWN, LEASE, company, publicLine } = await import("../actor/contact.mjs");
@@ -53,9 +53,8 @@ test("Clock and attention share perception; only typed context reaches the journ
   assert.equal(l.energy.meter(T).calls,1);
 }));
 
-test("Only displayed captions and the actor's own impression enter the private live view", () => reader(async r => {
+test("Only displayed captions and the actor's own impression enter the private live view", () => withRoom(async r => {
   const {l}=r;
-  l.binding={persona:"fixture",space:"studio:chat",source:digest(l.home)};
   for(let i=1;i<=5;i++){
     const text="caption "+i,n=await scheduledGlance(r,text);
     const out=await r.send(n+2,"near",beside);
@@ -72,7 +71,7 @@ test("Only displayed captions and the actor's own impression enter the private l
     ["caption 2","caption 3","caption 4","caption 5"]);
   assert.doesNotMatch(JSON.stringify(body),/private-sentinel|lines/);
   assert.deepEqual(continuity.body(l,r.now+86401).events,[]);
-}));
+},{reading:true,bound:true}));
 
 async function judge(r,op,focus,options) {
   const {l} = r, arrival = op === "visit";
@@ -289,7 +288,7 @@ async function scheduledGlance(r,publicLine) {
 }
 
 test("A caption may outlive a glance, not its one-shot receipt; neither is saved as speech", () => reader(async r => {
-  const {l} = r, publicLine = "测试现场短句。";
+  const {l} = r, frame=watch(l), publicLine = "测试现场短句。";
   const n = await scheduledGlance(r,publicLine);
   const out = await r.send(n+8,"near",beside);
   assert.equal(out.remark,publicLine);
@@ -297,7 +296,7 @@ test("A caption may outlive a glance, not its one-shot receipt; neither is saved
   assert.ok(!("remark" in await r.send(n+8,"near",beside)));
   assert.equal(l.energy.meter(T).calls,1);
   assert.ok(r.rows()[0].plan.wantsSpeech);
-  for (const value of [r.rows(),read(l.store),read(l.out)]) assert.ok(!JSON.stringify(value).includes(publicLine));
+  for (const value of [r.rows(),l.lease.read(),frame()]) assert.ok(!JSON.stringify(value).includes(publicLine));
   assert.equal((await r.send(n+31,"spoken",{id:out.id})).reason,"stale");
 }));
 

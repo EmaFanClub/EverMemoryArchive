@@ -46,7 +46,9 @@ test("the local feed reducer and UI allow only a bounded, content-free device",(
     assert.match(cmd,/node-v24\.\*\/bin/);
     assert.match(cmd,/\$HOME\/\.local\/bin:\$HOME\/\.penguin\/data\/bin:\$PATH/);
   }
-  assert.match(residentCommand("fixture",{monitor:true}).at(-1),/node --no-warnings life\/feed\.mjs --monitor$/);
+  const command=residentCommand("fixture",{monitor:true}).at(-1);
+  assert.match(command,/node --no-warnings -e /);
+  assert(!/feed\.mjs|now\.json/.test(command));
   const rows=frames.map(f=>reduceFrame({...f,schema:1,status:"active",planner:{mode:"ready"},
     at,since:at-8,next_at:at+99},true,at).home);
   const raw=JSON.stringify(rows);

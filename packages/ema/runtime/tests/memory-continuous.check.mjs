@@ -7,7 +7,6 @@ import {randomUUID} from "node:crypto";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {withRoom} from "./presence-fixture.mjs";
-import {fixture} from "./fixture.mjs";
 import {installation,privateGrant} from "../actor/identity.mjs";
 import {digest,save} from "../io.mjs";
 
@@ -78,7 +77,7 @@ test("legacy instantaneous actions need a matching transition; receipts outrank 
 
 test("real two-page reader and later device travel preserve the witness at commit",t=>{
   const home=temp(t),l=host(home),j=new Journal(home,now);
-  l.r=new Room(join(home,"books"),{book:fixtureBook()});
+  l.r=new Room({book:fixtureBook()});
   l.habitat.at="sofaInner";
   let at=now;
   for(const state of ["reading","reading","resting"]){
@@ -179,7 +178,6 @@ test("only canonical pair receipts survive a consumed retrospective; forged or r
 
 test("a bedside gesture needs a live sleep and the same token; only its receipt survives restart",()=>withRoom(async r=>{
   const {l}=r,token=randomUUID();
-  l.binding=binding(l.home);
   const {until}=begin(l.body,"sleep",now);
   const act=(phase,at,key=token)=>c.gesture(l,key,phase,at);
   assert.equal(act("begin",now-1),false);
@@ -197,8 +195,7 @@ test("a bedside gesture needs a live sleep and the same token; only its receipt 
   assert.ok(act("posted",now+3));
   assert.ok(act("end",now+4));
   assert.equal(act("posted",now+4),false);
-  await l.close();
-  r.l=await fixture({home:l.home,binding:l.binding,now:now+5});
+  await r.reopen(5);
   const next=c.body(r.l,now+5);
   assert.equal(next.current.activity,"sleep");
   assert.equal(next.current.glance,undefined);
@@ -206,7 +203,7 @@ test("a bedside gesture needs a live sleep and the same token; only its receipt 
   assert.equal(events.length,1);
   assert.match(events[0].text,/。有发送回执/);
   assert.deepEqual(c.body(r.l,now+86406).events,[]);
-},{start:now}));
+},{start:now,bound:true}));
 
 test("a granted reader sees committed rows only; a busy archive never blocks the live view",t=>{
   const root=temp(t),actor=join(root,PERSONA),home=join(root,STATE),ms=now*1000;

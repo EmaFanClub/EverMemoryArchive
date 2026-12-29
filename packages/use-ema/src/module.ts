@@ -58,7 +58,6 @@ export {
   closeAllBudgetLedgers,
   getOrCreateBudgetLedgerForPersona,
   recordSessionBudgetSpend,
-  syncDreamTelemetryIntoBudgetLedger,
 } from "./services/budget-ledger.js";
 export {
   isChatCapableModelId,

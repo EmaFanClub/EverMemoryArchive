@@ -1,8 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { fixture } from "./fixture.mjs";
 import { T, usage, withRoom } from "./presence-fixture.mjs";
-import { digest, read } from "../io.mjs";
+import { digest } from "../io.mjs";
 const { archive, project } = await import("../actor/review-store.mjs");
 const { body, readEpisodes } = await import("../actor/continuity.mjs");
 const { finish } = await import("../hd0/dwelling.mjs");
@@ -12,15 +11,12 @@ const { explain } = await import("../../../../scripts/expression/room/client/tra
 const roomRows=r=>readTrajectory(r.batch(r.now-T)).rows.reverse();
 const history=r=>archive(r.l.home,r.now).rows.map(x=>[x.action,x.result]);
 
-// Keep the real managed scope; re-read the journal at the caller's clock.
-function bind(r){
-  const {l}=r;
-  l.binding={persona:"fixture",space:"studio:chat",source:digest(l.home)};
-  l.active=()=>true;
-  return {
+// Bind the writer before opening the actor, including on restart.
+function withOwner(run){
+  return withRoom(r=>run(r,{
     episodes:(ms=r.now*1000)=>readEpisodes(r.l.home,r.l.binding,ms).events,
     displayed:()=>body(r.l,r.now).events.filter(e=>e.kind==="displayed")
-  };
+  }),{bound:true});
 }
 
 function actThen(r,id,reply){
@@ -32,8 +28,8 @@ function actThen(r,id,reply){
   return l.decide(r.now,l.clock);
 }
 
-test("a failed answer after an action keeps its receipt, not an old transport backoff",()=>withRoom(async r=>{
-  const {l}=r, {episodes}=bind(r);
+test("a failed answer after an action keeps its receipt, not an old transport backoff",()=>withOwner(async (r,{episodes})=>{
+  const {l}=r;
   l.respond=()=>({error:"transport"});
   await l.decide(T);
   assert.deepEqual([l.next,l.errors,l.fault],[T+300,1,"transport"]);
@@ -42,7 +38,7 @@ test("a failed answer after an action keeps its receipt, not an old transport ba
   const [row]=r.rows();
   assert.deepEqual([row.trigger,row.status,row.reason,row.execution?.stage],
     ["retry","failed","timeout","started"]);
-  const {errors,fault,next}=read(l.store);
+  const {errors,fault,next}=l.lease.read();
   assert.deepEqual([errors,fault,next],[0,null,T+360]);
   assert.deepEqual(episodes(),[]);
   await r.tick(305);
@@ -54,8 +50,8 @@ test("a failed answer after an action keeps its receipt, not an old transport ba
   assert.equal(l.journal.result(l.dwelling.last),false);
 }));
 
-test("a committed move does not override a later budget stop or replay at the idle deadline",()=>withRoom(async r=>{
-  const {l}=r, {episodes}=bind(r);
+test("a committed move does not override a later budget stop or replay at the idle deadline",()=>withOwner(async (r,{episodes})=>{
+  const {l}=r;
   await actThen(r,"move.desk",()=>{
     throw Object.assign(Error("budget_limit"),{renew:T+3600});
   });
@@ -66,13 +62,12 @@ test("a committed move does not override a later budget stop or replay at the id
   assert.equal(l.energy.meter(r.now).calls,1);
 }));
 
-test("revocation after starting an action still interrupts the owner",()=>withRoom(async r=>{
+test("revocation after starting an action still interrupts the owner",()=>withOwner(async r=>{
   const {l}=r;
-  bind(r);
   await assert.rejects(actThen(r,"lamp_dim",()=>{ l.active=()=>false; }),/invalid_binding/);
   const [row]=r.rows();
   assert.deepEqual([row.status,row.execution?.stage,l.errors],["interrupted","started",0]);
-  assert.equal(read(l.store).pending,true);
+  assert.equal(l.lease.read().pending,true);
 }));
 
 function answerWithSteps(r,steps,answer){
@@ -91,8 +86,8 @@ function answerWithSteps(r,steps,answer){
 // One caption follows the last step. A failed lookup is still a step; only
 // the original Room display receipt may turn the words into an experience.
 for (const actions of [["shelf"],["shelf","rest"],["rest"]]) {
-  test(actions.join(" then ")+": only the final step owns the caption",()=>withRoom(async r=>{
-    const {l}=r,{displayed}=bind(r),speech="先休息一下。";
+  test(actions.join(" then ")+": only the final step owns the caption",()=>withOwner(async (r,{displayed})=>{
+    const {l}=r,speech="先休息一下。";
     await r.near(0);
     const {receipts}=answerWithSteps(r,actions,{speech,included:["dialogue"]});
     const delay=actions.includes("shelf")?0:1, shown=delay+2;
@@ -152,9 +147,8 @@ for (const ids of [["move.desk","shelf"],["shelf","move.desk"]]) {
 }
 
 for(const tail of ["timeout","revoked"]){
-  test("a confirmed shelf failure survives "+tail,()=>withRoom(async r=>{
+  test("a confirmed shelf failure survives "+tail,()=>withOwner(async r=>{
     const {l}=r;
-    bind(r);
     l.r.fetch=()=>{throw Error("offline")};
     const answer=actThen(r,"shelf",()=>{
       if(tail==="revoked") l.active=()=>false;
@@ -184,8 +178,8 @@ function lampFrame(r,status="completed"){
 }
 
 for (const status of ["completed","cancelled"]) for (const early of [true,false]) {
-  test(`World ${status} ${early?"before":"after"} the final answer reaches both memory views once`,()=>withRoom(async r=>{
-    const {l}=r,{episodes}=bind(r),at=T+(status==="completed"?4:1);
+  test(`World ${status} ${early?"before":"after"} the final answer reaches both memory views once`,()=>withOwner(async (r,{episodes})=>{
+    const {l}=r,at=T+(status==="completed"?4:1);
     let pending;
     await actThen(r,"lamp_dim",()=>{
       if (early) lampFrame(r,status);
@@ -212,7 +206,7 @@ test("the interrupted page is stored with rest, not with the later answer",()=>w
   const {l}=r;
   l.r.line=1;
   l.r.clock=1;
-  const pauses=()=>Object.values(read(l.store).lingering).map(x=>[x.paused,x.page]);
+  const pauses=()=>Object.values(l.lease.read().lingering).map(x=>[x.paused,x.page]);
   const expected=[["reading",l.r.cursor.number]];
   let pending;
   await actThen(r,"rest",()=>{
@@ -265,8 +259,8 @@ test("entry takes effect before page end; reading does not settle the last job a
   assert.deepEqual(history(r),[["lamp_dim","completed"],["read","applied"]]);
 }));
 
-test("the original caption can be confirmed while a later timer changes the revision",()=>withRoom(async r=>{
-  const {l}=r,{displayed}=bind(r),speech="等会儿再读。",place=l.habitat.at;
+test("the original caption can be confirmed while a later timer changes the revision",()=>withOwner(async (r,{displayed})=>{
+  const {l}=r,speech="等会儿再读。",place=l.habitat.at;
   await r.near(0);
   l.respond=async()=>({speech,usage});
   await l.decide(T);
@@ -287,8 +281,8 @@ test("the original caption can be confirmed while a later timer changes the revi
   assert.deepEqual(displayed(),during);
 }));
 
-test("a Studio move is visible once on commit and expires at 72h without a redraw",()=>withRoom(async r=>{
-  const {l}=r,{episodes}=bind(r);
+test("a Studio move is visible once on commit and expires at 72h without a redraw",()=>withOwner(async (r,{episodes})=>{
+  const {l}=r;
   l.persist();
   assert.deepEqual(episodes(),[]);
   const {world,at,revision}=await l.interact({op:"view"},T);
@@ -315,8 +309,8 @@ test("a lost Studio connection closes its attempt without inventing a World resu
   } finally { l.scene.send=send; }
 }));
 
-test("reviewing a burst of Room receipts never consumes their shared history",()=>withRoom(async r=>{
-  const {l}=r, {episodes}=bind(r);
+test("reviewing a burst of Room receipts never consumes their shared history",()=>withOwner(async (r,{episodes})=>{
+  const {l}=r;
   const tickets=[digest("first"),digest("second")];
   const receipt=(at,ticket)=>l.signal({op:"outcome",action:"read_with",status:"completed",at,
     ...(ticket && {ticket})},r.now);
@@ -338,9 +332,9 @@ test("reviewing a burst of Room receipts never consumes their shared history",()
 }));
 
 for(const until of ["heartbeat","restart","next turn"]){
-  test("late lamp receipt survives a write lock until "+until,()=>withRoom(async r=>{
+  test("late lamp receipt survives a write lock until "+until,t=>withOwner(async (r,{episodes})=>{
     const reopen=until==="restart",next=until==="next turn";
-    const {l}=r,{episodes}=bind(r),lock=l.journal.connect();
+    const {l}=r,lock=l.journal.connect();
     let pending,revision;
     try {
       await dimLamp(r,{async beforeFinish(){
@@ -364,16 +358,19 @@ for(const until of ["heartbeat","restart","next turn"]){
         assert.deepEqual(seen,[null,[["lamp_dim",16],["read_with",15]]]);
       }
     } finally {lock.close();}
-    r.now++;
-    if(reopen){
-      const {home,binding,active}=l;
-      r.l=await fixture({home,binding,active,now:r.now,clock:()=>r.now});
+    if(reopen)await r.reopen(r.now-T+1);
+    if(until==="heartbeat"){
+      t.mock.timers.enable({apis:["setTimeout"]});
+      l.start(assert.fail);
+      assert.ok(l.alarm<l.next); // No viewer: only the unsettled receipt needs a heartbeat.
+      r.now=l.alarm;
+      t.mock.timers.tick(25000);
+      assert.equal(l.alarm,l.next);
     }
-    for(const at of [r.now+25,r.now+50]){
-      r.l.emit(r.now=at);
-      assert.deepEqual(episodes().map(e=>[e.action,e.at]),
-        [["lamp_dim",(T+4)*1000],["join_reading",(T+5)*1000]]);
-    }
+    const settled=episodes();
+    assert.deepEqual(settled.map(e=>[e.action,e.at]),[["lamp_dim",(T+4)*1000],["join_reading",(T+5)*1000]]);
+    r.l.emit(r.now+=25);
+    assert.deepEqual(episodes(),settled);
     assert.deepEqual(r.rows().map(e=>[e.id,e.status,e.execution.stage]),
       [[pending.id,reopen?"interrupted":"ok","completed"]]);
     assert.deepEqual(r.l.retrospect.events.map(e=>[e.action,e.at]),next?[]:[["lamp_dim",T+4],["read_with",T+5]]);

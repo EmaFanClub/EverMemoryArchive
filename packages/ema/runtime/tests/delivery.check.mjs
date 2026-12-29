@@ -1,11 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { readFileSync, writeFileSync } from "node:fs";
-import { fixture } from "./fixture.mjs";
+import { join } from "node:path";
+import { fixture, fixtureHome } from "./fixture.mjs";
+import { digest,save } from "../io.mjs";
 import { hd0Local } from "../../src/worlds/hd0-actions.ts";
 import { outsideText, privateChannel, postOnce, routeFor } from "../../../use-ema/src/services/qq-delivery.mjs";
-const { LOCAL, page }=await import("../actor/memory.mjs");
+const { Journal, LOCAL, page }=await import("../actor/memory.mjs");
 const { company }=await import("../actor/contact.mjs");
 const noon=Date.parse("2026-06-18T12:00:00+08:00")/1000;
 test("ordinary conversation survives the final post boundary; routes, numbers and secrets do not", async()=>{
@@ -43,7 +44,6 @@ const live={configured:true,gatewayState:"ready",defaultPersona:id,appId:"42",pr
 const pin=routeFor(id,cfg,live).pin;
 const usage={cache_read:0,cache_write:80,output:9};
 const receipt={ok:true,channelId,result:{id:"receipt"}};
-const saved=path=>JSON.parse(readFileSync(path,"utf8"));
 
 test("a device ACK must explicitly confirm one message in the original channel",async()=>{
   const target=routeFor(id,cfg,live);
@@ -86,25 +86,21 @@ for (const phase of ["opening","submitting"]) test("old "+phase+" checkpoint is 
   let now=noon;
   const observe=t.mock.fn(()=>{throw Error("no work expected")});
   const clock=()=>now;
-  let actor=await fixture({now,clock,observe});
-  const {home,store,scope}=actor;
-  actor.next=now+600;
-  actor.journal.begin(actor,now);
-  const key=actor.journal.key;
-  actor.journal.openDevice({via:"phone",started:now});
-  actor.journal.finish(actor,now,"ok");
-  await actor.close();
-  const old={...saved(store),courseTurn:key,course:{scope,last:{via:"phone",result:"attempt",phase},
-    social:{born:now,theme:"还想着下次见面"}}};
-  delete old.outbound;
-  writeFileSync(store,JSON.stringify(old));
-  actor=await fixture({home,now:++now,clock,observe});
+  const home=fixtureHome(),journal=new Journal(home,now);
+  const old={next:now+600,activity:"resting",habitat:{at:"desk",revision:1,hand:null}};
+  journal.begin(old,now);
+  const courseTurn=journal.key;
+  journal.openDevice({via:"phone",started:now});
+  journal.finish(old,now,"ok");
+  save(join(home,"resume.json"),{next:old.next,courseTurn,course:{scope:digest(home),
+    last:{via:"phone",result:"attempt",phase},social:{born:now,theme:"还想着下次见面"}}});
+  const actor=await fixture({home,now:++now,clock,observe});
   try {
     await actor.tick(++now);
     assert.equal(actor.delivery,null);
     assert.equal(observe.mock.callCount(),0);
     assert.equal(page(home,now).rows[0].outbound.delivery,phase==="submitting"?"uncertain":"cancelled");
-    const restored=saved(store);
+    const restored=actor.lease.read();
     assert.equal(restored.course,undefined);
     assert.equal(restored.courseTurn,undefined);
     assert.equal(Object.values(restored.lingering)[0].text,"还想着下次见面");
@@ -222,7 +218,7 @@ for (const [expected,cases] of Object.entries({
       assert.ok((await l.signal({op:"spoken",client:l.contact.client,id,revision},now)).ok);
     }
     if (scenario!=="task-lost") assert.equal(l.errors,0);
-    assert.ok(!JSON.stringify(saved(l.store)).includes(speech));
+    assert.ok(!JSON.stringify(l.lease.read()).includes(speech));
     assert.ok(!JSON.stringify(l.view).includes(speech));
     if (expected==="retired") {
       assert.equal(l.delivery,null);
@@ -231,7 +227,7 @@ for (const [expected,cases] of Object.entries({
       return;
     }
     if (expected==="noDraft") {
-      assert.equal(saved(l.store).outbound,null);
+      assert.equal(l.lease.read().outbound,null);
       assert.ok(!l.delivery);
       assert.ok(!l.lineAttempt);
       return;
@@ -260,7 +256,7 @@ for (const [expected,cases] of Object.entries({
     assert.deepEqual(acks,expected==="sent"?["receipt"]:[]);
     assert.equal(observe.mock.callCount(),1);
     assert.equal(!!l.lineAttempt,attempted);
-    assert.equal(saved(l.store).outbound,null);
+    assert.equal(l.lease.read().outbound,null);
     const [row]=page(l.home,now).rows;
     if (scenario==="both") assert.equal(row.displayed,noon);
     if (scenario==="expired-caption") {

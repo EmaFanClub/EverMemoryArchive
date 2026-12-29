@@ -2,9 +2,8 @@
 // an explicit clock and no network, credentials, model or message transport.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { fixture } from "./fixture.mjs";
+import { fixture, watch } from "./fixture.mjs";
 import { HOLD, CNY } from "../actor/energy.mjs";
-import { read } from "../io.mjs";
 import { lingering } from "../actor/reading-awareness.mjs";
 import { habitat, node, item, BASE, LIST } from "../hd0/reading.mjs";
 const { page } = await import("../actor/journal.mjs");
@@ -24,7 +23,6 @@ async function visit(run,options={}) {
       while (r.can_next) assert.ok(r.turn(1));
       r.line=r.lines.length-1;
       r.end=true;
-      r.mark();
       this.l.persist();
       this.l.emit(this.now);
     },
@@ -47,7 +45,7 @@ async function visit(run,options={}) {
         l.emit(this.now);
       }
       habitat.validate(l.habitat);
-      const out = read(l.out);
+      const out = this.frame();
       assert.equal(out.habitat.revision,before.habitat.revision+1);
       assert.equal(out.next_at,this.now+180);
       assert.equal(l.outcome,action);
@@ -77,6 +75,7 @@ async function visit(run,options={}) {
       const {home}=this.l, before=structuredClone(state(this.l));
       await this.l.close();
       this.l=await open(home);
+      this.frame=watch(this.l);
       if (check) assert.deepEqual(state(this.l),before);
     },
     async move(dest,source="night",book=2) {
@@ -94,6 +93,7 @@ async function visit(run,options={}) {
   const clock=()=>v.now;
   const open=home=>fixture({home,now:v.now,clock,bili:forbid,fetch:forbid,observe:forbid,idleUntil:t=>t+180,...options});
   v.l=await open();
+  v.frame=watch(v.l);
   try { return await run(v); }
   finally { await v.l.close(); }
 }
@@ -213,7 +213,7 @@ test("three unseen destinations have identical input; only local observation rec
     v.l.emit(v.now);
     await v.reboot();
     assert.deepEqual(v.view(),samples.at(-1));
-    const snap=read(v.l.out);
+    const snap=v.frame();
     assert.ok(!("changes" in snap.habitat) && !["sight","onMind","changes"].some(k=>k in snap));
     await v.step("rest");
     assert.equal(v.l.habitat.at,"night");
@@ -261,8 +261,8 @@ test("a cue can be ignored, revisited after restart, and expire without being pu
   await v.step("rest",{wish:{text:"有点惦记那班船",book:1}});
   const original=v.mind(), [key]=Object.keys(original);
   assert.equal(original[key].book,1);
-  assert.ok(!JSON.stringify(read(v.l.out)).includes("有点惦记"));
-  assert.ok(JSON.stringify(read(v.l.store)).includes("有点惦记"));
+  assert.ok(!JSON.stringify(v.frame()).includes("有点惦记"));
+  assert.ok(JSON.stringify(v.l.lease.read()).includes("有点惦记"));
   const saved=structuredClone(v.l.lingering);
   for (let i=0;i<15;i++) {
     assert.deepEqual(v.mind(),original);
@@ -490,9 +490,10 @@ test("remote chapter recovery verifies the edition; failure retains the referenc
     assert.equal(v.l.activity,"resting");
     assert.deepEqual(v.view().lines,[]);
     v.l.persist();
-    assert.equal(read(v.l.store).edition,edition);
-    assert.equal(read(v.l.store).link.url,url);
-    assert.ok(!JSON.stringify(read(v.l.store)).includes(paragraph));
+    const saved=v.l.lease.read();
+    assert.equal(saved.edition,edition);
+    assert.equal(saved.link.url,url);
+    assert.ok(!JSON.stringify(saved).includes(paragraph));
     changed=false;
     await v.reboot(false);
     assert.equal(v.l.r.book.edition,edition);

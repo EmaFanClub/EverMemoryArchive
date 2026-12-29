@@ -9,7 +9,7 @@ import {
   type SimpleEmaRouter,
 } from "@prism-shadow/EverMemoryArchive";
 import { assertSafeId } from "../shared.js";
-import { getOrCreateBudgetLedgerForPersona, syncDreamTelemetryIntoBudgetLedger } from "../services/budget-ledger.js";
+import { getOrCreateBudgetLedgerForPersona } from "../services/budget-ledger.js";
 import { readCompanionActivityStatusSnapshot, readCompanionDreamStatusSnapshot } from "../services/companion-lifecycle.js";
 import { chatStore } from "../services/chat-session.js";
 import { listPersonaIds } from "../services/persona-store.js";
@@ -502,9 +502,6 @@ export function registerHubCognitiveRoutes(
       }
       const policy = validateBudgetPolicyConfig(latest.budget);
       const ledger = safePid ? getOrCreateBudgetLedgerForPersona(safePid, latest.personasDir) : null;
-      if (ledger && safePid) {
-        syncDreamTelemetryIntoBudgetLedger(safePid, latest.personasDir, ledger);
-      }
       return {
         ok: true,
         personaId: safePid || null,
