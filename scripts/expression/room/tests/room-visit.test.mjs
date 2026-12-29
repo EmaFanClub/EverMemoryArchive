@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
+import { setImmediate as wait } from "node:timers/promises";
 import * as ai from "../scene/entry.mjs";
 import { arrivalGate, chatState, visitStrip } from "../client/visit.mjs";
 import { contactView } from "../client/contact.mjs";
@@ -27,7 +28,6 @@ const f = {
     page: null,
   },
 };
-const wait = () => new Promise((resolve) => setImmediate(resolve));
 const tick = (s, n = 1) => {
   for (let i = 0; i < n * 30; i++) ai.step(s, { x: 0, z: 0 }, cfg, 1 / 30);
 };
@@ -39,6 +39,14 @@ function fresh(frame = f) {
   tick(s, 1);
   return s;
 }
+function seatedReader(at=f.habitat.at) {
+  const s=fresh({...f,habitat:{...f.habitat,at}});
+  ai.perform(s,"mySofa");
+  tick(s,22);
+  ai.perform(s,"activity:task:0:read");
+  tick(s,25);
+  return s;
+}
 function ask(s, words, skill = "hug") {
   ai.commitVisitor(s, words);
   const t = ai.offerTurn(s);
@@ -48,17 +56,14 @@ function ask(s, words, skill = "hug") {
 }
 test("a staged lap is not evidence; explicit return takes the visitor's own book and page only", t => {
   globalThis.location = { hash:"#debug" }; t.after(()=>{delete globalThis.location;});
-  const s = fresh();
-  ai.perform(s,"mySofa");tick(s,22);ai.perform(s,"activity:task:0:read");
-  tick(s, 25);
+  const s = seatedReader();
   ai.perform(s,"activity:next:0");
   tick(s, 2);
   ai.perform(s, "sofa:pillow:1");
   tick(s, 14);
   assert(s.house.local);
   assert.equal(s.sofa.pillow.k, 1);
-  const me = s.activities.actors[0],
-    book = me.book;
+  const book = s.activities.actors[0].book;
   assert(book);
   assert.equal(chatState(s, false).restore, true);
   assert(!ai.offerTurn(s, "抱抱我"));
@@ -87,9 +92,7 @@ test("a staged lap is not evidence; explicit return takes the visitor's own book
 });
 for (const at of ["sofaInner", "sofaWindow", "desk"]) {
   test("shared reading accepts seated hug only after agreement from " + at, () => {
-    const s = fresh({ ...f, habitat: { ...f.habitat, at } });
-    ai.perform(s,"mySofa");tick(s,22);ai.perform(s,"activity:task:0:read");
-    tick(s, 25);
+    const s = seatedReader(at);
     const b = s.activities.actors[0].book,
       slot = s.places.roles[0].slot;
     assert(ask(s, "一起看吗","read_with"));
@@ -135,109 +138,65 @@ test("live chat strip: no silent downgrade in a rehearsal or a stale shell", () 
   update(chatState(s, true));
   assert(elems[0].hidden);
 });
-test("one visible dwell, no position, no voice cue, no touch, no extras on re-sync, refresh or late receipt", async (t) => {
+const remark = "我在看书。你也想听吗？";
+const visit = { op: "visit", cue: "arrival", revision: 2, confirm: true };
+const spoken = { op: "spoken", id: 19, revision: 2 };
+const welcome = {ok:true, cue:"arrival", revision:2, remaining:2000, id:19, touch:"hug"};
+
+function visibleRoom(t) {
   const prev = globalThis.document;
   globalThis.document = { hidden: false, querySelector: () => null };
   t.after(() => {
-    if (prev) globalThis.document = prev;
-    else delete globalThis.document;
+    if (prev === undefined) delete globalThis.document;
+    else globalThis.document = prev;
   });
-  for (const mode of [
-    "speak",
-    "silence",
-    "hidden",
-    "message",
-    "staged",
-    "busy",
-    "stale",
-    "draft",
-    "already",
-    "disabled",
-  ]) {
-    let s = fresh(),
-      clock = 0,
-      last = 0,
-      answer;
-    const sent = [],
-      spoken = [],
-      id = randomUUID();
-    const store = {
-      getItem: () => last,
-      setItem: (k, v) => {
-        last = +v;
-      },
-    };
-    const gate = () =>
-      arrivalGate(
-        () => mode === "draft",
-        () => clock,
-        () => store,
-      );
+}
+
+// A cancelled job may still wake up: let the real flow reject the stale callback.
+function captions(write) {
+  const jobs=[];
+  const flow=speechFlow({write, schedule:f=>jobs.push(f), cancel(){}});
+  return {flow, next:()=>jobs.shift()(), flush(){while(jobs.length) jobs.shift()();}};
+}
+
+test("one visible dwell, no position, no voice cue, no touch, no extras on re-sync, refresh or late receipt", async t => {
+  visibleRoom(t);
+  const skipped=["staged","draft","already","disabled"];
+  for (const mode of ["speak","silence","hidden","message","busy","stale",...skipped]) {
+    let s=fresh(), clock=0;
+    const sent=[], lines=[], client=randomUUID(), reply=Promise.withResolvers();
+    const tab=new Map();
+    const storage={getItem:key=>tab.get(key),setItem:(key,value)=>tab.set(key,value)};
     if (mode === "staged") s.house.local = true;
     if (mode === "already") ai.commitVisitor(s, "在吗");
-    const api = async (k, x) => {
-      assert.equal(k, "contact");
-      if (x.op === "gone") return { ok: true };
-      if (x.op === "spoken") {
-        sent.push(x);
-        assert.deepEqual(signalPacket(id, x), { op: "spoken", revision: 2, id: 19, client: id });
-        return {ok:true};
-      }
-      sent.push(x);
-      const p = signalPacket(id, x);
-      return new Promise((ok) => {
-        answer = () =>
-          ok(
-            mode === "busy"
-              ? { ok: false, reason: "cooldown" }
-              : receipt(
-                  {
-                    ok: true,
-                    focus: mode === "silence" ? "stay" : "glance",
-                    cue: "arrival",
-                    remaining: 2000,
-                    revision: 2,
-                    id: 19,
-                    touch: "hug",
-                    ...(mode === "silence" ? {} : { remark: "我在看书。你也想听吗？" }),
-                  },
-                  p,
-                ),
-          );
-      });
+    const api = async (name, request) => {
+      assert.equal(name, "contact");
+      if (request.op === "gone") return { ok: true };
+      sent.push(request);
+      if (request.op === "spoken") return {ok:true};
+      const packet=signalPacket(client,request);
+      await reply.promise;
+      if (mode==="busy") return {ok:false,reason:"cooldown"};
+      const choice=mode==="silence"?{focus:"stay"}:{focus:"glance",remark};
+      return receipt({...welcome,...choice},packet);
     };
-    const build = () =>
-      contactView(
-        api,
-        () => ({ s, ai }),
-        () => 2,
-        () => {},
-        () => clock,
-        () => "ready",
-        null,
-        (x) => spoken.push(x),
-        mode === "disabled" ? null : gate(),
-      );
+    const now=()=>clock;
+    const build=()=>contactView(api,()=>({s,ai}),()=>2,()=>{},now,()=>"ready",null,
+      line=>lines.push(line),mode==="disabled"?null:arrivalGate(()=>mode==="draft",now,()=>storage));
     const c = build();
-    c.tick();
-    clock = 3500;
-    c.tick();
-    assert.equal(sent.length, 0);
+    const sample=(view,...times)=>{
+      for(const at of times){clock=at;view.tick();}
+    };
+    sample(c,0,3500);
+    assert.deepEqual(sent,[],mode);
     document.hidden = true;
     c.clear();
     document.hidden = false;
-    clock = 8000;
-    c.tick();
-    clock += 5900;
-    c.tick();
-    assert.equal(sent.length, 0);
-    clock += 100;
-    c.tick();
-    if (["staged", "draft", "already", "disabled"].includes(mode)) {
-      assert.equal(sent.length, 0);
-      continue;
-    }
-    assert.deepEqual(sent, [{ op: "visit", cue: "arrival", revision: 2, confirm: true }]);
+    sample(c,8000,13900);
+    assert.deepEqual(sent,[],mode);
+    sample(c,14000);
+    assert.deepEqual(sent,skipped.includes(mode)?[]:[visit],mode);
+    if (skipped.includes(mode)) continue;
     assert(!s.house.attention);
     if (mode === "hidden") {
       document.hidden = true;
@@ -245,68 +204,61 @@ test("one visible dwell, no position, no voice cue, no touch, no extras on re-sy
     }
     if (mode === "message") ai.commitVisitor(s, "我刚回来");
     if (mode === "stale") s.house.revision++;
-    answer();
+    reply.resolve();
     await wait();
     document.hidden = false;
-    assert.equal(spoken.length, mode === "speak" ? 1 : 0);
+    assert.equal(lines.length, mode === "speak" ? 1 : 0,mode);
     assert(!s.house.affection);
     if (mode === "speak") {
       assert.equal(s.house.visit.id, 19);
       assert.equal(s.house.attention.kind, "glance");
       assert.match(chatState(s, true).label, /选择开口/);
-      const line=spoken[0], callbacks=[];
-      const flow=speechFlow({write:()=>{},schedule:f=>callbacks.push(f),cancel:()=>{}});
-      flow.start("fixture",line.say,false,line.displayed);
+      const [line]=lines, {flow,next}=captions(()=>{});
+      const play=history=>flow.start("fixture",line.say,history,line.displayed);
+      play(false);
       flow.cut();
-      callbacks.shift()();
+      next();
       await wait();
       assert.equal(sent.length,1);
-      flow.start("fixture",line.say,true,line.displayed);
+      play(true);
       assert.equal(sent.length,1);
-      flow.start("fixture",line.say,false,line.displayed);
-      callbacks.shift()();
+      play(false);
+      next();
       line.displayed();
       await wait();
-      assert.deepEqual(sent.pop(),{op:"spoken",id:19,revision:2});
+      const ack=sent.pop();
+      assert.deepEqual(ack,spoken);
+      assert.deepEqual(signalPacket(client,ack),{...spoken,client});
     }
     if (mode === "silence") assert.match(chatState(s, true).label, /没有开口/);
     s = fresh();
-    clock += 9000;
-    c.tick();
-    clock += 7100;
-    c.tick();
+    sample(c,23000,30100);
     await wait();
-    const next = build();
-    clock += 900;
-    next.tick();
-    clock += 7500;
-    next.tick();
+    sample(build(),31000,38500);
     await wait();
-    assert.equal(sent.length, 1);
+    assert.deepEqual(sent,[visit],mode);
   }
 });
 test("a complete caption keeps its original revision across a new step, not a new visit", async t => {
-  const prev=globalThis.document;
-  globalThis.document={hidden:false,querySelector:()=>null};
-  t.after(()=>{if(prev)globalThis.document=prev;else delete globalThis.document;});
+  visibleRoom(t);
   for(const mode of ["complete","refreshing","cut","cancel","hidden","switched","left"]){
     const complete=mode==="complete"||mode==="refreshing";
-    const client=randomUUID(),wire=[],packets=[],jobs=[],shown=[];
+    const client=randomUUID(),wire=[],packets=[],shown=[];
     let s=fresh(),clock=0,line;
     Object.assign(s.p,{x:1,z:4.5});
     Object.assign(s.a,{x:1,z:4.3,yaw:Math.PI});
     s.places.roles=[0,1].map(slot=>({slot,seat:"sofa",phase:"idle",down:1}));
     const bridge=contactBridge("fixture",{exchange:async p=>{
       packets.push(p);
-      if(p.op==="call")return {ok:true,id:19,revision:p.revision,cue:p.cue,focus:"stay",remaining:2000,
-        remark:"我在看书。你也想听吗？"};
-      if(p.op==="near")return {ok:true,id:20,revision:p.revision,cue:p.cue,focus:"stay",remaining:2000};
+      const base={ok:true,revision:p.revision,cue:p.cue,focus:"stay",remaining:2000};
+      if(p.op==="call")return {...base,id:19,remark};
+      if(p.op==="near")return {...base,id:20};
       return {ok:true};
     }});
-    const flow=speechFlow({schedule:f=>jobs.push(f),cancel(){},write(_,text){
+    const {flow,next}=captions((_,text)=>{
       if(mode==="cancel"&&shown.length)return false;
       shown.push(text);
-    }});
+    });
     const view=contactView((_,x)=>{wire.push(x);return bridge.send(client,x);},()=>({s}),
       ()=>s.house.revision,()=>{},()=>clock,()=>"ready",null,x=>{
         line=x;
@@ -330,7 +282,7 @@ test("a complete caption keeps its original revision across a new step, not a ne
       assert.equal(packets.at(-1).revision,3);
     }
     assert(!packets.some(p=>p.op==="spoken"));
-    jobs.shift()();
+    next();
     await wait();
     assert.equal(packets.filter(p=>p.op==="spoken").length,Number(complete),mode);
     document.hidden=false;
@@ -338,14 +290,13 @@ test("a complete caption keeps its original revision across a new step, not a ne
     if(complete||mode==="hidden")line.displayed();
     await wait();
     bridge.close();
-    const expected=complete?[{op:"spoken",id:19,revision:2}]:[];
+    const expected=complete?[spoken]:[];
     assert.deepEqual(wire.filter(p=>p.op==="spoken"),expected,mode);
     assert.deepEqual(packets.filter(p=>p.op==="spoken"),expected.map(p=>({...p,client})),mode);
   }
 });
 test("entrance packet accepts nothing but a confirmed arrival and cannot smuggle a gesture", () => {
-  const client = randomUUID(),
-    input = { op: "visit", revision: 2, cue: "arrival", confirm: true };
+  const client = randomUUID();
   for (const extra of [
     { cue: "near" },
     { touch: "all" },
@@ -355,73 +306,42 @@ test("entrance packet accepts nothing but a confirmed arrival and cannot smuggle
     { op: "call" },
     { op: "near" },
   ])
-    assert(!signalPacket(client, { ...input, ...extra }));
-  const packet = signalPacket(client, input);
+    assert(!signalPacket(client, { ...visit, ...extra }));
+  const packet = signalPacket(client, visit);
   assert.deepEqual(packet, { op: "visit", client, cue: "arrival", revision: 2 });
-  const reply = receipt(
-    {
-      ok: true,
-      id: 11,
-      cue: "arrival",
-      revision: 2,
-      remaining: 3000,
-      focus: "listen",
-      touch: "hug",
-      remark: "给你留了一页。".repeat(10),
-    },
-    packet,
-  );
+  const reply=receipt({...welcome,id:11,remaining:3000,focus:"listen",remark:"给你留了一页。".repeat(10)},packet);
   assert(reply.ok && reply.remark && !reply.touch);
 });
 test("one reply, natural paragraphs, interrupt discards queued captions", () => {
-  const events = [],
-    jobs = [];
+  const events = [];
   const text = "刚刚想起一件事。路过的时候你也听见了吗？我还想再听一次。";
-  const flow = speechFlow({
-    write: (who, text) => events.push(text),
-    schedule: (fn) => jobs.push(fn),
-    cancel: () => {},
-  });
+  const {flow,next,flush}=captions((_,text)=>events.push(text));
   flow.start("鱼鱼", text);
   assert.deepEqual(events, ["刚刚想起一件事。"]);
-  jobs.shift()();
+  next();
   assert.equal(events.length, 2);
   flow.cut();
-  jobs.shift()();
+  next();
   assert.equal(events.length, 2);
   flow.start("鱼鱼", text);
-  while (jobs.length) jobs.shift()();
+  flush();
   assert.equal(events.slice(2).join(""), text);
   assert.deepEqual(speechBeats("嗯。"), ["嗯。"]);
   assert.equal(speechBeats("想给你看这个\n刚才发现的").length, 2);
   assert.equal(speechBeats("她说「想看吗？那就坐下。」").length, 1);
 });
-test("multiple spoken beats do not mint a second voice, Studio message, motion or model request", async () => {
-  let calls = 0,
-    played = 0,
-    actions = 0,
-    written = 0;
-  const noop = () => {};
-  const d = conversation({
-    send: async (words, id) => {
-      calls++;
-      return {
-        ok: true,
-        id,
-        voice: true,
-        say: "这本还没读完。你上次读到哪里了？",
-        motion: { pair: "join" },
-      };
-    },
-    reply: () => actions++,
-    play: () => played++,
-    speak: () => written++,
-    interrupt: noop,
-    pending: noop,
-    failed: assert.fail,
-  });
+test("multiple spoken beats do not mint a second voice, Studio message, motion or model request", async t => {
+  const effects = {
+    send: t.mock.fn(async (_,id) => ({
+      ok:true, id, voice:true, say:"这本还没读完。你上次读到哪里了？", motion:{pair:"join"},
+    })),
+    reply:t.mock.fn(),
+    play:t.mock.fn(),
+    speak:t.mock.fn(),
+  };
+  const d=conversation({...effects,interrupt(){},pending(){},failed:assert.fail});
   d.submit("一起看吗");
   await wait();
   d.interruptSpeech();
-  assert.deepEqual([calls, played, actions, written], [1, 1, 1, 1]);
+  for(const [name,effect] of Object.entries(effects)) assert.equal(effect.mock.callCount(),1,name);
 });

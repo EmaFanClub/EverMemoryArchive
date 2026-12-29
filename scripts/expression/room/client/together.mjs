@@ -1,4 +1,5 @@
 import { residentLabel } from "../scene/label.mjs";
+import {deferredCallRevision} from "../../../../packages/ema/src/worlds/hd0-view.ts";
 import {residentDevice} from "../scene/household-state.mjs";
 import {createFrameRuntime} from "./frame-runtime.mjs";
 import {contactView} from './contact.mjs';
@@ -20,7 +21,7 @@ export function together(api, toast, current, onRemark, entry=null, boundary=cre
   history.review=days=>api('trajectory',{op:'review',days});
   if(document.documentElement?.hasAttribute?.("data-life-link"))
     history.inbox=req=>api('trajectory',{op:'inbox',...req});
-  const trace=createTrace(), draw=mountWatch(trace,current,toast,history,s=>synced(s));
+  const trace=createTrace(), draw=mountWatch(trace,current,toast,history,synced);
   const send=(op,after)=>api('resident',op==='read'?{op,follow:true,after}:{op});
   const feed=observeResident(send,f=>{
     if(f?.watch&&f.timing?.seq!==latest?.timing?.seq)lastCheck=-Infinity;
@@ -35,12 +36,13 @@ export function together(api, toast, current, onRemark, entry=null, boundary=cre
   });
   const ready=()=>latest?.status==='ready'&&Number.isSafeInteger(latest?.habitat?.layout);
   // The host offers room only for validated, fresh physical frames.
-  // A reference by itself can only paint the last known pose. Contacts,
-  // visits and writes still require the original ready planner frame.
+  // A reference only paints a pose. Automatic presence, visits and writes
+  // still require the original ready planner frame.
   const physical=()=>ready()?latest:
     latest?.room && latest.timing && ["deferred","deciding"].includes(latest.status) && !latest.reason
       ? {status:"ready",...latest.room,timing:latest.timing,age:latest.age,physicalOnly:true}:null;
-  const contact=contactView(api,current,()=>ready()?latest.habitat.revision:null,toast,undefined,
+  const liveRevision=op=>ready()?latest.habitat.revision:op==='call'?deferredCallRevision(latest):null;
+  const contact=contactView(api,current,liveRevision,toast,undefined,
     ()=>latest?.status==='deferred'&&latest.reason==='auth'?'auth':latest?.status,()=>history(0),onRemark,entry);
   function sync(){
     if(document.hidden){
@@ -72,7 +74,7 @@ export function together(api, toast, current, onRemark, entry=null, boundary=cre
       if(s.now-h.pairNote.at<2)toast(h.pairNote.text,2300);
       delete h.pairNote;
     }
-    const live=synced(s);
+    const live=matchesScene(s,room);
     if(live && latest.status!=="deciding" && room.habitat.hand===null)
       boundary.optional("seatReceipt",()=>contact.seatReceipt(s,room.habitat.revision));
     boundary.optional("attention",()=>contact.tick());
@@ -98,7 +100,7 @@ export function together(api, toast, current, onRemark, entry=null, boundary=cre
     busy:'正在同步，稍等一下',invalid:'这本书现在不能移动',surface:'换个地方放吧'};
   function place(id,source,dest){
     const {ai,s}=current();
-    if(!ready()||pending||!synced(s)||!ai.moveItem){
+    if(!writable(s)||pending||!ai.moveItem){
       trace.move('blocked',id,source,dest,pending?'busy':'waiting');
       return toast("等书位同步好再移动，暂时没动书");
     }
@@ -108,9 +110,8 @@ export function together(api, toast, current, onRemark, entry=null, boundary=cre
     const {s}=current();
     const stop=(reason,message)=>{trace.move('blocked',id,source,dest,reason);return toast(message);};
     if(pending)return stop('busy','正在放书，稍等一下');
-    const h=latest?.habitat;
-    if(!ready()||s.house.revision!==h.revision||h.layout!==s.house.layout||h.layout<confirmed)
-      return stop('waiting','等书位同步好再移动，暂时没动书');
+    if(!writable(s))return stop('waiting','等书位同步好再移动，暂时没动书');
+    const h=latest.habitat;
     if(s.reading||s.wantBook||s.library.job||s.activities?.flow)
       return stop('busy','先结束手里的动作再放书');
     if(h.hand===id||s.library.loans?.includes(id))return stop('held','这本书正拿在手里');
@@ -142,13 +143,13 @@ export function together(api, toast, current, onRemark, entry=null, boundary=cre
     const detail=trace.facts(current().s);
     toast([detail.health||live.title,detail.schedule||live.stamp,local?context:'按 C 查看诊断'].join(' · '),5200);
   }
-  function synced(s){
-    const f=physical();
+  function matchesScene(s,f){
     return !!s?.house && !!f && f.habitat.revision===s.house.revision &&
       f.habitat.layout===s.house.layout && s.house.layout>=confirmed && !s.house.local && !s.rehearsal &&
       (!f.physicalOnly||f.home.rev===s.house.dwelling?.rev);
   }
-  const writable=s=>ready()&&synced(s);
+  function synced(s){return matchesScene(s,physical());}
+  const writable=s=>ready()&&matchesScene(s,latest);
   function restore(previous,next){
     const {ai}=current();
     if(!ready()||latest.habitat.layout<confirmed||!ai.mergeHome(next,latest,ai.residentPose)) return false;

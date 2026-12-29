@@ -171,18 +171,23 @@ export class WorldOwner<T extends Parts> {
     return { ...this.parts, worldState: { v: 1, world: this.world, receipts: this.receipts } };
   }
 
+  revision(at: number, version: unknown) {
+    return createHash("sha256").update(JSON.stringify([this.epoch, this.world, version, at])).digest("hex");
+  }
+
   frame(at: number, version: unknown, self: WorldState["self"], objects: WorldState["objects"],
       choices: Record<string, string>, last?: WorldState["last"]): WorldState {
     const offers = Object.entries(choices).map(([id,label]) => {
       if (!identifier(id)) throw Error("invalid offer");
       return { id, label };
     });
-    const revision = createHash("sha256").update(JSON.stringify([this.epoch, this.world, version, at])).digest("hex");
+    const revision = this.revision(at, version);
     return { v: 1, world: this.world, at, self, revision, objects, offers, ...(last && {last}) };
   }
 
-  select(request: unknown, now: number, observe: (at: number) => WorldState,
-         prepare: (id: string) => Mutation, persist: () => void) {
+  select<Offer extends WorldObjectRef>(request: unknown, now: number,
+         observe: (at: number) => { revision: string; offers: readonly Offer[] },
+         prepare: (id: string, offer: Offer) => Mutation, persist: () => void) {
     if (!fields(request, ["world","id","at","revision","turn"]) || request.world !== this.world ||
         !hash(request.revision) || !hash(request.turn) || !identifier(request.id) ||
         typeof request.at !== "number" || !Number.isSafeInteger(request.at) || request.at < 0 ||
@@ -193,13 +198,14 @@ export class WorldOwner<T extends Parts> {
     if (at > now || now-at > 90_000) return reject("expired");
     const view = observe(at);
     if (request.revision !== view.revision) return reject("stale");
-    if (!view.offers.some(o => o.id === id)) return reject("unavailable");
+    const offer = view.offers.find(o => o.id === id);
+    if (!offer) return reject("unavailable");
 
     const before = structuredClone(this.parts);
     const prior = this.receipts;
     let mutation: Mutation | undefined;
     try {
-      mutation = prepare(id);
+      mutation = prepare(id, offer);
       if (!stage(mutation.stage)) throw Error("invalid stage");
       this.receipts = [...prior, {turn, id, stage:mutation.stage}].slice(-16);
       persist();

@@ -52,15 +52,6 @@ export interface ProactiveOutboundBrakeDecision {
   recordDeliveryAfterSend?: (adapterMessageId?: string) => void;
 }
 
-export interface CompanionWorldEventTrigger {
-  world: string;
-  channelId?: string;
-  personaId?: string;
-  title: string;
-  note: string;
-  delaySeconds?: number;
-}
-
 export interface CompanionRuntime {
   perceptionFor(id: string): { observe: ContextSink } & ReturnType<ReturnType<typeof responseAccess>["bind"]>;
   readonly inputBatcher: SimpleEmaInputBatcher;
@@ -92,13 +83,8 @@ export interface CompanionRuntime {
   checkProactiveOutboundBrake: (
     req: ProactiveOutboundBrakeRequest,
   ) => ProactiveOutboundBrakeDecision;
-  triggerWorldEvent: (event: CompanionWorldEventTrigger) => {
-    accepted: boolean;
-    scheduleId?: string;
-    reason?: string;
-  };
   start: () => void;
-  dispose: () => void;
+  dispose: () => Promise<void>;
 }
 
 /**
@@ -107,18 +93,19 @@ export interface CompanionRuntime {
  * coordinators, autonomous Activity schedulers, and scoped personal memo stores.
  */
 export function createCompanionRuntime(deps: CompanionRuntimeDeps): CompanionRuntime {
-  const { dataRoot, emaConfig, worldClient, mediaScratchpad } = deps;
-
-  const actors=deps.actors;
+  const { dataRoot, emaConfig, worldClient, mediaScratchpad, actors } = deps;
+  const runtime = { dataRoot, configPath: emaConfig.configPath, worldClient, actors };
+  const lifetime = new AbortController();
+  const { signal } = lifetime;
   const perception=new ContextPerception();
-  const responses=responseAccess((w,p)=>resolveTargetPersona(w,p),emaConfig.personasDir,actors);
+  const responses=responseAccess(resolveTargetPersona,emaConfig.personasDir,actors);
   const batcherDbPath = path.join(emaConfig.world.dataDir, "input-batcher.sqlite");
   const inputBatcher = new SimpleEmaInputBatcher({
     dbPath: batcherDbPath,
     debounceMs: 1200,
     maxWaitMs: 3000,
     deferredAck: true,
-    attention: createInbox((world,preferred)=>resolveTargetPersona(world,preferred),emaConfig.personasDir,actors),
+    attention: createInbox(resolveTargetPersona,emaConfig.personasDir,actors),
   });
 
   const microDreamCoordinators = new Map<string, EmaMicroDreamCoordinator>();
@@ -138,6 +125,7 @@ export function createCompanionRuntime(deps: CompanionRuntimeDeps): CompanionRun
     personaId: string,
     latestCfg: EmaGlobalConfig,
   ): EmaPersonalMemoStore => {
+    signal.throwIfAborted();
     const resolvedDbPath = path.resolve(latestCfg.personasDir, personaId, "personal-memo.sqlite");
     const existing = personalMemoStores.get(personaId);
     if (existing) {
@@ -169,6 +157,7 @@ export function createCompanionRuntime(deps: CompanionRuntimeDeps): CompanionRun
     latestCfg: EmaGlobalConfig,
     options?: { startTimer?: boolean },
   ): EmaActivityScheduler | null => {
+    if (signal.aborted) return null;
     const existing = activitySchedulers.get(personaId);
     const managed=actors?.ownsClock(personaId)===true;
     if (existing && existing.deliveryOnly===managed) {
@@ -185,7 +174,7 @@ export function createCompanionRuntime(deps: CompanionRuntimeDeps): CompanionRun
         personaId,
         personasDir: latestCfg.personasDir,
         globalCfg: latestCfg,
-        runtime: { dataRoot, configPath: emaConfig.configPath, worldClient, actors },
+        runtime, signal,
         onActorWakeupCompleted: id => scheduleMicroDreamAfterBatch(personaId, id, latestCfg),
       });
       if (options?.startTimer) {
@@ -206,6 +195,7 @@ export function createCompanionRuntime(deps: CompanionRuntimeDeps): CompanionRun
     personaId: string,
     latestCfg: EmaGlobalConfig,
   ): EmaMicroDreamCoordinator | null => {
+    if (signal.aborted) return null;
     const existing = microDreamCoordinators.get(personaId);
     if (existing) return existing;
     try {
@@ -214,7 +204,7 @@ export function createCompanionRuntime(deps: CompanionRuntimeDeps): CompanionRun
         personaId,
         personasDir: latestCfg.personasDir,
         globalCfg: latestCfg,
-        runtime: { dataRoot, configPath: emaConfig.configPath, worldClient, actors },
+        runtime,
       });
       microDreamCoordinators.set(personaId, coordinator);
       return coordinator;
@@ -227,10 +217,9 @@ export function createCompanionRuntime(deps: CompanionRuntimeDeps): CompanionRun
     }
   };
 
-  const resolveTargetPersona = (
-    worldId: string,
-    preferredPersonaId?: string,
-  ): { personaId: string; latestCfg: EmaGlobalConfig } | null => {
+  type Target = { personaId: string; latestCfg: EmaGlobalConfig };
+  function resolveTargetPersona(worldId: string, preferredPersonaId?: string): Target | null {
+    if (signal.aborted) return null;
     const latestCfg = loadLatestConfig();
     const validIds = listPersonaIds(latestCfg.personasDir);
     const candidates = [preferredPersonaId, ...worldBindingCandidates(latestCfg, worldId)];
@@ -242,7 +231,16 @@ export function createCompanionRuntime(deps: CompanionRuntimeDeps): CompanionRun
       if (worldId === "qqbot") return null;
     }
     return null;
-  };
+  }
+
+  // The queue owns the lease until the turn settles. Unloading cancels waiters,
+  // not acknowledgements from an already submitted turn.
+  function wake({ personaId, latestCfg }: Target, run: () => Promise<{ actorSessionId: string } | undefined>) {
+    return enqueueCompanionTurn(personaId, async () => {
+      const result = await run();
+      if (result) scheduleMicroDreamAfterBatch(personaId, result.actorSessionId, latestCfg);
+    }, latestCfg.personasDir, signal);
+  }
 
   const deferManager = new EmaChannelDeferManager({
     peekPending: (channelId, world) =>
@@ -250,39 +248,28 @@ export function createCompanionRuntime(deps: CompanionRuntimeDeps): CompanionRun
         ...(world ? { world } : {}),
         partId: channelId,
       }),
-    onExpire: async (entry) => {
-      const preferred =
-        entry.personaId ?? channelLastPersona.get(routeTupleKey(entry.world, entry.channelId));
-      const resolved = resolveTargetPersona(entry.world, preferred);
+    onExpire: async ({ world, channelId, personaId: preferred, seconds, reason }) => {
+      const resolved = resolveTargetPersona(world, preferred ?? channelLastPersona.get(routeTupleKey(world, channelId)));
       if (!resolved) return;
       const { personaId, latestCfg } = resolved;
-      await enqueueCompanionTurn(personaId, async () => {
-        // Re-check inside serialized chain: skip wakeup if real inbound arrived on this exact (world, channel).
-        if (
-          inputBatcher.peekPending({ world: entry.world, partId: entry.channelId }).length > 0
-        ) {
-          return;
-        }
-        const res = await claimedWorld.defer(
-          personaId,
-          {
-            world: entry.world,
-            channelId: entry.channelId,
-            waitedSeconds: entry.seconds,
-            reason: entry.reason,
-          },
-          latestCfg.personasDir,
-          {
-            runtime: { dataRoot, configPath: emaConfig.configPath, worldClient, actors },
-            globalCfg: latestCfg,
-          },
-        );
-        scheduleMicroDreamAfterBatch(personaId, res.actorSessionId, latestCfg);
-      }, latestCfg.personasDir);
+      await wake(resolved, async () => {
+        // While this wake waited for the actor, the same route's input may
+        // already have moved from the pending queue into a batch behind us.
+        if (inputBatcher.hasUnanswered(world, channelId)) return;
+        return claimedWorld.defer(personaId, {
+          world, channelId, waitedSeconds: seconds, reason,
+        }, latestCfg.personasDir, { runtime, globalCfg: latestCfg });
+      });
     },
   });
 
-  const batchSub = inputBatcher.onBatch(async (batch) => {
+  // New arrivals cancel immediately; restored batches enter here too.
+  function acceptRoute(world: string, channel: string, persona: string) {
+    channelLastPersona.set(routeTupleKey(world, channel), persona);
+    deferManager.cancel(channel, world);
+  }
+
+  inputBatcher.onBatch(async (batch) => {
     if (batch.length === 0) return;
     const first = batch[0];
     const preferred =
@@ -296,9 +283,8 @@ export function createCompanionRuntime(deps: CompanionRuntimeDeps): CompanionRun
     }
 
     const { personaId, latestCfg } = resolved;
-    channelLastPersona.set(routeTupleKey(first.world, first.partId), personaId);
-    deferManager.cancel(first.partId, first.world);
-    await enqueueCompanionTurn(personaId, async () => {
+    acceptRoute(first.world, first.partId, personaId);
+    await wake(resolved, async () => {
       inputBatcher.note(batch,"session");
       let enrichedBatch: ReadonlyArray<EmaInput> = batch;
       const worldInst = worldClient?.adapters.get(first.world);
@@ -308,6 +294,7 @@ export function createCompanionRuntime(deps: CompanionRuntimeDeps): CompanionRun
         } catch {
           // Non-fatal: proceed with original batch
         }
+        signal.throwIfAborted();
       }
       // The batcher already selects one actor, world and channel, in timestamp order.
       // Attachments can enrich the observation but do not set the inbound watermark.
@@ -327,21 +314,11 @@ export function createCompanionRuntime(deps: CompanionRuntimeDeps): CompanionRun
         );
       }
 
-      const res = await claimedWorld.inbound(
-        personaId,
-        enrichedBatch,
-        latestCfg.personasDir,
-        {
-          runtime: { dataRoot, configPath: emaConfig.configPath, worldClient, actors },
-          globalCfg: latestCfg,
-          mediaScratchpad,
-          pendingSelfSchedules,
-          perception, responses,
-          inboundStage: stage=>inputBatcher.note(batch,stage),
-        },
-      );
-      scheduleMicroDreamAfterBatch(personaId, res.actorSessionId, latestCfg);
-    }, latestCfg.personasDir);
+      return claimedWorld.inbound(personaId, enrichedBatch, latestCfg.personasDir, {
+        runtime, globalCfg: latestCfg, mediaScratchpad, pendingSelfSchedules, perception, responses,
+        inboundStage: stage=>inputBatcher.note(batch,stage),
+      });
+    });
   });
 
   const dispatchToCompanion = async (
@@ -350,8 +327,7 @@ export function createCompanionRuntime(deps: CompanionRuntimeDeps): CompanionRun
     const resolved = resolveTargetPersona(req.worldId, req.preferredPersonaId);
     if (!resolved) return null;
 
-    channelLastPersona.set(routeTupleKey(req.worldId, req.channelId), resolved.personaId);
-    deferManager.cancel(req.channelId, req.worldId);
+    acceptRoute(req.worldId, req.channelId, resolved.personaId);
 
     const worldInput: EmaInput = {
       id:
@@ -380,6 +356,7 @@ export function createCompanionRuntime(deps: CompanionRuntimeDeps): CompanionRun
   const enrichPendingMessage = async (
     req: EmaWorldMediaEnrichRequest,
   ): Promise<{ updatedInPlace: boolean } | null> => {
+    if (signal.aborted) return null;
     const source = { world: req.worldId, partId: req.channelId, id: req.messageId };
     if (inputBatcher.attachToPending(source, [req.attachment])) {
       return { updatedInPlace: true };
@@ -459,51 +436,6 @@ export function createCompanionRuntime(deps: CompanionRuntimeDeps): CompanionRun
     };
   };
 
-  const triggerWorldEvent = (
-    event: CompanionWorldEventTrigger,
-  ): { accepted: boolean; scheduleId?: string; reason?: string } => {
-    const resolved = resolveTargetPersona(event.world, event.personaId);
-    if (!resolved) {
-      return { accepted: false, reason: "no_bound_persona" };
-    }
-    const scheduler = getOrCreateActivityScheduler(resolved.personaId, resolved.latestCfg, {
-      startTimer: true,
-    });
-    if (!scheduler) {
-      return { accepted: false, reason: "no_scheduler" };
-    }
-    if (scheduler.deliveryOnly) return { accepted: false, reason: "actor_owned" };
-    const status = scheduler.getStatus();
-    const fallbackRoute = status.pinnedRoute || status.lastActiveRoute;
-    const channelId = event.channelId?.trim() || fallbackRoute?.channelId || "";
-    const world = fallbackRoute?.world || event.world.trim();
-    const scope =
-      fallbackRoute && fallbackRoute.channelId === channelId ? fallbackRoute.scope : channelId;
-    if (!world || !channelId || !scope) {
-      return { accepted: false, reason: "no_target_route" };
-    }
-    try {
-      const delayMs = Math.max(60_000, Math.round((event.delaySeconds ?? 60) * 1000));
-      const rec = scheduler.store.createSelfSchedule({
-        personaId: resolved.personaId,
-        world,
-        channelId,
-        scope,
-        kind: "self_activity",
-        fireAtMs: Date.now() + delayMs,
-        note: `[${event.title.trim()}] ${event.note.trim()}`.slice(0, 240),
-        cancelOnUserReply: false,
-      });
-      scheduler.rescheduleForSelfSchedules();
-      return { accepted: true, scheduleId: rec.id };
-    } catch (err) {
-      return {
-        accepted: false,
-        reason: err instanceof Error ? err.message : "schedule_failed",
-      };
-    }
-  };
-
   const start = () => {
     // Replay only after both sides have installed routes and callbacks.
     void inputBatcher.flush().catch(() => {});
@@ -518,34 +450,31 @@ export function createCompanionRuntime(deps: CompanionRuntimeDeps): CompanionRun
     }
   };
 
-  const dispose = () => {
-    batchSub.dispose();
+  function drain<T>(workers: Map<string, T>, close: (worker: T) => void) {
+    for (const worker of workers.values()) {
+      try { close(worker); } catch { /* still release the other actors */ }
+    }
+    workers.clear();
+  }
+
+  const dispose = async () => {
+    lifetime.abort();
     deferManager.dispose();
-    inputBatcher.dispose();
-    for (const coord of microDreamCoordinators.values()) {
-      try {
-        coord.dispose();
-      } catch {
-        // Ignore disposal error
-      }
+    let timer: NodeJS.Timeout | undefined;
+    try {
+      // Drain the current receipt in parallel with the World child's shutdown.
+      const current = inputBatcher.stop();
+      if (current) await Promise.race([current, new Promise<void>(resolve => {
+        timer = setTimeout(resolve, 5000);
+      })]);
+    } finally {
+      clearTimeout(timer);
+      inputBatcher.dispose();
+      channelLastPersona.clear();
+      drain(microDreamCoordinators, worker => worker.dispose());
+      drain(activitySchedulers, worker => worker.dispose());
+      drain(personalMemoStores, entry => entry.store.dispose());
     }
-    microDreamCoordinators.clear();
-    for (const sched of activitySchedulers.values()) {
-      try {
-        sched.dispose();
-      } catch {
-        // Ignore disposal error
-      }
-    }
-    activitySchedulers.clear();
-    for (const entry of personalMemoStores.values()) {
-      try {
-        entry.store.dispose();
-      } catch {
-        // Ignore disposal error
-      }
-    }
-    personalMemoStores.clear();
   };
 
   return {
@@ -568,7 +497,6 @@ export function createCompanionRuntime(deps: CompanionRuntimeDeps): CompanionRun
     dispatchToCompanion,
     enrichPendingMessage,
     checkProactiveOutboundBrake,
-    triggerWorldEvent,
     start,
     dispose,
   };

@@ -94,8 +94,11 @@ export class Scene {
     this.r.shot=what==="browsing"?2:0;
     this.since=Math.floor(now);
   }
-  actions(now) { return device.busy(device.project(this,now*1000)) ? [] : activity.actions(this,now); }
-  question(now) { return activity.question(this,now); }
+  actions(now,homeView) {
+    const medium=homeView ? homeView.device : device.project(this,now*1000);
+    return device.busy(medium) ? [] : activity.actions(this,now,homeView?.available);
+  }
+  question(now,homeView) { return activity.question(this,now,this.actions(now,homeView)); }
 
   // Only the current spread crosses IPC, never a library or a network handle.
   frame(now) {
@@ -105,7 +108,7 @@ export class Scene {
     if (device.busy(medium)) homeView.available=[];
     return {
       media:device.devices(this,medium),phone:device.pocket(this),
-      state:this.checkpoint(), catalogChanged:this.catalogChanged, lost:this.lost, question:this.question(now),
+      state:this.checkpoint(), catalogChanged:this.catalogChanged, lost:this.lost, question:this.question(now,homeView),
       reader:{book:{edition:book.edition,title:book.title,empty:book.empty},cursor:r.cursor,
         clock:r.clock,end:r.end,can_next:r.can_next,spread:r.spread,spanText:r.span()},
       display:{room:r.observe(),habitat:h.public(this),home:homeView,
@@ -126,7 +129,6 @@ export class Scene {
       const plan = {action:"move",to:req.seat};
       h.validate_target(this,plan);
       h.commit(this,plan,now);
-      h.mark(this);
     }
     if (req.kind==="tea") sharedTea(this.dwelling,now);
     this.habitat.revision++;
@@ -151,10 +153,10 @@ export class Scene {
       case "house": return d.studio(this,req,now,key);
       case "medium": return device.handle(this,req,now,input.revision);
       case "perform":
-        if (req.revision!==this.habitat.revision || input.serial!==this.dwelling.rev) throw Error("stale");
+        if (d.stale(this,req.revision,input.serial)) throw Error("stale");
         return activity.perform(this,req,now,key,clock);
       case "respond":
-        if (req.revision!==this.habitat.revision || input.serial!==this.dwelling.rev ||
+        if (d.stale(this,req.revision,input.serial) ||
             !d.responses(this,now,req.rows).includes(req.action)) return reject("stale");
         return {ok:true,execution:d.begin(this,req.action,now,undefined,{origin:"ambient",key})};
       default: throw Error("unknown HD0 operation");

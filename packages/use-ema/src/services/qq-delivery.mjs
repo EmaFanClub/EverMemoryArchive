@@ -1,7 +1,7 @@
 // Neither actor nor browser supplies an address, handle, project or HTTP target.
 // Only an operator-pinned route of the existing active plugin is eligible.
 import {createHash,randomBytes} from "node:crypto";
-import {acknowledgedMessageIds} from "../../../ema/src/cognition/world-posts.ts";
+import {postReceipt} from "../../../ema/src/cognition/world-posts.ts";
 import {accessReady} from "../../../ema/src/world-media.ts";
 
 // Same wire boundary at selection, reservation and post. This is not a
@@ -50,15 +50,10 @@ export async function postOnce(target,grant,text,stamp,now,post){
  const hour=(Math.floor(now/3600)+8)%24;
  if(!target?.pin||!target.channel||grant?.pin!==target.pin||!Number.isSafeInteger(now)||!Number.isSafeInteger(stamp)||now-stamp<0||now-stamp>=30||
     !contactHour(hour,grant.anytime)||!outsideText(text))return {status:"cancelled"};
- try{
-   const res=await post({channelId:target.channel,content:text,proactive:true});
-   if(res?.ok===false&&res.blocked===true)return {status:"cancelled"};
-   if(res?.ok===true&&res.channelId===target.channel){
-     const [id]=acknowledgedMessageIds(res,"qqbot",target.channel,1);
-     if(id)return {status:"sent",id};
-   }
- }catch{/* Losing the reply is not proof of non-delivery. */}
- return {status:"uncertain"};
+ let reply;
+ try{reply=await post({channelId:target.channel,content:text,proactive:true});}
+ catch{/* No reply: the World may still have delivered it. */}
+ return postReceipt(reply,"qqbot",target.channel,{explicit:true});
 }
 // Same grant, receipt and fresh route proof for an embedded caller or the CLI.
 // No request can express a recipient. Grant absence never implies permission.
@@ -88,7 +83,7 @@ export function privateChannel(actor,readGrant,config,request,prepareDelivery){
    // yesterday's device proof. No await between this check and handoff.
    const {proof}=await medium("proof",l.clock());
    const at=l.clock(), now=Math.floor(at);
-   if(!live(at)||!audience()||!accessReady(proof,"message",started,now))return "cancelled";
+   if(!live(at,audience)||!accessReady(proof,"message",started,now))return "cancelled";
    const previous=l.lineAttempt;
    l.outbound.phase="submitting";
    l.lineAttempt=now;
@@ -116,21 +111,25 @@ export function canContact(now,company,lastAttempt,anytime) {
 
 function available(l,at,company) {
   const now=Math.floor(at), ch=l.channel;
-  return !l.closed && ch?.ready() &&
+  return !l.closed && ch &&
     canContact(now,company,l.lineAttempt,ch.anytime) &&
     (ch.anytime || l.departed>0 && now-l.departed>=300 && now-l.departed<86400);
 }
 
+function devices(l,now,company) {
+  // audience checks both the current grant and its route.
+  return !l.delivery && available(l,now,company) && l.channel.audience() ? l.view.media : [];
+}
+
 export function contactOptions(l,now,company) {
-  if (l.delivery || !available(l,now,company) || !l.channel.audience()) return [];
-  return l.view.media.map(via=>({via,label:via==="phone"?"用手机在 QQ 群里说话":"到书桌前用电脑在 QQ 群里说话"}));
+  return devices(l,now,company).map(via=>({via,label:via==="phone"?"用手机在 QQ 群里说话":"到书桌前用电脑在 QQ 群里说话"}));
 }
 
 // The sole alarm is owned by the actor. The token and text never enter
 // resume.json, a World frame, a history entry or a retry queue.
 async function start(send,l,via,text,revision,at,company) {
   const key=l.journal.key, started=Math.floor(at), channel=l.channel;
-  if (!key || !outsideText(text) || !contactOptions(l,at,company).some(o=>o.via===via)) return;
+  if (!key || !outsideText(text) || !devices(l,at,company).includes(via)) return;
   const token=randomBytes(32).toString('hex');
   const medium=(phase,now)=>l.command({op:"medium",revision,req:{via,token,phase}},now);
   const opening=await medium("opening",at);
@@ -139,8 +138,8 @@ async function start(send,l,via,text,revision,at,company) {
   l.journal.safe(l.journal.openDevice,trace);
   l.outbound={key,phase:"opening"};
   const ticket={interrupted:l.turn?.interrupted,at:Math.max(started+1,at+opening.delay/1000),async advance(now,presence) {
-    const live=time=>!ticket.interrupted && l.channel===channel && available(l,time,presence(time)) &&
-      Math.floor(time)>started && Math.floor(time)-started<30;
+    const live=(time,verify=channel.ready)=>!ticket.interrupted && l.channel===channel &&
+      available(l,time,presence(time)) && verify() && Math.floor(time)>started && Math.floor(time)-started<30;
     if (now<ticket.at) return;
     let result="cancelled";
     if (live(now)) {

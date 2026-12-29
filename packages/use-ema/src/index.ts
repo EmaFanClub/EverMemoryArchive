@@ -300,10 +300,11 @@ export class UseEmaPlugin {
         method, ...(body && { headers: { "content-type": "application/json" }, body: JSON.stringify(body) }),
       }));
     const room = new RoomProcess(world, id => pairedRoom(id, actors, this.routes));
+    let closeCompanion: (() => Promise<void>) | undefined;
     let stopping: Promise<void> | undefined;
     const stop = () => stopping ??= (async () => {
       // Penguin can drain effects synchronously: initiate BOTH disconnects before awaiting anything.
-      const closing = [room.dispose(), world.dispose(), actors.dispose()];
+      const closing = [room.dispose(), world.dispose(), actors.dispose(), closeCompanion?.()];
       // Keep the ledgers open for final usage even if a sibling disconnect fails.
       const failed = (await Promise.allSettled(closing)).find(result => result.status === "rejected");
       mounts.dispose();
@@ -343,11 +344,11 @@ export class UseEmaPlugin {
         actors,
         dataRoot, emaConfig, worldClient: world, mediaScratchpad,
       });
+      closeCompanion = companion.dispose;
       actors.onClaim=id=>{
         // A live persona can become managed after an activity timer was cached.
         if (companion.activitySchedulers.has(id)) companion.getOrCreateActivityScheduler(id,emaConfig);
       };
-      mounts.defer(companion.dispose);
       registerHubCognitiveRoutes(world, { companion, senses, actors });
       registerHubMemoryAndMemoRoutes(world, companion);
       registerHubStickerAndSurfRoutes(world, companion);

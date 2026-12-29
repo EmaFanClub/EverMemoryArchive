@@ -1,7 +1,7 @@
 import {planEvidence} from "../../../../packages/ema/src/action-plan.ts";
-import { courseEvidence, reviewTrajectory } from "../../../../packages/ema/src/cognition/trajectory-review.ts";
+import { reviewEffects, reviewResults, reviewTrajectory } from "../../../../packages/ema/src/cognition/trajectory-review.ts";
 import { residentIdentity, residentNode } from "./identity.mjs";
-import {hd0Local,hd0Labels,hd0Catalog,hd0JournalActions as actions,hd0RoomActions,readExecution} from "../../../../packages/ema/src/worlds/hd0-actions.ts";
+import {hd0Local,hd0Labels,hd0JournalActions as actions,hd0RoomActions,readExecution} from "../../../../packages/ema/src/worlds/hd0-actions.ts";
 import {pulseObjects,turnFaults} from "../../../../packages/ema/src/worlds/hd0-view.ts";
 import {spawn} from 'node:child_process';
 import {residentCommand} from './resident.mjs';
@@ -20,7 +20,10 @@ const bit=code([true,false]);
 const book=n=>nat(n,10),hand=nullable(book);
 const place=code(Object.keys(placeLabel));
 const zone=code(['shelf','night','table','tray','sofa']);
-const act=code(actions), actionIds=new Set(actions);
+const act=code(actions), result=code(reviewResults), effect=code(reviewEffects);
+const catalog=Object.keys(hd0Labels),local=hd0Local.map(d=>d.id);
+const touch=['hug','pat','kiss'];
+const skills=list(code([...local,...touch]),25);
 const num=nullable(nat),epoch=x=>nat(x,4102444800),time=nullable(epoch);
 const fault=nullable(code(turnFaults));
 const where=x=>({at:place(x.at),hand:hand(x.hand),revision:nat(x.revision),page:num(x.page),
@@ -33,61 +36,59 @@ const sense=x=>({
   ...(x.contact!=null?{contact:code(['beside','near','voice','arrival','room'])(x.contact)}:{}),at:place(x.at),hand:hand(x.hand),near:list(near,11)(x.near),
   ...(x.ambient?.length?{ambient:list(v=>({object:code(pulseObjects)(v.object),count:nat(v.count,15),...(v.via?.length?{via:list(code(['delivery','concern','experience']),3)(v.via)}:{})}),4)(x.ambient)}:{}),
   changes:list(change,28)(x.changes),actions:list(act,64)(x.actions),
-  ...(x.skills?.length?{skills:list(code([...hd0Local.map(d=>d.id),"pat","kiss","hug"]),25)(x.skills)}:{}),
+  ...(x.skills?.length?{skills:skills(x.skills)}:{}),
   items:nat(x.items),lines:nat(x.lines),previous:bit(x.previous),page:num(x.page),row:num(x.row)});
 const recall=x=>({kind:code(['wish','reading','desk'])(x.kind),book:hand(x.book),at:nullable(place)(x.at),
   page:num(x.page),row:num(x.row),
   follow:nullable(code(['changed','released','resumed','not_resumed','no_link']))(x.follow)});
 const plan=x=>({
-  ...(x.skill!=null?{skill:code(hd0Local.map(d=>d.id))(x.skill)}:{}),
-  ...(x.touch!=null?{touch:code(['hug','pat','kiss'])(x.touch)}:{}),
+  ...(x.skill!=null?{skill:code(local)(x.skill)}:{}),
+  ...(x.touch!=null?{touch:code(touch)(x.touch)}:{}),
   ...(x.wantsSpeech===true?{wantsSpeech:true}:{}),
   ...(x.focus!=null?{focus:code(['glance','listen','stay'])(x.focus)}:{}),action:nullable(act)(x.action),to:nullable(place)(x.to),book:hand(x.book),
   item:nullable(i=>nat(i,4))(x.item),seconds:nullable(s=>nat(s,43200))(x.seconds??null),untilEnd:bit(x.untilEnd)});
 const review=x=>({
-  events:list(e=>({source:code(['hd0','life','home','room'])(e.source),action:code(Object.keys(hd0Labels))(e.action),
+  events:list(e=>({source:code(['hd0','life','home','room'])(e.source),action:code(catalog)(e.action),
     status:code(['applied','page_end','last_line','completed','failed','cancelled','rejected','unconfirmed'])(e.status),
     at:epoch(e.at),turn:num(e.turn),used:bit(e.used)}),4)(x.events),
   feeling:bit(x.feeling),wish:bit(x.wish),prior:num(x.prior),
-  effect:nullable(code(['offered','echo','release']))(x.effect),wishes:list(n=>nat(n),3)(x.wishes)
+  effect:nullable(effect)(x.effect),wishes:list(n=>nat(n),3)(x.wishes)
 });
 const sources=list(code(['weather','person','object','memory']),4);
 const weave=x=>({change:code(['created','forgotten','kept','none','ignored'])(x.change),
   id:nullable(n=>nat(n))(x.id),kinds:sources(x.kinds),
   recalled:list(v=>({id:nat(v.id),depth:code([1,2])(v.depth),via:sources(v.via)}),2)(x.recalled)});
-function course(c){
+const device=code(["phone","computer"]);
+// Earlier rows kept the device steps in course.medium and the delivery on
+// course itself. An outside contact can have a receipt but no device trace.
+function outbound(m,report=m){
+  const out=m?{via:device(m.via),started:epoch(m.started)}:{};
+  if(m?.taken!=null&&epoch(m.taken)>out.started)out.taken=m.taken;
+  if(m?.opened!=null&&epoch(m.opened)>out.taken)out.opened=m.opened;
+  if(report.reported!=null)out.reported=epoch(report.reported);
+  if(report.delivery)out.delivery=code(["cancelled","sent","uncertain"])(report.delivery);
+  return out;
+}
+function legacyCourse(row,c){
   const d={change:code(["none","offered","formed","replaced","attempt","dropped","wait","unavailable"])(c.change),
     company:code(["present","occupied","away","near","unknown"])(c.company),opening:bit(c.opening)};
   for(const k of ["source","ref","duration","delay"])if(c[k]!=null)d[k]=nat(c[k]);
   if(c.goal)d.goal=code(["formed","dropped","chosen","possible","blocked"])(c.goal);
   if(c.channel)d.channel=code(["outside","voice","motion"])(c.channel);
-  const device=code(["phone","computer"]);
   if(c.media)d.media=list(device,2)(c.media);
+  const out=outbound(c.medium,c);
   if(c.medium){
-    const m=c.medium;
-    check(d.channel==="outside"&&d.media?.includes(m.via));
-    d.medium={via:device(m.via),started:epoch(m.started),travel:bit(m.travel),
-      attention:code(["foreground","alongside"])(m.attention)};
-    if(m.taken!=null&&epoch(m.taken)>m.started)d.medium.taken=m.taken;
-    if(m.opened!=null&&epoch(m.opened)>d.medium.taken)d.medium.opened=m.opened;
+    check(d.channel==="outside"&&d.media?.includes(out.via));
+    out.travel=bit(c.medium.travel);
+    out.attention=code(["foreground","alongside"])(c.medium.attention);
   }
-  if(c.reported!=null)d.reported=epoch(c.reported);
-  if(c.delivery)d.delivery=code(["cancelled","sent","uncertain"])(c.delivery);
-  return d;
-}
-// Receipt facts only. Never forward the device ticket, text or destination.
-function outbound(x) {
-  const row={via:code(["phone","computer"])(x.via),started:epoch(x.started)};
-  if(x.taken!=null && epoch(x.taken)>row.started)row.taken=x.taken;
-  if(x.opened!=null && epoch(x.opened)>row.taken)row.opened=x.opened;
-  if(x.reported!=null)row.reported=epoch(x.reported);
-  if(x.delivery)row.delivery=code(["cancelled","sent","uncertain"])(x.delivery);
-  return row;
+  // A proposed channel alone is not an attempt. Older attempts can have
+  // neither a device trace nor a delivery acknowledgement.
+  if(d.channel==="outside"&&(d.change==="attempt"||out.via||out.delivery))row.outbound??=out;
+  row.course=d;
 }
 function round(x){
   const row={
-    ...(x.outbound?{outbound:outbound(x.outbound)}:{}),
-    ...(x.course?{course:course(x.course)}:{}),
     ...(x.included?.includes("shared")&&x.shared?{shared:list(v=>({ref:nat(v.ref),
        state:code(["offered","accepted","deferred","unclear","declined","withdrawn"])(v.state),
        period:code(["past","before","during"])(v.period)}),3)(x.shared)}:{}),
@@ -103,6 +104,8 @@ function round(x){
     before:where(x.before),sense:nullable(sense)(x.sense),recall:list(recall,5)(x.recall),
     plan:nullable(plan)(x.plan),after:nullable(where)(x.after),reason:fault(x.reason)
   };
+  if(x.outbound)row.outbound=outbound(x.outbound);
+  if(x.course)legacyCourse(row,x.course);
   if(x.execution!=null){
     row.execution=readExecution(x.execution,row.plan?.action,row.start,row.end);
     check(row.execution);
@@ -129,11 +132,9 @@ export function readLongReview(batch,days,now=Math.floor(Date.now()/1000)){
     check(Math.abs(epoch(batch.at)-now)<180&&Array.isArray(batch.rows)&&batch.rows.length<=135000);
     const scope={actor:residentIdentity.id,space:"studio:chat"};
     const facts=batch.rows.map(f=>{
-      const evidence=courseEvidence(f?.course,f?.turn,actionIds);
       check(f&&nat(f.turn)>0&&epoch(f.at)>0);
-      const row={turn:f.turn,at:f.at,action:act(f.action),
-        result:code(["applied","started","completed","failed","cancelled","unconfirmed"])(f.result)};
-      if(evidence)row.course=evidence;
+      const row={turn:f.turn,at:f.at,action:act(f.action),result:result(f.result)};
+      if(f.course)row.course=f.course;
       if(f.feeling===true){
         row.feeling=true;
         if(Array.isArray(f.considered))row.considered=f.considered.filter(id=>typeof id==="string"&&Object.hasOwn(hd0Labels,id)).slice(0,4);
@@ -143,15 +144,15 @@ export function readLongReview(batch,days,now=Math.floor(Date.now()/1000)){
         row.situation=f.situation;
       if(Array.isArray(f.menu))row.menu=list(act,64)(f.menu);
       if(f.ref!=null){
-        row.ref=nat(f.ref);row.effect=code(["offered","echo","release"])(f.effect);
-
+        row.ref=nat(f.ref);row.effect=effect(f.effect);
       }
       return row;
     });
-    for(const f of list(v=>v,135000)(batch.encounters??[])){
-      const evidence=courseEvidence(f?.course,f?.turn,actionIds);
-      if(evidence)facts.push({turn:nat(f.turn),at:epoch(f.at),action:"attention",
-        result:"unconfirmed",encounter:true,course:evidence});
+    const encounters=batch.encounters??[];
+    check(Array.isArray(encounters)&&encounters.length<=135000);
+    for(const f of encounters){
+      if(f?.course)facts.push({turn:nat(f.turn),at:epoch(f.at),action:"attention",
+        result:"unconfirmed",encounter:true,course:f.course});
     }
     const observations=list(o=>{
       const note={turn:nat(o.turn)};
@@ -164,11 +165,11 @@ export function readLongReview(batch,days,now=Math.floor(Date.now()/1000)){
       return note;
     },8000)(batch.observations??[]);
     const studio=list(f=>({turn:nat(f.turn),at:epoch(f.at),action:"studio_os",result:"unconfirmed"}),800)(batch.studio??[]);
-    const sources=[{...scope,world:"hd0",catalog:[...actions,...hd0Catalog.map(d=>d.id)],facts,observations}];
+    const sources=[{...scope,world:"hd0",catalog,activityActions:actions,facts,observations}];
     if(studio.length)sources.push({...scope,world:"studio",catalog:[],facts:studio,
       observations:observations.map(({turn,topic})=>({turn,topic}))});
     const report=reviewTrajectory(sources,
-      {...scope,now:batch.at,days:Math.min(days,batch.days),timeZone:"Asia/Shanghai"});
+      {...scope,now:batch.at,days,timeZone:"Asia/Shanghai"});
     report.links.sort((a,b)=>Number(b.yesterday)-Number(a.yesterday)||Number(b.kind==="contrast")-Number(a.kind==="contrast"));
     report.gaps.sort((a,b)=>Number(b.kind==="unlisted")-Number(a.kind==="unlisted"));
     const start=Math.floor((batch.at+28800)/86400)*86400-28800-(days-1)*86400;

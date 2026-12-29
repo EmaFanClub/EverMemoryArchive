@@ -48,15 +48,15 @@ test("world receipts are atomic, bounded and scoped to one store",()=>{
   for(const id of ["__proto__","constructor","world id"]) assert.throws(()=>new WorldOwner(id,{rows:{}}));
 });
 
-async function scene(t) {
+async function open(t,options={fetch:async()=>{throw Error("offline");}}) {
   let l;
   t.after(()=>l?.close());
-  l=await fixture({fetch:async()=>{throw Error("offline");}});
-  return l.body;
+  l=await fixture(options);
+  return l;
 }
 
 test("HD0 reports the applied revision even when the reading tool says started",async t=>{
-  const w=await scene(t);
+  const {body:w}=await open(t);
   const move=select(await w.execute({op:"view"},stamp),"move.desk",1);
   const chosen=await w.execute({op:"select",req:move},stamp);
   assert.deepEqual(chosen.execution,{action:"move",stage:"applied",at:stamp,revision:w.habitat.revision});
@@ -80,7 +80,12 @@ test("HD0 reports the applied revision even when the reading tool says started",
 });
 
 test("HD0 reports only the live lease; completion and cancellation belong to the original action",async t=>{
-  const w=await scene(t);
+  const {body:w}=await open(t);
+  function finished(key,status,at) {
+    const {last}=w.dwelling;
+    assert.deepEqual([last.key,last.status],[key,status]);
+    assert.deepEqual(w.frame(at).events,[last]);
+  }
   const house=(skill,key,now)=>w.execute({op:"house",key,req:{op:"house",skill,client:randomUUID(),
     revision:w.habitat.revision,serial:w.dwelling.rev}},now);
   const started=await house("brew",1,stamp+.5);
@@ -89,18 +94,16 @@ test("HD0 reports only the live lease; completion and cancellation belong to the
   assert(!rejected.ok && !rejected.execution);
   const stop=await house("break_activity",3,stamp+2);
   assert(stop.ok && !stop.execution);
-  assert.deepEqual([w.dwelling.last.key,w.dwelling.last.status],[1,"cancelled"]);
-  assert.deepEqual(w.frame(stamp+2).events,[w.dwelling.last]);
+  finished(1,"cancelled",stamp+2);
   const reply=await w.execute({op:"respond",key:4,serial:w.dwelling.rev,
     req:{action:"lamp_off",revision:w.habitat.revision,rows:[{object:"lamp",field:"level"}]}},stamp+3);
   assert.deepEqual(reply.execution,{action:"lamp_off",stage:"started",start:stamp+3,until:w.dwelling.current.end});
   assert.equal(w.dwelling.last.key,1);
   w.advance(reply.execution.until,0);
-  assert.deepEqual([w.dwelling.last.key,w.dwelling.last.status],[4,"completed"]);
-  assert.deepEqual(w.frame(reply.execution.until).events,[w.dwelling.last]);
+  finished(4,"completed",reply.execution.until);
 });
 
-test("conversation, scene edits and scheduled actions commit against one revision",async()=>{
+test("conversation, scene edits and scheduled actions commit against one revision",async t=>{
   let now=stamp,l=await fixture({now,clock:()=>now});
   const reopen=async at=>{
     await l.close();
@@ -150,12 +153,11 @@ test("conversation, scene edits and scheduled actions commit against one revisio
     assert(!l.dwelling.current);
     l.advance_world(now=stamp+78,1);
     assert.deepEqual(d.cups(l.dwelling),[0,150]);
-    const move=select((await view(79)),"move.desk",7),checkpoint=l.body.checkpoint;
+    const move=select(await view(79),"move.desk",7);
     const snapshot=()=>structuredClone([l.habitat,l.since,l.history,readFileSync(l.store)]);
     const saved=snapshot();
-    l.body.checkpoint=()=>{l.body.checkpoint=checkpoint;throw Error("full")};
-    try { assert.equal((await choose(move,80)).reason,"failed"); }
-    finally { l.body.checkpoint=checkpoint; }
+    t.mock.method(l.body,"checkpoint",()=>{throw Error("full")},{times:1});
+    assert.equal((await choose(move,80)).reason,"failed");
     assert.deepEqual(snapshot(),saved);
     assert.equal((await choose(move,81)).stage,"completed");
     assert.equal((await choose(select((await view(82)),"read",8),83)).stage,"started");
@@ -170,69 +172,69 @@ test("conversation, scene edits and scheduled actions commit against one revisio
   } finally { await l.close(); }
 });
 
-test("a device reserves the resident across Room, Studio and the timer, not the visitor's hands",async()=>{
-  const l=await fixture({now:stamp});
-  const at=stamp+1, {revision}=l.habitat, serial=l.dwelling.rev, client=randomUUID();
-  const medium=phase=>l.interact({op:"medium",selection:{via:"phone",phase,token:"a".repeat(64),
-    route:"f".repeat(64),since:1}},at+(phase==="active"?2:0));
-  try {
-    const before=await l.interact({op:"view"},stamp);
-    assert.ok(l.view.display.home.available.includes("shower"));
-    const rows=[{object:"lamp",field:"level"}];
-    assert.ok(d.responses(l,at,rows).includes("lamp_off"));
-    assert.ok((await medium("opening")).ok);
-    assert.deepEqual(l.view.display.home.available,[]);
-    assert.deepEqual(l.view.question.offers,[]);
-    assert.deepEqual(l.view.media,[]);
-    assert.equal((await l.interact({op:"house",skill:"shower",client,revision,serial},at)).reason,"busy");
-    assert.equal((await l.interact({op:"seat",seat:"sofaInner",kind:"tea",client,revision},at)).reason,"busy");
-    assert.equal((await l.command({op:"respond",serial,req:{action:"lamp_off",revision,rows}},at)).reason,"busy");
-    await assert.rejects(l.command({op:"perform",serial,req:{action:"move",to:"desk",revision}},at),/not offered/);
-    assert.equal((await l.interact({op:"select",selection:select(before,"brew",1)},at)).ok,false);
-    assert.equal(l.habitat.revision,revision);
-    assert.equal(l.dwelling.current,null);
-    assert.ok(l.view.display.home.visitor.includes("brew"));
-    assert.ok((await l.interact({op:"serve",skill:"brew",client,revision,serial},at)).ok);
-    assert.ok((await medium("active")).ok);
-    assert.deepEqual(l.view.display.home.available,[]);
-    assert.ok(l.body.frame(at+33).display.home.available.includes("shower"));
+function medium(via,phase,token="a") {
+  return {op:"medium",selection:{via,phase,token:token.repeat(64),route:"f".repeat(64),since:1}};
+}
 
-    // A bedside response is a bounded phone gesture, not a second lease.
-    const bed=at+34;
-    d.begin(l.body,"sleep",bed);
-    l.glance={begin:bed*1000,until:(bed+8)*1000,posted:0};
-    const stop={op:"house",skill:"break_activity",client,revision:l.habitat.revision,serial:l.dwelling.rev};
-    assert.equal((await l.interact(stop,bed+1)).reason,"busy");
-    assert.equal(l.dwelling.current.id,"sleep");
-    assert.ok((await l.interact(stop,bed+8)).ok);
-  } finally {await l.close();}
+test("a device reserves the resident across Room, Studio and the timer, not the visitor's hands",async t=>{
+  const l=await open(t,{now:stamp});
+  const at=stamp+1, {revision}=l.habitat, serial=l.dwelling.rev, client=randomUUID();
+  const before=await l.interact({op:"view"},stamp);
+  assert.ok(l.view.display.home.available.includes("shower"));
+  const rows=[{object:"lamp",field:"level"}];
+  assert.ok(d.responses(l,at,rows).includes("lamp_off"));
+  assert.ok((await l.interact(medium("phone","opening"),at)).ok);
+  assert.deepEqual(l.view.display.home.available,[]);
+  assert.deepEqual(l.view.question.offers,[]);
+  assert.deepEqual(l.view.media,[]);
+  assert.equal((await l.interact({op:"house",skill:"shower",client,revision,serial},at)).reason,"busy");
+  assert.equal((await l.interact({op:"seat",seat:"sofaInner",kind:"tea",client,revision},at)).reason,"busy");
+  assert.equal((await l.command({op:"respond",serial,req:{action:"lamp_off",revision,rows}},at)).reason,"busy");
+  await assert.rejects(l.command({op:"perform",serial,req:{action:"move",to:"desk",revision}},at),/not offered/);
+  assert.equal((await l.interact({op:"select",selection:select(before,"brew",1)},at)).ok,false);
+  assert.equal(l.habitat.revision,revision);
+  assert.equal(l.dwelling.current,null);
+  assert.ok(l.view.display.home.visitor.includes("brew"));
+  assert.ok((await l.interact({op:"serve",skill:"brew",client,revision,serial},at)).ok);
+  assert.ok((await l.interact(medium("phone","active"),at+2)).ok);
+  assert.deepEqual(l.view.display.home.available,[]);
+  assert.ok(l.body.frame(at+33).display.home.available.includes("shower"));
+
+  // A bedside response is a bounded phone gesture, not a second lease.
+  const bed=at+34;
+  d.begin(l.body,"sleep",bed);
+  l.glance={begin:bed*1000,until:(bed+8)*1000,posted:0};
+  const stop={op:"house",skill:"break_activity",client,revision:l.habitat.revision,serial:l.dwelling.rev};
+  assert.equal((await l.interact(stop,bed+1)).reason,"busy");
+  assert.equal(l.dwelling.current.id,"sleep");
+  assert.ok((await l.interact(stop,bed+8)).ok);
 });
 
-test("the device handoff precedes display and does not survive a new action or restart",async()=>{
-  let now=stamp;
+test("the device handoff precedes display and does not survive a new action or restart",async t=>{
+  let now=stamp,b;
+  t.after(()=>b?.close());
   const l=await fixture({now,clock:()=>now});
-  const phone=(via,phase,t,token="a")=>l.interact({op:"medium",selection:{via,phase,token:token.repeat(64),
-    route:"f".repeat(64),since:1}},now=stamp+t);
+  const deviceStep=(via,phase,elapsed,token)=>l.interact(medium(via,phase,token),now=stamp+elapsed);
   try {
     l.publish=()=>true;
     l.next=stamp+900;
     const before=await l.interact({op:"view"},stamp+86);
-    assert((await phone("phone","opening",87)).ok);
+    assert((await deviceStep("phone","opening",87)).ok);
     const held=await l.interact({op:"view"},stamp+88);
     assert.deepEqual(held.offers,[]);
     assert.match(JSON.stringify(held),/正在打开 QQ/);
     assert(!JSON.stringify(held).includes("private draft"));
     assert(!(await l.interact({op:"select",selection:select(before,"brew",87)},stamp+89)).ok);
-    assert(!(await phone("phone","opening",89)).ok);
-    assert(!(await phone("phone","active",88)).ok);
-    assert.equal((await phone("phone","active",92)).device.phase,"active");
-    assert.equal((await phone("phone","posted",93)).device.phase,"posted");
+    assert(!(await deviceStep("phone","opening",89)).ok);
+    assert(!(await deviceStep("phone","active",88)).ok);
+    assert.equal((await deviceStep("phone","active",92)).device.phase,"active");
+    assert.equal((await deviceStep("phone","posted",93)).device.phase,"posted");
     assert.equal(l.habitat.at,"sofaWindow");
-    assert.equal((await phone("computer","opening",95,"b")).delay,3000);
-    assert(!(await phone("computer","active",96,"b")).ok);
-    assert((await phone("computer","active",99,"b")).ok && l.habitat.at==="desk");
-    assert(!(await phone("computer","posted",100)).ok);
-    assert((await phone("computer","posted",101,"b")).ok);
+    assert.equal((await deviceStep("computer","opening",95,"b")).delay,3000);
+    assert(!(await deviceStep("computer","active",96,"b")).ok);
+    assert((await deviceStep("computer","active",99,"b")).ok && l.habitat.at==="desk");
+    assert(!(await deviceStep("computer","posted",100)).ok);
+    assert((await deviceStep("computer","posted",101,"b")).ok);
     const device=read(l.out).home.device;
     assert.deepEqual(Object.keys(device).sort(),["begin","phase","until","via","world"]);
     assert.equal(device.via,"computer");
@@ -254,25 +256,23 @@ test("the device handoff precedes display and does not survive a new action or r
     assert.equal(deviceView(l,now*1000),undefined);
     l.advance_world(now+=4,4);
     assert.equal(l.dwelling.lamp,1);
-    assert((await phone("phone","opening",130,"c")).ok);
+    assert((await deviceStep("phone","opening",130,"c")).ok);
     l.habitat.revision++;
-    assert(!(await phone("phone","active",132,"c")).ok);
+    assert(!(await deviceStep("phone","active",132,"c")).ok);
     assert(!l.contact.client && l.next===stamp+900);
   } finally { await l.close(); }
-  const b=await fixture({home:l.home,now:stamp+134});
-  try {
-    assert.equal(b.habitat.at,"desk");
-    assert(!deviceView(b,(stamp+135)*1000));
-    assert.equal(devices.pocket(b),"pocket");
-    assert.deepEqual(devices.inventory(b,["rest"]).free,["touch","screen"]);
-    b.habitat.hand=0;
-    assert.deepEqual(devices.devices(b),["phone"]);
-    b.habitat.hand=null;
-    d.begin(b.body,"shower",stamp+140,240);
-    assert.equal(devices.pocket(b),"dry");
-    assert.deepEqual(devices.inventory(b,["rest"]).free,[]);
-    assert.deepEqual(devices.devices(b),[]);
-    b.advance_world(stamp+380,0);
-    assert.equal(devices.pocket(b),"pocket");
-  } finally { await b.close(); }
+  b=await fixture({home:l.home,now:stamp+134});
+  assert.equal(b.habitat.at,"desk");
+  assert(!deviceView(b,(stamp+135)*1000));
+  assert.equal(devices.pocket(b),"pocket");
+  assert.deepEqual(devices.inventory(b,["rest"]).free,["touch","screen"]);
+  b.habitat.hand=0;
+  assert.deepEqual(devices.devices(b),["phone"]);
+  b.habitat.hand=null;
+  d.begin(b.body,"shower",stamp+140,240);
+  assert.equal(devices.pocket(b),"dry");
+  assert.deepEqual(devices.inventory(b,["rest"]).free,[]);
+  assert.deepEqual(devices.devices(b),[]);
+  b.advance_world(stamp+380,0);
+  assert.equal(devices.pocket(b),"pocket");
 });

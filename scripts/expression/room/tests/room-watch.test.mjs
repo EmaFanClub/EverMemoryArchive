@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {setImmediate as flush} from 'node:timers/promises';
 import {readFrame,residentCommand,physicalFrame} from '../server/resident.mjs';
 import {arrivals} from '../server/room-arrival.mjs';
 import {createTrace,stamp} from '../client/room-log.mjs';
@@ -8,7 +9,6 @@ import * as ai from '../scene/entry.mjs';
 
 const habitat=()=>({v:1,at:'sofaWindow',hand:null,version:null,page:null,revision:1,layout:0,
   bins:{tray:[],table:[10,9,8],night:[2],sofa:[]},vase:false});
-const h=habitat();
 const idle=()=>({status:'ready',activity:'resting',age:0,seq:20,auth:false,habitat:habitat(),
   timing:{at:1797581950,since:1797573934,next:1797581956,untilEnd:false}});
 const failure=()=>({status:'deferred',activity:null,reference:{activity:'resting',habitat:habitat()},age:3,
@@ -50,7 +50,7 @@ test('observed timeout is not an extra rest decision; countdown uses producer ti
   assert.equal(trace.facts().code,'ready');
 });
 test('shelf and reader: compare official vs staged, not a claim of awareness; stale masks positions',()=>{
-  const trace=createTrace(), frame=idle(), player={house:{layout:0,revision:1},library:{bins:h.bins,loans:[null,null]}};
+  const trace=createTrace(), frame=idle(), player={house:{layout:0,revision:1},library:{bins:habitat().bins,loans:[null,null]}};
   trace.receive(project(frame));
   assert.deepEqual(trace.book(player,2),['床头柜','床头柜','不在可见范围']);
   frame.habitat.bins.night=[];frame.habitat.bins.sofa=[2];frame.habitat.layout++;
@@ -64,33 +64,66 @@ test('shelf and reader: compare official vs staged, not a claim of awareness; st
   trace.clear();assert.equal(trace.events().length,0);
   assert(!trace.report(player,2).includes('床头柜'));
 });
-test('cold open during a failed decision restores last reported seat, never grants write access',async()=>{
-  const old=[globalThis.document,globalThis.addEventListener,globalThis.performance];
-  const s=ai.initial();ai.liveStage(s);
-  const key=Symbol.for('HD0.shared.books'), listeners={},sent=[],notes=[];
-  const add=(k,f)=>{listeners[k]=f;};
-  try{
-    globalThis.performance={now:()=>12345};
-    globalThis.document={hidden:false,querySelector:()=>({}),addEventListener:add};
-    globalThis.addEventListener=add;
-    const view=together(async(name,p)=>{sent.push([name,p.op]);return project(failure());},m=>notes.push(m),()=>({s,ai}));
-    await new Promise(r=>setImmediate(r));view.tick();view.info();
-    assert.match(notes[0],/timeout.*16:25/);
-    assert.equal(s.places.roles[1].seat,'sofa');
-    await globalThis[key](2,'night','sofa');
-    assert.match(notes.at(-1),/暂时没动书/);
-    assert.deepEqual(sent,[['resident','read']]);
-    listeners.pagehide();
-  }finally{
-    delete globalThis[key];
-    for(const [i,k] of ['document','addEventListener','performance'].entries()){
-      if(old[i]===undefined)delete globalThis[k];else globalThis[k]=old[i];
+async function openWatch(t,frame,entry) {
+  const books=Symbol.for('HD0.shared.books'),listeners={},sent=[],notes=[],label={},contacts=[];
+  const old=['document','addEventListener','performance',books].map(k=>[k,globalThis[k]]);
+  t.after(()=>{
+    for(const [k,v] of old) {
+      if(v===undefined)delete globalThis[k];else globalThis[k]=v;
     }
-  }
+  });
+  const s=ai.initial();
+  ai.liveStage(s);
+  let clock=12000;
+  const add=(k,f)=>{listeners[k]=f;};
+  globalThis.performance={now:()=>clock};
+  globalThis.addEventListener=add;
+  globalThis.document={hidden:false,querySelector:q=>q==='header .id small'?label:{},addEventListener:add};
+  const view=together(async(name,p)=>{
+    sent.push([name,p.op]);
+    if(name==='contact')contacts.push(p);
+    return name==='room-arrival'?{ok:true}:frame;
+  },m=>notes.push(m),()=>({s,ai}),null,entry);
+  const tick=ms=>{clock+=ms;view.tick();};
+  await flush();
+  tick(0);
+  const checkReadOnly=async()=>{
+    assert.equal(s.places.roles[1].seat,'sofa');
+    await globalThis[books](2,'night','sofa');
+    assert.match(notes.at(-1),/暂时没动书/);
+  };
+  return {s,view,sent,notes,label,tick,checkReadOnly,contacts,close:listeners.pagehide};
+}
+test('cold open during a failed decision restores last reported seat, never grants write access',async t=>{
+  const {view,notes,sent,checkReadOnly,close}=await openWatch(t,project(failure()));
+  view.info();
+  assert.match(notes[0],/timeout.*16:25/);
+  await checkReadOnly();
+  assert.deepEqual(sent,[['resident','read']]);
+  close();
 });
 
 const monitored=()=>({...failure(),home:{v:1,rev:9,active:null,available:[],
   state:[0,0,0,0,2,0],plants:[[0,87],[5,3],[80,50],[15,31]]}});
+test('a deliberate call during timer backoff sends only voice with the live revision',async t=>{
+  const f=project(monitored());
+  const {s,view,contacts,close}=await openWatch(t,f);
+  const room=f.room;
+  delete f.room;
+  await view.contact.call(); // a reference is not a live room
+  f.room=room;
+  f.status='deciding';
+  await view.contact.call();
+  f.status='deferred';
+  f.timing.fault='budget_limit';
+  await view.contact.call();
+  assert.deepEqual(contacts,[]);
+  f.timing.fault='timeout';
+  await view.contact.call();
+  assert.deepEqual(contacts,[{op:'call',revision:1,cue:'voice',confirm:true}]);
+  assert(!view.writable(s));
+  close();
+});
 test('a fresh observed room survives a transient planner failure without upgrading the planner',()=>{
   const raw=monitored();
   raw.home.memo='private';
@@ -145,41 +178,30 @@ test('a matching seat grant survives planner backoff but not a stale or occupied
   now=56000;
   assert(!gate.consume(receipt,later));
 });
-test('a physical-only observer can talk against the live scene but does not announce a visit or submit a book move',async()=>{
-  const old=[globalThis.document,globalThis.addEventListener,globalThis.performance];
-  const s=ai.initial();ai.liveStage(s);
-  const key=Symbol.for('HD0.shared.books'),listeners={},sent=[],notes=[],label={};
-  const add=(k,f)=>{listeners[k]=f;};
-  let clock=12000;
-  try{
-    globalThis.performance={now:()=>clock};
-    globalThis.document={hidden:false,querySelector:q=>q==='header .id small'?label:{},addEventListener:add};
-    globalThis.addEventListener=add;
-    const f=project(monitored());
-    const view=together(async(name,p)=>{sent.push([name,p.op]);return name==='room-arrival'?{ok:true}:f;},m=>notes.push(m),()=>({s,ai}),null,
-      {claim(){sent.push(['unexpected visit']);return true;},busy:()=>false});
-    await new Promise(r=>setImmediate(r));view.tick();
-    clock+=6100;view.tick();await new Promise(r=>setImmediate(r));
-    assert(view.synced(s));assert(!view.writable(s));
-    assert.equal(s.house.dwelling.rev,9);assert.equal(s.places.roles[1].seat,'sofa');
-    assert.match(label.textContent,/房间已同步.*自主决定超时/);
-    const trace=createTrace();trace.receive(f);
-    assert.match(trace.facts(s).sync,/已同步/);assert.match(trace.facts(s).health,/timeout/);
-    assert.doesNotMatch(trace.facts(s).formal,/上次状态/);
-    await globalThis[key](2,'night','sofa');assert.match(notes.at(-1),/暂时没动书/);
-    assert(sent.length>0&&sent.every(([name,op])=>name==='resident'&&op==='read'));
-    s.house.pair={id:'invite',kind:'read',phase:'joined'};
-    s.house.arrival={id:'invite',kind:'read',seat:'sofaInner',revision:1};
-    f.status='deciding';clock+=220;view.tick();
-    assert(s.house.arrival);
-    f.status='deferred';clock+=220;view.tick();await new Promise(r=>setImmediate(r));
-    assert.equal(sent.filter(([name])=>name==='room-arrival').length,1);
-    assert(s.house.pair.confirmed&&!s.house.arrival);
-    listeners.pagehide();assert(!view.synced(s));
-  }finally{
-    delete globalThis[key];
-    for(const [i,k] of ['document','addEventListener','performance'].entries()){
-      if(old[i]===undefined)delete globalThis[k];else globalThis[k]=old[i];
-    }
-  }
+test('a physical-only observer can talk against the live scene but does not announce a visit or submit a book move',async t=>{
+  const f=project(monitored());
+  const claim=t.mock.fn(()=>true);
+  const {s,view,tick,sent,label,checkReadOnly,close}=await openWatch(t,f,{claim,busy:()=>false});
+  tick(6100);
+  await flush();
+  assert(view.synced(s));assert(!view.writable(s));
+  assert.equal(s.house.dwelling.rev,9);
+  assert.match(label.textContent,/房间已同步.*自主决定超时/);
+  const trace=createTrace();trace.receive(f);
+  const facts=trace.facts(s);
+  assert.match(facts.sync,/已同步/);assert.match(facts.health,/timeout/);
+  assert.doesNotMatch(facts.formal,/上次状态/);
+  await checkReadOnly();
+  assert.equal(claim.mock.callCount(),0);
+  assert(sent.length>0&&sent.every(([name,op])=>name==='resident'&&op==='read'));
+  s.house.pair={id:'invite',kind:'read',phase:'joined'};
+  s.house.arrival={id:'invite',kind:'read',seat:'sofaInner',revision:1};
+  f.status='deciding';tick(220);
+  assert(s.house.arrival);
+  f.status='deferred';tick(220);
+  await flush();
+  assert.equal(sent.filter(([name])=>name==='room-arrival').length,1);
+  assert(s.house.pair.confirmed&&!s.house.arrival);
+  close();
+  assert(!view.synced(s));
 });

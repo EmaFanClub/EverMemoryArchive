@@ -68,6 +68,8 @@ it("keeps a reversal after the sampled prefix is admitted, never after abandonme
   const abandoned = sample(52);
   p.add(level(1,2),53);
   expect(sample(96).rows).toEqual([]); // Expiring the first write must not revive the second.
+  abandoned.consume();
+  expect(sample(96).rows).toEqual([]);
   p.clear();
   p.add(level(2,1),97);
   abandoned.consume();
@@ -80,4 +82,39 @@ it("keeps a reversal after the sampled prefix is admitted, never after abandonme
   dimmed.consume();
   dimmed.consume();
   expect(sample(100).rows).toMatchObject([{before:1,after:0,count:1}]);
+});
+
+it.each([15,16])("settles at the sampled value after %i later writes displaced the snapshot", count => {
+  const p = new Perception();
+  const sample = () => p.sample(1,scope,[],[]);
+  p.add(level(2,1),1);
+  const pending = sample();
+  for (let i=0; i<count; i++) p.add(i%2 ? level(2,1) : level(1,2),1);
+  p.add({fixture:"curtain",field:"position",before:0,after:1},1);
+  pending.consume();
+  const curtain = {object:"curtain",count:1};
+  expect(sample()).toMatchObject(count%2 ?
+    {kind:"group",rows:[{object:"lamp",before:1,after:2,count:1},curtain]} :
+    {kind:"none",rows:[curtain]});
+});
+
+it("does not mistake the edge of the display window for the original value", () => {
+  const p = new Perception();
+  p.add(level(1,2),0);
+  for (let i=0; i<15; i++) p.add(i%2 ? level(0,2) : level(2,0),1);
+  expect(p.sample(2,scope,[],[]).rows).toMatchObject([{count:15,after:0}]);
+  p.add(level(0,1),2);
+  expect(p.sample(2,scope,[],[]).rows).toEqual([]);
+  expect(p.sample(46,scope,[],[]).rows).toEqual([]);
+});
+
+it("does not consume replacement writes at the same time after a clock rewind", () => {
+  const p = new Perception();
+  p.add(level(2,1),0);
+  p.add(level(1,0),2);
+  const stale = p.sample(2,scope,[],[]);
+  p.sample(1,scope,[],[]);
+  p.add(level(1,0),2);
+  stale.consume();
+  expect(p.sample(2,scope,[],[]).rows).toMatchObject([{before:2,after:0,count:2}]);
 });

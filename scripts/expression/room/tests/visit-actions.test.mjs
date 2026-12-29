@@ -114,3 +114,15 @@ test("a single activity vocabulary reaches Studio, nearby and room-only without 
  assert.deepEqual(signalPacket(client,{...packet,roomActivity:"private text"}),{...packet,client});
  assert.equal((await c.signal(l,{...packet,client,roomActivity:"private text"},2)).reason,"invalid");
 });
+
+test("the page projects observations; the paired receiver rejects even hidden extra grants",async()=>{
+ const c=new Contact(), client="a".repeat(36), l={habitat:{revision:1,at:"desk"},dwelling:{}};
+ const visitor={seat:"desk",activity:"read"}, near={op:"near",revision:1,cue:"beside",ambient:true};
+ const page={...near,visitor:{...visitor,page:2},touch:"all",sky:"storm"};
+ const packet=signalPacket(client,page,"rain");
+ assert.deepEqual(packet,{...near,client,visitor,sky:"rain"});
+ for(const lens of [true,"quad-v1"]) assert.ok((await c.signal(l,{...packet,lens},1)).ok);
+ for(const raw of [{...page,client},{...packet,touch:"all"},Object.assign(Object.create({touch:"all"}),packet),
+     Object.defineProperty({...packet},"localV2",{value:-1})])
+   assert.equal((await c.signal(l,raw,2)).reason,"invalid");
+});

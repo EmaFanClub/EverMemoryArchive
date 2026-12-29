@@ -1,63 +1,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { readFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import * as ai from "../scene/entry.mjs";
 import { cleanView, cleanMotion } from "../scene/room-policy.mjs";
 import { signalPacket, receipt } from "../server/contact.mjs";
 import { contactView } from "../client/contact.mjs";
-const cfg = JSON.parse(readFileSync(new URL("../client/tuning.json", import.meta.url)));
+import { room, tick, until, send, reply } from "./room-fixture.mjs";
+
 const controls = { hug: "抱抱我", pat: "摸摸我的头", kiss: "亲亲我的脸颊" };
-function tick(s, n = 1) {
-  for (let i = 0; i < n; i++) ai.step(s, { x: 0, z: 0 }, cfg, 1 / 30);
-}
-function until(s, p, seconds = 40) {
-  for (let i = 0; i <= seconds * 30; i++) {
-    if (p()) return;
-    tick(s);
-  }
-  assert.fail(
-    JSON.stringify({
-      seconds,
-      phase: s.house.affection?.phase,
-      mode: s.mode,
-      pat: s.pat?.phase,
-      hug: s.hug?.phase,
-    }),
-  );
-}
-function room(at = "desk", enabled = true) {
-  const s = ai.initial();
-  ai.liveStage(s);
-  const frame = {
-    status: "ready",
-    age: 0,
-    seq: 1,
-    activity: "resting",
-    habitat: {
-      v: 1,
-      at,
-      hand: null,
-      revision: 2,
-      layout: 0,
-      vase: false,
-      bins: { table: [10, 9, 8], tray: [], night: [2], sofa: [] },
-      version: null,
-      page: null,
-    },
-  };
-  assert(ai.mergeHome(s, frame, ai.residentPose));
-  ai.setAffection(s, enabled);
-  tick(s, 45);
-  return s;
-}
-function send(s, words) {
-  ai.commitVisitor(s, words);
-  const t = ai.offerTurn(s);
-  assert.deepEqual(cleanView(t.view, words), t.view);
-  return t;
-}
-const reply = (s, turn, pair) => ai.answerTurn(s, turn, { skill: pair }, randomUUID());
 for (const [kind, words] of Object.entries(controls)) {
   test("Studio: explicit " + kind + " needs a decision, one return then release", () => {
     const s = room("bed"),
@@ -105,7 +55,7 @@ for (const [kind, words] of Object.entries(controls)) {
     const s = room();
     assert(reply(s, send(s, words), kind));
     tick(s, 4);
-    ai.step(s, { x: 1, z: 0 }, cfg, 1 / 30);
+    tick(s, 1, { x: 1, z: 0 });
     for (let i = 0; i < 30 * 24; i++) {
       tick(s);
       assert(!s.house.affection?.contact && !s.hug && !s.pat);

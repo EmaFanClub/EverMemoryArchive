@@ -75,7 +75,9 @@ function projection(frame:ActorFrame, event:ActorEvent, now:number, budget:numbe
   }
   function visibleAfter(saved:PersonaChatSession, at:number) {
     const dialogue=actorHistory(saved,frame.actor,at,audience,undefined,budget);
-    return actorProjection({...frame,dialogue},event,budget).visible;
+    // Activity receipts spend only the space left after the dialogue fits.
+    // Counting the committed suffix must not project that feed again.
+    return actorProjection({...frame,dialogue,recorded:undefined},event,budget).visible;
   }
   return {...direct,refit,visibleAfter,expand};
 }

@@ -4,8 +4,10 @@
  * actor + space from trusted configuration, never from the observer's query.
  */
 export type ReviewScope = Readonly<{ actor: string; space: string }>;
-export type ReviewResult = "applied" | "started" | "completed" | "cancelled" | "failed" | "unconfirmed";
-export type ReviewEffect = "echo" | "offered" | "release";
+export const reviewResults = Object.freeze(["applied","started","completed","cancelled","failed","unconfirmed"] as const);
+export const reviewEffects = Object.freeze(["echo","offered","release"] as const);
+export type ReviewResult = typeof reviewResults[number];
+export type ReviewEffect = typeof reviewEffects[number];
 export interface TrajectoryFact {
   turn: number; at: number; action: string; result: ReviewResult;
   course?: CourseEvidence;
@@ -28,6 +30,8 @@ export interface ReviewSource extends ReviewScope {
   world: string;
   /** A complete inventory, not a turn's much smaller permission-filtered menu. */
   catalog: readonly string[];
+  /** Only these catalog entries can be the subject of an activity goal. */
+  activityActions?: readonly string[];
   facts: readonly TrajectoryFact[];
   observations?: readonly ObserverFinding[];
 }
@@ -48,7 +52,7 @@ export interface GoalEvidence extends EvidenceGroup {
 export interface DecisionLink {
   from: TrajectoryPointer; to: TrajectoryPointer;
   /** A difference from observed matched choices is not proof of causation. */
-  kind: "contrast" | "echo" | "offered" | "release";
+  kind: "contrast" | ReviewEffect;
   matched: TrajectoryPointer[]; yesterday: boolean; experienceDay: string;
 }
 export interface TrajectoryReview {
@@ -58,11 +62,9 @@ export interface TrajectoryReview {
   intentions: IntentTrail[]; unmatched: number;
 }
 
-const results = new Set(["applied","started","completed","cancelled","failed","unconfirmed"]);
 const token = (x: unknown): x is string =>
   typeof x === "string" && /^[a-zA-Z][a-zA-Z0-9_.:-]{0,63}$/.test(x);
 const positive = (x: unknown): x is number => typeof x === "number" && Number.isSafeInteger(x) && x > 0;
-const done = (p: TrajectoryPointer) => p.result === "applied" || p.result === "completed";
 
 /** Observer output boundary. Never return the underlying OS or a transcript. */
 export function reviewTag(x: unknown): string | undefined {
@@ -73,7 +75,7 @@ export function reviewTag(x: unknown): string | undefined {
 }
 type Point = { p: TrajectoryPointer; f: TrajectoryFact; catalog: Set<string>; finding?: ObserverFinding };
 type Group = Map<string, TrajectoryPointer[]>;
-function append(groups: Group, key: string, p: TrajectoryPointer) {
+function append<T>(groups: Map<string,T[]>, key: string, p: T) {
   const group = groups.get(key);
   if (group) group.push(p);
   else groups.set(key,[p]);
@@ -141,8 +143,8 @@ function traceIntentions(ordered: Point[]) {
   const found = new Map<string,IntentTrail>();
   const refs = new Map<IntentTrail,number>();
   let unmatched = 0;
-  for (const {p, f, catalog} of ordered) {
-    const c = courseEvidence(f.course,p.turn,catalog);
+  for (const {p, f} of ordered) {
+    const c = f.course;
     if (!c) continue;
     const {world,turn,at} = p;
     const note = (kind:IntentTrail["kind"], source:number, step:Step) => {
@@ -186,12 +188,20 @@ export function reviewTrajectory(sources: readonly ReviewSource[], opt: ReviewOp
   for (const source of sources) {
     if (source.actor!==opt.actor || source.space!==opt.space || !token(source.world)) continue;
     const catalog = new Set(source.catalog.filter(token));
+    const activities = source.activityActions ? new Set(source.activityActions.filter(id=>catalog.has(id))) : catalog;
     const annotations = new Map((source.observations??[]).map(o=>[o.turn,o]));
-    for (const f of source.facts) {
-      if (!f || !positive(f.turn) || !positive(f.at) || f.at>opt.now || f.at<opt.now-92*86400 ||
-          !token(f.action) || !results.has(f.result)) continue;
-      const date = day(f.at);
+    for (const raw of source.facts) {
+      if (!raw || !positive(raw.turn) || !positive(raw.at) || raw.at>opt.now || raw.at<opt.now-92*86400 ||
+          !token(raw.action) || !reviewResults.includes(raw.result)) continue;
+      const date = day(raw.at);
       if (date<start) continue;
+      // Compare and link the same projected course, not private fields on it.
+      let f = raw;
+      if (raw.course) {
+        const course = courseEvidence(raw.course,raw.turn,activities);
+        if (raw.encounter && !course) continue;
+        f = {...raw,course};
+      }
       const p: TrajectoryPointer = {world:source.world,turn:f.turn,at:f.at,day:date,action:f.action,result:f.result};
       const key = p.world+"/"+p.turn;
       if (ambiguous.has(key)) continue;
@@ -216,14 +226,13 @@ export function reviewTrajectory(sources: readonly ReviewSource[], opt: ReviewOp
     const {p,f,catalog,finding}=item;
     if (f.encounter) continue;
     const context=token(f.situation)?p.world+"/"+f.situation:"";
-    if(context && done(p)){
-      const history=histories.get(context)??[];
-      history.push(item);
-      histories.set(context,history);
-    }
     // Actions are behavioural evidence only. A failed or cancelled action
     // cannot be a repeated accomplishment. A declared interest is independent.
-    if (done(p)) append(actions,p.world+"/"+p.action,p);
+    const performed=p.result==="applied" || p.result==="completed";
+    if (performed) {
+      append(actions,p.world+"/"+p.action,p);
+      if (context) append(histories,context,item);
+    }
     if(f.feeling===true)for(const id of new Set(f.considered))if(token(id))append(cited,id,p);
     const topic=reviewTag(finding?.topic);
     if (topic) append(topics,topic,p);
@@ -235,7 +244,7 @@ export function reviewTrajectory(sources: readonly ReviewSource[], opt: ReviewOp
       append(goals,key,p);
       goalMeta.set(key,{label,kind,skill,listedAtDecision:typeof finding.desire.registered==="boolean"?finding.desire.registered:undefined});
     }
-    if (!positive(f.ref) || !["echo","offered","release"].includes(f.effect??"")) continue;
+    if (!positive(f.ref) || !f.effect || !reviewEffects.includes(f.effect)) continue;
     const previous=points.get((f.refWorld??p.world)+"/"+f.ref);
     if (!previous || previous.f.encounter || previous.p.at>=p.at || previous.f.feeling!==true) {
       unresolvedReferences++;
@@ -247,7 +256,7 @@ export function reviewTrajectory(sources: readonly ReviewSource[], opt: ReviewOp
     const experienceDay=day(event);
     if(experienceDay===p.day || experienceDay<start) continue;
     const matched:TrajectoryPointer[]=[];
-    if(f.effect==="echo"&&context&&p.world===from.world&&done(p)&&f.menu?.includes(p.action)){
+    if(f.effect==="echo"&&context&&p.world===from.world&&performed&&f.menu?.includes(p.action)){
       const candidates=histories.get(context)??[];
       // Only compare earlier, successful decisions made in like circumstances
       // where BOTH alternatives were genuinely available each time.
@@ -260,7 +269,7 @@ export function reviewTrajectory(sources: readonly ReviewSource[], opt: ReviewOp
     }
     const contrast=matched.length>=2&&matched[0].action!==p.action&&matched.every(m=>m.action===matched[0].action);
     const yesterday=experienceDay===dayBefore&&p.day===through;
-    links.push({from,to:p,kind:contrast?"contrast":f.effect!,yesterday,experienceDay,matched});
+    links.push({from,to:p,kind:contrast?"contrast":f.effect,yesterday,experienceDay,matched});
   }
   const gaps=[...goals].map(([k,rows])=>{
     const meta=goalMeta.get(k)!;

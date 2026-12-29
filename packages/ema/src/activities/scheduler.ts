@@ -387,6 +387,7 @@ export class EmaActivityScheduler {
           firedSelfScheduleId = dueSelfSchedule.id;
         }
         if (delivered) {
+          const sentAtMs = outcome.sentAtMs ?? finishedAtMs;
           const committed = store.commitProactiveDelivery({
             intentId: dueSelfSchedule ? `wakeup_${dueSelfSchedule.id}_${startMs}` : `wakeup_${startMs}`,
             world: targetRoute.world,
@@ -403,6 +404,8 @@ export class EmaActivityScheduler {
               outcome.messagePreview ||
               "主动过来聊了一句。",
             adapterMessageId: outcome.adapterMessageId ?? null,
+            sentAtMs: Number.isSafeInteger(sentAtMs) && startMs <= sentAtMs && sentAtMs <= finishedAtMs
+              ? sentAtMs : finishedAtMs,
             nowMs: finishedAtMs,
           });
           journalEntry = committed.journalEntry;

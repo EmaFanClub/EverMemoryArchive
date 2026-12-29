@@ -1,45 +1,29 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
-import {fixture} from "./fixture.mjs";
+import {T,usage,withRoom} from "./presence-fixture.mjs";
 
-const {page,reflection:r,continuity}=await import("../actor/memory.mjs");
-const {finish}=await import("../hd0/dwelling.mjs");
+const {page,reflection:r}=await import("../actor/memory.mjs");
 const {archive}=await import("../actor/review-store.mjs");
 const {publicLine}=await import("../actor/contact.mjs");
-const {loadLibrary}=await import("../hd0/reading.mjs");
 const feeling="这点遗憾倒让我舍不得走",wish="哪天想在屋顶放一只风筝",later="还想给风筝画上两片云";
 
-async function live(run){
-  const x={now:1797696200,calls:0};
-  const clock=()=>x.now;
-  x.l=await fixture({now:x.now,clock});
-  const home=x.l.home;
-  x.reboot=async()=>{
-    await x.l.close();
-    x.l=await fixture({home,now:x.now,clock});
+const signal=(x,action)=>x.l.signal({op:"outcome",action,status:"completed",at:x.now},x.now);
+async function step(x,note,action="rest"){
+  const {l}=x;
+  x.now=Math.max(x.now+1,l.next);
+  l.respond=async view=>{
+    x.calls.push(view.facts);
+    await view.act(action);
+    return {note,usage};
   };
-  x.signal=(action,status="completed")=>x.l.signal({op:"outcome",action,status,at:x.now},x.now);
-  x.step=async(os,{action="rest"}={})=>{
-    const l=x.l;
-    x.now=Math.max(x.now+1,l.next);
-    let sent;
-    l.respond=async view=>{
-      sent=view.facts;
-      x.calls++;
-      await view.act(action);
-      return {note:os,usage:{cache_write:72,cache_read:12,output:25}};
-    };
-    await l.decide(x.now,clock);
-    assert.equal(l.outcome,action);
-    assert.equal(l.energy.meter(x.now).calls,x.calls);
-    return {q:sent,row:page(home,x.now).rows[0]};
-  };
-  try {await run(x);}
-  finally {await x.l.close();}
+  await l.decide(x.now);
+  assert.equal(l.outcome,action);
+  assert.equal(l.energy.meter(x.now).calls,x.calls.length);
+  return {q:x.calls.at(-1),row:x.rows(x.now-T)[0]};
 }
 
-test("bounded receipts and a private impression survive restart without replaying the action",()=>live(async x=>{
+test("bounded receipts and a private impression survive restart without replaying the action",()=>withRoom(async x=>{
   const l=x.l,detail={phase:"prepare",cause:"withdrawn"};
   const req={op:"outcome",action:"hug",status:"cancelled",at:x.now,detail};
   const mark=()=>[l.next,structuredClone(l.habitat),l.energy.meter(x.now)];
@@ -53,17 +37,17 @@ test("bounded receipts and a private impression survive restart without replayin
   assert.equal((await l.signal(req,x.now)).reason,"stale");
   assert.deepEqual(mark(),before);
   assert.equal(l.question(x.now).review,undefined);
-  await x.reboot();
+  await x.reopen(x.now-T);
 
   assert.deepEqual(archive(x.l.home,x.now).receipts,[{action:"hug",status:"cancelled",at:x.now,detail}]);
-  const {q,row}=await x.step(feeling);
+  const {q,row}=await step(x,feeling);
   assert.equal(q.review.events.length,1);
   assert.equal(q.review.events[0].status,"cancelled");
   assert.ok(row.review.feeling && row.review.events[0].used);
   assert.ok(!x.l.retrospect.memories[0].anchor);
-  await x.reboot();
+  await x.reopen(x.now-T);
   assert.equal(x.l.retrospect.memories[0].at,x.now);
-  const again=await x.step();
+  const again=await step(x);
   assert.equal(again.q.review.previous.feeling,feeling);
   assert.equal(publicLine({...again.q,contact:"near"},feeling),null);
   assert.equal(again.row.review.prior,row.id);
@@ -75,67 +59,62 @@ test("bounded receipts and a private impression survive restart without replayin
     assert.ok(!readFileSync(x.l.journal.file).includes(Buffer.from(text)));
   }
   for(const os of ["<prompt>","http://test",feeling]){
-    assert.ok((await x.signal("nod")).ok);
-    const attempt=await x.step(os);
+    assert.ok((await signal(x,"nod")).ok);
+    const attempt=await step(x,os);
     assert.equal(attempt.row.review.feeling,false);
     assert.equal(x.l.retrospect.memories.length,1);
   }
 }));
 
-test("a Room completion during a timer belongs to the next review, not the active one",()=>live(async x=>{
+test("a Room completion during a timer belongs to the next review, not the active one",()=>withRoom(async x=>{
   const {l}=x;
-  assert.ok((await x.signal("nod")).ok);
+  assert.ok((await signal(x,"nod")).ok);
   const receipt={op:"outcome",action:"read_with",status:"completed",at:x.now-1};
-  let first,accepted,replay;
+  let accepted,replay;
   l.respond=async ({facts})=>{
-    x.calls++;
-    first=facts.review;
+    x.calls.push(facts);
     accepted=await l.signal(receipt,x.now);
     replay=await l.signal(receipt,x.now);
-    return {usage:{cache_write:72,cache_read:12,output:25}};
+    return {usage};
   };
   await l.decide(x.now);
   assert.deepEqual(accepted,{ok:true});
   assert.equal(replay.reason,"stale");
-  assert.deepEqual(first.events.map(e=>e.action),["nod"]);
+  assert.deepEqual(x.calls[0].review.events.map(e=>e.action),["nod"]);
   assert.equal(l.next,x.now+600);
-  const {q}=await x.step();
+  const {q}=await step(x);
   assert.deepEqual(q.review.events,[{action:"read_with",status:"completed",ago:601}]);
-  assert.equal((await x.step()).q.review,undefined);
-  assert.equal(x.calls,3);
+  assert.equal((await step(x)).q.review,undefined);
+  assert.equal(x.calls.length,3);
 }));
 
-test("a household plan is not an experience; finish/cancel is recorded exactly once across reboot",()=>live(async x=>{
-  await x.step(undefined,{action:"cook"});
+test("a household plan is not an experience; finish/cancel is recorded exactly once across reboot",()=>withRoom(async x=>{
+  await step(x,undefined,"cook");
   assert.deepEqual(x.l.retrospect.events,[]);
-  x.now+=3;
-  await x.reboot();
-  assert.ok(finish(x.l.body,x.now,true));
-  x.l.receive(x.l.body.frame(x.now),x.now);
+  const stop=x.now-T+3;
+  await x.reopen(stop);
+  assert.ok((await x.send(stop,"house",{skill:"break_activity",serial:x.l.dwelling.rev})).ok);
   assert.equal(x.l.retrospect.events.at(-1).status,"cancelled");
   // The next observation saw the cancellation, not a completion.
-  const retry=await x.step(undefined,{action:"cook"});
+  const retry=await step(x,undefined,"cook");
   assert.equal(retry.q.review.events[0].status,"cancelled");
   x.now=x.l.dwelling.current.end;
   assert.ok(x.l.advance_world(x.now,0));
   assert.ok(!x.l.advance_world(x.now,0));
-  await x.reboot();
+  await x.reopen(x.now-T);
   const events=x.l.retrospect.events;
-  assert.deepEqual(events.map(e=>e.status),["completed"]);
-  assert.deepEqual(events.map(e=>e.turn),[2]);
+  assert.deepEqual(events.map(e=>[e.status,e.turn]),[["completed",2]]);
   assert.deepEqual(r.clean(x.l.retrospect,x.now+r.DAY).events,[]);
   assert.deepEqual(page(x.l.home,x.now).rows.map(e=>e.execution.stage),["completed","cancelled"]);
 }));
 
-test("one subsequent association requires the original cue; a different action cannot revive it",()=>live(async x=>{
+test("one subsequent association requires the original cue; a different action cannot revive it",()=>withRoom(async x=>{
   const turns=[];
   for(const action of ["hug",null,"nod","hug","hug"]){
     x.now+=1900;
-    if(action)assert.ok((await x.signal(action)).ok);
-    const i=turns.length;
-    const turn=await x.step(i===0?feeling:undefined);
-    turns.push(turn);
-    await x.reboot();
+    if(action)assert.ok((await signal(x,action)).ok);
+    turns.push(await step(x,turns.length===0?feeling:undefined));
+    await x.reopen(x.now-T);
   }
   assert.equal(turns[0].q.review.events[0].action,"hug");
   assert.equal(turns[1].row.review.effect,"offered");
@@ -144,11 +123,10 @@ test("one subsequent association requires the original cue; a different action c
   assert.equal(turns[3].row.review.prior,turns[0].row.id);
   assert.equal(turns[3].row.review.effect,"offered");
   assert.equal(turns[4].q.review.previous,undefined);
-  assert.equal(x.calls,5);
+  assert.equal(x.calls.length,5);
 }));
 
-test("schema recovery, bounded samples, copy rejection, and only unambiguous completed effects create anchors",()=>live(async x=>{
-  loadLibrary();
+test("schema recovery, bounded samples, copy rejection, and only unambiguous completed effects create anchors",()=>withRoom(async x=>{
   const now=1_800_000_000, {journal}=x.l;
   const l={journal,habitat:{at:"desk",revision:9,hand:0},retrospect:r.clean({},now),
     r:{span:()=>"这里只是本次可见的书页片段"}};

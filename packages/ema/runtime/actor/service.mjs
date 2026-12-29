@@ -17,6 +17,9 @@ import { Contact, company } from "./contact.mjs";
 const clock=()=>Date.now()/1000;
 const frameInterval=25; // Both the paired feed and the local viewer expire at 32s.
 const labels=choices=>choices.map(({id,label})=>({id,label}));
+// Only the public result crosses the tool boundary. start/key identify the
+// World lease; neither a second job nor a journal row owns live progress.
+const publicReceipt=({id,stage,reason})=>reason ? {id,stage,reason} : {id,stage};
 const defaults=()=>({
   fault:null,until:false,last_call:0,errors:0,seen:[],outcome:"",
   memo:null,lingering:{},sight:{},last_attention:0,last_visit:0,retrospect:{},pulseSlots:[],attended:[],
@@ -45,7 +48,6 @@ export class ActorRuntime {
         if (l.closed || l.active && !l.active()) return;
         const at=l.clock();
         l.receive(frame,at);
-        l.persist();
         l.emit(at);
         l.arm();
       },options.offline);
@@ -67,10 +69,7 @@ export class ActorRuntime {
         l.journal.safe(l.journal.delivery,pending.key,status,Math.floor(now));
         l.outbound=null;
       }
-      l.receive(l.view,now);
-      const last=l.dwelling.last;
-      if (!l.view.events.length && last?.key) l.journal.safe(l.journal.result,last);
-      if (pending || saved?.course || l.view.catalogChanged || l.view.events.length) l.persist();
+      l.receive(l.view,now,!!(pending || saved?.course || l.view.catalogChanged));
       return l;
     } catch (error) {
       await l?.scene?.close().catch(()=>{});
@@ -136,7 +135,7 @@ export class ActorRuntime {
     }
   }
 
-  receive(frame,now,client) {
+  receive(frame,now,write=true,client) {
     if (frame.state.edition!==this.view.state.edition || frame.display.room.spread!==this.view.display.room.spread)
       this.memo=null;
     this.view=frame;
@@ -153,17 +152,27 @@ export class ActorRuntime {
         this.until=false;
         continue;
       }
-      if (key) this.journal.safe(this.journal.result,event);
-      this._continuous_at=undefined;
-      // World owns progress even when the optional journal is unavailable.
-      const job=turn?.job;
-      if (!job || job.id!==id || job.start!==event.start || job.key!==key) continue;
-      turn.job=null;
+      const receipt=turn?.receipt;
+      if (receipt?.id!==id || receipt.start!==event.start || receipt.key!==key) continue;
       turn.receipt={id,stage:status};
       if (this.dwelling.rev===turn.serial+1 && this.habitat.revision===turn.revision+1) {
         turn.serial=this.dwelling.rev;
         turn.revision=this.habitat.revision;
       }
+    }
+    if (write || frame.events.length) this.persist();
+    else this.#settle();
+  }
+
+  // The same checkpoint settles the job live, after a busy journal, or on
+  // restart. Retrying this write never issues another World command.
+  #settled;
+  #settle() {
+    const last=this.dwelling.last;
+    if (!last?.key || last.key===this.#settled) return;
+    if (this.journal.safe(this.journal.result,last)!==null) {
+      this.#settled=last.key;
+      this.episodesUntil=undefined;
     }
   }
 
@@ -173,12 +182,10 @@ export class ActorRuntime {
     if (this.legacy) data.legacy=this.legacy;
     if (this.associations?.links.length) data.associations=this.associations;
     save(this.store,{...this.view.state,...data,pending:!!this.pause});
-    // A projection must see the effect of the checkpoint it describes.
-    if (execution) {
-      j.safe(j.executed,this,execution);
-      this._continuous_at=undefined;
-    }
-    if (!this.turn) this.publish(this.clock());
+    if (execution) j.safe(j.executed,this,execution);
+    if (execution?.at!=null) this.episodesUntil=undefined;
+    if (this.turn) this.#settle();
+    else this.publish(this.clock());
   }
 
   #commands=0;
@@ -186,8 +193,7 @@ export class ActorRuntime {
     this.#commands++;
     try {
       const {value,frame}=await this.scene.send(input,now);
-      this.receive(frame,now,input.req?.client);
-      if (frame.events.length) this.persist();
+      this.receive(frame,now,false,input.req?.client);
       return value;
     } finally {
       if (--this.#commands===0 && this.turn && this.alarm===undefined) this.arm();
@@ -199,7 +205,8 @@ export class ActorRuntime {
     const {op}=req;
     if (this.closed || (this.turn && op!=="serve" && op!=="view")) return reject("busy");
     if (op==="medium" && this.delivery) return reject("busy");
-    const change=(op==="house"||op==="select") && (req.skill??req.selection?.id)!=="break_activity";
+    const stop=(req.skill??req.selection?.id)==="break_activity";
+    const change=(op==="house"||op==="select") && !stop;
     const j=change ? this.journal.fork() : null;
     if (change) j.safe(j.begin,this,now,"studio");
     const held=continuity.heldDevice(this,Math.trunc(now*1000));
@@ -207,11 +214,9 @@ export class ActorRuntime {
     try {
       result=await this.command({op,held,key:j?.key??null,req:req.selection??req},now);
       const applied=result?.ok && !result.duplicate && op!=="view";
-      if (applied) {
-        if (op==="seat" || change) this.until=false;
-        this.persist(result.execution,j);
-      }
-      // HD0 can finish earlier work before rejecting this request as stale.
+      if (applied && (op==="seat" || change)) this.until=false;
+      // A stop only settles the previous job, already saved with the frame.
+      if (applied && !stop) this.persist(result.execution,j);
       if (applied || this.view.events.length) this.emit(now);
       if (!result?.execution) return result;
       const {execution,...reply}=result;
@@ -224,7 +229,10 @@ export class ActorRuntime {
       }
     }
   }
-  publish(now) { return continuity.publish(this,now); }
+  publish(now) {
+    this.#settle();
+    return continuity.publish(this,now);
+  }
   health() {
     const limited=this.fault==="budget_limit";
     return {mode:this.turn?"deciding":this.errors||limited?"deferred":"ready",
@@ -296,7 +304,8 @@ export class ActorRuntime {
         const scene=available();
         // A changed scene retires the offered actions, not a receipt already
         // earned by the same live task.
-        if (scene || turn.receipt && live())return {offers:labels(scene?.offers??[]),receipt:turn.receipt};
+        if (scene || turn.receipt && live())
+          return {offers:labels(scene?.offers??[]),receipt:turn.receipt && publicReceipt(turn.receipt)};
       },
       recipient:q.targets?.length ? {
         current:this.channel.audience,
@@ -330,9 +339,9 @@ export class ActorRuntime {
     j.safe(j.selected,step,this,now);
     const before=this.#snapshot();
     const memory=lingering.capture(this,turn.q.onMind,now,step);
-    const {stage,reading,execution}=await this.command({op:"perform",req:{action,to,index,untilEnd,target,revision},serial,key:j.key},now);
-    turn.receipt={id,stage};
-    turn.job=this.dwelling.current;
+    const key=j.key;
+    const {stage,reading,execution}=await this.command({op:"perform",req:{action,to,index,untilEnd,target,revision},serial,key},now);
+    turn.receipt={id,stage,start:execution.start,key};
     turn.serial=this.dwelling.rev;
     turn.revision=this.habitat.revision;
     const at=clock();
@@ -348,10 +357,10 @@ export class ActorRuntime {
       this.next=attentionDeadline(at,this.idleUntil(at),this.dwelling.current?.end,reading);
       turn.scheduled=true;
     }
-    if (execution.at!=null) reflection.record(this,action,execution.stage,execution.at,"hd0",j.key);
+    if (execution.at!=null) reflection.record(this,action,execution.stage,execution.at,"hd0",key);
     this.persist(execution);
     this.emit(at);
-    return turn.receipt;
+    return publicReceipt(turn.receipt);
   }
 
   async finishTurn(turn,answer,clock) {

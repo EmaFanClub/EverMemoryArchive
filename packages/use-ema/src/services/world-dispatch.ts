@@ -18,7 +18,6 @@ import {
   buildWorldIdleWakeupPrompt,
   type ContextTurn,
   type EmaInput,
-  type PersistentSessionResponse,
   postWorldMessages, type WorldPost,
   type IdleWakeupActorSessionInput,
   type IdleWakeupActorSessionOutcome,
@@ -72,13 +71,15 @@ async function worldTurn(ctx: ActorContext, meta: Observation, turn: {
 }, posts: WorldPost[] = []) {
   const { world, channel } = meta;
   const started = Date.now();
+  let store: ReturnType<typeof chatStore> | undefined;
   let turnResult: Awaited<ReturnType<typeof runForeground>> | undefined;
   const request = !meta.preview && turn.post && ctx.actions?.requestWorld;
   function append(chat: PersonaChatSession, confirmed: ReceiptLookup) {
-    chat.messages.push(...(turn.batch ?? []).map((item, i) => receivedMessage(item, started, i)));
-    appendWorldPosts(chat, confirmed, posts);
+    turn.batch?.forEach((item, i) => chat.messages.push(receivedMessage(item, started, i)));
+    if (posts.length) appendWorldPosts(chat, confirmed, posts);
   }
   try {
+    store = chatStore(ctx.directory);
     turnResult = await runForeground(ctx, {
       audience:{world,channel}, prompt:turn.prompt, batch: turn.original,
       choices: [
@@ -87,33 +88,32 @@ async function worldTurn(ctx: ActorContext, meta: Observation, turn: {
       ],
       reply:request ? async (messages, check) => {
         let handedOff = false;
-        const result = await postWorldMessages((path, init) => {
+        const { pendingInbound, remainingMessages, ...receipt } = await postWorldMessages((path, init) => {
           check();
           const response = request(path, init);
           if (init.method === "POST") handedOff = true;
           return response;
         }, { world, channel, messages, proactive:turn.post === "proactive" || undefined }, post => {
-          posts.push(post);
+          const sentAtMs = Date.now();
+          posts.push({ ...post, sentAtMs });
           if (posts.length === 1) {
             turn.inboundStage?.("posted");
-            sharedConversationFlowTracker.recordCompanionTurn({ world, channelId: channel });
+            sharedConversationFlowTracker.recordCompanionTurn({ world, channelId: channel, nowMs: sentAtMs });
           }
         });
         // A lost first receipt is not permission to repeat a possible send.
-        if (handedOff && result.uncertain && !posts.length) turn.inboundStage?.("uncertain");
-        const { pendingInbound, remainingMessages, ...receipt } = result;
+        if (handedOff && receipt.uncertain && !posts.length) turn.inboundStage?.("uncertain");
         return receipt;
       } : undefined,
       transient: turn.batch?.some(item => item.attachments?.some(a => a.localPath || a.fileDataBase64 || a.transcript)),
     }, {
       images:turn.images,
       onSubmitted() { turn.context?.submitted(); turn.inboundStage?.("submitted"); },
-    });
+    }, store);
     turn.inboundStage?.("returned");
   } catch (error) {
-    // A lost model stream cannot undo an acknowledged bubble. Preserve the
-    // exchange in the same generation, without advancing the failed session.
-    if (posts.length) chatStore(ctx.directory).update(ctx.chat, (chat, confirmed) => {
+    // Preserve ACKs on the original store, without advancing the failed session.
+    if (posts.length && store) store.update(ctx.chat, (chat, confirmed) => {
       append(chat, confirmed);
       chat.updatedAt = new Date().toISOString();
       return true;
@@ -121,25 +121,18 @@ async function worldTurn(ctx: ActorContext, meta: Observation, turn: {
     throw error;
   } finally {
     turn.context?.settled(!!turnResult);
-    const res = turnResult?.res;
-    if (!meta.preview) noteTurn(ctx.directory, { ...meta, started, ended: Date.now(), failed: !res,
-      posted: posts.length }, res?.toolCalls);
+    if (!meta.preview) noteTurn(ctx.directory, { ...meta, started, ended: Date.now(), failed: !turnResult,
+      posted: posts.length }, turnResult?.res.toolCalls);
   }
-  const { res, commit } = turnResult;
+  const { res: { sessionId = "", toolCallsCount = 0, metrics }, commit } = turnResult;
   turn.shared.finish(posts);
   const log = commit(append);
-  // Session handles are for the transport. D0 follows the log even after a cold restart.
-  return { res: { ...res, text: posts.map(p => p.text).join("\n") }, actorSessionId: log.actorSession!.id };
+  const replyText = posts.map(p => p.text).join("\n");
+  return { metrics, reply: { actorSessionId: log.actorSession!.id, sessionId, replyText, toolCallsCount } };
 }
 
-function dispatchResult(personaId: string, res?: Pick<PersistentSessionResponse, "sessionId" | "text" | "toolCallsCount">, actorSessionId = "") {
-  return {
-    personaId, actorSessionId,
-    sessionId: res?.sessionId ?? "",
-    replyText: res?.text ?? "",
-    toolCallsCount: res?.toolCallsCount ?? 0,
-    handledByAgent: true as const,
-  };
+function dispatchResult(personaId: string, reply = { actorSessionId: "", sessionId: "", replyText: "", toolCallsCount: 0 }) {
+  return { personaId, ...reply, handledByAgent: true as const };
 }
 
 interface CompanionSessionDispatchOptions extends ActorOptions {
@@ -169,14 +162,14 @@ async function defer(
 
   const shared = encounter(ctx.directory,ctx.projectId,ctx.safeId,options?.globalCfg,
     event.world,event.channelId,nowMs,[],false,options?.runtime?.actors);
-  const { res, actorSessionId } = await worldTurn(ctx, {
+  const { reply } = await worldTurn(ctx, {
     world: event.world, channel: event.channelId, kind: "defer",
     received: 0, shown: 0, preview: false,
   }, {
     shared, prompt: prompt + shared.hint, post: "reply",
   });
 
-  return dispatchResult(ctx.safeId, res, actorSessionId);
+  return dispatchResult(ctx.safeId, reply);
 }
 
 /**
@@ -207,7 +200,7 @@ async function idle(
 
   const shared = encounter(ctx.directory,ctx.projectId,ctx.safeId,options?.globalCfg,
     event.targetWorld,event.targetChannelId,nowMs,[],!!event.preview,options?.runtime?.actors);
-  const { res, actorSessionId } = await worldTurn(ctx, {
+  const { metrics, reply } = await worldTurn(ctx, {
     world: event.targetWorld, channel: event.targetChannelId, kind: event.dueSelfSchedule?.kind ?? "idle",
     received: 0, shown: discoveries?.length ?? 0, preview: !!event.preview,
     reaction: Boolean(sample),
@@ -218,7 +211,7 @@ async function idle(
     images: sample ? [sample.image] : undefined,
   }, posts);
 
-  const cleanSummary = res.text
+  const cleanSummary = reply.replyText
     .replace(/\s+/g, " ")
     .trim()
     .slice(0, 160);
@@ -231,26 +224,28 @@ async function idle(
     world: event.targetWorld || "qqbot",
     provider: ctx.provider,
     model: ctx.modelId,
-    metrics: res.metrics,
+    metrics,
     summary: posts.length
       ? `自主活动并冒泡：${cleanSummary.slice(0, 60)}`
-      : `自主巡检活动（静默）：${cleanSummary.slice(0, 60) || "无主动发言"}`,
+      : "自主巡检活动（静默）：无主动发言",
     trigger: "idle_wakeup",
   });
 
   return {
-    actorSessionId,
-    sessionId: res.sessionId,
-    replyText: res.text,
-    acted: (res.toolCallsCount ?? 0) > 0 || Boolean(cleanSummary),
+    ...reply,
+    acted: reply.toolCallsCount > 0 || posts.length > 0,
     ...delivery(posts),
     summary: cleanSummary,
-    toolCallsCount: res.toolCallsCount,
   };
 }
 
 function delivery(posts: WorldPost[]) {
-  return { adapterMessageId: posts[0]?.messageId, messagePreview: posts.map(p => p.text).join(" ").slice(0, 160) };
+  const first = posts[0];
+  return {
+    adapterMessageId: first?.messageId,
+    sentAtMs: first?.sentAtMs,
+    messagePreview: posts.map(p => p.text).join(" ").slice(0, 160),
+  };
 }
 
 /**
@@ -350,7 +345,7 @@ async function inbound(
   });
 
   const contact = options?.responses?.begin(ctx.safeId, batch, () => options?.inboundStage?.("phone"));
-  const { res, actorSessionId } = await worldTurn(ctx, {
+  const { metrics, reply } = await worldTurn(ctx, {
     world: primaryWorld, channel: primaryChannel, kind: "chat",
     received: normalizedBatch.length, shown: 0, preview: false,
   }, {
@@ -368,12 +363,12 @@ async function inbound(
     world: primaryWorld,
     provider: ctx.provider,
     model: ctx.modelId,
-    metrics: res.metrics,
+    metrics,
     summary: `处理 ${primaryWorld} 来信 (${batch.length} 条)`,
     trigger: "user_request",
   });
 
-  return dispatchResult(ctx.safeId, res, actorSessionId);
+  return dispatchResult(ctx.safeId, reply);
 }
 
 // The runtime already owns the turn while it prepares an observation. Only

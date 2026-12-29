@@ -9,7 +9,7 @@ export const short=s=>clip(s.replace(/[\p{Cc}\u202a-\u202e\u2066-\u2069]/gu," ")
 
 // World offers describe a reachable next step, not a path to be executed
 // automatically. In particular opening a real page is never a fallback.
-export function actions(l,now) {
+export function actions(l,now,household) {
   if (l.dwelling.current) return [];
   const r=l.r, t=r.tab, a=["rest",...h.choices(l)];
   if (h.has_book(l)&&!l.lost) {
@@ -24,7 +24,7 @@ export function actions(l,now) {
       if (t.offset+5<t.links.length) a.push("later");
     }
   }
-  return a.concat(d.choices(l,now));
+  return a.concat(household ?? d.choices(l,now));
 }
 
 // Resolve concrete targets here, never from model-supplied coordinates or
@@ -62,11 +62,11 @@ export function offers(l,now,allowed=l.actions(now),local=false) {
   return out;
 }
 
-export function question(l,now) {
+export function question(l,now,allowed=l.actions(now)) {
   const r=l.r, desk=l.habitat.at==="desk" && online(l) ? r.window() : null;
   const readable=h.has_book(l)&&!l.lost;
-  const habitat=h.summary(l), allowed=l.actions(now);
-  const q={
+  const habitat=h.summary(l);
+  return {
     habitat,time:new Date((now+28800)*1000).toISOString().slice(0,16).replace("T"," "),
     current:l.activity,home:d.summary(l.dwelling,now),allowed,offers:offers(l,now,allowed),
     book:readable?[r.book.title,r.book.section]:null,position:readable?[r.cursor.number,r.cursor.row+1]:null,
@@ -76,7 +76,6 @@ export function question(l,now) {
     items:desk?desk.links.map((x,i)=>[i,clip(x.label,60),clip(x.by,25)]):[],
     notice:l.notice,
   };
-  return q;
 }
 
 async function browse(l,a,idx,now) {
@@ -132,25 +131,10 @@ function applied(l,action,clock) {
 // Same physical operation for an offered Studio action and an observation.
 // WorldOwner.select can roll this synchronous subset back with its checkpoint.
 export function enact(l,p,now,trace,clock) {
-  const {action:a}=p, r=l.r;
-  if (a==="break_activity") {
-    if (!d.finish(l,now,true)) throw Error("expired");
-    return {stage:"cancelled"};
-  }
+  const {action:a}=p;
   h.validate_target(l,p);
-  if (d.IDS.includes(a)) {
-    const execution=d.begin(l,a,now,undefined,trace);
-    return {stage:execution.stage,execution};
-  }
-  if (a==="rest") { l.pose(now,"resting"); l.event(now,"停一会儿"); }
-  else if (a==="next" || a==="read") {
-    if (a==="next") {
-      if (!r.turn(1)) throw Error("last page");
-    } else if (r.end) { r.line=0; r.clock=0; r.end=false; r.mark(); }
-    l.pose(now,"reading");
-    l.event(now,"读《"+r.book.title+"》 · 第 "+r.cursor.number+" 页");
-  } else if (!h.commit(l,p,now)) throw Error("not handled");
-  if (["rest","read","next"].includes(a) && p.to) l.habitat.at=p.to;
+  if (a==="break_activity" || d.IDS.includes(a)) return d.control(l,a,now,trace);
+  if (!h.commit(l,p,now)) throw Error("not handled");
   return applied(l,a,clock);
 }
 
@@ -184,6 +168,5 @@ export function advanceWorld(l,now,elapsed) {
     l.event(now,"视线停在第 "+r.cursor.number+" 页末");
     l.events.push({id:"read",status:r.can_next?"page_end":"last_line",at:now});
   }
-  if (r.line===old&&!r.end) return changed;
-  return true;
+  return changed || r.end || r.line!==old;
 }

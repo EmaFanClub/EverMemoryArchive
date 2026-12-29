@@ -243,9 +243,24 @@ export function validate_target(l,p) {
 
 // Sole writer, after action and target validation. The host owns the revision.
 export function commit(l,p,now) {
-  const {habitat:h,catalog=CATALOG} = l, dest = p.to || h.at, i = p.index;
+  const {habitat:h,r,catalog=CATALOG} = l, dest = p.to || h.at, i = p.index;
   let event;
   switch(p.action) {
+    case "rest":
+      l.pose(now,"resting");
+      event = "停一会儿";
+      break;
+    case "read":
+    case "next":
+      if (p.action === "next") {
+        if (!r.turn(1)) throw Error("last page");
+      } else if (r.end) {
+        r.reflow();
+        r.mark();
+      }
+      l.pose(now,"reading");
+      event = "读《"+r.book.title+"》 · 第 "+r.cursor.number+" 页";
+      break;
     case "move":
       l.pose(now,l.activity === "reading" && SEATS.includes(dest) && has_book(l) ? "reading":"resting");
       event = "到了"+PLACES[dest];
@@ -278,7 +293,7 @@ export function commit(l,p,now) {
       event = "把花瓶移到茶几";
       break;
     case "reader":
-      l.r.mount(l.r.origin);
+      r.mount(r.origin);
       h.mounted = null;
       delete h.readerParked;
       l.pose(now,"resting");

@@ -7,7 +7,7 @@ import {join} from "node:path";
 import {tmpdir} from "node:os";
 import {DatabaseSync} from "node:sqlite";
 import {fileURLToPath} from "node:url";
-import {fixture} from "./fixture.mjs";
+import {withRoom} from "./presence-fixture.mjs";
 import {read} from "../io.mjs";
 import {midnight} from "../actor/energy.mjs";
 import { installation } from "../actor/identity.mjs";
@@ -92,25 +92,22 @@ test("one durable turn, independent ambient cursor, bounded context and late ide
   assert.ok(!readFileSync(j.file).includes(Buffer.from(secret)));
 });
 
-test("a World lease survives a restart before the answer and settles once on its original row",async()=>{
-  const l=await fixture({now});
-  try {
-    l.journal.begin(l,now);
-    const key=l.journal.key;
-    await l.perform({action:"lamp_dim"},now);
-    const {end}=l.dwelling.current;
-    const resumed=new Journal(l.home,now+1);
-    const rows=()=>page(l.home,end).rows.map(r=>[r.id,r.status,r.execution.stage]);
-    assert.deepEqual(rows(),[[key,"interrupted","started"]]);
-    l.body.advance(end,end-now);
-    const job=l.dwelling.last;
-    assert.equal(resumed.result({...job,key:key+1}),false);
-    assert.equal(resumed.result(job),true);
-    assert.equal(resumed.result(job),false);
-    assert.deepEqual(rows(),[[key,"interrupted","completed"]]);
-    assert.deepEqual(archive(l.home,end).rows.map(r=>[r.turn,r.action,r.result]),[[key,"lamp_dim","completed"]]);
-  } finally { await l.close(); }
-});
+test("a World lease survives a restart before the answer and settles once on its original row",()=>withRoom(async({l})=>{
+  l.journal.begin(l,now);
+  const key=l.journal.key;
+  await l.perform({action:"lamp_dim"},now);
+  const {end}=l.dwelling.current;
+  const resumed=new Journal(l.home,now+1);
+  const rows=()=>page(l.home,end).rows.map(r=>[r.id,r.status,r.execution.stage]);
+  assert.deepEqual(rows(),[[key,"interrupted","started"]]);
+  l.body.advance(end,end-now);
+  const job=l.dwelling.last;
+  assert.equal(resumed.result({...job,key:key+1}),false);
+  assert.equal(resumed.result(job),true);
+  assert.equal(resumed.result(job),false);
+  assert.deepEqual(rows(),[[key,"interrupted","completed"]]);
+  assert.deepEqual(archive(l.home,end).rows.map(r=>[r.turn,r.action,r.result]),[[key,"lamp_dim","completed"]]);
+},{start:now}));
 
 test("restart interrupts only unfinished rows; 23 records page once and expire on the strict 30-day cutoff",t=>{
   const home=temp(t),l=actor(),j=new Journal(home,now);
@@ -256,73 +253,51 @@ test("trajectory CLI reads the pinned disposable home; input can only select a p
   assert.deepEqual(readFileSync(j.file),original);
 });
 
-async function rehearsal(run){
-  const x={now:1797573934};
-  const clock=()=>x.now;
-  x.l=await fixture({now:x.now,clock});
-  const home=x.l.home;
-  x.reboot=async()=>{
-    await x.l.close();
-    x.l=await fixture({home,now:x.now,clock});
-  };
-  x.act=async(action,extra={})=>{
+const start=1797573934;
+const rehearsal=run=>withRoom(run,{start});
+async function arrange(x,...steps){
+  for(const step of steps){
     x.now+=61;
-    const l=x.l;
-    await l.perform({action,seconds:180,revision:l.habitat.revision,...extra},x.now);
-    l.persist();
-    l.emit(x.now);
-  };
-  x.attempt=async(action,extra={})=>{
-    const l=x.l,offers=[];
-    x.now=Math.max(x.now+61,l.next);
-    l.respond=async view=>{
-      offers.push(l.turn.q);
-      const suffix=extra.to??extra.index;
-      const receipt=await view.act(suffix==null?action:action+"."+suffix);
-      const usage={cache_write:70,cache_read:21,output:4};
-      return receipt.stage==="rejected" ? {error:"action",usage} : {usage};
-    };
-    await l.decide(x.now,()=>x.now+2);
-    assert.equal(offers.length,1);
-    const [row]=page(home,x.now+2).rows;
-    assert.deepEqual(row.sense.actions,offers[0].allowed);
-    assert.deepEqual(row.sense.near,offers[0].habitat.near.map(i=>({book:i.id,take:i.canTake,zone:i.zone})));
-    return row;
-  };
-  try {await run(x);}
-  finally {await x.l.close();}
+    await x.l.perform({seconds:180,...step},x.now);
+    x.l.persist();
+    x.l.emit(x.now);
+  }
+}
+
+async function attempt(x,id){
+  const n=x.calls.length;
+  x.action=id;
+  x.now=Math.max(x.now+61,x.l.next);
+  await x.l.decide(x.now,()=>x.now+2);
+  assert.equal(x.calls.length,n+1,id);
+  const [row]=x.rows(x.now-start+2),q=x.calls[n];
+  assert.deepEqual(row.sense.actions,q.allowed,id);
+  assert.deepEqual(row.sense.near,q.habitat.near.map(i=>({book:i.id,take:i.canTake,zone:i.zone})),id);
+  return row;
 }
 
 test("return to a moved book: the journal sees only local discovery and never drives a choice",()=>rehearsal(async x=>{
-  await x.act("move",{to:"shelf"});
-  await x.act("take",{index:2});
-  await x.act("read",{to:"bed"});
+  await arrange(x,{action:"move",to:"shelf"},{action:"take",index:2},{action:"read",to:"bed"});
   for(let i=0;i<10;i++)await x.l.tick(++x.now,1,()=>x.now);
-  await x.act("move",{to:"night"});
-  await x.act("put");
-  await x.act("move",{to:"desk"});
+  await arrange(x,{action:"move",to:"night"},{action:"put"},{action:"move",to:"desk"});
   const {revision,layout}=x.l.habitat;
   await x.l.move_book({revision,layout,book:2,source:"night",dest:"sofa"},x.now);
   assert.deepEqual(page(x.l.home,x.now).rows,[]);
-  const a=await x.attempt("move",{to:"night"});
-  assert.deepEqual(a.sense.changes,[]);
-  assert.equal(a.after.at,"night");
-  const b=await x.attempt("rest");
-  assert.deepEqual(b.sense.changes,[{kind:"missing",book:2,zone:"night"}]);
-  const c=await x.attempt("move",{to:"sofaWindow"});
-  assert.deepEqual(c.sense.changes,[]);
-  const d=await x.attempt("take",{index:2});
-  assert.deepEqual(d.sense.changes,[{kind:"familiar",book:2,zone:"sofa"}]);
-  assert.equal(d.after.hand,2);
-  assert.equal(d.plan.book,2);
-  assert.ok(d.recall.some(r=>r.kind==="reading"&&r.follow==="not_resumed"&&r.book===2));
-  const e=await x.attempt("read");
-  assert.deepEqual(e.recall,[]);
-  assert.equal(e.after.activity,"reading");
-  assert.equal(e.status,"ok");
-  await x.reboot();
+  const turns=[];
+  for(const id of ["move.night","rest","move.sofaWindow","take.2","read"])turns.push(await attempt(x,id));
+  const [arrival,,,taken,reading]=turns;
+  assert.deepEqual(turns.slice(0,4).map(row=>row.sense.changes),
+    [[],[{kind:"missing",book:2,zone:"night"}],[],[{kind:"familiar",book:2,zone:"sofa"}]]);
+  assert.equal(arrival.after.at,"night");
+  assert.equal(taken.after.hand,2);
+  assert.equal(taken.plan.book,2);
+  assert.ok(taken.recall.some(r=>r.kind==="reading"&&r.follow==="not_resumed"&&r.book===2));
+  assert.deepEqual(reading.recall,[]);
+  assert.equal(reading.after.activity,"reading");
+  assert.equal(reading.status,"ok");
+  await x.reopen(x.now-start);
   const l=x.l;
-  assert.deepEqual(page(l.home,x.now+4).rows,[e,d,c,b,a]);
+  assert.deepEqual(page(l.home,x.now+4).rows,turns.toReversed());
   assert.ok(!Object.hasOwn(read(l.store),"journal"));
   assert.ok(!Object.hasOwn(read(l.out),"trajectory"));
   const mark=()=>[l.next,structuredClone(l.habitat),l.energy.meter(x.now),readFileSync(l.store)];
@@ -336,17 +311,16 @@ test("return to a moved book: the journal sees only local discovery and never dr
 }));
 
 test("private recollections are not commands; rejected action, model timeout and budget stop remain distinct",()=>rehearsal(async x=>{
-  await x.act("move",{to:"shelf"});
-  await x.act("rest",{wish:{text:secret,book:1}});
+  await arrange(x,{action:"move",to:"shelf"},{action:"rest",wish:{text:secret,book:1}});
   const l=x.l;
   l.memo={text:secret};
   const [ref]=Object.keys(l.question(x.now).onMind);
   assert.ok(ref);
-  const released=await x.attempt("rest");
+  const released=await attempt(x,"rest");
   assert.equal(released.recall[0].kind,"wish");
   assert.equal(released.recall[0].book,1);
   assert.ok(l.lingering[ref]);
-  const rejected=await x.attempt("take",{index:10});
+  const rejected=await attempt(x,"take.10");
   assert.deepEqual([rejected.status,rejected.step,rejected.reason,rejected.plan],
     ["deferred","model","action",null]);
   l.respond=()=>({error:secret,cause:"timeout"});

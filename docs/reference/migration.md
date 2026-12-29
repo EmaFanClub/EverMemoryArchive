@@ -14,8 +14,8 @@
 
 Penguin 宿主内的 [`ActorHost`](../../packages/use-ema/src/services/actor-host.ts) 接管角色启停，不再加载 Life。管理员在 EMA Studio 的「修改 → 自主活动」中查看和切换状态。具备管理员调用身份的会话也可以用 `penguin ema setup actor <id>` 检查、暂停或恢复。新角色使用 `actors/`，已绑定的旧角色可能[沿用原目录](storage.md#旧档和开发输出)。授权绑定了绝对路径，升级不会搬动存档。
 
-- **本地存档。** [`ActorRuntime.restore`](../../packages/ema/runtime/actor/service.mjs#L114) 可从旧检查点接续未过期的牵挂。中断的设备操作按[提交阶段](storage.md#世界与适配器)恢复，不补发旧草稿。
-- **自主活动。** 只有[用户启用的角色](../../packages/use-ema/src/services/actor-host.ts#L195)才恢复运行。旧档中因单次费用高于预估而留下的 `prevent` 不代表用户暂停。[恢复时沿用原有时间表和账本](../../packages/ema/runtime/tests/lifecycle.check.mjs#L54)，余额不足仍要等到续额；不重放上一次请求。
+- **本地存档。** [`ActorRuntime.restore`](../../packages/ema/runtime/actor/service.mjs#L113) 可从旧检查点接续未过期的牵挂。中断的设备操作按[提交阶段](storage.md#世界与适配器)恢复，不补发旧草稿。
+- **自主活动。** 只有[用户启用的角色](../../packages/use-ema/src/services/actor-host.ts#L197)才恢复运行。旧档中因单次费用高于预估而留下的 `prevent` 不代表用户暂停。[恢复时沿用原有时间表和账本](../../packages/ema/runtime/tests/lifecycle.check.mjs#L62)，余额不足仍要等到续额；不重放上一次请求。
 - **远端配对。** [已配对的 Room](boot.md#打开与关闭房间)仍连接同一台远端主机。启动器从原目录的 `books.sock` 读取握手，实况和交互都指向持有这份存档的进程，不按角色名回退到本机。
 
 ### 登记已有的独立常驻角色
@@ -42,14 +42,16 @@ Penguin 宿主内的 [`ActorHost`](../../packages/use-ema/src/services/actor-hos
 [`ActorStore`](../../packages/ema/src/actor-store.ts) 按角色切换存档，不批量搬迁。[导入角色卡](../../packages/use-ema/src/services/persona-store.ts#L198)不会复制或覆盖这些会话和回执。
 
 1. **只读时**，没有新库的角色仍读 `chat-session.json`，查[私聊回执](storage.md#私聊回执与重试)时兼容 `.turns/receipts.sqlite` 和更早的单条文件 `.turns/<摘要>`。看历史、查状态不会触发迁移。
-2. **首次写入时**，先在同目录的临时库 `.actor-<UUID>.sqlite` 中用一个事务[导入会话、消息和回执](../../packages/ema/src/actor-store.ts#L296)。旧回执同号同指纹时以单条文件为准，指纹冲突则中止。提交并关闭后用硬链接发布为 `actor.sqlite`，不覆盖已有库。新请求另行提交。
-3. **切换后**，只认 `actor.sqlite`。[配对的 Room](../../scripts/expression/room/server/studio.mjs#L303) 也遵循这一规则。旧档保留，但不会随新消息、回执或重置而更新。不要删库让旧档重新生效。
+2. **首次写入时**，先在同目录的临时库 `.actor-<UUID>.sqlite` 中用一个事务[导入会话、消息和回执](../../packages/ema/src/actor-store.ts#L297)。旧回执同号同指纹时以单条文件为准，指纹冲突则中止。提交并关闭后用硬链接发布为 `actor.sqlite`，不覆盖已有库。新请求另行提交。
+3. **切换后**，只认 `actor.sqlite`。[配对的 Room](../../scripts/expression/room/server/studio.mjs#L292) 也遵循这一规则。旧档保留，但不会随新消息、回执或重置而更新。不要删库让旧档重新生效。
 
 **切换中断时先核对发布状态。** 发布前中断，下次写入可从旧档重试，不接续临时库。若已发布却未移除临时文件名，同一文件可能仍有两个硬链接，程序会拒绝打开。遇到这种情况、新库损坏或实例不符，须停写核对，不能回退到旧档。[事务日志的恢复](storage.md#会话与锁)另由 SQLite 处理。
 
 **存档切换不等于重置模型会话。** 旧版将世界、频道和记忆范围计入模型会话的绑定。绑定不匹配时，[`runActorSession`](../../packages/ema/src/cognition/actor-session.ts) 可从已提交的记录接续。[`runForeground`](../../packages/use-ema/src/services/actor-runner.ts) 在确有变更的提交中移除旧的顶层 `sessionId`、`worldRouteSessionId`、`worldRouteStyleHash`、`hostSessionId` 和 `privateActor`。传输和日志中的同名字段仍有效。
 
 需要安全隔离时，须先为各方单独创建 Actor，分别核对存档和授权。
+
+**Room 相伴回执。** 只读旧轨迹不改库。角色首次[以写入者身份打开](../../packages/ema/runtime/actor/journal.mjs#L247)时，在同一事务里迁移 `plan_receipts`。旧回执仍按时间、动作和结果去重，不补造新票。旧版能读但不能继续写这张表；降级须恢复升级前的存档。
 
 ## 适配器与 SDK
 

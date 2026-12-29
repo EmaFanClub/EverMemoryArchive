@@ -50,6 +50,12 @@ function numberOf(value: unknown) {
 }
 const kinds: TurnKind[] = ["chat", "idle", "defer", "commitment", "thought", "self_activity"];
 const kind = (v: unknown): EventKind => kinds.find((x) => x === v) ?? "other";
+const proactiveKind = (k: EventKind) => k !== "chat" && k !== "defer";
+function scheduleResult(status: unknown): Status {
+  if (status === "superseded_by_inbound") return "superseded";
+  if (status === "fired" || status === "pending" || status === "expired" || status === "failed") return status;
+  return "cancelled";
+}
 function dateStart(at: number, offset = 0) {
   const d = new Date(at);
   d.setHours(0, 0, 0, 0);
@@ -110,7 +116,7 @@ export function getTrajectory(
   };
   const events: TrailEvent[] = [];
   const warnings: string[] = [];
-  const statuses = new Map<string, TrailEvent>();
+  const deliveries = new Map<string, TrailEvent>();
 
   function dbRead(name: string, f: (db: DatabaseSync) => void) {
     const file = join(dir, name + ".sqlite");
@@ -128,8 +134,8 @@ export function getTrajectory(
       db?.close();
     }
   }
-  // Derive conversation days only from route-local role/time metadata. Never
-  // return a sender, conversation, URL, title, free text, tool input or prompt.
+  // A companion row can be silent. Only retain route, day and presence of speech,
+  // never a sender, conversation, URL, title, free text, tool input or prompt.
   // Unlabelled history predates the split. Include it with Studio, never
   // attribute it to WebUI or pair its posts with arrivals from another source.
   const sources = pin
@@ -138,17 +144,25 @@ export function getTrajectory(
         { world: "studio", channelId: "studio:chat" },
         { world: "webui", channelId: "webui:chat" },
       ];
-  const talk = new Map<number, number[]>();
   const proactive = sources.map((): TrailEvent[] => []);
-  const activity = (source: number, at: number, user: boolean) => {
+  const calendar = () => ({ first: Infinity, user: new Set<number>(), companion: new Set<number>() });
+  const routeDays = sources.map(calendar);
+  const activity = (log: typeof routeDays[number], at: number, role: "user" | "companion") => {
     if (!valid(at, now)) return;
-    bottom("together", at);
-    if (at < from) return;
-    const day = dateStart(at);
-    const flags = talk.get(day) ?? [];
-    flags[source] = (flags[source] ?? 0) | (user ? 1 : 2);
-    talk.set(day, flags);
+    log.first = Math.min(log.first, at);
+    if (at >= from) log[role].add(dateStart(at));
   };
+  const routes = sources.map((s) => trailRoute(s.world, s.channelId));
+  let turns: Row[] = [];
+  dbRead("trajectory", (db) => {
+    turns = sql(
+      db,
+      `SELECT * FROM turns WHERE route IN (${routes.map(() => "?").join(",")}) AND ended BETWEEN ? AND ?`,
+      ...routes,
+      from,
+      now,
+    );
+  });
   if (pin) {
     const route = [pin.world, pin.channelId, pin.scope];
     dbRead("activities", (db) => {
@@ -159,18 +173,20 @@ export function getTrajectory(
         ...route,
       )[0];
       bottom("initiative", numberOf(early?.t));
+      // Include ACKs of wakes that crossed the left edge. Match by ID before clipping to the window.
+      const since = turns.reduce((t, r) => r.wake ? Math.min(t, numberOf(r.started) || from) : t, from);
       const sends = sql(
         db,
         "SELECT id,sent_at_ms,adapter_message_id IS NOT NULL AS ack FROM proactive_deliveries WHERE " +
           where +
           " AND sent_at_ms BETWEEN ? AND ? ORDER BY sent_at_ms",
         ...route,
-        from,
+        since,
         now,
       );
       const plans = sql(
         db,
-        "SELECT id,kind,status,created_at_ms,fire_at_ms,updated_at_ms,fired_at_ms FROM self_schedules WHERE persona_id=? AND " +
+        "SELECT id,kind,status,created_at_ms,fire_at_ms,updated_at_ms FROM self_schedules WHERE persona_id=? AND " +
           where +
           " AND updated_at_ms BETWEEN ? AND ?",
         id,
@@ -183,114 +199,88 @@ export function getTrajectory(
         const at = numberOf(p.updated_at_ms);
         const w = week(at);
         if (!w) continue;
-        const s: Status =
-          p.status === "superseded_by_inbound"
-            ? "superseded"
-            : p.status === "fired"
-              ? "fired"
-              : p.status === "pending"
-                ? "pending"
-                : p.status === "expired"
-                  ? "expired"
-                  : p.status === "failed"
-                    ? "failed"
-                    : "cancelled";
-        if (s === "superseded") w.changed++;
         const entry: TrailEvent = {
           kind: kind(p.kind),
           at,
-          result: s,
+          result: scheduleResult(p.status),
           planned: numberOf(p.created_at_ms),
           due: numberOf(p.fire_at_ms),
         };
-        if (s === "fired" && p.fired_at_ms === at) scheduled.set(String(p.id), entry);
+        if (entry.result === "superseded") w.changed++;
+        if (entry.result === "fired") scheduled.set(String(p.id), entry);
         events.push(entry);
       }
       for (const d of sends) {
-        const at = numberOf(d.sent_at_ms),
-          w = week(at);
-        if (!w) continue;
+        const at = numberOf(d.sent_at_ms);
         const token = String(d.id);
         const match = token.match(/^wakeup_(.+)_[0-9]+$/);
         const planned = match ? scheduled.get(match[1]) : undefined;
-        // Link only by the scheduler's exact key AND commit time, never mere proximity.
+        // The schedule ID links one delivery; its ACK may precede the scheduler's commit.
         let event: TrailEvent;
-        if (planned && planned.at === at && planned.result === "fired") {
+        if (planned?.result === "fired") {
           event = planned;
+          event.at = at;
           event.result = "posted";
         } else {
           event = { kind: "idle", at, result: "posted" };
           events.push(event);
         }
         event.receipt = d.ack === 1;
-        statuses.set(trailWake(token), event);
-        increment(w, "initiative", at);
-        if (event.kind !== "chat" && event.kind !== "defer") proactive[0].push(event);
-        activity(0, at, false);
-      }
-    });
-  }
-  {
-    const routes = sources.map((s) => trailRoute(s.world, s.channelId));
-    dbRead("trajectory", (db) => {
-      const rows = sql(
-        db,
-        `SELECT * FROM turns WHERE route IN (${routes.map(() => "?").join(",")}) AND ended BETWEEN ? AND ? ORDER BY ended`,
-        ...routes,
-        from,
-        now,
-      );
-      for (const r of rows) {
-        const source = routes.indexOf(String(r.route));
-        if (source < 0) continue;
-        const at = numberOf(r.ended),
-          w = week(at);
+        deliveries.set(trailWake(token), event);
+        const w = week(at);
         if (!w) continue;
-        const k = kind(r.kind);
-        const existing = typeof r.wake === "string" ? statuses.get(r.wake) : undefined;
-        const posted = numberOf(r.posted),
-          received = numberOf(r.received);
-        const event: TrailEvent = existing ?? {
-          kind: k,
-          at,
-          result: r.failed ? "failed" : posted ? "posted" : "quiet",
-        };
-        event.started = numberOf(r.started);
-        event.received = received;
-        event.posted = posted;
-        event.shown = numberOf(r.shown);
-        event.reaction = r.reaction === 1;
-        event.actions = decodeAttempts(r.actions);
-        if (!existing) {
-          events.push(event);
-          if (posted && k !== "chat" && k !== "defer") {
-            if (event.result === "posted") proactive[source].push(event);
-            increment(w, "initiative", at);
-            bottom("initiative", at);
-          }
-        }
-        if (posted) activity(source, at, false);
-        if (received) activity(source, event.started, true);
+        increment(w, "initiative", at);
+        if (proactiveKind(event.kind)) proactive[0].push(event);
       }
     });
   }
-  // Keep only day/role evidence and the first later arrival for each post.
-  // A corrupt tail or mismatched owner invalidates the whole projection.
+  for (const r of turns) {
+    const source = routes.indexOf(String(r.route));
+    if (source < 0) continue;
+    const existing = typeof r.wake === "string" ? deliveries.get(r.wake) : undefined;
+    const at = existing?.at ?? numberOf(r.ended);
+    const w = week(at);
+    if (!w) continue;
+    const posted = numberOf(r.posted),
+      received = numberOf(r.received);
+    const event: TrailEvent = existing ?? {
+      kind: kind(r.kind),
+      at,
+      result: r.failed ? "failed" : posted ? "posted" : "quiet",
+    };
+    event.started = numberOf(r.started);
+    event.received = received;
+    event.posted = posted;
+    event.shown = numberOf(r.shown);
+    event.reaction = r.reaction === 1;
+    event.actions = decodeAttempts(r.actions);
+    if (!existing) {
+      events.push(event);
+      if (posted) activity(routeDays[source], at, "companion");
+      if (received) activity(routeDays[source], event.started, "user");
+      if (posted && proactiveKind(event.kind)) {
+        if (event.result === "posted") proactive[source].push(event);
+        increment(w, "initiative", at);
+        bottom("initiative", at);
+      }
+    }
+  }
+  // Confirmed deliveries and unmatched legacy turns can interleave. The
+  // streamed chat is in append order, not necessarily timestamp order.
   for (const posts of proactive) posts.sort((a, b) => a.at - b.at);
   try {
-    const days = new Map<string, [number, number, boolean]>();
+    const archived: typeof routeDays = [];
     const later = new Map<TrailEvent, number>();
-    let earliest = Infinity;
     const history = new ActorStore(dir).scan(m => {
       if (!m || m.id === "msg_greeting_1" || (m.role !== "user" && m.role !== "companion")) return;
       const source = !pin && m.world === undefined && m.channel === undefined
         ? 0 : sources.findIndex(s => m.world === s.world && m.channel === s.channelId);
       const at = Date.parse(m.at);
       if (source < 0 || !valid(at, now)) return;
-      earliest = Math.min(earliest, at);
-      if (at < from) return;
-      days.set(`${source}:${dateStart(at)}:${m.role}`, [source, at, m.role === "user"]);
-      if (m.role !== "user") return;
+      const log = archived[source] ??= calendar();
+      if (m.role === "companion" && (typeof m.text !== "string" || !m.text.trim())) return;
+      activity(log, at, m.role);
+      if (at < from || m.role !== "user") return;
       const posts = proactive[source];
       let lo = 0, hi = posts.length;
       while (lo < hi) {
@@ -303,8 +293,10 @@ export function getTrajectory(
         later.set(prior, Math.min(at, later.get(prior) ?? Infinity));
     });
     if (history?.personaId && history.personaId !== id) throw new Error();
-    bottom("together", earliest);
-    for (const args of days.values()) activity(...args);
+    // Replace only routes present in the complete transcript, including silent turns.
+    archived.forEach((log, source) => {
+      routeDays[source] = log;
+    });
     for (const [post, at] of later) {
       post.later = at;
       week(post.at)!.withInbound++;
@@ -312,14 +304,19 @@ export function getTrajectory(
   } catch {
     warnings.push("chat");
   }
-  for (const [day, flags] of talk) {
-    const w = week(day);
-    if (!w) continue;
-    if (flags.some((f) => f & 1)) w.inboundDays++;
-    if (flags.some((f) => f & 2)) w.actorDays++;
-    if (flags.includes(3)) {
-      increment(w, "together", day);
-      events.push({ at: day, kind: "dialogue", result: "recorded" });
+  // Independent World ACKs count with or without a chat archive.
+  for (const post of deliveries.values()) {
+    if (post.at >= from) activity(routeDays[0], post.at, "companion");
+  }
+  for (const log of routeDays) bottom("together", log.first);
+  for (const w of weeks) {
+    for (const { at } of w.days) {
+      if (routeDays.some(log => log.user.has(at))) w.inboundDays++;
+      if (routeDays.some(log => log.companion.has(at))) w.actorDays++;
+      if (routeDays.some(log => log.user.has(at) && log.companion.has(at))) {
+        increment(w, "together", at);
+        events.push({ at, kind: "dialogue", result: "recorded" });
+      }
     }
   }
   // Independent of tool-call observations: count only served selections, not

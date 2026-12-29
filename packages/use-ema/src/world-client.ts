@@ -24,6 +24,16 @@ export type AdapterPort = {
 };
 export type WorldClient = Pick<WorldProcess, "router" | "adapters" | "access">;
 
+// Windows may emit only exit. A late second signal must not detach a replacement Room.
+function onOffline(child: ChildProcess, release: () => void) {
+  const close = () => {
+    child.off("disconnect", close).off("exit", close);
+    release();
+  };
+  child.once("disconnect", close).once("exit", close);
+  if (!child.connected) close();
+}
+
 /** UseEma owns the child and the live Actor callbacks, never a second Hub or adapter. */
 export class WorldProcess {
   readonly router = new SimpleEmaRouter();
@@ -40,13 +50,13 @@ export class WorldProcess {
   private upgrade = false;
 
   async start(options: Omit<WorldBoot, "hostRoutes">, companion: CompanionRuntime) {
-    const lease = ownChild(new URL("../dist/world-main.js", import.meta.url));
-    this.process = lease;
+    if (this.process) throw Error("World already started");
+    const lease = this.process = ownChild(new URL("../dist/world-main.js", import.meta.url));
     const { child } = lease;
     const receipts = new Map<number, ContextHandle>();
     const actions = new Map<number, ResponseAction>();
     let sequence = 0;
-    const call = this.call = connect<WorldCalls>(child, {
+    const host = {
       physical: (id, frame) => {
         const home = this.scenes.get(id);
         if (!frame) {
@@ -84,16 +94,13 @@ export class WorldProcess {
         if (posted) return action?.posted();
         action?.cancel?.();
       },
-    } satisfies Handlers<HostCalls>);
-    child.once("disconnect", () => {
+    } satisfies Handlers<HostCalls>;
+    const call = this.call = connect<WorldCalls>(child, host);
+    onOffline(child, () => {
       this.adapters.clear();
-      const homes = [...this.scenes.values()];
-      this.scenes.clear();
-      for (const home of homes) home.offline();
-      for (const receipt of receipts.values()) receipt.release?.();
-      for (const action of actions.values()) action.cancel?.();
-      receipts.clear();
-      actions.clear();
+      for (const id of this.scenes.keys()) host.physical(id, null);
+      for (const ref of receipts.keys()) host.drop(ref, false);
+      for (const ref of actions.keys()) host.finish(ref, false);
     });
     this.fetch = worldFetch(call);
     // Registered cognitive/memory routes run here. Hono dispatches only unmatched paths to World.
@@ -105,6 +112,7 @@ export class WorldProcess {
     try {
       const hostRoutes = this.router.listRoutes().map(r => ({ ...r, worldName: "UseEma" }));
       const adapters = await call("boot", { ...options, hostRoutes });
+      if (!child.connected) throw Error("World offline");
       for (const { id, setup, binding, enrich, upgrade } of adapters) {
         if (id === "qqbot") this.upgrade = upgrade;
         this.adapters.set(id, {
@@ -164,7 +172,7 @@ export class WorldProcess {
       if (frame===null) { if (child.connected) child.disconnect(); return; }
       void send("project",frame).catch(()=>{});
     });
-    child.once("disconnect", () => {
+    onOffline(child, () => {
       unwatch?.();
       if (installation) void this.call("leaveRoom").catch(() => {});
     });

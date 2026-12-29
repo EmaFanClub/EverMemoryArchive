@@ -2,9 +2,8 @@ import {turnPerception} from "../../../../packages/ema/src/cognition/turn-percep
 import {scanActorLogSource} from "../../../../packages/ema/src/actor-store.ts";
 import {chooseView,createVision,visualPacket} from "../../../../packages/ema/src/cognition/vision.ts";
 import {roomEntities,details} from "../../../../packages/ema/src/worlds/hd0-vision.ts";
-import {alongsideDevice,contactFacts,factsOf,transient,physicalSkill} from "../scene/witness.mjs";
+import {alongsideDevice,contactFacts,factsOf,persistent,transient,physicalSkill} from "../scene/witness.mjs";
 import { residentIdentity } from "./identity.mjs";
-import {houseIds} from "../scene/household-state.mjs";
 import { cleanView, cleanMotion } from "../scene/room-policy.mjs";
 import { readStudioReply } from "../client/duplex.mjs";
 import {hd0Company,hd0Local,hd0DeviceBusy} from "../../../../packages/ema/src/worlds/hd0-actions.ts";
@@ -159,60 +158,50 @@ const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{1
 // discard the action silently or ask the model twice to repair a lost lease.
 export async function dispatchStudio(x,{studio,observer,affection,objects,seats,household,outcomes,onMotion,connected}) {
   const {revision,textIfStale,lens,...message}=x;
+  const frame=x.room ? physicalFrame(observer.read(x.client,"read")) : null;
+  const deviceWasBusy=hd0DeviceBusy(frame?.home?.device);
+  const view=cleanView(message.room);
   // An explicit Studio submission is still language if the activity
   // changed in transit. Detached text has no room capability at all.
   const detached=async()=>{
-    if(textIfStale!==true||!cleanView(message.room)?.awareness)return {ok:false,reason:"unsynced"};
+    if(textIfStale!==true||!view?.awareness)return {ok:false,reason:"unsynced"};
     const {room,...plain}=message;
     const reply=await studio.send(plain);
     const {motion,...safe}=reply;
     return {...safe,sceneChanged:true};
   };
-  const frame=x.room ? physicalFrame(observer.read(x.client,"read")) : null;
   if(x.room){
     if(frame?.status!=="ready"||revision!==frame.habitat?.revision)
       return detached();
-    const view=cleanView(x.room);
     if(!view)return {ok:false,reason:"invalid"};
-    if(frame.physicalOnly){
-      view.actions=view.actions.filter(physicalSkill);
-      delete view.pending;
-    }
-    view.actions=view.actions.filter(id=>(affection||!touches.includes(id))&&
-      (objects||!hd0Local.some(d=>d.id===id)));
     // Never advertise a protected / persistent effect if the writer has
     // withdrawn it or a prior viewer still holds a stale frame.
     if(view.doing!==frame.home?.active?.[0])return detached();
     if(view.awareness){
       const real=frame.home?.active?"working":frame.activity;
       if(!frame.home||view.awareness.activity!==real)return detached();
-      if(view.awareness.activity!=="resting")view.actions=view.actions.filter(id=>id!=="wave");
     }
-    if(hd0DeviceBusy(frame.home?.device)){
-      view.actions=view.actions.filter(alongsideDevice);
-      delete view.pending;
-    }
+    const canTouch=id=>affection||!touches.includes(id);
+    const company=id=>hd0Company.some(d=>d.id===id);
+    const canJoin=objects&&frame.home&&!frame.home.active;
     view.actions=view.actions.filter(id=>{
+      if(frame.physicalOnly&&!physicalSkill(id) || deviceWasBusy&&!alongsideDevice(id))return false;
+      if(!canTouch(id) || id==="wave"&&view.awareness&&view.awareness.activity!=="resting")return false;
       if(id==="break_activity")return objects&&!!frame.home?.active;
-      if(hd0Company.some(d=>d.id===id))return objects&&!!frame.home&&!frame.home.active;
-      if(!houseIds.includes(id))return true;
-      if(!objects)return false;
-      return frame.home?frame.home.available.includes(id):hd0Local.some(d=>d.id===id);
+      if(company(id))return canJoin;
+      if(!persistent(id))return objects||!hd0Local.some(d=>d.id===id);
+      return objects&&(frame.home?frame.home.available.includes(id):hd0Local.some(d=>d.id===id));
     });
     if(view.goals){
-      if(frame.physicalOnly||!objects||!view.actions.includes("break_activity"))delete view.goals;
-      else {
-        view.goals=view.goals.filter(id=>affection||!touches.includes(id));
-        if(!view.goals.length)delete view.goals;
-      }
+      view.goals=view.goals.filter(canTouch);
+      if(!view.actions.includes("break_activity")||!view.goals.length)delete view.goals;
     }
     if(view.requested&&![...view.actions,...(view.goals??[])].some(id=>touches.includes(id)))delete view.requested;
-    if(view.pending&&hd0Company.some(d=>d.id===view.pending)&&(!objects||!frame.home||frame.home.active))
+    if(view.pending&&(frame.physicalOnly||deviceWasBusy||company(view.pending)&&!canJoin))
       delete view.pending;
     message.room=view;
   }
   const beforeFacts=factsOf(frame),beforeContact=contactFacts(frame),beforeHome=frame?.home?.rev;
-  const deviceWasBusy=hd0DeviceBusy(frame?.home?.device);
   const open=f=>!!(message.room?.awareness&&f?.status==="ready"&&!f.physicalOnly&&
     f.habitat?.revision===revision&&f.home&&f.home.rev===beforeHome&&
     !["sleep","shower","wash"].includes(f.home.active?.[0])&&
@@ -310,13 +299,14 @@ export function studioBridge(host, { launch = spawn, exchange, register } = {}) 
   let busy = false, closed = false, active = null, exposure;
 
   let reading=null;
-  function sendOnce(words, room, turnId, lookup, see, onMotion) {
-    return remote({turnId,op:lookup?"status":"send",words,room,...(see?{lens:true}:{})},see,onMotion);
-  }
   function remote(request,see,onMotion) {
-    if (exchange) return null;
     const {op,turnId}=request;
     const history=op==="history"||op==="qq-screen";
+    if(exchange){
+      if(op==="status")return exchange(undefined,undefined,turnId,true);
+      if(op==="send")return exchange(request.words,request.room,turnId,false,see,onMotion);
+      return null;
+    }
     return new Promise((resolve) => {
       const child = launch("ssh", [...args,command(op,onMotion)], {
         stdio: ["pipe", "pipe", "ignore"], shell: false, windowsHide: true, timeout: op==="send" ? 120000 : 18000,
@@ -362,23 +352,64 @@ export function studioBridge(host, { launch = spawn, exchange, register } = {}) 
     });
   }
 
+  // Only the live call owns a room, an exposure and the early motion port.
+  // A status lookup and a recovered send both end at the same text receipt.
+  async function turn(x,lookup,current,onMotion) {
+    const {client,id}=x??{};
+    const fields=lookup ? ["client","id"] : ["client","id","words","confirm","room"];
+    if(closed || typeof client!=="string" || !uuid.test(client) || typeof id!=="string" || !uuid.test(id) ||
+       Object.keys(x).some(k=>!fields.includes(k)))return {ok:false,reason:"invalid"};
+    if(!lookup){
+      if(x.confirm!==true || typeof x.words!=="string" || !x.words.trim() || x.words.length>480)
+        return {ok:false,reason:"invalid"};
+      if(sent.has(id))return {ok:false,reason:"duplicate"};
+    }
+    if(busy)return {ok:false,reason:"busy"};
+    const view=lookup ? undefined : cleanView(x.room);
+    if(!lookup && x.room!==undefined && !view)return {ok:false,reason:"invalid"};
+    busy=true;
+    try {
+      if(!lookup){
+        // Retain only nonces, including ambiguous deliveries. Never retry.
+        sent.add(id);
+        if(sent.size>256)sent.delete(sent.values().next().value);
+      }
+      if(current&&view)exposure=turnPerception(client,id,{
+        current,
+        select(q){
+          if(typeof q?.id!=="string"||!/^[a-f0-9]{24}$/.test(q.id))return;
+          const aim=chooseView(createVision(),q,{actor:residentIdentity.id,world:"hd0",now:Date.now(),
+            available:true,visible:details.filter(k=>roomEntities[k].kind!=="object"),details});
+          if(!aim||aim.focus!==q.focus)return;
+          return {id:q.id,action:aim.action,...(aim.target?{target:aim.target}:{}),...(aim.focus?{focus:aim.focus}:{})};
+        },
+        validate(aim,{image,marks}){
+          const input=visualPacket({image,marks,focus:aim.focus},roomEntities);
+          if(input)return {image:input.part.image_url,marks:input.marks};
+        }
+      });
+      const emit=view&&onMotion ? motion=>!closed&&(onMotion?.(motion)??false) : undefined;
+      const result=lookup ? await remote({op:"status",turnId:id}) :
+        await remote({op:"send",turnId:id,words:x.words.trim(),room:view,...(exposure&&{lens:true})},exposure?.request,emit);
+      if(closed)return {ok:false,reason:"unknown"};
+      const state=result?.state;
+      if(lookup && state==="missing")sent.delete(id);
+      if((lookup || state) && state!=="done")return {ok:false,reason:state??"unknown"};
+      const say=typeof result==="string" ? result : result?.say;
+      if(typeof say!=="string" || say.length>6000 || (!say.trim() && state!=="done"))
+        return {ok:false,reason:"unknown"};
+      if(lookup || result.recovered)return {ok:true,id,say,recovered:true,sceneChanged:true};
+      const eyes=exposure?.receipt(result.eyes);
+      const voice=say && result.voiceId && register?.(client,id,{messageId:result.voiceId});
+      const motion=cleanMotion(view,result.motion);
+      return {ok:true,id,say,...(eyes&&{eyes}),...(voice&&{voice:true}),...(motion&&{motion})};
+    } catch { return {ok:false,reason:"unknown"}; }
+    finally { onMotion=undefined; exposure?.close(); exposure=undefined; busy=false; }
+  }
+
   return {
-    // No words or scene data can accompany a status query. Never issue
-    // motion, seat grants, voice or actions for a recovered reply.
-    async lookup(x) {
-      if(closed||!uuid.test(x?.client)||!uuid.test(x?.id)||
-         Object.keys(x).some(k=>!["client","id"].includes(k)))return {ok:false,reason:"invalid"};
-      if(busy)return {ok:false,reason:"busy"};
-      busy=true;
-      try{
-        const r=await (exchange??sendOnce)(undefined,undefined,x.id,true);
-        if(r?.state==="missing")sent.delete(x.id);
-        if(r?.state==="done"&&typeof r.say==="string"&&r.say.length<=6000)
-          return {ok:true,id:x.id,say:r.say,recovered:true,sceneChanged:true};
-        return {ok:false,reason:r?.state??"unknown"};
-      }catch{return {ok:false,reason:"unknown"};}
-      finally{busy=false;}
-    },
+    lookup:x=>turn(x,true),
+    send:(x,current,onMotion)=>turn(x,false,current,onMotion),
     async screen(x){
       const {client,via,begin}=x;
       if(closed||reading||!uuid.test(client)||!["phone","computer"].includes(via)||!Number.isSafeInteger(begin)||
@@ -407,51 +438,6 @@ export function studioBridge(host, { launch = spawn, exchange, register } = {}) 
       return {ok:false};
     },
     view(x){return exposure?.exchange(x)??{ok:true}},
-    async send(x,current,onMotion) {
-      if (closed || x?.confirm !== true || typeof x.words !== "string" || !x.words.trim() ||
-          x.words.length > 480 || typeof x.id !== "string" || !uuid.test(x.id) ||
-          typeof x.client !== "string" || !uuid.test(x.client) ||
-          Object.keys(x).some(k => !["client", "words", "id", "confirm", "room"].includes(k)))
-        return { ok: false, reason: "invalid" };
-      if (sent.has(x.id)) return { ok: false, reason: "duplicate" };
-      if (busy) return { ok: false, reason: "busy" };
-      const view = cleanView(x.room);
-      if (x.room !== undefined && !view) return {ok:false,reason:"invalid"};
-      busy = true;
-      // Retain only nonces, including ambiguous deliveries. Never retry.
-      sent.add(x.id);
-      if (sent.size > 256) sent.delete(sent.values().next().value);
-      try {
-        if(current&&view)exposure=turnPerception(x.client,x.id,{
-          current,
-          select(q){
-            if(typeof q?.id!=="string"||!/^[a-f0-9]{24}$/.test(q.id))return;
-            const aim=chooseView(createVision(),q,{actor:residentIdentity.id,world:"hd0",now:Date.now(),
-              available:true,visible:details.filter(k=>roomEntities[k].kind!=="object"),details});
-            if(!aim||aim.focus!==q.focus)return;
-            return {id:q.id,action:aim.action,...(aim.target?{target:aim.target}:{}),...(aim.focus?{focus:aim.focus}:{})};
-          },
-          validate(aim,{image,marks}){
-            const input=visualPacket({image,marks,focus:aim.focus},roomEntities);
-            if(input)return {image:input.part.image_url,marks:input.marks};
-          }
-        });
-        const send=view&&onMotion ? motion=>!closed&&(onMotion?.(motion)??false) : undefined;
-        const result = await (exchange ?? sendOnce)(x.words.trim(),view,x.id,false,exposure?.request,send);
-        if(closed)return {ok:false,reason:"unknown"};
-        const eyes=exposure?.receipt(result?.eyes);
-        if(result?.state && result.state!=="done")return {ok:false,reason:result.state};
-        const say = typeof result === "string" ? result : result?.say;
-        if (typeof say === "string" && say.length <= 6000 && (say.trim() || result?.state==="done")) {
-          if(result?.recovered)return {ok:true,id:x.id,say,recovered:true,sceneChanged:true};
-          const voice = say && result?.voiceId && register?.(x.client, x.id, { messageId: result.voiceId });
-          const motion = cleanMotion(view,result?.motion);
-          return { ok: true, id: x.id, say, ...(eyes?{eyes}:{}), ...(voice ? { voice: true } : {}), ...(motion ? {motion} : {}) };
-        }
-      } catch { /* do not echo SSH, provider or persona errors */ }
-      finally { onMotion=undefined; exposure?.close(); exposure=undefined; busy = false; }
-      return { ok: false, reason: "unknown" };
-    },
     close() {
       closed = true; exposure?.close();
       reading?.kill();active?.kill();

@@ -167,10 +167,11 @@ function confirmedSpeech(speaker: string, world: string, channel: string, receip
 /** The turn’s private expression never becomes part of a sent bubble. */
 export function appendWorldPosts(chat: PersonaChatSession, confirmed: ReceiptLookup,
   posts: readonly WorldPost[]) {
-  const sent = new Date().toISOString();
+  const fallback = Date.now();
   for (const p of posts) {
     if (!p.channel) continue;
-    const row = confirmedSpeech(chat.personaId, p.world, p.channel, p.messageId, p.text, sent);
+    const at = new Date(p.sentAtMs ?? fallback).toISOString();
+    const row = confirmedSpeech(chat.personaId, p.world, p.channel, p.messageId, p.text, at);
     if (row && !confirmed(row.message.id, row.legacy, p.world)) chat.messages.push(row.message);
   }
 }

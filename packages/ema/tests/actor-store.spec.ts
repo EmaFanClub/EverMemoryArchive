@@ -188,7 +188,7 @@ it("refuses an old instance after replacement even if the persona ID is reused",
   expect(()=>new ActorStore(dir).read()).toThrow(ActorStoreError);
 });
 
-it("leaves a hot journal untouched on status and lets SQLite recover before a real writer reads",()=>{
+it.each(["recover","claim"])("leaves a hot journal untouched on status and lets SQLite recover on %s",mode=>{
   const {store}=fixture();
   expect(store.recover().head()).toBeUndefined();
   expect(existsSync(store.file)).toBe(false);
@@ -207,6 +207,8 @@ it("leaves a hot journal untouched on status and lets SQLite recover before a re
   const before=readFileSync(journal);
   expect(()=>store.receipt(key)).toThrow(ActorStoreError);
   expect(readFileSync(journal)).toEqual(before);
-  expect(store.recover().read()).toEqual(saved);
+  if(mode==="claim") expect(store.turn(key,"pair",{fp}).claimed).toBe(true);
+  else store.recover();
+  expect(store.read()).toEqual(saved);
   expect(existsSync(journal)).toBe(false);
 });

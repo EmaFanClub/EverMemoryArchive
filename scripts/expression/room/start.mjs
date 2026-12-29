@@ -6,6 +6,7 @@ import { voiceBridge } from "./server/voice.mjs";
 import { studioBridge, studioResponse } from "./server/studio.mjs";
 import { outcomeBroker } from "./server/outcomes.mjs";
 import { contactBridge } from "./server/contact.mjs";
+import { deferredCallRevision } from "../../../packages/ema/src/worlds/hd0-view.ts";
 import { trajectoryReader } from "./server/trajectory.mjs";
 import {houseBroker} from "./server/household.mjs";
 import { residentCommand, residentReader, bookWriter } from "./server/resident.mjs";
@@ -351,7 +352,9 @@ const server = createServer(async (req, res) => {
       if (x.op==="visit" && !noticeVisit) return done(404,{});
       if (x.op==="call"||x.op==="near"||x.op==="visit") {
         const frame=observer.read(client,"read");
-        if (frame.status!=="ready" || frame.habitat?.revision!==x.revision)
+        const voice=x.op==="call" && x.confirm===true && x.cue==="voice" && !x.lens;
+        const revision=frame.status==="ready" ? frame.habitat?.revision : voice ? deferredCallRevision(frame) : undefined;
+        if (!Number.isSafeInteger(revision) || revision!==x.revision)
           return done(200,{ok:false,reason:"stale"});
       }
       if(!lifeLink&&(x.cue==="room"||x.depart))return done(200,{ok:false,reason:"invalid"});

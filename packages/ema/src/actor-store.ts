@@ -201,6 +201,7 @@ function makeReader(stream: typeof historyWindow, Failure: typeof ActorStoreErro
     return {meta, count:info.n as number};
   }
   function rows(db: DatabaseSync, from: number, count: number, visit: Visit) {
+    if (from===count) return;
     let pos = from;
     for (const m of db.prepare("SELECT seq,body FROM messages WHERE seq>=? ORDER BY seq").iterate(from)) {
       if (m.seq !== pos) throw new Failure("damaged");
@@ -272,7 +273,7 @@ function insertRows(db:DatabaseSync) {
     stmt.run(seq,JSON.stringify(m));
   };
 }
-function saveMeta(db:DatabaseSync, meta: ActorStoreMeta, count:number) {
+function saveMeta(db:DatabaseSync, {messages:_,...meta}:ActorStoreMeta & {messages?:ActorStoreMessage[]}, count:number) {
   db.prepare("UPDATE metadata SET meta=?,n=? WHERE id=1").run(JSON.stringify(meta),count);
 }
 
@@ -310,12 +311,37 @@ function install(directory:string, file:string, instance:string) {
 
 const owners = new WeakMap<object,string>();
 
-function confirmed(db:DatabaseSync, id:string, legacyId:string|undefined, world:string|undefined) {
+function confirmed(db:DatabaseSync, id:string, legacyId:string|undefined, world:string|undefined,
+  pending?:ActorStoreMessage[], first=0) {
+  const matches=(m:ActorStoreMessage)=>m.role==="companion" && (m.id===id || m.id===legacyId && m.world===world);
+  for (let i=first;pending && i<pending.length;++i) {
+    if (matches(pending[i])) return true;
+  }
   for (const row of db.prepare("SELECT body FROM messages WHERE id IN (?,?)").iterate(id,legacyId ?? null)) {
-    const m = JSON.parse(String(row.body));
-    if (m.role === "companion" && (m.id === id || (m.id === legacyId && m.world === world))) return true;
+    if (matches(JSON.parse(String(row.body)))) return true;
   }
   return false;
+}
+
+// seq is a primary key; n == max(seq)+1 plus n nonnegative rows proves continuity.
+function packedMessages<M extends ActorStoreMessage>(db: DatabaseSync, count: number): M[] {
+  if (!count) return [];
+  let packed:string;
+  try {
+    const row=db.prepare("SELECT group_concat(body) AS batch FROM (SELECT body FROM messages WHERE seq>=0 ORDER BY seq)").get();
+    packed="["+row?.batch+"]";
+  } catch (err) {
+    const e=err as NodeJS.ErrnoException & {errcode?:number};
+    if (e.errcode!==18 && e.code!=="ERR_STRING_TOO_LONG" &&
+        !(err instanceof RangeError && err.message==="Invalid string length")) throw err;
+    const batch:M[]=[];
+    reader.rows(db,0,count,m=>batch.push(m as M));
+    return batch;
+  }
+  const batch:M[]=JSON.parse(packed);
+  if (batch.length!==count) throw new ActorStoreError("damaged");
+  batch.forEach(reader.message);
+  return batch;
 }
 
 /** One actor directory; every operation closes its handle before returning.
@@ -357,11 +383,15 @@ export class ActorStore<M extends ActorStoreMessage = ActorStoreMessage> {
       return reader.open(this.directory,this.instance,read,legacy);
     });
   }
-  private transact<T>(write:(db:DatabaseSync,state:State)=>T):T {
+  private transact<T>(write:(db:DatabaseSync,state:State)=>T, beforeInstall?:()=>T|undefined):T {
     return reader.check(()=>{
       this.verify();
-      if (!reader.database(this.file)) install(this.directory,this.file,this.instance);
-      if (!reader.database(this.file)) throw new ActorStoreError("changed");
+      if (!reader.database(this.file)) {
+        const prior=beforeInstall?.();
+        if (prior!==undefined) return prior;
+        install(this.directory,this.file,this.instance);
+        if (!reader.database(this.file)) throw new ActorStoreError("changed");
+      }
       const db = new DatabaseSync(this.file,{timeout:1000});
       try {
         db.exec("PRAGMA trusted_schema=OFF; BEGIN IMMEDIATE");
@@ -403,31 +433,13 @@ export class ActorStore<M extends ActorStoreMessage = ActorStoreMessage> {
         file,this.instance,stat.dev,stat.ino,info ?? [stat.size,stat.mtimeMs,stat.ctimeMs],
       ]));
     };
-    // Only an explicit full snapshot pays for one packed result. seq is a
-    // primary key; n == max(seq)+1 plus n nonnegative rows proves continuity.
-    let messages:M[]=[];
-    const take=(m:ActorStoreMessage)=>messages.push(m as M);
-    const meta=this.query((db,info)=>{
-      const {meta,count}=info;
-      if (meta && matches(info)) return undefined;
-      if (!count) return meta;
-      let packed:string;
-      try {
-        const row=db.prepare("SELECT group_concat(body) AS batch FROM (SELECT body FROM messages WHERE seq>=0 ORDER BY seq)").get();
-        packed="["+row?.batch+"]";
-      } catch (err) {
-        const e=err as NodeJS.ErrnoException & {errcode?:number};
-        if (e.errcode!==18 && e.code!=="ERR_STRING_TOO_LONG" &&
-            !(err instanceof RangeError && err.message==="Invalid string length")) throw err;
-        reader.rows(db,0,count,take);
-        return meta;
-      }
-      messages=JSON.parse(packed);
-      if (messages.length!==count) throw new ActorStoreError("damaged");
-      messages.forEach(reader.message);
-      return meta;
-    },()=>matches() ? undefined : reader.legacy(this.directory,take).meta);
-    return meta && this.bind({...meta,messages});
+    return this.query((db,info)=>info.meta && !matches(info)
+      ? this.bind({...info.meta,messages:packedMessages<M>(db,info.count)}) : undefined,()=>{
+      if (matches()) return;
+      const batch:M[]=[];
+      const {meta}=reader.legacy(this.directory,m=>batch.push(m as M));
+      return meta && this.bind({...meta,messages:batch});
+    });
   }
   unique(id:string):M|undefined {
     const matches:M[]=[];
@@ -441,47 +453,60 @@ export class ActorStore<M extends ActorStoreMessage = ActorStoreMessage> {
     return matches.length===1 ? matches[0] : undefined;
   }
 
-  pair(key:string):[M,M]|undefined {
+  /** Only sends may claim. Check for an existing answer under the same
+   * transaction that takes the key, before handing the turn to the actor. */
+  turn(key:string, view:"receipt"|"pair"|"chat", claim?:{fp:string}) {
     const input="msg_u_"+key, reply="msg_c_"+key;
-    return this.query<[M,M]|undefined>(db=>{
-      const pair=db.prepare(`SELECT a.body AS a,b.body AS b FROM messages a JOIN messages b ON b.seq=a.seq+1
+    const next=claim && entry(key,{fp:claim.fp,phase:"claimed",at:Date.now()});
+    let row:Receipt|undefined, pair:[M,M]|undefined, chat:ActorStoreChat<M>|undefined;
+    const wanted=()=>next ? !row || row.fp===next.fp : view!=="receipt";
+    const read=(db:DatabaseSync,{meta,count}:State)=>{
+      const proof=db.prepare("SELECT fp,phase,at FROM receipts WHERE key=?").get(key);
+      if (proof) row=entry(key,proof);
+      if (!wanted()) return false;
+      const columns=view==="chat" ? "a.seq" : "a.body AS a,b.body AS b";
+      const hit=meta && db.prepare(`SELECT ${columns} FROM messages a JOIN messages b ON b.seq=a.seq+1
         WHERE a.id=? AND b.id=? ORDER BY a.seq LIMIT 1`).get(input,reply);
-      if (pair) return [JSON.parse(String(pair.a)),JSON.parse(String(pair.b))];
-      return undefined;
-    },()=>{
-      let prev:M|undefined, pair:[M,M]|undefined;
-      reader.legacy(this.directory,m=>{
-        if (prev?.id===input && m.id===reply) pair=[prev,m as M];
+      if (!hit) {
+        if (row || !next) return false;
+        return db.prepare("INSERT INTO receipts VALUES(?,?,?,?)").run(key,next.fp,next.phase,next.at).changes===1;
+      }
+      if (view==="chat") {
+        const seq=Number(hit.seq);
+        chat=this.bind({...meta,messages:packedMessages<M>(db,count)});
+        pair=[chat.messages[seq],chat.messages[seq+1]];
+      } else pair=[JSON.parse(String(hit.a)),JSON.parse(String(hit.b))];
+      return false;
+    };
+    const legacy=()=>{
+      oldReceipts(this.directory,(_,proof)=>{
+        if (row && row.fp!==proof.fp) throw new ActorStoreError("damaged");
+        row=proof;
+      },key);
+      if (!wanted()) return false;
+      let prev:M|undefined;
+      const batch:M[]|undefined=view==="chat"?[]:undefined;
+      const {meta}=reader.legacy(this.directory,m=>{
+        batch?.push(m as M);
+        if (!pair && prev?.id===input && m.id===reply) pair=[prev,m as M];
         prev=m as M;
-        return !pair;
+        return !!batch || !pair;
       });
-      return pair;
-    });
+      if (pair && batch && meta) chat=this.bind({...meta,messages:batch});
+      // Only a missing legacy request may install a store on first send.
+      return row || pair ? false : undefined;
+    };
+    const claimed=next ? this.transact(read,legacy) : this.query(read,legacy);
+    return {row,pair,chat,claimed:!!claimed};
   }
 
-  receipt(key:string):Receipt|undefined {
-    return this.query(db=>{
-      const row=db.prepare("SELECT fp,phase,at FROM receipts WHERE key=?").get(key);
-      return row && entry(key,row);
-    },()=>{
-      let result:Receipt|undefined;
-      oldReceipts(this.directory,(_,row)=>{
-        if (result && result.fp!==row.fp) throw new ActorStoreError("damaged");
-        result=row;
-      },key);
-      return result;
-    });
-  }
-  claim(key:string,fp:string):boolean {
-    const row=entry(key,{fp,phase:"claimed",at:Date.now()});
-    return this.transact(db=>db.prepare(
-      "INSERT INTO receipts VALUES(?,?,?,?) ON CONFLICT(key) DO NOTHING",
-    ).run(key,fp,row.phase,row.at).changes===1);
-  }
+  pair(key:string) { return this.turn(key,"pair").pair; }
+  receipt(key:string) { return this.turn(key,"receipt").row; }
+  claim(key:string,fp:string) { return this.turn(key,"pair",{fp}).claimed; }
   fail(key:string,fp:string):boolean {
     return this.transact(db=>db.prepare(
       "UPDATE receipts SET phase='failed' WHERE key=? AND fp=? AND phase='claimed'",
-    ).run(key,fp).changes===1);
+    ).run(key,fp).changes===1,()=>false);
   }
 
   /** The caller already owns the immutable prefix. Only concurrent appends
@@ -497,8 +522,7 @@ export class ActorStore<M extends ActorStoreMessage = ActorStoreMessage> {
       }
       const latest={...(meta ?? seed),messages};
       const first=messages.length;
-      const has=(id:string,legacyId:string,world:string)=>confirmed(db,id,legacyId,world) ||
-        messages.slice(first).some(m=>m.role==="companion" && (m.id===id || m.id===legacyId && m.world===world));
+      const has=(id:string,legacyId:string,world:string)=>confirmed(db,id,legacyId,world,messages,first);
       if (!change(latest,has)) {
         if (receiptKey) throw new ActorStoreError("changed");
         return meta ? this.bind(latest) : latest;
@@ -507,8 +531,7 @@ export class ActorStore<M extends ActorStoreMessage = ActorStoreMessage> {
           latest.resetId!==seed.resetId) throw new ActorStoreError("changed");
       const insert=insertRows(db);
       for (let i=count; i<messages.length; ++i) insert(messages[i],i);
-      const {messages:_,...head}=latest;
-      saveMeta(db,head,messages.length);
+      saveMeta(db,latest,messages.length);
       if (receiptKey) {
         if (messages.length !== first+2 || messages[first].id !== "msg_u_"+receiptKey ||
             messages[first+1].id !== "msg_c_"+receiptKey ||
@@ -524,8 +547,7 @@ export class ActorStore<M extends ActorStoreMessage = ActorStoreMessage> {
       this.current(seed,meta);
       if (confirmed(db,message.id,legacyId,message.world)) return false;
       insertRows(db)(message,count);
-      const {messages:_,...head}=(meta ?? seed) as ActorStoreChat<M>;
-      saveMeta(db,{...head,updatedAt:message.at},count+1);
+      saveMeta(db,{...(meta ?? seed),updatedAt:message.at},count+1);
       return true;
     });
   }
@@ -535,9 +557,8 @@ export class ActorStore<M extends ActorStoreMessage = ActorStoreMessage> {
       if (chat.personaId!==basename(this.directory) || !chat.resetId || chat.resetId===meta?.resetId)
         throw new ActorStoreError("changed");
       db.exec("DELETE FROM messages; UPDATE receipts SET phase='failed' WHERE phase='claimed'");
-      const {messages,...head}=chat;
-      messages.forEach(insertRows(db));
-      saveMeta(db,head,messages.length);
+      chat.messages.forEach(insertRows(db));
+      saveMeta(db,chat,chat.messages.length);
     });
   }
 }

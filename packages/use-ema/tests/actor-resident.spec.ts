@@ -27,7 +27,7 @@ afterEach(async () => {
   rmSync(root, { recursive: true, force: true });
 });
 
-async function fixture(open = openScene) {
+async function fixture({ managed = true } = {}) {
   const cfg = ensureEmaGlobalConfig({ dataRoot: root });
   const role = join(cfg.personasDir, id), key = actorDigest(role), instance = crypto.randomUUID();
   const dir = join(dirname(cfg.configPath), "actors", id), owner = join(dir, "owner.json");
@@ -37,20 +37,21 @@ async function fixture(open = openScene) {
   for (const path of [role, home, dirname(grant), dir]) mkdirSync(path, { recursive: true, mode: 0o700 });
   write(join(role, ".creation.json"), { registered: true, instance, syncResult: { personaId: id } });
   write(grant, { v: 1, actor: id, key, project: "default_project", space: "studio:chat", source });
+  if (managed) write(owner, { instance, resident, enabled: true });
   const scene = await openScene(home, undefined, vi.fn(), vi.fn());
   writeFileSync(join(home, "writer.sqlite"), "", { mode: 0o600 });
   write(join(home, "resume.json"), { ...(scene.frame as {state: object}).state, source, next: Date.now()/1000 + 600 });
   await scene.close();
-  const closeScene = vi.fn();
+  const open = vi.fn(openScene), closeScene = vi.fn();
   host = new ActorHost(root, cfg, async (...args) => {
     const live = await open(...args);
     return { ...live, close: async () => { closeScene(); await live.close(); } };
   });
-  return { dir, owner, instance, home, spaces, grant, source, closeScene, role };
+  return { dir, owner, instance, home, spaces, grant, source, open, closeScene, role };
 }
 
 it("only opens the explicit resident in place and drains Room before pausing the actor", async () => {
-  const { dir, owner, instance, home, spaces, source, closeScene } = await fixture();
+  const { dir, owner, instance, home, spaces, source, closeScene } = await fixture({ managed: false });
   const close = vi.fn();
   openRoom.mockResolvedValueOnce(close);
   expect(host.status(id).state).toBe("unmanaged");
@@ -69,7 +70,7 @@ it("only opens the explicit resident in place and drains Room before pausing the
 });
 
 it("will not adopt an unbound, missing or replaced archive", async () => {
-  const { owner, instance, home, grant, source } = await fixture();
+  const { owner, instance, home, grant, source } = await fixture({ managed: false });
   for (const name of [undefined, "../" + resident, resident + "/../" + resident, "ema-absent-life"]) {
     write(owner, { instance, enabled: true, resident: name });
     expect(host.status(id)).toEqual({ state: "offline", reason: "invalid_binding" });
@@ -93,7 +94,6 @@ it("will not adopt an unbound, missing or replaced archive", async () => {
 
 it("releases the writer if Room fails and revokes the old port if the resident changes", async () => {
   const { owner, instance, closeScene } = await fixture();
-  write(owner, { instance, resident, enabled: true });
   openRoom.mockRejectedValueOnce(Error("listen failed"));
   host.restore();
   await vi.waitFor(() => expect(closeScene).toHaveBeenCalledOnce());
@@ -115,8 +115,7 @@ it("releases the writer if Room fails and revokes the old port if the resident c
 });
 
 it("never opens Room while the previous writer still holds the lease", async () => {
-  const { owner, instance, home } = await fixture();
-  write(owner, { instance, resident, enabled: true });
+  const { home } = await fixture();
   const previous = new DatabaseSync(join(home, "writer.sqlite"));
   try {
     previous.exec("BEGIN IMMEDIATE");
@@ -126,18 +125,12 @@ it("never opens Room while the previous writer still holds the lease", async () 
 });
 
 it.each(["online", "paused", "replaced"])("drains a failed writer before explicit resume: %s", async outcome => {
-  let disconnect!: () => void;
-  const { owner, instance, closeScene, role } = await fixture((...args) => {
-    disconnect = args[3];
-    return openScene(...args);
-  });
-  write(owner, { instance, resident, enabled: true });
-  let release!: () => void;
-  const drain = new Promise<void>(resolve => { release = resolve; });
-  openRoom.mockResolvedValueOnce(() => drain);
+  const { owner, instance, open, closeScene, role } = await fixture();
+  const drain = Promise.withResolvers<void>();
+  openRoom.mockResolvedValueOnce(() => drain.promise);
   await host.setEnabled(id, true);
   const prior = host.port(id);
-  const fail = disconnect;
+  const fail = open.mock.calls[0][3];
   fail();
   const during = host.status(id);
   const resume = host.setEnabled(id, true);
@@ -151,7 +144,7 @@ it.each(["online", "paused", "replaced"])("drains a failed writer before explici
       write(join(role, ".creation.json"), { registered: true, instance: replacement, syncResult: { personaId: id } });
       write(owner, { instance: replacement, resident, enabled: true });
     }
-  } finally { release(); }
+  } finally { drain.resolve(); }
   const status = await resume;
   expect(status).toMatchObject(outcome === "replaced" ? { state: "offline", reason: "invalid_binding" } : { state: outcome });
   expect(during).toEqual({ state: "offline", reason: "disconnected" });
@@ -163,8 +156,8 @@ it.each(["online", "paused", "replaced"])("drains a failed writer before explici
 });
 
 it("reports a failed World connection, not corrupt storage", async () => {
-  const { owner, instance } = await fixture(async () => { throw Error("Child IPC disconnected"); });
-  write(owner, { instance, resident, enabled: true });
+  const { open } = await fixture();
+  open.mockRejectedValue(Error("Child IPC disconnected"));
   expect(await host.setEnabled(id, true)).toEqual({ state: "offline", reason: "disconnected" });
   expect(openRoom).not.toHaveBeenCalled();
 });

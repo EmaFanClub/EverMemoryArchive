@@ -661,24 +661,19 @@ async function privateTurn(
   const store = chatStore(path.join(personasDir, id));
   const say = (reply: ChatResult["reply"]) => reply.text ?? "";
   let result: ChatResult | undefined;
-  const read = (key: string) => {
-    const pair = store.pair(key);
+  const read = ({ pair, chat }: ReturnType<typeof store.turn>) => {
     if (!pair) return;
     const [input, reply] = pair, origin = privateOrigin(input.world, input.channel);
     if (input.role !== "user" || reply.role !== "companion" || reply.speaker !== id ||
         reply.world !== input.world || reply.channel !== input.channel ||
         (origin !== source && !(source === "hd0" && origin === "studio"))) return;
-    if (source === "webui") {
-      const chat = store.read();
-      if (!chat?.messages.some(m => m.id === reply.id)) return;
-      result = { chat, reply };
-    }
-    return { say: say(reply) };
+    if (chat) result = { chat, reply };
+    return say(reply);
   };
   const receipt = await turnReceipt(store, scope, turnId, words, read, async key => {
     result = await send(key);
     const { reply, motion } = result;
     return { say: say(reply), motion, voiceId: reply.text?.trim() ? reply.id : undefined };
-  });
+  }, source === "webui" ? "chat" : "pair");
   return { receipt, result };
 }

@@ -35,36 +35,35 @@ function objects(l,now,medium) {
   return out;
 }
 
-function snapshot(l,now,held,at) {
+function snapshot(l,now,held) {
   const medium=device.project(l,now*1000,held);
-  const a=l.habitat,{rev,current,last}=l.dwelling;
+  const a=l.habitat,{rev,current}=l.dwelling;
   let menu=[];
   if (!device.busy(medium)) {
     if (!current) menu=offers(l,now,l.actions(now),true);
     else if (current.end>now) menu=[{id:"break_activity",action:"break_activity",label:"停下当前活动"}];
   }
-  const activity=current ? (current.id==="sleep"&&medium?.via==="phone"?"短暂醒来查看手机":d.LABEL[current.id])
-    : {reading:"读书",resting:"休息",browsing:"浏览资料"}[l.activity]??"空闲";
-  const version=[a.revision,a.layout,rev,a.at,a.hand,l.activity,l.since];
-  const labels=Object.fromEntries(menu.map(({id,label})=>[id,label]));
-  const frame=l.world.frame(at,version,{place:h.PLACES[a.at],activity},objects(l,now,medium),labels,
-    last && {id:last.id,label:d.LABEL[last.id],status:last.status});
-  return {frame,menu};
+  return {medium,menu,version:[a.revision,a.layout,rev,a.at,a.hand,l.activity,l.since]};
 }
 
 export function observe(l,now,held,at=Math.trunc(now*1000)) {
-  return snapshot(l,now,held,at).frame;
+  const {medium,menu,version}=snapshot(l,now,held);
+  const {current,last}=l.dwelling;
+  const activity=current ? (current.id==="sleep"&&medium?.via==="phone"?"短暂醒来查看手机":d.LABEL[current.id])
+    : {reading:"读书",resting:"休息",browsing:"浏览资料"}[l.activity]??"空闲";
+  const labels=Object.fromEntries(menu.map(({id,label})=>[id,label]));
+  return l.world.frame(at,version,{place:h.PLACES[l.habitat.at],activity},objects(l,now,medium),labels,
+    last && {id:last.id,label:d.LABEL[last.id],status:last.status});
 }
 
 export function act(l,{req,key,held},now,clock) {
   // Execute the concrete offer from this revalidation, never a prior view.
-  let checked,step;
+  let step;
   function inspect(at) {
-    checked=snapshot(l,now,held,at);
-    return checked.frame;
+    const {version,menu}=snapshot(l,now,held);
+    return {revision:l.world.revision(at,version),offers:menu};
   }
-  function prepare(choice) {
-    const selected=checked.menu.find(o=>o.id===choice);
+  function prepare(_,selected) {
     const prev=structuredClone({since:l.since,activity:l.activity,history:l.history,events:l.events});
     const shot=l.r.shot;
     const undo=()=>{Object.assign(l,prev);l.r.shot=shot;};

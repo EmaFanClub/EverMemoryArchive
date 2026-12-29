@@ -276,6 +276,8 @@ export function createCompanionActivityScheduler(options: ActivityOptions & {
   runtime?: UseEmaRuntimeOptions;
   projectId?: string;
   clockOwner?: "actor" | "activity";
+  /** Stop waiting for the lease, never discard an in-flight delivery. */
+  signal?: AbortSignal;
   /** Trusted, bounded local adapters. No model calls, World or memory authority. */
   readingAgents?: ReadingAgents;
   onActorWakeupCompleted?: (actorSessionId: string) => void;
@@ -297,8 +299,8 @@ export function createCompanionActivityScheduler(options: ActivityOptions & {
     allowInterimWakes: personaActivityCfg?.initiative === "outgoing",
     pinnedLabel: personaActivityCfg?.label,
     allowRouteDrift: false,
-    runIdleWakeupInActorSession: options.clockOwner === "actor" ? undefined : async (input) => {
-      return enqueueCompanionTurn(safeId, async () => {
+    runIdleWakeupInActorSession: options.clockOwner === "actor" ? undefined : input =>
+      enqueueCompanionTurn(safeId, async () => {
         const outgoing = personaActivityCfg?.initiative === "outgoing" &&
           input.targetWorld === personaActivityCfg.world &&
           input.targetChannelId === personaActivityCfg.channelId && input.targetScope === personaActivityCfg.scope;
@@ -316,45 +318,32 @@ export function createCompanionActivityScheduler(options: ActivityOptions & {
               options.readingAgents,
             )
           : undefined;
-        // Stale-while-revalidate: never hold up a conversation or wait on the network.
-        if (leisure && personaActivityCfg?.publicShelf) {
-          void refreshDiscoveryShelf(personaDir, personaActivityCfg, input.nowMs)
-            .catch(() => warnNonFatal("public-shelf", new Error("cache unavailable")));
-        }
-        const sample = free && personaActivityCfg?.stickerDrawer && options.globalCfg.world?.dataDir
-          ? reactionSample(options.globalCfg.world.dataDir, personaDir, store, input.nowMs) : undefined;
-        let presented: string[] = [];
-        const outcome = await claimedWorld.idle(
-          safeId,
-          {
-            ...input,
-            interestsTopics: personaActivityCfg?.interests?.topics,
-            sample,
-            ...opening,
-          },
-          options.personasDir,
-          {
-            projectId,
-            runtime: options.runtime,
-            globalCfg: options.globalCfg,
-            reading,
-          },
-        ).then(result => {
-          presented = reading?.close(!!result.sessionId && !result.error) ?? [];
-          return result;
-        }, error => {
-          reading?.close(false);
-          throw error;
-        });
-        if (outcome.sessionId && !outcome.error && (presented.length || sample)) {
-          // Seen means "presented", never "read", "liked", "saved" or "sent".
-          try {
-            store.markSocialItemsSeen([...presented, ...(sample ? [sample.key, sample.slot] : [])], input.nowMs);
-          } catch (err) { warnNonFatal("shelf-exposure", err); }
+        let sample: ReturnType<typeof reactionSample> | undefined;
+        let outcome: Awaited<ReturnType<typeof claimedWorld.idle>> | undefined;
+        try {
+          options.signal?.throwIfAborted();
+          // Refresh the shelf without blocking the conversation.
+          if (leisure && personaActivityCfg?.publicShelf) {
+            void refreshDiscoveryShelf(personaDir, personaActivityCfg, input.nowMs)
+              .catch(() => warnNonFatal("public-shelf", new Error("cache unavailable")));
+          }
+          if (free && personaActivityCfg?.stickerDrawer && options.globalCfg.world?.dataDir)
+            sample = reactionSample(options.globalCfg.world.dataDir, personaDir, store, input.nowMs);
+          outcome = await claimedWorld.idle(safeId, {
+            ...input, interestsTopics: personaActivityCfg?.interests?.topics, sample, ...opening,
+          }, options.personasDir, { projectId, runtime: options.runtime, globalCfg: options.globalCfg, reading });
+        } finally {
+          // Seen means presented, not read or sent. A later failure may still have a delivery receipt.
+          const accepted = !!outcome?.sessionId && !outcome.error;
+          const presented = reading?.close(accepted) ?? [];
+          if (accepted && (presented.length || sample)) {
+            try {
+              store.markSocialItemsSeen([...presented, ...(sample ? [sample.key, sample.slot] : [])], input.nowMs);
+            } catch (err) { warnNonFatal("shelf-exposure", err); }
+          }
         }
         if (outcome.adapterMessageId && outcome.actorSessionId) options.onActorWakeupCompleted?.(outcome.actorSessionId);
         return outcome;
-      }, options.personasDir);
-    },
+      }, options.personasDir, options.signal),
   });
 }

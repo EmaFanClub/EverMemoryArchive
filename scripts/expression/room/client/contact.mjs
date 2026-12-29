@@ -1,5 +1,6 @@
 import {receiveSight,lensAvailable} from "./resident-view.mjs";
 import { residentLabel } from "../scene/label.mjs";
+import {permits,touches} from "../scene/affection-policy.mjs";
 import {blocks,clear,hdZone} from '../scene/floor.mjs';
 
 // Geometry stays in the room. A seat or a sustained, unobstructed approach is
@@ -70,7 +71,7 @@ export function contactView(api,current,liveRevision,toast,clock=()=>performance
   }
   let live=null,last='',candidate='',since=0,due=0,revision=-1,active=null;
   let pending=null,calling=false,version=0,handled=0,reported=0;
-  let staged=false,lease=null,leaving=null,waiting=null;
+  let staged=false,lease=null,waiting=null;
   const timeoutMessage='7 秒内未同步，未发出呼唤。连接恢复后可再按 E。';
   let label='仅观察 · 未提供在场线索',blockedUntil=0;
   // No keystrokes, speaking content or camera pose cross this boundary.
@@ -96,8 +97,7 @@ export function contactView(api,current,liveRevision,toast,clock=()=>performance
     lease=null;
     // The bridge has one transport slot; never race a previous near/shown.
     const drop=()=>send('gone');
-    const job=(pending?pending.then(drop):drop()).catch(()=>{}).finally(()=>{if(leaving===job)leaving=null;});
-    leaving=job;
+    track((pending?pending.then(drop):drop()).catch(()=>{}));
   }
   function clear(){
     if(document.hidden&&live?.house?.present&&arrived&&!live.house.local&&!live.rehearsal)resumePresence=live;
@@ -125,24 +125,27 @@ export function contactView(api,current,liveRevision,toast,clock=()=>performance
     if(op==='call')note(voiceOnly?'呼唤中 · 不传演练位置和动作':`呼唤中 · 等待${residentLabel}回应`);
     let r;
     const room=cue==='room';
-    const visitor=!room&&!visit&&!voiceOnly&&cue!=='voice'&&valid(s) ? current().ai?.surroundings?.(s) : null;
+    const liveAtSend=!voiceOnly&&valid(s);
+    const visitor=liveAtSend&&!room&&!visit&&cue!=='voice' ? current().ai?.surroundings?.(s) : null;
     const epoch=s.house.turn;
-    const touch=visitor && !(s.now<s.house.quietUntil) && !s.house.chatPending ?
-      current().ai?.scopeFor?.(s) : undefined;
-    const localV2=visitor&&!(s.now<s.house.quietUntil)&&!s.house.chatPending?
-      current().ai?.localMask?.(s):0;
+    const gestures=visitor&&!(s.now<s.house.quietUntil)&&!s.house.chatPending ? current().ai : null;
+    const touch=gestures?.scopeFor?.(s);
+    const localV2=gestures?.localMask?.(s)??0;
     const window=(room||visitor)&&op==="near"&&opted()?{ambient:idle(s)}:{};
-    if (room && "ambient" in window && valid(s) && s.house.present && !document.hidden && !s.rehearsal && !s.house.local) {
+    if (room && "ambient" in window && liveAtSend && s.house.present) {
       const activity=current().ai?.surroundings?.(s)?.activity;
       if (activity) window.roomActivity=activity;
     }
     if("ambient" in window){lastIdle=window.ambient;checked=started;}
-    try{r=await send(op,{cue,...(!voiceOnly&&valid(s)&&lensAvailable(s)?{lens:"quad-v1"}:{}),...window,...(localV2?{localV2}:{}),...(visitor?{visitor}:{}),...(touch?{touch}:{}),...(op==='call'||visit?{confirm:true}:{})});}catch{}
+    try{r=await send(op,{cue,...(liveAtSend&&lensAvailable(s)?{lens:"quad-v1"}:{}),...window,
+      ...(localV2?{localV2}:{}),...(visitor?{visitor}:{}),...(touch?{touch}:{}),
+      ...(op==='call'||visit?{confirm:true}:{})});}catch{}
     if(ticket!==version||current().s!==s||document.hidden||s.rehearsal)return;
     // A real decision can arrive while the on-screen actors are elsewhere.
     // Report that decision, but never animate/ack a staged or stale pose.
     const target=proximity(s)||(room?'room':'voice');
-    const project=!voiceOnly&&valid(s)&&rev===s.house.revision&&(visit||tracks(r?.focus,cue,target));
+    const liveNow=!voiceOnly&&valid(s);
+    const project=liveNow&&rev===s.house.revision&&(visit||tracks(r?.focus,cue,target));
     if(visit&&(!project||s.house.chatPending||entry?.busy()||s.house.quietUntil>s.now)){
       note('到访 · 现场已变化，未补演');leave();return;
     }
@@ -155,10 +158,10 @@ export function contactView(api,current,liveRevision,toast,clock=()=>performance
       last='';
       return;
     }
-    if(r?.ok&&r.eyes&&!voiceOnly&&valid(s))receiveSight(s,r.eyes);
+    if(r?.ok&&r.eyes&&liveNow)receiveSight(s,r.eyes);
     due=clock()+6500;
     if(!r?.ok){
-      blockedUntil=clock()+6500;
+      blockedUntil=due;
       const msg=reasons[r?.reason]||'未确认送达 · 不自动重试呼唤';
       note(msg);
       if(op==='call'){
@@ -196,24 +199,23 @@ export function contactView(api,current,liveRevision,toast,clock=()=>performance
     note('轨迹 #'+r.id+' · '+(visit?'到访 · ':'')+choices[r.focus]+(r.remark?' · 选择开口':''));
     if(visit)s.house.visit={id:r.id,choice:choices[r.focus],speech:!!r.remark,at:s.now};
     delete s.house.settling;
-    const menu=hd0Local.filter((_,i)=>localV2&(1<<i)).map(d=>d.id);
-    if(touch)menu.push(...(touch==="all"?["hug","pat","kiss"]:["pat","kiss"]));
     const chosen=r.skill??r.touch;
-    // TTL is measured at the service. Charge the round trip conservatively;
-    // older services expose only a (shorter) remaining gaze interval.
-    const actionMs=r.actionRemaining??r.remaining;
-    if(chosen && menu.includes(chosen) && Number.isSafeInteger(actionMs) && actionMs>Math.max(0,clock()-started) && r.focus!=="stay" && !s.house.chatPending &&
-      s.house.turn===epoch && !(s.now<s.house.quietUntil) &&
-      current().ai?.residentSkill?.(s,menu,chosen,r.id,globalThis.document?.documentElement?.hasAttribute?.("data-outcomes")
-        ? (status,detail)=>{void api("action-outcome",{source:"resident",id:r.id,status,...(detail?{detail}:{})}).catch(()=>{});} : undefined)){
-      active=null;
-      note('轨迹 #'+r.id+` · ${residentLabel}主动`+hd0Labels[chosen]);
-      return;
-    }
     if(chosen){
+      const menu=hd0Local.filter((_,i)=>localV2&(1<<i)).map(d=>d.id);
+      if(touch)menu.push(...touches.filter(kind=>permits(touch,kind)));
+      const report=document.documentElement?.hasAttribute?.("data-outcomes")
+        ? (status,detail)=>{void api("action-outcome",{source:"resident",id:r.id,status,...(detail?{detail}:{})}).catch(()=>{});}
+        : undefined;
+      // The service's TTL includes the round trip, even on older gaze-only replies.
+      const actionMs=r.actionRemaining??r.remaining;
       const expired=!Number.isSafeInteger(actionMs)||actionMs<=Math.max(0,clock()-started);
-      if(globalThis.document?.documentElement?.hasAttribute?.("data-outcomes"))
-        void api("action-outcome",{source:"resident",id:r.id,status:"rejected"}).catch(()=>{});
+      if(!expired&&menu.includes(chosen)&&r.focus!=="stay"&&!s.house.chatPending&&
+          s.house.turn===epoch&&!(s.now<s.house.quietUntil)&&current().ai?.residentSkill?.(s,menu,chosen,r.id,report)){
+        active=null;
+        note('轨迹 #'+r.id+` · ${residentLabel}主动`+hd0Labels[chosen]);
+        return;
+      }
+      report?.("rejected");
       note('轨迹 #'+r.id+' · 动作未执行 · '+(expired?'已过期':'权限或现场已变化'));
     }
     if(r.focus==='stay'||r.remaining<500){
@@ -223,8 +225,8 @@ export function contactView(api,current,liveRevision,toast,clock=()=>performance
     active={id:r.id,revision:rev,cue,target,kind:r.focus,start:s.now,duration:r.remaining/1000};
     s.house.attention=active;
   }
-  function run(...args){
-    const job=deliver(...args).finally(()=>{if(pending===job)pending=null;});
+  function track(request){
+    const job=request.finally(()=>{if(pending===job)pending=null;});
     pending=job;
     return job;
   }
@@ -233,17 +235,18 @@ export function contactView(api,current,liveRevision,toast,clock=()=>performance
     if(live!==s){if(live)clear();live=s;}
     if(waiting)checkWait();
     if(!s?.house)return;
-    if(resumePresence===s&&valid(s)&&!calling&&shared()&&opted()){
+    const h=s.house,liveFrame=valid(s);
+    if(resumePresence===s&&liveFrame&&!calling&&shared()&&opted()){
       // Restore only the existing live visit. Resample geometry after the
       // visibility gap, without replaying arrival or any pending response.
       resumePresence=null;
-      s.house.present=true;
+      h.present=true;
     }
     const cue=proximity(s);
-    const visible=cue&&valid(s)&&s.house.present&&!document.hidden&&!s.rehearsal&&!s.house.local;
+    const visible=cue&&liveFrame&&h.present;
     const observed=visible?current().ai?.surroundings?.(s):null;
     current().ai?.samplePresence?.(s,visible?cue:null,observed?.activity);
-    const h=s.house,settle=h.settling;
+    const settle=h.settling;
     if(settle&&(s.now-settle.at>=1.3||h.local||settle.revision!==h.revision||s.rehearsal||document.hidden))
       delete h.settling;
     if(active){
@@ -265,10 +268,9 @@ export function contactView(api,current,liveRevision,toast,clock=()=>performance
       staged=!!s.house.local;
       if(staged)note(`双人演练 · 按 E 叫${residentLabel}本人，只传呼唤`);
     }
-    if(staged||!valid(s))enteredAt=null;
-    if(staged)return;
-    if(!valid(s)){
-      if(last&&t>=due+18000)clear();
+    if(!liveFrame){
+      enteredAt=null;
+      if(!staged&&last&&t>=due+18000)clear();
       return;
     }
     // No polling decision, no activity before a continuous visible dwell.
@@ -276,11 +278,11 @@ export function contactView(api,current,liveRevision,toast,clock=()=>performance
     if(entry && !arrived){
       enteredAt??=t;
       if(s.house.chatPending||s.house.quietUntil>0||s.house.affection)arrived=true;
-      if(!arrived && t-enteredAt>=6000 && !pending && !leaving && !waiting){
+      if(!arrived && t-enteredAt>=6000 && !pending){
         arrived=true;
         s.house.present=true;
         if(!entry.busy() && !active && !handled && entry.claim()){
-          run(s,'visit','arrival');
+          track(deliver(s,'visit','arrival'));
           return;
         }
       }
@@ -295,7 +297,7 @@ export function contactView(api,current,liveRevision,toast,clock=()=>performance
     // Keep each focus receipt attached to the cue it originated from.
     // tracking locally, then report the actual settled seat, not a made-up call.
     if(active?.kind==='listen'&&near&&near!==last)return;
-    if(pending||leaving)return;
+    if(pending)return;
     if(!near){
       if(last){last='';leave();note('已离开近旁 · 不推断她的反应');}
       return;
@@ -310,7 +312,7 @@ export function contactView(api,current,liveRevision,toast,clock=()=>performance
        (reading!==s.house.observedCue&&t-due>=-5300)){
       s.house.observedCue=reading;
       if(t<due&&s.house.revision===revision&&!last)return;
-      run(s,'near',near);
+      track(deliver(s,'near',near));
     }
   }
   function unavailable(){
@@ -340,13 +342,12 @@ export function contactView(api,current,liveRevision,toast,clock=()=>performance
     if(document.hidden||s!==current().s||!s?.house||s.rehearsal||slot.local!==!!s.house.local)return cancel();
     if(clock()>=slot.until)return finishWait(timeoutMessage);
     if(phase()==='connecting')return;
-    if(!Number.isSafeInteger(liveRevision()))return finishWait(unavailable());
+    if(!Number.isSafeInteger(liveRevision('call')))return finishWait(unavailable());
     // The attention bridge accepts a single packet at a time.
-    const busy=pending||leaving;
-    if(!busy)return finishWait();
-    if(slot.job!==busy){
-      slot.job=busy;
-      busy.then(checkWait,()=>{if(waiting===slot)cancel();});
+    if(!pending)return finishWait();
+    if(slot.job!==pending){
+      slot.job=pending;
+      pending.then(checkWait,()=>{if(waiting===slot)cancel();});
     }
   }
   async function call(){
@@ -361,7 +362,7 @@ export function contactView(api,current,liveRevision,toast,clock=()=>performance
     const ticket=version,local=!!s.house.local,until=clock()+7000;
     calling=true;
     try{
-      if(phase()==='connecting'||pending||leaving){
+      if(phase()==='connecting'||pending){
         feedback('正在同步，连上后只叫一次 · 最多等 7 秒 · Esc 取消',7000);
         const proceed=await new Promise(resolve=>{
           waiting={s,local,until,resolve,timer:setTimeout(()=>finishWait(timeoutMessage),7000)};
@@ -371,14 +372,14 @@ export function contactView(api,current,liveRevision,toast,clock=()=>performance
       }
       if(document.hidden||ticket!==version||s!==current().s||s.rehearsal||!s.house||
          local!==!!s.house.local||clock()>=until)return;
-      const rev=liveRevision();
+      const rev=liveRevision('call');
       if(!Number.isSafeInteger(rev)||rev<0||(!local&&s.house.revision>rev))return feedback(unavailable());
       // A book pickup or occupied seat can prevent merging a new pose. A
       // verified revision still allows a voice, never a guessed position.
-      const voiceOnly=local||s.house.revision!==rev;
+      const voiceOnly=local||s.house.revision!==rev||liveRevision()!==rev;
       toast(voiceOnly?`正在叫${residentLabel} · 只传呼唤，不传位置或动作`:`正在叫${residentLabel}…`);
       if(!voiceOnly)s.house.present=true;
-      await run(s,'call',voiceOnly?'voice':proximity(s)||'voice',rev,voiceOnly);
+      await track(deliver(s,'call',voiceOnly?'voice':proximity(s)||'voice',rev,voiceOnly));
     }finally{calling=false;}
   }
   // A newer frame in the same visit does not change the caption's original
@@ -391,11 +392,8 @@ export function contactView(api,current,liveRevision,toast,clock=()=>performance
       once=true;
       if(document.hidden)return;
       Promise.resolve(pending).then(()=>{
-        if(pending||leaving||document.hidden||lease!==visit||current().s!==visit.s||visit.s.rehearsal)return;
-        const job=send('spoken',{id,revision:rev}).catch(()=>{}).finally(()=>{
-          if(pending===job)pending=null;
-        });
-        pending=job;
+        if(pending||document.hidden||lease!==visit||current().s!==visit.s||visit.s.rehearsal)return;
+        track(send('spoken',{id,revision:rev}).catch(()=>{}));
       }).catch(()=>{});
     };
   }
@@ -403,23 +401,23 @@ export function contactView(api,current,liveRevision,toast,clock=()=>performance
     if(!active||active.id!==id||reported===id||pending||document.hidden)return;
     reported=id;
     const ticket=version,choice=choices[active.kind];
-    pending=send('shown',{id}).then(r=>{
+    track(send('shown',{id}).then(r=>{
       if(ticket!==version||!r?.ok)return;
       if(recent?.id===id)recent.shown=true;
       note('轨迹 #'+id+' · '+choice+' · 画面已响应');
-    }).catch(()=>{}).finally(()=>{pending=null;});
+    }).catch(()=>{}));
   }
   function seatReceipt(s,revision) {
     const arrival=s.house?.arrival;
-    if(!arrival||pending||leaving||calling||!valid(s,revision)||s.house.pair?.id!==arrival.id)return;
+    if(!arrival||pending||calling||!valid(s,revision)||s.house.pair?.id!==arrival.id)return;
     delete s.house.arrival;
     if(arrival.revision!==s.house.revision)return;
     const id=arrival.id;
-    pending=api("room-arrival",arrival).then(r=>{
+    track(api("room-arrival",arrival).then(r=>{
       if(current().s!==s||s.house.pair?.id!==id)return;
       if(!r?.ok)toast("座位没有同步，已保留手里的书");
       else s.house.pair.confirmed=true;
-    }).catch(()=>toast("座位回执未确认，不自动重试")).finally(()=>{pending=null;});
+    }).catch(()=>toast("座位回执未确认，不自动重试")));
   }
   return {tick,call,cancel,rendered,clear,seatReceipt,get cooldown(){return cooldown();},get waiting(){return !!waiting;},get calling(){return calling;},get label(){return label;}};
 }

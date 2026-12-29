@@ -92,9 +92,9 @@ function grantCheck(installation:ActorContext["installation"], source?:string, f
  * variants from the same evidence, never from the output of another model. */
 export async function runForeground(ctx: ActorContext, view: Observation,
   controls: Pick<PersistentSessionOptions, "images" | "signal" | "beforeSubmit" | "onSubmitted"> = {},
+  store = chatStore(ctx.directory),
 ) {
   const { directory, safeId, chat, transport, projectId, identity } = ctx;
-  const store = chatStore(directory);
   const { audience, scene, reply } = view;
   const actions = ctx.mcpUrl ? ctx.actions : undefined;
   const now = Date.now(), installed = ctx.installation();
@@ -178,20 +178,19 @@ export async function runForeground(ctx: ActorContext, view: Observation,
       expanded = memoryView.expand(credit,chat,now,audience,active);
       return !!expanded;
     });
-    let used!: typeof cold;
     async function prepare(sessionId?: string) {
       lookup = await reading;
       signal?.throwIfAborted();
       cold = render(lookup?.dream);
-      used = active && (!sessionId || active.handle===sessionId) ? render(lookup?.dream,active) : cold;
-      return used.text;
+      sent = active && (!sessionId || active.handle===sessionId) ? render(lookup?.dream,active) : cold;
+      return sent.text;
     }
     if (!pair) await prepare();
     let close: (() => Promise<void>) | undefined;
     const beforeSubmit = (sessionId: string) => {
       validate();
       // Only now is the actual transport known: a missing handle falls back to cold.
-      sent = active?.handle === sessionId ? used : cold;
+      if (active?.handle !== sessionId) sent = cold;
       close = actions?.open(sessionId, { posts, choices, memory, validate });
       controls.beforeSubmit?.(sessionId);
       // Once the request leaves, even a lost response can mean the model
@@ -214,9 +213,9 @@ export async function runForeground(ctx: ActorContext, view: Observation,
         if (view.scene && controls.onSubmitted) lookup?.submitted(view.scene.association,checkGrant);
       } };
       if (transport.kind === "host")
-        return await runWorkbench(transport.client, chat.agentId, used.text, options);
+        return await runWorkbench(transport.client, chat.agentId, sent.text, options);
       task = transport.client.runInPersistentSession(pair ? prepare : cold.text, {
-        ...options, resumedPrompt:!pair && active ? used.text : undefined,
+        ...options, resumedPrompt:!pair && active ? sent.text : undefined,
         projectId, agentId:chat.agentId, provider:ctx.provider, modelId:ctx.modelId, thinkingLevel:ctx.thinkingLevel,
         title: `${ctx.charName} · 常驻会话`,
       });
@@ -303,10 +302,10 @@ export function runObservation(owner:ObservationOwner, observation:WorldObservat
     if (!actor?.valid()) throw Error("invalid_binding");
     const peer=recipient?.current();
     if (recipient && !peer) throw Error("stale");
-    function validate() {
+    // The foreground grant already owns frame validity, including at commit.
+    function validateAudience() {
       const fresh=loadEmaGlobalConfig(configPath);
       check(fresh);
-      if (!actor?.valid()) throw Error("invalid_binding");
       if (peer) {
         const {world,channel}=peer;
         const live=recipient?.current();
@@ -321,7 +320,7 @@ export function runObservation(owner:ObservationOwner, observation:WorldObservat
       peer?.outgoing && "对方欢迎你主动来聊天。",
     ].filter(Boolean).join("\n");
     const {res,commit,included,speech,shared,failed}=await runForeground(ctx,{
-      frame: actor, prompt, header: '<Event kind="' + event + '"/>', validate,
+      frame: actor, prompt, header: '<Event kind="' + event + '"/>', validate: validateAudience,
       local: contact ? "presence" : undefined,
       scene: observation,
     },{
@@ -331,7 +330,7 @@ export function runObservation(owner:ObservationOwner, observation:WorldObservat
     });
     try {
       owner.settle(res.metrics);
-      validate();
+      validateAudience();
       signal.throwIfAborted();
       // Room display and the device each own their own confirmation.
       commit();

@@ -29,6 +29,9 @@ const host=home=>({home,pause:"",pendingLine:null,errors:0,next:now+100,
   view:{media:["phone","computer"],phone:"pocket",display:{home:{}}},
   history:[],memo:null,retrospect:{memories:[{at:now,feeling:"not-for-the-sidecar"}]}});
 
+const instant=(action,at=now,outcome="completed")=>[{id:"hd0:1",world:"hd0",participant:"self",
+  startedAt:at*1000,at:at*1000,action,outcome}];
+
 test("legacy instantaneous actions need a matching state transition, not just a plan",()=>{
   const before={at:"desk",revision:10,activity:"reading",hand:1,page:5};
   const after={...before,revision:11,page:6};
@@ -36,17 +39,15 @@ test("legacy instantaneous actions need a matching state transition, not just a 
     const p={step:"done",end:now,before,after,plan:{action,...plan},...changes};
     return c.timeline([round(1,now-5,p)],{},now,binding).events;
   }
-  const event=action=>[{id:"hd0:1",world:"hd0",startedAt:now*1000,at:now*1000,
-    action,outcome:"completed",participant:"self"}];
-  assert.deepEqual(observe(),event("turn_page"));
-  assert.deepEqual(observe("move",{after:{...after,at:"bed"}},{to:"bed"}),event("move"));
-  assert.deepEqual(observe("take",{before:{...before,hand:null}},{book:1}),event("take_book"));
-  assert.deepEqual(observe("put",{after:{...after,hand:null}}),event("put_book"));
-  assert.deepEqual(observe("rest",{after:{...after,activity:"resting"}}),event("begin_rest"));
-  assert.deepEqual(observe("read",{before:{...before,activity:"resting"}}),event("begin_reading"));
+  assert.deepEqual(observe(),instant("turn_page"));
+  assert.deepEqual(observe("move",{after:{...after,at:"bed"}},{to:"bed"}),instant("move"));
+  assert.deepEqual(observe("take",{before:{...before,hand:null}},{book:1}),instant("take_book"));
+  assert.deepEqual(observe("put",{after:{...after,hand:null}}),instant("put_book"));
+  assert.deepEqual(observe("rest",{after:{...after,activity:"resting"}}),instant("begin_rest"));
+  assert.deepEqual(observe("read",{before:{...before,activity:"resting"}}),instant("begin_reading"));
   for(const action of ["read","attention","rest","open","wash"])assert.deepEqual(observe(action),[]);
   assert.deepEqual(observe("take",{before:{...before,hand:null}},{book:2}),[]);
-  assert.deepEqual(observe("next",{after:{...after,page:7}}),event("turn_page"));
+  assert.deepEqual(observe("next",{after:{...after,page:7}}),instant("turn_page"));
   for(const change of [{page:5},{page:8},{revision:12},{hand:true},{at:"bed"},{hand:2},{activity:"resting"}])
     assert.deepEqual(observe("next",{after:{...after,...change}}),[]);
   for(const change of [{step:"execute"},{end:now+1},{end:now-6},{turn:1},{execution:null},
@@ -61,13 +62,11 @@ test("instant World receipts use their own time and outcome, not the end of the 
       execution:{action,stage,at,...(stage==="applied"?{revision:2}:{})}};
     return c.timeline([round(1,at-1,packet,"failed")],{},now,binding).events;
   }
-  const expected=(action,outcome="completed")=>[{id:"hd0:1",world:"hd0",participant:"self",
-    startedAt:at*1000,at:at*1000,action,outcome}];
-  assert.deepEqual(events("shelf","failed"),expected("shelf","failed"));
-  assert.deepEqual(events("next"),expected("turn_page"));
-  assert.deepEqual(events("read"),expected("begin_reading"));
+  assert.deepEqual(events("shelf","failed"),instant("shelf",at,"failed"));
+  assert.deepEqual(events("next"),instant("turn_page",at));
+  assert.deepEqual(events("read"),instant("begin_reading",at));
   assert.deepEqual(events("read","applied","reading"),[]);
-  assert.deepEqual(events("rest","applied","reading"),expected("begin_rest"));
+  assert.deepEqual(events("rest","applied","reading"),instant("begin_rest",at));
   assert.deepEqual(events("rest"),[]);
 });
 
@@ -106,22 +105,24 @@ test("real two-page reader and later device travel preserve the witness at commi
   });
 });
 
-function lease(id,action,start,until,stage,at,extra={}){
-  return round(id,start-10,{step:"done",end:start,plan:{action},
-    execution:{action,start,until,stage,at,...extra}});
+// Both the projection and the on-disk publisher see these same four jobs.
+const jobs=[
+  {action:"water_break",start:cutoff-18,until:cutoff,stage:"completed",at:cutoff},
+  {action:"sleep",start:cutoff-43000,until:cutoff+200,stage:"completed",at:cutoff+200},
+  {action:"music",start:now-200,until:now+40,stage:"cancelled",at:now-191},
+  {action:"brew",start:now-10,until:now+38,stage:"started"}
+];
+function lease(id,job,change={}){
+  return round(id,job.start-10,{step:"done",end:job.start,plan:{action:job.action},execution:{...job,...change}});
 }
 
 test("72h is measured at terminal receipt; corrupt leases fail closed and the newest 2048 survive",()=>{
-  const rows=[
-    lease(1,"water_break",cutoff-18,cutoff,"completed",cutoff),
-    lease(2,"sleep",cutoff-43000,cutoff+200,"completed",cutoff+200),
-    lease(3,"music",now-200,now+40,"cancelled",now-191),
-    lease(4,"brew",now-10,now+38,"started"),
-    {id:5,started:now-100,status:"ok",packet:'{"execution":'}
-  ];
+  const rows=jobs.map((job,i)=>lease(i+1,job));
+  rows.push({id:5,started:now-100,status:"ok",packet:'{"execution":'});
+  const wash=at=>({action:"wash",start:at-31,until:at,stage:"completed",at});
   for(const change of [{action:"moveVase"},{at:now-80},{start:true},{at:now+1,until:now+1},
       {at:now-58,until:now-58},{stage:"failed"},{action:"constructor"}]){
-    rows.push(lease(rows.length+1,"wash",now-90,now-59,"completed",now-59,change));
+    rows.push(lease(rows.length+1,wash(now-59),change));
   }
   const data=c.timeline(rows,{memories:[{feeling:"private"}]},now,binding);
   assert.deepEqual(data,{...binding,asOf:now*1000,truncated:false,events:[
@@ -131,11 +132,8 @@ test("72h is measured at terminal receipt; corrupt leases fail closed and the ne
       at:(now-191)*1000,outcome:"cancelled"}
   ]});
   // More than two batches: exercise the bounded streaming compaction.
-  for(let i=0;i<4300;i++){
-    const end=now-300-i;
-    rows.push(lease(rows.length+1,"wash",end-31,end,"completed",end));
-  }
-  rows.push(lease(4,"brew",now-10,now+38,"completed",now+38));
+  for(let i=0;i<4300;i++)rows.push(lease(rows.length+1,wash(now-300-i)));
+  rows.push(lease(4,jobs[3],{stage:"completed",at:now+38}));
   const large=c.timeline(rows,{},now+300,binding,data);
   assert.ok(large.truncated);
   assert.equal(large.events.length,2048);
@@ -146,23 +144,24 @@ test("72h is measured at terminal receipt; corrupt leases fail closed and the ne
   assert.deepEqual(c.timeline(rows,{},now+73*3600,binding,large).events,[]);
 });
 
-test("only canonical pair receipts survive a consumed retrospective; forged or replayed rows cannot accrue",()=>{
+test("only canonical pair receipts survive a consumed retrospective; forged or replayed rows cannot accrue",t=>{
   const cases=[["read_with","completed","join_reading"],["listen_with","completed","join_listening"],
     ["sit_with","completed","sit_together"],["meal_with","completed","meal_together"],
     ["game_with","completed","join_game"],["read_with","failed","join_reading"],
     ["game_with","cancelled","join_game"],["game_with","unconfirmed"],["read_with","rejected"],["hug","completed"]];
   const expected=(at,action,outcome)=>({id:"room:"+at*1000+":"+action+":"+outcome,world:"room",
     action,at:at*1000,startedAt:at*1000,outcome,participant:outcome==="completed"?"together":"self"});
-  const accepted=[],l={retrospect:r.clean({},now)};
-  let old;
-  l.persist=()=>{old=c.timeline([],l.retrospect,now,binding,old);};
+  const accepted=[],home=temp(t),side=join(home,"episodes.json");
+  const l={...host(home),journal:new Journal(home,now),retrospect:r.clean({},now),active:()=>true,
+    binding:{...binding,persona:ACTOR,privateDir:home}};
+  l.persist=()=>assert.ok(c.publish(l,now));
   for(const [i,[action,status,tag]] of cases.entries()){
     const at=now-10+i;
     assert.ok(r.outcome(l,{op:"outcome",action,status,at},now).ok);
     if(tag)accepted.push(expected(at,tag,status));
-    assert.deepEqual(old.events,accepted);
+    assert.deepEqual(read(side).events,accepted);
   }
-  const fake=expected(now-50,"join_game","completed");
+  const old=read(side),fake=expected(now-50,"join_game","completed");
   old.events.push(accepted[0],{...fake,text:"not a receipt"},{...fake,participant:"self"},
     {...fake,id:"room:forged"},{...fake,startedAt:fake.at-1},expected(now-80,"join_reading","rejected"),
     expected(now-40,"read_book","completed"),expected(now+1,"join_reading","completed"),
@@ -171,6 +170,25 @@ test("only canonical pair receipts survive a consumed retrospective; forged or r
   assert.deepEqual(c.timeline([],{},now+72*3600,binding,old).events,[]);
   assert.equal(c.timeline([],{},now,binding,{...old,source:"other"}),null);
   assert.deepEqual(c.timeline([],{},now,binding,{...old,extra:true}).events,[]);
+
+  // Separate attempts can end in the same second. Refusals are not experiences.
+  const game=(status,ticket,at=now)=>r.outcome(l,{op:"outcome",action:"game_with",status,ticket,at},at);
+  const paired=[...accepted];
+  for(const status of ["rejected","cancelled"]){
+    for(const ticket of [digest(status+"1"),digest(status+"2")].sort()){
+      assert.deepEqual(game(status,ticket),{ok:true},status);
+      if(status==="cancelled")paired.push({...expected(now,"join_game",status),id:"room:"+ticket});
+    }
+  }
+  const refusal={at:now,action:"game_with",status:"rejected"};
+  assert.deepEqual(archive(home,now).receipts.filter(e=>e.at===now&&e.status==="rejected"),[refusal,refusal]);
+  assert.deepEqual(read(side).events,paired);
+  assert.deepEqual(c.timeline([],{},now+1,binding,read(side)).events,accepted);
+  l.retrospect=r.clean({},now+1);
+  for(const status of ["rejected","cancelled"])assert.equal(game(status,digest(status+"1"),now+1).reason,"stale");
+  unlinkSync(side);
+  assert.ok(c.publish(l,now+1));
+  assert.deepEqual(read(side).events,paired);
 });
 
 test("private bedside interruption, displayed text and shared starts have bounded independent lifetimes",()=>{
@@ -207,21 +225,18 @@ test("only an owned, bound private space receives projections; busy journal neve
   for(const p of [actor,home,dir])mkdirSync(p,{mode:0o700,recursive:true});
   const l=host(home),j=new Journal(home,now);
   const publish=at=>c.publish(l,at,null,root);
-  function start(action,start,duration,status,at){
+  let waiting;
+  for(const {action,start,until,stage,at} of jobs){
     j.begin(l,start-10);
     j.selected({action});
-    const job={id:action,key:j.key,start,end:start+duration};
+    const job={id:action,key:j.key,start,end:until};
     l.dwelling.current=job;
-    j.executed(l,{action,stage:"started",start,until:job.end});
+    j.executed(l,{action,stage:"started",start,until});
     j.finish(l,start,"ok");
     l.dwelling.current=null;
-    if(status)j.result({...job,status,at});
-    return job;
+    if(stage==="started")waiting=job;
+    else j.result({...job,status:stage,at});
   }
-  start("water_break",cutoff-18,18,"completed",cutoff);
-  start("sleep",cutoff-43000,43200,"completed",cutoff+200);
-  start("music",now-200,240,"cancelled",now-191);
-  const waiting=start("brew",now-10,48);
   const original=readFileSync(j.file);
   assert.ok(!publish(now));
   save(grant,{...good,source:"wrong"});

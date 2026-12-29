@@ -10,6 +10,8 @@
  */
 
 import { createHash } from "node:crypto";
+import type { EmaGlobalConfig } from "./config-types.js";
+import type { ActorBinding, SharedRoute } from "./cognition/actor-turn.js";
 
 export function normalizeFriendlySpeakerName(name: string | undefined, fallback: string) {
   const trimmed = name?.trim();
@@ -24,6 +26,31 @@ export function worldSpeaker(world: string, channel: string, senderId: string | 
   if (!senderId) return "对方";
   const key = JSON.stringify([world, channel, senderId]);
   return "访客·" + createHash("sha256").update(key).digest("hex").slice(0, 8);
+}
+
+/** The official and observer IDs must identify one peer on one pinned route. */
+export function contactFor(world: string, channel: string, persona: string, config?: EmaGlobalConfig): SharedRoute | undefined {
+  const pin = config?.activities?.personas?.[persona];
+  if (world !== "qqbot" || !pin || pin.world !== world || pin.channelId !== channel ||
+      pin.allowRouteDrift !== false || config?.world?.bindings?.[world] !== persona) return;
+  const q = config.world.qqbot, groups = q?.observerGroups, links = q?.observerGroupMap;
+  if (!q?.appId || q.defaultPersona !== persona || !channel.startsWith("qqbot:group:") ||
+      !Array.isArray(groups) || groups.length !== 1 || !groups[0] || !links || Object.keys(links).length !== 1 ||
+      String(links[channel] ?? links[channel.slice("qqbot:group:".length)]) !== String(groups[0])) return;
+  const people = Object.entries(q.observerUserMap ?? {}).filter(([, id]) => String(id) !== String(q.observerBotUserId));
+  if (people.length !== 1) return;
+  const [official, observer] = people[0]!;
+  if (!official || !observer || official.startsWith("obs:") || official.startsWith("bot:")) return;
+  return { world, channel, account: JSON.stringify([String(q.appId), String(groups[0])]), people: [official, "obs:" + observer] };
+}
+
+/** The caller verifies file ownership and supplies the time the grant was needed. */
+export function contactGrant(b: ActorBinding, g: Record<string, unknown>, route: string, at: number) {
+  const since = g.since;
+  if (g.v !== 1 || g.key !== b.key || g.actor !== b.persona || g.space !== b.space ||
+      g.source !== b.source || g.project !== b.project || g.route !== route ||
+      typeof since !== "number" || !Number.isSafeInteger(since) || since <= 0 || since > at) return;
+  return { route, since };
 }
 
 /**

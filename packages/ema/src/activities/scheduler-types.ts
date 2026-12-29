@@ -38,6 +38,8 @@ export interface IdleWakeupActorSessionInput {
 export interface IdleWakeupActorSessionOutcome {
   acted: boolean;
   adapterMessageId?: string | null;
+  /** When the host received the first ACK identified above. */
+  sentAtMs?: number;
   messagePreview?: string;
   summary?: string;
   toolCallsCount?: number;

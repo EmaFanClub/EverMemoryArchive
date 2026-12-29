@@ -1,4 +1,4 @@
-import { createConnection } from "node:net";
+import { bookRequest } from "../../../ema/runtime/actor/protocol.mjs";
 import { homedir } from "node:os";
 import type { ActorPort } from "./actor-host.js";
 import { join, resolve } from "node:path";
@@ -10,6 +10,7 @@ import {
 export type Packet = { device?: unknown; delay?: unknown; ok?: unknown; frame?: unknown; stage?: unknown; id?: unknown; reason?: unknown };
 export interface TextTurn {
   frame: WorldState;
+  receipt?: ActionReceipt & { label: string };
   choose(id: string): Promise<ActionReceipt>;
 }
 
@@ -44,30 +45,8 @@ function endpoint(directory: string, project: string, home: Owner) {
 type Peer = NonNullable<ReturnType<typeof endpoint>>;
 function exchange(peer: Peer, body: object, timeout: number) {
   if (!("pipe" in peer)) return peer.world(body);
-  return new Promise<Packet | undefined>((resolve) => {
-    const socket = createConnection(peer.pipe);
-    let input = "", sent = false;
-    const timer = setTimeout(() => end(), timeout);
-    function end(result?: Packet) {
-      clearTimeout(timer);
-      socket.destroy();
-      resolve(result);
-    }
-    socket.on("error", () => end()).on("close", () => end());
-    socket.setEncoding("utf8").on("data", (chunk) => {
-      input += chunk;
-      if (input.length > 32768) return end();
-      if (!input.endsWith("\n")) return;
-      if (!sent) {
-        if (input !== "book-v1\n") return end();
-        sent = true;
-        input = "";
-        socket.write(JSON.stringify({ ...body, key: peer.key, source: peer.source }) + "\n");
-        return;
-      }
-      try { end(JSON.parse(input)); } catch { end(); }
-    });
-  });
+  const packet = { ...body, key: peer.key, source: peer.source };
+  return bookRequest(peer.pipe, packet, 32768, timeout).catch(() => undefined) as Promise<Packet | undefined>;
 }
 
 /** On an old, unavailable or unbound host, ordinary chat stays ordinary.
@@ -82,11 +61,16 @@ export async function openTextWorld(directory: string, project: string, turn: st
     const frame = readWorldState(packet.frame, Date.now());
     if (!frame) return;
     const { world, revision, at } = frame;
-    const offered = new Set(frame.offers.map(o => o.id));
-    let consumed = false;
-    return { frame, async choose(id) {
-      if (consumed || !offered.has(id)) return { world, stage:"rejected", reason:"unknown" };
-      consumed = true;
+    const offered = new Map(frame.offers.map(o => [o.id, o.label]));
+    const action: TextTurn = { frame, async choose(id) {
+      const label = offered.get(id);
+      if (label === undefined) return { world, stage:"rejected", reason:"unknown" };
+      offered.clear();
+      const receipt = await select(id);
+      action.receipt = { ...receipt, label };
+      return receipt;
+    }};
+    const select = async (id: string): Promise<ActionReceipt> => {
       try {
         const current = endpoint(directory, project, home);
         if (!current || current.source !== peer.source || current.key !== peer.key ||
@@ -104,7 +88,8 @@ export async function openTextWorld(directory: string, project: string, turn: st
         }
       } catch { /* a missing ACK is not a negative receipt */ }
       return { world, id, stage:"failed", reason:"unconfirmed" };
-    }};
+    };
+    return action;
   } catch { return; }
 }
 

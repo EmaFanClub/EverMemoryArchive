@@ -4,6 +4,13 @@ import {canContact,postOnce,routeFor} from "../../../../packages/use-ema/src/ser
 import {signalPacket} from "../server/contact.mjs";
 import {contactView} from "../client/contact.mjs";
 
+function outbox(stamp,text){
+ const posted=[];
+ const send=(target,grant,{started=stamp,now=started,reply={}}={})=>
+   postOnce(target,grant,text,started,now,async body=>{posted.push(body);return reply;});
+ return {posted,send};
+}
+
 test("a contact preference changes neither the target nor the rolling attempt limit",async()=>{
  const stamp=Date.parse("2026-06-18T01:15:00+08:00")/1000;
  assert.equal(canContact(stamp,"unknown",0,true),true);
@@ -12,15 +19,13 @@ test("a contact preference changes neither the target nor the rolling attempt li
  assert.equal(canContact(stamp,"unknown",stamp-86399,true),false);
  assert.equal(canContact(stamp,"unknown",stamp-86400,true),true);
  const target={pin:"bound",channel:"private"},grant={pin:target.pin,anytime:true};
- let posts=0;
- const attempt=(g,at=stamp)=>postOnce(target,g,"晚安。",stamp,at,async body=>{
-   posts++;return {ok:true,channelId:body.channelId,result:{id:"receipt"}};
- });
+ const {send,posted}=outbox(stamp,"晚安。");
  for(const g of [{pin:"bound"},{...grant,anytime:"true"},{...grant,pin:"other"}])
-   assert.deepEqual(await attempt(g),{status:"cancelled"});
- assert.deepEqual(await attempt(grant,stamp+30),{status:"cancelled"});
- assert.deepEqual(await attempt(grant),{status:"sent",id:"receipt"});
- assert.equal(posts,1);
+   assert.deepEqual(await send(target,g),{status:"cancelled"});
+ assert.deepEqual(await send(target,grant,{now:stamp+30}),{status:"cancelled"});
+ const reply={ok:true,channelId:target.channel,result:{id:"receipt"}};
+ assert.deepEqual(await send(target,grant,{reply}),{status:"sent",id:"receipt"});
+ assert.deepEqual(posted,[{channelId:target.channel,content:"晚安。",proactive:true}]);
 });
 test("only one pinned group can receive a single request; an unknown acknowledgement is not success",async()=>{
  const actor="reader",channel="qqbot:group:abcdef";
@@ -33,16 +38,18 @@ test("only one pinned group can receive a single request; an unknown acknowledge
  }
  config.world.qqbot.observer_groups.push(88);
  assert.equal(routeFor(actor,config,live),undefined);
- const now=86400+3600,posted=[];
- const attempt=(t,ts=now,when=now,reply={})=>postOnce(t,{pin:target.pin},"晚上好！",ts,when,async body=>{posted.push(body);return reply;});
- for(const v of [undefined,{...target,pin:"mismatch"}])assert.deepEqual(await attempt(v),{status:"cancelled"});
- assert.deepEqual(await attempt(target,now,now+30),{status:"cancelled"});
- assert.deepEqual(await attempt(target,now-1,now-1),{status:"cancelled"});
+ const now=86400+3600,grant={pin:target.pin};
+ const {send,posted}=outbox(now,"晚上好！");
+ for(const v of [undefined,{...target,pin:"mismatch"}])assert.deepEqual(await send(v,grant),{status:"cancelled"});
+ assert.deepEqual(await send(target,grant,{now:now+30}),{status:"cancelled"});
+ assert.deepEqual(await send(target,grant,{started:now-1}),{status:"cancelled"});
  assert.equal(posted.length,0);
- assert.deepEqual(await attempt(target),{status:"uncertain"});
+ assert.deepEqual(await send(target,grant),{status:"uncertain"});
  assert.equal(posted.length,1);
- assert.deepEqual(await attempt(target,now,now+1,{ok:true,channelId:channel,result:{id:"new"}}),{status:"sent",id:"new"});
- assert.deepEqual(posted[1],{channelId:channel,content:"晚上好！",proactive:true});
+ const reply={ok:true,channelId:channel,result:{id:"new"}};
+ assert.deepEqual(await send(target,grant,{now:now+1,reply}),{status:"sent",id:"new"});
+ const message={channelId:channel,content:"晚上好！",proactive:true};
+ assert.deepEqual(posted,[message,message]);
 });
 test("co-presence has no geometry, book, weather, speech or motion rights",()=>{
  const client="f".repeat(36),p={revision:1,op:"near",cue:"room",ambient:false};

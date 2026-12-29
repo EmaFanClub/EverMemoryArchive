@@ -1,5 +1,5 @@
 import { openTextWorld } from "./services/text-world.js";
-import { textWorldHint, type ActionReceipt, type WorldState } from "@prism-shadow/EverMemoryArchive";
+import { textWorldHint, type WorldState } from "@prism-shadow/EverMemoryArchive";
 import {privateLens} from "./services/private-lens.js";
 import {dialogueSightHint,sightTool,type SightReceipt} from "@prism-shadow/EverMemoryArchive";
 import { roomChoices, roomHint, roomView, type RoomView, type RoomMotion } from "./services/room-turn.js";
@@ -166,19 +166,11 @@ export async function sendPersonaChatMessage(
       motion = handed = m;
       options.onMotion(m);
     }
-    let worldReceipt: ActionReceipt | undefined;
     const choices = [
       ...(shared?.choices ?? []),
       ...(sight?.choices ?? []),
       ...(room ? roomChoices(room, () => motion, selectMotion) : []),
-      ...(textTurn ? textTurn.frame.offers.map(({id, label}) => ({
-        label,
-        async run() {
-          if (worldReceipt) return undefined;
-          worldReceipt = await textTurn.choose(id);
-          return worldReceipt;
-        },
-      })) : []),
+      ...(textTurn?.frame.offers.map(({id, label}) => ({ label, run: () => textTurn.choose(id) })) ?? []),
     ];
     const observation = incomingPrompt + addressCue(ctx.protagonistName) + (actor ? [
       isText && !textTurn ? "\n本轮暂时没有实时世界回执。旧经历仅供回忆，不据此声称正在执行或已做成新的行动。可以正常聊天。" : "",
@@ -200,9 +192,7 @@ export async function sendPersonaChatMessage(
     // Task completion and speaking are different events. A silent turn
     // still advances the cursor and can have its own motion or receipt.
     const replyMsg: PersonaChatMessage = {
-      ...(worldReceipt ? { worldReceipt: {
-        ...worldReceipt, label:textTurn?.frame.offers.find(o => o.id === worldReceipt?.id)?.label,
-      } } : {}),
+      ...(textTurn?.receipt ? { worldReceipt: textTurn.receipt } : {}),
       id: `msg_c_${key}`,
       role: "companion",
       speaker: safeId,

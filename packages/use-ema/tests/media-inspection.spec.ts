@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempDisposableSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
@@ -23,21 +23,21 @@ vi.mock("../../ema-world-bilibili/src/cdp-browser.js", () => ({
 afterEach(() => vi.unstubAllGlobals());
 
 it.each([
-  { desc: "山边的雪", comment: "", body: "", readable: true },
-  { desc: "", comment: "像初春", body: "", readable: true },
-  { desc: "", comment: "美", body: "", readable: true },
-  { desc: " ", comment: " ", body: "", readable: false },
-  { desc: "被遮挡的文字", comment: "", body: "安全验证", readable: false },
-])("reports exactly the text read without a title: $desc / $comment / $body", async ({desc,comment,body,readable}) => {
+  { desc: "山边的雪" },
+  { comment: "像初春" },
+  { comment: "美" },
+  { desc: " ", comment: " ", readable: false },
+  { desc: "被遮挡的文字", body: "安全验证", readable: false },
+])("reads untitled metadata: %j", async ({ desc = "", comment = "", body = "", readable = true }) => {
   vi.stubGlobal("window", { __INITIAL_STATE__: {videoData: {desc}} });
   vi.stubGlobal("document", {
     title: "", body: {innerText: body}, querySelector: () => null,
     querySelectorAll: () => [{querySelector: (s: string) => s.includes(".reply-content") && {textContent: comment}}],
   });
-  const dir = mkdtempSync(join(tmpdir(), "ema-inspect-"));
+  using dir = mkdtempDisposableSync(join(tmpdir(), "ema-inspect-"));
   const router = new SimpleEmaRouter(), ledger = new EmaBudgetLedger(":memory:");
   const world = new BilibiliWorld({
-    passive: true, rooms: [], cookies: {}, userDataDir: join(dir, "profile"), dbPath: ":memory:",
+    passive: true, rooms: [], cookies: {}, userDataDir: join(dir.path, "profile"), dbPath: ":memory:",
   });
   const policy = { ...DEFAULT_BUDGET_POLICY, mode: "text_only" as const, leisureDailyCapUsd: 1 };
   world.attachBudgetRuntime({getLedger: actor => actor === "demo" ? ledger : null, getPolicy: () => policy});
@@ -51,14 +51,11 @@ it.each([
     const text = {modality: "metadata_only", comments: comment ? [comment] : [], ...(desc && {desc})};
     expect(await choose("查看")).toMatchObject(readable
       ? {...text, stage: "completed", cached: false} : {stage: "rejected"});
-    if (readable) {
-      const denied = {...text, stage: "rejected", cached: true};
-      expect([await choose("观看"), await choose("收听")]).toMatchObject([denied, denied]);
-    }
+    if (readable) for (const action of ["观看", "收听"])
+      expect(await choose(action), action).toMatchObject({...text, stage: "rejected", cached: true});
     expect(ledger.getSummary(policy).leisure.todayUsd).toBe(readable ? 0.0005 : 0);
   } finally {
     handle.dispose();
     ledger.close();
-    rmSync(dir, { recursive: true, force: true });
   }
 });

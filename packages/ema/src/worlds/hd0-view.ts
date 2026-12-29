@@ -16,6 +16,16 @@ export function readPulse(p:unknown){
 const range=(n:unknown,max:number):n is number=>typeof n==="number"&&Number.isSafeInteger(n)&&n>=0&&n<=max;
 const epoch=(x:unknown)=>range(x,4102444800)&&x>946684800;
 
+// An explicit voice cue has its own admission. Only use the observer's
+// fresh, validated Room revision, never the last known reference pose.
+export const hd0CallDuringBackoff=(fault:unknown)=>fault!=="budget_limit"&&inList(transient,fault);
+export function deferredCallRevision(f:unknown) {
+  if (!object(f) || f.status!=="deferred" || f.reason || !object(f.timing) ||
+      !hd0CallDuringBackoff(f.timing.fault) || !object(f.room) || !object(f.room.habitat)) return;
+  const rev=f.room.habitat.revision;
+  return range(rev,Number.MAX_SAFE_INTEGER) ? rev : undefined;
+}
+
 // Indicator only. A device is not an item grant, a visit or an action.
 function readDevice(d:unknown){
   if(!object(d)||Reflect.ownKeys(d).length!==5||

@@ -319,13 +319,13 @@ function sceneText(text: string, room: number) {
   return end ? text.slice(0, end) + "…" : "";
 }
 
-function scene(id: string, text: unknown, facts: unknown, epoch = false): ActorScene | undefined {
+function scene(id: string, text: unknown, facts: unknown, select: (v: unknown) => string, epoch = false): ActorScene | undefined {
   const item: ActorScene = { scene:id, summary:"", ...(epoch ? { epoch:true } : {}) };
-  item.summary = sceneText(plain(text), SCENE_BYTES - sizeOf([item]));
+  item.summary = sceneText(select(text), SCENE_BYTES - sizeOf([item]));
   let room = SCENE_BYTES - sizeOf([{ ...item, keyFacts:[""] }]);
   for (const fact of list(facts)) {
     if (room <= 0) break;
-    const value = plain(fact);
+    const value = select(fact);
     if (!value) continue;
     const line = sceneText(value, room);
     if (line) (item.keyFacts ??= []).push(line);
@@ -469,10 +469,7 @@ function readScenes({directory, space, persona}: SceneSource, excerpt?: (text:st
     const parents = new Map<string, string>();
     const active = recentScenes(), folded = recentScenes();
     const scopes = new Map<string,string>();
-    function select(id:string, summary:unknown, facts:unknown, epoch = false) {
-      if (!excerpt) return scene(id, summary, facts, epoch);
-      return scene(id, excerpt(plain(summary)), list(facts).map(f => excerpt(plain(f))), epoch);
-    }
+    const select = excerpt ? (v: unknown) => excerpt(plain(v)) : plain;
     function take(raw: unknown) {
       const m = row(raw), id = code(m.sceneId);
       if (!id || typeof m.scope !== "string" || !m.scope.trim()) return;
@@ -482,7 +479,7 @@ function readScenes({directory, space, persona}: SceneSource, excerpt?: (text:st
       if (excerpt) scopes.set(id, m.scope);
       if (m.rolledUpIntoEpochId) parents.set(id, code(m.rolledUpIntoEpochId));
       const target = m.rolledUpIntoEpochId && !excerpt ? folded : active;
-      target.add(select(id, m.summary, m.keyFacts));
+      target.add(scene(id, m.summary, m.keyFacts, select));
     }
     const large = size > 16 * 1024 * 1024;
     const state = large ? historyWindow(fd, "memoryIndex", take) : row(JSON.parse(readFileSync(fd, "utf8")));
@@ -494,7 +491,7 @@ function readScenes({directory, space, persona}: SceneSource, excerpt?: (text:st
     const view = recentScenes();
     for (const item of rollups(epochs, parents)) {
       view.add(typeof item === "string" ? children.get(item)
-        : select(item.epochId, item.summary, item.consolidatedKeyFacts, true));
+        : scene(item.epochId, item.summary, item.consolidatedKeyFacts, select, true));
     }
     active.items.forEach(view.add);
     return {scenes:view.items, scopes};

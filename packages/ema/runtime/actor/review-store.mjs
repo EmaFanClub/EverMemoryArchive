@@ -1,27 +1,26 @@
 // Read-only 30-day facts. Nothing here amends a turn, calls an actor, or
 // changes the resident's permissions or schedule.
-import {ACTIONS,ACTIVITY,PLACES,ROOM,TTL,number,one,readJournal,readRound} from "./journal.mjs";
-import {planEvidence} from "../../src/action-plan.ts";
+import {ACTIONS,ACTIVITY,PLACES,ROOM,TTL,number,one,readJournal,readRound,witnesses} from "./journal.mjs";
 import {courseEvidence} from "../../src/cognition/trajectory-review.ts";
 
 const activities=new Set(ACTIONS);
-function evidence(packet,now) {
-  const {id,start,course:c}=packet;
+const experiences=new Set([...ACTIONS,...ROOM]);
+function evidence({id,start,course:c,displayed},now) {
   if(!c)return;
   const observed=t=>number(t)>=start&&t<=now;
-  const delivered=c.channel==="voice"&&observed(packet.displayed)
+  const delivered=c.channel==="voice"&&observed(displayed)
     ? "displayed" : c.channel==="outside"&&observed(c.reported) ? c.delivery : undefined;
   return courseEvidence({...c,delivery:delivered},id,activities);
 }
 
 export function project(packet,now){
-  const {id:turn,start:at,status,execution}=packet;
+  const {id:turn,start:at,status,execution,trySource,before,sense,review}=packet;
   const action=execution?.action??one(packet.plan?.action,ACTIONS);
+  const menu=Array.isArray(sense?.actions)?sense.actions:null;
   if(status!=="ok"&&!execution){
-    if(["expired","budget","running"].includes(status))return;
-    if(action && number(packet.trySource) && packet.trySource<turn && packet.step==="execute" &&
-        Array.isArray(packet.sense?.actions) && packet.sense.actions.includes(action))
-      return {turn,at,course:{goal:"attempted",goalAction:action,goalSource:packet.trySource}};
+    if(!["expired","budget","running"].includes(status) && packet.step==="execute" &&
+        number(trySource) && trySource<turn && action && menu?.includes(action))
+      return {turn,at,course:{goal:"attempted",goalAction:action,goalSource:trySource}};
     return;
   }
   // A visit can establish an intention without being an independent decision.
@@ -30,22 +29,20 @@ export function project(packet,now){
     return course && {turn,at,course};
   const row={turn,at,action,result:execution?.stage??"unconfirmed"};
   if(course)row.course=course;
-  const before=packet.before??{},view=packet.sense??{};
-  if(one(before.activity,ACTIVITY)&&one(before.at,PLACES)&&
-      Array.isArray(view.actions)&&view.actions.length&&!view.contact){
+  if(menu?.length&&!sense.contact&&one(before?.activity,ACTIVITY)&&one(before.at,PLACES)){
     row.situation=[before.at,before.activity,before.hand==null?"free":"book"].join(":");
-    row.menu=view.actions.filter(a=>one(a,ACTIONS)).slice(0,64);
+    row.menu=menu.filter(a=>activities.has(a)).slice(0,64);
   }
-  const review=packet.review??{};
-  if(review.feeling===true){
+  if(review?.feeling===true){
     row.feeling=true;
-    const used=Array.isArray(review.events)?review.events.filter(e=>e?.used===true&&number(e.at)):[];
-    if(used.length){
-      row.experiencedAt=used.reduce((t,e)=>Math.max(t,e.at),0);
-      row.considered=used.map(e=>e.action).filter(a=>ACTIONS.includes(a)||ROOM.includes(a)).slice(0,4);
+    for(const e of Array.isArray(review.events)?review.events:[]){
+      if(e?.used!==true||!number(e.at))continue;
+      row.experiencedAt=Math.max(row.experiencedAt??0,e.at);
+      row.considered??=[];
+      if(row.considered.length<4&&experiences.has(e.action))row.considered.push(e.action);
     }
   }
-  const prior=number(review.prior),effect=one(review.effect,["echo","release","offered"]);
+  const prior=number(review?.prior),effect=one(review?.effect,["echo","release","offered"]);
   if(prior&&effect&&prior<turn)Object.assign(row,{ref:prior,effect});
   return row;
 }
@@ -62,15 +59,7 @@ export function archive(home,now){
       if(row?.action)rows.push(row);
       else if(row)encounters.push(row);
     }
-    if(db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='plan_receipts'").get()){
-      const last=db.prepare(`SELECT at,action,status,phase,cause FROM plan_receipts
-        WHERE at>? AND at<=? ORDER BY at DESC,rowid DESC LIMIT 61`);
-      for(const {at,action,status,phase,cause} of last.iterate(now-TTL,now)){
-        const detail=phase==null?undefined:{phase,...(cause==null?{}:{cause})};
-        const fact=planEvidence({at,action,status,detail},ROOM);
-        if(fact)receipts.push(fact);
-      }
-    }
+    receipts.push(...witnesses(db,now-TTL,now,61));
     db.exec("COMMIT");
   });
   // v1 readers also accept annotations produced by older, paired installations.

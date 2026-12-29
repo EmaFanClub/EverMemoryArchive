@@ -1,19 +1,20 @@
 import type { Actors } from "./actor-host.js";
 import { useMedium } from "./text-world.js";
 import { randomBytes, randomUUID } from "node:crypto";
-import { constants, openSync, fstatSync,closeSync,writeFileSync,renameSync,unlinkSync,existsSync, lstatSync, readFileSync, chmodSync } from "node:fs";
+import { constants, openSync, fstatSync,closeSync,writeFileSync,renameSync,unlinkSync,existsSync, lstatSync, readFileSync, chmodSync, type Stats } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { escapeXml, remoteActivityHint, sharedRoute, type ContextPerception, type ContextSink, type EmaGlobalConfig, type EmaInput, type InboxAttention,
-  type InboxBasis, type InboxEvent, type InboxMode, type WorldPost,
+import { contactGrant, escapeXml, remoteActivityHint, sharedRoute, type ContextPerception, type ContextSink, type EmaGlobalConfig, type EmaInput, type InboxAttention,
+  type ActorBinding, type SharedRoute, type InboxBasis, type InboxEvent, type InboxMode,
 } from "@prism-shadow/EverMemoryArchive";
 import { boundActor, contactFor } from "./shared-turn.js";
+export { routePosts } from "./shared-turn.js";
 import { sanitizeSingleLineText } from "./persona-store.js";
 
 type Target = {personaId:string;latestCfg:EmaGlobalConfig};
 type Resolve = (world:string, preferred?:string)=>Target|null;
 const TTL=30*86400_000;
-const columns=["batched","session","submitted","returned","posted"] as const;
+const columns=["session","submitted","returned","posted"] as const;
 const terminal=["failed","done","changed","unrouted"] as const;
 
 // These are dispatch hints, not authorizations or inferences from message text.
@@ -48,19 +49,14 @@ export function conversationCue(batch:readonly EmaInput[],paired:boolean,name?:s
     addressCue(name)+"\n";
 }
 
-export function routePosts(posts: readonly WorldPost[] | undefined, world: string, channel: string) {
-  return (posts ?? []).filter(p => p.world === world && p.channel === channel &&
-    p.messageId?.trim());
-}
-
-function regular(p:string){
-  const st=lstatSync(p);
-  return st.isFile() && st.nlink===1 && (!process.getuid || (st.uid===process.getuid() && !(st.mode&0o077)));
+function regular(st:Stats,max=Infinity){
+  return st.isFile() && st.nlink===1 && st.size<=max &&
+    (!process.getuid || (st.uid===process.getuid() && !(st.mode&0o077)));
 }
 export function modeFor(dir:string|undefined):InboxMode {
   if(dir)try{
     const p=join(dir,"inbox-mode.json");
-    if(regular(p) && lstatSync(p).size<=64){
+    if(regular(lstatSync(p),64)){
       const v=JSON.parse(readFileSync(p,"utf8"));
       if(v.mode==="arrival"||v.mode==="balanced")return v.mode;
     }
@@ -72,7 +68,7 @@ export function modeFor(dir:string|undefined):InboxMode {
  * raw content, generation, or skill parameters. Receipt keys never leave EMA. */
 export function recordReceipt(dir:string, event:InboxEvent){
   const p=join(dir,"inbox.sqlite");
-  if(existsSync(p)&&!regular(p))return;
+  if(existsSync(p)&&!regular(lstatSync(p)))return;
   let db:DatabaseSync|undefined;
   try {
     db=new DatabaseSync(p);
@@ -87,12 +83,13 @@ export function recordReceipt(dir:string, event:InboxEvent){
       db.prepare("INSERT OR IGNORE INTO inbox(ref,queued,mode,basis,stage) VALUES(?,?,?,?,'queued')")
         .run(event.ref,event.queued,event.mode,event.basis);
       const stage=event.stage;
+      const hasPhone=(stage==="batched"||stage==="phone") &&
+        db.prepare("PRAGMA table_info(inbox)").all().some(x=>x.name==="phone");
       if(stage==="phone"){
         // Add the nullable column only on the first real interrupt. Never
         // relabel an old reply, or assume that a phone implies a delivery.
-        if(!db.prepare("PRAGMA table_info(inbox)").all().some(x=>x.name==="phone"))
-          db.exec("ALTER TABLE inbox ADD COLUMN phone INTEGER");
-        db.prepare("UPDATE inbox SET phone=COALESCE(phone,?) WHERE ref=? AND submitted IS NOT NULL").run(event.at,event.ref);
+        if(!hasPhone)db.exec("ALTER TABLE inbox ADD COLUMN phone INTEGER");
+        db.prepare("UPDATE inbox SET phone=? WHERE ref=? AND submitted IS NOT NULL AND phone IS NULL").run(event.at,event.ref);
       }else if(stage==="observed"){
         db.prepare("UPDATE inbox SET stage=? WHERE ref=? AND stage='queued'").run(stage,event.ref);
       }else if(stage==="superseded"){
@@ -105,9 +102,8 @@ export function recordReceipt(dir:string, event:InboxEvent){
         db.prepare("UPDATE inbox SET stage=?,returned=?,closed=? WHERE ref=? AND stage IN ('queued','observed','included')")
           .run(stage,stage==="contextReturned"?event.at:null,event.at,event.ref);
       }else if(stage==="batched"){
-        if(db.prepare("PRAGMA table_info(inbox)").all().some(x=>x.name==="phone"))
-          db.prepare("UPDATE inbox SET phone=NULL WHERE ref=?").run(event.ref);
-        db.prepare("UPDATE inbox SET stage=?,size=?,attempts=attempts+1,batched=?,session=NULL,submitted=NULL,returned=NULL,closed=NULL WHERE ref=?")
+        db.prepare("UPDATE inbox SET stage=?,size=?,attempts=attempts+1,batched=?,session=NULL,submitted=NULL,returned=NULL,closed=NULL"+
+          (hasPhone?",phone=NULL":"")+" WHERE ref=?")
           .run(stage,event.count,event.at,event.ref);
       }else if(columns.some(k=>k===stage)){
         db.prepare("UPDATE inbox SET stage=?, "+stage+"=? WHERE ref=?").run(stage,event.at,event.ref);
@@ -118,6 +114,11 @@ export function recordReceipt(dir:string, event:InboxEvent){
     }
     db.exec("COMMIT");
   } finally {db?.close();}
+}
+
+export function sharedAccess(b:ActorBinding,route:SharedRoute,at?:number) {
+  const g=examine(join(b.privateDir,"shared-access.json"),8192);
+  return contactGrant(b,g,sharedRoute(route),at??Date.now());
 }
 
 // The World ID comes from the mounted host, not the event. Use only the
@@ -134,14 +135,9 @@ export function contextSink(world:string, resolve:Resolve, personasDir:string, t
       const route=contactFor(world,channel,actor,target.latestCfg);
       if(!route?.people.includes(sender))return;
       const b=boundActor(join(personasDir,actor),"default_project",actors);
-      if(!b||b.persona!==actor)return;
-      const file=join(b.privateDir,"shared-access.json");
-      if(!regular(file)||lstatSync(file).size>8192)return;
-      const g=JSON.parse(readFileSync(file,"utf8"));
-      if(g.v!==1||g.key!==b.key||g.actor!==actor||g.space!==b.space||g.source!==b.source||
-        g.project!==b.project||g.route!==sharedRoute(route)||!Number.isSafeInteger(g.since)||
-        g.since<=0||g.since>Date.now())return;
-      return {dir:b.privateDir, actor,grant:[b.source,g.route,g.since].join(":")};
+      if(!b||b.persona!==actor||!regular(lstatSync(join(b.privateDir,"shared-access.json"))))return;
+      const g=sharedAccess(b,route);
+      return g && {dir:b.privateDir,actor,grant:[b.source,g.route,g.since].join(":")};
     };
     try {
       const bound=check();
@@ -156,7 +152,7 @@ export function contextSink(world:string, resolve:Resolve, personasDir:string, t
       };
       const release=actors?.port(actor)?.notice(world,valid);
       const handle=tracker.capture({actor,world,channel},stage=>{
-        if(stage!=="observed")release?.();
+        if(stage==="included"||stage==="superseded")release?.();
         if(stage==="observed" || valid())recordReceipt(dir,{...event,at:Date.now(),stage});
       },valid);
       return {...handle,release};
@@ -168,15 +164,19 @@ export function contextSink(world:string, resolve:Resolve, personasDir:string, t
 // One short bodily interruption, not an outgoing queue. The host holds the
 // active turn; the resident is the only writer allowed to acknowledge a wake.
 type Night = {begin:number; end:number; until:number; token:string; posted:number};
-type Turn = {scope:string; actor:string; expires:number; phone:()=>void};
-const idle = {valid:()=>true,posted:()=>{}};
-export function examine(file:string,max:number) {
+type Turn = {scope:string; actor:string; expires:number; phone?:()=>void};
+function examine(file:string,max:number) {
   const fd=openSync(file,constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK);
   try{
-    const s=fstatSync(fd);
-    if(!s.isFile()||s.nlink!==1||s.size>max||process.getuid&&(s.uid!==process.getuid()||s.mode&0o077))throw Error("untrusted");
+    if(!regular(fstatSync(fd),max))throw Error("untrusted");
     return JSON.parse(readFileSync(fd,"utf8"));
   }finally{closeSync(fd);}
+}
+export function residentBody(b:ActorBinding) {
+  const snap=examine(join(b.privateDir,"experience.json"),32768),now=Date.now();
+  if(snap.v!==1||snap.source!==b.source||snap.space!==b.space||snap.actor!==b.persona||
+     !Number.isSafeInteger(snap.at)||now-snap.at>120000||snap.at>now+1000)throw Error("stale body");
+  return {snap,now};
 }
 function storeAction(file:string,action:Night){
   const tmp=file+"."+randomUUID();
@@ -197,37 +197,34 @@ export function responseAccess(resolve:Resolve,personasDir:string,actors?:Actors
       return; // hosts without a resident retain their normal transport contract
     }
     connected.add(actor);
-    const snap=examine(join(b.privateDir,"experience.json"),32768),now=Date.now();
-    if(snap.v!==1||snap.source!==b.source||snap.space!==b.space||snap.actor!==actor||
-       !Number.isSafeInteger(snap.at)||now-snap.at>120000||snap.at>now+1000||!snap.current)throw Error("stale body");
+    const {snap,now}=residentBody(b);
+    if(b.persona!==actor||!snap.current)throw Error("stale body");
     const {sleep,glance}=snap.current;
-    if(sleep===undefined){
-      if(world!=="qqbot"||!snap.writer)return;
-      const route=contactFor(world,channel,actor,target.latestCfg);
-      if(!route||!existsSync(join(b.privateDir,"shared-access.json")))return;
-      const g=examine(join(b.privateDir,"shared-access.json"),8192);
-      if(g.v!==1||g.key!==b.key||g.actor!==actor||g.space!==b.space||g.source!==b.source||
-          g.project!==b.project||g.route!==sharedRoute(route)||!Number.isSafeInteger(g.since)||g.since<=0||g.since>now)return;
+    const awake=sleep===undefined;
+    if(awake&&(world!=="qqbot"||!snap.writer))return;
+    if(!awake&&(!Array.isArray(sleep)||sleep.length!==2||!sleep.every(Number.isSafeInteger)||
+        sleep[0]*1000>now||sleep[1]*1000<=now))throw Error("sleep transition");
+    // An awake resident can use the ordinary transport. Sleep requires a live pairing.
+    const route=contactFor(world,channel,actor,target.latestCfg);
+    if(awake&&(!route||!existsSync(join(b.privateDir,"shared-access.json"))))return;
+    if(!route)throw Error("unbound route");
+    const g=sharedAccess(b,route,now);
+    if(!g){
+      if(awake)return;
+      throw Error("unbound person");
+    }
+    const scope=JSON.stringify([b.key,b.source,g.route,g.since,...(sleep??["awake"])]);
+    if(awake){
       const media:("phone"|"computer")[]=Array.isArray(snap.media)
         ? snap.media.filter((v:unknown)=>v==="phone"||v==="computer") : [];
       return {awake:true as const,actor,route,media,source:b.source,device:snap.device,
         activity:snap.current.activity as unknown,observedAt:snap.at as number,
-        since:g.since as number,routeKey:g.route as string,
-        scope:JSON.stringify([b.key,b.source,g.route,g.since,"awake"])};
+        since:g.since,routeKey:g.route,scope};
     }
-    if(!Array.isArray(sleep)||sleep.length!==2||!sleep.every(Number.isSafeInteger)||
-       sleep[0]*1000>now||sleep[1]*1000<=now)throw Error("sleep transition");
-    // A group binding alone is not permission to break someone's sleep.
-    const route=contactFor(world,channel,actor,target.latestCfg);
-    if(!route)throw Error("unbound route");
-    const g=examine(join(b.privateDir,"shared-access.json"),8192);
-    if(g.v!==1||g.key!==b.key||g.actor!==actor||g.space!==b.space||g.source!==b.source||
-       g.project!==b.project||g.route!==sharedRoute(route)||!Number.isSafeInteger(g.since)||g.since<=0||g.since>now)
-      throw Error("unbound person");
     const recent=Array.isArray(snap.events)&&snap.events.some((x:{at:number;source:string;kind:string})=>
       x?.source==="bedside"&&x.kind==="activity"&&Number.isSafeInteger(x.at)&&
       x.at>=Math.max(g.since,sleep[0]*1000)&&x.at<=now);
-    return {awake:false as const,actor,route,recent,scope:JSON.stringify([b.key,b.source,g.route,g.since,...sleep]),
+    return {awake:false as const,actor,route,recent,scope,
       path:join(b.privateDir,"response-gesture.json"),end:sleep[1] as number,glance:glance as Night|undefined};
   }
   function begin(actor:string,batch:readonly EmaInput[],phone:()=>void){
@@ -272,7 +269,7 @@ export function responseAccess(resolve:Resolve,personasDir:string,actors?:Actors
       const s=check(channel);
       if(!s){
         if(via)throw Error("No device grant");
-        return {...idle,valid:()=>!check(channel)};
+        return {valid:()=>!check(channel),posted(){}};
       }
       if(s.awake){
         if(!passive)throw Error("Device reply needs an open window");
@@ -317,7 +314,10 @@ export function responseAccess(resolve:Resolve,personasDir:string,actors?:Actors
       if(lifting>0)await new Promise<void>(done=>setTimeout(done,lifting));
       for(let i=0;i<34;i++){
         if(valid()){
-          try{s.turn.phone();}catch{/* evidence cannot authorize or duplicate sends */}
+          // One pickup per inbound turn, even when the reply spans several messages.
+          const phone=s.turn.phone;
+          delete s.turn.phone;
+          try{phone?.();}catch{/* evidence cannot authorize or duplicate sends */}
           return {valid,posted(){
           if(examine(s.path,512).token===action.token) {
             storeAction(s.path,{...action,posted:Date.now()});

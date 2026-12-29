@@ -96,13 +96,13 @@ describe("ordinary-user trajectory", () => {
     expect(damaged.warnings).toContain("chat");
     expect(damaged.events.some(x => x.later)).toBe(false);
   });
-  it("reads legacy schedules by exact key and commit time, not by proximity; attaches a subsequent event once", () => {
+  it("links a fired schedule once by exact key, keeping a second delivery and its later arrival distinct", () => {
     const d = dir();
     plans(d);
     db(
       d,
       "activities",
-      `INSERT INTO proactive_deliveries VALUES ('extra','qqbot','room-X','bound',${at + 3000},NULL,'…')`,
+      `INSERT INTO proactive_deliveries VALUES ('wakeup_job_333','qqbot','room-X','bound',${at + 3000},NULL,'…')`,
     );
     chat(d, [msg(at + 1200, { channel: "room-Y" }), msg(at + 50000)]);
     const r = getTrajectory(d, id, pin, 4, at + 60000);
@@ -133,11 +133,23 @@ describe("ordinary-user trajectory", () => {
       { toolName: "exec_command", command: "ema world get /world/bilibili/actions/browse " + marker },
       { toolName: "exec_command", command: "ema sticker save " + marker },
     ] as const;
-    for (let i = 0; i < 2; i++) noteTurn(d, meta, calls);
+    const ended = at + day;
+    db(d, "activities", `UPDATE self_schedules SET updated_at_ms=${ended}, fired_at_ms=${ended} WHERE id='job'`);
+    for (let i = 0; i < 2; i++) noteTurn(d, { ...meta, ended, posted: 2 }, calls);
     noteTurn(d, { ...meta, channel: "room-Y", wakeId: "foreign" });
-    const r = getTrajectory(d, id, pin, 4, at + 5000);
+    chat(d, [msg(ended + 1000)]);
+    const r = getTrajectory(d, id, pin, 4, ended + 5000);
     const e = r.events.filter((x) => x.result === "posted");
     expect(e).toHaveLength(1);
+    expect(e[0]).toMatchObject({ at, posted: 2, receipt: true, kind: "commitment" });
+    expect(r.events.some(x => x.result === "fired")).toBe(false);
+    expect(r.weeks.at(-1)).toMatchObject({
+      actorDays: 1, inboundDays: 1, totals: { initiative: 1, together: 0 },
+    });
+    // The first day now contains the turn's close and a new arrival, but not its ACK.
+    const later = getTrajectory(d, id, pin, 4, ended + 27 * day);
+    expect(later.events).toEqual([]);
+    expect(later.weeks[0]).toMatchObject({ inboundDays: 1, actorDays: 0, totals: { initiative: 0, together: 0 } });
     expect(e[0].actions).toEqual([
       { name: "act", blocked: true },
       { name: "recall", blocked: false },
@@ -176,6 +188,7 @@ describe("ordinary-user trajectory", () => {
     ]);
     expect(readFileSync(join(d, "trajectory.sqlite")).includes(Buffer.from(marker))).toBe(false);
     expect(r.weeks.at(-1)?.totals.initiative).toBe(0);
+    expect(r.weeks.at(-1)?.actorDays).toBe(0);
   });
   it("reports a real cross-day revisit, not two hits on one day or a manual test", () => {
     const d = dir();
@@ -218,6 +231,10 @@ describe("ordinary-user trajectory", () => {
     const b = msg(at - 1500, { world: undefined, channel: undefined, role: "companion" });
     chat(d, [a, { ...b, id: "msg_greeting_1" }, msg(at - 1500, { role: "companion" })]);
     expect(getTrajectory(d, id, undefined, 4, at).weeks.at(-1)?.totals.together).toBe(0);
+    chat(d, [a, { ...b, text: "  ", action: "tilt" }]);
+    expect(getTrajectory(d, id, undefined, 4, at).weeks.at(-1)).toMatchObject({
+      inboundDays: 1, actorDays: 0, totals: { together: 0 },
+    });
     chat(d, [a, b]);
     expect(getTrajectory(d, id, undefined, 4, at).weeks.at(-1)?.totals.together).toBe(1);
     noteTurn(d, {
@@ -229,6 +246,19 @@ describe("ordinary-user trajectory", () => {
       received: 1,
     });
     expect(getTrajectory(d, id, undefined, 4, at).events.some((e) => e.kind === "chat")).toBe(true);
+  });
+  it("uses archived messages, not turn boundaries, for ordinary conversation days", () => {
+    const d = dir();
+    const midnight = new Date(2026, 11, 15).getTime();
+    chat(d, [
+      msg(midnight - 2000, { text: "[图片]" }),
+      msg(midnight - 1000, { role: "companion" }),
+      msg(midnight + 1000),
+    ]);
+    noteTurn(d, { ...meta, kind: "chat", wakeId: undefined, received: 1, started: midnight - 1500, ended: midnight + 500 });
+    const r = getTrajectory(d, id, pin, 4, midnight + 2000);
+    expect(r.weeks.at(-1)).toMatchObject({ actorDays: 1, inboundDays: 2, totals: { together: 1 } });
+    expect(r.events.filter(e => e.kind === "dialogue").map(e => e.at)).toEqual([midnight - day]);
   });
   it("limits unbound workbench history and turn metadata to WebUI and legacy Studio", () => {
     const d = dir();
@@ -264,6 +294,7 @@ describe("ordinary-user trajectory", () => {
     );
     const report = getTrajectory(d, id, undefined, 4, at);
     expect(report.events.filter((e) => e.kind === "chat").map((e) => e.at)).toEqual([at, at - day]);
+    expect(report.weeks.at(-1)?.totals.together).toBe(2);
     expect(getTrajectory(d, id, pin, 4, at).events).toEqual([]);
     expect(JSON.stringify([summary, report])).not.toContain(marker);
   });

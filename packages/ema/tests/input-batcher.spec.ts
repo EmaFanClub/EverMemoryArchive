@@ -59,6 +59,32 @@ it.each([true, false])("retries just the failed World with deferred ack, schedul
   } finally { queue.dispose(); log.mockRestore(); }
 });
 
+it.each(["posted", "uncertain", "unsent"] as const)("retries only undelivered input when a flush overlaps: %s", async stage => {
+  vi.useFakeTimers();
+  const queue = new SimpleEmaInputBatcher({ deferredAck: true, maxBatchSize: 1, debounceMs: 1, maxWaitMs: 3 });
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  const seen: string[] = [];
+  try {
+    queue.onBatch(batch => {
+      seen.push(batch[0].id);
+      if (seen.length !== 1) return;
+      queue.push({ ...input("one"), id: "next" });
+      vi.advanceTimersByTime(4);
+      if (stage !== "unsent") queue.note(batch, stage);
+      throw Error("stream lost");
+    });
+    queue.push(input("one"));
+    await queue.flush();
+    if (stage === "unsent") {
+      expect(seen).toEqual(["local-id"]);
+      await vi.advanceTimersByTimeAsync(250);
+    }
+    expect(seen).toEqual(stage === "unsent" ? ["local-id", "local-id", "next"] : ["local-id", "next"]);
+    expect(queue.peekPending()).toEqual([]);
+    expect(vi.getTimerCount()).toBe(0);
+  } finally { queue.dispose(); log.mockRestore(); vi.useRealTimers(); }
+});
+
 it("upgrades a shared queue once, preserving row order, metadata, tickets and recovery state", () => {
   const db = new DatabaseSync(":memory:");
   try {
@@ -102,4 +128,44 @@ it("rolls an incompatible upgrade back without discarding the original queue", (
     expect(db.prepare("SELECT * FROM input_queue").all()).toEqual([{ id:"old", world:"one", extra:"kept" }]);
     expect(db.prepare("PRAGMA table_info(input_queue_v2)").all()).toEqual([]);
   } finally { db.close(); }
+});
+
+it.each([
+  ["posted", "drain", ["two"]],
+  ["uncertain", "drain", ["two"]],
+  ["posted", "before close", ["two"]],
+  ["uncertain", "before close", ["two"]],
+  ["posted", "after close", ["one", "two"]],
+] as const)("retains only recoverable input on restart: %s during %s", async (stage, when, expected) => {
+  const db = new DatabaseSync(":memory:");
+  const queue = new SimpleEmaInputBatcher({ db, deferredAck: true });
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  let resume!: () => void;
+  const gate = new Promise<void>(resolve => { resume = resolve; });
+  try {
+    queue.onBatch(async batch => {
+      if (when === "before close") queue.note(batch, stage);
+      await gate;
+      if (when !== "before close") queue.note(batch, stage);
+      if (when === "drain") throw Error("stream lost after hand-off");
+    });
+    queue.push(input("one"));
+    queue.push(input("two")); // Same ID, another FIFO partition not yet handed to the listener.
+    const flight = queue.flush();
+    const drain = queue.stop();
+    expect(drain).toBeInstanceOf(Promise);
+    if (when === "drain") {
+      resume();
+      await drain;
+    }
+    queue.dispose();
+    const next = new SimpleEmaInputBatcher({ db });
+    try {
+      expect(next.peekPending().map(row => row.world)).toEqual(expected);
+      resume();
+      expect((await flight).map(row => row.world)).toEqual(["one"]);
+      expect(next.peekPending().map(row => row.world)).toEqual(expected);
+      expect(log).toHaveBeenCalledTimes(when === "drain" ? 1 : 0);
+    } finally { next.dispose(); }
+  } finally { resume(); queue.dispose(); log.mockRestore(); db.close(); }
 });

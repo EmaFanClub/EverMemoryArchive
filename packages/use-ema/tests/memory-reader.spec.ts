@@ -1,3 +1,4 @@
+import { setImmediate } from "node:timers/promises";
 import { afterEach, expect, it, vi } from "vitest";
 import type { EmaGlobalConfig } from "@prism-shadow/EverMemoryArchive";
 import { memoryReader, MemoryReaders } from "../src/services/memory-reader.js";
@@ -40,34 +41,31 @@ it.each(["expired", "expiring", "failed", "foreground"])("does not wait for a di
   });
   const readers = new MemoryReaders();
   const read = memoryReader(readers, "local", { personasDir: "roles" } as EmaGlobalConfig, "test", "local", "mock");
-  const ask = () => read(chat, now, undefined, [input], 0, actorSession, () => {});
+  const ask = (batch = [input]) => read(chat, now, undefined, batch, 0, actorSession, () => {});
+  const failed = mode === "failed";
   if (mode !== "foreground") {
-    const previous = await read(chat, now, undefined, [], 0, actorSession, () => {});
-    previous!.submitted(mode === "failed" ? "灯亮了" : "A：" + input.content, () => {});
+    const previous = (await ask([]))!;
+    previous.submitted(failed ? "灯亮了" : "A：" + input.content, () => {});
     await started.promise;
-    if (mode === "failed") previous!.failed();
-    else previous!.commit(chat, 1, () => 0, () => {});
+    if (failed) previous.failed();
+    else previous.commit(chat, 1, () => 0, () => {});
   }
   if (mode === "expired") deadline.abort();
-  const done = vi.fn();
-  const turn = ask().then(result => done(result?.dream?.picks.map(p => p.index)));
+  const turn = ask();
   let closing: Promise<void> | undefined;
   try {
     await started.promise;
     expect(timeout).toHaveBeenCalledWith(8000);
     if (mode === "expiring" || mode === "foreground") deadline.abort();
-    await vi.waitFor(() => expect(done).toHaveBeenCalledWith(mode === "failed" ? [0] : undefined));
-    expect(spend).toHaveBeenCalledTimes(mode === "failed" ? 1 : 0);
+    expect((await turn)?.dream?.picks.map(p => p.index)).toEqual(failed ? [0] : undefined);
+    expect(spend).toHaveBeenCalledTimes(failed ? 1 : 0);
     if (mode === "foreground") expect((await ask())?.dream).toBeUndefined();
-    const closed = vi.fn();
-    closing = readers.dispose().then(closed);
-    await new Promise<void>(resolve => setImmediate(resolve));
-    expect(closed).not.toHaveBeenCalled();
+    closing = readers.dispose();
+    expect(await Promise.race([closing, setImmediate("pending")])).toBe("pending");
   } finally {
     gate.resolve();
-    await turn;
-    await (closing ?? readers.dispose());
+    await Promise.all([turn, closing ?? readers.dispose()]);
   }
-  expect(stream).toHaveBeenCalledTimes(mode === "failed" ? 2 : 1);
+  expect(stream).toHaveBeenCalledTimes(failed ? 2 : 1);
   expect(spend).toHaveBeenCalledTimes(stream.mock.calls.length);
 });

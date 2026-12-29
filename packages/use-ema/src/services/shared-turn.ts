@@ -1,29 +1,16 @@
 import type { Actors } from "./actor-host.js";
 import { basename } from "node:path";
-import { routePosts } from "./inbox-receipts.js";
 import {
- actorBinding, sharedHint, sharedWorldTurn,
- type SharedRoute, type EmaGlobalConfig, type EmaInput, type WorldPost,
+ actorBinding, contactFor, sharedHint, sharedWorldTurn,
+ type EmaGlobalConfig, type EmaInput, type WorldPost,
 } from "@prism-shadow/EverMemoryArchive";
+export { contactFor };
 
-/** Identity projection only. No QQ client or message store: use the existing
- * World's authenticated inbound batch and its ACK-only outbound projection. */
-export function contactFor(world:string,channel:string,persona:string,config?:EmaGlobalConfig):SharedRoute|undefined{
- const pin=config?.activities?.personas[persona];
- if(!pin||pin.world!==world||pin.channelId!==channel||pin.allowRouteDrift!==false||
-    config?.world?.bindings?.[world]!==persona)return;
- if(world!=="qqbot")return;
- const q=config.world.qqbot;
- const g=q?.observerGroups,links=q?.observerGroupMap;
- if(!q?.appId||q.defaultPersona!==persona||!channel.startsWith("qqbot:group:")||
-   !g||g.length!==1||!g[0]||!links||Object.keys(links).length!==1||
-   String(links[channel]??links[channel.slice(12)])!==String(g[0]))return;
- const people=Object.entries(q.observerUserMap??{}).filter(([,id])=>String(id)!==String(q.observerBotUserId));
- if(people.length!==1)return;
- const [open,observer]=people[0]!;
- if(!open||!observer||open.startsWith("obs:")||open.startsWith("bot:"))return;
- return {world,channel,account:JSON.stringify([String(q.appId),String(g[0])]),people:[open,"obs:"+observer]};
+export function routePosts(posts: readonly WorldPost[] | undefined, world: string, channel: string) {
+  return (posts ?? []).filter(p => p.world === world && p.channel === channel &&
+    p.messageId?.trim() && p.text.trim());
 }
+
 // A provisioned actor never falls through to another installation's grant.
 export function boundActor(dir:string,project:string,actors?:Actors) {
  const id=basename(dir);
@@ -45,8 +32,7 @@ export function encounter(dir:string,project:string,persona:string,config:EmaGlo
   const window=sharedWorldTurn(binding,route,{at,inputs});
   if(!window)return none;
   return {hint:sharedHint(window,"world",inputs.length>0),choices:window.choices,finish(posts:readonly WorldPost[]){
-    const posted = routePosts(posts, world, channel).some(p => p.text.trim());
-    window.finish(posted,Date.now());
+    window.finish(routePosts(posts,world,channel).length > 0, Date.now());
   }};
  }catch{return none;}
 }

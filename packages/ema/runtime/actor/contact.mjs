@@ -1,11 +1,11 @@
 // Presence is a short, client-bound lease, not speech, consent or an alarm.
-import { hd0Labels, isHD0VisitorActivity } from "../../src/worlds/hd0-actions.ts";
+import { hd0Labels, hd0ContactFields, hd0PresenceCue, hd0Nearby as nearby } from "../../src/worlds/hd0-actions.ts";
 import { exact, record, reject } from "../io.mjs";
+import { hd0CallDuringBackoff } from "../../src/worlds/hd0-view.ts";
 import { responses } from "../hd0/dwelling.mjs";
 import { LOCAL, continuity, number, reflection } from "./memory.mjs";
 
 export const LEASE = 25, COOLDOWN = 45, VISIT_GAP = 15*60;
-const nearby = cue => cue === "near" || cue === "beside";
 
 // A line of speech is optional, independent of any gesture.
 export function publicLine(q,raw,note) {
@@ -18,44 +18,27 @@ export function publicLine(q,raw,note) {
   return text;
 }
 
-function valid(req,lens) {
-  const {op,cue,visitor:v} = req;
-  if (!["call","visit","near","gone","shown","spoken"].includes(op)) return false;
+function valid(req) {
+  const {op} = req;
   const keys = ["op","client","revision"];
-  if (lens || req.lens === true) keys.push("lens");
+  if (req.lens === true) keys.push("lens");
   if (op === "gone") {
     if (req.depart === true) keys.push("depart");
   } else if (op === "shown" || op === "spoken") {
     keys.push("id");
-  } else keys.push("cue");
+  } else if (op === "call" || op === "visit" || op === "near") {
+    keys.push("cue");
+    if (req.lens === "quad-v1") keys.push("lens");
+  } else return false;
 
-  if (op === "near" && cue === "room") {
-    if (typeof req.ambient !== "boolean") return false;
-    keys.push("ambient");
-    if ("roomActivity" in req) {
-      if (!isHD0VisitorActivity(req.roomActivity)) return false;
-      keys.push("roomActivity");
-    }
-  } else if ((op === "near" || op === "call") && "visitor" in req) {
-    if (!nearby(cue) || !exact(v,["seat","activity"]) ||
-        !["sofa","bed","desk","away"].includes(v.seat) || !isHD0VisitorActivity(v.activity)) return false;
-    keys.push("visitor");
-    if (op === "near" && "ambient" in req) {
-      if (typeof req.ambient !== "boolean") return false;
-      keys.push("ambient");
-      if ("sky" in req) {
-        if (!req.ambient || !["clear","cloudy","fog","rain","snow","storm"].includes(req.sky)) return false;
-        keys.push("sky");
-      }
-    }
-    if ("touch" in req) {
-      if (req.touch !== "gentle" && !(req.touch === "all" &&
-          ["sofa","away"].includes(v.seat) && v.activity !== "read")) return false;
-      keys.push("touch");
-    }
-    if ("localV2" in req) {
-      if (!Number.isInteger(req.localV2) || req.localV2 <= 0 || req.localV2 >= 2**LOCAL.length) return false;
-      keys.push("localV2");
+  if (op === "near" || op === "call") {
+    const fields = hd0ContactFields(req,req.sky);
+    if (!fields || "visitor" in req && !exact(req.visitor,["seat","activity"])) return false;
+    // The direct port can see inherited or hidden grants that Object.keys omits.
+    for (const key of ["visitor","touch","localV2","ambient","sky","roomActivity"]) {
+      if (!(key in req)) continue;
+      if (!Object.hasOwn(fields,key)) return false;
+      keys.push(key);
     }
   }
   return exact(req,keys);
@@ -82,8 +65,9 @@ export class Contact {
   }
 
   available(l,now) {
+    if (this.client && (this.until <= now || this.place !== l.habitat.at)) this.clear();
+    if (!this.client) return null;
     this.changes = this.changes.filter(([t]) => now >= t && now-t < 18);
-    if (this.until <= now || (this.client && this.place !== l.habitat.at)) this.clear();
     return nearby(this.cue) || this.cue === "room" ? this.cue : null;
   }
 
@@ -146,22 +130,21 @@ export class Contact {
 
   acknowledge(l,req,now) {
     const key = number(req.id), j = l.journal;
-    if (req.op === "spoken") {
-      // Only the matching display receipt can publish a line. The packet
-      // contains an id, never visitor text; a pose is insufficient.
-      const proof = this.receipts.get(key);
+    // A caption belongs to its original frame. A pose must still be current.
+    const spoken = req.op === "spoken";
+    const proof = spoken ? this.receipts.get(key) : this.effect;
+    if (spoken) {
       if (!proof || proof.until <= now || proof.client !== req.client || proof.revision !== req.revision)
         return reject("stale");
       this.receipts.delete(key);
-      if (!j.safe(j.shown,key,now,"displayed")) return reject("unconfirmed");
-      continuity.publish(l,now,proof.remark);
-      return {ok:true};
+    } else {
+      if (number(req.revision) !== l.habitat.revision || !proof || proof.focus === "stay" ||
+          proof.end < now || key !== proof.id) return reject("stale");
+      this.effect = null;
     }
-    const f = this.effect;
-    if (!f || f.focus === "stay" || f.end < now || key !== f.id) return reject("stale");
-    const ok = j.safe(j.shown,key,now);
-    this.effect = null;
-    return ok ? {ok:true} : reject("unconfirmed");
+    if (!j.safe(j.shown,key,now,spoken ? "displayed" : "shown")) return reject("unconfirmed");
+    if (spoken) continuity.publish(l,now,proof.remark);
+    return {ok:true};
   }
 
   async signal(l,req,now) {
@@ -170,8 +153,7 @@ export class Contact {
     const {op,client,cue,visitor} = req;
     if (op === "house" || op === "serve") return l.interact(req,now);
     if (op === "seated") return this.seated(l,req,now);
-    const lens = ["visit","near","call"].includes(op) && req.lens === "quad-v1";
-    if (!valid(req,lens)) return reject("invalid");
+    if (!valid(req)) return reject("invalid");
     this.available(l,now);
     if (this.client && this.client !== client) return reject("busy");
     if (op === "gone") {
@@ -184,37 +166,31 @@ export class Contact {
       this.clear();
       return {ok:true};
     }
-    if (["call","visit","near"].includes(op)) {
-      if (l.departed) {
-        l.departed = 0;
-        l.persist();
-      }
+    if (op === "spoken" || op === "shown") return this.acknowledge(l,req,now);
+    if (l.departed) {
+      l.departed = 0;
+      l.persist();
     }
-    // The caption belongs to its original scene, not the latest frame.
-    if (op === "spoken") return this.acknowledge(l,req,now);
     if (number(req.revision) !== l.habitat.revision) return reject("stale");
-    if (op === "shown") return this.acknowledge(l,req,now);
     if (op === "visit") {
       if (cue !== "arrival") return reject("invalid");
       // Check a live busy indication before replacing its lease.
       if (l.dwelling.current?.id === "sleep" || this.occupied) return reject("busy");
       if (now-l.last_visit < VISIT_GAP) return reject("cooldown");
       if (l.errors || now-l.last_attention < COOLDOWN) return reject("busy");
-    } else if (!nearby(cue) && cue !== (op === "call" ? "voice" : "room")) return reject("invalid");
+    } else if (!hd0PresenceCue(op,cue)) return reject("invalid");
     if (cue === "beside" && !["sofaWindow","sofaInner","desk","bed"].includes(l.habitat.at))
       return reject("invalid");
-    if (op !== "near" && (l.turn || l.stepping || op === "call" && l.errors)) return reject("busy");
-    if (op === "call" && now-l.last_attention < COOLDOWN) return reject("cooldown");
-
-    const trail = [];
-    const sameVisitor = this.client===client && this.visitor && visitor && nearby(this.cue) && nearby(cue);
-    if (visitor && nearby(cue)) {
-      if (sameVisitor) {
-        trail.push(...this.changes);
-        if (cue !== this.cue) trail.push([now,cue]);
-        if (visitor.activity !== this.visitor.activity) trail.push([now,visitor.activity]);
-      } else trail.push([now,cue]);
+    if (op !== "near" && (l.turn || l.stepping)) return reject("busy");
+    if (op === "call") {
+      if (l.errors && (cue !== "voice" || req.lens || !hd0CallDuringBackoff(l.fault))) return reject("busy");
+      if (now-l.last_attention < COOLDOWN) return reject("cooldown");
     }
+
+    const sameVisitor = this.client === client && this.visitor && visitor;
+    const trail = sameVisitor ? this.changes : [];
+    if (visitor && (!sameVisitor || cue !== this.cue)) trail.push([now,cue]);
+    if (sameVisitor && visitor.activity !== this.visitor.activity) trail.push([now,visitor.activity]);
     // A new distance or a withdrawn offer retires any pending caption, not
     // what the same visitor and actor still see together at this place.
     const changed = this.visitor?.seat !== visitor?.seat || this.visitor?.activity !== visitor?.activity;

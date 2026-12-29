@@ -1,38 +1,39 @@
-import {planDetail} from "../../../../packages/ema/src/action-plan.ts";
-import {hd0Stage,hd0House} from "../../../../packages/ema/src/worlds/hd0-actions.ts";
+import {createHash} from "node:crypto";
+import {planEvidence} from "../../../../packages/ema/src/action-plan.ts";
+import {hd0RoomActions,hd0House} from "../../../../packages/ema/src/worlds/hd0-actions.ts";
 import {contactBridge} from "./contact.mjs";
 
-const local=new Set(hd0Stage.map(d=>d.id));
-const owned=new Set([...hd0House.map(d=>d.id),"break_activity"]);
-const ends=new Set(["completed","failed","rejected","cancelled","unconfirmed"]);
+const owned=new Set(hd0House.map(d=>d.id));
 
 // IDs bind a single choice to its originating page *only on this machine*.
 // Only the broker knows the chosen action. No message, prompt or room state
 // crosses the writer channel. Do not let a slow write block live attention.
 export function outcomeBroker(host,{bridge=contactBridge(host),now=Date.now}={}){
   const tickets=new Map(),seen=new Map();
-  let tail=Promise.resolve(),waiting=0,closed=false;
+  let tail=Promise.resolve(),closed=false;
   const key=(source,id)=>source+":"+id;
   function finish(k,status,detail){
     const ticket=tickets.get(k);
-    if(closed||!ticket)return false;
+    if(!ticket?.timer)return false;
+    const fact=planEvidence({action:ticket.action,status,at:Math.floor(now()/1000),detail},hd0RoomActions);
+    if(!fact)return false;
     clearTimeout(ticket.timer);
-    tickets.delete(k);
-    if(waiting>=12)return false;
-    const packet={op:"outcome",action:ticket.action,status,at:Math.floor(now()/1000)};
-    if(detail)packet.detail=detail;
-    waiting++;
-    tail=tail.then(()=>bridge.outcome(packet)).catch(()=>{}).finally(()=>waiting--);
+    // One admission covers the whole hand-off. A slow writer holds the slot;
+    // it cannot retroactively refuse a result for a ticket already issued.
+    ticket.timer=null;
+    // Bind the receipt to the admitted source:id, not to a timestamp or a page-supplied field.
+    const digest=createHash("sha256").update(k).digest("hex");
+    tail=tail.then(()=>bridge.outcome({op:"outcome",ticket:digest,...fact})).catch(()=>{}).finally(()=>tickets.delete(k));
     return true;
   }
   return {
     remember(client,source,id,action,authoritative=true){
-      if(closed||!local.has(action)||authoritative&&owned.has(action))return;
+      if(closed||!hd0RoomActions.includes(action)||authoritative&&owned.has(action))return;
       if(source==="resident"?!Number.isSafeInteger(id)||id<=0:
           source!=="studio"||typeof id!=="string"||!/^[a-f0-9-]{36}$/.test(id))return;
       for(const [k,until] of seen)if(until<now())seen.delete(k);
       const k=key(source,id);
-      if(seen.has(k)||seen.size>=512||tickets.size>=64)return;
+      if(seen.has(k)||tickets.has(k)||seen.size>=512||tickets.size>=64)return;
       seen.set(k,now()+1800000);
       const timer=setTimeout(()=>finish(k,"unconfirmed"),510000);
       timer.unref();
@@ -40,13 +41,11 @@ export function outcomeBroker(host,{bridge=contactBridge(host),now=Date.now}={})
     },
     receive(x){
       if(!x||Object.keys(x).some(k=>!["client","source","id","status","detail"].includes(k))||
-          !ends.has(x.status)||!["resident","studio"].includes(x.source)||
+          !["resident","studio"].includes(x.source)||
           (x.source==="resident"?!Number.isSafeInteger(x.id):typeof x.id!=="string"))return false;
       const k=key(x.source,x.id),t=tickets.get(k);
       if(!t||t.client!==x.client||now()>=t.until)return false;
-      const detail=planDetail(x.status,x.detail);
-      if(Object.hasOwn(x,"detail")&&!detail)return false;
-      return finish(k,x.status,detail);
+      return finish(k,x.status,x.detail);
     },
     drain:()=>tail,
     close(){

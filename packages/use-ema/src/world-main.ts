@@ -75,46 +75,38 @@ async function boot({ dataRoot, configPath, entries, hostRoutes }: WorldBoot) {
     return source.createWorld;
   }));
   if (resources.disposed) throw Error("World stopped during boot");
-  const instances: (WorldBoot["entries"][number] & { world: Adapter })[] = [];
-  try {
-    for (const [index, entry] of entries.entries()) {
-      const id = entry.worldId;
-      const selfManaged = id === "bilibili" || id === "web";
-      const custom = world.customDbPaths && Object.hasOwn(world.customDbPaths, id) && world.customDbPaths[id];
-      const dbPath = custom || (selfManaged ? world[id].dbPath : path.join(world.dataDir, id + "-world.sqlite"));
-      const storeFile = selfManaged ? path.join(world.dataDir, id + "-plugin-store.sqlite") : dbPath;
-      let store: SqliteWorldStore | undefined;
-      const instance = factories[index]({
-        config, dbPath,
-        get store() {
-          if (!store) {
-            store = SqliteWorldStore.open(storeFile, id);
-            stores.defer(() => store!.close());
-          }
-          return store;
-        },
-        getTtsSynthesizer: senses.refreshSensesFromConfig,
-        dispatchToCompanion: input => host("dispatch", { ...input, worldId: id }),
-        enrichPendingMessage: input => host("media", { ...input, worldId: id }),
-      });
-      instances.push({ ...entry, world: instance });
-      bindHost(id, instance);
-    }
-  } catch (error) {
-    for (const { world: instance } of instances.reverse()) {
-      try { instance.dispose?.(); } catch { /* continue cleanup */ }
-    }
-    throw error;
-  }
+  using pending = new DisposableStack();
+  const instances = entries.map((entry, index) => {
+    const id = entry.worldId;
+    const selfManaged = id === "bilibili" || id === "web";
+    const custom = world.customDbPaths && Object.hasOwn(world.customDbPaths, id) && world.customDbPaths[id];
+    const dbPath = custom || (selfManaged ? world[id].dbPath : path.join(world.dataDir, id + "-world.sqlite"));
+    const storeFile = selfManaged ? path.join(world.dataDir, id + "-plugin-store.sqlite") : dbPath;
+    let store: SqliteWorldStore | undefined;
+    const instance = factories[index]({
+      config, dbPath,
+      get store() {
+        return store ??= stores.adopt(SqliteWorldStore.open(storeFile, id), db => db.close());
+      },
+      getTtsSynthesizer: senses.refreshSensesFromConfig,
+      dispatchToCompanion: input => host("dispatch", { ...input, worldId: id }),
+      enrichPendingMessage: input => host("media", { ...input, worldId: id }),
+    });
+    pending.defer(() => {
+      try { instance.dispose?.(); } catch { /* preserve the original boot error */ }
+    });
+    bindHost(id, instance);
+    return { ...entry, world: instance };
+  });
   // Ownership passes to the Hub, including unwind of a partially started adapter list.
-  hub = createWorldHubInstance({
+  pending.move();
+  hub = resources.adopt(createWorldHubInstance({
     config, hostRoutes, hd0, extraWorlds: instances,
     accessOwner: {
       owner: path.resolve(dataRoot || world.dataDir),
       project: [EMA_APP_ID, DEFAULT_PENGUIN_PROJECT_ID, path.resolve(configPath)].join(":"),
     },
-  });
-  resources.defer(() => hub.dispose());
+  }), hub => hub.dispose());
   adapter("bilibili")?.attachBudgetRuntime?.({
     projectConfigPath: path.join(dataRoot, "projects", DEFAULT_PENGUIN_PROJECT_ID, ".project_config.toml"),
     getPolicy() {

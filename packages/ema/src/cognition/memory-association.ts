@@ -98,7 +98,7 @@ export function recollect(chat:unknown, actor:string, now:number, audience:Actor
 type Cue = string | ReturnType<typeof memoryCue>;
 
 // The queued closure owns only the bounded input and its valid positions.
-function selection(index:string, cue:string, positions:ReadonlySet<number>) {
+function selection(index:string, cue:string, positions:Pick<ReadonlySet<number>,"has">) {
   return async (read:MemoryReader):Promise<number[]>=>{
     try {
       const ids:unknown=JSON.parse(await read(instruction,index,cue));
@@ -179,6 +179,15 @@ function sparse(query:Set<Term>,docs:Term[][]) {
 }
 
 const order=(values:number[])=>values.map((_,i)=>i).filter(i=>values[i]>0).sort((a,b)=>values[b]-values[a]);
+// A single nomination needs only the first maximum, not a ranked copy.
+function strongest(values:number[], accepts?:(i:number)=>boolean) {
+  let best:number|undefined;
+  for (let i=0;i<values.length;++i) {
+    if (values[i]>(best===undefined ? 0 : values[best]) && (!accepts || accepts(i))) best=i;
+  }
+  return best;
+}
+
 function hybrid(primary:number[],query:Set<Term>,docs:Term[][]) {
   const votes=primary.map(()=>0);
   for (const signal of [primary,sparse(query,docs)]) {
@@ -195,11 +204,11 @@ function hybrid(primary:number[],query:Set<Term>,docs:Term[][]) {
 // The new passage must add something, not merely repeat its source.
 function continuation(query:Set<Term>,sources:Entry[],layer:Entry[],docs:Term[][]) {
   const heard=sources.map(({item})=>terms(item.visitor));
-  const source=order(sparse(query,heard))[0];
+  const source=strongest(sparse(query,heard));
   if (source===undefined) return;
   const original=new Set(heard[source]), novel=new Set([...original].filter(t=>!query.has(t)));
   if (!novel.size) return;
-  return order(sparse(novel,docs)).find(i=>{
+  return strongest(sparse(novel,docs),i=>{
     if (Math.abs(sources[source].i-layer[i].i)<=1 || sources.includes(layer[i]) || !docs[i].some(t=>!original.has(t))) return false;
     let first:Term|undefined;
     for (const t of docs[i]) if (novel.has(t)) {
@@ -231,12 +240,9 @@ function extend(rows:Entry[], background:Entry[], pool:Entry[], cue:string, scor
     const layer=pool.filter(r=>eligible(r) && r.item.visitor.length+r.item.self.length<=room);
     if (!layer.length) continue;
     const primary=layer.map(r=>score(r.item));
-    let best=-1, high=0;
-    for (let i=0;i<layer.length;++i) if (primary[i]>high && cost(layer[i],rows.at(-1))<=room) {
-      high=primary[i]; best=i;
-    }
+    const best=strongest(primary,i=>cost(layer[i],rows.at(-1))<=room);
     const sources=original.slice();
-    const accepted=best>=0 && insert(layer[best]);
+    const accepted=best!==undefined && insert(layer[best]);
     if (accepted) sources.push(layer[best]);
     const docs=layer.map(({item})=>terms(item.visitor+"\n"+item.self));
     const direct=hybrid(primary,query,docs);
@@ -264,40 +270,46 @@ function menu(chat:unknown, actor:string, now:number, audience:ActorAudience|und
   if (!text) return;
   const source=typeof cue!=="string" && cue.text===text ? cue : undefined;
   const since = now - CONTINUOUS_WINDOW_MS, month = now - MONTH;
-  const rows:Entry[]=[], recent:Entry[]=[];
-  const repeated=new Set<number>();
+  const rows:Entry[]=[], recent:Entry[]=[], background:Entry[]=[];
   let left = INDEX_BYTES+1, saved=0, gap = false, count=0, blocked:Entry|undefined;
-  function include(key:number|null, size:number) {
-    // Keep the original interleave. Only candidates can spend saved bytes,
-    // so a longer background line cannot push out a previously eligible row.
-    if (size>left+(key===null ? 0 : saved)) return false;
-    if (key===null && repeated.has(count++)) saved+=size;
-    left-=size;
-    return true;
+  // Charge the interleaved background even when a complete line (both
+  // halves for a private pair) is already in the cue. Only candidates
+  // may use those savings, not a longer piece of background.
+  function includeRecent(end=recent.length) {
+    while (count<end) {
+      const entry=recent[count], {item,i}=entry;
+      const size=bytes(line(null,item));
+      if (size>left) {
+        // The background is a contiguous suffix and its room only shrinks.
+        recent.length=count;
+        break;
+      }
+      left-=size;
+      ++count;
+      if (source?.positions.has(i) && (item.world || source.positions.has(i-1))) saved+=size;
+      else background.push(entry);
+    }
   }
   for (const {item,i} of dialogue(chat,actor,now,audience)) {
     if (visible-- > 0) {
-      if (item.at>=since) {
-        if (source?.positions.has(i) && (item.world || source.positions.has(i-1))) repeated.add(recent.length);
-        recent.push({item,i});
-      }
+      if (item.at>=since) recent.push({item,i});
       continue;
     }
-    const entry={i,item};
-    if (!include(i,cost(entry))) {
+    const entry={i,item}, size=cost(entry);
+    if (size>left+saved) {
       if (rows.length) { blocked=entry; break; }
       continue;
     }
+    left-=size;
     rows.push(entry);
     if (item.at>=month) gap=true;
     // A first hop can live in today's conversation. Interleave the two
     // sources while budgeting, then present each in chronological order.
-    if (recent[count]) include(null,bytes(line(null,recent[count].item)));
+    if (count<recent.length) includeRecent(count+1);
   }
   if (!rows.length || (phase && gap!==(phase==="month"))) return;
-  if (!blocked) for (const {item} of recent.slice(count)) if (!include(null,bytes(line(null,item)))) break;
-  const background=recent.slice(0,count).filter((_,i)=>!repeated.has(i));
-  const context=background.slice().reverse().map(({item},j,a)=>line(null,item,a[j-1]?.item));
+  if (!blocked) includeRecent();
+  const context=background.map(({item},j,a)=>line(null,item,a[j+1]?.item)).reverse();
   if (blocked) {
     let room=INDEX_BYTES+1-context.reduce((n,s)=>n+bytes(s),0);
     for (let i=0;i<rows.length;i++) room-=cost(rows[i],rows[i-1]);
@@ -310,22 +322,22 @@ function menu(chat:unknown, actor:string, now:number, audience:ActorAudience|und
     }
   }
   const lines=rows.reverse().map(({i,item},j,a)=>line(i,item,a[j-1]?.item));
-  const index=lines.concat(context).join("\n");
-  const items=new Map(rows.map(({i,item})=>[i,item]));
-  return {items,plan:selection(index,text,new Set(items.keys()))};
+  return {rows,index:lines.concat(context).join("\n"),text};
 }
 
 /** Build once from the committed snapshot; a queued reader returns positions only. */
 export function prepareMicroDream(chat:unknown, actor:string, now:number, audience:ActorAudience|undefined,
   cue:Cue, visible:number, phase?:"month"|"older") {
-  return menu(chat,actor,now,audience,cue,visible,phase)?.plan;
+  const ready=menu(chat,actor,now,audience,cue,visible,phase);
+  return ready && selection(ready.index,ready.text,new Set(ready.rows.map(row=>row.i)));
 }
 
 export async function microDream(chat:unknown, actor:string, now:number, audience:ActorAudience|undefined,
   cue:Cue, read:MemoryReader, visible:number, phase?:"month"|"older"):Promise<MicroDream|undefined> {
   const ready=menu(chat,actor,now,audience,cue,visible,phase);
   if (!ready) return;
-  return ready.plan(read).then(ids=>ranked(ready.items,ids,now));
+  const items=new Map(ready.rows.map(({i,item})=>[i,item]));
+  return selection(ready.index,ready.text,items)(read).then(ids=>ranked(items,ids,now));
 }
 
 /** Start with the ordinary view. Spend free space, then replace only as many

@@ -1,21 +1,21 @@
 // A bounded private retrospective. A source records an observed transition;
 // only a later, settled turn may associate a feeling or release an old one.
-import {planDetail} from "../../src/action-plan.ts";
 import {habitat} from "../hd0/reading.mjs";
 import {lingering} from "./reading-awareness.mjs";
-import {ACTIONS,ROOM,PLACES} from "./journal.mjs";
+import {ACTIONS,ROOM,PLACES,roomReceipt,witnessKey} from "./journal.mjs";
+import {PAIR_ACTIONS,ROOM_TERMINALS} from "./continuity.mjs";
 import {IDS} from "../hd0/dwelling.mjs";
 import {TARGETS,effect} from "./association.mjs";
 import {record as object,exact,reject} from "../io.mjs";
 
 export {ROOM};
 export const DAY=86400;
-export const STAGES=["completed","cancelled","rejected","failed","unconfirmed"];
 export const number=x=>Number.isSafeInteger(x)&&x>0;
 const clip=(s,n)=>Array.from(s).slice(0,n).join("");
 
-export function valid(action,status,source){
-  if(source==="room")return ROOM.includes(action)&&STAGES.includes(status);
+function valid(event,source){
+  const {action,status}=event;
+  if(source==="room")return !!roomReceipt(event);
   if(source==="home")return IDS.includes(action)&&["completed","cancelled"].includes(status);
   if(source!=="hd0")return false;
   if(action==="read"&&["page_end","last_line"].includes(status))return true;
@@ -23,7 +23,7 @@ export function valid(action,status,source){
 }
 
 export function clean(data,now,library){
-  // Rebuild on restore/upgrade as well as on write. Never round-trip surplus
+  // Decode the saved state and age it for a review. Never round-trip surplus
   // fields from old memory, room receipts or adapter responses.
   const out={seq:number(data?.seq)?data.seq:0,events:[],memories:[]};
   for(const [key,limit,ttl] of [["events",8,DAY],["memories",3,3*DAY]]){
@@ -35,8 +35,9 @@ export function clean(data,now,library){
       const item={id:r.id,at:r.at,turn:number(r.turn)?r.turn:null};
       if(key==="events"){
         const source=r.source==="life"?"hd0":r.source;
-        if(!valid(r.action,r.status,source))continue;
         Object.assign(item,{action:r.action,status:r.status,source});
+        if(source==="room"&&Object.hasOwn(r,"ticket"))item.ticket=r.ticket;
+        if(!valid(item,source))continue;
         if(source==="hd0"){
           if(PLACES.includes(r.place))item.place=r.place;
           if(lingering.paper(r.book,library))item.book=r.book;
@@ -59,38 +60,44 @@ export function clean(data,now,library){
 }
 
 export function record(l,action,status,at,source,turn=null){
-  if(!valid(action,status,source))return false;
-  const state=l.retrospect=clean(l.retrospect,at,l.library);
+  const event={action,status,at};
+  return valid(event,source)&&append(l,event,source,turn);
+}
+
+function append(l,{action,status,at,ticket},source,turn){
+  // The event clock orders facts. It is not a new clock for the actor:
+  // an earlier World completion may arrive after a more recent Room event.
+  const state=l.retrospect;
   const rows=state.events;
   // Repetition of a page flip or unchanged pose has no extra weight.
   if(source==="hd0"&&["read","next","rest"].includes(action)&&status==="applied"&&
       rows.at(-1)?.action===action)return true;
   if(!number(state.seq+1))return false;
   const item={id:++state.seq,at:Math.trunc(at),action,status,source,turn:number(turn)?turn:null};
+  if(ticket)item.ticket=ticket;
   if(source==="hd0"){
     item.place=l.habitat.at;
     const hand=l.habitat.hand;
     if(["take","read","next"].includes(action)&&lingering.paper(hand,l.library))item.book=hand;
   }
   rows.push(item);
+  rows.sort((a,b)=>a.at-b.at);
   if(rows.length>8)rows.shift();
   return true;
 }
 
 export function outcome(l,req,now){
   // A private, authenticated broker receipt. No actor or prose from the page.
-  const detail=planDetail(req?.status,req?.detail);
-  if(!exact(req,["op","action","status","at",...(detail?["detail"]:[])])||req.op!=="outcome"||!number(req.at)||
-      !(Math.trunc(now)>=req.at&&Math.trunc(now)-req.at<=120)||
-      !valid(req.action,req.status,"room"))return reject("invalid");
-  if(l.retrospect.events.some(e=>e.source==="room"&&e.action===req.action&&
-      e.status===req.status&&e.at===req.at))return reject("stale");
-  // Age from receipt time, not the event's older clock: newer facts survive.
-  if(!record(l,req.action,req.status,now,"room"))return reject("invalid");
-  l.retrospect.events.at(-1).at=req.at;
-  l.retrospect.events.sort((a,b)=>a.at-b.at);
+  const fact=roomReceipt(req);
+  const age=Math.trunc(now)-fact?.at;
+  if(!fact||req.op!=="outcome"||!exact(req,["op",...Object.keys(fact)])||!(age>=0&&age<=120))return reject("invalid");
+  const key=witnessKey(fact);
+  // A replay may repair a busy journal, but must not repeat a reflection.
+  if(l.journal?.safe(l.journal.witnessed,fact)===false||l.retrospect.events.some(e=>
+      e.source==="room"&&witnessKey(e)===key))return reject("stale");
+  if(!append(l,fact,"room"))return reject("invalid");
+  if(Object.hasOwn(PAIR_ACTIONS,fact.action)&&ROOM_TERMINALS.includes(fact.status))l.episodesUntil=undefined;
   l.persist();
-  l.journal?.safe(l.journal.witnessed,req);
   return {ok:true};
 }
 
@@ -178,12 +185,10 @@ export function remember(l,turn,at,{speech,note}={}) {
     const cutoff=Math.max(...confirmed);
     state.events=state.events.filter(e=>e.id>cutoff);
   }
-  let prior=null;
-  for(const m of memories){
-    if(m.id!==review?.previous?.id)continue;
-    if(m.offered)m.returned=true;
-    m.offered=true;
-    prior=m;
+  const prior=memories.find(m=>m.id===review?.previous?.id);
+  if(prior){
+    if(prior.offered)prior.returned=true;
+    prior.offered=true;
   }
   // All offered events must still be present. Only a single completed
   // experience can supply an anchor; never infer one from the words.
@@ -191,10 +196,8 @@ export function remember(l,turn,at,{speech,note}={}) {
   if(accepted){
     const cue=selected.find(e=>e.id===review.events[0].id).action;
     const m={id:++state.seq,at:Math.trunc(at),turn:l.journal.key,feeling:text,offered:false,cue};
-    if (ids.size===1) for(const e of selected){
-      const anchor=e.status==="completed"&&effect(e.action);
-      if(anchor){m.anchor=anchor;break;}
-    }
+    const anchor=ids.size===1&&selected[0].status==="completed"&&effect(cue);
+    if(anchor)m.anchor=anchor;
     memories.push(m);
     if(memories.length>3)memories.shift();
   }

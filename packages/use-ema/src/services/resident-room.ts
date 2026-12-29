@@ -2,13 +2,10 @@ import { once } from "node:events";
 import { chmodSync, lstatSync, realpathSync, unlinkSync } from "node:fs";
 import { createServer, type Socket } from "node:net";
 import type { ActorPort } from "./actor-host.js";
-// @ts-expect-error The paired Room's wire helpers are shared JavaScript.
-import { bounded, line, pipe } from "../../../ema/runtime/actor/protocol.mjs";
+import { bounded, greeting, line, pipe, roomKind } from "../../../ema/runtime/actor/protocol.mjs";
 // @ts-expect-error The resident filesystem and packet predicates are shared JavaScript.
-import { exact, owned, reject } from "../../../ema/runtime/io.mjs";
+import { owned, reject } from "../../../ema/runtime/io.mjs";
 
-const signals = new Set(["eye", "call", "visit", "near", "gone", "shown", "spoken", "seated", "house", "serve", "outcome"]);
-const move = ["book", "source", "dest", "layout", "revision"];
 const failures = new Set(["full", "covered", "moved", "surface", "stale", "busy"]);
 
 // Only after startActor has taken the original home's writer lease. The socket
@@ -38,10 +35,10 @@ export async function openResidentRoom(home: string, port: Pick<ActorPort, "room
       let result;
       try {
         const input = line(socket, 192000, 550);
-        socket.write("book-v1\n");
+        socket.write(greeting + "\n");
         const packet = bounded(await input);
         if (closing || socket.destroyed) return;
-        if (!signals.has(packet.op) && !exact(packet, move)) throw Error("invalid");
+        if (!roomKind(packet)) throw Error("invalid");
         result = JSON.stringify(await port.room(packet));
       } catch (err) {
         result = JSON.stringify(reject(err instanceof Error && failures.has(err.message) ? err.message : "invalid"));

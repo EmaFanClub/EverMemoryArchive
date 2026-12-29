@@ -60,7 +60,9 @@ const clamp = (t: number) => Math.min(1, Math.max(0, t));
 export function createPairPerformance(id: PairAction, config: PairConfig) {
   const rig = structuredClone(config);
   const score = pairScore(id);
-  pairLandmarks(id, rig);
+  // Preflight the immutable anchors once. A pose echo cannot make a distant target reachable.
+  const target = inspectPairPose(id, rig, solvePairPose(id, rig, { reach: 1 }));
+  const reachable = target.miss <= 0.02 && target.residual <= 0.006;
   const intention: PairIntention = {
     motive: score.motives[0]!,
     initiator: "actor",
@@ -69,12 +71,7 @@ export function createPairPerformance(id: PairAction, config: PairConfig) {
   };
   if (!score.motives.includes(intention.motive)) throw new RangeError("unsupported motive");
   const ticket = [rig.run, id, globalThis.crypto.randomUUID()].filter(Boolean).join(":");
-  const needsYes =
-    score.proof === "palm" ||
-    score.proof === "shoulder" ||
-    score.proof === "both-arms" ||
-    score.proof === "forehead" ||
-    id === "W07";
+  const needsYes = id === "W07" || ["palm", "shoulder", "both-arms", "forehead"].includes(score.proof);
   const quiet = intention.motive === "comfort" || intention.motive === "company";
   const softness = quiet ? 0.87 : intention.motive === "play" ? 0.12 : 0.44;
   const pace = quiet ? 1.13 : intention.motive === "celebrate" ? 0.9 : 1;
@@ -87,13 +84,8 @@ export function createPairPerformance(id: PairAction, config: PairConfig) {
     since = 0,
     progress = 0,
     release = 0;
-  let reason: PairFrame["reason"] = null,
-    observed = false,
-    applied = false;
-  // Preflight the final contact against this attempt's immutable anchor snapshot.
-  // A bad or distant target can't be turned into success by an echo.
-  const target = inspectPairPose(id, rig, solvePairPose(id, rig, { reach: 1 }));
-  const reachable = target.miss <= 0.02 && target.residual <= 0.006;
+  let reason: PairFrame["reason"] = null;
+  let observed = false;
   function change(next: PairPhase, now: number) {
     phase = next;
     since = now;
@@ -118,15 +110,14 @@ export function createPairPerformance(id: PairAction, config: PairConfig) {
     const available = input.tracked === true && input.allowed === true;
     const yes = !needsYes || input.accepted === ticket;
     let request: PairEffect | undefined;
-    // An acknowledged world mutation survives an interruption on the same tick.
-    // Never send a compensating event on release.
+    // An effect needs its own receipt, even when interrupted on the same tick.
+    const commitExpired = elapsed > 0.92;
     if (
       phase === "commit" &&
-      elapsed <= 0.92 &&
+      !commitExpired &&
       input.applied?.effect === score.effect &&
       fresh(input.applied)
     ) {
-      applied = true;
       observed = true;
     }
     if (phase === "release") {
@@ -159,13 +150,14 @@ export function createPairPerformance(id: PairAction, config: PairConfig) {
           }
         }
       } else if (phase === "commit") {
-        if (elapsed > 0.92) stop("timeout", now);
-        else if (applied) change("hold", now);
+        if (commitExpired) stop("timeout", now);
+        else if (observed) change("hold", now);
       } else if (phase === "hold") {
-        if (needsYes && !applied && !seen) stop("lost", now);
+        if (needsYes && !score.effect && !seen) stop("lost", now);
         else if (elapsed >= hold) stop("finished", now);
       }
     }
+    const applied = observed && !!score.effect;
     const pose = solvePairPose(id, rig, {
       reach: progress,
       release,

@@ -69,7 +69,7 @@ export function pairedRoom(id: string, actors: {port(id:string): Pick<BoundRoom,
 
 /** A device has one paired Room. Share readiness, never an authenticated frame ticket. */
 export class RoomProcess {
-  private active?: { port: number; ready: Promise<void> };
+  private active?: { port: number; ready: Promise<ReturnType<typeof ownChild>> };
   private lease?: ReturnType<typeof ownChild>;
   private closed = false;
 
@@ -81,10 +81,11 @@ export class RoomProcess {
     if (!this.active) {
       const ready = this.launch(plan, port);
       this.active = { port, ready };
-      void ready.catch(() => { this.active = undefined; });
+      const clear = () => { this.active = this.lease = undefined; };
+      void ready.then(lease => lease.closed.then(clear), clear);
     }
     if (this.active.port !== port) throw Error("room start");
-    return this.active.ready;
+    await this.active.ready;
   };
 
   private async launch({ args: [entry, ...args], cwd, env, reality }: Parameters<RoomLaunch>[0], port: number) {
@@ -99,29 +100,25 @@ export class RoomProcess {
       await once(check.listen(port, "127.0.0.1"), "listening");
     }
     if (this.closed) throw Error("room start");
-    const { child, closed, dispose } = this.lease = ownChild(entry, args, env, cwd);
-    void closed.then(() => { this.active = this.lease = undefined; });
-    return new Promise<void>((resolve, reject) => {
-      const fail = () => reject(Error("room start"));
-      const timer = setTimeout(fail, 35000);
-      child.once("message", (ack: { type?: string; port?: number }) => {
-        clearTimeout(timer);
-        if (ack?.type !== "ema-room-ready" || ack.port !== port || !child.connected) return fail();
-        try {
-          if (actor) this.world.bindRoom(child,reality,actor);
-          else if (reality) this.world.bindRoom(child, reality);
-          resolve();
-        } catch { fail(); }
-      });
-      void closed.then(() => { clearTimeout(timer); fail(); });
-    }).catch(async error => {
-      await dispose();
-      throw error;
-    });
+    const lease = this.lease = ownChild(entry, args, env, cwd);
+    const { child } = lease;
+    try {
+      const [ack] = await Promise.race([
+        once(child, "message", { signal: AbortSignal.timeout(35000) }),
+        lease.closed.then(() => []),
+      ]);
+      if (ack?.type !== "ema-room-ready" || ack.port !== port || !child.connected || this.closed)
+        throw Error("room start");
+      if (actor || reality) this.world.bindRoom(child, reality, actor);
+      return lease;
+    } catch {
+      await lease.dispose();
+      throw Error("room start");
+    }
   }
 
   dispose() {
     this.closed = true;
-    return this.lease?.dispose() ?? this.active?.ready.catch(() => {});
+    return this.lease?.dispose() ?? this.active?.ready.then(() => {}, () => {});
   }
 }

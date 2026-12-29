@@ -1,5 +1,5 @@
 import {
-  readHD0View as roomView, readHD0Motion, describeWorldFacts, hd0SceneFacts, hd0Labels,
+  readHD0View as roomView, bindHD0Motion, readHD0Motion, describeWorldFacts, hd0SceneFacts, hd0Labels,
   type HD0View as RoomView, type HD0Motion as RoomMotion,
 } from "@prism-shadow/EverMemoryArchive";
 import type { Choice } from "./actor-actions.js";
@@ -35,8 +35,10 @@ export function roomHint(view?: RoomView) {
 // request, but cannot replace it or turn a request into an invitation.
 export function roomChoices(view: RoomView, get: () => RoomMotion | undefined, set: (m: RoomMotion, motor: boolean) => void): Choice[] {
   const choices: Choice[] = [];
-  function add(label:string, request:RoomMotion) {
-    if (!readHD0Motion(view,request)) return;
+  const accepts=bindHD0Motion(view);
+  if (!accepts) return choices;
+  const add=(label:string, request:RoomMotion)=>{
+    if (!accepts(request)) return;
     choices.push({label, run(check) {
       check();
       const prior = get();
@@ -48,7 +50,7 @@ export function roomChoices(view: RoomView, get: () => RoomMotion | undefined, s
       set(motion, motor);
       return {stage:"queued"};
     }});
-  }
+  };
   for (const skill of [...view.actions,...view.goals??[]]) {
     const prep = view.goals?.includes(skill) ? "（需先结束手上活动）" : "";
     add(labels[skill]+prep,{skill});

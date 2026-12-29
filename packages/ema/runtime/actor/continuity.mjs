@@ -3,16 +3,18 @@
 import {lstatSync,realpathSync} from "node:fs";
 import {basename,dirname,join} from "node:path";
 import {isDeepStrictEqual as equal} from "node:util";
-import {episodePath,readEpisodeFeed} from "../../src/cognition/continuous-memory.ts";
+import {CONTINUOUS_WINDOW_MS,episodePath,readEpisodeFeed} from "../../src/cognition/continuous-memory.ts";
 import {installation,ROOT} from "./identity.mjs";
 import {digest,owned,exact,record,read,save} from "../io.mjs";
 import {live,view} from "../hd0/device.mjs";
-import {NAME,readJournal,readRound} from "./journal.mjs";
+import {NAME,readJournal,readRound,roomReceipt,witnesses} from "./journal.mjs";
 
 export {digest,owned};
-export const EVENT_WINDOW=72*3600, EVENT_LIMIT=2048, EVENT_BYTES=512*1024;
+export const EVENT_WINDOW=CONTINUOUS_WINDOW_MS/1000, EVENT_LIMIT=2048, EVENT_BYTES=512*1024;
 export const PAIR_ACTIONS={read_with:"join_reading",listen_with:"join_listening",sit_with:"sit_together",
   game_with:"join_game",meal_with:"meal_together"};
+export const ROOM_TERMINALS=["completed","cancelled","failed"];
+const pairNames=new Set(Object.values(PAIR_ACTIONS));
 const joined={read_with:"一起读书已开始",listen_with:"一起听歌已开始",sit_with:"两人在一起坐下",
   game_with:"一起玩游戏已开始",meal_with:"一起用餐现场动作已完成"};
 const clip=(s,n)=>Array.from(s).slice(0,n).join("");
@@ -110,48 +112,54 @@ function episode(action,previous){
   return labels[action]??action;
 }
 
-function roomEvent(action,outcome,at,asOf){
-  if(!Object.values(PAIR_ACTIONS).includes(action)||!["completed","cancelled","failed"].includes(outcome)||
-      !positive(at)||at%1000||at<=asOf-EVENT_WINDOW*1000||at>asOf)return null;
-  return {id:"room:"+at+":"+action+":"+outcome,world:"room",startedAt:at,at,action,outcome,
-    participant:outcome==="completed"?"together":"self"};
-}
-
-function roomEvents(retrospect,asOf){
-  const events=new Map();
-  for(const e of retrospect?.events??[]){
-    if(e.source!=="room"||!positive(e.id)||!positive(e.at)||typeof e.action!=="string")continue;
-    const event=roomEvent(PAIR_ACTIONS[e.action],e.status,e.at*1000,asOf);
-    if(event)events.set(event.id,event);
+function appendRoom(events,room,old,asOf){
+  const seen=new Set();
+  function add(row,prior=false){
+    const ticket=prior?undefined:row.ticket;
+    if(ticket!==undefined&&!roomReceipt(row))return;
+    const at=prior?row.at:row.at*1000;
+    if(!positive(at)||at%1000||at<=asOf-CONTINUOUS_WINDOW_MS||at>asOf)return;
+    const action=prior?row.action:PAIR_ACTIONS[row.action],outcome=prior?row.outcome:row.status;
+    const eligible=pairNames.has(action)&&ROOM_TERMINALS.includes(outcome);
+    if(!eligible&&!ticket)return;
+    const id="room:"+(ticket??at+":"+action+":"+outcome);
+    if(seen.has(id))return;
+    const event={id,world:"room",startedAt:at,at,action,outcome,
+      participant:outcome==="completed"?"together":"self"};
+    if(prior&&(at>old.asOf||!equal(row,event)))return;
+    // A journalled rejection also owns its ticket, but is not an activity.
+    seen.add(id);
+    if(eligible)events.push(event);
   }
-  return events;
-}
-
-function retainRoom(old,events,asOf){
-  // The short retrospective can be consumed before 72h. Only exact canonical
-  // room receipts survive; World events are always rebuilt from the journal.
-  if(!exact(old,["v","actor","space","source","asOf","events","truncated"])||
-      typeof old.truncated!=="boolean"||!positive(old.asOf)||old.asOf>asOf||
-      !Array.isArray(old.events)||old.events.length>EVENT_LIMIT)return;
-  for(const e of old.events){
-    if(!record(e))continue;
-    const event=roomEvent(e.action,e.outcome,e.at,asOf);
-    if(event&&equal(event,e)&&event.at<=old.asOf)events.set(event.id,event);
+  // Same-second receipts have no arrival priority. Apply the final cut
+  // after merging the journal with any evidence from a busy write.
+  for(const e of room?.receipts??[])add(e);
+  for(const e of room?.events??[]){
+    if(e.source==="room"&&positive(e.id)&&positive(e.at)&&typeof e.action==="string")
+      add(e);
+  }
+  // Only legacy IDs bind the whole triple. A ticket in an old projection
+  // cannot prove either the action or its time without a source receipt.
+  if(exact(old,["v","actor","space","source","asOf","events","truncated"])&&
+      typeof old.truncated==="boolean"&&positive(old.asOf)&&old.asOf<=asOf){
+    for(const e of old.events)
+      if(e?.world==="room")add(e,true);
   }
 }
 
 // Current World events come only from the journal. A prior export can
 // preserve exact Room receipts and already imported legacy ids.
-export function timeline(rows,retrospect,now,binding,old=null,legacy=0){
-  const asOf=Math.trunc(now*1000),room=roomEvents(retrospect,asOf);
-  if(old){
-    if(!matches(old,binding))return null;
-    retainRoom(old,room,asOf);
+export function timeline(rows,room,now,binding,old=null,legacy=0){
+  if(old&&!matches(old,binding))return null;
+  const asOf=Math.trunc(now*1000),end=Math.trunc(now);
+  const events=[];
+  let truncated=false;
+  // Only an overflowing journal needs a separate numeric tie-break.
+  function trim(){
+    events.sort((a,b)=>b.at-a.at||b.id-a.id);
+    events.length=EVENT_LIMIT;
+    truncated=true;
   }
-  // Cap by actual finish rather than start. Retain one extra record as the
-  // truncation witness and use bounded memory even for a busy journal.
-  const recent=[],end=Math.trunc(now);
-  const newest=(a,b)=>b.at-a.at||b.id-a.id;
   for(const row of rows){
     let step;
     try {step=readRound(row,end);} catch {continue;}
@@ -160,26 +168,29 @@ export function timeline(rows,retrospect,now,binding,old=null,legacy=0){
     const applied=e.stage==="applied";
     const action=applied?episode(e.action,before?.activity):e.action;
     if(!action)continue;
-    recent.push({id,world:"hd0",startedAt:(e.start??e.at)*1000,at:e.at*1000,
+    events.push({id,world:"hd0",startedAt:(e.start??e.at)*1000,at:e.at*1000,
       action,outcome:applied?"completed":e.stage,participant:"self"});
-    if(recent.length>EVENT_LIMIT*2){
-      recent.sort(newest);
-      recent.length=EVENT_LIMIT+1;
-    }
+    if(events.length>EVENT_LIMIT*2)trim();
   }
-  const events=recent.sort(newest).slice(0,EVENT_LIMIT);
+  if(events.length>EVENT_LIMIT)trim();
   for(const e of events)e.id="hd0:"+e.id;
-  events.push(...room.values());
-  events.sort((a,b)=>a.at-b.at||(a.id<b.id?-1:a.id>b.id?1:0));
-  // Imported IDs are disjoint from hd0: and room:. Keep legacy ties last
-  // and apply the retention limit once, after all sources have contributed.
-  if(legacy && old){
-    for(const {actor,space,source,...e} of readEpisodeFeed(old,binding,asOf)?.events??[])
+  const prior=Array.isArray(old?.events)&&old.events.length<=EVENT_LIMIT?old:null;
+  appendRoom(events,room,prior,asOf);
+  if(legacy && prior?.events.some(e=>e?.world==="life")){
+    for(const {actor,space,source,...e} of readEpisodeFeed(prior,binding,asOf)?.events??[])
       if(e.world==="life"&&/^life:\d{1,14}$/.test(e.id)&&Number(e.id.slice(5))<=legacy)events.push(e);
-    events.sort((a,b)=>a.at-b.at);
   }
-  return {...binding,asOf,events:events.slice(-EVENT_LIMIT),
-    truncated:recent.length>EVENT_LIMIT||events.length>EVENT_LIMIT};
+  events.sort((a,b)=>{
+    if(a.at!==b.at)return a.at-b.at;
+    // Imported ties follow both live sources, in their original feed order.
+    if(a.world==="life"||b.world==="life")return Number(a.world==="life")-Number(b.world==="life");
+    return a.id<b.id?-1:a.id>b.id?1:0;
+  });
+  if(events.length>EVENT_LIMIT){
+    events.splice(0,events.length-EVENT_LIMIT);
+    truncated=true;
+  }
+  return {...binding,asOf,events,truncated};
 }
 
 // Only the in-process host has a verified Windows grant. Do not widen
@@ -198,14 +209,13 @@ function boundTo(l,root) {
 
 function continuous(l,now,root,bound){
   const [path,binding]=bound,side=episodePath(dirname(path));
-  const current=new Set(roomEvents(l.retrospect,Math.trunc(now*1000)).keys());
   let old=null;
   if(exists(side)){
-    const elapsed=now-(l._continuous_at??-30);
-    if(elapsed>=0&&elapsed<30&&[...current].every(key=>l._continuous_room?.has(key)))return;
+    if(now<l.episodesUntil)return;
     if(!local(l,side,false,EVENT_BYTES))return;
     old=read(side);
-    if(!matches(old,binding))return;
+    // A clock correction must not overwrite receipts from the later snapshot.
+    if(!matches(old,binding) || old.asOf>Math.trunc(now*1000))return;
   }
   if(!local(l,l.home,true)||!local(l,join(l.home,NAME),false,null))return;
   // Scan by the indexed start, allowing 12h sleep plus a decision hour.
@@ -213,13 +223,15 @@ function continuous(l,now,root,bound){
   const data=readJournal(l.home,0,db=>{
     const rows=db.prepare(`SELECT id,started,status,packet FROM rounds
       WHERE started>? AND started<=?`).iterate(end-EVENT_WINDOW-13*3600,end);
-    return timeline(rows,l.retrospect,now,binding,old,l.legacy);
+    const room={receipts:witnesses(db,end-EVENT_WINDOW,end,-1,true),events:l.retrospect?.events};
+    return timeline(rows,room,now,binding,old,l.legacy);
   });
   if(Buffer.byteLength(JSON.stringify(data))>EVENT_BYTES||!equal(boundTo(l,root),bound))return;
   save(side,data);
-  // Throttle only successful writes; a new authenticated pair always passes.
-  l._continuous_at=now;
-  l._continuous_room=current;
+  // Writes invalidate a managed projection. Standalone updates and the
+  // expiry of omitted receipts still need polling, never past a known expiry.
+  const expiry=data.events.length ? data.events[0].at/1000+EVENT_WINDOW : Infinity;
+  l.episodesUntil=!l.binding || data.truncated ? Math.min(expiry,now+30) : expiry;
 }
 
 export function publish(l,now,spoken=null,root=ROOT){

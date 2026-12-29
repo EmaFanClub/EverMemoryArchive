@@ -87,6 +87,26 @@ test("Experience projection needs a scoped, private grant; pending lines are not
   assert.equal(publish(86403),false);
 }));
 
+async function judge(r,op,focus,options) {
+  const {l} = r, arrival = op === "visit";
+  const packet = arrival ? visit : beside;
+  let seen, pending;
+  l.respond = q => {
+    seen = l.turn.q;
+    pending = r.rows()[0];
+    r.now += arrival ? 1 : 2;
+    return attention(q,focus,options);
+  };
+  const out = await r.send(arrival ? 0 : LEASE,op,packet);
+  assert.ok(out.ok && out.focus === focus);
+  assert.equal(pending.status,"running");
+  assert.equal(pending.trigger,op);
+  assert.deepEqual(seen.allowed,[]);
+  assert.ok(seen.contact === packet.cue && seen.lines.length);
+  assert.equal(seen.event,arrival ? "arrival" : "call");
+  return {out,seen};
+}
+
 for (const focus of ["stay","glance","listen"]) {
   test("An arrival offers a single judgment, not physical rights: "+focus, () => reader(async r => {
     const {l} = r;
@@ -95,19 +115,9 @@ for (const focus of ["stay","glance","listen"]) {
         ["visit",{...visit,touch:"all"}],["call",visit],["near",visit]])
       assert.equal((await r.send(0,op,fields)).reason,"invalid");
     const speech = "那一页我还留着。刚刚看到一处有趣的地方。".repeat(3);
-    let seen, trigger;
-    l.respond = q => {
-      seen = l.turn.q;
-      trigger = r.rows()[0].trigger;
-      r.now++;
-      return attention(q,focus,{...(focus !== "stay" && {publicLine:speech})});
-    };
-    const out = await r.send(0,"visit",visit);
-    assert.ok(out.ok && out.focus === focus && !("touch" in out));
+    const {out,seen} = await judge(r,"visit",focus,focus === "stay" ? {} : {publicLine:speech});
+    assert.ok(!("touch" in out));
     assert.equal(out.remark,focus === "stay" ? undefined : speech);
-    assert.equal(trigger,"visit");
-    assert.deepEqual(seen.allowed,[]);
-    assert.ok(seen.contact === "arrival" && seen.event === "arrival" && seen.lines.length);
     for (const k of ["visitor","touches","nearbySkills"]) assert.ok(!(k in seen));
     assert.deepEqual(unchanged(l),before);
     assert.equal(l.last_attention,last);
@@ -116,8 +126,8 @@ for (const focus of ["stay","glance","listen"]) {
     assert.equal(row.trigger,"visit");
     assert.equal(row.sense.contact,"arrival");
     if (focus==="stay") assert.equal(row.plan,null);
-    else assert.equal(row.plan.wantsSpeech,true);
-    if (focus !== "stay") {
+    else {
+      assert.equal(row.plan.wantsSpeech,true);
       const {id} = out;
       for (const patch of [{text:"forged"},{client:other},{id:true},{revision:-1}])
         assert.ok(!(await r.send(3,"spoken",{id,...patch})).ok);
@@ -146,20 +156,9 @@ for (const focus of ["stay","glance","listen"]) {
     assert.ok(!l.question(T+LEASE).contact);
     await r.send(LEASE,"near",beside);
     const before = unchanged(l);
-    let seen, pending;
-    l.respond = q => {
-      seen = l.turn.q;
-      pending = r.rows()[0];
-      r.now+=2;
-      return attention(q,focus,{os:"private"});
-    };
-    const out = await r.send(LEASE,"call",beside);
-    assert.ok(out.ok && out.focus === focus);
+    const {out} = await judge(r,"call",focus,{os:"private"});
     assert.equal(out.remaining,focus==="listen"?6000:focus==="glance"?3000:8000);
     assert.deepEqual(unchanged(l),before);
-    assert.deepEqual(seen.allowed,[]);
-    assert.ok(seen.contact === "beside" && seen.lines.length && seen.event === "call");
-    assert.ok(pending.status === "running" && pending.trigger === "call");
     assert.equal((await r.send(LEASE+2,"call",beside)).reason,"cooldown");
     assert.ok(r.rows().length === 1 && !r.rows()[0].shown);
     for (const value of [CLIENT,"private"]) assert.ok(!JSON.stringify(r.rows()).includes(value));
@@ -275,22 +274,36 @@ test("A busy lease keeps a delayed timer private, not blind", () => withRoom(asy
   assert.equal(company(l,T+LEASE+11),"unknown"); // Positive availability still requires a fresh report.
 }));
 
-test("Model backoff blocks calls, not the visitor's physical seating receipt", () => withRoom(async r => {
-  const {l} = r, next = l.next;
-  l.errors=1;
-  l.fault="transport";
+test("Timer backoff still admits a seat and an explicit voice call, never an automatic visit", () => withRoom(async r => {
+  const {l} = r;
+  l.errors=7;
+  l.respond=async()=>({error:"transport",usage});
+  await l.decide(T,()=>T);
+  l.respond=r.observe;
+  const next=T+6*3600;
+  assert.equal(l.next,next);
   assert.ok((await r.send(0,"seated",seated)).ok);
   assert.equal(l.habitat.at,seated.seat);
-  assert.equal((await r.send(1,"call",{cue:"voice"})).reason,"busy");
-  assert.equal(l.energy.meter(T).calls,0);
-  assert.equal(l.next,next);
+  assert.equal((await r.send(1,"visit",visit)).reason,"busy");
+  assert.equal((await r.send(2,"call",beside)).reason,"busy");
+  assert.equal(l.energy.meter(T).calls,1);
+  assert.ok((await r.send(3,"call",{cue:"voice"})).ok);
+  assert.equal((await r.send(4,"call",{cue:"voice"})).reason,"cooldown");
+  assert.equal(l.energy.meter(T).calls,2);
+  assert.deepEqual([l.errors,l.fault,l.next],[8,"transport",next]);
 }));
 
-test("A caption may outlive a glance, not its one-shot receipt; neither is saved as speech", () => reader(async r => {
-  const {l} = r, n = l.next-T, publicLine = "测试现场短句。";
+async function scheduledGlance(r,publicLine) {
+  const {l} = r, n = l.next-T;
   await r.send(n,"near",beside);
   l.respond = q => attention(q,"glance",{publicLine});
   await l.decide(T+n,() => T+n+1);
+  return n;
+}
+
+test("A caption may outlive a glance, not its one-shot receipt; neither is saved as speech", () => reader(async r => {
+  const {l} = r, publicLine = "测试现场短句。";
+  const n = await scheduledGlance(r,publicLine);
   const out = await r.send(n+8,"near",beside);
   assert.equal(out.remark,publicLine);
   assert.equal(out.remaining,0);
@@ -302,10 +315,7 @@ test("A caption may outlive a glance, not its one-shot receipt; neither is saved
 }));
 
 test("Scheduled attention leaves the reader active and needs no second decision", () => reader(async r => {
-  const {l} = r, n = l.next-T;
-  await r.send(n,"near",beside);
-  l.respond = q => attention(q,"glance");
-  await l.decide(T+n,() => T+n+1);
+  const {l} = r, n = await scheduledGlance(r);
   const out = await r.send(n+2,"near",beside);
   assert.equal(out.focus,"glance");
   assert.equal(l.activity,"reading");
@@ -361,9 +371,9 @@ for (const change of ["same","next client","busy","interrupted","late"])
     assert.equal(l.dwelling.current.key,row.id);
     assert.equal(l.energy.meter(T).calls,1);
     if (change!=="same") assert.ok(!l.contact.effect);
-    const reply=await r.near(change==="late"?29:9);
-    assert.equal(reply.remark,change==="same"?line:undefined);
-    assert.equal((await r.near(change==="late"?30:10)).remark,undefined);
+    const poll=change==="late"?29:9;
+    assert.equal((await r.near(poll)).remark,change==="same"?line:undefined);
+    assert.equal((await r.near(poll+1)).remark,undefined);
     assert.ok(!JSON.stringify(row).includes(line));
   }));
 

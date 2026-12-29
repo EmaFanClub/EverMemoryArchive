@@ -176,7 +176,6 @@ export async function focus(l,kind,now,clock) {
     }
     j.safe(j.finish,l,at,status,fault);
     if (status!=="interrupted") {
-      l._continuous_at=undefined;
       l.persist();
       l.emit(at);
     }

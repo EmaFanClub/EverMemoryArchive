@@ -72,8 +72,7 @@ export async function openActor(home,now,opts) {
   actor.advance_world=(at,elapsed)=>{
     const changed=body.advance(at,elapsed);
     prior=at;
-    actor.receive(body.frame(at),at);
-    if (changed) actor.persist();
+    actor.receive(body.frame(at),at,changed);
     actor.emit(at);
     return changed;
   };

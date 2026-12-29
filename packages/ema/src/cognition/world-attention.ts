@@ -63,33 +63,44 @@ export interface VisibleChange {
   delivery?: {instance: string; since: number} | null;
 }
 type Revision = number | symbol;
-type Write = VisibleChange & { at: number; serial: Revision; reverted?: boolean };
+type Write = VisibleChange & { at: number; serial: Revision; order: number };
+type Field = {
+  writes: Write[]; admitted: number;
+  active?: { order:number; at:number; origin:number; peak:number };
+};
+const maxWrites = 15; // Journal and observation share the same per-field count limit.
+
+// Keep the start of the open change independent of the display window.
+// Returning to it cancels the change, except for an actual consumption.
+function include(field:Field, w:Write, origin=w.before) {
+  const start=field.active ??= {order:w.order, at:w.at, origin, peak:origin};
+  start.peak=Math.max(start.peak,w.before);
+  if (w.after===start.origin && !(w.consumable && start.peak>w.after)) field.active=undefined;
+}
 
 export class Perception {
-  private readonly facts = new Map<string,Write[]>();
+  private readonly facts = new Map<string,Field>();
+  private now = 0;
 
   clear() {
     this.facts.clear();
   }
 
-  // Hide a round trip, but keep its cut point until a pending observation
-  // is admitted. Expiry alone must never make cancelled writes visible.
-  private keep(key:string, writes:Write[], rebase=false) {
-    if (!writes.length) { this.facts.delete(key); return; }
-    const run = rebase ? writes : writes.filter(w=>!w.reverted);
-    let peak=-Infinity, cut=0;
-    for (const [i,w] of run.entries()) {
-      peak=Math.max(peak,w.before);
-      if (w.after===run[0].before && !(w.consumable && peak>w.after)) cut=i+1;
-    }
-    run.forEach((w,i)=>{ w.reverted=i<cut; });
-    this.facts.set(key,writes);
-  }
-
   private expire(now:number) {
-    for (const [key,writes] of this.facts) {
-      if (now < writes.at(-1)!.at || now >= writes[0].at+45)
-        this.keep(key,writes.filter(w=>now >= w.at && now < w.at+45));
+    this.now=now;
+    for (const [key,field] of this.facts) {
+      const {writes,active}=field;
+      const rewind=now < writes.at(-1)!.at;
+      if (!rewind && now < writes[0].at+45 && (!active || now < active.at+45)) continue;
+      field.writes=writes.filter(w=>now >= w.at && now < w.at+45);
+      if (!field.writes.length) { this.facts.delete(key); continue; }
+      if (active && (rewind || now >= active.at+45)) {
+        // Age only the active suffix; never revive a cancelled round trip.
+        field.active=undefined;
+        for (const w of field.writes) if (w.order>=active.order) include(field,w);
+      }
+      // The discarded future can no longer settle against this timeline.
+      if (rewind) this.facts.set(key,{...field});
     }
   }
 
@@ -98,11 +109,15 @@ export class Perception {
     const {fixture,field,before,after} = delta;
     if (before === after) return false;
     const key = fixture + ":" + field;
-    const prior = this.facts.get(key) ?? [];
-    const writes = prior.at(-1)?.after === before ? prior.slice(-14) : [];
-    writes.push({...delta,at:now,serial});
+    let run = this.facts.get(key);
+    if (run?.writes.at(-1)?.after !== before) run={writes:[],admitted:0};
+    const order = (run.writes.at(-1)?.order ?? 0)+1;
+    const write = {...delta,at:now,serial,order};
+    run.writes.push(write);
+    if (run.writes.length>maxWrites) run.writes.shift();
+    include(run,write);
     this.facts.delete(key);
-    this.keep(key,writes);
+    this.facts.set(key,run);
     if (this.facts.size > maxFields) this.facts.delete(this.facts.keys().next().value!);
     return true;
   }
@@ -110,11 +125,12 @@ export class Perception {
   sample(now:number, scope:{actor:string; world:string}, evidence:AttentionEvidence[], spent:string[]) {
     this.expire(now);
     const rows = [], observed = [], revisions = new Set<Revision>();
-    const refs: AttentionEvidence[] = [], seen = new Set<Write>();
+    const refs: AttentionEvidence[] = [], seen = new Map<Field,Write>();
     let expiresAt = Infinity, last = -Infinity;
-    const visible = [...this.facts.values()].map(run=>run.filter(w=>!w.reverted));
-    for (const writes of visible.filter(run=>run.length).slice(-4)) {
-      seen.add(writes.at(-1)!);
+    const visible = [...this.facts.values()].filter(run=>run.active);
+    for (const run of visible.slice(-4)) {
+      const writes = run.writes.filter(w=>w.order>=run.active!.order);
+      seen.set(run,writes.at(-1)!);
       const {fixture:target,field,before,at} = writes[0];
       const {after,at:latest} = writes.at(-1)!;
       let delivery: VisibleChange["delivery"], peak = before;
@@ -134,11 +150,17 @@ export class Perception {
     const {kind,links} = evaluateWorldAttention({...scope, now, observed, evidence:refs, changes:revisions.size, spent});
     const matched = refs.filter(ref => links.some(l => l.kind===ref.kind && l.key===ref.key && l.target===ref.target));
     for (const ref of matched) expiresAt = Math.min(expiresAt,ref.until,ref.since+spans[ref.kind]);
-    // Never clear a later observation or another visit, even at the same timestamp.
+    // The sampled order and value survive a full window of later writes.
+    // Another visit or a discontinuity has a different field identity.
     const consume = () => {
-      for (const [key,writes] of this.facts) {
-        const end = writes.findIndex(w=>seen.has(w));
-        if (end >= 0) this.keep(key,writes.slice(end+1),true);
+      for (const [key,run] of this.facts) {
+        const cut=seen.get(run);
+        if (!cut || cut.order<=run.admitted || this.now>=cut.at+45 || this.now<cut.at) continue;
+        run.admitted=cut.order;
+        run.writes=run.writes.filter(w=>w.order>cut.order);
+        run.active=undefined;
+        for (const w of run.writes) include(run,w,cut.after);
+        if (!run.writes.length) this.facts.delete(key);
       }
     };
     return {rows, kind, at:kind === "none" ? Infinity : last+2, expiresAt, links:matched, consume};

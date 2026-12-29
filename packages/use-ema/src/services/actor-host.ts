@@ -28,6 +28,7 @@ export type { ActorPort };
 export type Actors = Pick<ActorHost,"status"|"space"|"port"|"ownsClock"> & Partial<Pick<ActorHost,"actions"|"readers"|"setEnabled">>;
 type Owner = { instance:string; enabled:boolean; resident?:string };
 type Worker = { port:ActorPort; active(verified?:{ record:Owner; home:string }):boolean; stop(reason?: string): Promise<void> };
+type ActorSlot = { report: ActorStatus; transition?: Promise<void>; worker?: Worker };
 const offline = (reason: string): ActorStatus => ({ state: "offline", reason });
 const json = (path: string) => JSON.parse(readFileSync(path, "utf8"));
 function residentFile(path:string) {
@@ -49,12 +50,10 @@ const modelFailure = (err: unknown) => err instanceof Error &&
 export class ActorHost {
   readonly actions = new ActorActions();
   readonly readers = new MemoryReaders();
-  private readonly workers = new Map<string, Worker>();
-  private readonly reports = new Map<string, ActorStatus>();
+  private readonly slots = new Map<string, ActorSlot>();
   private readonly base: string;
   private readonly previous: string;
   private closed = false;
-  private readonly transitions = new Map<string, Promise<void>>();
 
   constructor(private dataRoot: string, private cfg: EmaGlobalConfig, private openScene: OpenScene,
               private world?: (method: string, path: string, body?: object) => Promise<unknown>) {
@@ -65,7 +64,7 @@ export class ActorHost {
   onClaim?: (id:string) => void;
 
   port(id:string): ActorPort | undefined {
-    const worker=this.workers.get(id);
+    const worker=this.slots.get(id)?.worker;
     return worker?.active()?worker.port:undefined;
   }
 
@@ -129,9 +128,10 @@ export class ActorHost {
       const binding = this.binding(id);
       if (!binding.record.enabled) return { state: "paused" };
       if (this.closed) return offline("disconnected");
-      const report = this.reports.get(id);
-      if (report?.state !== "online") return report ?? offline("disconnected");
-      const worker = this.workers.get(id);
+      const slot = this.slots.get(id);
+      if (!slot) return offline("disconnected");
+      const { report, worker } = slot;
+      if (report.state !== "online") return report;
       if (!worker) return { state: "starting" };
       return worker.active(binding) ? report : offline("invalid_binding");
     } catch { return offline("invalid_binding"); }
@@ -178,22 +178,24 @@ export class ActorHost {
   }
 
   private start(id: string) {
-    const next = (this.transitions.get(id) ?? Promise.resolve()).then(() => this.sync(id));
-    this.transitions.set(id, next);
-    return next.finally(() => { if (this.transitions.get(id) === next) this.transitions.delete(id); });
+    const slot: ActorSlot = this.slots.get(id) ?? { report: offline("disconnected") };
+    this.slots.set(id, slot);
+    const next = (slot.transition ?? Promise.resolve()).then(() => this.sync(id, slot));
+    slot.transition = next;
+    return next.finally(() => { if (slot.transition === next) delete slot.transition; });
   }
 
-  private async sync(id: string) {
+  private async sync(id: string, slot: ActorSlot) {
     if (this.closed) return;
     try {
       const binding = this.binding(id);
-      const worker = this.workers.get(id);
+      const { worker } = slot;
       if (worker?.active(binding)) return;
       // A disconnected scene still owns the writer until its Room drains.
       if (worker) await worker.stop();
       const { record: initial, home, spaces, role, grant, dir } = binding;
       if (!initial.enabled || this.closed) return;
-      this.reports.set(id, { state: "starting" });
+      slot.report = { state: "starting" };
       const abort = new AbortController();
       const active: Worker["active"] = verified => {
         try {
@@ -236,21 +238,21 @@ export class ActorHost {
         return computeNextOrganicWakeDelayMs({nowMs:now*1000,...activitySettings(pin)}).wakeAtMs / 1000;
       };
       const port = await startActor(home,grant,observe,active,
-        status => { if (!abort.signal.aborted) this.reports.set(id,{...status,state:"online"}); },
+        status => { if (!abort.signal.aborted) slot.report = {...status,state:"online"}; },
         reason => {
           if (abort.signal.aborted) return;
           abort.abort();
-          void this.workers.get(id)?.stop(reason);
+          void slot.worker?.stop(reason);
         },this.openScene,channel,idleUntil);
       let closeRoom: (() => Promise<void>) | undefined;
       let stopping: Promise<void> | undefined;
       const stop = (reason = "disconnected") => stopping ??= (async () => {
         abort.abort();
-        this.reports.set(id, offline(modelFailure(Error(reason))));
+        slot.report = offline(modelFailure(Error(reason)));
         try { await closeRoom?.(); }
         finally {
           try { await port.close(); }
-          finally { this.workers.delete(id); }
+          finally { delete slot.worker; }
         }
       })();
       if (!active()) return await stop();
@@ -259,9 +261,9 @@ export class ActorHost {
         catch (err) { return await stop(err instanceof Error && err.message === "invalid_binding" ? "invalid_binding" : "disconnected"); }
         if (!active()) return await stop();
       }
-      this.workers.set(id, { port, active, stop });
+      slot.worker = { port, active, stop };
     } catch (err) {
-      if (!this.closed && !this.workers.has(id)) this.reports.set(id, offline(modelFailure(err)));
+      if (!this.closed && !slot.worker) slot.report = offline(modelFailure(err));
     }
   }
 
@@ -270,8 +272,9 @@ export class ActorHost {
     this.actions.dispose();
     const readers = this.readers.dispose();
     try {
-      await Promise.all(this.transitions.values());
-      await Promise.all([...this.workers.values()].map(w => w.stop()));
+      const slots = [...this.slots.values()];
+      await Promise.all(slots.map(slot => slot.transition));
+      await Promise.all(slots.map(slot => slot.worker?.stop()));
     } finally { await readers; }
   }
 }

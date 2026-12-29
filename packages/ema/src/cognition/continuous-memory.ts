@@ -1,5 +1,6 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 
 // Reuse an existing grant-bound file in place. New archives have one neutral feed.
 export function episodePath(directory: string) {
@@ -53,7 +54,10 @@ const scoped = (s: MemoryScope) => !!s && code(s.actor) && code(s.space) && code
 
 /** Construct a fresh allowlisted row. Do not propagate arbitrary object fields. */
 export function episodeReceipt(raw: unknown, scope: MemoryScope): EpisodeReceipt | undefined {
-  if (!scoped(scope) || !raw || typeof raw !== "object") return;
+  return scoped(scope) && raw && typeof raw === "object" ? receipt(raw, scope) : undefined;
+}
+
+function receipt(raw: object, scope: MemoryScope): EpisodeReceipt | undefined {
   const {actor, space, source, id, world, action, at, startedAt, participant, outcome} =
     raw as Partial<EpisodeReceipt>;
   if (actor !== scope.actor || space !== scope.space || source !== scope.source ||
@@ -68,19 +72,19 @@ export function episodeReceipt(raw: unknown, scope: MemoryScope): EpisodeReceipt
  * than treating the latest packet as the truth. Check time BEFORE deduplication.
  */
 export function receiptWindow(input: readonly unknown[], scope: MemoryScope, now: number) {
+  if (!stamp(now) || !scoped(scope)) throw Error("invalid memory boundary");
   return fold(input, scope, now);
 }
 
 function fold(input: readonly unknown[], scope: MemoryScope, now: number, asOf?: number) {
-  if (!stamp(now) || !scoped(scope)) throw Error("invalid memory boundary");
   const byId = new Map<string, EpisodeReceipt | null>();
   for (const item of input) {
     if (!item || typeof item !== "object" || Array.isArray(item)) continue;
-    const row = episodeReceipt(asOf === undefined ? item : {...scope, ...item}, scope);
+    const row = receipt(asOf === undefined ? item : {...scope, ...item}, scope);
     if (!row || row.at <= now - CONTINUOUS_WINDOW_MS || row.at > (asOf ?? now)) continue;
     const prev = byId.get(row.id);
     if (prev === undefined) byId.set(row.id, row);
-    else if (prev && JSON.stringify(prev) !== JSON.stringify(row)) byId.set(row.id, null);
+    else if (prev && !isDeepStrictEqual(prev, row)) byId.set(row.id, null);
   }
   return Object.freeze([...byId.values()].filter((r): r is EpisodeReceipt => r !== null)
     .sort((a,b) => a.startedAt - b.startedAt || a.at - b.at || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)));
@@ -123,24 +127,24 @@ function project(all: readonly EpisodeReceipt[], options: MemoryOptions): Memory
   const prefix = legend + boundary + (guard ? restraint : "") + "\n";
   // Matched pairs must see the same evidence even at a byte boundary.
   let room = limit - bytes(legend + boundary + restraint + "\n"), count = 0;
-  const groups: {label:string; items:string[]}[] = [];
+  const parts: string[] = [];
+  let heading = "";
   for (let i = selected.length - 1; i >= 0; i--) {
     const e = selected[i]!;
     const local = offset ?? -new Date(e.startedAt).getTimezoneOffset();
     const iso = new Date(e.startedAt + local * 60000).toISOString();
     const label = iso.slice(0,10) + "/" + e.world;
-    const item = iso.slice(11,16).replace(":","") + symbol[e.outcome] +
+    const item = " " + iso.slice(11,16).replace(":","") + symbol[e.outcome] +
       (e.participant === "together" ? "共" : "") + e.action;
-    const prev = groups.at(-1);
-    const fresh = !prev || prev.label !== label;
-    const used = bytes(" " + item) + (fresh ? bytes(label) + (prev ? 1 : 0) : 0);
+    const used = bytes(item) + (label === heading ? 0 : bytes(label) + (heading ? 1 : 0));
     if (used > room) break;
-    if (fresh) groups.push({label, items:[item]});
-    else prev.items.push(item);
+    if (heading && heading !== label) parts.push("\n" + heading);
+    heading = label;
+    parts.push(item);
     room -= used;
     count++;
   }
-  const text = count ? prefix + groups.reverse().map(g => g.label + " " + g.items.reverse().join(" ")).join("\n") : "";
+  const text = count ? prefix + heading + parts.reverse().join("") : "";
   return {text, events:Object.freeze(selected.slice(selected.length - count)), bytes:bytes(text),
     omitted:all.length-count, filtered:all.length-selected.length, overBudget:selected.length-count,
     active:Object.freeze(active)};

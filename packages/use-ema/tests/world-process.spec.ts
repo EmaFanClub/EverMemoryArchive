@@ -69,20 +69,46 @@ it("hosts two adapters in one child; dispatch, stream cancellation and ACKs go t
   } finally { await world.dispose(); root.remove(); }
 });
 
-it("rejects failed boot and drops pending calls on an unexpected exit, without retrying", async () => {
-  const root = mkdtempDisposableSync(join(tmpdir(), "ema-failed-"));
+it("rejects concurrent World boot and drops pending calls on an unexpected exit, without retrying", async () => {
+  using root = mkdtempDisposableSync(join(tmpdir(), "ema-failed-"));
   const world = new WorldProcess(), other = new WorldProcess();
   const {configPath} = ensureEmaGlobalConfig({dataRoot: root.path});
   const opts = { configPath, dataRoot: root.path };
   try {
-    await expect(world.start({ ...opts, entries: [{...entry("web"),worldId:"wrong"}] }, {} as never))
-      .rejects.toThrow("Invalid installed World");
+    const start = () => world.start({ ...opts, entries: [{...entry("web"), worldId:"wrong"}] }, {} as never)
+      .catch((error: Error) => error.message);
+    expect(await Promise.all([start(), start()])).toEqual([
+      expect.stringContaining("Invalid installed World"), "World already started",
+    ]);
     await other.start({ ...opts, entries: [entry("web")] }, {} as never);
     await expect(other.router.read("/world/web/exit")).rejects.toThrow(/disconnected/);
     expect(other.adapters.size).toBe(0);
     expect((await other.ownerRequest("web", new Request("http://localhost/"))).status).toBe(503);
     expect((await other.router.app.request("/world/web")).status).toBe(503);
-  } finally { await Promise.all([world.dispose(), other.dispose()]); root.remove(); }
+  } finally { await Promise.all([world.dispose(), other.dispose()]); }
+});
+
+function roomPlan(cwd: string) {
+  const args = [fileURLToPath(new URL("./fixtures/room.mjs", import.meta.url)), "0"];
+  return {cwd, args, env: {ELECTRON_RUN_AS_NODE: "1"}, reality: "paired"};
+}
+
+it("shares failed Room readiness through child exit, then starts one replacement", async () => {
+  using root = mkdtempDisposableSync(join(tmpdir(), "ema-room-retry-"));
+  const bindRoom = vi.fn<WorldProcess["bindRoom"]>();
+  const room = new RoomProcess({bindRoom});
+  const start = () => room.start(roomPlan(root.path), 0);
+  let during!: Promise<void>;
+  bindRoom.mockImplementationOnce(child => {
+    child.once("exit", () => queueMicrotask(() => { during = start(); }));
+    throw Error("bind failed");
+  });
+  try {
+    await expect(start()).rejects.toThrow("room start");
+    await expect(during).rejects.toThrow("room start");
+    await Promise.all([start(), start()]);
+    expect(bindRoom).toHaveBeenCalledTimes(2);
+  } finally { await room.dispose(); }
 });
 
 it("uses the same WorldAccess for a paired Room and the owner's real adapter", async () => {
@@ -101,9 +127,7 @@ it("uses the same WorldAccess for a paired Room and the owner's real adapter", a
     }));
     expect(owner.status).toBe(200);
     const {pid, parent} = await world.router.read<{pid: number; parent: number}>("/world/qqbot/status");
-    const args = [fileURLToPath(new URL("./fixtures/room.mjs", import.meta.url)), "0"];
-    const plan = {cwd: root.path, args, env: {ELECTRON_RUN_AS_NODE: "1"}, reality: "paired"};
-    await Promise.all([room.start(plan, 0), room.start(plan, 0)]);
+    await room.start(roomPlan(root.path), 0);
     expect(bind).toHaveBeenCalledTimes(1);
     const [[child]] = bind.mock.calls;
     expect(new Set([pid, parent, child.pid]).size).toBe(3);
@@ -126,6 +150,7 @@ it("uses the same WorldAccess for a paired Room and the owner's real adapter", a
       data: {weather: {condition: "snow", source: "manual"}}}});
     await world.access.decide(rules[0].id, "revoke");
     expect(await probe()).toEqual({parent, frame: {connected: true, permissions: {weather: "revoked"}, data: {}}});
+    child.removeAllListeners("disconnect"); // Windows may report only exit.
     await room.dispose();
     expect(() => process.kill(child.pid!, 0)).toThrow();
     expect(await world.access.list()).toEqual([]);

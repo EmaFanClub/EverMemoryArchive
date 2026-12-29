@@ -5,6 +5,7 @@ import { dirname, join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { pathToFileURL } from "node:url";
 import { actorBinding, sharedRoute } from "../../src/cognition/actor-turn.ts";
+import { contactFor, contactGrant } from "../../src/channel.ts";
 import { DEFAULT_GLOBAL_CONFIG_PATH } from "../../src/config-types.ts";
 import { ROOT, stateHome, permitted, installation } from "./identity.mjs";
 import { exact, owned, read, save } from "../io.mjs";
@@ -77,21 +78,9 @@ export function report(directory,request,now) {
 // or incompatible host is unknown, never proof that its window was closed.
 export function replyStatus(b,cfg,g,now) {
   try {
-    const actor = b.persona, pin = cfg.activities.personas[actor];
-    const q = cfg.world.qqbot, channel = pin.channelId;
-    if (g.v!==1 || g.actor!==actor || g.key!==b.key || g.source!==b.source ||
-        g.space!==b.space || g.project!==b.project || !valid(g.since) || !g.since || g.since>now ||
-        pin.world!=="qqbot" || pin.allowRouteDrift!==false || !channel.startsWith("qqbot:group:") ||
-        !q?.appId || q.defaultPersona!==actor || cfg.world.bindings.qqbot!==actor) return "unknown";
-    const groups = q.observerGroups, links = q.observerGroupMap;
-    const users = Object.entries(q.observerUserMap ?? {}).filter(([,id]) => String(id)!==String(q.observerBotUserId));
-    if (!Array.isArray(groups) || groups.length!==1 || !groups[0] || users.length!==1 ||
-        Object.keys(links).length!==1 || String(links[channel] ?? links[channel.slice(12)])!==String(groups[0]))
-      return "unknown";
-    const [[user,id]] = users;
-    const account = JSON.stringify([String(q.appId),String(groups[0])]);
-    if (!user || !id || /^(obs|bot):/.test(user) ||
-        g.route!==sharedRoute({world:"qqbot",channel,account,people:[user,"obs:"+id]})) return "unknown";
+    const channel = cfg.activities.personas[b.persona].channelId;
+    const route = contactFor("qqbot",channel,b.persona,cfg);
+    if (!route || !contactGrant(b,g,sharedRoute(route),now)) return "unknown";
     const file = resolve(cfg.world.dataDir,"qqbot-world.sqlite");
     if (file!==resolve(b.directory,"../../worlds/qqbot-world.sqlite") || file!==realpathSync(file) ||
         !lstatSync(file).isFile()) return "unknown";

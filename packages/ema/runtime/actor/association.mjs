@@ -4,7 +4,6 @@ import { hd0ChangeFacts } from "../../src/worlds/hd0-actions.ts";
 // The attention policy sees scoped, opaque references only. No words from
 // the reader, memories, observer or wish are used to invent an association.
 import { lingering } from "./reading-awareness.mjs";
-import { reflection } from "./memory.mjs";
 
 export const TARGETS = Object.freeze([...lingering.TARGETS]);
 const scope = l => ({world:"hd0",actor:l?.binding?.persona??"offline"});
@@ -19,7 +18,7 @@ function* evidence(l, now) {
     if (v.kind === "wish" && TARGETS.includes(v.target))
       yield reference(l,"concern",key,v.target,v.born,lingering.WISH_SPAN);
   }
-  for (const m of reflection.clean(l.retrospect,now,l.library).memories) {
+  for (const m of l.retrospect.memories??[]) {
     if (TARGETS.includes(m.anchor)) yield reference(l,"experience","r"+m.id,m.anchor,m.at,21600);
   }
 }

@@ -170,10 +170,12 @@ export class EmaActivityStore {
     messagePreview: string;
     diaryNote: string;
     adapterMessageId?: string | null;
+    sentAtMs?: number;
     nowMs?: number;
   }): { delivery: ProactiveDeliveryRecord; journalEntry: DreamJournalEntry } {
     this.assertOpen();
     const nowMs = input.nowMs ?? Date.now();
+    const sentAtMs = input.sentAtMs ?? nowMs;
     const deliveryId = input.intentId || `pro_${nowMs}_${crypto.randomBytes(3).toString("hex")}`;
     const journalId = `jrnl_${nowMs}_${crypto.randomBytes(3).toString("hex")}`;
 
@@ -202,7 +204,7 @@ export class EmaActivityStore {
         `)
         .run(
           deliveryId,
-          nowMs,
+          sentAtMs,
           input.world,
           input.channelId,
           input.scope,
@@ -235,7 +237,7 @@ export class EmaActivityStore {
       return {
         delivery: {
           id: deliveryId,
-          sentAtMs: nowMs,
+          sentAtMs,
           world: input.world,
           channelId: input.channelId,
           scope: input.scope,

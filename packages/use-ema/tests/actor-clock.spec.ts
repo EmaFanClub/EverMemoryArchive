@@ -229,42 +229,39 @@ it("a text turn can choose an offered HD0 action once, with the same archive and
   expect(decision).toHaveBeenCalledTimes(1);
 });
 
-it("allows successive World commands inside one task without replaying an earlier operation",async()=>{
-  const calls=vi.fn(async (view:any)=>{
-    expect(await view.act("move.desk")).toEqual({id:"move.desk",stage:"completed"});
-    expect(read().habitat.at).toBe("desk");
-    const current=view.current();
-    expect(current.receipt).toEqual({id:"move.desk",stage:"completed"});
-    expect(current.offers).not.toContainEqual(expect.objectContaining({id:"move.desk"}));
-    expect(current.offers).toContainEqual(expect.objectContaining({id:"brew"}));
-    expect(await view.act("move.desk")).toMatchObject({stage:"rejected"});
-    expect(await view.act("brew")).toEqual({id:"brew",stage:"started"});
+it.each([
+  { name: "allows successive World commands inside one task without replaying an earlier operation", lost: false },
+  { name: "a lost response after a World acknowledgement does not undo or reissue it", lost: true },
+])("$name", async ({ lost }) => {
+  const stages: string[] = [];
+  const decide = vi.fn(async (view: any) => {
+    if (!lost) {
+      const moved = { id: "move.desk", stage: "completed" };
+      expect(await view.act(moved.id)).toEqual(moved);
+      expect(read().habitat.at).toBe("desk");
+      const current = view.current();
+      expect(current.receipt).toEqual(moved);
+      expect(current.offers).not.toContainEqual(expect.objectContaining({ id: moved.id }));
+      expect(current.offers).toContainEqual(expect.objectContaining({ id: "brew" }));
+      expect(await view.act(moved.id)).toMatchObject({ stage: "rejected" });
+    }
+    const receipt = await view.act("brew");
+    stages.push(receipt.stage);
+    if (lost) throw Error("lost SSE");
+    expect(receipt).toEqual({ id: "brew", stage: "started" });
     expect(read().dwelling.current.id).toBe("brew");
-    return {speech:""};
+    return { speech: "" };
   });
-  await boot(calls);
+  await boot(decide);
   await vi.advanceTimersByTimeAsync(6000);
-  expect(calls).toHaveBeenCalledOnce();
-  expect(read().dwelling.current.id).toBe("brew");
-  await vi.advanceTimersByTimeAsync(48000);
-  expect(read().dwelling.cups).toEqual([0,150]);
-  expect(actorFrame(binding).recorded?.events.map(e=>e.action)).toEqual(["move","brew"]);
-  expect(calls).toHaveBeenCalledOnce();
-});
-
-it("a lost response after a World acknowledgement does not undo or reissue it",async()=>{
-  const stages:string[]=[];
-  await boot(async view=>{
-    stages.push((await view.act("brew")).stage);
-    throw Error("lost SSE");
-  });
-  await vi.advanceTimersByTimeAsync(6000);
+  expect(decide).toHaveBeenCalledOnce();
   expect(stages).toEqual(["started"]);
   expect(read().dwelling.current.id).toBe("brew");
   expect(read().outcome).toBe("brew");
   expect(read().errors).toBe(0);
   await vi.advanceTimersByTimeAsync(48000);
-  expect(read().dwelling.cups).toEqual([0,150]);
-  expect(actorFrame(binding).recorded?.events.map(e=>e.action)).toEqual(["brew"]);
+  expect(read().dwelling.cups).toEqual([0, 150]);
+  expect(actorFrame(binding).recorded?.events.map(e => e.action)).toEqual(lost ? ["brew"] : ["move", "brew"]);
+  expect(decide).toHaveBeenCalledOnce();
   expect(stages).toEqual(["started"]);
 });

@@ -1,29 +1,20 @@
 // The room has only two fixed local clients. Neither accepts a destination,
 // account, arbitrary writer operation, operator capability or path on stdin.
-import { createConnection } from "node:net";
 import { stateHome, installation } from "./identity.mjs";
 import { lstatSync } from "node:fs";
-import { exact, reject } from "../io.mjs";
-import { bounded, line, pipe } from "./protocol.mjs";
+import { reject } from "../io.mjs";
+import { bookRequest, bounded, pipe, roomKind } from "./protocol.mjs";
 
 const { installed:INSTALLED }=installation();
 
-const attention = new Set(["eye","call","visit","near","gone","shown","spoken","seated","house","serve","outcome"]);
 const unknown = () => reject("unconfirmed");
 async function request(data,live) {
-  const req=bounded(data);
-  if (live ? !attention.has(req.op) : !exact(req,["book","source","dest","layout","revision"])) return unknown();
+  if (roomKind(bounded(data))!==(live?"attention":"move")) return unknown();
   if (!INSTALLED) return unknown();
   const path=pipe(stateHome());
   const stat=lstatSync(path);
   if (!stat.isSocket() || stat.uid!==process.getuid() || stat.mode & 0o077) return unknown();
-  const socket=createConnection(path);
-  try {
-    if ((await line(socket,512,2000)).toString()!=="book-v1") return unknown();
-    const result=line(socket,live?2048:512,live?55000:2000);
-    socket.write(Buffer.concat([data,Buffer.from("\n")]));
-    return JSON.parse((await result).toString());
-  } finally { socket.destroy(); }
+  return bookRequest(path,data,live?2048:512,live?55000:2000);
 }
 
 // A move is exactly one document. Waiting for EOF avoids accepting a valid

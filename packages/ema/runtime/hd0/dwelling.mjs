@@ -26,7 +26,6 @@ export function begin(l, skill, now, seconds, {origin="timer",key=null}={}) {
 }
 
 export function finish(l, now, cancel=false) {
-  if (!l.dwelling.current) return false;
   const result = house.finish(l.dwelling,now,cancel);
   if (!result) return false;
   if (result.landing != null) l.habitat.at = result.landing;
@@ -37,7 +36,18 @@ export function finish(l, now, cancel=false) {
   l.events.push(l.dwelling.last);
   return true;
 }
-const stale = (l,r) => l.habitat.revision !== r.revision || l.dwelling.rev !== r.serial;
+
+// A stop settles the original lease. It never creates an execution of its own.
+export function control(l,skill,now,trace) {
+  if (skill==="break_activity") {
+    if (!finish(l,now,true)) throw Error("expired");
+    return {stage:"cancelled"};
+  }
+  const execution=begin(l,skill,now,undefined,trace);
+  return {stage:execution.stage,execution};
+}
+
+export const stale = (l,revision,serial) => l.habitat.revision !== revision || l.dwelling.rev !== serial;
 const valid = (r,extra=[]) => exact(r,["op","client","revision","serial","skill",...extra]) &&
   Number.isSafeInteger(r.revision) && Number.isSafeInteger(r.serial) && typeof r.skill === "string";
 
@@ -45,7 +55,7 @@ export function serve(l,req,now) {
   const bite = Object.hasOwn(req,"bite");
   if (!valid(req,bite?["bite"]:[]) || req.op!=="serve" ||
       bite && (req.skill!=="meal" || !Number.isInteger(req.bite) || req.bite<1 || req.bite>4)) return reject("invalid");
-  if (stale(l,req)) return reject("stale");
+  if (stale(l,req.revision,req.serial)) return reject("stale");
   const previous = l.dwelling;
   const result = house.serve(structuredClone(previous),now,req.skill,req.bite);
   if (!result) return reject("stale");
@@ -66,11 +76,9 @@ export function serve(l,req,now) {
 
 export function studio(l,req,now,key) {
   if (!valid(req) || req.op!=="house" || !(IDS.includes(req.skill)||req.skill==="break_activity")) return reject("invalid");
-  if (stale(l,req)) return reject("stale");
+  if (stale(l,req.revision,req.serial)) return reject("stale");
   const {skill}=req, cancel=skill==="break_activity";
   if (cancel ? !(l.dwelling.current?.end>now) : !choices(l,now).includes(skill)) return reject("stale");
-  let execution;
-  if (cancel) finish(l,now,true);
-  else execution=begin(l,skill,now,undefined,{origin:"studio",key});
+  const {execution}=control(l,skill,now,{origin:"studio",key});
   return {ok:true,serial:l.dwelling.rev,...(execution && {execution})};
 }

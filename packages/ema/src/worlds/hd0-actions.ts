@@ -225,13 +225,31 @@ export interface HD0Scene {
   doing?:string;
   awareness?:HD0Awareness;
 }
-const stageIds=new Set(hd0Stage.map(d=>d.id));
+const stageGroups=new Map(hd0Stage.map(d=>[d.id,d.group]));
+// Fixtures and plants follow the same lease rules as other household work.
+for(const {id} of hd0House)stageGroups.set(id,"house");
+
+function possible({doing,phase,seat,activity}:HD0Scene,id:string) {
+  const group=stageGroups.get(id);
+  if(!group)return false;
+  if(id==="break_activity")return doing!==undefined && phase!=="interrupted";
+  if(group==="gesture")return doing!=="sleep";
+  if(doing!==undefined || phase==="blocked" || phase==="interrupted")return false;
+  if(id==="leave")return phase==="joined" || phase==="joining";
+  if(phase==="joining")return false;
+  if(group==="company")return phase==="solo" && (id!=="pillow" || seat==="sofa");
+  if(group==="house")return phase==="solo" || id==="refill";
+  if(id==="hug")return seat!=="desk" && seat!=="bed" && (activity!=="read" || seat==="sofa");
+  if(Object.hasOwn(hd0Join,id) && (seat!=="sofa" || phase!=="solo"))return false;
+  return (id!=="read_with" || activity==="read") && (id!=="listen_with" || activity==="listen");
+}
+
 export function readHD0Scene(input:unknown):HD0Scene|undefined {
   if(!input || typeof input!=="object"||Array.isArray(input))return;
   const o=input as HD0Scene;
   const seats=["bed","sofa","desk","away"];
   const busy=o.doing!==undefined;
-  if(busy&&!hd0House.some(d=>d.id===o.doing))return;
+  if(o.doing!==undefined&&stageGroups.get(o.doing)!=="house")return;
   // Transient observations of an already visible scene. No arbitrary
   // text, hand content, coordinates or action-granting fields.
   const a=o.awareness;
@@ -245,24 +263,8 @@ export function readHD0Scene(input:unknown):HD0Scene|undefined {
   if(o.v!==2 || Object.keys(o).length!==6+Number(busy)+Number(a!==undefined) || !seats.includes(o.seat) || !seats.includes(o.fish) ||
     !isHD0VisitorActivity(o.activity) ||
     !["solo","joining","joined","blocked","interrupted"].includes(o.phase) ||
-    !Array.isArray(o.actions)||o.actions.length>stageIds.size||new Set(o.actions).size!==o.actions.length)return;
-  for(const id of o.actions){
-    if(!stageIds.has(id))return;
-    if(id==="break_activity"){
-      if(!busy||o.phase==="interrupted")return;
-      continue;
-    }
-    if(busy&&(!hd0Gestures.some(x=>x.id===id)||o.doing==="sleep"))return;
-    if(hd0Company.some(x=>x.id===id)&&(o.phase!=="solo"||id==="pillow"&&o.seat!=="sofa"))return;
-    if(hd0House.some(x=>x.id===id)&&o.phase!=="solo"&&!(id==="refill"&&o.phase==="joined"))return;
-    if(hd0Gestures.some(x=>x.id===id))continue;
-    if(["blocked","interrupted"].includes(o.phase))return;
-    if(id==="leave"){if(!["joined","joining"].includes(o.phase))return;continue;}
-    if(o.phase==="joining")return;
-    if((id==="hug"&&(o.seat==="desk"||o.seat==="bed"||o.activity==="read"&&o.seat!=="sofa"))||
-       (Object.hasOwn(hd0Join,id)&&(o.seat!=="sofa"||o.phase!=="solo"))||
-       (id==="read_with"&&o.activity!=="read")||(id==="listen_with"&&o.activity!=="listen"))return;
-  }
+    !Array.isArray(o.actions)||o.actions.length>stageGroups.size||new Set(o.actions).size!==o.actions.length)return;
+  for(const id of o.actions)if(!possible(o,id))return;
   return {v:2,seat:o.seat,fish:o.fish,activity:o.activity,phase:o.phase,actions:[...o.actions],...(busy?{doing:o.doing}:{}),
     ...(a?{awareness:{activity:a.activity,near:a.near,recent:[...a.recent]}}:{})};
 }
@@ -274,17 +276,16 @@ export type HD0View = HD0Scene & {pending?:string;requested?:true;goals?:string[
 export function readHD0View(input:unknown):HD0View|undefined {
   if(!input||typeof input!=="object"||Array.isArray(input))return;
   const {pending,requested,goals,feedback,...base}=input as Record<string,unknown>;
-  const raw=readHD0Scene(base);
-  if(!raw)return;
-  const live: HD0View=raw;
+  const live: HD0View|undefined=readHD0Scene(base);
+  if(!live)return;
   // Future goals are NOT available skills. Validate against a free actor
   // without granting the current actor any new executable operation.
   if(goals!==undefined){
     if(!live.doing||live.phase!=="solo"||!live.actions.includes("break_activity")||
        !Array.isArray(goals)||!goals.length||goals.length>planChoices.length||
-       new Set(goals).size!==goals.length||!goals.every(g=>planChoices.includes(g)))return;
-    const {doing,awareness,...free}=live;
-    if(!readHD0Scene({...free,actions:goals}))return;
+       new Set(goals).size!==goals.length)return;
+    const {doing,...free}=live;
+    for(const goal of goals)if(!planChoices.includes(goal)||!possible(free,goal))return;
     live.goals=[...goals];
   }
   if(feedback!==undefined){
@@ -294,10 +295,9 @@ export function readHD0View(input:unknown):HD0View|undefined {
     live.feedback={goal,status,step};
   }
   if(pending!==undefined){
-    if(typeof pending!=="string"||live.phase!=="solo"||live.doing||
+    if(typeof pending!=="string"||live.phase!=="solo"||live.doing||live.feedback||requested!==undefined||
        !["tea","read_with","listen_with","pillow","tv","web_with","game_with","meal_with","sleep_with"].includes(pending)||
-       !readHD0Scene({...raw,actions:[pending]}))return;
-    if(requested!==undefined)return;
+       !possible(live,pending))return;
     return {...live,pending};
   }
   if(requested!==undefined){
@@ -319,8 +319,19 @@ export interface HD0Motion {
 // Studio, the room bridge and the renderer validate the same wire selection.
 // A planned skill still has to pass the executor's live preparation checks.
 export function readHD0Motion(input: unknown, motion: unknown): HD0Motion | undefined {
+  return bindHD0Motion(input)?.(motion);
+}
+
+// For enumerating one menu only. Selection must re-read the live view.
+export function bindHD0Motion(input: unknown) {
   const view = readHD0View(input);
-  if (!view || (motion != null && (typeof motion !== "object" || Array.isArray(motion)))) return;
+  if (!view) return;
+  const skills = new Set([...view.actions,...view.goals??[]]);
+  return (motion: unknown) => projectMotion(view, skills, motion);
+}
+
+function projectMotion(view: HD0View, skills: Set<string>, motion: unknown): HD0Motion | undefined {
+  if (motion != null && (typeof motion !== "object" || Array.isArray(motion))) return;
   const m = (motion ?? {}) as Record<string, unknown>;
   const safe: HD0Motion = {};
   const { skill, answer, reply, target, focus } = m;
@@ -332,7 +343,7 @@ export function readHD0Motion(input: unknown, motion: unknown): HD0Motion | unde
     safe.cancelGoal = true;
   }
   if (skill !== undefined) {
-    if (typeof skill !== "string" || (!view.actions.includes(skill) && !view.goals?.includes(skill))) return;
+    if (typeof skill !== "string" || !skills.has(skill)) return;
     safe.skill = skill;
   }
   if (answer !== undefined) {
@@ -354,4 +365,33 @@ export function readHD0Motion(input: unknown, motion: unknown): HD0Motion | unde
     safe.target = target;
   }
   return Object.keys(safe).length ? safe : undefined;
+}
+
+export const hd0Nearby = (cue:unknown) => cue==="near" || cue==="beside";
+export const hd0PresenceCue = (op:unknown,cue:unknown) =>
+  op==="near" ? hd0Nearby(cue)||cue==="room" : op==="call" && (hd0Nearby(cue)||cue==="voice");
+
+// Project optional observations only. The page supplies neither a trusted sky
+// nor extra rights. The actor also checks that nothing was projected away.
+export function hd0ContactFields(x:Record<string,unknown>,sky:unknown) {
+  const {op,cue,ambient,roomActivity,touch,localV2}=x;
+  if (op==="near" && cue==="room") {
+    if (typeof ambient!=="boolean") return;
+    return {ambient,...(isHD0VisitorActivity(roomActivity)?{roomActivity}:{})};
+  }
+  if (!hd0Nearby(cue) || !x.visitor || typeof x.visitor!=="object") return {};
+  const {seat,activity}=x.visitor as Record<string,unknown>;
+  if (typeof seat!=="string" || !["sofa","desk","bed","away"].includes(seat) ||
+      !isHD0VisitorActivity(activity)) return {};
+  const fields:Record<string,unknown>={};
+  if (op==="near" && typeof ambient==="boolean") {
+    fields.ambient=ambient;
+    if (ambient && typeof sky==="string" && ["clear","cloudy","rain","snow","fog","storm"].includes(sky)) fields.sky=sky;
+  }
+  if (typeof localV2==="number" && Number.isSafeInteger(localV2) && localV2>0 && localV2<2**hd0Local.length)
+    fields.localV2=localV2;
+  fields.visitor={seat,activity};
+  if (touch==="gentle" || touch==="all" && activity!=="read" && (seat==="sofa" || seat==="away"))
+    fields.touch=touch;
+  return fields;
 }

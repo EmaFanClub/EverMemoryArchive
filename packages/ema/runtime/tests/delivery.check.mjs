@@ -41,12 +41,15 @@ const cfg={world:{bindings:{qqbot:id},qqbot:{app_id:"42",default_persona:id,
   activities:{personas:{reader:{world:"qqbot",channel_id:channelId,allow_route_drift:false,initiative:"outgoing"}}}};
 const live={configured:true,gatewayState:"ready",defaultPersona:id,appId:"42",proactiveGroupPermissions:[]};
 const pin=routeFor(id,cfg,live).pin;
+const usage={cache_read:0,cache_write:80,output:9};
+const receipt={ok:true,channelId,result:{id:"receipt"}};
+const saved=path=>JSON.parse(readFileSync(path,"utf8"));
 
 test("a device ACK must explicitly confirm one message in the original channel",async()=>{
   const target=routeFor(id,cfg,live);
   for(const bad of [{channelId:undefined},{blocked:true},{uncertain:true},{success:false},
     {messageIds:["a","b"],sentCount:2},{messageIds:["a","b"],sentCount:1}]){
-    const send=async()=>({ok:true,channelId,result:{id:"receipt"},...bad});
+    const send=async()=>({...receipt,...bad});
     assert.deepEqual(await postOnce(target,target,"午安",noon,noon,send),{status:"uncertain"});
   }
 });
@@ -79,9 +82,9 @@ test("a grant and an outgoing preference are distinct from a live device opportu
   } finally {await l.close();}
 });
 
-for (const phase of ["opening","submitting"]) test("old "+phase+" checkpoint is evidence, never a send queue",async()=>{
-  let calls=0, now=noon;
-  const observe=()=>{calls++;throw Error("no work expected")};
+for (const phase of ["opening","submitting"]) test("old "+phase+" checkpoint is evidence, never a send queue",async t=>{
+  let now=noon;
+  const observe=t.mock.fn(()=>{throw Error("no work expected")});
   const clock=()=>now;
   let actor=await fixture({now,clock,observe});
   const {home,store,scope}=actor;
@@ -91,8 +94,7 @@ for (const phase of ["opening","submitting"]) test("old "+phase+" checkpoint is 
   actor.journal.openDevice({via:"phone",started:now});
   actor.journal.finish(actor,now,"ok");
   await actor.close();
-  const read=()=>JSON.parse(readFileSync(store,"utf8"));
-  const old={...read(),courseTurn:key,course:{scope,last:{via:"phone",result:"attempt",phase},
+  const old={...saved(store),courseTurn:key,course:{scope,last:{via:"phone",result:"attempt",phase},
     social:{born:now,theme:"还想着下次见面"}}};
   delete old.outbound;
   writeFileSync(store,JSON.stringify(old));
@@ -100,19 +102,25 @@ for (const phase of ["opening","submitting"]) test("old "+phase+" checkpoint is 
   try {
     await actor.tick(++now);
     assert.equal(actor.delivery,null);
-    assert.equal(calls,0);
+    assert.equal(observe.mock.callCount(),0);
     assert.equal(page(home,now).rows[0].outbound.delivery,phase==="submitting"?"uncertain":"cancelled");
-    assert.equal(read().course,undefined);
-    assert.equal(read().courseTurn,undefined);
-    assert.equal(Object.values(read().lingering)[0].text,"还想着下次见面");
+    const restored=saved(store);
+    assert.equal(restored.course,undefined);
+    assert.equal(restored.courseTurn,undefined);
+    assert.equal(Object.values(restored.lingering)[0].text,"还想着下次见面");
   } finally { await actor.close(); }
 });
 
-for(const scenario of ["phone","both","expired-caption","computer","revoked","second-selection","task-lost","silent","no-choice","no-grant","bad-id",
-  "restart","lost-ack","blocked","busy","during-observation","after-selection","already-answered","during-open","before-post","lost-proof",
-  "grant-lost-at-commit","expired","occupied","route-drift","archive-failure","wrong-channel","wrong-world","empty-id"]){
-  test("only a committed device request and its own ACK count: "+scenario,async t=>{
-    let now=noon,posts=0,calls=0,checks=0;
+for (const [expected,cases] of Object.entries({
+  sent:["phone","both","expired-caption","computer","second-selection","archive-failure"],
+  uncertain:["lost-ack","wrong-channel","wrong-world","empty-id"],
+  cancelled:["revoked","restart","blocked","busy","already-answered","during-open","before-post",
+    "lost-proof","expired","occupied","route-drift"],
+  retired:["during-observation","after-selection","grant-lost-at-commit"],
+  noDraft:["silent","no-choice","bad-id","no-grant","task-lost"],
+})) {
+  for(const scenario of cases) test("only a committed device request and its own ACK count: "+scenario,async t=>{
+    let now=noon,posts=0,checks=0;
     const acks=[];
     function incoming() {
       l.input("fresh","queued");
@@ -142,11 +150,11 @@ for(const scenario of ["phone","both","expired-caption","computer","revoked","se
       assert.deepEqual(body,{channelId,content:speech,proactive:true});
       if (scenario==="lost-ack") throw Error("dropped");
       if (scenario==="blocked") return {blocked:true,ok:false};
-      if (scenario==="wrong-channel") return {ok:true,channelId:"other",result:{id:"receipt"}};
-      if (scenario==="wrong-world") return {ok:true,channelId,world:"other",result:{id:"receipt"}};
+      if (scenario==="wrong-channel") return {...receipt,channelId:"other"};
+      if (scenario==="wrong-world") return {...receipt,world:"other"};
       if (scenario==="computer") return {ok:true,channelId,world:"qqbot",messageIds:["receipt"],sentCount:1};
-      if (scenario==="empty-id") return {ok:true,channelId,result:{id:" "}};
-      return {ok:true,channelId,result:{id:"receipt"}};
+      if (scenario==="empty-id") return {...receipt,result:{id:" "}};
+      return receipt;
     },()=>{
       if (scenario==="route-drift") profile.activities.personas.reader.allow_route_drift=true;
       return (ok,at,receipt)=>{
@@ -154,9 +162,8 @@ for(const scenario of ["phone","both","expired-caption","computer","revoked","se
         if (scenario==="archive-failure") throw Error("disk");
       };
     });
-    const observe=async view=>{
+    const observe=t.mock.fn(async view=>{
       const {event,offers,facts,act}=view;
-      calls++;
       if (scenario==="phone") assert.deepEqual(facts.review.events,[{action:"lamp_dim",status:"completed",ago:0}]);
       assert.equal(event,present?"presence":"clock");
       assert.ok(facts.habitat);
@@ -187,103 +194,92 @@ for(const scenario of ["phone","both","expired-caption","computer","revoked","se
           revision:l.habitat.revision,serial:l.dwelling.rev},now)).ok);
         assert.equal(view.current(),undefined);
       }
-      return {speech:present && scenario!=="phone"?local:"",usage:{cache_read:0,cache_write:80,output:9}};
-    };
-    let l=await fixture({now,clock,observe});
-    const state=()=>JSON.parse(readFileSync(l.store,"utf8"));
-    try {
+      return {speech:present && scenario!=="phone"?local:"",usage};
+    });
+    let l;
+    t.after(()=>l?.close());
+    async function open() {
+      await l?.close();
+      l=await fixture({home:l?.home,now,clock,observe});
       l.channel=route;
-      if (scenario==="phone") {
-        await l.perform({action:"lamp_dim"},now);
-        assert.ok(l.advance_world(now=l.dwelling.current.end,0));
-      }
-      if (present) {
-        l.lingering={w1:{kind:"wish",born:noon-1,text:secret}};
-        assert.ok((await l.signal({op:"near",client:randomUUID(),revision:l.habitat.revision,cue:"near",
-          ambient:true,visitor:{seat:"away",activity:"free"}},now)).ok);
-      }
-      await l.decide(now,clock);
-      assert.equal(posts,0);
-      if (scenario==="phone" || scenario==="expired-caption") assert.ok(!l.contact.effect);
-      if (scenario==="both") {
-        const {id,revision,remark}=l.contact.reply(l,now);
-        assert.equal(remark,local);
-        assert.ok((await l.signal({op:"spoken",client:l.contact.client,id,revision},now)).ok);
-      }
-      if (scenario!=="task-lost") assert.equal(l.errors,0);
-      assert.ok(!JSON.stringify(state()).includes(speech));
-      assert.ok(!JSON.stringify(l.view).includes(speech));
-      if (["during-observation","after-selection","grant-lost-at-commit"].includes(scenario)) {
-        assert.equal(l.delivery,null);
-        assert.ok(l.next>now);
-        assert.equal(page(l.home,now).rows[0].status,scenario==="during-observation"?"ok":"expired");
-        return;
-      }
-      if (["silent","no-choice","bad-id","no-grant","task-lost"].includes(scenario)) {
-        assert.equal(state().outbound,null);
-        assert.ok(!l.delivery);
-        assert.ok(!l.lineAttempt);
-        return;
-      }
-      assert.ok(l.delivery);
-      assert.equal(l.errors,0);
-      assert.equal(l.view.display.home.device.phase,"opening");
-      await l.tick(now+=1);
-      assert.equal(l.view.display.home.device.phase,"opening");
-      await l.tick(now+=2);
-      assert.equal(l.view.display.home.device.phase,"active");
-      if (scenario==="computer") assert.equal(l.habitat.at,"desk");
-      await l.tick(++now);
-      assert.equal(posts,0);
-      if (scenario==="revoked") grant=null;
-      if (scenario==="busy") l.input("fresh","queued");
-      if (scenario==="already-answered") incoming();
-      if (scenario==="restart") {
-        const {home}=l;
-        await l.close();
-        l=await fixture({home,clock,now,observe});
-        l.channel=route;
-      }
-      await l.tick(++now);
-      // A cancelled draft or an observed post cannot block the next reply.
-      assert.ok(l.view.media.includes("phone"));
-      if (scenario==="already-answered" || scenario==="during-open" || scenario==="before-post")
-        assert.equal(l.view.display.home.device,undefined);
-      if (scenario==="archive-failure") {
-        const {home}=l;
-        await l.close();
-        l=await fixture({home,clock,now,observe});
-        l.channel=route;
-      }
-      await l.tick(now+=45);
-      const success=["phone","both","expired-caption","computer","second-selection","archive-failure"].includes(scenario);
-      const uncertain=["lost-ack","wrong-channel","wrong-world","empty-id"].includes(scenario);
-      const submitted=success||uncertain||scenario==="blocked";
-      assert.equal(posts,Number(submitted));
-      assert.deepEqual(acks,success?["receipt"]:[]);
-      assert.equal(calls,1);
-      assert.equal(!!l.lineAttempt,success||uncertain);
-      assert.equal(state().outbound,null);
-      const [row]=page(l.home,now).rows;
-      if (scenario==="both") assert.equal(row.displayed,noon);
-      if (scenario==="expired-caption") {
-        assert.equal(row.status,"expired");
-        assert.equal(l.journal.shown(row.id,now,"displayed"),false);
-      }
-      assert.equal(row.outbound.delivery,success?"sent":uncertain?"uncertain":"cancelled");
-      assert.ok(row.outbound.started<row.outbound.taken);
-      if (scenario!=="during-open") assert.ok(row.outbound.taken<row.outbound.opened);
-      assert.ok(!JSON.stringify(row).includes(speech));
-      assert.ok(!JSON.stringify(row).includes(secret));
+    }
+    await open();
+    if (scenario==="phone") {
+      await l.perform({action:"lamp_dim"},now);
+      assert.ok(l.advance_world(now=l.dwelling.current.end,0));
+    }
+    if (present) {
+      l.lingering={w1:{kind:"wish",born:noon-1,text:secret}};
+      assert.ok((await l.signal({op:"near",client:randomUUID(),revision:l.habitat.revision,cue:"near",
+        ambient:true,visitor:{seat:"away",activity:"free"}},now)).ok);
+    }
+    await l.decide(now,clock);
+    assert.equal(posts,0);
+    if (scenario==="phone" || scenario==="expired-caption") assert.ok(!l.contact.effect);
+    if (scenario==="both") {
+      const {id,revision,remark}=l.contact.reply(l,now);
+      assert.equal(remark,local);
+      assert.ok((await l.signal({op:"spoken",client:l.contact.client,id,revision},now)).ok);
+    }
+    if (scenario!=="task-lost") assert.equal(l.errors,0);
+    assert.ok(!JSON.stringify(saved(l.store)).includes(speech));
+    assert.ok(!JSON.stringify(l.view).includes(speech));
+    if (expected==="retired") {
       assert.equal(l.delivery,null);
-      if (scenario==="phone") {
-        const reviews=[];
-        l.respond=({facts})=>{reviews.push(facts.review);return {usage:{cache_read:0,cache_write:80,output:9}};};
-        await l.tick(now=l.next);
-        assert.deepEqual(reviews,[undefined]);
-        assert.equal(posts,1);
-      }
-    } finally {await l.close();}
+      assert.ok(l.next>now);
+      assert.equal(page(l.home,now).rows[0].status,scenario==="during-observation"?"ok":"expired");
+      return;
+    }
+    if (expected==="noDraft") {
+      assert.equal(saved(l.store).outbound,null);
+      assert.ok(!l.delivery);
+      assert.ok(!l.lineAttempt);
+      return;
+    }
+    assert.ok(l.delivery);
+    for(const [elapsed,phase] of [[0,"opening"],[1,"opening"],[2,"active"]]) {
+      if (elapsed) await l.tick(now+=elapsed);
+      assert.equal(l.view.display.home.device.phase,phase);
+    }
+    if (scenario==="computer") assert.equal(l.habitat.at,"desk");
+    await l.tick(++now);
+    assert.equal(posts,0);
+    if (scenario==="revoked") grant=null;
+    if (scenario==="busy") l.input("fresh","queued");
+    if (scenario==="already-answered") incoming();
+    if (scenario==="restart") await open();
+    await l.tick(++now);
+    // A cancelled draft or an observed post cannot block the next reply.
+    assert.ok(l.view.media.includes("phone"));
+    if (scenario==="already-answered" || scenario==="during-open" || scenario==="before-post")
+      assert.equal(l.view.display.home.device,undefined);
+    if (scenario==="archive-failure") await open();
+    await l.tick(now+=45);
+    const attempted=expected==="sent" || expected==="uncertain";
+    assert.equal(posts,Number(attempted || scenario==="blocked"));
+    assert.deepEqual(acks,expected==="sent"?["receipt"]:[]);
+    assert.equal(observe.mock.callCount(),1);
+    assert.equal(!!l.lineAttempt,attempted);
+    assert.equal(saved(l.store).outbound,null);
+    const [row]=page(l.home,now).rows;
+    if (scenario==="both") assert.equal(row.displayed,noon);
+    if (scenario==="expired-caption") {
+      assert.equal(row.status,"expired");
+      assert.equal(l.journal.shown(row.id,now,"displayed"),false);
+    }
+    assert.equal(row.outbound.delivery,expected);
+    assert.ok(row.outbound.started<row.outbound.taken);
+    if (scenario!=="during-open") assert.ok(row.outbound.taken<row.outbound.opened);
+    assert.ok(!JSON.stringify(row).includes(speech));
+    assert.ok(!JSON.stringify(row).includes(secret));
+    assert.equal(l.delivery,null);
+    if (scenario==="phone") {
+      const reviews=[];
+      l.respond=({facts})=>{reviews.push(facts.review);return {usage};};
+      await l.tick(now=l.next);
+      assert.deepEqual(reviews,[undefined]);
+      assert.equal(posts,1);
+    }
   });
 }
 
@@ -294,7 +290,7 @@ test("the first eligible retry after backoff can still choose a QQ device",async
     offers.push(recipient?.targets.length??0);
     if (offers.length===1) return {error:"stream"};
     recipient?.targets[0].post("午安");
-    return {usage:{cache_read:0,cache_write:80,output:9}};
+    return {usage};
   }});
   try {
     l.channel=privateChannel(id,()=>({actor:id,pin,anytime:true}),()=>cfg,assert.fail);

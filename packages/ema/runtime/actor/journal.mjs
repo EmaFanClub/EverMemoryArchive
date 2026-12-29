@@ -90,6 +90,33 @@ export function readJournal(home,timeout,fn){
   } finally {db.close();}
 }
 
+export function roomReceipt(raw){
+  const fact=planEvidence(raw,ROOM);
+  if(!fact||!Object.hasOwn(raw,"ticket"))return fact;
+  if(typeof raw.ticket==="string"&&/^[0-9a-f]{64}$/.test(raw.ticket))return {...fact,ticket:raw.ticket};
+}
+
+export function witnessKey({ticket,at,action,status}){
+  return ticket??`legacy:${at}:${action}:${status}`;
+}
+
+// Read the same Room evidence for recent experience and long review. Paired
+// archives from before the broker have rounds but no plan_receipts table.
+export function* witnesses(db,after,now,limit=-1,internal=false){
+  if(!db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='plan_receipts'").get())return;
+  const rows=db.prepare(`SELECT * FROM plan_receipts
+    WHERE at>? AND at<=? ORDER BY at DESC,rowid DESC LIMIT ?`);
+  for(const {ticket,at,action,status,phase,cause} of rows.iterate(after,now,limit)){
+    const detail=phase==null?undefined:{phase,...(cause==null?{}:{cause})};
+    const row={at,action,status,detail};
+    if(ticket!==undefined&&ticket!==witnessKey(row))row.ticket=ticket;
+    const fact=roomReceipt(row);
+    if(!fact)continue;
+    if(!internal)delete fact.ticket;
+    yield fact;
+  }
+}
+
 function write(j,fn){
   const db=j.connect();
   try {
@@ -100,6 +127,15 @@ function write(j,fn){
   } finally {
     // Closing rolls back an uncommitted transaction, including a failed COMMIT.
     db.close();
+  }
+}
+
+function saveRows(db,j,step,execution){
+  const rows=j.status==="running"?[step]:j.steps;
+  const save=db.prepare("UPDATE rounds SET status=?,packet=? WHERE id=? AND status='running'");
+  for(const row of rows){
+    const data=execution && row===step?{...row.data,execution}:row.data;
+    save.run(j.status,JSON.stringify(data),row.key);
   }
 }
 
@@ -178,16 +214,17 @@ function prune(db,now){
 export class Journal {
   constructor(home,now){
     this.file=join(home,NAME);
-    this.key=null;
-    this.expire=0;
     this.safe(this.setup,Math.trunc(now));
   }
 
   // Ambient work shares the file, not the foreground cursor. In particular
   // this must not invoke setup() and mark a live turn interrupted.
   fork(){
-    return Object.assign(Object.create(Journal.prototype),{file:this.file,key:null,expire:this.expire});
+    return Object.assign(Object.create(Journal.prototype),{file:this.file});
   }
+
+  get key(){return this.status==="running" ? this.steps.at(-1)?.key ?? null : null;}
+  get data(){return this.status==="running"?this.steps.at(-1)?.data:undefined;}
 
   safe(fn,...args){
     try {return fn.apply(this,args);}
@@ -207,13 +244,24 @@ export class Journal {
     if(!regular(this.file))closeSync(openSync(this.file,"wx",0o600));
     chmodSync(this.file,0o600);
     write(this,db=>{
+      const columns=db.prepare("PRAGMA table_info(plan_receipts)").all();
+      const legacy=columns.length&&!columns.some(c=>c.name==="ticket");
+      if(legacy)db.exec("ALTER TABLE plan_receipts RENAME TO old_plan_receipts");
       db.exec(`CREATE TABLE IF NOT EXISTS rounds(id INTEGER PRIMARY KEY AUTOINCREMENT,
         started INTEGER NOT NULL,status TEXT NOT NULL,packet TEXT NOT NULL);
         CREATE INDEX IF NOT EXISTS cutoff ON rounds(started);
         CREATE TABLE IF NOT EXISTS plan_receipts(
           at INTEGER NOT NULL,action TEXT NOT NULL,status TEXT NOT NULL,
-          phase TEXT,cause TEXT, PRIMARY KEY(at,action,status));
+          phase TEXT,cause TEXT,ticket TEXT PRIMARY KEY NOT NULL);
         UPDATE rounds SET status='interrupted' WHERE status='running'`);
+      if(legacy){
+        // Match witnessKey for old packets and preserve the same-second tie-breaker.
+        db.exec(`INSERT INTO plan_receipts(rowid,at,action,status,phase,cause,ticket)
+          SELECT rowid,at,action,status,phase,cause,'legacy:'||at||':'||action||':'||status
+          FROM old_plan_receipts;
+          DROP TABLE old_plan_receipts`);
+      }
+      db.exec("CREATE INDEX IF NOT EXISTS plan_time ON plan_receipts(at)");
       prune(db,now);
     });
     this.expire=now+60;
@@ -247,21 +295,23 @@ export class Journal {
   // A broker receipt has no public correlation ID. Never match it to a
   // nearby turn, advance the decision cursor, or wait for a reflection.
   witnessed(input){
-    const row=planEvidence(input,ROOM);
+    const row=roomReceipt(input);
     if(!row)return false;
     const {at,action,status,detail}=row;
-    return write(this,db=>db.prepare("INSERT OR IGNORE INTO plan_receipts VALUES(?,?,?,?,?)")
-      .run(at,action,status,detail?.phase??null,detail?.cause??null).changes===1);
+    return write(this,db=>db.prepare("INSERT INTO plan_receipts VALUES(?,?,?,?,?,?) ON CONFLICT(ticket) DO NOTHING")
+      .run(at,action,status,detail?.phase??null,detail?.cause??null,witnessKey(row)).changes===1);
   }
 
   result(job){
     const open=this.steps?.find(row=>row.key===job.key);
-    if(open){
-      if(!settle(open.data.execution,job))return false;
-      this.checkpoint(open.data.step,open);
-      return true;
-    }
-    return update(this,job.key,p=>settle(p.execution,job));
+    if(!open)return update(this,job.key,p=>settle(p.execution,job));
+    // A busy database did not commit the receipt. Keep the cursor at the
+    // previous stage until the same write succeeds, even across finish().
+    const execution={...open.data.execution};
+    if(!settle(execution,job))return false;
+    this.save(open,execution);
+    open.data.execution=execution;
+    return true;
   }
 
   shown(key,now,field="shown"){
@@ -276,35 +326,40 @@ export class Journal {
   }
 
   begin(l,now,source=null,view){
-    this.steps=[];
     const trigger=source??(l.errors?"retry":"timer");
     if(!one(trigger,triggers))throw Error("invalid trigger");
-    this.insert(l,now,{trigger,due:source?now:l.next,view});
+    this.insert(l,now,{trigger,due:source?now:l.next,view},[]);
   }
 
   // Reserve the step and record the observation in one write, before inference.
-  insert(l,now,{trigger,due=now,plan=null,view}){
-    this.key=null;
+  insert(l,now,{trigger,due=now,plan=null,view},steps=this.steps){
+    // A failed insert must not lend the preceding action's key to the next command.
+    const row={key:null};
+    steps.push(row);
     const seen=Object.entries(view?.onMind??{}).slice(0,5);
-    this.refs=seen.map(([key])=>l.lingering?.[key]?.edition);
-    this.data={turn:this.steps[0]?.key??null,step:view?"model":plan?"execute":"reserve",trigger,due:Math.trunc(due),
+    row.editions=seen.map(([key])=>l.lingering?.[key]?.edition);
+    row.data={turn:steps[0].key,step:view?"model":plan?"execute":"reserve",trigger,due:Math.trunc(due),
       before:location(l),sense:view?sense(view,l.library):null,recall:seen.map(([,r])=>recall(r)),
       plan,after:null,reason:null,end:null,next:null};
-    this.key=write(this,db=>db.prepare("INSERT INTO rounds(started,status,packet) VALUES(?,'running',?)")
-      .run(Math.trunc(now),JSON.stringify(this.data)).lastInsertRowid);
-    this.data.turn??=this.key;
-    this.steps.push({key:this.key,data:this.data});
+    row.key=write(this,db=>{
+      // Only a failed finish leaves closed steps. Keep them available for
+      // the original World receipt until a new turn actually takes ownership.
+      if(this.status!=="running" && this.steps?.length)saveRows(db,this);
+      return db.prepare("INSERT INTO rounds(started,status,packet) VALUES(?,'running',?)")
+        .run(Math.trunc(now),JSON.stringify(row.data)).lastInsertRowid;
+    });
+    row.data.turn??=row.key;
+    this.steps=steps;
+    this.status="running";
   }
 
-  checkpoint(step,{key,data}=this){
-    if(key==null)return;
-    data.step=step;
-    write(this,db=>db.prepare("UPDATE rounds SET packet=? WHERE id=? AND status='running'")
-      .run(JSON.stringify(data),key));
+  save(step=this.steps.at(-1),execution){
+    write(this,db=>saveRows(db,this,step,execution));
+    if(this.status!=="running")this.steps=[];
   }
 
   context(answer){
-    const observation=this.steps?.[0]?.data;
+    const observation=this.data && this.steps[0].data;
     if(!observation||!Array.isArray(answer?.included))return;
     observation.included=pick(["dialogue","activity","reflection","displayed","scene",
       "shared","together","continuous"],answer.included);
@@ -352,6 +407,7 @@ export class Journal {
   }
 
   reviewed(meta){
+    if(!this.data)return;
     // This is owner metadata, never the private thought. Keep a finite schema even if
     // a future owner adds private fields to the acknowledgement.
     const events=list(meta.events,4).map(e=>({
@@ -368,7 +424,9 @@ export class Journal {
     // A prior receipt needs its own row, not a second observation.
     if(this.data.execution)return this.insert(l,now,{trigger:this.data.trigger,plan:choice(plan)});
     this.data.plan=choice(plan);
-    this.checkpoint("execute");
+    this.data.step="execute";
+    // Room-only gestures and speech have no World command to wait for.
+    if(this.data.plan?.action)this.save();
   }
 
   // Save the World acknowledgement while its task is still open. A restart
@@ -380,7 +438,7 @@ export class Journal {
     d.after=location(l);
     d.plan??=choice({action,to:action==="move"?d.after.at:null});
     if(execution.stage!=="failed"){
-      for(const [i,edition] of this.refs.entries()){
+      for(const [i,edition] of this.steps.at(-1).editions.entries()){
         const row=d.recall[i];
         if(row.kind==="reading"&&l.activity==="reading"&&edition===l.r.book.edition)row.follow="resumed";
         else if(row.kind==="desk"&&l.activity==="browsing")row.follow="resumed";
@@ -389,8 +447,9 @@ export class Journal {
     }
     // Studio has no model reply to wait for. Commit the receipt and close
     // the request in the same transaction.
-    if(d.trigger==="studio")this.finish(l,execution.at??execution.start,"ok");
-    else this.checkpoint("model");
+    if(d.trigger==="studio")return this.finish(l,execution.at??execution.start,"ok");
+    d.step="model";
+    this.save();
   }
 
   // A repeated Studio selection returns the first receipt. Release only the
@@ -398,26 +457,22 @@ export class Journal {
   discard(){
     if(this.key==null)return;
     write(this,db=>db.prepare("DELETE FROM rounds WHERE id=? AND status='running'").run(this.key));
-    this.key=null;
     this.steps=[];
   }
 
   finish(l,now,status,fault){
-    if(!this.steps?.length)return;
+    if(this.status!=="running")return;
+    if(this.key==null)this.steps.pop();
+    if(!this.data)return;
     if(!one(status,statuses))throw Error("invalid status");
-    const d=this.data, end=Math.trunc(now), next=Math.trunc(l.next);
-    d.after??=location(l);
-    write(this,db=>{
-      const finish=db.prepare("UPDATE rounds SET status=?,packet=? WHERE id=? AND status='running'");
-      for(const {key,data} of this.steps){
-        if(status==="ok")data.step="done";
-        Object.assign(data,{end,next,reason:one(fault,FAULTS)});
-        finish.run(status,JSON.stringify(data),key);
-      }
-    });
-    this.key=null;
-    this.steps=[];
-    this.refs=[];
+    this.data.after??=location(l);
+    const outcome={end:Math.trunc(now),next:Math.trunc(l.next),reason:one(fault,FAULTS)};
+    for(const {data} of this.steps){
+      if(status==="ok")data.step="done";
+      Object.assign(data,outcome);
+    }
+    this.status=status;
+    this.save();
   }
 }
 
