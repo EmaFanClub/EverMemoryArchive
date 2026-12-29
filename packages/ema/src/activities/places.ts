@@ -214,7 +214,7 @@ function change(dir: string, pin: Pin, request: Request, at: number) {
       if (all.filter((r) => r.state === "feed").length >= 5 || all.length >= 64)
         return "订阅已满，未添加。";
       put("feed:" + url.hostname, name, "feed", url.href);
-      return "已登记公开源，等空闲时再尝试读取；尚未验证可读。";
+      return "已登记公开源。本次没有访问，尚未验证是否可读。";
     }
     if (request.op === "remove") {
       const found = all.find((r) => r.state === "feed" && r.k === "feed:" + key);
@@ -225,7 +225,7 @@ function change(dir: string, pin: Pin, request: Request, at: number) {
         key,
       );
       db.exec("COMMIT");
-      return "已取消自订来源，不再刷新或展示它的缓存。";
+      return "已取消自订来源，书架不再显示它的缓存。";
     }
     const mode = request.op === "pause" || request.op === "restore" ? "pause" : "prefer";
     const old = all.find(
@@ -240,14 +240,14 @@ function change(dir: string, pin: Pin, request: Request, at: number) {
       db.exec("COMMIT");
       return "已撤回这条浏览偏好。";
     }
-    if (!key && mode === "pause") return "这个地方没有接入，不会自动浏览。";
+    if (!key && mode === "pause") return "这个地方没有接入，无需暂停。";
     if (!old && all.length >= 64) return "去处记录已满，未修改。";
     put(old?.k ?? mode + ":" + norm(name), name, mode, request.topic ?? "");
     if (!key) return "只记为想去的地方，尚无这个来源，不能声称已接入或看过。";
-    if (mode === "pause") return "已暂停该来源的自动浏览和推荐。";
+    if (mode === "pause") return "已暂停在书架上显示该来源。";
     if (all.some((r) => r.state === "pause" && resolve(labels, r.name) === key))
-      return "已记下推荐；该来源仍暂停，恢复后才会参与选取。";
-    return "已调高该来源的候选优先级，尚未浏览，是否喜欢和分享仍由你决定。";
+      return "已记下推荐；该来源仍暂停，暂不在书架显示。";
+    return "已记下推荐。这次只更新了偏好，没有打开内容。";
   } finally {
     db.close();
   }

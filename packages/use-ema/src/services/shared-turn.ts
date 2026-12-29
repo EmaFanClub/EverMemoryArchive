@@ -1,17 +1,12 @@
 import { basename } from "node:path";
 import {
   actorBinding, contactFor, contactInputs, sharedAccess, escapeXml, privateOrigin, sharedHint, sharedPrivateTurn, sharedWorldTurn,
-  type ActorBinding, type EmaGlobalConfig, type EmaInput, type SharedRecall, type WorldPost,
+  type ActorBinding, type EmaGlobalConfig, type EmaInput, type SharedRecall,
 } from "@prism-shadow/EverMemoryArchive";
 import type { Actors } from "./actor-host.js";
 import type { PersonaChatSession } from "./chat-session.js";
 import { recallWindow, type Shelf } from "./reading.js";
 export { contactFor };
-
-export function routePosts(posts: readonly WorldPost[] | undefined, world: string, channel: string) {
-  return (posts ?? []).filter(p => p.world === world && p.channel === channel &&
-    p.messageId?.trim() && p.text.trim());
-}
 
 // A provisioned actor never falls through to another installation's grant.
 export function boundActor(dir:string,project:string,actors?:Actors) {
@@ -71,7 +66,7 @@ function remote({ dir, world, channel, at, shelf, peer }: ReturnType<typeof cont
   const lookup = shelf && recallWindow(dir, shelf, world, channel, at);
   const turn = peer && sharedWorldTurn(peer.binding, peer.route, { at, inputs:peer.inputs, contact:peer.contact });
   return { hint: sharedHint(turn, "world", !!peer?.inputs.length), choices: turn?.choices ?? [], lookup,
-    finish: (posts: readonly WorldPost[]) => turn?.finish(routePosts(posts, world, channel).length > 0, Date.now()) };
+    finish: (spoken: boolean) => turn?.finish(spoken, Date.now()) };
 }
 
 export const encounter = { local, remote };

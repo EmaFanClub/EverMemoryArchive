@@ -8,7 +8,6 @@ import { sharedAccess, escapeXml, remoteActivityHint, type ContextPerception, ty
   type ActorBinding, type InboxBasis, type InboxEvent, type InboxMode,
 } from "@prism-shadow/EverMemoryArchive";
 import { boundActor, contactFor } from "./shared-turn.js";
-export { routePosts } from "./shared-turn.js";
 import { sanitizeSingleLineText } from "./persona-store.js";
 
 type Target = {personaId:string;latestCfg:EmaGlobalConfig};

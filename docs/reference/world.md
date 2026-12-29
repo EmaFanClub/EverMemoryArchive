@@ -6,9 +6,9 @@
 
 **发在共享频道里的消息，不一定是给角色的来信。** 消息可以已经发布、甚至被她看见，却没有交给她处理。
 
-[`EmaInput`](../../packages/ema/src/interfaces.ts) 记录世界、频道、事件编号、发信人和内容。时间可能取接收时间或[回合开始时间](../../packages/use-ema/src/services/world-dispatch.ts#L48)。宿主核对收件角色后把来信排进她的[前台会话](actor.md)。[队列保留记录期间](storage.md#世界与适配器)，同一世界的同号来信只接收一次，[不同世界的同号消息](../../packages/ema/tests/input-batcher.spec.ts#L10)各自独立。
+[`EmaInput`](../../packages/ema/src/interfaces.ts) 标明世界、频道、事件编号、发信人、时间和内容。工坊与 Room 私聊[直接排进角色的前台](../../packages/use-ema/src/studio-chat.ts#L108)。QQ 等外部来信先由[宿主](../../packages/use-ema/src/services/companion-runtime.ts#L281)核对收件角色，再进入[收件箱](storage.md#世界与适配器)。同一世界、同一频道里写给同一角色的消息可以合成一批。[取件时](../../packages/use-ema/src/services/companion-runtime.ts#L235)再核实收件角色，原绑定失效不把来信转给别人。
 
-「把阅读灯调暗些」直接进入对话。灯光变暗则是她可能[看见的变化](perception.md)，由[注意力](attention.md)安排何时处理。
+「把阅读灯调暗些」是明确的来信，不必等到下一次观察。灯光变暗则是她可能[看见的变化](perception.md)，由[注意力](attention.md)安排何时处理。
 
 **群聊按发言者署名。** 缺昵称时，[`worldSpeaker`](../../packages/ema/src/channel.ts) 用世界、频道和发信人编号生成「访客·短码」；连编号也没有就称「对方」。署名不绑定跨世界账号，也不转移权限。
 
@@ -18,15 +18,15 @@
 
 你在[网页私聊](../../packages/use-ema/src/services/text-world.ts)里请她调暗阅读灯。灯属于她住的家（HD0），Room 是访客进入这个家的客户端。私聊绑定同一份存档时，她调的就是你在 [Room 现场](../../packages/ema/runtime/hd0/scene.mjs)看见的那盏灯。
 
-1. **选择。** 灯开在最亮的一档，现场提供[调暗和关灯](../../packages/ema/src/worlds/resident.ts#L96)。她调用 [`mcp__ema__act`](#http:现场行动与回忆)，用 `choice` 指向本轮的「调暗」。工坊按[这次看到的名称](../../packages/use-ema/src/services/text-world.ts#L31)记录回执。
-2. **执行。** HD0 [核对现场版本和可用操作](../../packages/ema/src/world-state.ts#L200)，按[这次核对得到的选项](../../packages/ema/runtime/hd0/home.mjs#L71)执行。若来访者已调过灯，旧选项就失效。
+1. **选择。** 灯开在最亮的一档，现场提供[调暗和关灯](../../packages/ema/src/worlds/resident.ts#L96)。她调用 [`mcp__ema__act`](#http:现场行动与回忆)，用 `choice` 指向本轮的「调暗」。工坊把回执 [`ActionReceipt`](../../packages/ema/src/world-actions.ts) 和[当时看到的名称](../../packages/use-ema/src/services/text-world.ts#L31)一起记录。
+2. **执行。** HD0 的 [`WorldOwner.select`](../../packages/ema/src/world-state.ts) 复核版本和可用操作，按[当下的选项](../../packages/ema/runtime/hd0/home.mjs#L71)执行。若来访者已调过灯，旧选项就失效。
 3. **确认。** [动作完成](../../packages/ema/src/worlds/resident.ts#L271)时灯才变暗。即使对话已经结束、Room 已关闭，运行中的[居住世界](../../packages/ema/runtime/hd0/world.mjs#L70)仍会推进动作并送回结果。
 
 Room 展示的快照通常每 [25 秒](../../packages/ema/runtime/tests/lifecycle.check.mjs#L154) 更新一次，连续 [32 秒未更新](../../scripts/expression/room/server/resident.mjs#L162)就过期。更新画面无需唤醒角色。
 
 要说「灯调暗了」，她还须调用 [`mcp__ema__post`](#http:角色的对外发言)，用 `to` 指定对象、用 `messages` 写下正文。工坊和 Room 私聊把多段正文合成一句台词，[提交](actor.md#提交与回执)后交给客户端，由客户端决定是否朗读。
 
-**在 Room 里，她可以[先歪头，稍后说「可以了」](../../scripts/expression/room/tests/room-handshake.test.mjs#L187)。** 点头、回应邀请、取消目标等一经选定便不能改选。共享现场的[前台房间](../../packages/ema-world-room/workbenches/room/ui/bridge.mjs#L62)和支持[分步交付](../../scripts/expression/room/server/studio.mjs#L274)的配对房间，在同一次请求里先收到动作，核准现场与权限后执行；台词随后送达。旧端仍一起接收。见[动作与台词的时序对照](../CONTINUOUS-MEMORY.md#L252)。
+**在 Room 里，她可以[先歪头，稍后说「可以了」](../../scripts/expression/room/tests/room-handshake.test.mjs#L187)。** 点头、回应邀请、取消目标等一经选定便不能改选。共享现场的[前台房间](../../packages/ema-world-room/workbenches/room/ui/bridge.mjs#L66)和支持[分步交付](../../scripts/expression/room/server/studio.mjs#L274)的配对房间，在同一次请求里先收到动作，核准现场与权限后执行；台词随后送达。旧端仍一起接收。见[动作与台词的时序对照](../CONTINUOUS-MEMORY.md#L252)。
 
 两人开始共读时，Room 只认原页面的回执，按[来源和原编号](../../scripts/expression/room/server/outcomes.mjs#L25)核对动作，保留票据直到交接结束。内部摘要只标识这次动作，不进入台词。Room 接收回执不等于角色已经入档。仅在明确返回「忙」且票与回执仍有效时，[原样再交一次](../../scripts/expression/room/tests/room-review.test.mjs#L93)，不重做动作。
 
@@ -36,7 +36,7 @@ HD0 另行确认[落座的位置](../../scripts/expression/room/tests/room-watch
 
 [访客在她开口前调了灯](../../packages/ema/runtime/tests/presence-contact.check.mjs#L393)，只要同一位访客还在、当下适合说话，选好的台词仍能送达。若要动手续茶，还得核对杯子和操作选项。
 
-**选项随现场更新。** [网页私聊](../../packages/use-ema/src/services/text-world.ts#L25)每个任务只接受一次现场选择。常规观察则可以接连行动：她[走到书桌旁](../../packages/use-ema/tests/actor-clock.spec.ts#L255)，再用[新位置的选项](../../packages/use-ema/tests/actor-observation.spec.ts#L393)泡茶。[查看进展](../../packages/ema/runtime/tests/lifecycle.check.mjs#L298)时读的是原动作的最新回执。访客改变现场后，旧选项可能失效，她仍能[知道上一步的结果](../../packages/ema/runtime/tests/memory-receipts.check.mjs#L233)。
+**选项随现场更新。** [网页私聊](../../packages/use-ema/src/services/text-world.ts#L25)每个任务只接受一次现场选择。常规观察则可以接连行动：她[走到书桌旁](../../packages/use-ema/tests/actor-clock.spec.ts#L255)，再用[新位置的选项](../../packages/use-ema/tests/actor-observation.spec.ts#L395)泡茶。[查看进展](../../packages/ema/runtime/tests/lifecycle.check.mjs#L298)时读的是原动作的最新回执。访客改变现场后，旧选项可能失效，她仍能[知道上一步的结果](../../packages/ema/runtime/tests/memory-receipts.check.mjs#L233)。
 
 [翻页生效](../../packages/ema/runtime/hd0/activity.mjs#L125)后，角色还在读。[视线移至页末](../../packages/ema/runtime/hd0/activity.mjs#L169)时，World 才报告这一页已读完。她先调灯再读书，[调灯和阅读各自只完成一次](../../packages/ema/runtime/tests/memory-receipts.check.mjs#L247)。
 
@@ -44,36 +44,40 @@ HD0 另行确认[落座的位置](../../scripts/expression/room/tests/room-watch
 
 ## 世界与适配器
 
-[适配器](boot.md#挂载与运行状态)把外部的观察和操作接入 EMA。各自的权限决定能看什么、能做什么。
+[适配器](boot.md#挂载与运行状态)提供观察和操作。宿主按当轮权限，把可执行的操作交给角色。工坊从[在线角色](../../packages/use-ema/src/services/text-world.ts#L20)取选项；Room 用[自己的动作表](../../scripts/expression/room/scene/capabilities.mjs#L20)核验。[向 World 注册一项操作](../../packages/ema/src/world-hub.ts#L102)，不会自动把它放进角色的菜单。
 
-**Web 私聊与共享频道分开。** 工坊里给老师 [Ema](boot.md#工坊里的对话) 的消息留在管理会话；伙伴私聊[交给指定角色](../../packages/use-ema/src/studio-chat.ts)，来源记为 `webui:chat`，与 Room 的 `hd0:room` 分开。[Web 聊天室](../../packages/ema-world-web/src/world.ts)供多人发帖和订阅。[默认宿主](../../packages/use-ema/src/world-main.ts)不把帖子自动交给角色，也不把私聊抄送到频道。
+**私聊与共享频道分开。** 工坊里给老师 [Ema](boot.md#工坊里的对话)的消息留在管理会话；伙伴私聊的来源是 `webui:chat`，Room 交谈的来源是 `hd0:room`。[独立房间](../../packages/ema-world-room/tests/packages.test.mjs#L160)未共享或没有有效现场时只送文字，仍用原来的[Room 身份和回执](storage.md#私聊回执与重试)。
 
-有些接入只提供观察，例如居住世界经[授权](../../packages/ema/src/world-access.ts)读取[当地天气](../../packages/ema-real-world/src/index.ts)。另一些提供行动，例如[翻开获准的书架摘录](../../packages/use-ema/src/services/media-choices.ts#L67)。获准[取景](../../packages/ema/src/cognition/conversation-sight.ts#L76)时，「看向前方」和「放大看某处」各是一次完整的选择。每轮限一次，能看清什么取决于返回的画面描述。
+[Web 聊天室](../../packages/ema-world-web/src/world.ts)供多人发帖和订阅。内建 [Penguin Channel](../../packages/ema/src/worlds/penguin-channel-world.ts#L304) 可查询收到的消息。[默认宿主](../../packages/ema/src/world-hub.ts#L107)不把这两处的帖子自动交给角色。
+
+有些接入只提供观察，例如居住世界经[授权](../../packages/ema/src/world-access.ts)读取[当地天气](../../packages/ema-real-world/src/index.ts)。获准[取景](../../packages/ema/src/cognition/conversation-sight.ts#L76)时，「看向前方」和「放大看某处」各是一次完整的选择。每轮限一次，能看清什么取决于返回的画面描述。
+
+**看见标题不等于读过文章。** 收到[绑定频道的来信](../../packages/use-ema/src/services/world-dispatch.ts#L257)时，已开放的[公共书架](../../packages/use-ema/src/services/reading-plan.ts#L31)可从本地缓存列出至多两个[标题和来源](../../packages/use-ema/src/services/media-choices.ts#L99)，不改写来信或另开一轮。她选择翻开后，[复核范围、版本和有效期](../../packages/use-ema/src/services/reading.ts#L174)，只返回摘录。
 
 来信含 B 站标准 BV 链接时，可选[查看介绍和评论、观看关键帧、收听音频片段](../../packages/use-ema/src/services/media-choices.ts#L39)；短链和第二分 P 以后的链接不在此列。[没有标题也可以读到简介或评论](../../packages/use-ema/tests/media-inspection.spec.ts#L31)。只取到文字，就只能确认她读过文字。
 
 ## QQ 来信与主动联系
 
-[QQ 适配器](../../packages/ema-world-qqbot/src/world.ts)接收群消息和私聊。有效回复窗口内，[观察桥](../../packages/ema-world-qqbot/src/observer-bridge.ts#L493)也能转交符合条件的群聊跟进消息。[宿主](../../packages/use-ema/src/services/companion-runtime.ts#L331)按接收角色、来源和频道排队。[官方接口与观察桥能对应到同一群、同一联系人](../../packages/ema/src/channel.ts#L43)时，[共享授权](../../packages/use-ema/src/services/inbox-receipts.ts#L124)可提供消息条数，不交出正文，也不另开回复窗口。
+[QQ 适配器](../../packages/ema-world-qqbot/src/world.ts)接收群消息和私聊。有效回复窗口内，[观察桥](../../packages/ema-world-qqbot/src/observer-bridge.ts#L493)也能转交符合条件的群聊跟进消息。[官方接口与观察桥能对应到同一群、同一联系人](../../packages/ema/src/channel.ts#L43)时，[共享授权](../../packages/use-ema/src/services/inbox-receipts.ts#L123)可提供消息条数，不交出正文，也不另开回复窗口。
 
 [收到 QQ 来信时](../../packages/use-ema/src/services/actor-runner.ts#L103)，[在线且绑定有效](../../packages/use-ema/src/services/actor-context.ts#L154)的角色可从[本机端口](../../packages/ema/runtime/actor/managed.mjs#L82)取得最近两分钟内的[当前活动](../../packages/ema/src/cognition/actor-turn.ts#L79)，例如正在读的书和页码。她自己决定是否提起。
 
-**回复原频道。** `to` 是本轮回复对象的临时引用，不是群号。已绑定共享访问时，World [优先沿用手边仍获准的设备](../../packages/use-ema/src/services/inbox-receipts.ts#L269)，否则按现场顺序取第一台可用设备。清醒时没有可用设备就[不提供该回复对象](../../packages/use-ema/src/services/world-dispatch.ts#L352)；睡眠中只能[临时拿起床边手机](../../packages/use-ema/src/services/inbox-receipts.ts#L290)回复来信。[上次拿过手机](storage.md#世界与适配器)不代表此刻可以用。访客在场时可以回复群友，却未必可以主动闲聊。
+**回复原频道。** `to` 是本轮回复对象的临时引用，不是群号。已绑定共享访问时，World [优先沿用手边仍获准的设备](../../packages/use-ema/src/services/inbox-receipts.ts#L268)，否则按现场顺序取第一台可用设备。清醒时没有可用设备就[不提供该回复对象](../../packages/use-ema/src/services/world-dispatch.ts#L279)；睡眠中只能[临时拿起床边手机](../../packages/use-ema/src/services/inbox-receipts.ts#L289)回复来信。[上次拿过手机](storage.md#世界与适配器)不代表此刻可以用。访客在场时可以回复群友，却未必可以主动闲聊。
 
 **主动联系。** [常规观察](attention.md#观察范围与联系权限)时，来访者和获准联系的 QQ 群有[不同的发言目标](../../packages/use-ema/tests/actor-mcp-session.spec.ts#L147)。她可以当面说「等我一下」，再用手机联系群友。改用电脑可能要走到桌前，所以 [World 将这两种行动分别列出](../../packages/use-ema/src/services/qq-delivery.mjs#L124)，各自[绑定到对应的 `to`](../../packages/ema/runtime/actor/service.mjs#L326)。草稿只写[「嗯」](../../packages/ema/runtime/tests/delivery.check.mjs#L12)也可以，但不能为空，投递前仍须核对[隐私内容](../../packages/use-ema/src/services/qq-delivery.mjs#L9)和下列条件。
 
 | 主动联系的条件 | 约束 |
 | --- | --- |
-| 对象 | [本机授权](../../packages/use-ema/src/services/actor-host.ts#L268)绑定角色实例，[接收方](../../packages/use-ema/src/services/qq-delivery.mjs#L26)限定 QQ 应用、频道和唯一的群。`initiative = "outgoing"` 只表示对方欢迎联系，不授予发送权 |
+| 对象 | [本机授权](../../packages/use-ema/src/services/actor-host.ts#L267)绑定角色实例，[接收方](../../packages/use-ema/src/services/qq-delivery.mjs#L26)限定 QQ 应用、频道和唯一的群。`initiative = "outgoing"` 只表示对方欢迎联系，不授予发送权 |
 | 时机 | 默认限北京时间 09:00（含）至 22:00（不含），且[确认访客离开](../../packages/ema/runtime/actor/contact.mjs#L171)满 5 分钟、未满 24 小时。掉线不算离开。`anytime: true` 只免去[这两项要求](../../packages/use-ema/src/services/qq-delivery.mjs#L105) |
 | 忙碌与间隔 | 访客忙碌时仍不能联系。上次设备投递已发送或结果不明，须间隔至少 24 小时 |
-| 发送 | 仅可用当下空闲的[手机或电脑](../../packages/ema/runtime/hd0/device.mjs#L44)，交出前[复核授权、设备凭据、网关和时机](../../packages/use-ema/src/services/qq-delivery.mjs#L77)。从开始使用到交出消息须少于 30 秒。仍受[待答来信](../../packages/use-ema/src/services/companion-runtime.ts#L396)、[静默时段、冷却与日限额](../../packages/ema/src/activities/scheduler.ts#L462)约束 |
+| 发送 | 仅可用当下空闲的[手机或电脑](../../packages/ema/runtime/hd0/device.mjs#L44)，交出前[复核授权、设备凭据、网关和时机](../../packages/use-ema/src/services/qq-delivery.mjs#L77)。从开始使用到交出消息须少于 30 秒。仍受[待答来信](../../packages/use-ema/src/services/companion-runtime.ts#L340)、[静默时段、冷却与日限额](../../packages/ema/src/activities/store.ts#L37)约束 |
 
 [QQ 发送接口](../../packages/ema-world-qqbot/src/outbound.ts#L178)优先使用有效的 60 分钟回复窗口，窗口外才要求显式主动发送及相应的额度和权限。
 
-**平台确认发送，不代表对方已读。** [`postWorldMessages`](../../packages/ema/src/world-post.ts) 请求发送，[`sendWorldMessages`](../../packages/ema/src/world-post.ts) 按原频道的消息编号[逐条确认](../../packages/ema/src/cognition/world-posts.ts#L13)。交谈中，对方的[回复间隔](../../packages/ema/src/activities/flow-state.ts#L69)从[第一条确认](../../packages/use-ema/src/services/world-dispatch.ts#L100)开始算，沉默不更新发言时间。连发途中遇到同频道新来信，余下的停发。`ok` 表示至少发出一条，`sentCount` 等于 `totalCount` 才是全部发出。
+**平台确认发送，不代表对方已读。** [`postWorldMessages`](../../packages/ema/src/world-post.ts) 请求发送，[`sendWorldMessages`](../../packages/ema/src/world-post.ts) 按原频道的消息编号[逐条确认](../../packages/ema/src/cognition/world-posts.ts#L13)。交谈中，对方的[回复间隔](../../packages/ema/src/activities/flow-state.ts#L69)从[第一条确认](../../packages/use-ema/src/services/world-dispatch.ts#L97)开始算，沉默不更新发言时间。连发时只要[查到同频道有新来信](../../packages/ema/src/world-post.ts#L84)，就不再发余下的消息。`ok` 表示至少发出一条，`sentCount` 等于 `totalCount` 才是全部发出。
 
-[接入邀请记忆](../../packages/use-ema/src/services/actor-context.ts#L164)后，她在群里问「今晚一起读书吗？」要有[原频道的发言确认](../../packages/use-ema/src/services/shared-turn.ts#L74)，才能用[记录邀请的行动](../../packages/ema/src/cognition/shared-moments.ts#L124)记下这次邀请。「今晚共读」和「明晚共读」各有自己的 `choice`。收到回信后，她再记下「明确答应」「改天再说」或「回应未明」。[这份记录](storage.md#世界与适配器)供她回想，不会到点自动发消息。
+[接入邀请记忆](../../packages/use-ema/src/services/actor-context.ts#L164)后，她在群里问「今晚一起读书吗？」要有[原频道的发言确认](../../packages/use-ema/src/services/world-dispatch.ts#L134)，才能用[记录邀请的行动](../../packages/ema/src/cognition/shared-moments.ts#L124)记下这次邀请。「今晚共读」和「明晚共读」各有自己的 `choice`。收到回信后，她再记下「明确答应」「改天再说」或「回应未明」。[这份记录](storage.md#世界与适配器)供她回想，不会到点自动发消息。
 
 设备接下草稿只表示排队（[`queued`](../../packages/ema/runtime/actor/service.mjs#L311)）。[本地日限额已满](../../packages/ema-world-qqbot/src/outbound.ts#L198)等明确拦截算取消（`cancelled`），不占联系间隔；拿到[原频道的有效消息编号](../../packages/use-ema/src/services/qq-delivery.mjs#L56)才算发出（`sent`）；交出后回执丢失或对不上则结果不明（`uncertain`），按一次尝试计。取消和结果不明都不自动补发。
 

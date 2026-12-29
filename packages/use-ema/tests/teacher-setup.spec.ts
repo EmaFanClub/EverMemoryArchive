@@ -244,7 +244,7 @@ it("Studio companion settings read without acting, change only with consent and 
   const { configPath } = cfg();
   updateEmaSensesSection(configPath, "tts", () => ({ provider: "minimax", api_key: "private-fixture" }));
   const app = studio(true, "password", {
-    actors: { ...host, ownsClock: () => true, space: () => undefined, port: () => undefined },
+    actors: { ...host, space: () => undefined, port: () => undefined },
     getTtsSynthesizer: () => createSenseRuntime(configPath).refreshSensesFromConfig(),
   });
   const root = "/api/plugins/@penguinharness/use-ema/persona/";
@@ -386,7 +386,7 @@ it.each([true, false])("sets one Studio voice without audition (has default: %s)
 // for the same persona must not silently drop its pause or confirmed cap.
 async function retryQuiet(host: ReturnType<typeof mountActor>, input: Record<string, unknown>) {
   const app = studio(true, "desktop", {
-    actors: { ...host, ownsClock: () => true, space: () => undefined, port: () => undefined },
+    actors: { ...host, space: () => undefined, port: () => undefined },
   });
   fetchMock.mockResolvedValueOnce(Response.json({}, { status: 503 }));
   expect((await call("create", "quiet", input)).stage).toBe("registration_pending");

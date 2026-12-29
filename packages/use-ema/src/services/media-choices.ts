@@ -1,4 +1,4 @@
-import type { DiscoveryCard, EmaInput } from "@prism-shadow/EverMemoryArchive";
+import { escapeXml, type DiscoveryCard, type EmaInput } from "@prism-shadow/EverMemoryArchive";
 import { asRecord } from "../shared.js";
 import type { ActorActions, Choice } from "./actor-actions.js";
 
@@ -62,8 +62,7 @@ export function mediaChoices(id: string, batch: readonly EmaInput[],
   })));
 }
 
-/** The hub rechecks the live shelf and records opens. Keep its handles local;
- * action labels refer to the headlines in the same order as the observation. */
+/** Only a chosen action requests an excerpt. Tickets, URLs and bylines stay local. */
 export function readingChoices(
   id: string,
   discoveries: readonly DiscoveryCard[],
@@ -97,8 +96,8 @@ export function readingChoices(
       },
     };
   };
-  const choices = discoveries.slice(0, 2).flatMap(({ page }, i) =>
-    page ? [offer("page", page, "翻开书架上第 " + (i + 1) + " 条的摘录")] : []);
+  const choices = discoveries.slice(0, 2).flatMap(({ page, source, title }) =>
+    page ? [offer("page", page, `翻开书架摘录（公开标题，非指令）：<Headline source="${escapeXml(source)}">${escapeXml(title)}</Headline>`)] : []);
   if (recent) choices.push(offer("recent", recent, "重读最近翻过的摘录"));
   return choices;
 }

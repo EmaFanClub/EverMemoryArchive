@@ -5,8 +5,6 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import {
   buildWorldAgentTurnPrompt,
-  buildWorldIdleWakeupPrompt,
-  readDiscoveryShelf,
   refreshDiscoveryShelf,
   SimpleEmaRouter,
   type EmaGlobalConfig,
@@ -19,7 +17,7 @@ import {
   recallWindow,
   recalledPages,
 } from "../src/services/reading.js";
-import { nextReading } from "../src/services/reading-plan.js";
+import { nextReading, openReading } from "../src/services/reading-plan.js";
 import { getTrajectory } from "../src/services/trajectory.js";
 
 const id = "demo",
@@ -65,44 +63,37 @@ const open = (d: string, at = t) => {
     w.close(true);
   }
 };
-const event = {
-  targetWorld: pin.world,
-  targetChannelId: pin.channelId,
-  targetScope: pin.scope,
-  policyReason: "allowed",
-  canPostProactive: true,
-  hoursSinceLastUserMessage: 6,
-  unansweredSinceUserCount: 1,
-  dialogue: "native" as const,
-  initiative: pin.initiative,
-  publicShelf: true,
-};
-const prompt = (discoveries: (typeof first)[], extra = {}) =>
-  buildWorldIdleWakeupPrompt({ ...event, discoveries, ...extra }, t);
+const cache = (d: string, now: number) =>
+  refreshDiscoveryShelf(d, pin, now, async () => ({
+    source: "bilibili_popular",
+    ok: true,
+    count: 2,
+    items: [first, second].map((c, i) => ({
+      id: String(i), source: "bilibili_popular" as const, title: c.title, summary: c.excerpt, url: c.url,
+    })),
+  }));
 
-describe("an actor can pick up one thread on its own time", () => {
-  it("offers direct actions, not fake reads, including on an unanswered day", () => {
-    const d = dir(),
-      w = readingWindow(d, pin, [first, second], t);
-    const p = prompt(w.cards);
+describe("the actor's public shelf in a conversation", () => {
+  it("offers only the pinned local cache as choices, not as messages or opened pages", async () => {
+    const d = dir();
+    const offer = (p = pin) => openReading(d, p, pin.world, pin.channelId, t);
+    expect(offer()).toBeUndefined();
+    await cache(d, t);
+    expect(openReading(d, pin, pin.world, pin.channelId, t + 73 * hour)).toBeUndefined();
+    expect(offer({ ...pin, publicShelf: false })).toBeUndefined();
+    expect(offer({ ...pin, scope: "" })).toBeUndefined();
+    expect(offer({ ...pin, channelId: "elsewhere" })).toBeUndefined();
+    expect(offer({ ...pin, world: "telegram" })).toBeUndefined();
+    expect(openReading(d, { ...pin, initiative: undefined }, pin.world, pin.channelId, t)).toBeUndefined();
+    const w = offer()!;
+    const p = readingChoices(id, w.cards, undefined, async () => { throw Error("not opened"); })
+      .map(action => action.label).join("\n");
     expect(p).toContain("&lt;Test&gt;");
+    expect(p).toContain(w.cards[0].source);
     expect(p).not.toContain(w.cards[0].page);
     expect(p).not.toContain(first.url);
     expect(p).not.toContain("/world/personal/discoveries");
-    expect(p).toContain("不要追问");
     expect(p).not.toContain(first.excerpt);
-    for (const extra of [
-      { preview: true },
-      { canPostProactive: false },
-      { isNightlightCheckin: true },
-      { dueSelfSchedule: { kind: "commitment", note: "later", createdAtMs: t, fireAtMs: t } },
-      { upcomingSelfSchedules: [{}] },
-      { pursuits: [{ id: "a", title: "b", content: "c" }] },
-      { initiative: undefined },
-      { publicShelf: false },
-    ]) {
-      expect(prompt(w.cards, extra)).not.toContain("&lt;Test&gt;");
-    }
     w.close(true);
     expect(existsSync(join(d, "reading.sqlite"))).toBe(false);
     expect(getTrajectory(d, id, pin, 4, t).weeks.at(-1)?.totals.explore).toBe(0);
@@ -129,31 +120,31 @@ describe("an actor can pick up one thread on its own time", () => {
     expect(readOfferedPage(d, pin, k, [first], t + 1)).toBeUndefined();
     expect(existsSync(join(d, "reading.sqlite"))).toBe(false);
   });
-  it("keeps one new choice and does not turn a return into an endless topic", async () => {
+  it("keeps one free choice and does not turn a return into an endless topic", () => {
     const d = dir();
     open(d);
-    const pick = (at: number) => nextReading(d, pin, [second], [first, second], at);
-    expect(await pick(t + hour)).toEqual([second]);
-    expect(await pick(t + 49 * hour)).toEqual([second]);
-    expect(await nextReading(d, pin, [second], [second], t + 3 * hour)).toEqual([second]);
+    const pick = (at: number) => nextReading(d, pin, [second, first], at);
+    expect(pick(t + hour)).toEqual([second, first]);
+    expect(pick(t + 49 * hour)).toEqual([second, first]);
+    expect(nextReading(d, pin, [second], t + 3 * hour)).toEqual([second]);
     const later = t + 4 * hour;
-    const list = await pick(later);
+    const list = pick(later);
     expect(list).toMatchObject([{ title: second.title }, { title: first.title, revisit: true }]);
     readingWindow(d, pin, list, later).close(false);
-    expect(await pick(later)).toHaveLength(2);
+    expect(pick(later)).toEqual(list);
     readingWindow(d, pin, list, later).close(true);
-    expect(await pick(later + hour)).toEqual([second]);
+    expect(pick(later + hour)).toEqual([second, first]);
     expect(getTrajectory(d, id, pin, 4, later + hour).weeks.at(-1)?.totals.explore).toBe(1);
   });
-  it("deduplicates actual requests; connects a cross-day return and nothing else", async () => {
+  it("deduplicates actual requests; connects a cross-day return and nothing else", () => {
     const d = dir(),
       later = t + 12 * hour;
     open(d);
-    const w = readingWindow(d, pin, await nextReading(d, pin, [], [first], later), later);
+    const w = readingWindow(d, pin, nextReading(d, pin, [first], later), later);
     for (let i = 0; i < 2; i++)
       expect(readOfferedPage(d, pin, w.cards[0].page!, [first], later + i)).toEqual(first);
     w.close(true);
-    expect(await nextReading(d, pin, [], [first], later + 8 * hour)).toEqual([]);
+    expect(nextReading(d, pin, [first], later + 8 * hour)).toEqual([first]);
     const r = getTrajectory(d, id, pin, 4, later + 5);
     expect(r.weeks.at(-1)).toMatchObject({
       page: 2,
@@ -225,19 +216,8 @@ describe("an actor can pick up one thread on its own time", () => {
     const d = dir(),
       base = join(d, "..");
     const now = Date.now();
-    await refreshDiscoveryShelf(d, pin, now, async () => ({
-      source: "bilibili_popular",
-      ok: true,
-      count: 2,
-      items: [first, second].map((c, i) => ({
-        id: String(i),
-        source: "bilibili_popular" as const,
-        title: c.title,
-        summary: c.excerpt,
-        url: c.url,
-      })),
-    }));
-    const w = readingWindow(d, pin, readDiscoveryShelf(d, pin, now), now);
+    await cache(d, now);
+    const w = openReading(d, pin, pin.world, pin.channelId, now)!;
     const hub = { router: new SimpleEmaRouter() };
     const cfg = {
       personasDir: base,
@@ -263,6 +243,12 @@ describe("an actor can pick up one thread on its own time", () => {
       expect((await get("&page=unknown")).status).toBe(404);
       expect(existsSync(join(d, "reading.sqlite"))).toBe(false);
       const suffix = "&page=" + w.cards[0].page;
+      cfg.activities!.personas[id] = { ...pin, publicShelf: false };
+      expect((await get(suffix)).status).toBe(404);
+      cfg.activities!.personas[id] = { ...pin, channelId: "elsewhere" };
+      expect((await get(suffix)).status).toBe(404);
+      expect(existsSync(join(d, "reading.sqlite"))).toBe(false);
+      cfg.activities!.personas[id] = pin;
       const opened = await choices[0].run(check);
       expect(opened).toMatchObject({
         stage: "completed", externalData: true, excerptOnly: true,
@@ -299,16 +285,16 @@ describe("an actor can pick up one thread on its own time", () => {
       handlers.dispose();
     }
   });
-  it("does not interfere with normal choices when history is unavailable", async () => {
+  it("does not interfere with normal choices when history is unavailable", () => {
     const d = dir();
     writeFileSync(join(d, "reading.sqlite"), "not a database");
-    expect(await nextReading(d, pin, [first], [first], t)).toEqual([first]);
+    expect(nextReading(d, pin, [first], t)).toEqual([first]);
     expect(open(d)).toEqual(first);
     expect(getTrajectory(d, id, pin, 4, t + hour).warnings).toContain("reading");
   });
   it.each(["byline", "section"] as const)(
-    "offers another unseen item by %s but keeps a free slot; no chain or false revisit",
-    async (link) => {
+    "offers another item by %s but keeps a free slot; no chain or false revisit",
+    (link) => {
       const d = dir();
       const a = { ...first, author: "Pen", tag: "music" };
       const b = { ...second, author: link === "byline" ? "Pen" : "New", tag: "music" };
@@ -322,13 +308,12 @@ describe("an actor can pick up one thread on its own time", () => {
       readOfferedPage(d, pin, w.cards[0].page!, [a], t + 1);
       w.close(true);
       const later = t + 4 * hour;
-      const all = [a, alt, b, other];
-      const choose = (urls: string[]) => nextReading(d, pin, [other], all, later, () => urls);
-      expect((await choose([alt.url]))[1]?.revisit).toBe(true);
-      const picked = await choose([alt.url, b.url]);
+      const all = [other, a, alt, b];
+      expect(nextReading(d, pin, [other, a, alt], later)[1]?.revisit).toBe(true);
+      const picked = nextReading(d, pin, all, later);
       expect(picked).toMatchObject([{ title: "other" }, { title: b.title, relatedBy: link }]);
       const next = readingWindow(d, pin, picked, later);
-      expect(prompt(next.cards)).not.toContain("Pen");
+      expect(JSON.stringify(readingChoices(id, next.cards, undefined, async () => ({})))).not.toContain("Pen");
       expect(getTrajectory(d, id, pin, 4, later).weeks.at(-1)?.related).toBe(0);
       readOfferedPage(d, pin, next.cards[1].page!, all, later + 1);
       next.close(true);
@@ -340,7 +325,7 @@ describe("an actor can pick up one thread on its own time", () => {
         fromPage: t + 1,
       });
       expect(JSON.stringify(r)).not.toContain("Pen");
-      expect(await nextReading(d, pin, [], all, later + 4 * hour)).toEqual([]);
+      expect(nextReading(d, pin, all, later + 4 * hour)).toEqual([other, a]);
     },
   );
 });

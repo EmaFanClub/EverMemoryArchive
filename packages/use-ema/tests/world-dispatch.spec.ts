@@ -1,20 +1,32 @@
-import { expect, it, vi } from "vitest";
-import { EmaActivityScheduler, EmaActivityStore } from "@prism-shadow/EverMemoryArchive";
+import { beforeEach, expect, it, vi } from "vitest";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { chatStore } from "../src/services/chat-session.js";
 import { claimedWorld, sharedConversationFlowTracker } from "../src/services/world-dispatch.js";
 
-const { run, request, spend, update } = vi.hoisted(() => ({
-  run: vi.fn(), request: vi.fn(), spend: vi.fn(), update: vi.fn(),
+const { run, request, spend, finish } = vi.hoisted(() => ({
+  run: vi.fn(), request: vi.fn(), spend: vi.fn(), finish: vi.fn(),
 }));
+let directory: string;
+beforeEach(() => {
+  const root = mkdtempSync(join(tmpdir(), "ema-world-dispatch-"));
+  directory = join(root, "fixture");
+  mkdirSync(directory);
+  spend.mockClear();
+  finish.mockClear();
+  return () => rmSync(root, { recursive: true, force: true });
+});
 vi.mock("../src/services/actor-context.js", () => ({
-  resolveActorContext: async () => ({ safeId: "fixture", directory: "fixture", memory: {}, actions: { requestWorld: request } }),
+  resolveActorContext: async () => ({
+    safeId: "fixture", directory, instance: "published", actions: { requestWorld: request },
+    encounter: { remote: () => ({ finish }) },
+    chat: { personaId: "fixture", agentId: "fixture", title: "test", updatedAt: new Date().toISOString(), messages: [] },
+  }),
 }));
 vi.mock("../src/services/actor-runner.js", () => ({ runForeground: run }));
 vi.mock("../src/services/budget-ledger.js", () => ({ recordSessionBudgetSpend: spend }));
 vi.mock("../src/services/trajectory-store.js", () => ({ noteTurn() {} }));
-vi.mock("../src/services/chat-session.js", async importActual => ({
-  ...await importActual<typeof import("../src/services/chat-session.js")>(),
-  chatStore: () => ({ update }),
-}));
 
 // Each line is a separate post; a broken stream can follow any acknowledged prefix.
 function replies(lines: string[], disconnect: boolean) {
@@ -25,64 +37,130 @@ function replies(lines: string[], disconnect: boolean) {
   });
 }
 
-it.each(["silent", "blocked", "wrong-channel", "sent", "sent-before-drop"])(
+it.each(["silent", "blocked", "wrong-channel", "wrong-world", "empty-id", "missing-id", "sent", "sent-before-drop"])(
   "uses only an acknowledged post for the next reply interval: %s", async channel => {
     const dropped = channel === "sent-before-drop";
     const sent = channel === "sent" || dropped;
-    spend.mockClear();
     request.mockResolvedValue(channel === "blocked" ? { ok: false, blocked: true }
-      : { ok: true, messageId: "out", channelId: channel === "wrong-channel" ? "elsewhere" : channel });
+      : { ok: true, messageId: channel === "empty-id" ? " " : channel === "missing-id" ? undefined : "out",
+        world: channel === "wrong-world" ? "another" : "web", channelId: channel === "wrong-channel" ? "elsewhere" : channel });
     replies(channel === "silent" ? [] : ["hello"], dropped);
     const inbound = claimedWorld.inbound("fixture", [{
       id: "in", world: "web", partId: channel, sender: { id: "human", name: "test" },
       timestamp: Date.now(), content: "hello",
     }], "fixture");
     if (dropped) await expect(inbound).rejects.toThrow("disconnected");
-    else expect((await inbound).replyText).toBe(sent ? "hello" : "");
+    else {
+      expect((await inbound).replyText).toBe(sent ? "hello" : "");
+      expect(finish).toHaveBeenCalledExactlyOnceWith(sent);
+    }
     if (!sent) expect.soft(spend.mock.lastCall![0].summary).not.toContain("回复");
     const next = sharedConversationFlowTracker.recordUserTurn({ world: "web", channelId: channel });
     expect(next.lastUserReplyLatencySec !== null).toBe(sent);
   },
 );
 
-it.each(["confirmed", "wrong-channel", "no-id"])("counts a dropped wake only for its own ACK: %s", async mode => {
-  const matched = mode === "confirmed";
-  const now = Date.parse("2026-12-13T23:59:58+08:00");
-  const finished = now + 3000;
-  const route = { world: "web", channelId: "club", scope: "club" };
-  const store = new EmaActivityStore(":memory:");
-  store.createSelfSchedule({ ...route, id: "plan", personaId: "fixture", kind: "commitment",
-    note: "send the list", fireAtMs: now, nowMs: now - 60_000 });
-  let sends = 0;
-  const scheduler = new EmaActivityScheduler({
-    store, pinnedRoute: route, now: () => sends ? finished : now, policy: { timeZone: "Asia/Shanghai", mode: "enforce" },
-    runIdleWakeupInActorSession: input => claimedWorld.idle("fixture", input, "fixture"),
+const batch = [{ world: "web", partId: "club", id: "in", content: "heard",
+  sender: { id: "one", name: "reader" }, timestamp: Date.parse("2026-12-13T23:59:58+08:00") }];
+
+it("commits each ACK before the next request, preserving interleaved device speech on disconnect", async () => {
+  const store = chatStore(directory);
+  const rows = () => store.read()?.messages ?? [];
+  const snapshots: string[][] = [];
+  const stages: string[] = [];
+  const ids = ["one", "two", "two", undefined];
+  request.mockImplementation((_, init) => {
+    if (init.method === "POST") return { ok: true, channelId: "club", messageId: ids.shift() };
+    snapshots.push(rows().map(m => m.text));
+    return {};
   });
+  run.mockImplementationOnce(async ({ chat }, { reply }) => {
+    await reply(["first"], () => {});
+    store.append(chat, { id: "side", world: "web", channel: "club", role: "companion",
+      speaker: "fixture", at: chat.updatedAt, text: "device" });
+    for (const text of ["second", "duplicate", "unknown"]) await reply([text], () => {});
+    throw Error("disconnected");
+  });
+  await expect(claimedWorld.inbound("fixture", batch, "fixture", {
+    inboundStage: stage => stages.push(stage),
+  })).rejects.toThrow("disconnected");
+  expect(stages).toEqual(["handoff", "posted"]);
+  expect(snapshots).toEqual([["heard", "first"], ["heard", "first", "device", "second"], ["heard", "first", "device", "second"]]);
+  expect(rows().map(m => m.actorTurn)).toEqual([1, 1, undefined, 4]);
+  expect(rows()[0]).toMatchObject({ id: "in", senderId: "one", world: "web", channel: "club",
+    at: new Date(batch[0].timestamp).toISOString() });
+  expect(store.head()?.actorSession).toBeUndefined();
+  expect(spend).not.toHaveBeenCalled();
+});
+
+it.each(["inbound", "defer"])("settles %s once before a failed commit without rewriting confirmed speech", async mode => {
+  const metrics = { promptTokens: 10, responseTokens: 4, costUsd: 0.01 };
+  request.mockResolvedValue({ ok: true, messageId: "out", channelId: "club" });
+  const commit = vi.fn(() => { throw Error("archive changed"); });
+  run.mockImplementationOnce(async (_, { reply }) => {
+    await reply(["first"], () => {});
+    return { res: { metrics }, commit };
+  });
+  const turn = mode === "inbound" ? claimedWorld.inbound("fixture", batch, "fixture") :
+    claimedWorld.defer("fixture", { world: "web", channelId: "club", waitedSeconds: 60, reason: "busy" }, "fixture");
+  await expect(turn).rejects.toThrow("archive changed");
+  expect(spend).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ metrics, instance: "published", world: "web" }));
+  expect(spend).toHaveBeenCalledBefore(commit);
+  expect(commit).toHaveBeenCalledExactlyOnceWith();
+  expect(chatStore(directory).read()?.messages.map(m => m.text)).toEqual(mode === "inbound" ? ["heard", "first"] : ["first"]);
+});
+
+it("a reset during a send cannot move its ACK to the new archive or authorize another send", async () => {
+  const store = chatStore(directory), stages: string[] = [];
+  const sends: string[] = [];
   request.mockImplementation((_, init) => {
     if (init.method !== "POST") return {};
-    sends++;
-    return { ok: true, sentAtMs: now, channelId: mode === "wrong-channel" ? "elsewhere" : route.channelId,
-      messageId: mode === "no-id" ? undefined : `ack-${sends}` };
+    sends.push(JSON.parse(init.body).message);
+    store.reset({ personaId: "fixture", agentId: "fixture", title: "new",
+      updatedAt: new Date().toISOString(), messages: [], resetId: "new" });
+    return { ok: true, channelId: "club", messageId: "delivered" };
+  });
+  const commit = vi.fn();
+  run.mockImplementationOnce(async (_, { reply }) => {
+    expect(await reply(["first"], () => {})).toMatchObject({ sentCount: 1, messageIds: ["delivered"] });
+    await reply(["next"], () => {});
+    return { res: { metrics: { promptTokens: 1 } }, commit };
+  });
+  await expect(claimedWorld.inbound("fixture", batch, "fixture", {
+    inboundStage: stage => stages.push(stage),
+  })).rejects.toMatchObject({ code: "changed" });
+  expect(stages).toEqual(["handoff", "posted", "returned"]);
+  expect(sends).toEqual(["first"]);
+  expect(store.read()?.messages).toEqual([]);
+  expect(spend).toHaveBeenCalledOnce();
+  expect(commit).not.toHaveBeenCalled();
+});
+
+it.each(["ok", "unknown", "refused"])("only an explicit refusal can restore replay across calls: %s", async first => {
+  const trace: string[] = [];
+  request.mockImplementation((_, init) => {
+    if (init.method !== "POST") return {};
+    trace.push(JSON.parse(init.body).message);
+    if (trace.at(-1) === "first" && first !== "refused") {
+      return first === "ok" ? { ok: true, messageId: "one" } : { ok: true };
+    }
+    return { ok: false, blocked: true };
   });
   replies(["first", "second"], true);
-  const messages: { at: string }[] = [];
-  update.mockImplementation((_, append) => append({ personaId: "fixture", messages }, () => false));
-  const clock = vi.spyOn(Date, "now").mockImplementation(() => now + sends * 1000);
-  try {
-    const tick = await scheduler.runTick();
-    expect(sends).toBe(2);
-    expect(store.listRecentActivityTicks()).toMatchObject([{ deliveryReason: "disconnected" }]);
-    expect(tick.delivered).toBe(matched);
-    expect(tick.evaluatedAtMs).toBe(finished);
-    expect(messages.map(m => Date.parse(m.at))).toEqual(matched ? [now + 1000, now + 2000] : []);
-    expect(store.listRecentProactiveDeliveries()).toMatchObject(matched
-      ? [{ adapterMessageId: "ack-1", sentAtMs: now + 1000, messagePreview: "first second" }] : []);
-    if (matched) expect(tick.journalEntry?.createdAtMs).toBe(finished);
-    expect(store.getSelfScheduleById("plan")).toMatchObject(matched
-      ? { status: "fired", firedAtMs: finished } : { status: "pending", reviewCount: 1 });
-  } finally {
-    clock.mockRestore();
-    update.mockReset();
-    await scheduler.disposeAsync();
-  }
+  await expect(claimedWorld.inbound("fixture", batch, "fixture", {
+    inboundStage: stage => trace.push(stage),
+  })).rejects.toThrow("disconnected");
+  expect(trace).toEqual(first === "refused"
+    ? ["handoff", "first", "refused", "handoff", "second", "refused"]
+    : ["handoff", "first", first === "ok" ? "posted" : "uncertain", "second"]);
+});
+
+it("does not send when recording the handoff fails", async () => {
+  request.mockClear();
+  replies(["first"], false);
+  await expect(claimedWorld.inbound("fixture", batch, "fixture", {
+    inboundStage(stage) { if (stage === "handoff") throw Error("queue busy"); },
+  })).rejects.toThrow("queue busy");
+  expect(request).not.toHaveBeenCalled();
+  expect(chatStore(directory).head()).toBeUndefined();
 });

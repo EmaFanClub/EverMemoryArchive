@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>EMA Studio</title>
   <link rel="icon" href="./icon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="./dist/style.css?v=46">
+  <link rel="stylesheet" href="./dist/style.css?v=47">
 </head>
 <body>
   <div class="ema-shell" data-view="teacher">
@@ -113,11 +113,10 @@
         <div class="narrow-container compact">
           <div id="persona-rhythm-card" class="activity-rhythm-card">
             <div class="activity-rhythm-head">
-              <span id="activity-rhythm-meta" class="meta-label">加载中...</span>
+              <span id="activity-rhythm-meta" class="meta-label" role="status">正在读取作息…</span>
               <button id="btn-refresh-activity" class="btn btn-ghost btn-sm" type="button">刷新</button>
             </div>
             <div id="activity-rhythm-grid" class="activity-rhythm-grid"></div>
-            <div id="activity-recent-ticks" class="activity-recent-ticks"></div>
           </div>
         </div>
       </section>
@@ -489,6 +488,6 @@
     <div id="toast" class="toast" role="status" aria-live="polite"></div>
   </div>
 
-  <script src="./dist/app.js?v=42"></script>
+  <script src="./dist/app.js?v=43"></script>
 </body>
 </html>

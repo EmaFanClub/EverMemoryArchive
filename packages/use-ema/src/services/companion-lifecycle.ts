@@ -2,13 +2,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import {
   inspectMicroDream,
-  DEFAULT_QUIET_POLICY,
-  chooseDiscoveries,
-  readDiscoveryShelf,
-  isDiscoveryWindow,
-  refreshDiscoveryShelf,
-  EmaActivityScheduler,
-  EmaActivityStore,
+  validateQuietPolicyConfig,
   EmaMicroDreamCoordinator,
   EmaMicroDreamEngine,
   PenguinServerLLMClient,
@@ -16,18 +10,13 @@ import {
   loadOrCreateCognitiveState,
   readActivityStoreSnapshot,
   readArchiveIndex,
-  readOpeningMemos,
   cognitionFor,
   committedActorTurns,
   memoryModelsFor,
-  resolveEffectiveWakeBand,
-  type ActivitySchedulerStatus,
   type EmaGlobalConfig,
   type EmaPersonaActivityConfig,
   type EmaMicroDreamConfig,
   type MicroDreamCoordinatorStatus,
-  type QuietPolicyConfig,
-  type ReadingAgents,
 } from "@prism-shadow/EverMemoryArchive";
 import {
   assertSafeId,
@@ -35,13 +24,10 @@ import {
   warnNonFatal,
   type UseEmaRuntimeOptions,
 } from "../shared.js";
-import { chatStore, enqueueCompanionTurn } from "./chat-session.js";
+import { chatStore } from "./chat-session.js";
 import { recordSessionBudgetSpend } from "./budget-ledger.js";
 import { resolvePenguinServerConnection } from "./model-catalog.js";
 import { personaExists, readActorProfile } from "./persona-store.js";
-import { prepareReading } from "./reading-plan.js";
-import { archiveFor, unmountedMemory } from "./session-memory.js";
-import { claimedWorld } from "./world-dispatch.js";
 
 interface CompanionOptions {
   personaId: string;
@@ -51,40 +37,16 @@ interface CompanionOptions {
 
 type DreamOptions = CompanionOptions & Pick<EmaMicroDreamConfig, "maxIndexBytes" | "targetIndexBytes">;
 
-interface ActivityOptions extends CompanionOptions {
-  policy?: Partial<QuietPolicyConfig>;
-  heartbeatIntervalMs?: number;
-}
-
 function routeOf(pin?: EmaPersonaActivityConfig) {
   if (!pin) return;
-  const { world, channelId, scope } = pin;
-  return { world, channelId, scope };
+  return { world: pin.world.trim(), channelId: pin.channelId.trim(), scope: pin.scope.trim() };
 }
 
-/** Read-only status and the live scheduler must describe the same clock. */
-export function activitySettings(pin: EmaPersonaActivityConfig | undefined, options: Pick<ActivityOptions, 'heartbeatIntervalMs' | 'policy'> = {}) {
-  const { minWakeMinutes, maxWakeMinutes } = pin ?? {};
-  const ms = options.heartbeatIntervalMs;
-  const heartbeatIntervalMinutes = ms && Number.isFinite(ms) && ms > 0
-    ? Math.round(ms / 60_000) : pin?.heartbeatIntervalMinutes;
-  const wakeBand = minWakeMinutes === undefined && maxWakeMinutes === undefined && heartbeatIntervalMinutes === undefined
-    ? { minWakeMinutes: 120, maxWakeMinutes: 240 }
-    : resolveEffectiveWakeBand({ minWakeMinutes, maxWakeMinutes, heartbeatIntervalMinutes });
-  const policy: QuietPolicyConfig = {
-    ...DEFAULT_QUIET_POLICY, mode: "advisory", ...pin?.quietPolicy, ...options.policy,
+export function activitySettings(pin?: EmaPersonaActivityConfig) {
+  return {
+    pinnedRoute: routeOf(pin),
+    policy: validateQuietPolicyConfig({ mode: "advisory", ...pin?.quietPolicy }),
   };
-  return { pinnedRoute: routeOf(pin), policy, ...wakeBand };
-}
-
-export function readOpeningContext(personaDir: string, scope: string, native: boolean): Partial<ReturnType<typeof readOpeningMemos>> {
-  if (!scope.trim()) return {}; // empty scope would mean an unfiltered snapshot
-  try {
-    return readOpeningMemos(path.join(personaDir, "personal-memo.sqlite"), scope, native);
-  } catch (err) {
-    warnNonFatal("companion-opening-context", err);
-    return {};
-  }
 }
 
 function loadTrainedCheckpointPersonality(personaDir: string) {
@@ -195,7 +157,7 @@ export function createCompanionMicroDreamCoordinator(options: DreamOptions &
           personaId: safeId, personasDir: options.personasDir, instance: store.instance,
           track: "essential", trigger: "background_dream", category: stage === "D0" ? "dream_d0" : "dream_d1",
           provider: model.provider, model: model.modelId,
-          metrics: { ...metrics, promptTokens: metrics.promptTokens + metrics.cachedTokens },
+          metrics,
           summary: stage === "D0" ? "后台短期记忆归档 (D0)" : "后台长期记忆压缩 (D1)",
         });
       },
@@ -209,124 +171,31 @@ export function createCompanionMicroDreamCoordinator(options: DreamOptions &
   });
 }
 
-/**
- * Strictly read-only status snapshot for a persona's Open Loops, Dream Journal & Quiet Policy.
- */
-export function readCompanionActivityStatusSnapshot(options: ActivityOptions) {
+/** Archive contents only. Scheduling belongs to ActorHost. */
+export function readCompanionActivityStatusSnapshot(options: CompanionOptions) {
   const safeId = assertSafeId(options.personaId, "persona id");
   if (!personaExists(safeId, options.personasDir)) return null;
-
-  const dbPath = path.join(options.personasDir, safeId, "activities.sqlite");
-  const personaActivityCfg = options.globalCfg.activities?.personas?.[safeId];
-  const { policy, pinnedRoute, ...wakeBand } = activitySettings(personaActivityCfg, options);
+  const pin = options.globalCfg.activities?.personas?.[safeId];
+  const { policy, pinnedRoute } = activitySettings(pin);
   const { dayStartMs, dayEndMs } = getLocalTimeParts(Date.now(), policy.timeZone);
+  const dbPath = path.join(options.personasDir, safeId, "activities.sqlite");
   const snap = readActivityStoreSnapshot(dbPath, dayStartMs, dayEndMs, pinnedRoute);
-  const label = personaActivityCfg?.label;
-
-  const status: ActivitySchedulerStatus = {
-    running: false,
-    timerActive: false,
-    rhythmMode: "self_schedule",
-    nextWakeAtMs: null,
-    nextWakeReason: null,
-    ...wakeBand,
-    tickCount: 0,
-    openLoopsCount: snap.openLoopsCount,
-    pendingSelfSchedulesCount: snap.pendingSelfSchedules.length,
-    upcomingSelfSchedules: snap.pendingSelfSchedules,
-    journalCount: snap.journalCount,
-    personaSentTodayCount: snap.deliveryStats.personaSentTodayCount,
-    targetUnansweredStreak: snap.deliveryStats.targetUnansweredStreak,
-    targetLastInboundAtMs: snap.deliveryStats.targetLastInboundAtMs,
-    pinnedRoute: pinnedRoute ? { ...pinnedRoute, ...(label ? { label } : {}) } : null,
-    allowRouteDrift: false,
-    lastActiveRoute: snap.deliveryStats.lastActiveRoute,
-    quietPolicy: policy,
-    lastTick: null,
-    recentTicks: [],
-  };
+  if (!snap.exists) return null;
   return {
-    status,
+    status: {
+      openLoopsCount: snap.openLoopsCount,
+      journalCount: snap.journalCount,
+      upcomingSelfSchedules: snap.pendingSelfSchedules,
+      personaSentTodayCount: snap.deliveryStats.personaSentTodayCount,
+      targetUnansweredStreak: snap.deliveryStats.targetUnansweredStreak,
+      targetLastInboundAtMs: snap.deliveryStats.targetLastInboundAtMs,
+      lastActiveRoute: snap.deliveryStats.lastActiveRoute,
+      pinnedRoute: pinnedRoute ? { ...pinnedRoute, label: pin?.label } : null,
+      quietPolicy: policy,
+    },
     openLoops: snap.openLoops.map(({ id, title, status, scope, dueAtMs }) =>
       ({ id, title, status, scope, dueAtMs })),
     recentJournal: snap.recentJournal.map(({ id, kind, mood, title, content, delivered, createdAtMs }) =>
       ({ id, kind, mood, title, content, delivered, createdAtMs })),
   };
-}
-
-/** Wake this persona in the same serialized session as incoming messages. */
-export function createCompanionActivityScheduler(options: ActivityOptions & {
-  runtime?: UseEmaRuntimeOptions;
-  projectId?: string;
-  clockOwner?: "actor" | "activity";
-  /** Stop waiting for the lease, never discard an in-flight delivery. */
-  signal?: AbortSignal;
-  /** Trusted, bounded local adapters. No model calls, World or memory authority. */
-  readingAgents?: ReadingAgents;
-  onActorWakeupCompleted?: (actorSessionId: string) => void;
-}): EmaActivityScheduler {
-  const safeId = assertSafeId(options.personaId, "persona id");
-  if (!personaExists(safeId, options.personasDir)) {
-    throw new Error(`Persona "${safeId}" not found in ${options.personasDir}.`);
-  }
-  const personaDir = path.join(options.personasDir, safeId);
-  const activitiesDbPath = path.join(personaDir, "activities.sqlite");
-  const projectId = options.projectId || "default_project";
-
-  const personaActivityCfg = options.globalCfg.activities?.personas?.[safeId];
-  const settings = activitySettings(personaActivityCfg, options);
-  const store = new EmaActivityStore(activitiesDbPath);
-  return new EmaActivityScheduler({
-    store,
-    ...settings,
-    allowInterimWakes: personaActivityCfg?.initiative === "outgoing",
-    pinnedLabel: personaActivityCfg?.label,
-    allowRouteDrift: false,
-    runIdleWakeupInActorSession: options.clockOwner === "actor" ? undefined : input =>
-      enqueueCompanionTurn(safeId, async () => {
-        const outgoing = personaActivityCfg?.initiative === "outgoing" &&
-          input.targetWorld === personaActivityCfg.world &&
-          input.targetChannelId === personaActivityCfg.channelId && input.targetScope === personaActivityCfg.scope;
-        const native = cognitionFor(options.globalCfg, safeId).dialogue === "native";
-        const memory = archiveFor(options.runtime?.actors?.memory?.(safeId) ?? unmountedMemory)?.reading;
-        const opening = outgoing && !(native && (input.preview || input.dueSelfSchedule?.kind === "commitment"))
-          ? memory?.opening(personaDir, input.targetScope, native) : undefined;
-        const leisure = native && outgoing && isDiscoveryWindow(input);
-        const free = leisure && !opening?.pursuits?.length;
-        const reading = free && personaActivityCfg?.publicShelf
-          ? await prepareReading(
-              personaDir, personaActivityCfg,
-              chooseDiscoveries(personaDir, personaActivityCfg, store, input.nowMs, 96),
-              memory ? readDiscoveryShelf(personaDir, personaActivityCfg, input.nowMs) : [],
-              input.nowMs, urls => store.filterUnseenSocialUrls(urls, input.nowMs),
-              options.readingAgents, memory?.leads ?? null,
-            )
-          : undefined;
-        options.signal?.throwIfAborted();
-        const sample = free && personaActivityCfg?.stickerDrawer && options.globalCfg.world?.dataDir
-          ? memory?.sample(options.globalCfg.world.dataDir, personaDir, store, input.nowMs) : undefined;
-        let outcome: Awaited<ReturnType<typeof claimedWorld.idle>> | undefined;
-        try {
-          // Refresh the shelf without blocking the conversation.
-          if (leisure && personaActivityCfg?.publicShelf) {
-            void refreshDiscoveryShelf(personaDir, personaActivityCfg, input.nowMs)
-              .catch(() => warnNonFatal("public-shelf", new Error("cache unavailable")));
-          }
-          outcome = await claimedWorld.idle(safeId, {
-            ...input, interestsTopics: personaActivityCfg?.interests?.topics, sample, ...opening,
-          }, options.personasDir, { projectId, runtime: options.runtime, globalCfg: options.globalCfg, reading });
-        } finally {
-          // Seen means presented, not read or sent. A later failure may still have a delivery receipt.
-          const accepted = !!outcome?.sessionId && !outcome.error;
-          const presented = reading?.close(accepted) ?? [];
-          if (accepted && (presented.length || sample)) {
-            try {
-              store.markSocialItemsSeen([...presented, ...(sample ? [sample.key, sample.slot] : [])], input.nowMs);
-            } catch (err) { warnNonFatal("shelf-exposure", err); }
-          }
-        }
-        if (outcome.adapterMessageId && outcome.actorSessionId) options.onActorWakeupCompleted?.(outcome.actorSessionId);
-        return outcome;
-      }, options.personasDir, options.signal),
-  });
 }

@@ -1,10 +1,12 @@
-import {it,expect} from "vitest";
-import {mkdtempSync,writeFileSync,rmSync} from "node:fs";
+import {it,expect,vi} from "vitest";
+import {mkdirSync,mkdtempSync,writeFileSync,rmSync} from "node:fs";
 import {join} from "node:path";
 import {tmpdir} from "node:os";
 import {DatabaseSync} from "node:sqlite";
-import {SimpleEmaInputBatcher} from "@prism-shadow/EverMemoryArchive";
-import {conversationCue,routePosts,modeFor,priorityBasis,recordReceipt} from "../src/services/inbox-receipts.js";
+import {EmaMediaScratchpad,ensureEmaGlobalConfig,SimpleEmaInputBatcher} from "@prism-shadow/EverMemoryArchive";
+import {createCompanionRuntime} from "../src/services/companion-runtime.js";
+import {claimedWorld} from "../src/services/world-dispatch.js";
+import {conversationCue,modeFor,priorityBasis,recordReceipt} from "../src/services/inbox-receipts.js";
 
 const route="qqbot:group:pair";
 const target:any={personaId:"fixture", latestCfg:{
@@ -133,16 +135,6 @@ it("a scoped contact may supply context, never an ACK; no route, text or sender 
   rmSync(base,{force:true,recursive:true});
  }
 });
-it("draft, attempted post, wrong channel and wrong world are not receipts",()=>{
-  const post={world:"qqbot",channel:route,text:"not logged",callId:"call",messageId:"ok"};
-  const check=(p:any)=>routePosts([p],"qqbot",route).length > 0;
-  expect(routePosts(undefined,"qqbot",route)).toEqual([]);
-  expect(check({...post,messageId:undefined})).toBe(false);
-  expect(check({...post,messageId:" "})).toBe(false);
-  expect(check({...post,world:"another"})).toBe(false);
-  expect(check({...post,channel:"another"})).toBe(false);
-  expect(check(post)).toBe(true);
-});
 it("no starvation, conversation order, deduplication, user-selectable scheduling",async()=>{
   for (const mode of ["prompt","balanced","arrival"] as const){
     const seen:string[]=[],log:any[]=[];
@@ -211,4 +203,46 @@ it("keeps incoming mail visible to the send gate while the actor is handling it"
     expect(during).toBe(true);
     expect(busy()).toBe(false);
   } finally { q.dispose(); }
+});
+
+it("only a new arrival changes the last recipient and interrupts a channel defer",async()=>{
+  const dataRoot=mkdtempSync(join(tmpdir(),"ema-inbox-route-"));
+  const emaConfig=ensureEmaGlobalConfig({dataRoot});
+  for(const id of ["old","new"]){
+    const dir=join(emaConfig.personasDir,id);
+    mkdirSync(dir,{recursive:true});
+    writeFileSync(join(dir,"persona.toml"),"");
+  }
+  const mediaScratchpad=new EmaMediaScratchpad({dir:join(dataRoot,"scratchpad")});
+  const runtime=createCompanionRuntime({dataRoot,emaConfig,mediaScratchpad});
+  const send=(messageId:string,preferredPersonaId:string)=>runtime.dispatchToCompanion({
+    worldId:"qqbot",channelId:route,preferredPersonaId,messageId,senderName:"visitor",content:"hello",
+    metadata:preferredPersonaId==="new"?{audience:"mention"}:{},
+  });
+  const inbound=vi.spyOn(claimedWorld,"inbound").mockImplementation(async personaId=>({
+    personaId,actorSessionId:"",sessionId:"",replyText:"",toolCallsCount:0,handledByAgent:true as const,
+  }));
+  const last=()=>runtime.inputBatcher.latestRecipient("qqbot",route);
+  try{
+    await send("one","old");
+    await send("two","new");
+    expect(runtime.checkProactiveOutboundBrake({world:"qqbot",channelId:route}))
+      .toEqual({allow:false,reason:"pending_inbound_on_channel"});
+    expect(runtime.deliveryStores.size).toBe(0);
+    await runtime.inputBatcher.flush();
+    expect(runtime.deliveryStores.size).toBe(2);
+    const afterDrain=last();
+    runtime.deferManager.schedule({world:"qqbot",channelId:route,seconds:60});
+    await send("one","old");
+    expect([afterDrain,last(),runtime.deferManager.list().length]).toEqual(["new","new",1]);
+    expect(runtime.inputBatcher.peekPending()).toEqual([]);
+    expect(inbound).toHaveBeenCalledTimes(2);
+    await send("three","old");
+    expect([last(),runtime.deferManager.list().length]).toEqual(["old",0]);
+  }finally{
+    await runtime.dispose();
+    inbound.mockRestore();
+    mediaScratchpad.dispose();
+    rmSync(dataRoot,{recursive:true,force:true});
+  }
 });

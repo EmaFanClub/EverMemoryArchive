@@ -7,16 +7,14 @@ import {
   emptyMetrics,
   ensureEmaGlobalConfig,
   parseSessionTraceTurns,
-  interestAgent,
-  continuityAgent,
+  refreshDiscoveryShelf,
   type DiscoveryCard,
-  type ReadingAgents,
 } from "@prism-shadow/EverMemoryArchive";
-import { prepareReading, nextReading } from "../src/services/reading-plan.js";
+import { openReading, nextReading } from "../src/services/reading-plan.js";
 import { readOfferedPage, readingWindow } from "../src/services/reading.js";
 import { currentOrigin, originRequest, withOrigin } from "../src/services/origin-store.js";
 import { getTrajectory } from "../src/services/trajectory.js";
-import { dispatchWorldIdleWakeupToAgentSession } from "../src/services/world-dispatch.js";
+import { dispatchWorldInputToAgentSession } from "../src/services/world-dispatch.js";
 import { ActorActions } from "../src/services/actor-actions.js";
 import { getAgentStateDir } from "../src/shared.js";
 import { actorTools } from "./actor-tools.js";
@@ -42,26 +40,14 @@ const pin = {
   scope: "local",
   initiative: "outgoing" as const,
   publicShelf: true,
-};
-const event = {
-  targetWorld: pin.world,
-  targetChannelId: pin.channelId,
-  targetScope: pin.scope,
-  initiative: "outgoing" as const,
-  nowMs: later,
-  canPostProactive: true,
-  preview: false,
-  policyReason: "allowed",
-  hoursSinceLastUserMessage: 3,
-  localTimeText: "13:00",
-  dayOfWeek: "Thu",
+  interests: { topics: [], bilibiliEnabled: true },
 };
 const card = (n: number, title: string, author: string): DiscoveryCard => ({
   title,
   author,
-  source: "public",
+  source: "B站",
   fetchedAt: t,
-  url: "https://example.org/" + n,
+  url: "https://www.bilibili.com/video/BV1TEST0012" + n,
   excerpt: "synopsis-" + n,
 });
 const past = card(0, "第一册", "A"),
@@ -71,7 +57,6 @@ const past = card(0, "第一册", "A"),
   other = card(4, "月球", "C");
 const pool = [skip, song, other, sequel];
 const shelf = [past, ...pool];
-const unseen = (urls: string[]) => urls.filter((url) => url !== past.url);
 const save = (dir: string, revision: number, taste = template()) =>
   originRequest(dir, "POST", { id, revision, confirm: true, taste });
 function setup() {
@@ -89,8 +74,12 @@ function opened(dir: string) {
   expect(readOfferedPage(dir, pin, old.cards[0].page!, shelf, t + 1)).toEqual(past);
   old.close(true);
 }
-const plan = (dir: string, agents?: ReadingAgents) =>
-  prepareReading(dir, pin, pool, shelf, later, unseen, agents);
+const stock = (dir: string) => refreshDiscoveryShelf(dir, pin, t, async () => ({
+  source: "bilibili_popular", ok: true, count: shelf.length,
+  items: shelf.map(({ title, url, excerpt, author }, i) => ({
+    id: String(i), source: "bilibili_popular" as const, title, url, summary: excerpt, author,
+  })),
+}));
 
 afterEach(() => {
   closeAllBudgetLedgers();
@@ -127,7 +116,7 @@ describe("one subject over time", () => {
       for (const b of [song, skip, other]) {
         if (a === b) continue;
         const cards = [a, b, ...[song, skip, other].filter((c) => c !== a && c !== b)];
-        const choices = await nextReading(dir, pin, cards, cards, t, unseen, template());
+        const choices = nextReading(dir, pin, cards, t, template());
         expect(choices).toEqual(shortlist(cards, template()));
         expect(choices).toEqual([song, other]);
       }
@@ -136,25 +125,12 @@ describe("one subject over time", () => {
   it("one role cannot revive a skipped page, claim false provenance or make a proposal count as a read", async () => {
     const { dir } = setup();
     opened(dir);
-    const views: unknown[] = [];
-    const p = await plan(dir, {
-      interest: (v) => {
-        views.push(v);
-        return interestAgent(v);
-      },
-      continuity: (v) => {
-        views.push(v);
-        return continuityAgent(v);
-      },
-    });
-    expect(views).toHaveLength(2);
-    expect(JSON.stringify(views)).not.toMatch(/example.org|room|local|reader|音乐|synopsis|第二册/);
-    const cards = p!.take(dir, event, currentOrigin(dir));
+    await stock(dir);
+    const page = openReading(dir, pin, pin.world, pin.channelId, later)!;
+    const { cards } = page;
     expect(cards.map((c) => c.title)).toEqual([song.title, sequel.title]);
     expect(cards[1].relatedBy).toBe("byline");
-    expect(p!.take(dir, event, currentOrigin(dir))).toEqual([]);
-    expect(p!.close(true)).toEqual([song.url, sequel.url]);
-    expect(p!.close(true)).toEqual([]);
+    page.close(true);
     expect(readOfferedPage(dir, pin, cards[1].page!, shelf, later + 1)).toBeUndefined();
     expect(getTrajectory(dir, id, pin, 4, later + 4).weeks.at(-1)?.page).toBe(1);
     const forged = {
@@ -164,50 +140,34 @@ describe("one subject over time", () => {
       page: "ghost",
       relatedBy: "byline" as const,
     };
-    expect(await nextReading(dir, pin, [forged], [forged], later)).toEqual([other]);
+    expect(nextReading(dir, pin, [forged], later)).toEqual([other]);
   });
   it("drops stale or misrouted advice without consuming the prior trail", async () => {
     const { dir } = setup();
     opened(dir);
-    for (const patch of [
-      { targetScope: "other" },
-      { targetWorld: "other" },
-      { targetChannelId: "other" },
-      { preview: true },
-      { canPostProactive: false },
-      { dueSelfSchedule: {} },
-      { pursuits: [{}] },
-    ]) {
-      const p = await plan(dir);
-      expect(p!.take(dir, { ...event, ...patch }, currentOrigin(dir))).toEqual([]);
-      expect(p!.close(true)).toEqual([]);
-    }
-    const otherDir = setup().dir;
-    const p = await plan(dir);
-    expect(p!.take(otherDir, event, currentOrigin(otherDir))).toEqual([]);
-    const stale = await plan(dir, {
-      interest: async (v) => {
-        save(dir, 1, { ...template(), skip: ["音乐"] });
-        return interestAgent(v);
-      },
-    });
-    expect(stale!.take(dir, event, currentOrigin(dir))).toEqual([]);
-    expect(stale!.close(true)).toEqual([]);
-    const updated = await plan(dir);
-    const cards = updated!.take(dir, event, currentOrigin(dir));
-    expect(cards.map((c) => c.title)).toEqual([other.title, sequel.title]);
+    await stock(dir);
+    expect(openReading(dir, pin, "other", pin.channelId, later)).toBeUndefined();
+    expect(openReading(dir, pin, pin.world, "other", later)).toBeUndefined();
+    expect(openReading(dir, { ...pin, publicShelf: false }, pin.world, pin.channelId, later)).toBeUndefined();
+    expect(save(dir, 1, { ...template(), skip: ["音乐"] }).status).toBe(200);
+    const updated = openReading(dir, pin, pin.world, pin.channelId, later)!;
+    const { cards } = updated;
+    expect(cards.map(c => c.title)).toEqual([other.title, sequel.title]);
     expect(cards[1].relatedBy).toBe("byline");
+    for (const patch of [{ scope: "other" }, { world: "other" }, { channelId: "other" }]) {
+      expect(readOfferedPage(dir, { ...pin, ...patch }, cards[0].page!, shelf, later + 1)).toBeUndefined();
+    }
+    expect(readOfferedPage(setup().dir, pin, cards[0].page!, shelf, later + 1)).toBeUndefined();
     expect(save(dir, 2).status).toBe(200);
     expect(readOfferedPage(dir, pin, cards[0].page!, shelf, later + 1)).toBeUndefined();
-    updated!.close(false);
+    updated.close(false);
   });
-  it("two specialists, one existing actor request, zero outward posts, only the actually opened synopsis in trajectory", async () => {
+  it("one inbound task, zero outward posts, only the actually opened synopsis in trajectory", async () => {
     const { dir, root } = setup();
     opened(dir);
-    const reading = await plan(dir);
-    vi.stubGlobal("fetch", async () => {
-      throw Error("no network");
-    });
+    vi.stubGlobal("fetch", async () => { throw Error("no network"); });
+    vi.spyOn(Date, "now").mockReturnValue(later);
+    await stock(dir);
     const cfg = ensureEmaGlobalConfig({ dataRoot: root, personasDir: root });
     cfg.activities = { personas: { [id]: pin } };
     cfg.cognition = { personas: { [id]: { dialogue: "native", memory: "actor" } } };
@@ -219,7 +179,7 @@ describe("one subject over time", () => {
     }));
     const actions = new ActorActions();
     actions.mcpUrl = () => "http://localhost:17001/api/ema/mcp";
-    const actors = { actions, port: () => undefined, ownsClock: () => false,
+    const actors = { actions, port: () => undefined,
       space: () => undefined, status: () => ({ state: "unmanaged" as const }) };
     const request = vi.fn(async (path: string, init: RequestInit) => {
       const url = new URL(path, "http://fixture.invalid");
@@ -231,20 +191,21 @@ describe("one subject over time", () => {
     actions.requestWorld = request;
     const host = vi
       .spyOn(PenguinServerLLMClient.prototype, "runInPersistentSession")
-      .mockImplementation(async (prompt, options) => {
+      .mockImplementation(async (input, options) => {
+        const sessionId = "actor-test";
+        const prompt = typeof input === "string" ? input : await input(sessionId);
         expect(prompt).toContain(song.title);
         expect(prompt).toContain(sequel.title);
-        expect(prompt).not.toContain('<Headline source="public">搞笑段子');
+        expect(prompt).not.toContain(`>${skip.title}</Headline>`);
         expect(prompt).not.toContain("synopsis-");
-        expect(prompt).not.toContain("example.org");
+        expect(prompt).not.toContain("www.bilibili.com");
         expect(prompt).not.toContain("&page=");
-        const sessionId = "actor-test";
         options!.beforeSubmit!(sessionId);
         options!.onSubmitted?.();
         const tools = actorTools(actions, sessionId, prompt);
-        expect(prompt.match(/^choice: \S+ 翻开书架上第 \d+ 条的摘录$/gm)).toHaveLength(2);
-        const second = tools.choice("翻开书架上第 2 条的摘录");
-        expect(tools.choice("翻开书架上第 1 条的摘录")).not.toBe(second);
+        expect(prompt.match(/^choice: \S+ 翻开书架摘录/gm)).toHaveLength(2);
+        const second = tools.choice(/翻开书架摘录.*第二册/);
+        expect(tools.choice(/翻开书架摘录.*音乐现场/)).not.toBe(second);
         expect(request).not.toHaveBeenCalled();
         expect(await tools.act(second)).toEqual({
           stage: "completed", externalData: true, excerptOnly: true,
@@ -252,8 +213,10 @@ describe("one subject over time", () => {
         });
         return { sessionId, createdNewSession: true, text: "", thinking: "", metrics: emptyMetrics(), toolCallsCount: 1 };
       });
-    const result = await dispatchWorldIdleWakeupToAgentSession(id, event, root, {
-      reading,
+    const result = await dispatchWorldInputToAgentSession(id, [{
+      id: "letter", sender: { id: "guest", name: "visitor" }, world: pin.world,
+      partId: pin.channelId, content: "在看什么？", timestamp: later,
+    }], root, {
       provider: "mock",
       modelId: "mock",
       runtime: { dataRoot: root, actors },
@@ -265,8 +228,8 @@ describe("one subject over time", () => {
     );
     expect((await request.mock.results[0].value).item).toEqual(sequel);
     expect(result.replyText).toBe("");
-    expect(result.adapterMessageId).toBeUndefined();
-    expect(reading!.close(true)).toEqual([song.url, sequel.url]);
+    const page = new URL(request.mock.calls[0][0], "http://fixture.invalid").searchParams.get("page")!;
+    expect(readOfferedPage(dir, pin, page, shelf, later + 3)).toBeUndefined();
     expect(getTrajectory(dir, id, pin, 4, later + 5).weeks.at(-1)).toMatchObject({
       page: 2,
       related: 1,

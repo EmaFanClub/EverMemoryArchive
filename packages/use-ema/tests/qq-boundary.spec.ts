@@ -2,6 +2,7 @@ import {WorldProcess} from "../src/world-client.js";
 import {mkdtempDisposableSync} from "node:fs";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
+import {DatabaseSync} from "node:sqlite";
 import {it,expect,vi} from "vitest";
 import {EmaMediaScratchpad,ensureEmaGlobalConfig,loadEmaGlobalConfig,
   updateEmaActivitiesPersonaSection,updateEmaWorldConfig} from "@prism-shadow/EverMemoryArchive";
@@ -12,8 +13,8 @@ import {createPersona} from "../src/module.js";
 import {createCompanionRuntime} from "../src/services/companion-runtime.js";
 import {postOnce,canContact} from "../src/services/qq-delivery.mjs";
 
-// No adapter calls, real HTTP boundary, ledger, actor selection and scheduler.
-it.each([true,false])("uses the pinned actor's actual quiet policy; owned clock=%s", async owned=>{
+// Real HTTP, configuration and ledger. The adapter never leaves this process.
+it("keeps the actor's clock and applies the current QQ policy only to actual deliveries", async ()=>{
   using root=mkdtempDisposableSync(join(tmpdir(),"ema-boundary-"));
   const dataRoot=root.path;
   const actor="reader", channelId="qqbot:group:testroom";
@@ -22,40 +23,48 @@ it.each([true,false])("uses the pinned actor's actual quiet policy; owned clock=
   const cfg=ensureEmaGlobalConfig({dataRoot});
   createPersona({id:actor,name:"Reader",summary:"testing",owner:"Test"},cfg.personasDir,cfg);
   updateEmaWorldConfig(cfg.configPath,w=>{w.bindings={qqbot:actor};w.qqbot={default_persona:actor};});
-  updateEmaActivitiesPersonaSection(cfg.configPath,actor,()=>({
+  const quietHours=(enabled:boolean)=>updateEmaActivitiesPersonaSection(cfg.configPath,actor,()=>({
     world:"qqbot",channel_id:channelId,scope:"private",allow_route_drift:false,
     quiet_policy:{
       mode:"enforce",time_zone:"Asia/Shanghai",
-      quiet_hours_start_minute:owned?0:1410,quiet_hours_end_minute:owned?0:450,
+      quiet_hours_start_minute:enabled?1410:0,quiet_hours_end_minute:enabled?450:0,
       recent_user_grace_minutes:0,daily_proactive_cap:1,
     },
   }));
+  quietHours(true);
+  // A due row from an old installation remains inspectable, but cannot start a clock.
+  {
+    using db=new DatabaseSync(join(cfg.personasDir,actor,"activities.sqlite"));
+    db.prepare(`CREATE TABLE self_schedules AS SELECT
+      'past' id, ? persona_id, 'qqbot' world, ? channel_id, 'private' scope, 'commitment' kind,
+      ? fire_at_ms, 'old note' note, 1 cancel_on_user_reply, 'pending' status, ? created_at_ms, ? updated_at_ms`)
+      .run(actor,channelId,time-1000,time-2000,time-2000);
+  }
   const hub=new WorldProcess();
   const postPath="/world/qqbot/actions/message.post";
-  let posts=0;
+  const acknowledgements=[undefined,"  ","fixture-ack"];
   hub.router.serve(postPath,ctx=>{
-    posts++;
-    return {ok:true,channelId:(ctx.body as {channelId:string}).channelId,result:{id:"fixture-ack"}};
+    return {ok:true,channelId:(ctx.body as {channelId:string}).channelId,result:{id:acknowledgements.shift()}};
   });
   const mediaScratchpad=new EmaMediaScratchpad({dir:join(dataRoot,"scratchpad")});
-  let claimed=owned;
+  const snapshot={state:"online" as const,activity:"reading",attention:"ready",nextAt:time/1000+180};
+  const actors={port:()=>undefined,space:()=>undefined,
+    status:(id:string)=>id===actor?snapshot:{state:"unmanaged" as const}};
+  const timers=vi.getTimerCount();
   const runtime=createCompanionRuntime({dataRoot,emaConfig:loadEmaGlobalConfig(cfg.configPath),
-    worldClient:hub,actors:{ownsClock:id=>claimed&&id===actor,
-      port:()=>undefined,space:()=>undefined,status:()=>({state:"unmanaged"})},
-    mediaScratchpad});
+    worldClient:hub,actors,mediaScratchpad});
   try {
     runtime.start();
-    const scheduler=runtime.activitySchedulers.get(actor)!;
-    const snapshot={state:"online" as const, activity:"reading", attention:"ready", nextAt:time/1000+180};
-    registerHubCognitiveRoutes(hub,{companion:runtime,senses:{} as SenseRuntime,
-      actors:{status:id=>owned&&id===actor?snapshot:{state:"unmanaged"}}});
+    registerHubCognitiveRoutes(hub,{companion:runtime,senses:{} as SenseRuntime,actors});
     const response=await hub.router.app.request("/world/activity/status?persona="+actor);
-    expect(response.status).toBe(200);
-    const {status}=await response.json() as {status:{actor?:unknown}};
-    expect(status.actor).toEqual(owned?snapshot:undefined);
-    expect(posts).toBe(0);
-    expect(scheduler.getStatus().timerActive).toBe(!owned);
-    if(owned)expect(await scheduler.runTick({dryRun:false})).toMatchObject({skipped:true,reason:"actor_owned"});
+    expect(await response.json()).toEqual({ok:true,personaId:actor,status:snapshot});
+    const archive="/world/schedule?persona="+actor;
+    expect(await (await hub.router.app.request(archive)).json()).toMatchObject({
+      schedules:[{id:"past",status:"pending",note:"old note"}],
+    });
+    expect((await hub.router.app.request(archive,{method:"POST"})).status).toBe(405);
+    expect(vi.getTimerCount()).toBe(timers);
+    expect(runtime.deliveryStores.size).toBe(0);
     const app=createUseEmaRoutes({worldClient:hub,checkProactiveOutboundBrake:runtime.checkProactiveOutboundBrake});
     const results:string[]=[];
     const send=async(body:object)=>{
@@ -68,22 +77,20 @@ it.each([true,false])("uses the pinned actor's actual quiet policy; owned clock=
     const now=time/1000;
     expect(canContact(now,"unknown",0,true)).toBe(true);
     const attempt=()=>postOnce({channel:channelId,pin:"pin"},{pin:"pin",anytime:true},"一起聊天吗？",now,now,send);
-    expect(await attempt()).toEqual(owned?{status:"sent",id:"fixture-ack"}:{status:"cancelled"});
+    expect(await attempt()).toEqual({status:"cancelled"});
+    expect(acknowledgements).toHaveLength(3);
+    quietHours(false);
+    const store=runtime.deliveryStores.get(actor)!;
+    expect(await attempt()).toEqual({status:"uncertain"});
+    expect(await attempt()).toEqual({status:"uncertain"});
+    expect(store.listRecentProactiveDeliveries()).toEqual([]);
+    expect(await attempt()).toEqual({status:"sent",id:"fixture-ack"});
     expect(await attempt()).toEqual({status:"cancelled"});
     await send({channelId:channelId+"other",proactive:true,content:"test"});
-    const quiet="quiet_policy_blocked:quiet_hours";
-    const attempts=owned?["ok","quiet_policy_blocked:daily_cap_reached:1/1"]:[quiet,quiet];
-    expect(results).toEqual([...attempts,"quiet_policy_blocked:route_mismatch"]);
-    expect(posts).toBe(owned?1:0);
-    expect(scheduler.getStatus().timerActive).toBe(!owned);
-    if (!owned) {
-      const dispose=vi.spyOn(scheduler,"dispose");
-      claimed=true;
-      const delivery=runtime.getOrCreateActivityScheduler(actor,cfg,{startTimer:true})!;
-      expect(delivery).not.toBe(scheduler);
-      expect(dispose).toHaveBeenCalledOnce();
-      expect(delivery.deliveryOnly).toBe(true);
-      expect(delivery.getStatus().timerActive).toBe(false);
-    }
-  } finally { runtime.dispose();mediaScratchpad.dispose();vi.useRealTimers(); }
+    expect(results).toEqual(["quiet_policy_blocked:quiet_hours","ok","ok","ok",
+      "quiet_policy_blocked:daily_cap_reached:1/1","quiet_policy_blocked:route_mismatch"]);
+    expect(store.listRecentProactiveDeliveries()).toMatchObject([{channelId,adapterMessageId:"fixture-ack"}]);
+    expect(vi.getTimerCount()).toBe(timers);
+  } finally { await runtime.dispose();mediaScratchpad.dispose();vi.useRealTimers(); }
+  expect(runtime.deliveryStores.size).toBe(0);
 });

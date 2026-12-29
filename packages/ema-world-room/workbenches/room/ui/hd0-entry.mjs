@@ -12,7 +12,7 @@ const $ = q=>document.querySelector(q);
 const label = mount.actor?.name || "EMA";
 document.documentElement.dataset.label = label;
 document.documentElement.dataset.resident = mount.actor?.id || "";
-$("header .id small").textContent = mount.actor ? (mount.actor.share ? "前台房间 · 对话与动作" : "前台房间 · 工坊文字对话") : "前台房间 · 未连接对话";
+$("header .id small").textContent = mount.actor ? (mount.actor.share ? "前台房间 · 对话与动作" : "前台房间 · 文字对话") : "前台房间 · 未连接对话";
 $("#tag b").textContent = label;
 $("#room").setAttribute("aria-label","房间，WASD 移动，Enter 对话");
 $("#restart").textContent = "回到起点";
@@ -46,8 +46,8 @@ const pending = new Set();
 async function api(name,data,signal,onMotion) {
   if (name==="reality") return {available:false};
   const live = ()=>!signal?.aborted && !document.hidden && window.frameElement?.isConnected;
-  if (name==="studio-receipt" && mount.actor?.share && pending.has(data.id) && live())
-    return mount.actor.status(data.id,signal);
+  if (name==="studio-receipt")
+    return pending.has(data.id) && live() ? mount.actor.status(data.id,signal) : {ok:false,reason:"uncertain"};
   if (name!=="studio-chat" || data.confirm!==true || !mount.actor || !data.id ||
       pending.has(data.id) || !live()) return {ok:false,reason:"unavailable"};
   pending.add(data.id);

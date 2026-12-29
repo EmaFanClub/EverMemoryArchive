@@ -61,7 +61,7 @@ it("a stale explicit QQ binding cannot put a group message in the default actor'
   });
   expect(await send("stale-override", "deleted-actor")).toBeNull();
   expect(runtime.inputBatcher.peekPending()).toEqual([]);
-  expect(runtime.channelLastPersona.size).toBe(0);
+  expect(runtime.inputBatcher.latestRecipient("qqbot", "qqbot:group:room-b")).toBeUndefined();
   expect(await send("empty", " ")).toMatchObject({ personaId: "default-actor" });
   expect(await send("absent")).toMatchObject({ personaId: "default-actor" });
   expect(await send("override", "group-actor")).toMatchObject({ personaId: "group-actor" });

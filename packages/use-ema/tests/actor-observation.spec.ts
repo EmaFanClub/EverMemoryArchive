@@ -27,7 +27,7 @@ import { runForeground, runObservation } from "../src/services/actor-runner.js";
 import { memoryReader, MemoryReaders } from "../src/services/memory-reader.js";
 import { localMemory, noMemory, withReaders } from "../src/services/session-memory.js";
 import { assembleActorTurn, resolveActorContext } from "../src/services/actor-context.js";
-import { dispatchWorldIdleWakeupToAgentSession, dispatchWorldInputToAgentSession, receivedMessage } from "../src/services/world-dispatch.js";
+import { dispatchWorldInputToAgentSession, receivedMessage } from "../src/services/world-dispatch.js";
 import { chatStore, enqueueCompanionTurn, getPersonaChatState, prepareWorldDelivery, resetPersonaChatState } from "../src/services/chat-session.js";
 
 vi.mock("@prismshadow/penguin-core", async original=>({
@@ -74,7 +74,7 @@ function fixture(missing = false, at = new Date().toISOString()) {
   const actions=new ActorActions(), act=vi.fn(async (_key:string)=>({stage:"completed"}));
   const state=join(home,"state");
   const readers=new MemoryReaders(), memory=withReaders(readers);
-  const actors={actions,memory:()=>memory,port:()=>undefined, ownsClock:()=>true,space:()=>home,
+  const actors={actions,memory:()=>memory,port:()=>undefined,space:()=>home,
     status:()=>({state:"online" as "online"|"paused"}),
     snapshot:(binding:ActorBinding,now:number)=>({recorded:readEpisodes(state,binding,now),body:control.body})};
   const policies:string[]=[], approvals:string[]=[];
@@ -277,7 +277,9 @@ it.each(["archive","disconnect","partial","lost","other","blocked","beforeSend",
   expect(pending).toBe(retry);
   expect(beforeAcceptance).toEqual([]);
   expect(firstStages).toEqual(fault==="reject"?[]:confirmed
-    ? ["submitted","posted",...(fault==="archive"?["returned"]:[])] : uncertain?["submitted","uncertain"]:["submitted"]);
+    ? ["submitted","handoff","posted",...(fault==="archive"?["returned"]:[])]
+    : uncertain ? ["submitted","handoff","uncertain"]
+    : fault==="blocked" || fault==="beforeSend" ? ["submitted","handoff","refused"] : ["submitted"]);
   expect(observed.includes("posted")).toBe(confirmed);
   expect(q.hasUnanswered(world,channel)).toBe(false);
   // A transport loss preserves the confirmed exchange; an explicit reset wins over it.
@@ -1547,34 +1549,6 @@ it("ignores shell and MCP-shaped SSE receipts even with a current destination",a
   f.expectNoDelivery();
 });
 
-it("keeps the Actor handle but never reuses a destination or grants a preview or silent wake a post",async()=>{
-  const f=fixture(), text="来一起看星星吗？";
-  const wake=(canPostProactive:boolean,preview:boolean)=>dispatchWorldIdleWakeupToAgentSession(id,{
-    nowMs:Date.now(),localTimeText:"19:00",dayOfWeek:"Monday",targetWorld:world,targetChannelId:channel,
-    targetScope:"friends",hoursSinceLastUserMessage:2,canPostProactive,policyReason:"test",preview,
-  },f.dir,f.options);
-  const {actorSessionId}=await f.inbound("elsewhere");
-  const old=f.tools().to;
-  expect(old).toBeTruthy();
-  const stale=async()=>{await expect(f.tools().post(["旧对象"],old)).rejects.toThrow("No matching")};
-  for(const [allowed,preview] of [[false,false],[true,true]]){
-    f.control.accepted=stale;
-    const wakeup=await wake(allowed,preview);
-    expect(wakeup.adapterMessageId).toBeUndefined();
-    expect(wakeup).toMatchObject({replyText:"",messagePreview:"",summary:""});
-    expect(f.tasks.at(-1)!.text).not.toMatch(/^to: [\w-]+$/m);
-  }
-  f.control.accepted=async()=>{
-    expect(f.tools().to).not.toBe(old);
-    await stale();
-    await f.tools().post([text]);
-  };
-  expect(await wake(true,false)).toMatchObject({actorSessionId,adapterMessageId:"ack-1",messagePreview:text,replyText:text,summary:text});
-  expect(f.tasks.map(t=>t.session)).toEqual(["live","live","live","live"]);
-  expect(f.sent).toMatchObject([{channelId:channel,message:text,proactive:true}]);
-  expect(f.chat().messages.slice(3)).toMatchObject([{channel:"elsewhere",role:"user"},{channel,role:"companion",text}]);
-});
-
 it("speaks during a Room visit only through its live post, not from the final thought",async()=>{
   const f=fixture(), line="这边坐。";
   const visit=()=>runObservation(f.owner,{act:f.act,event:"presence",contact:"room",offers:[]});
@@ -1621,11 +1595,21 @@ it("keeps a local visitor and a device recipient distinct in the same observatio
   f.expectNoDelivery();
 });
 
-it("queues one permitted device message only through post and waits for device confirmation",async()=>{
+it("keeps the Actor handle, not an old recipient, and waits for device confirmation",async()=>{
   const f=fixture(), text="开窗看看月亮吧。";
+  const {actorSessionId}=await f.inbound("elsewhere");
+  const old=f.tools().to;
+  expect(old).toBeTruthy();
+  const stale=async()=>{await expect(f.tools().post(["旧对象"],old)).rejects.toThrow("No matching");};
+  f.control.accepted=stale;
+  expect((await f.alone()).speech).toBe("");
+  expect(f.tools().to).toBeUndefined();
+
   const receipt=prepareWorldDelivery(f.owner.role,{world,channel});
   f.control.accepted=async()=>{
     const t=f.tools();
+    expect(t.to).not.toBe(old);
+    await stale();
     await expect(t.act("qq.phone")).rejects.toThrow("No matching");
     await expect(t.post([text],"qq.phone")).rejects.toThrow("No matching");
     expect(await t.post([text,text])).toMatchObject({stage:"rejected"});
@@ -1633,9 +1617,13 @@ it("queues one permitted device message only through post and waits for device c
   };
   expect(await f.tick()).not.toHaveProperty("postAttempted");
   expect(f.devicePost).toHaveBeenCalledExactlyOnceWith("手机",text);
-  f.expectNoDelivery();
+  expect(f.tasks.map(t=>t.session)).toEqual(["live","live","live"]);
+  expect(f.chat().actorSession?.id).toBe(actorSessionId);
+  expect(f.sent).toEqual([]);
+  expect(f.act).not.toHaveBeenCalled();
+  expect(f.chat().messages.slice(3)).toMatchObject([{role:"user",channel:"elsewhere"}]);
   receipt(true,Date.now(),"delivered",text);
-  expect(f.chat().messages.slice(3)).toMatchObject([{role:"companion",world,channel,text}]);
+  expect(f.chat().messages.slice(4)).toMatchObject([{role:"companion",world,channel,text}]);
 });
 
 it.each(["好，我听着呢。",""])("delivers a scoped Room movement independently of the spoken line: %s",async line=>{

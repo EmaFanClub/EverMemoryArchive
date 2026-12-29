@@ -24,7 +24,7 @@ const key = (...parts: string[]) =>
   createHash("sha256").update(JSON.stringify(parts)).digest("hex");
 export const readingRoute = (pin: Route) => key(pin.world, pin.channelId, pin.scope);
 const pageId = (card: DiscoveryCard) => key(card.source, card.url, card.title, card.excerpt);
-const enabled = (pin: Shelf) =>
+export const readingEnabled = (pin: Shelf) =>
   pin.initiative === "outgoing" && pin.publicShelf && !!pin.scope?.trim();
 const file = (dir: string) => join(dir, "reading.sqlite");
 
@@ -74,9 +74,8 @@ export function readingLeads(
   pin: Shelf,
   allowed: DiscoveryCard[],
   now: number,
-  unseen: (urls: string[]) => string[],
 ): Choice[] {
-  if (!enabled(pin)) return [];
+  if (!readingEnabled(pin)) return [];
   if (!existsSync(file(dir))) return [];
   let db: DatabaseSync | undefined;
   try {
@@ -89,15 +88,11 @@ export function readingLeads(
     if (!last || last.offered || Number(last.at) > now - 2 * hour) return [];
     const card = allowed.find((c) => pageId(c) === last.item && c.excerpt);
     if (!card) return [];
-    // Prefer a genuinely different, unseen work in the same publication.
+    // Prefer a different work in the same publication.
     // Public labels are just a trail to try, never a learned preference.
-    const other = allowed.filter(
-      (c) => c.source === card.source && c.url !== card.url && c.excerpt,
-    );
-    const eligible = new Set(unseen(other.map((c) => c.url)));
-    const candidates = other.filter((c) => eligible.has(c.url));
     const leads: Choice[] = [];
-    for (const candidate of candidates) {
+    for (const candidate of allowed) {
+      if (candidate.source !== card.source || candidate.url === card.url || !candidate.excerpt) continue;
       const link =
         card.author && candidate.author === card.author
           ? "byline"
@@ -149,7 +144,7 @@ export function readingWindow(
   originRevision?: number,
 ) {
   const route = readingRoute(pin);
-  const cards = (enabled(pin) ? items : []).slice(0, 2).map(({ prior, ...card }) => {
+  const cards = (readingEnabled(pin) ? items : []).slice(0, 2).map(({ prior, ...card }) => {
     if (!card.excerpt) return card;
     const page = randomBytes(12).toString("hex");
     active.set(page, {
@@ -186,7 +181,7 @@ export function readOfferedPage(
   const offer = active.get(page);
   if (
     !offer ||
-    !enabled(pin) ||
+    !readingEnabled(pin) ||
     offer.route !== readingRoute(pin) ||
     offer.dir !== dir ||
     (offer.originRevision !== undefined && currentOrigin(dir)?.revision !== offer.originRevision) ||
@@ -207,7 +202,7 @@ export function readOfferedPage(
 // headline text into the incoming message, and cannot create exploration events.
 const recalls = new Map<string, { dir: string; route: string; start: number }>();
 function recent(dir: string, pin: Shelf, now: number) {
-  if (!enabled(pin) || !existsSync(file(dir))) return [];
+  if (!readingEnabled(pin) || !existsSync(file(dir))) return [];
   let db: DatabaseSync | undefined;
   try {
     db = new DatabaseSync(file(dir), { readOnly: true });
@@ -248,7 +243,7 @@ export function recalledPages(
     !ticket ||
     ticket.dir !== dir ||
     ticket.route !== readingRoute(pin) ||
-    !enabled(pin) ||
+    !readingEnabled(pin) ||
     now < ticket.start ||
     now - ticket.start > 10 * 60_000
   )

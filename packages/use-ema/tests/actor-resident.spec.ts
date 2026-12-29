@@ -59,6 +59,8 @@ it("only an explicit Studio start enrols a published profile, and retry uses the
   mkdirSync(role, { recursive: true });
   const instance = crypto.randomUUID(), owner = join(dirname(cfg.configPath), "actors", id, "owner.json");
   write(join(role, ".creation.json"), { registered:true, instance, syncResult:{ personaId:id } });
+  // A delivery store is not an actor archive or a claim to the clock.
+  new DatabaseSync(join(role, "activities.sqlite")).close();
   const status = () => studioActorSetting(cfg, host, "/persona/activity", "GET", { id }, null);
   const change = (revision: string, enabled: boolean) => studioActorSetting(cfg, host, "/persona/activity",
     "POST", {}, { id, revision, confirm:true, enabled });
@@ -78,6 +80,44 @@ it("only an explicit Studio start enrols a published profile, and retry uses the
   expect(await change(restarted.revision, false)).toMatchObject({ body:{ stage:"paused" } });
   expect(await change(paused.revision, true)).toMatchObject({ status:409, body:{ stage:"stale" } });
   expect((await status()).body).toMatchObject({ state:"paused" });
+});
+
+it.each([false, true])("failed starts preserve the prior enabled=%s intent across reload", async enabled => {
+  const { owner, instance, open, closeScene } = await fixture();
+  write(owner, { instance, resident, enabled });
+  openRoom.mockRejectedValueOnce(Error("listen failed"));
+  expect(await host.setEnabled(id, true)).toMatchObject({ state: "offline", reason: "disconnected" });
+  expect(closeScene).toHaveBeenCalledOnce();
+  expect(JSON.parse(readFileSync(owner, "utf8")).enabled).toBe(enabled);
+  await host.dispose();
+  host = new ActorHost(root, ensureEmaGlobalConfig({ dataRoot: root }), open);
+  host.restore();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(host.status(id).state).toBe(enabled ? "online" : "paused");
+  expect(open).toHaveBeenCalledTimes(enabled ? 2 : 1);
+});
+
+it.each(["pause", "newer", "replace"])("failed resume cannot undo a concurrent %s", async change => {
+  const { owner, instance, role } = await fixture();
+  write(owner, { instance, resident, enabled: false });
+  const room = Promise.withResolvers<() => void>();
+  openRoom.mockReturnValueOnce(room.promise);
+  const resume = host.setEnabled(id, true);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(openRoom).toHaveBeenCalledOnce();
+  const pending = JSON.parse(readFileSync(owner, "utf8"));
+  const pause = change === "pause" ? host.setEnabled(id, false) : undefined;
+  if (change === "newer") write(owner, { ...pending, version: crypto.randomUUID() });
+  if (change === "replace") {
+    const next = crypto.randomUUID();
+    write(join(role, ".creation.json"), { registered: true, instance: next, syncResult: { personaId: id } });
+    write(owner, { ...pending, instance: next });
+  }
+  const current = readFileSync(owner);
+  room.reject(Error("listen failed"));
+  await Promise.all([resume, pause]);
+  expect(readFileSync(owner)).toEqual(current);
+  expect(host.status(id).state).toBe(change === "pause" ? "paused" : "offline");
 });
 
 it("drains Room on pause and retires the handle only when the resident loses its owner", async () => {

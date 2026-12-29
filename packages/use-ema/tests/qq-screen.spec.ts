@@ -51,7 +51,7 @@ async function managed(sleep=false){
   let current:ActorPort|undefined=actor;
   const replace=(port?:ActorPort)=>{current=port;};
   const actors={status:()=>({state:"online" as const}), space:()=>root,
-    port:(name:string)=>name===id?current:undefined, ownsClock:()=>true};
+    port:(name:string)=>name===id?current:undefined};
   const access=responseAccess(()=>({personaId:id,latestCfg:cfg}),dir,actors);
   const peer:EmaInput={id:"fake-input",world:"qqbot",partId:channel,
     sender:{id:"official",name:"Fixture"},content:"花开了吗？",timestamp:Date.now()};

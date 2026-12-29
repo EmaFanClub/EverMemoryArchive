@@ -14,7 +14,7 @@ const series = {
   initiative: {
     name: "主动联系",
     unit: "次",
-    help: "按绑定会话的主动发出记录计数。安排到点不代表已发送，发送也不代表对方读过。",
+    help: "按主动发出的次数统计，同一轮发出多条只算一次。发出不代表对方已读。",
     color: "#a5b5ff",
     glyph: "M21 3 3 10l8 3 3 8z M11 13 21 3",
   },
@@ -63,7 +63,7 @@ const labels: Record<string, string> = {
   idle: "空闲时醒来",
   thought: "想起一件事",
   commitment: "约定提醒",
-  self_activity: "自己的安排",
+  self_activity: "自主活动",
   other: "日常行动",
   page: "翻开公开摘要",
   browse: "浏览内容",
@@ -76,20 +76,15 @@ const labels: Record<string, string> = {
   save: "收藏表情",
   memory: "查找记忆",
   memo: "处理备忘",
-  plan: "安排时间",
+  plan: "尝试安排时间",
   post: "发送消息",
   act: "选择现场行动",
   recall: "回忆经历",
 };
-const outputs: Record<string, string> = {
+const outputs: Record<TrailEvent["result"], string> = {
   posted: "有发出记录",
   quiet: "未见发出记录",
   failed: "本次中断",
-  superseded: "因新消息让位",
-  cancelled: "已取消",
-  pending: "还在等待",
-  fired: "安排已触发",
-  expired: "已过期",
   recorded: "有记录",
 };
 function group(e: TrailEvent) {
@@ -109,9 +104,8 @@ function delta(i: number, m: Metric) {
   if (!p || !first || p.from < first || data!.warnings.length) {
     const days = w.days.filter((d) => d[m] > 0).length;
     if (m === "explore") return "有探索记录 " + days + " 天";
-    if (m === "initiative") return "因新消息让位 " + w.changed + " 次";
-    if (m === "memory") return "分布在 " + days + " 天";
-    return "收到来信 " + w.inboundDays + " 天";
+    if (m === "together") return "收到来信 " + w.inboundDays + " 天";
+    return "分布在 " + days + " 天";
   }
   const x = w.totals[m] - p.totals[m];
   return (
@@ -161,7 +155,7 @@ function insight(w: Week, m: Metric) {
     ];
   if (m === "initiative")
     return [
-      "主动发出 " + w.totals.initiative + " 次 · " + w.changed + " 个安排因来信让位",
+      "主动发出 " + w.totals.initiative + " 次",
       "其中 " +
         w.withInbound +
         " 次在一小时内、下次主动联系之前出现了新消息。只能确认先后，不能确定是回复。",
@@ -173,23 +167,17 @@ function insight(w: Week, m: Metric) {
     ];
   return [
     "有来信 " + w.inboundDays + " 天 · 有发出记录 " + w.actorDays + " 天",
-    "其中 " +
-      w.totals.together +
-      " 天两边都有消息。另有 " +
-      w.changed +
-      " 个原安排因为来了新消息而让位。",
+    "其中 " + w.totals.together + " 天双方在同一会话里都有消息。",
   ];
 }
 function eventTitle(e: TrailEvent) {
-  if (e.result === "superseded") return "来了新消息，原安排让位";
   if (e.kind === "archive") return "这天归档了 " + e.count + " 段经历";
   if (e.kind === "chat") return "收到 " + e.received + " 条消息";
-  if (e.kind === "commitment" && e.result === "posted") return "到了约定时间，主动联系";
   if (e.via === "byline") return "又翻开了同署名的另一条";
   if (e.via === "section") return "顺着同一分区看了另一条";
   if (e.via === "revisit") return "重新翻开了上次的摘要";
   if (e.previous) return "再次" + labels[e.kind];
-  if (e.kind === "idle" && e.result === "posted") return "空闲时主动联系";
+  if (e.result === "posted" && group(e) === "initiative") return "主动联系";
   return labels[e.kind] || "一次行动";
 }
 function steps(e: TrailEvent) {
@@ -212,8 +200,6 @@ function steps(e: TrailEvent) {
     );
   else if (e.previous)
     add(e.previous, "此前有过同一项探索", "仅按相同搜索词或内容标识连接，不展示原词。");
-  if (e.planned)
-    add(e.planned, "定下安排", e.due ? "原定 " + date(e.due) + " " + clock(e.due) : "");
   if (e.started)
     add(e.started, e.kind === "chat" ? "新消息进入这一轮" : labels[e.kind] || "行动开始");
   if (e.shown || e.reaction)
@@ -230,25 +216,14 @@ function steps(e: TrailEvent) {
       labels[a.name] || "调用其他能力",
       a.blocked ? "请求被阻止，未执行" : "有调用记录，不能单凭调用判断是否成功。",
     );
-  const note = e.receipt
-    ? "有平台回执标识，不代表已读。"
-    : e.result === "superseded"
-      ? "原安排因会话里有新消息而停止，未按原计划继续。"
-      : e.result === "posted"
-        ? "有发出记录，没有据此判断对方是否已读。"
-        : e.result === "fired"
-          ? "有到点记录，未找到同一安排的发出记录。"
-          : e.kind === "archive"
-            ? "这里只汇总归档数量，不展示原文。"
-            : e.kind === "dialogue"
-              ? "只表示同一天里两边均有消息。"
-              : group(e) === "explore"
-                ? e.kind === "page"
-                  ? "从当时可选的标题中主动翻开了一条。只确认取到了公开摘要，不代表读过全文、看过视频或喜欢它。"
-                  : "来自空闲探索记录。不包含手动测试和用户交来的媒体。"
-                : e.result === "quiet"
-                  ? "没有确认发出消息，不代表这一轮什么也没做。"
-                  : "";
+  let note = "";
+  if (e.receipt) note = "有平台回执标识，不代表已读。";
+  else if (e.result === "posted") note = "有发出记录，不代表已读。";
+  else if (e.result === "quiet") note = "没有确认发出消息，不代表这一轮什么也没做。";
+  else if (e.kind === "archive") note = "这里只汇总归档数量，不展示原文。";
+  else if (e.kind === "dialogue") note = "只表示同一天里两边均有消息。";
+  else if (e.kind === "page") note = "主动翻开了公开摘要，不代表读过全文、看过视频或喜欢它。";
+  else if (group(e) === "explore") note = "来自空闲探索记录。不包含手动测试和用户交来的媒体。";
   add(
     e.kind === "dialogue" ? undefined : e.at,
     (e.result === "recorded" ? eventTitle(e) : outputs[e.result]) +
@@ -263,8 +238,6 @@ function steps(e: TrailEvent) {
         Math.max(1, Math.round((e.later - e.at) / 60000)) +
         " 分钟。不能仅凭时间判断是否回应了这次联系。",
     );
-  if (!e.started && group(e) === "initiative")
-    add(undefined, "仅有历史记录", "早期未记录的执行步骤不做推测。");
   return '<ol class="trail-chain">' + lines.join("") + "</ol>";
 }
 function row(e: TrailEvent) {
@@ -288,7 +261,6 @@ function exportWeekly() {
       "开始日期",
       "截至日期",
       ...metrics.map((m) => series[m].name),
-      "因来信让位",
       "随后一小时有来信",
       "跨日重访次数",
       "记录覆盖",
@@ -297,7 +269,6 @@ function exportWeekly() {
       new Date(w.from).toLocaleDateString("sv-SE"),
       new Date(w.to).toLocaleDateString("sv-SE"),
       ...metrics.map((m) => (has(w, m) ? w.totals[m] : "")),
-      w.changed,
       w.withInbound,
       w.returned,
       metrics.every((m) => has(w, m) && w.from >= data!.first[m]) && !data!.warnings.length
@@ -346,7 +317,7 @@ function draw(focus?: string) {
   const [head, why] = insight(w, metric);
   const controls = [
     ["all", "全部"],
-    ["initiative", "主动与安排"],
+    ["initiative", "主动活动"],
     ["explore", "探索"],
     ["together", "交流"],
     ["memory", "记忆"],
@@ -370,7 +341,7 @@ function draw(focus?: string) {
  ${events.length > limit ? '<button class="trail-more" data-trail="more">再看 10 条</button>' : ""}
  ${w.omitted ? "<p>每周展示最近 240 条行动，周统计仍包含更早记录。</p>" : ""}
  <details class="trail-help"><summary>这些足迹是怎样记录的？</summary><p>卡片内的七条短柱从左到右对应这一段的七天；记录足够时会显示与前七天的差值。点开一条行动可以看前后经过。新记录只保留行动类型、次数、时间和结果，不记录原话、内心独白、工具参数和身份标识。详细步骤最多保留 90 天或最近 6,000 轮，早期记录不会补写。</p>
- <p>探索与归档按角色统计，交流与主动联系${data.pinned ? "来自绑定会话" : "目前仅参考控制台对话"}。统计只覆盖仍有记录的日期，缺少历史或变更会话会影响比较。双向天数不等于亲密度。</p></details>`;
+ <p>探索与归档按角色统计，交流与主动联系${data.pinned ? "来自绑定会话" : "目前仅参考工坊对话"}。统计只覆盖仍有记录的日期，缺少历史或变更会话会影响比较。双向天数不等于亲密度。</p></details>`;
   if (focus)
     el.querySelector<HTMLElement>('[data-trail="' + focus + '"]')?.focus({ preventScroll: true });
 }

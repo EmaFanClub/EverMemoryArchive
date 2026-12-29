@@ -12,9 +12,9 @@ it("routes attachments and acknowledgements by World without rewriting message I
   const one = input("one"), two = input("two");
   const media = [{ kind: "image", url: "image:two" }] as const;
   try {
-    queue.push(one);
+    expect(queue.push(one)).toBe(true);
     queue.push(two);
-    queue.push({ ...one, partId: "elsewhere" }); // already received by this World
+    expect(queue.push({ ...one, partId: "elsewhere" })).toBe(false); // same World
     expect(queue.peekPending({ world: "two", partId: "room", limit: 1 }))
       .toMatchObject([{ world: "two", id: two.id }]);
     expect(queue.attachToPending(two.id, media)).toBe(false);
@@ -31,6 +31,138 @@ it("routes attachments and acknowledgements by World without rewriting message I
     expect(queue.attachToPending(one.id, media)).toBe(false); // even with only one pending
     expect(await queue.flush()).toMatchObject([one]);
   } finally { queue.dispose(); }
+});
+
+it("hands off B while A is busy, keeping A's follow-ups together and open to late media", async () => {
+  const queue = new SimpleEmaInputBatcher({ deferredAck: true, attention: {
+    classify: m => ({ actor: m.partId, mode: "prompt", basis: "direct" }), record() {},
+  } });
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const seen: string[] = [];
+  const a = { ...input("one"), partId: "A" }, b = { ...a, id: "other", partId: "B" };
+  try {
+    queue.onBatch(async batch => {
+      seen.push(batch.map(m => m.id).join("+"));
+      if (batch[0].id === a.id) await gate;
+      seen.push("done " + queue.recipient(batch));
+    });
+    queue.push(a);
+    const first = queue.flush();
+    const next = { ...a, id: "next" };
+    queue.push(next);
+    queue.push(b);
+    expect(await queue.flush()).toMatchObject([b]);
+    expect(seen).toEqual([a.id, "other", "done B"]);
+    expect(queue.hasUnanswered("one", "B")).toBe(false);
+    expect(queue.hasUnanswered("one", "A")).toBe(true);
+    const media = [{ kind: "image", url: "image:A" }] as const;
+    expect(queue.attachToPending(next, media)).toBe(true);
+    queue.push({ ...a, id: "last" });
+    release();
+    expect(await first).toMatchObject([a, { ...next, attachments: media }, { id: "last" }]);
+    expect(seen.slice(-3)).toEqual(["done A", "next+last", "done A"]);
+  } finally { release(); queue.dispose(); }
+});
+
+it.each(["handoff", "posted", "uncertain"] as const)("persists %s before the listener returns, only for the exact batch", async stage => {
+  const db = new DatabaseSync(":memory:");
+  const events: string[] = [];
+  const queue = new SimpleEmaInputBatcher({ db, deferredAck: true, attention: {
+    classify: () => ({ actor: "a", mode: "prompt", basis: "direct" }), record(e) { events.push(e.stage); },
+  } });
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const status = () => db.prepare("SELECT status FROM input_queue").get()?.status;
+  try {
+    let before: unknown;
+    queue.onBatch(async batch => {
+      if (stage === "handoff") expect(() => queue.note([...batch], stage)).toThrow();
+      else queue.note([...batch], stage);
+      before = status();
+      queue.note(batch, "handoff");
+      if (stage !== "handoff") {
+        queue.note(batch, stage);
+        queue.note(batch, "refused"); // a later rejection cannot undo the first send
+      }
+      await gate;
+    });
+    queue.push(input("one"));
+    const flight = queue.flush();
+    expect(before).toBe("batched");
+    expect(status()).toBe(stage === "handoff" ? "handoff" : "completed");
+    expect(queue.hasUnanswered("one", "room")).toBe(stage === "handoff");
+    expect(events).toEqual(stage === "posted" ? ["queued", "batched", "posted"] : ["queued", "batched"]);
+    const reopened = new SimpleEmaInputBatcher({ db });
+    try {
+      expect(status()).toBe("completed");
+      expect(await reopened.flush()).toEqual([]);
+    } finally { reopened.dispose(); }
+    release();
+    await flight;
+  } finally { release(); queue.dispose(); db.close(); }
+});
+
+it.each(["full", "reopened"])("blocks POST if the whole batch cannot be claimed: %s", async failure => {
+  const db = new DatabaseSync(":memory:");
+  const queue = new SimpleEmaInputBatcher({ db, deferredAck: true, attention: {
+    classify: () => ({ actor: "a", mode: "prompt", basis: "direct" }), record() {},
+  } });
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  const send = vi.fn();
+  try {
+    if (failure === "full") db.exec(`CREATE TRIGGER fail BEFORE UPDATE ON input_queue
+      WHEN NEW.status='handoff' AND NEW.id='last' BEGIN SELECT RAISE(ABORT,'full'); END`);
+    queue.onBatch(batch => {
+      if (failure === "reopened" && !log.mock.calls.length) new SimpleEmaInputBatcher({ db }).dispose();
+      queue.note(batch, "handoff");
+      send();
+    });
+    queue.push(input("one"));
+    queue.push({ ...input("one"), id: "last" });
+    await queue.flush();
+    expect(send).not.toHaveBeenCalled();
+    expect(log).toHaveBeenCalledOnce();
+    expect(log.mock.calls[0][1]).toMatchObject({ message: failure === "full" ? "full" : "Inbox batch no longer owned" });
+    expect(queue.peekPending().map(m => m.id)).toEqual(["local-id", "last"]);
+  } finally { queue.dispose(); db.close(); log.mockRestore(); }
+});
+
+it("remembers arrival order, not completion order, while stopping two actors", async () => {
+  vi.useFakeTimers();
+  const queue = new SimpleEmaInputBatcher({ deferredAck: true, attention: {
+    classify: m => ({ actor: m.id, mode: "prompt", basis: "direct" }), record() {},
+  } });
+  const channel = "one:room";
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const settled: string[] = [];
+  try {
+    queue.onBatch(async batch => {
+      const actor = queue.recipient(batch)!;
+      if (actor === "old") await gate;
+      queue.note(batch, "posted");
+      settled.push(actor);
+    });
+    const old = { ...input("one"), partId: channel, id: "old" };
+    queue.push(old);
+    queue.push({ ...old, id: "new", timestamp: 0 });
+    expect(queue.push(old)).toBe(false);
+    expect(queue.latestRecipient(undefined, channel)).toBe("new");
+    expect(queue.latestRecipient("two", channel)).toBeUndefined();
+    const flight = queue.flush();
+    const done = queue.stop()!.then(() => settled.push("stopped"));
+    expect(queue.push({ ...old, id: "late" })).toBe(false);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(settled).toEqual(["new"]);
+    expect(queue.hasUnanswered("one", channel)).toBe(true);
+    release();
+    await Promise.all([flight, done]);
+    expect(settled).toEqual(["new", "old", "stopped"]);
+    expect(queue.latestRecipient("one", channel)).toBe("new");
+    vi.advanceTimersByTime(3600001);
+    expect(queue.latestRecipient("one", channel)).toBeUndefined();
+  } finally { release(); queue.dispose(); vi.useRealTimers(); }
 });
 
 it.each([true, false])("retries just the failed World with deferred ack, scheduling=%s", async scheduled => {
@@ -59,7 +191,7 @@ it.each([true, false])("retries just the failed World with deferred ack, schedul
   } finally { queue.dispose(); log.mockRestore(); }
 });
 
-it.each(["posted", "uncertain", "unsent"] as const)("retries only undelivered input when a flush overlaps: %s", async stage => {
+it.each(["posted", "uncertain", "unsent", "refused"] as const)("retries only undelivered input when a flush overlaps: %s", async stage => {
   vi.useFakeTimers();
   const queue = new SimpleEmaInputBatcher({ deferredAck: true, maxBatchSize: 1, debounceMs: 1, maxWaitMs: 3 });
   const log = vi.spyOn(console, "error").mockImplementation(() => {});
@@ -70,16 +202,21 @@ it.each(["posted", "uncertain", "unsent"] as const)("retries only undelivered in
       if (seen.length !== 1) return;
       queue.push({ ...input("one"), id: "next" });
       vi.advanceTimersByTime(4);
-      if (stage !== "unsent") queue.note(batch, stage);
+      if (stage !== "unsent") {
+        queue.note(batch, "handoff");
+        queue.note(batch, stage);
+        if (stage !== "refused") queue.note(batch, "refused");
+      }
       throw Error("stream lost");
     });
     queue.push(input("one"));
     await queue.flush();
-    if (stage === "unsent") {
+    const retry = stage === "unsent" || stage === "refused";
+    if (retry) {
       expect(seen).toEqual(["local-id"]);
       await vi.advanceTimersByTimeAsync(250);
     }
-    expect(seen).toEqual(stage === "unsent" ? ["local-id", "local-id", "next"] : ["local-id", "next"]);
+    expect(seen).toEqual(retry ? ["local-id", "local-id", "next"] : ["local-id", "next"]);
     expect(queue.peekPending()).toEqual([]);
     expect(vi.getTimerCount()).toBe(0);
   } finally { queue.dispose(); log.mockRestore(); vi.useRealTimers(); }
@@ -131,6 +268,7 @@ it("rolls an incompatible upgrade back without discarding the original queue", (
 });
 
 it.each([
+  ["handoff", "before close", ["two"]],
   ["posted", "drain", ["two"]],
   ["uncertain", "drain", ["two"]],
   ["posted", "before close", ["two"]],

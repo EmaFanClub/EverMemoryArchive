@@ -52,13 +52,20 @@ function db(d: string, name: string, sql: string) {
     s.close();
   }
 }
-function plans(d: string) {
+function deliveries(d: string) {
   db(
     d,
     "activities",
     `CREATE TABLE proactive_deliveries(id text,world text,channel_id text,scope text,sent_at_ms integer,adapter_message_id text,message_preview text);
- INSERT INTO proactive_deliveries VALUES ('wakeup_job_222','qqbot','room-X','bound',${at},'ok','${marker}'),('foreign','qqbot','room-Y','bound',${at},NULL,'${marker}');
- CREATE TABLE self_schedules(id text,persona_id text,world text,channel_id text,scope text,kind text,status text,created_at_ms integer,fire_at_ms integer,updated_at_ms integer,fired_at_ms integer,note text);
+ INSERT INTO proactive_deliveries VALUES ('wakeup_job_222','qqbot','room-X','bound',${at},'ok','${marker}'),('foreign','qqbot','room-Y','bound',${at},NULL,'${marker}');`,
+  );
+}
+function plans(d: string) {
+  deliveries(d);
+  db(
+    d,
+    "activities",
+    `CREATE TABLE self_schedules(id text,persona_id text,world text,channel_id text,scope text,kind text,status text,created_at_ms integer,fire_at_ms integer,updated_at_ms integer,fired_at_ms integer,note text);
  INSERT INTO self_schedules VALUES ('job','sample','qqbot','room-X','bound','commitment','fired',${at - 90000},${at - 4000},${at},${at},'${marker}'),
  ('job2','sample','qqbot','room-X','bound','thought','superseded_by_inbound',${at - 140000},${at - 6000},${at - 7000},NULL,'${marker}');`,
   );
@@ -78,7 +85,7 @@ const msg = (t: number, fields: object = {}) => ({
 describe("ordinary-user trajectory", () => {
   it("reads only the committed store, preserving arrival order and discarding a damaged projection", () => {
     const d = dir();
-    plans(d);
+    deliveries(d);
     const messages = [5000, 1000].map(ms => ({
       ...msg(at + ms), id: String(ms), role: "user" as const, speaker: marker,
     }));
@@ -88,6 +95,7 @@ describe("ordinary-user trajectory", () => {
     chat(d, [msg(at + 10)]);
     const before = readdirSync(d);
     const report = getTrajectory(d, id, pin, 4, at + 6000);
+    expect(report.warnings).toEqual([]);
     expect(report.events.find(x => x.later)?.later).toBe(at + 1000);
     expect(JSON.stringify(report)).not.toContain(marker);
     expect(readdirSync(d)).toEqual(before);
@@ -96,7 +104,7 @@ describe("ordinary-user trajectory", () => {
     expect(damaged.warnings).toContain("chat");
     expect(damaged.events.some(x => x.later)).toBe(false);
   });
-  it("links a fired schedule once by exact key, keeping a second delivery and its later arrival distinct", () => {
+  it("keeps distinct deliveries and later arrivals without projecting retired plans", () => {
     const d = dir();
     plans(d);
     db(
@@ -108,21 +116,26 @@ describe("ordinary-user trajectory", () => {
     const r = getTrajectory(d, id, pin, 4, at + 60000);
     expect(r.weeks.at(-1)?.totals).toMatchObject({ initiative: 2, together: 1 });
     expect(r.weeks.at(-1)?.withInbound).toBe(1);
-    expect(r.weeks.at(-1)?.changed).toBe(1);
-    const planned = r.events.filter((e) => e.planned && e.result === "posted");
-    expect(planned).toHaveLength(1);
-    expect(planned[0].later).toBeUndefined();
+    const sent = r.events.filter((e) => e.result === "posted");
+    expect(sent).toEqual([
+      { kind: "idle", at: at + 3000, result: "posted", receipt: false, later: at + 50000 },
+      { kind: "idle", at, result: "posted", receipt: true },
+    ]);
+    expect(r.events.filter(e => e.kind !== "dialogue")).toEqual(sent);
     expect(r.events.filter((e) => e.later)).toHaveLength(1);
     expect(JSON.stringify(r)).not.toContain(marker);
   });
   it("does not associate different IDs even when they have identical timestamps", () => {
     const d = dir();
     plans(d);
-    db(d, "activities", "UPDATE self_schedules SET id='different' WHERE id='job'");
+    noteTurn(d, { ...meta, kind: "thought", wakeId: "different", posted: 0 });
     chat(d, [msg(at + 3600001)]);
     const r = getTrajectory(d, id, pin, 4, at + 3700000);
-    expect(r.events.some((x) => x.result === "fired")).toBe(true);
-    expect(r.events.some((x) => x.result === "posted" && (x.later || x.planned))).toBe(false);
+    expect(r.events.filter(e => e.kind !== "dialogue")).toMatchObject([
+      { kind: "idle", at, result: "posted", receipt: true },
+      { kind: "thought", at, result: "quiet", posted: 0 },
+    ]);
+    expect(r.events.some(x => x.later)).toBe(false);
   });
   it("matches a recorded turn to its delivery once and never persists command text, drafts or destinations", () => {
     const d = dir();
@@ -135,14 +148,14 @@ describe("ordinary-user trajectory", () => {
     ] as const;
     const ended = at + day;
     db(d, "activities", `UPDATE self_schedules SET updated_at_ms=${ended}, fired_at_ms=${ended} WHERE id='job'`);
-    for (let i = 0; i < 2; i++) noteTurn(d, { ...meta, ended, posted: 2 }, calls);
+    for (let i = 0; i < 2; i++) noteTurn(d, { ...meta, ended, kind: "thought", posted: 2 }, calls);
     noteTurn(d, { ...meta, channel: "room-Y", wakeId: "foreign" });
     chat(d, [msg(ended + 1000)]);
     const r = getTrajectory(d, id, pin, 4, ended + 5000);
     const e = r.events.filter((x) => x.result === "posted");
     expect(e).toHaveLength(1);
-    expect(e[0]).toMatchObject({ at, posted: 2, receipt: true, kind: "commitment" });
-    expect(r.events.some(x => x.result === "fired")).toBe(false);
+    expect(e[0]).toMatchObject({ at, posted: 2, receipt: true, kind: "thought" });
+    expect(r.events).toHaveLength(1);
     expect(r.weeks.at(-1)).toMatchObject({
       actorDays: 1, inboundDays: 1, totals: { initiative: 1, together: 0 },
     });

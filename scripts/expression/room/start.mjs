@@ -148,7 +148,7 @@ const actor=local ? actorLink() : undefined;
 const reality = openReality(args["real-world"],actor?.call);
 const exchange=actor?.signal;
 const observer = resident ? residentReader(host,{monitor:together,subscribe:actor?.subscribe}) : null;
-// An explicitly pinned visit can outlive a hidden browser tab.
+// Only a remote visit keeps its endpoint while the browser is idle.
 // Its private endpoint is local to this installation, not part of the room or its assets.
 function readVisit(file) {
   const { port, key } = JSON.parse(readFileSync(file, "utf8"));
@@ -240,6 +240,7 @@ const server = createServer(async (req, res) => {
       req.headers.host===here.slice(7) && !req.headers.origin && !req.headers["sec-fetch-site"] &&
       !req.headers["transfer-encoding"] && Number(req.headers["content-length"]||0)===0) {
     const frame=desk.issue(req.headers);
+    if (local && frame) lastSeen = Date.now();
     return frame ? done(200,frame) : done(403,{});
   }
   if (
@@ -517,7 +518,7 @@ setInterval(() => {
   if (!opening && !connecting) {
     if (link && Date.now() - lease > 130000) detach();
     if (Date.now() - lastSeen > 155000) {
-      if (!visit) return stop();
+      if (local || !visit) return stop();
       // residentReader independently expires the SSH lease. Keep only the
       // loopback listener; rebuild the heavy binary responses on demand.
       delete body["room.bin"];

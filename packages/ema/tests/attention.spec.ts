@@ -1,6 +1,18 @@
 import { expect, it } from "vitest";
-import { attentionDue, attentionDeadline, pageDeadline, retryAttention, resumeAttention } from "../src/cognition/attention.js";
+import { attentionDue, attentionDeadline, idleDeadline, pageDeadline, retryAttention, resumeAttention } from "../src/cognition/attention.js";
 import { Perception } from "../src/cognition/world-attention.js";
+
+it("uses the actor's idle interval, independent of where she may post", () => {
+  const pin = {minWakeMinutes:30, maxWakeMinutes:90, initiative:"outgoing", world:"qqbot"};
+  expect(idleDeadline(10, undefined, 0)).toBe(10 + 120*60);
+  expect(idleDeadline(10, undefined, 1)).toBe(10 + 240*60);
+  expect(idleDeadline(10, pin, .5)).toBe(10 + 60*60);
+  const other = {...pin, world:"private", initiative:"none"};
+  expect(idleDeadline(10, other, .5)).toBe(idleDeadline(10, pin, .5));
+  expect(idleDeadline(10, {heartbeatIntervalMinutes:45}, 0)).toBe(10 + 36*60);
+  expect(idleDeadline(10, {minWakeMinutes:300}, 0)).toBe(10 + 300*60);
+  expect(idleDeadline(10, {maxWakeMinutes:20}, 1)).toBe(10 + 20*60);
+});
 
 it("preserves future alarms and quarantines interrupted turns instead of replaying them", () => {
   expect(resumeAttention(100.9)).toBe(105);

@@ -220,7 +220,7 @@ export function endpoints(
   const purpose = {
     sandbox: "查看沙箱状态、核对可执行文件或生成平台配置。",
     world: "列出路由、读取资源、提交动作或安排延后处理。`ema world post` 供人手动提交请求，不能代替角色的发言工具。",
-    schedule: "设置、列出或取消角色为自己安排的提醒。",
+    schedule: "查看或取消旧排期。旧排期不会唤醒角色。",
     memory: "列出场景和时期，按场景编号读原文，或按时期编号查所属场景。",
     memo: "记录、查询和更新待办、备忘或书签。",
     places: "列出已配置的内容来源或接收 Telegram 推荐。",

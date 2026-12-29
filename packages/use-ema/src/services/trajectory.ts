@@ -16,22 +16,10 @@ type Metric = "explore" | "initiative" | "memory" | "together";
 type Counts = Record<Metric, number>;
 type EventKind =
   TurnKind | "dialogue" | "archive" | "page" | "browse" | "inspect" | "watch" | "listen" | "other";
-type Status =
-  | "posted"
-  | "quiet"
-  | "failed"
-  | "pending"
-  | "cancelled"
-  | "superseded"
-  | "expired"
-  | "fired"
-  | "recorded";
 export type TrailEvent = {
   at: number;
   kind: EventKind;
-  result: Status;
-  planned?: number;
-  due?: number;
+  result: "posted" | "quiet" | "failed" | "recorded";
   later?: number;
   receipt?: boolean;
   previous?: number;
@@ -51,11 +39,6 @@ function numberOf(value: unknown) {
 const kinds: TurnKind[] = ["chat", "idle", "defer", "commitment", "thought", "self_activity"];
 const kind = (v: unknown): EventKind => kinds.find((x) => x === v) ?? "other";
 const proactiveKind = (k: EventKind) => k !== "chat" && k !== "defer";
-function scheduleResult(status: unknown): Status {
-  if (status === "superseded_by_inbound") return "superseded";
-  if (status === "fired" || status === "pending" || status === "expired" || status === "failed") return status;
-  return "cancelled";
-}
 function dateStart(at: number, offset = 0) {
   const d = new Date(at);
   d.setHours(0, 0, 0, 0);
@@ -97,7 +80,6 @@ export function getTrajectory(
     watch: 0,
     listen: 0,
     returned: 0,
-    changed: 0,
     withInbound: 0,
     inboundDays: 0,
     actorDays: 0,
@@ -184,53 +166,15 @@ export function getTrajectory(
         since,
         now,
       );
-      const plans = sql(
-        db,
-        "SELECT id,kind,status,created_at_ms,fire_at_ms,updated_at_ms FROM self_schedules WHERE persona_id=? AND " +
-          where +
-          " AND updated_at_ms BETWEEN ? AND ?",
-        id,
-        ...route,
-        from,
-        now,
-      );
-      const scheduled = new Map<string, TrailEvent>();
-      for (const p of plans) {
-        const at = numberOf(p.updated_at_ms);
-        const w = week(at);
-        if (!w) continue;
-        const entry: TrailEvent = {
-          kind: kind(p.kind),
-          at,
-          result: scheduleResult(p.status),
-          planned: numberOf(p.created_at_ms),
-          due: numberOf(p.fire_at_ms),
-        };
-        if (entry.result === "superseded") w.changed++;
-        if (entry.result === "fired") scheduled.set(String(p.id), entry);
-        events.push(entry);
-      }
       for (const d of sends) {
         const at = numberOf(d.sent_at_ms);
-        const token = String(d.id);
-        const match = token.match(/^wakeup_(.+)_[0-9]+$/);
-        const planned = match ? scheduled.get(match[1]) : undefined;
-        // The schedule ID links one delivery; its ACK may precede the scheduler's commit.
-        let event: TrailEvent;
-        if (planned?.result === "fired") {
-          event = planned;
-          event.at = at;
-          event.result = "posted";
-        } else {
-          event = { kind: "idle", at, result: "posted" };
-          events.push(event);
-        }
-        event.receipt = d.ack === 1;
-        deliveries.set(trailWake(token), event);
+        const event: TrailEvent = { kind: "idle", at, result: "posted", receipt: d.ack === 1 };
+        events.push(event);
+        deliveries.set(trailWake(String(d.id)), event);
         const w = week(at);
         if (!w) continue;
         increment(w, "initiative", at);
-        if (proactiveKind(event.kind)) proactive[0].push(event);
+        proactive[0].push(event);
       }
     });
   }
@@ -254,7 +198,10 @@ export function getTrajectory(
     event.shown = numberOf(r.shown);
     event.reaction = r.reaction === 1;
     event.actions = decodeAttempts(r.actions);
-    if (!existing) {
+    if (existing) {
+      // A legacy turn can describe its own delivery; a schedule is not a receipt.
+      existing.kind = kind(r.kind);
+    } else {
       events.push(event);
       if (posted) activity(routeDays[source], at, "companion");
       if (received) activity(routeDays[source], event.started, "user");

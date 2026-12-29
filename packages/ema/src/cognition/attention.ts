@@ -33,6 +33,18 @@ export function resumeAttention(now:number, previous?:{next:number; pending:bool
   return Math.max(previous.next,Math.floor(now)+(previous.pending ? 300 : 2));
 }
 
+// No recipient here: quiet hours and permission to post belong to delivery.
+type Cadence = Pick<import("../config-types.js").EmaPersonaActivityConfig,
+  "minWakeMinutes" | "maxWakeMinutes" | "heartbeatIntervalMinutes">;
+
+export function idleDeadline(now: number, cadence: Cadence = {}, sample = Math.random()) {
+  const {minWakeMinutes: min, maxWakeMinutes: max, heartbeatIntervalMinutes: period} = cadence;
+  const legacy = min === undefined && max === undefined ? period : undefined;
+  const from = legacy ? Math.max(15, Math.round(legacy * .8)) : min ?? Math.min(120, max ?? 120);
+  const to = legacy ? Math.max(from, Math.min(1440, Math.round(legacy * 2.5))) : max ?? Math.max(240, from);
+  return Math.floor(now) + 60 * Math.round(from + (to - from) * sample);
+}
+
 export function attentionDeadline(now:number,idle:number,end?:number,reading?:number) {
   const wake=reading && Number.isSafeInteger(reading) ? Math.floor(now)+reading : idle;
   return Math.max(Math.floor(now)+60,Math.ceil(Number.isFinite(end) ? end! : wake));

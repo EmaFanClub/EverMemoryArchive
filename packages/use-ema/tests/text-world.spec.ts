@@ -23,7 +23,7 @@ function workshop(dataRoot: string, id: string) {
   writeFileSync(file, "tools: { builtin: [] }\n");
   const actions = new ActorActions();
   actions.mcpUrl = () => "http://localhost:17001/api/ema/mcp";
-  const actors = { actions, port: () => undefined, ownsClock: () => false,
+  const actors = { actions, port: () => undefined,
     space: () => undefined, status: () => ({ state: "unmanaged" as const }) };
   const runtime = { actors, dataRoot, configPath: globalCfg.configPath, personasDir: globalCfg.personasDir };
   return { globalCfg, runtime, actions, file };
@@ -73,11 +73,11 @@ it("keeps identical WebUI and Room words distinct from input through commit", as
     };
     const app=createUseEmaRoutes({...runtime,host});
     const room=roomView({v:2,seat:"sofa",fish:"desk",activity:"read",phase:"solo",actions:["nod"]})!;
-    const send=async (receipt=false,scene?:typeof room)=>{
-      const res=await app.request(receipt?"/persona/chat/receipt":"/persona/chat",{
+    const request=async (turn?:{turnId:string;op:"send"|"status";room?:typeof room})=>{
+      const res=await app.request(turn?"/persona/chat/receipt":"/persona/chat",{
         method:"POST",headers:{"content-type":"application/json"},
-        body:JSON.stringify({id:"demo",projectId:"default_project",turnId:crypto.randomUUID(),
-          message:"点点头",...(receipt && {op:"send",room:scene})}),
+        body:JSON.stringify({id:"demo",projectId:"default_project",...(turn ?? {turnId:crypto.randomUUID()}),
+          ...(turn?.op!=="status" && {message:"点点头"})}),
       });
       const body=await res.json();
       expect(res.status).toBe(200);
@@ -91,11 +91,11 @@ it("keeps identical WebUI and Room words distinct from input through commit", as
       expect(JSON.stringify(chat)).not.toContain(privateText);
       return chat;
     };
-    const web=await send();
+    const web=await request();
     expect(readFileSync(file,"utf8")).toContain(actions.mcpUrl!());
     expect(web.reply.text).toBe("好。");
     expect(web.motion).toBeUndefined();
-    const spoken = await send(true,room);
+    const spoken=await request({turnId:crypto.randomUUID(),op:"send",room});
     expect(spoken).toMatchObject({state:"done",say:"好。",motion:{skill:"nod"},voiceId:expect.any(String)});
     expect(spoken).not.toHaveProperty("delivery");
     const chat=await history();
@@ -111,14 +111,23 @@ it("keeps identical WebUI and Room words distinct from input through commit", as
       expect(prompts[i]).toContain(`id="${input!.id}"`);
     }
     expect(new Set(chat.messages.map(m=>m.id)).size).toBe(4);
-    const withoutScene=await send(true);
-    expect(withoutScene).toMatchObject({state:"done",say:""});
-    expect(withoutScene.motion).toBeUndefined();
+    const turnId=crypto.randomUUID();
+    const withoutScene=await request({turnId,op:"send"});
+    expect(withoutScene).toEqual({version:1,turnId,state:"done",say:"",recovered:false});
+    expect(prompts[2]).toContain("<Channel>hd0:room</Channel>");
+    expect(prompts[2]).not.toContain("房间实况");
     expect(prompts[2]).toMatch(/^to: [\w-]+$/m);
     expect(prompts[2]).not.toMatch(/^choice: [\w-]+ 点头$/m);
-    expect((await history()).messages.at(-1)).toMatchObject({channel:"hd0:room",text:""});
+    // A later change to scene sharing cannot upgrade or replay an accepted turn.
+    const recovered={...withoutScene,recovered:true};
+    expect(await request({turnId,op:"status"})).toEqual(recovered);
+    expect(await request({turnId,op:"send",room})).toEqual(recovered);
+    expect(prompts).toHaveLength(3);
+    const after=await history();
+    expect(after.messages).toHaveLength(6);
+    expect(after.messages.at(-1)).toMatchObject({channel:"hd0:room",text:""});
     actions.mcpUrl=()=>undefined;
-    expect((await send()).reply.text).toBe("");
+    expect((await request()).reply.text).toBe("");
     expect(prompts[3]).not.toMatch(/^(to|from|choice): /m);
   } finally {vi.unstubAllEnvs();rmSync(root,{recursive:true,force:true});}
 });
@@ -163,7 +172,7 @@ it("commits a live actor choice once, shares it with the next turn, respects rev
     actor=await startActor(state,binding()!,async()=>{throw Error("unexpected observation")},
       ()=>!!binding(),status=>{nextAt=status.nextAt;},reason=>{throw Error(reason)},openScene,null,now=>now+600);
     const port=()=>binding()?actor:undefined;
-    const actors={actions,port,ownsClock:()=>true,space:()=>spaces,status:()=>({state:"online" as const})};
+    const actors={actions,port,space:()=>spaces,status:()=>({state:"online" as const})};
     const before=nextAt;
     const prompts:string[]=[];
     let response="可以说泡茶，但先不做。";

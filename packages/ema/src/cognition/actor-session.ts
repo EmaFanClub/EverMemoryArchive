@@ -15,8 +15,8 @@ export interface ActorSession {
   seen: number;
   /** First private exchange submitted on this handle, not on an older one. */
   privateFrom?: number;
-  /** Receipts that arrived during inference, before this turn was appended. */
-  late?: [number, number];
+  /** Independent receipts during inference, as successive [start,end) gaps. */
+  late?: readonly number[];
   episodes?: string;
   /** Positions already brought back for this handle, not copies of the text. */
   recalled?: readonly number[];
@@ -51,13 +51,17 @@ interface Connection {
 export const actorDigest = (value: string) => createHash("sha256").update(value).digest("hex");
 
 export function unseen(session: ActorSession, position: number) {
-  return position >= session.seen ||
-    !!(session.late && session.late[0] <= position && position < session.late[1]);
+  if (position >= session.seen) return true;
+  const {late} = session;
+  if (late) for (let i=0; i<late.length && position>=late[i]; i+=2) {
+    if (position<late[i+1]) return true;
+  }
+  return false;
 }
 
 /** Execute once against one snapshot. The caller owns serialization and
  * durable storage. Only after the caller has validated the result can it
- * append the real inputs/receipts and advance the cursor in the same write. */
+ * advance the cursor. World ACKs may already have committed their batch. */
 export async function runActorSession<T extends { sessionId: string }>(
   start: ActorLog,
   target: Connection,
@@ -73,6 +77,7 @@ export async function runActorSession<T extends { sessionId: string }>(
   const bound = !transient && previous?.binding === binding && previous.seen <= before ? previous : undefined;
   const active = bound?.handle ? bound : undefined;
   const result = await submit(active, bound);
+  const positions:number[] = [];
 
   // A fallback after 404 can fit a different slice than the warm prompt.
   function commit(latest: ActorLog, append: () => void, episodes = target.episodes, recalled?:readonly number[]) {
@@ -81,6 +86,18 @@ export async function runActorSession<T extends { sessionId: string }>(
     if (latest.personaId !== start.personaId || latest.agentId !== start.agentId ||
         latest.resetId !== start.resetId || end < before) throw Error("Actor archive changed");
     append();
+    // Only this serialized foreground writes actorTurn. Device receipts can
+    // interleave its batches; only those gaps belong in the next warm prompt.
+    positions.length = 0;
+    const late:number[] = [];
+    let gap = before;
+    for (let i=before; i<latest.messages.length; i++) {
+      if (i<end && !(latest.messages[i] as {actorTurn?:number})?.actorTurn) continue;
+      if (gap<i) late.push(gap,i);
+      positions.push(i);
+      gap = i+1;
+    }
+    if (gap<end) late.push(gap,end);
     const resumed = active?.handle === result.sessionId ? active : undefined;
     const remembered = episodes ?? resumed?.episodes;
     const privateFrom = resumed?.privateFrom ?? (target.privateTurn && end < latest.messages.length ? end : undefined);
@@ -89,7 +106,7 @@ export async function runActorSession<T extends { sessionId: string }>(
       ...(!transient ? { handle: result.sessionId } : {}),
       transport, binding, seen: latest.messages.length,
       ...(!transient && privateFrom !== undefined ? {privateFrom} : {}),
-      ...(end > before ? { late: [before, end] as [number, number] } : {}),
+      ...(late.length ? {late} : {}),
       ...(!transient && remembered ? { episodes: remembered } : {}),
       ...(!transient && recalled?.length ? { recalled } : {}),
     };
@@ -97,5 +114,5 @@ export async function runActorSession<T extends { sessionId: string }>(
     // Even a silent turn must restore the handle withdrawn before submission.
     return end !== next.seen || JSON.stringify(stored) !== JSON.stringify(next);
   }
-  return { result, commit };
+  return { result, commit, positions };
 }

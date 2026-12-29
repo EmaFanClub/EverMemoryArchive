@@ -5,7 +5,6 @@ import {
   inspecting,
   escapeHtml,
   fmtClock,
-  fmtMinutesToHHMM,
   fmtUsd,
   inputById,
   selectById,
@@ -15,6 +14,7 @@ import {
   toErrorMessage,
 } from "./state.js";
 import { editFetch } from "./changes.js";
+import { describeActivity } from "./companion-settings.js";
 import { editFields, editorSignal, finishEdit } from "./panels.js";
 import type {
   BudgetLedgerEntry,
@@ -251,141 +251,36 @@ export function toggleBudgetLedgerExpanded(): void {
 
 export async function loadActivitySummary(): Promise<void> {
   if (!inspecting("step-routine")) return;
-  const seq = ++activitySeq;
-  const metaEl = document.getElementById("activity-rhythm-meta");
-  const gridEl = document.getElementById("activity-rhythm-grid");
-  const ticksEl = document.getElementById("activity-recent-ticks");
-  if (!gridEl) return;
-  const id = state.currentId;
-  if (metaEl) metaEl.textContent = "正在读取作息…";
-  gridEl.replaceChildren();
-  ticksEl?.replaceChildren();
+  const meta = document.getElementById("activity-rhythm-meta");
+  const grid = document.getElementById("activity-rhythm-grid");
+  if (!meta || !grid) return;
+  const id = state.currentId, seq = ++activitySeq;
+  const current = () => seq === activitySeq && state.currentId === id && inspecting("step-routine");
+  meta.textContent = "正在读取作息…";
+  grid.replaceChildren();
   try {
-    const res = await fetch(apiUrl("world/activity/status?persona=" + encodeURIComponent(id)));
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const res = await fetch(apiUrl("world/activity/status?persona=" + encodeURIComponent(id)), { cache: "no-store" });
+    if (!res.ok) throw Error();
     const data = await res.json();
-    if (seq !== activitySeq || state.currentId !== id || !inspecting("step-routine")) return;
-    const p = id && data?.personaId === id ? data.status : null;
-    if (!p) {
-      if (metaEl) metaEl.textContent = "暂未启用";
-      gridEl.innerHTML = "";
-      if (ticksEl) ticksEl.innerHTML = "";
-      return;
-    }
-    const render = (rows: Array<{label:string; val:string}>) => {
-      gridEl.innerHTML = rows.map(({label,val}) =>
-        `<div class="activity-stat-box"><span class="activity-stat-label">${escapeHtml(label)}</span><span class="activity-stat-val">${escapeHtml(val)}</span></div>`
-      ).join("");
+    if (!current()) return;
+    const actor = data?.status;
+    if (data?.ok !== true || data.personaId !== id || !actor) throw Error();
+    meta.textContent = describeActivity(actor);
+    if (actor.state !== "online") return;
+    const labels: Record<string, string> = {
+      ready: "待命", deciding: "思考中", deferred: "稍后再看",
+      resting: "休息", reading: "读书", browsing: "浏览资料",
     };
-    if (p.actor) {
-      const a = p.actor;
-      const labels: Record<string,string> = {
-        online:"在线", paused:"已暂停", offline:"离线", starting:"启动中",
-        ready:"待命", deciding:"思考中", deferred:"稍后再看", blocked:"已暂停",
-        resting:"休息", reading:"读书", browsing:"浏览资料",
-      };
-      if (metaEl) metaEl.textContent = labels[a.state] ?? "状态未知";
-      render([
-        {label:"当前活动", val:labels[a.activity] ?? hd0Labels[a.activity] ?? "—"},
-        {label:"注意力", val:labels[a.attention] ?? "—"},
-        {label:"常规定时", val:fmtClock(a.nextAt * 1000)},
-        {label:"今日主动交流", val:`${p.personaSentTodayCount ?? 0} 轮`},
-      ]);
-      if (ticksEl) ticksEl.textContent = a.reason ? "原因：" + a.reason : "";
-      return;
-    }
-    const reasonMap: Record<string, string> = {
-      self_schedule_due: "自己定下的",
-      morning_wake: "明早醒来",
-      safety_net: "长周期兜底",
-      open_loop_due: "约定提醒",
-      organic_rhythm: "兜底看看",
-      startup_catch_up: "重启后检查",
-      first_run_warmup: "首次问候",
-      self_paced: "自定节奏",
-    };
-    const nextReason = String(p.nextWakeReason || "");
-    const nextStr = p.nextWakeAtMs
-      ? `${fmtClock(p.nextWakeAtMs)}（${reasonMap[nextReason] || nextReason || "排期"}）`
-      : "未安排";
-    const quietStr = p.quietPolicy
-      ? `${fmtMinutesToHHMM(p.quietPolicy.quietHoursStartMinute)} – ${fmtMinutesToHHMM(p.quietPolicy.quietHoursEndMinute)}`
-      : "23:30 – 07:30";
-    if (metaEl) {
-      metaEl.textContent = p.pinnedRoute?.label
-        ? `所在群聊：${p.pinnedRoute.label}`
-        : `所在频道：${p.pinnedRoute?.channelId || "未绑定"}`;
-    }
-    render([
-      { label: "下次醒来", val: nextStr },
-      { label: "休息时间", val: quietStr },
-      {
-        label: "今日主动交流",
-        val: p.quietPolicy?.dailyProactiveCap != null && p.quietPolicy.mode !== "advisory"
-          ? `${p.personaSentTodayCount ?? 0} / ${p.quietPolicy.dailyProactiveCap} 轮`
-          : `${p.personaSentTodayCount ?? 0} 轮`,
-      },
-      {
-        label: "自排期 / 日记",
-        val: `${p.pendingSelfSchedulesCount ?? 0} 条 / ${p.journalCount ?? 0} 篇`,
-      },
-    ]);
-
-    const upcomingSchedules: Array<Record<string, unknown>> = Array.isArray(p.upcomingSelfSchedules)
-      ? p.upcomingSelfSchedules.slice(0, 4)
-      : [];
-    const kindMap: Record<string, string> = {
-      thought: "念头",
-      commitment: "约定",
-      self_activity: "小安排",
-    };
-    const scheduleRows = upcomingSchedules.map((s) => {
-      const kindLabel = kindMap[String(s.kind || "thought")] || "安排";
-      const noteText = String(s.note || "").trim() || "待定";
-      return `<div class="activity-tick-row"><span class="activity-tick-main"><strong>[计划·${escapeHtml(kindLabel)}]</strong> ${escapeHtml(noteText)}</span><span class="activity-tick-time">${escapeHtml(fmtClock(s.fireAtMs))}</span></div>`;
-    });
-
-    const ticks: Array<Record<string, unknown>> = Array.isArray(p.recentTicks)
-      ? p.recentTicks.slice(0, 3)
-      : [];
-    if (ticksEl) {
-      const tickRows = ticks.map((t) => {
-        const policyAction = String(t.policyAction || "");
-        const deliveryStatus = String(t.deliveryStatus || "");
-        const rawReason = String(t.intentReason || "");
-        const isSilentCap =
-          policyAction === "record_as_diary_only" || rawReason.includes("missing spoken text");
-        const statusTag =
-          deliveryStatus === "delivered"
-            ? "已发送"
-            : t.intentKind === "diary_only"
-              ? "记了日记"
-              : isSilentCap
-                ? "没打扰"
-                : deliveryStatus === "failed"
-                  ? "未发送"
-                  : "安静待着";
-        const rawTitle = String(t.messagePreview || t.title || "").trim();
-        const preview =
-          !rawTitle || rawTitle === "actor_session_idle" || rawTitle === "ambient_check"
-            ? isSilentCap
-              ? String(t.policyReason || "").startsWith("daily_cap_reached")
-                ? "今日主动交流已达设定轮数"
-                : "本轮未主动发言"
-              : "醒来看了一眼，没有发消息"
-            : rawTitle;
-        return `<div class="activity-tick-row"><span class="activity-tick-main"><strong>[${escapeHtml(statusTag)}]</strong> ${escapeHtml(preview)}</span><span class="activity-tick-time">${escapeHtml(fmtClock(t.evaluatedAtMs))}</span></div>`;
-      });
-      ticksEl.innerHTML =
-        scheduleRows.length > 0 || tickRows.length > 0
-          ? [...scheduleRows, ...tickRows].join("")
-          : `<div class="meta-label">暂无安排与近期动态</div>`;
-    }
+    const rows = [
+      ["当前活动", labels[actor.activity] ?? hd0Labels[actor.activity] ?? "—"],
+      ["注意力", labels[actor.attention] ?? "—"],
+      ["常规定时", fmtClock(actor.nextAt * 1000)],
+    ];
+    grid.innerHTML = rows.map(([label, value]) =>
+      `<div class="activity-stat-box"><span class="activity-stat-label">${label}</span><span class="activity-stat-val">${escapeHtml(value)}</span></div>`
+    ).join("");
   } catch {
-    if (seq !== activitySeq || state.currentId !== id || !inspecting("step-routine")) return;
-    if (metaEl) metaEl.textContent = "作息状态暂不可用";
-    gridEl.innerHTML = "";
-    if (ticksEl) ticksEl.innerHTML = "";
+    if (current()) meta.textContent = "作息状态暂不可用";
   }
 }
 

@@ -141,7 +141,7 @@ const contracts = [
     OpenScene: "打开居住场景，返回初始状态和用于发送请求、关闭场景的方法。",
   }],
   [core + "cognition/actor-session.ts", "actor:游标与传输", {
-    ActorSession: ["宿主按游标补入新消息和迟到的回执，记住本句柄已经取回的原文位置。句柄失效不改变角色的逻辑会话。", "runActorSession"],
+    ActorSession: ["游标标记已处理范围、其中待补的设备回执及当前句柄已取回的原文位置。句柄失效不改变角色的逻辑会话。", "runActorSession"],
     ActorAudience: "本轮面向的世界、频道和可选范围。它标明听众，不授予角色档案的读取权。",
   }],
   [host + "services/session-memory.ts", "memory:替换角色记忆", {
@@ -183,7 +183,7 @@ const contracts = [
   }],
   [host + "services/chat-session.ts", "actor:提交与回执", {
     PersonaChatSession: ["宿主读取的角色会话快照，包含消息、重置标识和会话进度。工坊可在无记录时展示默认问候。", "getPersonaChatState"],
-    PersonaChatMessage: ["宿主使用的带编号消息。delivery 是旧气泡的回放语气，worldReceipt 是世界动作回执。外部发言逐条取得平台发送确认后，正文才入档。", "appendWorldPosts", "prepareWorldDelivery"],
+    PersonaChatMessage: ["宿主使用的带编号消息。delivery 是旧气泡的回放语气，worldReceipt 是世界动作回执。外部发言逐条凭平台回执入档，不等模型任务结束。", "recordWorldPost", "prepareWorldDelivery"],
   }],
   [host + "services/companion-runtime.ts", "resources", {
     CompanionRuntime: ["宿主接收来信、安排延后处理并协调后台整理的服务。", "createCompanionRuntime"],

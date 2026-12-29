@@ -100,7 +100,7 @@ function fixture() {
   function install(memory: (actor: string) => Memory) {
     const host = new ActorHost(home, cfg, () => { throw Error("offline"); }, undefined, memory);
     onTestFinished(() => host.dispose());
-    const actors = { actions, memory: host.memory.bind(host), port: () => undefined, ownsClock: () => true,
+    const actors = { actions, memory: host.memory.bind(host), port: () => undefined,
       space: () => home, status: () => ({ state: "online" as const }),
       snapshot: () => ({ get recorded() { history(); return undefined; }, body }) };
     const owner = { actors, role, dataRoot: home, configPath: cfg.configPath, model,
@@ -162,7 +162,7 @@ it("swaps memory without replacing the actor, its live senses or its task grants
       try {
         expect(runtime.getOrCreateMicroDreamCoordinator(id, cfg)).toBeNull();
         if (memory === pocket) expect(runtime.getOrCreateMicroDreamCoordinator("other", cfg)).toBeNull();
-        expect(runtime.activitySchedulers.size).toBe(0);
+        expect(runtime.deliveryStores.size).toBe(0);
       } finally { await runtime.dispose(); }
       expect(alone.text).not.toContain("memo:");
       if (memory === pocket) {

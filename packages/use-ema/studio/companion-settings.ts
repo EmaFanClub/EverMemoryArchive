@@ -7,12 +7,16 @@ const reasons: Record<string, string> = {
   pricing_missing: "尚未配置模型价格", model_missing: "尚未配置模型", budget_limit: "预算不足",
   disconnected: "连接已断开", host_missing: "运行服务不可用", busy: "服务繁忙",
   storage: "无法访问存档", invalid_binding: "无法核实伙伴归属",
+  setup: "配置不可用", stream: "回复中断", format: "回复格式异常", auth: "授权失败",
+  quota: "额度不可用", rate: "请求受限", upstream: "上游异常", request: "请求未通过",
+  timeout: "决策超时", connection: "连接失败", usage: "用量未确认", action: "行动失败", transport: "通信中断",
 };
 function reason(key?: string) {
   return key && Object.hasOwn(reasons, key) ? reasons[key] : "";
 }
 type Actor = { state: keyof typeof activity; reason?: string };
-function describe(actor: Actor) {
+export function describeActivity(actor: Actor) {
+  if (!Object.hasOwn(activity, actor.state)) return "状态未知";
   const detail = reason(actor.reason);
   return activity[actor.state] + (detail ? " · " + detail : "");
 }
@@ -22,7 +26,7 @@ export function finishCreation(signal: AbortSignal | undefined, data: { actor?: 
   if (!scope || scope.signal !== signal) return;
   const { actor, replayed } = data;
   if (actor && Object.hasOwn(activity, actor.state)) {
-    const message = (replayed ? "伙伴已存在，未重复创建。" : "伙伴已创建，") + describe(actor);
+    const message = (replayed ? "伙伴已存在，未重复创建。" : "伙伴已创建，") + describeActivity(actor);
     if (actor.state === "offline" || actor.state === "unmanaged") {
       showError(message + "。请在伙伴的「查看 → 伙伴管理」中重试。");
     } else showToast(message + "。");
@@ -63,7 +67,7 @@ export function openCompanionSettings(action: "tone" | "activity", id: string, o
   function showActivity(actor: Actor, version: string) {
     if (!Object.hasOwn(activity, actor.state)) throw Error();
     revision = version;
-    current.textContent = describe(actor);
+    current.textContent = describeActivity(actor);
     const running = actor.state === "online" || actor.state === "starting";
     enabled = typeof draft.enabled === "boolean" ? draft.enabled : !running;
     submit.textContent = enabled ? "启动" : "暂停";

@@ -194,7 +194,7 @@ it("holds a due quiet turn behind an inbound message and consumes only live cues
       observerGroupMap:{pair:"group"},observerUserMap:{official:"peer"},observerBotUserId:"self"}}};
   const resolve=()=>({personaId:"iris",latestCfg});
   const actor=await boot(async (q:any)=>{calls.push(q);await q.act("rest");return {speech:""};},60);
-  const actors={ownsClock:()=>true,status:()=>({state:"online" as const}),space:()=>spaces,port:()=>actor};
+  const actors={status:()=>({state:"online" as const}),space:()=>spaces,port:()=>actor};
   const sink=contextSink(world,resolve,home,new ContextPerception(),actors);
   const signal={channel,sender:"obs:peer",reason:"reply-unavailable" as const};
   expect(sink(signal)).toBeUndefined();

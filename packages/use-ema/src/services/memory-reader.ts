@@ -119,18 +119,19 @@ export class MemoryReaders {
   }
 }
 
-function* conversation(batch:readonly EmaInput[], saved?:PersonaChatSession, start=0, repliesOnly=false) {
+function* conversation(batch:readonly EmaInput[], saved?:PersonaChatSession, positions:readonly number[]=[], repliesOnly=false) {
   let received=false;
   for (const [i,m] of batch.entries()) {
     if (!m.content.trim() || m.metadata?.lateMediaEnrichFor) continue;
-    const row=saved?.messages[start+i];
+    const index=saved ? positions[i] : i;
+    const row=saved?.messages[index];
     if (saved && (row?.role!=="user" || row.id!==m.id || row.world!==m.world || row.channel!==m.partId)) continue;
     received=true;
-    if (!repliesOnly) yield {index:start+i,speaker:worldSpeaker(m.world,m.partId,m.sender.id,m.sender.name),
+    if (!repliesOnly) yield {index,speaker:worldSpeaker(m.world,m.partId,m.sender.id,m.sender.name),
       text:row?.text ?? m.content,body:m.content};
   }
-  if (received && saved) for (let index=start+batch.length;index<saved.messages.length;index++) {
-    const row=saved.messages[index];
+  if (received && saved) for (let i=batch.length;i<positions.length;i++) {
+    const index=positions[i], row=saved.messages[index];
     if (row.role!=="companion" || row.speaker!==saved.personaId || !row.text.trim()) continue;
     if (repliesOnly && (row.world!==batch[0].world || row.channel!==batch[0].partId ||
         batch.some(m=>m.content.trim()===row.text.trim()))) continue;
@@ -288,7 +289,7 @@ function reader(readers:MemoryReaders, directory:string, request?:Request, actor
         if (observation) observation.state="failed";
         if (slot.next===observation) slot.next=undefined;
       },
-      commit(saved:PersonaChatSession,start:number,visibleAfter:(log:Evidence)=>number,grant:()=>void) {
+      commit(saved:PersonaChatSession,positions:readonly number[],visibleAfter:(log:Evidence)=>number,grant:()=>void) {
         if (!saved.actorSession || life.aborted) return;
         slot.session=owner(saved.actorSession);
         if (slot.ready===result.consumed) slot.ready=undefined;
@@ -297,10 +298,10 @@ function reader(readers:MemoryReaders, directory:string, request?:Request, actor
           if (observation.local) observation.local.handle=saved.actorSession.handle;
           observation.state="committed";
           if (observation.selection) slot.ready=observation.selection;
-        } else if (result.older || peer && saved.actorSession.handle && saved.messages.length>start+batch.length) {
+        } else if (result.older || peer && saved.actorSession.handle && positions.length>batch.length) {
           try {
             // Local search has already used the letter. Only a confirmed new reply can add a cue.
-            const cue=memoryCue(conversation(batch,saved,start,!request),request ? start+batch.length : undefined);
+            const cue=memoryCue(conversation(batch,saved,positions,!request),request ? positions[batch.length] : undefined);
             if (!cue.text) return;
             const log=actorEvidence(saved,id,Date.now(),audience);
             queue(log,cue,grant,()=>visibleAfter(log));

@@ -3,12 +3,11 @@ import { dirname, join, resolve } from "node:path";
 import { homedir } from "node:os";
 import { isDeepStrictEqual } from "node:util";
 import { parse } from "smol-toml";
-import { actorBinding, actorDigest, computeNextOrganicWakeDelayMs, loadEmaGlobalConfig, readArchiveCheckpoint,
+import { actorBinding, actorDigest, idleDeadline, loadEmaGlobalConfig, readArchiveCheckpoint,
   DEFAULT_PENGUIN_PROJECT_ID as project, type ActorBinding, type EmaGlobalConfig } from "@prism-shadow/EverMemoryArchive";
 import { readEpisodes, startActor, type ActorPort, type WorldObservation } from "../../../ema/runtime/actor/managed.mjs";
 import { leisureMeter, pricedModel } from "./budget-ledger.js";
 import { defaultMemory, type Memory } from "./session-memory.js";
-import { activitySettings } from "./companion-lifecycle.js";
 import { ActorActions } from "./actor-actions.js";
 import { runObservation } from "./actor-runner.js";
 import { privateChannel } from "./qq-delivery.mjs";
@@ -27,7 +26,7 @@ export type ActorStatus = {
   nextAt?: number;
 };
 export type { ActorPort };
-export type Actors = Pick<ActorHost,"status"|"space"|"port"|"ownsClock"> &
+export type Actors = Pick<ActorHost,"status"|"space"|"port"> &
   Partial<Pick<ActorHost,"actions"|"memory"|"create"|"canEnrol"|"setEnabled"|"snapshot">>;
 type Owner = { instance:string; enabled:boolean; resident?:string; version?:string };
 type Worker = { port:ActorPort; active(verified?:{ record:Owner; home:string }):boolean; stop(reason?: string): Promise<void> };
@@ -123,12 +122,6 @@ export class ActorHost {
     return { ...paths, grant, record };
   }
 
-  // Pausing a resident must not implicitly start an older second clock.
-  ownsClock(id: string): boolean {
-    const { file, role } = this.paths(id);
-    return existsSync(file) || !!actorBinding(role, project, "studio:chat");
-  }
-
   space(id: string) {
     try {
       return this.binding(id).spaces;
@@ -171,12 +164,11 @@ export class ActorHost {
     } catch { return offline("invalid_binding"); }
   }
 
-  // An old clock, even without a readable owner, needs a deliberate handoff.
   // Merely opening Studio never adopts an existing archive.
   canEnrol(id: string) {
     const { dir, role } = this.paths(id);
     return !this.closed && !this.slots.has(id) && ![
-      dir, join(this.previous, id), join(role, "activities.sqlite"),
+      dir, join(this.previous, id),
       join(homedir(), ".local/share/ema/actor-spaces", actorDigest(role)),
     ].some(path => lstatSync(path, { throwIfNoEntry: false }));
   }
@@ -210,14 +202,21 @@ export class ActorHost {
   async setEnabled(id: string, enabled: boolean) {
     if (this.closed) return offline("disconnected");
     const { file, record } = this.binding(id);
-    if (record.enabled !== enabled) {
+    const publish = (enabled: boolean) => {
       // A second pause must invalidate a start offered during the first one.
       const version = crypto.randomUUID(), temp = file + "-" + version;
-      writeFileSync(temp, JSON.stringify({ ...record, enabled, version }), { flag: "wx", mode: 0o600 });
+      const next = { ...record, enabled, version };
+      writeFileSync(temp, JSON.stringify(next), { flag: "wx", mode: 0o600 });
       renameSync(temp, file);
-    }
+      return next;
+    };
+    const changed = record.enabled !== enabled && publish(enabled);
     await this.start(id);
-    return this.status(id);
+    const status = this.status(id);
+    // A failed resume must not turn into a start on reload. Never undo another owner's change.
+    if (changed && enabled && status.state === "offline" && status.version === changed.version &&
+        isDeepStrictEqual(json(file), changed)) publish(false);
+    return status;
   }
 
   restore() {
@@ -286,10 +285,8 @@ export class ActorHost {
         return runObservation({role,dataRoot:this.dataRoot,configPath:cfg.configPath,
           actors:this,signal:abort.signal,...meter}, view);
       };
-      const idleUntil = (now:number) => {
-        const pin = loadEmaGlobalConfig(this.cfg.configPath).activities?.personas?.[id];
-        return computeNextOrganicWakeDelayMs({nowMs:now*1000,...activitySettings(pin)}).wakeAtMs / 1000;
-      };
+      const idleUntil = (now:number) =>
+        idleDeadline(now, loadEmaGlobalConfig(this.cfg.configPath).activities?.personas?.[id]);
       const port = await startActor(home, { ...grant, resident: initial.resident !== undefined }, observe, active,
         status => { if (!abort.signal.aborted) slot.report = {...status,state:"online"}; },
         reason => {

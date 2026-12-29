@@ -36,15 +36,21 @@ export function getOrCreateBudgetLedgerForPersona(personaId: string, personasDir
   return ledgerFor(personaId, personasDir);
 }
 
-export function closeAllBudgetLedgers(): void {
-  for (const ledger of budgetLedgersByPath.values()) {
-    try {
-      ledger.close();
-    } catch (err) {
-      warnNonFatal("budget-ledger:close", err);
-    }
+function closeLedger(ledger: EmaBudgetLedger): void {
+  try {
+    ledger.close();
+  } catch (err) {
+    warnNonFatal("budget-ledger:close", err);
   }
+}
+
+export function closeAllBudgetLedgers(): void {
+  for (const ledger of budgetLedgersByPath.values()) closeLedger(ledger);
   budgetLedgersByPath.clear();
+}
+
+function validCounts(input: number, cached: number, output: number): boolean {
+  return [input, cached, output, input + cached].every(n => Number.isSafeInteger(n) && n >= 0);
 }
 
 export function recordSessionBudgetSpend(input: {
@@ -58,6 +64,7 @@ export function recordSessionBudgetSpend(input: {
   model?: string;
   metrics?: {
     promptTokens?: number;
+    cachedTokens?: number;
     responseTokens?: number;
     costUsd?: number;
   };
@@ -66,24 +73,14 @@ export function recordSessionBudgetSpend(input: {
 }): void {
   let ledger: EmaBudgetLedger | null = null;
   try {
+    if (!input.metrics) return;
+    const {promptTokens:uncached = 0, cachedTokens = 0, responseTokens = 0, costUsd} = input.metrics;
+    const promptTokens = uncached + cachedTokens;
+    if (!validCounts(uncached, cachedTokens, responseTokens) ||
+        (costUsd !== undefined && (!Number.isFinite(costUsd) || costUsd < 0)) ||
+        (!promptTokens && !responseTokens && !costUsd)) return;
     ledger = ledgerFor(input.personaId, input.personasDir, input.instance);
     if (!ledger) return;
-    const promptTokens = Number(input.metrics?.promptTokens || 0);
-    const responseTokens = Number(input.metrics?.responseTokens || 0);
-    const rawCost =
-      typeof input.metrics?.costUsd === "number" && (input.metrics.costUsd > 0 || input.instance !== undefined)
-        ? input.metrics.costUsd
-        : promptTokens > 0 || responseTokens > 0
-          ? computeActualTokenCostUsd({
-              modelId: input.model,
-              promptTokens,
-              responseTokens,
-            })
-          : computeActualTokenCostUsd({
-              modelId: input.model,
-              promptTokens: 1500,
-              responseTokens: 180,
-            });
     ledger.recordSpend({
       track: input.track,
       category: input.category,
@@ -92,14 +89,14 @@ export function recordSessionBudgetSpend(input: {
       model: input.model ?? null,
       promptTokens,
       responseTokens,
-      costUsd: rawCost,
+      costUsd: costUsd ?? computeActualTokenCostUsd({modelId:input.model, promptTokens, responseTokens}),
       summary: input.summary,
       trigger: input.trigger,
     });
   } catch (err) {
     warnNonFatal("budget-ledger:record-spend", err);
   } finally {
-    if (ledger && !budgetLedgersByPath.has(ledger.dbPath)) ledger.close();
+    if (ledger && !budgetLedgersByPath.has(ledger.dbPath)) closeLedger(ledger);
   }
 }
 
@@ -121,22 +118,26 @@ export async function leisureMeter(dataRoot:string,cfg:EmaGlobalConfig,id:string
   const ledger=getOrCreateBudgetLedgerForPersona(id,cfg.personasDir);
   if (!ledger) throw Error("disconnected");
   const {model,price,hold}=await pricedModel(dataRoot,cfg,id);
-  const {policy}=ledger.getSummary(cfg.budget);
   let ticket:string|undefined;
-  const limit = () => Object.assign(Error("budget_limit"), {
-    renew: Math.ceil(getLocalTimeParts(Date.now(),policy.timeZone).dayEndMs/1000),
-  });
   return {
     model,
     reserve() {
       ticket=ledger.reserveLeisure(cfg.budget,hold,model.provider,model.model_id);
-      if (!ticket) throw limit();
+      if (!ticket) throw Object.assign(Error("budget_limit"), {
+        renew: Math.ceil(getLocalTimeParts(Date.now(),ledger.policy(cfg.budget).timeZone).dayEndMs/1000),
+      });
     },
-    settle({promptTokens:input,cachedTokens:cached,responseTokens:output}:PersistentSessionResponse["metrics"]) {
-      if (!ticket || ![input,cached,output].every(n=>Number.isSafeInteger(n)&&n>=0) || ![input,cached,output].some(Boolean))
-        throw Error("usage");
+    settle(metrics?:PersistentSessionResponse["metrics"]) {
+      // No confirmed usage: keep the original hold, not a failed task or a free turn.
+      if (!ticket || !metrics) return;
+      const {promptTokens:input,cachedTokens:cached,responseTokens:output}=metrics;
+      if (!validCounts(input,cached,output) || !(input || cached || output)) return;
       const cost=(input*price.cache_write+cached*price.cache_read+output*price.output)/1e6;
-      ledger.settleLeisure(ticket,Math.max(0.000001,cost),input+cached,output);
+      try {
+        ledger.settleLeisure(ticket,Math.max(0.000001,cost),input+cached,output);
+      } catch (err) {
+        warnNonFatal("budget-ledger:settle", err);
+      }
     },
   };
 }

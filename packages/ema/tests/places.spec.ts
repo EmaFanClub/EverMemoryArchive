@@ -9,7 +9,6 @@ import {
   readDiscoveryShelf,
   refreshDiscoveryShelf,
   chooseDiscoveries,
-  buildWorldIdleWakeupPrompt,
   buildWorldAgentTurnPrompt,
   type EmaInput,
 } from "../src/index.js";
@@ -128,7 +127,7 @@ describe("places: input world, destinations and actor are independent", () => {
     await refreshDiscoveryShelf(d, pin, now, browse);
     await refreshDiscoveryShelf(d, pin, now, browse);
     expect(cards(d)[0]).toBe("old");
-    expect(send(d, "小伙伴，以后多去书店逛逛。")).toHaveLength(1);
+    expect(send(d, "小伙伴，以后多去书店逛逛。")).toEqual(["已记下推荐。这次只更新了偏好，没有打开内容。"]);
     expect(send(d, "你可以去书店看看呀")).toHaveLength(1);
     expect(cards(d)[1]).toBe("old");
     send(d, "推荐你去逛：书店 / poetry");
@@ -139,8 +138,8 @@ describe("places: input world, destinations and actor are independent", () => {
   });
   it("respects pauses during rotation, cached display and topic updates", async () => {
     const d = temp();
-    send(d, "先别逛书店了");
-    send(d, "去逛：书店 / dance");
+    expect(send(d, "先别逛书店了")).toEqual(["已暂停在书架上显示该来源。"]);
+    expect(send(d, "去逛：书店 / dance")[0]).toContain("仍暂停");
     expect((await refreshDiscoveryShelf(d, pin, now, browse))?.source).toBe("B站");
     expect(await refreshDiscoveryShelf(d, pin, now, browse)).toBeUndefined();
     send(d, "恢复：书店");
@@ -210,13 +209,14 @@ describe("places: input world, destinations and actor are independent", () => {
     expect(receivePlaceGuidance(d, { ...pin, placeFeeds: false }, [event(add)])[0]).toContain(
       "未开放",
     );
-    expect(send(d, add)[0]).toContain("尚未验证");
+    expect(send(d, add)).toEqual(["已登记公开源。本次没有访问，尚未验证是否可读。"]);
+    expect(readDiscoveryShelf(d, pin, now)).toEqual([]);
     expect(send(d, add)[0]).toContain("未覆盖");
     send(d, "先别逛：B站");
     send(d, "先别逛：书店");
     expect((await refreshDiscoveryShelf(d, pin, now, browse))?.source).toBe("stage.example.org");
     expect(readDiscoveryShelf(d, pin, now)).toHaveLength(2);
-    send(d, "取消订阅：舞台");
+    expect(send(d, "取消订阅：舞台")).toEqual(["已取消自订来源，书架不再显示它的缓存。"]);
     expect(readDiscoveryShelf(d, pin, now)).toHaveLength(0);
     expect(send(d, "取消订阅：书店")[0]).toContain("没有");
   });
@@ -239,24 +239,12 @@ describe("places: input world, destinations and actor are independent", () => {
     expect(await refreshDiscoveryShelf(d, pin, now, browse)).toBeUndefined();
     expect(readDiscoveryShelf(d, pin, now)).toEqual([]);
   });
-  it("removes gender assumptions from generic initiative; escapes receipts", () => {
-    const prompt = buildWorldIdleWakeupPrompt(
-      {
-        dialogue: "native",
-        initiative: "outgoing",
-        targetWorld: pin.world,
-        targetChannelId: pin.channelId,
-        canPostProactive: true,
-        hoursSinceLastUserMessage: 1,
-        policyReason: "ok",
-      },
-      now,
-    );
-    expect(prompt).not.toMatch(/找他|想他|他的兴趣/);
-    expect(prompt).toContain('CanPostProactive allowed="true"');
+  it("keeps initiative on an incoming turn gender-neutral and escapes place receipts", () => {
     const r = buildWorldAgentTurnPrompt([event("hi")], now, {
+      initiative: "outgoing",
       placeReceipts: ["<note>"],
     });
+    expect(r).not.toMatch(/找他|想他|他的兴趣/);
     expect(r).toContain("<PlaceReceipt>&lt;note&gt;</PlaceReceipt>");
   });
 });

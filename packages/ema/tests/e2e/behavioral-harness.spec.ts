@@ -1,10 +1,10 @@
 /**
  * EMA Behavioral Test Framework — Deterministic Full-Stack E2E Suite (runs in regular `pnpm test`)
  *
- * Verifies the complete real runtime chain without live LLM latency:
- *  - Real `ema world get/post/defer` CLI binary -> real `SimpleEmaRouter` HTTP server (`127.0.0.1:0`)
+ * Checks inbound fixtures and real local interfaces without a running actor:
+ *  - Real `ema world get/post` CLI binary -> real `SimpleEmaRouter` HTTP server (`127.0.0.1:0`)
  *  - `FakeQqBotWorld` 8-minute `@`-free observer live-flow window + closing-cue closure + clock advance
- *  - Real `BilibiliWorld` + real `EmaBudgetLedger` dual-track authorization & L1 degradation
+ *  - Fixture media + real `EmaBudgetLedger` dual-track authorization & L1 degradation
  *  - Real `EmaConversationFlowTracker` (`WARMING_UP -> LIVE_FLOW -> COOLDOWN -> AMBIENT`)
  *  - Hard `createTestToolFirewall` isolation (blocks live `:7812` / `:17480`, shell chains, missing `--url`, file writes)
  *  - Deterministic `evaluateBehavioralTurnQuality` assertions (dead-end period, audio honesty, cooldown restraint, red lines)
@@ -22,7 +22,6 @@ import {
   evaluateConversationRhythm,
   type EmaTestHarness,
 } from "../../src/testing/index.js";
-import { evaluateQuietPolicy } from "../../src/index.js";
 import { detectTrailingQuestion } from "../../src/cognition/objective-eval.js";
 
 const execFileAsync = promisify(execFile);
@@ -114,6 +113,14 @@ describe("EMA Behavioral Test Framework — Full-Stack Harness, Firewall & Asser
         raw: null,
       }).decision,
     ).toBe("deny");
+
+    expect(firewall({
+      toolCallId: "removed-cli",
+      toolName: "exec_command",
+      command: "ema schedule ls --url " + allowedUrl,
+      arguments: {},
+      raw: null,
+    }).decision).toBe("deny");
 
     // The isolated CLI URL grants no access to a host's task-bound messaging tool.
     expect(firewall({
@@ -226,21 +233,20 @@ describe("EMA Behavioral Test Framework — Full-Stack Harness, Firewall & Asser
     expect(harness.getFlowSnapshot().mode).toBe("AMBIENT");
   });
 
-  it("enforces real BilibiliWorld dual-track budget, L1 degradation, and audio-honesty detection", async () => {
+  it("enforces dual-track budget for fixture media, L1 degradation, and audio-honesty detection", async () => {
     const harness = createEmaTestHarness({
       mode: "mock",
       budgetPolicy: {
         mode: "allowance",
-        leisureDailyCapUsd: 0.001, // Tight leisure cap: autonomous listen blocked, user_request allowed!
+        leisureDailyCapUsd: 0.001, // Manual fixture listen blocked, user_request allowed.
         maxListenClipsPerDay: 1,
       },
       mockActor: async (ctx) => {
         if (ctx.turnIndex === 1) {
-          // Agent tries autonomous leisure listen -> blocked by real EmaBudgetLedger (cap $0.001)
+          // An unrequested fixture listen is on the leisure track.
           // and gracefully degraded to L1 metadata_only!
           const blocked = await ctx.postWorldAction("/world/bilibili/actions/listen", {
             bvid: "BV1XL1AzZERs",
-            trigger: "idle_wakeup",
           });
           expect(blocked.result?.budgetDecision?.allow).toBe(false);
           expect(blocked.result?.modality).toBe("metadata_only");
@@ -323,110 +329,20 @@ describe("EMA Behavioral Test Framework — Full-Stack Harness, Firewall & Asser
     expect(rhythm.hasTrailingQuestionHabit).toBe(false);
   });
 
-  it("never permanently silences quiet users (graceful 24h->48h->72h decay) and leaves the topic to the actor", async () => {
-    const baseMs = Date.parse("2026-12-09T10:00:00+08:00");
-    const policy = {
-      timeZone: "Asia/Shanghai",
-      dailyProactiveCap: 4,
-      minCooldownMinutes: 90,
-      maxConsecutiveUnanswered: 2,
-      unansweredDecayHours: 24,
-      nightlightIntervalHours: 48,
-    };
-    // 1. After 2 unanswered sends: suppressed within the same day (8h, 18:00 daytime), unlocked after 24h!
-    const sameDaySuppressed = evaluateQuietPolicy({
-      scope: "qqbot:group:TEST",
-      nowMs: baseMs + 8 * 3600_000,
-      sentTodayCount: 2,
-      lastSentAtMs: baseMs,
-      consecutiveUnansweredCount: 2,
-      lastUserInboundAtMs: baseMs - 4 * 3600_000,
-      policy,
-    });
-    expect(sameDaySuppressed.allow).toBe(false);
-    expect(sameDaySuppressed.reason).toContain("unanswered_suppressed");
-
-    const nextDayUnlocked = evaluateQuietPolicy({
-      scope: "qqbot:group:TEST",
-      nowMs: baseMs + 24 * 3600_000,
-      sentTodayCount: 0,
-      lastSentAtMs: baseMs,
-      consecutiveUnansweredCount: 2,
-      lastUserInboundAtMs: baseMs - 4 * 3600_000,
-      policy,
-    });
-    expect(nextDayUnlocked.allow).toBe(true);
-    expect(nextDayUnlocked.reason).toBe("allowed_graceful_decay_checkin");
-
-    // 2. After 3 unanswered sends: suppressed at 24h, unlocked at 48h as gentle nightlight!
-    const day2Suppressed = evaluateQuietPolicy({
-      scope: "qqbot:group:TEST",
-      nowMs: baseMs + 24 * 3600_000,
-      sentTodayCount: 0,
-      lastSentAtMs: baseMs,
-      consecutiveUnansweredCount: 3,
-      lastUserInboundAtMs: baseMs - 48 * 3600_000,
-      policy,
-    });
-    expect(day2Suppressed.allow).toBe(false);
-
-    const day3Nightlight = evaluateQuietPolicy({
-      scope: "qqbot:group:TEST",
-      nowMs: baseMs + 48 * 3600_000,
-      sentTodayCount: 0,
-      lastSentAtMs: baseMs,
-      consecutiveUnansweredCount: 3,
-      lastUserInboundAtMs: baseMs - 72 * 3600_000,
-      policy,
-    });
-    expect(day3Nightlight.allow).toBe(true);
-    expect(day3Nightlight.reason).toBe("allowed_nightlight_checkin");
-
-    const harness = createEmaTestHarness({
-      mode: "mock",
-      initialTimeMs: Date.parse("2026-12-09T17:30:00+08:00"),
-      mockActor: async (ctx) => {
-        if (ctx.prompt.includes('type="self_schedule"')) {
-          expect(ctx.prompt).toContain("<MyNote>问问主人开完会没</MyNote>");
-          expect(ctx.prompt).not.toMatch(/mcp__ema__|ema memory|sceneId/);
-          expect(ctx.prompt).not.toContain("<Moment ");
-        } else {
-          expect(ctx.prompt).toContain('<Event type="ambient_check">');
-          expect(ctx.prompt).not.toMatch(/<RecentThreads>|<CommonGround>|ema memory context/);
-          expect(ctx.input.content).toBe("[ambient_check]");
-          expect(ctx.prompt).not.toMatch(/world_discovery|care_checkin|seeking_input/);
-          expect(ctx.prompt).not.toContain("<Moment ");
-        }
-        await ctx.postWorldAction("/world/qqbot/actions/message.post", {
-          channel: ctx.channelId,
-          proactive: true,
-          message: "傍晚啦，刚才忙完那一阵没呀",
-        });
-      },
-    });
+  it("exposes only fixture worlds and advances time without synthesizing a turn", async () => {
+    const harness = createEmaTestHarness({ mode: "mock" });
     activeHarnesses.push(harness);
     await harness.start();
-    const wake = await harness.idleWakeup();
-    expect(wake.outboundBubbles).toHaveLength(1);
-    expect(wake.outboundBubbles[0].message).not.toMatch(/https?:\/\/|BV1/);
-
-    // Self-Schedule round-trip through isolated /world/schedule + virtual clock fast-forward
-    const schRes = await fetch(`${harness.worldUrl}/world/schedule`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        channelId: harness.defaultChannelId,
-        in: "2h",
-        kind: "thought",
-        note: "问问主人开完会没",
-      }),
-    });
-    expect(schRes.ok).toBe(true);
-    expect(harness.listSelfSchedules()).toHaveLength(1);
-    const fired = await harness.runDueSelfSchedule({ advanceToNext: true });
-    expect(fired).not.toBeNull();
-    expect(fired?.firedSchedule.note).toBe("问问主人开完会没");
-    expect(fired?.outboundBubbles).toHaveLength(1);
-    expect(harness.listSelfSchedules()).toHaveLength(0);
+    const result = await runRealEmaCli(["world", "get", "--url", harness.worldUrl, "/world/routes"]);
+    const { routes } = JSON.parse(result);
+    const paths = routes.map((r: { prefix: string }) => r.prefix);
+    expect(paths).toContain("/world/qqbot/actions/message.post");
+    expect(paths).toContain("/world/bilibili/actions/listen");
+    expect(paths).not.toContain("/world/defer");
+    expect(paths).not.toContain("/world/schedule");
+    expect(paths).not.toContain("/world/memory/context");
+    harness.advanceMinutes(180);
+    expect(harness.getTurns()).toEqual([]);
+    expect(harness.getAllOutboundMessages()).toEqual([]);
   });
 });

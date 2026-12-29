@@ -22,7 +22,6 @@ export const state: AppState = {
   archiveAbortController: null,
   budget: null,
   budgetMode: "allowance",
-  activitySummary: null,
 };
 
 export function editing(id?: string) {
@@ -143,11 +142,4 @@ export function fmtClock(ms: unknown): string {
   if (Number.isNaN(d.getTime())) return "—";
   const pad = (n: number): string => String(n).padStart(2, "0");
   return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
-}
-
-export function fmtMinutesToHHMM(min: unknown): string {
-  const m = ((Number(min) || 0) % 1440 + 1440) % 1440;
-  const hh = Math.floor(m / 60);
-  const mm = m % 60;
-  return `${String(hh).padStart(2, "0")}:${String(mm).padStart(2, "0")}`;
 }

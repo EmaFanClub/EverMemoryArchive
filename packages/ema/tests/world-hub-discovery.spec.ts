@@ -2,7 +2,8 @@ import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
-import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+import { runScheduleCliCommand } from "../src/cli/schedule-commands.js";
 import { ensureEmaGlobalConfig } from "../src/config.js";
 import {
   USE_EMA_WORLD_ROUTE_PREFIX,
@@ -211,6 +212,33 @@ describe("World child Hub & CLI Auto-Discovery", () => {
     await expect(
       runWorldCliCommand(["world", "serve", "--config", "not-a-world-config.toml"], () => {}),
     ).rejects.toThrow("Expected 'ema world ls|get|post|defer'");
+  });
+
+  it("only lists and cancels stored schedules, by positional id or --id", async () => {
+    const requests: string[] = [];
+    const url = "http://fixture.invalid";
+    const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async (target, init) => {
+      requests.push(`${init?.method} ${target}`);
+      return Response.json({ ok: true, schedules: [] });
+    });
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    disposables.push(() => {
+      fetch.mockRestore();
+      log.mockRestore();
+    });
+    const run = (...args: string[]) =>
+      runScheduleCliCommand(["schedule", ...args, "--persona", "fixture", "--url", url]);
+    for (const cmd of ["set", "add"]) {
+      await expect(run(cmd, "--in", "2h", "--note", "sample")).rejects.toThrow("Unknown");
+    }
+    await run("ls", "--all");
+    await run("cancel", "record-01");
+    await run("cancel", "--id", "record-02");
+    expect(requests).toEqual([
+      `GET ${url}/world/schedule?persona=fixture&all=1`,
+      `DELETE ${url}/world/schedule?id=record-01&persona=fixture`,
+      `DELETE ${url}/world/schedule?id=record-02&persona=fixture`,
+    ]);
   });
 
   it("ignores ambient PENGUIN_API_URL/TOKEN when an explicit --config is selected", async () => {

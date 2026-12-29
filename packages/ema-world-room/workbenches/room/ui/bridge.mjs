@@ -32,46 +32,43 @@ export function ownerApi(pathname, request = fetch) {
       if (!id) return null;
       if (!choices.has(id)) throw Error("请重新选择 EMA");
       const name=choices.get(id);
-      const post=(path,signal,data,turnId,onMotion)=>call("persona/chat"+path,{
-        method:"POST",signal,headers:{"Content-Type":"application/json"},
-        body:JSON.stringify({id,projectId,...data}),
-      },turnId,onMotion);
+      const receipt=async(turnId,signal,data,onMotion)=>{
+        const path="persona/chat/receipt"+(data.op==="send"?"?stream=1":"");
+        const r=await call(path,{
+          method:"POST",signal,headers:{"Content-Type":"application/json"},
+          body:JSON.stringify({id,projectId,turnId,...data}),
+        },turnId,onMotion);
+        if (r?.version!==1 || r.turnId!==turnId) throw Error("未确认本轮回复");
+        if (r.state==="done" && (typeof r.say!=="string" || r.say.length>6000)) throw Error("无效回复");
+        return r;
+      };
       // The mounted conversation has just one in-flight turn. Never look up
       // an arbitrary nonce or reuse a receipt across selections.
       let outstanding;
       return Object.freeze({ id,name,share,
         async status(turnId,signal) {
           if (!turnId || turnId!==outstanding) return {ok:false,reason:"unavailable"};
-          const r=await post("/receipt",signal,{turnId,op:"status"}).catch(()=>null);
+          const r=await receipt(turnId,signal,{op:"status"}).catch(()=>null);
           if (turnId!==outstanding) return {ok:false,reason:"unavailable"};
-          const matches=r?.version===1 && r.turnId===turnId;
-          if (matches && r.state==="working") return {ok:false,reason:"working"};
+          if (r?.state==="working") return {ok:false,reason:"working"};
           outstanding=undefined;
-          if (matches && r.state==="done" && typeof r.say==="string" && r.say.length<=6000)
+          if (r?.state==="done")
             return {ok:true,id:turnId,say:r.say,recovered:true};
           // Even a missing receipt is not permission to send again here.
           return {ok:false,reason:"uncertain"};
         },
         async turn(message,signal,scene,turnId,onMotion) {
           if (typeof message!=="string" || !message.trim() || message.length>480) throw Error("无效消息");
-          // Only the trusted foreground adapter can supply a shared scene.
-          // Never fall back to a second send after a lost receipt.
+          if (typeof turnId!=="string" || !turnId.trim()) throw Error("缺少消息编号");
+          // Sharing grants a scene, not a different conversation or receipt.
           const room=share ? scene : undefined;
-          const receipt=room && turnId;
-          outstanding=receipt;
-          const response=await post(receipt ? "/receipt?stream=1" : "",signal,
-            {message:message.trim(),room,...(receipt?{turnId,op:"send"}:{})},receipt,onMotion);
-          const reply=response?.reply;
-          if (receipt) {
-            if (response?.version!==1 || response.turnId!==turnId || response.state!=="done")
-              throw Error("未确认本轮回复");
-          } else if (response?.success!==true || reply?.role!=="companion" || reply.speaker!==id)
-            throw Error("回复归属不匹配");
-          const say=receipt ? response.say : reply.text;
-          if (typeof say!=="string" || say.length>6000) throw Error("无效回复");
+          outstanding=turnId;
+          const {state,say,motion,recovered}=await receipt(turnId,signal,
+            {op:"send",message:message.trim(),room},room ? onMotion : undefined);
+          if (state!=="done") throw Error("未确认本轮回复");
           if (outstanding===turnId) outstanding=undefined;
-          if (receipt && response.recovered) return {say,recovered:true};
-          return {say,...(room && response.motion ? {motion:response.motion} : {})};
+          if (recovered) return {say,recovered:true};
+          return {say,...(room && motion ? {motion} : {})};
         },
       });
     },

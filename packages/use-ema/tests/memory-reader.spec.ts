@@ -43,16 +43,18 @@ it.each(["same", "other", "echo"])("only a real new reply can supplement the nex
     ({ ...old, id: "lens-" + i, senderId: "guest-" + i, text: "望远镜" + event }))] };
   const turn = await read(actorEvidence(log, "test", now, audience), [input], 0, bound, () => {});
   const saved = { ...log, messages: [...log.messages, { ...old, id: input.id, text: input.content },
+    { ...old, id: "first", role: "companion" as const, speaker: "test", text: input.content },
+    { ...old, id: "other-device", role: "companion" as const, speaker: "test", text: "旧天文馆的木门开了。" },
     { ...old, id: "sent", role: "companion" as const, speaker: "test",
       text: mode === "echo" ? input.content : "旧天文馆的木门开了。" }] };
-  const visible = vi.fn(() => 2);
-  turn!.commit(saved, log.messages.length, visible, () => {});
+  const start = log.messages.length, visible = vi.fn(() => 4);
+  turn!.commit(saved, [start, start+1, start+3], visible, () => {});
   expect(visible).not.toHaveBeenCalled();
   await setImmediate();
   expect(visible).toHaveBeenCalledTimes(mode === "echo" ? 0 : 1);
   const sender = mode === "other" ? { ...input.sender, id: "another" } : input.sender;
   const next = await read(actorEvidence(saved, "test", now, audience),
-    [{ ...input, sender, content: "望远镜" }], 2, bound, () => {});
+    [{ ...input, sender, content: "望远镜" }], 4, bound, () => {});
   expect(next?.dream?.picks.map(p => p.index)).toEqual([4, 3, 2, 1]);
   expect(next?.warm?.supplement?.map(p => p.index)).toEqual(mode === "same" ? [0] : undefined);
   expect(stream).not.toHaveBeenCalled();
@@ -73,7 +75,7 @@ it.each([
   const turn = await read(actorEvidence(log, "test", now), [], 0, bound, () => {},
     undefined, undefined, "旧天文馆的木门开了。");
   turn!.submitted(() => {});
-  turn!.commit(log, messages.length, () => 0, () => {});
+  turn!.commit(log, [], () => 0, () => {});
   if (ready) await setImmediate();
   const next = await read(actorEvidence(log, "test", now + 1), [{ ...input, content: "望远镜" }], 0, bound, () => {});
   expect(next?.dream?.picks.map(p => p.index).sort((a, b) => a - b)).toEqual([1, 2, 3, 4, 5]);
@@ -107,7 +109,7 @@ it.each(["expired", "expiring", "failed", "foreground"])("does not wait for a di
     previous.submitted(() => {});
     await started.promise;
     if (failed) previous.failed();
-    else previous.commit(chat, 1, () => 0, () => {});
+    else previous.commit(chat, [], () => 0, () => {});
   }
   if (mode === "expired") deadline.abort();
   const turn = ask();

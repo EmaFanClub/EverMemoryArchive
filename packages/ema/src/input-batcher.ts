@@ -126,7 +126,7 @@ function ticketFrom(value: string | null): Ticket | undefined {
 }
 
 export interface EmaBatcherOptions {
-  /** Optional, only on a serialized foreground consumer. */
+  /** Optional, for a host with a foreground queue per actor. */
   attention?: InboxAttention;
   /** Debounce window for coalescing bursty inputs (ms, default: 400) */
   debounceMs?: number;
@@ -147,6 +147,13 @@ export interface EmaBatcherOptions {
 }
 
 type QueueKey = Pick<EmaInput, "world" | "id">;
+type QueueStatus = "pending" | "batched" | "handoff" | "completed";
+const COMPLETED_TTL_MS = 3600000;
+
+function channelWorld(channelId: string, world?: string): string {
+  return world?.trim() || (channelId.includes(":") ? channelId.split(":")[0] : "world");
+}
+
 type MessageSource = QueueKey & Pick<EmaInput, "partId">;
 type PendingRow = QueueKey & {
   part_id: string;
@@ -217,6 +224,7 @@ function openQueue(db: DatabaseSync) {
     db.exec(`
       CREATE INDEX IF NOT EXISTS idx_input_queue_status ON input_queue (status, timestamp);
       UPDATE input_queue SET status = 'pending' WHERE status = 'batched';
+      UPDATE input_queue SET status = 'completed' WHERE status = 'handoff';
       COMMIT;
     `);
   } catch (error) {
@@ -234,20 +242,19 @@ export class SimpleEmaInputBatcher implements EmaInputBatcher {
   private ownsDb = false;
 
   private attention?: InboxAttention;
-  private expedited = 0;
   private fastDeadline = 0;
-  #current?: {
-    batch: ReadonlyArray<EmaInput>;
-    keys: QueueKey[];
-    tickets: Ticket[];
-    noReplay?: boolean;
-  };
+  // Only active reads are tracked here. All waiting messages stay in SQLite.
+  private readonly drains = new Map<string | null, { done: Promise<void>; wake: boolean }>();
+  readonly #batches = new Map<ReadonlyArray<EmaInput>, { keys: QueueKey[]; tickets: Ticket[] }>();
   private insertStmt!: StatementSync;
+  private pendingActorsStmt?: StatementSync;
   private selectPendingStmt!: StatementSync;
   private setStatusStmt!: StatementSync;
+  private retryStmt?: StatementSync;
   private legacySourceStmt!: StatementSync;
   private pruneCompletedStmt!: StatementSync;
   private unansweredStmt?: StatementSync;
+  private latestRecipientStmt?: StatementSync;
   private peekPendingStmt!: StatementSync;
   private selectPendingAttachmentsStmt!: StatementSync;
   private updatePendingAttachmentsStmt!: StatementSync;
@@ -255,8 +262,6 @@ export class SimpleEmaInputBatcher implements EmaInputBatcher {
   private listeners: Set<(batch: ReadonlyArray<EmaInput>) => void | Promise<void>> = new Set();
   private debounceTimer: ReturnType<typeof setTimeout> | null = null;
   private maxWaitTimer: ReturnType<typeof setTimeout> | null = null;
-  private flushing?: Promise<void>;
-  private pendingFlushAfterDrain = false;
   private stopped = false;
   private disposed = false;
 
@@ -291,13 +296,15 @@ export class SimpleEmaInputBatcher implements EmaInputBatcher {
   private initSchema(): void {
     openQueue(this.db);
     if (this.attention) {
-      // Choose ONE route at each safe boundary. A fast follow-up pulls earlier
+      this.pendingActorsStmt = this.db.prepare(`
+        SELECT DISTINCT json_extract(inbox_ticket,'$.actor') AS actor FROM input_queue WHERE status='pending'`);
+      // Choose one route per actor at each safe boundary. A fast follow-up pulls earlier
       // messages in that conversation along in the original order. After three
       // expedited batches, the oldest waiting route always gets its turn.
       this.selectPendingStmt = this.db.prepare(`
         WITH next_route AS (
           SELECT world,part_id,json_extract(inbox_ticket,'$.actor') AS who
-          FROM input_queue q WHERE q.status='pending'
+          FROM input_queue q WHERE q.status='pending' AND json_extract(q.inbox_ticket,'$.actor') IS ?
           AND NOT EXISTS (SELECT 1 FROM input_queue busy WHERE busy.status='batched'
             AND busy.world=q.world AND busy.part_id=q.part_id
             AND json_extract(busy.inbox_ticket,'$.actor') IS json_extract(q.inbox_ticket,'$.actor'))
@@ -322,7 +329,12 @@ export class SimpleEmaInputBatcher implements EmaInputBatcher {
     `);
 
     this.setStatusStmt = this.db.prepare(`
-      UPDATE input_queue SET status = ? WHERE world = ? AND id = ?
+      UPDATE input_queue SET status = ? WHERE world = ? AND id = ? AND status = coalesce(?, status) AND status <> ?
+    `);
+    // Only an unsubmitted claim can go back. A lost transport response is terminal.
+    if (this.deferredAck) this.retryStmt = this.db.prepare(`
+      UPDATE input_queue SET status = CASE status WHEN 'batched' THEN 'pending' ELSE 'completed' END
+      WHERE world = ? AND id = ? AND status IN ('batched', 'handoff') RETURNING status
     `);
 
     this.legacySourceStmt = this.db.prepare(`
@@ -357,15 +369,41 @@ export class SimpleEmaInputBatcher implements EmaInputBatcher {
   }
 
   /** Requires the exact batch delivered to the foreground listener. */
-  note(batch: ReadonlyArray<EmaInput>, stage: InboxStage | "uncertain"): void {
-    const current = this.#current;
-    if (!current || current.batch !== batch) return;
-    if (stage==="posted" || stage==="uncertain") current.noReplay = true;
-    if (stage==="uncertain") return; // Retry decision only, not a delivery receipt.
+  note(batch: ReadonlyArray<EmaInput>, stage: InboxStage | "handoff" | "refused" | "uncertain"): void {
+    const current = this.#batches.get(batch);
+    if (stage === "handoff") {
+      // Revoke automatic retry before POST, not when the reply finally arrives.
+      if (!current || this.stopped) throw Error("Inactive inbox batch");
+      if (!this.finish(current.keys, "handoff", "batched")) {
+        this.#batches.delete(batch);
+        throw Error("Inbox batch no longer owned");
+      }
+      return;
+    }
+    if (!current) return;
+    if (stage === "refused") {
+      this.finish(current.keys, "batched", "handoff");
+      return;
+    }
+    if (stage === "posted" || stage === "uncertain") {
+      this.markCompleted(current.keys);
+      if (stage === "uncertain") return; // No assertion of delivery.
+    }
     for (const t of current.tickets) this.observe(t, stage, batch.length);
   }
   recipient(batch: ReadonlyArray<EmaInput>): string | undefined {
-    return this.#current?.batch === batch ? this.#current.tickets[0]?.actor : undefined;
+    return this.#batches.get(batch)?.tickets[0]?.actor;
+  }
+
+  /** An arrival-order hint, not a grant. Never route by listener completion order. */
+  latestRecipient(world: string | undefined, channelId: string): string | undefined {
+    const channel = channelId.trim();
+    this.latestRecipientStmt ??= this.db.prepare(`SELECT inbox_ticket FROM input_queue
+      WHERE world = ? AND part_id = ? AND (status IN ('pending','batched','handoff') OR
+        (status = 'completed' AND created_at >= ?))
+      ORDER BY rowid DESC LIMIT 1`);
+    const row = this.latestRecipientStmt.get(channelWorld(channel, world), channel, Date.now() - COMPLETED_TTL_MS);
+    return ticketFrom(row?.inbox_ticket as string | null)?.actor;
   }
 
   private offer(input: EmaInput, queued: number): Ticket | undefined {
@@ -377,11 +415,9 @@ export class SimpleEmaInputBatcher implements EmaInputBatcher {
     return undefined;
   }
 
-  /**
-   * Pushes an input event into the transactional SQLite outbox queue.
-   */
-  push(input: EmaInput): void {
-    if (this.stopped) return;
+  /** Only a new, persisted arrival should update the host's channel routing. */
+  push(input: EmaInput): boolean {
+    if (this.stopped) return false;
     const queued = Date.now(), ticket = this.offer(input,queued);
     try {
       const write = this.insertStmt.run(
@@ -399,11 +435,11 @@ export class SimpleEmaInputBatcher implements EmaInputBatcher {
         queued,
         ticket ? JSON.stringify(ticket) : null,
       );
-      if (!write.changes) return;
+      if (!write.changes) return false;
       if (ticket) this.observe(ticket,"queued",1);
     } catch (err) {
       console.error("[SimpleEmaInputBatcher] Failed to enqueue input in SQLite:", err);
-      return;
+      return false;
     }
     // Bound debounce without generating an extra turn per message. Subsequent
     // ordinary arrivals cannot reset a direct message to the slower clock.
@@ -430,40 +466,48 @@ export class SimpleEmaInputBatcher implements EmaInputBatcher {
         console.error("[SimpleEmaInputBatcher] Error in debounce flush:", err);
       });
     }, delay);
+    return true;
   }
 
-  /**
-   * Flushes pending inputs out of SQLite partitioned by (world, part_id)
-   * in instantaneous atomic drain transactions until the queue is fully drained.
-   */
+  /** An elapsed debounce wakes each occupied mailbox, never waits behind another actor. */
   async flush(): Promise<ReadonlyArray<EmaInput>> {
     if (this.stopped) return [];
-    // An elapsed debounce is no longer a live wake, even when a listener is busy.
     this.clearTimers();
-
-    // In deferredAck mode, never fire overlapping flushes while the consumer is still processing
-    // the previous batch; keep newly pushed messages in SQLite so they coalesce into a SINGLE
-    // combined <Input> batch the moment the current turn completes (preventing 1-to-1 backlog).
-    if (this.flushing) {
-      this.pendingFlushAfterDrain = true;
+    this.fastDeadline = 0;
+    let actors: { actor: string | null }[];
+    try {
+      actors = this.pendingActorsStmt ? this.pendingActorsStmt.all() as typeof actors : [{ actor: null }];
+    } catch (err) {
+      console.error("[SimpleEmaInputBatcher] Failed to locate pending actors:", err);
       return [];
     }
-
-    this.fastDeadline = 0;
     const allEmitted: EmaInput[] = [];
-    let settle: (() => void) | undefined;
-    if (this.deferredAck) this.flushing = new Promise<void>(resolve => { settle = resolve; });
+    await Promise.all(actors.map(({ actor }) => this.drain(actor, allEmitted)));
+    return allEmitted;
+  }
+
+  private async drain(actor: string | null, allEmitted: EmaInput[]): Promise<void> {
+    if (this.stopped) return;
+    const active = this.drains.get(actor);
+    if (active) {
+      active.wake = true;
+      return;
+    }
+    let settle!: () => void;
+    const drain = { done: new Promise<void>(resolve => { settle = resolve; }), wake: false };
+    if (this.deferredAck) this.drains.set(actor, drain);
+    let expedited = 0;
     const retry: QueueKey[] = [];
     try {
       while (!this.stopped) {
         // Preserve a wake that arrived while a failed route is still reserved.
-        if (!retry.length) this.pendingFlushAfterDrain = false;
+        if (!retry.length) drain.wake = false;
         // Atomic drain: read pending rows and mark them batched (deferredAck) or completed
         let rows: QueueRow[];
         try {
           this.db.exec("BEGIN IMMEDIATE");
           rows = (this.attention
-            ? this.selectPendingStmt.all(Number(this.expedited < 3), this.maxBatchSize)
+            ? this.selectPendingStmt.all(actor, Number(expedited < 3), this.maxBatchSize)
             : this.selectPendingStmt.all(this.maxBatchSize)) as QueueRow[];
           if (rows.length) this.writeStatus(rows, this.deferredAck ? "batched" : "completed");
           this.db.exec("COMMIT");
@@ -480,6 +524,8 @@ export class SimpleEmaInputBatcher implements EmaInputBatcher {
         if (!rows.length) break;
         const partitions = this.attention ? [rows] : partitionFifo(rows);
         for (const partitionRows of partitions) {
+          // A FIFO page may also contain routes whose listener has not started.
+          if (this.stopped) break;
           const batch: EmaInput[] = partitionRows.map((r) => ({
             id: r.id,
             world: r.world,
@@ -498,13 +544,16 @@ export class SimpleEmaInputBatcher implements EmaInputBatcher {
 
           if (this.deferredAck) {
             const tickets = this.attention ? partitionRows.flatMap(r => ticketFrom(r.inbox_ticket ?? null) ?? []) : [];
-            this.#current = { batch, keys: partitionRows, tickets };
-            this.expedited = this.expedited < 3 && tickets.some(t => t.mode !== "arrival" && t.basis !== "ordinary")
-              ? this.expedited + 1 : 0;
+            this.#batches.set(batch, { keys: partitionRows, tickets });
+            expedited = expedited < 3 && tickets.some(t => t.mode !== "arrival" && t.basis !== "ordinary")
+              ? expedited + 1 : 0;
             this.note(batch,"batched");
-            // A FIFO page may also contain routes whose listener has not started.
-            if (this.stopped) break;
+            if (this.stopped) {
+              this.#batches.delete(batch);
+              break;
+            }
           }
+          allEmitted.push(...batch);
           let failed = false;
           for (const listener of this.listeners) {
             try {
@@ -523,31 +572,23 @@ export class SimpleEmaInputBatcher implements EmaInputBatcher {
             }
           }
           if (this.deferredAck) {
-            // A later stream or archive failure cannot undo a hand-off.
             this.note(batch, failed ? "failed" : "done");
-            if (!failed || this.#current?.noReplay) this.markCompleted(partitionRows);
-            else {
-              retry.push(...partitionRows);
-              if (!this.attention) this.requeue(partitionRows);
-            }
-            this.#current = undefined;
+            if (!this.#batches.delete(batch)) return; // disposed or lost the claim
+            if (!failed) this.markCompleted(partitionRows);
+            else if (this.attention || this.finish(partitionRows, "pending")) retry.push(...partitionRows);
           }
-
-          allEmitted.push(...batch);
         }
 
         // FIFO must yield after requeue; priority can still drain other routes.
-        if (!this.attention && (retry.length || (rows.length < this.maxBatchSize && !this.pendingFlushAfterDrain))) {
+        if (!this.attention && (retry.length || (rows.length < this.maxBatchSize && !drain.wake))) {
           break;
         }
       }
     } finally {
-      if (this.attention && retry.length) this.requeue(retry);
-      this.fastDeadline = 0;
-      this.#current = undefined;
-      this.flushing = undefined;
-      settle?.();
-      if (retry.length && this.pendingFlushAfterDrain && !this.stopped && !this.debounceTimer) {
+      const requeued = this.attention ? this.finish(retry, "pending") : retry.length > 0;
+      this.drains.delete(actor);
+      settle();
+      if (requeued && drain.wake && !this.stopped && !this.debounceTimer) {
         this.debounceTimer = setTimeout(() => {
           this.debounceTimer = null;
           this.flush().catch((err) => {
@@ -557,8 +598,6 @@ export class SimpleEmaInputBatcher implements EmaInputBatcher {
         this.debounceTimer.unref?.();
       }
     }
-
-    return allEmitted;
   }
 
   // Older SDK users supplied a bare id. Never guess between Worlds, even
@@ -577,21 +616,31 @@ export class SimpleEmaInputBatcher implements EmaInputBatcher {
   }
 
   // The caller owns the write transaction, including the read in flush().
-  private writeStatus(keys: readonly (QueueKey | string)[], status: "pending" | "batched" | "completed"): void {
+  private writeStatus(keys: readonly (QueueKey | string)[], status: QueueStatus, from?: QueueStatus): number {
+    let changed = 0;
     for (const value of keys) {
       const key = typeof value === "string" ? this.legacySource(value) : value;
-      if (key) this.setStatusStmt.run(status, key.world, key.id);
+      if (!key) continue;
+      if (status === "pending" && this.retryStmt) {
+        if (this.retryStmt.get(key.world, key.id)?.status === "pending") changed++;
+      } else if (this.setStatusStmt.run(status, key.world, key.id, from ?? null, status).changes) changed++;
     }
-    if (status === "completed") this.pruneCompletedStmt.run(Date.now() - 3600000);
+    if (status === "completed" && changed) this.pruneCompletedStmt.run(Date.now() - COMPLETED_TTL_MS);
+    return changed;
   }
 
-  private finish(keys: readonly (QueueKey | string)[], status: "completed" | "pending"): void {
-    if (this.disposed || !keys.length) return;
+  private finish(keys: readonly (QueueKey | string)[], status: QueueStatus, from?: QueueStatus): boolean {
+    if (this.disposed || !keys.length) return false;
     try {
       this.db.exec("BEGIN IMMEDIATE");
       try {
-        this.writeStatus(keys, status);
+        const changed = this.writeStatus(keys, status, from);
+        if (from && changed !== keys.length) {
+          this.db.exec("ROLLBACK");
+          return false;
+        }
         this.db.exec("COMMIT");
+        return changed > 0;
       } catch (err) {
         try {
           this.db.exec("ROLLBACK");
@@ -599,16 +648,18 @@ export class SimpleEmaInputBatcher implements EmaInputBatcher {
         throw err;
       }
     } catch (err) {
+      if (from) throw err;
       if (!this.disposed) {
         console.error("[SimpleEmaInputBatcher] Failed to update input status:", err);
       }
+      return false;
     }
   }
 
-  /** A batch waiting for the actor is still incoming, even after debounce. */
+  /** Relinquishing retry is not a reply. Wait for the active transport before a proactive send. */
   hasUnanswered(world: string, channelId: string): boolean {
     this.unansweredStmt ??= this.db.prepare(`SELECT 1 FROM input_queue
-      WHERE world = ? AND part_id = ? AND status IN ('pending', 'batched') LIMIT 1`);
+      WHERE world = ? AND part_id = ? AND status IN ('pending', 'batched', 'handoff') LIMIT 1`);
     return !!this.unansweredStmt.get(world, channelId);
   }
 
@@ -708,20 +759,19 @@ export class SimpleEmaInputBatcher implements EmaInputBatcher {
     }
   }
 
-  /** Stop admission immediately. The owner may wait for the current listener before closing. */
+  /** Stop admission immediately. Keep current batches addressable until their listeners settle. */
   stop(): Promise<void> | undefined {
     this.stopped = true;
     this.clearTimers();
     this.listeners.clear();
-    return this.flushing;
+    if (!this.drains.size) return;
+    return Promise.all([...this.drains.values()].map(drain => drain.done)).then(() => {});
   }
 
   dispose(): void {
     if (this.disposed) return;
     this.stop();
-    // On hard shutdown only an observed hand-off can rule out replay.
-    if (this.#current?.noReplay) this.markCompleted(this.#current.keys);
-    this.#current = undefined;
+    this.#batches.clear();
     this.disposed = true;
     if (this.ownsDb) {
       try {
@@ -788,8 +838,7 @@ export class EmaChannelDeferManager implements Disposable {
 
   private keyFor(channelId: string, world?: string): string {
     const ch = channelId.trim();
-    const w = world?.trim() || (ch.includes(":") ? ch.split(":")[0] : "world");
-    return `${w}|${ch}`;
+    return `${channelWorld(ch, world)}|${ch}`;
   }
 
   schedule(params: {
@@ -803,9 +852,7 @@ export class EmaChannelDeferManager implements Disposable {
     if (!channelId) {
       throw new Error("channelId is required for defer.");
     }
-    const world =
-      params.world?.trim() ||
-      (channelId.includes(":") ? channelId.split(":")[0] : "world");
+    const world = channelWorld(channelId, params.world);
     const rawSeconds = Number.isFinite(params.seconds) ? Number(params.seconds) : 6;
     const seconds = Math.max(this.minSeconds, Math.min(this.maxSeconds, rawSeconds));
     const reason = params.reason?.trim() || undefined;

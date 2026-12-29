@@ -264,10 +264,8 @@ export async function runForeground(ctx: ActorContext, view: Observation,
 
   function commit(append?: (log: PersonaChatSession, confirmed: ReceiptLookup) => void, receiptKey?: string) {
     checkGrant();
-    let start = chat.messages.length;
     const saved=store.update(chat, (latest, confirmed) => {
-      // Device receipts may have arrived since inference began.
-      start = latest.messages.length;
+      const start = latest.messages.length;
       const changed = turn.commit(latest, () => append?.(latest, confirmed), sent.episodes, sent.recalled);
       for (let i = start; i < latest.messages.length; i++) latest.messages[i].actorTurn = start + 1;
       if (!changed) return false;
@@ -278,7 +276,7 @@ export async function runForeground(ctx: ActorContext, view: Observation,
       if (latest.messages.length !== start) latest.updatedAt = new Date().toISOString();
       return true;
     }, receiptKey);
-    lookup.commit?.(saved,start,checkGrant);
+    lookup.commit?.(saved,turn.positions,checkGrant);
     return saved;
   }
   // A final model message belongs to this session. Only World posts cross

@@ -58,8 +58,9 @@ World & Runtime Commands:
   ema world defer --channel <id> [--seconds <n>] [--reason <text>] [--cancel] [--list] [--url <url>]
     Schedule (or cancel/list) a non-blocking, interruptible patience timer for a channel
 
-  ema schedule [set|ls|cancel] (--in <dur> | --at <time>) --note "<text>" [--kind thought|commitment|self_activity]
-    Companion-owned Self-Schedule for intentional future wakeups & commitments
+  ema schedule ls [--all] [--persona <id>]
+  ema schedule cancel <id> [--persona <id>]
+    List or cancel existing schedules. These records no longer trigger wakeups.
 
   ema memo [add|ls|done|reopen|archive|update|rm] [options]
     Manage scoped personal todos, memos, and bookmarks via the hosted EMA Hub

@@ -3,7 +3,6 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
-  EmaActivityStore,
   EmaChannelDeferManager,
   EmaPersonalMemoStore,
   appendColdArchiveRecord,
@@ -146,21 +145,16 @@ describe("Track 5: Transport Route Guard, Private Provenance Tagging & Full Veri
       channelId: "qqbot:group:G1",
       sourceRef: "archive://L0/scene-full-1",
     };
-    restoreFullActivityBackup(dbPath, { openLoops: [loop] });
-    const actStore = new EmaActivityStore(dbPath);
-    actStore.commitProactiveDelivery({
-      intentId: "pro-matcha-1",
-      world: "qqbot",
-      channelId: "qqbot:group:G1",
-      scope: "qqbot:group:G1",
-      activityId: "builtin-open-loop-ambient",
-      loopId: loop.id,
-      mood: "happy",
-      title: "关于抹茶的小手账",
-      messagePreview: "周末记得一起吃抹茶圣代哦！",
-      diaryNote: "今天和测试用户聊起抹茶圣代好开心。",
+    // Restore an existing follow-up and journal, not a simulated World delivery.
+    restoreFullActivityBackup(dbPath, {
+      openLoops: [{ ...loop, status: "followed_up", followUpCount: 1 }],
+      dreamJournal: [{
+        id: "matcha-diary", kind: "open_loop_note", scope: loop.scope,
+        relatedLoopId: loop.id, mood: "happy", delivered: true,
+        title: "关于抹茶的小手账",
+        content: "今天和测试用户聊起抹茶圣代好开心。",
+      }],
     });
-    actStore.dispose();
 
     const memoStore = new EmaPersonalMemoStore(path.join(srcDir, "personal-memo.sqlite"));
     const m1 = memoStore.addItem({ kind: "todo", title: "买抹茶粉", scope: "qqbot:group:G1" });
@@ -213,7 +207,9 @@ describe("Track 5: Transport Route Guard, Private Provenance Tagging & Full Veri
     expect(restoredAct.openLoops[0].status).toBe("followed_up");
     expect(restoredAct.openLoops[0].followUpCount).toBe(1);
     expect(restoredAct.dreamJournal).toHaveLength(1);
-    expect(restoredAct.dreamJournal[0].title).toBe("关于抹茶的小手账");
+    expect(restoredAct.dreamJournal[0]).toMatchObject({
+      id: "matcha-diary", title: "关于抹茶的小手账", relatedLoopId: loop.id, delivered: true,
+    });
     const restoredAgentStateDir = path.join(dir, "projects", "default_project", "agents", "sakana_restored", "agent_state");
     expect(fs.existsSync(path.join(restoredAgentStateDir, "system_config.yaml"))).toBe(true);
     expect(fs.existsSync(path.join(restoredAgentStateDir, "AGENTS.md"))).toBe(true);

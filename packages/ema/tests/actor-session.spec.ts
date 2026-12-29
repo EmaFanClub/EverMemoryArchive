@@ -43,6 +43,24 @@ it("advances over the submitted turn, not over independent receipts arriving dur
   expect(actorDialogue("a", restored.messages, route)).toHaveLength(5);
 });
 
+it("delivers only the gaps between already recorded World acknowledgements on a warm resume", async () => {
+  const log = { ...archive(), messages: [] as ActorMessage[] };
+  const turn = await runActorSession(log, route, async () => ({ sessionId:"one" }));
+  log.messages.push(line("before"), { ...line("ask"), role:"user", actorTurn:2 },
+    { ...line("same"), actorTurn:2 }, line("same"), { ...line("again"), actorTurn:5 }, line("after"));
+  turn.commit(log, () => {});
+  const saved = JSON.parse(JSON.stringify(log)) as typeof log;
+  const next = await runActorSession(saved, route, async active => {
+    expect(active?.handle).toBe("one");
+    expect(actorDialogue("a", saved.messages, route, active).map(m => m.text)).toEqual(["before","same","after"]);
+    return { sessionId:"one" };
+  });
+  expect(turn.positions).toEqual([1,2,4]);
+  expect(actorDialogue("a", saved.messages, route)).toHaveLength(6);
+  next.commit(saved, () => {});
+  expect(actorDialogue("a", saved.messages, route, saved.actorSession)).toEqual([]);
+});
+
 it("links adjacent senders by committed batch, not message offsets or display names", async () => {
   const log = archive();
   const run = await runActorSession(log, route, async () => ({sessionId:"one"}));

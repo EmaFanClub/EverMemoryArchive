@@ -17,7 +17,7 @@
 
 感知按物件和属性[汇总变化](../../packages/ema/src/cognition/world-attention.ts#L116)，把前后值、次数和有效期限交给[注意力](attention.md)。一次操作改变多个属性仍只算一次。窗帘拉开又合上，两次变化在同一批里会抵消。若观察只取到了拉开的那一步，合上就留给下一轮。茶杯添满又喝空，[喝过茶](../../packages/ema/src/cognition/world-attention.ts#L69)的变化仍在。
 
-明确发给角色的[来信](actor.md)直接进入对话。若 QQ 只送来[获准感知的通知](../../packages/use-ema/src/services/inbox-receipts.ts#L150)，角色只能知道条数。通知不含正文，也不授予回复权。
+明确发给角色的[来信](actor.md)直接进入对话。若 QQ 只送来[获准感知的通知](../../packages/use-ema/src/services/inbox-receipts.ts#L149)，角色只能知道条数。通知不含正文，也不授予回复权。
 
 [任务被接收时](../../packages/ema/runtime/actor/attention.mjs#L98)只移除本次提交的事实。等候期间，[同一物件的新变化、同一来源的新通知](../../packages/ema/runtime/tests/presence-ambient.check.mjs#L78)留给下一次观察。哪些变化会引发联想，见[提交与消费](attention.md#提交与消费)。
 

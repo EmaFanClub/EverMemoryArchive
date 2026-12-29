@@ -32,7 +32,7 @@ export function enqueueCompanionTurn<T>(
 ): Promise<T> {
   const key = (personaId || "").trim() || "__default__";
   const prev = companionTurnChains.get(key) ?? Promise.resolve();
-  const next = prev.catch(() => {}).then(async () => {
+  async function run() {
     signal?.throwIfAborted();
     if (!personasDir) return fn();
     // Autonomous turns and chat share this queue. The lease also covers overlapping plugin
@@ -52,14 +52,21 @@ export function enqueueCompanionTurn<T>(
       signal?.throwIfAborted();
       return await fn();
     } finally { lease.close(); }
+  }
+  // A queued caller may leave immediately. The queue itself always waits
+  // for its predecessor, and a started turn owns its lease until it settles.
+  return new Promise<T>((resolve, reject) => {
+    const cancel = () => reject(signal?.reason);
+    if (signal?.aborted) return cancel();
+    signal?.addEventListener("abort", cancel, { once:true });
+    const tracked = prev.then(async () => {
+      signal?.removeEventListener("abort", cancel);
+      try { resolve(await run()); }
+      catch (error) { reject(error); }
+      finally { if (companionTurnChains.get(key) === tracked) companionTurnChains.delete(key); }
+    });
+    companionTurnChains.set(key, tracked);
   });
-  const tracked = next.catch(() => {}).finally(() => {
-    if (companionTurnChains.get(key) === tracked) {
-      companionTurnChains.delete(key);
-    }
-  });
-  companionTurnChains.set(key, tracked);
-  return next;
 }
 
 // Follow the queue, never join it: new foreground work must not wait for a reader.
@@ -164,16 +171,22 @@ function confirmedSpeech(speaker: string, world: string, channel: string, receip
   return { message, legacy };
 }
 
-/** The turn’s private expression never becomes part of a sent bubble. */
-export function appendWorldPosts(chat: PersonaChatSession, confirmed: ReceiptLookup,
-  posts: readonly WorldPost[]) {
-  const fallback = Date.now();
-  for (const p of posts) {
-    if (!p.channel) continue;
-    const at = new Date(p.sentAtMs ?? fallback).toISOString();
-    const row = confirmedSpeech(chat.personaId, p.world, p.channel, p.messageId, p.text, at);
-    if (row && !confirmed(row.message.id, row.legacy, p.world)) chat.messages.push(row.message);
-  }
+/** Commit one confirmed bubble and, on the first ACK, the incoming batch.
+ * Other devices can append between ACKs. Number only this transaction's rows. */
+export function recordWorldPost(store: ReturnType<typeof chatStore>, seed: PersonaChatSession,
+  post: WorldPost & { channel: string; sentAtMs: number }, incoming?: (chat: PersonaChatSession) => void) {
+  const { world, channel, messageId, text, sentAtMs } = post;
+  const at = new Date(sentAtMs).toISOString();
+  store.update(seed, (chat, confirmed) => {
+    const start = chat.messages.length;
+    incoming?.(chat);
+    const row = confirmedSpeech(chat.personaId, world, channel, messageId, text, at);
+    if (row && !confirmed(row.message.id, row.legacy, world)) chat.messages.push(row.message);
+    if (chat.messages.length === start) return false;
+    for (let i = start; i < chat.messages.length; i++) chat.messages[i].actorTurn = start + 1;
+    chat.updatedAt = at;
+    return true;
+  });
 }
 
 /** Snapshot the chat generation before handing a draft to the device. This is

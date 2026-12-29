@@ -1,15 +1,14 @@
 import {
   ACTOR_EVENTS, actorCurrent, actorEvidence, actorFrame, actorHistory, actorProjection, cognitionFor,
-  reactionSample, recallMemory, sceneWindow,
+  recallMemory, sceneWindow,
   type ActorBinding, type ActorEvidence, type ActorFrame,
   type ActorSession, type EmaGlobalConfig, type EmaInput,
 } from "@prism-shadow/EverMemoryArchive";
 import { autonomous, type AutonomousMemory } from "../../../ema/runtime/actor/managed.mjs";
 import { warnNonFatal } from "../shared.js";
 import type { PersonaChatSession } from "./chat-session.js";
-import { createCompanionMicroDreamCoordinator, readOpeningContext } from "./companion-lifecycle.js";
+import { createCompanionMicroDreamCoordinator } from "./companion-lifecycle.js";
 import { localReader, memoryReader, MemoryReaders } from "./memory-reader.js";
-import { readingLeads } from "./reading.js";
 import { encounter } from "./shared-turn.js";
 
 export const actorEvents=ACTOR_EVENTS;
@@ -41,7 +40,7 @@ type Slice = Omit<MemoryTurn,"commit"> & Partial<Omit<ReturnType<typeof actorPro
 export type Reading = {
   project?(active?:ActorSession):Slice;
   submitted?(check:()=>void):void;
-  commit?(saved:PersonaChatSession,start:number,check:()=>void):void;
+  commit?(saved:PersonaChatSession,positions:readonly number[],check:()=>void):void;
   failed?():void;
 };
 export type OpenTurn = Slice & Reading & {
@@ -53,7 +52,7 @@ export type OpenTurn = Slice & Reading & {
 
 // An adapter may spread a built-in and replace open. Only the original
 // functions can consume the private archive or reuse its session identity.
-const local={encounter,reading:{opening:readOpeningContext,leads:readingLeads,sample:reactionSample}};
+const local={encounter};
 type Archive=typeof local & {createCoordinator?:typeof createCompanionMicroDreamCoordinator};
 const standard:Archive={...local,createCoordinator:options=>createCompanionMicroDreamCoordinator(options)};
 const engines=new WeakMap<Memory["open"],{id:string;archive?:Archive}>();
@@ -98,8 +97,8 @@ export function openMemory(memory:Memory,input:ArchiveInput):OpenTurn {
     audience:audience && {world:audience.world,channel:audience.channel,scope:audience.scope},
     log:log && {resetId:log.resetId},budget:Math.max(0,budget-Buffer.byteLength(current)-(current?1:0))});
   return {current,context:turn.context,privateWords:turn.privateWords,recall:turn.recall?.bind(turn),
-    commit:turn.commit && audience ? async (saved,start)=>{
-      const lines=saved.messages.slice(start).filter(m=>m.world===audience.world && m.channel===audience.channel && m.text.trim())
+    commit:turn.commit && audience ? async (saved,positions)=>{
+      const lines=positions.map(i=>saved.messages[i]).filter(m=>m.world===audience.world && m.channel===audience.channel && m.text.trim())
         .map(({role,text,at})=>({role,text,at}));
       if (!lines.length) return;
       try { await turn.commit!(lines); }
@@ -150,7 +149,7 @@ function archive(input:ArchiveInput, read?:ReturnType<typeof memoryReader>, extr
         return resume || dream ? refit(budget,resume,dream) : expanded ?? direct;
       };
       return {project, submitted:lookup.submitted, failed:lookup.failed,
-        commit:(saved,start,check)=>lookup.commit(saved,start,visibleAfter,check)};
+        commit:(saved,positions,check)=>lookup.commit(saved,positions,visibleAfter,check)};
     } : undefined,
   } satisfies Pick<OpenTurn,"prepare"|"recall"|"refit">);
 }

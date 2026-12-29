@@ -133,6 +133,31 @@ describe("Use-EMA Outbound Proactive HTTP Hard Brake", () => {
     } finally { warn.mockRestore(); }
   });
 
+  it("cancels a queued observation immediately without releasing the running turn or overtaking it", async () => {
+    const id = "queue", entered = Promise.withResolvers<void>(), gate = Promise.withResolvers<void>();
+    const active = new AbortController(), queued = new AbortController();
+    const calls: string[] = [];
+    const first = enqueueCompanionTurn(id, async () => {
+      entered.resolve();
+      await gate.promise;
+      calls.push("finished");
+    }, undefined, active.signal).then(() => calls.push("returned"), () => calls.push("abandoned"));
+    await entered.promise;
+    const second = enqueueCompanionTurn(id, async () => calls.push("started"), undefined, queued.signal)
+      .catch(reason => calls.push(reason.message));
+    queued.abort(Error("paused"));
+    active.abort();
+    const third = enqueueCompanionTurn(id, async () => calls.push("next"));
+    try {
+      await new Promise<void>(resolve => setImmediate(resolve));
+      expect(calls).toEqual(["paused"]);
+    } finally {
+      gate.resolve();
+      await Promise.all([first, second, third]);
+    }
+    expect(calls).toEqual(["paused", "finished", "returned", "next"]);
+  });
+
   it("enqueueCompanionTurn propagates caller rejection without leaking an unhandled rejection on the tracked chain", async () => {
     const unhandled: unknown[] = [];
     const onUnhandled = (reason: unknown) => {

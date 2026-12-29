@@ -26,7 +26,7 @@
 
 ## 前台优先级
 
-- **来信优先。** [明确交给角色的消息](world.md#事件与来信)排队后，新观察让路，正在进行的短判断中断。`defer` 到期时，同一世界、同一频道还有[排队或已成批的来信](../../packages/use-ema/src/services/companion-runtime.ts#L265)，就取消这次提醒。常规观察若尚未选择主动联系，[只撤下本轮的联系选项](../../packages/ema/runtime/actor/service.mjs#L464)，角色仍能做别的事。已提交但尚未交给平台的联系草稿失效，已执行的动作不撤销。
+- **来信优先。** [明确交给角色的消息](world.md#事件与来信)排队后，新观察让路，正在进行的短判断中断。[同一频道的新来信](../../packages/use-ema/tests/inbox-receipts.spec.ts#L208)会打断 `defer` 的等待，重复投递不会。提醒到期后轮到她时，若还有[排队或已成批的来信](../../packages/use-ema/src/services/companion-runtime.ts#L222)，仍让来信先行。常规观察若尚未选择主动联系，[只撤下本轮的联系选项](../../packages/ema/runtime/actor/service.mjs#L464)，角色仍能做别的事。已提交但尚未交给平台的联系草稿失效，已执行的动作不撤销。
 - **在场与忙碌分开判断。** 访客正在输入时，仍在共享范围内的变化可以保留，但不引发短判断。[明确的忙碌状态](../../packages/ema/runtime/tests/presence-contact.check.mjs#L248)持续到访客更新状态或在场记录过期。空闲后只考虑仍有效的变化。到访和当面呼唤另按在场和间隔条件处理。
 - **通知不抢占前台。** 获准感知的 QQ 通知只以条数随观察提交，[最多保留 45 秒](../../packages/ema/runtime/actor/attention.mjs#L18)。通知本身不触发判断。
 
@@ -48,11 +48,11 @@
 
 ## 调度与恢复
 
-[宿主](boot.md#进程关系图)按每个角色的动作和阅读进度安排[下一次观察](../../packages/ema/runtime/actor/service.mjs#L436)。关闭房间页面不影响调度。托管角色即使[暂停](../../packages/use-ema/src/services/actor-host.ts#L127)，也不另开[旧活动时钟](../../packages/ema/src/activities/scheduler.ts#L151)代为执行排期。`penguin ema setup actor <id>` 中的 `nextAt` 是常规定时，不是发信时间。短判断可以提前，排队的来信或未完的活动可以让常规观察推迟。
+**只有正在运行的角色会安排自主观察。** [空闲时默认间隔 120–240 分钟](../../packages/ema/src/cognition/attention.ts#L40)，活动或阅读进度可以[改变下次观察时间](../../packages/ema/src/cognition/attention.ts#L48)。关掉房间页面不影响她；[暂停角色](resources.md#运行中断与恢复)才停表。`penguin ema setup actor <id>` 中的 `nextAt` 是常规观察的时间；[免打扰和发信权限](world.md#qq-来信与主动联系)另在联系时核对。短判断可以提前，排队的来信或未完的活动可以让常规观察推迟。
 
 **行动生效或开始后，就按当前活动安排下次观察。** 在[走到桌旁和查书](world.md#行动与回执)这一轮里，查书失败或答复超时都不打乱移动后的安排，[交换这两步的顺序](../../packages/ema/runtime/tests/memory-receipts.check.mjs#L126)也一样。
 
-若尚未排好时间，常规观察遇到模型超时、传输失败等临时故障，宿主从 5 分钟起[逐次延长重试间隔](../../packages/ema/src/cognition/attention.ts#L48)，最长 6 小时。[额度不足](../../packages/ema/runtime/tests/memory-receipts.check.mjs#L53)时，即使已排好时间也要等额度更新。重启时若上次常规任务仍标为进行中，至少等 5 分钟，保留原先更晚的安排，不重放旧任务。
+若尚未排好时间，常规观察遇到模型超时、传输失败等临时故障，宿主从 5 分钟起[逐次延长重试间隔](../../packages/ema/src/cognition/attention.ts#L60)，最长 6 小时。[额度不足](../../packages/ema/runtime/tests/memory-receipts.check.mjs#L53)时，即使已排好时间也要等额度更新。重启时若上次常规任务仍标为进行中，至少等 5 分钟，保留原先更晚的安排，不重放旧任务。
 
 **自动观察等重试，手动呼唤另行判断。** 模型超时或连接暂时中断时，[自动到访不唤醒角色](../../packages/ema/runtime/tests/presence-contact.check.mjs#L263)。现场仍有效时，[Room 的手动呼唤](../../scripts/expression/room/client/contact.mjs#L375)可以单独发起一次判断，只带呼唤、不附画面，[不改变原重试时间](../../packages/ema/runtime/tests/presence-contact.check.mjs#L279)。正在决策、[只有参考画面或额度不足](../../scripts/expression/room/tests/room-watch.test.mjs#L108)时不能借此唤醒。确认[已经同意的落座](world.md#行动与回执)不需要再问模型。
 

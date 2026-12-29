@@ -6,25 +6,6 @@ import type { EmaActivityStore } from "./store.js";
 import { placePlan, type Provider } from "./places.js";
 import { browseSurfFeed } from "./surf-feeds.js";
 
-/** A passive suggestion must not displace a scheduled action, preview or quiet check. */
-export function isDiscoveryWindow(event: {
-  canPostProactive: boolean;
-  preview?: boolean;
-  dueSelfSchedule?: unknown;
-  upcomingSelfSchedules?: readonly unknown[];
-  isNightlightCheckin?: boolean;
-  pursuits?: readonly unknown[];
-}): boolean {
-  return (
-    event.canPostProactive &&
-    !event.preview &&
-    !event.isNightlightCheckin &&
-    !event.dueSelfSchedule &&
-    !event.upcomingSelfSchedules?.length &&
-    !event.pursuits?.length
-  );
-}
-
 // A public reading shelf is deliberately not a memo store or activity log.
 // No channel IDs, persona facts, personal searches or conversation text leave the machine.
 export interface DiscoveryCard {
@@ -94,7 +75,7 @@ function state(dir: string, src: Provider, now: number) {
   }
 }
 const pending = new Set<string>();
-/** One least-recently checked provider per eligible wake; usable cache on partial failure. */
+/** One least-recently checked provider per refresh request; usable cache on partial failure. */
 export async function refreshDiscoveryShelf(
   dir: string,
   pin: Pin,

@@ -391,5 +391,4 @@ export interface AppState {
   archiveAbortController: AbortController | null;
   budget: BudgetSummaryPayload | null;
   budgetMode: string;
-  activitySummary: Record<string, unknown> | null;
 }

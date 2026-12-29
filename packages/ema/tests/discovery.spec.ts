@@ -7,9 +7,7 @@ import {
   chooseDiscoveries,
   refreshDiscoveryShelf,
   readDiscoveryShelf,
-  isDiscoveryWindow,
   buildWorldAgentTurnPrompt,
-  buildWorldIdleWakeupPrompt,
   reactionSample,
   publicReactions,
   stickerDrawerTags,
@@ -175,51 +173,6 @@ describe("passive discovery and intentional curation", () => {
     } finally {
       seen.dispose();
     }
-  });
-  it("omits external material during private, scheduled or occupied turns and escapes titles", () => {
-    const event = {
-      targetWorld: "qqbot",
-      targetChannelId: channel,
-      policyReason: "allowed",
-      hoursSinceLastUserMessage: 2,
-      dialogue: "native" as const,
-      initiative: "outgoing" as const,
-      canPostProactive: true,
-      publicShelf: true,
-      stickerDrawer: true,
-      sample: {
-        name: "test",
-        filePath: "/fixture.png",
-        sha256: "abc",
-        key: "test",
-        image: "do-not-serialize",
-      },
-      discoveries: [
-        {
-          title: "<outside>",
-          source: "x",
-          excerpt: "",
-          url: "https://example.org/a",
-          fetchedAt: now,
-        },
-      ],
-    };
-    const render = (extra: object) =>
-      buildWorldIdleWakeupPrompt({ ...event, ...extra }, now);
-    expect(render({})).toContain("&lt;outside&gt;");
-    expect(render({})).toContain('source="Microsoft Fluent Emoji">test</Reaction>');
-    expect(render({})).not.toMatch(/do-not-serialize|fixture\.png|https?:|\/world\/|ema sticker/);
-    for (const opts of [
-      { preview: true },
-      { canPostProactive: false },
-      { isNightlightCheckin: true },
-      { upcomingSelfSchedules: [{}] },
-      { pursuits: [{ id: "a", title: "b", content: "c" }] },
-    ]) {
-      expect(isDiscoveryWindow({ ...event, ...opts })).toBe(false);
-      expect(render(opts)).not.toMatch(/<Headline|<Reaction/);
-    }
-    expect(isDiscoveryWindow({ ...event, dueSelfSchedule: { kind: "commitment" } })).toBe(false);
   });
   it("keeps attachment status without teaching file access or sticker commands", () => {
     const render = (kind: "image" | "sticker", status: string) =>

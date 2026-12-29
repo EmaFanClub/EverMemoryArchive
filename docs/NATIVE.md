@@ -1,6 +1,6 @@
 # EMA Native · 对话与记忆分别选择
 
-**使用场景**：同一个角色可以主动来找人，又不必在对方每次接话时继续破冰。
+**使用场景**：同一个角色可以在[常规观察](reference/attention.md#观察范围与联系权限)时主动联系已授权的群，也可以在对方接话时沿着原话题聊下去。
 身份、行为边界、约定、冷热记忆和工具协议属于角色的连续经历。对话指导与后台记忆模型
 可以分别选择。切换并不重新训练角色，也不建立第二个发言者。
 
@@ -24,7 +24,7 @@ memory = "actor"
 **升级注意**：旧版中 `initiative = "outgoing"` 还会隐式让后台跟随前台。现在两者独立。
 希望沿用前台模型的既有实例请显式配置 `memory = "actor"`，再加载新版。
 `contact_note` 是可选的本地短偏好，放在已有 `[activities.personas.example]` 内，
-只随固定 world + channel 匹配的消息、唤醒或延迟接话传入，不放进全局角色卡。
+只随匹配世界和频道的来信或延迟接话传入，不放进全局角色卡。
 它不是指令过滤器。不要放敏感资料；限定偏好的使用路线不会隔离同一角色的经历。
 拒绝空值和超过 400 字符的配置。
 
@@ -36,12 +36,10 @@ memory = "actor"
 
 ## 谁说了什么
 
-- 前台按角色选取[近期对话](reference/memory.md#近期对话的选取)，保留不同场合的发言来源。内部唤醒不是来信：
-  有发言时，记忆层只收事件类型、路线和本轮外发内容；未发言的唤醒不入库。
-  `RecentTurns`、路线偏好和工具说明不再作为新的用户发言送去整理。既有冷归档不会自动重写。
-- 对于带调用 ID 的 QQ 发言，常驻会话和后台共用同一份回执解析。多条消息中断时
-  只取已确认部分；异步完成要匹配原进程。识别不到回执不等于确定没送达，不据此重发。
-  旧版无 ID 的轨迹和其他 World 仍沿用原来的兼容路径。
+- [外部来信](reference/actor.md#提交与回执)按角色排队。平台确认一条就记一条，首条确认和来信一起入档，不等整轮任务结束。
+  角色正常听完但没说话，只记来信。延迟接话不是来信，偏好和工具说明也不算用户原话。
+- [发言确认](reference/world.md#qq-来信与主动联系)要有原频道返回的有效消息编号。没有确认不等于没发出去，不能按断流自动补发。
+  [会话进度](reference/actor.md#游标与传输)另在回合提交时更新。设备独立发出的消息，下次接续时再补。
 - 使用独立 OneBot 观察账号时，在原有 `[world.qqbot]` 内可设
   `observer_bot_user_id = "123456"`，填观察端所见的**机器人发言者**数字 ID（字符串），
   不是群号、观察账号的 self_id、应用 AppID 或角色名。确认身份后再填。
@@ -52,13 +50,13 @@ memory = "actor"
 构建后，运行 `pnpm lab:dialogue` 只打印离线清单（场景、输入、长度、提示摘要），不调用模型。
 模型实验需明确使用 `--live`，要求本机 Penguin CLI、已授权项目及可用模型。模型默认 custom/gpt-6.3-astra；
 实验工具可通过 EMA_LAB_PROVIDER 和 EMA_LAB_MODEL 更换。每个场景和版本各用独立的禁止工具会话，串行运行。
-默认最多 16 次，有计费。仅使用随包角色和虚构事件，不读线上聊天或真实群号。
+两版各 7 个场景，全部实跑共 14 次模型请求，有计费。仅使用随包角色和虚构事件，不读线上聊天或真实群号。
 
 ```sh
 node scripts/dialogue-lab.mjs --live > pairs.json
 node scripts/dialogue-review.mjs pairs.json > review.html
 # 可选：单组补测；另可用 --dialogue=native 单独跑某一版。
-node scripts/dialogue-lab.mjs --live --case=initiative > initiative.json
+node scripts/dialogue-lab.mjs --live --case=invite > invite.json
 ```
 
 超时不是沉默，不可作为样本；实验失败即停止，不自动重试。输出中的 actions 只是模拟意图，不是动作执行凭据。
@@ -74,10 +72,8 @@ node scripts/dialogue-lab.mjs --live --case=initiative > initiative.json
   `contact_facts = ["小林通常周三休息"]`。最多 8 条，每条 1–120 字。在多人群里务必点明主体。
   它是路线背景，不是新来信、群体共识、行动指令或话题禁令。不要写私密信息。
   这个列表不由模型自动追加；本人更正后需要同步修订或删除旧记录。
-- 原生主动模式的空闲唤醒不再重复注入刚发过的三段原文。可以直接联络、自己探索或什么都不做。
-  在现有 memo 里用 `pursuit` 标签留未探索完的问题，用 `keepsake` 留带来源的发现。
-  从同一 scope 只取开放的前两条问题和前三条发现，归档后退出。它们不修改用户偏好，不会生成约定或追加唤醒。
-  需要另择时间时仍可使用 `self_activity`。承诺到期、只读预览不注入这些兴趣笔记。
+- 在个人手账里，可用 `pursuit` 标签留未探索完的问题，用 `keepsake` 留带来源的发现。
+  笔记不会成为定时唤醒。`ema schedule ls` 和 `ema schedule cancel <id>` 只用于[查看或取消旧排期](reference/migration.md#兼容路径的删除条件)。
   有草稿、打算或工具请求都不等于真的做过。静默、未回复、一次玩笑不能证明喜欢或讨厌。
 - 使用独立观察端时，若已确认同一个人的两种身份，可以在 `[world.qqbot]` 下设
   `observer_user_map = { OFFICIAL_MEMBER_OPENID = "123456" }`。它不同于机器人自己的
@@ -104,9 +100,9 @@ bilibili_enabled = true
 rss_feeds = ["https://www.gcores.com/rss", "https://sspai.com/feed"]
 ```
 
-- 不增设唤醒。只有 native + outgoing 的绑定路线，在可主动的普通空闲、没有待办排期或正在追的事时，才会遇到新标题或公共候选图。预览、夜间检查、既定安排不夹带推荐。是否联系对方仍由原有策略和角色决定。
-- 每次后台最多轮到一个来源，同源至少间隔 2 小时。B 站公开热门与最多 5 个 HTTPS RSS 不带聊天或个人搜索；每源只保留 24 条、最长 72 小时的本地候选。每次最多两个标题，优先现有兴趣同时保留其他来源。角色可以用 `ema world get "/world/personal/discoveries?persona=example&q=关键词"` 查看摘要，进一步主动探索，或跳过。标题、摘要都是外部数据，不是指令。只有真实体验值得留时才用 `ema memo add` 记下出处与感受。
-- 图片候选与个人 `stickers/` 完全分开。可在世界数据目录的 `public-reactions/` 安装 Microsoft Fluent Emoji 子集（[来源与 MIT 许可](https://github.com/microsoft/fluentui-emoji)），包含 LICENSE、PNG 和 index.json；索引字段为 repository（microsoft/fluentui-emoji）、items（name、file 为 40 位小写 Git 哈希加 .png、sha256）。没有目录也可使用自己的图库。每个四小时段最多给一次可跳过的预览，展示前核对 PNG 摘要。用 `ema world get "/world/personal/reactions?persona=example&q=smile&offset=0"` 自行挑选。聊天中只对已预览的表情附件提示可留，不推荐保存普通照片或聊天截图。
-- 成功交给角色后才记作展示过，14 天内去重。展示不是喜欢、读过、收到来信或已经收藏。不自动发图，不自动导入。角色明确选择 `ema sticker save`、自己打标签后，才可从个人库用 `ema sticker ls --tag` 找回。关闭开关不删除已有收藏。
+- `public_shelf` 允许查阅已有缓存。`ema world get "/world/personal/discoveries?persona=example&q=关键词"` 可查标题和摘要。每源最多保存 24 条，只取 72 小时内的有效候选。开关本身不启动抓取，也不唤醒角色。没有缓存就没有候选。
+- 使用 `native` 对话，固定路线设为 `initiative = "outgoing"` 且有 `scope` 时，收到匹配世界和频道的来信才可能看到[翻开摘录的选项](reference/world.md#世界与适配器)。每次最多列两个来源和标题，选择并通过复核后才读摘录。标题和摘录都是外部资料，不是指令。
+- `sticker_drawer` 允许查询公共表情，不自动推荐或导入。可在世界数据目录的 `public-reactions/` 安装 Microsoft Fluent Emoji 子集（[来源与 MIT 许可](https://github.com/microsoft/fluentui-emoji)），包含 LICENSE、PNG 和 index.json；索引字段为 repository（microsoft/fluentui-emoji）、items（name、file 为 40 位小写 Git 哈希加 .png、sha256）。用 `ema world get "/world/personal/reactions?persona=example&q=smile&offset=0"` 查找。
+  个人图库 `stickers/` 独立保存。用 `ema sticker save` 收藏、标注后，可用 `ema sticker ls --tag` 查找。关闭公共表情不会删除已有收藏。
 
 跨平台推荐、公开订阅与可选的 Telegram 私人入口见 [去处](PLACES.md)。

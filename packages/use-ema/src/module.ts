@@ -39,7 +39,6 @@ import { handleWorldAndBudgetRoute } from "./routes/world-budget.js";
 export {
   buildWorldAgentTurnPrompt,
   buildWorldDeferElapsedPrompt,
-  buildWorldIdleWakeupPrompt,
 } from "@prism-shadow/EverMemoryArchive";
 export {
   USE_EMA_SERVICE,
@@ -93,15 +92,12 @@ export {
   type PersonaChatMessage, type PersonaChatSession,
 } from "./services/chat-session.js";
 export {
-  createCompanionActivityScheduler,
   createCompanionMicroDreamCoordinator,
-  readCompanionActivityStatusSnapshot,
   readCompanionDreamStatusSnapshot,
 } from "./services/companion-lifecycle.js";
 export {
   computeAgentsStylePrefixHash,
   dispatchWorldDeferElapsedToAgentSession,
-  dispatchWorldIdleWakeupToAgentSession,
   dispatchWorldInputToAgentSession,
   sharedConversationFlowTracker,
 } from "./services/world-dispatch.js";

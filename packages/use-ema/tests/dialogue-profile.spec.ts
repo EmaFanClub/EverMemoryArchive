@@ -10,7 +10,6 @@ import {
   NATIVE_DIALOGUE_MARKER,
   type EmaGlobalConfig,
 } from "@prism-shadow/EverMemoryArchive";
-import { readOpeningContext } from "../src/services/companion-lifecycle.js";
 import { refreshDialoguePrefix } from "../src/services/persona-sync.js";
 import { computeAgentsStylePrefixHash } from "../src/services/world-dispatch.js";
 
@@ -250,9 +249,8 @@ describe("Live dialogue projection", () => {
   });
 });
 
-it("restores only open personal pursuits for the exact scope, separately from discoveries", () => {
-  const dir = mkdtempSync(join(tmpdir(), "ema-pursuit-"));
-  roots.push(dir);
+it("keeps scoped pursuits and keepsakes in the memo store, not the shared dialogue prefix", () => {
+  const { dir, cfg, path } = setup();
   const db = new EmaPersonalMemoStore(join(dir, "personal-memo.sqlite"));
   const put = (title: string, scope: string, tag = "pursuit") =>
     db.addItem({ kind: "memo", title, scope, tags: [tag] });
@@ -261,12 +259,12 @@ it("restores only open personal pursuits for the exact scope, separately from di
     put("found", "here", "keepsake");
     put("another room", "elsewhere");
     db.addItem({ kind: "memo", title: "not yet verified", tags: ["pursuit", "keepsake"], scope: "here" });
-    expect(readOpeningContext(dir, "", true)).toEqual({});
-    const context = readOpeningContext(dir, "here", true);
-    expect(context.pursuits?.map(m => m.title).sort()).toEqual(["a question", "not yet verified"]);
-    expect(context.keepsakes?.map(m => m.title)).toEqual(["found"]);
-    expect(readOpeningContext(dir, "here", false).pursuits).toBeUndefined();
+    refreshDialoguePrefix(cfg, "shared", "shared", dir, path);
+    expect(readFileSync(path, "utf8")).not.toMatch(/a question|another room|not yet verified/);
+    const open = (tag: string) => db.listItems({ scope: "here", status: "open", tag }).map(m => m.title).sort();
+    expect(open("pursuit")).toEqual(["a question", "not yet verified"]);
+    expect(open("keepsake")).toEqual(["found", "not yet verified"]);
     db.archiveItem(plan.id, "here");
-    expect(readOpeningContext(dir, "here", true).pursuits?.map(m => m.title)).toEqual(["not yet verified"]);
+    expect(open("pursuit")).toEqual(["not yet verified"]);
   } finally { db.dispose(); }
 });
