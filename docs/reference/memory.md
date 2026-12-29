@@ -111,7 +111,7 @@ HD0 行动结果、Room 相伴回执
 
 你问起[铜版画](../../packages/ema/tests/memory-association.spec.ts#L39)，怜找到「铜版画送给雁翎」。另两句都提到雁翎，一句说她去参加婚礼，另一句说她把货物暂存在黑曜礼堂。如果还有一句「黑曜礼堂转交给长老」，就优先沿礼堂找下去；否则两句可能都入选。货物是不是铜版画，还要怜判断。
 
-同一人先说「白桦队在天鹅湾集合」，又说[「改到山顶，天鹅湾取消」](../../packages/ema/tests/memory-association.spec.ts#L59)。两句都缺时可以一起找回。[已带入更正](../../packages/ema/tests/memory-association.spec.ts#L70)时，问集合地点不再补旧约，点名核对旧话仍可找到。[同名者](../../packages/ema/tests/memory-association.spec.ts#L49)的转述不算本人改口。检索只比较用词和来源，仍会误选或漏选。
+**新消息不一定是更正。** 同一人先说[夜班凭黄铜牌入场](../../packages/ema/tests/memory-association.spec.ts#L122)，又说值日凭黄铜牌领工具。问起两种安排，前一句[直接答了你问的「夜班」](../../packages/ema/src/cognition/memory-association.ts#L251)，后一句只谈值日，不能因为说得晚就盖过前一句。[间接联想到的背景](../../packages/ema/tests/memory-association.spec.ts#L127)不一定保留。比如[改了集合地点](../../packages/ema/tests/memory-association.spec.ts#L59)，两句都缺时可一起找回；[更正已在上文](../../packages/ema/tests/memory-association.spec.ts#L70)时仍可点名核对旧约。检索不凭[同名](../../packages/ema/tests/memory-association.spec.ts#L49)认人，也不能凭词面断定谁改了口。
 
 **后台只为下一轮准备。** [注意力](attention.md#提交与消费)选中了阅读灯变暗，[接单](../../packages/use-ema/src/services/actor-runner.ts#L236)后就可以在后台找旧话，比如「阅读灯调整亮度前先把折页夹好」。本轮观察不等也不追加，提交成功才留下找到的位置。
 

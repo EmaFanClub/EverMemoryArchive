@@ -249,8 +249,9 @@ const substantial=(t:Term)=>typeof t==="number" || t.length>=4;
 const supports=(hits:Term[])=>new Set(hits.filter(substantial)).size>=2;
 
 function distinctQuestion(old:Term[], known:Set<Term>, query:Set<Term>) {
+  const shared=old.some(t=>query.has(t) && known.has(t) && substantial(t));
   const distinct=(t:Term)=>query.has(t) && !known.has(t) && substantial(t);
-  return old.some((t,i)=>distinct(t) && (typeof t==="string" || i>0 && distinct(old[i-1])));
+  return old.some((t,i)=>distinct(t) && (!shared || typeof t==="string" || i>0 && distinct(old[i-1])));
 }
 
 // A partially matching qualifier does not identify two people with the same display name.

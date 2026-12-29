@@ -118,3 +118,13 @@ it("charges the UTF-8 source and distinct query words before reading further bac
   expect(pick([["amber"],[fill]],"amber amber")).toEqual([0]);
   expect(pick([["amber"],[fill+"x"]],"amber amber")).toEqual([]);
 });
+
+it("keeps separate subjects in the same question even when one speaker reuses a phrase",()=>{
+  const history:Line[]=[["夜班凭黄铜牌入场。"],["值日凭黄铜牌领工具。"]];
+  expect(pick(history,"夜班和值日怎么分？",1)).toEqual([0]);
+});
+
+it("does not follow a shared footer into a record unrelated to the question",()=>{
+  const footer="统一记录，按时归档。";
+  expect(pick([["厨房器具已清点。"+footer],["灰蓝信封已签收。"+footer]],"灰蓝信封",1)).toEqual([]);
+});
