@@ -88,6 +88,7 @@ const previousWorldSkills = new Set([
   "2aecca328acf8ca80ff092abe665cfcb24dcd8088e5d746e69a28559af55272d", // 2026.12.26.3
   "d2a234c11499a463baf62fcd7d3c1021546c94fb32aadd7231a5a4a38fd89ced", // 2026.12.26.4
   "a753f5b1ad7b958ba140852d774ca041bcad7014aa1a3e50aad0dd34be848f06", // recall before optional memory
+  "ac1f32ffc5b81771df80fdab397c50691bd657c1c5c175eac9f07873c448df99", // 2026.12.26.5
 ]);
 
 /**
@@ -143,6 +144,7 @@ const previousGuides = new Set([
   "558c425865c5b747def1a199be629c411bb33c96b76006b17f9f723f68118bb5", // external post only
   "5ab0db3a44542e26a18ada2662c59f8e52aa020b80e8ddebbd712aacb024415f", // post, act, recall with optional fields
   "bf494feae1a35a4145e558bac0ccb365be6b698fe373440bdbc5c80529a15019", // recall before optional memory
+  "f3e661e2d226b3c445ac63a438bcee0989008917fb9e765f161762508065b999", // act by choice
 ]);
 const previousTail = "45b570eb9b828e15b5dfd11f493dade2222edca0b5f3195d2edb4b167f4398f0";
 const previousRoleGuides = new Set([

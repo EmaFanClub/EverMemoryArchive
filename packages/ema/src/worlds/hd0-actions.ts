@@ -127,6 +127,9 @@ export function hd0SkillObject(skill:string):WorldObjectRef|undefined {
   if(Object.hasOwn(binding,skill))return hd0Fixture(binding[skill]);
   return undefined;
 }
+export function isHD0Destination(skill:string):boolean {
+  return hd0Places.some(p=>p.id===skill) && !!hd0SkillObject(skill);
+}
 export function hd0Book(id:unknown):WorldObjectRef|undefined {
   if(typeof id==="number"&&Number.isInteger(id)&&id>=0&&id<=10)return {id:"book."+id,label:"实体书"};
   return undefined;

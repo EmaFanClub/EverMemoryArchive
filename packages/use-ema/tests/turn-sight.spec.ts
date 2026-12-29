@@ -4,38 +4,47 @@ import {mkdtempSync,rmSync} from "node:fs";
 import {createServer} from "node:net";
 import {join} from "node:path";
 import {tmpdir} from "node:os";
-import {takeExposure} from "../src/services/private-lens";
+import {takeExposure} from "../src/services/private-lens.js";
+import {ActorActions} from "../src/services/actor-actions.js";
+import {actorTools} from "./actor-tools.js";
 import {dialogueSightHint,sightTool,describeExposure} from "@prism-shadow/EverMemoryArchive";
 const proof="c".repeat(64),action="杯子在桌上。";
-function lens(){return {id:"1",targets:["visitor","table"],details:["visitor","cup0"],inspect:vi.fn(async()=>({answer:action,proof}))}}
-const select=(tool:ReturnType<typeof sightTool>,label:string)=>
-  tool.choices.find(c=>c.label===label)?.run(()=>{});
+function lens(){return {id:"1",targets:["visitor","table"],details:["visitor","cup0"],current:()=>true,inspect:vi.fn(async()=>({answer:action,proof}))}}
+const check=()=>{};
 it("no grant, ordinary conversation, or a quoted command never captures",async()=>{
  const l=lens();
  expect(dialogueSightHint()).toBe("");
  expect(dialogueSightHint(l)).not.toContain("cup0");
  const tool=sightTool(l);
  for(const raw of ["看看我","<Action sight=\"observe\">在呀</Action>","sight lookAt visitor"]){
-   expect(await select(tool,raw)).toBeUndefined();
+   expect(await tool.world(raw,{},check)).toBeUndefined();
  }
  expect(l.inspect).not.toHaveBeenCalled();
 });
-it("the same actor receives an observation, not a new spoken reply",async()=>{
+it("the current act grant previews sight and returns an observation, not a new spoken reply",async()=>{
  const l=lens(),tool=sightTool(l);
- expect(tool.choices.some(c=>"focus" in c)).toBe(false);
- expect(await select(tool,"放大看visitor")).toEqual({stage:"observed",observation:action});
- expect(l.inspect).toHaveBeenCalledExactlyOnceWith({action:"inspect",target:"visitor",focus:"visitor"});
+ const actions=new ActorActions();
+ const close=actions.open("turn",{environment:{here:"current",worlds:{sight:tool.world}},validate:check});
+ const t=actorTools(actions,"turn","here: current");
+ expect(await t.act("sight")).toMatchObject({targets:{table:"table"},details:{cup0:"cup0"}});
+ expect(l.inspect).not.toHaveBeenCalled();
+ expect(await t.act("sight","inspect",{target:"table",focus:"cup0"})).toEqual({stage:"observed",observation:action});
+ expect(l.inspect).toHaveBeenCalledExactlyOnceWith({action:"inspect",target:"table",focus:"cup0"});
  expect(tool.receipt).toEqual({phase:"used",id:"1",proof});
+ await close();
+ await expect(t.act("sight","keepPhoto")).rejects.toThrow();
+ expect(tool.receipt?.keepPhoto).toBeUndefined();
 });
 it("invalid aims are inert, failed inspections do not permit another capture or a photo",async()=>{
  const l=lens(),tool=sightTool(l);
- for(const label of ["仔细观察unknown","放大看invalid","向上环视","放大看cup0 more"])
-   expect(await select(tool,label)).toBeUndefined();
+ for(const [verb,args] of [["inspect",{target:"unknown"}],["observe",{focus:"invalid"}],["lookAround",{target:"up"}],
+   ["observe",{focus:"cup0 more"}],["observe",{action:"lookAt"}],["observe",{url:"file:"}],["observe",{focus:123}]] as const)
+   expect(await tool.world(verb,args,check)).toBeUndefined();
  expect(l.inspect).not.toHaveBeenCalled();
  l.inspect.mockRejectedValueOnce(Error("private adapter fault"));
- expect(await select(tool,"看向前方")).toEqual({stage:"failed"});
- expect(await select(tool,"看向前方")).toBeUndefined();
- expect(await select(tool,"请求保留本次脱敏照片")).toBeUndefined();
+ expect(await tool.world("observe",{},check)).toEqual({stage:"failed"});
+ expect(await tool.world("observe",{},check)).toBeUndefined();
+ expect(await tool.world("keepPhoto",{},check)).toBeUndefined();
  expect(l.inspect).toHaveBeenCalledOnce();
 });
 it("vision description uses one temporary image, accounts once, excludes partial model output",async()=>{

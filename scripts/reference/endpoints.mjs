@@ -32,7 +32,8 @@ export function endpoints(
     const node = registrations.get(name);
     if (!node) throw Error("Missing EMA tool: " + name);
     const fields = declaration(actionsFile, type).type.members.map((m) => m.name.text + (m.questionToken ? "?" : ""));
-    const schema = node.arguments[1].properties.find((p) => p.name?.text === "inputSchema")?.initializer;
+    const input = node.arguments[1].properties.find((p) => p.name?.text === "inputSchema")?.initializer;
+    const schema = input?.expression?.name?.text === "refine" ? input.expression.expression : input;
     const inputs = schema?.arguments[0].properties.map((p) =>
       p.name.text + (p.initializer.expression?.name?.text === "optional" ? "?" : ""));
     if (inputs?.join() !== fields.join()) throw Error("Check MCP input against " + type);
@@ -182,8 +183,8 @@ export function endpoints(
       ),
       fileLink(code("createActorMcp"), actorMcp) + " 只把 " + code("POST " + mcp) +
         " 交给 MCP SDK。请求的 `Host` 必须是回环地址，且不能带 `Origin`。表中的 `none` 表示不走工坊的用户认证。",
-      link("角色工具", "interfaces/ActorTool") + "固定为发言、行动和回忆。增删 World 不改变工具名和参数结构，只改变本轮提供的对象与选项。",
-      fileLink(code("ActorActions.call"), actionsFile) + " 先核对本轮提供的引用，再核对同一会话" +
+      link("角色工具", "interfaces/ActorTool") + "固定为发言、行动和回忆。增删 World 不改变工具名和参数结构，本轮可访问的世界和对象按实际授权提供。",
+      fileLink(code("ActorActions.call"), actionsFile) + " 先核对本轮凭证，再核对同一会话" +
         link("主任务正在执行的工具调用", "interfaces/PenguinRunningTools") +
         "。工具名和完整参数必须一致。同一任务按调用编号分别受理，每个编号只用一次。排到执行时还要确认任务和调用仍然有效。",
       "## 角色的对外发言",
@@ -195,10 +196,16 @@ export function endpoints(
         link("实际回执", "actor:提交与回执") + "为准。",
       "## 现场行动与回忆",
       tool("act", "ActInput", "现场行动与回忆"),
-      "`choice` 指向本轮的一项" + link("具体行动", "interfaces/Choice") +
-        "。记录指定时段的邀请、记下对方的回应、放大看一处细节，各有自己的引用。记录邀请不能代替发言。",
-      "工具返回的是行动进度：`started` 表示正在进行，`completed` 表示完成。例如，HD0 的书已经翻开时，阅读仍可处于 `started`，到达页末才报告 `completed`。" + link("公共书架", "world:公共书架") + "返回摘录就算这次翻阅完成，不代表读完全文。常规观察中若列出「查看刚才行动的进展」，用新引用查询原动作，无需再执行一次。",
-      "`choices` 每行是 `choice: 引用 说明`。现场回执带回的新选项只替换该现场的旧选项，失败、取消或列表为空时也一样。展开书架中指定来源的目录段时只追加该段的标题：用过的展开引用失效，先前列出的标题仍可选。",
+      "`here` 是" + link("本轮现场凭证", "interfaces/Environment") + "。只传 `here` 返回 `worlds`；加上 `world` 可查这个世界的操作和参数。",
+      "已知操作可以直接调用。`action` 必须指明 `world`，`args` 只能跟随 `action`。下表是" + link("现有 World 的例子", "world:世界与适配器") + "，当下能用哪些，以本轮授权和执行时的现场为准。",
+      table(["world", "action 与 args", "实际含义"], [
+        [code("room"), "`inspect({object?})` · `move({object})` · `nod`", "自述含 `description` 和无需指定物件的 `verbs`。用 `inspect` 查现场，指定 `object` 则查该物件及其动词。访客互动可查 `object: 'visitor'`，以当时的许可为准。"],
+        [code("shelf"), "`list({q?, offset?})` · `open({item})`", "`q` 在来源、标题、作者和分类中查" + link("在架条目", "world:公共书架") + "。有 `nextOffset` 时用它作下次的 `offset`；已有 `item` 可直接翻开。"],
+        [code("bilibili"), "`inspect` · `watch` · `listen`，传 `{url}`", "只查本批来信中可用的视频，分别取文字、抽样画面或音频片段。"],
+        [code("sight"), "`observe` · `lookAround` · `lookAt` · `inspect` · `keepPhoto`", "环视的 `target` 填 left 或 right；看向和细看用目标 ID。取景时可用 `focus` 指定细节。"],
+        [code("invitation"), "`offer({activity, when})` · `withdraw({ref})` · `answer({ref, state})`", "记录发出的邀请、撤回或对方的回应，不代替发言。"],
+      ]),
+      "例如 `act({here, world: 'room', action: 'move', args: {object: 'desk'}})` 请求走到书桌旁。是否生效看" + link("执行回执", "world:行动与回执") + "；`started` 只表示已经开始。",
       tool("recall", "RecallInput", "现场行动与回忆"),
       "本轮给出 `from` 才能回想，与是否有收件对象 `to` 无关。`query` 填记得的一段原话。默认记忆忽略大小写和空白后按连续文字匹配，不分词，也不做语义搜索。例如「约定 第三章」匹配不到「约定明天读第三章」。 " +
         link("近期对话与主动回想", "memory:近期对话的选取"),

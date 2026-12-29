@@ -32,7 +32,7 @@ function workshop(dataRoot: string, id: string) {
 it("only an ordinary private message can use the private text projection", () => {
   const privateWorld: WorldState = {
     world:"garden",at:1,revision:"a".repeat(64),v:1,
-    self:{place:"暖房",activity:"整理花架"},objects:[],offers:[{id:"seed",label:"种下种子"}],
+    self:{place:"暖房",activity:"整理花架"},objects:[],
   };
   function prompt(world="webui",partId="webui:chat",id="player") {
     return buildCompanionChatPrompt({charName:"A",history:[],privateWorld,
@@ -40,8 +40,8 @@ it("only an ordinary private message can use the private text projection", () =>
   }
   expect(prompt()).toContain("暖房");
   expect(prompt()).toContain("整理花架");
-  // The scene describes facts. Action references come from the live task, not this formatter.
-  expect(prompt()).not.toMatch(/种下种子|seed=|^choice: /m);
+  // The scene describes facts. Authority comes from the live task, not this formatter.
+  expect(prompt()).not.toMatch(/种下种子|seed=|^(choice|here): /m);
   for(const other of [prompt("qqbot","group"),prompt("web"),prompt("hd0","hd0:room"),prompt("webui","other"),prompt("webui","webui:chat","other")])
     expect(other).not.toMatch(/暖房|整理花架|种下种子/);
 });
@@ -64,7 +64,7 @@ it("keeps identical WebUI and Room words distinct from input through commit", as
           const remembered=await tools.recall("好。");
           expect(remembered).toContain("好。");
           expect(remembered).not.toContain(privateText);
-          await tools.act(tools.choice("点头"));
+          await tools.act("room","nod");
           await tools.post(["好。"]);
         }
         return {sessionId,queued:false};
@@ -117,7 +117,7 @@ it("keeps identical WebUI and Room words distinct from input through commit", as
     expect(prompts[2]).toContain("<Channel>hd0:room</Channel>");
     expect(prompts[2]).not.toContain("房间实况");
     expect(prompts[2]).toMatch(/^to: [\w-]+$/m);
-    expect(prompts[2]).not.toMatch(/^choice: [\w-]+ 点头$/m);
+    expect(prompts[2]).not.toMatch(/^choice: /m);
     // A later change to scene sharing cannot upgrade or replay an accepted turn.
     const recovered={...withoutScene,recovered:true};
     expect(await request({turnId,op:"status"})).toEqual(recovered);
@@ -128,7 +128,7 @@ it("keeps identical WebUI and Room words distinct from input through commit", as
     expect(after.messages.at(-1)).toMatchObject({channel:"hd0:room",text:""});
     actions.mcpUrl=()=>undefined;
     expect((await request()).reply.text).toBe("");
-    expect(prompts[3]).not.toMatch(/^(to|from|choice): /m);
+    expect(prompts[3]).not.toMatch(/^(to|from|here|choice): /m);
   } finally {vi.unstubAllEnvs();rmSync(root,{recursive:true,force:true});}
 });
 
@@ -153,7 +153,7 @@ it("only an explicitly unmanaged Room can present its separate camera grant", as
   } finally {lens.mockRestore();vi.unstubAllEnvs();rmSync(home,{recursive:true,force:true});}
 });
 
-it("commits a live actor choice once, shares it with the next turn, respects revocation", async () => {
+it("inspects without acting, executes directly once, shares the receipt and respects revocation", async () => {
   const home=mkdtempSync(join(tmpdir(),"ema-t-"));
   vi.stubEnv("HOME",home);
   vi.stubEnv("USERPROFILE",home);
@@ -181,8 +181,19 @@ it("commits a live actor choice once, shares it with the next turn, respects rev
       run:async (sessionId:string,m:{text:string}[])=>{
         prompts.push(m[0]!.text);
         const tools=actorTools(actions,sessionId,m[0]!.text);
-        if (prompts.length===3)
-          expect(await tools.act(tools.choice("泡茶"))).toMatchObject({stage:"started"});
+        if (prompts.length===1) {
+          expect(await tools.act("room")).toMatchObject({description:expect.any(String),verbs:expect.any(Array)});
+          expect(await tools.act("room","inspect")).toMatchObject({self:{activity:"休息"},
+            objects:expect.arrayContaining([expect.objectContaining({id:"desk"})])});
+          expect(await tools.act("room","inspect",{object:"tea"})).toMatchObject({id:"tea",verbs:expect.arrayContaining(["brew"])});
+        }
+        if (prompts.length===3) {
+          const receipt=await tools.act("room","brew");
+          expect(receipt).toMatchObject({stage:"started",id:"brew"});
+          expect(await tools.act("room")).toMatchObject({description:expect.stringContaining("inspect"),verbs:[],receipt});
+          expect(await tools.act("room","inspect")).toMatchObject({self:{activity:"泡茶"},receipt});
+          expect(await tools.act("room","brew")).toMatchObject({stage:"rejected"});
+        }
         if (prompts.length!==2)
           await tools.post([response]);
         return {sessionId,queued:false};
@@ -191,7 +202,8 @@ it("commits a live actor choice once, shares it with the next turn, respects rev
     };
     const send=()=>sendPersonaChatMessage("offline","我想听听你在做什么",host,personas,{runtime:{...runtime,actors},globalCfg});
     expect((await send()).reply.worldReceipt).toBeUndefined();
-    expect(prompts[0]).toMatch(/^choice: [\w-]+ 泡茶$/m);
+    expect(prompts[0]).toMatch(/^here: \S+/m);
+    expect(prompts[0]).not.toMatch(/^choice: /m);
     expect(prompts[0]).not.toContain(actorDigest(state));
     expect(actor.body()).toMatchObject({current:{activity:"resting"}});
     response='<Action intent="brew">不执行。</Action>';
@@ -199,6 +211,13 @@ it("commits a live actor choice once, shares it with the next turn, respects rev
     expect(silent.reply.worldReceipt).toBeUndefined();
     expect(silent.reply.text).toBe("");
     expect(actor.body()).toMatchObject({current:{activity:"resting"}});
+    const walk=await openTextWorld(dir,"default_project","walk",port);
+    const lamp=()=>walk!.room("inspect",{object:"lamp"},()=>{});
+    expect(await lamp()).toMatchObject({verbs:expect.arrayContaining(["lamp_dim"])});
+    const moved=await walk!.room("move",{object:"shelf"},()=>{});
+    expect(moved).toMatchObject({stage:"completed",id:"move.shelf"});
+    expect(await lamp()).toMatchObject({id:"lamp",state:"亮",verbs:[],receipt:moved});
+    expect(await walk!.room("lamp_dim",{},()=>{})).toMatchObject({stage:"rejected",reason:"expired"});
     response='我去泡壶茶。';
     const result=await send();
     expect(result.reply).toMatchObject({text:"我去泡壶茶。",
@@ -211,16 +230,17 @@ it("commits a live actor choice once, shares it with the next turn, respects rev
     expect(prompts[3]).toContain("当前活动：泡茶");
     expect(prompts[3]).toContain("开始了，不代表完成");
     const pending=await openTextWorld(dir,"default_project","last",port);
-    expect(pending?.frame.offers.map(k=>k.id)).toEqual(["break_activity"]);
+    expect(pending?.frame.self.activity).toBe("泡茶");
+    expect(await pending?.room(undefined,{},()=>{})).toMatchObject({verbs:["break_activity"]});
     unlinkSync(grant);
-    expect((await pending?.choose("break_activity"))?.reason).toBe("permission");
+    expect(await pending?.room("break_activity",{},()=>{})).toMatchObject({reason:"permission"});
     expect(actor.body()).toBeUndefined();
     expect(await openTextWorld(dir,"default_project","again",port)).toBeUndefined();
     expect(prompts).toHaveLength(4);
     await actor.close();
     actor=undefined;
     expect(readArchiveCheckpoint(state)).toMatchObject({
-      dwelling:{current:{id:"brew"}}, worldState:{receipts:[expect.anything()]}, next:before,
+      dwelling:{current:{id:"brew"}}, worldState:{receipts:[{id:"move.shelf"},{id:"brew"}]}, next:before,
     });
   } finally {
     await actor?.close();

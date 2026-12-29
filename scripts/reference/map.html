@@ -7,7 +7,7 @@
   <div id="flow">
     <div class="flowgrid">
       <a class="environment" href="#world" data-hint="World 是角色能感知和影响的环境。你在 Room 调亮灯，改变的是家里的亮度；你问她亮不亮，才是给她的来信。">
-        <strong>世界</strong><span>World</span><small>现场与回执</small><small>可执行的行动</small>
+        <strong>世界</strong><span>World</span><small>现场与回执</small><small>当下可用的能力</small>
       </a>
       <div class="route observe" role="group" aria-label="背景变化，经过感知与注意力">
         <a href="#perception" data-hint="灯在共享范围内，她也在近旁，才可能看见这次亮度变化。灯变亮了，不代表你在跟她说话。">
@@ -25,12 +25,12 @@
           <strong>按角色执行</strong><small>一次一轮</small>
         </a>
       </div>
-      <a class="hub" href="#actor" data-hint="读到页末，她可以翻页，也可以看看公共书架。你推荐了候鸟专题，她仍能按自己的兴趣挑另一篇，或者不读。">
+      <a class="hub" href="#actor:任务与回复" data-hint="读到页末，她可以翻页、歇一会儿，或去公共书架查查候鸟。注意力只安排思考的时机，不替她查目录。">
         <svg aria-hidden="true"><use href="#i-layers" /></svg>
         <strong>Actor Session</strong><small>同一个角色<br>选择说什么、做什么</small>
       </a>
-      <a class="outcome" href="#world:行动与回执" data-hint="选中公共书架的标题，World 复核后才交回摘录。是否拿到了摘录、是否发给了别人，各看对应的回执。">
-        <strong>行动回到 World</strong><span>现场确认动作，书架确认翻开，频道确认发言。回合另行提交。</span>
+      <a class="outcome" href="#http:现场行动与回忆" data-hint="角色用 act 向当下可用的 World 询问或行动。查目录只见标题，翻开才有摘录。想和朋友分享，还要用 post 发言。">
+        <strong>行动回到 World</strong><span>用 act 查询和行动，用 post 发言。World 确认结果，角色另行提交回合。</span>
       </a>
       <a class="recall" href="#memory" data-hint="同一个角色的经历不按交谈对象拆分。若要严格隔离两份经历，应创建独立的 Actor。">
         <strong>记忆</strong><span>思考前，结合当下处境取用自己的经历。</span><span>事后，依据回执和已提交的记录整理。</span>

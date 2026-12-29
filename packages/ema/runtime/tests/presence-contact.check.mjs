@@ -87,7 +87,7 @@ async function judge(r,op,focus,options) {
   assert.ok(out.ok && out.focus === focus);
   assert.equal(pending.status,"running");
   assert.equal(pending.trigger,op);
-  assert.deepEqual(seen.allowed,[]);
+  assert.ok(!("offers" in seen || "allowed" in seen));
   assert.ok(seen.contact === packet.cue && seen.lines.length);
   assert.equal(seen.event,arrival ? "arrival" : "call");
   return {out,seen};
@@ -191,19 +191,26 @@ test("Touch authority narrows on every sample; a clock decision is delivered onl
   assert.ok(!(await r.send(0,"call",{...packet,cue:"voice"})).ok);
   const n = l.next-T;
   assert.ok((await r.send(n,"near",packet)).ok);
-  assert.deepEqual(l.question(T+n).touches,["hug","pat","kiss"]);
-  l.respond = q => attention(q,"glance",{touch:"hug"});
+  l.respond = async q => {
+    const visitor=await q.room("inspect",{object:"visitor"},()=>{});
+    assert.deepEqual(visitor.verbs,["glance","listen","hug","pat","kiss"]);
+    return attention(q,"glance",{touch:"hug"});
+  };
   await l.decide(T+n,() => T+n+1);
   assert.equal((await r.send(n+7,"near",packet)).touch,"hug");
   assert.ok(!("touch" in await r.send(n+7,"near",packet)));
   assert.equal(r.rows()[0].plan.touch,"hug");
   const wake = l.next;
-  l.respond = q => attention(q,"listen",{touch:"kiss"});
+  l.respond = async q => {
+    const visitor=await q.room("inspect",{object:"visitor"},()=>{});
+    assert.deepEqual(visitor.verbs,["glance","listen","pat","kiss"]);
+    return attention(q,"listen",{touch:"kiss"});
+  };
   assert.equal((await r.send(n+7,"call",{...packet,touch:"gentle"})).touch,"kiss");
   assert.equal(l.next,wake);
   l.respond = q => attention(q,"listen",{touch:"hug"});
   assert.ok(!("touch" in await r.send(n+8+COOLDOWN,"call",{...packet,touch:"gentle"})));
-  assert.ok(!l.question(T+n+9+COOLDOWN+LEASE).touches);
+  assert.ok(!l.question(T+n+9+COOLDOWN+LEASE).contact);
   assert.equal(l.energy.meter(T).calls,3);
 }));
 
@@ -213,15 +220,51 @@ test("Local bitsets require an observed visitor, are revision bound and cannot b
   assert.ok(!(await r.send(0,"near",{cue:"near",localV2:1})).ok);
   for (const localV2 of [1<<22,0,-1,1.5,true,"1"]) assert.ok(!(await r.send(0,"near",{...packet,localV2})).ok);
   assert.ok((await r.send(0,"near",packet)).ok);
-  assert.deepEqual(l.question(T).nearbySkills,["water_living"]);
-  l.respond = q => attention(q,"listen",{skill:"water_living"});
+  l.respond = async q => {
+    const visitor=await q.room("inspect",{object:"visitor"},()=>{});
+    assert.deepEqual(visitor.verbs,["glance","listen"]);
+    const plant=await q.room("inspect",{object:"plant.living"},()=>{});
+    assert.deepEqual(plant.verbs,["water_living"]);
+    return attention(q,"stay",{action:"water_living",object:plant.id});
+  };
   assert.equal((await r.send(0,"call",packet)).skill,"water_living");
   assert.ok(!("skill" in await r.send(0,"near",packet)));
   const [row] = r.rows();
   assert.equal(row.plan.skill,"water_living");
-  assert.deepEqual(row.sense.skills,["water_living"]);
-  assert.ok(!l.question(T+LEASE+1).nearbySkills);
+  assert.ok(!("skills" in row.sense));
+  assert.ok(!l.question(T+LEASE+1).contact);
 }));
+
+test("a call hands off only granted objects; a clock turn operates the same lamp once", async () => {
+  for (const [kind,action,object,skill] of [
+    ["call","lamp_dim","lamp","lamp_dim"], ["call","move","desk","desk"],
+    ["timer","stand",undefined,"stand"], ["timer","lamp_dim","lamp",undefined],
+  ]) await withRoom(async r=>{
+    const packet={cue:"near",visitor,localV2:(1<<7)|(1<<2)|(1<<3)};
+    await r.send(0,"near",packet);
+    r.l.respond=async view=>{
+      const room=(verb,object)=>view.room(verb,object?{object}:{},()=>{});
+      const info=await room("inspect");
+      assert.equal(info.objects.filter(x=>x.id==="lamp").length,1);
+      assert.ok(info.verbs.includes("stand"));
+      assert.deepEqual((await room("inspect","visitor")).verbs,["glance","listen"]);
+      assert.equal((await room("lamp_dim","visitor")).stage,"rejected");
+      if (kind==="call") {
+        assert.deepEqual((await room("inspect","desk")).verbs,["move"]);
+        assert.deepEqual((await room("inspect","lamp")).verbs,["lamp_dim"]);
+        assert.equal((await room("move","bed")).stage,"rejected");
+        assert.equal((await room("lamp_off","lamp")).stage,"rejected");
+      }
+      assert.equal((await room(action,object)).stage,skill?"queued":"started");
+      return {usage};
+    };
+    if (kind==="timer") await r.l.decide(T+1);
+    const reply=await r.send(2,kind==="call"?"call":"near",packet);
+    assert.equal(reply.skill,skill);
+    assert.equal(r.l.dwelling.current?.id,skill?undefined:action);
+    assert.equal(r.rows()[0].status,"ok");
+  });
+});
 
 test("A seating receipt does not invent reading progress or permission and cannot displace occupied hands", async () => {
   await withRoom(async r => {
@@ -395,9 +438,9 @@ for (const reply of ["speech","silence","glance","invalid"])
     await r.near(0);
     const line="想听听你今天的事。";
     r.l.respond=async view=>{
-      if (reply==="glance") assert.equal((await view.act("room.glance")).stage,"queued");
+      if (reply==="glance") assert.equal((await view.room("glance",{object:"visitor"},()=>{})).stage,"queued");
       await r.serve(1,"lamp_dim");
-      assert.equal(view.current(),undefined);
+      assert.deepEqual(await view.room("inspect",{},()=>{}),{stage:"rejected",reason:"expired"});
       return {usage,speech:reply==="silence"?undefined:reply==="invalid"?"[私语]":line};
     };
     await r.l.decide(T,()=>r.now);
@@ -411,7 +454,7 @@ test("Malformed calls, late answers and the midnight hold fence are isolated fro
   reader(async r => {
     const {l} = r, voice = {cue:"voice"};
     l.respond = async q => {
-      assert.equal((await q.act("move.bed")).stage,"rejected");
+      assert.equal((await q.room("move",{object:"bed"},()=>{})).stage,"rejected");
       return {usage,error:"action"};
     };
     assert.equal((await r.send(0,"call",voice)).reason,"unconfirmed");

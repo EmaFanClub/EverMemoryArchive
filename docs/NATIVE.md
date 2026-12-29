@@ -99,7 +99,7 @@ bilibili_enabled = true
 rss_feeds = ["https://www.gcores.com/rss", "https://sspai.com/feed"]
 ```
 
-- `public_shelf` 允许[发现和翻阅公开摘录](reference/world.md#公共书架)。在线伙伴可在常规观察时自己翻阅。绑定频道收到普通来信时，`assisted` 和 `native` 都可用，不要求主动发信权。World 先给已有标题，后台按需刷新；第一次可能没有内容。查询或修改去处设置不会触发刷新。
+- 开启 `public_shelf` 并指定来源后，在线伙伴可在常规观察时自己[查标题、翻开摘录](reference/world.md#公共书架)。绑定频道收到普通来信时，`assisted` 和 `native` 都可用，不要求主动发信权。后台只更新缓存，不向角色推送标题；第一次查询可能没有内容。查询或修改去处设置不会触发刷新。
 - `ema world get "/world/personal/discoveries?persona=example&q=关键词&offset=0"` 在缓存的来源、标题、摘录中查找。`count` 是匹配总数，最多返回 24 条，下一页用 `offset=24`。查询不刷新、不算她读过。
 - `sticker_drawer` 允许查询公共表情，不自动推荐或导入。可在世界数据目录的 `public-reactions/` 安装 Microsoft Fluent Emoji 子集（[来源与 MIT 许可](https://github.com/microsoft/fluentui-emoji)），包含 LICENSE、PNG 和 index.json；索引字段为 repository（microsoft/fluentui-emoji）、items（name、file 为 40 位小写 Git 哈希加 .png、sha256）。用 `ema world get "/world/personal/reactions?persona=example&q=smile&offset=0"` 查找。
   个人图库 `stickers/` 独立保存。用 `ema sticker save` 收藏、标注后，可用 `ema sticker ls --tag` 查找。关闭公共表情不会删除已有收藏。

@@ -58,6 +58,7 @@ export async function openActor(home,now,opts) {
     try {
       const result=await actor.performWorld(step,()=>now);
       if (result.stage==="failed") throw Error("action");
+      if (result.stage==="rejected") throw Error(result.reason);
       lingering.impress(actor,actor.turn.memory,step.os,now);
       if(memory) lingering.commit(actor,memory,now);
     } finally { actor.turn=prior; }
@@ -67,7 +68,6 @@ export async function openActor(home,now,opts) {
   const persist=actor.persist.bind(actor);
   actor.persist=(...args)=>{actor.view.state=body.checkpoint();persist(...args);};
   const question=actor.question.bind(actor);
-  actor.actions=at=>body.actions(at);
   actor.question=(at,turn)=>{actor.view.question=body.question(at);return question(at,turn);};
   actor.advance_world=(at,elapsed)=>{
     const changed=body.advance(at,elapsed);

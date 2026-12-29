@@ -9,7 +9,6 @@ export type WorldState = {
   at: number;
   self: { place: string; activity: string };
   objects: (WorldObjectRef & { state: string })[];
-  offers: WorldObjectRef[];
   last?: WorldObjectRef & { status: Extract<ActionStage, "completed" | "cancelled"> };
 };
 
@@ -43,24 +42,23 @@ function named(row: Row): row is Row & WorldObjectRef {
   return identifier(row.id) && display(row.label, 80);
 }
 
-function rows<T extends WorldObjectRef>(input: unknown, read: (item: unknown) => T | undefined) {
+function readObjects(input: unknown) {
   if (!Array.isArray(input) || input.length > 64 || Reflect.ownKeys(input).length !== input.length + 1) return;
-  const result: T[] = [];
+  const result: WorldState["objects"] = [];
   const ids = new Set<string>();
   for (let i = 0; i < input.length; i++) {
-    const item = read(Object.getOwnPropertyDescriptor(input, i)?.value);
-    if (!item || ids.has(item.id)) return;
+    const item = Object.getOwnPropertyDescriptor(input, i)?.value;
+    if (!fields(item, ["id", "label", "state"]) || !named(item) || !display(item.state, 120) || ids.has(item.id)) return;
     ids.add(item.id);
-    result.push(item);
+    result.push({ id: item.id, label: item.label, state: item.state });
   }
   return result;
 }
 
-/** Reject the whole snapshot on ambiguity. Copy only validated values; later
- * mutations of a transport object cannot change the menu given to the model. */
+/** Reject ambiguous snapshots and copy only validated observations. */
 export function readWorldState(input: unknown, now: number): WorldState | undefined {
   if (!input || typeof input !== "object") return;
-  const keys = ["v", "world", "revision", "at", "self", "objects", "offers"];
+  const keys = ["v", "world", "revision", "at", "self", "objects"];
   const hasLast = Object.hasOwn(input, "last");
   if (hasLast) keys.push("last");
   if (!fields(input, keys)) return;
@@ -69,17 +67,10 @@ export function readWorldState(input: unknown, now: number): WorldState | undefi
   if (!Number.isSafeInteger(now) || now < 0 || typeof at !== "number" || !Number.isSafeInteger(at)
       || at < 0 || at < now - 5000 || at > now + 1000) return;
   if (!fields(self, ["place", "activity"]) || !shortName(self.place) || !shortName(self.activity)) return;
-  const objects = rows(input.objects, item => {
-    if (!fields(item, ["id", "label", "state"]) || !named(item) || !display(item.state, 120)) return;
-    return { id: item.id, label: item.label, state: item.state };
-  });
-  const offers = rows(input.offers, item => {
-    if (!fields(item, ["id", "label"]) || !named(item)) return;
-    return { id: item.id, label: item.label };
-  });
-  if (!objects || !offers) return;
+  const objects = readObjects(input.objects);
+  if (!objects) return;
   const frame: WorldState = {
-    v, world, revision, at, self: { place: self.place, activity: self.activity }, objects, offers,
+    v, world, revision, at, self: { place: self.place, activity: self.activity }, objects,
   };
   if (hasLast) {
     if (!fields(last, ["id", "label", "status"]) || !named(last)
@@ -120,7 +111,7 @@ export function textWorldHint(frame: WorldState): string {
     "此刻能感知的物件：" + (objects.map(o => o.label + "（" + o.state + "）").join("、") || "无") + "。",
     last ? "最近回执：" + last.label + (last.status === "completed" ? "已完成。" : "已取消。") : "",
     "可以只说话。不代对方发信或操作对方设备。",
-    "台词不会执行动作。选择不代表启动，启动不代表完成；只依据回执说结果。",
+    "台词不会执行动作。启动不代表完成；只依据回执说结果。",
   ].filter(Boolean).join("\n");
 }
 
@@ -131,7 +122,7 @@ const hash = (x: unknown): x is string => typeof x === "string" && /^[a-f0-9]{64
 const stage = (x: unknown) => x === "started" || x === "completed" || x === "cancelled";
 const reject = (reason: string) => ({ ok: false as const, reason });
 
-/** A WorldState is a view, never a second store. Revalidate the exact offer
+/** A WorldState is a view, never a second store. Resolve the requested action
  * under the writer's lease. Parts and bounded receipts share one checkpoint. */
 export class WorldOwner<T extends Parts> {
   private epoch = randomUUID();
@@ -176,36 +167,37 @@ export class WorldOwner<T extends Parts> {
   }
 
   frame(at: number, version: unknown, self: WorldState["self"], objects: WorldState["objects"],
-      choices: Record<string, string>, last?: WorldState["last"]): WorldState {
-    const offers = Object.entries(choices).map(([id,label]) => {
-      if (!identifier(id)) throw Error("invalid offer");
-      return { id, label };
-    });
+      last?: WorldState["last"]): WorldState {
     const revision = this.revision(at, version);
-    return { v: 1, world: this.world, at, self, revision, objects, offers, ...(last && {last}) };
+    return { v: 1, world: this.world, at, self, revision, objects, ...(last && {last}) };
   }
 
-  select<Offer extends WorldObjectRef>(request: unknown, now: number,
-         observe: (at: number) => { revision: string; offers: readonly Offer[] },
-         prepare: (id: string, offer: Offer) => Mutation, persist: () => void) {
-    if (!fields(request, ["world","id","at","revision","turn"]) || request.world !== this.world ||
-        !hash(request.revision) || !hash(request.turn) || !identifier(request.id) ||
+  select<Step extends {label: string}>(request: unknown, now: number,
+         inspect: (at: number, action: string, object?: string) => { revision: string; step?: Step },
+         prepare: (id: string, step: Step) => Mutation, persist: () => void) {
+    if (!request || typeof request !== "object") return reject("invalid");
+    const keys = ["world","action","at","revision","turn"];
+    if (Object.hasOwn(request, "object")) keys.push("object");
+    if (!fields(request, keys) || request.world !== this.world ||
+        !hash(request.revision) || !hash(request.turn) || !identifier(request.action) || request.action.includes(".") ||
         typeof request.at !== "number" || !Number.isSafeInteger(request.at) || request.at < 0 ||
         !Number.isSafeInteger(now) || now < 0) return reject("invalid");
-    const { turn, id, at } = request;
+    const { turn, action, at, object } = request;
+    if (object !== undefined && !identifier(object)) return reject("invalid");
+    const id = object ? action + "." + object : action;
+    if (!identifier(id)) return reject("invalid");
     const old = this.receipts.find(r => r.turn === turn);
     if (old) return old.id === id ? { ok: true as const, id, stage: old.stage, duplicate: true } : reject("conflict");
     if (at > now || now-at > 90_000) return reject("expired");
-    const view = observe(at);
-    if (request.revision !== view.revision) return reject("stale");
-    const offer = view.offers.find(o => o.id === id);
-    if (!offer) return reject("unavailable");
+    const { revision, step } = inspect(at, action, object);
+    if (request.revision !== revision) return reject("stale");
+    if (!step || !display(step.label, 80)) return reject("unavailable");
 
     const before = structuredClone(this.parts);
     const prior = this.receipts;
     let mutation: Mutation | undefined;
     try {
-      mutation = prepare(id, offer);
+      mutation = prepare(id, step);
       if (!stage(mutation.stage)) throw Error("invalid stage");
       this.receipts = [...prior, {turn, id, stage:mutation.stage}].slice(-16);
       persist();
@@ -216,6 +208,6 @@ export class WorldOwner<T extends Parts> {
       throw error;
     }
     this.epoch = randomUUID();
-    return { ok: true as const, id, stage: mutation.stage, duplicate: false };
+    return { ok: true as const, id, label: step.label, stage: mutation.stage, duplicate: false };
   }
 }

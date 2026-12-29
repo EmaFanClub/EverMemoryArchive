@@ -215,7 +215,7 @@ describe("Independent EMA assembly", () => {
     expect(evaluateBehavioralTurnQuality({ ...turn, toolCalls: [shell] })).toMatchObject({
       calledMessagePost: false, calledAct: false, calledMemoryRead: false, worldPostPaths: [], silent: true,
     });
-    const act = { toolName: "mcp__ema__act", arguments: { choice: "offered" } };
+    const act = { toolName: "mcp__ema__act", arguments: { here: "current", world: "room", action: "rest" } };
     const recall = { toolName: "mcp__ema__recall", arguments: { from: "own", query: "前天" } };
     expect(evaluateBehavioralTurnQuality({ ...turn, toolCalls: [act, recall] })).toMatchObject({
       calledAct: true, calledMemoryRead: true, calledMessagePost: false, silent: true,

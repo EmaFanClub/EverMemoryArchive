@@ -17,25 +17,23 @@ export function actorTools(actions: ActorActions, session: string, prompt: strin
   const from = grants.match(/^from: ([\w-]+)$/m)?.[1];
   const targets = [...grants.matchAll(/^(.+)\nto: ([\w-]+)$/gm)];
   const to = targets.length === 1 ? targets[0][2] : undefined;
-  const choices = [...grants.matchAll(/^choice: ([\w-]+) (.+)$/gm)];
+  const here = grants.match(/^here: (\S+)/m)?.[1];
   return {
-    to, from,
+    to, from, here,
     target(label: RegExp) {
       const matches = targets.filter(([, text]) => label.test(text));
       if (matches.length !== 1) throw Error("Expected one destination for " + label);
       return matches[0][2];
     },
-    choice(label: string | RegExp) {
-      const matches = choices.filter(([, , text]) => typeof label === "string" ? text === label : label.test(text));
-      if (matches.length !== 1) throw Error("Expected one choice for " + label);
-      return matches[0][1];
-    },
     post(messages: string[], target = to) {
       if (!target) throw Error("Task has no unique post destination");
       return actorCall(actions, session, "post", { to: target, messages });
     },
-    act(choice: string) {
-      return actorCall(actions, session, "act", { choice });
+    act(world?: string, action?: string, args?: Record<string, unknown>) {
+      if (!here) throw Error("Task has no World reference");
+      return actorCall(actions, session, "act", {
+        here, ...(world !== undefined && { world }), ...(action !== undefined && { action }), ...(args && { args }),
+      });
     },
     recall(query: string, source = from) {
       if (!source) throw Error("Task has no memory reference");

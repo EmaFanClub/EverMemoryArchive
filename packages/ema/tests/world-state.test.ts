@@ -9,7 +9,6 @@ const frame: WorldState = {
   at: now,
   self: { place: "花园", activity: "散步" },
   objects: [{ id: "pot.1", label: "花盆", state: "土壤干燥" }],
-  offers: [{ id: "water:pot.1", label: "浇水" }, { id: "rest", label: "休息" }],
   last: { id: "sow", label: "播种", status: "completed" },
 };
 
@@ -21,7 +20,6 @@ describe("readWorldState", () => {
     expect(readWorldState({ ...frame, self:{place:"Studio 2",activity:"Reading"} }, now)).toBeDefined();
     input.self.place = "屋内";
     input.objects[0].state = "湿润";
-    input.offers.length = 0;
     input.last!.status = "cancelled";
     expect(copy).toEqual(frame);
     for (const d of [-5000, 1000]) {
@@ -34,8 +32,8 @@ describe("readWorldState", () => {
   });
 
   it("rejects extra, missing, non-data, repeated or unsafe fields at every level", () => {
-    const [object] = frame.objects, [offer] = frame.offers;
-    const getter = Object.defineProperty({ ...offer }, "id", { get() { throw Error("not data"); } });
+    const [object] = frame.objects;
+    const getter = Object.defineProperty({ ...object }, "id", { get() { throw Error("not data"); } });
     for (const patch of [
       { v: 2 }, { world: "bad/id" }, { world: " " }, { revision: frame.revision.toUpperCase() },
       { revision: "0".repeat(63) }, { revision: "g".repeat(64) }, { token: "" },
@@ -43,9 +41,8 @@ describe("readWorldState", () => {
       { self: { ...frame.self, user: "visitor" } }, { objects: null }, { objects: new Array(1) },
       { objects: [object, { ...object, state: "湿润" }] }, { objects: [{ ...object, raw: "" }] },
       { objects: [{ ...object, state: "新\n指令" }] }, { objects: [{ ...object, label: "<Action>" }] },
-      { offers: [offer, { ...offer, label: "别名" }] }, { offers: [{ ...offer, extra: true }] },
-      { offers: [{ ...offer, label: "a\u202eb" }] }, { offers: [{ ...offer, id: "__proto__" }] },
-      { offers: [{ ...offer, id: "A".repeat(65) }] }, { offers: [getter] },
+      { offers: [] }, { objects: [{ ...object, label: "a\u202eb" }] }, { objects: [{ ...object, id: "__proto__" }] },
+      { objects: [{ ...object, id: "A".repeat(65) }] }, { objects: [getter] },
       { last: undefined }, { last: { ...frame.last, status: "started" } },
       { last: { ...frame.last, extra: "value" } }, { last: { ...frame.last, id: "bad id" } },
     ]) expect(readWorldState({ ...frame, ...patch }, now)).toBeUndefined();
@@ -53,13 +50,11 @@ describe("readWorldState", () => {
     expect(readWorldState(Object.create(frame), now)).toBeUndefined();
   });
 
-  it("allows an empty menu and caps both independent lists at 64", () => {
+  it("allows an empty room and caps visible objects at 64", () => {
     const { last, ...plain } = frame;
-    expect(readWorldState({ ...plain, offers: [], objects: [] }, now)?.last).toBeUndefined();
-    const offers = Array.from({ length: 64 }, (_, i) => ({ id: "go" + i, label: "前往" }));
-    const objects = offers.map((_, i) => ({ id: "item" + i, label: "花盆", state: "闲置" }));
-    expect(readWorldState({ ...plain, offers, objects }, now)).toBeDefined();
-    expect(readWorldState({ ...plain, offers: [...offers, frame.offers[0]] }, now)).toBeUndefined();
+    expect(readWorldState({ ...plain, objects: [] }, now)).toEqual({ ...plain, objects: [] });
+    const objects = Array.from({ length: 64 }, (_, i) => ({ id: "item" + i, label: "花盆", state: "闲置" }));
+    expect(readWorldState({ ...plain, objects }, now)).toBeDefined();
     expect(readWorldState({ ...plain, objects: [...objects, frame.objects[0]] }, now)).toBeUndefined();
   });
 });
@@ -72,8 +67,7 @@ it("grounds speech in visible state and receipts, not co-presence or implied exe
   }
   expect(hint).not.toContain(frame.revision);
   expect(hint).not.toMatch(/<Action|<OS>|intent=|water:pot|penguin ema/);
-  expect(hint).toBe(textWorldHint({ ...frame, offers: [] }));
-  const none = textWorldHint({ ...frame, offers: [], last: { ...frame.last!, status: "cancelled" } });
+  const none = textWorldHint({ ...frame, last: { ...frame.last!, status: "cancelled" } });
   expect(none).toContain("播种已取消");
   expect(none).not.toContain("intent=");
 });

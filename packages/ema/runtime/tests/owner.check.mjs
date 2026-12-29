@@ -5,18 +5,21 @@ import { join } from "node:path";
 import { fixture, fixtureHome, watch } from "./fixture.mjs";
 import { digest, save } from "../io.mjs";
 import { WorldOwner } from "../../src/world-state.ts";
+import { LIST, item, node } from "../hd0/reading.mjs";
 const d=await import("../hd0/dwelling.mjs");
+const {resolve}=await import("../hd0/activity.mjs");
 const devices=await import("../hd0/device.mjs");
 const {deviceView,gesture}=await import("../actor/continuity.mjs");
 
 const stamp=1797696200;
-function select({world,at,revision},id,n) {
-  return {world,at,revision,id,turn:digest(String(n))};
+function select({world,at,revision},action,n,object) {
+  return {world,at,revision,action,...(object ? {object}:{}),turn:digest(String(n))};
 }
 test("world receipts are atomic, bounded and scoped to one store",()=>{
   const open=()=>new WorldOwner("garden",{rows:{}});
   let g=open();
-  const view=at=>g.frame(at,g.parts.rows,{place:"path",activity:"walk"},[],{seed:"plant"});
+  const view=at=>g.frame(at,g.parts.rows,{place:"path",activity:"walk"},[]);
+  const inspect=(at,action)=>({revision:view(at).revision,step:action==="seed"?{label:"plant"}:undefined});
   const prepare=id=>{
     assert.equal(id,"seed");
     g.parts.rows.a=(g.parts.rows.a??0)+1;
@@ -24,10 +27,10 @@ test("world receipts are atomic, bounded and scoped to one store",()=>{
   };
   let saved;
   const commit=()=>{saved=structuredClone(g.fields())};
-  const run=(q,write=commit)=>g.select(q,2,view,prepare,write);
+  const run=(q,write=commit)=>g.select(q,2,inspect,prepare,write);
   const cmd=select(view(1),"seed",0);
-  assert.equal(run({...cmd,get id(){throw Error("not a value")}}).reason,"invalid");
-  assert.equal(g.select(cmd,NaN,view,prepare,commit).reason,"invalid");
+  assert.equal(run({...cmd,get action(){throw Error("not a value")}}).reason,"invalid");
+  assert.equal(g.select(cmd,NaN,inspect,prepare,commit).reason,"invalid");
   assert.throws(()=>run(cmd,()=>{throw Error("disk")}),/disk/);
   assert.deepEqual(g.parts.rows,{});
   assert(run(cmd).ok);
@@ -55,13 +58,123 @@ async function open(t,options={fetch:async()=>{throw Error("offline");}}) {
   return l;
 }
 
+test("a direct verb needs no inspection; looking at a spine never reserves it",async t=>{
+  const {body:w}=await open(t);
+  const scene=()=>w.frame(stamp).question;
+  const request=(op,req,revision=w.habitat.revision)=>w.execute({
+    op,serial:w.dwelling.rev,req:{...req,revision},
+  },stamp);
+  const initial=scene();
+  assert.ok(!("offers" in initial) && !("allowed" in initial));
+  assert.equal(resolve(initial,"break_activity"),undefined);
+  assert.equal(resolve(initial,"take","book.0"),undefined);
+  assert.equal(resolve(initial,"lamp_dim","curtain"),undefined);
+  const moved=await request("perform",resolve(initial,"move","shelf"));
+  assert.equal(moved.execution.action,"move");
+  const {revision,layout}=w.habitat;
+  const all=await request("room",{action:"inspect"});
+  assert.ok(all.objects.some(o=>o.id==="book.0"));
+  assert.ok(all.objects.every(o=>!("verbs" in o) && !("action" in o)));
+  const inspect=object=>request("room",{action:"inspect",object});
+  assert.deepEqual((await inspect("book.0")).verbs,["take"]);
+  assert.deepEqual((await inspect("book.6")).verbs,["lower"]);
+  assert.equal(await inspect("book.8"),null);
+  assert.deepEqual(await request("room",{action:"inspect",object:"book.0"},revision-1),{ok:false,reason:"stale"});
+  const take=resolve(scene(),"take","book.0");
+  assert.equal(w.habitat.revision,revision);
+  // Visible layout can change independently of the actor's own revision.
+  w.moveBook({revision,layout,book:0,source:"shelf",dest:"night"});
+  assert.equal(await inspect("book.0"),null);
+  assert.deepEqual(await request("perform",take),{ok:false,reason:"unavailable"});
+  assert.deepEqual(await request("perform",{action:"rest"},revision-1),{ok:false,reason:"stale"});
+  assert.equal(w.habitat.hand,null);
+  assert.equal(w.habitat.revision,revision);
+  assert.equal(w.history.length,1);
+});
+
+test("shared objects name each serving; text inspects only the resident's side",async t=>{
+  const {body:w}=await open(t);
+  let at=stamp;
+  const command=(op,req)=>w.execute({op,serial:w.dwelling.rev,req:{...req,revision:w.habitat.revision}},++at);
+  const serve=skill=>command("serve",{op:"serve",client:randomUUID(),serial:w.dwelling.rev,skill});
+  const see=(object,op="room")=>command(op,{action:"inspect",object});
+  for (const skill of ["brew","drink","drink"]) assert.ok((await serve(skill)).ok);
+  const tea=await see("tea");
+  assert.equal(tea.label,"茶具");
+  assert.equal(tea.state,"自己的杯子：空的；对方的杯子：50毫升");
+  assert.ok(tea.verbs.includes("refill"));
+  const mine=await see("tea","view");
+  assert.equal(mine.state,"自己的杯子：空的");
+  assert.ok(!mine.verbs.includes("refill"));
+  const receipt=await command("perform",resolve(w.question(at),"refill","tea"));
+  assert.equal(receipt.stage,"started");
+  assert.deepEqual(d.cups(w.dwelling),[50,0]);
+  w.advance(at=receipt.execution.until,0);
+  assert.deepEqual(d.cups(w.dwelling),[150,0]);
+  assert.equal((await see("tea")).state,"自己的杯子：空的；对方的杯子：150毫升");
+  assert.deepEqual(await see("tea","view"),mine);
+  assert.ok((await serve("cook")).ok);
+  const plate=await see("dishes","view");
+  assert.ok((await serve("meal")).ok);
+  assert.equal((await see("dishes")).state,"自己的餐盘：有饭；对方的餐盘：用完待洗");
+  assert.equal(plate.state,"自己的餐盘：有饭");
+  assert.deepEqual(await see("dishes","view"),plate);
+});
+
+test("screen shortcuts share source access and cooldowns; titles never authorize a fetch",async t=>{
+  const calls=[];
+  const {body:w}=await open(t,{
+    fetch:async url=>{
+      calls.push(url);
+      return new Response('<a href="/novel/9">样本</a></td><td><a href="/author">作者</a>',
+        {headers:{"content-type":"text/html"}});
+    },
+    bili:async entry=>{
+      calls.push(entry);
+      return node("样本","fixture",[item("百合会","只读文字","text",LIST)]);
+    },
+  });
+  w.habitat.at="desk";
+  let at=stamp;
+  const command=(op,req)=>w.execute({op,serial:w.dwelling.rev,req:{...req,revision:w.habitat.revision}},++at);
+  const see=object=>command("room",{action:"inspect",object});
+  const act=(action,object)=>command("perform",resolve(w.question(at),action,object));
+  assert.deepEqual((await see("link.0")).verbs,["open"]);
+  assert.deepEqual((await see("link.2")).verbs,["open"]);
+  assert.equal(await see("link.1"),null);
+  assert.deepEqual((await see("text.1")).verbs,[]);
+  assert.equal(await command("view",{action:"inspect",object:"link.0"}),null);
+  assert.equal((await act("open","link.1")).reason,"unavailable");
+  assert.deepEqual(calls,[]);
+  assert.equal((await act("open","link.0")).stage,"completed");
+  assert.deepEqual(calls,[LIST]);
+  assert.equal((await act("shelf","computer")).reason,"unavailable");
+  w.r.home();
+  assert.deepEqual((await see("link.0")).verbs,[]);
+  assert.equal((await act("open","link.0")).reason,"unavailable");
+  assert.equal((await act("bili","computer")).stage,"completed");
+  assert.equal(await see("link.0"),null);
+  assert.deepEqual((await see("text.0")).verbs,[]);
+  assert.equal((await act("open","link.0")).reason,"unavailable");
+  w.r.home();
+  assert.equal((await act("open","link.2")).reason,"unavailable");
+  assert.deepEqual(calls,[LIST,{op:"bili"}]);
+  at+=1800;
+  assert.equal((await act("open","link.2")).stage,"completed");
+  assert.equal((await act("bili","computer")).reason,"unavailable");
+  assert.deepEqual(calls,[LIST,{op:"bili"},{op:"bili"}]);
+});
+
 test("HD0 reports the applied revision even when the reading tool says started",async t=>{
   const {body:w}=await open(t);
-  const move=select(await w.execute({op:"view"},stamp),"move.desk",1);
+  const move=select(await w.execute({op:"view"},stamp),"move",1,"desk");
   const chosen=await w.execute({op:"select",req:move},stamp);
   assert.deepEqual(chosen.execution,{action:"move",stage:"applied",at:stamp,revision:w.habitat.revision});
   const duplicate=await w.execute({op:"select",req:move},stamp+1);
   assert(duplicate.duplicate && !duplicate.execution);
+  const conflict=await w.execute({op:"select",req:{...move,object:"bed"}},stamp+1);
+  assert.equal(conflict.reason,"conflict");
+  assert.equal(w.habitat.at,"desk");
   const perform=(action,now,clock)=>w.execute({op:"perform",serial:w.dwelling.rev,
     req:{action,revision:w.habitat.revision}},now,clock);
   for (const [action,at] of [["read",stamp+2],["next",stamp+3]]) {
@@ -112,21 +225,31 @@ test("conversation, scene edits and scheduled actions commit against one revisio
     l=await fixture({home:l.home,now:now=stamp+at,clock:()=>now});
   };
   const view=t=>l.interact({op:"view"},stamp+t), choose=(req,t)=>l.interact({op:"select",selection:req},now=stamp+t);
-  const offered=x=>x.offers.map(o=>o.id);
+  const inspect=(t,object)=>l.interact({op:"view",action:"inspect",object},stamp+t);
+  const describe=t=>l.interact({op:"view",action:"describe"},stamp+t);
   try {
     const first=(await view(0));
-    for (const id of ["brew","move.desk","read"]) assert(offered(first).includes(id));
-    for (const id of ["refill","bili","hug","drink","send"]) assert(!offered(first).includes(id));
+    assert.ok(!("offers" in first));
+    assert.ok((await inspect(0,"tea")).verbs.includes("brew"));
+    assert.ok((await inspect(0,"desk")).verbs.includes("move"));
+    assert.ok((await describe(0)).verbs.includes("read"));
+    assert.ok(!(await inspect(0,"computer")).verbs.includes("bili"));
+    assert.ok(!(await inspect(0,"tea")).verbs.includes("refill"));
+    for (const invalid of ["refill","bili","hug","send"]) {
+      assert.equal((await choose(select(first,invalid,1),1)).reason,"unavailable");
+    }
+    assert.equal((await choose(select(first,"brew",1,"lamp"),1)).reason,"unavailable");
     assert.equal((await choose(select(first,"drink",1),1)).reason,"unavailable");
     assert(!(await choose({...select(first,"brew",1),world:"other"},1)).ok);
     assert.equal((await choose(select(first,"brew",1),91)).reason,"expired");
     assert(!l.dwelling.current);
-    const req=select(first,"brew",2);
+    const req=select(first,"brew",2,"tea");
     assert.equal((await choose(req,2)).stage,"started");
     assert((await choose(req,3)).duplicate);
-    assert.equal((await choose(select(first,"move.desk",2),3)).reason,"conflict");
-    assert.equal((await choose(select(first,"move.desk",3),3)).reason,"stale");
-    assert.deepEqual(offered((await view(3))),["break_activity"]);
+    assert.equal((await choose(select(first,"move",2,"desk"),3)).reason,"conflict");
+    assert.equal((await choose(select(first,"move",3,"desk"),3)).reason,"stale");
+    assert.deepEqual((await describe(3)).verbs,["break_activity"]);
+    assert.deepEqual((await inspect(3,"tea")).verbs,[]);
     assert.equal(d.project(l,now).active[0],"brew");
     assert.equal(l.question(now).home.nowDoing,"brew");
     assert.equal(d.cups(l.dwelling)[1],0);
@@ -136,9 +259,9 @@ test("conversation, scene edits and scheduled actions commit against one revisio
     l.advance_world(now=stamp+52,1);
     const finished=(await view(53));
     assert.equal(finished.last.status,"completed");
-    assert(offered(finished).includes("drink"));
+    assert((await inspect(53,"tea")).verbs.includes("drink"));
     assert.equal(l.question(now).home.myCupMl,150);
-    assert.equal(finished.objects.find(o=>o.id==="cup").state,"150毫升");
+    assert.equal(finished.objects.find(o=>o.id==="tea").state,"自己的杯子：150毫升");
     const scene={op:"serve",skill:"lamp_off",client:randomUUID(),revision:l.habitat.revision,serial:l.dwelling.rev};
     assert((await l.signal(scene,now=stamp+54)).ok);
     assert.equal((await choose(select(finished,"drink",4),55)).reason,"stale");
@@ -149,7 +272,7 @@ test("conversation, scene edits and scheduled actions commit against one revisio
     assert(!l.dwelling.current);
     l.advance_world(now=stamp+78,1);
     assert.deepEqual(d.cups(l.dwelling),[0,150]);
-    const move=select(await view(79),"move.desk",7);
+    const move=select(await view(79),"move",7,"desk");
     const snapshot=()=>structuredClone([l.habitat,l.since,l.history,l.lease.read()]);
     const saved=snapshot();
     t.mock.method(l.body,"checkpoint",()=>{throw Error("full")},{times:1});
@@ -178,15 +301,17 @@ test("a device reserves the resident across Room, Studio and the timer, not the 
   const before=await l.interact({op:"view"},stamp);
   assert.ok(l.view.display.home.available.includes("shower"));
   const rows=[{object:"lamp",field:"level"}];
-  assert.ok(d.responses(l,at,rows).includes("lamp_off"));
+  assert.ok(d.canRespond(l,"lamp_off",at,rows));
   assert.ok((await l.interact(medium("phone","opening"),at)).ok);
   assert.deepEqual(l.view.display.home.available,[]);
-  assert.deepEqual(l.view.question.offers,[]);
+  assert.ok(!("offers" in l.view.question));
+  const room=object=>l.command({op:"room",serial,req:{action:"inspect",object,revision}},at);
+  assert.deepEqual((await room("lamp")).verbs,[]);
   assert.deepEqual(l.view.media,[]);
   assert.equal((await l.interact({op:"house",skill:"shower",client,revision,serial},at)).reason,"busy");
   assert.equal((await l.interact({op:"seat",seat:"sofaInner",kind:"tea",client,revision},at)).reason,"busy");
   assert.equal((await l.command({op:"respond",serial,req:{action:"lamp_off",revision,rows}},at)).reason,"busy");
-  await assert.rejects(l.command({op:"perform",serial,req:{action:"move",to:"desk",revision}},at),/not offered/);
+  assert.equal((await l.command({op:"perform",serial,req:{action:"move",to:"desk",revision}},at)).reason,"unavailable");
   assert.equal((await l.interact({op:"select",selection:select(before,"brew",1)},at)).ok,false);
   assert.equal(l.habitat.revision,revision);
   assert.equal(l.dwelling.current,null);
@@ -216,7 +341,7 @@ test("the device handoff precedes display and does not survive a new action or r
     const before=await l.interact({op:"view"},stamp+86);
     assert((await deviceStep("phone","opening",87)).ok);
     const held=await l.interact({op:"view"},stamp+88);
-    assert.deepEqual(held.offers,[]);
+    assert.deepEqual((await l.interact({op:"view",action:"describe"},stamp+88)).verbs,[]);
     assert.match(JSON.stringify(held),/正在打开 QQ/);
     assert(!JSON.stringify(held).includes("private draft"));
     assert(!(await l.interact({op:"select",selection:select(before,"brew",87)},stamp+89)).ok);
@@ -243,8 +368,9 @@ test("the device handoff precedes display and does not survive a new action or r
     // The receipt is still on screen, but the actor can already use the lamp.
     const shown=await l.interact({op:"view"},now);
     assert.ok(shown.objects.some(o=>o.id==="communication"&&o.state==="QQ 已发送"));
-    assert.ok(shown.offers.some(o=>o.id==="lamp_dim"));
-    assert.ok(l.view.question.offers.some(o=>o.id==="lamp_dim"));
+    const req={action:"inspect",object:"lamp",revision:l.habitat.revision};
+    assert.ok((await l.interact({op:"view",action:"inspect",object:"lamp"},now)).verbs.includes("lamp_dim"));
+    assert.ok((await l.command({op:"room",serial:l.dwelling.rev,req},now)).verbs.includes("lamp_dim"));
     assert.ok(l.view.display.home.available.includes("lamp_dim"));
     assert.ok((await l.interact({op:"house",skill:"lamp_dim",client:randomUUID(),
       revision:l.habitat.revision,serial:l.dwelling.rev},now)).ok);

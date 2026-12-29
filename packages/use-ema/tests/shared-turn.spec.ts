@@ -34,28 +34,26 @@ it("same existing conversation: ACK-only invitation, observer reply, arrival, re
       const turn=event();
       expect(turn.hint).not.toMatch(/<Shared:|penguin|invite offer/);
       expect(turn).not.toHaveProperty("act");
-      expect(turn.choices).toHaveLength(6);
-      const tonight=turn.choices.find(c=>c.label==="记录已发邀请：今晚 read");
-      expect(tonight?.run(()=>{})).toEqual({stage:"queued"});
+      expect(turn).not.toHaveProperty("choices");
+      expect(turn.worlds.invitation?.("offer",{activity:"read",when:"tonight"},()=>{})).toEqual({stage:"queued"});
       turn.finish(spoken);
    };
    invite(false);expect(view().shared).toBeUndefined();
    invite(true);expect(view().shared?.[0]?.state).toBe("offered");
    for(const turn of [event("passerby"),event("official",true)]){
-     expect(turn.hint).toBe("");expect(turn.choices).toEqual([]);
+     expect(turn.hint).toBe("");expect(turn.worlds.invitation).toBeUndefined();
    }
    const respond=(sender:string,reply:string)=>{
      const turn=event(sender);
-     const answer=turn.choices.find(c=>c.label==="记录对方"+reply+"：今晚 read（#1）");
-     expect(answer?.run(()=>{})).toEqual({stage:"queued"});
+     expect(turn.worlds.invitation?.("answer",{ref:1,state:reply},()=>{})).toEqual({stage:"queued"});
      turn.finish(false);
    };
    await new Promise(done=>setTimeout(done,5));
-   respond("obs:visitor","明确答应");
+   respond("obs:visitor","accepted");
    expect(view().shared?.[0]?.state).toBe("accepted");
    expect(view().context).not.toMatch(/虚构答复|晚上一起读书吗|groupLink|obs:visitor/);
    await new Promise(done=>setTimeout(done,5));
-   respond("official","明确拒绝");
+   respond("official","declined");
    expect(view().shared?.[0]?.state).toBe("declined");
  }finally{
    if(home===undefined)delete process.env.HOME;else process.env.HOME=home;

@@ -7,14 +7,14 @@ import { watch } from "./fixture.mjs";
 async function duringCall(l) {
   const started=Promise.withResolvers(), release=Promise.withResolvers();
   l.respond=async q=>{
-    started.resolve(q.offers.map(o=>o.id));
+    started.resolve(await q.room("inspect",{object:"visitor"},()=>{}));
     await release.promise;
     return attention(q,"listen");
   };
   const turn=l.signal({op:"call",client:CLIENT,revision:l.habitat.revision,cue:"near"},T,()=>T+.5);
-  const offers=await Promise.race([started.promise,turn]);
+  const visitor=await Promise.race([started.promise,turn]);
   try {
-    assert.deepEqual(offers,["room.glance","room.listen"]);
+    assert.deepEqual(visitor.verbs,["glance","listen"]);
     l.advance_world(T+.5,.5);
   } finally { release.resolve(); }
   return {reply:await turn,elapsed:.5};
@@ -79,7 +79,10 @@ test("Only three coarse observations survive for 18 seconds; no extra wake, tran
 
 test("End of page is a valid standalone wake, not a fallback for malformed intervals", () =>
   withRoom(async r => {
-    assert.ok(r.l.question(T).offers.some(o=>o.id==="next" && o.untilEnd));
-    await r.l.perform({action:"next",untilEnd:true},T);
+    r.l.respond=async view=>{
+      assert.equal((await view.room("next",{},()=>{})).stage,"started");
+      return {usage:{cache_read:1,cache_write:1,output:1}};
+    };
+    await r.l.decide(T,()=>T);
     assert.ok(r.l.until && r.l.next >= T+60);
   },{reading:true}));

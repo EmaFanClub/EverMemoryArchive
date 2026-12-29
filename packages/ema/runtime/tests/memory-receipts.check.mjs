@@ -19,10 +19,10 @@ function withOwner(run){
   }),{bound:true});
 }
 
-function actThen(r,id,reply){
+function actThen(r,id,reply,object){
   const {l}=r;
   l.respond=async view=>{
-    await view.act(id);
+    await view.room(id,object?{object}:{},()=>{});
     return {usage,...await reply(view)};
   };
   return l.decide(r.now,l.clock);
@@ -33,7 +33,7 @@ test("a failed answer after an action keeps its receipt, not an old transport ba
   l.respond=()=>({error:"transport"});
   await l.decide(T);
   assert.deepEqual([l.next,l.errors,l.fault],[T+300,1,"transport"]);
-  l.respond=async ({act})=>{ await act("lamp_dim"); return {usage,error:"timeout"}; };
+  l.respond=async ({room})=>{ await room("lamp_dim",{},()=>{}); return {usage,error:"timeout"}; };
   await r.tick(300);
   const [row]=r.rows();
   assert.deepEqual([row.trigger,row.status,row.reason,row.execution?.stage],
@@ -52,9 +52,9 @@ test("a failed answer after an action keeps its receipt, not an old transport ba
 
 test("a committed move does not override a later budget stop or replay at the idle deadline",()=>withOwner(async (r,{episodes})=>{
   const {l}=r;
-  await actThen(r,"move.desk",()=>{
+  await actThen(r,"move",()=>{
     throw Object.assign(Error("budget_limit"),{renew:T+3600});
-  });
+  },"desk");
   const [row]=r.rows();
   assert.deepEqual([row.status,row.execution?.stage,l.habitat.at,l.fault,l.next],["budget","applied","desk","budget_limit",T+3602]);
   assert.deepEqual(episodes().map(e=>e.action),["move"]);
@@ -73,9 +73,11 @@ test("revocation after starting an action still interrupts the owner",()=>withOw
 function answerWithSteps(r,steps,answer){
   const {l}=r,receipts=[],live=[];
   if (steps.includes("shelf")) l.r.fetch=()=>{throw Error("offline")};
-  l.respond=async ({act})=>{
+  l.respond=async ({room})=>{
     for (const id of steps){
-      receipts.push(await act(id));
+      if (id==="shelf") assert.ok((await room("inspect",{object:"computer"},()=>{})).verbs.includes(id));
+      receipts.push(await room(id,id==="move"?{object:"desk"}:{},()=>{}));
+      if (id==="shelf") assert.ok(!(await room("inspect",{object:"computer"},()=>{})).verbs.includes(id));
       live.push(roomRows(r));
     }
     return {usage,...answer};
@@ -112,7 +114,6 @@ for (const actions of [["shelf"],["shelf","rest"],["rest"]]) {
       expected.map((step,i)=>[...step,"ok",null,i===actions.length-1?T+shown:undefined]));
     assert.deepEqual(history(r),expected);
     assert.deepEqual([l.energy.meter(T).calls,l.errors,l.next],[1,0,T+delay+600]);
-    if (actions.includes("shelf")) assert.ok(!l.actions(T+2).includes("shelf"));
     assert.match(explain(last).attention.join(" "),/文字已完整显示/);
     assert.ok(!JSON.stringify(r.rows()).includes(speech));
     assert.deepEqual(displayed(),[{kind:"displayed",at:(T+shown)*1000,text:speech}]);
@@ -122,7 +123,7 @@ for (const actions of [["shelf"],["shelf","rest"],["rest"]]) {
   }));
 }
 
-for (const ids of [["move.desk","shelf"],["shelf","move.desk"]]) {
+for (const ids of [["move","shelf"],["shelf","move"]]) {
   test(ids.join(" then ")+" keeps both receipts under one timed-out answer",()=>withRoom(async r=>{
     const {l}=r;
     const {live}=answerWithSteps(r,ids,{error:"timeout"});
@@ -223,7 +224,7 @@ async function dimLamp(r,{beforeFinish,follow}={}){
   await actThen(r,"lamp_dim",async view=>{
     await beforeFinish?.();
     lampFrame(r);
-    progress=view.current();
+    progress=await view.room("inspect",{},()=>{});
     next=await follow?.(view);
   });
   assert.deepEqual(progress.receipt,{id:"lamp_dim",stage:"completed"});
@@ -231,8 +232,8 @@ async function dimLamp(r,{beforeFinish,follow}={}){
 }
 
 test("a visitor can invalidate the next choice without obscuring the last World receipt",()=>withRoom(async r=>{
-  const {progress,next}=await dimLamp(r,{beforeFinish:()=>r.serve(1,"curtain_open"),follow:view=>view.act("rest")});
-  assert.deepEqual(progress,{receipt:{id:"lamp_dim",stage:"completed"},offers:[]});
+  const {progress,next}=await dimLamp(r,{beforeFinish:()=>r.serve(1,"curtain_open"),follow:view=>view.room("rest",{},()=>{})});
+  assert.deepEqual(progress,{receipt:{id:"lamp_dim",stage:"completed"}});
   assert.deepEqual(next,{stage:"rejected",reason:"expired"});
   assert.deepEqual(history(r),[["lamp_dim","completed"]]);
 }));
@@ -240,19 +241,19 @@ test("a visitor can invalidate the next choice without obscuring the last World 
 test("the World can finish a live action even when the journal cannot open",()=>withRoom(async r=>{
   r.l.journal.connect=()=>{throw Error("journal offline")};
   const {progress}=await dimLamp(r);
-  assert.ok(progress.offers.some(o=>o.id==="rest"));
+  assert.ok(progress.verbs.includes("rest"));
   assert.deepEqual(history(r),[]);
 }));
 
 test("entry takes effect before page end; reading does not settle the last job again",t=>withRoom(async r=>{
   const {l}=r,settled=t.mock.method(l.journal,"result");
   const {next}=await dimLamp(r,{async follow(view){
-    const initial=await view.act("read");
+    const initial=await view.room("read",{},()=>{});
     l.r.line=l.r.lines.length-1;
     l.r.clock=1000;
     r.now=T+8;
     l.advance_world(r.now,3);
-    return [initial,view.current()?.receipt];
+    return [initial,(await view.room("inspect",{},()=>{})).receipt];
   }});
   assert.deepEqual(next,[{id:"read",stage:"started"},{id:"read",stage:"completed",reason:"page_end"}]);
   assert.equal(settled.mock.callCount(),1);
@@ -286,7 +287,7 @@ test("a Studio move is visible once on commit and expires at 72h without a redra
   l.persist();
   assert.deepEqual(episodes(),[]);
   const {world,at,revision}=await l.interact({op:"view"},T);
-  const req={op:"select",selection:{world,at,revision,id:"move.desk",turn:digest("move")}};
+  const req={op:"select",selection:{world,at,revision,action:"move",object:"desk",turn:digest("move")}};
   assert.equal((await l.interact(req,r.now=T+1)).stage,"completed");
   const first=episodes();
   assert.ok((await l.interact(req,r.now=T+2)).duplicate);
@@ -304,7 +305,7 @@ test("a lost Studio connection closes its attempt without inventing a World resu
   const {world,at,revision}=await l.interact({op:"view"},T);
   l.scene.send=async()=>{throw Error("disconnected")};
   try {
-    await assert.rejects(l.interact({op:"select",selection:{world,at,revision,id:"move.desk",turn:digest("lost")}},T+1),/disconnected/);
+    await assert.rejects(l.interact({op:"select",selection:{world,at,revision,action:"move",object:"desk",turn:digest("lost")}},T+1),/disconnected/);
     assert.deepEqual(r.rows().map(x=>[x.status,x.execution]),[["interrupted",undefined]]);
   } finally { l.scene.send=send; }
 }));

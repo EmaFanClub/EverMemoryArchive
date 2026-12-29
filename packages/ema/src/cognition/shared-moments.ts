@@ -99,7 +99,7 @@ export function sharedRecall(b:ActorBinding,now:number):SharedRecall[]{
 const terminal=(s:State)=>["withdrawn","declined","different"].includes(s);
 type Turn={at:number;inputs:readonly ContactInput[];visible?:readonly SharedRecall[];contact?:ContactAccess};
 type Change=(posted:boolean,at:number)=>boolean;
-/** Bind each choice to this grant and a single activity or previously acknowledged offer. */
+/** A turn can record one change, never send an invitation or answer for the other person. */
 function open(b:ActorBinding,route:SharedRoute|null,t:Turn) {
  if(!route&&!t.inputs.length)return;
  const a=access(b,t.at,route,t);
@@ -110,39 +110,47 @@ function open(b:ActorBinding,route:SharedRoute|null,t:Turn) {
      !t.visible||t.visible.some(v=>isDeepStrictEqual(v,row))));
  if(!route&&!selected.length)return;
  const inputKey=t.inputs.length?hash([!!route,g.route,t.inputs.map(i=>i.id)]):randomBytes(32).toString("hex");
- const choices:{label:string;run(check:()=>void):unknown}[]=[];
  let pending:Change|undefined, closed=false;
- function choice(label:string,change:Change){
-  choices.push({label,run(check){
-   if(closed||pending)return;
-   check();
-   pending=change;
-   return {stage:"queued"};
-  }});
- }
- if(route)for(const activity of new Set(g.activities))for(const when of times){
-  choice("记录已发邀请："+timeLabel[when]+" "+activity,(posted,at)=>{
-   if(!posted)return false;
-   db.moments.push({id:++db.seq,from:route.world,activity,when,history:[{at,proof:inputKey,state:"offered"}]});
-   return true;
-  });
- }
- for(const {m} of selected){
-  const title=timeLabel[m.when]+" "+m.activity+"（#"+m.id+"）";
-  const record=(state:State,at:number)=>{
-   if(at>=windowOf(m,g.offset)[1])return false;
-   if(m.history.length===6)m.history.splice(1,1);
-   if(!route)m.privateChange=true;
-   m.history.push({at,proof:inputKey,state});
-   return true;
-  };
-  choice("记录已撤回："+title,(posted,at)=>posted&&record("withdrawn",at));
-  const prior=m.history.at(-1)!;
-  if(!t.inputs.length||t.inputs.some(i=>i.at<=prior.at))continue;
-  for(const next of answers){
-   if(next===prior.state||route&&next==="different")continue;
-   choice("记录对方"+answerLabel[next]+"："+title,(_,at)=>record(next,at));
+ const rows=selected.map(x=>x.row);
+ const canAnswer=(m:Moment)=>t.inputs.length>0&&t.inputs.every(i=>i.at>m.history.at(-1)!.at);
+ function invitation(action:string|undefined,args:Record<string,unknown>,check:()=>void){
+  if(closed||pending)return;
+  check();
+  const count=Object.keys(args).length;
+  if(action===undefined&&!count){
+   const refs=selected.filter(({m})=>canAnswer(m)).map(({m})=>m.id);
+   const {different,...publicStates}=answerLabel;
+   return {stage:"completed",invitations:rows,actions:{
+    ...(route&&{offer:{activity:[...new Set(g.activities)],when:{...timeLabel}}}),
+    ...(rows.length&&{withdraw:{ref:rows.map(row=>row.ref)}}),
+    ...(refs.length&&{answer:{ref:refs,state:route?publicStates:{...answerLabel}}}),
+   }};
   }
+  const {activity,when,ref,state}=args;
+  if(action==="offer"){
+   if(!route||count!==2||!isConcept(activity)||!g.activities.includes(activity)||!oneOf(times,when))return;
+   pending=(posted,at)=>{
+    if(!posted)return false;
+    db.moments.push({id:++db.seq,from:route.world,activity,when,history:[{at,proof:inputKey,state:"offered"}]});
+    return true;
+   };
+  }else{
+   const m=selected.find(x=>x.m.id===ref)?.m;
+   if(!m)return;
+   let next:State;
+   if(action==="withdraw"&&count===1)next="withdrawn";
+   else if(action==="answer"&&count===2&&canAnswer(m)&&oneOf(answers,state)&&
+           state!==m.history.at(-1)!.state&&(!route||state!=="different"))next=state;
+   else return;
+   pending=(posted,at)=>{
+    if(next==="withdrawn"&&!posted||at>=windowOf(m,g.offset)[1])return false;
+    if(m.history.length===6)m.history.splice(1,1);
+    if(!route)m.privateChange=true;
+    m.history.push({at,proof:inputKey,state:next});
+    return true;
+   };
+  }
+  return {stage:"queued"};
  }
  function finish(posted:boolean,at:number){
   if(closed)return false;
@@ -168,7 +176,7 @@ function open(b:ActorBinding,route:SharedRoute|null,t:Turn) {
    if(fd!==undefined&&!published)try{unlinkSync(lock);}catch{}
   }
  }
- return {rows:selected.map(x=>x.row),choices,finish};
+ return {rows,invitation,finish};
 }
 export function sharedWorldTurn(b:ActorBinding,route:SharedRoute,t:Turn){return route ? open(b,route,t) : undefined;}
 export function sharedPrivateTurn(b:ActorBinding,t:Turn){return open(b,null,t);}

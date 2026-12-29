@@ -180,15 +180,18 @@ it("keeps independent clocks and returns one HD0 completion without a Room or ac
     const a = await world.openScene(home, undefined, f => frames.push(f), offline);
     await expect(world.openScene(home,undefined,()=>{},offline)).rejects.toThrow("busy");
     const b = await world.openScene(join(root.path, "B"), undefined, f => frames.push(f), offline);
-    const move = {op:"perform", req:{action:"move",to:"desk",revision:0}, seconds:300, serial:0, key:3};
+    const move = {op:"perform", req:{action:"move",to:"desk",target:"desk",revision:0}, serial:0, key:3};
     expect((await a.send(move)).value).toMatchObject({
       stage:"completed", execution:{action:"move",stage:"applied",revision:1},
     });
-    await expect(a.send(move)).rejects.toThrow("stale");
-    const { value, frame } = await a.send({op:"perform", req:{action:"brew",revision:1}, seconds:600, serial:0, key:4});
+    expect(await a.send(move)).toMatchObject({
+      value:{ok:false,reason:"stale"}, frame:{events:[],state:{habitat:{at:"desk",revision:1}}},
+    });
+    const { value, frame } = await a.send({op:"perform", req:{action:"brew",target:"tea",revision:1}, serial:0, key:4});
     const {state} = frame as Snapshot;
     expect(value).toMatchObject({execution:{action:"brew",stage:"started",
       start:state.dwelling.current.start,until:state.dwelling.current.end}});
+    expect(state.dwelling.current.end-state.dwelling.current.start).toBe(48);
     expect(state.habitat.at).toBe("desk");
     expect((await b.send({op:"sense"})).frame).toEqual(expect.objectContaining({state:(b.frame as Snapshot).state}));
     await a.close();
@@ -215,7 +218,7 @@ it("routes a paired Room's first sip to the same actor without a second near or 
   const directory=join(root.path,"personas","iris"), key=actorDigest(directory), privateDir=join(root.path,"spaces",key);
   mkdirSync(privateDir,{recursive:true,mode:0o700});
   const binding={directory,privateDir,project:"default_project",space:"studio:chat",source,key,persona:"iris"};
-  const brain=vi.fn(async (_:any)=>({action:{speech:"",focus:"stay"}}));
+  const brain=vi.fn(async (_:any)=>({speech:""}));
   const fail=vi.fn();
   const boot=()=>startActor(home,binding,brain,()=>true,()=>{},fail,world.openScene);
   let actor: Awaited<ReturnType<typeof boot>>;

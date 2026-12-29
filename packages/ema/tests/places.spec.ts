@@ -130,12 +130,12 @@ describe("places: input world, destinations and actor are independent", () => {
     expect(cards.map(c => c.title)).toEqual(["old", "dance", "poetry"]);
     expect(send(d, "小伙伴，以后多去书店逛逛。")).toEqual(["已记下推荐。这次只更新了偏好，没有打开内容。"]);
     expect(send(d, "你可以去书店看看呀")).toHaveLength(1);
-    expect(catalogue(d)).toEqual({ cards, guidance: [{ source: "books.example.org", topic: "" }] });
+    expect(catalogue(d)).toEqual({ cards, readable: false, guidance: [{ source: "books.example.org", topic: "" }] });
     send(d, "推荐你去逛：书店 / poetry");
-    expect(catalogue(d)).toEqual({ cards, guidance: [{ source: "books.example.org", topic: "poetry" }] });
+    expect(catalogue(d)).toEqual({ cards, readable: false, guidance: [{ source: "books.example.org", topic: "poetry" }] });
     expect(shelf.read(d, { ...pin, scope: "other" }, undefined, now).guidance).toEqual([]);
     send(d, "取消推荐：书店");
-    expect(catalogue(d)).toEqual({ cards, guidance: [] });
+    expect(catalogue(d)).toEqual({ cards, readable: false, guidance: [] });
   });
   it("respects pauses during refresh, cached display and topic updates", async () => {
     const d = temp();

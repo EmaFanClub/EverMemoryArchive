@@ -40,7 +40,7 @@ function local({ at, input, chat, scene, binding, visible }: Local) {
     }
     break;
   }
-  return { hint, choices: turn?.choices ?? [], finish: (spoken: boolean) => turn?.finish(spoken, Date.now()) };
+  return { hint, worlds: { invitation: turn?.invitation }, finish: (spoken: boolean) => turn?.finish(spoken, Date.now()) };
 }
 
 // Identity and the current batch are available without a memory implementation.
@@ -63,7 +63,7 @@ export function contactTurn(dir: string, project: string, persona: string, confi
 
 function remote({ at, peer }: ReturnType<typeof contactTurn>) {
   const turn = peer && sharedWorldTurn(peer.binding, peer.route, { at, inputs:peer.inputs, contact:peer.contact });
-  return { hint: sharedHint(turn, "world", !!peer?.inputs.length), choices: turn?.choices ?? [],
+  return { hint: sharedHint(turn, "world", !!peer?.inputs.length), worlds: { invitation: turn?.invitation },
     finish: (spoken: boolean) => turn?.finish(spoken, Date.now()) };
 }
 

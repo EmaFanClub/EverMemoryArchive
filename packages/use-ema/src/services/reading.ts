@@ -1,7 +1,7 @@
-import { createHash, randomUUID } from "node:crypto";
+import { createHash } from "node:crypto";
 import { join } from "node:path";
 import {
-  DiscoveryShelf, readDiscoveryShelf, readingRoute, readPageReceipts, recordPageReceipt,
+  DiscoveryShelf, readingRoute, readPageReceipts, recordPageReceipt,
   type DiscoveryCard, type EmaGlobalConfig,
 } from "@prism-shadow/EverMemoryArchive";
 import { SAFE_SEGMENT_RE } from "../shared.js";
@@ -11,74 +11,63 @@ export const pageId = (card: DiscoveryCard) => createHash("sha256")
   .update(JSON.stringify([card.source, card.url, card.title, card.excerpt]))
   .digest("hex");
 
-type Window = { turn: string; route: string; start: number; pages: Map<string, string> };
-type Reader = { dir: string; instance: string; window?: Window };
-
-// World offers the authorized catalogue in source order. No title or suggestion is a read.
+// An item names an exact excerpt, not permission to open it. Recheck the live shelf on every request.
 export class ReadingDesk {
-  private readonly readers = new Map<string, Reader>();
-
   constructor(private config: () => EmaGlobalConfig, private shelf = new DiscoveryShelf()) {}
 
   dispose() {
-    this.readers.clear();
     this.shelf.dispose();
   }
 
   releaseActor(persona: string, instance: string) {
-    const reader = this.readers.get(persona);
-    if (reader?.instance !== instance) return;
-    this.readers.delete(persona);
-    this.shelf.stop(reader.dir);
+    this.shelf.release(JSON.stringify([persona, instance]));
   }
 
   request(input: Record<string, unknown>, now = Date.now()) {
-    const { persona, turn, world, channel, page, close } = input;
-    if (typeof persona !== "string" || !SAFE_SEGMENT_RE.test(persona) || typeof turn !== "string" || !turn) return;
-    const reader = this.readers.get(persona);
-    if (close === true) {
-      if (reader?.window?.turn !== turn) return;
-      reader.window = undefined;
-      return { ok: true };
-    }
+    const { persona, instance, online, world, channel, ...args } = input;
+    if (typeof persona !== "string" || !SAFE_SEGMENT_RE.test(persona) ||
+        typeof instance !== "string" || !instance || typeof online !== "boolean") return;
+    const { item, q = "", offset = 0, refreshOnly } = args;
+    const fields = refreshOnly === true ? ["refreshOnly"] : item !== undefined ? ["item"] : ["q", "offset"];
+    if (Object.keys(args).some(key => !fields.includes(key)) || (item !== undefined && typeof item !== "string") ||
+        typeof q !== "string" || q.length > 64 ||
+        typeof offset !== "number" || !Number.isSafeInteger(offset) || offset < 0) return;
 
     const cfg = this.config();
     const pin = cfg.activities?.personas[persona];
-    if (!pin?.publicShelf || !pin.scope?.trim()) return;
-    const dir = join(cfg.personasDir, persona);
-    const instance = publishedInstance(cfg.personasDir, persona);
-    if (!instance || (input.instance !== undefined && input.instance !== instance)) return;
-    const route = readingRoute(pin);
-
-    if (page !== undefined) {
-      const active = reader?.window;
-      if (typeof page !== "string" || !active || active.turn !== turn || reader.dir !== dir ||
-          reader.instance !== instance || active.route !== route || now < active.start || now - active.start > 10 * 60_000) return;
-      const item = active.pages.get(page);
-      if (!item) return;
-      // Never substitute a refreshed excerpt or reopen a source after it was paused.
-      const card = readDiscoveryShelf(dir, pin, now).find(c => c.excerpt && pageId(c) === item);
-      if (!card) return;
-      active.pages.delete(page);
-      try { recordPageReceipt(dir, route, item, now); }
-      catch { /* A broken trail cannot suppress a real excerpt. */ }
-      const { source, title, excerpt } = card;
-      return { ok: true, externalData: true, excerptOnly: true, item: { source, title, excerpt } };
-    }
-
-    const online = input.online === true;
+    if (!pin?.publicShelf || !pin.scope?.trim() || publishedInstance(cfg.personasDir, persona) !== instance) return;
     if (world !== undefined || channel !== undefined) {
       if (world !== pin.world || channel !== pin.channelId) return;
     } else if (!online) return;
-    if (reader && (reader.dir !== dir || reader.instance !== instance)) this.releaseActor(persona, reader.instance);
-    const { cards, guidance } = this.shelf.read(dir, pin, !online ? undefined : () => {
+    if (refreshOnly && !online) return;
+    const dir = join(cfg.personasDir, persona);
+    const route = readingRoute(pin);
+    const binding = JSON.stringify([persona, instance]);
+    const view = this.shelf.read(dir, pin, !refreshOnly ? undefined : () => {
       const current = this.config();
       const live = current.activities?.personas[persona];
       if (live?.publicShelf && readingRoute(live) === route && join(current.personasDir, persona) === dir &&
           publishedInstance(current.personasDir, persona) === instance) return live;
       return undefined;
-    }, now);
-    const readable = cards.filter(card => card.excerpt);
+    }, now, binding);
+    if (refreshOnly) return view.readable ? { ok: true, readable: true } : { ok: true };
+
+    const key = (id: string) => createHash("sha256").update(binding).update(route).update(id)
+      .digest().subarray(0, 12).toString("base64url");
+    const { cards, guidance } = view;
+    if (item !== undefined) {
+      const card = cards.find(c => c.excerpt && key(pageId(c)) === item);
+      if (!card) return;
+      try { recordPageReceipt(dir, route, pageId(card), now); }
+      catch { /* A broken trail cannot suppress a real excerpt. */ }
+      const { source, title, excerpt } = card;
+      return { ok: true, externalData: true, excerptOnly: true, item: { source, title, excerpt } };
+    }
+
+    const query = q.trim().toLowerCase();
+    const matches = cards.filter(c => c.excerpt &&
+      (!query || [c.source, c.title, c.author, c.tag].some(s => s?.toLowerCase().includes(query))));
+    const count = matches.length, readable = matches.slice(offset);
     const keys = readable.map(pageId);
     let opened: Map<string, number> | undefined;
     if (keys.length) {
@@ -86,13 +75,18 @@ export class ReadingDesk {
         opened = new Map(readPageReceipts(dir, route, now, keys).map(({ item, at }) => [item, at]));
       } catch { /* The catalogue is still readable without a trail. */ }
     }
-    const pages = new Map<string, string>();
-    const items = readable.map(({ source, title, author, tag }, i) => {
-      const page = randomUUID(), at = opened?.get(keys[i]);
-      pages.set(page, keys[i]);
-      return { source, title, page, author, tag, openedAt: at === undefined ? undefined : new Date(at).toISOString() };
-    });
-    this.readers.set(persona, { dir, instance, window: { turn, route, start: now, pages } });
-    return { ok: true, items, guidance };
+    // Leave room for the tool envelope in the existing 16k reply budget.
+    let size = JSON.stringify({ ok: true, count, guidance, items: [], nextOffset: count }).length;
+    const items = [];
+    for (const [i, { source, title, author, tag }] of readable.entries()) {
+      const at = opened?.get(keys[i]);
+      const row = { item: key(keys[i]), source, title, author, tag,
+        openedAt: at === undefined ? undefined : new Date(at).toISOString() };
+      size += JSON.stringify(row).length + 1;
+      if (size > 15_000) break;
+      items.push(row);
+    }
+    const next = offset + items.length;
+    return { ok: true, count, items, guidance, nextOffset: next < count ? next : undefined };
   }
 }

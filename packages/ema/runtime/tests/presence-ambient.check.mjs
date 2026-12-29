@@ -45,8 +45,9 @@ test("Batched cup changes wake on their own deadline within a live lease; the In
     await r.turn(5);
     assert.equal(r.calls.length,1);
     const q = r.calls[0];
-    assert.ok(q.event === "presence" && q.window);
-    assert.deepEqual(q.allowed,["refill"]);
+    assert.equal(q.event,"presence");
+    assert.deepEqual(l.pulseSlots,[T+5]);
+    assert.ok(!("allowed" in q || "offers" in q));
     for (const key of ["touches","nearbySkills","review"]) assert.ok(!(key in q));
     assert.equal(l.dwelling.current,null);
     assert.equal(l.next,T+47);
@@ -101,7 +102,9 @@ test("A device only adds an option; the same observation spends only the notices
     const {l}=r, submit=l.observe;
     if (phone) l.channel={offers:()=>[{via:"phone",label:"用手机联系"}]};
     l.attention.notice("qq",T,()=>true);
-    let observed,withdrawNew;
+    let observed,scene,withdrawNew;
+    const respond=l.respond;
+    l.respond=async view=>{ scene=await view.room("inspect",{},()=>{}); return respond(view); };
     l.observe=view=>{
       observed=view;
       withdrawNew=l.attention.notice("qq",T+5,()=>true);
@@ -114,7 +117,8 @@ test("A device only adds an option; the same observation spends only the notices
     withdrawNew();
     assert.equal(l.question(T+6).heard,undefined);
     assert.equal(observed.recipient?.targets[0].label==="用手机联系",phone);
-    return [observed.facts,observed.offers,l.next];
+    assert.ok(scene.verbs.includes("rest"));
+    return [observed.facts,scene,l.next];
   });
   assert.deepEqual(await sample(true),await sample(false));
 });
@@ -241,7 +245,7 @@ test("An imminent scheduled turn gets nearby facts without a second debit", () =
     await r.near(6);
     await l.tick(T+7,1,() => T+7);
     assert.equal(r.calls.length,1);
-    assert.ok(!r.calls[0].window && !l.pulseSlots.length);
+    assert.deepEqual(l.pulseSlots,[]);
     assert.equal(r.calls[0].nearbyChanges[0].after,100);
     const [row] = r.rows();
     assert.ok(row.status === "ok" && row.trigger === "timer");

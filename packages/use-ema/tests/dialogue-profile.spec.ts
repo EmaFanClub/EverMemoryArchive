@@ -157,7 +157,7 @@ describe("Live dialogue projection", () => {
     refresh();
     const next=readFileSync(yaml,"utf8");
     expect(next.startsWith(header) && next.endsWith(footer)).toBe(true);
-    expect(next).toContain("mcp__ema__act({choice})");
+    expect(next).toContain("mcp__ema__act({here})");
     expect(next).toContain("mcp__ema__post({to, messages})");
     expect(next).toContain("mcp__ema__recall({from, query})");
     expect(next).not.toMatch(/ema world post|penguin ema act|exec_command|penguin schedule|\b(?:via|delivery|focus)\b/);
@@ -166,6 +166,30 @@ describe("Live dialogue projection", () => {
     expect(readFileSync(yaml,"utf8")).toBe(next);
     expect(readFileSync(skill,"utf8")).toBe("handwritten skill");
     expect(readFileSync(statePath)).toEqual(snapshot);
+  });
+  it("upgrades the last choice contract without rewriting a customized action or role", () => {
+    const { dir, path, cfg } = setup();
+    const yaml = join(path, "..", "system_config.yaml");
+    const previous = [
+      "system_prompt: |",
+      "  我叫小鱼。",
+      "  - 想说给对方听，用 mcp__ema__post({to, messages})。从本轮给出的 to 里选，没给就不发。messages 是正文数组。最后的普通文字只留给自己。",
+      "  - 要行动，用 mcp__ema__act({choice})。从眼前的选项中选，现场变化后用新引用，以回执为准。",
+      "  - 本轮有记忆来源 from 时，可用 mcp__ema__recall({from, query}) 核对旧事。query 填关键词或一小段原话。摘要不是原话。",
+      "mode: read-only",
+    ].join("\n");
+    const refresh = () => refreshDialoguePrefix({ ...cfg, cognition: undefined }, "shared", "shared", dir, path);
+    writeFileSync(yaml, previous);
+    refresh();
+    const next = readFileSync(yaml, "utf8");
+    expect(next).toMatch(/mcp__ema__act\(\{here\}\).*world.*action.*args/);
+    expect(next.replace(/^  - .*mcp__ema__act.*$/m, "")).toBe(previous.replace(/^  - .*mcp__ema__act.*$/m, ""));
+    refresh();
+    expect(readFileSync(yaml, "utf8")).toBe(next);
+    const custom = previous.replace("要行动", "我想行动");
+    writeFileSync(yaml, custom);
+    refresh();
+    expect(readFileSync(yaml, "utf8")).toBe(custom);
   });
   it.each([
     "外部来信需要回复时用 ema world post；主动联系用现场给出的设备。Studio 直接说话。动作只通过真实工具执行，不在台词里写标签。",
@@ -217,7 +241,7 @@ describe("Live dialogue projection", () => {
     const skill = readFileSync(join(path, "..", "skills", "ema-world", "SKILL.md"), "utf8");
     for (const body of [next, skill]) {
       expect(body.match(/mcp__ema__\w+\(\{[^}]+\}\)/g)).toEqual([
-        "mcp__ema__post({to, messages})", "mcp__ema__act({choice})", "mcp__ema__recall({from, query})",
+        "mcp__ema__post({to, messages})", "mcp__ema__act({here})", "mcp__ema__recall({from, query})",
       ]);
       expect(body).not.toMatch(/\b(?:via|delivery|focus)\b/);
     }

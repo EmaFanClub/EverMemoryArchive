@@ -65,7 +65,7 @@ async function worldTurn(ctx: ActorContext, meta: Observation, turn: {
     const store = chatStore(ctx.directory);
     turnResult = await runForeground(ctx, {
       audience:{world,channel}, prompt:turn.prompt, batch: turn.original,
-      choices: turn.shared?.choices, discover: turn.discover,
+      worlds: turn.shared?.worlds, discover: turn.discover,
       reply:request ? async (messages, check) => {
         let handedOff: boolean | undefined;
         const { pendingInbound, remainingMessages, ...receipt } = await postWorldMessages((path, init) => {

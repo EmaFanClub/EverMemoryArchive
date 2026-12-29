@@ -189,20 +189,9 @@ export function put_zone(h) {
   if (zone !== "shelf") return zone;
   return HIGH.includes(h.hand) || h.hand >= 8 || STACK.includes(h.hand) ? "tray" : "shelf";
 }
-export function choices(l) {
-  const {habitat:h,catalog=CATALOG} = l, actions = ["move"];
-  if (h.hand !== null) {
-    const zone = put_zone(h);
-    if (zone === "shelf" || hasBin(zone) && h.bins[zone].length < CAPACITY[zone]) actions.push("put");
-  } else {
-    if (nearby(h,catalog).some(b => b.canTake)) actions.push("take");
-    if (h.at === "shelf") {
-      if (!h.vase && STACK.some(i => catalog[i] && where(h,i) === "shelf")) actions.push("moveVase");
-      if (h.bins.tray.length < CAPACITY.tray && HIGH.some(i => catalog[i] && where(h,i) === "shelf")) actions.push("lower");
-    }
-    if (h.at === "desk" && !l.r.origin.empty && !has_book(l)) actions.push("reader");
-  }
-  return actions;
+export function vaseVisible(l) {
+  const {habitat:h,catalog=CATALOG} = l;
+  return h.at==="shelf" && !h.vase && STACK.some(i => catalog[i] && where(h,i)==="shelf");
 }
 
 export function mark(l) {
@@ -221,21 +210,33 @@ export function mount(l,i,fallback=null) {
   delete l.lostEdition;
 }
 
-export function validate_target(l,p) {
-  const h = l.habitat, {action:a,to,index} = p;
-  if (p.target !== undefined && !matchesHD0Target({habitat:{hand:h.hand,near:nearby(h,l.catalog)}},a,p.target,index,to))
-    throw Error("wrong object");
-  if (a === "move" && (!to || to === h.at)) throw Error("destination required");
-  if (to != null && to !== "" && (typeof to !== "string" || !Object.hasOwn(PLACES,to) ||
-      !["move","rest","read","next"].includes(a))) throw Error("not reachable");
-  if ((a === "read" || a === "next") && !SEATS.includes(to || h.at)) throw Error("select a seat");
-  if (a === "take" || a === "lower") {
-    if (!Number.isInteger(index)) throw Error("spine id required");
-    const b = nearby(h,l.catalog).find(b => b.id === index);
-    if (!(a === "take" ? b?.canTake : b?.zone === "shelf" && HIGH.includes(index))) throw Error("not in reach");
+// Validate a single physical command. In particular the ability to lift one
+// book never authorizes a different spine, or a second item in a full hand.
+export function reachable(l,p) {
+  const {habitat:h,catalog=CATALOG} = l, {action:a,to,index:i} = p;
+  if (Object.hasOwn(p,"revision") && p.revision!==h.revision) return false;
+  if (p.target!==undefined && !matchesHD0Target({habitat:{hand:h.hand,near:nearby(h,catalog)}},a,p.target,i,to))
+    return false;
+  if (to!=null && (typeof to!=="string" || !Object.hasOwn(PLACES,to) || !["move","read","next"].includes(a))) return false;
+  if (i!=null && !["take","lower","open"].includes(a)) return false;
+  switch(a) {
+    case "move": return !!to && to!==h.at;
+    case "read": case "next":
+      return SEATS.includes(to??h.at) && has_book(l) && !l.lost &&
+        (a==="read" || l.r.can_next && (h.hand===null || l.activity==="reading"));
+    case "put": {
+      const zone = put_zone(h);
+      return h.hand!==null && (zone==="shelf" || hasBin(zone) && h.bins[zone].length<CAPACITY[zone]);
+    }
+    case "moveVase": return h.hand===null && vaseVisible(l);
+    case "reader": return h.hand===null && h.at==="desk" && !l.r.origin.empty && !has_book(l);
+    case "take": case "lower": {
+      if (h.hand!==null || !inCatalog(i,catalog)) return false;
+      const book = nearby(h,catalog).find(b => b.id===i);
+      return a==="take" ? !!book?.canTake : book?.zone==="shelf" && HIGH.includes(i) && h.bins.tray.length<CAPACITY.tray;
+    }
+    default: return true; // Desk and household operations have their own authority.
   }
-  if (Object.hasOwn(p,"revision") && (!Number.isSafeInteger(p.revision) || p.revision !== h.revision))
-    throw Error("old observation");
 }
 
 // Sole writer, after action and target validation. The host owns the revision.

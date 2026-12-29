@@ -35,8 +35,9 @@ const sense=x=>({
   ...(x.catalog!=null?{catalog:nat(x.catalog,0xffffffff)}:{}),
   ...(x.contact!=null?{contact:code(['beside','near','voice','arrival','room'])(x.contact)}:{}),at:place(x.at),hand:hand(x.hand),near:list(near,11)(x.near),
   ...(x.ambient?.length?{ambient:list(v=>({object:code(pulseObjects)(v.object),count:nat(v.count,15),...(v.via?.length?{via:list(code(['delivery','concern','experience']),3)(v.via)}:{})}),4)(x.ambient)}:{}),
-  changes:list(change,28)(x.changes),actions:list(act,64)(x.actions),
-  ...(x.skills?.length?{skills:skills(x.skills)}:{}),
+  changes:list(change,28)(x.changes),
+  ...(x.actions!==undefined?{actions:list(act,64)(x.actions)}:{}),
+  ...(x.skills!==undefined?{skills:skills(x.skills)}:{}),
   items:nat(x.items),lines:nat(x.lines),previous:bit(x.previous),page:num(x.page),row:num(x.row)});
 const recall=x=>({kind:code(['wish','reading','desk'])(x.kind),book:hand(x.book),at:nullable(place)(x.at),
   page:num(x.page),row:num(x.row),

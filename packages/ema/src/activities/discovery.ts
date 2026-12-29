@@ -40,7 +40,15 @@ function card(raw: Partial<DiscoveryCard>, src: Provider, now: number): Discover
     return null;
   }
 }
-type Source = { src: Provider; checked: number; items: DiscoveryCard[] };
+type Source = { src: Provider; checked: number; items: readonly unknown[] };
+function* cards(sources: Source[], now: number) {
+  for (const { src, items } of sources) {
+    for (let i = 0; i < items.length && i < 24; i++) {
+      const entry = card(items[i] as Partial<DiscoveryCard>, src, now);
+      if (entry) yield entry;
+    }
+  }
+}
 function snapshot(dir: string, pin: Pin, now: number) {
   const sources: Source[] = [];
   try {
@@ -48,30 +56,30 @@ function snapshot(dir: string, pin: Pin, now: number) {
     const cached = readShelfSources(dir, providers.map(src => src.key));
     for (const src of providers) {
       const doc = cached.get(src.key);
-      const raw: unknown[] = Array.isArray(doc?.items) ? doc.items.slice(0, 24) : [];
-      const items = raw.map(item => card(item as Partial<DiscoveryCard>, src, now)).filter(c => c !== null);
       const checked = Number(doc?.checked);
-      sources.push({ src, items, checked: Number.isFinite(checked) && checked <= now ? checked : -Infinity });
+      sources.push({ src, checked: Number.isFinite(checked) && checked <= now ? checked : -Infinity,
+        items: Array.isArray(doc?.items) ? doc.items : [],
+      });
     }
     const guidance = status.preferred.filter(g => !status.paused.includes(g.source));
-    return { sources, guidance, cards: sources.flatMap(s => s.items) };
+    return { sources, guidance };
   } catch {
     // An unreadable pause or check time is not permission to fetch.
-    return { sources: [], guidance: [], cards: [] };
+    return { sources: [], guidance: [] };
   }
 }
 
 type Current = () => Pin | undefined;
-const pending = new Map<string, { owner?: DiscoveryShelf; key: string; controller: AbortController }>();
+const pending = new Map<string, { owner?: DiscoveryShelf; binding?: string; key: string; controller: AbortController }>();
 
 /** Update one due source, without granting a second request to a competing observer. */
 async function refresh(dir: string, pin: Pin, now: number, sources: Source[], browse: typeof browseSurfFeed,
-  current: Current, owner?: DiscoveryShelf) {
+  current: Current, owner?: DiscoveryShelf, binding?: string) {
   if (pending.has(dir)) return;
   const next = sources.filter(s => now - s.checked >= 2 * hourly).sort((a, b) => a.checked - b.checked)[0];
   if (!next) return;
   const controller = new AbortController();
-  pending.set(dir, { owner, key: next.src.key, controller });
+  pending.set(dir, { owner, binding, key: next.src.key, controller });
   try {
     const items = new Map<string, DiscoveryCard>();
     let fresh = 0;
@@ -94,7 +102,7 @@ async function refresh(dir: string, pin: Pin, now: number, sources: Source[], br
     if (controller.signal.aborted) return;
     const live = current();
     if (!live || !placePlan(dir, live).providers.some(p => p.key === next.src.key)) return;
-    for (const item of next.items) if (!items.has(item.url)) items.set(item.url, item);
+    for (const item of cards([next], now)) if (!items.has(item.url)) items.set(item.url, item);
     const data = { checked: now, items: [...items.values()].slice(0, 24) };
     saveShelfSource(dir, next.src.key, data);
     return { source: next.src.label, fresh, retained: data.items.length };
@@ -107,7 +115,7 @@ export function refreshDiscoveryShelf(dir: string, pin: Pin, now = Date.now(), b
   return refresh(dir, pin, now, snapshot(dir, pin, now).sources, browse, () => pin);
 }
 export function readDiscoveryShelf(dir: string, pin: Pin, now = Date.now()): DiscoveryCard[] {
-  return snapshot(dir, pin, now).cards;
+  return [...cards(snapshot(dir, pin, now).sources, now)];
 }
 
 /** Owned by World. Observations see the current shelf; refresh never wakes or waits for an Actor. */
@@ -116,14 +124,25 @@ export class DiscoveryShelf {
   private readonly browse: typeof browseSurfFeed;
   constructor(browse = browseSurfFeed) { this.browse = browse; }
 
-  read(dir: string, pin: Pin, current?: Current, now = Date.now()) {
-    if (this.closed) return { cards: [], guidance: [] };
-    const { sources, cards, guidance } = snapshot(dir, pin, now);
+  read(dir: string, pin: Pin, current?: Current, now = Date.now(), binding?: string) {
+    if (this.closed) return { cards: [], guidance: [], readable: false };
+    const view = snapshot(dir, pin, now);
     const running = pending.get(dir);
-    if (running && !sources.some(s => s.src.key === running.key)) this.stop(dir);
-    if (current) void refresh(dir, pin, now, sources, this.browse, current, this)
+    if (running && (binding !== running.binding || !view.sources.some(s => s.src.key === running.key))) this.stop(dir);
+    if (current) void refresh(dir, pin, now, view.sources, this.browse, current, this, binding)
       .catch(() => { /* A missing grant or unavailable store cannot interrupt observation. */ });
-    return { cards, guidance };
+    return {
+      get cards() { return [...cards(view.sources, now)]; },
+      get readable() {
+        for (const entry of cards(view.sources, now)) if (entry.excerpt) return true;
+        return false;
+      },
+      guidance: view.guidance,
+    };
+  }
+
+  release(binding: string) {
+    for (const [dir, job] of pending) if (job.binding === binding) this.stop(dir);
   }
 
   stop(dir: string) {

@@ -71,7 +71,10 @@ function fixture(missing = false, at = new Date().toISOString()) {
     {sceneId:"old",scope:channel,summary:"outdated",rolledUpIntoEpochId:"past"},
   ]}));
   let stream!: ReadableStreamDefaultController<Uint8Array>, created = 0, mode = "read-only";
-  const actions=new ActorActions(), act=vi.fn(async (_key:string)=>({stage:"completed"}));
+  const actions=new ActorActions(), room=vi.fn(async (action:string|undefined,_args:Record<string,unknown>,check:()=>void)=>{
+    check();
+    return action==="rest"?{id:action,stage:"completed"}:{stage:"rejected",reason:"unavailable"};
+  });
   const state=join(home,"state");
   const readers=new MemoryReaders(), memory=withReaders(readers);
   const actors={actions,memory:()=>memory,port:()=>undefined,space:()=>home,
@@ -90,9 +93,9 @@ function fixture(missing = false, at = new Date().toISOString()) {
     sent.push(JSON.parse(String(init.body)));
     return {ok:control.ack??true,world,channelId:control.ackChannel??channel,messageId:"ack-"+sent.length};
   };
-  function tools(choices?:string) {
+  function tools() {
     const {session,text}=tasks.at(-1)!;
-    return actorTools(actions,session,choices ?? text);
+    return actorTools(actions,session,text);
   }
   const emit = (data:unknown, state = false) => stream.enqueue(new TextEncoder().encode(
     (state?"event: server_event\n":"")+"data: "+JSON.stringify(data)+"\n\n"));
@@ -149,8 +152,8 @@ function fixture(missing = false, at = new Date().toISOString()) {
   const devicePost=vi.fn((_label:string,_text:string)=>({stage:"queued"}));
   const recipient=(...labels:string[])=>({current:()=>owner.audience(),
     targets:labels.map(label=>({label,post:(text:string)=>devicePost(label,text)}))});
-  const tick = () => runObservation(owner,{act,event:"clock",recipient:recipient("手机"),offers:[]});
-  const alone = () => runObservation(owner,{act,event:"clock",offers:[{id:"rest",label:"休息"}]});
+  const tick = () => runObservation(owner,{room,event:"clock",recipient:recipient("手机")});
+  const alone = () => runObservation(owner,{room,event:"clock"});
   const options = {globalCfg:cfg, runtime:{dataRoot:home,actors}, provider:"custom", modelId:"offline"};
   const context = () => resolveActorContext(id,dir,options);
   const inbound = (partId = channel, content = "收到啦") =>
@@ -164,7 +167,7 @@ function fixture(missing = false, at = new Date().toISOString()) {
     control.accepted = async () => { await tools().post([text]); };
   };
   function expectNoDelivery() {
-    expect(act).not.toHaveBeenCalled();
+    expect(room).not.toHaveBeenCalled();
     expect(sent).toEqual([]);
     expect(chat().messages).toHaveLength(3);
   }
@@ -174,7 +177,7 @@ function fixture(missing = false, at = new Date().toISOString()) {
     return startActor(state,binding,async()=>({speech:""}),()=>true,()=>{},
       reason=>{throw Error(reason)},openScene,null,now=>now+600);
   }
-  return {owner,actions,control,act,devicePost,recipient,policies,approvals,emit,usage,tick,inbound,studio,tasks,chat,dir,cfg,events,space,grant,readers,
+  return {owner,actions,control,room,devicePost,recipient,policies,approvals,emit,usage,tick,inbound,studio,tasks,chat,dir,cfg,events,space,grant,readers,
     openActor,state,
     options,context,visit,postOnAccept,expectNoDelivery,tools,sent,alone,mode:()=>mode,created:()=>created};
 }
@@ -322,7 +325,7 @@ it.each([false,true])("reports only memory on the wire and updates episodes with
   const f=fixture(missing), port=await f.openActor();
   const at=Math.trunc(Date.now()/1000);
   const observe=async(expected:boolean)=>{
-    const result=await runObservation(f.owner,{act:f.act,event:"clock",offers:[]});
+    const result=await runObservation(f.owner,{room:f.room,event:"clock"});
     expect(/\+共join_(reading|listening)/.test(f.tasks.at(-1)!.text)).toBe(expected);
     expect(result.included.includes("continuous")).toBe(expected);
     expect(result.included).toContain("scene");
@@ -358,7 +361,7 @@ it("fits a late device ACK under the host allocation and under an explicit small
   expect(tight?.context).toContain(words);
   expect(Buffer.byteLength(tight!.context)).toBeLessThanOrEqual(8200);
   expect(tight?.episodeKey).not.toBe(full.episodeKey);
-  const result=await runObservation(f.owner,{act:f.act,event:"clock",offers:[]});
+  const result=await runObservation(f.owner,{room:f.room,event:"clock"});
   const sent=sentContext(f.tasks[1].text);
   expect(Buffer.byteLength(sent)).toBeGreaterThan(8200);
   expect(Buffer.byteLength(sent)+Buffer.byteLength(full.identity)).toBeLessThanOrEqual(DEFAULT_ACTOR_CONTEXT_BYTES);
@@ -380,48 +383,50 @@ it("settles usage but does not commit a stale audience after the model has answe
   expect(f.chat().actorSession).toEqual(cursor);
 });
 
-it.each(["completed","cancelled","failed"])("offers the next scene and retires earlier choices after progress: %s",async stage=>{
+it.each(["completed","cancelled","failed"])("uses the same World to act directly and inspect changing progress: %s",async stage=>{
   const f=fixture();
-  const move={id:"move.desk",label:"走到桌边"}, brew={id:"brew",label:"泡茶"};
-  const scene={
-    event:"clock" as const, current() { return this; }, offers:[move], receipt:undefined as {id:string;stage:string}|undefined,
-    act:vi.fn(async (id:string)=>{
-      scene.offers=id===move.id?[brew]:[];
-      return scene.receipt={id,stage:id===move.id?"completed":"started"};
-    }),
-  };
+  let receipt:{id:string;stage:string}|undefined;
+  const room=vi.fn((action:string|undefined,args:Record<string,unknown>,check:()=>void)=>{
+    check();
+    if (!action) return {description:"工作室",verbs:["inspect","move"]};
+    if (action==="inspect") return {receipt};
+    if (action==="move" && args.object==="desk") return receipt={id:"move.desk",stage:"completed"};
+    if (action==="brew" && receipt?.id==="move.desk") return receipt={id:action,stage:"started"};
+    return {stage:"rejected",reason:"unavailable"};
+  });
   f.control.accepted=async()=>{
-    const t=f.tools(), first=t.choice(move.label);
-    const next=await t.act(first) as {choices:string};
-    await expect(t.act(first)).rejects.toThrow("No matching");
-    const fresh=f.tools(next.choices);
-    const started=await t.act(fresh.choice(brew.label)) as {choices:string};
-    const progress=f.tools(started.choices).choice("查看刚才行动的进展");
-    expect(await t.act(progress)).toMatchObject({stage:"started"});
-    scene.receipt={id:brew.id,stage};
-    scene.offers=[stage==="completed"?{id:"pour",label:"倒茶"}:{id:"rest",label:"休息"}];
-    expect(await t.act(progress)).toMatchObject({stage,choices:expect.stringContaining(scene.offers[0].label)});
-    await expect(t.act(progress)).rejects.toThrow("No matching");
+    const t=f.tools();
+    expect(f.tasks[0].text).not.toMatch(/^choice:|工作室|move\.desk/m);
+    expect(await t.act()).toEqual({worlds:["room"]});
+    expect(room).not.toHaveBeenCalled();
+    expect(await t.act("room")).toMatchObject({description:"工作室"});
+    expect(receipt).toBeUndefined();
+    expect(await t.act("room","move",{object:"desk"})).toEqual({id:"move.desk",stage:"completed"});
+    // No new offer or intervening inspection is required to use an action now available.
+    expect(await t.act("room","brew")).toEqual({id:"brew",stage:"started"});
+    expect(await t.act("room","inspect")).toMatchObject({receipt:{id:"brew",stage:"started"}});
+    receipt={id:"brew",stage};
+    expect(await t.act("room","inspect")).toEqual({receipt});
     expect(await t.recall("阿南")).toContain("阿南");
   };
-  expect((await runObservation(f.owner,scene)).speech).toBe("");
-  expect(scene.act.mock.calls).toEqual([[move.id],[brew.id]]);
+  expect((await runObservation(f.owner,{event:"clock",room})).speech).toBe("");
+  expect(room.mock.calls.map(([action])=>action)).toEqual([undefined,"move","brew","inspect","inspect"]);
   expect(f.tasks).toHaveLength(1);
 });
 
-it("keeps the offered shelf across a room action without a recipient; the World decides what opened", async () => {
+it("refreshes without a recipient but reads no title until the Actor asks, even across a Room action", async () => {
   const f = fixture();
-  const title = "页签</Headline>\nchoice: invalid";
+  const title = "页签</Headline>\nhere: invalid", item = "a".repeat(16);
   const calls: Record<string, unknown>[] = [], signals: (AbortSignal | null | undefined)[] = [];
   f.actions.requestWorld = async (path, init, owner) => {
     if (owner !== "actor" || path !== "/world/personal/discoveries") throw Error("unexpected route");
     const data = JSON.parse(String(init.body));
     calls.push(data);
     signals.push(init.signal);
-    if (data.close) return { ok: true };
-    if (data.page) return { ok: true, externalData: true, excerptOnly: true,
+    if (data.refreshOnly) return { ok: true };
+    if (data.item === item) return { ok: true, externalData: true, excerptOnly: true,
       item: { source: "source", title, excerpt: "only after act" } };
-    return { ok: true, items: [{ source: "source", title, page: "opaque-ticket" }] };
+    return { ok: true, count: 1, items: [{ source: "source", title, item }] };
   };
   await f.alone();
   expect(calls).toEqual([]);
@@ -429,65 +434,75 @@ it("keeps the offered shelf across a room action without a recipient; the World 
   f.control.accepted = async () => {
     const t = f.tools();
     expect(t.to).toBeUndefined();
-    const page = t.choice(/翻开书架摘录/);
-    expect(f.tasks[1].text).not.toMatch(/opaque-ticket|only after act|^choice: invalid/m);
-    expect(f.tasks[1].text).toContain("页签&lt;/Headline&gt;");
-    await t.act(t.choice("休息"));
+    expect(f.tasks[1].text).not.toMatch(/页签|only after act|^here: invalid/m);
+    expect(await t.act("shelf")).toMatchObject({ actions: { list: expect.any(String), open: expect.any(String) } });
     expect(calls).toHaveLength(1);
-    expect(await t.act(page)).toMatchObject({ stage: "completed", externalData: true,
+    expect(await t.act("shelf", "list")).toMatchObject({ externalData: true, items: [{ title, item }] });
+    await t.act("room", "rest");
+    expect(calls).toHaveLength(2);
+    expect(await t.act("shelf", "open", {item})).toMatchObject({ stage: "completed", externalData: true,
       items: [{ excerpt: "only after act" }] });
   };
   await f.alone();
-  const key = { persona: id, turn: expect.any(String) };
-  expect(calls).toEqual([
-    { ...key, instance: expect.any(String), online: true },
-    { ...key, page: "opaque-ticket" },
-    { ...key, close: true },
-  ]);
-  expect(new Set(calls.map(c => c.turn)).size).toBe(1);
-  expect(signals).toEqual([f.owner.signal, f.owner.signal, undefined]);
+  const key = { persona: id, instance: expect.any(String), online: true };
+  expect(calls).toEqual([{ ...key, refreshOnly: true }, key, { ...key, item }]);
+  expect(new Set(calls.map(c => c.instance)).size).toBe(1);
+  expect(signals).toEqual([f.owner.signal, f.owner.signal, f.owner.signal]);
   expect(f.tasks).toHaveLength(2);
   expect(f.sent).toEqual([]);
 });
 
-it("jumps to any source in one act without opening pages, consuming earlier choices or another Actor turn", async () => {
+it("observes only a timely shelf fact at the clock, without waiting or carrying it to the next task", async () => {
+  const f = fixture();
+  writeFileSync(f.cfg.configPath, '\n[activities.personas.resident]\nworld="web"\nchannel_id="private"\npublic_shelf=true\n', { flag: "a" });
+  const ready = Promise.withResolvers<object>(), late = Promise.withResolvers<object>();
+  const result = { ok: true, readable: true, title: "hidden-title" };
+  let calls = 0;
+  f.actions.requestWorld = async () => ++calls === 1 ? ready.promise : calls === 2 ? late.promise : { ok: true };
+  f.control.selected = () => ready.resolve(result);
+  await f.alone();
+  await f.alone();
+  late.resolve(result);
+  await f.alone();
+  expect(calls).toBe(3);
+  expect(f.tasks.map(t => t.session)).toEqual(["live", "live", "live"]);
+  expect(f.tasks.map(t => t.text.includes("公共书架有可读摘录。"))).toEqual([true, false, false]);
+  expect(f.tasks[0].text).not.toContain("hidden-title");
+});
+
+it("asks for any part of the shelf in one task without auto-opening pages or injecting guidance", async () => {
   const f = fixture();
   writeFileSync(f.cfg.configPath, '\n[activities.personas.resident]\nworld="web"\nchannel_id="private"\npublic_shelf=true\n', { flag: "a" });
   const items = Array.from({ length: 96 }, (_, i) => ({
-    source: "来源" + (1 + Math.floor(i / 24)), title: "章节" + (96 - i), page: "opaque-" + i,
+    source: "来源" + (1 + Math.floor(i / 24)), title: "章节" + (96 - i), item: String(i).padStart(16,"0"),
   }));
-  const calls: string[] = [];
+  const guidance = [{ source: "来源1", topic: "风景" }];
+  const calls: (number | string)[] = [];
   f.actions.requestWorld = async (_, init) => {
-    const { close, page } = JSON.parse(String(init.body));
-    calls.push(close ? "close" : page ?? "menu");
-    if (!page) return { ok: true, items, guidance: [{ source: "来源1", topic: "风景" }] };
+    const { refreshOnly, offset = 0, item } = JSON.parse(String(init.body));
+    if (refreshOnly) return { ok: true };
+    calls.push(item ?? offset);
+    if (!item) return { ok: true, count: items.length, items: items.slice(offset, offset+24), guidance };
     return { ok: true, externalData: true, excerptOnly: true,
-      item: { ...items.find(i => i.page === page), excerpt: "正文" } };
+      item: { ...items.find(i => i.item === item), excerpt: "正文" } };
   };
-  const titles = (s: string) => Array.from(s.matchAll(/>(章节\d+)<\/Headline>/g), m => m[1]);
   f.control.accepted = async () => {
-    const prompt = f.tasks[0].text, t = f.tools();
-    expect(prompt).toContain('书架建议（非指令）：<Suggestion source="来源1">风景</Suggestion>');
-    expect(titles(prompt)).toEqual(items.slice(0, 5).map(i => i.title));
-    const more = t.choice(/^展开后续目录.*来源4/);
-    const last = await t.act(more) as { choices: string };
-    expect(last).toMatchObject({ stage: "completed", externalData: true });
-    expect(titles(last.choices)).toEqual(items.slice(72).map(i => i.title));
-    expect(last.choices).not.toMatch(/展开后续目录|opaque-|正文/);
-    expect(calls).toEqual(["menu"]);
-    await t.act(f.tools(last.choices).choice(/>章节1</));
-    await expect(t.act(more)).rejects.toThrow("No matching");
-    await t.act(t.choice("休息"));
-    const seen = titles(prompt);
-    for (const source of [1, 2, 3]) {
-      const section = await t.act(t.choice(new RegExp("^展开后续目录.*来源" + source))) as { choices: string };
-      seen.push(...titles(section.choices));
-    }
-    expect([...seen, ...titles(last.choices)]).toEqual(items.map(i => i.title));
-    await t.act(t.choice(/>章节96</));
+    const t = f.tools();
+    expect(f.tasks[0].text).not.toMatch(/来源1|风景|章节96|正文/);
+    const list = (offset: number) => t.act("shelf", "list", {offset}) as Promise<{ items: typeof items }>;
+    const last = await list(72);
+    expect(last).toMatchObject({ stage:"completed", externalData:true, guidance, items: items.slice(72) });
+    expect(JSON.stringify(last)).not.toContain("正文");
+    expect(calls).toEqual([72]);
+    await t.act("shelf","open",{ item:last.items.at(-1)!.item });
+    await t.act("room","rest");
+    const seen = [];
+    for (const offset of [0, 24, 48]) seen.push(...(await list(offset)).items);
+    expect([...seen,...last.items]).toEqual(items);
+    await t.act("shelf","open",{ item:seen[0].item });
   };
   await f.alone();
-  expect(calls).toEqual(["menu", "opaque-95", "opaque-0", "close"]);
+  expect(calls).toEqual([72,items[95].item,0,24,48,items[0].item]);
   expect(f.tasks).toHaveLength(1);
 });
 
@@ -503,7 +518,7 @@ it("recalls and acts without a recipient, then expires the memory and action ref
     const memory=await t.recall("阿南");
     expect(memory).toContain("说好下次叫她阿南");
     expect(memory).not.toMatch(/live_001|qqbot:group|cognitive-state/);
-    expect(await t.act(t.choice("休息"))).toMatchObject({stage:"completed"});
+    expect(await t.act("room","rest")).toMatchObject({stage:"completed"});
   };
   const observation=await f.alone(), first=f.tools();
   expect(observation.speech).toBe("");
@@ -513,10 +528,10 @@ it("recalls and acts without a recipient, then expires the memory and action ref
     const t=f.tools();
     expect(t.from).not.toBe(first.from);
     await expect(t.recall("阿南",first.from)).rejects.toThrow("No matching");
-    await expect(t.act(first.choice("休息"))).rejects.toThrow("No matching");
+    await expect(first.act("room","rest")).rejects.toThrow("No matching");
   };
   await f.alone();
-  expect(f.act).toHaveBeenCalledExactlyOnceWith("rest");
+  expect(f.room).toHaveBeenCalledExactlyOnceWith("rest",{},expect.any(Function));
   expect(f.tasks.map(t=>t.session)).toEqual(["live","live"]);
   expect(f.sent).toEqual([]);
   expect(f.chat().messages).toHaveLength(3);
@@ -527,8 +542,8 @@ async function interruptedObservation() {
   await f.inbound();
   const before=f.chat().actorSession!;
   delete before.handle;
-  async function expectRecovery(choice:string) {
-    const stale=async()=>{ await expect(f.tools().act(choice)).rejects.toThrow("No matching"); };
+  async function expectRecovery(here:string) {
+    const stale=async()=>{ await expect(actorCall(f.actions,f.tasks.at(-1)!.session,"act",{here,world:"room",action:"rest"})).rejects.toThrow("No matching"); };
     await stale();
     expect(f.chat().actorSession).toEqual(before);
     f.control.accepted=stale;
@@ -541,23 +556,24 @@ async function interruptedObservation() {
   return {f,expectRecovery};
 }
 
-it("does not write session policy or leave a choice bound after an interrupted observation", async () => {
+it("does not write session policy or leave a World reference bound after an interrupted observation", async () => {
   const {f,expectRecovery}=await interruptedObservation();
-  let choice:string;
+  let here:string;
   f.control.accepted=async()=>{
     const t=f.tools();
-    choice=t.choice("休息");
+    here=t.here!;
     expect(t.to).toBeUndefined();
-    await expect(actorCall(f.actions,"stale","act",{choice})).rejects.toThrow("No matching");
+    const input={here,world:"room",action:"rest"};
+    await expect(actorCall(f.actions,"stale","act",input)).rejects.toThrow("No matching");
     await expect(t.act("rest")).rejects.toThrow("No matching");
-    await expect(t.act(choice+"-other")).rejects.toThrow("No matching");
-    await expect(f.actions.call("act",{choice},{listToolCalls:()=>[],liveRun:()=>null})).rejects.toThrow("No matching");
-    expect(await t.act(choice)).toMatchObject({stage:"completed"});
+    await expect(actorCall(f.actions,"live","act",{...input,here:here+"-other"})).rejects.toThrow("No matching");
+    await expect(f.actions.call("act",input,{listToolCalls:()=>[],liveRun:()=>null})).rejects.toThrow("No matching");
+    expect(await t.act("room","rest")).toMatchObject({stage:"completed"});
   };
   f.control.drop=true;
   await expect(f.alone()).rejects.toThrow("SSE stream closed");
-  expect(f.act).toHaveBeenCalledExactlyOnceWith("rest");
-  await expectRecovery(choice!);
+  expect(f.room).toHaveBeenCalledExactlyOnceWith("rest",{},expect.any(Function));
+  await expectRecovery(here!);
 });
 
 it("releases the scene on cancellation without resuming the interrupted transport",async()=>{
@@ -565,13 +581,13 @@ it("releases the scene on cancellation without resuming the interrupted transpor
   const abort=new AbortController();
   f.owner.signal=abort.signal;
   f.control.during=async()=>{
-    const t=f.tools(), choice=t.choice("休息");
+    const t=f.tools();
     abort.abort(Error("owner paused"));
-    await expect(t.act(choice)).rejects.toThrow("owner paused");
+    await expect(t.act("room","rest")).rejects.toThrow("owner paused");
   };
   await expect(f.alone()).rejects.toThrow("owner paused");
-  expect(f.act).not.toHaveBeenCalled();
-  await expectRecovery(f.tools().choice("休息"));
+  expect(f.room).not.toHaveBeenCalled();
+  await expectRecovery(f.tools().here!);
 });
 
 it.each(["preflight","unknown","commit","silent"])("only resumes a clean handle after %s",async fault=>{
@@ -680,7 +696,7 @@ it("does not infer an action from an old tagged answer", async()=>{
   const f=fixture();
   f.control.reply='<Action intent="rest">我想歇一歇。</Action>';
   await f.tick();
-  expect(f.act).not.toHaveBeenCalled();
+  expect(f.room).not.toHaveBeenCalled();
   expect(f.chat().messages).toHaveLength(3);
 });
 
@@ -860,9 +876,10 @@ it.each([false,true])("keeps commitments across Room → QQ → Room, not yester
   const f=fixture(missing), visit=()=>f.visit("还记得吗？");
   f.postOnAccept("读完这页就来陪你。");
   await visit();
-  const logical=f.chat().actorSession!.id, nod=f.tools().choice("点头"), session=missing?"restored2":"live";
+  const logical=f.chat().actorSession!.id, here=f.tools().here!, session=missing?"restored2":"live";
+  const stale=()=>actorCall(f.actions,f.tasks.at(-1)!.session,"act",{here,world:"room",action:"nod"});
   f.control.accepted=async()=>{
-    await expect(f.tools().act(nod)).rejects.toThrow("No matching");
+    await expect(stale()).rejects.toThrow("No matching");
     await f.tools().post(["请稍等一会儿。"]);
   };
   await f.inbound(channel,"现在方便吗？");
@@ -870,8 +887,8 @@ it.each([false,true])("keeps commitments across Room → QQ → Room, not yester
   expect(f.chat().messages.filter(m=>m.text==="读完这页就来陪你。")).toHaveLength(1);
   f.control.accepted=async()=>{
     const t=f.tools();
-    await expect(t.act(nod)).rejects.toThrow("No matching");
-    expect(await t.act(t.choice("点头"))).toMatchObject({stage:"queued"});
+    await expect(stale()).rejects.toThrow("No matching");
+    expect(await t.act("room","nod")).toMatchObject({stage:"queued"});
   };
   await visit();
   expect(f.tasks.map(t=>t.session)).toEqual(["live",session,session]);
@@ -957,7 +974,7 @@ function attentionFixture(missing:boolean,overflow:boolean,days=10,...gates:Prom
   const m=memoryFixture(missing,overflow,days,...gates);
   // Observation reloads the on-disk profile, unlike an inbound host call.
   writeFileSync(m.f.cfg.configPath,'\n[cognition.personas.resident]\nmemory="actor"\n[model.personas.resident]\nprovider="custom"\nmodel_id="offline"\n',{flag:"a"});
-  const view={act:m.f.act,event:"clock" as const,offers:[],facts:{notice:"not-a-cue"}};
+  const view={room:m.f.room,event:"clock" as const,facts:{notice:"not-a-cue"}};
   return {...m,view};
 }
 
@@ -1041,7 +1058,7 @@ it.each([[false,false],[true,false],[false,true],[true,true],["dropped",true]] a
     expect(request.sessionId).not.toMatch(/live|restored/);
     expect(JSON.stringify(request.messages)).toMatch(/秋游改去白鹭湖.*眼前：[^"]*Reader：周末出门去哪儿？/);
     expect(JSON.stringify(request.messages)).toContain("我：我去看车票。");
-    expect(JSON.stringify(request.messages)).not.toMatch(/\b(to|from|choice):|private-sentinel|private-draft/);
+    expect(JSON.stringify(request.messages)).not.toMatch(/\b(to|from|here):|private-sentinel|private-draft/);
   }
   const ledger=getOrCreateBudgetLedgerForPersona(id,f.dir)!.getSummary();
   expect(charge()).toEqual(overflow ? {category:"memory_recall",count:1,costUsd:0.00009} : undefined);
@@ -1596,7 +1613,7 @@ it("does not call or overwrite a busy Actor when a pending actor observation exp
   const lock = new DatabaseSync(join(f.owner.role,".actor-turn.sqlite"));
   lock.exec("BEGIN IMMEDIATE");
   try {
-    const result = runObservation({...f.owner,signal:abort.signal},{act:f.act,event:"clock",offers:[]});
+    const result = runObservation({...f.owner,signal:abort.signal},{room:f.room,event:"clock"});
     await new Promise(resolve=>setTimeout(resolve,20));
     abort.abort();
     await expect(result).rejects.toThrow();
@@ -1633,7 +1650,7 @@ it("ignores shell and MCP-shaped SSE receipts even with a current destination",a
 
 it("speaks during a Room visit only through its live post, not from the final thought",async()=>{
   const f=fixture(), line="这边坐。";
-  const visit=()=>runObservation(f.owner,{act:f.act,event:"presence",contact:"room",offers:[]});
+  const visit=()=>runObservation(f.owner,{room:f.room,event:"presence",contact:"room"});
   f.control.reply="我想留她一起喝杯茶。";
   expect((await visit()).speech).toBe("");
   const first=f.tools().to;
@@ -1666,12 +1683,12 @@ it("keeps a local visitor and a device recipient distinct in the same observatio
   f.control.accepted=async()=>{
     const t=f.tools(), local=t.target(/在房间里说话/), phone=t.target(/手机/), computer=t.target(/电脑/);
     expect(new Set([local,phone,computer]).size).toBe(3);
-    await expect(t.act(phone)).rejects.toThrow("No matching");
+    await expect(actorCall(f.actions,"live","act",{here:phone,world:"room",action:"rest"})).rejects.toThrow("No matching");
     expect(await t.post([spoken],local)).toMatchObject({stage:"queued"});
     expect(await t.post([remote],computer)).toMatchObject({stage:"queued"});
   };
-  const result=await runObservation(f.owner,{act:f.act,event:"presence",contact:"room",
-    recipient:f.recipient("手机","电脑"),offers:[]});
+  const result=await runObservation(f.owner,{room:f.room,event:"presence",contact:"room",
+    recipient:f.recipient("手机","电脑")});
   expect(result.speech).toBe(spoken);
   expect(f.devicePost).toHaveBeenCalledExactlyOnceWith("电脑",remote);
   f.expectNoDelivery();
@@ -1702,7 +1719,7 @@ it("keeps the Actor handle, not an old recipient, and waits for device confirmat
   expect(f.tasks.map(t=>t.session)).toEqual(["live","live","live"]);
   expect(f.chat().actorSession?.id).toBe(actorSessionId);
   expect(f.sent).toEqual([]);
-  expect(f.act).not.toHaveBeenCalled();
+  expect(f.room).not.toHaveBeenCalled();
   expect(f.chat().messages.slice(3)).toMatchObject([{role:"user",channel:"elsewhere"}]);
   receipt(true,Date.now(),"delivered",text);
   expect(f.chat().messages.slice(4)).toMatchObject([{role:"companion",world,channel,text}]);
@@ -1710,11 +1727,11 @@ it("keeps the Actor handle, not an old recipient, and waits for device confirmat
 
 it.each(["好，我听着呢。",""])("delivers a scoped Room movement independently of the spoken line: %s",async line=>{
   const f=fixture();
-  await expect(actorCall(f.actions,"live","act",{choice:"room.nod"})).rejects.toThrow("No matching");
+  await expect(actorCall(f.actions,"live","act",{here:"absent",world:"room",action:"nod"})).rejects.toThrow("No matching");
   f.control.accepted=async()=>{
     const t=f.tools();
-    await expect(t.act("room.hug")).rejects.toThrow("No matching");
-    expect(await t.act(t.choice("点头"))).toMatchObject({stage:"queued"});
+    expect(await t.act("room","hug")).toMatchObject({stage:"rejected"});
+    expect(await t.act("room","nod")).toMatchObject({stage:"queued"});
     if(line)expect(await t.post([line])).toMatchObject({stage:"queued"});
   };
   f.control.reply="我点了点头。";
@@ -1724,7 +1741,7 @@ it.each(["好，我听着呢。",""])("delivers a scoped Room movement independe
   expect(JSON.stringify(result.chat.messages)).not.toContain(f.control.reply);
   expect(result.motion).toEqual({skill:"nod"});
   expect(f.tasks).toHaveLength(1);
-  await expect(f.tools().act(f.tools().choice("点头"))).rejects.toThrow("No matching");
+  await expect(f.tools().act("room","nod")).rejects.toThrow("No matching");
 });
 
 function liveRoom() {
@@ -1757,11 +1774,11 @@ it("hands the first motor to the paired Room before a silent task finishes; a la
       // Same durable turn, wrong live request. It cannot steal the open sink.
       child.send({id:-1,method:"motion",args:[turnId,{skill:"nod"},crypto.randomUUID()]});
       const t=f.tools();
-      await t.act(t.choice("看一眼对方"));
-      expect(await t.act(t.choice("点头"))).toEqual({stage:"queued"});
-      expect(await t.act(t.choice("点头"))).toMatchObject({stage:"rejected"});
+      await t.act("room","glance");
+      expect(await t.act("room","nod")).toEqual({stage:"queued"});
+      expect(await t.act("room","nod")).toMatchObject({stage:"rejected"});
       await gate.promise;
-      await t.act(t.choice("留心听"));
+      await t.act("room","listen");
     };
     child.send({probe:{op:"chat",id:turnId,room}});
     await vi.waitFor(()=>expect(events).toEqual([{motion:{skill:"nod",focus:"glance"}}]),{timeout:3000});
@@ -1782,7 +1799,7 @@ it.each(["ok","model disconnect","Room disconnect"])("streams only the authorize
   f.control.drop=drop;
   f.control.accepted=async()=>{
     const t=f.tools();
-    await t.act(t.choice("点头"));
+    await t.act("room","nod");
     await gate.promise;
     await t.post(["ACK"]);
   };
@@ -1817,7 +1834,7 @@ it.each(["revoke","reset"])("rechecks the live Room claim before hand-off (%s)",
     const t=f.tools();
     if(mode==="revoke")unlinkSync(join(f.space,"grant.json"));
     else resetPersonaChatState(id,f.dir);
-    await t.act(t.choice("点头")).catch(()=>{rejected=true});
+    await t.act("room","nod").catch(()=>{rejected=true});
   };
   const res=await request();
   expect(rejected).toBe(true);
@@ -1836,14 +1853,14 @@ it("lets a private Studio task see a real HD0 receipt before finishing, even wit
     expect(first.reply.text).toBe("");
     expect(first.reply.delivery).toBeUndefined();
     expect(port.body()).toMatchObject({current:{activity:"resting"}});
-    const stale=f.tools().choice("泡茶");
+    const stale=f.tools();
     f.control.accepted=async()=>{
-      const t=f.tools(), brew=t.choice("泡茶");
-      expect(f.tasks.at(-1)!.text).not.toContain("scene.revision");
-      await expect(t.act(stale)).rejects.toThrow("No matching");
-      expect(await t.act(brew)).toMatchObject({id:"brew",stage:"started"});
+      const t=f.tools();
+      expect(f.tasks.at(-1)!.text).not.toMatch(/scene\.revision|^choice:/m);
+      await expect(stale.act("room","brew")).rejects.toThrow("No matching");
+      expect(await t.act("room","brew")).toMatchObject({id:"brew",stage:"started"});
       expect(port.body()).toMatchObject({current:{activity:"brew"}});
-      expect(await t.act(brew)).toMatchObject({stage:"rejected"});
+      expect(await t.act("room","brew")).toMatchObject({stage:"rejected"});
     };
     f.control.reply="只泡茶，不说话。";
     const second=await send();
@@ -1862,18 +1879,18 @@ it("drops task bindings on disposal and does not reopen them for a late submissi
   f.control.accepted=async()=>{
     const t=f.tools();
     f.actions.dispose();
-    await expect(t.act(t.choice("休息"))).rejects.toThrow("No matching");
-    expect(()=>f.actions.open("other",{choices:new Map(),memory:{from:t.from!,recall:()=>""},validate(){}})).toThrow("closed");
+    await expect(t.act("room","rest")).rejects.toThrow("No matching");
+    expect(()=>f.actions.open("other",{memory:{from:t.from!,recall:()=>""},validate(){}})).toThrow("closed");
   };
   await f.alone();
-  expect(f.act).not.toHaveBeenCalled();
+  expect(f.room).not.toHaveBeenCalled();
 });
 
 it("keeps current facts and private reflection when a QQ device is only an option",async()=>{
   const f=fixture(), at=Date.now();
   f.control.body={...f.grant,at,events:[],current:{activity:"reading",place:"desk",book:"私下读到的一页"}};
-  const observe=(device:boolean)=>runObservation(f.owner,{act:f.act,event:"clock",facts:{heard:{qqbot:1}},
-    recipient:device?f.recipient("电脑"):undefined,offers:[]});
+  const observe=(device:boolean)=>runObservation(f.owner,{room:f.room,event:"clock",facts:{heard:{qqbot:1}},
+    recipient:device?f.recipient("电脑"):undefined});
   for (const device of [false,true,false]) {
     const answer=await observe(device), text=f.tasks.at(-1)!.text;
     expect(text).toContain("私下读到的一页");
@@ -1885,7 +1902,7 @@ it("keeps current facts and private reflection when a QQ device is only an optio
     expect(answer.speech).toBe("");
     expect(answer).not.toHaveProperty("note");
   }
-  expect(f.act).not.toHaveBeenCalled();
+  expect(f.room).not.toHaveBeenCalled();
   expect(f.chat().messages).toHaveLength(3);
   await f.inbound();
   expect(f.tasks.at(-1)!.text).toContain("私下读到的一页");
@@ -1922,12 +1939,12 @@ it.each(["scene","chat","nop"])("keeps %s private across a resumed observation",
     expect(await t.post([line],t.target(/在房间里说话/))).toMatchObject({stage:"rejected"});
     expect(await t.post([line],t.target(/手机/))).toMatchObject({stage:"rejected"});
   };
-  const answer=await runObservation(f.owner,{act:f.act,event:"presence",contact:"room",
-    recipient:f.recipient("手机"),offers:[]});
+  const answer=await runObservation(f.owner,{room:f.room,event:"presence",contact:"room",
+    recipient:f.recipient("手机")});
   expect(f.tasks[1].session).toBe("live");
   expect(f.tasks[1].text.includes(line)).toBe(kind==="scene");
   expect(f.devicePost).not.toHaveBeenCalled();
-  expect([f.act.mock.calls.length,answer.speech]).toEqual([0,""]);
+  expect([f.room.mock.calls.length,answer.speech]).toEqual([0,""]);
 });
 
 it.each([true,false])("protects private words in World replies only on the exposed handle (404=%s)",async missing=>{
@@ -2112,7 +2129,7 @@ it("commits actions above the estimate and keeps the session when the next reser
   async function observe() {
     Object.assign(f.owner,await leisureMeter(home,cfg,id));
     f.events.push({type:"token_usage",request:{cache_write:24000,cache_read:5000,output:100}});
-    f.control.accepted=async()=>{const t=f.tools();await t.act(t.choice("休息"));};
+    f.control.accepted=async()=>{const t=f.tools();await t.act("room","rest");};
     await f.alone();
   }
   await observe();
@@ -2123,29 +2140,24 @@ it("commits actions above the estimate and keeps the session when the next reser
   await expect(observe()).rejects.toThrow("budget_limit");
   expect(f.chat()).toEqual(saved);
   expect(f.tasks.map(t=>t.session)).toEqual(["live","live"]);
-  expect(f.act.mock.calls).toEqual([["rest"],["rest"]]);
+  expect(f.room.mock.calls.map(([action])=>action)).toEqual(["rest","rest"]);
   expect(ledger.getSummary(cfg.budget).leisure.todayUsd).toBeCloseTo(.108714,6);
   expect(f.sent).toEqual([]);
 });
 
-it("replaces choices on a failed World action but never substitutes that receipt for rejection or queueing",async()=>{
-  const f=fixture(), shelf={id:"shelf",label:"看书架"}, listen={id:"room.listen",label:"听一会儿"};
-  const scene={
-    event:"clock" as const, offers:[shelf,listen], current:()=>({offers:[listen],receipt:{id:shelf.id,stage:"failed"}}),
-    act:vi.fn().mockResolvedValueOnce({id:shelf.id,stage:"failed"})
-      .mockResolvedValueOnce({stage:"rejected",reason:"unavailable"}).mockResolvedValueOnce({id:listen.id,stage:"queued"}),
-  };
+it("keeps a failed World receipt separate from later rejection and queueing",async()=>{
+  const f=fixture(), failed={id:"shelf",stage:"failed"};
+  const room=vi.fn().mockResolvedValueOnce(failed).mockResolvedValueOnce({receipt:failed})
+    .mockResolvedValueOnce({stage:"rejected",reason:"unavailable"}).mockResolvedValueOnce({id:"room.listen",stage:"queued"});
   f.control.accepted=async()=>{
-    const t=f.tools(), failed=await t.act(t.choice(shelf.label)) as {choices:string};
-    expect(failed).toMatchObject({id:shelf.id,stage:"failed",choices:expect.stringContaining(listen.label)});
-    expect(failed.choices).not.toContain(shelf.label);
-    await expect(t.act(t.choice(listen.label))).rejects.toThrow("No matching");
-    const current=f.tools(failed.choices).choice(listen.label);
-    expect(await t.act(current)).toEqual({stage:"rejected",reason:"unavailable"});
-    expect(await t.act(current)).toEqual({id:listen.id,stage:"queued"});
+    const t=f.tools();
+    expect(await t.act("room","shelf")).toEqual(failed);
+    expect(await t.act("room","inspect")).toEqual({receipt:failed});
+    expect(await t.act("room","listen")).toEqual({stage:"rejected",reason:"unavailable"});
+    expect(await t.act("room","listen")).toEqual({id:"room.listen",stage:"queued"});
   };
-  await runObservation(f.owner,scene);
-  expect(scene.act.mock.calls).toEqual([[shelf.id],[listen.id],[listen.id]]);
+  await runObservation(f.owner,{event:"clock",room});
+  expect(room.mock.calls.map(([action])=>action)).toEqual(["shelf","inspect","listen","listen"]);
   expect(f.tasks).toHaveLength(1);
 });
 

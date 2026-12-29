@@ -6,18 +6,18 @@ import {
 import { realpathSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { join, basename, dirname } from "node:path";
-import type { ActionReceipt, WorldObservation } from "../../../ema/runtime/actor/managed.mjs";
+import type { WorldObservation } from "../../../ema/runtime/actor/managed.mjs";
 import { openMemory, type Reading } from "./session-memory.js";
 import { assembleActorTurn, resolveActorContext, type ActorContext, type SessionHost } from "./actor-context.js";
 import { ChatArchiveError, chatStore, enqueueCompanionTurn, type PersonaChatSession } from "./chat-session.js";
 import { presentOrigin } from "./origin-store.js";
-import type { Choice, Speak } from "./actor-actions.js";
-import { offerMedia } from "./media-choices.js";
+import { worldNames, type Environment, type Speak, type Worlds } from "./actor-actions.js";
+import { mediaWorlds } from "./media-worlds.js";
 import type { Actors } from "./actor-host.js";
 
 interface Observation {
   scene?: WorldObservation;
-  choices?: readonly Choice[];
+  worlds?: Worlds;
   discover?: boolean;
   batch?: readonly EmaInput[];
   local?: "chat" | "presence";
@@ -31,47 +31,6 @@ interface Observation {
 }
 
 const ref = () => randomBytes(12).toString("base64url");
-
-function describeChoices(choices: ReadonlyMap<string, Choice>, keys: Iterable<string> = choices.keys()) {
-  return Array.from(keys, id => "choice: " + id + " " + choices.get(id)!.label.replace(/[\r\n\u2028\u2029]+/g, " ")).join("\n");
-}
-
-function grant(choices: Map<string, Choice>, choice: Choice) {
-  const id = ref();
-  choices.set(id, choice);
-  return id;
-}
-
-// A failed or cancelled action can change the menu too. Only World
-// receipts replace choices; a refusal or queued gesture is not a new scene.
-function bindScene(scene: WorldObservation, choices: Map<string, Choice>) {
-  // A change in the room replaces its own actions, not another World's offers.
-  const keys = new Set<string>();
-  const add = (choice: Choice) => keys.add(grant(choices, choice));
-  function bind(offers: WorldObservation["offers"]) {
-    for (const {id, label} of offers)
-      add({ label, async run() {
-        const receipt = await scene.act(id);
-        return receipt.stage === "rejected" || receipt.stage === "queued" ? receipt : update(receipt);
-      } });
-  }
-  function update(receipt: ActionReceipt, next = scene.current?.()) {
-    for (const key of keys) choices.delete(key);
-    keys.clear();
-    if (next?.receipt && next.receipt.id !== receipt.id) return receipt;
-    bind(next?.offers ?? []);
-    if (next?.receipt?.stage === "started") {
-      // Observe a later World push without performing the same action again.
-      add({ label: "查看刚才行动的进展", run() {
-        const current = scene.current?.(), live = current?.receipt;
-        if (!live || live.id !== receipt.id) return;
-        return live.stage === "started" ? live : update(live, current);
-      } });
-    }
-    return { ...(next?.receipt ?? receipt), choices: describeChoices(choices, keys) };
-  }
-  bind(scene.offers);
-}
 
 async function runWorkbench(host: SessionHost, agentId: string, prompt: string, options: PersistentSessionOptions): Promise<PersistentSessionResponse> {
   const { sessionId: id } = options;
@@ -132,7 +91,7 @@ export async function runForeground(ctx: ActorContext, view: Observation,
     return {
       get text() {
         const context = known ? slice.recentContext : slice.context;
-        return presentOrigin(ctx.origin,[view.header,memoryView.current,context,view.prompt,...references].filter(Boolean).join("\n"));
+        return presentOrigin(ctx.origin,[view.header,memoryView.current,context,view.prompt,...(facts ?? []),...references].filter(Boolean).join("\n"));
       },
       included: (known ? slice.recentIncluded : slice.included) ?? [],
       episodes: slice.episodeKey, recalled:slice.recalled, shared:slice.shared, privateWords:slice.privateWords ?? [],
@@ -142,8 +101,9 @@ export async function runForeground(ctx: ActorContext, view: Observation,
   // One task owns the current scene, its own memories and zero or more
   // destinations. The transport handle and reference values never leave it.
   const references: string[] = [];
-  const choices = new Map<string, Choice>();
-  if (scene) bindScene(scene, choices);
+  const facts: string[] | undefined = scene?.event === "clock" && !scene.contact && view.discover &&
+    actions?.requestWorld && ctx.instance && installed?.offline === false ? [] : undefined;
+  let environment: Environment | undefined;
   const posts = new Map<string, Speak>();
   let speech = "";
   const recalled: string[] = [];
@@ -157,27 +117,21 @@ export async function runForeground(ctx: ActorContext, view: Observation,
     posts.set(to, send);
     references.push(label, "to: " + to);
   };
-  if (actions && view.discover) validate();
-  const media = actions && await offerMedia(safeId, actions, view, {
-    instance: ctx.instance, online: installed?.offline === false, signal: controls.signal,
-  });
   if (actions) {
     if (memory) references.push("from: " + memory.from);
-    for (const choice of view.choices ?? []) grant(choices, choice);
-    if (media) {
-      if (media.guidance) references.push(media.guidance);
-      if (media.heading) references.push(media.heading);
-      for (const choice of media.choices) grant(choices, choice);
-      for (const { label, entries } of media.sections ?? []) {
-        const key = grant(choices, { label, run(check) {
-          check();
-          choices.delete(key);
-          const added = entries.map(entry => grant(choices, entry));
-          return { stage: "completed", externalData: true, choices: media.heading + "\n" + describeChoices(choices, added) };
-        } });
-      }
+    if (view.discover) validate();
+    const worlds: Worlds = {
+      ...view.worlds,
+      ...(scene?.room && { room: scene.room }),
+      ...mediaWorlds(safeId, actions, view, {
+        instance: ctx.instance, online: installed?.offline === false, signal: controls.signal, facts,
+      }),
+    };
+    const names = worldNames(worlds);
+    if (names.length) {
+      environment = { here: ref(), worlds };
+      references.push(`here: ${environment.here} (${names.join(", ")})`);
     }
-    if (choices.size) references.push(describeChoices(choices));
     if (view.local) offerPost(view.local === "presence" ? "在房间里说话（限一条）：" : "回复当前私聊（多段合为一句台词）：", async messages => {
       const text = messages.join("\n");
       if (speech || (view.local === "presence" && (messages.length !== 1 || !canSay(text))))
@@ -220,9 +174,9 @@ export async function runForeground(ctx: ActorContext, view: Observation,
   async function submit(active?: ActorSession, bound?: ActorSession) {
     const read = !view.transient && !controls.images?.length ? memoryView.prepare : undefined;
     if (read) validate();
-    // A question may need a reader. Prepare the same actor session while it
-    // runs, but give neither the actor nor its tools an incomplete prompt.
-    const pair = read && view.batch?.length && transport.kind==="penguin" ? new AbortController() : undefined;
+    // Use the handshake to prepare the reader or collect timely World facts.
+    // Only the reader is awaited; a late fact stays in this turn.
+    const pair = (facts || (read && view.batch?.length)) && transport.kind==="penguin" ? new AbortController() : undefined;
     const signal = pair && controls.signal ? AbortSignal.any([pair.signal,controls.signal]) : pair?.signal ?? controls.signal;
     const reading = read?.({now,batch:view.batch??[],active,bound,validate,signal,
       cue:scene?.association,associationUntil:scene?.associationUntil});
@@ -239,7 +193,7 @@ export async function runForeground(ctx: ActorContext, view: Observation,
       validate();
       // Only now is the actual transport known: a missing handle falls back to cold.
       if (active?.handle !== sessionId) sent = cold;
-      close = actions?.open(sessionId, { posts, choices, memory, validate });
+      close = actions?.open(sessionId, { posts, environment, memory, validate });
       controls.beforeSubmit?.(sessionId);
       // Once the request leaves, even a lost response can mean the model
       // remembers it. Lend only the actual reused handle, until commit makes
@@ -285,7 +239,7 @@ export async function runForeground(ctx: ActorContext, view: Observation,
   }, submit).catch(error=>{
     lookup.failed?.();
     throw error;
-  }).finally(media?.close);
+  });
 
   function commit(append?: (log: PersonaChatSession) => void, receiptKey?: string) {
     checkGrant();

@@ -3,7 +3,9 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { resumeAttention, attentionDeadline, pageDeadline } from "../../src/cognition/attention.ts";
 import { acquireArchiveWriter } from "../../src/archive-writer.ts";
-import { reject } from "../io.mjs";
+import { exact, reject } from "../io.mjs";
+import { resolve } from "../hd0/activity.mjs";
+import { canRespond } from "../hd0/dwelling.mjs";
 import { retireShelf } from "./reading-awareness.mjs";
 import { worldCheckpoint } from "../hd0/checkpoint.mjs";
 import { busy as deviceBusy } from "../hd0/device.mjs";
@@ -14,7 +16,7 @@ import { Contact, company, copiesPrivate } from "./contact.mjs";
 
 const clock=()=>Date.now()/1000;
 const frameInterval=25; // Both the paired feed and the local viewer expire at 32s.
-const labels=choices=>choices.map(({id,label})=>({id,label}));
+const rejected=(reason="unavailable")=>({stage:"rejected",reason});
 // Only the public result crosses the tool boundary. start/key identify the
 // World lease; neither a second job nor a journal row owns live progress.
 const publicReceipt=({id,stage,reason})=>reason ? {id,stage,reason} : {id,stage};
@@ -189,7 +191,7 @@ export class ActorRuntime {
       // HD0 advances before inspecting a command. A read or refusal has no
       // subsequent action commit, but a newly reached line still belongs to it.
       const advanced=frame.state.at!==this.view.state.at &&
-        (input.op==="view" || input.op==="sense" || value?.ok===false || value?.duplicate===true);
+        (input.op==="view" || input.op==="sense" || input.op==="room" || value?.ok===false || value?.duplicate===true);
       this.receive(frame,now,advanced,input.req?.client);
       return value;
     } finally {
@@ -202,7 +204,7 @@ export class ActorRuntime {
     const {op}=req;
     if (this.closed || (this.turn && op!=="serve" && op!=="view")) return reject("busy");
     if (op==="medium" && this.delivery) return reject("busy");
-    const stop=(req.skill??req.selection?.id)==="break_activity";
+    const stop=(req.skill??req.selection?.action)==="break_activity";
     const change=(op==="house"||op==="select") && !stop;
     const j=change ? this.journal.fork() : null;
     if (change) j.safe(j.begin,this,now,"studio");
@@ -273,7 +275,6 @@ export class ActorRuntime {
     }
     if (this.turn) this.arm();
   }
-  actions() { return this.view.question.allowed; }
   question(now,turn) {
     const q=structuredClone(this.view.question);
     if (this.notice) q.notice=this.notice;
@@ -288,7 +289,7 @@ export class ActorRuntime {
   observation(turn,clock) {
     const {kind,start:now}=turn, timer=kind==="timer", j=this.journal;
     const q=turn.q=this.question(now,turn), presence=company(this,now);
-    if (!timer || q.contact && presence!=="occupied") this.contact.offer(this,turn,now);
+    if (!timer || q.contact && presence!=="occupied") this.contact.admit(this,turn,now);
     j.safe(j.begin,this,now,timer?null:kind,q);
     if (!timer && j.key==null) throw Error("storage");
     if (timer && j.key && this.channel) q.targets=this.channel.offers(this,now,presence);
@@ -300,58 +301,86 @@ export class ActorRuntime {
     try { q.memories=this.memory?.observe({at:now,kind,facts}); }
     catch { /* Unavailable recall does not remove the live scene. */ }
     const {review}=q;
-    const live=()=>!this.closed && this.turn===turn && !turn.interrupted && (!this.active || this.active());
-    const available=()=>{
-      if (!live() || turn.revision!==this.habitat.revision || turn.serial!==this.dwelling.rev) return;
-      return turn.pending ? {offers:[]} : turn.receipt ? this.view.question : q;
-    };
+    const live=()=>this.turn===turn && (timer
+      ? !this.closed && !turn.interrupted && (!this.active || this.active())
+      : this.contact.valid(this,turn,clock()));
+    const currentFrame=()=>turn.revision===this.habitat.revision && turn.serial===this.dwelling.rev;
     const post=(target,text)=>{
-      if (!available()?.targets?.includes(target)) return {stage:"rejected",reason:"unavailable"};
-      if (!this.channel.accepts(text) || copiesPrivate(text,q)) return {stage:"rejected",reason:"message"};
+      if (!live() || !currentFrame() || turn.pending || turn.receipt || !q.targets?.includes(target)) return rejected();
+      if (!this.channel.accepts(text) || copiesPrivate(text,q)) return rejected("message");
       turn.pending={via:target.via,text};
       return {stage:"queued"};
     };
+    const room=async(action,args,check)=>{
+      if (!live() || !currentFrame() && !turn.receipt) return rejected("expired");
+      const object=action!==undefined && exact(args,["object"]) ? args.object : undefined;
+      if (turn.pending || !exact(args,[]) && !(typeof object==="string" && object)) return rejected();
+      check();
+      if (action!==undefined && action!=="inspect")
+        return currentFrame() ? this.act(turn,clock,action,object) : rejected("expired");
+      // World can finish our action just before checking the frame. A stale
+      // query retires that view, not the receipt delivered with it.
+      const info=currentFrame() && await this.inspect(turn,clock,action,object);
+      check();
+      if (!live()) return rejected("expired");
+      const progress=turn.receipt && {receipt:publicReceipt(turn.receipt)};
+      if (!currentFrame() || info?.ok===false) return progress ?? rejected("expired");
+      return info ? {...info,...progress} : rejected();
+    };
     const association=turn.change && this.memory?.cue?.(turn.change);
     return {
-      event:q.event,offers:labels(q.offers),contact:turn.contact,
+      event:q.event,room,contact:turn.contact,
       association,associationUntil:association ? turn.change.expiresAt*1000 : undefined,
-      current:()=>{
-        const scene=available();
-        // A changed scene retires the offered actions, not a receipt already
-        // earned by the same live task.
-        if (scene || turn.receipt && live())
-          return {offers:labels(scene?.offers??[]),receipt:turn.receipt && publicReceipt(turn.receipt)};
-      },
       recipient:q.targets?.length ? {
         current:this.channel.audience,
         targets:q.targets.map(t=>({label:t.label,post:text=>post(t,text)})),
       } : undefined,
       valid:()=>this.attention.valid(this,turn,clock()),
       submitted:()=>this.attention.attended(this,turn,clock()),
-      act:id=>this.act(turn,clock,available()?.offers,id),
       facts:{...facts,previous,onMind:onMind && Object.values(onMind),memories:q.memories,
         review:review && {events:review.events.map(({id,...fact})=>fact),
           previous:review.previous && {feeling:review.previous.feeling,ago:review.previous.ago}}},
     };
   }
 
-  async act(turn,clock,choices,id) {
-    if (!choices) return {stage:"rejected",reason:"expired"};
-    const choice=choices.find(o=>o.id===id);
-    if (!choice) return {stage:"rejected",reason:"unavailable"};
-    if (turn.kind==="timer" && choice.action) return this.performWorld(choice,clock);
-    turn.pending=choice;
-    return {id,stage:"queued"};
+  async inspect(turn,clock,action,object) {
+    const {kind,serial,revision,q}=turn;
+    let scene;
+    if (object!=="visitor" && (kind==="timer" || kind==="ambient")) {
+      const req={action,object,revision};
+      if (kind==="ambient") req.rows=q.nearbyChanges??[];
+      scene=await this.command({op:"room",req,serial},clock());
+      if (object || scene?.ok===false) return scene;
+    }
+    return this.contact.interaction(this,turn,clock(),{object,scene});
+  }
+
+  async act(turn,clock,action,object) {
+    const now=clock();
+    let step;
+    if (turn.kind==="call" || object==="visitor" || !object && ["glance","listen","stand"].includes(action)) {
+      step=this.contact.interaction(this,turn,now,{action,object});
+    } else if (turn.kind==="timer") {
+      step=resolve(this.view.question,action,object);
+      return step ? this.performWorld(step,clock) : rejected();
+    } else if (turn.kind==="ambient" && canRespond(this,action,now,turn.q.nearbyChanges)) {
+      step=resolve(turn.q,action,object);
+    }
+    if (!step) return rejected();
+    turn.pending=step;
+    return {id:step.id,stage:"queued"};
   }
 
   async performWorld(step,clock) {
     const turn=this.turn, j=this.journal, now=clock();
     const {serial,revision}=turn, {id,action,to,index,untilEnd,target}=step;
-    turn.receipt=turn.memory=undefined;
     j.safe(j.selected,step,this,now);
     const applied=this.memory?.capture?.(step,now);
     const key=j.key;
-    const {stage,reading,execution}=await this.command({op:"perform",req:{action,to,index,untilEnd,target,revision},serial,key},now);
+    const result=await this.command({op:"perform",req:{action,to,index,untilEnd,target,revision},serial,key},now);
+    if (result?.ok===false) return rejected(result.reason==="stale"?"expired":"unavailable");
+    const {stage,reading,execution}=result;
+    turn.memory=undefined;
     turn.receipt={id,stage,start:execution.start,key};
     turn.serial=this.dwelling.rev;
     turn.revision=this.habitat.revision;

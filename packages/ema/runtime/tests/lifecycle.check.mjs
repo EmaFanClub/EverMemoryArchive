@@ -87,7 +87,7 @@ test("one actor writer per archive; its first quiet deadline needs no World alar
 test("a crash after applying a plan preserves the longer deadline; fractional checkpoints round up",async t=>{
   let b;
   t.after(()=>b?.close());
-  const l=await fixture({now,idleUntil:t=>t+3600,observe:async view=>{await view.act("rest");return {usage};}});
+  const l=await fixture({now,idleUntil:t=>t+3600,observe:async view=>{await view.room("rest",{},()=>{});return {usage};}});
   let snapshot;
   const persist=l.persist.bind(l);
   l.persist=(...args)=>{persist(...args);if(l.pause)snapshot=l.lease.read()};
@@ -131,7 +131,7 @@ test("overlapping clocks cannot replay a decision or replace the active frame",a
   assert.equal(life.turn.start,now+5);
   assert((await handle(life,{op:"world.view"},null)).reason==="unbound");
   assert(!(await handle(life,{op:"operator.invitation",nonce:"a".repeat(64)})).ok);
-  await view.act("rest");
+  await view.room("rest",{},()=>{});
   await finish();
   assert.equal(life.next,now+605);
   assert.equal(observe.mock.callCount(),1);
@@ -227,7 +227,7 @@ for (const managed of [false,true]) test("shutdown drains a pending decision, ma
     assert.equal(life.lease.read().pending,true);
     await assert.rejects(fixture({home:life.home,now}),/busy/);
     await life.tick(now+100,10);
-    assert.deepEqual(await view.act("rest"),{stage:"rejected",reason:"expired"});
+    assert.deepEqual(await view.room("rest",{},()=>{}),{stage:"rejected",reason:"expired"});
   } finally {
     await Promise.all([finish(),a,b]);
   }
@@ -276,9 +276,21 @@ test("a switched parent directory cannot create a writer in a different home",t=
   assert.equal(existsSync(join(real,"state","writer.sqlite")),false);
 });
 
-test("silence finishes one task without choosing or performing a World action", async t=>{
-  const l=await open(t,{observe:async()=>({usage})});
-  await l.decide(now);
+test("describing and inspecting an empty room never reserve a World action", async t=>{
+  const {l,view,finish}=await deciding(t,l=>l.decide(now));
+  assert.equal(view.contact,undefined);
+  assert.ok(!("offers" in view));
+  const before=structuredClone(l.body.checkpoint());
+  const self=await view.room(undefined,{},()=>{});
+  assert.match(self.description,/inspect/);
+  assert.ok(self.verbs.includes("rest"));
+  const room=await view.room("inspect",{},()=>{});
+  assert.ok(room.objects.some(x=>x.id==="lamp"));
+  const lamp=await view.room("inspect",{object:"lamp"},()=>{});
+  assert.equal(lamp.id,"lamp");
+  assert.ok(lamp.verbs.includes("lamp_dim"));
+  assert.deepEqual(l.body.checkpoint(),before);
+  await finish();
   const [row]=page(l.home,now+1).rows;
   assert.deepEqual([row.status,row.plan,row.execution],["ok",null,undefined]);
   assert.equal(l.energy.meter(now).calls,1);
@@ -289,19 +301,29 @@ test("a World push refreshes the current task, not a second model turn",async ct
   let t=now;
   const clock=()=>t;
   const {l,view,finish}=await deciding(ctx,l=>l.decide(now,clock),{clock});
-  const first=await view.act("lamp_dim");
+  const first=await view.room("lamp_dim",{},()=>{});
   assert.deepEqual(first,{id:"lamp_dim",stage:"started"});
-  assert.deepEqual(view.current().offers,[]);
+  assert.deepEqual((await view.room("inspect",{},()=>{})).receipt,first);
+  assert.deepEqual(await view.room("rest",{},()=>{}),{stage:"rejected",reason:"unavailable"});
   t+=5;
   l.advance_world(t,5);
-  const live=view.current();
+  const live=await view.room("inspect",{},()=>{});
   assert.deepEqual(live.receipt,{id:"lamp_dim",stage:"completed"});
-  assert.ok(live.offers.some(o=>o.id==="rest"));
-  assert.deepEqual(await view.act("rest"),{id:"rest",stage:"completed"});
+  assert.ok(live.verbs.includes("rest"));
+  assert.deepEqual(await view.room("rest",{},()=>{}),{id:"rest",stage:"completed"});
+  assert.deepEqual(await view.room("lamp_bright",{},()=>{}),{id:"lamp_bright",stage:"started"});
+  // The query itself crosses the deadline; no separate World push arrives.
+  const send=l.scene.send.bind(l.scene),start=t;
+  ctx.mock.method(l.scene,"send",(input,at)=>{
+    l.body.advance(at,at-start);
+    return send(input,at);
+  },{times:1});
+  t=l.dwelling.current.end;
+  assert.deepEqual((await view.room("inspect",{},()=>{})).receipt,{id:"lamp_bright",stage:"completed"});
   await finish();
   const rows=page(l.home,t+1).rows;
-  assert.deepEqual(rows.map(r=>[r.plan?.action,r.status]),[["rest","ok"],["lamp_dim","ok"]]);
-  assert.equal(rows[1].execution.stage,"completed");
+  assert.deepEqual(rows.map(r=>[r.plan?.action,r.status]),[["lamp_bright","ok"],["rest","ok"],["lamp_dim","ok"]]);
+  assert.deepEqual([rows[0].execution.stage,rows[2].execution.stage],["completed","completed"]);
   assert.equal(l.energy.meter(now).calls,1);
 });
 
@@ -327,12 +349,12 @@ test("a stale Room request still projects the completion carried by its reply on
   assert.equal(l.energy.meter(t).calls,0);
 });
 
-test("another visitor's World change does not grant a stale task a new menu",async t=>{
+test("another visitor's World change does not grant a stale task fresh authority",async t=>{
   const {l,view,finish}=await deciding(t,l=>l.decide(now));
   const reply=await l.signal(request(l,"serve","lamp_dim"),now);
   assert.equal(reply.ok,true);
-  assert.equal(view.current(),undefined);
-  assert.deepEqual(await view.act("lamp_bright"),{stage:"rejected",reason:"expired"});
+  for (const action of ["inspect","lamp_bright"])
+    assert.deepEqual(await view.room(action,{},()=>{}),{stage:"rejected",reason:"expired"});
   await finish();
   assert.equal(l.dwelling.lamp,1);
 });

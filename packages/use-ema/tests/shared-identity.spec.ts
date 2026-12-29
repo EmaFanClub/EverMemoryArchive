@@ -12,6 +12,7 @@ import {
   type DiscoveryCard,
 } from "@prism-shadow/EverMemoryArchive";
 import { ReadingDesk, pageId } from "../src/services/reading.js";
+import { publishedInstance } from "../src/services/persona-store.js";
 import { registerHubStickerAndSurfRoutes } from "../src/routes/hub-sticker-surf-routes.js";
 import { currentOrigin, originRequest, withOrigin } from "../src/services/origin-store.js";
 import { getTrajectory } from "../src/services/trajectory.js";
@@ -72,12 +73,12 @@ function setup() {
   }));
   const cfg = ensureEmaGlobalConfig({ dataRoot: root, personasDir: root });
   cfg.activities = { personas: { [id]: pin } };
-  return { root, dir, cfg };
+  const offer = { persona: id, instance: publishedInstance(root, id), online: false, world: pin.world, channel: pin.channelId };
+  return { root, dir, cfg, offer };
 }
 function opened(dir: string) {
   recordPageReceipt(dir, readingRoute(pin), pageId(past), t);
 }
-const offer = { persona: id, turn: "fixture", world: pin.world, channel: pin.channelId };
 const stock = (dir: string) => refreshDiscoveryShelf(dir, pin, t, async () => ({
   source: "bilibili_popular", ok: true, count: shelf.length,
   items: shelf.map(({ title, url, excerpt, author }, i) => ({
@@ -145,7 +146,7 @@ describe("one subject over time", () => {
     world.dispose();
   });
   it("preserves the source order and only reports the opening that actually happened", async () => {
-    const { dir, cfg } = setup();
+    const { dir, cfg, offer } = setup();
     opened(dir);
     await stock(dir);
     const desk = new ReadingDesk(() => cfg);
@@ -154,13 +155,12 @@ describe("one subject over time", () => {
     expect(cards.map(c => c.title)).toEqual(shelf.map(c => c.title));
     expect(cards.map(c => c.openedAt)).toEqual([new Date(t).toISOString(), undefined, undefined, undefined, undefined]);
     expect(cards.at(-1)).not.toHaveProperty("relatedBy");
-    desk.request({ ...offer, close: true }, later);
-    expect(desk.request({ ...offer, page: cards[1].page }, later + 1)).toBeUndefined();
+    expect(desk.request({ ...offer, instance: "stale", item: cards[1].item }, later + 1)).toBeUndefined();
     expect(getTrajectory(dir, id, pin, 4, later + 4).weeks.at(-1)?.page).toBe(1);
     desk.dispose();
   });
   it("rechecks the actual source and role on open, independently of changes in taste", async () => {
-    const { dir, cfg } = setup();
+    const { dir, cfg, offer } = setup();
     opened(dir);
     await stock(dir);
     let active = cfg;
@@ -174,7 +174,7 @@ describe("one subject over time", () => {
     const { items: cards } = desk.request(offer, later)!;
     const chosen = cards?.find(c => c.title === song.title);
     if (!chosen) throw Error("missing choice");
-    const request = { ...offer, page: chosen.page };
+    const request = { ...offer, item: chosen.item };
     for (const patch of [{ scope: "other" }, { world: "other" }, { channelId: "other" }]) {
       cfg.activities!.personas[id] = { ...pin, ...patch };
       expect(desk.request(request, later + 1)).toBeUndefined();
@@ -185,12 +185,12 @@ describe("one subject over time", () => {
     active = cfg;
     expect(save(dir, 2).status).toBe(200);
     expect(desk.request(request, later + 1)).toMatchObject({ item: { title: song.title, excerpt: song.excerpt } });
-    expect(desk.request(request, later + 1)).toBeUndefined();
+    expect(desk.request(request, later + 2)).toMatchObject({ item: { title: song.title, excerpt: song.excerpt } });
     desk.dispose();
   });
   it.each(["native", "assisted", "disabled", "other channel", "other actor", "去逛：B站", "/places"])(
     "offers the shelf by inbound authorization, not dialogue style: %s", async scenario => {
-    const { dir, root, cfg } = setup();
+    const { dir, root, cfg, offer } = setup();
     opened(dir);
     vi.stubGlobal("fetch", async () => { throw Error("no network"); });
     vi.spyOn(Date, "now").mockReturnValue(later);
@@ -223,27 +223,30 @@ describe("one subject over time", () => {
         const prompt = typeof input === "string" ? input : await input(sessionId);
         options!.beforeSubmit!(sessionId);
         options!.onSubmitted?.();
+        expect(prompt).not.toMatch(/^choice: |翻开书架摘录|synopsis-|www\.bilibili\.com|&page=/m);
+        // One title is also a preference in the author's standing description.
+        const task = prompt.split("</OriginTaste>").at(-1);
+        for (const card of shelf) expect(task).not.toContain(card.title);
         if (!eligible) {
-          expect(prompt).not.toContain("翻开书架摘录");
+          expect(prompt).not.toMatch(/^here: .*\bshelf\b/m);
           if (guidance) expect(prompt).toContain("<PlaceReceipt>");
           return { sessionId, createdNewSession: true, text: "", thinking: "", metrics: emptyMetrics(), toolCallsCount: 0 };
         }
-        expect(prompt).toContain(song.title);
-        expect(prompt).toContain(sequel.title);
-        expect(prompt).toContain(skip.title);
-        expect(prompt).not.toContain("synopsis-");
-        expect(prompt).not.toContain("www.bilibili.com");
-        expect(prompt).not.toContain("&page=");
         const tools = actorTools(actions, sessionId, prompt);
-        expect(prompt.match(/^choice: \S+ 翻开书架摘录/gm)).toHaveLength(shelf.length);
-        const second = tools.choice(/翻开书架摘录.*第二册/);
-        expect(tools.choice(/翻开书架摘录.*音乐现场/)).not.toBe(second);
+        expect(await tools.act()).toMatchObject({ worlds: expect.arrayContaining(["shelf"]) });
+        expect(await tools.act("shelf")).toMatchObject({ actions: { list: expect.any(String), open: expect.any(String) } });
+        expect(request).not.toHaveBeenCalled();
+        const list = await tools.act("shelf", "list") as { items: { item: string; title: string }[] };
+        expect(list.items.map(row => row.title)).toEqual(shelf.map(card => card.title));
+        expect(JSON.stringify(list)).not.toMatch(/synopsis-|www\.bilibili\.com|&page=/);
+        const second = list.items.find(row => row.title === sequel.title)!.item;
+        expect(list.items.find(row => row.title === song.title)!.item).not.toBe(second);
         expect(request).toHaveBeenCalledTimes(1);
-        expect(await tools.act(second)).toEqual({
+        expect(await tools.act("shelf", "open", { item: second })).toEqual({
           stage: "completed", externalData: true, excerptOnly: true,
           items: [{ source: sequel.source, title: sequel.title, excerpt: sequel.excerpt }],
         });
-        return { sessionId, createdNewSession: true, text: "", thinking: "", metrics: emptyMetrics(), toolCallsCount: 1 };
+        return { sessionId, createdNewSession: true, text: "", thinking: "", metrics: emptyMetrics(), toolCallsCount: 4 };
       });
     const result = await dispatchWorldInputToAgentSession(id, [{
       id: "letter", sender: { id: "guest", name: "visitor" }, world: pin.world,
@@ -268,15 +271,10 @@ describe("one subject over time", () => {
       expect(init.method).toBe("POST");
       return JSON.parse(String(init.body));
     });
-    const session = { persona: id, turn: expect.any(String) };
-    expect(calls).toEqual([
-      { ...session, online: false, instance: expect.any(String), world: pin.world, channel: pin.channelId },
-      { ...session, page: expect.any(String) },
-      { ...session, close: true },
-    ]);
-    expect(new Set(calls.map(call => call.turn)).size).toBe(1);
-    const [path, init] = request.mock.calls[1];
-    expect((await menu.ownerRequest(new Request("http://fixture.invalid" + path, init))).status).toBe(404);
+    expect(calls).toEqual([offer, { ...offer, item: expect.any(String) }]);
+    expect((await menu.ownerRequest(new Request("http://fixture.invalid/world/personal/discoveries", {
+      method: "POST", body: JSON.stringify({ ...calls[1], instance: "another" }),
+    }))).status).toBe(404);
     menu.dispose();
     expect(getTrajectory(dir, id, pin, 4, later + 5).weeks.at(-1)?.page).toBe(2);
     expect(readPageReceipts(dir, readingRoute(pin), later + 5, t).map(row => row.item))

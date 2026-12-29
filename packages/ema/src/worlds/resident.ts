@@ -79,49 +79,61 @@ export function levels(w: Dwelling, now: number) {
   return out;
 }
 type Side = 0 | 1; // visitor, resident
-function shared(w: Dwelling, now: number, who: Side, moistureDust = levels(w, now)) {
-  const ids = [w.climate ? "climate_off" : "climate"];
-  const amounts = cups(w), j = w.current;
-  ids.push(amounts[who] ? "drink" : "brew");
-  const other = 1 - who, recent = w.sips?.[other];
-  const drinking = !who && j?.id === "drink" && j.start <= now && now < j.end && !j.topped;
-  if (drinking || (amounts[other] < 150 && recent && recent <= now && now - recent < 1200))
-    ids.push("refill");
-  const sides = plates(w);
-  if (!sides[who] && !sides.includes(2)) ids.push("cook");
-  if (sides[who] === 1) ids.push("meal");
-  if (sides.includes(2) || (!who && canWithdraw(w))) ids.push("clear");
-  if (w.linen === "basket") ids.push("laundry");
-  if (w.linen === "hanging" && now >= w.dryAt) ids.push("collect");
-  ids.push(...lamps.filter(id => id !== lamps[w.lamp]), ...curtains.filter(id => id !== curtains[w.curtain]));
-  for (const k of pots) {
-    const [wet, dust] = moistureDust[k];
-    ids.push("check_" + k);
-    if (wet < 45) ids.push("water_" + k);
-    if (dust >= 50) ids.push("wipe_" + k);
+// The paired room UI projects its controls; an actor request checks only
+// the named operation. Both paths use these same object and occupancy rules.
+function canShare(w: Dwelling, id: string, now: number, who: Side, readings: ReturnType<typeof levels>) {
+  switch (id) {
+    case "climate": return !w.climate;
+    case "climate_off": return w.climate;
+    case "drink": return !!cups(w)[who];
+    case "brew": return !cups(w)[who];
+    case "refill": {
+      const j = w.current, other = 1 - who, recent = w.sips?.[other];
+      return (!who && j?.id === "drink" && j.start <= now && now < j.end && !j.topped) ||
+        (cups(w)[other] < 150 && !!recent && recent <= now && now - recent < 1200);
+    }
+    case "cook": return !plates(w)[who] && !plates(w).includes(2);
+    case "meal": return plates(w)[who] === 1;
+    case "clear": return plates(w).includes(2) || (!who && canWithdraw(w));
+    case "laundry": return w.linen === "basket";
+    case "collect": return w.linen === "hanging" && now >= w.dryAt;
   }
-  return ids;
+  if (lamps.includes(id)) return id !== lamps[w.lamp];
+  if (curtains.includes(id)) return id !== curtains[w.curtain];
+  const [verb, pot] = id.split("_");
+  if (!pots.includes(pot)) return false;
+  const [wet, dust] = readings[pot];
+  return verb === "check" || (verb === "water" && wet < 45) || (verb === "wipe" && dust >= 50);
 }
 
-function visitor(w: Dwelling, now: number, moistureDust = levels(w, now)) {
+const shared = ["climate", "climate_off", "drink", "brew", "refill", "cook", "meal", "clear",
+  "laundry", "collect", ...lamps, ...curtains, ...pots.flatMap(k => ["check_" + k, "water_" + k, "wipe_" + k])];
+function canVisit(w: Dwelling, id: string, now: number, readings: ReturnType<typeof levels>) {
+  if (!Object.hasOwn(durations, id) || !canShare(w, id, now, 0, readings)) return false;
   const job = w.current?.id;
-  return shared(w, now, 0, moistureDust).filter(id => {
-    if (!job || effect(id) !== effect(job)) return true;
-    // Independent servings do not contend for the same plate or cup.
-    if (effect(job) === "tea") return job === "drink" ||
-      (cupField.get(job) === "myCupMl" && cupField.get(id) === "myCupMl");
-    return job === "meal" && id === "meal";
-  });
+  if (!job || effect(id) !== effect(job)) return true;
+  // Independent servings do not contend for the same plate or cup.
+  if (effect(job) === "tea") return job === "drink" ||
+    (cupField.get(job) === "myCupMl" && cupField.get(id) === "myCupMl");
+  return job === "meal" && id === "meal";
 }
 
-export function choices(w: Dwelling, now: number, held: boolean, moistureDust = levels(w, now)) {
-  if (w.current) return [];
-  const ids = ["sleep", "game", "music", ...shared(w, now, 1, moistureDust)];
-  ids.push(w.night ? "night_off" : "night_on");
-  if (!w.water || now - w.water >= 300) ids.push("water_break");
-  if (!w.washAt || now - w.washAt > 1800) ids.push("wash");
-  if (!w.showerAt || now - w.showerAt > 3600) ids.push("shower");
-  return held ? ids.filter(id => oneHand.has(id)) : ids;
+export function can(w: Dwelling, id: string, now: number, held: boolean, readings = levels(w, now)) {
+  if (w.current || !Object.hasOwn(durations, id) || (held && !oneHand.has(id))) return false;
+  switch (id) {
+    case "sleep": case "game": case "music": return true;
+    case "night_on": return !w.night;
+    case "night_off": return w.night;
+    case "water_break": return !w.water || now - w.water >= 300;
+    case "wash": return !w.washAt || now - w.washAt > 1800;
+    case "shower": return !w.showerAt || now - w.showerAt > 3600;
+    default: return canShare(w, id, now, 1, readings);
+  }
+}
+
+const controls = ["sleep", "game", "music", ...shared, "night_on", "night_off", "water_break", "wash", "shower"];
+export function choices(w: Dwelling, now: number, held: boolean, readings = levels(w, now)) {
+  return controls.filter(id => can(w, id, now, held, readings));
 }
 
 // Physical leases have a minimum duration, unrelated to the next actor turn.
@@ -158,7 +170,7 @@ export function validate(w: Dwelling, now: number, held = false) {
   if (current !== null) {
     // Leases store whole seconds. An interactive choice may have crossed
     // a strict cooldown boundary within the recorded start second.
-    const inWindow = (at: number) => choices({ ...w, current: null }, at, held).includes(current.id);
+    const inWindow = (at: number) => can({ ...w, current: null }, current.id, at, held);
     if (!validLease(current) || !(inWindow(current.start) || inWindow(current.start + .999)))
       throw Error("invalid lease");
   }
@@ -180,7 +192,7 @@ export function summary(w: Dwelling, now: number, moistureDust = levels(w, now))
 
 export function begin(w: Dwelling, id: string, now: number, seconds: number, held: boolean,
                       trace: Pick<Lease, "origin" | "key">) {
-  if (!choices(w, now, held).includes(id)) throw RangeError("unavailable");
+  if (!can(w, id, now, held)) throw RangeError("unavailable");
   const start = Math.trunc(now);
   const end = start + Math.min(Math.trunc(seconds), durations[id]);
   const job = { id, start, end, origin: trace.origin, key: trace.key };
@@ -285,7 +297,7 @@ export function project(w: Dwelling, now: number, held: boolean) {
     state: [["clean", "served", "dirty"].indexOf(w.kitchen), w.tea, Number(w.linen === "hanging"),
       Number(w.climate), w.lamp, w.curtain], plants: Object.values(readings),
     available: choices(w, now, held, readings), cups: cups(w), plates: plates(w), bites: bites(w),
-    visitor: visitor(w, now, readings) };
+    visitor: shared.filter(id => canVisit(w, id, now, readings)) };
 }
 
 // Compare both versions at the same instant. Ambient drying and time passing
@@ -316,7 +328,7 @@ export function deltas(previous: Dwelling, w: Dwelling, now: number) {
 // with a legacy whole-meal write or made to look like a finished handoff.
 export function serve(w: Dwelling, now: number, skill: string, bite?: number) {
   if (bite !== undefined && (skill !== "meal" || !natural(bite) || bite < 1 || bite > 4)) return null;
-  if (!visitor(w, now).includes(skill)) return null;
+  if (!canVisit(w, skill, now, levels(w, now))) return null;
   if (bite !== undefined && bite !== bites(w) + 1) return null;
   if (bite === undefined && skill === "meal" && bites(w)) return null;
   const pulse = bite === undefined || bite === 4;

@@ -2,7 +2,7 @@ import { openTextWorld } from "./services/text-world.js";
 import { textWorldHint, type WorldState } from "@prism-shadow/EverMemoryArchive";
 import {privateLens} from "./services/private-lens.js";
 import {dialogueSightHint,sightTool,type SightReceipt} from "@prism-shadow/EverMemoryArchive";
-import { roomChoices, roomHint, roomView, type RoomView, type RoomMotion } from "./services/room-turn.js";
+import { roomWorld, roomHint, roomView, type RoomView, type RoomMotion } from "./services/room-turn.js";
 import { runForeground } from "./services/actor-runner.js";
 import { receivedMessage } from "./services/world-dispatch.js";
 import { addressCue } from "./services/inbox-receipts.js";
@@ -159,19 +159,18 @@ export async function sendPersonaChatMessage(
       motion = handed = m;
       options.onMotion(m);
     }
-    const choices = [
-      ...(shared?.choices ?? []),
-      ...(sight?.choices ?? []),
-      ...(room ? roomChoices(room, () => motion, selectMotion) : []),
-      ...(textTurn?.frame.offers.map(({id, label}) => ({ label, run: () => textTurn.choose(id) })) ?? []),
-    ];
+    const worlds = {
+      ...shared?.worlds,
+      room: room ? roomWorld(room, () => motion, selectMotion) : textTurn?.room,
+      sight: sight?.world,
+    };
     const observation = incomingPrompt + addressCue(ctx.protagonistName) + (actor || lens ? [
       isText && !textTurn ? "\n本轮暂时没有实时世界回执。旧经历仅供回忆，不据此声称正在执行或已做成新的行动。可以正常聊天。" : "",
       shared?.hint ?? "",
       lens ? "\n" + dialogueSightHint(lens) : room ? "\n这轮只有现场线索，没有实时画面。不要据此推断自己永远不能看。" : "",
     ].join("") : "");
     const {res, commit, speech} = await runForeground(ctx, {
-      audience: route, local: "chat", choices, batch: [input], transient: !!lens,
+      audience: route, local: "chat", worlds, batch: [input], transient: !!lens,
       prompt: observation, frame: actor,
     });
     if (sight?.receipt) channel?.report(sight.receipt);

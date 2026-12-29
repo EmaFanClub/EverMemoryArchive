@@ -880,15 +880,26 @@ describe("Penguin Hybrid Plugin (@penguinharness/use-ema)", () => {
         expect(Object.fromEntries(tools.map(({ name, inputSchema }) =>
           [name, Object.keys(inputSchema.properties).sort()]))).toEqual({
           post: ["messages", "to"],
-          act: ["choice"],
+          act: ["action", "args", "here", "world"],
           recall: ["from", "query"],
+        });
+        expect(tools.find(t => t.name === "act")?.inputSchema).toMatchObject({
+          required: ["here"], additionalProperties: false, properties: { args: { type: "object" } },
         });
         // Inspect the instance reached through Hono without granting a task or faking its handler.
         const calls = vi.spyOn(ActorActions.prototype, "call");
         disposers.push(() => { calls.mockRestore(); });
         const unbound = await rpc("tools/call", { name: "post", arguments: { to: "expired", messages: ["not sent"] } });
         expect(unbound.isError).toBe(true);
-        expect(calls).toHaveBeenCalledOnce();
+        const here = "current", world = "demo", action = "read", args = { page: 2 };
+        for (const input of [{}, { choice: "old" }, { here, choice: "old" }, { here, action }, { here, world, args },
+          { here: " " }, { here, world, action, args: [] }]) {
+          expect((await rpc("tools/call", { name: "act", arguments: input })).isError).toBe(true);
+        }
+        expect(calls).toHaveBeenCalledOnce(); // only post got as far as the host
+        const valid = [{ here }, { here, world }, { here, world, action }, { here, world, action, args }];
+        for (const input of valid) await rpc("tools/call", { name: "act", arguments: input });
+        expect(calls.mock.calls.slice(1).map(([name, input]) => [name, input])).toEqual(valid.map(input => ["act", input]));
         const actions = calls.mock.contexts[0] as ActorActions;
         expect(actions.mcpUrl?.()).toBeUndefined();
         config.port = 17001;

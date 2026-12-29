@@ -12,7 +12,7 @@ function round(id=41){
   return {id,start:1797583504,end:1797583510,due:1797583504,next:1797583690,
     step:'done',status:'ok',trigger:'timer',before,
     sense:{at:'night',hand:null,near:[],changes:[{kind:'missing',book:0,zone:'night'}],
-      actions:['rest','move'],lines:0,previous:false,items:0,page:null,row:null},
+      lines:0,previous:false,items:0,page:null,row:null},
     recall:[{kind:'reading',book:0,at:'night',page:1,row:8,follow:'not_resumed'}],
     plan:{action:'rest',seconds:180,to:null,book:null,item:null,untilEnd:false},
     after:{...before,revision:13},reason:null};
@@ -27,6 +27,16 @@ function recorded(action,stage,id){
   if(stage==='applied')row.execution.revision=row.after.revision;
   return row;
 }
+test('a current observation has no menu; legacy choices are still validated, not execution',()=>{
+  const current=recorded('rest','applied'),old=round(40);
+  Object.assign(old.sense,{actions:['rest','move'],skills:['hug']});
+  const batch=page(current,old);
+  assert.deepEqual(readTrajectory(batch),batch);
+  assert.match(show(current).result[0],/已执行/);
+  assert.doesNotMatch(show(old).result.join(''),/已执行/);
+  for(const menu of [{actions:null},{actions:['secret']},{skills:['secret']}])
+    assert.equal(readTrajectory(page({...old,sense:{...old.sense,...menu}})),null);
+});
 test('only typed fields survive, including id zero; a missing book has no remote location',()=>{
   const r=recorded('rest','applied'),privateText='not-in-the-inspector';
   const expected=structuredClone(page(r));
@@ -133,6 +143,7 @@ test('a later step points to the original observation even off-page and keeps it
   const step={...round(42),turn:41,sense:null,recall:[],trigger:'retry'};
   const d=show(step);
   assert.match(d.sense.join(''),/沿用.*#41.*观察.*召回/);
+  assert.doesNotMatch(d.sense.join(''),/可选动作/);
   assert.deepEqual(d.recall,[]);
   const review={events:[],feeling:true,wish:true,prior:null,effect:null,wishes:[]};
   const reviewed=show({...step,review});

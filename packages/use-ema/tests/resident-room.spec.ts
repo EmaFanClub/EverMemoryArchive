@@ -88,7 +88,8 @@ it("streams both Room views without blocking actions and removes each subscripti
 it("never dispatches a World operation, malformed subscription or move, oversized signal or second document", async () => {
   const room = vi.fn(), watch = vi.fn();
   close = await openResidentRoom(home, { room, watch });
-  for (const packet of [{ op: "world.device" }, { op: "world.choose" }, { op: "world.view" },
+  for (const packet of [{ op: "world.device" }, { op: "world.act", selection:{action:"brew"} }, { op: "world.view" },
+    { op: "world.view", action:"inspect", object:"tea" },
     { op:"watch" }, { op:"watch", monitor:1 }, { op:"watch", monitor:false, actor:"other" },
     { op: "operator.invitation" }, { ...move, extra: true }, { ...near, cue: "x".repeat(513) },
     JSON.stringify(move) + "\n{}"]) {

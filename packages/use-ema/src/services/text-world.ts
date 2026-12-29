@@ -1,11 +1,12 @@
 import { resolve } from "node:path";
 import { actorDigest, DEFAULT_PENGUIN_PROJECT_ID, readWorldState, type ActionReceipt, type WorldState } from "@prism-shadow/EverMemoryArchive";
+import type { World } from "./actor-actions.js";
 import type { ActorPort } from "./actor-host.js";
 
 export interface TextTurn {
   frame: WorldState;
-  receipt?: ActionReceipt & { label: string };
-  choose(id: string): Promise<ActionReceipt>;
+  receipt?: ActionReceipt & { label?: string };
+  room: World;
 }
 
 type Owner = () => ActorPort | undefined;
@@ -22,32 +23,45 @@ export async function openTextWorld(directory: string, project: string, turn: st
     const frame = readWorldState(packet.frame, Date.now());
     if (!frame) return;
     const { world, revision, at } = frame;
-    const offered = new Map(frame.offers.map(o => [o.id, o.label]));
-    const action: TextTurn = { frame, async choose(id) {
-      const label = offered.get(id);
-      if (label === undefined) return { world, stage:"rejected", reason:"unknown" };
-      offered.clear();
-      const receipt = await select(id);
-      action.receipt = { ...receipt, label };
-      return receipt;
-    }};
-    const select = async (id: string): Promise<ActionReceipt> => {
+    let sent = false;
+    const text: TextTurn = { frame, async room(action, args, check) {
+      check();
+      if (owner() !== peer) return { world, stage:"rejected", reason:"permission" };
+      const { object } = args;
+      if (Object.keys(args).some(key => key !== "object") ||
+          object !== undefined && (action === undefined || typeof object !== "string" || !object)) return;
+      if (action === undefined || action === "inspect") {
+        const view = await peer.world({ op: "world.view", action: action ?? "describe", ...args });
+        check();
+        if (owner() !== peer || view?.ok !== true || !view.frame || typeof view.frame !== "object") return;
+        // The room is still observable after this turn's single write, not writable again.
+        const progress = sent && { verbs: [], receipt: text.receipt };
+        if (action === undefined || object) {
+          if (!progress) return view.frame;
+          return { ...(object ? view.frame : { description: "inspect 查看房间或指定物件的当前状态。" }), ...progress };
+        }
+        const current = readWorldState(view.frame, Date.now());
+        if (current) return { self: current.self, objects: current.objects, last: current.last, ...progress };
+        return;
+      }
+      if (sent) return { world, stage:"rejected", reason:"expired" };
+      sent = true;
+      const id = object ? action + "." + object : action;
+      const selection = { action, ...args, world, revision, at, turn: actorDigest(JSON.stringify([peer.key,peer.source,turn])) };
       try {
-        if (owner() !== peer) return { world, id, stage:"rejected", reason:"permission" };
-        const selection = { id, world, revision, at, turn:actorDigest(JSON.stringify([peer.key,peer.source,turn])) };
-        const ack = await peer.world({ op:"world.choose", selection });
+        const ack = await peer.world({ op:"world.act", selection });
         if (ack?.ok === true && ack.id === id &&
             (ack.stage === "completed" || ack.stage === "cancelled" || ack.stage === "started"))
-          return { world, id, stage:ack.stage };
+          return text.receipt = { world, id, stage:ack.stage, label:typeof ack.label === "string" ? ack.label : undefined };
         if (ack?.ok === false) {
           const reason = ack.reason === "expired" ? "expired" : ack.reason === "unbound" ? "permission"
-            : ack.reason === "failed" ? "failed" : "changed";
-          return { world, id, stage:"rejected", reason };
+            : ack.reason === "failed" ? "failed" : ack.reason === "unavailable" ? "unknown" : "changed";
+          return text.receipt = { world, stage:"rejected", reason };
         }
       } catch { /* a missing ACK is not a negative receipt */ }
-      return { world, id, stage:"failed", reason:"unconfirmed" };
-    };
-    return action;
+      return text.receipt = { world, id, stage:"failed", reason:"unconfirmed" };
+    }};
+    return text;
   } catch { return; }
 }
 

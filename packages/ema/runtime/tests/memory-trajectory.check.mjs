@@ -41,11 +41,11 @@ test("one durable turn, independent ambient cursor, bounded context and late ide
   const [running]=page(home,now).rows;
   assert.equal(running.turn,key);
   assert.equal(running.step,"model");
-  assert.deepEqual(running.sense.actions,["move","rest"]);
+  assert.ok(!("actions" in running.sense));
   assert.deepEqual(running.sense.near,[{book:2,zone:"shelf",take:true}]);
   assert.deepEqual(running.sense.changes,[{kind:"missing",zone:"night",book:2}]);
   assert.deepEqual(running.sense.ambient,[{object:"lamp",count:1,via:["experience"]}]);
-  assert.deepEqual(running.sense.skills,["sofa","lamp_off","pat"]);
+  assert.ok(!("skills" in running.sense));
   const ambient=j.fork();
   ambient.begin(l,now,"ambient");
   ambient.finish(l,now+1,"expired");
@@ -203,7 +203,7 @@ test("only independently scheduled turns contribute to read-only 30-day review",
   const home=temp(t),j=new Journal(home,now),l=actor();
   for(const [trigger,action] of [[null,"move"],["retry","take"],[null,"read"],["call","rest"],
       ["studio","rest"],["ambient","rest"],[null,"attention"],["invitation","rest"]]){
-    j.begin(l,now,trigger,{...offer(l),allowed:["move","take","read"]});
+    j.begin(l,now,trigger,offer(l));
     j.selected({action,seconds:60});
     if(action!=="attention")j.executed(l,{action,stage:"applied",at:now,revision:++l.habitat.revision});
     j.finish(l,now+1,"ok");
@@ -264,15 +264,16 @@ async function arrange(x,...steps){
   }
 }
 
-async function attempt(x,id){
+async function attempt(x,action,object){
   const n=x.calls.length;
-  x.action=id;
+  x.action=action;
+  x.object=object;
   x.now=Math.max(x.now+61,x.l.next);
   await x.l.decide(x.now,()=>x.now+2);
-  assert.equal(x.calls.length,n+1,id);
+  assert.equal(x.calls.length,n+1,action);
   const [row]=x.rows(x.now-start+2),q=x.calls[n];
-  assert.deepEqual(row.sense.actions,q.allowed,id);
-  assert.deepEqual(row.sense.near,q.habitat.near.map(i=>({book:i.id,take:i.canTake,zone:i.zone})),id);
+  assert.ok(!("actions" in row.sense || "skills" in row.sense),action);
+  assert.deepEqual(row.sense.near,q.habitat.near.map(i=>({book:i.id,take:i.canTake,zone:i.zone})),action);
   return row;
 }
 
@@ -284,7 +285,8 @@ test("return to a moved book: the journal sees only local discovery and never dr
   await x.l.move_book({revision,layout,book:2,source:"night",dest:"sofa"},x.now);
   assert.deepEqual(page(x.l.home,x.now).rows,[]);
   const turns=[];
-  for(const id of ["move.night","rest","move.sofaWindow","take.2","read"])turns.push(await attempt(x,id));
+  for(const [action,object] of [["move","night"],["rest"],["move","sofaWindow"],["take","book.2"],["read"]])
+    turns.push(await attempt(x,action,object));
   const [arrival,,,taken,reading]=turns;
   assert.deepEqual(turns.slice(0,4).map(row=>row.sense.changes),
     [[],[{kind:"missing",book:2,zone:"night"}],[],[{kind:"familiar",book:2,zone:"sofa"}]]);
@@ -320,7 +322,7 @@ test("private recollections are not commands; rejected action, model timeout and
   assert.equal(released.recall[0].kind,"wish");
   assert.equal(released.recall[0].book,1);
   assert.ok(l.lingering[ref]);
-  const rejected=await attempt(x,"take.10");
+  const rejected=await attempt(x,"take","book.10");
   assert.deepEqual([rejected.status,rejected.step,rejected.reason,rejected.plan],
     ["deferred","model","action",null]);
   l.respond=()=>({error:secret,cause:"timeout"});
@@ -340,7 +342,7 @@ test("private recollections are not commands; rejected action, model timeout and
 test("a legacy SQLite journal remains readable without schema rewrite; only one valid job receipt may settle it",t=>{
   const home=temp(t),file=join(home,NAME),db=new DatabaseSync(file);
   const plan={action:"brew"},start=now-100,end=start+48;
-  const packet={step:"done",trigger:"timer",plan,end:start,
+  const packet={step:"done",trigger:"timer",plan,end:start,sense:{actions:["rest"],skills:["pat"]},
     execution:{action:"brew",stage:"started",start,until:end}};
   try {
     db.exec(`CREATE TABLE rounds(id INTEGER PRIMARY KEY AUTOINCREMENT,started INTEGER NOT NULL,
@@ -368,6 +370,7 @@ test("a legacy SQLite journal remains readable without schema rewrite; only one 
   assert.deepEqual(rows.map(r=>r.status),["budget","interrupted","ok"]);
   assert.equal(rows.at(-1).execution.stage,"completed");
   assert.equal(rows.at(-1).execution.at,end);
+  assert.deepEqual(rows.at(-1).sense,packet.sense);
   assert.equal(readJournal(home,100,db=>db.prepare("SELECT count(*) AS n FROM rounds").get().n),3);
   j.adopt(51,{key:51,id:"brew",start,end});
   assert.ok(j.result({...job,key:51}));

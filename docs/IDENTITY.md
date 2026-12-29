@@ -1,29 +1,21 @@
-# 下一页：两个协作者，一个读者 / Next page
+# 同一个读者：从查目录到再次翻开
 
-设计背景：[RFC-0010 · 多 Agent 协作协议：单一 Actor、推理预算与响应时延](../rfcs/RFC-0010-shared-identity.zh.md)。
+你在[出场设定](../packages/use-ema/src/services/origin-store.ts)里补上「她喜欢下雨天」，不能据此推断她昨天读过一篇写雨的文章。设定修订保留来源和版本，不替她编一个开始喜欢雨天的日期，也不重写会话里的过去。
 
-这是一个**独立 SDK 实验**。两个协作者分别按兴趣和阅读延续性建议候选，选择权仍在角色。实验用工作线程交换答复，不唤醒角色、不翻开作品、不追加模型调用，也没有 World 发言权。工作线程不是运行不可信代码的安全边界。宿主的[公共书架](./NATIVE.md#自己逛决定要不要留)不调用这套合议。
+[公共书架](./reference/world.md#公共书架)按获准来源的顺序提供目录，把推荐另列。她可以查找、略过，或者自己选一篇翻开。**翻阅记录来自 World 实际交回的摘录**，不是目录里出现过的标题。同一份摘录还在架时，可以沿用 `item` 再次翻开，但要用本轮的 `here` 重新通过检查。
 
-## 先亲眼看一次
+## 离线验证
 
-从仓库根目录运行（Node 24，已安装工作区依赖）：
+在仓库根目录运行（Node 24，已安装工作区依赖，核心包已按当前源码构建）：
 
 ```sh
-pnpm build
-pnpm lab:identity
-pnpm --dir packages/ema exec vitest run tests/reading-council.spec.ts
-pnpm --dir packages/use-ema exec vitest run tests/shared-identity.spec.ts tests/reading.spec.ts tests/origin-taste.spec.ts
+npm run lab:identity
 ```
 
-实验用三个虚构槽位：0 是有兴趣的新发现，1 是另一条新发现，2 是之前翻过简介的同作者作品。两次交换工作线程答复的先后，合议返回的都应是 `[0,2]`。夹带行动的答复被丢弃，只剩兴趣方的 `[0,1]`。双方弃权是 `[]`。这是**候选**，不是已经做的事。脚本不访问真实角色，也不调用前台模型。集成测试另用模拟来信检查宿主的阅读选项、回执与足迹。
+[`lab:identity`](../package.json#L19) 用临时角色、模拟内容源和预设的工具调用，沿用真实的授权、开页和记账逻辑。它不访问实际角色或调用在线模型，验证的是角色能做什么，不是模型会选哪一篇。
 
-## 代码路径
+- **无人来信。** [常规观察](../packages/use-ema/tests/world-reading.spec.ts#L21)能在没有聊天对象时访问书架。只查标题没有足迹；下一轮旧凭证失效，仍可用新凭证打开原摘录。再次翻开能对上前一次的时间。
+- **书架变化。** [World 的阅读检查](../packages/use-ema/tests/reading.spec.ts#L71)覆盖分页、重启、撤权和内容变更。原摘录不在时，不用同一地址的新内容顶替。
+- **换个入口。** [出场设定和频道来信](../packages/use-ema/tests/shared-identity.spec.ts#L96)分别核对修订的时间、频道归属与重读记录。查询公开缓存和修改推荐都不算阅读。
 
-1. [SDK 导出](../packages/ema/src/activities/index.ts)的 `conveneReading(frame, agents, timeoutMs)` 接受宿主准备的槽位和可选的协作者。缺省使用两个进程内的确定性策略。
-2. [核心协作协议](../packages/ema/src/activities/reading-council.ts)只分发最小投影：兴趣方知道吸引力和是否留出探索空间；延续方知道关系类别。答复为 `{ round, slots }`。两方的随机标识不同，迟到、夹带额外字段、重复槽位或越界答复不生效。异步等待默认 100 ms、上限 250 ms，不能抢占同步死循环。
-3. 实际运行时，[公共书架](./reference/world.md#公共书架)按[获准来源的原顺序](../packages/ema/src/activities/discovery.ts)提供目录，人的建议另列。选哪一篇由角色决定，不调用实验里的协作者。
-4. [出场修订](../packages/use-ema/src/services/origin-store.ts)注明来源和类型，不给兴趣虚构起始日期，不回写过去。旧版本留在历史里，既不清空常驻会话，也不保证消除以前每一句话的影响。
-
-## 边界
-
-协作者由 SDK 调用方指定，不从角色文本、网络请求或 World 注册。它们只收到槽位和标签，不得到聊天、具体标题、路由、用户身份、工具或写接口。调用方仍须信任本地代码；返回协议不构成沙箱。
+设计沿革见 [RFC-0010](../rfcs/RFC-0010-shared-identity.zh.md)。旧版阅读协作接口的变更见 [SDK 迁移](./reference/migration.md#适配器与-sdk)。

@@ -21,8 +21,8 @@ function frame(port?: ActorPort) {
   });
 }
 const decision = vi.fn(async (v:any) => {
-  if(v.offers.some((o:any)=>o.id==="brew")) {
-    expect(await v.act("brew")).toMatchObject({stage:"started"});
+  if((await v.room("inspect",{object:"tea"},()=>{})).verbs.includes("brew")) {
+    expect(await v.room("brew",{},()=>{})).toMatchObject({stage:"started"});
     expect(port.body()).toMatchObject({current:{activity:"brew"}});
   }
   return {speech:""};
@@ -59,10 +59,18 @@ it("a rejected stale command cannot consume the preceding physical receipt; a br
     await world.request(1,{op:"open",home});
     await world.request(1,brew);
     vi.setSystemTime((now+49)*1000);
-    await expect(world.request(1,brew)).rejects.toThrow("stale");
-    expect(frames).toMatchObject([[1,{events:[{
+    const finished = {
       id:"brew",key:1,start:now,end:now+48,at:now+48,status:"completed",origin:"timer",
-    }]}]]);
+    };
+    // An ordinary refusal returns the preceding completion with its frame.
+    expect(await world.request(1,brew)).toMatchObject({value:{ok:false,reason:"stale"},frame:{events:[finished]}});
+    expect(frames).toEqual([]);
+    // A throwing command has no response frame: publish the completion once.
+    await world.request(3,{op:"open",home:join(home,"three")});
+    await world.request(3,brew);
+    vi.setSystemTime((now+98)*1000);
+    await expect(world.request(3,{op:"unknown"})).rejects.toThrow("unknown HD0 operation");
+    expect(frames).toMatchObject([[3,{events:[{...finished,start:now+49,end:now+97,at:now+97}]}]]);
     await world.request(2,{op:"open",home:join(home,"two")});
     await world.request(2,brew);
     await vi.advanceTimersByTimeAsync(49000);
@@ -129,7 +137,7 @@ it("rejects a late answer even after a new owner takes over; an interrupted turn
   const pending = Promise.withResolvers<Awaited<ReturnType<typeof decision>>>();
   await boot(async v => {
     const answer=await pending.promise;
-    expect(await v.act("brew")).toMatchObject({stage:"rejected",reason:"expired"});
+    expect(await v.room("brew",{},()=>{})).toMatchObject({stage:"rejected",reason:"expired"});
     return answer;
   });
   await vi.advanceTimersByTimeAsync(5000);
@@ -151,6 +159,8 @@ it("notices one exact handoff on its own deadline without a second Room packet",
   const calls: any[]=[];
   const actor=await boot(async (q:any)=>{
     calls.push(q);
+    if (q.event==="presence")
+      expect(await q.room("move",{object:"desk"},()=>{})).toMatchObject({stage:"rejected"});
     return {speech:""};
   });
   await vi.advanceTimersByTimeAsync(5000);
@@ -167,7 +177,6 @@ it("notices one exact handoff on its own deadline without a second Room packet",
   await vi.advanceTimersByTimeAsync(1);
   expect(calls).toHaveLength(2);
   expect(calls[1].facts.nearbyChanges).toMatchObject([{object:"tea",via:["delivery"]}]);
-  expect(calls[1].offers).not.toContainEqual(expect.objectContaining({id:"move.desk"}));
   expect(projected.at(-1)).toMatchObject({status:"ready",habitat:{at:"sofaInner"}});
   expect(JSON.stringify(projected)).not.toMatch(/handoffs|courseFrame|associationBook|sight|nearbyChanges/);
   leave();
@@ -193,7 +202,7 @@ it("holds a due quiet turn behind an inbound message and consumes only live cues
     world:{bindings:{qqbot:"iris"},qqbot:{appId:"app",defaultPersona:"iris",observerGroups:["group"],
       observerGroupMap:{pair:"group"},observerUserMap:{official:"peer"},observerBotUserId:"self"}}};
   const resolve=()=>({personaId:"iris",latestCfg});
-  const actor=await boot(async (q:any)=>{calls.push(q);await q.act("rest");return {speech:""};},60);
+  const actor=await boot(async (q:any)=>{calls.push(q);await q.room("rest",{},()=>{});return {speech:""};},60);
   const actors={status:()=>({state:"online" as const}),space:()=>spaces,port:()=>actor};
   const sink=contextSink(world,resolve,home,new ContextPerception(),actors);
   const signal={channel,sender:"obs:peer",reason:"reply-unavailable" as const};
@@ -226,15 +235,23 @@ it("holds a due quiet turn behind an inbound message and consumes only live cues
   expect(JSON.stringify(readArchiveCheckpoint(home))).not.toContain("heard");
 });
 
-it("a text turn can choose an offered HD0 action once, with the same archive and no synthetic visit", async () => {
+it.each([false,true])("a text turn acts once in the same HD0 archive without a visit (lost ACK: %s)", async lost => {
   const privateDir=join(home,"spaces",binding.key);
   mkdirSync(privateDir,{recursive:true,mode:0o700});
   binding={...binding,privateDir};
   const actor=await boot();
+  expect(await actor.room({op:"world.act",selection:{action:"brew"}})).toMatchObject({ok:false,reason:"unbound"});
+  expect(await actor.world({op:"world.view",action:"brew"})).toMatchObject({ok:false,reason:"invalid"});
   const text=await openTextWorld(home,binding.project,"msg-1",()=>actor);
-  expect(text?.frame.offers.some(x=>x.id==="brew")).toBe(true);
-  expect(await text?.choose("brew")).toMatchObject({id:"brew",stage:"started"});
-  expect(await text?.choose("brew")).toMatchObject({stage:"rejected"});
+  expect(text?.frame).not.toHaveProperty("offers");
+  const send=actor.world;
+  const calls=vi.spyOn(actor,"world");
+  if(lost) calls.mockImplementationOnce(async request=>{await send(request); throw Error("lost ACK");});
+  const first=await text?.room("brew",{object:"tea"},()=>{});
+  expect(first).toMatchObject(lost ? {stage:"failed",reason:"unconfirmed"} : {id:"brew.tea",stage:"started"});
+  expect(await text?.room("brew",{},()=>{})).toMatchObject({stage:"rejected"});
+  expect(text?.receipt).toEqual(first);
+  expect(calls).toHaveBeenCalledOnce();
   expect(actor.body()).toMatchObject({current:{activity:"brew"}});
   await vi.advanceTimersByTimeAsync(47000);
   expect(actor.body()).toMatchObject({current:{activity:"brew"}});
@@ -253,15 +270,14 @@ it.each([
   const decide = vi.fn(async (view: any) => {
     if (!lost) {
       const moved = { id: "move.desk", stage: "completed" };
-      expect(await view.act(moved.id)).toEqual(moved);
+      expect(await view.room("move",{object:"desk"},()=>{})).toEqual(moved);
       expect(port.body()).toMatchObject({current:{place:"desk"}});
-      const current = view.current();
+      const current = await view.room("inspect",{object:"tea"},()=>{});
       expect(current.receipt).toEqual(moved);
-      expect(current.offers).not.toContainEqual(expect.objectContaining({ id: moved.id }));
-      expect(current.offers).toContainEqual(expect.objectContaining({ id: "brew" }));
-      expect(await view.act(moved.id)).toMatchObject({ stage: "rejected" });
+      expect(current.verbs).toContain("brew");
+      expect(await view.room("move",{object:"desk"},()=>{})).toMatchObject({ stage: "rejected" });
     }
-    const receipt = await view.act("brew");
+    const receipt = await view.room("brew",{},()=>{});
     stages.push(receipt.stage);
     if (lost) throw Error("lost SSE");
     expect(receipt).toEqual({ id: "brew", stage: "started" });

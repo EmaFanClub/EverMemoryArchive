@@ -4,13 +4,13 @@ import * as house from "../../src/worlds/resident.ts";
 import { hd0Labels } from "../../src/worlds/hd0-actions.ts";
 import { exact, reject } from "../io.mjs";
 
-export { initial, validate, levels, cups, plates, deltas, summary, local, durations as DURATION }
+export { initial, validate, levels, cups, plates, deltas, summary, local, responds, durations as DURATION }
   from "../../src/worlds/resident.ts";
 export const IDS = Object.freeze(Object.keys(house.durations));
 export const LABEL = Object.freeze({...hd0Labels, brew:"泡茶", drink:"喝茶", sleep:"睡觉", refill:"给对方续茶"});
-export const choices = (l,now) => house.choices(l.dwelling,now,l.habitat.hand != null);
-export const responses = (l,now,rows,allowed=choices(l,now)) => l.activity!=="resting" ? [] :
-  allowed.filter(id => house.responds(id,rows));
+export const can = (l,id,now) => house.can(l.dwelling,id,now,l.habitat.hand != null);
+export const canRespond = (l,id,now,rows) => l.activity==="resting" && Array.isArray(rows) &&
+  house.responds(id,rows) && can(l,id,now);
 
 export function project(l,now) {
   return house.project(l.dwelling,now,l.habitat.hand != null);
@@ -78,7 +78,7 @@ export function studio(l,req,now,key) {
   if (!valid(req) || req.op!=="house" || !(IDS.includes(req.skill)||req.skill==="break_activity")) return reject("invalid");
   if (stale(l,req.revision,req.serial)) return reject("stale");
   const {skill}=req, cancel=skill==="break_activity";
-  if (cancel ? !(l.dwelling.current?.end>now) : !choices(l,now).includes(skill)) return reject("stale");
+  if (cancel ? !(l.dwelling.current?.end>now) : !can(l,skill,now)) return reject("stale");
   const {execution}=control(l,skill,now,{origin:"studio",key});
   return {ok:true,serial:l.dwelling.rev,...(execution && {execution})};
 }

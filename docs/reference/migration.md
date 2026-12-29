@@ -14,7 +14,7 @@
 
 Penguin 宿主内的 [`ActorHost`](../../packages/use-ema/src/services/actor-host.ts) 接管角色启停，不再加载 Life。[打开伙伴管理](../../packages/use-ema/src/services/companion-settings.ts#L111)或用 `penguin ema setup actor <id>` 查询，都不会接管旧档。已发布但从未托管的伙伴，只有在[没有旧运行档和旧授权](../../packages/use-ema/src/services/actor-host.ts#L170)时，管理员才能在[工坊](boot.md#工坊里的对话)点「启动」首次开通。
 
-- **本地存档。** 新实例使用 `actors/`。已绑定的旧实例可能[沿用原目录](storage.md#旧档和开发输出)，因为授权绑定了绝对路径。[`ActorRuntime.restore`](../../packages/ema/runtime/actor/service.mjs#L111) 可从旧检查点接续未过期的牵挂。中断的设备操作按[提交阶段](storage.md#世界与适配器)恢复，不补发旧草稿。
+- **本地存档。** 新实例使用 `actors/`。已绑定的旧实例可能[沿用原目录](storage.md#旧档和开发输出)，因为授权绑定了绝对路径。[`ActorRuntime.restore`](../../packages/ema/runtime/actor/service.mjs#L113) 可从旧检查点接续未过期的牵挂。中断的设备操作按[提交阶段](storage.md#世界与适配器)恢复，不补发旧草稿。
 - **自主活动。** 宿主只让[已登记且启用的角色](../../packages/use-ema/src/services/actor-host.ts#L251)恢复运行。旧档中因单次费用高于预估而留下的 `prevent` 不代表用户暂停。[恢复时沿用角色自己的观察时间和账本](../../packages/ema/runtime/tests/lifecycle.check.mjs#L62)，余额不足仍要等到续额；不重放上一次请求。
 - **远端配对。** 同步升级本机 `ema-world-room` 和原主机的 `use-ema`，按[配对说明](../../packages/ema-world-room/README.md)核对启动记录。[远端 Room](boot.md#打开与关闭房间) 沿用 `books.sock` 订阅实况，不按名字寻找本地角色。
 
@@ -33,9 +33,9 @@ Penguin 宿主内的 [`ActorHost`](../../packages/use-ema/src/services/actor-hos
 
 ## 从回复标签迁移
 
-旧对话和训练样本中的动作标签只作文本保留。新回合通过[三种工具](actor.md#任务与回复)表达意图：用 `post` 发言、`act` 行动、`recall` 回忆。输入中标记来源与受众的 XML 不受影响。
+旧对话和训练样本中的动作标签只作文本保留。工具仍是 [`post`、`act` 和 `recall`](actor.md#任务与回复)。把 `act({choice})` 改为 [`act({here, world, action, args})`](#http:现场行动与回忆)，没有参数时省略 `args`。例如[走到书桌旁](../../packages/use-ema/src/services/room-turn.ts#L98)，用 `move` 配合 `args: {object: "desk"}`，不用地点名当动作。不要重放旧动作编号，也不要把上轮的 `here` 用在下一轮。
 
-[`refreshDialoguePrefix`](../../packages/use-ema/src/services/persona-sync.ts) 将能完整识别的旧版工具说明更新为[当前系统提示](../../packages/ema/src/prompts/ema-agent.ts#L8)，不需要先生成认知快照，也不改源人设。手改过的提示和 `ema-world` 技能说明需在 Penguin 核对：发言只填本轮的对象和正文，行动只选现场提供的具体选项。升级后[重新连接模型会话](actor.md#游标与传输)不等于重置聊天。
+[`refreshDialoguePrefix`](../../packages/use-ema/src/services/persona-sync.ts#L280) 只更新[能完整识别的旧版说明](../../packages/use-ema/src/services/persona-sync.ts#L140)，不改源人设。自行编辑的提示和 [`ema-world` 技能](../../packages/use-ema/src/services/persona-sync.ts#L98)需在 Penguin 中核对。MCP [工具定义改变](../../packages/use-ema/src/services/actor-context.ts#L142)时，角色会用新的模型会话接续，保留原来的角色身份和聊天记录。
 
 ## 旧会话与回执
 
@@ -53,9 +53,9 @@ Penguin 宿主内的 [`ActorHost`](../../packages/use-ema/src/services/actor-hos
 
 需要安全隔离时，须先为各方单独创建 Actor，分别核对存档和授权。
 
-**Room 相伴回执。** 只读旧轨迹不改库。角色首次[以写入者身份打开](../../packages/ema/runtime/actor/journal.mjs#L303)时，在同一事务里迁移 `plan_receipts`。旧回执仍按时间、动作和结果去重，不补造新票。旧版能读但不能继续写这张表；降级须恢复升级前的存档。
+**Room 相伴回执。** 只读旧轨迹不改库。角色首次[以写入者身份打开](../../packages/ema/runtime/actor/journal.mjs#L301)时，在同一事务里迁移 `plan_receipts`。旧回执仍按时间、动作和结果去重，不补造新票。旧版能读但不能继续写这张表；降级须恢复升级前的存档。
 
-**旧 Life 活动。** 接管时先读旧检查点里的 `receipts`。缺少这一项，或上次迁入只留有旧编号标记，才查 `continuous-life.json` 或 `episodes.json`。近 72 小时内、[与原绑定一致](../../packages/ema/runtime/actor/managed.mjs#L16)的 `life:*` 回执按原编号[一次性导入轨迹库](../../packages/ema/runtime/actor/journal.mjs#L337)。旧文件原样保留，不作日常读取或恢复的依据。
+**旧 Life 活动。** 接管时先读旧检查点里的 `receipts`。缺少这一项，或上次迁入只留有旧编号标记，才查 `continuous-life.json` 或 `episodes.json`。近 72 小时内、[与原绑定一致](../../packages/ema/runtime/actor/managed.mjs#L16)的 `life:*` 回执按原编号[一次性导入轨迹库](../../packages/ema/runtime/actor/journal.mjs#L335)。旧文件原样保留，不作日常读取或恢复的依据。
 
 **记忆冷档。** 首次[提交认知状态](../../packages/ema/src/compaction/archive-store.ts#L57)前，仍可读取[旧 `cognitive-state.json`](../../packages/ema/src/compaction/verbatim.ts#L11)。接管后，原文、索引和进度只在 `cold-archive.sqlite` 更新。[新库不完整](../../packages/ema/src/compaction/verbatim.ts#L53)时先停写核对。不要移走整库：只剩旧文件时，无法区分首次升级和新库丢失。
 
@@ -71,7 +71,9 @@ WorldHub 不再自建输入队列。托管角色使用宿主的 [`CompanionRunti
 
 [`openQueue`](../../packages/ema/src/input-batcher.ts) 在打开旧队列时用一个事务把 `input_queue` 的单一消息号主键改成 `(id, world)`，保留原顺序、时间和已有的来信凭据。重启后按[交接状态](storage.md#世界与适配器)恢复，不重排可能已经发言的批次。旧版已忽略的同号来信无法靠迁移找回。
 
-**书架。** 用 [`readDiscoveryShelf`](../../packages/ema/src/activities/discovery.ts#L109) 查缓存；`DiscoveryShelf.read` 返回 `{ cards, guidance }`，不再提供 `chooseDiscoveries`。调用 [`readPageReceipts`](../../packages/ema/src/activities/shelf-store.ts#L120)时，第四个参数传起始时间或待查的内容标识数组。`recordPageReceipt` 只传角色目录、浏览范围、内容标识和打开时间，由存储核对前一次打开。
+**书架。** 用 [`readDiscoveryShelf`](../../packages/ema/src/activities/discovery.ts#L117) 查缓存；[`DiscoveryShelf.read`](../../packages/ema/src/activities/discovery.ts#L127) 返回 `{ cards, guidance, readable }`，不再提供 `chooseDiscoveries`。调用 [`readPageReceipts`](../../packages/ema/src/activities/shelf-store.ts#L120)时，第四个参数传起始时间或待查的内容标识数组。`recordPageReceipt` 只传角色目录、浏览范围、内容标识和打开时间，由存储核对前一次打开。
+
+**阅读协作实验。** SDK 已移除 `conveneReading`、`interestAgent`、`continuityAgent` 和类型 `ReadingFrame`、`InterestView`、`ContinuityView`、`ReadingAgents`、`ReadingDecision`，不保留别名。删除这些导入。角色直接[查目录和翻开摘录](world.md#公共书架)，不需要先提名候选。[`npm run lab:identity`](../IDENTITY.md) 现在验证实际的阅读路径。
 
 **对话。** 构造来信时不再传 `flowState` 或维护 `EmaConversationFlowTracker`，[提供原消息与时间](../../packages/ema/src/prompts/world-turn.ts#L71)即可。
 

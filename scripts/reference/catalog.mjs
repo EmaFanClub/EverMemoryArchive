@@ -102,7 +102,7 @@ const contracts = [
     WorldAccessPort: "世界通过此端口提供操作、申请访问或使用已获准的操作。",
   }],
   [core + "activities/discovery.ts", "world:公共书架", {
-    DiscoveryCard: ["公共书架里的来源、地址、标题、摘录、抓取时间以及可选的作者和分类。`DiscoveryShelf.read` 按来源和缓存顺序给出目录，另列人的建议。角色看到的是标题和已有的附注，[本轮翻阅凭据](../../packages/use-ema/src/services/reading.ts#L91)由 World 另行签发，不在缓存中。", "DiscoveryShelf.read", "readDiscoveryShelf"],
+    DiscoveryCard: ["缓存里的一份公开摘录，附来源、地址、标题、抓取时间以及可选的作者和分类。`DiscoveryShelf.read` 提供条目和建议，也能单独查明是否有可读摘录。角色查询目录只取得标题等信息和[摘录标识](../../packages/use-ema/src/services/reading.ts#L55)。", "DiscoveryShelf.read", "readDiscoveryShelf"],
   }],
   ["packages/ema-world-bilibili/src/media-sense.ts", "world", {
     BilibiliMediaSenseResult: "B 站视听请求的结果，含处理方式、成功状态和可用的观察内容。",
@@ -129,16 +129,16 @@ const contracts = [
   }],
   ["packages/ema/runtime/actor/managed.d.mts", "actor", {
     ActorPort: ["宿主启动常驻角色后取得的本地端口。它转交来信通知和房间请求，也可订阅现场变化。", "startActor"],
-    WorldObservation: "常驻角色交给前台的一次观察。现场事实、可联系的对象与可选行动可以同时出现。注意力选中的变化另作联想线索，接单后才可用。",
+    WorldObservation: "常驻角色交给前台的一次观察。它带来眼前的事实，按授权提供联系对象与房间操作。注意力选中的变化另作联想线索，接单后才可用。",
   }, "packages/ema/runtime/actor/managed.mjs"],
   [core + "world-state.ts", "world", {
-    WorldState: "某一时刻的现场快照，列出角色位置、活动、物件和可选动作。",
+    WorldState: "某一时刻的位置、活动、物件和上一次操作结果。快照用来描述现场，不授予行动权。",
   }],
   [host + "services/actor-actions.ts", "actor:任务与回复", {
     ActorTool: ["角色的三种工具：发言、行动、回忆。接入不同世界时，工具名称和参数结构保持不变。", "ActorActions.call"],
     PostInput: "向本轮可达的对象发言。正文按段提交，工坊和 Room 私聊合成一句台词，QQ 回复逐条发送。",
-    ActInput: "用本轮的引用选择一项具体行动。行动所针对的对象、时段等由该选项确定。",
-    Choice: "宿主为一项行动绑定说明和执行函数。角色凭本轮引用选取；展开目录只追加选项，现场动作则随现场更新。",
+    ActInput: "本轮的 `here` 可查询世界；`world` 指定其中一个，`action` 和按需提供的 `args` 说明要做什么。知道操作时可以直接调用。",
+    Environment: ["一个 `here` 对应本轮可访问的 World。每次调用都要核对任务与操作，凭证不能带到下一轮。", "worldNames", "ActorActions.open"],
     RecallInput: "从自己的经历中查找一段连续文字，忽略大小写与空白。回忆来源独立于收件对象。",
   }],
   [host + "world-client.ts", "world", {

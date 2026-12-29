@@ -166,7 +166,7 @@ describe("passive discovery and intentional curation", () => {
       await refreshDiscoveryShelf(dir, pin, now, browse);
       await refreshDiscoveryShelf(dir, pin, now, browse);
       const cards = readDiscoveryShelf(dir, pin, now);
-      const catalogue = { cards, guidance: [] };
+      const catalogue = { cards, guidance: [], readable: false };
       expect(cards).toHaveLength(3);
       expect(shelf.read(dir, pin, undefined, now)).toEqual(catalogue);
       seen.markSocialItemsSeen([cards[0].url], now);

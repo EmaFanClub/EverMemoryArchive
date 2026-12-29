@@ -16,13 +16,13 @@ for (const [intent,change,reason] of [
   }
   r.l.respond=async view=>{
     views.push(view);
-    if (views.length===1) assert.equal((await view.act(intent)).stage,"started");
+    if (views.length===1) assert.equal((await view.room(intent,{},()=>{})).stage,"started");
     return {usage,note:views.length===1 ? note : undefined};
   };
   r.l.next=T+2;
   await r.tick(2);
   assert.equal(r.l.dwelling.current.id,intent);
-  assert.ok(!views[0].offers.some(x=>"seconds" in x || "action" in x));
+  assert.ok(!("offers" in views[0] || "allowed" in views[0].facts));
   const end=r.l.dwelling.current.end-T;
   assert.equal(r.l.dwelling.handoffs?.tea,undefined);
   await r.tick(end);
@@ -46,12 +46,17 @@ test("a merged observation isn't hidden by the availability of a private device"
   r.l.next=T+5;
   r.l.channel={offers:()=>[{via:"phone",label:"用手机联系"}]};
   const views=[];
-  r.l.respond=view=>{views.push(view);return {usage};};
+  let visitor;
+  r.l.respond=async view=>{
+    views.push(view);
+    visitor=await view.room("inspect",{object:"visitor"},()=>{});
+    return {usage};
+  };
   await r.tick(5);
   assert.equal(views.length,1);
   assert.ok(views[0].facts?.nearbyChanges?.length);
   assert.equal(views[0].contact,"near");
-  assert.ok(views[0].offers.some(o=>o.id==="room.glance"));
+  assert.ok(visitor.verbs.includes("glance"));
   assert.equal(views[0].recipient.targets[0].label,"用手机联系");
   assert.equal(r.l.attention.sample(r.l,T+5).rows.length,0);
 }));
@@ -153,7 +158,7 @@ for (const order of ["host","guest","both"])
     assert.ok(l.advance_world(T+55,0));
     assert.deepEqual(d.plates(l.dwelling),[1,1]);
     if (order === "guest") await r.serve(56,"meal");
-    assert.ok(d.choices(l,T+57).includes("meal"));
+    assert.ok(d.can(l.body,"meal",T+57));
     d.begin(l.body,"meal",T+57,60);
     if (order === "both") await r.serve(58,"meal");
     assert.ok(l.advance_world(T+96,0));
@@ -163,7 +168,7 @@ for (const order of ["host","guest","both"])
       await r.reopen(142);
       l = r.l;
       assert.deepEqual(d.plates(l.dwelling),[1,0]);
-      assert.ok(!d.choices(l,T+143).includes("meal"));
+      assert.ok(!d.can(l.body,"meal",T+143));
       await r.near(144); await r.serve(145,"meal"); await r.turn(148);
       assert.deepEqual(r.rows()[0].sense.ambient[0].via,["delivery"]);
     }
@@ -172,7 +177,7 @@ for (const order of ["host","guest","both"])
     assert.ok(!(await r.send(151,"serve",{skill:"meal",serial:l.dwelling.rev})).ok);
     await r.serve(152,"clear");
     assert.deepEqual(d.plates(l.dwelling),[0,0]);
-    assert.ok(d.choices(l,T+153).includes("cook"));
+    assert.ok(d.can(l.body,"cook",T+153));
     assert.deepEqual(d.plates({kitchen:"served"}),[1,1]);
     assert.ok(!d.plates({kitchen:"dirty"}).includes(1));
   }));

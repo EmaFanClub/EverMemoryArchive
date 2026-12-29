@@ -1,8 +1,8 @@
 // Presence is a short, client-bound lease, not speech, consent or an alarm.
-import { hd0Labels, hd0ContactFields, hd0PresenceCue, hd0Nearby as nearby } from "../../src/worlds/hd0-actions.ts";
+import { hd0ContactFields, hd0PresenceCue, hd0Nearby as nearby, hd0SkillObject,
+  isHD0Destination } from "../../src/worlds/hd0-actions.ts";
 import { exact, record, reject } from "../io.mjs";
 import { hd0CallDuringBackoff } from "../../src/worlds/hd0-view.ts";
-import { responses } from "../hd0/dwelling.mjs";
 import { copies } from "../../src/cognition/private-quote.ts";
 import { LOCAL, number } from "./journal.mjs";
 
@@ -88,9 +88,6 @@ export class Contact {
       q.visitor = {...this.visitor};
       if (this.changes.length) q.recentNearby = this.changes.map(([,v]) => v);
     }
-    if (l.dwelling.current || l.habitat.hand !== null) return;
-    if (this.allow.length) q.touches = [...this.allow];
-    if (this.local.length) q.nearbySkills = [...this.local];
   }
 
   reply(l,now) {
@@ -226,34 +223,53 @@ export class Contact {
     return this.reply(l,now);
   }
 
-  // Only this visit supplies its own gestures. A brief change may also
-  // suggest a physical response; arriving or calling never grants one.
-  offer(l,turn,now) {
+  // Keep this contact's grant, not an action list. Later grants cannot
+  // extend it and a withdrawn permission is checked again at delivery.
+  admit(l,turn,now) {
     const {kind,q}=turn;
     turn.contact=q.contact=this.cue;
-    if (kind!=="timer") {
-      if (kind==="ambient") {
-        q.window=true;
-        q.allowed=responses(l,now,q.nearbyChanges??[],q.allowed);
-      } else {
-        this.effect=null;
-        q.allowed=[];
-        q.event=kind==="visit"?"arrival":"call";
-        if (kind==="visit") l.last_visit=Math.trunc(now);
-        else l.last_attention=Math.trunc(now);
-      }
-      q.offers=q.offers.filter(o=>q.allowed.includes(o.action));
-      if (kind!=="call") {
-        delete q.touches;
-        delete q.nearbySkills;
-      }
+    if (kind==="visit" || kind==="call") {
+      this.effect=null;
+      q.event=kind==="visit"?"arrival":"call";
+      if (kind==="visit") l.last_visit=Math.trunc(now);
+      else l.last_attention=Math.trunc(now);
     }
-    if (q.contact!=="room") q.offers.push(
-      {id:"room.glance",label:"看一眼",focus:"glance"},
-      {id:"room.listen",label:"留心听一会儿",focus:"listen"},
-      ...(q.touches??[]).map(touch=>({id:"room."+touch,label:hd0Labels[touch],touch,focus:"glance"})),
-      ...(q.nearbySkills??[]).map(skill=>({id:"room."+skill,label:hd0Labels[skill],skill,focus:"glance"})),
-    );
+    if ((kind==="call" || kind==="timer") && nearby(this.cue) && !l.dwelling.current && l.habitat.hand===null) {
+      turn.touches=this.allow;
+      turn.local=this.local;
+    }
+  }
+
+  interaction(l,turn,now,{action,object,scene}) {
+    if (!turn.contact || turn.contact==="room" || turn.receipt || !this.valid(l,turn,now)) return scene;
+    const free=!l.dwelling.current && l.habitat.hand===null;
+    const touch=id=>free && turn.touches?.includes(id) && this.allow.includes(id);
+    // During a regular turn only World can operate a fixture or move to a
+    // place. Standing up is a local pose, not a second physical writer.
+    const local=id=>free && turn.local?.includes(id) && this.local.includes(id) &&
+      (turn.kind==="call" || id==="stand");
+    if (action!==undefined) {
+      if ((action==="glance" || action==="listen") && (!object || object==="visitor"))
+        return {id:"room."+action,focus:action};
+      if (object==="visitor" && touch(action)) return {id:"room."+action,touch:action,focus:"glance"};
+      const skill=action==="move"?object:action;
+      if (local(skill) && isHD0Destination(skill)===(action==="move") &&
+          (!object || hd0SkillObject(skill)?.id===object)) return {id:"room."+skill,skill,focus:"glance"};
+      return;
+    }
+    const visitor={id:"visitor",label:"现场交流",state:turn.contact,
+      verbs:["glance","listen",...this.allow.filter(touch)]};
+    if (object==="visitor") return visitor;
+    const objects=new Map(), verbs=[...(scene?.verbs??[])];
+    for (const skill of this.local.filter(local)) {
+      const ref=hd0SkillObject(skill);
+      if (!ref) { verbs.push(skill); continue; }
+      if (!objects.has(ref.id)) objects.set(ref.id,{...ref,verbs:[]});
+      objects.get(ref.id).verbs.push(isHD0Destination(skill)?"move":skill);
+    }
+    if (object) return objects.get(object);
+    return {...(scene??{description:"inspect 查看本次到访的对象。动作只排入现场，执行以回执为准。"}),verbs,
+      objects:[...(scene?.objects??[]),...objects.values(),visitor]};
   }
 
   valid(l,turn,now) {

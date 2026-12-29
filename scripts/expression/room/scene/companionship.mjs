@@ -1,5 +1,4 @@
-import {planHandle,withdraw,continueConversation,goalMenu,beginPlan,advancePlan,lastResult,cancelPreparation} from "./intent.mjs";
-import {afterRelease} from "./capabilities.mjs";
+import {planHandle,withdraw,continueConversation,beginPlan,advancePlan,lastResult,cancelPreparation} from "./intent.mjs";
 import {invitationBook} from "../../../../packages/ema/src/cognition/encounter.ts";
 import {contactId,encounterId,stageStamps} from "./witness.mjs";
 import {touchLane} from "./affection.mjs";
@@ -16,7 +15,7 @@ import { sharedIntent } from "./shared.mjs";
 import { personalIntent } from "./personal.mjs";
 import { teaIntent, teaBusy } from "./tea.mjs";
 import {cleanMotion} from "./room-policy.mjs";
-import {openSkills, startSkill, immediate, watchSkill, stopSkill, jointPhase} from "./capabilities.mjs";
+import {afterRelease, openSkills, startSkill, immediate, watchSkill, stopSkill, jointPhase} from "./capabilities.mjs";
 import {describeWorldFacts} from "../../../../packages/ema/src/world-actions.ts";
 import {hd0SceneFacts,hd0Company,hd0House,hd0Join,hd0Gestures,hd0Local} from "../../../../packages/ema/src/worlds/hd0-actions.ts";
 
@@ -175,29 +174,37 @@ export function offerTurn(s){
     directed.add(turn);
   return turn;
 }
+// These are conditional Studio goals, not executable actions or queued steps.
+const afterActivity=[...touches,"stand","sofa","desk","bed","sleep_with"];
 function prepare(s,source,only){
   if (!live(s))return;
   const h=s.house;
-  const {phase,keys}=scene(s);
+  const context=scene(s);
   const epoch=h.turn??0;
   const plan=planHandle(s);
   if(plan&&source==="studio"&&!only)only=hd0Gestures.map(d=>d.id);
   let owner;
-  const {port,trace}=openSkills(s,()=>scene(s,owner?.epoch===(h.turn??0)?epoch:undefined),source,only);
+  const {port,trace}=openSkills(s,()=>owner
+    ? scene(s,owner.epoch===(h.turn??0)?epoch:undefined) : context,source,only);
   const held=source==="studio"&&invitations.read(h.ask,s.now);
   const ticket=held&&current(s,held.turn.turn,held.skill)?h.ask:undefined;
-  const view={v:2,...observations(s),phase,actions:[...port.menu.available]};
-  const routes=source==="studio"?goalMenu(s,view,id=>afterRelease(s,scene(s),id)):undefined;
-  const feedback=source==="studio"&&lastResult(s);
-  if(feedback)view.feedback=feedback;
-  if(routes?.size){
-    view.goals=[...routes.keys()];
-    trace?.routes?.(view.goals);
+  const view={v:2,...observations(s),phase:context.phase,actions:port.menu.available};
+  if(source==="studio"){
+    const feedback=lastResult(s);
+    if(feedback)view.feedback=feedback;
+    if(!plan&&view.actions.includes("break_activity")){
+      const goals=afterActivity.filter(id=>afterRelease(s,context,id));
+      if(goals.length){
+        view.goals=Object.freeze(goals);
+        trace.routes(goals);
+      }
+    }
   }
-  const conditional=touchLane(s,source)==="request"&&[...port.menu.available,...(view.goals??[])].some(id=>touches.includes(id));
-  owner={plan,dialogue:h.dialogueEpoch,routes,view:{...view,
-    ...(ticket?{pending:held.skill}:{}),...(conditional?{requested:true}:{})},
-    key:fingerprint(s),keys,epoch,deadline:s.now+60,book:actors(s)[0].book,port,trace,source,ticket};
+  if(ticket)view.pending=held.skill;
+  if(touchLane(s,source)==="request"&&touches.some(id=>view.actions.includes(id)||view.goals?.includes(id)))
+    view.requested=true;
+  owner={plan,dialogue:h.dialogueEpoch,view,goals:view.goals,key:fingerprint(s),keys:context.keys,
+    epoch,deadline:s.now+60,book:actors(s)[0].book,port,trace,source,ticket};
   return owner;
 }
 function current(s,t,skill,epoch=t.epoch){
@@ -242,7 +249,7 @@ export function answerTurn(s, turn, motion, id, commit, present=()=>true) {
     return turn.source==="studio"&&live(s)&&turn.dialogue===s.house.dialogueEpoch&&s.now<turn.deadline&&
       withdraw(s,turn.plan,()=>stopSkill(s,"interrupted","resident"));
   }
-  if(m?.skill&&turn.view.goals?.includes(m.skill)){
+  if(m?.skill&&turn.goals?.includes(m.skill)){
     const can=()=>turn.source==="studio"&&current(s,turn,"break_activity")&&
       s.house.dwelling?.active?.[0]===turn.view.doing&&afterRelease(s,scene(s),m.skill)&&
       (!touches.includes(m.skill)||touchLane(s,"studio")!=="request"||m.reply==="request");

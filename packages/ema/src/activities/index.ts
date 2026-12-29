@@ -10,4 +10,3 @@ export * from "./surf-feeds.js";
 export * from "./discovery.js";
 export { readPageReceipts, recordPageReceipt } from "./shelf-store.js";
 export * from "./places.js";
-export * from "./reading-council.js";

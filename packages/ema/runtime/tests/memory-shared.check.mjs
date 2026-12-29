@@ -18,9 +18,9 @@ test("shared cups and household effects survive two restores without a guest sch
   };
   async function step(action){
     now++;
-    assert.ok(l.question(now).allowed.includes(action),action);
+    assert.ok(d.can(l.body,action,now),action);
     l.respond=async view=>{
-      await view.act(action);
+      assert.equal((await view.room(action,{},()=>{})).stage,"started");
       return {usage:{cache_write:500,cache_read:20,output:18}};
     };
     await l.decide(now,()=>now);
@@ -37,13 +37,13 @@ test("shared cups and household effects survive two restores without a guest sch
     assert.ok(!await change("sleep"));
     assert.ok(!await change("refill"));
     assert.ok(await change("brew"));
-    assert.ok(!l.question(now).allowed.includes("refill"));
+    assert.ok(!d.can(l.body,"refill",now));
     assert.ok(!await change("drink",{serial:0}));
     assert.ok(await change("drink"));
     assert.deepEqual(frame().home.cups,[100,0]);
     assert.deepEqual(mark(),before);
-    assert.ok(!l.dwelling.current&&l.question(now).allowed.includes("refill"));
-    assert.ok(!d.choices(l,now+1201).includes("refill"));
+    assert.ok(!l.dwelling.current&&d.can(l.body,"refill",now));
+    assert.ok(!d.can(l.body,"refill",now+1201));
 
     await reboot();
     assert.deepEqual(d.cups(l.dwelling),[100,0]);
@@ -56,7 +56,7 @@ test("shared cups and household effects survive two restores without a guest sch
     now=l.dwelling.current.end;
     assert.ok(l.advance_world(now,0));
     assert.deepEqual(d.cups(l.dwelling),[150,0]);
-    assert.ok(!l.question(now).allowed.includes("refill"));
+    assert.ok(!d.can(l.body,"refill",now));
 
     await step("brew");
     now=l.dwelling.current.end;
@@ -71,7 +71,7 @@ test("shared cups and household effects survive two restores without a guest sch
     assert.deepEqual(d.cups(l.dwelling),[150,150]);
     assert.ok(!await change("refill"));
     assert.ok(await change("cook"));
-    assert.ok(l.question(now).allowed.includes("meal"));
+    assert.ok(d.can(l.body,"meal",now));
     assert.ok(await change("clear"));
     assert.ok(await change("water_living"));
     assert.ok(!await change("water_living"));

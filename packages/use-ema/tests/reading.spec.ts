@@ -7,7 +7,6 @@ import {
   type DiscoveryCard, type EmaGlobalConfig,
 } from "@prism-shadow/EverMemoryArchive";
 import { registerHubStickerAndSurfRoutes } from "../src/routes/hub-sticker-surf-routes.js";
-import { openReading } from "../src/services/media-choices.js";
 import { originRequest } from "../src/services/origin-store.js";
 import { pageId } from "../src/services/reading.js";
 import { getTrajectory } from "../src/services/trajectory.js";
@@ -26,7 +25,7 @@ const second = {
   ...first, url: "https://www.bilibili.com/video/BV1TEST00456", title: "另一篇", excerpt: "never-opened",
 };
 const route = "/world/personal/discoveries";
-const ready = () => {};
+const itemKey = expect.stringMatching(/^[A-Za-z0-9_-]{16}$/);
 const clean: (() => void)[] = [];
 afterEach(() => {
   vi.restoreAllMocks();
@@ -49,16 +48,15 @@ function fixture(browse: ConstructorParameters<typeof DiscoveryShelf>[0] = async
   const clock = vi.spyOn(Date, "now").mockReturnValue(t);
   const personas = { [id]: pin };
   const cfg = { personasDir: root, activities: { personas } } as unknown as EmaGlobalConfig;
-  const router = new SimpleEmaRouter();
-  const world = registerHubStickerAndSurfRoutes({ router }, { loadLatestConfig: () => cfg }, new DiscoveryShelf(browse));
-  clean.push(world.dispose);
-  const request = async (path: string, init: RequestInit, owner?: string) =>
-    (owner === "actor"
-      ? await world.ownerRequest(new Request("http://local" + path, init))
-      : await router.app.request(path, init)).json();
-  const send = (payload: object = {}) => request(route, {
-    method: "POST", body: JSON.stringify({ persona: id, turn: "one", online: true, ...payload }),
-  }, "actor");
+  const mount = () => {
+    const router = new SimpleEmaRouter();
+    const world = registerHubStickerAndSurfRoutes({ router }, { loadLatestConfig: () => cfg }, new DiscoveryShelf(browse));
+    clean.push(world.dispose);
+    const send = async (payload: object = {}) => (await world.ownerRequest(new Request("http://local" + route, {
+      method: "POST", body: JSON.stringify({ persona: id, instance, online: true, ...payload }),
+    }))).json();
+    return { send, router, world };
+  };
   const cache = (cards: DiscoveryCard[] = [first, second]) =>
     refreshDiscoveryShelf(dir, pin, Date.now(), async () => ({
       source: "bilibili_popular", ok: true, count: cards.length,
@@ -67,7 +65,7 @@ function fixture(browse: ConstructorParameters<typeof DiscoveryShelf>[0] = async
       })),
     }));
   const receipts = () => readPageReceipts(dir, readingRoute(pin), Date.now(), t);
-  return { dir, instance, publish, clock, cache, request, send, personas, router, world, receipts };
+  return { dir, instance, publish, clock, cache, personas, receipts, mount, ...mount() };
 }
 
 describe("World-owned public reading", () => {
@@ -92,6 +90,7 @@ describe("World-owned public reading", () => {
     }]);
     const before = await f.send();
     const titles = (menu: { items: { title: string }[] }) => menu.items.map(c => c.title);
+    expect(before.count).toBe(6);
     expect(titles(before)).toEqual([first.title, second.title, "画册", "随笔", "新诗集", "旧刊诗集"]);
     expect(before.guidance).toEqual([]);
     expect(advise("去逛：books.example.org / 诗集")).toHaveLength(1);
@@ -100,17 +99,16 @@ describe("World-owned public reading", () => {
     expect(titles(menu)).toEqual(titles(before));
     expect(menu.guidance).toEqual([{ source: "books.example.org", topic: "诗集" }]);
     expect(f.receipts()).toEqual([]);
-    const selected = await f.send({ page: menu.items[5].page });
+    const selected = await f.send({ item: menu.items[5].item });
     expect(selected.item.title).toBe("旧刊诗集");
-    await f.send({ close: true });
     f.clock.mockReturnValue(t + 3 * hour);
     const later = await arrival();
     expect(titles(later)).toEqual(titles(before));
     expect(later.items.filter((c: { openedAt?: string }) => c.openedAt)).toEqual([
-      { source: "books.example.org", title: "旧刊诗集", openedAt: new Date(t).toISOString(), page: expect.any(String) },
+      { source: "books.example.org", title: "旧刊诗集", openedAt: new Date(t).toISOString(), item: itemKey },
     ]);
     expect(advise("先别逛：books.example.org")).toHaveLength(1);
-    expect((await f.send({ page: later.items[4].page })).ok).not.toBe(true);
+    expect((await f.send({ item: later.items[4].item })).ok).not.toBe(true);
     expect(await arrival()).toMatchObject({ items: [{ source: "B站" }, { source: "B站" }], guidance: [] });
     expect(f.receipts()).toHaveLength(1);
   });
@@ -118,101 +116,110 @@ describe("World-owned public reading", () => {
   it("keeps the public cache separate from private actions and never counts a headline", async () => {
     const f = fixture();
     await f.cache([first, { ...second, excerpt: "" }]);
+    expect(await f.send({ refreshOnly: true })).toEqual({ ok: true, readable: true });
     const get = (suffix = "") => f.router.app.request(route + "?persona=demo" + suffix);
     expect((await get()).status).toBe(200);
     expect((await f.router.app.request(route, { method: "POST", body: "{}" })).status).toBe(405);
     const menu = await f.send();
-    expect(menu.items).toEqual([{ source: first.source, title: first.title, page: expect.any(String) }]);
-    expect((await get("&page=" + menu.items[0].page)).status).toBe(404);
-    expect((await get("&recent=anything")).status).toBe(404);
+    expect(menu.items).toEqual([{ source: first.source, title: first.title, item: itemKey }]);
+    for (const key of ["page", "recent", "item", "refreshOnly"])
+      expect((await get("&" + key + "=" + menu.items[0].item)).status).toBe(404);
     expect((await f.world.ownerRequest(new Request("http://local" + route))).status).toBe(404);
     expect((await f.world.ownerRequest(new Request("http://local/other", { method: "POST" }))).status).toBe(404);
-    await f.send({ close: true });
+    expect((await f.send()).items[0].openedAt).toBeUndefined();
     expect(f.receipts()).toEqual([]);
-    expect((await f.send({ turn: "two" })).items[0].openedAt).toBeUndefined();
   });
 
-  it("uses the same act for observation and arrival; only opening earns an isolated receipt", async () => {
+  it("opens a stable item after World restart without a new menu; only a real opening counts", async () => {
     const f = fixture();
     await f.cache();
-    const window = await openReading(id, f.request, true);
-    expect(window.choices).toHaveLength(2);
-    expect(window.choices[0].label).toContain("&lt;Test&gt;");
-    expect(JSON.stringify(window.choices)).not.toContain(first.excerpt);
-    await expect(window.choices[0].run(() => { throw Error("expired"); })).rejects.toThrow("expired");
-    expect(f.receipts()).toEqual([]);
-    const opened = await window.choices[0].run(ready);
-    expect(opened).toMatchObject({ stage: "completed", externalData: true, excerptOnly: true,
-      items: [{ title: first.title, excerpt: first.excerpt }] });
-    expect(await window.choices[0].run(ready)).toBeUndefined();
-    await window.close();
-    expect(await window.choices[1].run(ready)).toBeUndefined();
-
+    const menu = await f.send();
+    const { item } = menu.items[0];
+    expect(item).not.toBe(pageId(first));
+    expect(JSON.stringify(menu)).not.toContain(first.excerpt);
+    f.world.dispose();
+    const restarted = f.mount();
+    const opened = await restarted.send({ ...audience, online: false, item });
+    expect(opened).toEqual({ ok: true, externalData: true, excerptOnly: true,
+      item: { source: first.source, title: first.title, excerpt: first.excerpt } });
+    expect(await restarted.send({ item })).toEqual(opened);
     f.clock.mockReturnValue(t + hour);
-    const chat = await openReading(id, f.request, false, audience);
-    expect(chat.choices).toHaveLength(2);
-    expect(chat.choices[0].label).toContain(new Date(t).toISOString());
-    expect(chat.choices[1].label).not.toContain(new Date(t).toISOString());
-    await chat.close();
+    const chat = await restarted.send({ ...audience, online: false });
+    expect(chat.items).toEqual([{ ...menu.items[0], openedAt: new Date(t).toISOString() }, menu.items[1]]);
     expect(f.receipts()).toMatchObject([{ item: pageId(first), at: t }]);
     expect(existsSync(join(f.dir, "reading.sqlite"))).toBe(false);
     const trail = getTrajectory(f.dir, id, pin, 4, Date.now());
     expect(trail.weeks.at(-1)).toMatchObject({ page: 1, totals: { explore: 1, initiative: 0 } });
-    for (const raw of [first.url, second.excerpt, pin.channelId, pin.scope, route])
-      expect(JSON.stringify([chat.choices, opened, trail])).not.toContain(raw);
-    for (const text of [first.title, first.excerpt]) expect(JSON.stringify([trail, f.receipts()])).not.toContain(text);
+    for (const raw of [first.url, second.excerpt, pin.channelId, pin.scope, route, f.instance])
+      expect(JSON.stringify([chat, opened, trail])).not.toContain(raw);
+    for (const text of [first.title, first.excerpt, item]) expect(JSON.stringify([trail, f.receipts()])).not.toContain(text);
   });
 
-  it("does not grant another route, actor, expired turn or a changed instance", async () => {
+  it("rejects old handles, mixed requests and stale items across revocation, scope or instance changes", async () => {
     const f = fixture();
     await f.cache();
-    expect((await f.send({ instance: "another" })).ok).not.toBe(true);
-    expect((await f.send({ ...audience, world: "other" })).ok).not.toBe(true);
-    expect((await f.send({ ...audience, channel: "other" })).ok).not.toBe(true);
-    const { page } = (await f.send()).items[0];
-    for (const fields of [{ persona: "other" }, { turn: "other" }, { page: "other" }])
-      expect((await f.send({ page, ...fields })).ok).not.toBe(true);
+    const { item } = (await f.send()).items[0];
+    for (const request of [{ turn: "one" }, { page: item }, { close: true }, { item: pageId(first) },
+      { item, instance: undefined }, { item, persona: "other" }, { item, instance: "other" },
+      { item, ...audience, online: undefined }, { item, ...audience, online: "yes" },
+      { item, ...audience, world: "other" }, { item, ...audience, channel: "other" },
+      { item, q: "" }, { item, offset: 0 }, { item, refreshOnly: true }, { q: "a".repeat(65) }, { offset: -1 }])
+      expect((await f.send(request)).ok).not.toBe(true);
     for (const patch of [{ scope: "other" }, { publicShelf: false }, { world: "other" }, { channelId: "other" },
       { interests: { topics: [], bilibiliEnabled: false } }]) {
       f.personas[id] = { ...pin, ...patch };
-      expect((await f.send({ page })).ok).not.toBe(true);
+      expect((await f.send({ item })).ok).not.toBe(true);
     }
     f.personas[id] = pin;
-    f.clock.mockReturnValue(t + hour);
-    expect((await f.send({ page })).ok).not.toBe(true);
-    const other = await f.send({ turn: "two" });
-    f.publish();
-    expect((await f.send({ turn: "two", page: other.items[0].page })).ok).not.toBe(true);
+    const instance = f.publish();
+    expect((await f.send({ item })).ok).not.toBe(true);
+    expect((await f.send({ item, instance })).ok).not.toBe(true);
+    const replacement = (await f.send({ instance })).items[0].item;
+    expect(replacement).toEqual(itemKey);
+    expect(replacement).not.toBe(item);
     expect(f.receipts()).toEqual([]);
   });
 
   it("never substitutes a refreshed or expired excerpt behind a live headline", async () => {
     const f = fixture();
     await f.cache();
-    await f.send({ page: (await f.send()).items[0].page });
+    await f.send({ item: (await f.send()).items[0].item });
     f.clock.mockReturnValue(t + 2 * hour);
     const menu = await f.send({ ...audience, online: false });
     expect(menu.items[0].openedAt).toBe(new Date(t).toISOString());
     await f.cache([{ ...first, excerpt: "replaced" }]);
-    expect((await f.send({ page: menu.items[0].page })).ok).not.toBe(true);
-    expect((await f.send({ ...audience, online: false })).items[0].openedAt).toBeUndefined();
+    expect((await f.send({ item: menu.items[0].item })).ok).not.toBe(true);
+    const current = (await f.send({ ...audience, online: false })).items[0];
+    expect(current.title).toBe(first.title);
+    expect(current.item).not.toBe(menu.items[0].item);
+    expect(current.openedAt).toBeUndefined();
     f.clock.mockReturnValue(t + 75 * hour);
+    expect((await f.send({ item: current.item })).ok).not.toBe(true);
     expect((await f.send({ ...audience, online: false })).items).toEqual([]);
+    expect(await f.send({ refreshOnly: true })).toEqual({ ok: true });
     expect(f.receipts()).toMatchObject([{ item: pageId(first), at: t }]);
   });
 
-  it("never refreshes for a paused actor; releasing the right instance aborts even after close", async () => {
+  it("refreshes without a menu or receipt only for an online, active instance", async () => {
     const signals: AbortSignal[] = [];
     const f = fixture(async options => {
       const signal = options!.signal!;
       signals.push(signal);
       return new Promise((_, reject) => signal.addEventListener("abort", () => reject(Error("stop"))));
     });
+    const refresh = { refreshOnly: true };
+    for (const fields of [{ online: false }, { ...audience, online: false }, { instance: "old" }, { q: "search" }])
+      expect((await f.send({ ...refresh, ...fields })).ok).not.toBe(true);
+    f.personas[id] = { ...pin, publicShelf: false };
+    expect((await f.send(refresh)).ok).not.toBe(true);
+    f.personas[id] = pin;
     expect((await f.send({ online: false })).ok).not.toBe(true);
     expect((await f.send({ ...audience, online: false })).items).toEqual([]);
-    expect(signals).toHaveLength(0);
     expect((await f.send()).items).toEqual([]);
-    await f.send({ close: true });
+    expect(signals).toHaveLength(0);
+    expect(await f.send(refresh)).toEqual({ ok: true });
+    expect(await f.send(refresh)).toEqual({ ok: true });
+    expect(f.receipts()).toEqual([]);
     expect(signals).toHaveLength(1);
     f.world.releaseActor(id, "other");
     expect(signals[0].aborted).toBe(false);
@@ -231,34 +238,54 @@ describe("World-owned public reading", () => {
     const menu = await f.send();
     expect(menu.items).toHaveLength(3);
     expect(menu.items[2]).toEqual({
-      source: "B站", title: "远行", author: "New", tag: "music", page: expect.any(String),
+      source: "B站", title: "远行", author: "New", tag: "music", item: itemKey,
     });
     expect(JSON.stringify(menu)).not.toContain(second.excerpt);
-    await f.send({ page: menu.items[0].page });
+    expect(await f.send({ q: " peN ", offset: 1 })).toMatchObject({ count: 2, items: [menu.items[1]] });
+    expect((await f.send({ q: "music" })).items).toEqual([menu.items[0], menu.items[2]]);
+    expect((await f.send({ q: first.excerpt })).count).toBe(0);
+    await f.send({ item: menu.items[0].item });
     f.clock.mockReturnValue(t + 4 * hour);
     const next = await f.send({ ...audience, online: false });
     expect(next.items[1]).toEqual({
-      source: second.source, title: second.title, author: "Pen", tag: "other", page: expect.any(String),
+      source: second.source, title: second.title, author: "Pen", tag: "other", item: itemKey,
     });
-    expect(next.items[2]).toEqual({ ...menu.items[2], page: expect.any(String) });
-    await f.send({ page: next.items[2].page });
+    expect(next.items[2]).toEqual(menu.items[2]);
+    await f.send({ item: next.items[2].item });
     const trail = getTrajectory(f.dir, id, pin, 4, Date.now() + 10);
     expect(trail.events.filter(row => row.kind === "page")).toHaveLength(2);
     expect(trail.events.some(row => row.previous)).toBe(false);
   });
 
+  it("paginates escaped metadata without skipping entries or opening anything", async () => {
+    const f = fixture();
+    const rssFeeds = Array.from({ length: 4 }, (_, i) => "https://books" + i + ".example.org/rss");
+    const configured = { ...pin, interests: { ...pin.interests, bilibiliEnabled: false, rssFeeds, maxItemsPerBrowse: 10 } };
+    f.personas[id] = configured;
+    for (const url of rssFeeds) await refreshDiscoveryShelf(f.dir, configured, t, async () => ({
+      ok: true, source: "rss", count: 10,
+      items: Array.from({ length: 10 }, (_, i) => ({
+        id: String(i), source: "rss" as const, url: url + "/" + i, summary: "not in the menu",
+        title: '"'.repeat(99) + i, author: '"'.repeat(48), tag: '"'.repeat(32),
+      })),
+    }));
+    const head = await f.send();
+    expect(head.count).toBe(40);
+    expect(head.nextOffset).toBe(head.items.length);
+    const tail = await f.send({ offset: head.nextOffset });
+    expect(tail.nextOffset).toBeUndefined();
+    for (const part of [head, tail]) expect(JSON.stringify(part).length).toBeLessThanOrEqual(15_000);
+    expect(new Set([...head.items, ...tail.items].map(row => row.item)).size).toBe(40);
+    expect(f.receipts()).toEqual([]);
+  });
+
   it("shows the actual last opening across days and records another only after an explicit choice", async () => {
     const f = fixture();
     await f.cache([first]);
-    const open = async () => {
-      const { page } = (await f.send({ ...audience, online: false })).items[0];
-      expect((await f.send({ page })).item.excerpt).toBe(first.excerpt);
-      expect((await f.send({ page })).ok).not.toBe(true);
-      await f.send({ close: true });
-    };
-    await open();
+    const { item } = (await f.send({ ...audience, online: false })).items[0];
+    expect((await f.send({ item })).item.excerpt).toBe(first.excerpt);
     f.clock.mockReturnValue(t + 12 * hour);
-    await open();
+    expect((await f.send({ item })).item.excerpt).toBe(first.excerpt);
     const result = getTrajectory(f.dir, id, pin, 4, Date.now() + 10);
     expect(result.weeks.at(-1)).toMatchObject({ page: 2, returned: 1, totals: { explore: 2 } });
     expect(result.events.find(x => x.previous)).toMatchObject({ kind: "page", previous: t });
@@ -277,7 +304,7 @@ describe("World-owned public reading", () => {
     writeFileSync(join(f.dir, "reading.sqlite"), "not a database");
     const menu = await f.send();
     expect(menu.items[0].openedAt).toBeUndefined();
-    expect((await f.send({ page: menu.items[0].page })).item.excerpt).toBe(first.excerpt);
+    expect((await f.send({ item: menu.items[0].item })).item.excerpt).toBe(first.excerpt);
     expect(getTrajectory(f.dir, id, pin, 4, t + hour).warnings).toContain("reading");
   });
 });

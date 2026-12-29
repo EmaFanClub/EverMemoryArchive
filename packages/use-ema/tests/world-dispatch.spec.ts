@@ -5,8 +5,8 @@ import { join } from "node:path";
 import { chatStore } from "../src/services/chat-session.js";
 import { claimedWorld } from "../src/services/world-dispatch.js";
 
-const { run, request, spend, finish } = vi.hoisted(() => ({
-  run: vi.fn(), request: vi.fn(), spend: vi.fn(), finish: vi.fn(),
+const { run, request, spend, finish, invitation } = vi.hoisted(() => ({
+  run: vi.fn(), request: vi.fn(), spend: vi.fn(), finish: vi.fn(), invitation: vi.fn(),
 }));
 let directory: string;
 beforeEach(() => {
@@ -20,7 +20,7 @@ beforeEach(() => {
 vi.mock("../src/services/actor-context.js", () => ({
   resolveActorContext: async () => ({
     safeId: "fixture", directory, instance: "published", actions: { requestWorld: request },
-    encounter: { remote: () => ({ finish }) },
+    encounter: { remote: () => ({ finish, worlds: { invitation } }) },
     chat: { personaId: "fixture", agentId: "fixture", title: "test", updatedAt: new Date().toISOString(), messages: [] },
   }),
 }));
@@ -30,7 +30,8 @@ vi.mock("../src/services/trajectory-store.js", () => ({ noteTurn() {} }));
 
 // Each line is a separate post; a broken stream can follow any acknowledged prefix.
 function replies(lines: string[], disconnect: boolean) {
-  run.mockImplementationOnce(async (_, { reply }) => {
+  run.mockImplementationOnce(async (_, { reply, worlds }) => {
+    expect(worlds.invitation).toBe(invitation);
     for (const line of lines) await reply([line], () => {});
     if (disconnect) throw Error("disconnected");
     return { res: { text: "private" }, commit: () => ({ actorSession: { id: "logical" } }) };

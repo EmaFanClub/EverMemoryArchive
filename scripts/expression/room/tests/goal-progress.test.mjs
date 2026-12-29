@@ -2,7 +2,6 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {readFileSync} from 'node:fs';
-import {ActionPlans,planChoices} from '../../../../packages/ema/src/action-plan.ts';
 import {houseBroker} from '../server/household.mjs';
 import {dispatchStudio,studioBridge} from '../server/studio.mjs';
 import * as ai from '../scene/entry.mjs';
@@ -28,29 +27,25 @@ function setup(id="sleep"){
  return {s,turn,result,answer,sync,tick,last,details};
 }
 const flush=()=>new Promise(resolve=>setImmediate(resolve));
-test("different world, two preparations, no implicit choice, cycle, untrusted grant or replay",()=>{
- const graph=[
- {id:"open",requires:["key"],add:["access"],prepare:true},
- {id:"close",requires:["access"],remove:["access"],prepare:true},
- {id:"find",requires:["access"],add:["volume"],prepare:true},
- {id:"borrow",requires:["volume"]},{id:"read",requires:["volume"]}];
- const paths=planChoices(["key"],graph,e=>e.id!=="borrow");
- assert.deepEqual([...paths],[["read",["open","find","read"]]]);
- assert.equal(planChoices([],graph,()=>true).size,0);
- assert.equal(planChoices(["key"],graph,()=>true,2).size,0);
- const runner=new ActionPlans(),a={},b={},log=[];
- const select=(name,who=a)=>runner.choose(who,paths,name,x=>log.push(x));
- assert(!select("borrow"));const first=select("read");
- assert(!select("read"));assert(!runner.claim(b,first,()=>true));
- assert(!runner.claim(a,structuredClone(first),()=>true));
- assert(runner.claim(a,first,()=>true));assert(!runner.claim(a,first,()=>true));
- const second=runner.settle(a,first,"completed");
- assert.equal(second.step,"find");assert.deepEqual(log,[]);
- runner.cancel(a);
- const fresh=select("read");runner.settle(a,second,"completed");
- assert.equal(runner.active(a),fresh);
- assert(!runner.claim(a,fresh,()=>false));
- assert.deepEqual(log.map(x=>x.status),["cancelled","rejected"]);
+test("only a chosen, still permitted goal can interrupt sleep, once",async()=>{
+ const {s,turn,sync,tick,last}=setup();
+ let writes=0;
+ const choose=(t,skill)=>ai.answerTurn(s,t,skill&&{skill},randomUUID(),()=>{
+   writes++;return {ok:true,serial:2};
+ });
+ assert(turn.view.goals.includes("hug"));
+ assert(!choose(turn));assert(!choose(turn,"hug"));
+ const stale=ai.offerTurn(s);
+ assert(stale.view.goals.includes("hug"));
+ ai.setAffection(s,false);
+ assert(!choose(stale,"hug"));assert(!ai.soloPending(s));assert.equal(writes,0);
+ const fresh=ai.offerTurn(s);
+ assert(!fresh.view.goals.includes("hug"));assert(fresh.view.goals.includes("sofa"));
+ assert(choose(fresh,"sofa"));await flush();assert(!choose(fresh,"sofa"));
+ assert.deepEqual(last(),{goal:"sofa",step:"break_activity",status:"preparing"});
+ assert(sync());tick(1200);
+ assert.deepEqual(last(),{goal:"sofa",step:"sofa",status:"completed"});
+ assert.equal(s.places.roles[1].seat,"sofa");assert.equal(writes,1);assert(!ai.soloPending(s));
 });
 for(const [label,ack,rev,job,status] of [
  ["denied",{ok:false,reason:"busy"},1,"sleep","rejected"],
@@ -66,7 +61,7 @@ for(const [label,ack,rev,job,status] of [
    assert(!s.house.affection&&!s.hug);
  });
 }
-for(const action of ["escape","stop","walk","disconnect","permission","withdraw"]){
+for(const action of ["escape","stop","walk","partner reads","disconnect","permission","withdraw"]){
  test(action+" cancels before contact, late ack and heartbeat remain inert",async()=>{
    const {s,result,answer,sync,tick,last,details}=setup();
    let resolve,present=true;
@@ -75,6 +70,7 @@ for(const action of ["escape","stop","walk","disconnect","permission","withdraw"
    if(action==="escape")ai.pauseCompany(s);
    if(action==="stop")ai.commitVisitor(s,"停");
    if(action==="walk")ai.step(s,{x:1,z:0},cfg,1/30);
+   if(action==="partner reads")ai.perform(s,"activity:task:0:read");
    if(action==="disconnect")present=false;
    if(action==="permission")ai.setAffection(s,false);
    if(action==="withdraw"){
@@ -86,6 +82,7 @@ for(const action of ["escape","stop","walk","disconnect","permission","withdraw"
    }
    tick(1);resolve({ok:true,serial:2});await flush();
    present=true;sync();tick(720);
+   if(action==="partner reads")assert.equal(ai.surroundings(s).activity,"read");
    assert.deepEqual(result,["cancelled"]);assert.equal(last().goal,"hug");
    assert.deepEqual(details,[{phase:"prepare",cause:action==="withdraw"?"withdrawn":
      action==="permission"?"permission":"interrupted"}]);
@@ -160,12 +157,13 @@ test("stale stop cannot cancel a different plan; observation without ACK never a
  assert(answer(()=>new Promise(r=>resolve=r)));
  const old=ai.offerTurn(s);
  assert(sync());tick(600);assert.equal(last().status,"unconfirmed");
- resolve({ok:true,serial:2});await flush();
  assert(sync(3,"sleep"));tick(10);
  const next=ai.offerTurn(s);
  assert(ai.answerTurn(s,next,{skill:"stand"},randomUUID(),async()=>({ok:true,serial:4})));
+ resolve({ok:true,serial:2});await flush();
+ assert.deepEqual(last(),{goal:"stand",step:"break_activity",status:"preparing"});
  assert(!ai.answerTurn(s,old,{cancelGoal:true},randomUUID()));
- await flush();assert(sync(4));tick(400);
+ assert(sync(4));tick(400);
  assert.equal(last().goal,"stand");assert.equal(last().status,"completed");
  assert.deepEqual(result,["unconfirmed"]);
 });

@@ -768,7 +768,7 @@ it("runs the published actor from Teacher without a room, resumes once and respe
   const pricing = { unit: "usd_per_mtok", cache_write: 2, cache_read: 0.2, output: 10 };
   const home = join(dirname(cfg().configPath), "actors", id, "state");
   const movement = offlineActor(async tools => {
-    expect(await tools.act(tools.choice("走到书桌椅"))).toMatchObject({stage:"completed"});
+    expect(await tools.act("room", "move", { object: "desk" })).toMatchObject({stage:"completed"});
   });
   const {calls}=movement.mock;
   let host = offlineHost();
@@ -788,7 +788,7 @@ it("runs the published actor from Teacher without a room, resumes once and respe
     expect(calls[0][0]).not.toMatch(/<OS>|<Action|intent=/);
     expect(calls[0][1]).toMatchObject({agentId:"demo_reader",modelId:"offline-model"});
     expect(calls[0][0]).toContain('<Event kind="clock"');
-    expect(calls[0][0]).toMatch(/^choice: [\w-]+ 走到书桌椅$/m);
+    expect(calls[0][0]).toMatch(/^here: \S+ \([^)]*\broom\b/m);
     expect(calls[0][0]).not.toMatch(/"seconds"|reach:|lifeUpdate|<Input>/);
     expect(calls).toHaveLength(1);
     expect(getOrCreateBudgetLedgerForPersona(id, cfg().personasDir)!.listRecentEntries()).toMatchObject([

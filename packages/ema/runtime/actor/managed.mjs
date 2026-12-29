@@ -5,7 +5,7 @@ import { receiptWindow } from "../../src/cognition/continuous-memory.ts";
 import { withSnapshot } from "../../src/cognition/history-window.ts";
 import { ActorRuntime } from "./service.mjs";
 import { body, gesture } from "./continuity.mjs";
-import { handle } from "./gate.mjs";
+import { handle, privateOp } from "./gate.mjs";
 import { reduceFrame } from "../hd0/frame.mjs";
 import { digest, reject } from "../io.mjs";
 export { readEpisodes } from "./continuity.mjs";
@@ -92,11 +92,11 @@ export async function startActor(home,binding,observe,active,report,fail,openSce
       return true;
     },
     world(request) {
-      if (!live() || !["world.view","world.choose","world.device"].includes(request.op)) return reject("unbound");
+      if (!live() || !privateOp(request?.op)) return reject("unbound");
       return handle(l,{...request,key:binding.key,source},privateGrant);
     },
     room(packet) {
-      if (!live() || packet?.op?.startsWith?.("world.")) return reject("unbound");
+      if (!live() || privateOp(packet?.op)) return reject("unbound");
       return handle(l,packet,null);
     },
     watch(listener,monitor=true) {

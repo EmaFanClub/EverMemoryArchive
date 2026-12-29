@@ -8,6 +8,7 @@ import { readArchiveCheckpoint } from "../../src/archive-writer.ts";
 import { read, save } from "../io.mjs";
 import { BASE, chapter, fixtureBook, habitat, node } from "../hd0/reading.mjs";
 
+const {can}=await import("../hd0/activity.mjs");
 const now=1797573934;
 const offline=()=>{ throw Error("offline"); };
 const cursor=l=>[l.r.book.edition,l.r.cursor.a,l.r.clock,l.r.end];
@@ -58,7 +59,7 @@ test("a migrated shelf and exact public chapter resume only in the bound scene",
   assert.deepEqual(cursor(b),cursor(a));
   assert.deepEqual(b.question(now).habitat.near.map(x=>x.title),["在架"]);
   assert.equal(habitat.CATALOG,original);
-  assert.ok(b.actions(now).includes("shelf"));
+  assert.ok(can(b,{action:"shelf"},now));
   assert.equal(fetch.mock.callCount(),1);
   assert.equal(fetch.mock.calls[0].arguments[0],link.url);
   const {layout,revision}=b.habitat;
@@ -109,7 +110,7 @@ test("an unreachable or changed chapter keeps its own line, clock and page end a
   await a.close();
   for (const get of [offline,page("改版。")]) {
     const b=await open({fetch:get});
-    assert.ok(b.lost && !b.actions(now).includes("read"));
+    assert.ok(b.lost && !can(b.body,{action:"read"},now));
     b.persist();
     await b.close();
     assert.deepEqual(saved(b),expected);

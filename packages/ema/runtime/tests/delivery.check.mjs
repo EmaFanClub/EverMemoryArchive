@@ -162,21 +162,22 @@ for (const [expected,cases] of Object.entries({
       };
     });
     const observe=t.mock.fn(async view=>{
-      const {event,offers,facts,act}=view;
+      const {event,facts,room}=view;
       if (scenario==="phone") assert.deepEqual(facts.review.events,[{action:"lamp_dim",status:"completed",ago:0}]);
       assert.equal(event,present?"presence":"clock");
       assert.ok(facts.habitat);
       const target=view.recipient?.targets.find(t=>t.label.includes(via==="phone"?"手机":"电脑"));
       assert.equal(!!target,scenario!=="no-grant");
-      assert.ok(!offers.some(o=>o.id.startsWith("qq.")));
+      assert.ok(!("offers" in view));
       if (scenario==="bad-id") {
-        assert.equal((await act("qq.phone")).stage,"rejected");
+        assert.equal((await room("qq.phone",{},()=>{})).stage,"rejected");
       } else if (scenario==="during-observation") {
+        const before=await room("inspect",{},()=>{});
         incoming();
         assert.deepEqual(target.post(speech),{stage:"rejected",reason:"unavailable"});
-        assert.deepEqual(view.current().offers,offers);
+        assert.deepEqual(await room("inspect",{},()=>{}),before);
       } else if (present) {
-        assert.ok(offers.some(o=>o.id==="room.glance"));
+        assert.ok((await room("inspect",{object:"visitor"},()=>{})).verbs.includes("glance"));
         assert.ok(facts.onMind.some(x=>x.wish===secret));
         assert.deepEqual(target.post("密钥 abc"),{stage:"rejected",reason:"message"});
         assert.ok(route.accepts(secret));
@@ -191,7 +192,7 @@ for (const [expected,cases] of Object.entries({
       if (scenario==="both") {
         assert.ok((await l.signal({op:"serve",client:l.contact.client,skill:"lamp_dim",
           revision:l.habitat.revision,serial:l.dwelling.rev},now)).ok);
-        assert.equal(view.current(),undefined);
+        assert.deepEqual(await room("inspect",{},()=>{}),{stage:"rejected",reason:"expired"});
       }
       return {speech:present && scenario!=="phone"?local:"",usage};
     });

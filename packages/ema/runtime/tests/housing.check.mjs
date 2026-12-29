@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { fixture,watch } from "./fixture.mjs";
 const {page}=await import("../actor/journal.mjs");
-const {project,finish,IDS}=await import("../hd0/dwelling.mjs");
+const {project,can,IDS}=await import("../hd0/dwelling.mjs");
 const {reduceFrame}=await import("../hd0/frame.mjs");
 
 test("household effects are visible once, including interruption or a closed room",async()=>{
@@ -16,10 +16,10 @@ test("household effects are visible once, including interruption or a closed roo
   async function choose(action,restart=false) {
     const q=l.question(now);
     assert(!q.contact && !q.visitor && !q.nearbySkills);
-    assert(q.allowed.includes(action),action);
+    assert(can(l.body,action,now),action);
     chosen.add(action);
     l.respond=async view=>{
-      await view.act(action);
+      assert.equal((await view.room(action,{},()=>{})).stage,"started");
       return {usage:{cache_write:500,cache_read:20,output:18}};
     };
     await l.decide(++now);
@@ -58,9 +58,9 @@ test("household effects are visible once, including interruption or a closed roo
   }
   try {
     for(const op of ["tv","web","meal_with","contact","visit","message","qq","real_world"]) assert(!IDS.includes(op));
-    assert(!l.actions(now).includes("meal"));
+    assert(!can(l.body,"meal",now));
     assert.equal((await choose("cook",true)).state[0],1);
-    assert(!l.actions(now).includes("cook"));
+    assert(!can(l.body,"cook",now));
     const after=await choose("meal");
     assert.deepEqual(after.plates,[1,2]);
     assert(!after.available.includes("meal") && after.visitor.includes("meal"));
@@ -71,11 +71,11 @@ test("household effects are visible once, including interruption or a closed roo
     assert.equal((await choose("brew")).state[1],1);
     assert.equal((await choose("drink")).state[1],0);
     assert.equal((await choose("laundry")).state[2],1);
-    assert(!l.actions(now).includes("collect"));
+    assert(!can(l.body,"collect",now));
     now+=5405;
     assert.equal((await choose("collect")).state[2],0);
     for (const id of ["wash","shower","water_break"]) await choose(id);
-    assert(!l.actions(now).includes("water_break"));
+    assert(!can(l.body,"water_break",now));
     assert((await choose("night_on")).night);
     assert(!(await choose("night_off")).night);
     await choose("sleep",true);
@@ -87,7 +87,7 @@ test("household effects are visible once, including interruption or a closed roo
     for (const plant of ["living","balcony","shelf","desk"]) {
       if (plant==="desk") now+=48*3600;
       for(const op of ["check","wipe","water"]) await choose(op+"_"+plant,op==="water");
-      assert(!l.actions(now).includes("water_"+plant));
+      assert(!can(l.body,"water_"+plant,now));
     }
     assert.equal(l.dwelling.pots.living.dose,180);
     const budget=l.energy.meter(now),alarm=l.next=now+180;

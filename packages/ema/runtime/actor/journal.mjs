@@ -33,7 +33,7 @@ export function location(l){
 }
 
 export function sense(q,library){
-  // Snapshot the offer before trimming. Don't query the global layout or copy
+  // Snapshot visible facts only. Don't query the global layout or copy
   // the observed pages, dialogue, prior thought, skill arguments or wish text.
   const h=q.habitat, [page,row]=q.position??[];
   const catalog=number(library?.key);
@@ -44,8 +44,6 @@ export function sense(q,library){
     near:list(h.near,11).map(v=>({book:book(v.id),zone:one(v.zone,zones),take:v.canTake===true})),
     changes:list(h.changes,28).map(v=>({book:book(v.id),zone:one(v.zone,zones),
       kind:one(v.kind,["missing","familiar","added","shifted","reordered"])})),
-    actions:list(q.allowed,64).filter(a=>one(a,ACTIONS)),
-    skills:[...LOCAL,...CLOSE].filter(k=>q.nearbySkills?.includes(k)||q.touches?.includes(k)),
     items:q.items?.length??0,lines:q.lines?.length??0,previous:!!q.previous,
     page:number(page),row:number(row)
   };

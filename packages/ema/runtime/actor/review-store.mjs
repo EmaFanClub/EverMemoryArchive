@@ -16,6 +16,7 @@ function evidence({id,start,course:c,displayed},now) {
 export function project(packet,now){
   const {id:turn,start:at,status,execution,trySource,before,sense,review}=packet;
   const action=execution?.action??one(packet.plan?.action,ACTIONS);
+  // Older journals alone can attest a whole menu. A receipt proves its own action only.
   const menu=Array.isArray(sense?.actions)?sense.actions:null;
   if(status!=="ok"&&!execution){
     if(!["expired","budget","running"].includes(status) && packet.step==="execute" &&
@@ -29,9 +30,9 @@ export function project(packet,now){
     return course && {turn,at,course};
   const row={turn,at,action,result:execution?.stage??"unconfirmed"};
   if(course)row.course=course;
-  if(menu?.length&&!sense.contact&&one(before?.activity,ACTIVITY)&&one(before.at,PLACES)){
+  if((execution||menu?.length)&&sense&&!sense.contact&&one(before?.activity,ACTIVITY)&&one(before.at,PLACES)){
     row.situation=[before.at,before.activity,before.hand==null?"free":"book"].join(":");
-    row.menu=menu.filter(a=>activities.has(a)).slice(0,64);
+    if(menu?.length)row.menu=menu.filter(a=>activities.has(a)).slice(0,64);
   }
   if(review?.feeling===true){
     row.feeling=true;

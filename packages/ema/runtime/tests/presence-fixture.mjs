@@ -8,10 +8,10 @@ const { page } = await import("../actor/memory.mjs");
 export const T = 1797696200;
 export const CLIENT = "a".repeat(36);
 export const usage = {cache_read:3,cache_write:40,output:4};
-export async function attention(view,focus="stay",{action,touch,skill,publicLine="",os}={}) {
-  const id=touch||skill||focus;
-  const result = id!=="stay" ? await view.act("room."+id) :
-    action ? await view.act(action) : undefined;
+export async function attention(view,focus="stay",{action,object,touch,publicLine="",os}={}) {
+  const id=touch||focus;
+  const result = id!=="stay" ? await view.room(id,{object:"visitor"},()=>{}) :
+    action ? await view.room(action,object ? {object} : {},()=>{}) : undefined;
   if (result?.reason==="unavailable") return {usage,error:"action"};
   return {usage,speech:publicLine,note:os};
 }
@@ -24,7 +24,7 @@ export async function withRoom(run,{reading = false,start = T,bound = false} = {
     client:CLIENT, calls:[], now:start,
     observe(view) {
       r.calls.push(structuredClone(r.l.turn.q));
-      return attention(view,"stay",{action:r.action});
+      return attention(view,"stay",{action:r.action,object:r.object});
     },
     send(n,op,fields = {}) {
       r.now = start+n;

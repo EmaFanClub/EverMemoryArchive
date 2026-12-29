@@ -75,7 +75,7 @@ const action=r=>{
 const laterStep=r=>r.turn!=null&&r.turn!==r.id;
 const viewOf=r=>{
   const s=r.sense;
-  if(!s)return [laterStep(r)?'沿用轨迹 #'+r.turn+' 的观察与召回，只更新可选动作。':'没有留存本步的感知快照。'];
+  if(!s)return [laterStep(r)?'沿用轨迹 #'+r.turn+' 的观察与召回。':'没有留存本步的感知快照。'];
   const lines=[at(r,r.before,false),...s.changes.map(c=>change(r,c))];
   for(const delta of s.ambient||[])lines.push(join(hd0Fixture(delta.object)?.label||"物件",
     delta.count===1?"1 次变化 · 不是呼唤":delta.count+" 次变化合并带入 · 不是呼唤",...(delta.via||[]).map(k=>({delivery:"关联：她交给你的这一份",concern:"关联：还在惦记",experience:"关联：她回顾过的经历"})[k])));
@@ -200,15 +200,16 @@ function detail(host,r,info){
     const body=text('div','');
     for(const line of lines)body.append(text('p',line));
     if(index===0&&r.sense){
-      const {near}=r.sense,actions=[...r.sense.actions,...(r.sense.skills||[])];
+      const {near,actions,skills}=r.sense;
+      const choices=actions&&skills?actions.concat(skills):actions??skills;
       const extra=document.createElement('details');
-      extra.append(text('summary',join(near.length&&'附近 '+near.length+' 本书','可选动作 '+actions.length+' 项')));
+      extra.append(text('summary',join(near.length&&'附近 '+near.length+' 本书',choices?.length&&'可选动作 '+choices.length+' 项')||'现场物件'));
       const here=hd0Fixture(r.sense.at);
       if(here)extra.append(text("p",join("所在物件",here.label,here.id)));
       if(r.sense.hand!=null)extra.append(text("p",join("手中",hd0Book(r.sense.hand)?.id)));
       for(const n of near)extra.append(text('p',join(zones[n.zone],recordedTitle(r,n.book),hd0Book(n.book)?.id,n.take?'可拿':'当前不可拿')));
-      extra.append(text('p',actions.map(a=>hd0Labels[a]).join('、')));
-      body.append(extra);
+      if(choices?.length)extra.append(text('p',choices.map(actionName).join('、')));
+      if(here||r.sense.hand!=null||near.length||choices?.length)body.append(extra);
       if(near.length&&near.length<=3)extra.open=true;
     }
     area.append(body);

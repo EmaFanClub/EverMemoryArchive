@@ -44,7 +44,7 @@ async function managed(sleep=false){
   pair();
   const binding=actorBinding(role,grant.project,grant.space,root)!;
   const actor=await startActor(home,binding,async view=>{
-    if (sleep) await view.act("sleep");
+    if (sleep) await view.room!("sleep", {}, () => {});
     return {};
   },()=>true,()=>{},reason=>{ throw Error(reason); },openScene,null,at=>at+600);
   close=actor.close;
@@ -298,8 +298,8 @@ it("releases a device when its turn expires while opening",async()=>{
   await pending;
   expect(actor.body()).not.toHaveProperty("device");
   expect(actor.body()).toMatchObject({media:["phone","computer"]});
-  expect((await actor.world({op:"world.view"})).frame).toMatchObject({
-    offers:expect.arrayContaining([expect.objectContaining({id:"lamp_dim"})]),
+  expect((await actor.world({op:"world.view",action:"inspect",object:"lamp"})).frame).toMatchObject({
+    id:"lamp",verbs:expect.arrayContaining(["lamp_dim"]),
   });
 });
 

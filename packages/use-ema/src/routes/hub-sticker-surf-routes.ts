@@ -109,7 +109,7 @@ export function registerHubStickerAndSurfRoutes(
       if (!resolved.ok) return resolved.response;
       const pin = cfg.activities?.personas[resolved.personaId];
       if (!pin?.publicShelf || !pin.scope?.trim()) return jsonRes({ error: "Shelf disabled." }, 404);
-      if (ctx.query.has("recent") || ctx.query.has("page"))
+      if ([...ctx.query.keys()].some(key => !["persona", "q", "offset"].includes(key)))
         return jsonRes({ error: "Unavailable." }, 404);
       const q = (ctx.query.get("q") || "").slice(0, 64).toLowerCase();
       const offset = Math.max(0, Math.floor(Number(ctx.query.get("offset")) || 0));

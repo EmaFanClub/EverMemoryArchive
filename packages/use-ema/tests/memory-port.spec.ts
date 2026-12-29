@@ -79,7 +79,7 @@ function fixture() {
   const body = { ...grant, at: Date.now(), current: { place: "desk", activity: "reading", book: "live-book", page: 314 },
     events: [{ kind: "reflection", at: Date.now(), text: "old-body" }] };
   const settle = vi.fn();
-  const act = vi.fn(async () => ({ stage: "completed" }));
+  const room = vi.fn(async (action: string | undefined) => ({ id: action, stage: "completed" }));
   const turns: { text: string; sessionId: string; from?: string }[] = [];
   actions.mcpUrl = () => "http://127.0.0.1:7364/api/ema/mcp";
   // Keep session selection, MCP authorization and archive writes real; do not contact Penguin.
@@ -93,7 +93,11 @@ function fixture() {
     if (text.includes("drop-this-turn")) throw Error("simulated disconnect");
     if (!tools.from && turns[0]?.from) await expect(tools.recall("question", turns[0].from)).rejects.toThrow("No matching EMA call");
     turns.push({ text, sessionId, from: tools.from });
-    if (text.includes("live-light")) await tools.act(tools.choice("rest"));
+    if (text.includes("live-light")) {
+      expect(text).not.toMatch(/^choice:/m);
+      expect(await tools.act()).toEqual({ worlds: ["room"] });
+      expect(await tools.act("room", "rest")).toEqual({ id: "rest", stage: "completed" });
+    }
     return { sessionId, createdNewSession: !options.sessionId, text: "", thinking: "", toolCallsCount: 0, metrics: emptyMetrics() };
   });
 
@@ -120,11 +124,11 @@ function fixture() {
     };
     return { actors, observe, send };
   }
-  return { home, cfg, role, id, dir, world, channel, mediaScratchpad, register, install, history, select, act, turns, settle };
+  return { home, cfg, role, id, dir, world, channel, mediaScratchpad, register, install, history, select, room, turns, settle };
 }
 
 it("swaps memory without replacing the actor, its live senses or its task grants", async () => {
-  const { home, cfg, role, id, dir, world, channel, mediaScratchpad, register, install, history, select, act, turns, settle } = fixture();
+  const { home, cfg, role, id, dir, world, channel, mediaScratchpad, register, install, history, select, room, turns, settle } = fixture();
   const at = new Date().toISOString();
   writeFileSync(join(role, "chat-session.json"), JSON.stringify({ ...getPersonaChatState(id, dir), messages: [
     { id: "old", speaker: "player", role: "user", at, world, channel, text: "old-sentinel" },
@@ -137,7 +141,7 @@ it("swaps memory without replacing the actor, its live senses or its task grants
     const { actors, observe, send } = install(actor => actor === "other" ? { ...defaultMemory(), ...pocket() } : memory());
     await send(first);
     await send(second);
-    await observe({ act, event: "clock", offers: [{ id: "rest", label: "rest" }], facts: { lamp: "live-light" } });
+    await observe({ room, event: "clock", facts: { lamp: "live-light" } });
     const [cold, warm, alone] = turns.slice(-3);
     expect(cold.text).toContain(first);
     expect(warm.text).toContain(second);
@@ -196,12 +200,12 @@ it("swaps memory without replacing the actor, its live senses or its task grants
     "another audience", failingLine, "after failure", first, second]);
   const charges = getOrCreateBudgetLedgerForPersona(id, dir)!.listRecentEntries(10);
   expect(charges.filter(row => /^(dream_d[01]|memory_recall)$/.test(row.category))).toEqual([]);
-  expect(act).toHaveBeenCalledTimes(3);
+  expect(room.mock.calls.map(([action]) => action)).toEqual(["rest", "rest", "rest"]);
   expect(settle).toHaveBeenCalledTimes(3);
 }, 20_000);
 
 it.each(["ready", "late"])("does not wait for a local association on silent changes (%s)", async timing => {
-  const { install, register, role, id, dir, world, channel, select, act, turns, settle } = fixture();
+  const { install, register, role, id, dir, world, channel, select, room, turns, settle } = fixture();
   const { observe } = install(localMemory);
   const at = new Date(Date.now() - 10 * 86400000).toISOString();
   // Same missing line and position for both actors; only one has already noticed the lamp.
@@ -216,7 +220,7 @@ it.each(["ready", "late"])("does not wait for a local association on silent chan
   const gate = Promise.withResolvers<void>(), next = Promise.withResolvers<void>(), submitted = vi.fn();
   const background = vi.mocked(yieldToBackground).mockClear().mockReturnValueOnce(gate.promise);
   const watch = (association?: string, actor = id) => observe({
-    act, event: "clock", offers: [], facts: { lamp: 1 }, association, submitted,
+    room, event: "clock", facts: { lamp: 1 }, association, submitted,
     associationUntil: association ? Date.now() + 120_000 : undefined,
   }, actor);
   const ready = timing === "ready", related = "阅读灯：亮度 1→2";
@@ -238,7 +242,7 @@ it.each(["ready", "late"])("does not wait for a local association on silent chan
     expect(pending).toBeDefined();
     expect(background).toHaveBeenCalledAfter(submitted);
     expect(settle).toHaveBeenCalledTimes(4);
-    expect(act).not.toHaveBeenCalled();
+    expect(room).not.toHaveBeenCalled();
     expect(penguin.streamProjectModel).not.toHaveBeenCalled();
   } finally { gate.resolve(); next.resolve(); }
 }, 20_000);

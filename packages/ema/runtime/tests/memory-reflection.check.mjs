@@ -16,7 +16,7 @@ async function step(x,note,action="rest"){
   x.now=Math.max(x.now+1,l.next);
   l.respond=async view=>{
     x.calls.push(view.facts);
-    await view.act(action);
+    await view.room(action,{},()=>{});
     return {note,usage};
   };
   await l.decide(x.now);
