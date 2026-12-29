@@ -14,6 +14,7 @@ import { publishedInstance, readActorProfile } from "./persona-store.js";
 import { withOrigin, currentOrigin } from "./origin-store.js";
 import { actorMcpConfig } from "./actor-mcp-config.js";
 import { memoryReader } from "./memory-reader.js";
+import type { Actors } from "./actor-host.js";
 
 const toolContract = actorDigest(JSON.stringify(ACTOR_TOOLS));
 
@@ -21,7 +22,8 @@ const toolContract = actorDigest(JSON.stringify(ACTOR_TOOLS));
  * binding, never a client-provided room flag, message or model output. */
 export function assembleActorTurn(
   directory: string, project: string, event: ActorEvent, now = Date.now(),
-  options: { root?: string; ceiling?: number; offline?: boolean; log?: PersonaChatSession; audience?: ActorAudience } = {},
+  options: { root?: string; ceiling?: number; offline?: boolean; log?: PersonaChatSession; audience?: ActorAudience;
+    snapshot?: Actors["snapshot"] } = {},
 ) {
   const { root } = options;
   const binding = actorBinding(directory, project, "studio:chat", root);
@@ -38,7 +40,7 @@ export function assembleActorTurn(
   const identity = withOrigin(directory, profile);
   const {log, audience} = options;
   const budget = (options.ceiling ?? DEFAULT_ACTOR_CONTEXT_BYTES) - Buffer.byteLength(identity);
-  const frame = actorFrame(binding, now, log, audience, budget);
+  const frame = actorFrame(binding, now, log, audience, budget, options.snapshot?.(binding, now));
   if (options.offline) delete frame.current;
   const valid = () => {
     const grant = actorBinding(directory, project, binding.space, root);
@@ -117,7 +119,7 @@ export async function resolveActorContext(
   personaId: string,
   personasDir: string,
   // The resident clock never provisions an agent on a tick.
-  options: ActorOptions & { registered?: boolean; actorRoot?: string } = {},
+  options: ActorOptions & { registered?: boolean } = {},
   workbench?: WorkbenchHost,
 ) {
   const safeId = assertSafeId(personaId, "persona id");
@@ -126,7 +128,7 @@ export async function resolveActorContext(
   const chat = actorArchive(safeId, personasDir, profile.charName);
   const host = workbench?.createSession && workbench.run && workbench.sessionResult
     ? workbench as SessionHost : undefined;
-  const { globalCfg: config, runtime, registered, actorRoot } = options;
+  const { globalCfg: config, runtime, registered } = options;
   const projectId = options.projectId || DEFAULT_PENGUIN_PROJECT_ID;
   const attach = actorMcpConfig(runtime, config, directory, projectId, chat.agentId);
   if (!host && !registered) {
@@ -172,12 +174,13 @@ export async function resolveActorContext(
   function installation() {
     if (publishedInstance(personasDir, safeId) !== instance) throw Error("invalid_binding");
     const owner = runtime?.actors;
-    const state = owner?.status(safeId).state ?? "unmanaged";
-    const managed = state !== "unmanaged";
-    const root = managed ? owner?.space(safeId) : actorRoot;
-    if (managed && !root) return;
+    if (!owner) return;
+    const { state } = owner.status(safeId);
+    if (state === "unmanaged") return;
+    const root = owner.space(safeId);
+    if (!root) return;
     const binding = actorBinding(directory, projectId, "studio:chat", root);
-    return binding && { root, source: binding.source, managed, offline: managed && state !== "online" };
+    return binding && { root, source: binding.source, offline: state !== "online", snapshot: owner.snapshot };
   }
   const transport = host
     ? { kind: "host" as const, client: host }

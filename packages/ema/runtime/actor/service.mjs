@@ -1,7 +1,6 @@
 // One managed actor per archive. UseEma holds the writer until all turns drain.
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { isDeepStrictEqual as same } from "node:util";
 import { resumeAttention, attentionDeadline, pageDeadline } from "../../src/cognition/attention.ts";
 import { acquireArchiveWriter } from "../../src/archive-writer.ts";
 import { readAssociations } from "../../src/cognition/semantic-memory.ts";
@@ -9,7 +8,7 @@ import { read, save, record, reject, digest } from "../io.mjs";
 import { perception, lingering, retireShelf } from "./reading-awareness.mjs";
 import { worldCheckpoint } from "../hd0/checkpoint.mjs";
 import { installedLibrary } from "../hd0/reading-habitat.mjs";
-import { FAULTS, Journal, reflection, continuity } from "./memory.mjs";
+import { FAULTS, Journal, NAME as JOURNAL, reflection, continuity } from "./memory.mjs";
 import { Attention, focus } from "./attention.mjs";
 import * as association from "./association.mjs";
 import { Contact, company } from "./contact.mjs";
@@ -23,7 +22,7 @@ const publicReceipt=({id,stage,reason})=>reason ? {id,stage,reason} : {id,stage}
 const defaults=()=>({
   fault:null,until:false,last_call:0,errors:0,seen:[],outcome:"",
   memo:null,lingering:{},sight:{},last_attention:0,last_visit:0,retrospect:{},pulseSlots:[],attended:[],
-  outbound:null,lineAttempt:0,departed:0,
+  outbound:null,lineAttempt:0,departed:0,displayed:[],bedside:null,
 });
 const keys=[...Object.keys(defaults()),"next"];
 // Both a dry handoff and a live restore must be able to resume this clock.
@@ -38,6 +37,8 @@ export class ActorRuntime {
     let l;
     try {
       const file=join(home,"resume.json"), saved=read(file,null);
+      // Check before Journal opens or creates the archive.
+      if (!saved && existsSync(join(home,JOURNAL))) throw Error("missing checkpoint");
       if (existsSync(file) && (!record(saved) || !Object.hasOwn(saved,"next") ||
           (Object.hasOwn(saved,"source") && saved.source!==options.binding?.source)))
         throw Error("foreign checkpoint");
@@ -89,7 +90,7 @@ export class ActorRuntime {
     this.out=join(home,"now.json");
     this.store=join(home,"resume.json");
     this.seq=read(this.out).seq??0;
-    Object.assign(this,defaults(),{next:resumeAttention(now),notice:"",projected:0,
+    Object.assign(this,defaults(),{next:resumeAttention(now),notice:"",
       channel:null,delivery:null,glance:null});
     this.clock=opts.clock??clock;
     this.observe=opts.observe;
@@ -116,6 +117,12 @@ export class ActorRuntime {
     for (const k of keys) if (Object.hasOwn(saved,k)) this[k]=saved[k];
     this.next=resumeAttention(now,{next:Math.ceil(this.next),pending});
     this.sight=perception.clean(this.sight,this.library);
+    const recent=at=>Number.isSafeInteger(at) && at>0 && at<=now*1000 && at>=(now-86400)*1000;
+    this.displayed=(Array.isArray(this.displayed)?this.displayed:[]).filter(e=>
+      recent(e?.at) && typeof e.text==="string" && e.text.trim() && Array.from(e.text).length<=108)
+      .slice(-4).map(({at,text})=>({at,text}));
+    const {at,posted}=this.bedside??{};
+    this.bedside=recent(at) && typeof posted==="boolean" ? {at,posted} : null;
     if (this.binding && saved.associations) {
       const {persona,project,space}=this.binding;
       const scope=digest(JSON.stringify(["personas/"+persona,project,space,"hd0"]));
@@ -170,22 +177,16 @@ export class ActorRuntime {
   #settle() {
     const last=this.dwelling.last;
     if (!last?.key || last.key===this.#settled) return;
-    if (this.journal.safe(this.journal.result,last)!==null) {
-      this.#settled=last.key;
-      this.episodesUntil=undefined;
-    }
+    if (this.journal.safe(this.journal.result,last)!==null) this.#settled=last.key;
   }
 
   persist(execution,j=this.journal) {
     const data=Object.fromEntries(keys.map(k=>[k,this[k]]));
     if (this.binding) data.source=this.binding.source;
-    if (this.legacy) data.legacy=this.legacy;
     if (this.associations?.links.length) data.associations=this.associations;
     save(this.store,{...this.view.state,...data,pending:!!this.pause});
     if (execution) j.safe(j.executed,this,execution);
-    if (execution?.at!=null) this.episodesUntil=undefined;
-    if (this.turn) this.#settle();
-    else this.publish(this.clock());
+    this.#settle();
   }
 
   #commands=0;
@@ -229,10 +230,6 @@ export class ActorRuntime {
       }
     }
   }
-  publish(now) {
-    this.#settle();
-    return continuity.publish(this,now);
-  }
   health() {
     const limited=this.fault==="budget_limit";
     return {mode:this.turn?"deciding":this.errors||limited?"deferred":"ready",
@@ -240,14 +237,14 @@ export class ActorRuntime {
   }
   emit(now) {
     this.emitted=now;
-    const {home,...display}=structuredClone(this.view.display), waking=continuity.respond_in_bed(this,home,now);
+    this.#settle();
+    const {home,...display}=structuredClone(this.view.display);
+    continuity.respond_in_bed(this,home,now);
     const pulse=this.attention.status(this,now);
     if (pulse) home.pulse=pulse;
     const medium=continuity.deviceView(this,Math.trunc(now*1000));
     if (medium) home.device=medium;
     else delete home.device;
-    const changed=waking||!same(this.projected_device,medium);
-    this.projected_device=medium;
     const attention=this.health();
     this.report?.({activity:this.dwelling.current?.id??this.activity,nextAt:this.next,attention:attention.mode,reason:attention.fault??undefined});
     const frame={schema:1,at:Math.trunc(now),seq:++this.seq,status:attention.mode==="deferred"?"deferred":"active",
@@ -255,7 +252,6 @@ export class ActorRuntime {
       untilEnd:this.until,history:this.history,memo:this.memo,bili:this.bili,busy:this.pause,notice:this.notice||this.view.state.notice};
     save(this.out,frame);
     this.viewer?.(frame);
-    if (!this.pause && (changed || now-this.projected>=(this.glance?3:2*frameInterval))) this.publish(now);
     if (this.turn) this.arm();
   }
   actions() { return this.view.question.allowed; }

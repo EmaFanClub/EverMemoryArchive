@@ -5,7 +5,7 @@
  */
 import { readFileSync, realpathSync, lstatSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
-import { episodePath, readEpisodeFeed } from "./continuous-memory.js";
+import type { prepareEpisodes } from "./continuous-memory.js";
 import { homedir } from "node:os";
 import { withSnapshot } from "./history-window.js";
 import { actorDigest, type ActorAudience, type ActorSession } from "./actor-session.js";
@@ -28,7 +28,6 @@ export interface ActorBinding {
   project: string;
   privateDir: string;
 }
-type Row = Record<string, unknown>;
 type Episode = { at: number; kind: "activity" | "reflection" | "displayed" | "together"; text: string };
 export interface ActorFrame {
   actor: string; space?: string;
@@ -37,14 +36,9 @@ export interface ActorFrame {
   experience: Episode[];
   shared?: SharedRecall[];
   /** Never serialize this carrier: actor/source and evidence IDs stay local. */
-  recorded?: ReturnType<typeof readEpisodeFeed>;
+  recorded?: ReturnType<typeof prepareEpisodes>;
   current?: { at: number; place: string; activity: string; book?: string; page?: number };
 }
-function read(file: string, limit: number, privateFile = false): Row {
-  return withSnapshot(file, privateFile, (fd, size) =>
-    size > limit ? {} : row(JSON.parse(readFileSync(fd, "utf8")))) ?? {};
-}
-
 /** A separate installation grant, not a token in user text or a request flag.
  * No discovery, no data for other worlds and no writes while resolving. */
 export function actorBinding(directory:string,project:string,space:string,
@@ -56,24 +50,25 @@ export function actorBinding(directory:string,project:string,space:string,
     if(realpathSync(dir)!==dir || realpathSync(privateDir)!==resolve(privateDir))return;
     const st=lstatSync(privateDir);
     if(!st.isDirectory()||process.getuid&&(st.uid!==process.getuid()||(st.mode&0o077)))return;
-    const g=read(join(privateDir,"grant.json"),4096,true);
-    if(g.v!==1||g.actor!==persona||g.project!==project||g.key!==key||g.space!==space||
+    const g=withSnapshot(join(privateDir,"grant.json"),true,(fd,size)=>
+      size<=4096 ? row(JSON.parse(readFileSync(fd,"utf8"))) : undefined);
+    if(g?.v!==1||g.actor!==persona||g.project!==project||g.key!==key||g.space!==space||
        typeof g.source!=="string"||!/^[a-f0-9]{64}$/.test(g.source))return;
     return {directory:dir,persona,key,project,space,privateDir,source:g.source};
   }catch{return;}
 }
 
 export function actorFrame(binding:ActorBinding,now=Date.now(), log?: {personaId:string; messages:readonly unknown[]},
-  audience?:ActorAudience, limit=DEFAULT_ACTOR_CONTEXT_BYTES):ActorFrame {
-  const {persona,space,privateDir,source}=binding;
+  audience?:ActorAudience, limit=DEFAULT_ACTOR_CONTEXT_BYTES,
+  {recorded,body}:{recorded?:ActorFrame["recorded"];body?:unknown}={}):ActorFrame {
+  const {persona,space,source}=binding;
   const dialogue = dialogueWindow(binding, now, audience, log, limit);
   const frame: ActorFrame = {actor:persona,space,scenes:sceneWindow({directory:binding.directory,persona}),dialogue,experience:[]};
-  const recorded=readEpisodeFeed(read(episodePath(privateDir),512*1024,true),
-    { actor:persona,space,source },now);
-  if(recorded?.events.length)frame.recorded=recorded;
+  if(recorded?.now===now && recorded.scope.actor===persona && recorded.scope.space===space &&
+    recorded.scope.source===source && recorded.events.length)frame.recorded=recorded;
   const shared=sharedRecall(binding,now);
   if(shared.length)frame.shared=shared;
-  const snap=read(join(privateDir,"experience.json"),32768,true);
+  const snap=row(body);
   const validAt=(n:unknown):n is number=>typeof n==="number" && Number.isSafeInteger(n)&&n<=now+1000&&n>=now-86400000;
   if(snap.v!==1 || snap.actor!==persona || snap.space!==space || snap.source!==source || !validAt(snap.at))return frame;
   for(const item of list(snap.events)){
@@ -133,7 +128,7 @@ export function actorProjection(frame:ActorFrame,event:ActorEvent,limit=DEFAULT_
     used = Buffer.byteLength(rendered);
   }
   // Reserve the actual activity slice before adding any older recollection.
-  const available = Math.min(4096, limit-used-1);
+  const available = limit-used-1;
   const view = recorded && recorded.scope.actor===data.actor && recorded.scope.space===data.space &&
     Number.isSafeInteger(available) && available>0 ? recorded.slice(available) : undefined;
   if (view?.events.length) used += view.bytes + 1;
@@ -166,7 +161,8 @@ export function actorProjection(frame:ActorFrame,event:ActorEvent,limit=DEFAULT_
     const served = view?.events.length ? {
       context:view.text+"\n"+base, included:[...included,"continuous"], episodeKey,
       recentContext:base, recentIncluded:included,
-      memoryStats:{count:view.events.length,bytes:view.bytes,omitted:view.omitted,truncated:recorded!.truncated},
+      memoryStats:{count:view.events.length,bytes:view.bytes,truncated:recorded!.truncated,
+        omitted:recorded!.truncated ? undefined : view.omitted},
     } : undefined;
     return {event,context:base,included,allowsUtterance,...served,visible:items.length,recalled,
       ...(data.shared?.length?{shared:data.shared}:{})};

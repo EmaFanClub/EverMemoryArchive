@@ -1,11 +1,10 @@
 import { expect, it, vi } from "vitest";
-import { spawn } from "node:child_process";
-import { once } from "node:events";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { fileURLToPath } from "node:url";
+import { startActor } from "../../ema/runtime/actor/managed.mjs";
+import { openScene } from "./hd0.js";
 import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync, unlinkSync } from "node:fs";
-import { actorDigest, ensureEmaGlobalConfig, type WorldState } from "@prism-shadow/EverMemoryArchive";
+import { actorBinding, actorDigest, ensureEmaGlobalConfig, type WorldState } from "@prism-shadow/EverMemoryArchive";
 import { createUseEmaRoutes } from "../src/routes.js";
 import { getAgentStateDir } from "../src/shared.js";
 import { createPersona } from "../src/services/persona-store.js";
@@ -14,10 +13,11 @@ import { buildCompanionChatPrompt, sendPersonaChatMessage } from "../src/studio-
 import { ActorActions } from "../src/services/actor-actions.js";
 import type { PersonaChatSession } from "../src/services/chat-session.js";
 import { openTextWorld } from "../src/services/text-world.js";
+import * as camera from "../src/services/private-lens.js";
 import { roomView } from "../src/services/room-turn.js";
 
-function workshop(dataRoot: string, id: string, personasDir?: string) {
-  const globalCfg = ensureEmaGlobalConfig({ dataRoot, personasDir });
+function workshop(dataRoot: string, id: string) {
+  const globalCfg = ensureEmaGlobalConfig({ dataRoot });
   createPersona({ id, name: id, owner: "Visitor" }, globalCfg.personasDir, globalCfg);
   const file = join(getAgentStateDir(id, globalCfg), "system_config.yaml");
   writeFileSync(file, "tools: { builtin: [] }\n");
@@ -123,32 +123,46 @@ it("keeps identical WebUI and Room words distinct from input through commit", as
   } finally {vi.unstubAllEnvs();rmSync(root,{recursive:true,force:true});}
 });
 
-// Real text handler -> existing private UNIX writer -> persisted world -> next
-// conversation turn. A synthetic actor and book, no UI or network model.
-it.skipIf(process.platform !== "linux")("commits a real text choice once, shares it with the next turn, respects revocation", async () => {
-  const home=mkdtempSync("/tmp/ema-t-");
+it("only an explicitly unmanaged Room can present its separate camera grant", async () => {
+  const home=mkdtempSync(join(tmpdir(),"ema-lens-"));
   vi.stubEnv("HOME",home);
-  const personas=join(home,".penguin/data/projects/default_project/agents/system_agent/app/data/ema/fixtures");
-  const dir=join(personas,"offline");
-  const state=join(home,".local/share/ema-offline-life/state");
-  const key=actorDigest(dir);
-  const space=join(home,".local/share/ema/actor-spaces",key);
-  const grant=join(space,"grant.json");
-  const {actions,globalCfg,runtime}=workshop(join(home,".penguin/data"),"offline",personas);
-  mkdirSync(space,{mode:0o700,recursive:true});
-  writeFileSync(grant,JSON.stringify({v:1,key,source:actorDigest(state),actor:"offline",
-      space:"studio:chat",project:"default_project"}),{mode:0o600});
-  writeFileSync(join(dir,"trained-checkpoint.json"),JSON.stringify({personality:{
-    name:"A",coreIdentity:"A",version:"1",speechStyleRules:[],cognitiveOSPatterns:[],
-    emotionalDynamics:[],behavioralHabits:[],antiOocConstraints:[]}}));
-  const proc=spawn(process.execPath, ["--no-warnings", "--import", "../tests/resolve.mjs", "../tests/writer.mjs"],{
-    cwd:fileURLToPath(new URL("../../ema/runtime/actor/",import.meta.url)),
-    env: { HOME: home }});
-  const exit=once(proc,"exit");
-  let errors="";
-  proc.stderr.on("data",data=>{errors+=data});
+  vi.stubEnv("USERPROFILE",home);
+  const lens=vi.spyOn(camera,"privateLens");
   try {
-    await Promise.race([once(proc.stdout,"data"),exit.then(()=>{throw Error(errors)})]);
+    const {runtime,globalCfg}=workshop(home,"demo");
+    const room=roomView({v:2,seat:"sofa",activity:"read",fish:"away",phase:"solo",doing:"cook",
+      actions:["nod","break_activity"],awareness:{activity:"working",near:"near",recent:["near","read"]}})!;
+    const host={createSession:async()=>({sessionId:"local"}),run:async (sessionId:string)=>({sessionId,queued:false}),
+      sessionResult:async()=>({status:"completed" as const,text:"",error:null})};
+    for(const state of ["offline","paused","starting","online","unmanaged"] as const) {
+      const actors={...runtime.actors,status:()=>({state})};
+      await sendPersonaChatMessage("demo","hi",host,globalCfg.personasDir,{runtime:{...runtime,actors},globalCfg,
+        room,viewChannel:{turn:"one",channel:{},report:()=>{throw Error("no camera grant")}}});
+      expect(lens).toHaveBeenCalledTimes(state==="unmanaged"?1:0);
+    }
+    expect(await lens.mock.results[0]!.value).toBeUndefined();
+  } finally {lens.mockRestore();vi.unstubAllEnvs();rmSync(home,{recursive:true,force:true});}
+});
+
+it("commits a live actor choice once, shares it with the next turn, respects revocation", async () => {
+  const home=mkdtempSync(join(tmpdir(),"ema-t-"));
+  vi.stubEnv("HOME",home);
+  vi.stubEnv("USERPROFILE",home);
+  let actor: Awaited<ReturnType<typeof startActor>> | undefined;
+  try {
+    const {actions,globalCfg,runtime}=workshop(home,"offline");
+    const personas=globalCfg.personasDir, dir=join(personas,"offline");
+    const state=join(home,"state"), spaces=join(home,"spaces"), key=actorDigest(dir);
+    const space=join(spaces,key), grant=join(space,"grant.json");
+    mkdirSync(state,{mode:0o700});
+    mkdirSync(space,{mode:0o700,recursive:true});
+    writeFileSync(grant,JSON.stringify({v:1,key,source:actorDigest(state),actor:"offline",
+      space:"studio:chat",project:"default_project"}),{mode:0o600});
+    const binding=()=>actorBinding(dir,"default_project","studio:chat",spaces);
+    actor=await startActor(state,binding()!,async()=>{throw Error("unexpected observation")},
+      ()=>!!binding(),()=>{},reason=>{throw Error(reason)},openScene,null,now=>now+600);
+    const port=()=>binding()?actor:undefined;
+    const actors={actions,port,ownsClock:()=>true,space:()=>spaces,status:()=>({state:"online" as const})};
     const snapshot=()=>JSON.parse(readFileSync(join(state,"resume.json"),"utf8"));
     const before=snapshot();
     const prompts:string[]=[];
@@ -166,10 +180,10 @@ it.skipIf(process.platform !== "linux")("commits a real text choice once, shares
       },
       sessionResult:async()=>({status:"completed" as const,text:prompts.length===2 ? response : "没有说出口。",error:null}),
     };
-    const send=()=>sendPersonaChatMessage("offline","我想听听你在做什么",host,personas,{runtime,globalCfg});
+    const send=()=>sendPersonaChatMessage("offline","我想听听你在做什么",host,personas,{runtime:{...runtime,actors},globalCfg});
     expect((await send()).reply.worldReceipt).toBeUndefined();
     expect(prompts[0]).toMatch(/^choice: [\w-]+ 泡茶$/m);
-    expect(prompts[0]).not.toContain("Never copy this.");
+    expect(prompts[0]).not.toContain(actorDigest(state));
     expect(snapshot().dwelling.current).toBeNull();
     response='<Action intent="brew">不执行。</Action>';
     const silent=await send();
@@ -188,16 +202,15 @@ it.skipIf(process.platform !== "linux")("commits a real text choice once, shares
     expect(prompts[3]).toContain("当前活动：泡茶");
     expect(prompts[3]).toContain("开始了，不代表完成");
     expect(snapshot().worldState.receipts).toHaveLength(1);
-    const pending=await openTextWorld(dir,"default_project","last");
+    const pending=await openTextWorld(dir,"default_project","last",port);
     expect(pending?.frame.offers.map(k=>k.id)).toEqual(["break_activity"]);
     unlinkSync(grant);
     expect((await pending?.choose("break_activity"))?.reason).toBe("permission");
     expect(snapshot().dwelling.current.id).toBe("brew");
-    expect(await openTextWorld(dir,"default_project","again")).toBeUndefined();
+    expect(await openTextWorld(dir,"default_project","again",port)).toBeUndefined();
     expect(prompts).toHaveLength(4);
   } finally {
-    proc.kill();
-    await exit;
+    await actor?.close();
     vi.unstubAllEnvs();
     rmSync(home,{recursive:true,force:true});
   }

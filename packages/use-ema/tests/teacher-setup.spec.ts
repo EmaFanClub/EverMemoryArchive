@@ -782,13 +782,14 @@ it("runs the published actor from Teacher without a room, resumes once and respe
       state: "online", nextAt: saved.next, attention: "ready",
     }), { timeout: 4000 });
     const role = join(cfg().personasDir, id);
-    const turn = assembleActorTurn(role, caller.projectId, "message", Date.now(), { root: host.space(id) });
-    expect(turn?.context).toContain("desk");
-    const offline = assembleActorTurn(role, caller.projectId, "message", Date.now(),
-      { root: host.space(id), offline: true });
-    expect(offline?.context).not.toContain('"current":');
+    const turn = () => assembleActorTurn(role, caller.projectId, "message", Date.now(),
+      { root: host.space(id), snapshot: host.snapshot });
+    expect(turn()?.context).toContain("desk");
     expect(snapshot().habitat).toEqual(saved.habitat);
     expect((await call("actor", id, { pause: true, confirm: true })).actor.state).toBe("paused");
+    const paused = turn();
+    expect(paused?.context).not.toContain('"current":');
+    expect(paused?.context).toContain("+move");
     await host.dispose();
     host = offlineHost();
     actor = host;

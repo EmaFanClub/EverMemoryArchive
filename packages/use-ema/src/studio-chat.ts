@@ -125,12 +125,10 @@ export async function sendPersonaChatMessage(
     const { charName, chat, directory, projectId:project } = ctx;
     const nowMs = Date.now();
     const installed = ctx.installation();
-    const managed = installed?.managed;
     const actor = installed && assembleActorTurn(directory, project, "message", nowMs, { ...installed, log:chat, audience:route });
     // A missing or rejected scene must not fall back to the private text tools.
     const isText = actor && !fromRoom && !options?.viewChannel;
-    const textTurn = isText ? await openTextWorld(directory, project, input.id,
-      managed ? () => actors?.port(safeId) : undefined) : undefined;
+    const textTurn = isText ? await openTextWorld(directory, project, input.id, () => actors?.port(safeId)) : undefined;
     const previous = textTurn && chat.messages.filter(m => m.world === route.world && m.channel === route.channel).at(-1);
     const receipt = previous?.role === "companion" && previous.speaker === safeId ? previous.worldReceipt : undefined;
     const priorAction = textTurn && receipt && receipt.world === textTurn.frame.world
@@ -150,8 +148,9 @@ export async function sendPersonaChatMessage(
       {id:input.id,at:input.timestamp,sender:input.sender.id,content:input.content}
     ]}) : undefined;
     const channel=options?.viewChannel;
-    // A managed actor has no standalone camera grant or resident allowance.
-    const lens=!managed&&actor&&channel&&room?.awareness&&
+    // Only a standalone pairing can present its own camera grant and meter.
+    // A paused, offline or revoked managed actor must not borrow them.
+    const lens=channel&&room?.awareness&&actors?.status(safeId).state==="unmanaged"&&
       !["sleep","shower","wash"].includes(room.doing??"")&&
       !["sleep","shower","wash"].includes(room.activity)
       ? await privateLens({channel:channel.channel,actorId:safeId,turn:channel.turn,project,directory}) : undefined;
@@ -172,7 +171,7 @@ export async function sendPersonaChatMessage(
       ...(room ? roomChoices(room, () => motion, selectMotion) : []),
       ...(textTurn?.frame.offers.map(({id, label}) => ({ label, run: () => textTurn.choose(id) })) ?? []),
     ];
-    const observation = incomingPrompt + addressCue(ctx.protagonistName) + (actor ? [
+    const observation = incomingPrompt + addressCue(ctx.protagonistName) + (actor || lens ? [
       isText && !textTurn ? "\n本轮暂时没有实时世界回执。旧经历仅供回忆，不据此声称正在执行或已做成新的行动。可以正常聊天。" : "",
       priorAction, sharedHint(shared,"private"),
       lens ? "\n" + dialogueSightHint(lens) : room ? "\n这轮只有现场线索，没有实时画面。不要据此推断自己永远不能看。" : "",

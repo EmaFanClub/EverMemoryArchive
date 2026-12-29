@@ -34,7 +34,7 @@ World 有独立的事件循环。适配器执行同步操作时，Penguin 仍能
 
 每条回复最多提议一项修改。Penguin 的 A2UI 表单只选编辑器、[预填相应字段](../../packages/use-ema/studio/teacher-proposal.ts#L11)，由你保存。密钥亲自填写，恢复备份时自己选文件。重置会话还须核对影响并确认。
 
-「姐姐」是伙伴对你的称呼，不是伙伴的名字。工坊和 Room 私聊会把它作为[可用的称呼](../../packages/use-ema/tests/actor-observation.spec.ts#L1886)提示给伙伴；外部来信须是[已绑定的联系人在双人交谈中对伙伴说的话](../../packages/use-ema/src/services/inbox-receipts.ts#L44)。它不改历史署名，也不强制伙伴说出口。
+「姐姐」是伙伴对你的称呼，不是伙伴的名字。工坊和 Room 私聊会把它作为[可用的称呼](../../packages/use-ema/tests/actor-observation.spec.ts#L1891)提示给伙伴；外部来信须是[已绑定的联系人在双人交谈中对伙伴说的话](../../packages/use-ema/src/services/inbox-receipts.ts#L44)。它不改历史署名，也不强制伙伴说出口。
 
 **老师 Ema 使用独立的 Penguin 管理会话。** 给她的消息不触发伙伴回合，也不写进伙伴记忆。插件加载时，[`teacherCommand`](../../packages/use-ema/src/services/teacher-setup.ts) 注册管理命令。[`getTeacherSession`](../../packages/use-ema/studio/teacher-session.ts) 查找当前管理员在默认项目、默认 Agent 下关联的会话，找不到就等发送时再建。[`sendTeacherMessage`](../../packages/use-ema/studio/teacher-session.ts) 提交技能选择和用户原文，工作台 SDK 的 [`followSession`](../../packages/use-ema/studio/teacher.ts#L105) 恢复最近记录并接收回复。
 
@@ -61,7 +61,7 @@ World 有独立的事件循环。适配器执行同步操作时，Penguin 仍能
 | --- | --- |
 | [`ema world ls`](../../packages/ema/src/cli/world-commands.ts#L360) → `/world/routes` | 路由归属。标为 `UseEma` 的路由在宿主执行，未匹配的请求经 [`worldFetch`](../../packages/use-ema/src/world-http.ts) 转交 World。没有公开路由的适配器也能挂载 |
 | 工坊 [`GET /world-config`](../../packages/use-ema/src/routes/world-budget.ts#L124) | `server.activeWorlds` 来自宿主当前持有的适配器清单。外部连接另看实时状态，例如 QQ 网关就绪时 `live.qqbot.gatewayState` 为 `ready` |
-| [`ActorHost.status`](../../packages/use-ema/src/services/actor-host.ts#L125) | 指定角色未托管、暂停、启动中、在线或离线。工坊的 `/health` 只反映插件自身的状态 |
+| [`ActorHost.status`](../../packages/use-ema/src/services/actor-host.ts#L140) | 指定角色未托管、暂停、启动中、在线或离线。工坊的 `/health` 只反映插件自身的状态 |
 
 **配置和连接分开确认。** 写入配置后若连接失败，工坊会记录[「QQ 配置已保存，网关未连接」](../../packages/use-ema/src/services/studio-changes.ts#L86)。用[同一请求编号重交相同内容](../../packages/use-ema/src/services/studio-receipts.ts#L99)只返回已有回执，不重写配置或重连。
 
@@ -76,7 +76,7 @@ World 有独立的事件循环。适配器执行同步操作时，Penguin 仍能
 - **随命令返回。** 访客调亮灯，[HD0](../../packages/ema/runtime/hd0/world.mjs#L18) 在同一次响应中返回操作结果 `value` 和现场帧 `frame`。
 - **由现场推送。** 角色调暗灯，命令先返回 `started`。到期时 [HD0 的计时器](../../packages/ema/runtime/hd0/world.mjs#L76) 经 `HostCalls.physical` 推送完成事件。若下一条命令先发现动作完成，也能随命令带回事件。
 
-[`ActorRuntime.receive`](../../packages/ema/runtime/actor/service.mjs#L138) 按动作名称、开始时间和记录编号把事件交给[对应的动作](../../packages/ema/runtime/actor/service.mjs#L156)。[轨迹库暂时不可写](../../packages/ema/runtime/tests/memory-receipts.check.mjs#L251)时，角色仍能得知结果。现场变了，下一步须用新选项。见[感知](perception.md)和[运行中断与恢复](resources.md#运行中断与恢复)。
+[`ActorRuntime.receive`](../../packages/ema/runtime/actor/service.mjs#L145) 按动作名称、开始时间和记录编号把事件交给[对应的动作](../../packages/ema/runtime/actor/service.mjs#L163)。[轨迹库暂时不可写](../../packages/ema/runtime/tests/memory-receipts.check.mjs#L246)时，角色仍能得知结果。现场变了，下一步须用新选项。见[感知](perception.md)和[运行中断与恢复](resources.md#运行中断与恢复)。
 
 ## 打开与关闭房间
 

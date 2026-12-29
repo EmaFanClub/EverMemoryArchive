@@ -8,13 +8,19 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { actorDigest, actorFrame, type ActorBinding, ContextPerception, sharedRoute } from "@prism-shadow/EverMemoryArchive";
 import { HD0World } from "../../ema/runtime/hd0/world.mjs";
 import { openScene } from "./hd0.js";
-import { startActor } from "../../ema/runtime/actor/managed.mjs";
+import { readEpisodes, startActor, type ActorPort } from "../../ema/runtime/actor/managed.mjs";
 
 const now = 1800000000;
 let home: string, binding: ActorBinding;
 let stop: (() => Promise<void>) | undefined;
 const file = () => join(home, "resume.json");
 const read = () => JSON.parse(readFileSync(file(), "utf8"));
+function frame(port?: ActorPort) {
+  const at = Date.now();
+  return actorFrame(binding, at, undefined, undefined, undefined, {
+    recorded: readEpisodes(home, binding, at), body: port?.body(),
+  });
+}
 const decision = vi.fn(async (v:any) => {
   if(v.offers.some((o:any)=>o.id==="brew")) {
     expect(await v.act("brew")).toMatchObject({stage:"started"});
@@ -70,16 +76,17 @@ it("ends the lease once after restart; a heartbeat is neither a decision nor a r
   await boot();
   await vi.advanceTimersByTimeAsync(6000);
   expect(read().dwelling.current.id).toBe("brew");
-  expect(actorFrame(binding).recorded).toBeUndefined();
+  expect(frame().recorded).toBeUndefined();
   await stop!();
   await boot();
   await vi.advanceTimersByTimeAsync(47000);
   expect(read().dwelling.cups).toEqual([0, 150]);
   await stop!();
-  await boot();
+  const resumed = await boot();
   await vi.advanceTimersByTimeAsync(11000);
-  expect(actorFrame(binding).recorded?.events.map(e => e.action)).toEqual(["brew"]);
-  expect(actorFrame(binding).current?.place).toBe("table");
+  const current = frame(resumed);
+  expect(current.recorded?.events.map(e => e.action)).toEqual(["brew"]);
+  expect(current.current?.place).toBe("table");
   expect(decision).toHaveBeenCalledTimes(1);
   expect(read().next).toBe(now + 65);
   await vi.advanceTimersByTimeAsync(2000);
@@ -97,7 +104,8 @@ it("does not reuse a receipt id from a previously managed writer or reset a miss
   world.dwelling.current = job;
   writeFileSync(file(), JSON.stringify({ ...world, next: now + 900, pending: false, activity: "resting",
     history: [], errors: 0 }));
-  writeFileSync(join(home, "continuous-life.json"), JSON.stringify({ v: 1, actor: "iris", space: binding.space,
+  const legacy = join(home, "continuous-life.json");
+  writeFileSync(legacy, JSON.stringify({ v: 1, actor: "iris", space: binding.space,
     source: binding.source, asOf: now * 1000, truncated: false, events: [
       { id: "life:2", world: "life", startedAt: (now - 100) * 1000, at: (now - 90) * 1000,
         action: "move", outcome: "completed", participant: "self" },
@@ -105,9 +113,12 @@ it("does not reuse a receipt id from a previously managed writer or reset a miss
   await boot();
   await stop!();
   stop = undefined;
+  rmSync(legacy, {force:true});
+  const receipts = () => frame().recorded?.events.map(e => e.id);
+  expect(receipts()).toEqual(["life:2", "hd0:3"]);
   unlinkSync(file());
   await expect(boot()).rejects.toThrow("storage");
-  expect(actorFrame(binding).recorded?.events.map(e => e.id)).toEqual(["life:2", "hd0:3"]);
+  expect(receipts()).toEqual(["life:2", "hd0:3"]);
   expect(decision).not.toHaveBeenCalled();
 });
 
@@ -129,7 +140,7 @@ it("rejects a late answer even after a new owner takes over; an interrupted turn
   await vi.advanceTimersByTimeAsync(299000);
   expect(decision).not.toHaveBeenCalled();
   expect(read().dwelling.current).toBeNull();
-  expect(actorFrame(binding).recorded).toBeUndefined();
+  expect(frame().recorded).toBeUndefined();
   expect(read().next).toBe(now + 305);
 });
 
@@ -261,7 +272,7 @@ it.each([
   expect(read().errors).toBe(0);
   await vi.advanceTimersByTimeAsync(48000);
   expect(read().dwelling.cups).toEqual([0, 150]);
-  expect(actorFrame(binding).recorded?.events.map(e => e.action)).toEqual(lost ? ["brew"] : ["move", "brew"]);
+  expect(frame().recorded?.events.map(e => e.action)).toEqual(lost ? ["brew"] : ["move", "brew"]);
   expect(decide).toHaveBeenCalledOnce();
   expect(stages).toEqual(["started"]);
 });

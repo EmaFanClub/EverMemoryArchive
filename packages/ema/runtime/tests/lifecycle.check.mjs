@@ -153,7 +153,6 @@ async function projecting(t,options) {
 test("a sleeping resident keeps the remote Room live without sampling the World or waking the model",async t=>{
   let active=true, failure;
   const {l,clock,send,tick}=await projecting(t,{active:()=>active});
-  const publish=t.mock.method(l,"publish",time=>{l.projected=time;});
   begin(l.body,"sleep",now,600);
   const alarm=l.next,meter=l.energy.meter(now);
   l.advance_world(now,0);
@@ -163,7 +162,6 @@ test("a sleeping resident keeps the remote Room live without sampling the World 
     tick();
     assert.equal(read(l.out).at,clock());
   }
-  assert.equal(publish.mock.callCount(),2);
   active=false;
   tick();
   assert.equal(failure,"invalid_binding");

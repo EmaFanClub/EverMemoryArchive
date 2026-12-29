@@ -1,4 +1,6 @@
-import type {ActorBinding, ActorEvent, WorldObjectRef} from "@prism-shadow/EverMemoryArchive";
+import type {ActorBinding, ActorEvent, ActorFrame, WorldObjectRef} from "@prism-shadow/EverMemoryArchive";
+
+export function readEpisodes(home:string,binding:ActorBinding,nowMs:number):ActorFrame["recorded"];
 
 export type ContactTarget = {world:string; channel:string; outgoing:boolean};
 export type ActionReceipt = {stage:string;id?:string;reason?:string};
@@ -21,7 +23,8 @@ export type ActorPort = {
   input(ref:string, stage:string):void;
   notice(world:string, valid:()=>boolean):()=>void;
   world(request:object):Promise<{ok?:unknown;reason?:unknown;device?:unknown;delay?:unknown;frame?:unknown;stage?:unknown;id?:unknown}>;
-  refresh():void;
+  body():unknown;
+  glance(token:string,phase:"begin"|"posted"|"end"):boolean;
   room(packet:object):Promise<unknown>;
   watch(listener:(frame:object|null)=>void):()=>void;
 };

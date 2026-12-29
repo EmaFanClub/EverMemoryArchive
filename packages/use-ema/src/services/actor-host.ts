@@ -1,10 +1,11 @@
 import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { homedir } from "node:os";
+import { isDeepStrictEqual } from "node:util";
 import { parse } from "smol-toml";
 import { actorBinding, actorDigest, computeNextOrganicWakeDelayMs, loadEmaGlobalConfig, DEFAULT_PENGUIN_PROJECT_ID as project,
-  type EmaGlobalConfig } from "@prism-shadow/EverMemoryArchive";
-import { startActor, type ActorPort, type WorldObservation } from "../../../ema/runtime/actor/managed.mjs";
+  type ActorBinding, type EmaGlobalConfig } from "@prism-shadow/EverMemoryArchive";
+import { readEpisodes, startActor, type ActorPort, type WorldObservation } from "../../../ema/runtime/actor/managed.mjs";
 import { leisureMeter, pricedModel } from "./budget-ledger.js";
 import { MemoryReaders } from "./memory-reader.js";
 import { activitySettings } from "./companion-lifecycle.js";
@@ -25,7 +26,7 @@ export type ActorStatus = {
   nextAt?: number;
 };
 export type { ActorPort };
-export type Actors = Pick<ActorHost,"status"|"space"|"port"|"ownsClock"> & Partial<Pick<ActorHost,"actions"|"readers"|"setEnabled">>;
+export type Actors = Pick<ActorHost,"status"|"space"|"port"|"ownsClock"> & Partial<Pick<ActorHost,"actions"|"readers"|"setEnabled"|"snapshot">>;
 type Owner = { instance:string; enabled:boolean; resident?:string };
 type Worker = { port:ActorPort; active(verified?:{ record:Owner; home:string }):boolean; stop(reason?: string): Promise<void> };
 type ActorSlot = { report: ActorStatus; transition?: Promise<void>; worker?: Worker };
@@ -36,6 +37,9 @@ function residentFile(path:string) {
   if (!stat?.isFile() || stat.nlink !== 1 || (process.getuid && stat.uid !== process.getuid()))
     throw Error("invalid_binding");
   return path;
+}
+function residentSource(home: string, source: string) {
+  if (json(residentFile(join(home, "resume.json"))).source !== source) throw Error("invalid_binding");
 }
 const directory = (path: string) => {
   mkdirSync(path, { recursive: true, mode: 0o700 });
@@ -122,6 +126,17 @@ export class ActorHost {
     } catch { return undefined; }
   }
 
+  // Pausing closes the writer, not access to the actor's own committed history.
+  readonly snapshot = (binding: ActorBinding, now: number) => {
+    try {
+      const { home, grant, record } = this.binding(binding.persona);
+      if (!isDeepStrictEqual(grant, binding)) return;
+      const port = this.port(binding.persona);
+      if (record.resident && !port) residentSource(home, grant.source);
+      return { recorded: readEpisodes(home, grant, now), body: port?.body() };
+    } catch { return undefined; }
+  };
+
   status(id: string): ActorStatus {
     try {
       if (!existsSync(this.paths(id).file)) return { state: "unmanaged" };
@@ -193,7 +208,7 @@ export class ActorHost {
       if (worker?.active(binding)) return;
       // A disconnected scene still owns the writer until its Room drains.
       if (worker) await worker.stop();
-      const { record: initial, home, spaces, role, grant, dir } = binding;
+      const { record: initial, home, role, grant, dir } = binding;
       if (!initial.enabled || this.closed) return;
       slot.report = { state: "starting" };
       const abort = new AbortController();
@@ -209,7 +224,7 @@ export class ActorHost {
       if (!active()) throw Error("invalid_binding");
       if (initial.resident) {
         residentFile(join(home, "writer.sqlite"));
-        if (json(residentFile(join(home, "resume.json"))).source !== grant.source) throw Error("invalid_binding");
+        residentSource(home, grant.source);
       }
       // The grant lives beside the owner, not in an imported persona or in a prompt.
       const file = join(dir, "outside-grant.json");
@@ -230,7 +245,7 @@ export class ActorHost {
         const cfg = loadEmaGlobalConfig(this.cfg.configPath);
         if (cfg.personasDir !== this.cfg.personasDir) throw Error("invalid_binding");
         const meter = await leisureMeter(this.dataRoot,cfg,id);
-        return runObservation({role,root:spaces,dataRoot:this.dataRoot,configPath:cfg.configPath,
+        return runObservation({role,dataRoot:this.dataRoot,configPath:cfg.configPath,
           actors:this,signal:abort.signal,...meter}, view);
       };
       const idleUntil = (now:number) => {

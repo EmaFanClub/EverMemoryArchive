@@ -266,9 +266,9 @@ export async function runForeground(ctx: ActorContext, view: Observation,
 }
 
 export type ObservationOwner = {
-  role:string; root:string; dataRoot:string; configPath:string; signal:AbortSignal;
+  role:string; dataRoot:string; configPath:string; signal:AbortSignal;
   model:{provider:string; model_id:string};
-  actors?:Actors;
+  actors:Actors;
   reserve():void;
   settle(metrics:PersistentSessionResponse["metrics"]):void;
 };
@@ -276,7 +276,7 @@ export type ObservationOwner = {
 // No parallel conversation, parser or action executor. Whether someone spoke
 // or a change caught her attention, the same actor owns the foreground.
 export function runObservation(owner:ObservationOwner, observation:WorldObservation) {
-  const {role, dataRoot, configPath, model, root}=owner;
+  const {role, dataRoot, configPath, model}=owner;
   const id=basename(role), dir=dirname(role);
   const {signal}=owner;
   const check=(cfg:EmaGlobalConfig)=>{
@@ -293,12 +293,12 @@ export function runObservation(owner:ObservationOwner, observation:WorldObservat
     const cfg=loadEmaGlobalConfig(configPath);
     check(cfg);
     const ctx=await resolveActorContext(id,dir,{
-      runtime:{dataRoot,actors:owner.actors},globalCfg:cfg,projectId:DEFAULT_PENGUIN_PROJECT_ID,registered:true,actorRoot:root,
+      runtime:{dataRoot,actors:owner.actors},globalCfg:cfg,projectId:DEFAULT_PENGUIN_PROJECT_ID,registered:true,
       provider:model.provider,modelId:model.model_id,
     });
     const {event,contact,facts,recipient}=observation;
     const installed=ctx.installation();
-    const actor=installed && assembleActorTurn(role,ctx.projectId,event,Date.now(),{root,offline:installed.offline,log:ctx.chat});
+    const actor=installed && assembleActorTurn(role,ctx.projectId,event,Date.now(),{...installed,log:ctx.chat});
     if (!actor?.valid()) throw Error("invalid_binding");
     const peer=recipient?.current();
     if (recipient && !peer) throw Error("stale");

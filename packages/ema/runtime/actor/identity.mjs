@@ -1,8 +1,9 @@
 // Provisioned beside the installed entry, never derived from a request.
 import { homedir } from "node:os";
 import { lstatSync, readFileSync, realpathSync } from "node:fs";
-import { basename, dirname, join } from "node:path";
-import { read, owned, record, key } from "../io.mjs";
+import { basename, join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
+import { digest, read, owned, record, key } from "../io.mjs";
 
 export const ROOT = homedir();
 // Only old paired readers have a machine-local identity. Importing the
@@ -37,15 +38,30 @@ export function stateHome() {
   return home;
 }
 
-export function permitted([path,binding],request,now) {
-  const grant=join(dirname(path),"shared-access.json");
+// Resolve a paired directory only from the installed identity, never a request.
+export function privateGrant(home,root=ROOT,{state,persona}=installation()) {
+  try {
+    root=typeof root==="string"?root:root?.root??ROOT;
+    if (home!==join(root,state) || realpathSync.native(home)!==home) return null;
+    const actor=join(root,persona), key=digest(actor);
+    const dir=join(root,".local/share/ema/actor-spaces",key), grant=join(dir,"grant.json");
+    if (!lstatSync(actor).isDirectory() || realpathSync.native(actor)!==actor ||
+        realpathSync.native(dir)!==dir || !owned(dir,true) || !owned(grant)) return null;
+    const binding={v:1,actor:basename(actor),space:"studio:chat",source:digest(home)};
+    if (isDeepStrictEqual(read(grant),{...binding,project:"default_project",key})) return [dir,binding];
+  } catch { /* A malformed or missing grant authorizes nothing. */ }
+  return null;
+}
+
+export function permitted([dir,binding],request,now) {
+  const grant=join(dir,"shared-access.json");
   if (!record(request)) return false;
   if (process.platform==="win32") {
     const s=lstatSync(grant,{throwIfNoEntry:false});
     if (!s?.isFile() || s.nlink!==1 || s.size>8192) return false;
   } else if (!owned(grant)) return false;
   const g=read(grant);
-  return record(g) && Object.keys(binding).every(k=>g[k]===binding[k]) && g.key===basename(dirname(path)) &&
+  return record(g) && Object.keys(binding).every(k=>g[k]===binding[k]) && g.key===basename(dir) &&
     g.project==="default_project" && key(g.route) && g.route===request.route &&
     Number.isSafeInteger(g.since) && g.since>0 && g.since<=now && request.since===g.since;
 }

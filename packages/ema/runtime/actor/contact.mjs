@@ -3,7 +3,7 @@ import { hd0Labels, hd0ContactFields, hd0PresenceCue, hd0Nearby as nearby } from
 import { exact, record, reject } from "../io.mjs";
 import { hd0CallDuringBackoff } from "../../src/worlds/hd0-view.ts";
 import { responses } from "../hd0/dwelling.mjs";
-import { LOCAL, continuity, number, reflection } from "./memory.mjs";
+import { LOCAL, number, reflection } from "./memory.mjs";
 
 export const LEASE = 25, COOLDOWN = 45, VISIT_GAP = 15*60;
 
@@ -143,7 +143,11 @@ export class Contact {
       this.effect = null;
     }
     if (!j.safe(j.shown,key,now,spoken ? "displayed" : "shown")) return reject("unconfirmed");
-    if (spoken) continuity.publish(l,now,proof.remark);
+    if (spoken) {
+      l.displayed.push({at:Math.trunc(now*1000),text:proof.remark});
+      if (l.displayed.length>4) l.displayed.shift();
+      l.persist();
+    }
     return {ok:true};
   }
 

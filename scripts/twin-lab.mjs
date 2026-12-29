@@ -2,7 +2,7 @@
 // credential, evaluator, session or production store here. The driver supplies
 // ONE stateless actor call per observation, never the teacher's interpretation.
 import {actorProjection} from "../packages/ema/dist/cognition/actor-turn.js";
-import {readEpisodeFeed} from "../packages/ema/dist/cognition/continuous-memory.js";
+import {prepareEpisodes} from "../packages/ema/dist/cognition/continuous-memory.js";
 
 const grant={actor:"guest",space:"private",source:"fixture"};
 export function newborn(identity){
@@ -24,7 +24,7 @@ export function observe(actor,world){
   const {at,scene,actions}=world;
   if(!Number.isSafeInteger(at)||at<=actor.at)throw Error("non-monotone fixture clock");
   const options=Object.keys(actions);
-  const recorded=readEpisodeFeed({...grant,v:1,asOf:at,truncated:false,events:actor.receipts},grant,at);
+  const recorded=prepareEpisodes(actor.receipts.toReversed(),grant,at);
   const experience=[...actor.observations,...actor.speech].sort((a,b)=>a.at-b.at);
   const context=actorProjection({actor:grant.actor,space:grant.space,dialogue:[],scenes:[],
     experience,recorded},"clock");

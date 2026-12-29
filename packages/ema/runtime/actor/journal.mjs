@@ -1,6 +1,7 @@
 // A transcript of typed effects, never an input to a decision. One attempt has
 // one row, even when a lease, device or renderer confirms it much later.
 import {planEvidence} from "../../src/action-plan.ts";
+import {CONTINUOUS_WINDOW_MS} from "../../src/cognition/continuous-memory.ts";
 import {chmodSync, closeSync, lstatSync, openSync} from "node:fs";
 import {join} from "node:path";
 import {DatabaseSync} from "node:sqlite";
@@ -100,19 +101,28 @@ export function witnessKey({ticket,at,action,status}){
   return ticket??`legacy:${at}:${action}:${status}`;
 }
 
-// Read the same Room evidence for recent experience and long review. Paired
-// archives from before the broker have rounds but no plan_receipts table.
-export function* witnesses(db,after,now,limit=-1,internal=false){
-  if(!db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='plan_receipts'").get())return;
+// A read-only archive may predate either the broker or its ticket column.
+const legacyKey="'legacy:'||at||':'||action||':'||status";
+function receiptKey(db){
+  const columns=db.prepare("PRAGMA table_info(plan_receipts)").all();
+  if(columns.length)return columns.some(c=>c.name==="ticket")?"ticket":legacyKey;
+}
+
+function witness({at,action,status,phase,cause},ticket){
+  const detail=phase==null?undefined:{phase,...(cause==null?{}:{cause})};
+  const row={at,action,status,detail};
+  if(ticket!==undefined&&ticket!==witnessKey(row))row.ticket=ticket;
+  return roomReceipt(row);
+}
+
+export function* witnesses(db,after,now,limit=-1){
+  if(!receiptKey(db))return;
   const rows=db.prepare(`SELECT * FROM plan_receipts
     WHERE at>? AND at<=? ORDER BY at DESC,rowid DESC LIMIT ?`);
-  for(const {ticket,at,action,status,phase,cause} of rows.iterate(after,now,limit)){
-    const detail=phase==null?undefined:{phase,...(cause==null?{}:{cause})};
-    const row={at,action,status,detail};
-    if(ticket!==undefined&&ticket!==witnessKey(row))row.ticket=ticket;
-    const fact=roomReceipt(row);
+  for(const row of rows.iterate(after,now,limit)){
+    const fact=witness(row,row.ticket);
     if(!fact)continue;
-    if(!internal)delete fact.ticket;
+    delete fact.ticket;
     yield fact;
   }
 }
@@ -167,9 +177,7 @@ function legacyExecution(p,action,status){
 
 // One read boundary for the Room, recent experience and long review. A
 // missing acknowledgement in a new row is never reconstructed from a plan.
-export function readRound({id,started:start,status,packet},now){
-  const row={...JSON.parse(packet),id,start,status};
-  if(row.turn===null)row.turn=id; // The first insert allocates its own id.
+function verifiedExecution(row,start,status,now){
   const action=one(row.plan?.action,ACTIONS);
   let receipt;
   if(action && action!=="attention" && number(start) && start<=now){
@@ -177,9 +185,68 @@ export function readRound({id,started:start,status,packet},now){
     else if(!Object.hasOwn(row,"turn") && number(row.end)>=start && row.end<=now)
       receipt=legacyExecution(row,action,status);
   }
-  if(receipt && (receipt.at??receipt.start)<=now)row.execution=receipt;
+  if(receipt && (receipt.at??receipt.start)<=now)return receipt;
+}
+
+export function readRound({id,started:start,status,packet},now){
+  const row={...JSON.parse(packet),id,start,status};
+  if(row.turn===null)row.turn=id; // The first insert allocates its own id.
+  const receipt=verifiedExecution(row,start,status,now);
+  if(receipt)row.execution=receipt;
   else delete row.execution;
   return row;
+}
+
+// Only the original, grant-checked Life import may fill a reserved old id.
+const instant=["move","rest","take_book","put_book","turn_page","begin_reading","begin_rest"];
+function lifeReceipt(raw){
+  if(!record(raw))return;
+  const {id,world,startedAt,at,action,outcome,participant}=raw;
+  if(world!=="life"||typeof id!=="string"||!/^life:[1-9]\d{0,13}$/.test(id)||participant!=="self"||
+    !number(startedAt)||!number(at)||startedAt>at||startedAt%1000||at%1000)return;
+  if(one(action,instant)){
+    if(outcome!=="completed")return;
+  }else if(typeof action!=="string"||!Object.hasOwn(hd0Durations,action)||
+    !one(outcome,["completed","cancelled"])||at-startedAt>hd0Durations[action]*1000||
+    (outcome==="completed"&&at===startedAt))return;
+  return {id,world,startedAt,at,action,outcome,participant};
+}
+
+// A timed action can finish well after the decision. Index that actual time,
+// not its planned end. Older read-only journals still have the start index.
+const terminal=`CASE WHEN json_valid(packet) THEN CASE
+  WHEN status='archived' THEN json_extract(packet,'$.at')/1000
+  WHEN json_type(packet,'$.execution') IS NOT NULL THEN json_extract(packet,'$.execution.at')
+  WHEN json_type(packet,'$.turn') IS NULL THEN json_extract(packet,'$.end') END END`;
+
+export function* recent(db,now){
+  const after=now-CONTINUOUS_WINDOW_MS/1000;
+  const key=receiptKey(db);
+  // One snapshot, newest outcomes first. Text Room keys precede numeric
+  // round ids on ties. Stop both index scans as soon as the reader has enough.
+  const rows=db.prepare(`SELECT id,started,status,${terminal} AS at,packet,
+    NULL AS action,NULL AS phase,NULL AS cause
+    FROM rounds WHERE at>$after AND at<=$now AND started>$since AND started<=$now
+    ${key?`UNION ALL SELECT ${key},NULL,status,at,NULL,action,phase,cause
+      FROM plan_receipts WHERE at>$after AND at<=$now`:""}
+    ORDER BY at DESC,id DESC`);
+  for(const row of rows.iterate({after,now,since:after-13*3600})){
+    try {
+      if(row.action!==null){
+        const room=witness(row,row.id);
+        if(room)yield {room};
+        continue;
+      }
+      const packet=JSON.parse(row.packet);
+      if(row.status==="archived"){
+        const life=lifeReceipt(packet);
+        if(life?.id==="life:"+row.id)yield {life};
+      }else{
+        const execution=verifiedExecution(packet,row.started,row.status,now);
+        if(execution?.at!=null)yield {round:{id:row.id,execution,before:{activity:packet.before?.activity}}};
+      }
+    } catch { /* Ignore individual corrupt legacy packets. */ }
+  }
 }
 
 // All late evidence applies only to the intended committed row. Never append
@@ -187,7 +254,7 @@ export function readRound({id,started:start,status,packet},now){
 function update(j,key,edit,cutoff=-1){
   if(!number(key))return false;
   return write(j,db=>{
-    const row=db.prepare("SELECT status,packet FROM rounds WHERE id=? AND status!='running' AND started>?").get(key,cutoff);
+    const row=db.prepare("SELECT status,packet FROM rounds WHERE id=? AND status NOT IN ('running','archived') AND started>?").get(key,cutoff);
     if(!row)return false;
     const packet=JSON.parse(row.packet);
     if(!edit(packet,row.status))return false;
@@ -244,12 +311,12 @@ export class Journal {
     if(!regular(this.file))closeSync(openSync(this.file,"wx",0o600));
     chmodSync(this.file,0o600);
     write(this,db=>{
-      const columns=db.prepare("PRAGMA table_info(plan_receipts)").all();
-      const legacy=columns.length&&!columns.some(c=>c.name==="ticket");
+      const legacy=receiptKey(db)===legacyKey;
       if(legacy)db.exec("ALTER TABLE plan_receipts RENAME TO old_plan_receipts");
       db.exec(`CREATE TABLE IF NOT EXISTS rounds(id INTEGER PRIMARY KEY AUTOINCREMENT,
         started INTEGER NOT NULL,status TEXT NOT NULL,packet TEXT NOT NULL);
         CREATE INDEX IF NOT EXISTS cutoff ON rounds(started);
+        CREATE INDEX IF NOT EXISTS terminal ON rounds(${terminal}) WHERE ${terminal} IS NOT NULL;
         CREATE TABLE IF NOT EXISTS plan_receipts(
           at INTEGER NOT NULL,action TEXT NOT NULL,status TEXT NOT NULL,
           phase TEXT,cause TEXT,ticket TEXT PRIMARY KEY NOT NULL);
@@ -257,7 +324,7 @@ export class Journal {
       if(legacy){
         // Match witnessKey for old packets and preserve the same-second tie-breaker.
         db.exec(`INSERT INTO plan_receipts(rowid,at,action,status,phase,cause,ticket)
-          SELECT rowid,at,action,status,phase,cause,'legacy:'||at||':'||action||':'||status
+          SELECT rowid,at,action,status,phase,cause,${legacyKey}
           FROM old_plan_receipts;
           DROP TABLE old_plan_receipts`);
       }
@@ -268,7 +335,7 @@ export class Journal {
   }
 
   // Never reuse a receipt id when importing a pre-unification checkpoint.
-  adopt(high,job) {
+  adopt(high,job,life=[]) {
     write(this,db=>{
       if(job){
         if(!Number.isSafeInteger(job.key) || job.key<=0)throw Error("missing lease key");
@@ -276,6 +343,15 @@ export class Journal {
         const packet={step:"done",end:start,plan:{action},execution:{action,start,until,stage:"started"}};
         db.prepare("INSERT OR IGNORE INTO rounds(id,started,status,packet) VALUES(?,?,'ok',?)")
           .run(job.key,start,JSON.stringify(packet));
+      }
+      if(life.length){
+        const keep=db.prepare("INSERT OR IGNORE INTO rounds(id,started,status,packet) VALUES(?,?,'archived',?)");
+        for(const raw of life){
+          const event=lifeReceipt(raw);
+          if(!event)continue;
+          const id=Number(event.id.slice(5));
+          if(id<=high)keep.run(id,event.startedAt/1000,JSON.stringify(event));
+        }
       }
       db.exec("INSERT INTO sqlite_sequence(name,seq) SELECT 'rounds',0 WHERE NOT EXISTS(SELECT 1 FROM sqlite_sequence WHERE name='rounds')");
       db.prepare("UPDATE sqlite_sequence SET seq=max(seq,?) WHERE name='rounds'").run(high);

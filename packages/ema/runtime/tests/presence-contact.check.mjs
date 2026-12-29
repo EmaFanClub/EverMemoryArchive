@@ -1,13 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { chmodSync, mkdirSync, readFileSync, statSync } from "node:fs";
-import { join } from "node:path";
 import { T, CLIENT, attention, usage, withRoom } from "./presence-fixture.mjs";
-import { installation } from "../actor/identity.mjs";
-import { read, save } from "../io.mjs";
+import { digest, read } from "../io.mjs";
 import { midnight } from "../actor/energy.mjs";
 
-const { actor:ACTOR, persona:PERSONA, state:STATE }=installation();
 const { COOLDOWN, LEASE, company, publicLine } = await import("../actor/contact.mjs");
 const { continuity, TTL } = await import("../actor/memory.mjs");
 
@@ -57,34 +53,25 @@ test("Clock and attention share perception; only typed context reaches the journ
   assert.equal(l.energy.meter(T).calls,1);
 }));
 
-test("Experience projection needs a scoped, private grant; pending lines are not displayed", () => reader(async r => {
-  const root = join(r.l.home,"mock-home"), home = join(root,STATE), actor = join(root,PERSONA);
-  const key = continuity.digest(actor), grant = join(root,".local/share/ema/actor-spaces",key);
-  const shadow = Object.assign(Object.create(Object.getPrototypeOf(r.l)),r.l,{home});
-  for (const path of [home,actor,grant]) mkdirSync(path,{recursive:true,mode:0o700});
-  const publish = (n,spoken) => continuity.publish(shadow,T+n,spoken,root);
-  assert.equal(publish(0),false);
-  const file = join(grant,"grant.json");
-  save(file,{v:1,actor:ACTOR,key,space:"studio:chat",project:"default_project",source:continuity.digest(home)});
-  shadow.memo = {text:"reflection sample",at:T};
-  shadow.view = {...shadow.view,state:{...shadow.view.state,memo:{text:"private-sentinel",at:T}}};
-  shadow.lingering = {x:"private-sentinel"};
-  const reflections = continuity.snapshot(shadow,T*1000).events.filter(e=>e.kind==="reflection");
-  assert.deepEqual(reflections.map(e=>e.text),["reflection sample"]);
-  if (typeof process.getuid !== "function") return assert.equal(publish(0),false);
-  assert.ok(publish(0));
-  const projection = join(grant,"experience.json");
-  assert.ok(!readFileSync(projection,"utf8").includes("displayed"));
-  assert.equal(statSync(projection).mode & 0o077,0);
-  assert.ok(publish(1,"caption") && publish(2));
-  const content = readFileSync(projection,"utf8");
-  assert.equal(content.split("caption").length,2);
-  assert.match(content,/reflection sample/);
-  assert.doesNotMatch(content,/private-sentinel|lines/);
-  assert.ok(publish(86402));
-  assert.deepEqual(read(projection).events,[]);
-  chmodSync(file,0o644);
-  assert.equal(publish(86403),false);
+test("Only displayed captions and the actor's own impression enter the private live view", () => reader(async r => {
+  const {l}=r;
+  l.binding={persona:"fixture",space:"studio:chat",source:digest(l.home)};
+  for(let i=1;i<=5;i++){
+    const text="caption "+i,n=await scheduledGlance(r,text);
+    const out=await r.send(n+2,"near",beside);
+    assert.equal(out.remark,text);
+    assert.ok(!continuity.body(l,r.now).events.some(e=>e.text===text));
+    assert.ok((await r.send(n+3,"spoken",{id:out.id})).ok);
+  }
+  l.memo={text:"reflection sample",at:T};
+  l.view.state.memo={text:"private-sentinel",at:T};
+  l.lingering={x:"private-sentinel"};
+  const body=continuity.body(l,r.now);
+  assert.deepEqual(body.events.filter(e=>e.kind==="reflection").map(e=>e.text),["reflection sample"]);
+  assert.deepEqual(body.events.filter(e=>e.kind==="displayed").map(e=>e.text),
+    ["caption 2","caption 3","caption 4","caption 5"]);
+  assert.doesNotMatch(JSON.stringify(body),/private-sentinel|lines/);
+  assert.deepEqual(continuity.body(l,r.now+86401).events,[]);
 }));
 
 async function judge(r,op,focus,options) {

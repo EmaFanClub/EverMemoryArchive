@@ -1,63 +1,24 @@
-import { bookRequest } from "../../../ema/runtime/actor/protocol.mjs";
-import { homedir } from "node:os";
+import { resolve } from "node:path";
+import { actorDigest, DEFAULT_PENGUIN_PROJECT_ID, readWorldState, type ActionReceipt, type WorldState } from "@prism-shadow/EverMemoryArchive";
 import type { ActorPort } from "./actor-host.js";
-import { join, resolve } from "node:path";
-import { lstatSync, readFileSync, realpathSync } from "node:fs";
-import {
-  actorBinding, actorDigest, readWorldState, type ActionReceipt, type WorldState,
-} from "@prism-shadow/EverMemoryArchive";
 
-export type Packet = { device?: unknown; delay?: unknown; ok?: unknown; frame?: unknown; stage?: unknown; id?: unknown; reason?: unknown };
 export interface TextTurn {
   frame: WorldState;
   receipt?: ActionReceipt & { label: string };
   choose(id: string): Promise<ActionReceipt>;
 }
 
-// A private peer is derived solely from the installed Studio grant, never
-// from a room flag, message, model decision, account identifier or URL.
-type Owner = string | (() => ActorPort | undefined);
-function endpoint(directory: string, project: string, home: Owner) {
-  if (typeof home==="function") {
-    const port=home();
-    return project==="default_project" && port?.directory===resolve(directory) ? port : undefined;
-  }
-  if (process.platform === "win32" || project !== "default_project") return;
-  const data = join(home, ".local", "share");
-  const binding = actorBinding(directory, project, "studio:chat", join(data, "ema", "actor-spaces"));
-  if (!binding) return;
-  const { privateDir, source, key, persona } = binding;
-  const path = join(privateDir, "experience.json");
-  const stat = lstatSync(path);
-  if (!stat.isFile() || stat.size > 32768 || stat.nlink !== 1 || stat.uid !== process.getuid?.() ||
-      (stat.mode & 0o077)) return;
-  const snap = JSON.parse(readFileSync(path, "utf8"));
-  if (snap?.v !== 1 || snap.actor !== persona || snap.source !== source || snap.space !== binding.space ||
-      typeof snap.writer !== "string" || !/^ema-[a-z0-9-]{1,54}-life$/.test(snap.writer)) return;
-  const root = join(data, snap.writer, "state");
-  const pipe = join(root, "books.sock");
-  if (actorDigest(root) !== source || realpathSync(root) !== root) return;
-  const socket = lstatSync(pipe);
-  if (!socket.isSocket() || socket.uid !== process.getuid?.() || (socket.mode & 0o077)) return;
-  return { pipe, key, source };
-}
+type Owner = () => ActorPort | undefined;
 
-type Peer = NonNullable<ReturnType<typeof endpoint>>;
-function exchange(peer: Peer, body: object, timeout: number) {
-  if (!("pipe" in peer)) return peer.world(body);
-  const packet = { ...body, key: peer.key, source: peer.source };
-  return bookRequest(peer.pipe, packet, 32768, timeout).catch(() => undefined) as Promise<Packet | undefined>;
-}
-
-/** On an old, unavailable or unbound host, ordinary chat stays ordinary.
- * A lost acknowledgement must never trigger an automatic second send. */
+/** Use only the bound actor's live port. A lost ACK never triggers a second send. */
 export async function openTextWorld(directory: string, project: string, turn: string,
-                                    home: Owner = homedir()): Promise<TextTurn | undefined> {
+                                    owner: Owner): Promise<TextTurn | undefined> {
   try {
-    const peer = endpoint(directory, project, home);
-    if (!peer) return;
-    const packet = await exchange(peer, { op: "world.view" }, 450);
-    if (packet?.ok !== true) return;
+    if (project !== DEFAULT_PENGUIN_PROJECT_ID) return;
+    const peer = owner();
+    if (!peer || peer.directory !== resolve(directory)) return;
+    const packet = await peer.world({ op: "world.view" });
+    if (packet?.ok !== true || owner() !== peer) return;
     const frame = readWorldState(packet.frame, Date.now());
     if (!frame) return;
     const { world, revision, at } = frame;
@@ -72,12 +33,9 @@ export async function openTextWorld(directory: string, project: string, turn: st
     }};
     const select = async (id: string): Promise<ActionReceipt> => {
       try {
-        const current = endpoint(directory, project, home);
-        if (!current || current.source !== peer.source || current.key !== peer.key ||
-            ("pipe" in peer ? !("pipe" in current) || peer.pipe !== current.pipe : current!==peer))
-          return { world, id, stage:"rejected", reason:"permission" };
+        if (owner() !== peer) return { world, id, stage:"rejected", reason:"permission" };
         const selection = { id, world, revision, at, turn:actorDigest(JSON.stringify([peer.key,peer.source,turn])) };
-        const ack = await exchange(current, { op:"world.choose", selection }, 1500);
+        const ack = await peer.world({ op:"world.choose", selection });
         if (ack?.ok === true && ack.id === id &&
             (ack.stage === "completed" || ack.stage === "cancelled" || ack.stage === "started"))
           return { world, id, stage:ack.stage };
@@ -97,12 +55,12 @@ export async function openTextWorld(directory: string, project: string, turn: st
  * No message, QQ id, address or credentials may cross this boundary. */
 export async function useMedium(directory:string,source:string,session:{
   via:"phone"|"computer";phase:"opening"|"active"|"posted";token:string;route:string;since:number;
-}, owner: Owner=homedir()) {
-  const peer=endpoint(directory,"default_project",owner);
-  if (!peer || source!==peer.source) throw Error("Device owner changed");
-  const ack=await exchange(peer,{op:"world.device",session},2100);
+}, owner: Owner) {
+  const peer=owner();
+  if (!peer || peer.directory!==resolve(directory) || source!==peer.source) throw Error("Device owner changed");
+  const ack=await peer.world({op:"world.device",session});
   const view=ack?.device as {via:string;phase:string;begin:number;until:number;world:string}|undefined;
-  if(ack?.ok!==true||!view||view.world!=="qqbot"||view.via!==session.via||view.phase!==session.phase||
+  if(owner()!==peer||ack?.ok!==true||!view||view.world!=="qqbot"||view.via!==session.via||view.phase!==session.phase||
      !Number.isSafeInteger(view.begin)||!Number.isSafeInteger(view.until)||view.until<=Date.now()||
      typeof ack.delay!=="number"||!Number.isSafeInteger(ack.delay)||ack.delay<0||ack.delay>3000)
     throw Error("Device unavailable");

@@ -12,14 +12,14 @@ import { createUseEmaRoutes } from "../src/routes.js";
 import { pairedRoom, RoomProcess } from "../src/children.js";
 import { WorldProcess } from "../src/world-client.js";
 import {
-  actorBinding, actorDigest, DEFAULT_ACTOR_CONTEXT_BYTES, emptyMetrics, ensureEmaGlobalConfig, loadOrCreateCognitiveState,
+  actorBinding, actorDigest, type ActorBinding, DEFAULT_ACTOR_CONTEXT_BYTES, emptyMetrics, ensureEmaGlobalConfig, loadOrCreateCognitiveState,
   parseSessionTraceTurns, PenguinServerLLMClient, sceneWindow, sharedRoute, SimpleEmaInputBatcher,
 } from "@prism-shadow/EverMemoryArchive";
 import { createPersona, updatePersonaProfile } from "../src/services/persona-store.js";
 import { createCompanionMicroDreamCoordinator } from "../src/services/companion-lifecycle.js";
 import { roomView } from "../src/services/room-turn.js";
 import { closeAllBudgetLedgers, getOrCreateBudgetLedgerForPersona, leisureMeter } from "../src/services/budget-ledger.js";
-import { startActor } from "../../ema/runtime/actor/managed.mjs";
+import { readEpisodes, startActor } from "../../ema/runtime/actor/managed.mjs";
 import { openScene } from "./hd0.js";
 import { actorCall, actorTools } from "./actor-tools.js";
 import { ActorActions } from "../src/services/actor-actions.js";
@@ -71,10 +71,13 @@ function fixture(missing = false, at = new Date().toISOString()) {
   ]}));
   let stream!: ReadableStreamDefaultController<Uint8Array>, created = 0, mode = "read-only";
   const actions=new ActorActions(), act=vi.fn(async (_key:string)=>({stage:"completed"}));
-  const actors={actions,readers:new MemoryReaders(),port:()=>undefined, ownsClock:()=>true,space:()=>home,status:()=>({state:"online" as "online"|"paused"})};
+  const state=join(home,"state");
+  const actors={actions,readers:new MemoryReaders(),port:()=>undefined, ownsClock:()=>true,space:()=>home,
+    status:()=>({state:"online" as "online"|"paused"}),
+    snapshot:(binding:ActorBinding,now:number)=>({recorded:readEpisodes(state,binding,now),body:control.body})};
   const policies:string[]=[], approvals:string[]=[];
   const control:{selected?:()=>void;ready?:()=>void;reject?:boolean;drop?:boolean;during?:()=>Promise<void>;accepted?:()=>Promise<void>;
-    reply?:string;ack?:boolean;ackChannel?:string}={};
+    reply?:string;ack?:boolean;ackChannel?:string;body?:unknown}={};
   const events: unknown[] = [];
   const tasks: {session:string; mode:string; text:string}[] = [];
   const sent: {channelId:string;message:string}[]=[];
@@ -135,11 +138,11 @@ function fixture(missing = false, at = new Date().toISOString()) {
     return Response.json({session:{sessionId:session,agentId:id,approvalMode:mode,status:"idle"}});
   });
   const usage = vi.fn();
-  const key=actorDigest(role), space=join(home,key), source=actorDigest(join(home,"state"));
+  const key=actorDigest(role), space=join(home,key), source=actorDigest(state);
   const grant={v:1,actor:id,key,source,space:"studio:chat",project:"default_project"};
   mkdirSync(space,{mode:0o700});
   writeFileSync(join(space,"grant.json"),JSON.stringify(grant),{mode:0o600});
-  const owner = {actors,role, root:home, dataRoot:home, configPath:cfg.configPath, model:{provider:"custom",model_id:"offline"},
+  const owner = {actors,role, dataRoot:home, configPath:cfg.configPath, model:{provider:"custom",model_id:"offline"},
     audience:()=>({world,channel,outgoing:true}),signal:new AbortController().signal,reserve:vi.fn(),settle:usage};
   const devicePost=vi.fn((_label:string,_text:string)=>({stage:"queued"}));
   const recipient=(...labels:string[])=>({current:()=>owner.audience(),
@@ -163,7 +166,14 @@ function fixture(missing = false, at = new Date().toISOString()) {
     expect(sent).toEqual([]);
     expect(chat().messages).toHaveLength(3);
   }
+  function openActor() {
+    const binding=actorBinding(role,"default_project","studio:chat",home)!;
+    mkdirSync(state,{recursive:true,mode:0o700});
+    return startActor(state,binding,async()=>({speech:""}),()=>true,()=>{},
+      reason=>{throw Error(reason)},openScene,null,now=>now+600);
+  }
   return {owner,actions,control,act,devicePost,recipient,policies,approvals,emit,usage,tick,inbound,studio,tasks,chat,dir,cfg,events,space,grant,
+    openActor,state,
     options,context,visit,postOnAccept,expectNoDelivery,tools,sent,alone,mode:()=>mode,created:()=>created};
 }
 
@@ -305,25 +315,24 @@ function sentContext(prompt:string) {
 }
 
 it.each([false,true])("reports only memory on the wire and updates episodes without rotating the handle, 404=%s",async missing=>{
-  const f=fixture(missing), now=Date.now();
-  const write=(action:string)=>writeFileSync(join(f.space,"episodes.json"),JSON.stringify({
-    ...f.grant,asOf:now,truncated:false,events:[{id:"life:1",world:"life",startedAt:now-5000,at:now-2000,
-      action,outcome:"completed",participant:"self"}],
-  }),{mode:0o600});
+  const f=fixture(missing), port=await f.openActor();
+  const at=Math.trunc(Date.now()/1000);
   const observe=async(expected:boolean)=>{
     const result=await runObservation(f.owner,{act:f.act,event:"clock",offers:[]});
-    expect(/\+(reading|walking)/.test(f.tasks.at(-1)!.text)).toBe(expected);
+    expect(/\+共join_(reading|listening)/.test(f.tasks.at(-1)!.text)).toBe(expected);
     expect(result.included.includes("continuous")).toBe(expected);
     expect(result.included).toContain("scene");
   };
-  write("reading");
-  await observe(true);
-  await observe(missing);
-  await observe(false);
-  write("walking");
-  await observe(true);
-  expect(f.tasks.at(-1)!.text).toContain("+walking");
-  expect(f.created()).toBe(missing?2:1);
+  try {
+    await expect(port.room({op:"outcome",at:at-2,action:"read_with",status:"completed"})).resolves.toEqual({ok:true});
+    await observe(true);
+    await observe(missing);
+    await observe(false);
+    await expect(port.room({op:"outcome",at,action:"listen_with",status:"completed"})).resolves.toEqual({ok:true});
+    await observe(true);
+    expect(f.tasks.at(-1)!.text).toContain("+共join_listening");
+    expect(f.created()).toBe(missing?2:1);
+  } finally { await port.close(); }
 });
 
 it("fits a late device ACK under the host allocation and under an explicit smaller ceiling",async()=>{
@@ -332,12 +341,15 @@ it("fits a late device ACK under the host allocation and under an explicit small
   f.control.during=async()=>{receipt(true,now,"late",words)};
   await f.inbound();
   expect(f.chat().actorSession?.late).toEqual([3,4]);
-  writeFileSync(join(f.space,"experience.json"),JSON.stringify({...f.grant,at:now,
-    events:Array.from({length:12},()=>({at:now,kind:"activity",text:"读".repeat(107)}))}),{mode:0o600});
-  writeFileSync(join(f.space,"episodes.json"),JSON.stringify({...f.grant,asOf:now,truncated:false,
-    events:Array.from({length:400},(_,i)=>({id:"e:"+i,world:"life",startedAt:now-1000,at:now,
-      action:"reading",outcome:"completed",participant:"self"}))}),{mode:0o600});
-  const full=assembleActorTurn(f.owner.role,"default_project","clock",now,{root:home,log:f.chat()})!;
+  f.control.body={...f.grant,at:now,events:Array.from({length:20},()=>({at:now,kind:"activity",text:"读".repeat(107)}))};
+  const port=await f.openActor();
+  try {
+    for(let i=0;i<4;i++) {
+      await expect(port.room({op:"outcome",at:Math.trunc(now/1000),action:"listen_with",status:"completed",
+        ticket:actorDigest(String(i))})).resolves.toEqual({ok:true});
+    }
+  } finally { await port.close(); }
+  const full=assembleActorTurn(f.owner.role,"default_project","clock",now,{root:home,log:f.chat(),snapshot:f.owner.actors.snapshot})!;
   const tight=full.refit(8200,f.chat().actorSession);
   expect(tight?.context).toContain(words);
   expect(Buffer.byteLength(tight!.context)).toBeLessThanOrEqual(8200);
@@ -1325,8 +1337,8 @@ it("checks installation changes during a task, on the next task and after revoca
   delete before.handle;
   expect(f.chat().actorSession).toEqual(before);
   const at=Date.now();
-  writeFileSync(join(f.space,"experience.json"), JSON.stringify({...replacement, at,
-    current:{place:"private-desk",activity:"reading"},events:[{at,kind:"activity",text:"private-reading"}]}),{mode:0o600});
+  f.control.body={...replacement,at,current:{place:"private-desk",activity:"reading"},
+    events:[{at,kind:"activity",text:"private-reading"}]};
   await f.inbound();
   expect(f.tasks.at(-1)!.text).toContain("private-desk");
   expect(f.tasks.at(-1)!.text).toContain("private-reading");
@@ -1386,12 +1398,11 @@ it("keeps the Workbench host and actor usable without reading training UI data",
 });
 
 it("reuses the Room handle in World and back; personal experience is not live access to the room", async () => {
-  const f = fixture(), {space,grant}=f;
+  const f = fixture();
   await f.visit("private-room");
   const logical = f.chat().actorSession!.id;
   const at = Date.now();
-  writeFileSync(join(space,"experience.json"),JSON.stringify({...grant,at,
-    events:[{at,kind:"together",text:"private-tea"}]}),{mode:0o600});
+  f.control.body={...f.grant,at,events:[{at,kind:"together",text:"private-tea"}]};
   await Promise.all([f.alone(), f.inbound()]);
   expect(f.tasks.map(t => t.session)).toEqual(["live","live","live"]);
   expect(f.tasks[0].text).toContain("房间实况");
@@ -1686,15 +1697,11 @@ it.each(["revoke","reset"])("rechecks the live Room claim before hand-off (%s)",
 });
 
 it("lets a private Studio task see a real HD0 receipt before finishing, even without a spoken line",async()=>{
-  const f=fixture(), state=join(home,"state");
-  const binding=actorBinding(f.owner.role,"default_project","studio:chat",home)!;
-  mkdirSync(state,{mode:0o700});
-  const port=await startActor(state,binding,async()=>({speech:""}),()=>true,()=>{},
-    reason=>{throw Error(reason)},openScene,null,now=>now+600);
+  const f=fixture(), port=await f.openActor();
   try {
     const actors={...f.owner.actors,port:()=>port,status:()=>({state:"online" as const})};
     const send=()=>sendPersonaChatMessage(id,"我在这儿",undefined,f.dir,{...f.options,runtime:{dataRoot:home,actors}});
-    const saved=()=>JSON.parse(readFileSync(join(state,"resume.json"),"utf8"));
+    const saved=()=>JSON.parse(readFileSync(join(f.state,"resume.json"),"utf8"));
     f.control.reply='<Action intent="brew" cue="joy.soft">这只是文本。</Action>';
     const first=await send();
     expect(first.reply.text).toBe("");
@@ -1735,8 +1742,7 @@ it("drops task bindings on disposal and does not reopen them for a late submissi
 
 it("keeps current facts and private reflection when a QQ device is only an option",async()=>{
   const f=fixture(), at=Date.now();
-  writeFileSync(join(f.space,"experience.json"),JSON.stringify({...f.grant,at,events:[],
-    current:{activity:"reading",place:"desk",book:"私下读到的一页"}}),{mode:0o600});
+  f.control.body={...f.grant,at,events:[],current:{activity:"reading",place:"desk",book:"私下读到的一页"}};
   const observe=(device:boolean)=>runObservation(f.owner,{act:f.act,event:"clock",facts:{heard:{qqbot:1}},
     recipient:device?f.recipient("电脑"):undefined,offers:[]});
   for (const device of [false,true,false]) {
@@ -1768,8 +1774,7 @@ it("carries both late QQ receipts once before filling the warm window with older
   const at=Date.now();
   writeFileSync(join(f.owner.role,"cognitive-state.json"),JSON.stringify({memoryIndex:
     Array.from({length:5},(_,i)=>({sceneId:"s"+i,scope:channel,summary:"读".repeat(238)}))}));
-  writeFileSync(join(f.space,"experience.json"),JSON.stringify({...f.grant,at,
-    events:Array.from({length:8},()=>({at,kind:"activity",text:"茶".repeat(108)}))}),{mode:0o600});
+  f.control.body={...f.grant,at,events:Array.from({length:8},()=>({at,kind:"activity",text:"茶".repeat(108)}))};
   await f.tick();
   await f.tick();
   expect(f.created()).toBe(1);

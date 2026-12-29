@@ -14,9 +14,9 @@
 
 Penguin 宿主内的 [`ActorHost`](../../packages/use-ema/src/services/actor-host.ts) 接管角色启停，不再加载 Life。管理员在 EMA Studio 的「修改 → 自主活动」中查看和切换状态。具备管理员调用身份的会话也可以用 `penguin ema setup actor <id>` 检查、暂停或恢复。新角色使用 `actors/`，已绑定的旧角色可能[沿用原目录](storage.md#旧档和开发输出)。授权绑定了绝对路径，升级不会搬动存档。
 
-- **本地存档。** [`ActorRuntime.restore`](../../packages/ema/runtime/actor/service.mjs#L113) 可从旧检查点接续未过期的牵挂。中断的设备操作按[提交阶段](storage.md#世界与适配器)恢复，不补发旧草稿。
-- **自主活动。** 只有[用户启用的角色](../../packages/use-ema/src/services/actor-host.ts#L197)才恢复运行。旧档中因单次费用高于预估而留下的 `prevent` 不代表用户暂停。[恢复时沿用原有时间表和账本](../../packages/ema/runtime/tests/lifecycle.check.mjs#L62)，余额不足仍要等到续额；不重放上一次请求。
-- **远端配对。** [已配对的 Room](boot.md#打开与关闭房间)仍连接同一台远端主机。启动器从原目录的 `books.sock` 读取握手，实况和交互都指向持有这份存档的进程，不按角色名回退到本机。
+- **本地存档。** [`ActorRuntime.restore`](../../packages/ema/runtime/actor/service.mjs#L114) 可从旧检查点接续未过期的牵挂。中断的设备操作按[提交阶段](storage.md#世界与适配器)恢复，不补发旧草稿。
+- **自主活动。** 只有[用户启用的角色](../../packages/use-ema/src/services/actor-host.ts#L212)才恢复运行。旧档中因单次费用高于预估而留下的 `prevent` 不代表用户暂停。[恢复时沿用原有时间表和账本](../../packages/ema/runtime/tests/lifecycle.check.mjs#L62)，余额不足仍要等到续额；不重放上一次请求。
+- **远端配对。** [已配对的 Room](boot.md#打开与关闭房间) 仍通过原主机的 `books.sock` 与角色交互。这条通道只供 Room 使用。私聊里的世界动作由已登记角色在线接收，不按名字寻找旧进程。
 
 ### 登记已有的独立常驻角色
 
@@ -51,7 +51,9 @@ Penguin 宿主内的 [`ActorHost`](../../packages/use-ema/src/services/actor-hos
 
 需要安全隔离时，须先为各方单独创建 Actor，分别核对存档和授权。
 
-**Room 相伴回执。** 只读旧轨迹不改库。角色首次[以写入者身份打开](../../packages/ema/runtime/actor/journal.mjs#L247)时，在同一事务里迁移 `plan_receipts`。旧回执仍按时间、动作和结果去重，不补造新票。旧版能读但不能继续写这张表；降级须恢复升级前的存档。
+**Room 相伴回执。** 只读旧轨迹不改库。角色首次[以写入者身份打开](../../packages/ema/runtime/actor/journal.mjs#L314)时，在同一事务里迁移 `plan_receipts`。旧回执仍按时间、动作和结果去重，不补造新票。旧版能读但不能继续写这张表；降级须恢复升级前的存档。
+
+**旧 Life 活动。** 接管时先读旧检查点里的 `receipts`。缺少这一项，或上次迁入只留有旧编号标记，才查 `continuous-life.json` 或 `episodes.json`。近 72 小时内、[与原绑定一致](../../packages/ema/runtime/actor/managed.mjs#L15)的 `life:*` 回执按原编号[一次性导入轨迹库](../../packages/ema/runtime/actor/journal.mjs#L348)。旧文件原样保留，不作日常读取或恢复的依据。
 
 ## 适配器与 SDK
 

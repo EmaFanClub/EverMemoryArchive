@@ -3,7 +3,8 @@ import { homedir, tmpdir } from "node:os";
 import { DatabaseSync } from "node:sqlite";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { actorDigest, ensureEmaGlobalConfig } from "@prism-shadow/EverMemoryArchive";
+import { actorDigest, ensureEmaGlobalConfig, runActorSession } from "@prism-shadow/EverMemoryArchive";
+import { resolveActorContext } from "../src/services/actor-context.js";
 import { ActorHost } from "../src/services/actor-host.js";
 import { openScene } from "./hd0.js";
 
@@ -50,8 +51,8 @@ async function fixture({ managed = true } = {}) {
   return { dir, owner, instance, home, spaces, grant, source, open, closeScene, role };
 }
 
-it("only opens the explicit resident in place and drains Room before pausing the actor", async () => {
-  const { dir, owner, instance, home, spaces, source, closeScene } = await fixture({ managed: false });
+it("drains Room on pause and retires the handle only when the resident loses its owner", async () => {
+  const { dir, owner, instance, home, spaces, source, closeScene, role, grant } = await fixture({ managed: false });
   const close = vi.fn();
   openRoom.mockResolvedValueOnce(close);
   expect(host.status(id).state).toBe("unmanaged");
@@ -63,10 +64,21 @@ it("only opens the explicit resident in place and drains Room before pausing the
   expect(host.port(id)?.source).toBe(source);
   expect(openRoom).toHaveBeenCalledWith(home, host.port(id));
   expect(existsSync(join(dir, "state"))).toBe(false);
+  const ctx = await resolveActorContext(id, dirname(role), { runtime: { actors: host } },
+    { createSession: vi.fn(), run: vi.fn(), sessionResult: vi.fn() });
+  const open = () => runActorSession(ctx.chat, {
+    transport: "host", project: ctx.projectId, identity: ctx.identity, grant: ctx.installation()?.source,
+  }, async active => ({ sessionId: active?.handle ?? crypto.randomUUID() }));
+  const first = await open();
+  first.commit(ctx.chat, () => {});
   expect((await host.setEnabled(id, false)).state).toBe("paused");
   expect(close).toHaveBeenCalledBefore(closeScene);
   expect(host.port(id)).toBeUndefined();
   expect(JSON.parse(readFileSync(owner, "utf8"))).toEqual({ instance, resident, enabled: false });
+  expect((await open()).result.sessionId).toBe(first.result.sessionId);
+  rmSync(owner);
+  expect(existsSync(grant)).toBe(true);
+  expect((await open()).result.sessionId).not.toBe(first.result.sessionId);
 });
 
 it("will not adopt an unbound, missing or replaced archive", async () => {

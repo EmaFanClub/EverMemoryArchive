@@ -7,7 +7,7 @@ import { digest, read, save } from "../io.mjs";
 import { WorldOwner } from "../../src/world-state.ts";
 const d=await import("../hd0/dwelling.mjs");
 const devices=await import("../hd0/device.mjs");
-const {deviceView}=await import("../actor/continuity.mjs");
+const {deviceView,gesture}=await import("../actor/continuity.mjs");
 
 const stamp=1797696200;
 function select({world,at,revision},id,n) {
@@ -203,11 +203,11 @@ test("a device reserves the resident across Room, Studio and the timer, not the 
   // A bedside response is a bounded phone gesture, not a second lease.
   const bed=at+34;
   d.begin(l.body,"sleep",bed);
-  l.glance={begin:bed*1000,until:(bed+8)*1000,posted:0};
+  assert.ok(gesture(l,randomUUID(),"begin",bed));
   const stop={op:"house",skill:"break_activity",client,revision:l.habitat.revision,serial:l.dwelling.rev};
   assert.equal((await l.interact(stop,bed+1)).reason,"busy");
   assert.equal(l.dwelling.current.id,"sleep");
-  assert.ok((await l.interact(stop,bed+8)).ok);
+  assert.ok((await l.interact(stop,bed+26)).ok);
 });
 
 test("the device handoff precedes display and does not survive a new action or restart",async t=>{
@@ -216,7 +216,6 @@ test("the device handoff precedes display and does not survive a new action or r
   const l=await fixture({now,clock:()=>now});
   const deviceStep=(via,phase,elapsed,token)=>l.interact(medium(via,phase,token),now=stamp+elapsed);
   try {
-    l.publish=()=>true;
     l.next=stamp+900;
     const before=await l.interact({op:"view"},stamp+86);
     assert((await deviceStep("phone","opening",87)).ok);

@@ -26,8 +26,8 @@
 
 ## 前台优先级
 
-- **来信优先。** [明确交给角色的消息](world.md#事件与来信)排队后，新观察让路，正在进行的短判断中断。`defer` 到期时，同一世界、同一频道还有[排队或已成批的来信](../../packages/use-ema/src/services/companion-runtime.ts#L258)，就取消这次提醒。常规观察若尚未选择主动联系，[只撤下本轮的联系选项](../../packages/ema/runtime/actor/service.mjs#L453)，角色仍能做别的事。已提交但尚未交给平台的联系草稿失效，已执行的动作不撤销。
-- **在场与忙碌分开判断。** 访客正在输入时，仍在共享范围内的变化可以保留，但不引发短判断。[明确的忙碌状态](../../packages/ema/runtime/tests/presence-contact.check.mjs#L262)持续到访客更新状态或在场记录过期。空闲后只考虑仍有效的变化。到访和当面呼唤另按在场和间隔条件处理。
+- **来信优先。** [明确交给角色的消息](world.md#事件与来信)排队后，新观察让路，正在进行的短判断中断。`defer` 到期时，同一世界、同一频道还有[排队或已成批的来信](../../packages/use-ema/src/services/companion-runtime.ts#L258)，就取消这次提醒。常规观察若尚未选择主动联系，[只撤下本轮的联系选项](../../packages/ema/runtime/actor/service.mjs#L449)，角色仍能做别的事。已提交但尚未交给平台的联系草稿失效，已执行的动作不撤销。
+- **在场与忙碌分开判断。** 访客正在输入时，仍在共享范围内的变化可以保留，但不引发短判断。[明确的忙碌状态](../../packages/ema/runtime/tests/presence-contact.check.mjs#L249)持续到访客更新状态或在场记录过期。空闲后只考虑仍有效的变化。到访和当面呼唤另按在场和间隔条件处理。
 - **通知不抢占前台。** 获准感知的 QQ 通知只以条数随观察提交，[最多保留 45 秒](../../packages/ema/runtime/actor/attention.mjs#L24)。通知本身不触发判断。
 
 ## 提交与消费
@@ -42,20 +42,20 @@
 
 手机可用只会[增加一个发言目标](../../packages/ema/runtime/tests/presence-ambient.check.mjs#L100)，不改变角色能看到的现场和通知。她能在[同一轮常规观察](../../packages/ema/runtime/tests/presence-association.check.mjs#L44)中注意到灯亮了，选择继续读书、回应访客，或联系已授权的群。
 
-只有[常规观察](../../packages/ema/runtime/actor/service.mjs#L285)会列出主动联系选项，[退避到期后的第一次观察](../../packages/ema/runtime/tests/delivery.check.mjs#L286)也按当时的授权和设备状态判断。她选「用手机在 QQ 群里说话」并写下消息，就有了一份[待核验的草稿](world.md#qq-来信与主动联系)。
+只有[常规观察](../../packages/ema/runtime/actor/service.mjs#L281)会列出主动联系选项，[退避到期后的第一次观察](../../packages/ema/runtime/tests/delivery.check.mjs#L286)也按当时的授权和设备状态判断。她选「用手机在 QQ 群里说话」并写下消息，就有了一份[待核验的草稿](world.md#qq-来信与主动联系)。
 
 她也可以同时告诉访客「我先回一条消息」。[房间只显示当面说的那句](../../packages/ema/runtime/tests/delivery.check.mjs#L221)。设备接手后，[房间字幕过期](../../packages/ema/runtime/tests/delivery.check.mjs#L266)不影响 QQ 回执，也不触发重发。
 
 ## 调度与恢复
 
-[宿主](boot.md#进程关系图)按每个角色的动作和阅读进度安排[下一次观察](../../packages/ema/runtime/actor/service.mjs#L422)。关闭房间页面不影响调度。`penguin ema setup actor <id>` 中的 `nextAt` 是常规定时，不是发信时间。短判断可以提前，排队的来信或未完的活动可以让常规观察推迟。
+[宿主](boot.md#进程关系图)按每个角色的动作和阅读进度安排[下一次观察](../../packages/ema/runtime/actor/service.mjs#L418)。关闭房间页面不影响调度。`penguin ema setup actor <id>` 中的 `nextAt` 是常规定时，不是发信时间。短判断可以提前，排队的来信或未完的活动可以让常规观察推迟。
 
-**行动生效或开始后，就按当前活动安排下次观察。** 在[走到桌旁和查书](world.md#行动与回执)这一轮里，查书失败或答复超时都不打乱移动后的安排，[交换这两步的顺序](../../packages/ema/runtime/tests/memory-receipts.check.mjs#L126)也一样。
+**行动生效或开始后，就按当前活动安排下次观察。** 在[走到桌旁和查书](world.md#行动与回执)这一轮里，查书失败或答复超时都不打乱移动后的安排，[交换这两步的顺序](../../packages/ema/runtime/tests/memory-receipts.check.mjs#L131)也一样。
 
-若尚未排好时间，常规观察遇到模型超时、传输失败等临时故障，宿主从 5 分钟起[逐次延长重试间隔](../../packages/ema/src/cognition/attention.ts#L52)，最长 6 小时。[额度不足](../../packages/ema/runtime/tests/memory-receipts.check.mjs#L48)时，即使已排好时间也要等额度更新。重启时若上次常规任务仍标为进行中，至少等 5 分钟，保留原先更晚的安排，不重放旧任务。
+若尚未排好时间，常规观察遇到模型超时、传输失败等临时故障，宿主从 5 分钟起[逐次延长重试间隔](../../packages/ema/src/cognition/attention.ts#L52)，最长 6 小时。[额度不足](../../packages/ema/runtime/tests/memory-receipts.check.mjs#L57)时，即使已排好时间也要等额度更新。重启时若上次常规任务仍标为进行中，至少等 5 分钟，保留原先更晚的安排，不重放旧任务。
 
-**自动观察等重试，手动呼唤另行判断。** 模型超时或连接暂时中断时，[自动到访不唤醒角色](../../packages/ema/runtime/tests/presence-contact.check.mjs#L277)。现场仍有效时，[Room 的手动呼唤](../../scripts/expression/room/client/contact.mjs#L375)可以单独发起一次判断，只带呼唤、不附画面，[不改变原重试时间](../../packages/ema/runtime/tests/presence-contact.check.mjs#L293)。正在决策、[只有参考画面或额度不足](../../scripts/expression/room/tests/room-watch.test.mjs#L108)时不能借此唤醒。确认[已经同意的落座](world.md#行动与回执)不需要再问模型。
+**自动观察等重试，手动呼唤另行判断。** 模型超时或连接暂时中断时，[自动到访不唤醒角色](../../packages/ema/runtime/tests/presence-contact.check.mjs#L264)。现场仍有效时，[Room 的手动呼唤](../../scripts/expression/room/client/contact.mjs#L375)可以单独发起一次判断，只带呼唤、不附画面，[不改变原重试时间](../../packages/ema/runtime/tests/presence-contact.check.mjs#L280)。正在决策、[只有参考画面或额度不足](../../scripts/expression/room/tests/room-watch.test.mjs#L108)时不能借此唤醒。确认[已经同意的落座](world.md#行动与回执)不需要再问模型。
 
-[在线书架没能打开](../../packages/ema/runtime/tests/memory-receipts.check.mjs#L88)时，只有书架进入冷却，不推迟其他观察。她仍可对在场的访客说「书架没打开，先聊聊吧。」
+[在线书架没能打开](../../packages/ema/runtime/tests/memory-receipts.check.mjs#L94)时，只有书架进入冷却，不推迟其他观察。她仍可对在场的访客说「书架没打开，先聊聊吧。」
 
-[调灯已经开始](../../packages/ema/runtime/tests/memory-receipts.check.mjs#L26)后，即使答复超时，也不因上轮传输失败再延长重试间隔。
+[调灯已经开始](../../packages/ema/runtime/tests/memory-receipts.check.mjs#L35)后，即使答复超时，也不因上轮传输失败再延长重试间隔。

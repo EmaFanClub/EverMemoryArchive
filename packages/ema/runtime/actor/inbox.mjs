@@ -1,15 +1,14 @@
 // One Inspector request. The input can select a page or a preference, never
 // an actor, path, query, route or operation on the resident.
 import { lstatSync, readSync, realpathSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { pathToFileURL } from "node:url";
 import { actorBinding, sharedRoute } from "../../src/cognition/actor-turn.ts";
 import { contactFor, contactGrant } from "../../src/channel.ts";
 import { DEFAULT_GLOBAL_CONFIG_PATH } from "../../src/config-types.ts";
-import { ROOT, stateHome, permitted, installation } from "./identity.mjs";
+import { ROOT, stateHome, privateGrant, permitted, installation } from "./identity.mjs";
 import { exact, owned, read, save } from "../io.mjs";
-import { projection } from "./continuity.mjs";
 
 const { actor:ACTOR, installed:INSTALLED }=installation();
 
@@ -90,7 +89,7 @@ export function replyStatus(b,cfg,g,now) {
 }
 async function passive(bound,now) {
   try {
-    const directory = dirname(bound[0]);
+    const [directory] = bound;
     const path = join(directory,"shared-access.json");
     if (!(privateFile(path)?.size<=8192)) return "unknown";
     const grant = read(path);
@@ -110,7 +109,7 @@ async function passive(bound,now) {
 async function inspect() {
   try {
     if (!INSTALLED) throw Error("uninstalled");
-    const bound = projection(stateHome(),ROOT);
+    const bound = privateGrant(stateHome());
     if (!bound) throw Error("unbound");
     const buf = Buffer.alloc(73);
     let n = 0;
@@ -121,8 +120,8 @@ async function inspect() {
     }
     if (n > 72) throw Error("invalid request");
     const request = JSON.parse(buf.toString("utf8",0,n));
-    const directory = dirname(bound[0]), now = Date.now();
-    return {...report(directory,request,now),passive:await passive(bound,now)};
+    const now = Date.now();
+    return {...report(bound[0],request,now),passive:await passive(bound,now)};
   } catch { return {unavailable:true}; }
 }
 if (import.meta.main) process.stdout.write(JSON.stringify(await inspect())+"\n");

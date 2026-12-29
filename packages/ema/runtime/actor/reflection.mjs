@@ -3,7 +3,6 @@
 import {habitat} from "../hd0/reading.mjs";
 import {lingering} from "./reading-awareness.mjs";
 import {ACTIONS,ROOM,PLACES,roomReceipt,witnessKey} from "./journal.mjs";
-import {PAIR_ACTIONS,ROOM_TERMINALS} from "./continuity.mjs";
 import {IDS} from "../hd0/dwelling.mjs";
 import {TARGETS,effect} from "./association.mjs";
 import {record as object,exact,reject} from "../io.mjs";
@@ -96,7 +95,6 @@ export function outcome(l,req,now){
   if(l.journal?.safe(l.journal.witnessed,fact)===false||l.retrospect.events.some(e=>
       e.source==="room"&&witnessKey(e)===key))return reject("stale");
   if(!append(l,fact,"room"))return reject("invalid");
-  if(Object.hasOwn(PAIR_ACTIONS,fact.action)&&ROOM_TERMINALS.includes(fact.status))l.episodesUntil=undefined;
   l.persist();
   return {ok:true};
 }
