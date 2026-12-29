@@ -1,6 +1,7 @@
 import type { ActorAudience, EmaInput } from "@prism-shadow/EverMemoryArchive";
 import { asRecord } from "../shared.js";
 import type { ActorActions, World, Worlds } from "./actor-actions.js";
+import { shelfActions } from "./reading.js";
 
 type RequestWorld = NonNullable<ActorActions["requestWorld"]>;
 type View = { batch?: readonly EmaInput[]; discover?: boolean; audience?: ActorAudience };
@@ -8,7 +9,7 @@ type Turn = { instance?: string; signal?: AbortSignal; online: boolean; facts?: 
 const rejected = { stage: "rejected", reason: "unavailable" };
 const only = (args: Record<string, unknown>, ...keys: string[]) =>
   Object.keys(args).every(key => keys.includes(key));
-const actions = {
+const videoActions = {
   inspect: "{url} 查看介绍和评论",
   watch: "{url} 查看抽样画面",
   listen: "{url} 收听音频片段",
@@ -65,8 +66,8 @@ function bilibili(persona: string, batch: readonly EmaInput[], request: RequestW
   if (!links.size) return;
   return async (action, args, check) => {
     check();
-    if (action === undefined && only(args)) return { stage: "completed", actions, urls: [...aliases.keys()] };
-    if (!action || !Object.hasOwn(actions, action) || !only(args, "url") || typeof args.url !== "string")
+    if (action === undefined && only(args)) return { stage: "completed", actions: videoActions, urls: [...aliases.keys()] };
+    if (!action || !Object.hasOwn(videoActions, action) || !only(args, "url") || typeof args.url !== "string")
       return rejected;
     const url = links.has(args.url) ? args.url : aliases.get(args.url);
     const bv = url && links.get(url);
@@ -79,11 +80,6 @@ function bilibili(persona: string, batch: readonly EmaInput[], request: RequestW
     return evidence(action, bv, response);
   };
 }
-
-const reading = {
-  list: "{q?, offset?} 按原序查书架标题。q 可查来源、标题、作者或标签，翻页用 nextOffset。",
-  open: "{item} 打开指定在架摘录。item 取自目录。",
-};
 
 function shelf(persona: string, request: RequestWorld, audience: ActorAudience | undefined,
   { instance, online, signal, facts }: Turn): World {
@@ -104,22 +100,13 @@ function shelf(persona: string, request: RequestWorld, audience: ActorAudience |
   });
   return async (action, args, check) => {
     check();
-    if (action === undefined && only(args)) return { stage: "completed", actions: reading };
-    // ReadingDesk validates the query and projects only public catalogue fields.
-    if (action === "list" && only(args, "q", "offset")) {
-      const { ok, count, items, guidance, nextOffset } = await send({ q: args.q, offset: args.offset });
-      check();
-      return ok === true && Array.isArray(items)
-        ? { stage: "completed", externalData: true, count, items, guidance, nextOffset } : rejected;
-    }
-    if (action !== "open" || !only(args, "item") || args.item === undefined) return rejected;
-    const result = await send({ item: args.item });
+    if (action === undefined && only(args)) return { stage: "completed", actions: shelfActions };
+    if (!action || !Object.hasOwn(shelfActions, action)) return rejected;
+    const receipt = await send({ action, args });
     check();
-    if (result.ok !== true || result.externalData !== true || result.excerptOnly !== true) return rejected;
-    const { source, title, excerpt } = asRecord(result.item);
-    if (typeof source !== "string" || typeof title !== "string" || typeof excerpt !== "string" || !excerpt.trim())
-      return rejected;
-    return { stage: "completed", externalData: true, excerptOnly: true, items: [{ source, title, excerpt }] };
+    if (receipt.stage !== "completed" || receipt.externalData !== true || !Array.isArray(receipt.items)) return rejected;
+    if (action === "open" && (receipt.excerptOnly !== true || !text(asRecord(receipt.items[0]).excerpt, 1))) return rejected;
+    return receipt;
   };
 }
 

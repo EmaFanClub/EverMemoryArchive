@@ -3,8 +3,8 @@
 import { WorldOwner } from "../../src/world-state.ts";
 import { habitat as h } from "./reading.mjs";
 import * as d from "./dwelling.mjs";
-import { resolve, can, enact, question, entryAction } from "./activity.mjs";
-import { hd0SkillObject } from "../../src/worlds/hd0-actions.ts";
+import { resolve, can, enact, surroundings, entryAction } from "./activity.mjs";
+import { hd0Personal, hd0SkillObject } from "../../src/worlds/hd0-actions.ts";
 import * as device from "./device.mjs";
 import { reject } from "../io.mjs";
 
@@ -28,7 +28,7 @@ function objects(l,now,{held,rows,local},full) {
     {opening:"正在打开 QQ",active:"正在使用 QQ",posted:"QQ 已发送"}[medium.phase]);
   if (medium?.via!=="phone") put("phone","自己的手机",device.pocket(l)==="dry"?"淋浴间外的干处，洗完取回":"在自己口袋里");
   if (full) {
-    for (const [id,label] of Object.entries(h.PLACES)) put(id,label,a.at===id?"在这里":"可走到");
+    for (const [id,label] of Object.entries(h.PLACES)) put(id,label,a.at===id?"在这里":"在房间里");
     for (const [id,{label}] of fixtures) if (!out.has(id)) put(id,label,"在房间里");
     if (h.vaseVisible(l)) put("vase","花瓶","挡在书前");
     if (!local && a.at==="desk" && a.hand==null && typeof l.r.fetch==="function") {
@@ -67,17 +67,7 @@ function objects(l,now,{held,rows,local},full) {
     fixtures.get(id)?.skills.some(skill=>d.responds(skill,rows)));
 }
 
-function verbs(id) {
-  if (!id) return ["rest","read","next","put","break_activity"];
-  if (id.startsWith("book.")) return ["take","lower","read","next","put"];
-  if (id.startsWith("link.")) return ["open"];
-  if (id==="reader") return ["reader","read","next"];
-  if (id==="vase") return ["moveVase"];
-  const skills=fixtures.get(id)?.skills??[];
-  if (id==="computer") return [...skills,"shelf","bili","later"];
-  if (Object.hasOwn(h.PLACES,id)) return [...skills,"move","read","next"];
-  return skills;
-}
+const general=["rest","read","next","put","break_activity"];
 
 // Discovery is optional. An unqualified inspection reports material objects,
 // not the Cartesian product of operations and destinations. A named lookup
@@ -85,18 +75,21 @@ function verbs(id) {
 export function inspect(l,now,{action,object,rows},{held,local=false}={}) {
   const scope={held,local,rows};
   if (rows!==undefined && !Array.isArray(rows)) return null;
-  const q=question(l,now);
-  const available=id=>verbs(id).filter(verb=>can(l,resolve(q,verb,id,scope),now,scope));
+  const q=surroundings(l);
+  const allowed=verb=>can(l,resolve(q,verb,object,scope),now,scope);
   if (action===undefined || action==="describe") return {
     description:"inspect 查看房间；指定 object 查看该物件及其动词。可直接用动词和物件 id 操作，无需先查。"+
       (!local && !rows && q.desk ? "link.数字 只指当前屏幕位置，切屏后会变化。":""),
-    verbs:available(),
+    verbs:general.filter(allowed),
   };
   if (action!=="inspect") return null;
   const list=objects(l,now,scope,true);
-  if (object===undefined) return {objects:list,verbs:available()};
+  if (object===undefined) return {objects:list,verbs:general.filter(allowed)};
   const item=list.find(x=>x.id===object);
-  return item ? {...item,verbs:available(object)} : null;
+  if (!item) return null;
+  const verbs=fixtures.get(object)?.skills.filter(allowed)??[];
+  for (const {id} of hd0Personal) if (!general.includes(id) && allowed(id)) verbs.push(id);
+  return {...item,verbs:verbs.concat(general.filter(allowed))};
 }
 
 function version(l) {
@@ -119,7 +112,7 @@ export function act(l,{req,key,held},now,clock) {
   // Resolve against live state inside the same write lease as the receipt.
   let step;
   function inspect(at,action,object) {
-    const p=resolve(question(l,now),action,object,{local:true});
+    const p=resolve(surroundings(l),action,object,{local:true});
     return {revision:l.world.revision(at,version(l)),step:can(l,p,now,{held,local:true}) ? p : undefined};
   }
   function prepare(_,selected) {

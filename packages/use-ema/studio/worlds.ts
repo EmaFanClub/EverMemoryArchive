@@ -30,8 +30,8 @@ export const WORLD_CATALOG: WorldCatalogEntry[] = [
   },
   {
     key: "web",
-    name: "Web 房间",
-    desc: "接入本地共享网页聊天室与多角色公共房间",
+    name: "Web 聊天室",
+    desc: "在本地共享频道发帖和订阅。帖子不会自动发给伙伴。",
     hasTest: false,
   },
   {
@@ -239,11 +239,11 @@ export function getWorldSummaryAndStatus(
   if (key === "web") {
     const live = worldState.live?.web || null;
     const ch = cfg.channelId || "web:chatroom:default";
-    const compName = live?.companionName ? ` · 当前伴侣：${live.companionName}` : "";
+    const compName = live?.companionName ? ` · 聊天室默认署名：${live.companionName}` : "";
     return {
       active: Boolean(live),
-      statusText: live ? "在线" : "暂无状态",
-      summary: `绑定房间: ${ch}${compName}`,
+      statusText: live ? "聊天室在线" : "暂无状态",
+      summary: `命令行默认发帖频道：${ch}${compName}。帖子不会自动发给伙伴。`,
     };
   }
   if (key === "channel") {
@@ -405,11 +405,11 @@ export function renderWorldConfigFields(
   if (key === "web") {
     return `
       <div class="field-group">
-        <label for="web-channel-id" class="field-label">当前角色绑定房间 ID</label>
+        <label for="web-channel-id" class="field-label">当前伙伴的命令行默认发帖频道 ID</label>
         <input type="text" id="web-channel-id" class="field-input field-input-sm" value="${escapeHtml(cfg.channelId || "web:chatroom:default")}" placeholder="web:chatroom:default">
       </div>
       <div class="field-group">
-        <label for="web-sessions" class="field-label">默认初始化会话列表</label>
+        <label for="web-sessions" class="field-label">启动时加载的聊天室（逗号分隔）</label>
         <input type="text" id="web-sessions" class="field-input field-input-sm" value="${escapeHtml((cfg.initialSessions || ["default"]).join(", "))}" placeholder="default">
       </div>
     `;
@@ -480,7 +480,7 @@ export function renderInstalledWorldsList() {
     !worldState.personas || worldState.personas.length === 0
       ? `
       <div class="world-inline-notice" data-edit-only>
-        <span>外部世界为全局共享，但需绑定一位伴侣才能自动回复；请先创建或导入伴侣。</span>
+        <span>外部世界由所有伙伴共享。要绑定伙伴，请先创建或导入伙伴。</span>
       </div>
     `
       : "";

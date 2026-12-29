@@ -85,19 +85,27 @@ export function can(l,p,now,{held,local=false,rows}={}) {
   return action==="later" && l.habitat.at==="desk" && l.r.tab.offset+5<l.r.tab.links.length;
 }
 
+// A request binds only to visible objects and desk slots. It never needs
+// to render the current page, the actor's notices or a second observation.
+export function surroundings(l) {
+  const desk=l.habitat.at==="desk" && online(l) ? l.r.window() : null;
+  return {
+    habitat:h.summary(l),
+    desk:desk?clip(desk.title,70):null,
+    items:desk?desk.links.map((x,i)=>[i,clip(x.label,60),clip(x.by,25)]):[],
+  };
+}
+
 export function question(l,now) {
-  const r=l.r, desk=l.habitat.at==="desk" && online(l) ? r.window() : null;
+  const {r}=l, {habitat,desk,items}=surroundings(l);
   const readable=h.has_book(l)&&!l.lost;
-  const habitat=h.summary(l);
   return {
     habitat,time:new Date((now+28800)*1000).toISOString().slice(0,16).replace("T"," "),
     current:l.activity,home:d.summary(l.dwelling,now),
     book:readable?[r.book.title,r.book.section]:null,position:readable?[r.cursor.number,r.cursor.row+1]:null,
     atEndOfSpread:readable?r.end:null,
     lines:readable&&(habitat.hand==null||l.activity==="reading")?r.lines.map(line=>line.s):[],
-    desk:desk?clip(desk.title,70):null,
-    items:desk?desk.links.map((x,i)=>[i,clip(x.label,60),clip(x.by,25)]):[],
-    notice:l.notice,
+    desk,items,notice:l.notice,
   };
 }
 

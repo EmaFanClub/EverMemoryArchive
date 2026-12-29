@@ -28,7 +28,7 @@ export function createActorMcp(actions: ActorActions, sessions: PenguinRunningTo
       inputSchema: z.strictObject({ to: text, messages: z.array(text).min(1) }),
     }, call("post"));
     server.registerTool("act", {
-      description: "只填本轮 here 可查看有哪些世界；加 world 查看该世界的行动和参数。已知时可直接填 here、world、action 和所需的 args。以回执为准。",
+      description: "只填本轮 here 列出世界；加 world 看用法。可按需查物件，已知动作可直接填 here、world、action 和所需的 args。以世界回执为准，排队或开始都不是完成。",
       inputSchema: z.strictObject({
         here: text, world: text.optional(), action: text.optional(),
         args: z.record(z.string(), z.unknown()).optional(),

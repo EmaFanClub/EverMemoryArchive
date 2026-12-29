@@ -126,8 +126,9 @@ async function reference(previous) {
   }
   for (const name of fs.readdirSync(path.join(root, folder))) {
     if (!name.endsWith(".md") || (published && !tracked.has(folder + "/" + name))) continue;
-    const file = folder + "/" + name;
-    add(name === "README.md" ? "overview" : name.slice(0, -3), "", "", read(file), { file });
+    const file = folder + "/" + name, text = read(file);
+    fileLines.set(file, text.split("\n"));
+    add(name === "README.md" ? "overview" : name.slice(0, -3), "", "", text, { file });
   }
   const guidesBySymbol = new Map();
   for (const guide of drafts.values()) {
@@ -320,7 +321,7 @@ async function reference(previous) {
   bindLinks(links, dirty
     ? (file, at) => "/docs/reference?source=" + encodeURIComponent(file) + (at ? "#L" + at : "")
     : url, published);
-  const inputs = origins({ pages, links, charts, read, ast });
+  const inputs = origins({ pages, links, charts, read, ast, fileLines });
   for (const rows of inputs.values())
     for (const [file] of rows)
       if (!fileLines.has(file)) fileLines.set(file, read(file).split("\n"));

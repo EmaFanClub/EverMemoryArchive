@@ -193,4 +193,14 @@ it("rechecks the scene even after describing it and never queues a revoked actio
   v.actions=[];
   expect(act("nod",{},()=>{})).toBeUndefined();
   expect(act(undefined,{},()=>{})).toMatchObject({verbs:[]});
+
+  const live=roomView({...room,actions:["nod"],awareness:{activity:"reading",near:"near",recent:["near","read"]}})!;
+  const turn=scene(live);
+  expect(turn.act("nod")).toEqual({skill:"nod"});
+  expect(turn.inspect("visitor")).toMatchObject({verbs:["glance","listen"]});
+  live.actions=[];
+  const visitor=turn.inspect("visitor") as {verbs:string[]}|undefined;
+  expect([...(visitor?.verbs??[]),...turn.describe().verbs]).toEqual([]);
+  for(const focus of ["glance","listen","stay"]) expect(turn.act(focus)).toBeUndefined();
+  expect(turn.motors).toEqual([{skill:"nod"}]);
 });

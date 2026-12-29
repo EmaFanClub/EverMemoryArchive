@@ -117,6 +117,11 @@ it("lists four sources only on demand and rechecks access when reopening an exac
     const last = all.items.at(-1);
     expect(last).toMatchObject({ title: "章节096", source: "s4.example.org" });
     const query = { q: last.title };
+    // Tool arguments cannot choose the actor or turn a lookup into maintenance or a read.
+    for (const args of [{ item: last.item }, { refreshOnly: true }, { persona: "other", online: false }])
+      expect(await act("shelf", "list", args)).toMatchObject({ stage: "rejected" });
+    expect(await act("shelf", "open")).toMatchObject({ stage: "rejected" });
+    expect(await act("shelf", "open", { item: last.item, instance: "another" })).toMatchObject({ stage: "rejected" });
     expect((await act("shelf", "list", query)).items).toEqual([last]);
     const open = () => turn.act("shelf", "open", { item: last.item });
     expect(await open()).toMatchObject({ stage: "completed", excerptOnly: true, items: [{ excerpt: "正文96" }] });

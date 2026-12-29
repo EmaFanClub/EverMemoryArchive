@@ -9,6 +9,19 @@ import { gitAt, history, originalLine } from "./history.mjs";
 import { decodeHTML } from "entities";
 import { mdPathToSpaRoute, origins, penguin, renderCode } from "./penguin.mjs";
 
+test("Authored line numbers use the guide that was rendered, not a later save", () => {
+  const file = "docs/reference/boot.md";
+  const ast = f => ts.createSourceFile(f, "", ts.ScriptTarget.Latest, true);
+  for (const [raw, start] of [["  # 启动\n\n    一行", 1], ["\r\n \t\r\n  # 启动\r\n\r\n    一行\r\n\r\n", 3]]) {
+    const text = raw.replaceAll("\r\n", "\n");
+    const pages = new Map([["boot", { id: "boot", origin: { file }, body: text.trim() }]]);
+    const fileLines = new Map([[file, text.split("\n")]]);
+    const inputs = origins({ pages, links: new Map(), charts: new Map(), ast, fileLines,
+      read: () => assert.fail("guide reopened after render") });
+    assert.deepEqual(inputs.get("boot"), [0, 1, 2].map(i => [file, start + i, "手册"]));
+  }
+});
+
 test("Generated descriptions use unique whole cells or prose, not a linked declaration", () => {
   const catalog = "scripts/reference/catalog.mjs", endpoints = "scripts/reference/endpoints.mjs";
   const sources = {
@@ -106,6 +119,8 @@ test("Reference attribution: a rename, an edit, a deletion and a new page in an 
   assert.doesNotMatch(JSON.stringify(inProgress), /not-a-source-file|test@invalid/);
 
   assert.equal(inProgress.recent[0], revision);
+  inputs.set("invalid", [[now, 99, "手册"]]);
+  await assert.rejects(inspect, /Missing Reference blame: docs\/reference\/新名\.md:99/);
 });
 
 const viewer = {};

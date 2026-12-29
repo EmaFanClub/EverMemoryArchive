@@ -67,10 +67,12 @@ export function openCompanionSettings(action: "tone" | "activity", id: string, o
   function showActivity(actor: Actor, version: string) {
     if (!Object.hasOwn(activity, actor.state)) throw Error();
     revision = version;
-    current.textContent = describeActivity(actor);
+    const retry = actor.state === "offline" && actor.reason !== "invalid_binding";
+    current.textContent = describeActivity(actor) + (retry
+      ? "。自主活动已启用，未暂停。解决问题后可手动重试；Penguin 重启时也会自动重试。" : "");
     const running = actor.state === "online" || actor.state === "starting";
     enabled = typeof draft.enabled === "boolean" ? draft.enabled : !running;
-    submit.textContent = enabled ? "启动" : "暂停";
+    submit.textContent = !enabled ? "暂停" : retry ? "重试启动" : "启动";
     submit.disabled = enabled ? running : actor.state === "paused" || actor.state === "unmanaged";
     if (hint) hint.hidden = !enabled || submit.disabled;
     if (submit.disabled && !status.textContent) status.textContent = "当前无需执行此操作。";

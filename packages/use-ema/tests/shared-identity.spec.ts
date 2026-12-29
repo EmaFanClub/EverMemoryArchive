@@ -73,7 +73,8 @@ function setup() {
   }));
   const cfg = ensureEmaGlobalConfig({ dataRoot: root, personasDir: root });
   cfg.activities = { personas: { [id]: pin } };
-  const offer = { persona: id, instance: publishedInstance(root, id), online: false, world: pin.world, channel: pin.channelId };
+  const offer = { persona: id, instance: publishedInstance(root, id), online: false,
+    world: pin.world, channel: pin.channelId, action: "list", args: {} };
   return { root, dir, cfg, offer };
 }
 function opened(dir: string) {
@@ -150,12 +151,13 @@ describe("one subject over time", () => {
     opened(dir);
     await stock(dir);
     const desk = new ReadingDesk(() => cfg);
-    const { items: cards } = desk.request(offer, later)!;
-    if (!cards) throw Error("missing choice");
+    const menu = desk.request(offer, later);
+    if (!menu || !("count" in menu)) throw Error("missing catalogue");
+    const cards = menu.items;
     expect(cards.map(c => c.title)).toEqual(shelf.map(c => c.title));
     expect(cards.map(c => c.openedAt)).toEqual([new Date(t).toISOString(), undefined, undefined, undefined, undefined]);
     expect(cards.at(-1)).not.toHaveProperty("relatedBy");
-    expect(desk.request({ ...offer, instance: "stale", item: cards[1].item }, later + 1)).toBeUndefined();
+    expect(desk.request({ ...offer, instance: "stale", action: "open", args: { item: cards[1].item } }, later + 1)).toBeUndefined();
     expect(getTrajectory(dir, id, pin, 4, later + 4).weeks.at(-1)?.page).toBe(1);
     desk.dispose();
   });
@@ -171,10 +173,10 @@ describe("one subject over time", () => {
     expect(desk.request(offer, later)).toBeUndefined();
     cfg.activities!.personas[id] = pin;
     expect(save(dir, 1, { ...template(), skip: ["音乐"] }).status).toBe(200);
-    const { items: cards } = desk.request(offer, later)!;
-    const chosen = cards?.find(c => c.title === song.title);
+    const menu = desk.request(offer, later);
+    const chosen = menu && "count" in menu && menu.items.find(c => c.title === song.title);
     if (!chosen) throw Error("missing choice");
-    const request = { ...offer, item: chosen.item };
+    const request = { ...offer, action: "open", args: { item: chosen.item } };
     for (const patch of [{ scope: "other" }, { world: "other" }, { channelId: "other" }]) {
       cfg.activities!.personas[id] = { ...pin, ...patch };
       expect(desk.request(request, later + 1)).toBeUndefined();
@@ -184,8 +186,9 @@ describe("one subject over time", () => {
     expect(desk.request(request, later + 1)).toBeUndefined();
     active = cfg;
     expect(save(dir, 2).status).toBe(200);
-    expect(desk.request(request, later + 1)).toMatchObject({ item: { title: song.title, excerpt: song.excerpt } });
-    expect(desk.request(request, later + 2)).toMatchObject({ item: { title: song.title, excerpt: song.excerpt } });
+    const read = { stage: "completed", items: [{ title: song.title, excerpt: song.excerpt }] };
+    expect(desk.request(request, later + 1)).toMatchObject(read);
+    expect(desk.request(request, later + 2)).toMatchObject(read);
     desk.dispose();
   });
   it.each(["native", "assisted", "disabled", "other channel", "other actor", "去逛：B站", "/places"])(
@@ -271,7 +274,7 @@ describe("one subject over time", () => {
       expect(init.method).toBe("POST");
       return JSON.parse(String(init.body));
     });
-    expect(calls).toEqual([offer, { ...offer, item: expect.any(String) }]);
+    expect(calls).toEqual([offer, { ...offer, action: "open", args: { item: expect.any(String) } }]);
     expect((await menu.ownerRequest(new Request("http://fixture.invalid/world/personal/discoveries", {
       method: "POST", body: JSON.stringify({ ...calls[1], instance: "another" }),
     }))).status).toBe(404);

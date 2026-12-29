@@ -33,7 +33,7 @@ Penguin 宿主内的 [`ActorHost`](../../packages/use-ema/src/services/actor-hos
 
 ## 从回复标签迁移
 
-旧对话和训练样本中的动作标签只作文本保留。工具仍是 [`post`、`act` 和 `recall`](actor.md#任务与回复)。把 `act({choice})` 改为 [`act({here, world, action, args})`](#http:现场行动与回忆)，没有参数时省略 `args`。例如[走到书桌旁](../../packages/use-ema/src/services/room-turn.ts#L98)，用 `move` 配合 `args: {object: "desk"}`，不用地点名当动作。不要重放旧动作编号，也不要把上轮的 `here` 用在下一轮。
+旧对话和训练样本中的动作标签只作文本保留。工具仍是 [`post`、`act` 和 `recall`](actor.md#任务与回复)。把 `act({choice})` 改为 [`act({here, world, action, args})`](#http:现场行动与回忆)，没有参数时省略 `args`。例如[走到书桌旁](../../packages/use-ema/src/services/room-turn.ts#L102)，用 `move` 配合 `args: {object: "desk"}`，不用地点名当动作。不要重放旧动作编号，也不要把上轮的 `here` 用在下一轮。
 
 [`refreshDialoguePrefix`](../../packages/use-ema/src/services/persona-sync.ts#L280) 只更新[能完整识别的旧版说明](../../packages/use-ema/src/services/persona-sync.ts#L140)，不改源人设。自行编辑的提示和 [`ema-world` 技能](../../packages/use-ema/src/services/persona-sync.ts#L98)需在 Penguin 中核对。MCP [工具定义改变](../../packages/use-ema/src/services/actor-context.ts#L142)时，角色会用新的模型会话接续，保留原来的角色身份和聊天记录。
 

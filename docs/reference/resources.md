@@ -12,7 +12,7 @@
 | 房间的环境读取权限 | 启用现实环境后，首次读取或申请时，World 为 `hd0` [挂载访问端口](../../packages/use-ema/src/world-main.ts#L147) | Room 断开后宿主请求 `leaveRoom`，移除该端口及[内存中的规则](../../packages/ema/src/world-access.ts#L379)。这不会关闭 HD0 场景 |
 | 前台回合租约 | [`enqueueCompanionTurn`](../../packages/use-ema/src/services/chat-session.ts) 用[回合锁](storage.md#会话与锁)按角色串行执行，租约覆盖推理到提交 | 无论成功或失败都在 `finally` 中释放，不阻塞设备回执写入 |
 | 本轮工具调用权 | [`ActorActions.open`](../../packages/use-ema/src/services/actor-actions.ts) 为实际模型会话登记本轮的收件对象、[现场凭证和可用的 World](../../packages/use-ema/src/services/actor-actions.ts#L13)、可选的记忆来源 | [`runForeground`](../../packages/use-ema/src/services/actor-runner.ts) 在任务结束、失败或取消时撤销登记，再等在途操作结束。排队中尚未执行的调用随登记失效；卸载时清空登记 |
-| 公共书架 | `item` 标识[同一角色实例、浏览范围和摘录](../../packages/use-ema/src/services/reading.ts#L55)。它不是凭证，重读要有本轮 `here` 并重新通过授权 | World 只为[对应的实例](../../packages/use-ema/src/services/reading.ts#L22)取消后台刷新。角色离线不删除缓存或翻阅记录 |
+| 公共书架 | `item` 标识[同一角色实例、浏览范围和摘录](../../packages/use-ema/src/services/reading.ts#L66)。它不是凭证，重读要有本轮 `here` 并重新通过授权 | World 只为[对应的实例](../../packages/use-ema/src/services/reading.ts#L27)取消后台刷新。角色离线不删除缓存或翻阅记录 |
 | 模型会话句柄 | [`runActorSession`](../../packages/ema/src/cognition/actor-session.ts) 根据当前绑定决定复用或替换 | 更换本地句柄不删除角色日志，也不向模型服务发送删除历史的请求 |
 | 预算账本 | 宿主和 World 分别按数据库路径[缓存账本](../../packages/use-ema/src/services/budget-ledger.ts#L23)，角色实例改变时更换 | 各进程卸载时关闭缓存。迟到的整理用量[先核对原角色实例](../../packages/use-ema/src/services/budget-ledger.ts#L22)，临时打开的账本随用随关 |
 

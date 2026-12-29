@@ -4,12 +4,17 @@ import {
   DiscoveryShelf, readingRoute, readPageReceipts, recordPageReceipt,
   type DiscoveryCard, type EmaGlobalConfig,
 } from "@prism-shadow/EverMemoryArchive";
-import { SAFE_SEGMENT_RE } from "../shared.js";
+import { asRecord, SAFE_SEGMENT_RE } from "../shared.js";
 import { publishedInstance } from "./persona-store.js";
 
 export const pageId = (card: DiscoveryCard) => createHash("sha256")
   .update(JSON.stringify([card.source, card.url, card.title, card.excerpt]))
   .digest("hex");
+
+export const shelfActions = {
+  list: "{q?, offset?} 按原序查书架标题。q 可查来源、标题、作者或标签，翻页用 nextOffset。",
+  open: "{item} 打开指定在架摘录。item 取自目录。",
+};
 
 // An item names an exact excerpt, not permission to open it. Recheck the live shelf on every request.
 export class ReadingDesk {
@@ -24,14 +29,21 @@ export class ReadingDesk {
   }
 
   request(input: Record<string, unknown>, now = Date.now()) {
-    const { persona, instance, online, world, channel, ...args } = input;
+    const { persona, instance, online, world, channel, ...command } = input;
     if (typeof persona !== "string" || !SAFE_SEGMENT_RE.test(persona) ||
         typeof instance !== "string" || !instance || typeof online !== "boolean") return;
-    const { item, q = "", offset = 0, refreshOnly } = args;
-    const fields = refreshOnly === true ? ["refreshOnly"] : item !== undefined ? ["item"] : ["q", "offset"];
-    if (Object.keys(args).some(key => !fields.includes(key)) || (item !== undefined && typeof item !== "string") ||
-        typeof q !== "string" || q.length > 64 ||
-        typeof offset !== "number" || !Number.isSafeInteger(offset) || offset < 0) return;
+    // Refresh is private maintenance, never an action or an argument to one.
+    const { action, args, refreshOnly } = command;
+    if (refreshOnly === true) {
+      if (!online || Object.keys(command).length !== 1) return;
+    } else if (Object.keys(command).length !== 2 || typeof action !== "string" ||
+        !Object.hasOwn(shelfActions, action) || !args || typeof args !== "object" || Array.isArray(args)) return;
+    const fields = asRecord(args);
+    const { item, q = "", offset = 0 } = fields;
+    if (action === "open" && (typeof item !== "string" || !item || Object.keys(fields).length !== 1)) return;
+    if (action === "list" && Object.keys(fields).some(k => k !== "q" && k !== "offset")) return;
+    if (typeof q !== "string" || q.length > 64 || typeof offset !== "number" ||
+        !Number.isSafeInteger(offset) || offset < 0) return;
 
     const cfg = this.config();
     const pin = cfg.activities?.personas[persona];
@@ -39,7 +51,6 @@ export class ReadingDesk {
     if (world !== undefined || channel !== undefined) {
       if (world !== pin.world || channel !== pin.channelId) return;
     } else if (!online) return;
-    if (refreshOnly && !online) return;
     const dir = join(cfg.personasDir, persona);
     const route = readingRoute(pin);
     const binding = JSON.stringify([persona, instance]);
@@ -55,13 +66,13 @@ export class ReadingDesk {
     const key = (id: string) => createHash("sha256").update(binding).update(route).update(id)
       .digest().subarray(0, 12).toString("base64url");
     const { cards, guidance } = view;
-    if (item !== undefined) {
+    if (action === "open") {
       const card = cards.find(c => c.excerpt && key(pageId(c)) === item);
       if (!card) return;
       try { recordPageReceipt(dir, route, pageId(card), now); }
       catch { /* A broken trail cannot suppress a real excerpt. */ }
       const { source, title, excerpt } = card;
-      return { ok: true, externalData: true, excerptOnly: true, item: { source, title, excerpt } };
+      return { stage: "completed", externalData: true, excerptOnly: true, items: [{ source, title, excerpt }] };
     }
 
     const query = q.trim().toLowerCase();
@@ -76,7 +87,8 @@ export class ReadingDesk {
       } catch { /* The catalogue is still readable without a trail. */ }
     }
     // Leave room for the tool envelope in the existing 16k reply budget.
-    let size = JSON.stringify({ ok: true, count, guidance, items: [], nextOffset: count }).length;
+    const receipt = { stage: "completed", externalData: true, count, guidance };
+    let size = JSON.stringify({ ...receipt, items: [], nextOffset: count }).length;
     const items = [];
     for (const [i, { source, title, author, tag }] of readable.entries()) {
       const at = opened?.get(keys[i]);
@@ -87,6 +99,6 @@ export class ReadingDesk {
       items.push(row);
     }
     const next = offset + items.length;
-    return { ok: true, count, items, guidance, nextOffset: next < count ? next : undefined };
+    return { ...receipt, items, nextOffset: next < count ? next : undefined };
   }
 }

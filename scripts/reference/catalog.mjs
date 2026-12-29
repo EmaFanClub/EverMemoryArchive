@@ -102,7 +102,7 @@ const contracts = [
     WorldAccessPort: "世界通过此端口提供操作、申请访问或使用已获准的操作。",
   }],
   [core + "activities/discovery.ts", "world:公共书架", {
-    DiscoveryCard: ["缓存里的一份公开摘录，附来源、地址、标题、抓取时间以及可选的作者和分类。`DiscoveryShelf.read` 提供条目和建议，也能单独查明是否有可读摘录。角色查询目录只取得标题等信息和[摘录标识](../../packages/use-ema/src/services/reading.ts#L55)。", "DiscoveryShelf.read", "readDiscoveryShelf"],
+    DiscoveryCard: ["缓存里的一份公开摘录，附来源、地址、标题、抓取时间以及可选的作者和分类。`DiscoveryShelf.read` 提供条目和建议，也能单独查明是否有可读摘录。角色查询目录只取得标题等信息和[摘录标识](../../packages/use-ema/src/services/reading.ts#L66)。", "DiscoveryShelf.read", "readDiscoveryShelf"],
   }],
   ["packages/ema-world-bilibili/src/media-sense.ts", "world", {
     BilibiliMediaSenseResult: "B 站视听请求的结果，含处理方式、成功状态和可用的观察内容。",

@@ -135,7 +135,7 @@ export async function renderCode(text, language, map, { currentSymbol, baseUrl =
 
 // Markdown isn't itself tracked for generated pages. Identify the producing add()
 // call, literal or linked declaration; never blame the generated text as a Git file.
-export function origins({ pages, links, charts, read, ast }) {
+export function origins({ pages, links, charts, read, ast, fileLines }) {
   const calls = new Map(), literals = new Map();
   for (const file of ["scripts/reference/catalog.mjs", "scripts/reference/endpoints.mjs"]) {
     const src = ast(file);
@@ -156,8 +156,9 @@ export function origins({ pages, links, charts, read, ast }) {
     if (!p.body) continue;
     const rows = p.body.split("\n");
     if (p.origin && !p.origin.line) {
-      const file = p.origin.file, raw = read(file);
-      const start = raw.slice(0, raw.indexOf(p.body)).split("\n").length;
+      // add() trimmed this exact snapshot. A later save cannot move its first line.
+      const file = p.origin.file;
+      const start = fileLines.get(file).findIndex(line => line.trim()) + 1;
       inputs.set(p.id, rows.map((_, i) => [file, start + i, "手册"]));
       continue;
     }

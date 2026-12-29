@@ -29,4 +29,6 @@
 
 同一位来访者从近旁移到邻座，刚才见证的变化仍然有效。离开近旁、关闭共享或[最后一个房间断开实况订阅](../../packages/ema/runtime/actor/service.mjs#L240)会清除这段现场的待处理变化。
 
-即使退出通知丢失，在场记录连续 [25 秒](../../packages/ema/runtime/actor/contact.mjs#L9)没有更新也会失效。这些待处理的变化不写入存档，角色重启后不会重放。
+即使退出通知丢失，在场记录连续 [25 秒](../../packages/ema/runtime/actor/contact.mjs#L9)没有更新也会失效。待处理的变化只留在内存里，重启后不会重放。
+
+**留下观察轨迹，不等于角色已经读到。** 例如，访客倒茶又喝了两口。[回合轨迹](../../packages/ema/runtime/actor/journal.mjs#L50)可记下茶具变化三次，不保存这三次的水量明细。[记录早于接单](../../packages/ema/runtime/actor/service.mjs#L293)，即便任务过期也可能留下。没有角色自己的[动作回执](../../packages/ema/runtime/actor/continuity.mjs#L125)，这些变化不会变成她的行动经历。

@@ -11,7 +11,10 @@ const direction: Record<string,string> = {
   hug:"你靠近并抱住对方", pat:"你摸对方的头", kiss:"你亲对方的脸颊",
 };
 const visitor = {id:"visitor",label:"现场交流"};
-const targetOf = (skill:string) => Object.hasOwn(direction, skill) ? visitor : hd0SkillObject(skill);
+const visitorFocus = ["glance", "listen"];
+const targetOf = (skill:string) => Object.hasOwn(direction, skill) || visitorFocus.includes(skill)
+  ? visitor : hd0SkillObject(skill);
+const verbOf = (skill:string) => isHD0Destination(skill) ? "move" : skill;
 
 export function roomHint(view?: RoomView) {
   const v = roomView(view);
@@ -29,40 +32,42 @@ export function roomHint(view?: RoomView) {
   ].filter(Boolean).join("\n");
 }
 
-function describe(view: RoomView, busy: boolean, cancelled: boolean, inspect: boolean, object?: string) {
+function describe(view: RoomView, busy: boolean, prior: RoomMotion | undefined, inspect: boolean, object?: string) {
   const accepts = bindHD0Motion(view);
   if (!accepts) return;
-  const skills = [...view.actions, ...view.goals ?? []];
-  const focus = !cancelled && accepts({ focus: "glance" });
+  // Attention changes carry the original motion, including any revoked grant.
+  const focus = accepts({ ...prior, focus: "glance" })?.focus;
   // This visitor sees references, not the resident's private object state.
   const objects = new Map<string, WorldObjectRef>();
   if (inspect) {
     for (const ref of [hd0Fixture(view.seat), hd0Fixture(view.fish), focus && visitor,
-      view.doing && hd0SkillObject(view.doing), ...skills.map(targetOf)]) {
+      view.doing && hd0SkillObject(view.doing)]) {
       if (ref) objects.set(ref.id, ref);
     }
-    if (object !== undefined && !objects.has(object)) return;
   }
   const verbs: string[] = [];
   const notes: string[] = [];
+  const goals: string[] = [];
   if (!object) notes.push("inspect 查看房间；指定 args.object 查询该物件可用的动词。动作排入后以身体回执为准。");
-  if (!busy) {
-    const goals: string[] = [];
-    for (const skill of skills) {
-      if (targetOf(skill)?.id !== object) continue;
-      const direct = accepts({ skill });
-      const reply = accepts({ skill, reply: "request" });
-      if (!direct && !reply) continue;
-      const verb = isHD0Destination(skill) ? "move" : skill;
-      verbs.push(verb);
-      if (verb === "move") notes.push("move 指定 args.object="+object+"。");
-      if (direction[skill]) notes.push(verb+"："+direction[skill]+"。");
-      if (reply && skill === "sleep_with") {
-        const invitation = direct ? "不带 reply 表示"+hd0Labels[skill]+"；" : "仅可回应。";
-        notes.push(verb+"："+invitation+'对方明确请你现在一起休息且你也愿意时传 args.reply="request"。');
-      }
-      if (view.goals?.includes(skill)) goals.push(verb);
+  for (const skill of [...view.actions, ...view.goals ?? []]) {
+    const ref = targetOf(skill);
+    if (inspect && ref) objects.set(ref.id, ref);
+    if (busy || ref?.id !== object) continue;
+    const direct = accepts({ skill });
+    const reply = (!direct || skill === "sleep_with") && accepts({ skill, reply: "request" });
+    if (!direct && !reply) continue;
+    const verb = verbOf(skill);
+    verbs.push(verb);
+    if (verb === "move") notes.push("move 指定 args.object="+object+"。");
+    if (direction[skill]) notes.push(verb+"："+direction[skill]+"。");
+    if (reply && skill === "sleep_with") {
+      const invitation = direct ? "不带 reply 表示"+hd0Labels[skill]+"；" : "仅可回应。";
+      notes.push(verb+"："+invitation+'对方明确请你现在一起休息且你也愿意时传 args.reply="request"。');
     }
+    if (view.goals?.includes(skill)) goals.push(verb);
+  }
+  if (object && !objects.has(object)) return;
+  if (!busy) {
     if (object === visitor.id && view.requested && verbs.length)
       notes.push('本轮亲近仅可回应对方明确请求，传 args.reply="request"。');
     if (goals.length) notes.push(goals.join("、")+" 需先结束手上活动。");
@@ -72,7 +77,7 @@ function describe(view: RoomView, busy: boolean, cancelled: boolean, inspect: bo
     }
     if (!object && accepts({ cancelGoal: true })) verbs.push("cancelGoal");
   }
-  if (focus && object === visitor.id) verbs.push("glance","listen");
+  if (focus && object === visitor.id) verbs.push(...visitorFocus);
   if (focus && !object) verbs.push("stay");
   const info = {verbs, description: notes.join("\n")};
   if (!inspect) return info;
@@ -92,18 +97,14 @@ export function roomWorld(view: RoomView, get: () => RoomMotion | undefined,
       const {object} = args;
       if (keys.some(key => action !== "inspect" || key !== "object")) return;
       if (object !== undefined && (typeof object !== "string" || !object)) return;
-      return describe(view, busy, !!prior?.cancelGoal, action === "inspect", object);
+      return describe(view, busy, prior, action === "inspect", object);
     }
-    if (isHD0Destination(action)) return;
-    if (action === "move") {
-      if (typeof args.object !== "string" || !isHD0Destination(args.object)) return;
-      action = args.object;
-    }
-    const focus = action === "stay" || action === "glance" || action === "listen";
+    const skill = action === "move" ? args.object : action;
+    if (typeof skill !== "string" || verbOf(skill) !== action) return;
+    const focus = action === "stay" || visitorFocus.includes(action);
     if (!focus && busy) return;
     const answer = action === "accept" || action === "decline";
-    const person = args.object === visitor.id &&
-      (targetOf(action) === visitor || action === "glance" || action === "listen");
+    const person = args.object === visitor.id && targetOf(skill) === visitor;
     if (focus || answer || action === "cancelGoal") {
       if (keys.length && !(person && keys.length === 1)) return;
     } else if (keys.some(key => key !== "object" && key !== "reply")) return;
@@ -111,7 +112,7 @@ export function roomWorld(view: RoomView, get: () => RoomMotion | undefined,
     const request = action === "cancelGoal" ? { cancelGoal: true }
       : focus ? { ...prior, focus: action }
       : answer ? { ...prior, answer: action }
-      : { ...prior, skill: action, target: person ? undefined : args.object, reply: args.reply };
+      : { ...prior, skill, target: person ? undefined : args.object, reply: args.reply };
     const motion = readHD0Motion(view, request);
     if (!motion || (focus && !motion.focus)) return;
     set(motion, !focus);

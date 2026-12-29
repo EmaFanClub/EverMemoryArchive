@@ -424,9 +424,9 @@ it("refreshes without a recipient but reads no title until the Actor asks, even 
     calls.push(data);
     signals.push(init.signal);
     if (data.refreshOnly) return { ok: true };
-    if (data.item === item) return { ok: true, externalData: true, excerptOnly: true,
-      item: { source: "source", title, excerpt: "only after act" } };
-    return { ok: true, count: 1, items: [{ source: "source", title, item }] };
+    if (data.action === "open" && data.args.item === item) return { stage: "completed", externalData: true,
+      excerptOnly: true, items: [{ source: "source", title, excerpt: "only after act" }] };
+    return { stage: "completed", externalData: true, count: 1, items: [{ source: "source", title, item }] };
   };
   await f.alone();
   expect(calls).toEqual([]);
@@ -445,7 +445,8 @@ it("refreshes without a recipient but reads no title until the Actor asks, even 
   };
   await f.alone();
   const key = { persona: id, instance: expect.any(String), online: true };
-  expect(calls).toEqual([{ ...key, refreshOnly: true }, key, { ...key, item }]);
+  expect(calls).toEqual([{ ...key, refreshOnly: true },
+    { ...key, action: "list", args: {} }, { ...key, action: "open", args: { item } }]);
   expect(new Set(calls.map(c => c.instance)).size).toBe(1);
   expect(signals).toEqual([f.owner.signal, f.owner.signal, f.owner.signal]);
   expect(f.tasks).toHaveLength(2);
@@ -479,12 +480,15 @@ it("asks for any part of the shelf in one task without auto-opening pages or inj
   const guidance = [{ source: "来源1", topic: "风景" }];
   const calls: (number | string)[] = [];
   f.actions.requestWorld = async (_, init) => {
-    const { refreshOnly, offset = 0, item } = JSON.parse(String(init.body));
+    const { refreshOnly, action, args } = JSON.parse(String(init.body));
     if (refreshOnly) return { ok: true };
+    const { offset = 0, item } = args;
     calls.push(item ?? offset);
-    if (!item) return { ok: true, count: items.length, items: items.slice(offset, offset+24), guidance };
-    return { ok: true, externalData: true, excerptOnly: true,
-      item: { ...items.find(i => i.item === item), excerpt: "正文" } };
+    if (action === "list") return { stage: "completed", externalData: true, count: items.length,
+      items: items.slice(offset, offset+24), guidance };
+    const page = items.find(i => i.item === item)!;
+    return { stage: "completed", externalData: true, excerptOnly: true,
+      items: [{ source: page.source, title: page.title, excerpt: "正文" }] };
   };
   f.control.accepted = async () => {
     const t = f.tools();

@@ -1,6 +1,6 @@
 # Actor Session
 
-**Actor Session 是一个角色接续交谈、观察和行动的前台会话。** 她从房间转到群聊，先前的约定和对话进度仍属于她。
+**Actor Session 是一个角色接续交谈、观察和行动的前台会话。** 她从房间转到群聊，仍在同一个角色会话里。即使原来的模型句柄失效，[换一个模型会话](actor.md#游标与传输)也不重置角色会话。
 
 [来源](world.md#事件与来信)标明事情发生在哪里，不授予访问或发信权限。若连角色本人也不能接触另一方的经历，须分成独立的 Actor。
 
@@ -15,14 +15,14 @@
 朋友去接电话时，她可以在上文里留一句「等她回来，再一起读完这页」。这句[私语](memory.md#角色的私有表达)是她此刻表达的想法（OS）。不需要工具、固定格式或老师 Ema 在场，也不要求每轮都写。
 
 - **发言。** 用 [`post({to, messages})`](#http:角色的对外发言) 决定[向谁说什么](world.md#行动与回执)。任务结束时的普通文字不会自动送出。
-- **行动。** `act` 向 World 询问或行动。`here` 是这一轮的[现场凭证](../../packages/use-ema/src/services/actor-runner.ts#L132)。只传 [`act({here})`](#http:现场行动与回忆) 可以查看能访问哪些世界。加上 `world` 能问该处有什么可做、参数怎么填。已经知道做法，就直接给出 `action` 和所需的 `args`，不用先问一遍。
+- **行动。** `here` 是本轮的[现场凭证](../../packages/use-ema/src/services/actor-runner.ts#L132)。[`act({here})`](#http:现场行动与回忆) 只列世界名。加上 `world` 可询问动作和参数，知道做法就直接给出 `world`、`action` 和所需的 `args`。世界拒绝动作时仍可返回[正常回执](../../packages/use-ema/src/services/actor-actions.ts#L47)（如 `stage: "rejected", reason: "unavailable"`）；凭证失效等情况返回 [MCP 工具错误 `isError: true`](../../packages/use-ema/src/services/actor-mcp.ts#L22)。
 - **回忆。** 本轮有[记忆来源 `from`](../../packages/use-ema/src/services/actor-runner.ts#L110) 时，角色可以用 [`recall({from, query})`](#http:现场行动与回忆) [查找自己的经历](memory.md#近期对话的选取)。即使本轮没有收件对象，她[仍可了解现场、行动或回想](../../packages/use-ema/tests/actor-mcp-session.spec.ts#L126)。
 
 **提交**标明角色这一轮处理到了哪里。私聊正常结束时可以提交空回复。断流留下的半句话或空文本不算沉默，断流也不会撤销[原频道已经确认的发言](actor.md#提交与回执)。
 
 ## 换了现场如何接续
 
-**换了现场，仍可沿用原来的模型会话。** [Room 私聊、一次观察和 QQ 来信](../../packages/use-ema/tests/actor-observation.spec.ts#L1561)是三个任务。绑定不变、原会话空闲可用时，默认交给同一个 Penguin 会话。每次带上当前现场和许可，[默认记忆和本地检索](memory.md#替换角色记忆)从旧档[只补入](../../packages/use-ema/src/services/session-memory.ts#L123)新增对话、迟到的回执和这次想起的原话。新会话从[近期记录](memory.md#近期对话的选取)接起。
+**换了现场，仍可沿用原来的模型会话。** [Room 私聊、一次观察和 QQ 来信](../../packages/use-ema/tests/actor-observation.spec.ts#L1565)是三个任务。绑定不变、原会话空闲可用时，默认交给同一个 Penguin 会话。每次带上当前现场和许可，[默认记忆和本地检索](memory.md#替换角色记忆)从旧档[只补入](../../packages/use-ema/src/services/session-memory.ts#L123)新增对话、迟到的回执和这次想起的原话。新会话从[近期记录](memory.md#近期对话的选取)接起。
 
 | 交谈现场 | 上下文怎样接续 | 另行核实的事 |
 | --- | --- | --- |
@@ -41,7 +41,7 @@
 | 排队 | [`enqueueCompanionTurn`](../../packages/use-ema/src/services/chat-session.ts) 等待该角色的执行权 | 前一轮失败不阻塞下一轮。轮到已取消的观察时直接退出 |
 | 准备 | 需要[模型选取原话](memory.md#微做梦)时，宿主可以[一边找原话，一边核对或新建 Penguin 会话](../../packages/use-ema/src/services/actor-runner.ts#L179)。[本轮输入备好后](../../packages/ema/src/cognition/llm-client.ts#L619)才打开事件流，确认空闲后由 `beforeSubmit` 复验绑定、登记引用 | 托管观察在出队时和预扣预算前复查事实；过期就退出（`expired`），不预扣也不发任务 |
 | 接单 | Penguin 的 `POST /api/sessions/{id}/tasks` 成功后触发 [`PersistentSessionOptions`](../../packages/ema/src/cognition/sse-stream.ts) 的 `onSubmitted`；可选的 [`SessionHost`](../../packages/use-ema/src/services/actor-context.ts) 以 `host.run` 成功为准 | 打开事件流和预扣预算不算接单。请求被拒，不消费[这批观察](attention.md#提交与消费) |
-| 调用工具 | 每次调用的结果交回同一任务，角色可继续判断 | 工具被拒，任务仍可成功；后续断流也不撤销已生效的行动 |
+| 调用工具 | 调用成功不等于动作完成。角色按[世界回执](world.md#行动与回执)继续判断，例如 `started` 只表示已开始 | 工具被拒，任务仍可成功；后续断流也不撤销已生效的行动 |
 | 等待结束 | Penguin 主任务的最后一次请求成功、不再调用工具，收到 `task_end` 后回到 `idle`。旧流没有任务标记时须先见本轮运行或输出。`SessionHost` 以 `completed` 为准 | [空闲不等于成功](../../packages/ema/tests/actor-limits.spec.ts#L81)。取消、重试耗尽、超时或断流留下的半句不提交，压缩摘要也不是回复 |
 | 提交 | [`ActorStore.update`](../../packages/ema/src/actor-store.ts) 复核当前日志，更新会话进度 | 角色、Agent、重置代次不符或日志缩短就拒绝覆盖。写入失败不推进游标 |
 | 释放 | 下一轮从已提交状态开始 | 客户端断开不撤销提交 |
@@ -54,12 +54,12 @@
 
 | 入口 | 本地提交 | 外部确认 |
 | --- | --- | --- |
-| [`sendPersonaChatMessage`](../../packages/use-ema/src/studio-chat.ts)：工坊与 Room 私聊 | 来信和答复成对提交，[未发言就记空回复](../../packages/use-ema/tests/actor-observation.spec.ts#L680)。带编号时一并提交完成标记 | Room 可先收到[本轮选定的动作](../../packages/use-ema/src/studio-chat.ts#L160)，台词仍须等提交 |
+| [`sendPersonaChatMessage`](../../packages/use-ema/src/studio-chat.ts)：工坊与 Room 私聊 | 来信和答复成对提交，[未发言就记空回复](../../packages/use-ema/tests/actor-observation.spec.ts#L684)。带编号时一并提交完成标记 | Room 可先收到[本轮选定的动作](../../packages/use-ema/src/studio-chat.ts#L160)，台词仍须等提交 |
 | [`worldTurn`](../../packages/use-ema/src/services/world-dispatch.ts)：World 来信或延迟提醒 | [`recordWorldPost`](../../packages/use-ema/src/services/chat-session.ts) 把首条确认和本批来信一起入档，随后逐条追加确认。任务成功时[推进会话](../../packages/use-ema/src/services/world-dispatch.ts#L120)，仅在没有确认时补记来信。提醒不伪造来信 | 只认原频道的消息编号。交付结果不明时不记发言，也不自动补发 |
-| [`runObservation`](../../packages/use-ema/src/services/actor-runner.ts)：到访、变化或定时观察 | 不补来信，可以只更新游标 | [当面发言](../../packages/use-ema/tests/actor-observation.spec.ts#L1651)由原客户端确认展示，设备草稿在提交后重新核验 |
+| [`runObservation`](../../packages/use-ema/src/services/actor-runner.ts)：到访、变化或定时观察 | 不补来信，可以只更新游标 | [当面发言](../../packages/use-ema/tests/actor-observation.spec.ts#L1655)由原客户端确认展示，设备草稿在提交后重新核验 |
 | [`prepareWorldDelivery`](../../packages/use-ema/src/services/chat-session.ts)：独立设备回执 | 核对发送时的会话代次，单独追加已确认的发言，不开新任务、不推进游标 | [主动联系 QQ](world.md#qq-来信与主动联系)的投递结果不明时不自动补发 |
 
-[`runForeground`](../../packages/use-ema/src/services/actor-runner.ts) 返回后，由发起方[提交会话进度](../../packages/use-ema/src/services/actor-runner.ts#L244)。[事件流里看似成功的工具输出](../../packages/use-ema/tests/actor-observation.spec.ts#L1636)不能替代原频道的回执。
+[`runForeground`](../../packages/use-ema/src/services/actor-runner.ts) 返回后，由发起方[提交会话进度](../../packages/use-ema/src/services/actor-runner.ts#L244)。[事件流里看似成功的工具输出](../../packages/use-ema/tests/actor-observation.spec.ts#L1640)不能替代原频道的回执。
 
 **同一轮只取一次经历。** 默认记忆和本地检索按[本轮的身份、空间、来源和时刻](../../packages/ema/src/cognition/actor-turn.ts#L91)取用已经入档的行动结果。后续步骤可以[再看当前现场](../../packages/ema/runtime/actor/service.mjs#L323)，调整篇幅时仍沿用[同一批回执](../../packages/ema/src/cognition/continuous-memory.ts#L69)。任务只提交一次，[各步结果](world.md#行动与回执)由执行方分别确认。
 
@@ -100,15 +100,15 @@
 
 **恢复模型会话不重发消息，也不重做动作。**
 
-- **预检未通过。** 宿主[取消本轮尚未完成的选取](../../packages/use-ema/tests/actor-observation.spec.ts#L1116)，保留原句柄。若已新建会话、尚在等原话，尝试[回收这个空会话](../../packages/ema/tests/actor-limits.spec.ts#L113)。开始打开事件流后就不再假定会话未用。
-- **旧会话返回 404。** [`PenguinServerLLMClient.runInPersistentSession`](../../packages/ema/src/cognition/llm-client.ts) 新建会话，从同一快照恢复。能[带齐原话](../../packages/use-ema/tests/actor-observation.spec.ts#L2060)就直接用，否则按原规则选取。选取不发第二次，角色任务也只发一次。忙碌或临时网络故障不触发重建。
+- **预检未通过。** 宿主[取消本轮尚未完成的选取](../../packages/use-ema/tests/actor-observation.spec.ts#L1120)，保留原句柄。若已新建会话、尚在等原话，尝试[回收这个空会话](../../packages/ema/tests/actor-limits.spec.ts#L113)。开始打开事件流后就不再假定会话未用。
+- **旧会话返回 404。** [`PenguinServerLLMClient.runInPersistentSession`](../../packages/ema/src/cognition/llm-client.ts) 新建会话，从同一快照恢复。能[带齐原话](../../packages/use-ema/tests/actor-observation.spec.ts#L2064)就直接用，否则按原规则选取。选取不发第二次，角色任务也只发一次。忙碌或临时网络故障不触发重建。
 - **任务已发起但未提交。** 请求结果不明、接单后断流或本地写入失败，下一轮从已入档的记录接起，不复用这次的句柄。旧任务不能借它调用新工具。
 
 **回复 QQ 时断流。** 群友问「现在方便吗？」QQ 确认了「稍等」，第二句「我马上来」的回执丢失，随后任务中断。此时[来信和「稍等」已入档](../../packages/use-ema/tests/world-dispatch.spec.ts#L67)，游标没有推进。不能把第二句记成她说过的话，也不能据此断定群友没收到。
 
 交给 World 前，[收件箱先停用自动重试](../../packages/use-ema/src/services/world-dispatch.ts#L76)。任务失败时，只有消息未交出或每次都被[明确拒绝](../../packages/use-ema/tests/world-dispatch.spec.ts#L140)，来信才可以重新排队。只要有一条已确认或结果不明，就不自动补发。见[停机与恢复的边界](storage.md#世界与适配器)。
 
-**私聊断线。** [`privateTurn`](../../packages/use-ema/src/module.ts) 按[原请求的编号和来源](storage.md#私聊回执与重试)查回已提交的答复。只有认领记录时不自动重做，旧式无编号请求不保证防重。
+**私聊断线。** [`privateTurn`](../../packages/use-ema/src/module.ts) 按[角色、项目、来源和回合编号](storage.md#私聊回执与重试)查回已提交的答复。重发时核对去掉首尾空白的正文。换正文会[报冲突](../../packages/use-ema/src/services/turn-receipts.ts#L39)；只改附件字段仍取原答复，不会重新看图。只有认领记录时不自动重做，旧式无编号请求不保证防重。
 
 - **工坊。** 点击「核对并重试上条」，[`submit`](../../packages/use-ema/studio/chat.ts) 沿用原编号和原请求，不重跑已提交的任务或朗读。直接再发会开启新一轮。
 - **配对房间。** 同一页面已收到动作，随后却[查不到该编号](../../scripts/expression/room/client/boot.mjs#L447)，就按结果不明处理，不再补发来信。

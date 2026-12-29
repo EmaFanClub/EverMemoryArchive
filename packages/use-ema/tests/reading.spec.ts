@@ -16,7 +16,7 @@ const pin = {
   world: "test", channelId: "test-room", scope: "test-scope", publicShelf: true,
   interests: { topics: [], bilibiliEnabled: true },
 };
-const audience = { world: pin.world, channel: pin.channelId };
+const arrival = { world: pin.world, channel: pin.channelId, online: false };
 const first = {
   title: "雨声 <Test>", url: "https://www.bilibili.com/video/BV1TEST00123",
   source: "B站", excerpt: "only-the-excerpt", fetchedAt: t,
@@ -52,10 +52,17 @@ function fixture(browse: ConstructorParameters<typeof DiscoveryShelf>[0] = async
     const router = new SimpleEmaRouter();
     const world = registerHubStickerAndSurfRoutes({ router }, { loadLatestConfig: () => cfg }, new DiscoveryShelf(browse));
     clean.push(world.dispose);
-    const send = async (payload: object = {}) => (await world.ownerRequest(new Request("http://local" + route, {
-      method: "POST", body: JSON.stringify({ persona: id, instance, online: true, ...payload }),
-    }))).json();
-    return { send, router, world };
+    const send = async (payload: object) => {
+      const response = await world.ownerRequest(new Request("http://local" + route, {
+        method: "POST", body: JSON.stringify({ persona: id, instance, online: true, ...payload }),
+      }));
+      if (response.status === 404) return;
+      expect(response.status).toBe(200);
+      return response.json();
+    };
+    const list = (args: object = {}, actor: object = {}) => send({ ...actor, action: "list", args });
+    const open = (item: string, actor: object = {}) => send({ ...actor, action: "open", args: { item } });
+    return { send, list, open, router, world };
   };
   const cache = (cards: DiscoveryCard[] = [first, second]) =>
     refreshDiscoveryShelf(dir, pin, Date.now(), async () => ({
@@ -88,28 +95,27 @@ describe("World-owned public reading", () => {
       id: "note", content, timestamp: t, world: guide.world, partId: guide.channelId,
       sender: { id: guide.senderId, name: "owner" },
     }]);
-    const before = await f.send();
+    const before = await f.list();
     const titles = (menu: { items: { title: string }[] }) => menu.items.map(c => c.title);
     expect(before.count).toBe(6);
     expect(titles(before)).toEqual([first.title, second.title, "画册", "随笔", "新诗集", "旧刊诗集"]);
     expect(before.guidance).toEqual([]);
     expect(advise("去逛：books.example.org / 诗集")).toHaveLength(1);
-    const arrival = () => f.send({ ...audience, online: false });
-    const menu = await arrival();
+    const menu = await f.list({}, arrival);
     expect(titles(menu)).toEqual(titles(before));
     expect(menu.guidance).toEqual([{ source: "books.example.org", topic: "诗集" }]);
     expect(f.receipts()).toEqual([]);
-    const selected = await f.send({ item: menu.items[5].item });
-    expect(selected.item.title).toBe("旧刊诗集");
+    const selected = await f.open(menu.items[5].item);
+    expect(selected.items[0].title).toBe("旧刊诗集");
     f.clock.mockReturnValue(t + 3 * hour);
-    const later = await arrival();
+    const later = await f.list({}, arrival);
     expect(titles(later)).toEqual(titles(before));
     expect(later.items.filter((c: { openedAt?: string }) => c.openedAt)).toEqual([
       { source: "books.example.org", title: "旧刊诗集", openedAt: new Date(t).toISOString(), item: itemKey },
     ]);
     expect(advise("先别逛：books.example.org")).toHaveLength(1);
-    expect((await f.send({ item: later.items[4].item })).ok).not.toBe(true);
-    expect(await arrival()).toMatchObject({ items: [{ source: "B站" }, { source: "B站" }], guidance: [] });
+    expect(await f.open(later.items[4].item)).toBeUndefined();
+    expect(await f.list({}, arrival)).toMatchObject({ items: [{ source: "B站" }, { source: "B站" }], guidance: [] });
     expect(f.receipts()).toHaveLength(1);
   });
 
@@ -120,31 +126,32 @@ describe("World-owned public reading", () => {
     const get = (suffix = "") => f.router.app.request(route + "?persona=demo" + suffix);
     expect((await get()).status).toBe(200);
     expect((await f.router.app.request(route, { method: "POST", body: "{}" })).status).toBe(405);
-    const menu = await f.send();
-    expect(menu.items).toEqual([{ source: first.source, title: first.title, item: itemKey }]);
-    for (const key of ["page", "recent", "item", "refreshOnly"])
+    const menu = await f.list();
+    expect(menu).toEqual({ stage: "completed", externalData: true, count: 1, guidance: [],
+      items: [{ source: first.source, title: first.title, item: itemKey }] });
+    for (const key of ["page", "recent", "item", "refreshOnly", "action", "args"])
       expect((await get("&" + key + "=" + menu.items[0].item)).status).toBe(404);
     expect((await f.world.ownerRequest(new Request("http://local" + route))).status).toBe(404);
     expect((await f.world.ownerRequest(new Request("http://local/other", { method: "POST" }))).status).toBe(404);
-    expect((await f.send()).items[0].openedAt).toBeUndefined();
+    expect((await f.list()).items[0].openedAt).toBeUndefined();
     expect(f.receipts()).toEqual([]);
   });
 
   it("opens a stable item after World restart without a new menu; only a real opening counts", async () => {
     const f = fixture();
     await f.cache();
-    const menu = await f.send();
+    const menu = await f.list();
     const { item } = menu.items[0];
     expect(item).not.toBe(pageId(first));
     expect(JSON.stringify(menu)).not.toContain(first.excerpt);
     f.world.dispose();
     const restarted = f.mount();
-    const opened = await restarted.send({ ...audience, online: false, item });
-    expect(opened).toEqual({ ok: true, externalData: true, excerptOnly: true,
-      item: { source: first.source, title: first.title, excerpt: first.excerpt } });
-    expect(await restarted.send({ item })).toEqual(opened);
+    const opened = await restarted.open(item, arrival);
+    expect(opened).toEqual({ stage: "completed", externalData: true, excerptOnly: true,
+      items: [{ source: first.source, title: first.title, excerpt: first.excerpt }] });
+    expect(await restarted.open(item)).toEqual(opened);
     f.clock.mockReturnValue(t + hour);
-    const chat = await restarted.send({ ...audience, online: false });
+    const chat = await restarted.list({}, arrival);
     expect(chat.items).toEqual([{ ...menu.items[0], openedAt: new Date(t).toISOString() }, menu.items[1]]);
     expect(f.receipts()).toMatchObject([{ item: pageId(first), at: t }]);
     expect(existsSync(join(f.dir, "reading.sqlite"))).toBe(false);
@@ -158,23 +165,28 @@ describe("World-owned public reading", () => {
   it("rejects old handles, mixed requests and stale items across revocation, scope or instance changes", async () => {
     const f = fixture();
     await f.cache();
-    const { item } = (await f.send()).items[0];
-    for (const request of [{ turn: "one" }, { page: item }, { close: true }, { item: pageId(first) },
-      { item, instance: undefined }, { item, persona: "other" }, { item, instance: "other" },
-      { item, ...audience, online: undefined }, { item, ...audience, online: "yes" },
-      { item, ...audience, world: "other" }, { item, ...audience, channel: "other" },
-      { item, q: "" }, { item, offset: 0 }, { item, refreshOnly: true }, { q: "a".repeat(65) }, { offset: -1 }])
-      expect((await f.send(request)).ok).not.toBe(true);
+    const { item } = (await f.list()).items[0];
+    for (const request of [{}, { turn: "one" }, { page: item }, { close: true }, { item }, { q: "" }, { offset: 0 },
+      { action: "open", args: {} }, { action: "open", args: { item }, refreshOnly: true }])
+      expect(await f.send(request)).toBeUndefined();
+    for (const actor of [{ instance: undefined }, { persona: "other" }, { instance: "other" },
+      { ...arrival, online: undefined }, { ...arrival, online: "yes" },
+      { ...arrival, world: "other" }, { ...arrival, channel: "other" }])
+      expect(await f.open(item, actor)).toBeUndefined();
+    for (const args of [{ item }, { q: "a".repeat(65) }, { offset: -1 }, { refreshOnly: true }])
+      expect(await f.list(args)).toBeUndefined();
+    for (const args of [{ item: pageId(first) }, { item, q: "" }, { item, offset: 0 }, { item, persona: "other" }])
+      expect(await f.send({ action: "open", args })).toBeUndefined();
     for (const patch of [{ scope: "other" }, { publicShelf: false }, { world: "other" }, { channelId: "other" },
       { interests: { topics: [], bilibiliEnabled: false } }]) {
       f.personas[id] = { ...pin, ...patch };
-      expect((await f.send({ item })).ok).not.toBe(true);
+      expect(await f.open(item)).toBeUndefined();
     }
     f.personas[id] = pin;
     const instance = f.publish();
-    expect((await f.send({ item })).ok).not.toBe(true);
-    expect((await f.send({ item, instance })).ok).not.toBe(true);
-    const replacement = (await f.send({ instance })).items[0].item;
+    expect(await f.open(item)).toBeUndefined();
+    expect(await f.open(item, { instance })).toBeUndefined();
+    const replacement = (await f.list({}, { instance })).items[0].item;
     expect(replacement).toEqual(itemKey);
     expect(replacement).not.toBe(item);
     expect(f.receipts()).toEqual([]);
@@ -183,19 +195,19 @@ describe("World-owned public reading", () => {
   it("never substitutes a refreshed or expired excerpt behind a live headline", async () => {
     const f = fixture();
     await f.cache();
-    await f.send({ item: (await f.send()).items[0].item });
+    await f.open((await f.list()).items[0].item);
     f.clock.mockReturnValue(t + 2 * hour);
-    const menu = await f.send({ ...audience, online: false });
+    const menu = await f.list({}, arrival);
     expect(menu.items[0].openedAt).toBe(new Date(t).toISOString());
     await f.cache([{ ...first, excerpt: "replaced" }]);
-    expect((await f.send({ item: menu.items[0].item })).ok).not.toBe(true);
-    const current = (await f.send({ ...audience, online: false })).items[0];
+    expect(await f.open(menu.items[0].item)).toBeUndefined();
+    const current = (await f.list({}, arrival)).items[0];
     expect(current.title).toBe(first.title);
     expect(current.item).not.toBe(menu.items[0].item);
     expect(current.openedAt).toBeUndefined();
     f.clock.mockReturnValue(t + 75 * hour);
-    expect((await f.send({ item: current.item })).ok).not.toBe(true);
-    expect((await f.send({ ...audience, online: false })).items).toEqual([]);
+    expect(await f.open(current.item)).toBeUndefined();
+    expect((await f.list({}, arrival)).items).toEqual([]);
     expect(await f.send({ refreshOnly: true })).toEqual({ ok: true });
     expect(f.receipts()).toMatchObject([{ item: pageId(first), at: t }]);
   });
@@ -208,14 +220,14 @@ describe("World-owned public reading", () => {
       return new Promise((_, reject) => signal.addEventListener("abort", () => reject(Error("stop"))));
     });
     const refresh = { refreshOnly: true };
-    for (const fields of [{ online: false }, { ...audience, online: false }, { instance: "old" }, { q: "search" }])
-      expect((await f.send({ ...refresh, ...fields })).ok).not.toBe(true);
+    for (const fields of [{ online: false }, arrival, { instance: "old" }, { q: "search" }, { action: "list", args: {} }])
+      expect(await f.send({ ...refresh, ...fields })).toBeUndefined();
     f.personas[id] = { ...pin, publicShelf: false };
-    expect((await f.send(refresh)).ok).not.toBe(true);
+    expect(await f.send(refresh)).toBeUndefined();
     f.personas[id] = pin;
-    expect((await f.send({ online: false })).ok).not.toBe(true);
-    expect((await f.send({ ...audience, online: false })).items).toEqual([]);
-    expect((await f.send()).items).toEqual([]);
+    expect(await f.list({}, { online: false })).toBeUndefined();
+    expect((await f.list({}, arrival)).items).toEqual([]);
+    expect((await f.list()).items).toEqual([]);
     expect(signals).toHaveLength(0);
     expect(await f.send(refresh)).toEqual({ ok: true });
     expect(await f.send(refresh)).toEqual({ ok: true });
@@ -235,23 +247,23 @@ describe("World-owned public reading", () => {
       { ...second, author: "Pen", tag: "other" },
       { ...second, title: "远行", author: "New", tag: "music", url: "https://www.bilibili.com/video/BV1TEST00225" },
     ]);
-    const menu = await f.send();
+    const menu = await f.list();
     expect(menu.items).toHaveLength(3);
     expect(menu.items[2]).toEqual({
       source: "B站", title: "远行", author: "New", tag: "music", item: itemKey,
     });
     expect(JSON.stringify(menu)).not.toContain(second.excerpt);
-    expect(await f.send({ q: " peN ", offset: 1 })).toMatchObject({ count: 2, items: [menu.items[1]] });
-    expect((await f.send({ q: "music" })).items).toEqual([menu.items[0], menu.items[2]]);
-    expect((await f.send({ q: first.excerpt })).count).toBe(0);
-    await f.send({ item: menu.items[0].item });
+    expect(await f.list({ q: " peN ", offset: 1 })).toMatchObject({ count: 2, items: [menu.items[1]] });
+    expect((await f.list({ q: "music" })).items).toEqual([menu.items[0], menu.items[2]]);
+    expect((await f.list({ q: first.excerpt })).count).toBe(0);
+    await f.open(menu.items[0].item);
     f.clock.mockReturnValue(t + 4 * hour);
-    const next = await f.send({ ...audience, online: false });
+    const next = await f.list({}, arrival);
     expect(next.items[1]).toEqual({
       source: second.source, title: second.title, author: "Pen", tag: "other", item: itemKey,
     });
     expect(next.items[2]).toEqual(menu.items[2]);
-    await f.send({ item: next.items[2].item });
+    await f.open(next.items[2].item);
     const trail = getTrajectory(f.dir, id, pin, 4, Date.now() + 10);
     expect(trail.events.filter(row => row.kind === "page")).toHaveLength(2);
     expect(trail.events.some(row => row.previous)).toBe(false);
@@ -269,10 +281,10 @@ describe("World-owned public reading", () => {
         title: '"'.repeat(99) + i, author: '"'.repeat(48), tag: '"'.repeat(32),
       })),
     }));
-    const head = await f.send();
+    const head = await f.list();
     expect(head.count).toBe(40);
     expect(head.nextOffset).toBe(head.items.length);
-    const tail = await f.send({ offset: head.nextOffset });
+    const tail = await f.list({ offset: head.nextOffset });
     expect(tail.nextOffset).toBeUndefined();
     for (const part of [head, tail]) expect(JSON.stringify(part).length).toBeLessThanOrEqual(15_000);
     expect(new Set([...head.items, ...tail.items].map(row => row.item)).size).toBe(40);
@@ -282,19 +294,19 @@ describe("World-owned public reading", () => {
   it("shows the actual last opening across days and records another only after an explicit choice", async () => {
     const f = fixture();
     await f.cache([first]);
-    const { item } = (await f.send({ ...audience, online: false })).items[0];
-    expect((await f.send({ item })).item.excerpt).toBe(first.excerpt);
+    const { item } = (await f.list({}, arrival)).items[0];
+    expect((await f.open(item)).items[0].excerpt).toBe(first.excerpt);
     f.clock.mockReturnValue(t + 12 * hour);
-    expect((await f.send({ item })).item.excerpt).toBe(first.excerpt);
+    expect((await f.open(item)).items[0].excerpt).toBe(first.excerpt);
     const result = getTrajectory(f.dir, id, pin, 4, Date.now() + 10);
     expect(result.weeks.at(-1)).toMatchObject({ page: 2, returned: 1, totals: { explore: 2 } });
     expect(result.events.find(x => x.previous)).toMatchObject({ kind: "page", previous: t });
     expect(getTrajectory(f.dir, id, { ...pin, scope: "other" }, 4, Date.now()).events).toEqual([]);
     f.clock.mockReturnValue(t + 64 * hour);
-    const menu = await f.send({ ...audience, online: false });
+    const menu = await f.list({}, arrival);
     expect(menu.items[0].openedAt).toBe(new Date(t + 12 * hour).toISOString());
     f.personas[id] = { ...pin, scope: "other" };
-    expect((await f.send({ ...audience, online: false })).items[0].openedAt).toBeUndefined();
+    expect((await f.list({}, arrival)).items[0].openedAt).toBeUndefined();
     expect(f.receipts()).toHaveLength(2);
   });
 
@@ -302,9 +314,9 @@ describe("World-owned public reading", () => {
     const f = fixture();
     await f.cache();
     writeFileSync(join(f.dir, "reading.sqlite"), "not a database");
-    const menu = await f.send();
+    const menu = await f.list();
     expect(menu.items[0].openedAt).toBeUndefined();
-    expect((await f.send({ item: menu.items[0].item })).item.excerpt).toBe(first.excerpt);
+    expect((await f.open(menu.items[0].item)).items[0].excerpt).toBe(first.excerpt);
     expect(getTrajectory(f.dir, id, pin, 4, t + hour).warnings).toContain("reading");
   });
 });
