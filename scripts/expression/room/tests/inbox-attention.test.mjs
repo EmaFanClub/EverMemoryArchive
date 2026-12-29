@@ -106,7 +106,7 @@ test("inbox: fixed bridge; mode and cursor go only through stdin; invalid reques
 // and SQLite records below are synthetic, never an account or live grant.
 import { DatabaseSync } from "node:sqlite";
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync,
+import { chmodSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync,
   readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -136,8 +136,8 @@ test("native inspector: a bare source checkout has no actor grant and cannot cha
   assert.deepEqual(readdirSync(home),[]);
 });
 
-test("native inbox: exact selection, private atomic mode file, no alternate file or fallback identity",t=>{
-  const path=scratch(t), preference=join(path,"inbox-mode.json");
+test("native inbox: exact selection, private atomic mode, no alternate file or fallback identity",t=>{
+  const path=scratch(t), inbox=join(path,"inbox.sqlite");
   for (const req of [[],null,{},true,{mode:"other"},{mode:"prompt",before:0},{before:"1"},
     {before:-1},{before:1.5},{before:true},{before:Number.MAX_SAFE_INTEGER+1},{before:0,actor:"other"}])
     assert.throws(()=>selection(req));
@@ -146,22 +146,47 @@ test("native inbox: exact selection, private atomic mode file, no alternate file
     assert.deepEqual(selection({mode}),{mode,before:0});
   if (!process.getuid) {
     assert.throws(()=>report(path,{mode:"balanced"},now),/unbound/);
-    assert.equal(existsSync(preference),false);
+    assert.deepEqual(readdirSync(path),[]);
     return;
   }
   chmodSync(path,0o700);
   assert.deepEqual(report(path,{before:0},now),{v:1,mode:"prompt",rows:[],more:false});
+  assert.deepEqual(readdirSync(path),[]);
   assert.equal(report(path,{mode:"arrival"},now).mode,"arrival");
   assert.equal(report(path,{before:0},now).mode,"arrival");
-  assert.equal(lstatSync(preference).mode & 0o077,0);
-  assert.deepEqual(JSON.parse(readFileSync(preference,"utf8")),{mode:"arrival"});
-  assert.deepEqual(readdirSync(path),["inbox-mode.json"]);
-  chmodSync(preference,0o644);
+  assert.equal(lstatSync(inbox).mode & 0o077,0);
+  assert.deepEqual(readdirSync(path),["inbox.sqlite"]);
+  const bytes=readFileSync(inbox);
+  chmodSync(inbox,0o644);
   assert.throws(()=>report(path,{mode:"prompt"},now));
-  chmodSync(preference,0o600);
-  linkSync(preference,join(path,"linked.json"));
+  chmodSync(inbox,0o600);
+  linkSync(inbox,join(path,"linked.sqlite"));
   assert.throws(()=>report(path,{mode:"prompt"},now));
-  assert.deepEqual(JSON.parse(readFileSync(preference,"utf8")),{mode:"arrival"});
+  assert.deepEqual(readFileSync(inbox),bytes);
+});
+
+test("the same private inbox reads a legacy mode until an explicit edit, without changing another space",async t=>{
+  const {inboxReport,inboxModeFor}=await import(new URL("../src/inbox-store.ts",runtime));
+  const a=scratch(t), b=scratch(t), legacy=join(a,"inbox-mode.json");
+  writeFileSync(legacy,'{"mode":"balanced"}',{mode:0o600});
+  assert.equal(inboxReport(a,{before:0},now).mode,"balanced");
+  assert.equal(existsSync(join(a,"inbox.sqlite")),false);
+  assert.equal(inboxReport(a,{before:0,mode:"arrival"},now).mode,"arrival");
+  assert.equal(readFileSync(legacy,"utf8"),'{"mode":"balanced"}');
+  assert.equal(inboxModeFor(a),"arrival");
+  assert.equal(inboxModeFor(b),"prompt");
+  assert.deepEqual(readdirSync(b),[]);
+  const db=new DatabaseSync(join(a,"inbox.sqlite"));
+  try {
+    db.exec("BEGIN EXCLUSIVE");
+    assert.equal(inboxModeFor(a),"prompt");
+    db.exec("ROLLBACK");
+    db.prepare("INSERT INTO inbox(ref,queued,mode,basis,stage) VALUES('broken',?,'arrival','reply','?')").run(now);
+    assert.throws(()=>inboxReport(a,{before:0,mode:"prompt"},now),/invalid receipt/);
+    assert.equal(inboxModeFor(a),"arrival");
+    db.exec("DELETE FROM inbox_mode");
+    assert.equal(inboxModeFor(a),"prompt"); // A corrupt setting must not revive the old file.
+  } finally { db.close(); }
 });
 
 test("native inbox: exclusive 30-day cutoff and row cursor, legacy phone column, no text or future fields",()=>{

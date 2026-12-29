@@ -21,6 +21,10 @@ export class RandomTrajectorySelector implements DreamSampleSelector {
   constructor(rng = Math.random) { this.rng = rng; }
 
   select(records: readonly ColdArchiveEntry[], count: number) {
+    return this.draw(records, count);
+  }
+
+  draw<T>(records: readonly T[], count: number) {
     const copy = [...records];
     const n = Math.max(0, Math.min(count, copy.length));
     for (let i = 0; i < n; i++) {
@@ -98,7 +102,7 @@ export interface EmaMicroDreamConfig {
 }
 
 export interface MicroDreamD0Result {
-  status: "committed" | "no_work" | "rejected_invalid_output";
+  status: "committed" | "no_work" | "rejected_invalid_output" | "rejected_stale_cursor";
   skipped: boolean;
   reason?: string;
   routeSessionId: string;

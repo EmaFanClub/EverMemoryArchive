@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   EmaPersonalMemoStore,
   loadOrCreateCognitiveState,
+  readCognitiveState,
   restoreFullActivityBackup,
   saveCognitiveState,
   sceneWindow,
@@ -134,7 +135,8 @@ describe("ArchiveView & Personal Memo integration (sol-reviewed)", () => {
     expect(editRes.status).toBe(200);
     expect((editRes.body as any).committed).toBe(true);
     expect((editRes.body as any).agentsMdSynced).toBe(true);
-    const reloaded = JSON.parse(fs.readFileSync(statePath, "utf8"));
+    expect(fs.existsSync(statePath)).toBe(false);
+    const reloaded = readCognitiveState(statePath)!;
     expect(reloaded.memoryIndex[0].title).toBe("咖啡口味纠偏");
     expect(reloaded.memoryIndex[0].archiveRef).toBe("cold://archive-001");
     const recall = (space: string) => sceneWindow({ directory: personaDir, space });
@@ -194,8 +196,18 @@ describe("ArchiveView & Personal Memo integration (sol-reviewed)", () => {
     expect((removeRes.body as any).scenesCount).toBe(0);
     expect(recall(loop.scope)).toEqual([]);
 
-    // 7. Corrupt cognitive-state.json reports state: "read_error" without breaking other sections
+    // A stale JSON file cannot replace the committed index or resurrect a removed scene.
     fs.writeFileSync(statePath, "{corrupt json", "utf8");
+    const committed = await handleWorkbenchRequest(
+      { method: "GET", path: "/api/persona/archive", query: { id: "sakana-test" } },
+      undefined,
+      runtime,
+    );
+    expect((committed.body as any).memory).toMatchObject({ state: "ready", scenes: [] });
+
+    // Corruption of the authoritative archive must not break unrelated sections.
+    fs.writeFileSync(statePath, JSON.stringify(state));
+    fs.writeFileSync(path.join(personaDir, "cold-archive.sqlite"), "not sqlite");
     const errSnapRes = await handleWorkbenchRequest(
       { method: "GET", path: "/api/persona/archive", query: { id: "sakana-test" } },
       undefined,

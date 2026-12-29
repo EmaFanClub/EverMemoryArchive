@@ -15,6 +15,7 @@ import {
   isMinuteInQuietHours,
   loadEmaGlobalConfig,
   loadOrCreateCognitiveState,
+  readCognitiveState,
   readActivityStoreSnapshot,
   restoreFullActivityBackup,
   exportFullActivityBackup,
@@ -334,7 +335,9 @@ describe("Delivery policy, receipts and historical records", () => {
     for (const output of [mixedRes, singleRes, state]) {
       expect(JSON.stringify(output)).not.toMatch(/invented|extractedOpenLoops|resolvedLoopIds/);
     }
-    expect(fs.readFileSync(statePath, "utf8")).not.toContain("invented");
+    const stored = readCognitiveState(statePath);
+    expect(stored?.memoryIndex).toHaveLength(2);
+    expect(JSON.stringify(stored)).not.toContain("invented");
   });
 
   it("binds a QQ contact by world, channel and private scope, even under advisory policy", () => {

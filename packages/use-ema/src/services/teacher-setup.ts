@@ -24,9 +24,6 @@ import { getOrCreateBudgetLedgerForPersona } from "./budget-ledger.js";
 import { allowanceUsd, USD_TO_RMB } from "../currency.js";
 import { provisionPersona } from "./provision-persona.js";
 
-import type { AdapterPort } from "../world-client.js";
-
-type Worlds = ReadonlyMap<string, AdapterPort>;
 type TeacherHost = Pick<ActorHost, "create" | "status" | "setEnabled">;
 type ReadMemory = (id: string) => MicroDreamCoordinatorStatus | undefined;
 type Options = {
@@ -66,13 +63,13 @@ function allowed(caller: CliCommandCaller, cfg: EmaGlobalConfig) {
 }
 
 // Never pass /world-config, plugin status, errors or creation responses through to a model.
-// This reads mounted adapters, not the UI's list of requested installations.
-async function inspect(cfg: EmaGlobalConfig, worlds: Worlds, id: string, actors: Set<string>) {
-  const world = worlds.get(id);
-  if (!world) return { id, mounted: false, next: "check_plugin" };
+// Only the running World can confirm a mount, connection or active binding.
+async function inspect(cfg: EmaGlobalConfig, client: UseEmaRoutesDeps["worldClient"], id: string, actors: Set<string>) {
+  const world = client?.mounted.get(id);
+  if (!client || !world) return { id, mounted: false, next: "check_plugin" };
   let facts;
   try {
-    facts = await world.setupStatus?.();
+    facts = await client.inspect(id);
   } catch {
     return { id, mounted: true, next: "check_adapter" };
   }
@@ -108,7 +105,7 @@ async function inspect(cfg: EmaGlobalConfig, worlds: Worlds, id: string, actors:
   }
   if (!configured) return { ...out, next: "configure" };
   if (connection !== "ready") return { ...out, next: "check_connection" };
-  if (!binding || (!active && !world.setDefaultPersona)) return { ...out, next: "manual_setup" };
+  if (!binding || (!active && !world.binding)) return { ...out, next: "manual_setup" };
   if (!active) return { ...out, next: actors.size ? "choose_persona" : "create_persona" };
   return { ...out, next: "verify_delivery" };
 }
@@ -131,7 +128,6 @@ function allowance(cfg: EmaGlobalConfig, id: string, patch: Partial<EmaBudgetPol
 
 async function execute(
   runtime: UseEmaRoutesDeps,
-  worlds: Worlds,
   caller: CliCommandCaller | undefined,
   verb: string,
   target: string | undefined,
@@ -221,27 +217,29 @@ async function execute(
     if (opts.confirm !== true) return { ok: false, stage: "confirmation_required" };
     return setActivity(host, target, !pause);
   }
-  const read = (id: string) => inspect(cfg, worlds, id, actors);
+  const client = runtime.worldClient;
+  const read = (id: string) => inspect(cfg, client, id, actors);
   if (verb === "inspect") {
     return {
       ok: true,
       personas: await Promise.all(
         personas.map(async (p) => ({ ...p, actor: await actorResult(host, p.id) })),
       ),
-      worlds: await Promise.all((target ? [target] : [...worlds.keys()]).map(read)),
+      worlds: await Promise.all((target ? [target] : Array.from(client?.mounted.keys() ?? [])).map(read)),
       voiceSettings: !!cfg.senses?.tts,
     };
   }
   if (verb !== "bind" || !target || !persona || !actors.has(persona))
     return { ok: false, stage: "invalid_request" };
   if (opts.confirm !== true) return { ok: false, stage: "confirmation_required" };
+  const mount = client?.mounted.get(target);
   const before = await read(target);
   if ("active" in before && before.active === persona && before.next === "verify_delivery") {
     return { ok: true, stage: "unchanged", world: before };
   }
   if (
     before.next !== "choose_persona" ||
-    !worlds.has(target) || runtime.worldClient?.adapters.get(target) !== worlds.get(target) ||
+    !mount || runtime.worldClient?.mounted.get(target) !== mount ||
     worldBindingCandidates(resolveEmaConfig(runtime), target).some(value => value?.trim())
   )
     return { ok: false, stage: "binding_not_available", world: before };
@@ -257,7 +255,7 @@ async function execute(
     globalCfg: cfg,
     runtime,
   });
-  const after = await inspect(resolveEmaConfig(runtime), worlds, target, actors);
+  const after = await inspect(resolveEmaConfig(runtime), runtime.worldClient, target, actors);
   const ok =
     result?.status === 200 &&
     "active" in after &&
@@ -269,7 +267,6 @@ async function execute(
 
 export function teacherCommand(
   runtime: UseEmaRoutesDeps,
-  worlds: Worlds,
   host?: TeacherHost,
   usage?: PenguinSetupUsage,
   readMemory?: ReadMemory,
@@ -294,7 +291,7 @@ export function teacherCommand(
         .option("--confirm", "Apply an authorized change; create starts paid autonomous turns unless --pause")
         .action(async (verb, target, opts) => {
           const finish = verb === "memory" ? undefined : meter(ctx.caller);
-          const result = await execute(runtime, worlds, ctx.caller, verb, target, opts, host, readMemory).catch(
+          const result = await execute(runtime, ctx.caller, verb, target, opts, host, readMemory).catch(
             () => ({ ok: false, stage: "setup_failed" }),
           );
           // An accounting outage must not turn a published companion into a failed setup.

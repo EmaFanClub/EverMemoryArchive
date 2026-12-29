@@ -80,11 +80,16 @@ export function endpoints(
     [
       "World 子进程 · Hub 与内建通道",
       [core + "world-hub.ts", core + "worlds/penguin-channel-world.ts", core + "worlds/vrc.ts"],
-      "WorldHub 汇总宿主和世界适配器登记的路由。内建频道可查消息；启用 VRChat 适配器后还可查它的连接状态。",
+      "WorldHub 列出已登记的路由，包括宿主提供的路由名称。内建频道可查消息；启用 VRChat 适配器后还可查它的连接状态。",
     ],
     [
-      "Penguin 宿主 · 认知、记忆与素材",
-      ["cognitive", "memory-memo", "sticker-surf"].map(
+      "World 子进程 · 书架、贴图与浏览",
+      [host + "routes/hub-sticker-surf-routes.ts"],
+      "公开的 `GET /world/personal/discoveries` 只查本地缓存，不刷新来源或登记翻阅。只有宿主的角色通道可以在同一个路径上提交翻阅请求。",
+    ],
+    [
+      "Penguin 宿主 · 认知、记忆与备忘",
+      ["cognitive", "memory-memo"].map(
         (n) => host + "routes/hub-" + n + "-routes.ts",
       ),
       "宿主用 `/world/pending` 查询待处理的来信。`GET /world/memory/scenes` 列出记忆索引，`epoch` 展开一个时期包含的场景，`scene` 按场景编号从原文档案读取回合，不依赖索引可读。",
@@ -192,7 +197,7 @@ export function endpoints(
       tool("act", "ActInput", "现场行动与回忆"),
       "`choice` 指向本轮的一项" + link("具体行动", "interfaces/Choice") +
         "。记录指定时段的邀请、记下对方的回应、放大看一处细节，各有自己的引用。记录邀请不能代替发言。",
-      "工具返回的是行动进度：`started` 表示正在进行，`completed` 表示完成。例如，页已经翻开时，阅读仍可处于 `started`，到达页末才报告 `completed`。常规观察中若列出「查看刚才行动的进展」，用新引用查询原动作，无需再执行一次。",
+      "工具返回的是行动进度：`started` 表示正在进行，`completed` 表示完成。例如，HD0 的书已经翻开时，阅读仍可处于 `started`，到达页末才报告 `completed`。" + link("公共书架", "world:公共书架") + "返回摘录就算这次翻阅完成，不代表读完全文。常规观察中若列出「查看刚才行动的进展」，用新引用查询原动作，无需再执行一次。",
       "回执中的 `choices` 替换上次的选项，每行是 `choice: 引用 说明`。即使动作失败、取消或新列表为空，收到新列表后旧引用也已失效。",
       tool("recall", "RecallInput", "现场行动与回忆"),
       "本轮给出 `from` 才能回想，与是否有收件对象 `to` 无关。`query` 填记得的一段原话。默认记忆忽略大小写和空白后按连续文字匹配，不分词，也不做语义搜索。例如「约定 第三章」匹配不到「约定明天读第三章」。 " +

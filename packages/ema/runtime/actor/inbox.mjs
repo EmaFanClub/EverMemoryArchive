@@ -8,21 +8,17 @@ import { actorBinding } from "../../src/cognition/actor-turn.ts";
 import { contactFor, contactGrant } from "../../src/channel.ts";
 import { DEFAULT_GLOBAL_CONFIG_PATH } from "../../src/config-types.ts";
 import { ROOT, stateHome, privateGrant, permitted, installation } from "./identity.mjs";
-import { exact, owned, read, save } from "../io.mjs";
+import { exact, owned, read } from "../io.mjs";
+import { isInboxMode, inboxReceipts as receipts, inboxReport } from "../../src/inbox-store.ts";
+export { receipts };
 
 const { actor:ACTOR, installed:INSTALLED }=installation();
 
-const modes = ["prompt","balanced","arrival"];
-const bases = ["direct","reply","owner","contact","ordinary"];
-const stages = ["queued","batched","session","submitted","returned","posted","done","failed",
-  "changed","unrouted","observed","included","contextReturned","contextFailed"];
-const times = ["queued","batched","session","submitted","returned","posted","closed"];
-const limit = 20;
 const valid = n => Number.isSafeInteger(n) && n >= 0;
 
 export function selection(request) {
   if (exact(request,["before"]) && valid(request.before)) return request;
-  if (exact(request,["mode"]) && modes.includes(request.mode)) return {before:0,mode:request.mode};
+  if (exact(request,["mode"]) && isInboxMode(request.mode)) return {before:0,mode:request.mode};
   throw Error("invalid selection");
 }
 function privateFile(path) {
@@ -38,39 +34,10 @@ function query(file,select) {
   } finally { db.close(); }
 }
 
-// No ref column, account or message body. The optional phone timestamp was
-// introduced later and must not be inferred from submission or posting.
-export function receipts(db,now,before=0) {
-  if (!valid(before)) throw Error("invalid cursor");
-  const phone = db.prepare("PRAGMA table_info(inbox)").all().some(c => c.name==="phone");
-  const columns = phone ? [...times,"phone"] : times;
-  const rows = db.prepare("SELECT rowid AS n,mode,basis,stage,size,attempts,"+columns.join(",")+
-    " FROM inbox WHERE queued>? AND rowid<? ORDER BY rowid DESC LIMIT ?")
-    .all(now-30*86400000,before || Number.MAX_SAFE_INTEGER,limit+1);
-  for (const row of rows) {
-    if (!modes.includes(row.mode) || !bases.includes(row.basis) || !stages.includes(row.stage) ||
-        !valid(row.n) || !row.n || !valid(row.attempts) || !valid(row.queued) || !row.queued ||
-        (row.size!==null && (!valid(row.size) || row.size>10000)) ||
-        columns.some(k => row[k]!==null && (!valid(row[k]) || row[k]>4102444800000)))
-      throw Error("invalid receipt");
-  }
-  return {rows:rows.slice(0,limit),more:rows.length>limit};
-}
 export function report(directory,request,now) {
-  const {before,mode} = selection(request);
+  const selected = selection(request);
   if (!owned(directory,true,null) || realpathSync(directory)!==directory) throw Error("unbound");
-  const preference = join(directory,"inbox-mode.json"), file = join(directory,"inbox.sqlite");
-  const st = privateFile(preference);
-  const page = privateFile(file) ? query(file,db=>receipts(db,now,before)) : {rows:[],more:false};
-  let selected = "prompt";
-  if (mode) {
-    save(preference,{mode});
-    selected = mode;
-  } else if (st && st.size<=64) {
-    const value = read(preference).mode;
-    if (modes.includes(value)) selected = value;
-  }
-  return {v:1,mode:selected,...page};
+  return inboxReport(directory,selected,now);
 }
 
 // A passive window is only a capability of one already-bound pair. A missing

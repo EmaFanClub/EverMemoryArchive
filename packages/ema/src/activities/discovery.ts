@@ -1,6 +1,4 @@
-import fs from "node:fs";
-import path from "node:path";
-import { randomUUID } from "node:crypto";
+import { readShelfSources, saveShelfSource } from "./shelf-store.js";
 import type { EmaPersonaActivityConfig as Pin } from "../config-types.js";
 import type { EmaActivityStore } from "./store.js";
 import { placePlan, type Provider } from "./places.js";
@@ -22,18 +20,6 @@ export interface DiscoveryCard {
   relatedBy?: "byline" | "section";
 }
 const hourly = 3600000;
-function activeProviders(dir: string, pin: Pin) {
-  try {
-    const { providers, status } = placePlan(dir, pin);
-    return { providers, preferred: status.preferred };
-  } catch {
-    // A locked or damaged preference store must not silently unpause a source.
-    return { providers: [], preferred: [] };
-  }
-}
-function cacheFile(dir: string, src: Provider) {
-  return path.join(dir, "public-shelf-" + src.key + ".json");
-}
 function clean(v: unknown, limit: number) {
   if (typeof v !== "string") return "";
   return v.replace(/[\p{Cc}\p{Cf}\s]+/gu, " ").trim().slice(0, limit);
@@ -59,48 +45,52 @@ function card(raw: Partial<DiscoveryCard>, src: Provider, now: number): Discover
     return null;
   }
 }
-function state(dir: string, src: Provider, now: number) {
-  const empty = { items: [] as DiscoveryCard[], checked: 0 };
+type Source = { src: Provider; checked: number; items: DiscoveryCard[] };
+function snapshot(dir: string, pin: Pin, now: number) {
+  const sources: Source[] = [];
+  const cards: DiscoveryCard[] = [];
   try {
-    const file = cacheFile(dir, src);
-    const stat = fs.lstatSync(file);
-    if (!stat.isFile() || stat.size > 128 * 1024) return empty;
-    const doc = JSON.parse(fs.readFileSync(file, "utf8"));
-    const raw: unknown[] = Array.isArray(doc?.items) ? doc.items.slice(0, 24) : [];
-    const items = raw.map(item => card(item as Partial<DiscoveryCard>, src, now)).filter(c => c !== null);
-    const checked = Number(doc?.checked);
-    return { items, checked: Number.isFinite(checked) && checked <= now ? checked : 0 };
+    const { providers, status } = placePlan(dir, pin);
+    const cached = readShelfSources(dir, providers.map(src => src.key));
+    for (const src of providers) {
+      const doc = cached.get(src.key);
+      const raw: unknown[] = Array.isArray(doc?.items) ? doc.items.slice(0, 24) : [];
+      const items = raw.map(item => card(item as Partial<DiscoveryCard>, src, now)).filter(c => c !== null);
+      const checked = Number(doc?.checked);
+      sources.push({ src, items, checked: Number.isFinite(checked) && checked <= now ? checked : -Infinity });
+    }
+    // Round robin so one prolific publisher cannot fill the front page.
+    for (let i = 0; i < 24; i++) for (const { items } of sources) if (items[i]) cards.push(items[i]);
+    return { sources, preferred: status.preferred, cards };
   } catch {
-    return empty;
+    // An unreadable pause or check time is not permission to fetch.
+    return { sources: [], preferred: [], cards: [] };
   }
 }
-const pending = new Set<string>();
-/** One least-recently checked provider per refresh request; usable cache on partial failure. */
-export async function refreshDiscoveryShelf(
-  dir: string,
-  pin: Pin,
-  now = Date.now(),
-  browse: typeof browseSurfFeed = browseSurfFeed,
-) {
+
+type Current = () => Pin | undefined;
+const pending = new Map<string, { owner?: DiscoveryShelf; key: string; controller: AbortController }>();
+
+/** Update one due source, without granting a second request to a competing observer. */
+async function refresh(dir: string, pin: Pin, now: number, sources: Source[], browse: typeof browseSurfFeed,
+  current: Current, owner?: DiscoveryShelf) {
   if (pending.has(dir)) return;
-  const next = activeProviders(dir, pin)
-    .providers.map((src) => ({ src, ...state(dir, src, now) }))
-    .filter((x) => !x.checked || now - x.checked >= 2 * hourly)
-    .sort((a, b) => a.checked - b.checked)[0];
+  const next = sources.filter(s => now - s.checked >= 2 * hourly).sort((a, b) => a.checked - b.checked)[0];
   if (!next) return;
-  pending.add(dir);
-  const file = cacheFile(dir, next.src),
-    tmp = file + "." + randomUUID() + ".tmp";
+  const controller = new AbortController();
+  pending.set(dir, { owner, key: next.src.key, controller });
   try {
     const items = new Map<string, DiscoveryCard>();
     let fresh = 0;
+    const limit = pin.interests?.maxItemsPerBrowse ?? 5;
     try {
       const res = await browse({
         ...next.src.options,
-        limit: pin.interests?.maxItemsPerBrowse ?? 5,
+        signal: controller.signal,
+        limit,
         timeoutMs: 5500,
       });
-      for (const { url, title, summary, author, tag } of res.items) {
+      for (const { url, title, summary, author, tag } of res.items.slice(0, limit)) {
         const c = card({ url, title, excerpt: summary, fetchedAt: now, author, tag }, next.src, now);
         if (c) items.set(c.url, c);
       }
@@ -108,33 +98,56 @@ export async function refreshDiscoveryShelf(
     } catch {
       /* a failed feed does not invalidate other providers or the previous cache */
     }
+    if (controller.signal.aborted) return;
+    const live = current();
+    if (!live || !placePlan(dir, live).providers.some(p => p.key === next.src.key)) return;
     for (const item of next.items) if (!items.has(item.url)) items.set(item.url, item);
     const data = { checked: now, items: [...items.values()].slice(0, 24) };
-    fs.writeFileSync(tmp, JSON.stringify(data), { mode: 0o600, flag: "wx" });
-    fs.renameSync(tmp, file);
+    saveShelfSource(dir, next.src.key, data);
     return { source: next.src.label, fresh, retained: data.items.length };
   } finally {
-    pending.delete(dir);
-    if (fs.existsSync(tmp)) fs.unlinkSync(tmp);
+    if (pending.get(dir)?.controller === controller) pending.delete(dir);
   }
 }
-export function readDiscoveryShelf(dir: string, pin: Pin, now = Date.now()): DiscoveryCard[] {
-  return readProviders(dir, activeProviders(dir, pin).providers, now);
+
+export function refreshDiscoveryShelf(dir: string, pin: Pin, now = Date.now(), browse = browseSurfFeed) {
+  return refresh(dir, pin, now, snapshot(dir, pin, now).sources, browse, () => pin);
 }
-function readProviders(dir: string, providers: Provider[], now: number) {
-  const sets = providers.map((src) => state(dir, src, now).items);
-  // Round robin so one prolific publisher cannot fill the front page.
-  const out: DiscoveryCard[] = [];
-  for (let i = 0; i < 24; i++) for (const list of sets) if (list[i]) out.push(list[i]);
-  return out;
+export function readDiscoveryShelf(dir: string, pin: Pin, now = Date.now()): DiscoveryCard[] {
+  return snapshot(dir, pin, now).cards;
 }
 
-type Seen = Pick<EmaActivityStore, "filterUnseenSocialUrls">;
-export function chooseDiscoveries(dir: string, pin: Pin, store: Seen, now = Date.now(), limit = 2) {
-  const { providers, preferred: guide } = activeProviders(dir, pin);
-  const items = readProviders(dir, providers, now).slice(0, 96);
-  const byUrl = new Map(items.map((c) => [c.url, c]));
-  const fresh = store.filterUnseenSocialUrls([...byUrl.keys()], now).map((u) => byUrl.get(u)!);
+/** Owned by World. Observations see the current shelf; refresh never wakes or waits for an Actor. */
+export class DiscoveryShelf {
+  private closed = false;
+  private readonly browse: typeof browseSurfFeed;
+  constructor(browse = browseSurfFeed) { this.browse = browse; }
+
+  read(dir: string, pin: Pin, current?: Current, now = Date.now()) {
+    if (this.closed) return { cards: [] as DiscoveryCard[] };
+    const { sources, cards, preferred } = snapshot(dir, pin, now);
+    const running = pending.get(dir);
+    if (running && !sources.some(s => s.src.key === running.key)) this.stop(dir);
+    if (current) void refresh(dir, pin, now, sources, this.browse, current, this)
+      .catch(() => { /* A missing grant or unavailable store cannot interrupt observation. */ });
+    // The caller first removes unreadable or declined pages and reserves the real reading trail.
+    return { cards, recommend: (eligible: DiscoveryCard[]) => recommend(eligible, preferred, pin, now) };
+  }
+
+  stop(dir: string) {
+    const running = pending.get(dir);
+    if (running?.owner !== this) return;
+    pending.delete(dir);
+    running.controller.abort();
+  }
+
+  dispose() {
+    this.closed = true;
+    for (const dir of pending.keys()) this.stop(dir);
+  }
+}
+
+function recommend(cards: DiscoveryCard[], guide: ReturnType<typeof snapshot>["preferred"], pin: Pin, now: number) {
   const interests = [...(pin.interests?.topics ?? []), ...(pin.interests?.bilibiliKeywords ?? [])]
     .map((t) => t.trim().toLowerCase())
     .filter(Boolean);
@@ -144,11 +157,22 @@ export function chooseDiscoveries(dir: string, pin: Pin, store: Seen, now = Date
     if (choice) return choice.topic && text.includes(choice.topic.toLowerCase()) ? 3 : 2;
     return interests.some((t) => text.includes(t)) ? 1 : 0;
   };
+  const ranks = cards.map(score);
+  const high = Math.max(0, ...ranks);
+  if (!high) return undefined;
+  const best = cards.filter((_, i) => ranks[i] === high);
+  return best[Math.floor(now / hourly) % best.length];
+}
+
+type Seen = Pick<EmaActivityStore, "filterUnseenSocialUrls">;
+export function chooseDiscoveries(dir: string, pin: Pin, store: Seen, now = Date.now(), limit = 2) {
+  const { cards, preferred } = snapshot(dir, pin, now);
+  const byUrl = new Map(cards.slice(0, 96).map(c => [c.url, c]));
+  const fresh = store.filterUnseenSocialUrls([...byUrl.keys()], now).map(u => byUrl.get(u)!);
   const selected: DiscoveryCard[] = [];
-  // Rank once for the guided first slot. Later slots only prefer new sources.
-  const ranks = fresh.map(score);
-  const high = Math.max(...ranks);
-  let pool = fresh.filter((_, i) => ranks[i] === high);
+  // Only the first slot is guided. Later slots prefer new sources.
+  const first = recommend(fresh, preferred, pin, now);
+  let pool = first ? [first] : [];
   const used = new Set<string>();
   const hour = Math.floor(now / hourly);
   while (selected.length < limit && fresh.length) {

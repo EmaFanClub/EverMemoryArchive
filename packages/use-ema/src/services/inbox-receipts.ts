@@ -1,20 +1,16 @@
 import type { ActorPort, Actors } from "./actor-host.js";
 import { useMedium } from "./text-world.js";
 import { randomBytes, randomUUID } from "node:crypto";
-import { existsSync, lstatSync, readFileSync, chmodSync, type Stats } from "node:fs";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
 import { sharedAccess, escapeXml, remoteActivityHint, type ContextPerception, type ContextSink, type EmaGlobalConfig, type EmaInput, type InboxAttention,
-  type ActorBinding, type InboxBasis, type InboxEvent, type InboxMode,
+  type ActorBinding, type InboxBasis, inboxModeFor as modeFor, recordInboxReceipt as recordReceipt,
 } from "@prism-shadow/EverMemoryArchive";
 import { boundActor, contactFor } from "./shared-turn.js";
 import { sanitizeSingleLineText } from "./persona-store.js";
 
 type Target = {personaId:string;latestCfg:EmaGlobalConfig};
 type Resolve = (world:string, preferred?:string)=>Target|null;
-const TTL=30*86400_000;
-const columns=["session","submitted","returned","posted"] as const;
-const terminal=["failed","done","changed","unrouted"] as const;
 
 // These are dispatch hints, not authorizations or inferences from message text.
 // A transport may declare the intended audience in its normalized envelope.
@@ -48,74 +44,7 @@ export function conversationCue(batch:readonly EmaInput[],paired:boolean,name?:s
     addressCue(name)+"\n";
 }
 
-function regular(st:Stats,max=Infinity){
-  return st.isFile() && st.nlink===1 && st.size<=max &&
-    (!process.getuid || (st.uid===process.getuid() && !(st.mode&0o077)));
-}
-export function modeFor(dir:string|undefined):InboxMode {
-  if(dir)try{
-    const p=join(dir,"inbox-mode.json");
-    if(regular(lstatSync(p),64)){
-      const v=JSON.parse(readFileSync(p,"utf8"));
-      if(v.mode==="arrival"||v.mode==="balanced")return v.mode;
-    }
-  }catch{ /* unset */ }
-  return "prompt";
-}
-
-/** One row per accepted input; no sender, route, source message ID, prompt,
- * raw content, generation, or skill parameters. Receipt keys never leave EMA. */
-export function recordReceipt(dir:string, event:InboxEvent){
-  const p=join(dir,"inbox.sqlite");
-  if(existsSync(p)&&!regular(lstatSync(p)))return;
-  let db:DatabaseSync|undefined;
-  try {
-    db=new DatabaseSync(p);
-    chmodSync(p,0o600);
-    db.exec("PRAGMA busy_timeout=50; PRAGMA secure_delete=ON; CREATE TABLE IF NOT EXISTS inbox ("+
-      "ref TEXT PRIMARY KEY, queued INTEGER NOT NULL, mode TEXT NOT NULL, basis TEXT NOT NULL,"+
-      "batched INTEGER, session INTEGER, submitted INTEGER, returned INTEGER, posted INTEGER,"+
-      "closed INTEGER, stage TEXT NOT NULL, size INTEGER, attempts INTEGER NOT NULL DEFAULT 0);"+
-      "CREATE INDEX IF NOT EXISTS inbox_queued ON inbox(queued); BEGIN IMMEDIATE;");
-    db.prepare("DELETE FROM inbox WHERE queued<=?").run(event.at-TTL);
-    if(event.queued>event.at-TTL){
-      db.prepare("INSERT OR IGNORE INTO inbox(ref,queued,mode,basis,stage) VALUES(?,?,?,?,'queued')")
-        .run(event.ref,event.queued,event.mode,event.basis);
-      const stage=event.stage;
-      const hasPhone=(stage==="batched"||stage==="phone") &&
-        db.prepare("PRAGMA table_info(inbox)").all().some(x=>x.name==="phone");
-      if(stage==="phone"){
-        // Add the nullable column only on the first real interrupt. Never
-        // relabel an old reply, or assume that a phone implies a delivery.
-        if(!hasPhone)db.exec("ALTER TABLE inbox ADD COLUMN phone INTEGER");
-        db.prepare("UPDATE inbox SET phone=? WHERE ref=? AND submitted IS NOT NULL AND phone IS NULL").run(event.at,event.ref);
-      }else if(stage==="observed"){
-        db.prepare("UPDATE inbox SET stage=? WHERE ref=? AND stage='queued'").run(stage,event.ref);
-      }else if(stage==="superseded"){
-        // An official envelope won the transport pairing. Its real input
-        // records the turn; the provisional background row is redundant.
-        db.prepare("DELETE FROM inbox WHERE ref=? AND stage IN ('queued','observed')").run(event.ref);
-      }else if(stage==="included"){
-        db.prepare("UPDATE inbox SET stage=?,submitted=? WHERE ref=? AND stage IN ('queued','observed')").run(stage,event.at,event.ref);
-      }else if(stage==="contextReturned"||stage==="contextFailed"){
-        db.prepare("UPDATE inbox SET stage=?,returned=?,closed=? WHERE ref=? AND stage IN ('queued','observed','included')")
-          .run(stage,stage==="contextReturned"?event.at:null,event.at,event.ref);
-      }else if(stage==="batched"){
-        db.prepare("UPDATE inbox SET stage=?,size=?,attempts=attempts+1,batched=?,session=NULL,submitted=NULL,returned=NULL,closed=NULL"+
-          (hasPhone?",phone=NULL":"")+" WHERE ref=?")
-          .run(stage,event.count,event.at,event.ref);
-      }else if(columns.some(k=>k===stage)){
-        db.prepare("UPDATE inbox SET stage=?, "+stage+"=? WHERE ref=?").run(stage,event.at,event.ref);
-      }else if(terminal.some(k=>k===stage)){
-        db.prepare("UPDATE inbox SET stage=?,closed=? WHERE ref=? AND stage NOT IN ('changed','unrouted')")
-          .run(stage,event.at,event.ref);
-      }
-    }
-    db.exec("COMMIT");
-  } finally {db?.close();}
-}
-
-export { sharedAccess };
+export { sharedAccess, modeFor, recordReceipt };
 
 // The World ID comes from the mounted host, not the event. Use only the
 // already-approved one-peer route, including both identity namespaces. No

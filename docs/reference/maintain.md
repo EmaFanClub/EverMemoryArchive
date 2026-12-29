@@ -8,7 +8,7 @@
 
 收到反馈时，先找出读者容易混淆的职责、状态或权限边界，直接改写相应段落。先正面定义谁负责什么，再用一个可核对的例子说明哪些条件会改变结果。工单、个人对话和临时排错过程留在协作记录里，不在正文末尾追加答疑。
 
-以[主动联系 QQ](world.md#qq-来信与主动联系)为例。**平台回执确认发送，本地日志记录发言。** 若平台已经确认，[随后入档失败](../../packages/use-ema/src/services/qq-delivery.mjs#L95)，消息仍算已发出。若请求已经交出却[没有取得可靠回执](../../packages/use-ema/src/services/qq-delivery.mjs#L49)，发送结果仍不明。两种情况都不自动补发。
+以[主动联系 QQ](world.md#qq-来信与主动联系)为例。**平台回执确认发送，本地日志记录发言。** 若平台已经确认，[随后入档失败](../../packages/use-ema/src/services/qq-delivery.mjs#L96)，消息仍算已发出。若请求已经交出却[没有取得可靠回执](../../packages/use-ema/src/services/qq-delivery.mjs#L49)，发送结果仍不明。两种情况都不自动补发。
 
 ## 本地阅读
 

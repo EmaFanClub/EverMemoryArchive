@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   ActorStore, actorEvidence, actorHistory, actorProjection, appendColdArchiveRecord, committedActorTurns, echoesPrivate, recallMemory,
-  turnsToMemoryItems, type ActorStoreChat, type MemoryItem,
+  loadOrCreateCognitiveState, saveCognitiveState, turnsToMemoryItems, type ActorStoreChat, type MemoryItem,
 } from "../src/index.js";
 
 const at = "2025-01-01T13:23:00Z";
@@ -107,6 +107,16 @@ it("checks older originals even if a later summary used different words; ignores
   expect(snapshot()).toEqual(before);
   writeFileSync(index,JSON.stringify({...state,agentId:"other"}));
   expect(recallMemory(directory,chat,"海棠")).toBe(missing);
+
+  // Only a state commit adopts the archive. The old file is no longer authority.
+  writeFileSync(index,JSON.stringify(state));
+  saveCognitiveState(index, loadOrCreateCognitiveState({statePath:index,agentId:"river"}));
+  writeFileSync(index,JSON.stringify({...state,agentId:"other"}));
+  const adopted = snapshot();
+  expect(recallMemory(directory,chat,"海棠")).toBe(raw);
+  expect(recallMemory(directory,chat,"行程")).toContain("之前的行程");
+  expect(recallMemory(directory,chat,"错组")).toBe(missing);
+  expect(snapshot()).toEqual(adopted);
 });
 
 it("does not repeat a matched QQ bubble as the archive's joined reply to the same turn", () => {

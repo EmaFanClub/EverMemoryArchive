@@ -553,12 +553,21 @@ export class ActorStore<M extends ActorStoreMessage = ActorStoreMessage> {
     });
   }
 
-  append(seed:ActorStoreMeta, message:M, legacyId?:string):boolean {
+  /** An independent device supplies no batch. A foreground send supplies
+   * its incoming lines on the first ACK, then [] for each later ACK. */
+  append(seed:ActorStoreMeta & {messages?:readonly M[]}, message:M, legacyId?:string, incoming?:readonly M[]):boolean {
     return this.transact((db,{meta,count})=>{
       this.current(seed,meta);
-      if (confirmed(db,message.id,legacyId,message.world)) return false;
-      insertRows(db)(message,count);
-      saveMeta(db,{...(meta ?? seed),updatedAt:message.at},count+1);
+      const prefix=incoming && seed.messages;
+      if (meta && prefix && prefix.length>count) throw new ActorStoreError("changed");
+      const duplicate=confirmed(db,message.id,legacyId,message.world);
+      if (duplicate && !incoming?.length) return false;
+      const insert=insertRows(db);
+      if (!meta && prefix) for (const row of prefix) insert(row,count++);
+      const actorTurn=count+1;
+      if (incoming) for (const row of incoming) insert({...row,actorTurn},count++);
+      if (!duplicate) insert(incoming ? {...message,actorTurn} : message,count++);
+      saveMeta(db,{...(meta ?? seed),updatedAt:message.at},count);
       return true;
     });
   }

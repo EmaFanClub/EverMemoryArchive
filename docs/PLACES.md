@@ -17,9 +17,9 @@
 
 可用 `去逛：名称` 代替自然句，不要求用特殊符号叫出角色。必须真正交给角色的会话入口；若平台需要 @ 机器人，先 @。地址仅限公开 HTTPS RSS/Atom，禁止查询参数、身份信息、私有订阅或群聊邀请；最多 5 个新增站点，按站点区分，只留同站的公开文章链接。不会因为谈论某个平台就注册来源。公开标题、摘要以及链接中出现的指令不会写入偏好。
 
-## 她自己怎么逛？
+## 从推荐到翻开
 
-开启[公开书架](./NATIVE.md#自己逛决定要不要留)并使用 `native` + `outgoing` 后，角色在绑定频道收到普通来信时，可以从已有缓存中选择翻开摘录，也可以略过。之前打开的内容可能带来同署名或同分区的另一个选项。书架不会自动联网刷新；没有仍可访问的缓存就不提供新页。查看[足迹](./TRAJECTORY.md)可区分展示和实际翻开。
+开启[公共书架](./NATIVE.md#自己逛决定要不要留)后，在线伙伴在常规观察时就能自己选页。World 从已有的可读摘录中优先推荐你指明的来源和话题，也为她自己[上次翻过的内容](./reference/world.md#公共书架)留出选择。她可以略过，只有翻开才可能在[足迹](./TRAJECTORY.md#翻开以后)里留下记录。
 
 ## 对接
 
@@ -28,14 +28,13 @@
 ```toml
 [activities.personas.example]
 world = "qqbot"
-channel_id = "TARGET"
-initiative = "outgoing"
+channel_id = "qqbot:group:TARGET"
 public_shelf = true
 place_address = "小伙伴"
 place_feeds = true
 place_aliases = { "books.example.org" = "书店" }
 place_guides = [
-  { world="qqbot", channel_id="TARGET", sender_id="MEMBER" },
+  { world="qqbot", channel_id="qqbot:group:TARGET", sender_id="MEMBER" },
   { world="telegram", channel_id="PRIVATE_ID", sender_id="PRIVATE_ID" },
 ]
 
@@ -45,7 +44,7 @@ bilibili_enabled = true
 rss_feeds = ["https://books.example.org/feed"]
 ```
 
-- 来源以角色和原浏览范围隔离。只有完整匹配 world / channel / sender 的直接消息能变更。不同入口共享授权的浏览方向，不同步对话、头像、身份和原文。公开源内容、归档回放与模型输出没有控制权。状态保存在独立 places.sqlite，查询 `ema places list --persona example`；configured 是已配置，不是成功阅读；wanted 是待接入。
+- 只有匹配 `world`、`channel_id` 和 `sender_id` 的直接消息能更改浏览指引。`places.sqlite` 按浏览范围保存指引和翻阅记录，按来源保存公开缓存。不同授权入口不交换对话或身份。`ema places list --persona example` 中，`configured` 表示已配置，不等于读过；`wanted` 表示待接入。
 - 新世界可以提供标准 EMA 收件事件或单独调用 receivePlaceGuidance；读者由 placePlan 的结构化来源决定，两者都不需要改人格或唤醒定时器。公共订阅读取复用公开网络与严格超时、大小限制，失败不生成虚构标题。对来自未接平台的兴趣，只记地点名和可选关键词。
 - Telegram 目前为独立的、可选的**私人推荐入口**，不是 Telegram 会话机器人、用户账号同步器或频道采集器。只在本人明确同意并配置专用 Bot、私聊数字 ID 后，在独立本地进程中提供环境变量 EMA_PLACES_TELEGRAM_BOT_TOKEN，运行 `ema places telegram --persona example`（可加 `--once` 做一次长轮询）。不要把凭据发到聊天里。专用 bot 不能与 webhook 或其他轮询客户端共用。停止该进程即停止接收。仅处理启动后的明确指令，丢弃群聊、转发、回复、机器人或未授权输入，不向 Telegram 发送消息，不将对话转交模型。除中文形式外支持 /visit、/pause、/resume、/forget、/feed、/unfeed。结果在本地列表核对。
 - Telegram [Bot API](https://core.telegram.org/bots/api#getupdates) 和 [内容许可](https://telegram.org/tos/content-licensing)。普通公开可见性不等于同意将频道历史交给模型。需要新的内容读者时要确认来源授权，而非抓取历史。

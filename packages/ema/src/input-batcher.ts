@@ -499,7 +499,8 @@ export class SimpleEmaInputBatcher implements EmaInputBatcher {
     let expedited = 0;
     const retry: QueueKey[] = [];
     try {
-      while (!this.stopped) {
+      // Before the host mounts its consumer, deferred mail stays in SQLite.
+      while (!this.stopped && (!this.deferredAck || this.listeners.size > 0)) {
         // Preserve a wake that arrived while a failed route is still reserved.
         if (!retry.length) drain.wake = false;
         // Atomic drain: read pending rows and mark them batched (deferredAck) or completed
@@ -548,9 +549,12 @@ export class SimpleEmaInputBatcher implements EmaInputBatcher {
             expedited = expedited < 3 && tickets.some(t => t.mode !== "arrival" && t.basis !== "ordinary")
               ? expedited + 1 : 0;
             this.note(batch,"batched");
-            if (this.stopped) {
+            if (this.stopped || !this.listeners.size) {
               this.#batches.delete(batch);
-              break;
+              if (this.stopped) break;
+              // The preceding FIFO partition may have detached the last listener.
+              this.requeue(partitionRows);
+              continue;
             }
           }
           allEmitted.push(...batch);

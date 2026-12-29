@@ -6,6 +6,7 @@ import {
   EmaPersonalMemoStore,
   StaleCognitiveStateError,
   loadOrCreateCognitiveState,
+  readCognitiveState,
   mutateCognitiveStateAtomic,
   parseDueExpression,
   readPersonalMemoSnapshot,
@@ -204,7 +205,7 @@ describe("EmaPersonalMemoStore & scoped personal agent operations (sol-reviewed)
     ).toThrow(StaleCognitiveStateError);
 
     // Human edit remains intact on disk!
-    const onDisk = JSON.parse(fs.readFileSync(statePath, "utf8"));
-    expect(onDisk.memoryIndex[0].title).toBe("人工纠偏标题");
+    expect(readCognitiveState(statePath)?.memoryIndex[0].title).toBe("人工纠偏标题");
+    expect(fs.existsSync(statePath)).toBe(false);
   });
 });

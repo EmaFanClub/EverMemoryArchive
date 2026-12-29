@@ -1,8 +1,8 @@
 import { readFileSync } from "node:fs";
-import { basename, join } from "node:path";
+import { basename } from "node:path";
 import { ActorStore, ActorStoreError, historyWindow, type ActorMessage, type ActorStoreChat } from "../actor-store.js";
 import { normalizeFriendlySpeakerName, worldSpeaker } from "../channel.js";
-import { verbatimScenes } from "../compaction/verbatim.js";
+import { coldArchive, readStoredScenes, verbatimScenes } from "../compaction/verbatim.js";
 import type { ActorFrame } from "./actor-turn.js";
 import { withSnapshot } from "./history-window.js";
 import { unseen, type ActorAudience, type ActorSession } from "./actor-session.js";
@@ -442,7 +442,7 @@ export function recallMemory(directory:string, source:ActorStoreChat | ActorEvid
   }
   const index = found.length < 4 && readScenes({directory, persona:actor}, excerpt);
   if (index) {
-    for (const scene of verbatimScenes(join(directory,"cold-archive.sqlite"), index.scopes)) {
+    for (const scene of verbatimScenes(coldArchive(directory).archiveDbPath, index.scopes, index.revision)) {
       for (const turn of scene.items.reverse()) {
         if (turn?.origin !== "live" || turn.sceneId !== scene.sceneId || matched.has(turn.turnId)) continue;
         const {speech, inputText, gtActionText} = turn;
@@ -471,7 +471,7 @@ export function recallMemory(directory:string, source:ActorStoreChat | ActorEvid
 
 function readScenes({directory, space, persona}: SceneSource, excerpt?: (text:string) => string) {
   if (!space && (!persona || basename(directory) !== persona)) return;
-  return withSnapshot(join(directory, "cognitive-state.json"), false, (fd, size) => {
+  try {
     const parents = new Map<string, string>();
     const active = suffix<ActorScene>(SCENE_BYTES,sizeOf), folded = suffix<ActorScene>(SCENE_BYTES,sizeOf);
     const scopes = new Map<string,string>();
@@ -487,12 +487,17 @@ function readScenes({directory, space, persona}: SceneSource, excerpt?: (text:st
       const target = m.rolledUpIntoEpochId && !excerpt ? folded : active;
       target.add(scene(id, m.summary, m.keyFacts, select));
     }
-    const large = size > 16 * 1024 * 1024;
-    const state = large ? historyWindow(fd, "memoryIndex", take) : row(JSON.parse(readFileSync(fd, "utf8")));
-    if (persona && state.agentId !== undefined && state.agentId !== persona.replace(/-/g, "_")) return;
-    if (!large) list(state.memoryIndex).forEach(take);
+    const stored = readStoredScenes(directory, take);
+    const state = stored ?? withSnapshot(coldArchive(directory).statePath, false, (fd, size) => {
+      if (size > 16 * 1024 * 1024) return historyWindow(fd, "memoryIndex", take);
+      const legacy = row(JSON.parse(readFileSync(fd, "utf8")));
+      list(legacy.memoryIndex).forEach(take);
+      return legacy;
+    });
+    if (!state || persona && state.agentId !== undefined && state.agentId !== persona.replace(/-/g, "_")) return;
+    const revision = stored?.updatedAt ?? null;
     const epochs = list(state.l1MemoryIndex) as EpochMemoryIndexItem[];
-    if (!epochs.length) return {scenes:active.items, scopes};
+    if (!epochs.length) return {scenes:active.items, scopes, revision};
     const children = new Map(folded.items.map(m => [m.scene, m]));
     const view = suffix<ActorScene>(SCENE_BYTES,sizeOf);
     for (const item of rollups(epochs, parents)) {
@@ -500,6 +505,6 @@ function readScenes({directory, space, persona}: SceneSource, excerpt?: (text:st
         : scene(item.epochId, item.summary, item.consolidatedKeyFacts, select, true));
     }
     active.items.forEach(view.add);
-    return {scenes:view.items, scopes};
-  });
+    return {scenes:view.items, scopes, revision};
+  } catch { return; } // Damaged storage is not permission to re-open a superseded index.
 }

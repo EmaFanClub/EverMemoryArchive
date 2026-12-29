@@ -80,12 +80,34 @@ const silent = {
   replyText: "", toolCallsCount: 0, handledByAgent: true as const,
 };
 
+it.each([false, true])("holds the first arrival until boot succeeds (reopened=%s)", async reopened => {
+  const { runtime, open } = setup("actor");
+  const inbound = vi.spyOn(claimedWorld, "inbound").mockResolvedValue(silent);
+  await runtime.dispatchToCompanion({
+    worldId: "qqbot", channelId: "room", preferredPersonaId: "actor", messageId: "first",
+    senderName: "sender", content: "hi", metadata: { audience: "mention" },
+  });
+  await vi.advanceTimersByTimeAsync(3001);
+  expect(inbound).not.toHaveBeenCalled();
+  expect(runtime.inputBatcher.peekPending()).toMatchObject([{ id: "first" }]);
+  if (reopened) await runtime.dispose();
+  const ready = reopened ? open() : runtime;
+  try {
+    ready.start();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(ready.inputBatcher.hasUnanswered("qqbot", "room")).toBe(false);
+    expect(inbound).toHaveBeenCalledExactlyOnceWith("actor", [expect.objectContaining({ id: "first" })],
+      expect.any(String), expect.any(Object));
+  } finally { if (reopened) await ready.dispose(); }
+});
+
 it.each([
   { worldId: "qqbot", channelId: "room", expected: ["inbound"] },
   { worldId: "other", channelId: "room", expected: ["defer", "inbound"] },
   { worldId: "qqbot", channelId: "other", expected: ["defer", "inbound"] },
 ])("checks a queued QQ defer against batched input from $worldId/$channelId", async ({ worldId, channelId, expected }) => {
   const { runtime, emaConfig } = setup("actor");
+  runtime.start();
   const calls: string[] = [];
   for (const method of ["defer", "inbound"] as const) {
     vi.spyOn(claimedWorld, method).mockImplementation(async () => {
@@ -112,6 +134,7 @@ it.each([
 it.each([false, true])("on reload only an unstarted arrival runs again (entered=%s)", async entered => {
   const { runtime, open } = setup("actor");
   const running = Promise.withResolvers<void>(), finish = Promise.withResolvers<void>();
+  runtime.start();
   const inbound = vi.spyOn(claimedWorld, "inbound").mockImplementation(async () => {
     running.resolve();
     await finish.promise;
@@ -128,7 +151,8 @@ it.each([false, true])("on reload only an unstarted arrival runs again (entered=
   expect(inbound).toHaveBeenCalledTimes(entered ? 1 : 0);
   const next = open();
   try {
-    await next.inputBatcher.flush();
+    next.start();
+    await vi.advanceTimersByTimeAsync(0);
     expect(inbound).toHaveBeenCalledTimes(1);
   } finally { await next.dispose(); }
 });

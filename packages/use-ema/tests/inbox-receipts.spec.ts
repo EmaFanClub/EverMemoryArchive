@@ -1,8 +1,9 @@
 import {it,expect,vi} from "vitest";
-import {mkdirSync,mkdtempSync,writeFileSync,rmSync} from "node:fs";
+import {existsSync,mkdirSync,mkdtempSync,writeFileSync,rmSync} from "node:fs";
 import {join} from "node:path";
 import {tmpdir} from "node:os";
 import {DatabaseSync} from "node:sqlite";
+import {inboxReport} from "../../ema/src/inbox-store.js";
 import {EmaMediaScratchpad,ensureEmaGlobalConfig,SimpleEmaInputBatcher} from "@prism-shadow/EverMemoryArchive";
 import {createCompanionRuntime} from "../src/services/companion-runtime.js";
 import {claimedWorld} from "../src/services/world-dispatch.js";
@@ -171,6 +172,8 @@ it("automatic phone pickup is recorded separately, not treated as a delivery or 
 it("private receipts: older than 30 days pruned, reprocessing clears stale stage, preference persists",()=>{
  const dir=mkdtempSync(join(tmpdir(),"ema-test-inbox-"));
  try{
+   expect(modeFor(dir)).toBe("prompt");
+   expect(existsSync(join(dir,"inbox.sqlite"))).toBe(false);
    const item:any={ref:"t",mode:"prompt",basis:"contact",actor:"demo",stage:"queued",queued:100,at:100,count:1};
    recordReceipt(dir,item);
    const now=31*86400000;
@@ -186,6 +189,8 @@ it("private receipts: older than 30 days pruned, reprocessing clears stale stage
    expect(modeFor(dir)).toBe("prompt");
    writeFileSync(join(dir,"inbox-mode.json"),JSON.stringify({mode:"balanced"}),{mode:0o600});
    expect(modeFor(dir)).toBe("balanced");
+   expect(inboxReport(dir,{before:0,mode:"arrival"},now).rows).toHaveLength(1);
+   expect(modeFor(dir)).toBe("arrival");
  } finally{rmSync(dir,{force:true,recursive:true});}
 });
 
@@ -224,6 +229,7 @@ it("only a new arrival changes the last recipient and interrupts a channel defer
   }));
   const last=()=>runtime.inputBatcher.latestRecipient("qqbot",route);
   try{
+    runtime.start();
     await send("one","old");
     await send("two","new");
     expect(runtime.checkProactiveOutboundBrake({world:"qqbot",channelId:route}))

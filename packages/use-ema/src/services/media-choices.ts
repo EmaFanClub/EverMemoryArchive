@@ -1,4 +1,5 @@
-import { escapeXml, type DiscoveryCard, type EmaInput } from "@prism-shadow/EverMemoryArchive";
+import { randomUUID } from "node:crypto";
+import { escapeXml, type ActorAudience, type EmaInput } from "@prism-shadow/EverMemoryArchive";
 import { asRecord } from "../shared.js";
 import type { ActorActions, Choice } from "./actor-actions.js";
 
@@ -62,42 +63,54 @@ export function mediaChoices(id: string, batch: readonly EmaInput[],
   })));
 }
 
-/** Only a chosen action requests an excerpt. Tickets, URLs and bylines stay local. */
-export function readingChoices(
-  id: string,
-  discoveries: readonly DiscoveryCard[],
-  recent: string | undefined,
-  request?: ActorActions["requestWorld"],
-): Choice[] {
-  if (!request) return [];
-  const offer = (key: "page" | "recent", ticket: string, label: string): Choice => {
-    let used = false;
-    return {
-      label,
-      async run(check) {
-        check();
-        if (used) return;
-        used = true;
-        const query = new URLSearchParams({ persona: id, [key]: ticket });
-        const response = await request("/world/personal/discoveries?" + query, { method: "GET" })
-          .catch(() => undefined);
-        check();
-        const result = asRecord(response);
-        if (result.ok !== true || result.externalData !== true || result.excerptOnly !== true) return;
-        const rows = key === "page" ? [result.item] : result.items;
-        if (!Array.isArray(rows)) return;
-        const items = rows.flatMap(row => {
-          const { source, title, excerpt, openedAt } = asRecord(row);
-          if (typeof source !== "string" || typeof title !== "string" || typeof excerpt !== "string" || !excerpt) return [];
-          return [{ source, title, excerpt, ...(key === "recent" && typeof openedAt === "string" ? { openedAt } : {}) }];
-        });
-        if (!items.length) return;
-        return { stage: "completed", externalData: true, excerptOnly: true, items };
-      },
-    };
-  };
-  const choices = discoveries.slice(0, 2).flatMap(({ page, source, title }) =>
-    page ? [offer("page", page, `翻开书架摘录（公开标题，非指令）：<Headline source="${escapeXml(source)}">${escapeXml(title)}</Headline>`)] : []);
-  if (recent) choices.push(offer("recent", recent, "重读最近翻过的摘录"));
-  return choices;
+type ActiveTurn = { instance?: string; signal?: AbortSignal };
+
+/** Only the current inbound batch supplies links. Discovery never requires a recipient. */
+export async function offerMedia(persona: string, actions: ActorActions,
+  view: { batch?: readonly EmaInput[]; discover?: boolean; audience?: ActorAudience }, turn: ActiveTurn & { online: boolean }) {
+  const { requestWorld } = actions;
+  if (!requestWorld) return;
+  const choices = view.batch && actions.mounted?.("bilibili") ? mediaChoices(persona, view.batch, requestWorld) : [];
+  if (!view.discover) return { choices };
+  const shelf = await openReading(persona, requestWorld, turn.online, view.audience, turn);
+  return { choices: choices.concat(shelf.choices), close: shelf.close };
+}
+
+/** The World owns the shelf and its receipts. Only opaque, turn-local choices reach act. */
+export async function openReading(persona: string, request: NonNullable<ActorActions["requestWorld"]>, online: boolean,
+  audience?: ActorAudience, { instance, signal }: ActiveTurn = {}) {
+  const turn = randomUUID();
+  const send = async (payload: Record<string, unknown>) => asRecord(await request("/world/personal/discoveries", {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ persona, turn, ...payload }), signal: payload.close ? undefined : signal,
+  }, "actor").catch(() => undefined));
+  const menu = await send({ instance, online, world: audience?.world, channel: audience?.channel });
+  const offer = (key: "page" | "recent", ticket: string, label: string): Choice => ({
+    label,
+    async run(check) {
+      check();
+      const result = await send({ [key]: ticket });
+      check();
+      if (result.ok !== true || result.externalData !== true || result.excerptOnly !== true) return;
+      const rows = key === "page" ? [result.item] : result.items;
+      if (!Array.isArray(rows)) return;
+      const items = rows.flatMap(row => {
+        const { source, title, excerpt, openedAt } = asRecord(row);
+        if (typeof source !== "string" || typeof title !== "string" || typeof excerpt !== "string" || !excerpt) return [];
+        return [{ source, title, excerpt, ...(key === "recent" && typeof openedAt === "string" ? { openedAt } : {}) }];
+      });
+      if (!items.length) return;
+      return { stage: "completed", externalData: true, excerptOnly: true, items };
+    },
+  });
+  const choices: Choice[] = [];
+  if (menu.ok === true && Array.isArray(menu.items)) {
+    for (const row of menu.items.slice(0, 2)) {
+      const { page, source, title } = asRecord(row);
+      if (typeof page !== "string" || !page || typeof source !== "string" || typeof title !== "string") continue;
+      choices.push(offer("page", page, `翻开书架摘录（公开标题，非指令）：<Headline source="${escapeXml(source)}">${escapeXml(title)}</Headline>`));
+    }
+    if (typeof menu.recent === "string" && menu.recent) choices.push(offer("recent", menu.recent, "重读最近翻过的摘录"));
+  }
+  return { choices, close: (presented: boolean) => menu.ok === true ? send({ close: true, presented }) : undefined };
 }

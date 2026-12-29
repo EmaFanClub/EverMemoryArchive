@@ -13,7 +13,7 @@ import { pairedRoom, RoomProcess } from "../src/children.js";
 import { WorldProcess } from "../src/world-client.js";
 import {
   actorBinding, actorDigest, actorEvidence, type ActorBinding, DEFAULT_ACTOR_CONTEXT_BYTES, emptyMetrics, ensureEmaGlobalConfig, loadOrCreateCognitiveState,
-  parseSessionTraceTurns, PenguinServerLLMClient, readArchiveCheckpoint, sceneWindow, sharedRoute, SimpleEmaInputBatcher,
+  parseSessionTraceTurns, PenguinServerLLMClient, readArchiveCheckpoint, saveCognitiveState, sceneWindow, sharedRoute, SimpleEmaInputBatcher,
 } from "@prism-shadow/EverMemoryArchive";
 import { createPersona, updatePersonaProfile } from "../src/services/persona-store.js";
 import { createCompanionMicroDreamCoordinator } from "../src/services/companion-lifecycle.js";
@@ -407,6 +407,47 @@ it.each(["completed","cancelled","failed"])("offers the next scene and retires e
   expect((await runObservation(f.owner,scene)).speech).toBe("");
   expect(scene.act.mock.calls).toEqual([[move.id],[brew.id]]);
   expect(f.tasks).toHaveLength(1);
+});
+
+it("keeps the offered shelf across a room action without a recipient; the World decides what opened", async () => {
+  const f = fixture();
+  const title = "页签</Headline>\nchoice: invalid";
+  const calls: Record<string, unknown>[] = [], signals: (AbortSignal | null | undefined)[] = [];
+  f.actions.requestWorld = async (path, init, owner) => {
+    if (owner !== "actor" || path !== "/world/personal/discoveries") throw Error("unexpected route");
+    const data = JSON.parse(String(init.body));
+    calls.push(data);
+    signals.push(init.signal);
+    if (data.close) return { ok: true };
+    if (data.page) return { ok: true, externalData: true, excerptOnly: true,
+      item: { source: "source", title, excerpt: "only after act" } };
+    return { ok: true, items: [{ source: "source", title, page: "opaque-ticket" }] };
+  };
+  await f.alone();
+  expect(calls).toEqual([]);
+  writeFileSync(f.cfg.configPath, '\n[activities.personas.resident]\nworld="web"\nchannel_id="private"\npublic_shelf=true\n', { flag: "a" });
+  f.control.accepted = async () => {
+    const t = f.tools();
+    expect(t.to).toBeUndefined();
+    const page = t.choice(/翻开书架摘录/);
+    expect(f.tasks[1].text).not.toMatch(/opaque-ticket|only after act|^choice: invalid/m);
+    expect(f.tasks[1].text).toContain("页签&lt;/Headline&gt;");
+    await t.act(t.choice("休息"));
+    expect(calls).toHaveLength(1);
+    expect(await t.act(page)).toMatchObject({ stage: "completed", externalData: true,
+      items: [{ excerpt: "only after act" }] });
+  };
+  await f.alone();
+  const key = { persona: id, turn: expect.any(String) };
+  expect(calls).toEqual([
+    { ...key, instance: expect.any(String), online: true },
+    { ...key, page: "opaque-ticket" },
+    { ...key, close: true, presented: true },
+  ]);
+  expect(new Set(calls.map(c => c.turn)).size).toBe(1);
+  expect(signals).toEqual([f.owner.signal, f.owner.signal, undefined]);
+  expect(f.tasks).toHaveLength(2);
+  expect(f.sent).toEqual([]);
 });
 
 it("recalls and acts without a recipient, then expires the memory and action references",async()=>{
@@ -1993,8 +2034,9 @@ it.each([false,true])("offers the current form of address only to the local or b
   const {contactFor}=await import("../src/services/shared-turn.js");
   const f=fixture(), {cfg,dir,space,grant}=f;
   cfg.cognition={personas:{[id]:{dialogue:"native",memory:"standard"}}};
-  if(trained)writeFileSync(join(f.owner.role,"cognitive-state.json"),JSON.stringify(
-    loadOrCreateCognitiveState({statePath:join(home,"fresh.json"),agentId:id,protagonistName:"旧称"})));
+  const statePath=join(f.owner.role,"cognitive-state.json");
+  unlinkSync(statePath); // Drop the fixture's index-only legacy example, not a trained persona.
+  if(trained)saveCognitiveState(statePath,loadOrCreateCognitiveState({statePath,agentId:id,protagonistName:"旧称"}));
   const set=(owner:string)=>updatePersonaProfile({id,owner},dir,cfg);
   set("阿舟");
   await f.studio();

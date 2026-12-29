@@ -1,8 +1,7 @@
 import fs from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { ActorStore } from "@prism-shadow/EverMemoryArchive";
-import { readingRoute } from "./reading.js";
+import { ActorStore, readingRoute, readPageReceipts, type RouteKey } from "@prism-shadow/EverMemoryArchive";
 import {
   decodeAttempts,
   trailRoute,
@@ -11,7 +10,6 @@ import {
   type TurnKind,
 } from "./trajectory-store.js";
 
-type Pin = { world: string; channelId: string; scope: string };
 type Metric = "explore" | "initiative" | "memory" | "together";
 type Counts = Record<Metric, number>;
 type EventKind =
@@ -57,7 +55,7 @@ const valid = (at: number, now: number) => at > 0 && at <= now;
 export function getTrajectory(
   dir: string,
   id: string,
-  pin: Pin | undefined,
+  pin: RouteKey | undefined,
   span: number,
   now = Date.now(),
 ) {
@@ -269,14 +267,8 @@ export function getTrajectory(
   // Independent of tool-call observations: count only served selections, not
   // headlines, retries within a wake or the public list endpoint.
   if (pin) {
-    dbRead("reading", (db) => {
-      const pages = sql(
-        db,
-        "SELECT at,item,via,prior FROM pages WHERE route=? AND at BETWEEN ? AND ? ORDER BY at",
-        readingRoute(pin),
-        dateStart(now, -83),
-        now,
-      );
+    try {
+      const pages = readPageReceipts(dir, readingRoute(pin), now, dateStart(now, -83));
       const last = new Map<string, number>();
       for (const row of pages) {
         const at = numberOf(row.at);
@@ -305,7 +297,9 @@ export function getTrajectory(
         }
         events.push(entry);
       }
-    });
+    } catch {
+      warnings.push("reading");
+    }
   }
 
   // Only actual leisure ledger records count here, never recommendations,

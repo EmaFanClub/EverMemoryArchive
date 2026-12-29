@@ -9,14 +9,16 @@ import { join, basename, dirname } from "node:path";
 import type { ActionReceipt, WorldObservation } from "../../../ema/runtime/actor/managed.mjs";
 import { openMemory, type Reading } from "./session-memory.js";
 import { assembleActorTurn, resolveActorContext, type ActorContext, type SessionHost } from "./actor-context.js";
-import { ChatArchiveError, chatStore, enqueueCompanionTurn, type PersonaChatSession, type ReceiptLookup } from "./chat-session.js";
+import { ChatArchiveError, chatStore, enqueueCompanionTurn, type PersonaChatSession } from "./chat-session.js";
 import { presentOrigin } from "./origin-store.js";
 import type { Choice, Speak } from "./actor-actions.js";
+import { offerMedia } from "./media-choices.js";
 import type { Actors } from "./actor-host.js";
 
 interface Observation {
   scene?: WorldObservation;
   choices?: readonly Choice[];
+  discover?: boolean;
   batch?: readonly EmaInput[];
   local?: "chat" | "presence";
   reply?: Speak;
@@ -30,37 +32,43 @@ interface Observation {
 
 const ref = () => randomBytes(12).toString("base64url");
 
-function describeChoices(choices: ReadonlyMap<string, Choice>) {
-  return Array.from(choices, ([id, {label}]) => "choice: " + id + " " + label.replace(/[\r\n]+/g, " ")).join("\n");
+function describeChoices(choices: ReadonlyMap<string, Choice>, keys: Iterable<string> = choices.keys()) {
+  return Array.from(keys, id => "choice: " + id + " " + choices.get(id)!.label.replace(/[\r\n\u2028\u2029]+/g, " ")).join("\n");
 }
 
 // A failed or cancelled action can change the menu too. Only World
 // receipts replace choices; a refusal or queued gesture is not a new scene.
-function sceneChoices(scene: WorldObservation) {
-  const choices = new Map<string, Choice>();
+function bindScene(scene: WorldObservation, choices: Map<string, Choice>) {
+  // A change in the room replaces its own actions, not another World's offers.
+  const keys = new Set<string>();
+  function add(choice: Choice) {
+    const id = ref();
+    keys.add(id);
+    choices.set(id, choice);
+  }
   function bind(offers: WorldObservation["offers"]) {
     for (const {id, label} of offers)
-      choices.set(ref(), { label, async run() {
+      add({ label, async run() {
         const receipt = await scene.act(id);
         return receipt.stage === "rejected" || receipt.stage === "queued" ? receipt : update(receipt);
       } });
   }
   function update(receipt: ActionReceipt, next = scene.current?.()) {
-    choices.clear();
+    for (const key of keys) choices.delete(key);
+    keys.clear();
     if (next?.receipt && next.receipt.id !== receipt.id) return receipt;
     bind(next?.offers ?? []);
     if (next?.receipt?.stage === "started") {
       // Observe a later World push without performing the same action again.
-      choices.set(ref(), { label: "查看刚才行动的进展", run() {
+      add({ label: "查看刚才行动的进展", run() {
         const current = scene.current?.(), live = current?.receipt;
         if (!live || live.id !== receipt.id) return;
         return live.stage === "started" ? live : update(live, current);
       } });
     }
-    return { ...(next?.receipt ?? receipt), choices: describeChoices(choices) };
+    return { ...(next?.receipt ?? receipt), choices: describeChoices(choices, keys) };
   }
   bind(scene.offers);
-  return choices;
 }
 
 async function runWorkbench(host: SessionHost, agentId: string, prompt: string, options: PersistentSessionOptions): Promise<PersistentSessionResponse> {
@@ -132,7 +140,9 @@ export async function runForeground(ctx: ActorContext, view: Observation,
   // One task owns the current scene, its own memories and zero or more
   // destinations. The transport handle and reference values never leave it.
   const references: string[] = [];
-  const choices = scene ? sceneChoices(scene) : new Map<string, Choice>();
+  const choices = new Map<string, Choice>();
+  if (scene) bindScene(scene, choices);
+  let presented = false;
   const posts = new Map<string, Speak>();
   let speech = "";
   const recalled: string[] = [];
@@ -146,12 +156,14 @@ export async function runForeground(ctx: ActorContext, view: Observation,
     posts.set(to, send);
     references.push(label, "to: " + to);
   };
+  if (actions && view.discover) validate();
+  const media = actions && await offerMedia(safeId, actions, view, {
+    instance: ctx.instance, online: installed?.offline === false, signal: controls.signal,
+  });
   if (actions) {
     if (memory) references.push("from: " + memory.from);
     for (const choice of view.choices ?? []) choices.set(ref(), choice);
-    if (view.batch) {
-      for (const choice of actions.mediaChoices?.(safeId, view.batch) ?? []) choices.set(ref(), choice);
-    }
+    for (const choice of media?.choices ?? []) choices.set(ref(), choice);
     if (choices.size) references.push(describeChoices(choices));
     if (view.local) offerPost(view.local === "presence" ? "在房间里说话（限一条）：" : "回复当前私聊（多段合为一句台词）：", async messages => {
       const text = messages.join("\n");
@@ -232,6 +244,7 @@ export async function runForeground(ctx: ActorContext, view: Observation,
     let task: Promise<PersistentSessionResponse> | undefined;
     try {
       const options = { ...controls, signal, beforeSubmit, sessionId:active?.handle, onSubmitted() {
+        presented = true;
         controls.onSubmitted?.();
         if (view.scene && controls.onSubmitted) lookup.submitted?.(checkGrant);
       } };
@@ -260,13 +273,13 @@ export async function runForeground(ctx: ActorContext, view: Observation,
   }, submit).catch(error=>{
     lookup.failed?.();
     throw error;
-  });
+  }).finally(() => media?.close?.(presented));
 
-  function commit(append?: (log: PersonaChatSession, confirmed: ReceiptLookup) => void, receiptKey?: string) {
+  function commit(append?: (log: PersonaChatSession) => void, receiptKey?: string) {
     checkGrant();
-    const saved=store.update(chat, (latest, confirmed) => {
+    const saved=store.update(chat, latest => {
       const start = latest.messages.length;
-      const changed = turn.commit(latest, () => append?.(latest, confirmed), sent.episodes, sent.recalled);
+      const changed = turn.commit(latest, () => append?.(latest), sent.episodes, sent.recalled);
       for (let i = start; i < latest.messages.length; i++) latest.messages[i].actorTurn = start + 1;
       if (!changed) return false;
       // Retire legacy handles only after a successful, authenticated turn.
@@ -343,7 +356,7 @@ export function runObservation(owner:ObservationOwner, observation:WorldObservat
     const {res,commit,included,speech,shared,failed}=await runForeground(ctx,{
       frame: actor, prompt, header: '<Event kind="' + event + '"/>', validate: validateAudience,
       local: contact ? "presence" : undefined,
-      scene: observation,
+      scene: observation, discover: event === "clock" && cfg.activities?.personas[id]?.publicShelf,
     },{
       signal,
       beforeSubmit() { checkPending(); owner.reserve(); },

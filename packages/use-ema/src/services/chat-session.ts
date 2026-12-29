@@ -83,7 +83,6 @@ export interface PersonaChatMessage extends ActorMessage {
 
 export { ChatArchiveError };
 export type PersonaChatSession = ActorStoreChat<PersonaChatMessage>;
-export type ReceiptLookup = (id: string, legacyId: string, world: string) => boolean;
 
 export function chatStore(directory: string) {
   return new ActorStore<PersonaChatMessage>(directory);
@@ -163,30 +162,14 @@ export function actorArchive(id: string, personasDir: string, displayName?: stri
 
 /** Both delivery paths use the same receipt identity. Old device IDs did
  * not include the world, so only match them against that world's rows. */
-function confirmedSpeech(speaker: string, world: string, channel: string, receipt: string, text: string, at: string) {
-  if (!receipt?.trim() || !text?.trim()) return;
-  const id = "msg_c_post_" + actorDigest(JSON.stringify([world, channel, receipt]));
-  const legacy = "msg_c_life_" + actorDigest(JSON.stringify([channel, receipt]));
-  const message: PersonaChatMessage = { id, role:"companion", speaker, world, channel, text, at };
-  return { message, legacy };
-}
-
-/** Commit one confirmed bubble and, on the first ACK, the incoming batch.
- * Other devices can append between ACKs. Number only this transaction's rows. */
-export function recordWorldPost(store: ReturnType<typeof chatStore>, seed: PersonaChatSession,
-  post: WorldPost & { channel: string; sentAtMs: number }, incoming?: (chat: PersonaChatSession) => void) {
+export function recordWorldPost(store: ReturnType<typeof chatStore>, seed: Omit<PersonaChatSession,"messages">,
+  post: WorldPost & { channel: string; sentAtMs: number }, incoming?: readonly PersonaChatMessage[]) {
   const { world, channel, messageId, text, sentAtMs } = post;
-  const at = new Date(sentAtMs).toISOString();
-  store.update(seed, (chat, confirmed) => {
-    const start = chat.messages.length;
-    incoming?.(chat);
-    const row = confirmedSpeech(chat.personaId, world, channel, messageId, text, at);
-    if (row && !confirmed(row.message.id, row.legacy, world)) chat.messages.push(row.message);
-    if (chat.messages.length === start) return false;
-    for (let i = start; i < chat.messages.length; i++) chat.messages[i].actorTurn = start + 1;
-    chat.updatedAt = at;
-    return true;
-  });
+  if (!messageId?.trim() || !text?.trim()) return;
+  const id = "msg_c_post_" + actorDigest(JSON.stringify([world, channel, messageId]));
+  const legacy = "msg_c_life_" + actorDigest(JSON.stringify([channel, messageId]));
+  store.append(seed, { id, role:"companion", speaker:seed.personaId, world, channel, text,
+    at:new Date(sentAtMs).toISOString() }, legacy, incoming);
 }
 
 /** Snapshot the chat generation before handing a draft to the device. This is
@@ -197,9 +180,7 @@ export function prepareWorldDelivery(personaDir: string, { world, channel }: Act
   const id = assertSafeId(path.basename(personaDir), "persona id");
   const started = store.head() ?? emptyArchive(id, readActorProfile(personaDir).charName);
   return (confirmed: boolean, at: number, receipt: string, text: string) => {
-    if (!confirmed || !receipt || !text) return;
-    const row = confirmedSpeech(id, world, channel, receipt, text, new Date(at).toISOString());
-    if (row) store.append(started, row.message, row.legacy);
+    if (confirmed) recordWorldPost(store, started, { world, channel, messageId:receipt, text, sentAtMs:at });
   };
 }
 

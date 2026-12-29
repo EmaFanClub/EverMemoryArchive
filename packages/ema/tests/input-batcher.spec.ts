@@ -33,6 +33,20 @@ it("routes attachments and acknowledgements by World without rewriting message I
   } finally { queue.dispose(); }
 });
 
+it("requires a consumer for each deferred partition, even when a listener detaches mid-page", async () => {
+  const queue = new SimpleEmaInputBatcher({ deferredAck: true });
+  try {
+    queue.push(input("one"));
+    queue.push(input("two"));
+    expect(await queue.flush()).toEqual([]);
+    const first = queue.onBatch(() => first.dispose());
+    expect(await queue.flush()).toMatchObject([input("one")]);
+    expect(queue.peekPending().map(row => row.world)).toEqual(["two"]);
+    queue.onBatch(() => {});
+    expect(await queue.flush()).toMatchObject([input("two")]);
+  } finally { queue.dispose(); }
+});
+
 it("hands off B while A is busy, keeping A's follow-ups together and open to late media", async () => {
   const queue = new SimpleEmaInputBatcher({ deferredAck: true, attention: {
     classify: m => ({ actor: m.partId, mode: "prompt", basis: "direct" }), record() {},

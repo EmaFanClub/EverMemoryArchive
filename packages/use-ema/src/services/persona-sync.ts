@@ -3,12 +3,13 @@ import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   actorDigest,
+  coldArchive,
+  readCognitiveState,
   syncCompanionAgentState,
   cognitionFor,
   ACTOR_MEMORY_MARKER,
   ACTOR_TOOLS,
   NATIVE_DIALOGUE_MARKER,
-  type CompanionCognitiveState,
   type EmaGlobalConfig,
 } from "@prism-shadow/EverMemoryArchive";
 import { EMA_WORLD_SKILL_NAME, getAgentStateDir, warnNonFatal } from "../shared.js";
@@ -250,6 +251,29 @@ export function patchCompanionSystemConfigYaml(yamlPath: string, displayName: st
   return true;
 }
 
+/** Only a missing snapshot permits a fresh prefix. Do not migrate during inspection. */
+export function readPersonaCognition(dir: string, agentId: string) {
+  let state;
+  try {
+    state = readCognitiveState(coldArchive(dir));
+  } catch {
+    // Profile errors reach the workbench. Do not return decoder output or host paths.
+    throw new Error("Cannot read the memory archive.");
+  }
+  if (!state) return null;
+  if (state.agentId !== agentId || !state.personality?.name || !Array.isArray(state.memoryIndex)) {
+    throw new Error("Cannot sync an inconsistent cognitive snapshot");
+  }
+  return {
+    agentId,
+    personaTomlPath: path.join(dir, "persona.toml"),
+    personality: state.personality,
+    memoryIndex: state.memoryIndex,
+    l1MemoryIndex: Array.isArray(state.l1MemoryIndex) ? state.l1MemoryIndex : [],
+    protagonistName: state.protagonistName,
+  };
+}
+
 /** Project an existing cognitive snapshot without retraining or editing the source persona. */
 export function refreshDialoguePrefix(
   cfg: EmaGlobalConfig,
@@ -281,32 +305,18 @@ export function refreshDialoguePrefix(
     }
     current = lines.join(eol);
   }
-  if (current !== original) fs.writeFileSync(agentsPath, current);
   const legacy = current.includes("## 8. 对话交互与认知输出准则 (Interaction &") ||
     (current.includes("## 7. 情景记忆索引") && !current.includes(ACTOR_MEMORY_MARKER));
-  if (!legacy && current.startsWith(NATIVE_DIALOGUE_MARKER) === (dialogue === "native")) return;
-  const snapshot = path.join(dir, "cognitive-state.json");
-  // Never synthesize an empty replacement for an installed persona or a custom prefix.
-  if (!fs.existsSync(snapshot)) return;
-  const state = JSON.parse(fs.readFileSync(snapshot, "utf8")) as CompanionCognitiveState;
-  if (state.agentId !== agentId || !state.personality || !Array.isArray(state.memoryIndex)) {
-    throw new Error("Cannot switch dialogue with an inconsistent cognitive snapshot");
-  }
-  syncCompanionAgentState({
-    agentId,
-    dialogue,
-    appDataDir: cfg.appDataDir,
-    personaTomlPath: path.join(dir, "persona.toml"),
-    personality: state.personality,
-    memoryIndex: state.memoryIndex,
-    l1MemoryIndex: state.l1MemoryIndex,
-    protagonistName: state.protagonistName,
-  });
+  const switching = legacy || current.startsWith(NATIVE_DIALOGUE_MARKER) !== (dialogue === "native");
+  const snapshot = switching && readPersonaCognition(dir, agentId);
+  if (current !== original) fs.writeFileSync(agentsPath, current);
+  if (snapshot) syncCompanionAgentState({ ...snapshot, dialogue, appDataDir: cfg.appDataDir });
 }
 
 export function compileAndSyncPersonaDetails(
   details: CompilablePersonaDetails,
   cfg?: EmaGlobalConfig,
+  snapshot = cfg && readPersonaCognition(details.path, details.agentId),
 ) {
   const { profile, chapters } = details;
   const { dialogue } = cognitionFor(cfg, details.id);
@@ -370,30 +380,14 @@ export function compileAndSyncPersonaDetails(
     syncedAgentPath = path.join(agentStateDir, "AGENTS.md");
 
     // Keep authored background in the prefix; scoped evidence stays in its original index.
-    const cogStatePath = path.join(details.path, "cognitive-state.json");
-    let syncedFromCognitive = false;
-    if (fs.existsSync(cogStatePath)) {
-      try {
-        const cog = JSON.parse(fs.readFileSync(cogStatePath, "utf8")) as CompanionCognitiveState;
-        if (cog && cog.personality && Array.isArray(cog.memoryIndex)) {
-          syncCompanionAgentState({
-            dialogue,
-            personality: cog.personality,
-            memoryIndex: cog.memoryIndex,
-            l1MemoryIndex: Array.isArray(cog.l1MemoryIndex) ? cog.l1MemoryIndex : [],
-            agentId: details.agentId,
-            protagonistName: cog.protagonistName || profile.owner,
-            appDataDir: cfg.appDataDir,
-            personaTomlPath: path.join(details.path, "persona.toml"),
-            preserveProtocolBlocks: true,
-          });
-          syncedFromCognitive = true;
-        }
-      } catch {
-        // Fall back to compiled starter template below if cognitive-state.json is unreadable
-      }
-    }
-    if (!syncedFromCognitive) {
+    if (snapshot) {
+      syncCompanionAgentState({
+        ...snapshot,
+        dialogue,
+        protagonistName: snapshot.protagonistName || profile.owner,
+        appDataDir: cfg.appDataDir,
+      });
+    } else {
       const starter =
         dialogue === "native"
           ? [

@@ -9,6 +9,7 @@
  * 4. Cursor-Idempotent Incremental Route Session Compaction (`compactRouteSession`)
  */
 
+import path from "node:path";
 import type {
   CompanionCognitiveState,
   CompactionRunResult,
@@ -36,7 +37,7 @@ import {
   convertSliceToSceneAndMemoryItems,
   sliceTurnsIntoEpisodicWindows,
 } from "./boundary-detector.js";
-import { appendColdArchiveRecord, saveCognitiveState } from "./archive-store.js";
+import { type ColdArchiveEntry, coldArchive, saveCognitiveStateIfUnchanged } from "./archive-store.js";
 
 export interface EmaCompactorConfig {
   targetCharacter: string;
@@ -117,6 +118,11 @@ export class EmaMemoryCompactor {
       modelId: this.config.model?.modelId || "gemini-3.8-flash",
       thinkingLevel: this.config.model?.thinkingLevel || "medium",
     };
+  }
+
+  private checkOwner(state: CompanionCognitiveState) {
+    if (this.config.companionAgentId && this.config.companionAgentId !== state.agentId)
+      throw Error("Cognitive state belongs to another actor");
   }
 
   /**
@@ -404,12 +410,19 @@ export class EmaMemoryCompactor {
    */
   public async compactTurnStream(
     turns: LiveConversationTurn[],
-    state: CompanionCognitiveState,
+    current: CompanionCognitiveState,
     options?: {
       sessionKey?: string;
       boundaryOptions?: BoundaryDetectorOptions;
     },
   ): Promise<CompactionRunResult> {
+    this.checkOwner(current);
+    // All model work is speculative. No lock, durable append or in-memory
+    // cursor advance until the complete batch can commit against its revision.
+    const state = structuredClone(current);
+    const archiveDbPath = this.config.archiveDbPath || this.config.archiveJsonlPath;
+    const statePath = this.config.statePath || (archiveDbPath && coldArchive(path.dirname(archiveDbPath)).statePath);
+    const records: Omit<ColdArchiveEntry, "archivedAt">[] = [];
     const sessionKey = options?.sessionKey || "default";
     const previousCursor = state.sessionTurnCursors[sessionKey] ?? 0;
     const startOrder = state.memoryIndex.length + 1;
@@ -436,9 +449,9 @@ export class EmaMemoryCompactor {
       );
 
       let archiveRef: string | undefined;
-      const archiveDbPath = this.config.archiveDbPath || this.config.archiveJsonlPath;
-      if (archiveDbPath) {
-        archiveRef = appendColdArchiveRecord(archiveDbPath, {
+      if (statePath) {
+        archiveRef = `archive://L0/${scene.sceneId}`;
+        records.push({
           archiveId: `${scene.sceneId}@${Date.now()}`,
           sceneId: scene.sceneId,
           title: scene.title,
@@ -489,9 +502,10 @@ export class EmaMemoryCompactor {
 
     state.sessionTurnCursors[sessionKey] = newCursor;
 
-    if (this.config.statePath) {
-      saveCognitiveState(this.config.statePath, state);
+    if (statePath) {
+      saveCognitiveStateIfUnchanged({ statePath, archiveDbPath }, state, state.updatedAt, records);
     }
+    Object.assign(current, state);
 
     if (this.config.syncAgentOnDisk && (this.config.companionAgentId || state.agentId)) {
       syncCompanionAgentState({
@@ -528,6 +542,7 @@ export class EmaMemoryCompactor {
       refreshRouteSessionContext?: boolean;
     },
   ): Promise<CompactionRunResult> {
+    this.checkOwner(state);
     const { sessionId: resolvedSessionId, turns, tracePaths } = await this.client.readRouteSessionTurns(
       state.agentId,
       routeSessionId,

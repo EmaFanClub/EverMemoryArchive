@@ -8,7 +8,7 @@ import {
   EmaChannelDeferManager,
   EmaMediaScratchpad,
   EmaPersonalMemoStore,
-  ContextPerception, type ContextSink,
+  ContextPerception,
   SimpleEmaInputBatcher,
   loadEmaGlobalConfig,
   type EmaGlobalConfig,
@@ -31,7 +31,7 @@ export interface CompanionRuntimeDeps {
   actors?: import("./actor-host.js").Actors;
   dataRoot: string;
   emaConfig: EmaGlobalConfig;
-  worldClient?: WorldClient;
+  worldClient?: Pick<WorldClient, "enrich">;
   mediaScratchpad: EmaMediaScratchpad;
 }
 
@@ -48,40 +48,12 @@ export interface ProactiveOutboundBrakeDecision {
   recordDeliveryAfterSend?: (adapterMessageId: string) => void;
 }
 
-export interface CompanionRuntime {
-  perceptionFor(id: string): { observe: ContextSink } & ReturnType<ReturnType<typeof responseAccess>["bind"]>;
-  readonly inputBatcher: SimpleEmaInputBatcher;
-  readonly deferManager: EmaChannelDeferManager;
-  readonly microDreamCoordinators: Map<string, EmaMicroDreamCoordinator>;
-  readonly deliveryStores: Map<string, EmaActivityStore>;
-  readonly personalMemoStores: Map<string, { dbPath: string; store: EmaPersonalMemoStore }>;
-  loadLatestConfig: () => EmaGlobalConfig;
-  getOrCreatePersonalMemoStore: (
-    personaId: string,
-    latestCfg: EmaGlobalConfig,
-  ) => EmaPersonalMemoStore;
-  getDeliveryStore: (personaId: string, latestCfg: EmaGlobalConfig) => EmaActivityStore | null;
-  getOrCreateMicroDreamCoordinator: (
-    personaId: string,
-    latestCfg: EmaGlobalConfig,
-  ) => EmaMicroDreamCoordinator | null;
-  dispatchToCompanion: (
-    req: EmaWorldCompanionDispatchRequest,
-  ) => Promise<EmaWorldCompanionDispatchResult | null>;
-  enrichPendingMessage: (
-    req: EmaWorldMediaEnrichRequest,
-  ) => Promise<{ updatedInPlace: boolean } | null>;
-  checkProactiveOutboundBrake: (
-    req: ProactiveOutboundBrakeRequest,
-  ) => ProactiveOutboundBrakeDecision;
-  start: () => void;
-  dispose: () => Promise<void>;
-}
+export type CompanionRuntime = ReturnType<typeof createCompanionRuntime>;
 
 /** Route accepted inputs through the actor's own foreground queue. */
-export function createCompanionRuntime(deps: CompanionRuntimeDeps): CompanionRuntime {
+export function createCompanionRuntime(deps: CompanionRuntimeDeps) {
   const { dataRoot, emaConfig, worldClient, mediaScratchpad, actors } = deps;
-  const runtime = { dataRoot, configPath: emaConfig.configPath, worldClient, actors };
+  const runtime = { dataRoot, actors };
   const lifetime = new AbortController();
   const { signal } = lifetime;
   const perception=new ContextPerception();
@@ -195,6 +167,13 @@ export function createCompanionRuntime(deps: CompanionRuntimeDeps): CompanionRun
     return null;
   }
 
+  function deliveryFor({ personaId, latestCfg }: Target, world: string, channelId: string) {
+    const store = getDeliveryStore(personaId, latestCfg);
+    if (!store) return;
+    const settings = activitySettings(latestCfg.activities?.personas?.[personaId]);
+    return { store, settings, route: deliveryRoute(world, channelId, settings.pinnedRoute) };
+  }
+
   // The queue owns the lease until the turn settles. Unloading cancels waiters,
   // not acknowledgements from an already submitted turn.
   function wake({ personaId, latestCfg }: Target, run: () => Promise<{ actorSessionId: string } | undefined>) {
@@ -227,7 +206,7 @@ export function createCompanionRuntime(deps: CompanionRuntimeDeps): CompanionRun
     },
   });
 
-  inputBatcher.onBatch(async (batch) => {
+  async function consume(batch: readonly EmaInput[]) {
     if (batch.length === 0) return;
     const first = batch[0];
     const preferred =
@@ -243,25 +222,20 @@ export function createCompanionRuntime(deps: CompanionRuntimeDeps): CompanionRun
     const { personaId, latestCfg } = resolved;
     await wake(resolved, async () => {
       inputBatcher.note(batch,"session");
-      let enrichedBatch: ReadonlyArray<EmaInput> = batch;
-      const worldInst = worldClient?.adapters.get(first.world);
-      if (worldInst?.ensureBatchFacesEnriched) {
+      let enrichedBatch = batch;
+      if (worldClient) {
         try {
-          enrichedBatch = await worldInst.ensureBatchFacesEnriched(batch);
-        } catch {
-          // Non-fatal: proceed with original batch
-        }
+          enrichedBatch = await worldClient.enrich(first.world, batch) ?? batch;
+        } catch { /* Missing attachments must not drop the original message. */ }
         signal.throwIfAborted();
       }
       // The batcher already selects one actor, world and channel, in timestamp order.
       // Attachments can enrich the observation but do not set the inbound watermark.
       try {
-        const store = getDeliveryStore(personaId, latestCfg);
-        if (store) {
-          const { pinnedRoute } = activitySettings(latestCfg.activities?.personas?.[personaId]);
-          const route = deliveryRoute(first.world, first.partId, pinnedRoute);
+        const delivery = deliveryFor(resolved, first.world, first.partId);
+        if (delivery) {
           const at = batch[batch.length - 1].timestamp;
-          store.recordUserInbound({ ...route, nowMs: Number.isFinite(at) ? at : Date.now() });
+          delivery.store.recordUserInbound({ ...delivery.route, nowMs: Number.isFinite(at) ? at : Date.now() });
         }
       } catch (err) {
         console.warn(
@@ -275,7 +249,7 @@ export function createCompanionRuntime(deps: CompanionRuntimeDeps): CompanionRun
         inboundStage: stage=>inputBatcher.note(batch,stage),
       });
     });
-  });
+  }
 
   function enqueue(req: EmaWorldCompanionDispatchRequest, replyTo?: string) {
     const resolved = resolveTargetPersona(req.worldId, req.preferredPersonaId);
@@ -345,12 +319,9 @@ export function createCompanionRuntime(deps: CompanionRuntimeDeps): CompanionRun
     if (!resolved) {
       return { allow: false, reason: "no_bound_persona" };
     }
-    const store = getDeliveryStore(resolved.personaId, resolved.latestCfg);
-    if (!store) {
-      return { allow: false, reason: "delivery_store_unavailable" };
-    }
-    const settings = activitySettings(resolved.latestCfg.activities?.personas?.[resolved.personaId]);
-    const route = deliveryRoute(world, channelId, settings.pinnedRoute);
+    const delivery = deliveryFor(resolved, world, channelId);
+    if (!delivery) return { allow: false, reason: "delivery_store_unavailable" };
+    const { store, route, settings } = delivery;
     const gate = evaluateProactiveOutbound(store, route, settings);
     if (!gate.allow) {
       return {
@@ -374,7 +345,9 @@ export function createCompanionRuntime(deps: CompanionRuntimeDeps): CompanionRun
   };
 
   const start = () => {
-    // Replay only after both sides have installed routes and callbacks.
+    if (signal.aborted) return;
+    // World can persist mail during boot. Only claim it once actor tools are ready.
+    inputBatcher.onBatch(consume);
     void inputBatcher.flush().catch(() => {});
   };
 
@@ -405,7 +378,7 @@ export function createCompanionRuntime(deps: CompanionRuntimeDeps): CompanionRun
   };
 
   return {
-    perceptionFor(id) {
+    perceptionFor(id: string) {
       return {
         observe: contextSink(id, resolveTargetPersona, emaConfig.personasDir, perception, actors),
         ...responses.bind(id),
@@ -425,5 +398,5 @@ export function createCompanionRuntime(deps: CompanionRuntimeDeps): CompanionRun
     checkProactiveOutboundBrake,
     start,
     dispose,
-  };
+  } as const;
 }

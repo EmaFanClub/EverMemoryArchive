@@ -1,6 +1,8 @@
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   EmaChannelDeferManager,
@@ -10,6 +12,7 @@ import {
   formatMemoryIndexMarkdown,
   loadOrCreateCognitiveState,
   readColdArchiveRecords,
+  readCognitiveState,
   restoreFullActivityBackup,
   saveCognitiveState,
 } from "@prism-shadow/EverMemoryArchive";
@@ -87,6 +90,126 @@ describe("Track 5: Transport Route Guard, Private Provenance Tagging & Full Veri
     ).rejects.toThrow(/Refusing mixed-route batch dispatch/);
   });
 
+  it("exports legacy JSON without claiming it; rejects a damaged source instead of omitting the index", async () => {
+    const runtime = { dataRoot: makeTmpDir() };
+    const health = await handleWorkbenchRequest({ method: "GET", path: "/health" }, undefined, runtime);
+    const id = "legacy";
+    const directory = path.join((health.body as any).personasDir, id);
+    fs.mkdirSync(directory, { recursive: true });
+    fs.writeFileSync(path.join(directory, "package.json"), JSON.stringify({ name: id }));
+    const statePath = path.join(directory, "cognitive-state.json");
+    const db = path.join(directory, "cold-archive.sqlite");
+    const get = (route: string) => handleWorkbenchRequest(
+      { method: "GET", path: route, query: { id, includeColdArchive: "true" } }, undefined, runtime,
+    );
+    const missing = await handleWorkbenchRequest(
+      { method: "POST", path: "/persona/archive/memory-edit", body: { id, sceneId: "s", action: "forget" } },
+      undefined, runtime,
+    );
+    expect(missing.status).toBe(404);
+    const legacy = JSON.stringify({
+      companionName: "旧名", memoryIndex: [{ sceneId: "s", summary: "旧摘要" }],
+      sessionTurnCursors: { PRIVATE_SESSION: 3 }, unknownField: "PRIVATE_EXTRA",
+    });
+    fs.writeFileSync(statePath, legacy);
+    const exported = await get("/persona/backup");
+    expect(exported.status).toBe(200);
+    expect((exported.body as any).cognitiveState.companionName).toBe("旧名");
+    expect((exported.body as any).cognitiveState.memoryIndex).toEqual([{ sceneId: "s", summary: "旧摘要" }]);
+    expect(JSON.stringify(exported.body)).not.toContain("PRIVATE_");
+    expect(fs.readFileSync(statePath, "utf8")).toBe(legacy);
+    expect(fs.existsSync(db)).toBe(false);
+
+    fs.writeFileSync(statePath, "{corrupt json");
+    expect((await get("/persona/archive")).body).toMatchObject({ memory: { state: "read_error" } });
+    expect((await get("/persona/backup")).status).toBe(500);
+    fs.writeFileSync(statePath, JSON.stringify({ memoryIndex: "invalid" }));
+    expect((await get("/persona/backup")).status).toBe(500);
+    expect(fs.existsSync(db)).toBe(false);
+
+    // The first actual edit may claim a sparse legacy archive, not write the old file.
+    fs.writeFileSync(statePath, legacy);
+    const removed = await handleWorkbenchRequest(
+      { method: "POST", path: "/persona/archive/memory-edit", body: { id, sceneId: "s", action: "forget" } },
+      undefined, runtime,
+    );
+    expect(removed.status).toBe(200);
+    expect(fs.readFileSync(statePath, "utf8")).toBe(legacy);
+    expect(readCognitiveState(statePath)).toMatchObject({ agentId: id, memoryIndex: [] });
+    expect((await get("/persona/backup")).body).toMatchObject({ cognitiveState: { memoryIndex: [] } });
+  });
+
+  it("restores standalone v1 cold scenes with no prior state and rejects a duplicate before publication", async () => {
+    const runtime = { dataRoot: makeTmpDir() };
+    const health = await handleWorkbenchRequest({ method: "GET", path: "/health" }, undefined, runtime);
+    const personasDir = (health.body as any).personasDir;
+    const oldDir = path.join(personasDir, "old");
+    fs.mkdirSync(oldDir, { recursive: true });
+    fs.writeFileSync(path.join(oldDir, "package.json"), JSON.stringify({ name: "old" }));
+    const oldDb = new DatabaseSync(path.join(oldDir, "cold-archive.sqlite"));
+    try {
+      oldDb.exec("CREATE TABLE cold_archive_items (" +
+        "turn_id TEXT, scene_id TEXT, turn_index_in_scene INTEGER, input_text TEXT, archived_at TEXT)");
+      oldDb.exec("INSERT INTO cold_archive_items VALUES ('turn-a','a',1,'旧原文','2021-01-02T03:04:05.000Z')");
+    } finally {
+      oldDb.close();
+    }
+    const standalone = await handleWorkbenchRequest(
+      { method: "GET", path: "/persona/backup", query: { id: "old", includeColdArchive: "1" } },
+      undefined, runtime,
+    );
+    expect(standalone.status).toBe(200);
+    expect(standalone.body).toMatchObject({
+      cognitiveState: null, coldArchive: [{ sceneId: "a", items: [{ inputText: "旧原文" }] }],
+    });
+
+    const record = {
+      archiveId: "archive-a", sceneId: "a", title: "旧记录", setting: "test",
+      archivedAt: "2021-01-02T03:04:05.000Z",
+      items: [{ sceneId: "a", turnId: "turn-a", turnIndexInScene: 1, inputText: "旧原文" }],
+    };
+    const restore = async (targetPersonaId: string, coldArchive: unknown[]) => {
+      const payload = {
+        schemaVersion: "ema-portable-snapshot/v1", excludesGlobalConfig: true, containsUserFreeText: true,
+        exportedAt: "2021-02-03T01:02:03.000Z", personaId: "old", personaToml: "",
+        cognitiveState: null, activities: {}, personalMemos: {}, userMemoryNotes: [], coldArchive,
+      };
+      const integrity = { algorithm: "sha256", sha256: createHash("sha256").update(JSON.stringify(payload)).digest("hex") };
+      return handleWorkbenchRequest(
+        { method: "POST", path: "/persona/backup/restore", body: { targetPersonaId, backup: { ...payload, integrity } } },
+        undefined, runtime,
+      );
+    };
+    expect((await restore("duplicates", [record, record])).status).toBe(400);
+    expect(fs.existsSync(path.join(personasDir, "duplicates"))).toBe(false);
+    expect((await restore("old-cold", [record])).status).toBe(201);
+    const restored = path.join(personasDir, "old-cold");
+    expect(fs.existsSync(path.join(restored, "cognitive-state.json"))).toBe(false);
+    expect(readColdArchiveRecords(path.join(restored, "cold-archive.sqlite"))).toEqual([record]);
+  });
+
+  it("refuses to label an over-limit cold archive complete but still permits an index-only export", async () => {
+    const runtime = { dataRoot: makeTmpDir() };
+    const health = await handleWorkbenchRequest({ method: "GET", path: "/health" }, undefined, runtime);
+    const id = "over-limit";
+    const directory = path.join((health.body as any).personasDir, id);
+    fs.mkdirSync(directory, { recursive: true });
+    fs.writeFileSync(path.join(directory, "package.json"), JSON.stringify({ name: id }));
+    const statePath = path.join(directory, "cognitive-state.json");
+    const state = loadOrCreateCognitiveState({ statePath, agentId: "over_limit" });
+    saveCognitiveState(statePath, state, Array.from({ length: 501 }, (_, i) => ({
+      archiveId: "archive-" + i, sceneId: "scene-" + i, title: "", setting: "", items: [],
+    })));
+    const get = (includeColdArchive: string) => handleWorkbenchRequest(
+      { method: "GET", path: "/persona/backup", query: { id, includeColdArchive } }, undefined, runtime,
+    );
+    const full = await get("1");
+    expect(full.status).toBe(413);
+    expect(full.headers?.["cache-control"]).toBe("no-store");
+    expect(full.body).not.toHaveProperty("coldArchive");
+    expect((await get("0")).status).toBe(200);
+  });
+
   it("round-trips full companion backup with cold archive + checksum verification and rejects tamper/conflict/path-traversal", async () => {
     const dir = makeTmpDir();
     const runtime = { dataRoot: dir };
@@ -115,8 +238,21 @@ describe("Track 5: Transport Route Guard, Private Provenance Tagging & Full Veri
       innerOSArc: "超开心",
       keyFacts: ["喜欢抹茶"],
       archiveRef: "archive://L0/scene-full-1",
+      scope: "qqbot:group:G1",
+      reflectionScore: 87,
+      rolledUpIntoEpochId: "epoch-1",
     });
+    state.l1MemoryIndex.push({
+      epochId: "epoch-1", order: 1, title: "初夏", timeSpan: "五月",
+      sourceSceneIds: ["scene-full-1"], summary: "抹茶之约",
+      emotionalEvolutionArc: "期待", consolidatedKeyFacts: ["喜欢抹茶"],
+    });
+    state.sessionTurnCursors = { PRIVATE_SESSION: 12 };
     saveCognitiveState(statePath, state);
+    expect(fs.existsSync(statePath)).toBe(false);
+    for (const file of ["places.sqlite", "reading.sqlite", "public-shelf-bili.json"]) {
+      fs.writeFileSync(path.join(srcDir, file), "PRIVATE_PATH_OR_BOOK_TEXT");
+    }
 
     appendColdArchiveRecord(path.join(srcDir, "cold-archive.sqlite"), {
       archiveId: "arc_scene-full-1",
@@ -129,8 +265,11 @@ describe("Track 5: Transport Route Guard, Private Provenance Tagging & Full Veri
           sceneId: "scene-full-1",
           turnIndexInScene: 1,
           inputText: "今天抹茶好好吃",
+          predictedOS: "",
           committedOS: "我也喜欢",
+          predictedAction: "",
           gtActionText: "下次再去吃！",
+          osConsistent: null, osScore: null, actionScore: null, combinedScore: null, diagnostic: "",
         },
       ],
     });
@@ -166,6 +305,16 @@ describe("Track 5: Transport Route Guard, Private Provenance Tagging & Full Veri
     fs.mkdirSync(memDir, { recursive: true });
     fs.writeFileSync(path.join(memDir, "taste.md"), "# 口味\n不吃香菜");
 
+    // A light backup never copies verbatim turns or local permissions.
+    const light = await handleWorkbenchRequest(
+      { method: "GET", path: "/persona/backup", query: { id: "sakana-src" } },
+      undefined,
+      runtime,
+    );
+    expect(light.status).toBe(200);
+    expect(light.body).not.toHaveProperty("coldArchive");
+    expect(JSON.stringify(light.body)).not.toMatch(/今天抹茶好好吃|PRIVATE_/);
+
     // 1. Export full backup with coldArchive
     const exportRes = await handleWorkbenchRequest(
       { method: "GET", path: "/persona/backup", query: { id: "sakana-src", includeColdArchive: "1" } },
@@ -175,6 +324,8 @@ describe("Track 5: Transport Route Guard, Private Provenance Tagging & Full Veri
     expect(exportRes.status).toBe(200);
     const backup = exportRes.body as any;
     expect(backup.manifest.coldArchiveIncluded).toBe(true);
+    expect(backup.cognitiveState.sessionTurnCursors).toEqual({});
+    expect(JSON.stringify(backup)).not.toContain("PRIVATE_");
     expect(backup.manifest.partialSnapshot).toBe(false);
     expect(backup.manifest.counts.coldArchiveScenes).toBe(1);
     expect(backup.integrity?.sha256).toMatch(/^[a-f0-9]{64}$/);
@@ -192,7 +343,7 @@ describe("Track 5: Transport Route Guard, Private Provenance Tagging & Full Veri
     expect(restoreRes.status).toBe(201);
     expect((restoreRes.body as any).restored).toEqual({
       memoryIndexScenes: 1,
-      l1Epochs: 0,
+      l1Epochs: 1,
       coldArchiveScenes: 1,
       openLoops: 1,
       dreamJournal: 1,
@@ -218,6 +369,16 @@ describe("Track 5: Transport Route Guard, Private Provenance Tagging & Full Veri
     const restoredCold = readColdArchiveRecords(path.join(personasDir, "sakana-restored", "cold-archive.sqlite"));
     expect(restoredCold).toHaveLength(1);
     expect(restoredCold[0].sceneId).toBe("scene-full-1");
+    expect(restoredCold).toEqual(backup.coldArchive);
+    const restoredStatePath = path.join(personasDir, "sakana-restored", "cognitive-state.json");
+    expect(fs.existsSync(restoredStatePath)).toBe(false);
+    expect(readCognitiveState(restoredStatePath)).toMatchObject({
+      agentId: "sakana_restored",
+      memoryIndex: state.memoryIndex,
+      l1MemoryIndex: state.l1MemoryIndex,
+      personality: state.personality,
+      sessionTurnCursors: {},
+    });
 
     const archRes = await handleWorkbenchRequest(
       { method: "GET", path: "/persona/archive", query: { id: "sakana-restored" } },

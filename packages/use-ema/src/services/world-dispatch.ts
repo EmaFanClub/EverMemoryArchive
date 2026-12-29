@@ -17,13 +17,10 @@ import {
   postWorldMessages,
 } from "@prism-shadow/EverMemoryArchive";
 import { assertSafeId, getPersonasDir } from "../shared.js";
-import { readingChoices } from "./media-choices.js";
-import { openReading } from "./reading-plan.js";
 import { noteTurn, type TurnMeta } from "./trajectory-store.js";
 import { recordSessionBudgetSpend } from "./budget-ledger.js";
 import {
   enqueueCompanionTurn, recordWorldPost, chatStore, type PersonaChatMessage,
-  type PersonaChatSession,
 } from "./chat-session.js";
 
 export const sharedConversationFlowTracker = new EmaConversationFlowTracker();
@@ -52,7 +49,7 @@ type InboundStage = (stage:"submitted"|"returned"|"handoff"|"refused"|"posted"|"
 async function worldTurn(ctx: ActorContext, meta: Observation, turn: {
   prompt: string;
   shared?: ReturnType<typeof encounter.remote>;
-  pages?: ReturnType<typeof openReading>;
+  discover?: boolean;
   batch?: readonly EmaInput[];
   original?: readonly EmaInput[];
   images?: string[];
@@ -63,20 +60,15 @@ async function worldTurn(ctx: ActorContext, meta: Observation, turn: {
   const { world, channel } = meta;
   const started = Date.now();
   const request = turn.canReply && ctx.actions?.requestWorld;
-  function incoming(chat: PersonaChatSession) {
-    turn.batch?.forEach((item, i) => chat.messages.push(receivedMessage(item, started, i)));
-  }
-  let posted = 0, replyText = "", presented = false, uncertain = false;
+  const incoming = () => turn.batch?.map((item, i) => receivedMessage(item, started, i)) ?? [];
+  let posted = 0, replyText = "", uncertain = false;
   let deliveryError: unknown;
   let turnResult: Awaited<ReturnType<typeof runForeground>> | undefined;
   try {
     const store = chatStore(ctx.directory);
     turnResult = await runForeground(ctx, {
       audience:{world,channel}, prompt:turn.prompt, batch: turn.original,
-      choices: [
-        ...(turn.shared?.choices ?? []),
-        ...readingChoices(ctx.safeId, turn.pages?.cards ?? [], turn.shared?.lookup?.id, ctx.actions?.requestWorld),
-      ],
+      choices: turn.shared?.choices, discover: turn.discover,
       reply:request ? async (messages, check) => {
         let handedOff: boolean | undefined;
         const { pendingInbound, remainingMessages, ...receipt } = await postWorldMessages((path, init) => {
@@ -100,7 +92,7 @@ async function worldTurn(ctx: ActorContext, meta: Observation, turn: {
           posted++;
           // An archive failure must stop further sends, not turn an actual ACK
           // into a tool failure that invites the model to send the bubble again.
-          try { recordWorldPost(store, ctx.chat, { ...post, sentAtMs }, posted === 1 ? incoming : undefined); }
+          try { recordWorldPost(store, ctx.chat, { ...post, sentAtMs }, posted === 1 ? incoming() : []); }
           catch (error) { deliveryError = error; }
         });
         if (handedOff !== undefined && !posted) {
@@ -114,7 +106,7 @@ async function worldTurn(ctx: ActorContext, meta: Observation, turn: {
       transient: turn.batch?.some(item => item.attachments?.some(a => a.localPath || a.fileDataBase64 || a.transcript)),
     }, {
       images:turn.images,
-      onSubmitted() { presented = true; turn.context?.submitted(); turn.inboundStage?.("submitted"); },
+      onSubmitted() { turn.context?.submitted(); turn.inboundStage?.("submitted"); },
     }, store);
     recordSessionBudgetSpend({
       personaId: ctx.safeId, personasDir: path.dirname(ctx.directory), instance: ctx.instance ?? "",
@@ -125,14 +117,13 @@ async function worldTurn(ctx: ActorContext, meta: Observation, turn: {
     turn.inboundStage?.("returned");
     if (deliveryError) throw deliveryError;
   } finally {
-    turn.pages?.close(presented);
     turn.context?.settled(!!turnResult);
     noteTurn(ctx.directory, { ...meta, started, ended: Date.now(), failed: !turnResult || !!deliveryError,
       posted }, turnResult?.res.toolCalls);
   }
   const { res: { sessionId = "", toolCallsCount = 0 }, commit } = turnResult;
   turn.shared?.finish(posted > 0);
-  const log = posted ? commit() : commit(incoming);
+  const log = posted ? commit() : commit(chat => chat.messages.push(...incoming()));
   return { actorSessionId: log.actorSession!.id, sessionId, replyText, toolCallsCount };
 }
 
@@ -255,8 +246,7 @@ async function inbound(
     }
   }
   const current = contactTurn(ctx.directory,ctx.projectId,ctx.safeId,options?.globalCfg,
-    primaryWorld,primaryChannel,nowMs,batch,false,options?.runtime?.actors,
-    route.dialogue === "native" && !placeReceipts.length ? pin : undefined);
+    primaryWorld,primaryChannel,nowMs,batch,false,options?.runtime?.actors);
   const shared = ctx.encounter?.remote(current);
   const cue=conversationCue(batch,!!current.peer,ctx.protagonistName);
   const context=options?.perception?.turn({actor:ctx.safeId,world:primaryWorld,channel:primaryChannel},!!cue);
@@ -273,13 +263,12 @@ async function inbound(
     world: primaryWorld, channel: primaryChannel, kind: "chat",
     received: normalizedBatch.length, shown: 0, preview: false,
   }, {
-    pages: shared && current.shelf && pin && ctx.mcpUrl && ctx.actions?.requestWorld
-      ? openReading(ctx.directory, pin, primaryWorld, primaryChannel, nowMs) : undefined,
+    discover: route.publicShelf && current.eligible && route.dialogue === "native" && !placeReceipts.length,
     shared, prompt: prompt + cue + (shared?.hint ?? "") + (contact?.hint ?? ""),
     canReply: contact?.canReply !== false,
     batch: normalizedBatch, original: batch, images: inlineImageUrls,
     context, inboundStage: options?.inboundStage,
-  }).finally(() => { contact?.close(); shared?.lookup?.close(); });
+  }).finally(() => contact?.close());
 
   return dispatchResult(ctx.safeId, reply);
 }

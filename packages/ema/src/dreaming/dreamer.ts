@@ -45,7 +45,7 @@ import {
 } from "../cognition/forward.js";
 import {
   readColdArchiveRecords,
-  saveCognitiveState,
+  saveCognitiveStateIfUnchanged,
 } from "../compaction/archive-store.js";
 import {
   EmaMemoryCompactor,
@@ -225,6 +225,7 @@ export class EmaDreamEngine {
       anchorBenchmarkScenes?: SceneWindow[];
     },
   ): Promise<DreamCycleResult> {
+    if (state.agentId !== this.config.companionAgentId) throw Error("Cognitive state belongs to another actor");
     const allMetrics: LlmCallMetrics[] = [];
     const personalityVersionBefore = state.personality.version;
 
@@ -246,6 +247,9 @@ export class EmaDreamEngine {
       allMetrics.push(compactionResult.metrics);
     }
 
+    // Compaction already committed; a later CAS failure must not mark the replay done in memory.
+    const current = state;
+    state = structuredClone(current);
     const consolidatedFactCount = this.consolidateMemoryIndexFacts(state);
 
     // Replay actual archived turns, not calibration targets or training examples.
@@ -450,8 +454,9 @@ export class EmaDreamEngine {
     }
 
     if (this.config.statePath) {
-      saveCognitiveState(this.config.statePath, state);
+      saveCognitiveStateIfUnchanged({ statePath:this.config.statePath, archiveDbPath }, state, state.updatedAt);
     }
+    Object.assign(current, state);
 
     let syncedAgentsMdPath: string | undefined;
     if (this.config.syncAgentOnDisk) {

@@ -5,7 +5,6 @@ import {
 } from "@prism-shadow/EverMemoryArchive";
 import type { Actors } from "./actor-host.js";
 import type { PersonaChatSession } from "./chat-session.js";
-import { recallWindow, type Shelf } from "./reading.js";
 export { contactFor };
 
 // A provisioned actor never falls through to another installation's grant.
@@ -46,11 +45,11 @@ function local({ at, input, chat, scene, binding, visible }: Local) {
 
 // Identity and the current batch are available without a memory implementation.
 export function contactTurn(dir: string, project: string, persona: string, config: EmaGlobalConfig | undefined,
-  world: string, channel: string, at: number, batch: readonly EmaInput[] = [], preview = false, actors?: Actors, shelf?: Shelf) {
+  world: string, channel: string, at: number, batch: readonly EmaInput[] = [], preview = false, actors?: Actors) {
   const eligible = !preview && basename(dir) === persona && batch.every(m =>
     m.world === world && m.partId === channel && m.id &&
     (m.metadata?.targetPersona === undefined || m.metadata.targetPersona === persona));
-  const current = { dir, world, channel, at, shelf: eligible ? shelf : undefined };
+  const current = { at, eligible };
   if (eligible) try {
     const route = contactFor(world, channel, persona, config);
     const binding = route && boundActor(dir, project, actors);
@@ -62,10 +61,9 @@ export function contactTurn(dir: string, project: string, persona: string, confi
   return { ...current, peer: undefined };
 }
 
-function remote({ dir, world, channel, at, shelf, peer }: ReturnType<typeof contactTurn>) {
-  const lookup = shelf && recallWindow(dir, shelf, world, channel, at);
+function remote({ at, peer }: ReturnType<typeof contactTurn>) {
   const turn = peer && sharedWorldTurn(peer.binding, peer.route, { at, inputs:peer.inputs, contact:peer.contact });
-  return { hint: sharedHint(turn, "world", !!peer?.inputs.length), choices: turn?.choices ?? [], lookup,
+  return { hint: sharedHint(turn, "world", !!peer?.inputs.length), choices: turn?.choices ?? [],
     finish: (spoken: boolean) => turn?.finish(spoken, Date.now()) };
 }
 

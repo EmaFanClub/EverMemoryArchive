@@ -5,8 +5,10 @@ import { tmpdir } from "node:os";
 import { createHash } from "node:crypto";
 import {
   chooseDiscoveries,
+  DiscoveryShelf,
   refreshDiscoveryShelf,
   readDiscoveryShelf,
+  receivePlaceGuidance,
   buildWorldAgentTurnPrompt,
   reactionSample,
   publicReactions,
@@ -57,6 +59,75 @@ const browse: typeof browseSurfFeed = async (o) => {
   return { ok: true, source, count: items.length, items };
 };
 describe("passive discovery and intentional curation", () => {
+  it("uses an ordinary World observation, not a chat turn or timer, to refresh a stale shelf", async () => {
+    const dir = tmp(), local = { ...pin, world: "studio", channelId: "room", scope: "desk",
+      interests: { topics: ["not a search"], bilibiliEnabled: true, maxItemsPerBrowse: 1 } };
+    const calls: unknown[] = [];
+    const shelf = new DiscoveryShelf(async options => {
+      calls.push(options);
+      return browse(options);
+    });
+    try {
+      expect(shelf.read(dir, local, () => local, now).cards).toEqual([]);
+      expect(shelf.read(dir, local, () => local, now).cards).toEqual([]);
+      expect(calls).toHaveLength(1);
+      expect(calls[0]).toMatchObject({ source: "bilibili_popular", timeoutMs: 5500, limit: 1 });
+      expect(JSON.stringify(calls)).not.toMatch(/not a search|desk|room|studio/);
+      await new Promise<void>(resolve => setImmediate(resolve));
+      expect(shelf.read(dir, local, () => local, now + 2 * hour - 1).cards).toHaveLength(1);
+      expect(calls).toHaveLength(1);
+      expect(shelf.read(dir, local, () => local, now + 2 * hour).cards).toHaveLength(1);
+      expect(calls).toHaveLength(2);
+      expect(existsSync(join(dir, "public-shelf-bili.json"))).toBe(false);
+    } finally { shelf.dispose(); }
+  });
+
+  it.each(["revoke", "stop", "close"] as const)("drops a delayed result on %s without blocking old evidence", async mode => {
+    const dir = tmp(), local = { ...pin, interests: { topics: [], bilibiliEnabled: true } };
+    await refreshDiscoveryShelf(dir, local, now, browse);
+    const gate = Promise.withResolvers<void>();
+    let active = true, signal: AbortSignal | undefined;
+    const shelf = new DiscoveryShelf(async options => {
+      signal = options?.signal;
+      await gate.promise;
+      return browse(options);
+    });
+    const old = readDiscoveryShelf(dir, local, now);
+    const current = () => active ? local : undefined;
+    try {
+      expect(shelf.read(dir, local, current, now + 3 * hour).cards).toEqual(old);
+      expect(signal?.aborted).toBe(false);
+      if (mode === "close") {
+        shelf.dispose();
+        expect(signal?.aborted).toBe(true);
+        expect(shelf.read(dir, local, current, now + 3 * hour).cards).toEqual([]);
+      } else if (mode === "stop") {
+        shelf.stop(dir);
+        expect(signal?.aborted).toBe(true);
+      } else active = false;
+      gate.resolve();
+      await new Promise<void>(resolve => setImmediate(resolve));
+      expect(readDiscoveryShelf(dir, local, now + 3 * hour)).toEqual(old);
+    } finally { shelf.dispose(); }
+  });
+
+  it("rechecks the place while a result is in flight, not only the role's shelf switch", async () => {
+    const dir = tmp();
+    const local = { ...pin, placeGuides: [{ world: "web", channelId: "desk", senderId: "owner" }] };
+    const guide = (content: string) => receivePlaceGuidance(dir, local, [{
+      content, timestamp: now, world: "web", partId: "desk", id: "request",
+      sender: { id: "owner", name: "owner" },
+    }]);
+    const shelf = new DiscoveryShelf(browse);
+    try {
+      expect(shelf.read(dir, local, () => local, now).cards).toEqual([]);
+      expect(guide("先别逛：B站")).toHaveLength(1);
+      await new Promise<void>(resolve => setImmediate(resolve));
+      expect(guide("恢复：B站")).toHaveLength(1);
+      expect(readDiscoveryShelf(dir, local, now)).toEqual([]);
+    } finally { shelf.dispose(); }
+  });
+
   it("does nothing by default and rejects text-valued opt-ins", async () => {
     const dir = tmp();
     let n = 0;

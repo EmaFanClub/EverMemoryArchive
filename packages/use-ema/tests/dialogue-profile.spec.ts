@@ -1,14 +1,15 @@
 import { describe, expect, it, afterEach } from "vitest";
-import { mkdtempSync, rmSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import {
   EmaPersonalMemoStore,
+  ensureEmaGlobalConfig,
   loadOrCreateCognitiveState,
+  saveCognitiveState,
   syncCompanionAgentState,
   ACTOR_MEMORY_MARKER,
   NATIVE_DIALOGUE_MARKER,
-  type EmaGlobalConfig,
 } from "@prism-shadow/EverMemoryArchive";
 import { refreshDialoguePrefix } from "../src/services/persona-sync.js";
 import { computeAgentsStylePrefixHash } from "../src/services/world-dispatch.js";
@@ -66,10 +67,8 @@ function setup() {
     readFileSync(path, "utf8") +
       "\n<!-- EMA_EXAMPLE_START -->\nkeep-route\n<!-- EMA_EXAMPLE_END -->\n",
   );
-  const cfg = {
-    appDataDir: app,
-    cognition: { personas: { shared: { dialogue: "native", memory: "standard" } } },
-  } as EmaGlobalConfig;
+  const cfg = ensureEmaGlobalConfig({ dataRoot: app, appDataDir: app, personasDir: join(app, "personas") });
+  cfg.cognition = { personas: { shared: { dialogue: "native", memory: "standard" } } };
   return { state, dir, path, opts, statePath, cfg };
 }
 describe("Live dialogue projection", () => {
@@ -96,6 +95,17 @@ describe("Live dialogue projection", () => {
     refresh();
     expect(readFileSync(path, "utf8")).toBe(current);
     expect(readFileSync(statePath, "utf8")).toBe(snapshot);
+    expect(existsSync(join(dir, "cold-archive.sqlite"))).toBe(false);
+  });
+
+  it("refreshes from the committed archive instead of an older dialogue snapshot", () => {
+    const { dir, path, statePath, cfg, state } = setup();
+    state.memoryIndex[0].keyFacts = ["updated fact"];
+    saveCognitiveState(statePath, state);
+    writeFileSync(statePath, "{");
+    refreshDialoguePrefix(cfg, "shared", "shared", dir, path);
+    expect(readFileSync(path, "utf8")).toContain("updated fact");
+    expect(readFileSync(statePath, "utf8")).toBe("{");
   });
 
   it("switches the prefix, not the actor, private snapshot or archive; opt-out is reversible", () => {

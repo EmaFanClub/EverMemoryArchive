@@ -1,7 +1,6 @@
 import type { AmspRecord } from "@prismshadow/penguin-core";
 import { isDeepStrictEqual } from "node:util";
 import { setTimeout as delay } from "node:timers/promises";
-import type { EmaInput, postWorldMessages } from "@prism-shadow/EverMemoryArchive";
 import type { PenguinRunningTools } from "../index.js";
 
 export type PostInput = { to: string; messages: string[] };
@@ -68,8 +67,8 @@ function matchCall(records: unknown[], ids: Set<string>, name: string, input: In
 export class ActorActions {
   private readonly tasks = new Map<string, Task>();
   mcpUrl?: () => string | undefined;
-  requestWorld?: Parameters<typeof postWorldMessages>[0];
-  mediaChoices?: (id: string, batch: readonly EmaInput[]) => Choice[];
+  requestWorld?: (path: string, init: RequestInit, owner?: "actor") => Promise<unknown>;
+  mounted?(id: string): boolean;
 
   private closed = false;
 

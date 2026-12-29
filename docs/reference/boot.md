@@ -4,7 +4,7 @@ Penguin 加载 `use-ema`，先启动 World、装配场景和适配器，再安�
 
 ## 进程关系图
 
-宿主通过 [`ownChild`](../../packages/use-ema/src/children.ts) 启动 World 和 Room 两个直接子进程，分别建立双向通信通道（IPC）。同一宿主实例[不能重复启动 World](../../packages/use-ema/src/world-client.ts#L53)。本机 Room 通过宿主订阅角色实况、提交访客操作，不直接连接 World。
+宿主通过 [`ownChild`](../../packages/use-ema/src/children.ts) 启动 World 和 Room 两个直接子进程，分别建立双向通信通道（IPC）。同一宿主实例[不能重复启动 World](../../packages/use-ema/src/world-client.ts#L49)。本机 Room 通过宿主订阅角色实况、提交访客操作，不直接连接 World。
 
 World 有独立的事件循环。适配器执行同步操作时，Penguin 仍能响应请求，卸载时也能[单独终止 World](resources.md#插件卸载与等待范围)。同一个 World 内的适配器和居住场景仍可能相互阻塞。
 
@@ -13,20 +13,20 @@ World 有独立的事件循环。适配器执行同步操作时，Penguin 仍能
 | 组件 | 启动条件与入口 | 持有的状态 |
 | --- | --- | --- |
 | Penguin 宿主 | 加载插件，调用 [`UseEmaPlugin.setup`](../../packages/use-ema/src/index.ts) | 工坊（管理角色和私聊的工作台）、[外部收件箱](world.md#事件与来信)及每个角色的[感知](perception.md)、[注意力](attention.md)、[会话](actor.md)和[记忆](memory.md) |
-| World 子进程 | 插件调用 [`WorldProcess.start`](../../packages/use-ema/src/world-client.ts)，通过 IPC 请求 [`boot`](../../packages/use-ema/src/world-main.ts) | 该插件实例唯一的 WorldHub、内置 Channel 与居住世界 [`HD0World`](../../packages/ema/runtime/hd0/world.mjs)、已挂载的适配器及访问权限 |
+| World 子进程 | 插件调用 [`WorldProcess.start`](../../packages/use-ema/src/world-client.ts)，通过 IPC 请求 [`boot`](../../packages/use-ema/src/world-main.ts) | 该实例唯一的 WorldHub、内置 Channel、[公共书架](world.md#公共书架)、居住世界 [`HD0World`](../../packages/ema/runtime/hd0/world.mjs)、已挂载的适配器及访问权限 |
 | Room 子进程 | 本机配对通过校验后，[`RoomProcess.start`](../../packages/use-ema/src/children.ts#L79) 启动 [start.mjs](../../scripts/expression/room/start.mjs#L480) | 本机 HTTP 服务、显示资源和访问连接。角色存档和物件状态仍由宿主与 World 持有 |
 
 宿主编译工坊的 `ui/*.tsx` 视图，沿用 Penguin 的组件和主题；预构建的 `studio/` 控制器通过 [`mount`](../../packages/use-ema/studio/view.ts) 挂载视图，处理伙伴私聊、老师 Ema 的管理会话和审批。已有工坊见[升级工坊](migration.md#升级工坊)。
 
 ## 工坊里的对话
 
-**左栏决定你在和谁说话。** 在 EMA Studio 选中伙伴，输入框就切到她的私聊。来自 QQ 等渠道的消息另列[来源和署名](../../packages/use-ema/src/services/chat-session.ts#L125)，例如「QQ 群聊 · 小林」，方便[辨认发言者](world.md#事件与来信)。
+**左栏决定你在和谁说话。** 在 EMA Studio 选中伙伴，输入框就切到她的私聊。来自 QQ 等渠道的消息另列[来源和署名](../../packages/use-ema/src/services/chat-session.ts#L124)，例如「QQ 群聊 · 小林」，方便[辨认发言者](world.md#事件与来信)。
 
-重选伙伴或回到页面时，工坊会核对记录。停留时约每五秒[检查一次更新](../../packages/use-ema/studio/chat.ts#L110)，[没有变化](../../packages/use-ema/src/services/chat-session.ts#L142)就不再下载整段对话。切走或隐藏页面会暂停检查。发送后若断线，「核对并重试上条」沿用[原编号](storage.md#私聊回执与重试)，见[恢复规则](actor.md#中断与恢复)。
+重选伙伴或回到页面时，工坊会核对记录。停留时约每五秒[检查一次更新](../../packages/use-ema/studio/chat.ts#L110)，[没有变化](../../packages/use-ema/src/services/chat-session.ts#L141)就不再下载整段对话。切走或隐藏页面会暂停检查。发送后若断线，「核对并重试上条」沿用[原编号](storage.md#私聊回执与重试)，见[恢复规则](actor.md#中断与恢复)。
 
 **新伙伴建好后直接启动。** 手动创建、[导入角色卡](../../packages/use-ema/src/module.ts#L323)和确认 Ema 预填的创建卡都在[首次保存成功](../../packages/use-ema/src/services/provision-persona.ts#L104)时启用自主活动。若启动失败，伙伴资料仍在，按[离线提示](../../packages/use-ema/studio/companion-settings.ts#L30)排查后再启动。重交已完成的创建请求[不会唤醒已暂停的伙伴](../../packages/use-ema/tests/workbench.spec.ts#L355)。
 
-**启停自主活动。** 在伙伴对话右上角选[「查看 → 伙伴管理」](../../packages/use-ema/studio/personas.ts#L216)，或在 Ema 对话里从「修改 → 伙伴管理」选人。[同一按钮](../../packages/use-ema/studio/companion-settings.ts#L71)显示「启动」或「暂停」。暂停不影响私聊。从暂停状态启动失败，[保留暂停](../../packages/use-ema/src/services/actor-host.ts#L216)；已经启用的角色暂时离线，重载宿主时会尝试恢复。单有旧投递记录不算[登记](../../packages/use-ema/src/services/actor-host.ts#L168)。
+**启停自主活动。** 在伙伴对话右上角选[「查看 → 伙伴管理」](../../packages/use-ema/studio/personas.ts#L216)，或在 Ema 对话里从「修改 → 伙伴管理」选人。[同一按钮](../../packages/use-ema/studio/companion-settings.ts#L71)显示「启动」或「暂停」。暂停不影响私聊。从暂停状态启动失败，[保留暂停](../../packages/use-ema/src/services/actor-host.ts#L218)；已经启用的角色暂时离线，重载宿主时会尝试恢复。单有旧投递记录不算[登记](../../packages/use-ema/src/services/actor-host.ts#L170)。
 
 **在对话里修改设置。** Ema 和伙伴的输入区都有「修改」菜单，选「资料与称呼」或「调整音色」，[编辑卡](../../packages/use-ema/studio/panels.ts#L81)就在对话末尾展开。在 Ema 这里可以直接选伙伴，不用切换对话。
 
@@ -38,7 +38,7 @@ World 有独立的事件循环。适配器执行同步操作时，Penguin 仍能
 
 每条回复最多提议一项修改。Penguin 的 A2UI 表单只选编辑器、[预填相应字段](../../packages/use-ema/studio/teacher-proposal.ts#L11)，由你保存。密钥亲自填写，恢复备份时自己选文件。重置会话还须核对影响并确认。
 
-「姐姐」是伙伴对你的称呼，不是伙伴的名字。工坊和 Room 私聊会把它作为[可用的称呼](../../packages/use-ema/tests/actor-observation.spec.ts#L1992)提示给伙伴；外部来信须是[已绑定的联系人在双人交谈中对伙伴说的话](../../packages/use-ema/src/services/inbox-receipts.ts#L43)。[当前配对](../../packages/use-ema/src/services/world-dispatch.ts#L261)不靠旧邀请或记忆确认。这个偏好不改署名，也不强制伙伴说出口。
+「姐姐」是伙伴对你的称呼，不是伙伴的名字。工坊和 Room 私聊会把它作为[可用的称呼](../../packages/use-ema/tests/actor-observation.spec.ts#L2033)提示给伙伴；外部来信须是[已绑定的联系人在双人交谈中对伙伴说的话](../../packages/use-ema/src/services/inbox-receipts.ts#L39)。[当前配对](../../packages/use-ema/src/services/world-dispatch.ts#L251)不靠旧邀请或记忆确认。这个偏好不改署名，也不强制伙伴说出口。
 
 **老师 Ema 使用独立的 Penguin 管理会话。** 给她的消息不触发伙伴回合，也不写进伙伴记忆。插件加载时，[`teacherCommand`](../../packages/use-ema/src/services/teacher-setup.ts) 注册管理命令。[`getTeacherSession`](../../packages/use-ema/studio/teacher-session.ts) 查找当前管理员在默认项目、默认 Agent 下关联的会话，找不到就等发送时再建。[`sendTeacherMessage`](../../packages/use-ema/studio/teacher-session.ts) 提交技能选择和用户原文，工作台 SDK 的 [`followSession`](../../packages/use-ema/studio/teacher.ts#L105) 恢复最近记录并接收回复。
 
@@ -50,21 +50,21 @@ World 有独立的事件循环。适配器执行同步操作时，Penguin 仍能
 
 只有[主任务完成](../../packages/use-ema/studio/teacher-transcript.ts#L52)并[确认收讫](../../packages/use-ema/studio/teacher-session.ts#L161)后，工坊才把这批修改标为已告知。若只有工具调用、没有结束语，所有工具都须明确成功。工具回执不能授权打开编辑卡。失败或中断时，摘要留到下次发送。
 
-管理员也可用[只读命令](../../packages/use-ema/src/services/teacher-setup.ts#L148) `penguin ema setup memory <id>` 查本次运行的[场景整理与索引压缩记录](memory.md#回忆的验证)，不触发整理，不返回私聊或私语。后台[评分器](memory.md#角色的私有表达)独立于 Ema。
+管理员也可用[只读命令](../../packages/use-ema/src/services/teacher-setup.ts#L144) `penguin ema setup memory <id>` 查本次运行的[场景整理与索引压缩记录](memory.md#回忆的验证)，不触发整理，不返回私聊或私语。后台[评分器](memory.md#角色的私有表达)独立于 Ema。
 
 ## Penguin 装配顺序
 
 1. **确定数据位置。** 插件解析项目数据目录，准备 [EMA 配置](../../packages/ema/src/config.ts#L49)，创建 [`ActorHost`](../../packages/use-ema/src/services/actor-host.ts) 和子进程管理对象。此时尚未创建子进程。
-2. **接通来信。** [插件](../../packages/use-ema/src/index.ts#L317)收集世界与角色卡，由 [`createCompanionRuntime`](../../packages/use-ema/src/services/companion-runtime.ts) 准备外部来信的收件箱，再挂载认知、记忆、备忘等路由。宿主在请求 `boot` 前就接好[来信与现场变化的回调](../../packages/use-ema/src/world-client.ts#L59)。
-3. **装配 World。** 子进程按宿主给出的模块地址加载工厂，把[投递来信的入口](../../packages/use-ema/src/world-main.ts#L92)交给适配器。[`createWorldHubInstance`](../../packages/ema/src/world-hub.ts#L97) 为 Channel 和外部适配器挂好访问端口，逐一启动，最后启动 HD0。宿主收到注册项的 ID 和能力清单。
-4. **开放入口，恢复角色。** [插件](../../packages/use-ema/src/index.ts#L355)绑定 Room 启动函数、[工坊路由](../../packages/use-ema/src/routes.ts)、[`createActorMcp`](../../packages/use-ema/src/services/actor-mcp.ts) 提供的角色工具和管理命令，登记卸载回调。[`ActorHost.restore`](../../packages/use-ema/src/services/actor-host.ts) 只恢复已登记且启用的角色，按角色安排[下一次观察](attention.md#调度与恢复)。[收件箱](../../packages/use-ema/src/services/companion-runtime.ts#L376)同时处理积压来信，不等所有角色上线。绑定 QQ 频道不等于启动角色。
+2. **登记入口。** 宿主收集[模块地址与世界声明](../../packages/use-ema/src/index.ts#L314)和角色卡。由 [`createCompanionRuntime`](../../packages/use-ema/src/services/companion-runtime.ts) 准备外部收件箱，登记认知、记忆与备忘路由，接好[来信和现场变化的回调](../../packages/use-ema/src/world-client.ts#L55)。
+3. **装配世界。** World 子进程加载工厂。[`createWorldHubInstance`](../../packages/ema/src/world-hub.ts) 为内置频道和各适配器准备访问端口，再逐一启动，最后[启动 HD0](../../packages/ema/src/world-hub.ts#L124)。宿主只接收[实际挂载的标识和能力](../../packages/use-ema/src/world-ipc.ts#L30)，查询状态、变更绑定或[补全附件](../../packages/use-ema/src/world-client.ts#L127)都交给同一个 World 执行。
+4. **开放入口，恢复角色。** [插件](../../packages/use-ema/src/index.ts#L351)绑定 Room 启动函数、[工坊路由](../../packages/use-ema/src/routes.ts)、[`createActorMcp`](../../packages/use-ema/src/services/actor-mcp.ts) 提供的角色工具和管理命令，登记卸载回调。[`ActorHost.restore`](../../packages/use-ema/src/services/actor-host.ts) 只恢复已登记且启用的角色，按角色安排[下一次观察](attention.md#调度与恢复)。装配期间的来信先入队，角色工具就绪后[开始取件](../../packages/use-ema/src/services/companion-runtime.ts#L350)，不等所有角色上线。绑定 QQ 频道不等于启动角色。
 
 ## 挂载与运行状态
 
 | 观察位置 | 可确认的状态 |
 | --- | --- |
 | [`ema world ls`](../../packages/ema/src/cli/world-commands.ts#L360) → `/world/routes` | 路由归属。标为 `UseEma` 的路由在宿主执行，未匹配的请求经 [`worldFetch`](../../packages/use-ema/src/world-http.ts) 转交 World。没有公开路由的适配器也能挂载 |
-| 工坊 [`GET /world-config`](../../packages/use-ema/src/routes/world-budget.ts#L121) | `server.activeWorlds` 来自宿主当前持有的适配器清单。外部连接另看实时状态，例如 QQ 网关就绪时 `live.qqbot.gatewayState` 为 `ready` |
+| 工坊 [`GET /world-config`](../../packages/use-ema/src/routes/world-budget.ts#L118) | 工坊和[老师 Ema](../../packages/use-ema/src/services/teacher-setup.ts#L68)共用[实际挂载清单](../../packages/use-ema/src/world-client.ts#L36)。`server.activeWorlds` 不表示外部连接已就绪，例如 QQ 网关就绪时 `live.qqbot.gatewayState` 为 `ready` |
 | [`ActorHost.status`](../../packages/use-ema/src/services/actor-host.ts) | [`GET /world/activity/status`](../../packages/use-ema/src/routes/hub-cognitive-routes.ts#L139) 只查询角色是未托管、暂停、启动中、在线还是离线。工坊的 `/health` 只反映插件自身的状态 |
 
 **配置和连接分开确认。** 写入配置后若连接失败，工坊会记录[「QQ 配置已保存，网关未连接」](../../packages/use-ema/src/services/studio-changes.ts#L86)。用[同一请求编号重交相同内容](../../packages/use-ema/src/services/studio-receipts.ts#L99)只返回已有回执，不重写配置或重连。

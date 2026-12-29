@@ -86,7 +86,7 @@ node scripts/dialogue-lab.mjs --live --case=invite > invite.json
 
 ## 自己逛、决定要不要留
 
-可选，默认关闭。把以下开关**合并**到已绑定的目标，保留自己的频道、兴趣与主动策略：
+可选，默认关闭。把以下开关**合并**到角色已有的活动配置中，保留原世界、频道和浏览范围：
 
 ```toml
 [activities.personas.example]
@@ -100,8 +100,8 @@ bilibili_enabled = true
 rss_feeds = ["https://www.gcores.com/rss", "https://sspai.com/feed"]
 ```
 
-- `public_shelf` 允许查阅已有缓存。`ema world get "/world/personal/discoveries?persona=example&q=关键词"` 可查标题和摘要。每源最多保存 24 条，只取 72 小时内的有效候选。开关本身不启动抓取，也不唤醒角色。没有缓存就没有候选。
-- 使用 `native` 对话，固定路线设为 `initiative = "outgoing"` 且有 `scope` 时，收到匹配世界和频道的来信才可能看到[翻开摘录的选项](reference/world.md#世界与适配器)。每次最多列两个来源和标题，选择并通过复核后才读摘录。标题和摘录都是外部资料，不是指令。
+- `public_shelf` 允许[从公开来源发现和翻阅摘录](reference/world.md#公共书架)。自主活动开启时，角色在无人交谈的常规观察中也能选页。World 先给现有标题，后台按需刷新来源；没有缓存时，第一轮可能没有可读的选项。
+- 使用 `native` 对话时，绑定世界、频道的普通来信也能带出同一书架。阅读不要求 `initiative = "outgoing"`，也不授予主动发信权。`ema world get "/world/personal/discoveries?persona=example&q=关键词"` 只查缓存，不刷新、不记翻阅。
 - `sticker_drawer` 允许查询公共表情，不自动推荐或导入。可在世界数据目录的 `public-reactions/` 安装 Microsoft Fluent Emoji 子集（[来源与 MIT 许可](https://github.com/microsoft/fluentui-emoji)），包含 LICENSE、PNG 和 index.json；索引字段为 repository（microsoft/fluentui-emoji）、items（name、file 为 40 位小写 Git 哈希加 .png、sha256）。用 `ema world get "/world/personal/reactions?persona=example&q=smile&offset=0"` 查找。
   个人图库 `stickers/` 独立保存。用 `ema sticker save` 收藏、标注后，可用 `ema sticker ls --tag` 查找。关闭公共表情不会删除已有收藏。
 

@@ -7,6 +7,7 @@ import {
   EmaMicroDreamEngine,
   PenguinServerLLMClient,
   getLocalTimeParts,
+  coldArchive,
   loadOrCreateCognitiveState,
   readActivityStoreSnapshot,
   readArchiveIndex,
@@ -81,7 +82,7 @@ export function readCompanionDreamStatusSnapshot(options: DreamOptions): MicroDr
     warnNonFatal("companion-lifecycle", err);
   }
   return inspectMicroDream({
-    companionAgentId: agentId, archiveDbPath: path.join(personaDir, "cold-archive.sqlite"),
+    companionAgentId: agentId, archiveDbPath: coldArchive(personaDir).archiveDbPath,
     maxIndexBytes: options.maxIndexBytes, targetIndexBytes: options.targetIndexBytes,
   }, index);
 }
@@ -105,14 +106,13 @@ export function createCompanionMicroDreamCoordinator(options: DreamOptions &
   const personaDir = path.join(options.personasDir, safeId);
   const { charName, protagonistName } = readActorProfile(personaDir);
   const personaTomlPath = path.join(personaDir, "persona.toml");
-  const statePath = path.join(personaDir, "cognitive-state.json");
-  const archiveDbPath = path.join(personaDir, "cold-archive.sqlite");
+  const archive = coldArchive(personaDir);
   const projectId = options.projectId || "default_project";
   const { baseUrl, token } = resolvePenguinServerConnection(options.runtime?.dataRoot);
 
   const trainedPersonality = loadTrainedCheckpointPersonality(personaDir);
   const state = loadOrCreateCognitiveState({
-    statePath,
+    ...archive,
     agentId,
     companionName: charName,
     protagonistName,
@@ -135,8 +135,7 @@ export function createCompanionMicroDreamCoordinator(options: DreamOptions &
       targetCharacter: charName,
       protagonistCharacter: protagonistName,
       companionAgentId: agentId,
-      archiveDbPath,
-      statePath,
+      ...archive,
       appDataDir: options.globalCfg.appDataDir,
       personaTomlPath,
       syncAgentsPolicy: options.syncAgentsPolicy,
@@ -185,7 +184,6 @@ export function readCompanionActivityStatusSnapshot(options: CompanionOptions) {
     status: {
       openLoopsCount: snap.openLoopsCount,
       journalCount: snap.journalCount,
-      upcomingSelfSchedules: snap.pendingSelfSchedules,
       personaSentTodayCount: snap.deliveryStats.personaSentTodayCount,
       targetUnansweredStreak: snap.deliveryStats.targetUnansweredStreak,
       targetLastInboundAtMs: snap.deliveryStats.targetLastInboundAtMs,

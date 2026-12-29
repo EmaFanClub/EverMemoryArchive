@@ -57,10 +57,12 @@ export class ActorHost {
   private closed = false;
 
   constructor(private dataRoot: string, private cfg: EmaGlobalConfig, private openScene: OpenScene,
-              private world?: (method: string, path: string, body?: object) => Promise<unknown>,
-              private readonly createMemory: (id: string) => Memory = defaultMemory) {
+              requestWorld?: ActorActions["requestWorld"],
+              private readonly createMemory: (id: string) => Memory = defaultMemory,
+              private readonly releaseActor?: (id: string, instance: string) => Promise<void>) {
     this.base = join(dirname(cfg.configPath),"actors");
     this.previous = join(dirname(cfg.configPath),"life");
+    this.actions.requestWorld = requestWorld;
   }
 
   // Keep the installation, not a turn's grants, archive or live handle.
@@ -255,7 +257,7 @@ export class ActorHost {
           if (this.closed || abort.signal.aborted) return false;
           const current = verified ?? this.binding(id);
           return current.home === home && current.record.enabled && initial.instance === current.record.instance &&
-            initial.resident === current.record.resident;
+            initial.resident === current.record.resident && initial.version === current.record.version;
         } catch { return false; }
       };
       await pricedModel(this.dataRoot, this.cfg, id);
@@ -266,7 +268,8 @@ export class ActorHost {
       // The grant lives beside the owner, not in an imported persona or in a prompt.
       const file = join(dir, "outside-grant.json");
       let channel: ReturnType<typeof privateChannel> = null;
-      if (this.world && existsSync(file)) {
+      const { requestWorld } = this.actions;
+      if (requestWorld && existsSync(file)) {
         channel = privateChannel(id, () => {
           if (!active()) return;
           const s = lstatSync(file);
@@ -274,7 +277,7 @@ export class ActorHost {
               (process.getuid && (s.uid !== process.getuid() || (s.mode & 0o077)))) return;
           const pin = json(file);
           if (pin.instance === initial.instance) return pin;
-        }, () => parse(readFileSync(this.cfg.configPath, "utf8")), this.world,
+        }, () => parse(readFileSync(this.cfg.configPath, "utf8")), requestWorld,
         target => prepareWorldDelivery(role, target));
       }
       const observe = async (view: WorldObservation) => {
@@ -299,11 +302,12 @@ export class ActorHost {
       const stop = (reason = "disconnected") => stopping ??= (async () => {
         abort.abort();
         slot.report = offline(modelFailure(Error(reason)));
-        try { await closeRoom?.(); }
-        finally {
-          try { await port.close(); }
-          finally { delete slot.worker; }
-        }
+        try {
+          const closing = [this.releaseActor?.(id, initial.instance), closeRoom?.()];
+          const failed = (await Promise.allSettled(closing)).find(r => r.status === "rejected");
+          await port.close();
+          if (failed) throw failed.reason;
+        } finally { delete slot.worker; }
       })();
       if (!active()) return await stop();
       if (initial.resident) {

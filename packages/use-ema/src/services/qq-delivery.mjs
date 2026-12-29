@@ -55,8 +55,7 @@ export async function postOnce(target,grant,text,stamp,now,post){
  catch{/* No reply: the World may still have delivered it. */}
  return postReceipt(reply,"qqbot",target.channel,{explicit:true});
 }
-// Same grant, receipt and fresh route proof for an embedded caller or the CLI.
-// No request can express a recipient. Grant absence never implies permission.
+// Both operations use public World routes. The actor cannot provide a path or recipient.
 export function privateChannel(actor,readGrant,config,request,prepareDelivery){
  const read=()=>{try{return readGrant();}catch{return null;}};
  const grant=read();
@@ -67,7 +66,7 @@ export function privateChannel(actor,readGrant,config,request,prepareDelivery){
  }
  async function inspect(){
    if(!ready())return;
-   const live=await request("GET","status"),cfg=config();
+   const live=await request("/world/qqbot/status",{method:"GET"}),cfg=config();
    const target=routeFor(actor,cfg,live);
    if(ready()&&target?.pin===grant.pin)return target;
  }
@@ -88,7 +87,9 @@ export function privateChannel(actor,readGrant,config,request,prepareDelivery){
    l.outbound.phase="submitting";
    l.lineAttempt=now;
    l.persist();
-   const {status,id}=await postOnce(target,grant,text,started,now,body=>request("POST","actions/message.post",body));
+   const {status,id}=await postOnce(target,grant,text,started,now,body=>request("/world/qqbot/actions/message.post",{
+     method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(body),
+   }));
    if(status==="cancelled")l.lineAttempt=previous;
    if(status==="sent"){
      // A local archive failure cannot undo a platform acknowledgement.

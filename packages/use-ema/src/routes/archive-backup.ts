@@ -7,10 +7,12 @@ import {
   DEFAULT_D1_MAX_INDEX_BYTES,
   DEFAULT_D1_TARGET_INDEX_BYTES,
   EmaActivityStore,
+  coldArchive,
   loadOrCreateCognitiveState,
   measureMemoryIndexBytes,
   mutateCognitiveStateAtomic,
   readArchiveIndex,
+  readCognitiveState,
   readPersonalMemoSnapshot,
   syncCompanionAgentState,
   type EmaGlobalConfig,
@@ -184,8 +186,7 @@ export async function handleArchiveAndBackupRoute(
     };
   }
 
-  // ArchiveView serialized Memory Index correction or removal (cross-process locked CAS commit;
-  // separates authoritative JSON commit from AGENTS.md projection sync).
+  // Correct the archive index atomically; AGENTS.md is a separate projection.
   if (req.method === "POST" && routePath === "/persona/archive/memory-edit") {
     const body = (req.body && typeof req.body === "object" && !Array.isArray(req.body)
       ? req.body
@@ -226,7 +227,7 @@ export async function handleArchiveAndBackupRoute(
       return { status: 404, body: { error: `Persona "${safeId}" not found.` } };
     }
 
-    // Strict JSON type checks BEFORE touching state file!
+    // Validate input before opening the archive.
     if (action === "edit") {
       if (body.title !== undefined && typeof body.title !== "string") {
         return { status: 400, body: { error: "title must be a string." } };
@@ -251,22 +252,22 @@ export async function handleArchiveAndBackupRoute(
     }
 
     const personaDir = path.join(personasDir, safeId);
-    const statePath = path.join(personaDir, "cognitive-state.json");
-    if (!fs.existsSync(statePath)) {
-      return { status: 404, body: { error: "No cognitive-state.json found for this persona." } };
-    }
-
+    const archive = coldArchive(personaDir);
     try {
-      const fallback = loadOrCreateCognitiveState({
-        statePath,
-        agentId: toAgentId(safeId),
-        companionName: safeId,
-      });
+      const stored = readCognitiveState(archive);
+      if (!stored) {
+        return { status: 404, body: { error: "No cognitive state found for this persona." } };
+      }
+
+      // Sparse pre-migration JSON may be missing the persona defaults needed on its first commit.
+      const fallback = stored.agentId && stored.personality && stored.protagonistName
+        ? stored
+        : loadOrCreateCognitiveState({ ...archive, agentId: toAgentId(safeId), companionName: safeId });
 
       const { state: committed, result: mutationOutcome } = mutateCognitiveStateAtomic<
         { status: "ok" } | { status: "not_found" } | { status: "invalid"; error: string }
       >(
-        statePath,
+        archive,
         fallback,
         (latest) => {
           const idx = latest.memoryIndex.findIndex((m) => m.sceneId === sceneId);
@@ -334,8 +335,7 @@ export async function handleArchiveAndBackupRoute(
         return { status: 400, body: { error: mutationOutcome.error } };
       }
 
-      // Separate authoritative JSON commit from AGENTS.md projection sync:
-      // if projection sync fails, still report committed: true + agentsMdSynced: false!
+      // A projection failure must not be reported as a failed archive commit.
       let agentsMdSynced = true;
       let syncError: string | undefined;
       try {

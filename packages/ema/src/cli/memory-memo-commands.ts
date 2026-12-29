@@ -5,7 +5,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import {
-  legacyMemoryContext, listArchiveScenes, readArchiveIndex,
+  coldArchive, legacyMemoryContext, listArchiveScenes, readArchiveIndex,
   readColdArchiveSceneVerbatim, resolveEpochChildScenes, type ColdArchiveEntry,
 } from "../compaction/index.js";
 import { loadEmaGlobalConfig } from "../config.js";
@@ -39,35 +39,24 @@ export async function runMemoryCliCommand(args: string[]): Promise<void> {
   }
 
   const resolveLocalPersonaDir = (): string | null => {
-    if (flagPersonaDir && fs.existsSync(flagPersonaDir)) return flagPersonaDir;
+    if (flagPersonaDir !== undefined) return fs.existsSync(flagPersonaDir) ? flagPersonaDir : null;
     const envDir = process.env.EMA_PERSONA_DIR?.trim();
-    if (envDir && fs.existsSync(envDir)) return envDir;
+    if (flagPersona === undefined && envDir) return fs.existsSync(envDir) ? envDir : null;
+    const hasArchive = (dir: string) => fs.existsSync(coldArchive(dir).archiveDbPath);
     try {
       const cfg = loadEmaGlobalConfig(configPath);
-      const candidates: string[] = [];
-      if (flagPersona?.trim()) candidates.push(flagPersona.trim());
-      const envPersona = process.env.EMA_PERSONA_ID?.trim();
-      if (envPersona) candidates.push(envPersona);
-      const activeFromCfg = (cfg as any).activePersonaId;
-      if (typeof activeFromCfg === "string" && activeFromCfg.trim()) {
-        candidates.push(activeFromCfg.trim());
-      }
-      for (const cand of candidates) {
-        if (!/^[a-zA-Z0-9._-]+$/.test(cand)) continue;
-        const pDir = path.join(cfg.personasDir, cand);
-        if (
-          fs.existsSync(path.join(pDir, "cold-archive.sqlite")) ||
-          fs.existsSync(path.join(pDir, "cognitive-state.json"))
-        ) {
-          return pDir;
-        }
+      const id = flagPersona?.trim() ?? process.env.EMA_PERSONA_ID?.trim() ?? (cfg as any).activePersonaId;
+      if (id !== undefined) {
+        if (typeof id !== "string" || !/^[a-zA-Z0-9._-]+$/.test(id) || id === "." || id === "..") return null;
+        const dir = path.join(cfg.personasDir, id);
+        return hasArchive(dir) || fs.existsSync(coldArchive(dir).statePath) ? dir : null;
       }
       if (fs.existsSync(cfg.personasDir)) {
         const dirs = fs
           .readdirSync(cfg.personasDir, { withFileTypes: true })
           .filter((d) => d.isDirectory())
           .map((d) => path.join(cfg.personasDir, d.name))
-          .filter((p) => fs.existsSync(path.join(p, "cold-archive.sqlite")));
+          .filter(hasArchive);
         if (dirs.length === 1) return dirs[0];
       }
     } catch {
@@ -81,7 +70,7 @@ export async function runMemoryCliCommand(args: string[]): Promise<void> {
     return dir ? readArchiveIndex(dir) : undefined;
   };
   const tryHubGet = async <T>(resource: string, id?: string): Promise<T | undefined> => {
-    if (flagPersonaDir) return;
+    if (flagPersonaDir !== undefined) return;
     const query = new URLSearchParams();
     if (flagPersona?.trim()) query.set("persona", flagPersona.trim());
     if (id) query.set(resource + "Id", id);
@@ -140,7 +129,7 @@ export async function runMemoryCliCommand(args: string[]): Promise<void> {
     if (!entry) {
       const localDir = resolveLocalPersonaDir();
       if (localDir) {
-        entry = readColdArchiveSceneVerbatim(path.join(localDir, "cold-archive.sqlite"), sceneId);
+        entry = readColdArchiveSceneVerbatim(coldArchive(localDir).archiveDbPath, sceneId);
       }
     }
     if (!entry) {
@@ -190,7 +179,7 @@ export async function runMemoryCliCommand(args: string[]): Promise<void> {
 
   if (sub === "context" || sub === "ctx") {
     const source = await tryHubGet<ReturnType<typeof legacyMemoryContext>>("context") ?? localIndex();
-    if (!source) throw new Error("[EMA Memory CLI] Unable to locate World Hub or local cognitive-state.json.");
+    if (!source) throw new Error("[EMA Memory CLI] Unable to locate World Hub or local memory archive.");
     const context = legacyMemoryContext(source);
     if (asJson) {
       console.log(JSON.stringify(context, null, 2));

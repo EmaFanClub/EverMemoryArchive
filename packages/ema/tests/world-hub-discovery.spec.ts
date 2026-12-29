@@ -11,6 +11,7 @@ import {
   resolveWorldHubConnection,
 } from "../src/world-connection.js";
 import { createWorldHubInstance, type SharedWorldHub } from "../src/world-hub.js";
+import type { EmaCtx } from "../src/interfaces.js";
 import { postWorldMessages } from "../src/world-post.js";
 
 describe("World child Hub & CLI Auto-Discovery", () => {
@@ -65,7 +66,9 @@ describe("World child Hub & CLI Auto-Discovery", () => {
 
     expect(hub).not.toHaveProperty("httpServer");
     expect([...hub.registry.keys()]).toEqual(["channel"]);
-    expect(hub.listFormattedRoutes().some((r) => r.prefix.startsWith("/world/channel"))).toBe(true);
+    expect(hub.listFormattedRoutes()).toContainEqual(expect.objectContaining({
+      prefix: "/world/channel/*", worldName: "PenguinChannelWorld",
+    }));
     hub.dispose();
     expect(hub.registry.size).toBe(0);
     expect(hub.actionWorlds.size).toBe(0);
@@ -319,6 +322,18 @@ describe("World child Hub & CLI Auto-Discovery", () => {
         dispose() { closed.push("unstarted:" + worldId); },
       },
     });
+    function* installing() {
+      yield make("first");
+      throw Error("second factory failed");
+    }
+    expect(() => createWorldHubInstance({ config: cfg, extraWorlds: installing() })).toThrow(/second factory/);
+    expect(closed).toEqual(["unstarted:first"]);
+    closed.length = 0;
+    expect(() => createWorldHubInstance({
+      config: cfg, extraWorlds: ["again", "again", "trailing"].map(make),
+    })).toThrow(/duplicate/i);
+    expect(closed).toEqual(["unstarted:trailing", "unstarted:again", "unstarted:again"]);
+    closed.length = 0;
     expect(() => createWorldHubInstance({
       config: cfg, extraWorlds: ["first", "second", "bad", "trailing"].map(make),
     })).toThrow(/boom-on-start/);
@@ -328,7 +343,18 @@ describe("World child Hub & CLI Auto-Discovery", () => {
     expect(closed).toEqual(["unstarted:channel"]);
     closed.length = 0;
     const web = make("web"), bili = make("bilibili");
-    const hub = createWorldHubInstance({ config: cfg, extraWorlds: [web, bili] });
+    const alias = {
+      worldId: "other",
+      world: {
+        start: ({ router }: EmaCtx) => router.serve("/world/web-alt", () => "ok"),
+        interact: web.world.interact,
+      },
+    };
+    const hub = createWorldHubInstance({ config: cfg, extraWorlds: [web, bili, alias] });
+    disposables.push(hub.dispose);
+    expect(hub.listFormattedRoutes()).toContainEqual(expect.objectContaining({
+      prefix: "/world/web-alt", worldName: "OtherWorld",
+    }));
     expect(hub.registry.get("web")).toBe(web.world);
     expect(hub.registry.get("bilibili")).toBe(bili.world);
     hub.dispose();

@@ -2,10 +2,11 @@ import type { CompanionCognitiveState as State, LlmCallMetrics, SceneMemoryIndex
 import { type LlmCallOptions, PenguinServerLLMClient, emptyMetrics, sumMetrics } from "../cognition/llm-client.js";
 import { extractJsonFromLlm, formatMemoryIndexMarkdown, syncCompanionAgentState } from "../cognition/persona-mutator.js";
 import {
-  StaleCognitiveStateError, appendColdArchiveRecord, mutateCognitiveStateAtomic,
+  StaleCognitiveStateError, mutateCognitiveStateAtomic,
   readColdArchiveRecords, saveCognitiveStateIfUnchanged,
 } from "../compaction/archive-store.js";
 import { memoryScope, type committedActorTurns } from "../cognition/actor-memory.js";
+import { actorDigest } from "../cognition/actor-session.js";
 import { BlindReaderForgettingTeacher } from "./forgetting-teacher.js";
 import { planIndexMigration } from "./index-migration.js";
 import { buildCompressionDreamD1Prompt, buildMicroDreamD0Prompt, parseMicroDreamD0Output } from "./micro-dream-prompts.js";
@@ -32,6 +33,7 @@ export class EmaMicroDreamEngine {
   readonly client;
   readonly selector;
   readonly teacher;
+  private readonly readSample;
   private readonly services: Services;
 
   constructor(config: EmaMicroDreamConfig, services: Services = {}) {
@@ -53,7 +55,15 @@ export class EmaMicroDreamEngine {
     };
     this.services = services;
     this.client = services.client ?? new PenguinServerLLMClient();
-    this.selector = selector ?? new RandomTrajectorySelector();
+    if (selector) {
+      // Custom policies may inspect any trajectory before deciding.
+      this.selector = selector;
+      this.readSample = (file:string, n:number) => selector.select(readColdArchiveRecords(file), n);
+    } else {
+      const random = new RandomTrajectorySelector();
+      this.selector = random;
+      this.readSample = (file:string, n:number) => readColdArchiveRecords(file, ids => random.draw(ids, n));
+    }
     this.teacher = teacher ?? new BlindReaderForgettingTeacher({
       client: {complete: prompt => this.complete("D1", prompt)},
     });
@@ -70,8 +80,8 @@ export class EmaMicroDreamEngine {
     try { return !this.closed && (this.services.current?.() ?? true); }
     catch { return false; }
   }
-  private checkOwner() {
-    if (!this.isCurrent()) throw Error("archive changed");
+  private checkOwner(state?: State) {
+    if (!this.isCurrent() || state && state.agentId !== this.config.companionAgentId) throw Error("archive changed");
   }
 
   // One bill per returned call, even for malformed output or a late reply.
@@ -92,7 +102,7 @@ export class EmaMicroDreamEngine {
   async runMicroDreamD0(state: State, options: {
     routeSessionId: string; tracePathOverride?: string; forceSyncAgentsMd?: boolean;
   }): Promise<MicroDreamD0Result> {
-    this.checkOwner();
+    this.checkOwner(state);
     const c = this.config, {routeSessionId: requested, tracePathOverride} = options;
     const cursors = state.sessionTurnCursors;
     // A live store owns the cursor. Missing live data is never replaced by a model trace.
@@ -101,24 +111,32 @@ export class EmaMicroDreamEngine {
       {defaultSender: c.protagonistCharacter, tracePathOverride});
     if (!read) this.checkOwner();
     const routeSessionId = snapshot.sessionId || requested;
-    const cursor = cursors[routeSessionId] ?? cursors[requested] ?? 0;
+    const position = (progress: State["sessionTurnCursors"]) =>
+      progress[routeSessionId] ?? (read ? 0 : progress[requested] ?? 0);
+    const cursor = position(cursors);
     const turns = read ? snapshot.turns : snapshot.turns.filter(t => t.turnIndex > cursor);
     const before = measureMemoryIndexBytes(state.memoryIndex, state.l1MemoryIndex);
     const batch = {
-      routeSessionId, archivedTurnsCount: turns.length, indexBytesBefore: before, indexBytesAfter: before,
+      routeSessionId, archivedTurnsCount: 0, indexBytesBefore: before, indexBytesAfter: before,
       agentsMdSynced: false, d1Triggered: false, skipped: false,
     };
     if (!turns.length) return {...batch, status: "no_work", skipped: true, reason: "no_new_turns", metrics: emptyMetrics()};
 
     const first = turns[0], last = turns[turns.length - 1];
-    const tag = routeSessionId.replace(/[^a-zA-Z0-9_-]/g, "").slice(-8) || "live";
-    const sceneId = `live_${tag}_${first.turnIndex}_${last.turnIndex}`;
+    let sceneId = "live_" + actorDigest(JSON.stringify([routeSessionId,first.turnIndex,last.turnIndex]));
+    // A pre-transaction Actor write may have left the turns without an index.
+    // Only full Actor turn IDs prove ownership; trace replay IDs used suffixes.
+    if (read) {
+      const tag = routeSessionId.replace(/[^a-zA-Z0-9_-]/g, "").slice(-8) || "live";
+      const legacy = `live_${tag}_${first.turnIndex}_${last.turnIndex}`;
+      const [prior] = readColdArchiveRecords(c.archiveDbPath, legacy);
+      if (prior?.items.length === turns.length && prior.items.every((item, i) =>
+        item.turnId === routeSessionId + "#" + turns[i].turnIndex)) sceneId = legacy;
+    }
     const channels = [...new Set(turns.map(t => t.channel).filter(Boolean))];
     const setting = (first.timestamp || new Date().toISOString()).slice(0, 10) + " · " + (channels.join(", ") || "direct");
     const title = (first.inputText.replace(/\s+/g, " ").slice(0, 18) || sceneId) + "…";
-    const archiveRef = appendColdArchiveRecord(c.archiveDbPath, {
-      archiveId: "arc_" + sceneId, sceneId, title, setting, items: turnsToMemoryItems(sceneId, turns),
-    });
+    const archiveRef = `archive://L0/${sceneId}`;
     const result = await this.complete("D0", buildMicroDreamD0Prompt({
       targetCharacter: c.targetCharacter, firstTurnIndex: first.turnIndex, lastTurnIndex: last.turnIndex,
       channels, archiveRef, newTurns: turns,
@@ -132,18 +150,31 @@ export class EmaMicroDreamEngine {
     const scope = !turns.every(t => t.world === world && t.channel === channel) ? undefined : world
       ? memoryScope(world, channel, pin && {...pin, world: pin.world ?? world})
       : pin?.channelId === channel ? pin.scope : undefined;
-    // Merge into the latest revision, including profile edits while the summary was in flight.
-    const committed = mutateCognitiveStateAtomic(c.statePath, state, latest => {
-      const item: SceneMemoryIndexItem = {
-        ...summary, title: summary.title || title, sceneId, chapter: "live_runtime", setting, archiveRef,
-        order: latest.memoryIndex.reduce((n, m) => Math.max(n, m.order || 0), 0) + 1,
-        innerOSArc: turns.some(t => t.latentOS) ? summary.innerOSArc : "", ...(scope ? {scope} : {}),
-      };
-      const memoryIndex = [...latest.memoryIndex.filter(m => m.sceneId !== sceneId), item];
-      const sessionTurnCursors = {...latest.sessionTurnCursors, [routeSessionId]: last.turnIndex};
-      return {nextState: {...latest, memoryIndex, sessionTurnCursors}, result: item};
-    });
-    Object.assign(state, committed.state);
+    const record = {archiveId: "arc_" + sceneId, sceneId, title, setting, items: turnsToMemoryItems(sceneId, turns)};
+    let newSceneItem: SceneMemoryIndexItem;
+    try {
+      const committed = mutateCognitiveStateAtomic(c, state, latest => {
+        // Preserve unrelated edits. An overlapping summary cannot describe just the uncommitted tail.
+        if (position(latest.sessionTurnCursors) !== cursor) {
+          Object.assign(state, latest);
+          throw new StaleCognitiveStateError();
+        }
+        const item: SceneMemoryIndexItem = {
+          ...summary, title: summary.title || title, sceneId, chapter: "live_runtime", setting, archiveRef,
+          order: latest.memoryIndex.reduce((n, m) => Math.max(n, m.order || 0), 0) + 1,
+          innerOSArc: turns.some(t => t.latentOS) ? summary.innerOSArc : "", ...(scope ? {scope} : {}),
+        };
+        const memoryIndex = [...latest.memoryIndex.filter(m => m.sceneId !== sceneId), item];
+        const sessionTurnCursors = {...latest.sessionTurnCursors, [routeSessionId]: last.turnIndex};
+        return {nextState: {...latest, memoryIndex, sessionTurnCursors}, records: [record], result: item};
+      });
+      Object.assign(state, committed.state);
+      newSceneItem = committed.result;
+    } catch (error) {
+      if (!(error instanceof StaleCognitiveStateError)) throw error;
+      return {...batch, status: "rejected_stale_cursor", reason: "cursor_changed", metrics: result.metrics,
+        indexBytesAfter: measureMemoryIndexBytes(state.memoryIndex, state.l1MemoryIndex)};
+    }
     const bytes = measureMemoryIndexBytes(state.memoryIndex, state.l1MemoryIndex);
     const d1Result = bytes > c.maxIndexBytes ? await this.runCompressionDreamD1(state, {force: true}) : undefined;
     let agentsMdSynced = !!d1Result?.accepted && this.autoSync;
@@ -152,14 +183,14 @@ export class EmaMicroDreamEngine {
       agentsMdSynced = true;
     }
     return {
-      ...batch, status: "committed", newSceneItem: committed.result, agentsMdSynced, d1Result,
+      ...batch, status: "committed", archivedTurnsCount: turns.length, newSceneItem, agentsMdSynced, d1Result,
       d1Triggered: !!d1Result, indexBytesAfter: d1Result?.bytesAfter ?? bytes,
       metrics: d1Result ? sumMetrics([result.metrics, d1Result.metrics]) : result.metrics,
     };
   }
 
   async runCompressionDreamD1(state: State, {force = false} = {}): Promise<CompressionDreamD1Result> {
-    this.checkOwner();
+    this.checkOwner(state);
     const c = this.config, {maxIndexBytes, targetIndexBytes} = c;
     const currentIndexMarkdown = formatMemoryIndexMarkdown(state.memoryIndex, state.l1MemoryIndex);
     const bytesBefore = Buffer.byteLength(currentIndexMarkdown);
@@ -168,7 +199,7 @@ export class EmaMicroDreamEngine {
       bytesBefore, bytesAfter: bytesBefore, maxIndexBytes, targetIndexBytes, bestAvgScore: 0, bestForgottenCount: 0,
     };
     if (!force && bytesBefore <= maxIndexBytes) return {...report, reason: "below_max_index_bytes", bestAvgScore: 100};
-    const sample = this.selector.select(readColdArchiveRecords(c.archiveDbPath), c.d1SampleCount);
+    const sample = this.readSample(c.archiveDbPath, c.d1SampleCount);
     const missing = "no_archived_trajectories_for_verification";
     if (!sample.length) return {...report, reason: missing, rejectReason: missing};
 
@@ -235,7 +266,7 @@ export class EmaMicroDreamEngine {
       this.checkOwner();
       try {
         if (state.updatedAt !== revision) throw new StaleCognitiveStateError("stale revision");
-        saveCognitiveStateIfUnchanged(c.statePath, staged, revision);
+        saveCognitiveStateIfUnchanged(c, staged, revision);
       } catch (error) {
         if (!(error instanceof StaleCognitiveStateError)) throw error;
         return {...report, rejectReason: "stale_state_revision_during_d1"};

@@ -5,6 +5,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   loadOrCreateCognitiveState,
   saveCognitiveState,
+  SimpleEmaRouter,
   publicSpeech,
   syncCompanionAgentState,
 } from "@prism-shadow/EverMemoryArchive";
@@ -14,17 +15,22 @@ import {
   resolveEmaConfig,
   updatePersonaProfile,
 } from "../src/module.js";
+import { registerHubMemoryAndMemoRoutes } from "../src/routes/hub-memory-memo-routes.js";
+import type { CompanionRuntime } from "../src/services/companion-runtime.js";
 
 describe("Sol-Review Wave S2 Reliability Regressions (packages/use-ema)", () => {
   let tmpDir = "";
   let dataRoot = "";
   let personasDir = "";
+  const router = new SimpleEmaRouter();
+  const read = (id: string, resource: string) => router.app.request(`/world/memory/${resource}?persona=${id}`);
 
   beforeAll(() => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "use-ema-s2-"));
     dataRoot = path.join(tmpDir, "penguin-data");
     fs.mkdirSync(dataRoot, { recursive: true });
     const cfg = resolveEmaConfig({ dataRoot });
+    registerHubMemoryAndMemoRoutes({ router }, { loadLatestConfig: () => cfg } as CompanionRuntime);
     personasDir = cfg.personasDir;
     fs.mkdirSync(personasDir, { recursive: true });
     createPersona({ id: "aoi-s2", name: "Aoi", owner: "Owner", summary: "Companion" }, personasDir, cfg);
@@ -36,12 +42,12 @@ describe("Sol-Review Wave S2 Reliability Regressions (packages/use-ema)", () => 
     }
   });
 
-  it("preserves trained cognitive-state L0/L1 memory index in AGENTS.md when updating persona profile", () => {
+  it("preserves trained cognitive-state L0/L1 memory index in AGENTS.md when updating persona profile", async () => {
     const cfg = resolveEmaConfig({ dataRoot });
     const personaDir = path.join(personasDir, "aoi-s2");
     const statePath = path.join(personaDir, "cognitive-state.json");
 
-    const trainedState = loadOrCreateCognitiveState(statePath, "aoi_s2", "Aoi");
+    const trainedState = loadOrCreateCognitiveState({ statePath, agentId: "aoi_s2", companionName: "Aoi" });
     trainedState.memoryIndex = [
       {
         sceneId: "scene-rain-1",
@@ -56,6 +62,9 @@ describe("Sol-Review Wave S2 Reliability Regressions (packages/use-ema)", () => 
       },
     ];
     saveCognitiveState(statePath, trainedState);
+    expect(fs.existsSync(statePath)).toBe(false);
+    expect(fs.existsSync(path.join(personaDir, "cold-archive.sqlite"))).toBe(true);
+    fs.writeFileSync(statePath, "{"); // A retired file cannot shadow the committed state.
     syncCompanionAgentState({
       personality: trainedState.personality,
       memoryIndex: trainedState.memoryIndex,
@@ -74,6 +83,50 @@ describe("Sol-Review Wave S2 Reliability Regressions (packages/use-ema)", () => 
     );
     expect(agentsMd).toContain("Rainy Night Memory");
     expect(agentsMd).toContain("Loves oolong tea");
+    expect(await (await read("aoi-s2", "scenes")).json()).toMatchObject({ scenes: [{ sceneId: "scene-rain-1" }] });
+  });
+
+  it("lists a legacy index by itself without treating it as a trained identity", async () => {
+    const cfg = resolveEmaConfig({ dataRoot });
+    const id = "index-only";
+    createPersona({ id, name: "Aoi", owner: "Owner", summary: "Companion" }, personasDir, cfg);
+    const dir = path.join(personasDir, id);
+    const file = path.join(dir, "cognitive-state.json");
+    const legacy = JSON.stringify({ memoryIndex: [{ sceneId: "before", title: "Old scene" }] });
+    fs.writeFileSync(file, legacy);
+    expect(await (await read(id, "scenes")).json()).toMatchObject({ scenes: [{ sceneId: "before" }] });
+    expect(() => updatePersonaProfile({ id, owner: "Someone" }, personasDir, cfg)).toThrow(/inconsistent/);
+    expect(fs.readFileSync(file, "utf8")).toBe(legacy);
+    expect(fs.existsSync(path.join(dir, "cold-archive.sqlite"))).toBe(false);
+  });
+
+  it("distinguishes a missing archive from corruption without changing the profile or creating storage", async () => {
+    const cfg = resolveEmaConfig({ dataRoot });
+    const id = "aoi-empty";
+    createPersona({ id, name: "Aoi", owner: "Owner", summary: "Companion" }, personasDir, cfg);
+    const dir = path.join(personasDir, id);
+    expect((await read(id, "context")).status).toBe(200);
+    expect((await read(id, "scenes")).status).toBe(200);
+    const files = ["package.json", "persona.toml", "AGENTS.md"];
+    const contents = () => files.map(file => fs.readFileSync(path.join(dir, file), "utf8"));
+    const before = contents();
+    const statePath = path.join(dir, "cognitive-state.json");
+    const legacy = loadOrCreateCognitiveState({ statePath, agentId: "aoi_empty" });
+    fs.writeFileSync(statePath, "bad private fragment");
+    expect((await read(id, "context")).status).toBe(500);
+    expect((await read(id, "scenes")).status).toBe(500);
+    const update = () => updatePersonaProfile({ id, displayName: "Updated" }, personasDir, cfg);
+    expect(update).toThrow("Cannot read the memory archive.");
+    expect(contents()).toEqual(before);
+    expect(fs.existsSync(path.join(dir, "cold-archive.sqlite"))).toBe(false);
+
+    fs.writeFileSync(statePath, JSON.stringify(legacy));
+    expect((await read(id, "scenes")).status).toBe(200);
+    fs.writeFileSync(path.join(dir, "cold-archive.sqlite"), "not a database".repeat(12));
+    expect((await read(id, "scenes")).status).toBe(500);
+    expect((await router.app.request(`/world/memory/scene?persona=${id}&sceneId=s1`)).status).toBe(500);
+    expect(update).toThrow("Cannot read the memory archive.");
+    expect(contents()).toEqual(before);
   });
 
   it("allows silent companion replies when tool calls already posted outbound messages", () => {

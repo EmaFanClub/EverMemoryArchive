@@ -10,7 +10,7 @@ const packages = {
   "use-ema": [
     "接入",
     "在 Penguin 中运行 EMA 工坊和角色，管理世界服务（World）与房间界面（Room）两个子进程。",
-    "UseEmaPlugin 收集角色卡和世界适配器，把来信交给对应角色。宿主启动 World，访客打开房间时再按需启动 Room。",
+    "宿主收集世界声明和角色卡，把来信交给对应角色。World 子进程装配适配器，Room 在访客打开房间时才启动。",
     "boot",
   ],
   "ema-world-room": [
@@ -101,6 +101,9 @@ const contracts = [
   [core + "world-access.ts", "world", {
     WorldAccessPort: "世界通过此端口提供操作、申请访问或使用已获准的操作。",
   }],
+  [core + "activities/discovery.ts", "world:公共书架", {
+    DiscoveryCard: ["World 缓存的公开条目，含来源、地址、标题、摘录和抓取时间。角色先看到来源和标题。`page` 只在[本轮开出的选项](../../packages/use-ema/src/services/reading.ts#L163)中有效，按角色实例和浏览范围核对，至多翻开一次。不能靠缓存或网址取得翻阅权。", "DiscoveryShelf.read", "readDiscoveryShelf"],
+  }],
   ["packages/ema-world-bilibili/src/media-sense.ts", "world", {
     BilibiliMediaSenseResult: "B 站视听请求的结果，含处理方式、成功状态和可用的观察内容。",
   }],
@@ -108,7 +111,8 @@ const contracts = [
     SharedWorldHub: "World 子进程集中管理适配器、访问权限、动作和路由的对象。",
   }],
   [host + "world-ipc.ts", "boot", {
-    WorldCalls: "宿主调用 World 子进程，启动适配器、转交请求或操作现场。",
+    InstalledWorld: "World 启动后按标识返回的能力，说明能否查询设置、变更绑定、补全附件或接受观察端的 WebSocket 升级请求，不表示平台在线。",
+    WorldCalls: "宿主调用同一个 World 子进程，装配世界、查询或调用适配器、转交请求并操作现场。[内部请求](../../packages/use-ema/src/world-main.ts#L133)由宿主标明来自角色还是指定适配器的管理入口，不按 URL 推断权限。",
     HostCalls: "World 子进程回调宿主，报告现场变化、递交来信或核对回复条件。",
   }],
   [core + "cognition/attention.ts", "attention", {
@@ -138,6 +142,7 @@ const contracts = [
     RecallInput: "从自己的经历中查找一段连续文字，忽略大小写与空白。回忆来源独立于收件对象。",
   }],
   [host + "world-client.ts", "world", {
+    WorldClient: ["工坊和老师 Ema 使用同一份挂载清单。适配器、访问授权和执行结果都由 World 持有。", "WorldProcess.inspect", "WorldProcess.bind", "WorldProcess.enrich"],
     OpenScene: "打开居住场景，返回初始状态和用于发送请求、关闭场景的方法。",
   }],
   [core + "cognition/actor-session.ts", "actor:游标与传输", {
@@ -176,10 +181,13 @@ const contracts = [
   [core + "dreaming/micro-dream-coordinator.ts", "memory:回忆的验证", {
     MicroDreamCoordinatorStatus: ["既有索引、冷档和本次运行的整理与压缩状态。Teacher 的记忆查询只返回部分统计和最近结果，不返回对话原文。", "EmaMicroDreamCoordinator.getStatus"],
   }],
+  [core + "compaction/archive-store.ts", "storage:角色正本与整理", {
+    ColdArchiveEntry: ["角色冷档中的一个场景，含归档编号、场景编号、标题、背景、归档时间与逐轮原文 `items`。摘要索引另存，场景编号只在本人的档案内定位，不授予读取权。", "readColdArchiveSceneVerbatim", "readArchiveSnapshot", "saveCognitiveState"],
+  }],
   [core + "actor-store.ts", "storage:角色正本与整理", {
     ActorStoreMeta: ["会话头，含角色标识、重置标识和可选的会话进度。读取会话头时不返回消息列表。", "ActorStore.head"],
     ActorStoreMessage: ["带消息编号的入档记录。宿主按编号查找相邻的私聊来信和回复，不能只凭回执还原原话。", "ActorStore.pair"],
-    ActorStoreChat: ["本地会话库中的角色信息与消息快照。宿主同时提交带编号的私聊消息和完成回执，后台场景索引另存。", "ActorStore", "ActorStore.read", "ActorStore.update"],
+    ActorStoreChat: ["本地会话库中的角色信息与消息快照。宿主同时提交带编号的私聊消息和完成回执，后台场景索引另存。", "ActorStore", "ActorStore.read", "ActorStore.append", "ActorStore.update"],
   }],
   [host + "services/chat-session.ts", "actor:提交与回执", {
     PersonaChatSession: ["宿主读取的角色会话快照，包含消息、重置标识和会话进度。工坊可在无记录时展示默认问候。", "getPersonaChatState"],

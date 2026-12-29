@@ -69,7 +69,7 @@ it("records a saved QQ configuration once without claiming a failed gateway relo
     if (path === "/world/qqbot/actions/probe") return { ok: verified };
     throw Error("gateway-offline");
   });
-  const world = { adapters: new Map([["qqbot", {}]]), router: { read: rpc } } as unknown as WorldClient;
+  const world = { mounted: new Map([["qqbot", {}]]), router: { read: rpc } } as unknown as WorldClient;
   const { post, read } = studio(userId, "desktop", true, world);
   const body = { action: "configure", connector: "qqbot", config: { appId: "1020001", appSecret: "private-fixture" } };
   const requestId = randomUUID();

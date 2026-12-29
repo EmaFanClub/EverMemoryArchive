@@ -12,6 +12,7 @@ import type { EmaWorldFactory } from "./world-contract.js";
 import { connect, type Handlers, type Upgrade } from "./fork-ipc.js";
 import type { HostCalls, WorldBoot, WorldCalls } from "./world-ipc.js";
 import { worldRequests } from "./world-http.js";
+import { registerHubStickerAndSurfRoutes } from "./routes/hub-sticker-surf-routes.js";
 import { createSenseRuntime } from "./services/sense-runtime.js";
 import { closeAllBudgetLedgers, getOrCreateBudgetLedgerForPersona } from "./services/budget-ledger.js";
 import { listPersonas } from "./services/persona-store.js";
@@ -32,6 +33,7 @@ const resources = new DisposableStack();
 const stores = resources.use(new DisposableStack());
 resources.defer(closeAllBudgetLedgers);
 let hub: SharedWorldHub;
+let personal: ReturnType<typeof registerHubStickerAndSurfRoutes>;
 const hd0: HD0World = new HD0World((id, frame) => host("physical", id, frame));
 const adapter = (id: string) => hub.registry.get(id) as Adapter | undefined;
 let room: ReturnType<SharedWorldHub["access"]["mount"]> | undefined;
@@ -62,8 +64,8 @@ function bindHost(id: string, world: Adapter) {
 }
 
 async function boot({ dataRoot, configPath, entries, hostRoutes }: WorldBoot) {
-  if (hub) throw Error("World already started");
-  const config = loadEmaGlobalConfig(configPath);
+  const loadLatestConfig = () => loadEmaGlobalConfig(configPath);
+  const config = loadLatestConfig();
   const { world } = config;
   const senses = createSenseRuntime(configPath);
   // Resolve installed code before opening databases. No factory is reconstructed from source text.
@@ -74,48 +76,46 @@ async function boot({ dataRoot, configPath, entries, hostRoutes }: WorldBoot) {
       throw Error(`Invalid installed World module: ${worldId}`);
     return source.createWorld;
   }));
+  if (hub) throw Error("World already started");
   if (resources.disposed) throw Error("World stopped during boot");
-  using pending = new DisposableStack();
-  const instances = entries.map((entry, index) => {
-    const id = entry.worldId;
-    const selfManaged = id === "bilibili" || id === "web";
-    const custom = world.customDbPaths && Object.hasOwn(world.customDbPaths, id) && world.customDbPaths[id];
-    const dbPath = custom || (selfManaged ? world[id].dbPath : path.join(world.dataDir, id + "-world.sqlite"));
-    const storeFile = selfManaged ? path.join(world.dataDir, id + "-plugin-store.sqlite") : dbPath;
-    let store: SqliteWorldStore | undefined;
-    const instance = factories[index]({
-      config, dbPath,
-      get store() {
-        return store ??= stores.adopt(SqliteWorldStore.open(storeFile, id), db => db.close());
-      },
-      getTtsSynthesizer: senses.refreshSensesFromConfig,
-      dispatchToCompanion: input => host("dispatch", { ...input, worldId: id }),
-      enrichPendingMessage: input => host("media", { ...input, worldId: id }),
-    });
-    pending.defer(() => {
-      try { instance.dispose?.(); } catch { /* preserve the original boot error */ }
-    });
-    bindHost(id, instance);
-    return { ...entry, world: instance };
-  });
-  // Ownership passes to the Hub, including unwind of a partially started adapter list.
-  pending.move();
+  function* installed() {
+    for (const [index, { worldId: id, installation, operations }] of entries.entries()) {
+      const selfManaged = id === "bilibili" || id === "web";
+      const custom = world.customDbPaths && Object.hasOwn(world.customDbPaths, id) && world.customDbPaths[id];
+      const dbPath = custom || (selfManaged ? world[id].dbPath : path.join(world.dataDir, id + "-world.sqlite"));
+      const storeFile = selfManaged ? path.join(world.dataDir, id + "-plugin-store.sqlite") : dbPath;
+      let store: SqliteWorldStore | undefined;
+      const instance = factories[index]({
+        config, dbPath,
+        get store() {
+          return store ??= stores.adopt(SqliteWorldStore.open(storeFile, id), db => db.close());
+        },
+        getTtsSynthesizer: senses.refreshSensesFromConfig,
+        dispatchToCompanion: input => host("dispatch", { ...input, worldId: id }),
+        enrichPendingMessage: input => host("media", { ...input, worldId: id }),
+      });
+      // Hub must own the new adapter even if its first host binding throws.
+      yield { worldId: id, installation, operations, world: instance };
+      bindHost(id, instance);
+    }
+  }
   hub = resources.adopt(createWorldHubInstance({
-    config, hostRoutes, hd0, extraWorlds: instances,
+    config, hostRoutes, hd0, extraWorlds: installed(),
     accessOwner: {
       owner: path.resolve(dataRoot || world.dataDir),
       project: [EMA_APP_ID, DEFAULT_PENGUIN_PROJECT_ID, path.resolve(configPath)].join(":"),
     },
   }), hub => hub.dispose());
+  personal = resources.adopt(registerHubStickerAndSurfRoutes(hub, { loadLatestConfig }), routes => routes.dispose());
   adapter("bilibili")?.attachBudgetRuntime?.({
     projectConfigPath: path.join(dataRoot, "projects", DEFAULT_PENGUIN_PROJECT_ID, ".project_config.toml"),
     getPolicy() {
-      try { return validateBudgetPolicyConfig(loadEmaGlobalConfig(configPath).budget); }
+      try { return validateBudgetPolicyConfig(loadLatestConfig().budget); }
       catch { return validateBudgetPolicyConfig(config.budget ?? DEFAULT_BUDGET_POLICY); }
     },
     getLedger(forActor) {
       try {
-        const latest = loadEmaGlobalConfig(configPath);
+        const latest = loadLatestConfig();
         const actor = latest.world.bindings?.bilibili || latest.world.qqbot?.defaultPersona ||
           listPersonas(latest.personasDir)[0]?.id;
         if (forActor !== undefined && actor !== forActor) return null;
@@ -124,18 +124,20 @@ async function boot({ dataRoot, configPath, entries, hostRoutes }: WorldBoot) {
     },
   });
   // A mounted adapter (e.g. Real) need not publish an HTTP route.
-  return Array.from(hub.registry, ([id, a]: [string, Adapter]) => ({
-    id, setup: !!a.setupStatus, binding: !!a.setDefaultPersona,
+  return new Map(Array.from(hub.registry, ([id, a]: [string, Adapter]) => [id, {
+    setup: !!a.setupStatus, binding: !!a.setDefaultPersona,
     enrich: !!a.ensureBatchFacesEnriched, upgrade: !!a.handleObserverWsUpgrade,
-  }));
+  }] as const));
 }
 
 const { dispose: closeRequests, ...requests } = worldRequests((req, owner) => {
-  if (owner) return adapter(owner)?.ownerRequest?.(req) ?? new Response(null, {status: 404});
+  if (owner === "actor") return personal.ownerRequest(req);
+  if (owner) return adapter(owner.world)?.ownerRequest?.(req) ?? new Response(null, {status: 404});
   return hub.router.app.fetch(req);
 });
 const host = connect<HostCalls>(process, {
   boot,
+  releaseActor: (persona, instance) => personal.releaseActor(persona, instance),
   ...requests,
   scene: (id, command) => hd0.request(id, command),
   inspect: id => adapter(id)?.setupStatus?.(),

@@ -129,8 +129,10 @@ for (const [expected,cases] of Object.entries({
     let grant=scenario==="no-grant"?null:{actor:id,pin,anytime:true};
     const present=["phone","both","expired-caption"].includes(scenario), local="我先回一条消息。";
     const speech=scenario==="phone"?"我想在家看电影。":"想和你去看看潮汐。";
-    const route=privateChannel(id,()=>grant,()=>profile,async (method,path,body)=>{
-      if (method==="GET") {
+    const route=privateChannel(id,()=>grant,()=>profile,async (path,init,owner)=>{
+      assert.equal(owner,undefined);
+      if (init.method==="GET") {
+        assert.equal(path,"/world/qqbot/status");
         checks++;
         if (scenario==="during-open" && checks===1 || scenario==="before-post" && checks===2) incoming();
         // A previously observed proof cannot outlive a change in the World
@@ -142,8 +144,9 @@ for (const [expected,cases] of Object.entries({
         return live;
       }
       posts++;
-      assert.equal(path,"actions/message.post");
-      assert.deepEqual(body,{channelId,content:speech,proactive:true});
+      assert.equal(path,"/world/qqbot/actions/message.post");
+      assert.equal(init.method,"POST");
+      assert.deepEqual(JSON.parse(init.body),{channelId,content:speech,proactive:true});
       if (scenario==="lost-ack") throw Error("dropped");
       if (scenario==="blocked") return {blocked:true,ok:false};
       if (scenario==="wrong-channel") return {...receipt,channelId:"other"};

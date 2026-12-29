@@ -18,6 +18,7 @@ import {
   inspectOrDecodeInboundAudio,
   loadEmaGlobalConfig,
   loadOrCreateCognitiveState,
+  readCognitiveState,
   updateEmaActivitiesPersonaSection,
   updateEmaSensesSection,
   validateInputXml,
@@ -371,6 +372,8 @@ describe("Track 4: Bidirectional SILK Voice, STT Sense, GroupContext XML & D0 ro
     expect(result.status).toBe("committed");
     expect(result.newSceneItem?.scope).toBeUndefined();
     expect(state.memoryIndex[0].setting).toContain(channel);
-    expect(fs.readFileSync(statePath, "utf8")).not.toContain(group);
+    const stored = readCognitiveState(statePath);
+    expect(stored?.memoryIndex[0].setting).toContain(channel);
+    expect(JSON.stringify(stored)).not.toContain(group);
   });
 });

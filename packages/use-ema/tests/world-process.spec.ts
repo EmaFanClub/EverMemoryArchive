@@ -44,15 +44,22 @@ it("hosts two adapters in one child; dispatch, stream cancellation and ACKs go t
       reply: { replyText: String(pid), handledByAgent: true }, media: { updatedInPlace: true },
     });
     expect(media).toHaveBeenCalledTimes(1);
-    const [message] = await world.adapters.get("qqbot")!.ensureBatchFacesEnriched!([{} as EmaInput]);
+    const [message] = (await world.enrich("qqbot", [{} as EmaInput]))!;
     expect(bind.mock.calls[0][0]).toBe((message.metadata!.recentGroupContext as object[])[0]);
     expect(await world.router.read("/world/qqbot/ack")).toBe(true);
     expect(posted).toHaveBeenCalledTimes(1);
     expect(release).toHaveBeenCalledTimes(1);
 
-    const web = world.adapters.get("web")!;
-    await web.setDefaultPersona!("example");
-    expect(await web.setupStatus!()).toMatchObject({defaultBinding: {personaId: "example"}});
+    expect(world.mounted.get("web")).toMatchObject({binding: true, setup: true, enrich: false});
+    expect(await world.enrich("web", [message])).toBeUndefined();
+    await world.bind("web", "example");
+    expect(await world.inspect("web")).toMatchObject({defaultBinding: {personaId: "example"}});
+    const request = () => new Request("http://world/world/personal/discoveries?owner=actor", {
+      method: "POST", headers: {owner: "actor"}, body: JSON.stringify({owner: "actor"}),
+    });
+    expect((await world.router.app.request(request())).status).toBe(405);
+    expect((await world.ownerRequest("actor", request())).status).toBe(404); // no authorized actor
+    await world.releaseActor("example", "not-open");
     const bytes = Uint8Array.of(0, 255, 196, 128, 10);
     const response = await world.router.app.request("/world/web/bytes", {method: "POST", body: bytes});
     expect(response.status).toBe(201);
@@ -82,8 +89,9 @@ it("rejects concurrent World boot and drops pending calls on an unexpected exit,
     ]);
     await other.start({ ...opts, entries: [entry("web")] }, {} as never);
     await expect(other.router.read("/world/web/exit")).rejects.toThrow(/disconnected/);
-    expect(other.adapters.size).toBe(0);
-    expect((await other.ownerRequest("web", new Request("http://localhost/"))).status).toBe(503);
+    expect(other.mounted.size).toBe(0);
+    await other.releaseActor("example", "not-open");
+    expect((await other.ownerRequest({ world: "web" }, new Request("http://localhost/"))).status).toBe(503);
     expect((await other.router.app.request("/world/web")).status).toBe(503);
   } finally { await Promise.all([world.dispose(), other.dispose()]); }
 });
@@ -120,8 +128,8 @@ it("uses the same WorldAccess for a paired Room and the owner's real adapter", a
     moduleUrl: new URL("../../ema-real-world/dist/index.js", import.meta.url).href };
   try {
     await world.start({ configPath, dataRoot: root.path, entries: [entry("qqbot"), real] }, {} as never);
-    expect([...world.adapters.keys()]).toEqual(["channel", "hd0", "qqbot", "real"]);
-    const owner = await world.ownerRequest("real", new Request("http://localhost/configure", {
+    expect([...world.mounted.keys()]).toEqual(["channel", "hd0", "qqbot", "real"]);
+    const owner = await world.ownerRequest({ world: "real" }, new Request("http://localhost/configure", {
       method: "POST", headers: {"x-ema-reality": "owner", "content-type": "application/json"},
       body: JSON.stringify({zone: "UTC", mode: "manual", condition: "snow", temperature: 4, humidity: 65}),
     }));

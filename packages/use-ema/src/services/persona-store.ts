@@ -13,7 +13,7 @@ import {
   toErrorMessage,
   warnNonFatal,
 } from "../shared.js";
-import { compileAndSyncPersonaDetails } from "./persona-sync.js";
+import { compileAndSyncPersonaDetails, readPersonaCognition } from "./persona-sync.js";
 
 export { patchCompanionSystemConfigYaml, syncCompanionWorldSkill } from "./persona-sync.js";
 
@@ -573,16 +573,18 @@ function readPersona(safeId: string, personaPath: string, personasDir?: string, 
   };
 }
 
+function requirePersona(personaId: string, personasDir: string, cfg?: EmaGlobalConfig) {
+  const details = getPersona(personaId, personasDir, cfg);
+  if (!details) throw new Error(`Persona '${personaId}' not found`);
+  return details;
+}
+
 export function compileAndSyncPersona(
   personaId: string,
   personasDir: string,
   cfg?: EmaGlobalConfig,
 ) {
-  const details = getPersona(personaId, personasDir, cfg);
-  if (!details) {
-    throw new Error(`Persona '${personaId}' not found`);
-  }
-  return compileAndSyncPersonaDetails(details, cfg);
+  return compileAndSyncPersonaDetails(requirePersona(personaId, personasDir, cfg), cfg);
 }
 
 export interface PersonaDraft {
@@ -778,10 +780,7 @@ export function updatePersonaProfile(
   if (!body.id) {
     throw new Error("Missing required 'id' parameter.");
   }
-  const details = getPersona(body.id, personasDir, cfg);
-  if (!details) {
-    throw new Error(`Persona '${body.id}' not found.`);
-  }
+  const details = requirePersona(body.id, personasDir, cfg);
   const { expected } = body;
   if ((expected?.owner !== undefined && expected.owner !== details.profile.owner) ||
       (expected?.displayName !== undefined && expected.displayName !== details.profile.displayName)) {
@@ -814,10 +813,12 @@ export function updatePersonaProfile(
     pToml.invariants = body.invariants;
   }
 
+  // Check the existing archive before changing either profile file; compile from the same snapshot.
+  const snapshot = cfg && readPersonaCognition(details.path, details.agentId);
   fs.writeFileSync(path.join(details.path, "package.json"), JSON.stringify(pkg, null, 2), "utf-8");
   fs.writeFileSync(path.join(details.path, "persona.toml"), stringifyToml(pToml), "utf-8");
 
-  const syncResult = compileAndSyncPersona(details.id, personasDir, cfg);
+  const syncResult = compileAndSyncPersonaDetails(requirePersona(details.id, personasDir, cfg), cfg, snapshot);
   return {
     success: true,
     persona: getPersona(details.id, personasDir, cfg),

@@ -386,10 +386,12 @@ export async function runCompactCliCommand(args: string[]): Promise<void> {
 
   const state = loadOrCreateCognitiveState({
     statePath,
+    archiveDbPath: archivePath,
     agentId,
     companionName: targetCharacter || agentId,
     protagonistName: protagonistCharacter,
   });
+  if (state.agentId !== agentId) throw Error("Cognitive state belongs to another actor");
 
   const compactor = new EmaMemoryCompactor({
     targetCharacter: state.personality.name,
@@ -449,8 +451,10 @@ export async function runDreamCliCommand(args: string[]): Promise<void> {
 
   const state = loadOrCreateCognitiveState({
     statePath,
+    archiveDbPath: archivePath,
     agentId,
   });
+  if (state.agentId !== agentId) throw Error("Cognitive state belongs to another actor");
 
   const dreamer = new EmaDreamEngine({
     targetCharacter: state.personality.name,

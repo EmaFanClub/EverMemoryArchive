@@ -20,6 +20,7 @@ export type { AccessPartition } from "./access-store.js";
 export * from "./channel.js";
 export * from "./router.js";
 export * from "./input-batcher.js";
+export { inboxModeFor, recordInboxReceipt } from "./inbox-store.js";
 export * from "./media-scratchpad.js";
 export * from "./worlds/sqlite-store.js";
 export * from "./worlds/party.js";

@@ -7,7 +7,7 @@ import { ownChild, type BoundRoom } from "./children.js";
 import type { RoomMotion } from "./services/room-turn.js";
 import { worldFetch } from "./world-http.js";
 import { connect, type Call, type Handlers } from "./fork-ipc.js";
-import type { HostCalls, SetupFacts, WorldBoot, WorldCalls } from "./world-ipc.js";
+import type { HostCalls, InstalledWorld, WorldBoot, WorldCalls, WorldOwner } from "./world-ipc.js";
 
 export type OpenScene = (
   home: string, saved: object | undefined, onFrame: (frame: object) => void, offline: () => void,
@@ -17,12 +17,7 @@ export type OpenScene = (
   close(): Promise<void>;
 }>;
 
-export type AdapterPort = {
-  setupStatus?: () => SetupFacts | undefined | Promise<SetupFacts | undefined>;
-  setDefaultPersona?: (id: string | null) => void | Promise<void>;
-  ensureBatchFacesEnriched?: (batch: readonly EmaInput[]) => Promise<EmaInput[]>;
-};
-export type WorldClient = Pick<WorldProcess, "router" | "adapters" | "access">;
+export type WorldClient = Pick<WorldProcess, "router" | "mounted" | "inspect" | "bind" | "enrich" | "access">;
 
 // Windows may emit only exit. A late second signal must not detach a replacement Room.
 function onOffline(child: ChildProcess, release: () => void) {
@@ -37,7 +32,8 @@ function onOffline(child: ChildProcess, release: () => void) {
 /** UseEma owns the child and the live Actor callbacks, never a second Hub or adapter. */
 export class WorldProcess {
   readonly router = new SimpleEmaRouter();
-  readonly adapters = new Map<string, AdapterPort>();
+  private worlds = new Map<string, InstalledWorld>();
+  get mounted(): ReadonlyMap<string, InstalledWorld> { return this.worlds; }
   readonly access = {
     list: () => this.call("listAccess"),
     decide: (...args: Parameters<WorldCalls["decide"]>) => this.call("decide", ...args),
@@ -45,15 +41,15 @@ export class WorldProcess {
   private process?: ReturnType<typeof ownChild>;
   private nextScene = 0;
   private readonly scenes = new Map<number, {onFrame(frame: object): void; offline(): void}>();
+  private readonly receipts = new Map<number, ContextHandle>();
   private call!: Call<WorldCalls>;
   private fetch!: ReturnType<typeof worldFetch>;
-  private upgrade = false;
 
   async start(options: Omit<WorldBoot, "hostRoutes">, companion: CompanionRuntime) {
     if (this.process) throw Error("World already started");
     const lease = this.process = ownChild(new URL("../dist/world-main.js", import.meta.url));
     const { child } = lease;
-    const receipts = new Map<number, ContextHandle>();
+    const { receipts } = this;
     const actions = new Map<number, ResponseAction>();
     let sequence = 0;
     const host = {
@@ -97,7 +93,7 @@ export class WorldProcess {
     } satisfies Handlers<HostCalls>;
     const call = this.call = connect<WorldCalls>(child, host);
     onOffline(child, () => {
-      this.adapters.clear();
+      this.worlds.clear();
       for (const id of this.scenes.keys()) host.physical(id, null);
       for (const ref of receipts.keys()) host.drop(ref, false);
       for (const ref of actions.keys()) host.finish(ref, false);
@@ -111,24 +107,28 @@ export class WorldProcess {
     const timeout = setTimeout(() => void lease.dispose(), 35000);
     try {
       const hostRoutes = this.router.listRoutes().map(r => ({ ...r, worldName: "UseEma" }));
-      const adapters = await call("boot", { ...options, hostRoutes });
+      const mounted = await call("boot", { ...options, hostRoutes });
       if (!child.connected) throw Error("World offline");
-      for (const { id, setup, binding, enrich, upgrade } of adapters) {
-        if (id === "qqbot") this.upgrade = upgrade;
-        this.adapters.set(id, {
-          setupStatus: setup ? () => call("inspect", id) : undefined,
-          setDefaultPersona: binding ? actor => call("bind", id, actor) : undefined,
-          ensureBatchFacesEnriched: enrich ? async input => {
-            const { batch, links } = await call("enrich", id, input);
-            for (const [line, ref] of links) receipts.get(ref)?.bind(line);
-            return batch;
-          } : undefined,
-        });
-      }
+      this.worlds = mounted;
     } catch (error) {
       await lease.dispose();
       throw error;
     } finally { clearTimeout(timeout); }
+  }
+
+  inspect(id: string) {
+    return this.worlds.get(id)?.setup ? this.call("inspect", id) : undefined;
+  }
+
+  bind(id: string, actor: string | null) {
+    return this.call("bind", id, actor);
+  }
+
+  async enrich(id: string, input: readonly EmaInput[]) {
+    if (!this.worlds.get(id)?.enrich) return;
+    const { batch, links } = await this.call("enrich", id, input);
+    for (const [line, ref] of links) this.receipts.get(ref)?.bind(line);
+    return batch;
   }
 
   /** The binding and storage location come only from the owner's archive.
@@ -178,13 +178,18 @@ export class WorldProcess {
     });
   }
 
-  ownerRequest(id: string, req: Request) {
-    return this.adapters.has(id) ? this.fetch(req, id) : Promise.resolve(new Response(null, { status: 503 }));
+  readonly releaseActor = async (persona: string, instance: string) => {
+    if (this.process?.child.connected) await this.call("releaseActor", persona, instance);
+  };
+
+  ownerRequest(owner: WorldOwner, req: Request) {
+    return this.process?.child.connected && (owner === "actor" || this.worlds.has(owner.world))
+      ? this.fetch(req, owner) : Promise.resolve(new Response(null, { status: 503 }));
   }
 
   handleUpgrade(req: IncomingMessage, socket: Socket, head: Buffer) {
     const child = this.process?.child;
-    if (!this.upgrade || !child?.connected || req.url?.split("?")[0] !== "/world/qqbot/observer/ws") return false;
+    if (!this.worlds.get("qqbot")?.upgrade || !child?.connected || req.url?.split("?")[0] !== "/world/qqbot/observer/ws") return false;
     socket.pause();
     try {
       child.send({ upgrade: { url: req.url, headers: req.headers, head } }, socket, error => {
