@@ -71,6 +71,8 @@
 
 ## 私聊回执与重试
 
+**草稿只留在当前页。** 本地房间的「换房间」会暂存[按伙伴分开的输入](../../packages/ema-world-room/workbenches/room/ui/app.mjs#L228)。未选伙伴时写的草稿可在第一次选人后接着写；若已写过给这位伙伴的草稿，优先恢复那一份。刷新、关页或进入配对实况都不会带入这些文字。只有提交后才涉及回执。
+
 [`privateTurn`](../../packages/use-ema/src/module.ts) 按角色、来源、项目和 `turnId` 区分请求。工坊 `/persona/chat` 带 `projectId` 和 `turnId` 时用 `webui:<项目>`，只查工坊消息。独立与配对 Room 都通过 `/persona/chat/receipt` 用 `studio:<项目>`，可恢复 `hd0:room` 或旧 `studio:chat` 的消息对。旧式无编号请求不写回执。
 
 [`turnReceipt`](../../packages/use-ema/src/services/turn-receipts.ts) 在 `actor.sqlite` 中只存键摘要、请求指纹、阶段和时间，不存正文，也不按年龄删除。同号重试不另建记录，指纹冲突不执行。
@@ -113,7 +115,7 @@
 | 数据 | 写入、保留与恢复 |
 | --- | --- |
 | `input-batcher.sqlite` | [`SimpleEmaInputBatcher`](../../packages/ema/src/input-batcher.ts) 按世界和消息号防重，[不同世界同号](../../packages/ema/tests/input-batcher.spec.ts#L10)各自独立。原消息还在排队且频道匹配时可补附件。清理只删创建逾一小时且已完成的记录 |
-| `access/grants.sqlite` | [`AccessStore`](../../packages/ema/src/access-store.ts) 按账号、项目、World、提供方和范围保存授权决定。[编号相同也不能覆盖另一项授权](../../packages/ema/src/access-store.ts#L51)。拒绝或撤回后须先[重置](../../packages/ema/src/world-access.ts#L229)才能重新授权。工坊另表保存[修改回执和已读进度](../../packages/use-ema/src/services/studio-receipts.ts#L53)、[私聊模型选择](../../packages/use-ema/src/routes/studio-model.ts#L45)，按配置、项目和账号隔离，不授予权限或改变项目默认模型 |
+| `access/grants.sqlite` | [`AccessStore`](../../packages/ema/src/access-store.ts) 按账号、项目、World、提供方和范围保存授权决定。[编号相同也不能覆盖另一项授权](../../packages/ema/src/access-store.ts#L51)。拒绝或撤回后须先[重置](../../packages/ema/src/world-access.ts#L229)才能重新授权。工坊另表保存[修改回执和已读进度](../../packages/use-ema/src/services/studio-receipts.ts#L55)、[私聊模型选择](../../packages/use-ema/src/routes/studio-model.ts#L45)，按配置、项目和账号隔离，不授予权限或改变项目默认模型 |
 | `channel-world.sqlite` | [`PenguinChannelWorld`](../../packages/ema/src/worlds/penguin-channel-world.ts) 保存[已见消息编号、频道和登记时间](../../packages/ema/src/worlds/penguin-channel-world.ts#L196)，丢失后可能重复处理。正文只在进程里[保留最近 200 条](../../packages/ema/src/worlds/penguin-channel-world.ts#L304) |
 | `qqbot-world.sqlite` | [`SqliteWorldStore`](../../packages/ema/src/worlds/sqlite-store.ts) 存消息、回复窗口、观察与每日额度。写入时清同频道过期窗口及超过 24 小时的观察记录，不按此期限删消息 |
 | `web-world.sqlite` | [Web 聊天室](world.md#世界与适配器)保留消息和事件。工坊与 Room 新私聊不再写副本；[旧索引仍可查](../../packages/ema-world-web/tests/web-world.spec.ts#L739)，升级不回收这部分空间。[`WebWorldStorage.deleteSession`](../../packages/ema-world-web/src/web-storage.ts) 只删会话，不删事件和索引 |
@@ -130,9 +132,9 @@
 
 | 位置 | 写入与边界 |
 | --- | --- |
-| Room 与工坊的 IndexedDB | Room 的 [`ema-rooms/installed`](../../packages/ema-world-room/workbenches/room/ui/library.mjs#L7) 保存房间和人物资源；工坊的 [`ema-portrait-v1/roles`](../../packages/use-ema/studio/portrait.ts#L98) 保存模型与纹理。开启本地拍照时，[照片和开关](../../scripts/expression/room/client/life-photos.mjs#L11)按浏览器来源和角色隔离，最多 24 张 |
+| Room 与工坊的 IndexedDB | Room 的 [`ema-rooms/installed`](../../packages/ema-world-room/workbenches/room/ui/library.mjs#L7) 按浏览器来源和项目保存导入的房间与外观副本，不复制内置示例；工坊的 [`ema-portrait-v1/roles`](../../packages/use-ema/studio/portrait.ts#L98) 保存模型与纹理。开启本地拍照时，[照片和开关](../../scripts/expression/room/client/life-photos.mjs#L11)按浏览器来源和角色隔离，最多 24 张 |
 | 浏览器本地存储 | 工坊在 [`sessionStorage`](../../packages/use-ema/studio/personas.ts#L94) 记当前选择，在 [`localStorage`](../../packages/use-ema/studio/teacher-session.ts#L69) 记 Teacher 会话号。Room 可在本机保存[语音开关](../../scripts/expression/room/client/voice-choice.mjs#L15)和[灯光、便笺等场景状态](../../scripts/expression/room/scene/home.mjs#L59)，不替代宿主检查点 |
-| Room [本地发件箱](../../scripts/expression/room/client/boot.mjs#L402) | 用 `localStorage` 或 `sessionStorage` 至多保留[两条已提交的文字、编号和时间](../../packages/ema/src/turn-delivery.ts#L57)，用于断线回查，不存草稿。只有确认未送达，才可在[提交后 15 分钟内](../../packages/ema/src/turn-delivery.ts#L43)补发原文，不延续现场许可 |
+| 配对房间[本地发件箱](../../scripts/expression/room/client/boot.mjs#L417) | 用 `localStorage` 或 `sessionStorage` 至多保留[两条已提交的文字、编号和时间](../../packages/ema/src/turn-delivery.ts#L57)，用于断线回查，不存草稿。只有确认未送达，才可在[提交后 15 分钟内](../../packages/ema/src/turn-delivery.ts#L43)补发原文，不延续现场许可 |
 | Windows `%LOCALAPPDATA%/EMA/` | [配对工具](../../packages/ema-world-room/tools/pair.mjs#L81)写 `Rooms/device.json`、`HD0-Visit/<访问 ID>/room.json.workbench` 与 `installed/` 场景和人物文件。连接地址由 `room.json` 提供 |
 
 ## 运行与退出

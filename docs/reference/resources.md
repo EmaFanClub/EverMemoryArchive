@@ -1,6 +1,6 @@
 # 资源与退出
 
-资源随持有它的组件释放。Room 退出只解除这次访问；暂停角色会关闭该角色的场景和存档写锁；插件卸载才同时停止所有托管角色和两个子进程。进程的启动依赖见[宿主与启动](boot.md)，磁盘上保留的记录见[存储与恢复](storage.md)。
+资源随持有它的组件释放。Room 退出只解除这次访问；[暂停自主活动](boot.md#工坊里的对话)会释放场景和存档写锁，角色仍能处理来信。**卸载插件不必先暂停伙伴。** 卸载按依赖顺序收尾，保留每位伙伴的启用设置，重新加载时[恢复已启用的角色](boot.md#penguin-装配顺序)。磁盘上保留的记录见[存储与恢复](storage.md)。
 
 ## 生命周期表
 
@@ -26,7 +26,7 @@
 
 ## 启动失败的边界
 
-**World 决定插件能否完成装配。** [宿主](../../packages/use-ema/src/world-client.ts#L98) 为启动握手设置 35 秒计时器。启动报错或到期会请求子进程停止。父端等待退出，[`setup`](../../packages/use-ema/src/index.ts#L374) 走统一清理路径并向 Penguin 报错，不在宿主内另建 Hub。
+**World 决定插件能否完成装配。** [宿主](../../packages/use-ema/src/world-client.ts#L98) 为启动握手设置 35 秒计时器。启动报错或到期会请求子进程停止。父端等待退出，[`setup`](../../packages/use-ema/src/index.ts#L375) 走统一清理路径并向 Penguin 报错，不在宿主内另建 Hub。
 
 子进程按适配器的装配进度移交清理责任：
 
@@ -46,12 +46,14 @@
 
 ## 插件卸载与等待范围
 
-[`UseEmaPlugin.setup` 登记的 `stop`](../../packages/use-ema/src/index.ts#L305) 在第一次等待前就通知 Room、World、角色和 Companion 同时停止。[`ActorHost.dispose`](../../packages/use-ema/src/services/actor-host.ts) 撤销工具登记，[释放各角色的记忆实例](../../packages/use-ema/src/services/actor-host.ts#L327)，等启停任务结束后停止其余角色。本地和模型检索都[取消未完成的工作](../../packages/use-ema/src/services/memory-reader.ts#L114)，已发出的模型请求还要等用量结算。即使一项清理失败，插件也等各项都收尾，再逆序释放房间绑定、账本和媒体暂存。
+**先交还场景，再关闭 World。** [插件的卸载回调](../../packages/use-ema/src/index.ts#L305)同时通知 Room、角色和 Companion 停止，保留与 World 的通信。角色等在途操作结束，仍要[通知 World 关闭场景](../../packages/use-ema/src/world-client.ts#L131)，最后[释放存档写锁](../../packages/ema/runtime/actor/service.mjs#L636)。
+
+[`ActorHost.dispose`](../../packages/use-ema/src/services/actor-host.ts) 撤销工具登记、[释放记忆实例](../../packages/use-ema/src/services/actor-host.ts#L327)，等启停任务结束后停止其余角色。检索会[取消未完成的工作](../../packages/use-ema/src/services/memory-reader.ts#L114)，已发出的模型请求仍要结算。即使某项清理失败，插件也会等三方收尾，再[关闭 World](../../packages/use-ema/src/index.ts#L308)，最后逆序释放房间绑定、账本、媒体暂存和其他注册，并报告错误。
 
 **子进程退出。** [`ownChild`](../../packages/use-ema/src/children.ts) [断开 IPC](../../packages/use-ema/src/children.ts#L33) 后等待子进程退出，5 秒未退出就发出 `SIGKILL`。即便父端异常消失，[World](../../packages/use-ema/src/world-main.ts#L179) 和 [Room](../../scripts/expression/room/start.mjs#L462) 也各自监听断开信号，进入清理时另设 3 秒的退出计时器。两者都不限制宿主中所有清理任务的总耗时。
 
 调用清理函数与等待清理完成是两件事：
 
-- Penguin Core `0.2.21` 的 `bootModules` 用 `drain` 同步调用已登记的清理函数，不等待返回的 Promise。[安装用例](../../e2e/use-ema.install.mjs#L161)则逐个等待，两者的返回时刻不同。
+- Penguin Core `0.2.21` 的 `bootModules` 用 `drain` 同步调用已登记的清理函数，不等待返回的 Promise。[离线安装检查](../../e2e/use-ema.install.mjs#L173)逐个等待清理完成，不能据此判断桌面宿主何时已退出。
 - [Companion](../../packages/use-ema/src/services/companion-runtime.ts#L380) 关闭收件入口，取消等待入场的任务和延迟提醒，[最多等 5 秒](../../packages/use-ema/src/services/companion-runtime.ts#L388)让[各角色正在处理的批次](../../packages/ema/src/input-batcher.ts#L748)结束，再关闭收件箱、投递和备忘存储。超时不代表消息未发出，重启按[收件箱里的记录](storage.md#世界与适配器)处理。
 - [记忆整理器](../../packages/ema/src/dreaming/micro-dream-coordinator.ts#L152) 清除待处理通知和定时器，已开始的整理任务没有统一的等待接口。

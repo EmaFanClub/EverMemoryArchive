@@ -24,7 +24,7 @@
 
 在配对房间点[「挪这本书」](../../scripts/expression/room/scene/rain-orbit.mjs#L175)→「放床头柜」，不必先来访，也不必有使用茶具的权限。住处核对[书架能否操作、书能否搬动、目的地有没有空位](../../packages/ema/src/worlds/hd0-view.ts#L122)，[实际放好](../../packages/ema/runtime/hd0/reading-habitat.mjs#L300)才算成功。怜后来发现[原处少了本书](../../packages/ema/runtime/tests/reading-attention.check.mjs#L206)，不能凭此判断谁把它拿去了哪里。
 
-**Room 私聊。** 附带现场时，[房间工具](../../packages/use-ema/src/services/room-turn.ts#L35)才列出本次能看的对象。怜若选择调灯，只有原页能按[本轮选定的操作](../../scripts/expression/room/server/access.ts#L47)请求一次。[独立前台房间](../../packages/ema-world-room/workbenches/room/ui/hd0-entry.mjs#L23)里的操作不改变后台住处。
+**Room 私聊。** 附带现场时，[房间工具](../../packages/use-ema/src/services/room-turn.ts#L35)才列出本次能看的对象。怜若选择调灯，只有原页能按[本轮选定的操作](../../scripts/expression/room/server/access.ts#L47)请求一次。[独立前台房间](../../packages/ema-world-room/workbenches/room/ui/hd0-entry.mjs#L33)里的操作不改变后台住处。
 
 工坊和 Room 私聊将 [`post`](#http:角色的对外发言) 的多段正文合成一句台词，[提交](actor.md#提交与回执)后由客户端决定是否朗读。同一次答复选定的身体动作不能再换，[视线](../../packages/use-ema/src/services/room-turn.ts#L101)可以更新。[分步交付](../../scripts/expression/room/server/studio.mjs#L218)时，动作可能先于台词出现。断线后[按原编号查回文字](storage.md#私聊回执与重试)，不重播动作或语音。
 

@@ -4,7 +4,7 @@
 
 ## 只看与来访
 
-[打开 Room](../../scripts/expression/room/client/page.ts#L47)时，你看得见怜，她还不知道你来了。看轨迹、开菜单、写草稿都不算来访。只读房间没有互动入口。
+[打开配对房间](../../scripts/expression/room/client/page.ts#L47)时，你看得见怜，她还不知道你来了。看轨迹、开菜单、写草稿都不算来访。只读房间没有互动入口。
 
 [配对房间](boot.md#打开与关闭房间)开放来访时，按 `C` →「实况与调试」→[「来访设置」](../../scripts/expression/room/client/visit.mjs#L17)，选好后点「开始来访」。走动、选座、用茶具或发送附带现场的私聊也能开始来访。[私聊附什么](../../scripts/expression/room/client/visit.mjs#L10)看发送前的提示：关闭「共享现场」只发文字，附一次现场也不代表持续共享。
 
@@ -20,9 +20,9 @@
 
 只开「允许主动搭话」，怜可以先开口，却[得不到你的位置和活动说明](../../packages/ema/src/worlds/room-actor.ts#L87)。开了「允许主动动作」，还要看她当下能做什么。她[手里拿着书](../../packages/ema/src/worlds/hd0-actions.ts#L51)，可以点头，不能直接挥手。
 
-**愿意聊天，不等于愿意被碰。** 没有接触许可，[房间服务会拦下拥抱](../../scripts/expression/room/server/access.ts#L97)。在私聊里提交「放开我」，[原页立即叫停](../../scripts/expression/room/client/boot.mjs#L617)并阻止再次接触，不等消息送达。附带现场说[「可以靠近了」](../../scripts/expression/room/scene/affection.mjs#L164)只解除暂停。
+**愿意聊天，不等于愿意被碰。** 没有接触许可，[房间服务会拦下拥抱](../../scripts/expression/room/server/access.ts#L97)。在私聊里提交「放开我」，[原页立即叫停](../../scripts/expression/room/client/boot.mjs#L633)并阻止再次接触，不等消息送达。附带现场说[「可以靠近了」](../../scripts/expression/room/scene/affection.mjs#L164)只解除暂停。
 
-[原页分别核对](../../packages/ema/src/worlds/room.ts#L58)你是否一直愿意听、是否一直允许这项动作。你在近旁换了座，刚才的见闻和要说的话可以保留，原位的动作却不能跟过来。勾选「暂时忙」或在打开的输入框里留着[草稿](../../scripts/expression/room/client/boot.mjs#L90)，主动搭话和动作都暂停，共享照常。重新允许后，先前被拦下的回应不会补演。
+[原页分别核对](../../packages/ema/src/worlds/room.ts#L58)你是否一直愿意听、是否一直允许这项动作。你在近旁换了座，刚才的见闻和要说的话可以保留，原位的动作却不能跟过来。勾选「暂时忙」或在打开的输入框里留着[草稿](../../scripts/expression/room/client/boot.mjs#L91)，主动搭话和动作都暂停，共享照常。重新允许后，先前被拦下的回应不会补演。
 
 在输入框外按 `E` [叫她一声](../../scripts/expression/room/client/page.ts#L194)，不必来访。怜对[最新这一声](../../packages/ema/src/worlds/room.ts#L70)至多答一句，也可以不答。呼唤不解除忙碌，也不代表你愿意让她继续搭话。
 

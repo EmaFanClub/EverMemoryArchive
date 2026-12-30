@@ -8,7 +8,9 @@
 
 管理员在 Penguin 桌面端打开「插件市场 → 导入插件 → 链接」，粘贴[安装说明](../../packages/use-ema/README.md)里的 HTTPS 地址并安装。这一路径需要宿主能联网并找到 npm，不是把下载的 `.tgz` 作为 ZIP 上传。进入插件详情，在默认项目的默认 Agent 上点「更新」；尚未安装则选「安装到 Agent」。如提示重启，重启后从原来的 **EMA Studio** 入口进入。
 
-默认 Agent 应同时列出[工作台和两项技能](../../packages/use-ema/ifaces.json#L396)：`ema`、`ema-world` 和新增的 `ema-teacher`。只更新插件库，Agent 仍可能使用旧界面。工坊会在给 Ema 发消息时[检查技能和管理命令](../../packages/use-ema/studio/teacher-session.ts#L75)。
+默认 Agent 应同时列出[工作台和两项技能](../../packages/use-ema/ifaces.json#L396)：`ema`、`ema-world` 和 `ema-teacher`。只更新插件库，Agent 仍可能使用旧界面。核对 Agent 实际加载的[工作台版本](../../packages/use-ema/workbenches/ema/package.json#L6)（`penguin.version`），不要只看外层插件号。工坊会在给 Ema 发消息时[检查技能和管理命令](../../packages/use-ema/studio/teacher-session.ts#L75)。
+
+**离线验收用同一份临时存档加载两次插件。** [首次创建](../../e2e/use-ema.install.mjs#L110)时暂停自主活动。重新加载后重交创建请求，普通用户被拒，管理员[取回原结果](../../e2e/use-ema.install.mjs#L152)，伙伴仍暂停，对话和预算保留。[检查构建目录](../../packages/use-ema/README.md)不需要重新打包。检查时模拟宿主登记和模型，不能替代在桌面上打开更新后的工作台。
 
 ## 升级配对房间
 
@@ -26,7 +28,7 @@
 
 ## 从独立运行时迁移
 
-Penguin 宿主内的 [`ActorHost`](../../packages/use-ema/src/services/actor-host.ts) 接管角色启停，不再加载 Life。[打开伙伴管理](../../packages/use-ema/src/services/companion-settings.ts#L111)或用 `penguin ema setup actor <id>` 查询，都不会接管旧档。已发布但从未托管的伙伴，只有在[没有旧运行档和旧授权](../../packages/use-ema/src/services/actor-host.ts#L170)时，管理员才能在[工坊](boot.md#工坊里的对话)点「启动」首次开通。
+Penguin 宿主内的 [`ActorHost`](../../packages/use-ema/src/services/actor-host.ts) 接管角色启停，不再加载 Life。[查看自主活动](../../packages/use-ema/src/services/companion-settings.ts#L111)或用 `penguin ema setup actor <id>` 查询，都不会接管旧档。已发布但从未托管的伙伴，只有在[没有旧运行档和旧授权](../../packages/use-ema/src/services/actor-host.ts#L170)时，管理员才能在[工坊](boot.md#工坊里的对话)点「启动」首次开通。
 
 - **本地存档。** 新实例使用 `actors/`。已绑定的旧实例可能[沿用原目录](storage.md#旧档和开发输出)，因为授权绑定了绝对路径。[`ActorRuntime.restore`](../../packages/ema/runtime/actor/service.mjs) 可从旧检查点接续未过期的牵挂。中断的设备操作按[提交阶段](storage.md#世界与适配器)恢复，不补发旧草稿。
 - **自主活动。** 宿主只让[已登记且启用的角色](../../packages/use-ema/src/services/actor-host.ts#L251)恢复运行。旧档中因单次费用高于预估而留下的 `prevent` 不代表用户暂停。[恢复时沿用角色自己的观察时间和账本](../../packages/ema/runtime/tests/lifecycle.check.mjs#L56)，余额不足仍要等到续额；不重放上一次请求。
@@ -39,7 +41,7 @@ Penguin 宿主内的 [`ActorHost`](../../packages/use-ema/src/services/actor-hos
 
 1. 在源码根目录用 Node 24 运行 `node --import ./packages/ema/runtime/tests/resolve.mjs packages/use-ema/scripts/adopt-resident.mjs check <服务名> <角色ID>`。服务名不带 `.service`。检查只读；正在读网络章节时，显式附加 `--check-current-chapter` 才会按原阅读规则重开原章，核对版本和光标。
 2. 确认没有在途投递或来信、角色模型和计价可用，停止旧服务。将同一命令的 `check` 换成 `adopt`。登记工具取得原存档的独占写锁，在原角色目录登记实例，写入指向原服务目录的 `owner.json`，将已有外联授权绑定到该实例，给检查点补上原授权的来源标识。登记完成后角色仍暂停。
-3. 以 `verify` 核对实例、存档和授权。加载配套插件，确认角色处于暂停状态，再从 Studio 的「伙伴管理」点「启动」，或用 `penguin ema setup actor <角色ID> --resume --confirm`。保留 `current/life` 下的身份与书库清单和原 `state` 目录，不能让新旧进程同时运行。
+3. 以 `verify` 核对实例、存档和授权。加载配套插件，确认角色处于暂停状态，再从 Studio 的「查看 → 自主活动」点「启动」，或用 `penguin ema setup actor <角色ID> --resume --confirm`。保留 `current/life` 下的身份与书库清单和原 `state` 目录，不能让新旧进程同时运行。
 4. 核实新宿主持有原写锁，Room 能显示实况，再核对书的版本、页、行和行内进度。仅在旧检查点没有书签时，才[读入旧 `reader/marks.json`](../../packages/ema/runtime/hd0/scene.mjs#L80)。[原章不可用或已换版](../../packages/ema/runtime/hd0/scene.mjs#L91)时保留原位，不能据此认定已经续读。确认原章已打开后再取消旧服务的自动启动。
 
 无法核对原书、路径或授权时不切换。新宿主已经写入进度后，不要直接重启旧服务。

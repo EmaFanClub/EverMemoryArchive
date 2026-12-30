@@ -6,24 +6,25 @@ doesn't require a headset or implement WebXR.
 
 ## Open a room
 
-1. Install the plugin. Use HTTPS or localhost for browser file checks. Select
-   **打开房间** and choose a .ema-room and an .ema-avatar together, or drop
-   both on the title screen. If you pick just a room, select its EMA appearance
-   next in **角色外观**. Choose **进入房间** to launch.
-2. In **角色外观**, the player (**我**) uses an independent instance of
-   the EMA appearance by default. You can choose a different .ema-avatar
-   there. Use **完成** to save or **返回** (Esc) to cancel changes.
-3. **工坊对话** lets you choose an existing EMA in the signed-in project
-   for text chat. By default only explicitly submitted text, selected ID
-   and project are sent. The optional checkbox also shares seat/activity and
-   available local actions at send time. An asset cannot select an identity.
-   An action must be on that turn's menu, still be possible on reply, and
-   pass the original invitation/confirmation checks.
-4. WASD moves, Enter opens chat. **换房间** releases the renderer and texture
-   URLs. A verified set of assets is copied to IndexedDB in one transaction,
-   scoped to the current Penguin origin and project. Reopening restores it.
-   Use **移除本机资源** on the menu to remove the copy. Chat and action
-   permissions are separate from appearance files.
+1. On an unpaired device, choose **体验示例房间**. Walk around with WASD.
+   The built-in room and **星猫** appearance need no imports or existing companion.
+   An appearance changes what you see. It does not choose who hears you.
+2. To chat, select **只看房间 · 选择对话伙伴** inside the room. Choose a
+   companion and click **完成**. If the list is empty, [create a companion
+   in Studio](../use-ema/README.md#first-run-in-penguin), then **重新加载**.
+   Only the text you send is shared by default. **场景互动** also shares your
+   position, activity and available actions for that message.
+3. Press Enter to write. **回看** shows recent conversation from this visit only.
+   **换房间** returns to the title screen. Reopen a local room in the same tab
+   and press Enter to continue a draft for the same companion. Drafts never
+   send automatically. Reloading clears them.
+
+**Bring your own assets.** Use HTTPS or localhost for file checks. Select
+**从本机导入** or drop a `.ema-room`, a `.ema-avatar` or both on the title screen.
+Empty slots use built-in assets. In **角色外观**, **我** defaults to a separate
+instance of the same appearance. Choose a different avatar and click **完成**
+to change it. On entry, verified imports are saved together in IndexedDB for
+this Penguin origin and project. **移除本机资源** removes only those copies.
 
 ## Live rooms on Penguin Desktop
 
@@ -31,8 +32,8 @@ When this device has a paired home for this project, opening the workbench
 asks UseEma to start or reuse its Room child. Room displays the paired
 resident; it has no Actor, attention scheduler or memory of its own. **换房间** returns to
 the title screen; **回家** reconnects. A failed live connection does not
-launch a simulated resident. Other rooms opened from files are independent
-foreground scenes. Their starting pose is not a report from a life service.
+launch a simulated resident. The example and imported rooms are local scenes.
+Their starting pose and objects are independent of the resident’s actual home.
 
 **Watching is not a visit.** In a visit-enabled room, press **C** →
 **实况与调试** → **来访设置** to choose what to share and whether to allow unsolicited

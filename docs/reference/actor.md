@@ -111,7 +111,7 @@
 **私聊断线。** [`privateTurn`](../../packages/use-ema/src/module.ts) 按[角色、项目、来源和回合编号](storage.md#私聊回执与重试)查回已提交的答复。重发时核对去掉首尾空白的正文。换正文会[报冲突](../../packages/use-ema/src/services/turn-receipts.ts#L39)；只改附件字段仍取原答复，不会重新看图。只有认领记录时不自动重做，旧式无编号请求不保证防重。
 
 - **工坊。** 点击「核对并重试上条」，[`submit`](../../packages/use-ema/studio/chat.ts) 沿用原编号和原请求，不重跑已提交的任务或朗读。直接再发会开启新一轮。
-- **配对房间。** 同一页面已收到动作，随后却[查不到该编号](../../scripts/expression/room/client/boot.mjs#L409)，就按结果不明处理，不再补发来信。
+- **配对房间。** 同一页面已收到动作，随后却[查不到该编号](../../scripts/expression/room/client/boot.mjs#L425)，就按结果不明处理，不再补发来信。
 - **独立前台。** 无论是否共享现场，页面仍活跃时只核对[当前这次交谈的编号](../../packages/ema-world-room/workbenches/room/ui/bridge.mjs#L49)。查回的结果只含文字，查不到也不重发。
 
 Room 客户端 [`deliverTurn`](../../packages/ema/src/turn-delivery.ts) 以成功、编号匹配且 `say` 为字符串的回执确认答复。空串表示沉默。她只选了点头时，[前台 Room](../../packages/ema-world-room/tests/packages.test.mjs#L57) 只显示点头，不把动作念出来。先有动作、随后任务失败，仍不能把缺失的台词算作沉默。
