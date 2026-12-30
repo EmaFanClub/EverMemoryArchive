@@ -6,14 +6,14 @@
 
 **EMA Studio 和 EMA 房间各有一个插件包。** Penguin 应用中心按机器、Agent 和工作台列出入口。管理员可能同时看到本机和远端的两组图标，远端图标下方标有机器名。每个入口对应一个工作台，不是一份角色存档。
 
-| 入口 | 插件包与职责 | v0.2.0 发布包里的工作台 | 本仓源码工作台 |
+| 入口 | 插件包与职责 | v0.2.0 工作台 | v0.2.1 源码对应的工作台 |
 | --- | --- | --- | --- |
-| EMA 伴侣工坊（Studio） | [`@penguinharness/use-ema`](../../packages/use-ema/src/index.ts#L230) 提供 `ema`，用于创建、管理和私聊 | `2026.12.28.7` | [Studio 2026.12.30.2](../../packages/use-ema/workbenches/ema/package.json#L6) |
-| EMA 房间（Room） | [`@penguinharness/ema-world-room`](../../packages/ema-world-room/src/index.ts#L48) 提供 `room`，用于逛场景和访问伙伴住所 | `2026.12.20.22` | [Room 2026.12.30.2](../../packages/ema-world-room/workbenches/room/package.json#L6) |
+| EMA 伴侣工坊（Studio） | [`@penguinharness/use-ema`](../../packages/use-ema/src/index.ts#L230) 提供 `ema`，用于创建、管理和私聊 | `2026.12.28.7` | [Studio 2026.12.30.4](../../packages/use-ema/workbenches/ema/package.json#L6) |
+| EMA 房间（Room） | [`@penguinharness/ema-world-room`](../../packages/ema-world-room/src/index.ts#L48) 提供 `room`，用于逛场景和访问伙伴住所 | `2026.12.20.22` | [Room 2026.12.30.3](../../packages/ema-world-room/workbenches/room/package.json#L6) |
 
 从 0.1.2 升级前，先看[旧会话与回执](migration.md#旧会话与回执)，停止共用存档的旧进程。`use-ema` 与已安装的 World 适配器要一起更新。
 
-**先装入插件库，再启用工作台。** Penguin 插件索引中的两个 `0.2.0` 条目分别指向 EMA 的 [GitHub Release 归档](../../scripts/release.mjs#L222)。也可按[安装说明](../../packages/use-ema/README.md)在「插件市场 → 导入插件 → 链接」粘贴对应的 HTTPS 地址。链接安装需要宿主联网并找到 npm，不能把 `.tgz` 当 ZIP 上传。
+**先装入插件库，再启用工作台。** 从 Penguin 插件市场选择对应版本，或按[安装说明](../../packages/use-ema/README.md)把 [GitHub Release 归档](../../scripts/release.mjs#L222)中对应插件的 `.tgz` 下载链接粘贴到「插件市场 → 导入插件 → 链接」。链接安装需要宿主联网并找到 npm，不能把 `.tgz` 当 ZIP 上传。
 
 1. **插件库**保存供宿主加载的程序包。标准安装位置是 Penguin 数据根下的 `plugins/node_modules/@penguinharness/`，两个包各有自己的目录。
 2. **Agent** 持有实际启用的工作台。在插件详情点[「安装到 Agent」](../../e2e/use-ema.e2e.test.ts#L130)或「更新」。默认项目、默认 Agent 的工作台在 `projects/default_project/agents/default_agent/agent_state/workbenches/` 下的 `ema/` 和 `room/`。
@@ -22,23 +22,23 @@
 
 **角色、对话和世界进度留在伙伴所在机器的 [EMA 数据目录](storage.md#根目录与归属)。** 本机打开[配对住所](boot.md#打开与关闭房间)时沿用设备的房间与外观配置。配有 Snow 时，Snow 是来访的「我」。
 
-**[跨机私聊](boot.md#工坊里的对话)需要本机源码版 Studio，[去伙伴家](boot.md#打开与关闭房间)还需要本机源码版 Room。** Penguin 需提供[项目机器目录](../../packages/use-ema/studio/remote-personas.ts#L16)、授权代理、应用导航和本版插件装配所需的 [`listToolCalls`](../../packages/use-ema/src/index.ts#L67) 等接口。先在默认项目中连接伙伴所在机器。若原机已有提供名单和私聊的 EMA 服务，无须为此更新原机工作台或迁移角色。
+**只想[跨机私聊](boot.md#工坊里的对话)，原机已有名单和私聊服务时只需更新本机 Studio。** 在默认项目中连接伙伴所在机器，不必迁移角色。Penguin 需提供[项目机器目录](../../packages/use-ema/studio/remote-personas.ts#L44)、授权代理、应用导航和本版插件装配所需的 [`listToolCalls`](../../packages/use-ema/src/index.ts#L67) 等接口。[去伙伴家](boot.md#打开与关闭房间)还需要本机 Room 和双方匹配的来访程序。
 
 **离线验收用同一份临时存档加载两次插件。** [首次创建](../../e2e/use-ema.install.mjs#L110)时暂停自主活动。重新加载后重交创建请求，普通用户被拒，管理员[取回原结果](../../e2e/use-ema.install.mjs#L152)，伙伴仍暂停，对话和预算保留。[检查构建目录](../../packages/use-ema/README.md)不需要重新打包。检查时模拟宿主登记和模型，不能替代在桌面上打开更新后的工作台。
 
 ## 升级配对房间
 
-**能看实况不代表能互动。** 先确认[配对目标](boot.md#打开与关闭房间)，再更新 Room 启动入口。已经打开的旧页不能接收新连接的回应。升级完成后从工坊重新打开，不搬运旧页的来访状态、许可或在途动作。
+**远端住所从 `book-v1` 升到 [`room-v2`](../../packages/ema/src/worlds/room-wire.ts#L6)，要一起更新来访设备和伙伴所在的原机。** 更新工作台不会替换配对程序。先核对[配对目标](boot.md#打开与关闭房间)，结束旧来访，更新两端后再从 Studio 进入。
 
-- **本机角色。** 配套更新本机 Room 与 `use-ema`，保留 `--host @actor`。页面互动和只读投影在[宿主 IPC](../../packages/use-ema/src/world-client.ts#L147)上分别传递，不走远端协议。
-- **远端角色。** 一起更新本机 Room、原主机配对服务和远端 `use-ema`。`--watch` 和 `--watch --monitor` 只订阅实况。呼唤、移书和使用茶具走同一条互动连接，必须收到 [`room-v2`](../../packages/ema/src/worlds/room-wire.ts#L6) 才能[传递现场事件](../../scripts/expression/room/server/contact.mjs#L50)。版本不符就中止。
-- **已有配对。** 按[配对说明](../../packages/ema-world-room/README.md)用 `--update-launcher` 更新入口，重新列明资源路径和[可选功能](../../packages/ema-world-room/tools/pair.mjs#L91)。
+- **已有配对的来访设备。** 对已固定入口的 `penguin-v1` 配对，按[配对说明](../../packages/ema-world-room/README.md)在原来访目录下构建新程序，用 `--update-launcher` [只替换入口路径和摘要](../../packages/ema-world-room/tools/pair.mjs#L98)。沿用原项目、伙伴、主机、授权、房间和外观，不重做配对。
+- **远端原机。** 更新 `use-ema` 和[带依赖构建](../../packages/use-ema/tests/resident-room.spec.ts#L95)的 `current/life/owner.mjs`，不能只复制同名源文件。[已登记的伙伴](migration.md#从独立运行时迁移)保留原实例和存档。
+- **本机角色。** 配套更新本机 Room、来访程序和 `use-ema`，保留 `--host @actor`。实况和互动走[宿主 IPC](../../packages/use-ema/src/world-client.ts#L147)，不走远端协议。
 
 **工作台和来访程序分别更新。** 旧来访程序（如 `9bba0582`）启用 `notice-visit` 后，连续看实况约六秒就可能通知伙伴你来了。只想旁观时，先核对配对指向的来访程序，再按本版的[来访规则](perception.md#只看与来访)打开。
 
 **让她看见和允许动手，分开授权。** 在配对工坊里，`notice-visit` 开启[来访](perception.md#只看与来访)，加上 `world-attention` 就能让访客选择分享近旁活动。使用灯和茶具另开 `world-actions`，移书只看可用的书架。`share-life` 允许隔得较远时也分享同室活动，`share-sky` 允许近旁分享天气。两者都需要 `world-attention`；天气另需 `real-world`。
 
-**远端安装要单独核对。** `current/life/owner.mjs` 是[带依赖构建的入口](../../packages/use-ema/tests/resident-room.spec.ts#L95)，不能只复制同名源文件。原主机在传递事件时[复核住客身份、安装位置和私有连接](../../packages/ema/runtime/actor/owner.mjs#L79)。
+**能看实况不代表能互动。** 原机的 `--watch` 和 `--watch --monitor` 只订阅实况。呼唤、移书和使用茶具走[单独的互动连接](../../packages/ema/runtime/actor/owner.mjs#L73) `--encounter`，收到 [`room-v2` 确认](../../scripts/expression/room/server/contact.mjs#L50)后才能传递现场事件。版本不符就中止。
 
 在仓库根目录运行 `node node_modules/vitest/vitest.mjs run --no-cache packages/use-ema/tests/resident-room.spec.ts`，可在[临时目录](../../packages/use-ema/tests/resident-room.spec.ts#L82)核对入口与本地宿主的通信。这不会更新远端入口，也不能证明实际部署的版本已经匹配。
 
@@ -49,7 +49,9 @@ Penguin 宿主内的 [`ActorHost`](../../packages/use-ema/src/services/actor-hos
 - **本地存档。** 新实例使用 `actors/`。已绑定的旧实例可能[沿用原目录](storage.md#旧档和开发输出)，因为授权绑定了绝对路径。[`ActorRuntime.restore`](../../packages/ema/runtime/actor/service.mjs) 可从旧检查点接续未过期的牵挂。中断的设备操作按[提交阶段](storage.md#世界与适配器)恢复，不补发旧草稿。
 - **自主活动。** 宿主只让[已登记且启用的角色](../../packages/use-ema/src/services/actor-host.ts#L251)恢复运行。旧档中因单次费用高于预估而留下的 `prevent` 不代表用户暂停。[恢复时沿用角色自己的观察时间和账本](../../packages/ema/runtime/tests/lifecycle.check.mjs#L56)，余额不足仍要等到续额；不重放上一次请求。
 
-**先停旧写入者，再接管整个 `state/`。** 旧版的 `writer.sqlite` 可能是空文件。[首次提交](../../packages/ema/src/archive-writer.ts#L106)前，未建表的旧档可从 `resume.json` 恢复。切换后须保留数据库及配套事务日志；[已建表却缺少记录](../../packages/ema/src/archive-writer.ts#L55)或库损坏时停写核查。不要删库、清空或只复制旧 JSON。清空后的库可能无法与未迁入的旧档区分。
+**已在 Penguin 登记的伙伴不要再次登记。** 更新原机程序前停止旧写入者，保留[原角色目录、实例、`owner.json` 和授权](../../packages/use-ema/src/services/actor-host.ts#L101)，连同书库和整个 `state/` 原地接续。已暂停的伙伴仍暂停。
+
+旧版 `writer.sqlite` 可能只作写锁，未建表时从 `resume.json` 恢复。[首次提交](../../packages/ema/src/archive-writer.ts#L106)后，世界和角色进度以库中的 `checkpoint` 为准。保留数据库及事务日志，不要用旧 JSON 回退或直接降级。[已建表却缺少记录](../../packages/ema/src/archive-writer.ts#L55)或库损坏时停写核查。
 
 ### 登记已有的独立常驻角色
 

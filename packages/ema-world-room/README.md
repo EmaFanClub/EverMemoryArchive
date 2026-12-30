@@ -28,8 +28,8 @@ this Penguin origin and project. **移除本机资源** removes only those copie
 
 ## Live rooms on Penguin Desktop
 
-In the [source build](../../docs/reference/migration.md#升级工坊), an administrator
-with project access can select **进入房间** in a companion’s Studio chat.
+With the [updated Studio and Room workbenches](../../docs/reference/migration.md#升级工坊),
+an administrator with project access can select **进入房间** in a companion’s Studio chat.
 The local **EMA 房间** checks the project, resident and host against this device’s
 pairing before it opens. For a remote resident, connect the machine in Penguin
 first. Its active SSH alias must match the pairing. A mismatch leaves you in the
@@ -80,10 +80,11 @@ The Room uses the pinned actor over IPC, never SSH. It opens with an empty shelf
 not the remote library or rehearsal books. Remote-only voice, history, trajectory
 and QQ screen access are not part of this binding.
 
-Update the installed Room entry and UseEma together. An existing SSH
-pairing also needs the matching remote pairing service and host. Remote
-interaction requires `room-v2`; a working read-only projection does
-not establish compatibility. Reopen the workbench after the update.
+For an SSH home moving from `book-v1` to `room-v2`, update the visitor
+program on this device and both UseEma and the bundled `current/life/owner.mjs`
+on the original host. Updating the two workbenches alone does not change the
+[paired programs](../../docs/reference/migration.md#升级配对房间). A working live
+view only verifies viewing. Local `@actor` homes use IPC instead.
 
 Check the installed visitor program separately. Older builds such as
 `9bba0582` with `notice-visit` can announce a visit after about six seconds
@@ -92,15 +93,18 @@ of viewing the live scene. In this source package,
 SHA-256 hashes of its server modules `identity.mjs` and `resident.mjs`. It does
 not open a room, check connectivity or verify the client’s visit behavior.
 
-For an already paired device (including a legacy launcher), replace **only**
-the launch record after installing a new release:
+To update an existing `penguin-v1` pairing, build the new ENTRY in a fresh
+directory under the **same** visit’s `room-code/`. Then run:
 
 ```sh
-node tools/pair.mjs --project PROJECT --visit VISIT --actor ACTOR --update-launcher --launcher ENTRY --host HOST
+node tools/pair.mjs --project PROJECT --actor ACTOR --update-launcher --launcher ENTRY
 ```
 
-Include the owner's optional `--assets DIR` and comma-separated `--features`
-on every update. **Sharing and changing the home are separate permissions.**
+Only the entry path and digest change. The host, permissions, installed packs
+and visitor appearance stay in place. Do not repeat the original options or
+pair again. Reopen the workbench after updating both ends.
+
+**Sharing and changing the home are separate permissions.**
 For example, `--features notice-visit,world-attention` lets visitors share
 nearby activity without giving them control of a lamp or a cup of tea.
 `world-attention` requires `notice-visit`. Use `world-actions` for household

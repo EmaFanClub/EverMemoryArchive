@@ -63,7 +63,7 @@
 
 [`runForeground`](../../packages/use-ema/src/services/actor-runner.ts) 返回后，由发起方[提交会话进度](../../packages/use-ema/src/services/actor-runner.ts#L243)。[事件流里看似成功的工具输出](../../packages/use-ema/tests/actor-observation.spec.ts#L1631)不能替代原频道的回执。
 
-**同一轮只取一次经历。** 默认记忆和本地检索按[本轮的身份、空间、来源和时刻](../../packages/ema/src/cognition/actor-turn.ts#L91)取用已经入档的行动结果。后续步骤可以[再看当前现场](../../packages/ema/runtime/actor/service.mjs#L362)，调整篇幅时仍沿用[同一批回执](../../packages/ema/src/cognition/continuous-memory.ts#L69)。任务只提交一次，[各步结果](world.md#行动与回执)由执行方分别确认。
+**同一轮只取一次经历。** 默认记忆和本地检索按[本轮的身份、空间、来源和时刻](../../packages/ema/src/cognition/actor-turn.ts#L91)取用已经入档的行动结果。后续步骤可以[再看当前现场](../../packages/ema/runtime/actor/service.mjs#L363)，调整篇幅时仍沿用[同一批回执](../../packages/ema/src/cognition/continuous-memory.ts#L69)。任务只提交一次，[各步结果](world.md#行动与回执)由执行方分别确认。
 
 ## 游标与传输
 

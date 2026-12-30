@@ -20,7 +20,7 @@
 | 模型会话句柄 | [`runActorSession`](../../packages/ema/src/cognition/actor-session.ts) 根据当前绑定决定复用或替换 | 更换本地句柄不删除角色日志，也不向模型服务发送删除历史的请求 |
 | 预算账本 | 宿主和 World 分别按数据库路径[缓存账本](../../packages/use-ema/src/services/budget-ledger.ts#L23)，角色实例改变时更换 | 各进程卸载时关闭缓存。迟到的整理用量[先核对原角色实例](../../packages/use-ema/src/services/budget-ledger.ts#L22)，临时打开的账本随用随关 |
 
-**只看实况不会打扰怜。** 你看见床边的手机从「打开中」变成「使用中」，或「已发送」提示消失，都是[房间在更新画面](../../packages/ema/src/worlds/room-watch.ts#L38)。[开始或停止观看](../../packages/ema/src/worlds/room-watch.ts#L59)也不会让她多想一次、翻查回忆或改变下次观察的时间。设备真正空出来会影响她能做什么，即使没人看也要[按时处理](../../packages/ema/runtime/actor/service.mjs#L520)。她是否已醒，仍看[住处的回执](world.md#行动与回执)。
+**只看实况不会打扰怜。** 你看见床边的手机从「打开中」变成「使用中」，或「已发送」提示消失，都是[房间在更新画面](../../packages/ema/src/worlds/room-watch.ts#L38)。[开始或停止观看](../../packages/ema/src/worlds/room-watch.ts#L59)也不会让她多想一次、翻查回忆或改变下次观察的时间。设备真正空出来会影响她能做什么，即使没人看也要[按时处理](../../packages/ema/runtime/actor/service.mjs#L521)。她是否已醒，仍看[住处的回执](world.md#行动与回执)。
 
 **Room 的空闲期。** 本地角色的 Room 每 15 秒检查一次。[还有页面连着](../../scripts/expression/room/start.mjs#L481)时，哪怕一直只看也不会因空闲退出。没有活跃或正在建立的连接，距最后一次有效请求（含[成功取票](../../scripts/expression/room/start.mjs#L242)）超过 155 秒就[退出子进程](../../scripts/expression/room/start.mjs#L482)，下次再开。已有远程配对可[保留本机监听](../../scripts/expression/room/start.mjs#L483)，不因此延长远端的实况订阅。
 
@@ -46,7 +46,7 @@
 
 ## 插件卸载与等待范围
 
-**先交还场景，再关闭 World。** [插件的卸载回调](../../packages/use-ema/src/index.ts#L305)同时通知 Room、角色和 Companion 停止，保留与 World 的通信。角色等在途操作结束，仍要[通知 World 关闭场景](../../packages/use-ema/src/world-client.ts#L131)，最后[释放存档写锁](../../packages/ema/runtime/actor/service.mjs#L636)。
+**先交还场景，再关闭 World。** [插件的卸载回调](../../packages/use-ema/src/index.ts#L305)同时通知 Room、角色和 Companion 停止，保留与 World 的通信。角色等在途操作结束，仍要[通知 World 关闭场景](../../packages/use-ema/src/world-client.ts#L131)，最后[释放存档写锁](../../packages/ema/runtime/actor/service.mjs#L637)。
 
 [`ActorHost.dispose`](../../packages/use-ema/src/services/actor-host.ts) 撤销工具登记、[释放记忆实例](../../packages/use-ema/src/services/actor-host.ts#L327)，等启停任务结束后停止其余角色。检索会[取消未完成的工作](../../packages/use-ema/src/services/memory-reader.ts#L114)，已发出的模型请求仍要结算。即使某项清理失败，插件也会等三方收尾，再[关闭 World](../../packages/use-ema/src/index.ts#L308)，最后逆序释放房间绑定、账本、媒体暂存和其他注册，并报告错误。
 

@@ -9,15 +9,13 @@ UseEma runs inside Penguin. It owns one attached World process (one Hub, all ins
 
 ## First run in Penguin
 
-Already using Studio? Read [Upgrading from 0.1.2](#upgrading-from-012) **before** installation.
+Already using Studio? Check the [upgrade path](../../docs/reference/migration.md#升级工坊) first. If you still use 0.1.2, read [the archive notes](#upgrading-from-012) before installation.
 
-1. As an administrator, open **插件市场 → 导入插件 → 链接** in Penguin Desktop, paste
-   the following release URL and click **安装**. The host needs network access and npm.
+1. Under **Assets** in the [latest release](https://github.com/EmaFanClub/EverMemoryArchive/releases/latest),
+   copy the link to `penguinharness-use-ema-<version>.tgz`. As an administrator, open
+   **插件市场 → 导入插件 → 链接** in Penguin Desktop, paste the package link and
+   click **安装**. The host needs network access and npm.
    If you have just installed Node.js for npm, restart Penguin first.
-
-   ```text
-   https://github.com/EmaFanClub/EverMemoryArchive/releases/download/v0.2.0/penguinharness-use-ema-0.2.0.tgz
-   ```
 
    On the plugin’s detail page, choose **安装到 Agent** for the default Agent in the default
    project. For an existing installation, apply **更新** there. Restart if prompted.
@@ -29,18 +27,18 @@ Already using Studio? Read [Upgrading from 0.1.2](#upgrading-from-012) **before*
    records. Select **问 Ema** to switch back. Drafts stay separate
    in this tab. Messages to Ema do not enter Mira’s memory or trigger a turn for her.
 
-In the [source build](../../docs/reference/boot.md#工坊里的对话), if there are no
+In [this version of Studio](../../docs/reference/boot.md#工坊里的对话), if there are no
 companions, choose **手动创建伙伴** on Ema’s welcome screen. Leave the
 permanent ID blank to generate it. After saving, choose **和Mira聊聊** to chat.
 Older releases may require an ID and show just the name.
 
-**Already have a companion on another machine?** Use the [local source build](../../docs/reference/migration.md#升级工坊),
-not the release linked above. Open Studio as an administrator with access to
-Penguin’s default project. Select the name marked with the authorized machine’s
-alias to chat in the same window. Only the list is combined. The Actor, World
-and save stay on their original host. If it goes offline, messages never switch
-to a local namesake. Choose **进入房间** for an [already paired home](../ema-world-room/README.md#live-rooms-on-penguin-desktop).
-Edit settings on the companion’s host.
+**Already have a companion on another machine?** Open [the updated local Studio](../../docs/reference/migration.md#升级工坊)
+as an administrator with access to Penguin’s default project. Select the name
+marked with that machine’s alias. If the machine is offline, use **机器管理**
+to connect it, then return to Studio. If the list still shows an error, select
+**重试**. Other conversations remain usable while the list loads.
+The Actor, World, settings and save stay on the original host. Messages never
+switch to a local namesake. Choose **进入房间** for an [already paired home](../ema-world-room/README.md#live-rooms-on-penguin-desktop).
 
 In this build, first publication starts autonomous activity using the configured budget.
 For administrators, **伙伴设置 → 自主活动** and **查看 → 自主活动** open the same
