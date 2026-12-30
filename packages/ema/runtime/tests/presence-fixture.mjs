@@ -63,7 +63,7 @@ export async function withRoom(run, {reading=false,start=T,bound=false,memory}={
       await r.l.close();
       r.l = await open(r.at(n));
     },
-    batch(n) { return page(home,n===undefined ? Math.max(r.now,r.l.emitted??0) : start+n); },
+    batch(n) { return page(home,n===undefined ? r.now : start+n); },
     rows(n) { return r.batch(n).rows; },
   };
   r.l = await open(reading ? start-183 : start);

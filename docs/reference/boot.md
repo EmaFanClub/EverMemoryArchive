@@ -96,7 +96,7 @@ World 有独立的事件循环。适配器执行同步操作时，Penguin 仍能
 
 宿主里的 [`homeRoutes`](../../packages/ema-world-room/src/device.ts) 校验本机配对，按 [`launchPlan`](../../packages/ema-world-room/src/launcher.ts) 启动 Room。回环端口已被占用就拒绝启动。Room 回报端口后，工坊才向本机 [`/workbench`](../../scripts/expression/room/start.mjs#L238) 取票。[同时打开同一端口](../../packages/use-ema/src/children.ts#L95)只启动一次，每页单独取票。
 
-**同一间房，各人看到的细节不同。** 宿主通过 [RxJS 共享同一次采样](../../packages/ema/src/worlds/room-watch.ts#L24)。打开房间时，你先看到当前实况，之后只收到自己看得见的变化。你泡好茶，再喝一口，配对房间里能看到杯里的茶先多后少。普通旁观者[看不到水量](../../packages/ema/src/worlds/hd0-view.ts#L167)。如果只有水量变了，他们的实况两次都不会刷新，序号也不变。
+**同一间房，各人看到的细节不同。** 宿主通过 [RxJS 共享同一次采样](../../packages/ema/src/worlds/room-watch.ts#L27)。打开房间时，你先看到当前实况，之后只收到自己看得见的变化。你泡好茶，再喝一口，配对房间里能看到杯里的茶先多后少。普通旁观者[看不到水量](../../packages/ema/src/worlds/hd0-view.ts#L167)。如果只有水量变了，他们的实况两次都不会刷新，序号也不变。
 
 **同一时间只有一页能参与现场互动。** 房间服务用[已认证的入口、页面标识和本次连接号](../../scripts/expression/room/server/http.ts#L103)辨认原页。[同一条页面连接](../../scripts/expression/room/client/http.ts#L41)接收公开近况与本页的私下回应。请求送达不代表[操作完成或回应已显示](perception.md#回应与呈现)。
 

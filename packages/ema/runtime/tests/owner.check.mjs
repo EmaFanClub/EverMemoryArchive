@@ -208,21 +208,33 @@ test("using a phone occupies the resident, not the visitor's hands",async t=>{
 test("the device handoff precedes display and does not survive a new action or restart",async t=>{
   let now=stamp,b;
   t.after(()=>b?.close());
+  t.mock.timers.enable({apis:["setTimeout","setInterval"]});
   const l=await fixture({now,clock:()=>now}),frame=watch(l);
   const deviceStep=(via,phase,elapsed,token)=>l.interact(medium(via,phase,token),now=stamp+elapsed);
+  const tick=seconds=>{ now+=seconds; t.mock.timers.tick(seconds*1000); };
   try {
-    l.next=stamp+900;
-    const before=await l.interact({op:"view"},stamp+86);
-    assert((await deviceStep("phone","opening",87)).ok);
-    const held=await l.interact({op:"view"},stamp+88);
-    assert.deepEqual((await l.interact({op:"view",action:"describe"},stamp+88)).verbs,[]);
+    const wake=l.next=stamp+900;
+    const before=await l.interact({op:"view"},stamp+56);
+    assert((await deviceStep("phone","opening",57)).ok);
+    const held=await l.interact({op:"view"},stamp+58);
+    assert.deepEqual((await l.interact({op:"view",action:"describe"},stamp+58)).verbs,[]);
     assert.match(JSON.stringify(held),/正在打开 QQ/);
     assert(!JSON.stringify(held).includes("private draft"));
-    assert(!(await l.interact({op:"select",selection:select(before,"brew",87)},stamp+89)).ok);
-    assert(!(await deviceStep("phone","opening",89)).ok);
-    assert(!(await deviceStep("phone","active",88)).ok);
-    assert.equal((await deviceStep("phone","active",92)).device.phase,"active");
-    assert.equal((await deviceStep("phone","posted",93)).device.phase,"posted");
+    assert(!(await l.interact({op:"select",selection:select(before,"brew",57)},stamp+59)).ok);
+    assert(!(await deviceStep("phone","opening",59)).ok);
+    assert(!(await deviceStep("phone","active",58)).ok);
+    assert.equal((await deviceStep("phone","active",62)).device.phase,"active");
+    l.start(assert.fail);
+    assert.equal(l.alarm,frame().home.device.until/1000); // A busy device still needs a physical release.
+    assert((await deviceStep("phone","posted",63)).ok);
+    assert.equal(l.alarm,wake);
+    const phone=frame();
+    assert.equal(phone.home.device.phase,"posted");
+    tick(phone.home.device.until/1000-now-1);
+    assert.equal(frame(),phone);
+    tick(1);
+    assert.equal(frame().home.device,undefined);
+    assert.equal(l.alarm,wake);
     assert.equal(l.habitat.at,"sofaWindow");
     assert.equal((await deviceStep("computer","opening",95,"b")).delay,3000);
     assert(!(await deviceStep("computer","active",96,"b")).ok);
@@ -233,14 +245,10 @@ test("the device handoff precedes display and does not survive a new action or r
     assert.deepEqual(Object.keys(device).sort(),["begin","phase","until","via","world"]);
     assert.equal(device.via,"computer");
     assert.equal(device.phase,"posted");
-    l.start(assert.fail);
-    assert.equal(l.alarm,device.until/1000);
     const receipt=frame();
     l.emit(++now);
-    l.arm();
     assert.equal(frame(),receipt); // unchanged content does not refresh a receipt
-    assert.equal(l.alarm,device.until/1000); // expire the projection without waking the model
-    assert(!deviceView(l,(stamp+128)*1000));
+    assert.equal(l.alarm,wake);
     // The receipt is still on screen, but the actor can already use the lamp.
     const shown=await l.interact({op:"view"},now);
     assert.ok(shown.objects.some(o=>o.id==="communication"&&o.state==="QQ 已发送"));

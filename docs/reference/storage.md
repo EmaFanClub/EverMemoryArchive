@@ -59,7 +59,7 @@
 | 位置 | 保护范围 | 冲突与恢复 |
 | --- | --- | --- |
 | 角色目录 `.actor-turn.sqlite` | [`enqueueCompanionTurn`](../../packages/use-ema/src/services/chat-session.ts) 在进程内按角色排队；指定角色目录时也跨插件实例互斥，覆盖推理到提交 | 遇 `SQLITE_BUSY` 等 40 毫秒再试，等待可中止；回合结束时释放 |
-| `actors/<角色 ID>/state/writer.sqlite` | [`acquireArchiveWriter`](../../packages/ema/src/archive-writer.ts) 在读取检查点前取得独占锁，直至[现场关闭](../../packages/ema/runtime/actor/service.mjs#L566)。提交检查点不释放锁 | 启动失败即释放；运行中第二个写入者不能接管，其他连接也不能用这个库查看实况 |
+| `actors/<角色 ID>/state/writer.sqlite` | [`acquireArchiveWriter`](../../packages/ema/src/archive-writer.ts) 在读取检查点前取得独占锁，直至[现场关闭](../../packages/ema/runtime/actor/service.mjs#L560)。提交检查点不释放锁 | 启动失败即释放；运行中第二个写入者不能接管，其他连接也不能用这个库查看实况 |
 
 `.actor-turn.sqlite` 只用于互斥；`writer.sqlite` 还负责[恢复现场](storage.md#世界与适配器)，采用[独占模式和 `synchronous=FULL`](../../packages/ema/src/archive-writer.ts#L85)，每次[原子更新](../../packages/ema/src/archive-writer.ts#L113) `checkpoint` 的唯一一行。关闭连接或进程退出会释放锁，不要删文件解锁。
 
@@ -96,7 +96,7 @@
 | `spaces/<摘要>/shared-moments.json` | 角色[记下邀请、时段或回应](world.md#qq-来信与主动联系)后[加锁、复验授权再替换](../../packages/ema/src/cognition/shared-moments.ts#L163)，最多 12 组，每组至多 6 次状态 | [`sharedRecall`](../../packages/ema/src/cognition/shared-moments.ts) 只看最近 7 天有更新的记录，一次最多取 3 组 |
 | 同一空间的 `inbox.sqlite` | [主动修改接收方式](../../packages/ema/src/inbox-store.ts#L95)才写设置。此前兼读[旧 `inbox-mode.json`](../../packages/ema/src/inbox-store.ts#L49)。[收件回执](../../packages/ema/src/inbox-store.ts#L104)只记阶段、时间和尝试次数等，不存正文 | 设置不授予发言权，收件也不证明送达。写入时清理入队已逾 30 天的回执 |
 
-**短判断记[接单时间](../../packages/ema/runtime/tests/presence-ambient.check.mjs#L362)（`pulseSlots`），不等答复。** 观察中用到了牵挂或经历，就另记相应的编号和有效期（`attended`）。有新记录，接单时就[尝试写入检查点](../../packages/ema/runtime/actor/attention.mjs#L69)。写入失败不取消任务，正常收尾时再写。重启后按已保存的时间计算[剩余次数](attention.md#常规观察与短判断)，不重放暂存的变化和通知。
+**短判断记[接单时间](../../packages/ema/runtime/tests/presence-ambient.check.mjs#L362)（`pulseSlots`），不等答复。** 观察中用到了牵挂或经历，就另记相应的编号和有效期（`attended`）。有新记录，接单时就[尝试写入检查点](../../packages/ema/runtime/actor/attention.mjs#L61)。写入失败不取消任务，正常收尾时再写。重启后按已保存的时间计算[剩余次数](attention.md#常规观察与短判断)，不重放暂存的变化和通知。
 
 **书签与书分开。** HD0 [随现场保存](../../packages/ema/runtime/hd0/scene.mjs#L108)版本、阅读位置、行内进度和页末状态。纸书的书签归 `habitat.marks`，电子书按版本记入 `bookmarks`，不存章节正文。只有[旧检查点缺少书签字段](../../packages/ema/runtime/hd0/scene.mjs#L80)时才读 `state/reader/marks.json`。恢复时若[章节打不开或版本变化](../../packages/ema/runtime/hd0/scene.mjs#L91)，保留原位，不把旧进度套在新版上。
 
@@ -104,9 +104,9 @@
 
 `writer.sqlite` 和 `trajectory.sqlite` 没有跨库事务。动作完成时若轨迹库被占用，[原记录仍是「已开始」](../../packages/ema/runtime/actor/journal.mjs#L365)。下次发布或重启只补记结果，不重做动作。依据是检查点里的[最后一次回执](../../packages/ema/runtime/actor/service.mjs#L193) `dwelling.last`。缺少回执的结果保留未知；只有读取旧格式时，才按[旧档的前后状态](../../packages/ema/runtime/tests/memory-continuous.check.mjs#L44)核实行动。
 
-**历史来自回执，当前状态来自正在运行的现场。** 宿主[核对角色和授权](../../packages/use-ema/src/services/actor-host.ts#L138)，从[只读轨迹库](../../packages/ema/runtime/actor/journal.mjs#L77)取最近 72 小时内已知的结果。写入尚未提交时[只看到此前已提交的行](../../packages/ema/runtime/tests/memory-continuous.check.mjs#L203)；遇到独占锁不等解锁。暂停后，先[以只读方式核对检查点](../../packages/ema/src/archive-writer.ts#L64)，来源与授权一致才能取历史；[当前状态](../../packages/ema/runtime/actor/managed.mjs#L81)和设备权限不从旧档恢复。历史和实况不再另写 `episodes.json` 或 `experience.json`。见[记忆的覆盖范围](memory.md#当前覆盖)。
+**历史来自回执，当前状态来自正在运行的现场。** 宿主[核对角色和授权](../../packages/use-ema/src/services/actor-host.ts#L138)，从[只读轨迹库](../../packages/ema/runtime/actor/journal.mjs#L77)取最近 72 小时内已知的结果。写入尚未提交时[只看到此前已提交的行](../../packages/ema/runtime/tests/memory-continuous.check.mjs#L205)；遇到独占锁不等解锁。暂停后，先[以只读方式核对检查点](../../packages/ema/src/archive-writer.ts#L64)，来源与授权一致才能取历史；[当前状态](../../packages/ema/runtime/actor/managed.mjs#L81)和设备权限不从旧档恢复。历史和实况不再另写 `episodes.json` 或 `experience.json`。见[记忆的覆盖范围](memory.md#当前覆盖)。
 
-**实况不经文件转发。** Room 通过[现场连接](boot.md#打开与关闭房间)订阅[按权限裁剪的画面](../../packages/ema/src/worlds/room-watch.ts#L26)。断线后不能从上一帧推断当前状态；连接期间即便很久没有变化，也不靠读写 `now.json` 维持实况。
+**实况不经文件转发。** Room 通过[现场连接](boot.md#打开与关闭房间)订阅[按权限裁剪的画面](../../packages/ema/src/worlds/room-watch.ts#L30)。断线后不能从上一帧推断当前状态；连接期间即便很久没有变化，也不靠读写 `now.json` 维持实况。
 
 **消息和外部世界。** 路径默认相对 `world.data_dir`。[适配器启动](../../packages/use-ema/src/world-main.ts)时按配置选库。插件取用共享存储接口才打开 `<id>-world.sqlite`；Web、B 站自管主库，另取用共享接口时才开 `<id>-plugin-store.sqlite`。
 

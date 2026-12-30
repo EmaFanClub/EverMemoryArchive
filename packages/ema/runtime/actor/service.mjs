@@ -245,23 +245,19 @@ export class ActorRuntime {
     return {mode:this.turn?"deciding":this.backoff?"deferred":"ready",
       fault:this.fault==="budget_limit"||FAULTS.includes(this.fault)?this.fault:null};
   }
-  #display=roomWatch(now=>this.#project(now),()=>this.arm());
+  #display=roomWatch(now=>this.#project(now),()=>this.clock());
   watch(listener,monitor=true) {
     if (this.closed) throw Error("disconnected");
     return this.#display.watch(this.clock(),listener,monitor);
   }
 
   #project(now) {
-    this.emitted=now;
     const {habitat,home:house}=this.view.display, home={...house};
-    continuity.respond_in_bed(this,home,now);
+    const refreshAt=continuity.projectDevice(this,home,now);
     const pulse=this.attention.status(this);
     if (pulse) home.pulse=pulse;
-    const medium=continuity.deviceView(this,Math.trunc(now*1000));
-    if (medium) home.device=medium;
-    else delete home.device;
     const {mode:status,fault}=this.health();
-    return {status,auth:status==="deferred"&&fault==="auth",activity:this.activity,home,habitat,
+    return {status,auth:status==="deferred"&&fault==="auth",activity:this.activity,home,habitat,refreshAt,
       timing:{at:Math.trunc(now),since:this.since,next:Math.trunc(this.next),untilEnd:this.until,fault}};
   }
 
@@ -272,15 +268,15 @@ export class ActorRuntime {
     this.#display.publish(now);
     if (this.turn || !this.#active) this.arm();
   }
-  question(now,turn={scene:this.room.capture()}) {
+  question(now,turn=this.nextObservation(now)) {
     const q=structuredClone(this.view.question);
     const {visitor,call,event}=turn.scene??{};
     if (visitor) q.visitor=visitor;
     if (call) q.call=call;
     q.event=event??"clock";
     if (this.notice) q.notice=this.notice;
-    this.memory?.orient?.(q,now);
-    this.attention.observe(this,q,now,turn);
+    this.memory?.orient?.(q,now,turn.change?.links);
+    this.attention.observe(q,turn);
     return q;
   }
 
@@ -488,19 +484,17 @@ export class ActorRuntime {
       foreground:!!this.delivery || this.attention.foreground.size>0,backoff:this.backoff,retryable:this.retryable,
       slots:this.pulseSlots,change,event:scene?.event,busy:scene?.busy,
     });
-    return {...due,change,scene};
+    return {...due,scene,change:change.rows.length ? change : undefined};
   }
 
   arm() {
     if (!this.fail || this.closed) return;
     const now=this.clock();
-    // A device release can change the actor's physical capabilities. A
-    // visible phone gesture or an unsettled journal write only needs emit().
+    // Only releasing a busy device changes the actor's physical capabilities.
     const device=this.view.display.home.device;
     const wake=this.#active ? Infinity : Math.min(this.nextObservation(now).at,
       this.delivery?.at??Infinity,deviceBusy(device) ? device.until/1000 : Infinity);
-    const display=this.#display.observed ? continuity.displayDeadline(this) : Infinity;
-    const next=Math.min(wake,display,this.#unsettled ? now+1 : Infinity);
+    const next=this.#unsettled ? Math.min(wake,now+1) : wake;
     if (next===this.alarm && next!==wake) return;
     clearTimeout(this.timer);
     if (!Number.isFinite(next)) { this.alarm=undefined; return; }

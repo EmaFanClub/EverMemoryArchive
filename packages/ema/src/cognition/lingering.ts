@@ -80,11 +80,12 @@ function present(x: Entry, now: number, w: World) {
   return hint;
 }
 
-function recall(memory: LingeringMemory, s: Scene, now: number, w: World) {
+function recall(memory: LingeringMemory, s: Scene, now: number, w: World, matched?: readonly string[]) {
   const hints: Dict = {};
   for (const [key, x] of Object.entries(memory)) {
     const quiet = x.kind === "wish" && !x.seen && s.activity === "resting" && now - x.born < 14400;
-    if (quiet || (!x.linked && linked(x, s))) hints[key] = present(x, now, w);
+    if (quiet || (!x.linked && linked(x, s)) || (x.kind === "wish" && matched?.includes(key)))
+      hints[key] = present(x, now, w);
   }
   return hints;
 }
@@ -174,4 +175,4 @@ function wish(input: LingeringMemory, raw: unknown, s: Scene, now: number, w: Wo
   return concern && withWish(memory, concern, now, w, revision);
 }
 
-export const concerns = { spans, targets, paper, live, present, recall, before, commit, wish };
+export const concerns = { spans, targets, paper, live, recall, before, commit, wish };

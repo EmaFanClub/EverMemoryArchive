@@ -17,7 +17,7 @@
 | 模型会话句柄 | [`runActorSession`](../../packages/ema/src/cognition/actor-session.ts) 根据当前绑定决定复用或替换 | 更换本地句柄不删除角色日志，也不向模型服务发送删除历史的请求 |
 | 预算账本 | 宿主和 World 分别按数据库路径[缓存账本](../../packages/use-ema/src/services/budget-ledger.ts#L23)，角色实例改变时更换 | 各进程卸载时关闭缓存。迟到的整理用量[先核对原角色实例](../../packages/use-ema/src/services/budget-ledger.ts#L22)，临时打开的账本随用随关 |
 
-**实况仍连着，不代表设备一直可用。** Room 只在[设备的起止时间内](../../scripts/expression/room/scene/household-state.mjs#L9)显示它仍由角色使用。活动到点却还没收到结果，也不能推断她已经醒来或已经空闲。最终状态以[住处的回执](world.md#行动与回执)为准。
+**只看实况不会打扰怜。** 无论公开还是配对，[开始或停止观看](../../packages/ema/src/worlds/room-watch.ts#L59)、[手机提示自动消退](../../packages/ema/src/worlds/room-watch.ts#L38)都不触发额外判断、回忆或状态报告，也不改变她下次观察的时间。设备真正空出来会影响她能做什么，即使没人看也会[按时处理](../../packages/ema/runtime/actor/service.mjs#L496)。她是否醒来或空闲，仍看[住处的回执](world.md#行动与回执)。
 
 **Room 的空闲期。** 本地角色的 Room 每 15 秒检查一次。[还有页面连着](../../scripts/expression/room/start.mjs#L481)时，哪怕一直只看也不会因空闲退出。没有活跃或正在建立的连接，距最后一次有效请求（含[成功取票](../../scripts/expression/room/start.mjs#L242)）超过 155 秒就[退出子进程](../../scripts/expression/room/start.mjs#L482)，下次再开。已有远程配对可[保留本机监听](../../scripts/expression/room/start.mjs#L483)，不因此延长远端的实况订阅。
 

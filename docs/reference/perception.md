@@ -30,7 +30,7 @@
 
 怜想边点头边问「还要添点吗？」**[原页分别确认](../../scripts/expression/room/client/page.ts#L247)台词和动作。** 台词要[完整显示](../../scripts/expression/room/client/duplex.mjs#L120)，这不证明你读到或听见。点头要[实际画出来](../../scripts/expression/room/scene/receipts.ts#L88)并完成。只显示了台词，就只能确认台词。
 
-点头等动作另获[记录许可](../../scripts/expression/room/start.mjs#L100)才入账。[当面台词、看你一眼和侧耳听](../../packages/ema/runtime/actor/service.mjs#L438)不需要这项额外许可。
+点头等动作另获[记录许可](../../scripts/expression/room/start.mjs#L100)才入账。[当面台词、看你一眼和侧耳听](../../packages/ema/runtime/actor/service.mjs#L434)不需要这项额外许可。
 
 ## 时效与断线
 
@@ -38,7 +38,7 @@
 
 **另一页不能替原页作证。** 只看实况不会接手。[新页开始互动](boot.md#打开与关闭房间)后，原页退回只看。失焦、切到后台或断线也结束互动。旧连接[未确认的回应](../../packages/ema/src/worlds/room-actor.ts#L61)不算成功或失败，不转交、不重放。回到前台或重连先恢复只看。
 
-断线不是告别。点「离开」仍能看房间。只有获准同室共享且当时正在共享，才记为[明确离开](../../packages/ema/runtime/actor/service.mjs#L463)，再次来访或呼唤就清除这条记录。这会影响[主动联系群友](world.md#qq-来信与主动联系)的时机。
+断线不是告别。点「离开」仍能看房间。只有获准同室共享且当时正在共享，才记为[明确离开](../../packages/ema/runtime/actor/service.mjs#L459)，再次来访或呼唤就清除这条记录。这会影响[主动联系群友](world.md#qq-来信与主动联系)的时机。
 
 ## 交给注意力的事实
 

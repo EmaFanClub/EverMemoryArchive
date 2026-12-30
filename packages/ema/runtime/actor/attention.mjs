@@ -29,16 +29,8 @@ export class Attention {
     return l.perception.sample(now,scope,evidence(l,now),spent(l,now));
   }
 
-  observe(l,q,now,turn) {
-    const change=turn.change ?? this.sample(l,now);
-    turn.change=change.rows.length ? change : undefined;
-    if (turn.change) {
-      q.nearbyChanges=change.rows;
-      for (const {kind,key} of change.links) {
-        const concern=kind==="concern" && l.memory?.concern?.(key,now);
-        if (concern) (q.onMind??=Object.create(null))[key]=concern;
-      }
-    }
+  observe(q,turn) {
+    if (turn.change) q.nearbyChanges=turn.change.rows;
     turn.notices=[];
     for (const ref of this.notices) {
       if (!ref.live()) this.notices.delete(ref);

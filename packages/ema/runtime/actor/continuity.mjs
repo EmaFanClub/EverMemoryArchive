@@ -23,7 +23,7 @@ function bedside(l,now){
 }
 function glance(l,now,job=bedside(l,now)){
   const g=live(l.glance,now);
-  if(job&&g&&job.end===g.end&&job.start*1000<=g.begin&&g.posted<=now)return g;
+  return job&&g&&job.end===g.end&&job.start*1000<=g.begin&&g.posted<=now?g:null;
 }
 
 // The host has checked the route and live turn. The actor owns the sleep
@@ -54,10 +54,17 @@ export function gesture(l,token,phase,seconds){
   return true;
 }
 
-export function respond_in_bed(l,home,seconds){
-  const g=glance(l,Math.trunc(seconds*1000));
+export function heldDevice(l,now,g=glance(l,now)){
+  if(g)return view("phone",g.posted?"posted":now<lifted(g)?"opening":"active",g.begin,g.until);
+}
+export const deviceView=(l,now,g)=>heldDevice(l,now,g)??live(l.view.display.home.device,now);
+
+export function projectDevice(l,home,seconds){
+  const now=Math.trunc(seconds*1000),g=glance(l,now),medium=deviceView(l,now,g);
   if(g)home.glance=[g.begin,g.until,g.posted];
-  else l.glance=null;
+  if(medium)home.device=medium;
+  else delete home.device;
+  return g&&medium.phase==="opening"?lifted(g):medium?.until;
 }
 
 export function body(l,seconds){
@@ -71,7 +78,7 @@ export function body(l,seconds){
   if(!job&&l.activity==="reading"&&l.lost==null){
     Object.assign(current,{book:clip(l.r.book.title,64),page:l.r.cursor.number});
   }
-  const device=deviceView(l,now);
+  const device=deviceView(l,now,g);
   if(device?.via==="phone")current.phone="hand";
   return {v:1,actor,source,space,at:now,current,
     media:l.pause||l.delivery?[]:[...l.view.media],...(device&&{device:{...device}}),
@@ -145,16 +152,4 @@ export function readEpisodes(home,binding,nowMs){
     return readJournal(home,0,db=>
       prepareEpisodes(episodes(recent(db,now,now-CONTINUOUS_WINDOW_MS/1000),scope),scope,nowMs));
   } catch { /* A missing or busy journal must not block the live view. */ }
-}
-
-export function heldDevice(l,now) {
-  const g=glance(l,now);
-  if(g)return view("phone",g.posted?"posted":now<lifted(g)?"opening":"active",g.begin,g.until);
-}
-const observed=(l,now)=>live(l.view.display.home.device,now);
-export const deviceView=(l,now)=>heldDevice(l,now)??observed(l,now);
-export function displayDeadline(l) {
-  const d=deviceView(l,Math.trunc(l.emitted*1000));
-  if (!d) return Infinity;
-  return (l.glance && d.phase==="opening" ? lifted(l.glance) : d.until)/1000;
 }

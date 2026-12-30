@@ -35,13 +35,12 @@ const notebook=l=>({
   },
   events:now=>eventsOf(l,now),
   links:()=>association.evidence(l),
-  concern:(key,now)=>Object.hasOwn(l.lingering,key) && lingering.present(l.lingering[key],now,l.library),
   record:event=>reflection.record(l,event),
   cue: association.cue,
-  orient(q,now) {
+  orient(q,now,links) {
     q.previous=q.book?l.memo:null;
     q.habitat.changes=perception.compare(l.sight,perception.visible(l),l.library);
-    q.onMind=lingering.question(l,now);
+    q.onMind=lingering.question(l,now,links?.filter(x=>x.kind==="concern").map(x=>x.key));
   },
   observe({at,kind}) {
     if (kind!=="timer") return;

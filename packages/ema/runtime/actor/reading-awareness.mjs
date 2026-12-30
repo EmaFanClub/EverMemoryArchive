@@ -123,8 +123,7 @@ const live=(memory,now,library)=>concerns.live(memory,Math.trunc(now),world(libr
 export const lingering = {
   WISH_SPAN:concerns.spans.wish, TRACE_SPAN:concerns.spans.pause, TARGETS:concerns.targets,
   safe:lingeringText, paper:(book,library) => concerns.paper(book,world(library)), live,
-  present:(entry,now,library) => concerns.present(entry,Math.trunc(now),world(library)),
-  question:(l,now) => concerns.recall(live(l.lingering,now,l.library),scene(l),Math.trunc(now),world(l.library)),
+  question:(l,now,matched) => concerns.recall(live(l.lingering,now,l.library),scene(l),Math.trunc(now),world(l.library),matched),
   scene,before,commit,capture,impress,
 };
 

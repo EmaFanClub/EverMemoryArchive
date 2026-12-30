@@ -151,8 +151,9 @@ test("a bedside gesture needs a live sleep and the same token; only its receipt 
   assert.equal(act("begin",now,"invalid"),false);
   assert.ok(act("begin",now));
   const scene={};
-  c.respond_in_bed(l,scene,now);
-  assert.deepEqual(scene,{glance:[now*1000,(now+26)*1000,0]});
+  c.projectDevice(l,scene,now);
+  assert.deepEqual(scene.glance,[now*1000,(now+26)*1000,0]);
+  assert.equal(scene.device.phase,"opening");
   const first=c.body(l,now);
   assert.equal(first.current.activity,"phone");
   assert.match(first.events.find(e=>e.source==="bedside").text,/尚无发送回执/);
