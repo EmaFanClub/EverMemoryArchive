@@ -108,8 +108,10 @@ function refreshHeader() {
     else av.removeAttribute("src");
   }
   const label = document.getElementById("nav-companion-name");
-  if (label) label.textContent = !target ? "Ema" : target.alias ? target.name + " · " + target.alias :
-    state.persona?.profile?.displayName || target.name;
+  if (label) {
+    label.textContent = target ? state.persona?.profile?.displayName || target.name : "Ema";
+    label.title = target?.alias ? "来源：" + target.alias : "";
+  }
   const shell = document.querySelector<HTMLElement>(".ema-shell")!;
   shell.dataset.view = state.step;
   shell.classList.toggle("has-persona", !!target);
@@ -209,7 +211,7 @@ export function renderCompanionDropdown() {
   }
   if (!people.length && !state.personasLoaded && !remoteRoster) return;
   const status = remoteRead && (!remoteRoster || remoteRoster.notice)
-    ? { text: "正在读取其他机器的伙伴…" }
+    ? { text: "正在查找伙伴…" }
     : remoteRoster?.notice ? { text: remoteRoster.notice, retry: retryRemoteRoster,
         machines: remoteRoster.disconnected ? openMachines : undefined } : undefined;
   studioView.renderRoster(people, choosePersona, toggleCompanionDropdown, status);

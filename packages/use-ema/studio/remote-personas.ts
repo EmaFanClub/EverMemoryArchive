@@ -10,6 +10,24 @@ type Machine = {
 type Roster = { people: RosterEntry[]; notice?: string; disconnected?: boolean };
 const options: RequestInit = { mode: "same-origin", redirect: "error", cache: "no-store" };
 
+// Both reads are local. An installed Penguin or a project-wide plugin setting is not
+// evidence that any particular machine is a home for EMA.
+async function companionHosts(project: string) {
+  const init = { ...options, signal: AbortSignal.timeout(5000) };
+  const [home, installed] = await Promise.all([
+    fetch(`${LOCAL_API_BASE}/plugins/@penguinharness/ema-world-room/status`, {
+      ...init, method: "POST", headers: { "x-ema-room": "2", "x-ema-project": project },
+    }).then(res => res.ok ? res.json() as Promise<{ machineId: string | null }> : null).catch(() => null),
+    fetch(`${LOCAL_API_BASE}/projects/${project}/plugins/installed`, init)
+      .then(res => res.ok ? res.json() as Promise<{ plugins: { specifier: string; machines: string[] }[] }> : null)
+      .catch(() => null),
+  ]);
+  const plugin = installed?.plugins?.find(p => p.specifier === "@penguinharness/use-ema");
+  const ids = new Set(plugin?.machines);
+  if (home?.machineId) ids.add(home.machineId);
+  return ids;
+}
+
 async function readRoster({ machineId, alias, connection, reconnect }: Machine): Promise<Roster> {
   const label = (typeof alias === "string" && alias !== machineId && alias.trim()) || "远端";
   const unavailable = (reason: string): Roster => ({ people: [], notice: `${label}：${reason}` });
@@ -39,16 +57,18 @@ async function readRoster({ machineId, alias, connection, reconnect }: Machine):
 
 export async function remotePersonas(onReady?: (people: RosterEntry[]) => void): Promise<Roster> {
   if (CURRENT_MACHINE_ID || CURRENT_PROJECT_ID !== "default_project") return { people: [] };
-  const peers = new Map<string | null, Machine>();
+  const peers = new Map<string, Machine>();
   try {
+    const hosts = await companionHosts(CURRENT_PROJECT_ID);
+    if (!hosts.size) return { people: [] };
     const res = await fetch(`${LOCAL_API_BASE}/projects/${CURRENT_PROJECT_ID}/machines`,
       { ...options, signal: AbortSignal.timeout(5000) });
-    if (res.status === 401 || res.status === 403) return { people: [], notice: "仅有本项目访问权的管理员可查看其他机器" };
+    if ([401, 403, 404].includes(res.status)) return { people: [] };
     if (!res.ok) return { people: [], notice: "无法读取项目机器，请检查访问权限" };
     const data: { machines: Machine[] } = await res.json();
     // Like Penguin's App Center: installed is scoped to this Project; elsewhere is not.
     for (const m of data.machines) {
-      if (m?.local !== false || m.member === false || !m.installed || m.elsewhere) continue;
+      if (!m?.machineId || !hosts.has(m.machineId) || m.local !== false || m.member === false || !m.installed || m.elsewhere) continue;
       if (!peers.has(m.machineId) || (m.connection && !m.reconnect)) peers.set(m.machineId, m);
     }
   } catch {

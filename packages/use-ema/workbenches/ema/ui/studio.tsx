@@ -131,33 +131,37 @@ function mountRoster(actions: StudioActions): StudioView["renderRoster"] {
     const first = people[0];
     const portrait = ({ id, avatar }: Companion, size: number) =>
       <AgentAvatar id={id} src={avatar?.startsWith("data:image/") ? avatar : undefined} size={size} />;
-    const source = (person: RosterEntry) => person.source &&
-      <small className="roster-source truncate" title={person.source.label}>{person.source.label}</small>;
-    const item = (person: RosterEntry, quick: boolean) =>
-      <Button key={JSON.stringify([person.source?.machineId, person.id])}
+    const item = (person: RosterEntry, quick: boolean) => {
+      const namesakes = people.filter(p => p !== person && p.label === person.label);
+      const hint = [
+        namesakes.some(p => p.source?.machineId !== person.source?.machineId) && (person.source?.label ?? "本机"),
+        namesakes.some(p => p.source?.machineId === person.source?.machineId) && person.id,
+      ].filter(Boolean).join(" · ");
+      return <Button key={JSON.stringify([person.source?.machineId, person.id])}
         className="rail-item" variant="ghost" size={quick ? "sm" : "md"}
         data-persona-id={quick ? undefined : person.id} aria-current={quick ? undefined : person.current}
-        aria-label={quick && !person.source ? "与" + person.name + "对话" : undefined} onClick={() => choose(person)}
-        leading={portrait(person, quick ? 20 : 24)}>
-        <span className="truncate">{person.label}</span>{source(person)}
+        aria-label={quick && !hint ? "与" + person.label + "对话" : undefined}
+        onClick={() => choose(person)} leading={portrait(person, quick ? 20 : 24)}>
+        <span className="truncate" title={person.source && "来源：" + person.source.label}>{person.label}</span>
+        {hint && <small className="roster-source truncate">{hint}</small>}
       </Button>;
+    };
     const feedback = status && <div>
       <small className="rail-label" role="status" style={{ overflowWrap: "anywhere" }}>{status.text}</small>
       {status.machines && <Button size="sm" variant="ghost" onClick={status.machines}>机器管理</Button>}
       {status.retry && <Button size="sm" variant="ghost" onClick={status.retry}>重试</Button>}
     </div>;
     flushSync(() => {
-      rail.render(<>{people.map(p => item(p, false))}{feedback}</>);
+      rail.render(<>{people.map(p => item(p, false))}{feedback || (!first && <small className="rail-label">还没有伙伴</small>)}</>);
       resume.render(<>{people.length < 2 ?
         <Button variant="primary" onClick={() => first ? choose(first) : actions.open("create")}
           leading={first ? portrait(first, 20) : <GlyphIcon d={ICONS.userPlus} size={18} />}>
           <span className="truncate">{first ? "和" + first.label + "聊聊" : "手动创建伙伴"}</span>
-          {first && source(first)}
         </Button> : <>
         {people.slice(0, 3).map(p => item(p, true))}
         {people.length > 3 && <Button variant="ghost" size="sm" onClick={e => { e.stopPropagation(); openAll(); }}>全部伙伴</Button>}
         </>}
-        {feedback && <div className="rail-item">{feedback}</div>}
+        {!first && feedback && <div className="rail-item">{feedback}</div>}
       </>);
     });
   };
