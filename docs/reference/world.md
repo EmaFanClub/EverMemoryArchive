@@ -14,7 +14,7 @@
 
 ## 行动与回执
 
-**Room 是怜生活的世界。** 打开两页[配对的 Room](../../packages/ema-world-room/src/index.ts#L53)，你看见的还是她住处（HD0）的同一盏灯。你在工坊请怜调暗灯。她回了句「好」，灯可能还亮着。
+**Room 是怜生活的世界。** 打开两页[配对的 Room](../../packages/ema-world-room/src/index.ts#L56)，你看见的还是她住处（HD0）的同一盏灯。你在工坊请怜调暗灯。她回了句「好」，灯可能还亮着。
 
 **调灯。** 怜可以问 `room` 此刻有哪些[不必指定物件的动作](../../packages/ema/runtime/hd0/home.mjs#L80)，用 `inspect` 查看现场，指定 `lamp` 只查这盏灯。也能直接[请求调暗](#http:现场行动与回忆)。工坊文字私聊每轮[只接受一次改变现场的请求](../../packages/use-ema/src/services/text-world.ts#L47)，前后都能查。[当前绑定的住处](../../packages/use-ema/src/services/text-world.ts#L15)会[复核现场和操作条件](../../packages/ema/runtime/hd0/home.mjs#L108)。没拿到确认也不重发。
 

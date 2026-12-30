@@ -135,7 +135,7 @@
 | 位置 | 写入与边界 |
 | --- | --- |
 | Room 与工坊的 IndexedDB | Room 的 [`ema-rooms/installed`](../../packages/ema-world-room/workbenches/room/ui/library.mjs#L7) 按浏览器来源和项目保存导入的房间与外观副本，不复制内置示例；工坊的 [`ema-portrait-v1/roles`](../../packages/use-ema/studio/portrait.ts#L98) 保存模型与纹理。开启本地拍照时，[照片和开关](../../scripts/expression/room/client/life-photos.mjs#L11)按浏览器来源和角色隔离，最多 24 张 |
-| 浏览器本地存储 | 工坊在 [`sessionStorage`](../../packages/use-ema/studio/personas.ts#L93) 按工作台路径记住当前选择，恢复远端对话时[重新核对名单](../../packages/use-ema/studio/personas.ts#L483)；[`localStorage`](../../packages/use-ema/studio/teacher-session.ts#L69) 记 Teacher 会话号。Room 可在本机保存[语音开关](../../scripts/expression/room/client/voice-choice.mjs#L15)和[灯光、便笺等场景状态](../../scripts/expression/room/scene/home.mjs#L59)，不替代宿主检查点 |
+| 浏览器本地存储 | 工坊在 [`sessionStorage`](../../packages/use-ema/studio/personas.ts#L93) 按工作台路径记住当前选择，恢复远端对话时[重新核对名单](../../packages/use-ema/studio/personas.ts#L485)；[`localStorage`](../../packages/use-ema/studio/teacher-session.ts#L69) 记 Teacher 会话号。Room 可在本机保存[语音开关](../../scripts/expression/room/client/voice-choice.mjs#L15)和[灯光、便笺等场景状态](../../scripts/expression/room/scene/home.mjs#L59)，不替代宿主检查点 |
 | 配对房间[本地发件箱](../../scripts/expression/room/client/boot.mjs#L417) | 用 `localStorage` 或 `sessionStorage` 至多保留[两条已提交的文字、编号和时间](../../packages/ema/src/turn-delivery.ts#L57)，用于断线回查，不存草稿。只有确认未送达，才可在[提交后 15 分钟内](../../packages/ema/src/turn-delivery.ts#L43)补发原文，不延续现场许可 |
 | Windows `%LOCALAPPDATA%/EMA/` | [配对工具](../../packages/ema-world-room/tools/pair.mjs#L124)写 `Rooms/device.json`、`HD0-Visit/<访问 ID>/room.json.workbench` 与 `installed/` 场景和人物文件。连接地址由 `room.json` 提供 |
 

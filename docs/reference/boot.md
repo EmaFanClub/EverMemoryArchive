@@ -20,17 +20,17 @@ World 有独立的事件循环。适配器执行同步操作时，Penguin 仍能
 
 ## 工坊里的对话
 
-**在本机 EMA Studio 左栏，按名字和机器选伙伴。** 例如，云鸢住在一台名为「书房」的电脑上。选标着「书房」的云鸢，就在当前窗口接着聊。点左栏里的其他伙伴或老师 Ema 即可切换。
+**在 EMA Studio 左栏点云鸢，就能在当前窗口继续和她聊。** 只有同名的伙伴才显示来源或伙伴 ID。想知道云鸢住在哪台机器上，可以把鼠标停在她的名字或[对话标题](../../packages/use-ema/studio/personas.ts#L113)上。
 
-[更新本机工坊后](migration.md#升级工坊)，有默认项目访问权的管理员打开 Studio 时，[本机名单和项目机器目录同时加载](../../packages/use-ema/studio/personas.ts#L461)。哪台机器先返回名单，就[先显示那里的伙伴](../../packages/use-ema/studio/remote-personas.ts#L62)。
+**本机 Studio 按项目汇总名单。** 有默认项目访问权的管理员可以看到[本机 Room 已配对的原机](../../packages/ema-world-room/src/device.ts#L116)和[项目中为 `use-ema` 逐台指定的机器](../../packages/use-ema/studio/remote-personas.ts#L25)上的伙伴。工坊[只向其中已获授权且已连接的机器取名单](../../packages/use-ema/studio/remote-personas.ts#L71)，不改插件登记或 Penguin 的保活设置。
 
-**如果书房电脑还没连上，** 左栏和欢迎页会[显示连接状态](../../packages/use-ema/studio/personas.ts#L211)。看到「尚未连接」或「等待重新连接」，点「机器管理」在 Penguin 里连接。工坊[重新可见时](../../packages/use-ema/studio/main.ts#L277)会重试上次失败的查询；仍有提示就按原因检查权限或原机的 EMA 服务，点「重试」。也可点「切换对话」[重新展开左栏](../../packages/use-ema/studio/personas.ts#L79)刷新名单，不打断当前对话。
+**名单没加载成功时，** 左栏会[说明原因并提供重试](../../packages/use-ema/studio/personas.ts#L213)。还没有可选伙伴时，欢迎页也显示这条提示。如果原机尚未连接，点「机器管理」在 Penguin 里连接。工坊[重新可见时](../../packages/use-ema/studio/main.ts#L277)会再次查询，也可点「切换对话」[重新展开左栏](../../packages/use-ema/studio/personas.ts#L79)刷新。
 
-**本机只汇总名单。** 工坊经 [Penguin 的授权连接](../../packages/use-ema/studio/state.ts#L59)向书房电脑读写对话。角色、存档和 World 都留在原机。失联或失去访问权限时，即使本机有同名、同 ID 的伙伴，也不会把消息改发给她。
+**对话、存档和 World 都留在原机。** 工坊经 [Penguin 的授权连接](../../packages/use-ema/studio/state.ts#L59)读写对话。失联或失去访问权限时，即使本机有同名、同 ID 的伙伴，也不会把消息改发给她。
 
-远端伙伴在这里可以私聊和[进入房间](boot.md#打开与关闭房间)。要改云鸢的设置，在书房电脑上直接打开 Studio。本机 Ema 和「修改」菜单只管理本机伙伴。
+名单里的伙伴都可以私聊。即使两位伙伴住在同一台机器上，也只能[进入已配对的那一间房](boot.md#打开与关闭房间)。要改远端伙伴的设置，在原机上打开 Studio。本机 Ema 和「修改」菜单只管理本机伙伴。
 
-**没有伙伴时，第一位收信人是老师 Ema。** 在欢迎页点「手动创建伙伴」，填上名字「云鸢」和希望她怎么称呼你。伙伴 ID 留空会[自动生成](../../packages/use-ema/studio/personas.ts#L572)，也可自填，创建后固定。保存后仍在 Ema 的对话里，点「和云鸢聊聊」才[进入她的私聊](../../packages/use-ema/studio/personas.ts#L136)。
+**没有伙伴时，第一位收信人是老师 Ema。** 在欢迎页点「手动创建伙伴」，填上名字「云鸢」和希望她怎么称呼你。伙伴 ID 留空会[自动生成](../../packages/use-ema/studio/personas.ts#L574)，也可自填，创建后固定。保存后仍在 Ema 的对话里，点「和云鸢聊聊」才[进入她的私聊](../../packages/use-ema/studio/personas.ts#L138)。
 
 在同一工坊切换收信人时，[未发送的草稿](../../packages/use-ema/studio/chat.ts#L88)留在各自的输入框，关页后不保留。来自 QQ 等渠道的消息另列[来源和署名](../../packages/use-ema/src/services/chat-session.ts#L124)，例如「QQ 群聊 · 小林」，方便[辨认发言者](world.md#事件与来信)。
 
@@ -38,17 +38,17 @@ World 有独立的事件循环。适配器执行同步操作时，Penguin 仍能
 
 **创建后默认启动自主活动。** 手动创建、[导入角色卡](../../packages/use-ema/src/module.ts#L322)或保存 Ema 预填的创建卡，都在 Penguin 注册 Agent、[同步资料](../../packages/use-ema/src/services/provision-persona.ts#L186)后加入名单。若中断，保留草稿，重试原请求。[首次启动](../../packages/use-ema/src/services/provision-persona.ts#L104)后可能使用模型预算。启动失败不丢资料，重交已完成的请求[不会重复创建或唤醒已暂停的伙伴](../../packages/use-ema/tests/workbench.spec.ts#L355)。
 
-**暂停的是自主活动，私聊仍然可用。** 在伙伴私聊中，「伙伴设置 → 自主活动」和「查看 → 自主活动」打开[同一张管理表](../../packages/use-ema/studio/personas.ts#L254)。管理员也可以在 Ema 的「修改 → 自主活动」中选人。运行或启动中可点「暂停」，输入框上方随即显示[「自主活动已暂停，仍可聊天」](../../packages/use-ema/studio/companion-settings.ts#L25)。点这条提示或「日常作息」里的[「管理自主活动」](../../packages/use-ema/studio/main.ts#L218)只打开管理表，点「启动」才尝试恢复，失败则[保留暂停](../../packages/use-ema/src/services/actor-host.ts#L218)。
+**暂停的是自主活动，私聊仍然可用。** 在伙伴私聊中，「伙伴设置 → 自主活动」和「查看 → 自主活动」打开[同一张管理表](../../packages/use-ema/studio/personas.ts#L256)。管理员也可以在 Ema 的「修改 → 自主活动」中选人。运行或启动中可点「暂停」，输入框上方随即显示[「自主活动已暂停，仍可聊天」](../../packages/use-ema/studio/companion-settings.ts#L25)。点这条提示或「日常作息」里的[「管理自主活动」](../../packages/use-ema/studio/main.ts#L218)只打开管理表，点「启动」才尝试恢复，失败则[保留暂停](../../packages/use-ema/src/services/actor-host.ts#L218)。
 
 **启用是设置，在线是状态。** 未配置模型价格时，伙伴可能已启用却离线。补齐价格后可[「重试启动」](../../packages/use-ema/studio/companion-settings.ts#L145)，重启 Penguin 也会尝试恢复。自主预算不足会[推迟常规观察](../../packages/ema/runtime/tests/memory-receipts.check.mjs#L53)。即使[手动暂停](resources.md#运行中断与恢复)，处理私聊、[外部来信或延迟提醒](../../packages/use-ema/src/services/world-dispatch.ts#L105)仍可能产生费用。
 
-**在对话里修改设置。** 在怜的私聊里，点「伙伴设置 → 资料与称呼」或「调整音色」，[只能改怜的设置](../../packages/use-ema/studio/personas.ts#L252)。在老师 Ema 的「修改」菜单里可以先选人。[编辑卡](../../packages/use-ema/studio/panels.ts#L81)始终开在当前对话里。
+**在对话里修改设置。** 在怜的私聊里，点「伙伴设置 → 资料与称呼」或「调整音色」，[只能改怜的设置](../../packages/use-ema/studio/personas.ts#L254)。在老师 Ema 的「修改」菜单里可以先选人。[编辑卡](../../packages/use-ema/studio/panels.ts#L81)始终开在当前对话里。
 
 保存时，工坊只[核对这次要改的名字或称呼的旧值](../../packages/use-ema/src/services/persona-store.ts#L788)。若别人先改了同一项，工坊拒绝覆盖，请重新核对。新建伙伴的头像随创建提交；已有伙伴[确认裁剪就单独保存头像](../../packages/use-ema/studio/cropper.ts#L291)，随后取消资料提议也不会还原头像。
 
 **在弹窗里查记录。** 伙伴对话右上角的「查看」用[弹窗](../../packages/use-ema/studio/panels.ts#L110)展示今日开销、记忆档案、活动足迹、日常作息、世界状态或塑造记录。[日常作息](../../packages/use-ema/studio/companion-settings.ts#L42)与私聊提示读取同一个伙伴状态，在线时另列活动、注意力和常规定时。点顶部金额也能查开销。「显示已留感想」只切换本地显示。
 
-**打开资料、[查看记忆档案](../../packages/use-ema/studio/archive.ts#L92)或手动[保存名字和称呼](../../packages/use-ema/studio/personas.ts#L588)，都不调用模型，也不触发伙伴回合。** 想让怜[查找原话](memory.md#近期对话的选取)，就在左栏选她，[私聊](../../packages/use-ema/studio/chat.ts#L236)问「上次我们读到哪儿了？」在 Ema 的对话里，「试试这句话」只填草稿，发送后才请老师回答。语音合成也可能产生费用。
+**打开资料、[查看记忆档案](../../packages/use-ema/studio/archive.ts#L92)或手动[保存名字和称呼](../../packages/use-ema/studio/personas.ts#L590)，都不调用模型，也不触发伙伴回合。** 想让怜[查找原话](memory.md#近期对话的选取)，就在左栏选她，[私聊](../../packages/use-ema/studio/chat.ts#L236)问「上次我们读到哪儿了？」在 Ema 的对话里，「试试这句话」只填草稿，发送后才请老师回答。语音合成也可能产生费用。
 
 **请 Ema 预填。** 说「我想让怜叫我姐姐」，Ema 可以在回复里展开同一张「资料与称呼」编辑卡。工坊用本地名单[匹配「怜」](../../packages/use-ema/studio/teacher-proposal.ts#L45)。唯一匹配后，核对全名和称呼，再决定修改、保存或取消。
 
@@ -107,9 +107,9 @@ World 有独立的事件循环。适配器执行同步操作时，Penguin 仍能
 
 ## 打开与关闭房间
 
-**去云鸢家，从她的私聊顶栏点[「进入房间」](../../packages/use-ema/studio/main.ts#L92)。** 有项目访问权的管理员可以这样打开[本机已配对的住所](migration.md#升级配对房间)。「EMA 房间」会核对[项目、伙伴和机器](../../packages/ema-world-room/src/device.ts#L114)。若云鸢住在书房电脑上，那台机器须已连接，且 Penguin 当前连接使用的 SSH 别名须与配对时相同。
+**去云鸢家，从她的私聊顶栏点[「进入房间」](../../packages/use-ema/studio/main.ts#L92)。** 有项目访问权的管理员可以这样打开[本机已配对的住所](migration.md#升级配对房间)。「EMA 房间」会核对[项目、伙伴和机器](../../packages/ema-world-room/src/device.ts#L123)。若云鸢住在远端，原机须已连接，且 Penguin 当前连接使用的 SSH 别名须与配对时相同。
 
-工坊先检查配对和[本机是否已登记 Room 启动入口](../../packages/ema-world-room/src/device.ts#L126)，未通过就留在原对话。房间[打开实况](../../packages/ema-world-room/workbenches/room/ui/app.mjs#L326)时再核对一次，失败可重试，不会自动配对或改开示例房间。本版来访程序打开住所不会启动角色，也[不算来访](perception.md#只看与来访)。要回到私聊，在 Penguin 里切回刚才的 Studio。
+工坊先检查配对和[本机是否已登记 Room 启动入口](../../packages/ema-world-room/src/device.ts#L135)，未通过就留在原对话。房间[打开实况](../../packages/ema-world-room/workbenches/room/ui/app.mjs#L326)时再核对一次，失败可重试，不会自动配对或改开示例房间。本版来访程序打开住所不会启动角色，也[不算来访](perception.md#只看与来访)。要回到私聊，在 Penguin 里切回刚才的 Studio。
 
 **住客和来访者各有自己的外观。** 进家门沿用这台设备配对的房间和人物配置。配有 [Snow](../../scripts/expression/room/client/set.mjs#L31) 时，Snow 是来访的「我」，住客用伙伴自己的外观。没有单独配置来访者外观时，「我」默认用[伙伴的同款形象](../../scripts/expression/room/rig/entry.ts#L62)。
 

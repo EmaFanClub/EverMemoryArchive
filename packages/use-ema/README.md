@@ -34,7 +34,7 @@ Older releases may require an ID and show just the name.
 
 **Already have a companion on another machine?** Open [the updated local Studio](../../docs/reference/migration.md#升级工坊)
 as an administrator with access to Penguin’s default project. Select the name
-marked with that machine’s alias. If the machine is offline, use **机器管理**
+in the sidebar. Extra labels distinguish namesakes. If the machine is offline, use **机器管理**
 to connect it, then return to Studio. If the list still shows an error, select
 **重试**. Other conversations remain usable while the list loads.
 The Actor, World, settings and save stay on the original host. Messages never

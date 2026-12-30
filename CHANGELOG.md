@@ -6,7 +6,7 @@ All notable changes to EverMemoryArchive (EMA) and its PenguinHarness plugins ar
 
 ### Find a companion on another machine
 
-- As an administrator with access to the default Penguin project, open the Studio sidebar to see companions on connected machines. The machine label distinguishes namesakes. Choose a companion to chat on the original host; Studio does not copy the archive to this machine.
+- Choose a companion by name in Studio. The sidebar adds a source or ID only for namesakes. For administrators with access to the default project, Studio requests lists only from authorized, connected machines identified by this device’s Room pairing or explicitly listed for `use-ema` in that project. Conversations and archives stay on the original host.
 - If a machine is unavailable, Studio keeps your selection and offers a retry instead of sending to a local companion with the same ID. Each conversation keeps its own draft. Retrying an uncertain send reuses the original turn ID.
 - Use Room to visit a paired home. The destination is checked before opening. With the updated pairing software, watching alone does not announce a visit. A live picture does not by itself confirm that interaction is available.
 
