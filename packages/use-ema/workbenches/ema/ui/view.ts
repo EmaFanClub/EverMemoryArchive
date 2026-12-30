@@ -43,7 +43,8 @@ export type Pending = {
 };
 
 export type StudioView = {
-  renderRoster(people: readonly RosterEntry[], choose: (person: RosterEntry) => void, openAll: () => void): void;
+  renderRoster(people: readonly RosterEntry[], choose: (person: RosterEntry) => void, openAll: () => void,
+    status?: { text: string; retry?(): void; machines?(): void }): void;
   renderReceipt(result?: StudioResult, previous?: boolean): void;
   renderThread(rows: readonly TeacherRow[], link?: StudioLink, propose?: StudioPropose, waiting?: boolean): void;
   renderCompanionThread(

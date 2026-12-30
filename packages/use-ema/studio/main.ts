@@ -13,6 +13,7 @@ import {
   closeCompanionDropdown,
   fetchPersonaCards,
   fetchPersonasList,
+  retryRemoteRoster,
   saveOrCreateIdentity,
   studioActions,
   openTeacher,
@@ -271,7 +272,10 @@ document.addEventListener("DOMContentLoaded", async () => {
       stopChatRefresh();
       stopActivityRead();
       stopSpeech();
-    } else if (state.step === "use") {
+      return;
+    }
+    retryRemoteRoster();
+    if (state.step === "use") {
       void loadChatSession();
       void loadActivitySummary();
     }

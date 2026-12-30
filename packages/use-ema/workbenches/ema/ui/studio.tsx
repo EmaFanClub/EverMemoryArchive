@@ -127,7 +127,7 @@ function Dialogs() {
 function mountRoster(actions: StudioActions): StudioView["renderRoster"] {
   const rail = createRoot(document.getElementById("companion-dropdown-list")!);
   const resume = createRoot(document.getElementById("resume-list")!);
-  return (people, choose, openAll) => {
+  return (people, choose, openAll, status) => {
     const first = people[0];
     const portrait = ({ id, avatar }: Companion, size: number) =>
       <AgentAvatar id={id} src={avatar?.startsWith("data:image/") ? avatar : undefined} size={size} />;
@@ -141,9 +141,14 @@ function mountRoster(actions: StudioActions): StudioView["renderRoster"] {
         leading={portrait(person, quick ? 20 : 24)}>
         <span className="truncate">{person.label}</span>{source(person)}
       </Button>;
+    const feedback = status && <div>
+      <small className="rail-label" role="status" style={{ overflowWrap: "anywhere" }}>{status.text}</small>
+      {status.machines && <Button size="sm" variant="ghost" onClick={status.machines}>机器管理</Button>}
+      {status.retry && <Button size="sm" variant="ghost" onClick={status.retry}>重试</Button>}
+    </div>;
     flushSync(() => {
-      rail.render(people.map(p => item(p, false)));
-      resume.render(people.length < 2 ?
+      rail.render(<>{people.map(p => item(p, false))}{feedback}</>);
+      resume.render(<>{people.length < 2 ?
         <Button variant="primary" onClick={() => first ? choose(first) : actions.open("create")}
           leading={first ? portrait(first, 20) : <GlyphIcon d={ICONS.userPlus} size={18} />}>
           <span className="truncate">{first ? "和" + first.label + "聊聊" : "手动创建伙伴"}</span>
@@ -151,6 +156,8 @@ function mountRoster(actions: StudioActions): StudioView["renderRoster"] {
         </Button> : <>
         {people.slice(0, 3).map(p => item(p, true))}
         {people.length > 3 && <Button variant="ghost" size="sm" onClick={e => { e.stopPropagation(); openAll(); }}>全部伙伴</Button>}
+        </>}
+        {feedback && <div className="rail-item">{feedback}</div>}
       </>);
     });
   };

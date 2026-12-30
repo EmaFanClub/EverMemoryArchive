@@ -88,11 +88,18 @@ export async function localRoomWorkbench(project: string): Promise<string | unde
   } catch { /* The caller keeps the current conversation open if the directory is unavailable. */ }
 }
 
-// Penguin opens the selected app's own frame. Never retarget this frame's API.
-export function navigateWorkbench(app: string, at: string): void {
+// Only Penguin changes the shell location. Never retarget this frame's API.
+function navigatePenguin(to: "/machines" | `/apps?${string}`): void {
   if (window.parent === window) return showError("请在 Penguin 应用中心打开此功能。");
-  const to = "/apps?" + new URLSearchParams({ app, at });
   window.parent.postMessage({ type: "penguin:navigate", to }, location.origin);
+}
+
+export function openMachines() {
+  navigatePenguin("/machines");
+}
+
+export function navigateWorkbench(app: string, at: string): void {
+  navigatePenguin(`/apps?${new URLSearchParams({ app, at })}`);
 }
 
 export function toErrorMessage(err: unknown): string {

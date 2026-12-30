@@ -22,6 +22,7 @@ import {
   inspecting,
   chatKey,
   currentDesk,
+  openMachines,
   showError,
   state,
   textAreaById,
@@ -182,25 +183,36 @@ function companions() {
 }
 
 // The combined list is for navigation only. Editors and Teacher use this Studio's own companions.
-let remotePeople: RosterEntry[] | undefined;
+let remoteRoster: Awaited<ReturnType<typeof remotePersonas>> | undefined;
 let remoteRead: Promise<void> | undefined;
 function discoverCompanions() {
-  return remoteRead ??= remotePersonas().then(sources => {
-    remotePeople = sources.flatMap(({ machineId, alias, personas }) => {
-      const source = { machineId, label: alias };
-      return personas.map(({ id, name }) => ({ id, name, label: name, current: false, source }));
-    });
+  if (remoteRead) return remoteRead;
+  remoteRead = remotePersonas(people => {
+    remoteRoster = { people };
     renderCompanionDropdown();
-  }).finally(() => { remoteRead = undefined; });
+  }).then(result => { remoteRoster = result; }).finally(() => {
+    remoteRead = undefined;
+    renderCompanionDropdown();
+  });
+  if (remoteRoster?.notice) renderCompanionDropdown();
+  return remoteRead;
+}
+
+export function retryRemoteRoster() {
+  if (remoteRoster?.notice) void discoverCompanions();
 }
 
 export function renderCompanionDropdown() {
   const people: RosterEntry[] = companions();
-  for (const p of remotePeople ?? []) {
+  for (const p of remoteRoster?.people ?? []) {
     people.push({ ...p, current: isCurrentCompanion(p.id, p.source?.machineId) });
   }
-  if (!people.length && (!state.personasLoaded || !remotePeople)) return;
-  studioView.renderRoster(people, choosePersona, toggleCompanionDropdown);
+  if (!people.length && !state.personasLoaded && !remoteRoster) return;
+  const status = remoteRead && (!remoteRoster || remoteRoster.notice)
+    ? { text: "正在读取其他机器的伙伴…" }
+    : remoteRoster?.notice ? { text: remoteRoster.notice, retry: retryRemoteRoster,
+        machines: remoteRoster.disconnected ? openMachines : undefined } : undefined;
+  studioView.renderRoster(people, choosePersona, toggleCompanionDropdown, status);
 }
 
 // The avatar write cannot replace a more recent profile or an open draft.
@@ -468,7 +480,7 @@ export async function fetchPersonasList(preferredId?: string, refresh = false, c
     // Restore only through a fresh, authorised roster. Never turn a saved string into a route.
     await discovery;
     if (request !== listRequest || choice !== personaLoadSeq) return;
-    const person = remotePeople?.find(p => p.source && chatKey(p.id, p.source.machineId) === handle);
+    const person = remoteRoster?.people.find(p => p.source && chatKey(p.id, p.source.machineId) === handle);
     if (person) await choosePersona(person);
   } catch (err) {
     if (request !== listRequest) return;
