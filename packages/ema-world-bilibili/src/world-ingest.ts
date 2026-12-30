@@ -15,8 +15,7 @@ export interface BilibiliInboundIngestorOptions {
   ) => Promise<BilibiliRawComment[]> | BilibiliRawComment[];
   dmFetcher?: (mid: string, limit?: number) => Promise<BilibiliRawDm[]> | BilibiliRawDm[];
   socialStore: BilibiliSocialStore;
-  isActive: () => boolean;
-  getRuntimeCtx: () => EmaCtx | null;
+  getRuntime: () => { ctx?: EmaCtx } | undefined;
 }
 
 /**
@@ -39,8 +38,7 @@ export class BilibiliInboundIngestor {
     limit?: number,
   ) => Promise<BilibiliRawDm[]> | BilibiliRawDm[];
   private readonly socialStore: BilibiliSocialStore;
-  private readonly isActive: () => boolean;
-  private readonly getRuntimeCtx: () => EmaCtx | null;
+  private readonly getRuntime: BilibiliInboundIngestorOptions["getRuntime"];
 
   readonly messageHistory: Map<string, EmaInput> = new Map();
   readonly recentDanmaku: Map<string, EmaInput[]> = new Map();
@@ -58,8 +56,7 @@ export class BilibiliInboundIngestor {
     this.commentFetcher = options.commentFetcher;
     this.dmFetcher = options.dmFetcher;
     this.socialStore = options.socialStore;
-    this.isActive = options.isActive;
-    this.getRuntimeCtx = options.getRuntimeCtx;
+    this.getRuntime = options.getRuntime;
   }
 
   /**
@@ -67,7 +64,8 @@ export class BilibiliInboundIngestor {
    * Records an EmaInput and notifies the SDK queue if one is attached.
    */
   emitLiveEvent(roomId: string, raw: BilibiliLiveRawEvent): void {
-    if (!this.isActive() && !this.passive && !this.getRuntimeCtx()) return;
+    const run = this.getRuntime();
+    if (!run || (!run.ctx && !this.passive)) return;
 
     const normalizedRoom = roomId.replace(/^room:/, "");
     const partId = `room:${normalizedRoom}`;
@@ -264,7 +262,6 @@ export class BilibiliInboundIngestor {
 
     if (input) {
       this.recordMessage(input, eventType, normalizedRoom);
-      this.getRuntimeCtx()?.inputBatcher?.push(input);
 
       // Read-through indexing into seen_social_items & seen_social_nodes
       const senderUid = input.sender?.id ? input.sender.id.replace(/^user:/, "") : "anonymous";
@@ -287,6 +284,7 @@ export class BilibiliInboundIngestor {
           handle: senderUid,
         });
       }
+      run.ctx?.inputBatcher?.push(input);
     }
   }
 
@@ -294,14 +292,17 @@ export class BilibiliInboundIngestor {
    * Polls video comments for registered video targets.
    */
   async pollComments(): Promise<void> {
-    if (!this.commentFetcher) return;
+    const run = this.getRuntime();
+    if (!this.commentFetcher || !run) return;
 
     for (const target of this.videoTargets) {
+      if (this.getRuntime() !== run) return;
       try {
         const rawComments = await this.commentFetcher(target);
         if (!Array.isArray(rawComments)) continue;
 
         for (const raw of rawComments) {
+          if (this.getRuntime() !== run) return;
           const rpid = String(raw.rpid);
           const id = `bili-comment-${target}-${rpid}`;
           if (this.socialStore.seenIds.has(id)) continue;
@@ -342,7 +343,6 @@ export class BilibiliInboundIngestor {
           };
 
           this.recordMessage(input, "comment", target);
-          this.getRuntimeCtx()?.inputBatcher?.push(input);
 
           // Read-through indexing into seen_social_items & seen_social_nodes
           const cleanBvid = target.replace(/^(video|opus):/, "");
@@ -366,8 +366,10 @@ export class BilibiliInboundIngestor {
               handle: senderUid,
             });
           }
+          run.ctx?.inputBatcher?.push(input);
         }
       } catch (err) {
+        if (this.getRuntime() !== run) return;
         console.error(`[BilibiliWorld] Failed to poll comments for ${target}:`, err);
       }
     }
@@ -377,15 +379,18 @@ export class BilibiliInboundIngestor {
    * Polls direct fan messages for registered DM targets.
    */
   async pollDms(): Promise<void> {
-    if (!this.dmFetcher) return;
+    const run = this.getRuntime();
+    if (!this.dmFetcher || !run) return;
 
     for (const mid of this.dmTargets) {
+      if (this.getRuntime() !== run) return;
       const partId = `dm:${mid}`;
       try {
         const rawDms = await this.dmFetcher(mid);
         if (!Array.isArray(rawDms)) continue;
 
         for (const raw of rawDms) {
+          if (this.getRuntime() !== run) return;
           const msgId = String(raw.msgId);
           const id = `bili-dm-${mid}-${msgId}`;
           if (this.socialStore.seenIds.has(id)) continue;
@@ -419,9 +424,10 @@ export class BilibiliInboundIngestor {
           };
 
           this.recordMessage(input, "dm", mid);
-          this.getRuntimeCtx()?.inputBatcher?.push(input);
+          run.ctx?.inputBatcher?.push(input);
         }
       } catch (err) {
+        if (this.getRuntime() !== run) return;
         console.error(`[BilibiliWorld] Failed to poll DMs for ${mid}:`, err);
       }
     }
@@ -456,30 +462,10 @@ export class BilibiliInboundIngestor {
     }
     this.messageHistory.set(input.id, input);
 
-    if (type === "danmaku" || type === "gift" || type === "superchat" || type === "guard") {
-      let list = this.recentDanmaku.get(subKey);
-      if (!list) {
-        list = [];
-        this.recentDanmaku.set(subKey, list);
-      }
-      if (list.length >= 100) list.shift();
-      list.push(input);
-    } else if (type === "comment") {
-      let list = this.recentComments.get(subKey);
-      if (!list) {
-        list = [];
-        this.recentComments.set(subKey, list);
-      }
-      if (list.length >= 100) list.shift();
-      list.push(input);
-    } else if (type === "dm") {
-      let list = this.recentDms.get(subKey);
-      if (!list) {
-        list = [];
-        this.recentDms.set(subKey, list);
-      }
-      if (list.length >= 100) list.shift();
-      list.push(input);
-    }
+    const history = type === "comment" ? this.recentComments : type === "dm" ? this.recentDms : this.recentDanmaku;
+    const list = history.get(subKey) ?? [];
+    if (list.length >= 100) list.shift();
+    list.push(input);
+    history.set(subKey, list);
   }
 }
