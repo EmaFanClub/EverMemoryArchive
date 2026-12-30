@@ -41,6 +41,7 @@ describe("Track 5: Transport Route Guard, Private Provenance Tagging & Full Veri
       defer.schedule({ world: "qqbot", channelId: "room-1", seconds: 60, reason: "qq wait" });
       defer.schedule({ world: "telegram", channelId: "room-1", seconds: 60, reason: "tg wait" });
       expect(defer.list()).toHaveLength(2);
+      expect(defer.cancel("room-1")).toBe(false);
       expect(defer.cancel("room-1", "qqbot")).toBe(true);
       const remaining = defer.list();
       expect(remaining).toHaveLength(1);

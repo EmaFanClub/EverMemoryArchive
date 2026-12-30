@@ -242,7 +242,8 @@ export class SimpleEmaInputBatcher implements EmaInputBatcher {
   private ownsDb = false;
 
   private attention?: InboxAttention;
-  private fastDeadline = 0;
+  private deadline = 0;
+  private expedited = false;
   // Only active reads are tracked here. All waiting messages stay in SQLite.
   private readonly drains = new Map<string | null, { done: Promise<void>; wake: boolean }>();
   readonly #batches = new Map<ReadonlyArray<EmaInput>, { keys: QueueKey[]; tickets: Ticket[] }>();
@@ -260,8 +261,7 @@ export class SimpleEmaInputBatcher implements EmaInputBatcher {
   private updatePendingAttachmentsStmt!: StatementSync;
 
   private listeners: Set<(batch: ReadonlyArray<EmaInput>) => void | Promise<void>> = new Set();
-  private debounceTimer: ReturnType<typeof setTimeout> | null = null;
-  private maxWaitTimer: ReturnType<typeof setTimeout> | null = null;
+  private timer?: ReturnType<typeof setTimeout>;
   private stopped = false;
   private disposed = false;
 
@@ -441,39 +441,30 @@ export class SimpleEmaInputBatcher implements EmaInputBatcher {
       console.error("[SimpleEmaInputBatcher] Failed to enqueue input in SQLite:", err);
       return false;
     }
-    // Bound debounce without generating an extra turn per message. Subsequent
-    // ordinary arrivals cannot reset a direct message to the slower clock.
-    if (ticket?.mode==="prompt" && ticket.basis!=="ordinary" && !this.fastDeadline)
-      this.fastDeadline = queued + Math.min(700,this.maxWaitMs);
-    const delay = this.fastDeadline
-      ? Math.max(0,Math.min(260,this.debounceMs,this.fastDeadline-Date.now()))
-      : this.debounceMs;
-
-    if (this.debounceTimer) {
-      clearTimeout(this.debounceTimer);
+    // One wake for the burst. New arrivals may shorten its limit, never extend it.
+    const now = performance.now();
+    this.deadline ||= now + this.maxWaitMs;
+    if (ticket?.mode === "prompt" && ticket.basis !== "ordinary") {
+      this.expedited = true;
+      this.deadline = Math.min(this.deadline, now + 700);
     }
-
-    if (!this.maxWaitTimer) {
-      this.maxWaitTimer = setTimeout(() => {
-        this.flush().catch((err) => {
-          console.error("[SimpleEmaInputBatcher] Error in maxWait flush:", err);
-        });
-      }, this.maxWaitMs);
-    }
-
-    this.debounceTimer = setTimeout(() => {
-      this.flush().catch((err) => {
-        console.error("[SimpleEmaInputBatcher] Error in debounce flush:", err);
-      });
-    }, delay);
+    const quiet = this.expedited ? Math.min(260, this.debounceMs) : this.debounceMs;
+    if (!this.timer || now < this.deadline) this.schedule(Math.min(quiet, Math.ceil(this.deadline - now)));
     return true;
+  }
+
+  private schedule(delay: number) {
+    clearTimeout(this.timer);
+    this.timer = setTimeout(() => {
+      this.flush().catch(err => console.error("[SimpleEmaInputBatcher] Failed to flush:", err));
+    }, delay);
+    return this.timer;
   }
 
   /** An elapsed debounce wakes each occupied mailbox, never waits behind another actor. */
   async flush(): Promise<ReadonlyArray<EmaInput>> {
     if (this.stopped) return [];
-    this.clearTimers();
-    this.fastDeadline = 0;
+    this.clearTimer();
     let actors: { actor: string | null }[];
     try {
       actors = this.pendingActorsStmt ? this.pendingActorsStmt.all() as typeof actors : [{ actor: null }];
@@ -592,14 +583,8 @@ export class SimpleEmaInputBatcher implements EmaInputBatcher {
       const requeued = this.attention ? this.finish(retry, "pending") : retry.length > 0;
       this.drains.delete(actor);
       settle();
-      if (requeued && drain.wake && !this.stopped && !this.debounceTimer) {
-        this.debounceTimer = setTimeout(() => {
-          this.debounceTimer = null;
-          this.flush().catch((err) => {
-            console.error("[SimpleEmaInputBatcher] Error in deferred retry flush:", err);
-          });
-        }, Math.max(this.debounceMs, 250));
-        this.debounceTimer.unref?.();
+      if (requeued && drain.wake && !this.stopped && !this.timer) {
+        this.schedule(Math.max(this.debounceMs, 250)).unref?.();
       }
     }
   }
@@ -752,21 +737,17 @@ export class SimpleEmaInputBatcher implements EmaInputBatcher {
     };
   }
 
-  private clearTimers(): void {
-    if (this.debounceTimer) {
-      clearTimeout(this.debounceTimer);
-      this.debounceTimer = null;
-    }
-    if (this.maxWaitTimer) {
-      clearTimeout(this.maxWaitTimer);
-      this.maxWaitTimer = null;
-    }
+  private clearTimer(): void {
+    clearTimeout(this.timer);
+    this.timer = undefined;
+    this.deadline = 0;
+    this.expedited = false;
   }
 
   /** Stop admission immediately. Keep current batches addressable until their listeners settle. */
   stop(): Promise<void> | undefined {
     this.stopped = true;
-    this.clearTimers();
+    this.clearTimer();
     this.listeners.clear();
     if (!this.drains.size) return;
     return Promise.all([...this.drains.values()].map(drain => drain.done)).then(() => {});
@@ -842,7 +823,7 @@ export class EmaChannelDeferManager implements Disposable {
 
   private keyFor(channelId: string, world?: string): string {
     const ch = channelId.trim();
-    return `${channelWorld(ch, world)}|${ch}`;
+    return JSON.stringify([channelWorld(ch, world), ch]);
   }
 
   schedule(params: {
@@ -915,33 +896,11 @@ export class EmaChannelDeferManager implements Disposable {
   }
 
   cancel(channelId: string, world?: string): boolean {
-    const ch = channelId.trim();
-    if (!ch) return false;
-    if (world?.trim()) {
-      const key = this.keyFor(ch, world);
-      const existing = this.timers.get(key);
-      if (!existing) return false;
-      clearTimeout(existing.timer);
-      this.timers.delete(key);
-      return true;
-    }
-    // Backward-compatible fallback: if world omitted, cancel matching inferred key or any entry for ch.
-    const inferredKey = this.keyFor(ch);
-    const exact = this.timers.get(inferredKey);
-    if (exact) {
-      clearTimeout(exact.timer);
-      this.timers.delete(inferredKey);
-      return true;
-    }
-    let cancelled = false;
-    for (const [k, item] of [...this.timers.entries()]) {
-      if (item.entry.channelId === ch) {
-        clearTimeout(item.timer);
-        this.timers.delete(k);
-        cancelled = true;
-      }
-    }
-    return cancelled;
+    const key = this.keyFor(channelId, world);
+    const existing = this.timers.get(key);
+    if (!existing) return false;
+    clearTimeout(existing.timer);
+    return this.timers.delete(key);
   }
 
   list(): ChannelDeferEntry[] {
