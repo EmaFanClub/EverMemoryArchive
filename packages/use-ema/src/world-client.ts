@@ -21,16 +21,6 @@ export type OpenScene = (
 
 export type WorldClient = Pick<WorldProcess, "router" | "mounted" | "inspect" | "bind" | "enrich" | "access">;
 
-// Windows may emit only exit. A late second signal must not detach a replacement Room.
-function onOffline(child: ChildProcess, release: () => void) {
-  const close = () => {
-    child.off("disconnect", close).off("exit", close).off("error", close);
-    release();
-  };
-  child.once("disconnect", close).once("exit", close).once("error", close);
-  if (!child.connected) close();
-}
-
 /** UseEma owns the child and the live Actor callbacks, never a second Hub or adapter. */
 export class WorldProcess {
   readonly router = new SimpleEmaRouter();
@@ -93,8 +83,7 @@ export class WorldProcess {
         action?.cancel?.();
       },
     } satisfies Handlers<HostCalls>;
-    const call = this.call = connect<WorldCalls>(child, host);
-    onOffline(child, () => {
+    const call = this.call = connect<WorldCalls>(child, host, undefined, () => {
       this.worlds.clear();
       for (const id of this.scenes.keys()) host.physical(id, null);
       for (const ref of receipts.keys()) host.drop(ref, false);
@@ -233,8 +222,7 @@ export class WorldProcess {
             void send("motion",id,motion,nonce).catch(()=>{});
           } : undefined),
       }),
-    });
-    onOffline(child, () => {
+    }, undefined, () => {
       if (page) leave(page.client);
       if (feed) unwatch(feed);
       if (installation) void this.call("leaveRoom").catch(() => {});

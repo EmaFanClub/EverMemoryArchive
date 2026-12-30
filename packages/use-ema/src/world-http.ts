@@ -10,7 +10,9 @@ export function worldFetch(call: Call<WorldCalls>) {
     const body = req.body ? await readRequestBytesBounded(req) : undefined;
     const { signal } = req;
     signal.throwIfAborted();
-    const cancel = () => call("cancel", id).catch(() => {});
+    // Request abort and downstream cancellation can race for the same reader.
+    let cancelled: Promise<void> | undefined;
+    const cancel = () => cancelled ??= call("cancel", id).catch(() => {});
     const release = () => signal.removeEventListener("abort", cancel);
     signal.addEventListener("abort", cancel, { once: true });
     try {

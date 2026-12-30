@@ -174,7 +174,7 @@ const host = connect<HostCalls>(process, {
   const qq = adapter("qqbot");
   if (!qq?.handleObserverWsUpgrade?.({ url, headers }, socket, head)) socket.destroy();
   else socket.resume();
-});
+}, stop);
 
 function stop() {
   if (resources.disposed) return;
@@ -183,6 +183,5 @@ function stop() {
   closeRequests();
   resources.dispose();
 }
-process.once("disconnect", stop);
 process.once("SIGTERM", stop);
 process.once("SIGINT", stop);

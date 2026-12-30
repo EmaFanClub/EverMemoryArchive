@@ -30,8 +30,7 @@ export function actorLink() {
       pending=undefined;
       return turn.send(motion);
     },
-  });
-  process.once("disconnect",()=>{
+  },undefined,()=>{
     if (feed) project(feed.id,null);
     end();
   });

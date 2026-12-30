@@ -22,7 +22,10 @@ export function ownChild(entry: string | URL, args: string[] = [], env?: NodeJS.
   // On Windows fork() may emit only exit after the IPC pipe is disconnected.
   const closed = new Promise<void>(resolve => {
     child.once("exit", () => resolve());
-    child.once("error", () => { if (!child.pid) resolve(); });
+    child.on("error", () => {
+      if (!child.pid) resolve(); // A failed spawn has no exit event.
+      dispose();
+    });
   });
   function dispose() {
     if (!stopping) {
@@ -35,7 +38,6 @@ export function ownChild(entry: string | URL, args: string[] = [], env?: NodeJS.
     return closed;
   }
   child.once("disconnect", dispose);
-  child.on("error", dispose);
   return { child, closed, dispose };
 }
 
