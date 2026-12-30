@@ -6,7 +6,7 @@ import {
 import { renderThread, renderCompanionThread, renderReceipt } from "./thread.js";
 import { renderApprovals } from "./approvals.js";
 import { StudioMenu } from "./menus.js";
-import type { Companion, StudioActions, StudioView } from "./view.js";
+import type { Companion, RosterEntry, StudioActions, StudioView } from "./view.js";
 
 function Header({ actions }: { actions: StudioActions }) {
   return <>
@@ -39,6 +39,7 @@ function Header({ actions }: { actions: StudioActions }) {
         <div id="companion-dropdown-list" />
       </nav>
     </div>
+    <Button id="room-open" variant="ghost" size="sm">进入房间</Button>
     <Button id="teacher-open" variant="ghost" size="sm" title="切换到 Ema 对话">问 Ema</Button>
     <Button id="topbar-budget-pill" variant="ghost" size="sm" title="当前伙伴 · 今日已计费用（估算人民币）">
       <span id="topbar-budget-text">今日 —</span>
@@ -130,19 +131,23 @@ function mountRoster(actions: StudioActions): StudioView["renderRoster"] {
     const first = people[0];
     const portrait = ({ id, avatar }: Companion, size: number) =>
       <AgentAvatar id={id} src={avatar?.startsWith("data:image/") ? avatar : undefined} size={size} />;
-    const item = (person: Companion, quick: boolean) =>
-      <Button key={person.id} className="rail-item" variant="ghost" size={quick ? "sm" : "md"}
+    const source = (person: RosterEntry) => person.source &&
+      <small className="roster-source truncate" title={person.source.label}>{person.source.label}</small>;
+    const item = (person: RosterEntry, quick: boolean) =>
+      <Button key={JSON.stringify([person.source?.machineId, person.id])}
+        className="rail-item" variant="ghost" size={quick ? "sm" : "md"}
         data-persona-id={quick ? undefined : person.id} aria-current={quick ? undefined : person.current}
-        aria-label={quick ? "与" + person.name + "对话" : undefined} onClick={() => choose(person.id)}
+        aria-label={quick && !person.source ? "与" + person.name + "对话" : undefined} onClick={() => choose(person)}
         leading={portrait(person, quick ? 20 : 24)}>
-        <span className="truncate">{person.label}</span>
+        <span className="truncate">{person.label}</span>{source(person)}
       </Button>;
     flushSync(() => {
       rail.render(people.map(p => item(p, false)));
       resume.render(people.length < 2 ?
-        <Button variant="primary" onClick={() => first ? choose(first.id) : actions.open("create")}
+        <Button variant="primary" onClick={() => first ? choose(first) : actions.open("create")}
           leading={first ? portrait(first, 20) : <GlyphIcon d={ICONS.userPlus} size={18} />}>
           <span className="truncate">{first ? "和" + first.label + "聊聊" : "手动创建伙伴"}</span>
+          {first && source(first)}
         </Button> : <>
         {people.slice(0, 3).map(p => item(p, true))}
         {people.length > 3 && <Button variant="ghost" size="sm" onClick={e => { e.stopPropagation(); openAll(); }}>全部伙伴</Button>}

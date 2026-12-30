@@ -1,7 +1,7 @@
 import { hd0Labels } from "../../ema/src/worlds/hd0-actions.js";
 import { editFetch } from "./changes.js";
 import { editScope, finishEdit } from "./panels.js";
-import { apiUrl, escapeHtml, fmtClock, inspecting, showError, showToast, state } from "./state.js";
+import { CURRENT_MACHINE_ID, apiUrl, escapeHtml, fmtClock, inspecting, showError, showToast, state } from "./state.js";
 
 const activity = { online: "正在运行", starting: "正在启动", paused: "已暂停", offline: "当前离线", unmanaged: "尚未启动" };
 const reasons: Record<string, string> = {
@@ -42,7 +42,7 @@ function showActivityNotice(actor?: Actor) {
 export async function loadActivitySummary() {
   const id = state.currentId;
   const notice = document.getElementById("activity-notice");
-  if (state.step !== "use" || !id || !notice || inspecting("companion-activity")) return;
+  if (CURRENT_MACHINE_ID || state.step !== "use" || !id || !notice || inspecting("companion-activity")) return;
   const meta = document.getElementById("activity-rhythm-meta")!;
   const grid = document.getElementById("activity-rhythm-grid")!;
   if (inspecting("step-routine")) {

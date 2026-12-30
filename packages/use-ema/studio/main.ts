@@ -1,6 +1,9 @@
 import { mount } from "./view.js";
 import { leaveTeacher, sendTeacher } from "./teacher.js";
-import { editing, inputById, state, textAreaById } from "./state.js";
+import {
+  LOCAL_API_BASE, currentDesk, editing, inputById, localRoomWorkbench,
+  navigateWorkbench, showError, state, textAreaById,
+} from "./state.js";
 import { leaveStage, stopSpeech } from "./sound-stage.js";
 import { loadAvailableModels } from "./models.js";
 import { cancelEdit, closeEditor, closeInspector } from "./panels.js";
@@ -85,7 +88,30 @@ document.addEventListener("DOMContentLoaded", async () => {
   document.getElementById("pick-teacher")!.onclick = chooseTeacher;
   document.getElementById("teacher-open")!.onclick = chooseTeacher;
   document.getElementById("btn-new-companion")!.onclick = () => studioActions.open("create");
-
+  document.getElementById("room-open")!.onclick = async () => {
+    const target = currentDesk();
+    if (!target) return;
+    const { id: actor, project, machineId } = target;
+    // Older Room builds ignore locations. Ask the local device before switching apps.
+    const [room, status] = await Promise.all([
+      localRoomWorkbench(project),
+      fetch(LOCAL_API_BASE + "/plugins/@penguinharness/ema-world-room/status", {
+        method: "POST", mode: "same-origin", redirect: "error",
+        headers: { "x-ema-room": "2", "x-ema-actor": actor, "x-ema-project": project,
+          ...(machineId ? { "x-ema-machine": machineId } : {}) },
+      }).then(async res => {
+        const data = await res.json();
+        return { paired: res.ok && data.paired, message: data.message };
+      }).catch(() => null),
+    ]);
+    if (currentDesk() !== target) return;
+    if (!room) return showError("本机应用中心没有可用的「EMA 房间」，请先安装并启用。");
+    if (!status?.paired) return showError(status?.message || "请安装或更新这台电脑的 EMA 房间，再重试。");
+    const home = new URLSearchParams({ actor, project });
+    if (machineId) home.set("s", machineId);
+    stopSpeech();
+    navigateWorkbench(room, "/home?" + home);
+  };
   document.getElementById("btn-save-identity")!.onclick = saveOrCreateIdentity;
   document.getElementById("btn-identity-to-train")!.onclick = saveOrCreateIdentity;
   document.getElementById("confirm-reset")!.onclick = () => {
@@ -155,7 +181,7 @@ document.addEventListener("DOMContentLoaded", async () => {
       if (sendTeacher(val, onTeacherRejected(draft))) input.value = "";
       return;
     }
-    if (!state.currentId || state.step !== "use" || state.chatSending) return;
+    if (!currentDesk() || state.chatSending) return;
     input.value = "";
     void sendChatMessage(val);
   });

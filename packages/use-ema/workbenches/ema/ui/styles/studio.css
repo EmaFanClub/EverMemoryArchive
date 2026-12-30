@@ -33,6 +33,7 @@
 .rail-label {margin-top:1.25rem; font-weight:500}
 .rail-label, #pick-teacher small {color:var(--ui-fg-muted); font-size:var(--ui-text-small-size)}
 #companion-dropdown-list {min-height:0; overflow:auto; display:grid; gap:.125rem}
+.roster-source {max-width:50%; font-size:var(--ui-text-small-size); opacity:.75}
 #companion-dropdown .rail-item {
   flex:none; justify-content:flex-start; width:100%; min-width:0; min-height:2.5rem;
   padding:.5rem .625rem; gap:.625rem; border-radius:.5rem; color:var(--ui-fg);
@@ -52,7 +53,8 @@
   }
 }
 
-.ema-shell:not(.has-persona[data-view=use]) :is(#teacher-open,#topbar-budget-pill,.studio-view-menu),
+.ema-shell[data-remote] :is(#btn-new-companion,#activity-notice,#model-picker-wrap,#topbar-budget-pill,.studio-modify-menu,.studio-view-menu),
+.ema-shell:not(.has-persona[data-view=use]) :is(#room-open,#teacher-open,#topbar-budget-pill,.studio-view-menu),
 .ema-shell:not([data-view=teacher]) :is(#step-teacher,#teacher-status,#teacher-stop,#teacher-reconnect,#teacher-modify,#resume-list),
 .ema-shell[data-view=teacher] :is(#use-messages-stream,#ema-stage,#model-picker-wrap,#companion-modify),
 .ema-shell[data-view=teacher] :is(#teacher-reconnect,#teacher-stop):not([hidden]) ~ #btn-use-send,
@@ -123,12 +125,12 @@ img[src="./icon.svg"] {
   #companion-trigger {gap:.375rem}
 }
 @media(max-width:480px) {
-  .ema-shell.has-persona[data-view=use] #studio-header {
-    display:grid; grid-template-columns:minmax(0,1fr) auto auto; grid-template-rows:auto auto;
+  .ema-shell.has-persona[data-view=use]:not([data-remote]) #studio-header {
+    display:grid; grid-template-columns:minmax(0,1fr) auto auto auto; grid-template-rows:auto auto;
   }
   #companion-menu-wrap {max-width:100%}
   #topbar-budget-pill {grid-column:1; grid-row:2; justify-self:start; max-width:100%; min-height:1.5rem}
-  #studio-header :is(#teacher-open,.studio-view-menu) {grid-row:1 / 3}
+  #studio-header :is(#room-open,#teacher-open,.studio-view-menu) {grid-row:1 / 3}
 }
 @media(max-height:440px) {
   .landing img {display:none}

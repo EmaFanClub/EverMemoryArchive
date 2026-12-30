@@ -1,4 +1,5 @@
 export type Companion = { id: string; name: string; label: string; current: boolean; avatar?: string };
+export type RosterEntry = Companion & { source?: { machineId: string; label: string } };
 
 export const studioEditActions = [
   "create", "import", "voice", "persona", "origin", "memory", "world", "budget",
@@ -42,7 +43,7 @@ export type Pending = {
 };
 
 export type StudioView = {
-  renderRoster(people: readonly Companion[], choose: (id: string) => void, openAll: () => void): void;
+  renderRoster(people: readonly RosterEntry[], choose: (person: RosterEntry) => void, openAll: () => void): void;
   renderReceipt(result?: StudioResult, previous?: boolean): void;
   renderThread(rows: readonly TeacherRow[], link?: StudioLink, propose?: StudioPropose, waiting?: boolean): void;
   renderCompanionThread(

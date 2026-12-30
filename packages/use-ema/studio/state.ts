@@ -1,6 +1,6 @@
 import type { AppState } from "./types.js";
 
-export const state: AppState = {
+export const state: AppState & { desk?: Desk | null } = {
   step: "teacher",
   personas: [],
   personasLoaded: false,
@@ -33,19 +33,66 @@ export function resolveCurrentProjectId(): string {
   return m && m[1] ? decodeURIComponent(m[1]) : "default_project";
 }
 
-export function resolvePluginApiPrefix(): string {
-  const pathname = window.location.pathname || "";
-  const idx = pathname.indexOf("/projects/");
-  const apiBase = idx > 0 ? pathname.slice(0, idx).replace(/\/$/, "") : "/api";
-  return `${apiBase}/plugins/@penguinharness/use-ema`;
+// Editor and Teacher APIs always belong to the workbench that served this page.
+const pathname = window.location.pathname;
+const mount = pathname.indexOf("/projects/");
+const apiBase = mount > 0 ? pathname.slice(0, mount).replace(/\/$/, "") : "/api";
+const machine = /\/server\/([^/]+)\/api$/.exec(apiBase);
+export const CURRENT_PROJECT_ID = resolveCurrentProjectId();
+const plugin = "/plugins/@penguinharness/use-ema";
+export const PLUGIN_API_PREFIX = apiBase + plugin;
+export const CURRENT_MACHINE_ID = machine ? decodeURIComponent(machine[1]) : undefined;
+export const LOCAL_API_BASE = machine ? apiBase.slice(0, machine.index) + "/api" : apiBase;
+
+export function machineApiBase(machineId: string): string {
+  return LOCAL_API_BASE.slice(0, -4) + "/server/" + encodeURIComponent(machineId) + "/api";
 }
 
-export const CURRENT_PROJECT_ID = resolveCurrentProjectId();
-export const PLUGIN_API_PREFIX = resolvePluginApiPrefix();
+export type RemotePartner = Readonly<{ machineId: string; alias: string; name: string }>;
+export type Desk = ReturnType<typeof chatDesk>;
+
+export function chatKey(id: string, machineId = CURRENT_MACHINE_ID): string {
+  return JSON.stringify([machineId, CURRENT_PROJECT_ID, id]);
+}
+
+// The roster supplies the machine; neither a draft nor a restored key can supply a URL.
+export function chatDesk(id: string, remote?: RemotePartner) {
+  const machineId = remote?.machineId ?? CURRENT_MACHINE_ID;
+  const project = CURRENT_PROJECT_ID;
+  const key = chatKey(id, machineId);
+  const name = remote?.name || state.persona?.profile?.displayName || id;
+  const chatUrl = (machineId ? machineApiBase(machineId) : apiBase) + plugin + "/persona/chat";
+  return Object.freeze({ key, machineId, project, id, name, alias: remote?.alias, chatUrl });
+}
+
+export function currentDesk(): Desk | undefined {
+  return state.step === "use" ? state.desk ?? undefined : undefined;
+}
 
 export function apiUrl(subPath: string): string {
   const clean = subPath.replace(/^\/+/, "");
   return `${PLUGIN_API_PREFIX}/${clean}`;
+}
+
+export async function localRoomWorkbench(project: string): Promise<string | undefined> {
+  try {
+    const res = await fetch(`${LOCAL_API_BASE}/projects/${encodeURIComponent(project)}/app-center`);
+    if (!res.ok) return;
+    // Resolve the installed plugin's owner from Penguin's catalog, not a guessed Agent ID.
+    const { shortcuts }: { shortcuts: Record<string, unknown>[] } = await res.json();
+    for (const app of shortcuts) {
+      if (app.workbenchId === "room" && app.tab === "ema-world-room" && app.plugin === "ema-world-room" &&
+          app.packageName === "ema-world-room-workbench" && app.build === "ready" &&
+          typeof app.agentId === "string" && /^[a-zA-Z0-9_-]+$/.test(app.agentId)) return app.agentId + "/room";
+    }
+  } catch { /* The caller keeps the current conversation open if the directory is unavailable. */ }
+}
+
+// Penguin opens the selected app's own frame. Never retarget this frame's API.
+export function navigateWorkbench(app: string, at: string): void {
+  if (window.parent === window) return showError("请在 Penguin 应用中心打开此功能。");
+  const to = "/apps?" + new URLSearchParams({ app, at });
+  window.parent.postMessage({ type: "penguin:navigate", to }, location.origin);
 }
 
 export function toErrorMessage(err: unknown): string {
