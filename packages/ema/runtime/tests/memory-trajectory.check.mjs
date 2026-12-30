@@ -2,13 +2,12 @@ import test from "node:test";
 import {reviewTrajectory} from "../../src/cognition/trajectory-review.ts";
 import assert from "node:assert/strict";
 import {execFileSync} from "node:child_process";
-import {linkSync,mkdirSync,mkdtempSync,readFileSync,rmSync,unlinkSync} from "node:fs";
+import {linkSync,mkdirSync,readFileSync,unlinkSync} from "node:fs";
 import {join} from "node:path";
-import {tmpdir} from "node:os";
 import {DatabaseSync} from "node:sqlite";
 import {fileURLToPath} from "node:url";
 import {withRoom} from "./presence-fixture.mjs";
-import {watch} from "./fixture.mjs";
+import {fixtureHome,watch} from "./fixture.mjs";
 import {midnight} from "../actor/energy.mjs";
 import { installation } from "../actor/identity.mjs";
 
@@ -18,11 +17,6 @@ const {Journal,NAME,TTL,page,readJournal,readRound}=await import("../actor/memor
 const {archive,project}=await import("../actor/review-store.mjs");
 const now=1_800_000_000;
 const secret="这段话不能成为公开的材料";
-function temp(t){
-  const dir=mkdtempSync(join(tmpdir(),"ema-journal-"));
-  t.after(()=>rmSync(dir,{recursive:true,force:true}));
-  return dir;
-}
 function actor(){
   return {next:now+100,errors:0,activity:"resting",habitat:{at:"desk",revision:1,hand:null},
     lingering:{w2:{kind:"wish",text:secret}},dwelling:{current:null}};
@@ -33,8 +27,8 @@ const offer=l=>({habitat:{...l.habitat,near:[{id:2,zone:"shelf",canTake:true,tit
   onMind:{w2:{wish:secret,book:1}},
   nearbyChanges:[{object:"lamp",count:1,via:["experience",secret]},{object:secret,count:1}]});
 
-test("one durable turn, independent ambient cursor, bounded context and late idempotent evidence",t=>{
-  const home=temp(t),l=actor(),j=new Journal(home,now);
+test("one durable turn, independent ambient cursor, bounded context and late idempotent evidence",()=>{
+  const home=fixtureHome(),l=actor(),j=new Journal(home,now);
   assert.deepEqual(page(home,now),{v:1,rows:[],more:false});
   j.safe(j.begin,l,now,null,{...offer(l),call:secret,visitor:{at:"near",activity:secret},actions:{pat:secret}});
   const key=j.key;
@@ -104,8 +98,8 @@ test("a World lease survives a restart before the answer and settles once on its
   assert.deepEqual(archive(l.home,end).rows.map(r=>[r.turn,r.action,r.result]),[[key,"lamp_dim","completed"]]);
 },{start:now}));
 
-test("restart interrupts only unfinished rows; 23 records page once and expire on the strict 30-day cutoff",t=>{
-  const home=temp(t),l=actor(),j=new Journal(home,now);
+test("restart interrupts only unfinished rows; 23 records page once and expire on the strict 30-day cutoff",()=>{
+  const home=fixtureHome(),l=actor(),j=new Journal(home,now);
   for(let i=0;i<23;i++){
     j.begin(l,now+i,null,offer(l));
     if(i!==22)j.finish(l,now+i,"ok");
@@ -157,8 +151,8 @@ test("legacy checkpoints, matching leases and timely delivery are different witn
   assert.equal(result({},now+2),"unconfirmed");
 });
 
-test("a failed World receipt survives the task outcome but never becomes a repeated accomplishment",t=>{
-  const home=temp(t),j=new Journal(home,now),l=actor();
+test("a failed World receipt survives the task outcome but never becomes a repeated accomplishment",()=>{
+  const home=fixtureHome(),j=new Journal(home,now),l=actor();
   const failures=["failed","deferred","budget","expired","interrupted"];
   for(const [i,status] of failures.entries()){
     const at=now-(failures.length-i)*86400;
@@ -179,8 +173,8 @@ test("a failed World receipt survives the task outcome but never becomes a repea
   assert.deepEqual(review.routines,[]);
 });
 
-test("only independently scheduled turns contribute to read-only 30-day review",t=>{
-  const home=temp(t),j=new Journal(home,now),l=actor();
+test("only independently scheduled turns contribute to read-only 30-day review",()=>{
+  const home=fixtureHome(),j=new Journal(home,now),l=actor();
   for(const [trigger,action] of [[null,"move"],["retry","take"],[null,"read"],["call","rest"],
       ["studio","rest"],["ambient","rest"],[null,"attention"],["invitation","rest"]]){
     j.begin(l,now,trigger,offer(l));
@@ -210,8 +204,8 @@ test("only independently scheduled turns contribute to read-only 30-day review",
   assert.ok(!JSON.stringify(row).includes(secret));
 });
 
-test("trajectory CLI reads the pinned disposable home; input can only select a page or review",t=>{
-  const root=temp(t),home=join(root,STATE),at=Math.trunc(Date.now()/1000);
+test("trajectory CLI reads the pinned disposable home; input can only select a page or review",()=>{
+  const root=fixtureHome(),home=join(root,STATE),at=Math.trunc(Date.now()/1000);
   mkdirSync(home,{recursive:true,mode:0o700});
   const l=actor(),j=new Journal(home,at);
   j.begin(l,at);
@@ -323,8 +317,8 @@ test("private recollections are not commands; rejected action, model timeout and
   assert.ok(!JSON.stringify(page(l.home,x.now)).includes(secret));
 }));
 
-test("a legacy SQLite journal remains readable without schema rewrite; only one valid job receipt may settle it",t=>{
-  const home=temp(t),file=join(home,NAME),db=new DatabaseSync(file);
+test("a legacy SQLite journal remains readable without schema rewrite; only one valid job receipt may settle it",()=>{
+  const home=fixtureHome(),file=join(home,NAME),db=new DatabaseSync(file);
   const plan={action:"brew"},start=now-100,end=start+48;
   const previous={at:start,action:"hug",status:"cancelled",detail:{phase:"prepare",cause:"withdrawn"}};
   const packet={step:"done",trigger:"timer",plan,end:start,sense:{actions:["rest"],skills:["pat"]},

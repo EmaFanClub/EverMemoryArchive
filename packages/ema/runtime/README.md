@@ -8,8 +8,8 @@
 | --- | --- |
 | 谁持有角色 | [ActorHost](../../use-ema/src/services/actor-host.ts) 按发布身份串行启停。[startActor](actor/managed.mjs) 绑定一个存档和一个场景。 |
 | 谁推进物理世界 | [HD0World](hd0/world.mjs) 是 WorldHub 的内建适配器。[Scene](hd0/scene.mjs) 接受命令、推进活动和书页，发回可观察事实与真实结果。 |
-| 什么能被注意 | [Perception](../src/cognition/world-attention.ts) 合并可见的变化，[Attention](actor/attention.mjs) 结合牵挂、经历和前台输入，[attentionDue](../src/cognition/attention.ts) 选择下一次机会。 |
-| 谁判断 | [ActorRuntime](actor/service.mjs) 持有一个可重排的等待。[focus](actor/attention.mjs) 处理到期、到访、呼唤与临时注意，交给 [同一个会话](../../use-ema/src/services/actor-runner.ts)。 |
+| 何时观察 | [感知](../src/cognition/world-attention.ts)合并同一段共享里亲眼见到的变化。[注意力](../src/cognition/attention.ts)结合这些变化、到访、呼唤、活动进度和前台忙闲，决定何时观察。 |
+| 谁处理观察 | [ActorRuntime](actor/service.mjs) 把观察交给[处理来信的同一个前台](../../use-ema/src/services/actor-runner.ts)。[接单](../../../docs/reference/actor.md#前台回合的状态机)时才划去这次提交的变化和通知，后来发生的事留到下一轮。 |
 | 谁提交 | [WorldOwner](../src/world-state.ts) 重验可执行动作并给出回执。Actor 持有 [写锁](../src/archive-writer.ts)，在 `writer.sqlite` 的同一事务里保存物理状态、书签和角色进度。感想不交给 HD0。 |
 | 谁能看到 | 宿主用 [RxJS 让各页共享同一次采样](../src/worlds/room-watch.ts)。新页先收到当前实况，此后只有[这页能看到的内容](../src/worlds/hd0-view.ts)变了，实况才更新，序号加一。[当面的回应和操作结果](../src/worlds/room-actor.ts)只发给[原页](../src/worlds/room.ts)，由它核对你是否仍愿意接话或允许这个动作。 |
 

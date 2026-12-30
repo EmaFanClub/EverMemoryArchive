@@ -254,7 +254,7 @@ test("A selected change narrows private recall; an ordinary group stays together
     assert.ok((await r.use(1,"lamp_dim")).ok);
     assert.ok((await r.use(2,"curtain_open")).ok);
     await r.turn(6);
-    l.attention.notice("qq",()=>true);
+    l.hear("qq",()=>true);
     l.next=r.at(8);
     await r.turn(8);
     assert.ok((await r.use(9,"lamp_bright")).ok);

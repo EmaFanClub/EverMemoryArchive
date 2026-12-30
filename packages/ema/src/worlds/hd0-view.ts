@@ -1,9 +1,10 @@
 // This is the wire allowlist, shared at both ends of the room connection.
 // It is not a grant or a source of actions.
 
-export const turnFaults = ['setup','stream','format','auth','quota','rate','upstream','request','timeout','connection','usage','action','transport'];
+export const transportFaults = ["timeout","connection","transport","upstream","stream"];
+export const turnFaults = [...transportFaults,'setup','format','auth','quota','rate','request','usage','action'];
 export const faults = [...turnFaults,'budget_limit'];
-export const transient = ["timeout","connection","transport","upstream","stream","budget_limit"];
+const visibleFaults = [...transportFaults,"budget_limit"];
 export const pulseObjects=["tea","dishes","lamp","curtain","rack","cooler","plant.living","plant.shelf","plant.desk","plant.balcony"];
 // The wire and journal must fit one complete observation, including refills.
 export const pulseFields=16, pulseSteps=15;
@@ -162,8 +163,8 @@ export function readRoomFrame(x:unknown,monitor:boolean,houseIds:string[],shared
   if(!habitat)return null;
   // A deferral needs a publishable retry reason, not an unverified raw fault.
   const live=monitor===true && !auth && (
-    ready && fault==null || status==="deciding" && (fault==null || inList(transient,fault)) ||
-    status==="deferred" && inList(transient,timing?.fault));
+    ready && fault==null || status==="deciding" && (fault==null || inList(visibleFaults,fault)) ||
+    status==="deferred" && inList(visibleFaults,timing?.fault));
   if(!live || x.home===undefined){
     delete habitat.spines;
     return {...view,activity,habitat};

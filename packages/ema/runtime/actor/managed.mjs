@@ -71,35 +71,30 @@ export async function startActor(home,binding,observe,active,report,fail,openSce
     throw Error(["busy","invalid_binding","disconnected"].includes(e?.message)?e.message:"storage");
   }
   l.start(fail);
-  const live=()=>!l.closed && active();
   const privateGrant=()=>[binding.privateDir,{v:1,actor:persona,source,space}];
   return {
     directory:binding.directory,key:binding.key,source,
     close:()=>l.close(),
-    input(ref,stage) { if (live()) l.input(ref,stage); },
-    notice(world,valid) { return l.attention.notice(world,()=>live() && valid()); },
+    input(ref,stage) { if (l.live()) l.input(ref,stage); },
+    notice(world,valid) { return l.hear(world,()=>l.live() && valid()); },
     body() {
-      try { if (live()) return body(l,l.clock()); }
+      try { if (l.live()) return body(l,l.clock()); }
       catch { /* A missing live view does not invalidate the journal. */ }
     },
     glance(token,phase) {
-      if (!live()) return false;
+      if (!l.live()) return false;
       const now=l.clock();
       if (!gesture(l,token,phase,now)) return false;
       l.emit(now);
       return true;
     },
     world(request) {
-      if (!live() || !privateOp(request?.op)) return reject("unbound");
+      if (!l.live() || !privateOp(request?.op)) return reject("unbound");
       return handle(l,{...request,key:binding.key,source},privateGrant);
     },
-    open(peer) {
-      if (!live()) throw Error("disconnected");
-      return l.open(peer);
-    },
+    open:peer=>l.open(peer),
     watch(listener,monitor=true) {
-      if (!live()) throw Error("disconnected");
-      return l.watch(frame=>listener(live() ? frame : null),monitor);
+      return l.watch(frame=>listener(l.live() ? frame : null),monitor);
     },
   };
 }

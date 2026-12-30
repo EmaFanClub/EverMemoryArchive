@@ -162,12 +162,12 @@ test("Admission takes exactly its observed sips and notification, keeping both l
   withRoom(async r => {
     const {l}=r, submit=l.observe;
     await r.tea();
-    l.attention.notice("qq",()=>true);
+    l.hear("qq",()=>true);
     let accepted, last;
     l.respond=view=>{ accepted=l.lease.read().pulseSlots; return r.observe(view); };
     l.observe=async view=>{
       last=await r.use(8,"drink");
-      l.attention.notice("qq",()=>true);
+      l.hear("qq",()=>true);
       const answer=await submit(view);
       view.submitted();
       return answer;
@@ -191,10 +191,10 @@ for (const reason of ["replaced notice","revoked notice","foreground input","dis
     await r.tea();
     const {l}=r, submit=l.observe;
     let attempts=0, authorized=true;
-    const release=l.attention.notice("qq",()=>authorized);
+    const release=l.hear("qq",()=>authorized);
     l.observe=view=>{
       attempts++;
-      if (reason==="replaced notice") { release(); l.attention.notice("qq",()=>true); }
+      if (reason==="replaced notice") { release(); l.hear("qq",()=>true); }
       if (reason==="revoked notice") authorized=false;
       if (reason==="foreground input") l.input("chat","queued");
       if (reason==="disconnect") r.page.disconnect();
@@ -298,7 +298,7 @@ test("A scheduled observation absorbs the whole scene once; a phone adds a desti
     const {l}=r;
     if (phone) l.channel={offers:()=>[{via:"phone",label:"用手机联系"}]};
     await r.tea();
-    l.attention.notice("qq",()=>true);
+    l.hear("qq",()=>true);
     let label,scene;
     l.respond=async view=>{
       label=view.recipient?.targets[0].label;
@@ -324,7 +324,7 @@ test("No remaining allowance: a real drink still works, and no model sees the no
   withRoom(async r => {
     const {l}=r;
     l.energy.cap=0;
-    l.attention.notice("qq",()=>true);
+    l.hear("qq",()=>true);
     await r.tea();
     await r.tick(7);
     await r.tick(8);

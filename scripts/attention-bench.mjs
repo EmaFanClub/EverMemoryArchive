@@ -11,7 +11,6 @@ import "../packages/ema/runtime/tests/resolve.mjs";
 const { pageFor, visitorView } = await import("../packages/ema/runtime/tests/presence-page.mjs");
 const { Scene } = await import("../packages/ema/runtime/hd0/scene.mjs");
 const { ActorRuntime } = await import("../packages/ema/runtime/actor/service.mjs");
-const { cue } = await import("../packages/ema/runtime/actor/association.mjs");
 const { DEFAULT_ACTOR_CONTEXT_BYTES } = await import("../packages/ema/src/cognition/actor-memory.ts");
 const { actorHistory, actorProjection } = await import("../packages/ema/src/cognition/actor-turn.ts");
 const { prepareMicroDream, recollect } = await import("../packages/ema/src/cognition/memory-association.ts");
@@ -37,11 +36,24 @@ const cases = [
 ];
 
 async function accept({writes,concern,reading=false,timer=5,sharing=true,delay=0,withdraw=false}, attention="current") {
-  let checkpoint, time=T;
+  let checkpoint, accepted, time=T;
   const world=await Scene.open("",T);
   world.habitat.at="desk";
   world.activity=reading?"reading":"resting";
-  const l=new ActorRuntime("",T,{clock:()=>time},{
+  const l=new ActorRuntime("",T,{clock:()=>time,idleUntil:at=>at+600,observe(view) {
+    time+=delay;
+    if (withdraw) {
+      page.view.sharing=false;
+      page.update();
+      page.view.sharing=true;
+      page.update();
+    }
+    if (!view.valid()) throw Error("expired");
+    view.submitted();
+    const {kind,change}=l.turn;
+    accepted={at:time,early:kind==="ambient",change,kind,facts:view.facts,association:view.association,activity:l.activity,
+      slots:l.pulseSlots,checkpoint};
+  }},{
     commit(_,state) { checkpoint={until:state.until,next:state.next,slots:[...state.pulseSlots]}; },
   });
   l.until=reading;
@@ -53,7 +65,8 @@ async function accept({writes,concern,reading=false,timer=5,sharing=true,delay=0
       return {value:await world.execute(input,now),frame:world.frame(now)};
     },
   };
-  const a=l.attention;
+  // Use the real turn and admission callback without opening a disk journal.
+  l.journal={key:1,prune(){},safe(){}};
   // An existing visitor, not an arrival or a call. End typing before the
   // first write. Each arm uses the production page and resident connection.
   const page=pageFor(l,{view:{...visitorView(),sharing,busy:true}});
@@ -64,23 +77,9 @@ async function accept({writes,concern,reading=false,timer=5,sharing=true,delay=0
     time=T+1+i;
     assert.ok((await page.use({revision:l.habitat.revision,serial:l.dwelling.rev,skill})).ok,skill);
   }
-  const {at,trigger,change,scene}=l.nextObservation(T+writes.length);
-  if (at >= questionAt) return;
-  time=at;
-  const turn=l.turn={kind:trigger,start:at,change,scene,
-    serial:l.dwelling.rev,revision:l.habitat.revision};
-  turn.q=l.question(at,turn);
-  const submitted = at+delay;
-  time=submitted;
-  if (withdraw) {
-    page.view.sharing=false;
-    page.update();
-    page.view.sharing=true;
-    page.update();
-  }
-  if (!a.valid(l,turn)) return;
-  a.attended(l,turn,submitted);
-  return { at:submitted, early:trigger==="ambient", change:turn.change, actor:l, checkpoint };
+  time=l.nextObservation(time).at;
+  if (time<questionAt) await l.step(time);
+  return accepted;
 }
 
 // Controls outside the score: latency does not grant or withdraw sharing.
@@ -95,12 +94,12 @@ for (const timer of [2,3,4,5,60]) {
   const page=await accept({writes:both,timer,reading:true});
   assert.ok(page && idle,"the same writes must reach both observations");
   assert.equal(page.at,idle.at);
-  assert.deepEqual(page.actor.turn.q.nearbyChanges,idle.change.rows);
+  assert.deepEqual(page.facts.nearbyChanges,idle.change.rows);
   assert.equal(page.at,T+2);
-  assert.equal(page.actor.turn.kind,timer===2?"timer":"ambient");
-  assert.equal(page.actor.activity,"reading");
-  assert.deepEqual(page.actor.pulseSlots,timer===2?[]:[T+2]);
-  assert.deepEqual(page.checkpoint,{until:true,next:T+timer,slots:page.actor.pulseSlots});
+  assert.equal(page.kind,timer===2?"timer":"ambient");
+  assert.equal(page.activity,"reading");
+  assert.deepEqual(page.slots,timer===2?[]:[T+2]);
+  assert.deepEqual(page.checkpoint,{until:true,next:T+timer,slots:page.slots});
 }
 
 const id = "example", audience = {world:"qqbot",channel:"qqbot:group:fiction"};
@@ -125,7 +124,7 @@ async function run(c,policy,route) {
   const {chat,active,direct,warm} = c.short ? short : long;
   const start = performance.now();
   const view = await accept(c,policy);
-  const signal = view?.change && route(view.change) && cue(view.change);
+  const signal = view?.change && route(view.change) && view.association;
   const decisionUs = (performance.now()-start)*1000;
   const plan = signal && prepareMicroDream(chat,id,view.at*1000,audience,signal,direct.visible);
   let bytes=0;

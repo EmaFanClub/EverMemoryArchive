@@ -81,7 +81,7 @@ export function can(l,p,now,{held,local=false}={}) {
   if (action==="shelf") return now-l.last_shelf>=1800;
   if (action==="bili") return mediaReady(l,now) && now-l.last_web>=1800;
   if (action==="open") return link.op!=="inspect" || mediaReady(l,now);
-  return action==="later" && l.habitat.at==="desk" && l.r.tab.offset+5<l.r.tab.links.length;
+  return action==="later" && l.habitat.at==="desk" && l.r.can_later;
 }
 
 // A request binds only to visible objects and desk slots. It never needs
@@ -111,7 +111,7 @@ export function question(l,now) {
 async function browse(l,action,idx,now) {
   const r=l.r, rev=r.rev;
   const {action:a,link}=deskRequest(l,action,idx);
-  if (a==="later") r.navigate("later");
+  if (a==="later") r.later();
   else {
     let result;
     if (a==="bili" || link?.op==="inspect") {
@@ -139,16 +139,15 @@ async function browse(l,action,idx,now) {
       delete l.habitat.readerParked;
       delete l.lost;
       delete l.lostEdition;
+      l.habitat.at="desk";
+      l.pose(now,"reading");
+      l.event(now,"翻开《"+r.book.title+"》 · "+r.book.section);
+      return;
     }
   }
   l.habitat.at="desk";
-  if (r.shot===1 && a==="open") {
-    l.pose(now,"reading");
-    l.event(now,"翻开《"+r.book.title+"》 · "+r.book.section);
-  } else {
-    l.pose(now,"browsing");
-    l.event(now,(r.tab.links[0]?.op==="text"?"查看视频资料 · ":"浏览 · ")+r.tab.title);
-  }
+  l.pose(now,"browsing");
+  l.event(now,(r.tab.links[0]?.op==="text"?"查看视频资料 · ":"浏览 · ")+r.tab.title);
 }
 // Opening a spread takes effect immediately. Reading it can outlive the turn.
 function applied(l,action,clock) {

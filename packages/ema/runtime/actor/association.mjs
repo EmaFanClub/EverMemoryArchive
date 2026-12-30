@@ -5,21 +5,16 @@ import { hd0ChangeFacts } from "../../src/worlds/hd0-actions.ts";
 // the reader, memories, observer or wish are used to invent an association.
 import { lingering } from "./reading-awareness.mjs";
 
-export const TARGETS = lingering.TARGETS;
-export { effect } from "../../src/worlds/resident.ts";
-
-export function evidence(l) {
-  const actor=l.binding?.persona??"offline", links=[];
-  function link(kind,key,target,since,span) {
-    if (TARGETS.has(target)) links.push({world:"hd0",actor,kind,key,target,since,until:since+span});
-  }
+export function* evidence(l) {
+  const actor=l.binding?.persona??"offline";
   // Restore/commit already checked the entries. Perception expires each link
   // at its original deadline, without decoding private text on every tick.
-  for (const [key,v] of Object.entries(l.lingering)) {
-    if (v.kind==="wish") link("concern",key,v.target,v.born,lingering.WISH_SPAN);
-  }
-  for (const m of l.retrospect?.memories??[]) link("experience","r"+m.id,m.anchor,m.at,21600);
-  return links;
+  for (const [key,{kind,target,born:since}] of Object.entries(l.lingering))
+    if (kind==="wish" && lingering.TARGETS.has(target))
+      yield {world:"hd0",actor,kind:"concern",key,target,since,until:since+lingering.WISH_SPAN};
+  for (const {id,anchor:target,at:since} of l.retrospect?.memories??[])
+    if (lingering.TARGETS.has(target))
+      yield {world:"hd0",actor,kind:"experience",key:"r"+id,target,since,until:since+21600};
 }
 
 // A related change can share its observation with unrelated, incidental facts.
@@ -40,6 +35,7 @@ export function recall(l,q,now) {
     if (typeof q.visitor.weather==="string") add("weather",q.visitor.weather);
   }
   for (const key of new Set((q.nearbyChanges??[]).map(x=>x.object))) add("object",key);
+  if (!cues.length) return;
   const {recalled,graph}=recallAssociations({
     scope:l.associations.scope,now:Math.trunc(now),graph:l.associations,cues,
   });

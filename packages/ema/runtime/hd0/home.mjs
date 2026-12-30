@@ -114,8 +114,7 @@ export function act(l,{req,key,held},now,clock) {
   }
   function prepare(_,selected) {
     const prev=structuredClone({since:l.since,activity:l.activity,history:l.history,events:l.events});
-    const shot=l.r.shot;
-    const undo=()=>{Object.assign(l,prev);l.r.shot=shot;};
+    const undo=()=>Object.assign(l,prev);
     try {
       step=enact(l,selected,now,{origin:"studio",key},clock);
       return {stage:step.stage,undo};

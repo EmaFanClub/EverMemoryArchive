@@ -4,7 +4,7 @@ import {habitat} from "../hd0/reading.mjs";
 import {lingering} from "./reading-awareness.mjs";
 import {ACTIONS,ROOM,PLACES,roomReceipt,witnessKey} from "./journal.mjs";
 import {IDS} from "../hd0/dwelling.mjs";
-import {TARGETS,effect} from "./association.mjs";
+import {effect} from "../../src/worlds/resident.ts";
 import {record as object} from "../io.mjs";
 import {copies} from "../../src/cognition/private-quote.ts";
 
@@ -49,7 +49,7 @@ export function clean(data,now,library){
         if(!feeling)continue;
         Object.assign(item,{feeling,offered:r.offered===true,returned:r.returned===true});
         if(ACTIONS.includes(r.cue)||ROOM.includes(r.cue))item.cue=r.cue;
-        if(TARGETS.has(r.anchor))item.anchor=r.anchor;
+        if(lingering.TARGETS.has(r.anchor))item.anchor=r.anchor;
         if(number(r.wishRevision))item.wishRevision=r.wishRevision;
       }
       out.seq=Math.max(out.seq,item.id);
@@ -136,7 +136,7 @@ export function remember(l,turn,at,{speech,note}={}) {
   if (turn.recalled) l.associations=turn.recalled;
   const text=review&&!used&&lingering.safe(note);
   const unique=text && (text===note||!copies(text,visible)) &&
-    !copies(text,l.r.spanText??l.r.span()) && !l.retrospect.memories.some(m=>m.feeling===text);
+    !copies(text,l.r.spanText) && !l.retrospect.memories.some(m=>m.feeling===text);
 
   const state=l.retrospect=clean(l.retrospect,at,l.library);
   const memories=state.memories;

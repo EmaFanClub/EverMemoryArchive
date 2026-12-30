@@ -18,10 +18,6 @@ export class Book {
     Object.freeze(this);
   }
   get empty() { return !this.url; }
-  get details() {
-    const {text, ...details} = this;
-    return details;
-  }
 }
 
 export function fixtureBook(text = "line one. ".repeat(750)) {

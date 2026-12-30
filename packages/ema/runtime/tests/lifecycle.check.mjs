@@ -1,9 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync,realpathSync,rmSync,symlinkSync,existsSync,mkdirSync,writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { symlinkSync,existsSync,mkdirSync,writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { fixture,watch } from "./fixture.mjs";
+import { fixture,fixtureHome,watch } from "./fixture.mjs";
 import { pageFor } from "./presence-page.mjs";
 import { digest,save } from "../io.mjs";
 import { CNY,CAP,HOLD,Energy,day,midnight,price } from "../actor/energy.mjs";
@@ -13,11 +12,6 @@ const {page}=await import("../actor/journal.mjs");
 const {begin}=await import("../hd0/dwelling.mjs");
 const now=1797819000;
 const usage={cache_read:4500,cache_write:2000,output:130};
-function temp(t) {
-  const home=realpathSync.native(mkdtempSync(join(tmpdir(),"lease-")));
-  t.after(()=>rmSync(home,{recursive:true,force:true}));
-  return home;
-}
 
 // Register the close before fixture registers removal of its temporary home.
 async function open(t, options={}) {
@@ -27,8 +21,8 @@ async function open(t, options={}) {
   return actor;
 }
 
-test("the shared monetary reservation survives restarts, competing writers and the local day boundary",t=>{
-  const dir=temp(t);
+test("the shared monetary reservation survives restarts, competing writers and the local day boundary",()=>{
+  const dir=fixtureHome();
   let a=new Energy(dir);
   assert.equal(price({cache_read:1e6,cache_write:1e6,output:1e6})/CNY,4.84);
   for (const cache_write of [-1,0.25,"10",true,2**53]) assert.throws(()=>price({...usage,cache_write}));
@@ -62,7 +56,7 @@ test("the shared monetary reservation survives restarts, competing writers and t
 test("an old reservation overrun no longer freezes the actor, but the ledger still defers until renewal",async t=>{
   let l;
   t.after(()=>l?.close());
-  const home=temp(t),energy=new Energy(home);
+  const home=fixtureHome(),energy=new Energy(home);
   try { energy.settle(energy.hold(now),{...usage,output:20000}); }
   finally { energy.close(); }
   save(join(home,"resume.json"),{next:now+5,prevent:true});
@@ -284,8 +278,8 @@ test("a refused reservation is a deferral, not a successful decision or a model 
   }
 });
 
-test("a switched parent directory cannot create a writer in a different home",t=>{
-  const root=temp(t), real=join(root,"real"), alias=join(root,"alias");
+test("a switched parent directory cannot create a writer in a different home",()=>{
+  const root=fixtureHome(), real=join(root,"real"), alias=join(root,"alias");
   mkdirSync(join(real,"state"),{recursive:true});
   symlinkSync(real,alias,process.platform==="win32"?"junction":"dir");
   assert.throws(()=>acquireArchiveWriter(join(alias,"state")),/invalid_binding/);
@@ -363,7 +357,7 @@ test("a withdrawn notice expires before admission without clearing or repeating 
   const l=await open(t,{observe:()=>({error:"transport"})});
   await l.decide(now);
   assert.equal(l.next,now+300);
-  const withdraw=l.attention.notice("qq",()=>true), submit=l.observe;
+  const withdraw=l.hear("qq",()=>true), submit=l.observe;
   l.observe=view=>{withdraw();return submit(view);};
   await l.tick(l.next,1);
   const [retry]=page(l.home,now+300).rows;
@@ -371,8 +365,8 @@ test("a withdrawn notice expires before admission without clearing or repeating 
     ["expired",null,1,"transport",1]);
 });
 
-test("a legacy lease becomes one checkpoint; neither late writes nor damage revive old JSON",t=>{
-  const home=temp(t), writer=join(home,"writer.sqlite"), source=digest(home);
+test("a legacy lease becomes one checkpoint; neither late writes nor damage revive old JSON",()=>{
+  const home=fixtureHome(), writer=join(home,"writer.sqlite"), source=digest(home);
   const data={source,next:now,errors:0,pending:false};
   writeFileSync(writer,"",{mode:0o600});
   save(join(home,"resume.json"),data);

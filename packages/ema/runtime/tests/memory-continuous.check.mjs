@@ -1,11 +1,11 @@
 // Temporary homes only: the reader sees the same committed rows as the actor.
 import test from "node:test";
 import assert from "node:assert/strict";
-import {chmodSync,existsSync,lstatSync,mkdirSync,mkdtempSync,readFileSync,
-  realpathSync,rmSync,symlinkSync,unlinkSync} from "node:fs";
+import {chmodSync,existsSync,lstatSync,mkdirSync,readFileSync,
+  symlinkSync,unlinkSync} from "node:fs";
 import {randomUUID} from "node:crypto";
-import {tmpdir} from "node:os";
 import {join} from "node:path";
+import {fixtureHome} from "./fixture.mjs";
 import {withRoom} from "./presence-fixture.mjs";
 import {installation,privateGrant} from "../actor/identity.mjs";
 import {digest,save} from "../io.mjs";
@@ -19,11 +19,6 @@ const {archive}=await import("../actor/review-store.mjs");
 const now=1_800_000_000,cutoff=now-72*3600;
 const binding=home=>({persona:ACTOR,space:"studio:chat",source:digest(home)});
 const recent=(home,at=now)=>c.readEpisodes(home,binding(home),at*1000);
-function temp(t){
-  const root=realpathSync.native(mkdtempSync(join(tmpdir(),"ema-continuous-")));
-  t.after(()=>rmSync(root,{recursive:true,force:true}));
-  return root;
-}
 const host=home=>({home,pause:"",pendingLine:null,errors:0,next:now+100,
   habitat:{at:"desk",hand:null,revision:1},activity:"resting",dwelling:{current:null},
   view:{media:["phone","computer"],phone:"pocket",display:{home:{}}},
@@ -41,8 +36,8 @@ function seed(journal,rows){
   } finally {db.close();}
 }
 
-test("legacy instantaneous actions need a matching transition; receipts outrank the task result",t=>{
-  const home=temp(t),j=new Journal(home,now);
+test("legacy instantaneous actions need a matching transition; receipts outrank the task result",()=>{
+  const home=fixtureHome(),j=new Journal(home,now);
   const before={at:"desk",revision:10,activity:"reading",hand:1,page:5};
   const after={...before,revision:11,page:6};
   const legacy=(action,change={},plan={})=>({started:now-5,
@@ -75,8 +70,8 @@ test("legacy instantaneous actions need a matching transition; receipts outrank 
   assert.ok(events.every(e=>e.world==="hd0"&&e.participant==="self"));
 });
 
-test("real two-page reader and later device travel preserve the witness at commit",t=>{
-  const home=temp(t),l=host(home),j=new Journal(home,now);
+test("real two-page reader and later device travel preserve the witness at commit",()=>{
+  const home=fixtureHome(),l=host(home),j=new Journal(home,now);
   l.r=new Room({book:fixtureBook()});
   l.habitat.at="sofaInner";
   let at=now;
@@ -106,8 +101,8 @@ test("real two-page reader and later device travel preserve the witness at commi
   assert.deepEqual(recent(home,at+4).events.map(e=>e.action),["turn_page","turn_page","turn_page","begin_rest"]);
 });
 
-test("72h uses the terminal instant; corrupt leases and elapsed deadlines are not evidence",t=>{
-  const home=temp(t),j=new Journal(home,now);
+test("72h uses the terminal instant; corrupt leases and elapsed deadlines are not evidence",()=>{
+  const home=fixtureHome(),j=new Journal(home,now);
   const lease=(action,start,until,stage,at,change={})=>({started:start-10,
     packet:{step:"done",end:start,plan:{action},execution:{action,start,until,stage,at,...change}}});
   const wash=(end,change)=>lease("wash",end-31,end,"completed",end,change);
@@ -172,8 +167,8 @@ test("a bedside gesture needs a live sleep and the same token; only its receipt 
   assert.deepEqual(c.body(r.l,now+86406).events,[]);
 },{start:now,bound:true}));
 
-test("a granted reader sees committed rows only; a busy archive never blocks the live view",t=>{
-  const root=temp(t),actor=join(root,PERSONA),home=join(root,STATE),ms=now*1000;
+test("a granted reader sees committed rows only; a busy archive never blocks the live view",()=>{
+  const root=fixtureHome(),actor=join(root,PERSONA),home=join(root,STATE),ms=now*1000;
   const spaces=join(root,".local/share/ema/actor-spaces"),key=digest(actor),dir=join(spaces,key);
   for(const p of [actor,home,dir])mkdirSync(p,{mode:0o700,recursive:true});
   const grant=join(dir,"grant.json");

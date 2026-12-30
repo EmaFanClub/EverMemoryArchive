@@ -9,7 +9,7 @@ const feeling="这点遗憾倒让我舍不得走";
 test("schema recovery, bounded samples, copy rejection, and only unambiguous completed effects create anchors",()=>withRoom(async x=>{
   const now=1_800_000_000, {journal}=x.l;
   const l={journal,habitat:{at:"desk",revision:9,hand:0},retrospect:r.clean({},now),
-    r:{span:()=>"这里只是本次可见的书页片段"}};
+    r:{spanText:"这里只是本次可见的书页片段"}};
   assert.ok(!r.record(l,{action:"cook",status:"started",at:now,source:"home"}));
   assert.ok(r.record(l,{action:"cook",status:"completed",at:now-1,source:"home",turn:1}));
   assert.ok(r.record(l,{action:"brew",status:"completed",at:now,source:"home",turn:2}));

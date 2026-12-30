@@ -14,21 +14,16 @@ export async function openActor(home,now,opts) {
   let prior=now;
   const openScene=async (root,saved,publish) => {
     body=await Scene.open(root,now,saved,opts);
-    const frame=at=>{
-      const snapshot=body.frame(at);
-      snapshot.reader=body.r;
-      return snapshot;
-    };
-    return {frame:frame(now),async send(input,at) {
+    return {frame:body.frame(now),async send(input,at) {
       // HD0 advances before every request, including a visitor's write while
       // the actor is thinking. A repeat tick at this instant owes no time.
       const changed=body.advance(at,Math.max(0,at-prior));
       prior=at;
       try {
         const value=await body.execute(input,at);
-        return {value,frame:frame(at)};
+        return {value,frame:body.frame(at)};
       } catch (error) {
-        if (changed) publish(frame(at));
+        if (changed) publish(body.frame(at));
         throw error;
       }
     },async close(){}};

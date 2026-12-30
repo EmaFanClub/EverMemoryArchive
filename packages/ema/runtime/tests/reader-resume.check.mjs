@@ -1,8 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { tmpdir } from "node:os";
 import { fixture, fixtureHome } from "./fixture.mjs";
 import { readArchiveCheckpoint } from "../../src/archive-writer.ts";
 import { read, save } from "../io.mjs";
@@ -37,8 +36,7 @@ function session(t) {
 
 test("a migrated shelf and exact public chapter resume only in the bound scene",async t=>{
   const {Scene}=await import("../hd0/scene.mjs");
-  const dir=mkdtempSync(join(tmpdir(),"ema-reader-"));
-  t.after(()=>rmSync(dir,{recursive:true,force:true}));
+  const dir=fixtureHome();
   const link={op:"chapter",url:BASE+"/novel/view-chapter?id=5",work:"样书",by:"作者",label:"测试章"};
   const html=text=>new Response('<title>测试章</title><div id="txt" class="x"><div class="panel-body"><p>'+
     text.repeat(500)+'</p></div>',{headers:{"content-type":"text/html"}});

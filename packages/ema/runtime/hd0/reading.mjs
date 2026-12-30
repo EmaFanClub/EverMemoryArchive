@@ -8,6 +8,7 @@ export { loadLibrary } from "./reading-habitat.mjs";
 
 const STOP = "，。；：、！？…—”’》」』）】〕〉,.!?:;)]";
 const OPEN = "“‘《「『（【〔〈([";
+const WINDOW = 5;
 export function paginate(text) {
   const chars = typeof text === "string" ? [...text] : text;
   if (!chars.length) throw Error("empty book");
@@ -39,9 +40,7 @@ export class Room {
     this.fetch = fetch;
     this.origin = book;
     this.rev = 0;
-    this.shot = 0;
-    this.history = [];
-    this.nodes = new Map();
+    this.chapters = new Map();
     this.mount(book);
     this.home();
   }
@@ -66,7 +65,7 @@ export class Room {
       delete this.bookmarks[book.edition];
       this.bookmark = this.bookmarks[book.edition] = link ? {link} : {};
     }
-    this.nodes.set(book.edition,book);
+    if (link?.op === "chapter") this.chapters.set(link.url,book);
     this.rev++;
   }
   restoreClock(point) {
@@ -75,9 +74,8 @@ export class Room {
     this.end = point.end === true;
   }
   reflow() {
-    this.leaves = [this.spread,this.spread+1].map(number => this.pages[number-1] ?? {number,a:0,b:0,lines:[]});
-    this.lines = this.leaves.flatMap(({lines,number},side) =>
-      lines.map((line,row) => ({...line,number,row,side})));
+    this.lines = [this.spread,this.spread+1].flatMap((number,side) =>
+      this.pages[number-1]?.lines.map((line,row) => ({...line,number,row,side})) ?? []);
     this.line = 0;
     this.clock = 0;
     this.end = false;
@@ -89,7 +87,7 @@ export class Room {
   }
   get cursor() { return this.lines[this.line]; }
   get can_next() { return this.spread+2 <= this.pages.length; }
-  span() { return this.chars.slice(this.lines[0].a,this.lines.at(-1).b).join(""); }
+  get spanText() { return this.chars.slice(this.lines[0].a,this.lines.at(-1).b).join(""); }
   turn(delta) {
     if (delta !== 1 && delta !== -1) return false;
     const n = this.spread + delta*2;
@@ -113,14 +111,6 @@ export class Room {
     const s = [...this.cursor.s];
     return .43 + s.length/6.3 + s.filter(c => STOP.includes(c)).length*.11;
   }
-  eyes() {
-    const l = this.cursor;
-    const frac = Math.min(1,this.clock/this.duration);
-    const col = l.inset+.55+Math.floor(frac*5)/5*Math.max(0,[...l.s].length-1);
-    const x = (l.side ? .067 : -.067)+(.1334/900)*(93+34*col-450);
-    const y = .1783*(.5-(137+57*(l.row+(l.number===1 ? 3 : 0)))/1200);
-    return [x*.97,y];
-  }
   home() {
     const links = [item("百合会","原创小说  /  最近更新","recent",LIST)];
     if (!this.origin.empty) links.push(item(this.origin.title,this.origin.author+"  /  "+this.origin.source,"classic",this.origin.url));
@@ -130,29 +120,17 @@ export class Room {
     for (const {link,n} of resume.slice(-10).reverse())
       if (link.op === "chapter" && isChapter(link.url))
         links.push(item(link.work+"  ·  "+link.label,"续读  /  第 "+n+" 页","resume",link.url,{link}));
-    this.history = [];
     this.tab = node("夜读书架","ema://desk",links);
     this.rev++;
   }
   window() {
     const t = this.tab;
-    return {...t,links:t.links.slice(t.offset,t.offset+5),count:t.links.length,back:!!this.history.length};
+    return {...t,links:t.links.slice(t.offset,t.offset+WINDOW),count:t.links.length};
   }
-  observe() {
-    return {rev:this.rev,book:this.book.details,spread:this.spread,total:this.pages.length,
-      leaves:this.leaves,desk:this.window(),next:this.can_next,prev:this.spread>=2,bili:!!this.bili};
-  }
-  tick() {
-    return {n:this.cursor.number,line:this.cursor.row,end:this.end,shot:this.shot,rev:this.rev};
-  }
-  navigate(op) {
-    if (op === "home") return this.home();
-    if (op === "back" && this.history.length) this.tab = this.history.pop();
-    else if (op === "later" || op === "earlier") {
-      const offset = this.tab.offset + (op === "later" ? 5 : -5);
-      if (offset < 0 || offset >= this.tab.links.length) throw Error("没有更多");
-      this.tab.offset = offset;
-    } else throw Error("无此操作");
+  get can_later() { return this.tab.offset >= 0 && this.tab.offset+WINDOW < this.tab.links.length; }
+  later() {
+    if (!this.can_later) throw Error("没有更多");
+    this.tab.offset += WINDOW;
     this.rev++;
   }
   // Fetch is speculative: only commit mutates the room, after checking revision.
@@ -167,8 +145,7 @@ export class Room {
       case "contents": return [node(link.label,link.url,await contents(link,this.fetch)),null];
       case "chapter": {
         if (!isChapter(link.url)) throw Error("只读窗口");
-        const cached = [...this.nodes.values()].find(b => b.url === link.url);
-        return [cached ?? await chapter(link,this.fetch),link];
+        return [this.chapters.get(link.url) ?? await chapter(link,this.fetch),link];
       }
       case "bili":
       case "inspect":
@@ -178,27 +155,8 @@ export class Room {
   }
   commit(rev,[page,link]) {
     if (rev !== this.rev) throw Error("页面变了，忽略旧请求");
-    if (page instanceof Book) {
-      this.mount(page,link);
-      this.shot = 1;
-    } else {
-      this.history = [...this.history,this.tab].slice(-12);
-      this.tab = page;
-      this.rev++;
-      this.shot = 2;
-    }
-  }
-  agent() {
-    const d = this.window();
-    return {版本:this.rev,电脑:d.title,可选:d.links.map((l,i) => [i,l.label,l.by]),
-      书名:this.book.title,章节:this.book.section,书页:this.cursor.number,来源:this.book.source,
-      行:this.cursor.row+1,纸面内容:this.span(),下一张:this.can_next};
-  }
-  fragment() {
-    let i = this.cursor.a;
-    while (i > this.lines[0].a && !"。！？\n".includes(this.chars[i-1])) i--;
-    const first = this.chars.slice(i,this.lines.at(-1).b);
-    const end = first.findIndex((c,j) => c === "\n" || j > 0 && "。！？".includes(c));
-    return first.slice(0,end < 0 ? first.length : end+1).join("").trim();
+    if (page instanceof Book) return this.mount(page,link);
+    this.tab = page;
+    this.rev++;
   }
 }

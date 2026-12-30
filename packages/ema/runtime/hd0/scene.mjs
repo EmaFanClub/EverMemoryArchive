@@ -102,7 +102,6 @@ export class Scene {
       if (resume!==point && resume.at!==r.cursor.a) throw Error("invalid bookmark");
       r.restoreClock(point);
     }
-    r.shot=this.activity==="browsing"?2:0;
   }
 
   checkpoint() {
@@ -120,12 +119,11 @@ export class Scene {
   event(now,what) { this.history=[...this.history,{at:Math.floor(now),what:activity.short(what)}].slice(-10); }
   pose(now,what) {
     this.activity=what;
-    this.r.shot=what==="browsing"?2:0;
     this.since=Math.floor(now);
   }
   question(now) { return activity.question(this,now); }
 
-  // Only the current spread crosses IPC, never a library or a network handle.
+  // Only the actor's reader gets the current spread. No text or desk links in display.
   frame(now) {
     const r=this.r, book=r.book, homeView=d.project(this,now);
     const medium=device.project(this,now*1000);
@@ -135,9 +133,8 @@ export class Scene {
       media:device.devices(this,medium),phone:device.pocket(this),
       state:this.checkpoint(), catalogChanged:this.catalogChanged, lost:this.lost, question:this.question(now),
       reader:{book:{edition:book.edition,title:book.title,empty:book.empty},cursor:r.cursor,
-        clock:r.clock,end:r.end,can_next:r.can_next,spread:r.spread,spanText:r.span()},
-      display:{room:r.observe(),habitat:h.public(this),home:homeView,
-        cursor:r.tick(),clock:r.clock,duration:r.duration,title:book.title,edition:book.edition},
+        clock:r.clock,end:r.end,can_next:r.can_next,spread:r.spread,spanText:r.spanText},
+      display:{habitat:h.public(this),home:homeView},
       events:this.events.splice(0),
     };
   }

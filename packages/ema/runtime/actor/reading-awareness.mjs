@@ -88,7 +88,7 @@ function before(l,note,now,shown) {
   const s=scene(l),r=l.r;
   const reader=s.activity==="reading" && s.edition ?
     {page:r.cursor.number,row:r.cursor.row,offset:r.cursor.a,clock:r.clock,end:r.end,canNext:r.can_next} : undefined;
-  const span=note && s.edition ? r.spanText??r.span() : undefined;
+  const span=note && s.edition ? r.spanText : undefined;
   return concerns.before(l.lingering,s,Math.trunc(now),world(l.library),note,shown,reader,span);
 }
 function commit(l,observation,now) {
@@ -99,7 +99,7 @@ function commit(l,observation,now) {
 function capture(l,shown,now,step) {
   const state=before(l,undefined,now,shown);
   const shot=visible(l);
-  const span=state.scene.edition ? l.r.spanText??l.r.span() : undefined;
+  const span=state.scene.edition ? l.r.spanText : undefined;
   const line=step.action==="read" && l.view.question.lines[l.r.cursor.row] && l.r.cursor;
   return at=>{
     commit(l,state,at);
