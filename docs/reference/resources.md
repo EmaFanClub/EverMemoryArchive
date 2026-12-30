@@ -34,7 +34,7 @@
 2. [WorldHub](../../packages/ema/src/world-hub.ts#L41) 在适配器启动成功后改为持有返回的句柄。出错时先释放未完成启动的实例，再逆序释放已有句柄。单个清理函数抛错不妨碍后续清理。
 3. [World 退出](../../packages/use-ema/src/world-main.ts#L179)时取消待处理的 HTTP 请求，关闭[公共书架和贴图存储](../../packages/use-ema/src/routes/hub-sticker-surf-routes.ts#L325)、Hub、预算账本及按需打开的插件存储。
 
-**角色和 Room 分别启动。** 单个[角色恢复](../../packages/use-ema/src/services/actor-host.ts#L320)失败时，宿主把该角色标为离线。Room 进程启动后，宿主最多等 35 秒接收[端口就绪通知](../../packages/use-ema/src/children.ts#L117)。进程提前退出、通知无效或超时均视为启动失败，清理后可以重试。就绪后的[取票失败](../../packages/ema-world-room/src/device.ts#L51)只拒绝本次访问，不能据此判断进程已退出。
+**角色和 Room 分别启动。** 单个[角色恢复](../../packages/use-ema/src/services/actor-host.ts#L320)失败时，宿主把该角色标为离线。Room 进程启动后，宿主最多等 35 秒接收[端口就绪通知](../../packages/use-ema/src/children.ts#L117)。进程提前退出、通知无效或超时均视为启动失败，清理后可以重试。就绪后的[取票失败](../../packages/ema-world-room/src/device.ts#L52)只拒绝本次访问，不能据此判断进程已退出。
 
 ## 运行中断与恢复
 

@@ -8,7 +8,11 @@
 
 管理员在 Penguin 桌面端打开「插件市场 → 导入插件 → 链接」，粘贴[安装说明](../../packages/use-ema/README.md)里的 HTTPS 地址并安装。这一路径需要宿主能联网并找到 npm，不是把下载的 `.tgz` 作为 ZIP 上传。进入插件详情，在默认项目的默认 Agent 上点「更新」；尚未安装则选「安装到 Agent」。如提示重启，重启后从原来的 **EMA Studio** 入口进入。
 
-默认 Agent 应同时列出[工作台和两项技能](../../packages/use-ema/ifaces.json#L396)：`ema`、`ema-world` 和 `ema-teacher`。只更新插件库，Agent 仍可能使用旧界面。核对 Agent 实际加载的[工作台版本](../../packages/use-ema/workbenches/ema/package.json#L6)（`penguin.version`），不要只看外层插件号。工坊会在给 Ema 发消息时[检查技能和管理命令](../../packages/use-ema/studio/teacher-session.ts#L75)。
+默认 Agent 应同时列出[工作台和两项技能](../../packages/use-ema/ifaces.json#L396)：`ema`、`ema-world` 和 `ema-teacher`。只更新插件库，Agent 仍可能使用旧界面。工坊会在给 Ema 发消息时[检查技能和管理命令](../../packages/use-ema/studio/teacher-session.ts#L75)。
+
+**[跨机私聊](boot.md#工坊里的对话)更新本机的 [Studio](../../packages/use-ema/workbenches/ema/package.json#L6)，[去伙伴家](boot.md#打开与关闭房间)还要更新本机的 [EMA 房间](../../packages/ema-world-room/workbenches/room/package.json#L6)。** 这是源码版的能力。核对实际加载的工作台版本（`penguin.version`，本版均为 `2026.12.30.2`），不要只看外层插件号。
+
+Penguin 需提供[项目机器目录](../../packages/use-ema/studio/remote-personas.ts#L16)、授权代理、应用导航和本版插件装配所需的 [`listToolCalls`](../../packages/use-ema/src/index.ts#L67) 等接口。先在默认项目中连接伙伴所在机器。若原机已有提供名单和私聊的 EMA 服务，无须为此更新原机工作台或迁移角色。
 
 **离线验收用同一份临时存档加载两次插件。** [首次创建](../../e2e/use-ema.install.mjs#L110)时暂停自主活动。重新加载后重交创建请求，普通用户被拒，管理员[取回原结果](../../e2e/use-ema.install.mjs#L152)，伙伴仍暂停，对话和预算保留。[检查构建目录](../../packages/use-ema/README.md)不需要重新打包。检查时模拟宿主登记和模型，不能替代在桌面上打开更新后的工作台。
 
@@ -18,7 +22,9 @@
 
 - **本机角色。** 配套更新本机 Room 与 `use-ema`，保留 `--host @actor`。页面互动和只读投影在[宿主 IPC](../../packages/use-ema/src/world-client.ts#L147)上分别传递，不走远端协议。
 - **远端角色。** 一起更新本机 Room、原主机配对服务和远端 `use-ema`。`--watch` 和 `--watch --monitor` 只订阅实况。呼唤、移书和使用茶具走同一条互动连接，必须收到 [`room-v2`](../../packages/ema/src/worlds/room-wire.ts#L6) 才能[传递现场事件](../../scripts/expression/room/server/contact.mjs#L50)。版本不符就中止。
-- **已有配对。** 按[配对说明](../../packages/ema-world-room/README.md)用 `--update-launcher` 更新入口，重新列明资源路径和[可选功能](../../packages/ema-world-room/tools/pair.mjs#L58)。
+- **已有配对。** 按[配对说明](../../packages/ema-world-room/README.md)用 `--update-launcher` 更新入口，重新列明资源路径和[可选功能](../../packages/ema-world-room/tools/pair.mjs#L91)。
+
+**工作台和来访程序分别更新。** 旧来访程序（如 `9bba0582`）启用 `notice-visit` 后，连续看实况约六秒就可能通知伙伴你来了。只想旁观时，先核对配对指向的来访程序，再按本版的[来访规则](perception.md#只看与来访)打开。
 
 **让她看见和允许动手，分开授权。** 在配对工坊里，`notice-visit` 开启[来访](perception.md#只看与来访)，加上 `world-attention` 就能让访客选择分享近旁活动。使用灯和茶具另开 `world-actions`，移书只看可用的书架。`share-life` 允许隔得较远时也分享同室活动，`share-sky` 允许近旁分享天气。两者都需要 `world-attention`；天气另需 `real-world`。
 

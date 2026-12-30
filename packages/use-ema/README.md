@@ -29,10 +29,18 @@ Already using Studio? Read [Upgrading from 0.1.2](#upgrading-from-012) **before*
    records. Select **问 Ema** to switch back. Drafts stay separate
    in this tab. Messages to Ema do not enter Mira’s memory or trigger a turn for her.
 
-In the [source build](../../docs/reference/boot.md#工坊里的对话), **手动创建伙伴** opens
-the card on Ema’s welcome screen. Leave the permanent ID blank to generate it.
-After saving, choose **和Mira聊聊** to chat. Older releases may require an ID
-and show just the name. Check the installed workbench’s `penguin.version`.
+In the [source build](../../docs/reference/boot.md#工坊里的对话), if there are no
+companions, choose **手动创建伙伴** on Ema’s welcome screen. Leave the
+permanent ID blank to generate it. After saving, choose **和Mira聊聊** to chat.
+Older releases may require an ID and show just the name.
+
+**Already have a companion on another machine?** Use the [local source build](../../docs/reference/migration.md#升级工坊),
+not the release linked above. Open Studio as an administrator with access to
+Penguin’s default project. Select the name marked with the authorized machine’s
+alias to chat in the same window. Only the list is combined. The Actor, World
+and save stay on their original host. If it goes offline, messages never switch
+to a local namesake. Choose **进入房间** for an [already paired home](../ema-world-room/README.md#live-rooms-on-penguin-desktop).
+Edit settings on the companion’s host.
 
 In this build, first publication starts autonomous activity using the configured budget.
 For administrators, **伙伴设置 → 自主活动** and **查看 → 自主活动** open the same
@@ -70,7 +78,7 @@ where they were configured.
 
 ## Setup with Ema
 
-Ema is the teacher in Studio, not another companion. You can ask Ema to manage any of your
+Ema is the teacher in Studio, not another companion. Your local Ema manages local
 companions. The internal identifier is `teacher` and the skill is `ema-teacher`.
 
 Studio restores recent messages from the current administrator’s linked Penguin session on the

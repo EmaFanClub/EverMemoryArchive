@@ -71,6 +71,11 @@ const contracts = [
     PenguinAppData: "按项目和应用标识查询数据、缓存和状态目录。",
     PenguinSetupUsage: "按项目、会话和时间范围查询每日费用。",
   }],
+  ["packages/ema-world-room/src/index.ts", "boot", {
+    ProjectAccess: "从工坊进入房间时，向 Penguin 核对当前用户是否能访问这个项目。",
+    ProjectMachines: "按项目查询机器及连接。房间用所选机器的当前别名核对本机已有的远端配对。",
+    RoomConnection: "表示 Penguin 已连接这台机器。房间只检查连接是否存在，实况与互动仍走原配对。",
+  }],
   [host + "persona-contract.ts", "boot", {
     EmaPersonaRegistry: "列出已收集的角色卡，或按角色标识查找一张卡。",
     EmaPersonaRegistrySlots: "规定角色卡插件向宿主提交哪些信息和素材读取函数。",

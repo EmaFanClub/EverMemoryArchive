@@ -28,6 +28,13 @@ this Penguin origin and project. **移除本机资源** removes only those copie
 
 ## Live rooms on Penguin Desktop
 
+In the [source build](../../docs/reference/migration.md#升级工坊), an administrator
+with project access can select **进入房间** in a companion’s Studio chat.
+The local **EMA 房间** checks the project, resident and host against this device’s
+pairing before it opens. For a remote resident, connect the machine in Penguin
+first. Its active SSH alias must match the pairing. A mismatch leaves you in the
+chat. The current Room client does not create a pairing, start the resident or announce a visit on open.
+
 When this device has a paired home for this project, opening the workbench
 asks UseEma to start or reuse its Room child. Room displays the paired
 resident; it has no Actor, attention scheduler or memory of its own. **换房间** returns to
@@ -77,6 +84,13 @@ Update the installed Room entry and UseEma together. An existing SSH
 pairing also needs the matching remote pairing service and host. Remote
 interaction requires `room-v2`; a working read-only projection does
 not establish compatibility. Reopen the workbench after the update.
+
+Check the installed visitor program separately. Older builds such as
+`9bba0582` with `notice-visit` can announce a visit after about six seconds
+of viewing the live scene. In this source package,
+`node tools/pair.mjs --inspect --project PROJECT --actor ACTOR` prints only the
+SHA-256 hashes of its server modules `identity.mjs` and `resident.mjs`. It does
+not open a room, check connectivity or verify the client’s visit behavior.
 
 For an already paired device (including a legacy launcher), replace **only**
 the launch record after installing a new release:
