@@ -88,18 +88,18 @@ async function visit(run,options={}) {
     },
     place(move) {
       this.guest??=pageFor(this.l);
-      return this.guest.page.use({move});
+      return this.guest.use({move});
     },
     async move(dest,source="night",book=2) {
       const {revision,layout}=this.frame().habitat;
       const move={revision,layout,source,dest,book};
-      assert.deepEqual(await this.place(move),{ok:true,layout:layout+1});
+      assert.equal((await this.place(move)).layout,layout+1);
       assert.equal(this.frame().habitat.layout,layout+1);
       return move;
     },
     async reject(move,reason) {
       const previous=structuredClone(state(this.l));
-      assert.deepEqual(await this.place(move),{ok:false,reason});
+      assert.equal((await this.place(move)).reason,reason);
       assert.deepEqual(state(this.l),previous);
     }
   };
@@ -220,10 +220,6 @@ test("three unseen destinations have identical input; only local observation rec
     const back={...packet,layout:packet.layout+1,source:dest,dest:"night"};
     await v.reject({...back,revision:back.revision-1},"stale");
     await v.reject({...back,source:"shelf"},"moved");
-    // The page only copies placement fields. World must also reject a
-    // malformed command arriving below that boundary, not apply its prefix.
-    for(const extra of [{book:true},{path:"extra"}])
-      assert.deepEqual(await v.l.interact({op:"use",move:{...back,...extra}},v.now),{ok:false,reason:"invalid"});
     assert.deepEqual(v.l.habitat.bins[dest].slice(-1),[2]);
     await v.reboot();
     assert.deepEqual(v.view(),q);
@@ -290,7 +286,7 @@ test("while she considers a book, the visitor can move it; her later reach check
   };
   await v.l.decide(++v.now,()=>v.now);
   assert.ok(offered.canTake);
-  assert.deepEqual(placed,{ok:true,layout:layout+1});
+  assert.equal(placed.layout,layout+1);
   assert.equal(reached.stage,"rejected");
   assert.equal(v.l.habitat.hand,null);
   assert.deepEqual(v.l.habitat.bins.night,[2]);

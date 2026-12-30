@@ -62,15 +62,8 @@ test("one durable turn, independent ambient cursor, bounded context and late ide
     feeling:true,wish:true,wishes:[1,secret],private:secret});
   l.habitat.revision++;
   j.executed(l,{action:"rest",stage:"applied",at:now,revision:l.habitat.revision});
-  j.offered("glance",true);
   j.finish(l,now+1,"ok");
   assert.equal(j.key,null);
-  assert.ok(!j.presented(key,now+1,"pat",true));
-  assert.ok(j.presented(key,now+1,"glance",true));
-  assert.ok(!j.presented(key,now+2,"glance",false));
-  assert.ok(!j.presented(key,now+2,secret,true));
-  assert.ok(j.presented(key,now+2,"say",true));
-  assert.ok(!j.presented(key,now+3,"say",true));
   l.habitat.at="bed";
   l.habitat.revision++;
   assert.ok(!j.access(key,{...medium,via:"phone",taken:now+3}));
@@ -90,7 +83,6 @@ test("one durable turn, independent ambient cursor, bounded context and late ide
   assert.equal(row.after.at,"desk","a later device move cannot replace the action snapshot");
   assert.equal(row.execution.revision,row.after.revision);
   assert.equal(row.atCommit,undefined);
-  assert.deepEqual([row.plan.gesture,row.plan.wantsSpeech,row.shown,row.displayed],["glance",true,now+1,now+2]);
   assert.ok(!JSON.stringify(row).includes(secret));
   assert.ok(!readFileSync(j.file).includes(Buffer.from(secret)));
 });
@@ -187,21 +179,6 @@ test("a failed World receipt survives the task outcome but never becomes a repea
   assert.deepEqual(review.routines,[]);
 });
 
-test("separate plan receipts are optional, bounded and never create a life turn",t=>{
-  const home=temp(t),j=new Journal(home,now);
-  const detail={phase:"prepare",cause:"permission"};
-  const event={at:now,action:"hug",status:"cancelled",detail};
-  assert(!j.witnessed({...event,detail:{...detail,extra:secret}}));
-  assert(j.witnessed({...event,text:secret}));
-  assert(!j.witnessed(event));
-  assert.deepEqual(archive(home,now).receipts,[event]);
-  assert.equal(archive(home,now).rows.length,0);
-  assert.equal(archive(home,now-1).receipts,undefined);
-  assert.ok(!readFileSync(j.file).includes(Buffer.from(secret)));
-  j.clean(now+TTL);
-  assert.equal(archive(home,now).receipts,undefined);
-});
-
 test("only independently scheduled turns contribute to read-only 30-day review",t=>{
   const home=temp(t),j=new Journal(home,now),l=actor();
   for(const [trigger,action] of [[null,"move"],["retry","take"],[null,"read"],["call","rest"],
@@ -287,7 +264,7 @@ test("return to a moved book: the journal sees only local discovery and never dr
   const {revision,layout}=x.l.habitat;
   const visitor=x.connect();
   const move={revision,layout,book:2,source:"night",dest:"sofa"};
-  assert.deepEqual(await visitor.use({move}),{ok:true,layout:layout+1});
+  assert.equal((await visitor.use({move})).layout,layout+1);
   assert.deepEqual(x.l.habitat.bins.sofa,[2]);
   assert.equal(x.calls.length,0);
   assert.deepEqual(page(x.l.home,x.now).rows,[]);

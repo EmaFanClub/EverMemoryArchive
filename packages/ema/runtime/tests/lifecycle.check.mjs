@@ -5,13 +5,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fixture,watch } from "./fixture.mjs";
 import { pageFor } from "./presence-page.mjs";
-import { openStudio } from "./studio-peer.mjs";
 import { digest,save } from "../io.mjs";
 import { CNY,CAP,HOLD,Energy,day,midnight,price } from "../actor/energy.mjs";
 import { acquireArchiveWriter,readArchiveCheckpoint } from "../../src/archive-writer.ts";
 
 const {page}=await import("../actor/journal.mjs");
-const {handle}=await import("../actor/gate.mjs");
 const {begin}=await import("../hd0/dwelling.mjs");
 const now=1797819000;
 const usage={cache_read:4500,cache_write:2000,output:130};
@@ -131,8 +129,6 @@ test("overlapping clocks cannot replay a decision or replace the active frame",a
   const {l:life,view,finish,observe}=await deciding(t,l=>l.tick(now+5,1));
   await Promise.all([life.tick(now+99,1),life.decide(now+98)]);
   assert.equal(life.turn.start,now+5);
-  assert((await handle(life,{op:"world.view"},null)).reason==="unbound");
-  assert(!(await handle(life,{op:"operator.invitation",nonce:"a".repeat(64)})).ok);
   await view.room("rest",{},()=>{});
   await finish();
   assert.equal(life.next,now+605);
@@ -352,30 +348,9 @@ function request(l,skill) {
   return {skill,revision:l.habitat.revision,serial:l.dwelling.rev};
 }
 
-test("a stale Room request still projects the completion carried by its reply once",async ctx=>{
-  let t=now;
-  const l=await open(ctx,{clock:()=>t}),latest=watch(l);
-  const studio=await openStudio(l);
-  assert.ok((await studio.activate(request(l,"lamp_dim"))).ok);
-  studio.close();
-  const {page}=pageFor(l);
-  const stale=request(l,"curtain_open");
-  t=l.dwelling.current.end;
-  // HD0 advances before checking the request. No separate timer push follows.
-  assert.ok(l.body.advance(t,t-now));
-  assert.equal((await page.use(stale)).reason,"stale");
-  const frame=latest();
-  assert.equal(l.lease.read().dwelling.last.status,"completed");
-  assert.equal(frame.habitat.revision,l.habitat.revision);
-  assert.ok(!frame.home.active);
-  assert.equal((await page.use(stale)).reason,"stale");
-  assert.equal(latest().seq,frame.seq);
-  assert.equal(l.energy.meter(t).calls,0);
-});
-
 test("another visitor's World change does not grant a stale task fresh authority",async t=>{
   const {l,view,finish}=await deciding(t,l=>l.decide(now));
-  const {page}=pageFor(l);
+  const page=pageFor(l);
   const reply=await page.use(request(l,"lamp_dim"));
   assert.equal(reply.ok,true);
   for (const action of ["inspect","lamp_bright"])

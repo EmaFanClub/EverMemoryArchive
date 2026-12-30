@@ -22,7 +22,7 @@
 
 ## 换了现场如何接续
 
-**换了现场，仍可沿用原来的模型会话。** [Room 私聊、一次观察和 QQ 来信](../../packages/use-ema/tests/actor-observation.spec.ts#L1574)是三个任务。绑定不变、原会话空闲可用时，默认交给同一个 Penguin 会话。[谁在场、允许怎样互动](perception.md#现场与见证)以本轮为准。[默认记忆和本地检索](memory.md#替换角色记忆)从旧档[只补入](../../packages/use-ema/src/services/session-memory.ts#L123)新增对话、迟到的回执和这次想起的原话。新会话从[近期记录](memory.md#近期对话的选取)接起。
+**换了现场，仍可沿用原来的模型会话。** [Room 私聊、一次观察和 QQ 来信](../../packages/use-ema/tests/actor-observation.spec.ts#L1556)是三个任务。绑定不变、原会话空闲可用时，默认交给同一个 Penguin 会话。[谁在场、允许怎样互动](perception.md#现场与见证)以本轮为准。[默认记忆和本地检索](memory.md#替换角色记忆)从旧档[只补入](../../packages/use-ema/src/services/session-memory.ts#L123)新增对话、迟到的回执和这次想起的原话。新会话从[近期记录](memory.md#近期对话的选取)接起。
 
 | 交谈现场 | 上下文怎样接续 | 另行核实的事 |
 | --- | --- | --- |
@@ -54,14 +54,14 @@
 
 | 入口 | 本地提交 | 外部确认 |
 | --- | --- | --- |
-| [`sendPersonaChatMessage`](../../packages/use-ema/src/studio-chat.ts)：工坊与 Room 私聊 | 来信和答复成对提交，[未发言就记空回复](../../packages/use-ema/tests/actor-observation.spec.ts#L693)。带编号时一并提交完成标记 | Room 可先收到[本轮选定的动作](../../packages/use-ema/src/studio-chat.ts#L160)，台词仍须等提交 |
+| [`sendPersonaChatMessage`](../../packages/use-ema/src/studio-chat.ts)：工坊与 Room 私聊 | 来信和答复成对提交，[未发言就记空回复](../../packages/use-ema/tests/actor-observation.spec.ts#L675)。带编号时一并提交完成标记 | Room 可先收到[本轮选定的动作](../../packages/use-ema/src/studio-chat.ts#L160)，台词仍须等提交 |
 | [`worldTurn`](../../packages/use-ema/src/services/world-dispatch.ts)：World 来信或延迟提醒 | [`recordWorldPost`](../../packages/use-ema/src/services/chat-session.ts) 把首条确认和本批来信一起入档，随后逐条追加确认。任务成功时[推进会话](../../packages/use-ema/src/services/world-dispatch.ts#L120)，仅在没有确认时补记来信。提醒不伪造来信 | 只认原频道的消息编号。交付结果不明时不记发言，也不自动补发 |
 | [`runObservation`](../../packages/use-ema/src/services/actor-runner.ts#L278)：常规观察、短判断、到访或呼唤 | [呼唤](perception.md#交谈与原位动作)不冒充私聊来信，可以只更新游标 | 当面发言和动作由[原页分别确认呈现](perception.md#回应与呈现)，设备草稿在提交后重新核验 |
 | [`prepareWorldDelivery`](../../packages/use-ema/src/services/chat-session.ts)：独立设备回执 | 核对发送时的会话代次，单独追加已确认的发言，不开新任务、不推进游标 | [主动联系 QQ](world.md#qq-来信与主动联系)的投递结果不明时不自动补发 |
 
-[`runForeground`](../../packages/use-ema/src/services/actor-runner.ts) 返回后，由发起方[提交会话进度](../../packages/use-ema/src/services/actor-runner.ts#L244)。[事件流里看似成功的工具输出](../../packages/use-ema/tests/actor-observation.spec.ts#L1649)不能替代原频道的回执。
+[`runForeground`](../../packages/use-ema/src/services/actor-runner.ts) 返回后，由发起方[提交会话进度](../../packages/use-ema/src/services/actor-runner.ts#L244)。[事件流里看似成功的工具输出](../../packages/use-ema/tests/actor-observation.spec.ts#L1631)不能替代原频道的回执。
 
-**同一轮只取一次经历。** 默认记忆和本地检索按[本轮的身份、空间、来源和时刻](../../packages/ema/src/cognition/actor-turn.ts#L91)取用已经入档的行动结果。后续步骤可以[再看当前现场](../../packages/ema/runtime/actor/service.mjs#L371)，调整篇幅时仍沿用[同一批回执](../../packages/ema/src/cognition/continuous-memory.ts#L69)。任务只提交一次，[各步结果](world.md#行动与回执)由执行方分别确认。
+**同一轮只取一次经历。** 默认记忆和本地检索按[本轮的身份、空间、来源和时刻](../../packages/ema/src/cognition/actor-turn.ts#L91)取用已经入档的行动结果。后续步骤可以[再看当前现场](../../packages/ema/runtime/actor/service.mjs#L364)，调整篇幅时仍沿用[同一批回执](../../packages/ema/src/cognition/continuous-memory.ts#L69)。任务只提交一次，[各步结果](world.md#行动与回执)由执行方分别确认。
 
 ## 游标与传输
 
@@ -98,8 +98,8 @@
 
 **恢复模型会话不重发消息，也不重做动作。**
 
-- **预检未通过。** 宿主[取消本轮尚未完成的选取](../../packages/use-ema/tests/actor-observation.spec.ts#L1129)，保留原句柄。若已新建会话、尚在等原话，尝试[回收这个空会话](../../packages/ema/tests/actor-limits.spec.ts#L113)。开始打开事件流后就不再假定会话未用。
-- **旧会话返回 404。** [`PenguinServerLLMClient.runInPersistentSession`](../../packages/ema/src/cognition/llm-client.ts) 新建会话，从同一快照恢复。能[带齐原话](../../packages/use-ema/tests/actor-observation.spec.ts#L2074)就直接用，否则按原规则选取。选取不发第二次，角色任务也只发一次。忙碌或临时网络故障不触发重建。
+- **预检未通过。** 宿主[取消本轮尚未完成的选取](../../packages/use-ema/tests/actor-observation.spec.ts#L1111)，保留原句柄。若已新建会话、尚在等原话，尝试[回收这个空会话](../../packages/ema/tests/actor-limits.spec.ts#L113)。开始打开事件流后就不再假定会话未用。
+- **旧会话返回 404。** [`PenguinServerLLMClient.runInPersistentSession`](../../packages/ema/src/cognition/llm-client.ts) 新建会话，从同一快照恢复。能[带齐原话](../../packages/use-ema/tests/actor-observation.spec.ts#L2021)就直接用，否则按原规则选取。选取不发第二次，角色任务也只发一次。忙碌或临时网络故障不触发重建。
 - **任务已发起但未提交。** 请求结果不明、接单后断流或本地写入失败，下一轮从已入档的记录接起，不复用这次的句柄。旧任务不能借它调用新工具。
 
 **回复 QQ 时断流。** 群友问「现在方便吗？」QQ 确认了「稍等」，第二句「我马上来」的回执丢失，随后任务中断。此时[来信和「稍等」已入档](../../packages/use-ema/tests/world-dispatch.spec.ts#L67)，游标没有推进。不能把第二句记成她说过的话，也不能据此断定群友没收到。

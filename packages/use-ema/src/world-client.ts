@@ -156,18 +156,17 @@ export class WorldProcess {
 
   /** One channel for the paired viewer. The two grants are independent. */
   bindRoom(child: ChildProcess, installation?: string, actor?: BoundRoom) {
-    // The paired server assigns client on open; a browser frame never supplies it.
-    // The map belongs to this fork. An undefined entry is still opening.
-    const sessions = new Map<string, RoomSession | undefined>();
+    // The resident replaces its previous page synchronously inside open().
+    let page: { client: string; session: RoomSession } | undefined;
     function leave(client: string, reason?: string) {
-      const session = sessions.get(client);
-      sessions.delete(client);
-      session?.close(reason);
+      if (page?.client !== client) return false;
+      const { session } = page;
+      page = undefined;
+      session.close(reason);
+      return true;
     }
     function disconnect(client: string, reason?: string) {
-      if (!sessions.has(client)) return;
-      leave(client, reason);
-      void send("deliver", client, null, reason).catch(() => {});
+      if (leave(client, reason)) void send("deliver", client, null, reason).catch(() => {});
     }
 
     // One public source per fork, acquired only while it has viewers.
@@ -209,31 +208,23 @@ export class WorldProcess {
         unwatch(id:number) {
           if (feed && feed.id===id) unwatch(feed);
         },
-        async open(client: string) {
-          if (!child.connected || sessions.has(client)) throw Error("Room unavailable");
-          sessions.set(client, undefined);
-          try {
-            const session = await actor.open({
-              client,
-              send(frame) {
-                if (!sessions.has(client) || !child.connected) return false;
-                void send("deliver", client, frame).catch(() => disconnect(client));
-                return true;
-              },
-              close: reason => disconnect(client, reason),
-            });
-            if (sessions.has(client)) sessions.set(client, session);
-            else session.close();
-          } catch (error) {
-            sessions.delete(client);
-            throw error;
-          }
+        open(client: string) {
+          if (!child.connected || page?.client === client) throw Error("Room unavailable");
+          const session = actor.open({
+            client,
+            send(frame) {
+              if (page?.client !== client || !child.connected) return false;
+              void send("deliver", client, frame).catch(() => disconnect(client));
+              return true;
+            },
+            close: reason => disconnect(client, reason),
+          });
+          page = { client, session };
         },
         event(client: string, frame: object) {
-          const session = sessions.get(client);
-          if (!session) return false;
-          roomEvent(session, frame, () => disconnect(client));
-          return sessions.has(client);
+          if (page?.client !== client) return false;
+          roomEvent(page.session, frame, () => disconnect(client));
+          return page?.client === client;
         },
         leave,
         // A receipt id can be retried. This nonce belongs to one open call on this fork.
@@ -244,7 +235,7 @@ export class WorldProcess {
       }),
     });
     onOffline(child, () => {
-      for (const client of sessions.keys()) leave(client);
+      if (page) leave(page.client);
       if (feed) unwatch(feed);
       if (installation) void this.call("leaveRoom").catch(() => {});
     });

@@ -4,7 +4,6 @@ import {randomUUID} from "node:crypto";
 import * as ai from "../scene/entry.mjs";
 import {homePose} from "../scene/dwelling-pose.mjs";
 import {cleanView,cleanMotion} from "../scene/room-policy.mjs";
-import {dispatchStudio,studioBridge} from "../server/studio.mjs";
 import {speechGaze} from "../rig/attention.mjs";
 import {V,rot} from "../rig/math.mjs";
 import {roomFrame,tick} from "./room-fixture.mjs";
@@ -18,7 +17,7 @@ function visit(id,activity="resting"){
   ai.liveStage(s);
   ai.setWorldObjects(s,true);
   assert(ai.mergeHome(s,f,ai.residentPose));
-  return {s,f};
+  return {s};
 }
 for(const id of ["cook","water_living","game","laundry"]){
   test(id+" continues through a reply, nod, glance and typed interruption",()=>{
@@ -71,22 +70,4 @@ test("a focus choice can act on the head without scheduling a second skill; it i
   ai.commitVisitor(fresh,"停");
   assert(!ai.answerTurn(fresh,turn,{focus:"glance",skill:"nod"},randomUUID()));
   assert(!fresh.house.speechFocus&&!fresh.house.beat);
-});
-test("fresh and detached submits each send exactly once; never re-run effects on stale data",async t=>{
-  const {s,f}=visit("cook");
-  const sent=[];
-  const studio=studioBridge("fixture",{exchange:async (_,view)=>{
-    sent.push(view);return {say:"ok",motion:{skill:"nod",focus:"glance"}};
-  }});
-  t.after(()=>studio.close());
-  const deps={objects:true,observer:{read:()=>f},studio};
-  const req={room:ai.offerTurn(s).view,revision:f.habitat.revision,id:randomUUID(),client:randomUUID(),words:"fixture",confirm:true};
-  const ok=await dispatchStudio({...req,textIfStale:true},deps);
-  assert.equal(ok.motion.focus,"glance");
-  assert(sent[0].awareness);
-  f.habitat.revision++;
-  assert.equal((await dispatchStudio(req,deps)).reason,"unsynced");
-  const back=await dispatchStudio({...req,id:randomUUID(),textIfStale:true},deps);
-  assert.equal(sent.length,2);
-  assert(back.ok&&back.sceneChanged&&!back.motion&&!sent[1]);
 });

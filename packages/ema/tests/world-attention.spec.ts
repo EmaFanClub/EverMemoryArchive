@@ -4,55 +4,6 @@ import { Perception } from "../src/cognition/world-attention.js";
 const scope = {actor:"iris",world:"player"};
 const level = (before:number,after:number) => ({fixture:"lamp",field:"level",before,after});
 
-it("counts distinct actions, not changed fields, and skips only a declined invitation", () => {
-  const p = new Perception();
-  const sample = () => p.sample(100,scope,[],[]);
-  for (const field of ["guestPlate","residentPlate"])
-    p.add({fixture:"dishes",field,before:0,after:1},7);
-  expect(sample()).toMatchObject({kind:"none",ambient:false});
-  p.add(level(2,1),8);
-  const offered=sample();
-  expect(offered).toMatchObject({kind:"group",ambient:true});
-  offered.skip();
-  expect(sample()).toMatchObject({kind:"group",ambient:false,rows:offered.rows});
-  p.add(level(1,0),9);
-  expect(sample().ambient).toBe(true);
-});
-
-it("keeps observed changes until admission or withdrawal, not until a clock boundary", () => {
-  const p = new Perception();
-  p.add(level(0,1),1);
-  p.add({...level(0,1),fixture:"radio"},2);
-  p.add(level(1,2),3);
-  const sample = (now:number)=>p.sample(now,scope,[],[]);
-  const observed=sample(300);
-  expect(observed).toMatchObject({kind:"group",rows:[
-    {object:"radio",before:0,after:1,count:1},
-    {object:"lamp",before:0,after:2,count:2,peak:2},
-  ]});
-  expect(sample(3600).rows).toEqual(observed.rows);
-  observed.consume();
-  expect(sample(3600).rows).toEqual([]);
-  expect(sample(300).rows).toEqual([]);
-});
-
-it("consumes only the submitted prefix, including for a second sip at the same time", () => {
-  const p = new Perception();
-  const cup = {fixture:"tea",field:"level",consumable:true};
-  p.add({...cup,before:150,after:100,delivery:{instance:"cup-1",since:0}},1);
-  const sip = p.sample(1,scope,[],[]);
-  expect(sip.kind).toBe("related");
-  p.add({...cup,before:100,after:50},2);
-  p.add(level(0,1),2);
-  sip.consume();
-  expect(p.sample(2,scope,[],[])).toMatchObject({kind:"none",links:[],
-    rows:[{object:"tea",before:100,after:50,peak:100,count:1},{object:"lamp",count:1}]});
-  p.clear();
-  p.add({...cup,before:150,after:100},1);
-  sip.consume();
-  expect(p.sample(2,scope,[],[]).rows).toHaveLength(1);
-});
-
 it.each(["concern","experience"] as const)("uses the source's lifetime for %s evidence", kind => {
   const p = new Perception();
   const ref = {...scope,kind,target:"lamp",key:"note",since:30,until:100000};

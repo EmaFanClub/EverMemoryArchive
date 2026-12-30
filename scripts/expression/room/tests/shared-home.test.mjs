@@ -1,18 +1,11 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {randomUUID} from 'node:crypto';
-import {setImmediate as flush} from 'node:timers/promises';
 import * as ai from '../scene/entry.mjs';
-import {rainOptions,fingerprint} from '../scene/rain-policy.ts';
 import {personalIntent} from '../scene/personal.mjs';
 import {shelfSnapshot} from '../scene/library.mjs';
-import {shelfControls} from '../scene/library-bar.mjs';
 import {editions} from '../scene/editions.mjs';
 import {readFrame} from '../server/resident.mjs';
-import {together} from '../client/together.mjs';
-import {browser,channel} from './page-fixture.mjs';
-import {tick,until} from './room-fixture.mjs';
 
 const cfg=JSON.parse(readFileSync(new URL('../client/tuning.json',import.meta.url)));
 const {initial,step,perform,liveStage,mergeHome,residentPose,sofaSnapshot,personalSnapshot,lifecycleSnapshot}=ai;
@@ -82,148 +75,6 @@ test('the player can sit with her; layout updates do not evict the player',()=>{
   f.habitat.bins.sofa=[f.habitat.bins.night.pop()];f.habitat.layout++;
   assert(sync());assert.deepEqual(s.p,before);
 });
-function bookPage(t){
-  const {document,window}=browser(t,['data-together']), find=document.querySelector;
-  document.querySelector=q=>find(q)??{};
-  const {links,connect,wire}=channel(), notes=[];
-  const key=Symbol.for('HD0.shared.books'), saved=globalThis[key];
-  t.after(()=>{if(saved===undefined)delete globalThis[key];else globalThis[key]=saved;});
-  const s=initial();
-  liveStage(s);
-  const view=together(assert.fail,text=>notes.push(text),()=>({s,ai}),undefined,
-    {client:randomUUID(),connect});
-  const show=f=>{
-    links.at(-1).observe({...readFrame(f,true).value,age:f.age});
-    view.tick();
-  };
-  links[0].connected();
-  show(frame());
-  tick(s,30);
-  return {s,view,notes,show,links,wire,window,place:globalThis[key]};
-}
-
-test('the shelf and the book wheel expose shared moves only on a writable page',t=>{
-  const {s,view,show,links,wire}=bookPage(t);
-  perform(s,'folio:select:2');
-  tick(s,8);
-  const hit={kind:'shelf',key:2}, card={hit,...rainOptions(hit,{}),token:fingerprint(hit,{})};
-  function available(expected){
-    const entry=shelfSnapshot(s);
-    assert(entry.actions.includes('sofa'));
-    assert.equal(shelfControls(s,entry).includes('sofa'),expected);
-    assert.equal(ai.expandRain(s,card,['bedside']).choices.some(o=>o.scope==='shared'),expected);
-    assert.equal(ai.expandRain(s,card).choices.some(o=>o.id==='toTable'),expected);
-  }
-  available(false);
-  view.frame();
-  available(true);
-  const picture=frame();
-  delete picture.habitat.spines;
-  show(picture);
-  available(false);
-  show(frame());
-  available(true);
-  links[0].replaced();
-  available(false);
-  assert.deepEqual(wire,[]);
-});
-
-test('only a confirmed placement of the selected book writes; a replaced page can watch but not move it back',async t=>{
-  const {s,view,show,links:[link],wire,window,place}=bookPage(t);
-  view.info();
-  assert(view.synced(s)&&!view.writable(s));
-  place(2,'night','sofa');
-  assert(!s.itemTrip,'a subscription is not a drawn page');
-  view.frame();
-  assert(view.writable(s));
-  for(const args of [[2,'table','sofa'],[44,'shelf','night'],[2,'night','hand'],[10,'table','sofa'],[8,'table','night']]){
-    place(...args);
-    assert(!s.itemTrip,args.join('/'));
-  }
-  const hit={kind:'shelf',key:2}, card={hit,...rainOptions(hit,{}),token:fingerprint(hit,{})};
-  const path=['bedside'], menu=ai.expandRain(s,card,path);
-  assert(menu.choices.some(c=>c.id==='sofa'&&c.scope==='shared'));
-  assert(!ai.chooseRain(s,card,path,'sofa','expired',{}));
-  assert(!s.itemTrip);
-  assert(ai.chooseRain(s,card,path,'sofa',menu.token,{}));
-  place(2,'night','sofa');
-  assert.equal(s.itemTrip?.claim.phase,'approach');
-  until(s,()=>s.itemTrip?.claim.phase==='place',60,view.frame);
-  assert.deepEqual(wire,[],'looking at the book and carrying it do not write');
-  until(s,()=>wire.length,10,view.frame);
-  const [{id}]=wire;
-  assert(id);
-  assert.deepEqual(wire,[{type:'use',id,move:{book:2,source:'night',dest:'sofa',layout:0,revision:1}}]);
-  link.receive({type:'used',id:String(Number(id)+1),ok:true,layout:1});
-  await flush();
-  assert.equal(s.itemTrip.claim.phase,'commit');
-  link.receive({type:'used',id,ok:true,layout:1});
-  await flush();
-  assert(s.itemTrip.awaitFeed,'the receipt is not a new public shelf');
-  assert.deepEqual(s.library.bins.night,[2]);
-  link.replaced();
-  const next=frame();
-  next.habitat.layout++;
-  next.habitat.bins.sofa.push(next.habitat.bins.night.pop());
-  show(next);
-  view.frame();
-  until(s,()=>!s.itemTrip);
-  assert.deepEqual(s.library.bins.sofa,[2]);
-  assert(view.synced(s)&&!view.writable(s));
-  place(2,'sofa','night');
-  assert(!s.itemTrip);
-  window.dispatchEvent(new Event('pagehide'));
-  assert(!view.synced(s));
-  assert.equal(wire.length,1);
-});
-
-test('a newer hand claim cancels the walk, and a held book cannot be placed again',t=>{
-  const {s,view,show,wire,place}=bookPage(t);
-  view.frame();
-  place(2,'night','sofa');
-  until(s,()=>s.itemTrip?.claim.phase==='carry');
-  const next=frame(), h=next.habitat;
-  h.revision++;
-  h.hand=h.bins.night.pop();
-  h.version=editions[h.hand].version;
-  h.page=1;
-  show(next);
-  until(s,()=>!s.itemTrip,60,()=>{view.tick();view.frame();});
-  view.tick();
-  assert.equal(s.library.loans[1],2);
-  place(2,'night','sofa');
-  assert(!s.itemTrip);
-  assert.deepEqual(wire,[]);
-});
-
-for(const lost of ['other object','disconnected']){
-  test('an unconfirmed placement is never retried: '+lost,async t=>{
-    const {s,view,notes,links,wire,show,place}=bookPage(t);
-    view.frame();
-    place(2,'night','sofa');
-    until(s,()=>wire.length,60,view.frame);
-    const [{id}]=wire;
-    if(lost==='other object'){
-      links[0].receive({type:'used',id,ok:true,serial:1});
-      await flush();
-      assert(!s.itemTrip?.awaitFeed);
-    }
-    links[0].close();
-    await flush();
-    view.retry();
-    links[1].connected();
-    show(frame());
-    view.frame();
-    links[0].receive({type:'used',id,ok:true,layout:1});
-    await flush();
-    tick(s,30*25);
-    assert(!s.itemTrip);
-    assert(!notes.includes('已放好'));
-    assert.deepEqual(s.library.bins.night,[2]);
-    assert.equal(wire.length,1);
-  });
-}
-
 test('a screen-only reader has a pose, not a volume, page controls or a bookmark',t=>{
   globalThis.location = { hash:'#debug' }; t.after(()=>{delete globalThis.location;});
   for (const at of ['desk','sofaWindow','sofaInner','bed']) {

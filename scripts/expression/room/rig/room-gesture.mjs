@@ -5,7 +5,7 @@ import { V, arm, around, bank, pitch, yaw, ease, blend, clamp } from "./math.mjs
 export function roomGesture(s, visitor, fish) {
   const b = s.house?.beat;
   if (!b?.kind || s.house.local || s.rehearsal || !fish.head ||
-      (s.daily && (b.kind === "wave" || ["sleep","wash"].includes(s.daily.id)))) return;
+      ["sleep", "wash"].includes(s.daily?.id)) return;
   const t = s.now - b.start;
   const w =
     ease(0, 0.29, t) *
@@ -39,21 +39,8 @@ export function roomGesture(s, visitor, fish) {
     fish.head.multiply(bank(-0.143 * w));
     if (w > 0.5) return b;
   }
-  if (
-    b.kind !== "wave" || s.residentWork || ["reading","browsing"].includes(s.house.foreground) ||
-    !fish.arms?.[0] ||
-    a?.book ||
-    s.house.pair ||
-    s.tea ||
-    s.objects?.job ||
-    s.pat ||
-    s.hug ||
-    s.sofa?.pillow ||
-    s.places?.active >= 0 ||
-    s.sofa?.pads?.some((p) => p.who === 1) ||
-    a?.task === "game"
-  )
-    return;
+  // Grips outrank a wave. Only protect lower-ranked paired and seat poses.
+  if (b.kind !== "wave" || !fish.arms?.[0] || s.hug || s.places?.active >= 0 || a?.task === "game") return;
   const q = fish.q;
   const aim = around(fish.hip, q, 0.164 + 0.032 * Math.sin(t * 9), 0.283, 0.162);
   const hand = arm(q, 1, aim, 0.34 * Math.cos(t * 9), 1, 0.12, V(0.65, -0.9, -0.2), V(0, 0, -1), 0.16);

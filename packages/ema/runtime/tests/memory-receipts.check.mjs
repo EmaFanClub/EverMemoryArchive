@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { T, usage, withRoom } from "./presence-fixture.mjs";
-import { openStudio } from "./studio-peer.mjs";
 import { digest } from "../io.mjs";
 const { archive, project } = await import("../actor/review-store.mjs");
 const { body, readEpisodes } = await import("../actor/continuity.mjs");
@@ -92,28 +91,24 @@ for (const actions of [["shelf"],["shelf","rest"],["rest"]]) {
   test(actions.join(" then ")+": only the final step owns the caption",()=>withOwner(async (r,{displayed})=>{
     const {l}=r,speech="先休息一下。";
     const render=Promise.withResolvers();
-    r.connect({present:()=>render.promise}).enter();
+    r.connect({present:()=>render.promise}).update();
     const {receipts}=answerWithSteps(r,actions,{speech,included:["dialogue"]});
     const delay=actions.includes("shelf")?0:1, shown=delay+2;
     await l.decide(T,()=>T+delay);
     assert.deepEqual(receipts,actions.map(id=>({id,stage:id==="shelf"?"failed":"completed"})));
     r.at(shown-1);
-    const [offer]=r.offers;
+    const [offer]=r.page.offers;
     const pending=roomRows(r), first=pending[0];
-    assert.deepEqual([r.offers.length,offer.kind,offer.text,first.included],[1,"say",speech,["dialogue"]]);
+    assert.deepEqual([r.page.offers.length,offer.kind,offer.text,first.included],[1,"say",speech,["dialogue"]]);
     for (const row of pending.slice(1)) {
       assert.deepEqual([row.turn,row.sense,row.included],[first.id,null,undefined]);
     }
-    // A journal key and a different offer are not display receipts.
-    for (const id of [first.id,pending.at(-1).id,String(Number(offer.id)+1)])
-      await r.link.onEvent({type:"result",id,shown:true});
     assert.equal(r.rows()[0].displayed,undefined);
     assert.deepEqual(displayed(),[]);
     r.at(shown);
     render.resolve(true);
-    await r.flush();
+    await r.page.flush();
     r.at(shown+1);
-    await r.link.onEvent({type:"result",id:offer.id,shown:true});
     const rows=roomRows(r), last=rows.at(-1);
     const expected=actions.map(a=>[a,a==="shelf"?"failed":"applied"]);
     assert.deepEqual(rows.map(x=>[x.plan.action,x.execution.stage,x.status,x.reason,x.displayed]),
@@ -272,23 +267,21 @@ test("entry takes effect before page end; reading does not settle the last job a
 test("the original caption can be confirmed while a later timer changes the revision",()=>withOwner(async (r,{displayed})=>{
   const {l}=r,speech="等会儿再读。",{at:place,revision}=l.habitat;
   const render=Promise.withResolvers();
-  r.connect({present:()=>render.promise}).enter();
+  r.connect({present:()=>render.promise}).update();
   l.respond=async()=>({speech,usage});
   await l.decide(T);
-  const [offer]=r.offers;
+  const [offer]=r.page.offers;
   assert.equal(offer.text,speech);
   let before,during;
   r.now=T+2;
   await actThen(r,"rest",async()=>{
     r.at(3);
-    await r.link.onEvent({type:"result",id:String(Number(offer.id)+1),shown:true});
     before=displayed();
     r.at(4);
     render.resolve(true);
-    await r.flush();
+    await r.page.flush();
     during=displayed();
     r.at(5);
-    await r.link.onEvent({type:"result",id:offer.id,shown:true});
   });
   assert.deepEqual([l.habitat.at,l.habitat.revision],[place,revision+1]);
   assert.deepEqual(before,[]);
@@ -299,17 +292,15 @@ test("the original caption can be confirmed while a later timer changes the revi
 
 test("a detached page and its successor cannot confirm an unfinished caption",()=>withOwner(async (r,{displayed})=>{
   const render=Promise.withResolvers();
-  r.connect({present:()=>render.promise}).enter();
+  r.connect({present:()=>render.promise}).update();
   r.l.respond=()=>({speech:"你来了。",usage});
   await r.l.decide(T);
-  const old=r.link, result={type:"result",id:r.offers[0].id,shown:true};
-  await r.disconnect();
-  r.connect({client:"b".repeat(36)}).enter();
-  await old.onEvent(result);
-  await r.link.onEvent(result);
+  assert.deepEqual(r.page.offers.map(x=>x.text),["你来了。"]);
+  await r.page.disconnect();
+  r.connect().update();
   render.resolve(true);
-  await r.flush();
-  assert.deepEqual(r.offers,[]);
+  await r.page.flush();
+  assert.deepEqual(r.page.offers,[]);
   assert.deepEqual(displayed(),[]);
   assert.equal(r.rows()[0].displayed,undefined);
 }));
@@ -342,50 +333,20 @@ test("a lost Studio connection closes its attempt without inventing a World resu
   } finally { l.scene.send=send; }
 }));
 
-test("reviewing a burst of Room receipts never consumes their shared history",()=>withOwner(async (r,{episodes})=>{
-  const {l}=r;
-  const tickets=[digest("first"),digest("second")];
-  const studio=await openStudio(l);
-  const receipt=ticket=>studio.onEvent({type:"record",action:"read_with",status:"completed",ticket});
-  l.respond=async ()=>{
-    for(let i=0;i<10;i++){
-      r.at(i);
-      await receipt(digest("read:"+i));
-    }
-    r.at(10);
-    for(const ticket of tickets)await receipt(ticket);
-    return {usage};
-  };
-  await l.decide(T,l.clock);
-  const paired=episodes();
-  assert.equal(episodes(r.now*1000-1).length,10);
-  assert.equal(paired.length,12);
-  assert.deepEqual(paired.slice(-2).map(e=>e.id),tickets.map(t=>"room:"+t).sort());
-  l.respond=async ()=>({usage});
-  await l.decide(r.now=T+45);
-  assert.deepEqual(episodes(),paired);
-  await receipt(digest("read:9"));
-  await receipt(tickets[0]);
-  assert.deepEqual(episodes(),paired);
-  assert.deepEqual(l.retrospect.events,[]);
-}));
-
 for(const until of ["journal retry","restart","next turn"]){
   test("late lamp receipt survives a write lock until "+until,t=>withOwner(async (r,{episodes})=>{
     const reopen=until==="restart",next=until==="next turn";
     const {l}=r,lock=l.journal.connect();
-    const studio=await openStudio(l);
     let pending,revision;
     try {
       await dimLamp(r,{async beforeFinish(){
-        r.now=T+5; // Room reports first; the lamp ended at +4 but its frame is late.
-        await studio.onEvent({type:"record",ticket:digest("read"),action:"read_with",status:"completed"});
+        r.now=T+5; // The lamp ended at +4, but its frame is late.
         lock.exec("BEGIN IMMEDIATE");
       }});
       [pending]=r.rows();
       revision=l.dwelling.rev;
       assert.equal(pending.execution.stage,"started");
-      assert.deepEqual(episodes().map(e=>e.action),["join_reading"]);
+      assert.deepEqual(episodes(),[]);
       if(reopen)await l.close();
       if(next){
         let seen;
@@ -395,7 +356,7 @@ for(const until of ["journal retry","restart","next turn"]){
           return {usage};
         };
         await l.decide(r.now=T+20,l.clock);
-        assert.deepEqual(seen,[null,[["lamp_dim",16],["read_with",15]]]);
+        assert.deepEqual(seen,[null,[["lamp_dim",16]]]);
       }
     } finally {lock.close();}
     if(reopen)await r.reopen(r.now-T+1);
@@ -409,12 +370,12 @@ for(const until of ["journal retry","restart","next turn"]){
       assert.equal(l.alarm,l.next);
     }
     const settled=episodes();
-    assert.deepEqual(settled.map(e=>[e.action,e.at]),[["lamp_dim",(T+4)*1000],["join_reading",(T+5)*1000]]);
+    assert.deepEqual(settled.map(e=>[e.action,e.at]),[["lamp_dim",(T+4)*1000]]);
     r.l.emit(r.now+=25);
     assert.deepEqual(episodes(),settled);
     assert.deepEqual(r.rows().map(e=>[e.id,e.status,e.execution.stage]),
       [[pending.id,reopen?"interrupted":"ok","completed"]]);
-    assert.deepEqual(r.l.retrospect.events.map(e=>[e.action,e.at]),next?[]:[["lamp_dim",T+4],["read_with",T+5]]);
+    assert.deepEqual(r.l.retrospect.events.map(e=>[e.action,e.at]),next?[]:[["lamp_dim",T+4]]);
     assert.deepEqual([r.l.dwelling.rev,r.l.energy.meter(r.now).calls],[revision,next?2:1]);
   }));
 }

@@ -34,7 +34,7 @@ export async function launchPlan(program: Program, endpoint: string, actor: stri
   const features = program.features ?? [];
   if (!Array.isArray(features) || features.length > allowed.size ||
       features.some(f => !allowed.has(f)) || new Set(features).size !== features.length ||
-      features.includes("world-attention") && !(features.includes("world-actions") && features.includes("notice-visit")) ||
+      features.includes("world-attention") && !features.includes("notice-visit") ||
       features.includes("share-sky") && !features.includes("real-world") ||
       features.some(f => f.startsWith("share-")) && !features.includes("world-attention")) throw Error("features");
   const cwd = dirname(entry);

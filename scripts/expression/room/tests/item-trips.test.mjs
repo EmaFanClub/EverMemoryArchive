@@ -69,18 +69,15 @@ test("concurrent book lease invalidates the visitor claim",()=>{
 });
 test("a shared meal accepts only the next bite of the visitor's own serving",t=>withRoom(async r=>{
  const p=await pairedActor(t,r,{objects:true});
- const read=p.session.observer.read;
+ const {read}=p;
  const use=(skill,extra={})=>{
    const {habitat,home}=read();
-   return p.page.use({skill,serial:home.rev,revision:habitat.revision,...extra});
+   return p.use({skill,serial:home.rev,revision:habitat.revision,...extra});
  };
  assert((await use("cook")).ok);
- const {habitat,home}=read();
+ const {home}=read();
  assert.deepEqual(home.plates,[1,1]);
  assert.equal(home.bites,0);
- const packet={type:"use",id:"1",skill:"meal",serial:home.rev,revision:habitat.revision,bite:1};
- for(const extra of [{actor:"resident"},{bite:0},{bite:1.5},{bite:5}])
-   assert.equal(p.link.onEvent({...packet,...extra}),false);
  assert(!(await use("meal",{bite:2})).ok);
  assert(!(await use("lamp_dim",{bite:1})).ok);
  assert.equal(read().home.rev,home.rev);

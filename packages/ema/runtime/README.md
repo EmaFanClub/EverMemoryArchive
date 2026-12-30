@@ -11,7 +11,7 @@
 | 什么能被注意 | [Perception](../src/cognition/world-attention.ts) 合并可见的变化，[Attention](actor/attention.mjs) 结合牵挂、经历和前台输入，[attentionDue](../src/cognition/attention.ts) 选择下一次机会。 |
 | 谁判断 | [ActorRuntime](actor/service.mjs) 持有一个可重排的等待。[focus](actor/attention.mjs) 处理到期、到访、呼唤与临时注意，交给 [同一个会话](../../use-ema/src/services/actor-runner.ts)。 |
 | 谁提交 | [WorldOwner](../src/world-state.ts) 重验可执行动作并给出回执。Actor 持有 [写锁](../src/archive-writer.ts)，在 `writer.sqlite` 的同一事务里保存物理状态、书签和角色进度。感想不交给 HD0。 |
-| 谁能看到 | [reduceFrame](hd0/frame.mjs) 裁剪房间投影。[现场连接](actor/encounter.mjs)把当面的话、动作和操作结果只交给原页，不借公开画面转交。 |
+| 谁能看到 | [reduceFrame](hd0/frame.mjs) 只给各页显示实况。[住客端](../src/worlds/room-actor.ts)只把当面的回应和操作结果交给发起页，由[原页](../src/worlds/room.ts)核对你是否仍愿意接话或允许这个动作。 |
 
 ## 同一份世界，多个入口
 

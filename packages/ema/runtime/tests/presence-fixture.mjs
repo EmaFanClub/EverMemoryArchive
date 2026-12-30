@@ -6,7 +6,6 @@ import { pageFor, visitorView } from "./presence-page.mjs";
 import { digest } from "../io.mjs";
 const { page } = await import("../actor/memory.mjs");
 
-export { CLIENT, pageFor } from "./presence-page.mjs";
 export const T = 1797696200;
 export const usage = {cache_read:3,cache_write:40,output:4};
 
@@ -26,7 +25,7 @@ export async function withRoom(run, {reading=false,start=T,bound=false,memory}={
     },
     at(n) { return r.now=start+n; },
     connect(options) {
-      Object.assign(r,pageFor(r.l,{view:r.view,...options}));
+      r.page=pageFor(r.l,{view:r.view,...options});
       return r.page;
     },
     use(n,skill) {
@@ -40,10 +39,10 @@ export async function withRoom(run, {reading=false,start=T,bound=false,memory}={
     // Enter mid-draft so the next observation is about the room, not a greeting.
     async enterWhileTyping(during) {
       r.view.busy=true;
-      r.page.enter();
+      r.page.update();
       if (during) await during();
       r.view.busy=false;
-      r.page.sample();
+      r.page.update();
     },
     async tea() {
       r.connect();
@@ -60,7 +59,7 @@ export async function withRoom(run, {reading=false,start=T,bound=false,memory}={
       assert.equal(r.l.turn,null);
     },
     async reopen(n) {
-      await r.disconnect?.();
+      await r.page?.disconnect();
       await r.l.close();
       r.l = await open(r.at(n));
     },
@@ -82,7 +81,7 @@ export async function withRoom(run, {reading=false,start=T,bound=false,memory}={
     }
     return await run(r);
   } finally {
-    await r.disconnect?.();
+    await r.page?.disconnect();
     await r.l.close();
   }
 }

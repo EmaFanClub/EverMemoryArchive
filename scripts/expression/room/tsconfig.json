@@ -8,7 +8,7 @@
     "verbatimModuleSyntax": true,
     "isolatedModules": true,
     "erasableSyntaxOnly": true,
-    "types": [],
+    "types": ["node"],
     "noEmit": true,
     "declaration": false,
     "declarationMap": false,

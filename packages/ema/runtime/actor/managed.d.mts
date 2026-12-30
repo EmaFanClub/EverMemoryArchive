@@ -42,7 +42,7 @@ export type ActorPort = {
   world(request:object):Promise<{ok?:unknown;reason?:unknown;device?:unknown;delay?:unknown;frame?:unknown;stage?:unknown;id?:unknown;label?:unknown}>;
   body():unknown;
   glance(token:string,phase:"begin"|"posted"|"end"):boolean;
-  open(peer:RoomPeer):RoomSession|Promise<RoomSession>;
+  open(peer:RoomPeer):RoomSession;
   watch(listener:(frame:object|null)=>void,monitor?:boolean):()=>void;
 };
 

@@ -1,6 +1,7 @@
 import {createFrameRuntime} from "./frame-runtime.mjs";
 import { setup } from "./set.mjs";
-import { observeResident, describe } from "./resident-feed.mjs";
+import { observeResident } from "./page.ts";
+import { describe } from "./resident-feed.mjs";
 import { roomFeed } from "./reality.mjs";
 
 const find = selector=> document.querySelector(selector);

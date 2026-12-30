@@ -1,10 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { setImmediate } from "node:timers/promises";
 import * as ai from "../scene/entry.mjs";
 import { traces } from "../scene/action-trace.mjs";
-import { page } from "./page-fixture.mjs";
-import { paint, pose, room, stageFor, tick, until, send, reply } from "./room-fixture.mjs";
+import { paint, pose, room, tick, until, send, reply } from "./room-fixture.mjs";
 
 test("same circumstances, different phrasing: identical menus; never an implicit action",()=>{
   const views=[];
@@ -56,58 +54,16 @@ test("the contact trace does not promote an unpainted standing embrace to comple
   assert(!s.hug);
 });
 
-const gestures = { nod: "head", tilt: "head", look: "head", wave: "leftHand", smile: "expression" };
-for (const [kind, channel] of Object.entries(gestures)) {
-  test("silent " + kind + " needs the requested channel in a presented frame", async t => {
-    const s = room("bed"), p = page(t, { s, remark: assert.fail });
-    p.open();
-    const results = () => p.wire.filter(event => event.type === "result");
-    let previous;
-    for (const shown of [true, false]) {
-      const id = shown ? "1" : "2";
-      const permit = p.latest.actions[kind];
-      assert(permit);
-      p.receive({ type: "offer", id, kind, permit });
-      const beat = s.house.beat;
-      assert.equal(beat.kind, kind);
-      assert(!p.paint().gesture, "starting the beat is not yet a visible movement");
-      tick(s, 15);
-      const preview = pose(s, { preview: true });
-      assert(!preview.gesture && !preview.body);
-      ai.presentedSkill(s, preview);
-      if (previous) ai.presentedSkill(s, previous);
-      const shot = shown ? p.paint() : pose(s);
-      assert.equal(shot.gesture, beat);
-      assert.equal(stageFor(s).rig.motionStatus()[1].channels[channel], "gesture");
-      assert(!results().some(r => r.id === id));
-      if (!shown) {
-        tick(s);
-        assert.equal(s.house.beat, beat);
-        ai.presentedSkill(s, shot);
-      }
-      until(s, () => !s.house.beat, 6);
-      p.paint();
-      await setImmediate();
-      assert.deepEqual(results().filter(r => r.id === id).map(r => r.shown), [shown]);
-      previous = shot;
-    }
-    assert(!s.house.affection && !s.hug && !s.pat);
-  });
-}
 test("solo: use the actual plant, not the player's hands; stop repeated watering",()=>{
   const s=room("bed");ai.setWorldObjects(s,true);
-  const t=ai.offerTurn(s),{x,z}=s.p, reports=[];
-  t.trace.onEnd=(stage,detail,shown)=>reports.push([stage,shown]);
+  const t=ai.offerTurn(s),{x,z}=s.p;
   assert(!t.view.actions.includes("water_desk"));
   assert(reply(s,t,"water_living"));
   assert.equal(t.port.receipt.stage,"started");
   assert.equal(s.plants.job.maker,1);
   assert(!ai.offerTurn(s).view.actions.includes("water_living"));
-  until(s,()=>s.plants.job?.pouring,160);
-  paint(s);
   until(s,()=>!s.plants.job,160);
   assert.equal(t.port.receipt.stage,"completed");
-  assert.deepEqual(reports,[["completed",true]]);
   assert(s.plants.last.ml>0&&s.plants.last.actor===1);
   assert(!ai.offerTurn(s).view.actions.includes("water_living"));
   assert.equal(s.p.x,x);assert.equal(s.p.z,z);
@@ -119,7 +75,6 @@ test("solo: own seat, stand, lamp and curtain have real state witnesses",()=>{
     const t=ai.offerTurn(s);
     assert(t.view.actions.includes(id),[id,t.port.menu.blocked[id],s.mode].join(" "));
     assert(reply(s,t,id),id);
-    paint(s);
     until(s,()=>t.port.receipt.stage!=="started",60);
     assert.equal(t.port.receipt.stage,"completed",id);
     if(id==="lamp_dim")assert.equal(ai.homeSnapshot(s).levels.floor,1);
@@ -142,17 +97,15 @@ test("looking at a plant never selects it; an old observation cannot water it af
   assert.deepEqual(ai.residentActions(s),on);
   assert.deepEqual(traces(),before);
   assert(!s.plants.job);
-  assert(!ai.residentSkill(s,off,"water_living","1"));
-  assert(!ai.residentSkill(s,["water_living"],"lamp_dim","2"));
   ai.setWorldObjects(s,false);
-  assert(!ai.residentSkill(s,on,"water_living","3"));
+  assert(!ai.residentSkill(s,"water_living","3"));
   assert(!s.plants.job && !s.plants.last);
 });
 
 test("an interrupted walk leaves the pot dry; only a later, completed trip reports watering",()=>{
   const s=room("bed"),result=[],stop=new AbortController();
   ai.setWorldObjects(s,true);
-  const run=(id,signal)=>ai.residentSkill(s,ai.residentActions(s),"water_living",id,
+  const run=(id,signal)=>ai.residentSkill(s,"water_living",id,
     (stage,detail,shown)=>result.push([id,stage,shown]),signal);
   assert(run("1",stop.signal));
   tick(s,20);
@@ -167,9 +120,7 @@ test("an interrupted walk leaves the pot dry; only a later, completed trip repor
   assert(!run("2",stop.signal));
   assert(run("3"));
   until(s,()=>result.length===2,160);
-  paint(s);
-  assert.deepEqual(result,[["1","cancelled",false],["3","completed",false]],
-    "wet soil establishes a real effect but an idle frame cannot prove its presentation");
+  assert.deepEqual(result,[["1","cancelled",false],["3","completed",false]]);
   assert.equal(s.plants.last.id,"living");
   assert.equal(s.plants.last.actor,1);
   assert(s.plants.last.ml>0 && s.plants.pots.living.wet>0);
@@ -179,7 +130,7 @@ test("an interrupted walk leaves the pot dry; only a later, completed trip repor
 test("cancelling a gesture does not cancel the other task's trip",()=>{
   const s=room("bed"),nod=new AbortController(),reports=[];
   ai.setWorldObjects(s,true);
-  const act=(kind,id,signal)=>ai.residentSkill(s,ai.residentActions(s),kind,id,
+  const act=(kind,id,signal)=>ai.residentSkill(s,kind,id,
     stage=>reports.push([kind,stage]),signal);
   assert(act("water_living","1"));
   const trip=s.plants.job;

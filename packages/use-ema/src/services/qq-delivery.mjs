@@ -113,7 +113,7 @@ export function canContact(now,company,lastAttempt,anytime) {
 // Offers use the observation. Recheck the same source before each device handoff.
 function available(l,at) {
   const now=Math.floor(at), ch=l.channel;
-  const occupied=l.encounter.observe()?.busy || l.dwelling.current?.id==="sleep";
+  const occupied=l.room.capture()?.busy || l.dwelling.current?.id==="sleep";
   const company=occupied ? "occupied" : l.awaySince ? "away" : "unknown";
   return !l.closed && ch &&
     canContact(now,company,l.lineAttempt,ch.anytime) &&

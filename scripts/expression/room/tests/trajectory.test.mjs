@@ -1,6 +1,5 @@
 import {test} from 'node:test';
 import {usage,withRoom} from '../../../../packages/ema/runtime/tests/presence-fixture.mjs';
-import {pairedActor} from './paired-fixture.mjs';
 import {residentNode} from '../server/identity.mjs';
 import assert from 'node:assert/strict';
 import {EventEmitter} from 'node:events';
@@ -299,17 +298,16 @@ test('manual page requests only; a fixed read-only command, single in-flight, cu
   assert.equal(await review,null);
 });
 
-test("the inspector keeps the original page's movement and caption receipts independent",t=>withRoom(async r=>{
-  Object.assign(r.view,{at:"seat",seat:"sofaInner",activity:"read",actions:["listen"]});
+test("the inspector keeps the original page's movement and caption receipts independent",()=>withRoom(async r=>{
+  Object.assign(r.view,{place:{kind:"adjacent",seat:"sofaInner"},activity:"read",actions:["listen"]});
   r.l.respond=async view=>{
     await view.room("listen",{object:"visitor"},()=>{});
     return {usage,speech:"等我看完这一页。",note:"private note"};
   };
-  const p=await pairedActor(t,r,{present:offer=>offer.kind==="say"});
-  p.page.enter();
+  const p=r.connect({present:offer=>offer.kind==="say"});
+  p.update();
   await r.tick(1);
   await p.flush();
-  assert.deepEqual(p.offers.map(x=>x.kind),["listen","say"]);
   const [row]=readTrajectory(r.batch(2)).rows;
   assert.equal(row.trigger,"visit");
   assert.equal(row.sense.visitor,"seat");

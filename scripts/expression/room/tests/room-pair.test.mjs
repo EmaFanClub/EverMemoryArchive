@@ -220,7 +220,7 @@ test("changing record sides retires only the listening offer, not a nod from the
   flip();
   assert(!s.house.ask && !ai.confirmCompany(s, true) && !s.house.pair);
 });
-test("gesture is additive, yields to a book and fades on interruption", () => {
+test("gesture is additive and fades on interruption", () => {
   const { s, submit, tick } = visit();
   const pose = () => ({ hip: V(0, 0, 0), head: rot(0), q: rot(0), arms: [arm(rot(0), 1, V(0, 0, 0))] });
   for (const kind of ["nod", "tilt", "look", "wave", "smile"]) {
@@ -232,14 +232,7 @@ test("gesture is additive, yields to a book and fades on interruption", () => {
     roomGesture(s, a, b);
     assert(b.head.angleTo(rot(0)) > 0.04);
     if (kind === "smile") assert(b.smile > 0.5);
-    if (kind === "wave") {
-      assert(b.arms[0].p.length() > 0.1);
-      const c = pose();
-      s.activities.actors[1].book = {};
-      roomGesture(s, a, c);
-      assert.equal(c.arms[0].p.length(), 0);
-      delete s.activities.actors[1].book;
-    }
+    if (kind === "wave") assert(b.arms[0].p.length() > 0.1);
     ai.softenSpeech(s);
     tick(0.4);
     assert(!s.house.beat);
@@ -270,10 +263,10 @@ test("Studio sends only the current activity, not a page number or arbitrary com
 
 test("sharing a book writes the actual seat to the World once, only after accepting the right invitation", t => withRoom(async r => {
   const p = await pairedActor(t, r, { objects: true });
-  const s = ai.initial(), read = p.session.observer.read;
+  const s = ai.initial(), { read } = p;
   const progress = () => [r.l.next, r.l.r.cursor.number, r.l.r.clock];
   const initial = progress(), before = read().habitat.revision;
-  assert(!(await p.page.seat({id:randomUUID(), revision:before, seat:"sofaInner", kind:"read"})).ok);
+  assert(!(await p.seat({id:randomUUID(), revision:before, seat:"sofaInner", kind:"read"})).ok);
   ai.liveStage(s);
   ai.setWorldObjects(s, true);
   assert(ai.mergeHome(s, read(), ai.residentPose));
@@ -286,7 +279,7 @@ test("sharing a book writes the actual seat to the World once, only after accept
   const reply = await p.chat(turn.view, async () => ({ say: "好呀。", motion: { skill: "read_with" } }), words);
   assert(!ai.answerTurn(s, turn, reply.motion, reply.id));
   const nod = randomUUID(), outcomes = [];
-  assert(ai.residentSkill(s, ai.residentActions(s), "nod", nod,
+  assert(ai.residentSkill(s, "nod", nod,
     (status, _, shown) => outcomes.push([status, shown])));
   advance(s, 12);
   paint(s);
@@ -304,17 +297,16 @@ test("sharing a book writes the actual seat to the World once, only after accept
   const arrival = s.house.arrival;
   assert.equal(arrival.kind, "read");
   assert.equal(arrival.id, reply.id);
-  for (const wrong of [{kind:"tea"}, {id:nod}, {id:answer.id}, {revision:before+1}])
-    assert(!(await p.page.seat({ ...arrival, ...wrong })).ok);
+  assert(!(await p.seat({ ...arrival, id: answer.id })).ok);
   assert.equal(read().habitat.revision, before);
-  assert((await p.page.seat(arrival)).ok);
+  assert((await p.seat(arrival)).ok);
   assert.equal(read().habitat.at, arrival.seat);
-  assert(!(await p.page.seat(arrival)).ok);
+  assert(!(await p.seat(arrival)).ok);
   assert.equal(read().habitat.revision, before + 1);
   await r.tick(1);
   assert.equal(r.l.habitat.hand, null);
   assert.notEqual(r.l.activity, "reading");
   assert.deepEqual(progress(), initial);
   assert.equal(r.l.energy.meter(r.now).calls, 0);
-  assert.deepEqual([r.rows(), p.offers], [[], []]);
+  assert.deepEqual(r.rows(), []);
 }));

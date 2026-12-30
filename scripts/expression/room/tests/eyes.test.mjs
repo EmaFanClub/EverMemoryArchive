@@ -1,34 +1,7 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
 import {randomUUID} from "node:crypto";
-import {createEncounter} from "../client/encounter.mjs";
 import {studioBridge} from "../server/studio.mjs";
-
-test("a glance and a call do not grant a camera or send an image", () => {
-  const wire = [], presented = [];
-  const image = "data:image/jpeg;base64," + "A".repeat(200);
-  const visitor = createEncounter({
-    read: () => ({ at: "near", actions: ["glance"], chat: true, image, marks: ["visitor"] }),
-    send: frame => wire.push(frame),
-    present: offer => { presented.push(offer); return true; },
-  });
-  visitor.connected();
-  visitor.enter();
-  const [view] = wire;
-  assert.deepEqual(view, {
-    type: "view", at: "near", actions: { glance: view.actions.glance }, chat: view.chat,
-  });
-  const call = visitor.call("在吗？");
-  const gaze = { type: "offer", id: "1", kind: "glance", permit: view.actions.glance };
-  const answer = { type: "offer", id: "4", kind: "say", text: "在呀。", replyTo: call };
-  visitor.receive(gaze);
-  visitor.receive({ ...gaze, id: "2", kind: "observe" });
-  visitor.receive({ ...answer, id: "3", image });
-  visitor.receive(answer);
-  assert.deepEqual(presented, [gaze, answer]);
-  assert.deepEqual(wire.filter(frame => frame.shown).map(frame => frame.id), ["1", "4"]);
-  assert.doesNotMatch(JSON.stringify(wire), /image|jpeg|marks|visitor/);
-});
 
 test("only the issuing Studio turn may submit one frame, including a rejected frame",async()=>{
   const image="data:image/jpeg;base64,"+"A".repeat(200);

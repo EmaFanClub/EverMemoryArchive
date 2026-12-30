@@ -117,10 +117,10 @@ test("Studio reply binds one real sleep interruption to one chosen goal",t=>with
  });
  assert.deepEqual(reply.motion,{skill:"hug"});
  let pending;
- assert(ai.answerTurn(s,turn,reply.motion,reply.id,key=>pending=p.page.activate(key)));
+ assert(ai.answerTurn(s,turn,reply.motion,reply.id,key=>pending=p.use({turn:key})));
  assert((await pending).ok);
  assert(!r.l.dwelling.current);
- assert(!(await p.page.activate(reply.id)).ok);
+ assert(!(await p.use({turn:reply.id})).ok);
  assert(!s.house.affection);
  sync();until(s,()=>s.house.affection?.contact);
  paint(s);advance(s,1200);

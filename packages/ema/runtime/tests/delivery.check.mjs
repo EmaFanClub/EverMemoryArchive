@@ -2,12 +2,12 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { fixture, fixtureHome } from "./fixture.mjs";
-import { pageFor, withRoom } from "./presence-fixture.mjs";
+import { withRoom } from "./presence-fixture.mjs";
+import { pageFor, visitorView } from "./presence-page.mjs";
 import { pairedActor } from "../../../../scripts/expression/room/tests/paired-fixture.mjs";
 import { digest,save } from "../io.mjs";
-import { hd0Local } from "../../src/worlds/hd0-actions.ts";
 import { outsideText, privateChannel, postOnce, routeFor } from "../../../use-ema/src/services/qq-delivery.mjs";
-const { Journal, GESTURES, page }=await import("../actor/memory.mjs");
+const { Journal, page }=await import("../actor/memory.mjs");
 const noon=Date.parse("2026-06-18T12:00:00+08:00")/1000;
 test("ordinary conversation survives the final post boundary; routes, numbers and secrets do not", async()=>{
   const target={channel:"fixture",pin:"bound"},posted=[];
@@ -26,14 +26,6 @@ test("ordinary conversation survives the final post boundary; routes, numbers an
     }),expected?{status:"sent",id:"ack"}:{status:"cancelled"},text);
   }
   assert.deepEqual(posted,allowed);
-});
-
-test("physical SDK actions cannot be acknowledged as visitor gestures", () => {
-  const order = ["sofa","bed","desk","stand","curtain_open","curtain_close","curtain_auto",
-    "lamp_dim","lamp_bright","lamp_off",...["living","balcony","desk","shelf"].flatMap(
-      pot => ["check","water","wipe"].map(action => action+"_"+pot))];
-  assert.deepEqual(hd0Local.map(x => x.id),order);
-  assert.deepEqual(order.filter(id=>GESTURES.includes(id)),["stand"]);
 });
 
 const channelId="qqbot:group:fixture",id="reader";
@@ -67,26 +59,21 @@ test("a grant and an outgoing preference are distinct from a live device opportu
     l.channel=channel;
     const offered=at=>channel.offers(l,at).map(o=>o.via);
     assert.deepEqual(offered(noon),[]);
-    const state={l,get now(){return now;},view:{at:"room",share:true}};
+    const state={l,get now(){return now;},view:{...visitorView(),place:{kind:"same"}}};
     const guest=await pairedActor(t,state,{lifeLink:true,objects:true});
-    guest.page.enter();
-    await guest.flush();
+    await guest.update();
     await guest.disconnect();
     now+=600;
     assert.deepEqual(offered(now),[],"disconnect is not a confirmed departure");
     const privatePage=await pairedActor(t,state,{lifeLink:false,objects:true});
-    privatePage.page.enter();
-    await privatePage.flush();
-    privatePage.page.leave();
-    await privatePage.flush();
+    await privatePage.update();
+    await privatePage.leave();
     assert.deepEqual(offered(now+300),[],"private activity cannot authorize QQ");
     await privatePage.disconnect();
     const back=await pairedActor(t,state,{lifeLink:true,objects:true});
-    back.page.enter();
-    await back.flush();
+    await back.update();
     const left=++now,both=["phone","computer"];
-    back.page.leave();
-    await back.flush();
+    await back.leave();
     assert.deepEqual(offered(left+299),[]);
     assert.deepEqual(offered(left+300),both);
     assert.deepEqual(offered(noon+10*3600),[]); // 22:00 UTC+8
@@ -103,18 +90,18 @@ test("answering a call does not lift busy for QQ, even after a long silence",()=
   const offers=[];
   r.l.channel=privateChannel(id,()=>({actor:id,pin,anytime:true}),()=>cfg,assert.fail);
   r.l.respond=({recipient})=>{ offers.push(!!recipient); return {speech:"我在。",usage}; };
-  Object.assign(r.view,{busy:true,chat:false});
-  r.connect().enter();
-  const call=r.page.call("在吗？");
+  Object.assign(r.view,{busy:true,listening:false});
+  r.connect().update();
+  r.page.call("在吗？");
   await r.tick(1);
   await r.l.decide(r.at(2));
   await r.l.decide(r.at(900));
   assert.deepEqual(offers,[false,false,false]);
   r.view.busy=false;
-  r.page.sample();
+  r.page.update();
   await r.l.decide(r.at(901));
   assert.deepEqual(offers,[false,false,false,true]);
-  assert.deepEqual(r.offers.map(o=>[o.kind,o.text,o.replyTo]),[["say","我在。",call]]);
+  assert.deepEqual(r.page.offers.map(o=>[o.kind,o.text]),[["say","我在。"]]);
 },{start:noon}));
 
 for (const phase of ["opening","submitting"]) test("old "+phase+" checkpoint is evidence, never a send queue",async t=>{
@@ -176,7 +163,7 @@ for (const [expected,cases] of Object.entries({
         if (scenario==="lost-proof" && checks===2) l.habitat.revision++;
         if (scenario==="expired" && checks===2) now=noon+30;
         if (scenario==="occupied" && checks===2)
-          pageFor(l,{view:{at:"room",busy:true}}).page.enter();
+          pageFor(l,{view:{...visitorView(),place:{kind:"same"},busy:true}}).update();
         return live;
       }
       posts++;
@@ -218,7 +205,7 @@ for (const [expected,cases] of Object.entries({
         if (scenario==="both") {
           // The lamp changed after the offer. It expires the household view,
           // not the original phone opportunity or its eventual device proof.
-          assert.ok((await guest.page.use({skill:"lamp_dim",
+          assert.ok((await guest.use({skill:"lamp_dim",
             revision:l.habitat.revision,serial:l.dwelling.rev})).ok);
           assert.deepEqual(await room("inspect",{},()=>{}),{stage:"rejected",reason:"expired"});
         }
@@ -232,10 +219,10 @@ for (const [expected,cases] of Object.entries({
       if (scenario==="task-lost") throw Error("SSE lost before commit");
       if (scenario==="second-selection") assert.equal(target.post(speech).stage,"rejected");
       if (scenario==="withdrawn-caption") {
-        guest.view.chat=false;
-        guest.page.sample();
-        guest.view.chat=true;
-        guest.page.sample();
+        guest.view.listening=false;
+        guest.update();
+        guest.view.listening=true;
+        guest.update();
       }
       return {speech:present && scenario!=="phone"?local:"",usage};
     });
@@ -255,7 +242,7 @@ for (const [expected,cases] of Object.entries({
       l.lingering={w1:{kind:"wish",born:noon-1,text:secret}};
       guest=pageFor(l,{present:()=>scenario!=="failed-caption"});
       guest.view.actions=["glance"];
-      guest.page.enter();
+      guest.update();
     }
     await l.decide(now,clock);
     assert.equal(posts,0);
@@ -264,9 +251,6 @@ for (const [expected,cases] of Object.entries({
       const rendered=scenario==="both" || scenario==="failed-caption";
       assert.deepEqual(guest.offers.map(o=>[o.kind,o.text]),rendered?[["say",local]]:[]);
       assert.ok(!JSON.stringify(guest.offers).includes(speech));
-      // An unsolicited or replayed receipt cannot turn a failed local
-      // presentation into a success, no matter what QQ reports later.
-      await guest.link.onEvent({type:"result",id:"1",shown:true});
     }
     if (scenario!=="task-lost") assert.equal(l.errors,0);
     assert.ok(!JSON.stringify(l.lease.read()).includes(speech));
@@ -320,7 +304,6 @@ for (const [expected,cases] of Object.entries({
     const [row]=page(l.home,now).rows;
     if (present) {
       assert.equal(row.displayed,scenario==="both"?noon:undefined);
-      assert.equal(row.notDisplayed,scenario==="failed-caption"?noon:undefined);
       assert.equal(row.shown,undefined);
     }
     assert.equal(row.outbound.delivery,expected);

@@ -70,7 +70,7 @@ test("busy: a reciprocal choice, game interruption and matching observation prec
  const {p,s,sync}=await workingRoom(t,r,"game");
  const requests=[],result=[];
  let pending;
- const confirm=key=>{requests.push(key);return pending=p.page.activate(key);};
+ const confirm=turn=>{requests.push(turn);return pending=p.use({turn});};
  const ambient=ai.offerTurn(s);
  assert(ambient.view.goals.includes("sleep_with"));
  assert(!ai.answerTurn(s,ambient,accepted,randomUUID(),confirm));

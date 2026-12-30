@@ -28,30 +28,17 @@ export class Attention {
     return ()=>this.notices.delete(ref);
   }
 
-  record(event) {
-    if (event.type==="seen") {
-      this.perception.add(event.fact.changes,event.fact.serial);
-    } else if (event.type==="view") {
-      if (event.reset || event.visitor?.at==="room") this.perception.clear();
-      if (!event.visitor && !event.addressed && !event.actions.length) this.arrival=false;
-      else if (event.arrived && !event.busy) this.arrival=true;
-    } else if (["leave","disconnect","invalidate"].includes(event.type)) {
-      this.perception.clear();
-      this.arrival=false;
-    }
-  }
-
   sample(l,now) {
     const scope={world:"hd0",actor:l.binding?.persona??"offline"};
     return this.perception.sample(now,scope,evidence(l,now),spent(l,now));
   }
 
-  next(l,now,change=this.sample(l,now),scene=l.encounter.observe()) {
-    const {visitor,call,busy}=scene??{};
+  next(l,now,change=this.sample(l,now),scene=l.room.capture()) {
+    const {call,busy}=scene??{};
     const foreground=!!l.delivery || this.foreground.size>0;
     const backoff=l.errors>0 || l.fault==="budget_limit";
     const ready=!foreground && l.dwelling.current?.id!=="sleep";
-    const nearby=visitor && visitor.at!=="room" && !busy;
+    const nearby=scene?.witnessed() && !busy;
     const due=attentionDue({
       now,next:l.next,occupied:!!l.dwelling.current,foreground,backoff,blocked:l.dwelling.current?.id==="sleep",
       slots:l.pulseSlots,change:nearby ? change : undefined,
@@ -88,7 +75,7 @@ export class Attention {
   }
 
   valid(l,turn) {
-    return l.live(turn) && (!turn.scene || turn.scene.isCurrent()) && turn.notices.every(ref=>ref.live());
+    return l.live(turn) && (!turn.scene || turn.scene.valid()) && turn.notices.every(ref=>ref.live());
   }
 
   attended(l,turn,now) {
@@ -109,7 +96,7 @@ export class Attention {
   }
 
   status(l) {
-    const active=l.turn?.kind==="ambient" && l.turn.scene?.isCurrent();
+    const active=l.turn?.kind==="ambient" && l.turn.scene?.valid();
     const rows=active ? l.turn.q?.nearbyChanges : this.perception.pulse();
     if (rows?.length) return {phase:active?"thinking":"batch", count:rows.reduce((n,x)=>n+x.count,0),
       objects:[...new Set(rows.map(x=>x.object))]};
@@ -152,8 +139,8 @@ export async function focus(l,clock) {
   } finally {
     // Silence (including failure) ends just this invitation. A later call
     // belongs to the next observation, even within the same connection.
-    const withdrawn=!turn.submitted && status==="expired" && turn.scene && !turn.scene.isCurrent();
-    if (!withdrawn) turn.scene?.finish();
+    const withdrawn=!turn.submitted && status==="expired" && turn.scene && !turn.scene.valid();
+    if (!withdrawn) turn.scene?.endCall();
     l.turn=null;
     const at=clock();
     if (kind==="ambient" && !turn.submitted && !withdrawn) turn.change?.skip();

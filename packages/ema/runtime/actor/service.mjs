@@ -3,8 +3,7 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { resumeAttention, attentionDeadline, pageDeadline } from "../../src/cognition/attention.ts";
-import { hd0CanGesture } from "../../src/worlds/hd0-actions.ts";
-import { createEncounter } from "./encounter.mjs";
+import { residentRoom, visitorFact, addressed } from "../../src/worlds/room-actor.ts";
 import { acquireArchiveWriter } from "../../src/archive-writer.ts";
 import { exact, reject } from "../io.mjs";
 import { resolve } from "../hd0/activity.mjs";
@@ -12,7 +11,7 @@ import { retireShelf } from "./reading-awareness.mjs";
 import { worldCheckpoint } from "../hd0/checkpoint.mjs";
 import { busy as deviceBusy } from "../hd0/device.mjs";
 import { installedLibrary } from "../hd0/reading-habitat.mjs";
-import { FAULTS, GESTURES, Journal, NAME as JOURNAL, continuity, bindMemory } from "./memory.mjs";
+import { FAULTS, Journal, NAME as JOURNAL, continuity, bindMemory } from "./memory.mjs";
 import { Attention, focus } from "./attention.mjs";
 import { publicLine, copiesPrivate } from "./contact.mjs";
 
@@ -95,11 +94,12 @@ export class ActorRuntime {
     this.observe=opts.observe; // submitted() consumes the snapshot on host acceptance, not on reply or World success.
     this.idleUntil=opts.idleUntil;
     this.attention=new Attention();
-    this.encounter=createEncounter({
+    this.room=residentRoom({
+      active:()=>!this.closed && (!this.active || this.active()),
+      at:()=>this.habitat.at,
+      attention:this.attention,
       perform:request=>this.interact(request,this.clock()),
-      beside:seat=>this.habitat.at==="sofaInner" && seat==="sofaWindow" ||
-        this.habitat.at==="sofaWindow" && seat==="sofaInner",
-      record:event=>this.#encounter(event),
+      changed:event=>this.#roomChanged(event),
     });
     this.turn=null;
   }
@@ -144,7 +144,7 @@ export class ActorRuntime {
     const since=this.view.state.since;
     if (frame.state.edition!==this.view.state.edition || frame.display.room.spread!==this.view.display.room.spread)
       this.memo=null;
-    if (frame.question.habitat.at!==this.view.question.habitat.at) this.encounter.invalidate();
+    if (frame.question.habitat.at!==this.view.question.habitat.at) this.room.moved();
     this.view=frame;
     const turn=this.turn;
     for (const event of frame.events) {
@@ -294,13 +294,13 @@ export class ActorRuntime {
     this.#project(now);
     if (this.turn || !this.#active) this.arm();
   }
-  question(now,turn={scene:this.encounter.observe()}) {
+  question(now,turn={scene:this.room.capture()}) {
     const q=structuredClone(this.view.question);
-    const {visitor,call,busy,addressed}=turn.scene??{};
+    const {call,busy}=turn.scene??{}, visitor=visitorFact(turn.scene);
     if (visitor) q.visitor=visitor;
     if (call) q.call=call.text;
     q.event=call ? "call" : this.attention.arrival && !busy ? "arrival" :
-      visitor || addressed ? "presence" : "clock";
+      turn.scene ? "presence" : "clock";
     if (this.notice) q.notice=this.notice;
     this.memory?.orient?.(q,now);
     this.attention.observe(this,q,now,turn);
@@ -313,13 +313,6 @@ export class ActorRuntime {
 
   currentFrame(turn) {
     return turn.revision===this.habitat.revision && turn.serial===this.dwelling.rev;
-  }
-
-  gestures(scene,now) {
-    if (scene.busy) return [];
-    const body={doing:this.dwelling.current?.id,activity:this.activity,hand:this.habitat.hand,
-      device:continuity.deviceView(this,Math.trunc(now*1000))};
-    return scene.actions.filter(kind=>GESTURES.includes(kind) && hd0CanGesture(kind,body));
   }
 
   observation(turn,clock) {
@@ -337,7 +330,7 @@ export class ActorRuntime {
     catch { /* Unavailable recall does not remove the live scene. */ }
     const {review}=q;
     // A visitor can leave without revoking the actor's own work.
-    const live=()=>this.live(turn) && (timer || turn.receipt || turn.scene?.isCurrent());
+    const live=()=>this.live(turn) && (timer || turn.receipt || turn.scene?.valid());
     const post=(target,text)=>{
       if (!live() || turn.revision!==this.habitat.revision || turn.pending || turn.receipt || !q.targets?.includes(target)) return rejected();
       if (!this.channel.accepts(text) || copiesPrivate(text,q)) return rejected("message");
@@ -353,10 +346,10 @@ export class ActorRuntime {
       const peer=turn.scene;
       // A changed lamp invalidates a household command, not an invitation.
       if (object==="visitor") {
-        if (!peer?.isCurrent() || !peer.visitor && !peer.addressed && !peer.actions.length) return rejected();
-        const verbs=this.gestures(peer,clock());
-        if (action==="inspect") return {id:object,label:"访客",state:peer.visitor?.at??"",verbs};
-        if (!verbs.includes(action)) return rejected();
+        if (!peer?.valid()) return rejected();
+        if (action==="inspect") return {id:object,label:"访客",state:visitor?.at??"",
+          verbs:peer.actions.filter(action=>peer.valid({kind:"act",action}))};
+        if (!peer.valid({kind:"act",action})) return rejected();
         turn.pending={gesture:action};
         return {id:action,stage:"queued"};
       }
@@ -375,12 +368,12 @@ export class ActorRuntime {
       const progress=turn.receipt && {receipt:publicReceipt(turn.receipt)};
       if (!this.currentFrame(turn) || scene?.ok===false) return progress ?? rejected("expired");
       if (!scene) return rejected();
-      if (scene.objects && peer?.isCurrent() && (peer.visitor || peer.addressed || peer.actions.length))
-        scene.objects.push({id:"visitor",label:"访客",state:peer.visitor?.at??""});
+      if (scene.objects && peer?.valid())
+        scene.objects.push({id:"visitor",label:"访客",state:visitor?.at??""});
       return {...scene,...progress};
     };
     return {
-      event:q.event,room,addressed:!!turn.scene?.addressed,
+      event:q.event,room,addressed:addressed(turn.scene),
       association:turn.change && this.memory?.cue?.(turn.change),
       recipient:q.targets?.length ? {
         current:this.channel.audience,
@@ -438,15 +431,15 @@ export class ActorRuntime {
     if (!scene || !this.live(turn)) return turn.receipt || turn.kind==="timer" ? "ok" : "expired";
 
     const gesture=pending?.gesture;
-    const text=scene.addressed && publicLine(turn.q,answer.speech,answer.note);
+    const text=addressed(scene) && publicLine(turn.q,answer.speech,answer.note);
     if (!gesture && !text) return "ok";
     const j=this.journal, key=j.key;
     if (!key) return "failed";
     // Reserve these two intentions before sending: even a synchronous
     // renderer must confirm the exact effect it received, independently.
     j.safe(j.offered,gesture,!!text);
-    const gestureSent=gesture && this.gestures(scene,clock()).includes(gesture) && scene.offer(key,gesture);
-    const speechSent=text && scene.offer(key,"say",text);
+    const gestureSent=gesture && scene.offer({kind:"act",action:gesture},this.#presented.bind(this,key,gesture,null));
+    const speechSent=text && scene.offer({kind:"say",text},this.#presented.bind(this,key,"say",text));
     return gestureSent || speechSent || turn.receipt || pending?.via ? "ok" : "expired";
   }
 
@@ -462,21 +455,21 @@ export class ActorRuntime {
       if (--this.#active===0) { this.#drained?.(); this.arm(); }
     }
   }
-  open({send,close}) {
-    const live=()=>!this.closed && (!this.active || this.active());
-    if (!live()) throw Error("disconnected");
-    const valid=()=>{
-      if (live()) return true;
-      close?.("disconnected");
-      return false;
-    };
-    const link=this.encounter.open({send:frame=>valid() && send(frame),close});
-    return {close:link.close,onEvent:frame=>valid() ? link.onEvent(frame) : link.close()};
+  open(port) { return this.room.open(port); }
+
+  #presented(key,kind,text,shown,outcomes) {
+    const now=this.clock(), j=this.journal;
+    if (!key || !(outcomes===true || ["say","glance","listen"].includes(kind))) return;
+    if (!j.safe(j.presented,key,now,kind,shown)) return;
+    if (kind==="say" && shown) {
+      this.displayed=[...this.displayed,{at:Math.trunc(now*1000),text}].slice(-4);
+      this.persist();
+    }
   }
 
-  #encounter(event) {
+  #roomChanged(event) {
     const now=this.clock(), j=this.journal;
-    if (event.type==="record") {
+    if (event?.type==="record") {
       // The broker attests to the result. Only the resident dates its receipt.
       const fields=["type","ticket","action","status"];
       if (event.detail!==undefined) fields.push("detail");
@@ -489,24 +482,13 @@ export class ActorRuntime {
       }
       return;
     }
-    this.attention.record(event);
-    if (event.type==="result") {
-      const {kind,shown,key,text,outcomes}=event;
-      if (!key || !(outcomes===true || ["say","glance","listen"].includes(kind))) return;
-      if (!j.safe(j.presented,key,now,kind,shown)) return;
-      if (kind==="say" && shown) {
-        this.displayed=[...this.displayed,{at:Math.trunc(now*1000),text}].slice(-4);
-        this.persist();
-      }
-      return;
-    }
     // Only an explicit departure can support an absence-based delivery.
     // Loss of a renderer, a socket, a seat or proximity is not a departure.
-    if (event.type==="leave" && event.shared===true || this.awaySince && (event.type==="view" || event.type==="call")) {
+    if (event?.type==="leave" && event.shared===true || this.awaySince && (event?.type==="view" || event?.type==="call")) {
       this.awaySince=event.type==="leave" ? Math.floor(now) : 0;
       this.persist();
     }
-    if (event.type!=="invalidate") this.#project(now);
+    this.#project(now);
     this.arm();
   }
 
@@ -576,7 +558,7 @@ export class ActorRuntime {
         await this.command({op:"sense"},now);
         if (this.closed) return;
         if (this.delivery) await this.delivery.advance();
-        const scene=this.encounter.observe(), change=this.attention.sample(this,now);
+        const scene=this.room.capture(), change=this.attention.sample(this,now);
         const {at,trigger}=this.attention.next(this,now,change,scene);
         if (trigger!=="idle" && at<=now) return await this.#focus(trigger,now,clock,change,scene);
         this.emit(now);
@@ -587,7 +569,7 @@ export class ActorRuntime {
   close() { return this.#closing??=this.#shutdown(); }
   async #shutdown() {
     this.closed=true;
-    this.encounter.close();
+    this.room.close();
     for (const viewer of this.#viewers) viewer(null);
     this.#viewers.clear();
     clearTimeout(this.timer);

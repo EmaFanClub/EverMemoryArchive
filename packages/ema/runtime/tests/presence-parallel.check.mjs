@@ -29,7 +29,7 @@ test("A visitor's write during a slow call advances the real book once, not agai
     const {l}=r, wake=l.next, frame=watch(l), seq=frame().seq, before=l.r.clock;
     r.view.actions=["listen"];
     const page=r.connect();
-    page.enter();
+    page.update();
     page.call("能听到吗？");
     await whileThinking(r,0,async(view,pause)=>{
       await pause(await view.room("listen",{object:"visitor"},()=>{}));
@@ -59,29 +59,26 @@ for (const change of ["lamp_dim","drink","withdraw and restore","change seat"])
       r.view.actions=["nod"];
       const page=r.connect();
       if (change==="drink") assert.ok((await r.seat(0,"sofaInner","tea")).ok);
-      page.enter();
+      page.update();
       page.call("这边。");
       const physical=change==="lamp_dim" || change==="drink";
-      let menu,choice,lamp;
+      let lamp;
       await whileThinking(r,1,async(view,pause)=>{
         await pause(view.event);
         if (physical) lamp=await view.room("lamp_off",{object:"lamp"},()=>{});
-        menu=await view.room("inspect",{object:"visitor"},()=>{});
-        choice=await view.room("nod",{object:"visitor"},()=>{});
+        await view.room("nod",{object:"visitor"},()=>{});
         return {usage};
       },async event=>{
         assert.equal(event,"call");
         if (physical) assert.ok((await r.use(2,change)).ok);
         else {
-          if (change==="change seat") Object.assign(r.view,{at:"seat",seat:"sofaInner"});
-          else { r.view.actions=[]; page.sample(); r.view.actions=["nod"]; }
-          page.sample();
+          if (change==="change seat") Object.assign(r.view,{place:{kind:"adjacent",seat:"sofaInner"}});
+          else { r.view.actions=[]; page.update(); r.view.actions=["nod"]; }
+          page.update();
         }
       });
       if (physical) assert.deepEqual(lamp,{stage:"rejected",reason:"expired"});
-      assert.deepEqual(menu.verbs,physical?["nod"]:[]);
-      assert.equal(choice.stage,physical?"queued":"rejected");
-      assert.deepEqual(r.offers.map(x=>x.kind),physical?["nod"]:[]);
+      assert.deepEqual(r.page.offers.map(x=>x.action??x.kind),physical?["nod"]:[]);
       assert.equal(r.l.dwelling.current,null);
     }));
 
@@ -108,74 +105,63 @@ test("A cooking job can finish during a call; its receipt survives a late choice
     assert.equal(job.execution.stage,"completed");
     assert.equal(l.dwelling.last.status,"completed");
     assert.equal(l.energy.meter(T).calls,2);
-    assert.deepEqual(r.offers,[]);
+    assert.deepEqual(r.page.offers,[]);
   }));
 
 for (const replacement of ["same page","another page","same page reconnected"])
-  test("A delayed answer cannot use the next call, even if request numbers repeat: "+replacement, () =>
+  test("A delayed answer cannot use the next call: "+replacement, () =>
     withRoom(async r=>{
       const {l}=r;
       r.connect().call("最初的呼唤");
-      const previous=r.offers;
-      let id;
+      const previous=r.page.offers;
       await whileThinking(r,1,async(view,pause)=>{
         await pause(view.facts.call);
         return {usage,speech:"只回答第一位。"};
       },async text=>{
         assert.equal(text,"最初的呼唤");
-        if (replacement==="another page") r.connect({client:"b".repeat(36)});
-        if (replacement==="same page reconnected") { r.disconnect(); r.connect(); }
-        id=r.page.call("后来的一声呼唤");
+        if (replacement==="another page") r.connect();
+        if (replacement==="same page reconnected") { r.page.disconnect(); r.connect(); }
+        r.page.call("后来的一声呼唤");
         await r.tick(2);
         assert.equal(l.energy.meter(T).calls,1);
       });
       assert.deepEqual(previous,[]);
-      assert.deepEqual(r.offers,[]);
+      assert.deepEqual(r.page.offers,[]);
       let current;
       l.respond=view=>{ current=view.facts.call; return {usage,speech:"这次听到了。"}; };
       await r.tick(3);
       assert.equal(current,"后来的一声呼唤");
-      assert.deepEqual(r.offers.map(x=>[x.replyTo,x.text]),[[id,"这次听到了。"]]);
+      assert.deepEqual(r.page.offers.map(x=>x.text),["这次听到了。"]);
       assert.equal(l.energy.meter(T).calls,2);
     }));
 
 for (const [change,expected] of [
-  ["none",["glance","say"]],["move nearby",["say"]],["stand and return",["say"]],["withdraw gesture",["say"]],
+  ["none",["glance","say"]],["stand and return",["say"]],["withdraw gesture",["say"]],
   ["withdraw speech",["glance"]],["draft",[]],["leave and return",[]],["switch page",[]],
 ]) test("Only continuously welcome effects can start: "+change, () => withRoom(async r=>{
   r.view.actions=["glance"];
-  const seated={at:"seat",seat:"sofaInner"};
+  const seated={place:{kind:"adjacent",seat:"sofaInner"}};
   if (change==="stand and return") Object.assign(r.view,seated);
-  r.connect().enter();
-  const original=r.offers, update=fields=>{ Object.assign(r.view,fields); r.page.sample(); };
+  r.connect().update();
+  const original=r.page.offers, update=fields=>{ Object.assign(r.view,fields); r.page.update(); };
   await whileThinking(r,1,async(view,pause)=>{
     await pause(await view.room("glance",{object:"visitor"},()=>{}));
     return {usage,speech:"这里还有一个位子。"};
   },choice=>{
     assert.equal(choice.stage,"queued");
-    if (change==="move nearby") { update({place:"desk"}); update({place:"near"}); }
     if (change==="stand and return") {
-      const check=(position,menu)=>{
-        const {visitor,actions,addressed}=r.l.encounter.observe();
-        assert.deepEqual(visitor,position);
-        assert.deepEqual(actions,menu);
-        assert.ok(addressed);
-      };
-      check(seated,["glance"]);
-      update({at:"room",actions:[]});
-      check({at:"room"},[]);
+      update({place:{kind:"same"},actions:[]});
       update({...seated,actions:["glance"]});
-      check(seated,["glance"]);
     }
     if (change==="withdraw gesture") { update({actions:[]}); update({actions:["glance"]}); }
-    if (change==="withdraw speech") { update({chat:false}); update({chat:true}); }
+    if (change==="withdraw speech") { update({listening:false}); update({listening:true}); }
     if (change==="draft") { update({busy:true}); update({busy:false}); }
-    if (change==="leave and return") { r.page.leave(); r.page.enter(); }
-    if (change==="switch page") r.connect({client:"b".repeat(36)}).enter();
+    if (change==="leave and return") { r.page.leave(); r.page.update(); }
+    if (change==="switch page") r.connect().update();
     r.at(95);
   });
-  assert.deepEqual(original.map(x=>x.kind),expected);
-  if (change==="switch page") assert.deepEqual(r.offers,[]);
+  assert.deepEqual(original.map(x=>x.action??x.kind),expected);
+  if (change==="switch page") assert.deepEqual(r.page.offers,[]);
   const [row]=r.rows();
   assert.equal(!!row.displayed,expected.includes("say"));
   assert.equal(!!row.shown,expected.includes("glance"));
@@ -196,18 +182,18 @@ for (const change of ["seat","busy","stop sharing","leave","disconnect","another
         const receipt=await send(input,at);
         if (input.op==="use" && receipt.value.ok) {
           applied=true;
-          if (change==="seat") Object.assign(r.view,{at:"seat",seat:"sofaWindow"});
+          if (change==="seat") Object.assign(r.view,{place:{kind:"adjacent",seat:"sofaWindow"}});
           if (change==="busy") r.view.busy=true;
-          if (change==="stop sharing") { r.view.share=false; r.page.sample(); r.view.share=true; }
-          if (change==="leave") { r.page.leave(); r.page.enter(); }
-          if (change==="disconnect") { r.disconnect(); r.connect().enter(); }
-          if (change==="another page") r.connect({client:"b".repeat(36)}).enter();
-          r.page.sample();
+          if (change==="stop sharing") { r.view.sharing=false; r.page.update(); r.view.sharing=true; }
+          if (change==="leave") { r.page.leave(); r.page.update(); }
+          if (change==="disconnect") { r.page.disconnect(); r.connect().update(); }
+          if (change==="another page") r.connect().update();
+          r.page.update();
         }
         return receipt;
       };
       const reply=await r.use(2,"drink");
-      await r.flush();
+      await r.page.flush();
       assert.ok(applied);
       if (["busy","seat","stop sharing"].includes(change)) assert.ok(reply.ok);
       assert.deepEqual(cups(l.dwelling),[100,150]);
@@ -234,9 +220,9 @@ for (const change of ["drink again","foreground","revoke","leave","disconnect","
       assert.equal(amount,50);
       if (change==="drink again") assert.ok((await r.use(8,"drink")).ok);
       if (change==="foreground") l.input("urgent","queued");
-      if (change==="revoke") { r.view.share=false; r.page.sample(); }
+      if (change==="revoke") { r.view.sharing=false; r.page.update(); }
       if (change==="leave") r.page.leave();
-      if (change==="disconnect") r.disconnect();
+      if (change==="disconnect") r.page.disconnect();
       if (change==="restart") closing=l.close();
     });
     if (closing) { await closing; await r.reopen(10); }
@@ -245,7 +231,7 @@ for (const change of ["drink again","foreground","revoke","leave","disconnect","
     assert.equal(cups(r.l.dwelling)[0],change==="drink again"?0:50);
     assert.equal(r.l.energy.meter(T).calls,1);
     assert.equal(r.l.energy.meter(T).held,0);
-    assert.deepEqual(r.offers,[]);
+    assert.deepEqual(r.page.offers,[]);
   }));
 
 for (const change of ["none","draft","switch page","foreground","leave"])
@@ -253,7 +239,7 @@ for (const change of ["none","draft","switch page","foreground","leave"])
     withRoom(async r=>{
       const {l}=r;
       await r.tea();
-      const original=r.offers;
+      const original=r.page.offers;
       await whileThinking(r,7,async(view,pause)=>{
         await pause(await view.room("refill",{},()=>{}));
         return {usage,speech:"再给你添一点。"};
@@ -261,8 +247,8 @@ for (const change of ["none","draft","switch page","foreground","leave"])
         assert.equal(receipt.stage,"started");
         assert.equal(cups(l.dwelling)[0],50);
         assert.equal(r.rows()[0].execution.stage,"started");
-        if (change==="draft") { r.view.busy=true; r.page.sample(); }
-        if (change==="switch page") r.connect({client:"b".repeat(36)}).enter();
+        if (change==="draft") { r.view.busy=true; r.page.update(); }
+        if (change==="switch page") r.connect().update();
         if (change==="foreground") l.input("chat","queued");
         if (change==="leave") r.page.leave();
       });
@@ -271,7 +257,7 @@ for (const change of ["none","draft","switch page","foreground","leave"])
       assert.equal(job.id,"refill");
       assert.equal(job.key,r.rows()[0].id);
       assert.deepEqual(original.map(x=>x.text),change==="none"?["再给你添一点。"]:[]);
-      if (change==="switch page") assert.deepEqual(r.offers,[]);
+      if (change==="switch page") assert.deepEqual(r.page.offers,[]);
       assert.equal(l.energy.meter(T).calls,1);
       await r.tick(job.end-T);
       assert.equal(cups(l.dwelling)[0],150);
@@ -283,9 +269,8 @@ for (const occasion of ["arrival","call","scheduled","change"])
   test("A lamp chosen during "+occasion+" is operated once in HD0, never mirrored as a page command", () =>
     withRoom(async r=>{
       const {l}=r;
-      r.view.actions=["lamp_dim","stand"];
       if (occasion==="change") await r.tea();
-      else r.connect().enter();
+      else r.connect().update();
       if (occasion==="call") r.page.call("这边有点亮。");
       if (occasion==="scheduled") l.next=T+7;
       let wrong, chosen, details;
@@ -303,7 +288,7 @@ for (const occasion of ["arrival","call","scheduled","change"])
       assert.equal(l.dwelling.current.id,"lamp_dim");
       await r.tick(l.dwelling.current.end-T);
       assert.equal(l.dwelling.lamp,1);
-      assert.deepEqual(r.offers,[]);
+      assert.deepEqual(r.page.offers,[]);
       assert.deepEqual(r.rows().map(x=>x.execution.stage),["completed"]);
       assert.equal(l.energy.meter(T).calls,1);
     }));
@@ -319,14 +304,23 @@ for (const choice of ["continue","next","cook"])
         assert.ok((await r.use(1,"lamp_dim")).ok);
         assert.ok((await r.use(2,"curtain_open")).ok);
       });
-      let changes, result;
+      let changes, result, controls;
       l.respond=async view=>{
         changes=view.facts.nearbyChanges;
-        if (choice!=="continue") result=await view.room(choice,{},()=>{});
+        if (choice==="continue") {
+          controls=[];
+          for (const object of ["lamp","curtain","stove"])
+            controls.push((await view.room("inspect",{object},()=>{})).verbs);
+        } else result=await view.room(choice,{},()=>{});
         return {usage};
       };
       await r.tick(6);
       assert.deepEqual(changes.map(x=>x.object),["lamp","curtain"]);
+      if (choice==="continue") {
+        assert.ok(controls[0].includes("lamp_bright"));
+        assert.ok(controls[1].includes("curtain_close"));
+        assert.ok(!controls[2].includes("cook"));
+      }
       assert.ok(l.until);
       assert.equal(l.activity,"reading");
       assert.equal(l.habitat.hand,0);

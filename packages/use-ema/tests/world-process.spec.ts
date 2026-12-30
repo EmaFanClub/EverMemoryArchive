@@ -1,15 +1,13 @@
 import { expect, it, vi } from "vitest";
-import { startActor, type ActorPort, type RoomPeer, type RoomSession, type WorldObservation } from "../../ema/runtime/actor/managed.mjs";
-import { reduceFrame } from "../../ema/runtime/hd0/frame.mjs";
 import type { ChildProcess } from "node:child_process";
 import { on } from "node:events";
-import { mkdtempDisposableSync, mkdirSync } from "node:fs";
+import { mkdtempDisposableSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { acquireArchiveWriter, actorDigest, ensureEmaGlobalConfig, type EmaInput } from "@prism-shadow/EverMemoryArchive";
+import { ensureEmaGlobalConfig, type EmaInput } from "@prism-shadow/EverMemoryArchive";
 import { WorldProcess } from "../src/world-client.js";
-import { pairedRoom, RoomProcess } from "../src/children.js";
+import { RoomProcess } from "../src/children.js";
 import type { CompanionRuntime } from "../src/services/companion-runtime.js";
 
 const entry = (id: string) => ({
@@ -104,7 +102,7 @@ function roomPlan(cwd: string) {
   return {cwd, args, env: {ELECTRON_RUN_AS_NODE: "1"}, reality: "paired"};
 }
 
-// Both fixtures can exchange IPC or push page updates before the probe replies.
+// The child can exchange IPC before replying to a probe.
 async function probeRoom(child: ChildProcess, probe: object): Promise<{frame: unknown; parent?: number}> {
   const messages = on(child, "message", { close: ["exit"], signal: AbortSignal.timeout(3000) });
   child.send({probe});
@@ -214,195 +212,3 @@ it("keeps independent clocks and returns one HD0 completion without a Room or ac
     expect(offline).not.toHaveBeenCalled();
   } finally { await world.dispose(); }
 }, 10000);
-
-async function localRoom(world:WorldProcess,room:RoomProcess,cwd:string) {
-  const bind=vi.spyOn(world,"bindRoom");
-  const args=[fileURLToPath(new URL("./fixtures/actor-room.mjs",import.meta.url)),"--host","@actor"];
-  const env={ELECTRON_RUN_AS_NODE:"1",EMA_ROOM_LOCAL:"1",EMA_ROOM_ACTOR:"iris"};
-  const plan={args,env,cwd};
-  await room.start(plan,0);
-  const [child]=bind.mock.calls.at(-1)!;
-  const updates:{label:string;public?:any;frame?:object;replaced?:boolean}[]=[];
-  child.on("message",packet=>{if(packet.update) updates.push(packet.update);});
-  const latest=(label:string)=>updates.findLast(item=>item.label===label && item.public)?.public;
-  const send = async (probe: object) => (await probeRoom(child, probe)).frame;
-  return {child,send,plan,updates,latest,event:(frame:object)=>send({op:"event",frame})};
-}
-
-it("keeps a paired Room's private replies on their original page and retires them on fork exit",async()=>{
-  using root=mkdtempDisposableSync(join(tmpdir(),"ema-room-page-"));
-  const world=new WorldProcess(), unwatch=vi.fn(), slow=Promise.withResolvers<void>();
-  const close=vi.fn(), onEvent=vi.fn().mockReturnValueOnce(slow.promise);
-  let owner: RoomPeer | undefined;
-  const open=vi.fn<ActorPort["open"]>(peer=>{
-    owner?.close("replaced");
-    owner=peer;
-    return {close,onEvent};
-  });
-  const project=(seq:number,activity:string)=>reduceFrame({schema:1,at:Math.floor(Date.now()/1000),
-    seq,activity,status:"active",attention:{mode:"ready"}});
-  const watch=vi.fn<ActorPort["watch"]>(receive=>{
-    receive(project(1,unwatch.mock.calls.length?"reading":"resting"));
-    return unwatch;
-  });
-  const room=new RoomProcess(world,id=>id==="iris"?{
-    open,chat:vi.fn(),watch,
-  }:undefined);
-  try {
-    const {child,send,event,plan,updates,latest}=await localRoom(world,room,root.path);
-    await expect(room.start({...plan,env:{...plan.env,EMA_ROOM_ACTOR:"other"}},0)).rejects.toThrow("room start");
-    expect(watch).not.toHaveBeenCalled();
-    expect(await send({op:"open",label:"first"})).toEqual({ok:true});
-    await vi.waitFor(()=>expect(latest("first")).toMatchObject({activity:"resting"}));
-    expect(open).not.toHaveBeenCalled();
-    const call={type:"call",id:"1",text:"iris？"};
-    expect(await event(call)).toEqual({ok:true});
-    const [[first]]=open.mock.calls;
-    const line={type:"offer",kind:"say",text:"private",replyTo:"1",id:"1"};
-    first.send(line);
-    // Revocation must not queue behind a pending action.
-    expect(await event({type:"leave"})).toEqual({ok:true});
-    expect(onEvent.mock.calls).toEqual([[call],[{type:"leave"}]]);
-    expect(await send({op:"open",label:"second"})).toEqual({ok:true});
-    expect(latest("second")).toMatchObject({status:"ready",activity:"resting"});
-    expect(watch).toHaveBeenCalledTimes(1);
-    expect(open).toHaveBeenCalledTimes(1);
-    expect(await event({type:"view",at:"near",chat:"second"})).toEqual({ok:true});
-    expect(close).toHaveBeenCalledExactlyOnceWith("replaced");
-    const second=open.mock.calls[1][0];
-    expect(first.client).not.toBe(second.client);
-    first.send({...line,text:"late"});
-    first.close();
-    slow.reject(Error("late failure"));
-    const reply={type:"offer",kind:"say",chat:"second",text:"still here",id:"1"};
-    second.send(reply);
-    const [[publish]]=watch.mock.calls;
-    publish(project(2,"browsing"));
-    await vi.waitFor(()=>expect(latest("second")).toMatchObject({activity:"browsing"}));
-    expect(latest("first")).toEqual(latest("second")); // Replaced, still a spectator.
-    expect(updates.filter(item=>!item.public)).toEqual([
-      {label:"first",frame:line},{label:"first",replaced:true},{label:"second",frame:reply},
-    ]);
-    expect(JSON.stringify(updates.filter(item=>item.public))).not.toMatch(/private|late|still here/);
-    expect(await event({type:"view",at:"near",client:first.client})).toEqual({ok:false});
-    expect(onEvent).toHaveBeenCalledTimes(3);
-    // A reply refused by the paired renderer cuts only its private route.
-    second.send({...reply,text:""});
-    await vi.waitFor(()=>expect(close).toHaveBeenCalledTimes(2));
-    expect(unwatch).not.toHaveBeenCalled();
-    expect(updates.filter(item=>item.frame)).toHaveLength(2);
-    await send({op:"close",label:"first"});
-    await vi.waitFor(()=>expect(unwatch).toHaveBeenCalledTimes(1));
-    expect(await send({op:"open",label:"third"})).toEqual({ok:true});
-    await vi.waitFor(()=>expect(latest("third")).toMatchObject({activity:"reading"}));
-    publish(project(3,"resting")); // A late projection cannot enter the new subscription.
-    expect(await event({type:"view",at:"room"})).toEqual({ok:true});
-    expect(updates.filter(item=>item.label==="third")).toHaveLength(1);
-    const move={book:0,source:"shelf",dest:"night",layout:0,revision:0};
-    expect(await event({type:"use",id:"1",move,skill:"drink",serial:0,revision:0})).toEqual({ok:false});
-    expect(onEvent).toHaveBeenCalledTimes(4);
-    // An open that finishes after the fork exits must also hand its lease back.
-    const pending=Promise.withResolvers<RoomSession>(), lateClose=vi.fn();
-    open.mockImplementationOnce(()=>pending.promise);
-    await send({op:"open",label:"opening"});
-    child.send({probe:{op:"event",frame:{type:"view",at:"room"}}});
-    await vi.waitFor(()=>expect(open).toHaveBeenCalledTimes(4));
-    child.removeAllListeners("disconnect"); // Windows can emit only exit.
-    await room.dispose();
-    pending.resolve({onEvent,close:lateClose});
-    await vi.waitFor(()=>expect(lateClose).toHaveBeenCalledTimes(1));
-    expect(close).toHaveBeenCalledTimes(3);
-    expect(unwatch).toHaveBeenCalledTimes(2);
-  } finally {slow.resolve();await room.dispose();}
-},10000);
-
-it("refuses a paired Room's empty shelf move without replacing a visitor, then notices one sip when free", async () => {
-  using root=mkdtempDisposableSync(join(tmpdir(),"ema-attend-"));
-  const world=new WorldProcess();
-  const {configPath}=ensureEmaGlobalConfig({dataRoot:root.path});
-  const home=join(root.path,"actor"), source=actorDigest(home);
-  const directory=join(root.path,"personas","iris"), key=actorDigest(directory), privateDir=join(root.path,"spaces",key);
-  mkdirSync(privateDir,{recursive:true,mode:0o700});
-  const binding={directory,privateDir,project:"default_project",space:"studio:chat",source,key,persona:"iris"};
-  const brain=vi.fn(async (view:WorldObservation)=>{
-    view.submitted?.();
-    return {speech:""};
-  });
-  const fail=vi.fn();
-  const boot=()=>startActor(home,binding,brain,()=>true,()=>{},fail,world.openScene);
-  let actor: Awaited<ReturnType<typeof boot>>;
-  const paired=(id:string)=>pairedRoom(id,{port:who=>who==="iris"?actor:undefined},{request:vi.fn()});
-  const previousRoom=new RoomProcess(world,paired), room=new RoomProcess(world,paired);
-  try {
-    await world.start({configPath,dataRoot:root.path,entries:[]},{} as never);
-    // Reopen a resident who has independently chosen a quiet half-hour.
-    const next=Math.floor(Date.now()/1000)+1800;
-    const writer=acquireArchiveWriter(home,source);
-    try {
-      const previous=await world.openScene(home,undefined,vi.fn(),fail);
-      try { writer.commit((previous.frame as {state:Record<string,unknown>}).state, {next}); }
-      finally { await previous.close(); }
-    } finally { writer.close(); }
-    actor=await boot();
-    const previous=await localRoom(world,previousRoom,root.path);
-    expect(await previous.send({op:"open",label:"previous"})).toEqual({ok:true});
-    expect(await previous.event({type:"view",at:"near",busy:true})).toEqual({ok:true});
-    const {child,send,event,updates,latest}=await localRoom(world,room,root.path);
-    expect(await send({op:"open",label:"page"})).toEqual({ok:true});
-    await vi.waitFor(()=>expect(latest("page")).toMatchObject({status:"ready"}),{timeout:3000});
-    const used=(id:string,result:object)=>vi.waitFor(()=>{
-      expect(updates).toContainEqual({label:"page",frame:{type:"used",id,...result}});
-    });
-    // A new archive has no installed books. A refused move cannot take the seat.
-    const {revision,layout,spines}=latest("page").habitat;
-    expect(spines).toBe(0);
-    const move={book:0,source:"shelf",dest:"night",layout,revision};
-    expect(await event({type:"use",id:"1",move})).toEqual({ok:true});
-    await used("1",{ok:false,reason:"stale"});
-    expect(await previous.event({type:"view",at:"room",busy:true})).toEqual({ok:true});
-    expect(previous.updates.some(item=>item.replaced)).toBe(false);
-    expect(await event({type:"view",at:"near",busy:true})).toEqual({ok:true});
-    await vi.waitFor(()=>expect(previous.updates).toContainEqual({label:"previous",replaced:true}));
-    expect(await previous.event({type:"leave"})).toEqual({ok:false});
-    expect(await send({op:"invite",frame:{type:"seat",id:"2",request:{
-      id:crypto.randomUUID(),kind:"tea",seat:"sofaInner",revision,
-    }}})).toEqual({ok:true});
-    await used("2",{ok:true});
-    const seated=latest("page");
-    expect(seated.habitat.revision).toBeGreaterThan(revision);
-    expect(seated.habitat).toMatchObject({layout,bins:{night:[]}});
-    await vi.waitFor(()=>expect(previous.latest("previous").habitat).toEqual(seated.habitat));
-    expect(previous.updates.some(item=>item.frame)).toBe(false);
-    await previousRoom.dispose();
-    // A busy visitor shares the real sip, not permission to interrupt.
-    const view={type:"view",at:"near",share:"s1",activity:"free"};
-    expect(await event({...view,busy:true})).toEqual({ok:true});
-    expect(await event({type:"use",id:"3",skill:"drink",share:view.share,serial:seated.home.rev,revision:seated.habitat.revision})).toEqual({ok:true});
-    await used("3",{ok:true,serial:seated.home.rev+1});
-    await vi.waitFor(()=>expect(latest("page").home).toMatchObject({
-      cups:[100,150],pulse:{phase:"batch",objects:["tea"],count:1},
-    }));
-    expect(brain).not.toHaveBeenCalled();
-    expect(await event(view)).toEqual({ok:true});
-    await vi.waitFor(()=>{
-      expect(brain).toHaveBeenCalledTimes(1);
-      expect(latest("page")).toMatchObject({status:"ready",timing:{next}});
-      expect(latest("page").home.pulse).toBeUndefined();
-    });
-    expect(brain.mock.calls[0][0]).toMatchObject({event:"presence",facts:{visitor:{at:"near",activity:"free"},
-      nearbyChanges:[{object:"tea",field:"otherCupMl",before:150,after:100,count:1,via:["delivery"]}]}});
-    expect(updates.filter(item=>item.frame)).toHaveLength(3);
-    expect(JSON.stringify(updates.filter(item=>item.public))).not.toMatch(/associationBook|handoffs|observed|onMind/);
-    await send({op:"close"});
-    expect(await event({type:"leave"})).toEqual({ok:false});
-    expect((await actor.world({op:"world.view"})).ok).toBe(true);
-    // A quiet subscription is still live. Retiring the actor, not an idle
-    // timeout or the previous page closing, releases its bound Room fork.
-    expect(await send({op:"open",label:"returning"})).toEqual({ok:true});
-    await vi.waitFor(()=>expect(latest("returning")).toMatchObject({status:"ready"}));
-    await actor.close();
-    await vi.waitFor(()=>expect(child.exitCode).toBe(0),{timeout:3000});
-    expect(brain).toHaveBeenCalledTimes(1);
-    expect(fail).not.toHaveBeenCalled();
-  } finally {await previousRoom.dispose();await room.dispose();await actor?.close();await world.dispose();}
-},15000);

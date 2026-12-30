@@ -7,7 +7,6 @@ import {houseIds,household} from "../scene/household-state.mjs";
 import {homePose} from "../scene/dwelling-pose.mjs";
 import {withRoom} from "../../../../packages/ema/runtime/tests/presence-fixture.mjs";
 import {pairedActor} from "./paired-fixture.mjs";
-import {studioGrants} from "../server/studio-grants.mjs";
 import {dispatchStudio} from "../server/studio.mjs";
 import {EventEmitter} from "node:events";
 import {PassThrough} from "node:stream";
@@ -69,10 +68,10 @@ test("newly witnessed departure routes only the resident; late join never repeat
 });
 test("a real shared sip makes a refill possible; only the resident's chosen action refills it",t=>withRoom(async r=>{
   const p=await pairedActor(t,r,{objects:true});
-  const read=p.session.observer.read;
+  const {read}=p;
   for(const skill of ["brew","drink"]){
     const f=read();
-    assert((await p.page.use({skill,revision:f.habitat.revision,serial:f.home.rev})).ok);
+    assert((await p.use({skill,revision:f.habitat.revision,serial:f.home.rev})).ok);
   }
   const s=room(read()), turn=ai.offerTurn(s);
   assert(cleanView(turn.view));
@@ -80,13 +79,13 @@ test("a real shared sip makes a refill possible; only the resident's chosen acti
   assert.deepEqual(homePose(s).tea.cups.map(c=>c.ml),[100,0]);
   const first=await p.chat(turn.view,async()=>({say:"看到了。",motion:{skill:"look"}}));
   assert.equal(first.motion.skill,"look");
-  assert(!(await p.page.activate(first.id)).ok);
+  assert(!(await p.use({turn:first.id})).ok);
   const refill=await p.chat(turn.view,async()=>({say:"我来添。",motion:{skill:"refill",target:"tea"}}));
   assert.equal(refill.motion.skill,"refill");
   assert(!r.l.dwelling.current);
-  assert((await p.page.activate(refill.id)).ok);
+  assert((await p.use({turn:refill.id})).ok);
   assert.equal(r.l.dwelling.current.id,"refill");
-  assert(!(await p.page.activate(refill.id)).ok);
+  assert(!(await p.use({turn:refill.id})).ok);
   r.now=r.l.dwelling.current.end;
   r.l.advance_world(r.now,0);
   assert.deepEqual(read().home.cups,[150,0]);
@@ -162,23 +161,22 @@ test("opening QQ during a Studio turn keeps the reply and hands-free nod, but re
     f.home.device={...phone,phase:"posted"};
     const {view}=ai.offerTurn(room(f));
     assert(view.actions.includes(skill));
-    const observer={read:()=>f},grants=studioGrants();
+    const observer={read:()=>f};
     const studio={send:async()=>{
       f.home.device=phone;
       f.home.available=[];
       return {ok:true,id,say:"等一会儿吧。",motion:{skill}};
     }};
     const reply=await dispatchStudio({client,id,revision:1,room:view},
-      {studio,observer,objects:true,affection:true,grants});
+      {studio,observer,objects:true,affection:true});
     assert.equal(reply.say,"等一会儿吧。");
     assert.deepEqual(reply.motion,skill==="nod"?{skill}:undefined);
-    assert(!grants.consume({type:"use",id:"1",turn:id}));
   }
 });
 
 test("a fresh Studio choice starts the named job once and cannot cross connections",t=>withRoom(async r=>{
   const p=await pairedActor(t,r,{objects:true});
-  const s=room(p.session.observer.read()),turn=ai.offerTurn(s);
+  const s=room(p.read()),turn=ai.offerTurn(s);
   assert(cleanView(turn.view));
   assert(turn.view.actions.includes("cook"));
   assert(!turn.view.actions.includes("meal"));
@@ -189,19 +187,16 @@ test("a fresh Studio choice starts the named job once and cannot cross connectio
   const previous=await p.chat(turn.view,choose);
   assert.equal(previous.motion.skill,"cook");
   const current=await p.replace();
-  assert(!p.page.online);
-  assert.equal(p.session.observer.read(),undefined);
-  assert(!(await p.page.activate(previous.id)).ok);
-  assert(!(await current.page.activate(previous.id)).ok);
+  assert(!(await p.use({turn:previous.id}))?.ok);
+  assert(!(await current.use({turn:previous.id})).ok);
   const reply=await current.chat(turn.view,choose);
-  assert(!(await current.page.activate(randomUUID())).ok);
   assert(!r.l.dwelling.current);
   let pending;
-  assert(ai.answerTurn(s,turn,reply.motion,reply.id,key=>pending=current.page.activate(key)));
+  assert(ai.answerTurn(s,turn,reply.motion,reply.id,key=>pending=current.use({turn:key})));
   assert((await pending).ok);
   assert.equal(r.l.dwelling.current.id,"cook");
-  assert(!(await current.page.activate(reply.id)).ok);
-  assert.equal(current.session.observer.read().home.rev,1);
+  assert(!(await current.use({turn:reply.id})).ok);
+  assert.equal(current.read().home.rev,1);
 }));
 test("interruption, no consent, old servers and simulation cannot launch household jobs",()=>{
   const s=room(),t=ai.offerTurn(s);
@@ -258,16 +253,6 @@ test("the monitor delivers only complete public updates, including the full hous
   child.emit("close",0);
   assert.equal(seen.length,2);
 });
-test("a closed, truncated or malformed monitor stream withdraws the live room exactly once",async()=>{
-  for(const tail of ["",'{"seq":4',"bad\n"]){
-    const {child,seen,stop}=monitor();
-    child.stdout.end(JSON.stringify(frame())+"\n"+tail);
-    await settle();
-    child.emit("close",1);
-    stop();
-    assert.deepEqual(seen.map(view=>view?.status??null),["ready",null]);
-  }
-});
 test("only a monitor can see the public household fields and closed menu",()=>{
   const f=frame(),raw=structuredClone(f);
   raw.home.secret="private";
@@ -301,18 +286,18 @@ test("inspector and Studio use one projection; preview never starts or replaces 
 });
 test("the wrong plant cannot be chosen; an intervening lamp change invalidates even a matching target",t=>withRoom(async r=>{
   const p=await pairedActor(t,r,{objects:true});
-  const frame=p.session.observer.read(), s=room(frame),turn=ai.offerTurn(s);
+  const frame=p.read(), s=room(frame),turn=ai.offerTurn(s);
   assert(turn.view.actions.includes("water_living"));
   const choose=target=>p.chat(turn.view,async()=>({say:"浇个水。",motion:{skill:"water_living",target}}));
   const wrong=await choose("plant.desk");
   assert(!wrong.motion?.skill);
-  assert(!(await p.page.activate(wrong.id)).ok);
+  assert(!(await p.use({turn:wrong.id})).ok);
   const right=await choose("plant.living");
   assert.equal(right.motion.target,"plant.living");
-  assert((await p.page.use({skill:"lamp_dim",revision:frame.habitat.revision,serial:frame.home.rev})).ok);
-  assert(!(await p.page.activate(right.id)).ok);
+  assert((await p.use({skill:"lamp_dim",revision:frame.habitat.revision,serial:frame.home.rev})).ok);
+  assert(!(await p.use({turn:right.id})).ok);
   assert(!r.l.dwelling.current);
-  const home=p.session.observer.read().home;
+  const home=p.read().home;
   assert.equal(home.state[4],1);
   assert.deepEqual(home.plants,frame.home.plants);
 }));

@@ -4,10 +4,6 @@ import { randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
 import { studioBridge } from "../server/studio.mjs";
-import { adjacent } from "./page-fixture.mjs";
-import { tick } from "./room-fixture.mjs";
-import { attend } from "../rig/attention.mjs";
-import { rot, V } from "../rig/math.mjs";
 
 const packet = () => ({ client: randomUUID(), id: randomUUID(), words: "一行\n第二行", confirm: true });
 const channel = () => Object.assign(new EventEmitter(),{stdin:new PassThrough(), stdout:new PassThrough(), kill(){}});
@@ -97,37 +93,4 @@ test("Studio SSH: a split motor and a sight request cross the same pipe before t
     assert.equal((await job).say,"好");
     assert.equal(seen.length,1);
   }
-});
-
-test("listening together needs a real head turn; it settles smoothly without holding the seat", async t => {
-  const p = adjacent(t), { s, view } = p;
-  const results = () => p.wire.filter(x => x.type === "result");
-  const pending = p.receive({ type: "offer", id: "7", kind: "listen", permit: p.latest.actions.listen });
-  const pose = () => {
-    const r = { q:rot(0,-1.57), head:rot(-.108,-.88), spine:rot(.04,-1.29), hip:V(s.a.x,.49,-s.a.z) };
-    const id = attend(s, { hip:V(s.p.x,.39,-s.p.z) }, r);
-    if (id !== null) view.rendered(id);
-    return r.head;
-  };
-  const neutral = pose();
-  assert.equal(s.house.attention.kind, "listen");
-  assert.deepEqual(results(), []);
-  tick(s, 24);
-  view.frame();
-  assert(pose().angleTo(neutral) > .015);
-  await pending;
-  assert.deepEqual(results(), [{ type:"result", id:"7", shown:true }]);
-  let head;
-  for (let i = 0; i < 180 && s.house.attention; i++) {
-    head = pose();
-    tick(s);
-    view.frame();
-  }
-  assert(!s.house.attention);
-  assert(head.angleTo(pose()) < .01);
-  tick(s, 45);
-  view.frame();
-  assert(pose().angleTo(neutral) < .001);
-  assert.equal(results().length, 1);
-  assert.equal(s.places.roles[0].seat, "sofa");
 });

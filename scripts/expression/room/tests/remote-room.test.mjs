@@ -5,7 +5,7 @@ import { PassThrough } from "node:stream";
 import { setImmediate } from "node:timers/promises";
 import { remoteRoom } from "../server/contact.mjs";
 import { residentSource } from "../server/resident.mjs";
-import { FRAME_BYTES } from "../../../../packages/ema/src/worlds/room-wire.ts";
+import { encounterGreeting, FRAME_BYTES, replaced, roomFrame } from "../../../../packages/ema/src/worlds/room-wire.ts";
 
 function channel() {
   return Object.assign(new EventEmitter(),{
@@ -13,6 +13,9 @@ function channel() {
     kill(){ this.killed=true; this.stdin.destroy(); this.stdout.destroy(); },
   });
 }
+
+const greeting = encounterGreeting + "\n";
+const privateLine = { text: "不公开。" };
 
 function paired(t) {
   const jobs=[];
@@ -56,8 +59,8 @@ test("public viewing sends no stdin bytes and never publishes private page field
     await setImmediate();
     assert.deepEqual(frames,[{status:"ready",activity:"reading",age:3}]);
     assert.equal(child.stdin.read(),null);
-    // An encounter push cannot change a viewer into the private page.
-    child.stdout.end('{"type":"offer","text":"private"}\n');
+    // A private message cannot change a viewer into the interacting page.
+    child.stdout.end(roomFrame(privateLine));
     await setImmediate();
     assert.deepEqual(frames.slice(1),[null]);
     assert.equal(current(),null);
@@ -71,18 +74,18 @@ test("an incompatible or silent owner receives no visitor bytes; cancelling admi
   t.mock.timers.enable({apis:["setTimeout"]});
   const {open,room,jobs}=paired(t);
   const bad=open();
-  const early=bad.connection.onEvent({type:"view"});
+  const early=bad.connection.onEvent(privateLine);
   bad.child.stdout.write('{"ok":true}\n');
   await assert.rejects(early,/disconnected/);
   const stuck=open();
-  const waiting=stuck.connection.onEvent({type:"call"});
+  const waiting=stuck.connection.onEvent(privateLine);
   t.mock.timers.tick(16000);
   await assert.rejects(waiting,/disconnected/);
   const cancelled=open(), other=open();
-  const closing=cancelled.connection.onEvent({type:"use"});
+  const closing=cancelled.connection.onEvent(privateLine);
   cancelled.connection.close();
   await assert.rejects(closing,/disconnected/);
-  const lost=other.connection.onEvent({type:"view"});
+  const lost=other.connection.onEvent(privateLine);
   room.close();
   await assert.rejects(lost,/disconnected/);
   assert.ok(jobs.every(child=>child.killed && !child.stdin.readableLength));
@@ -93,23 +96,24 @@ test("a quiet page gets a private push without a write; its lifetime has no idle
   t.mock.timers.enable({apis:["setTimeout"]});
   const {open,jobs}=paired(t);
   const a=open(), b=open();
-  a.child.stdout.write("encoun");
-  a.child.stdout.write('ter-v1\n{"type":"notice","text":"one"}\n');
-  b.child.stdout.write("encounter-v1\n");
+  a.child.stdout.write(greeting.slice(0,2));
+  a.child.stdout.write(greeting.slice(2));
+  b.child.stdout.write(greeting);
   const first=a.connection, second=b.connection;
   await setImmediate();
   t.mock.timers.tick(86_400_000);
-  assert.deepEqual(a.received,[{type:"notice",text:"one"}]);
+  a.child.stdout.write(roomFrame(privateLine));
+  await setImmediate();
+  assert.deepEqual(a.received,[privateLine]);
   assert.deepEqual(b.received,[]);
   assert.equal(a.child.stdin.read(),null);
-  const use={type:"use",id:"1",move:{book:2,source:"night",dest:"table",layout:1,revision:3}}, revoke={type:"view",at:"near",busy:true};
-  await Promise.all([first.onEvent(use),first.onEvent(revoke)]);
-  assert.deepEqual(a.child.stdin.read().toString().trim().split("\n").map(JSON.parse),[use,revoke]);
+  await first.onEvent(privateLine);
+  assert.deepEqual(JSON.parse(a.child.stdin.read()),privateLine);
   assert.equal(b.child.stdin.read(),null);
-  a.child.stdout.end('"replaced"\n');
+  a.child.stdout.end(replaced+"\n");
   await setImmediate();
   assert.deepEqual(a.closed,["replaced"]);
-  await assert.rejects(first.onEvent(use),/disconnected/);
+  await assert.rejects(first.onEvent(privateLine),/disconnected/);
   assert.deepEqual(b.closed,[]);
   second.close();
   assert.ok(b.child.stdin.writableEnded);
@@ -121,25 +125,25 @@ test("malformed push, child failure and write pressure close just that stream, w
   const {open,jobs}=paired(t);
   for (const [i,fail] of [
     child=>child.stdout.end('[1,{"ok":true}]\n'),
-    child=>child.stdout.end('{"type":"notice"}'),
+    child=>child.stdout.end(JSON.stringify(privateLine)),
     child=>child.stdout.write(Buffer.from([0xff,10])),
     child=>child.stdout.write(" ".repeat(FRAME_BYTES+1)),
     child=>child.emit("error",Error("ssh")),
     child=>child.emit("close",1),
-    async (_,link)=>{ await assert.rejects(link.onEvent({type:"call",text:"长".repeat(FRAME_BYTES)}),/disconnected/); },
+    async (_,link)=>{ await assert.rejects(link.onEvent({text:"长".repeat(FRAME_BYTES)}),/disconnected/); },
     async (child,link)=>{
       child.stdin.write=()=>false;
-      await assert.rejects(link.onEvent({type:"view"}),/disconnected/);
+      await assert.rejects(link.onEvent(privateLine),/disconnected/);
     },
   ].entries()) {
     const {connection,child,received,closed}=open();
-    child.stdout.write("encounter-v1\n");
+    child.stdout.write(greeting);
     await setImmediate();
     await fail(child,connection);
     await setImmediate();
     assert.deepEqual(received,[]);
     assert.deepEqual(closed,[undefined]);
-    await assert.rejects(connection.onEvent({type:"call"}),/disconnected/);
+    await assert.rejects(connection.onEvent(privateLine),/disconnected/);
     assert.equal(jobs.length,i+1);
     assert.ok(child.killed);
   }

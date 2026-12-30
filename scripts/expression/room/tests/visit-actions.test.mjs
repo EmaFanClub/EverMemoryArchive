@@ -1,12 +1,9 @@
 import test from "node:test";
-import { withRoom } from "../../../../packages/ema/runtime/tests/presence-fixture.mjs";
 import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import * as ai from "../scene/entry.mjs";
 import { rainOptions } from "../scene/rain-policy.ts";
-import { pairedActor } from "./paired-fixture.mjs";
-import { hd0VisitorVerbs, hd0ObservationFacts, readHD0Scene, hd0SceneFacts } from "../../../../packages/ema/src/worlds/hd0-actions.ts";
-const {liveStage,initial,perform,step,mergeHome,residentPose,pointRain,expandRain,chooseRain,bindVisit}=ai;
+const {liveStage,initial,perform,step,mergeHome,residentPose,pointRain,expandRain,bindVisit}=ai;
 const cfg=JSON.parse(readFileSync(new URL("../client/tuning.json",import.meta.url)));
 const tick=(s,n)=>{for(let i=0;i<n*30;i++)step(s,{x:0,z:0},cfg,1/30)};
 
@@ -90,44 +87,3 @@ test("live: forwarding a current writer offer is not itself a visitor activity",
   perform(s,"meal:cook:0");assert.equal(events.length,3);
   assert.notEqual(ai.surroundings(s).activity,"tea");
 });
-test("the same activities can be described in Studio, across the room, or nearby, without granting actions",t=>withRoom(async r=>{
- const p=await pairedActor(t,r,{lifeLink:true});
- Object.assign(p.view,{at:"room",chat:false});
- p.page.enter();
- for(const [activity,text] of Object.entries(hd0VisitorVerbs)){
-   const studio=readHD0Scene({v:2,seat:"away",activity,fish:"desk",phase:"solo",actions:[]});
-   assert(studio,activity);
-   assert(hd0SceneFacts(studio).flat().join("").includes(text),activity);
-   for(const at of ["room","near"]){
-     Object.assign(p.view,{at,activity});
-     p.page.sample();
-     const question=r.l.question(r.now);
-     assert.deepEqual(question.visitor,{at,activity});
-     assert.deepEqual(r.l.encounter.observe().actions,[]);
-     assert(hd0ObservationFacts(question).flat().join("").includes(text),at+":"+activity);
-   }
- }
- p.view.share=false;
- p.page.sample();
- assert.equal(r.l.question(r.now).visitor,undefined);
-}));
-
-test("a projected activity cannot smuggle private text or grant a disabled motor or object",t=>withRoom(async r=>{
- const p=await pairedActor(t,r);
- Object.assign(p.view,{activity:"read",actions:["hug","stand","sofa","lamp_dim","nod"]});
- p.page.enter();
- const offered=r.l.encounter.observe();
- assert.deepEqual(offered.visitor,{at:"near",activity:"read"});
- assert.deepEqual(offered.actions,["nod"]);
- for(const extra of [{activity:"private note"},{page:2},{text:"draft"},{share:"not a token"},
-   {weather:"rain"},{at:"seat",seat:"desk"},{busy:true,chat:"yes"}]){
-   assert.equal(p.link.onEvent({type:"view",at:"near",share:"S",...extra}),false);
- }
- assert.deepEqual(r.l.question(r.now).visitor,offered.visitor);
- assert(!(await p.page.use({skill:"lamp_dim",revision:r.l.habitat.revision,serial:r.l.dwelling.rev})).ok);
- assert.equal(p.session.observer.read().home.state[4],2);
- p.view.at="room";
- p.page.sample();
- assert.equal(r.l.question(r.now).visitor,undefined);
- assert.deepEqual(r.l.encounter.observe().actions,[]);
-}));

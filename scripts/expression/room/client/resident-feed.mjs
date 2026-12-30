@@ -1,4 +1,3 @@
-import { openEncounterLink } from "./encounter-link.mjs";
 import { residentLabel } from "../scene/label.mjs";
 import {homeTitle} from "../scene/household-state.mjs";
 import {placeLabel, readHabitat} from "../scene/resident-state.mjs";
@@ -48,47 +47,4 @@ export function describe(frame){
   return {title,detail,activity:live?state:null,
     stamp:online?"独处服务在线 · "+(Number.isInteger(frame.age)&&frame.age>0?frame.age+" 秒前更新":"刚刚更新"):
     state==="off"?"已断开":state==="connecting"?"正在连接":"等待同步"};
-}
-
-// A public picture and any private interaction belong to the same connection.
-// Losing the private role does not close the public picture or try to reclaim it.
-export function observeResident({client,connect=openEncounterLink,observe,connected,disconnected,replaced,receive}) {
-  let link, enabled=false;
-  function open(){
-    if (!enabled || document.hidden || link) return;
-    observe?.({status:"connecting"});
-    const owner=connect({client,url:"encounter",
-      observe(frame){if (owner===link) observe?.(frame);},
-      receive(frame){if (owner===link) receive?.(frame);},
-      connected(){if (owner===link) connected?.();},
-      replaced(){if (owner===link) replaced?.();},
-      disconnected(reason){
-        if (owner!==link) return;
-        link=undefined;
-        disconnected?.(reason);
-        observe?.({status:"offline"});
-      },
-    });
-    link=owner;
-  }
-  function close(){
-    if (!link) return;
-    const old=link;
-    link=undefined;
-    disconnected?.("closed");
-    observe?.({status:"off"});
-    void old.close();
-  }
-  addEventListener("pagehide",close);
-  addEventListener("pageshow",open);
-  addEventListener("online",open);
-  document.addEventListener("visibilitychange",()=>document.hidden?close():open());
-  return {
-    start(){enabled=true;open();},
-    stop(){enabled=false;close();},
-    retry(){if (link?.stream===null) close();enabled=true;open();},
-    restart(){close();enabled=true;open();},
-    get stream(){return link?.stream;},
-    send:frame=>link?.send(frame)===true,
-  };
 }

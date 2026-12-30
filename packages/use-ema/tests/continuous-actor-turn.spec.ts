@@ -3,21 +3,15 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, unlinkSync, writeFileSync
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { ActorStore, actorBinding, actorDigest, type ActorBinding } from "@prism-shadow/EverMemoryArchive";
-import { body, readEpisodes } from "../../ema/runtime/actor/continuity.mjs";
-import { ActorRuntime } from "../../ema/runtime/actor/service.mjs";
-import { openStudio } from "../../ema/runtime/tests/studio-peer.mjs";
+import { readEpisodes } from "../../ema/runtime/actor/continuity.mjs";
+import { Journal } from "../../ema/runtime/actor/journal.mjs";
 import { assembleActorTurn, buildCompanionChatPrompt } from "../src/studio-chat.js";
-import { openScene } from "./hd0.js";
 
 const now = Date.UTC(2026, 10, 21, 12), actor = "fixture", project = "demo", space = "studio:chat";
-let root: string, close: (() => Promise<void>) | undefined;
-afterEach(async () => {
-  await close?.();
-  close = undefined;
-  rmSync(root, {recursive:true, force:true});
-});
+let root: string;
+afterEach(() => rmSync(root, {recursive:true, force:true}));
 
-async function setup() {
+function setup() {
   root = realpathSync(mkdtempSync(join(tmpdir(), "ema-actor-slice-")));
   const dir = join(root, actor), key = actorDigest(dir), store = join(root, key);
   const state = join(root, "state"), source = actorDigest(state);
@@ -40,28 +34,21 @@ async function setup() {
     return true;
   });
   const binding = actorBinding(dir, project, space, root)!;
-  let accepted = now/1000 - 50;
-  const resident = await ActorRuntime.open(state, accepted, {binding, openScene, clock:() => accepted});
-  close = () => resident.close();
-  const room = await openStudio(resident);
-  const append = async (action:string, ago:number, status="completed") => {
-    const ticket = actorDigest("studio:"+crypto.randomUUID());
-    accepted = now/1000 - ago;
-    await room.onEvent({type:"record", action, status, ticket});
-    expect(readEpisodes(state,binding,now)?.events).toContainEqual(expect.objectContaining({
-      world:"room", id:"room:"+ticket, at:now-ago*1000, outcome:status,
-    }));
-  };
-  await append("listen_with", 50, "cancelled");
-  await append("read_with", 30);
-  const snapshot = vi.fn((b:ActorBinding, at:number) => ({recorded:readEpisodes(state,b,at), body:body(resident,at/1000)}));
+  const history = new Journal(state, now/1000);
+  history.witnessed({at:now/1000-50, action:"listen_with", status:"cancelled"});
+  history.witnessed({at:now/1000-30, action:"read_with", status:"completed"});
+  const snapshot = vi.fn((b:ActorBinding, at:number) => ({
+    recorded:readEpisodes(state,b,at),
+    body:{v:1, actor, space, source, at, current:{place:"sofa", activity:"resting"},
+      events:[{at:now-30000, kind:"together", text:"一起读书"}]},
+  }));
   const studio = (at=now) => assembleActorTurn(dir, project, "message", at, {root, snapshot});
   const clock = () => assembleActorTurn(dir, project, "clock", now, {root, snapshot});
-  return {studio, clock, grant, append, source, snapshot, binding};
+  return {studio, clock, grant, history, source, snapshot, binding};
 }
 
-it("Studio prepends only granted receipts without replacing recent dialogue, scene or current input", async () => {
-  const {studio, source} = await setup();
+it("Studio prepends only granted receipts without replacing recent dialogue, scene or current input", () => {
+  const {studio, source} = setup();
   const turn = studio()!;
   expect(turn.included).toEqual(["dialogue", "together", "continuous"]);
   expect(turn.memoryStats).toMatchObject({count:2, omitted:0, truncated:false});
@@ -80,8 +67,8 @@ it("Studio prepends only granted receipts without replacing recent dialogue, sce
   expect(input).not.toMatch(/join_listening|join_reading|上一轮问题/);
 });
 
-it("fits the same receipts for observations and messages, without rereading between fits", async () => {
-  const {clock, studio, snapshot} = await setup();
+it("fits the same receipts for observations and messages, without rereading between fits", () => {
+  const {clock, studio, snapshot} = setup();
   const full = clock()!;
   const chat = studio()!;
   expect(full.context).toBe(chat.context);
@@ -96,8 +83,8 @@ it("fits the same receipts for observations and messages, without rereading betw
   expect(snapshot).toHaveBeenCalledTimes(2);
 });
 
-it("does not use a snapshot for another actor, space, source or time, or read after revocation", async () => {
-  const {studio, clock, snapshot, binding, grant} = await setup();
+it("does not use a snapshot for another actor, space, source or time, or read after revocation", () => {
+  const {studio, clock, snapshot, binding, grant} = setup();
   for (const patch of [{persona:"other"}, {space:"group"}, {source:"f".repeat(64)}, {at:now+1}]) {
     const {recorded} = snapshot({...binding,...patch}, patch.at ?? now);
     const other = {recorded, body:undefined};
@@ -114,10 +101,10 @@ it("does not use a snapshot for another actor, space, source or time, or read af
   expect(snapshot).not.toHaveBeenCalled();
 });
 
-it("refits one observation, checks revocation, and reads newer events only next turn", async () => {
-  const {studio, append, grant} = await setup();
+it("refits one observation, checks revocation, and reads newer events only next turn", () => {
+  const {studio, history, grant} = setup();
   const current = studio(now-2000)!;
-  await append("game_with", 1);
+  history.witnessed({at:now/1000-1, action:"game_with", status:"completed"});
   expect(current.refit(8200)?.context).toBe(current.context);
   expect(current.refit(8200)?.memoryStats?.count).toBe(2);
   const next = studio()!;

@@ -1,11 +1,26 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { fixture,watch } from "./fixture.mjs";
+import { withRoom } from "./presence-fixture.mjs";
 import { pageFor } from "./presence-page.mjs";
-import { openStudio } from "./studio-peer.mjs";
 const {page}=await import("../actor/journal.mjs");
 const {project,can,IDS}=await import("../hd0/dwelling.mjs");
 const {reduceFrame}=await import("../hd0/frame.mjs");
+
+test("private household changes survive a restart without waking the resident",()=>withRoom(async r=>{
+  const alarm=r.l.next;
+  r.connect();
+  for (const [i,skill] of ["brew","drink","lamp_dim","laundry"].entries())
+    assert.ok((await r.use(i,skill)).ok);
+  await r.reopen(1205);
+  const {l}=r;
+  assert.deepEqual(project(l,r.now).cups,[100,0]);
+  assert.equal(l.dwelling.lamp,1);
+  assert.equal(l.dwelling.linen,"hanging");
+  await r.tick(1206);
+  assert.equal(l.next,alarm);
+  assert.deepEqual(r.calls,[]);
+}));
 
 test("thinking changes the resident's status, not the monitored World or the public audience",async()=>{
   const now=1797696200;
@@ -36,7 +51,7 @@ test("thinking changes the resident's status, not the monitored World or the pub
   } finally { await l.close(); }
 });
 
-test("household effects are visible once, including interruption or a closed room",async()=>{
+test("household effects finish once even when the room is closed",async()=>{
   const chosen=new Set();
   let now=Date.parse("2026-12-18T13:19:00+08:00")/1000;
   const open=home=>fixture({home,now,clock:()=>now});
@@ -95,7 +110,7 @@ test("household effects are visible once, including interruption or a closed roo
     assert(!after.available.includes("meal") && after.visitor.includes("meal"));
     assert.deepEqual((await choose("clear")).plates,[1,0]);
     const guest=pageFor(l);
-    assert((await guest.page.use({skill:"meal",revision:l.habitat.revision,serial:l.dwelling.rev})).ok);
+    assert((await guest.use({skill:"meal",revision:l.habitat.revision,serial:l.dwelling.rev})).ok);
     guest.disconnect();
     assert.equal(project(l,now).state[0],2);
     assert.equal((await choose("clear")).state[0],0);
@@ -121,31 +136,6 @@ test("household effects are visible once, including interruption or a closed roo
       assert(!can(l.body,"water_"+plant,now));
     }
     assert.equal(l.dwelling.pots.living.dose,180);
-    const budget=l.energy.meter(now),alarm=l.next=now+180;
-    const studio=await openStudio(l);
-    const choice=skill=>({skill,revision:l.habitat.revision,serial:l.dwelling.rev});
-    const chooseHere=skill=>studio.activate(choice(skill));
-    assert(!(await chooseHere("tv")).ok && !(await studio.activate({...choice("cook"),text:"x"})).ok);
-    const req=choice("cook");
-    const started=await studio.activate(req);
-    assert(started.ok);
-    const selected=l.dwelling.current.key;
-    const count=studio.frames.length;
-    await studio.onEvent({type:"activate",id:started.id,...req});
-    assert(!(await studio.activate(req)).ok && !(await chooseHere("cook")).ok);
-    assert.equal(studio.frames.length,count+2);
-    assert.equal(l.dwelling.current.key,selected);
-    now+=4;
-    assert((await chooseHere("break_activity")).ok);
-    assert.equal(page(l.home,now).rows.find(r=>r.id===selected).execution.stage,"cancelled");
-    assert.equal(l.dwelling.kitchen,"clean");
-    assert((await chooseHere("cook")).ok);
-    assert.equal(recent().trigger,"studio");
-    await l.tick(now+=65,1);
-    assert.equal(recent().execution.stage,"completed");
-    assert.equal(l.next,alarm);
-    assert.deepEqual(l.energy.meter(now),budget);
-    assert.equal(frame().home.state[0],1);
     assert.deepEqual(IDS.filter(i=>!chosen.has(i)),["refill"]);
   } finally { await l.close(); }
 });

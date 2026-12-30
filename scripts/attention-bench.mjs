@@ -8,7 +8,7 @@
 import assert from "node:assert/strict";
 import { cpus } from "node:os";
 import "../packages/ema/runtime/tests/resolve.mjs";
-const { pageFor } = await import("../packages/ema/runtime/tests/presence-page.mjs");
+const { pageFor, visitorView } = await import("../packages/ema/runtime/tests/presence-page.mjs");
 const { Scene } = await import("../packages/ema/runtime/hd0/scene.mjs");
 const { ActorRuntime } = await import("../packages/ema/runtime/actor/service.mjs");
 const { cue } = await import("../packages/ema/runtime/actor/association.mjs");
@@ -36,7 +36,7 @@ const cases = [
   { id:"visible", writes:off, short:true },
 ];
 
-async function accept({writes,concern,reading=false,timer=5,share=true,delay=0,withdraw=false}, attention="current") {
+async function accept({writes,concern,reading=false,timer=5,sharing=true,delay=0,withdraw=false}, attention="current") {
   let checkpoint, time=T;
   const world=await Scene.open("",T);
   world.habitat.at="desk";
@@ -50,25 +50,22 @@ async function accept({writes,concern,reading=false,timer=5,share=true,delay=0,w
   l.view=world.frame(T);
   l.scene={
     async send(input,now) {
-      assert.ok(!("share" in input.req) && !("client" in input.req));
       return {value:await world.execute(input,now),frame:world.frame(now)};
     },
   };
   const a=l.attention;
   // An existing visitor, not an arrival or a call. End typing before the
   // first write. Each arm uses the production page and resident connection.
-  const {page,view}=pageFor(l,{view:{at:"near",share,busy:true}});
-  page.enter();
-  view.busy=false;
-  page.sample();
+  const page=pageFor(l,{view:{...visitorView(),sharing,busy:true}});
+  page.update();
+  page.view.busy=false;
+  page.update();
   for (const [i,skill] of writes.entries()) {
     time=T+1+i;
-    const serial=l.dwelling.rev;
-    const result=await page.use({revision:l.habitat.revision,serial,skill});
-    assert.deepEqual(result,{ok:true,serial:serial+1});
+    assert.ok((await page.use({revision:l.habitat.revision,serial:l.dwelling.rev,skill})).ok,skill);
   }
   const now=T+writes.length, change=a.sample(l,now);
-  const scene=l.encounter.observe();
+  const scene=l.room.capture();
   const {at,trigger} = a.next(l,now,change,scene);
   if (at >= questionAt) return;
   time=at;
@@ -78,10 +75,10 @@ async function accept({writes,concern,reading=false,timer=5,share=true,delay=0,w
   const submitted = at+delay;
   time=submitted;
   if (withdraw) {
-    view.share=false;
-    page.sample();
-    view.share=true;
-    page.sample();
+    page.view.sharing=false;
+    page.update();
+    page.view.sharing=true;
+    page.update();
   }
   if (!a.valid(l,turn)) return;
   a.attended(l,turn,submitted);
@@ -89,7 +86,7 @@ async function accept({writes,concern,reading=false,timer=5,share=true,delay=0,w
 }
 
 // Controls outside the score: latency does not grant or withdraw sharing.
-assert.equal((await accept({writes:off,share:false})).change,undefined);
+assert.equal((await accept({writes:off,sharing:false})).change,undefined);
 assert.equal((await accept({writes:off,delay:300})).change.kind,"group");
 assert.equal(await accept({writes:off,withdraw:true}),undefined);
 

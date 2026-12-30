@@ -155,7 +155,7 @@ async function postOnHost(residentId,service,readReply,projectHistory,scan) {
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 // A Studio turn may outlast its connection to the scene. Never discard the
 // action silently or ask the model twice to repair a detached turn.
-export async function dispatchStudio(x,{studio,observer,affection,objects,grants,onMotion,connected}) {
+export async function dispatchStudio(x,{studio,observer,affection,objects,onMotion,connected}) {
   const {revision,textIfStale,lens,...message}=x;
   const frame=x.room ? observer?.read() : null;
   const view=cleanView(message.room);
@@ -211,8 +211,8 @@ export async function dispatchStudio(x,{studio,observer,affection,objects,grants
   // A later caption must neither clear a pending invitation nor renew it.
   function authorize(result) {
     validate(result);
-    if(!result.ok||result.recovered)return;
-    grants?.remember({id:x.id,room:message.room,revision},result,frame);
+    if(!view||!result.ok||result.recovered)return;
+    observer.peer?.remember({id:x.id,room:message.room,revision},result,frame);
   }
   let early;
   const offer=onMotion&&message.room ? raw=>{
@@ -227,9 +227,7 @@ export async function dispatchStudio(x,{studio,observer,affection,objects,grants
   const admit=observer?.activate && view ? async()=>{
     if(observer.client!==x.client||connected?.()===false)return false;
     const session=await observer.activate();
-    if(!session||observer.peer!==session||connected?.()===false)return false;
-    grants=session.grants;
-    return true;
+    return !!session&&observer.peer===session&&connected?.()!==false;
   } : undefined;
   const result=await studio.send(message,lens===true&&open(frame)
     ? ()=>open(observer.read()) : undefined,offer,admit);

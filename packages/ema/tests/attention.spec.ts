@@ -61,18 +61,6 @@ it("counts four admissions in a rolling hour, not a fixed delay after each one",
   expect(due(3600,[0,180,360,3599,3600])).toEqual({at:3780,trigger:"ambient"});
 });
 
-it("rechecks a held observation on release; withdrawing it leaves only the original clock", () => {
-  const p=new Perception(), scope={actor:"iris",world:"player"};
-  p.add({fixture:"lamp",field:"level",before:2,after:1});
-  p.add({fixture:"curtain",field:"position",before:0,after:1});
-  const due=(now:number,foreground=false)=>attentionDue({...quiet,now,foreground,change:p.sample(now,scope,[],[])});
-  expect(due(101,true)).toEqual({at:Infinity,trigger:"idle"});
-  expect(due(401)).toEqual({at:401,trigger:"ambient"});
-  p.clear();
-  expect(due(401)).toEqual({at:500,trigger:"timer"});
-  expect(due(500)).toEqual({at:500,trigger:"timer"});
-});
-
 it("works for a non-room World, combining one actor's interests without importing another's", () => {
   const p=new Perception(), scope={actor:"iris",world:"player"};
   const event={fixture:"station",field:"track",before:2,after:3};

@@ -4,8 +4,9 @@ import { readPartner } from "./server/partner.mjs";
 import { voiceBridge } from "./server/voice.mjs";
 import { studioBridge, studioResponse } from "./server/studio.mjs";
 import { remoteRoom } from "./server/contact.mjs";
-import { createEncounterLinkServer } from "./server/encounter-link.mjs";
-import { pairedRoom } from "./server/paired.mjs";
+import { serveFeed } from "./server/http.ts";
+import { roomAccess } from "./server/access.ts";
+import { touches } from "./scene/affection-policy.mjs";
 import { trajectoryReader } from "./server/trajectory.mjs";
 import { residentCommand, residentSource } from "./server/resident.mjs";
 import { actorLink, openReality, roomReality, skyForEncounter } from "./server/real-world.mjs";
@@ -63,32 +64,28 @@ const resident = host !== undefined;
 const local = host==="@actor";
 if (local && process.env.EMA_ROOM_LOCAL!=="1") throw Error("Missing local Room binding");
 if (resident && !process.connected) throw Error("Paired Room must be started by UseEma");
-const desk = resident && args.together && args["studio-chat"] && process.env.EMA_ROOM_VISIT_FILE
-  ? await installedHome(process.env.EMA_ROOM_VISIT_FILE+".workbench",residentIdentity) : null;
-const partner = desk?.partner ?? (args.partner ? readPartner(resolve(args.partner),residentIdentity.id) : null);
-if(partner && !args.together) throw Error("Partner appearance requires a shared room");
+const visitFile = resident ? process.env.EMA_ROOM_VISIT_FILE : undefined;
 const together = args.together === true;
-const objects=args["world-actions"]===true&&together&&!!args["studio-chat"];
-if(args["world-actions"]&&!objects)throw Error("本机物件仅限绑定的工坊实况。");
-const affection = !!args.affection && together && !!args["studio-chat"];
-const noticeVisit = args["notice-visit"] === true && together && !!args["studio-chat"];
-const ambient=!!args["world-attention"] && objects && noticeVisit;
+const chat = args["studio-chat"] === true;
+if (together && !visitFile) throw Error("共同房间需要本机专属入口。");
+if (chat && !together) throw Error("工坊对话仅限本机专属共同房间。");
+const objects = !!args["world-actions"], affection = !!args.affection;
+const noticeVisit = !!args["notice-visit"], ambient = !!args["world-attention"];
+if (!chat && (objects || affection || noticeVisit)) throw Error("物件互动、主动亲近和来访需要启用工坊对话。");
+if (ambient && !noticeVisit) throw Error("共享感知需要启用来访。");
 const lifeLink=ambient && args["share-life-with"]===residentIdentity.id;
 if(args["share-life-with"]!==undefined&&!lifeLink)throw Error("同室感知必须绑定本人的共享世界。");
 const skyLink=ambient && !!args["real-world"] && args["share-sky-with"]===residentIdentity.id;
 if(args["share-sky-with"]!==undefined&&!skyLink)throw Error("天气关联必须绑定已启用共享感知的本人。");
-if (args["world-attention"] && !ambient) throw Error("物件感知需要共享物件与到访权限。");
-if (args["notice-visit"] && !noticeVisit) throw Error("到访只适用于绑定的工坊房间。");
-if(args.affection && !affection)throw Error("主动亲近仅限已启用工坊对话的本机共同房间。");
-if (args["studio-chat"] && !together) throw Error("工坊对话仅限本机专属共同房间。");
-if (together && (!resident || !process.env.EMA_ROOM_VISIT_FILE)) throw Error("共同房间需要本机专属入口。");
 if (resident) {
   if (!local) residentCommand(host);
   if (args.binding !== undefined || args.cue !== undefined || args.book !== undefined)
     throw Error("正式房间不能绑定开发聊天、动作脚本或本地读物。");
 }
+const desk = chat ? await installedHome(visitFile+".workbench",residentIdentity) : null;
+const partner = desk?.partner ?? (args.partner ? readPartner(resolve(args.partner),residentIdentity.id) : null);
+if(partner && !together) throw Error("Partner appearance requires a shared room");
 // A local Actor has no grant for the remote library or rehearsal books.
-const visitFile = resident ? process.env.EMA_ROOM_VISIT_FILE : undefined;
 const shelf = local ? null : visitFile && visitFile + ".library";
 if (resident && !local && !shelf) throw Error("正式房间需要已校验的实体书架。");
 const publisher = createPublisher({
@@ -99,8 +96,8 @@ const publisher = createPublisher({
 });
 const initial = await publisher.scan();
 // A private, actor-scoped grant alongside the local launch file; absent = off.
-const outcomeGrant=process.env.EMA_ROOM_VISIT_FILE+".outcomes";
-const reportOutcomes=!!args["studio-chat"]&&existsSync(outcomeGrant)&&
+const outcomeGrant=visitFile+".outcomes";
+const reportOutcomes=chat&&existsSync(outcomeGrant)&&
   readFileSync(outcomeGrant,"utf8").trim()===residentIdentity.id;
 // The document and startup module are not part of the hot-swappable rig.
 // Advertise them separately so a stale page cannot say "up to date".
@@ -155,20 +152,21 @@ function readVisit(file) {
   return { port, key };
 }
 const visit = visitFile ? readVisit(visitFile) : null;
-const voice = args["studio-chat"] && !local ? voiceBridge(host) : null;
+const voice = chat && !local ? voiceBridge(host) : null;
 // Detached text may be sent without a live page. It cannot mint a paid
 // voice ticket for a browser-supplied identity.
 const textOnly = randomUUID();
-const studio = args["studio-chat"] ? studioBridge(host, {
+const studio = chat ? studioBridge(host, {
   register: (client, id, source) => client !== textOnly && voice?.register(client, id, source),
   exchange:actor?.chat,
 }) : null;
 const transport = together ? (actor ?? remoteRoom(host)) : null;
-const paired = transport && pairedRoom({
-  transport, voice, objects, affection, noticeVisit, ambient, lifeLink, reportOutcomes,
+const access = transport && roomAccess({
+  transport, voice, label: residentIdentity.label, touches,
+  objects, affection, noticeVisit, ambient, lifeLink, reportOutcomes,
   sky: skyLink ? () => skyForEncounter(reality) : undefined,
 });
-const encounter = resident ? createEncounterLinkServer({ subscribe, ...paired }) : null;
+const feed = resident ? serveFeed({ subscribe, ...access }) : null;
 const readHistory = together && !local ? trajectoryReader(host) : null;
 const base = "/" + (visit?.key ?? randomBytes(21).toString("hex")) + "/";
 const body = Object.create(null);
@@ -312,7 +310,8 @@ const server = createServer(async (req, res) => {
     req.setEncoding("utf8");
     for await (const b of req) {
       buf += b;
-      if (buf.length > (key==="studio-view"&&studio ? 192000 : key==="studio-chat"&&studio ? 16384 : key==="encounter"&&encounter ? 65536 : 2600)) return done(413, {});
+      if (key==="encounter"&&feed ? Buffer.byteLength(buf) > 65536 :
+          buf.length > (key==="studio-view"&&studio ? 192000 : key==="studio-chat"&&studio ? 16384 : 2600)) return done(413, {});
     }
     const x = JSON.parse(buf),
       client = x?.client;
@@ -321,13 +320,13 @@ const server = createServer(async (req, res) => {
     // identity local, and never treat a browser-supplied tab label as a grant.
     const principal = embedded ? req.url.slice(1,49) : base;
     if (key === "encounter") {
-      if (!encounter || res.destroyed) return done(404, {});
-      return await encounter.handle(x, { req, res, principal });
+      if (!feed || res.destroyed) return done(404, {});
+      return await feed.handle(x, { req, res, principal });
     }
     if (["studio-chat","studio-voice","studio-view"].includes(key)) {
       if (!studio || res.destroyed) return done(404, {});
       const { stream, ...message } = x;
-      const page = encounter.page({ principal, client, stream });
+      const page = feed.page({ principal, client, stream });
       message.client = page?.client ?? textOnly;
       if (key === "studio-chat") {
         // A spectator may supply its public view. Only Studio admitting a new
@@ -468,7 +467,7 @@ function stop() {
   detach();
   voice?.close();
   studio?.close();
-  encounter?.close();
+  feed?.close();
   transport?.close?.();
   server.close();
   server.closeAllConnections();
@@ -479,7 +478,7 @@ setInterval(() => {
   if (!opening && !connecting) {
     if (link && Date.now() - lease > 130000) detach();
     // A quiet page is still connected; it owes the service no polling.
-    if (encounter?.size) lastSeen = Date.now();
+    if (feed?.size) lastSeen = Date.now();
     if (Date.now() - lastSeen > 155000) {
       if (local || !visit) return stop();
       // The last page closes the source. Keep only the loopback listener;

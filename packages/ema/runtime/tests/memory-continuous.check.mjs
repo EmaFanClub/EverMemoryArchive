@@ -7,8 +7,6 @@ import {randomUUID} from "node:crypto";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {withRoom} from "./presence-fixture.mjs";
-import {fixture,fixtureHome} from "./fixture.mjs";
-import {openStudio} from "./studio-peer.mjs";
 import {installation,privateGrant} from "../actor/identity.mjs";
 import {digest,save} from "../io.mjs";
 
@@ -142,79 +140,6 @@ test("72h uses the terminal instant; corrupt leases and elapsed deadlines are no
   assert.equal(large.events[0].at,(now-300-(large.events.length-3))*1000);
   assert.equal(large.events.at(-1).id,"hd0:4");
   assert.deepEqual(recent(home,now+73*3600).events,[]);
-});
-
-test("only canonical pair receipts survive a consumed retrospective; forged or replayed rows cannot accrue",()=>withRoom(async r=>{
-  const {l}=r;
-  const cases=[["read_with","completed","join_reading"],["listen_with","completed","join_listening"],
-    ["sit_with","completed","sit_together"],["meal_with","completed","meal_together"],
-    ["game_with","completed","join_game"],["read_with","failed","join_reading"],
-    ["game_with","cancelled","join_game"],["game_with","unconfirmed"],["read_with","rejected"],["hug","completed"]];
-  const expected=(at,action,outcome)=>({id:"room:"+at*1000+":"+action+":"+outcome,world:"room",
-    action,at:at*1000,startedAt:at*1000,outcome,participant:outcome==="completed"?"together":"self"});
-  const {home}=l;
-  const accepted=[],scope={actor:ACTOR,space:"studio:chat",source:digest(home)};
-  // A pre-ticket receipt keeps its original identity in the same archive.
-  const prior=r.now-1;
-  assert.ok(l.journal.witnessed({at:prior,action:"read_with",status:"completed"}));
-  accepted.push({...scope,...expected(prior,"join_reading","completed")});
-  const studio=await openStudio(l);
-  for(const [i,[action,status,tag]] of cases.entries()){
-    const at=r.at(i),ticket=digest("pair:"+i);
-    await studio.onEvent({type:"record",ticket,action,status});
-    if(tag)accepted.push({...scope,...expected(at,tag,status),id:"room:"+ticket});
-  }
-  assert.deepEqual(recent(home,r.now).events,accepted);
-  const end=r.at(cases.length);
-  const game=(status,ticket)=>studio.onEvent({type:"record",action:"game_with",status,ticket});
-  for(const status of ["rejected","cancelled"]){
-    for(const ticket of [digest(status+"1"),digest(status+"2")].sort()){
-      await game(status,ticket);
-      if(status==="cancelled")accepted.push({...scope,...expected(end,"join_game",status),id:"room:"+ticket});
-    }
-  }
-  await game("completed","forged");
-  assert.deepEqual(studio.frames,[]); // An untrusted ticket cannot be echoed or recorded.
-  const refusal={at:end,action:"game_with",status:"rejected"};
-  assert.deepEqual(archive(home,end).receipts.filter(e=>e.at===end&&e.status==="rejected"),[refusal,refusal]);
-  l.retrospect.events=[];
-  r.now++;
-  for(const status of ["rejected","cancelled"])await game(status,digest(status+"1"));
-  assert.deepEqual(l.retrospect.events,[]);
-  assert.deepEqual(recent(home,r.now).events,accepted);
-  const restored=recent(home,end+25*3600);
-  assert.deepEqual(restored.events,accepted);
-  assert.doesNotMatch(restored.slice(4096).text,/[0-9a-f]{64}/);
-  assert.deepEqual(recent(home,end+72*3600).events,[]);
-},{start:now}));
-
-test("a Room receipt must commit before notifying a replaceable notebook",async()=>{
-  const home=fixtureHome(),ticket=digest("confirmed"),calls=[];
-  const req={action:"read_with",status:"completed",ticket};
-  // Old writers could save a reflection without the corresponding journal row.
-  const old=await fixture({home,now});
-  old.retrospect.events.push({...req,at:now,source:"room",id:1});
-  await old.close();
-  const l=await fixture({home,now,memory:()=>({
-    record(event){calls.push(event);throw Error("unavailable");}
-  })});
-  try {
-    const studio=await openStudio(l);
-    const send=()=>studio.onEvent({type:"record",...req});
-    const lock=l.journal.connect();
-    try {
-      lock.exec("BEGIN IMMEDIATE");
-      await send();
-      assert.deepEqual(calls,[]);
-    } finally {lock.close();}
-    assert.deepEqual(recent(home).events,[]);
-    assert.deepEqual(studio.frames,[]);
-    await send();
-    await send();
-    assert.deepEqual(calls,[{source:"room",action:req.action,status:req.status,at:now,ticket}]);
-    assert.equal(recent(home).events.length,1);
-    assert.deepEqual(studio.frames,[]);
-  } finally {await l.close();}
 });
 
 test("a bedside gesture needs a live sleep and the same token; only its receipt survives restart",()=>withRoom(async r=>{

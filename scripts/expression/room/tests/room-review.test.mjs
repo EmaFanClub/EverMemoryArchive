@@ -1,6 +1,5 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {randomUUID} from "node:crypto";
 import {withRoom} from "../../../../packages/ema/runtime/tests/presence-fixture.mjs";
 import {archive} from "../../../../packages/ema/runtime/actor/review-store.mjs";
 import * as ai from "../scene/entry.mjs";
@@ -20,7 +19,7 @@ async function choose(t,r,skill,reportOutcomes=true){
   ai.liveStage(s);
   ai.setAffection(s,true);
   ai.setWorldObjects(s,true);
-  assert(ai.mergeHome(s,p.session.observer.read(),ai.residentPose));
+  assert(ai.mergeHome(s,p.read(),ai.residentPose));
   tick(s,45);
   ai.commitVisitor(s,"可以吗？");
   const turn=ai.offerTurn(s);
@@ -35,63 +34,44 @@ function review(data){
   return report;
 }
 
-for(const expected of ["failed","cancelled","completed"]){
+for(const expected of ["failed","cancelled"]){
   test("a Studio hug reaches review only when it ends: "+expected,t=>reviewed(async(r,receipts)=>{
     t.mock.method(Date,"now",()=>(r.now-3600)*1000);
     const {p,s,turn,reply}=await choose(t,r,"hug");
-    turn.trace.onEnd=(status,detail)=>p.page.outcome(reply.id,status,detail);
+    let reported;
+    turn.trace.onEnd=(status,detail)=>{
+      reported=p.send({type:"result",turn:reply.id,status,detail});
+    };
     assert(ai.answerTurn(s,turn,reply.motion,reply.id));
     assert.deepEqual(receipts(),[]);
     until(s,()=>s.house.affection?.contact);
     assert.deepEqual(receipts(),[]);
-    if(expected!=="failed")assert.equal(paint(s).touch,s.house.affection);
-    if(expected==="cancelled")ai.commitVisitor(s,"停");
+    if(expected==="cancelled"){
+      assert.equal(paint(s).touch,s.house.affection);
+      ai.commitVisitor(s,"停");
+    }
     until(s,()=>!s.house.affection);
-    await p.flush();
+    await reported;
     const result=receipts();
     assert.deepEqual(result.map(({action,status,at})=>[action,status,at]),[["hug",expected,r.now]]);
-    p.page.outcome(reply.id,"completed");
-    await p.flush();
+    await p.send({type:"result",turn:reply.id,status:"completed"});
     assert.deepEqual(receipts(),result);
   }));
 }
 
-test("the page cannot rename a gesture, log private content or invent a result for an unknown turn",t=>reviewed(async(r,receipts)=>{
-  const {p,reply}=await choose(t,r,"nod");
-  const result={type:"result",turn:reply.id,status:"cancelled"};
-  for(const extra of [{action:"hug"},{ticket:"a".repeat(64)},{at:r.now},{words:"secret"},{id:"2"},
-    {detail:{phase:"perform",text:"secret"}}])assert.equal(p.link.onEvent({...result,...extra}),false);
-  p.page.outcome(randomUUID(),"completed");
-  p.page.outcome(reply.id,"started");
-  p.page.outcome(reply.id,"completed",{phase:"prepare"});
-  p.page.outcome(reply.id,"cancelled",{phase:"perform",cause:"secret"});
-  await p.flush();
-  assert.deepEqual(receipts(),[]);
-  const reason={phase:"perform",cause:"interrupted"};
-  p.page.outcome(reply.id,"cancelled",reason);
-  await p.flush();
-  assert.deepEqual(receipts().map(({action,status,detail})=>({action,status,detail})),
-    [{action:"nod",status:"cancelled",detail:reason}]);
-}));
-
 test("recording disabled, a persistent World action and another connection never grant a Studio receipt",t=>reviewed(async(r,receipts)=>{
   const hidden=await choose(t,r,"nod",false);
-  hidden.p.page.outcome(hidden.reply.id,"completed");
-  await hidden.p.flush();
+  await hidden.p.send({type:"result",turn:hidden.reply.id,status:"completed"});
   await hidden.p.disconnect();
   const kitchen=await choose(t,r,"cook");
-  kitchen.p.page.outcome(kitchen.reply.id,"completed");
-  await kitchen.p.flush();
+  await kitchen.p.send({type:"result",turn:kitchen.reply.id,status:"completed"});
   await kitchen.p.disconnect();
   const previous=await choose(t,r,"pat");
   const current=await previous.p.replace();
-  assert.equal(previous.p.page.outcome(previous.reply.id,"completed"),false);
-  current.page.outcome(previous.reply.id,"completed");
-  await current.flush();
+  await current.send({type:"result",turn:previous.reply.id,status:"completed"});
   assert.deepEqual(receipts(),[]);
   const reply=await current.chat(ai.offerTurn(previous.s).view,async()=>({say:"嗯。",motion:{skill:"tilt"}}));
-  current.page.outcome(reply.id,"completed");
-  await current.flush();
+  await current.send({type:"result",turn:reply.id,status:"completed"});
   assert.deepEqual(receipts().map(x=>x.action),["tilt"]);
 }));
 

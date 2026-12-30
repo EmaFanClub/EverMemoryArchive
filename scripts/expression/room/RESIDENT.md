@@ -19,7 +19,7 @@ choose a resident. A room opened from files is a foreground scene; the
   on their original host. Update Room, the pairing service and UseEma
   together. Check the [installed relay](../../../docs/reference/migration.md#升级配对房间)
   on the original host. Read-only subscriptions are separate
-  from the [`encounter-v1` interaction stream](../../../packages/ema/src/worlds/room-wire.ts).
+  from the [`room-v2` interaction stream](../../../packages/ema/src/worlds/room-wire.ts).
   Moving a book uses that same interaction stream, not a separate SSH
   command. A picture alone is not a successful interaction check.
 
@@ -91,65 +91,62 @@ node --test tests/trajectory.test.mjs for projection and privacy checks.
 
 ## Visiting and calling
 
-A read-only room has no interaction controls. A shared room without
-Studio chat supports **E** and explicit book moves, not conversation.
-Neither a call nor a move of a book announces a visit.
+**Watching isn't visiting.** In a paired Studio room with visits enabled,
+press **C** → **实况与调试** → **来访设置**. The pairing sets the limits.
+On this page, you decide what to share, whether to invite conversation
+and whether to allow gestures. You can share your activity without having
+permission to use the tea set.
 
-In a paired Studio room with visits enabled, press **C** → **实况与调试** → **来访设置**.
-Set **共享现场**, **允许主动搭话** and **允许主动动作** independently.
-Choose **开始来访** or move, take a seat, use a household item or send a message
-with the scene to start a visit. Opening the menu or drafting a message
-does not start one.
+- **共享现场** shares your current activity where authorized. With separate
+  permission, local weather can be shared nearby. Typing does not turn
+  either off.
+- **允许主动搭话** lets the resident speak first. You can listen without
+  sharing your activity, or share it without inviting a conversation.
+- **允许主动动作** lets her choose from gestures possible here and now.
+  Changing seats withdraws a hug at the old seat, not permission to talk.
+  Your cup doesn't occupy her hands. If she is holding a book herself,
+  she can nod but cannot wave.
+- **暂时忙** or a draft in the open composer pauses unsolicited speech and
+  gestures. The original page checks when each permission last began.
+  Turning it off and back on cannot revive an earlier reply.
 
-While visiting, **暂时忙** or a visible draft pauses unsolicited speech
-and gestures without ending an existing share. Position and both
-participants' activities determine which gestures are possible. A book or
-phone in the resident's hands can prevent a wave or hug without stopping
-a nod. If the resident chooses a permitted hug in Studio chat while
-reading, she first closes the book and sets it down. That does not
-return the book to the shelf.
+Choose **开始来访** to enter. Walking, taking a seat, using a household
+item or sending a message with the scene can also begin a visit. Opening
+the menu, drafting a message, calling or moving a book doesn't.
 
-Changing seats or turning off **共享现场** does not stop the
-resident from speaking if you still welcome it. Turning off **允许主动搭话**
-cancels the earlier invitation to speak, even if you turn it back on.
+Outside the composer, press **E** to call the resident. Even without
+Studio chat a shared room can support calls and book moves. The latest
+call invites at most one reply, not a conversation or permission to touch
+you. Sending **放开我** stops contact locally even if delivery fails.
+Contact stays blocked until you explicitly allow it again with **可以靠近了**
+in a message with the scene. A read-only viewer can't call or move books.
 
-For example, the home can accept a sip of tea even with sharing off.
-Only a change confirmed within the same continuous stretch of shared
-proximity can become a sighting. Sitting down beside the resident
-preserves that sighting, not permission for a hug at the old position.
-Turning sharing back on cannot recover the earlier sip.
-
-Press **E** outside the composer to call the resident by name. The
-latest call invites at most one reply, not a standing conversation or
-permission to touch you. **离开** ends the visit without closing the
-viewer. Losing focus or the link is not a departure. Returning to the
-foreground or choosing **重新连接** resumes observation. You can start
-a new visit. No call, gesture or unfinished line is replayed.
+**离开** ends the visit but keeps the view. Losing focus or the connection
+is not a farewell. Returning to the foreground or choosing **重新连接**
+resumes watching, not the previous visit.
 
 ## What a receipt proves
 
-The [page events](../../../packages/ema/src/worlds/encounter.ts) separate
-the current view, a call, a home request and a presentation receipt.
-A `used` result belongs to the original home request. An `offer` is a
-choice, not evidence of display. The originating page checks the
-permission again and reports `result` separately for each gesture and
-caption. A fully displayed caption is not proof of hearing or reading.
+The [home](../../../docs/reference/world.md#行动与回执) confirms a sip
+of tea, a book placement or an arrival. You can drink without sharing.
+The resident can witness the sip only if you share nearby from the
+request through confirmation. Sharing later cannot reveal a private sip.
 
-Moving a book and drinking tea both send `use`. The home answers `used`.
-With a live bookshelf, select an accessible book on the shelf and choose
-**挪这本书** → **放床头柜**. The home checks the layout and scene versions,
-the book's position and the space at the destination. Success increments
-`layout`. It works without sharing and does not identify the person who
-moved the book. If you already share your activity, the resident may
-still see you handling a book.
+On a writable shelf, select an accessible book and choose **挪这本书** →
+**放床头柜**. The home checks where the book is, whether it is free and
+whether there is space. A change in the cup or a lack of permission to
+use the tea set does not prevent a book move. Seeing an empty spot does
+not tell the resident who moved the book.
 
-An invitation to read together is not an arrival. The other participant
-must agree to that activity. Sharing the same book requires both people to
-reach their seats. A change of book or position can cancel a pending
-invitation; simply waiting does not count as agreement.
+Reading together takes agreement to this invitation, both participants
+in place and the same book open. Turning a page doesn't cancel a pending
+invitation. Changing the book or leaving the seat does.
 
-Never retry an uncertain operation or replay the last choice as a response.
-See [the visit and receipt rules](../../../docs/reference/perception.md).
+The [original page](../../../docs/reference/perception.md#回应与呈现)
+confirms each line and gesture separately. If the caption appears but the
+nod doesn't, only the line was shown. A complete caption proves neither
+hearing nor reading. A lost or replaced connection drops unconfirmed
+replies. They are not recorded as failures or replayed on a different page.
 
 ## Studio chat and optional voice
 

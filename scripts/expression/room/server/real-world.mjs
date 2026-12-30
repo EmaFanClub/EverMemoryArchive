@@ -5,26 +5,24 @@ import { randomUUID } from "node:crypto";
 // A local actor and real-world grants share one bidirectional fork channel.
 // A paired SSH viewer does not get an actor capability from this process.
 export function actorLink() {
-  let feed, pending, nextFeed=0;
-  const pages=new Map();
+  let feed, page, pending, nextFeed=0;
   function project(id,frame) {
     if (!feed || feed.id!==id) return;
     const {receive}=feed;
     if (frame===null) feed=undefined;
     receive(frame);
   }
-  function end(client,reason) {
-    const peer=pages.get(client);
-    pages.delete(client);
+  function end(reason) {
+    const peer=page;
+    page=undefined;
     peer?.close(reason);
   }
   const call=connect(process,{
     project,
     deliver(client,frame,reason) {
-      if (frame===null) return end(client,reason);
-      const peer=pages.get(client);
-      // connect reports failure to the owner, who closes only this route.
-      if (!peer || peer.send(frame)===false) throw Error("Room disconnected");
+      if (page?.client!==client) return;
+      if (frame===null) return end(reason);
+      if (page.send(frame)===false) throw Error("Room disconnected");
     },
     motion(id,motion,nonce) {
       const turn=pending;
@@ -35,7 +33,7 @@ export function actorLink() {
   });
   process.once("disconnect",()=>{
     if (feed) project(feed.id,null);
-    for (const client of pages.keys()) end(client);
+    end();
   });
   return {
     call,
@@ -53,19 +51,13 @@ export function actorLink() {
     },
     async open(peer) {
       const {client}=peer;
-      if (pages.has(client)) throw Error("Room already connected");
-      pages.set(client,peer);
-      try {
-        await call("open",client);
-        if (!pages.has(client)) throw Error("Room disconnected");
-      } catch (error) {
-        pages.delete(client);
-        throw error;
-      }
+      await call("open",client);
+      page=peer;
       return {
-        onEvent:frame=>pages.has(client) && call("event",client,frame),
+        onEvent:frame=>page===peer && call("event",client,frame),
         close(reason) {
-          if (!pages.delete(client)) return;
+          if (page!==peer) return;
+          page=undefined;
           void call("leave",client,reason).catch(()=>{});
         },
       };

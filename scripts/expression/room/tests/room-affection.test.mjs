@@ -1,10 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { setImmediate } from "node:timers/promises";
 import * as ai from "../scene/entry.mjs";
 import { cleanView, cleanMotion } from "../scene/room-policy.mjs";
-import { page } from "./page-fixture.mjs";
-import { checkEmbrace, paint, pose, room, tick, until, send, reply } from "./room-fixture.mjs";
+import { checkEmbrace, paint, room, tick, until, send, reply } from "./room-fixture.mjs";
 
 const controls = { hug: "抱抱我", pat: "摸摸我的头", kiss: "亲亲我的脸颊" };
 for (const [kind, words] of Object.entries(controls)) {
@@ -155,89 +153,4 @@ test("reading: the granted side hug preserves a book and cannot be triggered by 
   ai.commitVisitor(s, "先松开");
   until(s, () => !s.house.affection, 3);
   assert.equal(s.activities.actors[0].book, book);
-});
-for (const mode of ["shown", "unpainted", "withdraw", "blur"]) {
-  test("shared sofa: contact then " + mode, async t => {
-    const s = room("sofaInner");
-    ai.perform(s, "mySofa");
-    tick(s, 24 * 30);
-    const p = page(t, { s });
-    p.open();
-    const seat = s.places.roles[0].slot;
-    const results = () => p.wire.filter(event => event.type === "result");
-    const offer = { type: "offer", kind: "hug", id: "1", permit: p.latest.actions.hug };
-    assert.equal(p.latest.at, "seat");
-    assert(offer.permit);
-    assert(!s.house.affection, "an adjacent seat is not a decision");
-    p.receive(offer);
-    assert.equal(s.house.affection?.source, "resident");
-    assert(!p.paint().touch, "the approach is not the hug");
-    until(s, () => s.house.affection?.contact, 20, p.view.frame);
-    const shot = mode === "unpainted" ? pose(s) : p.paint();
-    assert.equal(shot.touch, s.house.affection, "the rig solved the same embrace");
-    checkEmbrace(s, 1);
-    await setImmediate();
-    assert.deepEqual(results(), [], "touch is not completion");
-    if (mode === "withdraw") ai.commitVisitor(s, "停");
-    if (mode === "blur") p.focus(false);
-    until(s, () => !s.house.affection, 15, p.view.frame);
-    if (mode === "blur") {
-      p.focus(true);
-      p.open();
-    }
-    p.paint();
-    ai.presentedSkill(s, shot); // A late frame cannot confirm the old action.
-    await setImmediate();
-    const expected = mode === "blur" ? [] : [["1", mode === "shown"]];
-    assert.deepEqual(results().map(r => [r.id, r.shown]), expected);
-    if (mode === "withdraw") assert.equal(results()[0].reason, "cancelled");
-    if (mode === "unpainted") assert.equal(results()[0].reason, "failed");
-    if (mode !== "blur") p.receive(offer);
-    tick(s, 45);
-    p.paint();
-    await setImmediate();
-    assert(!s.house.affection && !s.hug);
-    assert.equal(s.places.roles[0].slot, seat);
-    assert.equal(results().length, expected.length);
-  });
-}
-
-test("sitting on the bed withdraws a standing hug, not the visitor's chat", async t => {
-  const s = room("bed"), lines = [];
-  const p = page(t, { s, remark: line => { lines.push(line.say); return true; } });
-  p.open();
-  const standing = p.latest;
-  assert(standing.actions.hug);
-  ai.perform(s, "myBedSeat");
-  tick(s, 24 * 30);
-  p.view.frame();
-  assert.equal(s.places.roles[0].seat, "bed");
-  assert.equal(ai.scopeFor(s), "gentle");
-  assert(p.latest.actions.pat && !p.latest.actions.hug);
-  assert.equal(p.latest.chat, standing.chat);
-  p.receive({ type: "offer", kind: "hug", id: "1", permit: standing.actions.hug });
-  p.receive({ type: "offer", kind: "hug", id: "2", permit: p.latest.actions.pat });
-  p.receive({ type: "offer", kind: "say", id: "3", text: "在这里。", chat: standing.chat });
-  await setImmediate();
-  assert.deepEqual(lines, ["在这里。"]);
-  assert.deepEqual(p.wire.filter(e => e.type === "result").map(e => [e.id, e.shown]),
-    [["1", false], ["2", false], ["3", true]]);
-  assert(!s.house.affection && !s.pat && !s.hug);
-});
-
-test("revoking and restoring physical permission does not revive an earlier decision", async t => {
-  const s = room("bed"), p = page(t, { s });
-  p.open();
-  const { hug } = p.latest.actions;
-  assert(hug);
-  ai.setAffection(s, false);
-  p.view.frame();
-  assert(!p.latest.actions.hug);
-  ai.setAffection(s, true);
-  p.view.frame();
-  assert(p.latest.actions.hug && p.latest.actions.hug !== hug);
-  p.receive({ type: "offer", kind: "hug", id: "1", permit: hug });
-  await setImmediate();
-  assert(!s.house.affection);
-  assert.deepEqual(p.wire.at(-1), { type: "result", id: "1", shown: false, reason: "rejected" });
 });

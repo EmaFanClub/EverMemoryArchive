@@ -3,9 +3,10 @@ import { hd0SceneFacts, hd0Company, hd0Gestures, hd0Join, hd0Writes } from "../.
 import { actors, placeOf } from "./activity-model.mjs";
 import { tickAffection, visitorBoundary } from "./affection.mjs";
 import { touches } from "./affection-policy.mjs";
-import { immediate, jointPhase, nextSkills, openSkills, residentMenu, startSkill, stillAvailable, stopSkill, watchSkill } from "./capabilities.mjs";
+import { jointPhase, nextSkills, openSkills, residentMenu, startSkill, stillAvailable, stopSkill, watchSkill } from "./capabilities.mjs";
+import { immediate } from "./receipts.ts";
 import { cancelPreparation, choice, feedback, followThrough, withdraw, yieldFor } from "./intent.mjs";
-import { answer, offer, pending, samePlace, sameSource } from "./invitation.mjs";
+import { answer, askToJoin, pending, samePlace, sameSource } from "./consent.ts";
 import { residentLabel } from "./label.mjs";
 import { releaseFocus, sceneSignal, stepFocus, voiceFocus } from "./parallel.mjs";
 import { assignLeg, legReady, ownsLeg, retireJourney } from "./places.mjs";
@@ -96,7 +97,7 @@ function stillHere(s, before) {
 
 export function offerTurn(s, near) {
   if (!live(s)) return;
-  const h = s.house, waiting = pending(h), selected = choice(s);
+  const h = s.house, waiting = pending(s), selected = choice(s);
   const conversation = conversations.get(h) ?? {};
   conversations.set(h, conversation);
   const only = selected ? hd0Gestures.map(action => action.id) : undefined;
@@ -129,7 +130,7 @@ export function finishFocus(s, turn, focus) {
 }
 
 export function confirmCompany(s, yes) {
-  return s?.house ? answer(s.house, yes) : false;
+  return s?.house ? answer(s, yes === true) : false;
 }
 
 // All local motions, whether chosen in conversation, after an agreement or
@@ -142,15 +143,20 @@ function perform(s, port, skill, id, source = "studio") {
 }
 
 function propose(s, turn, skill, id, present) {
-  const possible = () => {
-    if (s.house !== turn.house || !present(false) || !stillHere(s, turn.scene)) return false;
-    const here = scene(s);
-    return stillAvailable(s, here, skill) && sameSource(hd0Join[skill], turn.scene.visitor, here.visitor);
-  };
-  if (!possible()) return false;
-  const start = () => perform(s, turn.port, skill, id);
-  const cancel = reason => turn.trace({ id: skill, stage: "cancelled", reason });
-  if (offer(s.house, { skill, id, possible, start, cancel })) turn.trace({ id: skill, stage: "pending" });
+  const asked = askToJoin(s, {
+    question: { skill, id },
+    here() {
+      if (!live(s) || s.house !== turn.house || !present(false) || !stillHere(s, turn.scene)) return false;
+      const here = scene(s);
+      return stillAvailable(s, here, skill) && sameSource(hd0Join[skill], turn.scene.visitor, here.visitor);
+    },
+    decide(reason) {
+      if (!reason) return perform(s, turn.port, skill, id);
+      turn.trace({ id: skill, stage: "cancelled", reason });
+      return false;
+    },
+  });
+  if (asked) turn.trace({ id: skill, stage: "pending" });
   return false;
 }
 
@@ -206,7 +212,7 @@ export function answerTurn(s, turn, motion, id, commit, present = () => true) {
   }
   if (selected.answer) {
     skip();
-    return turn.directed && !!turn.waiting && pending(s.house) === turn.waiting
+    return turn.directed && !!turn.waiting && pending(s) === turn.waiting
       && confirmCompany(s, selected.answer === "accept");
   }
   if (!skill) return skip();
@@ -223,8 +229,8 @@ export function residentActions(s) {
   return live(s) ? residentMenu(s, scene(s)) : [];
 }
 
-export function residentSkill(s, skills, skill, id, onEnd, signal) {
-  if (signal?.aborted || !Array.isArray(skills) || !skills.includes(skill) || !residentActions(s).includes(skill)) return false;
+export function residentSkill(s, skill, id, onEnd, signal) {
+  if (signal?.aborted || !residentActions(s).includes(skill)) return false;
   const { port, trace } = openSkills(s, () => scene(s), "resident", [skill]);
   const cancel = () => stopSkill(s, "interrupted", "visitor", port);
   const detach = () => signal?.removeEventListener("abort", cancel);
@@ -245,7 +251,7 @@ export function endCompany(s, reason = "已停下") {
   if (!h) return;
   softenSpeech(s);
   cancelPreparation(s);
-  answer(h, false);
+  answer(s, false);
   const pair = h.pair;
   if (!pair) return;
   delete h.pair;
@@ -342,7 +348,7 @@ export function tickCompany(s) {
   // that was still being written. An accepted action owns its own journey.
   const open = conversations.get(h)?.open;
   if (open && !stillHere(s, open)) conversations.delete(h);
-  if (h.ask) pending(h);
+  pending(s);
   if (h.pair) stepPair(s, h.pair);
   watchSkill(s);
   followThrough(s);

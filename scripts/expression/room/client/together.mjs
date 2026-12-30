@@ -3,10 +3,10 @@ import { hd0Labels } from "../../../../packages/ema/src/worlds/hd0-actions.ts";
 import { bookConflict } from "../../../../packages/ema/src/worlds/hd0-view.ts";
 import {residentDevice} from "../scene/household-state.mjs";
 import {createFrameRuntime} from "./frame-runtime.mjs";
-import {contactView} from './contact.mjs';
+import {contactView, observeResident} from './page.ts';
 import {createTrace} from './room-log.mjs';
 import {mountWatch} from './room-watch.mjs';
-import { observeResident,describe } from './resident-feed.mjs';
+import { describe } from './resident-feed.mjs';
 
 export function together(api, toast, current, onRemark, entry={}, boundary=createFrameRuntime()) {
   const el=document.querySelector('header .id small');

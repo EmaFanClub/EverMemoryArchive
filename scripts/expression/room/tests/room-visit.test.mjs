@@ -6,7 +6,6 @@ import { chatState, visitStrip } from "../client/visit.mjs";
 import { speechFlow, speechBeats } from "../client/beats.mjs";
 import { conversation } from "../client/duplex.mjs";
 import { room, tick as advanceFrames, send, reply } from "./room-fixture.mjs";
-import { adjacent, page } from "./page-fixture.mjs";
 
 const fresh = () => room("sofaInner");
 const tick = (s, seconds = 1) => advanceFrames(s, seconds * 30);
@@ -105,131 +104,6 @@ test("live chat strip: no silent downgrade in a rehearsal or a stale shell", () 
   s.house.local = false;
   update(chatState(s, true));
   assert(elems[0].hidden);
-});
-
-test("Studio and visit settings alone cannot open an interaction on a standalone viewer", t => {
-  const p = page(t, { flags: ["data-studio-chat", "data-visit"] });
-  assert.equal(p.view, null);
-  assert.deepEqual(p.links, []);
-  assert.deepEqual(p.wire, []);
-});
-
-for (const reason of ["blur", "hidden"]) {
-  test("watching never starts a visit; " + reason + " interrupts but does not say goodbye", t => {
-    const lines = [];
-    const p = page(t, { remark: line => { lines.push(line.say); return true; } });
-    const visible = on => reason === "blur" ? p.focus(on) : p.hide(!on);
-    p.watch();
-    p.view.frame();
-    assert.match(p.status.textContent, /仅观察/);
-    assert.deepEqual(p.wire, []);
-    p.button("开始来访").onclick();
-    const [first] = p.wire;
-    assert(first.chat);
-    assert.deepEqual(first, { type: "view", at: "room", chat: first.chat });
-    assert.match(p.status.textContent, /同室.*未共享/);
-    assert.equal(p.inspector.textContent, p.status.textContent);
-    p.view.frame();
-    p.view.frame();
-    const old = p.links[0];
-    visible(false);
-    assert(!old.stream);
-    assert.match(p.status.textContent, /未连接/);
-    visible(true);
-    p.watch();
-    assert.match(p.status.textContent, /仅观察/);
-    assert.deepEqual(p.wire, [first]);
-    p.button("开始来访").onclick();
-    assert.equal(p.links.length, 2);
-    const now = p.latest;
-    assert(now.chat && now.chat !== first.chat);
-    const late = { type: "offer", id: "1", kind: "say", chat: first.chat, text: "之前那句话。" };
-    old.receive(late);
-    assert.deepEqual(p.wire, [first, now]);
-    p.receive(late);
-    p.receive({ ...late, id: "2", chat: now.chat, text: "这句可以。" });
-    assert.deepEqual(lines, ["这句可以。"]);
-    assert(!p.s.house.affection && !p.s.house.attention);
-  });
-}
-
-test("a new movement starts a visit; holding the same direction cannot undo a deliberate departure", t => {
-  const p = page(t);
-  p.watch();
-  const walking = { x: 1, z: 0 };
-  const start = p.s.p.x;
-  advanceFrames(p.s, 5, walking);
-  assert.notEqual(p.s.p.x, start);
-  assert.deepEqual(p.wire, []);
-  p.view.frame();
-  const [first] = p.wire;
-  assert(first.chat);
-  p.button("离开").onclick();
-  advanceFrames(p.s, 5, walking);
-  p.view.frame();
-  assert.deepEqual(p.wire, [first, { type: "leave" }]);
-  advanceFrames(p.s);
-  p.view.frame();
-  advanceFrames(p.s, 5, walking);
-  p.view.frame();
-  assert(p.latest.chat && p.latest.chat !== first.chat);
-  assert.deepEqual(p.wire.map(frame => frame.type), ["view", "leave", "view"]);
-});
-
-test("explicit departure cancels a pending line and switches to observation until a deliberate return", async t => {
-  const done = Promise.withResolvers();
-  let caption;
-  const p = adjacent(t, { remark(line) { caption = line; return done.promise; } });
-  assert.match(p.status.textContent, /相邻座位.*正在共享/);
-  const first = p.latest;
-  p.receive({ type: "offer", id: "1", kind: "say", chat: first.chat, text: "还在吗？" });
-  p.button("离开").onclick();
-  assert(caption.signal.aborted && !caption.current());
-  done.resolve(true);
-  await wait();
-  assert.match(p.status.textContent, /仅观察/);
-  assert.equal(p.inspector.textContent, p.status.textContent);
-  p.view.frame();
-  p.hide(true);
-  p.hide(false);
-  p.watch();
-  assert.deepEqual(p.wire, [first, { type: "leave" }]);
-  assert.match(p.status.textContent, /仅观察/);
-  p.button("开始来访").onclick();
-  assert.match(p.status.textContent, /相邻座位/);
-  assert.notEqual(p.latest.share, first.share);
-  assert.notEqual(p.latest.chat, first.chat);
-  assert.notEqual(p.latest.actions.hug, first.actions.hug);
-});
-
-test("the visitor can stop sharing without silencing speech; busy hides chat and actions without sending the draft", t => {
-  let draft = "";
-  const p = adjacent(t, { busy: () => !!draft });
-  const first = p.latest;
-  assert(first.share && first.actions.glance && first.chat);
-  p.toggle("共享现场");
-  assert.match(p.status.textContent, /未共享/);
-  assert(!p.latest.share && !p.latest.activity);
-  assert.equal(p.latest.chat, first.chat);
-  assert.deepEqual(p.latest.actions, first.actions);
-  p.toggle("共享现场");
-  const share = p.latest.share;
-  assert(share && share !== first.share);
-  draft = "还没写完的私信";
-  p.view.sample();
-  assert.equal(p.latest.busy, true);
-  assert.equal(p.latest.share, share);
-  assert(!p.latest.actions && !p.latest.chat);
-  p.toggle("暂时忙");
-  draft = "";
-  p.view.sample();
-  assert.match(p.status.textContent, /座位.*忙/);
-  assert.equal(p.latest.busy, true);
-  p.toggle("暂时忙");
-  assert.match(p.status.textContent, /空闲/);
-  assert(p.latest.chat && p.latest.chat !== first.chat);
-  assert(p.latest.actions.glance && p.latest.actions.glance !== first.actions.glance);
-  assert.doesNotMatch(JSON.stringify(p.wire), /还没写完|draft|camera|image|book/);
 });
 
 // A cancelled job may still wake up: let the real flow reject the stale callback.

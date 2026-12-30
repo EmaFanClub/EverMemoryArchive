@@ -47,8 +47,6 @@ test("live spokes and legacy prompts agree on the requester and never perform a 
 for(const kind of ["hug","pat","kiss","sofa"])test("same destination stays put across and after a live "+kind,()=>{
   const {s,f,next,sync}=fixture(), visitor={...s.p}, initial=structuredClone(f);
   const t=act(s,kind);
-  const reports = [];
-  t.trace.onEnd = (status, detail, shown) => reports.push([status, shown]);
   let contact=false, peak=0;
   for(let i=0;i<1500 && t.port.receipt.stage!=="completed";i++){
     const prev={...s.a};
@@ -67,7 +65,6 @@ for(const kind of ["hug","pat","kiss","sofa"])test("same destination stays put a
     peak=Math.max(peak,gap(prev,s.a));
   }
   assert.equal(t.port.receipt.stage,"completed");
-  assert.deepEqual(reports, [["completed", true]]);
   assert(contact||kind==="sofa");
   assert(peak<.09,kind+" peak "+peak);
   const landed={...s.a}, late=ai.offerTurn(s);

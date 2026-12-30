@@ -1,6 +1,5 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import "../../../../packages/ema/runtime/tests/memory-shared.check.mjs";
 import {usage,withRoom} from "../../../../packages/ema/runtime/tests/presence-fixture.mjs";
 import * as ai from "../scene/entry.mjs";
 import {pairedActor} from "./paired-fixture.mjs";
@@ -15,7 +14,7 @@ import {windowDisplay} from "../scene/window-preview.mjs";
 
 test("the live wheel tops up her actual cup once without taking over her drink",t=>withRoom(async r=>{
   const p=await pairedActor(t,r,{objects:true});
-  const read=p.session.observer.read;
+  const {read}=p;
   const choose=async skill=>{
     r.l.respond=async view=>{
       const result=await view.room(skill,{object:"tea"},()=>{});
@@ -46,15 +45,13 @@ test("the live wheel tops up her actual cup once without taking over her drink",
   assert(dispatchOrbit(s,card,["tea"],"refill",first.token,ports));
   const [request]=sent;
   assert.deepEqual(request,{skill:"refill",revision:frame.habitat.revision,serial:home.rev});
-  for(const extra of [{actor:"resident"},{client:p.client},{draft:"private"},{turn:"unrelated"}])
-    assert.equal(p.link.onEvent({type:"use",id:"1",...request,...extra}),false);
   for(const extra of [{skill:"sleep"},{serial:home.rev-1},{skill:"drink"},{revision:request.revision+1}])
-    assert(!(await p.page.use({...request,...extra})).ok);
+    assert(!(await p.use({...request,...extra})).ok);
   assert(!r.l.dwelling.current.topped);
-  assert.deepEqual(await p.page.use(request),{ok:true,serial:home.rev+1});
+  assert((await p.use(request)).ok);
   assert(r.l.dwelling.current.topped);
   assert.deepEqual(read().home.active,home.active);
-  assert(!(await p.page.use(request)).ok);
+  assert(!(await p.use(request)).ok);
   assert(ai.mergeHome(s,read(),ai.residentPose));
   assert(!dispatchOrbit(s,card,["tea"],"refill",first.token,ports));
   finish();

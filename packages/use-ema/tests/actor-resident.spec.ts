@@ -8,7 +8,7 @@ import { resolveActorContext } from "../src/services/actor-context.js";
 import { ActorHost } from "../src/services/actor-host.js";
 import { pricedModel } from "../src/services/budget-ledger.js";
 import { studioActorSetting } from "../src/services/companion-settings.js";
-import { openStudio } from "../../ema/runtime/tests/studio-peer.mjs";
+import { openTextWorld } from "../src/services/text-world.js";
 import { openScene } from "./hd0.js";
 
 const openRoom = vi.hoisted(() => vi.fn());
@@ -138,21 +138,11 @@ it("drains Room on pause and retires the handle only when the resident loses its
   expect(existsSync(join(dir, "state"))).toBe(false);
   const binding = actorBinding(role, "default_project", "studio:chat", spaces)!;
   const snapshot = () => host.snapshot(binding, Date.now());
-  const studio = await openStudio(port);
-  const at = Math.trunc(Date.now()/1000);
-  const receipt = {type:"record", ticket:actorDigest("studio:"+crypto.randomUUID()),
-    action:"read_with", status:"completed"};
-  // Even a plausible date is not the broker's to supply. A rejected frame
-  // must not spend the ticket, nor may a later retry change its outcome.
-  await studio.onEvent({...receipt, at});
-  await studio.onEvent({...receipt, route:"other"});
-  expect(snapshot()?.recorded?.events).toEqual([]);
-  await studio.onEvent(receipt);
-  await studio.onEvent({...receipt, action:"game_with"});
-  expect(snapshot()?.body).toMatchObject({actor:id,source});
-  expect(snapshot()?.recorded?.events).toMatchObject([{
-    id:"room:"+receipt.ticket, at:at*1000, action:"join_reading", outcome:"completed",
-  }]);
+  const turn = await openTextWorld(role, binding.project, "before-pause", () => host.port(id));
+  expect(await turn?.room("move", { object: "desk" }, () => {})).toMatchObject({ stage: "completed" });
+  expect(snapshot()?.body).toMatchObject({ actor: id, source, current: { place: "desk" } });
+  const committed = snapshot()?.recorded?.events;
+  expect(committed).toMatchObject([{ action: "move", outcome: "completed" }]);
   const ctx = await resolveActorContext(id, dirname(role), { runtime: { actors: host } },
     { createSession: vi.fn(), run: vi.fn(), sessionResult: vi.fn() });
   const open = () => runActorSession(ctx.chat, {
@@ -163,14 +153,12 @@ it("drains Room on pause and retires the handle only when the resident loses its
   expect((await host.setEnabled(id, false)).state).toBe("paused");
   expect(close).toHaveBeenCalledBefore(closeScene);
   expect(host.port(id)).toBeUndefined();
-  await expect(openStudio(port)).rejects.toThrow("disconnected");
-  await studio.onEvent({type:"record", ticket:actorDigest("studio:"+crypto.randomUUID()),
-    action:"game_with", status:"completed"});
-  expect(snapshot()?.recorded?.events).toMatchObject([{action:"join_reading"}]);
+  expect(await turn?.room("inspect", {}, () => {})).toMatchObject({ stage: "rejected", reason: "permission" });
+  expect(snapshot()?.recorded?.events).toEqual(committed);
   expect(readArchiveCheckpoint(home)?.source).toBe(source);
   write(join(home, "resume.json"), {source:actorDigest("retired")});
   expect(snapshot()?.body).toBeUndefined();
-  expect(snapshot()?.recorded?.events).toMatchObject([{action:"join_reading"}]);
+  expect(snapshot()?.recorded?.events).toEqual(committed);
   expect(JSON.parse(readFileSync(owner, "utf8"))).toEqual({ instance, resident, enabled: false, version:expect.any(String) });
   expect((await open()).result.sessionId).toBe(first.result.sessionId);
   rmSync(owner);
@@ -218,15 +206,11 @@ it("releases the writer if Room fails and revokes the old port if the resident c
   });
   expect((await host.setEnabled(id, true)).state).toBe("online");
   const port = host.port(id)!;
-  const peer = {client:crypto.randomUUID(), send:vi.fn(), close:vi.fn()};
-  const live = await port.open(peer);
+  expect(port.body()).toBeDefined();
   write(owner, { instance, resident: "ema-changed-life", enabled: true });
   expect(host.port(id)).toBeUndefined();
-  await expect(openStudio(port)).rejects.toThrow("disconnected");
-  await live.onEvent({type:"record", ticket:actorDigest("studio:"+crypto.randomUUID()),
-    action:"read_with", status:"completed"});
-  expect(peer.close).toHaveBeenCalledWith("disconnected");
-  expect(peer.send).not.toHaveBeenCalled();
+  expect(port.body()).toBeUndefined();
+  expect(() => port.watch(vi.fn())).toThrow("disconnected");
   await host.dispose();
   expect(close).toHaveBeenCalledOnce();
   expect(closeScene).toHaveBeenCalledTimes(2);

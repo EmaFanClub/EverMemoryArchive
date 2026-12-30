@@ -22,14 +22,7 @@ export function roomEvent(session,frame,fail) {
 // Each admitted socket owns exactly one peer. There is no address field,
 // reply lookup or other capability reachable from the live frame reader.
 export async function serveEncounter(socket,open) {
-  let session, closed=false, admitted=false;
-  const early=()=>socket.destroy();
-  function admit() {
-    if (admitted) return;
-    socket.pause().off("data",early).off("end",early);
-    admitted=true;
-    socket.write(encounterGreeting+"\n");
-  }
+  let session, closed=false;
   function close(reason) {
     if (closed) return;
     closed=true;
@@ -40,20 +33,15 @@ export async function serveEncounter(socket,open) {
   function send(value) {
     if (closed || socket.destroyed || socket.writableEnded) return false;
     try {
-      const text=roomFrame(value);
-      admit(); // The actor can push while opening, before returning a session.
-      if (socket.write(text)) return true;
+      if (socket.write(roomFrame(value))) return true;
     }
     catch { /* A bad frame is not a successful delivery. */ }
     socket.destroy();
     return false;
   }
   try {
-    // Refuse pipelined input while the actor is still opening this page.
-    socket.once("data",early).once("end",early).resume();
-    session=await open({client:randomUUID(),send,close});
-    if (closed || socket.destroyed || socket.writableEnded) return;
-    admit();
+    session=open({client:randomUUID(),send,close});
+    socket.write(encounterGreeting+"\n");
     await frames(socket.iterator({destroyOnReturn:false}),FRAME_BYTES,text=>{
       if (!closed && !socket.destroyed) roomEvent(session,readFrame(text),close);
     });

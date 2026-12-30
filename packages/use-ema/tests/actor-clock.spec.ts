@@ -1,13 +1,12 @@
 import { contextSink, createInbox } from "../src/services/inbox-receipts.js";
 import { contactFor } from "../src/services/shared-turn.js";
 import { openTextWorld } from "../src/services/text-world.js";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { actorDigest, actorFrame, type ActorBinding, ContextPerception, readArchiveCheckpoint, sharedRoute } from "@prism-shadow/EverMemoryArchive";
 import { HD0World } from "../../ema/runtime/hd0/world.mjs";
-import { pageFor } from "../../ema/runtime/tests/presence-page.mjs";
 import { openScene } from "./hd0.js";
 import { readEpisodes, startActor, type ActorPort } from "../../ema/runtime/actor/managed.mjs";
 
@@ -154,62 +153,6 @@ it("rejects a late answer even after a new owner takes over; an interrupted turn
   await stop!();
   expect(frame().recorded).toBeUndefined();
   expect(readArchiveCheckpoint(home)).toMatchObject({dwelling:{current:null},next:now+305});
-});
-
-it.each([false,true])("notices only the shared sip, counts one admission and moves only by choice (%s)", async submitted => {
-  const calls: any[]=[];
-  let motion: unknown, noticed=0;
-  const actor=await boot(async (q:any)=>{
-    calls.push(q);
-    if (q.event==="presence" && submitted && q.valid()) {
-      noticed=Math.ceil(Date.now()/1000);
-      q.submitted();
-      q.submitted(); // Duplicate acknowledgement of the same task.
-      motion=await q.room("move",{object:"desk"},()=>{});
-    }
-    return {speech:""};
-  });
-  await vi.advanceTimersByTimeAsync(5000);
-  const client=crypto.randomUUID(), turn=actorDigest(crypto.randomUUID());
-  const projected:any[]=[];
-  const leave=actor.watch(frame=>projected.push(frame));
-  const guest=await pageFor(actor,{client});
-  const revision=()=>projected.at(-1).habitat.revision;
-  const use=(skill:string)=>guest.page.use({skill,revision:revision(),serial:projected.at(-1).home.rev});
-  expect(await guest.page.seat({id:turn,kind:"tea",seat:"sofaInner",revision:revision()})).toMatchObject({ok:true});
-  guest.view.busy=true;
-  guest.page.enter();
-  // Revocation precedes the World reply. The curtain and the private lamp
-  // edit still commit, but neither can be attributed after sharing resumes.
-  const delayed=use("curtain_open");
-  guest.view.share=false;
-  guest.page.sample();
-  expect(await delayed).toMatchObject({ok:true});
-  expect(await use("lamp_dim")).toMatchObject({ok:true});
-  guest.view.share=true;
-  expect(await use("drink")).toMatchObject({ok:true});
-  expect(calls).toHaveLength(1);
-  Object.assign(guest.view,{busy:false,at:"seat",seat:"sofaWindow"});
-  guest.page.sample();
-  await vi.advanceTimersByTimeAsync(3000);
-  expect(calls).toHaveLength(2);
-  expect(calls[1].facts).toMatchObject({visitor:{at:"seat",seat:"sofaWindow"},
-    nearbyChanges:[{object:"tea",before:150,after:100,count:1,via:["delivery"]}]});
-  if (submitted) expect(motion).toMatchObject({id:"move.desk",stage:"completed"});
-  expect(projected.at(-1)).toMatchObject({status:"ready",habitat:{at:submitted?"desk":"sofaInner"}});
-  expect(JSON.stringify(projected)).not.toMatch(/handoffs|courseFrame|associationBook|sight|nearbyChanges/);
-  guest.disconnect();
-  leave();
-  await vi.advanceTimersByTimeAsync(120000);
-  expect(calls).toHaveLength(2);
-  expect(status.nextAt).toBe(submitted?noticed+600:now+605);
-  await vi.advanceTimersByTimeAsync(status.nextAt*1000-Date.now());
-  expect(calls.map(x=>x.event)).toEqual(["clock","presence","clock"]);
-  await stop!();
-  const saved=readArchiveCheckpoint(home);
-  expect(saved).toMatchObject({dwelling:{lamp:1,curtain:1},pulseSlots:submitted ? [noticed] : []});
-  const visible=JSON.stringify([projected,calls[1].facts,saved])+readFileSync(join(home,"trajectory.sqlite"),"utf8");
-  for (const id of [client,turn]) expect(visible).not.toContain(id);
 });
 
 it("holds a due quiet turn behind an inbound message and consumes only live cues", async () => {

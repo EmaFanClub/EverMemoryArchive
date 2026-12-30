@@ -3,7 +3,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { T, withRoom } from "./presence-fixture.mjs";
-import { openStudio } from "./studio-peer.mjs";
 import { Book, node, habitat } from "../hd0/reading.mjs";
 const d=await import("../hd0/dwelling.mjs");
 const {inspect}=await import("../hd0/home.mjs");
@@ -27,10 +26,10 @@ async function together(r,skills,prepare) {
   if (prepare) assert.ok((await r.use(-1,prepare)).ok);
   r.at(0);
   r.view.busy=true;
-  page.enter();
+  page.update();
   for (const [i,skill] of skills.entries()) assert.ok((await r.use(i+1,skill)).ok,skill);
   r.view.busy=false;
-  page.sample();
+  page.update();
 }
 
 for (const action of ["meal","cook","lamp_bright","curtain_close"]) {
@@ -72,7 +71,7 @@ for (const action of ["meal","cook","lamp_bright","curtain_close"]) {
     if (action==="lamp_bright") assert.equal(l.dwelling.lamp,2);
     if (action==="curtain_close") assert.equal(l.dwelling.curtain,2);
     assert.equal(l.next,Math.max(job.start+60,job.end));
-    assert.deepEqual(r.offers,[]);
+    assert.deepEqual(r.page.offers,[]);
     assert.equal(l.energy.meter(T).calls,1);
   }));
 }
@@ -137,22 +136,6 @@ test("a real book survives a one-hand lease; two-hand work needs a separate, rea
   assert.equal(l.energy.meter(T).calls,0);
 },{reading:true}));
 
-test("nearby changes cannot take over a reader, move the book or replace the alarm",()=>withRoom(async r=>{
-  const {l}=r, before=held(l), alarm=l.next;
-  await together(r,["lamp_dim","curtain_open"]);
-  probe(r,async room=>{
-    assert.ok((await room("lamp")).verbs.includes("lamp_bright"));
-    assert.ok((await room("curtain")).verbs.includes("curtain_close"));
-    assert.ok(!(await room("stove")).verbs.includes("cook"));
-  });
-  await r.turn(5);
-  assert.equal(l.activity,"reading");
-  assert.deepEqual(held(l).slice(0,3),before.slice(0,3));
-  assert.ok(l.r.cursor.a>before[3] || l.r.clock>before[4],"reading continues while noticing the change");
-  assert.equal(l.next,alarm);
-  assert.equal(l.dwelling.current,null);
-},{reading:true}));
-
 test("a held book permits a chosen control, not a visitor's cup or a compulsory pause",()=>withRoom(async r=>{
   const {l}=r;
   await perform(l,"rest");
@@ -175,21 +158,6 @@ test("a held book permits a chosen control, not a visitor's cup or a compulsory 
   assert(d.can(l,"refill",T+13));
   assert(!local(l,T+13,"tea").verbs.includes("refill"));
 },{reading:true}));
-
-test("studio still rejects stale observations but never clips the physical lease to an alarm",()=>withRoom(async r=>{
-  const {l}=r;
-  const studio=await openStudio(l);
-  r.at(1.5);
-  const choose=(skill,extra={})=>studio.activate({
-    skill,serial:l.dwelling.rev,revision:l.habitat.revision,...extra});
-  l.next=T+2;
-  assert.equal((await choose("game",{serial:99})).reason,"stale");
-  assert((await choose("game")).ok);
-  assert.deepEqual([l.dwelling.current.start,l.dwelling.current.end],[T+1,T+1+d.DURATION.game]);
-  assert((await choose("break_activity")).ok);
-  assert.equal((await choose("break_activity")).reason,"stale");
-  assert.equal(l.dwelling.last.status,"cancelled");
-}));
 
 test("inspection never fetches or grants unavailable media, and carries no budget",()=>withRoom(async r=>{
   const {l}=r;

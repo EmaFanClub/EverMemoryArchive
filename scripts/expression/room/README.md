@@ -663,6 +663,11 @@ books, chat transcripts, recordings or hot-reload caches belong in this tree.
 
 ### TypeScript boundary (T0 / T1)
 
+Live visits use [page.ts](client/page.ts) for the visitor's choices and
+[access.ts](server/access.ts) for the pairing's grants. The [resident](../../../packages/ema/src/worlds/room-actor.ts)
+sees only what the visit permits. The [home](../../../docs/reference/world.md#行动与回执)
+confirms physical changes; the originating page confirms display.
+
 Edit the TypeScript implementation for frame orchestration, pose projection,
 actor memory and composition, attention, locomotion, walking, body layers,
 rig entry and motion math. Their same-name .mjs files are compatibility

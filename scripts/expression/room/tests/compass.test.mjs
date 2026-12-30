@@ -3,8 +3,7 @@ import assert from "node:assert/strict";
 import { PerspectiveCamera, Vector3 } from "three";
 import { actionsFor, nearestTarget, confirmAction, resolveAction, targets } from "../scene/action-map.mjs";
 import { pointOfView } from "../client/camera.mjs";
-import { perform } from "../scene/entry.mjs";
-import { page } from "./page-fixture.mjs";
+import { initial, liveStage, perform } from "../scene/entry.mjs";
 import { PLACE_ACTIONS } from "../scene/places.mjs";
 import { dayBook } from "../scene/activities.mjs";
 
@@ -43,16 +42,12 @@ test("controller and desktop share typed actions, not simulated keys or free tex
   assert(events.some(([kind,name,x])=>kind==="panel"&&name==="home"&&x==="tea"));
 });
 
-test("choosing my sofa starts a visit; the other role is not pulled into rehearsal",t=>{
-  const p=page(t),{s}=p;
-  p.watch();
-  assert.deepEqual(p.wire,[]);
+test("my sofa belongs to me, the other role is not pulled into rehearsal",()=>{
+  const s=initial();
+  liveStage(s);
   const guest=structuredClone(s.a);
   confirmAction("me","sofa",{trip:cmd=>perform(s,cmd)});
   assert(!s.house.local);
-  p.view.frame();
-  assert.equal(p.latest.type,"view");
-  assert(p.latest.chat);
   assert.deepEqual(s.a,guest);
   confirmAction("pair","sofa",{trip:cmd=>perform(s,cmd)});
   assert(!s.house.local);

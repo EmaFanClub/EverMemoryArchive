@@ -2,15 +2,12 @@ import { mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, unlinkSync,
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setImmediate as nextTurn } from "node:timers/promises";
-import { fileURLToPath } from "node:url";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, expect, it, onTestFinished, vi } from "vitest";
 import * as penguin from "@prismshadow/penguin-core";
 import { stringify } from "smol-toml";
 import { sendPersonaChatMessage } from "../src/studio-chat.js";
 import { createUseEmaRoutes } from "../src/routes.js";
-import { pairedRoom, RoomProcess } from "../src/children.js";
-import { WorldProcess } from "../src/world-client.js";
 import {
   actorBinding, actorDigest, actorEvidence, type ActorBinding, DEFAULT_ACTOR_CONTEXT_BYTES, emptyMetrics, ensureEmaGlobalConfig, loadOrCreateCognitiveState,
   parseSessionTraceTurns, PenguinServerLLMClient, readArchiveCheckpoint, saveCognitiveState, sceneWindow, sharedRoute, SimpleEmaInputBatcher,
@@ -20,8 +17,7 @@ import { createCompanionMicroDreamCoordinator } from "../src/services/companion-
 import { roomView } from "../src/services/room-turn.js";
 import { closeAllBudgetLedgers, getOrCreateBudgetLedgerForPersona, leisureMeter } from "../src/services/budget-ledger.js";
 import { readEpisodes, startActor } from "../../ema/runtime/actor/managed.mjs";
-import { ActorRuntime } from "../../ema/runtime/actor/service.mjs";
-import { openStudio } from "../../ema/runtime/tests/studio-peer.mjs";
+import { Journal } from "../../ema/runtime/actor/journal.mjs";
 import { openScene } from "./hd0.js";
 import { actorCall, actorTools } from "./actor-tools.js";
 import { ActorActions } from "../src/services/actor-actions.js";
@@ -322,30 +318,23 @@ function sentContext(prompt:string) {
 }
 
 it.each([false,true])("reports only memory on the wire and updates episodes without rotating the handle, 404=%s",async missing=>{
-  const f=fixture(missing), binding=f.bindActor(), at=Math.trunc(Date.now()/1000);
-  let accepted=at-2;
-  const resident=await ActorRuntime.open(f.state,accepted,{binding,openScene,clock:()=>accepted});
+  const f=fixture(missing), at=Math.trunc(Date.now()/1000);
+  mkdirSync(f.state,{mode:0o700});
+  const history=new Journal(f.state,at);
   const observe=async(expected:boolean)=>{
     const result=await runObservation(f.owner,{room:f.room,event:"clock"});
     expect(/\+共join_(reading|listening)/.test(f.tasks.at(-1)!.text)).toBe(expected);
     expect(result.included.includes("continuous")).toBe(expected);
     expect(result.included).toContain("scene");
   };
-  try {
-    const studio=await openStudio(resident);
-    await studio.onEvent({type:"record",ticket:actorDigest("reading"),action:"read_with",status:"completed"});
-    await observe(true);
-    await observe(missing);
-    await observe(false);
-    accepted=at;
-    await studio.onEvent({type:"record",ticket:actorDigest("listening"),action:"listen_with",status:"completed"});
-    expect(readEpisodes(f.state,binding,at*1000)?.events).toMatchObject([
-      {action:"join_reading",at:(at-2)*1000}, {action:"join_listening",at:at*1000},
-    ]);
-    await observe(true);
-    expect(f.tasks.at(-1)!.text).toContain("+共join_listening");
-    expect(f.created()).toBe(missing?2:1);
-  } finally { await resident.close(); }
+  history.witnessed({at:at-2,action:"read_with",status:"completed"});
+  await observe(true);
+  await observe(missing);
+  await observe(false);
+  history.witnessed({at,action:"listen_with",status:"completed"});
+  await observe(true);
+  expect(f.tasks.at(-1)!.text).toContain("+共join_listening");
+  expect(f.created()).toBe(missing?2:1);
 });
 
 it("fits a late device ACK under the host allocation and under an explicit smaller ceiling",async()=>{
@@ -355,16 +344,9 @@ it("fits a late device ACK under the host allocation and under an explicit small
   await f.inbound();
   expect(f.chat().actorSession?.late).toEqual([3,4]);
   f.control.body={...f.grant,at:now,events:Array.from({length:20},()=>({at:now,kind:"activity",text:"读".repeat(107)}))};
-  const binding=f.bindActor(), accepted=Math.trunc(now/1000);
-  const resident=await ActorRuntime.open(f.state,accepted,{binding,openScene,clock:()=>accepted});
-  try {
-    const studio=await openStudio(resident);
-    for(let i=0;i<4;i++) {
-      await studio.onEvent({type:"record",action:"listen_with",status:"completed",
-        ticket:actorDigest(String(i))});
-    }
-    expect(readEpisodes(f.state,binding,now)?.events.map(e=>e.at)).toEqual(Array(4).fill(accepted*1000));
-  } finally { await resident.close(); }
+  mkdirSync(f.state,{mode:0o700});
+  const at=Math.trunc(now/1000), history=new Journal(f.state,at);
+  for(let i=0;i<4;i++) history.witnessed({at:at-i,action:"listen_with",status:"completed"});
   const full=assembleActorTurn(f.owner.role,"default_project","clock",now,{root:home,log:f.chat(),snapshot:f.owner.actors.snapshot})!;
   const tight=full.refit(8200,f.chat().actorSession);
   expect(tight?.context).toContain(words);
@@ -1768,43 +1750,8 @@ function liveRoom() {
     body:JSON.stringify({id,projectId:"default_project",turnId,op,message:"probe",room}),
   });
   const receipt=async(op?:string)=>(await request(op)).json();
-  return {f,routes,room,turnId,request,receipt};
+  return {f,turnId,request,receipt};
 }
-
-it("hands the first motor to the paired Room before a silent task finishes; a late focus is not a second motor",async()=>{
-  const {f,routes,room,turnId,receipt}=liveRoom();
-  const world=new WorldProcess(), bind=vi.spyOn(world,"bindRoom");
-  const port={watch:()=>()=>{},open:vi.fn()};
-  const pair=new RoomProcess(world,id=>pairedRoom(id,{port:()=>port},routes));
-  const gate=Promise.withResolvers<void>();
-  try {
-    await pair.start({args:[fileURLToPath(new URL("./fixtures/actor-room.mjs",import.meta.url)),"--host","@actor"],
-      env:{ELECTRON_RUN_AS_NODE:"1",EMA_ROOM_LOCAL:"1",EMA_ROOM_ACTOR:id},cwd:home},0);
-    const [[child]]=bind.mock.calls;
-    const events:unknown[]=[];
-    child.on("message",msg=>{if(msg.motion||msg.receipt)events.push(msg)});
-    f.control.accepted=async()=>{
-      // Same durable turn, wrong live request. It cannot steal the open sink.
-      child.send({id:-1,method:"motion",args:[turnId,{skill:"nod"},crypto.randomUUID()]});
-      const t=f.tools();
-      await t.act("room","glance");
-      expect(await t.act("room","nod")).toEqual({stage:"queued"});
-      expect(await t.act("room","nod")).toMatchObject({stage:"rejected"});
-      await gate.promise;
-      await t.act("room","listen");
-    };
-    child.send({probe:{op:"chat",id:turnId,room}});
-    await vi.waitFor(()=>expect(events).toEqual([{motion:{skill:"nod",focus:"glance"}}]),{timeout:3000});
-    expect(await receipt("status")).toMatchObject({state:"working"});
-    expect(await receipt()).toMatchObject({state:"working"});
-    gate.resolve();
-    await vi.waitFor(()=>expect(events).toHaveLength(2));
-    expect(events[1]).toMatchObject({receipt:{state:"done",turnId,recovered:false,say:"",motion:{focus:"listen"}}});
-    expect(events[1]).not.toHaveProperty("receipt.motion.skill");
-    expect(await receipt()).toEqual({state:"done",turnId,version:1,recovered:true,say:""});
-    expect(f.tasks).toHaveLength(1);
-  } finally {gate.resolve();await pair.dispose()}
-},10000);
 
 it.each(["ok","model disconnect","Room disconnect"])("streams only the authorized motor while the Room task is open (%s)",async mode=>{
   const {f,request,turnId,receipt}=liveRoom(), gate=Promise.withResolvers<void>();

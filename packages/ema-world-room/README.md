@@ -74,7 +74,7 @@ and QQ screen access are not part of this binding.
 
 Update the installed Room entry and UseEma together. An existing SSH
 pairing also needs the matching remote pairing service and host. Remote
-interaction requires `encounter-v1`; a working read-only projection does
+interaction requires `room-v2`; a working read-only projection does
 not establish compatibility. Reopen the workbench after the update.
 
 For an already paired device (including a legacy launcher), replace **only**
@@ -85,13 +85,14 @@ node tools/pair.mjs --project PROJECT --visit VISIT --actor ACTOR --update-launc
 ```
 
 Include the owner's optional `--assets DIR` and comma-separated `--features`
-on every update. Features are opt-in. For example,
-`--features notice-visit,world-actions,world-attention` allows visits, use
-of household items and sharing nearby changes. Using an item by itself
-does not share the action. `affection` is a separate grant; a particular
-gesture must still be welcome at that position.
+on every update. **Sharing and changing the home are separate permissions.**
+For example, `--features notice-visit,world-attention` lets visitors share
+nearby activity without giving them control of a lamp or a cup of tea.
+`world-attention` requires `notice-visit`. Use `world-actions` for household
+items; using them does not by itself share the activity. Moving a book
+depends on the live shelf, not on `world-actions`. A hug also needs
+`affection` and permission at the visitor's current position.
 
-`world-attention` requires both `notice-visit` and `world-actions`.
 `share-life` (activities across the room) and `share-sky` (local weather)
 require `world-attention`; weather also requires `real-world`. The paired
 Room can request and read approved fields from the existing

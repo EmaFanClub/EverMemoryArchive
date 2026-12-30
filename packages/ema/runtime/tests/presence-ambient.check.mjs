@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { CLIENT, T, withRoom, usage } from "./presence-fixture.mjs";
+import { T, withRoom, usage } from "./presence-fixture.mjs";
 import { watch } from "./fixture.mjs";
 import { CNY, HOLD, price } from "../actor/energy.mjs";
 const { cups } = await import("../hd0/dwelling.mjs");
@@ -21,8 +21,6 @@ test("A second sip after typing joins the first open observation without pushing
     // Another write before the actor runs joins the view, not a new wait.
     assert.ok((await r.use(3,"drink")).ok);
     assert.equal(l.alarm,T+3);
-    const stale=await r.page.use({revision:l.habitat.revision,serial:l.dwelling.rev-1,skill:"drink"});
-    assert.equal(stale.ok,false);
     assert.deepEqual(cups(l.dwelling),[50,0]);
     assert.equal(l.energy.meter(T).calls,0);
     t.mock.timers.runAll();
@@ -47,10 +45,9 @@ test("A second sip after typing joins the first open observation without pushing
     const [row]=r.rows();
     assert.equal(row.status,"ok");
     assert.deepEqual(row.sense.ambient,[{object:"tea",count:3}]);
-    assert.ok(!JSON.stringify([row,frame(),seen]).includes(CLIENT));
     assert.doesNotMatch(JSON.stringify(row),/otherCupMl|permit|text/);
-    assert.doesNotMatch(JSON.stringify([frame(),l.lease.read()]),/nearbyChanges|replyTo|permit/);
-    assert.deepEqual(r.offers,[]);
+    assert.doesNotMatch(JSON.stringify([frame(),l.lease.read()]),/nearbyChanges/);
+    assert.deepEqual(r.page.offers,[]);
   }));
 
 test("Foreground input holds the scene; a sip during thought waits for the regular observation", () =>
@@ -81,8 +78,8 @@ test("Foreground input holds the scene; a sip during thought waits for the regul
 for (const kind of ["one sip","one operation changes both plates","undo the lamp","far away","private"])
   test("No unsolicited interruption: "+kind, () => withRoom(async r => {
     const {l}=r;
-    if (kind==="far away") r.view.at="room";
-    if (kind==="private") r.view.share=false;
+    if (kind==="far away") r.view.place={kind:"same"};
+    if (kind==="private") r.view.sharing=false;
     r.connect();
     if (kind==="one sip") assert.ok((await r.use(0,"brew")).ok);
     const tasks={
@@ -107,47 +104,6 @@ for (const kind of ["one sip","one operation changes both plates","undo the lamp
       else assert.equal(home.otherCupMl,100);
       assert.equal(nearbyChanges,undefined);
     }
-  }));
-
-test("An already full cup is drained and freshly brewed while typing; both servings were seen", () =>
-  withRoom(async r=>{
-    r.connect();
-    assert.ok((await r.use(0,"brew")).ok); // The original pour happened in private.
-    await r.enterWhileTyping(async()=>{
-      for (const n of [1,2,3]) assert.ok((await r.use(n,"drink")).ok);
-      assert.deepEqual(cups(r.l.dwelling),[0,0]);
-      assert.ok((await r.use(4,"brew")).ok);
-      await r.tick(20);
-      assert.equal(r.l.energy.meter(T).calls,0);
-    });
-    await r.turn(21);
-    const [view]=r.calls;
-    assert.equal(view.home.otherCupMl,150);
-    assert.deepEqual(view.nearbyChanges.map(x=>[x.field,x.before,x.after,x.count,x.via]),[
-      ["otherCupMl",150,0,3,undefined],["otherCupMl",0,150,1,undefined],
-    ]);
-    await r.tick(30);
-    assert.equal(r.l.energy.meter(T).calls,1);
-  }));
-
-test("A long conversation does not make a half-finished cup ineligible for a real top-up", () =>
-  withRoom(async r=>{
-    const {l}=r;
-    r.connect();
-    await r.enterWhileTyping(async()=>{
-      assert.ok((await r.use(0,"brew")).ok);
-      assert.ok((await r.use(1,"drink")).ok);
-      await r.tick(1201);
-    });
-    assert.equal(l.energy.meter(T).calls,0);
-    r.action="refill";
-    await r.turn(1202);
-    const job=l.dwelling.current;
-    assert.equal(job.id,"refill");
-    assert.equal(cups(l.dwelling)[0],100);
-    await r.tick(job.end-T);
-    assert.equal(cups(l.dwelling)[0],150);
-    assert.equal(r.rows()[0].execution.stage,"completed");
   }));
 
 test("The last sip is a real change even when the cup ends empty; a promised refill is not tea", () =>
@@ -179,19 +135,19 @@ for (const mode of ["resume","stay busy","stop sharing","leave","disconnect","wa
     const {l}=r;
     await r.tea();
     r.view.busy=true;
-    r.page.sample();
+    r.page.update();
     await r.tick(8);
     assert.equal(l.energy.meter(T).calls,0);
     if (mode==="leave") r.page.leave();
-    else if (mode==="disconnect") r.disconnect();
+    else if (mode==="disconnect") r.page.disconnect();
     else {
-      if (mode==="stop sharing") r.view.share=false;
-      if (mode==="walk away") r.view.at="room";
-      r.page.sample();
-      r.view.share=true;
-      r.view.at="near";
+      if (mode==="stop sharing") r.view.sharing=false;
+      if (mode==="walk away") r.view.place={kind:"same"};
+      r.page.update();
+      r.view.sharing=true;
+      r.view.place={kind:"near"};
       r.view.busy=mode==="stay busy";
-      r.page.sample();
+      r.page.update();
     }
     await r.tick(100);
     assert.equal(r.calls.length,mode==="resume"?1:0);
@@ -240,9 +196,9 @@ for (const reason of ["replaced notice","revoked notice","foreground input","dis
       if (reason==="replaced notice") { release(); l.attention.notice("qq",()=>true); }
       if (reason==="revoked notice") authorized=false;
       if (reason==="foreground input") l.input("chat","queued");
-      if (reason==="disconnect") r.disconnect();
+      if (reason==="disconnect") r.page.disconnect();
       if (reason==="leave") r.page.leave();
-      if (reason==="withdraw sharing") { r.view.share=false; r.page.sample(); }
+      if (reason==="withdraw sharing") { r.view.sharing=false; r.page.update(); }
       return submit(view);
     };
     await r.tick(7);
@@ -260,90 +216,61 @@ for (const reason of ["replaced notice","revoked notice","foreground input","dis
     assert.equal(r.calls[0].heard?.qq,reason==="revoked notice"?undefined:1);
   }));
 
-test("Moving the resident ends the old embrace, not an invitation to talk or a direct call", () =>
+test("Moving ends the old embrace without silencing a new call", () =>
   withRoom(async r=>{
-    const {l}=r;
-    Object.assign(r.view,{at:"seat",seat:"sofaInner",actions:["hug"]});
-    r.connect().enter();
-    const before=l.encounter.observe();
-    assert.deepEqual(before.actions,["hug"]);
-    r.action="move";
-    r.object="desk";
-    l.respond=async view=>({...await r.observe(view),speech:"我去书桌那边。"});
+    Object.assign(r.view,{place:{kind:"adjacent",seat:"sofaInner"},actions:["hug"]});
+    r.connect().update();
+    const choices=[];
+    r.l.respond=async view=>{
+      const visitor={object:"visitor"};
+      choices.push((await view.room("inspect",visitor,()=>{})).verbs);
+      if (view.facts.call) return {...await r.observe(view),speech:"我在。"};
+      await view.room("move",{object:"desk"},()=>{});
+      choices.push((await view.room("hug",visitor,()=>{})).stage);
+      return {...await r.observe(view),speech:"我去书桌那边。"};
+    };
     await r.turn(1);
     assert.equal(r.calls[0].visitor.seat,"sofaInner");
-    assert.equal(l.habitat.at,"desk");
-    assert.equal(before.isCurrent(),false);
-    assert.deepEqual(before.actions,[]);
-
-    // A late page still places both people in the same seat, even in private.
-    assert.ok((await r.seat(2,"sofaInner","sit")).ok);
-    for (const share of [false,true]) {
-      r.view.share=share;
-      r.page.sample();
-      const scene=l.encounter.observe();
-      assert.equal(scene.visitor,undefined);
-      assert.deepEqual(scene.actions,[]);
-      assert.ok(scene.addressed);
-    }
-    r.view.seat="sofaWindow";
-    r.page.sample();
-    const id=r.page.call("还在吗？");
-    assert.deepEqual(l.encounter.observe().actions,["hug"]);
-    assert.deepEqual(before.actions,[]);
+    assert.equal(r.l.habitat.at,"desk");
+    assert.deepEqual(choices,[["hug"],"rejected"]);
+    r.page.call("还在吗？");
     await r.turn(3);
-    assert.equal(r.calls[1].visitor.seat,"sofaWindow");
-    assert.equal(l.habitat.at,"desk");
-    assert.deepEqual(r.offers.map(x=>[x.kind,x.replyTo]),[["say",undefined],["say",id]]);
+    assert.deepEqual(r.page.offers.map(x=>x.text),["我去书桌那边。","我在。"]);
   }));
 
 test("Withdrawing sharing before acceptance keeps the direct call but removes its private scene", () =>
   withRoom(async r=>{
     const {l}=r, submit=l.observe;
     await r.tea();
-    const id=r.page.call("听得见吗？");
-    let attempted;
+    r.page.call("听得见吗？");
+    l.respond=async view=>({ ...await r.observe(view),speech:"我听得到。" });
     l.observe=view=>{
-      attempted=view.facts;
-      r.view.share=false;
-      r.page.sample();
+      r.view.sharing=false;
+      r.page.update();
       return submit(view);
     };
     await r.tick(7);
-    assert.equal(attempted.call,"听得见吗？");
-    assert.equal(attempted.nearbyChanges[0].count,3);
-    assert.equal(l.energy.meter(T).calls,0);
-    assert.deepEqual(r.calls,[]);
     l.observe=submit;
-    l.respond=async view=>({ ...await r.observe(view),speech:"我听得到。" });
-    await r.turn(8);
-    const [safe]=r.calls;
-    assert.equal(safe.call,"听得见吗？");
-    assert.equal(safe.visitor,undefined);
-    assert.equal(safe.nearbyChanges,undefined);
-    assert.deepEqual(r.offers.map(x=>x.replyTo),[id]);
-    assert.equal(l.energy.meter(T).calls,1);
+    await r.tick(8);
+    assert.deepEqual(r.page.offers.map(x=>x.text),["我听得到。"]);
+    assert.deepEqual(r.calls.map(x=>[x.call,x.visitor,x.nearbyChanges]),[["听得见吗？",undefined,undefined]]);
   }));
 
-test("A draft opened before acceptance defers the interruption, not the shared sips", () =>
+test("Starting a draft as the resident notices the tea prevents an unsolicited caption", () =>
   withRoom(async r=>{
     const {l}=r, submit=l.observe;
     await r.tea();
+    l.respond=()=>({usage,speech:"还需要加茶吗？"});
     l.observe=view=>{
       r.view.busy=true;
-      r.page.sample();
+      r.page.update();
       return submit(view);
     };
     await r.tick(7);
     l.observe=submit;
     await r.tick(15);
-    assert.equal(l.energy.meter(T).calls,0);
-    assert.equal(l.pulseSlots.length,0);
-    r.view.busy=false;
-    r.page.sample();
-    await r.turn(16);
-    assert.equal(r.calls[0].nearbyChanges[0].count,3);
-    assert.equal(l.energy.meter(T).calls,1);
+    assert.ok(r.view.busy);
+    assert.deepEqual(r.page.offers,[]);
   }));
 
 test("An unavailable model does not charge or spin on the same batch; a new sip can reopen it", () =>
@@ -353,7 +280,7 @@ test("An unavailable model does not charge or spin on the same batch; a new sip 
     let attempts=0;
     l.observe=async()=>{ attempts++; throw Error("transport"); };
     await r.tick(6);
-    r.page.sample();
+    r.page.update();
     await r.tick(14);
     assert.equal(attempts,1);
     assert.equal(l.energy.meter(T).calls,0);

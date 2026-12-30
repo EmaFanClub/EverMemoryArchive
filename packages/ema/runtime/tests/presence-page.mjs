@@ -1,47 +1,56 @@
-// Only the wire is in process. The browser code chooses what to send and
-// confirms presentation; the actual resident and World handle every event.
-import { setImmediate } from "node:timers/promises";
-import { createEncounter } from "../../../../scripts/expression/room/client/encounter.mjs";
+import { createRoomPage } from "../../src/worlds/room.ts";
 
-export const CLIENT = "a".repeat(36);
-export const visitorView = () => ({at:"near",busy:false,share:true,chat:true,actions:[]});
+export const visitorView = () => ({
+  place: { kind: "near" }, sharing: true, listening: true, busy: false, actions: [],
+});
 
-export function pageFor(actor, {
-  client = CLIENT, present = () => true,
-  view = visitorView(),
-} = {}) {
-  const offers = [], pending = [];
-  let link;
-  const page = createEncounter({
-    read: () => ({ ...view }),
-    close: () => link.close(),
+// The page decides which offers may start. Tests supply only what was shown.
+export function pageFor(actor, { client, view = visitorView(), present = () => true } = {}) {
+  const page = createRoomPage();
+  const offers = [], receipts = [], replies = new Map();
+  let next = 0, peer;
+  const send = frame => peer.onEvent(frame);
+  const opened = actor.open({
+    client, close: page.leave,
     send(frame) {
-      const writing = link.onEvent(structuredClone(frame));
-      if (writing?.then) pending.push(writing);
-      return writing !== false;
-    },
-    present(offer, control) {
-      offers.push(offer);
-      return present(offer, control);
+      if (frame.type === "used") replies.set(frame.id, frame);
+      else {
+        const allowed = page.allows(frame);
+        if (allowed) offers.push(frame);
+        const shown = allowed && present(frame);
+        const report = ok => send({ type: "result", ...page.report(frame, ok) });
+        receipts.push(shown?.then ? shown.then(report) : report(shown));
+      }
+      return true;
     },
   });
-  const connection = actor.open({
-    client,
-    send(frame) { page.receive(structuredClone(frame)); return true; },
-    close: reason => page.disconnected(reason),
-  });
-  function connected(session) {
-    link = session;
-    page.connected();
+
+  async function request(fields) {
+    const id = String(++next);
+    await send({ ...fields, id });
+    const reply = replies.get(id);
+    replies.delete(id);
+    return reply;
+  }
+
+  function ready(link) {
+    peer = link;
     return {
-      page, link, view, offers,
-      disconnect() { page.disconnected(); return link.close(); },
-      async flush() {
-        // Allow a presentation promise to post its receipt before draining.
-        await setImmediate();
-        while (pending.length) await Promise.all(pending.splice(0));
+      peer, view, offers, send,
+      update() {
+        return send({ type: "view", ...page.update(view, view.place), place: view.place });
       },
+      leave() { page.leave(); return send({ type: "leave" }); },
+      call(text) {
+        const call = { id: String(++next), text };
+        page.call(call);
+        return send({ type: "call", ...call });
+      },
+      use: input => request({ type: "use", ...input }),
+      seat: input => request({ type: "seat", request: input }),
+      disconnect() { page.leave(); return peer.close(); },
+      flush: () => Promise.all(receipts.splice(0)),
     };
   }
-  return connection?.then ? connection.then(connected) : connected(connection);
+  return opened.then ? opened.then(ready) : ready(opened);
 }

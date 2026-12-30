@@ -4,7 +4,6 @@ import { randomUUID } from "node:crypto";
 import { speaker, conversation } from "../client/duplex.mjs";
 import { voiceBridge } from "../server/voice.mjs";
 import { studioBridge } from "../server/studio.mjs";
-import { pair } from "./paired-fixture.mjs";
 const flush = () => new Promise(r => setImmediate(r));
 function gate() {
   let release;
@@ -58,31 +57,6 @@ test("a lost synthesis response cannot be retried; no text input in the audio ro
   assert.equal(await voice.take(x), null);
   assert.equal(count, 1);
   voice.close();
-});
-test("an unplayed line belongs to the open connection, not to its successor", async t => {
-  const calls = [];
-  const voice = voiceBridge("offline", { exchange: async src => { calls.push(src); return Buffer.of(9); } });
-  t.after(() => voice.close());
-  async function aside(p, text) {
-    p.page.enter();
-    assert.equal(p.actor.observe().offer("turn", "say", text), true);
-    await p.flush();
-    const [line] = p.offers;
-    assert.equal(line.voice, true);
-    return { client: p.client, id: "encounter:" + line.id, confirm: true };
-  }
-  const p = await pair(t, { voice });
-  const old = await aside(p, "刚才那句。");
-  const next = await p.replace();
-  assert.equal(await voice.take(old), null);
-  const ticket = await aside(next, "新一句。");
-  assert.equal(ticket.id, old.id);
-  assert.notEqual(ticket.client, old.client);
-  assert.equal(await voice.take(old), null);
-  assert.equal(await voice.take({ ...ticket, text: "草稿" }), null);
-  assert.deepEqual(await voice.take(ticket), Buffer.of(9));
-  assert.equal(await voice.take(ticket), null);
-  assert.deepEqual(calls, [{ remark: "新一句。" }]);
 });
 function chat(send) {
   const calls = [], seen = [], heard = [], errors = [];

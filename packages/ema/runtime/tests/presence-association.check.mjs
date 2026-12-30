@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { T, gift, withRoom, usage } from "./presence-fixture.mjs";
+import { T, withRoom, usage } from "./presence-fixture.mjs";
 const { plates, cups } = await import("../hd0/dwelling.mjs");
 const { evidence } = await import("../actor/association.mjs");
 
@@ -50,14 +50,8 @@ for (const [choice,change,reason] of [
     assert.equal(l.next,wake);
     assert.equal(l.dwelling.current,null);
     assert.equal(r.rows()[0].plan,null);
-    assert.ok(!JSON.stringify([r.rows(),r.offers]).includes(note));
+    assert.ok(!JSON.stringify([r.rows(),r.page.offers]).includes(note));
   }));
-
-test("A saved gift produces a single Inspector explanation, without an internal receipt or private cue", async () => {
-  const {rows}=await gift();
-  assert.deepEqual(rows.map(x=>x.sense.ambient),[[{object:"tea",count:1,via:["delivery"]}]]);
-  assert.doesNotMatch(JSON.stringify(rows),/handoff|association|otherCupMl/);
-});
 
 test("Drinking from the other cup is not a second gift; neither is another sip after a reboot", () =>
   withRoom(async r=>{
@@ -120,6 +114,7 @@ for (const serving of ["tea","dishes"]) for (const wait of ["before","after"])
     const [row]=r.rows();
     assert.equal(row.trigger,"ambient");
     assert.deepEqual(row.sense.ambient,[{object:serving,count:1,via:["delivery"]}]);
+    assert.doesNotMatch(JSON.stringify(row),/handoff|association|otherCupMl|guestPlate/);
   }));
 
 for (const withdraw of [false,true])
@@ -128,9 +123,9 @@ for (const withdraw of [false,true])
     assert.ok((await r.seat(0,"sofaInner","tea")).ok);
     await r.enterWhileTyping(async()=>{
       for (const n of [1,2,3]) assert.ok((await r.use(n,"drink")).ok);
-      if (withdraw) { r.view.share=false; r.page.sample(); }
+      if (withdraw) { r.view.sharing=false; r.page.update(); }
       assert.ok((await r.use(4,"brew")).ok);
-      if (withdraw) { r.view.share=true; r.page.sample(); }
+      if (withdraw) { r.view.sharing=true; r.page.update(); }
     });
     await r.tick(9);
     if (withdraw) assert.deepEqual(r.calls,[]);
@@ -172,13 +167,13 @@ for (const why of ["own tea","cancelled refill","already tasted privately","new 
     await r.enterWhileTyping();
     const [before]=cups(l.dwelling);
     assert.ok((await r.use(n+1,"drink")).ok);
-    if (why==="visitor busy") { r.view.busy=true; r.page.sample(); }
+    if (why==="visitor busy") { r.view.busy=true; r.page.update(); }
     if (why==="gone") r.page.leave();
     await r.tick(n+5);
     assert.equal(cups(l.dwelling)[0],before-50);
     assert.equal(l.energy.meter(r.now).calls,0);
     assert.equal(r.calls.length,0);
-    assert.deepEqual(r.offers,[]);
+    assert.deepEqual(r.page.offers,[]);
   }));
 
 for (const mode of ["related","released","unrelated","text only","previous day","unknown object"])
@@ -246,7 +241,7 @@ for (const outcome of ["completed","cancelled","released","uncited","expired"])
     await r.tick(start+6);
     assert.equal(r.calls.length,outcome==="completed"?2:1);
     if (outcome==="completed") assert.deepEqual(r.rows()[0].sense.ambient[0].via,["experience"]);
-    assert.ok(!JSON.stringify([r.rows(),r.offers]).includes(note));
+    assert.ok(!JSON.stringify([r.rows(),r.page.offers]).includes(note));
   }));
 
 test("A selected change narrows private recall; an ordinary group stays together even in a scheduled turn", () =>

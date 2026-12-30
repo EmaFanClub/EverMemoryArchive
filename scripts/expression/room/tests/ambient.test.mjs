@@ -1,11 +1,9 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {T,sample,withRoom} from "../../../../packages/ema/runtime/tests/presence-fixture.mjs";
-import {watch} from "../../../../packages/ema/runtime/tests/fixture.mjs";
+import {sample} from "../../../../packages/ema/runtime/tests/presence-fixture.mjs";
 import {sense} from "../../../../packages/ema/runtime/actor/journal.mjs";
 import {Perception} from "../../../../packages/ema/src/cognition/world-attention.ts";
 import {pulseFields,pulseObjects,pulseSteps} from "../../../../packages/ema/src/worlds/hd0-view.ts";
-import {pairedActor} from './paired-fixture.mjs';
 import {readTrajectory} from '../server/trajectory.mjs';
 import {explain} from '../client/trajectory.mjs';
 import {pulseHint} from '../client/room-watch.mjs';
@@ -40,96 +38,6 @@ test('the public indicator and journal fit one full observation, not an unbounde
   ambient[0].count++;
   assert.equal(readTrajectory(batch),null);
 });
-
-test('six servings while typing are one observation; only fresh changes can reopen it',()=>withRoom(async r=>{
-  const {l}=r, frame=watch(l), wake=l.next;
-  r.connect();
-  let n=0;
-  await r.enterWhileTyping(async()=>{
-    for(let i=0;i<6;i++)for(const skill of ['brew','drink','drink','drink'])
-      assert.ok((await r.use(++n,skill)).ok);
-    assert.deepEqual(readPulse(frame().home.pulse),{phase:'batch',count:24,objects:['tea']});
-    assert.equal(r.calls.length,0);
-  });
-  await r.turn(n);
-  assert.deepEqual(r.calls[0].nearbyChanges,Array(6).fill(
-    {object:'tea',field:'otherCupMl',before:0,after:0,peak:150,count:4}));
-  assert.deepEqual(readTrajectory(r.batch()).rows[0].sense.ambient,Array(6).fill({object:'tea',count:4}));
-  await r.tick(n);
-  assert.equal(r.calls.length,1);
-  assert.deepEqual(l.pulseSlots,[T+n]);
-  assert.deepEqual(l.attention.next(l,r.now),{at:wake,trigger:'timer'});
-  assert.ok((await r.use(++n,'lamp_dim')).ok);
-  assert.ok((await r.use(++n,'curtain_open')).ok);
-  await r.turn(n);
-  assert.deepEqual(r.calls[1].nearbyChanges.map(x=>x.object),['lamp','curtain']);
-  assert.equal(l.next,wake);
-}));
-
-test('only the two shared sips reach the actor, even when typing and taking the next seat',t=>withRoom(async r=>{
-  Object.assign(r.view,{busy:true,share:false,draft:"private"});
-  const {page,session,view}=await pairedActor(t,r,{objects:true});
-  const read=session.observer.read;
-  const use=async(n,skill)=>{
-    r.at(n);
-    const {habitat,home}=read();
-    assert.deepEqual(await page.use({skill,revision:habitat.revision,serial:home.rev}),
-      {ok:true,serial:home.rev+1});
-    return read().home.cups;
-  };
-  // The first two changes are real, but neither is a shared observation.
-  assert.deepEqual(await use(0,"brew"),[150,0]);
-  page.enter();
-  assert.deepEqual(await use(1,"drink"),[100,0]);
-  assert.equal(r.l.question(r.now).nearbyChanges,undefined);
-  view.share=true;
-  assert.deepEqual(await use(2,"drink"),[50,0]);
-  assert.equal(read().habitat.at,"sofaWindow");
-  Object.assign(view,{at:"seat",seat:"sofaInner",activity:"read"});
-  assert.deepEqual(await use(3,"drink"),[0,0]);
-  await r.tick(5);
-  assert.deepEqual(read().home.pulse,{phase:"batch",count:2,objects:["tea"]});
-  assert.equal(r.calls.length,0,"being seen does not authorize an interruption");
-  view.busy=false;
-  page.sample();
-  await r.turn(7);
-  assert.deepEqual(r.calls[0].nearbyChanges,[
-    {object:"tea",field:"otherCupMl",before:100,after:0,peak:100,count:2},
-  ]);
-  assert.deepEqual(r.calls[0].visitor,{at:"seat",seat:"sofaInner",activity:"read"});
-  assert.doesNotMatch(JSON.stringify([r.calls,r.rows()]),/private/);
-  assert.equal(r.l.question(r.now).nearbyChanges,undefined);
-}));
-
-test('withdrawing sharing during a light change does not undo the switch or permit a late sighting',t=>withRoom(async r=>{
-  r.view.busy=true;
-  const {page,session,view}=await pairedActor(t,r,{objects:true});
-  const read=session.observer.read;
-  const change=skill=>{
-    const {habitat,home}=read();
-    return page.use({skill,revision:habitat.revision,serial:home.rev});
-  };
-  page.enter();
-  const pending=change("lamp_dim");
-  view.share=false;
-  page.sample();
-  view.share=true;
-  page.sample();
-  assert((await pending).ok);
-  assert.equal(read().home.state[4],1);
-  assert.equal(r.l.question(r.now).nearbyChanges,undefined);
-  assert((await change("lamp_off")).ok);
-  assert.equal(read().home.state[4],0);
-  assert.deepEqual(r.l.question(r.now).nearbyChanges,[
-    {object:"lamp",field:"level",before:1,after:0,peak:1,count:1},
-  ]);
-  view.at="room";
-  page.sample();
-  assert((await change("lamp_bright")).ok);
-  assert.equal(read().home.state[4],2);
-  assert.equal(r.l.question(r.now).nearbyChanges,undefined);
-  assert.equal(r.calls.length,0);
-}));
 
 test("device receipts have no second decision, draft or destination",async()=>{
   const batch=await sample();
