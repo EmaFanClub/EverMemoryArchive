@@ -15,5 +15,5 @@
     "sourceMap": false,
     "noImplicitOverride": true
   },
-  "include": ["**/*.ts"]
+  "include": ["**/*.ts", "../../../packages/ema-world-room/tools/starter*.ts"]
 }

@@ -37,6 +37,7 @@
     "workbenches/room/ui/icon.svg",
     "workbenches/room/ui/style.css",
     "workbenches/room/ui/dist/app.js",
+    "workbenches/room/ui/dist/starter.js",
     "workbenches/room/ui/dist/hd0/index.html",
     "workbenches/room/ui/dist/hd0/entry.js",
     "workbenches/room/ui/dist/hd0/boot.mjs",

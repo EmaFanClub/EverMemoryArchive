@@ -34,15 +34,29 @@ button small{font:400 14px/1.4 system-ui;letter-spacing:.04em;min-width:0;max-wi
 #back:before{content:"";display:block;width:7px;height:7px;border-left:1px solid;border-bottom:1px solid;transform:rotate(45deg);margin:0 8px 0 2px}
 #done{margin-top:27px;width:auto}
 #clear,#retry{font-size:14px;color:#f1c78e}
-#studio select{display:block;border-bottom:1px solid #a6a3bf66;border-radius:0;color:#ffeac5;letter-spacing:0;font-size:18px;max-width:100%;text-overflow:ellipsis}
-#studio option{background:#14182d}
+#studio{width:min(90vw,380px);background:#14182d;color:#fff3d9;border:1px solid #bed2ef55;border-radius:18px;padding:24px}
+#studio::backdrop{background:#070d2266}
+#studio h2{margin:0 0 18px;font-size:22px}
+#studio footer{display:flex;justify-content:flex-end;gap:24px;margin-top:20px}
+#studio footer button{width:auto;min-height:40px}
+#pickActor{color:#ffdf9e}
+#actorStatus{font-size:14px;color:#ffd595}
+#studio select{display:block;border:1px solid #a6a3bf66;border-radius:10px;letter-spacing:0}
+#studio option{padding:8px 12px;text-overflow:ellipsis}
+#studio option:checked{background:#293754;color:#ffdf9e}
+#actor[hidden]~#actions{display:none}
+#actions label:has(:disabled){color:#a5a9bf;cursor:default}
 #actions p{font-size:14px;color:#bfc4d7;margin:8px 0;line-height:1.65}
 #actions label{display:flex;align-items:center;gap:10px;margin-top:28px;cursor:pointer}
 #share{accent-color:#ffdc96;width:16px;height:16px;margin:0}
 output:not(:empty){display:block;position:absolute;bottom:-14px;font-size:14px;line-height:1.55;color:#ffd595;overflow-wrap:anywhere}
 #landing[data-drag]::after{content:"放入房间或外观";position:absolute;inset:14px;display:grid;place-content:center;background:#10132ce0;border:1px dashed #f5d79b;pointer-events:none}
-#stage,iframe{position:fixed;inset:0;width:100%;height:100%;border:none;background:#0c1427}
-#leave{position:absolute;bottom:17px;left:17px;z-index:4;min-height:0;width:auto;background:#13223cdb;border:1px solid #bed2ef55;border-radius:18px;font-size:13px;letter-spacing:0;padding:6px 16px}
+#stage{position:fixed;inset:0;display:grid;grid-template-rows:auto minmax(0,1fr);background:#0c1427}
+#stage iframe{width:100%;height:100%;border:none}
+.roomBar{display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0;padding:6px 12px}
+.roomBar button{width:auto;min-height:34px;background:#13223cdb;border:1px solid #bed2ef55;border-radius:18px;font-size:13px;letter-spacing:0;padding:6px 12px}
+#leave{flex:none}
+#connect{display:block;min-width:0;max-width:28em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 @media(min-aspect-ratio:2/1){
  #evening{object-fit:contain;object-position:right bottom;mask-image:linear-gradient(90deg,transparent calc(100% - 177.78dvh),black calc(100% - 148dvh))}
 }
@@ -63,7 +77,6 @@ output:not(:empty){display:block;position:absolute;bottom:-14px;font-size:14px;l
  #landing:has(#detail:not([hidden])){padding-top:24dvh}
  #landing:has(#detail:not([hidden])):before{background:linear-gradient(transparent,#0d1021db 46%,#0d1021)}
  output:not(:empty){bottom:0}
- #leave{bottom:auto;top:72px;left:10px}
 }
 @media(max-height:520px) and (min-aspect-ratio:6/5) {
  #landing{display:grid;padding:0;min-height:100dvh}

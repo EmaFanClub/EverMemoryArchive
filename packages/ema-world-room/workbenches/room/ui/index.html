@@ -18,8 +18,8 @@
         <h1 aria-label="EMA Rooms"><span>EMA</span> Rooms</h1>
         <div class="menu">
           <button id="live" type="button" hidden>回家<small></small></button>
-          <button id="enter" type="submit" title="可同时选择房间包和外观包"><span>打开房间</span></button>
-          <button id="change" type="button" hidden>换房间<small></small></button>
+          <button id="enter" type="submit">体验示例房间</button>
+          <button id="change" type="button" title="选择 .ema-room 房间包或 .ema-avatar 外观包，可同时导入"><span>从本机导入</span><small></small></button>
           <button id="looks" type="button">角色外观<small></small></button>
           <button id="list" type="button">选择对话伙伴<small></small></button>
           <button id="forget" type="button" hidden>移除本机资源</button>
@@ -27,23 +27,12 @@
       </div>
       <div id="detail" hidden>
         <button id="back" type="button" aria-keyshortcuts="Escape">返回</button>
-        <section id="skins" hidden>
+        <section id="skins">
           <h2>角色外观</h2>
           <div class="menu">
             <button id="setPartner" type="button"><span>EMA</span><small>选择外观</small></button>
             <button id="setPlayer" type="button"><span>我</span><small>和 EMA 一样</small></button>
             <button id="clear" type="button" hidden>改回同款</button>
-          </div>
-        </section>
-        <section id="studio" hidden>
-          <h2>选择对话伙伴</h2>
-          <label class="sr" for="actor">对话角色</label>
-          <select id="actor"><option value="">关闭</option></select>
-          <button id="retry" type="button" hidden>重新加载</button>
-          <div id="actions" hidden>
-            <p>同一位伙伴在房间和工坊共用聊天记录。</p>
-            <label><input id="share" type="checkbox">场景互动</label>
-            <p>对话时分享座位、活动和可选动作。</p>
           </div>
         </section>
         <button id="done" type="button">完成</button>
@@ -55,8 +44,24 @@
     <output id="feedback" role="status" aria-live="polite"></output>
   </form>
 </main>
+<dialog id="studio" aria-labelledby="pickTitle">
+  <h2 id="pickTitle">选择对话伙伴</h2>
+  <label class="sr" for="actor">对话伙伴</label>
+  <select id="actor"><option value="">只看房间</option></select>
+  <p id="actorStatus" role="status"></p>
+  <button id="retry" type="button" hidden>重新加载</button>
+  <div id="actions">
+    <p>在 EMA Studio 查看和伙伴的聊天记录。</p>
+    <label><input id="share" type="checkbox" disabled>场景互动</label>
+    <p>勾选后，发送消息时也会分享位置与活动。</p>
+  </div>
+  <footer><button id="cancelActor" type="button">取消</button><button id="pickActor" type="button">完成</button></footer>
+</dialog>
 <div id="stage" hidden>
-  <button type="button" id="leave">‹ &nbsp; 换房间</button>
+  <div class="roomBar">
+    <button type="button" id="leave">‹ &nbsp; 换房间</button>
+    <button type="button" id="connect" hidden>只看房间 · 选择对话伙伴</button>
+  </div>
 </div>
 </body>
 </html>

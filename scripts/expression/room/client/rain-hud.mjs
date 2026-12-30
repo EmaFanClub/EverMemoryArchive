@@ -91,7 +91,7 @@ function mount() {
     '<button id="rainEdge" aria-label="房间菜单，Tab 键" aria-expanded="false">' +
     seal +
     "</button>" +
-    '<div id="rainTip" hidden>点物件互动　长按或右键展开星盘　点中心返回　Enter 接话</div>' +
+    '<div id="rainTip" hidden></div>' +
     '<div id="rainMark" hidden aria-hidden="true"><svg viewBox="0 0 60 60"><path d="M30 3Q35 21 55 30 35 39 30 57 23 38 5 30 25 20 30 3Z"/><path fill="currentColor" stroke="none" d="M30 12Q31 29 46 30Q31 31 30 48Q28 31 14 30Q28 29 30 12Z"/></svg><span><b></b><small></small></span></div>' +
     '<section id="rainWheel" role="group" aria-label="星盘" hidden><div class="rainDisk">' +
     '<svg viewBox="0 0 400 400" aria-hidden="true"><defs><linearGradient id="rainGold" x2=".3" y2="1"><stop stop-color="#fff7dd"/><stop offset="1" stop-color="#ecc384"/></linearGradient></defs>' +
@@ -669,6 +669,6 @@ export function installRainHUD({
     },
     hover,
     reset,
-    intro: () => flash("点物件互动　长按或右键展开星盘　点中心返回　Enter 接话", 4500),
+    intro: () => flash(msg.value ? "有未发送的草稿 · 按 Enter 继续" : "点物件互动　长按或右键展开星盘　点中心返回　Enter 聊天", 4500),
   };
 }

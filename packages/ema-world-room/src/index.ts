@@ -17,7 +17,7 @@ import { Bind, Module, type Plugin } from "@prismshadow/penguin-core/plugin";
         shortDescriptionZh: "在本机载入房间和外观，与已有的 EMA 相见。",
         category: "learning-life",
         preinstall: false,
-        onboarding: "ema-world-room",
+        onboarding: "room",
       },
     ],
     "HttpModule.routes": [

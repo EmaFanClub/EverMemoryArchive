@@ -1,7 +1,7 @@
 import { createRoomControls } from "./room-controls.mjs";
 import { createRoomPatcher } from "./room-patch.mjs";
 import { qqScreen } from "./qq-screen.mjs";
-import { residentLabel } from "../scene/label.mjs";
+import { residentLabel, setResidentLabel } from "../scene/label.mjs";
 import { createFrameRuntime } from "./frame-runtime.mjs";
 import {hd0Labels} from "../../../../packages/ema/src/worlds/hd0-actions.ts";
 import { chatState, visitStrip } from "./visit.mjs";
@@ -90,7 +90,10 @@ const entry = {
   // A draft is a local busy bit. Its text never enters the room connection.
   busy: () => !!(dialogue?.busy || (!chat.hidden && msg.value.length)),
 };
-const sharedRoom = mount ? mount.bind(toast, () => ({s,ai:active?.ai}), () => showChat(true))
+const sharedRoom = mount ? mount.bind(toast, () => ({s,ai:active?.ai}), name => {
+    if (name) { setResidentLabel(name); chatRecipient(); }
+    showChat(true);
+  })
   : document.documentElement.hasAttribute('data-together') ?
   together(api,toast,()=>({s,ai:active?.ai}), line => {
     if (document.hidden) return false;
@@ -101,6 +104,25 @@ const sharedRoom = mount ? mount.bind(toast, () => ({s,ai:active?.ai}), () => sh
   },entry,boundary) : null;
 const studio = !!sharedRoom && document.documentElement.hasAttribute("data-studio-chat");
 const deviceScreen=studio&&!mount&&document.documentElement.hasAttribute("data-life-link")?qqScreen(api,residentLabel):null;
+function chatVia(voice=false) {
+  $("#via").textContent = sharedRoom.canSend===false ? "草稿只保留在本页"
+    : voice ? "工坊对话 · MiniMax 按量计费" : "文字 · 历史对话见 EMA Studio";
+}
+function chatRecipient() {
+  const preview=sharedRoom.canSend===false;
+  $("#talk").title = `跟${residentLabel}说话 · 无需先按 E`;
+  $("#chatName").textContent = preview ? "只看房间" : residentLabel;
+  $("#say .who").firstChild.nodeValue = residentLabel;
+  chatVia();
+  $("#conversation .help").textContent = preview ? "Enter 选择伙伴　Shift + Enter 换行　Esc 收起"
+    : document.documentElement.hasAttribute("data-affection")
+    ? "Enter 发送或插话　Shift + Enter 换行　Esc 停止亲近 / 收起　不开麦"
+    : "Enter 发送或插话　Shift + Enter 换行　Esc 收起　不开麦";
+  $("#sendButton").hidden=preview;
+  $("#sendButton").title = `发给${residentLabel}，保存在工坊对话`;
+  msg.placeholder = preview ? "可以先写草稿…" : "说点什么…";
+  msg.title = preview ? "按 Enter 选择对话伙伴，不会自动发送。" : "试试「我去沙发上看书」，坐稳后问她「一起看吗？」。说「停一下」可以结束配合。";
+}
 if (studio) {
   strip=visitStrip(document,()=>{
     if(dialogue?.busy)return toast("等这条消息送达再回实况");
@@ -108,12 +130,7 @@ if (studio) {
     showChat(true);
   });
   $("#talk span").textContent = "说话";
-  $("#talk").title = `跟${residentLabel}说话 · 无需先按 E`;
-  $("#chatName").textContent = $("#say .who").textContent = residentLabel;
-  $("#via").textContent = "文字 · 与 EMA 工坊共用对话";
-  $("#sendButton").title = `发给${residentLabel}，保存在工坊对话`;
-  msg.placeholder = "说点什么…";
-  msg.title = "试试「我去沙发上看书」，坐稳后问她「一起看吗？」。说「停一下」可以结束配合。";
+  chatRecipient();
   msg.autocomplete = "off";
   $("#notice").setAttribute("role", "status");
   const info = document.createElement("button");
@@ -137,9 +154,6 @@ if (studio) {
   bar.echo=echo;
   toggle.setAttribute("aria-label","开启语音，MiniMax 按量计费，在此浏览器记住选择");
   $("#say .who").append(stop);
-  $("#conversation .help").textContent = document.documentElement.hasAttribute("data-affection")
-    ? "Enter 发送或插话　Shift + Enter 换行　Esc 停止亲近 / 收起　不开麦"
-    : "Enter 发送或插话　Shift + Enter 换行　Esc 收起　不开麦";
   output = speaker({
     choice, unsaved:()=>toast("浏览器无法保存语音设置，本页的选择仍有效。"),
     fetchAudio: (id, signal) => audioFor(client, id, signal, sharedRoom.contact?.stream),
@@ -147,7 +161,7 @@ if (studio) {
       toggle.setAttribute("aria-pressed", String(wanted));
       toggle.setAttribute("aria-label",(wanted ? "关闭语音" : "开启语音")+"，MiniMax 按量计费，在此浏览器记住选择");
       toggle.textContent = opening ? "开启中…" : enabled ? "语音已开" : wanted ? "语音待播放" : "语音 · 计费";
-      $("#via").textContent = wanted ? "工坊对话 · MiniMax 按量计费" : "文字 · 与 EMA 工坊共用对话";
+      chatVia(wanted);
       for (const button of [pause, stop]) {
         button.hidden = state === "idle";
         button.textContent = state === "loading" ? "取消朗读" : "打断";
@@ -254,6 +268,7 @@ const updater = createRoomPatcher({
 const { patch, fallBack } = updater;
 function refreshChatStrip() {
   if (!strip || chat.hidden) return;
+  if (sharedRoom.canSend===false) return strip({label:"尚未选择对话伙伴 · 按 Enter 选择，草稿会保留"});
   const contact=sharedRoom.contact;
   const includeRoom=!sharedRoom.textOnly && contact?.sharing!==false && !!(mount||contact?.stream);
   strip(chatState(s,sharedRoom.synced(s),outdated,includeRoom));
@@ -269,6 +284,7 @@ function showChat(open) {
   if (open) {
     refreshChatStrip();
     panel.hidden = true;
+    if (msg.value) resetSize();
     msg.focus();
     $("#lines").scrollTop = 1e6;
   } else focusRoom();
@@ -611,7 +627,7 @@ function writeRoomLine(name,text,textOnly) {
   return !caption.getClientRects || caption.getClientRects().length>0 || !!row.getClientRects?.().length;
 }
 function submitStudio() {
-  if (sharedRoom.canSend === false) return notice("当前只看房间；请返回入口选择要对话的 EMA。未发送。");
+  if (sharedRoom.canSend === false) return sharedRoom.contact.call();
   if (!msg.value.trim()) return msg.focus();
   // Safety stops always run now, even when transport/backpressure blocks chat.
   const stop=active?.ai?.stopWords?.(msg.value);

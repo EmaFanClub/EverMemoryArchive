@@ -9,20 +9,27 @@ const foreground = new Set([...hd0Gestures,...hd0Social,...hd0Places,...hd0Compa
 const slot = Symbol.for("ema.room.mount");
 const mount = parent[Symbol.for("ema.room.acquire")](window);
 const $ = q=>document.querySelector(q);
-const label = mount.actor?.name || "EMA";
-document.documentElement.dataset.label = label;
-document.documentElement.dataset.resident = mount.actor?.id || "";
-$("header .id small").textContent = mount.actor ? (mount.actor.share ? "前台房间 · 对话与动作" : "前台房间 · 文字对话") : "前台房间 · 未连接对话";
-$("#tag b").textContent = label;
+function showPartner() {
+  const label = mount.actor?.name || "EMA";
+  document.documentElement.dataset.label = label;
+  document.documentElement.dataset.resident = mount.actor?.id || "";
+  $("header .id small").textContent = mount.actor ? (mount.actor.share ? "前台房间 · 对话与动作" : "前台房间 · 文字对话") : "前台房间 · 未连接对话";
+  $("#tag b").textContent = label;
+  $("#talk").hidden = !mount.actor;
+}
+showPartner();
 $("#room").setAttribute("aria-label","房间，WASD 移动，Enter 对话");
 $("#restart").textContent = "回到起点";
 $("#call").title = "E · 打开文字对话";
 $("#call").hidden = $("#sync").hidden = $("#mark").hidden = $("#privacy").hidden = true;
-$("#talk").hidden = !mount.actor;
 
 // Local scene initialization, not a successful read from the life service.
 // There is no background tick, arrival, contact, voice or household grant.
 function bind(toast,current,openChat) {
+  const call=mount.bindChat($("#text"),name=>{
+    if (name) showPartner();
+    openChat(name);
+  });
   const info = () => toast("前台房间 · 不连接后台作息和物品存档");
   const enter = s=>{
     const {ai}=current();
@@ -33,12 +40,12 @@ function bind(toast,current,openChat) {
     },ai.residentPose)) throw Error("前台场景初始化失败");
   };
   return {
-    canSend: !!mount.actor,
-    textOnly: !mount.actor?.share,
+    get canSend(){return !!mount.actor;},
+    get textOnly(){return !mount.actor?.share;},
     tick(){ const {s}=current(); if (s?.house?.revision<0) enter(s); },
     restore(_,s){enter(s);return false;},
     synced(s){return s?.house?.revision>=0 && !s.house.local && !s.rehearsal;},
-    contact:{call(){if(mount.actor)openChat();else info();},rendered(){}},
+    contact:{call,rendered(){}},
     info,
   };
 }
@@ -68,5 +75,5 @@ async function api(name,data,signal,onMotion) {
   const selected = room && live() && cleanMotion(room,motion);
   return {ok:true,id:data.id,say,...(selected?{motion:selected}:{})};
 }
-globalThis[slot]={...mount,revision:__ROOM_REVISION__,api,bind};
+globalThis[slot]=Object.assign(mount,{revision:__ROOM_REVISION__,api,bind});
 import("./boot.mjs").catch(()=>mount.failed());

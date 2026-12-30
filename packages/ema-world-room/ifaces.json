@@ -1,5 +1,5 @@
 {
- "hash": "cb28a4b7a3ac2d8a6434f487ab0ff22f5784acbccdba8797894257b712922c3f",
+ "hash": "adf511092fa4632dfaeebab682abad7f3774a8a947e016780a147d977883e50c",
  "ifaces": {},
  "types": {},
  "modules": {
@@ -23,7 +23,7 @@
       "shortDescriptionZh": "在本机载入房间和外观，与已有的 EMA 相见。",
       "category": "learning-life",
       "preinstall": false,
-      "onboarding": "ema-world-room"
+      "onboarding": "room"
      }
     ],
     "HttpModule.routes": [

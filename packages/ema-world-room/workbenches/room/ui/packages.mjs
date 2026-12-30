@@ -84,9 +84,12 @@ export async function openPackage(file, kind) {
     offset += size;
   }
   if (offset !== file.size || !files.has(def.main)) invalid("文件清单不完整");
-  const raw = files.get(def.main);
-  def.validate(raw,files,meta.id);
-  return { kind, id:meta.id, adapter:meta.adapter, files,
+  return contents(meta,files);
+}
+export function contents({kind,id,adapter},files) {
+  const def = adapters.get(adapter), raw = files.get(def.main);
+  def.validate(raw,files,id);
+  return { kind, id, adapter, files,
     data:raw.buffer.slice(raw.byteOffset,raw.byteOffset + raw.byteLength) };
 }
 export async function encode(kind,adapter,id,blocks) {
