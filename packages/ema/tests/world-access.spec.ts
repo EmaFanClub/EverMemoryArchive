@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { WorldAccess, type AccessOperation, type WorldAccessPort } from "../src/world-access.js";
+import { AccessStore } from "../src/access-store.js";
 import { ensureEmaGlobalConfig } from "../src/config.js";
 import { createWorldHubInstance } from "../src/world-hub.js";
 import type { EmaWorld } from "../src/interfaces.js";
@@ -234,5 +235,32 @@ describe("Shared World permissions", () => {
     expect((await old.read("music")).connected).toBe(false);
     expect((await port.read("music")).data).toEqual({ track: 1 });
     expect(next.listFormattedRoutes().some((r) => r.prefix.includes("access"))).toBe(false);
+  });
+  it("never replaces or removes another scope when grant IDs collide", () => {
+    const store = new AccessStore({ file: join(temp(), "access.sqlite"), owner: "user", project: "one" });
+    releases.push(() => store.close());
+    const old = {
+      id: "a",
+      world: "room",
+      provider: "turntable",
+      scope: "track",
+      binding: "player",
+      state: "granted",
+    } as const;
+    const track = { ...old, id: "b" },
+      queue = { ...old, id: "c", scope: "queue" };
+    store.set(old, undefined);
+    store.set(track, old.id);
+    store.set(queue, undefined);
+    expect(() => store.set(old, old.id)).toThrow("stale decision");
+    const collision = { ...track, id: queue.id };
+    expect(() => store.set({ ...collision, scope: "skip" }, undefined)).toThrow("stale decision");
+    expect(() => store.set(collision, track.id)).toThrow("stale decision");
+    expect(() => store.set(collision, track.id, true)).toThrow("stale decision");
+    expect(() => store.set(collision, queue.id, true)).toThrow("stale decision");
+    expect(new Set(store.list())).toEqual(new Set([track, queue]));
+    const revoked = { ...track, state: "revoked" } as const;
+    store.set(revoked, track.id);
+    expect(() => store.set(track, revoked.id)).toThrow("stale decision");
   });
 });
