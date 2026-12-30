@@ -6,10 +6,15 @@
 
 .activity-rhythm-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
-  gap: 12px;
+  gap: .5rem;
 }
+
+#activity-rhythm-meta { flex: 1 1 11rem; color: var(--fg); }
+#activity-notice { align-self: center; flex-wrap: wrap; max-width: 100%; white-space: normal; }
+.ema-shell[data-view=teacher] #activity-notice, #activity-notice[hidden] { display: none; }
+#activity-notice span:last-child { color: var(--accent); }
 
 .activity-rhythm-grid {
   display: grid;

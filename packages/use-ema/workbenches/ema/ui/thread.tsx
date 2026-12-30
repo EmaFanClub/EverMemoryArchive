@@ -22,12 +22,15 @@ function Body({ text }: { text: string }) {
     className="msg-bubble font-sans text-base leading-relaxed text-fg whitespace-pre-wrap wrap-anywhere" />;
 }
 
-function Receipt({ result, previous }: { result: StudioResult; previous?: boolean }) {
+function Receipt({ result, previous }: { result: StudioResult; previous?: string }) {
   const saved = result.state === "saved";
   return <span className="studio-result" role="status" data-state={result.state}>
     {saved && <GlyphIcon d={ICONS.check} size={16} className="studio-check" />}
     <span>
-      {previous && "上次手动修改 · "}{result.name && result.name + " · "}<strong>{result.text}</strong>
+      {previous && previous + " · "}
+      {result.oldName
+        ? <>已修改名字：<span className="studio-old">{result.oldName}</span> → <strong>{result.name}</strong>{result.after && " · 称呼"}</>
+        : <>{result.name && result.name + " · "}<strong>{result.text}</strong></>}
       {saved && result.before !== undefined && result.after !== undefined &&
         <>：<span className="studio-old">{result.before}</span> → <strong>{result.after}</strong></>}
     </span>
@@ -152,14 +155,14 @@ const Row = memo(function Row({ kind, text, final, turn, link, propose }: Teache
   return <TranscriptNote label={text} className="teacher-event" />;
 });
 
-export function followsTeacher(pane: HTMLElement, first = false): boolean {
+export function followsThread(pane: HTMLElement, first = false): boolean {
   return !document.querySelector("#studio-editor:not([hidden]), #studio-inspector[open]") &&
     (first || pane.scrollHeight - pane.clientHeight - pane.scrollTop < 48);
 }
 
 export function renderThread(rows: readonly TeacherRow[], link?: StudioLink, propose?: StudioPropose, waiting = false): void {
   const pane = document.getElementById("step-teacher")!, thread = document.getElementById("teacher-thread")!;
-  const follow = followsTeacher(pane, !thread.firstChild);
+  const follow = followsThread(pane, !thread.firstChild);
   const target = root ??= createRoot(thread);
   // Rows mutate in place; pass their scalar values so only changed rows render.
   const content: ReactNode[] = [];
@@ -227,7 +230,12 @@ export const renderCompanionThread: StudioView["renderCompanionThread"] = (rows,
   const content = rows.map((row, i) =>
     <Companion key={actor.id + ":" + i + ":" + (row.kind === "incoming" ? row.kind : row.id)} {...row}
       actorId={actor.id} name={actor.name} avatar={avatar} toggleOs={toggleOs} />);
-  draw(target, content, () => renderCompanionThread(rows, actor, toggleOs));
+  draw(target, content, () => {
+    const pane = document.getElementById("use-messages-stream")!;
+    const follow = followsThread(pane);
+    renderCompanionThread(rows, actor, toggleOs);
+    if (follow) pane.scrollTop = pane.scrollHeight;
+  });
 };
 
 // A manual edit belongs to this open desk, not the model transcript or the actor's archive.
@@ -239,7 +247,8 @@ function draw(target: Root, content: ReactNode[], redraw: () => void, waiting = 
   // Insert after keying the real rows. Two edits at one boundary keep their original order.
   for (let i = receipts.length - 1; i >= 0; --i) {
     const { at, result, previous } = receipts[i];
-    content.splice(at, 0, <Receipt key={"edit:" + i} result={result} previous={previous} />);
+    const label = target === companionRoot ? "上次修改" : "上次手动修改";
+    content.splice(at, 0, <Receipt key={"edit:" + i} result={result} previous={previous ? label : undefined} />);
   }
   // The temporary tail has no place in the transcript or in a manual receipt's row count.
   if (waiting) content.push(<Waiting key="waiting" className="teacher-typing" label="等待 Ema 回复">

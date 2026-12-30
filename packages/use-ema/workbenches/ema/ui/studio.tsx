@@ -123,21 +123,27 @@ function Dialogs() {
   </>;
 }
 
-function mountRoster(): StudioView["renderRoster"] {
+function mountRoster(actions: StudioActions): StudioView["renderRoster"] {
   const rail = createRoot(document.getElementById("companion-dropdown-list")!);
   const resume = createRoot(document.getElementById("resume-list")!);
   return (people, choose, openAll) => {
-    const item = ({ id, name, label, current, avatar }: Companion, quick: boolean) =>
-      <Button key={id} className="rail-item" variant="ghost" size={quick ? "sm" : "md"}
-        data-persona-id={quick ? undefined : id} aria-current={quick ? undefined : current}
-        aria-label={quick ? "与" + name + "对话" : undefined} onClick={() => choose(id)}
-        leading={<AgentAvatar id={id} src={avatar?.startsWith("data:image/") ? avatar : undefined}
-          size={quick ? 20 : 24} />}>
-        <span className="truncate">{label}</span>
+    const first = people[0];
+    const portrait = ({ id, avatar }: Companion, size: number) =>
+      <AgentAvatar id={id} src={avatar?.startsWith("data:image/") ? avatar : undefined} size={size} />;
+    const item = (person: Companion, quick: boolean) =>
+      <Button key={person.id} className="rail-item" variant="ghost" size={quick ? "sm" : "md"}
+        data-persona-id={quick ? undefined : person.id} aria-current={quick ? undefined : person.current}
+        aria-label={quick ? "与" + person.name + "对话" : undefined} onClick={() => choose(person.id)}
+        leading={portrait(person, quick ? 20 : 24)}>
+        <span className="truncate">{person.label}</span>
       </Button>;
     flushSync(() => {
       rail.render(people.map(p => item(p, false)));
-      resume.render(<>
+      resume.render(people.length < 2 ?
+        <Button variant="primary" onClick={() => first ? choose(first.id) : actions.open("create")}
+          leading={first ? portrait(first, 20) : <GlyphIcon d={ICONS.userPlus} size={18} />}>
+          <span className="truncate">{first ? "和" + first.label + "聊聊" : "手动创建伙伴"}</span>
+        </Button> : <>
         {people.slice(0, 3).map(p => item(p, true))}
         {people.length > 3 && <Button variant="ghost" size="sm" onClick={e => { e.stopPropagation(); openAll(); }}>全部伙伴</Button>}
       </>);
@@ -181,5 +187,5 @@ export function mountStudio(actions: StudioActions): StudioView {
   });
   // Input sets aria-required only; voice-setup uses native reportValidity().
   document.querySelector<HTMLInputElement>("#voice-service input")!.required = true;
-  return { renderThread, renderCompanionThread, renderReceipt, renderApprovals, renderRoster: mountRoster() };
+  return { renderThread, renderCompanionThread, renderReceipt, renderApprovals, renderRoster: mountRoster(actions) };
 }

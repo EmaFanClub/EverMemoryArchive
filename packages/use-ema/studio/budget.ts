@@ -14,7 +14,6 @@ import {
   toErrorMessage,
 } from "./state.js";
 import { editFetch } from "./changes.js";
-import { describeActivity } from "./companion-settings.js";
 import { editFields, editorSignal, finishEdit } from "./panels.js";
 import type {
   BudgetLedgerEntry,
@@ -22,7 +21,6 @@ import type {
   BudgetSummaryPayload,
 } from "./types.js";
 
-import { hd0Labels } from "../../ema/src/worlds/hd0-actions.js";
 import { allowanceUsd, USD_TO_RMB } from "../src/currency.js";
 
 const CATEGORY_COLORS: Record<string, string> = {
@@ -210,7 +208,7 @@ function updateLiveBarPreview(kind: "essential" | "leisure", capRmb: number): vo
 
 let budgetLoadSeq = 0;
 let budgetSaveSeq = 0;
-let inspectSeq = 0, inspectId = "", activitySeq = 0;
+let inspectSeq = 0, inspectId = "";
 let ledger: BudgetLedgerEntry[] = [];
 
 export function leaveBudget() {
@@ -247,41 +245,6 @@ export function setBudgetLedgerFilter(filter: LedgerFilter): void {
 export function toggleBudgetLedgerExpanded(): void {
   ledgerExpanded = !ledgerExpanded;
   renderLedgerRows(ledger);
-}
-
-export async function loadActivitySummary(): Promise<void> {
-  if (!inspecting("step-routine")) return;
-  const meta = document.getElementById("activity-rhythm-meta");
-  const grid = document.getElementById("activity-rhythm-grid");
-  if (!meta || !grid) return;
-  const id = state.currentId, seq = ++activitySeq;
-  const current = () => seq === activitySeq && state.currentId === id && inspecting("step-routine");
-  meta.textContent = "正在读取作息…";
-  grid.replaceChildren();
-  try {
-    const res = await fetch(apiUrl("world/activity/status?persona=" + encodeURIComponent(id)), { cache: "no-store" });
-    if (!res.ok) throw Error();
-    const data = await res.json();
-    if (!current()) return;
-    const actor = data?.status;
-    if (data?.ok !== true || data.personaId !== id || !actor) throw Error();
-    meta.textContent = describeActivity(actor);
-    if (actor.state !== "online") return;
-    const labels: Record<string, string> = {
-      ready: "待命", deciding: "思考中", deferred: "稍后再看",
-      resting: "休息", reading: "读书", browsing: "浏览资料",
-    };
-    const rows = [
-      ["当前活动", labels[actor.activity] ?? hd0Labels[actor.activity] ?? "—"],
-      ["注意力", labels[actor.attention] ?? "—"],
-      ["常规定时", fmtClock(actor.nextAt * 1000)],
-    ];
-    grid.innerHTML = rows.map(([label, value]) =>
-      `<div class="activity-stat-box"><span class="activity-stat-label">${label}</span><span class="activity-stat-val">${escapeHtml(value)}</span></div>`
-    ).join("");
-  } catch {
-    if (current()) meta.textContent = "作息状态暂不可用";
-  }
 }
 
 export function updateTopbarBudgetPill(summary: BudgetSummaryData | null | undefined): void {

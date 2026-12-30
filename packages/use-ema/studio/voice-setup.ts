@@ -41,7 +41,7 @@ export function openVoiceSetup(): () => void {
         message.textContent = action ? "已移除密钥。" : "请在下方填写 MiniMax API Key，不要发到聊天里。";
         key.hidden = save.hidden = false;
       } else if (service === "linked") {
-        message.textContent = "密钥已保存，未试音。可在「修改 → 调整音色」里选择伙伴的音色。";
+        message.textContent = "密钥已保存，未试音。可在「调整音色」里选择伙伴的音色。";
         remove.hidden = false;
       } else {
         message.textContent = "已有独立语音配置，不能在这里替换。";

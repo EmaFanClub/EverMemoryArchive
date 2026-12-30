@@ -41,19 +41,20 @@
 #companion-dropdown .rail-item[aria-current=true] {
   color:var(--ui-fg-emphasis); background:color-mix(in srgb,var(--ui-fg) 8%,transparent); font-weight:500;
 }
-.ema-shell:has(#companion-trigger.open) :is(#teacher-open,#resume-list) {display:none}
+.ema-shell:has(#companion-trigger.open) :is(#teacher-open,#resume-list:has(.rail-item)) {display:none}
 @media(min-width:860px) {
   .ema-shell:has(#companion-trigger.open) {padding-left:var(--rail-width)}
 }
 @media(width < 860px) {
+  .ema-shell:has(#companion-trigger.open) #resume-list {display:none}
   #companion-trigger.open ~ #rail-backdrop {
     display:block; position:fixed; inset:0; z-index:1; background:var(--ui-overlay-backdrop);
   }
 }
 
 .ema-shell:not(.has-persona[data-view=use]) :is(#teacher-open,#topbar-budget-pill,.studio-view-menu),
-.ema-shell:not([data-view=teacher]) :is(#step-teacher,#teacher-status,#teacher-stop,#teacher-reconnect,#resume-list),
-.ema-shell[data-view=teacher] :is(#use-messages-stream,#ema-stage,#model-picker-wrap),
+.ema-shell:not([data-view=teacher]) :is(#step-teacher,#teacher-status,#teacher-stop,#teacher-reconnect,#teacher-modify,#resume-list),
+.ema-shell[data-view=teacher] :is(#use-messages-stream,#ema-stage,#model-picker-wrap,#companion-modify),
 .ema-shell[data-view=teacher] :is(#teacher-reconnect,#teacher-stop):not([hidden]) ~ #btn-use-send,
 #teacher-status:empty, #teacher-thread:empty, #teacher-approvals:empty, #companion-thread:empty,
 #resume-list:empty {display:none !important}

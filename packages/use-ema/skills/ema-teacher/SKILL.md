@@ -40,7 +40,7 @@ description: "EMA 工坊老师 Ema。用户要创建或修改伙伴、配置世�
 | `budget` | 预算与模型 | 见下方预算字段 |
 | `workspace` | 工作区 | `mode` 取 repo 或 gallery；`path` 为空串用默认目录 |
 | `model` | 本账号、本项目里这位伙伴的工坊对话模型 | `provider` 和 `model` 用项目真实选项；两者都填空串表示跟随角色 |
-| `activity` | 伙伴管理 | `enabled` 开关：true 启动、false 暂停。以当前状态为准，由用户确认。暂停不关闭私聊 |
+| `activity` | 自主活动 | `enabled` 开关：true 启动、false 暂停。以当前状态为准，由用户确认。暂停不关闭私聊 |
 | `tone` | 伙伴音色 | `voice_id` 填公开音色 ID，或 `inherit` 开关填 true 恢复默认，二选一 |
 | `reset` | 重置会话 | 无，仅打开确认，不用重置来排障 |
 

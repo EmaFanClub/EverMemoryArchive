@@ -609,7 +609,7 @@ export function renderInstalledWorldsList() {
       const scope = editScope();
       if (scope?.anchor && sel.value && sel.value !== scope.persona) {
         sel.value = boundPersona(key);
-        return showError("要绑定其他伙伴，请从「修改 → 世界连接」手动操作。");
+        return showError("要绑定其他伙伴，请在该伙伴的「世界连接」里手动操作。");
       }
       void changeWorld("bind", key, sel.value);
     });

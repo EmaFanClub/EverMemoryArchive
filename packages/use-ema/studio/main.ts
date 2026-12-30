@@ -34,10 +34,10 @@ import {
 import { bindTrajectory } from "./trajectory.js";
 import { renderWorldCatalog } from "./worlds.js";
 import { initAvatarCropper } from "./cropper.js";
+import { loadActivitySummary, stopActivityRead } from "./companion-settings.js";
 import {
   bindBudgetEditor,
   loadBudgetSummary,
-  loadActivitySummary,
   setBudgetLedgerFilter,
   toggleBudgetLedgerExpanded,
 } from "./budget.js";
@@ -187,7 +187,12 @@ document.addEventListener("DOMContentLoaded", async () => {
     studioActions.open("spending", state.currentId);
   });
 
-  // World Activity refresh
+  // Both shortcuts lead to the same versioned management form, never a write.
+  document.querySelectorAll("[data-open-activity]").forEach(button => button.addEventListener("click", () => {
+    if (state.step !== "use") return;
+    closeInspector();
+    studioActions.open("activity", state.currentId);
+  }));
   document.getElementById("btn-refresh-activity")?.addEventListener("click", () => {
     void loadActivitySummary();
   });
@@ -219,6 +224,7 @@ document.addEventListener("DOMContentLoaded", async () => {
 
   window.addEventListener("pagehide", () => {
     stopChatRefresh();
+    stopActivityRead();
     cancelPersonaSelection();
     closeInspector();
     closeEditor(undefined, false);
@@ -231,12 +237,17 @@ document.addEventListener("DOMContentLoaded", async () => {
     if (state.step === "use") {
       renderUseChatStream("refresh");
       void loadChatSession();
+      void loadActivitySummary();
     }
   });
   document.addEventListener("visibilitychange", () => {
     if (document.hidden) {
       stopChatRefresh();
+      stopActivityRead();
       stopSpeech();
-    } else void loadChatSession();
+    } else if (state.step === "use") {
+      void loadChatSession();
+      void loadActivitySummary();
+    }
   });
 }, { once: true });

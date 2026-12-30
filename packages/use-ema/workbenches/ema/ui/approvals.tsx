@@ -2,7 +2,7 @@ import { Button, Card, InlineCode, type ApprovalChoice, type ApprovalLabels } fr
 import { useState } from "react";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
-import { followsTeacher } from "./thread.js";
+import { followsThread } from "./thread.js";
 import type { Pending } from "./view.js";
 
 type Decide = (id: string, decision: ApprovalChoice) => Promise<void>;
@@ -42,7 +42,7 @@ function Approval({ item, decide }: { item: Pending; decide: Decide }) {
 
 export function renderApprovals(approvals: readonly Pending[], decide: Decide): void {
   const pane = document.getElementById("step-teacher")!;
-  const follow = followsTeacher(pane);
+  const follow = followsThread(pane);
   const target = root ??= createRoot(document.getElementById("teacher-approvals")!);
   flushSync(() => target.render(approvals.map(item =>
     <Approval key={item.tool_call.tool_call_id} item={item} decide={decide} />)));

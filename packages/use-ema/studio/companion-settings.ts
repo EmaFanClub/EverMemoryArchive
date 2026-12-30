@@ -1,6 +1,7 @@
+import { hd0Labels } from "../../ema/src/worlds/hd0-actions.js";
 import { editFetch } from "./changes.js";
 import { editScope, finishEdit } from "./panels.js";
-import { apiUrl, showError, showToast } from "./state.js";
+import { apiUrl, escapeHtml, fmtClock, inspecting, showError, showToast, state } from "./state.js";
 
 const activity = { online: "正在运行", starting: "正在启动", paused: "已暂停", offline: "当前离线", unmanaged: "尚未启动" };
 const reasons: Record<string, string> = {
@@ -15,10 +16,74 @@ function reason(key?: string) {
   return key && Object.hasOwn(reasons, key) ? reasons[key] : "";
 }
 type Actor = { state: keyof typeof activity; reason?: string };
-export function describeActivity(actor: Actor) {
+function describeActivity(actor: Actor) {
   if (!Object.hasOwn(activity, actor.state)) return "状态未知";
   const detail = reason(actor.reason);
   return activity[actor.state] + (detail ? " · " + detail : "");
+}
+
+function activityLabel(actor: Actor) {
+  return "自主活动" + describeActivity(actor) + (actor.state === "paused" ? "，仍可聊天" : "");
+}
+
+let activityRead: { id: string; controller: AbortController } | undefined;
+export function stopActivityRead() {
+  activityRead?.controller.abort();
+  activityRead = undefined;
+}
+
+function showActivityNotice(actor?: Actor) {
+  const notice = document.getElementById("activity-notice")!;
+  notice.hidden = actor?.state === "online" || actor?.state === "starting";
+  if (!notice.hidden) notice.firstElementChild!.textContent = actor ? activityLabel(actor) : "自主活动状态暂不可用";
+}
+
+// One snapshot for the visible conversation and its optional routine inspector.
+export async function loadActivitySummary() {
+  const id = state.currentId;
+  const notice = document.getElementById("activity-notice");
+  if (state.step !== "use" || !id || !notice || inspecting("companion-activity")) return;
+  const meta = document.getElementById("activity-rhythm-meta")!;
+  const grid = document.getElementById("activity-rhythm-grid")!;
+  if (inspecting("step-routine")) {
+    meta.textContent = "正在读取作息…";
+    grid.replaceChildren();
+  }
+  if (activityRead?.id === id) return;
+  stopActivityRead();
+  notice.hidden = true;
+  const controller = new AbortController(), { signal } = controller;
+  activityRead = { id, controller };
+  try {
+    const res = await fetch(apiUrl("world/activity/status?persona=" + encodeURIComponent(id)), { cache: "no-store", signal });
+    if (!res.ok) throw Error();
+    const data = await res.json();
+    if (signal.aborted) return;
+    const actor = data?.status;
+    if (data?.ok !== true || data.personaId !== id || !actor) throw Error();
+    showActivityNotice(actor);
+    if (!inspecting("step-routine")) return;
+    meta.textContent = activityLabel(actor);
+    if (actor.state !== "online") return;
+    const labels: Record<string, string> = {
+      ready: "待命", deciding: "思考中", deferred: "稍后再看",
+      resting: "休息", reading: "读书", browsing: "浏览资料",
+    };
+    const rows = [
+      ["当前活动", labels[actor.activity] ?? hd0Labels[actor.activity] ?? "—"],
+      ["注意力", labels[actor.attention] ?? "—"],
+      ["常规定时", fmtClock(actor.nextAt * 1000)],
+    ];
+    grid.innerHTML = rows.map(([label, value]) =>
+      `<div class="activity-stat-box"><span class="activity-stat-label">${label}</span><span class="activity-stat-val">${escapeHtml(value)}</span></div>`
+    ).join("");
+  } catch {
+    if (signal.aborted) return;
+    showActivityNotice();
+    if (inspecting("step-routine")) meta.textContent = "作息状态暂不可用";
+  } finally {
+    if (!signal.aborted) activityRead = undefined;
+  }
 }
 
 export function finishCreation(signal: AbortSignal | undefined, data: { actor?: Actor; replayed?: boolean }) {
@@ -28,7 +93,7 @@ export function finishCreation(signal: AbortSignal | undefined, data: { actor?: 
   if (actor && Object.hasOwn(activity, actor.state)) {
     const message = (replayed ? "伙伴已存在，未重复创建。" : "伙伴已创建，") + describeActivity(actor);
     if (actor.state === "offline" || actor.state === "unmanaged") {
-      showError(message + "。请在伙伴的「查看 → 伙伴管理」中重试。");
+      showError(message + "。请在伙伴的「查看 → 自主活动」中重试。");
     } else showToast(message + "。");
   }
   // Re-reading an existing partner does not settle another proposal.
@@ -60,7 +125,7 @@ export function openCompanionSettings(action: "tone" | "activity", id: string, o
     inherit.disabled = !selected;
     input.disabled = inherit.checked || !canSelect;
     submit.disabled = inherit.checked ? !selected : !canSelect || !publicId(value) || selected === value;
-    status.textContent = !canSelect && !inherit.checked ? "选择新音色前，请先在「修改 → 设置语音」中接入 MiniMax。" :
+    status.textContent = !canSelect && !inherit.checked ? "选择新音色前，请先在「设置语音」中接入 MiniMax。" :
       value && !inherit.checked && !publicId(value) ? "请填写公开音色 ID，不要填写密钥或链接。" : "";
   }
 
@@ -68,7 +133,12 @@ export function openCompanionSettings(action: "tone" | "activity", id: string, o
     if (!Object.hasOwn(activity, actor.state)) throw Error();
     revision = version;
     const retry = actor.state === "offline" && actor.reason !== "invalid_binding";
-    current.textContent = describeActivity(actor) + (retry
+    if (origin) {
+      // A versioned management result supersedes an older routine read.
+      stopActivityRead();
+      showActivityNotice(actor);
+    }
+    current.textContent = activityLabel(actor) + (retry
       ? "。自主活动已启用，未暂停。解决问题后可手动重试；Penguin 重启时也会自动重试。" : "");
     const running = actor.state === "online" || actor.state === "starting";
     enabled = typeof draft.enabled === "boolean" ? draft.enabled : !running;

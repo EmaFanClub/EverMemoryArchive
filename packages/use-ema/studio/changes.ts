@@ -39,6 +39,11 @@ export async function readReceipts(sessionId?: string, userId?: string, mode: bo
   return data;
 }
 
+export async function lastStudioEdit(id: string): Promise<StudioResult | undefined> {
+  const data = await records("?personaId=" + encodeURIComponent(id)).catch(() => null);
+  return data?.last;
+}
+
 async function decide(action: "pin" | "cancel", key: ReceiptKey): Promise<Receipt> {
   const { userId, sessionId, turn, target, id, editAction } = key;
   const receipt = (await records("", { action, userId, sessionId, turn, target, id, editAction }))?.receipt;

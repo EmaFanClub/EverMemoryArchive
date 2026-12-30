@@ -5,7 +5,7 @@ import {
 import type { StudioAction, StudioActions } from "./view.js";
 
 export function StudioMenu({ mode, actions }: { mode: "modify" | "view"; actions: StudioActions }) {
-  const view = mode === "view", title = view ? "查看" : "修改";
+  const view = mode === "view";
   const [context, setContext] = useState<ReturnType<StudioActions["context"]>>();
   const [pick, setPick] = useState<{ action: StudioAction; label: string }>();
   const open = !!context;
@@ -36,12 +36,13 @@ export function StudioMenu({ mode, actions }: { mode: "modify" | "view"; actions
     className={view ? "studio-view-menu" : "studio-modify-menu"}
     portal={view ? { direction: "down", align: "right" } : { direction: "up", align: "left" }}
     button={<Button id={view ? "view-trigger" : "modify-trigger"} size="sm" variant="ghost"
-      aria-label={title} aria-haspopup="menu" aria-expanded={open} onClick={() => toggle(!open)}
+      aria-haspopup="menu" aria-expanded={open} onClick={() => toggle(!open)}
       data-prompt={view ? undefined : "我想认识一个喜欢观星、会主动找我聊天的朋友。"}
       leading={<GlyphIcon d={view ? ICONS.eye : ICONS.penLine} size={18} />}>
-      {title}<ChevronDown size={12} />
+      {view ? "查看" : <><span id="teacher-modify">修改</span><span id="companion-modify">伙伴设置</span></>}
+      <ChevronDown size={12} />
     </Button>}>
-    <Menu label={pick ? "选择伙伴" : title} density="sm">
+    <Menu label={pick ? "选择伙伴" : view ? "查看" : current ? "伙伴设置" : "修改"} density="sm">
       {pick ? <>
         <MenuItem label="返回" glyph={ICONS.arrowLeft} trailing={pick.label} onSelect={() => setPick(undefined)} />
         <MenuLabel>选择伙伴</MenuLabel>
@@ -51,7 +52,7 @@ export function StudioMenu({ mode, actions }: { mode: "modify" | "view"; actions
             src={p.avatar?.startsWith("data:image/") ? p.avatar : undefined} />}
           onSelect={() => run(pick.action, p.id)} />)}
       </> : view ? <>
-        {item("activity", "伙伴管理", ICONS.sunrise)}
+        {item("activity", "自主活动", ICONS.sunrise)}
         {item("spending", "今日开销", ICONS.coin)}
         {item("archive", "记忆档案", ICONS.bookOpen)}
         {item("trajectory", "活动足迹", ICONS.history)}
@@ -70,7 +71,7 @@ export function StudioMenu({ mode, actions }: { mode: "modify" | "view"; actions
           <MenuLabel><span className="block truncate">{single ? "伙伴 · " + single.label : "伙伴"}</span></MenuLabel>
           {item("persona", "资料与称呼", ICONS.user)}
           {item("tone", "调整音色", ICONS.microphone)}
-          {!current && item("activity", "伙伴管理", ICONS.sunrise)}
+          {item("activity", "自主活动", ICONS.sunrise)}
           {item("origin", "出场设定", ICONS.bookOpen)}
           {item("memory", "记忆与待办", ICONS.brain)}
           <MenuLabel>连接与使用</MenuLabel>

@@ -4,8 +4,8 @@ import { studioEditActions, type StudioActions, type StudioEditAction } from "..
 import { studioView } from "./view.js";
 import { readPersona, saveProfile } from "./profile.js";
 import { openVoiceSetup } from "./voice-setup.js";
-import { finishCreation, openCompanionSettings } from "./companion-settings.js";
-import { editFetch } from "./changes.js";
+import { finishCreation, loadActivitySummary, openCompanionSettings, stopActivityRead } from "./companion-settings.js";
+import { editFetch, lastStudioEdit } from "./changes.js";
 import { renderModelSelector } from "./models.js";
 import {
   closeEditor, closeInspector, editFields, editScope, editorSignal, finishEdit, inspect, openEditor, type StudioAnchor,
@@ -32,7 +32,7 @@ import { loadTrajectory, resetTrajectory } from "./trajectory.js";
 import { enterArchive, leaveArchive } from "./archive.js";
 import { renderTrainView, resetTrain } from "./train.js";
 import { loadWorldConfig, stopWorldPolling, syncWorldMode } from "./worlds.js";
-import { loadBudgetSummary, refreshCurrentSpending, loadActivitySummary, leaveBudget, syncBudgetMode } from "./budget.js";
+import { loadBudgetSummary, refreshCurrentSpending, leaveBudget, syncBudgetMode } from "./budget.js";
 
 let personaLoadSeq = 0;
 let personaAbortController: AbortController | null = null;
@@ -126,6 +126,7 @@ export function chooseTeacher() {
   leaveStage();
   state.step = "teacher";
   switchComposer(null);
+  stopActivityRead();
   refreshHeader();
   openTeacher();
   renderCompanionDropdown();
@@ -137,17 +138,23 @@ export async function choosePersona(id: string) {
   if (state.step === "use" && id === state.currentId) {
     cancelPersonaSelection();
     void loadChatSession(id);
+    void loadActivitySummary();
     return;
   }
   if (await loadPersona(id) !== personaLoadSeq || state.currentId !== id) return;
   leaveTeacher();
   state.step = "use";
   switchComposer(id);
+  void loadActivitySummary();
   renderModelSelector();
   refreshHeader();
   renderCompanionDropdown();
   renderUseChatStream();
-  if (!state.chatSending) void loadChatSession(id);
+  const selected = state.persona;
+  const chat = !state.chatSending && loadChatSession(id);
+  void Promise.all([lastStudioEdit(id), chat]).then(([last]) => {
+    if (last && state.step === "use" && state.persona === selected) studioView.renderReceipt(last, true);
+  });
   refreshCurrentSpending();
 }
 
@@ -162,6 +169,7 @@ function companions() {
 }
 
 export function renderCompanionDropdown() {
+  if (!state.personasLoaded) return;
   studioView.renderRoster(companions(), choosePersona, toggleCompanionDropdown);
 }
 
@@ -200,7 +208,7 @@ export const studioActions: StudioActions = {
       if (action === "create" || action === "import" || action === "voice") return await openEdit(action);
       if (!id || (state.step === "use" && state.currentId !== id)) return;
       if (action === "activity" && state.step === "use") {
-        return inspect("companion-activity", companionLabel(id) + " · 伙伴管理", () => openCompanionSettings(action, id, "inspector"));
+        return inspect("companion-activity", companionLabel(id) + " · 自主活动", () => openCompanionSettings(action, id, "inspector"));
       }
       const edit = studioEditActions.find(key => key === action);
       if (edit) return await openEdit(edit, id);
@@ -285,7 +293,7 @@ async function openEdit(action: StudioEditAction, id?: string, anchor?: StudioAn
     openEditor(target, node, who + " · " + label, setup);
   // These forms already read and verify their target and revision, without switching companions.
   if (action === "tone" || action === "activity")
-    return edit("companion-" + action, action === "tone" ? "音色" : "伙伴管理", () => openCompanionSettings(action, id));
+    return edit("companion-" + action, action === "tone" ? "音色" : "自主活动", () => openCompanionSettings(action, id));
   if (state.step === "teacher" && (await loadPersona(id, anchor?.signal) !== personaLoadSeq || !teacherActive())) return;
   if (anchor?.signal.aborted || state.currentId !== id) return;
   switch (action) {
@@ -497,17 +505,19 @@ export async function saveOrCreateIdentity() {
   const nameInput = inputById("input-persona-name")!;
   const ownerInput = inputById("input-persona-owner")!;
   const name = nameInput.value.trim();
-  const id = create ? inputById("input-persona-id")!.value.trim() : state.currentId;
   const owner = ownerInput.value.trim();
   const before = { displayName: nameInput.defaultValue, owner: ownerInput.defaultValue };
   if (!name) return showError("请填写「伙伴名字」");
-  if (!id) return showError("请填写「伙伴 ID」");
-  if (!create && scope.persona !== id) return showError("伙伴已切换，请重新核对。");
+  if (!create && (!state.currentId || scope.persona !== state.currentId)) return showError("伙伴已切换，请重新核对。");
   const button = document.getElementById(create ? "btn-identity-to-train" : "btn-save-identity") as HTMLButtonElement;
   if (button.disabled) return;
   button.disabled = true;
   try {
     if (create) {
+      const field = inputById("input-persona-id")!;
+      // Keep the same ID on the card if registration needs a retry.
+      if (!field.value.trim()) field.value = "ema-" + crypto.randomUUID().slice(0, 13);
+      const id = field.value.trim();
       const res = await editFetch(apiUrl("persona/create"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -522,10 +532,11 @@ export async function saveOrCreateIdentity() {
       void fetchPersonasList(undefined, true);
       return finishCreation(signal, data);
     }
-    await saveProfile(id, before, { displayName: name, owner });
+    await saveProfile(state.currentId, before, { displayName: name, owner });
     if (signal.aborted) return;
     void fetchPersonasList(undefined, true);
     refreshHeader();
+    if (name !== before.displayName) renderUseChatStream();
     finishEdit(signal);
   } catch (err) {
     if (!signal.aborted) showError(toErrorMessage(err));

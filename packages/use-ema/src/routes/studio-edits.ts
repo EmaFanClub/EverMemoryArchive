@@ -5,7 +5,7 @@ import type { WorkbenchRequest, WorkbenchResponse } from "../shared.js";
 import { listPersonas, readActorProfile } from "../services/persona-store.js";
 import { classifyStudioChange } from "../services/studio-changes.js";
 import {
-  ackStudioReceipts, listStudioReceipts, pinStudioReceipt, runStudioEdit, StudioReceiptConflict,
+  ackStudioReceipts, lastStudioEdit, listStudioReceipts, pinStudioReceipt, runStudioEdit, StudioReceiptConflict,
   type StudioChange, type StudioPin, type StudioScope,
 } from "../services/studio-receipts.js";
 
@@ -44,10 +44,11 @@ function recipient(cfg: EmaGlobalConfig, pin: StudioPin) {
 export function studioReceipts(req: WorkbenchRequest, cfg: EmaGlobalConfig, scope: StudioScope): WorkbenchResponse {
   try {
     if (req.method === "GET") {
-      const { userId, projectId, sessionId } = req.query ?? {};
+      const { userId, projectId, sessionId, personaId } = req.query ?? {};
       if ((userId !== undefined && userId !== scope.userId) ||
           (projectId !== undefined && projectId !== scope.projectId)) return denied();
       if (sessionId && !id(sessionId)) return invalid();
+      if (personaId !== undefined) return id(personaId) ? { body: { last: lastStudioEdit(cfg, scope, personaId) } } : invalid();
       return { body: listStudioReceipts(cfg, scope, sessionId, req.query?.brief === "1" ? "brief" : req.query?.recent === "1") };
     }
     if (req.method !== "POST") return error(405, "GET or POST required.");
@@ -118,11 +119,13 @@ export async function studioEdit(
         }
         if (typeof name === "string" && name.length <= 128) change.name = name;
       }
-      if (pin && req.path === "/persona/profile" && typeof input.owner === "string") {
+      if (req.path === "/persona/profile") {
         // updatePersonaProfile compared expected with the actual old profile before writing.
-        const before = (input.expected as { owner?: string } | undefined)?.owner;
+        const { owner: before, displayName: oldName } = input.expected as { owner?: string; displayName?: string };
         const after = output.persona?.profile?.owner;
-        if (before && after && before !== after && before.length <= 128 && after.length <= 128)
+        if (input.displayName && oldName && change.name && oldName !== change.name && oldName.length <= 128)
+          change.oldName = oldName;
+        if (input.owner && before && after && before !== after && before.length <= 128 && after.length <= 128)
           Object.assign(change, { before, after });
       }
       return { result, change };

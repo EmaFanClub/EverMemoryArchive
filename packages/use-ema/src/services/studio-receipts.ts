@@ -6,15 +6,16 @@ import type { EmaGlobalConfig } from "@prism-shadow/EverMemoryArchive";
 
 export type StudioScope = { projectId: string; userId: string };
 export type StudioPin = { sessionId: string; turn: string; target: string; id: string; editAction: string; name?: string };
+type ProfileChanges = { oldName?: string; before?: string; after?: string };
 export type StudioReceipt = {
   turn: string; target: string; id: string; name: string; editAction: string; seq?: number;
-  result?: { state: "saved" | "cancelled"; text: string; before?: string; after?: string };
+  result?: { state: "saved" | "cancelled"; text: string } & ProfileChanges;
 };
 export type StudioEdit = {
   id: string; requestId: string; editAction: string; fingerprint: string;
   sessionId?: string; proposal?: StudioPin;
 };
-export type StudioChange = { summary: string; name?: string; id?: string; before?: string; after?: string };
+export type StudioChange = { summary: string; name?: string; id?: string } & ProfileChanges;
 export class StudioReceiptConflict extends Error {}
 
 const digest = (...parts: string[]) => createHash("sha256").update(JSON.stringify(parts)).digest("hex");
@@ -117,20 +118,36 @@ export async function runStudioEdit<T>(
     receipt.seq = Number(db.prepare("SELECT COALESCE(MAX(seq),0)+1 AS n FROM studio_edits WHERE space=?").get(space)!.n);
     receipt.id = change.id ?? receipt.id;
     receipt.name = change.name ?? receipt.name;
-    receipt.result = { state: "saved", text: change.summary, before: change.before, after: change.after };
+    receipt.result = { state: "saved", text: change.summary, before: change.before, after: change.after, oldName: change.oldName };
     if (db.prepare("UPDATE studio_edits SET seq=?,data=? WHERE space=? AND request=? AND seq IS NULL")
       .run(receipt.seq, JSON.stringify(receipt), space, request).changes !== 1) return conflict();
     return { result, receipt, replayed: false };
   });
 }
 
-export function listStudioReceipts(cfg: EmaGlobalConfig, scope: StudioScope, sessionId = "", mode: boolean | "brief" = false) {
+function readLedger<T>(cfg: EmaGlobalConfig, scope: StudioScope, read: (db: DatabaseSync, space: string) => T) {
   const { file, space } = studioPartition(cfg, scope);
-  const empty = { receipts: [] as StudioReceipt[], count: 0, through: 0, summary: "" };
-  if (!existsSync(file)) return empty;
+  if (!existsSync(file)) return;
   const db = new DatabaseSync(file, { readOnly: true, timeout: 2000 });
   try {
-    if (!db.prepare("SELECT 1 FROM sqlite_schema WHERE name='studio_edits'").get()) return empty;
+    if (!db.prepare("SELECT 1 FROM sqlite_schema WHERE name='studio_edits'").get()) return;
+    return read(db, space);
+  } finally { db.close(); }
+}
+
+// Show only the confirmed outcome, never the Teacher turn or its proposed values.
+export function lastStudioEdit(cfg: EmaGlobalConfig, scope: StudioScope, personaId: string) {
+  return readLedger(cfg, scope, (db, space) => {
+    const last = db.prepare(`SELECT data FROM studio_edits WHERE space=? AND seq IS NOT NULL
+      AND json_extract(data,'$.id')=? ORDER BY seq DESC LIMIT 1`).get(space, personaId);
+    if (!last) return;
+    const { name, result } = JSON.parse(String(last.data)) as StudioReceipt;
+    return { ...result, name };
+  });
+}
+
+export function listStudioReceipts(cfg: EmaGlobalConfig, scope: StudioScope, sessionId = "", mode: boolean | "brief" = false) {
+  return readLedger(cfg, scope, (db, space) => {
     db.exec("BEGIN");
     const receipts: StudioReceipt[] = sessionId && mode !== "brief" ? db.prepare(`SELECT data FROM studio_edits
       WHERE space=? AND session=? AND binding<>'' ORDER BY rowid`).all(space, sessionId).map(row => JSON.parse(String(row.data))) : [];
@@ -158,7 +175,7 @@ export function listStudioReceipts(cfg: EmaGlobalConfig, scope: StudioScope, ses
       : changes.join("；");
     const summary = count ? `共 ${count} 次${latest}：` + detail : "";
     return { receipts, count, summary, through };
-  } finally { db.close(); }
+  }) ?? { receipts: [] as StudioReceipt[], count: 0, through: 0, summary: "" };
 }
 
 export function ackStudioReceipts(cfg: EmaGlobalConfig, scope: StudioScope, through: number, sessionId = "") {

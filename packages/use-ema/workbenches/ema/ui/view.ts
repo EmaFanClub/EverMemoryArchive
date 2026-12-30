@@ -23,7 +23,7 @@ export type TeacherRow = {
 export type StudioTarget = { page: "create" | "voice" } | { page: "budget" | "persona"; id: string };
 export type StudioFields = Readonly<Record<string, string | number | boolean>>;
 export type StudioEdit = { action: StudioEditAction; persona?: string; fields: StudioFields };
-export type StudioResult = { state: "saved" | "cancelled"; text: string; name?: string; before?: string; after?: string };
+export type StudioResult = { state: "saved" | "cancelled"; text: string; name?: string; oldName?: string; before?: string; after?: string };
 export type StudioSettled = (result?: StudioResult, error?: string) => void;
 export type StudioProposal = {
   key: string;
