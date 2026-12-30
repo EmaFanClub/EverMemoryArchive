@@ -81,10 +81,16 @@ const labels: Record<string, string> = {
   act: "选择现场行动",
   recall: "回忆经历",
 };
-const outputs: Record<TrailEvent["result"], string> = {
+type HistoricalResult = "superseded" | "cancelled" | "pending" | "fired" | "expired";
+const outputs: Record<TrailEvent["result"] | HistoricalResult, string> = {
   posted: "有发出记录",
   quiet: "未见发出记录",
   failed: "本次中断",
+  superseded: "因新消息让位",
+  cancelled: "已取消",
+  pending: "还在等待",
+  fired: "安排已触发",
+  expired: "已过期",
   recorded: "有记录",
 };
 function group(e: TrailEvent) {

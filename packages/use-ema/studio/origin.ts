@@ -100,7 +100,7 @@ export async function loadOrigin() {
  <h3>设定预览</h3>
  ${sketch}
  <div id="ot-preview" aria-live="polite"></div>
- <small>口味不会过滤书架上的内容。读什么，由「${esc(name)}」自己决定。</small>
+ <small>你可以为「${esc(name)}」填写想多留意或通常略过的主题。</small>
  </section></div>
  <footer class="ot-foot"><div><b id="ot-draft"></b><small>保留原有记忆和关系，不发送消息。</small></div>
  <div><button type="button" data-reset>还原</button><button type="button" data-apply class="ot-primary">核对并应用</button></div></footer>

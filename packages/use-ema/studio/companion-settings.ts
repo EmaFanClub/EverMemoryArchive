@@ -1,4 +1,5 @@
 import { hd0Labels } from "../../ema/src/worlds/hd0-actions.js";
+import type { ActorStatus as Actor } from "../src/services/actor-host.js";
 import { editFetch } from "./changes.js";
 import { editScope, finishEdit } from "./panels.js";
 import { CURRENT_MACHINE_ID, apiUrl, escapeHtml, fmtClock, inspecting, showError, showToast, state } from "./state.js";
@@ -15,7 +16,6 @@ const reasons: Record<string, string> = {
 function reason(key?: string) {
   return key && Object.hasOwn(reasons, key) ? reasons[key] : "";
 }
-type Actor = { state: keyof typeof activity; reason?: string };
 function describeActivity(actor: Actor) {
   if (!Object.hasOwn(activity, actor.state)) return "状态未知";
   const detail = reason(actor.reason);
@@ -57,10 +57,10 @@ export async function loadActivitySummary() {
   try {
     const res = await fetch(apiUrl("world/activity/status?persona=" + encodeURIComponent(id)), { cache: "no-store", signal });
     if (!res.ok) throw Error();
-    const data = await res.json();
+    const { ok, personaId, status }: { ok: boolean; personaId: string; status?: Actor | { actor?: Actor } } = await res.json();
     if (signal.aborted) return;
-    const actor = data?.status;
-    if (data?.ok !== true || data.personaId !== id || !actor) throw Error();
+    const actor = status && ("state" in status ? status : status.actor);
+    if (ok !== true || personaId !== id || !actor || !Object.hasOwn(activity, actor.state)) throw Error();
     showActivityNotice(actor);
     if (!inspecting("step-routine")) return;
     meta.textContent = activityLabel(actor);
@@ -70,9 +70,9 @@ export async function loadActivitySummary() {
       resting: "休息", reading: "读书", browsing: "浏览资料",
     };
     const rows = [
-      ["当前活动", labels[actor.activity] ?? hd0Labels[actor.activity] ?? "—"],
-      ["注意力", labels[actor.attention] ?? "—"],
-      ["常规定时", fmtClock(actor.nextAt * 1000)],
+      ["当前活动", labels[actor.activity ?? ""] ?? hd0Labels[actor.activity ?? ""] ?? "—"],
+      ["注意力", labels[actor.attention ?? ""] ?? "—"],
+      ["常规定时", fmtClock((actor.nextAt ?? 0) * 1000)],
     ];
     grid.innerHTML = rows.map(([label, value]) =>
       `<div class="activity-stat-box"><span class="activity-stat-label">${label}</span><span class="activity-stat-val">${escapeHtml(value)}</span></div>`
