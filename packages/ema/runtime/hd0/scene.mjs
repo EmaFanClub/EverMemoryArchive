@@ -97,7 +97,11 @@ export class Scene {
         this.activity="resting";
         this.notice="上次的章节暂时打不开，保留原书签";
       }
-    } else r.mount(r.origin,null,saved.edition===r.origin.edition ? resume : undefined);
+    } else {
+      const same=saved.edition===r.origin.edition;
+      if (!same && saved.edition && r.origin.empty) throw Error("room edition mismatch");
+      r.mount(r.origin,null,same ? resume : undefined);
+    }
     if (!this.lost && saved.edition===r.book.edition) {
       if (resume!==point && resume.at!==r.cursor.a) throw Error("invalid bookmark");
       r.restoreClock(point);

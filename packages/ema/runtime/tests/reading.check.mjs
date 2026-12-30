@@ -46,6 +46,9 @@ test("legacy scalar offsets, private page text and exact resume", async () => {
   const old = {[book.edition]:{at:617,n:3,row:0,ts:1797696200000000000}};
   save(file,old);
   delete checkpoint.bookmarks;
+  // A missing installed shelf must not replace the reader's edition with
+  // the empty book used for new homes, even if the catalog key is gone.
+  await assert.rejects(Scene.open(dir,now,structuredClone(checkpoint)),/room edition mismatch/);
   const restored = await reopen(checkpoint);
   assert.deepEqual([restored.r.spread,restored.r.cursor.number,restored.r.cursor.row],[2,3,0]);
   assert.equal((await reopen(checkpoint,fixtureBook(text+"改"))).r.cursor.a,0);

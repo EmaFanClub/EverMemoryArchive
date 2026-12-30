@@ -47,6 +47,7 @@ export class ActorRuntime {
       l=new ActorRuntime(home,now,options,lease);
       l.library=installedLibrary(home,saved,options.binding?.persona);
       const course=legacy && options.scope && saved?.course?.scope===options.scope ? saved.course : null;
+      if (legacy && saved?.departed && !Object.hasOwn(saved,"awaySince")) saved.awaySince=saved.departed;
       if (saved) l.restore(saved,now);
       l.scene=await options.openScene(home,worldCheckpoint(saved),frame=>{
         if (!l.live()) return;
