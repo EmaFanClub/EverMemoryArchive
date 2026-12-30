@@ -3,7 +3,7 @@ import { hd0Labels } from "../../../../packages/ema/src/worlds/hd0-actions.ts";
 import { bookConflict } from "../../../../packages/ema/src/worlds/hd0-view.ts";
 import {residentDevice} from "../scene/household-state.mjs";
 import {createFrameRuntime} from "./frame-runtime.mjs";
-import {contactView, observeResident} from './page.ts';
+import {contactView} from './page.ts';
 import {createTrace} from './room-log.mjs';
 import {mountWatch} from './room-watch.mjs';
 import { describe } from './resident-feed.mjs';
@@ -17,7 +17,7 @@ export function together(api, toast, current, onRemark, entry={}, boundary=creat
   $("#restart").textContent="回到实况";
   $("#mark").hidden=$("#privacy").hidden=true;
   const apiName=Symbol.for('HD0.shared.books');
-  let latest=null, pending=false, confirmed=-1, merged;
+  let latest, summary=describe(), pending=false, confirmed=-1, merged;
   const history=before=>api('trajectory',{op:'page',before});
   history.review=days=>api('trajectory',{op:'review',days});
   if(document.documentElement?.hasAttribute?.("data-life-link"))
@@ -25,6 +25,7 @@ export function together(api, toast, current, onRemark, entry={}, boundary=creat
   const trace=createTrace(), draw=mountWatch(trace,current,toast,history,synced);
   function observe(f) {
     latest=f;
+    summary=describe(f);
     merged=undefined;
     const {s,ai}=current();
     // Input can occur before the next paint. Apply a new public fact now,
@@ -34,13 +35,6 @@ export function together(api, toast, current, onRemark, entry={}, boundary=creat
   }
   const contact=contactView({...entry,current,toast,remark:onRemark,observe,
     synced:s=>synced(s)&&!entry.outdated?.()});
-  const feed=contact?.feed??observeResident({...entry,observe});
-  if(!contact){
-    $("#call").hidden=true;
-    $("#room")?.setAttribute?.("aria-label","HD0 房间，WASD 移动");
-    for(const node of [$("#rwContact"),$("#tiContact")])if(node)node.textContent="仅观察";
-    feed.start();
-  }
   function merge(s,ai) {
     if(merged===s.house)return;
     // A display-only pose carries neither a device nor an object grant.
@@ -72,8 +66,8 @@ export function together(api, toast, current, onRemark, entry={}, boundary=creat
       live&&planning?"房间已同步 · "+planning:
       live?(h.pair?(h.pair.phase==="joining"?(h.pair.kind==="tea"?"准备茶水":"正在靠近"):
       ({read:"一起看书",tea:"一起喝茶",listen:"一起听歌",sit:"坐在一起"})[h.pair.kind]) :
-      latest.home.active?describe(latest).title:residentLabel+"在家"+(writable(s)?" · 书位互通":"")):
-      latest?.habitat&&!latest.home?"仅观察 · "+(planning||describe(latest).title):
+      latest.home.active?summary.title:residentLabel+"在家"+(writable(s)?" · 书位互通":"")):
+      latest?.habitat&&!latest.home?"仅观察 · "+(planning||summary.title):
       planning?planning+' · C 查详情':
       latest?.status==='connecting'?'正在同步房间':
       latest?.status==='offline'?'独处服务未连接 · C 查详情':latest?.status==='stale'?'近况暂不可用 · C 查详情':'正在同步房间';
@@ -82,10 +76,10 @@ export function together(api, toast, current, onRemark, entry={}, boundary=creat
       residentLabel+" · "+(device.via==="computer"?"电脑":"手机")+" QQ · "+
         ({opening:"打开中",active:"使用中",posted:"已发送"})[device.phase]:label);
     if(el.textContent!==caption)el.textContent=caption;
-    el.title=live?describe(latest).title+'。双人动作只在本机演示。':label;
+    const title=live?summary.title+'。双人动作只在本机演示。':label;
+    if(el.title!==title)el.title=title;
   }
   function frame(){
-    if(!contact)return;
     contact.frame();
     const {s}=current(), h=s?.house, arrival=h?.arrival;
     if(!arrival)return;
@@ -100,7 +94,7 @@ export function together(api, toast, current, onRemark, entry={}, boundary=creat
   // Only moving a book requires the separate, complete library projection.
   let usingHouse=false;
   function useHouse(packet) {
-    const {s,ai}=current(), stream=contact?.stream;
+    const {s,ai}=current(), stream=contact.stream;
     if (!stream || !s?.house?.objectsGranted) return toast("实况已变化 · 请重新选择");
     contact.enter();
     const physical=["meal","drink","clear","brew","cook","refill"].includes(packet.skill);
@@ -167,19 +161,18 @@ export function together(api, toast, current, onRemark, entry={}, boundary=creat
     finally{pending=false;}
   }
   function info(){
-    const live=describe(latest);
     const local=current().s?.house?.local;
-    const context=local?"C → 回到实况可看她的动作":contact?
-      document.documentElement.hasAttribute("data-visit")?"按 C 查看来访设置":"按 C 查看房间连接":"按 C 查看诊断";
+    const context=local?"C → 回到实况可看她的动作":
+      document.documentElement.hasAttribute("data-visit")?"按 C 查看来访设置":"按 C 查看房间连接";
     const detail=trace.facts(current().s);
-    toast([detail.health||live.title,detail.schedule||live.stamp,context].join(' · '),5200);
+    toast([detail.health||summary.title,detail.schedule||summary.stamp,context].join(' · '),5200);
   }
   function synced(s){
     const h=s?.house, habitat=latest?.habitat;
     return !!h && !!latest?.home && !!habitat && !h.local && !s.rehearsal &&
       h.revision===habitat.revision && h.layout===habitat.layout && h.dwelling?.rev===latest.home.rev;
   }
-  const writable=s=>!!contact?.stream&&!entry.outdated?.()&&synced(s)&&
+  const writable=s=>!!contact.stream&&!entry.outdated?.()&&synced(s)&&
     Number.isSafeInteger(latest.habitat.layout)&&latest.habitat.layout>=confirmed&&latest.habitat.spines>0;
   globalThis[apiName]=Object.assign(place,{writable});
   function restore(previous,next){
@@ -187,5 +180,5 @@ export function together(api, toast, current, onRemark, entry={}, boundary=creat
     if(!latest?.home||!ai.mergeHome(next,latest,ai.residentPose)) return false;
     return ai.carryReader?.(previous,next)===true;
   }
-  return {tick,frame,info,contact,synced,writable,restore,retry:feed.retry,useHouse:contact?useHouse:undefined};
+  return {tick,frame,info,contact,synced,writable,restore,retry:contact.retry,useHouse};
 }

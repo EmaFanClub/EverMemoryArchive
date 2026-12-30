@@ -9,8 +9,8 @@ export function openFeed(options: {
   connected(): void
   disconnected(reason: string): void
   observe(snapshot: unknown): void
-  receive(frame: unknown): void
-  replaced(): void
+  receive?(frame: unknown): void
+  replaced?(): void
   fetch?: typeof fetch
 }) {
   const request = options.fetch ?? fetch
@@ -36,7 +36,7 @@ export function openFeed(options: {
   function replace() {
     if (!stream) return
     stream = null
-    if (!closing) options.replaced()
+    if (!closing) options.replaced?.()
   }
   function receive(line: string) {
     if (closing) return
@@ -50,7 +50,7 @@ export function openFeed(options: {
       options.connected()
     } else if ('public' in message) options.observe(message.public)
     else if ('replaced' in message && message.replaced === true) replace()
-    else if (stream && 'frame' in message) options.receive(message.frame)
+    else if (stream && 'frame' in message) options.receive?.(message.frame)
   }
 
   async function listen() {

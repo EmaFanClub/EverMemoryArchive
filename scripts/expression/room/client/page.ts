@@ -44,20 +44,17 @@ const enabled = (name: string) => document.documentElement.hasAttribute("data-" 
 // Replacement ends private interaction, not the public view. Only an
 // explicit reconnect can replace a still-open read-only connection.
 type Events = Pick<Parameters<typeof openFeed>[0], "connected" | "disconnected" | "receive" | "replaced">;
-export function observeResident({ client, observe }: Pick<Page, "client" | "observe">, events?: Events) {
+export function observeResident({ client, observe }: Pick<Page, "client" | "observe">, events: Events) {
   let link: ReturnType<typeof openFeed> | undefined;
   let watching = false;
   function open() {
     if (!watching || document.hidden || link) return;
     observe({ status: "connecting" });
     link = openFeed({
-      client, url: "encounter", observe,
-      connected() { events?.connected(); },
-      receive(frame) { events?.receive(frame); },
-      replaced() { events?.replaced(); },
+      client, url: "encounter", observe, ...events,
       disconnected(reason) {
         link = undefined;
-        events?.disconnected(reason);
+        events.disconnected(reason);
         observe({ status: "offline" });
       },
     });
@@ -66,7 +63,7 @@ export function observeResident({ client, observe }: Pick<Page, "client" | "obse
     if (!link) return;
     void link.close();
     link = undefined;
-    events?.disconnected("closed");
+    events.disconnected("closed");
     observe({ status: "off" });
   }
   function start() { watching = true; open(); }
@@ -77,6 +74,7 @@ export function observeResident({ client, observe }: Pick<Page, "client" | "obse
   document.addEventListener("visibilitychange", () => document.hidden ? close() : open());
   return {
     start, stop,
+    get watching() { return watching; },
     retry() { if (link?.stream === null) close(); start(); },
     restart() { close(); start(); },
     get stream() { return link?.stream; },
@@ -102,7 +100,6 @@ function proximity({ p, a, places }: Scene): Near {
 }
 
 export function contactView(ui: Page) {
-  if (!enabled("together")) return null;
   const studio = enabled("studio-chat");
   const prefs = { studio, visit: studio && enabled("visit"), share: studio, chat: true, actions: true, busy: false };
   const page = createRoomPage();
@@ -302,7 +299,7 @@ export function contactView(ui: Page) {
   feed.start();
 
   return {
-    feed, frame, rendered, sample, enter, call, reset: feed.restart,
+    frame, rendered, sample, enter, call, retry: feed.retry, reset: feed.restart,
     get near() { return last?.share && online() ? last.near : null; },
     get sharing() { return prefs.share; },
     get stream() { return online() ? feed.stream : undefined; },

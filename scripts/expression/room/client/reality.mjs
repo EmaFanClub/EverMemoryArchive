@@ -58,6 +58,7 @@ export function roomFeed(api, changed, now = () => performance.now()) {
       sync();
     },
     suspend() {
+      active = false;
       generation++;
       pending = false;
       queued = null;

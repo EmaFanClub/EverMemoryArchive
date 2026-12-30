@@ -1,15 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { setImmediate as flush } from "node:timers/promises";
 import { speaker, conversation } from "../client/duplex.mjs";
 import { voiceBridge } from "../server/voice.mjs";
 import { studioBridge } from "../server/studio.mjs";
-const flush = () => new Promise(r => setImmediate(r));
-function gate() {
-  let release;
-  const promise = new Promise(r => { release = r; });
-  return { promise, release };
-}
 const packet = () => ({ id: randomUUID(), client: randomUUID(), confirm: true });
 test("neither a draft nor another client can select or replay a paid Studio bubble", async () => {
   const calls = [], x = packet();
@@ -68,7 +63,7 @@ function chat(send) {
   return { machine, calls, seen, heard, errors };
 }
 test("burst is one follow-up; preserve both answers, voice only the latest", async () => {
-  const g = gate();
+  const g = Promise.withResolvers();
   const { machine, calls, seen, heard } = chat(async (w, id) => {
     await g.promise; return { ok: true, id, say: "答" + w, voice: true };
   });
@@ -77,7 +72,7 @@ test("burst is one follow-up; preserve both answers, voice only the latest", asy
   machine.submit("丙");
   assert(!machine.submit("丁".repeat(478)));
   assert.deepEqual(calls, ["甲"]);
-  g.release(); await flush();
+  g.resolve(); await flush();
   assert.deepEqual(calls, ["甲", "乙\n丙"]);
   assert.deepEqual(seen, ["答甲", "答乙\n丙"]);
   assert.deepEqual(heard, ["答乙\n丙"]);
@@ -98,7 +93,7 @@ function sound() {
   const stub = () => ({ disconnect() {}, connect() {} });
   const ctx = {
     currentTime: 0, state: "running", resume: async () => {},
-    decodeAudioData: () => { const g = gate(); decodes.push(g); return g.promise; },
+    decodeAudioData: () => { const g = Promise.withResolvers(); decodes.push(g); return g.promise; },
     createGain: () => ({ ...stub(), gain: { cancelAndHoldAtTime() {},
       linearRampToValueAtTime(v,t) { ramps.push([v,t]); } } }),
     createAnalyser: () => ({ ...stub(), getFloatTimeDomainData(a) { a.fill(0.12); } }),
@@ -106,7 +101,7 @@ function sound() {
   };
   const device = speaker({ visible: () => true, context: () => ctx, clock: () => 3,
     update: e => events.push(e), fetchAudio: (id, signal) => {
-      const g = gate(); loads.push({ ...g, signal }); return g.promise;
+      const g = Promise.withResolvers(); loads.push({ ...g, signal }); return g.promise;
     } });
   return { device, loads, decodes, nodes, events, ramps };
 }
@@ -120,12 +115,12 @@ test("off by default, enabling does not replay; late network and decode never st
   const first = device.play(line);
   device.stop();
   assert(loads[0].signal.aborted);
-  loads[0].release(); await first;
+  loads[0].resolve(); await first;
   assert.equal(decodes.length, 0);
   const second = device.play(line);
-  loads[1].release(); await flush();
+  loads[1].resolve(); await flush();
   await device.toggle();
-  decodes[0].release(); await second;
+  decodes[0].resolve(); await second;
   assert.equal(nodes.length, 0);
   assert(!device.busy && !device.enabled);
 });
@@ -134,7 +129,7 @@ test("typing ducks, send fades, stale onended cannot cut the next line, mouth fo
   await device.toggle();
   async function speak(i) {
     const job = device.play({ id: "turn" + i, voice: true });
-    loads[i].release(); await flush(); decodes[i].release(); await job;
+    loads[i].resolve(); await flush(); decodes[i].resolve(); await job;
   }
   await speak(0);
   assert(device.mouth() > 0);

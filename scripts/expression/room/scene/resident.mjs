@@ -29,7 +29,7 @@ function settle(s,d){
   const {place,key,slot,socket,yaw,h,b,activity}=d;
   const pos=socket?.pos??walks[key].p[1];
   const seat=socket?key:"";
-  s.here=place;s.resident=activity;s.residentRev=h?.revision;s.residentLayout=h?.layout;
+  s.here=place;s.resident=activity;s.residentRev=h?.revision;
   s.places.active=-1;
   Object.assign(s.places.roles[1],{seat,want:seat,site:seat,slot,down:socket?1:0,
     phase:"idle",time:0,path:[],pivot:0,turn:0,pace:0});
