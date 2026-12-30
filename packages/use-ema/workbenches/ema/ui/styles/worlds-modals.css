@@ -419,6 +419,14 @@
   transform: translateY(0);
 }
 
+.ema-shell:has(#btn-use-retry) .toast-error {
+  top: 5rem;
+  bottom: auto;
+  box-sizing: border-box;
+  max-width: calc(100% - 40px);
+  overflow-wrap: anywhere;
+}
+
 .persona-cards-section {
   display: flex;
   flex-direction: column;

@@ -4,15 +4,25 @@
 
 ## 升级工坊
 
-**从 0.1.2 升级时，更新插件库后还要把新版应用到默认 Agent。** 升级前先看[旧会话与回执](migration.md#旧会话与回执)，停止共用存档的旧进程。`use-ema` 与已安装的 World 适配器要一起更新。
+**EMA Studio 和 EMA 房间各有一个插件包。** Penguin 应用中心按机器、Agent 和工作台列出入口。管理员可能同时看到本机和远端的两组图标，远端图标下方标有机器名。每个入口对应一个工作台，不是一份角色存档。
 
-管理员在 Penguin 桌面端打开「插件市场 → 导入插件 → 链接」，粘贴[安装说明](../../packages/use-ema/README.md)里的 HTTPS 地址并安装。这一路径需要宿主能联网并找到 npm，不是把下载的 `.tgz` 作为 ZIP 上传。进入插件详情，在默认项目的默认 Agent 上点「更新」；尚未安装则选「安装到 Agent」。如提示重启，重启后从原来的 **EMA Studio** 入口进入。
+| 入口 | 插件包与职责 | v0.2.0 发布包里的工作台 | 本仓源码工作台 |
+| --- | --- | --- | --- |
+| EMA 伴侣工坊（Studio） | [`@penguinharness/use-ema`](../../packages/use-ema/src/index.ts#L230) 提供 `ema`，用于创建、管理和私聊 | `2026.12.28.7` | [Studio 2026.12.30.2](../../packages/use-ema/workbenches/ema/package.json#L6) |
+| EMA 房间（Room） | [`@penguinharness/ema-world-room`](../../packages/ema-world-room/src/index.ts#L48) 提供 `room`，用于逛场景和访问伙伴住所 | `2026.12.20.22` | [Room 2026.12.30.2](../../packages/ema-world-room/workbenches/room/package.json#L6) |
 
-默认 Agent 应同时列出[工作台和两项技能](../../packages/use-ema/ifaces.json#L396)：`ema`、`ema-world` 和 `ema-teacher`。只更新插件库，Agent 仍可能使用旧界面。工坊会在给 Ema 发消息时[检查技能和管理命令](../../packages/use-ema/studio/teacher-session.ts#L75)。
+从 0.1.2 升级前，先看[旧会话与回执](migration.md#旧会话与回执)，停止共用存档的旧进程。`use-ema` 与已安装的 World 适配器要一起更新。
 
-**[跨机私聊](boot.md#工坊里的对话)更新本机的 [Studio](../../packages/use-ema/workbenches/ema/package.json#L6)，[去伙伴家](boot.md#打开与关闭房间)还要更新本机的 [EMA 房间](../../packages/ema-world-room/workbenches/room/package.json#L6)。** 这是源码版的能力。核对实际加载的工作台版本（`penguin.version`，本版均为 `2026.12.30.2`），不要只看外层插件号。
+**先装入插件库，再启用工作台。** Penguin 插件索引中的两个 `0.2.0` 条目分别指向 EMA 的 [GitHub Release 归档](../../scripts/release.mjs#L222)。也可按[安装说明](../../packages/use-ema/README.md)在「插件市场 → 导入插件 → 链接」粘贴对应的 HTTPS 地址。链接安装需要宿主联网并找到 npm，不能把 `.tgz` 当 ZIP 上传。
 
-Penguin 需提供[项目机器目录](../../packages/use-ema/studio/remote-personas.ts#L16)、授权代理、应用导航和本版插件装配所需的 [`listToolCalls`](../../packages/use-ema/src/index.ts#L67) 等接口。先在默认项目中连接伙伴所在机器。若原机已有提供名单和私聊的 EMA 服务，无须为此更新原机工作台或迁移角色。
+1. **插件库**保存供宿主加载的程序包。标准安装位置是 Penguin 数据根下的 `plugins/node_modules/@penguinharness/`，两个包各有自己的目录。
+2. **Agent** 持有实际启用的工作台。在插件详情点[「安装到 Agent」](../../e2e/use-ema.e2e.test.ts#L130)或「更新」。默认项目、默认 Agent 的工作台在 `projects/default_project/agents/default_agent/agent_state/workbenches/` 下的 `ema/` 和 `room/`。
+
+只更新插件库，Agent 可能仍用旧界面。按提示重启后，核对各工作台的 `penguin.version`。Studio 还带有[两项技能](../../packages/use-ema/ifaces.json#L396) `ema-world` 和 `ema-teacher`，给 Ema 发消息时会[核对技能和管理命令](../../packages/use-ema/studio/teacher-session.ts#L75)。
+
+**角色、对话和世界进度留在伙伴所在机器的 [EMA 数据目录](storage.md#根目录与归属)。** 本机打开[配对住所](boot.md#打开与关闭房间)时沿用设备的房间与外观配置。配有 Snow 时，Snow 是来访的「我」。
+
+**[跨机私聊](boot.md#工坊里的对话)需要本机源码版 Studio，[去伙伴家](boot.md#打开与关闭房间)还需要本机源码版 Room。** Penguin 需提供[项目机器目录](../../packages/use-ema/studio/remote-personas.ts#L16)、授权代理、应用导航和本版插件装配所需的 [`listToolCalls`](../../packages/use-ema/src/index.ts#L67) 等接口。先在默认项目中连接伙伴所在机器。若原机已有提供名单和私聊的 EMA 服务，无须为此更新原机工作台或迁移角色。
 
 **离线验收用同一份临时存档加载两次插件。** [首次创建](../../e2e/use-ema.install.mjs#L110)时暂停自主活动。重新加载后重交创建请求，普通用户被拒，管理员[取回原结果](../../e2e/use-ema.install.mjs#L152)，伙伴仍暂停，对话和预算保留。[检查构建目录](../../packages/use-ema/README.md)不需要重新打包。检查时模拟宿主登记和模型，不能替代在桌面上打开更新后的工作台。
 
