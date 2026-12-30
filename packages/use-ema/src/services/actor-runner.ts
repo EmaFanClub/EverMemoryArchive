@@ -93,7 +93,7 @@ export async function runForeground(ctx: ActorContext, view: Observation,
         const context = known ? slice.recentContext : slice.context;
         return presentOrigin(ctx.origin,[view.header,memoryView.current,context,view.prompt,...(facts ?? []),...references].filter(Boolean).join("\n"));
       },
-      included: (known ? slice.recentIncluded : slice.included) ?? [],
+      active, included: (known ? slice.recentIncluded : slice.included) ?? [],
       episodes: slice.episodeKey, recalled:slice.recalled, shared:slice.shared, privateWords:slice.privateWords ?? [],
     };
   }
@@ -149,13 +149,13 @@ export async function runForeground(ctx: ActorContext, view: Observation,
           : { stage: "rejected", reason: "message" });
     }
   }
-  let cold:ReturnType<typeof render>, sent!:typeof cold;
+  let sent!: ReturnType<typeof render>;
   // A reused handle also heard the private turns directly, even without a
   // memory provider. Check only on outbound speech, never in its prompt.
   function priorWords() {
-    if (sent===cold) return [];
-    const words=[...cold.privateWords];
-    const session=chat.actorSession;
+    const session = sent.active;
+    if (!session) return [];
+    const words = [...render().privateWords];
     // A recalled position can represent both sides of an older private exchange.
     if (session?.recalled?.length) {
       const range={wanted:new Set(session.recalled),end:session.seen,retain:0};
@@ -180,19 +180,18 @@ export async function runForeground(ctx: ActorContext, view: Observation,
     const signal = pair && controls.signal ? AbortSignal.any([pair.signal,controls.signal]) : pair?.signal ?? controls.signal;
     const reading = read?.({now,batch:view.batch??[],active,bound,validate,signal,
       cue:scene?.association});
+    if (!pair) lookup = await reading ?? memoryView;
+    // Penguin resolves the handle (including a 404 replacement) before asking
+    // for the prompt. Project the snapshot for that handle only.
     async function prepare(sessionId?: string) {
-      lookup = await reading ?? memoryView;
+      if (pair) lookup = await reading ?? memoryView;
       signal?.throwIfAborted();
-      cold = render();
-      sent = active && (!sessionId || active.handle===sessionId) ? render(active) : cold;
+      sent = render(active?.handle === sessionId ? active : undefined);
       return sent.text;
     }
-    if (!pair) await prepare();
     let close: (() => Promise<void>) | undefined;
     const beforeSubmit = (sessionId: string) => {
       validate();
-      // Only now is the actual transport known: a missing handle falls back to cold.
-      if (active?.handle !== sessionId) sent = cold;
       close = actions?.open(sessionId, { posts, environment, memory, validate });
       controls.beforeSubmit?.(sessionId);
       // Once the request leaves, even a lost response can mean the model
@@ -215,9 +214,9 @@ export async function runForeground(ctx: ActorContext, view: Observation,
         if (view.scene && controls.onSubmitted) lookup.submitted?.(checkGrant);
       } };
       if (transport.kind === "host")
-        return await runWorkbench(transport.client, chat.agentId, sent.text, options);
-      task = transport.client.runInPersistentSession(pair ? prepare : cold.text, {
-        ...options, resumedPrompt:!pair && active ? sent.text : undefined,
+        return await runWorkbench(transport.client, chat.agentId, await prepare(active?.handle), options);
+      task = transport.client.runInPersistentSession(pair || active ? prepare : await prepare(), {
+        ...options,
         projectId, agentId:chat.agentId, provider:ctx.provider, modelId:ctx.modelId, thinkingLevel:ctx.thinkingLevel,
         title: `${ctx.charName} · 常驻会话`,
       });
