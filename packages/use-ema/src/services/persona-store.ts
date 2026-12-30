@@ -148,21 +148,25 @@ export interface PersonaCardCatalogItem {
   imported: boolean;
 }
 
-// Both galleries read only the package header and check for authored assets.
-function cardPreview(dir: string) {
+export function cardHeader(dir: string) {
   let pkg: { name?: string; fullName?: string; description?: string; archetype?: string; avatar?: string };
   try {
     pkg = JSON.parse(fs.readFileSync(path.join(dir, "package.json"), "utf8"));
   } catch {
     pkg = {};
   }
+  return { pkg, name: pkg.fullName || pkg.name || path.basename(dir) };
+}
+
+function cardPreview(dir: string) {
+  const { pkg, name } = cardHeader(dir);
   const assets = {
     archetype: pkg.archetype || "",
     avatarDataUrl: resolvePersonaAvatarDataUrl(dir, pkg),
     hasScript: ["index.toml", "chapters.toml"].every(file => fs.existsSync(path.join(dir, "script", file))),
     hasConstraints: fs.existsSync(path.join(dir, "persona.toml")),
   };
-  return { pkg, assets };
+  return { pkg, name, assets };
 }
 
 /**
@@ -293,8 +297,7 @@ export function listPersonaIds(personasDir = getPersonasDir()): string[] {
 export function listPersonas(personasDir = getPersonasDir()) {
   return listPersonaIds(personasDir).map(id => {
     const personaPath = path.join(personasDir, id);
-    const { pkg, assets } = cardPreview(personaPath);
-    const name = pkg.fullName || pkg.name || id;
+    const { pkg, name, assets } = cardPreview(personaPath);
     return {
       id,
       name,

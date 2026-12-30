@@ -25,7 +25,7 @@
 
 | 角色定义与选择 | 谁在何时保存 |
 | --- | --- |
-| `package.json`、`persona.toml`、`script/*.toml`、`avatar.png` | [创建或修改角色](../../packages/use-ema/src/services/persona-store.ts#L689)时写入。训练工具按配置生成数据集、[训练检查点 `trained-checkpoint.json`](../../packages/ema/src/training/unified-cli.ts#L622)和 `AGENTS.md`，不是每轮对话都生成 |
+| `package.json`、`persona.toml`、`script/*.toml`、`avatar.png` | [创建或修改角色](../../packages/use-ema/src/services/persona-store.ts#L692)时写入。训练工具按配置生成数据集、[训练检查点 `trained-checkpoint.json`](../../packages/ema/src/training/unified-cli.ts#L622)和 `AGENTS.md`，不是每轮对话都生成 |
 | `origin-taste.json` | [确认出场设定](../../packages/use-ema/src/services/origin-store.ts#L69)时核对版本并保留最近 8 版 |
 | 插件下的 `studio-voices/<角色 ID>-<实例>` | [`studioVoice`](../../packages/use-ema/src/services/studio-voice.ts) 在选音色时记录语音 ID，改回继承时移除。不含录音或密钥 |
 

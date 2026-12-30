@@ -19,7 +19,7 @@ import { teacherMeter } from "./teacher-budget.js";
 import { actorResult, setActivity, toneSetting } from "./companion-settings.js";
 import { handleWorldAndBudgetRoute } from "../routes/world-budget.js";
 import type { ActorHost, ActorStatus } from "./actor-host.js";
-import { listPersonaIds, listPersonas, publishedInstance } from "./persona-store.js";
+import { cardHeader, listPersonaIds, publishedInstance } from "./persona-store.js";
 import { getOrCreateBudgetLedgerForPersona } from "./budget-ledger.js";
 import { allowanceUsd, USD_TO_RMB } from "../currency.js";
 import { provisionPersona } from "./provision-persona.js";
@@ -214,8 +214,10 @@ async function execute(
     if (target) return { ok: true, worlds: [await read(target)] };
     return {
       ok: true,
-      personas: await Promise.all(listPersonas(cfg.personasDir).map(async ({ id, name }) => ({
-        id, name: String(name).slice(0, 100), actor: await actorResult(host, id),
+      personas: await Promise.all(Array.from(actors, async id => ({
+        id,
+        name: String(cardHeader(join(cfg.personasDir, id)).name).slice(0, 100),
+        actor: await actorResult(host, id),
       }))),
       worlds: await Promise.all(Array.from(client?.mounted.keys() ?? [], read)),
       voiceSettings: !!cfg.senses?.tts,

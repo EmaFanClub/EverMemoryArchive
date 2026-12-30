@@ -34,7 +34,7 @@ World 有独立的事件循环。适配器执行同步操作时，Penguin 仍能
 
 **在对话里修改设置。** 在怜的私聊里，点「修改 → 资料与称呼」或「调整音色」，[只能改怜的设置](../../packages/use-ema/studio/personas.ts#L201)。要改另一位伙伴，可以切到她的私聊，也可以在老师 Ema 的「修改」菜单里[选她](../../packages/use-ema/studio/personas.ts#L289)，[编辑卡](../../packages/use-ema/studio/panels.ts#L81)就开在老师的对话里。
 
-保存时，工坊只[核对这次要改的名字或称呼的旧值](../../packages/use-ema/src/services/persona-store.ts#L785)。若别人先改了同一项，工坊拒绝覆盖，请重新核对。新建伙伴的头像随创建提交；已有伙伴[确认裁剪就单独保存头像](../../packages/use-ema/studio/cropper.ts#L291)，随后取消资料提议也不会还原头像。
+保存时，工坊只[核对这次要改的名字或称呼的旧值](../../packages/use-ema/src/services/persona-store.ts#L788)。若别人先改了同一项，工坊拒绝覆盖，请重新核对。新建伙伴的头像随创建提交；已有伙伴[确认裁剪就单独保存头像](../../packages/use-ema/studio/cropper.ts#L291)，随后取消资料提议也不会还原头像。
 
 **在弹窗里查记录。** 伙伴对话右上角的「查看」用[弹窗](../../packages/use-ema/studio/panels.ts#L110)展示今日开销、记忆档案、活动足迹、[日常作息](../../packages/use-ema/studio/budget.ts#L274)、世界状态或塑造记录。作息页显示在线伙伴的活动、注意力和常规定时。点顶部金额也能查开销。「显示已留感想」只切换本地显示。
 
@@ -58,7 +58,7 @@ World 有独立的事件循环。适配器执行同步操作时，Penguin 仍能
 
 只有[主任务完成](../../packages/use-ema/studio/teacher-transcript.ts#L52)并[确认收讫](../../packages/use-ema/studio/teacher-session.ts#L161)后，工坊才把这批修改标为已告知。若只有工具调用、没有结束语，所有工具都须明确成功。工具回执不能授权打开编辑卡。失败或中断时，摘要留到下次发送。
 
-管理员也能用教师命令创建或启停伙伴。授权后用 [`--confirm` 确认](../../packages/use-ema/src/services/teacher-setup.ts#L283)就直接执行，结果返回调用者，无需再保存编辑卡。[只读命令](../../packages/use-ema/src/services/teacher-setup.ts#L140) `penguin ema setup memory <id>` 可查本次运行的[场景整理与索引压缩记录](memory.md#回忆的验证)，不触发整理，不返回私聊或私语。后台[评分器](memory.md#角色的私有表达)独立于 Ema。
+管理员也能用教师命令创建或启停伙伴。授权后用 [`--confirm` 确认](../../packages/use-ema/src/services/teacher-setup.ts#L285)就直接执行，结果返回调用者，无需再保存编辑卡。[只读命令](../../packages/use-ema/src/services/teacher-setup.ts#L140) `penguin ema setup memory <id>` 可查本次运行的[场景整理与索引压缩记录](memory.md#回忆的验证)，不触发整理，不返回私聊或私语。后台[评分器](memory.md#角色的私有表达)独立于 Ema。
 
 ## Penguin 装配顺序
 
@@ -73,7 +73,7 @@ World 有独立的事件循环。适配器执行同步操作时，Penguin 仍能
 | --- | --- |
 | [`ema world ls`](../../packages/ema/src/cli/world-commands.ts#L360) → `/world/routes` | 路由归属。标为 `UseEma` 的路由在宿主执行，未匹配的请求经 [`worldFetch`](../../packages/use-ema/src/world-http.ts) 转交 World。没有公开路由的适配器也能挂载 |
 | 工坊 [`GET /world-config`](../../packages/use-ema/src/routes/world-budget.ts#L115) | 打开或保存时[读取配置](../../packages/use-ema/studio/worlds.ts#L663)。`server.activeWorlds` 是[实际挂载清单](../../packages/use-ema/src/world-client.ts#L28)，QQ 网关是否就绪看 `live.qqbot.gatewayState`。[定时刷新 QQ](../../packages/use-ema/studio/worlds.ts#L711) 只查 [`/world/qqbot/status`](../../packages/ema-world-qqbot/src/world-routes.ts#L109)，不刷新其他 World。工坊显示[账号默认角色](../../packages/use-ema/src/routes/world-budget.ts#L64)，[单个频道的绑定](world.md#qq-来信与主动联系)只对该频道优先 |
-| [`penguin ema setup inspect qqbot`](../../packages/use-ema/src/services/teacher-setup.ts#L214) | 只查 [QQ 的挂载、连接和绑定状态](../../packages/use-ema/src/services/teacher-setup.ts#L63)。省略 `qqbot` 则总览已挂载的世界、伙伴及其运行状态、是否配置了语音 |
+| [`penguin ema setup inspect qqbot`](../../packages/use-ema/src/services/teacher-setup.ts#L214) | 只查 [QQ 的挂载、连接和绑定状态](../../packages/use-ema/src/services/teacher-setup.ts#L63)。省略 `qqbot` 则列出已挂载的世界、伙伴名字和运行状态，以及是否配置了语音。[列出名字](../../packages/use-ema/src/services/teacher-setup.ts#L219)不必像[展示角色卡](../../packages/use-ema/src/services/persona-store.ts#L161)那样加载头像、检查脚本 |
 | [`ActorHost.status`](../../packages/use-ema/src/services/actor-host.ts) | [`GET /world/activity/status`](../../packages/use-ema/src/routes/hub-cognitive-routes.ts#L139) 只查询角色是未托管、暂停、启动中、在线还是离线。工坊的 `/health` 只反映插件自身的状态 |
 
 **配置和连接分开确认。** 写入配置后若连接失败，工坊会记录[「QQ 配置已保存，网关未连接」](../../packages/use-ema/src/services/studio-changes.ts#L86)。用[同一请求编号重交相同内容](../../packages/use-ema/src/services/studio-receipts.ts#L99)只返回已有回执，不重写配置或重连。
