@@ -94,7 +94,7 @@ const RESERVED_WORLD_IDS = new Set(["channel", "routes"]);
 function collectWorldContributions(
   rawContributions: ReadonlyArray<{ id: string; from?: string; data: unknown; code?: unknown }>,
   client: WorldProcess,
-  mounts: DisposableStack,
+  mounts: AsyncDisposableStack,
 ): Map<string, RegisteredWorldPluginEntry> {
   const worldsById = new Map<string, RegisteredWorldPluginEntry>();
   for (const entry of rawContributions) {
@@ -288,7 +288,7 @@ export class UseEmaPlugin {
     const emaConfig = ensureEmaGlobalConfig({ dataRoot, emaDataDir });
 
     const world = this.world = new WorldProcess();
-    const mounts = new DisposableStack();
+    const mounts = new AsyncDisposableStack();
     const senses = createSenseRuntime(emaConfig.configPath);
     const requestWorld = async (path: string, init: RequestInit, owner?: "actor") => {
       const res = owner
@@ -303,11 +303,12 @@ export class UseEmaPlugin {
     let closeCompanion: (() => Promise<void>) | undefined;
     let stopping: Promise<void> | undefined;
     const stop = () => stopping ??= (async () => {
-      // Penguin can drain effects synchronously: initiate BOTH disconnects before awaiting anything.
-      const closing = [room.dispose(), world.dispose(), actors.dispose(), closeCompanion?.()];
-      // Keep the ledgers open for final usage even if a sibling disconnect fails.
-      const failed = (await Promise.allSettled(closing)).find(result => result.status === "rejected");
-      mounts.dispose();
+      // Actors still need World IPC to release their scenes. Close World before the ledgers.
+      await using cleanup = mounts;
+      cleanup.defer(() => world.dispose());
+      const clients = [() => room.dispose(), () => actors.dispose(), closeCompanion];
+      const results = await Promise.allSettled(clients.map(async close => close?.()));
+      const failed = results.find(result => result.status === "rejected");
       if (failed) throw failed.reason;
     })();
     try {

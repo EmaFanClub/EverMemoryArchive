@@ -382,7 +382,7 @@ export function createCompanionRuntime(deps: CompanionRuntimeDeps) {
     deferManager.dispose();
     let timer: NodeJS.Timeout | undefined;
     try {
-      // Drain the current receipt in parallel with the World child's shutdown.
+      // Drain the current receipt while the World child is still available.
       const current = inputBatcher.stop();
       if (current) await Promise.race([current, new Promise<void>(resolve => {
         timer = setTimeout(resolve, 5000);
