@@ -24,28 +24,6 @@ async function bundleMedia(dist: string): Promise<void> {
   });
 }
 
-const UI_STYLE_MODULES = [
-  "base.css",
-  "identity-train.css",
-  "chat-archive.css",
-  "worlds-modals.css",
-  "studio-budget.css",
-  "trajectory.css",
-  "origin.css",
-  "studio.css",
-];
-
-function bundleUiStylesheet(): void {
-  const stylesDir = path.resolve(PKG_DIR, "workbenches/ema/ui/styles");
-  const outPath = path.resolve(PKG_DIR, "workbenches/ema/ui/dist/style.css");
-  fs.mkdirSync(path.dirname(outPath), { recursive: true });
-  const parts = UI_STYLE_MODULES.map((name) => {
-    const filePath = path.join(stylesDir, name);
-    return `/* === ${name} === */\n${fs.readFileSync(filePath, "utf8").trimEnd()}\n`;
-  });
-  fs.writeFileSync(outPath, parts.join("\n"), "utf8");
-}
-
 export default defineConfig([
   {
     entry: {
@@ -87,6 +65,7 @@ export default defineConfig([
   {
     entry: {
       app: "studio/main.ts",
+      style: "workbenches/ema/ui/style.css",
     },
     outDir: "workbenches/ema/ui/dist",
     format: ["iife"],
@@ -97,9 +76,6 @@ export default defineConfig([
     sourcemap: false,
     outExtension() {
       return { js: ".js" };
-    },
-    onSuccess: async () => {
-      bundleUiStylesheet();
     },
   },
 ]);
