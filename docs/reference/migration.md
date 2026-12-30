@@ -28,10 +28,10 @@
 
 ## 升级配对房间
 
-**远端住所从 `book-v1` 升到 [`room-v2`](../../packages/ema/src/worlds/room-wire.ts#L6)，要一起更新来访设备和伙伴所在的原机。** 更新工作台不会替换配对程序。先核对[配对目标](boot.md#打开与关闭房间)，结束旧来访，更新两端后再从 Studio 进入。
+**远端住所从 `book-v1` 升到 [`room-v2`](../../packages/ema/src/worlds/room-wire.ts#L6)，两端的配对程序要用同一发布提交构建。** 本版 8 个插件都不包含这两端独立安装的程序。先核对[配对目标](boot.md#打开与关闭房间)，结束旧来访，更新两端后再从 Studio 进入。
 
-- **已有配对的来访设备。** 对已固定入口的 `penguin-v1` 配对，按[配对说明](../../packages/ema-world-room/README.md)在原来访目录下构建新程序，用 `--update-launcher` [只替换入口路径和摘要](../../packages/ema-world-room/tools/pair.mjs#L98)。沿用原项目、伙伴、主机、授权、房间和外观，不重做配对。
-- **远端原机。** 更新 `use-ema` 和[带依赖构建](../../packages/use-ema/tests/resident-room.spec.ts#L95)的 `current/life/owner.mjs`，不能只复制同名源文件。[已登记的伙伴](migration.md#从独立运行时迁移)保留原实例和存档。
+- **已有配对的来访设备。** 对已固定入口的 `penguin-v1` 配对，按[配对说明](../../packages/ema-world-room/README.md)用 `build-host.mjs` 在原来访目录下构建完整的新程序，再用 `pair.mjs --update-launcher` [只替换入口路径和摘要](../../packages/ema-world-room/tools/pair.mjs#L98)。沿用原项目、伙伴、主机、授权、房间和外观，包括已配置的来访者 Snow。
+- **远端原机。** 更新 `use-ema`，将 `packages/ema/runtime/actor/` 下的入口[分别连同依赖构建](../../packages/use-ema/tests/resident-room.spec.ts#L95)到原 `current/life/` 目录。实况和互动[统一使用新版 `owner.mjs`](../../scripts/expression/room/server/resident.mjs#L13)，不再调用旧 `feed.mjs`。要查看[轨迹、回顾或收件箱](../../scripts/expression/room/server/trajectory.mjs#L238)，还需更新同版的 `trajectory.mjs` 和 `inbox.mjs`，否则可能读到旧记录。[已登记的伙伴](migration.md#从独立运行时迁移)保留原实例和存档，不重新登记。
 - **本机角色。** 配套更新本机 Room、来访程序和 `use-ema`，保留 `--host @actor`。实况和互动走[宿主 IPC](../../packages/use-ema/src/world-client.ts#L147)，不走远端协议。
 
 **工作台和来访程序分别更新。** 旧来访程序（如 `9bba0582`）启用 `notice-visit` 后，连续看实况约六秒就可能通知伙伴你来了。只想旁观时，先核对配对指向的来访程序，再按本版的[来访规则](perception.md#只看与来访)打开。
