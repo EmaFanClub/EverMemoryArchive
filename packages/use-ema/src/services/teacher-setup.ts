@@ -46,20 +46,15 @@ type Node = {
   action(fn: (verb: string, target: string | undefined, opts: Options) => Promise<void>): void;
 };
 
-function allowed(caller: CliCommandCaller, cfg: EmaGlobalConfig) {
-  if (!caller.sessionId) return !caller.agentId; // interactive administrator
+function authorizedActors(caller: CliCommandCaller, cfg: EmaGlobalConfig) {
   const id = caller.agentId;
-  if (!id || id === "system_agent" || !SAFE_SEGMENT_RE.test(id)) return false;
-  const skill = join(
-    cfg.appDataDir,
-    "agents",
-    id,
-    "agent_state",
-    "skills",
-    "ema-teacher",
-    "SKILL.md",
-  );
-  return existsSync(skill) && !listPersonaIds(cfg.personasDir).some((p) => toAgentId(p) === id);
+  if (caller.sessionId) {
+    if (!id || id === "system_agent" || !SAFE_SEGMENT_RE.test(id)) return;
+    if (!existsSync(join(cfg.appDataDir, "agents", id, "agent_state", "skills", "ema-teacher", "SKILL.md"))) return;
+  } else if (id) return; // Only an interactive administrator can omit the session.
+  const ids = listPersonaIds(cfg.personasDir);
+  if (id && ids.some(p => toAgentId(p) === id)) return;
+  return new Set(ids);
 }
 
 // Never pass /world-config, plugin status, errors or creation responses through to a model.
@@ -138,11 +133,12 @@ async function execute(
   if (!caller?.isAdmin || caller.projectId !== DEFAULT_PENGUIN_PROJECT_ID)
     return { ok: false, stage: "access_denied" };
   const cfg = resolveEmaConfig(runtime);
-  if (!allowed(caller, cfg)) return { ok: false, stage: "access_denied" };
+  const actors = authorizedActors(caller, cfg);
+  if (!actors) return { ok: false, stage: "access_denied" };
   if (target !== undefined && !SAFE_SEGMENT_RE.test(target))
     return { ok: false, stage: "invalid_id" };
   if (verb === "memory") {
-    if (!target || Object.keys(opts).length || !listPersonaIds(cfg.personasDir).includes(target))
+    if (!target || Object.keys(opts).length || !actors.has(target))
       return { ok: false, stage: "invalid_request" };
     const status = readMemory?.(target);
     if (!status) return { ok: true, available: false };
@@ -192,11 +188,6 @@ async function execute(
     const ok = result.status === 200 && stage === "ready";
     return { ok, id, stage, replayed, retryable, actor };
   }
-  const personas = listPersonas(cfg.personasDir).map((p) => ({
-    id: p.id,
-    name: String(p.name).slice(0, 100),
-  }));
-  const actors = new Set(personas.map((p) => p.id));
   if (verb === "budget") {
     if (!target || !actors.has(target) || (!hasCap && opts.confirm))
       return { ok: false, stage: "invalid_request" };
@@ -220,12 +211,13 @@ async function execute(
   const client = runtime.worldClient;
   const read = (id: string) => inspect(cfg, client, id, actors);
   if (verb === "inspect") {
+    if (target) return { ok: true, worlds: [await read(target)] };
     return {
       ok: true,
-      personas: await Promise.all(
-        personas.map(async (p) => ({ ...p, actor: await actorResult(host, p.id) })),
-      ),
-      worlds: await Promise.all((target ? [target] : Array.from(client?.mounted.keys() ?? [])).map(read)),
+      personas: await Promise.all(listPersonas(cfg.personasDir).map(async ({ id, name }) => ({
+        id, name: String(name).slice(0, 100), actor: await actorResult(host, id),
+      }))),
+      worlds: await Promise.all(Array.from(client?.mounted.keys() ?? [], read)),
       voiceSettings: !!cfg.senses?.tts,
     };
   }
