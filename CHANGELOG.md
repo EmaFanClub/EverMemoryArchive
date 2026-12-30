@@ -2,6 +2,20 @@
 
 All notable changes to EverMemoryArchive (EMA) and its PenguinHarness plugins are documented here.
 
+## [0.2.1]
+
+### Find a companion on another machine
+
+- As an administrator with access to the default Penguin project, open the Studio sidebar to see companions on connected machines. The machine label distinguishes namesakes. Choose a companion to chat on the original host; Studio does not copy the archive to this machine.
+- If a machine is unavailable, Studio keeps your selection and offers a retry instead of sending to a local companion with the same ID. Each conversation keeps its own draft. Retrying an uncertain send reuses the original turn ID.
+- Use Room to visit a paired home. The destination is checked before opening. With the updated pairing software, watching alone does not announce a visit. A live picture does not by itself confirm that interaction is available.
+
+### Upgrading from 0.2.0
+
+1. Stop old writers and preserve the complete companion state, including SQLite journals, before upgrading a host. Update `@penguinharness/use-ema` and its installed World adapters together. Apply the update to the intended project and Agent, not just to the plugin library. Studio (`2026.12.30.4`) and Room (`2026.12.30.3`) are separate workbenches.
+2. Chat alone needs no archive migration if the other machine already serves the roster and private messages. For a paired visit, update Room, the visitor program and the resident host together. Remote interaction requires `room-v2` at both ends; local `@actor` homes use IPC. Reopen Room after updating. A chat connection does not grant permission to enter a home.
+3. Do not register an existing resident a second time. Check the original archive, permissions and reading position before resuming autonomous activity. New writes can migrate stored receipts, input queues and long-term memory. Do not run both versions against one archive or downgrade it in place. See the [migration guide](https://github.com/EmaFanClub/EverMemoryArchive/blob/v0.2.1/docs/reference/migration.md).
+
 ## [0.2.0]
 
 ### One companion across conversations

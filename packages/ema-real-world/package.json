@@ -1,6 +1,6 @@
 {
   "name": "@penguinharness/ema-real-world",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Optional read-only reality bridge for EMA worlds, with scoped requests and owner consent.",
   "keywords": [
     "penguin-plugin",

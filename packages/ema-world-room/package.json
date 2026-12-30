@@ -1,6 +1,6 @@
 {
   "name": "@penguinharness/ema-world-room",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Penguin Workbench for EMA rooms, with separate local scene and appearance packages.",
   "keywords": [
     "penguin-plugin",
