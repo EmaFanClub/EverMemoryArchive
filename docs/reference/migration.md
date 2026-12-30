@@ -14,7 +14,7 @@
 
 **能看实况不代表能互动。** 先确认[配对目标](boot.md#打开与关闭房间)，再更新 Room 启动入口。已经打开的旧页不能接收新连接的回应。升级完成后从工坊重新打开，不搬运旧页的来访状态、许可或在途动作。
 
-- **本机角色。** 配套更新本机 Room 与 `use-ema`，保留 `--host @actor`。页面互动和只读投影在[宿主 IPC](../../packages/use-ema/src/world-client.ts#L158)上分别传递，不走远端协议。
+- **本机角色。** 配套更新本机 Room 与 `use-ema`，保留 `--host @actor`。页面互动和只读投影在[宿主 IPC](../../packages/use-ema/src/world-client.ts#L147)上分别传递，不走远端协议。
 - **远端角色。** 一起更新本机 Room、原主机配对服务和远端 `use-ema`。`--watch` 和 `--watch --monitor` 只订阅实况。呼唤、移书和使用茶具走同一条互动连接，必须收到 [`room-v2`](../../packages/ema/src/worlds/room-wire.ts#L6) 才能[传递现场事件](../../scripts/expression/room/server/contact.mjs#L50)。版本不符就中止。
 - **已有配对。** 按[配对说明](../../packages/ema-world-room/README.md)用 `--update-launcher` 更新入口，重新列明资源路径和[可选功能](../../packages/ema-world-room/tools/pair.mjs#L58)。
 
@@ -29,7 +29,7 @@
 Penguin 宿主内的 [`ActorHost`](../../packages/use-ema/src/services/actor-host.ts) 接管角色启停，不再加载 Life。[打开伙伴管理](../../packages/use-ema/src/services/companion-settings.ts#L111)或用 `penguin ema setup actor <id>` 查询，都不会接管旧档。已发布但从未托管的伙伴，只有在[没有旧运行档和旧授权](../../packages/use-ema/src/services/actor-host.ts#L170)时，管理员才能在[工坊](boot.md#工坊里的对话)点「启动」首次开通。
 
 - **本地存档。** 新实例使用 `actors/`。已绑定的旧实例可能[沿用原目录](storage.md#旧档和开发输出)，因为授权绑定了绝对路径。[`ActorRuntime.restore`](../../packages/ema/runtime/actor/service.mjs) 可从旧检查点接续未过期的牵挂。中断的设备操作按[提交阶段](storage.md#世界与适配器)恢复，不补发旧草稿。
-- **自主活动。** 宿主只让[已登记且启用的角色](../../packages/use-ema/src/services/actor-host.ts#L251)恢复运行。旧档中因单次费用高于预估而留下的 `prevent` 不代表用户暂停。[恢复时沿用角色自己的观察时间和账本](../../packages/ema/runtime/tests/lifecycle.check.mjs#L62)，余额不足仍要等到续额；不重放上一次请求。
+- **自主活动。** 宿主只让[已登记且启用的角色](../../packages/use-ema/src/services/actor-host.ts#L251)恢复运行。旧档中因单次费用高于预估而留下的 `prevent` 不代表用户暂停。[恢复时沿用角色自己的观察时间和账本](../../packages/ema/runtime/tests/lifecycle.check.mjs#L56)，余额不足仍要等到续额；不重放上一次请求。
 
 **先停旧写入者，再接管整个 `state/`。** 旧版的 `writer.sqlite` 可能是空文件。[首次提交](../../packages/ema/src/archive-writer.ts#L106)前，未建表的旧档可从 `resume.json` 恢复。切换后须保留数据库及配套事务日志；[已建表却缺少记录](../../packages/ema/src/archive-writer.ts#L55)或库损坏时停写核查。不要删库、清空或只复制旧 JSON。清空后的库可能无法与未迁入的旧档区分。
 
@@ -90,7 +90,7 @@ WorldHub 不再自建输入队列。托管角色使用宿主的 [`CompanionRunti
 
 **对话。** 构造来信时不再传 `flowState` 或维护 `EmaConversationFlowTracker`，[提供原消息与时间](../../packages/ema/src/prompts/world-turn.ts#L71)即可。
 
-**B 站直播。** [订阅时指定房间](../../packages/ema-world-bilibili/src/world.ts#L105)。收到礼物、醒目留言或大航海事件后，若要致谢，用 [`danmaku.send`](../../packages/ema-world-bilibili/src/world-action-docs.ts#L61) 明确给出房间 `roomId` 和正文 `message`。原 `danmaku.thank_*` 和对应短名不再可用。
+**B 站直播。** [订阅时指定房间](../../packages/ema-world-bilibili/src/world.ts#L103)。收到礼物、醒目留言或大航海事件后，若要致谢，用 [`danmaku.send`](../../packages/ema-world-bilibili/src/world-action-docs.ts#L61) 明确给出房间 `roomId` 和正文 `message`。原 `danmaku.thank_*` 和对应短名不再可用。
 
 ## 兼容路径的删除条件
 
