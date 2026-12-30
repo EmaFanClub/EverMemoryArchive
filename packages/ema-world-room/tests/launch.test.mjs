@@ -120,7 +120,7 @@ test("a Studio visit rechecks project access, actor and the exact managed machin
   const auth={
     user:{userId:"owner",isAdmin:true},via:"desktop",
     access:{find:(user,project)=>member && user==="owner" && project==="sample"?{role:"owner"}:null},
-    machines:{projectApis:async project=>{
+    machines:{list:project=>project==="sample"?[{...peer,local:false,installed:{version:"1",at:""}}]:[],projectApis:async project=>{
       checks++;
       assert.equal(project,"sample");
       return [peer,{machineId:"same_actor",alias:"other-host",api:{}}];
@@ -128,6 +128,7 @@ test("a Studio visit rechecks project access, actor and the exact managed machin
   };
   const h=await room(t,undefined,auth);
   await h.offline();
+  const source=()=>h.call("status",{"x-ema-room":"2"});
   const target={"x-ema-room":"2","x-ema-actor":"example","x-ema-machine":"remote"};
   const reject=async (headers,stage)=>{
     const result=await h.call("open",headers);
@@ -143,7 +144,9 @@ test("a Studio visit rechecks project access, actor and the exact managed machin
   await reject(target,"access");
   auth.via="desktop";member=false;
   await reject(target,"access");
+  assert.equal((await source()).status,403);
   member=true;
+  assert.deepEqual(await (await source()).json(),{machineId:"remote"});
   await reject({...target,"x-ema-actor":"other"},"pairing");
   await reject({"x-ema-room":"2","x-ema-actor":"example"},"pairing");
   assert.equal(checks,0);
@@ -154,6 +157,7 @@ test("a Studio visit rechecks project access, actor and the exact managed machin
   assert.equal((await h.call("status",target)).status,200);
   assert.equal(h.starts(),0);
   peer.alias="other-host";
+  assert.deepEqual(await (await source()).json(),{machineId:null});
   await reject(target,"pairing");
   peer.alias="sample-host";
   assert.equal((await h.call("open",target)).status,200);

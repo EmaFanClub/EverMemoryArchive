@@ -1,5 +1,5 @@
 {
- "hash": "536834a7b9effbb116ee644a95d28f8c8d1f0fdb6284f94cf32e9594a1142569",
+ "hash": "3d8c565a9eec9727a386a8da02125b48dece30befcb3ca9452eb215c900bde32",
  "ifaces": {
   "@penguinharness/ema-world-room#ProjectAccess": {
    "name": "ProjectAccess",
@@ -29,6 +29,18 @@
   "@penguinharness/ema-world-room#ProjectMachines": {
    "name": "ProjectMachines",
    "methods": {
+    "list": {
+     "params": [
+      {
+       "data": "string"
+      }
+     ],
+     "returns": {
+      "data": {
+       "$ref": "typescript#Array<{ machineId: string | null; alias: string; local: boolean; installed: { version: string; at: string; } | null; }>"
+      }
+     }
+    },
     "projectApis": {
      "params": [
       {
@@ -69,7 +81,24 @@
    "slots": {}
   }
  },
- "types": {},
+ "types": {
+  "typescript#Array<{ machineId: string | null; alias: string; local: boolean; installed: { version: string; at: string; } | null; }>": [
+   {
+    "machineId": "null|string",
+    "alias": "string",
+    "local": "boolean",
+    "installed": [
+     "null",
+     "|",
+     {
+      "version": "string",
+      "at": "string"
+     }
+    ]
+   },
+   "[]"
+  ]
+ },
  "modules": {
   "EmaRoomPlugin": {
    "name": "EmaRoomPlugin",

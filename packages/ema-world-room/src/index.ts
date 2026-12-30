@@ -10,6 +10,9 @@ export abstract class RoomConnection {}
 
 @Interface()
 export abstract class ProjectMachines {
+  abstract list(project: string): Array<{
+    machineId: string | null; alias: string; local: boolean; installed: {version: string; at: string} | null;
+  }>;
   abstract projectApis(project: string): Promise<Array<{
     machineId: string; alias: string; api: RoomConnection | null;
   }>>;

@@ -82,6 +82,7 @@ export function homeRoutes(launcher:()=>RoomLaunch|undefined, access: ProjectAcc
     // reject it rather than ignoring the requested destination.
     const targeted=h.get("x-ema-room")==="2";
     const actor=h.get("x-ema-actor"), machine=h.get("x-ema-machine");
+    const source=targeted && action==="status" && actor===null && machine===null;
     const refuse=(stage:keyof typeof notices,status:403|409|503)=>
       c.json({error:"home",stage,message:notices[stage]},status);
     // The binding can disappear on unload. A status check resolves it only;
@@ -95,7 +96,7 @@ export function homeRoutes(launcher:()=>RoomLaunch|undefined, access: ProjectAcc
         !["127.0.0.1","localhost"].includes(u.hostname) ||
         !["http:","https:"].includes(u.protocol) || u.search ||
         h.get("origin")!==u.origin || h.get("sec-fetch-site")!=="same-origin" ||
-        (targeted ? !actor || !slug.test(actor) || (machine!==null && !slug.test(machine))
+        (targeted ? !source && (!actor || !slug.test(actor) || (machine!==null && !slug.test(machine)))
           : h.get("x-ema-room")!=="1" || actor!==null || machine!==null) ||
         h.has("forwarded") || h.has("x-forwarded-host") ||
         h.has("x-forwarded-for") || h.has("transfer-encoding") || Number(h.get("content-length"))!==0)
@@ -108,6 +109,14 @@ export function homeRoutes(launcher:()=>RoomLaunch|undefined, access: ProjectAcc
     }
     try {
       const home=await resident(project);
+      if (source) {
+        // Read the project's local directory only. projectApis dials peers.
+        const launcher=home?.pair.launcher;
+        const peer=launcher?.runtime==="penguin-v1" && launcher.host!=="@actor"
+          ? machines.list(project).find(m=>!m.local && m.installed && m.alias===launcher.host)
+          : undefined;
+        return c.json({machineId:peer?.machineId ?? null});
+      }
       if (!home) return targeted ? refuse("pairing",409) : c.json({paired:false});
       const {pair,endpoint}=home;
       if (targeted) {
