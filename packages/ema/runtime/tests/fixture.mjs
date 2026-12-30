@@ -5,9 +5,9 @@ import { join } from "node:path";
 import { after } from "node:test";
 
 // Subscribe only for tests with an open Room; a viewer affects the heartbeat.
-export function watch(actor) {
+export function watch(actor,monitor=true) {
   let latest;
-  actor.watch(frame => { latest=frame; });
+  actor.watch(frame => { latest=frame; },monitor);
   return () => latest;
 }
 

@@ -64,9 +64,7 @@ async function accept({writes,concern,reading=false,timer=5,sharing=true,delay=0
     time=T+1+i;
     assert.ok((await page.use({revision:l.habitat.revision,serial:l.dwelling.rev,skill})).ok,skill);
   }
-  const now=T+writes.length, change=a.sample(l,now);
-  const scene=l.room.capture();
-  const {at,trigger} = a.next(l,now,change,scene);
+  const {at,trigger,change,scene}=l.nextObservation(T+writes.length);
   if (at >= questionAt) return;
   time=at;
   const turn=l.turn={kind:trigger,start:at,change,scene,

@@ -68,7 +68,8 @@ test("Foreground input holds the scene; a sip during thought waits for the regul
     assert.ok(last.ok);
     assert.equal(r.calls[0].nearbyChanges[0].after,50);
     l.respond=r.observe;
-    assert.deepEqual(l.attention.next(l,r.now),{at:wake,trigger:"timer"});
+    await r.tick(4);
+    assert.equal(r.calls.length,1);
     await r.turn(wake-T);
     const [sip]=r.calls[1].nearbyChanges;
     assert.deepEqual([sip.before,sip.after,sip.count],[50,0,1]);

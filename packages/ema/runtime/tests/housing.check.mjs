@@ -5,7 +5,6 @@ import { withRoom } from "./presence-fixture.mjs";
 import { pageFor } from "./presence-page.mjs";
 const {page}=await import("../actor/journal.mjs");
 const {project,can,IDS}=await import("../hd0/dwelling.mjs");
-const {reduceFrame}=await import("../hd0/frame.mjs");
 
 test("private household changes survive a restart without waking the resident",()=>withRoom(async r=>{
   const alarm=r.l.next;
@@ -24,28 +23,29 @@ test("private household changes survive a restart without waking the resident",(
 
 test("thinking changes the resident's status, not the monitored World or the public audience",async()=>{
   const now=1797696200;
-  let deciding;
+  let live,quiet,denied;
   const l=await fixture({now,observe:async()=>{
-    deciding=latest();
+    live=latest();
+    quiet=publicFrame();
+    l.fault="auth";
+    l.emit(now);
+    denied=latest();
     return {usage:{cache_write:0,cache_read:20,output:18}};
   }});
-  const latest=watch(l);
+  const latest=watch(l),publicFrame=watch(l,false);
   try {
     const start=latest(), {spines,...pose}=start.habitat;
     assert.equal(spines,l.body.catalog.length);
-    const ordinary=reduceFrame(start,false,now);
+    const ordinary=publicFrame();
     assert.deepEqual(ordinary.habitat,pose);
     assert(!ordinary.home && !ordinary.timing);
     await l.decide(now);
-    const live=reduceFrame(deciding,true,now);
     assert.equal(live.status,"deciding");
     assert.equal(live.activity,start.activity);
     assert.deepEqual(live.habitat,start.habitat);
     assert.deepEqual(live.home,start.home);
-    const quiet=reduceFrame(deciding,false,now);
     assert.equal(quiet.status,"deciding");
     assert(!quiet.activity && !quiet.habitat && !quiet.home && !quiet.timing);
-    const denied=reduceFrame({...deciding,attention:{mode:"deciding",fault:"auth"}},true,now);
     assert.deepEqual(denied.habitat,pose);
     assert(!denied.home);
   } finally { await l.close(); }
@@ -97,7 +97,7 @@ test("household effects finish once even when the room is closed",async()=>{
     assert.equal(l.next,alarm);
     assert.equal(l.energy.meter(job.start).calls,before);
     l.emit(now);
-    assert.deepEqual(reduceFrame(frame(),true,now).home,project(l,now));
+    assert.deepEqual(frame().home,project(l,now));
     return project(l,now);
   }
   try {

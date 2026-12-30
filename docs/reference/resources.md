@@ -8,8 +8,8 @@
 | --- | --- | --- |
 | 写锁和检查点 `writer.sqlite` | [`ActorRuntime.open`](../../packages/ema/runtime/actor/service.mjs) 在读取检查点之前取得[独占写锁](../../packages/ema/src/archive-writer.ts#L77)，持续到该角色关闭 | 恢复失败也要释放。正常关闭时先等在途操作结束，再尝试关闭场景，最后释放写锁 |
 | 居住场景和动作计时器 | [HD0](../../packages/ema/runtime/hd0/world.mjs) 按打开的存档持有场景，宿主为每次打开分配[独立句柄](../../packages/use-ema/src/world-client.ts#L138) | 关闭场景清除计时器。旧句柄收到的迟到帧不能进入重开的场景 |
-| 页面实况 | [房间服务](../../scripts/expression/room/server/http.ts#L107)给各页推送同一份公开近况。本机由 [`WorldProcess.bindRoom`](../../packages/use-ema/src/world-client.ts) 对接[角色端口](../../packages/ema/runtime/actor/managed.mjs#L101) | 最后一页关闭后释放上游实况订阅，不再保留画面。上游断开，不能从旧画面恢复互动或推断访客已经离开 |
-| 原页互动 | [同一条页面连接](boot.md#打开与关闭房间)只把私下的回应交给发起页。本机经受控子进程的 IPC，远端由这一页独占一条 [SSH 互动连接](../../scripts/expression/room/server/contact.mjs#L12) | [另一页接手](../../packages/ema/src/worlds/room-actor.ts#L149)时，旧页只保留公开近况。互动断开即撤销许可，不转交、不重放。[明确离开](perception.md#时效与断线)才是离开的证据 |
+| 页面实况 | [房间服务](../../scripts/expression/room/server/http.ts#L107)给各页推送同一份公开近况。本机由 [`WorldProcess.bindRoom`](../../packages/use-ema/src/world-client.ts) 对接[角色端口](../../packages/ema/runtime/actor/managed.mjs#L100) | 最后一页关闭后释放上游实况订阅，不再保留画面。上游断开，不能从旧画面恢复互动或推断访客已经离开 |
+| 原页互动 | [同一条页面连接](boot.md#打开与关闭房间)只把私下的回应交给发起页。本机经受控子进程的 IPC，远端由这一页独占一条 [SSH 互动连接](../../scripts/expression/room/server/contact.mjs#L12) | [另一页接手](../../packages/ema/src/worlds/room-actor.ts#L136)时，旧页只保留公开近况。互动断开即撤销许可，不转交、不重放。[明确离开](perception.md#时效与断线)才是离开的证据 |
 | 房间的环境读取权限 | 启用现实环境后，首次读取或申请时，World 为 `hd0` [挂载访问端口](../../packages/use-ema/src/world-main.ts#L147) | Room 断开后宿主请求 `leaveRoom`，移除该端口及[内存中的规则](../../packages/ema/src/world-access.ts#L379)。这不会关闭 HD0 场景 |
 | 前台回合租约 | [`enqueueCompanionTurn`](../../packages/use-ema/src/services/chat-session.ts) 用[回合锁](storage.md#会话与锁)按角色串行执行，租约覆盖推理到提交 | 无论成功或失败都在 `finally` 中释放，不阻塞设备回执写入 |
 | 本轮工具调用权 | [`ActorActions.open`](../../packages/use-ema/src/services/actor-actions.ts) 为实际模型会话登记本轮的收件对象、[现场凭证和可用的 World](../../packages/use-ema/src/services/actor-actions.ts#L13)、可选的记忆来源 | [`runForeground`](../../packages/use-ema/src/services/actor-runner.ts) 在任务结束、失败或取消时撤销登记，再等在途操作结束。排队中尚未执行的调用随登记失效；卸载时清空登记 |
@@ -39,7 +39,7 @@
 - **单个场景失效。** [HD0 的计时回调](../../packages/ema/runtime/hd0/world.mjs#L76) 在推进或发布失败时移除该场景，发送空帧通知宿主停止对应角色。其他场景可以继续运行。若此时手动恢复该角色，宿主会[等旧场景释放写锁](../../packages/use-ema/src/services/actor-host.ts#L249)，再核对角色实例、授权和启用状态。等待期间已暂停或重建的角色不会被这次请求启动。
 - **World 进程断开。** [IPC 通道](../../packages/use-ema/src/fork-ipc.ts#L28) 拒绝尚未完成的调用，不自动重发。宿主[清空挂载清单](../../packages/use-ema/src/world-client.ts#L97)，通知关联角色离线，释放上下文句柄，取消待确认的响应动作。新的适配器请求返回 `503`。插件不会自动重启 World。
 
-重新打开存档时，宿主从[同一份检查点](../../packages/ema/runtime/actor/service.mjs#L40)恢复角色和世界。中断只能停止本地等待，不能撤回已经发出的消息。见[设备投递的恢复边界](storage.md#世界与适配器)和[动作回执](boot.md#现场变化与动作回执)。
+重新打开存档时，宿主从[同一份检查点](../../packages/ema/runtime/actor/service.mjs#L42)恢复角色和世界。中断只能停止本地等待，不能撤回已经发出的消息。见[设备投递的恢复边界](storage.md#世界与适配器)和[动作回执](boot.md#现场变化与动作回执)。
 
 ## 插件卸载与等待范围
 

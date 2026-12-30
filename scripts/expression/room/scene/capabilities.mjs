@@ -123,14 +123,11 @@ export function nextSkills(s, context) {
   return goals;
 }
 
-export function residentMenu(s,context) {
+export function residentAllowed(s,context,id) {
   // Studio can arrange to rest a book first; an immediate offer cannot.
-  const menu = registry.inspect({actor:"resident",revision:context.revision,availability:id =>
-    has(hd0Gestures,id) || (s.house.dwelling ? id === "stand" : has(hd0Local,id)) ||
-      touches.includes(id) && directGesture(s,id)
-      ? allowed(s,context,id) : "unsupported"});
-  const eyes = menu.available.includes("look") && !s.house.affection && !s.house.speechFocus;
-  return eyes ? [...menu.available,"glance","listen"] : menu.available;
+  const candidate = has(hd0Gestures,id) || (s.house.dwelling ? id === "stand" : has(hd0Local,id)) ||
+    touches.includes(id) && directGesture(s,id);
+  return candidate && allowed(s,context,id) === true;
 }
 
 export function openSkills(s,read,source="studio",only,onTrace) {
@@ -140,7 +137,7 @@ export function openSkills(s,read,source="studio",only,onTrace) {
     return {actor:"resident",revision:c.revision,availability:id =>
       only && !only.includes(id) ? "unsupported" : allowed(s,c,id)};
   }, {onReceipt:r => trace?.({...r, shown:shown.has(port)})});
-  if (source !== "preview") trace ??= trackTurn(port.menu,source,!!s.house.dwelling);
+  trace ??= trackTurn(port.menu,source,!!s.house.dwelling);
   return {port,trace};
 }
 

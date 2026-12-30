@@ -53,7 +53,7 @@ async function visit(run,options={}) {
       habitat.validate(l.habitat);
       const out = this.frame();
       assert.equal(out.habitat.revision,before.habitat.revision+1);
-      assert.equal(out.next_at,this.now+180);
+      assert.equal(out.timing.next,this.now+180);
       assert.equal(l.outcome,action);
       return this.view().habitat;
     },

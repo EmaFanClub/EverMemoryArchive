@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { usage } from "../../../../packages/ema/runtime/tests/presence-fixture.mjs";
 import { pageFor } from "../../../../packages/ema/runtime/tests/presence-page.mjs";
-import { reduceFrame } from "../../../../packages/ema/runtime/hd0/frame.mjs";
 import { touches } from "../scene/affection-policy.mjs";
 import { residentLabel } from "../scene/label.mjs";
 import { roomAccess } from "../server/access.ts";
@@ -16,7 +15,7 @@ export function pairedActor(t, { l, view }, options = {}) {
   });
   const source = residentSource(null, {
     monitor: true,
-    subscribe: push => l.watch(raw => push(reduceFrame(raw, true, l.clock()))),
+    subscribe: push => l.watch(push),
   });
   let current;
   t.after(source((_, read) => { current = read; }));

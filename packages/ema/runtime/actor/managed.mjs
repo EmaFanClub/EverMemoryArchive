@@ -6,7 +6,6 @@ import { withSnapshot } from "../../src/cognition/history-window.ts";
 import { ActorRuntime } from "./service.mjs";
 import { body, gesture } from "./continuity.mjs";
 import { handle, privateOp } from "./gate.mjs";
-import { reduceFrame } from "../hd0/frame.mjs";
 import { digest, reject } from "../io.mjs";
 export { readEpisodes } from "./continuity.mjs";
 export { autonomous } from "./memory.mjs";
@@ -100,7 +99,7 @@ export async function startActor(home,binding,observe,active,report,fail,openSce
     },
     watch(listener,monitor=true) {
       if (!live()) throw Error("disconnected");
-      return l.watch(frame=>listener(frame && live() ? reduceFrame(frame,monitor===true) : null));
+      return l.watch(frame=>listener(live() ? frame : null),monitor);
     },
   };
 }

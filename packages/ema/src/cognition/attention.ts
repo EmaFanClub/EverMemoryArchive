@@ -6,6 +6,9 @@ export interface AttentionState {
   blocked?:boolean;
   foreground?:boolean;
   backoff?:boolean;
+  retryable?:boolean;
+  event?:"call"|"arrival"|"presence";
+  busy?:boolean;
   slots:readonly number[];
   change?:{ambient:boolean};
 }
@@ -14,7 +17,13 @@ export function attentionDue(s:AttentionState) {
   if (s.blocked || s.foreground) return {at:Infinity,trigger:"idle" as const};
   const timer={at:s.occupied ? Infinity : s.next,trigger:"timer" as const};
   const {now,change,slots}=s;
-  if (s.backoff || change?.ambient!==true || !Array.isArray(slots) ||
+  // A due observation absorbs the invitation. Only a direct call can
+  // interrupt a retryable backoff; it doesn't reschedule the ordinary turn.
+  if (timer.at<=now) return timer;
+  if (s.event==="call" && (!s.backoff || s.retryable)) return {at:now,trigger:"call" as const};
+  if (s.backoff || s.busy) return timer;
+  if (s.event==="arrival") return {at:now,trigger:"visit" as const};
+  if (change?.ambient!==true || !Array.isArray(slots) ||
       !slots.every(t=>Number.isSafeInteger(t) && t>=0)) return timer;
   // The fourth most recent admission is a spending bound, not a cadence.
   const [,,,fourth=-Infinity]=[...slots].sort((a,b)=>b-a);

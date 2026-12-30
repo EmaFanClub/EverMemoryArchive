@@ -156,26 +156,25 @@ test("watching sleep needs only an initial snapshot, not a clock, a World sample
   const alarm=l.next,meter=l.energy.meter(now);
   l.advance_world(now,0);
   l.start(assert.fail);
-  assert.equal(l.attention.next(l,now).at,Infinity);
   assert.equal(l.alarm,undefined);
   const frames=[];
   const leave=l.watch(value=>frames.push(value));
   assert.equal(frames.length,1);
-  assert.equal(frames[0].at,now);
+  assert.equal(frames[0].timing.at,now);
   assert.equal(l.alarm,undefined);
   tick(90);
   const late=watch(l);
-  assert.equal(late().at,clock());
+  assert.equal(late().timing.at,clock());
   assert.equal(late().seq,frames[0].seq);
   assert.deepEqual(late().habitat,frames[0].habitat);
   leave();
   tick(90);
   assert.equal(frames.length,1);
-  assert.equal(late().at,now+90);
+  assert.equal(late().timing.at,now+90);
   assert.equal(l.alarm,undefined);
   active=false;
   await assert.rejects(l.step(clock(),clock),/invalid_binding/);
-  assert.equal(late().at,now+90);
+  assert.equal(late().timing.at,now+90);
   assert.equal(send.mock.callCount(),0);
   assert.equal(l.next,alarm);
   assert.equal(l.dwelling.current.id,"sleep");
@@ -189,11 +188,11 @@ test("a late viewer sees the same pending decision; only a real completion chang
   const task=l.decide(now,clock);
   await ready;
   const first=frame();
-  assert.equal(first.attention.mode,"deciding");
+  assert.equal(first.status,"deciding");
   tick(50);
   const late=watch(l);
   assert.equal(late().seq,first.seq);
-  assert.equal(late().attention.mode,"deciding");
+  assert.equal(late().status,"deciding");
   assert.deepEqual(late().habitat,first.habitat);
   assert.equal(frame(),first);
   assert.equal(send.mock.callCount(),1); // initial sense only
@@ -212,11 +211,11 @@ test("a late viewer sees the same pending decision; only a real completion chang
     } else { world.resolve(); await pending; }
     tick(1);
     assert.equal(frame(),first);
-    assert.equal(late().attention.mode,"deciding");
+    assert.equal(late().status,"deciding");
   }
   release();
   await task;
-  assert.equal(frame().attention.mode,"ready");
+  assert.equal(frame().status,"ready");
   assert.ok(frame().seq>first.seq);
   assert.deepEqual(late(),frame());
   assert.equal(observe.mock.callCount(),1);
@@ -259,24 +258,25 @@ test("shutdown disarms an idle actor without scheduling another decision",async(
 });
 
 test("a refused reservation is a deferral, not a successful decision or a model failure",async t=>{
-  const {reduceFrame}=await import("../hd0/frame.mjs");
-  const life=await open(t),latest=watch(life);
+  const life=await open(t),latest=watch(life),ordinary=watch(life,false);
+  const frame=latest();
   life.energy.cap=0;
   await life.decide(now);
   assert.equal(life.next,midnight(now)+2);
   assert.equal(life.energy.meter(now).calls,0);
   assert.equal(page(life.home,now).rows[0].reason,null);
-  const frame=latest();
-  const out=reduceFrame(frame,true,now);
+  const out=latest();
   assert.equal(out.status,"deferred");
   assert.equal(out.timing.fault,"budget_limit");
   assert.equal(out.budget,undefined);
   assert.deepEqual(out.home,frame.home);
   assert.deepEqual(out.habitat,frame.habitat);
-  const publicView=reduceFrame(frame,false,now);
+  const publicView=ordinary();
   assert(!publicView.timing && !publicView.home && !publicView.habitat && !publicView.activity);
   for(const [mode,fault] of [["deferred","auth"],["blocked","timeout"]]){
-    const denied=reduceFrame({...frame,attention:{mode,fault}},true,now);
+    t.mock.method(life,"health",()=>({mode,fault}));
+    life.emit(now);
+    const denied=latest();
     assert.equal(denied.status,mode);
     assert.equal(denied.auth,fault==="auth");
     assert.equal(denied.habitat.at,frame.habitat.at);

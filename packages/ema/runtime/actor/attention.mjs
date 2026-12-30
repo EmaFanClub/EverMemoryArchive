@@ -1,6 +1,4 @@
-import { attentionDue, retryAttention } from "../../src/cognition/attention.ts";
-import { transient } from "../../src/worlds/hd0-view.ts";
-import { Perception } from "../../src/cognition/world-attention.ts";
+import { retryAttention } from "../../src/cognition/attention.ts";
 import { FAULTS } from "./journal.mjs";
 
 function* evidence(l,now) {
@@ -13,8 +11,6 @@ function* spent(l,now) {
 export class Attention {
   notices=new Set();
   foreground=new Set();
-  perception=new Perception();
-  arrival=false;
 
   input(ref,stage) {
     if (stage==="queued" || stage==="batched") this.foreground.add(ref);
@@ -30,27 +26,7 @@ export class Attention {
 
   sample(l,now) {
     const scope={world:"hd0",actor:l.binding?.persona??"offline"};
-    return this.perception.sample(now,scope,evidence(l,now),spent(l,now));
-  }
-
-  next(l,now,change=this.sample(l,now),scene=l.room.capture()) {
-    const {call,busy}=scene??{};
-    const foreground=!!l.delivery || this.foreground.size>0;
-    const backoff=l.errors>0 || l.fault==="budget_limit";
-    const ready=!foreground && l.dwelling.current?.id!=="sleep";
-    const nearby=scene?.witnessed() && !busy;
-    const due=attentionDue({
-      now,next:l.next,occupied:!!l.dwelling.current,foreground,backoff,blocked:l.dwelling.current?.id==="sleep",
-      slots:l.pulseSlots,change:nearby ? change : undefined,
-    });
-    // One observation absorbs simultaneous events. A repeated view is not
-    // another arrival, and the event itself never buys a second inference.
-    if (ready && !(due.trigger==="timer" && due.at<=now)) {
-      if (call && (!backoff || l.fault!=="budget_limit" && transient.includes(l.fault)))
-        return {at:now,trigger:"call"};
-      if (!backoff && this.arrival && scene && !busy) return {at:now,trigger:"visit"};
-    }
-    return due;
+    return l.perception.sample(now,scope,evidence(l,now),spent(l,now));
   }
 
   observe(l,q,now,turn) {
@@ -97,7 +73,7 @@ export class Attention {
 
   status(l) {
     const active=l.turn?.kind==="ambient" && l.turn.scene?.valid();
-    const rows=active ? l.turn.q?.nearbyChanges : this.perception.pulse();
+    const rows=active ? l.turn.q?.nearbyChanges : l.perception.pulse();
     if (rows?.length) return {phase:active?"thinking":"batch", count:rows.reduce((n,x)=>n+x.count,0),
       objects:[...new Set(rows.map(x=>x.object))]};
   }

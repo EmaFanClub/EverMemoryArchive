@@ -1,9 +1,9 @@
 import { describeWorldFacts } from "../../../../packages/ema/src/world-actions.ts";
-import { hd0SceneFacts, hd0Company, hd0Gestures, hd0Join, hd0Writes } from "../../../../packages/ema/src/worlds/hd0-actions.ts";
+import { hd0SceneFacts, hd0Company, hd0Gestures, hd0Join, hd0Stage, hd0Writes } from "../../../../packages/ema/src/worlds/hd0-actions.ts";
 import { actors, placeOf } from "./activity-model.mjs";
 import { tickAffection, visitorBoundary } from "./affection.mjs";
 import { touches } from "./affection-policy.mjs";
-import { jointPhase, nextSkills, openSkills, residentMenu, startSkill, stillAvailable, stopSkill, watchSkill } from "./capabilities.mjs";
+import { jointPhase, nextSkills, openSkills, residentAllowed, startSkill, stillAvailable, stopSkill, watchSkill } from "./capabilities.mjs";
 import { immediate } from "./receipts.ts";
 import { cancelPreparation, choice, feedback, followThrough, withdraw, yieldFor } from "./intent.mjs";
 import { answer, askToJoin, pending, samePlace, sameSource } from "./consent.ts";
@@ -226,11 +226,17 @@ export function answerTurn(s, turn, motion, id, commit, present = () => true) {
 }
 
 export function residentActions(s) {
-  return live(s) ? residentMenu(s, scene(s)) : [];
+  if (!live(s)) return [];
+  const here = scene(s), actions = [];
+  for (const { id } of hd0Stage) {
+    if (residentAllowed(s, here, id)) actions.push(id);
+  }
+  if (actions.includes("look") && !s.house.affection && !s.house.speechFocus) actions.push("glance", "listen");
+  return actions;
 }
 
 export function residentSkill(s, skill, id, onEnd, signal) {
-  if (signal?.aborted || !residentActions(s).includes(skill)) return false;
+  if (signal?.aborted || !live(s) || !residentAllowed(s, scene(s), skill)) return false;
   const { port, trace } = openSkills(s, () => scene(s), "resident", [skill]);
   const cancel = () => stopSkill(s, "interrupted", "visitor", port);
   const detach = () => signal?.removeEventListener("abort", cancel);

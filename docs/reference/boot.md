@@ -88,17 +88,19 @@ World 有独立的事件循环。适配器执行同步操作时，Penguin 仍能
 - **随命令返回。** 访客调亮灯，[HD0](../../packages/ema/runtime/hd0/world.mjs#L18) 一并返回操作结果 `value` 和现场帧 `frame`。是否让角色知道是访客动的手，另看[这次变化能否见证](perception.md#现场与见证)。
 - **由现场推送。** 角色调暗灯，命令先返回 `started`。到期时 [HD0 的计时器](../../packages/ema/runtime/hd0/world.mjs#L76) 经 `HostCalls.physical` 推送完成事件。若下一条命令先发现动作完成，也能随命令带回事件。
 
-**撤回不必等上一件事做完。** 你喝一口茶，随即关闭共享。住处还没确认水量，原页已能[撤回这次见证](../../packages/ema/src/worlds/room-actor.ts#L174)。这不会撤销喝茶的动作，也不会把结果转给新打开的页面。
+**撤回不必等上一件事做完。** 你喝一口茶，随即关闭共享。住处还没确认水量，原页已能[撤回这次见证](../../packages/ema/src/worlds/room-actor.ts#L56)。这不会撤销喝茶的动作，也不会把结果转给新打开的页面。
 
-[`ActorRuntime.receive`](../../packages/ema/runtime/actor/service.mjs) 按动作名称、开始时间和记录编号把事件交给[对应的动作](../../packages/ema/runtime/actor/service.mjs#L161)。[轨迹库暂时不可写](../../packages/ema/runtime/tests/memory-receipts.check.mjs#L245)时，角色仍能得知结果。下一步能否执行，要按当前现场重新核验。见[感知](perception.md)和[运行中断与恢复](resources.md#运行中断与恢复)。
+[`ActorRuntime.receive`](../../packages/ema/runtime/actor/service.mjs) 按动作名称、开始时间和记录编号把事件交给[对应的动作](../../packages/ema/runtime/actor/service.mjs#L164)。[轨迹库暂时不可写](../../packages/ema/runtime/tests/memory-receipts.check.mjs#L245)时，角色仍能得知结果。下一步能否执行，要按当前现场重新核验。见[感知](perception.md)和[运行中断与恢复](resources.md#运行中断与恢复)。
 
 ## 打开与关闭房间
 
 宿主里的 [`homeRoutes`](../../packages/ema-world-room/src/device.ts) 校验本机配对，按 [`launchPlan`](../../packages/ema-world-room/src/launcher.ts) 启动 Room。回环端口已被占用就拒绝启动。Room 回报端口后，工坊才向本机 [`/workbench`](../../scripts/expression/room/start.mjs#L238) 取票。[同时打开同一端口](../../packages/use-ema/src/children.ts#L95)只启动一次，每页单独取票。
 
-**各页都能看实况，同一时间只有一页能参与现场互动。** 房间服务用[已认证的入口、页面标识和本次连接号](../../scripts/expression/room/server/http.ts#L103)辨认原页。[同一条页面连接](../../scripts/expression/room/client/http.ts#L41)接收公开近况与本页的私下回应。请求送达不代表[操作完成或回应已显示](perception.md#回应与呈现)。
+**同一间房，各人看到的细节不同。** 宿主通过 [RxJS 共享同一次采样](../../packages/ema/src/worlds/room-watch.ts#L24)。打开房间时，你先看到当前实况，之后只收到自己看得见的变化。你泡好茶，再喝一口，配对房间里能看到杯里的茶先多后少。普通旁观者[看不到水量](../../packages/ema/src/worlds/hd0-view.ts#L167)。如果只有水量变了，他们的实况两次都不会刷新，序号也不变。
 
-来访、呼唤、[获准的物件操作或移书](../../scripts/expression/room/server/access.ts#L100)、[带现场的私聊](../../scripts/expression/room/server/studio.mjs#L227)可以让新页接手互动。[住客端](../../packages/ema/src/worlds/room-actor.ts#L147)切换后，原页只保留公开近况。单纯看实况、发送纯文字、查回执或取语音都不接手。接手也不一定是来访：你可以单独叫她一声。
+**同一时间只有一页能参与现场互动。** 房间服务用[已认证的入口、页面标识和本次连接号](../../scripts/expression/room/server/http.ts#L103)辨认原页。[同一条页面连接](../../scripts/expression/room/client/http.ts#L41)接收公开近况与本页的私下回应。请求送达不代表[操作完成或回应已显示](perception.md#回应与呈现)。
+
+来访、呼唤、[获准的物件操作或移书](../../scripts/expression/room/server/access.ts#L100)、[带现场的私聊](../../scripts/expression/room/server/studio.mjs#L227)可以让新页接手互动。[住客端](../../packages/ema/src/worlds/room-actor.ts#L136)切换后，原页只保留公开近况。单纯看实况、发送纯文字、查回执或取语音都不接手。接手也不一定是来访：你可以单独叫她一声。
 
 | 配对目标 | 如何联系同一个角色 |
 | --- | --- |
@@ -107,6 +109,6 @@ World 有独立的事件循环。适配器执行同步操作时，Penguin 仍能
 
 **看得见书架，未必能挪书。** 普通只读实况[不提供操作所需的书位信息](../../packages/ema/src/worlds/hd0-view.ts#L167)。在配对房间里，[移书](world.md#行动与回执)看书架权限和书的状态，喝茶看茶具权限和杯里的茶。
 
-两种接法都把互动交给[同一个角色入口](../../packages/ema/runtime/actor/managed.mjs#L97)，本机不会启动或迁移远端角色。[私聊](storage.md#私聊回执与重试)仍交给对应的 Penguin；本机与远端配对桥目前都使用 [`default_project`](../../packages/use-ema/src/children.ts#L60)，不能凭入口的项目校验推断它会改用其他项目。[远端回看](../../scripts/expression/room/server/studio.mjs#L15)只读该角色在 Room 和旧 Studio 的对话，每页最多 48 条非空文字，不含私有笔记。
+两种接法都把互动交给[同一个角色入口](../../packages/ema/runtime/actor/managed.mjs#L96)，本机不会启动或迁移远端角色。[私聊](storage.md#私聊回执与重试)仍交给对应的 Penguin；本机与远端配对桥目前都使用 [`default_project`](../../packages/use-ema/src/children.ts#L60)，不能凭入口的项目校验推断它会改用其他项目。[远端回看](../../scripts/expression/room/server/studio.mjs#L15)只读该角色在 Room 和旧 Studio 的对话，每页最多 48 条非空文字，不含私有笔记。
 
 关页后，[本地角色的 Room 会在空闲时退出](resources.md#生命周期表)，已有远端配对则可保留本机监听。两者都不靠页面维持角色和 World 的运行。

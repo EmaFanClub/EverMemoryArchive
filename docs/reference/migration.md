@@ -68,7 +68,7 @@ Penguin 宿主内的 [`ActorHost`](../../packages/use-ema/src/services/actor-hos
 
 **Room 相伴回执。** 只读旧轨迹不改库。角色首次[以写入者身份打开](../../packages/ema/runtime/actor/journal.mjs#L298)时，在同一事务里迁移 `plan_receipts`。旧回执仍按时间、动作和结果去重，不补发新编号。旧版能读但不能继续写这张表；降级须恢复升级前的存档。
 
-**旧 Life 活动。** 接管时先读旧检查点里的 `receipts`。缺少这一项，或上次迁入只留有旧编号标记，才查 `continuous-life.json` 或 `episodes.json`。近 72 小时内、[与原绑定一致](../../packages/ema/runtime/actor/managed.mjs#L16)的 `life:*` 回执按原编号[一次性导入轨迹库](../../packages/ema/runtime/actor/journal.mjs#L332)。旧文件原样保留，不作日常读取或恢复的依据。
+**旧 Life 活动。** 接管时先读旧检查点里的 `receipts`。缺少这一项，或上次迁入只留有旧编号标记，才查 `continuous-life.json` 或 `episodes.json`。近 72 小时内、[与原绑定一致](../../packages/ema/runtime/actor/managed.mjs#L23)的 `life:*` 回执按原编号[一次性导入轨迹库](../../packages/ema/runtime/actor/journal.mjs#L332)。旧文件原样保留，不作日常读取或恢复的依据。
 
 **记忆冷档。** 首次[提交认知状态](../../packages/ema/src/compaction/archive-store.ts#L57)前，仍可读取[旧 `cognitive-state.json`](../../packages/ema/src/compaction/verbatim.ts#L11)。接管后，原文、索引和进度只在 `cold-archive.sqlite` 更新。[新库不完整](../../packages/ema/src/compaction/verbatim.ts#L53)时先停写核对。不要移走整库：只剩旧文件时，无法区分首次升级和新库丢失。
 

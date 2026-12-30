@@ -1,9 +1,11 @@
 // One managed actor per archive. UseEma holds the writer until all turns drain.
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { isDeepStrictEqual } from "node:util";
-import { resumeAttention, attentionDeadline, pageDeadline } from "../../src/cognition/attention.ts";
-import { residentRoom, visitorFact, addressed } from "../../src/worlds/room-actor.ts";
+import { transient } from "../../src/worlds/hd0-view.ts";
+import { roomWatch } from "../../src/worlds/room-watch.ts";
+import { attentionDue, resumeAttention, attentionDeadline, pageDeadline } from "../../src/cognition/attention.ts";
+import { Perception } from "../../src/cognition/world-attention.ts";
+import { residentRoom } from "../../src/worlds/room-actor.ts";
 import { acquireArchiveWriter } from "../../src/archive-writer.ts";
 import { exact, reject } from "../io.mjs";
 import { resolve } from "../hd0/activity.mjs";
@@ -87,17 +89,17 @@ export class ActorRuntime {
     this.report=opts.report;
     this.lease=lease;
     this.memory=bindMemory(this,opts.memory);
-    this.seq=0;
     Object.assign(this,defaults(),{next:resumeAttention(now),notice:"",
       channel:null,delivery:null,glance:null});
     this.clock=opts.clock??clock;
     this.observe=opts.observe; // submitted() consumes the snapshot on host acceptance, not on reply or World success.
     this.idleUntil=opts.idleUntil;
+    this.perception=new Perception();
     this.attention=new Attention();
     this.room=residentRoom({
       active:()=>!this.closed && (!this.active || this.active()),
       at:()=>this.habitat.at,
-      attention:this.attention,
+      witness:fact=>fact ? this.perception.add(fact.changes,fact.serial) : this.perception.clear(),
       perform:request=>this.interact(request,this.clock()),
       changed:event=>this.#roomChanged(event),
     });
@@ -237,37 +239,19 @@ export class ActorRuntime {
       }
     }
   }
+  get backoff() { return this.errors>0 || this.fault==="budget_limit"; }
+  get retryable() { return this.fault!=="budget_limit" && transient.includes(this.fault); }
   health() {
-    const limited=this.fault==="budget_limit";
-    return {mode:this.turn?"deciding":this.errors||limited?"deferred":"ready",
-      fault:limited||FAULTS.includes(this.fault)?this.fault:null};
+    return {mode:this.turn?"deciding":this.backoff?"deferred":"ready",
+      fault:this.fault==="budget_limit"||FAULTS.includes(this.fault)?this.fault:null};
   }
-  #viewers=new Set();
-  #projection;
-  watch(listener) {
+  #display=roomWatch(now=>this.#project(now),()=>this.arm());
+  watch(listener,monitor=true) {
     if (this.closed) throw Error("disconnected");
-    const leave=()=>{
-      if (this.#viewers.delete(send) && !this.#viewers.size && !this.closed) this.arm();
-    };
-    const send=frame=>{
-      try { listener(frame); }
-      catch { leave(); } // A broken display must not interrupt the writer.
-    };
-    this.#viewers.add(send);
-    try {
-      this.#project(this.clock(),send);
-      this.arm();
-    } catch (error) {
-      leave();
-      throw error;
-    }
-    return leave;
+    return this.#display.watch(this.clock(),listener,monitor);
   }
 
-  // Read the owner's current projection on subscription. Afterwards only
-  // changes in public content travel; passage of time is not a new frame.
-  #project(now,initial) {
-    if (!this.#viewers.size) return;
+  #project(now) {
     this.emitted=now;
     const {habitat,home:house}=this.view.display, home={...house};
     continuity.respond_in_bed(this,home,now);
@@ -276,31 +260,24 @@ export class ActorRuntime {
     const medium=continuity.deviceView(this,Math.trunc(now*1000));
     if (medium) home.device=medium;
     else delete home.device;
-    const attention=this.health();
-    const data={status:attention.mode==="deferred"?"deferred":"active",
-      activity:this.activity,attention,home,habitat,since:this.since,next_at:Math.trunc(this.next),untilEnd:this.until};
-    const changed=!isDeepStrictEqual(this.#projection,data);
-    if (!changed && !initial) return;
-    if (changed) { this.#projection=data; this.seq++; }
-    const frame={schema:1,at:Math.trunc(now),seq:this.seq,...data};
-    if (changed) for (const viewer of this.#viewers) viewer(frame);
-    else initial(frame);
+    const {mode:status,fault}=this.health();
+    return {status,auth:status==="deferred"&&fault==="auth",activity:this.activity,home,habitat,
+      timing:{at:Math.trunc(now),since:this.since,next:Math.trunc(this.next),untilEnd:this.until,fault}};
   }
 
   emit(now) {
     this.#settle();
     const attention=this.health();
     this.report?.({activity:this.dwelling.current?.id??this.activity,nextAt:this.next,attention:attention.mode,reason:attention.fault??undefined});
-    this.#project(now);
+    this.#display.publish(now);
     if (this.turn || !this.#active) this.arm();
   }
   question(now,turn={scene:this.room.capture()}) {
     const q=structuredClone(this.view.question);
-    const {call,busy}=turn.scene??{}, visitor=visitorFact(turn.scene);
+    const {visitor,call,event}=turn.scene??{};
     if (visitor) q.visitor=visitor;
-    if (call) q.call=call.text;
-    q.event=call ? "call" : this.attention.arrival && !busy ? "arrival" :
-      turn.scene ? "presence" : "clock";
+    if (call) q.call=call;
+    q.event=event??"clock";
     if (this.notice) q.notice=this.notice;
     this.memory?.orient?.(q,now);
     this.attention.observe(this,q,now,turn);
@@ -318,7 +295,7 @@ export class ActorRuntime {
   observation(turn,clock) {
     const {kind,start:now}=turn, timer=kind==="timer", j=this.journal;
     const q=turn.q=this.question(now,turn);
-    this.attention.arrival=false;
+    turn.scene?.observed();
     j.safe(j.begin,this,now,timer?null:kind,q);
     if (!timer && j.key==null) throw Error("storage");
     if (timer && j.key && this.channel) q.targets=this.channel.offers(this,now);
@@ -347,9 +324,8 @@ export class ActorRuntime {
       // A changed lamp invalidates a household command, not an invitation.
       if (object==="visitor") {
         if (!peer?.valid()) return rejected();
-        if (action==="inspect") return {id:object,label:"访客",state:visitor?.at??"",
-          verbs:peer.actions.filter(action=>peer.valid({kind:"act",action}))};
-        if (!peer.valid({kind:"act",action})) return rejected();
+        if (action==="inspect") return {id:object,label:"访客",state:visitor?.at??"",verbs:peer.actions};
+        if (!peer.actions.includes(action)) return rejected();
         turn.pending={gesture:action};
         return {id:action,stage:"queued"};
       }
@@ -373,7 +349,7 @@ export class ActorRuntime {
       return {...scene,...progress};
     };
     return {
-      event:q.event,room,addressed:addressed(turn.scene),
+      event:q.event,room,addressed:turn.scene?.addressed??false,
       association:turn.change && this.memory?.cue?.(turn.change),
       recipient:q.targets?.length ? {
         current:this.channel.audience,
@@ -431,7 +407,7 @@ export class ActorRuntime {
     if (!scene || !this.live(turn)) return turn.receipt || turn.kind==="timer" ? "ok" : "expired";
 
     const gesture=pending?.gesture;
-    const text=addressed(scene) && publicLine(turn.q,answer.speech,answer.note);
+    const text=scene.addressed && publicLine(turn.q,answer.speech,answer.note);
     if (!gesture && !text) return "ok";
     const j=this.journal, key=j.key;
     if (!key) return "failed";
@@ -488,12 +464,12 @@ export class ActorRuntime {
       this.awaySince=event.type==="leave" ? Math.floor(now) : 0;
       this.persist();
     }
-    this.#project(now);
+    this.#display.publish(now);
     this.arm();
   }
 
   #focus(kind,now,clock,change,scene) {
-    if (this.turn || this.closed || this.attention.foreground.size) return;
+    if (this.turn || this.closed) return;
     this.turn={kind,start:now,change,scene,serial:this.dwelling.rev,revision:this.habitat.revision};
     return focus(this,clock);
   }
@@ -504,15 +480,26 @@ export class ActorRuntime {
     this.arm();
   }
 
+  nextObservation(now) {
+    const scene=this.room.capture(), change=this.attention.sample(this,now);
+    const {current}=this.dwelling;
+    const due=attentionDue({
+      now,next:this.next,occupied:!!current,blocked:current?.id==="sleep",
+      foreground:!!this.delivery || this.attention.foreground.size>0,backoff:this.backoff,retryable:this.retryable,
+      slots:this.pulseSlots,change,event:scene?.event,busy:scene?.busy,
+    });
+    return {...due,change,scene};
+  }
+
   arm() {
     if (!this.fail || this.closed) return;
     const now=this.clock();
     // A device release can change the actor's physical capabilities. A
     // visible phone gesture or an unsettled journal write only needs emit().
     const device=this.view.display.home.device;
-    const wake=this.#active ? Infinity : Math.min(this.attention.next(this,now).at,
+    const wake=this.#active ? Infinity : Math.min(this.nextObservation(now).at,
       this.delivery?.at??Infinity,deviceBusy(device) ? device.until/1000 : Infinity);
-    const display=this.#viewers.size ? continuity.displayDeadline(this) : Infinity;
+    const display=this.#display.observed ? continuity.displayDeadline(this) : Infinity;
     const next=Math.min(wake,display,this.#unsettled ? now+1 : Infinity);
     if (next===this.alarm && next!==wake) return;
     clearTimeout(this.timer);
@@ -558,8 +545,7 @@ export class ActorRuntime {
         await this.command({op:"sense"},now);
         if (this.closed) return;
         if (this.delivery) await this.delivery.advance();
-        const scene=this.room.capture(), change=this.attention.sample(this,now);
-        const {at,trigger}=this.attention.next(this,now,change,scene);
+        const {at,trigger,change,scene}=this.nextObservation(now);
         if (trigger!=="idle" && at<=now) return await this.#focus(trigger,now,clock,change,scene);
         this.emit(now);
       } finally { this.stepping=false; }
@@ -570,8 +556,7 @@ export class ActorRuntime {
   async #shutdown() {
     this.closed=true;
     this.room.close();
-    for (const viewer of this.#viewers) viewer(null);
-    this.#viewers.clear();
+    this.#display.close();
     clearTimeout(this.timer);
     // A managed timer saved pending before submission. Draining releases
     // the turn, but does not make an unanswered submission safe to replay.
