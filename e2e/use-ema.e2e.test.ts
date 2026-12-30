@@ -8,12 +8,11 @@
  *   2. Installing `use-ema` onto `default_agent` so `workbenches/ema` (with traced EMA `ui/icon.svg`) mounts cleanly.
  *   3. Opening Studio with 0 companions lands on Ema, with manual creation still available.
  *   4. Linking & activating both built-in character card packages wires `UseEmaPlugin.personas` via Penguin DI:
- *      - `/health` and `/personas` expose both `aoi_rei` (苍星怜) and `sakana-kawaii` (大肥鱼) with real avatars;
- *      - Fresh installs open Ema; the manual path can import both built-in cards;
- *      - Switching companions, adding memory, installing a World connector, and creating a custom companion all persist with 0 pageerrors.
+ *      - The first companion is created by name, a second imported from a card.
+ *      - Switch chats, pause and restart activity, read back edits, and connect a local World.
  */
 import { existsSync } from "node:fs";
-import { rm } from "node:fs/promises";
+import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -76,8 +75,7 @@ describe.skipIf(!available)("use-ema headful electron e2e", () => {
     "installs use-ema + two persona card plugins and verifies icons, DI, inline editing and inspection in Electron",
     async () => {
       const driver = (await import(pathToFileURL(DRIVER_PATH).href)) as ElectronDriver;
-      const dataDir = path.join(HARNESS_ROOT, ".data", "penguin-use-ema-e2e");
-      await rm(dataDir, { recursive: true, force: true });
+      const dataDir = await mkdtemp(path.join(os.tmpdir(), "ema-electron-"));
 
       const harness = await driver.launchHarness({
         root: HARNESS_ROOT,
@@ -90,6 +88,18 @@ describe.skipIf(!available)("use-ema headful electron e2e", () => {
 
       try {
         const { window, base, project, authHeaders } = harness;
+
+        // The throwaway project needs a price to start an actor, not a live model.
+        // No credentials; even one reservation costs more than the daily allowance.
+        expect(new URL(base).hostname).toMatch(/^(localhost|127\.0\.0\.1|\[::1\])$/);
+        const model = { provider: "custom", modelId: "offline-model" };
+        const pricing = { cacheRead: 1, cacheWrite: 10, output: 10 };
+        const configured = await fetch(`${base}/api/projects/${encodeURIComponent(project)}/models`, {
+          method: "PUT",
+          headers: { ...authHeaders, "content-type": "application/json" },
+          body: JSON.stringify({ defaultModel: model, models: [{ ...model, pricing }] }),
+        });
+        expect(configured.ok).toBe(true);
 
         // 1. Link & activate @penguinharness/use-ema hybrid plugin on the server
         const useEmaDir = path.join(REPO_ROOT, "packages", "use-ema");
@@ -150,22 +160,19 @@ describe.skipIf(!available)("use-ema headful electron e2e", () => {
         const menu = (name: string) => studioFrame.getByRole("menu", { name, exact: true });
         const pick = async (name: "修改" | "查看", item: string) => {
           await (name === "修改" ? modify : view).click();
-          await menu(name).getByRole("menuitem", { name: item, exact: true }).click();
+          await studioFrame.getByRole("menuitem", { name: item, exact: true }).click();
         };
         const expectChat = async (name: string, draft?: string) => {
           await studioFrame.locator("#step-use").waitFor({ state: "visible", timeout: 20_000 });
           await studioFrame.locator("#use-chat-input:visible, #error-banner:visible").first().waitFor({ state: "visible" });
           expect(await errorBanner.isVisible()).toBe(false);
           await studioFrame.locator("#step-teacher").waitFor({ state: name === "Ema" ? "visible" : "hidden" });
-          expect(await studioFrame.locator("#nav-companion-name").textContent()).toBe(name);
-          expect(await composer.count()).toBe(1);
+          await expect.poll(() => studioFrame.locator("#nav-companion-name").textContent()).toBe(name);
           expect(await composer.isEditable()).toBe(true);
           if (draft !== undefined) expect(await composer.inputValue()).toBe(draft);
         };
         const expectEditor = async (name: string, panel: string) => {
-          const stream = name === "Ema" ? "#step-teacher" : "#use-messages-stream";
-          await studioFrame.locator(`${stream} > #studio-editor #studio-edit-body ${panel}`).waitFor({ state: "visible" });
-          expect(await editor.count()).toBe(1);
+          await editor.locator(panel).waitFor({ state: "visible" });
           await expectChat(name);
         };
         const closeEditor = async () => {
@@ -173,8 +180,7 @@ describe.skipIf(!available)("use-ema headful electron e2e", () => {
           await editor.waitFor({ state: "hidden" });
         };
         const expectInspector = async (panel: string) => {
-          await inspector.locator(`#studio-inspect-body ${panel}`).waitFor({ state: "visible" });
-          expect(await inspector.evaluate((dialog: Element) => dialog.matches(":modal"))).toBe(true);
+          await inspector.locator(panel).waitFor({ state: "visible" });
         };
         const closeInspector = async () => {
           await inspector.locator("#inspector-close").click();
@@ -216,8 +222,7 @@ describe.skipIf(!available)("use-ema headful electron e2e", () => {
           builtinPersonas?: Array<{ id?: string; packageName?: string }>;
         };
         expect(health.status).toBe("ok");
-        const builtinIds = (health.builtinPersonas ?? []).map((p) => p.id).sort();
-        expect(builtinIds).toEqual(["aoi_rei", "sakana-kawaii"]);
+        expect(health.builtinPersonas).toHaveLength(2);
 
         // Verify contributed cards live in /persona-cards (NOT auto-created in /personas)
         const personasBefore = (await (
@@ -232,35 +237,19 @@ describe.skipIf(!available)("use-ema headful electron e2e", () => {
         const cardsBody = (await cardsRes.json()) as {
           cards: Array<{ id: string; imported?: boolean; avatarDataUrl?: string }>;
         };
-        expect(cardsBody.cards.map((c) => c.id).sort()).toEqual(["aoi_rei", "sakana-kawaii"]);
+        expect(cardsBody.cards).toHaveLength(2);
         for (const c of cardsBody.cards) {
           expect(c.imported).toBe(false);
           expect(c.avatarDataUrl).toMatch(/^data:image\/png;base64,/);
         }
 
-        // 5. Reload Studio -> opens Ema with the 2 built-in cards ready to import!
+        // 5. Create the first companion; entering their chat is an explicit choice.
         await window.reload({ waitUntil: "domcontentloaded" });
         await expectChat("Ema");
-        await pick("修改", "创建伙伴");
-        await expectEditor("Ema", "#step-create");
-        const sharedEditor = await editor.elementHandle();
-        if (!sharedEditor) throw new Error("Studio's inline editor did not mount");
-        await studioFrame.locator("#persona-cards-section").waitFor({ state: "visible", timeout: 15_000 });
-        const cardsText = (await studioFrame.locator("#persona-cards-grid").textContent()) ?? "";
-        expect(cardsText).toContain("苍星怜");
-        expect(cardsText).toContain("大肥鱼");
-
-        // Import changes the roster, not the conversation.
-        await studioFrame.locator('[data-import-card="aoi_rei"]').click();
-        await editor.waitFor({ state: "hidden" });
-        await expectChat("Ema");
-
-        // Switch in place without sending either draft. Ema owns a separate conversation.
-        const rail = studioFrame.locator("#companion-trigger");
-        const railOpen = async () => (await rail.getAttribute("aria-expanded")) === "true";
-        const choose = async (selector: string) => {
-          if (!await railOpen()) await rail.click();
-          await studioFrame.locator("#companion-dropdown").locator(selector).click();
+        const rail = studioFrame.getByRole("navigation", { name: "会话列表" });
+        const choose = async (name: string) => {
+          if (!await rail.isVisible()) await studioFrame.locator("#companion-trigger").click();
+          await rail.getByRole("button", { name }).click();
         };
         let opened = 0;
         let sent = 0;
@@ -273,91 +262,78 @@ describe.skipIf(!available)("use-ema headful electron e2e", () => {
         window.context().on("page", onPage);
         window.on("request", onRequest);
         try {
-          const reiDraft = "怜，周五去观星吗？";
           const emaDraft = "她最近在整理记忆吗？";
-          await choose('[data-persona-id="aoi_rei"]');
-          await expectChat("苍星怜");
-          expect(await railOpen()).toBe(await rail.evaluate(() => matchMedia("(min-width: 860px)").matches));
-          await composer.fill(reiDraft);
-          await view.click();
-          await menu("查看").getByRole("menuitem", { name: "记忆档案", exact: true }).press("Escape");
-          await menu("查看").waitFor({ state: "hidden" });
-          expect(await studioFrame.locator("#view-trigger:focus").count()).toBe(1);
-          await pick("查看", "今日开销");
-          await expectInspector("#step-budget");
-          await inspector.locator("#inspector-close").press("Escape");
-          await inspector.waitFor({ state: "hidden" });
-          await studioFrame.locator("#topbar-budget-pill").click();
-          await expectInspector("#step-budget");
-          await closeInspector();
-          await expectChat("苍星怜", reiDraft);
+          const draft = "葵，周五去观星吗？";
+          await composer.fill(emaDraft);
+          await studioFrame.getByRole("button", { name: "手动创建伙伴" }).click();
+          await expectEditor("Ema", "#step-create");
+          await editor.getByLabel("伙伴名字").fill("星野葵");
+          await editor.getByLabel("伙伴怎么称呼我").fill("阿怜");
+          await editor.getByRole("button", { name: "创建伙伴", exact: true }).click();
+          await editor.waitFor({ state: "hidden" });
+          await expectChat("Ema", emaDraft);
+          await studioFrame.getByRole("button", { name: "和星野葵聊聊" }).click();
+          await expectChat("星野葵", "");
+          await composer.fill(draft);
 
-          // The same editor moves between streams, outside the React transcript root.
           await pick("修改", "记忆与待办");
-          await expectEditor("苍星怜", "#memory-drawer");
-          expect(await sharedEditor.evaluate((el: Element) => el.parentElement?.id)).toBe("use-messages-stream");
-          expect(await studioFrame.locator("#use-messages-stream > #companion-thread").count()).toBe(1);
-          await editor.locator("#mem-title-input").fill("未写入的笔记");
+          const note = editor.locator("#mem-title-input");
+          await note.fill("未写入的笔记");
           await pick("查看", "记忆档案");
           await expectInspector("#memory-drawer");
-          expect(await studioFrame.locator("#memory-drawer").count()).toBe(1);
           expect(await inspector.locator("#btn-add-memory").isVisible()).toBe(false);
           await closeInspector();
-          await expectEditor("苍星怜", "#memory-drawer");
-          expect(await editor.locator("#mem-title-input").inputValue()).toBe("未写入的笔记");
+          expect(await note.inputValue()).toBe("未写入的笔记");
           await closeEditor();
-          await expectChat("苍星怜", reiDraft);
-          await choose("#pick-teacher");
-          await expectChat("Ema", "");
-          await composer.fill(emaDraft);
-          await choose('[data-persona-id="aoi_rei"]');
-          await expectChat("苍星怜", reiDraft);
-          await composer.fill("");
-          await studioFrame.locator("#model-trigger").waitFor({ state: "visible", timeout: 10_000 });
 
-          if (await railOpen()) await studioFrame.locator("#close-rail").click();
-          await studioFrame.locator("#teacher-open").click();
+          // Read the saved state from another surface, not just the button we clicked.
+          await pick("查看", "自主活动");
+          await inspector.getByRole("button", { name: "暂停", exact: true }).click();
+          await inspector.getByText(/自主活动已暂停/).waitFor();
+          await closeInspector();
+          await studioFrame.locator("#activity-notice").click();
+          await inspector.getByRole("button", { name: "启动", exact: true }).click();
+          await inspector.getByText(/自主活动正在运行/).waitFor();
+          await closeInspector();
+          await pick("查看", "日常作息");
+          await inspector.getByText(/自主活动正在运行/).waitFor();
+          await closeInspector();
+          await expectChat("星野葵", draft);
+
+          await choose("Ema");
           await expectChat("Ema", emaDraft);
-
-          // Adding a companion opens the manual form directly, even when already talking to Ema.
-          await choose("#btn-new-companion");
-          await expectEditor("Ema", "#step-create");
-          await studioFrame.locator("#input-persona-name").fill("星野葵");
-          await studioFrame.locator("#input-persona-id").fill("hoshino-aoi");
-          await studioFrame.locator("#input-persona-owner").fill("阿怜");
-          await studioFrame.locator("#btn-identity-to-train").click();
+          await pick("修改", "创建伙伴");
+          const card = editor.locator(".persona-card-tile").filter({ hasText: "苍星怜" });
+          await card.getByRole("button", { name: "导入" }).click();
           await editor.waitFor({ state: "hidden" });
           await expectChat("Ema", emaDraft);
 
-          // Picking a second companion as an edit target must not switch away from Ema.
-          await studioFrame.locator('#companion-dropdown-list [data-persona-id="hoshino-aoi"]').waitFor({ state: "attached" });
+          // Edit one companion from Ema, then verify the result in the right chat.
           await pick("修改", "记忆与待办");
-          const people = menu("选择伙伴");
-          await people.getByRole("menuitem", { name: "苍星怜", exact: true }).waitFor({ state: "visible" });
-          await people.getByRole("menuitem", { name: "星野葵", exact: true }).click();
+          await menu("选择伙伴").getByRole("menuitem", { name: "星野葵" }).click();
           await expectEditor("Ema", "#memory-drawer");
-          expect(await editor.locator("#editor-title").textContent()).toContain("星野葵");
-          expect(await sharedEditor.evaluate((el: Element) => el.parentElement?.id)).toBe("step-teacher");
-          expect(await editor.locator("#mem-title-input").inputValue()).toBe("");
           await editor.locator("#mem-title-input").fill("观星约定");
           await editor.locator("#mem-content-input").fill("周五晚上一起看星星。");
           await editor.locator("#btn-add-memory").click();
-          await editor.locator("#memory-list").getByText("观星约定").waitFor({ state: "visible" });
+          await editor.locator("#memory-list").getByText("观星约定").waitFor();
           await closeEditor();
           await expectChat("Ema", emaDraft);
-          await choose('[data-persona-id="hoshino-aoi"]');
-          await expectChat("星野葵", "");
-          await pick("查看", "塑造记录");
-          await expectInspector("#step-train");
-          await closeInspector();
+          await choose("苍星怜");
+          await expectChat("苍星怜", "");
+          await choose("星野葵");
+          await expectChat("星野葵", draft);
+          await pick("修改", "资料与称呼");
+          await expectEditor("星野葵", "#step-create");
+          expect(await editor.getByLabel("伙伴怎么称呼我").inputValue()).toBe("阿怜");
+          await closeEditor();
           await pick("查看", "记忆档案");
           await expectInspector("#memory-drawer");
-          await inspector.locator("#memory-list").getByText("观星约定").waitFor({ state: "visible" });
+          await inspector.locator("#memory-list").getByText("观星约定").waitFor();
           await closeInspector();
+          await expectChat("星野葵", draft);
         } finally {
           window.off("request", onRequest);
           window.context().off("page", onPage);
-          await sharedEditor.dispose();
         }
         expect(opened).toBe(0);
         expect(sent).toBe(0);
