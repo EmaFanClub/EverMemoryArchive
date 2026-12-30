@@ -9,6 +9,7 @@ import { ownerApi } from "./bridge.mjs";
 const rooms = new Map([["hd0-v1", "./dist/hd0/index.html"]]);
 const $ = id => document.getElementById(id);
 const owner = ownerApi(location.pathname);
+let at = location.hash.slice(1), revision = 0;
 const feedback = message => { $("feedback").textContent = message; };
 paintEvening($("evening"));
 const files={world:null, partner:null, player:null};
@@ -112,7 +113,7 @@ landing.ondragleave=e=>{
 landing.ondrop=e=>{
   e.preventDefault();
   landing.removeAttribute("data-drag");
-  if(!$("choices").disabled) receive(Array.from(e.dataTransfer.files));
+  if(!at && !$("choices").disabled) receive(Array.from(e.dataTransfer.files));
 };
 
 async function actors() {
@@ -190,7 +191,7 @@ document.addEventListener("keydown",e=>{
   if(e.target.tagName==="SELECT") return;
   if(e.key==="Enter" && e.target===document.body) {
     e.preventDefault();
-    if(!$("home").hidden && !e.repeat) $(paired?"live":"enter").click();
+    if(!e.repeat && (at || !$("home").hidden)) $(at?"retryHome":paired?"live":"enter").click();
     return;
   }
   if(e.key!=="ArrowDown" && e.key!=="ArrowUp") return;
@@ -211,13 +212,14 @@ function leave(message="") {
   $("choices").disabled=false;
   refresh();
   feedback(message||saveNotice);
-  $(paired?"live":"enter").focus();
+  $(at?"retryHome":paired?"live":"enter").focus();
 }
 $("leave").onclick=()=>leave();
 addEventListener("pagehide",()=>{interrupted=true;leave();});
 $("setup").onsubmit = async event => {
   event.preventDefault();
-  if (unmount || $("choices").disabled || !$("detail").hidden) return;
+  if (at || unmount || $("choices").disabled || !$("detail").hidden) return;
+  const current=revision;
   $("choices").disabled=true;
   const urls = new Map();
   let frame;
@@ -245,7 +247,7 @@ $("setup").onsubmit = async event => {
     saveNotice="";
     try { if(imported()) await installed.install(files); }
     catch { saveNotice="本机空间不足或存储不可用，本次资源未保存"; }
-    if(interrupted) return;
+    if(interrupted || current!==revision) return;
     world.texture = name => {
       if (!name.startsWith("tex/") || !world.files.has(name)) throw Error("未打包的贴图");
       if (!urls.has(name)) urls.set(name,URL.createObjectURL(new Blob([world.files.get(name)],{type:"image/png"})));
@@ -296,7 +298,7 @@ $("setup").onsubmit = async event => {
     frame.src=client;
     $("stage").append(frame);
   } catch (err) {
-    leave(err instanceof SyntaxError ? "资源清单损坏" : err.message || "无法读取资源");
+    if(current===revision) leave(err instanceof SyntaxError ? "资源清单损坏" : err.message || "无法读取资源");
   }
 };
 
@@ -313,34 +315,44 @@ $("forget").onclick=async()=>{
   } catch { feedback("未能移除本机资源"); }
   finally { $("choices").disabled=false; }
 };
-$("live").onclick=()=>startHome();
+$("live").onclick=$("retryHome").onclick=()=>startHome();
 
 async function startHome() {
   if (unmount || interrupted) return;
+  const current=revision;
   $("choices").disabled=true;
   feedback("正在回家…");
   try {
-    const connection=await requestHome(owner,"open");
-    if (interrupted) return;
+    const connection=await requestHome(owner,"open",at);
+    if (interrupted || current!==revision) return;
     if (!connection) throw Error();
     $("landing").hidden=true;
     $("stage").hidden=false;
     unmount=visit($("stage"),connection.url,leave);
-  } catch (e) { leave(e instanceof HomeNotice ? e.message : "实况暂时连不上，点「回家」重试"); }
+  } catch (e) {
+    if(current===revision) leave(e instanceof HomeNotice ? e.message : "实况暂时连不上，请重试。");
+  }
 }
-async function restore() {
+async function restore(auto=true) {
+  const current=++revision;
   $("choices").disabled=true;
+  $("home").hidden=!!at;
+  $("destination").hidden=!at;
+  $("detail").hidden=true;
   let warning="";
   try {
-    paired=await requestHome(owner,"status");
+    const result=at ? null : await requestHome(owner,"status");
+    if(current!==revision) return;
+    paired=result;
   } catch {
+    if(current!==revision) return;
     paired={};
     warning="房间入口暂时连不上";
   }
   if(interrupted) return;
-  if(paired) {
+  if(paired || at) {
     refresh();
-    if(warning) return leave(warning);
+    if(warning || !auto) return leave(warning);
     // Preloaded/background workbenches are not visits.
     if (document.hidden) await new Promise(resolve=>{
       function show() {
@@ -351,14 +363,33 @@ async function restore() {
       }
       addEventListener("visibilitychange",show);
     });
-    return startHome();
+    if(current===revision) return startHome();
+    return;
   }
   try { Object.assign(files,await installed.load()); }
   catch { warning="本机资源暂时无法读取"; }
+  if(current!==revision) return;
   refresh();
   $("choices").disabled=false;
-  if (!interrupted && imported()) $("setup").requestSubmit();
+  if (auto && !interrupted && imported()) $("setup").requestSubmit();
   else feedback(warning);
 }
+// Penguin starts an iframe with #<at> and reuses it with a same-origin
+// location message. A failed directed visit never restores a local scene.
+function navigate(location) {
+  if ($("studio").open) $("studio").close();
+  leave();
+  at=location;
+  restore(!!at);
+}
+addEventListener("message",e=>{
+  if(parent===window || e.source!==parent || e.origin!==location.origin ||
+     e.data?.type!=="penguin:location" || typeof e.data.at!=="string" || !e.data.at) return;
+  navigate(e.data.at==="/"?"":e.data.at);
+});
+$("roomMenu").onclick=()=>{
+  navigate("");
+  if(parent!==window) parent.postMessage({type:"penguin:location",at:"/"},location.origin);
+};
 addEventListener("pageshow",e=>{ if(e.persisted){interrupted=false;restore();} });
 restore();

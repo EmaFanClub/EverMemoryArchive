@@ -7,6 +7,51 @@ import { parseArgs } from "node:util";
 import { openPackage } from "../workbenches/room/ui/packages.mjs";
 import { launchPlan } from "../src/launcher.ts";
 
+const valid=id=>typeof id==="string" && /^[a-zA-Z0-9_-]{1,80}$/.test(id);
+const digest=b=>createHash("sha256").update(b).digest("hex");
+const read=(name,max)=>{
+  const f=lstatSync(name);
+  if (!f.isFile()||f.size>max*2**20) throw Error("Invalid input");
+  return readFileSync(name);
+};
+const root=join(process.env.LOCALAPPDATA??".","EMA");
+const directory=join(root,"Rooms"),device=join(directory,"device.json");
+
+function currentPair(project,actor,visit) {
+  if(!process.env.LOCALAPPDATA || !valid(project) || !valid(actor) || realpathSync(directory)!==resolve(directory))
+    throw Error("Unexpected pairing path");
+  const binding=JSON.parse(read(device,1));
+  if(binding.v!==1 || binding.project!==project || binding.actor!==actor || !valid(binding.visit) ||
+     (visit!==undefined && binding.visit!==visit)) throw Error("Not the installed device");
+  const host=join(root,"HD0-Visit",binding.visit),endpoint=join(host,"room.json");
+  if(realpathSync(host)!==resolve(host) || !lstatSync(endpoint).isFile()) throw Error("Unexpected pairing path");
+  const original=read(endpoint+".workbench",1),grant=JSON.parse(original);
+  if(grant.v!==1 || grant.actor!==actor || grant.project!==project || !/^[a-f0-9]{64}$/.test(grant.proof))
+    throw Error("Not the installed pairing");
+  return {endpoint,original,grant};
+}
+
+// Hash only the paired program's two public modules, without running either.
+if(process.argv.slice(2).some(arg=>arg==="--inspect" || arg.startsWith("--inspect="))){
+  try {
+    const {values:{project,actor}}=parseArgs({options:{
+      inspect:{type:"boolean"},project:{type:"string"},actor:{type:"string"},
+    }});
+    const {endpoint,grant}=currentPair(project,actor);
+    const {cwd}=await launchPlan(grant.launcher,endpoint,actor);
+    const hash=name=>{
+      const file=join(cwd,"server",name);
+      if(realpathSync(file)!==file || lstatSync(file).nlink!==1) throw Error("Unexpected module");
+      return digest(read(file,1));
+    };
+    console.log(JSON.stringify({identity:hash("identity.mjs"),resident:hash("resident.mjs")}));
+  } catch {
+    console.error("Cannot inspect the paired Room program.");
+    process.exit(1);
+  }
+  process.exit(0);
+}
+
 const { values:args }=parseArgs({options:{
   ...Object.fromEntries(["project","visit","actor","room","avatar","label","launcher","host","assets","features"]
     .map(k=>[k,{type:"string"}])),
@@ -14,27 +59,18 @@ const { values:args }=parseArgs({options:{
 }});
 const {project,visit,actor,room,avatar,label,launcher,assets,features}=args;
 const update=args["update-launcher"];
-const valid=id=>typeof id==="string" && /^[a-zA-Z0-9_-]{1,80}$/.test(id);
 if (!valid(project)||!valid(visit)||!valid(actor)||!launcher||!args.host||
     (update?(room||avatar||label):(!room||!avatar))||
     !process.env.LOCALAPPDATA || (label && !/^[\p{L}\p{N} ·_-]{1,40}$/u.test(label)))
   throw Error("pair.mjs --project ID --visit ID --actor ID (--room FILE --avatar FILE [--label NAME] | --update-launcher) --launcher ENTRY --host HOST [--assets DIR] [--features LIST]");
-const root=join(process.env.LOCALAPPDATA,"EMA");
 const host=join(root,"HD0-Visit",visit);
 const endpoint=join(host,"room.json");
 const installed=join(host,"installed");
 const pair=endpoint+".workbench";
-const directory=join(root,"Rooms"),device=join(directory,"device.json");
 if (realpathSync(host)!==resolve(host) || !lstatSync(endpoint).isFile() ||
     (!update && (existsSync(installed)||existsSync(device)||existsSync(pair))))
   throw Error("Check the local visit and pairing");
-const digest=b=>createHash("sha256").update(b).digest("hex");
-const read=(name,max)=>{
-  const f=lstatSync(name);
-  if (!f.isFile()||f.size>max*2**20) throw Error("Invalid input");
-  return readFileSync(name);
-};
-if(update && (realpathSync(directory)!==resolve(directory) || realpathSync(installed)!==resolve(installed)))
+if(update && realpathSync(installed)!==resolve(installed))
   throw Error("Unexpected pairing path");
 const scene=read(update ? join(installed,"world.ema-room") : room,256);
 const model=read(update ? join(installed,"resident.ema-avatar") : avatar,96);
@@ -44,12 +80,8 @@ if(world.adapter!=="hd0-v1" || resident.adapter!=="ema.partner.v1" || resident.i
   throw Error("Appearance does not match this resident");
 let grant, original;
 if(update){
-  const binding=JSON.parse(read(device,1));
-  original=read(pair,1);
-  grant=JSON.parse(original);
-  if(binding.v!==1 || binding.project!==project || binding.visit!==visit || binding.actor!==actor ||
-     grant.v!==1 || grant.actor!==actor || grant.project!==project || !/^[a-f0-9]{64}$/.test(grant.proof) ||
-     grant.world!==digest(scene) || grant.avatar!==digest(model)) throw Error("Not the installed pairing");
+  ({original,grant}=currentPair(project,actor,visit));
+  if(grant.world!==digest(scene) || grant.avatar!==digest(model)) throw Error("Not the installed pairing");
 }else{
   grant={v:1,actor,project,label:label||actor,proof:randomBytes(32).toString("hex"),
     world:digest(scene),avatar:digest(model)};

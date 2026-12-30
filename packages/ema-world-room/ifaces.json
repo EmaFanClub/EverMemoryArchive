@@ -1,12 +1,87 @@
 {
- "hash": "adf511092fa4632dfaeebab682abad7f3774a8a947e016780a147d977883e50c",
- "ifaces": {},
+ "hash": "536834a7b9effbb116ee644a95d28f8c8d1f0fdb6284f94cf32e9594a1142569",
+ "ifaces": {
+  "@penguinharness/ema-world-room#ProjectAccess": {
+   "name": "ProjectAccess",
+   "methods": {
+    "find": {
+     "params": [
+      {
+       "data": "string"
+      },
+      {
+       "data": "string"
+      }
+     ],
+     "returns": {
+      "data": [
+       "null",
+       "|",
+       {
+        "role": "string"
+       }
+      ]
+     }
+    }
+   },
+   "slots": {}
+  },
+  "@penguinharness/ema-world-room#ProjectMachines": {
+   "name": "ProjectMachines",
+   "methods": {
+    "projectApis": {
+     "params": [
+      {
+       "data": "string"
+      }
+     ],
+     "returns": {
+      "promise": {
+       "array": {
+        "object": {
+         "machineId": {
+          "data": "string"
+         },
+         "alias": {
+          "data": "string"
+         },
+         "api": {
+          "oneOf": [
+           {
+            "iface": "@penguinharness/ema-world-room#RoomConnection"
+           },
+           {
+            "data": "null"
+           }
+          ]
+         }
+        }
+       }
+      }
+     }
+    }
+   },
+   "slots": {}
+  },
+  "@penguinharness/ema-world-room#RoomConnection": {
+   "name": "RoomConnection",
+   "methods": {},
+   "slots": {}
+  }
+ },
  "types": {},
  "modules": {
   "EmaRoomPlugin": {
    "name": "EmaRoomPlugin",
    "kind": "module",
-   "requires": {},
+   "requires": {
+    "access": {
+     "iface": "@penguinharness/ema-world-room#ProjectAccess"
+    },
+    "machines": {
+     "iface": "@penguinharness/ema-world-room#ProjectMachines"
+    }
+   },
    "provides": {},
    "contributes": {
     "UseEmaPlugin.rooms": [
