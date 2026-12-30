@@ -72,7 +72,7 @@ World 有独立的事件循环。适配器执行同步操作时，Penguin 仍能
 | 观察位置 | 可确认的状态 |
 | --- | --- |
 | [`ema world ls`](../../packages/ema/src/cli/world-commands.ts#L360) → `/world/routes` | 路由归属。标为 `UseEma` 的路由在宿主执行，未匹配的请求经 [`worldFetch`](../../packages/use-ema/src/world-http.ts) 转交 World。没有公开路由的适配器也能挂载 |
-| 工坊 [`GET /world-config`](../../packages/use-ema/src/routes/world-budget.ts#L115) | 工坊和[老师 Ema](../../packages/use-ema/src/services/teacher-setup.ts#L68)共用[实际挂载清单](../../packages/use-ema/src/world-client.ts#L38)。`server.activeWorlds` 只表示挂载，QQ 网关是否就绪看 `live.qqbot.gatewayState`。工坊显示[账号默认角色](../../packages/use-ema/src/routes/world-budget.ts#L64)，[单个频道的绑定](world.md#qq-来信与主动联系)只对该频道优先 |
+| 工坊 [`GET /world-config`](../../packages/use-ema/src/routes/world-budget.ts#L115) | 工坊在打开或保存时[读取配置](../../packages/use-ema/studio/worlds.ts#L663)，与[老师 Ema](../../packages/use-ema/src/services/teacher-setup.ts#L68)共用[实际挂载清单](../../packages/use-ema/src/world-client.ts#L38)。`server.activeWorlds` 只表示挂载，QQ 网关是否就绪看 `live.qqbot.gatewayState`。[定时刷新 QQ](../../packages/use-ema/studio/worlds.ts#L711) 只查 [`/world/qqbot/status`](../../packages/ema-world-qqbot/src/world-routes.ts#L109)，不刷新其他 World。工坊显示[账号默认角色](../../packages/use-ema/src/routes/world-budget.ts#L64)，[单个频道的绑定](world.md#qq-来信与主动联系)只对该频道优先 |
 | [`ActorHost.status`](../../packages/use-ema/src/services/actor-host.ts) | [`GET /world/activity/status`](../../packages/use-ema/src/routes/hub-cognitive-routes.ts#L139) 只查询角色是未托管、暂停、启动中、在线还是离线。工坊的 `/health` 只反映插件自身的状态 |
 
 **配置和连接分开确认。** 写入配置后若连接失败，工坊会记录[「QQ 配置已保存，网关未连接」](../../packages/use-ema/src/services/studio-changes.ts#L86)。用[同一请求编号重交相同内容](../../packages/use-ema/src/services/studio-receipts.ts#L99)只返回已有回执，不重写配置或重连。

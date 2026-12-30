@@ -652,10 +652,10 @@ export function stopWorldPolling(): void {
   if (panel) panel.style.display = "none";
 }
 
-export async function loadWorldConfig(fromPoll = false): Promise<void> {
+export async function loadWorldConfig(preserveEditor = false): Promise<void> {
   if (!visible()) return;
   const seq = ++configRead;
-  if (!fromPoll) {
+  if (!preserveEditor) {
     showControls();
     if (inEditor()) void refreshAccess();
   }
@@ -678,8 +678,8 @@ export async function loadWorldConfig(fromPoll = false): Promise<void> {
     worldState.personas = Array.isArray(data.personas) ? data.personas : [];
     worldState.live = data.live || {};
 
-    if (!fromPoll && inEditor()) renderWorldCatalog();
-    if (fromPoll && (worldState.expandedKey || document.activeElement?.matches("[data-bind-world]"))) {
+    if (!preserveEditor && inEditor()) renderWorldCatalog();
+    if (preserveEditor && (worldState.expandedKey || document.activeElement?.matches("[data-bind-world]"))) {
       // Refresh the connection, not the user's partially edited form.
       document.querySelectorAll<HTMLElement>("#world-installed-list [data-world-summary]").forEach(el => {
         el.innerHTML = worldSummary(el.dataset.worldSummary!);
@@ -704,9 +704,19 @@ export function scheduleWorldLivePoll(): void {
   }
   const gwState = worldState.live?.qqbot?.gatewayState;
   if (gwState === "connecting" || gwState === "reconnecting" || gwState === "ready") {
-    worldState.pollTimer = setTimeout(() => {
-      void loadWorldConfig(true);
+    const seq = configRead;
+    const timer = setTimeout(async () => {
+      const current = () => worldState.pollTimer === timer && seq === configRead && visible();
+      if (!current()) return;
+      const live = await fetch(apiUrl("world/qqbot/status"))
+        .then(res => res.ok ? res.json() : null).catch(() => null);
+      if (!current()) return;
+      worldState.live.qqbot = live ?? { ...worldState.live.qqbot, lastError: "暂时无法读取 QQ 网关状态" };
+      const head = document.querySelector('[data-world-summary="qqbot"]');
+      if (head) head.innerHTML = worldSummary("qqbot");
+      scheduleWorldLivePoll();
     }, 2500);
+    worldState.pollTimer = timer;
   }
 }
 
