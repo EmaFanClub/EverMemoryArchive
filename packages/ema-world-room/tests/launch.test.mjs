@@ -279,22 +279,22 @@ test("a replacement @actor launcher opens the paired room without a remote shelf
     writeFileSync(join(installed,file),bytes);
     h.pair[key]=hash(bytes);
   }
+  const assets=join(folder,"sample-assets");
+  mkdirSync(assets);
+  Object.assign(h.pair.launcher,{host:"@actor",assets,features:["notice-visit","world-actions","world-attention","share-life"]});
   h.save();
   const pair=() => JSON.parse(readFileSync(h.endpoint+".workbench"));
-  const update=(actor)=>spawnSync(process.execPath,[
+  const update=(launcher,...args)=>spawnSync(process.execPath,[
     fileURLToPath(new URL("../tools/pair.mjs",import.meta.url)),
-    "--project","sample","--visit","slot","--actor",actor,"--update-launcher",
-    "--launcher",entry,"--host","@actor","--features","notice-visit,world-actions,world-attention,share-life",
+    "--project","sample","--actor","example","--update-launcher","--launcher",launcher,...args,
   ],{encoding:"utf8",timeout:15000,windowsHide:true});
-  assert.equal(update("unbound").status,1);
+  assert.equal(update(entry,"--host","other-host").status,1);
+  assert.equal(update(entry,"--features","affection").status,1);
   assert.deepEqual(pair(),h.pair);
-  const updated=update("example");
+  const updated=update(entry);
   assert.equal(updated.status,0,updated.stderr);
   const after=pair();
-  assert.deepEqual({...after,launcher:h.pair.launcher},h.pair);
-  assert.equal(after.launcher.path,entry);
-  assert.equal(after.launcher.hash,hash(readFileSync(entry)));
-  assert.equal(after.launcher.host,"@actor");
+  assert.deepEqual(after,{...h.pair,launcher:{...h.pair.launcher,path:entry,hash:hash(readFileSync(entry))}});
   assert.equal(existsSync(h.endpoint+".library"),false);
   await h.offline();
   const local={"x-ema-room":"2","x-ema-actor":"example"};
@@ -303,8 +303,10 @@ test("a replacement @actor launcher opens the paired room without a remote shelf
   assert.equal(opened.status,200);
   assert.equal(new URL((await opened.json()).url).port,String(h.port));
   await h.owner.dispose();
+  assert.equal(update(h.entry,"--visit","slot","--host","@actor").status,0);
+  assert.deepEqual(pair(),h.pair);
   writeFileSync(join(installed,"world.ema-room"),"changed");
-  assert.equal(update("example").status,1);
-  assert.deepEqual(pair(),after);
+  assert.equal(update(entry).status,1);
+  assert.deepEqual(pair(),h.pair);
   assert.equal(h.starts(),0);
 });
