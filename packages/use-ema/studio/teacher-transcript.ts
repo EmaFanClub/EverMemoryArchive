@@ -35,7 +35,8 @@ export function teacherTranscript() {
   let running = false, compacting = false, stopping = false;
   let draft: TeacherRow | undefined, answer: TeacherRow | undefined;
   let start = 0, request = -1, failure = "", turn = "";
-  let input: string | undefined, brief: string | undefined, adjacent = false, answered = false;
+  let input: string | undefined, brief: string | undefined, adjacent = false, requestCompleted = false;
+  let toolsCompleted: boolean | undefined;
 
   function add(kind: TeacherRow["kind"], text: string): TeacherRow {
     const row = { kind, text };
@@ -51,14 +52,15 @@ export function teacherTranscript() {
   function finish(status: string) {
     clearDraft();
     let done;
-    // A streamed fragment or a superseded tool turn is never an actionable reply.
-    if (!status && answer && request < 0 && !compacting && !calls.size) {
-      answer.final = true;
-      if (turn) {
+    if (!status && turn && request < 0 && !compacting && !calls.size) {
+      // A confirmed tool-only task can consume the brief, but only a final reply can propose an edit.
+      if (answer) {
+        answer.final = true;
         answer.turn = turn;
         completed.add(turn);
-        done = { turn, input, brief: answered ? brief : undefined };
       }
+      if (answer || (brief && requestCompleted && toolsCompleted))
+        done = { turn, input, brief: requestCompleted ? brief : undefined };
     }
     answer = undefined;
     for (const row of calls.values()) row.tool = "结果未确认";
@@ -77,7 +79,8 @@ export function teacherTranscript() {
       start = rows.length;
       turn = timestamp;
       input = brief = undefined;
-      adjacent = answered = false;
+      adjacent = requestCompleted = false;
+      toolsCompleted = undefined;
       compacting = stopping = false;
       request = -1;
       failure = "";
@@ -98,11 +101,11 @@ export function teacherTranscript() {
 
     if (p.type === "request_begin") {
       request = rows.length;
-      answered = false;
+      requestCompleted = false;
       answer = undefined;
       failure = "";
     } else if (p.type === "request_end") {
-      answered = request >= 0 && p.status === "completed" && !!answer;
+      requestCompleted = request >= 0 && p.status === "completed";
       // A rejected attempt, including its streamed text, is not the answer.
       if (p.status !== "completed") {
         if (request >= 0) {
@@ -146,6 +149,7 @@ export function teacherTranscript() {
       if (!call) return;
       if (p.type === "partial_tool_call_output") call.tool = "执行中";
       else {
+        toolsCompleted = toolsCompleted !== false && p.status === "completed";
         // Legacy tool results predate status. An unfamiliar status is not a success.
         call.tool = p.status === "fatal" ? "失败" : p.status === "aborted" ? "已中断" :
           p.status === "completed" || p.status === undefined ? "已完成" : "结果未确认";

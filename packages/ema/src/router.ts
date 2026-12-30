@@ -69,6 +69,7 @@ interface RouteRegistration {
   readonly path: string;
   readonly handler: EmaRouteHandler;
   readonly description?: string;
+  readonly worldName?: string;
   disposed?: boolean;
 }
 
@@ -88,11 +89,12 @@ export class SimpleEmaRouter implements EmaRouter {
    * Mounts a handler under a standard Hono route path (e.g. `/world/channel/*` or `/world/channel/messages/:id`).
    * Preserves exact registration order.
    */
-  serve(path: string, handler: EmaRouteHandler, description?: string): Disposable {
+  serve(path: string, handler: EmaRouteHandler, description?: string, worldName?: string): Disposable {
     const entry: RouteRegistration = {
       path,
       handler,
       description,
+      worldName,
       disposed: false,
     };
 
@@ -231,6 +233,7 @@ export class SimpleEmaRouter implements EmaRouter {
       .map((r) => ({
         prefix: r.path,
         description: r.description,
+        worldName: r.worldName,
       }));
   }
 }

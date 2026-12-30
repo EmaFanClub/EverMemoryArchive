@@ -1,18 +1,30 @@
 import { residentLabel } from "../scene/label.mjs";
-import {hd0Local,hd0Labels,hd0Fixture,hd0Book} from "../../../../packages/ema/src/worlds/hd0-actions.ts";
+import {hd0Labels,hd0Fixture,hd0Book} from "../../../../packages/ema/src/worlds/hd0-actions.ts";
 import {traces} from "../scene/action-trace.mjs";
 import {placeLabel} from '../scene/resident-state.mjs';
 import {catalog,retired} from "../scene/editions.mjs";
 import {activities,issues,stamp,title,zones} from './room-log.mjs';
 
 const attentionLabel={stay:'保持原来的注意力',glance:'看你一眼',listen:'分心听你说 · 手头活动继续'};
-const contactLabel={room:"同室 · 不知道具体位置",arrival:'到访 · 没有呼唤，也没有发言',near:'你在她近旁',beside:'你坐在邻座',voice:'只有呼唤声，不提供位置'};
+const contactLabel={seat:"你坐在邻座",room:"同室 · 不知道具体位置",arrival:'到访 · 没有呼唤，也没有发言',near:'你在她近旁',beside:'你坐在邻座',voice:'只有呼唤声，不提供位置'};
 const names={attention:'判断注意力',
-  move:'移动',rest:'休息',reader:'拿起阅读器',read:'读书',next:'翻页',take:'拿书',put:'放下书',
+  move:'移动',reader:'拿起阅读器',read:'读书',put:'放下书',
   lower:'把书降到取书托',moveVase:'移开花瓶',shelf:'浏览线上小说目录',bili:'查看 B 站推荐',
-  open:'打开条目',later:'换一屏'
+  later:'换一屏'
 };
-const status={ok:'回合完成',running:'进行中',deferred:'待重试',blocked:'已暂停',budget:'预算不足',interrupted:'已中断',expired:'已过期',failed:'未确认'};
+const actionName=id=>names[id]??hd0Labels[id]??'动作未识别';
+const devices={phone:'手机',computer:'电脑'};
+const deliveries={
+  sent:'QQ 已确认发送，不表示已读',cancelled:'已取消投递',uncertain:'投递未确认，不重发',
+  displayed:'房间已显示',unconfirmed:'结果未知'
+};
+const status={ok:'回合完成',running:'进行中',deferred:'待重试',blocked:'已暂停',budget:'预算不足',interrupted:'回合已中断',expired:'已过期',failed:'回合未完成'};
+// The same action can appear in a step, a recalled event and a long review.
+// Its outcome is independent of the enclosing turn and any delivery.
+const actionState={
+  applied:'已执行这一步',started:'已开始 · 等待结算',completed:'已完成',cancelled:'已中断',
+  rejected:'未执行',failed:'动作未完成',unconfirmed:'结果未知',page_end:'视线到页末',last_line:'视线到末页末行'
+};
 const phases={reserve:'预留额度',model:'获取决定',execute:'执行动作',done:'回合结束'};
 const when=sec=>new Date((sec+28800)*1000).toISOString().slice(5,10).replace('-','/')+' '+stamp(sec);
 const timeSpan=n=>{
@@ -44,27 +56,30 @@ const follow={changed:'已修改',released:'已放下',resumed:'本轮已继续'
 const physical=p=>p?.action&&p.action!=='attention'; // Old attention rows were not World actions either.
 const action=r=>{
   const p=r.plan;
-  if(r.outbound)return '尝试用'+(r.outbound.via==='phone'?'手机':'电脑')+'联系';
-  const focus=attentionLabel[p?.focus]||status[r.status];
-  if(r.trigger==='ambient')return join(r.course?.opening?"一次交互机会":"物件变化",physical(p)?hd0Labels[p.action]:focus);
-  if(r.trigger==='visit')return join('到访',focus);
-  if(r.trigger==='call')return join('呼唤',focus);
-  if(!physical(p))return focus;
-  const name=names[p.action]||hd0Labels[p.action]||'动作未识别';
+  if(!physical(p)){
+    if(r.outbound?.via)return '尝试用'+devices[r.outbound.via]+'联系';
+    const focus=p?.gesture ? attentionLabel[p.gesture]??hd0Labels[p.gesture] : attentionLabel[p?.focus];
+    if(r.trigger==='ambient')return join(r.course?.opening?"一次交互机会":"物件变化",focus);
+    if(r.trigger==='visit')return join('到访',focus);
+    if(r.trigger==='call')return join('呼唤',focus);
+    return focus;
+  }
   const dest=placeLabel[p.to];
   if(p.action==='move'&&dest)return '去'+dest;
   if(p.action==='take'&&p.book!=null)return '拿起'+recordedTitle(r,p.book);
   if(p.action==='put'&&r.before.hand!=null)return '放下'+recordedTitle(r,r.before.hand);
   if(p.action==='lower'&&p.book!=null)return '把'+recordedTitle(r,p.book)+'降到取书托';
   if(p.action==='open'&&p.item!=null)return '打开第 '+(p.item+1)+' 项';
-  return join(name,dest);
+  return join(actionName(p.action),dest);
 };
+const laterStep=r=>r.turn!=null&&r.turn!==r.id;
 const viewOf=r=>{
   const s=r.sense;
-  if(!s)return [r.status==='budget'?'未进入感知阶段。':'没有留存本轮的感知快照。'];
+  if(!s)return [laterStep(r)?'沿用轨迹 #'+r.turn+' 的观察与召回。':'没有留存本步的感知快照。'];
   const lines=[at(r,r.before,false),...s.changes.map(c=>change(r,c))];
   for(const delta of s.ambient||[])lines.push(join(hd0Fixture(delta.object)?.label||"物件",
     delta.count===1?"1 次变化 · 不是呼唤":delta.count+" 次变化合并带入 · 不是呼唤",...(delta.via||[]).map(k=>({delivery:"关联：她交给你的这一份",concern:"关联：还在惦记",experience:"关联：她回顾过的经历"})[k])));
+  if(s.visitor)lines.push(contactLabel[s.visitor]);
   if(s.contact)lines.push(join(r.trigger==='visit'?'在房间停留':r.trigger==='call'?'收到一次呼唤':'附近线索（没有呼唤）',contactLabel[s.contact]));
   if(!s.near.length&&!s.changes.length)lines[0]+=' · 附近未见实体书';
   const material=join(s.items&&'可选条目 '+s.items+' 项',s.page!=null&&'阅读位置：'+progress(s),s.lines&&'本轮可见 '+s.lines+' 行');
@@ -73,9 +88,8 @@ const viewOf=r=>{
 };
 export function reviewHints(v){
   if(!v)return [];
-  const results={applied:"执行了这一步",page_end:"视线到页末",last_line:"视线到末页末行",completed:"已完成",cancelled:"中断",rejected:"未执行",failed:"未完成",unconfirmed:"结果未知"};
   const lines=v.events.map(e=>"回顾 · "+(e.turn?"#"+e.turn:e.source==="room"?"房间":"生活")+" · "+stamp(e.at)+" "+
-    (names[e.action]??hd0Labels[e.action])+"："+results[e.status]+(e.used?" · 她提到了这件事":""));
+    actionName(e.action)+"："+actionState[e.status]+(e.used?" · 她提到了这件事":""));
   if(v.feeling)lines.push("这一轮留下了自己的感受"+(v.wish?"，也有了牵挂":"")+"。");
   else if(v.events.length)lines.push("经历已提供，没有留下新感受。");
   if(v.effect)lines.push((v.prior?"#"+v.prior+" ":"之前的")+"感受 · "+
@@ -84,8 +98,7 @@ export function reviewHints(v){
   return lines;
 }
 function memories(r){
-  if(!r.sense)return ['没有本轮召回记录。'];
-  const passive=['ambient','call','visit'].includes(r.trigger);
+  const passive=!r.execution && ['ambient','call','visit'].includes(r.trigger);
   const hints=r.recall.map(o=>join(kind[o.kind],o.book!=null&&recordedTitle(r,o.book),placeLabel[o.at],progress(o),
     passive?'仅带入，不改进度':follow[o.follow]||'后续未确认'));
   const sources={continuous:'近 72 小时活动回执',dialogue:'工坊近期对话',activity:'自己的活动',reflection:'自己的感受',displayed:'房间已显示的话',scene:'同空间经历',shared:'跨世界经历',together:'共同活动回执'};
@@ -106,74 +119,64 @@ function memories(r){
     if(act)hints.push(join(act+"联想 #"+r.weave.id,names(r.weave.kinds),"主题仅本人可见"));
     if(r.weave.change==="ignored")hints.push("这次没有写入新的联想。");
   }
-  if(passive)hints.push('只判断此刻要不要回应，不改变下次安排。');
-  if(r.sense.previous)hints.push('带入了先前的读书笔记（仅记录有无）。');
-  if(!r.recall.length)hints.push('本轮没有召回短期心愿或未完成的事。');
+  if(passive)hints.push('本步没有住处动作回执。');
+  if(r.sense?.previous)hints.push('带入了先前的读书笔记（仅记录有无）。');
+  if(r.sense&&!r.recall.length)hints.push('本轮没有召回短期心愿或未完成的事。');
+  if(!hints.length&&!laterStep(r))hints.push('没有本轮召回记录。');
   return hints;
 }
-function decision(r){
+function decision(r,caption){
   const p=r.plan;
-  if(!p&&r.status!=='ok')return [r.status==='budget'?'未请求模型。':r.status==='running'?'还在等待决定。':'没有收到可记录的决定。'];
-  if(!physical(p))return [action(r)];
-  return [action(r),join(p.seconds!=null&&timeSpan(r.course?.delay??p.seconds)+'后再考虑',p.untilEnd&&'读至页末再考虑')].filter(Boolean);
+  if(!p)return r.outbound?[]:['没有记录到具体决定。'];
+  const wait=physical(p)&&join(p.seconds!=null&&timeSpan(r.course?.delay??p.seconds)+'后再考虑',p.untilEnd&&'读至页末再考虑');
+  return [caption,wait].filter(Boolean);
 }
 function outcome(r){
-  if(r.execution){
-    const e=r.execution;
-    const stage={started:"已开始 · 等待结算",completed:"已完成",cancelled:"已中断 · 未结算"}[e.stage];
-    return [join(hd0Labels[e.action],stage,new Date(1000*(e.at??e.start)).toLocaleTimeString())];
-  }
-  if(r.status==='running')return ['正在'+phases[r.step]+'，可稍后刷新。'];
-  if(r.status==='interrupted')return ['在「'+phases[r.step]+'」时中断，结果未确认。'];
-  if(r.status==='expired')return ['判断返回时线索已过期，没有触发画面。'];
-  if(r.trigger==='call'||r.trigger==='visit'||r.trigger==='ambient'&&!r.execution){
-    if(r.status==='budget')return ['预算未预留，本次没有请求判断。'];
-    if(r.status!=='ok')return [join('判断未完成',issues[r.reason]),'没有确认注意力转移。'];
-    return [r.after&&at(r,r.after),r.next&&'原计划 '+when(r.next)].filter(Boolean);
-  }
-  const ok=r.status==='ok';
-  const result=ok&&r.after?(physical(r.plan)?'已执行 · 正式决定 #'+r.after.revision:'本轮没有实体动作回执。'):
-    r.status==='budget'?'未预留到足够额度，没有执行动作。':
-    join(phases[r.step]+'未完成',issues[r.reason],status[r.status]);
-  const label=r.status==='deferred'?'计划重试':r.status==='budget'?'额度重置后再试':'下次计划';
-  const state=r.after&&join(at(r,r.after),r.before.hand!=null&&r.after.hand==null&&'已放下'+recordedTitle(r,r.before.hand));
-  return [result,state,r.next!=null&&label+' '+when(r.next)+
-    (ok&&r.plan?.untilEnd&&r.after?.activity==='reading'?'（到页末可能提前）':'')].filter(Boolean);
+  const lines=[],e=r.execution;
+  if(e)lines.push(join(actionName(e.action),actionState[e.stage],stamp(e.at??e.start),
+    e.revision!=null&&'现场版本 #'+e.revision));
+  else if(physical(r.plan))lines.push('动作结果未确认。');
+  if(r.status!=='ok')lines.push(join(status[r.status],r.reason==='action'?'动作环节':issues[r.reason]));
+  if(r.after)lines.push(at(r,r.after));
+  if(r.next!=null)lines.push((r.status==='deferred'?'计划重试 ':'下次安排 ')+when(r.next));
+  return lines;
 }
 export function explain(r){
-  const value={action:action(r),sense:viewOf(r),recall:memories(r),plan:decision(r),result:outcome(r)};
+  const caption=action(r);
+  const value={action:caption,sense:viewOf(r),recall:memories(r),plan:decision(r,caption),result:outcome(r)};
   if(r.trigger==='invitation')value.sense.unshift("你请人转达了联系邀请。这不是一条群消息，也不是她主动发起的。");
   const d=r.course; // Older archives also recorded intentions.
-  const label={phone:"手机",computer:"电脑"};
   if(d){
     const event={offered:"已提供，没有要求回应",formed:"她想找你",replaced:"她换了想法",wait:"她想再等等",attempt:"她决定试试",dropped:"她已放下",unavailable:"现场条件不满足"}[d.change];
     if(event)value.recall.push(join("交互意图 #"+d.ref,event,d.source?"来自轨迹 #"+d.source:""));
     if(d.company!=="unknown")value.sense.push({present:"同室，未提供位置",near:"近旁，可以尝试交流",occupied:"暂不宜打扰",away:"收到离场信号"}[d.company]);
     if(d.goal)value.plan.push({formed:"保留当前不能做的事",chosen:"她重新选择了原先想做的事",possible:"之前的想法现在可做",blocked:"之前的想法仍有条件未满足",dropped:"放下了之前的想法"}[d.goal]);
     if(d.duration)value.plan.push("活动预计 "+d.duration+" 秒 · "+d.delay+" 秒后再决定");
-    if(d.media?.length)value.sense.push("可用设备："+d.media.map(k=>label[k]).join("、"));
+    if(d.media?.length)value.sense.push("可用设备："+d.media.map(k=>devices[k]).join("、"));
   }
-  const m=r.outbound??d?.medium;
-  if(m){
-    value.plan.push(stamp(m.started)+"  选了"+label[m.via]+(m.attention==="alongside"?" · 手头的事继续":m.attention==="foreground"?" · 专心联系":""));
+  const m=r.outbound;
+  if(m?.via){
+    value.plan.push(stamp(m.started)+"  选了"+devices[m.via]+(m.attention==="alongside"?" · 手头的事继续":m.attention==="foreground"?" · 专心联系":""));
     if(m.taken)value.result.push(stamp(m.taken)+"  "+(m.via==="phone"?"拿起随身手机":m.travel?"到了书桌前":"使用桌上的电脑"));
-    if(m.opened)value.result.push(stamp(m.opened)+"  在"+label[m.via]+"上打开 QQ");
+    if(m.opened)value.result.push(stamp(m.opened)+"  在"+devices[m.via]+"上打开 QQ");
   }
-  const receipt=r.outbound??(d?.channel==="outside" && d);
-  if(receipt)value.result.push((receipt.reported?stamp(receipt.reported)+"  ":"")+(({sent:"原私人群已确认发送，不表示已读",cancelled:"现场改变，未投递",uncertain:"投递未确认，不重发"})[receipt.delivery]||"选择联系，尚无回执"));
+  if(m)value.result.push((m.reported?stamp(m.reported)+"  ":"")+(deliveries[m.delivery]||"选择联系，尚无回执"));
   const choice=r.plan?.focus;
-  if(r.sense?.contact||r.trigger==='call'||r.trigger==='visit'||r.displayed){
-    if(r.status!=='ok'||!choice)value.attention=['未确认是否转移注意力。'];
+  if(r.sense?.visitor||r.sense?.contact||r.trigger==='call'||r.trigger==='visit'||choice||r.plan?.gesture||r.shown||r.displayed||r.plan?.wantsSpeech){
+    if(r.plan?.gesture)value.attention=[join('她选择',attentionLabel[r.plan.gesture]??hd0Labels[r.plan.gesture])];
+    else if(!choice)value.attention=['未确认是否转移注意力。'];
     else if(r.sense?.contact==="room")value.attention=["只知道同室，不推断视线。"];
     else if(choice==='stay')value.attention=['没有请求转头。'];
-    else value.attention=[join('她选择',attentionLabel[choice]),r.shown?
-      '本机已渲染转头 · '+stamp(r.shown):'尚无画面回执，不能确认动作已显示。'];
+    else value.attention=[join('她选择',attentionLabel[choice])];
+    if(r.shown)value.attention.push((r.plan?.gesture?'原页已确认动作 · ':'本机已渲染转头 · ')+stamp(r.shown));
+    else if(r.notShown)value.attention.push('原页确认动作未呈现 · '+stamp(r.notShown));
+    else if(r.plan?.gesture)value.attention.push('没有动作回执，不能确认动作已呈现。');
+    else if(choice==='glance'||choice==='listen')value.attention.push('尚无画面回执，不能确认动作已显示。');
     if(r.plan?.skill)value.attention.push("选择了"+hd0Labels[r.plan.skill]+"。现场是否执行请查现场动作。");
     if(r.plan?.touch)value.attention.push('她想'+({hug:'抱抱你',pat:'摸摸你的头',kiss:'亲一下你的脸颊'})[r.plan.touch]+'。这是本轮选择，不代表已完成接触。');
     if(r.displayed)value.attention.push('房间文字已完整显示 · '+stamp(r.displayed)+'。不表示已听见。');
+    else if(r.notDisplayed)value.attention.push('房间文字未完整显示 · '+stamp(r.notDisplayed));
     else if(r.plan?.wantsSpeech)value.attention.push('她选择在房间里开口，尚无完整文字回执。');
-    else if(['visit','ambient'].includes(r.trigger) && choice && r.status==='ok' && !physical(r.plan))
-      value.attention.push('这次没有选择开口。');
   }
   return value;
 }
@@ -184,32 +187,34 @@ function text(tag,value,cls){
   if(cls)el.className=cls;
   return el;
 }
-function detail(host,r){
-  const info=explain(r);
+function detail(host,r,info){
   const heading=text('div','','ti-headline');
   heading.append(text('strong',when(r.start)),text('span',status[r.status],'ti-state'));
-  const meta=join('轨迹 #'+r.id,r.trigger==='ambient'?'实时感知':r.trigger==='visit'?'到访':r.trigger==='call'?'主动呼唤':r.trigger==='retry'?'重试':r.trigger==='invitation'?'应邀联系':r.trigger==='studio'?'工坊交互':'计划唤醒',
+  const meta=join('轨迹 #'+r.id,r.turn&&'回合 #'+r.turn,laterStep(r)?'后续步骤':join(
+    {ambient:'实时感知',visit:'到访',call:'主动呼唤',retry:'重试',invitation:'应邀联系',studio:'工坊交互',timer:'计划唤醒'}[r.trigger],
     r.start>r.due+5&&'原定 '+when(r.due),
-    r.end!=null&&'耗时 '+timeSpan(Math.max(0,r.end-r.start)));
+    r.end!=null&&'耗时 '+timeSpan(Math.max(0,r.end-r.start))));
   host.dataset.outcome=r.status;
   host.replaceChildren(heading,text('small',meta));
   const stages=[['感知',info.sense],['想起',info.recall],['决定',info.plan],['执行',info.result]];
   if(info.attention)stages.splice(1,0,['注意',info.attention]);
   for(const [index,[name,lines]] of stages.entries()){
+    if(!lines.length)continue;
     const area=text('section','','ti-stage');
     area.append(text('h3',name));
     const body=text('div','');
     for(const line of lines)body.append(text('p',line));
     if(index===0&&r.sense){
-      const {near}=r.sense,actions=[...r.sense.actions,...(r.sense.skills||[])];
+      const {near,actions,skills}=r.sense;
+      const choices=actions&&skills?actions.concat(skills):actions??skills;
       const extra=document.createElement('details');
-      extra.append(text('summary',join(near.length&&'附近 '+near.length+' 本书','可选动作 '+actions.length+' 项')));
+      extra.append(text('summary',join(near.length&&'附近 '+near.length+' 本书',choices?.length&&'可选动作 '+choices.length+' 项')||'现场物件'));
       const here=hd0Fixture(r.sense.at);
       if(here)extra.append(text("p",join("所在物件",here.label,here.id)));
       if(r.sense.hand!=null)extra.append(text("p",join("手中",hd0Book(r.sense.hand)?.id)));
       for(const n of near)extra.append(text('p',join(zones[n.zone],recordedTitle(r,n.book),hd0Book(n.book)?.id,n.take?'可拿':'当前不可拿')));
-      extra.append(text('p',actions.map(a=>hd0Labels[a]||names[a]).join('、')));
-      body.append(extra);
+      if(choices?.length)extra.append(text('p',choices.map(actionName).join('、')));
+      if(here||r.sense.hand!=null||near.length||choices?.length)body.append(extra);
       if(near.length&&near.length<=3)extra.open=true;
     }
     area.append(body);
@@ -219,18 +224,14 @@ function detail(host,r){
   host.scrollTop=0;
 }
 
-const actionName=id=>names[id]??hd0Labels[id]??id;
-const factState={applied:"已执行这一步",completed:"已完成",started:"仅开始",cancelled:"中断",failed:"未完成",unconfirmed:"结果未知"};
-const pointer=p=>p.action==="studio_os"?p.day.slice(5)+" "+stamp(p.at).slice(0,5)+" · 工坊角色感受":p.day.slice(5)+" "+stamp(p.at).slice(0,5)+" · #"+p.turn+" "+actionName(p.action)+" · "+factState[p.result];
+const pointer=p=>join(p.day.slice(5)+" "+stamp(p.at).slice(0,5),
+  p.action==="studio_os"?"工坊角色感受":join("#"+p.turn+" "+actionName(p.action),actionState[p.result]));
 
 export function outcomeHint(r){
   const causes={withdrawn:"她主动撤回",permission:"权限不可用",changed:"现场变化",
     interrupted:"中途停止",busy:"暂忙",expired:"超时"};
   const phase=r.detail?.phase==="prepare"?"准备阶段":r.detail?.phase==="perform"?"执行阶段":"";
-  const reason=causes[r.detail?.cause];
-  const status=r.status==="rejected"?"未执行":factState[r.status];
-  return [when(r.at),actionName(r.action),phase,r.status==="cancelled"&&reason?null:status,reason]
-    .filter(Boolean).join(" · ");
+  return join(when(r.at),actionName(r.action),phase,actionState[r.status],causes[r.detail?.cause]);
 }
 
 function longView(host,data,refresh){
@@ -294,10 +295,10 @@ function longView(host,data,refresh){
   const steps={formed:"提出",replaced:"换了想法",superseded:"被新意图替代",wait:"等一等",
     offered:"再次提供给她",unavailable:"尝试未获执行机会",blocked:"当时不可用",possible:"当时可选",
     dropped:"主动放下",attempt:"尝试联系",attempted:"曾尝试",chosen:"选中"};
-  const proofs={...factState,sent:"已发送",displayed:"房间已显示",uncertain:"送达未知"};
   for(const trail of data.intentions??[]){
     const box=text("details",""), row=text("summary","");
-    const describe=s=>steps[s.step]+(s.result?" · "+proofs[s.result]:"");
+    const proofs=trail.kind==="contact"?deliveries:actionState;
+    const describe=s=>join(steps[s.step],proofs[s.result]);
     const label=trail.kind==="contact"?"想联系对方":actionName(trail.action);
     row.append(text("b",label+" · #"+trail.source),
       text("span",describe(trail.steps.at(-1))));
@@ -368,12 +369,8 @@ const inboxStage={queued:"已入队",batched:"等候会话",session:"准备上�
   done:"本轮结束 · 无发送回执",failed:"处理失败",changed:"收件角色变化 · 未转交",unrouted:"找不到收件角色"};
 const elapsed=ms=>ms<1000?ms+" ms":ms<60000?(ms/1000).toFixed(1)+" 秒":timeSpan(Math.round(ms/1000));
 const passiveStages={observed:"旁路收到 · 未确认带入",included:"已随对话提交",contextReturned:"已带入 · 模型已返回",contextFailed:"随对话提交 · 调用失败"};
-function explainSleep(row){
-  if(!row.phone)return [];
-  return [["phone","睡眠短暂中断 · 已醒来拿起手机（回复时自动执行）"]];
-}
+const clock=t=>stamp(Math.floor(t/1000))+"."+String(t%1000).padStart(3,"0");
 function explainContext(row){
-  const clock=t=>stamp(Math.floor(t/1000))+"."+String(t%1000).padStart(3,"0");
   const steps=[clock(row.queued)+"  当时没有可用的被动回复窗口，未单独发起对话。"];
   if(row.submitted)steps.push(clock(row.submitted)+"  片段作为先前的上下文，与后来的同群来信一起提交。");
   if(row.returned)steps.push(clock(row.returned)+"  该轮模型调用返回，不代表逐条阅读或回复。");
@@ -384,9 +381,9 @@ function explainContext(row){
 }
 export function explainLetter(row){
   if(Object.hasOwn(passiveStages,row.stage))return explainContext(row);
-  const moments=[["queued","进入 EMA"],["batched","取出批次"],["session","会话就绪"],["submitted","提交模型"],...explainSleep(row),
+  const moments=[["queued","进入 EMA"],["batched","取出批次"],["session","会话就绪"],["submitted","提交模型"],
+    ["phone","睡眠短暂中断 · 已醒来拿起手机（回复时自动执行）"],
     ["returned","模型返回"],["posted","核对到同一会话的发送回执"],["closed","本轮处理结束"]];
-  const clock=t=>stamp(Math.floor(t/1000))+"."+String(t%1000).padStart(3,"0");
   const steps=moments.filter(([k])=>row[k]!=null).map(([k,v])=>clock(row[k])+"  "+v);
   const result=row.posted?(row.size>1?"本批有发送回执":"有发送回执"):inboxStage[row.stage]||"未确认";
   const detail=join(modes[row.mode],row.size>1?"合并 "+row.size+" 条":"",row.attempts>1?"第 "+row.attempts+" 次处理":"",
@@ -461,47 +458,47 @@ export function mountTrajectory(button,readPage){
   let serial=0,cursors=[],tail=0;
   const inbox=find('[data-ti=inbox]');
   inbox.hidden=!readPage.inbox;
-  inbox.onclick=()=>letterPage({before:0});
-  async function letterPage(req,stack=[0]){
+  async function request(loading,failure,read,render){
     const token=++serial;
     clear();
     inbox.disabled=review.disabled=reload.disabled=true;
-    message(req.mode?'正在保存来信设置…':'正在核对来信…');
+    message(loading);
     try{
-      const data=await readPage.inbox(req);
+      const data=await read();
       if(token!==serial||!ui.open)return;
-      if(!data||req.mode&&data.mode!==req.mode)throw Error();
-      panel.setAttribute("aria-label","来信");
-      const go=xs=>letterPage({before:xs.at(-1)},xs);
-      inboxView(panel,data,q=>letterPage(q),data.more?()=>go([...stack,data.rows.at(-1).n]):null,
-        stack.length>1?()=>go(stack.slice(0,-1)):null);
-      message('');
-      panel.hidden=false;
-      panel.focus({preventScroll:true});
+      render(data);
     }catch{
-      if(token===serial&&ui.open)message(req.mode?'无法确认设置是否保存，请重新打开来信核对。':'暂时读不到来信。这不代表她没有收到。');
+      if(token!==serial||!ui.open)return;
+      clear();
+      message(failure);
     }finally{
       if(token===serial)inbox.disabled=review.disabled=reload.disabled=false;
     }
   }
-  async function summarize(days){
-    const token=++serial;
-    clear();
-    inbox.disabled=review.disabled=reload.disabled=true;
-    message('正在核对跨日证据…');
-    try{
-      const data=await readPage.review(days);
-      if(token!==serial||!ui.open)return;
-      panel.setAttribute("aria-label","长期回顾");
-      longView(panel,data,summarize);
-      message('');
-      panel.hidden=false;
-      panel.focus({preventScroll:true});
-    }catch{
-      if(token===serial&&ui.open)message('暂时读不到长期记录。可以重试，不代表她没有这些经历。');
-    }finally{
-      if(token===serial)inbox.disabled=review.disabled=reload.disabled=false;
-    }
+  function reveal(label){
+    panel.setAttribute('aria-label',label);
+    message('');
+    panel.hidden=false;
+    panel.focus({preventScroll:true});
+  }
+  inbox.onclick=()=>letterPage({before:0});
+  function letterPage(req,stack=[0]){
+    const loading=req.mode?'正在保存来信设置…':'正在核对来信…';
+    const failure=req.mode?'无法确认设置是否保存，请重新打开来信核对。':'暂时读不到来信。这不代表她没有收到。';
+    return request(loading,failure,()=>readPage.inbox(req),data=>{
+      if(!data||req.mode&&data.mode!==req.mode)throw Error();
+      const go=xs=>letterPage({before:xs.at(-1)},xs);
+      inboxView(panel,data,letterPage,data.more?()=>go([...stack,data.rows.at(-1).n]):null,
+        stack.length>1?()=>go(stack.slice(0,-1)):null);
+      reveal('来信');
+    });
+  }
+  function summarize(days){
+    return request('正在核对跨日证据…','暂时读不到长期记录。可以重试，不代表她没有这些经历。',
+      ()=>readPage.review(days),data=>{
+        longView(panel,data,summarize);
+        reveal('长期回顾');
+      });
   }
   review.onclick=()=>summarize(30);
   let stopSight;
@@ -518,9 +515,8 @@ export function mountTrajectory(button,readPage){
   function clear(){
     stopSight?.();stopSight=null;sight.disabled=false;
     panel.setAttribute('aria-label','长期回顾');
-    inbox.disabled=false;
     panel.hidden=true;panel.replaceChildren();
-    review.disabled=reload.disabled=false;
+    inbox.disabled=review.disabled=reload.disabled=false;
     list.replaceChildren();
     body.replaceChildren();
     grid.hidden=true;
@@ -537,11 +533,11 @@ export function mountTrajectory(button,readPage){
       item.setAttribute('aria-pressed','false');
       const top=text('small','');
       top.append(text('span',when(r.start)),text('span',status[r.status],'ti-state'));
-      const caption=r.plan||r.trigger==='call'||r.trigger==='visit'?action(r):phases[r.step];
-      item.append(top,text('b',join(caption,!['call','visit','ambient'].includes(r.trigger)&&r.sense?.contact&&'有附近线索')));
+      const info=explain(r);
+      item.append(top,text('b',join(info.action||phases[r.step],r.turn&&'回合 #'+r.turn,!['call','visit','ambient'].includes(r.trigger)&&r.sense?.contact&&'有附近线索')));
       item.onclick=()=>{
         for(const entry of list.children)entry.setAttribute('aria-pressed',String(entry===item));
-        detail(body,r);
+        detail(body,r,info);
       };
       list.append(item);
     }
@@ -549,33 +545,22 @@ export function mountTrajectory(button,readPage){
     list.scrollTop=list.scrollLeft=0;
     list.firstElementChild.click();
   }
-  async function load(next){
-    const token=++serial;
-    clear();
-    inbox.disabled=reload.disabled=review.disabled=true;
-    message('正在读取生活记录…');
-    try{
-      const data=await readPage(next.at(-1));
-      if(token!==serial||!ui.open)return;
-      if(!data.rows.length){
-        message(next.length>1?'这一页已超出保留范围，请刷新查看最新记录。':
-          '最近 30 天暂无记录。轨迹从启用后的下一轮开始，不会补写过去的决定。');
-        return;
-      }
-      cursors=next;
-      tail=data.rows.at(-1).id;
-      newer.disabled=next.length===1;
-      older.disabled=!data.more;
-      count.textContent='第 '+next.length+' 页';
-      message('');
-      show(data.rows);
-    }catch{
-      if(token!==serial||!ui.open)return;
-      clear();
-      message('暂时读不到生活记录。请检查连接后刷新，这不代表她没有活动。');
-    }finally{
-      if(token===serial)inbox.disabled=review.disabled=reload.disabled=false;
-    }
+  function load(next){
+    return request('正在读取生活记录…','暂时读不到生活记录。请检查连接后刷新，这不代表她没有活动。',
+      ()=>readPage(next.at(-1)),data=>{
+        if(!data.rows.length){
+          message(next.length>1?'这一页已超出保留范围，请刷新查看最新记录。':
+            '最近 30 天暂无记录。轨迹从启用后的下一轮开始，不会补写过去的决定。');
+          return;
+        }
+        cursors=next;
+        tail=data.rows.at(-1).id;
+        newer.disabled=next.length===1;
+        older.disabled=!data.more;
+        count.textContent='第 '+next.length+' 页';
+        message('');
+        show(data.rows);
+      });
   }
   older.onclick=()=>load([...cursors,tail]);
   newer.onclick=()=>load(cursors.slice(0,-1));

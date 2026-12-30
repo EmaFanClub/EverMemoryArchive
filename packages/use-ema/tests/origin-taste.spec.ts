@@ -11,9 +11,8 @@ import {
   symlinkSync,
 } from "node:fs";
 import { createUseEmaRoutes } from "../src/routes.js";
-import { activeTaste, withOrigin } from "../src/services/origin-store.js";
-import { affinity, shortlist, template, validTaste, blank } from "../src/origin-taste.js";
-import { chooseDiscoveries, refreshDiscoveryShelf } from "@prism-shadow/EverMemoryArchive";
+import { currentOrigin, withOrigin } from "../src/services/origin-store.js";
+import { describe as describeTaste, template, validTaste, blank } from "../src/origin-taste.js";
 const dirs: string[] = [];
 afterEach(() => {
   for (const d of dirs.splice(0)) rmSync(d, { force: true, recursive: true });
@@ -60,16 +59,15 @@ describe("author-only starting preferences", () => {
     expect(out).toContain("爱听歌");
     expect(out).toContain("爱读书");
     expect(out.endsWith(input)).toBe(true);
-    expect(out).not.toContain("同一行字已经看了四遍");
     expect(withOrigin(raw("other"), input)).toBe(input);
     expect(readFileSync(join(dir, "persona.toml"), "utf8")).toBe('[persona]\nid="fish"\n');
-    expect(activeTaste(dir)).toEqual(template());
+    expect(currentOrigin(dir)?.editions[0].taste).toEqual(template());
   });
   it("rejects stale saves, retains bounded revisions and lets the author unset only the overlay", async () => {
     const { get, post, raw } = await setup();
     await post(first);
     expect((await post({ ...first, taste: null })).status).toBe(409);
-    expect(activeTaste(raw("fish"))).toEqual(template());
+    expect(currentOrigin(raw("fish"))?.editions[0].taste).toEqual(template());
     for (let revision = 1; revision <= 9; revision++)
       expect(
         (await post({ ...first, revision, taste: revision % 2 === 1 ? null : template() })).status,
@@ -77,7 +75,7 @@ describe("author-only starting preferences", () => {
     const state = (await (await get()).json()) as { revision: number; editions: unknown[] };
     expect(state.revision).toBe(10);
     expect(state.editions).toHaveLength(8);
-    expect(activeTaste(raw("fish"))).toBeUndefined();
+    expect(currentOrigin(raw("fish"))?.editions[0].taste).toBeNull();
     expect(withOrigin(raw("fish"), "turn")).not.toContain("爱读书");
   });
   it("never replaces an unreadable or invalid preference file", async () => {
@@ -109,72 +107,16 @@ describe("author-only starting preferences", () => {
     ])
       expect(validTaste({ ...template(), ...bad })).toBe(false);
   });
-  it("works on source summaries and tags and keeps room for serendipity", () => {
-    const t = template();
-    expect(affinity({ title: "乐声", tag: "古典音乐" }, t)).toBe("draw");
-    expect(affinity({ title: "末班车", excerpt: "短篇小说" }, t)).toBe("draw");
-    expect(affinity({ title: "音乐搞笑段子" }, t)).toBe("pass");
-    expect(affinity({ title: "独立唱片" }, { ...t, skip: ["唱片"] })).toBe("pass");
-    expect(affinity({ title: "喜剧演员访谈" }, t)).toBe("open");
-    const pool = [
-      { title: "星图" },
-      { title: "搞笑段子" },
-      { title: "吉他独奏" },
-      { title: "小说" },
-    ];
-    expect(shortlist(pool, t).map((x) => x.title)).toEqual(["吉他独奏", "星图"]);
-    expect(shortlist(pool, { ...t, facets: ["story", "sound"] }).map((x) => x.title)).toEqual([
-      "吉他独奏",
-      "小说",
-    ]);
-    expect(shortlist([{ title: "爆笑合集" }], t)).toEqual([]);
-  });
-  it("uses the full unseen cache before choosing two, for every ordering of the three initial titles", async () => {
+  it("presents the previewed preferences without changing what the actor can see", async () => {
     const { raw, post } = await setup();
-    const now = Date.parse("2026-12-14T12:00:00+08:00");
-    await post(first);
-    const t = activeTaste(raw("fish"))!;
-    const titles = ["短篇小说试读：末班车", "音乐现场：木吉他独奏", "搞笑段子合集"];
-    for (const order of [
-      [0, 1, 2],
-      [0, 2, 1],
-      [1, 0, 2],
-      [1, 2, 0],
-      [2, 0, 1],
-      [2, 1, 0],
-    ]) {
-      const dir = mkdtempSync(join(raw("fish"), "cache-"));
-      const pin = {
-        world: "web",
-        channelId: "fixture",
-        scope: "fixture",
-        publicShelf: true,
-        interests: { rssFeeds: ["https://example.org/feed"] },
-      };
-      const items = order.map((i) => ({
-        title: titles[i],
-        id: String(i),
-        source: "rss" as const,
-        url: "https://example.org/fixture/" + i,
-      }));
-      await refreshDiscoveryShelf(dir, pin, now, async () => ({
-        ok: true,
-        source: "rss",
-        items,
-        count: items.length,
-      }));
-      const fresh = chooseDiscoveries(
-        dir,
-        pin,
-        { filterUnseenSocialUrls: (urls) => [...urls] },
-        now,
-        96,
-      );
-      expect(
-        shortlist(fresh, t)
-          .map((c) => c.title)
-          .sort(),
-      ).toEqual(titles.slice(0, 2).sort());
-    }
+    const taste = { ...template(), seek: ["雨声"], skip: ["整蛊合集"] };
+    const input = "<Observation>整蛊合集、雨声、搞笑段子</Observation>";
+    expect((await post({ ...first, taste })).status).toBe(200);
+    const context = withOrigin(raw("fish"), input);
+    const preview = describeTaste(taste).join("\n");
+    expect(preview).toContain("雨声");
+    expect(preview).toContain("整蛊合集");
+    expect(context).toContain(preview);
+    expect(context.endsWith(input)).toBe(true);
   });
 });

@@ -2,6 +2,7 @@ import { mkdtempSync, readdirSync, readFileSync, writeFileSync, mkdirSync, rmSyn
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { Hono } from "hono";
 import { ACTOR_STORE_FILE, ActorStore } from "@prism-shadow/EverMemoryArchive";
 import { createUseEmaRoutes } from "../src/routes.js";
 import { resolveEmaConfig } from "../src/shared.js";
@@ -11,7 +12,15 @@ let dataRoot: string;
 const prefix = "/api/plugins/@penguinharness/use-ema";
 const input = { id: "first-demo", name: "Example", traits: ["reading"] };
 const registry = vi.fn<typeof fetch>();
-const restart = () => createUseEmaRoutes({ dataRoot });
+const restart = (sessionVia = "desktop", isAdmin = true) => {
+  const app = new Hono<{ Variables: { user: { userId: string; isAdmin: boolean }; sessionVia: string } }>();
+  app.use("*", async (c, next) => {
+    c.set("user", { userId: "alex", isAdmin });
+    c.set("sessionVia", sessionVia);
+    await next();
+  });
+  return app.route(prefix, createUseEmaRoutes({ dataRoot }));
+};
 const create = (draft: Record<string, unknown> = input, app = restart()) =>
   app.request(prefix + "/persona/create", {
     method: "POST",
@@ -32,6 +41,17 @@ beforeEach(() => {
 afterEach(() => {
   vi.unstubAllGlobals();
   rmSync(dataRoot, { recursive: true, force: true });
+});
+
+it("requires an interactive administrator even without a Studio edit header", async () => {
+  const token = restart("token");
+  expect((await create(input, token)).status).toBe(403);
+  expect((await create(input, restart("desktop", false))).status).toBe(403);
+  expect((await token.request(prefix + "/persona/import", {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ cardId: "rei" }),
+  })).status).toBe(403);
+  expect((await create({ ...input, projectId: "other" })).status).toBe(403);
+  expect(registry).not.toHaveBeenCalled();
 });
 
 it("publishes one persona after failed registration, reload and concurrent retries", async () => {

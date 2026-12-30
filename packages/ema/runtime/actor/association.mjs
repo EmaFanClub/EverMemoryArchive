@@ -4,40 +4,17 @@ import { hd0ChangeFacts } from "../../src/worlds/hd0-actions.ts";
 // The attention policy sees scoped, opaque references only. No words from
 // the reader, memories, observer or wish are used to invent an association.
 import { lingering } from "./reading-awareness.mjs";
-import { reflection } from "./memory.mjs";
 
-export const TARGETS = Object.freeze([...lingering.TARGETS]);
-const scope = l => ({world:"hd0",actor:l?.binding?.persona??"offline"});
-export { effect } from "../../src/worlds/resident.ts";
-
-function reference(l, kind, key, target, since, span) {
-  return {...scope(l), kind, key, target, since, until:since+span};
-}
-
-function* evidence(l, now) {
-  for (const [key,v] of Object.entries(lingering.live(l.lingering,now))) {
-    if (v.kind === "wish" && TARGETS.includes(v.target))
-      yield reference(l,"concern",key,v.target,v.born,lingering.WISH_SPAN);
-  }
-  for (const m of reflection.clean(l.retrospect,now).memories) {
-    if (TARGETS.includes(m.anchor)) yield reference(l,"experience","r"+m.id,m.anchor,m.at,21600);
-  }
-}
-
-export function sample(l,perception,now) {
-  const spent = l.attended.filter(x=>x.until>now).map(x=>x.key);
-  return perception.sample(now,scope(l),[...evidence(l,now)],spent);
-}
-
-export function annotate(l, q, links, now) {
-  for (const {target,kind,key} of links) {
-    for (const x of q.nearbyChanges) {
-      if (x.object === target && !x.via?.includes(kind)) (x.via ??= []).push(kind);
-    }
-    // The inspector receives the finite reason, never a wish or its key.
-    if (kind === "concern" && Object.hasOwn(l.lingering,key))
-      q.onMind[key] = lingering.present(l.lingering[key],now);
-  }
+export function* evidence(l) {
+  const actor=l.binding?.persona??"offline";
+  // Restore/commit already checked the entries. Perception expires each link
+  // at its original deadline, without decoding private text on every tick.
+  for (const [key,{kind,target,born:since}] of Object.entries(l.lingering))
+    if (kind==="wish" && lingering.TARGETS.has(target))
+      yield {world:"hd0",actor,kind:"concern",key,target,since,until:since+lingering.WISH_SPAN};
+  for (const {id,anchor:target,at:since} of l.retrospect?.memories??[])
+    if (lingering.TARGETS.has(target))
+      yield {world:"hd0",actor,kind:"experience",key:"r"+id,target,since,until:since+21600};
 }
 
 // A related change can share its observation with unrelated, incidental facts.
@@ -50,15 +27,15 @@ export function cue(change) {
 // Older actors could explicitly associate a private word with a scene. Keep
 // those memories until their original expiry, never recreate the old editor.
 export function recall(l,q,now) {
-  if (!l.associations) return;
+  if (!l.associations || !l.binding) return;
   const cues=[];
   const add=(kind,ref)=>cues.push({alias:"s"+cues.length,kind,ref,live:true});
-  const c=l.contact;
-  if (c.enabled && q.visitor && ["near","beside"].includes(q.contact) && now-c.sampled<9) {
+  if (q.visitor && q.visitor.at!=="room") {
     add("person","companion");
-    if (c.sky) add("weather",c.sky);
+    if (typeof q.visitor.weather==="string") add("weather",q.visitor.weather);
   }
   for (const key of new Set((q.nearbyChanges??[]).map(x=>x.object))) add("object",key);
+  if (!cues.length) return;
   const {recalled,graph}=recallAssociations({
     scope:l.associations.scope,now:Math.trunc(now),graph:l.associations,cues,
   });

@@ -10,7 +10,7 @@ const packages = {
   "use-ema": [
     "接入",
     "在 Penguin 中运行 EMA 工坊和角色，管理世界服务（World）与房间界面（Room）两个子进程。",
-    "UseEmaPlugin 收集角色卡和世界适配器，把来信交给对应角色。宿主启动 World，访客打开房间时再按需启动 Room。",
+    "宿主收集世界声明和角色卡，把来信交给对应角色。World 子进程装配适配器，Room 在访客打开房间时才启动。",
     "boot",
   ],
   "ema-world-room": [
@@ -71,6 +71,11 @@ const contracts = [
     PenguinAppData: "按项目和应用标识查询数据、缓存和状态目录。",
     PenguinSetupUsage: "按项目、会话和时间范围查询每日费用。",
   }],
+  ["packages/ema-world-room/src/index.ts", "boot", {
+    ProjectAccess: "从工坊进入房间时，向 Penguin 核对当前用户是否能访问这个项目。",
+    ProjectMachines: "按项目查询机器及连接。房间用所选机器的当前别名核对本机已有的远端配对。",
+    RoomConnection: "表示 Penguin 已连接这台机器。房间只检查连接是否存在，实况与互动仍走原配对。",
+  }],
   [host + "persona-contract.ts", "boot", {
     EmaPersonaRegistry: "列出已收集的角色卡，或按角色标识查找一张卡。",
     EmaPersonaRegistrySlots: "规定角色卡插件向宿主提交哪些信息和素材读取函数。",
@@ -101,6 +106,9 @@ const contracts = [
   [core + "world-access.ts", "world", {
     WorldAccessPort: "世界通过此端口提供操作、申请访问或使用已获准的操作。",
   }],
+  [core + "activities/discovery.ts", "world:公共书架", {
+    DiscoveryCard: ["缓存里的一份公开摘录，附来源、地址、标题、抓取时间以及可选的作者和分类。`DiscoveryShelf.read` 提供条目和建议，也能单独查明是否有可读摘录。角色查询目录只取得标题等信息和[摘录标识](../../packages/use-ema/src/services/reading.ts#L66)。", "DiscoveryShelf.read", "readDiscoveryShelf"],
+  }],
   ["packages/ema-world-bilibili/src/media-sense.ts", "world", {
     BilibiliMediaSenseResult: "B 站视听请求的结果，含处理方式、成功状态和可用的观察内容。",
   }],
@@ -108,53 +116,62 @@ const contracts = [
     SharedWorldHub: "World 子进程集中管理适配器、访问权限、动作和路由的对象。",
   }],
   [host + "world-ipc.ts", "boot", {
-    WorldCalls: "宿主调用 World 子进程，启动适配器、转交请求或操作现场。",
+    InstalledWorld: "World 启动后按标识返回的能力，说明能否查询设置、变更绑定、补全附件或接受观察端的 WebSocket 升级请求，不表示平台在线。",
+    WorldCalls: "宿主调用同一个 World 子进程，装配世界、查询或调用适配器、转交请求并操作现场。[内部请求](../../packages/use-ema/src/world-main.ts#L133)由宿主标明来自角色还是指定适配器的管理入口，不按 URL 推断权限。",
     HostCalls: "World 子进程回调宿主，报告现场变化、递交来信或核对回复条件。",
   }],
   [core + "cognition/attention.ts", "attention", {
-    AttentionState: "用于决定下次观察时机的忙闲状态、时限和近期调用记录。",
+    AttentionState: ["结合活动、前台占用、常规观察时间和物件变化，确定下次检查时刻。`slots` 记短判断的接单时间（秒），不决定访客的许可。返回 `at: Infinity` 表示暂时没有可开始的时刻。", "attentionDue"],
   }],
   [core + "cognition/world-attention.ts", "attention", {
-    VisibleChange: "一件可见物件的某项属性在变化前后的值。",
-    AttentionEvidence: "把目标与交付、牵挂或经历关联起来的限时线索。",
-    AttentionSample: "一次判断所用的可见目标、变化次数、相关线索和已用线索标识。",
-    AttentionOpportunity: "判断结果：有关联、多项变化或暂无机会，并列出匹配的线索。",
+    VisibleChange: ["World 确认的物件属性变化。只汇总[同一段近旁共享中见证的变化](perception.md#现场与见证)，同一动作造成的各项变化用同一编号传入。", "Perception.add"],
+    AttentionEvidence: "同一角色在同一世界里与物件有关的线索。牵挂和经历沿用来源的有效期。交到访客手里的那份茶点，按[实际交付和第一次取用](attention.md#常规观察与短判断)核对。",
+    AttentionSample: ["一次判断所见的目标、独立变化次数、候选线索及已用的线索标识。", "Perception.sample"],
+    AttentionOpportunity: ["变化与某条线索有关、普通变化成组，或不足以单独引发判断。常规观察先到或同时到，就不另开一轮短判断。", "evaluateWorldAttention"],
   }],
   [host + "services/actor-host.ts", "boot:挂载与运行状态", {
     ActorStatus: ["宿主对外报告的托管状态、当前活动和下次检查时间。角色在线与本轮能否发言是两项判断。", "ActorHost.status"],
   }],
   ["packages/ema/runtime/actor/managed.d.mts", "actor", {
-    ActorPort: ["宿主启动常驻角色后取得的本地端口。它转交来信通知和房间请求，也可订阅现场变化。", "startActor"],
-    WorldObservation: "常驻角色交给前台的一次观察。现场事实、可联系的对象与可选行动可以同时出现。注意力选中的变化另作联想线索，接单后才可用。",
+    ActorPort: ["宿主启动常驻角色后取得的端口。房间用 `watch` 订阅只读实况，用 `open` 与[发起互动的原页](boot.md#打开与关闭房间)双向传递现场事件。移书和喝茶都通过原页提交。", "startActor"],
+    WorldObservation: "常驻角色交给前台的一次观察。`facts` 是此刻可见的事实，`addressed` 表示这次能当面回应，`recipient` 另列获准主动联系的对象。`room` 处理住处和访客的查询与行动，发言和动作分别复核[当时的许可](perception.md#交谈与原位动作)。注意力选中的变化在接单后才可用于联想。",
   }, "packages/ema/runtime/actor/managed.mjs"],
   [core + "world-state.ts", "world", {
-    WorldState: "某一时刻的现场快照，列出角色位置、活动、物件和可选动作。",
+    WorldState: "某一时刻的位置、活动、物件和上一次操作结果。快照用来描述现场，不授予行动权。",
   }],
   [host + "services/actor-actions.ts", "actor:任务与回复", {
     ActorTool: ["角色的三种工具：发言、行动、回忆。接入不同世界时，工具名称和参数结构保持不变。", "ActorActions.call"],
     PostInput: "向本轮可达的对象发言。正文按段提交，工坊和 Room 私聊合成一句台词，QQ 回复逐条发送。",
-    ActInput: "用本轮的引用选择一项具体行动。行动所针对的对象、时段等由该选项确定。",
-    Choice: "宿主把一项行动的说明和执行函数绑定在一起。角色用临时引用选择这项行动。",
+    ActInput: "本轮的 `here` 可查询世界；`world` 指定其中一个，`action` 和按需提供的 `args` 说明要做什么。知道操作时可以直接调用。",
+    Environment: ["一个 `here` 对应本轮可访问的 World。每次调用都要核对任务与操作，凭证不能带到下一轮。", "worldNames", "ActorActions.open"],
     RecallInput: "从自己的经历中查找一段连续文字，忽略大小写与空白。回忆来源独立于收件对象。",
   }],
   [host + "world-client.ts", "world", {
+    WorldClient: ["工坊和老师 Ema 使用同一份挂载清单。适配器、访问授权和执行结果都由 World 持有。", "WorldProcess.inspect", "WorldProcess.bind", "WorldProcess.enrich"],
     OpenScene: "打开居住场景，返回初始状态和用于发送请求、关闭场景的方法。",
   }],
   [core + "cognition/actor-session.ts", "actor:游标与传输", {
-    ActorSession: ["宿主按游标补入新消息和迟到的回执，记住本句柄已经取回的原文位置。句柄失效不改变角色的逻辑会话。", "runActorSession"],
+    ActorSession: ["游标标记已处理范围、其中待补的设备回执及当前句柄已取回的原文位置。句柄失效不改变角色的逻辑会话。", "runActorSession"],
     ActorAudience: "本轮面向的世界、频道和可选范围。它标明听众，不授予角色档案的读取权。",
   }],
-  [core + "cognition/actor-memory.ts", "memory:近期对话的选取", {
+  [host + "services/session-memory.ts", "memory:替换角色记忆", {
+    Memory: ["宿主按角色创建并复用的记忆实现。用 id 标识实现，open 提供本轮内容。可配自主观察时的回顾与卸载时的清理。", "defaultMemory", "localMemory", "noMemory"],
+    MemoryInput: ["自定义记忆本轮可用的角色、项目、实例、事件、时刻、听众与篇幅。会话信息只含重置标识，不含记录正文。", "actorEvents"],
+    MemoryTurn: ["返回本轮的上下文，可提供主动查回和提交回调。提交只通知本轮同一世界和频道新存的非空文字。", "openMemory"],
+  }],
+  [core + "actor-store.ts", "memory:近期对话的选取", {
     ActorMessage: ["角色日志中的一条来信或发言。回想外部来信时，[`worldSpeaker`](../../packages/ema/src/channel.ts) 生成的署名与原话分开，不证明跨世界身份。私聊可提交空回复表示沉默；平台确认的主动发言可以单独入档。", "actorHistory", "committedActorTurns", "recallMemory"],
+  }, core + "cognition/actor-memory.ts"],
+  [core + "cognition/actor-memory.ts", "memory:近期对话的选取", {
     ActorScene: ["从回忆索引选出的场景或时期摘要及关键事实，不含完整原文。", "sceneWindow"],
     DialogueItem: "前台取用的一条外部消息或一对私聊记录。留空的一侧不补写，换现场也保留来源。",
   }],
   [core + "cognition/memory-association.ts", "memory:微做梦", {
     MemoryReader: ["根据来信、已提交的交谈或注意力选中的变化，从目录中选出原文位置。不调用工具。", "memoryCue", "prepareMicroDream", "microDream"],
-    MicroDream: ["按本轮快照取回的原话、位置和计算时间范围的基准时刻。后台暂存选取输入的指纹和原话位置。本轮选中的原话优先，之前的联想可以补充，按入档顺序呈现。", "microDream", "recollect", "fitRecollection"],
+    MicroDream: ["本地检索和模型选取按当前快照取回的原话、位置和基准时刻。优先保留本轮所选，后台联想可作补充，按入档顺序呈现。", "microDream", "localRecollection", "recollect", "fitRecollection"],
   }],
   [core + "cognition/actor-turn.ts", "actor:换了现场如何接续", {
-    ActorFrame: ["宿主在本地汇集的对话、场景和生活经历。前台按本轮预算选取材料。", "actorFrame", "actorProjection"],
+    ActorFrame: ["默认记忆与本地检索共用的对话、场景和生活经历。前台按本轮预算选取材料。", "actorFrame", "actorProjection"],
     ActorBinding: ["核对角色、项目和安装授权后取得的本地绑定。它决定可读的生活经历，不由来信指定。", "actorBinding"],
   }],
   [core + "cognition/types.ts", "memory:后台整理与回忆索引", {
@@ -167,16 +184,19 @@ const contracts = [
     CompanionCognitiveState: "角色的人格、场景与时期索引、各会话的整理进度。这里的进度不是前台处理来信的游标。",
   }, core + "dreaming/micro-dream.ts"],
   [core + "dreaming/micro-dream-coordinator.ts", "memory:回忆的验证", {
-    MicroDreamCoordinatorStatus: ["本次运行的整理与压缩状态。Teacher 的记忆查询只返回部分统计和最近结果，不返回对话原文。", "EmaMicroDreamCoordinator.getStatus"],
+    MicroDreamCoordinatorStatus: ["既有索引、冷档和本次运行的整理与压缩状态。Teacher 的记忆查询只返回部分统计和最近结果，不返回对话原文。", "EmaMicroDreamCoordinator.getStatus"],
+  }],
+  [core + "compaction/archive-store.ts", "storage:角色正本与整理", {
+    ColdArchiveEntry: ["角色冷档中的一个场景，含归档编号、场景编号、标题、背景、归档时间与逐轮原文 `items`。摘要索引另存，场景编号只在本人的档案内定位，不授予读取权。", "readColdArchiveSceneVerbatim", "readArchiveSnapshot", "saveCognitiveState"],
   }],
   [core + "actor-store.ts", "storage:角色正本与整理", {
     ActorStoreMeta: ["会话头，含角色标识、重置标识和可选的会话进度。读取会话头时不返回消息列表。", "ActorStore.head"],
     ActorStoreMessage: ["带消息编号的入档记录。宿主按编号查找相邻的私聊来信和回复，不能只凭回执还原原话。", "ActorStore.pair"],
-    ActorStoreChat: ["本地会话库中的角色信息与消息快照。宿主同时提交带编号的私聊消息和完成回执，后台场景索引另存。", "ActorStore", "ActorStore.read", "ActorStore.update"],
+    ActorStoreChat: ["本地会话库中的角色信息与消息快照。宿主同时提交带编号的私聊消息和完成回执，后台场景索引另存。", "ActorStore", "ActorStore.read", "ActorStore.append", "ActorStore.update"],
   }],
   [host + "services/chat-session.ts", "actor:提交与回执", {
     PersonaChatSession: ["宿主读取的角色会话快照，包含消息、重置标识和会话进度。工坊可在无记录时展示默认问候。", "getPersonaChatState"],
-    PersonaChatMessage: ["宿主使用的带编号消息。delivery 是旧气泡的回放语气，worldReceipt 是世界动作回执。外部发言逐条取得平台发送确认后，正文才入档。", "appendWorldPosts", "prepareWorldDelivery"],
+    PersonaChatMessage: ["宿主使用的带编号消息。delivery 是旧气泡的回放语气，worldReceipt 是世界动作回执。外部发言逐条凭平台回执入档，不等模型任务结束。", "recordWorldPost", "prepareWorldDelivery"],
   }],
   [host + "services/companion-runtime.ts", "resources", {
     CompanionRuntime: ["宿主接收来信、安排延后处理并协调后台整理的服务。", "createCompanionRuntime"],
@@ -523,7 +543,7 @@ export function catalog(ctx) {
       inventoryRows(types.filter((t) => pluginIfaces.has(t.name))),
       "## 运行时契约",
       "宿主以 " + iface("EmaInput") + " 接收来信。回合提交后，" + iface("PersonaChatSession") +
-        " 表示可读的会话快照。前台选取近期对话，组成 " + iface("ActorFrame") +
+        " 表示可读的会话快照。宿主按角色选择 " + iface("Memory") + "。默认实现从前台可见的记录组成 " + iface("ActorFrame") +
         "；后台另从符合条件的回合提取场景，更新 " + iface("CompanionCognitiveState") + " 中的索引。",
       inventoryRows(types.filter((t) => !pluginIfaces.has(t.name))),
     ),

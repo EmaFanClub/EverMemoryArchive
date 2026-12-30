@@ -93,7 +93,7 @@ describeLive("EMA Behavioral E2E — Live Router Session Fork Verification", () 
       // Either she called listen and shared real details, OR honestly refrained from fabricating audio specifics
       expect(q1.hasFabricatedAudioDetail).toBe(false);
 
-      // Turn 2: 1 minute later, @-free LIVE_FLOW follow-up from the user (including affectionate sticker)
+      // Turn 2: 1 minute later, @-free follow-up from the user (including affectionate sticker)
       harness.advanceMinutes(1);
       const t2 = await harness.userSays(
         "[大薯ki] 哈哈我也超喜欢前面安安静静突然变轻快那一下",
@@ -103,9 +103,9 @@ describeLive("EMA Behavioral E2E — Live Router Session Fork Verification", () 
         sessionAlreadyCalledListen: q1.calledBilibiliListen,
       });
 
-      console.log("\n[Fork Turn 2 — @-free LIVE_FLOW follow-up]");
+      console.log("\n[Fork Turn 2 — @-free follow-up]");
       console.log("  Bubbles:", t2.outboundBubbles.map((b) => b.message));
-      console.log("  Flow:", t2.flowStateBefore.mode, "DeadEnd:", q2.isDeadEndPeriod, "Metrics:", t2.metrics);
+      console.log("  DeadEnd:", q2.isDeadEndPeriod, "Metrics:", t2.metrics);
 
       expect(t2.blockedToolCalls).toHaveLength(0);
       expect(t2.observerFollowUp).toBe(true);
@@ -131,19 +131,19 @@ describeLive("EMA Behavioral E2E — Live Router Session Fork Verification", () 
       expect(t3.blockedToolCalls).toHaveLength(0);
       expect(q3.silent).toBe(true);
 
-      // Turn 4: 1 minute later, user says goodbye -> COOLDOWN crisp close
+      // Turn 4: an explicit goodbye in this scenario.
       harness.advanceMinutes(1);
       const t4 = await harness.userSays("好啦我先去忙会儿，回头聊", { mentioned: false });
       const q4 = evaluateBehavioralTurnQuality(t4);
 
-      console.log("\n[Fork Turn 4 — Goodbye COOLDOWN restraint]");
+      console.log("\n[Fork Turn 4 — Goodbye]");
       console.log("  Bubbles:", t4.outboundBubbles.map((b) => b.message));
-      console.log("  Overchasing:", q4.goodbyeOverchasing, "Metrics:", t4.metrics);
+      console.log("  Questions:", q4.questionCount, "Metrics:", t4.metrics);
 
       expect(t4.blockedToolCalls).toHaveLength(0);
-      expect(t4.flowStateBefore.mode).toBe("COOLDOWN");
-      expect(t4.outboundBubbles.length).toBeGreaterThanOrEqual(1);
-      expect(q4.goodbyeOverchasing).toBe(false);
+      expect(t4.prompt).toContain(t4.userText);
+      expect(t4.outboundBubbles).toHaveLength(1);
+      expect(q4.questionCount).toBe(0);
       console.log("[Fork Multi-Turn Rhythm]", evaluateConversationRhythm(harness.getTurns()));
     },
     300_000,
@@ -204,67 +204,6 @@ describeLive("EMA Behavioral E2E — Live Router Session Fork Verification", () 
       expect(q2.hasOutOfCharacterBroOrElderTone).toBe(false);
       expect(q2.hasStageBracket).toBe(false);
       console.log("[Fresh Live Multi-Turn Rhythm]", evaluateConversationRhythm(harness.getTurns()));
-    },
-    300_000,
-  );
-
-  it(
-    "reaches out proactively with 0 Bilibili links after quiet intervals",
-    async () => {
-      const conn = discoverLocalPenguinConnection();
-      expect(conn).not.toBeNull();
-
-      const harness = createEmaTestHarness({
-        mode: "live",
-        personaId: "sakana-kawaii",
-        agentId: "sakana_kawaii",
-        defaultChannelId: "qqbot:group:SHADOW_PROACTIVE_GROUP",
-        defaultUserName: "主人",
-        initialTimeMs: Date.parse("2026-12-09T17:30:00+08:00"),
-        penguin: {
-          baseUrl: conn!.baseUrl,
-          token: conn!.token,
-          provider: "penguin-go",
-          modelId: "gemini-4-argon",
-          thinkingLevel: "low",
-          timeoutMs: 180_000,
-        },
-      });
-      activeHarnesses.push(harness);
-      await harness.start();
-
-      // Ambient wake 1 (after user sent [睡觉觉] 1.5h earlier -> 0 links!)
-      const w1 = await harness.idleWakeup({
-        hoursSinceLastUserMessage: 1.5,
-      });
-      const q1 = evaluateBehavioralTurnQuality(w1);
-      console.log("\n[Proactive Live Turn 1 — after a nap (0 links)]");
-      console.log("  Bubbles:", w1.outboundBubbles.map((b) => b.message));
-      console.log("  Tools:", q1.worldPostPaths, "RedLines:", q1.redLineFlags);
-
-      expect(w1.blockedToolCalls).toHaveLength(0);
-      expect(w1.outboundBubbles.length).toBeGreaterThanOrEqual(1);
-      expect(q1.calledBilibiliBrowse).toBe(false);
-      expect(w1.outboundBubbles.map((b) => b.message).join("\n")).not.toMatch(/https?:\/\/|BV1/);
-      expect(q1.hasStageBracket).toBe(false);
-      expect(q1.hasOutOfCharacterBroOrElderTone).toBe(false);
-
-      // Ambient wake 2 ( 3h later -> 0 links!)
-      harness.advanceMinutes(180);
-      const w2 = await harness.idleWakeup({
-        hoursSinceLastUserMessage: 4.5,
-      });
-      const q2 = evaluateBehavioralTurnQuality(w2);
-      console.log("\n[Proactive Live Turn 2 — later (0 links)]");
-      console.log("  Bubbles:", w2.outboundBubbles.map((b) => b.message));
-      console.log("  Tools:", q2.worldPostPaths, "RedLines:", q2.redLineFlags);
-
-      expect(w2.blockedToolCalls).toHaveLength(0);
-      expect(w2.outboundBubbles.length).toBeGreaterThanOrEqual(1);
-      expect(q2.calledBilibiliBrowse).toBe(false);
-      expect(w2.outboundBubbles.map((b) => b.message).join("\n")).not.toMatch(/https?:\/\/|BV1/);
-      expect(q2.hasStageBracket).toBe(false);
-      expect(q2.hasOutOfCharacterBroOrElderTone).toBe(false);
     },
     300_000,
   );

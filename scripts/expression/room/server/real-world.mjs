@@ -1,23 +1,66 @@
 import { connect } from "../../../../packages/use-ema/src/fork-ipc.ts";
+import { isHD0Sky } from "../../../../packages/ema/src/worlds/hd0-actions.ts";
 import { randomUUID } from "node:crypto";
 
 // A local actor and real-world grants share one bidirectional fork channel.
 // A paired SSH viewer does not get an actor capability from this process.
 export function actorLink() {
-  let deliver, pending;
+  let feed, page, pending, nextFeed=0;
+  function project(id,frame) {
+    if (!feed || feed.id!==id) return;
+    const {receive}=feed;
+    if (frame===null) feed=undefined;
+    receive(frame);
+  }
+  function end(reason) {
+    const peer=page;
+    page=undefined;
+    peer?.close(reason);
+  }
   const call=connect(process,{
-    project:frame=>deliver?.(frame),
+    project,
+    deliver(client,frame,reason) {
+      if (page?.client!==client) return;
+      if (frame===null) return end(reason);
+      if (page.send(frame)===false) throw Error("Room disconnected");
+    },
     motion(id,motion,nonce) {
       const turn=pending;
       if(!turn || turn.id!==id || turn.nonce!==nonce)return false;
       pending=undefined;
       return turn.send(motion);
     },
+  },undefined,()=>{
+    if (feed) project(feed.id,null);
+    end();
   });
   return {
     call,
-    subscribe(receive) { deliver=receive; return ()=>{deliver=null;}; },
-    signal:packet=>call("signal",packet),
+    subscribe(receive) {
+      if (feed) throw Error("Room already subscribed");
+      // Ignore an in-flight snapshot after the last viewer left and one rejoined.
+      const id=++nextFeed;
+      feed={id,receive};
+      void call("watch",id).catch(()=>project(id,null));
+      return ()=>{
+        if (feed?.id!==id) return;
+        feed=undefined;
+        void call("unwatch",id).catch(()=>{});
+      };
+    },
+    async open(peer) {
+      const {client}=peer;
+      await call("open",client);
+      page=peer;
+      return {
+        onEvent:frame=>page===peer && call("event",client,frame),
+        close(reason) {
+          if (page!==peer) return;
+          page=undefined;
+          void call("leave",client,reason).catch(()=>{});
+        },
+      };
+    },
     async chat(words,scene,id,lookup,_see,send) {
       if(lookup||!scene||!send)return call("chat",words,scene,id,lookup);
       // The live send owns the return path, never a receipt lookup or reconnect.
@@ -40,17 +83,16 @@ export function openReality(enabled, channel) {
     request: fields => call("request", fields),
   };
 }
-// A separate actor-scoped opt-in only permits a current, granted *category*.
-// No location, timestamp, simulated weather, city, or previously cached value.
-export async function skyForPresence(port, packet, enabled) {
-  if (!enabled || !port || packet?.op!=="near" || packet.ambient!==true ||
-      packet.allowSky!==true || !packet.visitor || !["near","beside"].includes(packet.cue))return;
+// Called only for an authorized, validated observation. This port owns the
+// weather grant and current category, never the visitor's location or offer.
+export async function skyForEncounter(port) {
+  if (!port)return;
   let timer;
   try {
     const frame=await Promise.race([port.read(),new Promise(resolve=>{timer=setTimeout(resolve,350);})]);
     const w=frame?.data?.weather;
     if(frame?.connected===true && frame.permissions?.weather==="granted" && w?.source==="model" &&
-       ["clear","cloudy","fog","rain","snow","storm"].includes(w.condition))return w.condition;
+       isHD0Sky(w.condition))return w.condition;
   } catch { /* No data is not a weather condition. */ }
   finally {clearTimeout(timer);}
 }

@@ -16,10 +16,10 @@ const isCall = ({ payload }: AmspRecord) => "type" in payload && payload.type ==
 
 type Task = Parameters<ActorActions["open"]>[1];
 type Call = { tool: ActorTool; input: object; rejected?: boolean };
-const task: Task = {
-  choices: new Map(), validate() {},
+const task = {
+  validate() {},
   memory: { from: "memory-ref", recall() { throw Error("Unexpected recall"); } },
-};
+} satisfies Task;
 
 // Real Penguin Session, Environment and MCP client. Only the model and recipient
 // are synthetic; fetch goes directly to Hono without a socket or a running host.
@@ -103,6 +103,7 @@ it.each([
   const binding = qq.start({ router });
   router.serve("/world/pending", () => ({ pendingInbound: [] }));
   try {
+    qq.injectGroupMessage({ channelId: channel, content: "test", mentioned: true });
     const send: Speak = (messages, check) => postWorldMessages(async (path, init) => {
       check();
       return (await router.app.request(path, init)).json();
@@ -122,26 +123,36 @@ it.each([
   }
 });
 
-it("acts and recalls in one turn with no speech destination", async () => {
+it("inspects the current world, acts and recalls in one turn with no speech destination", async () => {
   const query = "两行\n原文 $5 '\\n' 和 --channel";
-  const recalled = "原话：\n" + query, moved = { stage: "moved", target: "书桌" };
+  const recalled = "原话：\n" + query, moved = { stage: "completed", target: "书桌" };
+  const here = "current-room-ref", world = "room", args = { object: "desk" };
   const recall = vi.fn(() => recalled);
-  const move = vi.fn((check: () => void) => { check(); return moved; });
+  const room = vi.fn((action: string | undefined, _args: Record<string, unknown>, check: () => void) => {
+    check();
+    return action ? moved : { actions: ["move"] };
+  });
   const outputs = await run({
     ...task,
-    choices: new Map([["choice-ref", { label: "看向书桌", run: move }]]),
+    environment: { here, worlds: { room } },
     memory: { from: "memory-ref", recall },
   }, [
-    { tool: "act", input: { choice: "choice-ref" } },
+    { tool: "act", input: { here } },
+    { tool: "act", input: { here, world } },
+    { tool: "act", input: { here, world, action: "move", args } },
     { tool: "recall", input: { from: "memory-ref", query } },
-    { tool: "act", input: { choice: "choice-ref", focus: "书桌" }, rejected: true },
+    { tool: "act", input: { here, world, action: "move", focus: "书桌" }, rejected: true },
+    { tool: "act", input: { choice: "choice-ref" }, rejected: true },
+    { tool: "act", input: { here: "previous-turn-ref", world, action: "move", args }, rejected: true },
     { tool: "recall", input: { from: "old-ref", query }, rejected: true },
     { tool: "post", input: { to: "unbound", messages: ["not sent"] }, rejected: true },
   ]);
-  expect(move).toHaveBeenCalledOnce();
+  expect(room.mock.calls.map(([action, params]) => [action, params])).toEqual([[undefined, {}], ["move", args]]);
   expect(recall).toHaveBeenCalledExactlyOnceWith(query);
-  expect(JSON.parse(outputs[0])).toEqual(moved);
-  expect(outputs[1]).toBe(recalled);
+  expect(JSON.parse(outputs[0])).toEqual({ worlds: [world] });
+  expect(JSON.parse(outputs[1])).toEqual({ actions: ["move"] });
+  expect(JSON.parse(outputs[2])).toEqual(moved);
+  expect(outputs[3]).toBe(recalled);
 });
 
 it("keeps scene speech and phone messages separate in one task", async () => {
@@ -167,12 +178,12 @@ it("checks revocation again at the point of action", async () => {
   await run({
     ...task,
     validate() { if (!valid) throw Error("Revoked"); },
-    choices: new Map([["move", { label: "move", run(check) {
+    environment: { here: "current-room-ref", worlds: { room(_action, _args, check) {
       valid = false;
       check();
       move();
-    } }]]),
-  }, [{ tool: "act", input: { choice: "move" }, rejected: true }]);
+    } } },
+  }, [{ tool: "act", input: { here: "current-room-ref", world: "room", action: "move" }, rejected: true }]);
   expect(valid).toBe(false);
   expect(move).not.toHaveBeenCalled();
 });

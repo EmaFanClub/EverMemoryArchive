@@ -4,10 +4,6 @@ import { randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
 import { studioBridge } from "../server/studio.mjs";
-import { initial, liveStage, mergeHome, residentPose } from "../scene/entry.mjs";
-import { contactView, proximity } from "../client/contact.mjs";
-import { attend } from "../rig/attention.mjs";
-import { rot, V } from "../rig/math.mjs";
 
 const packet = () => ({ client: randomUUID(), id: randomUUID(), words: "一行\n第二行", confirm: true });
 const channel = () => Object.assign(new EventEmitter(),{stdin:new PassThrough(), stdout:new PassThrough(), kill(){}});
@@ -97,43 +93,4 @@ test("Studio SSH: a split motor and a sight request cross the same pipe before t
     assert.equal((await job).say,"好");
     assert.equal(seen.length,1);
   }
-});
-
-test("Listen survives a closer visitor and adjacent seat, not a new decision or infinite hold", async t => {
-  const old = globalThis.document;
-  globalThis.document = { hidden:false,querySelector:()=>null };
-  t.after(()=>{if(old)globalThis.document=old;else delete globalThis.document;});
-  const s = initial();liveStage(s);
-  assert(mergeHome(s,{status:"ready",activity:"resting",age:2,seq:10,habitat:{
-    v:1,at:"sofaWindow",hand:null,revision:5,layout:0,vase:false,bins:{table:[10,9,8],tray:[],night:[],sofa:[]},version:null,page:null
-  }},residentPose));
-  Object.assign(s.p,{x:.8,z:2.34});
-  assert.equal(proximity(s),null);
-  const sent = [];
-  const view = contactView(async (_,x)=>{
-    sent.push(x.op);
-    return {ok:true,id:7,revision:5,cue:x.cue,focus:"listen",remaining:6000};
-  },()=>({s}),()=>5,()=>{},()=>1000*s.now);
-  s.now=0;view.tick();
-  const decision = view.call();
-  s.p.x=1.48;
-  await decision;
-  assert.equal(proximity(s),"near");
-  s.now=1;view.tick();
-  assert.equal(s.house.attention?.kind,"listen");
-  Object.assign(s.places.roles[0],{seat:"sofa",down:1,phase:"idle",slot:1});
-  assert.equal(proximity(s),"beside");
-  const pose = now=>{
-    s.now=now;view.tick();
-    const r={q:rot(0,-1.57),head:rot(-.108,-.88),spine:rot(.04,-1.29),hip:V(s.a.x,.49,-s.a.z)};
-    attend(s,{hip:V(s.p.x,.39,-s.p.z)},r);
-    return r.head;
-  };
-  pose(2.5);
-  assert.equal(s.house.attention?.id,7);
-  const end=pose(5.99);
-  assert(end.angleTo(pose(6.01))<.01);
-  assert.equal(s.house.attention,undefined);
-  assert(pose(7.5).angleTo(rot(-.108,-.88))<.001);
-  assert.equal(sent.filter(x=>x==="call").length,1);
 });

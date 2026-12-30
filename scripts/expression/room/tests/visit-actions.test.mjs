@@ -1,13 +1,9 @@
 import test from "node:test";
-import "../../../../packages/ema/runtime/tests/resolve.mjs";
-const {Contact}=await import("../../../../packages/ema/runtime/actor/contact.mjs");
 import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import * as ai from "../scene/entry.mjs";
 import { rainOptions } from "../scene/rain-policy.ts";
-import { signalPacket } from "../server/contact.mjs";
-import { hd0VisitorVerbs, hd0ObservationFacts, readHD0Scene, hd0SceneFacts } from "../../../../packages/ema/src/worlds/hd0-actions.ts";
-const {liveStage,initial,perform,step,mergeHome,residentPose,pointRain,expandRain,chooseRain,bindVisit,confirmedVisit}=ai;
+const {liveStage,initial,perform,step,mergeHome,residentPose,pointRain,expandRain,bindVisit}=ai;
 const cfg=JSON.parse(readFileSync(new URL("../client/tuning.json",import.meta.url)));
 const tick=(s,n)=>{for(let i=0;i<n*30;i++)step(s,{x:0,z:0},cfg,1/30)};
 
@@ -55,8 +51,8 @@ test("live: no stage anywhere in the wheel (including stale, cold and ungranted 
       if(item.branch)check(card,[...path,item.id]);
     }
   };
-  for(const state of [{},{now:50},{objectsGranted:false},{revision:-1}]){
-    Object.assign(s.house,state);s.now=state.now??0;
+  for(const state of [{},{dwelling:undefined},{objectsGranted:false},{revision:-1}]){
+    Object.assign(s.house,state);
     check(pointRain(s));
     for (const kind of ["shower","sofa","resident","bed","cup","television","window","screen","desk","pillow","kitchen","table","fridge","bedside","linen","basin","me"]){
        const hit={kind,key:0,slot:1},base=rainOptions(hit,{});
@@ -79,38 +75,15 @@ test("live and legacy: no forced partner, invitations are drafts, sleep is not c
   perform(s,"life:sleep");perform(s,"hug");
   assert.equal(drafts.length,before);
 });
-test("live: only current writer offer is forwarded, only success becomes a short observation",()=>{
+test("live: forwarding a current writer offer is not itself a visitor activity",()=>{
   const s=setup(), events=[];
   bindVisit(s,{serve:e=>events.push(e),compose:assert.fail});
   perform(s,"tea:brew:0");perform(s,"meal:cook:0");perform(s,"plant:water:0:leaf");
   assert.deepEqual(events,[{skill:"brew",revision:2,serial:1},{skill:"cook",revision:2,serial:1}]);
-  assert(!s.tea&&!s.meal&&!s.house.recentUse&&!s.house.local);
-  confirmedVisit(s,"brew");assert.equal(ai.surroundings(s).activity,"tea");
-  s.now+=36;perform(s,"meal:cook:0");assert.equal(events.length,2);
+  assert(!s.tea&&!s.meal&&!s.house.local);
+  assert.equal(ai.surroundings(s).activity,"free");
+  s.now+=36;perform(s,"meal:cook:0");assert.equal(events.length,3);
+  delete s.house.dwelling;
+  perform(s,"meal:cook:0");assert.equal(events.length,3);
   assert.notEqual(ai.surroundings(s).activity,"tea");
-});
-test("a single activity vocabulary reaches Studio, nearby and room-only without granting motor rights",async()=>{
- const client="a".repeat(36), packet={op:"near",cue:"room",ambient:false,revision:1};
- const c=new Contact(), l={habitat:{revision:1,at:"desk",hand:null},dwelling:{current:null}};
- const observe=async wire=>{
-   const response=await c.signal(l,wire,1);
-   assert.ok(response.ok);
-   const q={};c.observe(l,q,1);return q;
- };
- for(const [activity,text] of Object.entries(hd0VisitorVerbs)){
-   const visitor={seat:"away",activity};
-   const studio=readHD0Scene({v:2,...visitor,fish:"desk",phase:"solo",actions:[]});
-   assert(studio,activity);
-   assert(hd0SceneFacts(studio).flat().join("").includes(text));
-   assert.deepEqual(signalPacket(client,{...packet,cue:"near",visitor}).visitor,visitor);
-   assert.deepEqual(signalPacket(client,{...packet,roomActivity:activity,visitor,localV2:1,sky:"rain",touch:"all"}),{...packet,client,roomActivity:activity});
-   const room=await observe({...packet,client,roomActivity:activity});
-   assert.deepEqual(room,{contact:"room",roomActivity:activity});
-   const near=await observe({...packet,client,cue:"near",visitor});
-   assert.deepEqual(near,{contact:"near",visitor,recentNearby:["near"]});
-   for (const state of [room,near])
-     assert(hd0ObservationFacts(state).flat().join("").includes(text),activity);
- }
- assert.deepEqual(signalPacket(client,{...packet,roomActivity:"private text"}),{...packet,client});
- assert.equal((await c.signal(l,{...packet,client,roomActivity:"private text"},2)).reason,"invalid");
 });

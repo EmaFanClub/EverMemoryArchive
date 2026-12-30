@@ -1,12 +1,10 @@
 /**
  * @prism-shadow/ema - End-to-End Behavioral Test Harness (`EmaTestHarness`)
  *
- * Boots a completely isolated, protocol-real EMA World & Runtime sandbox for deterministic
- * and live/forked behavioral tests:
- *  - Real `SimpleEmaRouter` HTTP server bound to `127.0.0.1:0` (ephemeral port)
- *  - Real `FakeQqBotWorld` (`/world/qqbot/*`, 8-min `@`-free observer live-flow window, zero real QQ traffic)
- *  - Real `BilibiliWorld` (`/world/bilibili/*`, wired to real `EmaBudgetLedger` + deterministic media fixtures)
- *  - Real `EmaConversationFlowTracker` + canonical `buildWorldAgentTurnPrompt`
+ * Exercises inbound turns with isolated fixtures, not a companion runtime:
+ *  - Real SimpleEmaRouter HTTP server bound to 127.0.0.1:0
+ *  - FakeQqBotWorld and FakeBilibiliWorld with deterministic media and a real budget ledger
+ *  - The production inbound prompt builder
  *  - Controllable clock (`advanceTime`, `advanceMinutes`, `setTime`)
  *  - Hard `always-ask` Tool Firewall (`createTestToolFirewall`) when executing `live` or `fork` Penguin sessions
  *  - Automatic cleanup of HTTP server, temp directory, SQLite handles, and forked/ephemeral Penguin sessions
@@ -16,11 +14,6 @@ import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
-import { EmaConversationFlowTracker, type ConversationFlowSnapshot } from "../activities/flow-state.js";
-import { EmaActivityStore } from "../activities/store.js";
-import type {
-  SelfScheduleRecord,
-} from "../activities/types.js";
 import {
   DEFAULT_BUDGET_POLICY,
   EmaBudgetLedger,
@@ -35,7 +28,7 @@ import {
 import type { LlmCallMetrics } from "../cognition/types.js";
 import { SimpleEmaInputBatcher } from "../input-batcher.js";
 import type { Disposable, EmaAttachment, EmaCtx, EmaInput } from "../interfaces.js";
-import { buildWorldAgentTurnPrompt, buildWorldIdleWakeupPrompt } from "../prompts/world-turn.js";
+import { buildWorldAgentTurnPrompt } from "../prompts/world-turn.js";
 import { SimpleEmaRouter } from "../router.js";
 import type { EmaTestTurnResult } from "./assertions.js";
 import { FakeBilibiliWorld } from "./fake-bilibili-world.js";
@@ -46,7 +39,6 @@ import {
   type BilibiliTestFixtureVideo,
 } from "./session-discovery.js";
 import { createTestToolFirewall } from "./tool-firewall.js";
-import { mountHarnessScheduleRoutes } from "./harness-schedule-routes.js";
 
 export {
   discoverLatestAgentRouteSession,
@@ -65,7 +57,6 @@ export interface MockActorTurnContext {
   input: EmaInput;
   prompt: string;
   worldUrl: string;
-  flowState: ConversationFlowSnapshot;
   /** Dispatches a real HTTP POST to the isolated test World Server. */
   postWorldAction: (worldPath: string, body?: Record<string, unknown>) => Promise<any>;
   /** Dispatches a real HTTP GET to the isolated test World Server. */
@@ -90,11 +81,11 @@ export interface EmaTestHarnessOptions {
   defaultUserId?: string;
   /** Initial controllable clock timestamp (default: `2026-12-09T10:00:00+08:00`). */
   initialTimeMs?: number;
-  /** Optional live-flow window duration in ms (default: 8 minutes). */
+  /** Override the lifetime of the fixture's passive QQ reply window. */
   liveFlowWindowMs?: number;
   /** Initial dual-track budget policy overrides. */
   budgetPolicy?: Partial<EmaBudgetPolicyConfig>;
-  /** Deterministic Bilibili video/song fixtures served by the real mounted `BilibiliWorld`. */
+  /** Deterministic Bilibili video/song fixtures served by FakeBilibiliWorld. */
   bilibiliFixtures?: ReadonlyArray<BilibiliTestFixtureVideo>;
   /** Mock actor handler (required when `mode === "mock"`). */
   mockActor?: (ctx: MockActorTurnContext) => Promise<MockActorTurnOutput | void> | MockActorTurnOutput | void;
@@ -124,9 +115,7 @@ export class EmaTestHarness {
   readonly defaultUserId: string;
   readonly router: SimpleEmaRouter;
   readonly inputBatcher: SimpleEmaInputBatcher;
-  readonly flowTracker: EmaConversationFlowTracker;
   readonly qqWorld: FakeQqBotWorld;
-  readonly activityStore: EmaActivityStore;
 
   private readonly options: EmaTestHarnessOptions;
   private currentTimeMs: number;
@@ -143,7 +132,6 @@ export class EmaTestHarness {
   private started = false;
   private disposed = false;
   private turnSeq = 0;
-  private deferredTimers: Array<{ channelId: string; seconds: number; reason?: string; atMs: number }> = [];
   private readonly turns: EmaTestTurnResult[] = [];
 
   constructor(options: EmaTestHarnessOptions) {
@@ -162,17 +150,13 @@ export class EmaTestHarness {
 
     this.router = new SimpleEmaRouter();
     this.inputBatcher = new SimpleEmaInputBatcher({ dbPath: ":memory:" });
-    this.flowTracker = new EmaConversationFlowTracker({
-      liveFlowWindowMs: options.liveFlowWindowMs ?? 8 * 60_000,
-    });
     this.qqWorld = new FakeQqBotWorld({
       now: () => this.currentTimeMs,
       defaultChannelId: this.defaultChannelId,
       personaId: this.personaId,
-      liveFlowWindowMs: options.liveFlowWindowMs ?? 8 * 60_000,
+      liveFlowWindowMs: options.liveFlowWindowMs,
       botName: options.botName ?? "大肥鱼",
     });
-    this.activityStore = new EmaActivityStore(":memory:");
   }
 
   get worldUrl(): string {
@@ -217,21 +201,6 @@ export class EmaTestHarness {
     return this.budgetLedger.getSummary(this.budgetPolicy, this.currentTimeMs);
   }
 
-  getFlowSnapshot(channelId = this.defaultChannelId): ConversationFlowSnapshot {
-    return this.flowTracker.getSnapshot("qqbot", channelId, this.currentTimeMs);
-  }
-
-  getDeferredTimers() {
-    return [...this.deferredTimers];
-  }
-
-  listSelfSchedules(includeAll = false): SelfScheduleRecord[] {
-    return this.activityStore.listSelfSchedules({
-      ...(!includeAll ? { statuses: ["pending"] } : {}),
-      limit: 20,
-    });
-  }
-
   getTurns(): EmaTestTurnResult[] {
     return [...this.turns];
   }
@@ -262,39 +231,6 @@ export class EmaTestHarness {
 
     this.disposables.push(this.qqWorld.start(ctx));
     this.disposables.push(this.bilibiliWorld.start(ctx));
-
-    this.disposables.push(
-      this.router.serve(
-        "/world/defer",
-        (req) => {
-          if (req.method === "GET") {
-            return { timers: [...this.deferredTimers] };
-          }
-          const body = (req.body ?? {}) as Record<string, unknown>;
-          const channelId = String(body.channel || body.channelId || this.defaultChannelId);
-          if (body.cancel) {
-            this.deferredTimers = this.deferredTimers.filter((t) => t.channelId !== channelId);
-            return { ok: true, cancelled: true, channelId };
-          }
-          const seconds = Math.max(1, Number(body.seconds || 6));
-          const reason = typeof body.reason === "string" ? body.reason : undefined;
-          this.deferredTimers.push({ channelId, seconds, reason, atMs: this.currentTimeMs });
-          return { ok: true, scheduled: true, channelId, seconds, reason };
-        },
-        "Test harness defer endpoint",
-      ),
-    );
-
-    this.disposables.push(
-      ...mountHarnessScheduleRoutes({
-        router: this.router,
-        activityStore: this.activityStore,
-        personaId: this.personaId,
-        defaultChannelId: this.defaultChannelId,
-        now: () => this.currentTimeMs,
-        timeZone: "Asia/Shanghai",
-      }),
-    );
 
     this.disposables.push(
       this.router.serve(
@@ -545,7 +481,6 @@ export class EmaTestHarness {
     };
 
     if (!injected.forwarded) {
-      const snap = this.flowTracker.getSnapshot("qqbot", params.channelId, this.currentTimeMs);
       const droppedTurn: EmaTestTurnResult = {
         turnIndex,
         channelId: params.channelId,
@@ -554,8 +489,6 @@ export class EmaTestHarness {
         mentioned: params.mentioned,
         forwardedToAgent: false,
         observerFollowUp: false,
-        flowStateBefore: snap,
-        flowStateAfter: snap,
         prompt: null,
         outboundBubbles: [],
         rawAgentText: "",
@@ -567,32 +500,7 @@ export class EmaTestHarness {
       return droppedTurn;
     }
 
-    this.activityStore.recordUserInbound({
-      world: "qqbot",
-      channelId: params.channelId,
-      scope: params.channelId,
-      nowMs: this.currentTimeMs,
-    });
-
-    const flowBefore = this.flowTracker.recordUserTurn({
-      world: "qqbot",
-      channelId: params.channelId,
-      text: params.text,
-      nowMs: this.currentTimeMs,
-    });
-
-    const pendingSelfSchedules = this.activityStore.listSelfSchedules({
-      world: "qqbot",
-      channelId: params.channelId,
-      scope: params.channelId,
-      statuses: ["pending"],
-      limit: 3,
-    });
-
-    const prompt = buildWorldAgentTurnPrompt([injected.input], this.currentTimeMs, {
-      flowState: flowBefore,
-      pendingSelfSchedules,
-    });
+    const prompt = buildWorldAgentTurnPrompt([injected.input], this.currentTimeMs);
 
     const toolCalls: ObservedToolCall[] = [];
     const blockedToolCalls: ObservedToolCall[] = [];
@@ -611,7 +519,6 @@ export class EmaTestHarness {
         input: injected.input,
         prompt,
         worldUrl: this.activeWorldUrl,
-        flowState: flowBefore,
         ...this.mockTools(toolCalls, blockedToolCalls),
       });
       rawAgentText = out?.rawAgentText ?? "";
@@ -651,14 +558,6 @@ export class EmaTestHarness {
       outboundStartIdx,
       params.channelId,
     );
-    const flowAfter =
-      outboundBubbles.length > 0
-        ? this.flowTracker.recordCompanionTurn({
-            world: "qqbot",
-            channelId: params.channelId,
-            nowMs: this.currentTimeMs,
-          })
-        : this.flowTracker.getSnapshot("qqbot", params.channelId, this.currentTimeMs);
 
     const result: EmaTestTurnResult = {
       turnIndex,
@@ -668,8 +567,6 @@ export class EmaTestHarness {
       mentioned: params.mentioned,
       forwardedToAgent: true,
       observerFollowUp: injected.observerFollowUp,
-      flowStateBefore: flowBefore,
-      flowStateAfter: flowAfter,
       prompt,
       outboundBubbles,
       rawAgentText,
@@ -679,196 +576,6 @@ export class EmaTestHarness {
     };
     this.turns.push(result);
     return result;
-  }
-
-  async idleWakeup(options?: {
-    channelId?: string;
-    hoursSinceLastUserMessage?: number | null;
-    consecutiveUnansweredCount?: number;
-    canPostProactive?: boolean;
-    policyReason?: string;
-    dueSelfSchedule?: SelfScheduleRecord | null;
-    isNightlightCheckin?: boolean;
-  }): Promise<EmaTestTurnResult> {
-    if (!this.started) {
-      await this.start();
-    }
-    const turnIndex = ++this.turnSeq;
-    const channelId = options?.channelId ?? this.defaultChannelId;
-    const outboundStartIdx = this.qqWorld.getOutboundCount();
-    const canPostProactive = options?.canPostProactive ?? true;
-    const policyReason = options?.policyReason ?? "allowed";
-    const hoursSinceLastUserMessage = options?.hoursSinceLastUserMessage ?? 2.5;
-    const dueSelfSchedule = options?.dueSelfSchedule ?? null;
-    const upcomingSelfSchedules = this.activityStore
-      .listSelfSchedules({
-        world: "qqbot",
-        channelId,
-        scope: channelId,
-        statuses: ["pending"],
-        limit: 5,
-      })
-      .filter((s) => s.id !== dueSelfSchedule?.id);
-
-    const prompt = buildWorldIdleWakeupPrompt(
-      {
-        targetWorld: "qqbot",
-        targetChannelId: channelId,
-        hoursSinceLastUserMessage,
-        canPostProactive,
-        policyReason,
-        dueSelfSchedule,
-        upcomingSelfSchedules,
-        isNightlightCheckin: options?.isNightlightCheckin,
-        unansweredSinceUserCount: options?.consecutiveUnansweredCount,
-      },
-      this.currentTimeMs,
-    );
-
-    const flowBefore = this.flowTracker.getSnapshot("qqbot", channelId, this.currentTimeMs);
-    const toolCalls: ObservedToolCall[] = [];
-    const blockedToolCalls: ObservedToolCall[] = [];
-    let rawAgentText = "";
-    let metrics: LlmCallMetrics = {
-      latencyMs: 0,
-      promptTokens: 0,
-      cachedTokens: 0,
-      thoughtsTokens: 0,
-      responseTokens: 0,
-      totalTokens: 0,
-      costUsd: 0,
-    };
-
-    if (this.mode === "mock") {
-      if (!this.options.mockActor) {
-        throw new Error("EmaTestHarness in 'mock' mode requires options.mockActor.");
-      }
-      const syntheticInput: EmaInput = {
-        id: `idle_wakeup_${turnIndex}`,
-        world: "qqbot",
-        partId: channelId,
-        sender: { id: "system", name: "idle_wakeup" },
-        content: dueSelfSchedule ? `[self_schedule:${dueSelfSchedule.kind}]` : "[ambient_check]",
-        timestamp: this.currentTimeMs,
-      };
-      const mockStarted = Date.now();
-      const out = await this.options.mockActor({
-        harness: this,
-        turnIndex,
-        channelId,
-        input: syntheticInput,
-        prompt,
-        worldUrl: this.activeWorldUrl,
-        flowState: flowBefore,
-        ...this.mockTools(toolCalls, blockedToolCalls),
-      });
-      rawAgentText = out?.rawAgentText ?? "";
-      metrics = { ...metrics, latencyMs: Date.now() - mockStarted, ...(out?.metrics ?? {}) };
-    } else {
-      if (!this.penguinClient) {
-        throw new Error("PenguinServerLLMClient is not initialized.");
-      }
-      const firewall = createTestToolFirewall({
-        allowedWorldUrl: this.activeWorldUrl,
-        allowReadOnlyMemory: true,
-      });
-      const res = await this.penguinClient.runInPersistentSession(prompt, {
-        sessionId: this.activeSessionId ?? undefined,
-        agentId: this.agentId,
-        projectId: this.options.penguin?.projectId || "default_project",
-        provider: this.options.penguin?.provider,
-        modelId: this.options.penguin?.modelId,
-        thinkingLevel: this.options.penguin?.thinkingLevel ?? "low",
-        timeoutMs: this.options.penguin?.timeoutMs ?? 180_000,
-        approvalMode: "always-ask",
-        title: `[EMA Behavioral Test] ${this.personaId} (${this.mode})`,
-        onApprovalRequest: firewall,
-      });
-      this.activeSessionId = res.sessionId;
-      rawAgentText = res.text;
-      metrics = res.metrics;
-      if (res.toolCalls) toolCalls.push(...res.toolCalls);
-      if (res.blockedToolCalls) blockedToolCalls.push(...res.blockedToolCalls);
-    }
-
-    const outboundBubbles = this.qqWorld.getOutboundMessagesSince(outboundStartIdx, channelId);
-    const flowAfter =
-      outboundBubbles.length > 0
-        ? this.flowTracker.recordCompanionTurn({
-            world: "qqbot",
-            channelId,
-            nowMs: this.currentTimeMs,
-          })
-        : this.flowTracker.getSnapshot("qqbot", channelId, this.currentTimeMs);
-
-    if (dueSelfSchedule) {
-      this.activityStore.markSelfScheduleFired(dueSelfSchedule.id, this.currentTimeMs);
-    }
-
-    const result: EmaTestTurnResult = {
-      turnIndex,
-      channelId,
-      userText: dueSelfSchedule ? `[self_schedule:${dueSelfSchedule.kind}]` : `[ambient_check]`,
-      senderName: "idle_wakeup",
-      mentioned: false,
-      forwardedToAgent: true,
-      observerFollowUp: false,
-      flowStateBefore: flowBefore,
-      flowStateAfter: flowAfter,
-      prompt,
-      outboundBubbles,
-      rawAgentText,
-      toolCalls,
-      blockedToolCalls,
-      metrics,
-    };
-    this.turns.push(result);
-    return result;
-  }
-
-  /**
-   * Advances virtual clock to the next pending self-schedule (when `advanceToNext` is true)
-   * and fires it through the canonical `<Event type="self_schedule">` path.
-   */
-  async runDueSelfSchedule(options?: {
-    channelId?: string;
-    advanceToNext?: boolean;
-    canPostProactive?: boolean;
-    policyReason?: string;
-  }): Promise<(EmaTestTurnResult & { firedSchedule: SelfScheduleRecord }) | null> {
-    if (!this.started) {
-      await this.start();
-    }
-    const channelId = options?.channelId ?? this.defaultChannelId;
-    const route = { world: "qqbot", channelId, scope: channelId };
-    let due = this.activityStore.listDueSelfSchedules(route, this.currentTimeMs, 1)[0] ?? null;
-    if (!due && options?.advanceToNext) {
-      const next = this.activityStore.getNextPendingSelfSchedule(route);
-      if (next) {
-        if (next.fireAtMs > this.currentTimeMs) {
-          this.setTime(next.fireAtMs);
-        }
-        due = next;
-      }
-    }
-    if (!due) return null;
-    const stats = this.activityStore.getDeliveryStats(
-      this.currentTimeMs - 86_400_000,
-      this.currentTimeMs + 86_400_000,
-      route,
-    );
-    const hoursSinceLastUserMessage =
-      stats.targetLastInboundAtMs !== null
-        ? Math.max(0, (this.currentTimeMs - stats.targetLastInboundAtMs) / 3600_000)
-        : 2.0;
-    const turn = await this.idleWakeup({
-      channelId,
-      dueSelfSchedule: due,
-      hoursSinceLastUserMessage,
-      canPostProactive: options?.canPostProactive ?? true,
-      policyReason: options?.policyReason ?? "allowed",
-    });
-    return { ...turn, firedSchedule: due };
   }
 
   async dispose(): Promise<void> {
@@ -898,6 +605,7 @@ export class EmaTestHarness {
       }
     }
     this.disposables = [];
+    this.inputBatcher.dispose();
 
     if (this.budgetLedger) {
       try {
@@ -906,12 +614,6 @@ export class EmaTestHarness {
         // ignore
       }
       this.budgetLedger = null;
-    }
-
-    try {
-      this.activityStore.dispose();
-    } catch {
-      // ignore
     }
 
     // 4. Remove isolated temp directory

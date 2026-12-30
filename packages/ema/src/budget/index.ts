@@ -472,7 +472,7 @@ export class EmaBudgetLedger {
              updated_at_ms = ?,
              expires_at_ms = CASE WHEN ? = 'approved' THEN MAX(expires_at_ms, ?) ELSE expires_at_ms END,
              note = COALESCE(?, note)
-         WHERE id = ? AND status = 'pending'
+         WHERE id = ? AND status = 'pending' AND expires_at_ms > ?
          RETURNING *`,
       )
       .get(
@@ -482,6 +482,7 @@ export class EmaBudgetLedger {
         minApprovedExpiry,
         note !== undefined ? note.slice(0, 240) : null,
         id,
+        nowMs,
       ) as Record<string, any> | undefined;
     if (!updated) return null;
     return mapApprovalRow(updated);
@@ -529,12 +530,6 @@ export class EmaBudgetLedger {
 
   listPendingApprovals(nowMs = this.clockNow(), limit = 20): BudgetApprovalRequest[] {
     this.assertOpen();
-    this.db
-      .prepare(
-        `UPDATE budget_approvals SET status = 'expired', updated_at_ms = ?
-         WHERE status = 'pending' AND expires_at_ms <= ?`,
-      )
-      .run(nowMs, nowMs);
     const rows = this.db
       .prepare(
         `SELECT * FROM budget_approvals

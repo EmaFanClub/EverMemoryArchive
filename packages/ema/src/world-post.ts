@@ -1,14 +1,8 @@
-import { acknowledgedMessageIds } from "./cognition/world-posts.js";
+import { postReceipt } from "./cognition/world-posts.js";
 
 type RequestWorld = (route: string, init: RequestInit) => Promise<unknown>;
 type Confirm = (post: { world: string; channel: string; messageId: string; text: string }) => void | Promise<void>;
 type TextPost = { world: string; channel: string; messages: readonly string[]; delayMs?: number };
-
-function confirmedId(ack: unknown, world: string, channel: string, previous: readonly string[] = []) {
-  const ids = acknowledgedMessageIds(ack, world, channel);
-  if (ids.length !== 1 || previous.includes(ids[0])) throw Error("Unconfirmed message");
-  return ids[0];
-}
 
 /** One platform hand-off per message. A later failure must not lose or replay a confirmed prefix. */
 export async function sendWorldMessages(target: TextPost & {
@@ -21,7 +15,8 @@ export async function sendWorldMessages(target: TextPost & {
   const delay = Number.isFinite(delayMs) ? Math.max(0, Math.min(5000, Math.round(delayMs))) : 600;
   const messageIds: string[] = [];
   let mode: string | undefined;
-  let interruptedByInbound = false, uncertain = false, blocked = false;
+  let interruptedByInbound = false;
+  let failure: "cancelled" | "uncertain" | undefined;
   for (const text of messages) {
     if (messageIds.length) {
       if (delay) await new Promise(resolve => setTimeout(resolve, delay));
@@ -30,28 +25,31 @@ export async function sendWorldMessages(target: TextPost & {
         break;
       }
     }
-    let messageId: string;
+    const throwFirst = target.throwFirst && !messageIds.length;
+    let ack: { mode?: unknown } | undefined;
     try {
-      const ack = await target.send(text) as Record<string, unknown>;
-      blocked = ack?.ok === false && ack.blocked === true;
-      messageId = confirmedId(ack, world, channel, messageIds);
-      if (typeof ack.mode === "string") mode = ack.mode;
+      ack = await target.send(text) as typeof ack;
     } catch (err) {
-      if (target.throwFirst && !messageIds.length) throw err;
-      uncertain = !blocked;
+      if (throwFirst) throw err;
+    }
+    const receipt = postReceipt(ack, world, channel, { previous: messageIds });
+    if (receipt.status !== "sent") {
+      if (throwFirst) throw Error("Unconfirmed message");
+      failure = receipt.status;
       break;
     }
-    messageIds.push(messageId);
-    await target.onConfirmed?.({ world, channel, messageId, text });
+    if (typeof ack?.mode === "string") mode = ack.mode;
+    messageIds.push(receipt.id);
+    await target.onConfirmed?.({ world, channel, messageId: receipt.id, text });
   }
   const sentCount = messageIds.length;
   return {
     ok: sentCount > 0, channelId: channel, mode,
     sentCount, totalCount: messages.length, sentMessages: messages.slice(0, sentCount),
     messageIds, messageId: messageIds.at(-1), interruptedByInbound,
-    ...(blocked ? { blocked } : {}),
-    ...(uncertain ? { uncertain } : {}),
-    ...(sentCount && (blocked || uncertain) ? { partial: true } : {}),
+    ...(failure === "cancelled" ? { blocked: true } : {}),
+    ...(failure === "uncertain" ? { uncertain: true } : {}),
+    ...(sentCount && failure ? { partial: true } : {}),
     ...(interruptedByInbound ? { remainingMessages: messages.slice(sentCount) } : {}),
   };
 }
@@ -120,7 +118,10 @@ export async function postWorldAction(request: RequestWorld, path: string, paylo
   }
   const result = await post(request, path, payload);
   // Some human CLI actions (e.g. Web) let the adapter select a default channel.
-  if (messagePost) confirmedId(result, world, channel || (result as { channelId?: string })?.channelId || "");
+  if (messagePost) {
+    const route = channel || (result as { channelId?: string })?.channelId || "";
+    if (postReceipt(result, world, route).status !== "sent") throw Error("Unconfirmed message");
+  }
   if (result && typeof result === "object") {
     const pendingInbound = await pending(request, world, channel, true);
     if (pendingInbound.length) Object.assign(result, { pendingInbound });

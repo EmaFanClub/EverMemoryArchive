@@ -1,6 +1,7 @@
 import { fork } from "node:child_process";
 import { once } from "node:events";
 import { createServer } from "node:net";
+import type { ActorPort } from "../../ema/runtime/actor/managed.mjs";
 import type { WorldProcess } from "./world-client.js";
 import type { RoomLaunch } from "./world-contract.js";
 import type { RoomMotion } from "./services/room-turn.js";
@@ -21,7 +22,10 @@ export function ownChild(entry: string | URL, args: string[] = [], env?: NodeJS.
   // On Windows fork() may emit only exit after the IPC pipe is disconnected.
   const closed = new Promise<void>(resolve => {
     child.once("exit", () => resolve());
-    child.once("error", () => { if (!child.pid) resolve(); });
+    child.on("error", () => {
+      if (!child.pid) resolve(); // A failed spawn has no exit event.
+      dispose();
+    });
   });
   function dispose() {
     if (!stopping) {
@@ -34,24 +38,27 @@ export function ownChild(entry: string | URL, args: string[] = [], env?: NodeJS.
     return closed;
   }
   child.once("disconnect", dispose);
-  child.on("error", dispose);
   return { child, closed, dispose };
 }
 
-export interface BoundRoom {
-  watch(deliver:(frame:object|null)=>void): ()=>void;
-  room(packet:object):Promise<unknown>;
+type RoomPort = Pick<ActorPort, "open" | "watch">;
+export interface BoundRoom extends RoomPort {
   chat(words:string, scene:object | undefined, turnId:string, lookup:boolean, onMotion?:(m:RoomMotion)=>void):Promise<unknown>;
 }
 
-export function pairedRoom(id: string, actors: {port(id:string): Pick<BoundRoom,"room"|"watch"> | undefined},
+export function pairedRoom(id: string, actors: {port(id:string): RoomPort | undefined},
   routes: Pick<Hono,"request">): BoundRoom | undefined {
   const actor=actors.port(id);
   if (!actor) return;
+  const current = () => {
+    if (actors.port(id)!==actor) throw Error("Room actor offline");
+    return actor;
+  };
   return {
-    room:actor.room, watch:actor.watch,
+    open:peer=>current().open(peer),
+    watch:deliver=>current().watch(deliver),
     chat:async (words, scene, turnId, lookup, onMotion) => {
-      if (actors.port(id)!==actor) throw Error("Room actor offline");
+      current();
       const body={id, projectId:"default_project", turnId, op:lookup?"status":"send",
         ...(!lookup && {message:words, room:scene})};
       const res=await routes.request("/persona/chat/receipt", {
@@ -60,7 +67,7 @@ export function pairedRoom(id: string, actors: {port(id:string): Pick<BoundRoom,
         if (actors.port(id)===actor) onMotion(m);
       }});
       const result = await res.json() as {version?:number; turnId?:string};
-      if (actors.port(id)!==actor) throw Error("Room actor offline");
+      current();
       if (!res.ok || result.version!==1 || result.turnId!==turnId) throw Error("Room chat receipt");
       return result;
     },
@@ -69,7 +76,7 @@ export function pairedRoom(id: string, actors: {port(id:string): Pick<BoundRoom,
 
 /** A device has one paired Room. Share readiness, never an authenticated frame ticket. */
 export class RoomProcess {
-  private active?: { port: number; ready: Promise<void> };
+  private active?: { port: number; binding: string; ready: Promise<ReturnType<typeof ownChild>> };
   private lease?: ReturnType<typeof ownChild>;
   private closed = false;
 
@@ -78,20 +85,24 @@ export class RoomProcess {
 
   readonly start: RoomLaunch = async (plan, port) => {
     if (this.closed) throw Error("room start");
+    // A second ticket may share readiness, never change the fork's actor or grants.
+    const { EMA_ROOM_ACTOR, EMA_ROOM_LOCAL, EMA_ROOM_VISIT_FILE } = plan.env;
+    const binding = JSON.stringify([plan.args, EMA_ROOM_ACTOR, EMA_ROOM_LOCAL, EMA_ROOM_VISIT_FILE, plan.reality]);
     if (!this.active) {
       const ready = this.launch(plan, port);
-      this.active = { port, ready };
-      void ready.catch(() => { this.active = undefined; });
+      this.active = { port, binding, ready };
+      const clear = () => { this.active = this.lease = undefined; };
+      void ready.then(lease => lease.closed.then(clear), clear);
     }
-    if (this.active.port !== port) throw Error("room start");
-    return this.active.ready;
+    if (this.active.port !== port || this.active.binding !== binding) throw Error("room start");
+    await this.active.ready;
   };
 
   private async launch({ args: [entry, ...args], cwd, env, reality }: Parameters<RoomLaunch>[0], port: number) {
     // A remote pair stays remote. Only an owner-provisioned @actor selects
     // this plugin's archive; neither the web viewer nor a reply supplies an id.
     const local=args[0]==="--host" && args[1]==="@actor";
-    const actor=local && env.EMA_ROOM_ACTOR ? this.resident?.(env.EMA_ROOM_ACTOR) : undefined;
+    const actor=local && env.EMA_ROOM_LOCAL==="1" && env.EMA_ROOM_ACTOR ? this.resident?.(env.EMA_ROOM_ACTOR) : undefined;
     if (local && !actor) throw Error("Room actor offline");
     // Don't launch against or send a pairing challenge to an externally held port.
     {
@@ -99,29 +110,25 @@ export class RoomProcess {
       await once(check.listen(port, "127.0.0.1"), "listening");
     }
     if (this.closed) throw Error("room start");
-    const { child, closed, dispose } = this.lease = ownChild(entry, args, env, cwd);
-    void closed.then(() => { this.active = this.lease = undefined; });
-    return new Promise<void>((resolve, reject) => {
-      const fail = () => reject(Error("room start"));
-      const timer = setTimeout(fail, 35000);
-      child.once("message", (ack: { type?: string; port?: number }) => {
-        clearTimeout(timer);
-        if (ack?.type !== "ema-room-ready" || ack.port !== port || !child.connected) return fail();
-        try {
-          if (actor) this.world.bindRoom(child,reality,actor);
-          else if (reality) this.world.bindRoom(child, reality);
-          resolve();
-        } catch { fail(); }
-      });
-      void closed.then(() => { clearTimeout(timer); fail(); });
-    }).catch(async error => {
-      await dispose();
-      throw error;
-    });
+    const lease = this.lease = ownChild(entry, args, env, cwd);
+    const { child } = lease;
+    try {
+      const [ack] = await Promise.race([
+        once(child, "message", { signal: AbortSignal.timeout(35000) }),
+        lease.closed.then(() => []),
+      ]);
+      if (ack?.type !== "ema-room-ready" || ack.port !== port || !child.connected || this.closed)
+        throw Error("room start");
+      if (actor || reality) this.world.bindRoom(child, reality, actor);
+      return lease;
+    } catch {
+      await lease.dispose();
+      throw Error("room start");
+    }
   }
 
   dispose() {
     this.closed = true;
-    return this.lease?.dispose() ?? this.active?.ready.catch(() => {});
+    return this.lease?.dispose() ?? this.active?.ready.then(() => {}, () => {});
   }
 }

@@ -32,7 +32,7 @@ export function enqueueCompanionTurn<T>(
 ): Promise<T> {
   const key = (personaId || "").trim() || "__default__";
   const prev = companionTurnChains.get(key) ?? Promise.resolve();
-  const next = prev.catch(() => {}).then(async () => {
+  async function run() {
     signal?.throwIfAborted();
     if (!personasDir) return fn();
     // Autonomous turns and chat share this queue. The lease also covers overlapping plugin
@@ -52,14 +52,21 @@ export function enqueueCompanionTurn<T>(
       signal?.throwIfAborted();
       return await fn();
     } finally { lease.close(); }
+  }
+  // A queued caller may leave immediately. The queue itself always waits
+  // for its predecessor, and a started turn owns its lease until it settles.
+  return new Promise<T>((resolve, reject) => {
+    const cancel = () => reject(signal?.reason);
+    if (signal?.aborted) return cancel();
+    signal?.addEventListener("abort", cancel, { once:true });
+    const tracked = prev.then(async () => {
+      signal?.removeEventListener("abort", cancel);
+      try { resolve(await run()); }
+      catch (error) { reject(error); }
+      finally { if (companionTurnChains.get(key) === tracked) companionTurnChains.delete(key); }
+    });
+    companionTurnChains.set(key, tracked);
   });
-  const tracked = next.catch(() => {}).finally(() => {
-    if (companionTurnChains.get(key) === tracked) {
-      companionTurnChains.delete(key);
-    }
-  });
-  companionTurnChains.set(key, tracked);
-  return next;
 }
 
 // Follow the queue, never join it: new foreground work must not wait for a reader.
@@ -76,7 +83,6 @@ export interface PersonaChatMessage extends ActorMessage {
 
 export { ChatArchiveError };
 export type PersonaChatSession = ActorStoreChat<PersonaChatMessage>;
-export type ReceiptLookup = (id: string, legacyId: string, world: string) => boolean;
 
 export function chatStore(directory: string) {
   return new ActorStore<PersonaChatMessage>(directory);
@@ -156,23 +162,14 @@ export function actorArchive(id: string, personasDir: string, displayName?: stri
 
 /** Both delivery paths use the same receipt identity. Old device IDs did
  * not include the world, so only match them against that world's rows. */
-function confirmedSpeech(speaker: string, world: string, channel: string, receipt: string, text: string, at: string) {
-  if (!receipt?.trim() || !text?.trim()) return;
-  const id = "msg_c_post_" + actorDigest(JSON.stringify([world, channel, receipt]));
-  const legacy = "msg_c_life_" + actorDigest(JSON.stringify([channel, receipt]));
-  const message: PersonaChatMessage = { id, role:"companion", speaker, world, channel, text, at };
-  return { message, legacy };
-}
-
-/** The turn’s private expression never becomes part of a sent bubble. */
-export function appendWorldPosts(chat: PersonaChatSession, confirmed: ReceiptLookup,
-  posts: readonly WorldPost[]) {
-  const sent = new Date().toISOString();
-  for (const p of posts) {
-    if (!p.channel) continue;
-    const row = confirmedSpeech(chat.personaId, p.world, p.channel, p.messageId, p.text, sent);
-    if (row && !confirmed(row.message.id, row.legacy, p.world)) chat.messages.push(row.message);
-  }
+export function recordWorldPost(store: ReturnType<typeof chatStore>, seed: Omit<PersonaChatSession,"messages">,
+  post: WorldPost & { channel: string; sentAtMs: number }, incoming?: readonly PersonaChatMessage[]) {
+  const { world, channel, messageId, text, sentAtMs } = post;
+  if (!messageId?.trim() || !text?.trim()) return;
+  const id = "msg_c_post_" + actorDigest(JSON.stringify([world, channel, messageId]));
+  const legacy = "msg_c_life_" + actorDigest(JSON.stringify([channel, messageId]));
+  store.append(seed, { id, role:"companion", speaker:seed.personaId, world, channel, text,
+    at:new Date(sentAtMs).toISOString() }, legacy, incoming);
 }
 
 /** Snapshot the chat generation before handing a draft to the device. This is
@@ -183,9 +180,7 @@ export function prepareWorldDelivery(personaDir: string, { world, channel }: Act
   const id = assertSafeId(path.basename(personaDir), "persona id");
   const started = store.head() ?? emptyArchive(id, readActorProfile(personaDir).charName);
   return (confirmed: boolean, at: number, receipt: string, text: string) => {
-    if (!confirmed || !receipt || !text) return;
-    const row = confirmedSpeech(id, world, channel, receipt, text, new Date(at).toISOString());
-    if (row) store.append(started, row.message, row.legacy);
+    if (confirmed) recordWorldPost(store, started, { world, channel, messageId:receipt, text, sentAtMs:at });
   };
 }
 

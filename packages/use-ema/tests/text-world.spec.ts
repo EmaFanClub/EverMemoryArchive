@@ -1,11 +1,10 @@
 import { expect, it, vi } from "vitest";
-import { spawn } from "node:child_process";
-import { once } from "node:events";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { fileURLToPath } from "node:url";
+import { startActor } from "../../ema/runtime/actor/managed.mjs";
+import { openScene } from "./hd0.js";
 import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync, unlinkSync } from "node:fs";
-import { actorDigest, ensureEmaGlobalConfig, type WorldState } from "@prism-shadow/EverMemoryArchive";
+import { actorBinding, actorDigest, ensureEmaGlobalConfig, readArchiveCheckpoint, type WorldState } from "@prism-shadow/EverMemoryArchive";
 import { createUseEmaRoutes } from "../src/routes.js";
 import { getAgentStateDir } from "../src/shared.js";
 import { createPersona } from "../src/services/persona-store.js";
@@ -14,16 +13,17 @@ import { buildCompanionChatPrompt, sendPersonaChatMessage } from "../src/studio-
 import { ActorActions } from "../src/services/actor-actions.js";
 import type { PersonaChatSession } from "../src/services/chat-session.js";
 import { openTextWorld } from "../src/services/text-world.js";
+import * as camera from "../src/services/private-lens.js";
 import { roomView } from "../src/services/room-turn.js";
 
-function workshop(dataRoot: string, id: string, personasDir?: string) {
-  const globalCfg = ensureEmaGlobalConfig({ dataRoot, personasDir });
+function workshop(dataRoot: string, id: string) {
+  const globalCfg = ensureEmaGlobalConfig({ dataRoot });
   createPersona({ id, name: id, owner: "Visitor" }, globalCfg.personasDir, globalCfg);
   const file = join(getAgentStateDir(id, globalCfg), "system_config.yaml");
   writeFileSync(file, "tools: { builtin: [] }\n");
   const actions = new ActorActions();
   actions.mcpUrl = () => "http://localhost:17001/api/ema/mcp";
-  const actors = { actions, port: () => undefined, ownsClock: () => false,
+  const actors = { actions, port: () => undefined,
     space: () => undefined, status: () => ({ state: "unmanaged" as const }) };
   const runtime = { actors, dataRoot, configPath: globalCfg.configPath, personasDir: globalCfg.personasDir };
   return { globalCfg, runtime, actions, file };
@@ -32,7 +32,7 @@ function workshop(dataRoot: string, id: string, personasDir?: string) {
 it("only an ordinary private message can use the private text projection", () => {
   const privateWorld: WorldState = {
     world:"garden",at:1,revision:"a".repeat(64),v:1,
-    self:{place:"暖房",activity:"整理花架"},objects:[],offers:[{id:"seed",label:"种下种子"}],
+    self:{place:"暖房",activity:"整理花架"},objects:[],
   };
   function prompt(world="webui",partId="webui:chat",id="player") {
     return buildCompanionChatPrompt({charName:"A",history:[],privateWorld,
@@ -40,8 +40,8 @@ it("only an ordinary private message can use the private text projection", () =>
   }
   expect(prompt()).toContain("暖房");
   expect(prompt()).toContain("整理花架");
-  // The scene describes facts. Action references come from the live task, not this formatter.
-  expect(prompt()).not.toMatch(/种下种子|seed=|^choice: /m);
+  // The scene describes facts. Authority comes from the live task, not this formatter.
+  expect(prompt()).not.toMatch(/种下种子|seed=|^(choice|here): /m);
   for(const other of [prompt("qqbot","group"),prompt("web"),prompt("hd0","hd0:room"),prompt("webui","other"),prompt("webui","webui:chat","other")])
     expect(other).not.toMatch(/暖房|整理花架|种下种子/);
 });
@@ -64,7 +64,7 @@ it("keeps identical WebUI and Room words distinct from input through commit", as
           const remembered=await tools.recall("好。");
           expect(remembered).toContain("好。");
           expect(remembered).not.toContain(privateText);
-          await tools.act(tools.choice("点头"));
+          await tools.act("room","nod");
           await tools.post(["好。"]);
         }
         return {sessionId,queued:false};
@@ -73,11 +73,11 @@ it("keeps identical WebUI and Room words distinct from input through commit", as
     };
     const app=createUseEmaRoutes({...runtime,host});
     const room=roomView({v:2,seat:"sofa",fish:"desk",activity:"read",phase:"solo",actions:["nod"]})!;
-    const send=async (receipt=false,scene?:typeof room)=>{
-      const res=await app.request(receipt?"/persona/chat/receipt":"/persona/chat",{
+    const request=async (turn?:{turnId:string;op:"send"|"status";room?:typeof room})=>{
+      const res=await app.request(turn?"/persona/chat/receipt":"/persona/chat",{
         method:"POST",headers:{"content-type":"application/json"},
-        body:JSON.stringify({id:"demo",projectId:"default_project",turnId:crypto.randomUUID(),
-          message:"点点头",...(receipt && {op:"send",room:scene})}),
+        body:JSON.stringify({id:"demo",projectId:"default_project",...(turn ?? {turnId:crypto.randomUUID()}),
+          ...(turn?.op!=="status" && {message:"点点头"})}),
       });
       const body=await res.json();
       expect(res.status).toBe(200);
@@ -91,11 +91,11 @@ it("keeps identical WebUI and Room words distinct from input through commit", as
       expect(JSON.stringify(chat)).not.toContain(privateText);
       return chat;
     };
-    const web=await send();
+    const web=await request();
     expect(readFileSync(file,"utf8")).toContain(actions.mcpUrl!());
     expect(web.reply.text).toBe("好。");
     expect(web.motion).toBeUndefined();
-    const spoken = await send(true,room);
+    const spoken=await request({turnId:crypto.randomUUID(),op:"send",room});
     expect(spoken).toMatchObject({state:"done",say:"好。",motion:{skill:"nod"},voiceId:expect.any(String)});
     expect(spoken).not.toHaveProperty("delivery");
     const chat=await history();
@@ -111,46 +111,69 @@ it("keeps identical WebUI and Room words distinct from input through commit", as
       expect(prompts[i]).toContain(`id="${input!.id}"`);
     }
     expect(new Set(chat.messages.map(m=>m.id)).size).toBe(4);
-    const withoutScene=await send(true);
-    expect(withoutScene).toMatchObject({state:"done",say:""});
-    expect(withoutScene.motion).toBeUndefined();
+    const turnId=crypto.randomUUID();
+    const withoutScene=await request({turnId,op:"send"});
+    expect(withoutScene).toEqual({version:1,turnId,state:"done",say:"",recovered:false});
+    expect(prompts[2]).toContain("<Channel>hd0:room</Channel>");
+    expect(prompts[2]).not.toContain("房间实况");
     expect(prompts[2]).toMatch(/^to: [\w-]+$/m);
-    expect(prompts[2]).not.toMatch(/^choice: [\w-]+ 点头$/m);
-    expect((await history()).messages.at(-1)).toMatchObject({channel:"hd0:room",text:""});
+    expect(prompts[2]).not.toMatch(/^choice: /m);
+    // A later change to scene sharing cannot upgrade or replay an accepted turn.
+    const recovered={...withoutScene,recovered:true};
+    expect(await request({turnId,op:"status"})).toEqual(recovered);
+    expect(await request({turnId,op:"send",room})).toEqual(recovered);
+    expect(prompts).toHaveLength(3);
+    const after=await history();
+    expect(after.messages).toHaveLength(6);
+    expect(after.messages.at(-1)).toMatchObject({channel:"hd0:room",text:""});
     actions.mcpUrl=()=>undefined;
-    expect((await send()).reply.text).toBe("");
-    expect(prompts[3]).not.toMatch(/^(to|from|choice): /m);
+    expect((await request()).reply.text).toBe("");
+    expect(prompts[3]).not.toMatch(/^(to|from|here|choice): /m);
   } finally {vi.unstubAllEnvs();rmSync(root,{recursive:true,force:true});}
 });
 
-// Real text handler -> existing private UNIX writer -> persisted world -> next
-// conversation turn. A synthetic actor and book, no UI or network model.
-it.skipIf(process.platform !== "linux")("commits a real text choice once, shares it with the next turn, respects revocation", async () => {
-  const home=mkdtempSync("/tmp/ema-t-");
+it("only an explicitly unmanaged Room can present its separate camera grant", async () => {
+  const home=mkdtempSync(join(tmpdir(),"ema-lens-"));
   vi.stubEnv("HOME",home);
-  const personas=join(home,".penguin/data/projects/default_project/agents/system_agent/app/data/ema/fixtures");
-  const dir=join(personas,"offline");
-  const state=join(home,".local/share/ema-offline-life/state");
-  const key=actorDigest(dir);
-  const space=join(home,".local/share/ema/actor-spaces",key);
-  const grant=join(space,"grant.json");
-  const {actions,globalCfg,runtime}=workshop(join(home,".penguin/data"),"offline",personas);
-  mkdirSync(space,{mode:0o700,recursive:true});
-  writeFileSync(grant,JSON.stringify({v:1,key,source:actorDigest(state),actor:"offline",
-      space:"studio:chat",project:"default_project"}),{mode:0o600});
-  writeFileSync(join(dir,"trained-checkpoint.json"),JSON.stringify({personality:{
-    name:"A",coreIdentity:"A",version:"1",speechStyleRules:[],cognitiveOSPatterns:[],
-    emotionalDynamics:[],behavioralHabits:[],antiOocConstraints:[]}}));
-  const proc=spawn(process.execPath, ["--no-warnings", "--import", "../tests/resolve.mjs", "../tests/writer.mjs"],{
-    cwd:fileURLToPath(new URL("../../ema/runtime/actor/",import.meta.url)),
-    env: { HOME: home }});
-  const exit=once(proc,"exit");
-  let errors="";
-  proc.stderr.on("data",data=>{errors+=data});
+  vi.stubEnv("USERPROFILE",home);
+  const lens=vi.spyOn(camera,"privateLens");
   try {
-    await Promise.race([once(proc.stdout,"data"),exit.then(()=>{throw Error(errors)})]);
-    const snapshot=()=>JSON.parse(readFileSync(join(state,"resume.json"),"utf8"));
-    const before=snapshot();
+    const {runtime,globalCfg}=workshop(home,"demo");
+    const room=roomView({v:2,seat:"sofa",activity:"read",fish:"away",phase:"solo",doing:"cook",
+      actions:["nod","break_activity"],awareness:{activity:"working",near:"near"}})!;
+    const host={createSession:async()=>({sessionId:"local"}),run:async (sessionId:string)=>({sessionId,queued:false}),
+      sessionResult:async()=>({status:"completed" as const,text:"",error:null})};
+    for(const state of ["offline","paused","starting","online","unmanaged"] as const) {
+      const actors={...runtime.actors,status:()=>({state})};
+      await sendPersonaChatMessage("demo","hi",host,globalCfg.personasDir,{runtime:{...runtime,actors},globalCfg,
+        room,viewChannel:{turn:"one",channel:{},report:()=>{throw Error("no camera grant")}}});
+      expect(lens).toHaveBeenCalledTimes(state==="unmanaged"?1:0);
+    }
+    expect(await lens.mock.results[0]!.value).toBeUndefined();
+  } finally {lens.mockRestore();vi.unstubAllEnvs();rmSync(home,{recursive:true,force:true});}
+});
+
+it("inspects without acting, executes directly once, shares the receipt and respects revocation", async () => {
+  const home=mkdtempSync(join(tmpdir(),"ema-t-"));
+  vi.stubEnv("HOME",home);
+  vi.stubEnv("USERPROFILE",home);
+  let actor: Awaited<ReturnType<typeof startActor>> | undefined;
+  try {
+    const {actions,globalCfg,runtime}=workshop(home,"offline");
+    const personas=globalCfg.personasDir, dir=join(personas,"offline");
+    const state=join(home,"state"), spaces=join(home,"spaces"), key=actorDigest(dir);
+    const space=join(spaces,key), grant=join(space,"grant.json");
+    mkdirSync(state,{mode:0o700});
+    mkdirSync(space,{mode:0o700,recursive:true});
+    writeFileSync(grant,JSON.stringify({v:1,key,source:actorDigest(state),actor:"offline",
+      space:"studio:chat",project:"default_project"}),{mode:0o600});
+    const binding=()=>actorBinding(dir,"default_project","studio:chat",spaces);
+    let nextAt=0;
+    actor=await startActor(state,binding()!,async()=>{throw Error("unexpected observation")},
+      ()=>!!binding(),status=>{nextAt=status.nextAt;},reason=>{throw Error(reason)},openScene,null,now=>now+600);
+    const port=()=>binding()?actor:undefined;
+    const actors={actions,port,space:()=>spaces,status:()=>({state:"online" as const})};
+    const before=nextAt;
     const prompts:string[]=[];
     let response="可以说泡茶，但先不做。";
     const host={
@@ -158,46 +181,69 @@ it.skipIf(process.platform !== "linux")("commits a real text choice once, shares
       run:async (sessionId:string,m:{text:string}[])=>{
         prompts.push(m[0]!.text);
         const tools=actorTools(actions,sessionId,m[0]!.text);
-        if (prompts.length===3)
-          expect(await tools.act(tools.choice("泡茶"))).toMatchObject({stage:"started"});
+        if (prompts.length===1) {
+          expect(await tools.act("room")).toMatchObject({description:expect.any(String),verbs:expect.any(Array)});
+          expect(await tools.act("room","inspect")).toMatchObject({self:{activity:"休息"},
+            objects:expect.arrayContaining([expect.objectContaining({id:"desk"})])});
+          expect(await tools.act("room","inspect",{object:"tea"})).toMatchObject({id:"tea",verbs:expect.arrayContaining(["brew"])});
+        }
+        if (prompts.length===3) {
+          const receipt=await tools.act("room","brew");
+          expect(receipt).toMatchObject({stage:"started",id:"brew"});
+          expect(await tools.act("room")).toMatchObject({description:expect.stringContaining("inspect"),verbs:[],receipt});
+          expect(await tools.act("room","inspect")).toMatchObject({self:{activity:"泡茶"},receipt});
+          expect(await tools.act("room","brew")).toMatchObject({stage:"rejected"});
+        }
         if (prompts.length!==2)
           await tools.post([response]);
         return {sessionId,queued:false};
       },
       sessionResult:async()=>({status:"completed" as const,text:prompts.length===2 ? response : "没有说出口。",error:null}),
     };
-    const send=()=>sendPersonaChatMessage("offline","我想听听你在做什么",host,personas,{runtime,globalCfg});
+    const send=()=>sendPersonaChatMessage("offline","我想听听你在做什么",host,personas,{runtime:{...runtime,actors},globalCfg});
     expect((await send()).reply.worldReceipt).toBeUndefined();
-    expect(prompts[0]).toMatch(/^choice: [\w-]+ 泡茶$/m);
-    expect(prompts[0]).not.toContain("Never copy this.");
-    expect(snapshot().dwelling.current).toBeNull();
+    expect(prompts[0]).toMatch(/^here: \S+/m);
+    expect(prompts[0]).not.toMatch(/^choice: /m);
+    expect(prompts[0]).not.toContain(actorDigest(state));
+    expect(actor.body()).toMatchObject({current:{activity:"resting"}});
     response='<Action intent="brew">不执行。</Action>';
     const silent=await send();
     expect(silent.reply.worldReceipt).toBeUndefined();
     expect(silent.reply.text).toBe("");
-    expect(snapshot().dwelling.current).toBeNull();
+    expect(actor.body()).toMatchObject({current:{activity:"resting"}});
+    const walk=await openTextWorld(dir,"default_project","walk",port);
+    const lamp=()=>walk!.room("inspect",{object:"lamp"},()=>{});
+    expect(await lamp()).toMatchObject({verbs:expect.arrayContaining(["lamp_dim"])});
+    const moved=await walk!.room("move",{object:"shelf"},()=>{});
+    expect(moved).toMatchObject({stage:"completed",id:"move.shelf"});
+    expect(await lamp()).toMatchObject({id:"lamp",state:"亮",verbs:[],receipt:moved});
+    expect(await walk!.room("lamp_dim",{},()=>{})).toMatchObject({stage:"rejected",reason:"expired"});
     response='我去泡壶茶。';
     const result=await send();
     expect(result.reply).toMatchObject({text:"我去泡壶茶。",
       worldReceipt:{stage:"started",id:"brew",label:"泡茶"}});
     expect(result.motion).toBeUndefined();
-    expect(snapshot().dwelling.current.id).toBe("brew");
-    expect(snapshot().next).toBe(before.next);
+    expect(actor.body()).toMatchObject({current:{activity:"brew"}});
+    expect(nextAt).toBe(before);
     response='还在泡呢。';
     await send();
     expect(prompts[3]).toContain("当前活动：泡茶");
     expect(prompts[3]).toContain("开始了，不代表完成");
-    expect(snapshot().worldState.receipts).toHaveLength(1);
-    const pending=await openTextWorld(dir,"default_project","last");
-    expect(pending?.frame.offers.map(k=>k.id)).toEqual(["break_activity"]);
+    const pending=await openTextWorld(dir,"default_project","last",port);
+    expect(pending?.frame.self.activity).toBe("泡茶");
+    expect(await pending?.room(undefined,{},()=>{})).toMatchObject({verbs:["break_activity"]});
     unlinkSync(grant);
-    expect((await pending?.choose("break_activity"))?.reason).toBe("permission");
-    expect(snapshot().dwelling.current.id).toBe("brew");
-    expect(await openTextWorld(dir,"default_project","again")).toBeUndefined();
+    expect(await pending?.room("break_activity",{},()=>{})).toMatchObject({reason:"permission"});
+    expect(actor.body()).toBeUndefined();
+    expect(await openTextWorld(dir,"default_project","again",port)).toBeUndefined();
     expect(prompts).toHaveLength(4);
+    await actor.close();
+    actor=undefined;
+    expect(readArchiveCheckpoint(state)).toMatchObject({
+      dwelling:{current:{id:"brew"}}, worldState:{receipts:[{id:"move.shelf"},{id:"brew"}]}, next:before,
+    });
   } finally {
-    proc.kill();
-    await exit;
+    await actor?.close();
     vi.unstubAllEnvs();
     rmSync(home,{recursive:true,force:true});
   }

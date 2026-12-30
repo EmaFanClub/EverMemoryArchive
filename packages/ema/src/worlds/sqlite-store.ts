@@ -20,12 +20,38 @@ export interface StoredWorldChannel {
   updatedAt: number;
 }
 
+type ChannelInput = {
+  channelId: string;
+  kind: string;
+  title?: string;
+  meta?: Record<string, unknown>;
+  updatedAt?: number;
+};
+
+const messageColumns = `item_id, channel_id, sender_id, sender_name, content,
+  attachments_json, reply_to, raw_meta_json, created_at`;
+
 export interface StoredReplyWindow {
   channelId: string;
   msgId: string;
   msgSeq: number;
   maxSeq: number;
   expiresAt: number;
+}
+
+const activeWindow = "channel_id = ? AND expires_at > ? AND next_seq <= max_seq";
+const targetWindow = `${activeWindow} AND msg_id = ?`;
+const latestWindow = `${activeWindow} ORDER BY created_at DESC LIMIT 1`;
+
+function replyWindow(row: Record<string, unknown> | undefined): StoredReplyWindow | null {
+  if (!row) return null;
+  return {
+    channelId: String(row.channel_id),
+    msgId: String(row.msg_id),
+    msgSeq: Number(row.msg_seq),
+    maxSeq: Number(row.max_seq),
+    expiresAt: Number(row.expires_at),
+  };
 }
 
 export interface StoredObserverFace {
@@ -197,13 +223,21 @@ export class SqliteWorldStore {
     }
   }
 
-  upsertChannel(channel: {
-    channelId: string;
-    kind: string;
-    title?: string;
-    meta?: Record<string, unknown>;
-    updatedAt?: number;
-  }): void {
+  private write<T>(operation: () => T): T {
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const result = operation();
+      this.db.exec("COMMIT");
+      return result;
+    } catch (err) {
+      try {
+        this.db.exec("ROLLBACK");
+      } catch {}
+      throw err;
+    }
+  }
+
+  upsertChannel(channel: ChannelInput): void {
     const now = channel.updatedAt ?? Date.now();
     this.db
       .prepare(
@@ -245,8 +279,7 @@ export class SqliteWorldStore {
   appendMessage(partId: string, input: EmaInput): boolean {
     const info = this.db
       .prepare(
-        `INSERT OR IGNORE INTO messages
-           (item_id, channel_id, sender_id, sender_name, content, attachments_json, reply_to, raw_meta_json, created_at)
+        `INSERT OR IGNORE INTO messages (${messageColumns})
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
@@ -265,47 +298,7 @@ export class SqliteWorldStore {
     return Number(info.changes) > 0;
   }
 
-  readRecent(partId: string, limit = 30, options?: { includeRecalled?: boolean }): EmaInput[] {
-    const safeLimit = Math.max(1, Math.min(limit, 500));
-    const rows = this.db
-      .prepare(
-        `SELECT item_id, channel_id, sender_id, sender_name, content, attachments_json, reply_to, raw_meta_json, created_at
-         FROM messages WHERE channel_id = ? ORDER BY created_at DESC LIMIT ?`,
-      )
-      .all(partId, safeLimit) as Array<Record<string, unknown>>;
-
-    const mapped = rows.reverse().map((row) => ({
-      id: String(row.item_id),
-      world: this.worldId,
-      partId: String(row.channel_id),
-      sender: {
-        id: String(row.sender_id),
-        name: String(row.sender_name),
-      },
-      content: String(row.content),
-      timestamp: Number(row.created_at),
-      replyTo: typeof row.reply_to === "string" ? row.reply_to : undefined,
-      attachments:
-        typeof row.attachments_json === "string"
-          ? (safeJsonParse(row.attachments_json) as EmaAttachment[] | undefined)
-          : undefined,
-      metadata: typeof row.raw_meta_json === "string" ? safeJsonParse(row.raw_meta_json) : undefined,
-    }));
-
-    if (options?.includeRecalled) {
-      return mapped;
-    }
-    return mapped.filter((m) => m.metadata?.recalled !== true);
-  }
-
-  getChannelMessageById(partId: string, itemId: string): EmaInput | null {
-    const row = this.db
-      .prepare(
-        `SELECT item_id, channel_id, sender_id, sender_name, content, attachments_json, reply_to, raw_meta_json, created_at
-         FROM messages WHERE channel_id = ? AND item_id = ?`,
-      )
-      .get(partId, itemId) as Record<string, unknown> | undefined;
-    if (!row) return null;
+  private message(row: Record<string, unknown>): EmaInput {
     return {
       id: String(row.item_id),
       world: this.worldId,
@@ -325,14 +318,26 @@ export class SqliteWorldStore {
     };
   }
 
+  readRecent(partId: string, limit = 30, options?: { includeRecalled?: boolean }): EmaInput[] {
+    const safeLimit = Math.max(1, Math.min(limit, 500));
+    const rows = this.db
+      .prepare(`SELECT ${messageColumns} FROM messages WHERE channel_id = ? ORDER BY created_at DESC LIMIT ?`)
+      .all(partId, safeLimit);
+    const mapped = rows.reverse().map((row) => this.message(row));
+    return options?.includeRecalled ? mapped : mapped.filter((m) => m.metadata?.recalled !== true);
+  }
+
+  getChannelMessageById(partId: string, itemId: string): EmaInput | null {
+    const row = this.db
+      .prepare(`SELECT ${messageColumns} FROM messages WHERE channel_id = ? AND item_id = ?`)
+      .get(partId, itemId);
+    return row ? this.message(row) : null;
+  }
+
   markMessageRecalled(partId: string, itemId: string, recalledAt = Date.now()): boolean {
-    this.db.exec("BEGIN IMMEDIATE");
-    try {
+    return this.write(() => {
       const existing = this.getChannelMessageById(partId, itemId);
-      if (!existing) {
-        this.db.exec("COMMIT");
-        return false;
-      }
+      if (!existing) return false;
       const nextMeta = {
         ...(existing.metadata ?? {}),
         recalled: true,
@@ -343,14 +348,8 @@ export class SqliteWorldStore {
           `UPDATE messages SET raw_meta_json = ? WHERE channel_id = ? AND item_id = ?`,
         )
         .run(JSON.stringify(nextMeta), partId, itemId);
-      this.db.exec("COMMIT");
       return Number(info.changes) > 0;
-    } catch (err) {
-      try {
-        this.db.exec("ROLLBACK");
-      } catch {}
-      throw err;
-    }
+    });
   }
 
   getCursor(partId: string): string | null {
@@ -384,23 +383,13 @@ export class SqliteWorldStore {
    *   future clock skew) and enforces `maxReplies` per message.
    */
   ingestInboundMessage(
-    channel: {
-      channelId: string;
-      kind: string;
-      title?: string;
-      meta?: Record<string, unknown>;
-      updatedAt?: number;
-    },
+    channel: ChannelInput,
     input: EmaInput,
     replyWindow?: { ttlMs: number; maxReplies?: number; nowMs?: number },
   ): { inserted: boolean; windowUpdated: boolean } {
-    this.db.exec("BEGIN IMMEDIATE");
-    try {
-      const inserted = this.appendMessage(channel.channelId, input);
-      if (!inserted) {
-        this.db.exec("COMMIT");
-        return { inserted: false, windowUpdated: false };
-      }
+    return this.write(() => {
+      const { channelId } = channel;
+      if (!this.appendMessage(channelId, input)) return { inserted: false, windowUpdated: false };
 
       this.upsertChannel({
         ...channel,
@@ -409,34 +398,17 @@ export class SqliteWorldStore {
 
       let windowUpdated = false;
       if (replyWindow) {
-        const nowMs = replyWindow.nowMs ?? Date.now();
-        const anchorMs = Math.min(nowMs, input.timestamp);
-        const expiresAt = anchorMs + Math.max(1000, replyWindow.ttlMs);
-        const maxReplies = Math.max(1, Math.floor(replyWindow.maxReplies ?? 5));
-        windowUpdated = this.recordReplyWindow(
-          channel.channelId,
-          input.id,
-          replyWindow.ttlMs,
-          anchorMs,
-          { maxReplies, eventTimestamp: input.timestamp, expiresAtOverride: expiresAt },
-        );
-        if (windowUpdated) {
-          this.advanceCursor(channel.channelId, input.id, input.timestamp);
-        }
-      } else {
-        this.advanceCursor(channel.channelId, input.id, input.timestamp);
+        const anchor = Math.min(replyWindow.nowMs ?? Date.now(), input.timestamp);
+        // A missing inbound TTL must not inherit recordReplyWindow's one-hour default.
+        const ttlMs = +replyWindow.ttlMs;
+        windowUpdated = this.recordReplyWindow(channelId, input.id, ttlMs, anchor, {
+          maxReplies: replyWindow.maxReplies,
+          eventTimestamp: input.timestamp,
+        });
       }
-
-      this.db.exec("COMMIT");
+      if (!replyWindow || windowUpdated) this.advanceCursor(channelId, input.id, input.timestamp);
       return { inserted: true, windowUpdated };
-    } catch (err) {
-      try {
-        this.db.exec("ROLLBACK");
-      } catch {
-        // Ignore rollback failure
-      }
-      throw err;
-    }
+    });
   }
 
   /**
@@ -472,32 +444,10 @@ export class SqliteWorldStore {
     now = Date.now(),
     targetMsgId?: string,
   ): StoredReplyWindow | null {
-    const row = (
-      targetMsgId
-        ? this.db
-            .prepare(
-              `SELECT channel_id, msg_id, next_seq, max_seq, expires_at
-               FROM reply_windows
-               WHERE channel_id = ? AND msg_id = ? AND expires_at > ? AND next_seq <= max_seq`,
-            )
-            .get(partId, targetMsgId, now)
-        : this.db
-            .prepare(
-              `SELECT channel_id, msg_id, next_seq, max_seq, expires_at
-               FROM reply_windows
-               WHERE channel_id = ? AND expires_at > ? AND next_seq <= max_seq
-               ORDER BY created_at DESC LIMIT 1`,
-            )
-            .get(partId, now)
-    ) as Record<string, unknown> | undefined;
-    if (!row) return null;
-    return {
-      channelId: String(row.channel_id),
-      msgId: String(row.msg_id),
-      msgSeq: Number(row.next_seq),
-      maxSeq: Number(row.max_seq),
-      expiresAt: Number(row.expires_at),
-    };
+    const query = this.db.prepare(`
+      SELECT channel_id, msg_id, next_seq AS msg_seq, max_seq, expires_at
+      FROM reply_windows WHERE ${targetMsgId ? targetWindow : latestWindow}`);
+    return replyWindow(targetMsgId ? query.get(partId, now, targetMsgId) : query.get(partId, now));
   }
 
   /**
@@ -511,37 +461,11 @@ export class SqliteWorldStore {
     now = Date.now(),
     targetMsgId?: string,
   ): StoredReplyWindow | null {
-    const row = (
-      targetMsgId
-        ? this.db
-            .prepare(
-              `UPDATE reply_windows
-               SET next_seq = next_seq + 1
-               WHERE channel_id = ? AND msg_id = ? AND expires_at > ? AND next_seq <= max_seq
-               RETURNING channel_id, msg_id, next_seq - 1 AS claimed_seq, max_seq, expires_at`,
-            )
-            .get(partId, targetMsgId, now)
-        : this.db
-            .prepare(
-              `UPDATE reply_windows
-               SET next_seq = next_seq + 1
-               WHERE rowid = (
-                 SELECT rowid FROM reply_windows
-                 WHERE channel_id = ? AND expires_at > ? AND next_seq <= max_seq
-                 ORDER BY created_at DESC LIMIT 1
-               )
-               RETURNING channel_id, msg_id, next_seq - 1 AS claimed_seq, max_seq, expires_at`,
-            )
-            .get(partId, now)
-    ) as Record<string, unknown> | undefined;
-    if (!row) return null;
-    return {
-      channelId: String(row.channel_id),
-      msgId: String(row.msg_id),
-      msgSeq: Number(row.claimed_seq),
-      maxSeq: Number(row.max_seq),
-      expiresAt: Number(row.expires_at),
-    };
+    const match = targetMsgId ? targetWindow : `rowid = (SELECT rowid FROM reply_windows WHERE ${latestWindow})`;
+    const query = this.db.prepare(`
+      UPDATE reply_windows SET next_seq = next_seq + 1 WHERE ${match}
+      RETURNING channel_id, msg_id, next_seq - 1 AS msg_seq, max_seq, expires_at`);
+    return replyWindow(targetMsgId ? query.get(partId, now, targetMsgId) : query.get(partId, now));
   }
 
   /**
@@ -550,8 +474,7 @@ export class SqliteWorldStore {
    */
   reserveDailyQuota(scope: string, quotaDay: string, limit: number): boolean {
     if (limit <= 0) return false;
-    this.db.exec("BEGIN IMMEDIATE");
-    try {
+    return this.write(() => {
       this.db
         .prepare(
           `INSERT OR IGNORE INTO quota_counters (scope, quota_day, used) VALUES (?, ?, 0)`,
@@ -564,16 +487,8 @@ export class SqliteWorldStore {
            WHERE scope = ? AND quota_day = ? AND used < ?`,
         )
         .run(scope, quotaDay, limit);
-      this.db.exec("COMMIT");
       return Number(info.changes) > 0;
-    } catch (err) {
-      try {
-        this.db.exec("ROLLBACK");
-      } catch {
-        // Ignore rollback failure
-      }
-      throw err;
-    }
+    });
   }
 
   /**
@@ -762,26 +677,14 @@ export class SqliteWorldStore {
    */
   appendMessageAttachments(itemId: string, newAttachments: ReadonlyArray<EmaAttachment>): boolean {
     if (!itemId || newAttachments.length === 0) return false;
-    this.db.exec("BEGIN IMMEDIATE");
-    try {
+    return this.write(() => {
       const row = this.db
         .prepare(`SELECT attachments_json FROM messages WHERE item_id = ? LIMIT 1`)
         .get(itemId) as { attachments_json?: string | null } | undefined;
-      if (!row) {
-        this.db.exec("COMMIT");
-        return false;
-      }
-      let existing: EmaAttachment[] = [];
-      if (typeof row.attachments_json === "string") {
-        try {
-          const parsed = JSON.parse(row.attachments_json);
-          if (Array.isArray(parsed)) existing = parsed as EmaAttachment[];
-        } catch {
-          existing = [];
-        }
-      }
-      const seen = new Set(existing.map((a) => a.url).filter((u): u is string => Boolean(u)));
-      const merged = [...existing];
+      if (!row) return false;
+      const parsed = typeof row.attachments_json === "string" ? safeJsonParse(row.attachments_json) : undefined;
+      const merged: EmaAttachment[] = Array.isArray(parsed) ? parsed : [];
+      const seen = new Set(merged.map((a) => a.url).filter((u): u is string => Boolean(u)));
       for (const att of newAttachments) {
         if (att.url && seen.has(att.url)) continue;
         if (att.url) seen.add(att.url);
@@ -790,14 +693,8 @@ export class SqliteWorldStore {
       const info = this.db
         .prepare(`UPDATE messages SET attachments_json = ? WHERE item_id = ?`)
         .run(JSON.stringify(merged), itemId);
-      this.db.exec("COMMIT");
       return Number(info.changes) > 0;
-    } catch (err) {
-      try {
-        this.db.exec("ROLLBACK");
-      } catch {}
-      throw err;
-    }
+    });
   }
 
   /**

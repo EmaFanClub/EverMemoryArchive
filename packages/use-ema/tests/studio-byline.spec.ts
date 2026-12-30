@@ -5,7 +5,8 @@ import { state } from "../studio/state.js";
 const draw = vi.hoisted(() => vi.fn());
 vi.mock("../studio/view.js", () => ({ studioView: { renderCompanionThread: draw } }));
 vi.mock("../studio/state.js", () => ({
-  state: { currentId: "rei", step: "use", showOsByDefault: true, osToggleIds: new Set() },
+  currentDesk: () => ({ id: "rei", name: "怜", machineId: undefined }),
+  state: { showOsByDefault: true, osToggleIds: new Set() },
   editing: () => false, inspecting: () => false,
 }));
 vi.mock("../studio/sound-stage.js", () => ({ connectStage() {} }));

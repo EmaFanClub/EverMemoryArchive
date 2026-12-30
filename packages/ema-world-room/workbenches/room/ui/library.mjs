@@ -29,7 +29,7 @@ export function library(scope) {
       const result = {};
       for (const key of keys) {
         const entry = record[key];
-        if (!entry && key === "player") { result[key] = null; continue; }
+        if (!entry) { result[key] = null; continue; }
         if (!(entry?.bytes instanceof ArrayBuffer) || !entry.name) throw Error("资源不完整");
         result[key] = new File([entry.bytes], entry.name);
       }

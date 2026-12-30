@@ -1,54 +1,42 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {sample} from "../../../../packages/ema/runtime/tests/presence-fixture.mjs";
-import {signalPacket} from '../server/contact.mjs';
+import {sense} from "../../../../packages/ema/runtime/actor/journal.mjs";
+import {Perception} from "../../../../packages/ema/src/cognition/world-attention.ts";
+import {pulseFields,pulseObjects,pulseSteps} from "../../../../packages/ema/src/worlds/hd0-view.ts";
 import {readTrajectory} from '../server/trajectory.mjs';
 import {explain} from '../client/trajectory.mjs';
 import {pulseHint} from '../client/room-watch.mjs';
 import {readPulse} from '../scene/household-state.mjs';
-import {contactView} from '../client/contact.mjs';
 
-const id='a'.repeat(36);
-const visitor={seat:'sofa',activity:'free'};
-const near={op:'near',revision:2,cue:'beside',visitor};
-test('ambient permission is neither implicit nor delegated to a chat or object payload',()=>{
-  assert.deepEqual(signalPacket(id,{...near,ambient:true,words:'ignored'}),{...near,client:id,ambient:true});
-  for(const x of [{...near,visitor:null,ambient:true},{...near,ambient:1},near,
-    {...near,op:'call',confirm:true,ambient:true}])assert.equal(signalPacket(id,x)?.ambient,undefined);
-  assert.equal(signalPacket(id,{...near,ambient:false}).ambient,false);
+test('the inspector reports changes, never a conclusion or private content',()=>{
   const valid={phase:'batch',count:2,objects:['tea']};
   assert.deepEqual(readPulse({...valid,words:'ignored'}),valid);
+  assert.deepEqual(readPulse({...valid,objects:['tea','tea']}),valid);
   assert.equal(readPulse({...valid,objects:['unknown']}),undefined);
   assert.match(pulseHint(valid),/2 次变化.*未调用/);
   assert.match(pulseHint({...valid,phase:'thinking'}),/不代表已注意/);
 });
 
-test('spatial samples coalesce visits to a cup, yield to typing, and stop on hide',async()=>{
-  const saved=globalThis.document,sent=[];
-  let ms=0;
-  try{
-    globalThis.document={hidden:false,documentElement:{hasAttribute:x=>x==='data-attune'},querySelector:()=>null};
-    const s={p:{x:0,z:0},a:{x:.3,z:0},now:0,house:{present:true,revision:2},
-      places:{roles:[0,1].map(slot=>({slot,seat:'sofa',down:1,phase:'idle'}))}};
-    const cv=contactView(async(k,p)=>{sent.push(p);return {ok:true};},
-      ()=>({s,ai:{surroundings:()=>visitor}}),()=>2,()=>{},()=>ms);
-    async function advance(n){ms=n;s.now=ms/1000;cv.tick();await new Promise(resolve=>setImmediate(resolve));}
-    await advance(0);await advance(800);
-    assert.deepEqual(sent,[{...near,ambient:true}]);
-    s.house.sampleAfter=3250;await advance(1500);
-    s.house.sampleAfter=3850;await advance(3300);
-    assert.equal(sent.length,1);
-    await advance(3900);assert.equal(sent.length,2);
-    s.house.dwelling={pulse:{phase:'thinking'}};
-    await advance(4200);assert.equal(sent.length,2);
-    s.house.chatPending=true;await advance(4460);
-    assert.equal(sent.at(-1).ambient,false);
-    s.house.chatPending=false;s.night={slots:[{id:'sleep',phase:'doing'},null]};
-    await advance(5600);assert.equal(sent.at(-1).ambient,false);
-    s.night=null;await advance(6210);assert.equal(sent.at(-1).ambient,true);
-    globalThis.document.hidden=true;await advance(6400);await advance(26000);
-    assert.deepEqual(sent.map(x=>x.op),['near','near','near','near','near','gone']);
-  }finally{globalThis.document=saved;}
+test('the public indicator and journal fit one full observation, not an unbounded list',async()=>{
+  const p=new Perception();
+  for(let i=0;i<=pulseFields;i++)for(let n=0;n<=pulseSteps;n++)
+    p.add({fixture:pulseObjects[i%pulseObjects.length],field:String(i),before:n,after:n+1});
+  const rows=p.pulse();
+  assert.equal(rows.length,pulseFields);
+  assert.ok(rows.every(x=>x.count===pulseSteps));
+  const pulse={phase:'batch',count:rows.reduce((n,x)=>n+x.count,0),objects:[...new Set(rows.map(x=>x.object))]};
+  assert.deepEqual(readPulse(pulse),pulse);
+  assert.equal(readPulse({...pulse,count:pulse.count+1}),undefined);
+  const batch=await sample();
+  const {ambient}=sense({habitat:{},nearbyChanges:rows});
+  batch.rows[0].sense.ambient=ambient;
+  assert.deepEqual(readTrajectory(batch).rows[0].sense.ambient,rows);
+  ambient.push(rows[0]);
+  assert.equal(readTrajectory(batch),null);
+  ambient.pop();
+  ambient[0].count++;
+  assert.equal(readTrajectory(batch),null);
 });
 
 test("device receipts have no second decision, draft or destination",async()=>{

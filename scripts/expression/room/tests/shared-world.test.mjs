@@ -1,9 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {randomUUID} from "node:crypto";
-import "../../../../packages/ema/runtime/tests/memory-shared.check.mjs";
-import {signalPacket, receipt} from "../server/contact.mjs";
-import {houseBroker} from "../server/household.mjs";
+import {usage,withRoom} from "../../../../packages/ema/runtime/tests/presence-fixture.mjs";
+import * as ai from "../scene/entry.mjs";
+import {pairedActor} from "./paired-fixture.mjs";
 import {household} from "../scene/household-state.mjs";
 import {dispatchOrbit,expandRain} from "../scene/rain-orbit.mjs";
 import {rainOptions} from "../scene/rain-policy.ts";
@@ -13,41 +12,56 @@ import {speaker} from "../client/duplex.mjs";
 import {windowOutlook} from "../scene/outlook.mjs";
 import {windowDisplay} from "../scene/window-preview.mjs";
 
-test("live wheel uses the same tea target and lease; no visitor access to resident executor",async()=>{
-  const client=randomUUID(),revision=12;
-  const home={v:1,rev:4,state:[0,1,0,0,2,0],cups:[0,150],visitor:["brew","refill","lamp_off"],
-    available:[],active:["drink",1797696200,1797696212],plants:Array.from({length:4},()=>[0,50])};
+test("the live wheel tops up her actual cup once without taking over her drink",t=>withRoom(async r=>{
+  const p=await pairedActor(t,r,{objects:true});
+  const {read}=p;
+  const choose=async skill=>{
+    r.l.respond=async view=>{
+      const result=await view.room(skill,{object:"tea"},()=>{});
+      assert.equal(result.stage,"started");
+      return {usage};
+    };
+    await r.l.decide(r.now,()=>r.now);
+    assert.equal(r.l.dwelling.current.id,skill);
+  };
+  const finish=()=>{r.now=r.l.dwelling.current.end;r.l.advance_world(r.now,0);};
+  await choose("brew");
+  finish();
+  await choose("drink");
+  const frame=read(), {home}=frame;
+  assert.deepEqual(home.cups,[0,150]);
   assert.equal(hd0SkillObject("refill").id,"tea");
   assert.deepEqual(household(home),home);
   for(const bad of [{visitor:["sleep"]},{visitor:["brew","brew"]},{cups:[150,-3]}])assert(!household({...home,...bad}));
-  const frame={status:"ready",home,habitat:{revision}};
-  const s={now:5,house:{revision,receivedAt:4,objectsGranted:true,dwelling:home}};
+  const s=ai.initial();
+  ai.liveStage(s);
+  ai.setWorldObjects(s,true);
+  assert(ai.mergeHome(s,frame,ai.residentPose));
   const hit={kind:"table"},card={...rainOptions(hit,{}),hit,token:"test"};
   const first=expandRain(s,card,["tea"]);
   assert.equal(first.choices.length,4);
   assert.equal(first.choices.find(x=>x.id==="refill").scope,"world");
   const sent=[],ports={serve:x=>sent.push(x),perform:assert.fail};
   assert(dispatchOrbit(s,card,["tea"],"refill",first.token,ports));
-  const x={client,...sent[0]};
-  const queue=[];
-  const broker=houseBroker({read:()=>frame},{send:(_,raw)=>{queue.push(raw);return {ok:true,serial:5};}});
-  for(const illegal of [{actor:"resident"},{skill:"sleep"},{serial:3},{skill:"drink"},{revision:13}]){
-    assert(!(await broker.serve({...x,...illegal})).ok);
-  }
-  assert((await broker.serve(x)).ok);
-  assert.deepEqual(queue,[{op:"serve",revision,serial:4,skill:"refill"}]);
-  const packet=signalPacket(client,queue[0]);
-  assert.equal(packet.client,client);
-  assert.equal(signalPacket(client,{...x,actor:"resident",op:"serve"}),null);
-  assert(!receipt({ok:true,serial:6},packet).ok);
-  home.rev++;
+  const [request]=sent;
+  assert.deepEqual(request,{skill:"refill",revision:frame.habitat.revision,serial:home.rev});
+  for(const extra of [{skill:"sleep"},{serial:home.rev-1},{skill:"drink"},{revision:request.revision+1}])
+    assert(!(await p.use({...request,...extra})).ok);
+  assert(!r.l.dwelling.current.topped);
+  assert((await p.use(request)).ok);
+  assert(r.l.dwelling.current.topped);
+  assert.deepEqual(read().home.active,home.active);
+  assert(!(await p.use(request)).ok);
+  assert(ai.mergeHome(s,read(),ai.residentPose));
   assert(!dispatchOrbit(s,card,["tea"],"refill",first.token,ports));
-  assert(!(await broker.serve(x)).ok);
+  finish();
+  assert.deepEqual(read().home.cups,[0,150]);
   s.house.local=true;
   assert(!expandRain(s,card,["tea"]).choices.some(x=>x.scope==="world"));
   assert.equal(sent.length,1);
-  assert.equal(hd0Shared.length,28);
-});
+  assert(hd0Shared.some(item=>item.id==="refill"));
+  assert(!hd0Shared.some(item=>item.id==="sleep"));
+}));
 test("audio cursor owns caption through buffering, suspension, late end and interruption",async()=>{
   let at=0, queue=[],node;
   const seen=[], progress=[];

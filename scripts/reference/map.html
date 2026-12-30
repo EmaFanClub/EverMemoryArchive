@@ -7,36 +7,36 @@
   <div id="flow">
     <div class="flowgrid">
       <a class="environment" href="#world" data-hint="World 是角色能感知和影响的环境。你在 Room 调亮灯，改变的是家里的亮度；你问她亮不亮，才是给她的来信。">
-        <strong>世界</strong><span>World</span><small>现场与事件</small><small>可执行的行动</small>
+        <strong>世界</strong><span>World</span><small>现场与回执</small><small>当下可用的能力</small>
       </a>
       <div class="route observe" role="group" aria-label="背景变化，经过感知与注意力">
-        <a href="#perception" data-hint="灯在共享范围内，她也在近旁，才可能看见这次亮度变化。灯变亮了，不代表你在跟她说话。">
-          <strong>感知</strong><span>Perception</span><small>你在 Room 调亮灯</small>
+        <a href="#perception" data-hint="只看房间不会报到。你在近旁共享，住处确认灯变亮了，她才可能看见你调灯。看见不等于可以搭话。">
+          <strong>感知</strong><span>Perception</span><small>当时能看到什么</small>
         </a>
         <a href="#attention" data-hint="刚调暗的灯又亮了。注意力结合牵挂和手头的事，决定现在想、稍后想，还是让变化过去。">
           <strong>注意力</strong><span>Attention</span><small>是否现在想</small>
         </a>
       </div>
-      <div class="route dialogue" role="group" aria-label="直接交谈，不等背景变化触发">
-        <a href="#world:事件与来信" data-hint="谁在何时、何处对她说了什么？只有明确交给她的消息才算来信。">
-          <strong>直接交谈</strong><small>你在 Room 问她</small><small>「这样够亮吗？」</small>
+      <div class="route dialogue" role="group" aria-label="收到来信，按角色处理">
+        <a href="#world:事件与来信" data-hint="群友问「现在方便吗？」宿主先核对收件角色，再把同一频道的来信分批交给她。工坊和 Room 私聊不经过外部收件箱。">
+          <strong>收件</strong><small>外部来信分批</small><small>工坊、Room 直达</small>
         </a>
-        <a href="#actor:前台回合的状态机" data-hint="明确交给她的消息可以直接排进这个角色的前台，不必等下一次观察。轮到她时，她仍然可以不回答。">
-          <strong>按角色排队</strong><small>不等注意力筛选</small>
+        <a href="#actor:前台回合的状态机" data-hint="对同一个角色，来信和观察一次只处理一轮。轮到她时，她仍然可以不回答。">
+          <strong>按角色执行</strong><small>一次一轮</small>
         </a>
       </div>
-      <a class="hub" href="#actor" data-hint="QQ 群里有人问「现在方便吗？」时，她可以考虑要不要先读完手上这页，而不必向群里提起这本书。">
+      <a class="hub" href="#actor:任务与回复" data-hint="读到页末，她可以翻页、歇一会儿，或去公共书架查查候鸟。注意力只安排思考的时机，不替她查目录。">
         <svg aria-hidden="true"><use href="#i-layers" /></svg>
-        <strong>Actor Session</strong><small>同一个角色<br>决定此刻如何回应</small>
+        <strong>Actor Session</strong><small>同一个角色<br>选择说什么、做什么</small>
       </a>
-      <a class="outcome" href="#world:行动与回执" data-hint="灯是否调暗看居住场景，台词是否展示看 Room，QQ 回复是否发出看原频道回执。写进对话记录不能代替这些确认。">
-        <strong>行动回到 World</strong><span>行动和发送先核对授权，结果由实际执行的地方确认。</span>
+      <a class="outcome" href="#world:行动与回执" data-hint="角色用 act 查书或调灯，用 post 发言。她说「调好了」不能改变亮度，灯变暗也不能证明访客那一页显示了这句话。">
+        <strong>行动与回执</strong><span>World 确认灯光变化，来访的原页确认台词呈现。回合另行提交。</span>
       </a>
       <a class="recall" href="#memory" data-hint="同一个角色的经历不按交谈对象拆分。若要严格隔离两份经历，应创建独立的 Actor。">
         <strong>记忆</strong><span>思考前，结合当下处境取用自己的经历。</span><span>事后，依据回执和已提交的记录整理。</span>
       </a>
     </div>
-    <p class="hint">来信直接排队。背景变化先由感知记录，再由注意力选择时机。两条路都通向同一个角色。</p>
+    <p class="hint">来信不必等观察。访客决定共享什么、是否接话、允许哪些动作。她可以回应，也可以继续读书。</p>
   </div>
   <div id="relations" hidden>
     <div id="layers"></div>

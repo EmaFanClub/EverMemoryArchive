@@ -1,40 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { BufferGeometry, Group, MeshBasicMaterial, Scene, Vector3 } from "three";
+import { Vector3 } from "three";
 import * as ai from "../scene/entry.mjs";
-import { createRoomRig } from "../rig/entry.ts";
+import { appearance, fixtureRig } from "./rig-fixture.mjs";
 import { rests } from "../rig/meal-set.mjs";
 
 const config = JSON.parse(readFileSync(new URL("../client/tuning.json", import.meta.url)));
 const dt = 1 / 30;
-
-// Same neutral bind layout as portable-pair, with two 118 mm arm segments.
-// Exercise the actual IK and prop transforms, not just the requested arm target.
-function diningRig() {
-  const joints = {};
-  const put = (name, x, y) => { joints[name] = { p: [x, y, 0], r: [0, 0, 0, 1] }; };
-  for (const [name, y] of Object.entries({ Hips: 0, Spine: .08, Chest: .16, Neck: .24, Head: .28 }))
-    put(name, 0, y);
-  for (const side of ["L", "R"]) {
-    const d = side === "L" ? 1 : -1;
-    put("Shoulder" + side, d * .035, .2);
-    put("UpperArm" + side, d * .06, .2);
-    put("LowerArm" + side, d * .178, .2);
-    put("Hand" + side, d * .296, .2);
-    put("UpperLeg" + side, d * .04, -.01);
-    put("LowerLeg" + side, d * .04, -.16);
-    put("Foot" + side, d * .04, -.3);
-  }
-  const partner = {
-    header: { actor: "fixture", bones: Object.keys(joints), joints },
-    parts: [{ geometry: new BufferGeometry(), material: new MeshBasicMaterial(), name: "fixture" }],
-  };
-  const stage = new Group(), room = new Group();
-  room.name = "HD0";
-  new Scene().add(room, stage);
-  return { stage, rig: createRoomRig(stage, Object.assign([], { partner })) };
-}
 
 for (const at of ["desk", "sofaWindow", "sofaInner"]) {
   test("live meal: take and return the visitor's own bowl within reach, resident at " + at, (t) => {
@@ -68,7 +41,7 @@ for (const at of ["desk", "sofaWindow", "sofaInner"]) {
     const dock = at === "sofaWindow" ? 1 : 0;
     assert.equal(s.places.roles[0].seat, "sofa");
     assert.equal(s.places.roles[0].slot, dock);
-    const { stage, rig } = diningRig();
+    const { stage, rig } = fixtureRig(appearance("fixture", .118));
     const wrist = dock ? "HandR" : "HandL";
     const position = name => stage.getObjectByName("HD0.meal." + name).getWorldPosition(new Vector3());
     let previous, gripGap, settled, final;

@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { encode,openPackage } from "../workbenches/room/ui/packages.mjs";
 import { ownerApi } from "../workbenches/room/ui/bridge.mjs";
+import { deliverTurn } from "../../ema/src/turn-delivery.ts";
 
 function room() {
   const json=new TextEncoder().encode(JSON.stringify({
@@ -34,10 +35,10 @@ test("no URLs, extra files, active adapters or unlisted geometry",async()=>{
   await assert.rejects(encode("avatar","ema.partner.v1","id",new Map([["model.bin",room().get("room.bin")]])));
 });
 test("appearance cannot select a recipient or grant room access",async()=>{
-  const calls=[];
+  const calls=[],turnId=crypto.randomUUID();
   const api=ownerApi("/api/projects/sample/room",async(url,init)=>{
     calls.push([url,init]);
-    return Response.json(init.method ? {success:true,reply:{role:"companion",speaker:"one",text:"test"}} :
+    return Response.json(init.method ? {version:1,turnId,state:"done",say:"test"} :
       {personas:[{id:"one",name:"First"},{id:"two",name:"Second"}]});
   });
   assert.equal(api.select(""),null);
@@ -45,23 +46,26 @@ test("appearance cannot select a recipient or grant room access",async()=>{
   assert.equal(calls.length,0);
   await api.list();
   assert.throws(()=>api.select("other"));
-  assert.deepEqual(await api.select("one").turn("test",undefined,{fake:"title"}),{say:"test"});
-  assert.equal(calls[1][0],"/api/plugins/@penguinharness/use-ema/persona/chat");
-  assert.deepEqual(JSON.parse(calls[1][1].body),{id:"one",projectId:"sample",message:"test"});
+  await assert.rejects(api.select("two").turn("test"),/编号/);
+  await assert.rejects(api.select("one",true).turn("test",undefined,{v:2}),/编号/);
+  assert.deepEqual(await api.select("one").turn("test",undefined,{fake:"title"},turnId),{say:"test"});
+  assert.equal(calls[1][0],"/api/plugins/@penguinharness/use-ema/persona/chat/receipt?stream=1");
+  assert.deepEqual(JSON.parse(calls[1][1].body),{id:"one",projectId:"sample",turnId,op:"send",message:"test"});
   assert.equal(calls.length,2);
-  await assert.rejects(api.select("two").turn("test"));
+  await assert.rejects(api.select("two").turn("test",undefined,undefined,crypto.randomUUID()),/未确认/);
 });
 test("a silent gesture completes without turning a legacy action into speech",async()=>{
-  const reply={role:"companion",speaker:"one",text:""}, motion={skill:"nod"};
+  const reply={version:1,state:"done",say:""}, motion={skill:"nod"};
   const api=ownerApi("/api/projects/sample/room",async(_,init)=>Response.json(
-    init.method ? {success:true,reply,motion} : {personas:[{id:"one",name:"First"}]}));
+    init.method ? {...reply,turnId:JSON.parse(init.body).turnId,motion} : {personas:[{id:"one",name:"First"}]}));
   await api.list();
   const visitor=api.select("one",true);
-  assert.deepEqual(await visitor.turn("点头吧",undefined,{v:2}),{say:"",motion});
+  const send=message=>visitor.turn(message,undefined,{v:2},crypto.randomUUID());
+  assert.deepEqual(await send("点头吧"),{say:"",motion});
   reply.action="点头";
-  assert.deepEqual(await visitor.turn("再来一次",undefined,{v:2}),{say:"",motion});
-  delete reply.text;
-  await assert.rejects(visitor.turn("还在吗？"),/无效回复/);
+  assert.deepEqual(await send("再来一次"),{say:"",motion});
+  delete reply.say;
+  await assert.rejects(send("还在吗？"),/无效回复/);
 });
 
 test("a shared scene receives one early choice on the original turn, before its silent receipt",async()=>{
@@ -118,12 +122,11 @@ test("room receipt identity and recovery never authorize a replay or text retry"
     response={...done,...bad};
     await assert.rejects(send(true,view));
   }
-  assert.equal(posts.length,6);
-  assert.ok(posts.every(url=>url.endsWith("/persona/chat/receipt?stream=1")));
   response={success:true,reply:{role:"companion",speaker:"one",text:"好"},motion};
-  assert.deepEqual(await send(false,view),{say:"好"});
-  assert.deepEqual(await send(true,undefined),{say:"好"});
-  assert.ok(posts.slice(6).every(url=>url.endsWith("/persona/chat")));
+  await assert.rejects(send(false,view));
+  await assert.rejects(send(true,undefined));
+  assert.equal(posts.length,8);
+  assert.ok(posts.every(url=>url.endsWith("/persona/chat/receipt?stream=1")));
 });
 
 test("a cut stream can recover only text for this selection and outstanding turn",async()=>{
@@ -152,4 +155,32 @@ test("a cut stream can recover only text for this selection and outstanding turn
   assert.equal((await actor.status(turnId)).reason,"unavailable");
   assert.deepEqual(frames,[{ok:true,id:turnId,motion}]);
   assert.deepEqual(calls,["send","status","status"]);
+});
+
+test("text-only Room turns keep their receipt without sharing a scene or resending",async()=>{
+  for (const [share,scene,state] of [[false,{v:2},"done"],[true,undefined,"done"],[false,undefined,"missing"]]) {
+    const turnId=crypto.randomUUID(), calls=[], motion={skill:"nod"};
+    const api=ownerApi("/api/projects/sample/room",async(url,init)=>{
+      if (!init.method) return Response.json({personas:[{id:"one"}]});
+      const body=JSON.parse(init.body);
+      calls.push(body);
+      if (body.op==="send") return new Response(JSON.stringify({ok:true,id:turnId,motion})+"\n",
+        {headers:{"Content-Type":"application/x-ndjson"}}); // Cut before the final record.
+      return Response.json({version:1,turnId,state,say:"",motion});
+    });
+    await api.list();
+    const actor=api.select("one",share), frames=[];
+    const result=await deliverTurn({id:turnId,words:"好",at:Date.now()},
+      ()=>actor.turn("好",undefined,scene,turnId,frame=>frames.push(frame)),{
+        status:id=>actor.status(id),sendText:()=>assert.fail("unexpected retry"),
+        available:()=>true,progress(){},async sleep(){},
+      });
+    assert.deepEqual(calls,[
+      {id:"one",projectId:"sample",turnId,op:"send",message:"好"},
+      {id:"one",projectId:"sample",turnId,op:"status"},
+    ]);
+    assert.deepEqual(frames,[]);
+    assert.deepEqual(result,state==="done" ? {ok:true,id:turnId,say:"",recovered:true,sceneChanged:true}
+      : {ok:false,reason:"uncertain"});
+  }
 });

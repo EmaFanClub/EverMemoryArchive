@@ -4,16 +4,13 @@
  * Mounts the exact `/world/qqbot/*` HTTP contract onto `SimpleEmaRouter` so agents run
  * real `ema world get/post` CLI calls with zero external QQ gateway traffic, while faithfully
  * reproducing:
- *  - Group `@` mentions vs `@`-free observer live-flow follow-up window (default 8 minutes)
- *  - Closing-cue window closure (preventing uninvited post-goodbye follow-ups)
+ *  - Group `@` mentions vs `@`-free follow-ups inside a real passive reply window
  *  - Outbound bubble recording (message, channel, voice/image metadata, timestamps)
  *  - Channel item history queries (`GET /world/qqbot/channels/:id/items`)
  */
 
 import { EmaWorld, type Disposable, type EmaAttachment, type EmaCtx, type EmaInput } from "../interfaces.js";
-
-const CLOSING_CUE_RE =
-  /(晚安|去睡了|睡啦|先去忙|去忙了|忙去了|回头聊|下次聊|拜拜|先撤了|先下了|我去吃饭|去洗澡)/i;
+import { SqliteWorldStore } from "../worlds/sqlite-store.js";
 
 export interface FakeQqBotOutboundMessage {
   id: string;
@@ -47,28 +44,22 @@ export interface FakeQqBotWorldOptions {
   defaultChannelId?: string;
   /** Default persona ID associated with this channel. */
   personaId?: string;
-  /** Live-flow `@`-free observer follow-up window duration in ms (default: 8 minutes). */
+  /** Optional shorter lifetime for tests; otherwise use the World store's default. */
   liveFlowWindowMs?: number;
   /** Optional bot display name recorded on outbound items. */
   botName?: string;
-}
-
-interface ChannelFlowWindow {
-  lastAtMs: number;
-  lastBotReplyMs: number;
-  closingCueSeen: boolean;
 }
 
 export class FakeQqBotWorld extends EmaWorld {
   private readonly nowFn: () => number;
   private readonly defaultChannelId: string;
   private readonly personaId: string;
-  private readonly liveFlowWindowMs: number;
+  private readonly liveFlowWindowMs?: number;
   private readonly botName: string;
   private readonly channels = new Set<string>();
   private readonly itemsByChannel = new Map<string, FakeQqBotChannelItem[]>();
   private readonly outbound: FakeQqBotOutboundMessage[] = [];
-  private readonly flowWindows = new Map<string, ChannelFlowWindow>();
+  private readonly windows = new SqliteWorldStore(":memory:", "qqbot");
   private seq = 0;
 
   constructor(options: FakeQqBotWorldOptions = {}) {
@@ -76,7 +67,7 @@ export class FakeQqBotWorld extends EmaWorld {
     this.nowFn = options.now ?? (() => Date.now());
     this.defaultChannelId = options.defaultChannelId ?? "qqbot:group:TEST_GROUP_001";
     this.personaId = options.personaId ?? "test-persona";
-    this.liveFlowWindowMs = Math.max(10_000, options.liveFlowWindowMs ?? 8 * 60_000);
+    this.liveFlowWindowMs = options.liveFlowWindowMs;
     this.botName = options.botName ?? "大肥鱼";
     this.channels.add(this.defaultChannelId);
   }
@@ -150,13 +141,16 @@ export class FakeQqBotWorld extends EmaWorld {
               : typeof body.reply_to_msg_id === "string"
                 ? body.reply_to_msg_id
                 : undefined;
-          const proactive = Boolean(body.proactive);
+          const proactive = body.proactive === true;
 
           if (!message && !voiceText) {
             return { ok: false, error: "message or voice is required" };
           }
 
           const atMs = this.nowFn();
+          if (!this.windows.consumeReplyWindow(channelId, atMs, replyToMsgId) && (!proactive || voiceText)) {
+            return { ok: false, error: "No active passive reply window" };
+          }
           const id = `fake_qq_out_${++this.seq}`;
           const rec: FakeQqBotOutboundMessage = {
             id,
@@ -183,11 +177,6 @@ export class FakeQqBotWorld extends EmaWorld {
             atIso: rec.atIso,
           });
 
-          const existingWin = this.flowWindows.get(channelId);
-          if (existingWin && !existingWin.closingCueSeen) {
-            existingWin.lastBotReplyMs = atMs;
-          }
-
           return {
             ok: true,
             messageId: id,
@@ -207,6 +196,7 @@ export class FakeQqBotWorld extends EmaWorld {
         for (let i = disposables.length - 1; i >= 0; i--) {
           disposables[i].dispose();
         }
+        this.windows.close();
       },
     };
   }
@@ -218,22 +208,14 @@ export class FakeQqBotWorld extends EmaWorld {
     this.itemsByChannel.set(item.channelId, arr);
   }
 
-  /**
-   * Returns whether a non-`@` group message on `channelId` would be forwarded into the agent
-   * under the exact 8-minute `@`-free live-flow observer window rule.
-   */
   isPassiveReplyWindowOpen(channelId = this.defaultChannelId, nowMs = this.nowFn()): boolean {
-    if (channelId.startsWith("qqbot:c2c:")) return true;
-    const win = this.flowWindows.get(channelId);
-    if (!win || win.closingCueSeen) return false;
-    const anchor = Math.max(win.lastAtMs, win.lastBotReplyMs);
-    return nowMs - anchor <= this.liveFlowWindowMs;
+    return !!this.windows.getActiveReplyWindow(channelId, nowMs);
   }
 
   /**
    * Injects an inbound group (or C2C) message and evaluates whether it is forwarded to the
    * companion agent (`forwarded: true`) or silently dropped (`forwarded: false`) when non-`@`
-   * outside the live-flow window.
+   * outside the passive reply window.
    */
   injectGroupMessage(params: {
     channelId?: string;
@@ -254,28 +236,9 @@ export class FakeQqBotWorld extends EmaWorld {
 
     this.channels.add(channelId);
 
-    const closing = CLOSING_CUE_RE.test(params.content || "");
-    let forwarded = false;
-    let observerFollowUp = false;
-
-    if (mentioned) {
-      forwarded = true;
-      observerFollowUp = false;
-      this.flowWindows.set(channelId, {
-        lastAtMs: nowMs,
-        lastBotReplyMs: this.flowWindows.get(channelId)?.lastBotReplyMs ?? 0,
-        closingCueSeen: closing,
-      });
-    } else if (this.isPassiveReplyWindowOpen(channelId, nowMs)) {
-      forwarded = true;
-      observerFollowUp = true;
-      const win = this.flowWindows.get(channelId)!;
-      if (closing) {
-        win.closingCueSeen = true;
-      } else {
-        win.lastAtMs = nowMs;
-      }
-    }
+    if (mentioned) this.windows.recordReplyWindow(channelId, id, this.liveFlowWindowMs, nowMs);
+    const observerFollowUp = !mentioned && this.isPassiveReplyWindowOpen(channelId, nowMs);
+    const forwarded = mentioned || observerFollowUp;
 
     this.appendChannelItem({
       id,

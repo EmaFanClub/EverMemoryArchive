@@ -5,10 +5,8 @@ import { describe, expect, it } from "vitest";
 import {
   DEFAULT_BUDGET_POLICY,
   EmaBudgetLedger,
-  EmaConversationFlowTracker,
   authorizeBudgetSpend,
   createInitialPersonalityTemplate,
-  formatFlowStateXml,
   renderCompanionAgentsMd,
   type EmaBudgetPolicyConfig,
 } from "../src/index.js";
@@ -260,51 +258,18 @@ describe("Dual-Track Budget Ledger, Gate & Bilibili Watch/Listen Senses", () => 
     expect(fullBlocked.allow).toBe(false);
     expect(fullBlocked.reason).toBe("leisure_full_audio_requires_approval");
 
+    // The same expiry boundary applies whether or not anyone checked the dashboard.
+    const ticket = (itemId: string) => ledger.createApprovalRequest({ ...req, itemId, nowMs: baseMs + 100_000 });
+    const stale = ticket("stale"), listed = ticket("listed"), decline = ticket("decline");
+    expect(ledger.resolveApproval(decline.id, "denied", decline.expiresAtMs - 1)?.status).toBe("denied");
+    expect(ledger.resolveApproval(stale.id, "approved", stale.expiresAtMs)).toBeNull();
+    expect(ledger.getSummary(policy, listed.expiresAtMs).pendingApprovals).toEqual([]);
+    expect(ledger.resolveApproval(listed.id, "approved", listed.expiresAtMs)).toBeNull();
+
     ledger.close();
   });
 
-  it("tracks AMBIENT -> WARMING_UP -> LIVE_FLOW -> COOLDOWN transitions without turning inferred topics into permanent profile rules", () => {
-    const tracker = new EmaConversationFlowTracker({ liveFlowWindowMs: 8 * 60_000 });
-    const t0 = Date.UTC(2026, 11, 9, 4, 0);
-
-    expect(tracker.getSnapshot("qqbot", "qqbot:group:G1", t0).mode).toBe("AMBIENT");
-
-    // 1. First user message -> WARMING_UP
-    const s1 = tracker.recordUserTurn({
-      world: "qqbot",
-      channelId: "qqbot:group:G1",
-      text: "刚听完那首鸟之诗",
-      nowMs: t0,
-    });
-    expect(s1.mode).toBe("WARMING_UP");
-    expect(s1.turnsInBurst).toBe(1);
-
-    // 2. Companion replies, user replies 20s later -> LIVE_FLOW with high engagement
-    tracker.recordCompanionTurn({ world: "qqbot", channelId: "qqbot:group:G1", nowMs: t0 + 5_000 });
-    const s2 = tracker.recordUserTurn({
-      world: "qqbot",
-      channelId: "qqbot:group:G1",
-      text: "对对22秒突然转电音超好听",
-      nowMs: t0 + 25_000,
-    });
-    expect(s2.mode).toBe("LIVE_FLOW");
-    expect(s2.lastUserReplyLatencySec).toBe(20);
-    expect(s2.engagement).toBe("high");
-    expect(formatFlowStateXml(s2)).toContain('mode="LIVE_FLOW"');
-
-    // 3. Explicit goodbye -> COOLDOWN (closing)
-    const s3 = tracker.recordUserTurn({
-      world: "qqbot",
-      channelId: "qqbot:group:G1",
-      text: "好啦先去忙了回头聊",
-      nowMs: t0 + 40_000,
-    });
-    expect(s3.mode).toBe("COOLDOWN");
-    expect(s3.engagement).toBe("closing");
-
-    // 4. After cooldown expires -> returns to AMBIENT
-    expect(tracker.getSnapshot("qqbot", "qqbot:group:G1", t0 + 35 * 60_000).mode).toBe("AMBIENT");
-
+  it("does not turn inferred topics into permanent profile rules", () => {
     const personality = createInitialPersonalityTemplate({ name: "Test" });
     const profile = { protagonistName: "Visitor" };
     const stale = {

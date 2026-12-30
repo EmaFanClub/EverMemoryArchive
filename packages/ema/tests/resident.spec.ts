@@ -58,7 +58,34 @@ it("guards the original cool-down and plant thresholds independent of ticks", ()
   house.validate(d, epoch + 1801);
 });
 
-it("keeps the visitor's cup separate, permits one timely top-up and records only delivered tea", () => {
+it("offers a refill for a cup that was drunk from, not an empty legacy slot or a new serving", () => {
+  const w = home();
+  expect(house.choices(w, epoch, false)).not.toContain("refill");
+  house.serve(w, epoch, "brew");
+  expect(house.choices(w, epoch, false)).not.toContain("refill");
+  const sip = epoch + 1;
+  house.serve(w, sip, "drink");
+  for (const elapsed of [1199, 1200, 8000]) {
+    const view = house.project(w, sip + elapsed, false);
+    expect(view.cups).toEqual([100, 0]);
+    expect(view.available).toContain("refill");
+    expect(view.visitor).not.toContain("refill");
+  }
+  const later = sip + 8000;
+  const job = house.begin(w, "refill", later, 90, false, {});
+  house.validate(w, later);
+  house.finish(w, job.end, false);
+  expect(house.cups(w)).toEqual([150, 0]);
+  expect(house.choices(w, job.end, false)).not.toContain("refill");
+  for (let i=1; i<=3; i++) house.serve(w, job.end + i, "drink");
+  expect(house.cups(w)).toEqual([0, 0]);
+  expect(house.choices(w, job.end + 4, false)).toContain("refill");
+  house.serve(w, job.end + 4, "brew");
+  expect(house.cups(w)).toEqual([150, 0]);
+  expect(house.choices(w, job.end + 4, false)).not.toContain("refill");
+});
+
+it("keeps the visitor's cup separate and records only delivered tea", () => {
   const dwelling = home();
   const serve = (n: number, id: string) => house.serve(dwelling, epoch + n, id);
   const begin = (n: number, id: string) => house.begin(dwelling, id, epoch + n, 90, false, {});
@@ -68,8 +95,6 @@ it("keeps the visitor's cup separate, permits one timely top-up and records only
   serve(1, "drink");
   expect(house.deltas(previous, dwelling, epoch + 500))
     .toEqual([{ fixture: "tea", field: "otherCupMl", before: 150, after: 100, consumable: true }]);
-  expect(house.choices(dwelling, epoch + 1200.99, false)).toContain("refill");
-  expect(house.choices(dwelling, epoch + 1201, false)).not.toContain("refill");
   expect(house.local("refill")).toBe(false);
   begin(2, "refill");
   expect(serve(4, "drink")).toBeNull();

@@ -1,53 +1,55 @@
 # 注意力：观察时机与前台优先级
 
-**注意力从角色能感知的变化中选出值得留心的事，安排何时观察。** 即使没有来信，角色也会按活动进度和空闲安排获得常规观察的机会。刚发生的变化如果等不到下一次常规观察，注意力可以提前安排一次短判断。两种观察和交谈都进入同一个 [Actor Session](actor.md)，由角色决定是否回应或行动。
+**怜看见你喝茶，可以继续读书。** Room [送来或撤回见闻](../../packages/ema/runtime/actor/service.mjs#L101)。[注意力](../../packages/ema/src/cognition/attention.ts#L16)根据[感知留下的变化和当下状态](../../packages/ema/runtime/actor/service.mjs#L502)决定何时观察，不必再查房间。观察和来信交给同一个[角色会话](actor.md)。答话、读书还是添茶，由怜自己选。
 
 ## 从感知到行动
 
-[感知](perception.md#现场与见证)提供角色见证的变化。注意力结合变化的有效期、角色的经历和当前活动，决定把哪些变化合在一轮里、是否需要提前观察。
+你在怜身旁倒茶，喝了一口。输入框里还留着草稿，这两次变化不会单独引起提前判断。你收起输入框，在她留意茶杯前又喝了一口。只要近旁共享没断，[感知](perception.md#现场与见证)留下的[三次水量变化可以一起看](../../packages/ema/runtime/tests/presence-ambient.check.mjs#L8)。
 
-你在怜身旁[调暗阅读灯，又拉开窗帘](../../packages/ema/runtime/tests/presence-ambient.check.mjs#L359)。两件事她都能看见。若她原本牵挂的只有这盏灯，注意力就只选中灯光变暗这件事，作为联想的线索。
+**常规观察先到，就一起看。** 如果还要读很久才到页末，值得留意的变化可以提前引起一次短判断。两者同时到，只做常规观察。短判断本身不改原来的阅读进度。若她真做了别的事，才按[新活动的进度](../../packages/ema/runtime/actor/service.mjs#L414)重新安排。
 
-等她观察过，你又把灯调亮。上一次的关联已经用过，常规观察仍能带上这次调亮，却不会单凭它再去查旧事。随后你先调暗、再关灯，两次独立操作又构成了一组值得留心的新变化。
+Room 的[实时感知](../../scripts/expression/room/client/room-watch.mjs#L7)显示暂存的物件和变化次数。短判断开始时，[只显示这一轮的变化](../../packages/ema/runtime/actor/service.mjs#L256)。判断还可能在前台排队，是否回应要看[原页的确认](perception.md#回应与呈现)。
 
 ## 常规观察与短判断
 
-| 感知保留的变化 | 注意力的安排 |
-| --- | --- |
-| 一次普通变化 | 不单独触发短判断。常规观察到来时仍有效，就随这一轮提交 |
-| 至少两次相互独立的普通变化 | 可以合成一次短判断。一次操作改变多个属性仍只算一次；角色选择先读到页末时，这类变化让路 |
-| 变化与仍有效的牵挂、经历或交付有关 | [一次也可以提前判断](../../packages/ema/runtime/tests/presence-association.check.mjs#L9)，包括阅读期间。关联必须指向同一物件；交付还要对应实际交给访客的那一份 |
+- **一次普通变化可以等。** 按[独立操作](../../packages/ema/src/cognition/world-attention.ts#L142)计数。一次做饭让两只盘子都有了菜，仍只算一次。普通变化至少要由[两次操作](../../packages/ema/runtime/tests/presence-ambient.check.mjs#L79)留下，才可能引起短判断。
+- **有直接关联，一口也可能值得想。** 怜给你续了茶，[这一杯的第一口](../../packages/ema/runtime/tests/presence-association.check.mjs#L56)才与她那次续茶直接相连，[隔了很久再喝](../../packages/ema/runtime/tests/presence-association.check.mjs#L89)也一样。你[私下喝过第一口](../../packages/ema/runtime/tests/presence-association.check.mjs#L158)，下次共享时再喝，只能算新的变化。物件也可能正好对应她[还在挂念的事](../../packages/ema/runtime/tests/presence-association.check.mjs#L180)或[近期的经历](../../packages/ema/runtime/tests/presence-association.check.mjs#L211)。
+- **有空就可以想。** 你收起输入框时，倒茶和喝茶已经算两次操作。近旁共享还在、前台空闲、额度也够，[这一刻就能开始](../../packages/ema/src/cognition/attention.ts#L30)，不必等你喝下一口。你又喝一口，也不会把判断往后推。
 
-注意力优先[合并观察](../../packages/ema/src/cognition/attention.ts#L16)。每次物件变化最多保留 45 秒。以上面的阅读灯为例，假设见证和关联持续有效，常规观察在第 44 秒到来，就合并处理；若在第 46 秒才到，就考虑提前安排短判断。等待期间有事实或关联过期，就用剩下的证据重新判断。
-
-短判断最早在最后一次变化的 2 秒后开始，且距上次常规观察开始、到访或呼唤至少 15 秒。两次短判断至少相隔 180 秒，滚动一小时最多 4 次。几条依据同时成立也只安排一轮。
-
-**提前观察也可能打断她。** 怜选择先读到页末，这时灯暗了，窗帘也拉开了。[注意力的离线对照](../../scripts/attention-bench.mjs#L20)回放同一段经历，比较是否尊重她的阅读选择，再单独改变哪些变化可以唤起旧事。[结果](../CONTINUOUS-MEMORY.md#L115)既记录追问时原话有没有进入上文，也记录有没有打断阅读、带入不相干的话。
+**任意连续一小时内最多接下 4 次物件短判断。** [Penguin 接受观察任务](../../packages/ema/src/cognition/llm-client.ts#L665)才算接单。按[接单时间](../../packages/ema/src/cognition/attention.ts#L29)滚动计算，合入常规观察不占次数。次数用完，等到有空位时再看[此刻仍能用的变化](../../packages/ema/runtime/tests/presence-ambient.check.mjs#L393)。这项上限管额外思考，不决定[共享持续多久](perception.md#时效与断线)。
 
 ## 前台优先级
 
-- **来信优先。** [明确交给角色的消息](world.md#事件与来信)直接排入前台。来信排队后，新的观察让路，正在进行的短判断中断。常规观察若尚未选择主动联系，[只撤下本轮的联系选项](../../packages/ema/runtime/actor/service.mjs#L421)，角色仍能做别的事。若已提交主动联系的草稿，只要还没交给平台，草稿就此失效。已经执行的动作不会撤销。
-- **在场与忙碌分开判断。** 访客正在输入时，仍在共享范围内的变化可以保留，但不会引发短判断。访客空闲后只考虑仍有效的变化。到访和当面呼唤另按在场和间隔条件处理。
-- **通知不抢占前台。** 获准感知的 QQ 通知只以条数随观察提交，[最多保留 45 秒](../../packages/ema/runtime/actor/attention.mjs#L24)。通知本身不触发判断。
+[新的来信](world.md#事件与来信)排入前台，[未开始的观察让路](../../packages/ema/runtime/actor/service.mjs#L545)。正在处理的来访、呼唤或短判断会被打断。常规观察还没选主动联系时，撤下联系选项后仍可继续。已交给住处的动作和已发出的消息不因此撤销。
+
+一轮观察可以同时带上来访、呼唤和物件变化。[调度时](../../packages/ema/src/cognition/attention.ts#L22)，已经到点的常规观察可以收下这些事；否则先看明确的呼唤，再看到访和物件变化。重复报告位置不是新到访。怜睡着时，画面更新也不会叫醒她。
+
+**物件短判断要你仍在近旁共享，而且不忙。** 不要求你同时愿意听她说话。你在打字时，变化仍可随常规观察交给她。你若[走远、结束共享或断线](../../packages/ema/runtime/tests/presence-ambient.check.mjs#L134)，待处理的这批变化就清掉。
+
+[QQ 通知](../../packages/use-ema/src/services/inbox-receipts.ts#L78)只随观察带上仍获准的条数，不单独引起思考，也不等于给她的来信。
 
 ## 提交与消费
 
-[提交前](../../packages/ema/runtime/actor/attention.mjs#L90)，注意力复核本次观察所需的在场记录、见证、时效和通知授权。**执行端接收任务时，才把本次实际提交的变化与通知标为已用。** 即使角色没有说话、没有选择动作，已见过的事实也不会因此再次提交。
+**[接单](actor.md#前台回合的状态机)时，角色才划去[这轮提交的变化和通知](../../packages/ema/runtime/actor/service.mjs#L302)。** 即使随后沉默或被打断，也不重复提交。等候接单时你又喝完了剩下的茶，这一轮只算到「还剩 50 毫升」，[最后一口和刚到的新通知](../../packages/ema/runtime/tests/presence-ambient.check.mjs#L161)留给下一轮。
 
-**观察接单时，选中的变化才用于联想。** [微做梦](memory.md#微做梦)拿到的是变化本身，不附带角色的私语。[有关联时只取匹配的变化](../../packages/ema/runtime/actor/association.mjs#L44)，如「阅读灯：亮度 2→1」。普通变化成组时取这一组，哪怕它们并入了常规观察。只有通知条数、同一现场的重复上报或一次无关联的普通变化时，不会为此发起联想。
+[提交前](../../packages/use-ema/src/services/actor-runner.ts#L288)要[复核现场和通知授权](../../packages/ema/runtime/tests/presence-ambient.check.mjs#L189)，并预留预算。没接单不占次数。一次短判断没交出去，[不能反复用同一批变化重试](../../packages/ema/runtime/tests/presence-ambient.check.mjs#L277)。有新变化或轮到常规观察时，按当时的事实重新判断。
 
-如果预算不足或提交前中断，仍有效的事实不会被清空。未提交的短判断不会[对同一批变化立即重试](../../packages/ema/runtime/tests/presence-ambient.check.mjs#L155)；有新变化时可以重新评估，常规观察也可以带上尚未过期的事实。
+接单后，变化还可以成为[联想线索](../../packages/ema/runtime/actor/association.mjs#L21)。灯和窗帘都变了，怜只挂念那盏灯，就只取灯光作为线索。没有直接关联时，普通变化成组才一起取，即使并入常规观察也一样。[本地检索](memory.md#本地检索与持续联想)或[模型选取](memory.md#微做梦)拿到的变化线索不含通知和私语。[不启用额外记忆](memory.md#替换角色记忆)仍能观察。
 
 ## 观察范围与联系权限
 
-**同一次观察包含眼前的事实和可选的动作。** 例如，访客刚调亮了阅读灯，角色也恰好可以用手机。她能在[同一轮常规观察](../../packages/ema/runtime/tests/presence-association.check.mjs#L44)中注意到灯光变化，并决定继续读书、回应来访者，或联系已授权的群。手机可用只会[增加一个发言目标](../../packages/ema/runtime/tests/presence-ambient.check.mjs#L100)，不改变她能看到的现场和通知。
+**当面说话和做动作，各看[原页给的许可](perception.md#交谈与原位动作)。** 注意到你喝茶，不代表可以叫住你。你叫她一声，也不会让她多出碰你的权限。
 
-只有[常规观察](../../packages/ema/runtime/actor/service.mjs#L241)会列出主动联系选项。角色若选择「用手机在 QQ 群里说话」并写下消息，就会产生一份[待核验的草稿](world.md#qq-来信与主动联系)。她也可以在同一轮向来访者说「我先发一条消息」。[房间只显示当面说的那句](../../packages/ema/runtime/tests/delivery.check.mjs#L183)，群聊的正文留给群友。
+**来访、呼唤和物件变化使她有机会想一想，不替她选行动。** 无论为什么开始观察，她都能[查看住处和选择动作](../../packages/ema/runtime/actor/service.mjs#L341)。她正读书，你调暗了灯，她可以继续读，也可以另做打算。你喝了一口，[这杯茶还没续满](../../packages/ema/tests/resident.spec.ts#L61)，过一阵她仍有机会给你续上。她若决定续茶，也得等[住处确认完成](../../packages/ema/runtime/tests/presence-ambient.check.mjs#L110)，杯里的水量才会增加。
+
+只有[常规观察](../../packages/ema/runtime/actor/service.mjs#L324)可以主动联系群友。手机可用只会[增加发言目标](../../packages/ema/runtime/tests/presence-ambient.check.mjs#L296)，不会让她看到更多现场。`post` 提交的是[待核验的草稿](world.md#qq-来信与主动联系)。当面的话只发回原页，不是给群友的消息。
 
 ## 调度与恢复
 
-[宿主](boot.md#进程关系图)为每个托管角色安排[下一次观察](../../packages/ema/runtime/actor/service.mjs#L393)。世界推进动作并送回完成或阅读进度，宿主据此调整常规定时。关闭房间页面不会暂停角色，也无需页面刷新来推动观察。
+**关掉 Room 与[暂停角色](resources.md#运行中断与恢复)不同。** 没人看着时，仍会安排常规观察。`penguin ema setup actor <id>` 的 `nextAt` 显示常规观察时间，[空闲时默认间隔 120–240 分钟](../../packages/ema/src/cognition/attention.ts#L48)。
 
-`penguin ema setup actor <id>` 显示的 `nextAt` 是常规定时。短判断可以提前发生，排队中的来信或尚未完成的活动可以推迟常规观察。这个时间不预告发信。
+计时活动和阅读按[实际进度](../../packages/ema/src/cognition/attention.ts#L54)安排。[读到页末](../../packages/ema/runtime/actor/service.mjs#L158)可以把常规观察提前，但最早也要等到[这页翻开满 60 秒](../../packages/ema/runtime/tests/reader-resume.check.mjs#L172)。已经按[调灯的进度](../../packages/ema/runtime/tests/memory-receipts.check.mjs#L31)排好时间，就不会因为答复超时再推迟。
 
-常规观察遇到临时故障，宿主从 5 分钟起[逐次延长重试间隔](../../packages/ema/src/cognition/attention.ts#L52)，最长 6 小时。额度不足则等待额度更新。若重启时上一次常规任务仍标为进行中，宿主至少等 5 分钟，并保留原先更晚的安排，不重放旧任务。
+**重启后不重放现场。** 仍按[已保存的接单时间](storage.md#世界与适配器)计算短判断次数。如果重启打断了[上一次常规观察](../../packages/ema/src/cognition/attention.ts#L38)，至少等 5 分钟再做常规观察，保留原先更晚的安排。
+
+常规观察遇到临时故障，还没来得及安排下一次，就从 5 分钟起[逐次延长重试间隔](../../packages/ema/src/cognition/attention.ts#L66)，最长 6 小时。等重试时，到访不会让她提前判断。指定的[临时故障](../../packages/ema/src/worlds/hd0-view.ts#L4)下，仍可单独考虑主动呼唤；[额度不足](../../packages/ema/runtime/tests/presence-ambient.check.mjs#L323)时，呼唤不能绕过预算。

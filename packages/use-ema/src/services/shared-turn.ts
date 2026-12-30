@@ -1,29 +1,12 @@
-import type { Actors } from "./actor-host.js";
 import { basename } from "node:path";
-import { routePosts } from "./inbox-receipts.js";
 import {
- actorBinding, sharedHint, sharedWorldTurn,
- type SharedRoute, type EmaGlobalConfig, type EmaInput, type WorldPost,
+  actorBinding, contactFor, contactInputs, sharedAccess, escapeXml, privateOrigin, sharedHint, sharedPrivateTurn, sharedWorldTurn,
+  type ActorBinding, type EmaGlobalConfig, type EmaInput, type SharedRecall,
 } from "@prism-shadow/EverMemoryArchive";
+import type { Actors } from "./actor-host.js";
+import type { PersonaChatSession } from "./chat-session.js";
+export { contactFor };
 
-/** Identity projection only. No QQ client or message store: use the existing
- * World's authenticated inbound batch and its ACK-only outbound projection. */
-export function contactFor(world:string,channel:string,persona:string,config?:EmaGlobalConfig):SharedRoute|undefined{
- const pin=config?.activities?.personas[persona];
- if(!pin||pin.world!==world||pin.channelId!==channel||pin.allowRouteDrift!==false||
-    config?.world?.bindings?.[world]!==persona)return;
- if(world!=="qqbot")return;
- const q=config.world.qqbot;
- const g=q?.observerGroups,links=q?.observerGroupMap;
- if(!q?.appId||q.defaultPersona!==persona||!channel.startsWith("qqbot:group:")||
-   !g||g.length!==1||!g[0]||!links||Object.keys(links).length!==1||
-   String(links[channel]??links[channel.slice(12)])!==String(g[0]))return;
- const people=Object.entries(q.observerUserMap??{}).filter(([,id])=>String(id)!==String(q.observerBotUserId));
- if(people.length!==1)return;
- const [open,observer]=people[0]!;
- if(!open||!observer||open.startsWith("obs:")||open.startsWith("bot:"))return;
- return {world,channel,account:JSON.stringify([String(q.appId),String(g[0])]),people:[open,"obs:"+observer]};
-}
 // A provisioned actor never falls through to another installation's grant.
 export function boundActor(dir:string,project:string,actors?:Actors) {
  const id=basename(dir);
@@ -31,22 +14,57 @@ export function boundActor(dir:string,project:string,actors?:Actors) {
  const root=actors.space(id);
  return root ? actorBinding(dir,project,"studio:chat",root) : undefined;
 }
-export function encounter(dir:string,project:string,persona:string,config:EmaGlobalConfig|undefined,
- world:string,channel:string,at:number,batch:readonly EmaInput[]=[],preview=false,actors?:Actors){
- const none={hint:"",choices:[] as const,finish:(_posts:readonly WorldPost[])=>{}};
- if(preview)return none;
- try{
-  const route=contactFor(world,channel,persona,config);
-  if(!route||batch.some(item=>item.world!==world||item.partId!==channel||!item.id||
-     (item.metadata?.targetPersona!==undefined&&item.metadata?.targetPersona!==persona)))return none;
-  const binding=boundActor(dir,project,actors);
-  if(!binding||binding.persona!==persona)return none;
-  const inputs=batch.map(m=>({id:m.id,at:m.timestamp,sender:m.sender.id,content:m.content}));
-  const window=sharedWorldTurn(binding,route,{at,inputs});
-  if(!window)return none;
-  return {hint:sharedHint(window,"world",inputs.length>0),choices:window.choices,finish(posts:readonly WorldPost[]){
-    const posted = routePosts(posts, world, channel).some(p => p.text.trim());
-    window.finish(posted,Date.now());
-  }};
- }catch{return none;}
+
+const message = (m: EmaInput) => ({ id: m.id, at: m.timestamp, sender: m.sender.id, content: m.content });
+
+type Local = {
+  at: number; input: EmaInput; chat: PersonaChatSession; scene?: string;
+  binding?: ActorBinding; visible?: readonly SharedRecall[];
+};
+
+function local({ at, input, chat, scene, binding, visible }: Local) {
+  if (!privateOrigin(input.world, input.partId) || input.sender.id !== "player" ||
+      input.metadata?.targetPersona !== chat.personaId) return;
+  const turn = binding?.persona === chat.personaId && visible?.length
+    ? sharedPrivateTurn(binding, { at, inputs: [message(input)], visible }) : undefined;
+  let hint = sharedHint(turn, "private");
+  // The last receipt on this exact conversation is not a fresh physical observation.
+  if (scene) for (let i = chat.messages.length - 1; i >= 0; i--) {
+    const row = chat.messages[i];
+    if (row.world !== input.world || row.channel !== input.partId) continue;
+    const receipt = row.role === "companion" && row.speaker === chat.personaId && row.worldReceipt;
+    if (receipt && receipt.world === scene) {
+      const stage = receipt.stage === "started" ? "开始了，不代表完成" : receipt.stage === "completed" ? "完成" :
+        receipt.stage === "cancelled" ? "已中断" : receipt.stage === "rejected" ? "未执行" : "未确认";
+      hint = "\n上次" + escapeXml(receipt.label || "行动") + "的回执：" + stage + "。以本轮状态为准，不自动重做。" + hint;
+    }
+    break;
+  }
+  return { hint, worlds: { invitation: turn?.invitation }, finish: (spoken: boolean) => turn?.finish(spoken, Date.now()) };
 }
+
+// Identity and the current batch are available without a memory implementation.
+export function contactTurn(dir: string, project: string, persona: string, config: EmaGlobalConfig | undefined,
+  world: string, channel: string, at: number, batch: readonly EmaInput[] = [], preview = false, actors?: Actors) {
+  const eligible = !preview && basename(dir) === persona && batch.every(m =>
+    m.world === world && m.partId === channel && m.id &&
+    (m.metadata?.targetPersona === undefined || m.metadata.targetPersona === persona));
+  const current = { at, eligible };
+  if (eligible) try {
+    const route = contactFor(world, channel, persona, config);
+    const binding = route && boundActor(dir, project, actors);
+    if (route && binding?.persona === persona) {
+      const contact = sharedAccess(binding, route, at), inputs = batch.map(message);
+      if (contact && contactInputs(route, contact, inputs)) return { ...current, peer: { binding, route, contact, inputs } };
+    }
+  } catch { /* A missing or revoked pairing must not prevent ordinary conversation. */ }
+  return { ...current, peer: undefined };
+}
+
+function remote({ at, peer }: ReturnType<typeof contactTurn>) {
+  const turn = peer && sharedWorldTurn(peer.binding, peer.route, { at, inputs:peer.inputs, contact:peer.contact });
+  return { hint: sharedHint(turn, "world", !!peer?.inputs.length), worlds: { invitation: turn?.invitation },
+    finish: (spoken: boolean) => turn?.finish(spoken, Date.now()) };
+}
+
+export const encounter = { local, remote };

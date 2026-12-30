@@ -1,66 +1,99 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {randomUUID} from "node:crypto";
-import {outcomeBroker} from "../server/outcomes.mjs";
-import {signalPacket} from "../server/contact.mjs";
-import {readLongReview,readTrajectory} from "../server/trajectory.mjs";
-import {outcomeHint,reviewHints} from "../client/trajectory.mjs";
+import {withRoom} from "../../../../packages/ema/runtime/tests/presence-fixture.mjs";
+import {archive} from "../../../../packages/ema/runtime/actor/review-store.mjs";
+import * as ai from "../scene/entry.mjs";
+import {pairedActor} from "./paired-fixture.mjs";
+import {paint,tick,until} from "./room-fixture.mjs";
+import {readLongReview} from "../server/trajectory.mjs";
+import {outcomeHint} from "../client/trajectory.mjs";
 
-test("only a one-shot, owner-bound resident action can supply an outcome",async()=>{
-  const out=[],client=randomUUID(),id=randomUUID(),source="studio";
-  let ms=1800000000000;
-  const broker=outcomeBroker(null,{bridge:{outcome:x=>out.push(x),close(){}},now:()=>ms});
-  const x={client,source,id,status:"cancelled"};
-  assert.equal(signalPacket(client,{op:"outcome",revision:1,action:"hug",status:"completed"}),null);
-  assert(!broker.receive(x));
-  broker.remember(client,source,id,"hug");
-  for(const bad of [{status:"started"},{action:"nod"},{source:"resident"},{words:"private"},
-      {client:randomUUID()},{id:randomUUID()},{source:"rehearsal"},
-      {detail:{phase:"prepare",cause:"secret"}},{detail:{phase:"prepare",text:"private"}},
-      {status:"completed",detail:{phase:"prepare"}}])assert(!broker.receive({...x,...bad}));
-  const detail={phase:"prepare",cause:"withdrawn"};
-  assert(broker.receive({...x,detail}));
-  broker.remember(client,source,id,"nod");
-  assert(!broker.receive({...x,status:"completed"}));
-  broker.remember(client,source,id,"hug");
-  broker.remember(client,"resident",19,"pat",false);
-  assert(broker.receive({client,source:"resident",id:19,status:"completed"}));
-  const kitchen=randomUUID();
-  broker.remember(client,source,kitchen,"cook");
-  assert(!broker.receive({...x,id:kitchen}));
-  broker.remember(client,"resident",23,"nod",false);
-  ms+=520000;
-  assert(!broker.receive({...x,source:"resident",id:23}));
-  await broker.drain();broker.close();
-  assert.deepEqual(out,[{op:"outcome",action:"hug",status:"cancelled",at:1800000000,detail},
-                        {op:"outcome",action:"pat",status:"completed",at:1800000000}]);
-});
-test("Inspector reports offered vs acknowledged, suppresses private text and unknown data",()=>{
-  const review={events:[{source:"room",action:"hug",status:"cancelled",turn:null,at:1800000000,used:true,
-      location:"never"}],feeling:true,wish:true,prior:2,effect:"offered",wishes:[2],text:"never"};
-  const batch={v:1,more:false,rows:[{id:4,start:1800000001,end:1800000002,due:1800000001,next:1800000102,
-    status:"ok",step:"done",trigger:"timer",before:{at:"desk",hand:null,revision:1,page:null,activity:"reading"},
-    sense:null,after:null,plan:null,recall:[],reason:null,review}]};
-  const filtered=readTrajectory(batch);
-  assert(filtered&&!JSON.stringify(filtered).includes("never"));
-  const hints=reviewHints(filtered.rows[0].review).join(" ");
-  assert.match(hints,/拥抱：中断/);assert.match(hints,/已提供，未确认回应/);
-  assert.doesNotMatch(hints,/已完成/);
-  assert.match(reviewHints({...review,effect:"echo"}).join(" "),/又想起/);
-  review.events[0].action="arbitrary";
-  assert.equal(readTrajectory(batch),null);
+const at=1800000000,detail={phase:"prepare",cause:"withdrawn"};
+function reviewed(run) {
+  return withRoom(r=>run(r,()=>archive(r.l.home,r.now).receipts??[]));
+}
+
+async function choose(t,r,skill,reportOutcomes=true){
+  const p=await pairedActor(t,r,{objects:true,affection:true,reportOutcomes});
+  const s=ai.initial();
+  ai.liveStage(s);
+  ai.setAffection(s,true);
+  ai.setWorldObjects(s,true);
+  assert(ai.mergeHome(s,p.read(),ai.residentPose));
+  tick(s,45);
+  ai.commitVisitor(s,"可以吗？");
+  const turn=ai.offerTurn(s);
+  const reply=await p.chat(turn.view,async()=>({say:"嗯。",motion:{skill}}));
+  assert.equal(reply.motion?.skill,skill);
+  return {p,s,turn,reply};
+}
+
+function review(data){
+  const report=readLongReview({v:1,days:30,at,...data},7,at);
+  assert.doesNotMatch(JSON.stringify(report),/secret/);
+  return report;
+}
+
+for(const expected of ["failed","cancelled"]){
+  test("a Studio hug reaches review only when it ends: "+expected,t=>reviewed(async(r,receipts)=>{
+    t.mock.method(Date,"now",()=>(r.now-3600)*1000);
+    const {p,s,turn,reply}=await choose(t,r,"hug");
+    let reported;
+    turn.trace.onEnd=(status,detail)=>{
+      reported=p.send({type:"result",turn:reply.id,status,detail});
+    };
+    assert(ai.answerTurn(s,turn,reply.motion,reply.id));
+    assert.deepEqual(receipts(),[]);
+    until(s,()=>s.house.affection?.contact);
+    assert.deepEqual(receipts(),[]);
+    if(expected==="cancelled"){
+      assert.equal(paint(s).touch,s.house.affection);
+      ai.commitVisitor(s,"停");
+    }
+    until(s,()=>!s.house.affection);
+    await reported;
+    const result=receipts();
+    assert.deepEqual(result.map(({action,status,at})=>[action,status,at]),[["hug",expected,r.now]]);
+    await p.send({type:"result",turn:reply.id,status:"completed"});
+    assert.deepEqual(receipts(),result);
+  }));
+}
+
+test("recording disabled, a persistent World action and another connection never grant a Studio receipt",t=>reviewed(async(r,receipts)=>{
+  const hidden=await choose(t,r,"nod",false);
+  await hidden.p.send({type:"result",turn:hidden.reply.id,status:"completed"});
+  await hidden.p.disconnect();
+  const kitchen=await choose(t,r,"cook");
+  await kitchen.p.send({type:"result",turn:kitchen.reply.id,status:"completed"});
+  await kitchen.p.disconnect();
+  const previous=await choose(t,r,"pat");
+  const current=await previous.p.replace();
+  await current.send({type:"result",turn:previous.reply.id,status:"completed"});
+  assert.deepEqual(receipts(),[]);
+  const reply=await current.chat(ai.offerTurn(previous.s).view,async()=>({say:"嗯。",motion:{skill:"tilt"}}));
+  await current.send({type:"result",turn:reply.id,status:"completed"});
+  assert.deepEqual(receipts().map(x=>x.action),["tilt"]);
+}));
+
+test("paired Room still reads earlier topic labels without displaying private text",()=>{
+  const topic="音乐欣赏";
+  const report=review({
+    rows:[{turn:1,at:at-86400,action:"music",result:"completed"}],
+    studio:[{turn:200,at}],observations:[
+      {turn:1,topic,body:"secret"},{turn:200,topic,os:"secret"},{turn:201,topic}
+    ]});
+  assert.deepEqual(report.interests.map(t=>[t.label,t.days,t.count]),[[topic,2,2]]);
+  assert.deepEqual(report.interests[0].examples.map(e=>e.world),["studio","hd0"]);
 });
 
 test("long review separates a display receipt, a cancelled plan, and a later unrelated choice",()=>{
-  const at=1800000000,detail={phase:"prepare",cause:"withdrawn"};
-  const batch={v:1,days:30,at,rows:[{turn:2,at,action:"rest",result:"applied",
+  const data=review({rows:[{turn:2,at,action:"rest",result:"applied",
     course:{change:"attempt",ref:3,source:1,channel:"voice",delivery:"displayed",theme:"secret"}}],
     encounters:[{turn:1,at:at-10,course:{change:"formed",ref:3,source:1}}],
     receipts:[{at:at-1,action:"hug",status:"cancelled",detail,text:"secret"},
-      {at:at+2,action:"hug",status:"completed"},{at:at-1,action:"secret",status:"failed"}]};
-  const data=readLongReview(batch,7,at);
+      {at,action:"attention",status:"completed"},{at,action:"rest",status:"completed"},
+      {at:at+2,action:"hug",status:"completed"},{at:at-1,action:"secret",status:"failed"}]});
   assert.equal(data.intentions[0].steps.at(-1).result,"displayed");
   assert.equal(data.receipts.length,1);
   assert.match(outcomeHint(data.receipts[0]),/准备阶段.*主动撤回/);
-  assert.ok(!JSON.stringify(data).includes("secret"));
 });

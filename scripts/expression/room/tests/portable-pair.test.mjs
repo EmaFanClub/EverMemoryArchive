@@ -1,8 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { Group, BufferGeometry, MeshBasicMaterial, Scene, PerspectiveCamera, Bone } from "three";
+import { PerspectiveCamera, Bone } from "three";
 import { protectActors } from "../client/camera.mjs";
-import { createRoomRig } from "../rig/entry.ts";
+import { appearance, fixtureRig } from "./rig-fixture.mjs";
 
 test("an orbit foreground cut must not slice either visible head or move the camera",()=>{
   const cam=new PerspectiveCamera(49,1.4,2.3,100);
@@ -20,34 +20,8 @@ test("an orbit foreground cut must not slice either visible head or move the cam
   assert.deepEqual(cam.quaternion.toArray(),[0,0,0,1]);
 });
 
-// A synthetic bind pose, no private model or artist exports in this test.
-function appearance(actor,span=0.1) {
-  const joints={};
-  function put(key,x,y) { joints[key]={p:[x,y,0],r:[0,0,0,1]}; }
-  put("Hips",0,0);
-  put("Spine",0,.08);
-  put("Chest",0,.16);
-  put("Neck",0,.24);
-  put("Head",0,.28);
-  for (const side of ["L","R"]) {
-    const sign=side==="L"?1:-1;
-    put("Shoulder"+side,sign*.035,.2);
-    put("UpperArm"+side,sign*.06,.2);
-    put("LowerArm"+side,sign*(.06+span),.2);
-    put("Hand"+side,sign*(.06+2*span),.2);
-    put("UpperLeg"+side,sign*.04,-.01);
-    put("LowerLeg"+side,sign*.04,-.16);
-    put("Foot"+side,sign*.04,-.3);
-  }
-  return {
-    header:{actor,bones:Object.keys(joints),joints},
-    parts:[{geometry:new BufferGeometry(),material:new MeshBasicMaterial(),name:"demo"}],
-  };
-}
 function render(partner,player) {
-  const stage=new Group();
-  new Scene().add(stage);
-  return createRoomRig(stage,Object.assign([],{partner,player}));
+  return fixtureRig(partner,player).rig;
 }
 
 test("no player selected: share geometry, not visibility, pose or skinning",()=>{

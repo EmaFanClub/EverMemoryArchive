@@ -1,266 +1,157 @@
 import type { CompanionCognitiveState } from "../cognition/types.js";
 import { countColdArchiveScenes } from "../compaction/archive-store.js";
-import {
-  measureMemoryIndexBytes,
-  type CompressionDreamD1Result,
-  type MicroDreamD0Result,
-} from "./micro-dream-types.js";
 import type { EmaMicroDreamEngine } from "./micro-dream.js";
+import {
+  DEFAULT_D1_MAX_INDEX_BYTES, DEFAULT_D1_TARGET_INDEX_BYTES, measureMemoryIndexBytes,
+  type CompressionDreamD1Result, type EmaMicroDreamConfig, type MicroDreamD0Result,
+} from "./micro-dream-types.js";
 
-// ---------------------------------------------------------------------------
-// Per-Persona Non-Blocking Micro-Dream Coordinator
-// ---------------------------------------------------------------------------
-
+type D0 = MicroDreamD0Result;
+type D1 = CompressionDreamD1Result;
+const compression = (result: D0 | D1) => "status" in result ? result.d1Result : result;
 export interface MicroDreamCoordinatorOptions {
   engine: EmaMicroDreamEngine;
   state: CompanionCognitiveState;
-  /** Idle quiet window before flushing deferred AGENTS.md sync (default: 5 min). */
   idleFlushMs?: number;
-  onD0?: (res: MicroDreamD0Result) => void;
-  onD1?: (res: CompressionDreamD1Result) => void;
+  onD0?: (result: D0) => void;
+  onD1?: (result: D1) => void;
 }
 
-export interface MicroDreamCoordinatorStatus {
-  agentId: string;
-  routeSessionId: string | null;
-  running: boolean;
-  pendingD0: boolean;
-  indexBytes: number;
-  maxIndexBytes: number;
-  targetIndexBytes: number;
-  activeL0Count: number;
-  l1Count: number;
-  archiveSceneCount: number;
-  stateRevision: number;
-  syncedRevision: number;
-  agentsSyncPending: boolean;
-  d0Runs: number;
-  d1Runs: number;
-  selectorId: string;
-  teacherId: string;
-  lastD0: {
-    at: string;
-    status: MicroDreamD0Result["status"];
-    archivedTurnsCount: number;
-    indexBytesAfter: number;
-    d1Triggered: boolean;
-  } | null;
-  lastD1: {
-    at: string;
-    bytesBefore: number;
-    bytesAfter: number;
-    attemptsRun: number;
-    accepted: boolean;
-    rejectReason?: string;
-    bestForgottenCount: number;
-    bestAvgScore: number;
-  } | null;
+const counters = () => ({
+  routeSessionId: null as string | null, running: false, stateRevision: 0, syncedRevision: 0,
+  d0Runs: 0, d1Runs: 0,
+  lastD0: null as null | {at: string} & Pick<D0, "status" | "archivedTurnsCount" | "indexBytesAfter" | "d1Triggered">,
+  lastD1: null as null | {at: string} & Pick<D1, "bytesBefore" | "bytesAfter" | "attemptsRun" |
+    "accepted" | "rejectReason" | "bestForgottenCount" | "bestAvgScore">,
+});
+
+// A status read needs neither the coordinator, a token nor a writable archive.
+export function inspectMicroDream(
+  config: Pick<EmaMicroDreamConfig, "companionAgentId" | "archiveDbPath" | "maxIndexBytes" | "targetIndexBytes">,
+  {memoryIndex = [], l1MemoryIndex = []}: Partial<Pick<CompanionCognitiveState, "memoryIndex" | "l1MemoryIndex">> = {},
+) {
+  return {
+    ...counters(), agentId: config.companionAgentId, pendingD0: false, agentsSyncPending: false,
+    selectorId: "random-trajectory-selector", teacherId: "blind-reader-fact-teacher",
+    maxIndexBytes: config.maxIndexBytes ?? DEFAULT_D1_MAX_INDEX_BYTES,
+    targetIndexBytes: config.targetIndexBytes ?? DEFAULT_D1_TARGET_INDEX_BYTES,
+    indexBytes: measureMemoryIndexBytes(memoryIndex, l1MemoryIndex),
+    activeL0Count: memoryIndex.filter(m => !m?.rolledUpIntoEpochId).length, l1Count: l1MemoryIndex.length,
+    archiveSceneCount: countColdArchiveScenes(config.archiveDbPath),
+  };
 }
+export type MicroDreamCoordinatorStatus = ReturnType<typeof inspectMicroDream>;
 
 export class EmaMicroDreamCoordinator {
-  private readonly engine: EmaMicroDreamEngine;
-  private readonly state: CompanionCognitiveState;
-  private readonly idleFlushMs: number;
-  private readonly onD0?: (res: MicroDreamD0Result) => void;
-  private readonly onD1?: (res: CompressionDreamD1Result) => void;
+  private readonly options: MicroDreamCoordinatorOptions;
+  private readonly stats = counters();
+  private tail: Promise<unknown> = Promise.resolve();
+  private pending?: {id: string; batches: number};
+  private generation = 0;
+  private timer?: ReturnType<typeof setTimeout>;
 
-  private chain: Promise<unknown> = Promise.resolve();
-  private running = false;
-  private pendingD0?: { sessionId: string; batches: number };
-  private disposed = false;
-  private routeSessionId: string | null = null;
-  private activityGeneration = 0;
-  private stateRevision = 0;
-  private syncedRevision = 0;
-  private idleTimer: ReturnType<typeof setTimeout> | null = null;
-
-  private d0Runs = 0;
-  private d1Runs = 0;
-  private lastD0: MicroDreamCoordinatorStatus["lastD0"] = null;
-  private lastD1: MicroDreamCoordinatorStatus["lastD1"] = null;
-
-  constructor(options: MicroDreamCoordinatorOptions) {
-    this.engine = options.engine;
-    this.state = options.state;
-    this.idleFlushMs = options.idleFlushMs ?? 5 * 60_000;
-    this.onD0 = options.onD0;
-    this.onD1 = options.onD1;
-  }
-
-  private get agentsSyncPending() {
-    return this.engine.autoSync && this.stateRevision > this.syncedRevision;
-  }
-
-  private scheduleIdleFlush(): void {
-    if (this.disposed || !this.agentsSyncPending) return;
-    if (this.idleTimer) clearTimeout(this.idleTimer);
-    const scheduledGen = this.activityGeneration;
-    this.idleTimer = setTimeout(() => {
-      this.idleTimer = null;
-      this.flushOnIdle(scheduledGen).catch((err) => {
-        console.error(`[EMA MicroDream] Idle flush error:`, err);
-      });
-    }, this.idleFlushMs);
-    this.idleTimer.unref?.();
-  }
-
-  /** Batch adjacent messages at the source, not by session ID: the same
-   * Actor may have heard from several audiences while D0 was busy. */
-  notifyBatchProcessed(sessionId: string): void {
-    if (this.disposed || !sessionId) return;
-    this.activityGeneration++;
-    this.routeSessionId = sessionId;
-    this.scheduleIdleFlush();
-    if (this.pendingD0?.sessionId === sessionId) {
-      this.pendingD0.batches++;
-      return;
-    }
-    const pending = { sessionId, batches: 1 };
-    this.pendingD0 = pending;
-    void this.enqueue("D0", async () => {
-      if (this.pendingD0 !== pending) return; // reset before this job started
-      this.pendingD0 = undefined;
-      // One opportunity per real notification at most. Stop on empty input
-      // or rejection, never retry a failed summary to exhaust a counter.
-      for (let i = 0; i < pending.batches && !this.disposed; i++) {
-        const result = await this.consolidate({ routeSessionId: sessionId });
-        if (result.status !== "committed") break;
-      }
-    });
-  }
-
-  triggerD0(
-    routeSessionId?: string,
-    options?: { forceSyncAgentsMd?: boolean; tracePathOverride?: string },
-  ): Promise<MicroDreamD0Result | null> {
-    const id = routeSessionId || this.routeSessionId;
-    if (!id || this.disposed) return Promise.resolve(null);
-    this.routeSessionId = id;
-    return this.enqueue("D0", () => this.consolidate({ ...options, routeSessionId: id }));
-  }
-
-  // A write may succeed before a later operation fails (e.g. compression).
-  private async trackWrite<T>(run: () => Promise<T>): Promise<T> {
-    const before = this.state.updatedAt;
-    try { return await run(); }
-    finally { if (before !== this.state.updatedAt) this.stateRevision++; }
-  }
-
-  private async consolidate(options: Parameters<EmaMicroDreamEngine["runMicroDreamD0"]>[1]) {
-    const res = await this.trackWrite(() => this.engine.runMicroDreamD0(this.state, options));
-    if (!res.skipped) {
-      this.d0Runs++;
-      const { status, archivedTurnsCount, indexBytesAfter, d1Triggered } = res;
-      this.lastD0 = { at: new Date().toISOString(), status, archivedTurnsCount, indexBytesAfter, d1Triggered };
-      if (res.agentsMdSynced) this.syncedRevision = this.stateRevision;
-      if (res.d1Result) this.recordD1Result(res.d1Result);
-      this.onD0?.(res);
-    }
-    return res;
-  }
-
-  triggerD1(options?: { force?: boolean }): Promise<CompressionDreamD1Result | null> {
-    return this.enqueue("D1", async () => {
-      const res = await this.trackWrite(() =>
-        this.engine.runCompressionDreamD1(this.state, { force: options?.force ?? true }));
-      if (!res.skipped) this.recordD1Result(res);
-      return res;
-    });
-  }
-
-  private enqueue<T>(stage: "D0" | "D1", run: () => Promise<T>): Promise<T | null> {
-    if (this.disposed) return Promise.resolve(null);
-    const job = this.chain.catch(() => {}).then(async () => {
-      if (this.disposed) return null;
-      this.running = true;
-      try {
-        return await run();
-      } catch (err) {
-        console.error(`[EMA MicroDream ${stage}] Background error:`, err);
-        return null;
-      } finally {
-        this.running = false;
-        this.scheduleIdleFlush();
-      }
-    });
-    this.chain = job;
-    return job;
-  }
-
-  private recordD1Result(res: CompressionDreamD1Result): void {
-    this.d1Runs += 1;
-    this.lastD1 = {
-      at: new Date().toISOString(),
-      bytesBefore: res.bytesBefore,
-      bytesAfter: res.bytesAfter,
-      attemptsRun: res.attemptsRun,
-      accepted: res.accepted,
-      ...(res.rejectReason ? { rejectReason: res.rejectReason } : {}),
-      bestForgottenCount: res.bestForgottenCount,
-      bestAvgScore: res.bestAvgScore,
-    };
-    if (res.accepted && this.engine.autoSync) {
-      this.syncedRevision = this.stateRevision;
-    }
-    this.onD1?.(res);
-  }
-
-  /**
-   * Flushes deferred `AGENTS.md` sync during idle quiet periods (so active bursts keep warm KV cache).
-   * An intervening foreground batch invalidates a queued timer flush.
-   */
-  flushOnIdle(expectedGeneration?: number): Promise<void> {
-    if (this.disposed) return Promise.resolve();
-    const job = this.chain
-      .catch(() => {})
-      .then(() => {
-        if (this.disposed) return;
-        if (expectedGeneration !== undefined && this.activityGeneration !== expectedGeneration) {
-          return;
-        }
-
-        if (this.agentsSyncPending) {
-          this.engine.syncAgentsMd(this.state);
-          this.syncedRevision = this.stateRevision;
-        }
-      });
-
-    this.chain = job;
-    return job;
-  }
+  constructor(options: MicroDreamCoordinatorOptions) { this.options = options; }
+  isCurrent() { return this.options.engine.isCurrent(); }
+  private get dirty() { return this.options.engine.autoSync && this.stats.stateRevision > this.stats.syncedRevision; }
 
   getStatus(): MicroDreamCoordinatorStatus {
-    const activeL0Count = this.state.memoryIndex.filter((m) => !m.rolledUpIntoEpochId).length;
-    const archiveSceneCount = countColdArchiveScenes(this.engine.config.archiveDbPath);
+    const {engine, state} = this.options;
     return {
-      agentId: this.engine.config.companionAgentId,
-      routeSessionId: this.routeSessionId,
-      running: this.running,
-      pendingD0: !!this.pendingD0,
-      indexBytes: measureMemoryIndexBytes(this.state.memoryIndex, this.state.l1MemoryIndex),
-      maxIndexBytes: this.engine.config.maxIndexBytes,
-      targetIndexBytes: this.engine.config.targetIndexBytes,
-      activeL0Count,
-      l1Count: this.state.l1MemoryIndex.length,
-      archiveSceneCount,
-      stateRevision: this.stateRevision,
-      syncedRevision: this.syncedRevision,
-      agentsSyncPending: this.agentsSyncPending,
-      d0Runs: this.d0Runs,
-      d1Runs: this.d1Runs,
-      selectorId: this.engine.selector.id,
-      teacherId: this.engine.teacher.id,
-      lastD0: this.lastD0,
-      lastD1: this.lastD1,
+      ...inspectMicroDream(engine.config, state), ...this.stats, pendingD0: !!this.pending, agentsSyncPending: this.dirty,
+      selectorId: engine.selector.id, teacherId: engine.teacher.id,
     };
   }
 
-  dispose(): void {
-    this.disposed = true;
-    this.pendingD0 = undefined;
-    if (this.idleTimer) {
-      clearTimeout(this.idleTimer);
-      this.idleTimer = null;
+  // Coalesce adjacent notifications, but never spend another opportunity after a failed summary.
+  notifyBatchProcessed(id: string) {
+    if (!id || this.options.engine.disposed) return;
+    this.generation++;
+    this.stats.routeSessionId = id;
+    if (this.pending?.id === id) { this.pending.batches++; return; }
+    const batch = this.pending = {id, batches: 1};
+    void this.enqueue(async () => {
+      if (this.pending === batch) this.pending = undefined;
+      while (batch.batches-- > 0) {
+        if ((await this.consolidate({routeSessionId: id})).status !== "committed") break;
+      }
+    });
+  }
+
+  triggerD0(id = this.stats.routeSessionId, options?: {forceSyncAgentsMd?: boolean; tracePathOverride?: string}) {
+    if (!id || this.options.engine.disposed) return Promise.resolve(null);
+    this.stats.routeSessionId = id;
+    return this.enqueue(() => this.consolidate({...options, routeSessionId: id}));
+  }
+
+  triggerD1({force = true} = {}) {
+    const {engine, state} = this.options;
+    return this.enqueue(() => this.track(() => engine.runCompressionDreamD1(state, {force})));
+  }
+
+  private consolidate(input: Parameters<EmaMicroDreamEngine["runMicroDreamD0"]>[1]) {
+    const {engine, state} = this.options;
+    return this.track(() => engine.runMicroDreamD0(state, input));
+  }
+
+  private async track<T extends D0 | D1>(run: () => Promise<T>) {
+    const {state, engine, onD0, onD1} = this.options, s = this.stats;
+    const before = state.updatedAt;
+    let result: T;
+    try { result = await run(); }
+    finally { if (before !== state.updatedAt) s.stateRevision++; }
+    if (result.skipped) return result;
+    const at = new Date().toISOString();
+    const d1 = compression(result);
+    if (d1) {
+      const {bytesBefore, bytesAfter, attemptsRun, accepted, rejectReason, bestForgottenCount, bestAvgScore} = d1;
+      s.lastD1 = {at, bytesBefore, bytesAfter, attemptsRun, accepted, rejectReason, bestForgottenCount, bestAvgScore};
+      s.d1Runs++;
+      if (accepted && engine.autoSync) s.syncedRevision = s.stateRevision;
+      onD1?.(d1);
     }
+    if ("status" in result) {
+      const {status, archivedTurnsCount, indexBytesAfter, d1Triggered} = result;
+      s.lastD0 = {at, status, archivedTurnsCount, indexBytesAfter, d1Triggered};
+      s.d0Runs++;
+      if (result.agentsMdSynced) s.syncedRevision = s.stateRevision;
+      onD0?.(result);
+    }
+    return result;
+  }
+
+  private enqueue<T>(work: () => Promise<T>) {
+    const job = this.tail.then(async () => {
+      if (this.options.engine.disposed) return null;
+      this.stats.running = true;
+      try { return await work(); }
+      catch (err) { if (this.isCurrent()) console.error("[EMA MicroDream]", err); return null; }
+      finally {
+        this.stats.running = false;
+        if (this.dirty && this.isCurrent()) {
+          clearTimeout(this.timer);
+          const gen = this.generation;
+          this.timer = setTimeout(() => this.flushOnIdle(gen).catch(console.error), this.options.idleFlushMs ?? 300000);
+          this.timer.unref?.();
+        }
+      }
+    });
+    this.tail = job;
+    return job;
+  }
+
+  flushOnIdle(generation?: number) {
+    const job = this.tail.then(() => {
+      if (!this.dirty || generation !== undefined && generation !== this.generation || !this.isCurrent()) return;
+      this.options.engine.syncAgentsMd(this.options.state);
+      this.stats.syncedRevision = this.stats.stateRevision;
+    });
+    this.tail = job.catch(() => {});
+    return job;
+  }
+
+  dispose() {
+    this.options.engine.dispose();
+    this.pending = undefined;
+    clearTimeout(this.timer);
   }
 }

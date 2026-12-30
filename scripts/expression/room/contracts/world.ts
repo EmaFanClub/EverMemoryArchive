@@ -24,7 +24,7 @@ export interface HouseView {
   foreground?: string;
   pair?: object | null;
   affection?: { phase: string; side?: boolean } | null;
-  settling?: { id: number; revision: number; at: number };
+  settling?: { id: number; at: number };
   gaze?: {
     action: "observe" | "lookAt" | "inspect" | "lookAround";
     target?: string;
@@ -35,7 +35,6 @@ export interface HouseView {
   attention?: {
     kind: "listen" | "glance" | "stay";
     id: number;
-    revision: number;
     start: number;
     duration: number;
   };

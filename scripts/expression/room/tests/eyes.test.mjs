@@ -1,45 +1,35 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
-import {PassThrough} from "node:stream";
-import {EventEmitter} from "node:events";
-import {contactBridge} from "../server/contact.mjs";
-test("camera grant restricted to issuing visitor and a single shot on the existing channel",async()=>{
- const child=Object.assign(new EventEmitter(),{stdin:new PassThrough(),stdout:new PassThrough(),kill(){}});
- const gate=contactBridge('room-host',{launch:()=>child});
- const client='a'.repeat(36),id="a".repeat(24),image="data:image/jpeg;base64,"+"A".repeat(30000);
- try{
-   assert(!(await gate.see(client,{id,image})).ok);
-   const req=gate.send(client,{op:"near",revision:2,cue:"room",ambient:true,lens:"quad-v1"});
-   assert.equal(JSON.parse(child.stdin.read()).lens,"quad-v1");
-   const eyes={id,action:"observe",target:null,focus:"visitor",phase:"chosen"};
-   child.stdout.write(JSON.stringify({ok:true,eyes:{...eyes,extra:1}})+"\n");
-   assert.deepEqual((await req).eyes,eyes);
-   assert(!(await gate.see('b'.repeat(36),{id,image})).ok);
-   assert(!(await gate.see(client,{id,image:"https://example.invalid"})).ok);
-   const box=[1,75,993,888],marks=[{view:"A",id:"visitor",box},{view:"D",id:"visitor",box}];
-   assert(!(await gate.see(client,{id,image,marks:[{...marks[0],caption:"private"}]})).ok);
-   assert(!(await gate.see(client,{id,image,marks:[{...marks[1],id:"desk"}]})).ok);
-   const sent=gate.see(client,{id,image,marks});
-   assert.deepEqual(JSON.parse(child.stdin.read().toString()),{op:"eye",client,id,image,marks});
-   child.stdout.write('{"ok":true}\n');
-   assert((await sent).ok);
-   const dup=gate.send(client,{op:"near",revision:2,cue:"room",ambient:true});
-   child.stdout.write(JSON.stringify({ok:true,eyes})+"\n");
-   await dup;
-   assert(!(await gate.see(client,{id,image,marks})).ok);
-   const final=gate.send(client,{op:"near",revision:2,cue:"room",ambient:true,lens:"quad-v1"});
-   const proof="b".repeat(64);
-   child.stdout.write(JSON.stringify({ok:true,eyes:{...eyes,phase:"used",proof,keepPhoto:true,image:"unsupported",marks}})+"\n");
-   assert.deepEqual((await final).eyes,{...eyes,phase:"used",proof,keepPhoto:true});
-   const previous={id,phase:"used",proof,keepPhoto:true};
-   const next={...eyes,id:"b".repeat(24)};
-   for(const record of [previous,{...previous,keepPhoto:"true"},{...previous,phase:"spent"},{...previous,proof:"bad"}]){
-     const req=gate.send(client,{op:"near",revision:2,cue:"room",ambient:true,lens:"quad-v1"});
-     child.stdout.write(JSON.stringify({ok:true,eyes:{...next,keepPhoto:true,previous:record}})+"\n");
-     const view=(await req).eyes;
-     assert(!("keepPhoto" in view));
-     if(record===previous)assert.deepEqual(view.previous,previous);
-     else assert(!("keepPhoto" in view.previous));
-   }
- }finally{gate.close();}
+import {randomUUID} from "node:crypto";
+import {studioBridge} from "../server/studio.mjs";
+
+test("only the issuing Studio turn may submit one frame, including a rejected frame",async()=>{
+  const image="data:image/jpeg;base64,"+"A".repeat(200);
+  const mark={id:"visitor",view:"A",box:[1,75,993,888]};
+  for(const invalid of [
+    {image:"https://example.invalid",marks:[]},
+    {image,marks:[{...mark,caption:"private"}]},
+    {image,marks:[{...mark,id:"desk",view:"D"}]},
+  ]){
+    const client=randomUUID(),id=randomUUID(),viewId="a".repeat(24);
+    let received;
+    const studio=studioBridge(null,{exchange:async(_words,_room,_id,_lookup,see)=>{
+      received=await see({id:viewId,action:"observe",focus:"visitor"});
+      return {state:"done",say:"ok",eyes:{id:viewId,phase:"used",proof:"f".repeat(64),keepPhoto:true}};
+    }});
+    try {
+      const room={v:2,activity:"free",seat:"away",fish:"desk",phase:"solo",actions:["nod"]};
+      const reply=studio.send({client,id,room,words:"test",confirm:true},()=>true);
+      const poll={client,id,op:"poll"};
+      assert.equal(studio.view(poll).eyes.id,viewId);
+      assert.equal(studio.view(poll).eyes,undefined);
+      const submit={client,id,op:"submit",viewId,image,marks:[mark]};
+      assert.equal(studio.view({...submit,client:randomUUID()}).ok,false);
+      assert.equal(studio.view({...submit,id:randomUUID()}).ok,false);
+      assert.equal(studio.view({...submit,...invalid}).ok,true);
+      assert.equal(studio.view(submit).ok,false);
+      assert.deepEqual((await reply).eyes,{id:viewId,phase:"failed"});
+      assert.equal(received,undefined);
+    } finally {studio.close();}
+  }
 });

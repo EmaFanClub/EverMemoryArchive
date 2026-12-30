@@ -1,16 +1,18 @@
 import { loadOrigin, leaveOrigin } from "./origin.js";
-import { enterTeacher, leaveTeacher, refreshTeacherLinks } from "./teacher.js";
-import { studioEditActions, type StudioActions, type StudioEditAction } from "../workbenches/ema/ui/view.js";
+import { enterTeacher, leaveTeacher, refreshTeacherLinks, teacherActive } from "./teacher.js";
+import { remotePersonas } from "./remote-personas.js";
+import { studioEditActions, type RosterEntry, type StudioActions, type StudioEditAction } from "../workbenches/ema/ui/view.js";
 import { studioView } from "./view.js";
 import { readPersona, saveProfile } from "./profile.js";
 import { openVoiceSetup } from "./voice-setup.js";
-import { openCompanionSettings } from "./companion-settings.js";
-import { editFetch } from "./changes.js";
+import { finishCreation, loadActivitySummary, openCompanionSettings, stopActivityRead } from "./companion-settings.js";
+import { editFetch, lastStudioEdit } from "./changes.js";
 import { renderModelSelector } from "./models.js";
 import {
   closeEditor, closeInspector, editFields, editScope, editorSignal, finishEdit, inspect, openEditor, type StudioAnchor,
 } from "./panels.js";
 import {
+  CURRENT_MACHINE_ID,
   CURRENT_PROJECT_ID,
   apiUrl,
   editing,
@@ -18,7 +20,9 @@ import {
   imgById,
   inputById,
   inspecting,
-  selectById,
+  chatKey,
+  currentDesk,
+  openMachines,
   showError,
   state,
   textAreaById,
@@ -30,11 +34,10 @@ import {
 } from "./chat.js";
 import { leaveStage } from "./sound-stage.js";
 import { loadTrajectory, resetTrajectory } from "./trajectory.js";
-import { enterArchive } from "./archive.js";
+import { enterArchive, leaveArchive } from "./archive.js";
 import { renderTrainView, resetTrain } from "./train.js";
 import { loadWorldConfig, stopWorldPolling, syncWorldMode } from "./worlds.js";
-import { loadBudgetSummary, refreshCurrentSpending, loadActivitySummary, leaveBudget, syncBudgetMode } from "./budget.js";
-import type { IdentityMode } from "./types.js";
+import { loadBudgetSummary, refreshCurrentSpending, leaveBudget, syncBudgetMode } from "./budget.js";
 
 let personaLoadSeq = 0;
 let personaAbortController: AbortController | null = null;
@@ -46,29 +49,10 @@ export function cancelPersonaSelection() {
   return ++personaLoadSeq;
 }
 
-let teacherActive = false;
-export function syncTeacher(active: boolean) {
-  if (active === teacherActive) return;
-  teacherActive = active;
-  if (active) enterTeacher(() => { void fetchPersonasList(undefined, true); }, target => {
-    if (!teacherActive || state.step !== "teacher") return;
+export function openTeacher() {
+  enterTeacher(() => { void fetchPersonasList(undefined, true); }, target => {
     studioActions.open(target.page === "budget" ? "spending" : target.page, "id" in target ? target.id : undefined);
   }, attachEditor);
-  else leaveTeacher();
-}
-
-function cancelArchiveLoad() {
-  ++state.archiveRequestSeq;
-  state.archiveAbortController?.abort();
-  state.archiveAbortController = null;
-}
-
-export function syncOnboardingMode() {
-  const isOnboarding = state.personasLoaded && Array.isArray(state.personas) && state.personas.length === 0;
-  const shell = document.querySelector(".ema-shell");
-  if (shell) {
-    shell.classList.toggle("onboarding-mode", isOnboarding);
-  }
 }
 
 export function closeCompanionDropdown(explicit = false) {
@@ -91,6 +75,8 @@ export function toggleCompanionDropdown() {
     closeCompanionDropdown(true);
   } else {
     renderCompanionDropdown();
+    // A machine may have connected since startup. Refresh names, not the active desk.
+    void discoverCompanions();
     dd.style.display = "flex";
     document.getElementById("close-rail")?.focus();
     if (trig) {
@@ -104,7 +90,7 @@ export function toggleCompanionDropdown() {
 const deskKey = "ema:desk:" + location.pathname;
 function rememberDesk() {
   try {
-    sessionStorage.setItem(deskKey, state.step === "teacher" ? "" : state.currentId);
+    sessionStorage.setItem(deskKey, currentDesk()?.key ?? "");
   } catch { /* Embedded browser without storage */ }
 }
 
@@ -113,22 +99,25 @@ function rememberedDesk() {
 }
 
 function refreshHeader() {
-  const teacher = state.step === "teacher" || !state.currentId;
+  const target = currentDesk();
   const av = imgById("nav-avatar");
   if (av) {
-    const src = teacher ? "./icon.svg" : state.persona?.avatarDataUrl;
+    const src = target ? state.persona?.avatarDataUrl : "./icon.svg";
     av.hidden = !src;
     if (src) av.src = src;
     else av.removeAttribute("src");
   }
   const label = document.getElementById("nav-companion-name");
-  if (label) label.textContent = state.step === "teacher" ? "Ema" : !state.currentId ? "添加伙伴" :
-    state.persona?.profile?.displayName || state.personas.find(p => p.id === state.currentId)?.name || state.currentId;
+  if (label) {
+    label.textContent = target ? state.persona?.profile?.displayName || target.name : "Ema";
+    label.title = target?.alias ? "来源：" + target.alias : "";
+  }
   const shell = document.querySelector<HTMLElement>(".ema-shell")!;
   shell.dataset.view = state.step;
-  shell.classList.toggle("has-persona", !!state.currentId);
-  document.getElementById("pick-teacher")?.setAttribute("aria-current", String(teacher));
-  if (state.personasLoaded && (state.currentId || state.step === "teacher")) rememberDesk();
+  shell.classList.toggle("has-persona", !!target);
+  shell.toggleAttribute("data-remote", !!target?.machineId);
+  document.getElementById("pick-teacher")?.setAttribute("aria-current", String(!target));
+  if (target || state.personasLoaded) rememberDesk();
 }
 
 export function chooseTeacher() {
@@ -139,34 +128,55 @@ export function chooseTeacher() {
   leaveStage();
   state.step = "teacher";
   switchComposer(null);
+  stopActivityRead();
   refreshHeader();
-  syncTeacher(true);
+  openTeacher();
   renderCompanionDropdown();
   textAreaById("use-chat-input")?.focus();
 }
 
-export async function choosePersona(id: string) {
+export async function choosePersona(person: string | RosterEntry) {
+  const id = typeof person === "string" ? person : person.id;
+  const remote = typeof person !== "string" && person.source ?
+    { machineId: person.source.machineId, alias: person.source.label, name: person.name } : undefined;
   closeCompanionDropdown();
-  if (state.step === "use" && id === state.currentId) {
+  if (isCurrentCompanion(id, remote?.machineId)) {
     cancelPersonaSelection();
-    void loadChatSession(id);
+    void loadChatSession();
+    void loadActivitySummary();
     return;
   }
-  if (await loadPersona(id) !== personaLoadSeq || state.currentId !== id) return;
-  syncTeacher(false);
+  if (remote) {
+    // A remote conversation does not select a local profile, even when ids coincide.
+    cancelPersonaSelection();
+    showError("");
+    selectProfile("", null);
+  } else if (await loadPersona(id) !== personaLoadSeq || state.currentId !== id) return;
+  leaveTeacher();
   state.step = "use";
-  switchComposer(id);
-  renderModelSelector();
+  switchComposer(id, remote);
   refreshHeader();
   renderCompanionDropdown();
   renderUseChatStream();
-  if (!state.chatSending) void loadChatSession(id);
+  const chat = !state.chatSending && loadChatSession();
+  if (remote) return;
+  void loadActivitySummary();
+  renderModelSelector();
+  const selected = state.persona;
+  void Promise.all([lastStudioEdit(id), chat]).then(([last]) => {
+    if (last && state.step === "use" && state.persona === selected) studioView.renderReceipt(last, true);
+  });
   refreshCurrentSpending();
+}
+
+function isCurrentCompanion(id: string, machineId = CURRENT_MACHINE_ID) {
+  const desk = currentDesk();
+  return desk?.id === id && desk.machineId === machineId && desk.project === CURRENT_PROJECT_ID;
 }
 
 function companions() {
   return state.personas.map(p => {
-    const current = p.id === state.currentId && state.step !== "teacher";
+    const current = isCurrentCompanion(p.id);
     return {
       id: p.id, name: p.name || p.id, label: p.displayName || p.name || p.id, current,
       avatar: (current && state.persona?.avatarDataUrl) || p.avatarDataUrl,
@@ -174,8 +184,37 @@ function companions() {
   });
 }
 
+// The combined list is for navigation only. Editors and Teacher use this Studio's own companions.
+let remoteRoster: Awaited<ReturnType<typeof remotePersonas>> | undefined;
+let remoteRead: Promise<void> | undefined;
+function discoverCompanions() {
+  if (remoteRead) return remoteRead;
+  remoteRead = remotePersonas(people => {
+    remoteRoster = { people };
+    renderCompanionDropdown();
+  }).then(result => { remoteRoster = result; }).finally(() => {
+    remoteRead = undefined;
+    renderCompanionDropdown();
+  });
+  if (remoteRoster?.notice) renderCompanionDropdown();
+  return remoteRead;
+}
+
+export function retryRemoteRoster() {
+  if (remoteRoster?.notice) void discoverCompanions();
+}
+
 export function renderCompanionDropdown() {
-  studioView.renderRoster(companions(), choosePersona, toggleCompanionDropdown);
+  const people: RosterEntry[] = companions();
+  for (const p of remoteRoster?.people ?? []) {
+    people.push({ ...p, current: isCurrentCompanion(p.id, p.source?.machineId) });
+  }
+  if (!people.length && !state.personasLoaded && !remoteRoster) return;
+  const status = remoteRead && (!remoteRoster || remoteRoster.notice)
+    ? { text: "正在查找伙伴…" }
+    : remoteRoster?.notice ? { text: remoteRoster.notice, retry: retryRemoteRoster,
+        machines: remoteRoster.disconnected ? openMachines : undefined } : undefined;
+  studioView.renderRoster(people, choosePersona, toggleCompanionDropdown, status);
 }
 
 // The avatar write cannot replace a more recent profile or an open draft.
@@ -201,17 +240,21 @@ export const studioActions: StudioActions = {
   context() {
     return {
       people: companions(), current: state.step === "use" ? state.currentId : undefined,
-      showOs: state.showOsByDefault, example: teacherActive && !textAreaById("use-chat-input")?.value && !!teacherExample(),
+      showOs: state.showOsByDefault, example: teacherActive() && !textAreaById("use-chat-input")?.value && !!teacherExample(),
     };
   },
 
   async open(action, id) {
+    if (currentDesk()?.machineId) return;
     closeCompanionDropdown();
     cancelPersonaSelection();
     if (action === "example") return fillTeacherDraft(teacherExample());
     try {
       if (action === "create" || action === "import" || action === "voice") return await openEdit(action);
       if (!id || (state.step === "use" && state.currentId !== id)) return;
+      if (action === "activity" && state.step === "use") {
+        return inspect("companion-activity", companionLabel(id) + " · 自主活动", () => openCompanionSettings(action, id, "inspector"));
+      }
       const edit = studioEditActions.find(key => key === action);
       if (edit) return await openEdit(edit, id);
       const who = companionLabel(id);
@@ -243,8 +286,8 @@ export const studioActions: StudioActions = {
           });
         case "archive":
           return inspect("memory-drawer", title("记忆档案"), borrowed => {
-            enterArchive();
-            return borrowed ? () => enterArchive(false) : cancelArchiveLoad;
+            enterArchive(!borrowed);
+            return borrowed ? () => enterArchive(false) : leaveArchive;
           });
         case "worldStatus":
           return inspect("step-world", title("世界状态"), borrowed => {
@@ -262,13 +305,13 @@ export const studioActions: StudioActions = {
 // A proposal can borrow the shared editor, never replace a form or an explicit choice.
 let pending: StudioAnchor | undefined;
 function attachEditor(action: StudioEditAction, id: string | undefined, anchor: StudioAnchor) {
-  if (!teacherActive || state.step !== "teacher" || editing() || inspecting() || personaAbortController ||
+  if (!teacherActive() || editing() || inspecting() || personaAbortController ||
       (pending && !pending.signal.aborted)) return false;
   const seq = personaLoadSeq;
   pending = anchor;
   void anchor.check().then(async () => {
     if (anchor.signal.aborted) return;
-    if (seq !== personaLoadSeq || !teacherActive || editing() || inspecting()) return anchor.settled();
+    if (seq !== personaLoadSeq || !teacherActive() || editing() || inspecting()) return anchor.settled();
     await openEdit(action, id, anchor);
     if (!anchor.signal.aborted && editScope()?.anchor !== anchor) anchor.settled();
   }).catch(error => {
@@ -280,7 +323,7 @@ function attachEditor(action: StudioEditAction, id: string | undefined, anchor: 
 async function openEdit(action: StudioEditAction, id?: string, anchor?: StudioAnchor) {
   const target = { action, persona: id, anchor };
   switch (action) {
-    case "create": return openEditor(target, "step-create", "创建伙伴", () => setIdentityMode("create"));
+    case "create": return openEditor(target, "step-create", "创建伙伴", fillIdentity);
     case "voice": return openEditor(target, "voice-service", "设置语音", openVoiceSetup);
     case "import": return openEditor(target, "import-backup", "从备份导入", () => {
       const form = document.querySelector<HTMLFormElement>("#import-backup")!;
@@ -291,20 +334,22 @@ async function openEdit(action: StudioEditAction, id?: string, anchor?: StudioAn
 
   if (!id) throw Error("未指定伙伴。");
   const who = companionLabel(id);
-  // Binding a settings target is not the same as entering their conversation.
-  if (state.step === "teacher" && (await loadPersona(id, anchor?.signal) !== personaLoadSeq || !teacherActive)) return;
-  if (anchor?.signal.aborted || state.currentId !== id) return;
   const edit = (node: string, label: string, setup?: () => void | (() => void)) =>
     openEditor(target, node, who + " · " + label, setup);
+  // These forms already read and verify their target and revision, without switching companions.
+  if (action === "tone" || action === "activity")
+    return edit("companion-" + action, action === "tone" ? "音色" : "自主活动", () => openCompanionSettings(action, id));
+  if (state.step === "teacher" && (await loadPersona(id, anchor?.signal) !== personaLoadSeq || !teacherActive())) return;
+  if (anchor?.signal.aborted || state.currentId !== id) return;
   switch (action) {
-    case "persona": return edit("step-create", "资料与称呼", () => setIdentityMode("edit"));
+    case "persona": return edit("step-create", "资料与称呼", fillIdentity);
     case "origin": return edit("step-origin", "出场设定", () => {
       void loadOrigin();
       return leaveOrigin;
     });
     case "memory": return edit("memory-drawer", "记忆与待办", () => {
       enterArchive();
-      return cancelArchiveLoad;
+      return leaveArchive;
     });
     case "world": return edit("step-world", "世界连接", () => {
       void loadWorldConfig();
@@ -316,8 +361,6 @@ async function openEdit(action: StudioEditAction, id?: string, anchor?: StudioAn
     });
     case "workspace": return edit("workspace-editor", "工作区", renderWorkspaceBar);
     case "model": return edit("model-dropdown", "对话模型", renderModelSelector);
-    case "tone": case "activity":
-      return edit("companion-" + action, action === "tone" ? "音色" : "自主活动", () => openCompanionSettings(action, id));
     case "reset": return edit("reset-editor", "重置会话");
   }
 }
@@ -339,7 +382,7 @@ export function renderPersonaCardsSection() {
   const grid = document.getElementById("persona-cards-grid");
   if (!section || !grid) return;
 
-  if (state.identityMode !== "create" || state.personaCards.length === 0) {
+  if (editScope()?.action !== "create" || state.personaCards.length === 0) {
     section.style.display = "none";
     return;
   }
@@ -404,8 +447,7 @@ export async function importBuiltinCard(
     }
     if (signal?.aborted) return;
     await Promise.all([fetchPersonaCards(), fetchPersonasList(undefined, true)]);
-    if (signal?.aborted) return;
-    finishEdit(signal);
+    finishCreation(signal, data);
   } catch (err) {
     if (!signal?.aborted) showError(`导入角色卡失败: ${toErrorMessage(err)}`);
     if (triggerBtn) {
@@ -418,6 +460,7 @@ export async function importBuiltinCard(
 let listRequest = 0;
 export async function fetchPersonasList(preferredId?: string, refresh = false, choice = personaLoadSeq) {
   const request = ++listRequest;
+  const discovery = discoverCompanions();
   try {
     const res = await fetch(apiUrl("personas"));
     const data = await res.json();
@@ -427,28 +470,41 @@ export async function fetchPersonasList(preferredId?: string, refresh = false, c
     if (request === listRequest) {
       state.personas = roster;
       state.personasLoaded = true;
-      if (teacherActive) refreshTeacherLinks();
-      const select = selectById("companion-select");
-      if (select) {
-        select.innerHTML = roster
-          .map((p) => `<option value="${escapeHtml(p.id)}">${escapeHtml(p.name || p.id)}</option>`)
-          .join("");
-        if (state.currentId) select.value = state.currentId;
-      }
-      syncOnboardingMode();
+      refreshTeacherLinks();
       renderCompanionDropdown();
     }
     if (refresh) return;
-    const id = preferredId ?? rememberedDesk();
-    if (choice !== personaLoadSeq || !id || !roster.some(p => p.id === id)) {
-      if (state.step === "teacher") rememberDesk();
-      return;
-    }
-    await choosePersona(id);
+    const handle = preferredId ?? rememberedDesk();
+    if (!handle || choice !== personaLoadSeq) return;
+    const local = roster.find(p => p.id === handle || chatKey(p.id) === handle);
+    if (local) return await choosePersona(local.id);
+    if (preferredId) return showError("这个工坊中找不到所选伙伴。");
+    // Restore only through a fresh, authorised roster. Never turn a saved string into a route.
+    await discovery;
+    if (request !== listRequest || choice !== personaLoadSeq) return;
+    const person = remoteRoster?.people.find(p => p.source && chatKey(p.id, p.source.machineId) === handle);
+    if (person) await choosePersona(person);
   } catch (err) {
     if (request !== listRequest) return;
     showError(`加载角色列表失败: ${toErrorMessage(err)}`);
   }
+}
+
+function selectProfile(id: string, persona: typeof state.persona) {
+  closeInspector();
+  closeEditor(undefined, false);
+  if (!id || state.currentId !== id) {
+    leaveStage();
+    leaveBudget();
+    stopActivityRead();
+    state.osToggleIds.clear();
+    state.chat = null;
+    state.budget = null;
+    const cost = document.getElementById("topbar-budget-text");
+    if (cost) cost.textContent = "今日 —";
+  }
+  state.currentId = id;
+  state.persona = persona;
 }
 
 async function loadPersona(personaId: string, slot?: AbortSignal) {
@@ -460,23 +516,7 @@ async function loadPersona(personaId: string, slot?: AbortSignal) {
     const persona = await readPersona(personaId, slot ? AbortSignal.any([ac.signal, slot]) : ac.signal);
     if (seq !== personaLoadSeq || slot?.aborted) return;
     if (!state.personas.some(p => p.id === personaId)) return;
-    closeInspector();
-    closeEditor(undefined, false);
-    if (state.currentId !== personaId) {
-      leaveStage();
-      state.osToggleIds.clear();
-      state.budget = null;
-      const cost = document.getElementById("topbar-budget-text");
-      if (cost) cost.textContent = "今日 —";
-      state.chat = null;
-      cancelArchiveLoad();
-      state.archive = null;
-      state.archivePersonaId = personaId;
-    }
-    state.currentId = personaId;
-    state.persona = persona;
-    const dropdown = selectById("companion-select");
-    if (dropdown) dropdown.value = personaId;
+    selectProfile(personaId, persona);
     return seq;
   } catch (err) {
     if (ac.signal.aborted || slot?.aborted || seq !== personaLoadSeq) return;
@@ -487,9 +527,8 @@ async function loadPersona(personaId: string, slot?: AbortSignal) {
   }
 }
 
-function setIdentityMode(mode: IdentityMode) {
-  state.identityMode = mode;
-  const create = mode === "create";
+function fillIdentity() {
+  const create = editScope()?.action === "create";
   const p = create ? null : state.persona;
   const fields = editFields();
   const id = inputById("input-persona-id")!;
@@ -505,6 +544,7 @@ function setIdentityMode(mode: IdentityMode) {
   state.pendingCreateAvatarDataUrl = null;
   const submit = document.getElementById("btn-identity-to-train") as HTMLButtonElement;
   const save = document.getElementById("btn-save-identity") as HTMLButtonElement;
+  document.getElementById("creation-activity-note")!.hidden = !create;
   submit.hidden = !create;
   save.hidden = create;
   save.disabled = submit.disabled = false;
@@ -516,21 +556,23 @@ export async function saveOrCreateIdentity() {
   const scope = editScope();
   if (!scope) return;
   const { signal } = scope;
-  const create = state.identityMode === "create";
+  const create = scope.action === "create";
   const nameInput = inputById("input-persona-name")!;
   const ownerInput = inputById("input-persona-owner")!;
   const name = nameInput.value.trim();
-  const id = create ? inputById("input-persona-id")!.value.trim() : state.currentId;
   const owner = ownerInput.value.trim();
   const before = { displayName: nameInput.defaultValue, owner: ownerInput.defaultValue };
   if (!name) return showError("请填写「伙伴名字」");
-  if (!id) return showError("请填写「伙伴 ID」");
-  if (!create && scope.persona !== id) return showError("伙伴已切换，请重新核对。");
+  if (!create && (!state.currentId || scope.persona !== state.currentId)) return showError("伙伴已切换，请重新核对。");
   const button = document.getElementById(create ? "btn-identity-to-train" : "btn-save-identity") as HTMLButtonElement;
   if (button.disabled) return;
   button.disabled = true;
   try {
     if (create) {
+      const field = inputById("input-persona-id")!;
+      // Keep the same ID on the card if registration needs a retry.
+      if (!field.value.trim()) field.value = "ema-" + crypto.randomUUID().slice(0, 13);
+      const id = field.value.trim();
       const res = await editFetch(apiUrl("persona/create"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -540,13 +582,16 @@ export async function saveOrCreateIdentity() {
       if (!res.ok || !data.success || data.persona?.id !== id.toLowerCase().replace(/[^a-z0-9_-]/g, "-")) {
         throw new Error(data.error || "无法核实伙伴创建结果。");
       }
+      if (signal.aborted) return;
       void fetchPersonaCards();
-    } else {
-      await saveProfile(id, before, { displayName: name, owner });
+      void fetchPersonasList(undefined, true);
+      return finishCreation(signal, data);
     }
+    await saveProfile(state.currentId, before, { displayName: name, owner });
     if (signal.aborted) return;
     void fetchPersonasList(undefined, true);
-    if (!create) refreshHeader();
+    refreshHeader();
+    if (name !== before.displayName) renderUseChatStream();
     finishEdit(signal);
   } catch (err) {
     if (!signal.aborted) showError(toErrorMessage(err));

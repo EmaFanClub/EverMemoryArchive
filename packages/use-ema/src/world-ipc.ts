@@ -7,6 +7,10 @@ import type {
 } from "./world-contract.js";
 
 export type SetupFacts = ReturnType<NonNullable<EmaWorld["setupStatus"]>>;
+export type InstalledWorld = {
+  setup: boolean; binding: boolean; enrich: boolean; upgrade: boolean;
+};
+export type WorldOwner = "actor" | { world: string };
 export type WorldBoot = {
   dataRoot: string;
   configPath: string;
@@ -15,17 +19,16 @@ export type WorldBoot = {
 };
 export type WireRequest = {
   id: number; method: string; url: string; headers: [string,string][]; body?: Uint8Array;
-  /** Bound by an installed admin route, never taken from the URL. */
-  owner?: string;
+  /** Bound by the trusted host for an admin or actor operation, never by a URL. */
+  owner?: WorldOwner;
 };
 export type WireResponse = {
   status: number; statusText: string; headers: [string,string][]; stream: boolean;
 };
 
 export interface WorldCalls {
-  boot(options: WorldBoot): {
-    id: string; setup: boolean; binding: boolean; enrich: boolean; upgrade: boolean;
-  }[];
+  boot(options: WorldBoot): Map<string, InstalledWorld>;
+  releaseActor(persona: string, instance: string): void;
   request(input: WireRequest): WireResponse;
   pull(id: number): Uint8Array | undefined;
   cancel(id: number): void;

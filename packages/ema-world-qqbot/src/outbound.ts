@@ -196,7 +196,7 @@ export async function replyToQQBotChannel(
       const today = new Date(reserveNow).toISOString().slice(0, 10);
       const scope = `qqbot:${cfg.appId || "default"}`;
       if (!deps.store.reserveDailyQuota(scope, today, limit)) {
-        throw new Error(
+        throw new QQPostBlocked(
           `[EMA QQBot] Proactive daily quota (${limit}) reached for ${today}. Refusing outbound active send.`,
         );
       }
@@ -275,7 +275,6 @@ export async function replyToQQBotChannel(
       !replyWindow &&
       (errMsg.includes("40034105") || errMsg.includes("机器人主动在群聊内发言"))
     ) {
-      const prev = deps.proactiveGroupPermissions.get(channelId);
       deps.proactiveGroupPermissions.set(channelId, {
         channelId,
         status: "denied",
@@ -283,7 +282,6 @@ export async function replyToQQBotChannel(
         detectedAt: deps.now(),
         guidance:
           "请在手机 QQ 群成员列表中点开机器人资料卡 -> 右上角设置 -> 开启「机器人主动在群聊内发言」开关",
-        passiveHintSent: prev?.passiveHintSent ?? false,
       });
     }
     throw err;
@@ -296,7 +294,6 @@ export async function replyToQQBotChannel(
       code: "OK",
       detectedAt: deps.now(),
       guidance: "群主动发言权限正常",
-      passiveHintSent: false,
     });
   }
 
@@ -364,14 +361,8 @@ export async function replyToQQBotChannel(
       flow.lastBotReplyText = sentText;
     } else {
       deps.liveFlowByChannel.set(channelId, {
-        channelId,
-        groupOpenId: channelId.slice("qqbot:group:".length),
-        lastAtMs: sendNow,
         lastBotReplyMs: sendNow,
-        lastOfficialText: "",
         lastBotReplyText: sentText,
-        targetPersona: cfg.defaultPersona,
-        closingCueSeen: false,
       });
     }
   }

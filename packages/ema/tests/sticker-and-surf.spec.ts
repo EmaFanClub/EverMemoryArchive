@@ -22,6 +22,16 @@ describe("EmaStickerStore & Multi-Source Surf Feeds", () => {
     }
   });
 
+  it("aborts a public refresh during DNS without opening a socket", async () => {
+    const controller = new AbortController(), reason = Error("World closed");
+    const work = browseSurfFeed({
+      source: "rss", rssUrl: "https://example.org/feed", signal: controller.signal,
+      lookupImpl: () => new Promise(() => {}),
+    });
+    controller.abort(reason);
+    await expect(work).rejects.toBe(reason);
+  });
+
   it("saves, deduplicates, auto-indexes drop-ins, searches, and removes stickers", () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "ema-stickers-"));
     dirs.push(tmp);

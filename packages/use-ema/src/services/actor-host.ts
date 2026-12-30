@@ -1,32 +1,43 @@
-import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
+import { homedir } from "node:os";
+import { isDeepStrictEqual } from "node:util";
 import { parse } from "smol-toml";
-import { actorBinding, actorDigest, computeNextOrganicWakeDelayMs, loadEmaGlobalConfig, DEFAULT_PENGUIN_PROJECT_ID as project,
-  type EmaGlobalConfig } from "@prism-shadow/EverMemoryArchive";
-import { startActor, type ActorPort, type WorldObservation } from "../../../ema/runtime/actor/managed.mjs";
+import { actorBinding, actorDigest, idleDeadline, loadEmaGlobalConfig, readArchiveCheckpoint,
+  DEFAULT_PENGUIN_PROJECT_ID as project, type ActorBinding, type EmaGlobalConfig } from "@prism-shadow/EverMemoryArchive";
+import { readEpisodes, startActor, type ActorPort, type WorldObservation } from "../../../ema/runtime/actor/managed.mjs";
 import { leisureMeter, pricedModel } from "./budget-ledger.js";
-import { MemoryReaders } from "./memory-reader.js";
-import { activitySettings } from "./companion-lifecycle.js";
+import { defaultMemory, type Memory } from "./session-memory.js";
 import { ActorActions } from "./actor-actions.js";
 import { runObservation } from "./actor-runner.js";
 import { privateChannel } from "./qq-delivery.mjs";
 import { prepareWorldDelivery } from "./chat-session.js";
+import { openResidentRoom } from "./resident-room.js";
 import { publishedInstance } from "./persona-store.js";
 import type { OpenScene } from "../world-client.js";
 import { SAFE_SEGMENT_RE } from "../shared.js";
 
 export type ActorStatus = {
   state: "online" | "offline" | "paused" | "unmanaged" | "starting";
+  version?: string;
   activity?: string;
   attention?: string;
   reason?: string;
   nextAt?: number;
 };
 export type { ActorPort };
-export type Actors = Pick<ActorHost,"status"|"space"|"port"|"ownsClock"> & Partial<Pick<ActorHost,"actions"|"readers"|"setEnabled">>;
-type Worker = { port:ActorPort; active():boolean; stop(reason?: string): Promise<void> };
+export type Actors = Pick<ActorHost,"status"|"space"|"port"> &
+  Partial<Pick<ActorHost,"actions"|"memory"|"create"|"canEnrol"|"setEnabled"|"snapshot">>;
+type Owner = { instance:string; enabled:boolean; resident?:string; version?:string };
+type Worker = { port:ActorPort; active(verified?:{ record:Owner; home:string }):boolean; stop(reason?: string): Promise<void> };
+type ActorSlot = { report: ActorStatus; transition?: Promise<void>; worker?: Worker };
 const offline = (reason: string): ActorStatus => ({ state: "offline", reason });
 const json = (path: string) => JSON.parse(readFileSync(path, "utf8"));
+function residentFile(path:string) {
+  const stat = lstatSync(path, { throwIfNoEntry:false });
+  if (!stat?.isFile() || stat.nlink !== 1 || (process.getuid && stat.uid !== process.getuid()))
+    throw Error("invalid_binding");
+}
 const directory = (path: string) => {
   mkdirSync(path, { recursive: true, mode: 0o700 });
   if (realpathSync(path) !== resolve(path)) throw Error("invalid_binding");
@@ -35,28 +46,39 @@ const modelFailure = (err: unknown) => err instanceof Error &&
   ["pricing_missing", "invalid_binding", "budget_limit", "disconnected", "busy", "storage"].includes(err.message)
   ? err.message : "model_missing";
 
-// The teacher enrols a published creation, not a name from a directory scan.
+// Enrol a published creation, not a name from a directory scan.
 // Keep the switch and the lifetime outside the exportable character package.
 export class ActorHost {
   readonly actions = new ActorActions();
-  readonly readers = new MemoryReaders();
-  private readonly workers = new Map<string, Worker>();
-  private readonly reports = new Map<string, ActorStatus>();
+  private readonly memories = new Map<string, Memory>();
+  private readonly slots = new Map<string, ActorSlot>();
   private readonly base: string;
   private readonly previous: string;
   private closed = false;
-  private readonly transitions = new Map<string, Promise<void>>();
 
   constructor(private dataRoot: string, private cfg: EmaGlobalConfig, private openScene: OpenScene,
-              private world?: (method: string, path: string, body?: object) => Promise<unknown>) {
+              requestWorld?: ActorActions["requestWorld"],
+              private readonly createMemory: (id: string) => Memory = defaultMemory,
+              private readonly releaseActor?: (id: string, instance: string) => Promise<void>) {
     this.base = join(dirname(cfg.configPath),"actors");
     this.previous = join(dirname(cfg.configPath),"life");
+    this.actions.requestWorld = requestWorld;
   }
 
-  onClaim?: (id:string) => void;
+  // Keep the installation, not a turn's grants, archive or live handle.
+  memory(id: string): Memory {
+    if (this.closed || !SAFE_SEGMENT_RE.test(id)) throw Error("invalid_binding");
+    let memory = this.memories.get(id);
+    if (!memory) {
+      memory = this.createMemory(id);
+      if (!memory?.id || typeof memory.open !== "function") throw Error("invalid_binding");
+      this.memories.set(id, memory);
+    }
+    return memory;
+  }
 
   port(id:string): ActorPort | undefined {
-    const worker=this.workers.get(id);
+    const worker=this.slots.get(id)?.worker;
     return worker?.active()?worker.port:undefined;
   }
 
@@ -77,67 +99,126 @@ export class ActorHost {
   }
 
   private binding(id: string) {
-    const { file, dir, home, role, spaces } = this.paths(id);
-    if (realpathSync(dir) !== dir || realpathSync(home) !== home || !lstatSync(file).isFile())
+    const paths = this.paths(id);
+    const { file, dir, role } = paths;
+    if (realpathSync(dir) !== dir || !lstatSync(file).isFile())
       throw Error("invalid_binding");
-    const record = json(file);
-    if (record.instance !== this.identity(id) || typeof record.enabled !== "boolean" ||
-        actorBinding(role, project, "studio:chat", spaces)?.source !== actorDigest(home))
+    const record: Owner = json(file);
+    if (record.instance !== this.identity(id) || typeof record.enabled !== "boolean")
       throw Error("invalid_binding");
-    return record as { instance: string; enabled: boolean };
-  }
-
-  // Pausing a resident must not implicitly start an older second clock.
-  ownsClock(id: string): boolean {
-    const { file, role } = this.paths(id);
-    return existsSync(file) || !!actorBinding(role, project, "studio:chat");
+    // Only an explicitly migrated owner can retain the resident's existing archive.
+    if (record.resident !== undefined) {
+      if (dirname(dir) !== this.base || typeof record.resident !== "string" ||
+          !/^ema-[a-z0-9]+(?:-[a-z0-9]+)*-life$/.test(record.resident)) throw Error("invalid_binding");
+      residentFile(file);
+      const local = join(homedir(), ".local", "share");
+      paths.home = join(local, record.resident, "state");
+      paths.spaces = join(local, "ema", "actor-spaces");
+      const state = lstatSync(paths.home);
+      if (!state.isDirectory() || (process.getuid && (state.uid !== process.getuid() || (state.mode & 0o077))))
+        throw Error("invalid_binding");
+    }
+    if (realpathSync(paths.home) !== paths.home) throw Error("invalid_binding");
+    const grant = actorBinding(role, project, "studio:chat", paths.spaces);
+    if (!grant || grant.source !== actorDigest(paths.home)) throw Error("invalid_binding");
+    return { ...paths, grant, record };
   }
 
   space(id: string) {
     try {
-      this.binding(id);
-      return this.paths(id).spaces;
+      return this.binding(id).spaces;
     } catch { return undefined; }
   }
+
+  // Pausing closes the writer, not access to the actor's own committed history.
+  readonly snapshot = (binding: ActorBinding, now: number) => {
+    try {
+      const owner = this.binding(binding.persona);
+      const { home, grant, record } = owner;
+      if (!isDeepStrictEqual(grant, binding)) return;
+      const slot = this.slots.get(binding.persona), worker = slot?.worker;
+      if (worker) {
+        if (!worker.active(owner)) return;
+      } else {
+        // Starting and draining can still hold the exclusive checkpoint.
+        if (slot?.transition) return;
+        if (record.resident) residentFile(join(home, "writer.sqlite"));
+        if (!readArchiveCheckpoint(home, grant.source)?.source) return;
+      }
+      // A live body does not require reading any historical records.
+      return { get recorded() { return readEpisodes(home, grant, now); }, body: worker?.port.body() };
+    } catch { return undefined; }
+  };
 
   status(id: string): ActorStatus {
     try {
       if (!existsSync(this.paths(id).file)) return { state: "unmanaged" };
-      if (!this.binding(id).enabled) return { state: "paused" };
-      if (this.closed) return offline("disconnected");
-      return this.reports.get(id) ?? offline("disconnected");
+      const binding = this.binding(id);
+      const { enabled, version } = binding.record;
+      const slot = this.slots.get(id);
+      let status: ActorStatus;
+      if (!enabled) status = { state: "paused" };
+      else if (this.closed || !slot) status = offline("disconnected");
+      else if (slot.report.state !== "online") status = slot.report;
+      else if (!slot.worker) status = { state: "starting" };
+      else status = slot.worker.active(binding) ? slot.report : offline("invalid_binding");
+      return version ? { ...status, version } : status;
     } catch { return offline("invalid_binding"); }
   }
 
+  // Merely opening Studio never adopts an existing archive.
+  canEnrol(id: string) {
+    const { dir, role } = this.paths(id);
+    return !this.closed && !this.slots.has(id) && ![
+      dir, join(this.previous, id),
+      join(homedir(), ".local/share/ema/actor-spaces", actorDigest(role)),
+    ].some(path => lstatSync(path, { throwIfNoEntry: false }));
+  }
+
   async create(id: string, enabled: boolean) {
-    const { dir, file, role, home, spaces } = this.paths(id);
+    if (this.closed) return offline("disconnected");
+    const { dir, role, home } = this.paths(id);
+    let draft: string | undefined;
     try {
+      if (!this.canEnrol(id)) return offline("invalid_binding");
       const instance = this.identity(id);
       directory(this.base);
-      mkdirSync(dir, { mode: 0o700 });
-      directory(home);
+      // Publish the owner and grant together so a failed first attempt is retryable.
+      draft = mkdtempSync(join(this.base, ".new-"));
+      directory(join(draft, "state"));
       const key = actorDigest(role);
-      directory(join(spaces, key));
+      const space = join(draft, "spaces", key);
+      directory(space);
       const grant = { v: 1, actor: id, key, project, space: "studio:chat", source: actorDigest(home) };
-      writeFileSync(join(spaces, key, "grant.json"), JSON.stringify(grant), { flag: "wx", mode: 0o600 });
-      writeFileSync(file, JSON.stringify({ instance, enabled }), { flag: "wx", mode: 0o600 });
-    } catch { return offline("invalid_binding"); }
-    this.onClaim?.(id);
+      writeFileSync(join(space, "grant.json"), JSON.stringify(grant), { flag: "wx", mode: 0o600 });
+      writeFileSync(join(draft, "owner.json"), JSON.stringify({ instance, enabled }), { flag: "wx", mode: 0o600 });
+      renameSync(draft, dir);
+    } catch (error) {
+      if (draft) rmSync(draft, { recursive: true, force: true });
+      return offline(error instanceof Error && error.message === "invalid_binding" ? "invalid_binding" : "storage");
+    }
     if (enabled) await this.start(id);
     return this.status(id);
   }
 
   async setEnabled(id: string, enabled: boolean) {
     if (this.closed) return offline("disconnected");
-    const { file } = this.paths(id);
-    const record = this.binding(id);
-    if (record.enabled !== enabled) {
-      const temp = file + "-" + crypto.randomUUID();
-      writeFileSync(temp, JSON.stringify({ ...record, enabled }), { flag: "wx", mode: 0o600 });
+    const { file, record } = this.binding(id);
+    const publish = (enabled: boolean) => {
+      // A second pause must invalidate a start offered during the first one.
+      const version = crypto.randomUUID(), temp = file + "-" + version;
+      const next = { ...record, enabled, version };
+      writeFileSync(temp, JSON.stringify(next), { flag: "wx", mode: 0o600 });
       renameSync(temp, file);
-    }
+      return next;
+    };
+    const changed = record.enabled !== enabled && publish(enabled);
     await this.start(id);
-    return this.status(id);
+    const status = this.status(id);
+    // A failed resume must not turn into a start on reload. Never undo another owner's change.
+    if (changed && enabled && status.state === "offline" && status.version === changed.version &&
+        isDeepStrictEqual(json(file), changed)) publish(false);
+    return status;
   }
 
   restore() {
@@ -151,34 +232,44 @@ export class ActorHost {
   }
 
   private start(id: string) {
-    const next = (this.transitions.get(id) ?? Promise.resolve()).then(() => this.sync(id));
-    this.transitions.set(id, next);
-    return next.finally(() => { if (this.transitions.get(id) === next) this.transitions.delete(id); });
+    const slot: ActorSlot = this.slots.get(id) ?? { report: offline("disconnected") };
+    this.slots.set(id, slot);
+    const next = (slot.transition ?? Promise.resolve()).then(() => this.sync(id, slot));
+    slot.transition = next;
+    return next.finally(() => { if (slot.transition === next) delete slot.transition; });
   }
 
-  private async sync(id: string) {
+  private async sync(id: string, slot: ActorSlot) {
     if (this.closed) return;
     try {
-      const initial = this.binding(id);
-      if (!initial.enabled) return await this.workers.get(id)?.stop();
-      if (this.workers.has(id)) return;
-      this.reports.set(id, { state: "starting" });
-      const active = () => {
+      const binding = this.binding(id);
+      const { worker } = slot;
+      if (worker?.active(binding)) return;
+      // A disconnected scene still owns the writer until its Room drains.
+      if (worker) await worker.stop();
+      const { record: initial, home, role, grant, dir } = binding;
+      if (!initial.enabled || this.closed) return;
+      slot.report = { state: "starting" };
+      const abort = new AbortController();
+      const memory = this.memory(id);
+      const active: Worker["active"] = verified => {
         try {
-          const record = this.binding(id);
-          return !this.closed && record.enabled && initial.instance === record.instance;
+          if (this.closed || abort.signal.aborted) return false;
+          const current = verified ?? this.binding(id);
+          return current.home === home && current.record.enabled && initial.instance === current.record.instance &&
+            initial.resident === current.record.resident && initial.version === current.record.version;
         } catch { return false; }
       };
-      if (this.closed || this.workers.has(id)) return;
-      if (!active()) throw Error("invalid_binding");
       await pricedModel(this.dataRoot, this.cfg, id);
-      const { dir, role, home, spaces } = this.paths(id);
-      const grant = actorBinding(role, project, "studio:chat", spaces);
-      if (!grant) throw Error("invalid_binding");
+      if (!active()) throw Error("invalid_binding");
+      // Validate file ownership here; the writer must recover any hot journal
+      // before it can require an existing checkpoint for a resident.
+      if (initial.resident) residentFile(join(home, "writer.sqlite"));
       // The grant lives beside the owner, not in an imported persona or in a prompt.
       const file = join(dir, "outside-grant.json");
       let channel: ReturnType<typeof privateChannel> = null;
-      if (this.world && existsSync(file)) {
+      const { requestWorld } = this.actions;
+      if (requestWorld && existsSync(file)) {
         channel = privateChannel(id, () => {
           if (!active()) return;
           const s = lstatSync(file);
@@ -186,48 +277,60 @@ export class ActorHost {
               (process.getuid && (s.uid !== process.getuid() || (s.mode & 0o077)))) return;
           const pin = json(file);
           if (pin.instance === initial.instance) return pin;
-        }, () => parse(readFileSync(this.cfg.configPath, "utf8")), this.world,
+        }, () => parse(readFileSync(this.cfg.configPath, "utf8")), requestWorld,
         target => prepareWorldDelivery(role, target));
       }
-      const abort = new AbortController();
       const observe = async (view: WorldObservation) => {
         if (!active()) throw Error("invalid_binding");
         const cfg = loadEmaGlobalConfig(this.cfg.configPath);
         if (cfg.personasDir !== this.cfg.personasDir) throw Error("invalid_binding");
         const meter = await leisureMeter(this.dataRoot,cfg,id);
-        return runObservation({role,root:spaces,dataRoot:this.dataRoot,configPath:cfg.configPath,
+        return runObservation({role,dataRoot:this.dataRoot,configPath:cfg.configPath,
           actors:this,signal:abort.signal,...meter}, view);
       };
-      const idleUntil = (now:number) => {
-        const pin = loadEmaGlobalConfig(this.cfg.configPath).activities?.personas?.[id];
-        return computeNextOrganicWakeDelayMs({nowMs:now*1000,...activitySettings(pin)}).wakeAtMs / 1000;
-      };
-      const port = await startActor(home,grant,observe,active,
-        status => this.reports.set(id,{...status,state:"online"}),
-        reason => void this.workers.get(id)?.stop(reason),this.openScene,channel,idleUntil);
+      const idleUntil = (now:number) =>
+        idleDeadline(now, loadEmaGlobalConfig(this.cfg.configPath).activities?.personas?.[id]);
+      const port = await startActor(home, { ...grant, resident: initial.resident !== undefined }, observe, active,
+        status => { if (!abort.signal.aborted) slot.report = {...status,state:"online"}; },
+        reason => {
+          if (abort.signal.aborted) return;
+          abort.abort();
+          void slot.worker?.stop(reason);
+        },this.openScene,channel,idleUntil,memory.autonomous ?? null);
+      let closeRoom: (() => Promise<void>) | undefined;
       let stopping: Promise<void> | undefined;
       const stop = (reason = "disconnected") => stopping ??= (async () => {
         abort.abort();
-        try { await port.close(); }
-        finally {
-          this.workers.delete(id);
-          this.reports.set(id, offline(modelFailure(Error(reason))));
-        }
+        slot.report = offline(modelFailure(Error(reason)));
+        try {
+          const closing = [this.releaseActor?.(id, initial.instance), closeRoom?.()];
+          const failed = (await Promise.allSettled(closing)).find(r => r.status === "rejected");
+          await port.close();
+          if (failed) throw failed.reason;
+        } finally { delete slot.worker; }
       })();
       if (!active()) return await stop();
-      this.workers.set(id, { port, active, stop });
+      if (initial.resident) {
+        try { closeRoom = await openResidentRoom(home, port); }
+        catch (err) { return await stop(err instanceof Error && err.message === "invalid_binding" ? "invalid_binding" : "disconnected"); }
+        if (!active()) return await stop();
+      }
+      slot.worker = { port, active, stop };
     } catch (err) {
-      if (!this.closed && !this.workers.has(id)) this.reports.set(id, offline(modelFailure(err)));
+      if (!this.closed && !slot.worker) slot.report = offline(modelFailure(err));
     }
   }
 
   async dispose() {
     this.closed = true;
     this.actions.dispose();
-    const readers = this.readers.dispose();
-    try {
-      await Promise.all(this.transitions.values());
-      await Promise.all([...this.workers.values()].map(w => w.stop()));
-    } finally { await readers; }
+    const closing = [...new Set(this.memories.values())].map(async memory => memory.dispose?.());
+    this.memories.clear();
+    for (const slot of this.slots.values()) {
+      closing.push(Promise.resolve(slot.transition).then(() => slot.worker?.stop()));
+    }
+    // Don't close the ledgers while another actor is still accounting for a request.
+    const failed = (await Promise.allSettled(closing)).find(r => r.status === "rejected");
+    if (failed) throw failed.reason;
   }
 }

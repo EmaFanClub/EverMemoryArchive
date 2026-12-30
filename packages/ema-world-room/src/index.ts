@@ -1,7 +1,27 @@
 import { homeRoutes } from "./device.js";
 import type { RoomLaunch } from "./launcher.js";
 import type { Hono } from "hono";
-import { Bind, Module, type Plugin } from "@prismshadow/penguin-core/plugin";
+import { Bind, Interface, Module, Use, type Plugin } from "@prismshadow/penguin-core/plugin";
+
+// Penguin's project views. Presence of a live connection is enough: the Room
+// never sends a request through it or accepts a host address from Studio.
+@Interface()
+export abstract class RoomConnection {}
+
+@Interface()
+export abstract class ProjectMachines {
+  abstract list(project: string): Array<{
+    machineId: string | null; alias: string; local: boolean; installed: {version: string; at: string} | null;
+  }>;
+  abstract projectApis(project: string): Promise<Array<{
+    machineId: string; alias: string; api: RoomConnection | null;
+  }>>;
+}
+
+@Interface()
+export abstract class ProjectAccess {
+  abstract find(user: string, project: string): {role:string} | null;
+}
 
 // This is a surface for an existing EMA, not another actor or life scheduler.
 // No World access, project credentials or private asset location at install.
@@ -17,7 +37,7 @@ import { Bind, Module, type Plugin } from "@prismshadow/penguin-core/plugin";
         shortDescriptionZh: "在本机载入房间和外观，与已有的 EMA 相见。",
         category: "learning-life",
         preinstall: false,
-        onboarding: "ema-world-room",
+        onboarding: "room",
       },
     ],
     "HttpModule.routes": [
@@ -34,6 +54,8 @@ import { Bind, Module, type Plugin } from "@prismshadow/penguin-core/plugin";
   },
 })
 export class EmaRoomPlugin {
+  @Use() private readonly access!: ProjectAccess;
+  @Use() private readonly machines!: ProjectMachines;
   private launch?: RoomLaunch;
   @Bind("ema-world-room.host") host = (start: RoomLaunch) => {
     this.launch = start;
@@ -41,10 +63,7 @@ export class EmaRoomPlugin {
   };
   @Bind("EmaRoomRoutes.routes") routes!: Hono;
   setup() {
-    this.routes = homeRoutes((plan, port) => {
-      if (!this.launch) throw Error("room start");
-      return this.launch(plan, port);
-    });
+    this.routes = homeRoutes(() => this.launch, this.access, this.machines);
   }
 }
 

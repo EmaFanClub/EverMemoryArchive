@@ -212,7 +212,7 @@ test("orbit: moving an idle physical book uses the shared gateway only, never a 
   const key = Symbol.for("HD0.shared.books"),
     old = globalThis[key],
     calls = [];
-  globalThis[key] = (...args) => calls.push(args);
+  globalThis[key] = Object.assign((...args) => calls.push(args), {writable: page => page===s});
   try {
     s.library.loans = [null, null];
     const path = ["bedside"],

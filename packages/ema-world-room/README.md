@@ -6,33 +6,50 @@ doesn't require a headset or implement WebXR.
 
 ## Open a room
 
-1. Install the plugin. Use HTTPS or localhost for browser file checks. Select
-   **打开房间** and choose a .ema-room and an .ema-avatar together, or drop
-   both on the title screen. If you pick just a room, select its EMA appearance
-   next in **角色外观**. Choose **进入房间** to launch.
-2. In **角色外观**, the player (**我**) uses an independent instance of
-   the EMA appearance by default. You can choose a different .ema-avatar
-   there. Use **完成** to save or **返回** (Esc) to cancel changes.
-3. **工坊对话** lets you choose an existing EMA in the signed-in project
-   for text chat. By default only explicitly submitted text, selected ID
-   and project are sent. The optional checkbox also shares seat/activity and
-   available local actions at send time. An asset cannot select an identity.
-   An action must be on that turn's menu, still be possible on reply, and
-   pass the original invitation/confirmation checks.
-4. WASD moves, Enter opens chat. **换房间** releases the renderer and texture
-   URLs. A verified set of assets is copied to IndexedDB in one transaction,
-   scoped to the current Penguin origin and project. Reopening restores it.
-   Use **移除本机资源** on the menu to remove the copy. Chat and action
-   permissions are separate from appearance files.
+1. On an unpaired device, choose **体验示例房间**. Walk around with WASD.
+   The built-in room and **星猫** appearance need no imports or existing companion.
+   An appearance changes what you see. It does not choose who hears you.
+2. To chat, select **只看房间 · 选择对话伙伴** inside the room. Choose a
+   companion and click **完成**. If the list is empty, [create a companion
+   in Studio](../use-ema/README.md#first-run-in-penguin), then **重新加载**.
+   Only the text you send is shared by default. **场景互动** also shares your
+   position, activity and available actions for that message.
+3. Press Enter to write. **回看** shows recent conversation from this visit only.
+   **换房间** returns to the title screen. Reopen a local room in the same tab
+   and press Enter to continue a draft for the same companion. Drafts never
+   send automatically. Reloading clears them.
+
+**Bring your own assets.** Use HTTPS or localhost for file checks. Select
+**从本机导入** or drop a `.ema-room`, a `.ema-avatar` or both on the title screen.
+Empty slots use built-in assets. In **角色外观**, **我** defaults to a separate
+instance of the same appearance. Choose a different avatar and click **完成**
+to change it. On entry, verified imports are saved together in IndexedDB for
+this Penguin origin and project. **移除本机资源** removes only those copies.
 
 ## Live rooms on Penguin Desktop
+
+With the [updated Studio and Room workbenches](../../docs/reference/migration.md#升级工坊),
+an administrator with project access can select **进入房间** in a companion’s Studio chat.
+The local **EMA 房间** checks the project, resident and host against this device’s
+pairing before it opens. For a remote resident, connect the machine in Penguin
+first. Its active SSH alias must match the pairing. A mismatch leaves you in the
+chat. The current Room client does not create a pairing, start the resident or announce a visit on open.
 
 When this device has a paired home for this project, opening the workbench
 asks UseEma to start or reuse its Room child. Room displays the paired
 resident; it has no Actor, attention scheduler or memory of its own. **换房间** returns to
 the title screen; **回家** reconnects. A failed live connection does not
-launch a simulated resident. Other rooms opened from files are independent
-foreground scenes. Their starting pose is not a report from a life service.
+launch a simulated resident. The example and imported rooms are local scenes.
+Their starting pose and objects are independent of the resident’s actual home.
+
+**Watching is not a visit.** In a visit-enabled room, press **C** →
+**实况与调试** → **来访设置** to choose what to share and whether to allow unsolicited
+speech and gestures. Choose **开始来访** to enter. Moving, choosing a
+seat, using a household item or sending a message with the scene can also start
+a visit. Drafts, menus, **E** calls and moving a physical book do
+not. The latest call invites at most one reply. **离开** returns to
+watching. A lost connection is not a departure. See
+[visiting and calling](../../scripts/expression/room/RESIDENT.md#visiting-and-calling).
 
 Pairing is provisioned on the local device outside the package: the
 owner's home host installs the two packs under its own `installed/`
@@ -57,25 +74,49 @@ node tools/pair.mjs --project PROJECT --visit VISIT --actor ACTOR --room FILE.em
 ```
 
 VISIT names an existing provisioned visit. ENTRY is the absolute path to that release's
-`scripts/expression/room/start.mjs`; HOST is the configured SSH alias for an existing remote home.\nFor a local companion managed by this plugin, set `--host "@actor"` explicitly.
+`scripts/expression/room/start.mjs`; HOST is the configured SSH alias for an existing remote home.
+For a local companion managed by this plugin, set `--host "@actor"` explicitly.
 The Room uses the pinned actor over IPC, never SSH. It opens with an empty shelf,
 not the remote library or rehearsal books. Remote-only voice, history, trajectory
 and QQ screen access are not part of this binding.
 
-For an already paired device (including a legacy launcher), replace **only**
-the launch record after installing a new release:
+For an SSH home moving from `book-v1` to `room-v2`, update the visitor
+program on this device and both UseEma and the bundled `current/life/owner.mjs`
+on the original host. Updating the two workbenches alone does not change the
+[paired programs](../../docs/reference/migration.md#升级配对房间). A working live
+view only verifies viewing. Local `@actor` homes use IPC instead.
+
+Check the installed visitor program separately. Older builds such as
+`9bba0582` with `notice-visit` can announce a visit after about six seconds
+of viewing the live scene. In this source package,
+`node tools/pair.mjs --inspect --project PROJECT --actor ACTOR` prints only the
+SHA-256 hashes of its server modules `identity.mjs` and `resident.mjs`. It does
+not open a room, check connectivity or verify the client’s visit behavior.
+
+To update an existing `penguin-v1` pairing, build the new ENTRY in a fresh
+directory under the **same** visit’s `room-code/`. Then run:
 
 ```sh
-node tools/pair.mjs --project PROJECT --visit VISIT --actor ACTOR --update-launcher --launcher ENTRY --host HOST
+node tools/pair.mjs --project PROJECT --actor ACTOR --update-launcher --launcher ENTRY
 ```
 
-Include the owner's optional `--assets DIR` and comma-separated `--features`
-on each update. Features (`notice-visit`, `world-actions`, `world-attention`,
-`affection`, `real-world`, `share-life`, `share-sky`) are opt-in. Attention
-needs visits and object actions. Sharing needs attention; sky also needs
-the reality bridge. With `real-world`, the paired Room can request and
-read fields from the existing [Real World](../ema-real-world/README.md)
-adapter through UseEma. Configuration and approvals stay in Penguin.
+Only the entry path and digest change. The host, permissions, installed packs
+and visitor appearance stay in place. Do not repeat the original options or
+pair again. Reopen the workbench after updating both ends.
+
+**Sharing and changing the home are separate permissions.**
+For example, `--features notice-visit,world-attention` lets visitors share
+nearby activity without giving them control of a lamp or a cup of tea.
+`world-attention` requires `notice-visit`. Use `world-actions` for household
+items; using them does not by itself share the activity. Moving a book
+depends on the live shelf, not on `world-actions`. A hug also needs
+`affection` and permission at the visitor's current position.
+
+`share-life` (activities across the room) and `share-sky` (local weather)
+require `world-attention`; weather also requires `real-world`. The paired
+Room can request and read approved fields from the existing
+[Real World](../ema-real-world/README.md) adapter through UseEma.
+Configuration and approvals stay in Penguin.
 The old standalone grant database is not imported. Pairing verifies the installed asset digests and
 pins the entry, without starting a session. Opening a cold room uses Penguin's
 own JavaScript runtime; users do not install Node.js or Python separately.

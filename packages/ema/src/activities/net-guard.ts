@@ -201,6 +201,7 @@ export interface PinnedHttpsBinaryResponse {
 export async function fetchHttpsPublicPinnedBytes(
   rawUrl: string,
   options?: {
+    signal?: AbortSignal;
     method?: "GET" | "POST";
     body?: Buffer;
     headers?: Record<string, string>;
@@ -209,6 +210,8 @@ export async function fetchHttpsPublicPinnedBytes(
     lookupImpl?: PublicDnsLookupFn;
   },
 ): Promise<PinnedHttpsBinaryResponse> {
+  const signal = options?.signal;
+  signal?.throwIfAborted();
   const safeUrl = validatePublicHttpsFeedUrl(rawUrl);
   const parsed = new URL(safeUrl);
   const method = options?.method ?? "GET";
@@ -228,29 +231,19 @@ export async function fetchHttpsPublicPinnedBytes(
     chosen = { address: hostname, family: net.isIP(hostname) };
   } else {
     const dnsRemaining = Math.max(1, deadlineMs - Date.now());
+    let timer: ReturnType<typeof setTimeout>;
+    let abort: () => void;
     const resolved = await new Promise<ReadonlyArray<{ address: string; family: number }>>(
       (resolve, reject) => {
-        let done = false;
-        const t = setTimeout(() => {
-          if (done) return;
-          done = true;
-          reject(new Error("FEED_TIMEOUT"));
-        }, dnsRemaining);
-        lookupImpl(hostname)
-          .then((res) => {
-            if (done) return;
-            done = true;
-            clearTimeout(t);
-            resolve(res);
-          })
-          .catch((err) => {
-            if (done) return;
-            done = true;
-            clearTimeout(t);
-            reject(err);
-          });
+        abort = () => reject(signal?.reason);
+        timer = setTimeout(() => reject(new Error("FEED_TIMEOUT")), dnsRemaining);
+        signal?.addEventListener("abort", abort, { once: true });
+        lookupImpl(hostname).then(resolve, reject);
       },
-    );
+    ).finally(() => {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", abort);
+    });
     if (!resolved || resolved.length === 0) {
       throw new Error("DNS_RESOLUTION_EMPTY");
     }
@@ -262,6 +255,7 @@ export async function fetchHttpsPublicPinnedBytes(
     chosen = { address: resolved[0].address, family: resolved[0].family };
   }
 
+  signal?.throwIfAborted();
   const remainingMs = deadlineMs - Date.now();
   if (remainingMs <= 0) {
     throw new Error("FEED_TIMEOUT");
@@ -288,6 +282,7 @@ export async function fetchHttpsPublicPinnedBytes(
         hostname,
         port: 443,
         path: `${parsed.pathname}${parsed.search}`,
+        signal,
         method,
         agent: false, // Dedicated connection: never reuse pooled sockets across DNS checks
         servername: net.isIP(hostname) === 0 ? hostname : undefined,
@@ -372,6 +367,7 @@ export async function fetchHttpsPublicPinnedBytes(
 export async function fetchHttpsPublicPinned(
   rawUrl: string,
   options?: {
+    signal?: AbortSignal;
     method?: "GET" | "POST";
     body?: Buffer;
     headers?: Record<string, string>;

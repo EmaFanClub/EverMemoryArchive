@@ -53,7 +53,6 @@ export class Energy {
     const result=this.db.prepare("UPDATE meals SET confirmed=1,cost=?,uncached=?,cached=?,out=? WHERE id=? AND confirmed=0")
       .run(cost,usage.cache_write,usage.cache_read,usage.output,id);
     if (result.changes!==1) throw Error("already accounted");
-    if (cost>HOLD) throw Object.assign(Error("outside reservation"),{blocked:true});
   }
   meter(now) {
     const d=day(now), {cost,pending,...counts}=this.read.get(d);

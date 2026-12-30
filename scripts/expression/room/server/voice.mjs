@@ -94,7 +94,7 @@ export function voiceBridge(host, { exchange, launch = spawn } = {}) {
     register(client, id, { messageId, remark }) {
       if (closed || !uuid.test(client) || live.has(id)) return false;
       const chat = uuid.test(id) && typeof messageId === "string" && messageId.trim() && messageId.length <= 160;
-      const aside = /^attention:\d+$/.test(id) && typeof remark === "string" &&
+      const aside = /^encounter:[1-9]\d*$/.test(id) && typeof remark === "string" &&
         !!remark.trim() && Array.from(remark).length <= 108 && !/[\p{C}<>{}\[\]/*@]/u.test(remark);
       if (!chat && !aside) return false;
       if (live.size >= 32) drop(live.keys().next().value);
@@ -102,6 +102,9 @@ export function voiceBridge(host, { exchange, launch = spawn } = {}) {
       timer.unref();
       live.set(id, { client, timer, source: chat ? { messageId } : { remark } });
       return true;
+    },
+    revoke(client) {
+      for (const [id, item] of live) if (item.client === client) drop(id);
     },
     async take(x) {
       const item = live.get(x?.id);

@@ -10,36 +10,36 @@ export type SelfScheduleStatus =
   | "superseded_by_inbound"
   | "expired";
 
-export interface SelfScheduleRecord {
-  /** Reconsideration count, not evidence of delivery. */
-  reviewCount?: number;
-  id: string;
-  personaId: string;
+export interface RouteKey {
   world: string;
   channelId: string;
   scope: string;
+}
+
+interface ScheduledItem extends RouteKey {
+  id: string;
+  createdAtMs: number;
+  updatedAtMs: number;
+}
+
+export interface SelfScheduleRecord extends ScheduledItem {
+  /** Reconsideration count, not evidence of delivery. */
+  reviewCount?: number;
+  personaId: string;
   kind: SelfScheduleKind;
   fireAtMs: number;
   note: string;
   cancelOnUserReply: boolean;
   status: SelfScheduleStatus;
-  createdAtMs: number;
-  updatedAtMs: number;
   firedAtMs: number | null;
 }
 
-export interface OpenLoopRecord {
-  id: string;
+export interface OpenLoopRecord extends ScheduledItem {
   title: string;
   summary: string;
-  scope: string;
-  world: string;
-  channelId: string;
   status: OpenLoopStatus;
   dueAtMs: number | null;
   sourceRef: string;
-  createdAtMs: number;
-  updatedAtMs: number;
   followUpCount: number;
   lastFollowedUpAtMs: number | null;
 }
@@ -63,12 +63,9 @@ export interface DreamJournalEntry {
   surfacedAtMs: number | null;
 }
 
-export interface ProactiveDeliveryRecord {
+export interface ProactiveDeliveryRecord extends RouteKey {
   id: string;
   sentAtMs: number;
-  world: string;
-  channelId: string;
-  scope: string;
   activityId: string;
   loopId: string | null;
   /** Historical tag, never selected for new deliveries. */
@@ -78,12 +75,8 @@ export interface ProactiveDeliveryRecord {
 }
 
 export interface QuietPolicyConfig {
-  /**
-   * Enforcement mode:
-   * - `"advisory"`: mechanism-only mode (default in live runtime) — exposes factual counts/time to the
-   *   companion without blocking her speech or self-schedules (still enforces hard cross-scope isolation).
-   * - `"enforce"`: legacy hard-gating mode (used when user explicitly configures hard quiet/cap limits).
-   */
+  /** Live advisory mode reports timing and counts; explicit enforcement gates delivery.
+   * Scope isolation applies in both modes. */
   mode?: "advisory" | "enforce";
   /** Local minute-of-day when quiet hours begin (default: 23*60+30 = 23:30). */
   quietHoursStartMinute: number;
@@ -97,15 +90,9 @@ export interface QuietPolicyConfig {
   minCooldownMinutes?: number;
   /** Opt in to suppression / decay after this many unanswered deliveries. */
   maxConsecutiveUnanswered?: number;
-  /**
-   * Hours after the 2nd unanswered proactive delivery before unlocking a gentle next-day check-in
-   * instead of permanently silencing the companion (default: 24).
-   */
+  /** Hours before retry after reaching the unanswered limit (default 24). */
   unansweredDecayHours?: number;
-  /**
-   * Base hours between ultra-gentle "nightlight" check-ins when a quiet user stays unanswered for
-   * 3+ consecutive proactive turns (48h at 3, capped at 72h at 4+; default: 48).
-   */
+  /** Base interval beyond that limit (default 48h, capped at 72h). */
   nightlightIntervalHours?: number;
   /** Optional explicit IANA timezone (default: system local timezone). */
   timeZone?: string;

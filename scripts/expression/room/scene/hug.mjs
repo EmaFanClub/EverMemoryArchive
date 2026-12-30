@@ -1,6 +1,6 @@
 import { d, loc, ob, angle, turn } from "./coordinates.mjs";
 import { clear, hdLevel, deckAt } from "./floor.mjs";
-import { perform } from "./entry.mjs";
+import { enter, perform } from "./entry.mjs";
 import { laneGap } from "./reading.mjs";
 import { soft, gait } from "./movement.mjs";
 import { stopInteraction } from "./touch.mjs";
@@ -13,7 +13,7 @@ function offerHug(s) {
   s.hugStep = null;
   s.noLane = 0;
   s.blockedBook = 0;
-  s.wantHug = s.now + 15;
+  s.wantHug = true;
   s.pending = null;
   // Near in plan view can still mean half a metre above the visitor.
   // Request a real approach before the short, same-deck final alignment.
@@ -48,6 +48,14 @@ function hugTarget(p, a) {
     : null;
 }
 function alignHug(s, c, dt) {
+  if (s.wantHug && s.mode === "approach" && s.blocked && !s.a.lift) {
+    // The route solver could not make progress. A slow but moving approach
+    // is still live; there is no separate deadline for an embrace.
+    releaseHug(s);
+    enter(s, "talk");
+    s.noLane = s.now + 3;
+    return;
+  }
   if (s.a.lift || s.p.lift || !s.wantHug || s.mode !== "talk" || s.hug) return;
   const { p, a } = s;
   if (!s.hugStep) {

@@ -6,7 +6,7 @@ import { SimpleEmaRouter } from "./router.js";
 import { WorldActionRegistry } from "./world-actions.js";
 import { WorldAccess, type AccessOperation } from "./world-access.js";
 import { PenguinChannelWorld } from "./worlds/penguin-channel-world.js";
-import type { Disposable, EmaWorld } from "./interfaces.js";
+import type { Disposable, EmaCtx, EmaWorld } from "./interfaces.js";
 
 export interface SharedWorldHubOptions {
   /** Use the same snapshot that the child passed to the factories. */
@@ -17,7 +17,7 @@ export interface SharedWorldHubOptions {
   /** Parent routes are listed for discovery only. They never execute in World. */
   hostRoutes?: ReturnType<SimpleEmaRouter["listRoutes"]>;
   /** Optional horizontally contributed worlds (from `UseEmaPlugin.worlds`) mounted into this hub. */
-  extraWorlds?: ReadonlyArray<{
+  extraWorlds?: Iterable<{
     worldId: string;
     world: EmaWorld;
     operations?: readonly AccessOperation[];
@@ -39,10 +39,8 @@ export interface SharedWorldHub {
 }
 
 export function createWorldHubInstance(options: SharedWorldHubOptions = {}): SharedWorldHub {
-  // A factory owns a not-yet-started adapter until the Hub takes this list.
-  // Each successful start trades that responsibility for its returned handle.
-  const extras = options.extraWorlds ?? [];
-  const pending = new Set(extras.map(row => row.world));
+  // Each successful start trades the unstarted adapter for its returned handle.
+  const pending = new Set<EmaWorld>();
   if (options.hd0) pending.add(options.hd0);
   const registry = new Map<string, EmaWorld>();
   const actionWorlds = new Map<string, WorldActionRegistry>();
@@ -62,6 +60,11 @@ export function createWorldHubInstance(options: SharedWorldHubOptions = {}): Sha
   };
 
   try {
+    // Take ownership before asking for the next factory, and before validating any ids.
+    const extras = Array.from(options.extraWorlds ?? [], entry => {
+      pending.add(entry.world);
+      return entry;
+    });
     const cfg = options.config ?? loadEmaGlobalConfig(options.configPath);
     const { world } = cfg;
     fs.mkdirSync(world.dataDir, { recursive: true });
@@ -101,10 +104,20 @@ export function createWorldHubInstance(options: SharedWorldHubOptions = {}): Sha
       }));
       const actions = own(new WorldActionRegistry(worldId, port));
       actionWorlds.set(worldId, actions);
-      return { instance, port, actions };
+      const name = instance === channelWorld ? "PenguinChannelWorld"
+        : worldId.charAt(0).toUpperCase() + worldId.slice(1) + "World";
+      const ctx: EmaCtx = {
+        access: port, actions,
+        router: {
+          serve: (path, handler, description) => router.serve(path, handler, description, name),
+          read: router.read.bind(router),
+          listRoutes: router.listRoutes.bind(router),
+        },
+      };
+      return { instance, ctx };
     });
-    for (const { instance, port, actions } of mounted) {
-      own(instance.start({ router, access: port, actions }));
+    for (const { instance, ctx } of mounted) {
+      own(instance.start(ctx));
       pending.delete(instance);
     }
 
@@ -113,27 +126,9 @@ export function createWorldHubInstance(options: SharedWorldHubOptions = {}): Sha
       pending.delete(options.hd0);
     }
 
-    const listFormattedRoutes = () => {
-      return [...router.listRoutes(), ...(options.hostRoutes ?? [])]
-        .filter((r) => r.prefix !== "/world/routes")
-        .map((r) => {
-          let worldName = r.worldName;
-          if (!worldName) {
-            if (r.prefix.startsWith("/world/channel")) worldName = "PenguinChannelWorld";
-            else if (r.prefix.startsWith("/world/bilibili")) worldName = "BilibiliWorld";
-            else if (r.prefix.startsWith("/world/web")) worldName = "WebWorld";
-            else {
-              const seg = r.prefix.replace(/^\/world\//, "").split("/")[0] || "world";
-              worldName = `${seg}World`;
-            }
-          }
-          return {
-            worldName,
-            prefix: r.prefix,
-            description: r.description,
-          };
-        });
-    };
+    const listFormattedRoutes = () => [...router.listRoutes(), ...(options.hostRoutes ?? [])]
+      .filter(r => r.prefix !== "/world/routes")
+      .map(({ prefix, description, worldName = "World" }) => ({ worldName, prefix, description }));
 
     own(
       router.serve(

@@ -171,7 +171,7 @@ export function createRoomControls({
     $("#altTips").textContent =
       mode === 2
         ? "WASD 飞行 · 空格上升 · Q 下降 · 右拖平移 · Shift 加速 · V 回到角色"
-        : "WASD 走动 · 拖动环视 · 滚轮调视野 · E 呼唤 · V 自由飞行";
+        : "WASD 走动 · 拖动环视 · 滚轮调视野"+(sharedRoom&&!sharedRoom.contact?"":" · E 呼唤")+" · V 自由飞行";
     if (!panel.hidden) controls();
     focusRoom();
   }
@@ -201,6 +201,7 @@ export function createRoomControls({
   function callResident() {
     const { s, active, ready } = read();
     if (sharedRoom) {
+      if (!sharedRoom.contact) return;
       if (!ready) return toast("房间还在加载，未发出呼唤。");
       output?.stop();
       if(studio)active?.ai.softenSpeech?.(s);
@@ -318,11 +319,7 @@ export function createRoomControls({
     // panel is open. Never take a keystroke from an editor or a confirmation.
     if (sharedRoom) window.addEventListener("keydown", (e) => {
       if (document.querySelector("#resident-qq")?.open) return;
-      const { s, active, ready, waitingInvite } = read();
-      if (e.key==="Escape" && !e.isComposing && waitingInvite) {
-        waitingInvite.cancel();
-        e.preventDefault();e.stopImmediatePropagation();return;
-      }
+      const { s, active, ready } = read();
       if(e.key==="Escape"&&!e.isComposing&&s?.house?.ask){
         active.ai.confirmCompany(s,false);
         e.preventDefault();e.stopImmediatePropagation();return;
@@ -333,25 +330,20 @@ export function createRoomControls({
         e.preventDefault();e.stopImmediatePropagation();return;
       }
       if (e.key==="Escape" && !e.isComposing && s?.house?.allowAffection &&
-          (s.house.affection || s.house.chatPending || sharedRoom.contact.calling)){
+          (s.house.affection || s.house.chatPending)){
         active.ai.cancelAffection(s);
         active.ai.pauseCompany?.(s);
+        sharedRoom.contact?.sample?.();
         toast("已停止亲近 · 可说「可以靠近了」恢复主动");
         e.preventDefault();e.stopImmediatePropagation();return;
       }
-      if (e.key==="Escape"&&!e.isComposing&&(s?.house?.pair||s?.house?.readSeat)){
+      if (e.key==="Escape"&&!e.isComposing&&s?.house?.pair){
         active.ai.pauseCompany(s);
         e.preventDefault();e.stopImmediatePropagation();return;
       }
-      if (chat.hidden && e.key === "Escape" && !e.isComposing && sharedRoom.contact.waiting && !$("#confirm").open) {
-        e.preventDefault();
-        e.stopImmediatePropagation();
-        sharedRoom.contact.cancel();
-        return;
-      }
       const keyE = e.code === "KeyE" ||
         ((!e.code || e.code === "Unidentified") && /^[Ee]$/.test(e.key) && e.keyCode !== 229);
-      if (!keyE || e.defaultPrevented || e.isComposing || e.ctrlKey || e.metaKey || e.altKey ||
+      if (!keyE || !sharedRoom.contact || e.defaultPrevented || e.isComposing || e.ctrlKey || e.metaKey || e.altKey ||
           e.target?.isContentEditable || e.target?.closest?.('input,textarea,select,[contenteditable],[role="textbox"]') ||
           !chat.hidden || $("#confirm").open || !ready) return;
       e.preventDefault();

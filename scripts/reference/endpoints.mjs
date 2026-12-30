@@ -32,7 +32,8 @@ export function endpoints(
     const node = registrations.get(name);
     if (!node) throw Error("Missing EMA tool: " + name);
     const fields = declaration(actionsFile, type).type.members.map((m) => m.name.text + (m.questionToken ? "?" : ""));
-    const schema = node.arguments[1].properties.find((p) => p.name?.text === "inputSchema")?.initializer;
+    const input = node.arguments[1].properties.find((p) => p.name?.text === "inputSchema")?.initializer;
+    const schema = input?.expression?.name?.text === "refine" ? input.expression.expression : input;
     const inputs = schema?.arguments[0].properties.map((p) =>
       p.name.text + (p.initializer.expression?.name?.text === "optional" ? "?" : ""));
     if (inputs?.join() !== fields.join()) throw Error("Check MCP input against " + type);
@@ -80,11 +81,16 @@ export function endpoints(
     [
       "World 子进程 · Hub 与内建通道",
       [core + "world-hub.ts", core + "worlds/penguin-channel-world.ts", core + "worlds/vrc.ts"],
-      "WorldHub 汇总宿主和世界适配器登记的路由。内建频道可查消息；启用 VRChat 适配器后还可查它的连接状态。",
+      "WorldHub 列出已登记的路由，包括宿主提供的路由名称。内建频道可查消息；启用 VRChat 适配器后还可查它的连接状态。",
     ],
     [
-      "Penguin 宿主 · 认知、记忆与素材",
-      ["cognitive", "memory-memo", "sticker-surf"].map(
+      "World 子进程 · 书架、贴图与浏览",
+      [host + "routes/hub-sticker-surf-routes.ts"],
+      "`GET /world/personal/discoveries?persona=ID` 只查获准来源的本地缓存。`q` 匹配来源、标题或摘录，`count` 为匹配总数。`offset` 从 0 起，每页最多 24 条。查询不刷新来源、不开页、不记翻阅。只有宿主的角色通道可以提交翻阅请求。",
+    ],
+    [
+      "Penguin 宿主 · 认知、记忆与备忘",
+      ["cognitive", "memory-memo"].map(
         (n) => host + "routes/hub-" + n + "-routes.ts",
       ),
       "宿主用 `/world/pending` 查询待处理的来信。`GET /world/memory/scenes` 列出记忆索引，`epoch` 展开一个时期包含的场景，`scene` 按场景编号从原文档案读取回合，不依赖索引可读。",
@@ -92,7 +98,7 @@ export function endpoints(
     [
       "QQ Bot",
       ["packages/ema-world-qqbot/src/world-routes.ts"],
-      "适配器接收平台事件，按频道查询、发送或撤回消息。发送结果要核对回复所在的频道和平台返回的消息编号。",
+      "适配器按频道查询、发送或撤回消息。被动回复受平台窗口约束；主动发言受限时查连接状态。发送结果核对原频道和平台返回的消息编号。",
     ],
     [
       "Web",
@@ -105,7 +111,7 @@ export function endpoints(
         "packages/ema-world-bilibili/src/world.ts",
         "packages/ema-world-bilibili/src/world-routes.ts",
       ],
-      "可按频道读取弹幕、评论或私信，也可查询可用动作并提交请求。账户登录状态与具体动作的结果分别返回。",
+      "弹幕、私信、评论回复和点赞分别指定 `roomId`、`mid`、`targetId` 和 `postId`，点赞另需 `commentId`。`accepted` 仅表示发送端接受了请求，不代表送达。发布动态取得 `dynamicId` 才记为 `published`。",
     ],
   ];
   const hub = groups.flatMap(([title, files, purpose]) => {
@@ -177,8 +183,8 @@ export function endpoints(
       ),
       fileLink(code("createActorMcp"), actorMcp) + " 只把 " + code("POST " + mcp) +
         " 交给 MCP SDK。请求的 `Host` 必须是回环地址，且不能带 `Origin`。表中的 `none` 表示不走工坊的用户认证。",
-      link("角色工具", "interfaces/ActorTool") + "固定为发言、行动和回忆。增删 World 不改变工具名和参数结构，只改变本轮提供的对象与选项。",
-      fileLink(code("ActorActions.call"), actionsFile) + " 先核对本轮提供的引用，再核对同一会话" +
+      link("角色工具", "interfaces/ActorTool") + "固定为发言、行动和回忆。增删 World 不改变工具名和参数结构，本轮可访问的世界和对象按实际授权提供。",
+      fileLink(code("ActorActions.call"), actionsFile) + " 先核对本轮凭证，再核对同一会话" +
         link("主任务正在执行的工具调用", "interfaces/PenguinRunningTools") +
         "。工具名和完整参数必须一致。同一任务按调用编号分别受理，每个编号只用一次。排到执行时还要确认任务和调用仍然有效。",
       "## 角色的对外发言",
@@ -190,11 +196,18 @@ export function endpoints(
         link("实际回执", "actor:提交与回执") + "为准。",
       "## 现场行动与回忆",
       tool("act", "ActInput", "现场行动与回忆"),
-      "`choice` 指向本轮的一项" + link("具体行动", "interfaces/Choice") +
-        "。记录指定时段的邀请、记下对方的回应、放大看一处细节，各有自己的引用。记录邀请不能代替发言。",
-      "居住场景的行动回执中，`started` 表示开始，`completed` 才表示完成。若回执包含 `choices`，这是按行列出的选项文本，每行是 `choice: 引用 说明`。旧引用随之失效，即使新文本为空也一样。若列出「查看刚才行动的进展」，用它的新引用查询，不必重复执行。",
+      "`here` 是" + link("本轮现场凭证", "interfaces/Environment") + "。只传 `here` 返回 `worlds`；加上 `world` 可查这个世界的操作和参数。",
+      "已知操作可以直接调用。`action` 必须指明 `world`，`args` 只能跟随 `action`。下表是" + link("现有 World 的例子", "world:世界与适配器") + "，当下能用哪些，以本轮授权和执行时的现场为准。",
+      table(["world", "action 与 args", "实际含义"], [
+        [code("room"), "`inspect({object?})` · `move({object})` · `listen({object: 'visitor'})`", "自述含 `description` 和无需指定物件的 `verbs`。用 `inspect` 查现场，指定 `object` 则查该对象的动词。侧耳听时，`action` 填 `listen`，`args` 填 `{object: 'visitor'}`，仍须核对" + link("当时的许可", "perception:交谈与原位动作") + "。"],
+        [code("shelf"), "`list({q?, offset?})` · `open({item})`", "`q` 在来源、标题、作者和分类中查" + link("在架条目", "world:公共书架") + "。有 `nextOffset` 时用它作下次的 `offset`；已有 `item` 可直接翻开。"],
+        [code("bilibili"), "`inspect` · `watch` · `listen`，传 `{url}`", "只查本批来信中可用的视频，分别取文字、抽样画面或音频片段。"],
+        [code("sight"), "`observe` · `lookAround` · `lookAt` · `inspect` · `keepPhoto`", "环视的 `target` 填 left 或 right；看向和细看用目标 ID。取景时可用 `focus` 指定细节。"],
+        [code("invitation"), "`offer({activity, when})` · `withdraw({ref})` · `answer({ref, state})`", "记录发出的邀请、撤回或对方的回应，不代替发言。"],
+      ]),
+      "例如 `act({here, world: 'room', action: 'move', args: {object: 'desk'}})` 请求走到书桌旁。是否生效看" + link("执行回执", "world:行动与回执") + "；`started` 只表示已经开始。",
       tool("recall", "RecallInput", "现场行动与回忆"),
-      "`from` 指向本轮的回忆来源，与收件对象 `to` 无关。没有收件对象也能回想。`query` 填关键词或记得的一段原话。忽略大小写和空白后按连续文字匹配，不分词，也不做语义搜索。例如「约定 第三章」匹配不到「约定明天读第三章」。 " +
+      "本轮给出 `from` 才能回想，与是否有收件对象 `to` 无关。`query` 填记得的一段原话。默认记忆忽略大小写和空白后按连续文字匹配，不分词，也不做语义搜索。例如「约定 第三章」匹配不到「约定明天读第三章」。 " +
         link("近期对话与主动回想", "memory:近期对话的选取"),
       "## Studio 与工坊",
       "工坊管理接口挂在 " + code(admin) + "，使用 Penguin 用户认证。下表列出相对路径。`GET /persona/chat` 读取角色会话，`POST /persona/chat` 发送消息或重置。工坊私聊带 `turnId` 时，可用原编号和原文重试。对应模块：" +
@@ -219,7 +232,7 @@ export function endpoints(
   const purpose = {
     sandbox: "查看沙箱状态、核对可执行文件或生成平台配置。",
     world: "列出路由、读取资源、提交动作或安排延后处理。`ema world post` 供人手动提交请求，不能代替角色的发言工具。",
-    schedule: "设置、列出或取消角色为自己安排的提醒。",
+    schedule: "查看或取消旧排期。旧排期不会唤醒角色。",
     memory: "列出场景和时期，按场景编号读原文，或按时期编号查所属场景。",
     memo: "记录、查询和更新待办、备忘或书签。",
     places: "列出已配置的内容来源或接收 Telegram 推荐。",

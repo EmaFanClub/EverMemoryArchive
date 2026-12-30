@@ -67,23 +67,17 @@ export class QQBotGatewayClient {
   private readonly handshakeTimeoutMs: number;
 
   private ws: WebSocket | null = null;
-  private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
-  private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
-  private handshakeTimer: ReturnType<typeof setTimeout> | null = null;
+  private connection?: AbortController;
+  private heartbeatTimer?: ReturnType<typeof setInterval>;
+  private reconnectTimer?: ReturnType<typeof setTimeout>;
+  private handshakeTimer?: ReturnType<typeof setTimeout>;
   private closed = false;
   private sessionId: string | null = null;
-  /** Latest sequence number received from gateway (used for `op: 1` heartbeats). */
+  /** Heartbeats acknowledge receipt; Resume must only acknowledge durable processing. */
   private lastReceivedSeq: number | null = null;
-  /** Latest contiguous sequence number durably processed by `onEvent` (used for `op: 6` Resume). */
   private lastAckedSeq: number | null = null;
-  /** Whether a sent `op: 1` heartbeat is still awaiting `op: 11` ACK on the current socket. */
   private awaitingHeartbeatAck = false;
-  /** Serializes inbound event processing so `lastAckedSeq` stays strictly contiguous. */
   private dispatchChain: Promise<void> = Promise.resolve();
-  /** Monotonic socket generation counter scoping async callbacks to the active connection. */
-  private socketGeneration = 0;
-  /** Halts further `lastAckedSeq` advancement on the current socket after a handler failure. */
-  private dispatchFailed = false;
   private reconnectAttempt = 0;
   private consecutiveFailures = 0;
   private totalReconnects = 0;
@@ -148,71 +142,54 @@ export class QQBotGatewayClient {
   }
 
   async connect(): Promise<void> {
+    this.detach(1000, "superseded");
     this.closed = false;
-    if (this.disconnectedSinceMs === null) {
-      this.disconnectedSinceMs = this.now();
-    }
+    this.disconnectedSinceMs ??= this.now();
+    this.connection = new AbortController();
+    const { signal } = this.connection;
+    this.setState(this.reconnectAttempt > 0 ? "reconnecting" : "connecting");
     try {
-      await this.openSocket();
+      const url = await this.rest.getGatewayUrl();
+      if (!signal.aborted) this.attach(this.webSocketFactory(url), signal);
     } catch (err) {
+      if (signal.aborted) return;
       this.onError?.(err instanceof Error ? err : new Error(String(err)));
-      if (!this.closed) {
-        this.scheduleReconnect();
-      }
+      if (!signal.aborted) this.scheduleReconnect();
     }
   }
 
   close(): void {
     this.closed = true;
-    this.socketGeneration += 1;
-    this.clearTimers();
-    if (this.ws) {
-      const ws = this.ws;
-      this.ws = null;
-      try {
-        ws.close(1000, "client shutdown");
-      } catch {
-        // Ignore close errors
-      }
-    }
+    this.detach(1000, "client shutdown");
     this.setState("closed");
   }
 
-  /**
-   * Immediately detaches a dead/retired socket and schedules reconnect without waiting
-   * indefinitely for a peer close frame (e.g. Node 24 undici WebSocket on half-open TCP).
-   */
-  private retireSocket(
-    ws: WebSocket,
-    gen: number,
-    reason: string,
-    options: { resetSession?: boolean; closeCode?: number } = {},
-  ): void {
-    if (this.ws !== ws || gen !== this.socketGeneration) return;
-    this.socketGeneration += 1;
-    this.ws = null;
+  // Retire callbacks before closing the transport: a close event may be synchronous or never arrive.
+  private detach(code?: number, reason?: string): void {
+    this.connection?.abort();
+    this.connection = undefined;
+    clearInterval(this.heartbeatTimer);
+    clearTimeout(this.handshakeTimer);
+    clearTimeout(this.reconnectTimer);
+    this.reconnectTimer = undefined;
     this.awaitingHeartbeatAck = false;
-    if (this.heartbeatTimer) {
-      clearInterval(this.heartbeatTimer);
-      this.heartbeatTimer = null;
+    const ws = this.ws;
+    this.ws = null;
+    if (code !== undefined) {
+      try { ws?.close(code, reason); } catch { /* Already disconnected. */ }
     }
-    if (this.handshakeTimer) {
-      clearTimeout(this.handshakeTimer);
-      this.handshakeTimer = null;
-    }
-    if (options.resetSession) {
-      this.sessionId = null;
-      this.lastReceivedSeq = null;
-      this.lastAckedSeq = null;
-    }
-    try {
-      ws.close(options.closeCode ?? 4000, reason);
-    } catch {
-      // Ignore close errors on already-closed sockets
-    }
-    if (!this.closed) {
-      this.scheduleReconnect();
-    }
+  }
+
+  private retireSocket(signal: AbortSignal, reason: string): void {
+    if (signal.aborted) return;
+    this.detach(4000, reason);
+    this.scheduleReconnect();
+  }
+
+  private resetSession(): void {
+    this.sessionId = null;
+    this.lastReceivedSeq = null;
+    this.lastAckedSeq = null;
   }
 
   private setState(next: "connecting" | "ready" | "reconnecting" | "closed"): void {
@@ -230,93 +207,25 @@ export class QQBotGatewayClient {
     this.onStateChange?.(next);
   }
 
-  private clearTimers(): void {
-    if (this.heartbeatTimer) {
-      clearInterval(this.heartbeatTimer);
-      this.heartbeatTimer = null;
-    }
-    if (this.handshakeTimer) {
-      clearTimeout(this.handshakeTimer);
-      this.handshakeTimer = null;
-    }
-    if (this.reconnectTimer) {
-      clearTimeout(this.reconnectTimer);
-      this.reconnectTimer = null;
-    }
-    if (this.handshakeTimer) {
-      clearTimeout(this.handshakeTimer);
-      this.handshakeTimer = null;
-    }
-  }
-
-  private armHandshakeTimeout(ws: WebSocket, gen: number): void {
-    if (this.handshakeTimer) {
-      clearTimeout(this.handshakeTimer);
-    }
-    this.handshakeTimer = setTimeout(() => {
-      this.handshakeTimer = null;
-      if (this.closed || this.ws !== ws || gen !== this.socketGeneration || this._state === "ready") {
-        return;
-      }
-      this.onError?.(new Error("[EMA QQBot Gateway] Handshake timed out before READY; reconnecting."));
-      this.retireSocket(ws, gen, "handshake timeout");
-    }, this.handshakeTimeoutMs);
-  }
-
-  private clearHandshakeTimeout(): void {
-    if (this.handshakeTimer) {
-      clearTimeout(this.handshakeTimer);
-      this.handshakeTimer = null;
-    }
-  }
-
-  private async openSocket(): Promise<void> {
-    if (this.closed) return;
-    const gen = ++this.socketGeneration;
-    this.setState(this.reconnectAttempt > 0 ? "reconnecting" : "connecting");
-
-    const gatewayUrl = await this.rest.getGatewayUrl();
-    if (this.closed || gen !== this.socketGeneration) return;
-
-    if (this.ws) {
-      try {
-        this.ws.close(1000, "superseded");
-      } catch {}
-    }
-
-    const ws = this.webSocketFactory(gatewayUrl);
+  private attach(ws: WebSocket, signal: AbortSignal): void {
     this.ws = ws;
-    this.awaitingHeartbeatAck = false;
-    this.dispatchFailed = false;
-    // Fresh per-socket dispatch queue so a stalled handler on a retired socket
-    // can never block readiness or replay on the replacement socket.
+    // A stalled dispatch on an old socket cannot block replay on its replacement.
     this.dispatchChain = Promise.resolve();
-    this.armHandshakeTimeout(ws, gen);
+    this.handshakeTimer = setTimeout(() => {
+      if (signal.aborted || this._state === "ready") return;
+      this.onError?.(new Error("[EMA QQBot Gateway] Handshake timed out before READY; reconnecting."));
+      this.retireSocket(signal, "handshake timeout");
+    }, this.handshakeTimeoutMs);
 
     ws.addEventListener("message", (event) => {
-      void this.handleMessage(ws, gen, String(event.data ?? ""));
-    });
-
+      void this.handleMessage(signal, String(event.data ?? ""));
+    }, { signal });
     ws.addEventListener("error", () => {
-      if (this.ws !== ws || gen !== this.socketGeneration) return;
-      this.onError?.(new Error("[EMA QQBot Gateway] WebSocket transport error."));
-    });
-
+      if (!signal.aborted) this.onError?.(new Error("[EMA QQBot Gateway] WebSocket transport error."));
+    }, { signal });
     ws.addEventListener("close", (event) => {
-      if (this.ws !== ws || gen !== this.socketGeneration) {
-        return;
-      }
-      this.socketGeneration += 1;
-      this.ws = null;
-      this.awaitingHeartbeatAck = false;
-      this.clearHandshakeTimeout();
-      if (this.heartbeatTimer) {
-        clearInterval(this.heartbeatTimer);
-        this.heartbeatTimer = null;
-      }
-
-      if (this.closed) return;
-
+      if (signal.aborted) return;
+      this.detach();
       const closeCode = typeof event?.code === "number" ? event.code : 0;
       this.lastCloseCode = closeCode;
       // Official Tencent QQ Bot close code policy:
@@ -324,9 +233,7 @@ export class QQBotGatewayClient {
       const TERMINAL_CODES = new Set([4001, 4002, 4004, 4010, 4011, 4012, 4013, 4014, 4914, 4915]);
       if (TERMINAL_CODES.has(closeCode)) {
         this.closed = true;
-        this.sessionId = null;
-        this.lastReceivedSeq = null;
-        this.lastAckedSeq = null;
+        this.resetSession();
         this.setState("closed");
         this.onError?.(
           new Error(`[EMA QQBot Gateway] Terminal WebSocket close code ${closeCode}; stopped reconnecting.`),
@@ -338,9 +245,7 @@ export class QQBotGatewayClient {
       // Note: 4009 (Session Timed Out) IS resumable per Tencent's close-code table, so keep sessionId.
       const RESET_SESSION_CODES = new Set([4006, 4007]);
       if (RESET_SESSION_CODES.has(closeCode) || (closeCode >= 4900 && closeCode <= 4913)) {
-        this.sessionId = null;
-        this.lastReceivedSeq = null;
-        this.lastAckedSeq = null;
+        this.resetSession();
       }
 
       if (closeCode !== 1000) {
@@ -351,11 +256,11 @@ export class QQBotGatewayClient {
       }
 
       this.scheduleReconnect();
-    });
+    }, { signal });
   }
 
-  private async handleMessage(ws: WebSocket, gen: number, raw: string): Promise<void> {
-    if (this.ws !== ws || gen !== this.socketGeneration) return;
+  private async handleMessage(signal: AbortSignal, raw: string): Promise<void> {
+    if (signal.aborted) return;
     let payload: QQBotGatewayPayload;
     try {
       payload = JSON.parse(raw) as QQBotGatewayPayload;
@@ -371,8 +276,8 @@ export class QQBotGatewayClient {
       case 10: {
         // Hello: start heartbeat and Identify (or Resume if session exists)
         const intervalMs = Number(payload.d?.heartbeat_interval) || 30_000;
-        this.startHeartbeat(ws, gen, intervalMs);
-        await this.sendIdentifyOrResume(ws, gen);
+        this.startHeartbeat(signal, intervalMs);
+        await this.sendIdentifyOrResume(signal);
         break;
       }
       case 0: {
@@ -389,7 +294,7 @@ export class QQBotGatewayClient {
             this.lastAckedSeq = seq;
           }
           this.reconnectAttempt = 0;
-          this.clearHandshakeTimeout();
+          clearTimeout(this.handshakeTimer);
           this.setState("ready");
           break;
         }
@@ -397,38 +302,35 @@ export class QQBotGatewayClient {
           // Enqueue onto dispatchChain so RESUMED only advances lastAckedSeq after all
           // replayed events ahead of it have been durably committed.
           this.dispatchChain = this.dispatchChain.then(() => {
-            if (this.ws !== ws || gen !== this.socketGeneration || this.dispatchFailed) return;
+            if (signal.aborted) return;
             if (seq !== null && (this.lastAckedSeq === null || seq > this.lastAckedSeq)) {
               this.lastAckedSeq = seq;
             }
             this.reconnectAttempt = 0;
-            this.clearHandshakeTimeout();
+            clearTimeout(this.handshakeTimer);
             this.setState("ready");
           });
           break;
         }
         if (eventType && payload.d && typeof payload.d === "object") {
           const eventData = payload.d as Record<string, unknown>;
-          // Serialize event handling scoped to socket generation so retired sockets can never
-          // corrupt the replacement session's checkpoint or dispatchFailed flag.
           this.dispatchChain = this.dispatchChain.then(async () => {
-            if (this.ws !== ws || gen !== this.socketGeneration || this.dispatchFailed) return;
+            if (signal.aborted) return;
             try {
               await this.onEvent({
                 eventType,
                 seq,
                 data: eventData,
               });
-              if (this.ws !== ws || gen !== this.socketGeneration || this.dispatchFailed) return;
+              if (signal.aborted) return;
               if (seq !== null) {
                 this.lastAckedSeq = seq;
               }
             } catch (err) {
-              if (this.ws !== ws || gen !== this.socketGeneration) return;
-              this.dispatchFailed = true;
+              if (signal.aborted) return;
               this.onError?.(err instanceof Error ? err : new Error(String(err)));
               // Retire immediately to trigger Resume from lastAckedSeq without skipping failed event.
-              this.retireSocket(ws, gen, "event handler failed");
+              this.retireSocket(signal, "event handler failed");
             }
           });
         }
@@ -438,14 +340,15 @@ export class QQBotGatewayClient {
         // Reconnect requested by server: drain already-buffered dispatches before retiring
         // so co-delivered events persist and advance lastAckedSeq prior to Resume.
         this.dispatchChain = this.dispatchChain.then(() => {
-          this.retireSocket(ws, gen, "server reconnect");
+          this.retireSocket(signal, "server reconnect");
         });
         break;
       }
       case 9: {
         // Invalid session: proactively invalidate OAuth token cache in case token expired, then re-identify.
         this.auth.invalidate();
-        this.retireSocket(ws, gen, "invalid session", { resetSession: true });
+        this.resetSession();
+        this.retireSocket(signal, "invalid session");
         break;
       }
       case 11:
@@ -458,30 +361,28 @@ export class QQBotGatewayClient {
     }
   }
 
-  private startHeartbeat(ws: WebSocket, gen: number, intervalMs: number): void {
-    if (this.heartbeatTimer) {
-      clearInterval(this.heartbeatTimer);
-    }
+  private startHeartbeat(signal: AbortSignal, intervalMs: number): void {
+    clearInterval(this.heartbeatTimer);
     this.awaitingHeartbeatAck = false;
     this.heartbeatTimer = setInterval(() => {
-      if (this.ws !== ws || gen !== this.socketGeneration) return;
+      if (signal.aborted) return;
       if (this.awaitingHeartbeatAck) {
         // Missed previous Heartbeat ACK: immediately retire zombie socket & schedule reconnect.
         this.onError?.(new Error("[EMA QQBot Gateway] Missed Heartbeat ACK; reconnecting."));
-        this.retireSocket(ws, gen, "heartbeat timeout");
+        this.retireSocket(signal, "heartbeat timeout");
         return;
       }
       this.awaitingHeartbeatAck = true;
-      this.sendJson({ op: 1, d: this.lastReceivedSeq });
+      this.sendJson(signal, { op: 1, d: this.lastReceivedSeq });
     }, Math.max(5_000, intervalMs));
   }
 
-  private async sendIdentifyOrResume(ws: WebSocket, gen: number): Promise<void> {
+  private async sendIdentifyOrResume(signal: AbortSignal): Promise<void> {
     try {
       const { accessToken } = await this.auth.getAccessToken();
-      if (this.closed || this.ws !== ws || gen !== this.socketGeneration) return;
+      if (signal.aborted) return;
       if (this.sessionId && this.lastAckedSeq !== null) {
-        this.sendJson({
+        this.sendJson(signal, {
           op: 6,
           d: {
             token: `QQBot ${accessToken}`,
@@ -490,7 +391,7 @@ export class QQBotGatewayClient {
           },
         });
       } else {
-        this.sendJson({
+        this.sendJson(signal, {
           op: 2,
           d: {
             token: `QQBot ${accessToken}`,
@@ -500,19 +401,20 @@ export class QQBotGatewayClient {
         });
       }
     } catch (err) {
+      if (signal.aborted) return;
       this.onError?.(err instanceof Error ? err : new Error(String(err)));
-      this.retireSocket(ws, gen, "auth fetch failed");
+      this.retireSocket(signal, "auth fetch failed");
     }
   }
 
-  private sendJson(payload: Record<string, unknown>): void {
+  private sendJson(signal: AbortSignal, payload: Record<string, unknown>): void {
     const ws = this.ws;
     if (!ws || ws.readyState !== WebSocket.OPEN) return;
     try {
       ws.send(JSON.stringify(payload));
     } catch (err) {
       this.onError?.(err instanceof Error ? err : new Error(String(err)));
-      this.retireSocket(ws, this.socketGeneration, "ws send error");
+      this.retireSocket(signal, "ws send error");
     }
   }
 
@@ -527,11 +429,7 @@ export class QQBotGatewayClient {
     const delayMs = Math.max(500, Math.round(baseDelay * jitterFactor));
     this.setState("reconnecting");
     this.reconnectTimer = setTimeout(() => {
-      this.reconnectTimer = null;
-      void this.openSocket().catch((err) => {
-        this.onError?.(err instanceof Error ? err : new Error(String(err)));
-        this.scheduleReconnect();
-      });
+      if (!this.closed) void this.connect();
     }, delayMs);
   }
 }

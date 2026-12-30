@@ -8,20 +8,15 @@
 import assert from "node:assert/strict";
 import { cpus } from "node:os";
 import "../packages/ema/runtime/tests/resolve.mjs";
-const { initial, serve, deltas } = await import("../packages/ema/src/worlds/resident.ts");
-const { Attention } = await import("../packages/ema/runtime/actor/attention.mjs");
-const { cue } = await import("../packages/ema/runtime/actor/association.mjs");
+const { pageFor, visitorView } = await import("../packages/ema/runtime/tests/presence-page.mjs");
+const { Scene } = await import("../packages/ema/runtime/hd0/scene.mjs");
+const { ActorRuntime } = await import("../packages/ema/runtime/actor/service.mjs");
 const { DEFAULT_ACTOR_CONTEXT_BYTES } = await import("../packages/ema/src/cognition/actor-memory.ts");
 const { actorHistory, actorProjection } = await import("../packages/ema/src/cognition/actor-turn.ts");
 const { prepareMicroDream, recollect } = await import("../packages/ema/src/cognition/memory-association.ts");
 
-// Remove one input at a time, before selection. Each replay owns its clock,
-// memory of consumed changes and reading focus. Never replay the old decisions.
-const policies = {
-  current: actor => actor,
-  noConcern: actor => ({ ...actor, lingering:{} }),
-  noFocus: actor => ({ ...actor, until:false }),
-};
+// Remove the concern before sampling. Each replay owns its clock and changes.
+const policies = ["current","noConcern"];
 const routes = {
   off: () => false,
   related: change => change.kind === "related",
@@ -35,40 +30,76 @@ const cases = [
   { id:"cluster", writes:off },
   { id:"overlap", writes:both, concern:true },
   { id:"urgent", writes:dim, concern:true, timer:60 },
-  { id:"finishPage", writes:both, timer:60, protect:true },
+  { id:"reading", writes:both, timer:60, reading:true },
   { id:"slow", writes:off, latency:3 },
   { id:"visible", writes:off, short:true },
 ];
 
-function accept({writes,concern,timer=5,source="guest",delay=0}, policy) {
-  const l = policy({
-    contact:{enabled:true, cue:"near", visitor:{}, client:"guest", sampled:T, place:"desk", until:T+90},
-    habitat:{at:"desk"}, dwelling:initial(T), until:true, next:T+timer,
-    pulseSlots:[], attended:[], last_attention:0, last_visit:0, last_call:T-61,
-    lingering:concern ? {w1:{kind:"wish", target:"lamp", text:"读完留意灯光", born:T-1}} : {},
+async function accept({writes,concern,reading=false,timer=5,sharing=true,delay=0,withdraw=false}, attention="current") {
+  let checkpoint, accepted, time=T;
+  const world=await Scene.open("",T);
+  world.habitat.at="desk";
+  world.activity=reading?"reading":"resting";
+  const l=new ActorRuntime("",T,{clock:()=>time,idleUntil:at=>at+600,observe(view) {
+    time+=delay;
+    if (withdraw) {
+      page.view.sharing=false;
+      page.update();
+      page.view.sharing=true;
+      page.update();
+    }
+    if (!view.valid()) throw Error("expired");
+    view.submitted();
+    const {kind,change}=l.turn;
+    accepted={at:time,early:kind==="ambient",change,kind,facts:view.facts,association:view.association,activity:l.activity,
+      slots:l.pulseSlots,checkpoint};
+  }},{
+    commit(_,state) { checkpoint={until:state.until,next:state.next,slots:[...state.pulseSlots]}; },
   });
-  const a = new Attention();
-  for (const [i,action] of writes.entries()) {
-    const now = T+1+i, previous = structuredClone(l.dwelling);
-    assert.ok(serve(l.dwelling,now,action));
-    a.changed(l,source,now,deltas(previous,l.dwelling,now));
+  l.until=reading;
+  l.next=T+timer;
+  if (concern && attention==="current") l.lingering.w1={kind:"wish", target:"lamp", text:"读完留意灯光", born:T-1};
+  l.view=world.frame(T);
+  l.scene={
+    async send(input,now) {
+      return {value:await world.execute(input,now),frame:world.frame(now)};
+    },
+  };
+  // Use the real turn and admission callback without opening a disk journal.
+  l.journal={key:1,prune(){},safe(){}};
+  // An existing visitor, not an arrival or a call. End typing before the
+  // first write. Each arm uses the production page and resident connection.
+  const page=pageFor(l,{view:{...visitorView(),sharing,busy:true}});
+  page.update();
+  page.view.busy=false;
+  page.update();
+  for (const [i,skill] of writes.entries()) {
+    time=T+1+i;
+    assert.ok((await page.use({revision:l.habitat.revision,serial:l.dwelling.rev,skill})).ok,skill);
   }
-  const {at,trigger} = a.next(l,T+writes.length);
-  if (at >= questionAt) return;
-  const turn = l.turn = { kind:trigger, q:{onMind:{}} };
-  a.observe(l,turn.q,at,turn);
-  const submitted = at+delay;
-  if (!a.valid(l,turn,submitted)) return;
-  a.attended(l,turn,submitted);
-  return { at:submitted, early:trigger==="ambient", change:turn.change };
+  time=l.nextObservation(time).at;
+  if (time<questionAt) await l.step(time);
+  return accepted;
 }
 
-// Admission controls outside the score. First write at +1, foreground at +5:
-// the same witness remains present but the oldest fact expires at +46.
-for (const policy of Object.values(policies)) {
-  assert.equal(accept({writes:off,source:"another"},policy)?.change,undefined);
-  assert.equal(accept({writes:off,delay:40},policy)?.change.kind,"group");
-  assert.equal(accept({writes:off,delay:41},policy),undefined);
+// Controls outside the score: latency does not grant or withdraw sharing.
+assert.equal((await accept({writes:off,sharing:false})).change,undefined);
+assert.equal((await accept({writes:off,delay:300})).change.kind,"group");
+assert.equal(await accept({writes:off,withdraw:true}),undefined);
+
+// Both changes are available at +2. A simultaneous timer absorbs them;
+// even one second of room lets an observation precede the reading alarm.
+for (const timer of [2,3,4,5,60]) {
+  const idle=await accept({writes:both,timer});
+  const page=await accept({writes:both,timer,reading:true});
+  assert.ok(page && idle,"the same writes must reach both observations");
+  assert.equal(page.at,idle.at);
+  assert.deepEqual(page.facts.nearbyChanges,idle.change.rows);
+  assert.equal(page.at,T+2);
+  assert.equal(page.kind,timer===2?"timer":"ambient");
+  assert.equal(page.activity,"reading");
+  assert.deepEqual(page.slots,timer===2?[]:[T+2]);
+  assert.deepEqual(page.checkpoint,{until:true,next:T+timer,slots:page.slots});
 }
 
 const id = "example", audience = {world:"qqbot",channel:"qqbot:group:fiction"};
@@ -92,8 +123,8 @@ assert.ok(!long.direct.context.includes(evidence) && short.direct.context.includ
 async function run(c,policy,route) {
   const {chat,active,direct,warm} = c.short ? short : long;
   const start = performance.now();
-  const view = accept(c,policy);
-  const signal = view?.change && route(view.change) && cue(view.change);
+  const view = await accept(c,policy);
+  const signal = view?.change && route(view.change) && view.association;
   const decisionUs = (performance.now()-start)*1000;
   const plan = signal && prepareMicroDream(chat,id,view.at*1000,audience,signal,direct.visible);
   let bytes=0;
@@ -113,47 +144,53 @@ async function run(c,policy,route) {
   return { decisionUs, stepUs:(performance.now()-start)*1000, submittedAt, returnedAt,
     hit:Number(direct.context.includes(evidence) || sent.context.includes(evidence)),
     extra:sent.recalled.filter(i=>i!==0).length, early:Number(!!view?.early),
-    unwanted:Number(!!c.protect && !!view?.early), calls:Number(bytes>0), bytes, late:Number(late),
+    calls:Number(bytes>0), bytes, late:Number(late),
   };
 }
 
-// Hits include one direct-history control. "unwanted" is a breach of the
-// explicit finish-page case, not a claim about subjective preference.
-// "extra" counts non-answer rows, "early" ambient interruptions before timer.
+// Unscored controls: the former four-second miss now fits. At +7 a reply
+// is still usable; at +8 it is too late. The scored slow case stays at 3s.
+const slow=cases.find(c=>c.id==="slow");
+for (const [latency,returned,hit,late] of [[4,6,1,0],[5,7,1,0],[6,8,0,1]]) {
+  const r=await run({...slow,latency},"current",routes.all);
+  assert.deepEqual([r.submittedAt,r.returnedAt,r.hit,r.late],[2,returned,hit,late]);
+}
+
+// Hits include one direct-history control. "extra" counts non-answer rows,
+// "early" counts extra observations before the timer, not interruptions.
 // Only incremental non-text selection requests are charged. The deadline
 // and reader delays above are virtual seconds, independent of CPU timings.
 const repeats=160, rows=[];
 const cost = (values,p) => Math.round(values.sort((a,b)=>a-b)[Math.ceil(values.length*p)-1]);
-for (const [attention,policy] of Object.entries(policies)) {
+for (const attention of policies) {
   for (const [bridge,route] of Object.entries(routes)) {
     const trace = {};
     for (const c of cases) {
-      const {decisionUs,stepUs,...result}=await run(c,policy,route);
+      const {decisionUs,stepUs,...result}=await run(c,attention,route);
       trace[c.id]=result;
     }
     const total = field => Object.values(trace).reduce((n,r)=>n+r[field],0);
     assert.equal(trace.visible.hit,1);
     assert.equal(trace.visible.calls,0);
-    assert.equal(trace.slow.hit,0);
+    assert.equal(trace.slow.hit,Number(bridge==="group" || bridge==="all"));
     if (bridge==="off") assert.equal(total("calls"),0);
     if (attention==="current" && bridge==="all") {
       assert.equal(trace.urgent.hit,1);
       assert.equal(trace.overlap.extra,0);
-      assert.equal(trace.slow.late,1);
-      assert.equal(trace.finishPage.unwanted,0);
+      assert.deepEqual([trace.slow.submittedAt,trace.slow.returnedAt,trace.slow.late],[2,5,0]);
+      assert.equal(trace.reading.hit,1);
     }
-    if (attention==="noFocus") assert.equal(trace.finishPage.unwanted,1);
     if (attention==="noConcern" && bridge==="all") assert.equal(trace.urgent.hit,0);
     // Time the warmed single-thread replay separately from the one-pass counts.
     const decision=[], step=[], before=process.threadCpuUsage();
     for (let i=0;i<repeats;i++) for (const c of cases) {
-      const {decisionUs,stepUs}=await run(c,policy,route);
+      const {decisionUs,stepUs}=await run(c,attention,route);
       decision.push(decisionUs);
       step.push(stepUs);
     }
     const cpu=process.threadCpuUsage(before);
     rows.push({attention,bridge,hit:total("hit"),extra:total("extra"),early:total("early"),
-      unwanted:total("unwanted"),calls:total("calls"),late:total("late"),bytes:total("bytes"),
+      calls:total("calls"),late:total("late"),bytes:total("bytes"),
       cpuUs:Math.round((cpu.user+cpu.system)/step.length)||null,decisionP95us:cost(decision,.95),
       stepP50us:cost(step,.50),stepP95us:cost(step,.95),trace});
   }

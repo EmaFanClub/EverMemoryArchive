@@ -370,7 +370,7 @@ test("the live view projects a confirmed pickup, release and leaf only once; no 
   assert(!a.book.displayTurn);
 });
 
-test("a heartbeat need not wait for a paused hand, an ownership change retires the hold", () => {
+test("updating the room does not turn my held page; if she takes the book only her hands keep it", () => {
   const { s, h, sync, advance } = observe();
   h.at = "sofaInner";
   h.revision++;
@@ -384,6 +384,7 @@ test("a heartbeat need not wait for a paused hand, an ownership change retires t
   const p = s.activities.flow.contact.progress;
   h.revision++;
   assert(sync());
+  assert.equal(s.house.revision, h.revision);
   advance(50);
   assert.equal(s.activities.flow.contact.progress, p);
   const id = h.bins.table.pop();
@@ -391,10 +392,16 @@ test("a heartbeat need not wait for a paused hand, an ownership change retires t
   h.layout++;
   Object.assign(h, { hand: id, page: 1, version: editions[id].version });
   assert(!sync());
+  assert(!s.activities.actors[1].book);
   advance(140);
   assert(!s.activities.flow);
   assert(sync());
-  assert.equal(s.library.loans[1], id);
+  // A late resume from the old hand cannot take a second copy.
+  perform(s, "activity:continue:0");
+  advance(140);
+  assert(sync());
+  assert.deepEqual(s.library.loans, [null, id]);
+  assert.equal(s.activities.actors[1].book.id, id);
   assert(!s.activities.actors[0].book);
   assert.equal(s.house.local, false);
 });

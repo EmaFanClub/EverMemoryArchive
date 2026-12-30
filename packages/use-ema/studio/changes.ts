@@ -39,6 +39,11 @@ export async function readReceipts(sessionId?: string, userId?: string, mode: bo
   return data;
 }
 
+export async function lastStudioEdit(id: string): Promise<StudioResult | undefined> {
+  const data = await records("?personaId=" + encodeURIComponent(id)).catch(() => null);
+  return data?.last;
+}
+
 async function decide(action: "pin" | "cancel", key: ReceiptKey): Promise<Receipt> {
   const { userId, sessionId, turn, target, id, editAction } = key;
   const receipt = (await records("", { action, userId, sessionId, turn, target, id, editAction }))?.receipt;
@@ -55,15 +60,17 @@ export async function ackReceipts(through: number, userId: string, sessionId?: s
 
 // This is the controller's real mutation. Only its server-side handler can
 // issue a saved result. Do not consume the body or replay an uncertain write.
-export async function editFetch(input: string, init: RequestInit, independent?: "manual"): Promise<Response> {
+export async function editFetch(input: string, init: RequestInit, independent?: "manual" | "inspector"): Promise<Response> {
   const base = apiUrl("");
   if (!input.startsWith(base) || !/^[a-zA-Z0-9/_-]+$/.test(input.slice(base.length).split("?")[0]) ||
       !["POST", "PUT", "PATCH", "DELETE"].includes(init.method ?? "")) throw Error("无效的工坊操作。");
-  const scope = editScope(), session = desk, anchor = scope?.anchor;
+  // The inspector may be above an unrelated draft. Never attach its receipt to that draft.
+  const editor = editScope(), session = desk;
+  const scope = independent === "inspector" ? undefined : editor, anchor = scope?.anchor;
   // A project-wide change in a companion's panel is not the proposed binding.
   const key = independent ? undefined : anchor?.proposal;
   const verify = () => {
-    if (scope !== editScope() || scope?.signal.aborted || init.signal?.aborted || desk !== session ||
+    if (editor !== editScope() || scope?.signal.aborted || init.signal?.aborted || desk !== session ||
         anchor?.signal.aborted || (key && (scope?.action !== key.editAction || (scope.persona ?? "") !== key.id ||
           (session && (key.sessionId !== session.sessionId || key.userId !== session.userId)))))
       throw Error("编辑对象或会话已变化，请重新核对。");
@@ -86,14 +93,14 @@ export async function editFetch(input: string, init: RequestInit, independent?: 
     const res = await fetch(input, { ...init, ...local, headers });
     verify();
     const saved = res.headers.get("X-Ema-Edit");
-    if (scope && res.ok && saved) {
+    if ((scope || independent === "inspector") && res.ok && saved) {
       const result = JSON.parse(decodeURIComponent(saved));
       if (result?.state !== "saved" || typeof result.text !== "string") throw Error(unavailable);
-      if (independent && anchor) studioView.renderReceipt(result);
+      if (!scope || (independent && anchor)) studioView.renderReceipt(result);
       else scope.result = result;
       if (res.headers.get("X-Ema-Replayed") === "1") {
         // A recovered receipt has no new domain payload for the controller.
-        if (scope.result) finishEdit(scope.signal);
+        if (scope?.result) finishEdit(scope.signal);
         throw Error("上次操作已保存，请刷新核对。");
       }
     }

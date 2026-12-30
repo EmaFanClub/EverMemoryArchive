@@ -90,6 +90,32 @@ it("appends a late ACK and commits a silent pair, cursor and receipt without rea
   expect(other.pair(key)?.[1].text).toBe("");
 });
 
+it("numbers each foreground ACK at the actual tail without revisiting previous bubbles",()=>{
+  const {store,dir}=fixture(), other=new ActorStore(dir);
+  const start=store.update(seed(),chat=>{chat.messages.push(speech("old"));return true;});
+  const ask={...speech("ask"),role:"user" as const,speaker:"player"};
+  const copy=vi.spyOn(start.messages,"slice"), parse=vi.spyOn(JSON,"parse");
+  expect(store.append(start,speech("first"),undefined,[ask])).toBe(true);
+  expect(other.append(head,speech("side"))).toBe(true);
+  expect(store.append(start,speech("next"),undefined,[])).toBe(true);
+  expect(copy).not.toHaveBeenCalled();
+  expect(parse.mock.calls.some(([s])=>s.includes('"role"'))).toBe(false);
+  parse.mockRestore();
+  expect(store.append(start,speech("next"),undefined,[])).toBe(false);
+  expect(store.append(start,speech("next"),undefined,[{...ask,id:"later"}])).toBe(true);
+  expect(store.read()?.messages.map(m=>[m.id,m.actorTurn])).toEqual([
+    ["old",undefined],["ask",2],["first",2],["side",undefined],["next",5],["later",6],
+  ]);
+});
+
+it("cannot strand an incoming batch when inserting its ACK fails",()=>{
+  const {store}=fixture();
+  const start=store.update(seed(),()=>true);
+  sql(store.file,"CREATE TRIGGER reject_ack BEFORE INSERT ON messages WHEN NEW.id='ack' BEGIN SELECT RAISE(ABORT,'stop'); END;");
+  expect(()=>store.append(start,speech("ack"),undefined,pair(key).slice(0,1))).toThrow(ActorStoreError);
+  expect(store.read()).toEqual(start);
+});
+
 it("rolls back all writes on failed completion and fences both an old ACK and a queued claim on reset",()=>{
   const {store}=fixture();
   const before=store.update(seed(),c=>{c.messages.push(speech("first"));return true;});
@@ -188,7 +214,7 @@ it("refuses an old instance after replacement even if the persona ID is reused",
   expect(()=>new ActorStore(dir).read()).toThrow(ActorStoreError);
 });
 
-it("leaves a hot journal untouched on status and lets SQLite recover before a real writer reads",()=>{
+it.each(["recover","claim"])("leaves a hot journal untouched on status and lets SQLite recover on %s",mode=>{
   const {store}=fixture();
   expect(store.recover().head()).toBeUndefined();
   expect(existsSync(store.file)).toBe(false);
@@ -207,6 +233,8 @@ it("leaves a hot journal untouched on status and lets SQLite recover before a re
   const before=readFileSync(journal);
   expect(()=>store.receipt(key)).toThrow(ActorStoreError);
   expect(readFileSync(journal)).toEqual(before);
-  expect(store.recover().read()).toEqual(saved);
+  if(mode==="claim") expect(store.turn(key,"pair",{fp}).claimed).toBe(true);
+  else store.recover();
+  expect(store.read()).toEqual(saved);
   expect(existsSync(journal)).toBe(false);
 });

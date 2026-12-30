@@ -1,49 +1,40 @@
 import {createFrameRuntime} from "./frame-runtime.mjs";
 import { setup } from "./set.mjs";
-import { observeResident, describe } from "./resident-feed.mjs";
+import { observeResident } from "./page.ts";
+import { describe } from "./resident-feed.mjs";
 import { roomFeed } from "./reality.mjs";
 
 const find = selector=> document.querySelector(selector);
 const canvas=find("#room"), client=crypto.randomUUID();
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
 async function request(endpoint,{op}) {
-  const r=await fetch(endpoint,{method:"POST",cache:"no-store",keepalive:op==="disconnect",
+  const r=await fetch(endpoint,{method:"POST",cache:"no-store",
     headers:{"Content-Type":"application/json","x-snow-live":"1"},
     body:JSON.stringify({op,client}),signal:AbortSignal.timeout(7200)});
   if(!r.ok)throw Error("local link");
   return r.json();
 }
 const boundary=createFrameRuntime((name,n)=>console.warn("HD0: frame fault",name,n));
-let frame={status:"connecting"}, state=null, enabled=true,renderView;
+let frame={status:"connecting"}, state=null, renderView;
 const weather=roomFeed(request,f=>{if(renderView)renderView.weather(f);});
 function update(next){
-  const info=describe(next),before=describe(frame);
+  const info=describe(next);
   frame=next;
+  if(next.status==="offline")feed.stop();
   boundary.optional("residentHUD",()=>{
-    document.body.dataset.state=info.activity?"ready":next?.status==="ready"?"stale":next?.status;
+    find("#toggle").textContent=feed.watching?"断开":"重新连接";
+    document.body.dataset.state=next?.status==="ready"&&!info.activity?"stale":next?.status;
     find("#stamp span").textContent=info.stamp;
     if(find("h1").textContent!==info.title||find("p").textContent!==info.detail){
       find("h1").textContent=info.title;
       find("p").textContent=info.detail;
     }
   });
-  if(renderView && (before.activity!==info.activity||before.title!==info.title||before.detail!==info.detail||
-    renderView.changed(next)))renderView.accept(frame);
+  renderView?.accept(next);
 }
-const feed=observeResident(op=>request("resident",{op}),update);
-function sync(){
-  if(enabled && !document.hidden){feed.start();weather.start();}
-  else{feed.stop();weather.suspend();}
-}
-find("#toggle").onclick=()=>{
-  enabled=!enabled;
-  find("#toggle").textContent=enabled?"断开":"重新连接";sync();
-};
-addEventListener("pagehide",()=>{feed.stop();weather.suspend();});
-addEventListener("pageshow",sync);
-document.addEventListener("visibilitychange",sync);
-setInterval(()=>{if(!document.hidden&&enabled){boundary.optional("feed",()=>feed.tick());boundary.optional("weather",()=>weather.tick());}},350);
-sync();
+const feed=observeResident({client,observe:update},{connected:weather.start,disconnected:weather.suspend});
+find("#toggle").onclick=()=>feed.watching?feed.stop():feed.start();
+feed.start();
 
 async function mount(){
   const {revs}=await (await fetch("revision",{cache:"no-store"})).json();
@@ -71,18 +62,15 @@ async function mount(){
   canvas.onwheel=e=>{e.preventDefault();distance=clamp(distance*Math.exp(e.deltaY*.0007),.66,1.5);last=-100;};
   for(const pieces of env.shade)for(const piece of pieces)piece.visible=false;
   pose.actors[0].base.visible=false;
+  let projection;
   renderView={
     weather(f){ambience=f; if(state)scene.applyRealWorld(state,f);},
-    changed(next){return next?.status==="ready" && next.habitat &&
-      ((state?.trip?.d.h?.revision??state?.residentRev)!==next.habitat.revision||
-      (state?.trip?.d.h?.layout??state?.residentLayout)!==next.habitat.layout);},
     accept(next){
-      if(next.status==="deciding"&&state){
-        env.stage.visible=false;
-        for(const piece of env.shade[1])piece.visible=false;
-        return;
-      }
+      // Status and clock updates must not interrupt a walk, a page turn or the camera.
+      const poseKey=JSON.stringify([next.activity,next.habitat]);
+      if(projection===poseKey)return;
       if(!scene.followResident(state,next))state=scene.residentPose(next);
+      projection=poseKey;
       env.stage.visible=!!state;
       if(state)scene.applyRealWorld(state,ambience);
       for(const piece of env.shade[1])piece.visible=!!state;
@@ -94,6 +82,7 @@ async function mount(){
   function paint(ms){
     requestAnimationFrame(paint);
     if(!document.hidden && ms-last>=1000/(state?24:6)-1){
+      boundary.optional("weather",()=>weather.tick());
       const dt=clamp((ms-last)/1000,.001,.18);
       last=ms;wall+=dt;
       if(state){

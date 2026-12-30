@@ -1,7 +1,8 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { actorDigest } from "../src/cognition/actor-session.js";
 import {
   BlindReaderForgettingTeacher,
   EmaMicroDreamCoordinator,
@@ -15,7 +16,9 @@ import {
   measureMemoryIndexBytes,
   planIndexMigration,
   readColdArchiveRecords,
+  readCognitiveState,
   saveCognitiveState,
+  turnsToMemoryItems,
   type LlmCallOptions,
   type LlmCallResponse,
 } from "../src/index.js";
@@ -264,7 +267,6 @@ describe("Scene indexing D_0 & Forgetting-Checked Compression D_1", () => {
 
     const statePath = path.join(tmp, "cognitive-state.json");
     const archiveDbPath = path.join(tmp, "cold-archive.sqlite");
-    const telemetryPath = path.join(tmp, "dream-telemetry.jsonl");
     const state = loadOrCreateCognitiveState({
       statePath,
       agentId: "sakana_test",
@@ -281,7 +283,6 @@ describe("Scene indexing D_0 & Forgetting-Checked Compression D_1", () => {
         companionAgentId: "sakana_test",
         archiveDbPath,
         statePath,
-        telemetryPath,
         appDataDir,
         syncAgentOnDisk: true,
         syncAgentsPolicy: "on_idle_or_d1",
@@ -297,6 +298,8 @@ describe("Scene indexing D_0 & Forgetting-Checked Compression D_1", () => {
       tracePathOverride: tracePath,
     });
     expect(badRes.status).toBe("rejected_invalid_output");
+    expect(badRes.archivedTurnsCount).toBe(0);
+    expect(readColdArchiveRecords(archiveDbPath)).toEqual([]);
     expect(state.memoryIndex).toHaveLength(0);
     expect(state.sessionTurnCursors["sess-test-1"]).toBeUndefined();
     expect(calls[0].options).toMatchObject({ agentId: "default_agent", thinkingLevel: "low" });
@@ -316,9 +319,10 @@ describe("Scene indexing D_0 & Forgetting-Checked Compression D_1", () => {
     expect(calls[1]).toEqual(calls[0]);
     expect(d0?.agentsMdSynced).toBe(false);
     expect(state.memoryIndex).toHaveLength(1);
-    expect(state.memoryIndex[0].sceneId).toBe("live_s-test-1_1_1");
+    expect(state.memoryIndex[0].sceneId).toBe("live_" + actorDigest(JSON.stringify(["sess-test-1",1,1])));
     expect(state.sessionTurnCursors["sess-test-1"]).toBe(1);
-    expect(JSON.parse(fs.readFileSync(statePath, "utf8"))).toMatchObject(legacy);
+    expect(readCognitiveState(statePath)).toMatchObject({...legacy, sessionTurnCursors: {"sess-test-1":1}});
+    expect(JSON.parse(fs.readFileSync(statePath, "utf8")).sessionTurnCursors).toEqual({});
 
     // Cold archive holds idempotent raw trajectory (no duplicate even after failed attempt!)
     const archived = readColdArchiveRecords(archiveDbPath);
@@ -340,6 +344,73 @@ describe("Scene indexing D_0 & Forgetting-Checked Compression D_1", () => {
     coordinator.dispose();
   });
 
+  function archive() {
+    const dir = mkTmpDir(), statePath = path.join(dir, "state.json"), archiveDbPath = path.join(dir, "memory.sqlite");
+    const config = { statePath, archiveDbPath, companionAgentId: "river", targetCharacter: "River", syncAgentOnDisk: false };
+    const state = loadOrCreateCognitiveState({ statePath, archiveDbPath, agentId: "river" });
+    const turns = (id:string) => [1,2].map(turnIndex => ({
+      turnIndex, turnId: id + "#" + turnIndex, timestamp: "2026-12-20T10:00:00Z",
+      channel: "web:one", world: "web", sender: "visitor", inputText: "line " + turnIndex, latentOS: "", actionText: "",
+    }));
+    const run = (id:string, copy = state, count = 1, summary: string | Promise<string> = id) => {
+      const client = new PenguinServerLLMClient({ baseUrl: "http://fixture.invalid" });
+      client.complete = async () => ({
+        text: JSON.stringify({ summary: await summary }), sessionId: "worker", thinking: "", metrics: emptyMetrics(),
+      });
+      return new EmaMicroDreamEngine(config, {
+        client, readActorTurns: c => ({ sessionId:id, turns: turns(id).slice(c[id] ?? 0, count) }),
+      }).runMicroDreamD0(copy, { routeSessionId:id });
+    };
+    return {statePath,archiveDbPath,state,turns,run};
+  }
+
+  it.each([false,true])("keeps equal-tailed sessions distinct, with an interrupted legacy write: %s", async legacy => {
+    const {state,archiveDbPath,turns,run} = archive();
+    const a = "a-same0000", b = "b-same0000", sceneId = "live_same0000_1_1";
+    if (legacy) appendColdArchiveRecord(archiveDbPath, {
+      archiveId:"arc_" + sceneId, sceneId, title:"old", setting:"", items:turnsToMemoryItems(sceneId,turns(a).slice(0,1)),
+    });
+    expect((await run(b)).status).toBe("committed");
+    expect((await run(a)).status).toBe("committed");
+    expect((await run(a)).status).toBe("no_work");
+    expect(state.sessionTurnCursors).toEqual({[a]:1,[b]:1});
+    expect(state.memoryIndex.map(row => row.summary)).toEqual([b,a]);
+    const saved = readColdArchiveRecords(archiveDbPath);
+    expect(saved).toHaveLength(2);
+    for (const row of state.memoryIndex) {
+      expect(row.archiveRef).toBe("archive://L0/" + row.sceneId);
+      expect(saved.find(r => r.sceneId === row.sceneId)?.items[0].turnId).toBe(row.summary + "#1");
+    }
+    if (legacy) expect(saved.find(r => r.sceneId === sceneId)?.title).toBe("old");
+  });
+
+  it("rejects an archive reassigned while D0 was waiting", async () => {
+    const {state,statePath,archiveDbPath,run} = archive();
+    const pending = run("room");
+    saveCognitiveState({statePath,archiveDbPath}, {...state,agentId:"other"});
+    await expect(pending).rejects.toThrow(/another actor/);
+    expect(readColdArchiveRecords(archiveDbPath)).toEqual([]);
+    expect(readCognitiveState({statePath,archiveDbPath})).toMatchObject({agentId:"other",sessionTurnCursors:{}});
+  });
+
+  it("discards an overlapping summary and resumes at the last committed turn", async () => {
+    const {state,statePath,archiveDbPath,run} = archive();
+    const gate = Promise.withResolvers<string>();
+    const pending = run("room", state, 2, gate.promise);
+    const first = await run("room", structuredClone(state), 1, "start");
+    expect(first.status).toBe("committed");
+    expect(readColdArchiveRecords(archiveDbPath).map(r => r.items.length)).toEqual([1]);
+    gate.resolve("stale");
+    expect(await pending).toMatchObject({status:"rejected_stale_cursor", archivedTurnsCount:0});
+    expect(state.sessionTurnCursors.room).toBe(1);
+    expect((await run("room", state, 2, "end")).archivedTurnsCount).toBe(1);
+    const disk = readCognitiveState({statePath,archiveDbPath});
+    expect(disk?.sessionTurnCursors.room).toBe(2);
+    expect(disk?.memoryIndex.map(s => s.summary)).toEqual(["start", "end"]);
+    expect(readColdArchiveRecords(archiveDbPath).flatMap(r => r.items.map(t => t.turnId))).toEqual(["room#1","room#2"]);
+    expect(fs.existsSync(statePath)).toBe(false);
+  });
+
   it("triggers D_1 when index exceeds maxIndexBytes, retries with Judge feedback, enforces neutral Blind Reader isolation, and uses distinct prompt headers", async () => {
     const tmp = mkTmpDir();
     const appDataDir = path.join(tmp, "appdata");
@@ -347,7 +418,7 @@ describe("Scene indexing D_0 & Forgetting-Checked Compression D_1", () => {
 
     const statePath = path.join(tmp, "cognitive-state.json");
     const archiveDbPath = path.join(tmp, "cold-archive.sqlite");
-    const telemetryPath = path.join(tmp, "dream-telemetry.jsonl");
+    const usage: [string, number, number][] = [];
     const tracePath = path.join(tmp, "sess-test-2_001.jsonl");
     const rawSecretToken = "RAW_TRAJECTORY_UNIQUE_MARKER_847291";
     const judgeUniqueMarker = "JUDGE_MISSING_FACT_TOKEN_9911";
@@ -379,7 +450,7 @@ describe("Scene indexing D_0 & Forgetting-Checked Compression D_1", () => {
       });
     }
 
-    const expectedNewSceneId = "live_s-test-2_1_1";
+    const expectedNewSceneId = "live_" + actorDigest(JSON.stringify(["sess-test-2",1,1]));
     let compressionAttempt = 0;
     let blindReaderSawRawMarker = false;
     let blindReaderAgentId = "";
@@ -508,7 +579,7 @@ describe("Scene indexing D_0 & Forgetting-Checked Compression D_1", () => {
           }),
           thinking: "",
           sessionId: "teacher-judge",
-          metrics: emptyMetrics(),
+          metrics: { ...emptyMetrics(), promptTokens: 3, costUsd: 0.003 },
         };
       }
 
@@ -523,7 +594,6 @@ describe("Scene indexing D_0 & Forgetting-Checked Compression D_1", () => {
         // Default evaluatorAgentId MUST be neutral "default_agent", not "sakana_test"
         archiveDbPath,
         statePath,
-        telemetryPath,
         appDataDir,
         syncAgentOnDisk: true,
         maxIndexBytes: 900,
@@ -533,7 +603,7 @@ describe("Scene indexing D_0 & Forgetting-Checked Compression D_1", () => {
         d1PassMinScore: 85,
         selector: new RandomTrajectorySelector(() => 0.1),
       },
-      { client: fakeClient },
+      { client: fakeClient, onUsage(stage, m) { usage.push([stage, m.promptTokens, m.costUsd]); } },
     );
 
     const res = await engine.runMicroDreamD0(state, {
@@ -544,13 +614,10 @@ describe("Scene indexing D_0 & Forgetting-Checked Compression D_1", () => {
     expect(res.d1Triggered).toBe(true);
     expect(res.d1Result?.accepted).toBe(true);
     expect(res.d1Result?.attemptsRun).toBe(2);
-    expect(res.metrics).toMatchObject({ promptTokens: 30, costUsd: 0.03 });
-    const stages = fs.readFileSync(telemetryPath, "utf8").trim().split("\n").map(line => JSON.parse(line));
-    expect(stages).toMatchObject([
-      { kind: "D1", metrics: { promptTokens: 20, costUsd: 0.02 } },
-      { kind: "D0", metrics: { promptTokens: 10, costUsd: 0.01 } },
-    ]);
-    expect(JSON.parse(fs.readFileSync(statePath, "utf8"))).toMatchObject({
+    expect(res.metrics).toMatchObject({ promptTokens: 36, costUsd: 0.036 });
+    expect(usage).toEqual([["D0",10,0.01], ["D1",20,0.02], ["D1",3,0.003], ["D1",3,0.003]]);
+    expect(fs.existsSync(path.join(tmp, "dream-telemetry.jsonl"))).toBe(false);
+    expect(readCognitiveState(statePath)).toMatchObject({
       protagonistName: "新称呼", personality: { coreIdentity: "作者刚改过的身份" },
     });
     expect(res.d1Result?.bestForgottenCount).toBe(0);
@@ -707,6 +774,72 @@ describe("Scene indexing D_0 & Forgetting-Checked Compression D_1", () => {
     expect(state.memoryIndex).toHaveLength(4);
     expect(state.l1MemoryIndex).toHaveLength(0);
     expect(fs.readFileSync(agentsMdPath, "utf8")).toBe("UNTOUCHED_AGENTS_MD");
+  });
+
+  it("decodes only the default draw in draw order, but supplies all turns to a same-named custom policy", async () => {
+    const {statePath,archiveDbPath,state,turns} = archive();
+    for (const sceneId of ["z","m","a"]) appendColdArchiveRecord(archiveDbPath, {
+      sceneId, archiveId:"arc_" + sceneId, title:"", setting:"", items:turnsToMemoryItems(sceneId,turns(sceneId)),
+    });
+    const client = new PenguinServerLLMClient({baseUrl:"http://fixture.invalid"});
+    client.complete = async () => ({text:"{}", sessionId:"test", thinking:"", metrics:emptyMetrics()});
+    const config = {statePath,archiveDbPath,targetCharacter:"River",companionAgentId:"river",d1SampleCount:2,d1MaxAttempts:1,syncAgentOnDisk:false};
+    const random = vi.spyOn(Math,"random").mockReturnValue(0.9);
+    const parse = vi.spyOn(JSON,"parse");
+    try {
+      const engine = new EmaMicroDreamEngine(config, {client});
+      await engine.runCompressionDreamD1(state, {force:true});
+      const rows = parse.mock.results.flatMap(({value}) =>
+        Array.isArray(value) && value[0]?.origin === "live" ? [value[0].sceneId] : []);
+      expect(rows).toEqual(["a","z"]);
+    } finally {
+      parse.mockRestore();
+      random.mockRestore();
+    }
+    const provided: string[] = [];
+    const engine = new EmaMicroDreamEngine({...config, selector:{
+      id:"random-trajectory-selector",
+      select(rows,n) {
+        provided.push(...rows.map(r => r.items[1].turnId));
+        return rows.slice(-n);
+      },
+    }}, {client});
+    await engine.runCompressionDreamD1(state, {force:true});
+    expect(provided).toEqual(["z#2","m#2","a#2"]);
+  });
+
+  it("checks the same sample with replacement policies and stops maintenance on disposal", async () => {
+    const tmp = mkTmpDir(), statePath = path.join(tmp, "state.json"), archiveDbPath = path.join(tmp, "archive.sqlite");
+    const state = loadOrCreateCognitiveState({statePath, agentId:"a", companionName:"A", protagonistName:"B"});
+    const scene = {sceneId:"s", title:"title", setting:"here"};
+    const archiveRef = appendColdArchiveRecord(archiveDbPath, {...scene, archiveId:"a", items:[]});
+    state.memoryIndex.push({...scene, archiveRef, chapter:"test", order:1, innerOSArc:"", keyFacts:[], summary:"old".repeat(300)});
+    const client = new PenguinServerLLMClient({baseUrl:"http://fixture.invalid"});
+    let selects = 0, checks = 0, requests = 0;
+    client.complete = async () => ({
+      text: JSON.stringify({activeL0:[{sceneId:"s",summary:"short"}]}),
+      sessionId:String(++requests), thinking:"", metrics:emptyMetrics(),
+    });
+    const engine = new EmaMicroDreamEngine({
+      statePath, archiveDbPath, targetCharacter:"A", companionAgentId:"a", syncAgentOnDisk:false,
+      selector:{id:"first", select(rows) { selects++; return rows.slice(0, 1); }},
+      teacher:{id:"local", async evaluateForgetting({sampledTrajectories:[row]}) {
+        // An accidental pass for the wrong sample must never publish a revision.
+        const sceneId = ++checks === 1 ? "other" : row.sceneId;
+        return {
+          sampledCount:1, forgottenCount:0, avgScore:100, passed:true, inconclusive:false,
+          verdicts:[{sceneId, archiveRef, probeQuestion:"?", blindRecall:"old", forgotten:false, score:100, reason:"ok"}],
+          missingFacts:[], metrics:emptyMetrics(),
+        };
+      }},
+    }, {client});
+    const coordinator = new EmaMicroDreamCoordinator({engine, state});
+    expect(await coordinator.triggerD1()).toMatchObject({accepted:true, attemptsRun:2});
+    expect(state.memoryIndex[0].summary).toBe("short");
+    expect(coordinator.getStatus()).toMatchObject({selectorId:"first", teacherId:"local", d1Runs:1});
+    coordinator.dispose();
+    expect(await coordinator.triggerD1()).toBeNull();
+    expect({selects, checks, requests}).toEqual({selects:1, checks:2, requests:2});
   });
 
   it("marks BlindReaderForgettingTeacher inconclusive (passed=false) on empty trajectories or malformed JSON", async () => {

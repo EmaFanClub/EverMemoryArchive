@@ -43,11 +43,11 @@ test("controller and desktop share typed actions, not simulated keys or free tex
 });
 
 test("my sofa belongs to me, the other role is not pulled into rehearsal",()=>{
-  const s=initial();liveStage(s);
+  const s=initial();
+  liveStage(s);
   const guest=structuredClone(s.a);
   confirmAction("me","sofa",{trip:cmd=>perform(s,cmd)});
   assert(!s.house.local);
-  assert.equal(s.house.present,true);
   assert.deepEqual(s.a,guest);
   confirmAction("pair","sofa",{trip:cmd=>perform(s,cmd)});
   assert(!s.house.local);

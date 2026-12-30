@@ -60,8 +60,7 @@ function worldSkill(cue) {
 }
 function serve(s, skill) {
   const h = s.house, w = h.dwelling, ports = clients.get(s);
-  if (!h.local && h.objectsGranted && w?.visitor?.includes(skill) && ports?.serve &&
-      s.now - h.receivedAt <= 32) {
+  if (!h.local && h.objectsGranted && w?.visitor?.includes(skill) && ports?.serve) {
     ports.serve({ skill, revision:h.revision, serial:w.rev });
   } else feedback(s, "当前物件不可用，请看星盘里的实况选项");
 }
@@ -115,7 +114,7 @@ export function handleVisit(s, cue) {
       (["release","life:end","life:side","life:press","life:finishWash"].includes(cue) &&
        (s.daily || s.night || s.objects?.job)) ||
       (s.activities?.shared && family==="activity" && who==="0" && ["exit","leave","rejoin"].includes(op))) {
-    s.house.present=true;
+    s.house.visitorInput=true;
     return cue;
   }
   if (cue === "read") return inviteVisit(s,"read");
@@ -133,27 +132,19 @@ export function handleVisit(s, cue) {
   feedback(s, "这个操作不能代她执行，请从星盘选择");
 }
 
-// Reduce only rendered / confirmed activity. Do not infer an intention from
-// an unopened invitation, a selected control, a destination or draft text.
-const effects = {brew:"tea",drink:"drink",refill:"refill",meal:"meal",cook:"cook",clear:"clear",
-  laundry:"laundry",collect:"laundry",climate:"climate",climate_off:"climate"};
-export function confirmedVisit(s, skill) {
-  const activity = effects[skill] ?? (/^(check|water|wipe)_/.test(skill) ? "plant" :
-    skill.startsWith("lamp_") ? "lamp" : skill.startsWith("curtain_") ? "curtain" : null);
-  if (activity && visiting(s) && !s.house.local) s.house.recentUse={activity,at:s.now};
-}
+// Only activity in progress is visible. Completed work belongs to the
+// world that witnessed it, not a later visitor snapshot.
+const effects = {brew:"tea",drink:"drink",refill:"refill",meal:"meal",cook:"cook",clear:"clear"};
 export function visitorActivity(s, a, seat, reading, music) {
   const n=s.night?.slots?.[0], obj=s.objects, j=obj?.job, daily=s.daily;
   if (n?.phase==="doing") return n.groom ? "groom" : n.id;
   if (s.laundry?.job?.maker === 0)
     return s.laundry.job.action === "collect" ? "collect" : "laundry";
   const claim=s.itemTrip?.claim;
-  if(claim && ["grasp","carry","use","place","commit"].includes(claim.phase)){
+  if(claim && ["grasp","carry","use","place"].includes(claim.phase)){
     if(claim.verb==="move")return claim.phase==="carry"?"carry":"shelf";
     if(effects[claim.verb])return effects[claim.verb];
   }
-  const hit=s.house.recentUse;
-  if (hit && s.now>=hit.at && s.now-hit.at<6) return hit.activity;
   if (j?.actor===0) {
     if (j.kind==="memo") return "memo";
     if (j.kind==="sip") return "sip";

@@ -8,6 +8,8 @@
 - Implementation PR: [#70](https://github.com/EmaFanClub/EverMemoryArchive/pull/70) (local-only)
 
 > **Status**: Draft · v1.2.0 · targeting `next`. `local-only` describes the merged reading policies. `advisory-async` and its admission criteria are proposals, not a deployed scheduler, configuration keys or a service guarantee.
+>
+> **Implementation note:** The adviser protocol below is historical. The current [public shelf](../docs/reference/world.md#公共书架) lets the Actor query and open excerpts directly. See [SDK migration](../docs/reference/migration.md#适配器与-sdk) for retired exports.
 
 ## Summary
 
@@ -76,7 +78,7 @@ Do not erase old experiences with new instructions or give old inferences a veto
 
 ### Advisory interface and commit authority
 
-The [reading protocol](../packages/ema/src/activities/reading-council.ts) and [host adapter](../packages/use-ema/src/services/reading-plan.ts) are the first reference implementation. The host owns source material and slot mappings. The projections receive **different** single-use invocation identifiers even if slots overlap.
+The [reading protocol](https://github.com/EmaFanClub/EverMemoryArchive/blob/v0.2.0/packages/ema/src/activities/reading-council.ts) and [host adapter](https://github.com/EmaFanClub/EverMemoryArchive/blob/v0.2.0/packages/use-ema/src/services/reading-plan.ts) show the reference implementation in `v0.2.0`. The host owns source material and slot mappings. The projections receive **different** single-use invocation identifiers even if slots overlap.
 
 ```text
 InterestView   = { round, choices: [{ slot, draw }], wander }

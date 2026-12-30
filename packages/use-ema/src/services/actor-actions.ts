@@ -1,23 +1,24 @@
 import type { AmspRecord } from "@prismshadow/penguin-core";
 import { isDeepStrictEqual } from "node:util";
 import { setTimeout as delay } from "node:timers/promises";
-import type { EmaInput, postWorldMessages } from "@prism-shadow/EverMemoryArchive";
 import type { PenguinRunningTools } from "../index.js";
 
 export type PostInput = { to: string; messages: string[] };
-export type ActInput = { choice: string };
+export type ActInput = { here: string; world?: string; action?: string; args?: Record<string, unknown> };
 export type RecallInput = { from: string; query: string };
 type Input = PostInput | ActInput | RecallInput;
 export type ActorTool = "post" | "act" | "recall";
-export type Choice = {
-  label: string;
-  run(check: () => void): unknown;
-};
+export type World = (action: string | undefined, args: Record<string, unknown>, check: () => void) => unknown;
+export type Worlds = Record<string, World | undefined>;
+export type Environment = { here: string; worlds: Worlds };
+export function worldNames(worlds: Worlds) {
+  return Object.keys(worlds).filter(name => typeof worlds[name] === "function");
+}
 export type Speak = (messages: string[], check: () => void) => Promise<unknown>;
 type Grants = {
   posts?: ReadonlyMap<string, Speak>;
-  choices: ReadonlyMap<string, Choice>;
-  memory: { from: string; recall(query: string): unknown };
+  environment?: Environment;
+  memory?: { from: string; recall(query: string): unknown };
   validate(): void;
 };
 type Task = Grants & {
@@ -25,22 +26,25 @@ type Task = Grants & {
   claimed: Set<string>;
 };
 
-// A reference selects a capability, never an identity or a command. Resolve
-// against the current turn only; a quiet turn has no need for a recipient.
+// The turn grants access to Worlds, not a snapshot of their possible actions.
 function resolve(task: Grants, tool: ActorTool, input: Input) {
   if (tool === "post" && "to" in input) {
     const send = task.posts?.get(input.to);
     if (send) return (check: () => void) => send(input.messages, check);
   }
-  if (tool === "recall" && "from" in input && task.memory.from === input.from)
-    return () => task.memory.recall(input.query);
-  if (tool === "act" && "choice" in input) {
-    const choice = task.choices.get(input.choice);
-    if (choice)
+  const { memory, environment } = task;
+  if (tool === "recall" && memory && "from" in input && memory.from === input.from)
+    return () => memory.recall(input.query);
+  if (tool === "act" && environment && "here" in input && environment.here === input.here) {
+    const { worlds } = environment;
+    const { world, action, args } = input;
+    if (world === undefined) return () => ({ worlds: worldNames(worlds) });
+    const current = () => Object.hasOwn(worlds, world) ? worlds[world] : undefined;
+    const run = current();
+    if (typeof run === "function")
       return async (check: () => void) => {
-        // An earlier call in the same task may already have changed the scene.
-        if (task.choices.get(input.choice) !== choice) throw Error("Expired EMA choice");
-        return (await choice.run(check)) ?? { stage: "rejected", reason: "unavailable" };
+        if (current() !== run) throw Error("Expired EMA world");
+        return (await run(action, args ?? {}, check)) ?? { stage: "rejected", reason: "unavailable" };
       };
   }
   return undefined;
@@ -67,8 +71,8 @@ function matchCall(records: unknown[], ids: Set<string>, name: string, input: In
 export class ActorActions {
   private readonly tasks = new Map<string, Task>();
   mcpUrl?: () => string | undefined;
-  requestWorld?: Parameters<typeof postWorldMessages>[0];
-  mediaChoices?: (id: string, batch: readonly EmaInput[]) => Choice[];
+  requestWorld?: (path: string, init: RequestInit, owner?: "actor") => Promise<unknown>;
+  mounted?(id: string): boolean;
 
   private closed = false;
 
@@ -77,6 +81,10 @@ export class ActorActions {
   open(session: string, grants: Grants) {
     if (this.closed) throw Error("Actor host closed");
     if (!session || this.tasks.has(session)) throw Error("Actor session busy");
+    const { environment } = grants;
+    if (environment && (!environment.here.trim() ||
+        [...this.tasks.values()].some(task => task.environment?.here === environment.here)))
+      throw Error("Invalid EMA environment");
     let pending = Promise.resolve();
     const enqueue = (work: () => unknown) => {
       const result = pending.then(work);

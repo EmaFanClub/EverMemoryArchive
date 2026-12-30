@@ -279,12 +279,12 @@ export function initAvatarCropper() {
 
     closeAvatarCropper();
 
-    if (state.identityMode === "create") {
+    const scope = editScope();
+    if (scope?.action === "create") {
       imgById("identity-avatar-preview")!.src = dataUrl;
       state.pendingCreateAvatarDataUrl = dataUrl;
       showToast("已应用裁剪后的头像");
     } else {
-      const scope = editScope();
       if (scope?.action !== "persona" || scope.persona !== state.currentId) return;
       const targetId = scope.persona;
       try {

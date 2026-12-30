@@ -14,7 +14,7 @@ describe("EMA Agent System Prompt Generation", () => {
     );
     expect(prompt).toContain("Ema");
     expect(prompt).toMatch(/mcp__ema__post\(\{to, messages\}\).*没给就不发.*只留给自己/);
-    expect(prompt).toMatch(/mcp__ema__act\(\{choice\}\).*回执/);
+    expect(prompt).toMatch(/mcp__ema__act\(\{here\}\).*world.*action.*args.*回执/);
     expect(prompt).toMatch(/mcp__ema__recall\(\{from, query\}\).*关键词/);
     expect(prompt).not.toMatch(/\b(?:via|delivery|focus)\b|sceneId|epochId|ema memory|ema schedule|exec_command/);
   });

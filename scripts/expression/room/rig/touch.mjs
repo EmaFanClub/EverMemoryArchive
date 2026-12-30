@@ -20,6 +20,19 @@ import {
   pulse,
 } from "./math.mjs";
 
+// Return the exact action, not its name: a subsequent identical motion must
+// never inherit an earlier frame's solved contact.
+export function drawnContact(s, side, palm, kiss) {
+  const x = s.house?.affection;
+  if (!x?.contact || x.cancelled || x.phase !== "reaching") return;
+  if (x.side) return side;
+  if (x.kind === "hug")
+    return s.hug?.phase === "hold" && s.hug.response > 0.9 ? x : undefined;
+  if (s.pat !== x.layer || x.layer?.weight < 0.95) return;
+  if (x.kind === "pat" && palm?.j === 1 && palm.hand > 0.95) return x;
+  if (x.kind === "kiss" && kiss?.j === 1 && kiss.lip.distanceTo(kiss.mark) < 0.005) return x;
+}
+
 export function createTouch({ actors, rigs }) {
   // An upper-body layer. Run after walking, seats, hug, pages and pad placement.
   // Body sizes here are for the two 78 cm Snow rigs, in metres. No arm scaling.

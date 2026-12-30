@@ -1,18 +1,7 @@
-/**
- * @prism-shadow/ema - SQLite Store for Open Loops, Dream Journal & Proactive Delivery Tracking
- *
- * Hardening guarantees:
- * - Per-route `(world, channel_id, scope)` inbound watermark (monotonically advancing; out-of-order
- *   or cross-scope inbound never clears another route's unanswered streak).
- * - Record each confirmed delivery and its journal entry in the same transaction.
- * - True read-only cold snapshot (`{ readOnly: true }`) that never creates files or runs DDL on GET.
- * - Exact `COUNT(*)` totals separated from paginated list queries; no `LIMIT 20` streak truncation.
- */
-
+/** Per-persona delivery receipts, exact-route inbound watermarks and legacy archive access. */
 import crypto from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import {
-  mapJournalRow,
   openActivitiesDb,
   queryDeliveryStatsOnDb,
   type ActivityDeliveryStats,
@@ -20,24 +9,15 @@ import {
 } from "./store-schema.js";
 import {
   cancelSelfScheduleOnDb,
-  countPendingSelfSchedulesOnDb,
-  createSelfScheduleOnDb,
-  expireStaleSelfSchedulesOnDb,
-  getNextPendingSelfScheduleOnDb,
-  getSelfScheduleByIdOnDb,
-  listDueSelfSchedulesOnDb,
   listSelfSchedulesOnDb,
-  markSelfScheduleFiredOnDb,
-  postponeSelfScheduleOnDb,
-  supersedeSelfSchedulesOnInboundOnDb,
+  type ScheduleFilter,
 } from "./self-schedule.js";
+import { evaluateQuietPolicy, getLocalTimeParts } from "./quiet-policy.js";
 import type {
-  DreamJournalEntry,
-  OpenLoopStatus,
   ProactiveDeliveryRecord,
-  SelfScheduleKind,
+  QuietPolicyConfig,
+  QuietPolicyDecision,
   SelfScheduleRecord,
-  SelfScheduleStatus,
 } from "./types.js";
 
 export type { ActivityDeliveryStats, RouteKey } from "./store-schema.js";
@@ -47,6 +27,34 @@ export {
   restoreFullActivityBackup,
   type FullActivityBackupData,
 } from "./store-backup.js";
+
+export function deliveryRoute(world: string, channelId: string, pin?: RouteKey): RouteKey {
+  const scope = pin && pin.world === world && pin.channelId === channelId ? pin.scope : channelId;
+  return { world, channelId, scope };
+}
+
+/** Check a real outbound request, never choose an audience or schedule a send. */
+export function evaluateProactiveOutbound(
+  store: EmaActivityStore,
+  route: RouteKey,
+  { policy, pinnedRoute: pin }: { policy?: Partial<QuietPolicyConfig>; pinnedRoute?: RouteKey },
+  nowMs = Date.now(),
+): QuietPolicyDecision {
+  if (pin && (pin.world !== route.world || pin.channelId !== route.channelId || pin.scope !== route.scope)) {
+    return { allow: false, action: "drop", reason: "route_mismatch" };
+  }
+  const { dayStartMs, dayEndMs } = getLocalTimeParts(nowMs, policy?.timeZone);
+  const stats = store.getDeliveryStats(dayStartMs, dayEndMs, route);
+  return evaluateQuietPolicy({
+    scope: route.scope,
+    nowMs,
+    policy,
+    sentTodayCount: stats.personaSentTodayCount,
+    lastSentAtMs: stats.targetLastSentAtMs,
+    consecutiveUnansweredCount: stats.targetUnansweredStreak,
+    lastUserInboundAtMs: stats.targetLastInboundAtMs,
+  });
+}
 
 export class EmaActivityStore {
   private readonly db: DatabaseSync;
@@ -64,30 +72,27 @@ export class EmaActivityStore {
     }
   }
 
-  countOpenLoops(statuses: ReadonlyArray<OpenLoopStatus> = ["open", "followed_up"]): number {
+  private transaction<T>(write: () => T): T {
     this.assertOpen();
-    const row = this.db
-      .prepare(`SELECT COUNT(*) AS cnt FROM open_loops WHERE status IN (${statuses.map(() => "?").join(",")})`)
-      .get(...statuses) as { cnt: number };
-    return Number(row?.cnt ?? 0);
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const result = write();
+      this.db.exec("COMMIT");
+      return result;
+    } catch (err) {
+      try {
+        this.db.exec("ROLLBACK");
+      } catch {
+        // SQLite may already have rolled back the transaction.
+      }
+      throw err;
+    }
   }
 
   countJournalEntries(): number {
     this.assertOpen();
     const row = this.db.prepare(`SELECT COUNT(*) AS cnt FROM dream_journal`).get() as { cnt: number };
     return Number(row?.cnt ?? 0);
-  }
-
-  nextOpenLoopDueAtMs(route: RouteKey, afterMs: number): number | null {
-    this.assertOpen();
-    const row = this.db
-      .prepare(`
-        SELECT MIN(due_at_ms) AS due FROM open_loops
-        WHERE status IN ('open', 'followed_up')
-          AND world = ? AND channel_id = ? AND scope = ? AND due_at_ms > ?
-      `)
-      .get(route.world, route.channelId, route.scope, afterMs);
-    return row?.due == null ? null : Number(row.due);
   }
 
   /**
@@ -99,177 +104,52 @@ export class EmaActivityStore {
     status: "resolved" | "expired",
     nowMs = Date.now(),
   ): "updated" | "already_same" | "conflict_terminal" | "not_found" {
-    this.assertOpen();
-    this.db.exec("BEGIN IMMEDIATE");
-    try {
-      const existing = this.db
-        .prepare(`SELECT status FROM open_loops WHERE id = ?`)
-        .get(id) as { status?: string } | undefined;
-      if (!existing) {
-        this.db.exec("COMMIT");
-        return "not_found";
-      }
-      if (existing.status === status) {
-        this.db.exec("COMMIT");
-        return "already_same";
-      }
-      if (existing.status !== "open" && existing.status !== "followed_up") {
-        this.db.exec("COMMIT");
-        return "conflict_terminal";
-      }
-      this.db
-        .prepare(`
-          UPDATE open_loops
-          SET status = ?, updated_at_ms = ?
-          WHERE id = ? AND status IN ('open', 'followed_up')
-        `)
-        .run(status, nowMs, id);
-      this.db.exec("COMMIT");
-      return "updated";
-    } catch (err) {
-      try {
-        this.db.exec("ROLLBACK");
-      } catch {
-        // Ignore rollback error
-      }
-      throw err;
-    }
+    return this.transaction(() => {
+      const updated = this.db.prepare(`
+        UPDATE open_loops SET status = ?, updated_at_ms = ?
+        WHERE id = ? AND status IN ('open', 'followed_up')
+      `).run(status, nowMs, id);
+      if (updated.changes) return "updated";
+      const existing = this.db.prepare("SELECT status FROM open_loops WHERE id = ?").get(id);
+      if (!existing) return "not_found";
+      return existing.status === status ? "already_same" : "conflict_terminal";
+    });
   }
 
-  expireStaleOpenLoops(nowMs = Date.now(), maxOpenAgeMs = 14 * 24 * 3600_000): number {
-    this.assertOpen();
-    const cutoff = nowMs - maxOpenAgeMs;
-    const overdueCutoff = nowMs - 48 * 3600_000;
-    const res = this.db
-      .prepare(`
-        UPDATE open_loops
-        SET status = 'expired', updated_at_ms = ?
-        WHERE status IN ('open', 'followed_up')
-          AND (
-            (due_at_ms IS NOT NULL AND due_at_ms < ?)
-            OR (due_at_ms IS NULL AND updated_at_ms < ?)
-          )
-      `)
-      .run(nowMs, overdueCutoff, cutoff);
-    return Number(res.changes);
-  }
-
-  /**
-   * Atomically records a confirmed proactive delivery ACK, updates its related Open Loop (if any),
-   * and appends the corresponding delivered journal entry in ONE SQLite transaction.
-   */
-  commitProactiveDelivery(input: {
-    intentId: string;
-    world: string;
-    channelId: string;
-    scope: string;
-    activityId: string;
-    loopId?: string | null;
-    mood: string;
-    title: string;
+  /** One accepted World receipt, independent of the time its callback arrived. */
+  commitProactiveDelivery(input: RouteKey & {
     messagePreview: string;
-    diaryNote: string;
-    adapterMessageId?: string | null;
+    adapterMessageId: string;
     nowMs?: number;
-  }): { delivery: ProactiveDeliveryRecord; journalEntry: DreamJournalEntry } {
+  }): void {
     this.assertOpen();
-    const nowMs = input.nowMs ?? Date.now();
-    const deliveryId = input.intentId || `pro_${nowMs}_${crypto.randomBytes(3).toString("hex")}`;
-    const journalId = `jrnl_${nowMs}_${crypto.randomBytes(3).toString("hex")}`;
-
-    this.db.exec("BEGIN IMMEDIATE");
-    try {
-      let loopId: string | null = null;
-      if (input.loopId) {
-        const updated = this.db
-          .prepare(`
-            UPDATE open_loops
-            SET status = 'followed_up',
-                follow_up_count = follow_up_count + 1,
-                last_followed_up_at_ms = ?,
-                updated_at_ms = ?
-            WHERE id = ? AND world = ? AND channel_id = ? AND scope = ? AND status IN ('open', 'followed_up')
-          `)
-          .run(nowMs, nowMs, input.loopId, input.world, input.channelId, input.scope);
-        if (updated.changes) loopId = input.loopId;
-      }
-
-      this.db
-        .prepare(`
-          INSERT INTO proactive_deliveries (
-            id, sent_at_ms, world, channel_id, scope, activity_id, loop_id, message_preview, adapter_message_id
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-        `)
-        .run(
-          deliveryId,
-          nowMs,
-          input.world,
-          input.channelId,
-          input.scope,
-          input.activityId,
-          loopId,
-          input.messagePreview.slice(0, 240),
-          input.adapterMessageId ?? null,
-        );
-
-      this.db
-        .prepare(`
-          INSERT INTO dream_journal (
-            id, created_at_ms, kind, scope, mood, title, content, related_loop_id, delivered, surfaced_at_ms
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, NULL)
-        `)
-        .run(
-          journalId,
-          nowMs,
-          loopId ? "open_loop_note" : "activity_diary",
-          input.scope,
-          input.mood.trim().slice(0, 60) || "calm",
-          input.title.trim().slice(0, 120),
-          (input.diaryNote || input.messagePreview).trim().slice(0, 1200),
-          loopId,
-        );
-
-      const jRow = this.db.prepare(`SELECT * FROM dream_journal WHERE id = ?`).get(journalId);
-      this.db.exec("COMMIT");
-
-      return {
-        delivery: {
-          id: deliveryId,
-          sentAtMs: nowMs,
-          world: input.world,
-          channelId: input.channelId,
-          scope: input.scope,
-          activityId: input.activityId,
-          loopId,
-          messagePreview: input.messagePreview.slice(0, 240),
-          adapterMessageId: input.adapterMessageId ?? null,
-        },
-        journalEntry: mapJournalRow(jRow),
-      };
-    } catch (err) {
-      this.db.exec("ROLLBACK");
-      throw err;
-    }
+    const { world, channelId, scope, adapterMessageId, nowMs = Date.now() } = input;
+    const id = crypto.createHash("sha256")
+      .update(JSON.stringify([world, channelId, scope, adapterMessageId])).digest("hex");
+    this.db.prepare(`
+      INSERT INTO proactive_deliveries
+        (id, sent_at_ms, world, channel_id, scope, activity_id, message_preview, adapter_message_id)
+      VALUES (?, ?, ?, ?, ?, 'outbound-proactive', ?, ?)
+      ON CONFLICT(id) DO NOTHING
+    `).run(id, nowMs, world, channelId, scope, input.messagePreview.slice(0, 240), adapterMessageId);
   }
 
   /**
    * Monotonically advances the inbound watermark for `(world, channelId, scope)`.
    * Out-of-order timestamps older than the stored watermark do not regress it;
-   * only deliveries strictly before `last_inbound_at_ms` are considered answered.
+   * only deliveries strictly after `last_inbound_at_ms` count as unanswered.
    */
   recordUserInbound(input: RouteKey & { nowMs?: number }): void {
     this.assertOpen();
     const nowMs = input.nowMs ?? Date.now();
     this.db
       .prepare(`
-        INSERT INTO route_inbound_watermarks (world, channel_id, scope, last_inbound_at_ms, inbound_seq)
-        VALUES (?, ?, ?, ?, 1)
+        INSERT INTO route_inbound_watermarks (world, channel_id, scope, last_inbound_at_ms)
+        VALUES (?, ?, ?, ?)
         ON CONFLICT(world, channel_id, scope) DO UPDATE SET
-          last_inbound_at_ms = MAX(route_inbound_watermarks.last_inbound_at_ms, excluded.last_inbound_at_ms),
-          inbound_seq = route_inbound_watermarks.inbound_seq + 1
+          last_inbound_at_ms = MAX(last_inbound_at_ms, excluded.last_inbound_at_ms)
       `)
       .run(input.world, input.channelId, input.scope, nowMs);
-    supersedeSelfSchedulesOnInboundOnDb(this.db, input, nowMs);
   }
 
   getDeliveryStats(
@@ -287,24 +167,11 @@ export class EmaActivityStore {
   ): ProactiveDeliveryRecord[] {
     this.assertOpen();
     const safeLimit = Math.max(1, Math.min(50, Math.floor(limit)));
-    const rows = route
-      ? (this.db
-          .prepare(
-            `SELECT id, sent_at_ms, world, channel_id, scope, activity_id, loop_id, moment_kind, message_preview, adapter_message_id
-             FROM proactive_deliveries
-             WHERE world = ? AND channel_id = ? AND scope = ?
-             ORDER BY sent_at_ms DESC
-             LIMIT ?`,
-          )
-          .all(route.world, route.channelId, route.scope, safeLimit) as Array<Record<string, any>>)
-      : (this.db
-          .prepare(
-            `SELECT id, sent_at_ms, world, channel_id, scope, activity_id, loop_id, moment_kind, message_preview, adapter_message_id
-             FROM proactive_deliveries
-             ORDER BY sent_at_ms DESC
-             LIMIT ?`,
-          )
-          .all(safeLimit) as Array<Record<string, any>>);
+    const rows = this.db.prepare(`
+      SELECT * FROM proactive_deliveries
+      ${route ? "WHERE world = ? AND channel_id = ? AND scope = ?" : ""}
+      ORDER BY sent_at_ms DESC LIMIT ?
+    `).all(...(route ? [route.world, route.channelId, route.scope] : []), safeLimit);
     return rows.map((r) => ({
       id: String(r.id),
       sentAtMs: Number(r.sent_at_ms),
@@ -358,11 +225,9 @@ export class EmaActivityStore {
     nowMs = Date.now(),
     maxRows = 5000,
   ): void {
-    this.assertOpen();
     const safeMaxRows = Math.max(1, Math.min(50_000, Math.floor(maxRows)));
     const cutoffMs = nowMs - 14 * 86_400_000;
-    this.db.exec("BEGIN IMMEDIATE");
-    try {
+    this.transaction(() => {
       const upsert = this.db.prepare(
         `INSERT INTO seen_social_items (item_url, seen_at_ms)
          VALUES (?, ?)
@@ -373,254 +238,22 @@ export class EmaActivityStore {
         if (key) upsert.run(key, nowMs);
       }
       this.db.prepare(`DELETE FROM seen_social_items WHERE seen_at_ms < ?`).run(cutoffMs);
-      const countRow = this.db
-        .prepare(`SELECT COUNT(*) AS cnt FROM seen_social_items`)
-        .get() as { cnt?: number };
-      const totalRows = Number(countRow?.cnt ?? 0);
-      if (totalRows > safeMaxRows) {
-        const excess = totalRows - safeMaxRows;
-        this.db
-          .prepare(
-            `DELETE FROM seen_social_items
-             WHERE item_url IN (
-               SELECT item_url FROM seen_social_items
-               ORDER BY seen_at_ms ASC, item_url ASC
-               LIMIT ?
-             )`,
-          )
-          .run(excess);
-      }
-      this.db.exec("COMMIT");
-    } catch (err) {
-      try {
-        this.db.exec("ROLLBACK");
-      } catch {
-        // Ignore rollback error
-      }
-      throw err;
-    }
-  }
-
-  /**
-   * Persists a structured audit log of every activity scheduler tick (intent, style/policy decision,
-   * and delivery outcome) capped to the latest `maxRows` entries so silent failures are never hidden.
-   */
-  appendActivityTick(
-    input: {
-      evaluatedAtMs: number;
-      activityId: string;
-      intentKind: string;
-      intentReason?: string;
-      policyAction: string;
-      policyReason: string;
-      deliveryStatus?: string | null;
-      deliveryReason?: string | null;
-      title?: string;
-      messagePreview?: string;
-    },
-    maxRows = 200,
-  ): void {
-    this.assertOpen();
-    const id = `tick_${input.evaluatedAtMs}_${crypto.randomBytes(3).toString("hex")}`;
-    const safeMax = Math.max(10, Math.min(2000, Math.floor(maxRows)));
-    this.db.exec("BEGIN IMMEDIATE");
-    try {
-      this.db
-        .prepare(
-          `INSERT INTO activity_ticks (
-            id, evaluated_at_ms, activity_id, intent_kind, intent_reason,
-            policy_action, policy_reason, delivery_status, delivery_reason,
-            title, message_preview
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      this.db.prepare(`
+        DELETE FROM seen_social_items WHERE item_url IN (
+          SELECT item_url FROM seen_social_items ORDER BY seen_at_ms DESC, item_url DESC LIMIT -1 OFFSET ?
         )
-        .run(
-          id,
-          Math.floor(input.evaluatedAtMs),
-          input.activityId || "unknown",
-          input.intentKind || "noop",
-          (input.intentReason || "").slice(0, 200),
-          input.policyAction || "noop",
-          (input.policyReason || "").slice(0, 200),
-          input.deliveryStatus ?? null,
-          input.deliveryReason ? input.deliveryReason.slice(0, 300) : null,
-          (input.title || "").slice(0, 80),
-          (input.messagePreview || "").slice(0, 160),
-        );
-      this.db
-        .prepare(
-          `DELETE FROM activity_ticks
-           WHERE id NOT IN (
-             SELECT id FROM activity_ticks
-             ORDER BY evaluated_at_ms DESC, id DESC
-             LIMIT ?
-           )`,
-        )
-        .run(safeMax);
-      this.db.exec("COMMIT");
-    } catch (err) {
-      try {
-        this.db.exec("ROLLBACK");
-      } catch {
-        // Ignore rollback error
-      }
-      throw err;
-    }
+      `).run(safeMaxRows);
+    });
   }
 
-  listRecentActivityTicks(limit = 15): Array<{
-    id: string;
-    evaluatedAtMs: number;
-    at: string;
-    activityId: string;
-    intentKind: string;
-    intentReason: string;
-    policyAction: string;
-    policyReason: string;
-    deliveryStatus: string | null;
-    deliveryReason: string | null;
-    title: string;
-    messagePreview: string;
-  }> {
-    this.assertOpen();
-    const safeLimit = Math.max(1, Math.min(100, Math.floor(limit)));
-    const rows = this.db
-      .prepare(
-        `SELECT id, evaluated_at_ms, activity_id, intent_kind, intent_reason,
-                policy_action, policy_reason, delivery_status, delivery_reason,
-                title, message_preview
-         FROM activity_ticks
-         ORDER BY evaluated_at_ms DESC, id DESC
-         LIMIT ?`,
-      )
-      .all(safeLimit) as Array<Record<string, any>>;
-    return rows.map((r) => ({
-      id: String(r.id),
-      evaluatedAtMs: Number(r.evaluated_at_ms),
-      at: new Date(Number(r.evaluated_at_ms)).toISOString(),
-      activityId: String(r.activity_id),
-      intentKind: String(r.intent_kind),
-      intentReason: String(r.intent_reason || ""),
-      policyAction: String(r.policy_action || ""),
-      policyReason: String(r.policy_reason || ""),
-      deliveryStatus: r.delivery_status ? String(r.delivery_status) : null,
-      deliveryReason: r.delivery_reason ? String(r.delivery_reason) : null,
-      title: String(r.title || ""),
-      messagePreview: String(r.message_preview || ""),
-    }));
-  }
-
-  /**
-   * Returns lightweight historical timestamps for startup wake pacing (first-run warmup vs restart catch-up).
-   */
-  getStartupPacingHints(target?: RouteKey): {
-    totalProactiveDeliveries: number;
-    lastTickAtMs: number | null;
-    lastDeliveryAtMs: number | null;
-    lastInboundAtMs: number | null;
-  } {
-    this.assertOpen();
-    const totalRow = this.db
-      .prepare(`SELECT COUNT(*) AS cnt, MAX(sent_at_ms) AS last_sent FROM proactive_deliveries`)
-      .get() as { cnt?: number; last_sent?: number | null };
-    const tickRow = this.db
-      .prepare(`SELECT MAX(evaluated_at_ms) AS last_tick FROM activity_ticks`)
-      .get() as { last_tick?: number | null };
-    const inboundRow = target
-      ? (this.db
-          .prepare(
-            `SELECT last_inbound_at_ms AS last_in FROM route_inbound_watermarks
-             WHERE world = ? AND channel_id = ? AND scope = ?`,
-          )
-          .get(target.world, target.channelId, target.scope) as { last_in?: number | null } | undefined)
-      : (this.db
-          .prepare(`SELECT MAX(last_inbound_at_ms) AS last_in FROM route_inbound_watermarks`)
-          .get() as { last_in?: number | null } | undefined);
-
-    return {
-      totalProactiveDeliveries: Number(totalRow?.cnt ?? 0),
-      lastDeliveryAtMs: typeof totalRow?.last_sent === "number" ? totalRow.last_sent : null,
-      lastTickAtMs: typeof tickRow?.last_tick === "number" ? tickRow.last_tick : null,
-      lastInboundAtMs: typeof inboundRow?.last_in === "number" ? inboundRow.last_in : null,
-    };
-  }
-
-  createSelfSchedule(input: {
-    id?: string;
-    personaId: string;
-    world: string;
-    channelId: string;
-    scope: string;
-    kind?: SelfScheduleKind;
-    fireAtMs: number;
-    note: string;
-    cancelOnUserReply?: boolean;
-    nowMs?: number;
-  }): SelfScheduleRecord {
-    this.assertOpen();
-    return createSelfScheduleOnDb(this.db, input);
-  }
-
-  getSelfScheduleById(id: string): SelfScheduleRecord | null {
-    this.assertOpen();
-    return getSelfScheduleByIdOnDb(this.db, id);
-  }
-
-  listSelfSchedules(filter?: {
-    world?: string;
-    channelId?: string;
-    scope?: string;
-    statuses?: SelfScheduleStatus[];
-    limit?: number;
-  }): SelfScheduleRecord[] {
+  listSelfSchedules(filter?: ScheduleFilter): SelfScheduleRecord[] {
     this.assertOpen();
     return listSelfSchedulesOnDb(this.db, filter);
-  }
-
-  getNextPendingSelfSchedule(route?: RouteKey): SelfScheduleRecord | null {
-    this.assertOpen();
-    return getNextPendingSelfScheduleOnDb(this.db, route);
-  }
-
-  listDueSelfSchedules(route: RouteKey, dueBeforeMs: number, limit = 5): SelfScheduleRecord[] {
-    this.assertOpen();
-    return listDueSelfSchedulesOnDb(this.db, route, dueBeforeMs, limit);
   }
 
   cancelSelfSchedule(id: string, nowMs = Date.now()): boolean {
     this.assertOpen();
     return cancelSelfScheduleOnDb(this.db, id, nowMs);
-  }
-
-  /** Reassess a missed promise once. Never re-open a cancelled or replaced intention. */
-  reviewMissedCommitment(id: string, nowMs: number): void {
-    this.assertOpen();
-    this.db.prepare(`
-      UPDATE self_schedules SET
-        status = CASE WHEN review_count = 0 THEN 'pending' ELSE 'failed' END,
-        fire_at_ms = CASE WHEN review_count = 0 THEN ? ELSE fire_at_ms END,
-        review_count = review_count + 1, updated_at_ms = ?
-      WHERE id = ? AND kind = 'commitment' AND status = 'pending'
-    `).run(nowMs + 5 * 60_000, nowMs, id);
-  }
-
-  markSelfScheduleFired(id: string, nowMs = Date.now()): boolean {
-    this.assertOpen();
-    return markSelfScheduleFiredOnDb(this.db, id, nowMs);
-  }
-
-  postponeSelfSchedule(id: string, newFireAtMs: number, nowMs = Date.now()): boolean {
-    this.assertOpen();
-    return postponeSelfScheduleOnDb(this.db, id, newFireAtMs, nowMs);
-  }
-
-  expireStaleSelfSchedules(nowMs = Date.now()): number {
-    this.assertOpen();
-    return expireStaleSelfSchedulesOnDb(this.db, nowMs);
-  }
-
-  countPendingSelfSchedules(route?: RouteKey): number {
-    this.assertOpen();
-    return countPendingSelfSchedulesOnDb(this.db, route);
   }
 
   dispose(): void {

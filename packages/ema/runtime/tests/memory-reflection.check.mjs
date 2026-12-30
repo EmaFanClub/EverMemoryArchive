@@ -1,138 +1,19 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {readFileSync} from "node:fs";
-import {fixture} from "./fixture.mjs";
+import {copies} from "../../src/cognition/private-quote.ts";
+import {withRoom} from "./presence-fixture.mjs";
+const {page,reflection:r}=await import("../actor/memory.mjs");
 
-const {page,reflection:r,continuity}=await import("../actor/memory.mjs");
-const {finish}=await import("../hd0/dwelling.mjs");
-const {archive}=await import("../actor/review-store.mjs");
-const {publicLine}=await import("../actor/contact.mjs");
-const {loadLibrary}=await import("../hd0/reading.mjs");
-const feeling="这点遗憾倒让我舍不得走",wish="哪天想在屋顶放一只风筝",later="还想给风筝画上两片云";
+const feeling="这点遗憾倒让我舍不得走";
 
-async function live(run){
-  const x={now:1797696200,calls:0};
-  const clock=()=>x.now;
-  x.l=await fixture({now:x.now,clock});
-  const home=x.l.home;
-  x.reboot=async()=>{
-    await x.l.close();
-    x.l=await fixture({home,now:x.now,clock});
-  };
-  x.signal=(action,status="completed")=>x.l.signal({op:"outcome",action,status,at:x.now},x.now);
-  x.step=async(os,{action="rest"}={})=>{
-    const l=x.l;
-    x.now=Math.max(x.now+1,l.next);
-    let sent;
-    l.respond=async view=>{
-      sent=view.facts;
-      x.calls++;
-      await view.act(action);
-      return {note:os,usage:{cache_write:72,cache_read:12,output:25}};
-    };
-    await l.decide(x.now,clock);
-    assert.equal(l.outcome,action);
-    assert.equal(l.energy.meter(x.now).calls,x.calls);
-    return {q:sent,row:page(home,x.now).rows[0]};
-  };
-  try {await run(x);}
-  finally {await x.l.close();}
-}
-
-test("bounded receipts and a private impression survive restart without replaying the action",()=>live(async x=>{
-  const l=x.l,detail={phase:"prepare",cause:"withdrawn"};
-  const req={op:"outcome",action:"hug",status:"cancelled",at:x.now,detail};
-  const mark=()=>[l.next,structuredClone(l.habitat),l.energy.meter(x.now)];
-  const before=mark();
-  for(const bad of [{action:"cook"},{status:"started"},{action:"HUG"},{at:true},{at:x.now-121},
-      {detail:{phase:"no"}},{detail:{...detail,comment:"untrusted"}},{at:x.now+1},{words:"test"},{client:"fake"},{action:["hug"]}]){
-    assert.equal((await l.signal({...req,...bad},x.now)).ok,false);
-  }
-  assert.deepEqual(l.retrospect.events,[]);
-  assert.ok((await l.signal(req,x.now)).ok);
-  assert.equal((await l.signal(req,x.now)).reason,"stale");
-  assert.deepEqual(mark(),before);
-  assert.equal(l.question(x.now).review,undefined);
-  await x.reboot();
-
-  assert.deepEqual(archive(x.l.home,x.now).receipts,[{action:"hug",status:"cancelled",at:x.now,detail}]);
-  const {q,row}=await x.step(feeling);
-  assert.equal(q.review.events.length,1);
-  assert.equal(q.review.events[0].status,"cancelled");
-  assert.ok(row.review.feeling && row.review.events[0].used);
-  assert.ok(!x.l.retrospect.memories[0].anchor);
-  await x.reboot();
-  assert.equal(x.l.retrospect.memories[0].at,x.now);
-  const again=await x.step();
-  assert.equal(again.q.review.previous.feeling,feeling);
-  assert.equal(publicLine({...again.q,contact:"near"},feeling),null);
-  assert.equal(again.row.review.prior,row.id);
-  assert.equal(again.row.review.effect,"offered");
-  assert.equal(x.l.activity,"resting");
-  for(const text of [feeling,wish,later]){
-    assert.ok(!JSON.stringify(page(x.l.home,x.now)).includes(text));
-    assert.ok(!readFileSync(x.l.out,"utf8").includes(text));
-    assert.ok(!readFileSync(x.l.journal.file).includes(Buffer.from(text)));
-  }
-  for(const os of ["<prompt>","http://test",feeling]){
-    assert.ok((await x.signal("nod")).ok);
-    const attempt=await x.step(os);
-    assert.equal(attempt.row.review.feeling,false);
-    assert.equal(x.l.retrospect.memories.length,1);
-  }
-}));
-
-test("a household plan is not an experience; finish/cancel is recorded exactly once across reboot",()=>live(async x=>{
-  await x.step(undefined,{action:"cook"});
-  assert.deepEqual(x.l.retrospect.events,[]);
-  x.now+=3;
-  await x.reboot();
-  assert.ok(finish(x.l.body,x.now,true));
-  x.l.receive(x.l.body.frame(x.now),x.now);
-  assert.equal(x.l.retrospect.events.at(-1).status,"cancelled");
-  // The next observation saw the cancellation, not a completion.
-  const retry=await x.step(undefined,{action:"cook"});
-  assert.equal(retry.q.review.events[0].status,"cancelled");
-  x.now=x.l.dwelling.current.end;
-  assert.ok(x.l.advance_world(x.now,0));
-  assert.ok(!x.l.advance_world(x.now,0));
-  await x.reboot();
-  const events=x.l.retrospect.events;
-  assert.deepEqual(events.map(e=>e.status),["completed"]);
-  assert.deepEqual(events.map(e=>e.turn),[2]);
-  assert.deepEqual(r.clean(x.l.retrospect,x.now+r.DAY).events,[]);
-  assert.deepEqual(page(x.l.home,x.now).rows.map(e=>e.execution.stage),["completed","cancelled"]);
-}));
-
-test("one subsequent association requires the original cue; a different action cannot revive it",()=>live(async x=>{
-  const turns=[];
-  for(const action of ["hug",null,"nod","hug","hug"]){
-    x.now+=1900;
-    if(action)assert.ok((await x.signal(action)).ok);
-    const i=turns.length;
-    const turn=await x.step(i===0?feeling:undefined);
-    turns.push(turn);
-    await x.reboot();
-  }
-  assert.equal(turns[0].q.review.events[0].action,"hug");
-  assert.equal(turns[1].row.review.effect,"offered");
-  assert.equal(turns[2].q.review.previous,undefined);
-  assert.equal(turns[3].q.review.previous.feeling,feeling);
-  assert.equal(turns[3].row.review.prior,turns[0].row.id);
-  assert.equal(turns[3].row.review.effect,"offered");
-  assert.equal(turns[4].q.review.previous,undefined);
-  assert.equal(x.calls,5);
-}));
-
-test("schema recovery, bounded samples, copy rejection, and only unambiguous completed effects create anchors",()=>{
-  loadLibrary();
-  const now=1_800_000_000;
-  const l={habitat:{at:"desk",revision:9,hand:0},retrospect:r.clean({},now),
-    r:{span:()=>"这里只是本次可见的书页片段"},lingering:{},persist(){}};
-  assert.ok(!r.record(l,"cook","started",now,"home"));
-  assert.ok(r.record(l,"cook","completed",now-1,"home",1));
-  assert.ok(r.record(l,"brew","completed",now,"home",2));
-  for(const action of ["read","next","next","next","rest","next"])r.record(l,action,"applied",now,"hd0");
+test("schema recovery, bounded samples, copy rejection, and only unambiguous completed effects create anchors",()=>withRoom(async x=>{
+  const now=1_800_000_000, {journal}=x.l;
+  const l={journal,habitat:{at:"desk",revision:9,hand:0},retrospect:r.clean({},now),
+    r:{spanText:"这里只是本次可见的书页片段"}};
+  assert.ok(!r.record(l,{action:"cook",status:"started",at:now,source:"home"}));
+  assert.ok(r.record(l,{action:"cook",status:"completed",at:now-1,source:"home",turn:1}));
+  assert.ok(r.record(l,{action:"brew",status:"completed",at:now,source:"home",turn:2}));
+  for(const action of ["read","next","next","next","rest","next"])r.record(l,{action,status:"applied",at:now,source:"hd0"});
   assert.equal(l.retrospect.events.length,6);
   const q={onMind:{},lines:["纸上写着第一片叶子"]};
   r.offer(l,q,now);
@@ -140,14 +21,21 @@ test("schema recovery, bounded samples, copy rejection, and only unambiguous com
   assert.deepEqual(q.review.events.map(e=>e.action),["cook","brew","rest","next"]);
   assert.equal(q.review.events.at(-1).book,0);
   assert.ok(q.review.events.at(-1).title);
-  for(const text of ["纸上写着第一片叶子","只是本次可见的书页片段","https://fixture"]){
-    assert.equal(r.accept(l,q,text,3).text,null);
+  journal.begin(x.l,now);
+  for(const note of ["纸上写着第一片叶子"," 叶子 ","只是本次可见的书页片段","https://fixture",{refs:[2],feeling}]){
+    const trial={...l};
+    r.remember(trial,{q},now,{note});
+    assert.deepEqual(trial.retrospect.memories,[]);
   }
-  assert.ok(!r.accept(l,q,{refs:[2],feeling},3).text);
-  assert.ok(r.copies("前𠮷甲乙丙丁戊己庚后","另𠮷甲乙丙丁戊己庚一"));
-  assert.ok(!r.copies("前𠮷甲乙丙丁戊己后","另𠮷甲乙丙丁戊己一"));
+  const expired={...l};
+  r.remember(expired,{q},now+r.DAY-1,{note:feeling});
+  assert.deepEqual(expired.retrospect.memories,[]);
+  assert.ok(copies("前𠮷甲乙丙丁戊己庚后","另𠮷甲乙丙丁戊己庚一"));
+  assert.ok(!copies("前𠮷甲乙丙丁戊己后","另𠮷甲乙丙丁戊己一"));
   q.review.events=q.review.events.filter(e=>e.action==="brew");
-  const info=r.commit(l,r.accept(l,q,feeling,3),now,q);
+  r.remember(l,{q},now,{note:feeling});
+  journal.finish(x.l,now,"ok");
+  const info=page(x.l.home,now).rows[0].review;
   assert.equal(l.retrospect.memories[0].anchor,"tea");
   assert.equal(l.retrospect.memories[0].cue,"brew");
   assert.deepEqual(info.events.map(e=>e.used),[true]);
@@ -161,4 +49,4 @@ test("schema recovery, bounded samples, copy rejection, and only unambiguous com
   assert.equal(restored.memories.length,1);
   assert.ok(!Object.hasOwn(restored.memories[0],"body"));
   assert.deepEqual(r.clean(restored,now+3*r.DAY).memories,[]);
-});
+}));

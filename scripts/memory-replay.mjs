@@ -314,7 +314,10 @@ if (process.argv[2]==="--locomo") {
     const {registerHooks}=await import("node:module");
     const root=new URL("../",import.meta.url), path="packages/ema/src/cognition/memory-association.ts";
     const revision="670642e2b1d0da048ce1ee7602831b96ee32cc9d";
-    const B=execFileSync("git",["show",revision+":"+path],{cwd:root,encoding:"utf8",env:{...process.env,GIT_NO_LAZY_FETCH:"1"}});
+    const pinned=execFileSync("git",["show",revision+":"+path],{cwd:root,encoding:"utf8",env:{...process.env,GIT_NO_LAZY_FETCH:"1"}});
+    // Keep the pinned selector, but supply the same authorized iterator as every other arm.
+    const B=replace(pinned,"clip, dialogue,","clip, actorEvidence,")+
+      "\nfunction dialogue(chat,actor,now,audience,active,range){return actorEvidence(chat,actor,now,audience).lines(active,range);}";
     const HC=readFileSync(new URL(path,root),"utf8");
     function replace(code,call,off) {
       assert.equal(code.split(call).length,2,"Expected exactly one "+call);

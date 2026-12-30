@@ -51,6 +51,33 @@ it("single use, identity, time, stale state, consent, interruption and actual ou
   expect(late.report("completed").stage).toBe("cancelled");
 });
 
+it("local choices need live availability, not a clock; explicit deadlines still apply", () => {
+  const gallery = new WorldActionRegistry("gallery");
+  gallery.register([{ id: "look", group: "art", label: "欣赏画作" }]);
+  let time = 0, reads = 0, revision = 1, busy = false;
+  const now = () => { reads++; return time; };
+  const observe = () => ({ actor: "resident", revision, availability: () => busy ? "busy" as const : true as const });
+  const open = () => gallery.open(observe, { now });
+  const steady = open(), moved = open();
+  time += 5 * 60_000;
+  expect(steady.choose("look", (_, check) => check()).stage).toBe("started");
+  revision++;
+  expect(moved.choose("look", () => true).reason).toBe("changed");
+  const occupied = open();
+  busy = true;
+  expect(occupied.choose("look", () => true).reason).toBe("busy");
+  expect(reads).toBe(0);
+
+  busy = false;
+  const timed = () => gallery.open(observe, { now, ttlMs: 10 });
+  const early = timed(), late = timed();
+  time += 9;
+  expect(early.choose("look", () => true).stage).toBe("started");
+  time++;
+  expect(late.choose("look", () => true).reason).toBe("expired");
+  expect(() => gallery.open(observe, { ttlMs: 0 })).toThrow("invalid turn");
+});
+
 it("host offers someone else's world without HD0 fields or a phrase router",()=>{
   const gallery=new WorldActionRegistry("gallery");
   gallery.register([{id:"next_frame",label:"看下一幅",group:"art"}]);
@@ -65,6 +92,11 @@ it("host offers someone else's world without HD0 fields or a phrase router",()=>
     },
   });
   expect(gallery.offer("guest")!.choose("next_frame").stage).toBe("rejected");
+  let time = 0;
+  const old = gallery.offer("resident", { now: () => time })!;
+  time += 60_000;
+  expect(old.choose("next_frame").reason).toBe("expired");
+  expect(selected).toBe("");
   const view=gallery.offer("resident")!;
   expect(view.description).toContain("next_frame=看下一幅");
   expect(view.choose("next_frame").stage).toBe("started");
@@ -110,11 +142,21 @@ it("a moved book retains identity but disappears across an observation gap",()=>
   expect(describeWorldFacts(hd0ObservationFacts(held))).toContain('手中：<X id="book.0">实体书</X>');
   expect(matchesHD0Target(held,"next","book.0")).toBe(true);
 });
-it("separates active work, passive observation and a call without line of sight",()=>{
-  const f={current:"reading",habitat:{at:"desk"},visitor:{seat:"sofa",activity:"read"}};
-  const text=(contact:string)=>describeWorldFacts(hd0ObservationFacts({...f,contact}));
-  for(const cue of ["arrival","voice",""])expect(text(cue)).not.toContain("sofa");
-  expect(text("near")).toContain('对方在<X id="sofa">沙发</X>上，正在看书。');
+it("a call alone gives no line of sight; only a shared seat locates the visitor on the sofa",()=>{
+  const f={current:"reading",habitat:{at:"desk"}};
+  const call={...f,call:"我在沙发上看书",addressed:true};
+  expect(describeWorldFacts(hd0ObservationFacts(call))).not.toMatch(/对方|沙发/);
+  const see=(at:"room"|"near"|"seat",seat?:"sofaWindow"|"sofaInner")=>
+    describeWorldFacts(hd0ObservationFacts({...f,visitor:{at,seat,activity:"read"}}));
+  expect(see("room")).toContain("同室动态：对方正在看书");
+  expect(see("near")).toContain("对方在近旁，正在看书");
+  for (const at of ["room","near"] as const) expect(see(at,"sofaInner")).not.toContain("sofa");
+  expect(see("seat")).not.toContain("sofa");
+  expect(see("seat","sofaWindow")).toContain('对方在<X id="sofa">沙发</X>靠窗一侧，正在看书。');
+  expect(see("seat","sofaInner")).toContain('对方在<X id="sofa">沙发</X>内侧，正在看书。');
+});
+it("active work identifies the actual fixture, not the seated reader or another plant",()=>{
+  const f={current:"reading",habitat:{at:"desk"}};
   const busy=describeWorldFacts(hd0ObservationFacts({...f,home:{nowDoing:"water_living"}}));
   expect(busy).toContain('id="plant.living"');
   expect(busy).not.toMatch(/书桌|读书/);

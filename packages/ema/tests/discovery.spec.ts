@@ -4,12 +4,11 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { createHash } from "node:crypto";
 import {
-  chooseDiscoveries,
+  DiscoveryShelf,
   refreshDiscoveryShelf,
   readDiscoveryShelf,
-  isDiscoveryWindow,
+  receivePlaceGuidance,
   buildWorldAgentTurnPrompt,
-  buildWorldIdleWakeupPrompt,
   reactionSample,
   publicReactions,
   stickerDrawerTags,
@@ -59,6 +58,75 @@ const browse: typeof browseSurfFeed = async (o) => {
   return { ok: true, source, count: items.length, items };
 };
 describe("passive discovery and intentional curation", () => {
+  it("uses an ordinary World observation, not a chat turn or timer, to refresh a stale shelf", async () => {
+    const dir = tmp(), local = { ...pin, world: "studio", channelId: "room", scope: "desk",
+      interests: { topics: ["not a search"], bilibiliEnabled: true, maxItemsPerBrowse: 1 } };
+    const calls: unknown[] = [];
+    const shelf = new DiscoveryShelf(async options => {
+      calls.push(options);
+      return browse(options);
+    });
+    try {
+      expect(shelf.read(dir, local, () => local, now).cards).toEqual([]);
+      expect(shelf.read(dir, local, () => local, now).cards).toEqual([]);
+      expect(calls).toHaveLength(1);
+      expect(calls[0]).toMatchObject({ source: "bilibili_popular", timeoutMs: 5500, limit: 1 });
+      expect(JSON.stringify(calls)).not.toMatch(/not a search|desk|room|studio/);
+      await new Promise<void>(resolve => setImmediate(resolve));
+      expect(shelf.read(dir, local, () => local, now + 2 * hour - 1).cards).toHaveLength(1);
+      expect(calls).toHaveLength(1);
+      expect(shelf.read(dir, local, () => local, now + 2 * hour).cards).toHaveLength(1);
+      expect(calls).toHaveLength(2);
+      expect(existsSync(join(dir, "public-shelf-bili.json"))).toBe(false);
+    } finally { shelf.dispose(); }
+  });
+
+  it.each(["revoke", "stop", "close"] as const)("drops a delayed result on %s without blocking old evidence", async mode => {
+    const dir = tmp(), local = { ...pin, interests: { topics: [], bilibiliEnabled: true } };
+    await refreshDiscoveryShelf(dir, local, now, browse);
+    const gate = Promise.withResolvers<void>();
+    let active = true, signal: AbortSignal | undefined;
+    const shelf = new DiscoveryShelf(async options => {
+      signal = options?.signal;
+      await gate.promise;
+      return browse(options);
+    });
+    const old = readDiscoveryShelf(dir, local, now);
+    const current = () => active ? local : undefined;
+    try {
+      expect(shelf.read(dir, local, current, now + 3 * hour).cards).toEqual(old);
+      expect(signal?.aborted).toBe(false);
+      if (mode === "close") {
+        shelf.dispose();
+        expect(signal?.aborted).toBe(true);
+        expect(shelf.read(dir, local, current, now + 3 * hour).cards).toEqual([]);
+      } else if (mode === "stop") {
+        shelf.stop(dir);
+        expect(signal?.aborted).toBe(true);
+      } else active = false;
+      gate.resolve();
+      await new Promise<void>(resolve => setImmediate(resolve));
+      expect(readDiscoveryShelf(dir, local, now + 3 * hour)).toEqual(old);
+    } finally { shelf.dispose(); }
+  });
+
+  it("rechecks the place while a result is in flight, not only the role's shelf switch", async () => {
+    const dir = tmp();
+    const local = { ...pin, placeGuides: [{ world: "web", channelId: "desk", senderId: "owner" }] };
+    const guide = (content: string) => receivePlaceGuidance(dir, local, [{
+      content, timestamp: now, world: "web", partId: "desk", id: "request",
+      sender: { id: "owner", name: "owner" },
+    }]);
+    const shelf = new DiscoveryShelf(browse);
+    try {
+      expect(shelf.read(dir, local, () => local, now).cards).toEqual([]);
+      expect(guide("先别逛：B站")).toHaveLength(1);
+      await new Promise<void>(resolve => setImmediate(resolve));
+      expect(guide("恢复：B站")).toHaveLength(1);
+      expect(readDiscoveryShelf(dir, local, now)).toEqual([]);
+    } finally { shelf.dispose(); }
+  });
+
   it("does nothing by default and rejects text-valued opt-ins", async () => {
     const dir = tmp();
     let n = 0;
@@ -75,7 +143,7 @@ describe("passive discovery and intentional curation", () => {
         ),
       ).toThrow(key);
   });
-  it("rotates one source at a time; keeps canonical publication links only", async () => {
+  it("refreshes one due source at a time; keeps canonical publication links only", async () => {
     const dir = tmp();
     const [first, racing] = await Promise.all([
       refreshDiscoveryShelf(dir, pin, now, browse),
@@ -86,31 +154,31 @@ describe("passive discovery and intentional curation", () => {
     expect((await refreshDiscoveryShelf(dir, pin, now + 1, browse))?.fresh).toBe(1);
     expect(await refreshDiscoveryShelf(dir, pin, now + 2, browse)).toBeUndefined();
     const all = readDiscoveryShelf(dir, pin, now + 5);
-    expect(all.map((c) => c.title)).toEqual(["music <sample>", "flower", "rabbits"]);
-    expect(all[1].url).toBe("https://example.org/a");
+    expect(all.map((c) => c.title)).toEqual(["music <sample>", "rabbits", "flower"]);
+    expect(all[2].url).toBe("https://example.org/a");
     expect(readDiscoveryShelf(dir, { ...pin, publicShelf: false }, now + 5)).toEqual([]);
   });
-  it("does not consume items on selection; presenting them is not a memo", async () => {
+  it("keeps the entire catalogue in publication order regardless of interests, hour or social sightings", async () => {
     const dir = tmp(),
+      shelf = new DiscoveryShelf(browse),
       seen = new EmaActivityStore(":memory:");
     try {
       await refreshDiscoveryShelf(dir, pin, now, browse);
       await refreshDiscoveryShelf(dir, pin, now, browse);
-      const cards = chooseDiscoveries(dir, pin, seen, now);
-      expect(cards.map((c) => c.title)).toEqual(["music <sample>", "flower"]);
-      expect(chooseDiscoveries(dir, pin, seen, now)).toEqual(cards);
-      seen.markSocialItemsSeen(
-        cards.map((c) => c.url),
-        now,
-      );
-      expect(chooseDiscoveries(dir, pin, seen, now + hour).map((c) => c.title)).toEqual([
-        "rabbits",
-      ]);
+      const cards = readDiscoveryShelf(dir, pin, now);
+      const catalogue = { cards, guidance: [], readable: false };
+      expect(cards).toHaveLength(3);
+      expect(shelf.read(dir, pin, undefined, now)).toEqual(catalogue);
+      seen.markSocialItemsSeen([cards[0].url], now);
+      expect(seen.filterUnseenSocialUrls([cards[0].url], now)).toEqual([]);
+      const other = { ...pin, interests: { ...pin.interests, topics: ["flower"] } };
+      expect(shelf.read(dir, other, undefined, now + hour)).toEqual(catalogue);
       expect(existsSync(join(dir, "personal-memo.sqlite"))).toBe(false);
       expect(seen.filterUnseenSocialUrls([cards[0].url], now + 15 * 24 * hour)).toEqual([
         cards[0].url,
       ]);
     } finally {
+      shelf.dispose();
       seen.dispose();
     }
   });
@@ -175,51 +243,6 @@ describe("passive discovery and intentional curation", () => {
     } finally {
       seen.dispose();
     }
-  });
-  it("omits external material during private, scheduled or occupied turns and escapes titles", () => {
-    const event = {
-      targetWorld: "qqbot",
-      targetChannelId: channel,
-      policyReason: "allowed",
-      hoursSinceLastUserMessage: 2,
-      dialogue: "native" as const,
-      initiative: "outgoing" as const,
-      canPostProactive: true,
-      publicShelf: true,
-      stickerDrawer: true,
-      sample: {
-        name: "test",
-        filePath: "/fixture.png",
-        sha256: "abc",
-        key: "test",
-        image: "do-not-serialize",
-      },
-      discoveries: [
-        {
-          title: "<outside>",
-          source: "x",
-          excerpt: "",
-          url: "https://example.org/a",
-          fetchedAt: now,
-        },
-      ],
-    };
-    const render = (extra: object) =>
-      buildWorldIdleWakeupPrompt({ ...event, ...extra }, now);
-    expect(render({})).toContain("&lt;outside&gt;");
-    expect(render({})).toContain('source="Microsoft Fluent Emoji">test</Reaction>');
-    expect(render({})).not.toMatch(/do-not-serialize|fixture\.png|https?:|\/world\/|ema sticker/);
-    for (const opts of [
-      { preview: true },
-      { canPostProactive: false },
-      { isNightlightCheckin: true },
-      { upcomingSelfSchedules: [{}] },
-      { pursuits: [{ id: "a", title: "b", content: "c" }] },
-    ]) {
-      expect(isDiscoveryWindow({ ...event, ...opts })).toBe(false);
-      expect(render(opts)).not.toMatch(/<Headline|<Reaction/);
-    }
-    expect(isDiscoveryWindow({ ...event, dueSelfSchedule: { kind: "commitment" } })).toBe(false);
   });
   it("keeps attachment status without teaching file access or sticker commands", () => {
     const render = (kind: "image" | "sticker", status: string) =>

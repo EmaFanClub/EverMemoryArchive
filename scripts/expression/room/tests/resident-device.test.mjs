@@ -1,13 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { reduceFrame } from "../../../../packages/ema/runtime/hd0/frame.mjs";
 import { studioBridge } from "../server/studio.mjs";
 import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
 import { randomUUID } from "node:crypto";
 import { Group, Quaternion, Vector3 } from "three";
-import { residentIdentity, residentNode } from "../server/identity.mjs";
-import { readFrame, residentCommand } from "../server/resident.mjs";
+import { readFrame } from "../server/resident.mjs";
 import { initial, liveStage, mergeHome, residentPose, homePose } from "../scene/entry.mjs";
 import { household, residentDevice } from "../scene/household-state.mjs";
 import { createActivities } from "../rig/activities.mjs";
@@ -38,20 +36,14 @@ test("the local feed reducer and UI allow only a bounded, content-free device",(
   assert.equal(readFrame(frames[0]).value.home,undefined);
   assert.deepEqual(readFrame(frames[0],true).value.home.device,phone);
   for(const f of frames.slice(1))assert.equal(household(f.home).device,undefined);
-  for (const active of [false,true]) {
-    const cmd=residentNode(active);
-    assert.equal(cmd.includes("systemctl --user is-active --quiet"),active);
-    assert(cmd.includes("EMA_EXPECTED_SERVICE="+residentIdentity.service+" "));
-    assert.match(cmd,/node-v24\.\*\/bin/);
-    assert.match(cmd,/\$HOME\/\.local\/bin:\$HOME\/\.penguin\/data\/bin:\$PATH/);
-  }
-  assert.match(residentCommand("fixture",{monitor:true}).at(-1),/node --no-warnings life\/feed\.mjs --monitor$/);
-  const rows=frames.map(f=>reduceFrame({...f,schema:1,status:"active",planner:{mode:"ready"},
-    at,since:at-8,next_at:at+99},true,at).home);
+  const rows=frames.map(f=>readFrame(f,true).value.home);
   const raw=JSON.stringify(rows);
   assert.deepEqual(rows[0].device,phone);
   assert(rows.slice(1).every(w=>w.device===undefined));
   assert(!raw.includes("hidden"));
+  const quiet=readFrame({...frame(),age:90000},true);
+  assert.equal(quiet.age,90000);
+  assert.equal(quiet.value.activity,"reading");
 });
 
 test("same-revision open, finish and removal use owner time, not the arrival clock",()=>{
@@ -70,13 +62,12 @@ test("same-revision open, finish and removal use owner time, not the arrival clo
   assert.equal(homePose(s).residentDevice,undefined);
   const late=room(frame({...phone,until:at*1000}));
   assert.equal(homePose(late).residentDevice,undefined);
-  const old=room(frame({...phone,until:begin+120000}));
-  old.now+=33;
-  assert.equal(residentDevice(old),undefined);
-  const almost=room({...frame({...phone,until:begin+120000}),age:31});
-  assert(residentDevice(almost));
-  almost.now+=1;
-  assert.equal(residentDevice(almost),undefined);
+  const ongoing=room({...frame({...phone,until:begin+120000}),age:60});
+  assert.equal(homePose(ongoing).residentDevice.time,65);
+  ongoing.now+=54;
+  assert(residentDevice(ongoing));
+  ongoing.now+=1;
+  assert.equal(residentDevice(ongoing),undefined);
 });
 
 test("a sofa reader rests the existing book, then resumes with unchanged visitor, page and hands",()=>{

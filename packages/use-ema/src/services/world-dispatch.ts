@@ -1,43 +1,28 @@
-import { encounter } from "./shared-turn.js";
 import { conversationCue } from "./inbox-receipts.js";
+import { contactTurn, type encounter } from "./shared-turn.js";
 import { runForeground } from "./actor-runner.js";
-import type { ReadingPlan } from "./reading-plan.js";
 import { resolveActorContext, type ActorContext, type ActorOptions } from "./actor-context.js";
 export { computeAgentsStylePrefixHash } from "./actor-context.js";
 import * as path from "node:path";
 import {
-  EmaConversationFlowTracker,
   worldSpeaker,
-  type DiscoveryCard,
-  isDiscoveryWindow,
   receivePlaceGuidance,
   dialogueForRoute,
   EmaMediaScratchpad,
   buildWorldAgentTurnPrompt,
   buildWorldDeferElapsedPrompt,
-  buildWorldIdleWakeupPrompt,
   type ContextTurn,
   type EmaInput,
-  type PersistentSessionResponse,
-  postWorldMessages, type WorldPost,
-  type IdleWakeupActorSessionInput,
-  type IdleWakeupActorSessionOutcome,
+  postWorldMessages,
 } from "@prism-shadow/EverMemoryArchive";
 import { assertSafeId, getPersonasDir } from "../shared.js";
-import { recallWindow } from "./reading.js";
-import { readingChoices } from "./media-choices.js";
 import { noteTurn, type TurnMeta } from "./trajectory-store.js";
 import { recordSessionBudgetSpend } from "./budget-ledger.js";
 import {
-  enqueueCompanionTurn, appendWorldPosts, chatStore, type PersonaChatMessage,
-  type PersonaChatSession, type ReceiptLookup,
+  enqueueCompanionTurn, recordWorldPost, chatStore, type PersonaChatMessage,
 } from "./chat-session.js";
 
-export const sharedConversationFlowTracker = new EmaConversationFlowTracker();
-
-// Re-export canonical World-Agent turn & idle-wakeup prompt builders from `@prism-shadow/EverMemoryArchive`
-// so live `use-ema` runtime and the EMA behavioral test harness always share one source of truth.
-export { buildWorldAgentTurnPrompt, buildWorldDeferElapsedPrompt, buildWorldIdleWakeupPrompt };
+export { buildWorldAgentTurnPrompt, buildWorldDeferElapsedPrompt };
 
 /** Keep the original message identity and source for both local and platform input. */
 export function receivedMessage(item: EmaInput, now: number, index = 0): PersonaChatMessage {
@@ -54,94 +39,90 @@ export function receivedMessage(item: EmaInput, now: number, index = 0): Persona
 }
 
 type Observation = Omit<TurnMeta, "started" | "ended" | "failed" | "posted">;
-type InboundStage = (stage:"submitted"|"returned"|"posted"|"uncertain"|"phone")=>void;
+type InboundStage = (stage:"submitted"|"returned"|"handoff"|"refused"|"posted"|"uncertain"|"phone")=>void;
 
-/** Defer, idle and arrivals differ in what was observed, not how a turn
+/** Defer and arrivals differ in what was observed, not how a turn
  * runs or what counts as speech. Only a matching World receipt can speak. */
 async function worldTurn(ctx: ActorContext, meta: Observation, turn: {
   prompt: string;
-  shared: ReturnType<typeof encounter>;
+  shared?: ReturnType<typeof encounter.remote>;
+  discover?: boolean;
   batch?: readonly EmaInput[];
   original?: readonly EmaInput[];
-  discoveries?: readonly DiscoveryCard[];
-  recent?: string;
   images?: string[];
   context?: ContextTurn;
   inboundStage?: InboundStage;
-  post: "reply" | "proactive" | false;
+  canReply: boolean;
 }) {
   const { world, channel } = meta;
   const started = Date.now();
+  const request = turn.canReply && ctx.actions?.requestWorld;
+  const incoming = () => turn.batch?.map((item, i) => receivedMessage(item, started, i)) ?? [];
+  let posted = 0, replyText = "", uncertain = false;
+  let deliveryError: unknown;
   let turnResult: Awaited<ReturnType<typeof runForeground>> | undefined;
-  const posts: WorldPost[] = [];
-  const request = !meta.preview && turn.post && ctx.actions?.requestWorld;
-  function append(chat: PersonaChatSession, confirmed: ReceiptLookup) {
-    chat.messages.push(...(turn.batch ?? []).map((item, i) => receivedMessage(item, started, i)));
-    appendWorldPosts(chat, confirmed, posts);
-  }
   try {
+    const store = chatStore(ctx.directory);
     turnResult = await runForeground(ctx, {
       audience:{world,channel}, prompt:turn.prompt, batch: turn.original,
-      choices: [
-        ...turn.shared.choices,
-        ...readingChoices(ctx.safeId, turn.discoveries ?? [], turn.recent, ctx.actions?.requestWorld),
-      ],
+      worlds: turn.shared?.worlds, discover: turn.discover,
       reply:request ? async (messages, check) => {
-        let handedOff = false;
-        const result = await postWorldMessages((path, init) => {
+        let handedOff: boolean | undefined;
+        const { pendingInbound, remainingMessages, ...receipt } = await postWorldMessages((path, init) => {
           check();
+          if (deliveryError) return Promise.resolve({ ok: false, blocked: true });
+          if (init.method !== "POST" || posted || uncertain) return request(path, init);
+          // Give up automatic replay before the first possible external effect.
+          try { turn.inboundStage?.("handoff"); }
+          catch (error) { deliveryError = error; throw error; }
+          handedOff = false;
           const response = request(path, init);
-          if (init.method === "POST") handedOff = true;
+          handedOff = true;
           return response;
-        }, { world, channel, messages, proactive:turn.post === "proactive" || undefined }, post => {
-          posts.push(post);
-          if (posts.length === 1) turn.inboundStage?.("posted");
+        }, { world, channel, messages }, post => {
+          const sentAtMs = Date.now();
+          if (!posted) turn.inboundStage?.("posted");
+          replyText += (posted ? "\n" : "") + post.text;
+          posted++;
+          // An archive failure must stop further sends, not turn an actual ACK
+          // into a tool failure that invites the model to send the bubble again.
+          try { recordWorldPost(store, ctx.chat, { ...post, sentAtMs }, posted === 1 ? incoming() : []); }
+          catch (error) { deliveryError = error; }
         });
-        // A lost first receipt is not permission to repeat a possible send.
-        if (handedOff && result.uncertain && !posts.length) turn.inboundStage?.("uncertain");
-        const { pendingInbound, remainingMessages, ...receipt } = result;
+        if (handedOff !== undefined && !posted) {
+          // A synchronous refusal never entered the transport. A lost reply may have.
+          uncertain = handedOff && !receipt.blocked;
+          try { turn.inboundStage?.(uncertain ? "uncertain" : "refused"); }
+          catch (error) { deliveryError = error; }
+        }
         return receipt;
       } : undefined,
       transient: turn.batch?.some(item => item.attachments?.some(a => a.localPath || a.fileDataBase64 || a.transcript)),
     }, {
       images:turn.images,
       onSubmitted() { turn.context?.submitted(); turn.inboundStage?.("submitted"); },
+    }, store);
+    recordSessionBudgetSpend({
+      personaId: ctx.safeId, personasDir: path.dirname(ctx.directory), instance: ctx.instance ?? "",
+      track: "essential", category: "chat_reply", world, provider: ctx.provider, model: ctx.modelId,
+      metrics: turnResult.res.metrics, trigger: "user_request",
+      summary: turn.batch ? `处理 ${world} 来信 (${turn.batch.length} 条)` : `处理 ${world} 延迟提醒`,
     });
     turn.inboundStage?.("returned");
-  } catch (error) {
-    // A lost model stream cannot undo an acknowledged bubble. Preserve the
-    // exchange in the same generation, without advancing the failed session.
-    if (posts.length) chatStore(ctx.directory).update(ctx.chat, (chat, confirmed) => {
-      append(chat, confirmed);
-      chat.updatedAt = new Date().toISOString();
-      return true;
-    });
-    throw error;
+    if (deliveryError) throw deliveryError;
   } finally {
     turn.context?.settled(!!turnResult);
-    const res = turnResult?.res;
-    if (!meta.preview) noteTurn(ctx.directory, { ...meta, started, ended: Date.now(), failed: !res,
-      posted: posts.length }, res?.toolCalls);
+    noteTurn(ctx.directory, { ...meta, started, ended: Date.now(), failed: !turnResult || !!deliveryError,
+      posted }, turnResult?.res.toolCalls);
   }
-  const { res, commit } = turnResult;
-  turn.shared.finish(posts);
-  const log = commit(append);
-  // Session handles are for the transport. D0 follows the log even after a cold restart.
-  return { res: { ...res, text: posts.map(p => p.text).join("\n") }, posts, actorSessionId: log.actorSession!.id };
+  const { res: { sessionId = "", toolCallsCount = 0 }, commit } = turnResult;
+  turn.shared?.finish(posted > 0);
+  const log = posted ? commit() : commit(chat => chat.messages.push(...incoming()));
+  return { actorSessionId: log.actorSession!.id, sessionId, replyText, toolCallsCount };
 }
 
-function dispatchResult(personaId: string, res?: Pick<PersistentSessionResponse, "sessionId" | "text" | "toolCallsCount">, actorSessionId = "") {
-  return {
-    personaId, actorSessionId,
-    sessionId: res?.sessionId ?? "",
-    replyText: res?.text ?? "",
-    toolCallsCount: res?.toolCallsCount ?? 0,
-    handledByAgent: true as const,
-  };
-}
-
-interface CompanionSessionDispatchOptions extends ActorOptions {
-  pendingSelfSchedules?: ReadonlyArray<{id:string; kind:string; fireAtMs:number; note:string}>;
+function dispatchResult(personaId: string, reply = { actorSessionId: "", sessionId: "", replyText: "", toolCallsCount: 0 }) {
+  return { personaId, ...reply, handledByAgent: true as const };
 }
 
 /**
@@ -157,7 +138,7 @@ async function defer(
     reason?: string;
   },
   personasDir = getPersonasDir(),
-  options?: CompanionSessionDispatchOptions,
+  options?: ActorOptions,
 ) {
   const ctx = await resolveActorContext(personaId, personasDir, options);
   const nowMs = Date.now();
@@ -165,88 +146,16 @@ async function defer(
     { ...event, ...dialogueForRoute(options?.globalCfg, ctx.safeId, event.world, event.channelId) },
     nowMs);
 
-  const shared = encounter(ctx.directory,ctx.projectId,ctx.safeId,options?.globalCfg,
-    event.world,event.channelId,nowMs,[],false,options?.runtime?.actors);
-  const { res, actorSessionId } = await worldTurn(ctx, {
+  const shared = ctx.encounter?.remote(contactTurn(ctx.directory,ctx.projectId,ctx.safeId,options?.globalCfg,
+    event.world,event.channelId,nowMs,[],false,options?.runtime?.actors));
+  const reply = await worldTurn(ctx, {
     world: event.world, channel: event.channelId, kind: "defer",
     received: 0, shown: 0, preview: false,
   }, {
-    shared, prompt: prompt + shared.hint, post: "reply",
+    shared, prompt: prompt + (shared?.hint ?? ""), canReply: true,
   });
 
-  return dispatchResult(ctx.safeId, res, actorSessionId);
-}
-
-/**
- * Dispatches an autonomous `<Event type="idle_wakeup">` turn directly into the companion's
- * persistent `actor.session`, upholding the Single-Actor Execution Invariant.
- */
-async function idle(
-  personaId: string,
-  event: IdleWakeupActorSessionInput & { interestsTopics?: ReadonlyArray<string> },
-  personasDir = getPersonasDir(),
-  options?: CompanionSessionDispatchOptions & { reading?: ReadingPlan },
-): Promise<IdleWakeupActorSessionOutcome & { sessionId: string; actorSessionId: string; replyText: string }> {
-  const ctx = await resolveActorContext(personaId, personasDir, options);
-
-  const nowMs = Date.now();
-  const route = dialogueForRoute(options?.globalCfg, ctx.safeId, event.targetWorld, event.targetChannelId);
-  const drawer = route.stickerDrawer && route.dialogue === "native" && !event.preview;
-  // Resolve once after host awaits. An edit while advisers were working must
-  // neither expose old choices nor consume their reading trail.
-  const browsing = route.dialogue === "native" && route.initiative === "outgoing" && isDiscoveryWindow(event);
-  const sample = drawer && browsing ? event.sample : undefined;
-  const discoveries = options?.reading
-    ? (browsing && route.publicShelf
-       ? options.reading.take(ctx.directory, event, ctx.origin) : [])
-    : event.discoveries;
-  const prompt = buildWorldIdleWakeupPrompt({ ...event, ...route, discoveries }, nowMs);
-
-  const shared = encounter(ctx.directory,ctx.projectId,ctx.safeId,options?.globalCfg,
-    event.targetWorld,event.targetChannelId,nowMs,[],!!event.preview,options?.runtime?.actors);
-  const { res, posts, actorSessionId } = await worldTurn(ctx, {
-    world: event.targetWorld, channel: event.targetChannelId, kind: event.dueSelfSchedule?.kind ?? "idle",
-    received: 0, shown: discoveries?.length ?? 0, preview: !!event.preview,
-    reaction: Boolean(sample),
-    wakeId: event.dueSelfSchedule ? `wakeup_${event.dueSelfSchedule.id}_${event.nowMs}` : `wakeup_${event.nowMs}`,
-  }, {
-    shared, prompt: prompt + shared.hint, post: event.canPostProactive === true ? "proactive" : false,
-    discoveries: browsing && route.publicShelf ? discoveries : undefined,
-    images: sample ? [sample.image] : undefined,
-  });
-  const postedBubbles = posts.map(p => p.text).filter(Boolean);
-  const adapterMessageId = posts[0]?.messageId;
-
-  const cleanSummary = res.text
-    .replace(/\s+/g, " ")
-    .trim()
-    .slice(0, 160);
-
-  recordSessionBudgetSpend({
-    personaId: ctx.safeId,
-    personasDir,
-    track: "leisure",
-    category: "world_proactive",
-    world: event.targetWorld || "qqbot",
-    provider: ctx.provider,
-    model: ctx.modelId,
-    metrics: res.metrics,
-    summary: adapterMessageId
-      ? `自主活动并冒泡：${cleanSummary.slice(0, 60)}`
-      : `自主巡检活动（静默）：${cleanSummary.slice(0, 60) || "无主动发言"}`,
-    trigger: "idle_wakeup",
-  });
-
-  return {
-    actorSessionId,
-    sessionId: res.sessionId,
-    replyText: res.text,
-    acted: (res.toolCallsCount ?? 0) > 0 || Boolean(cleanSummary),
-    adapterMessageId,
-    messagePreview: postedBubbles.join(" ").slice(0, 160),
-    summary: cleanSummary,
-    toolCallsCount: res.toolCallsCount,
-  };
+  return dispatchResult(ctx.safeId, reply);
 }
 
 /**
@@ -257,7 +166,7 @@ async function inbound(
   personaId: string,
   batch: ReadonlyArray<EmaInput>,
   personasDir = getPersonasDir(),
-  options?: CompanionSessionDispatchOptions & {
+  options?: ActorOptions & {
     mediaScratchpad?: EmaMediaScratchpad;
     perception?: import("@prism-shadow/EverMemoryArchive").ContextPerception;
     responses?: ReturnType<typeof import("./inbox-receipts.js").responseAccess>;
@@ -306,14 +215,6 @@ async function inbound(
     }
   }
 
-  const joinedUserText = effectiveBatch.map((m) => m.content || "").join(" ").trim();
-  const flowState = sharedConversationFlowTracker.recordUserTurn({
-    world: primaryWorld,
-    channelId: primaryChannel,
-    text: joinedUserText,
-    nowMs,
-  });
-
   const normalizedBatch: ReadonlyArray<EmaInput> = effectiveBatch.map((item) => {
     const name = worldSpeaker(item.world, item.partId, item.sender.id, item.sender.name);
     return name === item.sender.name ? item : { ...item, sender: { ...item.sender, name } };
@@ -330,60 +231,40 @@ async function inbound(
       placeReceipts = ["去处设置暂不可用，本轮不能确认变更。"];
     }
   }
-  const lookup = route.dialogue === "native" && pin && !placeReceipts.length
-    ? recallWindow(ctx.directory, pin, primaryWorld, primaryChannel, nowMs) : undefined;
-  const shared = encounter(ctx.directory,ctx.projectId,ctx.safeId,options?.globalCfg,
+  const current = contactTurn(ctx.directory,ctx.projectId,ctx.safeId,options?.globalCfg,
     primaryWorld,primaryChannel,nowMs,batch,false,options?.runtime?.actors);
-  const cue=conversationCue(batch,!!shared.hint,ctx.protagonistName);
+  const shared = ctx.encounter?.remote(current);
+  const cue=conversationCue(batch,!!current.peer,ctx.protagonistName);
   const context=options?.perception?.turn({actor:ctx.safeId,world:primaryWorld,channel:primaryChannel},!!cue);
   const prompt = buildWorldAgentTurnPrompt(normalizedBatch, nowMs, {
     ...route,
     pairedConversation:!!cue,contextLine:context?.include,
     placeReceipts,
     inlineImagesCount: inlineImageUrls.length,
-    flowState,
-    pendingSelfSchedules: options?.pendingSelfSchedules,
   });
 
   const contact = options?.responses?.begin(ctx.safeId, batch, () => options?.inboundStage?.("phone"));
-  const { res, actorSessionId } = await worldTurn(ctx, {
+  const reply = await worldTurn(ctx, {
     world: primaryWorld, channel: primaryChannel, kind: "chat",
     received: normalizedBatch.length, shown: 0, preview: false,
   }, {
-    shared, prompt: prompt + cue + shared.hint + (contact?.hint ?? ""),
-    post: contact?.canReply === false ? false : "reply",
-    batch: normalizedBatch, original: batch, images: inlineImageUrls, recent: lookup?.id,
+    discover: route.publicShelf && current.eligible && !placeReceipts.length,
+    shared, prompt: prompt + cue + (shared?.hint ?? "") + (contact?.hint ?? ""),
+    canReply: contact?.canReply !== false,
+    batch: normalizedBatch, original: batch, images: inlineImageUrls,
     context, inboundStage: options?.inboundStage,
-  }).finally(() => { contact?.close(); lookup?.close(); });
-  sharedConversationFlowTracker.recordCompanionTurn({
-    world: primaryWorld,
-    channelId: primaryChannel,
-    nowMs: Date.now(),
-  });
+  }).finally(() => contact?.close());
 
-  recordSessionBudgetSpend({
-    personaId: ctx.safeId,
-    personasDir,
-    track: "essential",
-    category: "chat_reply",
-    world: batch[0]?.world || "qqbot",
-    provider: ctx.provider,
-    model: ctx.modelId,
-    metrics: res.metrics,
-    summary: `回复 ${batch[0]?.world || "外部世界"} 消息 (${batch.length} 条)`,
-    trigger: "user_request",
-  });
-
-  return dispatchResult(ctx.safeId, res, actorSessionId);
+  return dispatchResult(ctx.safeId, reply);
 }
 
 // The runtime already owns the turn while it prepares an observation. Only
 // direct SDK callers need to claim it here; never enqueue twice.
-export const claimedWorld = { inbound, defer, idle };
 function queued<E, O, R>(dispatch: (id:string, event:E, dir:string, options?:O) => Promise<R>) {
   return (id:string, event:E, dir=getPersonasDir(), options?:O) =>
     enqueueCompanionTurn(id, () => dispatch(id, event, dir, options), dir);
 }
 export const dispatchWorldInputToAgentSession = queued(inbound);
 export const dispatchWorldDeferElapsedToAgentSession = queued(defer);
-export const dispatchWorldIdleWakeupToAgentSession = queued(idle);
+
+export const claimedWorld = { inbound, defer };

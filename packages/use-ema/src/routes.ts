@@ -57,7 +57,9 @@ export function createUseEmaRoutes(deps: UseEmaRoutesDeps = {}): Hono {
     const settings = route === "/settings/voice";
     const edit = c.req.header("X-Ema-Edit");
     const actorSetting = route === "/persona/tone" || route === "/persona/activity";
-    const scoped = edit !== undefined || route === "/studio/receipts" || route === "/persona/model" || actorSetting;
+    // Publishing a companion also starts its clock, even without an edit receipt.
+    const provision = route === "/persona/create" || route === "/persona/import";
+    const scoped = edit !== undefined || route === "/studio/receipts" || route === "/persona/model" || actorSetting || provision;
     // The Studio is installed on the default project. Penguin supplies the person,
     // not a browser field, the calling model, or the machine's local API token.
     const { user, sessionVia } = c.var as { user?: { isAdmin?: boolean; userId?: string }; sessionVia?: string };
@@ -93,6 +95,7 @@ export function createUseEmaRoutes(deps: UseEmaRoutesDeps = {}): Hono {
         }
       }
       let channel: string | undefined;
+      let requested = 1;
       let proactiveBrake: ProactiveOutboundBrakeDecision | null = null;
       if (msgPostMatch && bodyBytes && deps.checkProactiveOutboundBrake) {
         try {
@@ -102,6 +105,7 @@ export function createUseEmaRoutes(deps: UseEmaRoutesDeps = {}): Hono {
           >;
           if (parsed && parsed.proactive === true && typeof parsed.channelId === "string") {
             channel = parsed.channelId;
+            if (Array.isArray(parsed.messages)) requested = Math.max(1, parsed.messages.filter(m => String(m ?? "").trim()).length);
             const worldId = decodeURIComponent(msgPostMatch[1]);
             const msgPreview =
               typeof parsed.message === "string"
@@ -141,8 +145,13 @@ export function createUseEmaRoutes(deps: UseEmaRoutesDeps = {}): Hono {
       const response = await deps.worldClient.router.app.fetch(forwarded);
       if (response.ok && msgPostMatch && proactiveBrake?.recordDeliveryAfterSend) {
         const receipt = await response.clone().json().catch(() => null);
-        const [id] = acknowledgedMessageIds(receipt, decodeURIComponent(msgPostMatch[1]), channel);
-        if (id) proactiveBrake.recordDeliveryAfterSend(id);
+        const [id] = acknowledgedMessageIds(receipt, decodeURIComponent(msgPostMatch[1]), channel, requested);
+        if (id) {
+          // The World has already accepted this post. A bookkeeping failure
+          // must not turn its ACK into a retryable HTTP error.
+          try { await proactiveBrake.recordDeliveryAfterSend(id); }
+          catch { console.warn("[use-ema] World delivery acknowledged, but accounting failed."); }
+        }
       }
       return response;
     }
@@ -172,6 +181,10 @@ export function createUseEmaRoutes(deps: UseEmaRoutesDeps = {}): Hono {
         }
       }
     }
+
+    if ((provision || actorSetting) && [query.projectId, (body as {projectId?:unknown} | undefined)?.projectId]
+      .some(project => project !== undefined && project !== scope!.projectId))
+      return c.json({ error: "Wrong project." }, 403);
 
     if(subPath==="/persona/origin-taste"&&c.req.method==="POST"&&
       !/^application\/json(?:\s*;|$)/i.test(c.req.header("content-type")??""))

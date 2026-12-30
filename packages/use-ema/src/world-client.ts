@@ -2,12 +2,14 @@ import type { ChildProcess } from "node:child_process";
 import type { IncomingMessage } from "node:http";
 import type { Socket } from "node:net";
 import { SimpleEmaRouter, type ContextHandle, type EmaInput, type ResponseAction } from "@prism-shadow/EverMemoryArchive";
+import type { RoomSession } from "../../ema/runtime/actor/managed.mjs";
+import { roomEvent } from "../../ema/runtime/actor/protocol.mjs";
 import type { CompanionRuntime } from "./services/companion-runtime.js";
 import { ownChild, type BoundRoom } from "./children.js";
 import type { RoomMotion } from "./services/room-turn.js";
 import { worldFetch } from "./world-http.js";
 import { connect, type Call, type Handlers } from "./fork-ipc.js";
-import type { HostCalls, SetupFacts, WorldBoot, WorldCalls } from "./world-ipc.js";
+import type { HostCalls, InstalledWorld, WorldBoot, WorldCalls, WorldOwner } from "./world-ipc.js";
 
 export type OpenScene = (
   home: string, saved: object | undefined, onFrame: (frame: object) => void, offline: () => void,
@@ -17,17 +19,13 @@ export type OpenScene = (
   close(): Promise<void>;
 }>;
 
-export type AdapterPort = {
-  setupStatus?: () => SetupFacts | undefined | Promise<SetupFacts | undefined>;
-  setDefaultPersona?: (id: string | null) => void | Promise<void>;
-  ensureBatchFacesEnriched?: (batch: readonly EmaInput[]) => Promise<EmaInput[]>;
-};
-export type WorldClient = Pick<WorldProcess, "router" | "adapters" | "access">;
+export type WorldClient = Pick<WorldProcess, "router" | "mounted" | "inspect" | "bind" | "enrich" | "access">;
 
 /** UseEma owns the child and the live Actor callbacks, never a second Hub or adapter. */
 export class WorldProcess {
   readonly router = new SimpleEmaRouter();
-  readonly adapters = new Map<string, AdapterPort>();
+  private worlds = new Map<string, InstalledWorld>();
+  get mounted(): ReadonlyMap<string, InstalledWorld> { return this.worlds; }
   readonly access = {
     list: () => this.call("listAccess"),
     decide: (...args: Parameters<WorldCalls["decide"]>) => this.call("decide", ...args),
@@ -35,18 +33,18 @@ export class WorldProcess {
   private process?: ReturnType<typeof ownChild>;
   private nextScene = 0;
   private readonly scenes = new Map<number, {onFrame(frame: object): void; offline(): void}>();
+  private readonly receipts = new Map<number, ContextHandle>();
   private call!: Call<WorldCalls>;
   private fetch!: ReturnType<typeof worldFetch>;
-  private upgrade = false;
 
   async start(options: Omit<WorldBoot, "hostRoutes">, companion: CompanionRuntime) {
-    const lease = ownChild(new URL("../dist/world-main.js", import.meta.url));
-    this.process = lease;
+    if (this.process) throw Error("World already started");
+    const lease = this.process = ownChild(new URL("../dist/world-main.js", import.meta.url));
     const { child } = lease;
-    const receipts = new Map<number, ContextHandle>();
+    const { receipts } = this;
     const actions = new Map<number, ResponseAction>();
     let sequence = 0;
-    const call = this.call = connect<WorldCalls>(child, {
+    const host = {
       physical: (id, frame) => {
         const home = this.scenes.get(id);
         if (!frame) {
@@ -84,16 +82,12 @@ export class WorldProcess {
         if (posted) return action?.posted();
         action?.cancel?.();
       },
-    } satisfies Handlers<HostCalls>);
-    child.once("disconnect", () => {
-      this.adapters.clear();
-      const homes = [...this.scenes.values()];
-      this.scenes.clear();
-      for (const home of homes) home.offline();
-      for (const receipt of receipts.values()) receipt.release?.();
-      for (const action of actions.values()) action.cancel?.();
-      receipts.clear();
-      actions.clear();
+    } satisfies Handlers<HostCalls>;
+    const call = this.call = connect<WorldCalls>(child, host, undefined, () => {
+      this.worlds.clear();
+      for (const id of this.scenes.keys()) host.physical(id, null);
+      for (const ref of receipts.keys()) host.drop(ref, false);
+      for (const ref of actions.keys()) host.finish(ref, false);
     });
     this.fetch = worldFetch(call);
     // Registered cognitive/memory routes run here. Hono dispatches only unmatched paths to World.
@@ -104,23 +98,28 @@ export class WorldProcess {
     const timeout = setTimeout(() => void lease.dispose(), 35000);
     try {
       const hostRoutes = this.router.listRoutes().map(r => ({ ...r, worldName: "UseEma" }));
-      const adapters = await call("boot", { ...options, hostRoutes });
-      for (const { id, setup, binding, enrich, upgrade } of adapters) {
-        if (id === "qqbot") this.upgrade = upgrade;
-        this.adapters.set(id, {
-          setupStatus: setup ? () => call("inspect", id) : undefined,
-          setDefaultPersona: binding ? actor => call("bind", id, actor) : undefined,
-          ensureBatchFacesEnriched: enrich ? async input => {
-            const { batch, links } = await call("enrich", id, input);
-            for (const [line, ref] of links) receipts.get(ref)?.bind(line);
-            return batch;
-          } : undefined,
-        });
-      }
+      const mounted = await call("boot", { ...options, hostRoutes });
+      if (!child.connected) throw Error("World offline");
+      this.worlds = mounted;
     } catch (error) {
       await lease.dispose();
       throw error;
     } finally { clearTimeout(timeout); }
+  }
+
+  inspect(id: string) {
+    return this.worlds.get(id)?.setup ? this.call("inspect", id) : undefined;
+  }
+
+  bind(id: string, actor: string | null) {
+    return this.call("bind", id, actor);
+  }
+
+  async enrich(id: string, input: readonly EmaInput[]) {
+    if (!this.worlds.get(id)?.enrich) return;
+    const { batch, links } = await this.call("enrich", id, input);
+    for (const [line, ref] of links) this.receipts.get(ref)?.bind(line);
+    return batch;
   }
 
   /** The binding and storage location come only from the owner's archive.
@@ -146,37 +145,102 @@ export class WorldProcess {
 
   /** One channel for the paired viewer. The two grants are independent. */
   bindRoom(child: ChildProcess, installation?: string, actor?: BoundRoom) {
-    const send=connect<{project(frame:object):void; motion(turnId:string,m:RoomMotion,nonce:string):boolean}>(child, {
+    // The resident replaces its previous page synchronously inside open().
+    let page: { client: string; session: RoomSession } | undefined;
+    function leave(client: string, reason?: string) {
+      if (page?.client !== client) return false;
+      const { session } = page;
+      page = undefined;
+      session.close(reason);
+      return true;
+    }
+    function disconnect(client: string, reason?: string) {
+      if (leave(client, reason)) void send("deliver", client, null, reason).catch(() => {});
+    }
+
+    // One public source per fork, acquired only while it has viewers.
+    type Feed = { id: number; cancel?: () => void };
+    let feed: Feed | undefined;
+    function unwatch(current: Feed) {
+      if (feed!==current) return;
+      feed=undefined;
+      current.cancel?.();
+    }
+    const send=connect<{
+      project(id:number,frame:object):void;
+      deliver(client:string, frame:object|null, reason?:string):void;
+      motion(turnId:string,m:RoomMotion,nonce:string):boolean;
+    }>(child, {
       ...(installation && {
         read: () => this.call("reality", installation),
         request: (fields: string[]) => this.call("reality", installation, fields),
       }),
       ...(actor && {
-        signal:actor.room,
+        watch(id:number) {
+          if (!child.connected || !Number.isSafeInteger(id) || feed) throw Error("Room unavailable");
+          const current:Feed=feed={id};
+          // A retired actor cannot be rebound by the old fork. A normal
+          // last-viewer cancellation releases only the projection.
+          const retired=()=>{ if (feed===current && child.connected) child.disconnect(); };
+          try {
+            current.cancel=actor.watch(frame=>{
+              if (feed!==current) return;
+              if (frame===null) return retired();
+              void send("project",id,frame).catch(retired);
+            });
+            if (feed!==current) current.cancel();
+          } catch (error) {
+            retired();
+            throw error;
+          }
+        },
+        unwatch(id:number) {
+          if (feed && feed.id===id) unwatch(feed);
+        },
+        open(client: string) {
+          if (!child.connected || page?.client === client) throw Error("Room unavailable");
+          const session = actor.open({
+            client,
+            send(frame) {
+              if (page?.client !== client || !child.connected) return false;
+              void send("deliver", client, frame).catch(() => disconnect(client));
+              return true;
+            },
+            close: reason => disconnect(client, reason),
+          });
+          page = { client, session };
+        },
+        event(client: string, frame: object) {
+          if (page?.client !== client) return false;
+          roomEvent(page.session, frame, () => disconnect(client));
+          return page?.client === client;
+        },
+        leave,
         // A receipt id can be retried. This nonce belongs to one open call on this fork.
         chat:(words,scene,id,lookup,nonce):Promise<unknown> => actor.chat(words,scene,id,lookup,
           !lookup && typeof nonce==="string" && nonce.length===36 ? motion=>{
             void send("motion",id,motion,nonce).catch(()=>{});
           } : undefined),
       }),
-    });
-    const unwatch=actor?.watch(frame=>{
-      if (frame===null) { if (child.connected) child.disconnect(); return; }
-      void send("project",frame).catch(()=>{});
-    });
-    child.once("disconnect", () => {
-      unwatch?.();
+    }, undefined, () => {
+      if (page) leave(page.client);
+      if (feed) unwatch(feed);
       if (installation) void this.call("leaveRoom").catch(() => {});
     });
   }
 
-  ownerRequest(id: string, req: Request) {
-    return this.adapters.has(id) ? this.fetch(req, id) : Promise.resolve(new Response(null, { status: 503 }));
+  readonly releaseActor = async (persona: string, instance: string) => {
+    if (this.process?.child.connected) await this.call("releaseActor", persona, instance);
+  };
+
+  ownerRequest(owner: WorldOwner, req: Request) {
+    return this.process?.child.connected && (owner === "actor" || this.worlds.has(owner.world))
+      ? this.fetch(req, owner) : Promise.resolve(new Response(null, { status: 503 }));
   }
 
   handleUpgrade(req: IncomingMessage, socket: Socket, head: Buffer) {
     const child = this.process?.child;
-    if (!this.upgrade || !child?.connected || req.url?.split("?")[0] !== "/world/qqbot/observer/ws") return false;
+    if (!this.worlds.get("qqbot")?.upgrade || !child?.connected || req.url?.split("?")[0] !== "/world/qqbot/observer/ws") return false;
     socket.pause();
     try {
       child.send({ upgrade: { url: req.url, headers: req.headers, head } }, socket, error => {

@@ -3,8 +3,8 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  ActorStore, actorProjection, appendColdArchiveRecord, committedActorTurns, recallMemory,
-  turnsToMemoryItems, type ActorStoreChat, type MemoryItem,
+  ActorStore, actorEvidence, actorHistory, actorProjection, appendColdArchiveRecord, committedActorTurns, echoesPrivate, recallMemory,
+  loadOrCreateCognitiveState, saveCognitiveState, turnsToMemoryItems, type ActorStoreChat, type MemoryItem,
 } from "../src/index.js";
 
 const at = "2025-01-01T13:23:00Z";
@@ -17,6 +17,27 @@ beforeEach(() => {
   chat = {personaId:"river", agentId:"river", title:"", updatedAt:at, messages:[]};
 });
 afterEach(() => rmSync(root, {force:true, recursive:true}));
+
+it("keeps original words, display names and changes of source without exposing identifiers",()=>{
+  const here={world:"qqbot",channel:"qqbot:group:quiet"};
+  function hear(text:string,senderId?:string,senderName="小禾",channel=here.channel) {
+    const actorTurn=chat.messages.length+1;
+    chat.messages.push({...here,channel,actorTurn,id:"m"+actorTurn,at,role:"user",speaker:"player",senderId,senderName,text});
+  }
+  hear("周六在西桥等。","source-A");
+  hear("周六不去西桥，改到东门。","source-A","禾苗");
+  hear("听说周六还是西桥。","source-B");
+  hear("周日再去西桥。","source-A","小禾","qqbot:group:other");
+  hear("上次说的西桥在哪？");
+  const source=actorEvidence(chat,"river",Date.parse(at),here);
+  const dialogue=actorHistory(source,"river",source.now,here);
+  const wire=actorProjection({actor:"river",dialogue,experience:[],scenes:[]},"message").context;
+  const past=recallMemory(directory,source,"西桥等");
+  expect(wire).toMatch(/小禾.*周六在西桥等。.*禾苗.*周六不去西桥，改到东门。.*小禾.*听说周六还是西桥。/s);
+  expect(wire).toMatch(/别处:qqbot.*小禾.*周日再去西桥。.*qqbot.*上次说的西桥在哪？/s);
+  expect(past).toContain("「周六在西桥等。」");
+  expect(wire+past).not.toMatch(/source-|qqbot:group:/);
+});
 
 it("finds the speaker's words past the foreground budget but not drafts, stale batches or private thoughts", () => {
   const pair = (text:string, actorTurn = chat.messages.length+1) => {
@@ -39,8 +60,8 @@ it("finds the speaker's words past the foreground budget but not drafts, stale b
   expect(reply).toContain("先说好，不用  \n Emoji。");
   expect(recallMemory(directory,chat,"灯塔")).toContain("自己说过：「下回去灯塔」");
   const view = actorProjection({actor:"river", dialogue:[], experience:[], scenes:[]}, "message");
-  expect(view.allowsUtterance("先说好，不用  \n Emoji。", [reply])).toBe(false);
-  expect(view.allowsUtterance("我们再看看。", [reply])).toBe(true);
+  expect(echoesPrivate("先说好，不用  \n Emoji。", [...view.privateWords,reply])).toBe(true);
+  expect(echoesPrivate("我们再看看。", [...view.privateWords,reply])).toBe(false);
   const fragment = recallMemory(directory,chat,"书签");
   expect(fragment).toContain("书签还在");
   expect(fragment.length).toBeLessThan(200);
@@ -86,6 +107,16 @@ it("checks older originals even if a later summary used different words; ignores
   expect(snapshot()).toEqual(before);
   writeFileSync(index,JSON.stringify({...state,agentId:"other"}));
   expect(recallMemory(directory,chat,"海棠")).toBe(missing);
+
+  // Only a state commit adopts the archive. The old file is no longer authority.
+  writeFileSync(index,JSON.stringify(state));
+  saveCognitiveState(index, loadOrCreateCognitiveState({statePath:index,agentId:"river"}));
+  writeFileSync(index,JSON.stringify({...state,agentId:"other"}));
+  const adopted = snapshot();
+  expect(recallMemory(directory,chat,"海棠")).toBe(raw);
+  expect(recallMemory(directory,chat,"行程")).toContain("之前的行程");
+  expect(recallMemory(directory,chat,"错组")).toBe(missing);
+  expect(snapshot()).toEqual(adopted);
 });
 
 it("does not repeat a matched QQ bubble as the archive's joined reply to the same turn", () => {

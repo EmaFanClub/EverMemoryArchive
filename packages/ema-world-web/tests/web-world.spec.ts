@@ -638,7 +638,7 @@ describe("WebWorld (RFC-0001 / node-mw7row3c-pdfz / node-mw7rpkq4-jwez)", () => 
       world.dispose();
     });
 
-    it("handles periodic heartbeat timer cleanly", async () => {
+    it.each([false, true])("replays only missed replies after a heartbeat (prior reply: %s)", async (prior) => {
       const world = new WebWorld({
         dbPath: ":memory:",
         env: mockEnv,
@@ -646,18 +646,19 @@ describe("WebWorld (RFC-0001 / node-mw7row3c-pdfz / node-mw7rpkq4-jwez)", () => 
       });
       world.start(ctx);
 
-      const received: WebOutboundEvent[] = [];
-      const sub = world.subscribeSession("sess_hb", (ev) => {
-        received.push(ev);
-      });
-
-      // Wait for at least one heartbeat
-      await new Promise((resolve) => setTimeout(resolve, 50));
-
-      expect(received.some((ev) => ev.type === "heartbeat")).toBe(true);
-
+      if (prior) world.interact(ctx, mockActor, "sess_hb", "reply", "seen");
+      const next = Promise.withResolvers<WebOutboundEvent>();
+      const sub = world.subscribeSession("sess_hb", next.resolve);
+      const heartbeat = await next.promise;
       sub.dispose();
+
+      world.interact(ctx, mockActor, "sess_hb", "reply", "missed");
+      const replayed: WebOutboundEvent[] = [];
+      world.subscribeSession("sess_hb", (ev) => replayed.push(ev), heartbeat.seqId);
       world.dispose();
+
+      expect(heartbeat.type).toBe("heartbeat");
+      expect(replayed.map((ev) => ev.fullText)).toEqual(["missed"]);
     });
   });
 

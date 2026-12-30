@@ -38,6 +38,7 @@ function shouldBypassProxy(hostname: string): boolean {
 async function fetchPublicHttpsBytes(
   rawUrl: string,
   options: {
+    signal?: AbortSignal;
     headers?: Record<string, string>;
     timeoutMs: number;
     maxBytes: number;
@@ -90,6 +91,7 @@ async function fetchPublicHttpsBytes(
         : undefined;
 
     const connectReq = http.request({
+      signal: options.signal,
       host: proxyUrl.hostname,
       port: Number(proxyUrl.port) || 80,
       method: "CONNECT",
@@ -116,6 +118,7 @@ async function fetchPublicHttpsBytes(
 
       const req = https.request(
         {
+          signal: options.signal,
           protocol: "https:",
           hostname: parsed.hostname,
           port: 443,
@@ -189,12 +192,13 @@ export interface SurfFeedItem {
 }
 
 export interface BrowseSurfFeedOptions {
+  signal?: AbortSignal;
   source?: SurfFeedSource;
   limit?: number;
   subreddit?: string;
   rssUrl?: string;
   timeoutMs?: number;
-  fetchTextImpl?: (url: string, headers?: Record<string, string>) => Promise<string>;
+  fetchTextImpl?: (url: string, headers?: Record<string, string>, signal?: AbortSignal) => Promise<string>;
   lookupImpl?: PublicDnsLookupFn;
 }
 
@@ -296,17 +300,18 @@ export async function browseSurfFeed(
   const limit = Math.max(1, Math.min(20, Math.round(options.limit ?? 8)));
   const timeoutMs = options.timeoutMs ?? 10_000;
 
-  const fetchText =
-    options.fetchTextImpl ??
-    (async (url: string, headers?: Record<string, string>) => {
-      const { buffer } = await fetchPublicHttpsBytes(url, {
-        headers,
-        timeoutMs,
-        maxBytes: 1024 * 1024,
-        lookupImpl: options.lookupImpl,
-      });
-      return buffer.toString("utf8");
+  const fetchText = async (url: string, headers?: Record<string, string>) => {
+    options.signal?.throwIfAborted();
+    if (options.fetchTextImpl) return options.fetchTextImpl(url, headers, options.signal);
+    const { buffer } = await fetchPublicHttpsBytes(url, {
+      signal: options.signal,
+      headers,
+      timeoutMs,
+      maxBytes: 1024 * 1024,
+      lookupImpl: options.lookupImpl,
     });
+    return buffer.toString("utf8");
+  };
 
   if (source === "bilibili_popular") {
     const raw = await fetchText(

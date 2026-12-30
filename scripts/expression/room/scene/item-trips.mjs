@@ -7,7 +7,7 @@ import {placesAction} from "./places.mjs";
 import {walks} from "./goals.mjs";
 import {turn} from "./coordinates.mjs";
 import {flat,locationOf,stack} from "./book-layout.mjs";
-import {feedback,confirmedVisit} from "./visit-actions.mjs";
+import {feedback} from "./visit-actions.mjs";
 import {teaTransfer,setDownCup} from "./tea-location.mjs";
 import {atTray,diningSide,dishMark} from "./dish-layout.mjs";
 import {sofaIntent} from "./sofa.mjs";
@@ -37,9 +37,9 @@ export function endItem(s,reason=""){
  if(reason)feedback(s,reason);
 }
 function refuse(s,text){feedback(s,text);return false;}
-function busy(s,personal=false){
+function busy(s){
  const h=s.house,a=s.activities?.actors?.[0];
- if(!h||h.local||s.rehearsal||h.revision<0||(!personal&&s.now-h.receivedAt>32))return "等房间同步后再试";
+ if(!h||h.local||s.rehearsal||h.revision<0)return "等房间同步后再试";
  if(s.night?.slots?.[0])return "先结束当前活动再拿东西";
  if(s.reading||s.wantBook||a?.book||s.library?.job)return "先放下手里的书";
  if(h.affection||h.joint||h.pair||s.hug||s.pat||s.sofa?.pillow||s.activities?.flow||s.daily||
@@ -52,7 +52,7 @@ function route(s,v,mark){
  placesAction(s,mark==="sofa"?"mySofa"+(v.diningSide??""):"my"+mark);
 }
 function open(s,desc,v,send){
- const reason=busy(s,!!v.hand);
+ const reason=busy(s);
  if(reason||s.itemTrip||!s.places||!v.mark)return refuse(s,reason||"先完成手上的动作");
  const claim=acquireItem(s.itemLedger??=itemLedger(),{actor:"visitor",hands:["left","right"],...desc},s.now);
  if(!claim)return refuse(s,"手里还拿着东西");
@@ -78,7 +78,7 @@ export function handAction(s,key){
  if(pad&&s.sofa?.pads[+pad[2]]?.who===1)return refuse(s,"这只抱枕正在使用");
  // One replaceable hand-off, never a pending household write. During
  // approach we can simply reroute; once grasped, park the old prop first.
- if(old?.hand && old.hand!==key && !busy(s,true)){
+ if(old?.hand && old.hand!==key && !busy(s)){
    const phase=old.claim.phase;
    if(phase==="approach")endItem(s);
    else if(["grasp","use","place"].includes(phase)){
@@ -162,7 +162,6 @@ function commit(s,v){
    if(!reply?.ok||(v.book!=null?reply.layout:reply.serial)!==ref.version||
        !itemReceipt(s.itemLedger,ref,s.now))return endItem(s,reply?.reason==="stale"?"物件已变化，已停下":"没有确认成功，等房间同步");
    v.awaitFeed=true;v.sentAt=s.now;
-   if(c.phase==="settle"&&v.book==null)confirmedVisit(s,c.verb);
  };
  try{send(request,done)?.catch?.(()=>done(null))}catch{done(null)}
 }
@@ -176,7 +175,7 @@ function face(s,v,dt){
 export function tickItems(s,inp,dt){
  const v=s.itemTrip;if(!v)return;
  const c=v.claim,k=c.verb,t=s.now-c.since;
- if(inp.x||inp.z||!ports.has(s)||s.now-v.started>110||s.p.lift||busy(s,!!v.hand))
+ if(inp.x||inp.z||!ports.has(s)||s.now-v.started>110||s.p.lift||busy(s))
    return endItem(s,c.phase==="commit"?"已停下，等待物件确认":"已停下");
  if(c.phase==="commit"){
    if(t>17)endItem(s,"等待同步，不重复执行");

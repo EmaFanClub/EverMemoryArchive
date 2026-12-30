@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "type": "module",
   "penguin": {
-    "version": "2026.12.20.22",
+    "version": "2026.12.30.3",
     "appCenter": {
       "show": true,
       "title": "EMA Rooms",

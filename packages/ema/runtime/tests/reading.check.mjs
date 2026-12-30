@@ -1,32 +1,30 @@
 // All transport is in memory; this suite runs without a resident or service.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { digest, read, save } from "../io.mjs";
 import { BASE, CLASSIC, LIST, Room, Book, fixtureBook, loadLibrary, classic, item, node,
   recent, contents, chapter, habitat } from "../hd0/reading.mjs";
 import { worldCheckpoint } from "../hd0/checkpoint.mjs";
+import { fixtureHome } from "./fixture.mjs";
 import { perception, lingering, retireShelf } from "../actor/reading-awareness.mjs";
 
-function temp(t) {
-  const dir = mkdtempSync(join(tmpdir(),"ema-synthetic-reader-"));
-  t.after(() => rmSync(dir,{recursive:true,force:true}));
-  return dir;
-}
 
-test("legacy scalar offsets, first spread, sentence fragment, sight and exact resume", t => {
-  const dir = temp(t);
+const {Scene}=await import("../hd0/scene.mjs");
+const now=1797573934;
+test("legacy scalar offsets, private page text and exact resume", async () => {
+  const dir = fixtureHome();
   const text = "开场📖。" + "风吹过原野。".repeat(9) + "\n" + "两只小鸟。".repeat(200);
   const book = fixtureBook(text);
-  const r = new Room(dir,{book});
+  const scene=await Scene.open(dir,now,null,{book,fetch:null}), {r}=scene;
   assert.equal(book.edition,"ced587f6e7f9ebc25858f88638a7a0f5b124be9b089e726542b31bbcef9346a8");
   assert.deepEqual(r.pages.map(p => [p.a,p.b,p.lines.length]),[[0,277,14],[277,617,17],[617,957,17],[957,1059,6]]);
   assert.deepEqual([r.spread,r.cursor.number,r.cursor.row,r.cursor.inset,r.cursor.side],[0,1,0,2,1]);
-  assert.equal(r.fragment(),"开场📖。");
-  assert.equal(r.agent().纸面内容,[...text].slice(0,277).join(""));
-  assert.ok(!("text" in r.observe().book));
+  const {reader,display}=scene.frame(now);
+  assert.equal(reader.spanText,[...text].slice(0,277).join(""));
+  assert.ok(!("text" in reader.book));
+  assert.doesNotMatch(JSON.stringify(display),/开场📖|风吹过原野|两只小鸟/);
   assert.ok(!r.turn(-1) && !r.turn(true) && !r.turn(2));
   r.follow(-1);
   assert.equal(r.clock,0);
@@ -36,20 +34,32 @@ test("legacy scalar offsets, first spread, sentence fragment, sight and exact re
   assert.ok(r.end && r.can_next && r.spread === 0);
   assert.ok(r.turn(1));
   assert.deepEqual([r.cursor.a,r.cursor.b,r.cursor.number,r.cursor.row,r.cursor.side],[277,297,2,0,0]);
-  assert.deepEqual(r.eyes(),[-0.11362927044444444,0.06879408333333334]);
-  assert.equal(r.fragment(),"鸟。");
-  assert.deepEqual(new Room(dir,{book}).cursor,r.cursor);
+  assert.equal(reader.spread,0);
+  assert.equal(scene.frame(now).reader.spread,2);
+  const checkpoint=structuredClone(scene.checkpoint());
+  const reopen=(state,source=book)=>Scene.open(dir,now,structuredClone(state),{book:source,fetch:null});
+  assert.deepEqual((await reopen(checkpoint)).r.cursor,r.cursor);
   assert.ok(r.turn(1) && !r.turn(1) && r.turn(-1));
+  assert.ok(!existsSync(join(dir,"reader")));
+  mkdirSync(join(dir,"reader"));
+  const file=join(dir,"reader","marks.json");
   const old = {[book.edition]:{at:617,n:3,row:0,ts:1797696200000000000}};
-  save(r.file,old);
-  const restored = new Room(dir,{book});
-  assert.deepEqual([restored.spread,restored.cursor.number,restored.cursor.row],[2,3,0]);
-  assert.equal(new Room(dir,{book:fixtureBook(text+"改")}).cursor.a,0);
-  assert.equal(read(r.file)[book.edition].at,617);
+  save(file,old);
+  delete checkpoint.bookmarks;
+  // A missing installed shelf must not replace the reader's edition with
+  // the empty book used for new homes, even if the catalog key is gone.
+  await assert.rejects(Scene.open(dir,now,structuredClone(checkpoint)),/room edition mismatch/);
+  const restored = await reopen(checkpoint);
+  assert.deepEqual([restored.r.spread,restored.r.cursor.number,restored.r.cursor.row],[2,3,0]);
+  assert.equal((await reopen(checkpoint,fixtureBook(text+"改"))).r.cursor.a,0);
+  assert.deepEqual(read(file),old);
+  const migrated=restored.checkpoint();
+  writeFileSync(file,"invalid");
+  assert.equal((await reopen(migrated)).r.cursor.a,617);
 });
 
-test("the local reader verifies the source, actor and physical edition; no installed fallback", t => {
-  const directory = temp(t), shelf = directory;
+test("the local reader verifies the source, actor and physical edition; no installed fallback", () => {
+  const directory = fixtureHome(), shelf = directory;
   const options = {directory,shelf,installed:true,actor:"sample"};
   const source = "甲\n乙";
   writeFileSync(join(shelf,"40823.txt"),"甲\r\n乙");
@@ -69,8 +79,8 @@ test("the local reader verifies the source, actor and physical edition; no insta
   assert.throws(() => loadLibrary(options),/书本与版本不符/);
 });
 
-test("synthetic paper keeps every row and folio; an odd final page is resumable", t => {
-  const directory = temp(t);
+test("synthetic paper keeps every row and folio; an odd final page is resumable", () => {
+  const directory = fixtureHome();
   loadLibrary({directory});
   loadLibrary({directory});
   assert.equal(habitat.CATALOG.length,11);
@@ -78,7 +88,6 @@ test("synthetic paper keeps every row and folio; an odd final page is resumable"
     const book = habitat.printed(id), pages = book.sheets;
     assert.deepEqual(pages.map(p => p.lines.map(l => l.s)),paper);
     assert.equal(pages.at(-1).b,[...book.text].length);
-    assert.ok(!("paper" in book.details));
   }
   const second = habitat.printed(2);
   assert.equal(second.edition,"6b79b2e2153a00273702761e1b11767a08af1fb7b5543de6dc058d3a503a04e2");
@@ -87,26 +96,30 @@ test("synthetic paper keeps every row and folio; an odd final page is resumable"
   const source = fixtureBook(paper.flat().join(""));
   assert.notEqual(volume.edition,source.edition);
   assert.equal(volume.text.replace(/\s/g,""),source.text.replace(/\s/g,""));
-  const r = new Room(directory,{book:source});
-  r.mount(volume);
+  const catalog=[{...habitat.CATALOG[0],paper}];
+  const r = new Room({book:source});
+  const l={r,catalog,habitat:{...habitat.initial(),hand:0,mounted:0}};
+  habitat.mount(l,0);
   assert.equal(r.cursor.number,1);
   assert.ok(!r.turn(-1));
-  let collected = r.span();
+  let collected = r.spanText;
   while (r.can_next) {
     assert.ok(r.turn(1));
-    collected += r.span();
+    collected += r.spanText;
   }
   assert.equal(collected,volume.text);
   assert.equal(r.cursor.number,51);
   assert.ok(!r.turn(1));
-  const restarted = new Room(directory,{book:source});
-  restarted.mount(volume);
+  habitat.mark(l);
+  assert.deepEqual(r.bookmarks,{[source.edition]:{at:0}});
+  const restarted = new Room({book:source});
+  habitat.mount({...l,r:restarted},0);
   assert.deepEqual(restarted.cursor,r.cursor);
-  assert.deepEqual(restarted.tick(),{n:51,line:0,end:false,shot:0,rev:3});
+  assert.equal(restarted.end,false);
 });
 
-test("old shelf migration defers a held or pending volume; archived marks do not bind to new slots", t => {
-  loadLibrary({directory:temp(t)});
+test("old shelf migration defers a held or pending volume; archived marks do not bind to new slots", () => {
+  loadLibrary({directory:fixtureHome()});
   const stale = {version:2723055388,page:3,at:122,done:true}, key = 4110935817;
   const snapshot = {habitat:{...habitat.initial(),hand:0,mounted:0,marks:{0:stale}},memo:"previous",
     history:[{what:"old"}],next:1000,sight:{recognized:[0,8]},
@@ -164,8 +177,30 @@ test("legacy chapter editions survive equivalent named, numeric and literal text
   assert.equal(encoded.edition,plain.edition);
 });
 
-test("only visible links; stale loads discarded, chapters in memory, disk holds reference and offset only", async t => {
-  const dir=temp(t), calls=[];
+test("the newest ten links follow reading order without discarding older positions", async () => {
+  const dir=fixtureHome(), origin=fixtureBook(), opts={book:origin,fetch:null};
+  const scene=await Scene.open(dir,now,null,opts);
+  const chapters=Array.from({length:12},(_,i)=>{
+    const url=BASE+"/novel/view-chapter?id="+(i+1);
+    return [new Book("Sample","Author","Chapter","offline",url,prose),{...link,url}];
+  });
+  for (const pair of chapters) {
+    scene.r.mount(...pair);
+    assert.ok(scene.r.turn(1));
+  }
+  scene.r.mount(...chapters[1]);
+  scene.r.mount(origin);
+  const {r}=await Scene.open(dir,now,structuredClone(scene.checkpoint()),opts);
+  r.home();
+  assert.deepEqual(r.tab.links.filter(x=>x.op==="resume").map(x=>x.url),
+    [1,11,10,9,8,7,6,5,4,3].map(i=>chapters[i][1].url));
+  r.mount(...chapters[0]);
+  assert.equal(r.cursor.number,2);
+  assert.ok(!existsSync(join(dir,"reader")));
+});
+
+test("only visible links; stale loads discarded, chapter checkpoints hold reference and offset only", async () => {
+  const dir=fixtureHome(), calls=[];
   function get(url,options) {
     assert.deepEqual([options.method,options.credentials,options.redirect],["GET","omit","manual"]);
     assert.ok(options.signal instanceof AbortSignal);
@@ -174,7 +209,7 @@ test("only visible links; stale loads discarded, chapters in memory, disk holds 
     assert.ok(Object.hasOwn(pages,url));
     return html(pages[url]);
   }
-  const book=fixtureBook(), r = new Room(dir,{book,fetch:get});
+  const book=fixtureBook(), scene=await Scene.open(dir,now,null,{book,fetch:get}), {r}=scene;
   const open = async i => {
     const rev=r.rev;
     r.commit(rev,await r.fetch_link(rev,i));
@@ -185,28 +220,29 @@ test("only visible links; stale loads discarded, chapters in memory, disk holds 
   assert.equal(r.window().links.length,5);
   for (const i of [true,-1,5,1.5]) await assert.rejects(r.fetch_link(r.rev,i),/旧页面/);
   const rev = r.rev, old = r.fetch_link(rev,0);
-  r.navigate("later");
+  r.later();
   assert.throws(() => r.commit(rev,[node("old","",[]),null]),/页面变了/);
   const fetched = await old;
   assert.throws(() => r.commit(rev,fetched),/页面变了/);
   assert.equal(r.window().offset,5);
-  r.navigate("earlier");
   await open(0);
   assert.deepEqual(r.window().links,[link]);
   await open(0);
   assert.ok(r.book instanceof Book);
   assert.equal(r.book.text,"📖&“雨”\n"+prose);
-  assert.equal(r.shot,1);
+  assert.equal(r.cursor.number,1);
   assert.ok(r.turn(1));
   const {edition}=r.book, mark = r.cursor.a;
-  r.navigate("home");
+  r.home();
   await open(1);
   await open(2);
   assert.equal(r.cursor.a,mark);
   assert.deepEqual(calls,[LIST,work,work,address]);
-  assert.ok(!readFileSync(r.file,"utf8").includes("长长的走廊"));
-  assert.deepEqual(read(r.file)[edition].link,link);
-  const other = new Room(dir,{book,fetch:get});
+  await open(1);
+  const state=scene.checkpoint();
+  assert.ok(!JSON.stringify(state).includes("长长的走廊"));
+  assert.deepEqual(state.bookmarks[edition],{at:mark,n:2,link});
+  const {r:other}=await Scene.open(dir,now,structuredClone(state),{book,fetch:get});
   other.commit(other.rev,await other.fetch_link(other.rev,2));
   assert.equal(other.cursor.a,mark);
   assert.equal(calls.length,5);
@@ -244,8 +280,8 @@ test("bad URLs never reach transport; no redirect, paywall, login, active HTML, 
   assert.equal(rows.length,50);
 });
 
-test("local evidence validates IDs and distinguishes reorder, shift and first recognition", t => {
-  loadLibrary({directory:temp(t)});
+test("local evidence validates IDs and distinguishes reorder, shift and first recognition", () => {
+  loadLibrary({directory:fixtureHome()});
   const known=perception.clean({shelf:{shelf:[0,1],tray:[1]},sofa:{sofa:[true]},table:{table:[9,8]},
     night:{night:[7],owner:"unknown"},recognized:[3,4,4,0,true,"1",-1,11]});
   assert.deepEqual(known,{table:{table:[9,8]},recognized:[0,3,4]});
@@ -259,10 +295,10 @@ test("local evidence validates IDs and distinguishes reorder, shift and first re
   assert.equal(perception.snapshot({...habitat.initial(),at:"desk"}),null);
 });
 
-test("the shared rules receive only visible facts; copied passages and unoffered edits do not survive", t => {
-  loadLibrary({directory:temp(t)});
-  const l = {r:new Room(null,{book:fixtureBook()}),habitat:habitat.initial(),activity:"reading",lingering:{},view:{question:{book:["fixture"]}}};
-  const observed = lingering.before(l,{text:l.r.span().slice(0,15)},100);
+test("the shared rules receive only visible facts; copied passages and unoffered edits do not survive", () => {
+  loadLibrary({directory:fixtureHome()});
+  const l = {r:new Room({book:fixtureBook()}),habitat:habitat.initial(),activity:"reading",lingering:{},view:{question:{book:["fixture"]}}};
+  const observed = lingering.before(l,{text:l.r.spanText.slice(0,15)},100);
   assert.equal(observed.concern,null);
   assert.ok(!JSON.stringify(observed).includes("line one"));
   assert.equal(lingering.paper(false),false);

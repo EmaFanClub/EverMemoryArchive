@@ -1,4 +1,5 @@
 export type Companion = { id: string; name: string; label: string; current: boolean; avatar?: string };
+export type RosterEntry = Companion & { source?: { machineId: string; label: string } };
 
 export const studioEditActions = [
   "create", "import", "voice", "persona", "origin", "memory", "world", "budget",
@@ -23,7 +24,7 @@ export type TeacherRow = {
 export type StudioTarget = { page: "create" | "voice" } | { page: "budget" | "persona"; id: string };
 export type StudioFields = Readonly<Record<string, string | number | boolean>>;
 export type StudioEdit = { action: StudioEditAction; persona?: string; fields: StudioFields };
-export type StudioResult = { state: "saved" | "cancelled"; text: string; name?: string; before?: string; after?: string };
+export type StudioResult = { state: "saved" | "cancelled"; text: string; name?: string; oldName?: string; before?: string; after?: string };
 export type StudioSettled = (result?: StudioResult, error?: string) => void;
 export type StudioProposal = {
   key: string;
@@ -42,7 +43,8 @@ export type Pending = {
 };
 
 export type StudioView = {
-  renderRoster(people: readonly Companion[], choose: (id: string) => void, openAll: () => void): void;
+  renderRoster(people: readonly RosterEntry[], choose: (person: RosterEntry) => void, openAll: () => void,
+    status?: { text: string; retry?(): void; machines?(): void }): void;
   renderReceipt(result?: StudioResult, previous?: boolean): void;
   renderThread(rows: readonly TeacherRow[], link?: StudioLink, propose?: StudioPropose, waiting?: boolean): void;
   renderCompanionThread(

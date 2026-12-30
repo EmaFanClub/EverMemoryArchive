@@ -22,16 +22,12 @@ import {
   type BilibiliBrowseFeedOptions,
   type BilibiliBrowseFeedResult,
   type BilibiliLoginOptions,
-  type BilibiliPublishDynamicResult,
 } from "./login.js";
 import type { BilibiliInspectResult, BilibiliMediaSenseResult } from "./media-sense.js";
 import {
   type BilibiliChannel,
-  type BilibiliCommentSendOptions,
   type BilibiliContentFilterConfig,
-  type BilibiliDanmakuSendOptions,
   type BilibiliDispatchRecord,
-  type BilibiliDmSendOptions,
   type BilibiliLiveRawEvent,
   type BilibiliRateLimitConfig,
   type BilibiliWorldOptions,
@@ -39,9 +35,6 @@ import {
   type EmaChannelItem,
   type EmaNode,
   type EmaTemporalEnvelope,
-  type ThankGiftOptions,
-  type ThankGuardOptions,
-  type ThankSuperChatOptions,
 } from "./types.js";
 import { checkBilibiliContentFilter } from "./filter.js";
 import { getBilibiliActionDoc, listBilibiliActions } from "./world-action-docs.js";
@@ -51,15 +44,9 @@ import {
   type BilibiliBudgetRuntimeOptions,
   type BilibiliMediaSource,
 } from "./world-auth-media.js";
-import {
-  BilibiliRateLimiter,
-  formatBilibiliThankGift,
-  formatBilibiliThankGuard,
-  formatBilibiliThankSuperChat,
-  normalizeBilibiliPartTarget,
-} from "./world-guards.js";
+import { BilibiliRateLimiter, normalizeBilibiliPartTarget } from "./world-guards.js";
 import { BilibiliInboundIngestor } from "./world-ingest.js";
-import { dispatchBilibiliInteraction } from "./world-outbound.js";
+import { dispatchBilibiliInteraction, type BilibiliSenders } from "./world-outbound.js";
 import { createBilibiliRouteHandler } from "./world-routes.js";
 import { BilibiliSocialStore } from "./world-social-store.js";
 
@@ -79,25 +66,7 @@ export class BilibiliWorld extends EmaWorld {
   private commentPollInterval: number;
   private dmPollInterval: number;
 
-  private danmakuSender: (
-    roomId: string,
-    message: string,
-    options?: BilibiliDanmakuSendOptions,
-  ) => Promise<void> | void;
-  private commentSender: (
-    targetId: string,
-    message: string,
-    options?: BilibiliCommentSendOptions,
-  ) => Promise<void> | void;
-  private dmSender: (
-    mid: string,
-    message: string,
-    options?: BilibiliDmSendOptions,
-  ) => Promise<void> | void;
-  private dynamicSender: (
-    text: string,
-    options?: Record<string, unknown>,
-  ) => Promise<BilibiliPublishDynamicResult> | void;
+  private readonly senders: BilibiliSenders;
 
   private danmakuSubscriber?: (
     roomId: string,
@@ -105,7 +74,6 @@ export class BilibiliWorld extends EmaWorld {
   ) => Disposable;
   private hasCommentFetcher: boolean;
   private hasDmFetcher: boolean;
-  private commentLikeSender?: (targetId: string, commentId: string) => Promise<void> | void;
 
   private bannedWords: string[];
   private bannedWordAction: "reject" | "mask";
@@ -121,11 +89,9 @@ export class BilibiliWorld extends EmaWorld {
   private dispatchesHistory: BilibiliDispatchRecord[] = [];
   private readonly rateLimiter: BilibiliRateLimiter;
 
-  private active = false;
-  private commentTimer: ReturnType<typeof setInterval> | null = null;
-  private dmTimer: ReturnType<typeof setInterval> | null = null;
-  private streamDisposables: Disposable[] = [];
-  private runtimeCtx: EmaCtx | null = null;
+  // Passive adapters can be read explicitly before mounting. Disposal retires that exact run.
+  private runtime?: { ctx?: EmaCtx; comments?: Promise<void>; dms?: Promise<void> } = {};
+  private readonly streamDisposables: Disposable[] = [];
 
   private readonly socialStore: BilibiliSocialStore;
   private readonly authMedia: BilibiliAuthMediaController;
@@ -134,7 +100,7 @@ export class BilibiliWorld extends EmaWorld {
   constructor(options: BilibiliWorldOptions = {}) {
     super();
 
-    this.rooms = (options.rooms ?? ["123456"]).map((r) => r.replace(/^room:/, "").trim());
+    this.rooms = (options.rooms ?? []).map((r) => r.replace(/^room:/, "").trim()).filter(Boolean);
     this.videoTargets = (options.videoTargets ?? []).map((v) => {
       const trimmed = v.trim();
       if (trimmed.startsWith("video:") || trimmed.startsWith("opus:")) return trimmed;
@@ -232,22 +198,24 @@ export class BilibiliWorld extends EmaWorld {
       dynamicMinIntervalMs: options.rateLimits?.dynamicMinIntervalMs ?? 15000,
     };
 
-    this.danmakuSender = options.danmakuSender ?? (() => {});
-    this.commentSender = options.commentSender ?? (() => {});
-    this.dmSender = options.dmSender ?? (() => {});
-    this.dynamicSender =
-      options.dynamicSender ??
-      ((text, opt) =>
-        publishBilibiliDynamic(text, {
-          userDataDir: this.userDataDir,
-          storageStatePath: this.storageStatePath,
-          ...opt,
-        }));
+    this.senders = {
+      danmakuSender: options.danmakuSender,
+      commentSender: options.commentSender,
+      commentLikeSender: options.commentLikeSender,
+      dmSender: options.dmSender,
+      dynamicSender:
+        options.dynamicSender ??
+        ((text, opt) =>
+          publishBilibiliDynamic(text, {
+            userDataDir: this.userDataDir,
+            storageStatePath: this.storageStatePath,
+            ...opt,
+          })),
+    };
 
     this.danmakuSubscriber = options.danmakuSubscriber;
     this.hasCommentFetcher = Boolean(options.commentFetcher);
     this.hasDmFetcher = Boolean(options.dmFetcher);
-    this.commentLikeSender = options.commentLikeSender;
     this.timezone = options.timezone ?? "Asia/Shanghai";
 
     this.rateLimiter = new BilibiliRateLimiter(this.rateLimits);
@@ -297,8 +265,7 @@ export class BilibiliWorld extends EmaWorld {
       commentFetcher: options.commentFetcher,
       dmFetcher: options.dmFetcher,
       socialStore: this.socialStore,
-      isActive: () => this.active,
-      getRuntimeCtx: () => this.runtimeCtx,
+      getRuntime: () => this.runtime,
     });
   }
 
@@ -384,21 +351,24 @@ export class BilibiliWorld extends EmaWorld {
   emitLiveEvent(roomId: string, raw: BilibiliLiveRawEvent): void {
     this.ingestor.emitLiveEvent(roomId, raw);
   }
-  async pollComments(): Promise<void> {
-    return this.ingestor.pollComments();
+  pollComments(): Promise<void> {
+    const run = this.runtime;
+    if (!run) return Promise.resolve();
+    return run.comments ??= this.ingestor.pollComments().finally(() => { run.comments = undefined; });
   }
-  async pollDms(): Promise<void> {
-    return this.ingestor.pollDms();
+
+  pollDms(): Promise<void> {
+    const run = this.runtime;
+    if (!run) return Promise.resolve();
+    return run.dms ??= this.ingestor.pollDms().finally(() => { run.dms = undefined; });
   }
 
   start(ctx: EmaCtx): Disposable {
-    this.active = true;
-    this.runtimeCtx = ctx;
-
+    const run = this.runtime = { ctx };
     const self = this;
     const routeHandler = createBilibiliRouteHandler({
       get active() {
-        return self.active;
+        return !!self.runtime?.ctx;
       },
       get passive() {
         return self.passive;
@@ -482,7 +452,7 @@ export class BilibiliWorld extends EmaWorld {
       for (const room of this.rooms) {
         try {
           const sub = this.danmakuSubscriber(room, (event) => {
-            this.emitLiveEvent(room, event);
+            if (this.runtime === run) this.emitLiveEvent(room, event);
           });
           if (sub) this.streamDisposables.push(sub);
         } catch (err) {
@@ -494,26 +464,21 @@ export class BilibiliWorld extends EmaWorld {
       }
     }
 
-    if (!this.passive && this.hasCommentFetcher && this.videoTargets.length > 0) {
-      this.pollComments().catch((err) => {
-        console.error("[BilibiliWorld] Initial comment poll error:", err);
-      });
-      this.commentTimer = setInterval(() => {
-        this.pollComments().catch((err) => {
-          console.error("[BilibiliWorld] Periodic comment poll error:", err);
-        });
-      }, this.commentPollInterval);
+    // Keep the configured cadence, but skip ticks while this feed is already being fetched.
+    const poll = (key: "comments" | "dms", interval: number, refresh: () => Promise<void>) => {
+      const tick = () => {
+        if (this.runtime !== run || this.runtime[key]) return;
+        void refresh().catch(error => console.error(`[BilibiliWorld] ${key} poll error:`, error));
+      };
+      const timer = setInterval(tick, interval);
+      this.streamDisposables.push({ dispose: () => clearInterval(timer) });
+      tick();
+    };
+    if (!this.passive && this.hasCommentFetcher && this.videoTargets.length) {
+      poll("comments", this.commentPollInterval, () => this.pollComments());
     }
-
-    if (!this.passive && this.hasDmFetcher && this.dmTargets.length > 0) {
-      this.pollDms().catch((err) => {
-        console.error("[BilibiliWorld] Initial DM poll error:", err);
-      });
-      this.dmTimer = setInterval(() => {
-        this.pollDms().catch((err) => {
-          console.error("[BilibiliWorld] Periodic DM poll error:", err);
-        });
-      }, this.dmPollInterval);
+    if (!this.passive && this.hasDmFetcher && this.dmTargets.length) {
+      poll("dms", this.dmPollInterval, () => this.pollDms());
     }
 
     return {
@@ -526,44 +491,22 @@ export class BilibiliWorld extends EmaWorld {
   }
 
   dispose(): void {
-    this.active = false;
-    this.runtimeCtx = null;
+    this.runtime = undefined;
     this.authMedia.dispose();
-    if (this.commentTimer) {
-      clearInterval(this.commentTimer);
-      this.commentTimer = null;
+    for (const sub of this.streamDisposables.splice(0)) {
+      try { sub.dispose(); } catch { /* Continue retiring the other sources. */ }
     }
-    if (this.dmTimer) {
-      clearInterval(this.dmTimer);
-      this.dmTimer = null;
-    }
-    for (const sub of this.streamDisposables) {
-      try {
-        sub.dispose();
-      } catch {}
-    }
-    this.streamDisposables = [];
     this.socialStore.close();
   }
 
-  interact(ctx: EmaCtx, actor: EmaActor, id: Id, ...args: unknown[]): Disposable {
+  interact(ctx: EmaCtx, actor: EmaActor, id: Id, ...args: unknown[]) {
     return dispatchBilibiliInteraction(
       {
         env: this.env,
         ownerUid: this.ownerUid,
-        rooms: this.rooms,
-        videoTargets: this.videoTargets,
-        dmTargets: this.dmTargets,
         dispatchesHistory: this.dispatchesHistory,
-        danmakuSender: this.danmakuSender,
-        commentSender: this.commentSender,
-        dmSender: this.dmSender,
-        dynamicSender: this.dynamicSender,
-        commentLikeSender: this.commentLikeSender,
+        senders: this.senders,
         normalizePartTarget: (raw) => this.normalizePartTarget(raw),
-        formatThankGift: (opts) => this.formatThankGift(opts),
-        formatThankSuperChat: (opts) => this.formatThankSuperChat(opts),
-        formatThankGuard: (opts) => this.formatThankGuard(opts),
         checkContentFilter: (text) => this.checkContentFilter(text),
         checkDanmakuRateLimit: (roomId, now) => this.checkDanmakuRateLimit(roomId, now),
         checkCommentRateLimit: (targetId, now) => this.checkCommentRateLimit(targetId, now),
@@ -576,18 +519,6 @@ export class BilibiliWorld extends EmaWorld {
       id,
       ...args,
     );
-  }
-
-  formatThankGift(opts: ThankGiftOptions): string {
-    return formatBilibiliThankGift(opts);
-  }
-
-  formatThankSuperChat(opts: ThankSuperChatOptions): string {
-    return formatBilibiliThankSuperChat(opts);
-  }
-
-  formatThankGuard(opts: ThankGuardOptions): string {
-    return formatBilibiliThankGuard(opts);
   }
 
   private checkContentFilter(text: string): string {

@@ -18,6 +18,24 @@ it("keeps literal user text, projecting only the adjacent Studio brief out of th
   expect(view.rows.filter(r => r.kind === "user").map(r => r.text)).toEqual([input, brief, brief]);
 });
 
+it("acknowledges a brief on confirmed tool-only completion without authorizing a Studio proposal", () => {
+  const input = "检查一下", brief = TEACHER_BRIEF_PREFIX + "资料";
+  for (const status of ["completed", "fatal", "aborted", undefined] as const) {
+    const view = teacherTranscript(), begin = taskBegin();
+    [begin, userText(TEACHER_SKILL_PREFIX + input), userText(brief), requestBegin(),
+      toolCall({ name: "check", arguments: "{}", toolCallId: "a" }),
+      toolCall({ name: "list", arguments: "{}", toolCallId: "b" }), requestEnd("completed")].forEach(view.accept);
+    if (status) view.accept(toolCallOutput({ toolCallId: "a", status, output: "" }));
+    view.accept(toolCallOutput({ toolCallId: "b", status: "completed", output: "[创建伙伴](#studio/create)" }));
+    const done = view.accept(taskEnd());
+    expect(view.running).toBe(false);
+    expect(view.hasTurn(begin.timestamp)).toBe(false);
+    expect(view.rows.map(row => row.kind)).toEqual(["user", "tool", "tool"]);
+    if (status === "completed") expect(done).toEqual({ turn: begin.timestamp, input, brief });
+    else expect(done).toBeUndefined();
+  }
+});
+
 it("does not acknowledge a brief from an incomplete, failed or interrupted reply", () => {
   for (const ending of [[], [requestEnd("fatal")], [requestEnd("completed"), abortEvent()]]) {
     const view = teacherTranscript();

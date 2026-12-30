@@ -6,7 +6,7 @@ import {
 import { renderThread, renderCompanionThread, renderReceipt } from "./thread.js";
 import { renderApprovals } from "./approvals.js";
 import { StudioMenu } from "./menus.js";
-import type { Companion, StudioActions, StudioView } from "./view.js";
+import type { Companion, RosterEntry, StudioActions, StudioView } from "./view.js";
 
 function Header({ actions }: { actions: StudioActions }) {
   return <>
@@ -17,7 +17,6 @@ function Header({ actions }: { actions: StudioActions }) {
         <img id="nav-avatar" src="./icon.svg" width={26} height={26} alt="" />
         <span id="nav-companion-name">Ema</span>
       </IconButton>
-      <select id="companion-select" hidden aria-label="选择角色" />
       <span id="rail-backdrop" aria-hidden="true" />
       <nav id="companion-dropdown" aria-label="会话列表" style={{ display: "none" }}>
         <div className="desk-brand">
@@ -27,7 +26,7 @@ function Header({ actions }: { actions: StudioActions }) {
           </IconButton>
         </div>
         <Button id="pick-teacher" className="rail-item" variant="ghost" aria-current="true"
-          leading={<AgentAvatar id="ema-teacher" fallbackName="Ema" size={24} />}>
+          leading={<AgentAvatar id="ema-teacher" size={24} />}>
           <span>Ema</span>
           <small>老师</small>
         </Button>
@@ -40,6 +39,7 @@ function Header({ actions }: { actions: StudioActions }) {
         <div id="companion-dropdown-list" />
       </nav>
     </div>
+    <Button id="room-open" variant="ghost" size="sm">进入房间</Button>
     <Button id="teacher-open" variant="ghost" size="sm" title="切换到 Ema 对话">问 Ema</Button>
     <Button id="topbar-budget-pill" variant="ghost" size="sm" title="当前伙伴 · 今日已计费用（估算人民币）">
       <span id="topbar-budget-text">今日 —</span>
@@ -83,17 +83,9 @@ function Editors() {
     </form>
     <form id="companion-activity" className="studio-form">
       <p data-current />
-      <label className="field-group">
-        <span className="field-label">自主活动</span>
-        <select name="enabled" className="field-select-sm" required>
-          <option value="">选择要执行的操作</option>
-          <option value="false">暂停自主活动</option>
-          <option value="true">恢复自主活动</option>
-        </select>
-      </label>
-      <p>恢复后伙伴可再次自主运行，后续可能产生模型费用。</p>
+      <p data-start-hint hidden>启动后伙伴可自主活动，可能产生模型费用。</p>
       <p role="status" />
-      <Button type="submit" variant="primary" disabled>确认更改自主活动</Button>
+      <Button id="btn-toggle-activity" type="submit" variant="primary" disabled>读取中…</Button>
     </form>
     <form id="import-backup" className="studio-form">
       <input type="file" id="input-import-backup" accept="application/json,.json" hidden />
@@ -132,23 +124,44 @@ function Dialogs() {
   </>;
 }
 
-function mountRoster(): StudioView["renderRoster"] {
+function mountRoster(actions: StudioActions): StudioView["renderRoster"] {
   const rail = createRoot(document.getElementById("companion-dropdown-list")!);
   const resume = createRoot(document.getElementById("resume-list")!);
-  return (people, choose, openAll) => {
-    const item = ({ id, name, label, current, avatar }: Companion, quick: boolean) =>
-      <Button key={id} className="rail-item" variant="ghost" size={quick ? "sm" : "md"}
-        data-persona-id={quick ? undefined : id} aria-current={quick ? undefined : current}
-        aria-label={quick ? "与" + name + "对话" : undefined} onClick={() => choose(id)}
-        leading={<AgentAvatar id={id} src={avatar?.startsWith("data:image/") ? avatar : undefined}
-          fallbackName={label} size={quick ? 20 : 24} />}>
-        <span className="truncate">{label}</span>
+  return (people, choose, openAll, status) => {
+    const first = people[0];
+    const portrait = ({ id, avatar }: Companion, size: number) =>
+      <AgentAvatar id={id} src={avatar?.startsWith("data:image/") ? avatar : undefined} size={size} />;
+    const item = (person: RosterEntry, quick: boolean) => {
+      const namesakes = people.filter(p => p !== person && p.label === person.label);
+      const hint = [
+        namesakes.some(p => p.source?.machineId !== person.source?.machineId) && (person.source?.label ?? "本机"),
+        namesakes.some(p => p.source?.machineId === person.source?.machineId) && person.id,
+      ].filter(Boolean).join(" · ");
+      return <Button key={JSON.stringify([person.source?.machineId, person.id])}
+        className="rail-item" variant="ghost" size={quick ? "sm" : "md"}
+        data-persona-id={quick ? undefined : person.id} aria-current={quick ? undefined : person.current}
+        aria-label={quick && !hint ? "与" + person.label + "对话" : undefined}
+        onClick={() => choose(person)} leading={portrait(person, quick ? 20 : 24)}>
+        <span className="truncate" title={person.source && "来源：" + person.source.label}>{person.label}</span>
+        {hint && <small className="roster-source truncate">{hint}</small>}
       </Button>;
+    };
+    const feedback = status && <div>
+      <small className="rail-label" role="status" style={{ overflowWrap: "anywhere" }}>{status.text}</small>
+      {status.machines && <Button size="sm" variant="ghost" onClick={status.machines}>机器管理</Button>}
+      {status.retry && <Button size="sm" variant="ghost" onClick={status.retry}>重试</Button>}
+    </div>;
     flushSync(() => {
-      rail.render(people.map(p => item(p, false)));
-      resume.render(<>
+      rail.render(<>{people.map(p => item(p, false))}{feedback || (!first && <small className="rail-label">还没有伙伴</small>)}</>);
+      resume.render(<>{people.length < 2 ?
+        <Button variant="primary" onClick={() => first ? choose(first) : actions.open("create")}
+          leading={first ? portrait(first, 20) : <GlyphIcon d={ICONS.userPlus} size={18} />}>
+          <span className="truncate">{first ? "和" + first.label + "聊聊" : "手动创建伙伴"}</span>
+        </Button> : <>
         {people.slice(0, 3).map(p => item(p, true))}
         {people.length > 3 && <Button variant="ghost" size="sm" onClick={e => { e.stopPropagation(); openAll(); }}>全部伙伴</Button>}
+        </>}
+        {!first && feedback && <div className="rail-item">{feedback}</div>}
       </>);
     });
   };
@@ -190,5 +203,5 @@ export function mountStudio(actions: StudioActions): StudioView {
   });
   // Input sets aria-required only; voice-setup uses native reportValidity().
   document.querySelector<HTMLInputElement>("#voice-service input")!.required = true;
-  return { renderThread, renderCompanionThread, renderReceipt, renderApprovals, renderRoster: mountRoster() };
+  return { renderThread, renderCompanionThread, renderReceipt, renderApprovals, renderRoster: mountRoster(actions) };
 }

@@ -20,9 +20,9 @@
 
 **EverMemoryArchive (EMA)** gives each companion one continuing history across conversations and places. A companion reading in her room can get a question on QQ, finish the page and decide how to reply. Changing where you talk does not create a new companion or give other people access to her history.
 
-**[Start in EMA Studio](packages/use-ema/README.md#first-run-in-penguin)** · In Penguin Desktop, import the [Studio package link](https://github.com/EmaFanClub/EverMemoryArchive/releases/download/v0.2.0/penguinharness-use-ema-0.2.0.tgz) via **插件市场 → 导入插件 → 链接** (requires npm on the host), then **apply it to the default Agent** in the default project. Use **修改 → 创建伙伴** and pick your companion in Studio’s sidebar. Select **Ema** for setup help. Opening settings and viewing records do not call a model.
+**[Start in EMA Studio](packages/use-ema/README.md#first-run-in-penguin)** · Copy the link to `penguinharness-use-ema-<version>.tgz` from the [latest release](https://github.com/EmaFanClub/EverMemoryArchive/releases/latest). In Penguin Desktop, import it via **插件市场 → 导入插件 → 链接** (requires npm on the host), then **apply it to the default Agent** in the default project. Use **修改 → 创建伙伴** and pick your companion in Studio’s sidebar. Select **Ema** for setup help. Opening settings and viewing records do not call a model.
 
-**[Upgrading from 0.1.2](docs/reference/migration.md)** · Stop older processes that write the same companion archives before upgrading. Apply the plugin update to the default Agent even if you already have Studio. See the [release notes](CHANGELOG.md#020) for storage and adapter changes.
+**[Upgrading](docs/reference/migration.md)** · Apply the workbench update to the Agent as well as updating the plugin library. A companion stays on her original host. For a [paired home](packages/ema-world-room/README.md#live-rooms-on-penguin-desktop), update both ends of the visit together. See the [release notes](CHANGELOG.md) before changing a running host.
 
 **Design / 设计** · [多 Agent 协作协议：单一 Actor、推理预算与响应时延](rfcs/RFC-0010-shared-identity.zh.md) · [Multi-Agent Coordination Protocol: One Actor, Inference Budgets and Response Latency](rfcs/RFC-0010-shared-identity.md) · [All RFCs](rfcs/README.md)
 

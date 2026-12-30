@@ -16,6 +16,7 @@ import { beforeEach, afterEach, it, expect, vi } from "vitest";
 import {
   EmaBudgetLedger,
   actorDigest,
+  readArchiveCheckpoint,
   PenguinServerLLMClient,
   emptyMetrics,
   type EmaWorld,
@@ -36,8 +37,8 @@ const caller = {
   agentId: "manager",
   sessionId: "s",
 };
-const worlds = new Map<string, EmaWorld>();
-let actor: Parameters<typeof teacherCommand>[2];
+const worlds = new Map<string, Pick<EmaWorld, "setupStatus" | "setDefaultPersona"> & { binding: boolean }>();
+let actor: Parameters<typeof teacherCommand>[1];
 function mountActor() {
   type Status = ReturnType<NonNullable<typeof actor>["status"]>;
   const states = new Map<string, Status>();
@@ -69,15 +70,17 @@ function expose(
   setupStatus?: EmaWorld["setupStatus"],
   setDefaultPersona?: EmaWorld["setDefaultPersona"],
 ) {
-  worlds.set(id, { setupStatus, setDefaultPersona } as EmaWorld);
+  worlds.set(id, { setupStatus, setDefaultPersona, binding: !!setDefaultPersona });
 }
 async function call(verb: string, id?: string, opts: Record<string, unknown> = {}, who = caller, installed?: ReturnType<typeof teacherCommand>) {
   const worldClient = {
-    adapters: worlds,
+    mounted: worlds,
+    inspect: (id: string) => worlds.get(id)?.setupStatus?.(),
+    bind: (id: string, persona: string | null) => worlds.get(id)?.setDefaultPersona?.(persona),
     router: { read: reload },
   } as unknown as WorldClient;
   const getTtsSynthesizer = () => createSenseRuntime(cfg().configPath).refreshSensesFromConfig();
-  const command = installed ?? teacherCommand({ dataRoot, worldClient, getTtsSynthesizer }, worlds, actor);
+  const command = installed ?? teacherCommand({ dataRoot, worldClient, getTtsSynthesizer }, actor);
   let action!: (...args: unknown[]) => Promise<void>;
   const flags = new Set<string>();
   let output = "",
@@ -157,7 +160,7 @@ it("charges only the inspected companion's confirmed setup once, and preserves i
   const dailyCostForSessions = vi.fn().mockResolvedValue([{ date: "2026-12-22", cost: 0.02 }]);
   const cmd = teacherCommand({
     dataRoot, getTtsSynthesizer: () => createSenseRuntime(configPath).refreshSensesFromConfig(),
-  }, worlds, actor, { dailyCostForSessions });
+  }, actor, { dailyCostForSessions });
   const run = (verb: string, id?: string, opts = {}, who = caller) => call(verb, id, opts, who, cmd);
   const clock = vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-12-22T04:00:00Z"));
   const tick = (ms = 1500) => clock.mockReturnValue(Date.now() + ms);
@@ -205,7 +208,7 @@ it("charges only the inspected companion's confirmed setup once, and preserves i
 it("does not invent Teacher charges or undo setup when pricing is unavailable", async () => {
   const host = mountActor();
   const dailyCostForSessions = vi.fn().mockRejectedValueOnce(Error("offline")).mockResolvedValue([]);
-  const cmd = teacherCommand({ dataRoot }, worlds, host, { dailyCostForSessions });
+  const cmd = teacherCommand({ dataRoot }, host, { dailyCostForSessions });
   const run = (verb: string, id?: string, options = {}) => call(verb, id, options, caller, cmd);
   const clock = vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-12-22T15:59:59.800Z"));
   try {
@@ -243,7 +246,7 @@ it("Studio companion settings read without acting, change only with consent and 
   const { configPath } = cfg();
   updateEmaSensesSection(configPath, "tts", () => ({ provider: "minimax", api_key: "private-fixture" }));
   const app = studio(true, "password", {
-    actors: { ...host, ownsClock: () => true, space: () => undefined, port: () => undefined },
+    actors: { ...host, space: () => undefined, port: () => undefined },
     getTtsSynthesizer: () => createSenseRuntime(configPath).refreshSensesFromConfig(),
   });
   const root = "/api/plugins/@penguinharness/use-ema/persona/";
@@ -381,6 +384,22 @@ it.each([true, false])("sets one Studio voice without audition (has default: %s)
   expect(fetchMock).toHaveBeenCalledTimes(hasDefault ? 2 : 1);
 });
 
+// A failed registration leaves an unpublished draft. A plain Studio request
+// for the same persona must not silently drop its pause or confirmed cap.
+async function retryQuiet(host: ReturnType<typeof mountActor>, input: Record<string, unknown>) {
+  const app = studio(true, "desktop", {
+    actors: { ...host, space: () => undefined, port: () => undefined },
+  });
+  fetchMock.mockResolvedValueOnce(Response.json({}, { status: 503 }));
+  expect((await call("create", "quiet", input)).stage).toBe("registration_pending");
+  const cross = await app.request("/api/plugins/@penguinharness/use-ema/persona/create", {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ id: "quiet", name: input.name }),
+  });
+  expect(cross.status).toBe(409);
+  return call("create", "quiet", input);
+}
+
 it("applies the approved allowance before the actor, shares it with Studio and leaves the other actor alone", async () => {
   const host = mountActor();
   const { configPath, personasDir } = cfg();
@@ -391,7 +410,9 @@ it("applies the approved allowance before the actor, shares it with Studio and l
     return { state: "online" };
   });
   const create = { name: "Quiet", dailyCny: "0.25", confirm: true };
-  expect(await call("create", "quiet", create)).toMatchObject({ actor: { state: "online" } });
+  expect(await retryQuiet(host, create)).toMatchObject({ actor: { state: "online" } });
+  expect(fetchMock).toHaveBeenCalledTimes(2); // one 503, one registration
+  expect(host.create).toHaveBeenCalledOnce();
   expect(before).toHaveBeenCalledOnce();
   await call("create", "other", { name: "Other", pause: true, confirm: true });
   await call("create", "quiet", { ...create, dailyCny: "100" });
@@ -460,7 +481,7 @@ it("starts the actor only on first publication, reports each actor and keeps con
     replayed: false,
     actor: { state: "online" },
   });
-  expect(await call("create", "quiet", { ...opts, pause: true })).toMatchObject({
+  expect(await retryQuiet(host, { ...opts, pause: true })).toMatchObject({
     ok: true,
     actor: { state: "paused" },
   });
@@ -491,7 +512,7 @@ it("starts the actor only on first publication, reports each actor and keeps con
   expect((await call("actor", "quiet")).actor).toEqual({ state: "paused" });
   expect(host.create).toHaveBeenCalledTimes(2);
   expect(host.setEnabled).not.toHaveBeenCalled();
-  expect(fetchMock).toHaveBeenCalledTimes(2);
+  expect(fetchMock).toHaveBeenCalledTimes(3); // one 503, two distinct companions
 });
 
 it("requires a managed actor, authorized caller and explicit, unambiguous change", async () => {
@@ -698,6 +719,9 @@ it("binds via the existing configuration path and verifies the live adapter", as
   expose("sample", status);
   expect((await call("bind", "sample", { persona: "first", confirm: true })).ok).toBe(false);
   expect(cfg().world.bindings?.sample).toBeUndefined();
+  expose("sample", () => { worlds.delete("sample"); return status(); }, reload);
+  expect((await call("bind", "sample", { persona: "first", confirm: true })).ok).toBe(false);
+  expect(cfg().world.bindings?.sample).toBeUndefined();
   reload.mockImplementation((id) => {
     active = id;
   });
@@ -716,8 +740,8 @@ it("ships the actor in the plugin, without a second runtime or model protocol", 
   expect(readFileSync(join(dist,"index.js"),"utf8")).not.toMatch(/life-runtime|lifeUpdate|openLifeTurn/);
 });
 
-function offlineHost(request?: ConstructorParameters<typeof ActorHost>[3]) {
-  const host = new ActorHost(dataRoot, cfg(), openScene, request);
+function offlineHost(request?: ConstructorParameters<typeof ActorHost>[3], releaseActor?: ConstructorParameters<typeof ActorHost>[5]) {
+  const host = new ActorHost(dataRoot, cfg(), openScene, request, undefined, releaseActor);
   host.actions.mcpUrl = () => "http://localhost:17001/api/ema/mcp";
   return host;
 }
@@ -725,9 +749,9 @@ function offlineHost(request?: ConstructorParameters<typeof ActorHost>[3]) {
 function offlineActor(perform: (tools: ReturnType<typeof actorTools>) => Promise<void>) {
   return vi.spyOn(PenguinServerLLMClient.prototype,"runInPersistentSession").mockImplementation(async (prompt,opts) => {
     const sessionId=opts!.sessionId??"fixture-session";
+    const input=typeof prompt==="function" ? await prompt(sessionId) : opts!.resumedPrompt ?? prompt;
     opts!.beforeSubmit!(sessionId);
     opts!.onSubmitted?.();
-    const input=opts!.sessionId ? opts!.resumedPrompt ?? prompt : prompt;
     await perform(actorTools((actor as ActorHost).actions,sessionId,input));
     return { sessionId, createdNewSession:!opts!.sessionId,
       text:"", thinking:"", toolCallsCount:1, metrics:{
@@ -742,10 +766,9 @@ it("runs the published actor from Teacher without a room, resumes once and respe
   const project = penguin.projectConfigPath(dataRoot, caller.projectId);
   const model = { provider: "custom", model_id: "offline-model" };
   const pricing = { unit: "usd_per_mtok", cache_write: 2, cache_read: 0.2, output: 10 };
-  const file = join(dirname(cfg().configPath), "actors", id, "state", "resume.json");
-  const snapshot = () => JSON.parse(readFileSync(file, "utf8"));
+  const home = join(dirname(cfg().configPath), "actors", id, "state");
   const movement = offlineActor(async tools => {
-    expect(await tools.act(tools.choice("走到书桌椅"))).toMatchObject({stage:"completed"});
+    expect(await tools.act("room", "move", { object: "desk" })).toMatchObject({stage:"completed"});
   });
   const {calls}=movement.mock;
   let host = offlineHost();
@@ -759,20 +782,21 @@ it("runs the published actor from Teacher without a room, resumes once and respe
     expect((await rival.setEnabled(id, true))).toEqual({ state: "offline", reason: "busy" });
     await vi.waitFor(() => expect(calls).toHaveLength(1), { timeout: 12000 });
     await movement.mock.results[0].value;
-    await vi.waitFor(() => expect(snapshot().habitat.at).toBe("desk"), { timeout: 12000 });
-    const saved = snapshot();
+    await vi.waitFor(() => expect(host.port(id)?.body()).toMatchObject({current:{place:"desk"}}), { timeout: 12000 });
     expect(calls).toHaveLength(1);
     expect(calls[0][1]?.approvalMode).toBeUndefined();
     expect(calls[0][0]).not.toMatch(/<OS>|<Action|intent=/);
     expect(calls[0][1]).toMatchObject({agentId:"demo_reader",modelId:"offline-model"});
     expect(calls[0][0]).toContain('<Event kind="clock"');
-    expect(calls[0][0]).toMatch(/^choice: [\w-]+ 走到书桌椅$/m);
+    expect(calls[0][0]).toMatch(/^here: \S+ \([^)]*\broom\b/m);
     expect(calls[0][0]).not.toMatch(/"seconds"|reach:|lifeUpdate|<Input>/);
     expect(calls).toHaveLength(1);
     expect(getOrCreateBudgetLedgerForPersona(id, cfg().personasDir)!.listRecentEntries()).toMatchObject([
       { world: "hd0", costUsd: 0.0007, promptTokens: 200, responseTokens: 30 },
     ]);
     await host.dispose();
+    const saved = readArchiveCheckpoint(home)!;
+    expect(saved.habitat).toMatchObject({at:"desk"});
     expect((await call("actor", id)).actor.state).toBe("offline");
     closeAllBudgetLedgers();
     host = offlineHost();
@@ -782,21 +806,31 @@ it("runs the published actor from Teacher without a room, resumes once and respe
       state: "online", nextAt: saved.next, attention: "ready",
     }), { timeout: 4000 });
     const role = join(cfg().personasDir, id);
-    const turn = assembleActorTurn(role, caller.projectId, "message", Date.now(), { root: host.space(id) });
-    expect(turn?.context).toContain("desk");
-    const offline = assembleActorTurn(role, caller.projectId, "message", Date.now(),
-      { root: host.space(id), offline: true });
-    expect(offline?.context).not.toContain('"current":');
-    expect(snapshot().habitat).toEqual(saved.habitat);
+    const turn = () => assembleActorTurn(role, caller.projectId, "message", Date.now(),
+      { root: host.space(id), snapshot: host.snapshot });
+    expect(turn()?.context).toContain("desk");
     expect((await call("actor", id, { pause: true, confirm: true })).actor.state).toBe("paused");
+    expect(readArchiveCheckpoint(home)?.habitat).toEqual(saved.habitat);
+    const paused = turn();
+    expect(paused?.context).not.toContain('"current":');
+    expect(paused?.context).toContain("+move");
     await host.dispose();
-    host = offlineHost();
+    const gate = Promise.withResolvers<void>();
+    const release = vi.fn((_id: string, _instance: string) => gate.promise);
+    host = offlineHost(undefined, release);
     actor = host;
     host.restore();
     expect((await call("create", id, create)).actor.state).toBe("paused");
     expect((await call("actor", id, { resume: true, confirm: true })).actor.nextAt).toBe(saved.next);
+    await host.setEnabled(id, true);
+    expect(release).not.toHaveBeenCalled();
+    const { instance } = JSON.parse(readFileSync(join(home, "..", "owner.json"), "utf8"));
     const closing = host.setEnabled(id, false);
     const reopening = host.setEnabled(id, true);
+    try {
+      await vi.waitFor(() => expect(release).toHaveBeenCalledExactlyOnceWith(id, instance));
+      expect(host.port(id)).toBeUndefined();
+    } finally { gate.resolve(); }
     await closing;
     expect(await reopening).toMatchObject({ state: "online", nextAt: saved.next });
     expect(calls).toHaveLength(1);
@@ -817,10 +851,10 @@ it("a separately granted Teacher resident uses the same first-turn device proof 
   const live = { configured: true, gatewayState: "ready", defaultPersona: id, appId: "123", proactiveGroupPermissions: [] };
   const seen: string[] = [];
   const sent: unknown[] = [];
-  const request = async (method: string, endpoint: string, body?: object) => {
-    seen.push(method + " " + endpoint);
-    if (method === "GET") return live;
-    sent.push(body);
+  const request = async (path: string, init: RequestInit) => {
+    seen.push(init.method + " " + path);
+    if (init.method === "GET") return live;
+    sent.push(JSON.parse(String(init.body)));
     return { ok: true, channelId: channel, result: { id: "fixture-ack" } };
   };
   const message = "一起去听弦乐吗？";
@@ -842,7 +876,7 @@ it("a separately granted Teacher resident uses the same first-turn device proof 
     writeFileSync(path, stringify(raw));
     const { routeFor } = await import("../src/services/qq-delivery.mjs");
     const { instance } = JSON.parse(readFileSync(join(dir, "owner.json"),"utf8"));
-    const { pin } = routeFor(id, raw, live);
+    const { pin } = routeFor(id, raw, live)!;
     writeFileSync(join(dir, "outside-grant.json"), JSON.stringify({actor:id,instance,pin,anytime:true}), {mode:0o600});
     const persona = join(cfg().personasDir,id), archive = join(persona,"chat-session.json");
     const savedChat = () => readSavedChat(id,cfg().personasDir)!;
@@ -875,7 +909,7 @@ it("a separately granted Teacher resident uses the same first-turn device proof 
     expect(cold).toContain("我答应了叫她阿南。");
     expect(cold).toContain("以后叫我阿南吧");
     // Her own history can inform the decision. It is neither a new input nor a delivery.
-    const history = JSON.parse(cold.match(/<ActorContext>(.*?)<\/ActorContext>/s)?.[1] ?? "{}");
+    const history = JSON.parse(String(cold).match(/<ActorContext>(.*?)<\/ActorContext>/s)?.[1] ?? "{}");
     expect(history.dialogue[0]).toEqual([expect.stringContaining("qqbot"),"","以后叫我阿南吧"]);
     expect(history.dialogue[1].slice(1)).toEqual(["","","好呀，阿南"]);
     expect(history.dialogue.at(-1)).toEqual([expect.stringContaining("studio"),"","private-text","private-reply"]);
@@ -889,13 +923,13 @@ it("a separately granted Teacher resident uses the same first-turn device proof 
     expect(sent).toEqual([]);
     expect(savedChat().messages).toHaveLength(6);
     await vi.advanceTimersByTimeAsync(13000);
-    const saved = JSON.parse(readFileSync(join(dir, "state", "resume.json"), "utf8"));
-    expect(seen).toEqual(["GET status","GET status","POST actions/message.post"]);
+    expect(seen).toEqual(["GET /world/qqbot/status","GET /world/qqbot/status","POST /world/qqbot/actions/message.post"]);
     expect(sent).toEqual([{ channelId: channel, content: message, proactive: true }]);
+    await host.setEnabled(id, false);
+    const saved = readArchiveCheckpoint(join(dir, "state"))!;
     expect(saved.outbound).toBeNull();
     expect(saved).not.toHaveProperty("course");
     expect(JSON.stringify(saved)).not.toContain(message);
-    await host.setEnabled(id, false);
     await host.setEnabled(id, true);
     await vi.advanceTimersByTimeAsync(20000);
     expect(seen).toHaveLength(3);
@@ -967,7 +1001,7 @@ it("reports only this companion's live memory totals without starting or chargin
   const id = "river", role = join(cfg().personasDir, id);
   mkdirSync(role, { recursive: true });
   const host = mountActor(), read = vi.fn(), dailyCostForSessions = vi.fn();
-  const cmd = teacherCommand({ dataRoot }, worlds, host, { dailyCostForSessions }, read);
+  const cmd = teacherCommand({ dataRoot }, host, { dailyCostForSessions }, read);
   const query = (target?: string, opts = {}, who = caller) => call("memory", target, opts, who, cmd);
   for (const override of [{ isAdmin: false }, { projectId: "other" }, { agentId: "other" }])
     expect((await query(id, {}, { ...caller, ...override })).stage).toBe("access_denied");

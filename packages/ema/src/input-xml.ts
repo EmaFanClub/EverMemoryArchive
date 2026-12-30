@@ -20,7 +20,7 @@ export function validateInputXml(xml: string): boolean {
 }
 
 export interface FormatBatchXmlOptions {
-  /** Applied after sanitizing and windowing, before accepting an observer line. */
+  /** Only admitted lines count toward the observer window. */
   contextLine?: ContextTurn["include"];
   /**
    * When true, includes a local wall-clock `time="HH:mm:ss"` attribute on each `<Message>`
@@ -86,14 +86,20 @@ function formatAttachmentXmlNode(att: EmaAttachment): Record<string, string | nu
 }
 
 function formatRecentGroupContextNode(
-  rawContext: unknown,
+  batch: readonly EmaInput[],
   contextLine?: ContextTurn["include"],
 ): Record<string, unknown> | undefined {
+  const primary = batch[0], rawContext = primary.metadata?.recentGroupContext;
   if (!Array.isArray(rawContext) || rawContext.length === 0) return undefined;
+  const through = batch.reduce((at, m) =>
+    m.world === primary.world && m.partId === primary.partId && m.timestamp > at ? m.timestamp : at, primary.timestamp);
   const lines: Array<Record<string, unknown>> = [];
-  for (const item of rawContext.slice(-MAX_OBSERVER_CONTEXT_MESSAGES)) {
+  // include() also reserves a receipt. Never call it for lines outside the visible window.
+  for (let i = rawContext.length - 1; i >= 0 && lines.length < MAX_OBSERVER_CONTEXT_MESSAGES; i--) {
+    const item = rawContext[i];
     if (!item || typeof item !== "object") continue;
     const rec = item as { sender?: unknown; text?: unknown; eventTime?: unknown; audience?: unknown };
+    if (typeof rec.eventTime === "number" && rec.eventTime > through) continue;
     const text = typeof rec.text === "string" ? sanitizeXmlSafeText(rec.text, 240) : "";
     if (!text || (contextLine && !contextLine(item))) continue;
     const sender =
@@ -108,7 +114,7 @@ function formatRecentGroupContextNode(
     if (typeof rec.eventTime === "number" && Number.isFinite(rec.eventTime) && rec.eventTime > 0) {
       lineNode["@_time"] = formatLocalHms(rec.eventTime);
     }
-    lines.push(lineNode);
+    lines.unshift(lineNode);
   }
   if (lines.length === 0) return undefined;
   return {
@@ -172,7 +178,7 @@ export function formatBatchToXml(
     return msgNode;
   });
 
-  const groupContextNode = formatRecentGroupContextNode(primary.metadata?.recentGroupContext,options?.contextLine);
+  const groupContextNode = formatRecentGroupContextNode(batch, options?.contextLine);
   const inputBody: Record<string, unknown> = {
     World: primary.world,
     Channel: primary.partId,

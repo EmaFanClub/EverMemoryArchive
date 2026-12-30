@@ -3,6 +3,7 @@ export const WORLD_ID = "qqbot";
 export function createWorld({ dbPath, dispatchToCompanion, enrichPendingMessage }) {
   let lastReconfigured = null, probes = 0, observe, available, prepare, receipt;
   return {
+    setDefaultPersona(id) { lastReconfigured = { ...lastReconfigured, defaultPersona: id ?? "" }; },
     bindContextPerception(sink) { observe = sink; },
     bindResponseGate(gate, start) { available = gate; prepare = start; },
     async ensureBatchFacesEnriched([first]) {

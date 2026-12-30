@@ -1,19 +1,24 @@
-import {mealBusy} from "./service.mjs";
-import {advanceInterlude,suspendActivity,contactLane} from "../../../../packages/ema/src/cognition/encounter.ts";
+import { service } from "./service.mjs";
+import { residentDevice } from "./household-state.mjs";
+import { hd0DeviceBusy, hd0TouchLimit } from "../../../../packages/ema/src/worlds/hd0-actions.ts";
 import { actors, placeOf } from "./activity-model.mjs";
 import { available } from "./transitions.mjs";
 import { assignLeg, legReady, ownsLeg, retireJourney } from "./places.mjs";
 import { offerHug, releaseHug } from "./hug.mjs";
 import { patAction, stopInteraction } from "./touch.mjs";
 import { enter } from "./entry.mjs";
-import { permits, stopWords, resumeTouch } from "./affection-policy.mjs";
+import { permits, stopWords, resumeTouch, touches } from "./affection-policy.mjs";
+import { cancelPreparation } from "./intent.mjs";
 
 // One transient visit. Never synthesize a menu click, override an independent
 // touch layer, move the player's feet, transfer a loan or wake either actor.
 export function setAffection(s, enabled) {
   if (!s?.house) return;
   s.house.allowAffection = enabled === true;
-  if (!enabled && s.house.affection) cancelAffection(s);
+  if (!s.house.allowAffection) {
+    cancelPreparation(s, touches);
+    cancelAffection(s, false);
+  }
 }
 function stable(s, j, seat) {
   const r = s.places?.roles[j];
@@ -29,67 +34,58 @@ function canCarry(s, her) {
     (b.id ?? null) === held && s.library?.loans?.[1] === held &&
     !s.house.pair && !s.activities.shared;
 }
-export function touchLane(s,source){
-  const h=s.house;
-  return contactLane(s.now,h.nextTouch??0,h.reopenTouch??Infinity,
-    source==="studio"&&h.dialogueEpoch!==undefined&&h.dialogueEpoch===h.turn);
+export function scopeFor(s, requested) {
+  if (s?.house?.dwelling?.active) return "none";
+  return contactPosture(s, requested);
 }
-export function scopeFor(s, invited = false, requested, source) {
-  if(s?.house?.dwelling?.active)return "none";
+// This can also describe a possible pose after putting down a task. It
+// cannot start one: the live executor always rechecks scopeFor above.
+export function contactPosture(s, requested) {
   const h = s?.house;
   if (
     !h?.allowAffection ||
+    h.touchStopped ||
+    h.withdrawn ||
     h.local ||
-    h.revision < 0 ||
+    h.changed ||
+    !(h.revision >= 0) ||
+    hd0DeviceBusy(residentDevice(s)) ||
     s.rehearsal ||
     h.affection ||
-    h.readSeat ||
     h.moving ||
     s.p.lift ||
     s.a.lift ||
-    s.daily ||
     s.night?.slots?.some(Boolean) ||
-    (s.tea && s.tea.phase !== "served") ||
-    mealBusy(s) ||
-    s.climate?.job ||
-    s.plants?.job ||
-    s.laundry?.job ||
+    service(s) ||
     s.yieldPath ||
     !available(s, 1) ||
-    !available(s, 0) ||
-    h.touchStopped || h.withdrawn || touchLane(s,source)==="cooldown"
+    !available(s, 0)
   )
     return;
   const [me, her] = actors(s);
   if ((her.book || h.held != null) &&
-      (!["hug","pat","kiss"].includes(requested) || her.book?.phase !== "read" || !canCarry(s, her))) return;
+      (!touches.includes(requested) || her.book?.phase !== "read" || !canCarry(s, her))) return;
   if (me.task === "nap" || her.task === "nap" || s.p.speed > 0.045 || s.a.speed > 0.07)
     return;
   const place = placeOf(s, 0);
-  if (h.pair && h.pair.phase !== "joined") return;
+  if (h.pair && (!stable(s, 0, "sofa") || !stable(s, 1, "sofa"))) return;
   if (s.activities.shared && !h.pair) return;
-  if (place === "sofa" && stable(s, 0, place))
-    return me.book || s.activities.shared?.id === "read"
-      ? invited && requested === "hug" && me.book?.phase === "read" && !me.book.newLines
-        ? "side" : "gentle"
-      : "all";
-  if ((place === "desk" || place === "bed") && stable(s, 0, place)) return "gentle";
+  if (["sofa","desk","bed"].includes(place) && stable(s, 0, place)) {
+    if (place === "sofa" && requested === "hug" && me.book?.phase === "read" && !me.book.newLines)
+      return "side";
+    return hd0TouchLimit(place, !!me.book || s.activities.shared?.id === "read");
+  }
   // A standing surface is not a free approach lane.
   if (place === "bed" || place === "desk") return;
-  if (!s.places?.roles[0].seat && !me.book && !h.pair) return "all";
+  if (!s.places?.roles[0].seat && !me.book && !h.pair) return hd0TouchLimit("away",false);
 }
 function note(s, text) {
   s.house.pairNote = { text, at: s.now };
 }
 // The visible rest is a temporary support, not a shelf transfer. Only
 // the resident retains the loan; the writer may advance its bookmark.
-function lease(s){
-  const h=s.house,her=actors(s)[1];
-  return canCarry(s,her)?JSON.stringify([h.foreground,h.held,h.projection]):"";
-}
-function resume(s,x,event){
-  x.interlude=advanceInterlude(x.interlude,lease(s),event);
-  return x.interlude.phase;
+function sameVolume(s, x) {
+  return canCarry(s, actors(s)[1]) && s.house.held === x.volume;
 }
 function atSource(s,x){
   const {seat,slot}=x.rest;
@@ -109,30 +105,24 @@ function leaveSupported(s,x) {
   if(x.rest.k===1 && her.book && (her.book.id??null)===x.rest.volume)
     her.bookRest=x.rest;
   x.cancelled=true;
-  resume(s,x,"abandon");
   retireJourney(s,x);
   closeVisit(s,x);
 }
 function finish(s, x) {
   if(x.rest?.k===1 && x.travelId && !ownsLeg(s,x,1))return leaveSupported(s,x);
   retireJourney(s,x);
-  if(!x.rest || !x.rest.k || resume(s,x,"finished")!=="returning")
-    return closeVisit(s,x);
+  if (!x.rest?.k) return closeVisit(s,x);
+  if (!sameVolume(s,x)) return leaveSupported(s,x);
   delete x.side;
   x.phase="returning";
-  x.route=x.interlude.source.route;
-  x.until=s.now+48;
   if(atSource(s,x)){
-    resume(s,x,"arrived");
     pickup(s,x);
-  }else if(!assignLeg(s,x,x.route))leaveSupported(s,x);
+  }else if(!assignLeg(s,x,x.rest.route))leaveSupported(s,x);
 }
 function closeVisit(s, x) {
   const h = s.house;
   if (h.affection !== x) return;
   delete h.affection;
-  h.nextTouch = s.now + 95;
-  h.reopenTouch=s.now+2;
   if (!x.contact && !x.stopping) note(s, "这次没能靠近，已停下");
 }
 export function cancelAffection(s, withdraw = true) {
@@ -140,9 +130,7 @@ export function cancelAffection(s, withdraw = true) {
   if (!h) return;
   if (withdraw) {
     h.touchStopped = true;
-    h.turn = (h.turn ?? 0) + 1;
-    delete h.ask;
-    if (h.beat) h.beat.out = s.now;
+    cancelPreparation(s);
   }
   const x = h.affection;
   if (!x || x.cancelled) return;
@@ -150,7 +138,6 @@ export function cancelAffection(s, withdraw = true) {
   x.stopping = true;
   if (x.phase==="returning" || x.phase==="retrieving") return;
   if (x.phase==="folding" || x.phase==="parking") {
-    if(x.interlude)resume(s,x,"abandon");
     // A half-lowered volume is still in her hand. Reverse from the actual
     // position instead of completing a fictitious release or snapping back.
     if(x.rest?.k>0)return pickup(s,x);
@@ -178,13 +165,11 @@ export function visitorBoundary(s, words) {
   if (!s?.house) return false;
   if (resumeTouch(words)) {
     s.house.touchStopped = false;
-    s.house.nextTouch = s.now;
     return false;
   }
   if (!stopWords(words)) return false;
-  const active = !!s.house.affection;
   cancelAffection(s);
-  return active;
+  return true;
 }
 function reach(s, x) {
   x.phase = "reaching";
@@ -205,33 +190,30 @@ function reach(s, x) {
   x.layer = s.pat;
   return x.layer?.command === cmd;
 }
-export function beginAffection(s, kind, { invited = false, id, source = "studio" } = {}) {
-  if (!permits(scopeFor(s, invited, kind, source), kind)) return false;
+export function beginAffection(s, kind, { id, source = "studio" } = {}) {
+  if (!permits(scopeFor(s, kind), kind)) return false;
   const h = s.house;
   const seat = s.places?.roles[0].seat || "";
   const x = (h.affection = {
     kind,
     id,
     source,
-    revision: h.revision,
     seat,
+    slot: seat ? s.places.roles[0].slot : undefined,
     phase: "walking",
-    until: s.now + 48,
   });
-  h.present = true;
-  delete h.ask;
   delete h.attention;
   delete h.settling;
   const her = actors(s)[1];
   if (her.task === "window") her.task = "idle";
   if (her.book) {
     x.reading = true;
+    x.volume = h.held;
     const r=s.places?.roles[1];
     if(r&&["desk","sofa","bed"].includes(r.seat)&&stable(s,1,r.seat)){
       const {seat,slot}=r;
       const route=seat==="sofa"?"herSofa"+slot:seat==="desk"?"herDeskSeat":"herBedSeat";
-      x.rest={seat,slot,x:s.a.x,z:s.a.z,yaw:s.a.yaw,k:0,volume:her.book.id??null};
-      x.interlude=suspendActivity({route,seat,slot},lease(s));
+      x.rest={seat,slot,route,x:s.a.x,z:s.a.z,yaw:s.a.yaw,k:0,volume:x.volume};
     }
     x.phase = "folding";
     return true;
@@ -262,19 +244,21 @@ export function tickAffection(s) {
     x = h?.affection;
   if (!x) return;
   const recovering=x.phase==="returning" || x.phase==="retrieving";
-  if(recovering && lease(s)!==x.interlude.lease)return leaveSupported(s,x);
-  if(x.phase==="returning" && (!ownsLeg(s,x,1) || s.now>x.until))return leaveSupported(s,x);
+  if (recovering && !sameVolume(s,x)) return leaveSupported(s,x);
+  if (x.phase === "returning" && (!ownsLeg(s,x,1) || s.places?.blocked > s.now))
+    return leaveSupported(s,x);
+  const visitor = s.places?.roles[0];
   if (
     !x.cancelled &&
     (h.local ||
       h.changed ||
       s.rehearsal ||
-      h.revision !== x.revision ||
-      (!recovering && (h.moving || (s.places?.roles[0].want || "") !== x.seat)) ||
-      (x.reading && (!canCarry(s, actors(s)[1]) || h.dwelling?.active)) ||
-      s.now > x.until ||
-      (!recovering && ((s.places?.roles[0].seat || "") !== x.seat ||
-        s.places?.blocked > s.now)))
+      !h.allowAffection || h.touchStopped || h.withdrawn ||
+      h.dwelling?.active || hd0DeviceBusy(residentDevice(s)) ||
+      (x.reading && !sameVolume(s,x)) ||
+      (!recovering && (h.moving || (visitor?.want || "") !== x.seat ||
+        (visitor?.seat || "") !== x.seat || (x.seat && visitor?.slot !== x.slot) ||
+        s.places?.blocked > s.now || s.daily || service(s) || s.night?.slots?.some(Boolean))))
   ) {
     if (s.places?.blocked > s.now && !h.changed && !h.local) note(s, "过道太窄，暂时没法靠近");
     cancelAffection(s, false);
@@ -291,20 +275,18 @@ export function tickAffection(s) {
     x.rest.k=Math.min(1,(s.now-x.start)/1.32);
     if(x.rest.k===1){
       x.rest.since=s.now;
-      if(resume(s,x,"released")==="yielded")approach(s,x);
-      else cancelAffection(s,false);
+      approach(s,x);
     }
     return;
   }
   if(x.phase==="returning"){
     if(!atSource(s,x) || !legReady(s,x,1))return;
-    if(resume(s,x,"arrived")!=="recovering")return cancelAffection(s,false);
     retireJourney(s,x);
     pickup(s,x);
   }
   if(x.phase==="retrieving"){
     x.rest.k=Math.max(0,(x.fromSupport??1)-(s.now-x.pickup)/1.32);
-    if(!x.rest.k){resume(s,x,"reclaimed");closeVisit(s,x);}
+    if(!x.rest.k)closeVisit(s,x);
     return;
   }
   if (x.phase === "walking") {

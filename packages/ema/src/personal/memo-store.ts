@@ -1,16 +1,7 @@
 /**
- * @prism-shadow/ema - SQLite Personal Memo, Todo & Bookmark Store
- *
- * Security & correctness invariants (sol-reviewed):
- * - Private `0600` file creation (`O_CREAT | O_EXCL` + `fchmodSync`, rejects symlink paths,
- *   tightens existing DB & WAL/SHM sidecars to `0600`).
- * - Exact scope enforcement at the SQL layer (`WHERE id = ? AND scope = ?`) for all scoped
- *   reads, single-statement scoped updates, and scoped deletes (zero cross-scope existence oracle).
- * - Exact JSON tag comparison via SQLite `json_each(tags_json)` (immune to quotes/commas).
- * - SQL aggregate summary (no `.all()` scan), single read-transaction snapshot consistency,
- *   bounded search/tag lengths, and explicit-timezone ISO-8601 / relative due-date validation.
+ * Personal notes, todos and bookmarks. A scope guard belongs in SQL, not a
+ * post-read check. A snapshot must see the list and its counts at one revision.
  */
-
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -26,21 +17,9 @@ import type {
   UpdatePersonalMemoInput,
 } from "./types.js";
 
-export const VALID_PERSONAL_KINDS: ReadonlySet<PersonalItemKind> = new Set([
-  "todo",
-  "memo",
-  "bookmark",
-]);
-export const VALID_PERSONAL_STATUSES: ReadonlySet<PersonalItemStatus> = new Set([
-  "open",
-  "done",
-  "archived",
-]);
-export const VALID_PERSONAL_PRIORITIES: ReadonlySet<PersonalItemPriority> = new Set([
-  "low",
-  "normal",
-  "high",
-]);
+export const VALID_PERSONAL_KINDS: ReadonlySet<PersonalItemKind> = new Set(["todo", "memo", "bookmark"]);
+export const VALID_PERSONAL_STATUSES: ReadonlySet<PersonalItemStatus> = new Set(["open", "done", "archived"]);
+export const VALID_PERSONAL_PRIORITIES: ReadonlySet<PersonalItemPriority> = new Set(["low", "normal", "high"]);
 
 export const MAX_MEMO_TITLE_CHARS = 200;
 export const MAX_MEMO_CONTENT_CHARS = 4000;
@@ -49,225 +28,122 @@ export const MAX_MEMO_TAG_CHARS = 40;
 export const MAX_MEMO_SCOPE_CHARS = 160;
 export const MAX_MEMO_QUERY_CHARS = 120;
 
-const ISO_WITH_TZ_RE =
-  /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?(?:Z|[+-]\d{2}:\d{2})$/;
-const MIN_SAFE_EPOCH_MS = Date.UTC(2000, 0, 1);
-const MAX_SAFE_EPOCH_MS = Date.UTC(2100, 0, 1);
-
-function normalizeTitle(raw: unknown): string {
-  if (typeof raw !== "string") {
-    throw new Error("[EMA Personal Memo] title must be a non-empty string.");
-  }
-  const trimmed = raw.trim();
-  if (!trimmed) {
-    throw new Error("[EMA Personal Memo] title must be a non-empty string.");
-  }
-  if (Array.from(trimmed).length > MAX_MEMO_TITLE_CHARS) {
-    throw new Error(
-      `[EMA Personal Memo] title exceeds ${MAX_MEMO_TITLE_CHARS} characters.`,
-    );
-  }
-  return trimmed;
+function invalid(message: string): never {
+  throw new Error(`[EMA Personal Memo] ${message}`);
 }
 
-function normalizeContent(raw: unknown): string {
-  if (raw === undefined || raw === null) return "";
-  if (typeof raw !== "string") {
-    throw new Error("[EMA Personal Memo] content must be a string.");
+function checked<T>(choices: ReadonlySet<T>, value: T, field: string): T {
+  if (!choices.has(value)) invalid(`Invalid ${field} '${String(value)}'.`);
+  return value;
+}
+
+function text(raw: unknown, field: string, max: number, required = false) {
+  const value = typeof raw === "string" ? raw.trim() : undefined;
+  if (value === undefined || (required && !value)) {
+    invalid(`${field} must be a ${required ? "non-empty " : ""}string.`);
   }
-  const trimmed = raw.trim();
-  if (Array.from(trimmed).length > MAX_MEMO_CONTENT_CHARS) {
-    throw new Error(
-      `[EMA Personal Memo] content exceeds ${MAX_MEMO_CONTENT_CHARS} characters.`,
-    );
-  }
-  return trimmed;
+  if (Array.from(value).length > max) invalid(`${field} exceeds ${max} characters.`);
+  return value;
 }
 
 function normalizeTags(raw: unknown): string[] {
-  if (raw === undefined || raw === null) return [];
-  if (!Array.isArray(raw)) {
-    throw new Error("[EMA Personal Memo] tags must be an array of strings.");
-  }
-  const seen = new Set<string>();
-  const out: string[] = [];
+  if (raw == null) return [];
+  if (!Array.isArray(raw)) invalid("tags must be an array of strings.");
+  const tags = new Set<string>();
   for (const item of raw) {
-    if (typeof item !== "string") {
-      throw new Error("[EMA Personal Memo] Each tag must be a string.");
-    }
-    const clean = item.trim().toLowerCase();
-    if (!clean) continue;
-    if (Array.from(clean).length > MAX_MEMO_TAG_CHARS) {
-      throw new Error(`[EMA Personal Memo] Tag exceeds ${MAX_MEMO_TAG_CHARS} characters.`);
-    }
-    if (!seen.has(clean)) {
-      seen.add(clean);
-      out.push(clean);
-      if (out.length > MAX_MEMO_TAGS) {
-        throw new Error(`[EMA Personal Memo] At most ${MAX_MEMO_TAGS} tags are allowed.`);
-      }
-    }
+    if (typeof item !== "string") invalid("Each tag must be a string.");
+    const tag = item.trim().toLowerCase();
+    if (Array.from(tag).length > MAX_MEMO_TAG_CHARS) invalid(`Tag exceeds ${MAX_MEMO_TAG_CHARS} characters.`);
+    if (tag) tags.add(tag);
+    if (tags.size > MAX_MEMO_TAGS) invalid(`At most ${MAX_MEMO_TAGS} tags are allowed.`);
   }
-  return out;
+  return [...tags];
 }
 
 export function normalizeMemoScope(raw: unknown, options?: { required?: boolean }): string {
-  if (raw === undefined || raw === null) {
-    if (options?.required) {
-      throw new Error("[EMA Personal Memo] Explicit non-empty scope is required.");
-    }
+  if (raw != null && typeof raw !== "string") invalid("scope must be a string.");
+  const scope = raw?.trim();
+  if (!scope) {
+    if (options?.required) invalid("Explicit non-empty scope is required.");
     return "private";
   }
-  if (typeof raw !== "string") {
-    throw new Error("[EMA Personal Memo] scope must be a string.");
-  }
-  const trimmed = raw.trim();
-  if (!trimmed) {
-    if (options?.required) {
-      throw new Error("[EMA Personal Memo] Explicit non-empty scope is required.");
-    }
-    return "private";
-  }
-  if (trimmed.length > MAX_MEMO_SCOPE_CHARS || /[\x00-\x1f\x7f]/.test(trimmed)) {
-    throw new Error("[EMA Personal Memo] Invalid scope.");
-  }
-  return trimmed;
+  if (scope.length > MAX_MEMO_SCOPE_CHARS || /[\x00-\x1f\x7f]/.test(scope)) invalid("Invalid scope.");
+  return scope;
 }
 
-function normalizeDueAtMs(raw: unknown): number | null {
-  if (raw === undefined || raw === null) return null;
-  if (
-    typeof raw !== "number" ||
-    !Number.isSafeInteger(raw) ||
-    raw < MIN_SAFE_EPOCH_MS ||
-    raw > MAX_SAFE_EPOCH_MS
-  ) {
-    throw new Error(
-      "[EMA Personal Memo] dueAtMs must be a safe integer epoch ms between 2000-01-01 and 2100-01-01 (or null).",
-    );
+function due(ms: number): number {
+  if (!Number.isSafeInteger(ms) || ms < Date.UTC(2000, 0, 1) || ms > Date.UTC(2100, 0, 1)) {
+    invalid("dueAtMs must be a safe integer epoch ms between 2000-01-01 and 2100-01-01 (or null).");
   }
-  return raw;
+  return ms;
 }
 
-function escapeLikePattern(term: string): string {
-  return term.replace(/[\\%_]/g, "\\$&");
-}
-
-/**
- * Parses explicit `--due` values:
- * - Relative offsets: `+30m`, `+2h`, `+3d`, `+1w`
- * - ISO-8601 timestamps WITH explicit timezone (`Z` or `±HH:MM`): `2026-12-08T09:00:00+08:00`
- */
+/** CLI: an explicit time zone or a relative offset such as +30m. */
 export function parseDueExpression(raw: string, nowMs: number = Date.now()): number {
-  const trimmed = raw.trim();
-  const relMatch = /^\+(\d{1,5})([mhdw])$/i.exec(trimmed);
-  if (relMatch) {
-    const amount = Number(relMatch[1]);
-    if (!Number.isInteger(amount) || amount <= 0) {
-      throw new Error("[EMA Personal Memo] Relative due offset must be a positive integer.");
-    }
-    const unit = relMatch[2].toLowerCase();
-    const mult =
-      unit === "m"
-        ? 60_000
-        : unit === "h"
-          ? 3_600_000
-          : unit === "d"
-            ? 86_400_000
-            : 7 * 86_400_000;
-    const target = nowMs + amount * mult;
-    return normalizeDueAtMs(target)!;
+  const value = raw.trim();
+  const relative = /^\+(\d{1,5})([mhdw])$/i.exec(value);
+  if (relative) {
+    const minutes: Record<string, number> = { m: 1, h: 60, d: 1440, w: 10080 };
+    const amount = Number(relative[1]);
+    if (!amount) invalid("Relative due offset must be a positive integer.");
+    return due(nowMs + amount * minutes[relative[2].toLowerCase()] * 60_000);
   }
-  if (!ISO_WITH_TZ_RE.test(trimmed)) {
-    throw new Error(
-      `[EMA Personal Memo] Invalid due expression '${trimmed}'. Use ISO-8601 with explicit timezone (e.g. 2026-12-08T09:00:00+08:00 or ...Z) or +30m/+2h/+3d/+1w.`,
-    );
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?(?:Z|[+-]\d{2}:\d{2})$/.test(value)) {
+    invalid(`Invalid due expression '${value}'. Use ISO-8601 with explicit timezone (e.g. 2026-12-08T09:00:00+08:00 or ...Z) or +30m/+2h/+3d/+1w.`);
   }
-  const parsed = Date.parse(trimmed);
-  if (!Number.isFinite(parsed)) {
-    throw new Error(`[EMA Personal Memo] Invalid ISO-8601 due timestamp '${trimmed}'.`);
-  }
-  return normalizeDueAtMs(parsed)!;
+  const parsed = Date.parse(value);
+  if (!Number.isFinite(parsed)) invalid(`Invalid ISO-8601 due timestamp '${value}'.`);
+  return due(parsed);
 }
 
-/**
- * Ensures the SQLite database file is created/maintained strictly as a non-symlink `0600` file
- * inside a non-symlink parent directory before opening with SQLite.
- */
-function ensurePrivateSqlitePath(dbPath: string): void {
-  if (dbPath === ":memory:") return;
-  const resolved = path.resolve(dbPath);
-  const parentDir = path.dirname(resolved);
-  fs.mkdirSync(parentDir, { recursive: true, mode: 0o700 });
-  const parentStat = fs.lstatSync(parentDir);
-  if (parentStat.isSymbolicLink() || !parentStat.isDirectory()) {
-    throw new Error("[EMA Personal Memo] Refusing symlink or non-directory parent for private DB.");
+// The caller supplies values only. Keep the writable column names here.
+function fields(input: UpdatePersonalMemoInput, creating = false) {
+  const values: Record<string, string | number | null> = {};
+  if (creating || input.title !== undefined) {
+    values.title = text(input.title, "title", MAX_MEMO_TITLE_CHARS, true);
   }
-  if (fs.existsSync(resolved)) {
-    const st = fs.lstatSync(resolved);
-    if (st.isSymbolicLink() || !st.isFile()) {
-      throw new Error("[EMA Personal Memo] Refusing symlink or non-regular file for private DB.");
-    }
-    if (process.platform !== "win32") {
-      fs.chmodSync(resolved, 0o600);
-    }
-  } else {
+  if (input.content !== undefined) {
+    values.content = text(input.content ?? "", "content", MAX_MEMO_CONTENT_CHARS);
+  }
+  if (input.tags !== undefined) values.tags_json = JSON.stringify(normalizeTags(input.tags));
+  const priority = creating ? input.priority ?? "normal" : input.priority;
+  if (priority !== undefined) values.priority = checked(VALID_PERSONAL_PRIORITIES, priority, "priority");
+  if (input.dueAtMs !== undefined) values.due_at_ms = input.dueAtMs === null ? null : due(input.dueAtMs);
+  return values;
+}
+
+// Reject links before SQLite opens the path. A competing creator must pass the same check.
+function prepareFile(file: string) {
+  const parent = path.dirname(file);
+  fs.mkdirSync(parent, { recursive: true, mode: 0o700 });
+  if (!fs.lstatSync(parent).isDirectory()) {
+    invalid("Refusing symlink or non-directory parent for private DB.");
+  }
+  let stat = fs.lstatSync(file, { throwIfNoEntry: false });
+  if (!stat) {
     try {
-      const fd = fs.openSync(
-        resolved,
-        fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_RDWR,
-        0o600,
-      );
+      const fd = fs.openSync(file, "wx+", 0o600);
       try {
-        if (process.platform !== "win32") {
-          fs.fchmodSync(fd, 0o600);
-        }
+        if (process.platform !== "win32") fs.fchmodSync(fd, 0o600);
       } finally {
         fs.closeSync(fd);
       }
-    } catch (err: any) {
-      if (err?.code !== "EEXIST") throw err;
-      const st = fs.lstatSync(resolved);
-      if (st.isSymbolicLink() || !st.isFile()) {
-        throw new Error("[EMA Personal Memo] Refusing symlink or non-regular file for private DB.");
-      }
-      if (process.platform !== "win32") {
-        fs.chmodSync(resolved, 0o600);
-      }
+      return;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+      stat = fs.lstatSync(file);
     }
   }
-}
-
-function tightenSqliteSidecarPermissions(dbPath: string): void {
-  if (dbPath === ":memory:" || process.platform === "win32") return;
-  const resolved = path.resolve(dbPath);
-  for (const suffix of ["", "-wal", "-shm"]) {
-    const p = `${resolved}${suffix}`;
-    try {
-      if (fs.existsSync(p)) {
-        const st = fs.lstatSync(p);
-        if (st.isFile() && !st.isSymbolicLink()) {
-          fs.chmodSync(p, 0o600);
-        }
-      }
-    } catch {
-      // Ignore transient sidecar races
-    }
-  }
+  if (!stat.isFile()) invalid("Refusing symlink or non-regular file for private DB.");
+  if (process.platform !== "win32") fs.chmodSync(file, 0o600);
 }
 
 function rowToItem(row: Record<string, unknown>): PersonalMemoItem {
   let tags: string[] = [];
-  if (typeof row.tags_json === "string") {
-    try {
-      const parsed = JSON.parse(row.tags_json);
-      if (Array.isArray(parsed)) {
-        tags = parsed.filter((t): t is string => typeof t === "string");
-      }
-    } catch {
-      tags = [];
-    }
-  }
+  try {
+    const raw = typeof row.tags_json === "string" ? JSON.parse(row.tags_json) : [];
+    if (Array.isArray(raw)) tags = raw.filter(tag => typeof tag === "string");
+  } catch { /* Keep the entry readable if older tags are malformed. */ }
   return {
     id: String(row.id),
     kind: String(row.kind) as PersonalItemKind,
@@ -284,102 +160,136 @@ function rowToItem(row: Record<string, unknown>): PersonalMemoItem {
   };
 }
 
-function buildListWhereClause(query: ListPersonalMemosQuery): {
-  whereSql: string;
-  params: Array<string | number>;
-} {
+function list(db: DatabaseSync, query: ListPersonalMemosQuery) {
   const where: string[] = [];
-  const params: Array<string | number> = [];
-
-  if (query.kind !== undefined) {
-    if (!VALID_PERSONAL_KINDS.has(query.kind)) {
-      throw new Error(`[EMA Personal Memo] Invalid kind filter '${String(query.kind)}'.`);
-    }
+  const args: string[] = [];
+  const { kind, status, scope } = query;
+  if (kind !== undefined) {
     where.push("kind = ?");
-    params.push(query.kind);
+    args.push(checked(VALID_PERSONAL_KINDS, kind, "kind filter"));
   }
-
-  if (query.status && query.status !== "all") {
-    if (!VALID_PERSONAL_STATUSES.has(query.status)) {
-      throw new Error(`[EMA Personal Memo] Invalid status filter '${String(query.status)}'.`);
-    }
+  if (status && status !== "all") {
     where.push("status = ?");
-    params.push(query.status);
-  } else if (!query.includeArchived && query.status !== "all") {
+    args.push(checked(VALID_PERSONAL_STATUSES, status, "status filter"));
+  } else if (!query.includeArchived && status !== "all") {
     where.push("status != 'archived'");
   }
-
-  if (query.scope !== undefined && query.scope.trim()) {
+  if (scope !== undefined && scope.trim()) {
     where.push("scope = ?");
-    params.push(normalizeMemoScope(query.scope, { required: true }));
+    args.push(normalizeMemoScope(scope));
   }
-
-  if (query.tag && query.tag.trim()) {
-    const cleanTag = query.tag.trim().toLowerCase();
-    if (Array.from(cleanTag).length > MAX_MEMO_TAG_CHARS) {
-      throw new Error(`[EMA Personal Memo] Tag filter exceeds ${MAX_MEMO_TAG_CHARS} chars.`);
+  const tag = query.tag?.trim().toLowerCase();
+  const term = query.query?.trim();
+  // Test decoded tags, not JSON syntax. A comma or quote can be part of a tag.
+  const tagMatch = (condition: string) =>
+    `(json_valid(tags_json) AND EXISTS (SELECT 1 FROM json_each(tags_json) WHERE value ${condition}))`;
+  if (tag) {
+    if (Array.from(tag).length > MAX_MEMO_TAG_CHARS) {
+      invalid(`Tag filter exceeds ${MAX_MEMO_TAG_CHARS} chars.`);
     }
-    // Exact decoded JSON array element equality via SQLite json_each (immune to quotes/commas).
-    where.push(
-      "(json_valid(personal_memos.tags_json) AND EXISTS (SELECT 1 FROM json_each(personal_memos.tags_json) WHERE value = ?))",
-    );
-    params.push(cleanTag);
+    where.push(tagMatch("= ?"));
+    args.push(tag);
   }
-
-  if (query.query && query.query.trim()) {
-    const cleanQ = query.query.trim();
-    if (Array.from(cleanQ).length > MAX_MEMO_QUERY_CHARS) {
-      throw new Error(`[EMA Personal Memo] Search query exceeds ${MAX_MEMO_QUERY_CHARS} chars.`);
+  if (term) {
+    if (Array.from(term).length > MAX_MEMO_QUERY_CHARS) {
+      invalid(`Search query exceeds ${MAX_MEMO_QUERY_CHARS} chars.`);
     }
-    const escaped = `%${escapeLikePattern(cleanQ)}%`;
-    where.push(
-      "(title LIKE ? ESCAPE '\\' OR content LIKE ? ESCAPE '\\' OR (json_valid(personal_memos.tags_json) AND EXISTS (SELECT 1 FROM json_each(personal_memos.tags_json) WHERE value LIKE ? ESCAPE '\\')))",
-    );
-    params.push(escaped, escaped, escaped);
+    const like = "LIKE ? ESCAPE '\\'";
+    const pattern = "%" + term.replace(/[\\%_]/g, "\\$&") + "%";
+    where.push(`(title ${like} OR content ${like} OR ${tagMatch(like)})`);
+    args.push(pattern, pattern, pattern);
   }
+  const limit = Math.max(1, Math.min(Math.floor(query.limit ?? 50), 200));
+  const rows = db.prepare(`
+    SELECT * FROM personal_memos
+    ${where.length ? "WHERE " + where.join(" AND ") : ""}
+    ORDER BY
+      CASE status WHEN 'open' THEN 0 WHEN 'done' THEN 1 ELSE 2 END,
+      CASE priority WHEN 'high' THEN 0 WHEN 'normal' THEN 1 ELSE 2 END,
+      due_at_ms IS NULL, due_at_ms, updated_at_ms DESC
+    LIMIT ?`).all(...args, limit);
+  return rows.map(rowToItem);
+}
 
-  return {
-    whereSql: where.length > 0 ? `WHERE ${where.join(" AND ")}` : "",
-    params,
+// Only the scope filter applies to totals, not the current page, query or tag.
+function summary(db: DatabaseSync, now: number, scope?: string): PersonalMemoSummary {
+  const scoped = scope?.trim() ? [normalizeMemoScope(scope)] : [];
+  const row = db.prepare(`
+    SELECT count(*) FILTER (WHERE kind = 'todo' AND status = 'open') AS openTodos,
+           count(*) FILTER (WHERE kind = 'todo' AND status = 'done') AS doneTodos,
+           count(*) FILTER (WHERE kind = 'memo' AND status != 'archived') AS memos,
+           count(*) FILTER (WHERE kind = 'bookmark' AND status != 'archived') AS bookmarks,
+           count(*) FILTER (WHERE kind = 'todo' AND status = 'open' AND due_at_ms <= ?) AS overdueTodos
+    FROM personal_memos
+    ${scoped.length ? "WHERE scope = ?" : ""}
+  `).get(now, ...scoped) as Record<string, number>;
+  const { openTodos, doneTodos, memos, bookmarks, overdueTodos } = row;
+  const total = openTodos + doneTodos + memos + bookmarks;
+  return { total, openTodos, doneTodos, memos, bookmarks, overdueTodos };
+}
+
+function transaction<T>(db: DatabaseSync, read: () => T): T {
+  db.exec("BEGIN");
+  try {
+    const result = read();
+    db.exec("COMMIT");
+    return result;
+  } catch (error) {
+    try {
+      db.exec("ROLLBACK");
+    } catch { /* Keep the original read error if SQLite already rolled back. */ }
+    throw error;
+  }
+}
+
+function snapshot(db: DatabaseSync, query: ListPersonalMemosQuery, now: number) {
+  return { items: list(db, query), summary: summary(db, now, query.scope) };
+}
+
+/** Read only: missing stores and databases without the memo table stay untouched. */
+function cold<T>(dbPath: string, read: (db: DatabaseSync) => T) {
+  const file = path.resolve(dbPath);
+  const stat = fs.lstatSync(file, { throwIfNoEntry: false });
+  if (!stat) return;
+  if (!stat.isFile()) invalid("Refusing symlink or non-regular file for snapshot read.");
+  const db = new DatabaseSync(file, { readOnly: true });
+  try {
+    return transaction(db, () => {
+      const table = db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='personal_memos'").get();
+      return table ? read(db) : undefined;
+    });
+  } finally {
+    db.close();
+  }
+}
+
+export function readPersonalMemoSnapshot(
+  dbPath: string,
+  query: ListPersonalMemosQuery = {},
+  nowMs = Date.now(),
+): ReturnType<typeof snapshot> {
+  return cold(dbPath, db => snapshot(db, query, nowMs)) ?? {
+    items: [], summary: { total: 0, openTodos: 0, doneTodos: 0, memos: 0, bookmarks: 0, overdueTodos: 0 },
   };
 }
 
-function querySummarySql(
-  db: DatabaseSync,
-  nowMs: number,
-  scope?: string,
-): PersonalMemoSummary {
-  const scoped = scope && scope.trim() ? normalizeMemoScope(scope, { required: true }) : undefined;
-  const row = db
-    .prepare(
-      `SELECT
-         COALESCE(SUM(CASE WHEN kind = 'todo' AND status = 'open' THEN 1 ELSE 0 END), 0) AS open_todos,
-         COALESCE(SUM(CASE WHEN kind = 'todo' AND status = 'done' THEN 1 ELSE 0 END), 0) AS done_todos,
-         COALESCE(SUM(CASE WHEN kind = 'memo' AND status != 'archived' THEN 1 ELSE 0 END), 0) AS memos,
-         COALESCE(SUM(CASE WHEN kind = 'bookmark' AND status != 'archived' THEN 1 ELSE 0 END), 0) AS bookmarks,
-         COALESCE(SUM(CASE WHEN kind = 'todo' AND status = 'open' AND due_at_ms IS NOT NULL AND due_at_ms <= ? THEN 1 ELSE 0 END), 0) AS overdue_todos
-       FROM personal_memos
-       ${scoped ? "WHERE scope = ?" : ""}`,
-    )
-    .get(...(scoped ? [nowMs, scoped] : [nowMs])) as Record<string, unknown> | undefined;
-
-  const openTodos = Number(row?.open_todos ?? 0);
-  const doneTodos = Number(row?.done_todos ?? 0);
-  const memos = Number(row?.memos ?? 0);
-  const bookmarks = Number(row?.bookmarks ?? 0);
-  const overdueTodos = Number(row?.overdue_todos ?? 0);
-  return {
-    total: openTodos + doneTodos + memos + bookmarks,
-    openTodos,
-    doneTodos,
-    memos,
-    bookmarks,
-    overdueTodos,
-  };
+/** One scoped view, two independent limits. Do not backfill excluded keepsakes. */
+export function readOpeningMemos(dbPath: string, scope: string, native: boolean): {
+  keepsakes: PersonalMemoItem[];
+  pursuits?: PersonalMemoItem[];
+} {
+  const target = normalizeMemoScope(scope, { required: true });
+  return cold(dbPath, db => {
+    const query = { scope: target, kind: "memo", status: "open" } as const;
+    const keepsakes = list(db, { ...query, tag: "keepsake", limit: 3 });
+    if (!native) return { keepsakes };
+    const pursuits = list(db, { ...query, tag: "pursuit", limit: 2 });
+    return { keepsakes: keepsakes.filter(item => !item.tags.includes("pursuit")), pursuits };
+  }) ?? (native ? { keepsakes: [], pursuits: [] } : { keepsakes: [] });
 }
 
 export class EmaPersonalMemoStore {
-  public readonly dbPath: string;
+  readonly dbPath: string;
   private readonly db: DatabaseSync;
   private readonly now: () => number;
   private closed = false;
@@ -387,20 +297,23 @@ export class EmaPersonalMemoStore {
   constructor(dbPath: string, options?: { now?: () => number }) {
     this.dbPath = dbPath;
     this.now = options?.now ?? (() => Date.now());
-    ensurePrivateSqlitePath(dbPath);
+    const disk = dbPath !== ":memory:";
+    if (disk) prepareFile(path.resolve(dbPath));
     this.db = new DatabaseSync(dbPath);
     try {
-      if (dbPath !== ":memory:") {
-        this.db.exec("PRAGMA journal_mode = WAL;");
-      }
-      this.db.exec("PRAGMA busy_timeout = 5000;");
+      if (disk) this.db.exec("PRAGMA journal_mode = WAL");
+      this.db.exec("PRAGMA busy_timeout = 5000");
       this.initSchema();
-      tightenSqliteSidecarPermissions(dbPath);
-    } catch (err) {
-      try {
-        this.db.close();
-      } catch {}
-      throw err;
+      if (disk && process.platform !== "win32") {
+        for (const file of [dbPath + "-wal", dbPath + "-shm"]) {
+          try {
+            if (fs.lstatSync(file, { throwIfNoEntry: false })?.isFile()) fs.chmodSync(file, 0o600);
+          } catch { /* SQLite can remove a sidecar when another writer closes. */ }
+        }
+      }
+    } catch (error) {
+      this.db.close();
+      throw error;
     }
   }
 
@@ -428,129 +341,49 @@ export class EmaPersonalMemoStore {
   }
 
   addItem(input: AddPersonalMemoInput): PersonalMemoItem {
-    const kind: PersonalItemKind = input.kind ?? "todo";
-    if (!VALID_PERSONAL_KINDS.has(kind)) {
-      throw new Error(`[EMA Personal Memo] Invalid kind '${String(kind)}'.`);
-    }
-    const priority: PersonalItemPriority = input.priority ?? "normal";
-    if (!VALID_PERSONAL_PRIORITIES.has(priority)) {
-      throw new Error(`[EMA Personal Memo] Invalid priority '${String(priority)}'.`);
-    }
-    const title = normalizeTitle(input.title);
-    const content = normalizeContent(input.content);
-    const tags = normalizeTags(input.tags);
-    const dueAtMs = normalizeDueAtMs(input.dueAtMs);
+    const kind = checked(VALID_PERSONAL_KINDS, input.kind ?? "todo", "kind");
+    const values = fields(input, true);
     const scope = normalizeMemoScope(input.scope);
-    const nowMs = this.now();
+    const now = this.now();
     const id = `memo_${crypto.randomBytes(6).toString("hex")}`;
-
-    this.db
-      .prepare(
-        `INSERT INTO personal_memos
-           (id, kind, title, content, tags_json, status, priority, due_at_ms, scope, created_at_ms, updated_at_ms, completed_at_ms)
-         VALUES (?, ?, ?, ?, ?, 'open', ?, ?, ?, ?, ?, NULL)`,
-      )
-      .run(id, kind, title, content, JSON.stringify(tags), priority, dueAtMs, scope, nowMs, nowMs);
-
-    return this.getItem(id, scope)!;
+    const columns = Object.keys(values);
+    const row = this.db.prepare(`INSERT INTO personal_memos
+      (id, kind, scope, created_at_ms, updated_at_ms, ${columns.join(", ")})
+      VALUES (?, ?, ?, ?, ?, ${columns.map(() => "?").join(", ")}) RETURNING *`)
+      .get(id, kind, scope, now, now, ...Object.values(values));
+    return rowToItem(row!);
   }
 
   getItem(id: string, scope?: string): PersonalMemoItem | null {
-    const trimmed = id.trim();
-    if (!trimmed) return null;
-    if (scope !== undefined) {
-      const safeScope = normalizeMemoScope(scope, { required: true });
-      const row = this.db
-        .prepare(`SELECT * FROM personal_memos WHERE id = ? AND scope = ?`)
-        .get(trimmed, safeScope) as Record<string, unknown> | undefined;
-      return row ? rowToItem(row) : null;
-    }
-    const row = this.db
-      .prepare(`SELECT * FROM personal_memos WHERE id = ?`)
-      .get(trimmed) as Record<string, unknown> | undefined;
+    if (!id.trim()) return null;
+    const guard = scope === undefined ? [] : [normalizeMemoScope(scope, { required: true })];
+    const sql = "SELECT * FROM personal_memos WHERE id = ?" + (guard.length ? " AND scope = ?" : "");
+    const row = this.db.prepare(sql).get(id.trim(), ...guard);
     return row ? rowToItem(row) : null;
   }
 
   listItems(query: ListPersonalMemosQuery = {}): PersonalMemoItem[] {
-    const { whereSql, params } = buildListWhereClause(query);
-    const limit = Math.max(1, Math.min(Math.floor(query.limit ?? 50), 200));
-    const sql = `
-      SELECT * FROM personal_memos
-      ${whereSql}
-      ORDER BY
-        CASE status WHEN 'open' THEN 0 WHEN 'done' THEN 1 ELSE 2 END ASC,
-        CASE priority WHEN 'high' THEN 0 WHEN 'normal' THEN 1 ELSE 2 END ASC,
-        CASE WHEN due_at_ms IS NULL THEN 1 ELSE 0 END ASC,
-        due_at_ms ASC,
-        updated_at_ms DESC
-      LIMIT ?
-    `;
-    const rows = this.db.prepare(sql).all(...params, limit) as Array<Record<string, unknown>>;
-    return rows.map(rowToItem);
+    return list(this.db, query);
   }
 
-  /**
-   * Single-statement partial scoped UPDATE (prevents read-modify-write clobbering across connections,
-   * enforces `WHERE id = ? AND scope = ?` at SQL level so cross-scope targets return `null` -> 404).
-   */
+  // Only update supplied fields. An out-of-scope ID behaves just like a missing one.
   updateItem(id: string, patch: UpdatePersonalMemoInput, scopeGuard: string): PersonalMemoItem | null {
-    const trimmed = id.trim();
-    if (!trimmed) return null;
-    const safeScope = normalizeMemoScope(scopeGuard, { required: true });
-
-    const sets: string[] = [];
-    const params: Array<string | number | null> = [];
-    const nowMs = this.now();
-
-    if (patch.title !== undefined) {
-      sets.push("title = ?");
-      params.push(normalizeTitle(patch.title));
+    if (!id.trim()) return null;
+    const scope = normalizeMemoScope(scopeGuard, { required: true });
+    const now = this.now();
+    const values = fields(patch);
+    values.updated_at_ms = now;
+    if (patch.status !== undefined) values.status = checked(VALID_PERSONAL_STATUSES, patch.status, "status");
+    const sets = Object.keys(values).map(column => column + " = ?");
+    const args = Object.values(values);
+    if (patch.status === "done") {
+      sets.push("completed_at_ms = coalesce(completed_at_ms, ?)");
+      args.push(now);
+    } else if (patch.status === "open") {
+      sets.push("completed_at_ms = NULL");
     }
-    if (patch.content !== undefined) {
-      sets.push("content = ?");
-      params.push(normalizeContent(patch.content));
-    }
-    if (patch.tags !== undefined) {
-      sets.push("tags_json = ?");
-      params.push(JSON.stringify(normalizeTags(patch.tags)));
-    }
-    if (patch.priority !== undefined) {
-      if (!VALID_PERSONAL_PRIORITIES.has(patch.priority)) {
-        throw new Error(`[EMA Personal Memo] Invalid priority '${String(patch.priority)}'.`);
-      }
-      sets.push("priority = ?");
-      params.push(patch.priority);
-    }
-    if (patch.dueAtMs !== undefined) {
-      sets.push("due_at_ms = ?");
-      params.push(normalizeDueAtMs(patch.dueAtMs));
-    }
-    if (patch.status !== undefined) {
-      if (!VALID_PERSONAL_STATUSES.has(patch.status)) {
-        throw new Error(`[EMA Personal Memo] Invalid status '${String(patch.status)}'.`);
-      }
-      sets.push("status = ?");
-      params.push(patch.status);
-      if (patch.status === "done") {
-        sets.push("completed_at_ms = COALESCE(completed_at_ms, ?)");
-        params.push(nowMs);
-      } else if (patch.status === "open") {
-        sets.push("completed_at_ms = NULL");
-      }
-    }
-
-    sets.push("updated_at_ms = ?");
-    params.push(nowMs);
-
-    const row = this.db
-      .prepare(
-        `UPDATE personal_memos
-         SET ${sets.join(", ")}
-         WHERE id = ? AND scope = ?
-         RETURNING *`,
-      )
-      .get(...params, trimmed, safeScope) as Record<string, unknown> | undefined;
-
+    const row = this.db.prepare(`UPDATE personal_memos SET ${sets.join(", ")}
+      WHERE id = ? AND scope = ? RETURNING *`).get(...args, id.trim(), scope);
     return row ? rowToItem(row) : null;
   }
 
@@ -567,124 +400,23 @@ export class EmaPersonalMemoStore {
   }
 
   deleteItem(id: string, scopeGuard: string): boolean {
-    const trimmed = id.trim();
-    if (!trimmed) return false;
-    const safeScope = normalizeMemoScope(scopeGuard, { required: true });
-    const info = this.db
-      .prepare(`DELETE FROM personal_memos WHERE id = ? AND scope = ?`)
-      .run(trimmed, safeScope);
-    return Number(info.changes) > 0;
+    if (!id.trim()) return false;
+    const scope = normalizeMemoScope(scopeGuard, { required: true });
+    const result = this.db.prepare("DELETE FROM personal_memos WHERE id = ? AND scope = ?").run(id.trim(), scope);
+    return result.changes > 0;
   }
 
   getSummary(options?: { scope?: string; nowMs?: number }): PersonalMemoSummary {
-    return querySummarySql(this.db, options?.nowMs ?? this.now(), options?.scope);
+    return summary(this.db, options?.nowMs ?? this.now(), options?.scope);
   }
 
-  /**
-   * Consistent single-transaction read of both filtered items and scope summary on this connection.
-   */
-  readConsistentSnapshot(
-    query: ListPersonalMemosQuery = {},
-    nowMs: number = this.now(),
-  ): { items: PersonalMemoItem[]; summary: PersonalMemoSummary } {
-    this.db.exec("BEGIN");
-    try {
-      const items = this.listItems(query);
-      const summary = querySummarySql(this.db, nowMs, query.scope);
-      this.db.exec("COMMIT");
-      return { items, summary };
-    } catch (err) {
-      try {
-        this.db.exec("ROLLBACK");
-      } catch {
-        // Ignore rollback error
-      }
-      throw err;
-    }
+  readConsistentSnapshot(query: ListPersonalMemosQuery = {}, nowMs = this.now()) {
+    return transaction(this.db, () => snapshot(this.db, query, nowMs));
   }
 
   dispose(): void {
     if (this.closed) return;
     this.closed = true;
     this.db.close();
-  }
-}
-
-/**
- * Cold read-only snapshot of a persona's `personal-memo.sqlite` inside a single read transaction.
- * Does not modify logical data or create missing DB files.
- */
-export function readPersonalMemoSnapshot(
-  dbPath: string,
-  query: ListPersonalMemosQuery = {},
-  nowMs: number = Date.now(),
-): { items: PersonalMemoItem[]; summary: PersonalMemoSummary } {
-  const emptySummary: PersonalMemoSummary = {
-    total: 0,
-    openTodos: 0,
-    doneTodos: 0,
-    memos: 0,
-    bookmarks: 0,
-    overdueTodos: 0,
-  };
-  const resolved = path.resolve(dbPath);
-  if (!fs.existsSync(resolved)) {
-    return { items: [], summary: emptySummary };
-  }
-  const st = fs.lstatSync(resolved);
-  if (st.isSymbolicLink() || !st.isFile()) {
-    throw new Error("[EMA Personal Memo] Refusing symlink or non-regular file for snapshot read.");
-  }
-  let db: DatabaseSync | null = null;
-  try {
-    db = new DatabaseSync(resolved, { readOnly: true });
-    db.exec("BEGIN");
-    try {
-      const tableRow = db
-        .prepare(`SELECT name FROM sqlite_master WHERE type='table' AND name='personal_memos'`)
-        .get() as { name?: string } | undefined;
-      if (!tableRow?.name) {
-        db.exec("COMMIT");
-        return { items: [], summary: emptySummary };
-      }
-
-      const { whereSql, params } = buildListWhereClause(query);
-      const limit = Math.max(1, Math.min(Math.floor(query.limit ?? 50), 200));
-      const itemRows = db
-        .prepare(
-          `SELECT * FROM personal_memos
-           ${whereSql}
-           ORDER BY
-             CASE status WHEN 'open' THEN 0 WHEN 'done' THEN 1 ELSE 2 END ASC,
-             CASE priority WHEN 'high' THEN 0 WHEN 'normal' THEN 1 ELSE 2 END ASC,
-             CASE WHEN due_at_ms IS NULL THEN 1 ELSE 0 END ASC,
-             due_at_ms ASC,
-             updated_at_ms DESC
-           LIMIT ?`,
-        )
-        .all(...params, limit) as Array<Record<string, unknown>>;
-
-      const summary = querySummarySql(db, nowMs, query.scope);
-      db.exec("COMMIT");
-      return {
-        items: itemRows.map(rowToItem),
-        summary,
-      };
-    } catch (err) {
-      try {
-        db.exec("ROLLBACK");
-      } catch {
-        // Ignore rollback error
-      }
-      throw err;
-    }
-  } finally {
-    if (db) {
-      try {
-        db.close();
-      } catch {
-        // Ignore close error
-      }
-    }
   }
 }

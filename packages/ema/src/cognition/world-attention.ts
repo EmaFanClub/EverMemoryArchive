@@ -1,136 +1,176 @@
-/** Choose whether a *visible fact* merits an opportunity, never the actor's response.
- * Scoped opaque identities and references only; no text, scene names or model calls.
- * The caller owns receipts, witness checks, revocation, budgets and scheduling.
- * Times in this API are Unix seconds. Never take evidence from a viewer packet.
- */
-export type AttentionBasis = "delivery" | "concern" | "experience";
-export interface AttentionEvidence {
-  kind: AttentionBasis;
-  actor: string;
-  world: string;
-  target: string;
-  key: string;
-  since: number;
-  until: number;
-  /** Exact one-use handoff, not the type of object. */
-  instance?: string;
+/** Evidence is scoped to one actor and world. Opaque keys never authorize actions. */
+type Scope = { actor:string; world:string };
+type Target = { target:string; instance?:string };
+const bases = ["delivery","concern","experience"] as const;
+export type AttentionBasis = typeof bases[number];
+export interface AttentionLink {target:string; kind:AttentionBasis; key:string}
+// Only a witnessed handoff has no intrinsic deadline. If a source supplies
+// an expiry (including for a delivery), that source owns the entire window.
+export type AttentionEvidence = Scope & AttentionLink & {since:number} & (
+  {kind:"delivery"; instance:string; until?:number} |
+  {kind:"concern" | "experience"; instance?:string; until:number}
+);
+export interface AttentionSample extends Scope {
+  now:number;
+  observed:Target[];
+  changes:number;
+  evidence:AttentionEvidence[];
+  spent:string[];
 }
-export interface AttentionSample {
-  actor: string;
-  world: string;
-  now: number;
-  observed: { target: string; instance?: string }[];
-  /** Number of distinct, committed, non-reverted writes. */
-  changes: number;
-  evidence: AttentionEvidence[];
-  spent: string[];
-}
-export interface AttentionLink {target: string; kind: AttentionBasis; key: string}
 export interface AttentionOpportunity {
-  kind: "related" | "group" | "none";
-  links: AttentionLink[];
+  kind:"related" | "group" | "none";
+  links:AttentionLink[];
 }
 
-const id = (v:unknown):v is string => typeof v==="string" && v.length>0 && v.length<=128;
-const spans = {delivery:7200, concern:86400, experience:21600} as const;
+const id = (v:unknown) => typeof v==="string" && v.length>0 && v.length<=128;
+const maxFields = 16, maxSteps = 15;
 
-export function evaluateWorldAttention(s: AttentionSample): AttentionOpportunity {
-  const none:AttentionOpportunity = {kind:"none",links:[]};
+// Return the exact observations matched, not just their shared fixture name.
+function select(s:AttentionSample) {
+  const links:AttentionEvidence[]=[], via=new Map<Target,AttentionBasis[]>();
   if (!s || !id(s.actor) || !id(s.world) || !Number.isFinite(s.now) ||
       !Number.isSafeInteger(s.changes) || s.changes<1 ||
-      !Array.isArray(s.observed) || !s.observed.length || s.observed.length>16 ||
-      !Array.isArray(s.evidence) || !Array.isArray(s.spent)) return none;
-  const links:AttentionLink[]=[];
+      !Array.isArray(s.observed) || !s.observed.length || s.observed.length>maxFields ||
+      !Array.isArray(s.evidence) || !Array.isArray(s.spent)) return {kind:"none" as const,links,via};
   for (const e of s.evidence.slice(0,32)) {
     if (!e || e.actor!==s.actor || e.world!==s.world || !id(e.target) || !id(e.key) ||
-        !Object.hasOwn(spans,e.kind) || !Number.isFinite(e.since) || !Number.isFinite(e.until) ||
-        e.since>s.now || s.now>=Math.min(e.until,e.since+spans[e.kind]) || s.spent.includes(e.key)) continue;
+        !bases.includes(e.kind) || !Number.isFinite(e.since) ||
+        e.since>s.now || s.spent.includes(e.key) || links.some(v=>v.key===e.key)) continue;
     if (e.kind==="delivery" && !id(e.instance)) continue;
-    if (!s.observed.some(o=>o?.target===e.target && (e.instance===undefined || o.instance===e.instance))) continue;
-    if (!links.some(v=>v.key===e.key)) links.push({target:e.target,kind:e.kind,key:e.key});
+    if (e.until===undefined ? e.kind!=="delivery" : !Number.isFinite(e.until) || s.now>=e.until) continue;
+    const hits=s.observed.filter(o=>o?.target===e.target && (e.instance===undefined || e.instance===o.instance));
+    if (!hits.length) continue;
+    links.push(e);
+    for (const o of hits) {
+      const kinds=via.get(o)??[];
+      if (!kinds.includes(e.kind)) kinds.push(e.kind);
+      via.set(o,kinds);
+    }
   }
-  // Overlapping reasons share one opportunity, never one call per reason.
-  return {kind:links.length?"related":s.changes>=2?"group":"none",links};
+  const kind:AttentionOpportunity["kind"]=links.length ? "related" : s.changes>=2 ? "group" : "none";
+  return {kind,links,via};
 }
 
-/** A short view of *observed* changes, not a transcript, model or durable queue.
- * One instance per actor and visible scene. A revision may touch several fields.
- * A visibility break or a replaced object must not inherit an old association. */
+export function evaluateWorldAttention(s:AttentionSample):AttentionOpportunity {
+  const {kind,links}=select(s);
+  return {kind,links:links.map(({target,kind,key})=>({target,kind,key}))};
+}
+
 export interface VisibleChange {
-  fixture: string; field: string; before: number; after: number;
-  consumable?: boolean;
-  delivery?: {instance: string; since: number} | null;
+  fixture:string; field:string; before:number; after:number;
+  consumable?:boolean;
+  delivery?:{instance:string; since:number} | null;
 }
-type Revision = number | symbol;
-type Write = VisibleChange & { at: number; serial: Revision };
+type Step = { serial:number | symbol; after:number };
+type Track = {
+  object:string;
+  field:string;
+  before:number;
+  steps:Step[];
+  closed?:boolean;
+  consumed?:Step;
+  delivery?:NonNullable<VisibleChange["delivery"]>;
+};
 
+// One continuous shared view. A withdrawal discards even a batch already
+// offered to attention; it cannot be acknowledged against the next visit.
 export class Perception {
-  private readonly facts = new Map<string,Write[]>();
+  private tracks:Track[] = [];
+  private skipped?:Step;
 
-  clear() {
-    this.facts.clear();
-  }
+  clear() { this.tracks=[]; this.skipped=undefined; }
 
-  // A write can expire or be consumed independently of later writes, even
-  // on the same field. Keep only the bounded, continuous, unobserved suffix.
-  private keep(key:string, writes:Write[]) {
-    const last = writes.at(-1);
-    if (!last || writes[0].before === last.after &&
-        !(last.consumable && writes.some(w=>w.before > last.after))) this.facts.delete(key);
-    else this.facts.set(key,writes);
-  }
-
-  private expire(now:number) {
-    for (const [key,writes] of this.facts) {
-      if (now < writes.at(-1)!.at || now >= writes[0].at+45)
-        this.keep(key,writes.filter(w=>now >= w.at && now < w.at+45));
-    }
-  }
-
-  add(delta:VisibleChange, now:number, serial:Revision = Symbol()) {
-    this.expire(now);
-    const {fixture,field,before,after} = delta;
-    if (before === after) return false;
-    const key = fixture + ":" + field;
-    const prior = this.facts.get(key) ?? [];
-    const writes = prior.at(-1)?.after === before ? prior.slice(-14) : [];
-    writes.push({...delta,at:now,serial});
-    this.facts.delete(key);
-    this.keep(key,writes);
-    if (this.facts.size > 4) this.facts.delete(this.facts.keys().next().value!);
-    return true;
-  }
-
-  sample(now:number, scope:{actor:string; world:string}, evidence:AttentionEvidence[], spent:string[]) {
-    this.expire(now);
-    const rows = [], observed = [], revisions = new Set<Revision>();
-    const refs: AttentionEvidence[] = [], seen = new Set<Write>();
-    let expiresAt = Infinity, last = -Infinity;
-    for (const writes of this.facts.values()) {
-      const {fixture:target,field,before,at} = writes[0];
-      const {after,at:latest} = writes.at(-1)!;
-      let delivery: VisibleChange["delivery"], peak = before;
-      for (const w of writes) {
-        seen.add(w);
-        revisions.add(w.serial);
-        peak = Math.max(peak,w.after);
-        if (w.delivery !== undefined) delivery = w.delivery;
+  // All fields in a single World receipt count as one action.
+  add(input:VisibleChange | VisibleChange[], serial:Step["serial"]=Symbol()) {
+    let accepted=false;
+    for (const {fixture,field,before,after,consumable,delivery} of Array.isArray(input) ? input : [input]) {
+      if (before===after) continue;
+      const same=(t:Track)=>t.object===fixture && t.field===field;
+      let track=this.tracks.find(t=>!t.closed && same(t));
+      if (track && track.steps.at(-1)!.after!==before) {
+        // No witness for the intervening change: don't join across the gap.
+        this.tracks=this.tracks.filter(t=>!same(t));
+        track=undefined;
       }
-      rows.push({object:target,field,before,after,peak,count:writes.length});
-      expiresAt = Math.min(expiresAt,at+45);
-      last = Math.max(last,latest);
-      observed.push({target,instance:delivery?.instance});
-      if (delivery) refs.push({...scope, target,kind:"delivery",key:delivery.instance,
-        instance:delivery.instance, since:delivery.since,until:delivery.since+7200});
+      if (track) {
+        if (delivery===null || (delivery && track.consumed && track.delivery?.instance!==delivery.instance)) {
+          // Keep the witnessed consumption, not its attribution on the next serving.
+          track.closed=true;
+          track=undefined;
+        } else this.tracks.splice(this.tracks.indexOf(track),1);
+      }
+      track??={object:fixture,field,before,steps:[]};
+      const step={serial,after};
+      if (delivery || (consumable && after<before)) track.consumed=step;
+      if (delivery) track.delivery={instance:delivery.instance,since:delivery.since};
+      track.steps.push(step);
+      if (track.steps.length>maxSteps) track.steps.shift();
+      this.tracks.push(track);
+      if (this.tracks.length>maxFields) this.tracks.shift();
+      accepted=true;
     }
-    refs.push(...evidence);
-    const {kind,links} = evaluateWorldAttention({...scope, now, observed, evidence:refs, changes:revisions.size, spent});
-    const matched = refs.filter(ref => links.some(l => l.kind===ref.kind && l.key===ref.key && l.target===ref.target));
-    for (const ref of matched) expiresAt = Math.min(expiresAt,ref.until,ref.since+spans[ref.kind]);
-    // Never clear a later observation or another visit, even at the same timestamp.
-    const consume = () => {
-      for (const [key,writes] of this.facts) this.keep(key,writes.filter(w=>!seen.has(w)));
+    return accepted;
+  }
+
+  private visible() {
+    // The tracks are already bounded. Offer them together so an older
+    // serving cannot reappear as a second invitation after admission.
+    return this.tracks.flatMap(track=>{
+      const {steps,before,consumed,delivery}=track;
+      // Hide cancelled changes without discarding a reversal needed if an
+      // earlier batch is accepted. Drinking isn't undone by a refill.
+      let start=0;
+      if (!consumed) {
+        start=steps.length;
+        while (start && steps[start-1].after!==before) start--;
+      }
+      return start===steps.length ? [] : [{track,end:steps.at(-1)!,consumed,delivery,steps:steps.slice(start)}];
+    });
+  }
+
+  pulse() {
+    return this.visible().map(({track,steps})=>({object:track.object,count:steps.length}));
+  }
+
+  sample(now:number,scope:Scope,evidence:Iterable<AttentionEvidence>,spent:Iterable<string>) {
+    const selected=this.visible();
+    const refs:AttentionEvidence[]=[], revisions=new Set<Step["serial"]>();
+    const observed=selected.map(({track,end,delivery,steps})=>{
+      const {object:target,field,before}=track;
+      let peak=before;
+      for (const step of steps) {
+        revisions.add(step.serial);
+        peak=Math.max(peak,step.after);
+      }
+      if (delivery) refs.push({...scope,target,kind:"delivery",key:delivery.instance,...delivery});
+      const row={object:target,field,before,after:end.after,peak,count:steps.length};
+      return {target,instance:delivery?.instance,row};
+    });
+    // Do not open the notebook for an empty or net-zero scene.
+    const {kind,links,via}=select({...scope,now,observed,changes:revisions.size,
+      evidence:observed.length ? [...refs,...evidence] : refs,spent:observed.length ? [...spent] : []});
+    const rows=observed.map(o=>({...o.row,...(via.has(o)?{via:via.get(o)}:{})}));
+    const latest=selected.at(-1)?.end;
+    // A missed invitation doesn't erase the scene from a regular observation.
+    const ambient=kind!=="none" && latest!==this.skipped;
+    const skip=()=>{this.skipped=latest;};
+
+    // Only the accepted prefix is gone. If its last step already rolled out
+    // of the bounded tail, all retained steps came later. The sampled value,
+    // not the edge of that tail, is still the next observation's origin.
+    const consume=()=>{
+      for (const {track,end,consumed,delivery} of selected.splice(0)) {
+        const index=this.tracks.indexOf(track);
+        if (index<0) continue;
+        const steps=track.steps.slice(track.steps.indexOf(end)+1);
+        if (!steps.length) this.tracks.splice(index,1);
+        else this.tracks[index]={
+          ...track,steps,before:end.after,
+          consumed:track.consumed===consumed ? undefined : track.consumed,
+          delivery:track.delivery===delivery ? undefined : track.delivery,
+        };
+      }
     };
-    return {rows, kind, at:kind === "none" ? Infinity : last+2, expiresAt, links:matched, consume};
+    return {rows,kind,ambient,links,consume,skip};
   }
 }

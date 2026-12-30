@@ -12,7 +12,11 @@ const src=join(here,"../../scripts/expression/room");
 const out=join(ui,"dist/hd0");
 mkdirSync(join(out,"vendor"),{recursive:true});
 const web = {target:"es2022",platform:"browser",bundle:true,format:"esm",charset:"utf8",minify:true};
-await build({...web,entryPoints:[join(ui,"app.mjs")],outfile:join(ui,"dist/app.js")});
+const vendor = dir => ({name:"room-three",setup(api) {
+  api.onResolve({filter:/^three$/},()=>({path:dir+"/vendor/three.module.min.js",external:true}));
+}});
+await build({...web,entryPoints:[join(ui,"app.mjs")],outdir:join(ui,"dist"),
+  splitting:true,chunkNames:"[name]",plugins:[vendor("./hd0")]});
 const three = dirname(fileURLToPath(import.meta.resolve("three")));
 for (const file of ["three.module.min.js","three.core.min.js","../LICENSE"]) {
   copyFileSync(join(three,file),join(out,"vendor",basename(file)));
@@ -29,8 +33,7 @@ const graph = await build({
   entryPoints:{boot:"client/boot.mjs",room:"client/room.css",behavior:"scene/entry.mjs",rig:"rig/entry.mjs",camera:"client/camera.mjs"},
   outExtension:{".js":".mjs"},
   define:{__HD0_LABEL__:"document.documentElement.dataset.label",__HD0_SPINES__:"11"},
-  plugins:[{name:"packaged-room",setup(api){
-    api.onResolve({filter:/^three$/},()=>({path:"./vendor/three.module.min.js",external:true}));
+  plugins:[vendor("."),{name:"packaged-room",setup(api){
     // The standalone client cannot request a developer skin as a fallback.
     api.onLoad({filter:/[\\/]rig[\\/]avatar\.mjs$/},()=>({
       contents:'function absent(){throw Error("请在入口选择外观包")} export {absent as decode,absent as snow,absent as loadSnow};',

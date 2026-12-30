@@ -419,7 +419,7 @@ it("only saves a confirmed catalogue choice; the browser never overrides the ser
     const {state}=await import("../studio/state.js");
     const panels=await import("../studio/panels.js");
     const {loadAvailableModels}=await import("../studio/models.js");
-    const {sendChatMessage}=await import("../studio/chat.js");
+    const {sendChatMessage,switchComposer}=await import("../studio/chat.js");
     state.currentId="sample";state.step="teacher";
     const life=new AbortController();
     vi.spyOn(panels,"editScope").mockReturnValue({action:"model",persona:"sample",title:"对话模型",signal:life.signal});
@@ -442,6 +442,7 @@ it("only saves a confirmed catalogue choice; the browser never overrides the ser
     expect(label.textContent).toBe("other");
     expect(state.step).toBe("teacher");
     state.step="use";
+    switchComposer("sample");
     await sendChatMessage("now");
     expect(posts[1]).not.toHaveProperty("provider");
     expect(posts[1]).not.toHaveProperty("modelId");

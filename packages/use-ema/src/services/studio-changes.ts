@@ -5,14 +5,16 @@ function fields(value: unknown): Fields {
   return value && typeof value === "object" && !Array.isArray(value) ? value as Fields : {};
 }
 
-function change(action: string, id: unknown, summary: string, accepted: (result: Fields) => boolean) {
+function change(action: string, id: unknown, text: string, accepted: (result: Fields) => boolean,
+  partial?: (result: Fields) => string | undefined) {
   if (typeof id !== "string" || (id !== "" && !SAFE_SEGMENT_RE.test(id))) return;
   return {
-    action, id, summary,
-    success(status: number, body: unknown) {
+    action, id,
+    summary(status: number, body: unknown) {
       const result = fields(body);
-      return (status === 200 || status === 201) && !result.error && result.success !== false &&
-        result.ok !== false && result.changed !== false && accepted(result);
+      if ((status !== 200 && status !== 201) || result.ok === false || result.changed === false) return;
+      if (result.error || result.success === false) return partial?.(result);
+      return accepted(result) ? text : undefined;
     },
   };
 }
@@ -32,7 +34,7 @@ export function classifyStudioChange(route: string, method: string, body: unknow
       return change("create", "", "已创建伙伴", r => r.success === true && r.stage === "ready" &&
         r.replayed === false && typeof fields(r.persona).id === "string");
     case "/persona/import":
-      return change("create", "", "已从伙伴卡创建伙伴", r => r.success === true && !!r.id && fields(r.persona).id === r.id);
+      return change("create", "", "已从伙伴卡创建伙伴", r => r.success === true && r.replayed === false && !!r.id && fields(r.persona).id === r.id);
     case "/persona/backup/restore":
       if (typeof targetPersonaId !== "string" || !SAFE_SEGMENT_RE.test(targetPersonaId)) return;
       return change("import", "", "已从备份导入伙伴", r => r.ok === true && r.personaId === targetPersonaId);
@@ -80,7 +82,9 @@ export function classifyStudioChange(route: string, method: string, body: unknow
       }
       // Installation and configuration are project-wide, not owned by the open companion.
       if (action === "configure" && Object.keys(fields(input.config)).length)
-        return change("world", "", "已保存世界配置", r => r.success === true);
+        return change("world", "", "已保存世界配置", r => r.success === true,
+          r => connector === "qqbot" && r.success === false && r.saved === true && r.probeOk === true && r.connected === false
+            ? "QQ 配置已保存，网关未连接" : undefined);
       if (action !== "install" && action !== "uninstall") return;
       return change("world", "", action === "install" ? "已添加世界" : "已移除世界",
         r => r.success === true && Array.isArray(r.installed) && r.installed.includes(connector) === (action === "install"));

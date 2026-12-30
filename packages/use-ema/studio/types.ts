@@ -1,5 +1,4 @@
 export type StudioStep = "teacher" | "use";
-export type IdentityMode = "edit" | "create";
 export type ArchiveTab = "memory" | "loops" | "journal" | "memos";
 
 export interface ChatModelOption {
@@ -371,8 +370,6 @@ export interface CropperState {
 
 export interface AppState {
   step: StudioStep;
-  identityMode: IdentityMode;
-  createTemplate: string;
   personas: PersonaListItem[];
   personasLoaded: boolean;
   personaCards: PersonaCardItem[];
@@ -384,12 +381,6 @@ export interface AppState {
   showOsByDefault: boolean;
   osToggleIds: Set<string>;
   pendingCreateAvatarDataUrl: string | null;
-  archive: ArchivePayload | null;
-  archivePersonaId: string;
-  archiveTab: ArchiveTab;
-  archiveRequestSeq: number;
-  archiveAbortController: AbortController | null;
   budget: BudgetSummaryPayload | null;
   budgetMode: string;
-  activitySummary: Record<string, unknown> | null;
 }

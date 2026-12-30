@@ -18,15 +18,12 @@ import type { PenguinSetupUsage } from "../index.js";
 import { teacherMeter } from "./teacher-budget.js";
 import { actorResult, setActivity, toneSetting } from "./companion-settings.js";
 import { handleWorldAndBudgetRoute } from "../routes/world-budget.js";
-import type { ActorHost } from "./actor-host.js";
-import { listPersonaIds, listPersonas, publishedInstance } from "./persona-store.js";
+import type { ActorHost, ActorStatus } from "./actor-host.js";
+import { cardHeader, listPersonaIds, publishedInstance } from "./persona-store.js";
 import { getOrCreateBudgetLedgerForPersona } from "./budget-ledger.js";
 import { allowanceUsd, USD_TO_RMB } from "../currency.js";
 import { provisionPersona } from "./provision-persona.js";
 
-import type { AdapterPort } from "../world-client.js";
-
-type Worlds = ReadonlyMap<string, AdapterPort>;
 type TeacherHost = Pick<ActorHost, "create" | "status" | "setEnabled">;
 type ReadMemory = (id: string) => MicroDreamCoordinatorStatus | undefined;
 type Options = {
@@ -49,30 +46,25 @@ type Node = {
   action(fn: (verb: string, target: string | undefined, opts: Options) => Promise<void>): void;
 };
 
-function allowed(caller: CliCommandCaller, cfg: EmaGlobalConfig) {
-  if (!caller.sessionId) return !caller.agentId; // interactive administrator
+function authorizedActors(caller: CliCommandCaller, cfg: EmaGlobalConfig) {
   const id = caller.agentId;
-  if (!id || id === "system_agent" || !SAFE_SEGMENT_RE.test(id)) return false;
-  const skill = join(
-    cfg.appDataDir,
-    "agents",
-    id,
-    "agent_state",
-    "skills",
-    "ema-teacher",
-    "SKILL.md",
-  );
-  return existsSync(skill) && !listPersonaIds(cfg.personasDir).some((p) => toAgentId(p) === id);
+  if (caller.sessionId) {
+    if (!id || id === "system_agent" || !SAFE_SEGMENT_RE.test(id)) return;
+    if (!existsSync(join(cfg.appDataDir, "agents", id, "agent_state", "skills", "ema-teacher", "SKILL.md"))) return;
+  } else if (id) return; // Only an interactive administrator can omit the session.
+  const ids = listPersonaIds(cfg.personasDir);
+  if (id && ids.some(p => toAgentId(p) === id)) return;
+  return new Set(ids);
 }
 
 // Never pass /world-config, plugin status, errors or creation responses through to a model.
-// This reads mounted adapters, not the UI's list of requested installations.
-async function inspect(cfg: EmaGlobalConfig, worlds: Worlds, id: string, actors: Set<string>) {
-  const world = worlds.get(id);
-  if (!world) return { id, mounted: false, next: "check_plugin" };
+// Only the running World can confirm a mount, connection or active binding.
+async function inspect(cfg: EmaGlobalConfig, client: UseEmaRoutesDeps["worldClient"], id: string, actors: Set<string>) {
+  const world = client?.mounted.get(id);
+  if (!client || !world) return { id, mounted: false, next: "check_plugin" };
   let facts;
   try {
-    facts = await world.setupStatus?.();
+    facts = await client.inspect(id);
   } catch {
     return { id, mounted: true, next: "check_adapter" };
   }
@@ -108,7 +100,7 @@ async function inspect(cfg: EmaGlobalConfig, worlds: Worlds, id: string, actors:
   }
   if (!configured) return { ...out, next: "configure" };
   if (connection !== "ready") return { ...out, next: "check_connection" };
-  if (!binding || (!active && !world.setDefaultPersona)) return { ...out, next: "manual_setup" };
+  if (!binding || (!active && !world.binding)) return { ...out, next: "manual_setup" };
   if (!active) return { ...out, next: actors.size ? "choose_persona" : "create_persona" };
   return { ...out, next: "verify_delivery" };
 }
@@ -131,7 +123,6 @@ function allowance(cfg: EmaGlobalConfig, id: string, patch: Partial<EmaBudgetPol
 
 async function execute(
   runtime: UseEmaRoutesDeps,
-  worlds: Worlds,
   caller: CliCommandCaller | undefined,
   verb: string,
   target: string | undefined,
@@ -142,11 +133,12 @@ async function execute(
   if (!caller?.isAdmin || caller.projectId !== DEFAULT_PENGUIN_PROJECT_ID)
     return { ok: false, stage: "access_denied" };
   const cfg = resolveEmaConfig(runtime);
-  if (!allowed(caller, cfg)) return { ok: false, stage: "access_denied" };
+  const actors = authorizedActors(caller, cfg);
+  if (!actors) return { ok: false, stage: "access_denied" };
   if (target !== undefined && !SAFE_SEGMENT_RE.test(target))
     return { ok: false, stage: "invalid_id" };
   if (verb === "memory") {
-    if (!target || Object.keys(opts).length || !listPersonaIds(cfg.personasDir).includes(target))
+    if (!target || Object.keys(opts).length || !actors.has(target))
       return { ok: false, stage: "invalid_request" };
     const status = readMemory?.(target);
     if (!status) return { ok: true, available: false };
@@ -183,34 +175,19 @@ async function execute(
   }
   if (verb === "create" && target && name?.trim() && !persona) {
     if (opts.confirm !== true) return { ok: false, stage: "confirmation_required" };
-    const result = await provisionPersona({ id: target, name, owner, summary, tone }, cfg, runtime);
-    const { stage, replayed, retryable } = result.body as {
+    const result = await provisionPersona({ id: target, name, owner, summary, tone }, cfg, runtime, {
+      host, pause, budget: hasCap ? { limits: patch, save: id => allowance(cfg, id, patch).ok } : undefined,
+    });
+    const { stage, replayed, retryable, actor } = result.body as {
       stage: string;
       replayed?: boolean;
       retryable?: boolean;
+      actor?: ActorStatus;
     };
     const id = target.toLowerCase();
     const ok = result.status === 200 && stage === "ready";
-    if (!ok) return { ok, id, stage, replayed, retryable };
-    // A requested cap must be durable BEFORE the first paid turn. Keep the
-    // creation and a paused switch even if the settings store is unavailable.
-    if (hasCap && replayed === false) {
-      try {
-        if (!allowance(cfg, id, patch).ok) throw Error("unmanaged");
-      } catch {
-        return { ok: false, id, stage: "budget_not_saved", replayed,
-          actor: await actorResult(host, id, { action: "create", enabled: false }) };
-      }
-    }
-    // Replaying a receipt cannot opt in a paused or previously unmanaged actor.
-    const change = replayed === false ? { action: "create" as const, enabled: !pause } : undefined;
-    return { ok, id, stage, replayed, actor: await actorResult(host, id, change) };
+    return { ok, id, stage, replayed, retryable, actor };
   }
-  const personas = listPersonas(cfg.personasDir).map((p) => ({
-    id: p.id,
-    name: String(p.name).slice(0, 100),
-  }));
-  const actors = new Set(personas.map((p) => p.id));
   if (verb === "budget") {
     if (!target || !actors.has(target) || (!hasCap && opts.confirm))
       return { ok: false, stage: "invalid_request" };
@@ -231,27 +208,32 @@ async function execute(
     if (opts.confirm !== true) return { ok: false, stage: "confirmation_required" };
     return setActivity(host, target, !pause);
   }
-  const read = (id: string) => inspect(cfg, worlds, id, actors);
+  const client = runtime.worldClient;
+  const read = (id: string) => inspect(cfg, client, id, actors);
   if (verb === "inspect") {
+    if (target) return { ok: true, worlds: [await read(target)] };
     return {
       ok: true,
-      personas: await Promise.all(
-        personas.map(async (p) => ({ ...p, actor: await actorResult(host, p.id) })),
-      ),
-      worlds: await Promise.all((target ? [target] : [...worlds.keys()]).map(read)),
+      personas: await Promise.all(Array.from(actors, async id => ({
+        id,
+        name: String(cardHeader(join(cfg.personasDir, id)).name).slice(0, 100),
+        actor: await actorResult(host, id),
+      }))),
+      worlds: await Promise.all(Array.from(client?.mounted.keys() ?? [], read)),
       voiceSettings: !!cfg.senses?.tts,
     };
   }
   if (verb !== "bind" || !target || !persona || !actors.has(persona))
     return { ok: false, stage: "invalid_request" };
   if (opts.confirm !== true) return { ok: false, stage: "confirmation_required" };
+  const mount = client?.mounted.get(target);
   const before = await read(target);
   if ("active" in before && before.active === persona && before.next === "verify_delivery") {
     return { ok: true, stage: "unchanged", world: before };
   }
   if (
     before.next !== "choose_persona" ||
-    !worlds.has(target) || runtime.worldClient?.adapters.get(target) !== worlds.get(target) ||
+    !mount || runtime.worldClient?.mounted.get(target) !== mount ||
     worldBindingCandidates(resolveEmaConfig(runtime), target).some(value => value?.trim())
   )
     return { ok: false, stage: "binding_not_available", world: before };
@@ -267,7 +249,7 @@ async function execute(
     globalCfg: cfg,
     runtime,
   });
-  const after = await inspect(resolveEmaConfig(runtime), worlds, target, actors);
+  const after = await inspect(resolveEmaConfig(runtime), runtime.worldClient, target, actors);
   const ok =
     result?.status === 200 &&
     "active" in after &&
@@ -279,7 +261,6 @@ async function execute(
 
 export function teacherCommand(
   runtime: UseEmaRoutesDeps,
-  worlds: Worlds,
   host?: TeacherHost,
   usage?: PenguinSetupUsage,
   readMemory?: ReadMemory,
@@ -304,7 +285,7 @@ export function teacherCommand(
         .option("--confirm", "Apply an authorized change; create starts paid autonomous turns unless --pause")
         .action(async (verb, target, opts) => {
           const finish = verb === "memory" ? undefined : meter(ctx.caller);
-          const result = await execute(runtime, worlds, ctx.caller, verb, target, opts, host, readMemory).catch(
+          const result = await execute(runtime, ctx.caller, verb, target, opts, host, readMemory).catch(
             () => ({ ok: false, stage: "setup_failed" }),
           );
           // An accounting outage must not turn a published companion into a failed setup.

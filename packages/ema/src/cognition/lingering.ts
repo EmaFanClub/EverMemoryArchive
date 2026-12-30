@@ -80,11 +80,12 @@ function present(x: Entry, now: number, w: World) {
   return hint;
 }
 
-function recall(memory: LingeringMemory, s: Scene, now: number, w: World) {
+function recall(memory: LingeringMemory, s: Scene, now: number, w: World, matched?: readonly string[]) {
   const hints: Dict = {};
   for (const [key, x] of Object.entries(memory)) {
     const quiet = x.kind === "wish" && !x.seen && s.activity === "resting" && now - x.born < 14400;
-    if (quiet || (!x.linked && linked(x, s))) hints[key] = present(x, now, w);
+    if (quiet || (!x.linked && linked(x, s)) || (x.kind === "wish" && matched?.includes(key)))
+      hints[key] = present(x, now, w);
   }
   return hints;
 }
@@ -134,15 +135,16 @@ function before(input: unknown, s: Scene, now: number, w: World, note?: unknown,
   const memory = live(input, now, w);
   shown ??= recall(memory, s, now, w);
   for (const [key, x] of Object.entries(memory)) {
-    x.linked = linked(x, s);
-    if (Object.hasOwn(shown, key)) x.seen = true;
+    // Moving between tools changes the scene, not the hints actually shown.
+    const offered = Object.hasOwn(shown, key);
+    x.linked = (offered || !!x.linked) && linked(x, s);
+    if (offered) x.seen = true;
   }
   return { memory, scene:s, trace:pause(s, now, w, reader), concern:impression(note, memory, s, now, w, span) };
 }
 
 function commit({memory:prior, scene:s, trace, concern}: Observation, dst: Scene, now: number, w: World, revision: number) {
   const memory = live(prior, now, w);
-  const rev = revision.toString(16);
   for (const [key, x] of Object.entries(memory)) {
     if (x.kind !== "pause") continue;
     if (x.paused === "desk") {
@@ -151,15 +153,26 @@ function commit({memory:prior, scene:s, trace, concern}: Observation, dst: Scene
     else if (s.held !== null && dst.held === null && x.book === s.held) x.place = dst.at;
   }
   const interrupted = s.activity !== dst.activity || (s.activity === "reading" && s.edition !== dst.edition);
-  if (trace && interrupted) memory["p" + rev] = trace;
+  if (trace && interrupted) memory["p" + revision.toString(16)] = trace;
+  return withWish(memory, concern, now, w, revision);
+}
+
+function withWish(memory: LingeringMemory, concern: Wish | null, now: number, w: World, revision: number) {
   if (concern) {
     if (concern.book !== undefined) {
       for (const [key, row] of Object.entries(memory))
         if (row.kind === "wish" && row.book === concern.book) delete memory[key];
     }
-    memory["w" + rev] = concern;
+    memory["w" + revision.toString(16)] = concern;
   }
   return live(memory, now, w);
 }
 
-export const concerns = { spans, targets, paper, live, present, recall, before, commit };
+// A later impression can add a wish, never reapply the physical transition.
+function wish(input: LingeringMemory, raw: unknown, s: Scene, now: number, w: World, revision: number, span?: string) {
+  const memory = live(input, now, w);
+  const concern = impression(raw, memory, s, now, w, span);
+  return concern && withWish(memory, concern, now, w, revision);
+}
+
+export const concerns = { spans, targets, paper, live, recall, before, commit, wish };

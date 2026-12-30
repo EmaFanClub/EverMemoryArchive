@@ -1,21 +1,24 @@
 import {
   DEFAULT_PENGUIN_PROJECT_ID, loadEmaGlobalConfig, type EmaGlobalConfig, type EmaInput,
-  emptyMetrics, escapeXml, memoryScope, recallMemory, runActorSession,
-  type ActorAudience, type ActorSession, type MicroDream, type PersistentSessionOptions, type PersistentSessionResponse,
+  DEFAULT_ACTOR_CONTEXT_BYTES, actorEvidence, echoesPrivate, emptyMetrics, escapeXml, memoryScope, privateOrigin, runActorSession,
+  type ActorAudience, type ActorSession, type PersistentSessionOptions, type PersistentSessionResponse,
 } from "@prism-shadow/EverMemoryArchive";
 import { realpathSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { join, basename, dirname } from "node:path";
-import type { ActionReceipt, WorldObservation } from "../../../ema/runtime/actor/managed.mjs";
-import { assembleActorTurn, resolveActorContext, standaloneMemory, type ActorContext, type SessionHost } from "./actor-context.js";
-import { ChatArchiveError, chatStore, enqueueCompanionTurn, type PersonaChatSession, type ReceiptLookup } from "./chat-session.js";
+import type { WorldObservation } from "../../../ema/runtime/actor/managed.mjs";
+import { openMemory, type Reading } from "./session-memory.js";
+import { assembleActorTurn, resolveActorContext, type ActorContext, type SessionHost } from "./actor-context.js";
+import { ChatArchiveError, chatStore, enqueueCompanionTurn, type PersonaChatSession } from "./chat-session.js";
 import { presentOrigin } from "./origin-store.js";
-import type { Choice, Speak } from "./actor-actions.js";
+import { worldNames, type Environment, type Speak, type Worlds } from "./actor-actions.js";
+import { mediaWorlds } from "./media-worlds.js";
 import type { Actors } from "./actor-host.js";
 
 interface Observation {
   scene?: WorldObservation;
-  choices?: readonly Choice[];
+  worlds?: Worlds;
+  discover?: boolean;
   batch?: readonly EmaInput[];
   local?: "chat" | "presence";
   reply?: Speak;
@@ -28,36 +31,6 @@ interface Observation {
 }
 
 const ref = () => randomBytes(12).toString("base64url");
-
-function describeChoices(choices: ReadonlyMap<string, Choice>) {
-  return Array.from(choices, ([id, {label}]) => "choice: " + id + " " + label.replace(/[\r\n]+/g, " ")).join("\n");
-}
-
-// A completed move can put another object within reach. Offer the new
-// scene on the receipt, without another model turn or an inspection command.
-function sceneChoices(scene: WorldObservation) {
-  const choices = new Map<string, Choice>();
-  function bind(offers: WorldObservation["offers"]) {
-    for (const {id, label} of offers)
-      choices.set(ref(), { label, run: async () => update(await scene.act(id)) });
-  }
-  function update(receipt: ActionReceipt) {
-    if (receipt.stage !== "completed" && receipt.stage !== "started") return receipt;
-    const next = scene.current?.();
-    choices.clear();
-    bind(next?.offers ?? []);
-    if (next?.receipt?.stage === "started") {
-      // Observe a later World push without performing the same action again.
-      choices.set(ref(), { label: "查看刚才行动的进展", run() {
-        const live = scene.current?.()?.receipt;
-        return live?.stage === "completed" ? update(live) : live;
-      } });
-    }
-    return { ...(next?.receipt ?? receipt), choices: describeChoices(choices) };
-  }
-  bind(scene.offers);
-  return choices;
-}
 
 async function runWorkbench(host: SessionHost, agentId: string, prompt: string, options: PersistentSessionOptions): Promise<PersistentSessionResponse> {
   const { sessionId: id } = options;
@@ -89,16 +62,19 @@ function grantCheck(installation:ActorContext["installation"], source?:string, f
  * variants from the same evidence, never from the output of another model. */
 export async function runForeground(ctx: ActorContext, view: Observation,
   controls: Pick<PersistentSessionOptions, "images" | "signal" | "beforeSubmit" | "onSubmitted"> = {},
+  store = chatStore(ctx.directory),
 ) {
   const { directory, safeId, chat, transport, projectId, identity } = ctx;
-  const store = chatStore(directory);
   const { audience, scene, reply } = view;
   const actions = ctx.mcpUrl ? ctx.actions : undefined;
   const now = Date.now(), installed = ctx.installation();
   // The actor's own state comes from the installation, never from the route.
   const frame = view.frame ?? (installed && assembleActorTurn(directory, projectId, "message", now,
     { ...installed, log:chat, audience }));
-  const memoryView = frame ?? standaloneMemory(ctx,now,audience);
+  const memoryView = frame ?? openMemory(ctx.memory,{
+    projectId, instance:ctx.instance, connection:ctx.connection,
+    directory, actor:safeId, now, audience, log:chat, event:"message", budget:DEFAULT_ACTOR_CONTEXT_BYTES, elastic:true,
+  });
 
   const checkGrant=grantCheck(ctx.installation, installed?.source, frame?.fence, frame?.valid);
 
@@ -107,29 +83,32 @@ export async function runForeground(ctx: ActorContext, view: Observation,
     checkGrant();
     view.validate?.();
   }
-  let expanded:ReturnType<typeof memoryView.expand>;
-  function render(dream?:MicroDream,active?: ActorSession) {
-    const slice = active || dream ? memoryView.refit(undefined,active,dream) : expanded ?? memoryView;
+  let lookup:Reading = memoryView;
+  function render(active?:ActorSession) {
+    const slice = lookup.project ? lookup.project(active) : active && memoryView.refit ? memoryView.refit(undefined,active) : memoryView;
     if (!slice) throw Error("invalid_binding");
     const known = active && slice.episodeKey && active.episodes === slice.episodeKey;
-    const context = known ? slice.recentContext : slice.context;
     return {
-      text: presentOrigin(ctx.origin, [view.header, context, view.prompt, ...references].filter(Boolean).join("\n")),
-      included: known ? slice.recentIncluded! : slice.included,
-      episodes: slice.episodeKey, recalled:slice.recalled, shared: slice.shared, canSay:slice.allowsUtterance,
+      get text() {
+        const context = known ? slice.recentContext : slice.context;
+        return presentOrigin(ctx.origin,[view.header,memoryView.current,context,view.prompt,...(facts ?? []),...references].filter(Boolean).join("\n"));
+      },
+      active, included: (known ? slice.recentIncluded : slice.included) ?? [],
+      episodes: slice.episodeKey, recalled:slice.recalled, shared:slice.shared, privateWords:slice.privateWords ?? [],
     };
   }
 
   // One task owns the current scene, its own memories and zero or more
   // destinations. The transport handle and reference values never leave it.
   const references: string[] = [];
-  const choices = scene ? sceneChoices(scene) : new Map<string, Choice>();
+  const facts: string[] | undefined = scene?.event === "clock" && !scene.addressed && view.discover &&
+    actions?.requestWorld && ctx.instance && installed?.offline === false ? [] : undefined;
+  let environment: Environment | undefined;
   const posts = new Map<string, Speak>();
   let speech = "";
   const recalled: string[] = [];
-  const from = ref();
-  const memory = { from, recall(query: string) {
-    const result = recallMemory(directory, chat, query, frame?.experience);
+  const memory = memoryView.recall && { from:ref(), recall(query:string) {
+    const result = memoryView.recall!(query);
     recalled.push(result);
     return result;
   } };
@@ -139,12 +118,20 @@ export async function runForeground(ctx: ActorContext, view: Observation,
     references.push(label, "to: " + to);
   };
   if (actions) {
-    references.push("from: " + from);
-    for (const choice of view.choices ?? []) choices.set(ref(), choice);
-    if (view.batch) {
-      for (const choice of actions.mediaChoices?.(safeId, view.batch) ?? []) choices.set(ref(), choice);
+    if (memory) references.push("from: " + memory.from);
+    if (view.discover) validate();
+    const worlds: Worlds = {
+      ...view.worlds,
+      ...(scene?.room && { room: scene.room }),
+      ...mediaWorlds(safeId, actions, view, {
+        instance: ctx.instance, online: installed?.offline === false, signal: controls.signal, facts,
+      }),
+    };
+    const names = worldNames(worlds);
+    if (names.length) {
+      environment = { here: ref(), worlds };
+      references.push(`here: ${environment.here} (${names.join(", ")})`);
     }
-    if (choices.size) references.push(describeChoices(choices));
     if (view.local) offerPost(view.local === "presence" ? "在房间里说话（限一条）：" : "回复当前私聊（多段合为一句台词）：", async messages => {
       const text = messages.join("\n");
       if (speech || (view.local === "presence" && (messages.length !== 1 || !canSay(text))))
@@ -152,7 +139,9 @@ export async function runForeground(ctx: ActorContext, view: Observation,
       speech = text;
       return { stage: "queued" };
     });
-    if (reply) offerPost("回复当前交谈对象：", reply);
+    if (reply) offerPost("回复当前交谈对象：", async (messages,check) =>
+      messages.every(canSay) && (messages.length < 2 || canSay(messages.join("")))
+        ? reply(messages,check) : {stage:"rejected",reason:"message"});
     for (const {label, post} of scene?.recipient?.targets ?? []) {
       offerPost(label + "（限一条）：", async messages =>
         messages.length === 1 && canSay(messages[0])
@@ -160,36 +149,50 @@ export async function runForeground(ctx: ActorContext, view: Observation,
           : { stage: "rejected", reason: "message" });
     }
   }
-  let cold:ReturnType<typeof render>, sent!:typeof cold;
-  let lookup:Awaited<ReturnType<NonNullable<ActorContext["readMemory"]>>>|undefined;
-  // Resuming omits words already in the session, not their privacy.
-  const canSay = (text:string) => sent.canSay(text, recalled) && (sent === cold || cold.canSay(text));
-  async function submit(active?: ActorSession, bound?: ActorSession) {
-    const read = !view.transient && !controls.images?.length ? ctx.readMemory : undefined;
-    if (read) validate();
-    // A question may need a reader. Prepare the same actor session while it
-    // runs, but give neither the actor nor its tools an incomplete prompt.
-    const pair = read && view.batch?.length && transport.kind==="penguin" ? new AbortController() : undefined;
-    const signal = pair && controls.signal ? AbortSignal.any([pair.signal,controls.signal]) : pair?.signal ?? controls.signal;
-    const reading = read?.(chat,now,audience,view.batch ?? [],memoryView.visible,bound,validate,signal,credit=>{
-      expanded = memoryView.expand(credit,chat,now,audience,active);
-      return !!expanded;
-    });
-    let used!: typeof cold;
-    async function prepare(sessionId?: string) {
-      lookup = await reading;
-      signal?.throwIfAborted();
-      cold = render(lookup?.dream);
-      used = active && (!sessionId || active.handle===sessionId) ? render(lookup?.dream,active) : cold;
-      return used.text;
+  let sent!: ReturnType<typeof render>;
+  // A reused handle also heard the private turns directly, even without a
+  // memory provider. Check only on outbound speech, never in its prompt.
+  function priorWords() {
+    const session = sent.active;
+    if (!session) return [];
+    const words = [...render().privateWords];
+    // A recalled position can represent both sides of an older private exchange.
+    if (session?.recalled?.length) {
+      const range={wanted:new Set(session.recalled),end:session.seen,retain:0};
+      for (const {item} of actorEvidence(chat,safeId,now).lines(undefined,range))
+        if (!item.world) words.push(item.visitor,item.self);
     }
-    if (!pair) await prepare();
+    if (session?.privateFrom===undefined) return words;
+    for (let i=session.privateFrom; i<session.seen; ++i) {
+      const m=chat.messages[i];
+      if (m.actorTurn && privateOrigin(m.world,m.channel)) words.push(m.text);
+    }
+    return words;
+  }
+  let prior:string[]|undefined;
+  const canSay=(text:string)=>!echoesPrivate(text,sent.privateWords,recalled,prior??=priorWords());
+  async function submit(active?: ActorSession, bound?: ActorSession) {
+    const read = !view.transient && !controls.images?.length ? memoryView.prepare : undefined;
+    if (read) validate();
+    // Use the handshake to prepare the reader or collect timely World facts.
+    // Only the reader is awaited; a late fact stays in this turn.
+    const pair = (facts || (read && view.batch?.length)) && transport.kind==="penguin" ? new AbortController() : undefined;
+    const signal = pair && controls.signal ? AbortSignal.any([pair.signal,controls.signal]) : pair?.signal ?? controls.signal;
+    const reading = read?.({now,batch:view.batch??[],active,bound,validate,signal,
+      cue:scene?.association});
+    if (!pair) lookup = await reading ?? memoryView;
+    // Penguin resolves the handle (including a 404 replacement) before asking
+    // for the prompt. Project the snapshot for that handle only.
+    async function prepare(sessionId?: string) {
+      if (pair) lookup = await reading ?? memoryView;
+      signal?.throwIfAborted();
+      sent = render(active?.handle === sessionId ? active : undefined);
+      return sent.text;
+    }
     let close: (() => Promise<void>) | undefined;
     const beforeSubmit = (sessionId: string) => {
       validate();
-      // Only now is the actual transport known: a missing handle falls back to cold.
-      sent = active?.handle === sessionId ? used : cold;
-      close = actions?.open(sessionId, { posts, choices, memory, validate });
+      close = actions?.open(sessionId, { posts, environment, memory, validate });
       controls.beforeSubmit?.(sessionId);
       // Once the request leaves, even a lost response can mean the model
       // remembers it. Lend only the actual reused handle, until commit makes
@@ -208,12 +211,12 @@ export async function runForeground(ctx: ActorContext, view: Observation,
     try {
       const options = { ...controls, signal, beforeSubmit, sessionId:active?.handle, onSubmitted() {
         controls.onSubmitted?.();
-        if (view.scene && controls.onSubmitted) lookup?.submitted(view.scene.association,checkGrant);
+        if (view.scene && controls.onSubmitted) lookup.submitted?.(checkGrant);
       } };
       if (transport.kind === "host")
-        return await runWorkbench(transport.client, chat.agentId, used.text, options);
-      task = transport.client.runInPersistentSession(pair ? prepare : cold.text, {
-        ...options, resumedPrompt:!pair && active ? used.text : undefined,
+        return await runWorkbench(transport.client, chat.agentId, await prepare(active?.handle), options);
+      task = transport.client.runInPersistentSession(pair || active ? prepare : await prepare(), {
+        ...options,
         projectId, agentId:chat.agentId, provider:ctx.provider, modelId:ctx.modelId, thinkingLevel:ctx.thinkingLevel,
         title: `${ctx.charName} · 常驻会话`,
       });
@@ -230,20 +233,18 @@ export async function runForeground(ctx: ActorContext, view: Observation,
   }
   const turn = await runActorSession(chat, {
     transport:transport.kind, identity, project:projectId,
-    grant:installed?.source,
+    grant:installed?.source, privateTurn:view.local==="chat",
     transient:view.transient || controls.images?.some(image => !!image.trim()),
   }, submit).catch(error=>{
-    lookup?.failed();
+    lookup.failed?.();
     throw error;
   });
 
-  function commit(append?: (log: PersonaChatSession, confirmed: ReceiptLookup) => void, receiptKey?: string) {
+  function commit(append?: (log: PersonaChatSession) => void, receiptKey?: string) {
     checkGrant();
-    let start = chat.messages.length;
-    const saved=store.update(chat, (latest, confirmed) => {
-      // Device receipts may have arrived since inference began.
-      start = latest.messages.length;
-      const changed = turn.commit(latest, () => append?.(latest, confirmed), sent.episodes, sent.recalled);
+    const saved=store.update(chat, latest => {
+      const start = latest.messages.length;
+      const changed = turn.commit(latest, () => append?.(latest), sent.episodes, sent.recalled);
       for (let i = start; i < latest.messages.length; i++) latest.messages[i].actorTurn = start + 1;
       if (!changed) return false;
       // Retire legacy handles only after a successful, authenticated turn.
@@ -253,20 +254,20 @@ export async function runForeground(ctx: ActorContext, view: Observation,
       if (latest.messages.length !== start) latest.updatedAt = new Date().toISOString();
       return true;
     }, receiptKey);
-    lookup?.commit(saved,start,memoryView.visibleAfter,checkGrant);
+    lookup.commit?.(saved,turn.positions,checkGrant);
     return saved;
   }
   // A final model message belongs to this session. Only World posts cross
   // into the conversation, including for a silent turn with a real action.
   const { sessionId, metrics, toolCallsCount, toolCalls } = turn.result;
-  return { res: { sessionId, metrics, toolCallsCount, toolCalls }, commit, speech, failed:lookup?.failed,
+  return { res: { sessionId, metrics, toolCallsCount, toolCalls }, commit, speech, failed:lookup.failed,
     included: sent.included, shared: sent.shared };
 }
 
 export type ObservationOwner = {
-  role:string; root:string; dataRoot:string; configPath:string; signal:AbortSignal;
+  role:string; dataRoot:string; configPath:string; signal:AbortSignal;
   model:{provider:string; model_id:string};
-  actors?:Actors;
+  actors:Actors;
   reserve():void;
   settle(metrics:PersistentSessionResponse["metrics"]):void;
 };
@@ -274,7 +275,7 @@ export type ObservationOwner = {
 // No parallel conversation, parser or action executor. Whether someone spoke
 // or a change caught her attention, the same actor owns the foreground.
 export function runObservation(owner:ObservationOwner, observation:WorldObservation) {
-  const {role, dataRoot, configPath, model, root}=owner;
+  const {role, dataRoot, configPath, model}=owner;
   const id=basename(role), dir=dirname(role);
   const {signal}=owner;
   const check=(cfg:EmaGlobalConfig)=>{
@@ -291,19 +292,19 @@ export function runObservation(owner:ObservationOwner, observation:WorldObservat
     const cfg=loadEmaGlobalConfig(configPath);
     check(cfg);
     const ctx=await resolveActorContext(id,dir,{
-      runtime:{dataRoot,actors:owner.actors},globalCfg:cfg,projectId:DEFAULT_PENGUIN_PROJECT_ID,registered:true,actorRoot:root,
+      runtime:{dataRoot,actors:owner.actors},globalCfg:cfg,projectId:DEFAULT_PENGUIN_PROJECT_ID,registered:true,
       provider:model.provider,modelId:model.model_id,
     });
-    const {event,contact,facts,recipient}=observation;
+    const {event,addressed,facts,recipient}=observation;
     const installed=ctx.installation();
-    const actor=installed && assembleActorTurn(role,ctx.projectId,event,Date.now(),{root,offline:installed.offline,log:ctx.chat});
+    const actor=installed && assembleActorTurn(role,ctx.projectId,event,Date.now(),{...installed,log:ctx.chat});
     if (!actor?.valid()) throw Error("invalid_binding");
     const peer=recipient?.current();
     if (recipient && !peer) throw Error("stale");
-    function validate() {
+    // The foreground grant already owns frame validity, including at commit.
+    function validateAudience() {
       const fresh=loadEmaGlobalConfig(configPath);
       check(fresh);
-      if (!actor?.valid()) throw Error("invalid_binding");
       if (peer) {
         const {world,channel}=peer;
         const live=recipient?.current();
@@ -313,14 +314,14 @@ export function runObservation(owner:ObservationOwner, observation:WorldObservat
       }
     }
     const prompt = [
-      contact ? "有人在场。" : "现在没有人在和你说话。",
+      event==="call" ? "有人在叫你。" : event==="arrival" ? "有人来访。" : undefined,
       facts !== undefined && "<Observation>" + escapeXml(JSON.stringify(facts)) + "</Observation>",
       peer?.outgoing && "对方欢迎你主动来聊天。",
     ].filter(Boolean).join("\n");
     const {res,commit,included,speech,shared,failed}=await runForeground(ctx,{
-      frame: actor, prompt, header: '<Event kind="' + event + '"/>', validate,
-      local: contact ? "presence" : undefined,
-      scene: observation,
+      frame: actor, prompt, header: '<Event kind="' + event + '"/>', validate: validateAudience,
+      local: addressed ? "presence" : undefined,
+      scene: observation, discover: event === "clock" && cfg.activities?.personas[id]?.publicShelf,
     },{
       signal,
       beforeSubmit() { checkPending(); owner.reserve(); },
@@ -328,7 +329,7 @@ export function runObservation(owner:ObservationOwner, observation:WorldObservat
     });
     try {
       owner.settle(res.metrics);
-      validate();
+      validateAudience();
       signal.throwIfAborted();
       // Room display and the device each own their own confirmation.
       commit();

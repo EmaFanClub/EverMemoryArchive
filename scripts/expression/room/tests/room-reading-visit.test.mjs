@@ -1,18 +1,18 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { readFileSync } from "node:fs";
-import { randomUUID } from "node:crypto";
+import { Vector3 } from "three";
 import * as ai from "../scene/entry.mjs";
 import { editions } from "../scene/editions.mjs";
 import { dispatchStudio } from "../server/studio.mjs";
 import { cleanView } from "../scene/room-policy.mjs";
 import { assignLeg, legReady, retireJourney } from "../scene/places.mjs";
+import { paint, reply as choose, stageFor, tick, until } from "./room-fixture.mjs";
 
-const cfg = JSON.parse(readFileSync(new URL("../client/tuning.json", import.meta.url)));
-const step = (s, x = 0) => ai.step(s, { x, z: 0 }, cfg, 1 / 30);
-function until(s, check, seconds = 40) {
-  for (let i = 0; i < seconds * 30 && !check(); i++) step(s);
-  assert(check(), JSON.stringify([s.mode, s.house.affection?.phase, s.house.pairNote?.text]));
+function displayedBook(s, flat = false) {
+  const volume = stageFor(s).stage.getObjectByName("personal.book.1");
+  assert(volume?.visible);
+  if (flat) assert(volume.getWorldDirection(new Vector3()).y > .99, "cover lies flat on the support");
+  return volume.position.clone();
 }
 function reading(hand = null, at = "sofaWindow") {
   const s = ai.initial(), now = 1797696200;
@@ -33,10 +33,9 @@ function reading(hand = null, at = "sofaWindow") {
   ai.setAffection(s, true);
   ai.setWorldObjects(s, true);
   assert(ai.mergeHome(s, frame, ai.residentPose));
-  for (let i = 0; i < 36; i++) step(s);
+  tick(s, 36);
   return { s, frame, her: s.activities.actors[1] };
 }
-const choose = (s, t, skill) => ai.answerTurn(s, t, { skill }, randomUUID());
 test("reading: the same Studio menu offers a hug independent of text, without silently converting a nod", async () => {
   const { s, frame, her } = reading();
   const book = her.book;
@@ -45,10 +44,14 @@ test("reading: the same Studio menu offers a hug independent of text, without si
     ai.commitVisitor(s, words);
     const t = ai.offerTurn(s);
     const result = await dispatchStudio({ room: t.view, revision: 8 }, {
-      observer: { read: () => frame }, affection: true, objects: true, seats: { remember() {} },
+      observer: { read: () => frame }, affection: true, objects: true,
       studio: { send: async ({ room }) => { seen.push(room.actions); return { ok: true, motion: { skill } }; } },
     });
     assert(choose(s, t, result.motion.skill));
+    tick(s, 15);
+    assert.equal(paint(s).gesture?.kind, skill);
+    until(s, () => !s.house.beat);
+    assert.equal(t.port.receipt.stage, "completed");
     assert(!s.house.affection && !s.wantHug && !s.hug);
     assert.equal(her.book, book);
     assert.equal(book.open, 1);
@@ -65,19 +68,21 @@ for (const hand of [null, 0]) {
         until(s, () => s.places.roles[0].down === 1 && s.places.active === -1);
       }
       const { x, z } = s.p;
+      if (hand != null) assert(!ai.residentActions(s).includes("hug"), "an occupied hand needs the book-rest step");
       const t = ai.offerTurn(s), b = her.book, bins = structuredClone(s.library.bins);
       const reports=[];
       t.trace.onEnd=stage=>reports.push(stage);
       assert(cleanView(t.view).actions.includes("hug"));
       assert(choose(s, t, "hug"));
       assert.equal(s.house.affection.phase, "folding");
-      step(s);
+      tick(s);
       assert(b.open < 1 && b.open > 0 && !s.hug);
       until(s, () => t.port.receipt.stage === "contact");
       assert.deepEqual(reports,[]);
       const a = s.house.affection;
       assert.equal(!!a.side, seated);
       assert((seated ? a.response : s.hug.response) > .9);
+      assert.equal(paint(s).touch, a);
       assert.equal(b.open, 0);
       assert.equal(s.library.loans[1], hand);
       if (hand != null) {
@@ -93,7 +98,8 @@ for (const hand of [null, 0]) {
       assert.equal(s.library.loans[1], hand);
       assert.deepEqual(s.library.bins, bins);
       assert(Math.hypot(s.p.x - x, s.p.z - z) < .001);
-      assert(!ai.offerTurn(s).view.actions.includes("hug"));
+      assert(ai.offerTurn(s).view.actions.includes("hug"), "the resumed book can yield again");
+      assert(!choose(s, t, "hug"), "resuming does not renew the old choice");
     });
   }
 }
@@ -118,13 +124,14 @@ test("stop while folding, move on approach or change the room during contact: ne
     t.trace.onEnd=stage=>reports.push(stage);
     assert(choose(s, t, "hug"));
     if (phase === "folding") {
-      step(s);
+      tick(s);
       ai.commitVisitor(s, "停");
     } else if (phase === "walking") {
       until(s, () => s.house.affection?.phase === "walking");
-      step(s, 1);
+      tick(s, 1, { x: 1, z: 0 });
     } else {
       until(s, () => s.house.affection?.contact);
+      assert.equal(paint(s).touch, s.house.affection);
       frame.habitat.revision++;
       frame.activity="resting"; // A real replacement, not an equivalent heartbeat.
       assert(!ai.mergeHome(s, frame, ai.residentPose));
@@ -144,20 +151,40 @@ test("temporary support, route, pickup and resume: "+at+" "+kind,()=>{
   const {s,frame,her}=reading(0,at);
   const original=s.places.roles[1],home=[original.seat,original.slot],user=[s.p.x,s.p.z];
   const t=ai.offerTurn(s),reports=[];t.trace.onEnd=v=>reports.push(v);
+  paint(s);
+  const held = displayedBook(s), book = her.book;
+  const hands = () => {
+    const { leftHand, rightHand } = stageFor(s).rig.motionStatus()[1].channels;
+    return [leftHand, rightHand];
+  };
+  assert.deepEqual(hands(), ["personal", "personal"]);
   assert(choose(s,t,kind));
   until(s,()=>s.house.affection.rest.k===1);
-  const x=s.house.affection,spot=[x.rest.x,x.rest.z];
+  const x=s.house.affection;
+  assert(!paint(s).touch);
+  const resting = displayedBook(s, true);
+  assert(!hands().includes("personal"), "both hands have released the volume");
   assert.equal(her.book.open,0);
   frame.habitat.revision++;frame.home.rev++;
   assert(ai.mergeHome(s,frame,ai.residentPose));
   until(s,()=>t.port.receipt.stage==="contact");
-  assert.deepEqual([x.rest.x,x.rest.z],spot);
+  assert.equal(paint(s).touch, x);
+  assert(displayedBook(s, true).distanceTo(resting) < .001, "the support did not follow her across the room");
+  for (const wrist of ["HandL", "HandR"])
+    assert(stageFor(s).rig.rigs[1].pos(wrist).distanceTo(resting) > .5);
   assert.equal(s.library.loans[1],0);assert.equal(her.book.open,0);
   assert.equal(x.rest.k,1);
   until(s,()=>x.phase==="retrieving");
   assert.deepEqual([s.places.roles[1].seat,s.places.roles[1].slot],home);
+  assert(!paint(s).touch);
+  assert(displayedBook(s, true).distanceTo(resting) < .001);
   until(s,()=>her.book.open===1);
-  assert.equal(x.interlude.phase,"resumed");
+  paint(s);
+  assert.equal(her.book, book);
+  assert.deepEqual(hands(), ["personal", "personal"]);
+  assert(displayedBook(s).distanceTo(held) < .03, "the same volume returned to reading position");
+  assert(!her.bookRest && !s.house.affection && !ai.activeActivities(s).suspended.length);
+  assert(ai.activeActivities(s).active.some(a => a.id === "read" && a.roles.actor === 1 && a.volume === 0));
   assert.equal(her.book.page,0);
   assert.equal(s.library.loans[1],0);
   assert.deepEqual(reports,["completed"]);
@@ -170,8 +197,13 @@ test("withdrawal preserves the real support, not a second loan: " + phase, () =>
   t.trace.onEnd=value=>reports.push(value);
   assert(choose(s,t,"hug"));
   const x=s.house.affection, rest=x.rest;
+  if (phase === "returning" || phase === "retrieving") {
+    until(s, () => x.contact);
+    assert.equal(paint(s).touch, x);
+  }
   until(s,()=>phase==="contact" ? x.contact : x.phase===phase);
-  for(let i=0;i<12;i++)step(s);
+  tick(s, 12);
+  if (phase === "contact") assert.equal(paint(s).touch, x);
   const distance=()=>Math.hypot(s.a.x-rest.x,s.a.z-rest.z);
   if(phase==="contact" || phase==="returning") assert(distance()>1);
   const k=rest.k;

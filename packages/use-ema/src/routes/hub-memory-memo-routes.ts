@@ -1,5 +1,6 @@
 import path from "node:path";
 import {
+  coldArchive,
   legacyMemoryContext,
   listArchiveScenes,
   readArchiveIndex,
@@ -81,23 +82,21 @@ export function registerHubMemoryAndMemoRoutes(
       if ((resource === "scene" || resource === "epoch") && !id) {
         return jsonRes({ error: key + " is required." }, 400);
       }
-      // Verbatim lookup does not depend on a readable index.
-      if (resource === "scene") {
-        const scene = readColdArchiveSceneVerbatim(path.join(dir, "cold-archive.sqlite"), id);
-        return scene ? { ...ok, scene }
-          : jsonRes({ error: `Scene "${id}" not found in cold archive.` }, 404);
-      }
-
-      let index;
       try {
-        index = readArchiveIndex(dir);
+        // Verbatim lookup does not depend on a readable index.
+        if (resource === "scene") {
+          const scene = readColdArchiveSceneVerbatim(coldArchive(dir).archiveDbPath, id);
+          return scene ? { ...ok, scene }
+            : jsonRes({ error: `Scene "${id}" not found in cold archive.` }, 404);
+        }
+        const index = readArchiveIndex(dir);
+        if (resource === "context") return jsonRes({ ...ok, ...legacyMemoryContext(index) }, 200, true);
+        if (resource === "scenes") return { ...ok, ...listArchiveScenes(index) };
+        const epoch = resolveEpochChildScenes(index, id);
+        return epoch ? { ...ok, ...epoch } : jsonRes({ error: `Epoch "${id}" not found.` }, 404);
       } catch {
-        if (resource !== "context") return jsonRes({ error: "Corrupted cognitive-state.json." }, 500);
+        return jsonRes({ error: "Cannot read the memory archive." }, 500, true);
       }
-      if (resource === "context") return jsonRes({ ...ok, ...legacyMemoryContext(index) }, 200, true);
-      if (resource === "scenes") return { ...ok, ...listArchiveScenes(index) };
-      const epoch = resolveEpochChildScenes(index, id);
-      return epoch ? { ...ok, ...epoch } : jsonRes({ error: `Epoch "${id}" not found.` }, 404);
     }, description);
   }
   serveMemory("context", "Inspect legacy Common Ground and Soft Threads");

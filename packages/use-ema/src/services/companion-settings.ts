@@ -7,6 +7,8 @@ import { canSelectStudioVoice, studioVoice } from "./studio-voice.js";
 
 type Control = Pick<ActorHost, "status"> & Partial<Pick<ActorHost, "create" | "setEnabled">>;
 const MANAGED_STATES = new Set(["online", "offline", "paused", "starting"]);
+const tag = (value?: string) =>
+  value && /^[a-z][a-z0-9_]{0,47}$/.test(value) ? value : undefined;
 
 // Return only bounded status fields. A host failure must not hide a committed
 // persona, expose its private state, or turn an inspection into a restart.
@@ -31,8 +33,6 @@ export async function actorResult(
     const { state, reason, nextAt, activity, attention } = status;
     if (state !== "unmanaged" && !MANAGED_STATES.has(state))
       return { state: "offline", reason: "disconnected" };
-    const tag = (value?: string) =>
-      value && /^[a-z][a-z0-9_]{0,47}$/.test(value) ? value : undefined;
     return {
       state,
       reason: tag(reason),
@@ -45,12 +45,12 @@ export async function actorResult(
   }
 }
 
-const active = (state: ActorStatus["state"]) => state === "online" || state === "starting";
+const reached = (state: ActorStatus["state"], enabled: boolean) =>
+  enabled ? state === "online" || state === "starting" : state === "paused";
 
 export async function setActivity(host: Control | undefined, id: string, enabled: boolean) {
   const actor = await actorResult(host, id, { action: "setEnabled", enabled });
-  const ok = enabled ? active(actor.state) : actor.state === "paused";
-  return { ok, id, stage: actor.state, actor };
+  return { ok: reached(actor.state, enabled), id, stage: actor.state, actor };
 }
 
 type Tone = { voice_id: string } | { inherit: true };
@@ -102,16 +102,23 @@ export async function studioActorSetting(
       return saved.ok ? { status: 200, body: { ok: true, id, stage: saved.stage } } : fail(400, saved.stage);
     }
     if (!actors?.setEnabled) return fail(503, "host_missing");
-    const { state } = actors.status(id);
-    if (!MANAGED_STATES.has(state)) return fail(409, "unmanaged");
-    const rev = revision(state);
-    if (read) return { status: 200, headers, body: { ok: true, id, stage: "status", state, revision: rev } };
+    const current = actors.status(id);
+    const { state, reason } = current;
+    const enrol = state === "unmanaged" && actors.create && actors.canEnrol?.(id);
+    if (!enrol && !MANAGED_STATES.has(state)) return fail(409, "unmanaged");
+    const activityRevision = ({state, version}: ActorStatus) => revision(version ? [state, version] : state);
+    const rev = activityRevision(current);
+    if (read) return { status: 200, headers, body: { ok: true, id, stage: "status", state, revision: rev,
+      ...(state === "offline" && { reason: tag(reason) }) } };
     if (fields.revision !== rev) return fail(409, "stale");
     if (!only("enabled") || typeof fields.enabled !== "boolean") return fail(400);
-    if (fields.enabled ? active(state) : state === "paused")
-      return { status: 200, body: { ok: true, id, stage: "unchanged" } };
-    const result = await setActivity(actors, id, fields.enabled);
-    return result.ok ? { status: 200, body: { ok: true, id, stage: result.stage } } : fail(503, result.stage);
+    if (enrol && !fields.enabled) return fail(409, "unmanaged");
+    if (reached(state, fields.enabled))
+      return { status: 200, body: { ok: true, id, stage: "unchanged", revision: rev } };
+    const actor = enrol ? await actors.create!(id, true) : await actors.setEnabled(id, fields.enabled);
+    return reached(actor.state, fields.enabled)
+      ? { status: 200, body: { ok: true, id, stage: actor.state, revision: activityRevision(actor) } }
+      : { status: 503, body: { ok: false, stage: actor.state, reason: tag(actor.reason) } };
   } catch {
     return fail(503, "unavailable");
   }

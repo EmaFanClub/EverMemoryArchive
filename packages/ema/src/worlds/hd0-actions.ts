@@ -20,7 +20,8 @@ export const hd0Gestures = Object.freeze(family("gesture",{
 export const hd0Places = Object.freeze(family("place",{
   sofa:"自己坐到沙发",bed:"自己坐到床边",desk:"自己去书桌",stand:"自己起身",
 }));
-export const hd0Plants = Object.freeze(["living","balcony","desk","shelf"].flatMap((pot,i)=>{
+const pots = ["living","balcony","desk","shelf"];
+export const hd0Plants = Object.freeze(pots.flatMap((pot,i)=>{
   const name=["客厅","阳台","书桌","书架"][i];
   return family("plant",{["check_"+pot]:"检查"+name+"盆栽",["water_"+pot]:"浇"+name+"盆栽",["wipe_"+pot]:"擦"+name+"叶片"});
 }));
@@ -32,15 +33,70 @@ export const hd0Local = Object.freeze([...hd0Places,...hd0Objects,...hd0Plants])
 // Opening and using a device reserve the actor. A visible receipt does not.
 export const hd0DeviceBusy = (device?: { phase: string } | null) => !!device && device.phase !== "posted";
 
-// localV2 was shipped as a bitset. Keep its ordering frozen; portable actions
-// use identifiers instead. Joint actions can only REQUEST owner participation.
+// Joint actions can only request owner participation.
 export const hd0House = Object.freeze([...hd0Objects,...hd0Plants,...family("house",{
   water_break:"去喝一杯水",night_on:"开自己的床头灯",night_off:"关自己的床头灯",
   cook:"做一顿饭",meal:"吃已备好的饭",clear:"收拾餐具",laundry:"晾晒衣物",collect:"收干衣物",
   wash:"洗漱",shower:"淋浴",sleep:"上床睡觉",music:"听一面唱片（虚拟）",climate:"开房间空调",
   climate_off:"关房间空调",game:"自己玩游戏",brew:"为自己泡茶",drink:"喝泡好的茶",
-  refill:"给对方刚喝过的茶杯续茶（只添茶，不代喝）",
+  refill:"给对方喝过的茶杯续茶（只添茶，不代喝）",
 })]);
+const writes = new Set([...hd0House.map(d=>d.id),"break_activity"]);
+const handsFree = new Set([...hd0Gestures.map(d=>d.id).filter(id=>id!=="wave"),"glance","listen","invite","leave"]);
+export const hd0Writes = (id:string) => writes.has(id);
+export const hd0HandsFree = (id:string) => handsFree.has(id);
+
+// A glance or a nod uses neither hand. A direct gesture cannot put down a
+// book, release a device or interrupt a job on the resident's behalf.
+export function hd0CanGesture(id:string,{doing,activity,hand,device}:{
+  doing?:string; activity?:string; hand?:number|null; device?:{phase:string}
+}) {
+  if (doing==="sleep") return false;
+  if (hd0HandsFree(id)) return true;
+  if (doing || hd0DeviceBusy(device)) return false;
+  if (id==="wave" && activity==="browsing") return false;
+  return id!=="hug" && id!=="wave" || hand==null && activity!=="reading";
+}
+
+export const hd0JournalActions = Object.freeze([...hd0Personal,...hd0House].map(d=>d.id));
+// The World and readers of its receipts share the same lease durations.
+const spans: Record<string, number> = {
+  water_break: 18, night_on: 5, night_off: 5, cook: 54, meal: 38, clear: 43, laundry: 45,
+  collect: 25, wash: 31, shower: 55, sleep: 43200, music: 240, game: 1200,
+  climate: 7, climate_off: 7, brew: 48, drink: 12,
+};
+for (const {id} of hd0Objects) spans[id] = 4;
+for (const pot of pots) {
+  spans["check_" + pot] = 18;
+  spans["water_" + pot] = 51;
+  spans["wipe_" + pot] = 32;
+}
+export const hd0Durations: Readonly<Record<string, number>> = Object.freeze({ ...spans, refill: 9 });
+
+const integer=(n:unknown,lo:number,hi:number):n is number=>
+  typeof n==="number" && Number.isSafeInteger(n) && n>=lo && n<=hi;
+
+// The task bounds the instant effect or the start of a lease. The World
+// can confirm completion or cancellation after the task has ended.
+export function readExecution(raw:unknown, action:string, issued:number, end?:number|null) {
+  if (!raw || typeof raw!=="object" || Array.isArray(raw)) return;
+  const receipt=raw as Record<string,unknown>;
+  if (!action || action==="attention" || receipt.action!==action) return;
+  const {stage,at,revision,start,until}=receipt;
+  const duration=hd0Durations[action], latest=end??4102444800;
+  if (!integer(latest,issued,4102444800)) return;
+  if (!duration) {
+    if ((stage!=="applied" && stage!=="failed") || !integer(at,issued,latest)) return;
+    if (revision!=null && !integer(revision,0,Number.MAX_SAFE_INTEGER)) return;
+    return {action,stage,at,...(revision!=null?{revision}:{})};
+  }
+  if (!integer(start,issued,latest) || !integer(until,start+1,start+duration)) return;
+  if (stage==="started" && at==null) return {action,stage,start,until};
+  if (integer(at,start,until) && (stage==="cancelled" || stage==="completed" && at===until))
+    return {action,stage,start,until,at};
+  return;
+}
+
 // Both projections use the same action/target identifiers; a visitor never
 // receives a lease on the resident's body. Eligibility comes from the writer.
 export const hd0Shared = Object.freeze(hd0House.filter(({id,group}) =>
@@ -51,6 +107,7 @@ export const hd0Company = Object.freeze(family("company",{
   pillow:"邀请膝枕",tv:"邀请一起看电视",web_with:"邀请一起上网",game_with:"邀请一起玩游戏",
   meal_with:"邀请一起做饭吃饭",sleep_with:"邀请一起休息",
 }));
+export const hd0RoomActions = Object.freeze([...hd0Social,...hd0Local,...hd0Gestures,...hd0Company].map(d=>d.id));
 export const hd0Stage = Object.freeze([...hd0Gestures,...hd0Social,...hd0Places,...hd0House,
   ...hd0Company,...family("control",{break_activity:"停下自己正在做的事"})]);
 export const hd0Catalog = Object.freeze([...hd0Personal,...hd0Stage]);
@@ -86,18 +143,21 @@ export function hd0SkillObject(skill:string):WorldObjectRef|undefined {
   if(Object.hasOwn(binding,skill))return hd0Fixture(binding[skill]);
   return undefined;
 }
+export function isHD0Destination(skill:string):boolean {
+  return hd0Places.some(p=>p.id===skill) && !!hd0SkillObject(skill);
+}
 export function hd0Book(id:unknown):WorldObjectRef|undefined {
   if(typeof id==="number"&&Number.isInteger(id)&&id>=0&&id<=10)return {id:"book."+id,label:"实体书"};
   return undefined;
 }
-type Visitor={seat?:unknown;activity?:unknown};
+type Visitor={at?:unknown;seat?:unknown;activity?:unknown;busy?:true;weather?:string};
 type Habitat={at?:unknown;hand?:unknown;near?:readonly {id:number;zone:string;canTake:boolean}[]};
-type HD0Observation={current?:string;contact?:unknown;roomActivity?:unknown;visitor?:Visitor;habitat?:Habitat;home?:{nowDoing?:string|null}};
+type HD0Observation={current?:string;visitor?:Visitor;habitat?:Habitat;home?:{nowDoing?:string|null}};
 // What is visible is separate from the action registry. An observation
 // never grants a motor skill, a partner, a message or a look at the screen.
 export const hd0VisitorVerbs = Object.freeze({
   read:"正在看书", listen:"正在听歌", sit:"坐着", free:"",
-  game:"在玩游戏",tv:"在看电视",web:"在用电脑上网",sleep:"已睡下",wash:"在洗澡",groom:"在洗漱",water:"在倒水",sip:"在喝水",cup:"拿着水杯",carry:"带着书",nap:"在小憩",window:"在看窗外",cushion:"抱着抱枕",blanket:"盖着毯子",record:"在操作唱机",memo:"在整理便签",walk:"在走动",tea:"在泡茶",drink:"在喝茶",refill:"刚续了茶",cook:"做了饭",meal:"在吃饭",clear:"在收拾餐具",plant:"在照料植物",laundry:"在整理晾晒",climate:"在调节空调",curtain:"在调节窗帘",lamp:"在调灯光",shelf:"在整理书架",
+  game:"在玩游戏",tv:"在看电视",web:"在用电脑上网",sleep:"在睡觉",wash:"在洗澡",groom:"在洗漱",water:"在倒水",sip:"在喝水",cup:"拿着水杯",carry:"带着书",nap:"在小憩",window:"在看窗外",cushion:"抱着抱枕",blanket:"盖着毯子",record:"在操作唱机",memo:"在整理便签",walk:"在走动",tea:"在泡茶",drink:"在喝茶",refill:"在续茶",cook:"在做饭",meal:"在吃饭",clear:"在收拾餐具",plant:"在照料植物",laundry:"在整理晾晒",climate:"在调节空调",curtain:"在调节窗帘",lamp:"在调灯光",shelf:"在整理书架",
 });
 export type HD0VisitorActivity = keyof typeof hd0VisitorVerbs;
 export const isHD0VisitorActivity = (x:unknown): x is HD0VisitorActivity =>
@@ -141,10 +201,17 @@ export function hd0ChangeFacts(rows:readonly {
 export function hd0ObservationFacts(q:HD0Observation):WorldFact[] {
   const h=q.habitat;
   const rows=[here(h?.at,q.current,q.home?.nowDoing)];
-  if(q.visitor&&(q.contact==="near"||q.contact==="beside"))
-    rows.push(location("对方",q.visitor.seat,q.visitor.activity));
-  else if(q.contact==="room"&&isHD0VisitorActivity(q.roomActivity))
-    rows.push(["同室动态：对方",hd0VisitorVerbs[q.roomActivity],"。这不是近距离目击，也不表示对方在邀请你。"]);
+  // Only a shared observation locates the visitor. Being addressed is not sight.
+  const v=q.visitor;
+  if(v){
+    const doing=isHD0VisitorActivity(v.activity)?hd0VisitorVerbs[v.activity]:"";
+    if(v.at==="room")
+      rows.push(["同室动态：对方",doing||"在同一房间","。这不是近距离目击，也不表示对方在邀请你。"]);
+    else if(v.at==="near")
+      rows.push(["对方在近旁",doing?"，"+doing:"","。"]);
+    else if(v.at==="seat"&&(v.seat==="sofaWindow"||v.seat==="sofaInner"))
+      rows.push(location("对方",v.seat,isHD0VisitorActivity(v.activity)?v.activity:undefined));
+  }
   const held=hd0Book(h?.hand);
   if(held)rows.push(["手中：",held,"。"]);
   // Missing books in changes, off-screen bins and recalled wishes are not sight.
@@ -172,7 +239,6 @@ export function matchesHD0Target(s:HD0Observation,skill:string,target:unknown,in
 export type HD0Awareness = {
   activity:"reading"|"browsing"|"resting"|"working";
   near:"near"|"beside"|"none";
-  recent:("near"|"beside"|HD0VisitorActivity)[];
 };
 export interface HD0Scene {
   v:2;
@@ -184,66 +250,65 @@ export interface HD0Scene {
   doing?:string;
   awareness?:HD0Awareness;
 }
-const stageIds=new Set(hd0Stage.map(d=>d.id));
+const stageGroups=new Map(hd0Stage.map(d=>[d.id,d.group]));
+// Fixtures and plants follow the same lease rules as other household work.
+for(const {id} of hd0House)stageGroups.set(id,"house");
+
+function possible({doing,phase,seat,activity}:HD0Scene,id:string) {
+  const group=stageGroups.get(id);
+  if(!group)return false;
+  if(id==="break_activity")return doing!==undefined && phase!=="interrupted";
+  if(group==="gesture")return hd0CanGesture(id,{doing});
+  if(doing!==undefined || phase==="blocked" || phase==="interrupted")return false;
+  if(id==="leave")return phase==="joined" || phase==="joining";
+  if(phase==="joining")return false;
+  if(group==="company")return phase==="solo" && (id!=="pillow" || seat==="sofa");
+  if(group==="house")return phase==="solo" || id==="refill";
+  if(id==="hug")return seat!=="desk" && seat!=="bed" && (activity!=="read" || seat==="sofa");
+  if(Object.hasOwn(hd0Join,id) && (seat!=="sofa" || phase!=="solo"))return false;
+  return (id!=="read_with" || activity==="read") && (id!=="listen_with" || activity==="listen");
+}
+
 export function readHD0Scene(input:unknown):HD0Scene|undefined {
   if(!input || typeof input!=="object"||Array.isArray(input))return;
   const o=input as HD0Scene;
   const seats=["bed","sofa","desk","away"];
   const busy=o.doing!==undefined;
-  if(busy&&!hd0House.some(d=>d.id===o.doing))return;
+  if(o.doing!==undefined&&stageGroups.get(o.doing)!=="house")return;
   // Transient observations of an already visible scene. No arbitrary
   // text, hand content, coordinates or action-granting fields.
   const a=o.awareness;
   if(a!==undefined){
-    if(!a||typeof a!=="object"||Array.isArray(a)||Object.keys(a).length!==3||
+    if(!a||typeof a!=="object"||Array.isArray(a)||Object.keys(a).length!==2||
       !["reading","browsing","resting","working"].includes(a.activity)||
-      (a.activity==="working")!==busy||!["near","beside","none"].includes(a.near)||
-      !Array.isArray(a.recent)||a.recent.length>3||a.near==="none"&&a.recent.length||
-      !a.recent.every(v=>v==="near"||v==="beside"||isHD0VisitorActivity(v)))return;
+      (a.activity==="working")!==busy||!["near","beside","none"].includes(a.near))return;
   }
   if(o.v!==2 || Object.keys(o).length!==6+Number(busy)+Number(a!==undefined) || !seats.includes(o.seat) || !seats.includes(o.fish) ||
     !isHD0VisitorActivity(o.activity) ||
     !["solo","joining","joined","blocked","interrupted"].includes(o.phase) ||
-    !Array.isArray(o.actions)||o.actions.length>stageIds.size||new Set(o.actions).size!==o.actions.length)return;
-  for(const id of o.actions){
-    if(!stageIds.has(id))return;
-    if(id==="break_activity"){
-      if(!busy||o.phase==="interrupted")return;
-      continue;
-    }
-    if(busy&&(!hd0Gestures.some(x=>x.id===id)||o.doing==="sleep"))return;
-    if(hd0Company.some(x=>x.id===id)&&(o.phase!=="solo"||id==="pillow"&&o.seat!=="sofa"))return;
-    if(hd0House.some(x=>x.id===id)&&o.phase!=="solo"&&!(id==="refill"&&o.phase==="joined"))return;
-    if(hd0Gestures.some(x=>x.id===id))continue;
-    if(["blocked","interrupted"].includes(o.phase))return;
-    if(id==="leave"){if(!["joined","joining"].includes(o.phase))return;continue;}
-    if(o.phase==="joining")return;
-    if((id==="hug"&&(o.seat==="desk"||o.seat==="bed"||o.activity==="read"&&o.seat!=="sofa"))||
-       (Object.hasOwn(hd0Join,id)&&(o.seat!=="sofa"||o.phase!=="solo"))||
-       (id==="read_with"&&o.activity!=="read")||(id==="listen_with"&&o.activity!=="listen"))return;
-  }
+    !Array.isArray(o.actions)||o.actions.length>stageGroups.size||new Set(o.actions).size!==o.actions.length)return;
+  for(const id of o.actions)if(!possible(o,id))return;
   return {v:2,seat:o.seat,fish:o.fish,activity:o.activity,phase:o.phase,actions:[...o.actions],...(busy?{doing:o.doing}:{}),
-    ...(a?{awareness:{activity:a.activity,near:a.near,recent:[...a.recent]}}:{})};
+    ...(a?{awareness:{activity:a.activity,near:a.near}}:{})};
 }
 
 const planChoices = ["stand","sofa","desk","bed","hug","pat","kiss","sleep_with"];
 const planStates = ["preparing","acting","completed","failed","cancelled","rejected","unconfirmed"];
 type Feedback = {goal:string;status:string;step:string};
-export type HD0View = HD0Scene & {pending?:string;requested?:true;goals?:string[];feedback?:Feedback};
+export type HD0View = HD0Scene & {pending?:string;goals?:string[];feedback?:Feedback};
 export function readHD0View(input:unknown):HD0View|undefined {
   if(!input||typeof input!=="object"||Array.isArray(input))return;
-  const {pending,requested,goals,feedback,...base}=input as Record<string,unknown>;
-  const raw=readHD0Scene(base);
-  if(!raw)return;
-  const live: HD0View=raw;
+  const {pending,goals,feedback,...base}=input as Record<string,unknown>;
+  const live: HD0View|undefined=readHD0Scene(base);
+  if(!live)return;
   // Future goals are NOT available skills. Validate against a free actor
   // without granting the current actor any new executable operation.
   if(goals!==undefined){
     if(!live.doing||live.phase!=="solo"||!live.actions.includes("break_activity")||
        !Array.isArray(goals)||!goals.length||goals.length>planChoices.length||
-       new Set(goals).size!==goals.length||!goals.every(g=>planChoices.includes(g)))return;
-    const {doing,awareness,...free}=live;
-    if(!readHD0Scene({...free,actions:goals}))return;
+       new Set(goals).size!==goals.length)return;
+    const {doing,...free}=live;
+    for(const goal of goals)if(!planChoices.includes(goal)||!possible(free,goal))return;
     live.goals=[...goals];
   }
   if(feedback!==undefined){
@@ -253,15 +318,10 @@ export function readHD0View(input:unknown):HD0View|undefined {
     live.feedback={goal,status,step};
   }
   if(pending!==undefined){
-    if(typeof pending!=="string"||live.phase!=="solo"||live.doing||
+    if(typeof pending!=="string"||live.phase!=="solo"||live.doing||live.feedback||
        !["tea","read_with","listen_with","pillow","tv","web_with","game_with","meal_with","sleep_with"].includes(pending)||
-       !readHD0Scene({...raw,actions:[pending]}))return;
-    if(requested!==undefined)return;
+       !possible(live,pending))return;
     return {...live,pending};
-  }
-  if(requested!==undefined){
-    if(requested!==true||![...live.actions,...(live.goals??[])].some(k=>["pat","kiss","hug"].includes(k)))return;
-    return {...live,requested:true};
   }
   return live;
 }
@@ -278,8 +338,19 @@ export interface HD0Motion {
 // Studio, the room bridge and the renderer validate the same wire selection.
 // A planned skill still has to pass the executor's live preparation checks.
 export function readHD0Motion(input: unknown, motion: unknown): HD0Motion | undefined {
+  return bindHD0Motion(input)?.(motion);
+}
+
+// For enumerating one menu only. Selection must re-read the live view.
+export function bindHD0Motion(input: unknown) {
   const view = readHD0View(input);
-  if (!view || (motion != null && (typeof motion !== "object" || Array.isArray(motion)))) return;
+  if (!view) return;
+  const skills = new Set([...view.actions,...view.goals??[]]);
+  return (motion: unknown) => projectMotion(view, skills, motion);
+}
+
+function projectMotion(view: HD0View, skills: Set<string>, motion: unknown): HD0Motion | undefined {
+  if (motion != null && (typeof motion !== "object" || Array.isArray(motion))) return;
   const m = (motion ?? {}) as Record<string, unknown>;
   const safe: HD0Motion = {};
   const { skill, answer, reply, target, focus } = m;
@@ -291,15 +362,14 @@ export function readHD0Motion(input: unknown, motion: unknown): HD0Motion | unde
     safe.cancelGoal = true;
   }
   if (skill !== undefined) {
-    if (typeof skill !== "string" || (!view.actions.includes(skill) && !view.goals?.includes(skill))) return;
+    if (typeof skill !== "string" || !skills.has(skill)) return;
     safe.skill = skill;
   }
   if (answer !== undefined) {
     if (!view.pending || (answer !== "accept" && answer !== "decline") || skill || reply !== undefined) return;
     safe.answer = answer;
   }
-  const requested = view.requested && (skill === "hug" || skill === "pat" || skill === "kiss");
-  if (requested || (skill === "sleep_with" && (reply !== undefined || view.goals?.includes(skill)))) {
+  if (skill === "sleep_with" && (reply !== undefined || view.goals?.includes(skill))) {
     if (reply !== "request" || view.pending) return;
     safe.reply = reply;
   } else if (reply !== undefined) return;
@@ -314,3 +384,11 @@ export function readHD0Motion(input: unknown, motion: unknown): HD0Motion | unde
   }
   return Object.keys(safe).length ? safe : undefined;
 }
+
+export const isHD0Sky = (value:unknown):value is string =>
+  typeof value==="string" && ["clear","cloudy","rain","snow","fog","storm"].includes(value);
+
+// Upper bound for an unsolicited offer, never a grant. Only the physical
+// executor can establish stability, hands free or an invited side embrace.
+export const hd0TouchLimit = (seat:unknown,reading:boolean) =>
+  !reading && (seat==="sofa" || seat==="away") ? "all" : "gentle";

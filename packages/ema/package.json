@@ -1,6 +1,6 @@
 {
   "name": "@prism-shadow/EverMemoryArchive",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "EverMemoryArchive core system prompt configuration for creating EMA companion agents or installing personality features into existing Penguin agents.",
   "author": "Ema Fan Club",
   "license": "Apache-2.0",
@@ -58,6 +58,7 @@
     "@prismshadow/penguin-core": "^0.2.21",
     "fast-xml-parser": "^5.12.0",
     "hono": "^4.13.16",
+    "rxjs": "7.8.2",
     "silk-wasm": "^3.7.1",
     "smol-toml": "^1.9.1"
   },

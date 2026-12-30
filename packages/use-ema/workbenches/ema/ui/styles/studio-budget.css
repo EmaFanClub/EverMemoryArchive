@@ -6,16 +6,23 @@
 
 .activity-rhythm-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
-  gap: 12px;
+  gap: .5rem;
 }
+
+#activity-rhythm-meta { flex: 1 1 11rem; color: var(--fg); }
+#activity-notice { align-self: center; flex-wrap: wrap; max-width: 100%; white-space: normal; }
+.ema-shell[data-view=teacher] #activity-notice, #activity-notice[hidden] { display: none; }
+#activity-notice span:last-child { color: var(--accent); }
 
 .activity-rhythm-grid {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr));
   gap: 10px;
 }
+
+.activity-rhythm-grid:empty { display: none; }
 
 .activity-stat-box {
   background: var(--bg);
@@ -37,36 +44,6 @@
   font-weight: 600;
   color: var(--fg);
   font-family: var(--font-mono);
-}
-
-.activity-recent-ticks {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.activity-tick-row {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 7px 10px;
-  border-radius: var(--radius-sm);
-  background: var(--bg);
-  border: 1px solid var(--border-subtle);
-  font-size: 12px;
-}
-
-.activity-tick-main {
-  color: var(--fg-secondary);
-  min-width: 0;
-}
-
-.activity-tick-time {
-  font-family: var(--font-mono);
-  font-size: 11px;
-  color: var(--fg-muted);
-  flex-shrink: 0;
 }
 
 .budget-page-head {
@@ -576,7 +553,7 @@
 }
 
 @container (max-width: 38rem) {
-  .budget-form-grid, .activity-rhythm-grid { grid-template-columns: repeat(2, minmax(0, 1fr)) }
+  .budget-form-grid { grid-template-columns: repeat(2, minmax(0, 1fr)) }
 }
 
 @container (max-width: 26rem) {

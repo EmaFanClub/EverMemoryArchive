@@ -2,7 +2,8 @@ import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
-import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+import { runScheduleCliCommand } from "../src/cli/schedule-commands.js";
 import { ensureEmaGlobalConfig } from "../src/config.js";
 import {
   USE_EMA_WORLD_ROUTE_PREFIX,
@@ -10,6 +11,7 @@ import {
   resolveWorldHubConnection,
 } from "../src/world-connection.js";
 import { createWorldHubInstance, type SharedWorldHub } from "../src/world-hub.js";
+import type { EmaCtx } from "../src/interfaces.js";
 import { postWorldMessages } from "../src/world-post.js";
 
 describe("World child Hub & CLI Auto-Discovery", () => {
@@ -64,7 +66,9 @@ describe("World child Hub & CLI Auto-Discovery", () => {
 
     expect(hub).not.toHaveProperty("httpServer");
     expect([...hub.registry.keys()]).toEqual(["channel"]);
-    expect(hub.listFormattedRoutes().some((r) => r.prefix.startsWith("/world/channel"))).toBe(true);
+    expect(hub.listFormattedRoutes()).toContainEqual(expect.objectContaining({
+      prefix: "/world/channel/*", worldName: "PenguinChannelWorld",
+    }));
     hub.dispose();
     expect(hub.registry.size).toBe(0);
     expect(hub.actionWorlds.size).toBe(0);
@@ -213,6 +217,33 @@ describe("World child Hub & CLI Auto-Discovery", () => {
     ).rejects.toThrow("Expected 'ema world ls|get|post|defer'");
   });
 
+  it("only lists and cancels stored schedules, by positional id or --id", async () => {
+    const requests: string[] = [];
+    const url = "http://fixture.invalid";
+    const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async (target, init) => {
+      requests.push(`${init?.method} ${target}`);
+      return Response.json({ ok: true, schedules: [] });
+    });
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    disposables.push(() => {
+      fetch.mockRestore();
+      log.mockRestore();
+    });
+    const run = (...args: string[]) =>
+      runScheduleCliCommand(["schedule", ...args, "--persona", "fixture", "--url", url]);
+    for (const cmd of ["set", "add"]) {
+      await expect(run(cmd, "--in", "2h", "--note", "sample")).rejects.toThrow("Unknown");
+    }
+    await run("ls", "--all");
+    await run("cancel", "record-01");
+    await run("cancel", "--id", "record-02");
+    expect(requests).toEqual([
+      `GET ${url}/world/schedule?persona=fixture&all=1`,
+      `DELETE ${url}/world/schedule?id=record-01&persona=fixture`,
+      `DELETE ${url}/world/schedule?id=record-02&persona=fixture`,
+    ]);
+  });
+
   it("ignores ambient PENGUIN_API_URL/TOKEN when an explicit --config is selected", async () => {
     const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "ema-explicit-cfg-"));
     disposables.push(() => fs.rmSync(tmpRoot, { recursive: true, force: true }));
@@ -291,6 +322,18 @@ describe("World child Hub & CLI Auto-Discovery", () => {
         dispose() { closed.push("unstarted:" + worldId); },
       },
     });
+    function* installing() {
+      yield make("first");
+      throw Error("second factory failed");
+    }
+    expect(() => createWorldHubInstance({ config: cfg, extraWorlds: installing() })).toThrow(/second factory/);
+    expect(closed).toEqual(["unstarted:first"]);
+    closed.length = 0;
+    expect(() => createWorldHubInstance({
+      config: cfg, extraWorlds: ["again", "again", "trailing"].map(make),
+    })).toThrow(/duplicate/i);
+    expect(closed).toEqual(["unstarted:trailing", "unstarted:again", "unstarted:again"]);
+    closed.length = 0;
     expect(() => createWorldHubInstance({
       config: cfg, extraWorlds: ["first", "second", "bad", "trailing"].map(make),
     })).toThrow(/boom-on-start/);
@@ -300,7 +343,18 @@ describe("World child Hub & CLI Auto-Discovery", () => {
     expect(closed).toEqual(["unstarted:channel"]);
     closed.length = 0;
     const web = make("web"), bili = make("bilibili");
-    const hub = createWorldHubInstance({ config: cfg, extraWorlds: [web, bili] });
+    const alias = {
+      worldId: "other",
+      world: {
+        start: ({ router }: EmaCtx) => router.serve("/world/web-alt", () => "ok"),
+        interact: web.world.interact,
+      },
+    };
+    const hub = createWorldHubInstance({ config: cfg, extraWorlds: [web, bili, alias] });
+    disposables.push(hub.dispose);
+    expect(hub.listFormattedRoutes()).toContainEqual(expect.objectContaining({
+      prefix: "/world/web-alt", worldName: "OtherWorld",
+    }));
     expect(hub.registry.get("web")).toBe(web.world);
     expect(hub.registry.get("bilibili")).toBe(bili.world);
     hub.dispose();
@@ -341,6 +395,9 @@ describe("World child Hub & CLI Auto-Discovery", () => {
       .toMatchObject({ ok: false, uncertain: true, sentMessages: [], messageIds: [] });
     for (const next of [
       { ok: true, channelId: channel, messageId: "first" },
+      { ok: true, channelId: channel, messageId: "second", blocked: true },
+      { ok: true, channelId: channel, messageId: "second", uncertain: true },
+      { ok: true, channelId: channel, messageIds: ["second", "extra"], sentCount: 1 },
       { ok: true, channelId: "other", messageId: "second" },
       { ok: true, channelId: channel },
       undefined,

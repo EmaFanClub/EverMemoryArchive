@@ -1,56 +1,20 @@
-import {
-  BilibiliRateLimitError,
-  type BilibiliRateLimitConfig,
-  type ThankGiftOptions,
-  type ThankGuardOptions,
-  type ThankSuperChatOptions,
-} from "./types.js";
+import { BilibiliRateLimitError, type BilibiliRateLimitConfig } from "./types.js";
 
-export function formatBilibiliThankGift(opts: ThankGiftOptions): string {
-  if (!opts) return "感谢您的礼物赠送！";
-  if (opts.message) return opts.message;
-  const uname = opts.uname || "观众";
-  const giftName = opts.giftName || "礼物";
-  const countPart = opts.num && opts.num > 1 ? ` x${opts.num}` : "";
-  return `感谢 ${uname} 赠送的 ${giftName}${countPart}！`;
-}
-
-export function formatBilibiliThankSuperChat(opts: ThankSuperChatOptions): string {
-  if (!opts) return "感谢您的醒目留言！";
-  if (opts.customMessage) return opts.customMessage;
-  const uname = opts.uname || "观众";
-  const price = opts.price ?? 0;
-  const msgPart = opts.message ? `：${opts.message}` : "！";
-  return `感谢 ${uname} 的醒目留言（¥${price}）${msgPart}`;
-}
-
-export function formatBilibiliThankGuard(opts: ThankGuardOptions): string {
-  if (!opts) return "热烈欢迎加入大航海！";
-  if (opts.message) return opts.message;
-  const uname = opts.uname || "观众";
-  const guardName =
-    opts.guardName || (opts.guardLevel === 1 ? "总督" : opts.guardLevel === 2 ? "提督" : "舰长");
-  return `热烈欢迎 ${uname} 加入大航海（${guardName}）！`;
-}
+export const BILIBILI_OUTBOUND_ACTIONS: ReadonlySet<string> = new Set([
+  "comment.like",
+  "post.publish",
+  "dynamic.publish",
+  "comment.reply",
+  "danmaku.send",
+  "dm.send",
+]);
 
 export function normalizeBilibiliPartTarget(
   raw: string,
   targets: { rooms: string[]; dmTargets: string[]; videoTargets: string[] },
 ): string {
   const trimmed = raw.trim();
-  if (
-    trimmed === "comment.like" ||
-    trimmed === "post.publish" ||
-    trimmed === "dynamic.publish" ||
-    trimmed === "comment.reply" ||
-    trimmed === "danmaku.send" ||
-    trimmed === "dm.send" ||
-    trimmed === "danmaku.thank_gift" ||
-    trimmed === "danmaku.thank_superchat" ||
-    trimmed === "danmaku.thank_guard"
-  ) {
-    return trimmed;
-  }
+  if (BILIBILI_OUTBOUND_ACTIONS.has(trimmed)) return trimmed;
   if (trimmed.startsWith("bilibili:live_room:")) {
     return `room:${trimmed.replace("bilibili:live_room:", "")}`;
   }

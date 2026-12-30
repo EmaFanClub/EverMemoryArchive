@@ -3,6 +3,7 @@
 This is a desktop renderer and interaction lab inside the EMA repository. It is
 not a new npm package, a VRChat client, or an always-on service. The scene is a
 simulation, not evidence that a persona read a book or watched a particular video.
+For a running Actor, see [paired visits, controls and receipts](RESIDENT.md).
 
 ## From a checkout
 
@@ -527,6 +528,8 @@ choose a time zone and outdoor source in its Penguin workbench. Open a
 desired fields. Review them in **EMA 工坊 → 世界 → 访问权限**. Room talks
 through UseEma to the existing World adapter; it never runs its own
 provider or approvals page. The unpaired lab uses the simulation.
+A local sky display does not by itself send weather to a resident.
+That needs [a separate sharing choice](../../../docs/reference/perception.md#现场与见证).
 
 Clock-based daylight is an approximation, independent of debug speed.
 Outdoor values drive the balcony, line drying and gradual indoor drift;
@@ -659,6 +662,11 @@ source, not in a served bundle. No scene exports, vendor copies, credentials,
 books, chat transcripts, recordings or hot-reload caches belong in this tree.
 
 ### TypeScript boundary (T0 / T1)
+
+Live visits use [page.ts](client/page.ts) for the visitor's choices and
+[access.ts](server/access.ts) for the pairing's grants. The [resident](../../../packages/ema/src/worlds/room-actor.ts)
+sees only what the visit permits. The [home](../../../docs/reference/world.md#行动与回执)
+confirms physical changes; the originating page confirms display.
 
 Edit the TypeScript implementation for frame orchestration, pose projection,
 actor memory and composition, attention, locomotion, walking, body layers,

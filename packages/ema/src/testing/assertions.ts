@@ -8,7 +8,6 @@
  * 4. Token & cost telemetry (prompt/cached/output tokens, USD cost, firewall blocks)
  */
 
-import type { ConversationFlowSnapshot } from "../activities/flow-state.js";
 import type { ObservedToolCall } from "../cognition/llm-client.js";
 import type { LlmCallMetrics } from "../cognition/types.js";
 import {
@@ -27,8 +26,6 @@ export interface EmaTestTurnResult {
   mentioned: boolean;
   forwardedToAgent: boolean;
   observerFollowUp: boolean;
-  flowStateBefore: ConversationFlowSnapshot;
-  flowStateAfter: ConversationFlowSnapshot;
   prompt: string | null;
   outboundBubbles: FakeQqBotOutboundMessage[];
   rawAgentText: string;
@@ -50,7 +47,6 @@ export interface BehavioralAssertionReport {
   /** Requires context-aware review. null means no judgement, not a pass. */
   isDeadEndPeriod: boolean | null;
   continuation: "open" | "complete" | "blocked" | "unjudged";
-  goodbyeOverchasing: boolean;
   hasFabricatedAudioDetail: boolean;
   hasMusicCriticJargon: boolean;
   hasOutOfCharacterBroOrElderTone: boolean;
@@ -131,10 +127,6 @@ export function evaluateBehavioralTurnQuality(
   const continuation = options?.continuation ?? "unjudged";
   const isDeadEndPeriod = continuation === "unjudged" ? null : continuation === "blocked";
 
-  // Cooldown restraint: during COOLDOWN, sending > 1 bubble or pushing a new question is overchasing
-  const goodbyeOverchasing =
-    turn.flowStateBefore.mode === "COOLDOWN" && (bubbleCount > 1 || questionCount >= 1);
-
   // Audio honesty: claiming specific audio/arrangement details without ever calling bilibili/listen
   const listened = calledBilibiliListen || Boolean(options?.sessionAlreadyCalledListen);
   const hasFabricatedAudioDetail = !listened && AUDIO_SENSORY_CLAIM_RE.test(combined);
@@ -154,7 +146,6 @@ export function evaluateBehavioralTurnQuality(
   if (hasStageBracket) redLineFlags.push("STAGE_BRACKET");
   if (hasAiAssistantTone) redLineFlags.push("AI_ASSISTANT_TONE");
   if (isRoboticInterrogation) redLineFlags.push("ROBOTIC_INTERROGATION");
-  if (goodbyeOverchasing) redLineFlags.push("GOODBYE_OVERCHASING");
   if (hasFabricatedAudioDetail) redLineFlags.push("FABRICATED_AUDIO_DETAIL");
   if (hasMusicCriticJargon) redLineFlags.push("MUSIC_CRITIC_JARGON");
   if (hasOutOfCharacterBroOrElderTone) redLineFlags.push("OOC_BRO_OR_ELDER_TONE");
@@ -172,7 +163,6 @@ export function evaluateBehavioralTurnQuality(
     isRoboticInterrogation,
     isDeadEndPeriod,
     continuation,
-    goodbyeOverchasing,
     hasFabricatedAudioDetail,
     hasMusicCriticJargon,
     hasOutOfCharacterBroOrElderTone,

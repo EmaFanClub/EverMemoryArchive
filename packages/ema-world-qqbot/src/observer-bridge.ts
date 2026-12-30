@@ -40,6 +40,7 @@ import {
 export interface QQBotObserverBridgeDeps {
   readonly party?: QQBotWorldOptions["party"];
   readonly getConfig: () => QQBotWorldConfig;
+  readonly targetPersona: (channelId: string) => string | undefined;
   readonly store: SqliteWorldStore;
   readonly now: () => number;
   readonly liveFlowByChannel: Map<string, LiveFlowChannelState>;
@@ -182,8 +183,6 @@ export class QQBotObserverBridge {
   }
 
   async ensureBatchFacesEnriched(batch: ReadonlyArray<EmaInput>): Promise<EmaInput[]> {
-    const nowMs = this.deps.now();
-    const contextLimit = this.getEffectiveObserverContextLimit();
     // The official and paired observer IDs are different namespaces. Export
     // only an ordinal within this batch, never the mapping itself.
     const links = this.deps.getConfig().observerUserMap;
@@ -257,51 +256,42 @@ export class QQBotObserverBridge {
         }
       }
 
-      if (idx === 0 && contextLimit > 0) {
-        const parsedCh = parseQQBotChannelId(nextItem.partId);
-        if (parsedCh?.scope === "group") {
-          const obsGroupId = this.resolveObserverGroupIdForOfficialGroup(
-            nextItem.partId,
-            parsedCh.openId,
-          );
-          if (obsGroupId) {
-            const links = this.deps.getConfig().observerUserMap;
-            const sender = nextItem.sender?.id ?? "";
-            const excludeUserId = sender.startsWith("obs:") ? sender.slice(4)
-              : links && Object.hasOwn(links, sender) ? links[sender] : "";
-            const recent = this.observerContext.getRecent({
-              groupId: obsGroupId,
-              limit: contextLimit,
-              beforeMs: nextItem.timestamp + 2_000,
-              nowMs,
-              excludeText: nextItem.content,
-              ...(links ? { excludeUserId } : {}),
-            });
-            if (recent.length > 0) {
-              nextItem = {
-                ...nextItem,
-                metadata: {
-                  ...(nextItem.metadata ?? {}),
-                  recentGroupContext: recent.map(m => {
-                    const line = {
-                      sender: observerSender(nextItem.partId, m).name,
-                      ...(m.partyAudience === "member" ? { audience: "member" } : {}),
-                      text: m.text,
-                      eventTime: m.eventTime,
-                    };
-                    this.contextHandles.get(m)?.bind(line);
-                    return line;
-                  }),
-                },
-              };
-            }
-          }
-        }
-      }
-
       if (labels) nextItem = { ...nextItem, metadata: { ...nextItem.metadata, partySlot: labels[idx] } };
       enriched.push(nextItem);
     }
+
+    // Recheck sharing after any async face lookup. One recap belongs to the
+    // whole batch, up to its last input, even though it travels on the first.
+    const limit = this.getEffectiveObserverContextLimit();
+    const first = enriched[0];
+    if (!limit || !first || !batch.every(m => m.world === "qqbot" && m.partId === first.partId)) return enriched;
+    const parsed = parseQQBotChannelId(first.partId);
+    if (parsed?.scope !== "group") return enriched;
+    const groupId = this.resolveObserverGroupIdForOfficialGroup(first.partId, parsed.openId);
+    if (!groupId) return enriched;
+    const last = batch[batch.length - 1];
+    const sender = last.sender.id;
+    const currentLinks = this.deps.getConfig().observerUserMap;
+    const excludeUserId = sender.startsWith("obs:") ? sender.slice(4)
+      : currentLinks && Object.hasOwn(currentLinks, sender) ? currentLinks[sender] : "";
+    const nowMs = this.deps.now();
+    const recent = this.observerContext.getRecent({
+      groupId, limit, nowMs, beforeMs: Math.min(nowMs, last.timestamp),
+      excludeText: last.content,
+      ...(currentLinks ? { excludeUserId } : {}),
+    });
+    if (!recent.length) return enriched;
+    const recentGroupContext = recent.map(m => {
+      const line = {
+        sender: observerSender(first.partId, m).name,
+        ...(m.partyAudience === "member" ? { audience: "member" } : {}),
+        text: m.text,
+        eventTime: m.eventTime,
+      };
+      this.contextHandles.get(m)?.bind(line);
+      return line;
+    });
+    enriched[0] = { ...first, metadata: { ...first.metadata, recentGroupContext } };
     return enriched;
   }
 
@@ -487,9 +477,10 @@ export class QQBotObserverBridge {
   ): void {
     const mapped = this.resolveOfficialChannelForObserverGroup(ctxMsg.groupId);
     if (!mapped) return;
+    const targetPersona = this.deps.targetPersona(mapped.channelId);
+    const sameRecipient = () => targetPersona === this.deps.targetPersona(mapped.channelId);
 
-    // Mechanism-only gate: forward whenever QQ's real persistent 60-min passive reply window is open
-    // (survives server restarts; no artificial 8-minute timer or closing-cue regex deafening).
+    // The QQ passive reply window survives a restart.
     const activeWindow = this.deps.store.getActiveReplyWindow(mapped.channelId, nowMs);
     if (!activeWindow) {
       // Never manufacture a dispatch, alter a reply window or cancel a
@@ -523,6 +514,11 @@ export class QQBotObserverBridge {
         void receipt.accepted.catch(()=>false).then(accepted=>{
           if(this.seenObserverFlowIds.get(key)!==pending)return;
           if(accepted)return confirmed();
+          if (!sameRecipient()) {
+            this.remember(key);
+            this.observerContext.forget(ctxMsg.groupId, ctxMsg.messageId);
+            return;
+          }
           this.seenObserverFlowIds.delete(key);
           this.contextHandles.delete(stored);
           pending.retry?.();
@@ -533,15 +529,7 @@ export class QQBotObserverBridge {
 
     let flow: LiveFlowChannelState | undefined = this.deps.liveFlowByChannel.get(mapped.channelId);
     if (!flow) {
-      flow = {
-        channelId: mapped.channelId,
-        groupOpenId: mapped.groupOpenId,
-        lastAtMs: nowMs,
-        lastBotReplyMs: 0,
-        lastOfficialText: "",
-        lastBotReplyText: "",
-        closingCueSeen: false,
-      };
+      flow = { lastBotReplyMs: 0, lastBotReplyText: "" };
       this.deps.liveFlowByChannel.set(mapped.channelId, flow);
     }
 
@@ -576,12 +564,7 @@ export class QQBotObserverBridge {
 
     const normContent = normalizeFlowDedupeText(content);
     const bound = this.deps.getConfig().observerUserMap;
-    if (!bound && (
-      (flow.lastOfficialText &&
-        nowMs - flow.lastAtMs <= 8_000 &&
-        normalizeFlowDedupeText(flow.lastOfficialText) === normContent) ||
-      hasRecentFlowMessage(flow.recentOfficialMessages, normContent, nowMs, 8_000)
-    )) {
+    if (!bound && hasRecentFlowMessage(flow.recentOfficialMessages, normContent, nowMs, 8_000)) {
       return;
     }
 
@@ -622,14 +605,6 @@ export class QQBotObserverBridge {
       nowMs,
     );
 
-    if (
-      /(晚安|去睡了|睡啦|先去忙|去忙了|忙去了|回头聊|下次聊|拜拜|先撤了|先下了)/i.test(content)
-    ) {
-      flow.closingCueSeen = true;
-    } else {
-      flow.lastAtMs = nowMs;
-    }
-
     const obsInput: EmaInput = {
       id: `obs_flow_${ctxMsg.messageId || nowMs}_${crypto.randomBytes(2).toString("hex")}`,
       world: "qqbot",
@@ -643,11 +618,12 @@ export class QQBotObserverBridge {
         ...(attention && attention.audience !== "unspecified" ? { partyAudience: attention.audience } : {}),
         observerGroupId: ctxMsg.groupId,
         groupOpenId: mapped.groupOpenId,
-        ...(flow.targetPersona ? { targetPersona: flow.targetPersona } : {}),
+        ...(targetPersona ? { targetPersona } : {}),
       },
     };
 
     const forward = () => {
+      if (!sameRecipient()) return;
       if (attention) this.party.count(attention);
       this.observerLiveFlowForwardedCount += 1;
       this.deps.onLiveFlowInbound(obsInput, mapped.groupOpenId, nowMs);

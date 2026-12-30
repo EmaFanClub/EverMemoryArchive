@@ -4,15 +4,16 @@ import * as path from "node:path";
 import { parse as parseToml } from "smol-toml";
 import {
   EmaPersonalMemoStore,
-  appendColdArchiveRecord,
+  coldArchive,
   exportFullActivityBackup,
   generatePenguinSystemConfigYaml,
   loadOrCreateCognitiveState,
-  readColdArchiveRecordsBounded,
+  readArchiveSnapshot,
   readPersonalMemoSnapshot,
   restoreFullActivityBackup,
   saveCognitiveState,
   syncCompanionAgentState,
+  type ColdArchiveEntry,
   type CompanionCognitiveState,
   type DreamJournalEntry,
   type EpochMemoryIndexItem,
@@ -33,6 +34,55 @@ import type { ArchiveRouteContext } from "./archive-backup.js";
 
 function isPlainRecord(val: unknown): val is Record<string, unknown> {
   return Boolean(val && typeof val === "object" && !Array.isArray(val));
+}
+
+const MAX_ARCHIVE_SCENES = 500;
+
+// Export and restore must agree on which v1 indices can round-trip. Older
+// snapshots may omit either level, but a damaged one must not turn into [].
+function indexRows<K extends "sceneId" | "epochId">(raw: unknown, key: K) {
+  if (raw === undefined) return [];
+  if (!Array.isArray(raw)) throw new TypeError("Invalid memory index");
+  if (raw.length > (key === "sceneId" ? 2000 : 200)) throw new RangeError("Memory index exceeds cap");
+  const seen = new Set<string>();
+  for (const row of raw) {
+    if (!isPlainRecord(row) || typeof row.summary !== "string") throw new TypeError("Invalid index entry");
+    const id = row[key];
+    if (typeof id !== "string" || !id.trim() || seen.has(id.trim())) throw new TypeError("Invalid index ID");
+    seen.add(id.trim());
+  }
+  return raw as Array<Record<K | "summary", string> & Record<string, unknown>>;
+}
+
+// Legacy v1 snapshots may have no archive or omit archivedAt. Do not silently
+// discard malformed rows or let a second scene overwrite an earlier one.
+type RestoreScene = Omit<ColdArchiveEntry, "archivedAt"> & { archivedAt?: string };
+
+function portableScenes(raw: unknown): RestoreScene[] | undefined {
+  if (raw === undefined) return [];
+  if (!Array.isArray(raw) || raw.length > MAX_ARCHIVE_SCENES) return;
+  const scenes = new Set<string>(), archives = new Set<string>();
+  const records: RestoreScene[] = [];
+  for (const entry of raw) {
+    if (!isPlainRecord(entry)) return;
+    const archiveId = typeof entry.archiveId === "string" ? entry.archiveId.trim() : "";
+    const sceneId = typeof entry.sceneId === "string" ? entry.sceneId.trim() : "";
+    if (!archiveId || !sceneId || archives.has(archiveId) || scenes.has(sceneId)) return;
+    if (!Array.isArray(entry.items) || !entry.items.every(item =>
+      isPlainRecord(item) && typeof item.turnId === "string" && item.turnId.length > 0 &&
+      Number.isSafeInteger(item.turnIndexInScene) && typeof item.inputText === "string"
+    )) return;
+    archives.add(archiveId);
+    scenes.add(sceneId);
+    records.push({
+      archiveId, sceneId,
+      title: typeof entry.title === "string" ? entry.title : sceneId,
+      setting: typeof entry.setting === "string" ? entry.setting : "",
+      ...(typeof entry.archivedAt === "string" ? { archivedAt: entry.archivedAt } : {}),
+      items: entry.items as MemoryItem[],
+    });
+  }
+  return records;
 }
 
 function readRegularFileBoundedNoFollow(
@@ -139,34 +189,49 @@ export async function handleBackupSnapshotRoute(
       warnings.push(`persona.toml skipped (${tomlRes.reason})`);
     }
 
-    let cognitiveState: Record<string, unknown> | null = null;
-    const stateRes = readRegularFileBoundedNoFollow(
-      personasDir,
-      [safeId, "cognitive-state.json"],
-      2 * 1024 * 1024,
-    );
-    if (stateRes.ok) {
-      try {
-        const parsed = JSON.parse(stateRes.text) as Record<string, unknown>;
-        cognitiveState = {
-          agentId: typeof parsed.agentId === "string" ? parsed.agentId : toAgentId(safeId),
-          companionName: typeof parsed.companionName === "string" ? parsed.companionName : safeId,
-          protagonistName: typeof parsed.protagonistName === "string" ? parsed.protagonistName : "",
-          personality: parsed.personality ?? null,
-          memoryIndex: Array.isArray(parsed.memoryIndex) ? parsed.memoryIndex : [],
-          l1MemoryIndex: Array.isArray(parsed.l1MemoryIndex) ? parsed.l1MemoryIndex : [],
-          sessionTurnCursors:
-            parsed.sessionTurnCursors && typeof parsed.sessionTurnCursors === "object"
-              ? parsed.sessionTurnCursors
-              : {},
-          updatedAt: typeof parsed.updatedAt === "string" ? parsed.updatedAt : null,
-        };
-      } catch {
-        warnings.push("cognitive-state.json unreadable (invalid JSON)");
-      }
-    } else if (stateRes.reason !== "missing") {
-      warnings.push(`cognitive-state.json skipped (${stateRes.reason})`);
+    // A light export reads the index only. In a full export the index and its
+    // verbatim scenes must belong to the same SQLite read transaction.
+    const includeColdArchive =
+      req.query?.includeColdArchive === "1" || req.query?.includeColdArchive === "true";
+    let state: CompanionCognitiveState | undefined;
+    let coldArchive: RestoreScene[];
+    try {
+      const snapshot = readArchiveSnapshot(personaDir, {
+        maxScenes: includeColdArchive ? MAX_ARCHIVE_SCENES : 0,
+        maxBytes: 3 * 1024 * 1024,
+        maxStateBytes: 2 * 1024 * 1024,
+      });
+      if (snapshot.truncated) throw new RangeError();
+      const scenes = portableScenes(snapshot.records);
+      if (!scenes || scenes.length !== snapshot.totalCount) throw new Error("Incomplete archive");
+      coldArchive = scenes;
+      state = snapshot.state;
+      indexRows(state?.memoryIndex, "sceneId");
+      indexRows(state?.l1MemoryIndex, "epochId");
+    } catch (err) {
+      const oversized = err instanceof RangeError;
+      return {
+        status: oversized ? 413 : 500,
+        headers: { "cache-control": "no-store" },
+        body: { error: oversized
+          ? "Cognitive state or cold archive exceeds the portable snapshot limit."
+          : "Cannot export a consistent cognitive state and cold archive." },
+      };
     }
+    // v1 is portable data, not a live session. Never copy session handles,
+    // replay positions, or other unlisted state into a new persona.
+    const cognitiveState = state ? {
+      agentId: typeof state.agentId === "string" ? state.agentId : toAgentId(safeId),
+      companionName: "companionName" in state && typeof state.companionName === "string"
+        ? state.companionName
+        : state.personality?.name || safeId,
+      protagonistName: typeof state.protagonistName === "string" ? state.protagonistName : "",
+      personality: state.personality ?? null,
+      memoryIndex: state.memoryIndex ?? [],
+      l1MemoryIndex: state.l1MemoryIndex ?? [],
+      sessionTurnCursors: {},
+      updatedAt: typeof state.updatedAt === "string" ? state.updatedAt : null,
+    } : null;
 
     let activities: { openLoops: unknown[]; dreamJournal: unknown[] } = {
       openLoops: [],
@@ -249,26 +314,6 @@ export async function handleBackupSnapshotRoute(
       }
     }
 
-    const includeColdArchive =
-      req.query?.includeColdArchive === "1" || req.query?.includeColdArchive === "true";
-    let coldArchive: unknown[] = [];
-    let coldArchiveTruncated = false;
-    if (includeColdArchive) {
-      const archiveDbPath = path.join(personaDir, "cold-archive.sqlite");
-      if (fs.existsSync(archiveDbPath)) {
-        try {
-          const bounded = readColdArchiveRecordsBounded(archiveDbPath, {
-            maxScenes: 500,
-            maxBytes: 3 * 1024 * 1024,
-          });
-          coldArchive = bounded.records;
-          coldArchiveTruncated = bounded.truncated;
-        } catch {
-          warnings.push("cold-archive.sqlite export failed");
-        }
-      }
-    }
-
     const totalMemosCount = Number(
       (personalMemos.summary as { total?: number } | null)?.total ?? personalMemos.items.length,
     );
@@ -277,7 +322,7 @@ export async function handleBackupSnapshotRoute(
       dreamJournal: dreamJournalTruncated,
       personalMemos: totalMemosCount > personalMemos.items.length,
       userMemoryNotes: notesTruncated,
-      ...(includeColdArchive ? { coldArchive: coldArchiveTruncated } : {}),
+      ...(includeColdArchive ? { coldArchive: false } : {}),
     };
     const corePayload = {
       schemaVersion: "ema-portable-snapshot/v1",
@@ -313,16 +358,11 @@ export async function handleBackupSnapshotRoute(
             truncated.dreamJournal ||
             truncated.personalMemos ||
             truncated.userMemoryNotes ||
-            coldArchiveTruncated ||
             warnings.length > 0,
           coldArchiveIncluded: includeColdArchive,
           counts: {
-            memoryIndexScenes: Array.isArray(cognitiveState?.memoryIndex)
-              ? cognitiveState.memoryIndex.length
-              : 0,
-            l1Epochs: Array.isArray(cognitiveState?.l1MemoryIndex)
-              ? cognitiveState.l1MemoryIndex.length
-              : 0,
+            memoryIndexScenes: cognitiveState?.memoryIndex.length ?? 0,
+            l1Epochs: cognitiveState?.l1MemoryIndex.length ?? 0,
             openLoops: activities.openLoops.length,
             dreamJournal: activities.dreamJournal.length,
             personalMemos: personalMemos.items.length,
@@ -447,76 +487,30 @@ export async function handleBackupSnapshotRoute(
       }
     }
 
-    const validatedMemoryIndex: SceneMemoryIndexItem[] = [];
-    const validatedL1Index: EpochMemoryIndexItem[] = [];
-    if (backup.cognitiveState !== null && backup.cognitiveState !== undefined) {
-      if (!isPlainRecord(backup.cognitiveState)) {
-        return { status: 400, body: { error: "cognitiveState must be an object or null." } };
-      }
-      const srcState = backup.cognitiveState;
-      if (srcState.memoryIndex !== undefined) {
-        if (!Array.isArray(srcState.memoryIndex) || srcState.memoryIndex.length > 2000) {
-          return {
-            status: 400,
-            body: { error: "cognitiveState.memoryIndex must be an array (<= 2000)." },
-          };
-        }
-        const seenSceneIds = new Set<string>();
-        for (const sc of srcState.memoryIndex) {
-          if (
-            !isPlainRecord(sc) ||
-            typeof sc.sceneId !== "string" ||
-            !sc.sceneId.trim() ||
-            typeof sc.summary !== "string"
-          ) {
-            return {
-              status: 400,
-              body: { error: "Malformed scene entry in cognitiveState.memoryIndex." },
-            };
-          }
-          const sid = sc.sceneId.trim();
-          if (seenSceneIds.has(sid)) {
-            return { status: 400, body: { error: `Duplicate sceneId in memoryIndex: ${sid}` } };
-          }
-          seenSceneIds.add(sid);
-          validatedMemoryIndex.push({
-            sceneId: sid,
-            order: typeof sc.order === "number" ? sc.order : validatedMemoryIndex.length + 1,
-            chapter: typeof sc.chapter === "string" ? sc.chapter : "live_runtime",
-            title: typeof sc.title === "string" ? sc.title : sid,
-            setting: typeof sc.setting === "string" ? sc.setting : "",
-            summary: sc.summary,
-            innerOSArc: typeof sc.innerOSArc === "string" ? sc.innerOSArc : "",
-            keyFacts: Array.isArray(sc.keyFacts) ? sc.keyFacts.map(String) : [],
-            ...(typeof sc.archiveRef === "string" ? { archiveRef: sc.archiveRef } : {}),
-            ...(typeof sc.scope === "string" ? { scope: sc.scope } : {}),
-            ...(typeof sc.rolledUpIntoEpochId === "string"
-              ? { rolledUpIntoEpochId: sc.rolledUpIntoEpochId }
-              : {}),
-          });
-        }
-      }
-      if (srcState.l1MemoryIndex !== undefined) {
-        if (!Array.isArray(srcState.l1MemoryIndex) || srcState.l1MemoryIndex.length > 200) {
-          return {
-            status: 400,
-            body: { error: "cognitiveState.l1MemoryIndex must be an array (<= 200)." },
-          };
-        }
-        for (const ep of srcState.l1MemoryIndex) {
-          if (
-            !isPlainRecord(ep) ||
-            typeof ep.epochId !== "string" ||
-            typeof ep.summary !== "string"
-          ) {
-            return {
-              status: 400,
-              body: { error: "Malformed epoch entry in cognitiveState.l1MemoryIndex." },
-            };
-          }
-          validatedL1Index.push(ep as unknown as EpochMemoryIndexItem);
-        }
-      }
+    const srcState = backup.cognitiveState ?? {};
+    if (!isPlainRecord(srcState)) {
+      return { status: 400, body: { error: "cognitiveState must be an object or null." } };
+    }
+    let validatedMemoryIndex: SceneMemoryIndexItem[];
+    let validatedL1Index: EpochMemoryIndexItem[];
+    try {
+      validatedMemoryIndex = indexRows(srcState.memoryIndex, "sceneId").map((sc, i) => ({
+        sceneId: sc.sceneId.trim(),
+        order: typeof sc.order === "number" ? sc.order : i + 1,
+        chapter: typeof sc.chapter === "string" ? sc.chapter : "live_runtime",
+        title: typeof sc.title === "string" ? sc.title : sc.sceneId.trim(),
+        setting: typeof sc.setting === "string" ? sc.setting : "",
+        summary: sc.summary,
+        innerOSArc: typeof sc.innerOSArc === "string" ? sc.innerOSArc : "",
+        keyFacts: Array.isArray(sc.keyFacts) ? sc.keyFacts.map(String) : [],
+        ...(typeof sc.reflectionScore === "number" ? { reflectionScore: sc.reflectionScore } : {}),
+        ...(typeof sc.archiveRef === "string" ? { archiveRef: sc.archiveRef } : {}),
+        ...(typeof sc.scope === "string" ? { scope: sc.scope } : {}),
+        ...(typeof sc.rolledUpIntoEpochId === "string" ? { rolledUpIntoEpochId: sc.rolledUpIntoEpochId } : {}),
+      }));
+      validatedL1Index = indexRows(srcState.l1MemoryIndex, "epochId") as unknown as EpochMemoryIndexItem[];
+    } catch {
+      return { status: 400, body: { error: "Expected at most 2000 distinct memory scenes and 200 distinct epochs." } };
     }
 
     const SAFE_NOTE_FILE_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}\.md$/;
@@ -554,9 +548,9 @@ export async function handleBackupSnapshotRoute(
       validatedNotes.push({ file: rec.file, content: rec.content });
     }
 
-    const rawCold = Array.isArray(backup.coldArchive) ? backup.coldArchive : [];
-    if (rawCold.length > 500) {
-      return { status: 400, body: { error: "coldArchive exceeds 500-scene cap." } };
+    const records = portableScenes(backup.coldArchive);
+    if (!records) {
+      return { status: 400, body: { error: "Expected at most 500 valid, distinct coldArchive scenes." } };
     }
     const rawActivities =
       backup.activities && typeof backup.activities === "object"
@@ -578,14 +572,12 @@ export async function handleBackupSnapshotRoute(
 
     const tomlPersona = isPlainRecord(parsedToml.persona) ? parsedToml.persona : {};
     const tomlIdentity = isPlainRecord(parsedToml.identity) ? parsedToml.identity : {};
+    const companionName = typeof srcState.companionName === "string" ? srcState.companionName : "";
     const displayName =
       String(
-        tomlPersona.display_name || tomlPersona.name || tomlIdentity.name || safeTargetId,
+        tomlPersona.display_name || tomlPersona.name || tomlIdentity.name || companionName || safeTargetId,
       ).trim() || safeTargetId;
-    const cogProtagonist =
-      isPlainRecord(backup.cognitiveState) && typeof backup.cognitiveState.protagonistName === "string"
-        ? backup.cognitiveState.protagonistName
-        : "";
+    const cogProtagonist = typeof srcState.protagonistName === "string" ? srcState.protagonistName : "";
     const protagonistName = String(cogProtagonist || tomlPersona.owner || "你").trim() || "你";
 
     const nonce = `${process.pid}-${crypto.randomBytes(6).toString("hex")}`;
@@ -593,7 +585,6 @@ export async function handleBackupSnapshotRoute(
     const agentsParentDir = path.join(globalCfg.appDataDir, "agents");
     const stagingAgentRoot = path.join(agentsParentDir, `.restore-agent-${nonce}`);
     let publishedAgentRoot = false;
-    let restoredColdScenes = 0;
     let restoredOpenLoops = 0;
     let restoredDreamJournal = 0;
     let restoredMemos = 0;
@@ -627,44 +618,21 @@ export async function handleBackupSnapshotRoute(
         });
       }
 
-      const statePath = path.join(stagingDir, "cognitive-state.json");
+      const archive = coldArchive(stagingDir);
+      const initial = srcState.personality;
       const restoredState = loadOrCreateCognitiveState({
-        statePath,
+        ...archive,
         agentId: targetAgentId,
         companionName: displayName,
         protagonistName,
+        initialPersonality: isPlainRecord(initial)
+          ? initial as unknown as CompanionCognitiveState["personality"]
+          : undefined,
       });
-      if (isPlainRecord(backup.cognitiveState)) {
-        const srcState = backup.cognitiveState;
-        if (isPlainRecord(srcState.personality)) {
-          restoredState.personality =
-            srcState.personality as unknown as CompanionCognitiveState["personality"];
-        }
-        restoredState.memoryIndex = validatedMemoryIndex;
-        restoredState.l1MemoryIndex = validatedL1Index;
-      }
-      saveCognitiveState(statePath, restoredState);
-
-      if (rawCold.length > 0) {
-        const archiveDbPath = path.join(stagingDir, "cold-archive.sqlite");
-        for (const rec of rawCold) {
-          if (!isPlainRecord(rec)) continue;
-          const archiveId = typeof rec.archiveId === "string" ? rec.archiveId.trim() : "";
-          const sceneId = typeof rec.sceneId === "string" ? rec.sceneId.trim() : "";
-          const title = typeof rec.title === "string" ? rec.title.trim() : sceneId;
-          const setting = typeof rec.setting === "string" ? rec.setting.trim() : "";
-          const items = Array.isArray(rec.items) ? (rec.items as MemoryItem[]) : [];
-          if (!archiveId || !sceneId) continue;
-          appendColdArchiveRecord(archiveDbPath, {
-            archiveId,
-            sceneId,
-            title,
-            setting,
-            items,
-          });
-          restoredColdScenes += 1;
-        }
-      }
+      restoredState.memoryIndex = validatedMemoryIndex;
+      restoredState.l1MemoryIndex = validatedL1Index;
+      // One transaction writes the state and every scene before staging is published.
+      saveCognitiveState(archive, restoredState, records);
 
       if (rawLoops.length > 0 || rawJournal.length > 0) {
         const actRes = restoreFullActivityBackup(path.join(stagingDir, "activities.sqlite"), {
@@ -770,7 +738,7 @@ export async function handleBackupSnapshotRoute(
           restored: {
             memoryIndexScenes: restoredState.memoryIndex.length,
             l1Epochs: restoredState.l1MemoryIndex.length,
-            coldArchiveScenes: restoredColdScenes,
+            coldArchiveScenes: records.length,
             openLoops: restoredOpenLoops,
             dreamJournal: restoredDreamJournal,
             personalMemos: restoredMemos,

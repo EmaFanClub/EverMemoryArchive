@@ -115,11 +115,11 @@ export interface EmaPersonaActivityConfig {
   scope: string;
   /** Optional human-readable target label (e.g. `"示例交流群"`). */
   label?: string;
-  /** Organic minimum wake interval in minutes (default 60). */
+  /** Minimum interval for an idle Actor observation, in minutes (default 120). */
   minWakeMinutes?: number;
-  /** Organic maximum wake interval in minutes (default 210). */
+  /** Maximum interval for an idle Actor observation, in minutes (default 240). */
   maxWakeMinutes?: number;
-  /** Legacy alias for wake interval in minutes (converted to organic band if min/max omitted). */
+  /** Legacy cadence in minutes, used only when both interval bounds are omitted. */
   heartbeatIntervalMinutes?: number;
   /** Whether to allow drifting to `lastActiveRoute` if unpinned (default `false`). */
   allowRouteDrift?: boolean;

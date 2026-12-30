@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vitest";
+import { tmpdir } from "node:os";
+import { describe, expect, it, vi } from "vitest";
 import {
   DEFAULT_BUDGET_POLICY,
   EmaBudgetLedger,
@@ -6,9 +7,99 @@ import {
   estimateMediaSenseCostUsd,
   type EmaBudgetPolicyConfig,
 } from "@prism-shadow/EverMemoryArchive";
-import { BilibiliWorld } from "../src/index.js";
+import {
+  BilibiliWorld,
+  listenBilibiliVideoAudioViaBrowser,
+  watchBilibiliVideoFramesViaBrowser,
+  type MmspSenseCallInput,
+} from "../src/index.js";
+
+const launch = vi.hoisted(() => vi.fn());
+vi.mock("../src/cdp-browser.js", () => ({
+  loadChromiumLauncher: async () => ({ launchPersistentContext: launch }),
+  resolveSystemChromeExecutablePath: () => undefined,
+}));
 
 describe("BilibiliWorld Dual-Track Budget Gate & Watch/Listen Senses", () => {
+  it("describes only the sampled data, not a title, a page screenshot, or a reaction", async () => {
+    const shot = vi.fn(async () => Buffer.from("sample"));
+    const pageShot = vi.fn(async () => Buffer.from("page"));
+    let ready = false;
+    const page = {
+      goto: vi.fn(),
+      close: async () => {},
+      waitForTimeout: vi.fn(),
+      locator: () => ({ first: () => ({ count: async () => 1, screenshot: shot }) }),
+      screenshot: pageShot,
+      evaluate: async (_fn: unknown, arg: unknown) => {
+        if (typeof arg === "string") return ready;
+        if (!arg || typeof arg !== "object") return;
+        if ("bv" in arg)
+          return {
+            metadata: { title: "标题里的主观评价", author: "作者名" },
+            audioUrl: "https://test.bilivideo.com/fake",
+          };
+        if ("streamUrl" in arg)
+          return {
+            ok: true,
+            base64: Buffer.from("sample").toString("base64"),
+            startSec: 7,
+            actualSec: 13,
+          };
+      },
+    };
+    launch.mockResolvedValue({
+      pages: () => [page],
+      cookies: async () => [{ name: "SESSDATA", value: "fixture" }],
+      close: async () => {},
+    });
+    const senseCaller = vi.fn(async (_input: MmspSenseCallInput) => ({
+      text: "观察记录",
+      promptTokens: 1,
+      responseTokens: 1,
+      costUsd: 0,
+      provider: "fake",
+      model: "fake",
+    }));
+    const options = {
+      bvid: "BV1XL1AzZERs",
+      userDataDir: tmpdir(),
+      provider: "fake",
+      model: "fake",
+      senseCaller,
+    };
+
+    const missing = await watchBilibiliVideoFramesViaBrowser({ ...options, maxFrames: 1 });
+    expect(missing).toMatchObject({
+      success: false,
+      modality: "metadata_only",
+      honestyHint: "只取得元数据，未取得视频画面。",
+    });
+    expect(shot).not.toHaveBeenCalled();
+    expect(pageShot).not.toHaveBeenCalled();
+    expect(senseCaller).not.toHaveBeenCalled();
+
+    ready = true;
+    const frames = await watchBilibiliVideoFramesViaBrowser({ ...options, maxFrames: 2 });
+    const audio = await listenBilibiliVideoAudioViaBrowser({ ...options, modality: "audio_full" });
+    expect(frames).toMatchObject({
+      frameCount: 2,
+      honestyHint: "仅采样 2 张视频画面，未采样音频。",
+    });
+    expect(audio).toMatchObject({
+      audioSeconds: 13,
+      honestyHint: "仅采样第 7–20 秒的音频，约 13 秒，未采样画面。",
+    });
+    const [[visual], [auditory]] = senseCaller.mock.calls;
+    expect(visual.inlineItems).toHaveLength(2);
+    expect(visual.prompt).toContain("2 张抽样画面");
+    expect(auditory.prompt).toContain("是否有人声");
+    expect(auditory.prompt).toContain("音色和节奏");
+    for (const { prompt } of [visual, auditory]) {
+      expect(prompt).not.toMatch(/标题里的主观评价|作者名|情绪氛围|好听|印象最深|分享|接地气|乐评/);
+    }
+  });
+
   it("gates BilibiliWorld listen/watch actions with graceful L1 fallback, caching, and dual-track spend recording", async () => {
     const ledger = new EmaBudgetLedger(":memory:");
     let policy: EmaBudgetPolicyConfig = {
@@ -19,12 +110,15 @@ describe("BilibiliWorld Dual-Track Budget Gate & Watch/Listen Senses", () => {
     };
 
     const router = new SimpleEmaRouter();
-    const world = new BilibiliWorld({ dbPath: ":memory:", passive: true });
+    const world = new BilibiliWorld({ dbPath: ":memory:", passive: true, cookies: {} });
     let listenCalls = 0;
     let inspectCalls = 0;
     world.attachBudgetRuntime({
       getLedger: () => ledger,
       getPolicy: () => policy,
+      videoWatcher: async () => {
+        throw new Error("Watch should be blocked by text-only policy");
+      },
       videoInspector: async ({ bvid }) => {
         inspectCalls += 1;
         return {
@@ -68,8 +162,8 @@ describe("BilibiliWorld Dual-Track Budget Gate & Watch/Listen Senses", () => {
           promptTokens: 1600,
           responseTokens: 180,
           costUsd: est,
-          observation: "纯钢琴伴奏搭配轻柔通透的女声，节奏舒缓，副歌情绪渐进非常治愈。",
-          honestyHint: "已真实听过 45 秒音频。",
+          observation: "可听到钢琴和人声，后半段音量升高。",
+          honestyHint: "仅采样 45 秒音频。",
           message: "listened",
         };
       },
@@ -116,7 +210,7 @@ describe("BilibiliWorld Dual-Track Budget Gate & Watch/Listen Senses", () => {
     expect(res3.result.modality).toBe("metadata_only");
     expect(res3.result.budgetDecision.reason).toBe("policy_text_only");
     expect(res3.result.approvalRequestId).toBeTruthy();
-    expect(res3.result.honestyHint).toContain("严禁声称听过旋律");
+    expect(res3.result.honestyHint).toBe("只取得元数据，未听音频。");
     expect(inspectCalls).toBe(1);
 
     // 4. User-requested listen (`trigger: "user_request"`) bills to `essential` track and succeeds even in `text_only` mode!
@@ -132,6 +226,14 @@ describe("BilibiliWorld Dual-Track Budget Gate & Watch/Listen Senses", () => {
     expect(summary.essential.todayUsd).toBeGreaterThan(0);
     expect(summary.leisure.todayUsd).toBeGreaterThan(0);
     expect(summary.pendingApprovals).toHaveLength(1);
+
+    const watch = await world.watchVideoFrames({ bvid: "BV1NewSong99", trigger: "idle_wakeup" });
+    expect(watch).toMatchObject({
+      modality: "metadata_only",
+      budgetDecision: { reason: "policy_text_only" },
+      honestyHint: "只取得元数据，未看画面。",
+    });
+    expect(ledger.getSummary(policy).leisure.todayUsd).toBe(summary.leisure.todayUsd);
 
     handle.dispose();
     ledger.close();

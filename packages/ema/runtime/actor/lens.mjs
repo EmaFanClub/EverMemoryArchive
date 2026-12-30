@@ -5,8 +5,8 @@ import { lstatSync, readFileSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 export { roomEntities, details } from "../../src/worlds/hd0-vision.ts";
 export { visualDigest } from "../../src/cognition/vision.ts";
-import { owned, read } from "../io.mjs";
-import { projection } from "./continuity.mjs";
+import { owned } from "../io.mjs";
+import { installation, privateGrant } from "./identity.mjs";
 import { visualPacket } from "../../src/cognition/vision.ts";
 import { roomEntities } from "../../src/worlds/hd0-vision.ts";
 import { Energy } from "./energy.mjs";
@@ -18,16 +18,12 @@ export function bindLens(actor,service,directory) {
   function current() {
     try {
       if (realpathSync(active)!==here || realpathSync(home)!==home) return false;
-      for (const name of ["installed-resident","eye-actor"]) {
-        const file=join(here,name), marker=lstatSync(file);
-        if (!marker.isFile() || marker.nlink!==1 || marker.size>128 || readFileSync(file,"utf8").trim()!==actor) return false;
-      }
-      const entry=read(join(here,"identities.json"))[actor];
-      if (entry?.service!==service || !/^[a-z0-9_-]+(?:\/[a-z0-9_-]+)+$/.test(entry.root) ||
-          !entry.root.endsWith("/"+actor)) return false;
-      const persona=join(".penguin/data/projects/default_project/agents/system_agent/app/data/ema",entry.root);
-      return resolve(directory)===join(root,persona) && owned(join(home,"energy.sqlite"),false,null) &&
-        !!projection(home,root,{state,persona});
+      const entry=installation(here);
+      if (!entry.installed || entry.actor!==actor || entry.state!==state || resolve(directory)!==join(root,entry.persona))
+        return false;
+      const file=join(here,"eye-actor"), marker=lstatSync(file);
+      return marker.isFile() && marker.nlink===1 && marker.size<=128 && readFileSync(file,"utf8").trim()===actor &&
+        owned(join(home,"energy.sqlite"),false,null) && !!privateGrant(home,root,entry);
     } catch { return false; }
   }
   if (!current()) return;

@@ -15,10 +15,7 @@ function make(){
    {id:"msg_u_"+key,role:"user" as const,speaker:"player",at,text:"question"},
    {id:"msg_c_"+key,role:"companion" as const,speaker:personaId,at,text:say},
  ];
- const read=(key:string)=>{
-   const saved=store.pair(key);
-   if(saved)return {say:saved[1].text};
- };
+ const read=({pair}:ReturnType<typeof store.turn>)=>pair?.[1].text;
  const save=(key:string,say:string)=>{
    store.update(seed(),log=>{log.messages.push(...pair(key,say));return true;},key);
    return {say};
@@ -38,7 +35,7 @@ it('claim before model; no duplicate even when first response is dropped; never 
  expect(fs.readdirSync(dir)).toHaveLength(0);
  const pending=send("question");
  expect((await send()).state).toBe("working");
- expect(recover).toHaveBeenCalledTimes(1);
+ expect(recover).not.toHaveBeenCalled(); // The claiming transaction handles a hot journal.
  expect((await send("question")).state).toBe("working");
  expect((await send("edited")).state).toBe("conflict");
  finish();expect(await pending).toMatchObject({state:"done",recovered:false});
@@ -67,6 +64,20 @@ it("recovers a committed gesture without replaying the motion or inventing speec
  expect(await send()).toEqual({state:"done",recovered:false,say:"",motion:{skill:"nod"}});
  expect(await send()).toEqual({state:"done",recovered:true,say:""});
  expect(calls).toBe(1);
+});
+it("recovers the reply and WebUI transcript from one transaction",async()=>{
+ const {store,read,save,id}=make();
+ await turnReceipt(store,"webui:p",id,"q",read,key=>Promise.resolve(save(key,"a")));
+ const repeat=vi.fn(), exec=vi.spyOn(DatabaseSync.prototype,"exec");
+ try{
+   const outcome=await turnReceipt(store,"webui:p",id,"q",snapshot=>{
+     expect(snapshot.pair?.[1]).toBe(snapshot.chat?.messages[1]);
+     return read(snapshot);
+   },repeat,"chat");
+   expect(outcome).toEqual({state:"done",recovered:true,say:"a"});
+   expect(exec.mock.calls.filter(([sql])=>sql.includes("BEGIN"))).toHaveLength(1);
+   expect(repeat).not.toHaveBeenCalled();
+ }finally{exec.mockRestore();}
 });
 it('do not re-invoke failed work or steal a stale claim after a worker crash',async()=>{
  const {store,read,id}=make();let count=0;
@@ -99,31 +110,32 @@ it("keeps ten distinct claims in one file; probes, replay and conflicts never wr
  finally{db.close();}
  expect(calls).toBe(10);
 });
-it("a competing claim between lookup and insert wins; no lock spans execution",async()=>{
- const {store,id,read,save}=make();
- let calls=0,winner:Promise<unknown>|undefined,release!:()=>void;
+it("claims in one transaction; a competing worker sees the claim and no lock spans execution",async()=>{
+ const {dir,store,id,read,save,seed}=make(), peer=chatStore(dir);
+ store.update(seed(),()=>true);
+ let calls=0,release!:()=>void;
  const wait=new Promise<void>(done=>{release=done;});
  const run=async(key:string)=>{calls++;await wait;return save(key,"ok");};
- const race=(key:string)=>{
-   winner??=turnReceipt(store,"garden",id,"same",read,run);
-   return read(key);
- };
- const other=turnReceipt(store,"garden",id,"same",race,run);
- expect((await other).state).toBe("working");
+ expect((await turnReceipt(peer,"garden",id,undefined,read,run)).state).toBe("missing");
+ const exec=vi.spyOn(DatabaseSync.prototype,"exec");
+ const winner=turnReceipt(store,"garden",id,"same",read,run);
+ const starts=exec.mock.calls.filter(([sql])=>sql.includes("BEGIN"));
+ exec.mockRestore();
+ expect(starts).toHaveLength(1);
  const db=new DatabaseSync(store.file);
- try{db.exec("BEGIN IMMEDIATE; ROLLBACK");}finally{db.close();}
+ // A live local actor can be queued longer than the crash-detection timeout.
+ try{db.exec("BEGIN IMMEDIATE; UPDATE receipts SET at=1; COMMIT");}finally{db.close();}
+ expect((await turnReceipt(peer,"garden",id,"same",read,run)).state).toBe("working");
  release();expect(await winner).toMatchObject({state:"done",recovered:false});
  expect(calls).toBe(1);
 });
-it("rejects different words if a competing send commits between the two reads",async()=>{
- const {store,id,read,save}=make();
- let winner:Promise<unknown>|undefined;
- const race=(key:string)=>{
-   winner=turnReceipt(store,"garden",id,"first",read,async k=>save(k,"private"));
-   return read(key);
- };
- const retry=turnReceipt(store,"garden",id,"edited",race,async()=>{throw Error("unexpected retry");});
+it("rejects different words if a competing send commits between a probe and a claim",async()=>{
+ const {dir,store,id,read,save}=make(), peer=chatStore(dir), retrySend=vi.fn();
+ expect((await turnReceipt(peer,"garden",id,undefined,read,retrySend)).state).toBe("missing");
+ const winner=turnReceipt(store,"garden",id,"first",read,async k=>save(k,"private"));
+ const retry=turnReceipt(peer,"garden",id,"edited",read,retrySend);
  expect(await retry).toEqual({state:"conflict"});
+ expect(retrySend).not.toHaveBeenCalled();
  expect(await winner).toMatchObject({state:"done",recovered:false});
 });
 it("keeps pre-existing pairs and legacy files read-only, even after new sends",async()=>{

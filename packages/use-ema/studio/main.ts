@@ -1,19 +1,22 @@
 import { mount } from "./view.js";
-import { sendTeacher } from "./teacher.js";
-import { editing, inputById, selectById, state, textAreaById } from "./state.js";
+import { leaveTeacher, sendTeacher } from "./teacher.js";
+import {
+  LOCAL_API_BASE, currentDesk, editing, inputById, localRoomWorkbench,
+  navigateWorkbench, showError, state, textAreaById,
+} from "./state.js";
 import { leaveStage, stopSpeech } from "./sound-stage.js";
 import { loadAvailableModels } from "./models.js";
 import { cancelEdit, closeEditor, closeInspector } from "./panels.js";
 import {
   cancelPersonaSelection,
-  choosePersona,
   chooseTeacher,
   closeCompanionDropdown,
   fetchPersonaCards,
   fetchPersonasList,
+  retryRemoteRoster,
   saveOrCreateIdentity,
   studioActions,
-  syncTeacher,
+  openTeacher,
   toggleCompanionDropdown,
 } from "./personas.js";
 import {
@@ -35,10 +38,10 @@ import {
 import { bindTrajectory } from "./trajectory.js";
 import { renderWorldCatalog } from "./worlds.js";
 import { initAvatarCropper } from "./cropper.js";
+import { loadActivitySummary, stopActivityRead } from "./companion-settings.js";
 import {
   bindBudgetEditor,
   loadBudgetSummary,
-  loadActivitySummary,
   setBudgetLedgerFilter,
   toggleBudgetLedgerExpanded,
 } from "./budget.js";
@@ -83,16 +86,33 @@ document.addEventListener("DOMContentLoaded", async () => {
     else if (rail.classList.contains("open")) closeRail();
   });
 
-  // Companion selector (hidden fallback)
-  selectById("companion-select")?.addEventListener("change", (e) => {
-    const target = e.target as HTMLSelectElement | null;
-    if (target?.value) void choosePersona(target.value);
-  });
-
   document.getElementById("pick-teacher")!.onclick = chooseTeacher;
   document.getElementById("teacher-open")!.onclick = chooseTeacher;
   document.getElementById("btn-new-companion")!.onclick = () => studioActions.open("create");
-
+  document.getElementById("room-open")!.onclick = async () => {
+    const target = currentDesk();
+    if (!target) return;
+    const { id: actor, project, machineId } = target;
+    // Older Room builds ignore locations. Ask the local device before switching apps.
+    const [room, status] = await Promise.all([
+      localRoomWorkbench(project),
+      fetch(LOCAL_API_BASE + "/plugins/@penguinharness/ema-world-room/status", {
+        method: "POST", mode: "same-origin", redirect: "error",
+        headers: { "x-ema-room": "2", "x-ema-actor": actor, "x-ema-project": project,
+          ...(machineId ? { "x-ema-machine": machineId } : {}) },
+      }).then(async res => {
+        const data = await res.json();
+        return { paired: res.ok && data.paired, message: data.message };
+      }).catch(() => null),
+    ]);
+    if (currentDesk() !== target) return;
+    if (!room) return showError("本机应用中心没有可用的「EMA 房间」，请先安装并启用。");
+    if (!status?.paired) return showError(status?.message || "请安装或更新这台电脑的 EMA 房间，再重试。");
+    const home = new URLSearchParams({ actor, project });
+    if (machineId) home.set("s", machineId);
+    stopSpeech();
+    navigateWorkbench(room, "/home?" + home);
+  };
   document.getElementById("btn-save-identity")!.onclick = saveOrCreateIdentity;
   document.getElementById("btn-identity-to-train")!.onclick = saveOrCreateIdentity;
   document.getElementById("confirm-reset")!.onclick = () => {
@@ -162,7 +182,7 @@ document.addEventListener("DOMContentLoaded", async () => {
       if (sendTeacher(val, onTeacherRejected(draft))) input.value = "";
       return;
     }
-    if (!state.currentId || state.step !== "use" || state.chatSending) return;
+    if (!currentDesk() || state.chatSending) return;
     input.value = "";
     void sendChatMessage(val);
   });
@@ -194,7 +214,12 @@ document.addEventListener("DOMContentLoaded", async () => {
     studioActions.open("spending", state.currentId);
   });
 
-  // World Activity refresh
+  // Both shortcuts lead to the same versioned management form, never a write.
+  document.querySelectorAll("[data-open-activity]").forEach(button => button.addEventListener("click", () => {
+    if (state.step !== "use") return;
+    closeInspector();
+    studioActions.open("activity", state.currentId);
+  }));
   document.getElementById("btn-refresh-activity")?.addEventListener("click", () => {
     void loadActivitySummary();
   });
@@ -226,24 +251,33 @@ document.addEventListener("DOMContentLoaded", async () => {
 
   window.addEventListener("pagehide", () => {
     stopChatRefresh();
+    stopActivityRead();
     cancelPersonaSelection();
     closeInspector();
     closeEditor(undefined, false);
-    syncTeacher(false);
+    leaveTeacher();
     leaveStage();
   });
   window.addEventListener("pageshow", (e) => {
     if (!e.persisted) return;
-    if (state.step === "teacher") syncTeacher(true);
+    if (state.step === "teacher") openTeacher();
     if (state.step === "use") {
       renderUseChatStream("refresh");
       void loadChatSession();
+      void loadActivitySummary();
     }
   });
   document.addEventListener("visibilitychange", () => {
     if (document.hidden) {
       stopChatRefresh();
+      stopActivityRead();
       stopSpeech();
-    } else void loadChatSession();
+      return;
+    }
+    retryRemoteRoster();
+    if (state.step === "use") {
+      void loadChatSession();
+      void loadActivitySummary();
+    }
   });
 }, { once: true });

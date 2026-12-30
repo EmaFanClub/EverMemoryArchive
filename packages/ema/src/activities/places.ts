@@ -1,11 +1,11 @@
 import { fetchHttpsPublicPinned, validatePublicHttpsFeedUrl } from "./net-guard.js";
 import type { BrowseSurfFeedOptions } from "./surf-feeds.js";
 import { createHash } from "node:crypto";
-import { existsSync } from "node:fs";
-import { join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
+import type { DatabaseSync } from "node:sqlite";
+import { readPlaces, writePlaces } from "./shelf-store.js";
 import type { EmaInput } from "../interfaces.js";
 import type { EmaPersonaActivityConfig as Pin } from "../config-types.js";
+import type { RouteKey } from "./types.js";
 
 // A place is neither an input channel nor a user identity. The capability to
 // read it comes from an installed source, not from the spelling of a message.
@@ -119,7 +119,7 @@ function parse(s: string, address?: string): Request | "list" | undefined {
   return { op, name, ...(topic ? { topic } : {}) };
 }
 type Row = { k: string; name: string; state: string; topic: string; updated: number };
-const scope = (pin: Pin) =>
+export const readingRoute = (pin: RouteKey) =>
   createHash("sha256")
     .update(JSON.stringify([pin.world, pin.channelId, pin.scope]))
     .digest("hex");
@@ -128,17 +128,10 @@ function entries(db: DatabaseSync, pin: Pin): Row[] {
     .prepare(
       "SELECT k,name,state,topic,updated FROM directions WHERE scope=? ORDER BY updated DESC LIMIT 64",
     )
-    .all(scope(pin)) as Row[];
+    .all(readingRoute(pin)) as Row[];
 }
 function rows(dir: string, pin: Pin) {
-  const path = join(dir, "places.sqlite");
-  if (!pin.publicShelf || !existsSync(path)) return [];
-  const db = new DatabaseSync(path, { readOnly: true });
-  try {
-    return entries(db, pin);
-  } finally {
-    db.close();
-  }
+  return pin.publicShelf ? readPlaces(dir, db => entries(db, pin)) ?? [] : [];
 }
 
 // Only an explicit opt-in subscription can add a URL. Ordinary messages, names,
@@ -176,8 +169,8 @@ function catalog(pin: Pin, all: Row[]) {
         options: {
           source: "rss",
           rssUrl: u.href,
-          fetchTextImpl: (_url, headers) =>
-            fetchHttpsPublicPinned(u.href, { headers, timeoutMs: 5500, maxBytes: 512 * 1024 }),
+          fetchTextImpl: (_url, headers, signal) =>
+            fetchHttpsPublicPinned(u.href, { signal, headers, timeoutMs: 5500, maxBytes: 512 * 1024 }),
         },
       });
     }
@@ -189,13 +182,8 @@ function change(dir: string, pin: Pin, request: Request, at: number) {
     if (request.op === "feed" && !publicFeed(request.topic ?? ""))
       return "未添加。请使用无查询参数的公开 HTTPS RSS 或 Atom 地址。";
   }
-  const db = new DatabaseSync(join(dir, "places.sqlite"));
-  try {
-    db.exec(
-      "PRAGMA busy_timeout=1500; CREATE TABLE IF NOT EXISTS directions(scope TEXT, k TEXT, name TEXT NOT NULL, state TEXT NOT NULL, topic TEXT NOT NULL, updated INTEGER NOT NULL, PRIMARY KEY(scope,k))",
-    );
-    db.exec("BEGIN IMMEDIATE");
-    const target = scope(pin),
+  return writePlaces(dir, db => {
+    const target = readingRoute(pin),
       all = entries(db, pin);
     const { labels } = catalog(pin, all),
       key = resolve(labels, request.name);
@@ -204,7 +192,6 @@ function change(dir: string, pin: Pin, request: Request, at: number) {
       db.prepare(
         "INSERT OR REPLACE INTO directions(scope,k,name,state,topic,updated) VALUES(?,?,?,?,?,?)",
       ).run(target, k, n, state, detail, at);
-      db.exec("COMMIT");
     };
     if (request.op === "feed") {
       const url = publicFeed(request.topic ?? "");
@@ -214,7 +201,7 @@ function change(dir: string, pin: Pin, request: Request, at: number) {
       if (all.filter((r) => r.state === "feed").length >= 5 || all.length >= 64)
         return "订阅已满，未添加。";
       put("feed:" + url.hostname, name, "feed", url.href);
-      return "已登记公开源，等空闲时再尝试读取；尚未验证可读。";
+      return "已登记公开源。本次没有访问，尚未验证是否可读。";
     }
     if (request.op === "remove") {
       const found = all.find((r) => r.state === "feed" && r.k === "feed:" + key);
@@ -224,8 +211,7 @@ function change(dir: string, pin: Pin, request: Request, at: number) {
         found.k,
         key,
       );
-      db.exec("COMMIT");
-      return "已取消自订来源，不再刷新或展示它的缓存。";
+      return "已取消自订来源，书架不再显示它的缓存。";
     }
     const mode = request.op === "pause" || request.op === "restore" ? "pause" : "prefer";
     const old = all.find(
@@ -237,20 +223,17 @@ function change(dir: string, pin: Pin, request: Request, at: number) {
     if (request.op === "restore" || request.op === "forget") {
       if (!old) return "没有对应的要求需要撤回。";
       db.prepare("DELETE FROM directions WHERE scope=? AND k=?").run(target, old.k);
-      db.exec("COMMIT");
       return "已撤回这条浏览偏好。";
     }
-    if (!key && mode === "pause") return "这个地方没有接入，不会自动浏览。";
+    if (!key && mode === "pause") return "这个地方没有接入，无需暂停。";
     if (!old && all.length >= 64) return "去处记录已满，未修改。";
     put(old?.k ?? mode + ":" + norm(name), name, mode, request.topic ?? "");
     if (!key) return "只记为想去的地方，尚无这个来源，不能声称已接入或看过。";
-    if (mode === "pause") return "已暂停该来源的自动浏览和推荐。";
+    if (mode === "pause") return "已暂停在书架上显示该来源。";
     if (all.some((r) => r.state === "pause" && resolve(labels, r.name) === key))
-      return "已记下推荐；该来源仍暂停，恢复后才会参与选取。";
-    return "已调高该来源的候选优先级，尚未浏览，是否喜欢和分享仍由你决定。";
-  } finally {
-    db.close();
-  }
+      return "已记下推荐；该来源仍暂停，暂不在书架显示。";
+    return "已记下推荐。这次只更新了偏好，没有打开内容。";
+  });
 }
 
 export function placePlan(dir: string, pin: Pin) {

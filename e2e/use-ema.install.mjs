@@ -2,6 +2,7 @@
 // Pass a built plugin directory to check it without packing. All host calls are in-memory doubles.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { stripTypeScriptTypes } from "node:module";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -45,7 +46,6 @@ const html = read(workbench + "/ui/index.html");
 assert.match(html, /<script[^>]+src=/i);
 
 // Exercise the registered command in the extracted package, not a source import.
-// The trusted CLI caller and registration HTTP endpoint are the only host doubles here.
 async function manage(plugin, verb, id, opts = {}) {
   let run, out = "";
   const command = {
@@ -69,7 +69,9 @@ globalThis.fetch = async (url, init) => {
   calls.push([init?.method, String(url), JSON.parse(init.body).agentId]);
   return Response.json({ agent: { agentId: "first_demo" } }, { status: 201 });
 };
-const wb = await import(pathToFileURL(path.resolve(pluginDir, workbench, "index.ts")));
+// This standalone entry has only type imports. Node won't strip .ts under node_modules.
+const source = stripTypeScriptTypes(read(workbench + "/index.ts"));
+const wb = await import("data:text/javascript," + encodeURIComponent(source));
 const { main } = wb.default.modules.Workbench.create({ use: { host: {} } }).api;
 assert.deepEqual((await main.handle({ method: "GET", path: "/health" })).body, {
   ok: true,
@@ -83,26 +85,20 @@ for (const pass of [1, 2]) {
   assert.deepEqual(ema.default.modules, [ema.UseEmaPlugin]);
   const plugin = new ema.UseEmaPlugin();
   plugin.paths = { root };
+  const starts = [];
+  plugin.memory = id => { starts.push(id); return ema.defaultMemory(id); };
   const effects = [];
   try {
     await plugin.setup({ contributions: {}, effect: (fn) => effects.push(fn) });
     assert.deepEqual(plugin.worldPluginRegistry.list(), []);
-    assert.equal(typeof plugin.teacher.register, "function");
     const tools = await plugin.mcp.request("/", {
       method: "POST",
       headers: { accept: "application/json, text/event-stream", "content-type": "application/json" },
       body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
     });
     assert.deepEqual((await tools.json()).result.tools.map(t => t.name).sort(), ["act", "post", "recall"]);
-    const request = async (route, body) => {
-      const res = await plugin.routes.request(
-        prefix + route,
-        body && {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(body),
-        },
-      );
+    const request = async (route) => {
+      const res = await plugin.routes.request(prefix + route);
       assert.equal(res.status, 200, route);
       return res.json();
     };
@@ -123,8 +119,7 @@ for (const pass of [1, 2]) {
     assert.equal((await manage(plugin, "voice", draft.id)).configured, false);
     assert.equal((await manage(plugin, "actor", draft.id)).actor.state, "paused");
     const activity = await request("/world/activity/status?persona=" + draft.id);
-    assert.equal(activity.status.actor.state, "paused");
-    assert.equal(activity.status.timerActive, false);
+    assert.equal(activity.status.state, "paused");
     const budget = await request("/budget?personaId=" + draft.id);
     assert.equal(budget.summary.policy.leisureDailyCapUsd, 0.0344);
     if (pass === 1) {
@@ -140,8 +135,24 @@ for (const pass of [1, 2]) {
       const turn = await ema.sendPersonaChatMessage(draft.id, "hello", host, health.personasDir);
       assert.equal(turn.reply.text, "");
     } else {
-      // The typed provisioning route sees the same creation, with no extra registration.
-      const replay = await request("/persona/create", draft);
+      // Penguin supplies the desktop session outside the plugin, not in the request body.
+      const create = (user) => {
+        const app = new plugin.routes.constructor();
+        app.use("*", async (c, next) => {
+          c.set("user", user);
+          c.set("sessionVia", "desktop");
+          await next();
+        });
+        return app.route(prefix, plugin.routes).request(prefix + "/persona/create", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(draft),
+        });
+      };
+      assert.equal((await create({ userId: "member", isAdmin: false })).status, 403);
+      const res = await create({ userId: "owner", isAdmin: true });
+      assert.equal(res.status, 200);
+      const replay = await res.json();
       assert.equal(replay.replayed, true);
       assert.equal(replay.persona.agentId, "first_demo");
     }
@@ -154,6 +165,7 @@ for (const pass of [1, 2]) {
       chat.messages.slice(-2).map((m) => m.text),
       ["hello", ""],
     );
+    assert.deepEqual(starts, [], "A paused actor must not open memory on create or replay");
     console.log(
       `[install] ${pkg.name}@${pkg.version} health=${health.version} node=${process.version} pass=${pass} text=ok`,
     );

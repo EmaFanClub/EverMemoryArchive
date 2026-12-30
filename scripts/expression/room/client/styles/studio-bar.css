@@ -123,7 +123,6 @@ html[data-studio-chat] #visitStrip:not([hidden]), #roomOffer {
   width:fit-content;
   max-width:100%;
 }
-html[data-studio-chat] #conversation:not([data-history]) #visitStrip.soft {display:none}
 #roomOffer {
   display:flex;
   align-items:center;
@@ -151,6 +150,8 @@ html[data-studio-chat] #conversation[data-history] {
 }
 #conversation[data-history] #liveSpeech #say {display:none}
 #conversation[data-history] #lines {max-height:min(36dvh,300px);margin:10px 0 12px}
+#lines #roomHistoryScope {font-size:14px;line-height:1.6}
+#lines:has(> p) #roomHistoryScope span {display:none}
 #conversation[data-history] .help {padding-top:6px}
 html[data-studio-chat] #conversation button:focus-visible {outline-offset:0}
 @media (max-width:550px) {

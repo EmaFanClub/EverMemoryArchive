@@ -1,19 +1,19 @@
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import {
   formatSelfScheduleLocalTime,
-  normalizeSelfScheduleKind,
-  parseSelfScheduleTimeSpec,
+  readSelfSchedules,
   validateBudgetPolicyConfig,
   type EmaGlobalConfig,
   type EmaRouteContext,
   type SimpleEmaRouter,
 } from "@prism-shadow/EverMemoryArchive";
 import { assertSafeId } from "../shared.js";
-import { getOrCreateBudgetLedgerForPersona, syncDreamTelemetryIntoBudgetLedger } from "../services/budget-ledger.js";
-import { readCompanionActivityStatusSnapshot, readCompanionDreamStatusSnapshot } from "../services/companion-lifecycle.js";
+import { getOrCreateBudgetLedgerForPersona } from "../services/budget-ledger.js";
+import { readCompanionDreamStatusSnapshot } from "../services/companion-lifecycle.js";
 import { chatStore } from "../services/chat-session.js";
-import { listPersonaIds } from "../services/persona-store.js";
-import { routeTupleKey, type CompanionRuntime } from "../services/companion-runtime.js";
+import { listPersonaIds, personaExists } from "../services/persona-store.js";
+import type { CompanionRuntime } from "../services/companion-runtime.js";
 import type { SenseRuntime } from "../services/sense-runtime.js";
 
 function jsonRes(body: unknown, status: number, noStore = false): Response {
@@ -37,9 +37,10 @@ function commandBody(ctx: EmaRouteContext) {
   return body;
 }
 
-// Unlike schedule inspection, neither manual action can select an arbitrary first persona.
-function commandPersona(raw: unknown, cfg: EmaGlobalConfig) {
-  const id = (typeof raw === "string" && raw.trim()) || cfg.world.qqbot?.defaultPersona;
+function commandPersona(raw: unknown, cfg: EmaGlobalConfig, archive = false) {
+  const ids = listPersonaIds(cfg.personasDir);
+  const id = (typeof raw === "string" && raw.trim()) || cfg.world.qqbot?.defaultPersona ||
+    (archive ? ids[0] : undefined);
   if (!id) return jsonRes({ error: "personaId is required." }, 400);
   let personaId: string;
   try {
@@ -47,13 +48,13 @@ function commandPersona(raw: unknown, cfg: EmaGlobalConfig) {
   } catch (err) {
     return jsonRes({ error: err instanceof Error ? err.message : "Invalid personaId." }, 400);
   }
-  return listPersonaIds(cfg.personasDir).includes(personaId)
+  return ids.includes(personaId) && personaExists(personaId, cfg.personasDir)
     ? personaId : jsonRes({ error: `Persona "${personaId}" not found.` }, 404);
 }
 
 export interface HubCognitiveRoutesDeps {
   companion: CompanionRuntime;
-  actors?: Pick<import("../services/actor-host.js").Actors, "status">;
+  actors: Pick<import("../services/actor-host.js").Actors, "status">;
   senses: SenseRuntime;
 }
 
@@ -61,7 +62,7 @@ export interface HubCognitiveRoutesDeps {
  * Registers runtime control & introspection routes in UseEma:
  *   - `/world/defer`, `/world/pending`
  *   - `/world/dream/status`, `/world/dream/trigger`
- *   - `/world/activity/status`, `/world/activity/tick`
+ *   - `/world/activity/status`, `/world/schedule` (archive only)
  *   - `/world/senses/status`
  *   - `/world/budget/status`
  */
@@ -74,10 +75,8 @@ export function registerHubCognitiveRoutes(
     inputBatcher,
     deferManager,
     microDreamCoordinators,
-    activitySchedulers,
-    channelLastPersona,
     loadLatestConfig,
-    getOrCreateActivityScheduler,
+    getDeliveryStore,
     getOrCreateMicroDreamCoordinator,
   } = companion;
 
@@ -112,7 +111,7 @@ export function registerHubCognitiveRoutes(
         personaId:
           typeof body.personaId === "string"
             ? body.personaId
-            : channelLastPersona.get(routeTupleKey(world, channelId)),
+            : inputBatcher.latestRecipient(world, channelId),
       });
     },
     "Non-blocking interruptible channel patience defer",
@@ -136,43 +135,35 @@ export function registerHubCognitiveRoutes(
     "Inspect unread pending inbound messages in InputBatcher",
   );
 
-  // Only inspect an existing worker or its on-disk snapshot. Never start a clock here.
-  function serveStatus(kind: "activity" | "dream", description: string) {
-    const activity = kind === "activity";
-    const live = activity ? activitySchedulers : microDreamCoordinators;
-    const ok = (body: object) => activity ? jsonRes(body, 200, true) : body;
-    // For managed actors the scheduler reports delivery policy, not the clock.
-    function statusFor(id: string, status: object) {
-      const actor = activity && deps.actors?.status(id);
-      return actor && actor.state !== "unmanaged" ? { ...status, actor } : status;
+  // Inspect only: neither route starts a worker or opens a delivery store.
+  host.router.serve("/world/activity/status", ctx => {
+    if (ctx.method !== "GET") return jsonRes({ error: "GET required." }, 405, true);
+    const cfg = loadLatestConfig();
+    const filter = ctx.query.get("persona")?.trim();
+    if (filter) {
+      const personaId = commandPersona(filter, cfg);
+      if (personaId instanceof Response) return personaId;
+      return jsonRes({ ok: true, personaId, status: deps.actors.status(personaId) }, 200, true);
     }
-    host.router.serve(`/world/${kind}/status`, ctx => {
-      if (ctx.method !== "GET") return jsonRes({ error: "GET required." }, 405, activity);
-      const filter = ctx.query.get("persona")?.trim();
-      if (!filter) {
-        const personas: Record<string, unknown> = {};
-        for (const [id, worker] of live) personas[id] = statusFor(id, worker.getStatus());
-        return ok({ ok: true, personas });
-      }
-      let personaId: string;
-      try {
-        personaId = assertSafeId(filter, "persona");
-      } catch (err) {
-        return jsonRes({ error: err instanceof Error ? err.message : "Invalid persona id." }, 400, activity);
-      }
-      const worker = live.get(personaId);
-      if (worker) return ok({ ok: true, personaId, status: statusFor(personaId, worker.getStatus()) });
-      const globalCfg = loadLatestConfig();
-      const options = { personaId, globalCfg, personasDir: globalCfg.personasDir };
-      const status = activity ? readCompanionActivityStatusSnapshot(options)?.status
-        : readCompanionDreamStatusSnapshot(options);
-      if (!status) return jsonRes({ error: `Persona "${personaId}" not found.` }, 404, activity);
-      return ok({ ok: true, personaId, status: statusFor(personaId, status) });
-    }, description);
-  }
+    const ids = listPersonaIds(cfg.personasDir).filter(id => personaExists(id, cfg.personasDir));
+    const personas = Object.fromEntries(ids.map(id => [id, deps.actors.status(id)]));
+    return jsonRes({ ok: true, personas }, 200, true);
+  }, "Inspect the managed actor's current activity");
 
-  serveStatus("dream", "Inspect background indexing, compression and the memory index byte budget");
-  serveStatus("activity", "Read-only summary inspection of Open Loops, Dream Journal & Quiet Policy status");
+  host.router.serve("/world/dream/status", ctx => {
+    if (ctx.method !== "GET") return jsonRes({ error: "GET required." }, 405);
+    const filter = ctx.query.get("persona")?.trim();
+    if (!filter) {
+      const personas = Object.fromEntries(Array.from(microDreamCoordinators, ([id, worker]) => [id, worker.getStatus()]));
+      return { ok: true, personas };
+    }
+    const globalCfg = loadLatestConfig();
+    const personaId = commandPersona(filter, globalCfg);
+    if (personaId instanceof Response) return personaId;
+    const status = microDreamCoordinators.get(personaId)?.getStatus() ??
+      readCompanionDreamStatusSnapshot({ personaId, globalCfg, personasDir: globalCfg.personasDir });
+    return { ok: true, personaId, status };
+  }, "Inspect background indexing, compression and the memory index byte budget");
 
   host.router.serve(
     "/world/dream/trigger",
@@ -275,215 +266,31 @@ export function registerHubCognitiveRoutes(
     "Read-only secret-free status of configured Senses (TTS & STT / SILK voice codecs)",
   );
 
-  host.router.serve(
-    "/world/activity/tick",
-    async (ctx) => {
-      const body = commandBody(ctx);
-      if (body instanceof Response) return body;
-      if (body.dryRun !== undefined && typeof body.dryRun !== "boolean") {
-        return jsonRes({ error: "dryRun must be a boolean." }, 400);
-      }
-      if (body.preview !== undefined && typeof body.preview !== "boolean") {
-        return jsonRes({ error: "preview must be a boolean." }, 400);
-      }
-      const latestCfg = loadLatestConfig();
-      const personaId = commandPersona(body.personaId, latestCfg);
-      if (personaId instanceof Response) return personaId;
-      // Default to zero-side-effect local dryRun=true; `preview: true` runs read-only eval; live requires `dryRun: false`!
-      const preview = body.preview === true;
-      const dryRun = preview ? false : body.dryRun !== false;
-      const scheduler = getOrCreateActivityScheduler(personaId, latestCfg, {
-        startTimer: !dryRun && !preview,
-      });
-      if (!scheduler) {
-        return jsonRes({ error: `Unable to initialize activity scheduler for ${personaId}.` }, 500);
-      }
-      const tick = await scheduler.runTick({ dryRun, preview });
-      return {
-        ok: true,
-        personaId,
-        dryRun,
-        preview,
-        tick: {
-          skipped: tick.skipped,
-          reason: tick.reason,
-          delivered: tick.delivered,
-          deliveryStatus: tick.deliveryStatus ?? null,
-          expiredLoopsCount: tick.expiredLoopsCount,
-          policyDecision: tick.policyDecision ?? null,
-          journalEntryId: tick.journalEntry?.id ?? null,
-        },
-        status: scheduler.getStatus(),
-      };
-    },
-    "Manually trigger an autonomous Open-Loop & Ambient Activity tick (defaults to dryRun: true)",
-  );
-
-  host.router.serve(
-    "/world/schedule",
-    (ctx) => {
-      const latestCfg = loadLatestConfig();
-      const validIds = listPersonaIds(latestCfg.personasDir);
-      const resolvePersonaId = (raw?: unknown): string | Response => {
-        const candidate =
-          (typeof raw === "string" && raw.trim()) ||
-          latestCfg.world.qqbot?.defaultPersona ||
-          validIds[0] ||
-          "";
-        if (!candidate) {
-          return jsonRes({ error: "personaId is required." }, 400, true);
-        }
-        let safeId: string;
-        try {
-          safeId = assertSafeId(candidate, "personaId");
-        } catch (err) {
-          return jsonRes(
-            { error: err instanceof Error ? err.message : "Invalid personaId." },
-            400,
-            true,
-          );
-        }
-        if (!validIds.includes(safeId)) {
-          return jsonRes({ error: `Persona "${safeId}" not found.` }, 404, true);
-        }
-        return safeId;
-      };
-
-      if (ctx.method === "GET") {
-        const pidOrErr = resolvePersonaId(ctx.query.get("persona"));
-        if (pidOrErr instanceof Response) return pidOrErr;
-        const scheduler = getOrCreateActivityScheduler(pidOrErr, latestCfg, { startTimer: true });
-        if (!scheduler) {
-          return jsonRes({ error: `Unable to initialize scheduler for ${pidOrErr}.` }, 500, true);
-        }
-        const includeAll = ctx.query.get("all") === "1";
-        const worldFilter = ctx.query.get("world")?.trim() || undefined;
-        const channelFilter = ctx.query.get("channel")?.trim() || undefined;
-        const schedules = scheduler.store.listSelfSchedules({
-          ...(worldFilter ? { world: worldFilter } : {}),
-          ...(channelFilter ? { channelId: channelFilter } : {}),
-          ...(!includeAll ? { statuses: ["pending"] } : {}),
-          limit: 20,
-        });
-        return jsonRes(
-          {
-            ok: true,
-            personaId: pidOrErr,
-            schedules: schedules.map((s) => ({
-              ...s,
-              localTime: formatSelfScheduleLocalTime(s.fireAtMs, scheduler.policy.timeZone),
-            })),
-          },
-          200,
-          true,
-        );
-      }
-
-      if (ctx.method === "POST") {
-        if (!ctx.body || typeof ctx.body !== "object" || Array.isArray(ctx.body)) {
-          return jsonRes({ error: "JSON object body required." }, 400, true);
-        }
-        const body = ctx.body as Record<string, unknown>;
-        const pidOrErr = resolvePersonaId(body.personaId);
-        if (pidOrErr instanceof Response) return pidOrErr;
-        const scheduler = getOrCreateActivityScheduler(pidOrErr, latestCfg, { startTimer: true });
-        if (!scheduler) {
-          return jsonRes({ error: `Unable to initialize scheduler for ${pidOrErr}.` }, 500, true);
-        }
-        if (scheduler.deliveryOnly) return jsonRes({ error: "actor_owned" }, 409, true);
-        const status = scheduler.getStatus();
-        const fallbackRoute = status.pinnedRoute || status.lastActiveRoute;
-        const channelId =
-          (typeof body.channelId === "string" && body.channelId.trim()) ||
-          fallbackRoute?.channelId ||
-          "";
-        const world =
-          (typeof body.world === "string" && body.world.trim()) ||
-          fallbackRoute?.world ||
-          (channelId.includes(":") ? channelId.split(":")[0] : "");
-        const scope =
-          (typeof body.scope === "string" && body.scope.trim()) ||
-          (channelId && fallbackRoute && channelId === fallbackRoute.channelId
-            ? fallbackRoute.scope
-            : channelId);
-        if (!world || !channelId || !scope) {
-          return jsonRes(
-            { error: "Unable to resolve target route; pass channelId (or configure a pinned route)." },
-            400,
-            true,
-          );
-        }
-        try {
-          const kind = normalizeSelfScheduleKind(
-            typeof body.kind === "string" ? body.kind : undefined,
-          );
-          const fireAtMs = parseSelfScheduleTimeSpec({
-            inSpec: typeof body.in === "string" ? body.in : undefined,
-            atSpec: typeof body.at === "string" ? body.at : undefined,
-            fireAtMs: typeof body.fireAtMs === "number" ? body.fireAtMs : undefined,
-            timeZone: scheduler.policy.timeZone,
-          });
-          const record = scheduler.store.createSelfSchedule({
-            personaId: pidOrErr,
-            world,
-            channelId,
-            scope,
-            kind,
-            fireAtMs,
-            note: typeof body.note === "string" ? body.note : "",
-            ...(typeof body.cancelOnUserReply === "boolean"
-              ? { cancelOnUserReply: body.cancelOnUserReply }
-              : {}),
-          });
-          scheduler.rescheduleForSelfSchedules();
-          return jsonRes(
-            {
-              ok: true,
-              personaId: pidOrErr,
-              schedule: {
-                ...record,
-                localTime: formatSelfScheduleLocalTime(record.fireAtMs, scheduler.policy.timeZone),
-              },
-            },
-            200,
-            true,
-          );
-        } catch (err) {
-          return jsonRes(
-            { error: err instanceof Error ? err.message : "Invalid self-schedule request." },
-            400,
-            true,
-          );
-        }
-      }
-
-      if (ctx.method === "DELETE") {
-        const body =
-          ctx.body && typeof ctx.body === "object" && !Array.isArray(ctx.body)
-            ? (ctx.body as Record<string, unknown>)
-            : {};
-        const pidOrErr = resolvePersonaId(body.personaId ?? ctx.query.get("persona"));
-        if (pidOrErr instanceof Response) return pidOrErr;
-        const id =
-          (typeof body.id === "string" && body.id.trim()) || ctx.query.get("id")?.trim() || "";
-        if (!id) {
-          return jsonRes({ error: "Schedule id is required." }, 400, true);
-        }
-        const scheduler = getOrCreateActivityScheduler(pidOrErr, latestCfg, { startTimer: true });
-        if (!scheduler) {
-          return jsonRes({ error: `Unable to initialize scheduler for ${pidOrErr}.` }, 500, true);
-        }
-        const cancelled = scheduler.store.cancelSelfSchedule(id);
-        if (cancelled) {
-          scheduler.rescheduleForSelfSchedules();
-        }
-        return jsonRes({ ok: true, personaId: pidOrErr, id, cancelled }, 200, true);
-      }
-
-      return jsonRes({ error: "GET, POST, or DELETE required." }, 405, true);
-    },
-    "Companion-owned Self-Schedule (create, list, cancel future wakeups)",
-  );
+  host.router.serve("/world/schedule", ctx => {
+    if (ctx.method !== "GET" && ctx.method !== "DELETE")
+      return jsonRes({ error: "GET or DELETE required." }, 405, true);
+    const cfg = loadLatestConfig();
+    const body = ctx.method === "DELETE" && ctx.body && typeof ctx.body === "object"
+      ? ctx.body as Record<string, unknown> : {};
+    const personaId = commandPersona(body.personaId ?? ctx.query.get("persona"), cfg, true);
+    if (personaId instanceof Response) return personaId;
+    const file = join(cfg.personasDir, personaId, "activities.sqlite");
+    if (ctx.method === "DELETE") {
+      const id = (typeof body.id === "string" && body.id.trim()) || ctx.query.get("id")?.trim();
+      if (!id) return jsonRes({ error: "Schedule id is required." }, 400, true);
+      const cancelled = existsSync(file) && getDeliveryStore(personaId, cfg)?.cancelSelfSchedule(id);
+      if (cancelled === undefined) return jsonRes({ error: "Activity archive unavailable." }, 503, true);
+      return jsonRes({ ok: true, personaId, id, cancelled }, 200, true);
+    }
+    const timeZone = cfg.activities?.personas?.[personaId]?.quietPolicy?.timeZone;
+    const schedules = readSelfSchedules(file, {
+      world: ctx.query.get("world")?.trim() || undefined,
+      channelId: ctx.query.get("channel")?.trim() || undefined,
+      statuses: ctx.query.get("all") === "1" ? undefined : ["pending"],
+      limit: 20,
+    }).map(s => ({ ...s, localTime: formatSelfScheduleLocalTime(s.fireAtMs, timeZone) }));
+    return jsonRes({ ok: true, personaId, schedules }, 200, true);
+  }, "List or cancel archived schedules");
 
   host.router.serve(
     "/world/budget/status",
@@ -502,9 +309,6 @@ export function registerHubCognitiveRoutes(
       }
       const policy = validateBudgetPolicyConfig(latest.budget);
       const ledger = safePid ? getOrCreateBudgetLedgerForPersona(safePid, latest.personasDir) : null;
-      if (ledger && safePid) {
-        syncDreamTelemetryIntoBudgetLedger(safePid, latest.personasDir, ledger);
-      }
       return {
         ok: true,
         personaId: safePid || null,

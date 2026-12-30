@@ -61,7 +61,6 @@
 .ot-head,
 .ot-title,
 .ot-foot,
-.ot-shelf li,
 .ot-versions > div {
   display: flex;
   align-items: center;
@@ -154,83 +153,24 @@
   font: inherit;
 }
 .ot-page {
-  position: relative;
-  overflow: hidden;
+  align-self: start;
+  padding: 18px 22px;
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
   background: var(--bg);
-}
-.ot-page .ot-title {
-  padding: 16px 22px 0;
-}
-#ema-origin-panel .ot-page small,
-#ot-number {
-  font-size: 12px;
-  color: var(--fg-secondary);
-  letter-spacing: 0.08em;
 }
 .origin-art {
   display: block;
   width: 100%;
   height: auto;
   max-height: 144px;
-  margin: auto;
+  margin: 0 auto;
 }
-#ot-scene {
-  padding: 12px 24px 0;
-  min-height: 147px;
-}
-#ema-origin-panel #ot-scene h3 {
-  font-family: serif;
-  font-size: 20px;
-  color: var(--fg);
-  margin-bottom: 7px;
-  letter-spacing: 0.08em;
-}
-#ema-origin-panel #ot-scene p {
-  font-size: 14px;
+#ot-preview {
+  margin: 12px 0;
   color: var(--fg);
   line-height: 1.85;
-}
-.ot-tabs {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  justify-content: center;
-  padding: 14px 12px 16px;
-}
-#ema-origin-panel .ot-tabs button {
-  border: none;
-  min-height: 36px;
-  padding: 5px 12px;
-  color: var(--fg-secondary);
-}
-#ema-origin-panel .ot-tabs [aria-pressed="true"] {
-  color: var(--ui-fg-emphasis);
-  background: var(--surface);
-}
-.ot-shelf {
-  margin: 18px 4px 0;
-}
-#ema-origin-panel #ot-results {
-  margin: 9px 0 8px;
-  list-style: none;
-}
-.ot-shelf li {
-  padding: 3px 0;
-  font-size: 13px;
-  color: var(--fg);
-}
-.ot-shelf li b {
-  font-size: 12px;
-  color: var(--fg-secondary);
-  font-weight: 400;
-}
-.ot-shelf [data-kind="draw"] b {
-  color: var(--ui-fg-link);
-}
-.ot-shelf [data-kind="pass"] span {
-  color: var(--fg-secondary);
+  white-space: pre-line;
 }
 .ot-foot {
   border-top: 1px solid var(--line);
@@ -291,12 +231,6 @@
     grid-template-columns: minmax(0, 1fr);
     gap: 12px;
   }
-  .ot-try {
-    display: contents;
-  }
-  .ot-page {
-    grid-row: 1;
-  }
   .ot-head {
     margin-bottom: 12px;
   }
@@ -304,18 +238,8 @@
     flex: 1;
     flex-wrap: wrap;
   }
-  .ot-shelf {
-    margin-top: 0;
-  }
   .origin-art {
     max-height: 96px;
-  }
-  #ot-scene {
-    min-height: 0;
-    padding: 12px 18px 0;
-  }
-  #ema-origin-panel .ot-tabs button {
-    padding: 4px 8px;
   }
 }
 @container (max-width: 32rem) {

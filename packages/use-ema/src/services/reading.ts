@@ -1,264 +1,104 @@
-import { currentOrigin } from "./origin-store.js";
-import { createHash, randomBytes } from "node:crypto";
-import { existsSync } from "node:fs";
+import { createHash } from "node:crypto";
 import { join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
-import type { DiscoveryCard } from "@prism-shadow/EverMemoryArchive";
+import {
+  DiscoveryShelf, readingRoute, readPageReceipts, recordPageReceipt,
+  type DiscoveryCard, type EmaGlobalConfig,
+} from "@prism-shadow/EverMemoryArchive";
+import { asRecord, SAFE_SEGMENT_RE } from "../shared.js";
+import { publishedInstance } from "./persona-store.js";
 
-export type Route = { world: string; channelId: string; scope: string };
-export type Shelf = Route & { publicShelf?: boolean; initiative?: string };
-type Prior = { key: string; at: number; link: "byline" | "section" | "revisit" };
-export type Choice = DiscoveryCard & { prior?: Prior };
-type Offer = {
-  dir: string;
-  route: string;
-  item: string;
-  start: number;
-  opened: boolean;
-  originRevision?: number;
-  prior?: Prior;
+export const pageId = (card: DiscoveryCard) => createHash("sha256")
+  .update(JSON.stringify([card.source, card.url, card.title, card.excerpt]))
+  .digest("hex");
+
+export const shelfActions = {
+  list: "{q?, offset?} 按原序查书架标题。q 可查来源、标题、作者或标签，翻页用 nextOffset。",
+  open: "{item} 打开指定在架摘录。item 取自目录。",
 };
-const active = new Map<string, Offer>();
-const hour = 3_600_000;
-const key = (...parts: string[]) =>
-  createHash("sha256").update(JSON.stringify(parts)).digest("hex");
-export const readingRoute = (pin: Route) => key(pin.world, pin.channelId, pin.scope);
-const pageId = (card: DiscoveryCard) => key(card.source, card.url, card.title, card.excerpt);
-const enabled = (pin: Shelf) =>
-  pin.initiative === "outgoing" && pin.publicShelf && !!pin.scope?.trim();
-const file = (dir: string) => join(dir, "reading.sqlite");
 
-// A receipt records the hub serving one selected excerpt, not a feed refresh,
-// a prompt impression, a whole article, a preference or a message delivery.
-function remember(dir: string, offer: Offer, now: number) {
-  let db: DatabaseSync | undefined;
-  try {
-    db = new DatabaseSync(file(dir));
-    db.exec(`PRAGMA busy_timeout=120;
-      CREATE TABLE IF NOT EXISTS pages(
-        route TEXT NOT NULL, item TEXT NOT NULL, at INTEGER NOT NULL, offered INTEGER NOT NULL,
-        via TEXT, prior INTEGER, PRIMARY KEY(route, item, at));
-      CREATE INDEX IF NOT EXISTS pages_time ON pages(at);
-      BEGIN IMMEDIATE`);
-    // One hop. A follow-up cannot itself start a recommendation chain.
-    db.prepare(
-      `INSERT OR IGNORE INTO pages VALUES (?,?,?,
-      ? OR EXISTS(SELECT 1 FROM pages WHERE route=? AND item=? AND at BETWEEN ? AND ?),?,?)`,
-    ).run(
-      offer.route,
-      offer.item,
-      now,
-      Number(!!offer.prior),
-      offer.route,
-      offer.item,
-      now - 72 * hour,
-      now,
-      offer.prior?.link ?? null,
-      offer.prior?.at ?? null,
-    );
-    db.prepare("DELETE FROM pages WHERE at < ?").run(now - 90 * 24 * hour);
-    db.exec(
-      "DELETE FROM pages WHERE rowid IN (SELECT rowid FROM pages ORDER BY at DESC,rowid DESC LIMIT -1 OFFSET 6000); COMMIT",
-    );
-  } catch {
-    // Reading still works if local history is unavailable.
-  } finally {
-    db?.close();
+// An item names an exact excerpt, not permission to open it. Recheck the live shelf on every request.
+export class ReadingDesk {
+  constructor(private config: () => EmaGlobalConfig, private shelf = new DiscoveryShelf()) {}
+
+  dispose() {
+    this.shelf.dispose();
   }
-}
 
-// A previous choice can occupy just one slot, once. Never resurrect an old
-// URL from storage: both the offer and the open must match the current shelf.
-export function readingLeads(
-  dir: string,
-  pin: Shelf,
-  allowed: DiscoveryCard[],
-  now: number,
-  unseen: (urls: string[]) => string[],
-): Choice[] {
-  if (!enabled(pin)) return [];
-  if (!existsSync(file(dir))) return [];
-  let db: DatabaseSync | undefined;
-  try {
-    db = new DatabaseSync(file(dir), { readOnly: true });
-    const last = db
-      .prepare(
-        "SELECT item,at,offered FROM pages WHERE route=? AND at BETWEEN ? AND ? ORDER BY at DESC,rowid DESC LIMIT 1",
-      )
-      .get(readingRoute(pin), now - 48 * hour, now);
-    if (!last || last.offered || Number(last.at) > now - 2 * hour) return [];
-    const card = allowed.find((c) => pageId(c) === last.item && c.excerpt);
-    if (!card) return [];
-    // Prefer a genuinely different, unseen work in the same publication.
-    // Public labels are just a trail to try, never a learned preference.
-    const other = allowed.filter(
-      (c) => c.source === card.source && c.url !== card.url && c.excerpt,
-    );
-    const eligible = new Set(unseen(other.map((c) => c.url)));
-    const candidates = other.filter((c) => eligible.has(c.url));
-    const leads: Choice[] = [];
-    for (const candidate of candidates) {
-      const link =
-        card.author && candidate.author === card.author
-          ? "byline"
-          : card.tag && candidate.tag === card.tag
-            ? "section"
-            : undefined;
-      if (link)
-        leads.push({
-          ...candidate,
-          relatedBy: link,
-          prior: { key: pageId(card), at: Number(last.at), link },
-        });
+  releaseActor(persona: string, instance: string) {
+    this.shelf.release(JSON.stringify([persona, instance]));
+  }
+
+  request(input: Record<string, unknown>, now = Date.now()) {
+    const { persona, instance, online, world, channel, ...command } = input;
+    if (typeof persona !== "string" || !SAFE_SEGMENT_RE.test(persona) ||
+        typeof instance !== "string" || !instance || typeof online !== "boolean") return;
+    // Refresh is private maintenance, never an action or an argument to one.
+    const { action, args, refreshOnly } = command;
+    if (refreshOnly === true) {
+      if (!online || Object.keys(command).length !== 1) return;
+    } else if (Object.keys(command).length !== 2 || typeof action !== "string" ||
+        !Object.hasOwn(shelfActions, action) || !args || typeof args !== "object" || Array.isArray(args)) return;
+    const fields = asRecord(args);
+    const { item, q = "", offset = 0 } = fields;
+    if (action === "open" && (typeof item !== "string" || !item || Object.keys(fields).length !== 1)) return;
+    if (action === "list" && Object.keys(fields).some(k => k !== "q" && k !== "offset")) return;
+    if (typeof q !== "string" || q.length > 64 || typeof offset !== "number" ||
+        !Number.isSafeInteger(offset) || offset < 0) return;
+
+    const cfg = this.config();
+    const pin = cfg.activities?.personas[persona];
+    if (!pin?.publicShelf || !pin.scope?.trim() || publishedInstance(cfg.personasDir, persona) !== instance) return;
+    if (world !== undefined || channel !== undefined) {
+      if (world !== pin.world || channel !== pin.channelId) return;
+    } else if (!online) return;
+    const dir = join(cfg.personasDir, persona);
+    const route = readingRoute(pin);
+    const binding = JSON.stringify([persona, instance]);
+    const view = this.shelf.read(dir, pin, !refreshOnly ? undefined : () => {
+      const current = this.config();
+      const live = current.activities?.personas[persona];
+      if (live?.publicShelf && readingRoute(live) === route && join(current.personasDir, persona) === dir &&
+          publishedInstance(current.personasDir, persona) === instance) return live;
+      return undefined;
+    }, now, binding);
+    if (refreshOnly) return view.readable ? { ok: true, readable: true } : { ok: true };
+
+    const key = (id: string) => createHash("sha256").update(binding).update(route).update(id)
+      .digest().subarray(0, 12).toString("base64url");
+    const { cards, guidance } = view;
+    if (action === "open") {
+      const card = cards.find(c => c.excerpt && key(pageId(c)) === item);
+      if (!card) return;
+      try { recordPageReceipt(dir, route, pageId(card), now); }
+      catch { /* A broken trail cannot suppress a real excerpt. */ }
+      const { source, title, excerpt } = card;
+      return { stage: "completed", externalData: true, excerptOnly: true, items: [{ source, title, excerpt }] };
     }
-    leads.push({
-      ...card,
-      revisit: true,
-      prior: { key: pageId(card), at: Number(last.at), link: "revisit" },
-    });
-    return leads;
-  } catch {
-    return [];
-  } finally {
-    db?.close();
+
+    const query = q.trim().toLowerCase();
+    const matches = cards.filter(c => c.excerpt &&
+      (!query || [c.source, c.title, c.author, c.tag].some(s => s?.toLowerCase().includes(query))));
+    const count = matches.length, readable = matches.slice(offset);
+    const keys = readable.map(pageId);
+    let opened: Map<string, number> | undefined;
+    if (keys.length) {
+      try {
+        opened = new Map(readPageReceipts(dir, route, now, keys).map(({ item, at }) => [item, at]));
+      } catch { /* The catalogue is still readable without a trail. */ }
+    }
+    // Leave room for the tool envelope in the existing 16k reply budget.
+    const receipt = { stage: "completed", externalData: true, count, guidance };
+    let size = JSON.stringify({ ...receipt, items: [], nextOffset: count }).length;
+    const items = [];
+    for (const [i, { source, title, author, tag }] of readable.entries()) {
+      const at = opened?.get(keys[i]);
+      const row = { item: key(keys[i]), source, title, author, tag,
+        openedAt: at === undefined ? undefined : new Date(at).toISOString() };
+      size += JSON.stringify(row).length + 1;
+      if (size > 15_000) break;
+      items.push(row);
+    }
+    const next = offset + items.length;
+    return { ...receipt, items, nextOffset: next < count ? next : undefined };
   }
-}
-
-function consume(dir: string, route: string, item: string) {
-  let db: DatabaseSync | undefined;
-  try {
-    if (!existsSync(file(dir))) return;
-    db = new DatabaseSync(file(dir));
-    db.prepare("UPDATE pages SET offered=1 WHERE route=? AND item=? AND offered=0").run(
-      route,
-      item,
-    );
-  } catch {
-    // A missing history must not abort the actor.
-  } finally {
-    db?.close();
-  }
-}
-
-/** Only an eligible actor turn can offer a page. Handles are not recorded in the reading history. */
-export function readingWindow(
-  dir: string,
-  pin: Shelf,
-  items: Choice[],
-  now = Date.now(),
-  originRevision?: number,
-) {
-  const route = readingRoute(pin);
-  const cards = (enabled(pin) ? items : []).slice(0, 2).map(({ prior, ...card }) => {
-    if (!card.excerpt) return card;
-    const page = randomBytes(12).toString("hex");
-    active.set(page, {
-      dir,
-      route,
-      item: pageId(card),
-      start: now,
-      opened: false,
-      prior,
-      originRevision,
-    });
-    return { ...card, page };
-  });
-  return {
-    cards,
-    close(presented: boolean) {
-      for (const card of cards) {
-        if (!card.page) continue;
-        const offer = active.get(card.page);
-        active.delete(card.page);
-        if (offer?.prior && presented) consume(dir, route, offer.prior.key);
-      }
-    },
-  };
-}
-
-export function readOfferedPage(
-  dir: string,
-  pin: Shelf,
-  page: string,
-  allowed: DiscoveryCard[],
-  now = Date.now(),
-): DiscoveryCard | undefined {
-  const offer = active.get(page);
-  if (
-    !offer ||
-    !enabled(pin) ||
-    offer.route !== readingRoute(pin) ||
-    offer.dir !== dir ||
-    (offer.originRevision !== undefined && currentOrigin(dir)?.revision !== offer.originRevision) ||
-    now < offer.start ||
-    now - offer.start > 10 * 60_000
-  )
-    return;
-  const card = allowed.find((c) => c.excerpt && pageId(c) === offer.item);
-  if (!card) return;
-  if (!offer.opened) {
-    offer.opened = true;
-    remember(dir, offer, now);
-  }
-  return card;
-}
-
-// Conversation lookup is opt-in at use time. It does not inject stories or
-// headline text into the incoming message, and cannot create exploration events.
-const recalls = new Map<string, { dir: string; route: string; start: number }>();
-function recent(dir: string, pin: Shelf, now: number) {
-  if (!enabled(pin) || !existsSync(file(dir))) return [];
-  let db: DatabaseSync | undefined;
-  try {
-    db = new DatabaseSync(file(dir), { readOnly: true });
-    return db
-      .prepare(
-        "SELECT item,max(at) AS opened FROM pages WHERE route=? AND at BETWEEN ? AND ? GROUP BY item ORDER BY opened DESC LIMIT 8",
-      )
-      .all(readingRoute(pin), now - 48 * hour, now);
-  } catch {
-    return [];
-  } finally {
-    db?.close();
-  }
-}
-
-export function recallWindow(
-  dir: string,
-  pin: Shelf,
-  world: string,
-  channel: string,
-  now = Date.now(),
-) {
-  if (pin.world !== world || pin.channelId !== channel || !recent(dir, pin, now).length) return;
-  const id = randomBytes(12).toString("hex");
-  recalls.set(id, { dir, route: readingRoute(pin), start: now });
-  return { id, close: () => recalls.delete(id) };
-}
-
-export function recalledPages(
-  dir: string,
-  pin: Shelf,
-  id: string,
-  allowed: DiscoveryCard[],
-  now = Date.now(),
-) {
-  const ticket = recalls.get(id);
-  if (
-    !ticket ||
-    ticket.dir !== dir ||
-    ticket.route !== readingRoute(pin) ||
-    !enabled(pin) ||
-    now < ticket.start ||
-    now - ticket.start > 10 * 60_000
-  )
-    return;
-  const byId = new Map(allowed.map((card) => [pageId(card), card]));
-  return recent(dir, pin, now)
-    .flatMap((row) => {
-      const c = byId.get(String(row.item));
-      if (!c || !c.excerpt || typeof row.opened !== "number") return [];
-      return [{ ...c, openedAt: new Date(row.opened).toISOString() }];
-    })
-    .slice(0, 3);
 }

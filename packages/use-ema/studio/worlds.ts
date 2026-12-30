@@ -30,8 +30,8 @@ export const WORLD_CATALOG: WorldCatalogEntry[] = [
   },
   {
     key: "web",
-    name: "Web 房间",
-    desc: "接入本地共享网页聊天室与多角色公共房间",
+    name: "Web 聊天室",
+    desc: "在本地共享频道发帖和订阅。帖子不会自动发给伙伴。",
     hasTest: false,
   },
   {
@@ -239,11 +239,11 @@ export function getWorldSummaryAndStatus(
   if (key === "web") {
     const live = worldState.live?.web || null;
     const ch = cfg.channelId || "web:chatroom:default";
-    const compName = live?.companionName ? ` · 当前伴侣：${live.companionName}` : "";
+    const compName = live?.companionName ? ` · 聊天室默认署名：${live.companionName}` : "";
     return {
       active: Boolean(live),
-      statusText: live ? "在线" : "暂无状态",
-      summary: `绑定房间: ${ch}${compName}`,
+      statusText: live ? "聊天室在线" : "暂无状态",
+      summary: `命令行默认发帖频道：${ch}${compName}。帖子不会自动发给伙伴。`,
     };
   }
   if (key === "channel") {
@@ -405,11 +405,11 @@ export function renderWorldConfigFields(
   if (key === "web") {
     return `
       <div class="field-group">
-        <label for="web-channel-id" class="field-label">当前角色绑定房间 ID</label>
+        <label for="web-channel-id" class="field-label">当前伙伴的命令行默认发帖频道 ID</label>
         <input type="text" id="web-channel-id" class="field-input field-input-sm" value="${escapeHtml(cfg.channelId || "web:chatroom:default")}" placeholder="web:chatroom:default">
       </div>
       <div class="field-group">
-        <label for="web-sessions" class="field-label">默认初始化会话列表</label>
+        <label for="web-sessions" class="field-label">启动时加载的聊天室（逗号分隔）</label>
         <input type="text" id="web-sessions" class="field-input field-input-sm" value="${escapeHtml((cfg.initialSessions || ["default"]).join(", "))}" placeholder="default">
       </div>
     `;
@@ -480,7 +480,7 @@ export function renderInstalledWorldsList() {
     !worldState.personas || worldState.personas.length === 0
       ? `
       <div class="world-inline-notice" data-edit-only>
-        <span>外部世界为全局共享，但需绑定一位伴侣才能自动回复；请先创建或导入伴侣。</span>
+        <span>外部世界由所有伙伴共享。要绑定伙伴，请先创建或导入伙伴。</span>
       </div>
     `
       : "";
@@ -609,7 +609,7 @@ export function renderInstalledWorldsList() {
       const scope = editScope();
       if (scope?.anchor && sel.value && sel.value !== scope.persona) {
         sel.value = boundPersona(key);
-        return showError("要绑定其他伙伴，请从「修改 → 世界连接」手动操作。");
+        return showError("要绑定其他伙伴，请在该伙伴的「世界连接」里手动操作。");
       }
       void changeWorld("bind", key, sel.value);
     });
@@ -652,10 +652,10 @@ export function stopWorldPolling(): void {
   if (panel) panel.style.display = "none";
 }
 
-export async function loadWorldConfig(fromPoll = false): Promise<void> {
+export async function loadWorldConfig(preserveEditor = false): Promise<void> {
   if (!visible()) return;
   const seq = ++configRead;
-  if (!fromPoll) {
+  if (!preserveEditor) {
     showControls();
     if (inEditor()) void refreshAccess();
   }
@@ -678,8 +678,8 @@ export async function loadWorldConfig(fromPoll = false): Promise<void> {
     worldState.personas = Array.isArray(data.personas) ? data.personas : [];
     worldState.live = data.live || {};
 
-    if (!fromPoll && inEditor()) renderWorldCatalog();
-    if (fromPoll && (worldState.expandedKey || document.activeElement?.matches("[data-bind-world]"))) {
+    if (!preserveEditor && inEditor()) renderWorldCatalog();
+    if (preserveEditor && (worldState.expandedKey || document.activeElement?.matches("[data-bind-world]"))) {
       // Refresh the connection, not the user's partially edited form.
       document.querySelectorAll<HTMLElement>("#world-installed-list [data-world-summary]").forEach(el => {
         el.innerHTML = worldSummary(el.dataset.worldSummary!);
@@ -704,9 +704,19 @@ export function scheduleWorldLivePoll(): void {
   }
   const gwState = worldState.live?.qqbot?.gatewayState;
   if (gwState === "connecting" || gwState === "reconnecting" || gwState === "ready") {
-    worldState.pollTimer = setTimeout(() => {
-      void loadWorldConfig(true);
+    const seq = configRead;
+    const timer = setTimeout(async () => {
+      const current = () => worldState.pollTimer === timer && seq === configRead && visible();
+      if (!current()) return;
+      const live = await fetch(apiUrl("world/qqbot/status"))
+        .then(res => res.ok ? res.json() : null).catch(() => null);
+      if (!current()) return;
+      worldState.live.qqbot = live ?? { ...worldState.live.qqbot, lastError: "暂时无法读取 QQ 网关状态" };
+      const head = document.querySelector('[data-world-summary="qqbot"]');
+      if (head) head.innerHTML = worldSummary("qqbot");
+      scheduleWorldLivePoll();
     }, 2500);
+    worldState.pollTimer = timer;
   }
 }
 
@@ -879,7 +889,8 @@ async function postWorldConfig(body: Record<string, unknown>) {
     body: JSON.stringify(body),
   }, standalone ? "manual" : undefined);
   const data = await res.json();
-  if (!res.ok || data.success !== true) throw new Error(data.error || data.message || "世界配置未确认");
+  if (!res.ok || (data.success !== true && !res.headers.get("X-Ema-Edit")))
+    throw new Error(data.error || data.message || "世界配置未确认");
   if (!standalone) finishEdit(scope?.signal, true);
   return data;
 }
@@ -959,7 +970,8 @@ export async function saveWorldConnector(connector: string, testConnection: bool
     delete worldState.draftByKey[connector];
     worldState.savingKey = null;
     worldState.expandedKey = null;
-    showToast(data.message || "配置已保存");
+    if (data.success === false) showError("QQ 配置已保存，网关未连接：" + (data.error || data.message || "请检查网关状态"));
+    else showToast(data.message || "配置已保存");
     await loadWorldConfig();
   } catch (err) {
     if (owner !== visit) return;

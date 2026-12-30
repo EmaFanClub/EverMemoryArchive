@@ -1,14 +1,18 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it, onTestFinished } from "vitest";
 import {
   EmaMemoryCompactor,
   extractPreservedProtocolBlocks,
   formatMemoryIndexMarkdown,
   loadOrCreateCognitiveState,
+  mutateCognitiveStateAtomic,
   parseSessionTraceTurns,
   readColdArchiveRecords,
+  readArchiveSnapshot,
+  readCognitiveState,
   renderCompanionAgentsMd,
   sliceTurnsIntoEpisodicWindows,
   type LlmCallResponse,
@@ -27,6 +31,88 @@ function makeMockMetrics() {
 }
 
 describe("EMA Memory Compaction Engine (RFC-0006)", () => {
+  it("never publishes an orphan scene or advances a caller's cursor when the second summary fails", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ema-compact-abort-"));
+    onTestFinished(() => fs.rmSync(dir, {recursive:true,force:true}));
+    const statePath = path.join(dir, "cognitive-state.json"), archiveDbPath = path.join(dir, "cold-archive.sqlite");
+    const state = loadOrCreateCognitiveState({statePath,agentId:"alice"});
+    let calls = 0;
+    const client = {complete: async () => {
+      if (++calls === 2) throw Error("failed summary");
+      return {text:'{"summary":"first"}',metrics:makeMockMetrics()};
+    }};
+    const compactor = new EmaMemoryCompactor({statePath,archiveDbPath,targetCharacter:"Alice",
+      enableReflectionCheck:false}, {client:client as any});
+    await expect(compactor.compactTurnStream([1,2].map(turnIndex => ({
+      turnIndex,turnId:String(turnIndex),sender:"Bob",channel:"direct",inputText:"hi",actionText:"hello",
+      timestamp:new Date(turnIndex * 3600000).toISOString(),
+    })),state,{boundaryOptions:{idleGapMs:60000}})).rejects.toThrow("failed summary");
+    expect(readColdArchiveRecords(archiveDbPath)).toEqual([]);
+    expect(state.memoryIndex).toEqual([]);
+    expect(state.sessionTurnCursors).toEqual({});
+    expect(fs.readdirSync(dir)).toEqual([]);
+  });
+
+  it("commits the original scene, index and cursor together; never reverts to stale JSON", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ema-compact-commit-"));
+    onTestFinished(() => fs.rmSync(dir, {recursive:true,force:true}));
+    const statePath = path.join(dir, "cognitive-state.json"), archiveDbPath = path.join(dir, "cold-archive.sqlite");
+    const initial = loadOrCreateCognitiveState({statePath,agentId:"alice"});
+    const json = JSON.stringify(initial);
+    fs.writeFileSync(statePath,json);
+    expect(readCognitiveState(statePath)?.agentId).toBe("alice");
+    expect(fs.existsSync(archiveDbPath)).toBe(false);
+    const scene = {sceneId:"s",title:"hello",setting:"today"};
+    const record = {...scene,archiveId:"a",items:[]};
+    const nextState = {...initial,sessionTurnCursors:{direct:1},memoryIndex:[
+      {...scene,summary:"hello",order:1,chapter:"direct",keyFacts:[],innerOSArc:""},
+    ]};
+    mutateCognitiveStateAtomic(statePath,initial,() => ({nextState,result:true,records:[record]}));
+    expect(fs.readFileSync(statePath,"utf8")).toBe(json);
+    const snapshot = readArchiveSnapshot(dir);
+    expect(snapshot).toMatchObject({state:nextState,records:[record],truncated:false,totalCount:1});
+    expect(() => mutateCognitiveStateAtomic(statePath,nextState,latest => ({
+      nextState:{...latest,sessionTurnCursors:{direct:2},memoryIndex:[]},result:true,
+      records:[{...record,sceneId:"second",archiveId:"b"},{...record,sceneId:"collision"}],
+    }))).toThrow();
+    expect(readArchiveSnapshot(dir)).toEqual(snapshot);
+    const db = new DatabaseSync(archiveDbPath);
+    try {
+      expect(db.prepare("SELECT 1 FROM sqlite_schema WHERE name='cold_archive_items'").get()).toBeUndefined();
+      db.exec(`CREATE TRIGGER no_duplicate BEFORE INSERT ON cognitive_index
+        BEGIN SELECT raise(ABORT,'unexpected rewrite'); END;`);
+      mutateCognitiveStateAtomic(statePath,nextState,latest=>({
+        nextState:{...latest,protagonistName:"Riley"},result:true,
+      }));
+      expect(readCognitiveState(statePath)?.protagonistName).toBe("Riley");
+      db.exec("DROP TABLE cognitive_index");
+    } finally { db.close(); }
+    expect(() => readCognitiveState(statePath)).toThrow();
+    fs.truncateSync(archiveDbPath);
+    expect(() => readCognitiveState(statePath)).toThrow();
+    expect(() => mutateCognitiveStateAtomic(statePath,nextState,latest=>({nextState:latest,result:true}))).toThrow();
+  });
+
+  it("takes over a legacy per-turn source without trusting it after the first commit", () => {
+    const dir=fs.mkdtempSync(path.join(os.tmpdir(),"ema-compact-legacy-"));
+    onTestFinished(()=>fs.rmSync(dir,{recursive:true,force:true}));
+    const statePath=path.join(dir,"cognitive-state.json"), file=path.join(dir,"cold-archive.sqlite");
+    const db=new DatabaseSync(file);
+    try {
+      db.exec(`CREATE TABLE cold_archive_items(turn_id,scene_id,turn_index_in_scene,input_text,action_text,archived_at);
+        INSERT INTO cold_archive_items VALUES ('b','scene',2,'second','B','2024'),('a','scene',1,'first','A','2024'),
+          ('c','other',1,'third','C','2024')`);
+      const state=loadOrCreateCognitiveState({statePath,agentId:"alice"});
+      const previous=readColdArchiveRecords(file);
+      expect(previous[0].items.map(item=>item.inputText)).toEqual(["first","second"]);
+      expect(readColdArchiveRecords(file,ids=>ids.slice().reverse())).toEqual([previous[1],previous[0]]);
+      expect(readColdArchiveRecords(file,()=>[])).toEqual([]);
+      mutateCognitiveStateAtomic(statePath,state,latest=>({nextState:latest,result:true}));
+      db.exec("UPDATE cold_archive_items SET input_text='stale'");
+      expect(readColdArchiveRecords(file)).toEqual(previous);
+    } finally { db.close(); }
+  });
+
   it.each([
     ["no annotation", ""],
     ["I quoted <OS>an example</OS>", ""],
@@ -320,6 +406,9 @@ describe("EMA Memory Compaction Engine (RFC-0006)", () => {
 
     const coldRecords = readColdArchiveRecords(archivePath);
     expect(coldRecords).toHaveLength(2);
+    expect(readCognitiveState({statePath,archiveDbPath:archivePath})).toMatchObject({sessionTurnCursors:{s1:2},
+      memoryIndex:state.memoryIndex,l1MemoryIndex:state.l1MemoryIndex});
+    expect(fs.existsSync(statePath)).toBe(false);
 
     // Preserved protocol block test
     const existingMd = `# Old\n<!-- EMA_QQ_CHANNEL_PROTOCOL_START -->\nQQ Protocol\n<!-- EMA_QQ_CHANNEL_PROTOCOL_END -->`;

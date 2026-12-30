@@ -46,28 +46,21 @@ export class AccessStore {
       .all(this.#space) as unknown as StoredGrant[];
   }
   set(row: StoredGrant, priorId: string | undefined, drop = false) {
-    const db = this.#db;
-    db.exec("BEGIN IMMEDIATE");
-    try {
-      const keys = [this.#space, row.world, row.provider, row.scope];
-      const old = db
-        .prepare(
-          "SELECT id,state FROM world_grants WHERE partition=? AND world=? AND provider=? AND scope=?",
-        )
-        .get(...keys);
-      if (old?.id !== priorId || (!drop && priorId && old?.state !== "granted"))
-        throw Error("stale decision");
-      if (drop)
-        db.prepare("DELETE FROM world_grants WHERE partition=? AND id=?").run(this.#space, row.id);
-      else
-        db.prepare(
-          "INSERT OR REPLACE INTO world_grants(partition,world,provider,scope,id,binding,state) VALUES (?,?,?,?,?,?,?)",
-        ).run(...keys, row.id, row.binding, row.state);
-      db.exec("COMMIT");
-    } catch (err) {
-      db.exec("ROLLBACK");
-      throw err;
+    // Check and write in one statement. A conflicting id never replaces another scope.
+    const keys = [this.#space, row.world, row.provider, row.scope];
+    const match = "partition=? AND world=? AND provider=? AND scope=? AND id=?";
+    let result;
+    if (drop) {
+      if (priorId !== row.id) throw Error("stale decision");
+      result = this.#db.prepare(`DELETE FROM world_grants WHERE ${match}`).run(...keys, row.id);
+    } else if (priorId === undefined) {
+      result = this.#db.prepare(`INSERT INTO world_grants(partition,world,provider,scope,id,binding,state)
+        VALUES (?,?,?,?,?,?,?) ON CONFLICT DO NOTHING`).run(...keys, row.id, row.binding, row.state);
+    } else {
+      result = this.#db.prepare(`UPDATE OR IGNORE world_grants SET id=?,binding=?,state=?
+        WHERE ${match} AND state='granted'`).run(row.id, row.binding, row.state, ...keys, priorId);
     }
+    if (!result.changes) throw Error("stale decision");
   }
   audit(row: Pick<StoredGrant, "world" | "provider" | "scope">, event: string, at: number) {
     this.#db

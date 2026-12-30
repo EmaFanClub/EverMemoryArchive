@@ -1,5 +1,4 @@
 import { describe, expect, it } from "vitest";
-import { EmaActivityScheduler, EmaActivityStore } from "../src/activities/index.js";
 import {
   createInitialPersonalityTemplate,
   renderCompanionAgentsMd,
@@ -7,8 +6,8 @@ import {
 import { parseSessionTraceTurns } from "../src/cognition/trace-parser.js";
 import { parseMicroDreamD0Output } from "../src/dreaming/micro-dream-prompts.js";
 
-describe("Runtime hygiene: zero-noise memory, silent wakeup short-circuit, and AGENTS.md dedupe", () => {
-  it("parseSessionTraceTurns skips silent idle_wakeup/defer_elapsed turns while keeping active turns", () => {
+describe("Runtime hygiene: zero-noise memory and AGENTS.md dedupe", () => {
+  it("parseSessionTraceTurns skips historical silent idle_wakeup turns while keeping active turns", () => {
     const trace = [
       JSON.stringify({
         type: "model_msg",
@@ -53,42 +52,6 @@ describe("Runtime hygiene: zero-noise memory, silent wakeup short-circuit, and A
     expect(turns[0].inputText).toBe("今晚听什么歌");
     // An XML World reply without a matching post is still a draft.
     expect(turns[0].actionText).toBe("");
-  });
-
-  it("short-circuits idle_wakeup without waking actor.session when daily cap or cooldown blocks posting", async () => {
-    const store = new EmaActivityStore(":memory:");
-    const pinnedRoute = {
-      world: "qqbot",
-      channelId: "qqbot:group:G_CAP",
-      scope: "qqbot:group:G_CAP",
-    };
-    let nowMs = Date.UTC(2026, 11, 10, 4, 0); // 12:00 CST (daytime)
-    let wakeupCalls = 0;
-
-    const scheduler = new EmaActivityScheduler({
-      store,
-      pinnedRoute,
-      allowRouteDrift: false,
-      policy: { timeZone: "Asia/Shanghai", dailyProactiveCap: 1, minCooldownMinutes: 30 },
-      now: () => nowMs,
-      runIdleWakeupInActorSession: async () => {
-        wakeupCalls += 1;
-        return { acted: true, adapterMessageId: "msg", messagePreview: "刚整理完小笔记" };
-      },
-    });
-
-    // First tick uses up the 1/1 daily cap
-    const firstRes = await scheduler.runTick({ dryRun: false });
-    expect(firstRes.delivered).toBe(true);
-    expect(wakeupCalls).toBe(1);
-
-    // 2 hours later (past cooldown), daily cap is still full -> must short-circuit with 0 LLM calls
-    nowMs += 2 * 60 * 60_000;
-    const secondRes = await scheduler.runTick({ dryRun: false });
-    expect(secondRes.skipped).toBe(true);
-    expect(secondRes.reason).toContain("daily_cap_reached");
-    expect(wakeupCalls).toBe(1);
-    await scheduler.disposeAsync();
   });
 
   it("keeps actual scene evidence, not speculative advice or generated small-talk lists", () => {

@@ -8,6 +8,8 @@
 - Implementation PR: [#70](https://github.com/EmaFanClub/EverMemoryArchive/pull/70) (local-only)
 
 > **状态**：Draft · v1.2.0 · 面向 `next`。`local-only` 对应已合入的本地阅读策略；`advisory-async` 及其准入指标是提案，不是已上线的调度器、配置项或服务承诺。
+>
+> **实现沿革：** 下文的阅读协作协议是历史设计。现行[公共书架](../docs/reference/world.md#公共书架)由角色直接查询和翻阅，已移除的导出见 [SDK 迁移](../docs/reference/migration.md#适配器与-sdk)。
 
 ## Summary
 
@@ -76,7 +78,7 @@
 
 ### 合议接口与提交权
 
-[阅读协议](../packages/ema/src/activities/reading-council.ts)和[宿主适配](../packages/use-ema/src/services/reading-plan.ts)给出首个参考实现。宿主持有原始资料和槽位表，两个投影使用**不同**的一次性调用标识，即使槽位重合也不能交换答复。
+[阅读协议](https://github.com/EmaFanClub/EverMemoryArchive/blob/v0.2.0/packages/ema/src/activities/reading-council.ts)和[宿主适配](https://github.com/EmaFanClub/EverMemoryArchive/blob/v0.2.0/packages/use-ema/src/services/reading-plan.ts)对应 `v0.2.0` 的参考实现。宿主持有原始资料和槽位表，两个投影使用**不同**的一次性调用标识，即使槽位重合也不能交换答复。
 
 ```text
 InterestView   = { round, choices: [{ slot, draw }], wander }

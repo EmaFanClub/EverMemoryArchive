@@ -1,8 +1,13 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
 import {canContact,postOnce,routeFor} from "../../../../packages/use-ema/src/services/qq-delivery.mjs";
-import {signalPacket} from "../server/contact.mjs";
-import {contactView} from "../client/contact.mjs";
+
+function outbox(stamp,text){
+ const posted=[];
+ const send=(target,grant,{started=stamp,now=started,reply={}}={})=>
+   postOnce(target,grant,text,started,now,async body=>{posted.push(body);return reply;});
+ return {posted,send};
+}
 
 test("a contact preference changes neither the target nor the rolling attempt limit",async()=>{
  const stamp=Date.parse("2026-06-18T01:15:00+08:00")/1000;
@@ -12,14 +17,13 @@ test("a contact preference changes neither the target nor the rolling attempt li
  assert.equal(canContact(stamp,"unknown",stamp-86399,true),false);
  assert.equal(canContact(stamp,"unknown",stamp-86400,true),true);
  const target={pin:"bound",channel:"private"},grant={pin:target.pin,anytime:true};
- let posts=0;
- const attempt=(g,at=stamp)=>postOnce(target,g,"晚安。",stamp,at,async body=>{
-   posts++;return {ok:true,channelId:body.channelId,result:{id:"receipt"}};
- });
- for(const g of [{pin:"bound"},{...grant,anytime:"true"},{...grant,pin:"other"}])assert.ok(!await attempt(g));
- assert.ok(!await attempt(grant,stamp+30));
- assert.ok(await attempt(grant));
- assert.equal(posts,1);
+ const {send,posted}=outbox(stamp,"晚安。");
+ for(const g of [{pin:"bound"},{...grant,anytime:"true"},{...grant,pin:"other"}])
+   assert.deepEqual(await send(target,g),{status:"cancelled"});
+ assert.deepEqual(await send(target,grant,{now:stamp+30}),{status:"cancelled"});
+ const reply={ok:true,channelId:target.channel,result:{id:"receipt"}};
+ assert.deepEqual(await send(target,grant,{reply}),{status:"sent",id:"receipt"});
+ assert.deepEqual(posted,[{channelId:target.channel,content:"晚安。",proactive:true}]);
 });
 test("only one pinned group can receive a single request; an unknown acknowledgement is not success",async()=>{
  const actor="reader",channel="qqbot:group:abcdef";
@@ -32,39 +36,16 @@ test("only one pinned group can receive a single request; an unknown acknowledge
  }
  config.world.qqbot.observer_groups.push(88);
  assert.equal(routeFor(actor,config,live),undefined);
- const now=86400+3600,posted=[];
- const attempt=(t,ts=now,when=now,reply={})=>postOnce(t,{pin:target.pin},"晚上好！",ts,when,async body=>{posted.push(body);return reply;});
- for(const v of [undefined,{...target,pin:"mismatch"}])assert.equal(await attempt(v),false);
- assert.equal(await attempt(target,now,now+30),false);
- assert.equal(await attempt(target,now-1,now-1),false);
+ const now=86400+3600,grant={pin:target.pin};
+ const {send,posted}=outbox(now,"晚上好！");
+ for(const v of [undefined,{...target,pin:"mismatch"}])assert.deepEqual(await send(v,grant),{status:"cancelled"});
+ assert.deepEqual(await send(target,grant,{now:now+30}),{status:"cancelled"});
+ assert.deepEqual(await send(target,grant,{started:now-1}),{status:"cancelled"});
  assert.equal(posted.length,0);
- assert.equal(await attempt(target),false);assert.equal(posted.length,1);
- assert.equal(await attempt(target,now,now+1,{ok:true,channelId:channel,result:{id:"new"}}),true);
- assert.deepEqual(posted[1],{channelId:channel,content:"晚上好！",proactive:true});
-});
-test("co-presence has no geometry, book, weather, speech or motion rights",()=>{
- const client="f".repeat(36),p={revision:1,op:"near",cue:"room",ambient:false};
- assert.deepEqual(signalPacket(client,{...p,visitor:{seat:"desk",activity:"read"},touch:"all",localV2:2,x:7,draft:"abc"},"rain"),{client,...p});
- assert.equal(signalPacket(client,{...p,ambient:1}),null);
- assert.deepEqual(signalPacket(client,{op:"gone",revision:1,depart:"yes"}),{client,op:"gone",revision:1});
-});
-test("foreground only: a dwell, a busy bit and an actual caption, never a synthetic glance",async()=>{
- const restore=globalThis.document;
- try{
-  globalThis.document={hidden:false,querySelector:()=>null,documentElement:{hasAttribute:()=>true}};
-  const s={now:1,p:{x:0,z:0},a:{x:5,z:0,yaw:0},house:{revision:2,pair:true}};
-  let t=0;const received=[],remarks=[];
-  const bridge=contactView(async (_,packet)=>{
-    received.push(packet);
-    return packet.ambient?{ok:true,id:2,revision:2,cue:"room",focus:"stay",remaining:3000,remark:"在听吗？"}:{ok:true};
-  },()=>({s,ai:{}}),()=>2,()=>{},()=>t,()=>null,null,line=>remarks.push(line),{busy:()=>false,claim:()=>false});
-  const tick=async at=>{t=at;bridge.tick();await new Promise(r=>setImmediate(r));};
-  await tick(0);await tick(5999);assert.equal(received.length,0);
-  await tick(6010);s.house.chatPending=true;await tick(6780);
-  assert.deepEqual(received[0],{op:"near",revision:2,cue:"room",ambient:false});
-  s.house.chatPending=false;await tick(7420);
-  assert.equal(remarks.length,1);assert.equal(remarks[0].say,"在听吗？");assert.equal(s.house.attention,undefined);
-  document.hidden=true;await tick(7600);
-  assert.equal(received.at(-1).op,"gone");assert.equal(received.at(-1).depart,undefined);
- }finally{globalThis.document=restore;}
+ assert.deepEqual(await send(target,grant),{status:"uncertain"});
+ assert.equal(posted.length,1);
+ const reply={ok:true,channelId:channel,result:{id:"new"}};
+ assert.deepEqual(await send(target,grant,{now:now+1,reply}),{status:"sent",id:"new"});
+ const message={channelId:channel,content:"晚上好！",proactive:true};
+ assert.deepEqual(posted,[message,message]);
 });

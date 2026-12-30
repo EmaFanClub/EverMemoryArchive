@@ -51,4 +51,5 @@ export function sideEmbrace(s, poses) {
     f.smile = Math.max(f.smile ?? 0, contact * 0.68);
     f.sleep = Math.max(f.sleep ?? 0, contact * (j ? 0.75 : 0.54));
   }
+  if (ready > 0.8 && x.weight === 1 && x.response === 1) return x;
 }

@@ -13,7 +13,6 @@ import {
   buildPersonaStyleAnchorBlock,
   renderCompanionAgentsMd,
   buildWorldAgentTurnPrompt,
-  buildWorldIdleWakeupPrompt,
 } from "../packages/ema/dist/index.js";
 
 const flags = new Set(process.argv.slice(2));
@@ -39,8 +38,7 @@ const cases = [
   ["memory", "听了一半，想起一个好久没联系的人。", "给这个人留位置，不猜关系或经历。"],
   ["correction", "我说好听的是上周那首，不是这首。", "承认更正，没有依据不补歌名。"],
   ["invite", "来，咱俩给这首建个歌单。你先起一个名字。", "应邀给出名字，不擅自声称已创建。"],
-  ["promise", "今天下午三点提醒我把链接发给阿遥。", "提出一次定时动作，不把未执行的提醒说成成功。"],
-  ["initiative", "", "约好今天中午你先来出一道猜歌题。要有实际开场，不能只保持沉默。"],
+  ["promise", "今天下午三点提醒我把链接发给阿遥。", "不把未实际安排的提醒说成成功。"],
 ];
 const profiles = ["assisted", "native"].map((dialogue) => {
   const anchor = buildPersonaStyleAnchorBlock(join(dir, "persona.toml"), dialogue);
@@ -121,56 +119,25 @@ for (const [key, utterance, rubric] of cases) {
   const pair = { key, utterance, rubric, variants: [] };
   for (const { dialogue, prefix } of profiles) {
     if (selected && selected !== dialogue) continue;
-    const opts = { dialogue, initiative: "outgoing" };
-    const event =
-      key === "initiative"
-        ? buildWorldIdleWakeupPrompt(
-            {
-              ...opts,
-              targetWorld: "qqbot",
-              targetChannelId: route,
-              targetScope: route,
-              canPostProactive: true,
-              policyReason: "allowed",
-              hoursSinceLastUserMessage: 3,
-              dueSelfSchedule: {
-                id: "s1",
-                kind: "commitment",
-                note: "约好今天中午我先来出一道猜歌题。",
-                createdAtMs: now - 7200000,
-                fireAtMs: now,
-              },
-            },
-            now,
-          )
-        : buildWorldAgentTurnPrompt(
-            [
-              {
-                id: "m",
-                world: "qqbot",
-                partId: route,
-                sender: { name: "小林", id: "friend" },
-                timestamp: now,
-                content: utterance,
-              },
-            ],
-            now,
-            undefined,
-            {
-              ...opts,
-              flowState: {
-                mode: "LIVE_FLOW",
-                turnsInBurst: 2,
-                engagement: "medium",
-                lastUserReplyLatencySec: 15,
-                liveFlowRemainingSec: 300,
-              },
-            },
-          );
+    const event = buildWorldAgentTurnPrompt(
+      [{
+        id: "m",
+        world: "qqbot",
+        partId: route,
+        sender: { name: "小林", id: "friend" },
+        timestamp: now,
+        content: utterance,
+      }],
+      now,
+      {
+        dialogue,
+        initiative: "outgoing",
+      },
+    );
     const prompt = [
       instructions,
       prefix,
-      key === "initiative" ? "当前没有其他待办。" : history,
+      history,
       event,
       instructions,
     ].join("\n\n");

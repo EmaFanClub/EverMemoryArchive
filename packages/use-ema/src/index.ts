@@ -42,13 +42,12 @@ import {
 import { createUseEmaRoutes } from "./routes.js";
 import { RoomProcess, pairedRoom } from "./children.js";
 import { ActorHost } from "./services/actor-host.js";
+import type { Memory } from "./services/session-memory.js";
 import { createActorMcp } from "./services/actor-mcp.js";
-import { mediaChoices } from "./services/media-choices.js";
 import { teacherCommand } from "./services/teacher-setup.js";
 import type { CliCommandCode } from "@prismshadow/penguin-core/cli";
 import { registerHubCognitiveRoutes } from "./routes/hub-cognitive-routes.js";
 import { registerHubMemoryAndMemoRoutes } from "./routes/hub-memory-memo-routes.js";
-import { registerHubStickerAndSurfRoutes } from "./routes/hub-sticker-surf-routes.js";
 import { createCompanionRuntime } from "./services/companion-runtime.js";
 import { createSenseRuntime } from "./services/sense-runtime.js";
 
@@ -95,7 +94,7 @@ const RESERVED_WORLD_IDS = new Set(["channel", "routes"]);
 function collectWorldContributions(
   rawContributions: ReadonlyArray<{ id: string; from?: string; data: unknown; code?: unknown }>,
   client: WorldProcess,
-  mounts: DisposableStack,
+  mounts: AsyncDisposableStack,
 ): Map<string, RegisteredWorldPluginEntry> {
   const worldsById = new Map<string, RegisteredWorldPluginEntry>();
   for (const entry of rawContributions) {
@@ -116,7 +115,7 @@ function collectWorldContributions(
     if (worldsById.has(safeWorldId)) {
       throw new Error(`[use-ema] Duplicate world contribution for worldId '${safeWorldId}'.`);
     }
-    const { moduleUrl, dispose } = source(req => client.ownerRequest(safeWorldId, req));
+    const { moduleUrl, dispose } = source(req => client.ownerRequest({ world: safeWorldId }, req));
     if (dispose) mounts.defer(dispose);
     const url = new URL(moduleUrl);
     if (url.protocol !== "file:") throw Error("Expected an installed World module: " + safeWorldId);
@@ -261,6 +260,8 @@ export class UseEmaPlugin {
   @Bind("UseEmaRoutes.routes") routes!: Hono;
   @Bind("UseEmaRoutes.mcp") mcp!: Hono;
   @Bind("use-ema.cli.setup") teacher!: CliCommandCode;
+  /** Installed by the host before setup, never by a chat request. */
+  memory?: (id: string) => Memory;
   private world!: WorldProcess;
 
   handleUpgrade(req: IncomingMessage, socket: Socket, head: Buffer): boolean {
@@ -287,26 +288,27 @@ export class UseEmaPlugin {
     const emaConfig = ensureEmaGlobalConfig({ dataRoot, emaDataDir });
 
     const world = this.world = new WorldProcess();
-    const mounts = new DisposableStack();
+    const mounts = new AsyncDisposableStack();
     const senses = createSenseRuntime(emaConfig.configPath);
-    const requestWorld = async (path: string, init: RequestInit) => {
-      const res = await this.routes.request(path, init);
+    const requestWorld = async (path: string, init: RequestInit, owner?: "actor") => {
+      const res = owner
+        ? await world.ownerRequest(owner, new Request("http://world" + path, init))
+        : await this.routes.request(path, init);
       const ack = await res.json() as { ok?: boolean; blocked?: boolean };
       if (!res.ok && !(ack?.ok === false && ack.blocked)) throw Error("World request failed");
       return ack;
     };
-    const actors = new ActorHost(dataRoot, emaConfig, world.openScene, (method, path, body) =>
-      requestWorld("/world/qqbot/" + path, {
-        method, ...(body && { headers: { "content-type": "application/json" }, body: JSON.stringify(body) }),
-      }));
+    const actors = new ActorHost(dataRoot, emaConfig, world.openScene, requestWorld, this.memory, world.releaseActor);
     const room = new RoomProcess(world, id => pairedRoom(id, actors, this.routes));
+    let closeCompanion: (() => Promise<void>) | undefined;
     let stopping: Promise<void> | undefined;
     const stop = () => stopping ??= (async () => {
-      // Penguin can drain effects synchronously: initiate BOTH disconnects before awaiting anything.
-      const closing = [room.dispose(), world.dispose(), actors.dispose()];
-      // Keep the ledgers open for final usage even if a sibling disconnect fails.
-      const failed = (await Promise.allSettled(closing)).find(result => result.status === "rejected");
-      mounts.dispose();
+      // Actors still need World IPC to release their scenes. Close World before the ledgers.
+      await using cleanup = mounts;
+      cleanup.defer(() => world.dispose());
+      const clients = [() => room.dispose(), () => actors.dispose(), closeCompanion];
+      const results = await Promise.allSettled(clients.map(async close => close?.()));
+      const failed = results.find(result => result.status === "rejected");
       if (failed) throw failed.reason;
     })();
     try {
@@ -343,14 +345,9 @@ export class UseEmaPlugin {
         actors,
         dataRoot, emaConfig, worldClient: world, mediaScratchpad,
       });
-      actors.onClaim=id=>{
-        // A live persona can become managed after an activity timer was cached.
-        if (companion.activitySchedulers.has(id)) companion.getOrCreateActivityScheduler(id,emaConfig);
-      };
-      mounts.defer(companion.dispose);
+      closeCompanion = companion.dispose;
       registerHubCognitiveRoutes(world, { companion, senses, actors });
       registerHubMemoryAndMemoRoutes(world, companion);
-      registerHubStickerAndSurfRoutes(world, companion);
       await world.start({ dataRoot, configPath: emaConfig.configPath, entries: [...entries.values()] }, companion);
       for (const { code } of contributions.rooms ?? []) {
         if (typeof code === "function") mounts.defer((code as BindRoom)(room.start));
@@ -369,10 +366,8 @@ export class UseEmaPlugin {
         const loopback = host === "::1" || host === "::" ? "[::1]" : "localhost";
         return port ? `http://${loopback}:${port}/api/ema/mcp` : undefined;
       };
-      actors.actions.requestWorld = requestWorld;
-      actors.actions.mediaChoices = (id, batch) =>
-        world.adapters.has("bilibili") ? mediaChoices(id, batch, requestWorld) : [];
-      this.teacher = teacherCommand(runtime, world.adapters, actors, this.usage, id => companion.microDreamCoordinators.get(id)?.getStatus());
+      actors.actions.mounted = id => world.mounted.has(id);
+      this.teacher = teacherCommand(runtime, actors, this.usage, id => companion.microDreamCoordinators.get(id)?.getStatus());
       effect(stop);
       actors.restore();
       companion.start();
@@ -405,6 +400,8 @@ export type {
   RoomLaunch,
 } from "./world-contract.js";
 export { createUseEmaRoutes } from "./routes.js";
+export { actorEvents, defaultMemory, localMemory, noMemory } from "./services/session-memory.js";
+export type { Memory, MemoryInput, MemoryLine, MemoryTurn } from "./services/session-memory.js";
 export type { UseEmaRoutesDeps } from "./routes.js";
 export * from "./module.js";
 

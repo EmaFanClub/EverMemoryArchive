@@ -3,19 +3,19 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
-  DEFAULT_QUIET_POLICY,
-  EmaActivityScheduler,
   EmaActivityStore,
   EmaMicroDreamEngine,
   PenguinServerLLMClient,
-  computeNextOrganicWakeDelayMs,
+  deliveryRoute,
   emptyMetrics,
+  evaluateProactiveOutbound,
   evaluateQuietPolicy,
   ensureEmaGlobalConfig,
   getLocalTimeParts,
   isMinuteInQuietHours,
   loadEmaGlobalConfig,
   loadOrCreateCognitiveState,
+  readCognitiveState,
   readActivityStoreSnapshot,
   restoreFullActivityBackup,
   exportFullActivityBackup,
@@ -38,7 +38,7 @@ afterEach(() => {
   }
 });
 
-describe("Track 1: Hardened Open Loops, Quiet Policy & Autonomous Activity Scheduler", () => {
+describe("Delivery policy, receipts and historical records", () => {
   it("computes exact DST-safe local day boundaries for America/New_York spring-forward (23h) and fall-back (25h)", () => {
     // 2026-03-08 is US Spring Forward (EST UTC-5 -> EDT UTC-4 at 02:00 local)
     // Local noon on 2026-03-08 = 16:00Z; local midnight start = 05:00Z; next day midnight = 04:00Z (23h day!)
@@ -57,7 +57,7 @@ describe("Track 1: Hardened Open Loops, Quiet Policy & Autonomous Activity Sched
     expect((fall.dayEndMs - fall.dayStartMs) / 3600_000).toBe(25);
   });
 
-  it("evaluates Quiet Policy guardrails: quiet hours, future-inbound non-grace, backoff, cap & hard drop on scope mismatch", () => {
+  it("evaluates Quiet Policy guardrails: quiet hours, future-inbound non-grace, backoff & hard drop on scope mismatch", () => {
     expect(isMinuteInQuietHours(2 * 60, 23 * 60 + 30, 8 * 60 + 30)).toBe(true);
     expect(isMinuteInQuietHours(14 * 60, 23 * 60 + 30, 8 * 60 + 30)).toBe(false);
 
@@ -132,183 +132,105 @@ describe("Track 1: Hardened Open Loops, Quiet Policy & Autonomous Activity Sched
     ).toContain("unanswered_suppressed");
   });
 
-  it("isolates per-route watermarks, prevents out-of-order inbound regression, and keeps cold snapshot strictly read-only", () => {
-    const tmp = mkTmpDir();
-    const dbPath = path.join(tmp, "activities.sqlite");
-    const now = Date.parse("2026-12-07T06:00:00Z");
-    const dayEnd = now + 12 * 3600_000;
+  it("only exempts a specific awaited follow-up from cooldown, and caps explicit commitments", () => {
+    const nowMs = Date.parse("2026-12-11T15:00:00+08:00");
+    const input = {
+      scope: "private", nowMs, sentTodayCount: 1, lastSentAtMs: nowMs - 7 * 60_000,
+      consecutiveUnansweredCount: 0, lastUserInboundAtMs: nowMs - 5 * 60_000,
+      policy: { timeZone: "Asia/Shanghai", minCooldownMinutes: 90, dailyProactiveCap: 4 },
+    };
+    const followUp = { id: "songs", scope: input.scope };
+    expect(evaluateQuietPolicy({ ...input, followUp }).allow).toBe(true);
+    expect(evaluateQuietPolicy(input).reason).toContain("cooldown_active");
+    expect(evaluateQuietPolicy({ ...input, followUp, lastUserInboundAtMs: null }).allow).toBe(false);
 
-    // Cold read on missing DB creates ZERO files
-    const missing = readActivityStoreSnapshot(dbPath, now - 12 * 3600_000, dayEnd);
-    expect(missing.exists).toBe(false);
-    expect(fs.existsSync(dbPath)).toBe(false);
-
-    const store = new EmaActivityStore(dbPath);
-    const routeA = { world: "qqbot", channelId: "shared_chan", scope: "qqbot:c2c:owner" };
-    const routeB = { world: "web", channelId: "shared_chan", scope: "web:room:1" };
-
-    store.recordUserInbound({ ...routeA, nowMs: now - 5000 });
-    store.commitProactiveDelivery({
-      intentId: "p1",
-      ...routeA,
-      activityId: "act",
-      mood: "warm",
-      title: "t1",
-      messagePreview: "m1",
-      diaryNote: "d1",
-      nowMs: now - 3000,
-    });
-    store.commitProactiveDelivery({
-      intentId: "p2",
-      ...routeA,
-      activityId: "act",
-      mood: "warm",
-      title: "t2",
-      messagePreview: "m2",
-      diaryNote: "d2",
-      nowMs: now - 1000,
-    });
-
-    // Inbound on routeB (same channelId, different world/scope) MUST NOT reset routeA's streak!
-    store.recordUserInbound({ ...routeB, nowMs: now });
-    expect(store.getDeliveryStats(now - 3600_000, dayEnd, routeA).targetUnansweredStreak).toBe(2);
-
-    // Out-of-order older inbound on routeA (earlier than p1/p2) MUST NOT clear p1/p2!
-    store.recordUserInbound({ ...routeA, nowMs: now - 4000 });
-    expect(store.getDeliveryStats(now - 3600_000, dayEnd, routeA).targetUnansweredStreak).toBe(2);
-
-    // Newer inbound on routeA resets routeA's streak cleanly to 0
-    store.recordUserInbound({ ...routeA, nowMs: now + 1000 });
-    expect(store.getDeliveryStats(now - 3600_000, dayEnd, routeA).targetUnansweredStreak).toBe(0);
-
-    // True read-only snapshot reads exact counts cleanly
-    const snap = readActivityStoreSnapshot(dbPath, now - 3600_000, dayEnd);
-    expect(snap.exists).toBe(true);
-    expect(snap.journalCount).toBe(2);
-    expect(snap.deliveryStats.personaSentTodayCount).toBe(2);
-
-    store.dispose();
+    const night = Date.parse("2026-12-11T03:00:00+08:00");
+    const commitment = {
+      ...input, commitment: true, nowMs: night, lastUserInboundAtMs: null,
+      lastSentAtMs: night - 5 * 60_000, consecutiveUnansweredCount: 2,
+    };
+    expect(evaluateQuietPolicy({ ...commitment, sentTodayCount: 4 }).reason).toBe("allowed_commitment");
+    expect(evaluateQuietPolicy({ ...commitment, sentTodayCount: 6 }).reason).toContain("commitment_cap_reached");
   });
 
-  it("a greeting does not count as following up the first due loop or a different scope", async () => {
-    const dbPath = path.join(mkTmpDir(), "activities.sqlite");
-    const route = { world: "web", channelId: "one", scope: "private" };
-    let now = Date.UTC(2026, 10, 1, 12);
-    restoreFullActivityBackup(dbPath, {
+  it("keeps late receipts and out-of-order inbound on their exact route, even after reopening", () => {
+    const file = path.join(mkTmpDir(), "activities.sqlite");
+    const now = Date.parse("2026-12-07T06:00:00Z");
+    const route = { world: "qqbot", channelId: "qqbot:c2c:example", scope: "friends" };
+    const day = getLocalTimeParts(now, "Asia/Shanghai");
+    const snapshot = () => readActivityStoreSnapshot(file, day.dayStartMs, day.dayEndMs, route);
+    expect(snapshot().exists).toBe(false);
+    expect(fs.existsSync(file)).toBe(false);
+
+    const first = { ...route, adapterMessageId: "p1", messagePreview: "早呀", nowMs: now - 3000 };
+    const second = { ...route, adapterMessageId: "p2", messagePreview: "下午好", nowMs: now - 1000 };
+    const store = new EmaActivityStore(file);
+    try {
+      store.recordUserInbound({ ...route, nowMs: now - 2000 });
+      store.commitProactiveDelivery(second);
+      store.commitProactiveDelivery(first); // Its receipt arrived after a newer inbound.
+      store.recordUserInbound({ ...route, nowMs: now - 4000 });
+      store.recordUserInbound({ ...route, scope: "elsewhere", nowMs: now });
+      store.recordUserInbound({ ...route, world: "web", nowMs: now });
+      expect(snapshot().deliveryStats).toMatchObject({
+        personaSentTodayCount: 2, targetLastSentAtMs: second.nowMs,
+        targetLastInboundAtMs: now - 2000, targetUnansweredStreak: 1,
+      });
+      store.recordUserInbound({ ...route, nowMs: second.nowMs });
+      expect(snapshot().deliveryStats.targetUnansweredStreak).toBe(0);
+    } finally {
+      store.dispose();
+    }
+
+    const reopened = new EmaActivityStore(file);
+    try {
+      reopened.recordUserInbound({ ...route, nowMs: now + 1000 });
+      reopened.commitProactiveDelivery({ ...second, nowMs: now + 2000, messagePreview: "duplicate" });
+      reopened.commitProactiveDelivery({ ...second, nowMs: now + 3000, scope: "elsewhere" });
+      expect(reopened.listRecentProactiveDeliveries(5, route)).toMatchObject([
+        { adapterMessageId: "p2", messagePreview: "下午好", sentAtMs: second.nowMs },
+        { adapterMessageId: "p1", messagePreview: "早呀", sentAtMs: first.nowMs },
+      ]);
+    } finally {
+      reopened.dispose();
+    }
+    expect(snapshot()).toMatchObject({
+      exists: true, journalCount: 0,
+      deliveryStats: { personaSentTodayCount: 3, targetUnansweredStreak: 0, targetLastSentAtMs: second.nowMs },
+    });
+  });
+
+  it("does not treat a due historical note as permission, a greeting as a follow-up, or a gate as a post", () => {
+    const file = path.join(mkTmpDir(), "activities.sqlite");
+    const now = Date.parse("2026-12-07T06:00:00Z");
+    const route = { world: "qqbot", channelId: "qqbot:group:example", scope: "friends" };
+    const policy = { timeZone: "Asia/Shanghai", minCooldownMinutes: 90, dailyProactiveCap: 1 };
+    restoreFullActivityBackup(file, {
       openLoops: [route.scope, "other"].map(scope => ({
-        ...route, id: scope, scope, title: scope, summary: scope, dueAtMs: now - 1, createdAtMs: now,
+        ...route, id: scope, scope, title: scope, summary: scope, dueAtMs: now - 1, createdAtMs: now - 60_000,
       })),
     });
-    const store = new EmaActivityStore(dbPath);
-    let resolvedLoopId: string | undefined;
-    const scheduler = new EmaActivityScheduler({
-      store, pinnedRoute: route, now: () => now, policy: { mode: "advisory", timeZone: "UTC" },
-      runIdleWakeupInActorSession: async () => ({ acted: true, adapterMessageId: String(now), resolvedLoopId }),
-    });
+    const store = new EmaActivityStore(file);
     try {
-      expect((await scheduler.runTick()).journalEntry?.relatedLoopId).toBeNull();
-      now += 1000;
-      resolvedLoopId = "other";
-      expect((await scheduler.runTick()).journalEntry?.relatedLoopId).toBeNull();
-      expect(exportFullActivityBackup(dbPath).openLoops.map(l => l.status)).toEqual(["open", "open"]);
-      expect(store.listRecentProactiveDeliveries().map(x => x.loopId)).toEqual([null, null]);
-    } finally { await scheduler.disposeAsync(); }
-  });
-
-  it("keeps dryRun side-effect-free, preempts an active wake on inbound and commits only acknowledged sends", async () => {
-    const dbPath = path.join(mkTmpDir(), "activities.sqlite");
-    let clockMs = Date.parse("2026-12-07T06:00:00Z"); // 14:00 Asia/Shanghai
-    const route = { world: "qqbot", channelId: "qqbot:c2c:owner", scope: "qqbot:c2c:owner" };
-    restoreFullActivityBackup(dbPath, {
-      openLoops: [
-        {
-          ...route, id: "due", title: "下午架构答辩", summary: "主人下午两点答辩",
-          dueAtMs: clockMs - 1000, createdAtMs: clockMs - 3 * 3600_000,
-        },
-        {
-          ...route, id: "stale", title: "上周旧事", summary: "应该被非 dryRun 过期",
-          dueAtMs: clockMs - 72 * 3600_000, createdAtMs: clockMs - 96 * 3600_000,
-        },
-      ],
-    });
-    const status = (id: string) => exportFullActivityBackup(dbPath).openLoops.find(l => l.id === id)?.status;
-    const store = new EmaActivityStore(dbPath);
-    store.recordUserInbound({ ...route, nowMs: clockMs - 3 * 3600_000 });
-
-    let step = "interrupt";
-    let gate, sends = 0;
-    const scheduler = new EmaActivityScheduler({
-      store,
-      policy: { timeZone: "Asia/Shanghai", minCooldownMinutes: 90, maxConsecutiveUnanswered: 2 },
-      now: () => clockMs,
-      runIdleWakeupInActorSession: async (input) => {
-        if (step === "interrupt") store.recordUserInbound({ ...route, nowMs: clockMs + 100 });
-        gate = scheduler.evaluateProactiveOutbound(route);
-        if (!gate.allow || step === "draft") return { acted: true, messagePreview: "draft" };
-        sends++;
-        return { acted: true, adapterMessageId: "qq_msg_777", resolvedLoopId: "due" };
-      },
-    });
-
-    // 1. dryRun: MUST NOT expire stale loop, bump tickCount, write journal, or deliver
-    const dry = await scheduler.runTick({ dryRun: true });
-    expect(dry.delivered).toBe(false);
-    expect(dry.policyDecision?.allow).toBe(true);
-    expect(status("stale")).toBe("open");
-    expect(store.countJournalEntries()).toBe(0);
-    expect(scheduler.getStatus().tickCount).toBe(0);
-
-    // 2. Inbound arrives mid-evaluation -> delivery aborted cleanly (`inbound_arrived_during_evaluation`)
-    const aborted = await scheduler.runTick({ dryRun: false });
-    expect(aborted.delivered).toBe(false);
-    expect(gate).toMatchObject({ allow: false, reason: "inbound_arrived_during_evaluation" });
-    expect(sends).toBe(0);
-    expect(status("stale")).toBe("expired");
-    expect(store.countJournalEntries()).toBe(0);
-
-    // A private thought is not evidence of public speech.
-    step = "draft";
-    clockMs += 5 * 60_000;
-    expect((await scheduler.runTick()).delivered).toBe(false);
-    expect(store.countJournalEntries()).toBe(0);
-    expect(status("due")).toBe("open");
-
-    step = "send";
-    const sent = await scheduler.runTick({ dryRun: false });
-    expect(sent.delivered).toBe(true);
-    expect(status("due")).toBe("followed_up");
-    expect(store.countJournalEntries()).toBe(1);
-
-    expect(store.listRecentProactiveDeliveries(1)[0].adapterMessageId).toBe("qq_msg_777");
-    // A blocked wake never fabricates a diary entry.
-    clockMs += 20 * 60_000;
-    const suppressed = await scheduler.runTick({ dryRun: false });
-    expect(suppressed.delivered).toBe(false);
-    expect(suppressed.policyDecision?.reason).toContain("cooldown_active");
-    expect(suppressed.journalEntry).toBeUndefined();
-    expect(store.countJournalEntries()).toBe(1);
-    expect(sends).toBe(1);
-
-    await scheduler.disposeAsync();
-  });
-
-  it("accounts for a confirmed delivery even if shutdown starts before the receipt returns", async () => {
-    const db = path.join(mkTmpDir(), "shutdown.sqlite");
-    const now = Date.UTC(2026, 11, 7, 13);
-    const route = { world: "web", channelId: "a", scope: "one" };
-    const scheduler = new EmaActivityScheduler({
-      store: new EmaActivityStore(db),
-      now: () => now,
-      pinnedRoute: route,
-      policy: { timeZone: "UTC" },
-      runIdleWakeupInActorSession: async () => ({ acted: true, adapterMessageId: "confirmed" }),
-    });
-    const tick = scheduler.runTick();
-    await scheduler.disposeAsync();
-    expect((await tick).deliveryStatus).toBe("delivered");
-    const after = readActivityStoreSnapshot(db, now - 1, now + 1, route);
-    expect(after.deliveryStats.personaSentTodayCount).toBe(1);
-    expect(after.journalCount).toBe(1);
+      const gate = (at: number) => evaluateProactiveOutbound(store, route, { policy }, at);
+      expect(gate(now).allow).toBe(true);
+      expect(store.listRecentProactiveDeliveries()).toEqual([]);
+      store.commitProactiveDelivery({ ...route, adapterMessageId: "confirmed", messagePreview: "你好", nowMs: now });
+      store.recordUserInbound({ ...route, nowMs: now + 60_000 });
+      expect(evaluateProactiveOutbound(store, route, {
+        policy: { timeZone: policy.timeZone, minCooldownMinutes: 90 },
+      }, now + 2 * 60_000).reason).toContain("cooldown_active");
+      expect(gate(now + 2 * 3600_000).reason).toContain("daily_cap_reached");
+      expect(evaluateProactiveOutbound(store, { ...route, scope: "other" }, { policy }, now)
+        .reason).toContain("daily_cap_reached");
+      expect(gate(now + 12 * 3600_000).reason).toBe("quiet_hours");
+      expect(gate(now + 24 * 3600_000).allow).toBe(true);
+      expect(store.listRecentProactiveDeliveries()).toMatchObject([{ adapterMessageId: "confirmed", loopId: null }]);
+      expect(store.countJournalEntries()).toBe(0);
+    } finally {
+      store.dispose();
+    }
+    expect(exportFullActivityBackup(file).openLoops.map(loop => loop.status)).toEqual(["open", "open"]);
   });
 
   it("isolates incremental D_0 batches and never treats a summary as an instruction to open or close a loop", async () => {
@@ -413,146 +335,51 @@ describe("Track 1: Hardened Open Loops, Quiet Policy & Autonomous Activity Sched
     for (const output of [mixedRes, singleRes, state]) {
       expect(JSON.stringify(output)).not.toMatch(/invented|extractedOpenLoops|resolvedLoopIds/);
     }
-    expect(fs.readFileSync(statePath, "utf8")).not.toContain("invented");
+    const stored = readCognitiveState(statePath);
+    expect(stored?.memoryIndex).toHaveLength(2);
+    expect(JSON.stringify(stored)).not.toContain("invented");
   });
 
-  it("pins proactive route via config and refuses to drift to DM or other channels", async () => {
+  it("binds a QQ contact by world, channel and private scope, even under advisory policy", () => {
     const dir = mkTmpDir();
     const cfg = ensureEmaGlobalConfig({ dataRoot: dir, emaDataDir: path.join(dir, "ema") });
+    const channel = "qqbot:group:example";
     updateEmaActivitiesPersonaSection(cfg.configPath, "sakana-kawaii", () => ({
-      world: "qqbot",
-      channel_id: "qqbot:group:GROUP_OPENID_EXAMPLE_0001",
-      scope: "qqbot:group:GROUP_OPENID_EXAMPLE_0001",
-      label: "示例交流群",
-      heartbeat_interval_minutes: 45,
-      allow_route_drift: false,
+      world: "qqbot", channel_id: channel, scope: "friends", label: "示例交流群",
+      initiative: "outgoing", heartbeat_interval_minutes: 45,
+      quiet_policy: { mode: "advisory", daily_proactive_cap: 0 },
     }));
-    const reloadedCfg = loadEmaGlobalConfig(cfg.configPath);
-    expect(reloadedCfg.activities?.personas["sakana-kawaii"]).toMatchObject({
-      world: "qqbot",
-      channelId: "qqbot:group:GROUP_OPENID_EXAMPLE_0001",
-      scope: "qqbot:group:GROUP_OPENID_EXAMPLE_0001",
-      label: "示例交流群",
-      heartbeatIntervalMinutes: 45,
-      allowRouteDrift: false,
+    const pin = loadEmaGlobalConfig(cfg.configPath).activities!.personas["sakana-kawaii"];
+    expect(pin).toMatchObject({
+      label: "示例交流群", initiative: "outgoing", scope: "friends", heartbeatIntervalMinutes: 45,
     });
+    const settings = { pinnedRoute: pin, policy: pin.quietPolicy };
+    const route = deliveryRoute("qqbot", channel, pin);
+    const dm = deliveryRoute("qqbot", "qqbot:c2c:example", pin);
+    expect(route.scope).toBe("friends");
+    expect(dm.scope).toBe(dm.channelId);
+    expect(deliveryRoute("web", channel, pin).scope).toBe(channel);
+    expect(deliveryRoute("qqbot", channel).scope).toBe(channel);
 
-    const dbPath = path.join(dir, "pinned.sqlite");
-    const store = new EmaActivityStore(dbPath);
-    const pinnedRoute = {
-      world: "qqbot",
-      channelId: "qqbot:group:GROUP_OPENID_EXAMPLE_0001",
-      scope: "qqbot:group:GROUP_OPENID_EXAMPLE_0001",
-    };
-
-    const nowMs = Date.UTC(2026, 11, 7, 7, 0, 0); // 15:00 Asia/Shanghai
-    // User sends inbound messages in DM and another group AFTER startup
-    store.recordUserInbound({
-      world: "qqbot",
-      channelId: "qqbot:c2c:owner_dm",
-      scope: "qqbot:c2c:owner_dm",
-      nowMs: nowMs - 120 * 60_000,
-    });
-    store.recordUserInbound({
-      world: "qqbot",
-      channelId: "qqbot:group:some_other_group",
-      scope: "qqbot:group:some_other_group",
-      nowMs: nowMs - 10 * 60_000,
-    });
-
-    const deliveredTargets: string[] = [];
-    const scheduler = new EmaActivityScheduler({
-      store,
-      pinnedRoute,
-      pinnedLabel: "示例交流群",
-      allowRouteDrift: false,
-      policy: { timeZone: "Asia/Shanghai" },
-      now: () => nowMs,
-      runIdleWakeupInActorSession: async (input) => {
-        deliveredTargets.push(input.targetChannelId);
-        return { acted: true, adapterMessageId: "qq-grp-proactive-1" };
-      },
-    });
-
-    const tick = await scheduler.runTick({ dryRun: false });
-    expect(tick.delivered).toBe(true);
-    expect(deliveredTargets).toEqual(["qqbot:group:GROUP_OPENID_EXAMPLE_0001"]);
-    expect(scheduler.getStatus().pinnedRoute).toEqual({
-      ...pinnedRoute,
-      label: "示例交流群",
-    });
-
-    // Scheduler with NO pinnedRoute and allowRouteDrift: false refuses to drift!
-    const unpinnedScheduler = new EmaActivityScheduler({
-      store,
-      allowRouteDrift: false,
-      now: () => nowMs,
-      runIdleWakeupInActorSession: async () => { throw Error("no route"); },
-    });
-    const skipped = await unpinnedScheduler.runTick({ dryRun: false });
-    expect(skipped.skipped).toBe(true);
-    expect(skipped.reason).toBe("no_pinned_target_route");
-
-    await scheduler.disposeAsync();
-  });
-
-  it("schedules organic circadian wakeups (sleeps through quiet hours, honors Open Loop due times, never metronomic)", () => {
-    const shanghaiPolicy = { ...DEFAULT_QUIET_POLICY, timeZone: "Asia/Shanghai" };
-    // 1. Quiet hours (02:00 Asia/Shanghai) -> sleeps until 07:30 + morning jitter (15..90m -> 07:45..09:00)
-    const nightMs = Date.parse("2026-12-07T02:00:00+08:00");
-    const morningPlan = computeNextOrganicWakeDelayMs({
-      nowMs: nightMs,
-      policy: shanghaiPolicy,
-      minWakeMinutes: 60,
-      maxWakeMinutes: 210,
-      random: () => 0.5, // +53m after 07:30 -> 08:23 (383m)
-    });
-    expect(morningPlan.reason).toBe("morning_wake");
-    expect(morningPlan.delayMs).toBe(383 * 60_000);
-
-    // 2. Afternoon work lull (15:00) leans longer than evening (20:00) for same random draw
-    const afternoonMs = Date.parse("2026-12-07T15:00:00+08:00");
-    const eveningMs = Date.parse("2026-12-07T20:00:00+08:00");
-    const aftPlan = computeNextOrganicWakeDelayMs({
-      nowMs: afternoonMs,
-      policy: shanghaiPolicy,
-      minWakeMinutes: 60,
-      maxWakeMinutes: 210,
-      random: () => 0.5,
-    });
-    const evePlan = computeNextOrganicWakeDelayMs({
-      nowMs: eveningMs,
-      policy: shanghaiPolicy,
-      minWakeMinutes: 60,
-      maxWakeMinutes: 210,
-      random: () => 0.5,
-    });
-    expect(aftPlan.reason).toBe("organic_rhythm");
-    expect(evePlan.reason).toBe("organic_rhythm");
-    expect(aftPlan.delayMs).toBeGreaterThan(evePlan.delayMs);
-
-    // 3. Upcoming Open Loop due in 40m wakes around dueAtMs + 0..2m slack instead of waiting 2.5h
-    const loopPlan = computeNextOrganicWakeDelayMs({
-      nowMs: afternoonMs,
-      policy: shanghaiPolicy,
-      minWakeMinutes: 60,
-      maxWakeMinutes: 210,
-      earliestOpenLoopDueAtMs: afternoonMs + 40 * 60_000,
-      random: () => 0.5, // +1m slack -> 41m
-    });
-    expect(loopPlan.reason).toBe("open_loop_due");
-    expect(loopPlan.delayMs).toBe(41 * 60_000);
-
-    // 4. Self-paced model suggestion applies ±20% human jitter
-    const selfPlan = computeNextOrganicWakeDelayMs({
-      nowMs: afternoonMs,
-      policy: shanghaiPolicy,
-      minWakeMinutes: 60,
-      maxWakeMinutes: 210,
-      suggestedDelayMinutes: 150,
-      random: () => 0.25, // 0.9x -> 135m
-    });
-    expect(selfPlan.reason).toBe("self_paced");
-    expect(selfPlan.delayMs).toBe(135 * 60_000);
+    const now = Date.parse("2026-12-07T02:00:00+08:00");
+    const store = new EmaActivityStore(":memory:");
+    try {
+      store.recordUserInbound({ ...dm, nowMs: now - 1000 });
+      expect(evaluateProactiveOutbound(store, route, settings, now)).toMatchObject({
+        allow: true, reason: "advisory_mechanism_only",
+      });
+      for (const target of [dm, { ...route, world: "web" }, { ...route, channelId: "other" }, { ...route, scope: "other" }]) {
+        expect(evaluateProactiveOutbound(store, target, settings, now)).toMatchObject({
+          allow: false, reason: "route_mismatch", action: "drop",
+        });
+      }
+      const enforce = { pinnedRoute: pin, policy: { timeZone: "Asia/Shanghai" } };
+      expect(evaluateProactiveOutbound(store, route, enforce, now).reason).toBe("quiet_hours");
+      store.recordUserInbound({ ...route, nowMs: now - 1000 });
+      expect(evaluateProactiveOutbound(store, route, enforce, now).allow).toBe(true);
+      expect(store.listRecentProactiveDeliveries()).toEqual([]);
+    } finally {
+      store.dispose();
+    }
   });
 });

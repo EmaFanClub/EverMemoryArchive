@@ -101,7 +101,7 @@ test("live shelf avoids unreachable rehearsal storage and never lends a differen
  const actions=["read","drawer","bin","label","vase","unstack","frame","table","candle","returnPin"];
  const active={house:{},library:{bins:{table:[0]},loans:[]}};
  const view={actions,id:1};
- assert.deepEqual(shelfControls(active,view),["drawer","frame","table","candle"]);
+ assert.deepEqual(shelfControls(active,view),["drawer","frame","candle"]);
  assert(shelfControls(active,{actions,id:0}).includes("read"));
  active.library.loans.push(0);
  assert(!shelfControls(active,{actions,id:0}).includes("read"));

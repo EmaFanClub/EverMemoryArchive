@@ -1,110 +1,67 @@
-import { createConnection } from "node:net";
-import { homedir } from "node:os";
+import { resolve } from "node:path";
+import { actorDigest, DEFAULT_PENGUIN_PROJECT_ID, readWorldState, type ActionReceipt, type WorldState } from "@prism-shadow/EverMemoryArchive";
+import type { World } from "./actor-actions.js";
 import type { ActorPort } from "./actor-host.js";
-import { join, resolve } from "node:path";
-import { lstatSync, readFileSync, realpathSync } from "node:fs";
-import {
-  actorBinding, actorDigest, readWorldState, type ActionReceipt, type WorldState,
-} from "@prism-shadow/EverMemoryArchive";
 
-export type Packet = { device?: unknown; delay?: unknown; ok?: unknown; frame?: unknown; stage?: unknown; id?: unknown; reason?: unknown };
 export interface TextTurn {
   frame: WorldState;
-  choose(id: string): Promise<ActionReceipt>;
+  receipt?: ActionReceipt & { label?: string };
+  room: World;
 }
 
-// A private peer is derived solely from the installed Studio grant, never
-// from a room flag, message, model decision, account identifier or URL.
-type Owner = string | (() => ActorPort | undefined);
-function endpoint(directory: string, project: string, home: Owner) {
-  if (typeof home==="function") {
-    const port=home();
-    return project==="default_project" && port?.directory===resolve(directory) ? port : undefined;
-  }
-  if (process.platform === "win32" || project !== "default_project") return;
-  const data = join(home, ".local", "share");
-  const binding = actorBinding(directory, project, "studio:chat", join(data, "ema", "actor-spaces"));
-  if (!binding) return;
-  const { privateDir, source, key, persona } = binding;
-  const path = join(privateDir, "experience.json");
-  const stat = lstatSync(path);
-  if (!stat.isFile() || stat.size > 32768 || stat.nlink !== 1 || stat.uid !== process.getuid?.() ||
-      (stat.mode & 0o077)) return;
-  const snap = JSON.parse(readFileSync(path, "utf8"));
-  if (snap?.v !== 1 || snap.actor !== persona || snap.source !== source || snap.space !== binding.space ||
-      typeof snap.writer !== "string" || !/^ema-[a-z0-9-]{1,54}-life$/.test(snap.writer)) return;
-  const root = join(data, snap.writer, "state");
-  const pipe = join(root, "books.sock");
-  if (actorDigest(root) !== source || realpathSync(root) !== root) return;
-  const socket = lstatSync(pipe);
-  if (!socket.isSocket() || socket.uid !== process.getuid?.() || (socket.mode & 0o077)) return;
-  return { pipe, key, source };
-}
+type Owner = () => ActorPort | undefined;
 
-type Peer = NonNullable<ReturnType<typeof endpoint>>;
-function exchange(peer: Peer, body: object, timeout: number) {
-  if (!("pipe" in peer)) return peer.world(body);
-  return new Promise<Packet | undefined>((resolve) => {
-    const socket = createConnection(peer.pipe);
-    let input = "", sent = false;
-    const timer = setTimeout(() => end(), timeout);
-    function end(result?: Packet) {
-      clearTimeout(timer);
-      socket.destroy();
-      resolve(result);
-    }
-    socket.on("error", () => end()).on("close", () => end());
-    socket.setEncoding("utf8").on("data", (chunk) => {
-      input += chunk;
-      if (input.length > 32768) return end();
-      if (!input.endsWith("\n")) return;
-      if (!sent) {
-        if (input !== "book-v1\n") return end();
-        sent = true;
-        input = "";
-        socket.write(JSON.stringify({ ...body, key: peer.key, source: peer.source }) + "\n");
-        return;
-      }
-      try { end(JSON.parse(input)); } catch { end(); }
-    });
-  });
-}
-
-/** On an old, unavailable or unbound host, ordinary chat stays ordinary.
- * A lost acknowledgement must never trigger an automatic second send. */
+/** Use only the bound actor's live port. A lost ACK never triggers a second send. */
 export async function openTextWorld(directory: string, project: string, turn: string,
-                                    home: Owner = homedir()): Promise<TextTurn | undefined> {
+                                    owner: Owner): Promise<TextTurn | undefined> {
   try {
-    const peer = endpoint(directory, project, home);
-    if (!peer) return;
-    const packet = await exchange(peer, { op: "world.view" }, 450);
-    if (packet?.ok !== true) return;
+    if (project !== DEFAULT_PENGUIN_PROJECT_ID) return;
+    const peer = owner();
+    if (!peer || peer.directory !== resolve(directory)) return;
+    const packet = await peer.world({ op: "world.view" });
+    if (packet?.ok !== true || owner() !== peer) return;
     const frame = readWorldState(packet.frame, Date.now());
     if (!frame) return;
     const { world, revision, at } = frame;
-    const offered = new Set(frame.offers.map(o => o.id));
-    let consumed = false;
-    return { frame, async choose(id) {
-      if (consumed || !offered.has(id)) return { world, stage:"rejected", reason:"unknown" };
-      consumed = true;
+    let sent = false;
+    const text: TextTurn = { frame, async room(action, args, check) {
+      check();
+      if (owner() !== peer) return { world, stage:"rejected", reason:"permission" };
+      const { object } = args;
+      if (Object.keys(args).some(key => key !== "object") ||
+          object !== undefined && (action === undefined || typeof object !== "string" || !object)) return;
+      if (action === undefined || action === "inspect") {
+        const view = await peer.world({ op: "world.view", action: action ?? "describe", ...args });
+        check();
+        if (owner() !== peer || view?.ok !== true || !view.frame || typeof view.frame !== "object") return;
+        // The room is still observable after this turn's single write, not writable again.
+        const progress = sent && { verbs: [], receipt: text.receipt };
+        if (action === undefined || object) {
+          if (!progress) return view.frame;
+          return { ...(object ? view.frame : { description: "inspect 查看房间或指定物件的当前状态。" }), ...progress };
+        }
+        const current = readWorldState(view.frame, Date.now());
+        if (current) return { self: current.self, objects: current.objects, last: current.last, ...progress };
+        return;
+      }
+      if (sent) return { world, stage:"rejected", reason:"expired" };
+      sent = true;
+      const id = object ? action + "." + object : action;
+      const selection = { action, ...args, world, revision, at, turn: actorDigest(JSON.stringify([peer.key,peer.source,turn])) };
       try {
-        const current = endpoint(directory, project, home);
-        if (!current || current.source !== peer.source || current.key !== peer.key ||
-            ("pipe" in peer ? !("pipe" in current) || peer.pipe !== current.pipe : current!==peer))
-          return { world, id, stage:"rejected", reason:"permission" };
-        const selection = { id, world, revision, at, turn:actorDigest(JSON.stringify([peer.key,peer.source,turn])) };
-        const ack = await exchange(current, { op:"world.choose", selection }, 1500);
+        const ack = await peer.world({ op:"world.act", selection });
         if (ack?.ok === true && ack.id === id &&
             (ack.stage === "completed" || ack.stage === "cancelled" || ack.stage === "started"))
-          return { world, id, stage:ack.stage };
+          return text.receipt = { world, id, stage:ack.stage, label:typeof ack.label === "string" ? ack.label : undefined };
         if (ack?.ok === false) {
           const reason = ack.reason === "expired" ? "expired" : ack.reason === "unbound" ? "permission"
-            : ack.reason === "failed" ? "failed" : "changed";
-          return { world, id, stage:"rejected", reason };
+            : ack.reason === "failed" ? "failed" : ack.reason === "unavailable" ? "unknown" : "changed";
+          return text.receipt = { world, stage:"rejected", reason };
         }
       } catch { /* a missing ACK is not a negative receipt */ }
-      return { world, id, stage:"failed", reason:"unconfirmed" };
+      return text.receipt = { world, id, stage:"failed", reason:"unconfirmed" };
     }};
+    return text;
   } catch { return; }
 }
 
@@ -112,14 +69,21 @@ export async function openTextWorld(directory: string, project: string, turn: st
  * No message, QQ id, address or credentials may cross this boundary. */
 export async function useMedium(directory:string,source:string,session:{
   via:"phone"|"computer";phase:"opening"|"active"|"posted";token:string;route:string;since:number;
-}, owner: Owner=homedir()) {
-  const peer=endpoint(directory,"default_project",owner);
-  if (!peer || source!==peer.source) throw Error("Device owner changed");
-  const ack=await exchange(peer,{op:"world.device",session},2100);
+}, owner: Owner) {
+  const peer=owner();
+  if (!peer || peer.directory!==resolve(directory) || source!==peer.source) throw Error("Device owner changed");
+  const ack=await peer.world({op:"world.device",session});
   const view=ack?.device as {via:string;phase:string;begin:number;until:number;world:string}|undefined;
-  if(ack?.ok!==true||!view||view.world!=="qqbot"||view.via!==session.via||view.phase!==session.phase||
+  if(owner()!==peer||ack?.ok!==true||!view||view.world!=="qqbot"||view.via!==session.via||view.phase!==session.phase||
      !Number.isSafeInteger(view.begin)||!Number.isSafeInteger(view.until)||view.until<=Date.now()||
      typeof ack.delay!=="number"||!Number.isSafeInteger(ack.delay)||ack.delay<0||ack.delay>3000)
     throw Error("Device unavailable");
-  return {begin:view.begin,delay:ack.delay};
+  // Only the same live owner and token can release an unfinished attempt.
+  // A lost connection leaves the bounded World lease to expire; never retry.
+  const cancel=async()=>{
+    try {
+      if(owner()===peer) await peer.world({op:"world.device",session:{...session,phase:"cancelled"}});
+    } catch { /* The original transport result is authoritative. */ }
+  };
+  return {begin:view.begin,delay:ack.delay,cancel};
 }

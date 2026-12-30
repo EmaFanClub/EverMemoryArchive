@@ -134,9 +134,9 @@ export function attend(
   if (s.residentWork && ["sleep", "shower"].includes(s.residentWork.id)) return null;
   const a = h.attention,
     tail = h.settling;
-  if (!a && tail?.revision === h.revision && tail)
+  if (!a && tail)
     return settle(focus, resident, tail.id, s.now - tail.at);
-  if (!a || h.revision !== a.revision || !["glance", "listen"].includes(a.kind)) return null;
+  if (!a || !["glance", "listen"].includes(a.kind)) return null;
   const t = s.now - a.start,
     long = a.kind === "listen";
   if (t <= 0) return null;

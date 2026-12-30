@@ -64,7 +64,7 @@ export function handle(l,req,seconds,revision) {
     delay=resume?0:via==="phone"?1150:l.habitat.at==="desk"?450:3000;
     l.device_use={...use,stamp:stamp(l),ready:now+delay};
   } else if (!s || s.token!==token || s.via!==via || outgoing!==!!s.proof) return reject("stale");
-  else if (phase==="cancelled" && outgoing) l.device_use=null;
+  else if (phase==="cancelled" && s.phase!=="posted") l.device_use=null;
   else if (phase==="active" && s.phase==="opening" && s.ready<=now) {
     if (via==="computer" && l.habitat.at!=="desk") {
       l.habitat.at="desk";

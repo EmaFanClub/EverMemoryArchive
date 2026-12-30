@@ -1,10 +1,13 @@
-import {it,expect} from "vitest";
-import {mkdtempSync,writeFileSync,rmSync} from "node:fs";
+import {it,expect,vi} from "vitest";
+import {existsSync,mkdirSync,mkdtempSync,writeFileSync,rmSync} from "node:fs";
 import {join} from "node:path";
 import {tmpdir} from "node:os";
 import {DatabaseSync} from "node:sqlite";
-import {SimpleEmaInputBatcher} from "@prism-shadow/EverMemoryArchive";
-import {conversationCue,routePosts,modeFor,priorityBasis,recordReceipt} from "../src/services/inbox-receipts.js";
+import {inboxReport} from "../../ema/src/inbox-store.js";
+import {EmaMediaScratchpad,ensureEmaGlobalConfig,SimpleEmaInputBatcher} from "@prism-shadow/EverMemoryArchive";
+import {createCompanionRuntime} from "../src/services/companion-runtime.js";
+import {claimedWorld} from "../src/services/world-dispatch.js";
+import {conversationCue,modeFor,priorityBasis,recordReceipt} from "../src/services/inbox-receipts.js";
 
 const route="qqbot:group:pair";
 const target:any={personaId:"fixture", latestCfg:{
@@ -74,7 +77,8 @@ it("context handles stop at revocation, preserve failed turn status, and never a
 });
 it("a scoped contact may supply context, never an ACK; no route, text or sender retained",async()=>{
  const {ContextPerception,buildWorldAgentTurnPrompt,sharedRoute,actorDigest}=await import("@prism-shadow/EverMemoryArchive");
- const {contactFor,encounter}=await import("../src/services/shared-turn.js");
+ const {contactFor,contactTurn,encounter}=await import("../src/services/shared-turn.js");
+ const {worldNames}=await import("../src/services/actor-actions.js");
  const {contextSink}=await import("../src/services/inbox-receipts.js");
  const {mkdirSync}=await import("node:fs");
  const base=mkdtempSync(join(tmpdir(),"context-handoff-")),home=process.env.HOME,profile=process.env.USERPROFILE;
@@ -100,13 +104,33 @@ it("a scoped contact may supply context, never an ACK; no route, text or sender 
   const line={text:"earlier sample",sender:"alias"};
   handle.bind(line);
   const batch=[{...msg("new","official",route,{recentGroupContext:[line],observerFollowUp:true}),timestamp:Date.now()}];
-  const cue=encounter(who,"default_project",actor,cfg,scope.world,route,Date.now(),batch);
-  const paired=!!conversationCue(batch,!!cue.hint);
+  const observe=(messages=batch,at=Date.now())=>contactTurn(who,"default_project",actor,cfg,scope.world,route,at,messages);
+  const noInvitation=(contact:ReturnType<typeof observe>)=>{
+    const turn=encounter.remote(contact);
+    expect(turn.hint).toBe("");
+    expect(worldNames(turn.worlds)).not.toContain("invitation");
+  };
+  // The present addressee is known without a memory provider or invitation privileges.
+  save("shared-access",{...binding,route:grant.route,since:grant.since});
+  const current=observe();
+  expect(conversationCue(batch,!!current.peer,"小舟")).toContain("小舟");
+  noInvitation(current);
+  const stranger={...batch[0],sender:{id:"other",name:batch[0].sender.name}};
+  save("shared-access",grant);
+  const unbound=contactTurn(who,"default_project",actor,undefined,scope.world,route,Date.now(),batch);
+  for(const unknown of [unbound,observe([{...batch[0],sender:{id:""}}]),observe([stranger]),
+      observe([...batch,stranger]),observe(batch,batch[0].timestamp+900001)]){
+    expect(unknown.peer).toBeUndefined();
+    noInvitation(unknown);
+  }
+  const known=observe();
+  expect(worldNames(encounter.remote(known).worlds)).toContain("invitation");
+  const paired=!!conversationCue(batch,!!known.peer);
   expect(paired).toBe(true);
   const ctx=tracker.turn(scope,paired);
   const prompt=buildWorldAgentTurnPrompt(batch,Date.now(),{contextLine:ctx.include,pairedConversation:paired});
   expect(prompt).toContain("earlier sample");
-  expect(prompt).not.toContain("热聊跟随消息");
+  expect(prompt).not.toContain("没有重新 @ 你");
   const rows=()=>{const db=new DatabaseSync(join(folder,"inbox.sqlite"),{readOnly:true});
    try{return db.prepare("SELECT * FROM inbox").all();}finally{db.close();}};
   expect(rows()).toMatchObject([{stage:"observed",posted:null,submitted:null}]);
@@ -114,6 +138,9 @@ it("a scoped contact may supply context, never an ACK; no route, text or sender 
   expect(rows()).toMatchObject([{stage:"contextReturned",attempts:0,posted:null}]);
   expect(JSON.stringify(rows())).not.toMatch(/peer|secret|earlier sample|alias|qqbot|fixture/);
   save("shared-access",{...grant,route:"e".repeat(64)});
+  const revoked=observe();
+  expect(revoked.peer).toBeUndefined();
+  noInvitation(revoked);
   expect(tracker.turn(scope,true).include(line)).toBe(false);
   expect(sink(signal)).toBeUndefined();
  } finally{
@@ -121,16 +148,6 @@ it("a scoped contact may supply context, never an ACK; no route, text or sender 
   if(profile===undefined)delete process.env.USERPROFILE;else process.env.USERPROFILE=profile;
   rmSync(base,{force:true,recursive:true});
  }
-});
-it("draft, attempted post, wrong channel and wrong world are not receipts",()=>{
-  const post={world:"qqbot",channel:route,text:"not logged",callId:"call",messageId:"ok"};
-  const check=(p:any)=>routePosts([p],"qqbot",route).length > 0;
-  expect(routePosts(undefined,"qqbot",route)).toEqual([]);
-  expect(check({...post,messageId:undefined})).toBe(false);
-  expect(check({...post,messageId:" "})).toBe(false);
-  expect(check({...post,world:"another"})).toBe(false);
-  expect(check({...post,channel:"another"})).toBe(false);
-  expect(check(post)).toBe(true);
 });
 it("no starvation, conversation order, deduplication, user-selectable scheduling",async()=>{
   for (const mode of ["prompt","balanced","arrival"] as const){
@@ -168,6 +185,8 @@ it("automatic phone pickup is recorded separately, not treated as a delivery or 
 it("private receipts: older than 30 days pruned, reprocessing clears stale stage, preference persists",()=>{
  const dir=mkdtempSync(join(tmpdir(),"ema-test-inbox-"));
  try{
+   expect(modeFor(dir)).toBe("prompt");
+   expect(existsSync(join(dir,"inbox.sqlite"))).toBe(false);
    const item:any={ref:"t",mode:"prompt",basis:"contact",actor:"demo",stage:"queued",queued:100,at:100,count:1};
    recordReceipt(dir,item);
    const now=31*86400000;
@@ -183,6 +202,8 @@ it("private receipts: older than 30 days pruned, reprocessing clears stale stage
    expect(modeFor(dir)).toBe("prompt");
    writeFileSync(join(dir,"inbox-mode.json"),JSON.stringify({mode:"balanced"}),{mode:0o600});
    expect(modeFor(dir)).toBe("balanced");
+   expect(inboxReport(dir,{before:0,mode:"arrival"},now).rows).toHaveLength(1);
+   expect(modeFor(dir)).toBe("arrival");
  } finally{rmSync(dir,{force:true,recursive:true});}
 });
 
@@ -200,4 +221,48 @@ it("keeps incoming mail visible to the send gate while the actor is handling it"
     expect(during).toBe(true);
     expect(busy()).toBe(false);
   } finally { q.dispose(); }
+});
+
+it("only a new arrival changes the last recipient and interrupts a channel defer",async()=>{
+  const world="other", channelId="room";
+  const dataRoot=mkdtempSync(join(tmpdir(),"ema-inbox-route-"));
+  const emaConfig=ensureEmaGlobalConfig({dataRoot});
+  for(const id of ["old","new"]){
+    const dir=join(emaConfig.personasDir,id);
+    mkdirSync(dir,{recursive:true});
+    writeFileSync(join(dir,"persona.toml"),"");
+  }
+  const mediaScratchpad=new EmaMediaScratchpad({dir:join(dataRoot,"scratchpad")});
+  const runtime=createCompanionRuntime({dataRoot,emaConfig,mediaScratchpad});
+  const send=(messageId:string,preferredPersonaId:string)=>runtime.dispatchToCompanion({
+    worldId:world,channelId,preferredPersonaId,messageId,senderName:"visitor",content:"hello",
+    metadata:preferredPersonaId==="new"?{audience:"mention"}:{},
+  });
+  const inbound=vi.spyOn(claimedWorld,"inbound").mockImplementation(async personaId=>({
+    personaId,actorSessionId:"",sessionId:"",replyText:"",toolCallsCount:0,handledByAgent:true as const,
+  }));
+  const last=()=>runtime.inputBatcher.latestRecipient(world,channelId);
+  try{
+    runtime.start();
+    await send("one","old");
+    await send("two","new");
+    expect(runtime.checkProactiveOutboundBrake({world,channelId}))
+      .toEqual({allow:false,reason:"pending_inbound_on_channel"});
+    expect(runtime.deliveryStores.size).toBe(0);
+    await runtime.inputBatcher.flush();
+    expect(runtime.deliveryStores.size).toBe(2);
+    const afterDrain=last();
+    runtime.deferManager.schedule({world,channelId,seconds:60});
+    await send("one","old");
+    expect([afterDrain,last(),runtime.deferManager.list().length]).toEqual(["new","new",1]);
+    expect(runtime.inputBatcher.peekPending()).toEqual([]);
+    expect(inbound).toHaveBeenCalledTimes(2);
+    await send("three","old");
+    expect([last(),runtime.deferManager.list().length]).toEqual(["old",0]);
+  }finally{
+    await runtime.dispose();
+    inbound.mockRestore();
+    mediaScratchpad.dispose();
+    rmSync(dataRoot,{recursive:true,force:true});
+  }
 });

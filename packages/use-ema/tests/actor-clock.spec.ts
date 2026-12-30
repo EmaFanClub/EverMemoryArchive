@@ -1,29 +1,36 @@
 import { contextSink, createInbox } from "../src/services/inbox-receipts.js";
 import { contactFor } from "../src/services/shared-turn.js";
 import { openTextWorld } from "../src/services/text-world.js";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { actorDigest, actorFrame, type ActorBinding, ContextPerception, sharedRoute } from "@prism-shadow/EverMemoryArchive";
+import { actorDigest, actorFrame, type ActorBinding, ContextPerception, readArchiveCheckpoint, sharedRoute } from "@prism-shadow/EverMemoryArchive";
 import { HD0World } from "../../ema/runtime/hd0/world.mjs";
 import { openScene } from "./hd0.js";
-import { startActor } from "../../ema/runtime/actor/managed.mjs";
+import { readEpisodes, startActor, type ActorPort } from "../../ema/runtime/actor/managed.mjs";
 
 const now = 1800000000;
 let home: string, binding: ActorBinding;
 let stop: (() => Promise<void>) | undefined;
-const file = () => join(home, "resume.json");
-const read = () => JSON.parse(readFileSync(file(), "utf8"));
+let port: ActorPort, status: {attention:string; nextAt:number};
+function frame(port?: ActorPort) {
+  const at = Date.now();
+  return actorFrame(binding, at, undefined, undefined, undefined, {
+    recorded: readEpisodes(home, binding, at), body: port?.body(),
+  });
+}
 const decision = vi.fn(async (v:any) => {
-  if(v.offers.some((o:any)=>o.id==="brew")) {
-    expect(await v.act("brew")).toMatchObject({stage:"started"});
-    expect(read().dwelling.current.id).toBe("brew");
+  if((await v.room("inspect",{object:"tea"},()=>{})).verbs.includes("brew")) {
+    expect(await v.room("brew",{},()=>{})).toMatchObject({stage:"started"});
+    expect(port.body()).toMatchObject({current:{activity:"brew"}});
   }
   return {speech:""};
 });
 async function boot(decide: (view:any)=>Promise<object> = decision, seconds=600) {
-  const actor = await startActor(home, binding, decide, () => true, () => {}, (reason: string) => { throw Error(reason); }, openScene,null,(now:number)=>now+seconds);
+  const actor = await startActor(home, binding, decide, () => true, update => {status=update;},
+    reason => { throw Error(reason); }, openScene,null,now=>now+seconds);
+  port=actor;
   stop=actor.close;
   return actor;
 }
@@ -52,8 +59,18 @@ it("a rejected stale command cannot consume the preceding physical receipt; a br
     await world.request(1,{op:"open",home});
     await world.request(1,brew);
     vi.setSystemTime((now+49)*1000);
-    await expect(world.request(1,brew)).rejects.toThrow("stale");
-    expect(frames).toMatchObject([[1,{events:[["brew","completed",now+48,"home",1]]}]]);
+    const finished = {
+      id:"brew",key:1,start:now,end:now+48,at:now+48,status:"completed",origin:"timer",
+    };
+    // An ordinary refusal returns the preceding completion with its frame.
+    expect(await world.request(1,brew)).toMatchObject({value:{ok:false,reason:"stale"},frame:{events:[finished]}});
+    expect(frames).toEqual([]);
+    // A throwing command has no response frame: publish the completion once.
+    await world.request(3,{op:"open",home:join(home,"three")});
+    await world.request(3,brew);
+    vi.setSystemTime((now+98)*1000);
+    await expect(world.request(3,{op:"unknown"})).rejects.toThrow("unknown HD0 operation");
+    expect(frames).toMatchObject([[3,{events:[{...finished,start:now+49,end:now+97,at:now+97}]}]]);
     await world.request(2,{op:"open",home:join(home,"two")});
     await world.request(2,brew);
     await vi.advanceTimersByTimeAsync(49000);
@@ -64,38 +81,42 @@ it("a rejected stale command cannot consume the preceding physical receipt; a br
   } finally { world.dispose(); }
 });
 
-it("ends the lease once after restart; a heartbeat is neither a decision nor a receipt", async () => {
+it("resuming a finished lease yields one receipt and no extra decision before the next alarm", async () => {
   await boot();
   await vi.advanceTimersByTimeAsync(6000);
-  expect(read().dwelling.current.id).toBe("brew");
-  expect(actorFrame(binding).recorded).toBeUndefined();
+  expect(port.body()).toMatchObject({current:{activity:"brew"}});
+  expect(frame().recorded).toBeUndefined();
   await stop!();
   await boot();
   await vi.advanceTimersByTimeAsync(47000);
-  expect(read().dwelling.cups).toEqual([0, 150]);
   await stop!();
-  await boot();
+  expect(readArchiveCheckpoint(home)).toMatchObject({dwelling:{cups:[0,150]}});
+  const resumed = await boot();
   await vi.advanceTimersByTimeAsync(11000);
-  expect(actorFrame(binding).recorded?.events.map(e => e.action)).toEqual(["brew"]);
-  expect(actorFrame(binding).current?.place).toBe("table");
+  const current = frame(resumed);
+  expect(current.recorded?.events.map(e => e.action)).toEqual(["brew"]);
+  expect(current.current?.place).toBe("table");
   expect(decision).toHaveBeenCalledTimes(1);
-  expect(read().next).toBe(now + 65);
+  expect(status.nextAt).toBe(now + 65);
   await vi.advanceTimersByTimeAsync(2000);
   expect(decision).toHaveBeenCalledTimes(2);
-  expect(read().dwelling.current).toBeNull();
+  await stop!();
+  expect(readArchiveCheckpoint(home)).toMatchObject({dwelling:{current:null}});
 });
 
 it("does not reuse a receipt id from a previously managed writer or reset a missing checkpoint", async () => {
-  await boot();
-  await stop!();
-  const {habitat, dwelling} = read();
-  const world = {habitat, dwelling};
-  world.habitat.revision = 2;
+  const scene = await openScene(home, undefined, vi.fn(), vi.fn());
+  const {habitat, dwelling} = (scene.frame as {state:{habitat:object; dwelling:object}}).state;
+  await scene.close();
   const job = { id: "brew", start: now - 60, end: now - 12, key: 3 };
-  world.dwelling.current = job;
-  writeFileSync(file(), JSON.stringify({ ...world, next: now + 900, pending: false, activity: "resting",
-    history: [], errors: 0 }));
-  writeFileSync(join(home, "continuous-life.json"), JSON.stringify({ v: 1, actor: "iris", space: binding.space,
+  const writer = join(home, "writer.sqlite");
+  writeFileSync(writer, "", { mode: 0o600 });
+  writeFileSync(join(home, "resume.json"), JSON.stringify({
+    habitat:{...habitat, revision:2}, dwelling:{...dwelling, current:job},
+    next:now+900, pending:false, activity:"resting", history:[], errors:0,
+  }), { mode:0o600 });
+  const legacy = join(home, "continuous-life.json");
+  writeFileSync(legacy, JSON.stringify({ v: 1, actor: "iris", space: binding.space,
     source: binding.source, asOf: now * 1000, truncated: false, events: [
       { id: "life:2", world: "life", startedAt: (now - 100) * 1000, at: (now - 90) * 1000,
         action: "move", outcome: "completed", participant: "self" },
@@ -103,9 +124,12 @@ it("does not reuse a receipt id from a previously managed writer or reset a miss
   await boot();
   await stop!();
   stop = undefined;
-  unlinkSync(file());
+  rmSync(legacy, {force:true});
+  const receipts = () => frame().recorded?.events.map(e => e.id);
+  expect(receipts()).toEqual(["life:2", "hd0:3"]);
+  unlinkSync(writer);
   await expect(boot()).rejects.toThrow("storage");
-  expect(actorFrame(binding).recorded?.events.map(e => e.id)).toEqual(["life:2", "hd0:3"]);
+  expect(receipts()).toEqual(["life:2", "hd0:3"]);
   expect(decision).not.toHaveBeenCalled();
 });
 
@@ -113,53 +137,22 @@ it("rejects a late answer even after a new owner takes over; an interrupted turn
   const pending = Promise.withResolvers<Awaited<ReturnType<typeof decision>>>();
   await boot(async v => {
     const answer=await pending.promise;
-    expect(await v.act("brew")).toMatchObject({stage:"rejected",reason:"expired"});
+    expect(await v.room("brew",{},()=>{})).toMatchObject({stage:"rejected",reason:"expired"});
     return answer;
   });
   await vi.advanceTimersByTimeAsync(5000);
-  expect(read().pending).toBe(true);
+  expect(status.attention).toBe("deciding");
   const closing = stop!();
   await expect(boot()).rejects.toThrow("busy");
   pending.resolve({speech:""});
   await closing;
-  expect(read().pending).toBe(true);
+  expect(readArchiveCheckpoint(home)?.pending).toBe(true);
   await boot();
   await vi.advanceTimersByTimeAsync(299000);
   expect(decision).not.toHaveBeenCalled();
-  expect(read().dwelling.current).toBeNull();
-  expect(actorFrame(binding).recorded).toBeUndefined();
-  expect(read().next).toBe(now + 305);
-});
-
-it("notices one exact handoff on its own deadline without a second Room packet", async () => {
-  const calls: any[]=[];
-  const actor=await boot(async (q:any)=>{
-    calls.push(q);
-    return {speech:""};
-  });
-  await vi.advanceTimersByTimeAsync(5000);
-  await vi.advanceTimersByTimeAsync(16000);
-  const client=crypto.randomUUID();
-  const send=(op:string, fields:object)=>actor.room({op,client,revision:read().habitat.revision,...fields});
-  const projected:any[]=[];
-  const leave=actor.watch((frame:object)=>projected.push(frame));
-  expect(await send("seated",{kind:"tea",seat:"sofaInner"})).toMatchObject({ok:true});
-  expect(await send("near",{cue:"near",ambient:true,visitor:{seat:"away",activity:"free"}})).toMatchObject({ok:true});
-  expect(await send("serve",{serial:read().dwelling.rev,skill:"drink"})).toMatchObject({ok:true});
-  await vi.advanceTimersByTimeAsync(1999);
-  expect(calls).toHaveLength(1);
-  await vi.advanceTimersByTimeAsync(1);
-  expect(calls).toHaveLength(2);
-  expect(calls[1].facts.nearbyChanges).toMatchObject([{object:"tea",via:["delivery"]}]);
-  expect(calls[1].offers).not.toContainEqual(expect.objectContaining({id:"move.desk"}));
-  expect(projected.at(-1)).toMatchObject({status:"ready",habitat:{at:"sofaInner"}});
-  expect(JSON.stringify(projected)).not.toMatch(/handoffs|courseFrame|associationBook|sight|nearbyChanges/);
-  leave();
-  await vi.advanceTimersByTimeAsync(120000);
-  expect(calls).toHaveLength(2);
-  expect(read().next).toBe(now+605);
-  await vi.advanceTimersByTimeAsync(462000);
-  expect(calls.map(x=>x.event)).toEqual(["clock","presence","clock"]);
+  await stop!();
+  expect(frame().recorded).toBeUndefined();
+  expect(readArchiveCheckpoint(home)).toMatchObject({dwelling:{current:null},next:now+305});
 });
 
 it("holds a due quiet turn behind an inbound message and consumes only live cues", async () => {
@@ -177,8 +170,13 @@ it("holds a due quiet turn behind an inbound message and consumes only live cues
     world:{bindings:{qqbot:"iris"},qqbot:{appId:"app",defaultPersona:"iris",observerGroups:["group"],
       observerGroupMap:{pair:"group"},observerUserMap:{official:"peer"},observerBotUserId:"self"}}};
   const resolve=()=>({personaId:"iris",latestCfg});
-  const actor=await boot(async (q:any)=>{calls.push(q);await q.act("rest");return {speech:""};},60);
-  const actors={ownsClock:()=>true,status:()=>({state:"online" as const}),space:()=>spaces,port:()=>actor};
+  const actor=await boot(async (q:any)=>{
+    calls.push(q);
+    q.submitted();
+    await q.room("rest",{},()=>{});
+    return {speech:""};
+  },60);
+  const actors={status:()=>({state:"online" as const}),space:()=>spaces,port:()=>actor};
   const sink=contextSink(world,resolve,home,new ContextPerception(),actors);
   const signal={channel,sender:"obs:peer",reason:"reply-unavailable" as const};
   expect(sink(signal)).toBeUndefined();
@@ -203,66 +201,72 @@ it("holds a due quiet turn behind an inbound message and consumes only live cues
   expect(calls[0]?.facts.heard).toEqual({qqbot:1});
   expect(JSON.stringify(calls[0])).not.toMatch(/obs:peer|qqbot:group:pair|official/);
   expect(calls[0].recipient).toBeUndefined();
-  expect(JSON.stringify(read())).not.toContain("heard");
-  await vi.advanceTimersByTimeAsync(read().next*1000-Date.now()+1);
+  await vi.advanceTimersByTimeAsync(status.nextAt*1000-Date.now()+1);
   expect(calls).toHaveLength(2);
   expect(calls[1].facts.heard).toBeUndefined();
+  await stop!();
+  expect(JSON.stringify(readArchiveCheckpoint(home))).not.toContain("heard");
 });
 
-it("a text turn can choose an offered HD0 action once, with the same archive and no synthetic visit", async () => {
+it.each([false,true])("a text turn acts once in the same HD0 archive without a visit (lost ACK: %s)", async lost => {
   const privateDir=join(home,"spaces",binding.key);
   mkdirSync(privateDir,{recursive:true,mode:0o700});
   binding={...binding,privateDir};
   const actor=await boot();
+  // A text session cannot spend a visitor's object permission.
+  expect(await actor.world({op:"use",skill:"brew",revision:0,serial:0})).toEqual({ok:false,reason:"unbound"});
+  expect(await actor.world({op:"world.view",action:"brew"})).toMatchObject({ok:false,reason:"invalid"});
   const text=await openTextWorld(home,binding.project,"msg-1",()=>actor);
-  expect(text?.frame.offers.some(x=>x.id==="brew")).toBe(true);
-  expect(await text?.choose("brew")).toMatchObject({id:"brew",stage:"started"});
-  expect(await text?.choose("brew")).toMatchObject({stage:"rejected"});
-  expect(read().dwelling.current.id).toBe("brew");
+  expect(text?.frame).not.toHaveProperty("offers");
+  const send=actor.world;
+  const calls=vi.spyOn(actor,"world");
+  if(lost) calls.mockImplementationOnce(async request=>{await send(request); throw Error("lost ACK");});
+  const first=await text?.room("brew",{object:"tea"},()=>{});
+  expect(first).toMatchObject(lost ? {stage:"failed",reason:"unconfirmed"} : {id:"brew.tea",stage:"started"});
+  expect(await text?.room("brew",{},()=>{})).toMatchObject({stage:"rejected"});
+  expect(text?.receipt).toEqual(first);
+  expect(calls).toHaveBeenCalledOnce();
+  expect(actor.body()).toMatchObject({current:{activity:"brew"}});
   await vi.advanceTimersByTimeAsync(47000);
-  expect(read().dwelling.current.id).toBe("brew");
+  expect(actor.body()).toMatchObject({current:{activity:"brew"}});
   expect(decision).not.toHaveBeenCalled();
   await vi.advanceTimersByTimeAsync(1002);
-  expect(read().dwelling.cups).toEqual([0,150]);
+  await stop!();
+  expect(readArchiveCheckpoint(home)).toMatchObject({dwelling:{cups:[0,150]}});
   expect(decision).toHaveBeenCalledTimes(1);
 });
 
-it("allows successive World commands inside one task without replaying an earlier operation",async()=>{
-  const calls=vi.fn(async (view:any)=>{
-    expect(await view.act("move.desk")).toEqual({id:"move.desk",stage:"completed"});
-    expect(read().habitat.at).toBe("desk");
-    const current=view.current();
-    expect(current.receipt).toEqual({id:"move.desk",stage:"completed"});
-    expect(current.offers).not.toContainEqual(expect.objectContaining({id:"move.desk"}));
-    expect(current.offers).toContainEqual(expect.objectContaining({id:"brew"}));
-    expect(await view.act("move.desk")).toMatchObject({stage:"rejected"});
-    expect(await view.act("brew")).toEqual({id:"brew",stage:"started"});
-    expect(read().dwelling.current.id).toBe("brew");
-    return {speech:""};
+it.each([
+  { name: "allows successive World commands inside one task without replaying an earlier operation", lost: false },
+  { name: "a lost response after a World acknowledgement does not undo or reissue it", lost: true },
+])("$name", async ({ lost }) => {
+  const stages: string[] = [];
+  const decide = vi.fn(async (view: any) => {
+    if (!lost) {
+      const moved = { id: "move.desk", stage: "completed" };
+      expect(await view.room("move",{object:"desk"},()=>{})).toEqual(moved);
+      expect(port.body()).toMatchObject({current:{place:"desk"}});
+      const current = await view.room("inspect",{object:"tea"},()=>{});
+      expect(current.receipt).toEqual(moved);
+      expect(current.verbs).toContain("brew");
+      expect(await view.room("move",{object:"desk"},()=>{})).toMatchObject({ stage: "rejected" });
+    }
+    const receipt = await view.room("brew",{},()=>{});
+    stages.push(receipt.stage);
+    if (lost) throw Error("lost SSE");
+    expect(receipt).toEqual({ id: "brew", stage: "started" });
+    expect(port.body()).toMatchObject({current:{activity:"brew"}});
+    return { speech: "" };
   });
-  await boot(calls);
+  await boot(decide);
   await vi.advanceTimersByTimeAsync(6000);
-  expect(calls).toHaveBeenCalledOnce();
-  expect(read().dwelling.current.id).toBe("brew");
-  await vi.advanceTimersByTimeAsync(48000);
-  expect(read().dwelling.cups).toEqual([0,150]);
-  expect(actorFrame(binding).recorded?.events.map(e=>e.action)).toEqual(["move","brew"]);
-  expect(calls).toHaveBeenCalledOnce();
-});
-
-it("a lost response after a World acknowledgement does not undo or reissue it",async()=>{
-  const stages:string[]=[];
-  await boot(async view=>{
-    stages.push((await view.act("brew")).stage);
-    throw Error("lost SSE");
-  });
-  await vi.advanceTimersByTimeAsync(6000);
+  expect(decide).toHaveBeenCalledOnce();
   expect(stages).toEqual(["started"]);
-  expect(read().dwelling.current.id).toBe("brew");
-  expect(read().outcome).toBe("brew");
-  expect(read().errors).toBe(0);
+  expect(port.body()).toMatchObject({current:{activity:"brew"}});
   await vi.advanceTimersByTimeAsync(48000);
-  expect(read().dwelling.cups).toEqual([0,150]);
-  expect(actorFrame(binding).recorded?.events.map(e=>e.action)).toEqual(["brew"]);
+  await stop!();
+  expect(readArchiveCheckpoint(home)).toMatchObject({outcome:"brew",errors:0,dwelling:{cups:[0,150]}});
+  expect(frame().recorded?.events.map(e => e.action)).toEqual(lost ? ["brew"] : ["move", "brew"]);
+  expect(decide).toHaveBeenCalledOnce();
   expect(stages).toEqual(["started"]);
 });

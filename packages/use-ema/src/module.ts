@@ -22,7 +22,7 @@ import {
   appendChapterLine,
   compileAndSyncPersona,
   getPersona,
-  importPersonaCard,
+  parsePersonaCard,
   listPersonaCards,
   listPersonas,
   personaExists,
@@ -31,7 +31,7 @@ import {
   updatePersonaAvatar,
   updatePersonaProfile,
 } from "./services/persona-store.js";
-import { ChatArchiveError, chatStore, enqueueCompanionTurn, ensureRegisteredPenguinAgent, readStudioChat, studioChat, prepareWorldDelivery, resetPersonaChatState } from "./services/chat-session.js";
+import { ChatArchiveError, chatStore, enqueueCompanionTurn, readStudioChat, studioChat, prepareWorldDelivery, resetPersonaChatState } from "./services/chat-session.js";
 import { handleArchiveAndBackupRoute } from "./routes/archive-backup.js";
 import { handleWorldAndBudgetRoute } from "./routes/world-budget.js";
 
@@ -39,7 +39,6 @@ import { handleWorldAndBudgetRoute } from "./routes/world-budget.js";
 export {
   buildWorldAgentTurnPrompt,
   buildWorldDeferElapsedPrompt,
-  buildWorldIdleWakeupPrompt,
 } from "@prism-shadow/EverMemoryArchive";
 export {
   USE_EMA_SERVICE,
@@ -58,7 +57,6 @@ export {
   closeAllBudgetLedgers,
   getOrCreateBudgetLedgerForPersona,
   recordSessionBudgetSpend,
-  syncDreamTelemetryIntoBudgetLedger,
 } from "./services/budget-ledger.js";
 export {
   isChatCapableModelId,
@@ -94,17 +92,13 @@ export {
   type PersonaChatMessage, type PersonaChatSession,
 } from "./services/chat-session.js";
 export {
-  createCompanionActivityScheduler,
   createCompanionMicroDreamCoordinator,
-  readCompanionActivityStatusSnapshot,
   readCompanionDreamStatusSnapshot,
 } from "./services/companion-lifecycle.js";
 export {
   computeAgentsStylePrefixHash,
   dispatchWorldDeferElapsedToAgentSession,
-  dispatchWorldIdleWakeupToAgentSession,
   dispatchWorldInputToAgentSession,
-  sharedConversationFlowTracker,
 } from "./services/world-dispatch.js";
 
 // HTTP authorization and the dispatcher must agree on aliases.
@@ -317,7 +311,6 @@ export async function handleWorkbenchRequest(
       cardId?: string;
       id?: string;
       targetId?: string;
-      overwrite?: boolean;
       projectId?: string;
     };
     const cardId = (body.cardId || body.id || "").trim();
@@ -325,30 +318,8 @@ export async function handleWorkbenchRequest(
       return { status: 400, body: { error: "Missing required 'cardId' parameter." } };
     }
     try {
-      const targetId = assertSafeId(body.targetId?.trim() || cardId, "persona id");
-      const res = await enqueueCompanionTurn(targetId, async () =>
-        importPersonaCard(cardId, personasDir, builtinPersonas, globalCfg, {
-          targetId, overwrite: body.overwrite,
-        }),
-      );
-      const charName =
-        res.persona?.profile?.displayName || res.persona?.profile?.name || res.id;
-      const projectId = (body.projectId || "default_project").trim() || "default_project";
-      await ensureRegisteredPenguinAgent(
-        res.id,
-        charName,
-        personasDir,
-        globalCfg,
-        runtime,
-        projectId,
-      );
-      return {
-        status: 200,
-        body: {
-          ...res,
-          persona: getPersona(res.id, personasDir, globalCfg),
-        },
-      };
+      const card = parsePersonaCard(cardId, builtinPersonas, body.targetId);
+      return await provisionPersona({ projectId: body.projectId }, globalCfg, runtime, { card });
     } catch (err: unknown) {
       const msg = toErrorMessage(err);
       const status = msg.includes("not found") ? 404 : msg.includes("already exists") ? 409 : 400;
@@ -661,24 +632,19 @@ async function privateTurn(
   const store = chatStore(path.join(personasDir, id));
   const say = (reply: ChatResult["reply"]) => reply.text ?? "";
   let result: ChatResult | undefined;
-  const read = (key: string) => {
-    const pair = store.pair(key);
+  const read = ({ pair, chat }: ReturnType<typeof store.turn>) => {
     if (!pair) return;
     const [input, reply] = pair, origin = privateOrigin(input.world, input.channel);
     if (input.role !== "user" || reply.role !== "companion" || reply.speaker !== id ||
         reply.world !== input.world || reply.channel !== input.channel ||
         (origin !== source && !(source === "hd0" && origin === "studio"))) return;
-    if (source === "webui") {
-      const chat = store.read();
-      if (!chat?.messages.some(m => m.id === reply.id)) return;
-      result = { chat, reply };
-    }
-    return { say: say(reply) };
+    if (chat) result = { chat, reply };
+    return say(reply);
   };
   const receipt = await turnReceipt(store, scope, turnId, words, read, async key => {
     result = await send(key);
     const { reply, motion } = result;
     return { say: say(reply), motion, voiceId: reply.text?.trim() ? reply.id : undefined };
-  });
+  }, source === "webui" ? "chat" : "pair");
   return { receipt, result };
 }

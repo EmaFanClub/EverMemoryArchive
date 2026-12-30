@@ -1,17 +1,17 @@
 import { residentIdentity } from "./server/identity.mjs";
 import { installedHome } from "./server/penguin.mjs";
 import { readPartner } from "./server/partner.mjs";
-import { arrivals } from "./server/room-arrival.mjs";
 import { voiceBridge } from "./server/voice.mjs";
 import { studioBridge, studioResponse } from "./server/studio.mjs";
-import { outcomeBroker } from "./server/outcomes.mjs";
-import { contactBridge } from "./server/contact.mjs";
+import { remoteRoom } from "./server/contact.mjs";
+import { serveFeed } from "./server/http.ts";
+import { roomAccess } from "./server/access.ts";
+import { touches } from "./scene/affection-policy.mjs";
 import { trajectoryReader } from "./server/trajectory.mjs";
-import {houseBroker} from "./server/household.mjs";
-import { residentCommand, residentReader, bookWriter } from "./server/resident.mjs";
-import { actorLink, openReality, roomReality, skyForPresence } from "./server/real-world.mjs";
+import { residentCommand, residentSource } from "./server/resident.mjs";
+import { actorLink, openReality, roomReality, skyForEncounter } from "./server/real-world.mjs";
 import { createServer } from "node:http";
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import {
   createReadStream as stream,
   readFileSync,
@@ -64,32 +64,28 @@ const resident = host !== undefined;
 const local = host==="@actor";
 if (local && process.env.EMA_ROOM_LOCAL!=="1") throw Error("Missing local Room binding");
 if (resident && !process.connected) throw Error("Paired Room must be started by UseEma");
-const desk = resident && args.together && args["studio-chat"] && process.env.EMA_ROOM_VISIT_FILE
-  ? await installedHome(process.env.EMA_ROOM_VISIT_FILE+".workbench",residentIdentity) : null;
-const partner = desk?.partner ?? (args.partner ? readPartner(resolve(args.partner),residentIdentity.id) : null);
-if(partner && !args.together) throw Error("Partner appearance requires a shared room");
+const visitFile = resident ? process.env.EMA_ROOM_VISIT_FILE : undefined;
 const together = args.together === true;
-const objects=args["world-actions"]===true&&together&&!!args["studio-chat"];
-if(args["world-actions"]&&!objects)throw Error("本机物件仅限绑定的工坊实况。");
-const affection = !!args.affection && together && !!args["studio-chat"];
-const noticeVisit = args["notice-visit"] === true && together && !!args["studio-chat"];
-const ambient=!!args["world-attention"] && objects && noticeVisit;
+const chat = args["studio-chat"] === true;
+if (together && !visitFile) throw Error("共同房间需要本机专属入口。");
+if (chat && !together) throw Error("工坊对话仅限本机专属共同房间。");
+const objects = !!args["world-actions"], affection = !!args.affection;
+const noticeVisit = !!args["notice-visit"], ambient = !!args["world-attention"];
+if (!chat && (objects || affection || noticeVisit)) throw Error("物件互动、主动亲近和来访需要启用工坊对话。");
+if (ambient && !noticeVisit) throw Error("共享感知需要启用来访。");
 const lifeLink=ambient && args["share-life-with"]===residentIdentity.id;
 if(args["share-life-with"]!==undefined&&!lifeLink)throw Error("同室感知必须绑定本人的共享世界。");
 const skyLink=ambient && !!args["real-world"] && args["share-sky-with"]===residentIdentity.id;
 if(args["share-sky-with"]!==undefined&&!skyLink)throw Error("天气关联必须绑定已启用共享感知的本人。");
-if (args["world-attention"] && !ambient) throw Error("物件感知需要共享物件与到访权限。");
-if (args["notice-visit"] && !noticeVisit) throw Error("到访只适用于绑定的工坊房间。");
-if(args.affection && !affection)throw Error("主动亲近仅限已启用工坊对话的本机共同房间。");
-if (args["studio-chat"] && !together) throw Error("工坊对话仅限本机专属共同房间。");
-if (together && (!resident || !process.env.EMA_ROOM_VISIT_FILE)) throw Error("共同房间需要本机专属入口。");
 if (resident) {
   if (!local) residentCommand(host);
   if (args.binding !== undefined || args.cue !== undefined || args.book !== undefined)
     throw Error("正式房间不能绑定开发聊天、动作脚本或本地读物。");
 }
+const desk = chat ? await installedHome(visitFile+".workbench",residentIdentity) : null;
+const partner = desk?.partner ?? (args.partner ? readPartner(resolve(args.partner),residentIdentity.id) : null);
+if(partner && !together) throw Error("Partner appearance requires a shared room");
 // A local Actor has no grant for the remote library or rehearsal books.
-const visitFile = resident ? process.env.EMA_ROOM_VISIT_FILE : undefined;
 const shelf = local ? null : visitFile && visitFile + ".library";
 if (resident && !local && !shelf) throw Error("正式房间需要已校验的实体书架。");
 const publisher = createPublisher({
@@ -100,8 +96,8 @@ const publisher = createPublisher({
 });
 const initial = await publisher.scan();
 // A private, actor-scoped grant alongside the local launch file; absent = off.
-const outcomeGrant=process.env.EMA_ROOM_VISIT_FILE+".outcomes";
-const reportOutcomes=!!args["studio-chat"]&&existsSync(outcomeGrant)&&
+const outcomeGrant=visitFile+".outcomes";
+const reportOutcomes=chat&&existsSync(outcomeGrant)&&
   readFileSync(outcomeGrant,"utf8").trim()===residentIdentity.id;
 // The document and startup module are not part of the hot-swappable rig.
 // Advertise them separately so a stale page cannot say "up to date".
@@ -145,9 +141,8 @@ const binding = args.binding ? loadBinding(resolve(args.binding)) : null;
 if (args.binding && !binding) throw Error("Invalid local chat binding");
 const actor=local ? actorLink() : undefined;
 const reality = openReality(args["real-world"],actor?.call);
-const exchange=actor?.signal;
-const observer = resident ? residentReader(host,{monitor:together,subscribe:actor?.subscribe}) : null;
-// An explicitly pinned visit can outlive a hidden browser tab.
+const subscribe = resident ? residentSource(host, { monitor: together, subscribe: actor?.subscribe }) : null;
+// Only a remote visit keeps its endpoint while the browser is idle.
 // Its private endpoint is local to this installation, not part of the room or its assets.
 function readVisit(file) {
   const { port, key } = JSON.parse(readFileSync(file, "utf8"));
@@ -157,17 +152,22 @@ function readVisit(file) {
   return { port, key };
 }
 const visit = visitFile ? readVisit(visitFile) : null;
-const voice = args["studio-chat"] && !local ? voiceBridge(host) : null;
-const seats = arrivals();
-const studio = args["studio-chat"] ? studioBridge(host, {
-  register: voice?.register,
+const voice = chat && !local ? voiceBridge(host) : null;
+// Detached text may be sent without a live page. It cannot mint a paid
+// voice ticket for a browser-supplied identity.
+const textOnly = randomUUID();
+const studio = chat ? studioBridge(host, {
+  register: (client, id, source) => client !== textOnly && voice?.register(client, id, source),
   exchange:actor?.chat,
 }) : null;
-const attention = together ? contactBridge(host,{exchange}) : null;
-const outcomes=reportOutcomes?outcomeBroker(host,{bridge:contactBridge(host,{exchange})}):null;
-const household = objects?houseBroker(observer,attention):null;
+const transport = together ? (actor ?? remoteRoom(host)) : null;
+const access = transport && roomAccess({
+  transport, voice, label: residentIdentity.label, touches,
+  objects, affection, noticeVisit, ambient, lifeLink, reportOutcomes,
+  sky: skyLink ? () => skyForEncounter(reality) : undefined,
+});
+const feed = resident ? serveFeed({ subscribe, ...access }) : null;
 const readHistory = together && !local ? trajectoryReader(host) : null;
-const writeBook = together ? bookWriter(host,{exchange}) : null;
 const base = "/" + (visit?.key ?? randomBytes(21).toString("hex")) + "/";
 const body = Object.create(null);
 let lastSeen = Date.now(),
@@ -239,6 +239,7 @@ const server = createServer(async (req, res) => {
       req.headers.host===here.slice(7) && !req.headers.origin && !req.headers["sec-fetch-site"] &&
       !req.headers["transfer-encoding"] && Number(req.headers["content-length"]||0)===0) {
     const frame=desk.issue(req.headers);
+    if (local && frame) lastSeen = Date.now();
     return frame ? done(200,frame) : done(403,{});
   }
   if (
@@ -275,7 +276,7 @@ const server = createServer(async (req, res) => {
       if (Object.hasOwn(body, key)) return done(200, body[key], mime);
       const compiled = publisher.get(path);
       if (compiled && together && key==="index.html") {
-        const html=compiled.toString().replace('<html lang="zh-CN"', studio ? '<html data-together data-studio-chat lang="zh-CN"'+(outcomes?' data-outcomes':'')+(objects?' data-world-actions':'')+(affection?' data-affection':'')+(noticeVisit?' data-visit':'')+(ambient?' data-attune':'')+(skyLink?' data-sky-link':'')+(lifeLink?' data-life-link':'')+' data-shell="'+shellKey()+'"' : '<html data-together lang="zh-CN"')
+        const html=compiled.toString().replace('<html lang="zh-CN"', studio ? '<html data-together data-studio-chat lang="zh-CN"'+(reportOutcomes?' data-outcomes':'')+(objects?' data-world-actions':'')+(affection?' data-affection':'')+(noticeVisit?' data-visit':'')+(ambient?' data-attune':'')+(skyLink?' data-sky-link':'')+(lifeLink?' data-life-link':'')+' data-shell="'+shellKey()+'"' : '<html data-together lang="zh-CN"')
           .replace('夜雨 · Astra 的房间','鱼鱼在家 · 一起生活')
           .replace('SNOW &nbsp; × &nbsp; ASTRA','鱼鱼 &nbsp; · &nbsp; 同住')
           .replace('<b>Astra</b>','<b>鱼鱼</b>').replace('看向 Astra','看向鱼鱼').replace('E 呼唤 Astra','E 呼唤鱼鱼');
@@ -309,63 +310,40 @@ const server = createServer(async (req, res) => {
     req.setEncoding("utf8");
     for await (const b of req) {
       buf += b;
-      if (buf.length > ((key==="eye"&&attention||key==="studio-view"&&studio) ? 192000 : key==="studio-chat"&&studio ? 16384 : 2600)) return done(413, {});
+      if (key==="encounter"&&feed ? Buffer.byteLength(buf) > 65536 :
+          buf.length > (key==="studio-view"&&studio ? 192000 : key==="studio-chat"&&studio ? 16384 : 2600)) return done(413, {});
     }
     const x = JSON.parse(buf),
-      client = x.client;
+      client = x?.client;
     if (typeof client !== "string" || !/^[0-9a-f-]{36}$/.test(client)) return done(400, {});
-    if(key==="eye")return attention&&!res.destroyed?done(200,await attention.see(client,x)):done(404,{});
-    if (key === "studio-voice") {
-      if (!voice || res.destroyed) return done(404, {});
-      const audio = await voice.take(x);
-      return audio ? done(200, audio, "audio/mpeg") : done(422, { ok: false });
+    // Both entry paths have already been authenticated above. Keep that
+    // identity local, and never treat a browser-supplied tab label as a grant.
+    const principal = embedded ? req.url.slice(1,49) : base;
+    if (key === "encounter") {
+      if (!feed || res.destroyed) return done(404, {});
+      return await feed.handle(x, { req, res, principal });
+    }
+    if (["studio-chat","studio-voice","studio-view"].includes(key)) {
+      if (!studio || res.destroyed) return done(404, {});
+      const { stream, ...message } = x;
+      const page = feed.page({ principal, client, stream });
+      message.client = page?.client ?? textOnly;
+      if (key === "studio-chat") {
+        // A spectator may supply its public view. Only Studio admitting a new
+        // live turn can claim the private link, never a lookup or rejected send.
+        return await studioResponse(message, { studio, affection, objects, observer: page }, req, res);
+      }
+      if (key === "studio-voice") {
+        if (!voice || !page) return done(404, {});
+        const audio = await voice.take(message);
+        if (!page.client) return done(403, {});
+        return audio ? done(200, audio, "audio/mpeg") : done(422, { ok: false });
+      }
+      return page?.peer ? done(200, studio.view(message)) : done(403, {});
     }
     if(key==="qq-screen")return lifeLink&&studio&&!res.destroyed?done(200,await studio.screen(x)):done(404,{});
     if(key==="studio-history")return embedded&&studio&&!res.destroyed?done(200,await studio.history(x)):done(404,{});
-    if(key==="studio-view")return studio&&attention&&!res.destroyed?done(200,studio.view(x)):done(404,{});
     if(key==="studio-receipt")return studio?done(200,await studio.lookup(x)):done(404,{});
-    if (key === "studio-chat") {
-      if (!studio) return done(404, {});
-      return await studioResponse(x,{studio,observer,affection,objects,seats,household,outcomes},req,res);
-    }
-    if (key === "action-outcome") {
-      if(!outcomes)return done(404,{});
-      return done(200,{ok:outcomes.receive(x)});
-    }
-    if(key==="house-use"){
-      if(!household||!studio)return done(404,{});
-      return done(200,await household.serve(x));
-    }
-    if(key==="house-confirm"){
-      if(!household||!studio||Object.keys(x).some(k=>!["client","id"].includes(k)))return done(404,{});
-      return done(200,await household.confirm(x));
-    }
-    if (key === "room-arrival") {
-      if (!studio || !attention) return done(404,{});
-      const packet=seats.consume(x,observer.read(client,"read"));
-      if (!packet) return done(200,{ok:false,reason:"stale"});
-      return done(200,await attention.send(client,packet));
-    }
-    if (key === "contact") {
-      if (!attention || x.op==="seated" || x.op==="serve" || x.op==="house") return done(404,{});
-      if (x.op==="visit" && !noticeVisit) return done(404,{});
-      if (x.op==="call"||x.op==="near"||x.op==="visit") {
-        const frame=observer.read(client,"read");
-        if (frame.status!=="ready" || frame.habitat?.revision!==x.revision)
-          return done(200,{ok:false,reason:"stale"});
-      }
-      if(!lifeLink&&(x.cue==="room"||x.depart))return done(200,{ok:false,reason:"invalid"});
-      if(!affection)delete x.touch;
-      if(!objects)delete x.localV2;
-      if(!ambient||x.op!=="near")delete x.ambient;
-      const sky=await skyForPresence(reality,x,skyLink);
-      const result = await attention.send(client,x,sky);
-      if(result.ok&&(result.skill||result.touch))
-        outcomes?.remember(client,"resident",result.id,result.skill??result.touch,false);
-      if (result.remark && voice?.register(client, "attention:" + result.id, { remark: result.remark }))
-        result.voice = true;
-      return done(200,result);
-    }
     if (key === "trajectory") {
       if (!readHistory) return done(404,{});
       if(x.op==="inbox"){
@@ -386,21 +364,8 @@ const server = createServer(async (req, res) => {
       const page=await readHistory(x.before);
       return page ? done(200,page) : done(503,{});
     }
-    if (observer) {
-      if (key === "resident") {
-        if(together&&x.op==="read"&&x.follow===true){
-          if(!Number.isSafeInteger(x.after)||x.after< -1)return done(400,{});
-          return done(200,await observer.follow(client,x.after));
-        }
-        return done(200,observer.read(client,x.op));
-      }
-      if (key==="book-move" && writeBook && x.op==="place" && x.confirm===true) {
-        return done(200,await writeBook(x.move,observer.read(client,"read")));
-      }
-      if (key !== "reality" || (x.op !== "read" && !(embedded && reality && x.op === "request")))
-        return done(403,{});
-    }
-    if (key === "resident") return done(404,{});
+    if (resident && (key !== "reality" || (x.op !== "read" && !(embedded && reality && x.op === "request"))))
+      return done(403,{});
     if (key === "reality") return done(200, await roomReality(reality, x));
     if (key === "mark" && x.confirm === true) {
       mark(x.sample);
@@ -502,9 +467,8 @@ function stop() {
   detach();
   voice?.close();
   studio?.close();
-  outcomes?.close();
-  attention?.close();
-  observer?.close();
+  feed?.close();
+  transport?.close?.();
   server.close();
   server.closeAllConnections();
 }
@@ -513,10 +477,12 @@ process.once("SIGTERM", stop);
 setInterval(() => {
   if (!opening && !connecting) {
     if (link && Date.now() - lease > 130000) detach();
+    // A quiet page is still connected; it owes the service no polling.
+    if (feed?.size) lastSeen = Date.now();
     if (Date.now() - lastSeen > 155000) {
-      if (!visit) return stop();
-      // residentReader independently expires the SSH lease. Keep only the
-      // loopback listener; rebuild the heavy binary responses on demand.
+      if (local || !visit) return stop();
+      // The last page closes the source. Keep only the loopback listener;
+      // rebuild the heavy binary responses on demand.
       delete body["room.bin"];
       delete body["snow.bin"];
     }

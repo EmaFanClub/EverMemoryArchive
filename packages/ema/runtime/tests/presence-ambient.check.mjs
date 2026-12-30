@@ -1,386 +1,414 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { T, CLIENT, withRoom } from "./presence-fixture.mjs";
-import { Perception } from "../../src/cognition/world-attention.ts";
-import { read } from "../io.mjs";
-const d = await import("../hd0/dwelling.mjs");
+import { T, withRoom, usage } from "./presence-fixture.mjs";
+import { watch } from "./fixture.mjs";
+import { CNY, HOLD, price } from "../actor/energy.mjs";
+const { cups } = await import("../hd0/dwelling.mjs");
 
-test("Committed observations settle as writes, not fields; reversals and gaps do not accumulate", () => {
-  const w = new Perception();
-  const sample=now=>w.sample(now,{actor:"iris",world:"test"},[],[]);
-  const ready=now=>sample(now).at<=now, view=now=>sample(now).rows;
-  const add = (before,after,now,serial,fixture="lamp") => w.add({fixture,field:"level",before,after},now,serial);
-  assert.equal(add(0,0,0),false);
-  add(0,1,0); add(1,0,1);
-  assert.deepEqual(view(2),[]);
-  add(0,1,2); add(2,0,3);
-  assert.equal(view(4)[0].count,1);
-  assert.ok(!ready(6));
-  w.clear();
-  add(0,1,5,1); add(1,2,5,1,"tea");
-  assert.ok(!ready(9));
-  add(1,2,10,2);
-  assert.ok(!ready(11) && ready(12));
-  assert.equal(view(49).length,2);
-  assert.equal(view(50).length,1);
-  assert.equal(view(55).length,0);
-  for (let i=0;i<6;i++) add(0,1,50+i,i,"item"+i);
-  assert.deepEqual(view(56).map(x => x.object),["item2","item3","item4","item5"]);
-  assert.equal(view(49).length,0);
-});
-
-test("Batched cup changes wake on their own deadline within a live lease; the Inspector receives no private inputs", () =>
+test("A second sip after typing joins the first open observation without pushing it back or polling", t =>
   withRoom(async r => {
-    const {l} = r;
-    await r.tea();
-    l.next=T+47; // The first write expires at +46, not 45 seconds after the +5 decision.
-    assert.ok(!(await r.send(3,"serve",{serial:1,skill:"drink"})).ok);
-    assert.ok(!(await r.near(3,1)).ok);
-    assert.deepEqual(l.question(T+3).nearbyChanges,[
+    const {l}=r, frame=watch(l), wake=l.next;
+    t.mock.timers.enable({apis:["setTimeout"]});
+    const step=t.mock.method(l,"step");
+    l.start(assert.fail);
+    r.connect();
+    await r.enterWhileTyping(async()=>{
+      assert.ok((await r.use(1,"brew")).ok);
+      assert.ok((await r.use(2,"drink")).ok);
+      assert.equal(l.alarm,wake);
+    });
+    assert.equal(l.alarm,T+2);
+    // Another write before the actor runs joins the view, not a new wait.
+    assert.ok((await r.use(3,"drink")).ok);
+    assert.equal(l.alarm,T+3);
+    assert.deepEqual(cups(l.dwelling),[50,0]);
+    assert.equal(l.energy.meter(T).calls,0);
+    t.mock.timers.runAll();
+    assert.equal(step.mock.callCount(),1);
+    await step.mock.calls[0].result;
+    const [seen]=r.calls;
+    assert.deepEqual(seen.nearbyChanges,[
       {object:"tea",field:"otherCupMl",before:0,after:50,peak:150,count:3},
     ]);
-    assert.deepEqual(l.attention.status(l,T+3),{phase:"batch",objects:["tea"],count:3});
-    assert.equal(l.attention.next(l,T+3).at,T+5);
-    await r.tick(4);
-    assert.ok(!r.calls.length && !r.rows().length);
-    await r.turn(5);
-    assert.equal(r.calls.length,1);
-    const q = r.calls[0];
-    assert.ok(q.event === "presence" && q.window);
-    assert.deepEqual(q.allowed,["refill"]);
-    for (const key of ["touches","nearbySkills","review"]) assert.ok(!(key in q));
+    assert.equal(seen.home.otherCupMl,50);
+    assert.equal(l.next,wake);
+    assert.equal(l.alarm,wake);
+    assert.deepEqual(l.pulseSlots,[T+3]);
     assert.equal(l.dwelling.current,null);
-    assert.equal(l.next,T+47);
+    r.at(91);
+    t.mock.timers.tick(88_000);
+    assert.equal(step.mock.callCount(),1);
     assert.equal(l.energy.meter(T).calls,1);
-    assert.ok(!l.question(T+8).nearbyChanges);
-    const [row] = r.rows();
-    assert.equal(row.trigger,"ambient");
-    assert.equal(row.plan,null);
+    assert.equal(l.energy.meter(T).held,0);
+    assert.equal(l.journal.key,null);
+    assert.equal(r.rows().length,1);
+    const [row]=r.rows();
     assert.equal(row.status,"ok");
     assert.deepEqual(row.sense.ambient,[{object:"tea",count:3}]);
-    assert.ok(!JSON.stringify(row).includes("otherCupMl"));
-    assert.ok(!("nearbyChanges" in read(l.store)));
-    await r.near(12); await r.near(20);
-    assert.equal(r.calls.length,1);
+    assert.doesNotMatch(JSON.stringify(row),/otherCupMl|permit|text/);
+    assert.doesNotMatch(JSON.stringify([frame(),l.lease.read()]),/nearbyChanges/);
+    assert.deepEqual(r.page.offers,[]);
   }));
 
-test("A cooldown ending at the oldest write's expiry still admits the two newer sips", () =>
-  withRoom(async r => {
+test("Foreground input holds the scene; a sip during thought waits for the regular observation", () =>
+  withRoom(async r=>{
+    const {l}=r, wake=l.next;
     await r.tea();
-    r.l.pulseSlots=[T-134];
-    assert.deepEqual(r.l.attention.next(r.l,T+4),{at:T+46,trigger:"idle"});
-    await r.near(20);
-    await r.near(40);
-    await r.turn(46);
-    assert.equal(r.calls[0].nearbyChanges[0].count,2);
-    assert.deepEqual(r.l.pulseSlots,[T-134,T+46]);
+    l.input("chat","queued");
+    await r.tick(3);
+    assert.equal(r.calls.length,0);
+    l.input("chat","done");
+    let last;
+    l.respond=async view=>{
+      last=await r.use(3,"drink");
+      await r.tick(3);
+      return r.observe(view);
+    };
+    await r.turn(3);
+    assert.ok(last.ok);
+    assert.equal(r.calls[0].nearbyChanges[0].after,50);
+    l.respond=r.observe;
+    await r.tick(4);
+    assert.equal(r.calls.length,1);
+    await r.turn(wake-T);
+    const [sip]=r.calls[1].nearbyChanges;
+    assert.deepEqual([sip.before,sip.after,sip.count],[50,0,1]);
+    assert.deepEqual(l.pulseSlots,[T+3]);
   }));
 
-test("Admission consumes the submitted writes and notices, not the same field and channel arriving in flight", () =>
+for (const kind of ["one sip","one operation changes both plates","undo the lamp","far away","private"])
+  test("No unsolicited interruption: "+kind, () => withRoom(async r => {
+    const {l}=r;
+    if (kind==="far away") r.view.place={kind:"same"};
+    if (kind==="private") r.view.sharing=false;
+    r.connect();
+    if (kind==="one sip") assert.ok((await r.use(0,"brew")).ok);
+    const tasks={
+      "one sip":["drink"],"one operation changes both plates":["cook"],
+      "undo the lamp":["lamp_dim","lamp_bright"],"far away":["brew","drink"],private:["brew","drink"],
+    };
+    await r.enterWhileTyping(async()=>{
+      for (const [i,task] of tasks[kind].entries()) assert.ok((await r.use(i+1,task)).ok,task);
+    });
+    await r.tick(120);
+    assert.equal(l.energy.meter(T).calls,0);
+    l.next=r.at(130);
+    await r.turn(130);
+    const [{home,nearbyChanges}]=r.calls;
+    if (kind==="one sip") {
+      assert.deepEqual(nearbyChanges.map(x=>[x.before,x.after,x.count]),[[150,100,1]]);
+    } else if (kind==="one operation changes both plates") {
+      assert.deepEqual([home.myPlate,home.otherPlate],[1,1]);
+      assert.deepEqual(nearbyChanges.map(x=>x.field).sort(),["guestPlate","residentPlate"]);
+    } else {
+      if (kind==="undo the lamp") assert.equal(home.lamp,2);
+      else assert.equal(home.otherCupMl,100);
+      assert.equal(nearbyChanges,undefined);
+    }
+  }));
+
+test("The last sip is a real change even when the cup ends empty; a promised refill is not tea", () =>
+  withRoom(async r => {
+    const {l}=r, wake=l.next;
+    await r.tea();
+    assert.ok((await r.use(4,"drink")).ok);
+    r.action="refill";
+    await r.turn(8);
+    const [change]=r.calls[0].nearbyChanges;
+    assert.deepEqual([change.before,change.after,change.peak,change.count],[0,0,150,4]);
+    const job=l.dwelling.current;
+    assert.equal(job.id,"refill");
+    assert.deepEqual(cups(l.dwelling),[0,0]);
+    const [row]=r.rows();
+    assert.equal(row.execution.stage,"started");
+    assert.equal(row.id,job.key);
+    await r.tick(job.end-T);
+    assert.deepEqual(cups(l.dwelling),[150,0]);
+    assert.equal(r.rows()[0].execution.stage,"completed");
+    assert.equal(r.rows().length,1);
+    // Unlike a silent observation, voluntarily starting work schedules its
+    // own follow-up, never before the job is due to finish.
+    assert.ok(l.next>=job.end && l.next<wake);
+  }));
+
+for (const mode of ["resume","stay busy","stop sharing","leave","disconnect","walk away"])
+  test("An unfinished draft is not an invitation to interrupt: "+mode, () => withRoom(async r => {
+    const {l}=r;
+    await r.tea();
+    r.view.busy=true;
+    r.page.update();
+    await r.tick(8);
+    assert.equal(l.energy.meter(T).calls,0);
+    if (mode==="leave") r.page.leave();
+    else if (mode==="disconnect") r.page.disconnect();
+    else {
+      if (mode==="stop sharing") r.view.sharing=false;
+      if (mode==="walk away") r.view.place={kind:"same"};
+      r.page.update();
+      r.view.sharing=true;
+      r.view.place={kind:"near"};
+      r.view.busy=mode==="stay busy";
+      r.page.update();
+    }
+    await r.tick(100);
+    assert.equal(r.calls.length,mode==="resume"?1:0);
+    l.next=r.at(120);
+    await r.turn(120);
+    assert.equal(r.calls.at(-1).nearbyChanges?.[0].count,mode==="stay busy"?3:undefined);
+    assert.equal(r.calls[0].nearbyChanges?.[0].count,["stay busy","resume"].includes(mode)?3:undefined);
+  }));
+
+test("Admission takes exactly its observed sips and notification, keeping both later arrivals", () =>
   withRoom(async r => {
     const {l}=r, submit=l.observe;
     await r.tea();
-    l.attention.notice("qq",T+4,()=>true);
+    l.hear("qq",()=>true);
+    let accepted, last;
+    l.respond=view=>{ accepted=l.lease.read().pulseSlots; return r.observe(view); };
     l.observe=async view=>{
-      await r.serve(8,"drink");
-      l.attention.notice("qq",T+8,()=>true);
+      last=await r.use(8,"drink");
+      l.hear("qq",()=>true);
       const answer=await submit(view);
-      view.submitted(); // A duplicate acknowledgement cannot spend a second slot.
+      view.submitted();
       return answer;
     };
     await r.turn(6);
+    assert.ok(last.ok);
+    assert.equal(r.calls[0].nearbyChanges[0].after,50);
     assert.equal(r.calls[0].heard.qq,1);
-    assert.equal(r.calls[0].nearbyChanges[0].count,3);
+    assert.deepEqual(accepted,[T+8]);
+    l.observe=submit;
+    l.next=r.at(10);
+    await r.turn(10);
+    const [tail]=r.calls[1].nearbyChanges;
+    assert.deepEqual([tail.before,tail.after,tail.count,r.calls[1].heard.qq],[50,0,1,1]);
+    assert.equal(l.energy.meter(T).calls,2);
     assert.deepEqual(l.pulseSlots,[T+8]);
-    const q=l.question(T+9);
-    assert.equal(q.heard.qq,1);
-    assert.deepEqual(q.nearbyChanges,[{object:"tea",field:"otherCupMl",before:50,after:0,peak:50,count:1}]);
   }));
 
-test("A device only adds an option; the same observation spends only the notices it saw",async()=>{
-  const sample=phone=>withRoom(async r=>{
+for (const reason of ["replaced notice","revoked notice","foreground input","disconnect","leave","withdraw sharing"])
+  test("The private model cannot receive a withdrawn observation: "+reason, () => withRoom(async r => {
+    await r.tea();
     const {l}=r, submit=l.observe;
-    if (phone) l.channel={offers:()=>[{via:"phone",label:"用手机联系"}]};
-    l.attention.notice("qq",T,()=>true);
-    let observed,withdrawNew;
+    let attempts=0, authorized=true;
+    const release=l.hear("qq",()=>authorized);
     l.observe=view=>{
-      observed=view;
-      withdrawNew=l.attention.notice("qq",T+5,()=>true);
+      attempts++;
+      if (reason==="replaced notice") { release(); l.hear("qq",()=>true); }
+      if (reason==="revoked notice") authorized=false;
+      if (reason==="foreground input") l.input("chat","queued");
+      if (reason==="disconnect") r.page.disconnect();
+      if (reason==="leave") r.page.leave();
+      if (reason==="withdraw sharing") { r.view.sharing=false; r.page.update(); }
       return submit(view);
     };
-    l.next=T+5;
-    await r.turn(5);
-    assert.equal(observed.facts.heard.qq,1);
-    assert.equal(l.question(T+6).heard.qq,1);
-    withdrawNew();
-    assert.equal(l.question(T+6).heard,undefined);
-    assert.equal(observed.recipient?.targets[0].label==="用手机联系",phone);
-    return [observed.facts,observed.offers,l.next];
-  });
-  assert.deepEqual(await sample(true),await sample(false));
-});
+    await r.tick(7);
+    assert.equal(attempts,1);
+    assert.equal(l.energy.meter(T).calls,0);
+    assert.equal(l.pulseSlots.length,0);
+    assert.equal(r.calls.length,0);
+    assert.equal(r.rows()[0].status,"expired");
+    l.observe=submit;
+    l.input("chat","done");
+    l.next=r.at(12);
+    await r.turn(12);
+    const dropped=["disconnect","leave","withdraw sharing"].includes(reason);
+    assert.equal(r.calls[0].nearbyChanges?.[0].count,dropped?undefined:3);
+    assert.equal(r.calls[0].heard?.qq,reason==="revoked notice"?undefined:1);
+  }));
 
-test("An occupied visitor still needs a live lease when the private observation is submitted",()=>withRoom(async r=>{
-  const {l}=r, submit=l.observe;
-  await r.near(0,false);
-  l.next=T+5;
-  l.observe=async view=>{ await r.send(6,"gone"); return submit(view); };
-  await r.tick(5);
-  assert.equal(l.energy.meter(T).calls,0);
-  assert.equal(r.rows()[0].status,"expired");
-}));
+test("Moving ends the old embrace without silencing a new call", () =>
+  withRoom(async r=>{
+    Object.assign(r.view,{place:{kind:"adjacent",seat:"sofaInner"},actions:["hug"]});
+    r.connect().update();
+    const choices=[];
+    r.l.respond=async view=>{
+      const visitor={object:"visitor"};
+      choices.push((await view.room("inspect",visitor,()=>{})).verbs);
+      if (view.facts.call) return {...await r.observe(view),speech:"我在。"};
+      await view.room("move",{object:"desk"},()=>{});
+      choices.push((await view.room("hug",visitor,()=>{})).stage);
+      return {...await r.observe(view),speech:"我去书桌那边。"};
+    };
+    await r.turn(1);
+    assert.equal(r.calls[0].visitor.seat,"sofaInner");
+    assert.equal(r.l.habitat.at,"desk");
+    assert.deepEqual(choices,[["hug"],"rejected"]);
+    r.page.call("还在吗？");
+    await r.turn(3);
+    assert.deepEqual(r.page.offers.map(x=>x.text),["我去书桌那边。","我在。"]);
+  }));
 
-for (const reason of ["replaced","revoked","expired","interrupted","gone"])
-  test("An invalid observation cannot reach submission: "+reason,()=>withRoom(async r=>{
+test("Withdrawing sharing before acceptance keeps the direct call but removes its private scene", () =>
+  withRoom(async r=>{
     const {l}=r, submit=l.observe;
     await r.tea();
-    let authorized=true;
-    const release=l.attention.notice("qq",T-38,()=>authorized);
-    l.observe=async view=>{
-      if (reason==="replaced") { release(); l.attention.notice("qq",T+6,()=>true); }
-      if (reason==="revoked") authorized=false;
-      if (reason==="expired") r.now=T+7;
-      if (reason==="interrupted") l.input("inbound","queued");
-      if (reason==="gone") await r.send(7,"gone");
+    r.page.call("听得见吗？");
+    l.respond=async view=>({ ...await r.observe(view),speech:"我听得到。" });
+    l.observe=view=>{
+      r.view.sharing=false;
+      r.page.update();
       return submit(view);
     };
-    await r.tick(6);
-    assert.equal(l.energy.meter(T).calls,0);
-    assert.ok(!r.calls.length && !l.pulseSlots.length);
-    const q=l.question(T+7);
-    assert.equal(q.heard?.qq,reason==="replaced"?1:undefined);
-    assert.equal(q.nearbyChanges?.[0].count,reason==="gone"?undefined:3);
+    await r.tick(7);
+    l.observe=submit;
+    await r.tick(8);
+    assert.deepEqual(r.page.offers.map(x=>x.text),["我听得到。"]);
+    assert.deepEqual(r.calls.map(x=>[x.call,x.visitor,x.nearbyChanges]),[["听得见吗？",undefined,undefined]]);
   }));
 
-test("A transport failure before submission neither consumes the facts nor retries the same batch", () =>
+test("Starting a draft as the resident notices the tea prevents an unsolicited caption", () =>
+  withRoom(async r=>{
+    const {l}=r, submit=l.observe;
+    await r.tea();
+    l.respond=()=>({usage,speech:"还需要加茶吗？"});
+    l.observe=view=>{
+      r.view.busy=true;
+      r.page.update();
+      return submit(view);
+    };
+    await r.tick(7);
+    l.observe=submit;
+    await r.tick(15);
+    assert.ok(r.view.busy);
+    assert.deepEqual(r.page.offers,[]);
+  }));
+
+test("An unavailable model does not charge or spin on the same batch; a new sip can reopen it", () =>
   withRoom(async r => {
     await r.tea();
-    const {l}=r;
+    const {l}=r, submit=l.observe;
     let attempts=0;
     l.observe=async()=>{ attempts++; throw Error("transport"); };
     await r.tick(6);
-    await r.tick(7);
+    r.page.update();
+    await r.tick(14);
     assert.equal(attempts,1);
-    assert.equal(l.question(T+7).nearbyChanges[0].count,3);
-    assert.deepEqual(l.pulseSlots,[]);
-    await r.serve(8,"drink");
-    assert.deepEqual(l.attention.next(l,T+9),{at:T+10,trigger:"ambient"});
-  }));
-
-test("A lone sip expires without an alarm; multiple changes from a single write cannot buy a judgment", async () => {
-  await withRoom(async r => {
-    await r.serve(0,"brew"); await r.near(1); await r.serve(2,"drink"); await r.tick(6);
-    assert.equal(r.l.question(T+7).nearbyChanges[0].count,1);
-    for (const n of [10,25,39,48]) await r.near(n);
-    assert.ok(!r.calls.length && !r.l.question(T+49).nearbyChanges);
-  });
-  await withRoom(async r => {
-    const {l} = r;
-    Object.assign(l.dwelling,{cups:[0,50],tea:1});
-    d.begin(l.body,"drink",T,20);
-    await r.near(0); await r.serve(1,"refill"); await r.tick(5);
-    assert.equal(l.question(T+5).nearbyChanges.length,2);
-    assert.ok(!r.calls.length && !l.turn);
-  });
-});
-
-test("A consumed cup retains its peak; the actor's optional refill is real only after completion", () =>
-  withRoom(async r => {
-    const {l} = r;
-    await r.tea(); await r.serve(4,"drink");
-    assert.equal(l.question(T+4).nearbyChanges[0].peak,150);
-    r.action = "refill";
-    await r.turn(7);
-    const j = l.dwelling.current;
-    assert.ok(j.id === "refill" && j.origin === "ambient");
-    assert.deepEqual(d.cups(l.dwelling),[0,0]);
-    assert.ok(l.advance_world(j.end,0));
-    assert.deepEqual(d.cups(l.dwelling),[150,0]);
-    assert.equal(r.rows()[0].execution.stage,"completed");
-    assert.equal(l.next,T+1800);
-    assert.equal(l.energy.meter(T).held,0);
-  }));
-
-test("Busy means defer, not forget. Removing the shared sense drops even an unspent fact", async () => {
-  for (const consent of [true,false]) await withRoom(async r => {
-    await r.tea(false);
-    await r.tick(6);
-    assert.equal(r.calls.length,0);
-    assert.equal(r.l.question(T+6).nearbyChanges[0].count,3);
-    if (!consent) await r.near(7,null);
-    await r.near(9);
-    await r.tick(10);
-    assert.equal(r.calls.length,consent?1:0);
-    assert.ok(!r.l.question(T+10).nearbyChanges);
-  });
-});
-
-test("Choosing to finish the page defers a weak cluster, not a current concern", async () => {
-  for (const related of [false,true]) await withRoom(async r => {
-    const {l}=r;
-    if (related) l.lingering={w1:{kind:"wish",born:T-1,text:"读完了再看看光线",target:"lamp"}};
-    await l.perform({action:"read",untilEnd:true},T);
-    const next=l.next;
-    assert.ok(l.until);
-    await r.near(1); await r.serve(2,"lamp_dim"); await r.serve(3,"curtain_open");
-    assert.equal(l.attention.next(l,T+4).at,related?T+5:l.next);
-    await r.tick(5);
-    assert.equal(r.calls.length,related?1:0);
-    if (related) assert.deepEqual(r.calls[0].nearbyChanges[0].via,["concern"]);
-    else assert.equal(l.question(T+6).nearbyChanges.length,2);
-    assert.equal(l.activity,"reading");
-    assert.equal(l.next,next);
-  },{reading:true});
-});
-
-test("An imminent scheduled turn gets nearby facts without a second debit", () =>
-  withRoom(async r => {
-    const {l} = r;
-    await r.serve(0,"brew"); await r.near(1); await r.serve(2,"drink");
-    l.next = T+7;
-    r.action="rest";
-    await r.near(6);
-    await l.tick(T+7,1,() => T+7);
-    assert.equal(r.calls.length,1);
-    assert.ok(!r.calls[0].window && !l.pulseSlots.length);
-    assert.equal(r.calls[0].nearbyChanges[0].after,100);
-    const [row] = r.rows();
-    assert.ok(row.status === "ok" && row.trigger === "timer");
+    assert.equal(l.energy.meter(T).calls,0);
+    assert.equal(l.pulseSlots.length,0);
+    l.observe=submit;
+    assert.ok((await r.use(20,"drink")).ok);
+    await r.turn(24);
+    assert.equal(r.calls[0].nearbyChanges[0].count,4);
     assert.equal(l.energy.meter(T).calls,1);
   }));
 
-for (const reason of ["sleep","gone","chat","off","mismatch","budget","imminent","visit","undo","old"])
-  test("No ambient launch: "+reason, () => withRoom(async r => {
-    const {l} = r;
-    if (reason === "sleep") d.begin(l.body,"sleep",T,300);
-    if (reason === "imminent") l.next = T+30;
-    if (reason === "visit") l.last_visit = T-1;
-    if (reason === "budget") { l.energy.cap=0; l.attention.notice("qq",T,()=>true); }
-    if (reason === "undo") {
-      await r.near(0); await r.serve(1,"lamp_dim"); await r.serve(2,"lamp_bright");
-    } else if (["old","mismatch"].includes(reason)) {
-      await r.near(0);
-      if (reason === "mismatch") r.client = "b".repeat(36);
-      const n = reason === "old" ? 12 : 1;
-      await r.serve(n,"brew"); await r.serve(n+1,"drink");
-      r.client = CLIENT;
-    } else await r.tea(reason === "off" ? null : true);
-    if (reason === "gone") await r.send(4,"gone");
-    if (reason === "chat") await r.near(4,false);
-    await r.tick(reason === "visit" ? 9 : 15);
-    assert.ok(!r.calls.length && !l.turn && !l.pulseSlots.length);
-    if (reason === "imminent") assert.ok(l.question(T+16).nearbyChanges);
-    if (reason === "budget") {
-      assert.equal(r.rows()[0].status,"budget");
-      assert.equal(l.question(T+16).heard.qq,1);
-      assert.ok(l.question(T+16).nearbyChanges);
-      assert.equal(l.attention.next(l,T+16).at,l.next);
-    }
-  }));
-
-for (const reason of ["gone","chat","changed","slow","invalid","restart","sleep","hands","visitor","revoked"])
-  test("Stale inference settles its hold without applying a response: "+reason, () => withRoom(async r => {
-    const {l} = r;
-    await r.tea();
-    r.action = reason === "invalid" ? "hug" : "refill";
-    const gate=Promise.withResolvers(), started=Promise.withResolvers();
-    l.respond=async q=>{ started.resolve(); await gate.promise; return r.observe(q); };
-    const thinking=r.tick(6);
-    let closing;
-    try {
-      await started.promise;
-      assert.ok(l.turn && l.energy.meter(T).held>0);
-      if (reason==="gone") await r.send(7,"gone");
-      if (reason==="chat") await r.near(7,false);
-      if (reason==="changed") await r.serve(7,"drink");
-      if (reason==="sleep") d.begin(l.body,"sleep",T+7,240);
-      if (reason==="hands") l.habitat.hand=1;
-      if (reason==="revoked") l.input("urgent","queued");
-      if (reason==="visitor") await r.near(9,true,{visitor:{seat:"sofa",activity:"read"}});
-      if (reason==="slow") r.now=T+28;
-      if (reason==="restart") closing=l.close();
-    } finally { gate.resolve(); }
-    await thinking;
-    if (closing) { await closing; await r.reopen(8); }
-    if (reason==="hands") l.habitat.hand=null;
-    assert.equal(r.l.energy.meter(T).held,0);
-    assert.equal(r.l.turn,null);
-    assert.ok(["expired","failed"].includes(r.rows()[0].status));
-    assert.notEqual(r.l.dwelling.current?.id,"refill");
-    assert.ok(!r.l.contact.effect);
-  }));
-
-test("A foreground turn settles once, without a second heartbeat or a second journal", () =>
-  withRoom(async r => {
+test("A scheduled observation absorbs the whole scene once; a phone adds a destination, not more facts", async () => {
+  const run=phone=>withRoom(async r=>{
     const {l}=r;
+    if (phone) l.channel={offers:()=>[{via:"phone",label:"用手机联系"}]};
     await r.tea();
-    await r.tick(6);
-    assert.equal(l.journal.key,null);
-    assert.equal(l.energy.meter(T).held,0);
-    assert.equal(r.rows()[0].status,"ok");
-    await r.tick(8);
-    await r.near(9);
-    assert.equal(r.calls.length,1);
-    assert.equal(l.energy.meter(T).calls,1);
-  }));
-
-test("A rejected or unpriced answer cannot escape or release its reservation; overuse blocks further work", async () => {
-  for (const reason of ["reject","missing","over"]) await withRoom(async r => {
-    await r.tea();
-    r.l.respond = async () => {
-      if (reason === "reject") throw Error("offline");
-      if (reason === "missing") return {};
-      return {usage:{cache_read:0,cache_write:0,output:20000}};
+    l.hear("qq",()=>true);
+    let label,scene;
+    l.respond=async view=>{
+      label=view.recipient?.targets[0].label;
+      scene=await view.room("inspect",{},()=>{});
+      return r.observe(view);
     };
-    await r.tick(6);
-    assert.equal(r.l.energy.meter(T).calls,1);
-    assert.equal(r.l.prevent,reason === "over");
-    assert.equal(r.rows()[0].status,reason === "over" ? "blocked" : "failed");
-    assert.equal(r.l.energy.meter(T).held > 0,reason !== "over");
+    l.next=r.at(5);
+    await r.turn(5);
+    await r.tick(12);
+    assert.equal(label,phone?"用手机联系":undefined);
+    assert.equal(r.calls[0].heard.qq,1);
+    assert.equal(r.calls[0].nearbyChanges[0].count,3);
+    assert.equal(r.rows()[0].trigger,"timer");
+    assert.equal(l.pulseSlots.length,0);
+    assert.equal(l.energy.meter(T).calls,1);
+    assert.ok(scene.verbs.includes("rest"));
+    return [r.calls[0],scene,l.next];
   });
+  assert.deepEqual(await run(true),await run(false));
 });
 
-test("Cooldown and rolling-hour bounds survive restart without opening a retry", () =>
+test("No remaining allowance: a real drink still works, and no model sees the notification", () =>
   withRoom(async r => {
-    await r.tea(); await r.turn(6); await r.reopen(8);
-    assert.deepEqual(r.l.pulseSlots,[T+6]);
-    for (const n of [12,181,361,541,721,3588,3602]) {
-      await r.near(n); await r.serve(n+1,"lamp_dim"); await r.serve(n+2,"curtain_open");
-      await r.tick(n+5);
-      Object.assign(r.l.dwelling,{lamp:2,curtain:0});
-      r.l.next = T+7200;
-      if (n === 541) await r.reopen(n+10);
-      if (n === 721 || n === 3588) assert.equal(r.calls.length,4);
-    }
-    assert.equal(r.calls.length,5);
-    assert.equal(r.l.energy.meter(T).calls,5);
+    const {l}=r;
+    l.energy.cap=0;
+    l.hear("qq",()=>true);
+    await r.tea();
+    await r.tick(7);
+    await r.tick(8);
+    assert.deepEqual(cups(l.dwelling),[50,0]);
+    assert.equal(r.calls.length,0);
+    assert.equal(l.energy.meter(T).calls,0);
+    assert.equal(l.pulseSlots.length,0);
+    assert.deepEqual(r.rows().map(x=>x.status),["budget"]);
+    l.energy.cap=HOLD;
+    l.next=r.at(11);
+    await r.turn(11);
+    assert.equal(r.calls[0].heard.qq,1);
+    assert.equal(r.calls[0].nearbyChanges[0].count,3);
   }));
 
-test("Only a selected change carries a recall cue, including a group merged into a timer", () =>
+for (const result of ["unpriced","rejected","over estimate"])
+  test("Admission remains accounted after restart: "+result, () => withRoom(async r => {
+    await r.tea();
+    const actual={...usage,output:20000};
+    r.l.respond=async()=>{
+      if (result==="rejected") throw Error("offline");
+      return result==="unpriced"?{}:{usage:actual};
+    };
+    await r.tick(7);
+    await r.reopen(8);
+    await r.tick(12);
+    const meter=r.l.energy.meter(T), settled=result==="over estimate";
+    assert.equal(meter.calls,1);
+    assert.equal(meter.held,settled?0:HOLD/CNY);
+    assert.equal(meter.spent,settled?price(actual)/CNY:0);
+    assert.deepEqual(r.rows().map(row=>row.status),[settled?"ok":"failed"]);
+    assert.deepEqual(r.l.pulseSlots,[T+7]);
+  }));
+
+test("A failed first checkpoint does not cancel work or duplicate its admission after restart", () =>
+  withRoom(async r=>{
+    await r.tea();
+    const {l}=r, persist=l.persist;
+    let failed=false;
+    l.persist=(...args)=>{
+      if (!failed && l.turn?.submitted) { failed=true; throw Error("temporary storage failure"); }
+      return persist(...args);
+    };
+    await r.turn(7);
+    assert.ok(failed);
+    assert.equal(r.rows()[0].status,"ok");
+    await r.reopen(8);
+    await r.tick(20);
+    assert.equal(r.l.energy.meter(T).calls,1);
+    assert.deepEqual(r.l.pulseSlots,[T+7]);
+    assert.equal(r.rows().length,1);
+  }));
+
+test("The resident still sees the permitted scene without a private notebook", () =>
+  withRoom(async r=>{
+    await r.tea();
+    let observed;
+    r.l.respond=view=>{ observed=view; return r.observe(view); };
+    await r.turn(8);
+    assert.equal(observed.facts.nearbyChanges[0].count,3);
+    assert.equal(observed.facts.onMind,undefined);
+    assert.equal(observed.association,undefined);
+    assert.equal(r.l.energy.meter(T).calls,1);
+  },{memory:null}));
+
+test("Four admitted interruptions exhaust the rolling allowance across restart; no scene replays", () =>
   withRoom(async r => {
-    const {l}=r, views=[], wish="读完了再看看光线";
-    l.lingering={w1:{kind:"wish",born:T-1,text:wish,target:"lamp"}};
-    l.respond=view=>{ views.push(view); return r.observe(view); };
-    const timer=n=>{ l.next=T+n; return r.turn(n); };
-
-    await r.near(0); await r.serve(1,"lamp_dim"); await r.serve(1,"curtain_open");
-    await r.near(2); await r.turn(3);
-    await r.near(4); l.attention.notice("qq",T+4,()=>true); await timer(5);
-    await r.serve(6,"lamp_bright"); await timer(7); // The concern has already been spent.
-    await r.serve(8,"lamp_dim"); await r.serve(9,"lamp_off"); await timer(10);
-    await r.serve(11,"lamp_dim"); await r.serve(12,"lamp_bright");
-    for (const n of [21,42,57]) await r.near(n);
-    await timer(58);
-
-    const [related,repeated,single,group,expired]=views;
-    assert.deepEqual(views.map(v=>v.facts.nearbyChanges?.[0].count),[1,undefined,1,2,undefined]);
-    assert.ok(related.facts.onMind.some(x=>x.wish===wish));
-    assert.ok(related.facts.nearbyChanges.some(x=>x.object==="curtain"));
-    assert.match(related.association,/阅读灯.*2→1/);
-    assert.doesNotMatch(related.association,/窗帘/);
-    assert.equal(repeated.facts.heard.qq,1);
-    assert.equal(single.facts.nearbyChanges[0].after,2);
-    assert.match(group.association,/阅读灯.*2→0/);
-    assert.ok(views.every(v=>!v.association?.includes(wish) && !("association" in v.facts)));
-    for (const view of [repeated,single,expired]) assert.equal(view.association,undefined);
+    r.l.next=T+7200;
+    for (const [i,n] of [0,10,20,30,40].entries()) {
+      if (i===0 || i===2 || i===4) {
+        if (i) await r.reopen(n);
+        r.connect();
+        await r.enterWhileTyping();
+        await r.tick(n);
+        assert.equal(r.calls.length,i);
+      }
+      assert.ok((await r.use(n+1,i%2?"lamp_bright":"lamp_dim")).ok);
+      assert.ok((await r.use(n+2,i%2?"curtain_close":"curtain_open")).ok);
+      await r.tick(n+5);
+      assert.equal(r.calls.length,Math.min(i+1,4));
+    }
+    assert.equal(r.l.energy.meter(T).calls,4);
+    await r.turn(3606);
+    assert.deepEqual(r.calls.at(-1).nearbyChanges.map(x=>x.object),["lamp","curtain"]);
+    assert.equal(r.l.energy.meter(T).calls,5);
+    assert.equal(r.l.pulseSlots.length,4);
   }));

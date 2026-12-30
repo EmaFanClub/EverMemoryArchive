@@ -20,11 +20,11 @@ export const residentIdentity=local ? Object.freeze({id:actor,label:bindings[act
 
 // Non-interactive SSH sessions do not read the login shell profile. All
 // interpolated words come from resolveIdentity, never from a client request.
-export function residentNode(active=false) {
+export function residentNode() {
   if (local) throw Error("Local Room has no SSH host");
-  const {service}=residentIdentity;
-  const check=active ? 'systemctl --user is-active --quiet '+service+'.service && ' : '';
-  return 'cd "$HOME/.local/share/'+service+'/current" && '+check+
+  const {service,id}=residentIdentity;
+  return 'cd "$HOME/.local/share/'+service+'/current" && '+
     'for bin in /opt/node/node-v24.*/bin; do if [ -x "$bin/node" ]; then PATH="$bin:$PATH"; fi; done && '+
-    'PATH="$HOME/.local/bin:$HOME/.penguin/data/bin:$PATH" EMA_EXPECTED_SERVICE='+service+' node --no-warnings life/';
+    'export PATH="$HOME/.local/bin:$HOME/.penguin/data/bin:$PATH" EMA_EXPECTED_SERVICE='+service+
+    ' EMA_EXPECTED_ACTOR='+id+' && node --no-warnings life/';
 }

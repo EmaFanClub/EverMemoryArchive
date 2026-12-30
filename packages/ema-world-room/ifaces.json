@@ -1,12 +1,116 @@
 {
- "hash": "cb28a4b7a3ac2d8a6434f487ab0ff22f5784acbccdba8797894257b712922c3f",
- "ifaces": {},
- "types": {},
+ "hash": "3d8c565a9eec9727a386a8da02125b48dece30befcb3ca9452eb215c900bde32",
+ "ifaces": {
+  "@penguinharness/ema-world-room#ProjectAccess": {
+   "name": "ProjectAccess",
+   "methods": {
+    "find": {
+     "params": [
+      {
+       "data": "string"
+      },
+      {
+       "data": "string"
+      }
+     ],
+     "returns": {
+      "data": [
+       "null",
+       "|",
+       {
+        "role": "string"
+       }
+      ]
+     }
+    }
+   },
+   "slots": {}
+  },
+  "@penguinharness/ema-world-room#ProjectMachines": {
+   "name": "ProjectMachines",
+   "methods": {
+    "list": {
+     "params": [
+      {
+       "data": "string"
+      }
+     ],
+     "returns": {
+      "data": {
+       "$ref": "typescript#Array<{ machineId: string | null; alias: string; local: boolean; installed: { version: string; at: string; } | null; }>"
+      }
+     }
+    },
+    "projectApis": {
+     "params": [
+      {
+       "data": "string"
+      }
+     ],
+     "returns": {
+      "promise": {
+       "array": {
+        "object": {
+         "machineId": {
+          "data": "string"
+         },
+         "alias": {
+          "data": "string"
+         },
+         "api": {
+          "oneOf": [
+           {
+            "iface": "@penguinharness/ema-world-room#RoomConnection"
+           },
+           {
+            "data": "null"
+           }
+          ]
+         }
+        }
+       }
+      }
+     }
+    }
+   },
+   "slots": {}
+  },
+  "@penguinharness/ema-world-room#RoomConnection": {
+   "name": "RoomConnection",
+   "methods": {},
+   "slots": {}
+  }
+ },
+ "types": {
+  "typescript#Array<{ machineId: string | null; alias: string; local: boolean; installed: { version: string; at: string; } | null; }>": [
+   {
+    "machineId": "null|string",
+    "alias": "string",
+    "local": "boolean",
+    "installed": [
+     "null",
+     "|",
+     {
+      "version": "string",
+      "at": "string"
+     }
+    ]
+   },
+   "[]"
+  ]
+ },
  "modules": {
   "EmaRoomPlugin": {
    "name": "EmaRoomPlugin",
    "kind": "module",
-   "requires": {},
+   "requires": {
+    "access": {
+     "iface": "@penguinharness/ema-world-room#ProjectAccess"
+    },
+    "machines": {
+     "iface": "@penguinharness/ema-world-room#ProjectMachines"
+    }
+   },
    "provides": {},
    "contributes": {
     "UseEmaPlugin.rooms": [
@@ -23,7 +127,7 @@
       "shortDescriptionZh": "在本机载入房间和外观，与已有的 EMA 相见。",
       "category": "learning-life",
       "preinstall": false,
-      "onboarding": "ema-world-room"
+      "onboarding": "room"
      }
     ],
     "HttpModule.routes": [

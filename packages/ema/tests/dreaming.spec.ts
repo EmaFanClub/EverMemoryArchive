@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import {
   PenguinServerLLMClient,
   loadOrCreateCognitiveState,
+  readCognitiveState,
   type LlmCallResponse,
 } from "../src/index.js";
 import { evaluateSceneInHindsight } from "../src/dreaming/hindsight-evaluator.js";
@@ -105,6 +106,7 @@ describe("EMA Dreaming & Parallel Background Consolidation Engine (RFC-0007)", (
 
     const state = loadOrCreateCognitiveState({
       statePath,
+      archiveDbPath: archivePath,
       agentId: "alice_agent",
       companionName: "Alice",
       protagonistName: "Bob",
@@ -247,6 +249,7 @@ describe("EMA Dreaming & Parallel Background Consolidation Engine (RFC-0007)", (
     const handle = startParallelRouteSessionConsolidator({
       dreamer,
       state,
+      appDataDir: tmpDir,
       routeSessionId: "session-route-01",
       tracePathOverride: tracePath,
       pollIntervalMs: 60_000,
@@ -260,6 +263,8 @@ describe("EMA Dreaming & Parallel Background Consolidation Engine (RFC-0007)", (
     expect(dreamRes).not.toBeNull();
     expect(dreamRes!.compactionResult?.newL0Items).toHaveLength(1);
     expect(dreamRes!.evaluatedSceneCount).toBe(1);
+    expect(readCognitiveState({statePath,archiveDbPath:archivePath})?.dreamedSceneIds).toEqual(["live_001"]);
+    expect(fs.existsSync(statePath)).toBe(false);
     // Neither a proposed arc nor an ideal reply can backfill this action-only scene.
     expect(state.memoryIndex.find(it => it.sceneId === "live_001")?.innerOSArc).toBe("");
     expect(dreamRes!.driftFailureCount).toBe(1);

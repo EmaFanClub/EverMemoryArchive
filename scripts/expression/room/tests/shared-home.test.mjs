@@ -1,19 +1,20 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {EventEmitter} from 'node:events';
-import {PassThrough} from 'node:stream';
-import {initial,step,perform,liveStage,mergeHome,residentPose,moveItem} from '../scene/entry.mjs';
-import {sofaSnapshot,personalSnapshot,lifecycleSnapshot} from '../scene/entry.mjs';
+import * as ai from '../scene/entry.mjs';
 import {personalIntent} from '../scene/personal.mjs';
 import {shelfSnapshot} from '../scene/library.mjs';
 import {editions} from '../scene/editions.mjs';
-import {readFrame,bookWriter} from '../server/resident.mjs';
+import {readFrame} from '../server/resident.mjs';
 
 const cfg=JSON.parse(readFileSync(new URL('../client/tuning.json',import.meta.url)));
+const {initial,step,perform,liveStage,mergeHome,residentPose,sofaSnapshot,personalSnapshot,lifecycleSnapshot}=ai;
 function frame(){
   return {status:'ready',activity:'resting',age:1,seq:100,auth:false,
-    habitat:{v:1,at:'sofaWindow',hand:null,revision:1,layout:0,vase:false,
+    timing:{at:1797581950,since:1797573934,next:1797581956,untilEnd:false},
+    home:{v:1,rev:9,active:null,available:[],cups:[0,0],visitor:[],
+      state:[0,0,0,0,2,0],plants:[[0,87],[5,3],[80,50],[15,31]]},
+    habitat:{v:1,at:'sofaWindow',hand:null,revision:1,layout:0,spines:editions.length,vase:false,
       bins:{table:[10,9,8],tray:[],night:[2],sofa:[]},version:null,page:null}};
 }
 function room(){
@@ -21,12 +22,12 @@ function room(){
   liveStage(s);
   const sync=()=>mergeHome(s,readFrame(f)?.value,residentPose);
   const advance=(n,x=0,z=0)=>{
-    for(let i=0;i<n;i++){step(s,{x,z},cfg,1/60);if(!(i%60))sync();}
+    for(let i=0;i<n;i++)step(s,{x,z},cfg,1/60);
   };
   assert(sync());
   return {s,f,sync,advance};
 }
-test('full interactive home: walk, call her from sofa, no heartbeat teleport',t=>{
+test('a new public position cannot teleport either person during a local rehearsal',t=>{
   globalThis.location = { hash:'#debug' }; t.after(()=>{delete globalThis.location;});
   const {s,f,sync,advance}=room();
   assert.equal(s.places.roles[1].seat,'sofa');
@@ -74,76 +75,6 @@ test('the player can sit with her; layout updates do not evict the player',()=>{
   f.habitat.bins.sofa=[f.habitat.bins.night.pop()];f.habitat.layout++;
   assert(sync());assert.deepEqual(s.p,before);
 });
-test('visitor command uses only the selected book, stale or held moves start no process',async()=>{
-  let calls=0;const packets=[];
-  function launch(cmd,args,opts){
-    calls++;
-    assert.equal(opts.shell,false);
-    const p=Object.assign(new EventEmitter(),{stdout:new PassThrough(),stdin:new PassThrough()});
-    let body='';
-    p.stdin.on('data',b=>{body+=b;}).on('end',()=>{
-      packets.push(JSON.parse(body));p.stdout.end('{"ok":true,"layout":1}\n');p.emit('close',0);
-    });
-    return p;
-  }
-  const write=bookWriter('local-test',{launch});
-  const request={book:2,source:'night',dest:'sofa',revision:1,layout:0};
-  const f=frame();
-  assert.equal((await write(request,{status:'stale'})).ok,false);
-  for(const bad of [{source:'shelf'},{revision:4},{layout:3},{book:44},{dest:'hand'}])
-    assert(!(await write({...request,...bad},f)).ok);
-  f.habitat.hand=2;assert(!(await write(request,f)).ok);f.habitat.hand=null;
-  assert.equal(calls,0);
-  const job=write({...request,extra:'discard me'},f);
-  assert.equal((await write(request,f)).reason,'busy');
-  assert.deepEqual(await job,{ok:true,layout:1});
-  assert.equal(calls,1);assert.deepEqual(packets,[request]);
-  const local=bookWriter('@actor',{launch,exchange:async msg=>{packets.push(msg);return {ok:true,layout:1}}});
-  assert.deepEqual(await local({...request,extra:'discard me'},f),{ok:true,layout:1});
-  assert.equal(calls,1);assert.deepEqual(packets,[request,request]);
-});
-
-test('visitor view: entering, calling and seeing status never publish; only one explicit move',async()=>{
-  const {s,f,advance}=room();
-  const sent=[],labels=[],listeners={};
-  const {together}=await import('../client/together.mjs');
-  const key=Symbol.for('HD0.shared.books');
-  const add=(name,callback)=>{listeners[name]=callback;};
-  const api=async (key,packet)=>{
-    if(key==='resident')return f;
-    sent.push({key,packet});
-    return {ok:true,layout:1};
-  };
-  const saved=[globalThis.document,globalThis.addEventListener,globalThis[key]];
-  try {
-    globalThis.document={hidden:false,querySelector:()=>({}),addEventListener:add};
-    globalThis.addEventListener=add;
-    const controller=together(api,t=>labels.push(t),()=>({s,ai:{mergeHome,residentPose,moveItem}}));
-    await new Promise(resolve=>setImmediate(resolve));
-    controller.tick();
-    perform(s,'come');
-    controller.info();
-    assert.deepEqual(sent,[]);
-    await globalThis[key](2,'table','sofa');
-    assert.deepEqual(sent,[]);
-    await globalThis[key](2,'night','sofa');
-    await globalThis[key](2,'night','sofa');
-    assert.deepEqual(sent,[]);
-    assert.equal(s.itemTrip?.claim.phase,'approach');
-    for(let i=0;!sent.length&&i<25;i++)advance(60);
-    await new Promise(resolve=>setImmediate(resolve));
-    assert.deepEqual(sent,[{key:'book-move',packet:{op:'place',confirm:true,
-      move:{book:2,source:'night',dest:'sofa',layout:0,revision:1}}}]);
-    assert.deepEqual(s.library.bins.night,[2]);
-    listeners.pagehide();
-    assert.equal(sent.length,1);
-  } finally {
-    for(const [i,k] of ['document','addEventListener',key].entries()){
-      if(saved[i]===undefined)delete globalThis[k];else globalThis[k]=saved[i];
-    }
-  }
-});
-
 test('a screen-only reader has a pose, not a volume, page controls or a bookmark',t=>{
   globalThis.location = { hash:'#debug' }; t.after(()=>{delete globalThis.location;});
   for (const at of ['desk','sofaWindow','sofaInner','bed']) {

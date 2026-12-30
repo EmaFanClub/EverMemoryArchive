@@ -8,7 +8,7 @@ export {pulseObjects,pulsePhases,readPulse} from "../../../../packages/ema/src/w
 
 export function residentDevice(s){
   const h=s?.house,d=h?.dwelling?.device;
-  if(!d||h.local||s.rehearsal||s.now-(h.deviceAt??h.receivedAt)>=32||s.now<h.receivedAt)return;
+  if(!d||h.local||s.rehearsal||s.now<h.receivedAt)return;
   const now=liveNow(s)*1000;
   if(now>=d.begin&&now<d.until)return d;
 }
@@ -22,7 +22,7 @@ export function homeTitle(w){
 // An expired activity does not imply that its owner has woken up.
 export function residentJob(s) {
   const h = s.house;
-  if (!h?.dwelling || h.local || s.rehearsal || s.now - h.receivedAt > 32) return;
+  if (!h?.dwelling || h.local || s.rehearsal) return;
   const job = h.dwelling.active;
   if (job && liveNow(s) > job[2] + 1) return;
   return job;

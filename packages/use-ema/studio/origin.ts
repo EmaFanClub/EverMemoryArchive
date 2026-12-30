@@ -8,8 +8,6 @@ import {
   facets,
   descriptions,
   validTaste,
-  affinity,
-  shortlist,
   type Facet,
   type Taste,
   type OriginState,
@@ -42,63 +40,7 @@ const sketch = `<svg aria-hidden="true" class="origin-art" viewBox="0 0 440 126"
 <g stroke="#cfa797" stroke-linecap="round"><path d="M133 68q26-4 46 6M130 74q24-4 48 6M127 80q23-4 49 5M125 86q20-4 30 0M210 74q26-12 45-8M210 80q26-12 48-8M212 85q26-11 49-8M214 90q14-6 29-6"/></g>
 <path d="M242 60l16 53-6-3-3 6-14-55" fill="#b55256"/>
 </svg>`;
-const samples = ["搞笑段子合集", "短篇小说 · 末班车", "音乐现场 · 木吉他独奏", "星图上的夏天"].map(
-  (title) => ({ title }),
-);
-const experiments = ["独处", "口味不同", "隔了几天"];
-function vignette(t: Taste, scene: number) {
-  const has = (f: Facet) => t.facets.includes(f);
-  if (scene === 0) {
-    if (has("story") && has("sound"))
-      return [
-        "一个人的下午",
-        "原本想放首歌陪着看书，唱到第二遍副歌，才发现同一行字已经看了四遍。",
-        "算啦。把书扣在膝盖上，先把这首听完。",
-      ];
-    if (has("story"))
-      return [
-        "快翻到结尾了",
-        "只剩十几页。去洗了杯子，又回来把上一页重读了一遍。",
-        "有点舍不得和故事里的那几个人道别。",
-      ];
-    if (has("sound"))
-      return ["再放一遍", "一首歌听完，悄悄把进度条又往前拖了八秒。", "原来是那一下很轻的换气。"];
-    return [
-      "空出来的一刻钟",
-      has("home") ? "又翻到了上次停下来的地方。" : "没有安排什么特别的事。",
-      has("wander") ? "角落里一个陌生的名字勾起了好奇。" : "今天也可以什么都不分享。",
-    ];
-  }
-  if (scene === 1)
-    return has("sound")
-      ? [
-          "你说「这首一般」",
-          "「那我戴耳机。还有一小段我想再听一遍。」",
-          has("home")
-            ? "没有劝你再听一遍，也没有把那首歌从自己的收藏里拿掉。"
-            : "那一小段间奏，自己还是喜欢。",
-        ]
-      : [
-          "你不太喜欢",
-          "「好呀，那就先放一边。」",
-          has("story") ? "书签还留在那里，等下次独处时再读。" : "不同的口味也不妨碍一起待着。",
-        ];
-  return has("wander")
-    ? [
-        "从一件小事走远",
-        has("sound") ? "又想起了那段有点像雨声的前奏。" : "又碰到一个熟悉的名字。",
-        has("sound")
-          ? "想找找录音时究竟用了什么乐器。"
-          : has("story")
-            ? "想看看那位译者还译过哪些书。"
-            : "这次想追着这个名字往下找一找。",
-      ]
-    : [
-        "还是原来的那一页",
-        has("home") ? "没有急着找新东西。" : "今天没有特别想追下去的线索。",
-        has("story") ? "有句话，重读时才明白。" : "喜欢的东西，慢一点也好。",
-      ];
-}
+
 let controller: AbortController | undefined;
 const drafts = new Map<string, { rev: number; taste: Taste }>();
 const root = () => document.getElementById("ema-origin-panel");
@@ -148,21 +90,18 @@ export async function loadOrigin() {
  <div class="ot-edit"><div class="ot-title"><h3>角色底色</h3><button type="button" data-preset>书页与耳机</button></div>
  <p>选一选独处时的样子。修订设定不会改写过去，聊天也不会改写这里。</p>
  <div class="ot-facets">${facets.map((key) => `<label><input type="checkbox" value="${key}"><span><b>${names[key]}</b><small>${descriptions[key]}</small></span></label>`).join("")}</div>
- <label class="ot-pass"><input type="checkbox" id="ot-pass">闲逛时略过搞笑段子，保留自然的幽默</label>
+ <label class="ot-pass"><input type="checkbox" id="ot-pass">不主动找搞笑段子，保留自然的幽默</label>
  <details class="ot-terms"><summary>补充个人口味</summary>
  <label>多留意<input placeholder="例如：悬疑小说、室内乐" maxlength="108" id="ot-seek"></label>
- <label>略过<input placeholder="例如：整蛊合集" maxlength="108" id="ot-skip"></label>
- <small>用顿号分隔，各最多 6 个短词。只按公开标题、标签和摘要匹配。</small></details>
+ <label>通常略过<input placeholder="例如：整蛊合集" maxlength="108" id="ot-skip"></label>
+ <small>用顿号分隔，每栏最多 6 个短词。</small></details>
  </div>
- <div class="ot-try"><section class="ot-page">
- <div class="ot-title"><small>情境试演 · 虚构</small><span id="ot-number"></span></div>
+ <section class="ot-page">
+ <h3>设定预览</h3>
  ${sketch}
- <div id="ot-scene" aria-live="polite"></div>
- <div class="ot-tabs">${experiments.map((s, i) => `<button type="button" data-scene="${i}">${s}</button>`).join("")}</div>
- </section>
- <section class="ot-shelf"><h3>如果刚好刷到这些</h3><p>模拟筛选 · 虚构标题，不写入足迹。</p>
- <ul id="ot-results"></ul><small>按标题、标签和摘要挑选，不屏蔽朋友发来的消息。</small></section>
- </div></div>
+ <div id="ot-preview" aria-live="polite"></div>
+ <small>你可以为「${esc(name)}」填写想多留意或通常略过的主题。</small>
+ </section></div>
  <footer class="ot-foot"><div><b id="ot-draft"></b><small>保留原有记忆和关系，不发送消息。</small></div>
  <div><button type="button" data-reset>还原</button><button type="button" data-apply class="ot-primary">核对并应用</button></div></footer>
  <p role="status" id="ot-note"></p>
@@ -184,7 +123,7 @@ export async function loadOrigin() {
  <dialog aria-labelledby="ot-question"><h3 id="ot-question">应用到「${esc(name)}」？</h3>
  <small>当前 · ${bound ? "第 " + doc.revision + " 版" : "原角色"}</small><p>${bound ? esc(describe(bound).join("")) : "没有出场补充。"}</p>
  <small>确认后</small><p id="ot-next"></p>
- <small>下次对话和空闲选材时使用。不是已经发生的经历；可在最近 8 版中恢复。</small>
+ <small>设定不改写过去的经历。最近 8 版可恢复。</small>
  <div><button type="button" data-cancel>再想想</button><button type="button" class="ot-primary" data-confirm>确认应用</button></div></dialog>`;
     const get = <E extends HTMLElement = HTMLElement>(q: string) => panel.querySelector<E>(q)!;
     const boxes = Array.from(panel.querySelectorAll<HTMLInputElement>(".ot-facets input"));
@@ -204,7 +143,6 @@ export async function loadOrigin() {
       seek: words(seek.value),
       skip: words(skip.value),
     });
-    let tab = 0;
     function preview() {
       const t = read(),
         empty = JSON.stringify(t) === JSON.stringify(blank());
@@ -226,22 +164,11 @@ export async function loadOrigin() {
         if (changed) drafts.set(id, { rev: doc.revision, taste: t });
         else drafts.delete(id);
       }
-      const [title, first, second] = vignette(t, tab);
-      get("#ot-scene").innerHTML = valid
-        ? `<h3>${title}</h3><p>${first}</p><p>${second}</p>`
-        : "<h3>从一个偏好开始</h3><p>试试「书页与耳机」，或自己选择一项。</p>";
-      get("#ot-number").textContent = "0" + (tab + 1) + " / 03";
-      panel
-        .querySelectorAll<HTMLElement>("[data-scene]")
-        .forEach((b) => b.setAttribute("aria-pressed", String(Number(b.dataset.scene) === tab)));
-      const choices = shortlist(samples, t);
-      get("#ot-results").innerHTML = [...choices, ...samples.filter((c) => !choices.includes(c))]
-        .map((c) => {
-          const n = choices.indexOf(c);
-          const status = affinity(c, t);
-          return `<li data-kind="${status}"><span>${c.title}</span><b>${status === "pass" ? "略过" : n < 0 ? "未选" : n + 1 + " · " + (status === "draw" ? "偏爱" : "探索")}</b></li>`;
-        })
-        .join("");
+      get("#ot-preview").textContent = valid
+        ? describe(t).join("\n")
+        : empty
+          ? "选择一项，或补充个人口味。"
+          : "请先检查口味短词。";
     }
     function set(t: Taste) {
       for (const b of boxes) b.checked = t.facets.includes(b.value as Facet);
@@ -270,13 +197,6 @@ export async function loadOrigin() {
     panel
       .querySelectorAll<HTMLElement>("[data-edition]")
       .forEach((el) => (el.onclick = () => review(doc.editions[Number(el.dataset.edition)].taste)));
-    panel.querySelectorAll<HTMLElement>("[data-scene]").forEach(
-      (el) =>
-        (el.onclick = () => {
-          tab = Number(el.dataset.scene);
-          preview();
-        }),
-    );
     panel.querySelectorAll("input").forEach((el) => (el.oninput = preview));
     confirm.onclick = async () => {
       if (!current() || !dialog.open || confirm.disabled) return;
@@ -296,9 +216,7 @@ export async function loadOrigin() {
         drafts.delete(id);
         dialog.close();
         draw(panel, next);
-        get("#ot-note").textContent = pending
-          ? "已应用，下次自然对话或闲逛时使用。"
-          : "已停用出场补充。";
+        get("#ot-note").textContent = pending ? "已应用出场补充。" : "已停用出场补充。";
         finishEdit(editor, true);
       } catch {
         if (current()) {

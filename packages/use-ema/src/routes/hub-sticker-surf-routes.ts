@@ -1,5 +1,3 @@
-import {activeTaste} from "../services/origin-store.js";
-import {affinity} from "../origin-taste.js";
 /**
  * @penguinharness/use-ema - Hosted Hub Sticker Vault & Multi-Source Surf Routes
  *
@@ -12,6 +10,7 @@ import {affinity} from "../origin-taste.js";
 import path from "node:path";
 import {
   browseSurfFeed,
+  type DiscoveryShelf,
   readDiscoveryShelf,
   publicReactions,
   EmaStickerStore,
@@ -20,9 +19,9 @@ import {
   type SimpleEmaRouter,
   type SurfFeedSource,
 } from "@prism-shadow/EverMemoryArchive";
-import { assertSafeId, listPersonas } from "../module.js";
-import { readOfferedPage, recalledPages } from "../services/reading.js";
-import type { CompanionRuntime } from "../services/companion-runtime.js";
+import { assertSafeId } from "../shared.js";
+import { listPersonaIds } from "../services/persona-store.js";
+import { ReadingDesk } from "../services/reading.js";
 
 function jsonRes(body: Record<string, unknown>, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -35,7 +34,7 @@ function resolvePersonaId(
   rawPid: string | undefined,
   cfg: EmaGlobalConfig,
 ): { ok: true; personaId: string } | { ok: false; response: Response } {
-  const validIds = new Set(listPersonas(cfg.personasDir).map((p) => p.id));
+  const validIds = new Set(listPersonaIds(cfg.personasDir));
   const candidate =
     rawPid?.trim() ||
     cfg.world.qqbot?.defaultPersona?.trim() ||
@@ -57,8 +56,10 @@ function resolvePersonaId(
 
 export function registerHubStickerAndSurfRoutes(
   host: { router: SimpleEmaRouter },
-  companion: CompanionRuntime,
-): { dispose: () => void } {
+  companion: { loadLatestConfig(): EmaGlobalConfig },
+  shelf?: DiscoveryShelf,
+) {
+  const reading = new ReadingDesk(() => companion.loadLatestConfig(), shelf);
   const stores = new Map<string, { personaDir: string; store: EmaStickerStore }>();
 
   const getStore = (personaId: string, cfg: EmaGlobalConfig): EmaStickerStore => {
@@ -107,23 +108,14 @@ export function registerHubStickerAndSurfRoutes(
       const resolved = resolvePersonaId(id, cfg);
       if (!resolved.ok) return resolved.response;
       const pin = cfg.activities?.personas[resolved.personaId];
-      if (!pin?.publicShelf) return jsonRes({ error: "Shelf disabled." }, 404);
+      if (!pin?.publicShelf || !pin.scope?.trim()) return jsonRes({ error: "Shelf disabled." }, 404);
+      if ([...ctx.query.keys()].some(key => !["persona", "q", "offset"].includes(key)))
+        return jsonRes({ error: "Unavailable." }, 404);
       const q = (ctx.query.get("q") || "").slice(0, 64).toLowerCase();
-      const dir = path.join(cfg.personasDir, resolved.personaId);
-      const taste = activeTaste(dir);
-      const shelf = readDiscoveryShelf(dir, pin).filter(card=>!taste||affinity(card,taste)!=="pass");
-      if (ctx.query.has("recent")) {
-        const recent = recalledPages(dir, pin, ctx.query.get("recent") ?? "", shelf);
-        if (!recent) return jsonRes({ error: "This lookup is no longer available." }, 404);
-        return jsonRes({ ok: true, externalData: true, excerptOnly: true, items: recent }, 200);
-      }
-      if (ctx.query.has("page")) {
-        const item = readOfferedPage(dir, pin, ctx.query.get("page") ?? "", shelf);
-        if (!item) return jsonRes({ error: "This reading is no longer available." }, 404);
-        return jsonRes({ ok: true, externalData: true, excerptOnly: true, item }, 200);
-      }
-      const items = shelf.filter(x => !q || (x.source + " " + x.title + " " + x.excerpt).toLowerCase().includes(q));
-      return { ok: true, externalData: true, count: items.length, items: items.slice(0, 24) };
+      const offset = Math.max(0, Math.floor(Number(ctx.query.get("offset")) || 0));
+      const items = readDiscoveryShelf(path.join(cfg.personasDir, resolved.personaId), pin)
+        .filter(c => !q || (c.source + " " + c.title + " " + c.excerpt).toLowerCase().includes(q));
+      return jsonRes({ ok: true, externalData: true, count: items.length, items: items.slice(offset, offset + 24) });
     },
     "Browse cached public headlines, not user messages or personal memories",
   );
@@ -321,7 +313,17 @@ export function registerHubStickerAndSurfRoutes(
   );
 
   return {
+    releaseActor: (persona: string, instance: string) => reading.releaseActor(persona, instance),
+    // This capability is only on the private World channel, never on the public router.
+    async ownerRequest(req: Request) {
+      if (req.method !== "POST" || new URL(req.url).pathname !== "/world/personal/discoveries")
+        return jsonRes({ error: "Not found." }, 404);
+      const body = await req.json().catch(() => null);
+      const result = body && typeof body === "object" && reading.request(body);
+      return result ? jsonRes(result) : jsonRes({ error: "Reading unavailable." }, 404);
+    },
     dispose: () => {
+      reading.dispose();
       for (const entry of stores.values()) {
         try {
           entry.store.close();

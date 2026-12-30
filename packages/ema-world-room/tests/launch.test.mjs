@@ -9,6 +9,7 @@ import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
+import { Hono } from "hono";
 import { spawnSync } from "node:child_process";
 import { buildHost } from "../tools/build-host.mjs";
 import { encode } from "../workbenches/room/ui/packages.mjs";
@@ -57,7 +58,7 @@ const hash=b=>createHash("sha256").update(b).digest("hex");
 const origin="http://localhost:55000";
 const headers={"x-ema-project":"sample","sec-fetch-site":"same-origin",origin,"x-ema-room":"1","content-length":"0"};
 
-async function room(t,actor) {
+async function room(t,actor,auth) {
   const dir=mkdtempSync(join(realpathSync(tmpdir()),"ema-cold-"));
   const env={...process.env};
   const home=join(dir,"EMA","HD0-Visit","slot");
@@ -76,9 +77,16 @@ async function room(t,actor) {
     assert.equal(reality,undefined);
     assert.ok(actor && actor===bound);
   }},id=>id===descriptor.actor?actor:undefined);
+  if(auth){
+    plugin.machines=auth.machines;
+    plugin.access=auth.access;
+  }
   plugin.setup();
   const release=plugin.host(owner.start);
-  const app=plugin.routes;
+  const app=auth ? new Hono().use(async(c,next)=>{
+    c.set("user",auth.user); c.set("sessionVia",auth.via);
+    await next();
+  }).route("/",plugin.routes) : plugin.routes;
   const call=(action="open",extra={})=>app.request(origin+"/"+action,{method:"POST",headers:{...headers,...extra}});
   t.after(async()=>{
     if(trap.listening) await new Promise(r=>trap.close(r));
@@ -105,6 +113,65 @@ async function room(t,actor) {
   process.env.NODE_OPTIONS="--no-warnings";
   return {call,pair,save,starts,entry,port,endpoint,owner,release,offline:()=>new Promise(r=>trap.close(r))};
 }
+
+test("a Studio visit rechecks project access, actor and the exact managed machine before opening",async t=>{
+  let member=true, checks=0;
+  const peer={machineId:"remote",alias:"sample-host",api:{}};
+  const auth={
+    user:{userId:"owner",isAdmin:true},via:"desktop",
+    access:{find:(user,project)=>member && user==="owner" && project==="sample"?{role:"owner"}:null},
+    machines:{list:project=>project==="sample"?[{...peer,local:false,installed:{version:"1",at:""}}]:[],projectApis:async project=>{
+      checks++;
+      assert.equal(project,"sample");
+      return [peer,{machineId:"same_actor",alias:"other-host",api:{}}];
+    }},
+  };
+  const h=await room(t,undefined,auth);
+  await h.offline();
+  const source=()=>h.call("status",{"x-ema-room":"2"});
+  const target={"x-ema-room":"2","x-ema-actor":"example","x-ema-machine":"remote"};
+  const reject=async (headers,stage)=>{
+    const result=await h.call("open",headers);
+    assert.equal(result.ok,false);
+    const data=await result.json();
+    assert.equal(data.stage,stage);
+    assert.doesNotMatch(JSON.stringify(data),/sample-host|other-host|\.workbench/);
+    assert.equal(h.starts(),0);
+  };
+  auth.user.isAdmin=false;
+  await reject(target,"access");
+  auth.user.isAdmin=true;auth.via="remote";
+  await reject(target,"access");
+  auth.via="desktop";member=false;
+  await reject(target,"access");
+  assert.equal((await source()).status,403);
+  member=true;
+  assert.deepEqual(await (await source()).json(),{machineId:"remote"});
+  await reject({...target,"x-ema-actor":"other"},"pairing");
+  await reject({"x-ema-room":"2","x-ema-actor":"example"},"pairing");
+  assert.equal(checks,0);
+  await reject({...target,"x-ema-machine":"same_actor"},"pairing");
+  peer.api=null;
+  await reject(target,"machine");
+  peer.api={};
+  assert.equal((await h.call("status",target)).status,200);
+  assert.equal(h.starts(),0);
+  peer.alias="other-host";
+  assert.deepEqual(await (await source()).json(),{machineId:null});
+  await reject(target,"pairing");
+  peer.alias="sample-host";
+  assert.equal((await h.call("open",target)).status,200);
+  assert.equal(h.starts(),1);
+  h.release();
+  for (const action of ["status","open"]) {
+    const unavailable=await h.call(action,target);
+    assert.equal(unavailable.status,503);
+    assert.equal((await unavailable.json()).stage,"service");
+  }
+  assert.equal((await h.call("status")).status,200);
+  assert.equal((await (await h.call()).json()).stage,"startup");
+  assert.equal(h.starts(),1);
+});
 
 test("Penguin opens a paired cold room without a system runtime, exactly once",async t=>{
   const home=await room(t);
@@ -191,7 +258,11 @@ test("a child cannot acknowledge another port or poison the next open",async t=>
 });
 
 test("a replacement @actor launcher opens the paired room without a remote shelf or SSH",async t=>{
-  const h=await room(t,{});
+  const h=await room(t,{},{
+    user:{userId:"owner",isAdmin:true},via:"desktop",
+    access:{find:()=>({role:"owner"})},
+    machines:{projectApis:()=>assert.fail("a local actor must not look up a remote machine")},
+  });
   const folder=dirname(h.endpoint);
   const entry=await buildHost(join(folder,"room-code","replacement"));
   const installed=join(folder,"installed");
@@ -212,30 +283,34 @@ test("a replacement @actor launcher opens the paired room without a remote shelf
     writeFileSync(join(installed,file),bytes);
     h.pair[key]=hash(bytes);
   }
+  const assets=join(folder,"sample-assets");
+  mkdirSync(assets);
+  Object.assign(h.pair.launcher,{host:"@actor",assets,features:["notice-visit","world-actions","world-attention","share-life"]});
   h.save();
   const pair=() => JSON.parse(readFileSync(h.endpoint+".workbench"));
-  const update=(actor)=>spawnSync(process.execPath,[
+  const update=(launcher,...args)=>spawnSync(process.execPath,[
     fileURLToPath(new URL("../tools/pair.mjs",import.meta.url)),
-    "--project","sample","--visit","slot","--actor",actor,"--update-launcher",
-    "--launcher",entry,"--host","@actor","--features","notice-visit,world-actions,world-attention,share-life",
+    "--project","sample","--actor","example","--update-launcher","--launcher",launcher,...args,
   ],{encoding:"utf8",timeout:15000,windowsHide:true});
-  assert.equal(update("unbound").status,1);
+  assert.equal(update(entry,"--host","other-host").status,1);
+  assert.equal(update(entry,"--features","affection").status,1);
   assert.deepEqual(pair(),h.pair);
-  const updated=update("example");
+  const updated=update(entry);
   assert.equal(updated.status,0,updated.stderr);
   const after=pair();
-  assert.deepEqual({...after,launcher:h.pair.launcher},h.pair);
-  assert.equal(after.launcher.path,entry);
-  assert.equal(after.launcher.hash,hash(readFileSync(entry)));
-  assert.equal(after.launcher.host,"@actor");
+  assert.deepEqual(after,{...h.pair,launcher:{...h.pair.launcher,path:entry,hash:hash(readFileSync(entry))}});
   assert.equal(existsSync(h.endpoint+".library"),false);
   await h.offline();
-  const opened=await h.call();
+  const local={"x-ema-room":"2","x-ema-actor":"example"};
+  assert.equal((await h.call("open",{...local,"x-ema-machine":"remote"})).status,409);
+  const opened=await h.call("open",local);
   assert.equal(opened.status,200);
   assert.equal(new URL((await opened.json()).url).port,String(h.port));
   await h.owner.dispose();
+  assert.equal(update(h.entry,"--visit","slot","--host","@actor").status,0);
+  assert.deepEqual(pair(),h.pair);
   writeFileSync(join(installed,"world.ema-room"),"changed");
-  assert.equal(update("example").status,1);
-  assert.deepEqual(pair(),after);
+  assert.equal(update(entry).status,1);
+  assert.deepEqual(pair(),h.pair);
   assert.equal(h.starts(),0);
 });

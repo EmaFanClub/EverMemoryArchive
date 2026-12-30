@@ -55,11 +55,12 @@ World & Runtime Commands:
   ema world post <path> [jsonBody] [--channel <id>] [--message <text>] [--voice <text>] [--emotion <auto|happy|calm|sad|surprised|angry>] [--image|--audio|--video|--file <path>] [--reply-to-msg-id <id>] [--via <phone|computer>] [--message-id <id>] [--proactive] [--config <path>] [--url <url>]
     Dispatch an action or post text, local media (<= 5 MiB), or native TTS voice to an EMA Router endpoint
 
-  ema world defer --channel <id> [--seconds <n>] [--reason <text>] [--cancel] [--list] [--url <url>]
-    Schedule (or cancel/list) a non-blocking, interruptible patience timer for a channel
+  ema world defer (--list | --channel <id> [--world <name>] [--seconds <n>] [--reason <text>] [--cancel]) [--url <url>]
+    Schedule or cancel one channel timer. Without --world, use the channel prefix or "world".
 
-  ema schedule [set|ls|cancel] (--in <dur> | --at <time>) --note "<text>" [--kind thought|commitment|self_activity]
-    Companion-owned Self-Schedule for intentional future wakeups & commitments
+  ema schedule ls [--all] [--persona <id>]
+  ema schedule cancel <id> [--persona <id>]
+    List or cancel existing schedules. These records no longer trigger wakeups.
 
   ema memo [add|ls|done|reopen|archive|update|rm] [options]
     Manage scoped personal todos, memos, and bookmarks via the hosted EMA Hub

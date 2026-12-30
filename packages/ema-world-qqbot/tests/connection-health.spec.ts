@@ -253,6 +253,11 @@ describe("Track 5: Connection Self-Healing & Health Alerting", () => {
     };
     const passive = createQQBotWorld({ store, config });
     expect(passive.setupStatus()).toEqual({ configured: true, connection: "disabled" });
+    const mounted = createWorld({
+      config: { world: { qqbot: config, bindings: { qqbot: "current" } } } as EmaGlobalConfig,
+      dbPath: ":memory:", store, dispatchToCompanion: async () => null,
+    });
+    expect(mounted.setupStatus?.()?.defaultBinding?.personaId).toBe("current");
     const webhook = createQQBotWorld({
       store,
       config: { ...config, transport: "webhook", defaultPersona: undefined },
@@ -418,7 +423,7 @@ describe("Track 5: Connection Self-Healing & Health Alerting", () => {
     }
   });
 
-  it("detects 40034105 / GROUP_MSG_REJECT proactive group permission denials, injects one-time passive hint, and auto-clears on GROUP_MSG_RECEIVE", async () => {
+  it("reports 40034105 / GROUP_MSG_REJECT to the operator without coaching passive replies, and clears on GROUP_MSG_RECEIVE", async () => {
     const store = SqliteWorldStore.open(":memory:", "qqbot");
     let failWith40034105 = true;
     const fakeFetch: typeof fetch = async (input) => {
@@ -488,7 +493,11 @@ describe("Track 5: Connection Self-Healing & Health Alerting", () => {
           author: { member_openid: "U1" },
         },
       });
-      expect(String(firstIn?.metadata?.permissionHint || "")).toContain("40034105");
+      expect(firstIn?.content).toBe("鱼鱼在吗");
+      expect(firstIn?.metadata?.permissionHint).toBeUndefined();
+      expect((world.getStatus() as any).proactiveGroupPermissions).toMatchObject([
+        { channelId: "qqbot:group:GROUP_A", status: "denied", code: "40034105", guidance: expect.any(String) },
+      ]);
 
       const secondIn = await world.handleInboundEvent({
         eventType: "GROUP_AT_MESSAGE_CREATE",

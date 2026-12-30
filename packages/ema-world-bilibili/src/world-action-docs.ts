@@ -99,44 +99,6 @@ export const BILIBILI_ACTION_DOCS: ReadonlyArray<EmaActionDoc> = [
     example: { mid: "1001", message: "私信已收到，感谢您的反馈！" },
   },
   {
-    name: "danmaku.thank_gift",
-    description: "Broadcasts a thank-you message for gift donation in a live room",
-    parameters: {
-      roomId: { type: "string", required: true, description: "Live room ID" },
-      uname: { type: "string", required: true, description: "Gifter user name" },
-      giftName: { type: "string", required: true, description: "Gift name" },
-      num: { type: "number", required: false, description: "Number of gifts" },
-    },
-    rateLimit: "30/minute",
-    example: { roomId: "123456", uname: "Sakana", giftName: "辣条", num: 10 },
-  },
-  {
-    name: "danmaku.thank_superchat",
-    description: "Broadcasts a thank-you message for SuperChat in a live room",
-    parameters: {
-      roomId: { type: "string", required: true, description: "Live room ID" },
-      uname: { type: "string", required: true, description: "SuperChat sender user name" },
-      price: { type: "number", required: true, description: "SuperChat donation amount in RMB" },
-    },
-    rateLimit: "30/minute",
-    example: { roomId: "123456", uname: "Sakana", price: 50 },
-  },
-  {
-    name: "danmaku.thank_guard",
-    description: "Broadcasts a thank-you message for Guard or Captain membership",
-    parameters: {
-      roomId: { type: "string", required: true, description: "Live room ID" },
-      uname: { type: "string", required: true, description: "Buyer user name" },
-      guardLevel: {
-        type: "number",
-        required: true,
-        description: "Guard level (1: Governor, 2: Admiral, 3: Captain)",
-      },
-    },
-    rateLimit: "30/minute",
-    example: { roomId: "123456", uname: "Sakana", guardLevel: 3 },
-  },
-  {
     name: "browse",
     description:
       "Browses Bilibili home feed or keyword search via real Playwright browser profile and indexes items into RFC-0002 feed channel",

@@ -1,16 +1,20 @@
 // This is the wire allowlist, shared at both ends of the room connection.
 // It is not a grant or a source of actions.
 
-export const faults = ['setup','stream','format','auth','quota','rate','upstream','request','timeout','connection','usage','action','transport','budget_limit'];
-export const transient = ["timeout","connection","transport","upstream","stream","budget_limit"];
+export const transportFaults = ["timeout","connection","transport","upstream","stream"];
+export const turnFaults = [...transportFaults,'setup','format','auth','quota','rate','request','usage','action'];
+export const faults = [...turnFaults,'budget_limit'];
+const visibleFaults = [...transportFaults,"budget_limit"];
 export const pulseObjects=["tea","dishes","lamp","curtain","rack","cooler","plant.living","plant.shelf","plant.desk","plant.balcony"];
+// The wire and journal must fit one complete observation, including refills.
+export const pulseFields=16, pulseSteps=15;
 export const pulsePhases=["batch","busy","routine","cooldown","thinking","failed","judged","expired","limited"];
 const object=(x:unknown):x is Record<string,unknown>=>!!x&&typeof x==="object"&&!Array.isArray(x);
 const inList=(keys:string[],v:unknown):v is string=>typeof v==="string"&&keys.includes(v);
 export function readPulse(p:unknown){
-  if(!object(p)||!inList(pulsePhases,p.phase)||!range(p.count,60)||
-    !Array.isArray(p.objects)||p.objects.length>4||!p.objects.every(k=>pulseObjects.includes(k)))return;
-  return {phase:p.phase,count:p.count,objects:[...p.objects]};
+  if(!object(p)||!inList(pulsePhases,p.phase)||!range(p.count,pulseFields*pulseSteps)||
+    !Array.isArray(p.objects)||p.objects.length>pulseObjects.length||!p.objects.every(k=>pulseObjects.includes(k)))return;
+  return {phase:p.phase,count:p.count,objects:[...new Set(p.objects)]};
 }
 const range=(n:unknown,max:number):n is number=>typeof n==="number"&&Number.isSafeInteger(n)&&n>=0&&n<=max;
 const epoch=(x:unknown)=>range(x,4102444800)&&x>946684800;
@@ -73,25 +77,99 @@ export const placeLabel = Object.freeze({
   shelf:"书架前", table:"茶几旁", night:"床头柜旁",
 });
 const integer=(n:unknown,lo:number,hi:number):n is number=>range(n,hi)&&n>=lo;
+export const bookCapacity:Readonly<Record<string,number>>=Object.freeze({table:11,night:1,tray:3,sofa:1});
 export function readHabitat(h:unknown,limit=11){
-  const id=(n:unknown)=>integer(n,0,limit-1);
   if(!object(h) || h.v!==1 || !object(h.bins) || typeof h.at!=="string" || !Object.hasOwn(placeLabel,h.at) ||
     !integer(h.revision,0,Number.MAX_SAFE_INTEGER) || typeof h.vase!=="boolean")return null;
-  const {at,revision,hand,version,page,vase}=h;
+  const {at,revision,hand,version,page,vase,spines,layout}=h;
+  if(spines!==undefined && !range(spines,11))return null;
+  if(layout!==undefined && !range(layout,Number.MAX_SAFE_INTEGER))return null;
+  // New frames describe the bound shelf, even in a renderer without books.
+  // Older displays can still read their compiled slots but not grant a move.
+  const id=(n:unknown)=>integer(n,0,(spines??limit)-1);
   if(hand===null ? page!==null||version!==null :
     !id(hand)||!integer(version,0,0xffffffff)||!integer(page,1,64))return null;
   const bins:Record<string,number[]>={},seen=new Set([hand]);
-  for(const [name,n] of [["table",11],["night",1],["tray",3]] as const){
+  for(const [name,n] of Object.entries(bookCapacity)){
+    if(name==="sofa" && layout===undefined)continue;
     const pile=h.bins?.[name];
     if(!Array.isArray(pile)||pile.length>n)return null;
     for(const i of pile){if(!id(i)||seen.has(i))return null;seen.add(i);}
     bins[name]=[...pile];
   }
-  if(h.layout!==undefined){
-    const row=h.bins.sofa;
-    if(!integer(h.layout,0,Number.MAX_SAFE_INTEGER)||!Array.isArray(row)||row.length>1||
-      row.some(i=>!id(i)||seen.has(i)))return null;
-    bins.sofa=[...row];
+  return {v:1,at,revision,hand,version,page,vase,bins,...(layout===undefined?{}:{layout}),
+    ...(spines===undefined?{}:{spines})};
+}
+
+// The page checks the last visible arrangement before taking a link. World
+// checks the same rule against its own live habitat and actual catalogue.
+type Shelf=Pick<NonNullable<ReturnType<typeof readHabitat>>,"hand"|"bins"|"vase"|"layout"|"revision"|"spines">;
+export const bookStack=Object.freeze([5,4,3]), highBooks=Object.freeze([6,7]);
+export function bookLocation(h:Shelf,id:number) {
+  if(h.hand===id)return "hand";
+  return Object.keys(h.bins).find(zone=>h.bins[zone].includes(id))??"shelf";
+}
+export function bookBlock(h:Shelf,id:number,zone:string) {
+  if(Object.hasOwn(bookCapacity,zone) && h.bins[zone].at(-1)!==id)return "上面还有书";
+  if(zone!=="shelf")return;
+  if(highBooks.includes(id))return "高层，先降到取书托";
+  if(bookStack.includes(id)){
+    if(!h.vase)return "先移开花瓶";
+    if(bookStack.slice(bookStack.indexOf(id)+1).some(j=>bookLocation(h,j)==="shelf"))return "先取上面那本";
   }
-  return {v:1,at,revision,hand,version,page,vase,bins,...(h.layout===undefined?{}:{layout:h.layout})};
+  return;
+}
+export function bookConflict(h:Shelf|undefined,move:unknown,limit=h?.spines){
+  if(!h || !range(limit,11))return "stale";
+  if(!object(move))return "invalid";
+  const {book,source,dest,revision,layout}=move;
+  if(!range(revision,Number.MAX_SAFE_INTEGER) || !range(layout,Number.MAX_SAFE_INTEGER-1) ||
+     revision!==h.revision || layout!==h.layout)return "stale";
+  if(!range(book,limit-1) || typeof source!=="string" || typeof dest!=="string")return "invalid";
+  if(h.hand===book || source!==bookLocation(h,book) || source===dest)return "moved";
+  if(Object.hasOwn(bookCapacity,dest)){
+    if(h.bins[dest].length>=bookCapacity[dest])return "full";
+  }else if(dest!=="shelf" || book>2)return "surface";
+  if(bookBlock(h,book,source) && !(source==="shelf" && highBooks.includes(book) && dest==="tray"))return "covered";
+  return;
+}
+
+// Public caption syntax only. The actor also checks its private context
+// before publishing; no private fields travel to the Room for comparison.
+export function hd0Remark(raw:unknown):raw is string {
+  return typeof raw==="string" && !!raw.trim() && Array.from(raw).length<=108 &&
+    !/[\p{C}<>{}\[\]/*@]|https?:|www\.|\d{6}/iu.test(raw);
+}
+
+// The owner and the Room both apply this allowlist. A visible pose alone
+// never supplies a live household or the size of its bound shelf.
+export function readRoomFrame(x:unknown,monitor:boolean,houseIds:string[],sharedIds:string[]){
+  if(!object(x))return null;
+  const {seq,age,status,auth,activity}=x;
+  if(!range(seq,Number.MAX_SAFE_INTEGER)||!range(age,Number.MAX_SAFE_INTEGER)||
+    !inList(["ready","deciding","deferred","blocked"],status)||typeof auth!=="boolean")return null;
+  const ready=status==="ready", frame={seq,age,status,auth};
+  if(!ready && monitor!==true)return frame;
+  const t=object(x.timing)?x.timing:undefined, fault=t?.fault;
+  const time=(v:unknown)=>integer(v,946684800,4102444799);
+  const timing=monitor===true && t && time(t.at) && time(t.since) && time(t.next) && t.since<=t.at ?
+    {at:t.at,since:t.since,next:t.next,untilEnd:t.untilEnd===true,
+      ...(["deferred","blocked"].includes(status)&&inList(faults,fault)?{fault}:{})}:undefined;
+  const view=timing?{...frame,timing}:frame;
+  if(!ready && x.habitat===undefined)return view;
+  if(!inList(["reading","browsing","resting"],activity)||ready&&auth)return null;
+  if(x.habitat===undefined)return {...view,activity};
+  const habitat=readHabitat(x.habitat);
+  if(!habitat)return null;
+  // A deferral needs a publishable retry reason, not an unverified raw fault.
+  const live=monitor===true && !auth && (
+    ready && fault==null || status==="deciding" && (fault==null || inList(visibleFaults,fault)) ||
+    status==="deferred" && inList(visibleFaults,timing?.fault));
+  if(!live || x.home===undefined){
+    delete habitat.spines;
+    return {...view,activity,habitat};
+  }
+  const home=readHousehold(x.home,houseIds,sharedIds);
+  if(!home || home.active && habitat.hand!==null)return null;
+  return {...view,activity,habitat,home};
 }

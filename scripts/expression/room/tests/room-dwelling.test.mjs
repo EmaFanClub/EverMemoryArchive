@@ -5,13 +5,14 @@ import {readFileSync} from "node:fs";
 import * as ai from "../scene/entry.mjs";
 import {houseIds,household} from "../scene/household-state.mjs";
 import {homePose} from "../scene/dwelling-pose.mjs";
-import {houseBroker} from "../server/household.mjs";
+import {withRoom} from "../../../../packages/ema/runtime/tests/presence-fixture.mjs";
+import {pairedActor} from "./paired-fixture.mjs";
 import {dispatchStudio} from "../server/studio.mjs";
 import {EventEmitter} from "node:events";
 import {PassThrough} from "node:stream";
 import {createTrace} from "../client/room-log.mjs";
-import {residentReader,readFrame} from "../server/resident.mjs";
-import {observeResident,describe} from "../client/resident-feed.mjs";
+import {residentSource,readFrame} from "../server/resident.mjs";
+import {describe} from "../client/resident-feed.mjs";
 import {cleanView} from "../scene/room-policy.mjs";
 const cfg=JSON.parse(readFileSync(new URL("../client/tuning.json",import.meta.url)));
 const epoch=1797696200;
@@ -65,30 +66,51 @@ test("newly witnessed departure routes only the resident; late join never repeat
   assert.equal(s.p.x,before.x);
   assert.equal(s.p.z,before.z);
 });
-test("an actual shared sip unlocks optional actor refill; neither text nor the sip chooses for her",async()=>{
-  const f=frame();
-  Object.assign(f.home,{cups:[100,0],available:["refill","brew"],visitor:["drink"]});
-  const s=room(f),turn=ai.offerTurn(s);
+test("a real shared sip makes a refill possible; only the resident's chosen action refills it",t=>withRoom(async r=>{
+  const p=await pairedActor(t,r,{objects:true});
+  const {read}=p;
+  for(const skill of ["brew","drink"]){
+    const f=read();
+    assert((await p.use({skill,revision:f.habitat.revision,serial:f.home.rev})).ok);
+  }
+  const s=room(read()), turn=ai.offerTurn(s);
   assert(cleanView(turn.view));
   assert(turn.view.actions.includes("refill"));
   assert.deepEqual(homePose(s).tea.cups.map(c=>c.ml),[100,0]);
-  const client=randomUUID(),id=randomUUID(),sent=[];
-  const observer={read:()=>f},broker=houseBroker(observer,{send:async(c,p)=>{
-    sent.push(p);
-    return {ok:true,serial:p.serial+1};
-  }});
-  const req={client,id,revision:1,room:turn.view};
-  const respond=motion=>dispatchStudio(req,{studio:{send:async()=>({ok:true,id,motion})},
-    observer,objects:true,affection:true,household:broker,seats:{remember(){}}});
-  await respond({skill:"look"});
-  assert(!(await broker.confirm({client,id})).ok);
-  await respond({skill:"refill",target:"tea"});
-  assert.equal(sent.length,0);
-  assert((await broker.confirm({client,id})).ok);
-  assert.deepEqual(sent,[{op:"house",skill:"refill",revision:1,serial:1}]);
-  assert(!(await broker.confirm({client,id})).ok);
-});
+  const first=await p.chat(turn.view,async()=>({say:"看到了。",motion:{skill:"look"}}));
+  assert.equal(first.motion.skill,"look");
+  assert(!(await p.use({turn:first.id})).ok);
+  const refill=await p.chat(turn.view,async()=>({say:"我来添。",motion:{skill:"refill",target:"tea"}}));
+  assert.equal(refill.motion.skill,"refill");
+  assert(!r.l.dwelling.current);
+  assert((await p.use({turn:refill.id})).ok);
+  assert.equal(r.l.dwelling.current.id,"refill");
+  assert(!(await p.use({turn:refill.id})).ok);
+  r.now=r.l.dwelling.current.end;
+  r.l.advance_world(r.now,0);
+  assert.deepEqual(read().home.cups,[150,0]);
+  assert(ai.mergeHome(s,read(),ai.residentPose));
+  assert.deepEqual(homePose(s).tea.cups.map(c=>c.ml),[150,0]);
+}));
 const phone={world:"qqbot",via:"phone",phase:"opening",begin:epoch*1000,until:(epoch+33)*1000};
+test("an active phone releases her hands at its real end without a new frame or overriding touch permissions",()=>{
+  const f=frame();
+  f.home.device={...phone,phase:"active"};
+  const s=room(f);
+  ai.setAffection(s,true);
+  const during=ai.offerTurn(s).view.actions;
+  assert.equal(homePose(s).residentDevice.phase,"active");
+  assert(during.includes("nod") && !during.includes("wave") && !during.includes("hug"));
+  assert.equal(ai.scopeFor(s,"hug"),undefined);
+  s.now+=phone.until/1000-f.timing.at;
+  assert.equal(homePose(s).residentDevice,undefined);
+  assert.equal(s.house.dwelling.device.phase,"active");
+  const after=ai.offerTurn(s).view.actions;
+  assert(after.includes("wave") && after.includes("hug"));
+  ai.setAffection(s,false);
+  const denied=ai.offerTurn(s).view.actions;
+  assert(denied.includes("wave") && !denied.includes("hug"));
+});
 test("Room folds a new device reservation into an older menu without discarding the conversation",async()=>{
   for (const active of [null,["music",epoch,epoch+180]]) {
     const f=frame(active),{view}=ai.offerTurn(room(f));
@@ -100,7 +122,7 @@ test("Room folds a new device reservation into an older menu without discarding 
     let seen;
     const studio={send:async req=>{seen=req.room;return {ok:true,id};}};
     const reply=await dispatchStudio({client,id,revision:1,room:view},
-      {studio,observer:{read:()=>f},objects:true,affection:true,seats:{remember(){}}});
+      {studio,observer:{read:()=>f},objects:true,affection:true});
     assert.ok(reply.ok && seen);
     assert.ok(seen.actions.includes("nod"));
     assert.ok(!seen.actions.some(a=>["wave","sofa","break_activity","cook","tv","tea","read_with","listen_with"].includes(a)));
@@ -108,79 +130,74 @@ test("Room folds a new device reservation into an older menu without discarding 
     assert.equal(seen.goals,undefined);
   }
 });
-test("a same-revision device invalidates old Room invitations even if the household menu was already empty",()=>{
+test("taking the phone occupies her hands, not her voice; a withdrawn TV invitation stays withdrawn",()=>{
   const f=frame();
   f.home.available=[];
   f.home.device={...phone,phase:"posted"};
+  f.timing.seq=1;
   const s=room(f),turn=ai.offerTurn(s);
   assert.ok(turn.view.actions.includes("tv"));
   assert.equal(ai.answerTurn(s,turn,{skill:"tv"},randomUUID()),false);
   assert.ok(s.house.ask);
   f.home.device=phone;
-  f.timing.at++;
+  f.timing.seq++;
   assert.ok(ai.mergeHome(s,f,ai.residentPose));
+  ai.step(s,{x:0,z:0},cfg,1/30);
   const {view}=ai.offerTurn(s);
   assert.equal(view.pending,undefined);
-  assert.ok(view.actions.includes("look")&&!view.actions.includes("wave"));
+  assert.ok(view.actions.includes("look") && view.actions.includes("nod"));
+  assert(!view.actions.includes("wave") && !view.actions.includes("tv"));
   delete f.home.device;
-  f.timing.at++;
+  f.timing.seq++;
   assert.ok(ai.mergeHome(s,f,ai.residentPose));
   assert.equal(ai.confirmCompany(s,true),false);
   assert.ok(!s.daily);
   assert.ok(ai.offerTurn(s).view.actions.includes("tv"));
 });
 
-test("opening QQ while Studio is deciding keeps the reply but cannot authorize the old write",async()=>{
-  const f=frame(),client=randomUUID(),id=randomUUID();
-  f.home.device={...phone,phase:"posted"};
-  const {view}=ai.offerTurn(room(f));
-  const observer={read:()=>f},broker=houseBroker(observer,{send:assert.fail});
-  const studio={send:async()=>{
-    f.home.device=phone;
-    f.home.available=[];
-    return {ok:true,id,say:"等一会儿吧。",motion:{skill:"cook"}};
-  }};
-  const reply=await dispatchStudio({client,id,revision:1,room:view},
-    {studio,observer,objects:true,affection:true,household:broker,seats:{remember(){}}});
-  assert.ok(reply.sceneChanged);
-  assert.equal(reply.say,"等一会儿吧。");
-  assert.equal(reply.motion,undefined);
-  assert.equal((await broker.confirm({client,id})).ok,false);
+test("opening QQ during a Studio turn keeps the reply and hands-free nod, but revokes cooking",async()=>{
+  for(const skill of ["cook","nod"]){
+    const f=frame(),client=randomUUID(),id=randomUUID();
+    f.home.device={...phone,phase:"posted"};
+    const {view}=ai.offerTurn(room(f));
+    assert(view.actions.includes(skill));
+    const observer={read:()=>f};
+    const studio={send:async()=>{
+      f.home.device=phone;
+      f.home.available=[];
+      return {ok:true,id,say:"等一会儿吧。",motion:{skill}};
+    }};
+    const reply=await dispatchStudio({client,id,revision:1,room:view},
+      {studio,observer,objects:true,affection:true});
+    assert.equal(reply.say,"等一会儿吧。");
+    assert.deepEqual(reply.motion,skill==="nod"?{skill}:undefined);
+  }
 });
 
-test("a fresh Studio choice gets one receipt for exactly its owner, id and serial",async()=>{
-  const f=frame();
-  f.home.device={...phone,phase:"posted"};
-  const s=room(f),turn=ai.offerTurn(s);
+test("a fresh Studio choice starts the named job once and cannot cross connections",t=>withRoom(async r=>{
+  const p=await pairedActor(t,r,{objects:true});
+  const s=room(p.read()),turn=ai.offerTurn(s);
   assert(cleanView(turn.view));
   assert(turn.view.actions.includes("cook"));
   assert(!turn.view.actions.includes("meal"));
-  const client=randomUUID(),id=randomUUID();
-  const observer={read:()=>f},sent=[];
-  let ms=0;
-  const channel={send:async(c,x)=>{assert.equal(c,client);sent.push(x);return {ok:true,serial:x.serial+1};}};
-  const broker=houseBroker(observer,channel,()=>ms);
-  const req={client,id,revision:1,room:turn.view};
-  const reply=await dispatchStudio(req,{studio:{send:async message=>{
-    assert.ok(message.room.actions.includes("cook"));
-    delete f.home.device; // Hiding the receipt does not change the action.
-    f.timing.at++;
-    assert.ok(ai.mergeHome(s,f,ai.residentPose));
-    return {ok:true,id,motion:{skill:"cook"}};
-  }},
-    observer,objects:true,affection:true,household:broker,seats:{remember(){}}});
-  assert.equal((await broker.confirm({client:randomUUID(),id})).ok,false);
-  assert.equal((await broker.confirm({client,id:randomUUID()})).ok,false);
-  assert(ai.answerTurn(s,turn,reply.motion,id,nonce=>broker.confirm({client,id:nonce})));
-  await settle();
-  assert.deepEqual(sent,[{op:"house",skill:"cook",revision:1,serial:1}]);
-  assert.equal((await broker.confirm({client,id})).ok,false);
-  broker.remember(req,reply,f);ms+=5001;
-  assert(!(await broker.confirm({client,id})).ok);
-  broker.remember(req,reply,f);f.home.rev++;
-  assert(!(await broker.confirm({client,id})).ok);
-  assert.equal(sent.length,1);
-});
+  const choose=async(_,view)=>{
+    assert(view.actions.includes("cook"));
+    return {say:"做饭吧。",motion:{skill:"cook"}};
+  };
+  const previous=await p.chat(turn.view,choose);
+  assert.equal(previous.motion.skill,"cook");
+  const current=await p.replace();
+  assert(!(await p.use({turn:previous.id}))?.ok);
+  assert(!(await current.use({turn:previous.id})).ok);
+  const reply=await current.chat(turn.view,choose);
+  assert(!r.l.dwelling.current);
+  let pending;
+  assert(ai.answerTurn(s,turn,reply.motion,reply.id,key=>pending=current.use({turn:key})));
+  assert((await pending).ok);
+  assert.equal(r.l.dwelling.current.id,"cook");
+  assert(!(await current.use({turn:reply.id})).ok);
+  assert.equal(current.read().home.rev,1);
+}));
 test("interruption, no consent, old servers and simulation cannot launch household jobs",()=>{
   const s=room(),t=ai.offerTurn(s);
   ai.commitVisitor(s,"停");
@@ -206,50 +223,37 @@ test("interruption, no consent, old servers and simulation cannot launch househo
     if(skill==="tv"||skill==="web_with")assert(!state.daily.live);
   }
 });
-test("the observer transports the full menu over its single existing feed",()=>{
+function monitor(){
+  const child=Object.assign(new EventEmitter(),{stdin:new PassThrough(),stdout:new PassThrough()});
+  child.kill=()=>child.stdout.end();
+  const seen=[];
+  const watch=residentSource("fixture",{monitor:true,launch:()=>child});
+  const stop=watch(view=>seen.push(view));
+  return {child,seen,stop};
+}
+test("the monitor delivers only complete public updates, including the full household menu",async()=>{
   const f=frame();
   f.home.available=[...houseIds];
-  const child=new EventEmitter();
-  child.stdout=new PassThrough();
-  child.kill=()=>child.stdout.end();
-  const r=residentReader("fixture",{monitor:true,launch:()=>child});
-  try{
-    r.read("test","read");
-    const line=JSON.stringify(f);
-    assert(line.length>768&&line.length<2048);
-    child.stdout.write(line.slice(0,670));
-    child.stdout.write(line.slice(670)+"\n");
-    const view=r.read("test","read");
-    assert.deepEqual(view.home.available,houseIds);
-    const trace=createTrace();
-    trace.receive(view);
-    assert.match(trace.facts(room(f)).detail,/客厅 0%/);
-    trace.receive(frame(["cook",epoch,epoch+54],3));
-    const live=trace.facts(room(f));
-    assert.match(live.formal,/做一顿饭.*39秒/);
-  }finally{r.close();}
+  const {child,seen,stop}=monitor(), line=JSON.stringify(f);
+  child.stdout.write(line.slice(0,670));
+  await settle();
+  assert.deepEqual(seen,[]);
+  const next={...frame(["cook",epoch,epoch+54],3),seq:f.seq+1};
+  child.stdout.write(line.slice(670)+"\n"+JSON.stringify(next)+"\n");
+  await settle();
+  assert.equal(seen.length,2);
+  assert.deepEqual(seen[0].home.available,houseIds);
+  const trace=createTrace();
+  trace.receive(seen[0]);
+  assert.match(trace.facts(room(f)).detail,/客厅 0%/);
+  trace.receive(seen[1]);
+  assert.match(trace.facts(room(f)).formal,/做一顿饭.*39秒/);
+  stop();
+  assert(child.stdin.writableEnded);
+  child.emit("close",0);
+  assert.equal(seen.length,2);
 });
-test("a new frame releases exactly one waiting reader; disconnect never revives it",async()=>{
-  const child=new EventEmitter();
-  child.stdout=new PassThrough();child.kill=()=>child.stdout.end();
-  let connections=0;
-  const r=residentReader("fixture",{monitor:true,launch:()=>{connections++;return child;}});
-  const f=frame();
-  try{
-    r.read("a","read");child.stdout.write(JSON.stringify(f)+"\n");
-    const current=await r.follow("a",-1);
-    assert(current.watch);
-    const next=r.follow("a",current.timing.seq);
-    f.seq++;f.home.rev++;
-    child.stdout.write(JSON.stringify(f)+"\n");
-    assert.equal((await next).home.rev,f.home.rev);
-    const closing=r.follow("a",f.seq);
-    r.read("a","disconnect");
-    assert.equal((await closing).status,"off");
-    assert.equal(connections,1);
-  }finally{r.close();}
-});
-test("bounded telemetry, 400 ms loopback, no new attention signal",async()=>{
+test("only a monitor can see the public household fields and closed menu",()=>{
   const f=frame(),raw=structuredClone(f);
   raw.home.secret="private";
   assert.deepEqual(readFrame(raw,true).value.home,f.home);
@@ -257,14 +261,6 @@ test("bounded telemetry, 400 ms loopback, no new attention signal",async()=>{
   for(const key of ["url","tv","qq","game_with"])assert(!household({...f.home,available:[key]}));
   assert.equal(new Set(houseIds).size,36);
   assert(houseIds.includes("refill"));
-  let t=0;
-  const calls=[];
-  const watch=observeResident(async op=>{calls.push(op);return f;},()=>{},()=>t);
-  watch.start();await settle();t=399;watch.tick();await settle();
-  assert.deepEqual(calls,["read"]);
-  t=400;watch.tick();await settle();
-  assert.deepEqual(calls,["read","read"]);
-  watch.stop();
 });
 
 test("inspector and Studio use one projection; preview never starts or replaces an action",async()=>{
@@ -288,15 +284,20 @@ test("inspector and Studio use one projection; preview never starts or replaces 
   s.house.local=true;
   assert.equal(ai.objectPreview(s),"");
 });
-test("a matching object ID cannot revive a lease or authorize a second target",async()=>{
-  const f=frame(),s=room(f),t=ai.offerTurn(s);
-  const client=randomUUID(),id=randomUUID();
-  const broker=houseBroker({read:()=>f},{send:()=>assert.fail("no dispatch")});
-  const request={client,id,room:t.view,revision:1};
-  const plan={ok:true,id,motion:{skill:"water_living",target:"plant.desk"}};
-  broker.remember(request,plan,f);
-  assert(!(await broker.confirm({client,id})).ok);
-  plan.motion.target="plant.living";
-  broker.remember(request,plan,f);f.home.rev++;
-  assert(!(await broker.confirm({client,id})).ok);
-});
+test("the wrong plant cannot be chosen; an intervening lamp change invalidates even a matching target",t=>withRoom(async r=>{
+  const p=await pairedActor(t,r,{objects:true});
+  const frame=p.read(), s=room(frame),turn=ai.offerTurn(s);
+  assert(turn.view.actions.includes("water_living"));
+  const choose=target=>p.chat(turn.view,async()=>({say:"浇个水。",motion:{skill:"water_living",target}}));
+  const wrong=await choose("plant.desk");
+  assert(!wrong.motion?.skill);
+  assert(!(await p.use({turn:wrong.id})).ok);
+  const right=await choose("plant.living");
+  assert.equal(right.motion.target,"plant.living");
+  assert((await p.use({skill:"lamp_dim",revision:frame.habitat.revision,serial:frame.home.rev})).ok);
+  assert(!(await p.use({turn:right.id})).ok);
+  assert(!r.l.dwelling.current);
+  const home=p.read().home;
+  assert.equal(home.state[4],1);
+  assert.deepEqual(home.plants,frame.home.plants);
+}));

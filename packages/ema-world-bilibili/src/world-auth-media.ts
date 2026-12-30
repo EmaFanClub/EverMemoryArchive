@@ -118,6 +118,7 @@ export class BilibiliAuthMediaController {
   private videoWatcher = watchBilibiliVideoFramesViaBrowser;
   private videoListener = listenBilibiliVideoAudioViaBrowser;
   private browserOpChain: Promise<unknown> = Promise.resolve();
+  private readonly browserLifetime = new AbortController();
 
   private isQrLoginActive(): boolean {
     if (!this.activeQrSession) return false;
@@ -130,7 +131,17 @@ export class BilibiliAuthMediaController {
   }
 
   private runSerializedBrowserOp<T>(fn: () => Promise<T>): Promise<T> {
-    const next = this.browserOpChain.catch(() => {}).then(fn);
+    const { signal } = this.browserLifetime;
+    const next = new Promise<T>((resolve, reject) => {
+      signal.throwIfAborted();
+      const cancel = () => reject(signal.reason);
+      signal.addEventListener("abort", cancel, { once: true });
+      void this.browserOpChain.then(() => {
+        // Only waiting work is cancellable. Started work must report its own result and cost.
+        signal.removeEventListener("abort", cancel);
+        if (!signal.aborted) resolve(fn());
+      }).catch(reject);
+    });
     this.browserOpChain = next.catch(() => {});
     return next;
   }
@@ -166,6 +177,7 @@ export class BilibiliAuthMediaController {
   }
 
   dispose(): void {
+    this.browserLifetime.abort();
     if (this.activeQrSession?.session) {
       void this.activeQrSession.session.close().catch(() => {});
       this.activeQrSession = null;
@@ -473,17 +485,22 @@ export class BilibiliAuthMediaController {
             "Bilibili QR login is currently in progress; skipping browser browse to avoid profile lock conflict.",
         };
       }
+      // The active binding may change while the browser is running.
+      const ledger = this.budgetRuntime?.getLedger();
       const result = await this.feedBrowser({
         userDataDir: this.userDataDir,
         ...options,
       });
       const nowMs = Date.now();
-      this.lastBrowseAt = nowMs;
-      this.lastBrowseAuthenticated = result.authenticated;
-      this.lastBrowseCount = result.items.length;
-      this.lastBrowseError = result.success ? null : result.message || "browse_failed";
+      const live = !this.browserLifetime.signal.aborted;
+      if (live) {
+        this.lastBrowseAt = nowMs;
+        this.lastBrowseAuthenticated = result.authenticated;
+        this.lastBrowseCount = result.items.length;
+        this.lastBrowseError = result.success ? null : result.message || "browse_failed";
+      }
 
-      if (result.items.length > 0) {
+      if (live && result.items.length > 0) {
         const ownerUid = this.ownerUid || "default";
         const feedChannelId = `bilibili:feed:${ownerUid}`;
         for (const item of result.items) {
@@ -519,22 +536,19 @@ export class BilibiliAuthMediaController {
           });
         }
       }
-      if (result.items.length > 0 && this.budgetRuntime) {
-        const ledger = this.budgetRuntime.getLedger();
-        if (ledger) {
-          ledger.recordSpend({
-            track: "leisure",
-            category: "world_browse",
-            world: "bilibili",
-            itemId: options.keyword?.trim() || "home",
-            modality: "metadata_only",
-            costUsd: 0.0002,
-            summary: options.keyword?.trim()
-              ? `B站搜索「${options.keyword.trim()}」(${result.items.length} 条)`
-              : `B站首页推荐流 (${result.items.length} 条)`,
-            trigger: "idle_wakeup",
-          });
-        }
+      if (result.items.length > 0 && ledger) {
+        ledger.recordSpend({
+          track: "leisure",
+          category: "world_browse",
+          world: "bilibili",
+          itemId: options.keyword?.trim() || "home",
+          modality: "metadata_only",
+          costUsd: 0.0002,
+          summary: options.keyword?.trim()
+            ? `B站搜索「${options.keyword.trim()}」(${result.items.length} 条)`
+            : `B站首页推荐流 (${result.items.length} 条)`,
+          trigger: "idle_wakeup",
+        });
       }
       return result;
     });
@@ -722,9 +736,10 @@ export class BilibiliAuthMediaController {
             bvid,
             url: fallback.url || `https://www.bilibili.com/video/${bvid}`,
             metadata: fallback.metadata,
+            cached: fallback.cached,
             budgetDecision: decision,
             ...(approvalRequestId ? { approvalRequestId } : {}),
-            honestyHint: `因预算/授权策略（${decision.reason}）降级为仅文本详情，未查看画面，严禁声称看过视频画面。`,
+            honestyHint: fallback.metadata ? "只取得元数据，未看画面。" : "未取得元数据，未看画面。",
             message: `Watch frames blocked by budget policy (${decision.reason}); degraded to L1 inspect.`,
           };
         }
@@ -889,9 +904,10 @@ export class BilibiliAuthMediaController {
             bvid,
             url: fallback.url || `https://www.bilibili.com/video/${bvid}`,
             metadata: fallback.metadata,
+            cached: fallback.cached,
             budgetDecision: decision,
             ...(approvalRequestId ? { approvalRequestId } : {}),
-            honestyHint: `因预算/授权策略（${decision.reason}）降级为仅文本详情，未实际听过音频，严禁声称听过旋律或声线！`,
+            honestyHint: fallback.metadata ? "只取得元数据，未听音频。" : "未取得元数据，未听音频。",
             message: `Listen blocked by budget policy (${decision.reason}); degraded to L1 inspect.`,
           };
         }

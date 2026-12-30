@@ -1,12 +1,13 @@
 // Neither actor nor browser supplies an address, handle, project or HTTP target.
 // Only an operator-pinned route of the existing active plugin is eligible.
 import {createHash,randomBytes} from "node:crypto";
+import {postReceipt} from "../../../ema/src/cognition/world-posts.ts";
 import {accessReady} from "../../../ema/src/world-media.ts";
 
 // Same wire boundary at selection, reservation and post. This is not a
 // vocabulary of acceptable conversation. Private source checks are separate.
 export function outsideText(text){
- if(typeof text!=="string"||!/^.{2,56}$/u.test(text.trim())||[...text].length>56||!/\p{L}/u.test(text))return false;
+ if(typeof text!=="string"||!text.trim())return false;
  const s=text.normalize("NFKC"),compact=s.replace(/[\p{P}\p{Z}]/gu,"");
  return !/[\p{C}\p{Zl}\p{Zp}@#<>{}\[\]/\\:=]/u.test(s)&&
    !/(?:https?|www|ftp|[\p{L}\d-]\.[a-z]{2,})/iu.test(s)&&
@@ -47,13 +48,14 @@ export function routeFor(actor,config,live){
 }
 export async function postOnce(target,grant,text,stamp,now,post){
  const hour=(Math.floor(now/3600)+8)%24;
- if(!target?.pin||grant?.pin!==target.pin||!Number.isSafeInteger(now)||!Number.isSafeInteger(stamp)||now-stamp<0||now-stamp>=30||
-    !contactHour(hour,grant.anytime)||!outsideText(text))return false;
- const res=await post({channelId:target.channel,content:text,proactive:true});
- return res?.ok===true&&res.channelId===target.channel&&typeof res.result?.id==="string"&&!!res.result.id.trim();
+ if(!target?.pin||!target.channel||grant?.pin!==target.pin||!Number.isSafeInteger(now)||!Number.isSafeInteger(stamp)||now-stamp<0||now-stamp>=30||
+    !contactHour(hour,grant.anytime)||!outsideText(text))return {status:"cancelled"};
+ let reply;
+ try{reply=await post({channelId:target.channel,content:text,proactive:true});}
+ catch{/* No reply: the World may still have delivered it. */}
+ return postReceipt(reply,"qqbot",target.channel,{explicit:true});
 }
-// Same grant, receipt and fresh route proof for an embedded caller or the CLI.
-// No request can express a recipient. Grant absence never implies permission.
+// Both operations use public World routes. The actor cannot provide a path or recipient.
 export function privateChannel(actor,readGrant,config,request,prepareDelivery){
  const read=()=>{try{return readGrant();}catch{return null;}};
  const grant=read();
@@ -64,7 +66,7 @@ export function privateChannel(actor,readGrant,config,request,prepareDelivery){
  }
  async function inspect(){
    if(!ready())return;
-   const live=await request("GET","status"),cfg=config();
+   const live=await request("/world/qqbot/status",{method:"GET"}),cfg=config();
    const target=routeFor(actor,cfg,live);
    if(ready()&&target?.pin===grant.pin)return target;
  }
@@ -80,26 +82,20 @@ export function privateChannel(actor,readGrant,config,request,prepareDelivery){
    // yesterday's device proof. No await between this check and handoff.
    const {proof}=await medium("proof",l.clock());
    const at=l.clock(), now=Math.floor(at);
-   if(!live(at)||!audience()||!accessReady(proof,"message",started,now))return "cancelled";
+   if(!live(at,audience)||!accessReady(proof,"message",started,now))return "cancelled";
    const previous=l.lineAttempt;
    l.outbound.phase="submitting";
    l.lineAttempt=now;
    l.persist();
-   let handedOff=false,receipt;
-   try{
-     const ok=await postOnce(target,grant,text,started,now,async body=>{
-       handedOff=true;
-       const reply=await request("POST","actions/message.post",body);
-       receipt=reply?.result?.id;
-       if(reply?.blocked===true&&reply.ok===false)handedOff=false;
-       return reply;
-     });
-     // Losing local persistence after a real ACK must never trigger a resend.
-     if(ok){try{await finish?.(true,Math.trunc(l.clock()*1000),receipt,text);}catch{}return "sent";}
-   }catch{}
-   if(handedOff)return "uncertain";
-   l.lineAttempt=previous;
-   return "cancelled";
+   const {status,id}=await postOnce(target,grant,text,started,now,body=>request("/world/qqbot/actions/message.post",{
+     method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(body),
+   }));
+   if(status==="cancelled")l.lineAttempt=previous;
+   if(status==="sent"){
+     // A local archive failure cannot undo a platform acknowledgement.
+     try{await finish?.(true,Math.trunc(l.clock()*1000),id,text);}catch{}
+   }
+   return status;
  }
  return {ready,audience,accepts:outsideText,offers:contactOptions,anytime:grant.anytime===true,
    start:(...args)=>start(send,...args),open:async()=>!!await inspect()};
@@ -114,23 +110,30 @@ export function canContact(now,company,lastAttempt,anytime) {
       Number.isSafeInteger(lastAttempt) && lastAttempt>0 && now-lastAttempt>=86400);
 }
 
-function available(l,at,company) {
+// Offers use the observation. Recheck the same source before each device handoff.
+function available(l,at) {
   const now=Math.floor(at), ch=l.channel;
-  return !l.closed && !l.prevent && !l.errors && ch?.ready() &&
+  const occupied=l.room.capture()?.busy || l.dwelling.current?.id==="sleep";
+  const company=occupied ? "occupied" : l.awaySince ? "away" : "unknown";
+  return !l.closed && ch &&
     canContact(now,company,l.lineAttempt,ch.anytime) &&
-    (ch.anytime || l.departed>0 && now-l.departed>=300 && now-l.departed<86400);
+    (ch.anytime || l.awaySince>0 && now-l.awaySince>=300 && now-l.awaySince<86400);
 }
 
-export function contactOptions(l,now,company) {
-  if (l.delivery || !available(l,now,company) || !l.channel.audience()) return [];
-  return l.view.media.map(via=>({via,label:via==="phone"?"用手机在 QQ 群里说话":"到书桌前用电脑在 QQ 群里说话"}));
+function devices(l,now) {
+  // audience checks both the current grant and its route.
+  return !l.delivery && available(l,now) && l.channel.audience() ? l.view.media : [];
+}
+
+export function contactOptions(l,now) {
+  return devices(l,now).map(via=>({via,label:via==="phone"?"用手机在 QQ 群里说话":"到书桌前用电脑在 QQ 群里说话"}));
 }
 
 // The sole alarm is owned by the actor. The token and text never enter
 // resume.json, a World frame, a history entry or a retry queue.
-async function start(send,l,via,text,revision,at,company) {
+async function start(send,l,via,text,revision,at) {
   const key=l.journal.key, started=Math.floor(at), channel=l.channel;
-  if (!key || !outsideText(text) || !contactOptions(l,at,company).some(o=>o.via===via)) return;
+  if (!key || !outsideText(text) || !devices(l,at).includes(via)) return;
   const token=randomBytes(32).toString('hex');
   const medium=(phase,now)=>l.command({op:"medium",revision,req:{via,token,phase}},now);
   const opening=await medium("opening",at);
@@ -138,23 +141,23 @@ async function start(send,l,via,text,revision,at,company) {
   const trace={via,started};
   l.journal.safe(l.journal.openDevice,trace);
   l.outbound={key,phase:"opening"};
-  const ticket={interrupted:l.turn?.interrupted,at:Math.max(started+1,at+opening.delay/1000),async advance(now,presence) {
-    const live=time=>!ticket.interrupted && l.channel===channel && available(l,time,presence(time)) &&
-      Math.floor(time)>started && Math.floor(time)-started<30;
+  const ticket={interrupted:l.turn?.interrupted,at:Math.max(started+1,at+opening.delay/1000),async advance() {
+    const now=l.clock();
     if (now<ticket.at) return;
+    const live=(time,verify=channel.ready)=>!ticket.interrupted && l.channel===channel &&
+      available(l,time) && verify() && Math.floor(time)>started && Math.floor(time)-started<30;
     let result="cancelled";
-    if (live(now)) {
-      if (trace.opened) result=await send(l,text,started,medium,live);
-      else {
-        const opening=!!trace.taken;
-        const ready=!opening || await channel.open().catch(()=>false);
-        const at=l.clock();
-        if (ready && live(at) && (await medium(opening?"opened":"active",at))?.ok) {
-          trace[opening?"opened":"taken"]=Math.floor(at);
-          ticket.at=Math.floor(at)+1;
-          l.journal.safe(l.journal.access,key,trace,l);
-          return;
-        }
+    if (trace.opened) {
+      if (live(now)) result=await send(l,text,started,medium,live);
+    } else {
+      const opening=!!trace.taken;
+      const ready=!opening || live(now) && await channel.open().catch(()=>false);
+      const at=l.clock();
+      if (ready && live(at) && (await medium(opening?"opened":"active",at))?.ok) {
+        trace[opening?"opened":"taken"]=Math.floor(at);
+        ticket.at=Math.floor(at)+1;
+        l.journal.safe(l.journal.access,key,trace);
+        return;
       }
     }
     const done=l.clock();

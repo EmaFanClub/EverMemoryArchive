@@ -97,15 +97,10 @@ export function currentOrigin(dir: string): OriginState | undefined {
   }
 }
 
-export function activeTaste(dir: string): Taste | undefined {
-  return currentOrigin(dir)?.editions[0]?.taste ?? undefined;
-}
-
 export function withOrigin(dir: string, prompt: string): string {
   return presentOrigin(currentOrigin(dir), prompt);
 }
 
-// Render from the same snapshot that accepted the optional reading suggestions.
 export function presentOrigin(doc: OriginState | undefined, prompt: string): string {
   if (!doc) return prompt;
   const edition = doc.editions[0];

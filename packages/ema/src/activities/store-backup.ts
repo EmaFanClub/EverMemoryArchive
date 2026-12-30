@@ -48,7 +48,6 @@ export function readActivityStoreSnapshot(
         targetLastSentAtMs: null,
         targetUnansweredStreak: 0,
         targetLastInboundAtMs: null,
-        targetInboundSeq: 0,
         lastActiveRoute: null,
       },
     };
@@ -72,18 +71,9 @@ export function readActivityStoreSnapshot(
       .prepare(`SELECT * FROM dream_journal ORDER BY created_at_ms DESC LIMIT 10`)
       .all()
       .map(mapJournalRow);
-    const hasSelfSchedulesTable = Boolean(
-      db
-        .prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'self_schedules'`)
-        .get(),
-    );
-    const pendingSelfSchedules = hasSelfSchedulesTable
-      ? listSelfSchedulesOnDb(db, {
-          ...(targetRoute ? targetRoute : {}),
-          statuses: ["pending"],
-          limit: 10,
-        })
-      : [];
+    const pendingSelfSchedules = listSelfSchedulesOnDb(db, {
+      ...targetRoute, statuses: ["pending"], limit: 10,
+    });
     const deliveryStats = queryDeliveryStatsOnDb(db, dayStartMs, dayEndMs, targetRoute);
     db.exec("COMMIT");
     return {

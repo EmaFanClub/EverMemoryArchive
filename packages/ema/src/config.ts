@@ -38,6 +38,30 @@ import {
 export * from "./config-types.js";
 export * from "./config-writers.js";
 
+export function parseQQBotChannelId(
+  channelId: string,
+): { scope: "c2c" | "group"; openId: string } | null {
+  for (const scope of ["c2c", "group"] as const) {
+    const prefix = `qqbot:${scope}:`;
+    if (channelId.startsWith(prefix)) {
+      const openId = channelId.slice(prefix.length).trim();
+      return openId ? { scope, openId } : null;
+    }
+  }
+  return null;
+}
+
+/** The QQ adapter and the host must agree on the override before applying a default. */
+export function qqChannelPersona(
+  map: Readonly<Record<string, string>> | undefined,
+  channelId: string,
+): string | undefined {
+  if (!map) return undefined;
+  if (Object.hasOwn(map, channelId) && map[channelId]) return map[channelId];
+  const openId = parseQQBotChannelId(channelId)?.openId;
+  return openId && Object.hasOwn(map, openId) ? map[openId] : undefined;
+}
+
 /**
  * Ensures an explicit global EMA `config.toml` and its core directories
  * (`personas_dir`, `world.data_dir`) exist on disk, then loads and validates

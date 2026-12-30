@@ -1,34 +1,21 @@
 import { readFileSync } from "node:fs";
-import { basename, join } from "node:path";
-import { ActorStore, ActorStoreError, historyWindow, type ActorStoreChat } from "../actor-store.js";
+import { basename } from "node:path";
+import { ActorStore, ActorStoreError, historyWindow, type ActorMessage, type ActorStoreChat } from "../actor-store.js";
 import { normalizeFriendlySpeakerName, worldSpeaker } from "../channel.js";
-import { verbatimScenes } from "../compaction/verbatim.js";
+import { coldArchive, readStoredScenes, verbatimScenes } from "../compaction/verbatim.js";
 import type { ActorFrame } from "./actor-turn.js";
 import { withSnapshot } from "./history-window.js";
 import { unseen, type ActorAudience, type ActorSession } from "./actor-session.js";
 import type { EpochMemoryIndexItem, LiveConversationTurn, SceneMemoryIndexItem } from "./types.js";
 
 export { normalizeFriendlySpeakerName, worldSpeaker };
+export type { ActorMessage } from "../actor-store.js";
 
 export interface ActorScene {
   scene: string;
   summary: string;
   keyFacts?: string[];
   epoch?: true;
-}
-
-export interface ActorMessage {
-  /** One-based start of the committed batch. An independent ACK has no pair. */
-  actorTurn?: number;
-  os?: string;
-  role: "user" | "companion";
-  speaker: string;
-  world?: string;
-  channel?: string;
-  text: string;
-  at: string;
-  senderName?: string;
-  senderId?: string;
 }
 
 const privateRoutes = { studio:"studio:chat", webui:"webui:chat", hd0:"hd0:room" } as const;
@@ -139,100 +126,120 @@ export function clip(v:unknown,n:number) {
 }
 
 export const evidence = (x:unknown)=>JSON.stringify(x).replace(/</g,"\\u003c").replace(/>/g,"\\u003e").replace(/&/g,"\\u0026");
-const sizeOf = (value: unknown) => Buffer.byteLength(evidence(value));
+export const sizeOf = (value: unknown) => Buffer.byteLength(evidence(value));
 
-/** A private exchange is indivisible. Only a matching committed turn
- * attests silence; a legacy Studio reply may omit its route, not its words. */
-function privatePair(a: Row, b: Row, actor: string, now: number, turn: number): DialogueItem | undefined {
-  const origin = privateOrigin(a.world, a.channel);
-  if (!origin || a.role !== "user" || a.speaker !== "player" || a.senderId !== "player" ||
-      b.role !== "companion" || b.speaker !== actor) return;
-  const legacy = a.actorTurn === undefined && b.actorTurn === undefined;
-  if (legacy) {
-    if (origin !== "studio" || (b.world !== undefined && b.world !== a.world) ||
-        (b.channel !== undefined && b.channel !== a.channel)) return;
-  } else if (a.actorTurn !== turn || b.actorTurn !== turn || b.world !== a.world || b.channel !== a.channel) return;
-  const at = Date.parse(String(b.at)), start = Date.parse(String(a.at));
-  if (!Number.isFinite(start) || !Number.isFinite(at) || at < start || at > now + 1000) return;
-  const visitor = plain(a.text), self = plain(b.text);
-  return visitor && (self || (!legacy && b.text === "")) ? {at, visitor, self, ...(origin === "studio" ? {} : {origin})} : undefined;
+// A new input after an acknowledgement cannot continue its batch.
+function sameBatch(a:Row | ActorMessage,b:Row | ActorMessage) {
+  return a.actorTurn!==undefined && a.actorTurn===b.actorTurn && a.world===b.world &&
+    a.channel===b.channel && !(a.role==="companion" && b.role==="user");
 }
+const startsAt=(turn:unknown,start:number)=>turn===undefined || turn===start+1;
 
-// A commit appends its inputs, then its receipts. Neither a route change
-// nor a new input after a receipt can continue the previous batch.
-function sameBatch(a: Row | ActorMessage, b: Row | ActorMessage) {
-  return a.actorTurn !== undefined && a.actorTurn === b.actorTurn && a.world === b.world &&
-    a.channel === b.channel && !(a.role === "companion" && b.role === "user");
-}
+type Range = {
+  first?:number; end?:number; bytes?:number; perRow?:number; retain?:number;
+  wanted?:ReadonlySet<number>; visible?:number; quotes?:boolean;
+};
+type Line = {item:DialogueItem; received:string; sent:string; i:number; start:number; end:number};
+const words=(text:unknown)=>typeof text==="string" ? text : "";
 
-function startsAt(turn: unknown, start: number) {
-  return turn === undefined || turn === start + 1;
-}
-
-/** World batches may include several speakers, no reply, or an independent
- * delivery receipt. Keep each real line, never invent a conversational pair. */
-function dialogueItem(previous: Row, m: Row, i: number, start: number, actor: string, now: number, audience?: ActorAudience): DialogueItem | undefined {
-  const world = code(m.world);
-  if (!m.world || (world && Object.hasOwn(privateRoutes, world))) {
-    const pair = privatePair(previous, m, actor, now, i);
-    if (pair && audience && (previous.world !== audience.world || previous.channel !== audience.channel)) pair.elsewhere = true;
-    return pair;
+/** Validate once, retaining the original spelling beside its display form.
+ * A private exchange is indivisible. Outside it, each bubble stands alone. */
+function speech(a:Row, b:Row, i:number, start:number, actor:string, now:number, audience?:ActorAudience) {
+  const at=Date.parse(String(b.at)), world=code(b.world);
+  if (!Number.isFinite(at) || at>now+1000 || (b.role==="companion" && b.speaker!==actor)) return;
+  const local=!b.world || Object.hasOwn(privateRoutes,world);
+  const source=local ? a : b;
+  const elsewhere=audience && (audience.world!==source.world || audience.channel!==source.channel);
+  if (local) {
+    const origin=privateOrigin(a.world,a.channel), time=Date.parse(String(a.at));
+    if (!origin || a.role!=="user" || a.speaker!=="player" || a.senderId!=="player" ||
+        b.role!=="companion" || !Number.isFinite(time) || time>at) return;
+    const old=a.actorTurn===undefined && b.actorTurn===undefined;
+    if (old ? origin!=="studio" || b.world!==undefined && b.world!==a.world || b.channel!==undefined && b.channel!==a.channel
+            : a.actorTurn!==i || b.actorTurn!==i || b.world!==a.world || b.channel!==a.channel) return;
+    const sent=b.text, received=words(a.text), visitor=plain(received), self=plain(sent);
+    if (!visitor || !self && (old || sent!=="")) return;
+    const item:DialogueItem={at,visitor,self};
+    if (origin!=="studio") item.origin=origin;
+    if (elsewhere) item.elsewhere=true;
+    return {item,received,sent:words(sent)};
   }
-  if (!world || typeof m.channel !== "string" || !m.channel ||
-      (m.role !== "user" && !(m.role === "companion" && m.speaker === actor))) return;
-  const here = audience?.world === world && audience.channel === m.channel;
-  // A bare legacy channel is ambiguous outside its own route. New batches
-  // start at their one-based append position; a stale turn cannot start again.
-  if (!startsAt(m.actorTurn, start) || (m.actorTurn === undefined && !here && !m.channel.startsWith(world + ":"))) return;
-  const at = Date.parse(String(m.at));
-  if (!Number.isFinite(at) || at > now + 1000) return;
-  const text = plain(m.text);
-  if (!text) return;
-  const id = typeof m.senderId === "string" ? m.senderId : undefined;
-  const name = typeof m.senderName === "string" ? m.senderName : undefined;
-  const senderName = m.role === "user" && clip(id ? worldSpeaker(world,m.channel,id,name) : normalizeFriendlySpeakerName(name,""), 64);
-  return {at, world, visitor:m.role === "user" ? text : "", self:m.role === "companion" ? text : "",
-    ...(senderName ? {senderName} : {}), ...(audience && !here ? {elsewhere:true} : {})};
+  if (!world || typeof b.channel!=="string" || !b.channel || !startsAt(b.actorTurn,start) ||
+      (b.role!=="user" && b.role!=="companion")) return;
+  const bare=b.actorTurn===undefined && !b.channel.startsWith(world+":");
+  if (bare && (!audience || elsewhere)) return;
+  const text=words(b.text), rendered=plain(text);
+  if (!rendered) return;
+  const user=b.role==="user";
+  const item:DialogueItem={at,world,visitor:user ? rendered : "",self:user ? "" : rendered};
+  if (user) {
+    const name=words(b.senderName), id=words(b.senderId);
+    const label=clip(id ? worldSpeaker(world,b.channel,id,name) : normalizeFriendlySpeakerName(name,""),64);
+    if (label) item.senderName=label;
+  }
+  if (elsewhere) item.elsewhere=true;
+  return {item,received:user ? text : "",sent:user ? "" : text,bare};
 }
 
-/** Reverse the same append batches used for D0. Keep their actual end,
- * even when a match is an earlier bubble of a multi-message reply. */
-export function* dialogue(chat:unknown, actor:string, now:number, audience?:ActorAudience, active?:ActorSession,
-  range?:{first:number;end:number;bytes?:number;perRow?:number}) {
-  const log = row(chat);
-  if (log.personaId !== actor) return;
-  const messages = list(log.messages);
-  const first=range?.first ?? 0;
-  let start = range?.end ?? messages.length, end = start, left=range?.bytes ?? Infinity;
-  for (let i = start - 1; i >= first; --i) {
-    if (active && !unseen(active, i)) {
-      if (!active.late || i < active.late[0]) break;
-      continue;
-    }
-    if (i < start) {
-      end = i + 1;
-      start = i;
-      while (start > 0 && sameBatch(row(messages[start - 1]), row(messages[start]))) {
-        if (start===first) return; // The true start of this batch is outside the lookback.
-        --start;
+const signed=Symbol();
+export type ActorEvidence<T=unknown> = {
+  readonly [signed]:true; readonly chat:T; readonly actor:string; readonly now:number;
+  readonly messages:unknown[]; readonly audience?:ActorAudience;
+  lines(active?:ActorSession,range?:Range):IterableIterator<Line>;
+};
+const isSnapshot=<T>(log:T|ActorEvidence<T>):log is ActorEvidence<T> => (log as ActorEvidence<T>)?.[signed]===true;
+
+/** Per-turn only. Readers share verified positions but a quote search can
+ * walk past the bounded windows without retaining the rest of the archive. */
+export function actorEvidence<T>(input:T|ActorEvidence<T>,actor:string,now:number,audience?:ActorAudience):ActorEvidence<T> {
+  if (isSnapshot(input) && input.actor===actor && input.now===now && input.audience===audience) return input;
+  const chat=isSnapshot(input) ? input.chat : input, log=row(chat);
+  const messages=log.personaId===actor ? list(log.messages) : [], length=messages.length;
+  const checked=new Map<number,NonNullable<ReturnType<typeof speech>>>();
+  function* lines(active?:ActorSession,range:Range={}) {
+    const {first=0,quotes,wanted}=range;
+    const positions=wanted && [...wanted].filter(Number.isSafeInteger).sort((a,b)=>a-b);
+    let {visible=0,retain=Infinity,bytes=Infinity}=range;
+    let start=Math.min(range.end ?? length,length), end=start;
+    for (let i=start-1; i>=first; --i) {
+      // Count the visible suffix by verified evidence, then seek only the
+      // requested positions. Never materialize the intervening history.
+      if (positions && visible<=0) {
+        while (positions.at(-1)!>i) positions.pop();
+        if (!positions.length || (i=positions.pop()!)<first) return;
       }
+      if (active && !unseen(active,i)) {
+        if (!active.late || i<active.late[0]) break;
+        continue;
+      }
+      if (i<start) {
+        end=i+1;
+        start=i;
+        while (start>0 && sameBatch(row(messages[start-1]),row(messages[start]))) {
+          if (start===first) return;
+          --start;
+        }
+      }
+      const a=i===first ? {} : row(messages[i-1]), b=row(messages[i]);
+      if (range.bytes!==undefined) {
+        bytes-=(range.perRow??0)+Buffer.byteLength(words(b.text));
+        if (bytes<0 || b.role==="companion" && Buffer.byteLength(words(a.text))>bytes) return;
+      }
+      const prior=checked.get(i), data=prior ?? speech(a,b,i,start,actor,now,audience);
+      if (!data || (!data.item.world && i===first) || (quotes && data.bare)) continue;
+      if (visible-- > 0) continue;
+      if (!prior && !quotes && (retain-=data.received.length+data.sent.length)>=0) checked.set(i,data);
+      yield {i,start,end,...data};
     }
-    const previous=i===first ? {} : row(messages[i-1]), current=row(messages[i]);
-    if (range) {
-      // Charge before normalization, including a possible private pair's other half.
-      left-=(range.perRow??0)+(typeof current.text==="string" ? Buffer.byteLength(current.text) : 0);
-      if (left<0 || (current.role==="companion" && typeof previous.text==="string" && Buffer.byteLength(previous.text)>left)) return;
-    }
-    const item = dialogueItem(previous,current,i,start,actor,now,audience);
-    if (item) yield {item, i, start, end};
   }
+  return {[signed]:true,chat,actor,now,audience,messages,lines};
 }
 
 export function actorHistory(chat:unknown, actor:string, now:number,
   audience?:ActorAudience, active?:ActorSession, limit=DEFAULT_ACTOR_CONTEXT_BYTES):DialogueItem[] {
   const items:DialogueItem[] = [];
   let bytes = 1;
-  for (const {item} of dialogue(chat,actor,now,audience,active)) {
+  for (const {item} of actorEvidence(chat,actor,now,audience).lines(active)) {
     bytes += sizeOf(dialogueRow(item,items.at(-1))) + 1;
     if (items.length && bytes > limit) break;
     items.push(item);
@@ -258,20 +265,16 @@ export function dialogueWindow({directory, persona, space}: {directory:string; p
   if (space !== "studio:chat" || basename(directory) !== persona) return [];
   if (log) return actorHistory(log,persona,now,audience,undefined,limit);
   // The standalone reader keeps only the suffix that could fit on the wire.
-  const items: DialogueItem[] = [];
-  let previous: Row = {}, start = 0, bytes = 1;
+  const window=suffix<DialogueItem>(limit,(item,next)=>sizeOf(dialogueRow(item,next)));
+  let previous: Row = {}, start = 0;
   try {
     const head = new ActorStore(directory).scan((message,i) => {
       const current = row(message);
       if (!sameBatch(previous, current)) start = i;
-      const item = dialogueItem(previous, current, i, start, persona, now, audience);
+      window.add(speech(previous,current,i,start,persona,now,audience)?.item);
       previous = current;
-      if (!item) return;
-      bytes += sizeOf(dialogueRow(item,items.at(-1))) + 1;
-      items.push(item);
-      while (items.length > 1 && bytes > limit) bytes -= sizeOf(dialogueRow(items.shift()!,items[0])) + 1;
     });
-    return head?.personaId === persona ? items : [];
+    return head?.personaId === persona ? window.items : [];
   } catch (err) {
     if (err instanceof ActorStoreError) return [];
     throw err;
@@ -319,13 +322,13 @@ function sceneText(text: string, room: number) {
   return end ? text.slice(0, end) + "…" : "";
 }
 
-function scene(id: string, text: unknown, facts: unknown, epoch = false): ActorScene | undefined {
+function scene(id: string, text: unknown, facts: unknown, select: (v: unknown) => string, epoch = false): ActorScene | undefined {
   const item: ActorScene = { scene:id, summary:"", ...(epoch ? { epoch:true } : {}) };
-  item.summary = sceneText(plain(text), SCENE_BYTES - sizeOf([item]));
+  item.summary = sceneText(select(text), SCENE_BYTES - sizeOf([item]));
   let room = SCENE_BYTES - sizeOf([{ ...item, keyFacts:[""] }]);
   for (const fact of list(facts)) {
     if (room <= 0) break;
-    const value = plain(fact);
+    const value = select(fact);
     if (!value) continue;
     const line = sceneText(value, room);
     if (line) (item.keyFacts ??= []).push(line);
@@ -335,14 +338,16 @@ function scene(id: string, text: unknown, facts: unknown, epoch = false): ActorS
   return item.summary || item.keyFacts ? item : undefined;
 }
 
-function recentScenes() {
-  const items: ActorScene[] = [];
-  let bytes = 1; // First bracket; one comma or closing bracket per entry.
-  function add(item?: ActorScene) {
+// Forward-only stores retain the same bounded tail. Preserve the final
+// exchange intact until the caller knows the real presentation budget.
+function suffix<T>(limit:number, cost:(item:T,next?:T)=>number) {
+  const items:T[]=[];
+  let bytes=1;
+  function add(item?:T) {
     if (!item) return;
+    bytes+=cost(item,items.at(-1))+1;
     items.push(item);
-    bytes += sizeOf(item) + 1;
-    while (bytes > SCENE_BYTES) bytes -= sizeOf(items.shift()!) + 1;
+    while (items.length>1 && bytes>limit) bytes-=cost(items.shift()!,items[0])+1;
   }
   return { items, add };
 }
@@ -393,10 +398,12 @@ function legacyInput(text:string, scope:string | undefined) {
 
 /** The caller supplies the current actor's snapshot and installed experiences.
  * No audience, file, route or identifier is accepted from the model. */
-export function recallMemory(directory:string, chat:ActorStoreChat, query:string,
+export function recallMemory(directory:string, source:ActorStoreChat | ActorEvidence<ActorStoreChat>, query:string,
   experience:ActorFrame["experience"] = []):string {
   const actor = basename(directory), key = compact(query);
-  if (!key || chat.personaId !== actor || chat.agentId !== actor.replace(/-/g,"_")) return missing;
+  const original = isSnapshot(source) ? source : actorEvidence(source,actor,Date.now());
+  const {chat} = original;
+  if (!key || original.actor !== actor || chat.personaId !== actor || chat.agentId !== actor.replace(/-/g,"_")) return missing;
   if (new ActorStore(directory).head()?.resetId !== chat.resetId) return missing;
   const excerpt = fragment(key);
   const found:string[] = [], matched = new Set<string>();
@@ -419,14 +426,13 @@ export function recallMemory(directory:string, chat:ActorStoreChat, query:string
   };
 
   const session = chat.actorSession;
-  for (const {item,i,start,end} of dialogue(chat,actor,Date.now())) {
-    const message = chat.messages[item.world ? i : i-1];
-    const visitor = item.visitor && excerpt(message.text);
-    const self = item.self && excerpt(chat.messages[i].text);
+  for (const {item,start,end,received,sent} of original.lines(undefined,{quotes:true})) {
+    const visitor = excerpt(received);
+    const self = excerpt(sent);
     if (!visitor && !self) continue;
     if (item.world && session && start >= session.start) matched.add(turnId(session.id,end));
     const world = item.world ?? item.origin ?? "studio";
-    const speaker = item.world && visitor ? worldSpeaker(world,message.channel!,message.senderId,message.senderName) : undefined;
+    const speaker = item.world ? item.senderName ?? "对方" : undefined;
     add("收到的原话", visitor, item.at, world, speaker);
     add("自己说过", self, item.at, world);
     if (found.length >= 4) break;
@@ -436,7 +442,7 @@ export function recallMemory(directory:string, chat:ActorStoreChat, query:string
   }
   const index = found.length < 4 && readScenes({directory, persona:actor}, excerpt);
   if (index) {
-    for (const scene of verbatimScenes(join(directory,"cold-archive.sqlite"), index.scopes)) {
+    for (const scene of verbatimScenes(coldArchive(directory).archiveDbPath, index.scopes, index.revision)) {
       for (const turn of scene.items.reverse()) {
         if (turn?.origin !== "live" || turn.sceneId !== scene.sceneId || matched.has(turn.turnId)) continue;
         const {speech, inputText, gtActionText} = turn;
@@ -465,14 +471,11 @@ export function recallMemory(directory:string, chat:ActorStoreChat, query:string
 
 function readScenes({directory, space, persona}: SceneSource, excerpt?: (text:string) => string) {
   if (!space && (!persona || basename(directory) !== persona)) return;
-  return withSnapshot(join(directory, "cognitive-state.json"), false, (fd, size) => {
+  try {
     const parents = new Map<string, string>();
-    const active = recentScenes(), folded = recentScenes();
+    const active = suffix<ActorScene>(SCENE_BYTES,sizeOf), folded = suffix<ActorScene>(SCENE_BYTES,sizeOf);
     const scopes = new Map<string,string>();
-    function select(id:string, summary:unknown, facts:unknown, epoch = false) {
-      if (!excerpt) return scene(id, summary, facts, epoch);
-      return scene(id, excerpt(plain(summary)), list(facts).map(f => excerpt(plain(f))), epoch);
-    }
+    const select = excerpt ? (v: unknown) => excerpt(plain(v)) : plain;
     function take(raw: unknown) {
       const m = row(raw), id = code(m.sceneId);
       if (!id || typeof m.scope !== "string" || !m.scope.trim()) return;
@@ -482,21 +485,26 @@ function readScenes({directory, space, persona}: SceneSource, excerpt?: (text:st
       if (excerpt) scopes.set(id, m.scope);
       if (m.rolledUpIntoEpochId) parents.set(id, code(m.rolledUpIntoEpochId));
       const target = m.rolledUpIntoEpochId && !excerpt ? folded : active;
-      target.add(select(id, m.summary, m.keyFacts));
+      target.add(scene(id, m.summary, m.keyFacts, select));
     }
-    const large = size > 16 * 1024 * 1024;
-    const state = large ? historyWindow(fd, "memoryIndex", take) : row(JSON.parse(readFileSync(fd, "utf8")));
-    if (persona && state.agentId !== undefined && state.agentId !== persona.replace(/-/g, "_")) return;
-    if (!large) list(state.memoryIndex).forEach(take);
+    const stored = readStoredScenes(directory, take);
+    const state = stored ?? withSnapshot(coldArchive(directory).statePath, false, (fd, size) => {
+      if (size > 16 * 1024 * 1024) return historyWindow(fd, "memoryIndex", take);
+      const legacy = row(JSON.parse(readFileSync(fd, "utf8")));
+      list(legacy.memoryIndex).forEach(take);
+      return legacy;
+    });
+    if (!state || persona && state.agentId !== undefined && state.agentId !== persona.replace(/-/g, "_")) return;
+    const revision = stored?.updatedAt ?? null;
     const epochs = list(state.l1MemoryIndex) as EpochMemoryIndexItem[];
-    if (!epochs.length) return {scenes:active.items, scopes};
+    if (!epochs.length) return {scenes:active.items, scopes, revision};
     const children = new Map(folded.items.map(m => [m.scene, m]));
-    const view = recentScenes();
+    const view = suffix<ActorScene>(SCENE_BYTES,sizeOf);
     for (const item of rollups(epochs, parents)) {
       view.add(typeof item === "string" ? children.get(item)
-        : select(item.epochId, item.summary, item.consolidatedKeyFacts, true));
+        : scene(item.epochId, item.summary, item.consolidatedKeyFacts, select, true));
     }
     active.items.forEach(view.add);
-    return {scenes:view.items, scopes};
-  });
+    return {scenes:view.items, scopes, revision};
+  } catch { return; } // Damaged storage is not permission to re-open a superseded index.
 }

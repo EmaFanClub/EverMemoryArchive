@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { residentPose, tickResident, followResident, initial } from '../scene/entry.mjs';
 import { editions } from '../scene/editions.mjs';
-import { readFrame } from '../server/resident.mjs';
+import { readFrame, residentSource } from '../server/resident.mjs';
 import { describe } from '../client/resident-feed.mjs';
 import { placeLabel } from '../scene/resident-state.mjs';
 
@@ -12,6 +12,53 @@ function frame(at,revision=1,hand=0,activity='resting') {
     habitat:{v:1,at,hand,revision,version:editions[hand]?.version??null,page:hand==null?null:1,
       bins:{table:[10,9,8],tray:[],night:[]},vase:false}};
 }
+test('quiet reading stays live until the source closes; a new source owns its own sequence',t=>{
+  let now=0;
+  t.mock.method(performance,'now',()=>now);
+  let current={...frame('desk',1,2,'reading'),age:7200}, released=0;
+  const streams=[], seen=[], snapshots=[];
+  const watch=residentSource('@actor',{subscribe(push){
+    streams.push(push);
+    push(current);
+    return ()=>released++;
+  }});
+  assert.equal(streams.length,0);
+  const stop=watch((f,read)=>{seen.push(f);if(read)snapshots.push(read);});
+  assert.equal(describe(seen[0]).activity,'reading');
+  assert.equal(seen[0].age,7200);
+  const [push]=streams;
+  now+=3600000;
+  push(frame('bed'));
+  push({...frame('shelf'),seq:8});
+  assert.equal(snapshots[0]().age,10800);
+  push({...frame('bed'),seq:10});
+  assert.equal(snapshots[0](),null);
+  push(null);
+  assert.equal(snapshots[1](),null);
+  stop();stop();
+  assert.equal(released,1);
+  current={...frame('sofaInner'),seq:0};
+  const leave=watch(f=>seen.push(f));
+  push({...frame('shelf'),seq:11});
+  push(null);
+  leave();leave();
+  streams[1](null);
+  assert.deepEqual(seen.map(f=>f?.habitat.at??null),['desk','bed',null,'sofaInner']);
+  assert.equal(released,2);
+});
+test('a source already closed at subscription releases its handle once',()=>{
+  let released=0;
+  const seen=[];
+  const watch=residentSource('@actor',{subscribe(push){
+    push(null);push(frame('desk'));
+    return ()=>released++;
+  }});
+  const stop=watch(f=>seen.push(f));
+  assert.equal(released,1);
+  stop();
+  assert.deepEqual(seen,[null]);
+  assert.equal(released,1);
+});
 test('the reader accepts only structured objects, not titles, snapshots or text',()=>{
   const f=frame("shelf");
   f.habitat.text="PRIVATE";
@@ -22,7 +69,11 @@ test('the reader accepts only structured objects, not titles, snapshots or text'
   const drift=frame('bed',4,0,'reading');drift.habitat.version++;
   assert.equal(residentPose(drift),null);
   assert(!describe(drift).activity);
-  assert.equal(residentPose({...f,status:"deferred"}),null);
+  const paused={...f,status:"deferred"};
+  assert.equal(residentPose(readFrame(paused).value),null);
+  const visible=readFrame(paused,true).value;
+  assert.equal(residentPose(visible).here,"shelf");
+  assert(!visible.home);
 });
 test('reading is a location-independent task and holding is not reading',()=>{
   const q=frame('shelf',2,0);

@@ -475,9 +475,7 @@ describe("Bilibili Channels - RFC-0002 Social Media Channel Architecture", () =>
       expect(actionNames).toContain("comment.like");
       expect(actionNames).toContain("danmaku.send");
       expect(actionNames).toContain("dm.send");
-      expect(actionNames).toContain("danmaku.thank_gift");
-      expect(actionNames).toContain("danmaku.thank_superchat");
-      expect(actionNames).toContain("danmaku.thank_guard");
+      expect(actionNames.filter((name) => name.startsWith("danmaku."))).toEqual(["danmaku.send"]);
 
       handle.dispose();
     });
@@ -635,6 +633,7 @@ describe("Bilibili Channels - RFC-0002 Social Media Channel Architecture", () =>
         dbPath,
         rooms: ["123456"],
         rateLimits: { danmakuMinIntervalMs: 2000 },
+        danmakuSender: vi.fn(),
         passive: true,
         env: mockEnv,
       });
@@ -663,6 +662,53 @@ describe("Bilibili Channels - RFC-0002 Social Media Channel Architecture", () =>
   });
 
   describe("HTTP POST Action Dispatch via Router (/world/bilibili/actions/:name)", () => {
+    const post = (action: string, body: Record<string, unknown>) =>
+      router.read("/world/bilibili/actions/" + action, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+      });
+
+    it("rejects absent senders even in passive mode, without an index entry or a dispatch", async () => {
+      const world = new BilibiliWorld({
+        dbPath, passive: true, cookies: {}, env: mockEnv,
+        rooms: ["123456"], videoTargets: ["BV000"], dmTargets: ["1001"],
+      });
+      const handle = world.start(ctx);
+      const body = { roomId: "123456", targetId: "BV000", postId: "BV000", commentId: "3", mid: "1001", message: "话" };
+      for (const name of ["danmaku.send", "comment.reply", "comment.like", "dm.send"]) {
+        await expect(post(name, body)).rejects.toThrow("sender unavailable");
+      }
+      await expect(post("danmaku.thank_superchat", body)).rejects.toThrow("Action not found");
+      expect(world.listSocialItems("bilibili:live_room:123456")).toEqual([]);
+      expect(world.listSocialItems("bilibili:video:BV000")).toEqual([]);
+      await expect(router.read("/world/bilibili/dispatches")).resolves.toMatchObject({ count: 0 });
+      handle.dispose();
+    });
+
+    it("waits for each sender; no false publication on failure or crossed acknowledgements", async () => {
+      const pending = Promise.withResolvers<void>();
+      const world = new BilibiliWorld({
+        dbPath, passive: true, cookies: {}, env: mockEnv,
+        rooms: ["123456", "789012"],
+        danmakuSender: (roomId) => roomId === "123456" ? pending.promise : undefined,
+        dmSender: () => { throw new Error("DM rejected"); },
+        dynamicSender: async () => ({ success: false, message: "Publication refused" }),
+      });
+      const handle = world.start(ctx);
+      const first = post("danmaku.send", { roomId: "123456", message: "第一条" });
+      const second = await post("danmaku.send", { roomId: "789012", message: "第二条" });
+      expect(second).toMatchObject({ status: "accepted", message: "第二条", target: "room:789012" });
+      expect(world.listSocialItems("bilibili:live_room:123456")).toEqual([]);
+      pending.resolve();
+      await expect(first).resolves.toMatchObject({ status: "accepted", message: "第一条", target: "room:123456" });
+      await expect(post("dm.send", { mid: "1001", message: "话" })).rejects.toThrow("DM rejected");
+      await expect(post("post.publish", { message: "话" })).rejects.toThrow("Publication refused");
+      expect(world.listSocialItems("bilibili:dynamic:default")).toEqual([]);
+      await expect(router.read("/world/bilibili/dispatches")).resolves.toMatchObject({ count: 2 });
+      handle.dispose();
+    });
+
     it("dispatches actions via POST /world/bilibili/actions/post.publish", async () => {
       const published: string[] = [];
       const world = new BilibiliWorld({
@@ -687,6 +733,7 @@ describe("Bilibili Channels - RFC-0002 Social Media Channel Architecture", () =>
       );
 
       expect(res.success).toBe(true);
+      expect(res).toMatchObject({ status: "accepted" });
       expect(res.action).toBe("post.publish");
       expect(published).toContain("HTTP POST 触发动态发布测试");
 

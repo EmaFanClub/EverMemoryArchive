@@ -25,7 +25,7 @@ function fixture(id = "scene-demo") {
   writeFileSync(file, yaml);
   const actions = new ActorActions();
   const actors = { actions, status: () => ({ state: "unmanaged" as const }),
-    port: () => undefined, space: () => undefined, ownsClock: () => false };
+    port: () => undefined, space: () => undefined };
   const runtime = { dataRoot: root, actors };
   vi.stubGlobal("fetch", vi.fn(async () => new Response(null, { status: 409 })));
   const load = (url?: string, projectId?: string) => {

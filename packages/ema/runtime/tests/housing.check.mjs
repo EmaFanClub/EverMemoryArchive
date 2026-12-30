@@ -1,26 +1,69 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
-import { fixture } from "./fixture.mjs";
-import { read } from "../io.mjs";
+import { fixture,watch } from "./fixture.mjs";
+import { withRoom } from "./presence-fixture.mjs";
+import { pageFor } from "./presence-page.mjs";
 const {page}=await import("../actor/journal.mjs");
-const {project,finish,IDS}=await import("../hd0/dwelling.mjs");
-const {reduceFrame}=await import("../hd0/frame.mjs");
+const {project,can,IDS}=await import("../hd0/dwelling.mjs");
 
-test("household effects are visible once, including interruption or a closed room",async()=>{
-  const client=randomUUID(),chosen=new Set();
+test("private household changes survive a restart without waking the resident",()=>withRoom(async r=>{
+  const alarm=r.l.next;
+  r.connect();
+  for (const [i,skill] of ["brew","drink","lamp_dim","laundry"].entries())
+    assert.ok((await r.use(i,skill)).ok);
+  await r.reopen(1205);
+  const {l}=r;
+  assert.deepEqual(project(l,r.now).cups,[100,0]);
+  assert.equal(l.dwelling.lamp,1);
+  assert.equal(l.dwelling.linen,"hanging");
+  await r.tick(1206);
+  assert.equal(l.next,alarm);
+  assert.deepEqual(r.calls,[]);
+}));
+
+test("thinking changes the resident's status, not the monitored World or the public audience",async()=>{
+  const now=1797696200;
+  let live,quiet,denied;
+  const l=await fixture({now,observe:async()=>{
+    live=latest();
+    quiet=publicFrame();
+    l.fault="auth";
+    l.emit(now);
+    denied=latest();
+    return {usage:{cache_write:0,cache_read:20,output:18}};
+  }});
+  const latest=watch(l),publicFrame=watch(l,false);
+  try {
+    const start=latest(), {spines,...pose}=start.habitat;
+    assert.equal(spines,l.body.catalog.length);
+    const ordinary=publicFrame();
+    assert.deepEqual(ordinary.habitat,pose);
+    assert(!ordinary.home && !ordinary.timing);
+    await l.decide(now);
+    assert.equal(live.status,"deciding");
+    assert.equal(live.activity,start.activity);
+    assert.deepEqual(live.habitat,start.habitat);
+    assert.deepEqual(live.home,start.home);
+    assert.equal(quiet.status,"deciding");
+    assert(!quiet.activity && !quiet.habitat && !quiet.home && !quiet.timing);
+    assert.deepEqual(denied.habitat,pose);
+    assert(!denied.home);
+  } finally { await l.close(); }
+});
+
+test("household effects finish once even when the room is closed",async()=>{
+  const chosen=new Set();
   let now=Date.parse("2026-12-18T13:19:00+08:00")/1000;
   const open=home=>fixture({home,now,clock:()=>now});
-  let l=await open();
-  const signal=(skill,op="house",extra)=>l.signal({client,op,skill,revision:l.habitat.revision,serial:l.dwelling.rev,...extra},now);
+  let l=await open(),frame=watch(l);
   const recent=()=>page(l.home,now).rows[0];
   async function choose(action,restart=false) {
     const q=l.question(now);
-    assert(!q.contact && !q.visitor && !q.nearbySkills);
-    assert(q.allowed.includes(action),action);
+    assert(!q.call && !q.visitor && !q.nearbyChanges);
+    assert(can(l.body,action,now),action);
     chosen.add(action);
     l.respond=async view=>{
-      await view.act(action);
+      assert.equal((await view.room(action,{},()=>{})).stage,"started");
       return {usage:{cache_write:500,cache_read:20,output:18}};
     };
     await l.decide(++now);
@@ -33,6 +76,7 @@ test("household effects are visible once, including interruption or a closed roo
     if (restart) {
       await l.close();
       l=await open(l.home);
+      frame=watch(l);
       assert.deepEqual(l.dwelling.current,job);
     }
     if (job.end===alarm) {
@@ -53,29 +97,31 @@ test("household effects are visible once, including interruption or a closed roo
     assert.equal(l.next,alarm);
     assert.equal(l.energy.meter(job.start).calls,before);
     l.emit(now);
-    assert.deepEqual(reduceFrame(read(l.out),true,now).home,project(l,now));
+    assert.deepEqual(frame().home,project(l,now));
     return project(l,now);
   }
   try {
     for(const op of ["tv","web","meal_with","contact","visit","message","qq","real_world"]) assert(!IDS.includes(op));
-    assert(!l.actions(now).includes("meal"));
+    assert(!can(l.body,"meal",now));
     assert.equal((await choose("cook",true)).state[0],1);
-    assert(!l.actions(now).includes("cook"));
+    assert(!can(l.body,"cook",now));
     const after=await choose("meal");
     assert.deepEqual(after.plates,[1,2]);
     assert(!after.available.includes("meal") && after.visitor.includes("meal"));
     assert.deepEqual((await choose("clear")).plates,[1,0]);
-    assert((await signal("meal","serve")).ok);
+    const guest=pageFor(l);
+    assert((await guest.use({skill:"meal",revision:l.habitat.revision,serial:l.dwelling.rev})).ok);
+    guest.disconnect();
     assert.equal(project(l,now).state[0],2);
     assert.equal((await choose("clear")).state[0],0);
     assert.equal((await choose("brew")).state[1],1);
     assert.equal((await choose("drink")).state[1],0);
     assert.equal((await choose("laundry")).state[2],1);
-    assert(!l.actions(now).includes("collect"));
+    assert(!can(l.body,"collect",now));
     now+=5405;
     assert.equal((await choose("collect")).state[2],0);
     for (const id of ["wash","shower","water_break"]) await choose(id);
-    assert(!l.actions(now).includes("water_break"));
+    assert(!can(l.body,"water_break",now));
     assert((await choose("night_on")).night);
     assert(!(await choose("night_off")).night);
     await choose("sleep",true);
@@ -87,26 +133,9 @@ test("household effects are visible once, including interruption or a closed roo
     for (const plant of ["living","balcony","shelf","desk"]) {
       if (plant==="desk") now+=48*3600;
       for(const op of ["check","wipe","water"]) await choose(op+"_"+plant,op==="water");
-      assert(!l.actions(now).includes("water_"+plant));
+      assert(!can(l.body,"water_"+plant,now));
     }
     assert.equal(l.dwelling.pots.living.dose,180);
-    const budget=l.energy.meter(now),alarm=l.next=now+180;
-    assert(!(await signal("tv")).ok && !(await signal("cook","house",{text:"x"})).ok);
-    const req={op:"house",skill:"cook",client,revision:l.habitat.revision,serial:l.dwelling.rev};
-    assert((await l.signal(req,now)).ok);
-    const selected=l.dwelling.current.key;
-    assert(!(await l.signal(req,now)).ok && !(await signal("cook")).ok);
-    now+=4;
-    assert((await signal("break_activity")).ok);
-    assert.equal(page(l.home,now).rows.find(r=>r.id===selected).execution.stage,"cancelled");
-    assert.equal(l.dwelling.kitchen,"clean");
-    assert((await signal("cook")).ok);
-    assert.equal(recent().trigger,"studio");
-    await l.tick(now+=65,1);
-    assert.equal(recent().execution.stage,"completed");
-    assert.equal(l.next,alarm);
-    assert.deepEqual(l.energy.meter(now),budget);
-    assert.equal(read(l.out).home.state[0],1);
     assert.deepEqual(IDS.filter(i=>!chosen.has(i)),["refill"]);
   } finally { await l.close(); }
 });

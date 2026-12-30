@@ -163,7 +163,7 @@ export class FakeBilibiliWorld extends EmaWorld {
           const meta = this.toMetadata(f);
           const policy = this.getPolicy();
           const ledger = this.getLedger();
-          const trigger = body.trigger ?? "idle_wakeup";
+          const trigger = body.trigger ?? "manual_test";
           const track: EmaBudgetTrack = trigger === "user_request" ? "essential" : "leisure";
           const estimatedUsd =
             f.watchCostUsd ??
@@ -259,7 +259,7 @@ export class FakeBilibiliWorld extends EmaWorld {
           const meta = this.toMetadata(f);
           const policy = this.getPolicy();
           const ledger = this.getLedger();
-          const trigger = body.trigger ?? "idle_wakeup";
+          const trigger = body.trigger ?? "manual_test";
           const track: EmaBudgetTrack = trigger === "user_request" ? "essential" : "leisure";
           const modality = body.mode === "full" ? "audio_full" : "audio_clip";
           const category = modality === "audio_full" ? "world_listen_full" : "world_listen_clip";

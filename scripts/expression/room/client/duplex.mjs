@@ -31,8 +31,17 @@ export function conversation({
   outbox, onStorageError, send, reply, play, interrupt, pending, failed, speak, progress, accepted = () => {},
   generation = () => 0, clock = () => performance.now(),
 }) {
-  const speech = speak && speechFlow({write:speak,progress});
-  let current, sending = false, extra = null, lastInput = -Infinity;
+  let current, sending = false, extra = null, lastInput = -Infinity, aside;
+  const speech = speak && speechFlow({progress,write(...args) {
+    if (aside && !aside.valid()) { aside.cancel(); return false; }
+    const result=speak(...args);
+    if (result===false) aside?.finish(false);
+    return result;
+  }});
+  function cut() {
+    speech?.cut();
+    aside?.finish(false);
+  }
   function narrate(line,sync){
     try {
       const result=play(line,sync);
@@ -76,13 +85,13 @@ export function conversation({
       if(item.next){extra={...item.next,recovering:true};accepted(extra,true);}
       void deliver(head);
     },
-    interruptSpeech() { speech?.cut(); },
+    interruptSpeech: cut,
     submit(raw) {
       const words = raw.trim();
       const merged = extra ? extra.words + "\n" + words : words;
       if (!words || merged.length > 480) return false;
       lastInput = clock();
-      speech?.cut();
+      cut();
       interrupt();
       const turn = { id: extra?.id ?? crypto.randomUUID(), words: merged, generation: generation() };
       turn.at=extra?.at??Date.now();
@@ -100,18 +109,38 @@ export function conversation({
       // A public remark is not a Studio reply. Never overwrite a newer turn
       // or start speaking over a user, another line or a newly opened chat.
       const textOnly = quiet || sending || !!speech?.busy || line.started <= lastInput;
+      const valid=()=>!line.signal?.aborted && (!line.current || line.current());
+      if (!valid() || !line.say?.trim() || textOnly && line.signal) return false;
       reply(line, true, textOnly);
-      const sync=speech?.start(`${residentLabel} · 房间`,line.say,textOnly,line.displayed,!!line.voice);
-      if (!textOnly && line.voice) narrate(line,sync);
+      if (!speech || textOnly) {
+        speech?.start(`${residentLabel} · 房间`,line.say,true);
+        if (!textOnly && line.voice) narrate(line);
+        return false;
+      }
+      // Only the last visible phrase acknowledges a remark. Interrupted
+      // captions do not complete on an audio fallback or a later speech.
+      return new Promise(resolve=>{
+        const finish=shown=>{
+          if (aside?.finish!==finish) return;
+          aside=undefined;
+          line.signal?.removeEventListener("abort",cancel);
+          resolve(shown);
+        };
+        const cancel=()=>{cut(); interrupt();};
+        aside={valid,finish,cancel};
+        line.signal?.addEventListener("abort",cancel,{once:true});
+        const sync=speech.start(`${residentLabel} · 房间`,line.say,false,()=>finish(valid()),!!line.voice);
+        if (line.voice && valid()) narrate(line,sync);
+      });
     },
   };
 }
 
-export async function audioFor(client, id, signal) {
+export async function audioFor(client, id, signal, stream) {
   const r = await fetch("studio-voice", {
     method: "POST", cache: "no-store", redirect: "error", signal,
     headers: { "Content-Type": "application/json", "x-snow-live": "1" },
-    body: JSON.stringify({ client, id, confirm: true }),
+    body: JSON.stringify({ client, id, confirm: true, ...(stream?{stream}:{}) }),
   });
   if (!r.ok || !r.headers.get("content-type")?.startsWith("audio/mpeg")) throw Error();
   return r.arrayBuffer();

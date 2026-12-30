@@ -123,6 +123,7 @@ async function runQA() {
 
     const bilibiliWorld = new BilibiliWorld({
       dbPath,
+      cookies: {},
       ownerUid: DEFAULT_OWNER_UID,
       rooms: ["123456", "789012"],
       videoTargets: ["BV1xx411c7mD"],
@@ -286,7 +287,7 @@ async function runQA() {
     assert(actionNames.includes("comment.like"), "Discovered comment.like");
     assert(actionNames.includes("danmaku.send"), "Discovered danmaku.send");
     assert(actionNames.includes("dm.send"), "Discovered dm.send");
-    assert(actionNames.includes("danmaku.thank_gift"), "Discovered danmaku.thank_gift");
+    assert(!actionNames.some((name) => name.startsWith("danmaku.thank_")), "No automatic greetings");
 
     // 2. Action Schema Inspection
     const replyDoc = await router.read("/world/bilibili/actions/comment.reply");
@@ -308,14 +309,14 @@ async function runQA() {
     });
     assert(capturedOutbound.likes.length === 1, "comment.like executed");
 
-    // Action C: danmaku.thank_gift
-    bilibiliWorld.interact(ctx, companionActor, "danmaku.thank_gift", {
-      roomId: "123456",
-      uname: "初号机",
-      giftName: "小电视飞船",
-      num: 1,
-    });
-    assert(capturedOutbound.danmaku.some((d) => d.message.includes("感谢 初号机")), "danmaku.thank_gift executed");
+    // Action C: the speaker supplies both room and words.
+    const message = "小电视刚好赶上这一段！";
+    const sent = await bilibiliWorld.interact(ctx, companionActor, "danmaku.send", {
+      roomId: "789012",
+      message,
+    }).completion;
+    assert(sent.status === "accepted", "Local sender handoff is not a platform delivery receipt");
+    assert(capturedOutbound.danmaku.some((d) => d.roomId === "789012" && d.message === message), "danmaku.send executed");
 
     // Action D: post.publish
     bilibiliWorld.interact(ctx, companionActor, "post.publish", {

@@ -1,28 +1,53 @@
-# 感知
+# 感知：Room 里的来访与见闻
 
-**感知保留角色实际见证的变化，区分现场当前状态与她经历过的事。** 例如，重连后看到窗帘开着，不能据此断定是谁在断线时拉开了窗帘。
+**你可以让怜看见你在读书，却不想被打扰。也可以只叫她一声，不告诉她你在做什么。**
+
+## 只看与来访
+
+[打开配对房间](../../scripts/expression/room/client/page.ts#L47)时，你看得见怜，她还不知道你来了。看轨迹、开菜单、写草稿都不算来访。只读房间没有互动入口。
+
+[配对房间](boot.md#打开与关闭房间)开放来访时，按 `C` →「实况与调试」→[「来访设置」](../../scripts/expression/room/client/visit.mjs#L17)，选好后点「开始来访」。走动、选座、用茶具或发送附带现场的私聊也能开始来访。[私聊附什么](../../scripts/expression/room/client/visit.mjs#L10)看发送前的提示：关闭「共享现场」只发文字，附一次现场也不代表持续共享。
 
 ## 现场与见证
 
-角色在[定时观察前](../../packages/ema/runtime/actor/service.mjs#L438)向[居住世界](world.md)取得一份现场快照。即使房间页面没有打开，[居住世界也会主动送回](../../packages/ema/runtime/hd0/world.mjs#L65)阅读进度和动作完成的结果。角色并不持续订阅所有世界的每次变化。
+你开始互动的这一页（原页）在本机判断[距离和座位](../../scripts/expression/room/client/page.ts#L90)，不传坐标或镜头。共享[当前活动](../../scripts/expression/room/scene/visit-actions.mjs#L138)时，怜能知道你在近旁读书，看不到书页正文。另获许可的[天气类别](../../scripts/expression/room/server/access.ts#L154)只在近旁共享时可见。
 
-**现场快照交给角色本人。** 她读到了哪一页是现场事实，手机能否使用则影响[可以怎样联系群友](attention.md#观察范围与联系权限)。收到 QQ 来信时，她也能参考自己的[当前活动摘要](world.md#qq-来信与主动联系)。来信的人不会因此获得查看房间的权限。
+**知道你在喝茶，不等于看见你喝了这一口。** 开了[同室共享](../../packages/ema/src/worlds/hd0-actions.ts#L208)，怜隔着房间也可能知道你正在喝茶。喝掉多少由[住处](world.md#行动与回执)确认。只有你从动手到确认一直在近旁共享，怜才可能把[这次水量变化](../../packages/ema/src/worlds/room-actor.ts#L166)和你联系起来。
 
-要认定角色见证了来访者的操作，需要两条信息对得上：
+只要能用茶具、杯里有茶，不开共享也能喝。怜单看杯里[少了茶](../../packages/ema/runtime/hd0/dwelling.mjs#L62)，不知道是谁喝的。喝完关掉共享，会撤回还没交给她的见闻，重开也补不上。若她已经看见，你也一直愿意听，她仍可以开口。
 
-- **在场线索。** 房间获准[共享物件变化](../../packages/ema-world-room/src/launcher.ts#L37)后，页面[定期采样](../../scripts/expression/room/client/contact.mjs#L304)双方的相对位置。角色要醒着，仍在原处。发起操作的页面须在过去 [11 秒](../../packages/ema/runtime/actor/attention.mjs#L45)内报告过来访者在近旁或邻座。
-- **操作结果。** [世界确认操作](../../packages/ema/runtime/hd0/dwelling.mjs#L53)后，随回执送回物件变化前后的值。点击本身、被拒绝的请求和画面刷新都不算物件变化。
+## 交谈与原位动作
 
-## 交给注意力的事实
+只开「允许主动搭话」，怜可以先开口，却[得不到你的位置和活动说明](../../packages/ema/src/worlds/room-actor.ts#L87)。开了「允许主动动作」，还要看她当下能做什么。她[手里拿着书](../../packages/ema/src/worlds/hd0-actions.ts#L51)，可以点头，不能直接挥手。
 
-感知按物件和属性[汇总变化](../../packages/ema/src/cognition/world-attention.ts#L104)，把前后值、次数和有效期限交给[注意力](attention.md)，由它决定何时值得思考。一次操作即使改变多个属性，也只算一次。窗帘刚拉开又合回原位，两次变化若都还没提交，就会抵消。
+**愿意聊天，不等于愿意被碰。** 没有接触许可，[房间服务会拦下拥抱](../../scripts/expression/room/server/access.ts#L97)。在私聊里提交「放开我」，[原页立即叫停](../../scripts/expression/room/client/boot.mjs#L633)并阻止再次接触，不等消息送达。附带现场说[「可以靠近了」](../../scripts/expression/room/scene/affection.mjs#L164)只解除暂停。
 
-明确发给角色的[来信](actor.md)直接进入对话。若 QQ 只送来[获准感知的通知](../../packages/use-ema/src/services/inbox-receipts.ts#L157)，角色只能知道条数。通知不含正文，也不授予回复权。
+[原页分别核对](../../packages/ema/src/worlds/room.ts#L58)你是否一直愿意听、是否一直允许这项动作。你在近旁换了座，刚才的见闻和要说的话可以保留，原位的动作却不能跟过来。勾选「暂时忙」或在打开的输入框里留着[草稿](../../scripts/expression/room/client/boot.mjs#L91)，主动搭话和动作都暂停，共享照常。重新允许后，先前被拦下的回应不会补演。
 
-[任务被接收时](../../packages/ema/runtime/actor/attention.mjs#L102)，感知只移除本次提交的变化和通知，不等角色答复。提交前中断，仍有效的事实可以再用；等候期间[同一物件的新变化、同一来源的新通知](../../packages/ema/runtime/tests/presence-ambient.check.mjs#L79)留给下一次观察。
+在输入框外按 `E` [叫她一声](../../scripts/expression/room/client/page.ts#L194)，不必来访。怜对[最新这一声](../../packages/ema/src/worlds/room.ts#L70)至多答一句，也可以不答。呼唤不解除忙碌，也不代表你愿意让她继续搭话。
+
+## 回应与呈现
+
+怜想边点头边问「还要添点吗？」**[原页分别确认](../../scripts/expression/room/client/page.ts#L244)台词和动作。** 台词要[完整显示](../../scripts/expression/room/client/duplex.mjs#L120)，这不证明你读到或听见。点头要[实际画出来](../../scripts/expression/room/scene/receipts.ts#L88)并完成。只显示了台词，就只能确认台词。
+
+点头等动作另获[记录许可](../../scripts/expression/room/start.mjs#L100)才入账。[当面台词、看你一眼和侧耳听](../../packages/ema/runtime/actor/service.mjs#L463)不需要这项额外许可。
 
 ## 时效与断线
 
-每次物件变化[最多保留 45 秒](../../packages/ema/src/cognition/world-attention.ts#L83)，各自计时。同一位来访者从近旁移到邻座，刚才见证的变化仍然有效。离开近旁、关闭共享或[断开配对房间](../../packages/ema/runtime/actor/managed.mjs#L77)会清除这段现场的待处理变化。
+原页在前台、连接正常，静坐再久也不会自动结束来访。你走远或怜离开原位，尚未交给她的[近旁见闻](../../packages/ema/src/worlds/room-actor.ts#L56)就会撤回，即使你们仍在同室共享。
 
-即使退出通知丢失，在场记录连续 [25 秒](../../packages/ema/runtime/actor/contact.mjs#L7)没有更新也会失效。这些待处理的变化不写入存档，角色重启后不会重放。
+**另一页不能替原页作证。** 只看实况不会接手。[新页开始互动](boot.md#打开与关闭房间)后，原页退回只看。失焦、切到后台或断线也结束互动。旧连接[未确认的回应](../../packages/ema/src/worlds/room-actor.ts#L61)不算成功或失败，不转交、不重放。回到前台或重连先恢复只看。
+
+断线不是告别。点「离开」仍能看房间。只有获准同室共享且当时正在共享，才记为[明确离开](../../packages/ema/runtime/actor/service.mjs#L488)，再次来访或呼唤就清除这条记录。这会影响[主动联系群友](world.md#qq-来信与主动联系)的时机。
+
+## 交给注意力的事实
+
+倒茶、喝茶、再喝一口可以[一起看](../../packages/ema/src/cognition/world-attention.ts#L135)。喝空又泡满，前一杯喝过的事实还在，新茶却不是她刚递给你的那一杯。[注意力](attention.md#常规观察与短判断)安排何时想一想，添不添茶由怜决定。
+
+[明确发给她的话](world.md#事件与来信)直接作为来信交到前台。获准旁听的群聊只是背景；只有[通知](../../packages/use-ema/src/services/inbox-receipts.ts#L78)时，她知道的是[消息条数](../../packages/ema/runtime/actor/service.mjs#L292)，不是正文。
+
+## 现场与主动阅读
+
+坐在身旁不算共读。对方须[答应这次邀请](../../scripts/expression/room/scene/consent.ts#L41)，两人[按约到座](../../scripts/expression/room/server/access.ts#L67)、摊开同一册才算。[翻页不影响邀请](../../scripts/expression/room/scene/consent.ts#L10)，换书、换位或谢绝就不能沿用。
+
+你的到访和呼唤不替怜翻页。她读到哪里看[住处的进度](attention.md#调度与恢复)，去[公共书架](world.md#公共书架)查目录、翻阅或分享也由她自己选。

@@ -21,6 +21,14 @@ export function studioBar(doc, voice, info, pause, archive) {
   $("#sendButton").after($("#shut"));
   $("#sendButton").setAttribute("aria-label","发送");
   $("#shut").setAttribute("aria-label","收起输入栏");
+  const scope=doc.createElement("small");
+  scope.id="roomHistoryScope";
+  if(!archive){
+    const empty=doc.createElement("span");
+    empty.textContent="本次还没有消息。";
+    scope.append(empty,"这里只回看本次进房后的近期消息。");
+    lines.append(scope);
+  }
   let current, older, pending=false, cursor, loaded=false;
   async function recall(){
     if(!archive||pending||loaded&&!cursor)return;
@@ -59,7 +67,11 @@ export function studioBar(doc, voice, info, pause, archive) {
       cursor=page.cursor;
       loaded=true;
       if(cursor)button.textContent="更早的对话";
-      else button.remove();
+      else if(older.querySelector("p"))button.remove();
+      else {
+        scope.textContent="未查到更早的房间文字记录。";
+        button.replaceWith(scope);
+      }
       if(anchor)lines.scrollTop+=anchor.getBoundingClientRect().top-y;
       else lines.scrollTop=lines.scrollHeight;
     }catch{button.textContent="暂时没取到记录 · 再试一次";}

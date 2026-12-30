@@ -16,7 +16,7 @@
     "test:runtime": "node --test --test-concurrency=4 packages/ema/runtime/tests/*.check.mjs",
     "lab:room": "node --max-old-space-size=640 scripts/expression/room/start.mjs",
     "test:room": "node --test scripts/expression/room/tests/*.test.mjs",
-    "lab:identity": "node scripts/identity-lab.mjs",
+    "lab:identity": "vitest run packages/use-ema/tests/reading.spec.ts packages/use-ema/tests/world-reading.spec.ts packages/use-ema/tests/shared-identity.spec.ts",
     "lab:dialogue": "node scripts/dialogue-lab.mjs",
     "pack:studio": "pnpm --filter @penguinharness/use-ema... run build && node scripts/check-packages.mjs --pack-use-ema",
     "check:packages": "node scripts/check-packages.mjs",

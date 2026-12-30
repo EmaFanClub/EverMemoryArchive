@@ -10,23 +10,21 @@ import { offerConversationSight,describeExposure,type ConversationLens,type Conv
 
 // The room adapter runs under the same account and owns a private single-use
 // pipe. Only the aim leaves through this socket, not a prompt or a reply.
-export function takeExposure(pipe:string,turn:string,actor:string,choice:Aim&{id:string}){
-  return new Promise<{image:string;marks:unknown}>((resolve,reject)=>{
-    const socket=createConnection(pipe)
-    const fail=()=>{socket.destroy();reject(Error("no view"))}
-    const timer=setTimeout(fail,12000)
-    socket.once("close",()=>clearTimeout(timer))
-    socket.on("error",fail)
-    socket.once("connect",()=>socket.write(JSON.stringify({turn,actor,choice})+"\n"))
+export async function takeExposure(pipe:string,turn:string,actor:string,choice:Aim&{id:string}){
+  const socket=createConnection(pipe)
+  const timer=setTimeout(()=>socket.destroy(Error("no view")),12000)
+  try{
+    socket.write(JSON.stringify({turn,actor,choice})+"\n")
     let raw=""
-    socket.setEncoding("utf8").on("data",part=>{
-      raw+=part
-      if(raw.length>192000)fail()
-    })
-    socket.once("end",()=>{
-      try{resolve(JSON.parse(raw))}catch{fail()}
-    })
-  })
+    for await(const chunk of socket.setEncoding("utf8")){
+      raw+=chunk
+      if(raw.length>192000)throw Error("no view")
+    }
+    return JSON.parse(raw) as {image:string;marks:unknown}
+  }finally{
+    clearTimeout(timer)
+    socket.destroy()
+  }
 }
 
 // Only the standalone installation owns this socket, sight grant and meter.
@@ -38,8 +36,14 @@ export async function privateLens(opts:{channel:unknown;actorId:string;directory
     if(project!=="default_project"||!grant||typeof grant.nonce!=="string"||!/^[a-f0-9]{32}$/.test(grant.nonce)||
        typeof grant.service!=="string"||!/^ema-[a-z0-9-]{1,54}-life$/.test(grant.service))return
     const dir="/tmp/ema-turn-"+grant.nonce
-    const uid=process.getuid?.(),folder=lstatSync(dir),pipe=join(dir,"frame"),socket=lstatSync(pipe)
-    if(uid===undefined||!folder.isDirectory()||folder.uid!==uid||(folder.mode&0o077)||!socket.isSocket()||socket.uid!==uid)return
+    const uid=process.getuid?.(),pipe=join(dir,"frame")
+    const endpoint=()=>{
+      const folder=lstatSync(dir),socket=lstatSync(pipe)
+      if(uid===undefined||!folder.isDirectory()||folder.uid!==uid||(folder.mode&0o077)||!socket.isSocket()||socket.uid!==uid)return
+      return [folder.dev,folder.ino,socket.dev,socket.ino].join(":")
+    }
+    const original=endpoint()
+    if(!original)return
     const home=homedir()
     const account=bindLens(actorId,grant.service,directory)
     if(!account)return
@@ -47,11 +51,8 @@ export async function privateLens(opts:{channel:unknown;actorId:string;directory
     const id=randomBytes(12).toString("hex")
     const labels=Object.fromEntries(details.map((k:string)=>[k,roomEntities[k].name]))
     return offerConversationSight({id,targets,details,labels,current:account.current,async inspect(choice){
-      // The initial text turn can outlive its sender. Never reconnect an
-      // old aim to a replacement socket at the same path.
-      const f=lstatSync(dir),s=lstatSync(pipe)
-      if(f.uid!==uid||(f.mode&0o077)||s.uid!==uid||!f.isDirectory()||!s.isSocket()||
-         f.dev!==folder.dev||f.ino!==folder.ino||s.dev!==socket.dev||s.ino!==socket.ino)return
+      // A delayed turn must not reconnect to a new sender at the same path.
+      if(endpoint()!==original)return
       const {image,marks}=await takeExposure(pipe,turn,actorId,{...choice,id})
       const frame=account.frame({image,marks,focus:choice.focus})
       if(!frame)return

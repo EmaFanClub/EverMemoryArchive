@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import type { EmaGlobalConfig } from "@prism-shadow/EverMemoryArchive";
+import type { EmaBudgetPolicyConfig, EmaGlobalConfig } from "@prism-shadow/EverMemoryArchive";
 import {
   assertSafeId,
   getAgentStateDir,
@@ -10,14 +10,17 @@ import {
   type WorkbenchResponse,
 } from "../shared.js";
 import { enqueueCompanionTurn, registerPenguinAgent } from "./chat-session.js";
+import { actorResult } from "./companion-settings.js";
 import {
   compileAndSyncPersona,
   getPersona,
-  listPersonas,
+  listPersonaIds,
   newPersonaId,
   pendingPersonaDir,
   sanitizeSingleLineText,
+  writePersonaCard,
   writePersonaDraft,
+  type parsePersonaCard,
   type PersonaDraft,
 } from "./persona-store.js";
 
@@ -27,8 +30,14 @@ export async function provisionPersona(
   body: PersonaDraft & { projectId?: string },
   cfg: EmaGlobalConfig,
   runtime?: UseEmaRuntimeOptions,
+  { card, host = runtime?.actors, pause, budget }: {
+    card?: ReturnType<typeof parsePersonaCard>;
+    host?: Parameters<typeof actorResult>[0];
+    pause?: boolean;
+    budget?: { limits: Partial<EmaBudgetPolicyConfig>; save(id: string): boolean };
+  } = {},
 ): Promise<WorkbenchResponse> {
-  const id = newPersonaId(body);
+  const id = card?.id ?? newPersonaId(body);
   const agentId = toAgentId(id);
   // newPersonaId already checks the length and characters. Penguin also requires
   // a leading letter and excludes reserved device names on all platforms.
@@ -42,11 +51,11 @@ export async function provisionPersona(
   ) {
     throw new Error("当前 EMA 存档不属于这个 Penguin 项目。");
   }
-  const name = sanitizeSingleLineText(body.name ?? "", id);
+  const name = sanitizeSingleLineText(card?.name ?? body.name ?? "", id);
   if (name.length > 100) throw new Error("角色名不能超过 100 个字符。");
   const key = createHash("sha256")
     .update(
-      JSON.stringify([
+      JSON.stringify(card ? ["card", projectId, id, card.cardId, card.importedFrom] : [
         projectId,
         id,
         body.name,
@@ -60,6 +69,11 @@ export async function provisionPersona(
       ]),
     )
     .digest("hex");
+  // A pending retry must preserve the original consent. Once published,
+  // a replay only inspects current status, even if these settings changed.
+  const launch = pause || budget
+    ? createHash("sha256").update(JSON.stringify([!!pause, budget?.limits])).digest("hex")
+    : undefined;
   const root = cfg.personasDir;
   const live = path.join(root, id);
   // The hidden directory is not discoverable as a persona, even after a restart.
@@ -80,13 +94,23 @@ export async function provisionPersona(
       },
     };
   }
-  function published(syncResult: ReturnType<typeof compileAndSyncPersona>, replayed: boolean) {
+  async function published(syncResult: ReturnType<typeof compileAndSyncPersona>, replayed: boolean) {
+    // Publication is durable. Only its first successful writer can enrol the
+    // actor, and any explicit allowance must be saved before the clock starts.
+    let funded = true;
+    if (!replayed && budget) {
+      try { funded = budget.save(id); } catch { funded = false; }
+    }
+    const actor = await actorResult(host, id, replayed ? undefined : { action: "create", enabled: funded && !pause });
+    if (!funded) return { status: 503, body: { success: false, stage: "budget_not_saved", replayed, actor } };
     return {
       status: 200,
       body: {
         success: true,
         stage: "ready",
         replayed,
+        actor,
+        ...(card && { id, importedFrom: card.importedFrom }),
         persona: getPersona(id, root, cfg),
         syncResult,
       },
@@ -95,17 +119,17 @@ export async function provisionPersona(
   const conflict = blocked(409, "conflict", "这个标识属于另一次创建或已有 Agent，请核对角色 ID。");
   return enqueueCompanionTurn(agentId, async () => {
     const ready = fs.existsSync(live);
-    const hasCollision = () => listPersonas(root).some((p) => toAgentId(p.id) === agentId);
+    const hasCollision = () => listPersonaIds(root).some(existing => toAgentId(existing) === agentId);
     if (!ready && hasCollision()) return conflict;
     const file = path.join(ready ? live : draft, marker);
     const save = (value: object) => {
-      fs.writeFileSync(file + ".tmp", JSON.stringify({ key, ...value }), { mode: 0o600 });
+      fs.writeFileSync(file + ".tmp", JSON.stringify({ key, launch, ...value }), { mode: 0o600 });
       fs.renameSync(file + ".tmp", file);
     };
     if (ready || fs.existsSync(pending)) {
       if (!fs.existsSync(file)) return conflict;
       const receipt = JSON.parse(fs.readFileSync(file, "utf8"));
-      if (receipt.key !== key) return conflict;
+      if (receipt.key !== key || (!ready && receipt.launch !== launch)) return conflict;
       if (ready) {
         if (!receipt.syncResult) return conflict;
         return published(receipt.syncResult, true);
@@ -120,8 +144,9 @@ export async function provisionPersona(
       const temp = fs.mkdtempSync(path.join(root, ".new-"));
       try {
         const dir = path.join(temp, id);
-        writePersonaDraft(body, id, dir, root);
-        fs.writeFileSync(path.join(dir, marker), JSON.stringify({ key }), { mode: 0o600 });
+        if (card) writePersonaCard(card, dir);
+        else writePersonaDraft(body, id, dir, root);
+        fs.writeFileSync(path.join(dir, marker), JSON.stringify({ key, launch }), { mode: 0o600 });
         fs.renameSync(temp, pending);
       } catch (err) {
         fs.rmSync(temp, { recursive: true, force: true });

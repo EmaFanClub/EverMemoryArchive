@@ -28,13 +28,14 @@ function setup({room=new T.Group(),plates=[1,2],visitor=["meal","clear"],tea=fal
   const scene=new T.Scene(),stage=new T.Group();room.name="HD0";scene.add(room,stage);
   const s=ai.initial();ai.liveStage(s);ai.setWorldObjects(s,true);
   const state=plates.includes(1)?1:plates.includes(2)?2:0;
-  assert(ai.mergeHome(s,{
+  const frame={
     status:"ready",activity:"resting",age:0,timing:{at:1797696200,seq:2},
     habitat:{v:1,at:"desk",hand:null,revision:3,layout:0,vase:false,
       bins:{table:[10,9,8],tray:[],night:[2],sofa:[]},version:null,page:null},
     home:{v:1,rev:2,active:null,available:[],glance:null,cups:tea?[80,85]:[0,0],plates,visitor,
       state:[state,+tea,0,0,2,0],plants:[[0,87],[5,3],[80,50],[15,31]]},
-  },ai.residentPose));
+  };
+  assert(ai.mergeHome(s,frame,ai.residentPose));
   const view=ai.homePose(s);
   createMeal(stage).pose(view,[{},{}]);
   if(tea)createTea(stage).pose(view,[{},{}]);
@@ -42,7 +43,7 @@ function setup({room=new T.Group(),plates=[1,2],visitor=["meal","clear"],tea=fal
     scene.updateMatrixWorld(true);
     return ai.pointRain(s,{world:{room},actors:[],cam:camera(v),stage,w:1180,h:738,x,y});
   }
-  return {s,stage,scene,room,pick};
+  return {s,stage,scene,room,pick,frame};
 }
 function first(s,card,ports){
   const menu=ai.expandRain(s,card);
@@ -53,7 +54,7 @@ function first(s,card,ports){
 }
 test("rice, spoon, tray, crumbs and bowl keep the right portion, with and without tea",()=>{
   for(const tea of [false,true]){
-    const {s,pick,room}=setup({tea}), served=[];
+    const {s,pick,room,frame}=setup({tea}), served=[];
     for(const [x,y,slot] of [[858,149,0],[839,126,0],[869,188,0],[312,194,1],[277,182,1]]){
       const card=pick(x,y);
       assert.deepEqual(card.hit,{kind:"dish",slot});
@@ -61,11 +62,17 @@ test("rice, spoon, tray, crumbs and bowl keep the right portion, with and withou
       assert.equal(first(s,card,{serve:p=>served.push(p)}),skill);
       assert.deepEqual(served.at(-1),{skill,slot,revision:3,serial:2});
     }
+    s.now+=600;
     const stale=pick(858,149), menu=ai.expandRain(s,stale);
-    s.house.dwelling.rev++;
+    assert.equal(menu.choices[0].id,"meal");
+    frame.home.rev++;
+    frame.home.visitor=["clear"];
+    frame.timing.seq++;
+    frame.timing.at+=600;
+    assert(ai.mergeHome(s,frame,ai.residentPose));
     assert(!ai.chooseRain(s,stale,[],"meal",menu.token,{}));
-    s.now+=33;
     assert.equal(first(s,pick(858,149),{}),"portion");
+    assert.equal(ai.expandRain(s,pick(312,194)).choices[0].id,"clear");
     assert.equal(served.length,5);
     box(room,"Wall",[1.8,1.08,-1.79],[1,.05,1]);
     assert.notEqual(pick(858,149)?.hit.kind,"dish");

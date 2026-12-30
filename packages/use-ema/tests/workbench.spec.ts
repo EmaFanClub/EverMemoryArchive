@@ -3,7 +3,12 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { iconImage, readLibraryPackage } from "@prismshadow/penguin-core";
+import { iconImage, projectConfigPath, readLibraryPackage } from "@prismshadow/penguin-core";
+import { Hono } from "hono";
+import { stringify } from "smol-toml";
+import { ActorHost } from "../src/services/actor-host.js";
+import { resolveEmaConfig } from "../src/shared.js";
+import { openScene } from "./hd0.js";
 import {
   handleWorkbenchRequest,
   isChatCapableModelId,
@@ -12,7 +17,7 @@ import {
   sortChatModels,
   type WorkbenchHost,
 } from "../src/module.js";
-import { createUseEmaRoutes } from "../src/routes.js";
+import { createUseEmaRoutes, type UseEmaRoutesDeps } from "../src/routes.js";
 import { UseEmaPlugin } from "../src/index.js";
 import { ActorActions } from "../src/services/actor-actions.js";
 import type { BuiltinPersonaEntry } from "../src/persona-contract.js";
@@ -21,6 +26,58 @@ import { WorldProcess } from "../src/world-client.js";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const pkgRoot = path.resolve(__dirname, "..");
 const repoPackagesDir = path.resolve(pkgRoot, "..");
+const studioPath = "/api/plugins/@penguinharness/use-ema";
+
+async function publishingStudio(builtinPersonas?: BuiltinPersonaEntry[]) {
+  const dataRoot = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "use-ema-fresh-")));
+  const registration = vi.spyOn(globalThis, "fetch").mockImplementation(async (url, init) => {
+    if (init?.method !== "POST" || !String(url).endsWith("/api/projects/default_project/agents")) throw Error("Unexpected fetch");
+    const { agentId } = JSON.parse(String(init?.body));
+    return Response.json({ agent: { agentId } }, { status: 201 });
+  });
+  // Run the real host and World, but never advance to a scheduled model call.
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  let actors: ActorHost | undefined;
+  const close = async () => {
+    try {
+      await actors?.dispose();
+    } finally {
+      vi.useRealTimers();
+      registration.mockRestore();
+      fs.rmSync(dataRoot, { recursive: true, force: true });
+    }
+  };
+  try {
+    const runtime: UseEmaRoutesDeps = { dataRoot, builtinPersonas };
+    const app = new Hono<{ Variables: { user: { userId: string; isAdmin: boolean }; sessionVia: string } }>();
+    app.use("*", async (c, next) => {
+      c.set("user", { userId: "alex", isAdmin: true });
+      c.set("sessionVia", "desktop");
+      await next();
+    });
+    app.route(studioPath, createUseEmaRoutes(runtime));
+    const post = (path: string, body: object, edit?: object) => app.request(studioPath + path, {
+      method: "POST", body: JSON.stringify(body),
+      headers: { "Content-Type": "application/json", ...(edit && { "X-Ema-Edit": encodeURIComponent(JSON.stringify(edit)) }) },
+    });
+
+    // The first GET, not host setup, must bootstrap an empty Studio in Penguin AppData.
+    const list = await app.request(studioPath + "/personas");
+    expect(list.status).toBe(200);
+    expect(await list.json()).toEqual({ personas: [] });
+    expect(fs.existsSync(path.join(dataRoot, "projects/default_project/agents/system_agent/app/data/ema/config.toml"))).toBe(true);
+    expect(fs.existsSync(path.join(dataRoot, "ema"))).toBe(false);
+    const model = { provider: "custom", model_id: "offline-model" };
+    const pricing = { unit: "usd_per_mtok", cache_write: 2, cache_read: 0.2, output: 10 };
+    fs.writeFileSync(projectConfigPath(dataRoot, "default_project"), stringify({ default_model: model, models: [{ ...model, pricing }] }));
+    actors = new ActorHost(dataRoot, resolveEmaConfig(runtime), openScene);
+    runtime.actors = actors;
+    return { app, post, actors, registration, dataRoot, close };
+  } catch (error) {
+    await close();
+    throw error;
+  }
+}
 
 describe("Penguin Hybrid Plugin (@penguinharness/use-ema)", () => {
   let sharedTmpDataRoot = "";
@@ -81,16 +138,9 @@ describe("Penguin Hybrid Plugin (@penguinharness/use-ema)", () => {
       },
     ];
 
-    const freshRoot = fs.mkdtempSync(path.join(os.tmpdir(), "use-ema-builtin-"));
+    const { app, post, actors, dataRoot: freshRoot, close } = await publishingStudio(builtinPersonas);
     try {
-      const app = createUseEmaRoutes({ dataRoot: freshRoot, builtinPersonas });
-
-      // 1. Active companions start EMPTY — contributed cards are NOT auto-created!
-      const listBefore = await app.request("/api/plugins/@penguinharness/use-ema/personas");
-      expect(listBefore.status).toBe(200);
-      expect(await listBefore.json()).toEqual({ personas: [] });
-
-      // 2. Contributed cards appear in GET /persona-cards with imported: false
+      // Contributed cards appear in GET /persona-cards with imported: false
       const cardsRes = await app.request("/api/plugins/@penguinharness/use-ema/persona-cards");
       expect(cardsRes.status).toBe(200);
       const cardsBody = (await cardsRes.json()) as { cards: Array<any> };
@@ -100,17 +150,19 @@ describe("Penguin Hybrid Plugin (@penguinharness/use-ema)", () => {
         expect(c.avatarDataUrl).toMatch(/^data:image\/png;base64,/);
       }
 
-      // 3. Explicitly importing aoi_rei copies it into Penguin's PRFC-0036 AppData folder without mutating the package
+      // Explicitly importing aoi_rei copies it into Penguin's PRFC-0036 AppData folder without mutating the package
       const beforePkgToml = fs.readFileSync(path.join(aoiDir, "persona", "persona.toml"), "utf-8");
-      const importRes = await app.request("/api/plugins/@penguinharness/use-ema/persona/import", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ cardId: "aoi_rei" }),
-      });
+      const importCard = () => post("/persona/import", { cardId: "aoi_rei" });
+      const importRes = await importCard();
       expect(importRes.status).toBe(200);
       const imported = (await importRes.json()) as any;
       expect(imported.success).toBe(true);
       expect(imported.id).toBe("aoi_rei");
+      expect(imported.actor.state).toBe("online");
+      expect(actors.port(imported.id)).toBeDefined();
+      await actors.setEnabled(imported.id, false);
+      expect(await (await importCard()).json()).toMatchObject({ replayed: true, actor: { state: "paused" } });
+      expect(actors.port(imported.id)).toBeUndefined();
       expect(
         fs.existsSync(
           path.join(
@@ -154,7 +206,7 @@ describe("Penguin Hybrid Plugin (@penguinharness/use-ema)", () => {
       expect(cardsAfter.cards.find((c) => c.id === "aoi_rei")?.imported).toBe(true);
       expect(cardsAfter.cards.find((c) => c.id === "sakana-kawaii")?.imported).toBe(false);
     } finally {
-      fs.rmSync(freshRoot, { recursive: true, force: true });
+      await close();
     }
   });
 
@@ -186,46 +238,20 @@ describe("Penguin Hybrid Plugin (@penguinharness/use-ema)", () => {
   });
 
   it("bootstraps default config on fresh dataRoot and supports first-run onboarding create/profile/memory/world flow", async () => {
-    const freshRoot = fs.mkdtempSync(path.join(os.tmpdir(), "use-ema-fresh-"));
-    const registration = vi.spyOn(globalThis, "fetch").mockResolvedValue(Response.json({ agent: { agentId: "rei_test" } }, { status: 201 }));
+    const { app, post, actors, registration, close } = await publishingStudio();
     try {
-      const app = createUseEmaRoutes({ dataRoot: freshRoot });
-
-      // 1. Fresh install: GET /personas auto-bootstraps config.toml in Penguin's PRFC-0036 AppData folder and returns []
-      const list0 = await app.request("/api/plugins/@penguinharness/use-ema/personas");
-      expect(list0.status).toBe(200);
-      expect(await list0.json()).toEqual({ personas: [] });
-      expect(
-        fs.existsSync(
-          path.join(
-            freshRoot,
-            "projects",
-            "default_project",
-            "agents",
-            "system_agent",
-            "app",
-            "data",
-            "ema",
-            "config.toml",
-          ),
-        ),
-      ).toBe(true);
-      expect(fs.existsSync(path.join(freshRoot, "ema"))).toBe(false);
-
-      // 2. Onboarding Step 1: create first companion
-      const createRes = await app.request("/api/plugins/@penguinharness/use-ema/persona/create", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          id: "rei-test",
-          name: "苍星怜",
-          owner: "阿怜",
-        }),
-      });
+      const create = () => post("/persona/create", { id: "rei-test", name: "苍星怜", owner: "阿怜" });
+      const createRes = await create();
       expect(createRes.status).toBe(200);
       const created = (await createRes.json()) as any;
       expect(created.success).toBe(true);
       expect(created.persona.id).toBe("rei-test");
+      expect(created.actor.state).toBe("online");
+      const port = actors.port(created.persona.id);
+      expect(port).toBeDefined();
+      expect(await (await create()).json()).toMatchObject({ replayed: true, actor: { state: "online" } });
+      expect(actors.port(created.persona.id)).toBe(port);
+      expect(registration).toHaveBeenCalledTimes(1);
       expect(created.persona.profile.displayName).toBe("苍星怜");
       expect(created.persona.profile.owner).toBe("阿怜");
       expect(fs.existsSync(created.syncResult.syncedAgentPath)).toBe(true);
@@ -322,8 +348,34 @@ describe("Penguin Hybrid Plugin (@penguinharness/use-ema)", () => {
       expect(uninstallWorldRes.status).toBe(200);
       expect(((await uninstallWorldRes.json()) as any).installed).not.toContain("web");
     } finally {
-      registration.mockRestore();
-      fs.rmSync(freshRoot, { recursive: true, force: true });
+      await close();
+    }
+  });
+
+  it("only starts a Teacher proposal on confirmation; a replay cannot resume a paused companion", async () => {
+    const { post, registration, actors, close } = await publishingStudio();
+    try {
+      const id = "teacher-demo", userId = "alex", sessionId = "s1";
+      const proposal = { sessionId, turn: "2026-12-28T09:00:00.000Z", id: "", target: "", editAction: "create" };
+      const pin = await post("/studio/receipts", { userId, action: "pin", ...proposal });
+      expect(pin.status).toBe(200);
+      expect(registration).not.toHaveBeenCalled();
+      expect(actors.status(id).state).toBe("unmanaged");
+
+      const edit = { requestId: crypto.randomUUID(), userId, sessionId, proposal };
+      const confirm = () => post("/persona/create", { id, name: "林林" }, edit);
+      const saved = await confirm();
+      expect(saved.status).toBe(200);
+      expect(JSON.parse(decodeURIComponent(saved.headers.get("X-Ema-Edit")!))).toMatchObject({ state: "saved" });
+      expect(await saved.json()).toMatchObject({ replayed: false, actor: { state: "online" } });
+      expect(actors.port(id)).toBeDefined();
+      expect(await actors.setEnabled(id, false)).toMatchObject({ state: "paused" });
+      expect((await confirm()).headers.get("X-Ema-Replayed")).toBe("1");
+      expect(actors.status(id).state).toBe("paused");
+      expect(actors.port(id)).toBeUndefined();
+      expect(registration).toHaveBeenCalledTimes(1);
+    } finally {
+      await close();
     }
   });
 
@@ -828,15 +880,26 @@ describe("Penguin Hybrid Plugin (@penguinharness/use-ema)", () => {
         expect(Object.fromEntries(tools.map(({ name, inputSchema }) =>
           [name, Object.keys(inputSchema.properties).sort()]))).toEqual({
           post: ["messages", "to"],
-          act: ["choice"],
+          act: ["action", "args", "here", "world"],
           recall: ["from", "query"],
+        });
+        expect(tools.find(t => t.name === "act")?.inputSchema).toMatchObject({
+          required: ["here"], additionalProperties: false, properties: { args: { type: "object" } },
         });
         // Inspect the instance reached through Hono without granting a task or faking its handler.
         const calls = vi.spyOn(ActorActions.prototype, "call");
         disposers.push(() => { calls.mockRestore(); });
         const unbound = await rpc("tools/call", { name: "post", arguments: { to: "expired", messages: ["not sent"] } });
         expect(unbound.isError).toBe(true);
-        expect(calls).toHaveBeenCalledOnce();
+        const here = "current", world = "demo", action = "read", args = { page: 2 };
+        for (const input of [{}, { choice: "old" }, { here, choice: "old" }, { here, action }, { here, world, args },
+          { here: " " }, { here, world, action, args: [] }]) {
+          expect((await rpc("tools/call", { name: "act", arguments: input })).isError).toBe(true);
+        }
+        expect(calls).toHaveBeenCalledOnce(); // only post got as far as the host
+        const valid = [{ here }, { here, world }, { here, world, action }, { here, world, action, args }];
+        for (const input of valid) await rpc("tools/call", { name: "act", arguments: input });
+        expect(calls.mock.calls.slice(1).map(([name, input]) => [name, input])).toEqual(valid.map(input => ["act", input]));
         const actions = calls.mock.contexts[0] as ActorActions;
         expect(actions.mcpUrl?.()).toBeUndefined();
         config.port = 17001;

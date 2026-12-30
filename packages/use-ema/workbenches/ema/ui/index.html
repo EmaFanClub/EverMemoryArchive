@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>EMA Studio</title>
   <link rel="icon" href="./icon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="./dist/style.css?v=46">
+  <link rel="stylesheet" href="./dist/style.css?v=50">
 </head>
 <body>
   <div class="ema-shell" data-view="teacher">
@@ -34,6 +34,9 @@
 
             <!-- Composer Area -->
             <div class="composer-container">
+              <button id="activity-notice" class="btn btn-ghost btn-sm" type="button" data-open-activity hidden>
+                <span></span><span>管理 <span aria-hidden="true">›</span></span>
+              </button>
               <div id="studio-composer"></div>
               <div id="resume-list" aria-label="继续伙伴对话"></div>
             </div>
@@ -63,6 +66,7 @@
 
       <section id="step-create" class="step-view">
         <div class="narrow-container compact">
+          <p id="creation-activity-note" class="section-desc" hidden>伙伴自主活动时会使用当前模型和预算，可能产生费用。</p>
           <div id="persona-cards-section" class="persona-cards-section" style="display: none;">
             <div class="persona-cards-header">
               <span class="field-label">从角色卡导入</span>
@@ -90,13 +94,13 @@
               </div>
 
               <div class="field-group">
-                <label for="input-persona-id" class="field-label">伙伴 ID（创建后不可修改）</label>
-                <input type="text" id="input-persona-id" class="field-input" placeholder="例如：hoshino" readonly>
+                <label for="input-persona-owner" class="field-label">伙伴怎么称呼我</label>
+                <input type="text" id="input-persona-owner" class="field-input" placeholder="例如：阿岚">
               </div>
 
               <div class="field-group">
-                <label for="input-persona-owner" class="field-label">伙伴怎么称呼我</label>
-                <input type="text" id="input-persona-owner" class="field-input" placeholder="例如：阿岚">
+                <label for="input-persona-id" class="field-label">伙伴 ID（选填，创建后不可修改）</label>
+                <input type="text" id="input-persona-id" class="field-input" placeholder="留空自动生成" readonly>
               </div>
 
               <div class="form-footer">
@@ -112,11 +116,13 @@
         <div class="narrow-container compact">
           <div id="persona-rhythm-card" class="activity-rhythm-card">
             <div class="activity-rhythm-head">
-              <span id="activity-rhythm-meta" class="meta-label">加载中...</span>
-              <button id="btn-refresh-activity" class="btn btn-ghost btn-sm" type="button">刷新</button>
+              <span id="activity-rhythm-meta" class="meta-label" role="status">正在读取作息…</span>
+              <div>
+                <button class="btn btn-secondary btn-sm" type="button" data-open-activity>管理自主活动</button>
+                <button id="btn-refresh-activity" class="btn btn-ghost btn-sm" type="button">刷新</button>
+              </div>
             </div>
             <div id="activity-rhythm-grid" class="activity-rhythm-grid"></div>
-            <div id="activity-recent-ticks" class="activity-recent-ticks"></div>
           </div>
         </div>
       </section>
@@ -488,6 +494,6 @@
     <div id="toast" class="toast" role="status" aria-live="polite"></div>
   </div>
 
-  <script src="./dist/app.js?v=41"></script>
+  <script src="./dist/app.js?v=48"></script>
 </body>
 </html>

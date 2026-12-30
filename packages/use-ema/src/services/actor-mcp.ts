@@ -6,8 +6,7 @@ import type { ActorActions, ActorTool } from "./actor-actions.js";
 
 const text = z.string().refine(s => !!s.trim());
 
-// The definitions stay fixed. A scene changes the offered objects, not the
-// tool list or the identity of the actor using it.
+// Worlds describe their own capabilities. The tool definitions stay fixed.
 export function createActorMcp(actions: ActorActions, sessions: PenguinRunningTools) {
   const app = new Hono();
   app.post("/", async c => {
@@ -29,8 +28,12 @@ export function createActorMcp(actions: ActorActions, sessions: PenguinRunningTo
       inputSchema: z.strictObject({ to: text, messages: z.array(text).min(1) }),
     }, call("post"));
     server.registerTool("act", {
-      description: "执行现场列出的一项行动。choice 取该项引用，以回执判断进展。",
-      inputSchema: z.strictObject({ choice: text }),
+      description: "只填本轮 here 列出世界；加 world 看用法。可按需查物件，已知动作可直接填 here、world、action 和所需的 args。以世界回执为准，排队或开始都不是完成。",
+      inputSchema: z.strictObject({
+        here: text, world: text.optional(), action: text.optional(),
+        args: z.record(z.string(), z.unknown()).optional(),
+      }).refine(({ world, action, args }) => (!action || !!world) && (!args || !!action),
+        "action 需要 world，args 需要 action。"),
     }, call("act"));
     server.registerTool("recall", {
       description: "回想自己的经历。from 取本轮的回忆引用，query 填关键词或记得的一小段原话。概括不是逐字引语。",

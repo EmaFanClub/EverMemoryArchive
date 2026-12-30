@@ -90,17 +90,17 @@ import { distance, clear } from "./floor.mjs";
 
 export { setRoomRate, seekRhythm, rhythmSnapshot, setRhythmIntent } from "./rhythm.mjs";
 import { endCompany, tickCompany } from "./companionship.mjs";
-export { commitVisitor, objectPreview, offerTurn, answerTurn, finishFocus, endCompany, softenSpeech, surroundings } from "./companionship.mjs";
+export { commitVisitor, objectPreview, offerTurn, currentTurn, answerTurn, finishFocus, endCompany, softenSpeech, surroundings } from "./companionship.mjs";
 import { cancelAffection } from "./affection.mjs";
 import { stopSkill } from "./capabilities.mjs";
 export { setWorldObjects, soloPending } from "./capabilities.mjs";
+export { presentedSkill } from "./receipts.ts";
 export { stopWords } from "./affection-policy.mjs";
-export { confirmCompany, pauseCompany, residentSkill, localMask } from "./companionship.mjs";
+export { confirmCompany, pauseCompany, residentSkill, residentActions } from "./companionship.mjs";
 export { setAffection, beginAffection, cancelAffection, scopeFor, visitorBoundary } from "./affection.mjs";
 import { localScene } from "./shared-home.mjs";
 import { visiting, inviteVisit, ordinaryUI } from "./visit-actions.mjs";
-export { bindVisit, confirmedVisit } from "./visit-actions.mjs";
-export {samplePresence,sceneSignal,releaseFocus} from "./parallel.mjs";
+export { bindVisit } from "./visit-actions.mjs";
 export {homePose} from "./dwelling-pose.mjs";
 export {liveStage,mergeHome,carryReader} from "./shared-home.mjs";
 import { projectResident } from "./resident.mjs";
@@ -171,12 +171,12 @@ export function perform(s, cue) {
     cancelAffection(s);return;
   }
   if (s.house?.affection && /^(?:my[A-Z]|walkOut$|activity:go:0:|sofa:seat:0:)/.test(cue))
-    cancelAffection(s);
+    cancelAffection(s,false);
   if (s.house?.pair && ["release","prop:cancel","closeRead","life:end"].includes(cue)) {
     endCompany(s);
     return;
   }
-  if (s.house && (s.house.pair || s.house.readSeat) && /^(?:my[A-Z]|walkOut|activity:go:0|release|prop:cancel|closeRead)/.test(cue))
+  if (s.house?.pair && /^(?:my[A-Z]|walkOut|activity:go:0|release|prop:cancel|closeRead)/.test(cue))
     endCompany(s);
   const routed = localScene(s,cue);
   if (visiting(s)) {
@@ -344,9 +344,9 @@ function installInteractionInput() {
 // trick the browser's media, network, or real-time input clocks.
 export function step(s, inp, c, dt) {
   if(s.house&&!s.rehearsal&&(inp.x||inp.z)){
-    s.house.present=true;
-    if(s.house.affection)cancelAffection(s);
-    if(!s.house.moving || s.house.pair || s.house.readSeat)endCompany(s);
+    if(!s.house.moving)s.house.visitorInput=true;
+    if(s.house.affection)cancelAffection(s,false);
+    if(!s.house.moving || s.house.pair)endCompany(s);
     s.house.moving=true;
   } else if(s.house)s.house.moving=false;
   if (!Number.isFinite(dt) || dt <= 0) return;
@@ -533,11 +533,6 @@ function stepRoom(s, inp, c, dt) {
   if (s.reading) {
     advanceRead(s, dt, mag, c);
     return;
-  }
-  if (s.wantHug && s.now >= s.wantHug) {
-    s.wantHug = 0;
-    s.hugStep = null;
-    s.noLane = s.now + 2.8;
   }
   if (mag > 0.0001 && (s.wantHug || s.hug)) releaseHug(s);
   if (s.hug) {

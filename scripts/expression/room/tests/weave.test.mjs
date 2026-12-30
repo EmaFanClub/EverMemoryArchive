@@ -1,8 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {recallAssociations} from "../../../../packages/ema/src/cognition/semantic-memory.ts";
-import {skyForPresence} from "../server/real-world.mjs";
-import {signalPacket} from "../server/contact.mjs";
+import {skyForEncounter} from "../server/real-world.mjs";
 
 test("stored links recall from live matching cues only; no editing turn, crossover or renewal",()=>{
   const now=1797696200, scope="one";
@@ -17,20 +16,24 @@ test("stored links recall from live matching cues only; no editing turn, crossov
   assert.equal(graph.links[0].seen,0);
   assert.equal(graph.links[0].confirmed,now-1);
 });
-test("weather is a current authorized categorical observation, never a browser value, preview, or permission request",async()=>{
- const client="a".repeat(36),visitor={seat:"sofa",activity:"read"};
- const p={op:"near",cue:"near",visitor,ambient:true,revision:1,allowSky:true,sky:"rain",city:"invalid"};
- let n=0,granted=true,source="model",condition="snow";
- const broker={read:async()=>{n++;return {connected:true,permissions:{weather:granted?"granted":"revoked"},
-   data:{weather:{source,condition},outdoor:{temperature:3}}}}};
- const sky=(patch={},enabled=true)=>skyForPresence(broker,{...p,...patch},enabled);
- for(const item of [{ambient:false},{op:"call"},{allowSky:false},{cue:"voice"},{visitor:null}])assert.equal(await sky(item),undefined);
- assert.equal(await sky({},false),undefined);
- assert.equal(n,0);
- assert(!("sky" in signalPacket(client,p)));
- assert.deepEqual(signalPacket(client,p,await sky()),{client,op:"near",cue:"near",visitor,revision:1,ambient:true,sky:"snow"});
- granted=false;assert.equal(await sky(),undefined);
- granted=true;source="manual";assert.equal(await sky(),undefined);
- source="model";condition="other";assert.equal(await sky(),undefined);
- assert.equal(await skyForPresence({read:async()=>{throw Error()}},p,true),undefined);
+test("the weather port reads one authorized model category, not a preview or a permission request",async()=>{
+  let connected=true, granted=true, source="model", condition="snow";
+  const port={
+    request:assert.fail,
+    read:async()=>({connected,permissions:{weather:granted?"granted":"revoked"},
+      data:{weather:{source,condition,city:"private"},outdoor:{temperature:3}}}),
+  };
+  assert.equal(await skyForEncounter(port),"snow");
+  connected=false;
+  assert.equal(await skyForEncounter(port),undefined);
+  connected=true;
+  granted=false;
+  assert.equal(await skyForEncounter(port),undefined);
+  granted=true;
+  source="manual";
+  assert.equal(await skyForEncounter(port),undefined);
+  source="model";
+  condition="other";
+  assert.equal(await skyForEncounter(port),undefined);
+  assert.equal(await skyForEncounter({read:async()=>{throw Error("unavailable")}}),undefined);
 });

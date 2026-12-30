@@ -8,12 +8,12 @@
     "verbatimModuleSyntax": true,
     "isolatedModules": true,
     "erasableSyntaxOnly": true,
-    "types": [],
+    "types": ["node"],
     "noEmit": true,
     "declaration": false,
     "declarationMap": false,
     "sourceMap": false,
     "noImplicitOverride": true
   },
-  "include": ["**/*.ts"]
+  "include": ["**/*.ts", "../../../packages/ema-world-room/tools/starter*.ts"]
 }

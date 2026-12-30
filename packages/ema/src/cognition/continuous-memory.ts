@@ -1,11 +1,4 @@
-import { existsSync } from "node:fs";
-import { join } from "node:path";
-
-// Reuse an existing grant-bound file in place. New archives have one neutral feed.
-export function episodePath(directory: string) {
-  const old = join(directory, "continuous-life.json");
-  return existsSync(old) ? old : join(directory, "episodes.json");
-}
+import { isDeepStrictEqual } from "node:util";
 
 /**
  * The unranked reference arm. Every timestamp is Unix ms; at is when the
@@ -46,14 +39,14 @@ export interface MemorySlice {
   active: readonly string[];
 }
 export const CONTINUOUS_WINDOW_MS = 72 * 60 * 60 * 1000;
+const MAX_BYTES = 4096;
 const code = (v: unknown): v is string => typeof v === "string" && /^[a-zA-Z0-9_.:-]{1,128}$/.test(v);
 const name = (v: unknown): v is string => typeof v === "string" && /^[a-zA-Z][a-zA-Z0-9_.:-]{0,63}$/.test(v);
 const stamp = (n: unknown): n is number => Number.isSafeInteger(n) && Number(n) > 0 && Number(n) < 253402214400000;
 const scoped = (s: MemoryScope) => !!s && code(s.actor) && code(s.space) && code(s.source);
 
 /** Construct a fresh allowlisted row. Do not propagate arbitrary object fields. */
-export function episodeReceipt(raw: unknown, scope: MemoryScope): EpisodeReceipt | undefined {
-  if (!scoped(scope) || !raw || typeof raw !== "object") return;
+function receipt(raw: object, scope: MemoryScope): EpisodeReceipt | undefined {
   const {actor, space, source, id, world, action, at, startedAt, participant, outcome} =
     raw as Partial<EpisodeReceipt>;
   if (actor !== scope.actor || space !== scope.space || source !== scope.source ||
@@ -68,22 +61,50 @@ export function episodeReceipt(raw: unknown, scope: MemoryScope): EpisodeReceipt
  * than treating the latest packet as the truth. Check time BEFORE deduplication.
  */
 export function receiptWindow(input: readonly unknown[], scope: MemoryScope, now: number) {
-  return fold(input, scope, now);
+  return fold(input, scope, now, false).events;
 }
 
-function fold(input: readonly unknown[], scope: MemoryScope, now: number, asOf?: number) {
+/** One grant, one turn. The journal yields final receipts newest outcome first.
+ * Refitting never reopens it. A truncated slice counts only known omissions. */
+export function prepareEpisodes(input: Iterable<unknown>, scope: MemoryScope, now: number) {
+  const grant = Object.freeze({actor:scope.actor, space:scope.space, source:scope.source});
+  const {events,truncated} = fold(input, grant, now, true);
+  return Object.freeze({scope:grant, now, events, truncated,
+    slice: (maxBytes: number) => project(events, {maxBytes:Math.min(maxBytes,MAX_BYTES)})});
+}
+
+// Even a delayed result cannot have started after its outcome. Count only
+// strictly newer starts, at least " HHMM+" and the ASCII action per row.
+function covered(rows: Iterable<EpisodeReceipt | null>, nextAt: number) {
+  let room = MAX_BYTES - prefixBytes;
+  for (const e of rows) {
+    if (e && e.startedAt > nextAt) room -= 6 + e.action.length;
+    if (room <= 0) return true;
+  }
+  return false;
+}
+
+function fold(input: Iterable<unknown>, scope: MemoryScope, now: number, newestFirst: boolean) {
   if (!stamp(now) || !scoped(scope)) throw Error("invalid memory boundary");
   const byId = new Map<string, EpisodeReceipt | null>();
+  let truncated = false;
   for (const item of input) {
     if (!item || typeof item !== "object" || Array.isArray(item)) continue;
-    const row = episodeReceipt(asOf === undefined ? item : {...scope, ...item}, scope);
-    if (!row || row.at <= now - CONTINUOUS_WINDOW_MS || row.at > (asOf ?? now)) continue;
+    const row = receipt(item, scope);
+    if (!row || row.at <= now - CONTINUOUS_WINDOW_MS || row.at > now) continue;
     const prev = byId.get(row.id);
-    if (prev === undefined) byId.set(row.id, row);
-    else if (prev && JSON.stringify(prev) !== JSON.stringify(row)) byId.set(row.id, null);
+    if (prev === undefined) {
+      // Check in small batches, not on every row of a long-running activity.
+      if (newestFirst && (byId.size >= 2048 || (byId.size % 16 === 0 && covered(byId.values(),row.at)))) {
+        truncated = true;
+        break;
+      }
+      byId.set(row.id, row);
+    } else if (prev && !isDeepStrictEqual(prev, row)) byId.set(row.id, null);
   }
-  return Object.freeze([...byId.values()].filter((r): r is EpisodeReceipt => r !== null)
+  const events = Object.freeze([...byId.values()].filter((r): r is EpisodeReceipt => r !== null)
     .sort((a,b) => a.startedAt - b.startedAt || a.at - b.at || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)));
+  return {events,truncated};
 }
 
 const symbol = {completed:"+", cancelled:"!", failed:"-"};
@@ -91,6 +112,7 @@ const legend = "过去的活动片段（本地起始日/世界，时分，+完�
 const boundary = "只说有据的部分。未记不等于没发生，自己做过不代表对方在场。";
 const restraint = "先接住眼前的话。无关就不提，不借旧事证明亲近，不拿过去推定现在的喜好或约定。";
 const bytes = (s: string) => Buffer.byteLength(s, "utf8");
+const prefixBytes = bytes(legend + boundary + restraint + "\n");
 
 /** Small enough to prepend to a turn. Prefer one chronological suffix to
  * fragments of unrelated days. Keep pending requests and live facts separate.
@@ -101,7 +123,7 @@ export function continuousMemory(input: readonly EpisodeReceipt[], scope: Memory
 }
 
 function project(all: readonly EpisodeReceipt[], options: MemoryOptions): MemorySlice {
-  const limit = options.maxBytes ?? 4096;
+  const limit = options.maxBytes ?? MAX_BYTES;
   const offset = options.utcOffsetMinutes;
   if (!Number.isSafeInteger(limit) || limit < 0 ||
       (offset !== undefined && (!Number.isInteger(offset) || Math.abs(offset) > 840)))
@@ -122,45 +144,26 @@ function project(all: readonly EpisodeReceipt[], options: MemoryOptions): Memory
   if (guard) active.push("restraint");
   const prefix = legend + boundary + (guard ? restraint : "") + "\n";
   // Matched pairs must see the same evidence even at a byte boundary.
-  let room = limit - bytes(legend + boundary + restraint + "\n"), count = 0;
-  const groups: {label:string; items:string[]}[] = [];
+  let room = limit - prefixBytes, count = 0;
+  const parts: string[] = [];
+  let heading = "";
   for (let i = selected.length - 1; i >= 0; i--) {
     const e = selected[i]!;
     const local = offset ?? -new Date(e.startedAt).getTimezoneOffset();
     const iso = new Date(e.startedAt + local * 60000).toISOString();
     const label = iso.slice(0,10) + "/" + e.world;
-    const item = iso.slice(11,16).replace(":","") + symbol[e.outcome] +
+    const item = " " + iso.slice(11,16).replace(":","") + symbol[e.outcome] +
       (e.participant === "together" ? "共" : "") + e.action;
-    const prev = groups.at(-1);
-    const fresh = !prev || prev.label !== label;
-    const used = bytes(" " + item) + (fresh ? bytes(label) + (prev ? 1 : 0) : 0);
+    const used = bytes(item) + (label === heading ? 0 : bytes(label) + (heading ? 1 : 0));
     if (used > room) break;
-    if (fresh) groups.push({label, items:[item]});
-    else prev.items.push(item);
+    if (heading && heading !== label) parts.push("\n" + heading);
+    heading = label;
+    parts.push(item);
     room -= used;
     count++;
   }
-  const text = count ? prefix + groups.reverse().map(g => g.label + " " + g.items.reverse().join(" ")).join("\n") : "";
+  const text = count ? prefix + heading + parts.reverse().join("") : "";
   return {text, events:Object.freeze(selected.slice(selected.length - count)), bytes:bytes(text),
     omitted:all.length-count, filtered:all.length-selected.length, overBudget:selected.length-count,
     active:Object.freeze(active)};
-}
-
-/** The host binds a feed to one installed actor + private space. The wire
- * envelope is the only authority: individual rows may not change its grant.
- * asOf checks availability; elapsed time is always measured against now.
- */
-export function readEpisodeFeed(raw: unknown, scope: MemoryScope, now: number) {
-  if (!raw || typeof raw !== "object" || !scoped(scope) || !stamp(now)) return;
-  const feed = raw as Record<string,unknown>;
-  if (feed.v !== 1 || feed.source !== scope.source || feed.actor !== scope.actor ||
-      feed.space !== scope.space || !stamp(feed.asOf) || feed.asOf > now ||
-      !Array.isArray(feed.events) || feed.events.length > 2048 ||
-      typeof feed.truncated !== "boolean") return;
-  // Freeze the grant and fold once; fitting the same turn to another byte budget
-  // must not re-read the feed or re-authorize a mutated caller object.
-  const grant = Object.freeze({actor:scope.actor, space:scope.space, source:scope.source});
-  const events = fold(feed.events, grant, now, feed.asOf);
-  return Object.freeze({scope:grant, events, truncated:feed.truncated,
-    slice: (maxBytes: number) => project(events, {maxBytes})});
 }
