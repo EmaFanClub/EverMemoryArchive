@@ -20,6 +20,7 @@ interface PageSdk {
 
 const button = (id: string) => document.getElementById(id) as HTMLButtonElement;
 let desk: { send(text: string, reject: () => void): boolean; refreshLinks(): void; close(): void } | undefined;
+export const teacherActive = () => !!desk;
 let submission: Promise<void> | undefined;
 let notice = "";
 

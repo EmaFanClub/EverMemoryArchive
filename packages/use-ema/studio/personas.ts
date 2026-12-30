@@ -1,5 +1,5 @@
 import { loadOrigin, leaveOrigin } from "./origin.js";
-import { enterTeacher, leaveTeacher, refreshTeacherLinks } from "./teacher.js";
+import { enterTeacher, leaveTeacher, refreshTeacherLinks, teacherActive } from "./teacher.js";
 import { studioEditActions, type StudioActions, type StudioEditAction } from "../workbenches/ema/ui/view.js";
 import { studioView } from "./view.js";
 import { readPersona, saveProfile } from "./profile.js";
@@ -18,7 +18,6 @@ import {
   imgById,
   inputById,
   inspecting,
-  selectById,
   showError,
   state,
   textAreaById,
@@ -30,11 +29,10 @@ import {
 } from "./chat.js";
 import { leaveStage } from "./sound-stage.js";
 import { loadTrajectory, resetTrajectory } from "./trajectory.js";
-import { enterArchive } from "./archive.js";
+import { enterArchive, leaveArchive } from "./archive.js";
 import { renderTrainView, resetTrain } from "./train.js";
 import { loadWorldConfig, stopWorldPolling, syncWorldMode } from "./worlds.js";
 import { loadBudgetSummary, refreshCurrentSpending, loadActivitySummary, leaveBudget, syncBudgetMode } from "./budget.js";
-import type { IdentityMode } from "./types.js";
 
 let personaLoadSeq = 0;
 let personaAbortController: AbortController | null = null;
@@ -46,21 +44,10 @@ export function cancelPersonaSelection() {
   return ++personaLoadSeq;
 }
 
-let teacherActive = false;
-export function syncTeacher(active: boolean) {
-  if (active === teacherActive) return;
-  teacherActive = active;
-  if (active) enterTeacher(() => { void fetchPersonasList(undefined, true); }, target => {
-    if (!teacherActive || state.step !== "teacher") return;
+export function openTeacher() {
+  enterTeacher(() => { void fetchPersonasList(undefined, true); }, target => {
     studioActions.open(target.page === "budget" ? "spending" : target.page, "id" in target ? target.id : undefined);
   }, attachEditor);
-  else leaveTeacher();
-}
-
-function cancelArchiveLoad() {
-  ++state.archiveRequestSeq;
-  state.archiveAbortController?.abort();
-  state.archiveAbortController = null;
 }
 
 export function syncOnboardingMode() {
@@ -140,7 +127,7 @@ export function chooseTeacher() {
   state.step = "teacher";
   switchComposer(null);
   refreshHeader();
-  syncTeacher(true);
+  openTeacher();
   renderCompanionDropdown();
   textAreaById("use-chat-input")?.focus();
 }
@@ -153,7 +140,7 @@ export async function choosePersona(id: string) {
     return;
   }
   if (await loadPersona(id) !== personaLoadSeq || state.currentId !== id) return;
-  syncTeacher(false);
+  leaveTeacher();
   state.step = "use";
   switchComposer(id);
   renderModelSelector();
@@ -201,7 +188,7 @@ export const studioActions: StudioActions = {
   context() {
     return {
       people: companions(), current: state.step === "use" ? state.currentId : undefined,
-      showOs: state.showOsByDefault, example: teacherActive && !textAreaById("use-chat-input")?.value && !!teacherExample(),
+      showOs: state.showOsByDefault, example: teacherActive() && !textAreaById("use-chat-input")?.value && !!teacherExample(),
     };
   },
 
@@ -246,8 +233,8 @@ export const studioActions: StudioActions = {
           });
         case "archive":
           return inspect("memory-drawer", title("记忆档案"), borrowed => {
-            enterArchive();
-            return borrowed ? () => enterArchive(false) : cancelArchiveLoad;
+            enterArchive(!borrowed);
+            return borrowed ? () => enterArchive(false) : leaveArchive;
           });
         case "worldStatus":
           return inspect("step-world", title("世界状态"), borrowed => {
@@ -265,13 +252,13 @@ export const studioActions: StudioActions = {
 // A proposal can borrow the shared editor, never replace a form or an explicit choice.
 let pending: StudioAnchor | undefined;
 function attachEditor(action: StudioEditAction, id: string | undefined, anchor: StudioAnchor) {
-  if (!teacherActive || state.step !== "teacher" || editing() || inspecting() || personaAbortController ||
+  if (!teacherActive() || editing() || inspecting() || personaAbortController ||
       (pending && !pending.signal.aborted)) return false;
   const seq = personaLoadSeq;
   pending = anchor;
   void anchor.check().then(async () => {
     if (anchor.signal.aborted) return;
-    if (seq !== personaLoadSeq || !teacherActive || editing() || inspecting()) return anchor.settled();
+    if (seq !== personaLoadSeq || !teacherActive() || editing() || inspecting()) return anchor.settled();
     await openEdit(action, id, anchor);
     if (!anchor.signal.aborted && editScope()?.anchor !== anchor) anchor.settled();
   }).catch(error => {
@@ -283,7 +270,7 @@ function attachEditor(action: StudioEditAction, id: string | undefined, anchor: 
 async function openEdit(action: StudioEditAction, id?: string, anchor?: StudioAnchor) {
   const target = { action, persona: id, anchor };
   switch (action) {
-    case "create": return openEditor(target, "step-create", "创建伙伴", () => setIdentityMode("create"));
+    case "create": return openEditor(target, "step-create", "创建伙伴", fillIdentity);
     case "voice": return openEditor(target, "voice-service", "设置语音", openVoiceSetup);
     case "import": return openEditor(target, "import-backup", "从备份导入", () => {
       const form = document.querySelector<HTMLFormElement>("#import-backup")!;
@@ -294,20 +281,22 @@ async function openEdit(action: StudioEditAction, id?: string, anchor?: StudioAn
 
   if (!id) throw Error("未指定伙伴。");
   const who = companionLabel(id);
-  // Binding a settings target is not the same as entering their conversation.
-  if (state.step === "teacher" && (await loadPersona(id, anchor?.signal) !== personaLoadSeq || !teacherActive)) return;
-  if (anchor?.signal.aborted || state.currentId !== id) return;
   const edit = (node: string, label: string, setup?: () => void | (() => void)) =>
     openEditor(target, node, who + " · " + label, setup);
+  // These forms already read and verify their target and revision, without switching companions.
+  if (action === "tone" || action === "activity")
+    return edit("companion-" + action, action === "tone" ? "音色" : "伙伴管理", () => openCompanionSettings(action, id));
+  if (state.step === "teacher" && (await loadPersona(id, anchor?.signal) !== personaLoadSeq || !teacherActive())) return;
+  if (anchor?.signal.aborted || state.currentId !== id) return;
   switch (action) {
-    case "persona": return edit("step-create", "资料与称呼", () => setIdentityMode("edit"));
+    case "persona": return edit("step-create", "资料与称呼", fillIdentity);
     case "origin": return edit("step-origin", "出场设定", () => {
       void loadOrigin();
       return leaveOrigin;
     });
     case "memory": return edit("memory-drawer", "记忆与待办", () => {
       enterArchive();
-      return cancelArchiveLoad;
+      return leaveArchive;
     });
     case "world": return edit("step-world", "世界连接", () => {
       void loadWorldConfig();
@@ -319,8 +308,6 @@ async function openEdit(action: StudioEditAction, id?: string, anchor?: StudioAn
     });
     case "workspace": return edit("workspace-editor", "工作区", renderWorkspaceBar);
     case "model": return edit("model-dropdown", "对话模型", renderModelSelector);
-    case "tone": case "activity":
-      return edit("companion-" + action, action === "tone" ? "音色" : "伙伴管理", () => openCompanionSettings(action, id));
     case "reset": return edit("reset-editor", "重置会话");
   }
 }
@@ -342,7 +329,7 @@ export function renderPersonaCardsSection() {
   const grid = document.getElementById("persona-cards-grid");
   if (!section || !grid) return;
 
-  if (state.identityMode !== "create" || state.personaCards.length === 0) {
+  if (editScope()?.action !== "create" || state.personaCards.length === 0) {
     section.style.display = "none";
     return;
   }
@@ -429,14 +416,7 @@ export async function fetchPersonasList(preferredId?: string, refresh = false, c
     if (request === listRequest) {
       state.personas = roster;
       state.personasLoaded = true;
-      if (teacherActive) refreshTeacherLinks();
-      const select = selectById("companion-select");
-      if (select) {
-        select.innerHTML = roster
-          .map((p) => `<option value="${escapeHtml(p.id)}">${escapeHtml(p.name || p.id)}</option>`)
-          .join("");
-        if (state.currentId) select.value = state.currentId;
-      }
+      refreshTeacherLinks();
       syncOnboardingMode();
       renderCompanionDropdown();
     }
@@ -471,14 +451,9 @@ async function loadPersona(personaId: string, slot?: AbortSignal) {
       const cost = document.getElementById("topbar-budget-text");
       if (cost) cost.textContent = "今日 —";
       state.chat = null;
-      cancelArchiveLoad();
-      state.archive = null;
-      state.archivePersonaId = personaId;
     }
     state.currentId = personaId;
     state.persona = persona;
-    const dropdown = selectById("companion-select");
-    if (dropdown) dropdown.value = personaId;
     return seq;
   } catch (err) {
     if (ac.signal.aborted || slot?.aborted || seq !== personaLoadSeq) return;
@@ -489,9 +464,8 @@ async function loadPersona(personaId: string, slot?: AbortSignal) {
   }
 }
 
-function setIdentityMode(mode: IdentityMode) {
-  state.identityMode = mode;
-  const create = mode === "create";
+function fillIdentity() {
+  const create = editScope()?.action === "create";
   const p = create ? null : state.persona;
   const fields = editFields();
   const id = inputById("input-persona-id")!;
@@ -519,7 +493,7 @@ export async function saveOrCreateIdentity() {
   const scope = editScope();
   if (!scope) return;
   const { signal } = scope;
-  const create = state.identityMode === "create";
+  const create = scope.action === "create";
   const nameInput = inputById("input-persona-name")!;
   const ownerInput = inputById("input-persona-owner")!;
   const name = nameInput.value.trim();

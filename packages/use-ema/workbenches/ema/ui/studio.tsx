@@ -17,7 +17,6 @@ function Header({ actions }: { actions: StudioActions }) {
         <img id="nav-avatar" src="./icon.svg" width={26} height={26} alt="" />
         <span id="nav-companion-name">Ema</span>
       </IconButton>
-      <select id="companion-select" hidden aria-label="选择角色" />
       <span id="rail-backdrop" aria-hidden="true" />
       <nav id="companion-dropdown" aria-label="会话列表" style={{ display: "none" }}>
         <div className="desk-brand">

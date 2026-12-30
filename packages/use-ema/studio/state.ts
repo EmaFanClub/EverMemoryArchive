@@ -2,8 +2,6 @@ import type { AppState } from "./types.js";
 
 export const state: AppState = {
   step: "teacher",
-  identityMode: "edit",
-  createTemplate: "",
   personas: [],
   personasLoaded: false,
   personaCards: [],
@@ -15,11 +13,6 @@ export const state: AppState = {
   showOsByDefault: false,
   osToggleIds: new Set<string>(),
   pendingCreateAvatarDataUrl: null,
-  archive: null,
-  archivePersonaId: "",
-  archiveTab: "memory",
-  archiveRequestSeq: 0,
-  archiveAbortController: null,
   budget: null,
   budgetMode: "allowance",
 };

@@ -13,9 +13,12 @@ import {
 import { cancelPersonaSelection, fetchPersonasList } from "./personas.js";
 import { editFetch } from "./changes.js";
 import { editFields, editScope, editorSignal, finishEdit } from "./panels.js";
-import type { ArchiveSceneEntry, ArchiveTab } from "./types.js";
+import type { ArchivePayload, ArchiveSceneEntry, ArchiveTab } from "./types.js";
 
 let owner = "";
+let archive: ArchivePayload | undefined;
+let reading: AbortController | undefined;
+let editTab: ArchiveTab = "memory";
 let sceneForm: HTMLFormElement | undefined;
 
 function editable(id: string) {
@@ -33,14 +36,14 @@ export function enterArchive(refresh = true) {
   if (owner !== id) {
     owner = id;
     sceneForm = undefined;
-    state.archiveTab = "memory";
+    editTab = "memory";
     title.value = content.value = "";
   }
   const write = editable(id);
   if (write && refresh) {
     const draft = editFields();
     if (draft.title || draft.content) {
-      state.archiveTab = "memory";
+      editTab = "memory";
       if (title.value || content.value) showToast("保留了尚未写入的笔记，未替换为建议内容。");
       else {
         title.value = String(draft.title ?? "");
@@ -55,13 +58,13 @@ export function enterArchive(refresh = true) {
   }
   note.hidden = !write;
   note.open = write;
-  switchArchiveTab(write ? state.archiveTab : "memory");
+  switchArchiveTab(write ? editTab : "memory");
   renderArchive();
   if (refresh) void loadPersonaArchive(id);
 }
 
 export function switchArchiveTab(tab: ArchiveTab, focusTab = false): void {
-  if (editable(state.currentId)) state.archiveTab = tab;
+  if (editable(state.currentId)) editTab = tab;
   document.querySelectorAll<HTMLElement>(".archive-tab").forEach((btn) => {
     const isActive = btn.getAttribute("data-archive-tab") === tab;
     btn.classList.toggle("active", isActive);
@@ -75,28 +78,26 @@ export function switchArchiveTab(tab: ArchiveTab, focusTab = false): void {
   });
 }
 
+export function leaveArchive() {
+  reading?.abort();
+  reading = undefined;
+  archive = undefined;
+}
+
 export async function loadPersonaArchive(targetPersonaId = state.currentId) {
   if (!targetPersonaId) return;
-  if (state.archiveAbortController) {
-    state.archiveAbortController.abort();
-  }
-  const controller = new AbortController();
-  state.archiveAbortController = controller;
-  const reqSeq = ++state.archiveRequestSeq;
+  reading?.abort();
+  const { signal } = reading = new AbortController();
   try {
-    const res = await fetch(apiUrl(`persona/archive?id=${encodeURIComponent(targetPersonaId)}`), {
-      signal: controller.signal,
-    });
+    const res = await fetch(apiUrl(`persona/archive?id=${encodeURIComponent(targetPersonaId)}`), { signal });
     const data = await res.json();
+    if (signal.aborted || targetPersonaId !== state.currentId) return;
     if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
-    if (reqSeq !== state.archiveRequestSeq || targetPersonaId !== state.currentId) return;
     if (data.personaId !== targetPersonaId) throw Error("返回的档案与所选伙伴不符。");
-    state.archive = data;
-    state.archivePersonaId = targetPersonaId;
+    archive = data;
     renderArchive();
   } catch (err) {
-    if (err instanceof Error && err.name === "AbortError") return;
-    if (reqSeq !== state.archiveRequestSeq || targetPersonaId !== state.currentId) return;
+    if (signal.aborted || targetPersonaId !== state.currentId) return;
     showError(`加载记忆档案失败: ${toErrorMessage(err)}`);
   }
 }
@@ -325,7 +326,7 @@ function formatArchiveTime(msOrIso: number | string | null | undefined): string 
 }
 
 function renderArchive() {
-  const arch = state.archivePersonaId === state.currentId ? state.archive : null;
+  const arch = archive?.personaId === state.currentId ? archive : null;
   const scenes = (arch?.memory?.scenes || []).filter(s => !s.rolledUpIntoEpochId);
   const l1Epochs = arch?.memory?.l1Epochs || [];
   const openLoops = arch?.activities?.openLoops || [];

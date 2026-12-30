@@ -1,19 +1,18 @@
 import { mount } from "./view.js";
-import { sendTeacher } from "./teacher.js";
-import { editing, inputById, selectById, state, textAreaById } from "./state.js";
+import { leaveTeacher, sendTeacher } from "./teacher.js";
+import { editing, inputById, state, textAreaById } from "./state.js";
 import { leaveStage, stopSpeech } from "./sound-stage.js";
 import { loadAvailableModels } from "./models.js";
 import { cancelEdit, closeEditor, closeInspector } from "./panels.js";
 import {
   cancelPersonaSelection,
-  choosePersona,
   chooseTeacher,
   closeCompanionDropdown,
   fetchPersonaCards,
   fetchPersonasList,
   saveOrCreateIdentity,
   studioActions,
-  syncTeacher,
+  openTeacher,
   toggleCompanionDropdown,
 } from "./personas.js";
 import {
@@ -81,12 +80,6 @@ document.addEventListener("DOMContentLoaded", async () => {
     if (closeCropper()) return;
     if (editing() && !wrap.contains(document.activeElement)) dismissEditor();
     else if (rail.classList.contains("open")) closeRail();
-  });
-
-  // Companion selector (hidden fallback)
-  selectById("companion-select")?.addEventListener("change", (e) => {
-    const target = e.target as HTMLSelectElement | null;
-    if (target?.value) void choosePersona(target.value);
   });
 
   document.getElementById("pick-teacher")!.onclick = chooseTeacher;
@@ -229,12 +222,12 @@ document.addEventListener("DOMContentLoaded", async () => {
     cancelPersonaSelection();
     closeInspector();
     closeEditor(undefined, false);
-    syncTeacher(false);
+    leaveTeacher();
     leaveStage();
   });
   window.addEventListener("pageshow", (e) => {
     if (!e.persisted) return;
-    if (state.step === "teacher") syncTeacher(true);
+    if (state.step === "teacher") openTeacher();
     if (state.step === "use") {
       renderUseChatStream("refresh");
       void loadChatSession();
