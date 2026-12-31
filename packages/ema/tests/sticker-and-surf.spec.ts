@@ -2,7 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { browseSurfFeed, fetchSurfImageToCache } from "../src/activities/surf-feeds.js";
+import { browseSurfFeed, fetchSurfImageToCache } from "#world/reading/surf-feeds.js";
 import { EmaStickerStore } from "../src/personal/sticker-store.js";
 
 // Minimal valid 1x1 PNG & GIF89a headers

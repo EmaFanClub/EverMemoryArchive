@@ -3,11 +3,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { expect, it, onTestFinished } from "vitest";
-import { placePlan } from "../src/activities/places.js";
+import { placePlan } from "#world/reading/places.js";
 import {
   readPageReceipts, readPlaces, readShelfSources, recordPageReceipt,
   saveShelfSource, writePlaces,
-} from "../src/activities/shelf-store.js";
+} from "#world/reading/shelf-store.js";
 
 const route = "a".repeat(64), first = "b".repeat(64), second = "c".repeat(64);
 const now = 1_770_000_000_000, hour = 3_600_000;

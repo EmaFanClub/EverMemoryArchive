@@ -16,6 +16,7 @@
 import fs from "node:fs";
 import { publicSpeech } from "../cognition/turn-evidence.js";
 import path from "node:path";
+import { DEFAULT_MINIMAX_TTS_MAX_CHARS } from "./config.js";
 import { encodePcmToSilk, MAX_SILK_DURATION_SEC, QQ_VOICE_MAX_BYTES } from "./silk.js";
 import type {
   EmaTtsConfig,
@@ -28,8 +29,6 @@ import type {
 } from "./types.js";
 
 export const DEFAULT_MINIMAX_T2A_URL = "https://api.minimax.cn/v1/t2a_v2";
-export const DEFAULT_MINIMAX_TTS_MODEL = "speech-2.8-hd";
-export const DEFAULT_MINIMAX_TTS_MAX_CHARS = 500;
 export const DEFAULT_MINIMAX_TTS_TIMEOUT_MS = 25_000;
 
 const MAX_RAW_SANITIZE_BYTES = 16 * 1024;
@@ -566,10 +565,6 @@ export class MiniMaxTtsSynthesizer implements EmaTtsSynthesizer {
           sanitizedText,
           sampleRate: requestedSampleRate,
         };
-      }
-
-      if (rawBytes.byteLength > QQ_VOICE_MAX_BYTES) {
-        throw new Error("[EMA MiniMax TTS] Synthesized audio exceeds 5 MiB limit.");
       }
 
       const durationMs =

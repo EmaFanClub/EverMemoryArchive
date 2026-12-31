@@ -24,7 +24,7 @@ const packages = {
   ],
   "ema-world": [
     "内部能力",
-    "提供世界契约、路由、访问权限与现场交互。",
+    "提供世界与频道契约、路由、访问权限、现场交互和公共书架。",
     "WorldHub 负责适配器的生命周期。门户装配 Penguin 频道，通过 `./world-sdk` 提供适配器接口，浏览器从 `./scene` 取用场景能力。",
     "world",
   ],
@@ -143,7 +143,7 @@ const contracts = [
   [world + "world-access.ts", "world", {
     WorldAccessPort: "世界通过此端口提供操作、申请访问或使用已获准的操作。",
   }],
-  [core + "activities/discovery.ts", "world:公共书架", {
+  [world + "reading/discovery.ts", "world:公共书架", {
     DiscoveryCard: ["缓存里的一份公开摘录，附来源、地址、标题、抓取时间以及可选的作者和分类。`DiscoveryShelf.read` 提供条目和建议，也能单独查明是否有可读摘录。角色查询目录只取得标题等信息和[摘录标识](../../plugins/use-ema/src/services/reading.ts#L66)。", "DiscoveryShelf.read", "readDiscoveryShelf"],
   }],
   ["plugins/ema-world-bilibili/src/media-sense.ts", "world", {

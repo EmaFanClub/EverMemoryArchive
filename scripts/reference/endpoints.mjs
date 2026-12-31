@@ -255,13 +255,15 @@ export function endpoints(
     aliases.push(code("ema " + n.expression.text));
     if (!n.statements.length) return;
     const call = n.statements[0].expression;
+    const handler = ts.isPropertyAccessExpression(call.expression)
+      ? call.expression.name.text : call.expression.getText();
     const description = purpose[n.expression.text];
     if (!description) throw Error("Document EMA command: " + n.expression.text);
     rows.push([
       aliases.splice(0).join(" / "),
       description,
-      at(call.expression.getText(), cli, n),
-      call.expression.getText() === "runPluginWorldCli" ? code(call.arguments[2].text) : "—",
+      at(handler, cli, n),
+      handler === "runPluginWorldCli" ? code(call.arguments[2].text) : "—",
     ]);
   });
   walk(declaration(teacher, "teacherCommand"), (n) => {
@@ -301,7 +303,7 @@ export function endpoints(
       "`inspect` 和 `memory` 只查询状态。管理员通过命令提交变更需要 `--confirm`。命令行新建角色默认开启自主活动，添加 `--pause` 可让它保持暂停。开启或恢复自主活动后，即使无人交谈也可能产生模型费用。",
       table(["选项", "命令帮助原文", "源码"], options),
       "## 核心 ema",
-      "`ema` 按首个参数选择处理函数。`ema world` 访问正在运行的宿主或 `--url` 指定的服务。QQ 和 B 站专用命令调用相应插件导出的函数。" +
+      "`ema --help` 只显示用法；执行子命令时才按首个参数加载对应模块。`ema world` 访问正在运行的宿主或 `--url` 指定的服务。QQ 和 B 站专用命令调用相应插件导出的函数。" +
         " " + fileLink(code("runEmaCli"), cli) + " · " + link("宿主与启动", "boot"),
       table(["命令或别名", "用途", "分派函数", "插件导出"], rows),
     ),

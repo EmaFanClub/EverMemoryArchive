@@ -2,7 +2,6 @@ import fs from "node:fs";
 import path from "node:path";
 import { createHash } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
-import type { EmaActivityStore } from "../activities/store.js";
 
 /** An optional read-only, licensed illustration catalogue. This is NOT the personal vault. */
 export interface PublicReaction {
@@ -73,7 +72,7 @@ export function stickerDrawerTags(dir: string) {
 export function reactionSample(
   dataDir: string,
   dir: string,
-  store: Pick<EmaActivityStore, "filterUnseenSocialUrls">,
+  store: { filterUnseenSocialUrls(urls: readonly string[], nowMs: number): readonly string[] },
   now: number,
 ) {
   const hour = Math.floor(now / 3_600_000);

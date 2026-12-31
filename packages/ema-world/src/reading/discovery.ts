@@ -1,5 +1,5 @@
 import { readShelfSources, saveShelfSource } from "./shelf-store.js";
-import type { EmaPersonaActivityConfig as Pin } from "../config-types.js";
+import type { ReadingPin as Pin } from "./options.js";
 import { placePlan, type Provider } from "./places.js";
 import { browseSurfFeed } from "./surf-feeds.js";
 

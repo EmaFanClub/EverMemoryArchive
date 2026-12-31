@@ -16,7 +16,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { Disposable, EmaAttachment, EmaInput } from "#world/interfaces.js";
-import { fetchHttpsPublicPinnedBytes } from "./activities/net-guard.js";
+import { fetchHttpsPublicPinnedBytes } from "#world/net-guard.js";
 import {
   defaultCompressImagePreview,
   type ImagePreviewCompressor,
@@ -195,7 +195,8 @@ export class EmaMediaScratchpad implements Disposable {
   private readonly audioTranscriber: EmaSttTranscriber | null;
   private readonly getAudioTranscriber?: () => EmaSttTranscriber | null;
   private readonly now: () => number;
-  private readonly db: DatabaseSync;
+  // Undefined until the first storage operation; null after disposal.
+  private database?: DatabaseSync | null;
 
   constructor(options: EmaMediaScratchpadOptions) {
     this.dir = path.resolve(options.dir);
@@ -213,20 +214,32 @@ export class EmaMediaScratchpad implements Disposable {
     this.getAudioTranscriber = options.getAudioTranscriber;
     this.now = options.now ?? (() => Date.now());
 
-    fs.mkdirSync(this.dir, { recursive: true, mode: 0o700 });
-    fs.mkdirSync(path.join(this.dir, "orig"), { recursive: true, mode: 0o700 });
-    fs.mkdirSync(path.join(this.dir, "preview"), { recursive: true, mode: 0o700 });
     this.allowedLocalRoots = [
       this.dir,
       ...(options.allowedLocalRoots ?? []).map((r) => path.resolve(r)),
     ];
-
-    this.db = new DatabaseSync(path.join(this.dir, "index.sqlite"));
-    this.initSchema();
   }
 
-  private initSchema(): void {
-    this.db.exec(`
+  private get db(): DatabaseSync {
+    if (this.database === null) throw new Error("Media scratchpad has been disposed");
+    if (this.database) return this.database;
+
+    fs.mkdirSync(this.dir, { recursive: true, mode: 0o700 });
+    fs.mkdirSync(path.join(this.dir, "orig"), { recursive: true, mode: 0o700 });
+    fs.mkdirSync(path.join(this.dir, "preview"), { recursive: true, mode: 0o700 });
+    const db = new DatabaseSync(path.join(this.dir, "index.sqlite"));
+    try {
+      this.initSchema(db);
+    } catch (error) {
+      db.close();
+      throw error;
+    }
+    this.database = db;
+    return db;
+  }
+
+  private initSchema(db: DatabaseSync): void {
+    db.exec(`
       PRAGMA journal_mode = WAL;
       PRAGMA busy_timeout = 5000;
       CREATE TABLE IF NOT EXISTS media_objects (
@@ -877,10 +890,8 @@ export class EmaMediaScratchpad implements Disposable {
   }
 
   dispose(): void {
-    try {
-      this.db.close();
-    } catch {
-      // Ignore double-close
-    }
+    const db = this.database;
+    this.database = null;
+    db?.close();
   }
 }

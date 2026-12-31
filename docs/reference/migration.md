@@ -98,7 +98,7 @@ Penguin 宿主内的 [`ActorHost`](../../plugins/use-ema/src/services/actor-host
 
 新场景按[完整会话和首末位置](../../packages/ema/src/dreaming/micro-dream.ts#L126)编号。旧版整理中断留下的原文，只有逐条核对会话、位置和[原话](../../packages/ema/src/compaction/archive-store.ts#L80)后，才能沿用旧编号补全索引。
 
-**公共书架。** `places.sqlite` 按来源接管缓存。只有尚未接管的来源才读[旧 `public-shelf-<key>.json`](../../packages/ema/src/activities/shelf-store.ts#L56)。[首次写翻阅记录](../../packages/ema/src/activities/shelf-store.ts#L93)时，在同一事务内导入 `reading.sqlite`。缓存过期或记录清理后，都不从旧件补回。
+**公共书架。** `places.sqlite` 按来源接管缓存。只有尚未接管的来源才读[旧 `public-shelf-<key>.json`](../../packages/ema-world/src/reading/shelf-store.ts#L56)。[首次写翻阅记录](../../packages/ema-world/src/reading/shelf-store.ts#L93)时，在同一事务内导入 `reading.sqlite`。缓存过期或记录清理后，都不从旧件补回。
 
 ## 适配器与 SDK
 
@@ -110,11 +110,11 @@ WorldHub 不再自建输入队列。托管角色使用宿主的 [`CompanionRunti
 
 [`openQueue`](../../packages/ema/src/input-batcher.ts) 在打开旧队列时用一个事务把 `input_queue` 的单一消息号主键改成 `(id, world)`，保留原顺序、时间和已有的来信凭据。重启后按[交接状态](storage.md#世界与适配器)恢复，不重排可能已经发言的批次。旧版已忽略的同号来信无法靠迁移找回。
 
-**书架。** 用 [`readDiscoveryShelf`](../../packages/ema/src/activities/discovery.ts#L117) 查缓存；[`DiscoveryShelf.read`](../../packages/ema/src/activities/discovery.ts#L127) 返回 `{ cards, guidance, readable }`，不再提供 `chooseDiscoveries`。调用 [`readPageReceipts`](../../packages/ema/src/activities/shelf-store.ts#L120)时，第四个参数传起始时间或待查的内容标识数组。`recordPageReceipt` 只传角色目录、浏览范围、内容标识和打开时间，由存储核对前一次打开。
+**书架。** 用 [`readDiscoveryShelf`](../../packages/ema-world/src/reading/discovery.ts#L117) 查缓存；[`DiscoveryShelf.read`](../../packages/ema-world/src/reading/discovery.ts#L127) 返回 `{ cards, guidance, readable }`，不再提供 `chooseDiscoveries`。调用 [`readPageReceipts`](../../packages/ema-world/src/reading/shelf-store.ts#L120)时，第四个参数传起始时间或待查的内容标识数组。`recordPageReceipt` 只传角色目录、浏览范围、内容标识和打开时间，由存储核对前一次打开。
 
 **阅读协作实验。** SDK 已移除 `conveneReading`、`interestAgent`、`continuityAgent` 和类型 `ReadingFrame`、`InterestView`、`ContinuityView`、`ReadingAgents`、`ReadingDecision`，不保留别名。删除这些导入。角色直接[查目录和翻开摘录](world.md#公共书架)，不需要先提名候选。[`npm run lab:identity`](../IDENTITY.md) 现在验证实际的阅读路径。
 
-**对话。** 构造来信时不再传 `flowState` 或维护 `EmaConversationFlowTracker`，[提供原消息与时间](../../packages/ema/src/prompts/world-turn.ts#L71)即可。
+**对话。** 构造来信时不再传 `flowState` 或维护 `EmaConversationFlowTracker`。提示词用 [`formatBatchToXml`](../../packages/ema/src/input-xml.ts) 格式化[原消息和时间](../../packages/ema/src/prompts/world-turn.ts#L62)，不加载收件队列。
 
 **B 站直播。** [订阅时指定房间](../../plugins/ema-world-bilibili/src/world.ts#L103)。收到礼物、醒目留言或大航海事件后，若要致谢，用 [`danmaku.send`](../../plugins/ema-world-bilibili/src/world-action-docs.ts#L61) 明确给出房间 `roomId` 和正文 `message`。原 `danmaku.thank_*` 和对应短名不再可用。
 

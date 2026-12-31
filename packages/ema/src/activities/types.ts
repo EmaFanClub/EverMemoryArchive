@@ -104,14 +104,3 @@ export interface QuietPolicyDecision {
   reason: string;
   nextAllowedAtMs?: number;
 }
-
-export interface EmaPersonaInterestConfig {
-  /** Combined companion & owner-cultivated interest topics (e.g. ["可爱动物", "深海生物", "AI Agent"]). */
-  readonly topics: ReadonlyArray<string>;
-  /** Browse public Bilibili popular feed (read-only, zero cookies required; explicit opt-in). */
-  readonly bilibiliEnabled?: boolean;
-  /** Optional owner-configured HTTPS RSS/Atom feed URLs (standard port 443, public IPs only). */
-  readonly rssFeeds?: ReadonlyArray<string>;
-  /** Maximum fresh items evaluated per browse session (1..10, default 5). */
-  readonly maxItemsPerBrowse?: number;
-}
