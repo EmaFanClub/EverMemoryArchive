@@ -13,7 +13,6 @@
       "types": "./dist/scene.d.ts",
       "default": "./dist/scene.js"
     },
-    "./cognition/world-posts.js": "./dist/cognition/world-posts.js",
     "./interfaces.js": "./dist/interfaces.js",
     "./net-guard.js": "./dist/net-guard.js",
     "./public-url.js": "./dist/public-url.js",
@@ -22,6 +21,7 @@
     "./settings.js": "./dist/settings.js",
     "./world-post.js": "./dist/world-post.js"
   },
+  "imports": { "#action": "@prism-shadow/ema-action" },
   "scripts": {
     "build": "node -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\" && tsc",
     "typecheck": "tsc --noEmit",
@@ -30,5 +30,6 @@
   "dependencies": {
     "@prismshadow/penguin-core": "^0.2.21",
     "hono": "^4.13.16"
-  }
+  },
+  "devDependencies": { "@prism-shadow/ema-action": "workspace:*" }
 }

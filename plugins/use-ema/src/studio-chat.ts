@@ -169,9 +169,18 @@ export async function sendPersonaChatMessage(
       shared?.hint ?? "",
       lens ? "\n" + dialogueSightHint(lens) : room ? "\n这轮只有现场线索，没有实时画面。不要据此推断自己永远不能看。" : "",
     ].join("") : "");
-    const {res, commit, speech} = await runForeground(ctx, {
-      audience: route, local: "chat", worlds, batch: [input], transient: !!lens,
+    let speech = "";
+    const { res, commit } = await runForeground(ctx, {
+      audience: route, privateTurn: true, worlds, batch: [input], transient: !!lens,
       prompt: observation, frame: actor,
+      targets: [{
+        label: "回复当前私聊（多段合为一句台词）：",
+        post(messages) {
+          if (speech) return { stage: "rejected", reason: "message" };
+          speech = messages.join("\n");
+          return { stage: "queued" };
+        },
+      }],
     });
     if (sight?.receipt) channel?.report(sight.receipt);
     const usedModel = ctx.transport.kind === "host" ? undefined : {provider: ctx.provider, modelId: ctx.modelId};

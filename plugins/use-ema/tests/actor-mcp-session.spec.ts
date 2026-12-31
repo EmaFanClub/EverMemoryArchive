@@ -6,7 +6,8 @@ import {
   type AmspRecord, type LLMInterface,
 } from "@prismshadow/penguin-core";
 import { afterEach, expect, it, vi } from "vitest";
-import { ActorActions, type ActorTool, type PostInput, type Speak } from "../src/services/actor-actions.js";
+import { TurnActions, type PostInput, type Speak } from "@prism-shadow/EverMemoryArchive/action";
+import { ActorActions, type ActorTool } from "../src/services/actor-actions.js";
 import { createActorMcp } from "../src/services/actor-mcp.js";
 
 afterEach(() => vi.unstubAllGlobals());
@@ -107,8 +108,8 @@ it.each([
     sent.push(post);
     return { ok: true, world: "qqbot", channelId: post.channelId, messageId: "ack-" + sent.length };
   }, { world: "qqbot", channel, messages, delayMs: 0 });
-  const posts = new Map([[input.to, send]]);
-  const [output] = await run({ ...task, posts }, [{ tool: "post", input }], approve, lag);
+  const turn = new TurnActions({ targets: [{ label: "QQ", post: send }] }, () => input.to);
+  const [output] = await run({ ...task, turn }, [{ tool: "post", input }], approve, lag);
   expect(sent).toEqual(approve ? input.messages.map(message => ({ channelId: channel, message })) : []);
   if (approve) expect(JSON.parse(output)).toMatchObject({
     ok: true, world: "qqbot", channelId: channel, sentCount: 2,
@@ -127,7 +128,7 @@ it("inspects the current world, acts and recalls in one turn with no speech dest
   });
   const outputs = await run({
     ...task,
-    environment: { here, worlds: { room } },
+    turn: new TurnActions({ worlds: { room } }, () => here),
     memory: { from: "memory-ref", recall },
   }, [
     { tool: "act", input: { here } },
@@ -152,8 +153,9 @@ it("keeps scene speech and phone messages separate in one task", async () => {
   const scene = { to: "scene-ref", messages: ["字面量 $x\n\\n --route"] };
   const phone = { to: "device-ref", messages: ["只发给手机那头"] };
   const speak = vi.fn(async () => ({ stage: "spoken" })), send = vi.fn(async () => ({ stage: "sent" }));
-  const posts = new Map<string, Speak>([[scene.to, speak], [phone.to, send]]);
-  await run({ ...task, posts }, [
+  const refs = [scene.to, phone.to];
+  const turn = new TurnActions({ targets: [{ label: "场景", post: speak }, { label: "手机", post: send }] }, () => refs.shift()!);
+  await run({ ...task, turn }, [
     { tool: "post", input: { ...scene, delivery: "joy.soft" }, rejected: true },
     { tool: "post", input: { ...phone, via: "phone" }, rejected: true },
     { tool: "post", input: { ...scene, channelId: phone.to }, rejected: true },
@@ -171,11 +173,11 @@ it("checks revocation again at the point of action", async () => {
   await run({
     ...task,
     validate() { if (!valid) throw Error("Revoked"); },
-    environment: { here: "current-room-ref", worlds: { room(_action, _args, check) {
+    turn: new TurnActions({ worlds: { room(_action, _args, check) {
       valid = false;
       check();
       move();
-    } } },
+    } } }, () => "current-room-ref"),
   }, [{ tool: "act", input: { here: "current-room-ref", world: "room", action: "move" }, rejected: true }]);
   expect(valid).toBe(false);
   expect(move).not.toHaveBeenCalled();
@@ -190,7 +192,7 @@ it("binds a post to one running root call, not a matching id on another session"
   const sent: string[] = [];
   const open = (id: string, to: string) => actions.open(id, {
     ...task, memory: { ...task.memory, from: id },
-    posts: new Map<string, Speak>([[to, async (_, check) => { check(); sent.push(id); return { ok: true }; }]]),
+    turn: new TurnActions({ targets: [{ label: id, post(_, check) { check(); sent.push(id); return { ok: true }; } }] }, () => to),
   });
   const closeA = open("A", alice.to), closeB = open("B", bob.to);
   let source = "child", both = false, runningName = name, recordedName = name, toolCallId = "same-id";

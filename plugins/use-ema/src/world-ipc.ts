@@ -1,6 +1,7 @@
 import type {
   AccessFrame, ContextNotice, EmaInput, EmaWorld, SimpleEmaRouter, WorldAccess,
 } from "@prism-shadow/EverMemoryArchive";
+import type { ActionReceipt } from "@prism-shadow/EverMemoryArchive/world-sdk";
 import type {
   EmaWorldCompanionDispatchRequest, EmaWorldCompanionDispatchResult,
   EmaWorldMediaEnrichRequest, RegisteredWorldPluginEntry,
@@ -8,7 +9,7 @@ import type {
 
 export type SetupFacts = ReturnType<NonNullable<EmaWorld["setupStatus"]>>;
 export type InstalledWorld = {
-  setup: boolean; binding: boolean; enrich: boolean; upgrade: boolean;
+  setup: boolean; binding: boolean; enrich: boolean; upgrade: boolean; actions: boolean;
 };
 export type WorldOwner = "actor" | { world: string };
 export type WorldBoot = {
@@ -35,6 +36,7 @@ export interface WorldCalls {
   pull(id: number): Uint8Array | undefined;
   cancel(id: number): void;
   scene(id: number, command: object): { frame?: object; value?: unknown };
+  act(id: string, actor: string, action?: string): ActionReceipt | { actions: readonly string[] } | undefined;
   inspect(id: string): SetupFacts | undefined;
   bind(id: string, personaId: string | null): void;
   enrich(id: string, batch: readonly EmaInput[]): { batch: EmaInput[]; links: [object, number][] };

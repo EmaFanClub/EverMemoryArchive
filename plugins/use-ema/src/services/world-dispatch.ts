@@ -4,6 +4,7 @@ import { runForeground } from "./actor-runner.js";
 import { resolveActorContext, type ActorContext, type ActorOptions } from "./actor-context.js";
 export { computeAgentsStylePrefixHash } from "./actor-context.js";
 import * as path from "node:path";
+import type { PostTarget, World } from "@prism-shadow/EverMemoryArchive/action";
 import {
   worldSpeaker,
   receivePlaceGuidance,
@@ -46,6 +47,7 @@ type InboundStage = (stage:"submitted"|"returned"|"handoff"|"refused"|"posted"|"
 async function worldTurn(ctx: ActorContext, meta: Observation, turn: {
   prompt: string;
   shared?: ReturnType<typeof encounter.remote>;
+  action?: World;
   discover?: boolean;
   batch?: readonly EmaInput[];
   original?: readonly EmaInput[];
@@ -58,20 +60,20 @@ async function worldTurn(ctx: ActorContext, meta: Observation, turn: {
   const started = Date.now();
   const request = turn.canReply && ctx.actions?.requestWorld;
   const incoming = () => turn.batch?.map((item, i) => receivedMessage(item, started, i)) ?? [];
-  let posted = 0, replyText = "", uncertain = false;
+  const confirmed: string[] = [];
+  let outcome: "posted" | "uncertain" | undefined;
   let deliveryError: unknown;
   let turnResult: Awaited<ReturnType<typeof runForeground>> | undefined;
   try {
     const store = chatStore(ctx.directory);
-    turnResult = await runForeground(ctx, {
-      audience:{world,channel}, prompt:turn.prompt, batch: turn.original,
-      worlds: turn.shared?.worlds, discover: turn.discover,
-      reply:request ? async (messages, check) => {
+    const target: PostTarget | undefined = request ? {
+      label: "回复当前交谈对象：",
+      async post(messages, check) {
         let handedOff: boolean | undefined;
         const { pendingInbound, remainingMessages, ...receipt } = await postWorldMessages((path, init) => {
           check();
           if (deliveryError) return Promise.resolve({ ok: false, blocked: true });
-          if (init.method !== "POST" || posted || uncertain) return request(path, init);
+          if (init.method !== "POST" || outcome) return request(path, init);
           // Give up automatic replay before the first possible external effect.
           try { turn.inboundStage?.("handoff"); }
           catch (error) { deliveryError = error; throw error; }
@@ -81,22 +83,32 @@ async function worldTurn(ctx: ActorContext, meta: Observation, turn: {
           return response;
         }, { world, channel, messages }, post => {
           const sentAtMs = Date.now();
-          if (!posted) turn.inboundStage?.("posted");
-          replyText += (posted ? "\n" : "") + post.text;
-          posted++;
-          // An archive failure must stop further sends, not turn an actual ACK
-          // into a tool failure that invites the model to send the bubble again.
-          try { recordWorldPost(store, ctx.chat, { ...post, sentAtMs }, posted === 1 ? incoming() : []); }
-          catch (error) { deliveryError = error; }
+          const first = outcome !== "posted";
+          outcome = "posted";
+          // Neither local write can undo an ACK or make this turn replayable.
+          if (first) {
+            try { turn.inboundStage?.("posted"); }
+            catch (error) { deliveryError = error; }
+          }
+          let fresh = true;
+          try { fresh = recordWorldPost(store, ctx.chat, { ...post, sentAtMs }, first ? incoming() : []); }
+          catch (error) { deliveryError ??= error; }
+          if (fresh) confirmed.push(post.text);
         });
-        if (handedOff !== undefined && !posted) {
+        if (handedOff !== undefined && !outcome) {
           // A synchronous refusal never entered the transport. A lost reply may have.
-          uncertain = handedOff && !receipt.blocked;
-          try { turn.inboundStage?.(uncertain ? "uncertain" : "refused"); }
+          if (handedOff && !receipt.blocked) outcome = "uncertain";
+          try { turn.inboundStage?.(outcome ?? "refused"); }
           catch (error) { deliveryError = error; }
         }
         return receipt;
-      } : undefined,
+      },
+    } : undefined;
+    turnResult = await runForeground(ctx, {
+      audience:{world,channel}, prompt:turn.prompt, batch: turn.original,
+      worlds: turn.action ? { [world]: turn.action, ...turn.shared?.worlds } : turn.shared?.worlds,
+      discover: turn.discover,
+      targets: target && [target],
       transient: turn.batch?.some(item => item.attachments?.some(a => a.localPath || a.fileDataBase64 || a.transcript)),
     }, {
       images:turn.images,
@@ -113,12 +125,13 @@ async function worldTurn(ctx: ActorContext, meta: Observation, turn: {
   } finally {
     turn.context?.settled(!!turnResult);
     noteTurn(ctx.directory, { ...meta, started, ended: Date.now(), failed: !turnResult || !!deliveryError,
-      posted }, turnResult?.res.toolCalls);
+      posted: confirmed.length }, turnResult?.res.toolCalls);
   }
   const { res: { sessionId = "", toolCallsCount = 0 }, commit } = turnResult;
-  turn.shared?.finish(posted > 0);
+  const posted = outcome === "posted";
+  turn.shared?.finish(posted);
   const log = posted ? commit() : commit(chat => chat.messages.push(...incoming()));
-  return { actorSessionId: log.actorSession!.id, sessionId, replyText, toolCallsCount };
+  return { actorSessionId: log.actorSession!.id, sessionId, replyText: confirmed.join("\n"), toolCallsCount };
 }
 
 function dispatchResult(personaId: string, reply = { actorSessionId: "", sessionId: "", replyText: "", toolCallsCount: 0 }) {
@@ -167,6 +180,7 @@ async function inbound(
   batch: ReadonlyArray<EmaInput>,
   personasDir = getPersonasDir(),
   options?: ActorOptions & {
+    actions?: { world: string; channel: string; run: World };
     mediaScratchpad?: EmaMediaScratchpad;
     perception?: import("@prism-shadow/EverMemoryArchive").ContextPerception;
     responses?: ReturnType<typeof import("./inbox-receipts.js").responseAccess>;
@@ -244,10 +258,14 @@ async function inbound(
   });
 
   const contact = options?.responses?.begin(ctx.safeId, batch, () => options?.inboundStage?.("phone"));
+  const actions = options?.actions;
   const reply = await worldTurn(ctx, {
     world: primaryWorld, channel: primaryChannel, kind: "chat",
     received: normalizedBatch.length, shown: 0, preview: false,
   }, {
+    // Enrichment cannot redirect an installed World's grant. A reply window is separate.
+    action: current.eligible && actions?.world === primaryWorld && actions.channel === primaryChannel
+      ? actions.run : undefined,
     discover: route.publicShelf && current.eligible && !placeReceipts.length,
     shared, prompt: prompt + cue + (shared?.hint ?? "") + (contact?.hint ?? ""),
     canReply: contact?.canReply !== false,

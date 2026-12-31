@@ -13,10 +13,10 @@ import {
 } from "@prismshadow/penguin-core/context-limits";
 import type { LiveConversationTurn } from "#actor/cognition/actor-session.js";
 import { privateOrigin } from "#actor/cognition/actor-evidence.js";
-import { acknowledgedMessageIds, type WorldPost } from "#world/cognition/world-posts.js";
+import { acknowledgedMessageIds, type WorldPost } from "#action";
 import { XMLParser } from "fast-xml-parser";
 import { collectReply } from "./sse-stream.js";
-import { readArchiveXml, splitActorText } from "#actor/public-speech.js";
+import { readArchiveXml, splitActorText } from "#action/public-speech.js";
 
 export function scanTraceShardForForkPosition(
   traceJsonlContent: string,

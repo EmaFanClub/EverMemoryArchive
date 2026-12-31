@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { Perception } from "../src/cognition/world-attention.js";
+import { Perception } from "../src/world-attention.js";
 
 const scope = {actor:"iris",world:"player"};
 const level = (before:number,after:number) => ({fixture:"lamp",field:"level",before,after});

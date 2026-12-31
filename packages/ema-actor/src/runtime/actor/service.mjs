@@ -4,7 +4,7 @@ import {
   attentionDue, resumeAttention, retryAttention, attentionDeadline, idleDeadline,
 } from "../../cognition/attention.js";
 import { actorFaults } from "../../cognition/trajectory-review.js";
-import { Perception } from "../../cognition/world-attention.js";
+import { Perception } from "#cognition/world-attention.js";
 import { copies } from "../../cognition/private-quote.js";
 import { reject } from "../io.mjs";
 import { bindMemory } from "./memory.mjs";
@@ -149,15 +149,19 @@ export class ActorLoop {
   recipient(turn,current,privateText) {
     const {q}=turn;
     if (!q.targets?.length) return;
-    const post=(target,text)=>{
+    // A turn may reserve one line. Only the channel can confirm delivery.
+    const post=target=>(messages,check)=>{
+      check();
       if (!this.live(turn) || !current() || turn.pending || turn.receipt || !q.targets?.includes(target)) return rejected();
+      if (!Array.isArray(messages) || messages.length!==1) return rejected("message");
+      const [text]=messages;
       if (!this.channel.accepts(text) || privateText(text)) return rejected("message");
       turn.pending={via:target.via,text};
       return {stage:"queued"};
     };
     return {
       current:this.channel.audience,
-      targets:q.targets.map(t=>({label:t.label,post:text=>post(t,text)})),
+      targets:q.targets.map(t=>({label:t.label+"（限一条）：",post:post(t)})),
     };
   }
 
@@ -269,7 +273,7 @@ export class ActorLoop {
 
   async #decide({trigger:kind,change,scene},now,clock) {
     const turn=this.turn={kind,start:now,change,scene};
-    const timer=this.pause, j=this.journal;
+    const timer=this.pause, j=this.journal, channel=this.channel;
     let status="interrupted", fault;
     try {
       const view=this.observation(turn,clock);
@@ -284,7 +288,7 @@ export class ActorLoop {
       j?.safe(j.context,answer);
       const pending=turn.pending;
       if (pending?.via) {
-        if (!this.live(turn) || !await this.channel.start(this,pending.via,pending.text,turn.revision,clock())) {
+        if (!this.live(turn) || this.channel!==channel || !await channel.start(this,pending.via,pending.text,turn.revision,clock())) {
           status="expired";
           return;
         }

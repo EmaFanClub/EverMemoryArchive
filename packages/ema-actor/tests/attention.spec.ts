@@ -1,6 +1,6 @@
 import { expect, it, vi } from "vitest";
 import { attentionDue, attentionDeadline, idleDeadline, retryAttention, resumeAttention } from "../src/cognition/attention.js";
-import { Perception } from "../src/cognition/world-attention.js";
+import { Perception } from "#cognition/world-attention.js";
 
 it("uses the actor's idle interval, independent of where she may post", () => {
   const pin = {minWakeMinutes:30, maxWakeMinutes:90, initiative:"outgoing", world:"qqbot"};

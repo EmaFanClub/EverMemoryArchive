@@ -150,7 +150,8 @@ function fixture(missing = false, at = new Date().toISOString()) {
     audience:()=>({world,channel,outgoing:true}),signal:new AbortController().signal,reserve:vi.fn(),settle:usage};
   const devicePost=vi.fn((_label:string,_text:string)=>({stage:"queued"}));
   const recipient=(...labels:string[])=>({current:()=>owner.audience(),
-    targets:labels.map(label=>({label,post:(text:string)=>devicePost(label,text)}))});
+    targets:labels.map(label=>({label:label+"（限一条）：",post:(messages:string[])=>messages.length===1
+      ? devicePost(label,messages[0]) : {stage:"rejected",reason:"message"}}))});
   const tick = () => runObservation(owner,{room,event:"clock",recipient:recipient("手机")});
   const alone = () => runObservation(owner,{room,event:"clock"});
   const options = {globalCfg:cfg, runtime:{dataRoot:home,actors}, provider:"custom", modelId:"offline"};

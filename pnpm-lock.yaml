@@ -246,6 +246,12 @@ importers:
         specifier: ^1.9.1
         version: 1.9.1
     devDependencies:
+      '@prism-shadow/ema-action':
+        specifier: workspace:*
+        version: link:../ema-action
+      '@prism-shadow/ema-action-motion':
+        specifier: workspace:*
+        version: link:../ema-action-motion
       '@prism-shadow/ema-actor':
         specifier: workspace:*
         version: link:../ema-actor
@@ -255,15 +261,12 @@ importers:
       '@prism-shadow/ema-cli':
         specifier: workspace:*
         version: link:../ema-cli
+      '@prism-shadow/ema-cognition':
+        specifier: workspace:*
+        version: link:../ema-cognition
       '@prism-shadow/ema-config':
         specifier: workspace:*
         version: link:../ema-config
-      '@prism-shadow/ema-expression':
-        specifier: workspace:*
-        version: link:../ema-expression
-      '@prism-shadow/ema-media':
-        specifier: workspace:*
-        version: link:../ema-media
       '@prism-shadow/ema-memory':
         specifier: workspace:*
         version: link:../ema-memory
@@ -273,9 +276,6 @@ importers:
       '@prism-shadow/ema-persona':
         specifier: workspace:*
         version: link:../ema-persona
-      '@prism-shadow/ema-personal':
-        specifier: workspace:*
-        version: link:../ema-personal
       '@prism-shadow/ema-training':
         specifier: workspace:*
         version: link:../ema-training
@@ -292,15 +292,25 @@ importers:
         specifier: ^0.12.0
         version: 0.12.0
 
-  packages/ema-actor:
+  packages/ema-action:
     dependencies:
       fast-xml-parser:
         specifier: ^5.12.0
         version: 5.12.0
+
+  packages/ema-action-motion: {}
+
+  packages/ema-actor:
     devDependencies:
+      '@prism-shadow/ema-action':
+        specifier: workspace:*
+        version: link:../ema-action
       '@prism-shadow/ema-budget':
         specifier: workspace:*
         version: link:../ema-budget
+      '@prism-shadow/ema-cognition':
+        specifier: workspace:*
+        version: link:../ema-cognition
       '@prism-shadow/ema-world':
         specifier: workspace:*
         version: link:../ema-world
@@ -313,6 +323,9 @@ importers:
         specifier: ^0.2.21
         version: 0.2.21(@aws-sdk/credential-provider-node@3.972.93)(@smithy/signature-v4@5.7.5)(ws@8.22.1)(zod@4.6.7)
     devDependencies:
+      '@prism-shadow/ema-action':
+        specifier: workspace:*
+        version: link:../ema-action
       '@prism-shadow/ema-config':
         specifier: workspace:*
         version: link:../ema-config
@@ -325,12 +338,28 @@ importers:
       '@prism-shadow/ema-persona':
         specifier: workspace:*
         version: link:../ema-persona
-      '@prism-shadow/ema-personal':
-        specifier: workspace:*
-        version: link:../ema-personal
       '@prism-shadow/ema-training':
         specifier: workspace:*
         version: link:../ema-training
+      '@prism-shadow/ema-world':
+        specifier: workspace:*
+        version: link:../ema-world
+
+  packages/ema-cognition:
+    dependencies:
+      '@imagemagick/magick-wasm':
+        specifier: 0.0.47
+        version: 0.0.47
+      fast-xml-parser:
+        specifier: ^5.12.0
+        version: 5.12.0
+      silk-wasm:
+        specifier: ^3.7.1
+        version: 3.7.1
+    devDependencies:
+      '@prism-shadow/ema-action':
+        specifier: workspace:*
+        version: link:../ema-action
       '@prism-shadow/ema-world':
         specifier: workspace:*
         version: link:../ema-world
@@ -347,27 +376,9 @@ importers:
       '@prism-shadow/ema-budget':
         specifier: workspace:*
         version: link:../ema-budget
-      '@prism-shadow/ema-media':
+      '@prism-shadow/ema-cognition':
         specifier: workspace:*
-        version: link:../ema-media
-      '@prism-shadow/ema-world':
-        specifier: workspace:*
-        version: link:../ema-world
-
-  packages/ema-expression: {}
-
-  packages/ema-media:
-    dependencies:
-      '@imagemagick/magick-wasm':
-        specifier: 0.0.47
-        version: 0.0.47
-      silk-wasm:
-        specifier: ^3.7.1
-        version: 3.7.1
-    devDependencies:
-      '@prism-shadow/ema-actor':
-        specifier: workspace:*
-        version: link:../ema-actor
+        version: link:../ema-cognition
       '@prism-shadow/ema-world':
         specifier: workspace:*
         version: link:../ema-world
@@ -393,6 +404,9 @@ importers:
         specifier: ^1.9.1
         version: 1.9.1
     devDependencies:
+      '@prism-shadow/ema-action':
+        specifier: workspace:*
+        version: link:../ema-action
       '@prism-shadow/ema-actor':
         specifier: workspace:*
         version: link:../ema-actor
@@ -412,6 +426,9 @@ importers:
       '@prism-shadow/ema-actor':
         specifier: workspace:*
         version: link:../ema-actor
+      '@prism-shadow/ema-cognition':
+        specifier: workspace:*
+        version: link:../ema-cognition
       '@prism-shadow/ema-config':
         specifier: workspace:*
         version: link:../ema-config
@@ -422,14 +439,15 @@ importers:
         specifier: workspace:*
         version: link:../ema-penguin
 
-  packages/ema-personal: {}
-
   packages/ema-training:
     dependencies:
       smol-toml:
         specifier: ^1.9.1
         version: 1.9.1
     devDependencies:
+      '@prism-shadow/ema-action':
+        specifier: workspace:*
+        version: link:../ema-action
       '@prism-shadow/ema-actor':
         specifier: workspace:*
         version: link:../ema-actor
@@ -454,6 +472,10 @@ importers:
       hono:
         specifier: ^4.13.16
         version: 4.13.16
+    devDependencies:
+      '@prism-shadow/ema-action':
+        specifier: workspace:*
+        version: link:../ema-action
 
   plugins/ema-persona-aoi-rei:
     devDependencies:

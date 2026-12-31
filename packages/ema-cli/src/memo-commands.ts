@@ -1,4 +1,4 @@
-import { parseDueExpression } from "#personal/notebook.js";
+import { parseDueExpression } from "#action/notebook.js";
 import { resolveWorldHubConnection, requestWorldHubEndpoint } from "#penguin/world-connection.js";
 
 export async function runMemoCliCommand(args: string[]): Promise<void> {

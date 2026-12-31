@@ -1,4 +1,4 @@
-import type { DialogueSignal } from "@prism-shadow/EverMemoryArchive/expression";
+import type { DialogueSignal } from "@prism-shadow/EverMemoryArchive/action-motion";
 import { isDelivery } from "@penguinharness/use-ema/companion-contract";
 import { readingMs } from "./delivery-track.js";
 

@@ -1,5 +1,5 @@
 import { XMLBuilder, XMLValidator } from "fast-xml-parser";
-import { worldSpeaker } from "../contact.js";
+import { worldSpeaker } from "./speaker.js";
 import type { ContextTurn } from "./context-perception.js";
 import type { EmaInput, EmaAttachment } from "#world";
 

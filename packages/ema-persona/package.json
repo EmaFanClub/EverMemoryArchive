@@ -11,6 +11,7 @@
   },
   "imports": {
     "#actor/*": "@prism-shadow/ema-actor/*",
+    "#cognition/*": "@prism-shadow/ema-cognition/*",
     "#config": "@prism-shadow/ema-config",
     "#memory/*": "@prism-shadow/ema-memory/*",
     "#penguin/*": "@prism-shadow/ema-penguin/*"
@@ -25,6 +26,7 @@
   },
   "devDependencies": {
     "@prism-shadow/ema-actor": "workspace:*",
+    "@prism-shadow/ema-cognition": "workspace:*",
     "@prism-shadow/ema-config": "workspace:*",
     "@prism-shadow/ema-memory": "workspace:*",
     "@prism-shadow/ema-penguin": "workspace:*"

@@ -182,10 +182,10 @@ export function actorArchive(id: string, personasDir: string, displayName?: stri
 export function recordWorldPost(store: ReturnType<typeof chatStore>, seed: Omit<PersonaChatSession,"messages">,
   post: WorldPost & { channel: string; sentAtMs: number }, incoming?: readonly PersonaChatMessage[]) {
   const { world, channel, messageId, text, sentAtMs } = post;
-  if (!messageId?.trim() || !text?.trim()) return;
+  if (!messageId?.trim() || !text?.trim()) return false;
   const id = "msg_c_post_" + actorDigest(JSON.stringify([world, channel, messageId]));
   const legacy = "msg_c_life_" + actorDigest(JSON.stringify([channel, messageId]));
-  store.append(seed, { id, role:"companion", speaker:seed.personaId, world, channel, text,
+  return store.append(seed, { id, role:"companion", speaker:seed.personaId, world, channel, text,
     at:new Date(sentAtMs).toISOString() }, legacy, incoming);
 }
 

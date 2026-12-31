@@ -1,4 +1,4 @@
-import type { DialogueMode } from "#actor/cognition/world-turn.js";
+import type { DialogueMode } from "#cognition/world-turn.js";
 import type { EmaGlobalConfig } from "./types.js";
 
 /** Assembly choices are independent of the identity and of the pinned route. */

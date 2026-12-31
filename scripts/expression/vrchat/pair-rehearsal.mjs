@@ -1,11 +1,11 @@
-// Opt-in local fixture; intentionally not exported from the live expression package.
+// Opt-in local fixture; intentionally not exported from the motion library.
 // Never attach this observer to OSC. All "responses" here are simulated.
 import {
   pairScore,
   pairLandmarks,
   inspectPairPose,
   createPairLane,
-} from "../../../packages/ema/dist/expression/index.js";
+} from "../../../packages/ema-action-motion/dist/index.js";
 
 export const profile = Object.freeze({ actorEye: 0.999, partnerEye: 0.515 });
 const d = (a, b) => Math.hypot(...a.map((x, i) => x - b[i]));

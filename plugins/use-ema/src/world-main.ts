@@ -128,6 +128,7 @@ async function boot({ dataRoot, configPath, entries, hostRoutes, residence: sele
   // A mounted adapter (e.g. Real) need not publish an HTTP route.
   return new Map(Array.from(hub.registry, ([id, a]: [string, Adapter]) => [id, {
     setup: !!a.setupStatus, binding: !!a.setDefaultPersona,
+    actions: !!hub.actionWorlds.get(id)?.bound,
     enrich: !!a.ensureBatchFacesEnriched, upgrade: !!a.handleObserverWsUpgrade,
   }] as const));
 }
@@ -145,6 +146,12 @@ const host = connect<HostCalls>(process, {
     // The command never gets to choose which World receives a checkpoint.
     if (!residence) throw Error("residence_missing");
     return residence.request(id, command);
+  },
+  act(id, actor, action) {
+    // Inspecting an action grants nothing. Choose against the provider's current observation.
+    const turn = hub.actionWorlds.get(id)?.offer(actor);
+    if (!turn) return;
+    return action === undefined ? { actions: turn.menu.available } : turn.choose(action);
   },
   inspect: id => adapter(id)?.setupStatus?.(),
   bind: (id, personaId) => adapter(id)!.setDefaultPersona!(personaId),

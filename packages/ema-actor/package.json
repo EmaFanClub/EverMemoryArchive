@@ -15,12 +15,12 @@
     "./cognition/actor-turn.js": "./dist/cognition/actor-turn.js",
     "./cognition/attention.js": "./dist/cognition/attention.js",
     "./cognition/history-window.js": "./dist/cognition/history-window.js",
-    "./cognition/shared-moments.js": "./dist/cognition/shared-moments.js",
-    "./cognition/world-turn.js": "./dist/cognition/world-turn.js",
-    "./public-speech.js": "./dist/public-speech.js"
+    "./cognition/shared-moments.js": "./dist/cognition/shared-moments.js"
   },
   "imports": {
+    "#action": "@prism-shadow/ema-action",
     "#budget/*": "@prism-shadow/ema-budget/*",
+    "#cognition/*": "@prism-shadow/ema-cognition/*",
     "#world": "@prism-shadow/ema-world"
   },
   "scripts": {
@@ -28,9 +28,10 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run"
   },
-  "dependencies": { "fast-xml-parser": "^5.12.0" },
   "devDependencies": {
+    "@prism-shadow/ema-action": "workspace:*",
     "@prism-shadow/ema-budget": "workspace:*",
+    "@prism-shadow/ema-cognition": "workspace:*",
     "@prism-shadow/ema-world": "workspace:*"
   }
 }

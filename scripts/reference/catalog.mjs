@@ -5,6 +5,8 @@ import ts from "typescript";
 import { endpoints } from "./endpoints.mjs";
 
 const actor = "packages/ema-actor/src/",
+  cognition = "packages/ema-cognition/src/",
+  action = "packages/ema-action/src/",
   memory = "packages/ema-memory/src/",
   persona = "packages/ema-persona/src/",
   world = "packages/ema-world/src/",
@@ -19,8 +21,8 @@ const packages = {
   ],
   "ema-actor": [
     "内部能力",
-    "推进角色循环，维护注意力、会话、收件箱和角色存档。",
-    "接收 World 的事实，按收件人分批处理来信。即使没有住处或不使用额外记忆，角色仍能在原会话中继续交谈、观察和行动。",
+    "推进角色循环，维护注意力、会话和角色存档。",
+    "从[感知](#packages/ema-cognition)取得本轮可见的内容，决定何时观察。即使没有住处或不使用额外记忆，角色仍能在原会话中交谈、观察和行动。",
     "actor",
   ],
   "ema-memory": [
@@ -65,17 +67,17 @@ const packages = {
     "从门户的 `./training` 入口使用。[训练任务](../../packages/ema-training/src/unified-cli.ts)与角色上线后的自动整理分开。",
     "cli",
   ],
-  "ema-media": [
+  "ema-cognition": [
     "内部能力",
-    "按需暂存附件，生成预览，处理语音。",
-    "媒体预览有[独立的工作线程入口](../../packages/ema-media/src/media-preview-worker.ts)；[语音配置](../../packages/ema-media/src/senses/config.ts)可单独读取。",
-    "resources",
+    "按收件人分批处理来信，整理可见变化、附件与语音。",
+    "World 提供事实，[收件箱](../../packages/ema-cognition/src/input-batcher.ts)处理投递，[角色](#packages/ema-actor)决定何时回应。媒体预览使用[独立工作线程](../../packages/ema-cognition/src/media-preview-worker.ts)。",
+    "world:事件与来信",
   ],
-  "ema-personal": [
+  "ema-action": [
     "内部能力",
-    "管理用户操作的备忘本、表情收藏和公开图录。",
-    "[备忘](../../packages/ema-personal/src/notebook.ts)不自动进入角色记忆。浏览[公开图录](../../packages/ema-personal/src/public-reactions.ts)不会加入[个人收藏](../../packages/ema-personal/src/sticker-store.ts)，收藏也不发送图片。",
-    "storage:角色正本与整理",
+    "把角色选择的 post 和 act 对应到本轮目标和世界，核对发言回执。",
+    "门户的 `./action` 提供[回合动作](#interfaces/TurnActions)，不授予权限。[备忘](../../packages/ema-action/src/notebook.ts)、[表情收藏](../../packages/ema-action/src/sticker-store.ts)和[公开图录](../../packages/ema-action/src/public-reactions.ts)是独立按需工具，不是角色的新命令。",
+    "actor:任务与回复",
   ],
   "ema-cli": [
     "内部能力",
@@ -83,10 +85,10 @@ const packages = {
     "发布包的 `ema` 从[这里启动](../../packages/ema-cli/src/bin.ts)。[构建](../../packages/ema-cli/build.mjs)只收集插件声明，不装载插件；`penguin ema setup` 另由 [use-ema](#packages/use-ema) 提供。",
     "cli",
   ],
-  "ema-expression": [
+  "ema-action-motion": [
     "内部能力",
-    "计算表情时机、接触动作与姿态。",
-    "渲染端从[门户](#packages/ema)的 `./expression` 入口取用计算结果，自行控制画面。",
+    "计算 3D 姿态、接触动作和表情时机。",
+    "门户的 `./action-motion` 和原 `./expression` 指向[同一实现](../../packages/ema-action-motion/src/index.ts)。渲染端控制画面，不能据此判定角色已发言或世界已完成动作。",
     "perception",
   ],
   "use-ema": [
@@ -204,9 +206,9 @@ const contracts = [
     Disposable: "调用 dispose 结束订阅或释放相应资源。",
   }],
   [world + "interfaces.ts", "world:事件与来信", {
-    EmaInputBatcher: ["World 约定怎样提交输入、订阅就绪批次。托管角色由宿主接入 Actor 收件箱，独立适配器不自带队列。", "SimpleEmaInputBatcher.push", "SimpleEmaInputBatcher.onBatch"],
-  }, actor + "input-batcher.ts"],
-  ["packages/ema-media/src/senses/types.ts", "world", {
+    EmaInputBatcher: ["World 约定怎样提交输入、订阅就绪批次。宿主接入收件箱，独立适配器不自带队列。", "SimpleEmaInputBatcher.push", "SimpleEmaInputBatcher.onBatch"],
+  }, cognition + "input-batcher.ts"],
+  [cognition + "senses/types.ts", "world", {
     EmaTtsSynthesizer: "查询语音服务状态，或把文字合成为语音。",
   }],
   [world + "world-access.ts", "world", {
@@ -225,14 +227,14 @@ const contracts = [
     SharedWorldHub: ["World 子进程集中管理适配器、访问权限、动作和路由的对象。", "createWorldHub"],
   }],
   [host + "world-ipc.ts", "boot", {
-    InstalledWorld: "World 启动后按标识返回的能力，说明能否查询设置、变更绑定、补全附件或接受观察端的 WebSocket 升级请求，不表示平台在线。",
-    WorldCalls: "宿主调用同一个 World 子进程，装配世界、查询或调用适配器、转交请求并操作现场。[内部请求](../../plugins/use-ema/src/world-main.ts#L135)由宿主标明来自角色还是指定适配器的管理入口，不按 URL 推断权限。",
+    InstalledWorld: "World 启动后报告能否查询设置、变更绑定、补全附件、提供动作或接受观察端的 WebSocket 升级请求。不表示平台在线，也不授予角色操作权。",
+    WorldCalls: "宿主调用同一个 World 子进程，装配世界、转交请求并操作现场。[内部请求](../../plugins/use-ema/src/world-main.ts#L136)由宿主标明来源，不按 URL 推断权限。来信世界的 [act](world.md#世界与适配器) 走进程间调用，不是公开 HTTP 路由。",
     HostCalls: "World 子进程回调宿主，报告现场变化、递交来信或核对回复条件。",
   }],
   [actor + "cognition/attention.ts", "attention", {
     AttentionState: ["结合活动、前台占用、常规观察时间和物件变化，确定下次检查时刻。`slots` 记短判断的接单时间（秒），不决定访客的许可。返回 `at: Infinity` 表示暂时没有可开始的时刻。", "attentionDue"],
   }],
-  [actor + "cognition/world-attention.ts", "attention", {
+  [cognition + "world-attention.ts", "attention", {
     VisibleChange: ["World 确认的物件属性变化。只汇总[同一段近旁共享中见证的变化](perception.md#现场与见证)，同一动作造成的各项变化用同一编号传入。", "Perception.add"],
     AttentionEvidence: "同一角色在同一世界里与物件有关的线索。牵挂和经历沿用来源的有效期。交到访客手里的那份茶点，按[实际交付和第一次取用](attention.md#常规观察与短判断)核对。",
     AttentionSample: ["一次判断所见的目标、独立变化次数、候选线索及已用的线索标识。", "Perception.sample"],
@@ -252,10 +254,17 @@ const contracts = [
   }],
   [host + "services/actor-actions.ts", "actor:任务与回复", {
     ActorTool: ["角色的三种工具：发言、行动、回忆。接入不同世界时，工具名称和参数结构保持不变。", "ActorActions.call"],
+    ActorInputs: ["宿主对照任务和完整参数核验每次调用。回忆使用独立的 `from` 和 `query`，不经过发言目标或世界。", "ActorActions.open", "ActorActions.call"],
+  }],
+  [action + "index.ts", "actor:任务与回复", {
     PostInput: "向本轮可达的对象发言。正文按段提交，工坊和 Room 私聊合成一句台词，QQ 回复逐条发送。",
     ActInput: "本轮的 `here` 可查询世界；`world` 指定其中一个，`action` 和按需提供的 `args` 说明要做什么。知道操作时可以直接调用。",
-    Environment: ["一个 `here` 对应本轮可访问的 World。每次调用都要核对任务与操作，凭证不能带到下一轮。", "worldNames", "ActorActions.open"],
-    RecallInput: "从自己的经历中查找一段连续文字，忽略大小写与空白。回忆来源独立于收件对象。",
+    TurnActions: ["给本轮的发言目标分配 `to`，给可用世界分配 `here`。解析只选出待执行的操作；宿主核实调用后才执行，结果由目标或世界返回。", "TurnActions.resolve"],
+    PostTarget: "一个发言目标及其处理函数。回复、当面说话和主动联系分别授予，不能用一个目标代替另一个。",
+    Worlds: ["按名称列出本轮实际开放的世界。执行前若该世界已经更换，原操作失效。", "worldNames", "TurnActions.resolve"],
+  }],
+  [action + "receipts.ts", "actor:提交与回执", {
+    WorldPost: ["原世界确认的一条发言，带消息编号。逐条发送时只记已确认的部分，结果不明不自动重发。", "sendWorldMessages", "postReceipt", "acknowledgedMessageIds"],
   }],
   [host + "world-client.ts", "world", {
     WorldClient: ["工坊和老师 Ema 使用同一份挂载清单。适配器、访问授权和执行结果都由 World 持有。", "WorldProcess.inspect", "WorldProcess.bind", "WorldProcess.enrich"],
@@ -271,7 +280,7 @@ const contracts = [
     MemoryTurn: ["返回本轮的上下文，可提供主动查回和提交回调。提交只通知本轮同一世界和频道新存的非空文字。", "openMemory"],
   }],
   [actor + "actor-store.ts", "memory:近期对话的选取", {
-    ActorMessage: ["角色日志中的一条来信或发言。回想外部来信时，[`worldSpeaker`](../../packages/ema-actor/src/contact.ts) 生成的署名与原话分开，不证明跨世界身份。私聊可提交空回复表示沉默；平台确认的主动发言可以单独入档。", "actorHistory", "committedActorTurns"],
+    ActorMessage: ["角色日志中的一条来信或发言。回想外部来信时，[`worldSpeaker`](../../packages/ema-cognition/src/speaker.ts) 生成的署名与原话分开，不证明跨世界身份。私聊可提交空回复表示沉默；平台确认的主动发言可以单独入档。", "actorHistory", "committedActorTurns"],
   }, actor + "cognition/actor-evidence.ts"],
   [actor + "cognition/actor-evidence.ts", "memory:近期对话的选取", {
     DialogueItem: "前台取用的一条外部消息或一对私聊记录。留空的一侧不补写，换现场也保留来源。",

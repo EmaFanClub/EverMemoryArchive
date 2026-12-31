@@ -30,7 +30,7 @@ export interface CompanionRuntimeDeps {
   actors?: import("./actor-host.js").Actors;
   dataRoot: string;
   emaConfig: EmaGlobalConfig;
-  worldClient?: Pick<WorldClient, "enrich" | "local">;
+  worldClient?: Pick<WorldClient, "enrich" | "local"> & Partial<Pick<WorldClient, "action">>;
   mediaScratchpad: EmaMediaScratchpad;
 }
 
@@ -234,9 +234,42 @@ export function createCompanionRuntime(deps: CompanionRuntimeDeps) {
         );
       }
 
+      // A reply and an action share one inbox claim. Neither may re-enable
+      // replay after the other crossed the process boundary.
+      let committed = false;
+      function inboundStage(stage: Parameters<typeof inputBatcher.note>[1]) {
+        if (committed && (stage === "handoff" || stage === "refused")) return;
+        inputBatcher.note(batch, stage);
+        if (stage === "posted" || stage === "uncertain") committed = true;
+      }
+      const { world, partId: channel } = first;
+      const act = worldClient?.action?.(world, personaId);
+      const bound = (cfg: EmaGlobalConfig) => {
+        // A sender's preferredPersonaId is a routing hint, not a grant.
+        const ids = worldBindingCandidates(cfg, world, current.contact?.recipient(cfg, channel), worldClient);
+        return !signal.aborted && cfg.personasDir === emaConfig.personasDir && ids.length > 0 &&
+          ids.every(id => id === personaId) && personaExists(personaId, cfg.personasDir);
+      };
       return claimedWorld.inbound(personaId, enrichedBatch, latestCfg.personasDir, {
-        runtime, globalCfg: latestCfg, mediaScratchpad, perception, responses,
-        inboundStage: stage=>inputBatcher.note(batch,stage),
+        runtime, globalCfg: latestCfg, mediaScratchpad, perception, responses, inboundStage,
+        actions: act && original === personaId && bound(latestCfg) ? {
+          world, channel,
+          async run(action, args, check) {
+            if (Object.keys(args).length || !bound(loadEmaGlobalConfig(emaConfig.configPath)))
+              return { stage: "rejected", reason: "unavailable" };
+            check();
+            if (action === undefined || committed) return act(action);
+            inboundStage("handoff");
+            committed = true;
+            const receipt = await act(action);
+            // Only rejection before provider.start proves no effect was attempted.
+            if (receipt && "stage" in receipt && receipt.stage === "rejected") {
+              inputBatcher.note(batch, "refused");
+              committed = false;
+            }
+            return receipt;
+          },
+        } : undefined,
       });
     });
   }

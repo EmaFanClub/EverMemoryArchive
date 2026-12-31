@@ -1,6 +1,7 @@
 import type { ActorAudience, EmaInput } from "@prism-shadow/EverMemoryArchive";
 import { asRecord } from "../shared.js";
-import type { ActorActions, World, Worlds } from "./actor-actions.js";
+import type { World, Worlds } from "@prism-shadow/EverMemoryArchive/action";
+import type { ActorActions } from "./actor-actions.js";
 import { shelfActions } from "./reading.js";
 
 type RequestWorld = NonNullable<ActorActions["requestWorld"]>;

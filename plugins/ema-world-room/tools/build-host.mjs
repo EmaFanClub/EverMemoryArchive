@@ -12,7 +12,7 @@ const root = fileURLToPath(new URL("../../../", import.meta.url));
 const room = "plugins/ema-world-room/runtime/";
 const require = createRequire(import.meta.url);
 const ema = "@prism-shadow/EverMemoryArchive";
-const ports = ["scene", "expression", "actor"].map(key=>ema+"/"+key);
+const ports = ["scene", "action-motion", "actor"].map(key=>ema+"/"+key);
 
 // Only the named values reached by the installed viewer belong in its local
 // ESM package. The Actor reader serializes functions for SSH; do not minify.

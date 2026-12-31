@@ -1,4 +1,4 @@
-import { pairScores, fitHorizHug } from "../../../packages/ema/dist/expression/index.js";
+import { pairScores, fitHorizHug } from "../../../packages/ema-action-motion/dist/index.js";
 import { profile, rehearse } from "./pair-rehearsal.mjs";
 const $ = (s) => document.querySelector(s);
 const canvas = $("canvas"),

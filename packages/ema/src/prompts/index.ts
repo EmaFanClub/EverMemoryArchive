@@ -9,4 +9,4 @@ export { EMA_AGENT_PRESETS, PERSONALITY_FEATURE_PRESETS } from "#persona/presets
 export {
   formatWorldLocalTimeContext, buildWorldAgentTurnPrompt, buildWorldDeferElapsedPrompt,
   type BuildWorldAgentTurnPromptOptions,
-} from "#actor/cognition/world-turn.js";
+} from "#cognition/world-turn.js";

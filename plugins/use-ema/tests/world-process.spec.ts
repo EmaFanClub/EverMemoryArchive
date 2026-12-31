@@ -1,14 +1,22 @@
-import { expect, it, vi } from "vitest";
+import { expect, it, onTestFinished, vi } from "vitest";
 import type { ChildProcess } from "node:child_process";
 import { on } from "node:events";
-import { mkdtempDisposableSync } from "node:fs";
+import { mkdirSync, mkdtempDisposableSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { ensureEmaGlobalConfig, type EmaInput } from "@prism-shadow/EverMemoryArchive";
+import {
+  EmaMediaScratchpad, emptyMetrics, ensureEmaGlobalConfig, PenguinServerLLMClient, updateEmaWorldConfig, type EmaInput,
+} from "@prism-shadow/EverMemoryArchive";
 import { WorldProcess } from "../src/world-client.js";
 import { pairedRoom, RoomProcess } from "../src/children.js";
-import type { CompanionRuntime } from "../src/services/companion-runtime.js";
+import { createCompanionRuntime, type CompanionRuntime } from "../src/services/companion-runtime.js";
+import { ActorHost } from "../src/services/actor-host.js";
+import { closeAllBudgetLedgers } from "../src/services/budget-ledger.js";
+import { createPersona } from "../src/services/persona-store.js";
+import { noMemory } from "../src/services/session-memory.js";
+import { getAgentStateDir } from "../src/shared.js";
+import { actorTools } from "./actor-tools.js";
 
 const entry = (id: string) => ({
   worldId: id, displayName: id, contributionId: id,
@@ -82,6 +90,77 @@ it("hosts two adapters in one child; dispatch, stream cancellation and ACKs go t
     expect(() => process.kill(pid, 0)).toThrow();
     expect((await world.router.app.request("/world/web")).status).toBe(503);
   } finally { await world.dispose(); root.remove(); }
+});
+
+it("routes an inbound actor's act back to the bound plugin, never bypassing its grant", async () => {
+  using root = mkdtempDisposableSync(join(tmpdir(), "ema-act-"));
+  const dataRoot = root.path, id = "reader", world = new WorldProcess();
+  vi.stubEnv("HOME", dataRoot).stubEnv("USERPROFILE", dataRoot).stubEnv("PENGUIN_API_TOKEN", "");
+  onTestFinished(() => { vi.unstubAllEnvs(); });
+  const cfg = ensureEmaGlobalConfig({ dataRoot });
+  createPersona({ id, name: "Reader", summary: "test" }, cfg.personasDir, cfg);
+  writeFileSync(join(cfg.personasDir, id, ".creation.json"), JSON.stringify({
+    registered: true, instance: crypto.randomUUID(), syncResult: { personaId: id },
+  }));
+  const agent = getAgentStateDir(id, cfg);
+  mkdirSync(agent, { recursive: true });
+  writeFileSync(join(agent, "system_config.yaml"), "{}");
+  updateEmaWorldConfig(cfg.configPath, w => { w.bindings = { gallery: id }; });
+  writeFileSync(cfg.configPath, '\n[model.personas.reader]\nprovider="custom"\nmodel_id="offline"\n', { flag: "a" });
+  const actors = new ActorHost(dataRoot, cfg, undefined,
+    async (path, init) => (await world.router.app.request(path, init)).json(), noMemory);
+  actors.actions.mcpUrl = () => "http://localhost:17001/api/ema/mcp";
+  const mediaScratchpad = new EmaMediaScratchpad({ dir: join(dataRoot, "scratch") });
+  const runtime = createCompanionRuntime({ actors, dataRoot, emaConfig: cfg, mediaScratchpad, worldClient: world });
+  const moduleUrl = "data:text/javascript," + encodeURIComponent(`
+    export const WORLD_ID = "gallery";
+    export function createWorld({ dispatchToCompanion }) {
+      const effects = [];
+      return { start({ actions, router }) {
+        actions.register([{id:"next", label:"Next", group:"art"}, {id:"back", label:"Back", group:"art"},
+          {id:"buy", label:"Buy", group:"art", permission:{provider:"shop",scope:"buy"}}]);
+        actions.bind({ observe: () => ({revision:1, availability:()=>true}),
+          start: (actor, action, check) => check() && !!effects.push([actor, action]) });
+        router.serve("/world/gallery/in", () => dispatchToCompanion({channelId:"hall",senderName:"guest",content:"hello"}));
+        router.serve("/world/gallery/actions/message.post", ({body}) => ({
+          ok:true, channelId:body.channelId, messageId:String(effects.push([body.channelId, body.message])),
+        }));
+        return router.serve("/world/gallery/effects", () => effects);
+      }};
+    }
+  `);
+  const receipts: unknown[] = [];
+  const run = vi.spyOn(PenguinServerLLMClient.prototype, "runInPersistentSession").mockImplementation(async (prompt, opts) => {
+    const sessionId = opts!.sessionId ?? crypto.randomUUID();
+    const text = typeof prompt === "function" ? await prompt(sessionId) : prompt;
+    opts!.beforeSubmit!(sessionId);
+    opts!.onSubmitted?.();
+    const { act, post } = actorTools(actors.actions, sessionId, text);
+    const first = !receipts.length;
+    if (first) receipts.push(await act("gallery", "buy"), await act("gallery", "next"));
+    receipts.push(await post(["hello"]), await act("gallery", "back"));
+    return { sessionId, createdNewSession: !opts!.sessionId, text: "", thinking: "", toolCallsCount: first ? 4 : 2, metrics: emptyMetrics() };
+  });
+  try {
+    await world.start({ dataRoot, configPath: cfg.configPath, entries: [{ ...entry("gallery"), moduleUrl }] }, runtime);
+    runtime.start();
+    for (let i = 0; i < 2; i++) {
+      await world.router.read("/world/gallery/in");
+      await runtime.inputBatcher.flush();
+    }
+    const back = { world: "gallery", stage: "started", id: "back" };
+    expect(receipts).toMatchObject([
+      { stage: "rejected", reason: "permission" }, { stage: "started", id: "next" },
+      { sentCount: 1 }, back, { sentCount: 1 }, back,
+    ]);
+    expect(await world.router.read("/world/gallery/effects")).toEqual([
+      [id, "next"], ["hall", "hello"], [id, "back"], ["hall", "hello"], [id, "back"],
+    ]);
+  } finally {
+    run.mockRestore();
+    await runtime.dispose(); await actors.dispose(); await world.dispose();
+    mediaScratchpad.dispose(); closeAllBudgetLedgers();
+  }
 });
 
 it("only the selected residence receives checkpoints and can publish to its live scene", async () => {

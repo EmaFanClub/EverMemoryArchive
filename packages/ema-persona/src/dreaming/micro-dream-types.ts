@@ -13,7 +13,7 @@ export interface DreamForgettingTeacher {
 }
 
 export interface EmaMicroDreamConfig {
-  dialogue?: import("#actor/cognition/world-turn.js").DialogueMode;
+  dialogue?: import("#cognition/world-turn.js").DialogueMode;
   memoryRoute?: { world?: string; channelId: string; scope: string };
   targetCharacter: string;
   protagonistCharacter?: string;

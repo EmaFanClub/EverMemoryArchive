@@ -11,7 +11,7 @@
   "imports": {
     "#actor/*": "@prism-shadow/ema-actor/*",
     "#budget/*": "@prism-shadow/ema-budget/*",
-    "#media/*": "@prism-shadow/ema-media/*",
+    "#cognition/*": "@prism-shadow/ema-cognition/*",
     "#world/*": "@prism-shadow/ema-world/*"
   },
   "scripts": {
@@ -25,7 +25,7 @@
   "devDependencies": {
     "@prism-shadow/ema-actor": "workspace:*",
     "@prism-shadow/ema-budget": "workspace:*",
-    "@prism-shadow/ema-media": "workspace:*",
+    "@prism-shadow/ema-cognition": "workspace:*",
     "@prism-shadow/ema-world": "workspace:*"
   }
 }
