@@ -4,7 +4,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import { postWorldAction } from "../world-post.js";
+import { postWorldAction } from "#world/world-post.js";
 import { loadEmaAgentConfig } from "../config.js";
 import { resolveWorldHubConnection, requestWorldHubEndpoint } from "../world-connection.js";
 

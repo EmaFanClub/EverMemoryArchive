@@ -4,6 +4,7 @@
 
 import os from "node:os";
 import path from "node:path";
+import type { Cadence } from "#actor/cognition/attention.js";
 import type { EmaPersonaInterestConfig, QuietPolicyConfig } from "./activities/types.js";
 import type { EmaBudgetPolicyConfig } from "./budget/index.js";
 import type { EmaSensesConfig } from "./senses/index.js";
@@ -45,7 +46,7 @@ export interface EmaGlobalSandboxConfig {
   emaAgents?: string[];
 }
 
-export interface EmaPersonaActivityConfig {
+export interface EmaPersonaActivityConfig extends Cadence {
   /** Explicit opt-in for a single pinned channel; never inferred from persona or world. */
   initiative?: "outgoing";
   /** Private operator-provided preference, for this route only. */
@@ -69,12 +70,6 @@ export interface EmaPersonaActivityConfig {
   scope: string;
   /** Optional human-readable target label (e.g. `"示例交流群"`). */
   label?: string;
-  /** Minimum interval for an idle Actor observation, in minutes (default 120). */
-  minWakeMinutes?: number;
-  /** Maximum interval for an idle Actor observation, in minutes (default 240). */
-  maxWakeMinutes?: number;
-  /** Legacy cadence in minutes, used only when both interval bounds are omitted. */
-  heartbeatIntervalMinutes?: number;
   /** Whether to allow drifting to `lastActiveRoute` if unpinned (default `false`). */
   allowRouteDrift?: boolean;
   /** Optional per-persona Quiet Policy overrides. */

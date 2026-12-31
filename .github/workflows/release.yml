@@ -1,7 +1,7 @@
 # Release: cut one GitHub release for EverMemoryArchive and its PenguinHarness plugins.
 #
-# Tag the release as `v<version>`, e.g. `v0.1.0`. The workflow checks every package manifest
-# matches `<version>`, builds, typechecks, runs unit tests, packs every package into a `.tgz`
+# Tag the release as `v<version>`, e.g. `v0.1.0`. The workflow checks every public manifest
+# matches `<version>`, builds, typechecks, runs unit tests, packs every public package into a `.tgz`
 # tarball, and attaches all tarballs to a GitHub Release with the matching CHANGELOG section.
 name: release
 
@@ -39,17 +39,22 @@ jobs:
           fi
           echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
 
-      - name: Verify every package carries the tag version
+      - name: Verify every public package carries the tag version
         env:
           VERSION: ${{ steps.tag.outputs.version }}
         run: |
-          for manifest in packages/*/package.json; do
+          node --input-type=module -e '
+            import { listWorkspacePackageManifests } from "./scripts/check-packages.mjs";
+            import { relative } from "node:path";
+            for (const file of listWorkspacePackageManifests()) console.log(relative(process.cwd(), file));
+          ' > "$RUNNER_TEMP/ema-release-manifests"
+          while IFS= read -r manifest; do
             declared=$(node -p "require('./' + process.argv[1]).version" "$manifest")
             if [ "$declared" != "$VERSION" ]; then
               echo "$manifest says $declared, tag says $VERSION" >&2
               exit 1
             fi
-          done
+          done < "$RUNNER_TEMP/ema-release-manifests"
 
       - name: Build, typecheck, test, and governance checks
         env:
@@ -61,10 +66,12 @@ jobs:
           pnpm check:packages
           pnpm check:governance
 
-      - name: Pack every package
+      - name: Pack the EMA portal and plugins
         run: |
           mkdir -p "$RUNNER_TEMP/tarballs"
-          pnpm -r exec pnpm pack --pack-destination "$RUNNER_TEMP/tarballs"
+          while IFS= read -r manifest; do
+            pnpm --dir "${manifest%/package.json}" pack --pack-destination "$RUNNER_TEMP/tarballs"
+          done < "$RUNNER_TEMP/ema-release-manifests"
 
       - name: Create GitHub release with changelog and tarballs
         env:

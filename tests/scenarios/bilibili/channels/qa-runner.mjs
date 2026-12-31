@@ -25,7 +25,7 @@ import {
   BilibiliWorld,
   BilibiliContentFilterError,
   BilibiliRateLimitError,
-} from "../../../../packages/ema-world-bilibili/dist/index.js";
+} from "../../../../plugins/ema-world-bilibili/dist/index.js";
 
 const DEFAULT_OWNER_UID = "10000001";
 

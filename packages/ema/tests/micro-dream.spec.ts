@@ -2,7 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { actorDigest } from "../src/cognition/actor-session.js";
+import { actorDigest } from "#actor/cognition/actor-session.js";
 import {
   BlindReaderForgettingTeacher,
   EmaMicroDreamCoordinator,

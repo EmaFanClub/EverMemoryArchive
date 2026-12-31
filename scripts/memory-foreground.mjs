@@ -28,8 +28,13 @@ const hash=x=>createHash("sha256").update(JSON.stringify(x)).digest("hex");
 const git=(...argv)=>execFileSync("git",argv,{cwd:fileURLToPath(root),encoding:"utf8",windowsHide:true});
 const rev=process.env.EMA_BENCH_REV;
 if(rev)assert.match(rev,/^[0-9a-f]{8,40}$/i);
-const packages=["packages/ema","packages/ema-world-room-hd0","packages/use-ema"];
-const changed=new Set(rev?git("diff","--name-only","--no-renames",rev,"--",...packages).split("\n"):[]);
+const packages=["packages/ema","packages/ema-actor","packages/ema-world","packages/ema-expression",
+  "plugins/ema-world-room-hd0","plugins/use-ema"];
+// Only a historical Git blob may use the pre-split layout. The loader always
+// runs in the current workspace, next to the current plugin dependencies.
+const priorLayout=rev && !git("ls-tree","-d","--name-only",rev,"plugins/use-ema").trim();
+const gitPath=path=>priorLayout?path.replace(/^plugins\//,"packages/"):path;
+const changed=new Set(rev?git("diff","--name-only","--no-renames",rev,"--",...packages.map(gitPath)).split("\n"):[]);
 const data=s=>"data:text/javascript,"+encodeURIComponent(s);
 const isPackage=url=>packages.some(pkg=>url?.startsWith(root+pkg+"/"));
 registerHooks({
@@ -42,25 +47,27 @@ registerHooks({
   if(spec==="@prism-shadow/EverMemoryArchive")return next(root+"packages/ema/src/index.ts");
    if(isPackage(importer)&&spec.startsWith(".")){
     const source=new URL(spec.replace(/\.js$/,".ts"),importer);
+    if(priorLayout && source.href.startsWith(root+"plugins/ema/"))
+      source.href=root+"packages/ema/"+source.href.slice((root+"plugins/ema/").length);
     // A moved module can exist only at the selected revision, not on disk.
-    if(changed.has(decodeURIComponent(source.href.slice(root.length))))return {url:source.href,shortCircuit:true};
+    if(changed.has(gitPath(decodeURIComponent(source.href.slice(root.length)))))return {url:source.href,shortCircuit:true};
     if(spec.endsWith(".js")&&fs.existsSync(source))return next(source.href);
   }
   return next(spec,ctx)
  },
  load(url,ctx,next){
    if(!isPackage(url))return next(url,ctx);
-   const path=decodeURIComponent(url.slice(root.length)),prior=changed.has(path);
+   const path=gitPath(decodeURIComponent(url.slice(root.length))),prior=changed.has(path);
    if(!prior&&!url.endsWith(".ts"))return next(url,ctx);
    const source=prior?git("show",rev+":"+path):fs.readFileSync(new URL(url),"utf8");
    return {format:"module",source:url.endsWith(".ts")?ts.transpileModule(source,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ESNext,experimentalDecorators:true}}).outputText:source,shortCircuit:true}
  }
 });
-const dir="packages/use-ema/src/services/";
+const dir="plugins/use-ema/src/services/";
 const service=k=>import(root+dir+k+".ts");
 const {runForeground}=await service("actor-runner");
 const {memoryReader,MemoryReaders}=await service("memory-reader");
-const factory=rev ? git("ls-tree","--name-only",rev,dir+"session-memory.ts").trim() : fs.existsSync(new URL(dir+"session-memory.ts",root));
+const factory=rev ? git("ls-tree","--name-only",rev,gitPath(dir+"session-memory.ts")).trim() : fs.existsSync(new URL(dir+"session-memory.ts",root));
 const engine=factory && await service("session-memory");
 const {chatStore}=await service("chat-session");
 const {cognitionFor}=await import("@prism-shadow/EverMemoryArchive");

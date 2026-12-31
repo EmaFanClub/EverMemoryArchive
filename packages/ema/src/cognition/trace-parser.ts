@@ -12,8 +12,8 @@ import {
   approximateTokens,
 } from "@prismshadow/penguin-core/context-limits";
 import type { LiveConversationTurn } from "./types.js";
-import { privateOrigin } from "./actor-memory.js";
-import { acknowledgedMessageIds, type WorldPost } from "./world-posts.js";
+import { privateOrigin } from "#actor/cognition/actor-memory.js";
+import { acknowledgedMessageIds, type WorldPost } from "#world/cognition/world-posts.js";
 import { XMLParser } from "fast-xml-parser";
 import { collectReply, readArchiveXml, splitActorText } from "./turn-evidence.js";
 

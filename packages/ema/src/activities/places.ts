@@ -3,7 +3,7 @@ import type { BrowseSurfFeedOptions } from "./surf-feeds.js";
 import { createHash } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { readPlaces, writePlaces } from "./shelf-store.js";
-import type { EmaInput } from "../interfaces.js";
+import type { EmaInput } from "#world/interfaces.js";
 import { requireStringArray, type EmaPersonaActivityConfig as Pin } from "../config-types.js";
 import type { RouteKey, EmaPersonaInterestConfig } from "./types.js";
 

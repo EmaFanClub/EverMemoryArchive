@@ -103,7 +103,7 @@ describe.skipIf(!available)("use-ema headful electron e2e", () => {
         // The host may run alone. This desktop journey explicitly selects both packages.
         const plugins = ["use-ema", "ema-studio"];
         for (const dir of plugins) {
-          const name = await driver.installPlugin(harness, path.join(REPO_ROOT, "packages", dir), { force: true });
+          const name = await driver.installPlugin(harness, path.join(REPO_ROOT, "plugins", dir), { force: true });
           expect(name).toBe(`@penguinharness/${dir}`);
           await driver.waitForActive(harness, name, 60_000);
         }
@@ -207,7 +207,7 @@ describe.skipIf(!available)("use-ema headful electron e2e", () => {
 
         // 4. An existing Studio needs the HD0 World on its host, not the Room viewer.
         for (const dir of ["ema-world-room-hd0", "ema-persona-aoi-rei", "ema-persona-sakana"]) {
-          const name = await driver.installPlugin(harness, path.join(REPO_ROOT, "packages", dir), { force: true });
+          const name = await driver.installPlugin(harness, path.join(REPO_ROOT, "plugins", dir), { force: true });
           expect(name).toBe(`@penguinharness/${dir}`);
           await driver.waitForActive(harness, name, 60_000);
         }

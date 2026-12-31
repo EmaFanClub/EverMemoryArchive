@@ -1,7 +1,7 @@
 // Index explicit dispatch branches. A router registration isn't a promise about HTTP verbs.
 import ts from "typescript";
 
-const host = "packages/use-ema/src/";
+const host = "plugins/use-ema/src/";
 const core = "packages/ema/src/";
 function walk(node, visit) {
   visit(node);
@@ -80,7 +80,7 @@ export function endpoints(
   const groups = [
     [
       "World 子进程 · Hub 与内建通道",
-      [core + "world-hub.ts", core + "worlds/penguin-channel-world.ts", core + "worlds/vrc.ts"],
+      ["packages/ema-world/src/world-hub.ts", core + "worlds/penguin-channel-world.ts", core + "worlds/vrc.ts"],
       "WorldHub 列出已登记的路由，包括宿主提供的路由名称。内建频道可查消息；启用 VRChat 适配器后还可查它的连接状态。",
     ],
     [
@@ -97,19 +97,19 @@ export function endpoints(
     ],
     [
       "QQ Bot",
-      ["packages/ema-world-qqbot/src/world-routes.ts"],
+      ["plugins/ema-world-qqbot/src/world-routes.ts"],
       "适配器按频道查询、发送或撤回消息。被动回复受平台窗口约束；主动发言受限时查连接状态。发送结果核对原频道和平台返回的消息编号。",
     ],
     [
       "Web",
-      ["packages/ema-world-web/src/web-routes.ts"],
+      ["plugins/ema-world-web/src/web-routes.ts"],
       "Web 聊天室默认使用 `/world/web` 前缀。客户端用 `/input` 提交事件，按会话从 `history` 读取近期发布记录，或通过 `stream` 订阅后续事件。",
     ],
     [
       "Bilibili",
       [
-        "packages/ema-world-bilibili/src/world.ts",
-        "packages/ema-world-bilibili/src/world-routes.ts",
+        "plugins/ema-world-bilibili/src/world.ts",
+        "plugins/ema-world-bilibili/src/world-routes.ts",
       ],
       "弹幕、私信、评论回复和点赞分别指定 `roomId`、`mid`、`targetId` 和 `postId`，点赞另需 `commentId`。`accepted` 仅表示发送端接受了请求，不代表送达。发布动态取得 `dynamicId` 才记为 `published`。",
     ],
@@ -145,8 +145,8 @@ export function endpoints(
     }
     return ["## " + title, purpose, table(["注册路径或分派前缀", "源码"], rows)];
   });
-  const room = "packages/ema-world-room/src/device.ts",
-    real = "packages/ema-real-world/src/admin.ts";
+  const room = "plugins/ema-world-room/src/device.ts",
+    real = "plugins/ema-world-real/src/admin.ts";
   const extra = [];
   walk(declaration(room, "homeRoutes"), (n) => {
     if (

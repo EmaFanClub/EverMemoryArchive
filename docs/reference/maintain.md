@@ -8,7 +8,7 @@
 
 请新读者只看设计，**先写下什么情况下会看到什么结果**，再对照实际行为，记下漏掉的条件和猜错的结果。作者核对设计和实现，删去多余的隐含规则，把必要的条件写回主说明。改后请另一位没读过这段说明的人换个情形再试。
 
-以[主动联系 QQ](world.md#qq-来信与主动联系)为例。**平台回执确认发送，本地日志记录发言。** 若平台已经确认，[随后入档失败](../../packages/ema-world-qqbot/src/delivery.mjs#L76)，消息仍算已发出。若请求已经交出却[没有取得可靠回执](../../packages/ema-world-qqbot/src/delivery.mjs#L29)，发送结果仍不明。两种情况都不自动补发。
+以[主动联系 QQ](world.md#qq-来信与主动联系)为例。**平台回执确认发送，本地日志记录发言。** 若平台已经确认，[随后入档失败](../../plugins/ema-world-qqbot/src/delivery.mjs#L76)，消息仍算已发出。若请求已经交出却[没有取得可靠回执](../../plugins/ema-world-qqbot/src/delivery.mjs#L29)，发送结果仍不明。两种情况都不自动补发。
 
 ## 本地阅读
 
@@ -50,7 +50,7 @@ Ctrl K 或 Cmd K 搜索。点击源码链接查看构建时的片段和行号。
 | 启动顺序、业务边界、已知缺口、迁移条件 | `docs/reference/*.md`，随实现人工维护 |
 | 栏目、页序与侧栏短名 | [生成器](../../scripts/reference.mjs)的 `navigation` 只登记各栏的根页。顶栏、侧栏、前后翻页和站内搜索路径共用这份目录 |
 | 逻辑架构图、进程图与注意力图 | `scripts/reference/` 下的 `map.html`、`process.html`、`attention.html`，分别插在[角色如何感知和行动](README.md#角色如何感知和行动)、[进程关系图](boot.md#进程关系图)、[从感知到行动](attention.md#从感知到行动)三个二级标题下 |
-| 包、导出、工作区依赖 | 各包的 `package.json` 和插件 `ifaces.json` 中的 `deps`，只表示声明关系。插件如何接入宿主见贡献槽 |
+| 包、导出、工作区依赖 | [目录索引](../../scripts/reference/catalog.mjs)读取 `packages/*` 和 `plugins/*` 的包清单与插件 `ifaces.json` 中的 `deps`。门户的 `/actor` 和 `/expression` [随门户构建](../../packages/ema/build.mjs)，源码定位回内部包。插件如何接入宿主见贡献槽 |
 | 模块、注入、提供、贡献及 HTTP 前缀 | 各插件 `ifaces.json`；修改装饰器后先用该插件的构建命令更新清单 |
 | 接口签名与源码位置 | [生成器](../../scripts/reference.mjs) 用 TypeScript 读取声明，不执行被引用的代码 |
 | 服务、Hub 与命令 | 对应路由处理器和 CLI 分派代码；动态路径、使用条件与副作用仍需阅读实现 |
@@ -62,7 +62,7 @@ Ctrl K 或 Cmd K 搜索。点击源码链接查看构建时的片段和行号。
 1. **定位主说明。** 改入口、时钟、提交或退出时，核对谁发起、谁提交、失败时谁收尾。替换旧路径还要更新[迁移边界](migration.md)。
 2. **登记新页。** 在 `docs/reference/` 新建以一级标题开头的 Markdown 文件。在 [`navigation`](../../scripts/reference.mjs) 中选一个栏目，按阅读顺序登记页面 ID 和侧栏短名。ID 是去掉 `.md` 的文件名，`README.md` 对应 `overview`。生成的 `父索引/名称` 详情页自动归入父页，不另登记。
 3. **核对跨页链接。** 正文用 `文件名.md#小节锚点`，图中用 `#页面ID:小节锚点`。锚点取二级标题的小写形式，把连续的非字母、非数字字符换成一个连字符，去掉首尾连字符。例如[事件与来信](world.md#事件与来信)。改标题时查找旧锚点，更新所有引用和受影响的 `charts` 映射。
-4. **链接证据。** 引用声明时，用反引号包裹符号名作为链接文字，目标指向相对源码文件，例如 [`ActorHost.restore`](../../packages/use-ema/src/services/actor-host.ts)。构建时自动定位声明行。引用整份文件则用普通链接文字。新包或新接口还要核对[包与契约索引](../../scripts/reference/catalog.mjs)及[端点索引](../../scripts/reference/endpoints.mjs)中的职责、提供者与消费者。
+4. **链接证据。** 引用声明时，用反引号包裹符号名作为链接文字，目标指向相对源码文件，例如 [`ActorHost.restore`](../../plugins/use-ema/src/services/actor-host.ts)。构建时自动定位声明行。引用整份文件则用普通链接文字。新包或新接口还要核对[包与契约索引](../../scripts/reference/catalog.mjs)及[端点索引](../../scripts/reference/endpoints.mjs)中的职责、提供者与消费者。
 5. **检查阅读路径。** 在预览中核对栏目、侧栏短名、前后翻页和搜索结果。从相关页面及图中打开链接，确认落在预期段落。提交前运行 `pnpm check:reference`，不提交生成的 HTML。
 
 ## 校验范围

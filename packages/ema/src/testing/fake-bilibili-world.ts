@@ -15,7 +15,7 @@ import {
   type EmaBudgetPolicyConfig,
   type EmaBudgetTrack,
 } from "../budget/index.js";
-import { EmaWorld, type Disposable, type EmaCtx } from "../interfaces.js";
+import { EmaWorld, type Disposable, type EmaCtx } from "#world/interfaces.js";
 
 export interface FakeBilibiliFixtureVideo {
   bvid: string;

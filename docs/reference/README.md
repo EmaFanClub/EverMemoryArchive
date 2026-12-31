@@ -14,13 +14,13 @@ EMA 以**角色**而不是聊天窗口为连续性的单位。[World](world.md) 
 
 在配对的 Room 里，只看画面不会让她知道你来了。[来访](perception.md#只看与来访)时，你决定分享什么、是否愿意接话、允许哪些动作。你在近旁共享时调灯，她可能看见这次变化；按 `E` 叫她，是邀请她答这一声；在输入框发送「灯有点亮」，才是[交给她的来信](world.md#事件与来信)。工坊和 Room 私聊直接排进前台，[QQ 来信](world.md#qq-来信与主动联系)由宿主核对收件人、按频道分批，都不必等下一次观察。
 
-**注意力决定观察的时机。** 一次普通的亮度变化可以等到下次观察。若她正惦记你喜不喜欢这样的光线，[同一盏灯的变化](../../packages/ema-world-room-hd0/tests/presence-association.check.mjs#L16)就可能让她提前停下来想一想。
+**注意力决定观察的时机。** 一次普通的亮度变化可以等到下次观察。若她正惦记你喜不喜欢这样的光线，[同一盏灯的变化](../../plugins/ema-world-room-hd0/tests/presence-association.check.mjs#L16)就可能让她提前停下来想一想。
 
 两次判断之间，[住处 HD0](world.md#hd0-与-room) 仍在推进阅读，不需要开着 Room。到了页末，她可以翻页、歇一会儿，或去[公共书架](world.md#公共书架)查查书里提到的候鸟。读不读、读哪篇，由她决定。
 
 ## 行动的结果如何影响下一轮
 
-**感知告诉她眼前是什么，World 核实此刻能做什么。** 她看见灯亮着，可以用 `act` 询问能怎么调，也可以直接请求调暗。若你先一步调到了同一档，World 会按[执行时的亮度](../../packages/ema-world-room-hd0/src/resident.ts#L102)拒绝重复操作。
+**感知告诉她眼前是什么，World 核实此刻能做什么。** 她看见灯亮着，可以用 `act` 询问能怎么调，也可以直接请求调暗。若你先一步调到了同一档，World 会按[执行时的亮度](../../plugins/ema-world-room-hd0/src/resident.ts#L103)拒绝重复操作。
 
 若由她来调，住处受理请求时，灯还亮着。她这一轮可以先结束，灯要等[动作完成](world.md#行动与回执)才变暗。你又调亮了灯，**「刚才调暗过」和「现在是亮的」同时成立。** 她若还想对你说「这样好吗」，另由[来访的原页](perception.md#回应与呈现)确认这句话有没有完整显示。
 
@@ -30,12 +30,14 @@ EMA 以**角色**而不是聊天窗口为连续性的单位。[World](world.md) 
 
 ## 用设计检验接口
 
-**来信看来源和编号。** 你在工坊私聊和 Room 里各发一次「灯有点亮」，即使编号相同，也是[两条不同的来信](../../packages/use-ema/tests/chat-archive.spec.ts#L132)。两轮提交后，两端各用原编号重传原话，只[取回各自的答复](actor.md#中断与恢复)，即使答复为空。
+**来信看来源和编号。** 你在工坊私聊和 Room 里各发一次「灯有点亮」，即使编号相同，也是[两条不同的来信](../../plugins/use-ema/tests/chat-archive.spec.ts#L132)。两轮提交后，两端各用原编号重传原话，只[取回各自的答复](actor.md#中断与恢复)，即使答复为空。
 
-**发言看原频道的回执。** QQ 确认发出「稍等」后，即使前台[随后断流](../../packages/use-ema/tests/actor-observation.spec.ts#L286)，也不撤销这条消息。反过来，顺利结束一轮并不能证明她说过话。[回合进度和行动结果分别确认](actor.md#提交与回执)。
+**发言看原频道的回执。** QQ 确认发出「稍等」后，即使前台[随后断流](../../plugins/use-ema/tests/actor-observation.spec.ts#L286)，也不撤销这条消息。反过来，顺利结束一轮并不能证明她说过话。[回合进度和行动结果分别确认](actor.md#提交与回执)。
 
 ## 部署与存储
 
-**启用是设置，在线是[运行状态](../../packages/use-ema/src/services/actor-host.ts#L169)。** 已启用的伙伴也可能暂时离线。暂停的是自主活动，她仍能[处理来信](../../packages/use-ema/tests/actor-observation.spec.ts#L1882)，只是宿主不再提供实时的阅读状态。
+**源码分包不等于进程划分。** `packages/ema` 是[公共入口](../../packages/ema/package.json)，构建时合入[角色](../../packages/ema-actor/src/index.ts)、[世界](../../packages/ema-world/src/index.ts)和[表达](../../packages/ema-expression/src/index.ts)三个内部包。`plugins/` 下的 Penguin 插件只用公共入口，不需要单独安装这三个包。
 
-Penguin 通过 [use-ema](../../packages/use-ema/README.md) 运行伙伴；新装时要用工坊，再装 [ema-studio](../../packages/ema-studio/README.md)。[工坊左栏的老师 Ema](boot.md#工坊里的对话)用独立会话帮你管理伙伴，给她的消息不写入伙伴的经历。另见[设计约定](../../specs/ARCHITECTURE.md)、[宿主与启动](boot.md)、[存储](storage.md)和[升级工坊](migration.md#升级工坊)。
+**启用是设置，在线是[运行状态](../../plugins/use-ema/src/services/actor-host.ts#L169)。** 已启用的伙伴也可能暂时离线。暂停的是自主活动，她仍能[处理来信](../../plugins/use-ema/tests/actor-observation.spec.ts#L1882)，只是宿主不再提供实时的阅读状态。
+
+Penguin 通过 [use-ema](../../plugins/use-ema/README.md) 运行伙伴；新装时要用工坊，再装 [ema-studio](../../plugins/ema-studio/README.md)。[工坊左栏的老师 Ema](boot.md#工坊里的对话)用独立会话帮你管理伙伴，给她的消息不写入伙伴的经历。另见[设计约定](../../specs/ARCHITECTURE.md)、[宿主与启动](boot.md)、[存储](storage.md)和[升级工坊](migration.md#升级工坊)。

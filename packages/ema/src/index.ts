@@ -1,35 +1,32 @@
 /**
- * @prism-shadow/ema - Core Entry Point
- *
- * EverMemoryArchive System Prompt & Personality Configuration Library.
- * Mission: We build lifelong AI companions that grow, remember, and evolve with you.
+ * @prism-shadow/EverMemoryArchive — shared Node API for EMA and its plugins.
  */
 
 export * from "./types.js";
-export * from "./interfaces.js";
-export * from "./world-access.js";
-export * from "./world-actions.js";
-export { planDetail, planEvidence, type PlanDetail, type PlanEvidence, type PlanResult } from "./action-plan.js";
-export * from "./world-state.js";
-export * from "./world-media.js";
-export * from "./archive-writer.js";
-export { ActorStore, ActorStoreError, ACTOR_STORE_FILE, type ActorStoreChat } from "./actor-store.js";
-export * from "./cognition/lingering.js";
-export type { AccessPartition } from "./access-store.js";
+export * from "#world/interfaces.js";
+export * from "#world/world-access.js";
+export * from "#world/world-actions.js";
+export { planDetail, planEvidence, type PlanDetail, type PlanEvidence, type PlanResult } from "#world/action-plan.js";
+export * from "#world/world-state.js";
+export * from "#world/world-media.js";
+export * from "#actor/archive-writer.js";
+export { ActorStore, ActorStoreError, ACTOR_STORE_FILE, type ActorStoreChat } from "#actor/actor-store.js";
+export * from "#world/cognition/lingering.js";
+export type { AccessPartition } from "#world/access-store.js";
 export * from "./channel.js";
-export * from "./router.js";
+export * from "#world/router.js";
 export * from "./input-batcher.js";
-export { inboxModeFor, recordInboxReceipt } from "./inbox-store.js";
+export { inboxModeFor, recordInboxReceipt } from "#actor/inbox-store.js";
 export * from "./media-scratchpad.js";
-export * from "./worlds/sqlite-store.js";
-export * from "./worlds/party.js";
+export * from "#world/worlds/sqlite-store.js";
+export * from "#world/worlds/party.js";
 export * from "./worlds/vrc.js";
 export * from "./worlds/penguin-channel-world.js";
 export * from "./config.js";
 export * from "./sandbox/index.js";
 export * from "./world-hub.js";
 export * from "./world-connection.js";
-export { postWorldMessages } from "./world-post.js";
+export { postWorldMessages } from "#world/world-post.js";
 export * from "./prompts/index.js";
 export * from "./builder.js";
 export * from "./cognition/index.js";

@@ -2,13 +2,16 @@
 // an actor, path, query, route or operation on the resident.
 import { lstatSync, readSync, realpathSync } from "node:fs";
 import { join } from "node:path";
-import { discoverHostedWorldHub, requestWorldHubEndpoint } from "../../src/world-connection.ts";
-import { ROOT, stateHome, privateGrant, permitted, installation } from "./identity.mjs";
-import { digest, exact, owned, read } from "../io.mjs";
-import { isInboxMode, inboxReceipts as receipts, inboxReport } from "../../src/inbox-store.ts";
+import { discoverHostedWorldHub, requestWorldHubEndpoint } from "../../dist/world-connection.js";
+import {
+  ROOT, stateHome, privateGrant, permitted, installation, digest, exact, owned, read,
+  isInboxMode, inboxReceipts as receipts, inboxReport,
+} from "#actor";
 export { receipts };
 
-const { actor:ACTOR, installed:INSTALLED }=installation();
+// Provisioning belongs beside this command, not beside the shared library.
+const identity = installation(import.meta.dirname);
+const { actor:ACTOR, installed:INSTALLED } = identity;
 
 const valid = n => Number.isSafeInteger(n) && n >= 0;
 
@@ -52,7 +55,7 @@ async function passive(bound,now) {
 async function inspect() {
   try {
     if (!INSTALLED) throw Error("uninstalled");
-    const bound = privateGrant(stateHome());
+    const bound = privateGrant(stateHome(identity), ROOT, identity);
     if (!bound) throw Error("unbound");
     const buf = Buffer.alloc(73);
     let n = 0;

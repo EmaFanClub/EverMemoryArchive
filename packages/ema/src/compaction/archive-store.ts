@@ -4,33 +4,23 @@ import path from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import {
   archiveScenes, checkHeader, checkIndex, coldArchive, layout, legacyItems, legacyScenes, openArchive,
-  regular, storedState, verbatimScenes, type ChooseScenes,
-} from "./verbatim.js";
+  regular, storedState, verbatimScenes, type ChooseScenes, type ColdArchiveEntry,
+} from "#actor/compaction/verbatim.js";
 import type {
   CompanionCognitiveState,
   CompanionPersonality,
   EpochMemoryIndexItem,
-  MemoryItem,
   SceneMemoryIndexItem,
 } from "../cognition/types.js";
 import {
   createDefaultCompressionPrompt,
   createInitialPersonalityTemplate,
 } from "../cognition/persona-mutator.js";
-
-export interface ColdArchiveEntry {
-  archiveId: string;
-  sceneId: string;
-  title: string;
-  setting: string;
-  archivedAt: string;
-  items: MemoryItem[];
-}
 type RecordInput = Omit<ColdArchiveEntry, "archivedAt"> & { archivedAt?:string };
 type State = CompanionCognitiveState;
 type Limits = {maxScenes?:number; maxBytes?:number; maxStateBytes?:number};
 
-export { coldArchive };
+export { coldArchive, type ColdArchiveEntry };
 
 type Location = {statePath:string; archiveDbPath?:string};
 function address(location:string|Location) {
@@ -128,7 +118,7 @@ export function readColdArchiveRecordsBounded(archiveDbPath:string, options:Limi
 
 function stateAt(db:DatabaseSync|undefined, file:string, limit?:number, prior?:string[][]):State|undefined {
   const current=db && storedState(db,undefined,limit,prior);
-  if (current) return current;
+  if (current) return current as State;
   const stat=regular(file);
   if (!stat) return;
   if (limit!==undefined && stat.size>limit) throw new RangeError("Cognitive state exceeds byte limit");

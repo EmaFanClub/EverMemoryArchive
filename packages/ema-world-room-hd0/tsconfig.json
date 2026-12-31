@@ -1,8 +1,0 @@
-{
-  "extends": "../../tsconfig.base.json",
-  "compilerOptions": {
-    "outDir": "./dist",
-    "rewriteRelativeImportExtensions": true
-  },
-  "include": ["src/**/*.ts", "resident/**/*.ts"]
-}

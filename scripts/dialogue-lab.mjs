@@ -24,7 +24,7 @@ const selected = [...flags].find((f) => f.startsWith("--dialogue="))?.slice(11);
 const live = flags.has("--live");
 const provider = process.env.EMA_LAB_PROVIDER || "custom";
 const model = process.env.EMA_LAB_MODEL || "gpt-6.3-astra";
-const dir = fileURLToPath(new URL("../packages/ema-persona-sakana/persona", import.meta.url));
+const dir = fileURLToPath(new URL("../plugins/ema-persona-sakana/persona", import.meta.url));
 const { personality } = JSON.parse(readFileSync(join(dir, "trained-checkpoint.json"), "utf8"));
 process.env.TZ = "Asia/Shanghai";
 const now = Date.parse("2026-12-13T12:00:00+08:00");

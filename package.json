@@ -10,13 +10,13 @@
   "scripts": {
     "build": "pnpm --recursive run build",
     "typecheck": "pnpm --recursive run typecheck && pnpm run typecheck:room",
-    "typecheck:room": "tsc -p packages/ema-world-room/runtime/tsconfig.json --noEmit",
+    "typecheck:room": "tsc -p plugins/ema-world-room/runtime/tsconfig.json --noEmit",
     "test": "pnpm --recursive run test && pnpm run test:memory && pnpm run test:room",
     "test:memory": "node scripts/memory-replay.mjs",
     "test:runtime": "pnpm --filter @penguinharness/ema-world-room-hd0 run test",
-    "lab:room": "node --max-old-space-size=640 packages/ema-world-room/runtime/start.mjs",
-    "test:room": "node --test packages/ema-world-room/runtime/tests/*.test.mjs",
-    "lab:identity": "vitest run packages/use-ema/tests/reading.spec.ts packages/use-ema/tests/world-reading.spec.ts packages/use-ema/tests/shared-identity.spec.ts",
+    "lab:room": "node --max-old-space-size=640 plugins/ema-world-room/runtime/start.mjs",
+    "test:room": "node --test plugins/ema-world-room/runtime/tests/*.test.mjs",
+    "lab:identity": "vitest run plugins/use-ema/tests/reading.spec.ts plugins/use-ema/tests/world-reading.spec.ts plugins/use-ema/tests/shared-identity.spec.ts",
     "lab:dialogue": "node scripts/dialogue-lab.mjs",
     "pack:studio": "pnpm --filter @penguinharness/ema-studio... run build && node scripts/check-packages.mjs --pack-studio",
     "check:packages": "node scripts/check-packages.mjs",
@@ -31,8 +31,8 @@
     "wash": "node packages/ema/bin/ema.js wash",
     "train": "node packages/ema/bin/ema.js train",
     "persona": "node packages/ema/bin/ema.js persona",
-    "format": "prettier --write \"packages/**/*.{js,jsx,ts,tsx,json,css,md}\" \"*.json\" \"*.md\"",
-    "format:check": "prettier --check \"packages/**/*.{js,jsx,ts,tsx,json,css,md}\" \"*.json\" \"*.md\"",
+    "format": "prettier --write \"{packages,plugins}/**/*.{js,jsx,ts,tsx,json,css,md}\" \"*.json\" \"*.md\"",
+    "format:check": "prettier --check \"{packages,plugins}/**/*.{js,jsx,ts,tsx,json,css,md}\" \"*.json\" \"*.md\"",
     "release": "node scripts/release.mjs"
   },
   "devDependencies": {

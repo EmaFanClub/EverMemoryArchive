@@ -1,9 +1,9 @@
-// node scripts/expression/train.mjs (after pnpm --dir packages/ema build) — deterministic CPU experiment, no recordings,
+// node scripts/expression/train.mjs (after pnpm --dir packages/ema-expression build) — deterministic CPU experiment, no recordings,
 // no browser history, network access, TTS calls or external dependencies.
 // Fail rather than silently replacing the release weights.
 import { deepStrictEqual } from "node:assert";
-import frozen from "../../packages/ema/dist/expression/weights.js";
-import { context, features, score, centre } from "../../packages/ema/dist/expression/activity.js";
+import frozen from "../../packages/ema-expression/dist/weights.js";
+import { context, features, score, centre } from "../../packages/ema-expression/dist/activity.js";
 function random(seed) {
   return () => (seed = (Math.imul(1664525, seed) + 1013904223) >>> 0) / 4294967296;
 }

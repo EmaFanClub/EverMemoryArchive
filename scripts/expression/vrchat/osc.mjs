@@ -4,7 +4,7 @@
  */
 import dgram from "node:dgram";
 import { performance } from "node:perf_hooks";
-import { createPartnerMotion } from "../../../packages/ema/dist/expression/partner.js";
+import { createPartnerMotion } from "../../../packages/ema/dist/expression/index.js";
 
 const PREFIX = "/avatar/parameters/EMA/";
 const loop = "127.0.0.1";

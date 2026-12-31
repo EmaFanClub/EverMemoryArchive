@@ -9,8 +9,8 @@
  *  - Channel item history queries (`GET /world/qqbot/channels/:id/items`)
  */
 
-import { EmaWorld, type Disposable, type EmaAttachment, type EmaCtx, type EmaInput } from "../interfaces.js";
-import { SqliteWorldStore } from "../worlds/sqlite-store.js";
+import { EmaWorld, type Disposable, type EmaAttachment, type EmaCtx, type EmaInput } from "#world/interfaces.js";
+import { SqliteWorldStore } from "#world/worlds/sqlite-store.js";
 
 export interface FakeQqBotOutboundMessage {
   id: string;

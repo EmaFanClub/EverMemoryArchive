@@ -1,7 +1,7 @@
 /** Shared prompts for incoming messages and the end of an explicit defer. */
 
 import { formatBatchToXml } from "../input-batcher.js";
-import type { EmaInput } from "../interfaces.js";
+import type { EmaInput } from "#world/interfaces.js";
 
 function escapeXml(raw: string): string {
   return String(raw)

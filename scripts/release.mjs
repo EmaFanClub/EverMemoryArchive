@@ -2,7 +2,7 @@
 /**
  * Automated end-to-end release script for EverMemoryArchive:
  *   1. Validates semver & CHANGELOG.md section for `## [<version>]`
- *   2. Bumps every `packages/<pkg>/package.json` to `<version>`
+ *   2. Bumps public packages and plugins to `<version>`
  *   3. Runs full `pnpm build`, `pnpm typecheck`, `pnpm test`, and UI tarball check
  *   4. Commits `release(v<version>)`, creates annotated tag `v<version>`, pushes branch + tag
  *   5. Waits for GitHub Actions `release.yml` to publish the GitHub Release & `.tgz` assets
@@ -23,6 +23,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { listWorkspacePackageManifests, verifyAllPluginTarballs, verifyZeroNpmPlugins } from "./check-packages.mjs";
 import { pnpmCommand } from "./pnpm-command.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -99,7 +100,7 @@ const PLUGIN_CATALOG_META = {
       "让伙伴在关闭房间页面后也能继续生活。请在伙伴所在的宿主上与同版本 EMA 服务一起安装或升级。插件不含第三方场景或角色素材。",
     categories: ["learning-life", "entertainment"],
   },
-  "@penguinharness/ema-real-world": {
+  "@penguinharness/ema-world-real": {
     title: "EMA Real World",
     title_zh: "EMA 现实世界",
     description_zh:
@@ -211,16 +212,6 @@ function resolveGithubOwner(explicitOwner) {
   throw new Error(
     "Unable to determine GitHub login. Pass --owner <github-handle> or run `gh auth login`.",
   );
-}
-
-function listWorkspacePackageManifests() {
-  const packagesDir = path.join(REPO_ROOT, "packages");
-  return fs
-    .readdirSync(packagesDir, { withFileTypes: true })
-    .filter((d) => d.isDirectory())
-    .map((d) => path.join(packagesDir, d.name, "package.json"))
-    .filter((p) => fs.existsSync(p))
-    .sort();
 }
 
 function assertChangelogHasVersion(version) {
@@ -494,7 +485,7 @@ async function main() {
   const expectedAssets = expectedPluginAssets(version);
 
   if (expectedAssets.length === 0) {
-    throw new Error("No @penguinharness/* plugin packages found under packages/.");
+    throw new Error("No @penguinharness/* plugin packages found under plugins/.");
   }
   const missingCatalog = expectedAssets.filter((a) => !PLUGIN_CATALOG_META[a.name]);
   if (missingCatalog.length > 0) {
@@ -516,7 +507,6 @@ async function main() {
 
   const owner = skipIndex ? "" : resolveGithubOwner(explicitOwner);
   if (!indexOnly) {
-    const { verifyAllPluginTarballs, verifyZeroNpmPlugins } = await import("./check-packages.mjs");
     console.log(`==> Releasing ${SOURCE_REPO} ${tagName}...`);
     const branch = capture("git", ["branch", "--show-current"]);
     if (!branch) {

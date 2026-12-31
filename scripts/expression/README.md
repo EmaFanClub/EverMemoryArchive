@@ -1,7 +1,7 @@
 # Studio expression / V4
 
-`@prism-shadow/EverMemoryArchive/expression` is a browser-safe subpath of the existing EMA
-package. No new service, client dependency, speaker data or avatar asset. It measures **when**,
+`@prism-shadow/EverMemoryArchive/expression` exposes the [browser-safe implementation](../../packages/ema-expression/src/index.ts)
+through EMA. No new service, client dependency, speaker data or avatar asset. It measures **when**,
 not **what** someone feels. No inference on QQ, text, chat history or another person's voice.
 
 - Studio can attach a typed delivery to a fresh Actor action. Only the saved companion
@@ -28,7 +28,7 @@ not **what** someone feels. No inference on QQ, text, chat history or another pe
 ## Reproduce without a TTS account
 
 ```sh
-pnpm --dir packages/ema build
+pnpm --filter @prism-shadow/EverMemoryArchive... run build
 node scripts/expression/train.mjs
 node scripts/expression/evaluate.mjs /path/to/free-spoken-digit-dataset/recordings
 ```
@@ -58,5 +58,5 @@ the animation is preferred. Do not tune against this benchmark and call it a fre
 
 ## Local two-person room
 
-[Room development and tests](../../packages/ema-world-room/runtime/README.md) live in the Room plugin.
+[Room development and tests](../../plugins/ema-world-room/runtime/README.md) live in the Room plugin.
 The renderer is an opt-in workspace tool, not a runtime dependency of the EMA package.

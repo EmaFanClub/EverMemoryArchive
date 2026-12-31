@@ -1,7 +1,7 @@
 import { XMLBuilder, XMLValidator } from "fast-xml-parser";
-import { worldSpeaker } from "./channel.js";
+import { worldSpeaker } from "#actor/contact.js";
 import type { ContextTurn } from "./input-batcher.js";
-import type { EmaInput, EmaAttachment } from "./interfaces.js";
+import type { EmaInput, EmaAttachment } from "#world/interfaces.js";
 
 const xmlBuilder = new XMLBuilder({
   ignoreAttributes: false,

@@ -21,7 +21,7 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
-import { isBuiltin } from "node:module";
+import { createRequire, isBuiltin } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -103,6 +103,34 @@ function isBareNonNodeSpecifier(spec) {
   return true;
 }
 
+// The published portal is one package. Workspace links cannot satisfy its
+// private Actor, World or expression imports on a consumer's machine.
+export function verifyPortalOutput(dir) {
+  const pkg = JSON.parse(fs.readFileSync(path.join(dir, "package.json"), "utf8"));
+  const internal = /^@prism-shadow\/ema-(?:actor|world|expression)(?:\/|$)/;
+  for (const field of ["dependencies", "optionalDependencies", "peerDependencies"]) {
+    for (const dep of Object.keys(pkg[field] ?? {})) {
+      if (internal.test(dep)) throw new Error(`EMA cannot ship a private dependency: ${dep}`);
+    }
+  }
+  for (const file of collectDeclaredPackageFiles(pkg)) {
+    if (!fs.existsSync(path.join(dir, file))) throw new Error(`Missing EMA entry: ${file}`);
+  }
+  const dist = path.resolve(dir, "dist");
+  for (const file of fs.readdirSync(dist, { recursive: true })) {
+    if (file.startsWith("testing" + path.sep) || !/\.(?:[cm]?js|d\.[cm]?ts)$/.test(file)) continue;
+    const abs = path.join(dist, file);
+    const text = fs.readFileSync(abs, "utf8");
+    const resolve = createRequire(abs).resolve;
+    for (const { specifier } of extractModuleReferencesFromSource(file, text)) {
+      if (!specifier) continue;
+      if (internal.test(specifier) || (specifier.startsWith("#") && !resolve(specifier).startsWith(dist + path.sep))) {
+        throw new Error(`EMA ${file} references a private package outside dist: ${specifier}`);
+      }
+    }
+  }
+}
+
 function verifyBundledPluginSelfContained(pkgName, tgzPath, entries) {
   const jsEntries = Array.from(entries).filter((e) =>
     /^package\/dist\/.*\.(?:js|mjs|cjs)$/.test(e),
@@ -141,13 +169,15 @@ function verifyBundledPluginSelfContained(pkgName, tgzPath, entries) {
 }
 
 export function listWorkspacePackageManifests(repoRoot = REPO_ROOT) {
-  const packagesDir = path.join(repoRoot, "packages");
-  return fs
-    .readdirSync(packagesDir, { withFileTypes: true })
-    .filter((d) => d.isDirectory())
-    .map((d) => path.join(packagesDir, d.name, "package.json"))
-    .filter((p) => fs.existsSync(p))
-    .sort();
+  // Private capability packages build before EMA but ship only inside its dist.
+  return ["packages", "plugins"].flatMap((root) => {
+    const dir = path.join(repoRoot, root);
+    if (!fs.existsSync(dir)) return [];
+    return fs.readdirSync(dir, { withFileTypes: true })
+      .filter((d) => d.isDirectory())
+      .map((d) => path.join(dir, d.name, "package.json"))
+      .filter((file) => fs.existsSync(file) && JSON.parse(fs.readFileSync(file, "utf8")).private !== true);
+  }).sort();
 }
 
 export function verifyZeroNpmPlugins(repoRoot = REPO_ROOT) {
@@ -203,7 +233,7 @@ export function verifyZeroNpmPlugins(repoRoot = REPO_ROOT) {
   }
 
   if (checked.length === 0) {
-    throw new Error("No @penguinharness/* plugin packages found under packages/.");
+    throw new Error("No @penguinharness/* plugin packages found under plugins/.");
   }
   if (violations.length > 0) {
     const lines = violations.map((v) => `  - ${v.name} (${v.manifest}): ${JSON.stringify(v)}`);
@@ -316,6 +346,10 @@ function verifySingleTarball(manifestPath, env, keepStudio = false) {
     if (typeof pkg.name === "string" && pkg.name.startsWith("@penguinharness/")) {
       verifyBundledPluginSelfContained(pkg.name, tgzPath, entries);
     }
+    if (pkg.name === "@prism-shadow/EverMemoryArchive") {
+      execFileSync("tar", ["-xzf", tgzPath], { cwd: tmpDir });
+      verifyPortalOutput(path.join(tmpDir, "package"));
+    }
     if (service || studio) {
       execFileSync("tar", ["-xzf", tgzPath], { cwd: tmpDir });
       execFileSync(process.execPath, [path.join(REPO_ROOT, "e2e/use-ema.install.mjs")], {
@@ -368,12 +402,12 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   console.log(
     `[check:packages] Verified ${checked.length} @penguinharness/* plugin manifests (G-3 zero-npm).`,
   );
-  const service = path.join(REPO_ROOT, "packages/use-ema/package.json");
+  const service = path.join(REPO_ROOT, "plugins/use-ema/package.json");
   if (mode === "--smoke-use-ema") {
     verifySingleTarball(service, process.env);
   } else if (mode === "--pack-use-ema" || mode === "--pack-studio") {
     const manifests = [service];
-    if (mode === "--pack-studio") manifests.push(path.join(REPO_ROOT, "packages/ema-studio/package.json"));
+    if (mode === "--pack-studio") manifests.push(path.join(REPO_ROOT, "plugins/ema-studio/package.json"));
     if (new Set(manifests.map((file) => JSON.parse(fs.readFileSync(file, "utf8")).version)).size !== 1) {
       throw new Error("The EMA service and Studio must have the same release version.");
     }

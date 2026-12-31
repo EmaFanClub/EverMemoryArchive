@@ -15,7 +15,7 @@ import {
   SimpleEmaInputBatcher,
   formatBatchToXml,
 } from "../src/input-batcher.js";
-import type { EmaInput } from "../src/interfaces.js";
+import type { EmaInput } from "#world/interfaces.js";
 
 const tmpDirs: string[] = [];
 function mkTmpDir(prefix: string): string {

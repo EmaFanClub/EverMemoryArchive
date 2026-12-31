@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from "vitest";
-import type { EmaCtx, EmaActor } from "../src/interfaces.js";
-import { SimpleEmaRouter } from "../src/router.js";
+import type { EmaCtx, EmaActor } from "#world/interfaces.js";
+import { SimpleEmaRouter } from "#world/router.js";
 import { VrcWorld, vrcWorldId } from "../src/worlds/vrc.js";
 
 const actor: EmaActor = { agentId: "companion", id: "a", name: "a", session: "s" };

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { parseSessionTraceTurns } from "../src/cognition/trace-parser.js";
-import { acknowledgedMessageIds } from "../src/cognition/world-posts.js";
+import { acknowledgedMessageIds } from "#world/cognition/world-posts.js";
 
 const channel = "qqbot:group:room";
 const user = (text: string) => ({ type: "text", role: "user", text });

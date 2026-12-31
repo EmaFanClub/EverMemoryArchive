@@ -2,9 +2,11 @@
 
 ## Overview
 
-EMA provides Actor sessions, perception, attention, memory, prompt generators and a World SDK. World plugins import `@prism-shadow/EverMemoryArchive/world-sdk` for adapter contracts and shared object lifecycle operations.
+This is EMA’s public API and CLI. Its [build](build.mjs) includes the private Actor, World and expression libraries. Install just this package; do not import the workspace libraries directly.
 
-The [ActorLoop](runtime/actor/service.mjs) tracks time and notices with or without a residence. A residence is an optional World, such as [HD0](../ema-world-room-hd0/README.md). [Room](../../docs/reference/world.md#hd0-与-room) is a visitor interface, not a requirement for running an Actor. Neither this package's root nor `/world-sdk` exports HD0 actions.
+Use `@prism-shadow/EverMemoryArchive/actor` for the Node host, `/world-sdk` for adapter contracts and object lifecycles, and `/scene` and `/expression` for browser-side perception and motion. The root API, `/training` and `/prompts` remain available.
+
+The [ActorLoop](../ema-actor/src/runtime/actor/service.mjs) tracks time and notices with or without a residence. A residence is an optional World, such as [HD0](../../plugins/ema-world-room-hd0/README.md). [Room](../../docs/reference/world.md#hd0-与-room) is a visitor interface, not a requirement for running an Actor. Neither this package's root nor `/world-sdk` exports HD0 actions.
 
 ## Installation
 

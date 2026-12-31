@@ -18,7 +18,7 @@ import {
   type Disposable,
   type EmaWorldPart,
   type Id,
-} from "../interfaces.js";
+} from "#world/interfaces.js";
 import { assertAgentIdentity } from "../channel.js";
 import { worldStringList, type EmaGlobalConfig } from "../config.js";
 

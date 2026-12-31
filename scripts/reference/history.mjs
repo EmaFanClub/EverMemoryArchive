@@ -83,7 +83,7 @@ function untracked(root, git, inputs) {
   for (const file of list) {
     // Do not open arbitrary untracked files (saves, .env, local notes, ...).
     if (!(inSite(file) && (code(file) || file.endsWith(".md"))) &&
-        !(code(file) && /^(packages|e2e|scripts)\//.test(file))) continue;
+        !(code(file) && /^(packages|plugins|e2e|scripts)\//.test(file))) continue;
     const target = path.join(root, file);
     if (!fs.lstatSync(target).isFile()) continue;
     const text = fs.readFileSync(target, "utf8").replaceAll("\r\n", "\n");

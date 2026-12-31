@@ -5,8 +5,8 @@ import {
   StaleCognitiveStateError, mutateCognitiveStateAtomic,
   readColdArchiveRecords, saveCognitiveStateIfUnchanged,
 } from "../compaction/archive-store.js";
-import { memoryScope, type committedActorTurns } from "../cognition/actor-memory.js";
-import { actorDigest } from "../cognition/actor-session.js";
+import { memoryScope, type committedActorTurns } from "#actor/cognition/actor-memory.js";
+import { actorDigest } from "#actor/cognition/actor-session.js";
 import { BlindReaderForgettingTeacher } from "./forgetting-teacher.js";
 import { planIndexMigration } from "./index-migration.js";
 import { buildCompressionDreamD1Prompt, buildMicroDreamD0Prompt, parseMicroDreamD0Output } from "./micro-dream-prompts.js";

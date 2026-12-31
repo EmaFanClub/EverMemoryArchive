@@ -20,7 +20,7 @@
 
 **EverMemoryArchive (EMA)** gives each companion one continuing history across conversations and places. A companion reading in her room can get a question on QQ, finish the page and decide how to reply. Changing where you talk does not create a new companion or give other people access to her history.
 
-**[Start in EMA Studio](packages/ema-studio/README.md#first-run-in-penguin)** · For a new installation of this version, apply both `use-ema` (service) and `ema-studio` (workbench) to the default Agent in Penguin’s default project. Choose **修改 → 创建伙伴** and pick your companion in Studio’s sidebar. [The service](packages/use-ema/README.md) can run companions without Studio, Room or a residence.
+**[Start in EMA Studio](plugins/ema-studio/README.md#first-run-in-penguin)** · For a new installation of this version, apply both `use-ema` (service) and `ema-studio` (workbench) to the default Agent in Penguin’s default project. Choose **修改 → 创建伙伴** and pick your companion in Studio’s sidebar. [The service](plugins/use-ema/README.md) can run companions without Studio, Room or a residence.
 
 **[Existing installations](docs/reference/migration.md#升级工坊)** · If `use-ema` already owns the `ema` workbench, keep it in place. Penguin cannot transfer ownership to the separate Studio plugin in place. Check the [release notes](CHANGELOG.md) before changing a running host.
 
@@ -30,13 +30,15 @@
 
 ## 📦 Packages in this Repository
 
-This repository is organized as a `pnpm` monorepo:
+`packages/` contains EMA’s public API and three private libraries. [Penguin plugins](plugins/) live in `plugins/` and import the public API, not the private libraries. See [package boundaries](specs/ARCHITECTURE.md#2-monorepo-package-topology) for the complete list.
 
 | Package                                     | Path               | Description                                                                                                                                 |
 | ------------------------------------------- | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| [`@prism-shadow/EverMemoryArchive`](packages/ema) | `packages/ema` | Core system prompt & configuration library for creating EMA agents or installing personality features into existing Penguin agents. Includes the [Party listener](packages/ema/PARTY.md). |
-| [`@penguinharness/use-ema`](packages/use-ema) | `packages/use-ema` | Runs companions and Worlds in Penguin. Owns the EMA API, permissions, management commands and skills. |
-| [`@penguinharness/ema-studio`](packages/ema-studio) | `packages/ema-studio` | Optional `ema` workbench for creation, private chat and management. [Studio voice and local Live2D](packages/ema-studio/STAGE.md). |
+| [`@prism-shadow/EverMemoryArchive`](packages/ema) | `packages/ema` | Public API, prompts, training tools, World SDK, [Party listener](packages/ema/PARTY.md) and CLI. Its build includes [Actor](packages/ema-actor), [World](packages/ema-world) and [expression](packages/ema-expression). |
+| [`@penguinharness/use-ema`](plugins/use-ema) | `plugins/use-ema` | Runs companions and Worlds in Penguin. Owns the EMA API, permissions, management commands and skills. |
+| [`@penguinharness/ema-studio`](plugins/ema-studio) | `plugins/ema-studio` | Optional `ema` workbench for creation, private chat and management. [Studio voice and local Live2D](plugins/ema-studio/STAGE.md). |
+| World plugins | `plugins/ema-world-*` | Optional [HD0 residence](plugins/ema-world-room-hd0), [Room visitor](plugins/ema-world-room), [Real World](plugins/ema-world-real), [QQ](plugins/ema-world-qqbot), [Bilibili](plugins/ema-world-bilibili) and [Web](plugins/ema-world-web). |
+| Persona plugins | `plugins/ema-persona-*` | Character cards for [Aoi Rei](plugins/ema-persona-aoi-rei) and [Sakana](plugins/ema-persona-sakana). |
 
 ---
 
