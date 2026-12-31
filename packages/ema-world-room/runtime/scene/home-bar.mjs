@@ -7,7 +7,7 @@ import { plots } from "./plant-layout.mjs";
 import { installMeal } from "./meal-bar.mjs";
 import { installTea } from "./tea-bar.mjs";
 import { Raycaster, Vector3 } from "three";
-import { home, readMemo, cleanMemo, zones, memoPoints } from "./home.mjs";
+import { home, visibleHousehold, readMemo, cleanMemo, zones, memoPoints } from "./home.mjs";
 import { requestMemo, objectLabel } from "./objects.mjs";
 import { tripCommands } from "./places.mjs";
 
@@ -237,9 +237,10 @@ export function installHome(panel, opts, near) {
     tea(s, mode === "tea");
     $(".notes").hidden = mode !== "memo";
     $(".zones").hidden = mode !== "lights";
+    const { levels } = visibleHousehold(s).household;
     for (const b of all("[data-zone]")) {
       const { zone, level } = b.dataset;
-      mark(b, h.levels[zone] === Number(level));
+      mark(b, levels[zone] === Number(level));
     }
     const pending = s.objects?.job?.kind === "memo" ? s.objects.job : null;
     for (const [i, b] of all("[data-paper]").entries()) {

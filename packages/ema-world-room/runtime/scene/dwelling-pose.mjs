@@ -13,7 +13,7 @@ import {garden} from "./plant-state.mjs";
 import {laundry} from "./laundry-model.mjs";
 import {climate} from "./climate-model.mjs";
 import {props} from "./objects.mjs";
-import {home} from "./home.mjs";
+import {visibleHousehold} from "./home.mjs";
 import {washClock} from "./activities.mjs";
 import {advanceGroom,duration} from "./groom-plan.mjs";
 import {newStool} from "./stool.mjs";
@@ -141,14 +141,13 @@ function projectDevice(s,v){
   v.residentDevice={via:d.via,phase:d.phase,time:t,k:her.book?clamp(2*k-1):k};
 }
 export function homePose(s){
-  const h=s.house,w=h?.dwelling;
-  if(!w||h.local||s.rehearsal)return s;
-  const v=poseView(s), [food,tea,hung,power,level]=w.state;
+  const h=s.house,{dwelling:w,household:light}=visibleHousehold(s);
+  if(!w)return s;
+  const v=poseView(s), [food,tea,hung,power]=w.state;
   projectDevice(s,v);
   // Use transient state, including when no previous local preferences exist.
   const blank={rehearsal:true};
-  const light=s.household??home(blank);
-  v.household={...light,levels:{...light.levels,floor:level}};
+  v.household=light;
   v.climate={...(s.climate??climate(blank)),power:!!power};
   const p=s.plants??garden(blank);
   v.plants={...p,pots:{...p.pots}};

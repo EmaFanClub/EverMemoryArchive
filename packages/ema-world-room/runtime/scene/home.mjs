@@ -56,6 +56,13 @@ export function home(s) {
   h.memos ??= [0, 1].map((i) => decode(read("paper" + i)));
   return h;
 }
+// The resident owns only the reading lamp. Keep local switches and drafts intact.
+export function visibleHousehold(s) {
+  const h = s.house, dwelling = h?.dwelling;
+  if (!dwelling || h.local || s.rehearsal) return { household: s.household };
+  const local = s.household ?? home({ rehearsal: true });
+  return { dwelling, household: { ...local, levels: { ...local.levels, floor: dwelling.state[4] } } };
+}
 function save(s, id, v) {
   if (s.rehearsal) return;
   try {
