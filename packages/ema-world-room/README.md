@@ -145,6 +145,6 @@ An ema.assets.v1 file contains a little-endian uint32 UTF-8 manifest length,
 JSON (format, kind, id, adapter, ordered files with name, size and sha256),
 then exactly those bytes. Checksums detect corruption, not authorship. Use
 trusted packs only. No extraction paths, executable entries or grants. New
-layouts register a validator in ui/packages.mjs, a renderer in ui/app.mjs and
+layouts register a validator in `scripts/expression/room/contracts/assets.mjs`, a renderer in ui/app.mjs and
 a build entry. HD0's furniture and coordinates belong to its adapter only.
 The npm archive uses explicit files and excludes the source-side compiler.

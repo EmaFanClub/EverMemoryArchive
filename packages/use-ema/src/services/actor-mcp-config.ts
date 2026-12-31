@@ -12,38 +12,42 @@ function endpoint(url: unknown): url is string {
   return !!port && Number(port) <= 65535;
 }
 
-// Check the *existing* agent before registration or guide refresh can create files.
-// A 409 or an agent name alone is not evidence that the agent belongs to EMA.
-export function actorMcpConfig(runtime: UseEmaRuntimeOptions | undefined, cfg: EmaGlobalConfig | undefined,
-  directory: string, project: string, agentId: string) {
-  const url = runtime?.actors?.actions?.mcpUrl?.();
+// Tool attachment and guide upgrades need the same evidence of an existing EMA agent.
+export function existingActorConfig(runtime: UseEmaRuntimeOptions | undefined, cfg: EmaGlobalConfig | undefined,
+  directory: string, project: string, agentId: string, instance?: string) {
   const id = basename(directory);
-  if (!endpoint(url) || !runtime?.dataRoot || !cfg || !SAFE_SEGMENT_RE.test(project) || agentId !== toAgentId(id) ||
+  if (!cfg || !SAFE_SEGMENT_RE.test(project) || agentId !== toAgentId(id) ||
       /^(?:system|default)_agent$/i.test(agentId) ||
-      relative(cfg.appDataDir, join(runtime.dataRoot, "projects", project)) ||
+      (runtime?.dataRoot ? relative(cfg.appDataDir, join(runtime.dataRoot, "projects", project)) : basename(cfg.appDataDir) !== project) ||
       relative(cfg.personasDir, dirname(directory)) || !personaExists(id, cfg.personasDir)) return;
   const state = getAgentStateDir(id, cfg);
   if (fs.existsSync(join(state, "skills", "ema-teacher", "SKILL.md"))) return;
   const file = join(state, "system_config.yaml");
   try {
-    if (fs.existsSync(state) && relative(state, fs.realpathSync(state))) return;
+    const stat = fs.lstatSync(file, { throwIfNoEntry: false });
+    if (!stat?.isFile() || stat.nlink !== 1 || relative(file, fs.realpathSync(file))) return;
     const agents = join(state, "AGENTS.md");
-    const text = !fs.existsSync(join(directory, ".creation.json")) && fs.lstatSync(agents, { throwIfNoEntry: false })?.isFile()
+    const guide = fs.lstatSync(agents, { throwIfNoEntry: false });
+    if (guide && (!guide.isFile() || guide.nlink !== 1)) return;
+    const text = guide && !fs.existsSync(join(directory, ".creation.json"))
       ? fs.readFileSync(agents, "utf8") : "";
     const legacy = text.startsWith(NATIVE_DIALOGUE_MARKER) || text.includes(ACTOR_MEMORY_MARKER) ||
       text.includes("## 7. 情景记忆索引 (In-Context MemoryIndex") ||
       text.includes("— EMA Companion Agent") && text.includes("(Agent ID: `" + agentId + "`)");
-    return (instance?: string) => (instance || legacy) ? syncEndpoint(file, url) : undefined;
-  } catch (err) { warnNonFatal("actor-mcp", err); return; }
-}
-
-function syncEndpoint(file: string, url: string) {
-  try {
-    const stat = fs.lstatSync(file, { throwIfNoEntry: false });
-    if (!stat?.isFile() || stat.nlink !== 1 || relative(file, fs.realpathSync(file))) return;
+    if (!instance && !legacy) return;
     const raw = fs.readFileSync(file, "utf8");
     const doc = parseDocument(raw);
     if (doc.errors.length || doc.warnings.length || !isMap(doc.contents)) return;
+    const url = runtime?.actors?.actions?.mcpUrl?.();
+    return {
+      prefix: guide?.size ? agents : undefined,
+      mcpUrl: runtime?.dataRoot && endpoint(url) ? syncEndpoint(file, url, raw, doc) : undefined,
+    };
+  } catch (err) { warnNonFatal("actor-mcp", err); return; }
+}
+
+function syncEndpoint(file: string, url: string, raw: string, doc: ReturnType<typeof parseDocument>) {
+  try {
     const tools = doc.get("tools", true);
     if (tools && (!isMap(tools) || tools.anchor)) return;
     const path = ["tools", "mcpServers"];

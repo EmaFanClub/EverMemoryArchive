@@ -4,7 +4,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, rmdirSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { openPackage } from "../workbenches/room/ui/packages.mjs";
+import { openPackage } from "../../../scripts/expression/room/contracts/assets.mjs";
 import { launchPlan } from "../src/launcher.ts";
 
 const valid=id=>typeof id==="string" && /^[a-zA-Z0-9_-]{1,80}$/.test(id);

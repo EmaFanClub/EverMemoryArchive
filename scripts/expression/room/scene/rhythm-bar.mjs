@@ -1,6 +1,7 @@
 import { residentLabel } from "../scene/label.mjs";
 import { choices, startRehearsal, exitRehearsal, rehearsalView } from "./rehearsal.mjs";
-import { rates, setRoomRate, seekRhythm, rhythmSnapshot } from "./rhythm.mjs";
+import { rates, setRoomRate } from "./room-clock.ts";
+import { seekRhythm, rhythmSnapshot } from "./rhythm.mjs";
 
 let update = () => {};
 export function showRhythm(s) {

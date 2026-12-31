@@ -6,7 +6,7 @@ import { parse } from "smol-toml";
 import { actorBinding, actorDigest, idleDeadline, loadEmaGlobalConfig, readArchiveCheckpoint,
   DEFAULT_PENGUIN_PROJECT_ID as project, type ActorBinding, type EmaGlobalConfig } from "@prism-shadow/EverMemoryArchive";
 import { readEpisodes, startActor, type ActorPort, type WorldObservation } from "../../../ema/runtime/actor/managed.mjs";
-import { leisureMeter, pricedModel } from "./budget-ledger.js";
+import { leisureMeter } from "./budget-ledger.js";
 import { defaultMemory, type Memory } from "./session-memory.js";
 import { ActorActions } from "./actor-actions.js";
 import { runObservation } from "./actor-runner.js";
@@ -31,7 +31,11 @@ export type Actors = Pick<ActorHost,"status"|"space"|"port"> &
 type Owner = { instance:string; enabled:boolean; resident?:string; version?:string };
 type Worker = { port:ActorPort; active(verified?:{ record:Owner; home:string }):boolean; stop(reason?: string): Promise<void> };
 type ActorSlot = { report: ActorStatus; transition?: Promise<void>; worker?: Worker };
-const offline = (reason: string): ActorStatus => ({ state: "offline", reason });
+function offline(error: unknown): ActorStatus {
+  const reason = error instanceof Error ? error.message : error;
+  return { state: "offline", reason: reason === "invalid_binding" || reason === "busy" || reason === "disconnected"
+    ? reason : "storage" };
+}
 const json = (path: string) => JSON.parse(readFileSync(path, "utf8"));
 function residentFile(path:string) {
   const stat = lstatSync(path, { throwIfNoEntry:false });
@@ -42,9 +46,6 @@ const directory = (path: string) => {
   mkdirSync(path, { recursive: true, mode: 0o700 });
   if (realpathSync(path) !== resolve(path)) throw Error("invalid_binding");
 };
-const modelFailure = (err: unknown) => err instanceof Error &&
-  ["pricing_missing", "invalid_binding", "budget_limit", "disconnected", "busy", "storage"].includes(err.message)
-  ? err.message : "model_missing";
 
 // Enrol a published creation, not a name from a directory scan.
 // Keep the switch and the lifetime outside the exportable character package.
@@ -195,7 +196,7 @@ export class ActorHost {
       renameSync(draft, dir);
     } catch (error) {
       if (draft) rmSync(draft, { recursive: true, force: true });
-      return offline(error instanceof Error && error.message === "invalid_binding" ? "invalid_binding" : "storage");
+      return offline(error);
     }
     if (enabled) await this.start(id);
     return this.status(id);
@@ -260,7 +261,6 @@ export class ActorHost {
             initial.resident === current.record.resident && initial.version === current.record.version;
         } catch { return false; }
       };
-      await pricedModel(this.dataRoot, this.cfg, id);
       if (!active()) throw Error("invalid_binding");
       // Validate file ownership here; the writer must recover any hot journal
       // before it can require an existing checkpoint for a resident.
@@ -301,7 +301,7 @@ export class ActorHost {
       let stopping: Promise<void> | undefined;
       const stop = (reason = "disconnected") => stopping ??= (async () => {
         abort.abort();
-        slot.report = offline(modelFailure(Error(reason)));
+        slot.report = offline(reason);
         try {
           const closing = [this.releaseActor?.(id, initial.instance), closeRoom?.()];
           const failed = (await Promise.allSettled(closing)).find(r => r.status === "rejected");
@@ -317,7 +317,7 @@ export class ActorHost {
       }
       slot.worker = { port, active, stop };
     } catch (err) {
-      if (!this.closed && !slot.worker) slot.report = offline(modelFailure(err));
+      if (!this.closed && !slot.worker) slot.report = offline(err);
     }
   }
 

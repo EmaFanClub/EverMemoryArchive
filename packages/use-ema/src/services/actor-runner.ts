@@ -292,7 +292,7 @@ export function runObservation(owner:ObservationOwner, observation:WorldObservat
     const cfg=loadEmaGlobalConfig(configPath);
     check(cfg);
     const ctx=await resolveActorContext(id,dir,{
-      runtime:{dataRoot,actors:owner.actors},globalCfg:cfg,projectId:DEFAULT_PENGUIN_PROJECT_ID,registered:true,
+      runtime:{dataRoot,actors:owner.actors},globalCfg:cfg,projectId:DEFAULT_PENGUIN_PROJECT_ID,
       provider:model.provider,modelId:model.model_id,
     });
     const {event,addressed,facts,recipient}=observation;

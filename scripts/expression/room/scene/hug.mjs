@@ -1,8 +1,8 @@
 import { d, loc, ob, angle, turn } from "./coordinates.mjs";
 import { clear, hdLevel, deckAt } from "./floor.mjs";
-import { enter, perform } from "./entry.mjs";
-import { laneGap } from "./reading.mjs";
-import { soft, gait } from "./movement.mjs";
+import { enter } from "./mode.ts";
+import { perform } from "./commands.mjs";
+import { soft, gait, laneGap } from "./movement.mjs";
 import { stopInteraction } from "./touch.mjs";
 
 function offerHug(s) {

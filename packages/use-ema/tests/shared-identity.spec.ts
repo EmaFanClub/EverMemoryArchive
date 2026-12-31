@@ -27,10 +27,6 @@ vi.mock("../src/services/model-catalog.js", async (original) => ({
   ...(await original<object>()),
   resolvePenguinServerConnection: () => ({ baseUrl: "http://127.0.0.1:1", token: "" }),
 }));
-vi.mock("../src/services/chat-session.js", async (original) => ({
-  ...(await original<object>()),
-  ensureRegisteredPenguinAgent: async () => {},
-}));
 
 const scratch: string[] = [];
 const id = "reader",

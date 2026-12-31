@@ -9,7 +9,8 @@ import {
   type UseEmaRuntimeOptions,
   type WorkbenchResponse,
 } from "../shared.js";
-import { enqueueCompanionTurn, registerPenguinAgent } from "./chat-session.js";
+import { enqueueCompanionCreation } from "./chat-session.js";
+import { resolvePenguinServerConnection } from "./model-catalog.js";
 import { actorResult } from "./companion-settings.js";
 import {
   compileAndSyncPersona,
@@ -23,6 +24,24 @@ import {
   type parsePersonaCard,
   type PersonaDraft,
 } from "./persona-store.js";
+
+async function registerPenguinAgent(
+  projectId: string, agentId: string, charName: string, runtime?: UseEmaRuntimeOptions,
+) {
+  const { baseUrl, token } = resolvePenguinServerConnection(runtime?.dataRoot);
+  return fetch(
+    `${baseUrl}/api/projects/${encodeURIComponent(projectId)}/agents`,
+    {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        ...(token ? { authorization: `Bearer ${token}` } : {}),
+      },
+      body: JSON.stringify({ agentId, name: charName, defaultPlugins: false }),
+      signal: AbortSignal.timeout(4000),
+    },
+  );
+}
 
 // The same project, normalized persona and original inputs identify one creation.
 // Only publish after registration and sync. A replay reads the *current* persona.
@@ -117,7 +136,7 @@ export async function provisionPersona(
     };
   }
   const conflict = blocked(409, "conflict", "这个标识属于另一次创建或已有 Agent，请核对角色 ID。");
-  return enqueueCompanionTurn(agentId, async () => {
+  return enqueueCompanionCreation(live, async () => {
     const ready = fs.existsSync(live);
     const hasCollision = () => listPersonaIds(root).some(existing => toAgentId(existing) === agentId);
     if (!ready && hasCollision()) return conflict;

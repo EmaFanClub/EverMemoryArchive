@@ -1,5 +1,5 @@
 import { installRain, showRain } from "./rain-sound.mjs";
-import { curtainIntent, tickCurtains } from "./indoor.mjs";
+import { tickCurtains } from "./indoor.mjs";
 export { indoorSnapshot, setCurtains } from "./indoor.mjs";
 export { windowOutlook } from "./outlook.mjs";
 export { applyRealWorld, realWorldSnapshot } from "./real-world.mjs";
@@ -18,24 +18,25 @@ import { teaBusy, teaIntent, tickTea, teaLabel } from "./tea.mjs";
 import { mealBusy, mealIntent, tickMeal, mealLabel } from "./meal.mjs";
 export { mealSnapshot } from "./meal.mjs";
 export { teaSnapshot } from "./tea.mjs";
-import { takeOver, tickRehearsal } from "./rehearsal.mjs";
+import { tickRehearsal } from "./rehearsal.mjs";
+import { takeOver } from "./room-clock.ts";
 import { stepsFor, checkpoint } from "./rhythm.mjs";
 import { installRhythm, showRhythm } from "./rhythm-bar.mjs";
-import { nightIntent, nightMovement, tickNight } from "./night.mjs";
+import { nightMovement, tickNight } from "./night.mjs";
 export { nightSnapshot, groomSnapshot } from "./night-model.mjs";
-import { sharedIntent, sharedMovement, tickShared } from "./shared.mjs";
+import { sharedMovement, tickShared } from "./shared.mjs";
 import { sharedBookKey } from "./shared-model.mjs";
 export { sharedSnapshot } from "./shared-model.mjs";
-import { lifecycleIntent, tickLifecycle, lifecycleSnapshot } from "./lifecycle.mjs";
+import { tickLifecycle, lifecycleSnapshot } from "./lifecycle.mjs";
 export { lifecycleSnapshot };
-import { sofaIntent, tickSofa } from "./sofa.mjs";
+import { tickSofa } from "./sofa.mjs";
 export { activityDefinitions, activeActivities } from "./activity-model.mjs";
-import { personalIntent, tickPersonal } from "./personal.mjs";
+import { tickPersonal } from "./personal.mjs";
 export { personalSnapshot } from "./personal.mjs";
 export { sofaSnapshot } from "./sofa.mjs";
-import { libraryIntent, tickLibrary, jobLabel } from "./library.mjs";
+import { tickLibrary, jobLabel } from "./library.mjs";
 export { shelfSnapshot } from "./library.mjs";
-import { tickVinyl, vinylIntent } from "./vinyl.mjs";
+import { tickVinyl } from "./vinyl.mjs";
 export { vinylSnapshot } from "./vinyl.mjs";
 export { renderSide } from "./score.mjs";
 import { installCompass } from "./compass.mjs";
@@ -45,14 +46,14 @@ export { expandRain } from "./rain-orbit.mjs";
 import { installObjects, showObjects } from "./object-bar.mjs";
 import { carrying, props, objectLabel, objectIntent, tickObjects } from "./objects.mjs";
 export { objectSnapshot, requestMemo } from "./objects.mjs";
-import { home, lightIntent } from "./home.mjs";
+import { home } from "./home.mjs";
 export { homeSnapshot, readMemo } from "./home.mjs";
-import { actor, desk, loc, d, exit, turn, angle, clamp, sight } from "./coordinates.mjs";
-import { dayIntent, activityRequest, leaveDay, tickDay, dayLabel } from "./activities.mjs";
+import { desk, loc, d, exit, turn, angle, clamp, sight } from "./coordinates.mjs";
+import { initial, enter } from "./mode.ts";
+import { perform, performCore } from "./commands.mjs";
+export { initial, perform };
+import { activityRequest, leaveDay, tickDay, dayLabel } from "./activities.mjs";
 import {
-  patAction,
-  queueForHug,
-  cancelLayers,
   interactionRequest,
   patInputs,
   layers,
@@ -62,8 +63,6 @@ import {
   patLabel,
 } from "./touch.mjs";
 import {
-  PLACE_ACTIONS,
-  placesAction,
   tripCommands,
   placeRequest,
   adoptPlaces,
@@ -71,7 +70,6 @@ import {
   where,
 } from "./places.mjs";
 import {
-  readAction,
   readingRequest,
   BOOK_CMDS,
   bookInput,
@@ -79,27 +77,28 @@ import {
   advanceRead,
   statusReading,
 } from "./reading.mjs";
-import { offerHug, releaseHug, updateHug, alignHug, startHug } from "./hug.mjs";
+import { releaseHug, updateHug, alignHug, startHug } from "./hug.mjs";
 import { installDays, showDays } from "./activity-bar.mjs";
+export { syncDayMedia } from "./activity-bar.mjs";
 import { installPat, applyPatInput, showPat } from "./touch-bar.mjs";
 import { installBookInput, paperDOM, showBook } from "./book-view.mjs";
 import { installPlaces, showPlaces, placeDOM } from "./place-bar.mjs";
-import { ledge, walkPath, shareSpace, makeRoom } from "./destinations.mjs";
-import { gait, move, plan } from "./movement.mjs";
+import { ledge, walkPath, shareSpace, makeRoom, plan } from "./destinations.mjs";
+import { gait, move } from "./movement.mjs";
 import { distance, clear } from "./floor.mjs";
 
-export { setRoomRate, seekRhythm, rhythmSnapshot, setRhythmIntent } from "./rhythm.mjs";
+export { setRoomRate } from "./room-clock.ts";
+export { seekRhythm, rhythmSnapshot, setRhythmIntent } from "./rhythm.mjs";
 import { endCompany, tickCompany } from "./companionship.mjs";
 export { commitVisitor, objectPreview, offerTurn, currentTurn, answerTurn, finishFocus, endCompany, softenSpeech, surroundings } from "./companionship.mjs";
 import { cancelAffection } from "./affection.mjs";
-import { stopSkill } from "./capabilities.mjs";
 export { setWorldObjects, soloPending } from "./capabilities.mjs";
 export { presentedSkill } from "./receipts.ts";
 export { stopWords } from "./affection-policy.mjs";
 export { confirmCompany, pauseCompany, residentSkill, residentActions } from "./companionship.mjs";
 export { setAffection, beginAffection, cancelAffection, scopeFor, visitorBoundary } from "./affection.mjs";
 import { localScene } from "./shared-home.mjs";
-import { visiting, inviteVisit, ordinaryUI } from "./visit-actions.mjs";
+import { visiting, inviteVisit } from "./visit-actions.mjs";
 export { bindVisit } from "./visit-actions.mjs";
 export {homePose} from "./dwelling-pose.mjs";
 export {liveStage,mergeHome,carryReader} from "./shared-home.mjs";
@@ -107,24 +106,6 @@ import { projectResident } from "./resident.mjs";
 export { tickResident, followResident } from "./resident.mjs";
 export function residentPose(frame) {
   return projectResident(initial(), frame);
-}
-export function initial() {
-  return {
-    now: 0,
-    game: 0,
-    mode: "game",
-    since: 0,
-    cue: "stay",
-    cued: -10,
-    plan: [],
-    next: 0,
-    p: actor(3.47, 3.17, 0.27),
-    a: actor(desk.x, desk.z, 0),
-    speaking: false,
-    thinking: false,
-    called: 0,
-    blocked: false,
-  };
 }
 export function validate(c) {
   for (let [n, lo, hi] of [
@@ -140,144 +121,33 @@ export function validate(c) {
   }
   return true;
 }
-function enter(s, mode) {
-  s.mode = mode;
-  s.since = s.now;
-  s.next = 0;
-  s.plan = [];
-  s.blocked = false;
-  s.thresholdWait = null;
-}
-import {endItem,tickItems,handAction} from "./item-trips.mjs";
+import { tickItems } from "./item-trips.mjs";
 export {startUse,moveItem,tripLabel,endItem,handAction} from "./item-trips.mjs";
-export function perform(s, cue) {
-  // A suspended prop belongs to the presentation of this meeting. This
-  // explicit dismissal cannot clear the persistent kitchen or restart a pair.
-  if (cue === "meal:stow" || cue === "tea:stow") {
-    if (cue === "meal:stow" && s.meal?.stopped && !s.meal.cleanup) mealIntent(s, "meal:clear");
-    if (cue === "tea:stow" && s.tea?.stopped) teaIntent(s, "tea:clear");
+// Only the standalone chat's accepted request is a local rehearsal input.
+export function localRequest(message) {
+  const activity = climateRequest(message) || laundryRequest(message) ||
+    plantRequest(message) || activityRequest(message);
+  if (activity) {
+    tripCommands.push(activity);
     return;
   }
-  if (s.house?.joint?.witness === s.meal && s.meal &&
-      /^(?:my[A-Z]|walkOut$|activity:go:0:|sofa:seat:0:)/.test(cue)) stopSkill(s);
-  if(s.itemTrip && /^(release|life:|prop:|my[A-Z]|walkOut|activity:|folio:|sofa:|personal:|tea:|meal:)/.test(cue)){
-    endItem(s,"已停下");
-    if(cue==="release"||cue==="prop:cancel")return;
-  }
-  if(s.house?.joint && ["release","prop:cancel","life:end"].includes(cue)){
-    stopSkill(s);return;
-  }
-  if(s.house?.affection && ["release","prop:cancel","patStop","closeRead","life:end"].includes(cue)){
-    cancelAffection(s);return;
-  }
-  if (s.house?.affection && /^(?:my[A-Z]|walkOut$|activity:go:0:|sofa:seat:0:)/.test(cue))
-    cancelAffection(s,false);
-  if (s.house?.pair && ["release","prop:cancel","closeRead","life:end"].includes(cue)) {
-    endCompany(s);
+  const touch = interactionRequest(message);
+  if (touch) {
+    patInputs.push(touch);
     return;
   }
-  if (s.house?.pair && /^(?:my[A-Z]|walkOut|activity:go:0|release|prop:cancel|closeRead)/.test(cue))
-    endCompany(s);
-  const routed = localScene(s,cue);
-  if (visiting(s)) {
-    if (!routed) return;
-    cue = routed;
-    if(/^sofa:(lap|back):0:[01]$/.test(cue)){
-      const role=s.places?.roles[0];
-      if(role?.seat!=="sofa"||role.phase!=="idle")return handAction(s,cue);
-    }
-  }
-  if (s.rehearsal) takeOver(s);
-  if (
-    typeof cue !== "string" ||
-    curtainIntent(s, cue) ||
-    lightIntent(s, cue) ||
-    vinylIntent(s, cue) ||
-    climateIntent(s, cue) ||
-    laundryIntent(s, cue) ||
-    plantIntent(s, cue) ||
-    mealIntent(s, cue) ||
-    teaIntent(s, cue) ||
-    nightIntent(s, cue) ||
-    sharedIntent(s, cue, perform) ||
-    lifecycleIntent(s, cue) ||
-    personalIntent(s, cue, (k) => perform(s, k)) ||
-    sofaIntent(s, cue, (k) => perform(s, k)) ||
-    libraryIntent(s, cue) ||
-    objectIntent(s, cue) ||
-    dayIntent(s, cue)
-  )
+  const place = placeRequest(message);
+  if (place) {
+    tripCommands.push(place);
     return;
-  return performCore(s, cue);
+  }
+  const cmd = readingRequest(message);
+  if (cmd && BOOK_CMDS.has(cmd)) bookInput.value = cmd;
 }
-function performCore(s, cue) {
-  if (patAction(s, cue)) return;
-  if (cue === "hug" && s.nearPair && !s.nearPair.release) {
-    const h = (s.hug = s.nearPair);
-    s.nearPair = null;
-    h.start = s.now - (0.92 + h.travel);
-    h.squeezeTime = 0;
-    return;
-  }
-  if (s.pat && cue === "hug" && !s.hug) queueForHug(s);
-  if (
-    s.pat &&
-    (Object.hasOwn(PLACE_ACTIONS, cue) ||
-      ["home", "closeRead", "release", "read", "come"].includes(cue)) &&
-    !(cue === "come" && s.wantHug)
-  )
-    cancelLayers(s, true);
-  if (s.nearPair && (cue === "come" || cue === "home")) {
-    s.nearPair.after = cue;
-    return;
-  }
-  if (placesAction(s, cue)) return;
-  if (readAction(s, cue)) return;
-  if (cue === "hug") {
-    if (!s.hug && !s.wantHug) offerHug(s);
-    return;
-  }
-  if (cue === "release") {
-    releaseHug(s);
-    return;
-  }
-  if (cue === "home") {
-    s.wantHug = 0;
-    s.hugStep = null;
-  }
-  if (s.hug) {
-    if (cue === "home" || cue === "come") releaseHug(s, cue);
-    return;
-  }
-  if (cue === "come") {
-    s.called++;
-    if (s.mode === "game") enter(s, "notice");
-    else if (s.mode === "sit") {
-      let t = 3.72 - (s.now - s.since);
-      enter(s, "rise");
-      s.since = s.now - t;
-    } else if (["talk", "approach", "return"].includes(s.mode)) enter(s, "approach");
-    s.cue = "listen";
-    s.cued = s.now;
-  } else if (cue === "home") {
-    if (["talk", "approach"].includes(s.mode)) enter(s, "return");
-    else if (["wait", "notice"].includes(s.mode)) enter(s, "game");
-    else if (s.mode === "rise") {
-      let t = 3.72 - (s.now - s.since);
-      enter(s, "sit");
-      s.since = s.now - t;
-    }
-  } else if (
-    ["stay", "listen", "nod", "wave", "offer", "inviteHug", "smile", "lookWindow"].includes(cue)
-  ) {
-    s.cue = cue;
-    s.cued = s.now;
-  }
-}
+
 function installInteractionInput() {
-  const dock = document.querySelector("#dock .bar"),
-    log = document.querySelector("#lines");
-  if (!dock || !log) return;
+  const dock = document.querySelector("#dock .bar");
+  if (!dock) return;
   const key = Symbol.for("HD0.room.hug.control");
   window[key]?.();
   const ctrl = new AbortController(),
@@ -291,41 +161,8 @@ function installInteractionInput() {
   const removeBookInput = installBookInput(dock, opts);
   const removePlaces = installPlaces(dock, opts);
   const removeCompass = installCompass(dock, opts);
-  // Only newly submitted local requests; no scan of stored messages or drafts.
-  const observer = new MutationObserver((batch) => {
-    for (const record of batch)
-      for (const line of record.addedNodes) {
-        if (line.nodeName !== "P" || !line.querySelector("b.self")) continue;
-        const message = line.childNodes[1]?.textContent || "";
-        const activity =
-          climateRequest(message) ||
-          laundryRequest(message) ||
-          plantRequest(message) ||
-          activityRequest(message);
-        if (activity) {
-          tripCommands.push(activity);
-          continue;
-        }
-        const touch = interactionRequest(message);
-        if (touch) {
-          patInputs.push(touch);
-          continue;
-        }
-        const place = placeRequest(message);
-        if (place) {
-          tripCommands.push(place);
-          continue;
-        }
-        const cmd = readingRequest(message);
-        if (cmd && BOOK_CMDS.has(cmd)) bookInput.value = cmd;
-      }
-  });
-  // A Studio message is conversation, never a local controller event.
-  if (!ordinaryUI() && !document.documentElement.hasAttribute("data-studio-chat"))
-    observer.observe(log, { childList: true });
   window[key] = () => {
     ctrl.abort();
-    observer.disconnect();
     removeCompass();
     removePat();
     removeBookInput();
@@ -337,9 +174,23 @@ function installInteractionInput() {
     removeRhythm();
   };
 }
-// Do not detach the current room's controls at module-import time. The hot
-// loader may still be waiting for the rig, and the book view dereferences
-// its parent on every UI frame. Swap only in the synchronous commit pass.
+// Replace the current controls only when the client commits the new behavior.
+// The hot loader may still be waiting for the rig when this module is imported.
+export function refreshPanels(s, observe) {
+  if (!paperDOM?.root?.isConnected) observe("controls", installInteractionInput);
+  observe("panel.Book", () => showBook(s));
+  observe("panel.Places", () => showPlaces(s));
+  observe("panel.Objects", () => showObjects(s));
+  observe("panel.Pat", () => showPat(s));
+  observe("panel.Days", () => showDays(s));
+  observe("panel.Rhythm", () => showRhythm(s));
+  observe("panel.Fan", () => showFan(s));
+  observe("panel.Rain", () => showRain(s));
+  // In a shared room the floating tag belongs to the resident, not the visitor.
+  if (s.house?.revision >= 0 && !s.house.local && s.places && placeDOM?.partner)
+    return placeDOM.partner;
+}
+
 // Repeat ordinary simulation ticks. Never enlarge the physical step or
 // trick the browser's media, network, or real-time input clocks.
 export function step(s, inp, c, dt) {
@@ -360,7 +211,7 @@ export function step(s, inp, c, dt) {
   try {
     for (let i = 0; i < ticks; i++) {
       advanceRoom(s, inp, c, dt, i === 0);
-      if (t) tickRehearsal(s);
+      if (t) tickRehearsal(s, perform);
       if (checkpoint(s)) break;
     }
   } finally {
@@ -506,7 +357,8 @@ function stepRoom(s, inp, c, dt) {
   }
   adoptPlaces(s);
   if (s.places) {
-    if (!cleaning(s)?.stopped) placeTick(s, inp, c, dt);
+    const next = !cleaning(s)?.stopped && placeTick(s, inp, c, dt);
+    if (next) perform(s, next);
     return;
   }
   if (s.wantBook && mag > 0.0001) perform(s, "closeRead");
@@ -531,7 +383,8 @@ function stepRoom(s, inp, c, dt) {
     }
   }
   if (s.reading) {
-    advanceRead(s, dt, mag, c);
+    const next = advanceRead(s, dt, mag, c);
+    if (next) perform(s, next);
     return;
   }
   if (mag > 0.0001 && (s.wantHug || s.hug)) releaseHug(s);
@@ -663,23 +516,7 @@ function stepRoom(s, inp, c, dt) {
   gait(a, prev, dt);
   startHug(s);
 }
-const direct = (_, show) => show();
-export function description(s, observe = direct) {
-  if (typeof document !== "undefined") {
-    if (!paperDOM?.root?.isConnected) observe("controls", installInteractionInput);
-    observe("panel.Book", () => showBook(s));
-    observe("panel.Places", () => showPlaces(s));
-    observe("panel.Objects", () => showObjects(s));
-    observe("panel.Pat", () => showPat(s));
-    observe("panel.Days", () => showDays(s));
-    observe("panel.Rhythm", () => showRhythm(s));
-    observe("panel.Fan", () => showFan(s));
-    observe("panel.Rain", () => showRain(s));
-    // The floating tag belongs to the resident. A visitor going somewhere
-    // already has a separate status, and is not the subject of this label.
-    if (s.house?.revision >= 0 && !s.house.local && s.places && placeDOM?.partner)
-      return placeDOM.partner;
-  }
+export function description(s) {
   if (s.library?.job) return jobLabel(s);
   if (s.library?.until > s.now && s.library.notice) return s.library.notice;
   if (s.activities?.flow) {
@@ -741,7 +578,7 @@ export function description(s, observe = direct) {
   }[s.mode];
 }
 
-export { activityRequest, interactionRequest, placeRequest, readingRequest, performCore, enter };
+export { activityRequest, interactionRequest, placeRequest, readingRequest };
 
 export { activityCatalog, activitySnapshot } from "./activities.mjs";
 export {

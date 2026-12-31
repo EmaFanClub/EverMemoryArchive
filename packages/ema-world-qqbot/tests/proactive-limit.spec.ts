@@ -72,4 +72,15 @@ describe("Local proactive quota", () => {
       store.close();
     }
   });
+  it("keeps a platform ACK distinct from a skipped local log write", async () => {
+    const { store, send, post } = fixture();
+    try {
+      const other = "qqbot:group:other";
+      store.appendMessage(other, { id: "test_1", world: "qqbot", partId: other,
+        sender: { id: "peer", name: "peer" }, content: "existing", timestamp: 1 });
+      expect(await post()).toMatchObject({ result: { id: "test_1" }, logPersisted: false });
+      expect(send).toHaveBeenCalledTimes(1);
+      expect(store.getChannelMessageById(channel, "test_1")).toBeNull();
+    } finally { store.close(); }
+  });
 });

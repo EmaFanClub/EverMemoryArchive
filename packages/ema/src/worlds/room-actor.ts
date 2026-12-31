@@ -39,7 +39,7 @@ export function residentRoom<Fact extends object>(actor: Actor<Fact>) {
   let shared: symbol | undefined;
   let nearby: symbol | undefined;
   let call: RoomCall | undefined;
-  let arrival: symbol | undefined;
+  let arrival: { attempted: boolean } | undefined;
 
   function update(next?: RoomPage, at?: RoomPlace) {
     const arriving = !page && !call, before = nearby;
@@ -52,7 +52,7 @@ export function residentRoom<Fact extends object>(actor: Actor<Fact>) {
     shared = page?.sharing ? shared ?? Symbol() : undefined;
     nearby = shared && at?.kind !== "same" ? nearby ?? Symbol() : undefined;
     if (!page && !call) arrival = undefined;
-    else if (arriving && page && !page.busy) arrival = Symbol();
+    else if (arriving && page && !page.busy) arrival = { attempted: false };
     if (before && !nearby) actor.witness();
   }
 
@@ -83,6 +83,7 @@ export function residentRoom<Fact extends object>(actor: Actor<Fact>) {
     // A room-wide view can survive coming closer, never the reverse.
     const observed = nearby ?? shared;
     const busy = view?.busy ?? false;
+    const event = request ? "call" : entry && !busy ? "arrival" : "presence";
     const addressed = !!(request || view?.listening && !busy);
     const visitor = observed && here ? {
       at: here.kind === "same" ? "room" : here.kind === "near" ? "near" : "seat",
@@ -105,8 +106,10 @@ export function residentRoom<Fact extends object>(actor: Actor<Fact>) {
     return {
       ...(visitor && { visitor }),
       ...(request && { call: request.text }),
-      event: request ? "call" : entry && !busy ? "arrival" : "presence",
-      observed() { if (entry && entry === arrival) arrival = undefined; },
+      // One invitation per visit. A missed admission can still accompany the next regular turn.
+      event, invitation: event === "arrival" && entry?.attempted ? "presence" : event,
+      observed() { if (entry) entry.attempted = true; },
+      submitted() { if (entry === arrival) arrival = undefined; },
       busy, addressed,
       get actions() { return actions(); },
       valid() {

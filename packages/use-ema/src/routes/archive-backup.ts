@@ -35,7 +35,7 @@ import {
   resolveTargetPersonaId,
   sanitizeSingleLineText,
 } from "../services/persona-store.js";
-import { getPersonaChatState } from "../services/chat-session.js";
+import { chatStore, studioSource, type PersonaChatMessage } from "../services/chat-session.js";
 import { readCompanionActivityStatusSnapshot } from "../services/companion-lifecycle.js";
 import { getTrajectory } from "../services/trajectory.js";
 import { handleBackupSnapshotRoute } from "./backup-snapshot.js";
@@ -47,6 +47,21 @@ export interface ArchiveRouteContext {
   globalCfg: EmaGlobalConfig;
   host?: WorkbenchHost;
   runtime?: UseEmaRuntimeOptions;
+}
+
+function recentNote(directory: string) {
+  let last: PersonaChatMessage | undefined;
+  chatStore(directory).scan(m => {
+    if (m.role === "user" && typeof m.text === "string" && m.text.trim()) last = m;
+  });
+  if (!last) return;
+  const { source, name } = studioSource(last);
+  let content = "", count = 0;
+  for (const { segment } of new Intl.Segmenter("zh", { granularity: "grapheme" }).segment(last.text.trim())) {
+    content += segment;
+    if (++count === 60) break;
+  }
+  return { title: ["来信摘录", source, name].filter(Boolean).join(" · "), content };
 }
 
 export async function handleArchiveAndBackupRoute(
@@ -477,6 +492,9 @@ export async function handleArchiveAndBackupRoute(
       if (!personaExists(safeId, personasDir)) {
         return { status: 404, body: { error: `Persona '${safeId}' not found.` } };
       }
+      const excerpt = body.action === "consolidate";
+      const note = excerpt ? recentNote(path.join(personasDir, safeId)) : body;
+      if (!note) return { status: 409, body: { error: "暂无可摘录的来信。" } };
       const agentStateDir = getAgentStateDir(safeId, globalCfg);
       const memDir = path.join(agentStateDir, "memory", "user");
       fs.mkdirSync(memDir, { recursive: true });
@@ -538,43 +556,17 @@ export async function handleArchiveAndBackupRoute(
         };
       }
 
-      if (body.action === "consolidate") {
-        const chat = getPersonaChatState(safeId, personasDir);
-        const userTurns = chat.messages.filter((m) => m.role === "user");
-        const slug = `session-note-${Date.now().toString(36)}`;
-        const today = new Date().toISOString().slice(0, 10);
-        const summaryText =
-          userTurns.length > 0
-            ? `近期与用户进行了 ${chat.messages.length} 轮对话。用户最近提到：「${sanitizeSingleLineText(userTurns[userTurns.length - 1].text.slice(0, 60))}」。`
-            : `完成了日常状态自省与记忆归档。`;
-        const md = [
-          `---`,
-          `name: 近期对话记忆整理 (${today})`,
-          `description: ${summaryText}`,
-          `updated_at: ${today}`,
-          `---`,
-          ``,
-          summaryText,
-        ].join("\n");
-        fs.writeFileSync(path.join(memDir, `${slug}.md`), md, "utf-8");
-        return {
-          status: 200,
-          body: { success: true, persona: getPersona(safeId, personasDir, globalCfg) },
-        };
-      }
-
-      // Default: add memory
-      const title = sanitizeSingleLineText(body.title || "");
-      const content = (body.content || "").trim();
+      const title = sanitizeSingleLineText(note.title || "");
+      const content = (note.content || "").trim();
       if (!title || !content) {
         return { status: 400, body: { error: "请填写记忆标题与内容" } };
       }
-      const slug = `mem-${Date.now().toString(36)}`;
+      const slug = `${excerpt ? "session-note" : "mem"}-${Date.now().toString(36)}`;
       const today = new Date().toISOString().slice(0, 10);
       const md = [
         `---`,
         `name: ${title}`,
-        `description: ${sanitizeSingleLineText(content.slice(0, 100))}`,
+        `description: ${sanitizeSingleLineText(excerpt ? content : content.slice(0, 100))}`,
         `updated_at: ${today}`,
         `---`,
         ``,

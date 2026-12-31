@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { updateEmaWorldConfig } from "@prism-shadow/EverMemoryArchive";
 import { randomUUID } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -7,6 +8,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createUseEmaRoutes } from "../src/routes.js";
 import type { WorldClient } from "../src/world-client.js";
 import { resolveEmaConfig } from "../src/shared.js";
+import { chatStore, getPersonaChatState } from "../src/services/chat-session.js";
 import { writePersonaDraft } from "../src/services/persona-store.js";
 import { listStudioReceipts, runStudioEdit, StudioReceiptConflict, withStudioDb } from "../src/services/studio-receipts.js";
 
@@ -88,6 +90,37 @@ it("records a saved QQ configuration once without claiming a failed gateway relo
   expect(rpc).toHaveBeenCalledTimes(3); // two probes, one reconnect
 });
 
+it("keeps a saved default companion distinct from the running World's binding", async () => {
+  const mounted = new Map();
+  let active: string | null = null;
+  const status = () => ({ configured: true, connection: "ready", defaultBinding: { personaId: active, hasOverrides: true } });
+  const inspect = vi.fn(status);
+  const bind = (_: string, persona: string | null) => { active = persona; };
+  const { post, read } = studio(userId, "desktop", true, { mounted, bind, inspect } as unknown as WorldClient);
+  const save = (personaId: string) =>
+    post("/world-config", { action: "bind", connector: "qqbot", personaId }, { requestId: randomUUID() });
+
+  expect(await (await save(id)).json()).toMatchObject({
+    saved: true, applied: false, boundPersona: id, message: expect.stringContaining("尚未确认生效"),
+  });
+  expect((await read(sessionId, true)).summary).toContain("已保存默认伙伴设置");
+
+  mounted.set("qqbot", { binding: true, setup: true });
+  expect(await (await save(id)).json()).toMatchObject({ saved: true, applied: true });
+  expect(await (await save("")).json()).toMatchObject({
+    saved: true, applied: true, message: expect.not.stringContaining("仅接收不回复"),
+  });
+
+  // Another writer changes a saved default while the live adapter is being checked.
+  const count = (await read()).count;
+  inspect.mockImplementationOnce(() => {
+    updateEmaWorldConfig(resolveEmaConfig({ dataRoot }).configPath, w => { w.bindings = { qqbot: "other" }; });
+    return status();
+  });
+  expect((await save(id)).status).toBe(409);
+  expect((await read()).count).toBe(count);
+});
+
 it("pins one target, rejects stale writes, and restores only the confirmed result after reopening", async () => {
   const { post, read } = studio();
   const pin = { action: "pin", userId, ...proposal };
@@ -140,6 +173,30 @@ it("keeps manual edits without Teacher, excludes private values and acknowledges
   expect(JSON.stringify(all)).not.toContain("fixture-private");
   expect((await post(log, { action: "ack", userId, through: first.through })).status).toBe(200);
   expect(await studio().read("")).toMatchObject({ count: 1, through: all.through });
+});
+
+it("excerpts the last incoming text with its visible source, never an invented owner or empty note", async () => {
+  const { post, read } = studio();
+  const excerpt = () => post("/persona/memory", { id, action: "consolidate" }, { requestId: randomUUID() });
+  expect((await excerpt()).status).toBe(409);
+  expect((await read()).count).toBe(0);
+
+  const { personasDir } = resolveEmaConfig({ dataRoot });
+  const chat = getPersonaChatState(id, personasDir), at = chat.updatedAt;
+  const incoming = { role: "user" as const, speaker: "player", at };
+  const text = "晴".repeat(59) + "👩🏽‍🚀";
+  chatStore(join(personasDir, id)).reset({ ...chat, resetId: randomUUID(), messages: [
+    { ...incoming, id: "local", world: "webui", channel: "webui:chat", text: "之前的私聊" },
+    { ...incoming, id: "qq", world: "qqbot", channel: "qqbot:group:hidden", senderId: "obs:123", senderName: "520", text: text + "尾" },
+    { id: "reply", role: "companion", speaker: id, text: "伙伴的回复", at },
+    { ...incoming, id: "blank", text: " " },
+  ] });
+  const saved = await excerpt();
+  expect(saved.status).toBe(200);
+  expect(await saved.json()).toMatchObject({ persona: { memories: [{ title: "来信摘录 · QQ 群聊 · 520", content: text, summary: text }] } });
+  const log = await read(sessionId, true);
+  expect(log.count).toBe(1);
+  expect(JSON.stringify(log)).not.toMatch(/晴|· 520|obs:123|hidden/);
 });
 
 it("does not publish an in-flight operation or apply the same request twice", async () => {

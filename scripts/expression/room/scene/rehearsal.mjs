@@ -6,8 +6,9 @@ import { plantLabel } from "./plant-state.mjs";
 import { nightLabel } from "./night-model.mjs";
 import { requestMemo } from "./objects.mjs";
 import { pillowView } from "./sofa-activities.mjs";
-import { initial, perform } from "./entry.mjs";
-import { roomRate, setRoomRate } from "./rhythm.mjs";
+import { initial } from "./mode.ts";
+import { roomRate, setRoomRate } from "./room-clock.ts";
+export { takeOver } from "./room-clock.ts";
 
 const who = ["我", "Astra "];
 const beat = (label, commands, ready, linger = 0) => ({
@@ -43,7 +44,6 @@ const turn = (j) =>
 // Isolated #debug fixture: start on the last spoonful, not another minute
 // of cooking. From this frame onward use normal bite, hand and wash events.
 function lastBite(s, h, j) {
-  perform(s, "meal:cook:" + h);
   const v = s.meal;
   if (!v || v.phase !== "seat") return false;
   const slot = s.places.roles[j].slot ?? j;
@@ -321,7 +321,7 @@ const scripts = {
       ),
       beat(
         "吃完最后一口，碗放回餐托",
-        (s) => lastBite(s, h, j),
+        ["meal:cook:" + h, (s) => lastBite(s, h, j)],
         (s) => s.meal?.phase === "done" && s.meal.bowls.every((b) => b.dirty && b.at === "tray"),
         0.8,
       ),
@@ -473,13 +473,7 @@ export function exitRehearsal(s) {
   replace(s, s.rehearsal.home);
   return true;
 }
-export function takeOver(s) {
-  const t = s.rehearsal;
-  if (!t || t.advancing || t.status !== "running") return;
-  t.status = "manual";
-  setRoomRate(s, 1);
-}
-export function tickRehearsal(s) {
+export function tickRehearsal(s, perform) {
   const t = s.rehearsal;
   if (t.status !== "running") return;
   const seq = steps(t),

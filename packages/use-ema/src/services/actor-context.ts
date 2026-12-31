@@ -7,12 +7,12 @@ import {
   type ActorAudience, type ActorEvent, type EmaGlobalConfig,
 } from "@prism-shadow/EverMemoryArchive";
 import { assertSafeId, type UseEmaRuntimeOptions, type WorkbenchHost } from "../shared.js";
-import { ensureRegisteredPenguinAgent, actorArchive, type PersonaChatSession } from "./chat-session.js";
+import { actorArchive, type PersonaChatSession } from "./chat-session.js";
 import { actorModelPreference, listAvailableChatModels, projectChatModel, resolvePenguinServerConnection } from "./model-catalog.js";
 import { refreshDialoguePrefix } from "./persona-sync.js";
 import { publishedInstance, readActorProfile } from "./persona-store.js";
 import { withOrigin, currentOrigin } from "./origin-store.js";
-import { actorMcpConfig } from "./actor-mcp-config.js";
+import { existingActorConfig } from "./actor-mcp-config.js";
 import { archiveFor, memoryIdentity, openMemory, unmountedMemory, type Connection, type Memory } from "./session-memory.js";
 import type { Actors } from "./actor-host.js";
 
@@ -86,8 +86,7 @@ export type ActorContext = Awaited<ReturnType<typeof resolveActorContext>>;
 export async function resolveActorContext(
   personaId: string,
   personasDir: string,
-  // The resident clock never provisions an agent on a tick.
-  options: ActorOptions & { registered?: boolean } = {},
+  options: ActorOptions = {},
   workbench?: WorkbenchHost,
 ) {
   const safeId = assertSafeId(personaId, "persona id");
@@ -96,12 +95,8 @@ export async function resolveActorContext(
   const chat = actorArchive(safeId, personasDir, profile.charName);
   const host = workbench?.createSession && workbench.run && workbench.sessionResult
     ? workbench as SessionHost : undefined;
-  const { globalCfg: config, runtime, registered } = options;
+  const { globalCfg: config, runtime } = options;
   const projectId = options.projectId || DEFAULT_PENGUIN_PROJECT_ID;
-  const attach = actorMcpConfig(runtime, config, directory, projectId, chat.agentId);
-  if (!host && !registered) {
-    await ensureRegisteredPenguinAgent(safeId, profile.charName, personasDir, config, runtime, projectId);
-  }
 
   const preferred = actorModelPreference(config, safeId, options);
   const { thinkingLevel } = preferred;
@@ -126,13 +121,13 @@ export async function resolveActorContext(
     ? path.join(runtime.dataRoot, "projects", projectId)
     : host ? "" : loadEmaGlobalConfig().appDataDir);
   const agentsMdPath = appData && path.join(appData, "agents", chat.agentId, "agent_state", "AGENTS.md");
-  // A resident or Workbench can be the first entry after an upgrade.
-  if ((host || registered) && config && fs.existsSync(agentsMdPath)) {
-    refreshDialoguePrefix(config, safeId, chat.agentId, directory, agentsMdPath, profile.charName);
+  const instance = publishedInstance(personasDir, safeId);
+  const existing = existingActorConfig(runtime, config, directory, projectId, chat.agentId, instance);
+  if (config && existing?.prefix) {
+    refreshDialoguePrefix(config, safeId, chat.agentId, directory, existing.prefix, profile.charName);
   }
   const origin = currentOrigin(directory);
-  const instance = publishedInstance(personasDir, safeId);
-  const mcpUrl = attach?.(instance);
+  const mcpUrl = existing?.mcpUrl;
   const memory = runtime?.actors?.memory?.(safeId) ?? unmountedMemory;
   const connection = !host && runtime?.dataRoot && config && projectId===DEFAULT_PENGUIN_PROJECT_ID
     ? {dataRoot:runtime.dataRoot,config,provider,modelId} : undefined;

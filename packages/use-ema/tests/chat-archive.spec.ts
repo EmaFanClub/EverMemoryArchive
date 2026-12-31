@@ -35,6 +35,53 @@ function fixture(host?:WorkbenchHost){
   return {id,dir,get,post,personasDir,store:chatStore(dir),file:join(dir,"chat-session.json"), read:()=>getPersonaChatState(id,personasDir)};
 }
 describe("archive safety",()=>{
+  it("cancels queued work without overtaking the owner or blocking a namesake in another archive", async () => {
+    const { id, personasDir } = fixture(), other = fixture();
+    const entered = Promise.withResolvers<void>(), gate = Promise.withResolvers<void>();
+    const active = new AbortController(), queued = new AbortController();
+    const calls: string[] = [];
+    const first = enqueueCompanionTurn(id, async () => {
+      entered.resolve();
+      await gate.promise;
+      calls.push("finished");
+    }, personasDir, active.signal).then(() => calls.push("returned"), () => calls.push("abandoned"));
+    await entered.promise;
+    const second = enqueueCompanionTurn(id, async () => calls.push("started"), personasDir, queued.signal)
+      .catch(reason => calls.push(reason.message));
+    queued.abort(Error("paused"));
+    active.abort();
+    const third = enqueueCompanionTurn(id, async () => calls.push("next"), personasDir);
+    const independent = enqueueCompanionTurn(other.id, async () => "ready", other.personasDir);
+    try {
+      expect(await Promise.race([independent, new Promise(resolve => setImmediate(resolve))])).toBe("ready");
+      expect(calls).toEqual(["paused"]);
+    } finally {
+      gate.resolve();
+      await Promise.all([first, second, third, independent]);
+    }
+    expect(calls).toEqual(["paused", "finished", "returned", "next"]);
+  });
+
+  it("enqueueCompanionTurn propagates caller rejection without leaking an unhandled rejection on the tracked chain", async () => {
+    const { id, personasDir } = fixture();
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown) => {
+      unhandled.push(reason);
+    };
+    process.on("unhandledRejection", onUnhandled);
+    try {
+      await expect(
+        enqueueCompanionTurn(id, async () => {
+          throw new Error("HTTP 503: penguin-server is starting");
+        }, personasDir),
+      ).rejects.toThrow(/penguin-server is starting/);
+      await new Promise((r) => setTimeout(r, 25));
+      expect(unhandled).toHaveLength(0);
+    } finally {
+      process.off("unhandledRejection", onUnhandled);
+    }
+  });
+
   it("binds a device receipt to the original World, channel and chat generation",()=>{
     const f=fixture(), at=Date.now(), channel="web:chatroom:sample", route={world:"web",channel};
     const finish=prepareWorldDelivery(f.dir,route);
@@ -81,7 +128,7 @@ describe("archive safety",()=>{
     expect((await f.post({...web,message:"改词"})).status).toBe(409);
     expect(await (await f.post(request,"/receipt")).json()).toMatchObject({state:"done",recovered:false,say:""});
     expect(await (await f.post(request,"/receipt")).json()).toEqual({state:"done",recovered:true,say:"",turnId,version:1});
-    const rows=f.read().messages.filter(m=>m.id!=="msg_greeting_1");
+    const rows=f.read().messages;
     expect(rows.map(m=>[m.world,m.channel])).toEqual([
       ["webui","webui:chat"],["webui","webui:chat"],["hd0","hd0:room"],["hd0","hd0:room"],
     ]);
@@ -91,7 +138,7 @@ describe("archive safety",()=>{
     expect(calls).toBe(4);
     await f.post({reset:true});
     expect((await f.post(web)).status).toBe(409);
-    expect(f.read().messages).toHaveLength(1);
+    expect(f.read().messages).toHaveLength(0);
     expect(calls).toBe(4);
   });
   it("does not queue a concurrent WebUI retry, even if the first request later fails",async()=>{
@@ -112,7 +159,7 @@ describe("archive safety",()=>{
     expect((await initial).ok).toBe(false);
     expect(await (await f.post(request)).json()).toMatchObject({state:"failed"});
     expect(calls).toBe(1);
-    expect(f.read().messages).toHaveLength(1);
+    expect(f.read().messages).toHaveLength(0);
   });
   it("never interprets an invalid WebUI key or a supplied Room as an unnumbered send",async()=>{
     const f=fixture(), message="hello", projectId="default_project";
@@ -157,24 +204,24 @@ describe("archive safety",()=>{
     expect(splitActorText("<Action>嗯</Action><OS>quote</OS>").latentOS).toBe("");
     expect(publicSpeech("<!DOCTYPE x><OS>private</OS>")).toBe("");
   });
-  it("reads the greeting without creating a store; concurrent changes use the latest chat",async()=>{
+  it("reads the empty conversation without creating a store; concurrent changes use the latest chat",async()=>{
     const f=fixture();
     writeFileSync(join(f.dir, "training-sessions.json"), "{invalid gallery");
     expect((await f.get()).status).toBe(200);
     const first=f.read(), competing=f.read();
-    expect(first.messages[0].id).toBe("msg_greeting_1");
+    expect(first.messages).toEqual([]);
     expect(existsSync(f.file)).toBe(false);
     expect(existsSync(f.store.file)).toBe(false);
     f.store.update(first,latest=>{latest.title="new";return true;});
     f.store.update(competing,latest=>{
       expect(latest.title).toBe("new");
-      latest.messages.push({...first.messages[0],id:"msg_c_more",text:"later"});
+      latest.messages.push({id:"msg_c_more",role:"companion",speaker:f.id,text:"later",at:first.updatedAt});
       return true;
     });
     expect(f.read().title).toBe("new");
-    expect(f.read().messages.map(m=>m.id)).toEqual(["msg_greeting_1","msg_c_more"]);
+    expect(f.read().messages.map(m=>m.id)).toEqual(["msg_c_more"]);
     expect(readdirSync(f.dir).some(n=>n.endsWith(".tmp"))).toBe(false);
-    expect(resetPersonaChatState(f.id,f.personasDir).messages).toHaveLength(1);
+    expect(resetPersonaChatState(f.id,f.personasDir).messages).toHaveLength(0);
   });
   it.each(['{"messages":["secret"', '{"personaId":"sample","messages":"secret"}',
            '{"personaId":"other","messages":[]}', '{"personaId":"sample","messages":[null]}'])(
@@ -198,7 +245,7 @@ describe("archive safety",()=>{
     });
     for (let i=0;i<2;i++) {
       expect((await f.post({message:"before reset"})).status).toBe(409);
-      expect(f.read().messages).toHaveLength(1);
+      expect(f.read().messages).toHaveLength(0);
       expect(f.read().actorSession).toBeUndefined();
     }
   });
@@ -217,7 +264,7 @@ describe("archive safety",()=>{
     await reset;
     expect(await (await pending).json()).toMatchObject({state:"failed"});
     expect(run).not.toHaveBeenCalled();
-    expect(f.read().messages).toHaveLength(1);
+    expect(f.read().messages).toHaveLength(0);
   });
   it("rolls back a silent pair and its cursor if the receipt cannot commit",async()=>{
     let calls=0, armed=false;
@@ -238,7 +285,7 @@ describe("archive safety",()=>{
     expect(armed).toBe(true);
     expect(calls).toBe(1);
     expect(f.read().actorSession).toBeUndefined();
-    expect(f.read().messages.map(m=>m.id)).toEqual(["msg_greeting_1"]);
+    expect(f.read().messages).toEqual([]);
     expect(f.store.receipt(turnKey("webui:default_project",request.turnId))?.phase).toBe("failed");
   });
   it("does not treat unavailable storage as first use",async()=>{
@@ -293,7 +340,7 @@ it("keeps a lost send separate from a new draft, a new Actor and a reset",async(
     select("sample");input.value="draft";
     expect(renderReceipt.mock.calls).toEqual([[],[]]);
     outcome="recovered";
-    retry!.onclick!.call(retry!, {} as MouseEvent);
+    retry!.onclick!.call(retry!, {} as PointerEvent);
     await vi.waitFor(()=>expect(state.chatSending).toBe(false));
     expect(sent[1]).toEqual(sent[0]);
     expect(input.value).toBe("draft");
@@ -468,7 +515,7 @@ it("follows the current project's model without making chat depend on a price",a
   const catalog=vi.fn(async()=>Response.json({models:[{provider:"custom",modelId:"catalog"}]}));
   vi.stubGlobal("fetch",catalog);
   try {
-    const chat=(projectId:string)=>resolveActorContext(id,personasDir,{runtime,globalCfg,projectId,registered:true});
+    const chat=(projectId:string)=>resolveActorContext(id,personasDir,{runtime,globalCfg,projectId});
     for(const projectId of ["default_project","another_project"]){
       const file=projectConfigPath(runtime.dataRoot,projectId);
       const model={provider:"custom",model_id:projectId+"-default"};
@@ -483,14 +530,14 @@ it("follows the current project's model without making chat depend on a price",a
 });
 
 describe("Studio chat refresh",()=>{
-  it("keeps a stable greeting without creating an archive; detects a replacement legacy log",async()=>{
+  it("keeps a stable empty conversation without creating an archive; detects a replacement legacy log",async()=>{
     const f=fixture(), first=await f.get(), tag=first.headers.get("etag")!;
     expect(first.status).toBe(200);
     expect(tag).toMatch(/^W\/"[a-f0-9]{64}"$/);
     expect((await f.get(tag)).status).toBe(304);
     expect(existsSync(f.store.file)).toBe(false);
     const log=f.read();
-    log.messages[0].text="before";
+    log.messages.push({id:"legacy",role:"companion",speaker:f.id,text:"before",at:log.updatedAt});
     writeFileSync(f.file,JSON.stringify(log));
     const legacy=await f.get(tag), previous=legacy.headers.get("etag")!;
     expect(legacy.status).toBe(200);
@@ -515,15 +562,19 @@ describe("Studio chat refresh",()=>{
     } finally {sql.mockRestore();}
     post(true,at,"b","second");
     const changed=await f.get(tag), latest=changed.headers.get("etag")!;
-    expect(await changed.json()).toMatchObject({chat:{messages:[{text:"first"},{text:"second"}]}});
-    f.store.reset({...f.read(),resetId:randomUUID()});
+    expect(await changed.json()).toMatchObject({chat:{messages:[
+      {text:"first"},{text:"second",destination:"QQ 群聊"},
+    ]}});
+    const log=f.read();
+    expect(log.messages[1]).not.toHaveProperty("destination");
+    f.store.reset({...log,resetId:randomUUID()});
     const reset=await f.get(latest);
     expect(reset.status).toBe(200);
     f.store.claim(actorDigest("key"),actorDigest("fp"));
     expect((await f.get(reset.headers.get("etag")!)).status).toBe(304);
   });
 
-  it("labels outside speakers on read, send and retry, never in the saved log",async()=>{
+  it("labels outside speakers and destinations on read, send and retry, never in the saved log",async()=>{
     const f=fixture({
       async createSession(){return {sessionId:"local"};},
       async run(sessionId){return {sessionId,queued:true};},
@@ -531,12 +582,21 @@ describe("Studio chat refresh",()=>{
     });
     const log=f.read();
     const visitor={role:"user" as const,speaker:"player",text:"test",at:log.updatedAt};
+    const own={role:"companion" as const,speaker:f.id,text:"reply",at:log.updatedAt};
     log.messages=[
       {...visitor,id:"1",world:"qqbot",channel:"qqbot:group:x",senderId:"123",senderName:"小北"},
       {...visitor,id:"2",world:"qqbot",channel:"qqbot:c2c:y",senderId:"obs:456",senderName:"456"},
       {...visitor,id:"3",world:"qqbot",senderName:"obs:123456"},
+      {...visitor,id:"nickname",world:"qqbot",senderId:"123",senderName:" 520 "},
+      {...visitor,id:"name-only",world:"web",senderName:"007"},
+      {...visitor,id:"id-only",world:"qqbot",senderId:"789",senderName:"789"},
       {...visitor,id:"4",world:"hd0",channel:"hd0:room",senderId:"player"},
       {...visitor,id:"5",world:"studio",channel:"studio:chat",senderId:"player"},
+      {...own,id:"old"},
+      {...own,id:"mixed",world:"studio",channel:"studio:chat"},
+      {...own,id:"room",world:"hd0",channel:"hd0:room"},
+      {...own,id:"direct",world:"qqbot",channel:"qqbot:c2c:hidden"},
+      {...own,id:"web",world:"web",channel:"web:chatroom:hidden"},
     ];
     writeFileSync(f.file,JSON.stringify(log));
     const request={message:"你好",turnId:randomUUID(),projectId:"default_project"};
@@ -546,8 +606,14 @@ describe("Studio chat refresh",()=>{
       expect(chat.messages[0].byline).toEqual({name:"小北",source:"QQ 群聊"});
       expect(chat.messages[1].byline).toEqual({name:expect.stringMatching(/^访客·[a-f0-9]{8}$/),source:"QQ 私聊"});
       expect(chat.messages[2].byline).toEqual({name:"对方",source:"QQ"});
-      for(const line of chat.messages.slice(3))expect(line).not.toHaveProperty("byline");
+      expect(chat.messages[3].byline.name).toBe("520");
+      expect(chat.messages[4].byline.name).toBe("007");
+      expect(chat.messages[5].byline.name).toMatch(/^访客·[a-f0-9]{8}$/);
+      for(const line of chat.messages.slice(6))expect(line).not.toHaveProperty("byline");
+      expect(chat.messages.filter((m:{destination?:string})=>m.destination)).toMatchObject([
+        {id:"direct",destination:"QQ 私聊"},{id:"web",destination:"网页"},
+      ]);
     }
-    expect(f.read().messages.slice(0,5)).toEqual(log.messages);
+    expect(f.read().messages.slice(0,log.messages.length)).toEqual(log.messages);
   });
 });

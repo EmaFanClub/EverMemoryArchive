@@ -26,8 +26,19 @@ test("Watching is not visiting. Returning announces the activity but not a draft
     assert.equal(r.calls.length,1);
     page.leave();
     page.update();
+    // A refused admission spends the invitation, not the facts of this visit.
+    assert.ok((await r.use(3,"brew")).ok);
+    const cap=l.energy.cap;
+    l.energy.cap=0;
+    await r.tick(4);
+    assert.equal(r.rows()[0].status,"budget");
+    l.energy.cap=cap;
+    page.update();
+    assert.equal(l.nextObservation(r.at(5)).at,l.next);
+    l.next=r.at(6);
     await r.turn(6);
     assert.deepEqual(r.calls.map(x=>x.event),["arrival","arrival"]);
+    assert.equal(r.calls[1].nearbyChanges[0].object,"tea");
     assert.equal(r.calls[1].visitor.activity,"read");
     assert.doesNotMatch(JSON.stringify([r.calls[1].visitor,r.rows(),l.lease.read()]),/do not send/);
     assert.equal(r.calls[1].visitor.page,undefined);

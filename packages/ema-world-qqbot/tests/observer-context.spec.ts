@@ -444,8 +444,43 @@ describe("paired official / relay delivery", () => {
     await official("open");
     await advance(10_000);
     hooks.length = batches.length = delivered.length = 0;
-    return { hooks, batches, delivered, official, relay, advance, world, store, disp };
+    return { hooks, batches, delivered, official, relay, advance, world, store, disp, router: ctx.router };
   }
+
+  it.each(["official", "relay"])("only a new %s input on the target channel interrupts a direct burst", async source => {
+    const { official, relay, advance, world, store, disp, router } = await fixture();
+    try {
+      relay("already delivered");
+      await advance(900);
+      const burst = (messages: string[]) => router.read("/world/qqbot/actions/message.post", {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ channelId: "qqbot:group:ROOM", messages, delayMs: 0 }),
+      });
+      let overlapping: unknown;
+      const send = vi.spyOn(world, "replyToChannel").mockImplementation(async (_, text) => {
+        if (text === "one") {
+          await official("different conversation", "PERSON", "SIDE");
+          await official("already delivered"); // paired copy, not a fresh interruption
+          relay("own echo", 801);
+          relay("[CQ:at,qq=802] context only");
+        } else if (text === "two") {
+          overlapping = await burst(["other first", "other last"]);
+        } else if (text === "other first") {
+          if (source === "official") await official("wait");
+          else { relay("wait"); await advance(900); }
+        }
+        return { mode: "passive", result: { id: text, raw: {} }, logPersisted: true };
+      });
+      const result = await burst(["one", "two", "three"]);
+      expect(result).toMatchObject({
+        interruptedByInbound: true, messageIds: ["one", "two"], remainingMessages: ["three"],
+      });
+      expect(overlapping).toMatchObject({
+        interruptedByInbound: true, messageIds: ["other first"], remainingMessages: ["other last"],
+      });
+      expect(send).toHaveBeenCalledTimes(3);
+    } finally { disp.dispose(); store.close(); vi.useRealTimers(); }
+  });
 
   it("uses the live QQ binding for new observations without rerouting held input", async () => {
     const { delivered, official, relay, advance, world, store, disp } = await fixture();

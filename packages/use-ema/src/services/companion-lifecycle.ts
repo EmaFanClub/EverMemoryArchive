@@ -1,6 +1,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import {
+  DEFAULT_PENGUIN_PROJECT_ID,
   inspectMicroDream,
   validateQuietPolicyConfig,
   EmaMicroDreamCoordinator,
@@ -107,8 +108,6 @@ export function createCompanionMicroDreamCoordinator(options: DreamOptions &
   const { charName, protagonistName } = readActorProfile(personaDir);
   const personaTomlPath = path.join(personaDir, "persona.toml");
   const archive = coldArchive(personaDir);
-  const projectId = options.projectId || "default_project";
-  const { baseUrl, token } = resolvePenguinServerConnection(options.runtime?.dataRoot);
 
   const trainedPersonality = loadTrainedCheckpointPersonality(personaDir);
   const state = loadOrCreateCognitiveState({
@@ -125,7 +124,10 @@ export function createCompanionMicroDreamCoordinator(options: DreamOptions &
     state.personality.goldenExemplars = [...trainedPersonality.goldenExemplars];
   }
 
-  const client = new PenguinServerLLMClient({ baseUrl, token, projectId });
+  const client = new PenguinServerLLMClient({
+    ...resolvePenguinServerConnection(options.runtime?.dataRoot),
+    projectId: options.projectId || DEFAULT_PENGUIN_PROJECT_ID,
+  });
   const store = chatStore(personaDir);
   const reset = store.head()?.resetId;
   const pinned = options.globalCfg.activities?.personas?.[safeId];
@@ -163,11 +165,7 @@ export function createCompanionMicroDreamCoordinator(options: DreamOptions &
     },
   );
 
-  return new EmaMicroDreamCoordinator({
-    engine,
-    state,
-    idleFlushMs: options.idleFlushMs ?? 10 * 60_000,
-  });
+  return new EmaMicroDreamCoordinator({ engine, state, idleFlushMs: options.idleFlushMs });
 }
 
 /** Archive contents only. Scheduling belongs to ActorHost. */

@@ -27,7 +27,7 @@ it("one pinned conversation, two source identities; natural speech needs no @",(
   const changed=structuredClone(target);
   changed.latestCfg.world.qqbot.observerUserMap.second="another";
   expect(priorityBasis(msg("a"),changed)).toBe("ordinary");
-  expect(priorityBasis(msg("a","other",route,{eventType:"GROUP_AT_MESSAGE_CREATE"}),changed)).toBe("direct");
+  expect(priorityBasis(msg("a","other",route,{audience:"mention"}),changed)).toBe("direct");
   expect(conversationCue([msg("a")],true)).toContain("双人对话");
   expect(conversationCue([msg("a")],false)).toBe("");
   expect(conversationCue([msg("a","obs:peer",route,{partyAudience:"member"})],true)).toBe("");

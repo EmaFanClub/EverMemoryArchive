@@ -19,7 +19,7 @@ type Direct = (bytes:number)=>boolean;
 type Trigger = "user_request" | "background_dream";
 type Evidence = ActorEvidence<PersonaChatSession>;
 type Job = {
-  id:string; directory:string; agentId:string; resetId?:string; session?:string; signal?:AbortSignal;
+  directory:string; agentId:string; resetId?:string; session?:string; signal?:AbortSignal;
   grant:()=>void; trigger:Trigger; state:"submitted"|"committed"|"failed"; selection?:Selection;
 } & (
   | {local:Forecast; positions:()=>number[]; plan?:never}
@@ -56,7 +56,7 @@ export class MemoryReaders {
     if (!job || this.flight || this.question) return;
     if (!idle && job.trigger==="user_request") {
       const life=this.cancel.signal;
-      this.waiting??=whenCompanionIdle(job.id).then(()=>{
+      this.waiting??=whenCompanionIdle(job.directory).then(()=>{
         if (life.aborted) return;
         this.waiting=undefined;
         this.drain(true);
@@ -259,7 +259,7 @@ function reader(readers:MemoryReaders, directory:string, request?:Request, actor
     const queue=(log:Evidence, hint:string|ReturnType<typeof memoryCue>, grant:()=>void, count=()=>visible)=>{
       const letter=typeof hint!=="string";
       const {agentId,resetId,actorSession}=log.chat;
-      const key={id,directory,agentId,resetId,session:owner(actorSession),grant,signal,
+      const key={directory,agentId,resetId,session:owner(actorSession),grant,signal,
         state:letter ? "committed" as const : "submitted" as const};
       let job:Job;
       if (request) {

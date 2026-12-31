@@ -1,20 +1,9 @@
 import { initial, perform, step, description, placeRequest } from "../scene/entry.mjs";
-import {
-  deckAt,
-  hdHeight,
-  hdZone,
-  grid,
-  clear,
-  boxes,
-  obstruction,
-  distance,
-  pickNode,
-} from "../scene/floor.mjs";
+import { deckAt, hdZone, clear, obstruction, distance } from "../scene/floor.mjs";
+import { ob } from "../scene/coordinates.mjs";
 import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 const c = JSON.parse(readFileSync(new URL("../client/tuning.json", import.meta.url))),
-  g = grid(0),
-  ob = g.obstacles,
   pt = (w) => [w.x, w.z],
   z = { x: 0, z: 0 },
   dt = 1 / 60;
@@ -51,7 +40,6 @@ const places = Object.keys(commands),
       .flat()
       .map((v) => Math.round(v * 1000))
       .join("/");
-assert.equal(g.groups.length, 1);
 const okCalls = {
   我去淋浴间: "myShower",
   你去浴室: "herBath",
@@ -63,7 +51,7 @@ const okCalls = {
   我们回玄关: "togetherEntry",
 };
 for (const [q, k] of Object.entries(okCalls)) assert.equal(placeRequest(q), k);
-console.log("HD0", g.groups[0].length, "connected cells, parsing", Object.keys(okCalls).length);
+console.log("HD0 parsing", Object.keys(okCalls).length);
 const stats = { count: 0, steps: 0, lifts: 0, fail: 0 },
   failed = [];
 const rows = [
@@ -169,3 +157,4 @@ for (const from of ["togetherSofa", "togetherDesk"]) {
 }
 console.log(JSON.stringify(stats), JSON.stringify(failed.slice(0, 9)));
 assert.equal(stats.fail, 0);
+assert(stats.lifts > 0, "routes must exercise changes of elevation");

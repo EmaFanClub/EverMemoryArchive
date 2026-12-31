@@ -5,25 +5,26 @@ import {
   DEFAULT_PENGUIN_PROJECT_ID,
   type EmaBudgetPolicyConfig,
   type EmaGlobalConfig,
+  type EmaTtsSynthesizer,
   type MicroDreamCoordinatorStatus,
 } from "@prism-shadow/EverMemoryArchive";
 import {
   resolveEmaConfig,
   SAFE_SEGMENT_RE,
   toAgentId,
-  worldBindingCandidates,
+  type UseEmaRuntimeOptions,
 } from "../shared.js";
-import type { UseEmaRoutesDeps } from "../routes.js";
 import type { PenguinSetupUsage } from "../index.js";
 import { teacherMeter } from "./teacher-budget.js";
 import { actorResult, setActivity, toneSetting } from "./companion-settings.js";
-import { handleWorldAndBudgetRoute } from "../routes/world-budget.js";
+import { bindWorld, inspectWorld, worldBindingCandidates } from "./world-binding.js";
 import type { ActorHost, ActorStatus } from "./actor-host.js";
-import { cardHeader, listPersonaIds, publishedInstance } from "./persona-store.js";
+import { cardHeader, listPersonaIds, personaExists, publishedInstance } from "./persona-store.js";
 import { getOrCreateBudgetLedgerForPersona } from "./budget-ledger.js";
 import { allowanceUsd, USD_TO_RMB } from "../currency.js";
 import { provisionPersona } from "./provision-persona.js";
 
+type TeacherRuntime = UseEmaRuntimeOptions & { getTtsSynthesizer?: () => EmaTtsSynthesizer | null };
 type TeacherHost = Pick<ActorHost, "create" | "status" | "setEnabled">;
 type ReadMemory = (id: string) => MicroDreamCoordinatorStatus | undefined;
 type Options = {
@@ -58,26 +59,15 @@ function authorizedActors(caller: CliCommandCaller, cfg: EmaGlobalConfig) {
 }
 
 // Never pass /world-config, plugin status, errors or creation responses through to a model.
-// Only the running World can confirm a mount, connection or active binding.
-async function inspect(cfg: EmaGlobalConfig, client: UseEmaRoutesDeps["worldClient"], id: string, actors: Set<string>) {
-  const world = client?.mounted.get(id);
-  if (!client || !world) return { id, mounted: false, next: "check_plugin" };
-  let facts;
-  try {
-    facts = await client.inspect(id);
-  } catch {
-    return { id, mounted: true, next: "check_adapter" };
-  }
+function describeWorld({ id, world, facts, saved, consistent }: Awaited<ReturnType<typeof inspectWorld>>, actors: Set<string>) {
+  if (!world) return { id, mounted: false, next: "check_plugin" };
+  if (facts === null) return { id, mounted: true, next: "check_adapter" };
   if (!facts) return { id, mounted: true, next: "manual_setup" };
   const connection = ["ready", "waiting", "disabled"].includes(facts.connection)
     ? facts.connection
     : "unknown";
   const binding = facts.defaultBinding;
-  const stored = worldBindingCandidates(cfg, id).filter(
-    (value): value is string => !!value?.trim(),
-  );
   const active = binding?.personaId || null;
-  const saved = stored[0] ?? null;
   const configured = facts.configured === true;
   const out = {
     id,
@@ -94,7 +84,7 @@ async function inspect(cfg: EmaGlobalConfig, client: UseEmaRoutesDeps["worldClie
   };
   if (
     binding &&
-    (stored.some((x) => x !== saved) || saved !== active || (saved && !actors.has(saved)))
+    (!consistent || saved !== active || (saved && !actors.has(saved)))
   ) {
     return { ...out, next: "review_binding" };
   }
@@ -122,7 +112,7 @@ function allowance(cfg: EmaGlobalConfig, id: string, patch: Partial<EmaBudgetPol
 }
 
 async function execute(
-  runtime: UseEmaRoutesDeps,
+  runtime: TeacherRuntime,
   caller: CliCommandCaller | undefined,
   verb: string,
   target: string | undefined,
@@ -209,7 +199,7 @@ async function execute(
     return setActivity(host, target, !pause);
   }
   const client = runtime.worldClient;
-  const read = (id: string) => inspect(cfg, client, id, actors);
+  const read = async (id: string) => describeWorld(await inspectWorld(cfg, client, id), actors);
   if (verb === "inspect") {
     if (target) return { ok: true, worlds: [await read(target)] };
     return {
@@ -231,36 +221,20 @@ async function execute(
   if ("active" in before && before.active === persona && before.next === "verify_delivery") {
     return { ok: true, stage: "unchanged", world: before };
   }
+  // Recheck the saved default after IPC, immediately before the synchronous config write.
   if (
     before.next !== "choose_persona" ||
-    !mount || runtime.worldClient?.mounted.get(target) !== mount ||
-    worldBindingCandidates(resolveEmaConfig(runtime), target).some(value => value?.trim())
+    runtime.worldClient?.mounted.get(target) !== mount ||
+    !personaExists(persona, cfg.personasDir) ||
+    worldBindingCandidates(resolveEmaConfig(runtime), target).length > 0
   )
     return { ok: false, stage: "binding_not_available", world: before };
-  // Recheck the saved default after IPC, immediately before the synchronous config write.
-  const result = await handleWorldAndBudgetRoute({
-    req: {
-      method: "POST",
-      path: "/world-config",
-      body: { action: "bind", connector: target, personaId: persona },
-    },
-    routePath: "/world-config",
-    personasDir: cfg.personasDir,
-    globalCfg: cfg,
-    runtime,
-  });
-  const after = await inspect(resolveEmaConfig(runtime), runtime.worldClient, target, actors);
-  const ok =
-    result?.status === 200 &&
-    "active" in after &&
-    after.active === persona &&
-    after.saved === persona &&
-    after.next === "verify_delivery";
-  return { ok, stage: ok ? "bound" : "binding_unverified", world: after };
+  const { after, applied: ok } = await bindWorld(cfg.configPath, client, target, persona);
+  return { ok, stage: ok ? "bound" : "binding_unverified", world: describeWorld(after, actors) };
 }
 
 export function teacherCommand(
-  runtime: UseEmaRoutesDeps,
+  runtime: TeacherRuntime,
   host?: TeacherHost,
   usage?: PenguinSetupUsage,
   readMemory?: ReadMemory,

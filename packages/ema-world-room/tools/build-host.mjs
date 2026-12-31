@@ -32,7 +32,7 @@ export async function buildHost(target) {
   });
   for (const name of Object.keys(metafile.inputs)) {
     if (name==="packages/use-ema/src/fork-ipc.ts" || name===room+"rig/style.json" || name===room+"client/tuning.json") { include(name); continue; }
-    if (!/^(?:scripts\/expression\/room\/|packages\/(?:ema\/src\/|ema-world-room\/workbenches\/room\/ui\/))[\w/.-]+\.(?:m?js|ts|css)$/.test(name))
+    if (!/^(?:scripts\/expression\/room\/|packages\/ema\/src\/)[\w/.-]+\.(?:m?js|ts|css)$/.test(name))
       throw Error("Unapproved host input: " + name);
     include(name);
   }

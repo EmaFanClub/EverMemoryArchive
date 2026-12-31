@@ -21,7 +21,7 @@ import { archiveFor, unmountedMemory } from "./session-memory.js";
 import { listPersonaIds, personaExists } from "./persona-store.js";
 import { claimedWorld } from "./world-dispatch.js";
 import { enqueueCompanionTurn } from "./chat-session.js";
-import { worldBindingCandidates } from "../shared.js";
+import { worldBindingCandidates } from "./world-binding.js";
 import type {
   EmaWorldCompanionDispatchRequest,
   EmaWorldCompanionDispatchResult,
@@ -70,7 +70,7 @@ export function createCompanionRuntime(deps: CompanionRuntimeDeps) {
 
   const microDreamCoordinators = new Map<string, EmaMicroDreamCoordinator>();
   const deliveryStores = new Map<string, EmaActivityStore>();
-  const personalMemoStores = new Map<string, { dbPath: string; store: EmaPersonalMemoStore }>();
+  const personalMemoStores = new Map<string, EmaPersonalMemoStore>();
 
   const loadLatestConfig = (): EmaGlobalConfig => {
     try {
@@ -87,19 +87,17 @@ export function createCompanionRuntime(deps: CompanionRuntimeDeps) {
     signal.throwIfAborted();
     const resolvedDbPath = path.resolve(latestCfg.personasDir, personaId, "personal-memo.sqlite");
     const existing = personalMemoStores.get(personaId);
+    if (existing?.dbPath === resolvedDbPath) return existing;
     if (existing) {
-      if (existing.dbPath === resolvedDbPath) {
-        return existing.store;
-      }
       try {
-        existing.store.dispose();
+        existing.dispose();
       } catch {
         // Ignore close error on personasDir change
       }
       personalMemoStores.delete(personaId);
     }
     const store = new EmaPersonalMemoStore(resolvedDbPath);
-    personalMemoStores.set(personaId, { dbPath: resolvedDbPath, store });
+    personalMemoStores.set(personaId, store);
     return store;
   };
 
@@ -160,9 +158,7 @@ export function createCompanionRuntime(deps: CompanionRuntimeDeps) {
     // QQ names the recipient it observed. This constrains delivery, never overrides a changed binding.
     const qq = worldId === "qqbot";
     const override = qq ? qqChannelPersona(latestCfg.world.qqbot?.personaByOpenId, channelId) : preferredPersonaId;
-    const candidates = [override, ...worldBindingCandidates(latestCfg, worldId)];
-    for (const id of candidates) {
-      if (typeof id !== "string" || !id.trim()) continue;
+    for (const id of worldBindingCandidates(latestCfg, worldId, override)) {
       const personaId = qq ? id.trim() : id;
       if (qq && preferredPersonaId?.trim() && preferredPersonaId.trim() !== personaId) return null;
       if (validIds.includes(personaId)) return { personaId, latestCfg };
@@ -370,13 +366,6 @@ export function createCompanionRuntime(deps: CompanionRuntimeDeps) {
     void inputBatcher.flush().catch(() => {});
   };
 
-  function drain<T>(workers: Map<string, T>, close: (worker: T) => void) {
-    for (const worker of workers.values()) {
-      try { close(worker); } catch { /* still release the other actors */ }
-    }
-    workers.clear();
-  }
-
   const dispose = async () => {
     lifetime.abort();
     deferManager.dispose();
@@ -390,9 +379,12 @@ export function createCompanionRuntime(deps: CompanionRuntimeDeps) {
     } finally {
       clearTimeout(timer);
       inputBatcher.dispose();
-      drain(microDreamCoordinators, worker => worker.dispose());
-      drain(deliveryStores, store => store.dispose());
-      drain(personalMemoStores, entry => entry.store.dispose());
+      for (const pool of [microDreamCoordinators, deliveryStores, personalMemoStores]) {
+        for (const worker of pool.values()) {
+          try { worker.dispose(); } catch { /* still release the other actors */ }
+        }
+        pool.clear();
+      }
     }
   };
 

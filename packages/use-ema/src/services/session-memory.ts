@@ -54,7 +54,7 @@ export type OpenTurn = Slice & Reading & {
 // functions can consume the private archive or reuse its session identity.
 const local={encounter};
 type Archive=typeof local & {createCoordinator?:typeof createCompanionMicroDreamCoordinator};
-const standard:Archive={...local,createCoordinator:options=>createCompanionMicroDreamCoordinator(options)};
+const standard:Archive={...local,createCoordinator:createCompanionMicroDreamCoordinator};
 const engines=new WeakMap<Memory["open"],{id:string;archive?:Archive}>();
 function builtin(memory:Memory, archive?:Archive) {
   engines.set(memory.open,{id:memory.id,archive});

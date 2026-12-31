@@ -39,22 +39,20 @@ function setup() {
   history.witnessed({at:now/1000-30, action:"read_with", status:"completed"});
   const snapshot = vi.fn((b:ActorBinding, at:number) => ({
     recorded:readEpisodes(state,b,at),
-    body:{v:1, actor, space, source, at, current:{place:"sofa", activity:"resting"},
-      events:[{at:now-30000, kind:"together", text:"一起读书"}]},
+    body:{v:1, actor, space, source, at, current:{place:"sofa", activity:"resting"}},
   }));
   const studio = (at=now) => assembleActorTurn(dir, project, "message", at, {root, snapshot});
   const clock = () => assembleActorTurn(dir, project, "clock", now, {root, snapshot});
-  return {studio, clock, grant, history, source, snapshot, binding};
+  return {studio, clock, grant, history, snapshot, binding};
 }
 
 it("Studio prepends only granted receipts without replacing recent dialogue, scene or current input", () => {
-  const {studio, source} = setup();
+  const {studio} = setup();
   const turn = studio()!;
-  expect(turn.included).toEqual(["dialogue", "together", "continuous"]);
+  expect(turn.included).toEqual(["dialogue", "continuous"]);
   expect(turn.memoryStats).toMatchObject({count:2, omitted:0, truncated:false});
   expect(turn.context).toMatch(/!join_listening[\s\S]*\+共join_reading/);
   expect(turn.context).not.toMatch(/room:|[a-f0-9]{64}|private-sentinel/);
-  expect(turn.context).not.toContain(source);
   const base = turn.refit(Buffer.byteLength(turn.recentContext!))!;
   expect(turn.context.endsWith("\n"+base.context)).toBe(true);
   expect(base.context).toContain("上一轮问题");
@@ -73,12 +71,11 @@ it("fits the same receipts for observations and messages, without rereading betw
   const chat = studio()!;
   expect(full.context).toBe(chat.context);
   expect(full.episodeKey).toBe(chat.episodeKey);
-  expect(full.included).toEqual(["dialogue", "together", "continuous"]);
+  expect(full.included).toEqual(chat.included);
   const bytes = Buffer.byteLength(full.context), base = Buffer.byteLength(full.recentContext!);
   expect(bytes - base).toBe(full.memoryStats!.bytes+1);
   expect(full.refit(bytes-1)?.memoryStats?.count).toBe(1);
-  expect(full.refit(base)?.included).toEqual(["dialogue", "together"]);
-  expect(full.refit(base)?.context).toBe(full.recentContext);
+  expect(full.refit(base)).toMatchObject({included:["dialogue"], context:full.recentContext});
   expect(full.refit(bytes)?.context).toBe(full.context);
   expect(snapshot).toHaveBeenCalledTimes(2);
 });
@@ -105,8 +102,7 @@ it("refits one observation, checks revocation, and reads newer events only next 
   const {studio, history, grant} = setup();
   const current = studio(now-2000)!;
   history.witnessed({at:now/1000-1, action:"game_with", status:"completed"});
-  expect(current.refit(8200)?.context).toBe(current.context);
-  expect(current.refit(8200)?.memoryStats?.count).toBe(2);
+  expect(current.refit(8200)).toMatchObject({context:current.context, memoryStats:{count:2}});
   const next = studio()!;
   expect(next.memoryStats?.count).toBe(3);
   expect(next.context).toContain("+共join_game");

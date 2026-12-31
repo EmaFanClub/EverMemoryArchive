@@ -114,7 +114,6 @@ export function getWorldSummaryAndStatus(
     if (!configured) {
       return { active: false, statusText: "待配置", summary: "尚未配置 AppID 或 AppSecret" };
     }
-    const boundId = worldState.bindings?.qqbot || cfg.defaultPersona || "";
     const modeLabel = cfg.transport === "webhook" ? "Webhook" : "WebSocket";
     const envLabel = cfg.sandbox ? " · 沙箱" : "";
     // Render gateway health severity & phase FIRST so critical disconnect alerts are never hidden by lastError.
@@ -151,18 +150,11 @@ export function getWorldSummaryAndStatus(
       return {
         active: false,
         isError: true,
-        statusText: boundId ? "回复异常" : "未绑定",
+        statusText: "回复异常",
         summary: live.lastDispatchError,
       };
     }
     if (live?.gatewayState === "ready") {
-      if (!boundId) {
-        return {
-          active: false,
-          statusText: "未绑定",
-          summary: `AppID ${cfg.appId} 已连上腾讯网关`,
-        };
-      }
       const msgPart =
         typeof live.inboundCount === "number" && live.inboundCount > 0
           ? ` · 已收 ${live.inboundCount} / 已回 ${live.replyCount || 0}${live.lastInboundSummary ? `（最近：${live.lastInboundSummary}）` : ""}`
@@ -193,8 +185,8 @@ export function getWorldSummaryAndStatus(
       };
     }
     return {
-      active: Boolean(boundId),
-      statusText: boundId ? "已配置" : "未绑定",
+      active: false,
+      statusText: "已配置",
       summary: `AppID ${cfg.appId} · ${modeLabel}${envLabel}`,
     };
   }
@@ -454,20 +446,20 @@ export function renderWorldCatalog() {
   });
 }
 
-function boundPersona(key: string): string {
+function savedDefault(key: string): string {
   const id = worldState.bindings?.[key] || (key === "qqbot" ? worldState.connectors?.qqbot?.defaultPersona : "");
   return typeof id === "string" ? id : "";
 }
 
 function worldSummary(key: string) {
   const meta = WORLD_CATALOG.find(w => w.key === key);
-  const name = getPersonaDisplayName(boundPersona(key));
+  const name = getPersonaDisplayName(savedDefault(key));
   const { active, isError, statusText, summary } = getWorldSummaryAndStatus(key, worldState.connectors);
   return `
     <div class="world-item-head">
       <span class="world-item-title">${escapeHtml(meta?.name || key)}</span>
       <span class="status-badge ${isError ? "error" : active ? "active" : ""}">${escapeHtml(statusText)}</span>
-      <span class="meta-label" data-inspect-only ${inEditor() ? "hidden" : ""}>${name ? `绑定「${escapeHtml(name)}」` : "未绑定伙伴"}</span>
+      <span class="meta-label" data-inspect-only ${inEditor() ? "hidden" : ""}>${name ? `默认伙伴设置：${escapeHtml(name)}` : "未设置默认伙伴"}</span>
     </div>
     <div class="world-item-summary">${escapeHtml(summary || meta?.desc)}</div>`;
 }
@@ -521,7 +513,7 @@ export function renderInstalledWorldsList() {
       const meta = WORLD_CATALOG.find((w) => w.key === key) || { key, name: key, desc: "", hasTest: false };
       const isExpanded = worldState.expandedKey === key;
       const isSaving = worldState.savingKey === key;
-      const currentBound = boundPersona(key);
+      const currentDefault = savedDefault(key);
       const primaryBtnLabel = isSaving
         ? "连接中…"
         : key === "qqbot"
@@ -538,11 +530,11 @@ export function renderInstalledWorldsList() {
               ${
                 (worldState.personas || []).length > 0
                   ? `
-                <select class="world-bind-select" data-bind-world="${escapeHtml(key)}" aria-label="绑定伴侣">
-                  <option value="" ${!currentBound ? "selected" : ""}>未绑定伴侣</option>
+                <select class="world-bind-select" data-bind-world="${escapeHtml(key)}" aria-label="设置默认伙伴">
+                  <option value="" ${!currentDefault ? "selected" : ""}>不设默认伙伴</option>
                   ${(worldState.personas || [])
                     .map((p) => {
-                      return `<option value="${escapeHtml(p.id)}" ${currentBound === p.id ? "selected" : ""}>绑定：${escapeHtml(p.name)}</option>`;
+                      return `<option value="${escapeHtml(p.id)}" ${currentDefault === p.id ? "selected" : ""}>默认伙伴：${escapeHtml(p.name)}</option>`;
                     })
                     .join("")}
                 </select>
@@ -608,7 +600,7 @@ export function renderInstalledWorldsList() {
       if (!key || !sel.isConnected) return;
       const scope = editScope();
       if (scope?.anchor && sel.value && sel.value !== scope.persona) {
-        sel.value = boundPersona(key);
+        sel.value = savedDefault(key);
         return showError("要绑定其他伙伴，请在该伙伴的「世界连接」里手动操作。");
       }
       void changeWorld("bind", key, sel.value);
@@ -911,7 +903,7 @@ async function changeWorld(action: "bind" | "install" | "uninstall", connector: 
       delete worldState.draftByKey[connector];
       delete worldState.inlineErrorByKey[connector];
     }
-    const notice = { bind: "绑定已更新", install: "已安装外部世界", uninstall: "已移除外部世界" };
+    const notice = { bind: "请核对默认伙伴设置", install: "已安装外部世界", uninstall: "已移除外部世界" };
     showToast(data.message || notice[action]);
     await loadWorldConfig(action === "bind");
     if (owner === visit && action === "install" && connector === "bilibili") {

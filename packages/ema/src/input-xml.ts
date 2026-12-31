@@ -1,4 +1,5 @@
 import { XMLBuilder, XMLValidator } from "fast-xml-parser";
+import { worldSpeaker } from "./channel.js";
 import type { ContextTurn } from "./input-batcher.js";
 import type { EmaInput, EmaAttachment } from "./interfaces.js";
 
@@ -139,6 +140,8 @@ export function formatBatchToXml(
   }
 
   const primary = batch[0];
+  const displayName = ({ world, partId, sender }: EmaInput) =>
+    worldSpeaker(world, partId, sender.id, sender.name);
   // One batch is a room, not necessarily one speaker. Consecutive labels
   // are local to this input, including when two names happen to match.
   const attributed = batch.every(item => {
@@ -158,9 +161,7 @@ export function formatBatchToXml(
     };
     if (mixed) {
       msgNode["@_speaker"] = speakers[i];
-      const name = item.sender.name?.trim();
-      if (name && name !== item.sender.id && !/^(?:obs:)?[0-9]{5,}$/.test(name))
-        msgNode["@_by"] = sanitizeXmlSafeText(name, 40);
+      msgNode["@_by"] = sanitizeXmlSafeText(displayName(item), 40);
     }
     const replyTo = item.metadata?.partyAudience;
     if (item.metadata?.observerFollowUp === true && (replyTo === "companion" || replyTo === "unresolved"))
@@ -182,7 +183,7 @@ export function formatBatchToXml(
   const inputBody: Record<string, unknown> = {
     World: primary.world,
     Channel: primary.partId,
-    Name: mixed ? "多人" : primary.sender.name || primary.sender.id,
+    Name: mixed ? "多人" : displayName(primary),
     ...(groupContextNode ? { GroupContext: groupContextNode } : {}),
     Message: messages.length === 1 ? messages[0] : messages,
   };

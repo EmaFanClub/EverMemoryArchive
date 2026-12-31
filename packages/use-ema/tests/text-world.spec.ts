@@ -143,10 +143,15 @@ it("only an explicitly unmanaged Room can present its separate camera grant", as
       actions:["nod","break_activity"],awareness:{activity:"working",near:"near"}})!;
     const host={createSession:async()=>({sessionId:"local"}),run:async (sessionId:string)=>({sessionId,queued:false}),
       sessionResult:async()=>({status:"completed" as const,text:"",error:null})};
+    const viewChannel={turn:"one",channel:{},report:()=>{throw Error("no camera grant")}};
+    for(const scene of [{...room,activity:"groom" as const},{...room,doing:"wash"}]) {
+      expect(roomView(scene)).toBeDefined();
+      await sendPersonaChatMessage("demo","hi",host,globalCfg.personasDir,{runtime,globalCfg,room:scene,viewChannel});
+    }
+    expect(lens).not.toHaveBeenCalled();
     for(const state of ["offline","paused","starting","online","unmanaged"] as const) {
       const actors={...runtime.actors,status:()=>({state})};
-      await sendPersonaChatMessage("demo","hi",host,globalCfg.personasDir,{runtime:{...runtime,actors},globalCfg,
-        room,viewChannel:{turn:"one",channel:{},report:()=>{throw Error("no camera grant")}}});
+      await sendPersonaChatMessage("demo","hi",host,globalCfg.personasDir,{runtime:{...runtime,actors},globalCfg,room,viewChannel});
       expect(lens).toHaveBeenCalledTimes(state==="unmanaged"?1:0);
     }
     expect(await lens.mock.results[0]!.value).toBeUndefined();

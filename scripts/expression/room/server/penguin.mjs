@@ -3,6 +3,7 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { dirname,join } from "node:path";
+import { openPackage } from "../contracts/assets.mjs";
 
 const digest=data=>createHash("sha256").update(data).digest("hex");
 
@@ -11,7 +12,6 @@ export async function installedHome(file,identity,now=Date.now) {
   const raw=readFileSync(file,"utf8"), d=JSON.parse(raw);
   if (d.v!==1 || d.actor!==identity.id || !/^[0-9a-f]{64}$/.test(d.proof) ||
       !/^[a-zA-Z0-9_-]{1,80}$/.test(d.project)) throw Error("Room pairing mismatch");
-  const { openPackage }=await import("../../../../packages/ema-world-room/workbenches/room/ui/packages.mjs");
   async function install(name,kind,expected) {
     const bytes=readFileSync(join(dirname(file),"installed",name));
     if (digest(bytes)!==expected) throw Error("Installed asset changed");

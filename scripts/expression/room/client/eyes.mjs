@@ -1,3 +1,4 @@
+import { hd0PrivateActivity } from "../../../../packages/ema/src/worlds/hd0-actions.ts";
 import { gazeSpot } from "../rig/attention.ts";
 import { mosaic } from "./eye-projection.mjs";
 
@@ -160,12 +161,11 @@ export function lensBlock(env, active, s) {
   if (document.hidden) return "hidden";
   if (!approved.has(env) || !active?.rig || !s || env.r.xr?.isPresenting ||
       env.r.getContext().isContextLost()) return "unavailable";
-  const privateActivity = id => ["sleep", "shower", "wash"].includes(id);
   if (globalThis[Symbol.for("HD0.daily.local-tab")]?.video ||
       env.scene.environment || env.scene.overrideMaterial || !env.scene.background?.isColor ||
-      s.rehearsal || s.house?.local || privateActivity(s.residentWork?.id) ||
-      privateActivity(s.house?.dwelling?.active?.[0]) || privateActivity(s.daily?.id) ||
-      s.night?.slots?.some((slot, i) => slot?.id === "wash" || (i === 1 && slot?.id === "sleep")))
+      s.rehearsal || s.house?.local || hd0PrivateActivity(s.residentWork?.id) ||
+      hd0PrivateActivity(s.house?.dwelling?.active?.[0]) || hd0PrivateActivity(s.daily?.id) ||
+      s.night?.slots?.some(slot => hd0PrivateActivity(slot?.id)))
     return "private";
 }
 

@@ -1,3 +1,4 @@
+import { isStudioSource } from "../src/services/delivery.js";
 import { nightSea } from "./night-sea.js";
 import { state } from "./state.js";
 import type { ChatMessageItem } from "./types.js";
@@ -6,7 +7,7 @@ import type { ChatMessageItem } from "./types.js";
 export function lastLine(messages: readonly ChatMessageItem[], owner: string) {
   for (let i = messages.length - 1; i >= 0; i--) {
     const m = messages[i];
-    if (m.role === "companion" && m.speaker === owner && m.text?.trim())
+    if (m.role === "companion" && m.speaker === owner && isStudioSource(m) && m.text?.trim())
       return { id: m.id, text: m.text };
   }
   return undefined;

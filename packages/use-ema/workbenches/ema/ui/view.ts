@@ -60,6 +60,7 @@ export type CompanionRow = { kind: "incoming"; author: string; source: string; t
   kind: "user" | "companion";
   id: string;
   text: string;
+  destination?: string;
   receipt?: string;
   hasOs?: boolean;
   os?: string;

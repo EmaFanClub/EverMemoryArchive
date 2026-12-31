@@ -26,6 +26,8 @@ it("keeps Studio and Room on my side but renders an external sender without plat
     { ...external, byline: { source: "QQ 私聊", name: "小林" } },
     { id: "reply", role: "companion", speaker: "rei", text: "你好", os: "感想",
       worldReceipt: { stage: "completed", label: "开灯" } },
+    { id: "post", role: "companion", speaker: "rei", text: "大家好",
+      world: "qqbot", channel: "qqbot:group:private-group", destination: "QQ 群聊" },
   ] };
   vi.stubGlobal("document", { getElementById: () => ({}) });
   try {
@@ -36,6 +38,7 @@ it("keeps Studio and Room on my side but renders an external sender without plat
       { kind: "incoming", author: "访客·c0ffee12", source: "QQ 群聊", text: "同一句" },
       { kind: "incoming", author: "小林", source: "QQ 私聊", text: "同一句" },
       { kind: "companion", id: "reply", text: "你好", hasOs: true, os: "感想", voice: true, receipt: "已完成 · 开灯" },
+      { kind: "companion", id: "post", text: "大家好", hasOs: false, voice: true, destination: "QQ 群聊" },
     ]);
   } finally {
     vi.unstubAllGlobals();

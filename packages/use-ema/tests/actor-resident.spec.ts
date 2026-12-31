@@ -6,7 +6,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { actorBinding, actorDigest, ensureEmaGlobalConfig, readArchiveCheckpoint, runActorSession } from "@prism-shadow/EverMemoryArchive";
 import { resolveActorContext } from "../src/services/actor-context.js";
 import { ActorHost } from "../src/services/actor-host.js";
-import { pricedModel } from "../src/services/budget-ledger.js";
+import { leisureMeter } from "../src/services/budget-ledger.js";
 import { studioActorSetting } from "../src/services/companion-settings.js";
 import { openTextWorld } from "../src/services/text-world.js";
 import { openScene } from "./hd0.js";
@@ -14,7 +14,7 @@ import { openScene } from "./hd0.js";
 const openRoom = vi.hoisted(() => vi.fn());
 vi.mock("node:os", async original => ({ ...await original<typeof import("node:os")>(), homedir: vi.fn() }));
 vi.mock("../src/services/resident-room.js", () => ({ openResidentRoom: openRoom }));
-vi.mock("../src/services/budget-ledger.js", () => ({ pricedModel: vi.fn() }));
+vi.mock("../src/services/budget-ledger.js", () => ({ leisureMeter: vi.fn() }));
 
 const id = "aoi_rei", resident = "ema-aoi-rei-life";
 const write = (path: string, value: unknown) => writeFileSync(path, JSON.stringify(value), { mode: 0o600 });
@@ -56,7 +56,8 @@ async function fixture({ managed = true } = {}) {
 
 it("only an explicit Studio start enrols a published profile, and retry uses the same owner", async () => {
   const cfg = ensureEmaGlobalConfig({ dataRoot: root }), role = join(cfg.personasDir, id);
-  host = new ActorHost(root, cfg, openScene);
+  const open = vi.fn(openScene).mockRejectedValueOnce(Error("Child IPC disconnected"));
+  host = new ActorHost(root, cfg, open);
   mkdirSync(role, { recursive: true });
   const instance = crypto.randomUUID(), owner = join(dirname(cfg.configPath), "actors", id, "owner.json");
   write(join(role, ".creation.json"), { registered:true, instance, syncResult:{ personaId:id } });
@@ -68,13 +69,21 @@ it("only an explicit Studio start enrols a published profile, and retry uses the
   const before = (await status()).body as { revision:string };
   expect(before).toMatchObject({ state:"unmanaged" });
   expect(existsSync(owner)).toBe(false);
-  vi.mocked(pricedModel).mockRejectedValueOnce(Error("pricing_missing"));
-  expect(await change(before.revision, true)).toMatchObject({ status:503, body:{ stage:"offline", reason:"pricing_missing" } });
+  expect(await change(before.revision, true)).toMatchObject({ status:503, body:{ stage:"offline", reason:"disconnected" } });
   const original = readFileSync(owner);
   expect(JSON.parse(original.toString())).toEqual({ instance, enabled:true });
   const failed = (await status()).body as { revision:string };
   const ready = (await change(failed.revision, true)).body as { revision:string };
   expect(ready).toMatchObject({ stage:"online" });
+  const port = host.port(id);
+  expect(port).toBeDefined();
+  expect(leisureMeter).not.toHaveBeenCalled();
+  vi.mocked(leisureMeter).mockRejectedValueOnce(Error("pricing_missing")).mockRejectedValueOnce(Error("model_missing"));
+  await vi.advanceTimersByTimeAsync(5000);
+  expect(host.status(id)).toMatchObject({ state:"online", attention:"deferred", reason:"setup" });
+  await vi.advanceTimersByTimeAsync(300_000);
+  expect(leisureMeter).toHaveBeenCalledTimes(2);
+  expect(host.port(id)).toBe(port);
   expect(readFileSync(owner)).toEqual(original);
   const paused = (await change(ready.revision, false)).body as { revision:string };
   const restarted = (await change(paused.revision, true)).body as { revision:string };

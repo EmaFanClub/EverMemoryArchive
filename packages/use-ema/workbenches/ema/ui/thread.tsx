@@ -207,7 +207,7 @@ const Companion = memo(function Companion(props: CompanionProps) {
     <AgentAvatar id={actorId} src={avatar} size={30} className="msg-avatar" />
     <div className="msg-content">
       <div className="msg-meta">
-        <Text variant="label" className="msg-speaker">{name}</Text>
+        <Text variant="label" className="msg-speaker">{name}{props.destination && ` · 发往 ${props.destination}`}</Text>
         {voice && <IconButton size="sm" variant="ghost" className="ema-listen" data-play-voice={id}
           label="听这句" title="点播时仅将这句回复交给已配置的语音服务">
           <GlyphIcon d={ICONS.speaker} size={16} />

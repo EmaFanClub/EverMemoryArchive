@@ -8,6 +8,7 @@
  * - Proactive message guard when no unexpired passive reply window exists
  */
 
+import { EventEmitter } from "node:events";
 import type { IncomingMessage } from "node:http";
 import type { Duplex } from "node:stream";
 import {
@@ -88,6 +89,7 @@ export class QQBotWorld extends EmaWorld {
   private lastDispatchError: string | null = null;
   private readonly proactiveGroupPermissions = new Map<string, ProactiveGroupPermissionState>();
   private readonly liveFlowByChannel = new Map<string, LiveFlowChannelState>();
+  private readonly arrivals = new EventEmitter();
   private inboundCount = 0;
   private replyCount = 0;
   private lastInboundSummary: string | null = null;
@@ -135,7 +137,7 @@ export class QQBotWorld extends EmaWorld {
         this.lastInboundAt = nowMs;
         this.lastInboundSummary = `[热聊] ${obsInput.sender.name}: ${obsInput.content.slice(0, 44)}`;
         this.ctx?.inputBatcher?.push(obsInput);
-        this.scheduleOnInboundHook(obsInput, {
+        this.notifyInbound(obsInput, {
           eventType: "OBSERVER_LIVE_FLOW",
           data: { group_openid: groupOpenId, content: obsInput.content, observer: true },
         });
@@ -165,7 +167,9 @@ export class QQBotWorld extends EmaWorld {
     }
   }
 
-  private scheduleOnInboundHook(input: EmaInput, envelope: QQBotEventEnvelope): void {
+  private notifyInbound(input: EmaInput, envelope: QQBotEventEnvelope): void {
+    // Both transports reach this point after pairing, even in storage-only mode.
+    this.arrivals.emit(input.partId);
     if (!this.onInbound) return;
     const hook = this.onInbound;
     setImmediate(() => {
@@ -262,6 +266,10 @@ export class QQBotWorld extends EmaWorld {
       now: this.now,
       isObserverWsConnected: () => this.observerBridge.isWsConnected,
       getStatus: () => this.getStatus(),
+      onNextInbound: (channelId, interrupt) => {
+        this.arrivals.once(channelId, interrupt);
+        return () => this.arrivals.off(channelId, interrupt);
+      },
       getObserverStatus: () => this.getObserverStatus(),
       verifyObserverToken: (h, q, b) => this.observerBridge.verifyToken(h, q, b),
       ingestObserverPush: (body, opts) => this.ingestObserverPush(body, opts),
@@ -697,9 +705,10 @@ export class QQBotWorld extends EmaWorld {
       return null;
     }
 
-    const isGroup =
-      eventType === "GROUP_AT_MESSAGE_CREATE" || eventType === "GROUP_MESSAGE_CREATE";
-    if (eventType !== "C2C_MESSAGE_CREATE" && !isGroup) {
+    const direct = eventType === "C2C_MESSAGE_CREATE";
+    const mention = eventType === "GROUP_AT_MESSAGE_CREATE";
+    const isGroup = mention || eventType === "GROUP_MESSAGE_CREATE";
+    if (!direct && !isGroup) {
       if (eventType && eventType !== "READY" && eventType !== "RESUMED") {
         this.lastUnhandledEventType = eventType;
       }
@@ -786,6 +795,7 @@ export class QQBotWorld extends EmaWorld {
       attachments: baseAttachments.length > 0 ? baseAttachments : undefined,
       metadata: {
         eventType,
+        ...(direct ? { audience: "direct" } : mention ? { audience: "mention" } : {}),
         groupOpenId: isGroup ? groupOpenId : undefined,
         userOpenId,
         ...(marketFaceLabels.length > 0 ? { rawMarketFaceLabels: marketFaceLabels } : {}),
@@ -837,7 +847,7 @@ export class QQBotWorld extends EmaWorld {
       // Only a verified cross-transport pair may suppress the active companion hook.
       // Legacy text-only heuristics are insufficient evidence to discard a sender.
       if (!this.config.observerUserMap || !duplicateOfRecentObserverFlow) {
-        this.scheduleOnInboundHook(input, envelope);
+        this.notifyInbound(input, envelope);
       }
     }
     return input;

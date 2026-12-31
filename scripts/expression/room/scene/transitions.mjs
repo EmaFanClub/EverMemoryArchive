@@ -1,7 +1,8 @@
 import { placeOf } from "./activity-model.mjs";
 import { supports } from "./activity-adapters.mjs";
 import { startWater, cancelWater, objectLabel } from "./objects.mjs";
-import { initPlaces, seatRoute, runLeg } from "./places.mjs";
+import { initPlaces, runLeg } from "./places.mjs";
+import { seatRoute } from "./movement.mjs";
 import { loc } from "./coordinates.mjs";
 
 // An opt-in interruption is independent of the task underneath. Only a

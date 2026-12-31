@@ -15,6 +15,7 @@ import {
   CURRENT_MACHINE_ID,
   CURRENT_PROJECT_ID,
   apiUrl,
+  buttonById,
   editing,
   escapeHtml,
   imgById,
@@ -24,6 +25,7 @@ import {
   currentDesk,
   openMachines,
   showError,
+  showToast,
   state,
   textAreaById,
   toErrorMessage,
@@ -325,11 +327,7 @@ async function openEdit(action: StudioEditAction, id?: string, anchor?: StudioAn
   switch (action) {
     case "create": return openEditor(target, "step-create", "创建伙伴", fillIdentity);
     case "voice": return openEditor(target, "voice-service", "设置语音", openVoiceSetup);
-    case "import": return openEditor(target, "import-backup", "从备份导入", () => {
-      const form = document.querySelector<HTMLFormElement>("#import-backup")!;
-      document.getElementById("import-confirm")!.hidden = true;
-      return () => form.reset();
-    });
+    case "import": return openEditor(target, "import-backup", "从备份导入", openBackupImport);
   }
 
   if (!id) throw Error("未指定伙伴。");
@@ -363,6 +361,81 @@ async function openEdit(action: StudioEditAction, id?: string, anchor?: StudioAn
     case "model": return edit("model-dropdown", "对话模型", renderModelSelector);
     case "reset": return edit("reset-editor", "重置会话");
   }
+}
+
+function openBackupImport() {
+  const scope = editScope()!;
+  const { signal } = scope;
+  const form = document.querySelector<HTMLFormElement>("#import-backup")!;
+  const picker = inputById("input-import-backup")!;
+  const confirm = document.getElementById("import-confirm")!;
+  const source = document.getElementById("backup-source")!;
+  const id = inputById("backup-id")!;
+  const submit = buttonById("backup-import-submit")!;
+  let revision = 0, backup: unknown;
+  form.onreset = () => {
+    ++revision;
+    backup = undefined;
+    confirm.hidden = submit.disabled = true;
+    source.textContent = "";
+  };
+  form.reset();
+  id.required = true;
+  buttonById("choose-import-backup")!.addEventListener("click", () => {
+    if (editing("import-backup")) picker.click();
+  }, { signal });
+  picker.addEventListener("change", async () => {
+    const file = picker.files?.[0];
+    if (!file || scope.busy || !editing("import-backup")) return;
+    form.reset();
+    const reading = revision;
+    confirm.hidden = false;
+    source.textContent = file.name + " · 仅导入为新伙伴，不覆盖已有伙伴。ID 可用字母、数字、短横线和下划线。";
+    try {
+      const data = JSON.parse(await file.text());
+      if (reading !== revision || signal.aborted) return;
+      backup = data;
+      id.value = String(data?.personaId || "companion").replace(/[^a-zA-Z0-9_-]/g, "-") + "-restored";
+      id.select();
+      submit.disabled = false;
+    } catch {
+      if (reading === revision && !signal.aborted) source.textContent = "无法读取备份，请重新选择 JSON 文件。";
+    }
+  }, { signal });
+  form.addEventListener("submit", async event => {
+    event.preventDefault();
+    const targetPersonaId = id.value.trim();
+    if (submit.disabled || !editing("import-backup") || !targetPersonaId || backup === undefined) return;
+    const open = inputById("backup-switch")!.checked;
+    const selection = cancelPersonaSelection();
+    const submitted = revision;
+    submit.disabled = true;
+    try {
+      const res = await editFetch(apiUrl("persona/backup/restore"), {
+        method: "POST", signal,
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ targetPersonaId, backup }),
+      });
+      const data = await res.json();
+      if (res.status !== 201 || data.ok !== true || data.personaId !== targetPersonaId) {
+        throw Error(data.error || "未能确认新伙伴已恢复。");
+      }
+      const active = submitted === revision && !signal.aborted;
+      const openNow = open && active;
+      if (active) {
+        const r = data.restored || {};
+        const syncNote = data.agentsMdSynced === false ? "（角色资料同步未完成）" : "";
+        showToast(`已恢复 ${data.personaId}：${r.memoryIndexScenes ?? 0} 条记忆、${r.coldArchiveScenes ?? 0} 条历史归档、${r.openLoops ?? 0} 条待办、${r.dreamJournal ?? 0} 篇日记${syncNote}`);
+        finishEdit(signal);
+      }
+      await fetchPersonasList(targetPersonaId, !openNow, selection);
+    } catch (err) {
+      if (submitted !== revision || signal.aborted) return;
+      submit.disabled = false;
+      showError(`导入备份失败: ${toErrorMessage(err)}`);
+    }
+  }, { signal });
+  return () => { form.reset(); form.onreset = null; };
 }
 
 export async function fetchPersonaCards() {

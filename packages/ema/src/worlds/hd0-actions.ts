@@ -250,6 +250,15 @@ export interface HD0Scene {
   doing?:string;
   awareness?:HD0Awareness;
 }
+
+// Visitor groom/wash and resident wash/shower name the same private routines.
+// Visibility is a prerequisite, never a camera grant.
+export const hd0PrivateActivity = (id?:string) =>
+  id==="sleep" || id==="groom" || id==="wash" || id==="shower";
+export function hd0CanOfferSight(view?:HD0Scene) {
+  return !!view?.awareness && !hd0PrivateActivity(view.activity) && !hd0PrivateActivity(view.doing);
+}
+
 const stageGroups=new Map(hd0Stage.map(d=>[d.id,d.group]));
 // Fixtures and plants follow the same lease rules as other household work.
 for(const {id} of hd0House)stageGroups.set(id,"house");

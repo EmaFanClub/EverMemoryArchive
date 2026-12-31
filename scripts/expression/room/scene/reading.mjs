@@ -1,10 +1,9 @@
 import { sight, loc, clamp, ob, d, angle, turn } from "./coordinates.mjs";
 import { releaseHug } from "./hug.mjs";
-import { perform, enter } from "./entry.mjs";
+import { enter } from "./mode.ts";
 import { walkPath } from "./destinations.mjs";
 import { distance, clear, obstruction } from "./floor.mjs";
-import { seatRoute } from "./places.mjs";
-import { soft, gait } from "./movement.mjs";
+import { soft, gait, laneGap, seatRoute } from "./movement.mjs";
 import { mayStep } from "../../../../packages/ema/src/cognition/joint-session.ts";
 
 // Only an optional local edition enters the in-memory build. Page turns are offline.
@@ -39,7 +38,7 @@ export function readingRequest(text) {
   if (/^(?:不看了|合上书|合书|先不读了|结束共读|不读了|收书)$/.test(t)) return "closeRead";
   return "";
 }
-function readAction(s, cue) {
+function readAction(s, cue, perform) {
   const r = s.reading;
   if (cue === "read") {
     if (r || s.wantBook || !canOpenVolume(s)) return true;
@@ -102,23 +101,6 @@ function routeBook(w) {
     length: path.reduce((n, p, i) => n + distance(i ? path[i - 1] : start, p), 0),
     stop: false,
   };
-}
-// A follower must not occupy the inside of the next bend before the leader clears it.
-function laneGap(start, route, at) {
-  let gap = distance(start, at),
-    a = start;
-  for (let b of route) {
-    const x = b[0] - a[0],
-      z = b[1] - a[1];
-    const k = clamp(
-      ((at[0] - a[0]) * x + (at[1] - a[1]) * z) / Math.max(1e-12, x * x + z * z),
-      0,
-      1,
-    );
-    gap = Math.min(gap, distance(at, [a[0] + k * x, a[1] + k * z]));
-    a = b;
-  }
-  return gap;
 }
 // Starts inside the new side aisle (including a seat cushion) may come in
 // from opposite ends. Reserve the first landing, not the whole walk:
@@ -217,7 +199,7 @@ function endRead(s) {
   s.cued = -10;
   s.pending = null;
   enter(s, "talk");
-  if (r.after) perform(s, r.after);
+  return r.after;
 }
 function walkBook(s, dt, c) {
   const r = s.reading,
@@ -279,15 +261,14 @@ function walkBook(s, dt, c) {
     gait(w, old, dt);
   }
   if (r.paths.every((q) => q.stop)) {
-    if (back) endRead(s);
-    else phaseRead(r, "settle");
-    return;
+    if (back) return endRead(s);
+    return phaseRead(r, "settle");
   }
   if (!made) r.wait += dt;
   else r.wait = 0;
   if (r.wait > 1.1) {
     s.blockedBook = s.now + 3;
-    endRead(s);
+    return endRead(s);
   }
 }
 function advanceRead(s, dt, mag, c) {
@@ -304,8 +285,7 @@ function advanceRead(s, dt, mag, c) {
   }
   if (r.phase === "walk" || r.phase === "leave") {
     if (r.phase === "walk" && r.quit) return leaveBook(s);
-    walkBook(s, dt, c);
-    return;
+    return walkBook(s, dt, c);
   }
   s.a.speed *= Math.exp(-dt * 15);
   s.p.speed *= Math.exp(-dt * 15);
@@ -365,7 +345,7 @@ function advanceRead(s, dt, mag, c) {
     }
   } else if (r.phase === "rise") {
     r.down = r.from.map((h, j) => h * (1 - soft((t - (j === r.first ? 0.16 : 0)) / 1.38)));
-    if (t >= 1.61) leaveBook(s);
+    if (t >= 1.61) return leaveBook(s);
   }
 }
 function statusReading(r) {
@@ -384,4 +364,4 @@ function statusReading(r) {
   }[r.phase];
 }
 
-export { statusReading, bookInput, laneGap, readAction, BOOK_CMDS, beginRead, advanceRead, portal };
+export { statusReading, bookInput, readAction, BOOK_CMDS, beginRead, advanceRead, portal };

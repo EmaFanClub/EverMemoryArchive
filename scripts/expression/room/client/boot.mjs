@@ -5,7 +5,8 @@ import { residentLabel, setResidentLabel } from "../scene/label.mjs";
 import { createFrameRuntime } from "./frame-runtime.mjs";
 import {hd0Labels} from "../../../../packages/ema/src/worlds/hd0-actions.ts";
 import { chatState, visitStrip } from "./visit.mjs";
-import { audioFor, conversation, readStudioReply, speaker } from "./duplex.mjs";
+import { audioFor, conversation, speaker } from "./duplex.mjs";
+import { readStudioReply } from "../contracts/studio-reply.mjs";
 import { voiceChoice, bindVoice } from "./voice-choice.mjs";
 import { installRainHUD } from "./rain-hud.mjs";
 import { studioBar } from "./studio-bar.mjs";
@@ -14,7 +15,6 @@ import { together } from "./together.mjs";
 import { roomFeed } from "./reality.mjs";
 import { weatherNames } from "../scene/real-world.mjs";
 import { setup } from "./set.mjs";
-import { blocks, grid, clear } from "../scene/floor.mjs";
 const $ = (s) => document.querySelector(s),
   canvas = $("#room"),
   msg = $("#text"),
@@ -222,7 +222,7 @@ function ui() {
       .join(" · ") || "夜雨";
   const title = $("header .id strong");
   if (title.firstChild.nodeValue !== badge + " ") title.firstChild.nodeValue = badge + " ";
-  const d = active.ai.description(s, boundary.optional);
+  const d = active.ai.refreshPanels?.(s, boundary.optional) ?? active.ai.description(s);
   $("#status").textContent = sharedRoom ? d.replaceAll("Astra",residentLabel) : d;
   const caption=$("#call span");
   const label=sharedRoom ? `叫${residentLabel}`
@@ -662,7 +662,7 @@ async function submit() {
     }
     notice("正在提交…");
     const ack = await api("ask", { confirm: true, words, id });
-    if (!ack.queued || ack.id !== id) throw Error("回执未确认，请核对原 Chat。");
+    if (ack.queued !== true || ack.id !== id) throw Error("回执未确认，请核对原 Chat。");
     const line = log("你", words),
       badge = document.createElement("small");
     badge.textContent = "已进入原 Chat 队列 · 等待 Astra";
@@ -673,7 +673,8 @@ async function submit() {
       msg.value = "";
       resetSize();
     }
-    if (s.mode === "game") act("come");
+    if (s?.mode === "game") boundary.optional("localApproach", () => act("come"));
+    boundary.optional("localRequest", () => active?.ai.localRequest?.(words));
     notice("");
     pollReplies();
   } catch (e) {
@@ -729,6 +730,7 @@ function render(dt) {
         act(s.pending);
         s.pending = null;
       }
+      active.ai.syncDayMedia?.(s);
     },
     project: () => active.ai.homePose?.(s) ?? s,
     pose: frame => shot=active.rig.driveLive(frame, config),

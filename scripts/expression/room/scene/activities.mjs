@@ -6,8 +6,7 @@ import { borrow } from "./loan.mjs";
 import { stopRoute } from "./transitions.mjs";
 import { sharedSnapshot } from "./shared-model.mjs";
 import { bedHug, releaseBed, tickEmbrace } from "./touch.mjs";
-import { performCore } from "./entry.mjs";
-import { stopLocalTab, stopWater, hasLocalTab } from "./activity-bar.mjs";
+import { performCore } from "./commands.mjs";
 import { worldKeys, PLACE_ACTIONS, worldNames, retireJourney, legReady } from "./places.mjs";
 import { hdZone, deckAt } from "./floor.mjs";
 import { loc } from "./coordinates.mjs";
@@ -280,8 +279,6 @@ function leaveDay(s, next = "", why = "ended") {
     a.phase = "leaving";
     a.reason = why;
     a.live = false;
-    stopLocalTab(a.serial);
-    stopWater();
     worldKeys.clear();
   }
   a.after = next;
@@ -504,7 +501,6 @@ function tickDay(s, dt) {
     leaveDay(s, "", "closed");
     return;
   }
-  if (spec.screen) a.live = hasLocalTab(a.serial);
   a.k = Math.min(1, a.k + dt / spec.intro);
   if (a.k === 1 && (!a.lounge || a.phase !== "settling" || actors(s)[0].book?.open === 1)) {
     const phase = spec.screen && !a.live ? "waiting" : "doing";

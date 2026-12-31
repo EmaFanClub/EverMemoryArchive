@@ -1,10 +1,10 @@
 import { contactRequest, releaseHug } from "./hug.mjs";
-import { placesAction, seatRoute, initPlaces, planDest } from "./places.mjs";
+import { placesAction, initPlaces, planDest } from "./places.mjs";
 import { leaveDay, privateDay, inBed } from "./activities.mjs";
-import { perform } from "./entry.mjs";
+import { perform } from "./commands.mjs";
 import { clamp, loc, d, ob, angle, turn } from "./coordinates.mjs";
 import { clear, hdLevel, distance } from "./floor.mjs";
-import { laneGap } from "./reading.mjs";
+import { laneGap, seatRoute } from "./movement.mjs";
 
 // An explicit touch request, not a new activity. Both participants
 // keep their own task clocks, props and seats. A return stroke is opt-in.

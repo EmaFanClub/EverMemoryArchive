@@ -5,22 +5,21 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import {
   actorDigest, ActorStore, ActorStoreError as ChatArchiveError, privateOrigin, worldSpeaker,
-  type ActorAudience, type ActorMessage, type ActorStoreChat, type EmaGlobalConfig, type WorldPost,
+  type ActorAudience, type ActorMessage, type ActorStoreChat, type WorldPost,
 } from "@prism-shadow/EverMemoryArchive";
-import {
-  assertSafeId,
-  getAgentStateDir,
-  getPersonasDir,
-  toAgentId,
-  warnNonFatal,
-  type UseEmaRuntimeOptions,
-} from "../shared.js";
-import { compileAndSyncPersona, readActorGreeting, readActorProfile } from "./persona-store.js";
-import { refreshDialoguePrefix } from "./persona-sync.js";
-import { resolvePenguinServerConnection } from "./model-catalog.js";
+import { assertSafeId, getPersonasDir, toAgentId } from "../shared.js";
+import { readActorProfile } from "./persona-store.js";
 
 const companionTurnChains = new Map<string, Promise<unknown>>();
-const inFlightAgentRegistrations = new Map<string, Promise<void>>();
+
+// Only the last segment is a Penguin identity: a-b and a_b compete for
+// one agent in this installation, not in another installation's directory.
+const turnKey = (directory: string) => path.resolve(path.dirname(directory), toAgentId(path.basename(directory)));
+
+// Only creation has no live directory to lease yet. Keep its place through enrolment.
+export function enqueueCompanionCreation<T>(directory: string, fn: () => Promise<T>) {
+  return inTurnQueue(directory, fn);
+}
 
 /**
  * Serializes all foreground actor-session mutations (World inbound batches, defer wakeups,
@@ -28,16 +27,13 @@ const inFlightAgentRegistrations = new Map<string, Promise<void>>();
  * never race on the same model handle. Device receipts never take this lease.
  */
 export function enqueueCompanionTurn<T>(
-  personaId: string, fn: () => Promise<T>, personasDir?: string, signal?: AbortSignal,
+  personaId: string, fn: () => Promise<T>, personasDir: string, signal?: AbortSignal,
 ): Promise<T> {
-  const key = (personaId || "").trim() || "__default__";
-  const prev = companionTurnChains.get(key) ?? Promise.resolve();
-  async function run() {
-    signal?.throwIfAborted();
-    if (!personasDir) return fn();
+  const directory = path.join(personasDir, assertSafeId(personaId, "persona id"));
+  return inTurnQueue(directory, async () => {
     // Autonomous turns and chat share this queue. The lease also covers overlapping plugin
     // instances during reload; short archive writes remain available for ACKs.
-    const file = path.join(personasDir, assertSafeId(key,"persona id"), ".actor-turn.sqlite");
+    const file = path.join(directory, ".actor-turn.sqlite");
     const stat = fs.lstatSync(file, { throwIfNoEntry:false });
     if (stat && (!stat.isFile() || stat.nlink !== 1)) throw new ChatArchiveError("unavailable");
     const lease = new DatabaseSync(file);
@@ -52,7 +48,12 @@ export function enqueueCompanionTurn<T>(
       signal?.throwIfAborted();
       return await fn();
     } finally { lease.close(); }
-  }
+  }, signal);
+}
+
+function inTurnQueue<T>(directory: string, fn: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+  const key = turnKey(directory);
+  const prev = companionTurnChains.get(key) ?? Promise.resolve();
   // A queued caller may leave immediately. The queue itself always waits
   // for its predecessor, and a started turn owns its lease until it settles.
   return new Promise<T>((resolve, reject) => {
@@ -61,7 +62,10 @@ export function enqueueCompanionTurn<T>(
     signal?.addEventListener("abort", cancel, { once:true });
     const tracked = prev.then(async () => {
       signal?.removeEventListener("abort", cancel);
-      try { resolve(await run()); }
+      try {
+        signal?.throwIfAborted();
+        resolve(await fn());
+      }
       catch (error) { reject(error); }
       finally { if (companionTurnChains.get(key) === tracked) companionTurnChains.delete(key); }
     });
@@ -70,8 +74,9 @@ export function enqueueCompanionTurn<T>(
 }
 
 // Follow the queue, never join it: new foreground work must not wait for a reader.
-export async function whenCompanionIdle(id: string) {
-  for (let tail = companionTurnChains.get(id); tail; tail = companionTurnChains.get(id)) await tail;
+export async function whenCompanionIdle(directory: string) {
+  const key = turnKey(directory);
+  for (let tail = companionTurnChains.get(key); tail; tail = companionTurnChains.get(key)) await tail;
 }
 
 export interface PersonaChatMessage extends ActorMessage {
@@ -95,14 +100,9 @@ function emptyArchive(id: string, displayName: string): PersonaChatSession {
   };
 }
 
-function getDefaultChatSeed(personaId: string, personasDir: string): PersonaChatSession {
+function emptyChat(personaId: string, personasDir: string) {
   const id = assertSafeId(personaId, "persona id");
-  const { charName, text } = readActorGreeting(path.join(personasDir, id));
-  const chat = emptyArchive(id, charName);
-  chat.messages.push({
-    id: "msg_greeting_1", role: "companion", speaker: id, text, at: chat.updatedAt,
-  });
-  return chat;
+  return emptyArchive(id, readActorProfile(path.join(personasDir, id)).charName);
 }
 
 export function readSavedChat(
@@ -117,23 +117,42 @@ export function getPersonaChatState(
   personaId: string,
   personasDir = getPersonasDir(),
 ): PersonaChatSession {
-  return readSavedChat(personaId, personasDir) ?? getDefaultChatSeed(personaId, personasDir);
+  return readSavedChat(personaId, personasDir) ?? emptyChat(personaId, personasDir);
 }
 
 // A display label is not proof of identity. Never write it into the actor's log.
+function studioChannel(world: string, channel: string) {
+  if (world === "qqbot")
+    return channel.startsWith("qqbot:group:") ? "QQ 群聊" : channel.startsWith("qqbot:c2c:") ? "QQ 私聊" : "QQ";
+  return world === "web" ? "网页" : world === "bilibili" ? "哔哩哔哩" : world === "channel" ? "频道" : "外部";
+}
+
+export function studioSource(m: PersonaChatMessage) {
+  const world = typeof m.world === "string" ? m.world : "";
+  const channel = typeof m.channel === "string" ? m.channel : "";
+  const origin = privateOrigin(world, channel);
+  if (origin || (!world && !channel && m.speaker === "player" && (!m.senderId || m.senderId === "player"))) {
+    return { source: origin === "hd0" ? "Room" : origin === "webui" ? "工坊" : "本地对话" };
+  }
+  const sender = typeof m.senderId === "string" ? m.senderId : undefined;
+  const name = worldSpeaker(world, channel, sender, m.senderName);
+  const source = studioChannel(channel.startsWith("qqbot:") ? "qqbot" : world, channel);
+  return { name, source };
+}
+
 export function studioChat(chat: PersonaChatSession) {
   const messages = chat.messages.map(m => {
-    if (m.role !== "user" || privateOrigin(m.world, m.channel)) return m;
-    const world = typeof m.world === "string" ? m.world : "";
-    const channel = typeof m.channel === "string" ? m.channel : "";
-    if (!world && !channel && m.speaker === "player" && (!m.senderId || m.senderId === "player")) return m;
-    const sender = typeof m.senderId === "string" ? m.senderId : undefined;
-    const label = typeof m.senderName === "string" ? m.senderName.trim() : "";
-    const name = worldSpeaker(world, channel, sender, /^(?:obs:|\d+$)/i.test(label) ? undefined : label);
-    const source = world === "qqbot" || channel.startsWith("qqbot:")
-      ? channel.startsWith("qqbot:group:") ? "QQ 群聊" : channel.startsWith("qqbot:c2c:") ? "QQ 私聊" : "QQ"
-      : world === "web" ? "网页" : world === "bilibili" ? "哔哩哔哩" : world === "channel" ? "频道" : "外部";
-    return { ...m, byline: { name, source } };
+    if (m.role === "companion") {
+      // A confirmed post carries both fields. Never infer its audience from a nearby letter.
+      const { world, channel } = m;
+      const destination = m.speaker === chat.personaId && typeof world === "string" && world &&
+        typeof channel === "string" && channel && !privateOrigin(world, channel)
+        ? studioChannel(world, channel) : undefined;
+      return { ...m, destination };
+    }
+    if (m.role !== "user") return m;
+    const byline = studioSource(m);
+    return byline.name ? { ...m, byline } : m;
   });
   return { ...chat, messages };
 }
@@ -147,14 +166,12 @@ export function readStudioChat(id: string, personasDir: string, previous?: strin
   };
   let chat = store.read(unchanged);
   if (!chat && !headers.ETag) {
-    // A synthetic greeting has no stable timestamp and must not create a store.
-    chat = getDefaultChatSeed(id, personasDir);
-    if (unchanged(JSON.stringify([store.instance, id, chat.title, chat.messages[0].text]))) chat = undefined;
+    chat = emptyChat(id, personasDir);
+    if (unchanged(JSON.stringify([store.instance, id, chat.title]))) chat = undefined;
   }
   return chat ? { status: 200, headers, body: { success: true, chat: studioChat(chat) } } : { status: 304, headers };
 }
 
-/** The Studio greeting is a presentation default, never a turn by the actor. */
 export function actorArchive(id: string, personasDir: string, displayName?: string) {
   const directory = path.join(personasDir, assertSafeId(id, "persona id"));
   return chatStore(directory).recover().read() ?? emptyArchive(id, displayName ?? readActorProfile(directory).charName);
@@ -190,86 +207,8 @@ export function resetPersonaChatState(
 ): PersonaChatSession {
   const safeId = assertSafeId(personaId, "persona id");
   const store = chatStore(path.join(personasDir, safeId));
-  const seed = getDefaultChatSeed(safeId, personasDir);
+  const seed = emptyChat(safeId, personasDir);
   seed.resetId = crypto.randomUUID();
   store.reset(seed);
   return seed;
-}
-
-export async function registerPenguinAgent(
-  projectId: string, agentId: string, charName: string, runtime?: UseEmaRuntimeOptions,
-) {
-  const { baseUrl, token } = resolvePenguinServerConnection(runtime?.dataRoot);
-  return fetch(
-    `${baseUrl}/api/projects/${encodeURIComponent(projectId)}/agents`,
-    {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        ...(token ? { authorization: `Bearer ${token}` } : {}),
-      },
-      body: JSON.stringify({ agentId, name: charName, defaultPlugins: false }),
-      signal: AbortSignal.timeout(4000),
-    },
-  );
-}
-
-export async function ensureRegisteredPenguinAgent(
-  personaId: string,
-  charName: string,
-  personasDir: string,
-  globalCfg: EmaGlobalConfig | undefined,
-  runtime: UseEmaRuntimeOptions | undefined,
-  projectId: string,
-): Promise<void> {
-  const safeId = assertSafeId(personaId, "persona id");
-  const agentId = toAgentId(safeId);
-  const flightKey = JSON.stringify([path.resolve(personasDir), projectId, agentId]);
-  const existingFlight = inFlightAgentRegistrations.get(flightKey);
-  if (existingFlight) {
-    return existingFlight;
-  }
-
-  const run = (async () => {
-    const agentSystemConfigFile =
-      globalCfg && path.join(getAgentStateDir(safeId, globalCfg), "system_config.yaml");
-    if (!agentSystemConfigFile || !fs.existsSync(agentSystemConfigFile)) {
-      // Never delete an existing agent directory (it may contain user memories / AGENTS.md);
-      // treat HTTP 409 as already registered instead of deleting an online agent.
-      try {
-        const createRes = await registerPenguinAgent(projectId, agentId, charName, runtime);
-        if (!createRes.ok && createRes.status !== 409) {
-          warnNonFatal(
-            "chat-session",
-            new Error(`Agent registration returned HTTP ${createRes.status} for ${agentId}`),
-          );
-        }
-      } catch (err) {
-        warnNonFatal("chat-session", err);
-      }
-    }
-
-    if (globalCfg) {
-      const agentStateDir = getAgentStateDir(safeId, globalCfg);
-      fs.mkdirSync(agentStateDir, { recursive: true });
-      const agentAgentsMd = path.join(agentStateDir, "AGENTS.md");
-      if (!fs.existsSync(agentAgentsMd) || fs.statSync(agentAgentsMd).size === 0) {
-        try {
-          compileAndSyncPersona(safeId, personasDir, globalCfg);
-        } catch (err) {
-          warnNonFatal("chat-session", err);
-        }
-      } else {
-        refreshDialoguePrefix(globalCfg, safeId, agentId, path.join(personasDir, safeId), agentAgentsMd, charName);
-      }
-    }
-  })();
-
-  const tracked = run.finally(() => {
-    if (inFlightAgentRegistrations.get(flightKey) === tracked) {
-      inFlightAgentRegistrations.delete(flightKey);
-    }
-  });
-  inFlightAgentRegistrations.set(flightKey, tracked);
-  return tracked;
 }

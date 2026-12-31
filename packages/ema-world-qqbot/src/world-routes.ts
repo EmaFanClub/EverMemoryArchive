@@ -23,6 +23,7 @@ export interface QQBotRouteHost {
   readonly now: () => number;
   readonly isObserverWsConnected: () => boolean;
   getStatus(): Record<string, unknown>;
+  onNextInbound(channelId: string, interrupt: () => void): () => void;
   getObserverStatus(): Record<string, unknown>;
   verifyObserverToken(headers?: Headers, query?: URLSearchParams, rawBody?: string): boolean;
   ingestObserverPush(
@@ -231,13 +232,13 @@ export function registerQQBotWorldRoutes(ctx: EmaCtx, host: QQBotRouteHost): Dis
           return jsonError(500, { ok: false, blocked: true, error: error.message });
         }
         if (burstMessages.length < 2) return send(text).catch(refused);
-        const inbound = () => Number(host.getStatus().inboundCount ?? 0);
-        const before = inbound();
+        let interrupted = false;
+        const release = host.onNextInbound(channelId, () => { interrupted = true; });
         return sendWorldMessages({
           world: "qqbot", channel: channelId, messages: burstMessages, send,
           delayMs: typeof body.delayMs === "number" ? body.delayMs : undefined,
-          interrupted: () => inbound() > before, throwFirst: true,
-        }).catch(refused);
+          interrupted: () => interrupted, throwFirst: true,
+        }).finally(release).catch(refused);
       },
       "Send a text, media (image/audio/video/file), or TTS SILK voice message via official QQ Bot API",
     ),

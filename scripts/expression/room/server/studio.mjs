@@ -4,8 +4,8 @@ import {chooseView,createVision,visualPacket} from "../../../../packages/ema/src
 import {roomEntities,details} from "../../../../packages/ema/src/worlds/hd0-vision.ts";
 import { residentIdentity } from "./identity.mjs";
 import { cleanView, cleanMotion } from "../scene/room-policy.mjs";
-import { readStudioReply } from "../client/duplex.mjs";
-import {hd0Company,hd0DeviceBusy,hd0Gestures,hd0HandsFree,hd0Local,hd0Writes} from "../../../../packages/ema/src/worlds/hd0-actions.ts";
+import { readStudioReply } from "../contracts/studio-reply.mjs";
+import {hd0CanOfferSight,hd0Company,hd0DeviceBusy,hd0Gestures,hd0HandsFree,hd0Local,hd0Writes} from "../../../../packages/ema/src/worlds/hd0-actions.ts";
 import {touches} from "../scene/affection-policy.mjs";
 import { spawn } from "node:child_process";
 import { residentCommand } from "./resident.mjs";
@@ -172,9 +172,10 @@ export async function dispatchStudio(x,{studio,observer,affection,objects,onMoti
     if(hd0Local.some(d=>d.id===id))return objects&&id==="stand";
     return true;
   }
+  const matchesFrame=f=>f?.home&&revision===f.habitat?.revision&&view.doing===f.home.active?.[0];
   if(x.room){
     if(!view)return {ok:false,reason:"invalid"};
-    if(!frame?.home||revision!==frame.habitat?.revision||view.doing!==frame.home.active?.[0]||
+    if(!matchesFrame(frame)||
         view.awareness&&view.awareness.activity!==(frame.home.active?"working":frame.activity)){
       // Explicit fallback is a text turn, never a silent retry or a new invitation.
       if(textIfStale!==true||!view.awareness)return {ok:false,reason:"unsynced"};
@@ -192,10 +193,7 @@ export async function dispatchStudio(x,{studio,observer,affection,objects,onMoti
   }
   // A camera grant is narrower than an action. Never move it to a new scene.
   const beforeHome=frame?.home?.rev;
-  const open=f=>!!(view?.awareness&&f?.status==="ready"&&
-    f.habitat?.revision===revision&&f.home&&f.home.rev===beforeHome&&
-    !["sleep","shower","wash"].includes(f.home.active?.[0])&&
-    !["sleep","wash","groom"].includes(view.activity));
+  const open=f=>!!(hd0CanOfferSight(view)&&f?.status==="ready"&&matchesFrame(f)&&f.home.rev===beforeHome);
   function validate(result) {
     if(!view)return;
     const live=observer.read();

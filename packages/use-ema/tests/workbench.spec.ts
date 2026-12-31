@@ -749,8 +749,7 @@ describe("Penguin Hybrid Plugin (@penguinharness/use-ema)", () => {
       expect(body.success).toBe(true);
       expect(body.chat.personaId).toBe("sakana-kawaii");
       expect(body.chat.agentId).toBe("sakana_kawaii");
-      expect(body.chat.messages.length).toBeGreaterThan(0);
-      expect(body.chat.messages[0].role).toBe("companion");
+      expect(body.chat.messages).toEqual([]);
     });
 
     it("provides only measured scores and available artifacts via GET /api/persona and /api/persona/artifact", async () => {

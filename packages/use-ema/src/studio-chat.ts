@@ -1,7 +1,7 @@
 import { openTextWorld } from "./services/text-world.js";
 import { textWorldHint, type WorldState } from "@prism-shadow/EverMemoryArchive";
 import {privateLens} from "./services/private-lens.js";
-import {dialogueSightHint,sightTool,type SightReceipt} from "@prism-shadow/EverMemoryArchive";
+import {dialogueSightHint,hd0CanOfferSight,sightTool,type SightReceipt} from "@prism-shadow/EverMemoryArchive";
 import { roomWorld, roomHint, roomView, type RoomView, type RoomMotion } from "./services/room-turn.js";
 import { runForeground } from "./services/actor-runner.js";
 import { receivedMessage } from "./services/world-dispatch.js";
@@ -144,9 +144,7 @@ export async function sendPersonaChatMessage(
     const channel=options?.viewChannel;
     // Only a standalone pairing can present its own camera grant and meter.
     // A paused, offline or revoked managed actor must not borrow them.
-    const lens=channel&&room?.awareness&&actors?.status(safeId).state==="unmanaged"&&
-      !["sleep","shower","wash"].includes(room.doing??"")&&
-      !["sleep","shower","wash"].includes(room.activity)
+    const lens=channel&&hd0CanOfferSight(room)&&actors?.status(safeId).state==="unmanaged"
       ? await privateLens({channel:channel.channel,actorId:safeId,turn:channel.turn,project,directory}) : undefined;
     const sight=lens && sightTool(lens);
     let motion: RoomMotion | undefined, handed: RoomMotion | undefined;
@@ -176,7 +174,7 @@ export async function sendPersonaChatMessage(
     if (sight?.receipt) channel?.report(sight.receipt);
     const usedModel = ctx.transport.kind === "host" ? undefined : {provider: ctx.provider, modelId: ctx.modelId};
     if (usedModel) recordSessionBudgetSpend({
-      personaId: safeId, personasDir, track:"essential", category:"chat_reply",
+      personaId: safeId, personasDir, instance:ctx.instance ?? "", track:"essential", category:"chat_reply",
       world:input.world, provider:ctx.provider, model:ctx.modelId, metrics:res.metrics,
       summary: `对话回复：${input.content.slice(0, 40)}`, trigger:"user_request",
     });

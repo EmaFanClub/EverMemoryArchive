@@ -317,9 +317,9 @@ export async function replyToQQBotChannel(
     : undefined;
 
   const sendNow = deps.now();
-  let logPersisted = true;
+  let logPersisted = false;
   try {
-    deps.store.appendMessage(channelId, {
+    logPersisted = deps.store.appendMessage(channelId, {
       id: result.id,
       world: "qqbot",
       partId: channelId,
@@ -341,7 +341,6 @@ export async function replyToQQBotChannel(
       },
     });
   } catch (err) {
-    logPersisted = false;
     deps.onError?.(
       err instanceof Error
         ? err
@@ -349,8 +348,8 @@ export async function replyToQQBotChannel(
     );
   }
 
-  // Publish posted only after the same World read used by the screen can see the ACK.
-  // Never retry a real post just because its body receipt could not be saved.
+  // The device acknowledges QQ's post, not a local insert. A skipped or
+  // failed log write must never turn the platform ACK into a retry.
   try{await action?.posted();}catch{/* no inferred success in the life record */}
   deps.onReplyRecorded();
   if (channelId.startsWith("qqbot:group:")) {

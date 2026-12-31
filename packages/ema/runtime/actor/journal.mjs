@@ -438,7 +438,7 @@ export class Journal {
     const observation=this.data && this.steps[0].data;
     if(!observation||!Array.isArray(answer?.included))return;
     observation.included=pick(["dialogue","activity","reflection","displayed","scene",
-      "shared","together","continuous"],answer.included);
+      "shared","continuous"],answer.included);
     if(!observation.included.includes("shared"))return;
     const shared=[];
     for(const r of list(answer.shared,3)){

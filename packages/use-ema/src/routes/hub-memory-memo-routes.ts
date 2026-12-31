@@ -142,8 +142,8 @@ export function registerHubMemoryAndMemoRoutes(
             limit,
           };
           const snap =
-            cached && cached.dbPath === dbPath
-              ? cached.store.readConsistentSnapshot(query)
+            cached?.dbPath === dbPath
+              ? cached.readConsistentSnapshot(query)
               : readPersonalMemoSnapshot(dbPath, query);
           return jsonRes(
             { ok: true, personaId, scope: explicitScope, ...snap },

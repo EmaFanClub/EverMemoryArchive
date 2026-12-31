@@ -13,28 +13,42 @@ let dailyUI,
   ticket = 0,
   casting = "",
   feedback = "";
-function hasLocalTab(serial) {
-  return (
-    share?.serial === serial && share.track.readyState === "live" && share.video.readyState >= 2
-  );
+function ownsDay(a) {
+  const s = dailyUI?.owner;
+  return a && dailyUI?.current === a && a.phase !== "leaving" && a.phase !== "out" &&
+    (s?.daily === a || s?.night?.slots.includes(a));
 }
-function stopLocalTab(serial) {
-  if (serial && share && serial !== share.serial) return;
+function stopLocalTab() {
   ++ticket;
   casting = "";
   feedback = "";
   const last = share;
   share = null;
   if (last) {
+    if (last.activity) last.activity.live = false;
     for (const tr of last.stream.getTracks()) tr.stop();
     last.video.pause();
     last.video.srcObject = null;
     last.video.remove();
   }
-  if (typeof document !== "undefined") globalThis[tabKey] = null;
+  globalThis[tabKey] = null;
+  if (dailyUI) dailyUI.screen.hidden = true;
+}
+function stopDayMedia() {
+  stopLocalTab();
+  stopWater();
+}
+// Before painting, not on the slower panel refresh. A copied serial alone
+// cannot transfer ownership of a user's browser tab to another activity.
+export function syncDayMedia(s) {
+  if ((share || casting || water) && (dailyUI?.owner !== s || !ownsDay(dailyUI.current)))
+    stopDayMedia();
+  const a = s.daily;
+  if (dayBook[a?.id]?.screen)
+    a.live = share?.activity === a && share.track.readyState === "live" && share.video.readyState >= 2;
 }
 async function chooseTab(a, container) {
-  if (!a || !dayBook[a.id].screen || a.phase === "leaving") return;
+  if (!ownsDay(a) || !dayBook[a.id]?.screen) return;
   stopLocalTab();
   if (!navigator.mediaDevices?.getDisplayMedia) {
     feedback = "请用已登录 B 站的 Chrome 或 Edge 打开这个房间";
@@ -52,7 +66,7 @@ async function chooseTab(a, container) {
       surfaceSwitching: "exclude",
       systemAudio: "exclude",
     });
-    if (ticket !== token) return;
+    if (ticket !== token || !ownsDay(a)) return;
     const track = stream.getVideoTracks()[0];
     if (!track || track.getSettings?.().displaySurface !== "browser") {
       feedback = "未投屏 · 只接收浏览器标签页，不接收窗口或桌面";
@@ -73,13 +87,16 @@ async function chooseTab(a, container) {
       }
     };
     track.addEventListener("ended", lost, { once: true });
-    share = { serial: a.serial, video, stream, track, token };
+    share = { video, stream, track };
+    stream = null; // stopLocalTab now owns the stream, even while play() is pending.
     await video.play();
-    if (token !== ticket || track.readyState !== "live") {
+    if (token !== ticket || !ownsDay(a) || track.readyState !== "live") {
       lost();
       return;
     }
+    share.activity = a;
     globalThis[tabKey] = { serial: a.serial, video };
+    syncDayMedia(dailyUI.owner);
   } catch (e) {
     if (ticket === token) {
       stopLocalTab();
@@ -89,7 +106,7 @@ async function chooseTab(a, container) {
     }
   } finally {
     if (ticket === token) casting = "";
-    if (stream && share?.stream !== stream) {
+    if (stream) {
       for (const t of stream.getTracks()) t.stop();
       video?.remove();
     }
@@ -107,7 +124,7 @@ function toggleWater() {
     stopWater();
     return;
   }
-  if (!globalThis.AudioContext) return;
+  if (!globalThis.AudioContext || !ownsDay(dailyUI?.current) || dailyUI.current.id !== "wash") return;
   // Local, opt-in filtered noise. This is not audio capture or speech.
   const ctx = new AudioContext(),
     buf = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate);
@@ -207,8 +224,7 @@ function installDays(dock, opts) {
     focus();
   };
   button("end").onclick = () => {
-    stopLocalTab();
-    stopWater();
+    stopDayMedia();
     tripCommands.push(ui.endCue ?? "life:end");
     focus();
   };
@@ -251,14 +267,7 @@ function installDays(dock, opts) {
     screen.hidden = true;
     focus();
   };
-  window.addEventListener(
-    "pagehide",
-    () => {
-      stopLocalTab();
-      stopWater();
-    },
-    opts,
-  );
+  window.addEventListener("pagehide", stopDayMedia, opts);
   document.addEventListener(
     "pointerdown",
     (e) => {
@@ -290,8 +299,7 @@ function installDays(dock, opts) {
     { ...opts, capture: true },
   );
   return () => {
-    stopLocalTab();
-    stopWater();
+    stopDayMedia();
     veil.remove();
     root.remove();
     btn.remove();
@@ -315,11 +323,7 @@ function showDays(s) {
     : null;
   const a = slots ? slots[focus] : s.daily,
     { now, screen, button } = u;
-  if (u.owner !== s || u.current?.serial !== a?.serial || u.current?.id !== a?.id) {
-    stopLocalTab();
-    stopWater();
-    screen.hidden = true;
-  }
+  if (u.owner !== s || u.current !== a) stopDayMedia();
   u.current = a;
   u.owner = s;
   const cover = slots
@@ -332,7 +336,7 @@ function showDays(s) {
   if (!a) return;
   const info = a.groom ? {} : dayBook[a.id],
     media = !!info.screen,
-    live = hasLocalTab(a.serial),
+    live = !!a.live,
     done = a.phase === "leaving";
   if (!live) screen.hidden = true;
   const label = dayLabel(s);
@@ -416,4 +420,4 @@ function showDays(s) {
   );
 }
 
-export { stopLocalTab, stopWater, hasLocalTab, installDays, showDays };
+export { installDays, showDays };

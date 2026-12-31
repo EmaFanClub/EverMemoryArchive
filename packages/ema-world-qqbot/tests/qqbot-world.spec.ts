@@ -177,6 +177,7 @@ describe("@penguinharness/ema-world-qqbot", () => {
       },
     });
     expect(input?.partId).toBe("qqbot:group:group-open-1");
+    expect(input?.metadata?.audience).toBe("mention");
     expect(input?.sender.name).toBe("小明");
     expect(input?.attachments?.[0]).toMatchObject({ kind: "image", fileName: "sky.png" });
 
@@ -754,6 +755,7 @@ describe("@penguinharness/ema-world-qqbot", () => {
         },
       });
       expect(enriched?.content).toBe("[呆]");
+      expect(enriched?.metadata?.audience).toBe("direct");
       expect(enriched?.attachments).toHaveLength(1);
       expect(enriched?.attachments?.[0]).toMatchObject({
         kind: "sticker",
@@ -773,6 +775,7 @@ describe("@penguinharness/ema-world-qqbot", () => {
         },
       });
       expect(enrichedGroup?.partId).toBe("qqbot:group:group-open-9298");
+      expect(enrichedGroup?.metadata?.audience).toBeUndefined();
       expect(enrichedGroup?.content).toBe("[呆]");
       expect(enrichedGroup?.attachments).toHaveLength(1);
       expect(enrichedGroup?.attachments?.[0]).toMatchObject({

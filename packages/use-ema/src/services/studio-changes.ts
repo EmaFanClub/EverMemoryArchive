@@ -63,7 +63,7 @@ export function classifyStudioChange(route: string, method: string, body: unknow
       if (action === "add") return change("memory", id, "已添加笔记", personaSaved);
       if (action === "delete" && input.memoryId) return change("memory", id, "已删除笔记",
         r => personaSaved(r) && r.changed === true);
-      if (action === "consolidate") return change("memory", id, "已生成对话笔记", personaSaved);
+      if (action === "consolidate") return change("memory", id, "已摘录最近一条来信", personaSaved);
       return;
     case "/persona/archive/memory-edit":
       if (action !== "edit" && action !== "remove_from_index") return;
@@ -77,8 +77,8 @@ export function classifyStudioChange(route: string, method: string, body: unknow
       if (typeof connector !== "string" || !SAFE_SEGMENT_RE.test(connector)) return;
       if (action === "bind") {
         const target = personaId ?? "";
-        return change("world", target, target ? "已绑定世界" : "已解除世界绑定",
-          r => r.success === true && r.boundPersona === target);
+        return change("world", target, target ? "已保存默认伙伴设置" : "已清除默认伙伴设置",
+          r => r.saved === true && r.boundPersona === target);
       }
       // Installation and configuration are project-wide, not owned by the open companion.
       if (action === "configure" && Object.keys(fields(input.config)).length)

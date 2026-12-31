@@ -185,6 +185,7 @@ export function renderUseChatStream(mode?: "clear" | "refresh") {
     const hasOs = !!m.os?.trim();
     if (!text && !receipt && !hasOs) continue;
     const row: CompanionRow = { kind: "companion", id, text, receipt, hasOs, voice: !target.machineId && own && !!id && !!text };
+    if (own && m.destination) row.destination = m.destination;
     // Per-message choices invert the current default. Never send collapsed text to the view.
     if (hasOs && (!target.machineId && state.showOsByDefault) !== state.osToggleIds.has(id)) row.os = m.os;
     rows.push(row);

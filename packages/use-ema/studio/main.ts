@@ -1,7 +1,7 @@
 import { mount } from "./view.js";
 import { leaveTeacher, sendTeacher } from "./teacher.js";
 import {
-  LOCAL_API_BASE, currentDesk, editing, inputById, localRoomWorkbench,
+  LOCAL_API_BASE, currentDesk, editing, localRoomWorkbench,
   navigateWorkbench, showError, state, textAreaById,
 } from "./state.js";
 import { leaveStage, stopSpeech } from "./sound-stage.js";
@@ -31,7 +31,6 @@ import {
   addManualMemory,
   consolidateRecentMemory,
   exportPortableBackup,
-  importPortableBackupFile,
   loadPersonaArchive,
   switchArchiveTab,
 } from "./archive.js";
@@ -129,17 +128,6 @@ document.addEventListener("DOMContentLoaded", async () => {
 
   document.getElementById("btn-export-backup")?.addEventListener("click", () => {
     void exportPortableBackup();
-  });
-
-  const backup = inputById("input-import-backup")!;
-  document.getElementById("choose-import-backup")!.onclick = () => {
-    if (editing("import-backup")) backup.click();
-  };
-  backup.addEventListener("change", () => {
-    const file = backup.files?.[0];
-    if (!file || !editing("import-backup")) return;
-    document.getElementById("import-confirm")!.hidden = false;
-    void importPortableBackupFile(file);
   });
 
   const archiveTabOrder: ArchiveTab[] = ["memory", "loops", "journal", "memos"];

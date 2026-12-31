@@ -6,7 +6,7 @@ import { shareSpace } from "./destinations.mjs";
 import { retireRoutine } from "./routine.mjs";
 
 import { service } from "./service.mjs";
-import { takeOver } from "./rehearsal.mjs";
+import { takeOver } from "./room-clock.ts";
 import { prepareMemo, commitMemo, memoActions, memoPoints } from "./home.mjs";
 import { walks } from "./goals.mjs";
 import { stand, capacity, flowEnd } from "./prop-layout.mjs";
@@ -368,9 +368,10 @@ export function tickObjects(s, inp, dt) {
   }
 }
 export function objectLabel(s) {
-  const b = props(s),
-    j = b.job;
+  const b = s.objects;
+  if (!b) return "";
   if (b.until > s.now) return b.notice;
+  const j = b.job;
   if (!j) return "";
   const name = j.actor ? "Astra" : "你";
   if (j.kind === "memo") return name + " · " + (j.phase === "walk" ? "去冰箱" : memoActions[j.op]);

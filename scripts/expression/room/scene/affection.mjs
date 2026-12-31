@@ -6,7 +6,7 @@ import { available } from "./transitions.mjs";
 import { assignLeg, legReady, ownsLeg, retireJourney } from "./places.mjs";
 import { offerHug, releaseHug } from "./hug.mjs";
 import { patAction, stopInteraction } from "./touch.mjs";
-import { enter } from "./entry.mjs";
+import { enter } from "./mode.ts";
 import { permits, stopWords, resumeTouch, touches } from "./affection-policy.mjs";
 import { cancelPreparation } from "./intent.mjs";
 
@@ -151,10 +151,7 @@ export function cancelAffection(s, withdraw = true) {
   }
   if (x.kind === "hug") {
     releaseHug(s);
-    if (s.mode === "approach") {
-      s.plan = [];
-      enter(s, "talk");
-    }
+    if (s.mode === "approach") enter(s, "talk");
   } else if (x.layer === s.pat) {
     s.pat.resume = null;
     stopInteraction(s, s.pat.command);

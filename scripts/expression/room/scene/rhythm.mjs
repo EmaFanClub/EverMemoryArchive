@@ -1,6 +1,8 @@
 import { mealObservation } from "./meal.mjs";
 import { teaBusy, teaLabels } from "./tea.mjs";
 import { nightRole, nightLabel } from "./night-model.mjs";
+import { roomRate, setRoomRate } from "./room-clock.ts";
+export { rates, roomRate, setRoomRate } from "./room-clock.ts";
 
 // Room seconds, not wall time. This is a read model, not an agenda runner.
 // All retained records are small enums and relative times, never content.
@@ -295,13 +297,6 @@ export function rhythmSnapshot(s) {
   };
 }
 
-export const rates = Object.freeze([1, 2, 4, 8]);
-export const roomRate = (s) => (rates.includes(s.debugClock?.rate) ? s.debugClock.rate : 1);
-export function setRoomRate(s, rate) {
-  if (!rates.includes(rate)) return false;
-  s.debugClock = { rate, pinned: rate !== 1 || !!s.debugClock?.pinned };
-  return true;
-}
 const marker = (s) =>
   (s.rehearsal ? s.rehearsal.status + s.rehearsal.index + ":" : "") +
   [0, 1]

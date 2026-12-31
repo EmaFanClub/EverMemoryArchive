@@ -9,10 +9,8 @@ import {
   surfaces,
   hdHeight,
 } from "./floor.mjs";
-import { seatRoute, runLeg } from "./places.mjs";
-import { ob, sight, loc, turn } from "./coordinates.mjs";
-import { laneGap } from "./reading.mjs";
-import { allowed } from "./movement.mjs";
+import { ob, sight, loc, turn, exit } from "./coordinates.mjs";
+import { allowed, laneGap, seatRoute } from "./movement.mjs";
 
 function walkCommand(text) {
   const q = text.match(
@@ -98,32 +96,13 @@ function findCall(s, c) {
   }
   return [];
 }
-// Funnel only forward/backward motion close to an actual opening. Never project
-// across a solid pane; the resulting segment still passes the same sweep as WASD.
-function doorGuide(w, x, z) {
-  const shift = (diff, v) => Math.sign(diff) * Math.min(Math.abs(diff), Math.abs(v) * 0.85);
-  if (
-    Math.abs(x) < Math.abs(z) * 0.6 &&
-    w.x > 0.44 &&
-    w.x < 1.02 &&
-    Math.abs(w.z - 5.66) < 0.425 &&
-    z * (5.66 - w.z) > 0
-  )
-    x = shift(0.764 - w.x, z);
-  else if (Math.abs(z) < Math.abs(x) * 0.6) {
-    for (const [X, Z, v] of [
-      [2.35, 5.15, 0.358],
-      [5.7, 1.105, 0.477],
-    ])
-      if (
-        Math.abs(w.x - X) < 0.44 &&
-        Math.abs(w.z - Z) < v &&
-        x * (X - w.x) > 0 &&
-        Math.abs(w.z - Z) > v - 0.185
-      )
-        z = shift(Z - w.z, x);
-  }
-  return [x, z];
+function plan(s, c, home) {
+  if (!home) return findCall(s, c);
+  return (
+    seatRoute(loc(s.a), loc(exit), loc(s.p), false, ob, 0.445) ||
+    seatRoute(loc(s.a), loc(exit), null, false) ||
+    []
+  );
 }
 function ledge(s, w, j, before, dt) {
   const a = deckAt(...before),
@@ -153,19 +132,11 @@ function ledge(s, w, j, before, dt) {
 }
 // Reserve narrow approaches for the first actor instead of parking the
 // follower in the mouth of the shower/entrance. The user is never moved to yield.
-function waitBeside(s, f) {
-  const [p, a] = f.roles;
-  if (
-    !walks[p.want] ||
-    !["Shower", "Entry"].includes(p.want) ||
-    p.want !== a.want ||
-    p.seat ||
-    a.seat
-  )
-    return false;
-  if (tripGoal(p.want, 0, loc(s.p), loc(s.a), false)?.at(-1) === walks[p.want].p[0]) return false;
+function waitingPath(s, key) {
+  const first = walks[key].p[0];
+  if (tripGoal(key, 0, loc(s.p), loc(s.a), false)?.at(-1) === first) return null;
   const hold =
-    p.want === "Shower"
+    key === "Shower"
       ? [
           [1.514, 5.862],
           [1.418, 4.91],
@@ -179,11 +150,9 @@ function waitBeside(s, f) {
   for (const q of hold) {
     const path = seatRoute(loc(s.a), q, loc(s.p), false);
     if (!path || distance(loc(s.a), q) < 0.11) continue;
-    if (!seatRoute(loc(s.p), walks[p.want].p[0], q, false)) continue;
-    runLeg(f, 1, "clear", "", path);
-    return true;
+    if (seatRoute(loc(s.p), first, q, false)) return path;
   }
-  return false;
+  return null;
 }
 // If a user walks toward a single-file opening after a visit, Astra makes
 // space on her own side. Never steer the player or pass through them.
@@ -260,9 +229,8 @@ export {
   walkPath,
   shareSpace,
   makeRoom,
-  doorGuide,
-  findCall,
+  plan,
   walkCommand,
   tripGoal,
-  waitBeside,
+  waitingPath,
 };

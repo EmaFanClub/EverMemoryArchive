@@ -12,7 +12,7 @@ import { build } from "esbuild";
 import { Hono } from "hono";
 import { spawnSync } from "node:child_process";
 import { buildHost } from "../tools/build-host.mjs";
-import { encode } from "../workbenches/room/ui/packages.mjs";
+import { encode } from "../../../scripts/expression/room/contracts/assets.mjs";
 
 // Exercise the same routes as the plugin, including a real subprocess. The
 // synthetic host has no renderer, account, SSH command or resident access.

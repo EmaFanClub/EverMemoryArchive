@@ -1,5 +1,5 @@
-// Shared by the local compiler and the browser. Only this code defines
-// executable adapters. A manifest can never name an entry script or URL.
+// The packer, installed host and browser read the same ema.assets.v1 bytes.
+// Only this table selects validators; a manifest cannot supply a script or URL.
 const format = "ema.assets.v1";
 const adapters = new Map([
   ["hd0-v1", { kind: "room", main: "room.bin", validate: hd0 }],

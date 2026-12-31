@@ -46,9 +46,7 @@ function hdZone([x, z]) {
 
 const body = 0.155,
   W = 7.15,
-  H = 6.8,
-  NX = 144,
-  NZ = 137;
+  H = 6.8;
 // [minX,minZ,maxX,maxZ,name,radius,occluderHeight]. Snow is ~0.30 m wide.
 // Glass remains solid even when hidden by the generic renderer.
 const blocks = [
@@ -89,7 +87,7 @@ const blocks = [
 const boxes = (back) =>
   blocks.concat([[3.804, 0.828 + back, 4.442, 1.527 + back, "椅子", body, 1.04]]);
 const distance = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
-// Quantize to micrometres so a cell on a closed expanded edge is never
+// Quantize to micrometres so a point on a closed expanded edge is never
 // classified differently by point and slab tests (e.g. 3.955 - .155).
 const hdCoord = (x) => Math.round(x * 1e6) / 1e6;
 const expand = ([x, z, r, t, k, v = body]) => [
@@ -136,98 +134,6 @@ function crosses([x, z], [r, t], [a, b, c, d]) {
 function clear(a, b, rects) {
   return !obstruction(a, rects) && !obstruction(b, rects) && !rects.some((q) => crosses(a, b, q));
 }
-const grids = new Map();
-function grid(back) {
-  if (grids.has(back)) return grids.get(back);
-  const obstacles = boxes(back).map(expand),
-    pts = [],
-    adj = [],
-    colors = [];
-  for (let j = 0; j < NZ; j++)
-    for (let i = 0; i < NX; i++) {
-      const p = [i / 20, j / 20];
-      pts.push(obstruction(p, obstacles) ? null : p);
-      adj.push([]);
-      colors.push(-1);
-    }
-  pts.forEach((p, i) => {
-    if (!p) return;
-    for (let d of [1, NX, NX + 1, NX - 1]) {
-      let k = i + d;
-      if (pts[k] && clear(p, pts[k], obstacles)) {
-        adj[i].push(k);
-        adj[k].push(i);
-      }
-    }
-  });
-  const groups = [];
-  pts.forEach((q, i) => {
-    if (!q || colors[i] >= 0) return;
-    let queue = [i],
-      n = groups.length;
-    colors[i] = n;
-    for (let j = 0; j < queue.length; j++)
-      for (let k of adj[queue[j]])
-        if (colors[k] === -1) {
-          colors[k] = n;
-          queue.push(k);
-        }
-    groups.push(queue);
-  });
-  let mesh = { obstacles, pts, adj, colors, groups };
-  grids.set(back, mesh);
-  return mesh;
-}
-function pickNode(p, g) {
-  let index = -1,
-    best = 1e5;
-  if (obstruction(p, g.obstacles)) return -1;
-  let x = Math.round(p[0] * 20),
-    z = Math.round(p[1] * 20);
-  for (let u = x - 2; u <= x + 2; u++)
-    for (let v = z - 2; v <= z + 2; v++) {
-      let i = u + NX * v,
-        q = g.pts[i];
-      if (!q) continue;
-      const d = distance(p, q);
-      if (d < best && clear(p, q, g.obstacles)) {
-        index = i;
-        best = d;
-      }
-    }
-  return index;
-}
-function flood(start, g) {
-  const i = pickNode(start, g),
-    prev = new Int32Array(g.pts.length).fill(-1);
-  if (i < 0) return null;
-  let queue = [i];
-  prev[i] = i;
-  for (let j = 0; j < queue.length; j++)
-    for (const k of g.adj[queue[j]])
-      if (prev[k] === -1) {
-        prev[k] = queue[j];
-        queue.push(k);
-      }
-  return function (target) {
-    const end = pickNode(target, g);
-    if (end < 0 || prev[end] < 0) return null;
-    if (clear(start, target, g.obstacles)) return [start, target];
-    let ps = [target];
-    for (let k = end; k !== i; k = prev[k]) ps.push(g.pts[k]);
-    ps.push(g.pts[i], start);
-    ps.reverse();
-    let out = [start];
-    for (let k = 0; k < ps.length - 1;) {
-      let j = ps.length - 1;
-      while (j > k && !clear(ps[k], ps[j], g.obstacles)) j--;
-      if (j === k) return null;
-      out.push(ps[j]);
-      k = j;
-    }
-    return out;
-  };
-}
 
 export {
   hdZone,
@@ -242,7 +148,4 @@ export {
   hdHeight,
   scope,
   blocks,
-  grid,
-  flood,
-  pickNode,
 };

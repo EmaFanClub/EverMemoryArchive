@@ -21,7 +21,6 @@ export function priorityBasis(input:EmaInput,target:Target):InboxBasis {
   if(m?.partyAudience==="companion" || m?.audience==="reply")return "reply";
   if(input.sender.isOwner===true)return "owner";
   if(m?.audience==="direct" || m?.audience==="mention")return "direct";
-  if(input.world==="qqbot" && (m?.eventType==="C2C_MESSAGE_CREATE" || m?.eventType==="GROUP_AT_MESSAGE_CREATE"))return "direct";
   const match=contactFor(input.world,input.partId,target.personaId,target.latestCfg);
   if(match?.people.includes(input.sender.id))return "contact";
   return "ordinary";
@@ -90,7 +89,7 @@ export function contextSink(world:string, resolve:Resolve, personasDir:string, t
 type Turn = {scope:string; port:ActorPort; expires:number; phone?:()=>void};
 type LiveBody = {
   v:number; source:string; space:string; actor:string; at:number;
-  current:{activity?:unknown; sleep?:[number,number]; glance?:{begin:number; until:number; token:string; posted:number}};
+  current:{activity?:unknown; sleep?:[number,number]; glance?:{begin:number; readyAt:number; until:number; token:string; posted:number}};
   events?:{at:number; source?:string; kind:string}[];
   media?:("phone"|"computer")[];
   device?:{world:string; via:string; phase:string; begin:number; until:number};
@@ -228,16 +227,20 @@ export function responseAccess(resolve:Resolve,personasDir:string,actors?:Actors
       try {
         const current=()=>{
           const state=check(channel);
-          return state?.turn===s.turn&&!state.awake&&state.glance?.token===token&&
-            state.device?.via==="phone"&&state.device.begin===state.glance.begin ? state.glance : undefined;
+          if(state?.turn!==s.turn||state.awake||state.glance?.token!==token)return;
+          const {glance,device}=state;
+          if(device?.world!==world||device.via!=="phone"||device.begin!==glance.begin||device.until!==glance.until)return;
+          return {readyAt:glance.readyAt,phase:device.phase,until:device.until};
         };
         const action=current();
-        if(!action)throw Error("resident did not acknowledge phone");
-        const ready=action.begin+2350, lifting=ready-Date.now();
+        if(!action||!Number.isSafeInteger(action.readyAt)||action.readyAt>=action.until)
+          throw Error("resident did not acknowledge phone");
+        // The actor's deadline tells us when to look, not whether the phone is ready.
+        const lifting=action.readyAt-Date.now();
         if(lifting>0)await new Promise<void>(done=>setTimeout(done,lifting));
         const valid=()=>{
-          const now=Date.now();
-          return now>=ready && now+3000<action.until && current()!==undefined;
+          const device=current();
+          return !!device && (device.phase==="active"||device.phase==="posted") && Date.now()+3000<device.until;
         };
         if(!valid())throw Error("Device turn expired");
         const phone=s.turn.phone;

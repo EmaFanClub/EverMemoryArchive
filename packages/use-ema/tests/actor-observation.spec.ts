@@ -1505,6 +1505,13 @@ it("checks installation changes during a task, on the next task and after revoca
   expect(f.tasks.at(-1)!.text).not.toMatch(/private-desk|private-reading|"space":|"current":/);
   expect(f.tasks.at(-1)!.text).toContain("下次还叫我阿南好吗");
   expect(f.chat().actorSession?.id).toBe(before.id);
+  // A reply from the previous publication must not charge its same-name replacement.
+  const charges=()=>getOrCreateBudgetLedgerForPersona(id,f.dir)!.listRecentEntries().length;
+  const prior=charges();
+  f.control.during=async()=>{writeFileSync(join(f.owner.role,".creation.json"),
+    JSON.stringify({registered:true,instance:crypto.randomUUID(),syncResult:{personaId:id}}));};
+  await expect(f.studio()).rejects.toThrow("invalid_binding");
+  expect(charges()).toBe(prior);
 });
 
 it("does not submit one-use pictures into an existing handle or reuse their handle later",async()=>{
@@ -1558,7 +1565,7 @@ it("reuses the Room handle in World and back; personal experience is not live ac
   await f.visit("private-room");
   const logical = f.chat().actorSession!.id;
   const at = Date.now();
-  f.control.body={...f.grant,at,events:[{at,kind:"together",text:"private-tea"}]};
+  f.control.body={...f.grant,at,events:[{at,kind:"reflection",text:"private-tea"}]};
   await Promise.all([f.alone(), f.inbound()]);
   expect(f.tasks.map(t => t.session)).toEqual(["live","live","live"]);
   expect(f.tasks[0].text).toContain("房间实况");
@@ -1926,7 +1933,7 @@ it.each([true,false])("protects private words in World replies only on the expos
 it("keeps anonymous QQ speakers distinct across input, memory lookup and archive",async()=>{
   const {f,pick}=memoryFixture(false,"large"), a="a".repeat(32), b="b".repeat(32);
   const batch=[a,b,a,"friend"].map((sender,i)=>({
-    id:"m"+i,world,partId:channel,sender:{id:sender,name:i===3?"小春":sender},
+    id:"m"+i,world,partId:channel,sender:{id:sender,name:i===3?"12345":sender},
     content:"好",timestamp:Date.now(),
   }));
   await dispatchWorldInputToAgentSession(id,batch,f.dir,f.options);
@@ -1935,7 +1942,7 @@ it("keeps anonymous QQ speakers distinct across input, memory lookup and archive
   const names=rows.map(r=>r.senderName);
   expect(names[0]).not.toBe(names[1]);
   expect(names[2]).toBe(names[0]);
-  expect(names[3]).toBe("小春");
+  expect(names[3]).toBe("12345");
   expect(Array.from(prompt.matchAll(/by="([^"]+)"/g),m=>m[1])).toEqual(names);
   await vi.waitFor(()=>expect(pick).toHaveBeenCalledOnce());
   const lookup=JSON.stringify(pick.mock.calls[0][0].messages);

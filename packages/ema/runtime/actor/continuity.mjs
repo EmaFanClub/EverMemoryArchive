@@ -7,11 +7,11 @@ import {live,view} from "../hd0/device.mjs";
 import {NAME,readJournal,recent} from "./journal.mjs";
 
 const paired={
-  read_with:{action:"join_reading",text:"一起读书已开始"},
-  listen_with:{action:"join_listening",text:"一起听歌已开始"},
-  sit_with:{action:"sit_together",text:"两人在一起坐下"},
-  game_with:{action:"join_game",text:"一起玩游戏已开始"},
-  meal_with:{action:"meal_together",text:"一起用餐现场动作已完成"}
+  read_with:"join_reading",
+  listen_with:"join_listening",
+  sit_with:"sit_together",
+  game_with:"join_game",
+  meal_with:"meal_together"
 };
 const clip=(s,n)=>Array.from(s).slice(0,n).join("");
 const positive=n=>Number.isSafeInteger(n)&&n>0;
@@ -73,7 +73,7 @@ export function body(l,seconds){
   const current={place:l.habitat.at,activity:job?.id||l.activity,phone:l.view.phone};
   if(job?.id==="sleep"){
     current.sleep=[job.start,job.end];
-    if(g)Object.assign(current,{activity:"phone",glance:{...g}});
+    if(g)Object.assign(current,{activity:"phone",glance:{...g,readyAt:lifted(g)}});
   }
   if(!job&&l.activity==="reading"&&l.lost==null){
     Object.assign(current,{book:clip(l.r.book.title,64),page:l.r.cursor.number});
@@ -91,12 +91,6 @@ export function eventsOf(l,now){
   }));
   if(l.memo?.text)events.push({at:Math.trunc(l.memo.at*1000),kind:"reflection",text:clip(l.memo.text,108)});
   for(const m of l.retrospect?.memories??[])events.push({at:m.at*1000,kind:"reflection",text:m.feeling});
-  // Only authenticated completions: a plan, invitation or nearby avatar is
-  // not evidence of a shared moment.
-  for(const e of l.retrospect?.events??[]){
-    if(e.source==="room"&&e.status==="completed"&&typeof e.action==="string"&&Object.hasOwn(paired,e.action))
-      events.push({at:e.at*1000,kind:"together",text:paired[e.action].text});
-  }
   // Retain the last real bedside interruption through the morning. No ACK
   // is not proof that a transport failed.
   if(l.bedside){
@@ -120,7 +114,7 @@ function episode(action,previous){
 function* episodes(rows,scope){
   for(const {round,room,life} of rows){
     if(room){
-      const action=paired[room.action]?.action,outcome=room.status,at=room.at*1000;
+      const action=paired[room.action],outcome=room.status,at=room.at*1000;
       if(!action)continue;
       const id="room:"+(room.ticket??at+":"+action+":"+outcome);
       yield {...scope,id,world:"room",startedAt:at,at,action,outcome,

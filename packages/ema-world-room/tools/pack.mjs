@@ -1,7 +1,7 @@
 // Run from the source tree. No glob over the workspace or the user's home.
 import { basename, extname, relative, resolve, isAbsolute } from "node:path";
 import { lstatSync, readFileSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
-import { encode, header } from "../workbenches/room/ui/packages.mjs";
+import { encode, header } from "../../../scripts/expression/room/contracts/assets.mjs";
 
 const [kind, source, dest, ...rest] = process.argv.slice(2);
 if (rest.length || !["avatar","hd0"].includes(kind) || !source || !dest ||

@@ -16,12 +16,12 @@ import {
   splitList,
   toErrorMessage,
   warnNonFatal,
-  worldBindingCandidates,
   type UseEmaRuntimeOptions,
   type WorkbenchRequest,
   type WorkbenchResponse,
 } from "../shared.js";
 import { getOrCreateBudgetLedgerForPersona } from "../services/budget-ledger.js";
+import { bindWorld, worldBindingCandidates } from "../services/world-binding.js";
 import { listPersonas, personaExists, resolveTargetPersonaId } from "../services/persona-store.js";
 
 export interface WorldBudgetRouteContext {
@@ -61,7 +61,7 @@ export async function handleWorldAndBudgetRoute(
     const activeWorlds = client ? [...client.mounted.keys()] : [];
     const { installed } = savedWorlds(globalCfg.configPath);
     const bindings = { ...globalCfg.world.bindings };
-    const defaultPersona = worldBindingCandidates(globalCfg, "qqbot").find(Boolean) ?? "";
+    const defaultPersona = worldBindingCandidates(globalCfg, "qqbot")[0] ?? "";
     if (defaultPersona) bindings.qqbot = defaultPersona;
 
     const availablePersonas = listPersonas(personasDir).map((p) => ({
@@ -245,47 +245,18 @@ export async function handleWorldAndBudgetRoute(
           return { status: 404, body: { error: `Persona '${targetPersona}' not found.` } };
         }
       }
-      updateEmaWorldConfig(
-        globalCfg.configPath,
-        (world) => {
-          const prevBindings =
-            world.bindings && typeof world.bindings === "object"
-              ? { ...(world.bindings as Record<string, unknown>) }
-              : {};
-          if (targetPersona) {
-            prevBindings[body.connector!] = targetPersona;
-          } else {
-            delete prevBindings[body.connector!];
-          }
-          world.bindings = prevBindings;
-          if (body.connector === "qqbot") {
-            const prevQQ =
-              world.qqbot && typeof world.qqbot === "object"
-                ? { ...(world.qqbot as Record<string, unknown>) }
-                : {};
-            if (targetPersona) {
-              prevQQ.default_persona = targetPersona;
-            } else {
-              delete prevQQ.default_persona;
-            }
-            world.qqbot = prevQQ;
-          }
-        },
-        { chmod0600: hasInlineSecret },
-      );
-      if (client?.mounted.get(body.connector)?.binding) {
-        await client.bind(body.connector, targetPersona || null);
-      }
-      const personaList = listPersonas(personasDir);
-      const matched = personaList.find((p) => p.id === targetPersona);
-      const displayName = matched?.name || targetPersona;
+      const { after, saved, applied } = await bindWorld(globalCfg.configPath, client, body.connector, targetPersona || null);
+      if (!saved) return { status: 409, body: { error: "默认伙伴设置已变化，请刷新后核对。" } };
+      const setting = targetPersona ? "已保存默认伙伴设置" : "已清除默认伙伴设置";
       return {
         status: 200,
         body: {
           success: true,
           installed: currentInstalled,
-          boundPersona: targetPersona,
-          message: targetPersona ? `已绑定到「${displayName}」` : "已取消伴侣绑定（仅接收不回复）",
+          boundPersona: after.saved ?? "",
+          saved,
+          applied,
+          message: setting + (applied ? "，已生效" : "，尚未确认生效"),
         },
       };
     }
@@ -454,7 +425,7 @@ export async function handleWorldAndBudgetRoute(
       const latestQQBot = latestCfg.world.qqbot;
       const qqbotMounted = client?.mounted.has("qqbot");
       if (client && qqbotMounted && latestQQBot) {
-        const defaultPersona = worldBindingCandidates(latestCfg, "qqbot").find(Boolean) ?? "";
+        const defaultPersona = worldBindingCandidates(latestCfg, "qqbot")[0] ?? "";
         let reconfigRes: { ok?: boolean; error?: string; status?: Record<string, unknown> } | null = null;
         try {
           reconfigRes = (await client.router.read("/world/qqbot/actions/reconfigure", {

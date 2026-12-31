@@ -303,6 +303,7 @@ export class ActorRuntime {
     if (turn.submitted) return;
     turn.submitted=true;
     const {kind,change,notices}=turn;
+    turn.scene?.submitted();
     for (const ref of notices) this.#notices.delete(ref);
     if (kind==="ambient") this.pulseSlots=[...this.pulseSlots.filter(t=>now-t<3600),Math.ceil(now)];
     const fresh=change?.links.filter(x=>x.kind!=="delivery" && x.until>now)??[];
@@ -507,7 +508,7 @@ export class ActorRuntime {
     const due=attentionDue({
       now,next:this.next,occupied:!!current,blocked:current?.id==="sleep",
       foreground:!!this.delivery || this.#foreground.size>0,backoff:this.backoff,retryable:transportFaults.includes(this.fault),
-      slots:this.pulseSlots,change,event:scene?.event,busy:scene?.busy,
+      slots:this.pulseSlots,change,event:scene?.invitation,busy:scene?.busy,
     });
     return {...due,scene,change:change.rows.length ? change : undefined};
   }
@@ -586,10 +587,12 @@ export class ActorRuntime {
     } catch (error) {
       if (this.closed && this.active) return;
       const {message,renew}=error;
-      if (this.binding && ["invalid_binding","disconnected","pricing_missing","model_missing"].includes(message)) throw error;
+      if (this.binding && ["invalid_binding","disconnected"].includes(message)) throw error;
       if (message==="expired") status="expired";
       else {
-        if (!renew) fault=FAULTS.includes(message)?message:"transport";
+        // A missing quote blocks inference, not the scene. Calls cannot bypass setup backoff.
+        if (!renew) fault=message==="pricing_missing" || message==="model_missing" ? "setup"
+          : FAULTS.includes(message)?message:"transport";
         status=renew?"budget":"failed";
         if (timer && (renew || !turn.scheduled)) {
           const {stage,...retry}=retryAttention(this.errors,{now:clock(),error:fault??"budget_limit",renew});
