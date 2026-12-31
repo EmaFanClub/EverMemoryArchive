@@ -1,4 +1,4 @@
-import type { LiveConversationTurn } from "@prism-shadow/ema-actor/cognition/actor-session.js";
+import type { LiveConversationTurn } from "@prism-shadow/ema-actor";
 
 /** Stored per-turn measurements. The evaluator itself is not part of recall. */
 export interface ObjectiveTurnMetrics {

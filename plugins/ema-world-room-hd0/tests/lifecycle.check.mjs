@@ -7,7 +7,7 @@ import { pageFor } from "./presence-page.mjs";
 import { digest } from "../resident/io.ts";
 import { CNY, CAP, HOLD, day, midnight, price } from "../resident/energy.ts";
 import { FixtureEnergy } from "./energy.ts";
-import { acquireArchiveWriter, readArchiveCheckpoint } from "@prism-shadow/ema-actor";
+import { acquireRuntimeLease, readRuntimeCheckpoint } from "@prism-shadow/ema-penguin/runtime-lease.js";
 
 const {page}=await import("../resident/journal.mjs");
 const {begin}=await import("../runtime/dwelling.mjs");
@@ -88,7 +88,7 @@ test("a crash after applying a plan preserves the longer deadline; fractional ch
   l.persist=(...args)=>{persist(...args);if(l.pause)snapshot=l.lease.read()};
   try { await l.decide(now); } finally { await l.close(); }
   assert(snapshot.pending && snapshot.next===now+3600);
-  const writer=acquireArchiveWriter(l.home);
+  const writer=acquireRuntimeLease(l.home);
   try { writer.commit(undefined,{next:snapshot.next+.25,pending:snapshot.pending,errors:snapshot.errors}); }
   finally { writer.close(); }
   b=await fixture({home:l.home,now:now+1});
@@ -230,24 +230,29 @@ for (const managed of [false,true]) test("shutdown drains a pending decision, ma
     await Promise.all([finish(),a,b]);
   }
   assert.equal(page(life.home,now).rows[0].status,managed?"interrupted":"ok");
-  assert.equal(readArchiveCheckpoint(life.home).pending,managed);
+  assert.equal(readRuntimeCheckpoint(life.home).pending,managed);
   const successor=await fixture({home:life.home,now:now+1});
   try {
     assert.equal(successor.next,now+(managed?301:600));
     await successor.tick(now+300,1);
     assert.equal(successor.energy.meter(now).calls,1);
   } finally { await successor.close(); }
-  assert.equal(readArchiveCheckpoint(life.home).pending,false);
+  assert.equal(readRuntimeCheckpoint(life.home).pending,false);
 });
 
-test("shutdown disarms an idle actor without scheduling another decision",async()=>{
+test("shutdown disarms an idle actor without scheduling another decision",async t=>{
   const life=await fixture({now,clock:()=>now});
   life.emit(now);
+  const schedule=t.mock.method(globalThis,"setTimeout");
+  const clear=t.mock.method(globalThis,"clearTimeout");
   life.start(assert.fail);
   assert.equal(life.alarm,now+5);
+  const timer=schedule.mock.calls[0].result;
+  assert.equal(timer.hasRef(),false);
   await life.close();
-  assert.equal(life.timer.hasRef(),false);
-  const saved=readArchiveCheckpoint(life.home);
+  assert.ok(clear.mock.calls.some(call=>call.arguments[0]===timer));
+  assert.equal(schedule.mock.callCount(),1);
+  const saved=readRuntimeCheckpoint(life.home);
   assert.equal(saved.next,now+5);
   assert.equal(saved.pending,false);
 });
@@ -283,7 +288,7 @@ test("a switched parent directory cannot create a writer in a different home",()
   const root=fixtureHome(), real=join(root,"real"), alias=join(root,"alias");
   mkdirSync(join(real,"state"),{recursive:true});
   symlinkSync(real,alias,process.platform==="win32"?"junction":"dir");
-  assert.throws(()=>acquireArchiveWriter(join(alias,"state")),/invalid_binding/);
+  assert.throws(()=>acquireRuntimeLease(join(alias,"state")),/invalid_binding/);
   assert.equal(existsSync(join(real,"state","writer.sqlite")),false);
 });
 
@@ -371,17 +376,17 @@ test("a legacy lease becomes one checkpoint; neither late writes nor damage revi
   const data={source,next:now,errors:0,pending:false};
   writeFileSync(writer,"",{mode:0o600});
   save(join(home,"resume.json"),data);
-  const first=acquireArchiveWriter(home,source);
+  const first=acquireRuntimeLease(home,source);
   try {
     assert.equal(first.read().next,now);
     first.commit({activity:"resting"},{...data,next:now+5});
-    assert.throws(()=>readArchiveCheckpoint(home),/busy/);
+    assert.throws(()=>readRuntimeCheckpoint(home),/busy/);
   } finally { first.close(); }
-  const next=acquireArchiveWriter(home,source);
+  const next=acquireRuntimeLease(home,source);
   try {
     assert.throws(()=>first.commit({},data));
     assert.deepEqual(next.read(),{...data,activity:"resting",next:now+5});
   } finally { next.close(); }
   writeFileSync(writer,"not a database");
-  assert.throws(()=>readArchiveCheckpoint(home),/storage/);
+  assert.throws(()=>readRuntimeCheckpoint(home),/storage/);
 });

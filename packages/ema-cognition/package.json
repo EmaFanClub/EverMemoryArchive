@@ -7,6 +7,7 @@
     "./dist/media-preview-worker.js"
   ],
   "exports": {
+    "./attention.js": "./dist/attention.js",
     "./channel-defer.js": "./dist/channel-defer.js",
     "./context-perception.js": "./dist/context-perception.js",
     "./inbox-store.js": "./dist/inbox-store.js",

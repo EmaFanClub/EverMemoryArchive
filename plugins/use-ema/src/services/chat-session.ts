@@ -3,10 +3,10 @@ import { DatabaseSync } from "node:sqlite";
 import { setTimeout as delay } from "node:timers/promises";
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { actorDigest, type ActorAudience } from "@prism-shadow/ema-actor";
 import {
-  actorDigest, ActorStore, ActorStoreError as ChatArchiveError, type ActorAudience,
-  type ActorMessage, type ActorStoreChat,
-} from "@prism-shadow/ema-actor";
+  ActorStore, ActorStoreError as ChatArchiveError, type ActorMessage, type ActorStoreChat,
+} from "@prism-shadow/ema-actor/store.js";
 import { privateOrigin } from "@prism-shadow/ema-world/settings.js";
 import { worldSpeaker } from "@prism-shadow/ema-cognition/speaker.js";
 import type { WorldPost } from "@prism-shadow/ema-action";

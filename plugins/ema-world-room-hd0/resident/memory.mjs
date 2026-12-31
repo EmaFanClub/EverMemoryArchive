@@ -1,14 +1,11 @@
 import * as reflection from "./reflection.mjs";
 import * as association from "./association.mjs";
 import { readAssociations } from "@prism-shadow/ema-memory";
-import { bindMemory as bind } from "@prism-shadow/ema-actor";
 import { digest, record } from "./io.ts";
 import { eventsOf } from "./continuity.mjs";
 import { lingering, perception } from "./reading-awareness.mjs";
 
-export const bindMemory = (l,make) => bind(l,make,notebook);
-
-const notebook=l=>({
+export const notebook=l=>({
   restore(now,prior) {
     l.retrospect=reflection.clean(l.retrospect,now,l.library);
     l.sight=perception.clean(l.sight,l.library);

@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { pipe } from "../../ema-world-room-hd0/resident/protocol.mjs";
+import { pipe } from "../../ema-world-room-hd0/resident/io.ts";
 import { openResidentRoom } from "../../ema-world-room-hd0/resident/resident-room.js";
 import { residentIdentity } from "../../ema-world-room/runtime/server/identity.mjs";
 

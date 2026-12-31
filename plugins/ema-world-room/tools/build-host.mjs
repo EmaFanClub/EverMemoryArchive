@@ -40,7 +40,7 @@ export async function buildHost(target) {
     const leaf = /^packages\/(ema-actor|ema-world|ema-action-motion)\/(dist\/[\w/-]+\.js)$/.exec(name);
     if (leaf) {
       const [, id, file] = leaf;
-      if (imports.some(i => i.external && (name !== "packages/ema-actor/dist/actor-store.js" || !i.path.startsWith("node:"))))
+      if (imports.some(i => i.external && (name !== "packages/ema-actor/dist/store.js" || !i.path.startsWith("node:"))))
         throw Error("Unexpected EMA dependency: " + name);
       const pkg = "node_modules/@prism-shadow/" + id + "/";
       if (!files.has(pkg + "package.json")) include(pkg + "package.json", join(root, "packages", id, "package.json"));

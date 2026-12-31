@@ -12,7 +12,7 @@ import { digest } from "../resident/io.ts";
 
 const { actor:ACTOR, persona:PERSONA, state:STATE }=installation();
 const c=await import("../resident/continuity.mjs");
-const {bindMemory}=await import("../resident/memory.mjs");
+const {notebook}=await import("../resident/memory.mjs");
 const {Journal}=await import("../resident/journal.mjs");
 const {Room,fixtureBook}=await import("../runtime/reading.mjs");
 const {begin}=await import("../runtime/dwelling.mjs");
@@ -181,7 +181,7 @@ test("a granted reader sees committed rows only; a busy archive never blocks the
   assert.ok(!existsSync(join(home,"trajectory.sqlite")));
 
   const l={...host(home),binding:access};
-  l.memory=bindMemory(l);
+  l.memory=notebook(l);
   const j=new Journal(home,now);
   assert.ok(j.witnessed({action:"read_with",status:"completed",at:now}));
   save(grant,{...good,source:digest("other")});

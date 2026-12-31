@@ -1,6 +1,6 @@
 import type { EmaRouter } from "@prism-shadow/ema-world";
 import { contactFor, qqBotConfig, qqChannelPersona, type QQSettings } from "./config.js";
-import { privateChannel } from "./delivery.mjs";
+import { privateChannel } from "./delivery.ts";
 
 export const contact = {
   recipient(cfg: QQSettings, channel: string) {

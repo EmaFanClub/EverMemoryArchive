@@ -5,7 +5,7 @@ import {
   type HD0View as RoomView, type HD0Motion as RoomMotion,
 } from "./hd0-actions.js";
 import { privateLens } from "./private-lens.js";
-import type { Residence, WorldObservation } from "@prism-shadow/ema-actor";
+import type { Residence, WorldObservation } from "@prism-shadow/ema-penguin/observation.js";
 export { roomView, type RoomView, type RoomMotion };
 
 // Name the actor's movement, not the visitor's controls.

@@ -1,8 +1,8 @@
-import type { ActorMessage, ActorStore } from "../actor-store.js";
+import type { ActorMessage, ActorStore } from "./store.js";
 import { row, list, code, plain, clip } from "@prism-shadow/ema-cognition/context-perception.js";
 import { isPrivateWorld, privateOrigin } from "@prism-shadow/ema-world/settings.js";
 import { normalizeFriendlySpeakerName, worldSpeaker } from "@prism-shadow/ema-cognition/speaker.js";
-import { unseen, type ActorAudience, type ActorSession, type LiveConversationTurn } from "./actor-session.js";
+import { unseen, type ActorAudience, type ActorSession, type LiveConversationTurn } from "./session.js";
 
 export const turnId = (session:string, end:number) => session + "#" + end;
 

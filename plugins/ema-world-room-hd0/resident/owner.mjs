@@ -3,7 +3,7 @@ import { lstatSync, realpathSync } from "node:fs";
 import { createConnection } from "node:net";
 import { join } from "node:path";
 import { installation, stateHome } from "./identity.ts";
-import { pipe } from "./protocol.mjs";
+import { pipe } from "./io.ts";
 import { encounterGreeting, frames, FRAME_BYTES, projectionBytes, readFrame } from "../src/room-wire.ts";
 
 function endpoint() {

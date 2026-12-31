@@ -3,10 +3,10 @@ import { dirname, join, resolve } from "node:path";
 import { homedir } from "node:os";
 import { isDeepStrictEqual } from "node:util";
 import { parse } from "smol-toml";
-import {
-  actorDigest, idleDeadline, readArchiveCheckpoint, startActor, type ActorBinding,
-  type ActorPort, type WorldObservation,
-} from "@prism-shadow/ema-actor";
+import { actorDigest, type ActorBinding } from "@prism-shadow/ema-actor";
+import { idleDeadline } from "@prism-shadow/ema-cognition/attention.js";
+import { ObservationClock, type ObservationOptions, type ScenePort, type WorldObservation } from "@prism-shadow/ema-penguin/observation.js";
+import { readRuntimeCheckpoint } from "@prism-shadow/ema-penguin/runtime-lease.js";
 import { loadEmaGlobalConfig, type EmaGlobalConfig } from "@prism-shadow/ema-penguin/project.js";
 import { DEFAULT_PENGUIN_PROJECT_ID as project } from "@prism-shadow/ema-penguin/paths.js";
 import type { Residence } from "../world-contract.js";
@@ -31,7 +31,10 @@ export type ActorStatus = {
   reason?: string;
   nextAt?: number;
 };
-export type { ActorPort };
+export type ActorPort = ScenePort & Readonly<Pick<ActorBinding, "directory" | "source" | "key">> & {
+  input(ref: string, stage: string): void;
+  notice(world: string, valid: () => boolean): () => void;
+};
 export type Actors = Pick<ActorHost,"status"|"space"|"port"> &
   Partial<Pick<ActorHost,"actions"|"memory"|"create"|"canEnrol"|"setEnabled"|"snapshot"|"residence"|"local">>;
 type Owner = { instance:string; enabled:boolean; resident?:string; version?:string };
@@ -39,6 +42,7 @@ type Worker = { port:ActorPort; active(verified?:{ record:Owner; home:string }):
 type ActorSlot = { report: ActorStatus; transition?: Promise<void>; worker?: Worker };
 function offline(error: unknown): ActorStatus {
   const reason = error instanceof Error ? error.message : error;
+  if (typeof reason === "string" && reason.endsWith(" disconnected")) return { state: "offline", reason: "disconnected" };
   return { state: "offline", reason: reason === "invalid_binding" || reason === "busy" || reason === "disconnected"
     ? reason : "storage" };
 }
@@ -52,6 +56,43 @@ const directory = (path: string) => {
   mkdirSync(path, { recursive: true, mode: 0o700 });
   if (realpathSync(path) !== resolve(path)) throw Error("invalid_binding");
 };
+
+type Launch = Pick<ObservationOptions, "observe" | "report" | "channel" | "idleUntil" | "memory"> & {
+  binding: ActorBinding & { resident?: boolean };
+  residence?: { id: string; code: Residence; openScene: OpenScene };
+  active(): boolean;
+  fail(reason: string): void;
+};
+
+// The host owns admission, the mounted scene and shutdown. A scene can extend
+// the clock, but it neither selects the installation nor owns the lease.
+export async function startActor(home: string, { binding, residence, fail, ...options }: Launch):
+  Promise<ActorPort & { close(): Promise<void> }> {
+  const { directory, key, persona, project, space, source } = binding;
+  if (actorDigest(home) !== source || !options.active()) throw Error("invalid_binding");
+  let close: (() => Promise<void>) | undefined;
+  try {
+    const loop = await ObservationClock.open(home, undefined, {
+      ...options, binding, offline: () => fail("disconnected"),
+      residence: residence?.id ?? null, openScene: residence?.openScene, restore: residence?.code.restore,
+      scope: actorDigest(JSON.stringify(["personas/" + persona, project, space])),
+    }, residence?.code.Runtime);
+    close = () => loop.close();
+    if (!options.active()) throw Error("invalid_binding");
+    loop.persist();
+    loop.emit(loop.clock());
+    const port = Object.assign(residence?.code.port?.(loop) ?? {}, {
+      directory, key, source, close,
+      input(ref: string, stage: string) { if (loop.live()) loop.input(ref, stage); },
+      notice(world: string, valid: () => boolean) { return loop.hear(world, () => loop.live() && valid()); },
+    });
+    loop.start(fail);
+    return port;
+  } catch (error) {
+    await close?.();
+    throw Error(offline(error).reason);
+  }
+}
 
 // Enrol a published creation, not a name from a directory scan.
 // Keep the switch and the lifetime outside the exportable character package.
@@ -164,7 +205,7 @@ export class ActorHost {
         // Starting and draining can still hold the exclusive checkpoint.
         if (slot?.transition) return;
         if (record.resident) residentFile(join(home, "writer.sqlite"));
-        if (!readArchiveCheckpoint(home, grant.source, residence?.id ?? null)?.source) return;
+        if (!readRuntimeCheckpoint(home, grant.source, residence?.id ?? null)?.source) return;
       }
       // A live body does not require reading any historical records.
       return { get recorded() { return residence?.code.readEpisodes?.(home, grant, now); }, body: worker?.port.body?.() };
@@ -314,13 +355,16 @@ export class ActorHost {
       };
       const idleUntil = (now:number) =>
         idleDeadline(now, loadEmaGlobalConfig(this.cfg.configPath).activities?.personas?.[id]);
-      const port = await startActor(home, { ...grant, resident: initial.resident !== undefined }, observe, active,
-        status => { if (!abort.signal.aborted) slot.report = {...status,state:"online"}; },
-        reason => {
+      const port = await startActor(home, {
+        binding: { ...grant, resident: initial.resident !== undefined },
+        observe, active, residence, channel, idleUntil, memory: memory.autonomous ?? null,
+        report(status) { if (!abort.signal.aborted) slot.report = { ...status, state: "online" }; },
+        fail(reason) {
           if (abort.signal.aborted) return;
           abort.abort();
           void slot.worker?.stop(reason);
-        },residence,channel,idleUntil,memory.autonomous ?? null);
+        },
+      });
       let closeRoom: (() => Promise<void>) | undefined;
       let stopping: Promise<void> | undefined;
       const stop = (reason = "disconnected") => stopping ??= (async () => {

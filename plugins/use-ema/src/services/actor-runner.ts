@@ -1,10 +1,9 @@
 import { DEFAULT_PENGUIN_PROJECT_ID } from "@prism-shadow/ema-penguin/paths.js";
 import { loadEmaGlobalConfig, type EmaGlobalConfig } from "@prism-shadow/ema-penguin/project.js";
 import type { EmaInput } from "@prism-shadow/ema-world/interfaces.js";
-import {
-  actorEvidence, runActorSession, type ActorAudience, type ActorSession,
-  type SessionTurn, type SessionTools, type WorldObservation,
-} from "@prism-shadow/ema-actor";
+import { runActorSession, type ActorAudience, type ActorSession, type SessionTurn, type SessionTools } from "@prism-shadow/ema-actor";
+import { actorEvidence } from "@prism-shadow/ema-actor/evidence.js";
+import type { WorldObservation } from "@prism-shadow/ema-penguin/observation.js";
 import { DEFAULT_ACTOR_CONTEXT_BYTES, memoryScope } from "@prism-shadow/ema-memory/cognition/dialogue.js";
 import { privateOrigin } from "@prism-shadow/ema-world/settings.js";
 import { echoesPrivate } from "@prism-shadow/ema-action/private-quote.js";

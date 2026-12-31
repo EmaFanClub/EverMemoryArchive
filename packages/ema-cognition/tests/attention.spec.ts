@@ -1,6 +1,6 @@
 import { expect, it, vi } from "vitest";
-import { attentionDue, attentionDeadline, idleDeadline, retryAttention, resumeAttention } from "../src/cognition/attention.js";
-import { Perception } from "@prism-shadow/ema-cognition/world-attention.js";
+import { attentionDue, attentionDeadline, idleDeadline, retryAttention, resumeAttention } from "../src/attention.js";
+import { Perception } from "../src/world-attention.js";
 
 it("uses the actor's idle interval, independent of where she may post", () => {
   const pin = {minWakeMinutes:30, maxWakeMinutes:90, initiative:"outgoing", world:"qqbot"};
@@ -79,6 +79,4 @@ it("defers until renewal and backs off from the failure time, never from an old 
     .toEqual({next:1007,errors:2,stage:"budget",fault:"budget_limit"});
   expect(retryAttention(0,{now:102,error:"action"})).toEqual({next:402,errors:1,stage:"deferred",fault:"action"});
   expect(retryAttention(8,{now:105,error:"auth"})).toEqual({next:21705,errors:9,stage:"deferred",fault:"auth"});
-  expect(retryAttention(8,{now:110,error:"usage",blocked:true}))
-    .toEqual({next:21710,errors:9,stage:"blocked",fault:"usage"});
 });

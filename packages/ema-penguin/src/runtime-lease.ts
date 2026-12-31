@@ -110,7 +110,7 @@ function snapshot(archive: Archive | undefined, residence: string | null): State
 }
 
 /** Offline inspection never creates a file, acquires a lease or migrates a checkpoint. */
-export function readArchiveCheckpoint(home: string, source?: string, residence: string | null = originalResidence) {
+export function readRuntimeCheckpoint(home: string, source?: string, residence: string | null = originalResidence) {
   checkResidence(residence);
   if (!lstatSync(home,{throwIfNoEntry:false})) return;
   const path = location(home,source);
@@ -123,11 +123,11 @@ export function readArchiveCheckpoint(home: string, source?: string, residence: 
   finally { db.close(); }
 }
 
-/** One exclusive actor writer. Omitted residence selects the original archive;
+/** One exclusive runtime lease. Omitted residence selects the original archive;
  * null selects no residence. Pass (world, actor, notebook) to separate the
  * selected residence's notebook from shared actor fields, or (undefined, actor)
  * to advance the actor alone without writing any physical state. */
-export function acquireArchiveWriter(home: string, source?: string, residence: string | null = originalResidence) {
+export function acquireRuntimeLease(home: string, source?: string, residence: string | null = originalResidence) {
   checkResidence(residence);
   mkdirSync(home, { recursive: true, mode: 0o700 });
   const path = location(home,source);

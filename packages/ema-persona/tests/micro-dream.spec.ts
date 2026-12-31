@@ -2,7 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { actorDigest } from "@prism-shadow/ema-actor/cognition/actor-session.js";
+import { actorDigest } from "@prism-shadow/ema-actor";
 import {
   appendColdArchiveRecord,
   readColdArchiveRecords,

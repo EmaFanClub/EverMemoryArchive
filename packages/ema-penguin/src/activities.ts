@@ -2,7 +2,7 @@ import { cognitionFor, type CognitionProfile, type EmaCognitionConfig } from "@p
 import { parseReadingOptions, type ReadingOptions } from "@prism-shadow/ema-world/reading/options.js";
 import { requireNonEmptyString, type RouteKey } from "@prism-shadow/ema-core/config.js";
 import { parseRouteKey } from "@prism-shadow/ema-world/settings.js";
-import type { Cadence } from "@prism-shadow/ema-actor";
+import type { Cadence } from "@prism-shadow/ema-cognition/attention.js";
 import type { QuietPolicyConfig } from "@prism-shadow/ema-action/quiet-policy.js";
 
 export interface EmaPersonaActivityConfig extends Cadence, RouteKey, ReadingOptions {

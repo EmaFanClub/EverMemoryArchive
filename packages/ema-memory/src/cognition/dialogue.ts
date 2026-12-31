@@ -1,6 +1,6 @@
-import type { ActorMessage } from "@prism-shadow/ema-actor/actor-store.js";
-import type { ActorAudience, ActorSession } from "@prism-shadow/ema-actor/cognition/actor-session.js";
-import { actorEvidence, type DialogueItem } from "@prism-shadow/ema-actor/cognition/actor-evidence.js";
+import type { ActorMessage } from "@prism-shadow/ema-actor/store.js";
+import type { ActorAudience, ActorSession } from "@prism-shadow/ema-actor";
+import { actorEvidence, type DialogueItem } from "@prism-shadow/ema-actor/evidence.js";
 import type { RouteKey } from "@prism-shadow/ema-core/config.js";
 import { isPrivateWorld, privateOrigin } from "@prism-shadow/ema-world/settings.js";
 

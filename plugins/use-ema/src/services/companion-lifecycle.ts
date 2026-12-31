@@ -13,7 +13,7 @@ import { loadOrCreateCognitiveState } from "@prism-shadow/ema-persona/state.js";
 import { readActivityStoreSnapshot } from "./activity-archive.js";
 import { readArchiveIndex } from "@prism-shadow/ema-memory/archive/store.js";
 import { cognitionFor } from "@prism-shadow/ema-cognition/profile.js";
-import { committedActorTurns } from "@prism-shadow/ema-actor";
+import { committedActorTurns } from "@prism-shadow/ema-actor/evidence.js";
 import { memoryModelsFor } from "@prism-shadow/ema-penguin/model.js";
 import type { EmaGlobalConfig } from "@prism-shadow/ema-penguin/project.js";
 import type { EmaPersonaActivityConfig } from "@prism-shadow/ema-penguin/activities.js";

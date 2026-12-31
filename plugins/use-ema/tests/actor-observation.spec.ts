@@ -10,9 +10,10 @@ import * as penguin from "@prismshadow/penguin-core";
 import { stringify } from "smol-toml";
 import { sendPersonaChatMessage } from "../src/studio-chat.js";
 import { createUseEmaRoutes } from "../src/routes.js";
-import {
-  actorDigest, actorEvidence, readArchiveCheckpoint, startActor, type ActorBinding,
-} from "@prism-shadow/ema-actor";
+import { actorDigest, type ActorBinding } from "@prism-shadow/ema-actor";
+import { actorEvidence } from "@prism-shadow/ema-actor/evidence.js";
+import { readRuntimeCheckpoint } from "@prism-shadow/ema-penguin/runtime-lease.js";
+import { startActor } from "../src/services/actor-host.js";
 import { DEFAULT_ACTOR_CONTEXT_BYTES } from "@prism-shadow/ema-memory/cognition/dialogue.js";
 import { sharedRoute } from "@prism-shadow/ema-world/contact.js";
 import { actorBinding } from "../src/services/actor-binding.js";
@@ -1839,8 +1840,10 @@ it.each(["revoke","reset"])("rechecks the live Room claim before hand-off (%s)",
 });
 
 it("lets a private Studio task see a real HD0 receipt before finishing, even without a spoken line",async()=>{
-  const f=fixture(), port=await startActor(f.state,f.bindActor(),async()=>({speech:""}),()=>true,()=>{},
-    reason=>{throw Error(reason)},hd0,null,now=>now+600);
+  const f=fixture(), port=await startActor(f.state,{
+    binding:f.bindActor(), active:()=>true, residence:hd0, idleUntil:now=>now+600,
+    observe:async()=>({speech:""}), fail(reason) { throw Error(reason); },
+  });
   try {
     const actors={...f.owner.actors,port:()=>port,status:()=>({state:"online" as const})};
     const send=()=>sendPersonaChatMessage(id,"我在这儿",undefined,f.dir,{...f.options,runtime:{dataRoot:home,actors}});
@@ -1867,7 +1870,7 @@ it("lets a private Studio task see a real HD0 receipt before finishing, even wit
     expect(f.tasks.map(t=>t.session)).toEqual(["live","live","live"]);
     expect(f.tasks[2].text).toContain("开始了，不代表完成");
   } finally {await port.close()}
-  expect(readArchiveCheckpoint(f.state)).toMatchObject({worldState:{receipts:[expect.anything()]}});
+  expect(readRuntimeCheckpoint(f.state)).toMatchObject({worldState:{receipts:[expect.anything()]}});
 });
 
 it("drops task bindings on disposal and does not reopen them for a late submission",async()=>{

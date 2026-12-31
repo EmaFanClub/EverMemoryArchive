@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { basename } from "node:path";
-import { historyWindow, type ActorStoreChat } from "@prism-shadow/ema-actor/actor-store.js";
-import { actorEvidence, isSnapshot, turnId, type ActorEvidence } from "@prism-shadow/ema-actor/cognition/actor-evidence.js";
+import { historyWindow, type ActorStoreChat } from "@prism-shadow/ema-actor/store.js";
+import { actorEvidence, isSnapshot, turnId, type ActorEvidence } from "@prism-shadow/ema-actor/evidence.js";
 import { clip, code, list, plain, row, type Episode } from "@prism-shadow/ema-cognition/context-perception.js";
 import { withSnapshot } from "@prism-shadow/ema-core/snapshot.js";
 import { sizeOf, suffix } from "./dialogue.js";

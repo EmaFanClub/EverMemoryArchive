@@ -3,7 +3,8 @@ import { homedir, tmpdir } from "node:os";
 import { DatabaseSync } from "node:sqlite";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { actorDigest, readArchiveCheckpoint, runActorSession } from "@prism-shadow/ema-actor";
+import { actorDigest, runActorSession } from "@prism-shadow/ema-actor";
+import { readRuntimeCheckpoint } from "@prism-shadow/ema-penguin/runtime-lease.js";
 import { actorBinding } from "../src/services/actor-binding.js";
 import { ensureEmaGlobalConfig } from "@prism-shadow/ema-penguin/project.js";
 import { resolveActorContext } from "../src/services/actor-context.js";
@@ -96,7 +97,7 @@ it("only an explicit Studio start enrols a published profile, and retry uses the
 
 it("keeps a migrated actor online without opening or replacing its unmounted home", async () => {
   const { home, open, role } = await fixture();
-  const prior = readArchiveCheckpoint(home);
+  const prior = readRuntimeCheckpoint(home);
   host.residence = undefined;
   expect(await host.setEnabled(id, true)).toMatchObject({ state:"online", canVisit:false });
   expect(host.port(id)?.input).toBeTypeOf("function");
@@ -105,7 +106,7 @@ it("keeps a migrated actor online without opening or replacing its unmounted hom
   expect(openRoom).not.toHaveBeenCalled();
   await host.setEnabled(id, false);
   expect(prior?.dwelling).toBeDefined();
-  expect(readArchiveCheckpoint(home)?.dwelling).toEqual(prior?.dwelling);
+  expect(readRuntimeCheckpoint(home)?.dwelling).toEqual(prior?.dwelling);
   withHD0(host);
   host.localViewer = "hd0";
   expect(await host.setEnabled(id, true)).toMatchObject({ state:"online", canVisit:true });
@@ -191,7 +192,7 @@ it("drains Room on pause and retires the handle only when the resident loses its
   expect(host.port(id)).toBeUndefined();
   expect(await turn?.room("inspect", {}, () => {})).toMatchObject({ stage: "rejected", reason: "permission" });
   expect(snapshot()?.recorded?.events).toEqual(committed);
-  expect(readArchiveCheckpoint(home)?.source).toBe(source);
+  expect(readRuntimeCheckpoint(home)?.source).toBe(source);
   write(join(home, "resume.json"), {source:actorDigest("retired")});
   expect(snapshot()?.body).toBeUndefined();
   expect(snapshot()?.recorded?.events).toEqual(committed);

@@ -2,10 +2,11 @@ import { contact } from "../../ema-world-qqbot/src/contact.js";
 const local=(world:string)=>world==="qqbot"?{contact}:undefined;
 import { expect, it, onTestFinished, vi } from "vitest";
 import { tmpdir } from "node:os";
-import { routePin } from "../../ema-world-qqbot/src/pin.mjs";
+import { routePin } from "../../ema-world-qqbot/src/pin.ts";
 import { join } from "node:path";
 import { mkdirSync, mkdtempSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
-import { actorDigest, startActor, type ActorPort } from "@prism-shadow/ema-actor";
+import { actorDigest } from "@prism-shadow/ema-actor";
+import { startActor, type ActorPort } from "../src/services/actor-host.js";
 import { sharedRoute } from "@prism-shadow/ema-world/contact.js";
 import { actorBinding } from "../src/services/actor-binding.js";
 import type { EmaGlobalConfig } from "@prism-shadow/ema-penguin/project.js";
@@ -48,10 +49,14 @@ async function managed(sleep=false){
   writeFileSync(join(space,"grant.json"),JSON.stringify(grant),{mode:0o600});
   pair();
   const binding=actorBinding(role,grant.project,grant.space,root)!;
-  const actor=await startActor(home,binding,async view=>{
-    if (sleep) await view.room!("sleep", {}, () => {});
-    return {};
-  },()=>true,()=>{},reason=>{ throw Error(reason); },hd0,null,at=>at+600);
+  const actor=await startActor(home,{
+    binding, active:()=>true, residence:hd0, idleUntil:at=>at+600,
+    async observe(view) {
+      if (sleep) await view.room!("sleep", {}, () => {});
+      return {};
+    },
+    fail(reason) { throw Error(reason); },
+  });
   close=actor.close;
   let current:ActorPort|undefined=actor;
   const replace=(port?:ActorPort)=>{current=port;};

@@ -2,7 +2,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { ACTOR_TOOLS } from "@prism-shadow/ema-persona";
 import { actorDigest, type ActorAudience, type ActorBinding, type ActorEvent } from "@prism-shadow/ema-actor";
-import { scanDialogue, type DialogueItem } from "@prism-shadow/ema-actor/cognition/actor-evidence.js";
+import { scanDialogue, type DialogueItem } from "@prism-shadow/ema-actor/evidence.js";
 import { DEFAULT_ACTOR_CONTEXT_BYTES, dialogueRow, sizeOf, suffix } from "@prism-shadow/ema-memory/cognition/dialogue.js";
 import { actorBinding, currentBinding, managedBinding } from "./actor-binding.js";
 import { buildPersonaStyleAnchorBlock, renderCompanionAgentsMd } from "@prism-shadow/ema-persona/sync.js";

@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { setImmediate } from "node:timers/promises";
-import { actorEvidence, type ActorAudience, type ActorEvidence, type ActorSession } from "@prism-shadow/ema-actor";
+import type { ActorAudience, ActorSession } from "@prism-shadow/ema-actor";
+import { actorEvidence, type ActorEvidence } from "@prism-shadow/ema-actor/evidence.js";
 import {
   localRecollection, memoryCue, prepareMicroDream, recollect, type MemoryReader,
 } from "@prism-shadow/ema-memory";

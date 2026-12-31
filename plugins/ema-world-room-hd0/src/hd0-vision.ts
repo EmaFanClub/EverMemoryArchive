@@ -1,6 +1,8 @@
 // Scene bindings only. Logical seats, not costume, mesh or account names,
 // determine who is the observer and who is visiting in this private room.
-export const roomEntities=Object.freeze({
+import type { WorldEntities } from "@prism-shadow/ema-world/scene";
+
+export const roomEntities=Object.freeze<WorldEntities>({
   self:{name:"自己",kind:"self"},visitor:{name:"同室的对方（当前用户）",kind:"person"},
   desk:{name:"书桌",kind:"place"},sofa:{name:"沙发",kind:"place"},
   shelf:{name:"书架",kind:"place"},bed:{name:"床",kind:"place"},

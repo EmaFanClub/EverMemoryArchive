@@ -1,6 +1,9 @@
 // Local files in a paired residence. A corrupt file is never a new home.
 import { lstatSync, readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
+import { join } from "node:path";
+
+export const pipe = (home: string) => join(home, "books.sock");
 
 export const record = (x: unknown): x is Record<string, unknown> =>
   x !== null && typeof x === "object" && !Array.isArray(x);

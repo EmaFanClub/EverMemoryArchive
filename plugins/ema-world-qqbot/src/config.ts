@@ -1,6 +1,6 @@
 /** QQ's view of the shared TOML snapshot. No gateway, session or database is opened here. */
 import fs from "node:fs";
-import { pinnedGroup, routePin } from "./pin.mjs";
+import { pinnedGroup, routePin } from "./pin.ts";
 import path from "node:path";
 import { MAX_OBSERVER_CONTEXT_MESSAGES } from "@prism-shadow/ema-cognition/input-xml.js";
 import { parseStringRecord, resolveConfigRelativePath } from "@prism-shadow/ema-core/config.js";

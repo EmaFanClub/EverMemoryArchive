@@ -1,7 +1,6 @@
 import { basename } from "node:path";
-import { actorDigest, type ActorAudience, type ActorSession } from "@prism-shadow/ema-actor/cognition/actor-session.js";
-import { ACTOR_EVENTS, type ActorBinding, type ActorEvent } from "@prism-shadow/ema-actor/cognition/actor-turn.js";
-import { actorEvidence, type ActorEvidence, type DialogueItem } from "@prism-shadow/ema-actor/cognition/actor-evidence.js";
+import { ACTOR_EVENTS, actorDigest, type ActorAudience, type ActorBinding, type ActorEvent, type ActorSession } from "@prism-shadow/ema-actor";
+import { actorEvidence, type ActorEvidence, type DialogueItem } from "@prism-shadow/ema-actor/evidence.js";
 import { clip, row, type CurrentActivity, type Episode } from "@prism-shadow/ema-cognition/context-perception.js";
 import type { SharedRecall } from "@prism-shadow/ema-world/contact.js";
 import { actorHistory, dialogueRow, evidence, sizeOf, DEFAULT_ACTOR_CONTEXT_BYTES } from "./dialogue.js";

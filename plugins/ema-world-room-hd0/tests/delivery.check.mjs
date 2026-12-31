@@ -6,7 +6,7 @@ import { withRoom } from "./presence-fixture.mjs";
 import { pageFor, visitorView } from "./presence-page.mjs";
 import { pairedActor } from "../../ema-world-room/runtime/tests/paired-fixture.mjs";
 import { digest } from "../resident/io.ts";
-import { outsideText, privateChannel, postOnce, routeFor } from "../../ema-world-qqbot/src/delivery.mjs";
+import { outsideText, privateChannel, postOnce, routeFor } from "../../ema-world-qqbot/src/delivery.ts";
 const { Journal, page }=await import("../resident/journal.mjs");
 const noon=Date.parse("2026-06-18T12:00:00+08:00")/1000;
 test("ordinary conversation survives the final post boundary; routes, numbers and secrets do not", async()=>{
@@ -57,7 +57,10 @@ test("a grant and an outgoing preference are distinct from a live device opportu
   const l=await fixture({now,clock:()=>now});
   try {
     l.channel=channel;
-    const offered=at=>channel.offers(l,at).map(o=>o.via);
+    const offered=at=>channel.offers(l,at).map(o=>{
+      assert.match(o.label,/（限一条）：$/);
+      return o.via;
+    });
     assert.deepEqual(offered(noon),[]);
     const state={l,get now(){return now;},view:{...visitorView(),place:{kind:"same"}}};
     const guest=await pairedActor(t,state,{lifeLink:true,objects:true});

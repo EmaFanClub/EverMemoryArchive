@@ -2,7 +2,7 @@ import { closeSync, openSync, linkSync, unlinkSync, readdirSync } from "node:fs"
 import { join, resolve, basename } from "node:path";
 import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
-import type { ActorSession } from "./cognition/actor-session.js";
+import type { ActorSession } from "./session.js";
 
 export const ACTOR_STORE_FILE = "actor.sqlite";
 
@@ -248,7 +248,6 @@ function makeReader(stream: typeof historyWindow, Failure: typeof ActorStoreErro
 }
 
 const reader = makeReader(historyWindow,ActorStoreError,ACTOR_STORE_FILE);
-export const scanActorLog = reader.scan;
 export function scanActorLogSource() {
   return `(${makeReader})(${historyWindow},${ActorStoreError},${JSON.stringify(ACTOR_STORE_FILE)}).scan`;
 }

@@ -5,7 +5,7 @@ import type { SceneMemoryIndexItem } from "@prism-shadow/ema-memory/records.js";
 import { syncCompanionAgentState } from "../sync.js";
 import { StaleCognitiveStateError, readColdArchiveRecords } from "@prism-shadow/ema-memory/archive/store.js";
 import { mutateCognitiveStateAtomic, saveCognitiveStateIfUnchanged, type CompanionCognitiveState as State } from "../state.js";
-import type { committedActorTurns } from "@prism-shadow/ema-actor/cognition/actor-evidence.js";
+import type { committedActorTurns } from "@prism-shadow/ema-actor/evidence.js";
 import { BlindReaderForgettingTeacher, decodeDreamReply } from "./forgetting-teacher.js";
 import { incompleteEvaluation } from "@prism-shadow/ema-memory/forgetting.js";
 import { turnsToMemoryItems } from "@prism-shadow/ema-memory/episodes.js";

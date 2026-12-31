@@ -1,6 +1,6 @@
 # @penguinharness/use-ema
 
-**EMA service for Penguin.** Companions run without [EMA Studio](../ema-studio/README.md). Each companion has one [ActorLoop](../../packages/ema-actor/src/runtime/actor/service.mjs), one foreground session and its own memory. The loop can observe time, hear from connected Worlds and use authorized actions without a home or Room. The World child hosts the active adapters; a paired visit starts Room on demand. See [startup and shutdown](../../docs/reference/boot.md).
+**EMA service for Penguin.** Companions run without [EMA Studio](../ema-studio/README.md). Each active companion has an [observation clock](../../packages/ema-penguin/src/observation.ts). Observations and incoming messages share a [foreground session](../../packages/ema-actor/src/session.ts). A companion can receive World notices and use authorized actions without a home or Room. The World child hosts the active adapters; a paired visit starts Room on demand. See [startup and shutdown](../../docs/reference/boot.md).
 
 ## First run in Penguin
 

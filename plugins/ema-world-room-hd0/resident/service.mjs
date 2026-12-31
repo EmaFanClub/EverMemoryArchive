@@ -1,7 +1,8 @@
-// HD0 projects the World child's scene into the host's single actor loop.
+// HD0 projects the World child's scene into the host's observation clock.
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { ActorLoop } from "@prism-shadow/ema-actor";
+import { ObservationClock } from "@prism-shadow/ema-penguin/observation.js";
+import { Perception } from "@prism-shadow/ema-cognition/world-attention.js";
 import { actorFaults } from "@prism-shadow/ema-world/trajectory.js";
 import { exact, reject } from "./io.ts";
 import { hd0Labels } from "../src/hd0-actions.ts";
@@ -15,7 +16,7 @@ import { installedLibrary } from "../runtime/reading-habitat.mjs";
 import { retireShelf } from "./reading-awareness.mjs";
 import { Journal, NAME as JOURNAL } from "./journal.mjs";
 import { heldDevice, projectDevice } from "./continuity.mjs";
-import { bindMemory } from "./memory.mjs";
+import { notebook } from "./memory.mjs";
 import { contactMedia, publicLine, copiesPrivate } from "./contact.mjs";
 
 const rejected=(reason="unavailable")=>({stage:"rejected",reason});
@@ -29,8 +30,9 @@ const defaults=()=>({
 });
 const keys=Object.keys(defaults());
 
-export class ActorRuntime extends ActorLoop {
+export class ActorRuntime extends ObservationClock {
   static residence="hd0";
+  #perception=new Perception();
 
   async attach(saved,now,options) {
     const {home,lease}=this, legacy=lease.legacy;
@@ -72,11 +74,11 @@ export class ActorRuntime extends ActorLoop {
   constructor(home,now,opts,lease) {
     super(home,now,opts,lease);
     Object.assign(this,defaults(),{glance:null});
-    this.memory=bindMemory(this,opts.memory);
+    this.memory=this.bindMemory(opts.memory,()=>notebook(this));
     this.room=residentRoom({
       active:()=>this.live(),
       at:()=>this.habitat.at,
-      witness:fact=>fact ? this.perception.add(fact.changes,fact.serial) : this.perception.clear(),
+      witness:fact=>fact ? this.#perception.add(fact.changes,fact.serial) : this.#perception.clear(),
       perform:request=>this.interact(request,this.clock()),
       changed:event=>this.#roomChanged(event),
     });
@@ -216,7 +218,7 @@ export class ActorRuntime extends ActorLoop {
     const {habitat,home:house}=this.view.display, home={...house};
     const refreshAt=projectDevice(this,home,now);
     const thinking=this.turn?.kind==="ambient" && this.turn.scene?.valid();
-    const rows=thinking ? this.turn.change.rows : this.perception.pulse();
+    const rows=thinking ? this.turn.change.rows : this.#perception.pulse();
     if (rows.length) home.pulse={phase:thinking?"thinking":"batch",count:rows.reduce((n,x)=>n+x.count,0),
       objects:[...new Set(rows.map(x=>x.object))]};
     const {mode:status,fault}=this.health();
@@ -243,14 +245,28 @@ export class ActorRuntime extends ActorLoop {
   }
 
   observation(turn,clock) {
+    const {kind,start:now,scene:peer}=turn, timer=this.pause, j=this.journal;
+    turn.answer=answer=>j.safe(j.context,answer);
+    turn.finish=(end,status,fault)=>{
+      // A withdrawn scene may still carry a live direct call.
+      const withdrawn=!turn.submitted && status==="expired" && peer && !peer.valid();
+      if (!withdrawn) {
+        peer?.endCall();
+        if (kind==="ambient" && !turn.submitted) turn.change.skip();
+      }
+      if (timer && (status==="budget" || status==="deferred")) {
+        this.until=false;
+        if (status==="deferred") this.outcome="deferred";
+      }
+      j.safe(j.finish,this,end,status,fault);
+    };
     turn.serial=this.dwelling.rev;
     turn.revision=this.habitat.revision;
-    const {kind,start:now,scene:peer}=turn, timer=this.pause, j=this.journal;
     const q=turn.q=this.question(now,turn);
     peer?.observed();
     j.safe(j.begin,this,now,timer?null:kind,q);
     if (!timer && j.key==null) throw Error("storage");
-    if (timer && j.key && this.channel) q.targets=this.channel.offers(this,now);
+    if (timer && j.key && this.channel?.offers) q.targets=this.channel.offers(this,now);
     const {habitat,book,current,time,position,home,lines,items,desk,notice,atEndOfSpread,
       previous,heard,nearbyChanges,visitor,call,onMind}=q;
     const facts={time,current,home,habitat,book,position,atEndOfSpread,desk,notice,
@@ -295,12 +311,27 @@ export class ActorRuntime extends ActorLoop {
     };
     return {
       event:q.event,room,addressed:peer?.addressed??false,
+      valid:()=>!peer || peer.valid(),
+      submitted:()=>this.#submitted(turn,clock()),
       association:turn.change && this.memory?.cue?.(turn.change),
       recipient:this.recipient(turn,()=>turn.revision===this.habitat.revision,text=>copiesPrivate(text,q)),
       facts:{...facts,previous,onMind:onMind && Object.values(onMind),memories:q.memories,
         review:review && {events:review.events.map(({id,...fact})=>fact),
           previous:review.previous && {feeling:review.previous.feeling,ago:review.previous.ago}}},
     };
+  }
+
+  #submitted({kind,change,scene},now) {
+    scene?.submitted();
+    if (kind==="ambient") this.pulseSlots=[...this.pulseSlots.filter(t=>now-t<3600),Math.ceil(now)];
+    const fresh=change?.links.filter(x=>x.kind!=="delivery" && x.until>now)??[];
+    if (change) this.attended=this.attended.filter(x=>x.until>now)
+      .concat(fresh.map(({key,until})=>({key,until}))).slice(-24);
+    change?.consume();
+    if (kind==="ambient" || fresh.length) {
+      try { this.persist(); }
+      catch { /* The turn writes the same checkpoint on completion. */ }
+    }
   }
 
   async performWorld(step,clock) {
@@ -332,8 +363,10 @@ export class ActorRuntime extends ActorLoop {
     return publicReceipt(turn.receipt);
   }
 
-  finishTurn(turn,answer) {
+  finishTurn(turn,answer,clock) {
     const {pending,scene}=turn;
+    if (pending?.via) this.until=false;
+    if (this.pause || turn.receipt) this.memory?.remember?.(turn,clock(),answer);
     if (!scene || !this.live(turn)) return this.pause || turn.receipt ? "ok" : "expired";
 
     const gesture=pending?.gesture;
@@ -388,10 +421,11 @@ export class ActorRuntime extends ActorLoop {
 
   attention(now) {
     const scene=this.room.capture(), scope={world:ActorRuntime.residence,actor:this.binding?.persona??"offline"};
-    const change=this.perception.sample(now,scope,this.memory?.links?.(now)??[],
+    const change=this.#perception.sample(now,scope,this.memory?.links?.(now)??[],
       this.attended.filter(x=>x.until>now).map(x=>x.key));
     const {current}=this.dwelling;
-    return {scene,change,occupied:!!current,blocked:current?.id==="sleep"};
+    return {scene,event:scene?.invitation,busy:scene?.busy,slots:this.pulseSlots,
+      change:change.rows.length ? change : undefined,occupied:!!current,blocked:current?.id==="sleep"};
   }
 
   get actionEnd() { return this.dwelling.current?.end; }

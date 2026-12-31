@@ -2,9 +2,9 @@ import { expect, it, onTestFinished, vi } from "vitest";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ActorStore, type ActorMessage } from "../src/actor-store.js";
-import { actorEvidence, committedActorTurns } from "../src/cognition/actor-evidence.js";
-import { runActorSession, type ActorSession } from "../src/cognition/actor-session.js";
+import { ActorStore, type ActorMessage } from "../src/store.js";
+import { actorEvidence, committedActorTurns } from "../src/evidence.js";
+import { runActorSession, type ActorSession } from "../src/session.js";
 
 const route = { world:"group", channel:"group:x", scope:"friends", transport:"penguin" as const,
   project:"home", identity:"actor:model" };

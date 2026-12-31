@@ -1,7 +1,6 @@
-import {
-  ACTOR_EVENTS, actorEvidence, autonomous, type ActorBinding,
-  type ActorEvidence, type ActorSession, type AutonomousMemory,
-} from "@prism-shadow/ema-actor";
+import { ACTOR_EVENTS, type ActorBinding, type ActorSession } from "@prism-shadow/ema-actor";
+import { actorEvidence, type ActorEvidence } from "@prism-shadow/ema-actor/evidence.js";
+import type { AutonomousMemory } from "@prism-shadow/ema-penguin/observation.js";
 import { actorFrame, actorProjection, recallMemory, sceneWindow, type ActorFrame } from "@prism-shadow/ema-memory";
 import { actorHistory } from "@prism-shadow/ema-memory/cognition/dialogue.js";
 import { actorCurrent } from "@prism-shadow/ema-cognition/context-perception.js";
@@ -66,6 +65,7 @@ function builtin(memory:Memory, archive?:Archive) {
 }
 export const archiveFor=(memory:Memory)=>engines.get(memory.open)?.archive;
 export const noMemory = () => builtin({id:"nop",open:()=>({context:""})});
+const autonomous: AutonomousMemory = ({ prior }) => prior();
 export const unmountedMemory = builtin({id:"default",open:archive,autonomous},standard);
 
 export function withReaders(readers:MemoryReaders):Memory {

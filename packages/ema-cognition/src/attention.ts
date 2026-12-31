@@ -9,7 +9,7 @@ export interface AttentionState {
   retryable?:boolean;
   event?:"call"|"arrival"|"presence";
   busy?:boolean;
-  slots:readonly number[];
+  slots?:readonly number[];
   change?:{ambient:boolean};
 }
 
@@ -30,6 +30,14 @@ export function attentionDue(s:AttentionState) {
   const at=Math.max(now,fourth+3600);
   if (!(at<timer.at)) return timer;
   return {at,trigger:"ambient" as const};
+}
+
+// A handoff and a live restore must accept the same checkpoint.
+export function restorableClock(saved:{next?:unknown; pending?:unknown; errors?:unknown}):
+  saved is {next:number; pending?:boolean; errors?:number} {
+  const {next,pending=false,errors=0}=saved;
+  return typeof pending==="boolean" && typeof next==="number" && Number.isFinite(next) && next>=0 &&
+    typeof errors==="number" && Number.isSafeInteger(errors) && errors>=0;
 }
 
 export function resumeAttention(now:number, previous?:{next:number; pending:boolean}) {
@@ -61,9 +69,9 @@ export function attentionDeadline(now:number,idle:number|((now:number)=>number),
   return Math.max(Math.floor(now)+60,Math.ceil(wake));
 }
 
-export function retryAttention(previous:number,f:{error:string; now:number; renew?:number; blocked?:boolean}) {
+export function retryAttention(previous:number,f:{error:string; now:number; renew?:number}) {
   if (f.renew) return {next:Math.floor(Math.max(f.renew,f.now))+2,
     stage:"budget",errors:previous,fault:"budget_limit"};
   const delay=Math.min(6*3600,300*2**previous);
-  return {next:Math.floor(f.now)+delay,stage:f.blocked?"blocked":"deferred",errors:previous+1,fault:f.error};
+  return {next:Math.floor(f.now)+delay,stage:"deferred",errors:previous+1,fault:f.error};
 }

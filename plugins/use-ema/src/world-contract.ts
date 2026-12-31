@@ -7,7 +7,8 @@
  */
 
 import { Interface, type Opaque, type Slot } from "@prismshadow/penguin-core/plugin";
-import type { ContactTarget, ActorBinding, Residence as ActorResidence } from "@prism-shadow/ema-actor";
+import type { ActorBinding } from "@prism-shadow/ema-actor";
+import type { ActorChannel, ContactTarget, Residence as ActorResidence } from "@prism-shadow/ema-penguin/observation.js";
 import type { ActorFrame } from "@prism-shadow/ema-memory";
 import type { AccessOperation } from "@prism-shadow/ema-world";
 import type { EmaAttachment, EmaRouter, EmaWorld } from "@prism-shadow/ema-world/interfaces.js";
@@ -182,7 +183,7 @@ export type WorldContact = {
     request: (path: string, init: RequestInit) => Promise<unknown>,
     prepare: (target: Pick<ContactTarget, "world" | "channel">) =>
       (confirmed: boolean, at: number, receipt: string, text: string) => void,
-  ): { audience(): ContactTarget | undefined; accepts(text: unknown): boolean } | null;
+  ): ActorChannel | null;
   recipient(config: EmaGlobalConfig, channel: string): string | undefined;
   route(world: string, channel: string, persona: string, config?: EmaGlobalConfig):
     (import("@prism-shadow/ema-world/contact.js").SharedRoute & { device?: { account: string; pin: string } }) | undefined;

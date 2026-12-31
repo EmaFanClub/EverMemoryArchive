@@ -2,8 +2,7 @@ import { lstatSync, readFileSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
-import { actorDigest } from "@prism-shadow/ema-actor/cognition/actor-session.js";
-import type { ActorBinding } from "@prism-shadow/ema-actor";
+import { actorDigest, type ActorBinding } from "@prism-shadow/ema-actor";
 import { withSnapshot } from "@prism-shadow/ema-core/snapshot.js";
 import type { Actors } from "./actor-host.js";
 

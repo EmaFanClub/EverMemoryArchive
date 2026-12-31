@@ -4,17 +4,15 @@
   "private": true,
   "type": "module",
   "sideEffects": false,
-  "main": "./dist/index.js",
-  "types": "./dist/index.d.ts",
+  "main": "./dist/session.js",
+  "types": "./dist/session.d.ts",
   "exports": {
-    ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" },
-    "./actor-store.js": "./dist/actor-store.js",
-    "./cognition/actor-evidence.js": "./dist/cognition/actor-evidence.js",
-    "./cognition/actor-session.js": "./dist/cognition/actor-session.js",
-    "./cognition/actor-turn.js": "./dist/cognition/actor-turn.js"
+    ".": { "types": "./dist/session.d.ts", "default": "./dist/session.js" },
+    "./evidence.js": "./dist/evidence.js",
+    "./store.js": "./dist/store.js"
   },
   "scripts": {
-    "build": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\" && tsc && node -e \"require('node:fs').cpSync('src/runtime','dist/runtime',{recursive:true})\"",
+    "build": "node -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\" && tsc",
     "typecheck": "tsc --noEmit",
     "test": "vitest run"
   },
