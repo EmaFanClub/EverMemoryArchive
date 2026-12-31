@@ -80,15 +80,17 @@ node tools/pair.mjs --project PROJECT --visit VISIT --actor ACTOR --room FILE.em
 
 VISIT names an existing provisioned visit. ENTRY is the absolute path to
 `NEW_DIRECTORY/packages/ema-world-room/runtime/start.mjs` in the new release,
-not the launcher in the checkout. HOST is the configured SSH alias for an existing remote home.
+not the launcher in the checkout. HOST is the configured SSH alias for an
+existing remote home.
 For a local companion managed by this plugin, set `--host "@actor"` explicitly.
 The Room uses the pinned actor over IPC, never SSH. It opens with an empty shelf,
 not the remote library or rehearsal books. Remote-only voice, history, trajectory
 and QQ screen access are not part of this binding.
 
 For an SSH home moving from `book-v1` to `room-v2`, update the visitor
-program on this device and both UseEma and the bundled [resident relay](../ema-world-hd0/resident/owner.mjs)
-at `current/life/owner.mjs` on the original host. Updating the two workbenches alone does not change the
+program on this device. On the original host, update UseEma and the bundled
+[resident relay](../ema-world-hd0/resident/owner.mjs) at `current/life/owner.mjs`.
+Updating the two workbenches alone does not change the
 [paired programs](../../docs/reference/migration.md#升级配对房间). A working live
 view only verifies viewing. Local `@actor` homes use IPC instead.
 

@@ -186,9 +186,9 @@ are explicit inserts; a first-person or free view stays independent.
 A Studio message is never parsed as a staged instruction. The local
 director is still distinct from the resident's real decisions.
 
-The [action map](scene/action-map.mjs) exposes the interaction choices. nearestTarget accepts hits
-with metric distance and an occlusion cutoff. actionsFor returns bounded
-choices; confirmAction routes one valid target + choice through explicit
+In the [action map](scene/action-map.mjs), `nearestTarget` accepts hits
+with metric distance and an occlusion cutoff. `actionsFor` returns bounded
+choices; `confirmAction` routes one valid target + choice through explicit
 ports. It cannot invoke chat, call, a key binding, arbitrary code or camera.
 Pointer picking uses this same interface on release after a <=4 px tap.
 Existing multi-channel touch controls own their own press and release.

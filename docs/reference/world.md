@@ -16,12 +16,12 @@
 
 ## HD0 与 Room
 
-**HD0 是怜的住处，Room 是看房间、来访和互动的界面。** 打开两页[配对的 Room](../../packages/ema-world-room/src/index.ts#L56)，你看见的是同一盏灯。关掉两页，已经开始的动作仍由住处计时。
+**两个目录对应同一间房。** [ema-world-hd0](../../packages/ema-world-hd0/README.md) 是常驻端，沿用住处的[世界标识 hd0](../../packages/use-ema/src/world-main.ts#L83)。[ema-world-room](../../packages/ema-world-room/src/index.ts#L56) 是来访端。在 Room 工作台可以[单独逛示例房间，配对后看怜家的实况](boot.md#打开与关闭房间)。
 
-[packages/ema-world-hd0](../../packages/ema-world-hd0/README.md) 是随产品组装的内部源码，不单独发包。它的两端在[不同进程](boot.md#进程关系图)里运行：
+HD0 不是独立插件，也不另起进程。`use-ema` 把它装配到[现有进程](boot.md#进程关系图)：
 
-- **World 子进程。** `use-ema` 把 [`HD0World`](../../packages/ema-world-hd0/runtime/world.mjs) 交给 WorldHub。每份打开的存档对应一个无界面的 [`Scene`](../../packages/ema-world-hd0/runtime/scene.mjs)，负责推进物件、设备和阅读进度，确认行动结果。
-- **Penguin 宿主。** `use-ema` 通过 [`startActor`](../../packages/ema-world-hd0/resident/managed.mjs) 把住户接到角色的[同一个前台](actor.md#前台回合的状态机)。住户端安排[观察](attention.md#调度与恢复)、提交[检查点](storage.md#世界与适配器)，用 [`residentRoom`](../../packages/ema-world-hd0/src/room-actor.ts) 管理与原页的互动。
+- **World 子进程。** WorldHub 中的 [`HD0World`](../../packages/ema-world-hd0/runtime/world.mjs) 为每份打开的存档维护一个 [`Scene`](../../packages/ema-world-hd0/runtime/scene.mjs)。关掉来访窗口，住处仍推进阅读和已开始的动作。
+- **Penguin 宿主。** [`startActor`](../../packages/ema-world-hd0/resident/managed.mjs) 将住户接到角色的[同一个前台](actor.md#前台回合的状态机)。住户端安排[观察](attention.md#调度与恢复)、提交[检查点](storage.md#世界与适配器)，用 [`residentRoom`](../../packages/ema-world-hd0/src/room-actor.ts) 管理与原页的互动。
 
 EMA 的 [World SDK](../../packages/ema/src/world-sdk.ts) 提供通用的[物件占用与交付](../../packages/ema/src/worlds/object-lifecycle.ts)。[调灯和泡茶等动作](../../packages/ema-world-hd0/src/hd0-actions.ts)由 HD0 定义，不从 EMA 包根或 `/world-sdk` 导出。角色记忆仍[识别 Room 私聊来源](../../packages/ema/src/cognition/actor-memory.ts#L21)。
 

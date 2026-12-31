@@ -1,9 +1,8 @@
 # Local room lab · HD0 / Snow
 
-This directory contains the [Room workbench](../README.md)'s desktop renderer
-and interaction lab. It is not a separate npm package, a VRChat client, or an
-always-on service. The scene is a
-simulation, not evidence that a persona read a book or watched a particular video.
+This is the desktop renderer and interaction lab for the [Room workbench](../README.md).
+It is not a separate npm package, a VRChat client, or an always-on service.
+The simulated scene does not prove that a persona read a book or watched a video.
 For a running Actor, see [paired visits, controls and receipts](RESIDENT.md).
 
 ## From a checkout
@@ -672,8 +671,8 @@ books, chat transcripts, recordings or hot-reload caches belong in this tree.
 ### TypeScript boundary (T0 / T1)
 
 Live visits use [page.ts](client/page.ts) for the visitor's choices and
-[access.ts](server/access.ts) for the pairing's grants. The [resident's
-interaction port](../../ema-world-hd0/src/room-actor.ts) sees only what the
+[access.ts](server/access.ts) for the pairing's grants. The
+[resident port](../../ema-world-hd0/src/room-actor.ts) sees only what the
 visit permits. The [HD0 scene](../../ema-world-hd0/runtime/scene.mjs)
 confirms physical changes; the originating page confirms display.
 

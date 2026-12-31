@@ -1,6 +1,6 @@
 # HD0 · 无界面住处
 
-HD0 随产品组装，不单独发包。[Room](../ema-world-room/src/index.ts) 提供看房和来访界面。即使没有打开 Room，住处仍能推进阅读和已开始的动作。
+`ema-world-hd0` 是房间的常驻端，沿用世界标识 `hd0`，随宿主和 World 装配，不是独立插件，也不另起进程。来访端 [ema-world-room](../ema-world-room/src/index.ts) 可以单独展示示例，配对后显示住处实况。
 
 | 目录 | 入口与职责 |
 | --- | --- |
