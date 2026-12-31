@@ -91,6 +91,7 @@ export interface TrainerConfig {
 
 export class EmaPersonaTrainer {
   public readonly client: PenguinServerLLMClient;
+  private readonly appDataDir?: string;
   public readonly config: Required<TrainerConfig>;
   public personality: CompanionPersonality;
   public anchorPersonality: CompanionPersonality;
@@ -101,12 +102,14 @@ export class EmaPersonaTrainer {
     config: TrainerConfig,
     options?: {
       client?: PenguinServerLLMClient;
+      appDataDir?: string;
       initialPersonality?: CompanionPersonality;
       initialCompressionPrompt?: CompressionPromptConfig;
       initialMemoryIndex?: SceneMemoryIndexItem[];
     },
   ) {
     this.client = options?.client || new PenguinServerLLMClient();
+    this.appDataDir = options?.appDataDir;
     const targetCharacter =
       config.targetCharacter || options?.initialPersonality?.name || "Companion";
     const protagonistCharacter = config.protagonistCharacter || "主角";
@@ -284,6 +287,7 @@ export class EmaPersonaTrainer {
       scene,
       batchSize: this.config.studentBatchSize,
       syncAgentOnDisk: this.config.syncAgentOnDisk,
+      appDataDir: this.appDataDir,
       companionAgentId: this.config.companionAgentId,
       useSelfRolloutHistory: this.config.useSelfRolloutHistory,
     });
@@ -448,6 +452,7 @@ export class EmaPersonaTrainer {
         personality: this.personality,
         memoryIndex: this.memoryIndex,
         agentId: this.config.companionAgentId,
+        appDataDir: this.appDataDir,
         protagonistName: this.config.protagonistCharacter,
         thinkingLevel: this.config.studentModel.thinkingLevel,
       });

@@ -227,10 +227,11 @@ export async function runTrainCliCommand(args: string[]): Promise<void> {
       maxWindowAttempts: 2,
       studentBatchSize: 12,
       enableReflectionCheck: true,
-      syncAgentOnDisk: Boolean(agentId),
+      syncAgentOnDisk: Boolean(agentId) && !noSync,
     },
     {
       initialPersonality: seed?.personality,
+      appDataDir,
     },
   );
 

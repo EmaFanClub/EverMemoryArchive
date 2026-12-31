@@ -159,6 +159,7 @@ export async function runCompanionSceneForward(options: {
   scene: SceneWindow;
   batchSize?: number;
   syncAgentOnDisk?: boolean;
+  appDataDir?: string;
   companionAgentId?: string;
   useSelfRolloutHistory?: boolean;
 }): Promise<{
@@ -186,6 +187,7 @@ export async function runCompanionSceneForward(options: {
       memoryIndex,
       l1MemoryIndex,
       agentId: companionAgentId,
+      appDataDir: options.appDataDir,
       protagonistName: protagonistCharacter,
       thinkingLevel:
         studentCallOptions.thinkingLevel === "low" ||
