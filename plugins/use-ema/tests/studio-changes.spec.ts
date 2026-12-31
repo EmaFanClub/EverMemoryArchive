@@ -1,14 +1,15 @@
-import {qqBotConfig} from "../../ema-world-qqbot/src/config.js";
+import { qqBotConfig } from "../../ema-world-qqbot/src/config.js";
+import { EmaWorldQQBotPlugin, WORLD_ID } from "../../ema-world-qqbot/src/index.js";
 import { Hono } from "hono";
 import { updateEmaWorldConfig } from "@prism-shadow/EverMemoryArchive";
 import { randomUUID } from "node:crypto";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createUseEmaRoutes } from "../src/routes.js";
 import type { WorldClient } from "../src/world-client.js";
-import { resolveEmaConfig } from "../src/shared.js";
+import { resolveEmaConfig, type UseEmaRuntimeOptions } from "../src/shared.js";
 import { chatStore, getPersonaChatState } from "../src/services/chat-session.js";
 import { writePersonaDraft } from "../src/services/persona-store.js";
 import { listStudioReceipts, runStudioEdit, StudioReceiptConflict, withStudioDb } from "../src/services/studio-receipts.js";
@@ -31,14 +32,14 @@ afterEach(() => {
   rmSync(dataRoot, { recursive: true, force: true });
 });
 
-function studio(user = userId, sessionVia = "desktop", isAdmin = true, worldClient?: WorldClient) {
+function studio(user = userId, sessionVia = "desktop", isAdmin = true, worlds: Pick<UseEmaRuntimeOptions, "worldClient" | "worldPlugins"> = {}) {
   const app = new Hono<{ Variables: { user: { userId: string; isAdmin: boolean }; sessionVia: string } }>();
   app.use("*", async (c, next) => {
     c.set("user", { userId: user, isAdmin });
     c.set("sessionVia", sessionVia);
     await next();
   });
-  app.route(root, createUseEmaRoutes({ dataRoot, worldClient }));
+  app.route(root, createUseEmaRoutes({ dataRoot, ...worlds }));
   const post = (path: string, body: object, edit?: object) => app.request(root + path, {
     method: "POST", body: JSON.stringify(body), headers: {
       "content-type": "application/json",
@@ -70,10 +71,16 @@ it("records a saved QQ configuration once without claiming a failed gateway relo
   let verified = false;
   const rpc = vi.fn(async (path: string) => {
     if (path === "/world/qqbot/actions/probe") return { ok: verified };
-    throw Error("gateway-offline");
+    return { ok: false, error: "gateway-offline", status: { gatewayState: "closed" } };
   });
-  const world = { mounted: new Map([["qqbot", {}]]), router: { read: rpc } } as unknown as WorldClient;
-  const { post, read } = studio(userId, "desktop", true, world);
+  const manifest = JSON.parse(readFileSync(new URL("../../ema-world-qqbot/ifaces.json", import.meta.url), "utf8"));
+  const worldPlugins = manifest.modules.EmaWorldQQBotPlugin.contributes["UseEmaPlugin.worlds"];
+  const source = new EmaWorldQQBotPlugin().world();
+  const worldClient = {
+    mounted: new Map([[WORLD_ID, {}]]), router: { read: rpc },
+    local: (key: string) => key === WORLD_ID ? source : undefined,
+  } as unknown as WorldClient;
+  const { post, read } = studio(userId, "desktop", true, { worldClient, worldPlugins });
   const body = { action: "configure", connector: "qqbot", config: { appId: "1020001", appSecret: "private-fixture" } };
   const requestId = randomUUID();
   const save = () => post("/world-config", body, { requestId });
@@ -89,6 +96,13 @@ it("records a saved QQ configuration once without claiming a failed gateway relo
   expect(JSON.stringify(log)).not.toMatch(/private-fixture|gateway-offline/);
   expect((await save()).headers.get("X-Ema-Replayed")).toBe("1");
   expect(rpc).toHaveBeenCalledTimes(3); // two probes, one reconnect
+
+  // A transport exception is not the gateway's public reply.
+  rpc.mockResolvedValueOnce({ ok: true }).mockRejectedValueOnce(new Error(body.config.appSecret));
+  const failed = await post("/world-config", body, { requestId: randomUUID() });
+  const result = await failed.json();
+  expect(result).toMatchObject({ success: false, saved: true, connected: false, error: "配置已保存，但热重载 QQ 网关失败。" });
+  expect(JSON.stringify([result, await read(sessionId, true)]).includes(body.config.appSecret)).toBe(false);
 });
 
 it("keeps a saved default companion distinct from the running World's binding", async () => {
@@ -97,7 +111,7 @@ it("keeps a saved default companion distinct from the running World's binding", 
   const status = () => ({ configured: true, connection: "ready", defaultBinding: { personaId: active, hasOverrides: true } });
   const inspect = vi.fn(status);
   const bind = (_: string, persona: string | null) => { active = persona; };
-  const { post, read } = studio(userId, "desktop", true, { mounted, bind, inspect } as unknown as WorldClient);
+  const { post, read } = studio(userId, "desktop", true, { worldClient: { mounted, bind, inspect } as unknown as WorldClient });
   const save = (personaId: string) =>
     post("/world-config", { action: "bind", connector: "qqbot", personaId }, { requestId: randomUUID() });
 

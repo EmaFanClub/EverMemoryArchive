@@ -9,7 +9,7 @@
 | 宿主选择 | 前台能用什么 | 后台做什么 |
 | --- | --- | --- |
 | [`defaultMemory`](../../plugins/use-ema/src/services/session-memory.ts)（默认） | 近期交谈、已确认的活动和场景，能按原话查找。`standard` 保留这些能力，`actor` 还可用[模型选取](memory.md#微做梦) | 整理场景和索引。启用模型选取时，[注意到的变化](attention.md#从感知到行动)也可触发联想 |
-| [`localMemory`](../../plugins/use-ema/src/services/session-memory.ts) | [本机检索](memory.md#本地检索与持续联想)能顺着线索查多条原话。[沿用会话时跳过已记下的位置](../../plugins/use-ema/tests/actor-observation.spec.ts#L1995) | 保留[自主观察中的回顾](../../plugins/ema-world-room-hd0/resident/memory.mjs#L9)和读书感想。用注意力选中的变化或已发出的新回复在后台找旧话，不请模型选取或整理索引 |
+| [`localMemory`](../../plugins/use-ema/src/services/session-memory.ts) | [本机检索](memory.md#本地检索与持续联想)能顺着线索查多条原话。[沿用会话时跳过已记下的位置](../../plugins/use-ema/tests/actor-observation.spec.ts#L1999) | 保留[自主观察中的回顾](../../plugins/ema-world-room-hd0/resident/memory.mjs#L9)和读书感想。用注意力选中的变化或已发出的新回复在后台找旧话，不请模型选取或整理索引 |
 | [`noMemory`](../../plugins/use-ema/src/services/session-memory.ts)（普通 Agent） | 处理来信和观察，保留[眼前的身体与活动](../../packages/ema-actor/src/cognition/actor-turn.ts#L65)，不从旧档补入经历，也没有主动查回的 `from` | 照常观察和行动，不作额外回顾、联想或整理 |
 
 **眼前的事实不靠回忆提供。** 替换或关闭记忆后，宿主仍按授权带入[当前活动和书页](../../plugins/use-ema/tests/memory-port.spec.ts#L153)，按当前配对提供[可用的称呼](boot.md#工坊里的对话)。注意力仍能安排观察，角色照常发言和行动。选读[公共书架](world.md#公共书架)上的摘录是 World 提供的行动，不依赖记忆实现。[交谈](storage.md#角色正本与整理)和[动作回执](world.md#行动与回执)照常入档。恢复运行可以读检查点，不等于给模型补回旧经历；角色自身的模型调用仍按原规则计费。
@@ -129,28 +129,28 @@ HD0 行动结果、Room 相伴回执
 
 **默认记忆可请模型从上文之外选取原话。** 使用 Penguin 传输和默认项目时，[角色配置](../NATIVE.md)中的 `memory = "actor"` 才启用[模型选取](../../plugins/use-ema/src/services/session-memory.ts#L70)。默认的 `standard` 不请模型选取，仍可[整理索引](memory.md#后台整理与回忆索引)。
 
-线索来自[文字来信](../../plugins/use-ema/src/services/memory-reader.ts#L121)或[注意力选中的变化](attention.md#提交与消费)。一次性取景、图片、[迟到的附件](../../plugins/use-ema/tests/actor-observation.spec.ts#L1482)不发起选择。
+线索来自[文字来信](../../plugins/use-ema/src/services/memory-reader.ts#L121)或[注意力选中的变化](attention.md#提交与消费)。一次性取景、图片、[迟到的附件](../../plugins/use-ema/tests/actor-observation.spec.ts#L1486)不发起选择。
 
 [`microDream`](../../packages/ema-actor/src/cognition/memory-association.ts) 从新到旧找[近期对话](memory.md#近期对话的选取)没带入的原话。先按每条写全日期和来源的篇幅排目录，16 KiB 内[放得下整条原话](../../packages/ema-actor/tests/actor-turn.spec.ts#L594)才算候选。已带入的近 72 小时原话只作背景。**没有候选，不发起选取。** 有可选的近 30 天原话，才算这段时间有缺口。随后[补入更多候选](../../packages/ema-actor/tests/actor-turn.spec.ts#L496)不改变等待规则。
 
-- **观察中选中了变化。** [执行端接单时](../../plugins/use-ema/tests/actor-observation.spec.ts#L981)就能在后台选取，不限近 30 天。观察不等结果，也不往已经送出的任务里追加原话。
-- **文字来信，近 30 天有缺口。** 先看能否复用已有结果。若还要按[本轮来信](../../plugins/use-ema/tests/actor-observation.spec.ts#L1077)另选，能[直接带齐](memory.md#回忆的边界)就省去这次请求；否则由模型选，也能选更早的旧事。同时可以[准备角色会话](actor.md#前台回合的状态机)，等输入齐备才发任务。
-- **文字来信，只有更早的候选。** 前台不等。[交谈提交后](../../plugins/use-ema/src/services/actor-runner.ts#L257)，宿主等[前台队列空闲](../../plugins/use-ema/src/services/chat-session.ts#L77)，用已提交的来信和她已确认的发言选取。你说「想起那次[归还孔雀蓝折伞](../../plugins/use-ema/tests/actor-observation.spec.ts#L1959)的事了」，后台可能找到四十天前改约到钟亭的原话。等你问「最后约在哪？」她才可能用上。选取时还没有这句追问。
+- **观察中选中了变化。** [执行端接单时](../../plugins/use-ema/tests/actor-observation.spec.ts#L985)就能在后台选取，不限近 30 天。观察不等结果，也不往已经送出的任务里追加原话。
+- **文字来信，近 30 天有缺口。** 先看能否复用已有结果。若还要按[本轮来信](../../plugins/use-ema/tests/actor-observation.spec.ts#L1081)另选，能[直接带齐](memory.md#回忆的边界)就省去这次请求；否则由模型选，也能选更早的旧事。同时可以[准备角色会话](actor.md#前台回合的状态机)，等输入齐备才发任务。
+- **文字来信，只有更早的候选。** 前台不等。[交谈提交后](../../plugins/use-ema/src/services/actor-runner.ts#L257)，宿主等[前台队列空闲](../../plugins/use-ema/src/services/chat-session.ts#L77)，用已提交的来信和她已确认的发言选取。你说「想起那次[归还孔雀蓝折伞](../../plugins/use-ema/tests/actor-observation.spec.ts#L1963)的事了」，后台可能找到四十天前改约到钟亭的原话。等你问「最后约在哪？」她才可能用上。选取时还没有这句追问。
 
-**先前想到的，不一定就是这次问的。** 怜想到「秋游改去白鹭湖」，你问「从哪站上车？」时，关键的是[「下次改从柳桥站上车」](../../plugins/use-ema/tests/actor-observation.spec.ts#L1144)。近 30 天有缺口时，只有角色的逻辑会话和绑定不变，且[选取指令、完整目录、线索都相同](../../plugins/use-ema/tests/actor-observation.spec.ts#L1228)，才能复用同一次选取。目录多一句更正也算不同。
+**先前想到的，不一定就是这次问的。** 怜想到「秋游改去白鹭湖」，你问「从哪站上车？」时，关键的是[「下次改从柳桥站上车」](../../plugins/use-ema/tests/actor-observation.spec.ts#L1148)。近 30 天有缺口时，只有角色的逻辑会话和绑定不变，且[选取指令、完整目录、线索都相同](../../plugins/use-ema/tests/actor-observation.spec.ts#L1232)，才能复用同一次选取。目录多一句更正也算不同。
 
 - **输入相同。** 已有有效结果就用，仍在选就等这一份。请求结束却失败或没选中，时限内还能按本次来信选一次。若原观察失败或选取超时，[前台不等它结算，也不重复发送尚未结束的同一请求](../../plugins/use-ema/tests/memory-reader.spec.ts)。
-- **输入不同。** 本轮选取与先前的联想可以并行。前台[只等本轮选取](../../plugins/use-ema/tests/actor-observation.spec.ts#L1190)，已有的联想可作补充，晚到的留待以后。本轮选中的原话[优先放进上文](../../packages/ema-actor/tests/actor-turn.spec.ts#L654)。联想只占余量，也可能带入无关的话。本轮没选到时，可优先带入[最近一份后台结果](../../plugins/use-ema/tests/actor-observation.spec.ts#L1268)。重建上文时可为它腾出较早对话占的篇幅，其他联想仍只占余量。
+- **输入不同。** 本轮选取与先前的联想可以并行。前台[只等本轮选取](../../plugins/use-ema/tests/actor-observation.spec.ts#L1194)，已有的联想可作补充，晚到的留待以后。本轮选中的原话[优先放进上文](../../packages/ema-actor/tests/actor-turn.spec.ts#L654)。联想只占余量，也可能带入无关的话。本轮没选到时，可优先带入[最近一份后台结果](../../plugins/use-ema/tests/actor-observation.spec.ts#L1272)。重建上文时可为它腾出较早对话占的篇幅，其他联想仍只占余量。
 
-**后台选好后不唤醒角色。** 发起联想的观察须成功提交，结果才能留给后续回合。宿主暂存输入指纹和原话位置，[后续的交谈或观察](../../plugins/use-ema/tests/actor-observation.spec.ts#L1316)用 [`recollect`](../../packages/ema-actor/src/cognition/memory-association.ts) 按新快照和当前现场重取。在这条模型选取路径上，即使本轮没有新线索，仍能用已有结果。
+**后台选好后不唤醒角色。** 发起联想的观察须成功提交，结果才能留给后续回合。宿主暂存输入指纹和原话位置，[后续的交谈或观察](../../plugins/use-ema/tests/actor-observation.spec.ts#L1320)用 [`recollect`](../../packages/ema-actor/src/cognition/memory-association.ts) 按新快照和当前现场重取。在这条模型选取路径上，即使本轮没有新线索，仍能用已有结果。
 
-[`memoryReader`](../../plugins/use-ema/src/services/memory-reader.ts) 使用同一模型，不带私语或工具，只接受目录里的位置。现场变化也可能增加一次模型调用，用量单列为 `memory_recall`。同一宿主上，每个角色[后台一次只选一份](../../plugins/use-ema/tests/actor-observation.spec.ts#L1368)，忙时只保留最新待办。前台最多另选一次，不等排队中的待办。过期或源回合失败的联想[不再占用前台等待时间](../../plugins/use-ema/tests/memory-reader.spec.ts#L90)。等待相同输入的结果与本轮选取共用[8 秒取消时限](../../plugins/use-ema/src/services/memory-reader.ts#L200)。到时用已有材料继续，用量仍结算。后台排队不计入时限，整轮可能超过 8 秒。
+[`memoryReader`](../../plugins/use-ema/src/services/memory-reader.ts) 使用同一模型，不带私语或工具，只接受目录里的位置。现场变化也可能增加一次模型调用，用量单列为 `memory_recall`。同一宿主上，每个角色[后台一次只选一份](../../plugins/use-ema/tests/actor-observation.spec.ts#L1372)，忙时只保留最新待办。前台最多另选一次，不等排队中的待办。过期或源回合失败的联想[不再占用前台等待时间](../../plugins/use-ema/tests/memory-reader.spec.ts#L90)。等待相同输入的结果与本轮选取共用[8 秒取消时限](../../plugins/use-ema/src/services/memory-reader.ts#L200)。到时用已有材料继续，用量仍结算。后台排队不计入时限，整轮可能超过 8 秒。
 
-模型选好但尚未补入的位置只在进程内暂存，重启、重置或换绑定后失效。补入的位置随[会话游标](actor.md#游标与传输)提交。复用会话时，游标保留最近 [2,048 个位置](../../packages/ema-actor/src/cognition/memory-association.ts#L10)，换频道也不重送。即使新建会话能[带齐原话](memory.md#回忆的边界)，沿用句柄时仍须核实[所有额外位置都在这个句柄的 `recalled` 里](../../plugins/use-ema/src/services/session-memory.ts#L141)，才能只送正常增量，省去选取。[句柄失效或断流后没有可用句柄](../../plugins/use-ema/tests/actor-observation.spec.ts#L1028)时，同一逻辑会话仍可用就绪的位置重建上文。
+模型选好但尚未补入的位置只在进程内暂存，重启、重置或换绑定后失效。补入的位置随[会话游标](actor.md#游标与传输)提交。复用会话时，游标保留最近 [2,048 个位置](../../packages/ema-actor/src/cognition/memory-association.ts#L10)，换频道也不重送。即使新建会话能[带齐原话](memory.md#回忆的边界)，沿用句柄时仍须核实[所有额外位置都在这个句柄的 `recalled` 里](../../plugins/use-ema/src/services/session-memory.ts#L141)，才能只送正常增量，省去选取。[句柄失效或断流后没有可用句柄](../../plugins/use-ema/tests/actor-observation.spec.ts#L1032)时，同一逻辑会话仍可用就绪的位置重建上文。
 
 ## 近期对话的选取
 
-**近期对话按角色选取，不按聊天窗口分配条数。** [沿用原模型会话](actor.md#换了现场如何接续)时，前台补入新增的对话和[迟到的回执](../../plugins/use-ema/tests/actor-observation.spec.ts#L1888)。需要新建会话时，宿主从本角色的[聊天档末尾向前选取](../../packages/ema-actor/src/cognition/actor-memory.ts#L238)，再按[入档顺序](../../packages/ema-actor/tests/actor-turn.spec.ts#L741)交给她。
+**近期对话按角色选取，不按聊天窗口分配条数。** [沿用原模型会话](actor.md#换了现场如何接续)时，前台补入新增的对话和[迟到的回执](../../plugins/use-ema/tests/actor-observation.spec.ts#L1892)。需要新建会话时，宿主从本角色的[聊天档末尾向前选取](../../packages/ema-actor/src/cognition/actor-memory.ts#L238)，再按[入档顺序](../../packages/ema-actor/tests/actor-turn.spec.ts#L741)交给她。
 
 - 房间和工坊的私聊取同一来源、同一批次中[相邻的来信和答复](../../packages/ema-actor/src/cognition/actor-memory.ts#L154)。正式提交的空回复算作沉默，只有来信的残段不算。没有批次号的旧 Studio 对话只取有台词的完整记录。
 - 外部来信和发言逐条选取，不把相邻消息直接配成问答。另一群的普通发言标作[「别处」](../../packages/ema-actor/src/cognition/actor-memory.ts#L116)，这个来源标记本身不触发转述拦截。她用 [`post({to, messages})`](../../plugins/use-ema/src/services/actor-mcp.ts#L26) 连发两句，只把得到 [World 的发送确认](world.md#qq-来信与主动联系)的部分记作说过的话。断流时见[已发出的消息如何入档](actor.md#中断与恢复)。
@@ -163,7 +163,7 @@ HD0 行动结果、Room 相伴回执
 
 **回忆原话不等于可以转述给眼前的人。** 角色准备当面发言、主动联系或[回复外部来信](../../plugins/use-ema/src/services/actor-runner.ts#L143)时，宿主检查记忆标出的 `privateWords` 和[本轮取回的文字](../../plugins/use-ema/src/services/actor-runner.ts#L173)。默认记忆和本地检索会标出[本地私聊、场景摘要和关键事实等](../../packages/ema-actor/src/cognition/actor-turn.ts#L159)。[逐条比对](../../packages/ema-actor/src/cognition/private-quote.ts#L3)时，连续相同 8 个 Unicode 码点，或一方完整包含另一方且短的一方[至少 4 个码点](../../packages/ema-actor/tests/actor-turn.spec.ts#L882)，都会拦下。**这里只比较文字，不判断语义。** 她自己说过的「那到时候见」也可能被拦，换个说法却可能传出同一件事。
 
-即使[不加记忆](../../plugins/use-ema/tests/actor-observation.spec.ts#L1923)，同一模型会话也可能听过你在工坊或 Room 里说的私话。对外发言前，宿主用这个句柄[实际接过的双方私聊](../../plugins/use-ema/src/services/actor-runner.ts#L166)核对；若游标还记着[补入旧话的位置](../../plugins/use-ema/src/services/actor-runner.ts#L160)，对应的[私聊来信和答复](../../plugins/use-ema/tests/actor-observation.spec.ts#L2139)都要核对。检查不把旧话再交给模型或记忆实现。换句柄后只看本轮实际带入和查回的文字。一次外部回复拆成多条时，还会拼起来检查。
+即使[不加记忆](../../plugins/use-ema/tests/actor-observation.spec.ts#L1927)，同一模型会话也可能听过你在工坊或 Room 里说的私话。对外发言前，宿主用这个句柄[实际接过的双方私聊](../../plugins/use-ema/src/services/actor-runner.ts#L166)核对；若游标还记着[补入旧话的位置](../../plugins/use-ema/src/services/actor-runner.ts#L160)，对应的[私聊来信和答复](../../plugins/use-ema/tests/actor-observation.spec.ts#L2145)都要核对。检查不把旧话再交给模型或记忆实现。换句柄后只看本轮实际带入和查回的文字。一次外部回复拆成多条时，还会拼起来检查。
 
 **来信以一条为单位。** 聊天档和新归档[逐条查找正文](../../packages/ema/tests/actor-recall.spec.ts#L145)。同批来信各自保留时间，从最后一条往前查。日期、来源和署名列在引文外。群里小禾说「从第三章」，另一人接「接着读」，查「从第三章接着读」不会拼出一句话。只在署名里出现的「小禾」也不算正文。
 
@@ -191,7 +191,7 @@ HD0 行动结果、Room 相伴回执
 
 **选中不等于能送到角色面前。** 没有显式上限时，默认窗口最多[增加 8 KiB](../../plugins/use-ema/src/services/session-memory.ts#L76)，连同身份不超过 40 KiB。两种检索用这段余量的时机不同。
 
-- **本地检索只补没放下的原话。** 问「秋游改去哪里了？」时，本机找到了[「秋游改去白鹭湖了」](../../plugins/use-ema/tests/actor-observation.spec.ts#L2010)那段话。昨天的留言已经占满 32 KiB，固定窗口放不下它。新建会话或从 404 重建时，若允许扩展，宿主只把本轮选中却没放下的原话[用余量再试一次](../../packages/ema-actor/tests/actor-turn.spec.ts#L94)，不挤掉已放好的内容。近期对话、后台联想和会话续接都不借这段余量。
+- **本地检索只补没放下的原话。** 问「秋游改去哪里了？」时，本机找到了[「秋游改去白鹭湖了」](../../plugins/use-ema/tests/actor-observation.spec.ts#L2014)那段话。昨天的留言已经占满 32 KiB，固定窗口放不下它。新建会话或从 404 重建时，若允许扩展，宿主只把本轮选中却没放下的原话[用余量再试一次](../../packages/ema-actor/tests/actor-turn.spec.ts#L94)，不挤掉已放好的内容。近期对话、后台联想和会话续接都不借这段余量。
 - **模型选取前先试能否带齐。** 近 30 天有缺口且需要另请模型选取时，宿主在获准后、发出前按新建会话试装。保留已有对话、场景和活动回执，还能[完整带齐其余原话](../../packages/ema-actor/src/cognition/actor-turn.ts#L183)，才可省去请求。相比尚未补入旧事的上文，增加的 UTF-8 字节数不能超过省下的[选取指令、目录、分隔符和线索](../../plugins/use-ema/src/services/memory-reader.ts#L163)的总字节数。原来的选取可能换掉长句，不能保证比选取后的正文更短，也不能据此推算 token。
 
 **需要模型选取时，另发一次请求。** 除了固定指令，输入包括最多 16 KiB 的目录和最多 1,024 个字符的线索。[`prepareMicroDream`](../../packages/ema-actor/src/cognition/memory-association.ts) 用当时的快照备好这些材料和可选位置，后台不必带着整个现场或聊天档排队。

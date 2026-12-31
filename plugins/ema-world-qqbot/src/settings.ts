@@ -17,7 +17,7 @@ type Fields = Record<string, unknown>;
 function post(router: Router, action: "probe" | "reconfigure", body: Fields) {
   return router.read<{ ok?: boolean; error?: string; status?: Fields }>("/world/qqbot/actions/" + action, {
     method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
-  });
+  }).catch(() => null);
 }
 
 async function saveQQConnection(
@@ -52,7 +52,7 @@ async function saveQQConnection(
   const current = loadEmaGlobalConfig(cfg.configPath);
   const qq = qqBotConfig(current);
   const defaultPersona = qqDefaultPersona(current, qq) ?? "";
-  const result = await post(router, "reconfigure", { ...qq, defaultPersona, waitReadyMs: 6_000 }).catch(() => null);
+  const result = await post(router, "reconfigure", { ...qq, defaultPersona, waitReadyMs: 6_000 });
   const liveStatus = result?.status ?? null;
   if (!result || result.ok === false) {
     const error = result?.error || String(liveStatus?.lastError || "配置已保存，但热重载 QQ 网关失败。");
@@ -71,5 +71,5 @@ export const settings = {
   save: saveQQConnection,
   binding: (cfg: EmaGlobalConfig) => qqBotConfig(cfg).defaultPersona,
   setBinding: setQQDefaultPersona,
-  disconnect: (router: Router) => post(router, "reconfigure", { transport: "passive", defaultPersona: "" }).catch(() => {}),
+  disconnect: (router: Router) => post(router, "reconfigure", { transport: "passive", defaultPersona: "" }),
 };

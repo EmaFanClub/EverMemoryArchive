@@ -980,10 +980,25 @@ it("keeps the published companion, refuses unpriced calls and rejects stale iden
   const host = boot();
   actor = host;
   const opts = { name: "Offline", confirm: true };
+  const meter = vi.spyOn(await import("../src/services/budget-ledger.js"), "leisureMeter");
+  const reply = offlineActor(async () => {});
+  vi.useFakeTimers();
   try {
     expect(await call("create", id, opts)).toMatchObject({
-      stage: "ready", actor: { state: "offline", reason: "pricing_missing" },
+      stage: "ready", actor: { state: "online", attention: "ready" },
     });
+    expect(meter).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(meter).toHaveBeenCalledOnce();
+    await expect(meter.mock.results[0].value).rejects.toThrow("pricing_missing");
+    expect((await call("actor", id)).actor).toMatchObject({
+      state: "online", attention: "deferred", reason: "setup",
+    });
+    await vi.advanceTimersByTimeAsync(300_000);
+    expect(meter).toHaveBeenCalledTimes(2);
+    await expect(meter.mock.results[1].value).rejects.toThrow("pricing_missing");
+    expect(reply).not.toHaveBeenCalled();
+    expect(existsSync(join(cfg().personasDir, id, "budget.sqlite"))).toBe(false);
     await host.dispose();
     const file = join(cfg().personasDir, id, ".creation.json");
     writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), instance: crypto.randomUUID() }));
@@ -996,6 +1011,7 @@ it("keeps the published companion, refuses unpriced calls and rejects stale iden
     await next.dispose();
   } finally {
     await host.dispose();
+    vi.useRealTimers();
   }
 });
 

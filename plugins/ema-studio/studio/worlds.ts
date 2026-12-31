@@ -61,8 +61,28 @@ function worldPanels(plugins: EmaWorldContribution[], connectors: WorldState["co
   return panels;
 }
 
-function fieldId(world: string, field: EmaWorldConfigField) {
-  return `world-${world}-${field.key}-${field.type}`;
+// Keep the original controls for the built-in list editors. Plugin metadata
+// supplies field semantics, never a DOM id or access to another form.
+function editorFields(world: string) {
+  const text = (key: string, id: string, label: string, placeholder: string) => {
+    const field: EmaWorldConfigField = { key, label, placeholder, type: "text" };
+    return { field, id, trim: true };
+  };
+  if (world === "bilibili") return [
+    text("rooms", "bili-rooms", "直播间号（逗号分隔）", "123456"),
+    text("videoTargets", "bili-videos", "监听视频 BV 号", "BV1xx411c7mD"),
+    text("dmTargets", "bili-dms", "私信用户 UID", "1001"),
+  ];
+  if (world === "web") return [
+    text("channelId", "web-channel-id", "当前伙伴的命令行默认发帖频道 ID", "web:chatroom:default"),
+    text("initialSessions", "web-sessions", "启动时加载的聊天室（逗号分隔）", "default"),
+  ];
+  if (world === "channel") return [
+    text("channels", "channel-list", "加入的频道名称（逗号分隔）", "ch_general, ch_lounge"),
+  ];
+  return catalog.find(item => item.key === world)?.configFields?.map(field => ({
+    field, id: `world-${world}-${field.key}-${field.type}`, trim: false,
+  })) ?? [];
 }
 
 export const worldState: WorldState = {
@@ -397,54 +417,12 @@ export function renderWorldConfigFields(
       ${inlineErr ? `<div class="world-inline-error" role="alert">${escapeHtml(inlineErr)}</div>` : ""}
     `;
   }
-  if (key === "bilibili") {
-    return `
-      ${biliAuthPanel()}
-      <details class="world-advanced-fold">
-        <summary>可选：直播间弹幕 / 视频评论 / 私信监听</summary>
-        <div class="world-advanced-grid">
-          <div class="field-group">
-            <label for="bili-rooms" class="field-label">直播间号（逗号分隔）</label>
-            <input type="text" id="bili-rooms" class="field-input field-input-sm" value="${escapeHtml((cfg.rooms || []).join(", "))}" placeholder="123456">
-          </div>
-          <div class="field-group">
-            <label for="bili-videos" class="field-label">监听视频 BV 号</label>
-            <input type="text" id="bili-videos" class="field-input field-input-sm" value="${escapeHtml((cfg.videoTargets || []).join(", "))}" placeholder="BV1xx411c7mD">
-          </div>
-          <div class="field-group">
-            <label for="bili-dms" class="field-label">私信用户 UID</label>
-            <input type="text" id="bili-dms" class="field-input field-input-sm" value="${escapeHtml((cfg.dmTargets || []).join(", "))}" placeholder="1001">
-          </div>
-        </div>
-      </details>
-    `;
-  }
-  if (key === "web") {
-    return `
-      <div class="field-group">
-        <label for="web-channel-id" class="field-label">当前伙伴的命令行默认发帖频道 ID</label>
-        <input type="text" id="web-channel-id" class="field-input field-input-sm" value="${escapeHtml(cfg.channelId || "web:chatroom:default")}" placeholder="web:chatroom:default">
-      </div>
-      <div class="field-group">
-        <label for="web-sessions" class="field-label">启动时加载的聊天室（逗号分隔）</label>
-        <input type="text" id="web-sessions" class="field-input field-input-sm" value="${escapeHtml((cfg.initialSessions || ["default"]).join(", "))}" placeholder="default">
-      </div>
-    `;
-  }
-  if (key === "channel") {
-    return `
-      <div class="field-group">
-        <label for="channel-list" class="field-label">加入的频道名称（逗号分隔）</label>
-        <input type="text" id="channel-list" class="field-input field-input-sm" value="${escapeHtml((cfg.channels || []).join(", "))}" placeholder="ch_general, ch_lounge">
-      </div>
-    `;
-  }
-  const fields = catalog.find(item => item.key === key)?.configFields;
-  return fields?.map(field => {
-    const id = escapeHtml(fieldId(key, field));
+  const fields = editorFields(key).map(({ field, id: control }) => {
+    const id = escapeHtml(control);
     const secret = field.type === "secret";
     const saved = secret && cfg["has" + field.key[0].toUpperCase() + field.key.slice(1)] === true;
-    const value = secret ? "" : cfg[field.key];
+    const raw = secret ? "" : cfg[field.key];
+    const value = Array.isArray(raw) ? raw.join(", ") : key === "web" ? raw || field.placeholder : raw;
     const attrs = `id="${id}" class="field-input field-input-sm" ${field.required && !saved ? "required" : ""}`;
     const options = field.type === "boolean" ? ["false", "true"] : field.type === "select" ? field.options : undefined;
     const input = options
@@ -457,7 +435,15 @@ export function renderWorldConfigFields(
     return `<div class="field-group"><label for="${id}" class="field-label">${escapeHtml(field.label)}${
       saved ? "（留空保持不变）" : field.required ? " *" : ""
     }</label>${input}</div>`;
-  }).join("") ?? "";
+  }).join("");
+  if (key !== "bilibili") return fields;
+  return `
+    ${biliAuthPanel()}
+    <details class="world-advanced-fold">
+      <summary>可选：直播间弹幕 / 视频评论 / 私信监听</summary>
+      <div class="world-advanced-grid">${fields}</div>
+    </details>
+  `;
 }
 
 export function renderWorldCatalog() {
@@ -760,9 +746,9 @@ export function scheduleWorldLivePoll(): void {
 }
 
 function bindBiliButtons() {
-  document.getElementById("btn-bili-qr-start")?.addEventListener("click", startBilibiliQrLogin);
-  document.getElementById("btn-bili-qr-cancel")?.addEventListener("click", cancelBilibiliQrLogin);
-  document.getElementById("btn-bili-logout")?.addEventListener("click", logoutBilibiliProfile);
+  document.getElementById("btn-bili-qr-start")?.addEventListener("click", () => void changeBiliAuth("qr/start"));
+  document.getElementById("btn-bili-qr-cancel")?.addEventListener("click", () => void changeBiliAuth("qr/cancel"));
+  document.getElementById("btn-bili-logout")?.addEventListener("click", () => void changeBiliAuth("logout"));
   document.getElementById("btn-bili-browse-now")?.addEventListener("click", testBilibiliBrowserBrowse);
 }
 
@@ -804,80 +790,41 @@ export async function refreshBilibiliAuthStatus(): Promise<void> {
   }
 }
 
-export async function startBilibiliQrLogin(): Promise<void> {
+async function changeBiliAuth(action: "qr/start" | "qr/cancel" | "logout"): Promise<void> {
   if (!inEditor() || worldState.expandedKey !== "bilibili") return;
   const owner = visit;
   stopQrPoll();
   worldState.biliAuthBusy = true;
-  worldState.biliAuth = {
-    ...(worldState.biliAuth || {}),
-    qr: { active: true, state: "starting", qrDataUrl: null, message: "正在启动真浏览器获取 B 站登录二维码…" },
-  };
-  renderBiliStatus();
-  try {
-    const res = await fetch(apiUrl("world/bilibili/auth/qr/start"), { method: "POST" });
-    const data = await res.json();
-    if (owner !== visit) return;
-    if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
-    worldState.biliAuth = data;
-    worldState.biliAuthBusy = false;
-    renderBiliStatus();
-    if (data.qr?.active && inEditor() && worldState.expandedKey === "bilibili") {
-      if (worldState.biliQrPollTimer) clearTimeout(worldState.biliQrPollTimer);
-      worldState.biliQrPollTimer = setTimeout(() => {
-        void refreshBilibiliAuthStatus();
-      }, 1500);
-    }
-  } catch (err) {
-    if (owner !== visit) return;
-    worldState.biliAuthBusy = false;
+  if (action === "qr/start") {
     worldState.biliAuth = {
-      ...(worldState.biliAuth || {}),
-      qr: { active: false, state: "error", qrDataUrl: null, message: `获取二维码失败: ${toErrorMessage(err)}` },
+      ...worldState.biliAuth,
+      qr: { active: true, state: "starting", qrDataUrl: null, message: "正在启动真浏览器获取 B 站登录二维码…" },
     };
-    renderBiliStatus();
-    showError(`获取 B 站二维码失败: ${toErrorMessage(err)}`);
   }
-}
-
-export async function cancelBilibiliQrLogin(): Promise<void> {
-  if (!inEditor() || worldState.expandedKey !== "bilibili") return;
-  const owner = visit;
-  stopQrPoll();
-  worldState.biliAuthBusy = true;
   renderBiliStatus();
   try {
-    const res = await fetch(apiUrl("world/bilibili/auth/qr/cancel"), { method: "POST" });
-    const data = await res.json();
-    if (owner !== visit) return;
-    if (res.ok) worldState.biliAuth = data;
-  } catch {
-    // Ignore cancel error
-  } finally {
-    if (owner === visit) {
-      worldState.biliAuthBusy = false;
-      renderBiliStatus();
-    }
-  }
-}
-
-export async function logoutBilibiliProfile(): Promise<void> {
-  if (!inEditor() || worldState.expandedKey !== "bilibili") return;
-  const owner = visit;
-  stopQrPoll();
-  worldState.biliAuthBusy = true;
-  renderBiliStatus();
-  try {
-    const res = await fetch(apiUrl("world/bilibili/auth/logout"), { method: "POST" });
+    const res = await fetch(apiUrl(`world/bilibili/auth/${action}`), { method: "POST" });
     const data = await res.json();
     if (owner !== visit) return;
     if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
     worldState.biliAuth = data;
-    showToast("已退出 B 站账号并重置浏览器 Profile");
-    await loadWorldConfig(true);
+    if (action === "logout") {
+      showToast("已退出 B 站账号并重置浏览器 Profile");
+      await loadWorldConfig(true);
+    } else if (action === "qr/start" && data.qr?.active && inEditor() && worldState.expandedKey === "bilibili") {
+      if (worldState.biliQrPollTimer) clearTimeout(worldState.biliQrPollTimer);
+      worldState.biliQrPollTimer = setTimeout(refreshBilibiliAuthStatus, 1500);
+    }
   } catch (err) {
-    if (owner !== visit) return;
-    showError(`退出登录失败: ${toErrorMessage(err)}`);
+    if (owner !== visit || action === "qr/cancel") return;
+    const message = toErrorMessage(err);
+    if (action === "qr/start") {
+      worldState.biliAuth = {
+        ...worldState.biliAuth,
+        qr: { active: false, state: "error", qrDataUrl: null, message: `获取二维码失败: ${message}` },
+      };
+      showError(`获取 B 站二维码失败: ${message}`);
+    } else showError(`退出登录失败: ${message}`);
   } finally {
     if (owner === visit) {
       worldState.biliAuthBusy = false;
@@ -975,30 +922,14 @@ export async function saveWorldConnector(connector: string, testConnection: bool
       transport: selectById("qqbot-transport")?.value || "websocket",
       sandbox: selectById("qqbot-sandbox")?.value === "true",
     };
-  } else if (connector === "bilibili") {
-    config = {
-      rooms: inputById("bili-rooms")?.value.trim() || "",
-      videoTargets: inputById("bili-videos")?.value.trim() || "",
-      dmTargets: inputById("bili-dms")?.value.trim() || "",
-    };
-  } else if (connector === "web") {
-    config = {
-      channelId: inputById("web-channel-id")?.value.trim() || "",
-      initialSessions: inputById("web-sessions")?.value.trim() || "",
-    };
-  } else if (connector === "channel") {
-    config = {
-      channels: inputById("channel-list")?.value.trim() || "",
-    };
   } else {
-    const fields = catalog.find(item => item.key === connector)?.configFields;
-    if (!fields?.length) return showError("这个世界未提供可保存的设置。");
-    for (const field of fields) {
-      const id = fieldId(connector, field);
+    const fields = editorFields(connector);
+    if (!fields.length) return showError("这个世界未提供可保存的设置。");
+    for (const { field, id, trim } of fields) {
       const input = field.type === "select" || field.type === "boolean" ? selectById(id) : inputById(id);
       if (!input) return showError("世界设置已变化，请重新打开配置。");
       if ((field.type === "secret" || field.type === "select") && !input.value.trim()) continue;
-      config[field.key] = field.type === "boolean" ? input.value === "true" : input.value;
+      config[field.key] = field.type === "boolean" ? input.value === "true" : trim ? input.value.trim() : input.value;
     }
     if (!Object.keys(config).length) return showError("没有填写新设置，原配置未更改。");
   }

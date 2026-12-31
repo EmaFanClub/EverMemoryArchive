@@ -947,7 +947,11 @@ function memoryFixture(missing:boolean,overflow:boolean|"large"|"change",days=10
     const count=overflow ? Math.ceil((overflow==="large"?40*1024:DEFAULT_ACTOR_CONTEXT_BYTES)/90)+36 : 100;
     for (let i=0;i<count;i++) log.messages.push({id:"old-"+i,world,channel,speaker:"player",role:"user",at,
       text:i ? "等车的时候我又顺手拍了一张那条路边的风景，编号"+i : "秋游改去白鹭湖了。"});
-    if(overflow==="change")log.messages[4].text="先别订票，秋游又改到青竹湾南门了。";
+    if(overflow==="change"){
+      log.messages[4].text="先别订票，秋游又改到青竹湾南门了。";
+      // Leave space in the ordinary suffix for the next short question.
+      log.messages.at(-1)!.text="车到了。";
+    }
     return true;
   });
   f.cfg.cognition={personas:{[id]:{dialogue:"assisted",memory:"actor"}}};
@@ -2037,7 +2041,6 @@ it.each(["warm","404","fixed"])("uses the whole exchange in place of one reader,
     {...ctx.installation(),audience,log:ctx.chat,ceiling:mode==="fixed"?DEFAULT_ACTOR_CONTEXT_BYTES:undefined})!;
   const original=ctx.chat.messages.filter(m=>m.channel===channel);
   expect(frame.context).not.toContain("青竹湾南门");
-  // This short question fits without displacing another old line on the next turn.
   input.content="去哪儿？";
   const turn=await runForeground(ctx,{frame,audience,batch:[input],prompt:input.content});
   turn.commit(log=>log.messages.push(receivedMessage(input,now)));
@@ -2053,6 +2056,9 @@ it.each(["warm","404","fixed"])("uses the whole exchange in place of one reader,
   expect(pick.mock.calls.length).toBe(0);
   expect(bytes).toBeGreaterThan(DEFAULT_ACTOR_CONTEXT_BYTES);
   expect(bytes).toBeLessThanOrEqual(40*1024);
+  const next=assembleActorTurn(f.owner.role,ctx.projectId,"message",Date.now(),
+    {...ctx.installation(),audience,log:f.chat()})!;
+  expect(next.visible).toBe(frame.visible!+1);
   await f.inbound(channel,"最后在哪里集合？");
   expect(f.tasks.map(t=>t.session)).toEqual(["live",mode==="404"?"restored2":"live"]);
   expect(f.tasks.map(t=>original.filter(m=>t.text.includes(JSON.stringify(m.text))).length))

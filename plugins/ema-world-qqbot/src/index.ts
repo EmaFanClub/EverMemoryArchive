@@ -15,6 +15,7 @@ import type {
   SqliteWorldStore,
 } from "@prism-shadow/EverMemoryArchive/world-sdk";
 import { createQQBotWorld } from "./world.js";
+import { QQBindingError } from "./world-helpers.js";
 import { qqBotConfig, qqDefaultPersona } from "./config.js";
 import { settings } from "./settings.js";
 import { contact } from "./contact.js";
@@ -132,11 +133,11 @@ export const createWorld = (deps: {
             preferredPersonaId,
           });
           if (!res) {
-            throw new Error("尚未绑定回复伴侣：请在 Studio 外部世界卡片中选择一位绑定伴侣。");
+            throw new QQBindingError("尚未绑定回复伴侣：请在 Studio 外部世界卡片中选择一位绑定伴侣。");
           }
           // Dispatch identifies the recipient. Only an explicit World post can speak.
           if (preferredPersonaId?.trim() && res.personaId !== preferredPersonaId.trim()) {
-            throw new Error("回复伴侣与 QQ 会话绑定不一致。");
+            throw new QQBindingError("回复伴侣与 QQ 会话绑定不一致。");
           }
         }
       : undefined,

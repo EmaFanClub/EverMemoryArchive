@@ -256,7 +256,10 @@ export function verifyObserverTokenValue(
   return crypto.timingSafeEqual(a, b);
 }
 
+export class QQBindingError extends Error {}
+
 export function formatFriendlyQQBotError(err: unknown): string {
+  if (err instanceof QQBindingError) return err.message;
   const raw = err instanceof Error ? err.message : String(err);
   if (/\b4014\b/.test(raw)) {
     return "QQ 开放平台拒绝事件订阅（4014）：请到 q.qq.com -> 回调/事件配置开启群聊 @ 与单聊事件权限，或检查沙箱测试群配置。";
@@ -275,15 +278,11 @@ export function formatFriendlyQQBotError(err: unknown): string {
     const ipHint = ipMatch ? `（当前出口 IP: ${ipMatch[0]}）` : "";
     return `当前服务器 IP 未在 QQ 开放平台白名单中${ipHint}，请到 q.qq.com -> 开发设置 -> IP 白名单添加后重试。`;
   }
-  const tokenPayloadMatch = raw.match(/Invalid token payload from QQ Open Platform:\s*(.+)$/i);
-  if (tokenPayloadMatch) {
-    return `QQ 开放平台校验失败：${tokenPayloadMatch[1].trim()}，请核对 AppID 与 AppSecret 后重试。`;
-  }
-  if (/HTTP 401|HTTP 403|invalid.*secret|invalid.*app|1129\d|appId.*invalid/i.test(raw)) {
+  if (/HTTP 401|HTTP 403|Invalid token payload|invalid.*secret|invalid.*app|1129\d|appId.*invalid/i.test(raw)) {
     return "AppID 或 AppSecret 校验失败，请核对后重试。";
   }
   if (/abort|timeout|fetch failed|ENOTFOUND|ECONNREFUSED/i.test(raw)) {
     return `无法连接腾讯 QQ 开放平台接口，请检查服务器网络后重试。`;
   }
-  return raw.replace(/^\[EMA QQBot [^\]]+\]\s*/i, "");
+  return "QQ 请求失败，请检查机器人配置与连接状态。";
 }

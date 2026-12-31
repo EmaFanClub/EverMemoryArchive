@@ -5,7 +5,7 @@
  * Checks:
  *   1. Package Boundary Isolation (G-5):
  *      - The EMA portal and its private packages must never depend on or import plugins.
- *      - No new platform World directories under `packages/ema/src/worlds/` beyond grandfathered legacy dirs.
+ *      - No new platform World directories under `packages/<core>/src/worlds/` beyond grandfathered legacy dirs.
  *   2. Single-File Complexity Ratchet (G-6):
  *      - New/non-grandfathered production code files must stay <= `defaultMaxLines` (1000).
  *      - Grandfathered files in `specs/loc-ratchet.json` must not exceed their recorded ceiling.
@@ -363,6 +363,7 @@ export function checkPackageBoundaries(trackedFiles, ratchet, errors, repoRoot =
   for (const { name } of coreDirs) {
     const manifest = `packages/${name}/package.json`;
     const pkg = JSON.parse(fs.readFileSync(path.join(repoRoot, manifest), "utf8"));
+    if (pkg.name?.startsWith("@penguinharness/")) errors.push(`[G-5] ${pkg.name} belongs in plugins/, not packages/.`);
     for (const field of ["dependencies", "devDependencies", "peerDependencies", "optionalDependencies"]) {
       for (const dep of Object.keys(pkg[field] || {})) {
         if (dep.startsWith("@penguinharness/")) {
@@ -372,7 +373,7 @@ export function checkPackageBoundaries(trackedFiles, ratchet, errors, repoRoot =
     }
   }
 
-  // 1b. AST check on packages/ema/src/**: zero static/type plugin imports; dynamic loading allowlisted
+  // 1b. Core sources: zero static/type plugin imports; dynamic loading allowlisted.
   const isPluginSpecifier = (spec) =>
     typeof spec === "string" &&
     (spec.startsWith("@penguinharness/") || /(?:^|\/)plugins\//.test(spec));
@@ -405,14 +406,15 @@ export function checkPackageBoundaries(trackedFiles, ratchet, errors, repoRoot =
     }
   }
 
-  // 1c. No new concrete world directories under packages/ema/src/worlds/
+  // 1c. Moving World primitives into a private package must not open a new home for plugins.
   const allowedLegacy = new Set(ratchet.allowedLegacyCoreWorlds || []);
-  const worldsDir = path.join(repoRoot, "packages/ema/src/worlds");
-  if (fs.existsSync(worldsDir)) {
+  for (const { name } of coreDirs) {
+    const worldsDir = path.join(packagesDir, name, "src/worlds");
+    if (!fs.existsSync(worldsDir)) continue;
     for (const entry of fs.readdirSync(worldsDir, { withFileTypes: true })) {
       if (entry.isDirectory() && !allowedLegacy.has(entry.name)) {
         errors.push(
-          `[G-5] New platform world directory "packages/ema/src/worlds/${entry.name}" is forbidden; ` +
+          `[G-5] New platform world directory "packages/${name}/src/worlds/${entry.name}" is forbidden; ` +
             `create a standalone plugin under plugins/ema-world-${entry.name}/ instead.`,
         );
       }
@@ -424,7 +426,7 @@ export function checkPackageBoundaries(trackedFiles, ratchet, errors, repoRoot =
     .map((entry) => "@prism-shadow/EverMemoryArchive/" + entry));
   for (const rel of trackedFiles) {
     if (
-      !/^plugins\/[^/]+\/(?:src|runtime|resident|studio)\//.test(rel) || isTestFile(rel) ||
+      !rel.startsWith("plugins/") || isTestFile(rel) ||
       !JS_TS_EXTS.has(path.extname(rel).toLowerCase())
     ) {
       continue;

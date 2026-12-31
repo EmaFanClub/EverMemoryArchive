@@ -115,9 +115,9 @@ export async function pricedModel(dataRoot: string, cfg: EmaGlobalConfig, id: st
 // Reserve before submission. Actual usage affects the next budget check,
 // not whether the completed turn can be saved.
 export async function leisureMeter(dataRoot:string,cfg:EmaGlobalConfig,id:string,world:string|null) {
+  const {model,price,hold}=await pricedModel(dataRoot,cfg,id);
   const ledger=getOrCreateBudgetLedgerForPersona(id,cfg.personasDir);
   if (!ledger) throw Error("disconnected");
-  const {model,price,hold}=await pricedModel(dataRoot,cfg,id);
   let ticket:string|undefined;
   return {
     model,
