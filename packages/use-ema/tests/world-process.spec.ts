@@ -14,6 +14,10 @@ const entry = (id: string) => ({
   worldId: id, displayName: id, contributionId: id,
   moduleUrl: new URL("./fixtures/" + id + ".mjs", import.meta.url).href,
 });
+const homeWorld = {
+  worldId: "hd0", displayName: "HD0", contributionId: "ema-world-room-hd0.world",
+  moduleUrl: new URL("../../ema-world-room-hd0/dist/index.js", import.meta.url).href,
+};
 
 it("hosts two adapters in one child; dispatch, stream cancellation and ACKs go to the owner", async () => {
   const root = mkdtempDisposableSync(join(tmpdir(), "ema-child-"));
@@ -36,6 +40,8 @@ it("hosts two adapters in one child; dispatch, stream cancellation and ACKs go t
   world.router.serve("/world/memory/fixture", () => ({ pid: process.pid }));
   try {
     await world.start({ dataRoot: root.path, configPath, entries: [entry("qqbot"),entry("web")] }, host as unknown as CompanionRuntime);
+    expect(world.mounted.has("hd0")).toBe(false);
+    await expect(world.openScene(root.path, undefined, vi.fn(), vi.fn())).rejects.toThrow("hd0_missing");
     const { pid, parent } = await world.router.read<{pid: number; parent: number}>("/world/qqbot/status");
     expect(parent).toBe(process.pid);
     expect(pid).not.toBe(parent);
@@ -138,7 +144,7 @@ it("uses the same WorldAccess for a paired Room and the owner's real adapter", a
   const real = { worldId: "real", displayName: "Real", contributionId: "real", installation: "test-real",
     moduleUrl: new URL("../../ema-real-world/dist/index.js", import.meta.url).href };
   try {
-    await world.start({ configPath, dataRoot: root.path, entries: [entry("qqbot"), real] }, {} as never);
+    await world.start({ configPath, dataRoot: root.path, entries: [homeWorld, entry("qqbot"), real] }, {} as never);
     expect([...world.mounted.keys()]).toEqual(["channel", "hd0", "qqbot", "real"]);
     const owner = await world.ownerRequest({ world: "real" }, new Request("http://localhost/configure", {
       method: "POST", headers: {"x-ema-reality": "owner", "content-type": "application/json"},
@@ -179,7 +185,7 @@ it("keeps independent clocks and returns one HD0 completion without a Room or ac
   const frames: object[] = [], offline = vi.fn();
   const home = join(root.path, "A");
   try {
-    await world.start({ configPath, dataRoot:root.path, entries: [] }, {} as never);
+    await world.start({ configPath, dataRoot:root.path, entries: [homeWorld] }, {} as never);
     const a = await world.openScene(home, undefined, f => frames.push(f), offline);
     await expect(world.openScene(home,undefined,()=>{},offline)).rejects.toThrow("busy");
     const b = await world.openScene(join(root.path, "B"), undefined, f => frames.push(f), offline);

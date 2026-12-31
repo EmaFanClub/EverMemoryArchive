@@ -1,6 +1,5 @@
 /** World main. No server socket, session, model loop or independent configuration discovery. */
 import path from "node:path";
-import { HD0World } from "../../ema-world-room-hd0/runtime/world.mjs";
 import type { Socket } from "node:net";
 import {
   createWorldHubInstance, loadEmaGlobalConfig, SqliteWorldStore, VrcWorld,
@@ -18,6 +17,7 @@ import { closeAllBudgetLedgers, getOrCreateBudgetLedgerForPersona } from "./serv
 import { listPersonas } from "./services/persona-store.js";
 
 type Adapter = EmaWorld & Partial<ContextSource> & {
+  request?: Handlers<WorldCalls>["scene"];
   ensureBatchFacesEnriched?(batch: readonly EmaInput[]): Promise<EmaInput[]>;
   handleObserverWsUpgrade?(req: Omit<Upgrade,"head">, socket: Socket, head: Buffer): boolean;
   ownerRequest?(req: Request): Response | Promise<Response>;
@@ -34,7 +34,6 @@ const stores = resources.use(new DisposableStack());
 resources.defer(closeAllBudgetLedgers);
 let hub: SharedWorldHub;
 let personal: ReturnType<typeof registerHubStickerAndSurfRoutes>;
-const hd0: HD0World = new HD0World((id, frame) => host("physical", id, frame));
 const adapter = (id: string) => hub.registry.get(id) as Adapter | undefined;
 let room: ReturnType<SharedWorldHub["access"]["mount"]> | undefined;
 let sequence = 0;
@@ -79,16 +78,16 @@ async function boot({ dataRoot, configPath, entries, hostRoutes }: WorldBoot) {
   if (hub) throw Error("World already started");
   if (resources.disposed) throw Error("World stopped during boot");
   function* installed() {
-    // Own the simulation even without a Room. Only pairing supplies its access identity.
-    yield { worldId: "hd0", world: hd0, mountAccess: false } as const;
     for (const [index, { worldId: id, installation, operations }] of entries.entries()) {
+      const physical = id === "hd0";
       const selfManaged = id === "bilibili" || id === "web";
       const custom = world.customDbPaths && Object.hasOwn(world.customDbPaths, id) && world.customDbPaths[id];
       const dbPath = custom || (selfManaged ? world[id].dbPath : path.join(world.dataDir, id + "-world.sqlite"));
       const storeFile = selfManaged ? path.join(world.dataDir, id + "-plugin-store.sqlite") : dbPath;
       let store: SqliteWorldStore | undefined;
-      const instance = factories[index]({
+      const instance: Adapter = factories[index]({
         config, dbPath,
+        ...(physical && { publishScene: (ref, frame) => host("physical", ref, frame) }),
         get store() {
           return store ??= stores.adopt(SqliteWorldStore.open(storeFile, id), db => db.close());
         },
@@ -96,8 +95,9 @@ async function boot({ dataRoot, configPath, entries, hostRoutes }: WorldBoot) {
         dispatchToCompanion: input => host("dispatch", { ...input, worldId: id }),
         enrichPendingMessage: input => host("media", { ...input, worldId: id }),
       });
-      // Hub must own the new adapter even if its first host binding throws.
-      yield { worldId: id, installation, operations, world: instance };
+      // Transfer ownership before binding. Only a paired Room can supply the home access identity.
+      yield { worldId: id, installation, operations, world: instance, mountAccess: physical ? false as const : undefined };
+      if (physical && typeof instance.request !== "function") throw Error("Missing HD0 scene port");
       bindHost(id, instance);
     }
   }
@@ -141,7 +141,11 @@ const host = connect<HostCalls>(process, {
   boot,
   releaseActor: (persona, instance) => personal.releaseActor(persona, instance),
   ...requests,
-  scene: (id, command) => hd0.request(id, command),
+  scene(id, command) {
+    const home = adapter("hd0");
+    if (!home?.request) throw Error("hd0_missing");
+    return home.request(id, command);
+  },
   inspect: id => adapter(id)?.setupStatus?.(),
   bind: (id, personaId) => adapter(id)!.setDefaultPersona!(personaId),
   reality(installation, fields) {

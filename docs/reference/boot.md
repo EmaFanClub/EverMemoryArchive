@@ -1,6 +1,6 @@
 # 宿主与启动
 
-Penguin 加载 `use-ema`，先启动 World、装配场景和适配器，再安排角色恢复。打开配对房间才需要 Room 子进程。**没有访客和 Room 进程，角色也能继续生活。**
+Penguin 加载 `use-ema`，先启动 World、装配已启用的世界插件，再安排角色恢复。打开配对房间才需要 Room 子进程。**只要原机的 [HD0 住处](world.md#hd0-与-room)在运行，关掉来访窗口也不影响伙伴继续生活。**
 
 ## 进程关系图
 
@@ -40,7 +40,7 @@ World 有独立的事件循环。适配器执行同步操作时，Penguin 仍能
 
 **对话从真实发言开始。** 新建或重置后，[聊天记录为空](../../packages/use-ema/src/services/chat-session.ts#L96)。剧本中的示例用来塑造角色，不算她发过的消息。收到第一句话时，宿主只接续[已确认归属的 Agent](../../packages/use-ema/src/services/actor-mcp-config.ts#L16)，不替残缺的安装补注册。
 
-**暂停的是自主活动，私聊仍然可用。** 在伙伴私聊中，「伙伴设置 → 自主活动」和「查看 → 自主活动」打开[同一张管理表](../../packages/use-ema/studio/personas.ts#L258)。管理员也可以在 Ema 的「修改 → 自主活动」中选人。运行或启动中可点「暂停」，输入框上方随即显示[「自主活动已暂停，仍可聊天」](../../packages/use-ema/studio/companion-settings.ts#L25)。点这条提示或「日常作息」里的[「管理自主活动」](../../packages/use-ema/studio/main.ts#L206)只打开管理表，点「启动」才尝试恢复，失败则[保留暂停](../../packages/use-ema/src/services/actor-host.ts#L219)。
+**暂停的是自主活动，私聊仍然可用。** 在伙伴私聊中，「伙伴设置 → 自主活动」和「查看 → 自主活动」打开[同一张管理表](../../packages/use-ema/studio/personas.ts#L258)。管理员也可以在 Ema 的「修改 → 自主活动」中选人。运行或启动中可点「暂停」，输入框上方随即显示[「自主活动已暂停，仍可聊天」](../../packages/use-ema/studio/companion-settings.ts#L26)。点这条提示或「日常作息」里的[「管理自主活动」](../../packages/use-ema/studio/main.ts#L206)只打开管理表，点「启动」才尝试恢复，失败则[保留暂停](../../packages/use-ema/src/services/actor-host.ts#L219)。
 
 **启用是设置，在线是状态。** 宿主能接续角色和房间，角色就可以在线。模型或价格暂缺时，本次自主观察[延后再试](../../packages/ema-world-room-hd0/resident/service.mjs#L598)；恢复后仍须[核价和预留](../../packages/use-ema/src/services/budget-ledger.ts#L117)。自主预算不足会[推迟常规观察](../../packages/ema-world-room-hd0/tests/memory-receipts.check.mjs#L53)。即使[手动暂停](resources.md#运行中断与恢复)，处理私聊、[外部来信或延迟提醒](../../packages/use-ema/src/services/world-dispatch.ts#L105)仍可能产生费用。
 
@@ -48,7 +48,7 @@ World 有独立的事件循环。适配器执行同步操作时，Penguin 仍能
 
 保存时，工坊只[核对这次要改的名字或称呼的旧值](../../packages/use-ema/src/services/persona-store.ts#L776)。若别人先改了同一项，工坊拒绝覆盖，请重新核对。新建伙伴的头像随创建提交；已有伙伴[确认裁剪就单独保存头像](../../packages/use-ema/studio/cropper.ts#L291)，随后取消资料提议也不会还原头像。
 
-**在弹窗里查记录。** 伙伴对话右上角的「查看」用[弹窗](../../packages/use-ema/studio/panels.ts#L110)展示今日开销、记忆档案、活动足迹、日常作息、世界状态或塑造记录。[日常作息](../../packages/use-ema/studio/companion-settings.ts#L42)与私聊提示读取同一个伙伴状态，在线时另列活动、注意力和常规定时。点顶部金额也能查开销。「显示已留感想」只切换本地显示。
+**在弹窗里查记录。** 伙伴对话右上角的「查看」用[弹窗](../../packages/use-ema/studio/panels.ts#L110)展示今日开销、记忆档案、活动足迹、日常作息、世界状态或塑造记录。[日常作息](../../packages/use-ema/studio/companion-settings.ts#L43)与私聊提示读取同一个伙伴状态，在线时另列活动、注意力和常规定时。点顶部金额也能查开销。「显示已留感想」只切换本地显示。
 
 **打开资料、[查看记忆档案](../../packages/use-ema/studio/archive.ts#L91)或手动[保存名字和称呼](../../packages/use-ema/studio/personas.ts#L663)，都不调用模型，也不触发伙伴回合。** 想让怜[查找原话](memory.md#近期对话的选取)，就在左栏选她，[私聊](../../packages/use-ema/studio/chat.ts#L237)问「上次我们读到哪儿了？」在 Ema 的对话里，「试试这句话」只填草稿，发送后才请老师回答。语音合成也可能产生费用。
 
@@ -75,9 +75,9 @@ World 有独立的事件循环。适配器执行同步操作时，Penguin 仍能
 ## Penguin 装配顺序
 
 1. **确定数据位置。** 插件解析项目数据目录，准备 [EMA 配置](../../packages/ema/src/config.ts#L73)，创建 [`ActorHost`](../../packages/use-ema/src/services/actor-host.ts) 和子进程管理对象。此时尚未创建子进程。
-2. **登记入口。** 宿主收集[模块地址与世界声明](../../packages/use-ema/src/index.ts#L315)和角色卡。由 [`createCompanionRuntime`](../../packages/use-ema/src/services/companion-runtime.ts) 准备外部收件箱，登记认知、记忆与备忘路由，接好[来信和现场变化的回调](../../packages/use-ema/src/world-client.ts#L48)。
-3. **装配世界。** World 子进程加载工厂，把[无界面的 HD0](../../packages/use-ema/src/world-main.ts#L83) 和各适配器一起通过 `extraWorlds` 交给 [`createWorldHubInstance`](../../packages/ema/src/world-hub.ts)。住处启动时不挂载[环境访问端口](resources.md#生命周期表)。宿主只接收[实际挂载的标识和能力](../../packages/use-ema/src/world-ipc.ts#L30)，查询状态、变更绑定或[补全附件](../../packages/use-ema/src/world-client.ts#L118)都交给同一个 World 执行。
-4. **开放入口，恢复角色。** [插件](../../packages/use-ema/src/index.ts#L353)绑定 Room 启动函数、[工坊路由](../../packages/use-ema/src/routes.ts)、[`createActorMcp`](../../packages/use-ema/src/services/actor-mcp.ts) 提供的角色工具和管理命令，登记卸载回调。[`ActorHost.restore`](../../packages/use-ema/src/services/actor-host.ts) 只恢复已登记且启用的角色，按角色安排[下一次观察](attention.md#调度与恢复)。装配期间的来信先入队，角色工具就绪后[开始取件](../../packages/use-ema/src/services/companion-runtime.ts#L365)，不等所有角色上线。旧投递记录不能代替[角色登记](../../packages/use-ema/src/services/actor-host.ts#L171)，绑定 QQ 频道也不等于启动角色。
+2. **登记入口。** 宿主收集[模块地址与世界声明](../../packages/use-ema/src/index.ts#L324)和角色卡。由 [`createCompanionRuntime`](../../packages/use-ema/src/services/companion-runtime.ts) 准备外部收件箱，登记认知、记忆与备忘路由，接好[来信和现场变化的回调](../../packages/use-ema/src/world-client.ts#L48)。
+3. **装配世界。** World 子进程[加载已安装的模块](../../packages/use-ema/src/world-main.ts#L71)，调用各自的 `createWorld`，通过 [`extraWorlds`](../../packages/use-ema/src/world-main.ts#L105) 交给 [`createWorldHubInstance`](../../packages/ema/src/world-hub.ts)。[HD0 插件](world.md#hd0-与-room)接收现场推送接口，启动时不挂载[环境访问端口](resources.md#生命周期表)。宿主只接收[实际挂载的标识和能力](../../packages/use-ema/src/world-ipc.ts#L30)，查询状态、变更绑定或[补全附件](../../packages/use-ema/src/world-client.ts#L118)都交给同一个 World 执行。
+4. **开放入口，恢复角色。** [插件](../../packages/use-ema/src/index.ts#L362)绑定 Room 启动函数、[工坊路由](../../packages/use-ema/src/routes.ts)、[`createActorMcp`](../../packages/use-ema/src/services/actor-mcp.ts) 提供的角色工具和管理命令，登记卸载回调。[`ActorHost.restore`](../../packages/use-ema/src/services/actor-host.ts) 只恢复已登记且启用的角色，按角色安排[下一次观察](attention.md#调度与恢复)。装配期间的来信先入队，角色工具就绪后[开始取件](../../packages/use-ema/src/services/companion-runtime.ts#L365)，不等所有角色上线。旧投递记录不能代替[角色登记](../../packages/use-ema/src/services/actor-host.ts#L171)，绑定 QQ 频道也不等于启动角色。
 
 ## 挂载与运行状态
 
@@ -111,13 +111,13 @@ World 有独立的事件循环。适配器执行同步操作时，Penguin 仍能
 
 **去云鸢家，从她的私聊顶栏点[「进入房间」](../../packages/use-ema/studio/main.ts#L91)。** 有项目访问权的管理员可以这样打开[本机已配对的住所](migration.md#升级配对房间)。「EMA 房间」会核对[项目、伙伴和机器](../../packages/ema-world-room/src/device.ts#L123)。若云鸢住在远端，原机须已连接，且 Penguin 当前连接使用的 SSH 别名须与配对时相同。
 
-工坊先检查配对和[本机是否已登记 Room 启动入口](../../packages/ema-world-room/src/device.ts#L135)，未通过就留在原对话。房间[打开实况](../../packages/ema-world-room/workbenches/room/ui/app.mjs#L326)时再核对一次，失败可重试，不会自动配对或改开示例房间。本版来访程序打开住所不会启动角色，也[不算来访](perception.md#只看与来访)。要回到私聊，在 Penguin 里切回刚才的 Studio。
+工坊先检查配对和[本机是否已登记 Room 启动入口](../../packages/ema-world-room/src/device.ts#L135)，未通过就留在原对话。房间[打开实况](../../packages/ema-world-room/workbenches/room/ui/app.mjs#L351)时再核对一次，失败可重试，不会自动配对或改开示例房间。本版来访程序打开住所不会启动角色，也[不算来访](perception.md#只看与来访)。要回到私聊，在 Penguin 里切回刚才的 Studio。
 
 **住客和来访者各有自己的外观。** 进家门沿用这台设备配对的房间和人物配置。配有 [Snow](../../packages/ema-world-room/runtime/client/set.mjs#L31) 时，Snow 是来访的「我」，住客用伙伴自己的外观。没有单独配置来访者外观时，「我」默认用[伙伴的同款形象](../../packages/ema-world-room/runtime/rig/entry.ts#L62)。
 
-**只想逛逛，直接打开「EMA 房间」。** 未配对时点「体验示例房间」就能四处看看，也可以「从本机导入」替换[内置房间和星猫外观](../../packages/ema-world-room/workbenches/room/ui/app.mjs#L22)。房间是场景，外观是形象，选中的伙伴才是收信人。这里的陈设不影响她实际住处的进度。
+**只想逛逛，直接打开「EMA 房间」。** 可以体验[内置示例](../../packages/ema-world-room/workbenches/room/ui/app.mjs#L24)，或「从本机导入」已有的房间和外观。HD0 原始 ZIP 和 `.unitypackage` 由 [`acquireHD0`](../../packages/ema-world-room-hd0/src/acquire.ts) 在内存中读取；已经解开就选「打开 HD0 文件夹」，只把 HD0 目录交给 [`acquireHD0Folder`](../../packages/ema-world-room-hd0/src/acquire.ts)。这两种预览都不替换[已保存的房间](storage.md#用户设备)，也不连接伙伴的实况。没有素材才需[从作者处获取](../../packages/ema-world-room-hd0/README.md)。
 
-**在本地场景聊天，点[「只看房间 · 选择对话伙伴」](../../packages/ema-world-room/workbenches/room/ui/app.mjs#L276)。** 这里列的是[当前工坊自己的伙伴](../../packages/ema-world-room/workbenches/room/ui/bridge.mjs#L23)。选人后点「完成」就能原地写消息。名单为空时，先在[工坊](boot.md#工坊里的对话)创建伙伴，再回房间重新加载。默认只发文字；勾选「场景互动」后，发送时才[附上本轮现场](../../packages/ema-world-room/workbenches/room/ui/bridge.mjs#L64)。
+**在本地场景聊天，点[「只看房间 · 选择对话伙伴」](../../packages/ema-world-room/workbenches/room/ui/app.mjs#L300)。** 这里列的是[当前工坊自己的伙伴](../../packages/ema-world-room/workbenches/room/ui/bridge.mjs#L23)。选人后点「完成」就能原地写消息。名单为空时，先在[工坊](boot.md#工坊里的对话)创建伙伴，再回房间重新加载。默认只发文字；勾选「场景互动」后，发送时才[附上本轮现场](../../packages/ema-world-room/workbenches/room/ui/bridge.mjs#L64)。
 
 **本地房间的[「回看」](../../packages/ema-world-room/runtime/client/boot.mjs#L152)只显示本次进入后的近期对话。** 在同一工作台页「换房间」后，回看可以是空的，按 `Enter` 仍能继续写[未发送的草稿](storage.md#私聊回执与重试)，不会自动发送。
 

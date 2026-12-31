@@ -1,0 +1,41 @@
+{
+ "hash": "6dfdee55510f8831ce5c1a2905b492e5b1bcb229087ebd6fdbe3beb61d05e082",
+ "ifaces": {},
+ "types": {},
+ "modules": {
+  "EmaRoomHd0Plugin": {
+   "name": "EmaRoomHd0Plugin",
+   "kind": "module",
+   "requires": {},
+   "provides": {},
+   "contributes": {
+    "PluginLibraryModule.cards": [
+     {
+      "id": "ema-world-room-hd0.card",
+      "title": "EMA World · HD0",
+      "titleZh": "EMA 世界 · HD0 住处",
+      "shortDescription": "Run the resident's home without keeping a Room viewer open.",
+      "shortDescriptionZh": "让伙伴在住处生活，无需一直打开房间。插件不含第三方素材。",
+      "category": "learning-life",
+      "preinstall": false
+     }
+    ],
+    "UseEmaPlugin.worlds": [
+     {
+      "id": "ema-world-room-hd0.world",
+      "worldId": "hd0",
+      "displayName": "HD0 住处",
+      "packageName": "@penguinharness/ema-world-room-hd0"
+     }
+    ]
+   },
+   "children": []
+  }
+ },
+ "plugin": {
+  "modules": [
+   "EmaRoomHd0Plugin"
+  ],
+  "replaces": []
+ }
+}

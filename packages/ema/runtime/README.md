@@ -1,6 +1,6 @@
 # EMA · 运行时与住处的分工
 
-本目录保留[读写与校验](io.mjs)、[安装身份](actor/identity.mjs)、[收件检查](actor/inbox.mjs)和[旧实例费用账本](actor/energy.mjs)。[HD0 住处与住户连接](../../ema-world-room-hd0/README.md)由 `use-ema` 组装。Room 展示实况，把互动送给角色，由原页面确认呈现。关闭 Room 不停止角色，打开 Room 不创建第二份世界。
+本目录保留[读写与校验](io.mjs)、[安装身份](actor/identity.mjs)、[收件检查](actor/inbox.mjs)和[旧实例费用账本](actor/energy.mjs)。[HD0 世界插件](../../ema-world-room-hd0/README.md)运行住处，`use-ema` 连接住户。Room 展示实况，把互动送给角色，由原页面确认呈现。关闭 Room 不停止角色，打开 Room 不创建第二份世界。
 
 见[进程关系](../../../docs/reference/boot.md)、[来访与见闻](../../../docs/reference/perception.md)、[注意力](../../../docs/reference/attention.md)和[资源与退出](../../../docs/reference/resources.md)。
 
@@ -32,7 +32,7 @@
 
 ## Penguin 托管：Teacher 新建角色
 
-安装 use-ema 后，使用默认项目中已标价的聊天模型。常驻角色直接运行在 Penguin 插件的 JavaScript 运行时，
+在同一宿主上安装并启用同版 `use-ema` 和 `ema-world-room-hd0`，使用默认项目中已标价的聊天模型。常驻角色直接运行在 Penguin 插件的 JavaScript 运行时，
 普通用户无需另装解释器或配置 PATH。
 Teacher 先说明持续调用费用，在确认创建时一并启用，或用 `--pause` 只注册。运行 `penguin ema setup actor <id>`
 检查运行状态与下次注意力机会；`--pause --confirm` 暂停，`--resume --confirm` 恢复。角色能聊天不表示已经托管。

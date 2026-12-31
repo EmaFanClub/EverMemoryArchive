@@ -8,14 +8,16 @@
 
 | 入口 | 插件包与职责 | v0.2.0 工作台 | v0.2.1 源码对应的工作台 |
 | --- | --- | --- | --- |
-| EMA 伴侣工坊（Studio） | [`@penguinharness/use-ema`](../../packages/use-ema/src/index.ts#L230) 提供 `ema`，用于创建、管理和私聊 | `2026.12.28.7` | [Studio 2026.12.30.4](../../packages/use-ema/workbenches/ema/package.json#L6) |
+| EMA 伴侣工坊（Studio） | [`@penguinharness/use-ema`](../../packages/use-ema/src/index.ts#L239) 提供 `ema`，用于创建、管理和私聊 | `2026.12.28.7` | [Studio 2026.12.30.4](../../packages/use-ema/workbenches/ema/package.json#L6) |
 | EMA 房间（Room） | [`@penguinharness/ema-world-room`](../../packages/ema-world-room/src/index.ts#L52) 提供 `room`，用于逛场景和访问伙伴住所 | `2026.12.20.22` | [Room 2026.12.30.3](../../packages/ema-world-room/workbenches/room/package.json#L6) |
+
+**住处改为独立世界插件。** 在运行 `use-ema` 的原机安装并启用同版 [`@penguinharness/ema-world-room-hd0`](../../packages/ema-world-room-hd0/README.md)，重载后确认[实际挂载清单](boot.md#挂载与运行状态) `server.activeWorlds` 列出 `hd0`。只更新来访端不会补装住处，伙伴可能[离线](../../packages/use-ema/src/services/actor-host.ts#L254)（`hd0_missing`）。世界标识和[存档](storage.md#世界与适配器)不变，续用旧档不需要场景素材。
 
 从 0.1.2 升级前，先看[旧会话与回执](migration.md#旧会话与回执)，停止共用存档的旧进程。`use-ema` 与已安装的 World 适配器要一起更新。
 
-**先装入插件库，再启用工作台。** 从 Penguin 插件市场选择对应版本，或按[安装说明](../../packages/use-ema/README.md)把 [GitHub Release 归档](../../scripts/release.mjs#L222)中对应插件的 `.tgz` 下载链接粘贴到「插件市场 → 导入插件 → 链接」。链接安装需要宿主联网并找到 npm，不能把 `.tgz` 当 ZIP 上传。
+**先装入插件库，再启用工作台。** 从 Penguin 插件市场选择对应版本，或按[安装说明](../../packages/use-ema/README.md)把 [GitHub Release 归档](../../scripts/release.mjs#L230)中对应插件的 `.tgz` 下载链接粘贴到「插件市场 → 导入插件 → 链接」。链接安装需要宿主联网并找到 npm，不能把 `.tgz` 当 ZIP 上传。
 
-1. **插件库**保存供宿主加载的程序包。标准安装位置是 Penguin 数据根下的 `plugins/node_modules/@penguinharness/`，两个包各有自己的目录。
+1. **插件库**保存供宿主加载的程序包。标准安装位置是 Penguin 数据根下的 `plugins/node_modules/@penguinharness/`，各包有自己的目录。
 2. **Agent** 持有实际启用的工作台。在插件详情点[「安装到 Agent」](../../e2e/use-ema.e2e.test.ts#L130)或「更新」。默认项目、默认 Agent 的工作台在 `projects/default_project/agents/default_agent/agent_state/workbenches/` 下的 `ema/` 和 `room/`。
 
 只更新插件库，Agent 可能仍用旧界面。按提示重启后，核对各工作台的 `penguin.version`。Studio 还带有[两项技能](../../packages/use-ema/ifaces.json#L396) `ema-world` 和 `ema-teacher`，给 Ema 发消息时会[核对技能和管理命令](../../packages/use-ema/studio/teacher-session.ts#L75)。
@@ -28,7 +30,7 @@
 
 ## 升级配对房间
 
-**远端住所从 `book-v1` 升到 [`room-v2`](../../packages/ema-world-room-hd0/src/room-wire.ts#L6)，两端的配对程序要用同一发布提交构建。** 本版 8 个插件都不包含这两端独立安装的程序。先核对[配对目标](boot.md#打开与关闭房间)，结束旧来访，更新两端后再从 Studio 进入。
+**远端住所从 `book-v1` 升到 [`room-v2`](../../packages/ema-world-room-hd0/src/room-wire.ts#L6)，两端的配对程序要用同一发布提交构建。** 更新插件不会替换这两端的程序。先核对[配对目标](boot.md#打开与关闭房间)，结束旧来访，更新两端后再从 Studio 进入。[旧配对](storage.md#用户设备)不必重下素材。
 
 - **已有配对的来访设备。** 对已固定入口的 `penguin-v1` 配对，按[配对说明](../../packages/ema-world-room/README.md)用 `build-host.mjs` 在原来访目录下构建完整的新程序。新入口是 `room-code/<构建标识>/packages/ema-world-room/runtime/start.mjs`，[只有既有配对可用旧目录](../../packages/ema-world-room/src/launcher.ts#L29)。用 `pair.mjs --update-launcher` [核对原配对并替换入口路径和摘要](../../packages/ema-world-room/tools/pair.mjs#L98)，不要手改路径。沿用原项目、伙伴、主机、授权、房间和外观，包括已配置的来访者 Snow。
 - **远端原机。** 更新 `use-ema`，把 [owner.mjs](../../packages/ema-world-room-hd0/resident/owner.mjs) [连同依赖构建](../../packages/use-ema/tests/resident-room.spec.ts#L95)到原 `current/life/` 目录。实况和互动[统一使用新版入口](../../packages/ema-world-room/runtime/server/resident.mjs#L13)，不再调用旧 `feed.mjs`。要查看[轨迹、回顾或收件箱](../../packages/ema-world-room/runtime/server/trajectory.mjs#L238)，还需分别构建同版的 [trajectory.mjs](../../packages/ema-world-room-hd0/resident/trajectory.mjs) 和 [inbox.mjs](../../packages/ema/runtime/actor/inbox.mjs)，否则可能读到旧记录。[已登记的伙伴](migration.md#从独立运行时迁移)保留原实例和存档，不重新登记。
@@ -100,7 +102,7 @@ Penguin 宿主内的 [`ActorHost`](../../packages/use-ema/src/services/actor-hos
 
 宿主与适配器需一起更新。模块导出 `WORLD_ID`、`createWorld`，通过 [`WorldSource`](../../packages/use-ema/src/world-contract.ts) 绑定，只在 [World 子进程](boot.md#penguin-装配顺序)创建适配器。跨世界访问改用 `ctx.access`。
 
-**HD0。** 移除从 EMA 包根或 `/world-sdk` 导入的 `hd0-actions` 符号。外部适配器用自己的动作定义和 SDK 的[通用物件接口](../../packages/ema/src/worlds/object-lifecycle.ts)，不依赖[住处的内部源码](world.md#hd0-与-room)。宿主注册住处用 [`extraWorlds`](../../packages/use-ema/src/world-main.ts#L105)，不再传 `hd0` 专用选项。用户无需另装住处插件或迁移存档。
+**HD0。** 移除从 EMA 包根或 `/world-sdk` 导入的 `hd0-actions` 符号。外部适配器用自己的动作定义和 SDK 的[通用物件接口](../../packages/ema/src/worlds/object-lifecycle.ts)。[住处插件](world.md#hd0-与-room)通过 `UseEmaPlugin.worlds` 登记，WorldHub 不再接受 `hd0` 专用选项。
 
 WorldHub 不再自建输入队列。托管角色使用宿主的 [`CompanionRuntime`](../../packages/use-ema/src/services/companion-runtime.ts)；独立使用 SDK 时，如需本地收集事件，须显式传入 `ctx.inputBatcher`。未指定存储时不再读写旧原型目录。
 

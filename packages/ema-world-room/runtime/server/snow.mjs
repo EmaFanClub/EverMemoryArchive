@@ -1,6 +1,7 @@
 import * as T from "three";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { loadMesh } from "./fbx.mjs";
+import { loadMesh } from "../../../ema-world-room-hd0/src/fbx.ts";
 
 // Only keep channels used by the face driver. Never cache an FBX export on disk.
 const channels = new Set(
@@ -28,7 +29,7 @@ export function openSnow(source) {
       return [at, a.length];
     }
     for (const file of ["Snow", "Snow_Hat"]) {
-      const g = loadMesh(join(source, "FBX", file + ".fbx"));
+      const g = loadMesh(readFileSync(join(source, "FBX", file + ".fbx")));
       g.updateMatrixWorld(true);
       const bones = [],
         skin = [],

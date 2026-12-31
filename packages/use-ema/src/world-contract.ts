@@ -95,6 +95,8 @@ export interface EmaWorldFactoryDeps {
   config: EmaGlobalConfig;
   store: Opaque<"SqliteWorldStore", SqliteWorldStore>;
   dbPath: string;
+  /** Only the installed home World may send private scene frames to their owner. */
+  publishScene?: (id: number, frame: object | null) => Promise<void>;
   /** Optional dynamic getter for server-side TTS synthesis (keeps API keys out of agent sandbox). */
   getTtsSynthesizer?: () => EmaTtsSynthesizer | null;
   /** Hand incoming messages to the host for routing to a companion. */

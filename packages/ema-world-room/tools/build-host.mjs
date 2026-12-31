@@ -4,7 +4,7 @@ import { build } from "esbuild";
 import { execFileSync } from "node:child_process";
 import { constants, copyFileSync, lstatSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("../../../", import.meta.url));
@@ -30,7 +30,16 @@ export async function buildHost(target) {
     platform:"node", format:"esm", outdir:"dist", external:["esbuild","three","*.local.bin"],
     logLevel:"silent",
   });
+  // HD0 imports the web reader. Keep only its reached JS chunks, never the
+  // filesystem adapter or the package manager's directory layout.
+  const hd0 = createRequire(join(root, "packages/ema-world-room-hd0/package.json"));
+  const tar = dirname(hd0.resolve("modern-tar/package.json"));
   for (const name of Object.keys(metafile.inputs)) {
+    const chunk = relative(tar, resolve(root, name)).replaceAll("\\", "/");
+    if (/^dist\/(?:web\/index|packer-[\w-]+)\.js$/.test(chunk)) {
+      include("node_modules/modern-tar/" + chunk, join(tar, chunk));
+      continue;
+    }
     if (name==="packages/use-ema/src/fork-ipc.ts" || name===room+"rig/style.json" || name===room+"client/tuning.json") { include(name); continue; }
     if (!/^packages\/(?:ema-world-room\/runtime|ema(?:-world-room-hd0)?\/src)\/[\w/.-]+\.(?:m?js|ts|css)$/.test(name))
       throw Error("Unapproved host input: " + name);
@@ -46,6 +55,8 @@ export async function buildHost(target) {
   deps("esbuild", resolve(dirname(esbuild),".."), ["lib/main.js","package.json","LICENSE.md"]);
   deps(native, dirname(resolveBinary(native+"/package.json")),
     ["package.json",process.platform==="win32"?"esbuild.exe":"bin/esbuild"]);
+  if (files.has("node_modules/modern-tar/dist/web/index.js"))
+    deps("modern-tar", tar, ["package.json","LICENSE"]);
   deps("three", resolve(dirname(require.resolve("three")),".."), ["package.json","LICENSE",
     "examples/jsm/loaders/FBXLoader.js","examples/jsm/libs/fflate.module.js",
     "examples/jsm/curves/NURBSCurve.js","examples/jsm/curves/NURBSUtils.js",

@@ -5,6 +5,7 @@ import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSyn
 import { dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { openPackage } from "../runtime/contracts/assets.mjs";
+import { pairedWorld } from "../runtime/server/penguin.mjs";
 import { launchPlan } from "../src/launcher.ts";
 
 const valid=id=>typeof id==="string" && /^[a-zA-Z0-9_-]{1,80}$/.test(id);
@@ -81,20 +82,19 @@ if(current){
      (features!==undefined && features!==(active.features??[]).join(",")))
     throw Error("Not the installed launcher settings");
 }
-const scene=read(update ? join(installed,"world.ema-room") : room,256);
+const {scene,world,worldSource}=await pairedWorld(installed,current?.grant,room);
 const model=read(update ? join(installed,"resident.ema-avatar") : avatar,96);
-const world=await openPackage(new Blob([scene]),"room");
 const resident=await openPackage(new Blob([model]),"avatar");
-if(world.adapter!=="hd0-v1" || resident.adapter!=="ema.partner.v1" || resident.id!==actor)
+if(scene.adapter!=="hd0-v1" || resident.adapter!=="ema.partner.v1" || resident.id!==actor)
   throw Error("Appearance does not match this resident");
 const path=realpathSync(launcher);
 const grant=current?.grant ?? {
   v:1,actor,project,label:label||actor,proof:randomBytes(32).toString("hex"),
-  world:digest(scene),avatar:digest(model),
+  world,worldSource,avatar:digest(model),
   launcher:{runtime:"penguin-v1",host:args.host,
     ...(assets && {assets:realpathSync(assets)}), ...(features && {features:features.split(",")})},
 };
-if(current && (grant.world!==digest(scene) || grant.avatar!==digest(model))) throw Error("Not the installed pairing");
+if(current && grant.avatar!==digest(model)) throw Error("Not the installed pairing");
 grant.launcher={...grant.launcher,path,hash:digest(read(path,1))};
 await launchPlan(grant.launcher,endpoint,actor);
 if(current){
@@ -118,7 +118,6 @@ mkdirSync(directory,{recursive:true});
 if (realpathSync(directory)!==resolve(directory)) throw Error("Unexpected device directory");
 mkdirSync(installed);
 try {
-  save(join(installed,"world.ema-room"),scene);
   save(join(installed,"resident.ema-avatar"),model);
   save(pair,JSON.stringify(grant));
   save(device,JSON.stringify({v:1,visit,project,actor}));
@@ -127,4 +126,4 @@ try {
   rmdirSync(installed);
   throw error;
 }
-console.log("Installed one room and one resident appearance. Local player unchanged.");
+console.log("Linked the original local HD0 file and installed one resident appearance. Local player unchanged.");

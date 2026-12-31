@@ -73,7 +73,7 @@
 
 **草稿只留在当前页。** 工坊按[机器、项目和伙伴 ID](../../packages/use-ema/studio/state.ts#L54)分别暂存草稿和待确认的消息。[重试](../../packages/use-ema/studio/chat.ts#L56)只向原机提交同一条消息和编号。已发送的消息和回执也保存在原机。
 
-本地房间的「换房间」会暂存[按伙伴分开的输入](../../packages/ema-world-room/workbenches/room/ui/app.mjs#L230)。未选伙伴时写的草稿可在第一次选人后接着写；若已写过给这位伙伴的草稿，优先恢复那一份。刷新、关页或进入配对实况都不会带入这些文字。只有提交后才涉及回执。
+本地房间的「换房间」会暂存[按伙伴分开的输入](../../packages/ema-world-room/workbenches/room/ui/app.mjs#L253)。未选伙伴时写的草稿可在第一次选人后接着写；若已写过给这位伙伴的草稿，优先恢复那一份。刷新、关页或进入配对实况都不会带入这些文字。只有提交后才涉及回执。
 
 [`privateTurn`](../../packages/use-ema/src/module.ts) 按角色、来源、项目和 `turnId` 区分请求。工坊 `/persona/chat` 带 `projectId` 和 `turnId` 时用 `webui:<项目>`，只查工坊消息。独立与配对 Room 都通过 `/persona/chat/receipt` 用 `studio:<项目>`，可恢复 `hd0:room` 或旧 `studio:chat` 的消息对。旧式无编号请求不写回执。
 
@@ -130,14 +130,16 @@
 
 **重启后的设备投递。** [`ActorRuntime.open`](../../packages/ema-world-room-hd0/resident/service.mjs) 取消尚未提交的设备操作（`cancelled`），把提交中断的操作标为结果未明（`uncertain`）。两者都不补发，平台确认后本地归档失败也不补发。
 
-**用户设备。** 清理浏览器数据不会移除 Windows 配对安装，清除插件目录也不会清除浏览器里的数据。
+## 用户设备
+
+清理浏览器数据不会移除 Windows 配对安装，清除插件目录也不会清除浏览器里的数据。
 
 | 位置 | 写入与边界 |
 | --- | --- |
-| Room 与工坊的 IndexedDB | Room 的 [`ema-rooms/installed`](../../packages/ema-world-room/workbenches/room/ui/library.mjs#L7) 按浏览器来源和项目保存导入的房间与外观副本，不复制内置示例；工坊的 [`ema-portrait-v1/roles`](../../packages/use-ema/studio/portrait.ts#L98) 保存模型与纹理。开启本地拍照时，[照片和开关](../../packages/ema-world-room/runtime/client/life-photos.mjs#L11)按浏览器来源和角色隔离，最多 24 张 |
+| Room 与工坊的 IndexedDB | Room 的 [`ema-rooms/installed`](../../packages/ema-world-room/workbenches/room/ui/library.mjs#L7) 按浏览器来源和项目保存 `.ema-room` 与外观副本，不复制内置示例。[直接打开 HD0 原文件或目录](../../packages/ema-world-room/workbenches/room/ui/app.mjs#L272) 不写入这个库。工坊的 [`ema-portrait-v1/roles`](../../packages/use-ema/studio/portrait.ts#L98) 保存模型与纹理。开启本地拍照时，[照片和开关](../../packages/ema-world-room/runtime/client/life-photos.mjs#L11)按浏览器来源和角色隔离，最多 24 张 |
 | 浏览器本地存储 | 工坊在 [`sessionStorage`](../../packages/use-ema/studio/personas.ts#L95) 按工作台路径记住当前选择，恢复远端对话时[重新核对名单](../../packages/use-ema/studio/personas.ts#L558)；[`localStorage`](../../packages/use-ema/studio/teacher-session.ts#L69) 记 Teacher 会话号。Room 可在本机保存[语音开关](../../packages/ema-world-room/runtime/client/voice-choice.mjs#L15)和[灯光、便笺等场景状态](../../packages/ema-world-room/runtime/scene/home.mjs#L59)，不替代宿主检查点 |
 | 配对房间[本地发件箱](../../packages/ema-world-room/runtime/client/boot.mjs#L417) | 用 `localStorage` 或 `sessionStorage` 至多保留[两条已提交的文字、编号和时间](../../packages/ema/src/turn-delivery.ts#L57)，用于断线回查，不存草稿。只有确认未送达，才可在[提交后 15 分钟内](../../packages/ema/src/turn-delivery.ts#L43)补发原文，不延续现场许可 |
-| Windows `%LOCALAPPDATA%/EMA/` | [配对工具](../../packages/ema-world-room/tools/pair.mjs#L124)写 `Rooms/device.json`、`HD0-Visit/<访问 ID>/room.json.workbench` 与 `installed/` 场景和人物文件。连接地址由 `room.json` 提供 |
+| Windows `%LOCALAPPDATA%/EMA/` | [配对工具](../../packages/ema-world-room/tools/pair.mjs#L121)写 `Rooms/device.json`、`HD0-Visit/<访问 ID>/room.json.workbench` 和 `installed/` 下的住客外观。新配对记录[场景原件的路径和摘要](../../packages/ema-world-room/runtime/server/penguin.mjs#L24)，请保留原件。旧配对沿用 `installed/world.ema-room`。连接地址由 `room.json` 提供 |
 
 ## 运行与退出
 

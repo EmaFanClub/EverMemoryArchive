@@ -12,6 +12,8 @@ const owner = ownerApi(location.pathname);
 let at = location.hash.slice(1), revision = 0;
 const feedback = message => { $("feedback").textContent = message; };
 paintEvening($("evening"));
+$("author").href=__HD0_SOURCE__;
+$("author").onclick=()=>feedback("在 BOOTH 确认作者条款，下载后回到这里导入原文件。");
 const files={world:null, partner:null, player:null};
 const name=f=>f?.name.replace(/\.ema-(room|avatar)$/i,"");
 const selected={actor:"",share:false};
@@ -24,6 +26,18 @@ async function openSlot(file, kind) {
   const { starter } = await import("../../../tools/starter.ts");
   const { adapter, files } = starter(kind);
   return contents({ kind, id:"star", adapter }, files);
+}
+
+async function openHD0(source) {
+  const folder=Array.isArray(source);
+  try {
+    const { acquireHD0, acquireHD0Folder }=await import("../../../../ema-world-room-hd0/src/acquire.ts");
+    const blocks=folder ? await acquireHD0Folder(source) : await acquireHD0(source);
+    return contents({kind:"room",id:"hd0",adapter:"hd0-v1"},blocks);
+  } catch {
+    if(folder) throw Error("请选择完整的 HD0 文件夹，不要选择上层 Assets。");
+    throw Error("无法打开 HD0，请选择作者提供的原始 ZIP 或 .unitypackage 文件。");
+  }
 }
 
 function caption(id,text) {
@@ -39,7 +53,7 @@ function refresh() {
   caption("live",paired?.label);
   $("enter").textContent=files.world ? (paired ? "进入本地房间" : "进入房间") : "体验示例房间";
   $("change").querySelector("span").textContent=files.world ? "换房间" : "从本机导入";
-  caption("change",name(files.world));
+  caption("change",name(files.world)||"ZIP / .unitypackage");
   caption("looks",appearance(files.partner));
   caption("list",selected.actor ? $("actor").selectedOptions[0]?.textContent : "");
   $("forget").hidden=!imported();
@@ -79,25 +93,30 @@ function choose(id,f) {
   feedback("");
 }
 function receive(batch) {
-  if(!batch.length) return;
+  if(!batch.length || at || $("choices").disabled) return;
   if(!$("detail").hidden) {
     if (batch.length===1) choose(document.activeElement===$("setPlayer")?"player":"partner",batch[0]);
     else feedback("请先返回主菜单");
     return;
   }
-  const worlds=batch.filter(f=>/\.ema-room$/i.test(f.name));
+  const worlds=batch.filter(f=>/\.(?:zip|unitypackage|ema-room)$/i.test(f.name));
   const avatars=batch.filter(f=>/\.ema-avatar$/i.test(f.name));
-  if (batch.length!==worlds.length+avatars.length) return feedback("请选择 .ema-room 房间包或 .ema-avatar 外观包");
+  if (batch.length!==worlds.length+avatars.length) return feedback("请选择 HD0 原始 ZIP、.unitypackage、.ema-room 或 .ema-avatar");
   if (worlds.length>1 || avatars.length>1) return feedback("一次选一个房间和一份角色外观");
+  // Originals belong only to this visit, never to the installed slots.
+  if(worlds.length && !/\.ema-room$/i.test(worlds[0].name)) return enter(worlds[0],avatars[0]);
   if(worlds.length) files.world=worlds[0];
   if(avatars.length) files.partner=avatars[0];
   home();
 }
 $("change").onclick=()=>$("world").click();
-for(const id of ["world","partner","player"]) {
+$("openFolder").hidden=!("webkitdirectory" in $("folder"));
+$("openFolder").onclick=()=>$("folder").click();
+for(const id of ["world","folder","partner","player"]) {
   $(id).onchange=()=>{
     const batch=Array.from($(id).files);
     $(id).value="";
+    if(id==="folder") return batch.length && enter(batch);
     if(id==="world") receive(batch);
     else if(batch.length) choose(id,batch[0]);
   };
@@ -195,7 +214,7 @@ document.addEventListener("keydown",e=>{
     return;
   }
   if(e.key!=="ArrowDown" && e.key!=="ArrowUp") return;
-  const items=[...$("choices").querySelectorAll("button,select,input[type=checkbox]")].filter(x=>x.getClientRects().length);
+  const items=[...$("choices").querySelectorAll("button,a[href],select,input[type=checkbox]")].filter(x=>x.getClientRects().length);
   const current=items.indexOf(document.activeElement===document.body ? $(paired?"live":"enter") : document.activeElement);
   const index=current<0 ? 0 : (current+items.length+(e.key==="ArrowDown"?1:-1))%items.length;
   e.preventDefault();
@@ -207,6 +226,7 @@ let unmount;
 function leave(message="") {
   unmount?.();
   unmount=undefined;
+  $("preview").hidden=true;
   $("landing").hidden=false;
   $("stage").hidden=true;
   $("choices").disabled=false;
@@ -216,8 +236,11 @@ function leave(message="") {
 }
 $("leave").onclick=()=>leave();
 addEventListener("pagehide",()=>{interrupted=true;leave();});
-$("setup").onsubmit = async event => {
+$("setup").onsubmit = event => {
   event.preventDefault();
+  return enter();
+};
+async function enter(original,companion=files.partner) {
   if (at || unmount || $("choices").disabled || !$("detail").hidden) return;
   const current=revision;
   $("choices").disabled=true;
@@ -237,15 +260,16 @@ $("setup").onsubmit = async event => {
       composer.value=words;
       chatDrafts.delete(id);
     }
-    feedback("正在打开房间…");
+    feedback(original ? "正在本机打开 HD0，退出后不保存…" : "正在打开房间…");
     // Empty slots use the built-in assets. Invalid imports still surface their original error.
-    const world=await openSlot(files.world,"room");
-    const partner=await openSlot(files.partner,"avatar");
+    const world=original ? await openHD0(original) : await openSlot(files.world,"room");
+    if(interrupted || current!==revision) return;
+    const partner=await openSlot(companion,"avatar");
     const player=files.player ? await openSlot(files.player,"avatar") : null;
     const client=rooms.get(world.adapter);
     if(!client) throw Error("请安装对应的房间适配器");
     saveNotice="";
-    try { if(imported()) await installed.install(files); }
+    try { if(!original && imported()) await installed.install(files); }
     catch { saveNotice="本机空间不足或存储不可用，本次资源未保存"; }
     if(interrupted || current!==revision) return;
     world.texture = name => {
@@ -294,13 +318,14 @@ $("setup").onsubmit = async event => {
       return {world,partner,player,get actor(){return actor;},bindChat,failed:()=>{if(frame.isConnected)leave("房间启动失败，请检查外观包和 WebGL。");}};
     };
     $("landing").hidden=true;
+    $("preview").hidden=!original;
     $("stage").hidden=false;
     frame.src=client;
     $("stage").append(frame);
   } catch (err) {
-    if(current===revision) leave(err instanceof SyntaxError ? "资源清单损坏" : err.message || "无法读取资源");
+    if(!interrupted && current===revision) leave(err instanceof SyntaxError ? "资源清单损坏" : err.message || "无法读取资源");
   }
-};
+}
 
 const installed = library(owner.room + ":" + owner.project);
 let paired = false, interrupted = false, saveNotice = "";

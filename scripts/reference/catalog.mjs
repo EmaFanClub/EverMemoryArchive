@@ -11,14 +11,20 @@ const packages = {
   "use-ema": [
     "接入",
     "在 Penguin 中运行 EMA 工坊和角色，管理世界服务（World）与房间界面（Room）两个子进程。",
-    "宿主收集世界声明和角色卡，把来信交给对应角色。宿主连接 [HD0 住户](world.md#hd0-与-room)，World 子进程装配住处和适配器。Room 在访客打开配对房间时才启动。",
+    "宿主收集世界声明和角色卡，把来信交给对应角色。World 子进程加载已启用的世界插件。Room 在访客打开配对房间时才启动。",
     "boot",
   ],
   "ema-world-room": [
     "入口",
     "提供 Room 工作台、场景显示与来访程序，核对本机配对信息。",
-    "房间插件通过 UseEmaPlugin.rooms 取得启动函数。配对时它把启动方案交给宿主，等待独立安装的[来访程序](migration.md#升级配对房间)就绪。Room 不持有 [HD0 住处](world.md#hd0-与-room)的物理状态。",
+    "来访插件通过 `UseEmaPlugin.rooms` 取得启动函数。配对时它把启动方案交给宿主，等待独立安装的[来访程序](migration.md#升级配对房间)就绪。[HD0 住处](world.md#hd0-与-room)的物理状态由[世界插件](#packages/ema-world-room-hd0)持有。",
     "boot",
+  ],
+  "ema-world-room-hd0": [
+    "世界",
+    "运行 HD0 住处，推进阅读和动作，向配对的 Room 提供现场。",
+    "世界插件通过 `UseEmaPlugin.worlds` 登记 `hd0`，由 World 子进程创建 [HD0World](world.md#hd0-与-room)。插件不含场景素材；[Room](#packages/ema-world-room) 通过 `./acquire` 在本机读取用户从作者处取得的原件。",
+    "world",
   ],
   "ema-world-qqbot": [
     "世界",
@@ -87,7 +93,7 @@ const contracts = [
     EmaWorldPluginRegistry: "列出世界插件的声明，或按世界标识查询一项声明。",
     EmaWorldPluginRegistrySlots: "分别接收世界适配器的模块来源和房间插件的启动回调。",
     EmaWorldContribution: "世界插件声明的标识、能力、配置项及可申请的跨世界操作。",
-    EmaWorldFactoryDeps: "创建适配器时传入的配置、存储和可选的来信、媒体处理函数。",
+    EmaWorldFactoryDeps: "创建适配器时传入的配置、存储和可选的来信、媒体处理函数。HD0 另用 `publishScene` 向宿主推送现场变化。",
     EmaWorldCompanionDispatchRequest: "适配器交给宿主的来信，包含来源频道、说话人、内容和可选的接收角色。",
     EmaWorldCompanionDispatchResult: "宿主指定接收角色和回复方。接管回复不表示来信已入队，也不表示回复已发出或送达。",
     EmaWorldMediaEnrichRequest: "按原消息编号补交迟到的附件和摘要。",
@@ -217,8 +223,6 @@ function table(names, rows) {
 }
 const page = (title, ...content) => ["# " + title, ...content].filter(Boolean).join("\n\n");
 const pkg = (dir) => link(dir, "packages/" + dir);
-// HD0 is internal source, not a package or a plugin manifest.
-const directory = (dir) => dir === "ema-world-room-hd0" ? link(dir, "world:hd0-与-room") : pkg(dir);
 const mod = (name) => link(name, "modules/" + name);
 const iface = (name) => link(name, "interfaces/" + name);
 const slot = (name) => link(name, "slots/" + name);
@@ -420,7 +424,6 @@ export function catalog(ctx) {
       "包是工作区中有独立 `package.json` 的代码或素材目录。按职责找到包后，打开目录名可查导出入口、插件模块和依赖。",
       "## 包与职责",
       table(["目录", "类别", "职责"], all.map(summary)),
-      directory("ema-world-room-hd0") + " 是来访插件 " + pkg("ema-world-room") + " 对接的房间常驻端，随产品组装，不单列为包。",
       "## 如何读依赖",
       "依赖来自包清单，包含开发依赖。宿主还通过贡献槽接收插件扩展。例如，QQ 插件依赖核心包 ema，同时向 use-ema 登记适配器。use-ema 无须把 QQ 插件列为依赖。" +
         " " + link("贡献槽", "slots"),
@@ -530,9 +533,9 @@ export function catalog(ctx) {
       .map((m) => mod(m.name));
   const inventoryRows = (items) =>
     table(
-      ["接口或类型", "用途", "声明目录", "导出路径"],
+      ["接口或类型", "用途", "声明包", "导出路径"],
       items.map(({ name, purpose, dir, entries }) => [
-        iface(name), purpose, directory(dir),
+        iface(name), purpose, pkg(dir),
         entries.length ? list(entries.map((e) => code(e.dir === dir ? e.key : e.name))) : "未导出",
       ]),
     );
@@ -566,7 +569,7 @@ export function catalog(ctx) {
       page(
         t.name,
         t.purpose,
-        list([directory(t.dir), fileLink(code(t.name), t.file), link("相关运行路径", t.guide)]),
+        list([pkg(t.dir), fileLink(code(t.name), t.file), link("相关运行路径", t.guide)]),
         t.entries.length
           ? "可从这里导入：" + list(t.entries.map((e) => fileLink(e.name, e.file)))
           : "此类型供内部实现使用，包入口没有导出这个名称。",
@@ -666,7 +669,7 @@ export function catalog(ctx) {
       .get(section)
       .push([
         fileLink(code(name), file),
-        file.startsWith("packages/") ? directory(dir) : code(file.split("/")[0]),
+        file.startsWith("packages/") ? pkg(dir) : code(file.split("/")[0]),
         list(links),
       ]);
   }
@@ -679,7 +682,7 @@ export function catalog(ctx) {
       "这里列出手册与接口页引用的声明，以及角色工具的注册位置。打开符号可定位源码，打开相关主题可查看用法。其他包能否导入某个类型，见接口页列出的导出路径。" +
         " " + link("工作区包", "packages"),
       ...[...sections].map(
-        ([name, items]) => "## " + name + "\n\n" + table(["源码符号", "所属目录", "相关主题"], items),
+        ([name, items]) => "## " + name + "\n\n" + table(["源码符号", "所属包", "相关主题"], items),
       ),
     ),
   );

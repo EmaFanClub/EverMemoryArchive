@@ -4,11 +4,11 @@
 It doesn't run a second agent. The renderer is Three.js / WebGL. This build
 doesn't require a headset or implement WebXR.
 
-Room is the visitor’s side. In a [live room](#live-rooms-on-penguin-desktop),
-it shows the home managed by [`ema-world-room-hd0`](../ema-world-room-hd0/README.md).
-The home runs with the host, not as a second plugin. It keeps the resident’s
-reading progress even when you close Room. Try the renderer and controls
-without a resident in the [local lab](runtime/README.md#from-a-checkout).
+Room is the visitor’s side. For a [live room](#live-rooms-on-penguin-desktop),
+the separate [`@penguinharness/ema-world-room-hd0`](../ema-world-room-hd0/README.md)
+plugin provides the `hd0` World. The resident can keep reading after you close
+Room. Neither plugin includes HD0 assets. The [local lab](runtime/README.md#from-a-checkout)
+and the example below need no resident.
 
 ## Open a room
 
@@ -27,13 +27,37 @@ without a resident in the [local lab](runtime/README.md#from-a-checkout).
    and press Enter to continue a draft for the same companion. Drafts never
    send automatically. Reloading clears them.
 
-**Bring your own assets.** Check [private conversion and permissions](#private-asset-conversion)
-before importing. Use HTTPS or localhost for file checks. Select
-**从本机导入** or drop a `.ema-room`, a `.ema-avatar` or both on the title screen.
-Empty slots use built-in assets. In **角色外观**, **我** defaults to a separate
-instance of the same appearance. Choose a different avatar and click **完成**
-to change it. On entry, verified imports are saved together in IndexedDB for
-this Penguin origin and project. **移除本机资源** removes only those copies.
+**Appearance.** Import a `.ema-avatar` or use the built-in appearance.
+In **角色外观**, **我** defaults to a separate instance of the same appearance.
+Choose a different avatar and click **完成** to change it.
+
+### Open HD0 locally
+
+**Already paired?** Open your room as usual. If you have
+`installed/world.ema-room`, there’s no need to find a ZIP, download HD0
+again or repeat pairing.
+
+For a local preview, select your original ZIP or `.unitypackage` with
+**从本机导入** (or **换房间**), or drop it on the title screen. You can also
+open an existing authorized `.ema-room`. If already extracted, choose
+**打开 HD0 文件夹** and select `Assets/HashidaWorks/HD0` itself. This folder
+is for local preview only, not for pairing.
+
+**Only if you have no copy**, choose
+**从作者处获取 HD0**, sign in on [橋田製作所’s BOOTH page](https://booth.pm/ja/items/8963569),
+check the terms and download the original. Then select it in Room.
+
+The preview and paired launcher open original archives in memory with the
+same [`@penguinharness/ema-world-room-hd0/acquire` reader](../ema-world-room-hd0/src/acquire.ts).
+It neither calls a model nor creates a room pack. Previewing an original
+archive leaves saved rooms and avatars untouched. Select it again next time.
+**移除本机资源** clears saved copies, not your originals.
+
+Use your own copy locally only where the author’s terms permit it.
+Permission to publish a VRChat world does not allow redistribution of
+reusable 3D data, including modified versions. EMA’s licenses do not cover
+third-party originals or converted packs. Keep both out of repositories,
+installers and releases.
 
 ## Live rooms on Penguin Desktop
 
@@ -60,12 +84,14 @@ not. The latest call invites at most one reply. **离开** returns to
 watching. A lost connection is not a departure. See
 [visiting and calling](runtime/RESIDENT.md#visiting-and-calling).
 
-Pairing is provisioned on the local device outside the package: the
-owner's home host installs the two packs under its own `installed/`
-directory and pins their digests and resident in a local .workbench file.
+For a new pairing, replace `HD0_FILE` with the path to your
+[local HD0 file](#open-hd0-locally). The local `.workbench` records the
+path and SHA-256 digest, even for a legacy `.ema-room`. Keep the file
+in place and unchanged. Only the avatar is copied to `installed/`.
+
 Penguin's `EMA/Rooms/device.json` under local app data selects the pairing
-and project. Neither file is part of a room or avatar. Once the owned
-child acknowledges its port over IPC, the authenticated local route
+and project. Neither configuration file is part of a room or avatar.
+Once the owned child acknowledges its port over IPC, the authenticated local route
 exchanges a signed challenge for a short-lived frame entry per open.
 It never adopts an existing listener. The child stops when UseEma unloads
 or the parent disappears.
@@ -80,7 +106,7 @@ the entry with an empty PATH; it does not install assets or grant permissions.
 Pair the device once:
 
 ```sh
-node tools/pair.mjs --project PROJECT --visit VISIT --actor ACTOR --room FILE.ema-room --avatar FILE.ema-avatar --launcher ENTRY --host HOST
+node tools/pair.mjs --project PROJECT --visit VISIT --actor ACTOR --room HD0_FILE --avatar FILE.ema-avatar --launcher ENTRY --host HOST
 ```
 
 VISIT names an existing provisioned visit. ENTRY is the absolute path to
@@ -115,9 +141,9 @@ node tools/pair.mjs --project PROJECT --actor ACTOR --update-launcher --launcher
 
 The [launcher check](src/launcher.ts) accepts the old layout only when
 reading an existing pairing. New builds and updates use the path above.
-Only the entry path and digest change. The host, permissions, installed packs
-and visitor appearance stay in place. Do not repeat the original options or
-pair again. Reopen the workbench after updating both ends.
+Only the entry path and digest change. Updating the launcher rechecks the
+paired files; it does not replace them. Do not repeat the original options
+or pair again. Reopen the workbench after updating both ends.
 
 **Sharing and changing the home are separate permissions.**
 For example, `--features notice-visit,world-attention` lets visitors share
@@ -132,8 +158,8 @@ require `world-attention`; weather also requires `real-world`. The paired
 Room can request and read approved fields from the existing
 [Real World](../ema-real-world/README.md) adapter through UseEma.
 Configuration and approvals stay in Penguin.
-The old standalone grant database is not imported. Pairing verifies the installed asset digests and
-pins the entry, without starting a session. Opening a cold room uses Penguin's
+The old standalone grant database is not imported. Pairing pins the entry
+without starting a session. Opening a cold room uses Penguin's
 own JavaScript runtime; users do not install Node.js or Python separately.
 Never run code supplied by an asset pack. No personal model, proprietary
 room, private settings or sampled piano bank ships here.
@@ -151,29 +177,14 @@ node tools/check-release.mjs
 npm pack --offline --ignore-scripts --pack-destination OUTPUT_DIRECTORY
 ```
 
-### Private asset conversion
+### Optional avatar conversion
 
-Use `hd0` with your own authorized copy of HD0 only for private local use
-where permitted by the [HD0 terms from 橋田製作所](https://booth.pm/ja/items/8963569).
-Permission to publish a VRChat world does not allow redistribution of
-reusable 3D data, including modified versions.
-
-EMA’s code and tool licenses do not cover third-party originals or converted
-packs. Keep both, including HD0 `.ema-room` files, out of repositories,
-installers and releases.
-
-Run these optional commands from the same source directory, separately
-from the plugin build. Replace the placeholders with your own input and
-output paths. Choose new output files outside the checkout.
+The [converter](tools/pack.mjs) accepts one nonprivate `ema.partner.v1`
+humanoid, not raw FBX/VRM. Choose a new output file outside the checkout.
 
 ```sh
-node tools/pack.mjs hd0 HD0_DIRECTORY OUTPUT.ema-room
 node tools/pack.mjs avatar MODEL.bin OUTPUT.ema-avatar
 ```
-
-The [converter](tools/pack.mjs) takes scene geometry and referenced textures
-from the HD0 directory. For avatars it accepts one nonprivate `ema.partner.v1`
-humanoid, not raw FBX/VRM. It never overwrites an existing file.
 
 An ema.assets.v1 file contains a little-endian uint32 UTF-8 manifest length,
 JSON (format, kind, id, adapter, ordered files with name, size and sha256),

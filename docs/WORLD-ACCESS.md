@@ -1,6 +1,6 @@
 # World 间的访问请求与授权
 
-**状态：本地实现。** 决策归宿主，数据源归提供者，使用归发起方。[WorldHub](../packages/ema/src/world-hub.ts) 默认给每个适配器注入专有的 [EmaCtx.access](../packages/ema/src/interfaces.ts)。[HD0 住处](reference/world.md#hd0-与-room) 启动时只接收路由器，配对房间按需挂载访问端口。安装、注册、配置和对话都不会自动授权。
+**状态：本地实现。** 决策归宿主，数据源归提供者，使用归发起方。[WorldHub](../packages/ema/src/world-hub.ts) 默认给每个适配器注入专有的 [EmaCtx.access](../packages/ema/src/interfaces.ts)。[HD0 世界插件](reference/world.md#hd0-与-room)启动时不挂载访问端口，配对房间首次请求环境时才挂载。安装、注册、导入素材和对话都不会自动授权。
 
 ## 用户怎么用
 

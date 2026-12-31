@@ -9,6 +9,7 @@ const reasons: Record<string, string> = {
   pricing_missing: "尚未配置模型价格", model_missing: "尚未配置模型", budget_limit: "预算不足",
   disconnected: "连接已断开", host_missing: "运行服务不可用", busy: "服务繁忙",
   storage: "无法访问存档", invalid_binding: "无法核实伙伴归属",
+  hd0_missing: "请安装房间世界 ema-world-room-hd0",
   setup: "配置不可用", stream: "回复中断", format: "回复格式异常", auth: "授权失败",
   quota: "额度不可用", rate: "请求受限", upstream: "上游异常", request: "请求未通过",
   timeout: "决策超时", connection: "连接失败", usage: "用量未确认", action: "行动失败", transport: "通信中断",

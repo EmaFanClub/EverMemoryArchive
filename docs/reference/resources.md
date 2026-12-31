@@ -10,7 +10,7 @@
 | 居住场景和动作计时器 | [HD0](../../packages/ema-world-room-hd0/runtime/world.mjs) 按打开的存档持有场景，宿主为每次打开分配[独立句柄](../../packages/use-ema/src/world-client.ts#L127) | 关闭场景清除计时器。旧句柄收到的迟到帧不能进入重开的场景 |
 | 页面实况 | 第一页打开时，[房间服务](../../packages/ema-world-room/runtime/server/http.ts#L120)开始订阅。本机通过 [`WorldProcess.bindRoom`](../../packages/use-ema/src/world-client.ts#L147) 对接[角色端口](../../packages/ema-world-room-hd0/resident/managed.mjs#L96)，后开的页面先收到当前画面 | [最后一页关闭](../../packages/ema-world-room/runtime/server/http.ts#L46)就退订并清除画面。上游断开不能从旧画面恢复互动，也不代表访客已经告别 |
 | 原页互动 | [同一条页面连接](boot.md#打开与关闭房间)只把私下的回应交给发起页。本机经受控子进程的 IPC，远端由这一页独占一条 [SSH 互动连接](../../packages/ema-world-room/runtime/server/contact.mjs#L12) | [另一页接手](../../packages/ema-world-room-hd0/src/room-actor.ts#L139)时，旧页只保留公开近况。互动断开即撤销许可，不转交、不重放。[明确离开](perception.md#时效与断线)才是离开的证据 |
-| 房间的环境读取权限 | 启动住处不授予环境读取权。配对房间启用现实环境后，首次读取或申请时，World 才为 `hd0` [挂载访问端口](../../packages/use-ema/src/world-main.ts#L149) | Room 进程断开后宿主[请求 `leaveRoom`](../../packages/use-ema/src/world-client.ts#L228)，移除该端口及[内存中的规则](../../packages/ema/src/world-access.ts#L379)。这不会关闭 HD0 场景 |
+| 房间的环境读取权限 | 启动住处不授予环境读取权。配对房间启用现实环境后，首次读取或申请时，World 才为 `hd0` [挂载访问端口](../../packages/use-ema/src/world-main.ts#L153) | Room 进程断开后宿主[请求 `leaveRoom`](../../packages/use-ema/src/world-client.ts#L228)，移除该端口及[内存中的规则](../../packages/ema/src/world-access.ts#L379)。这不会关闭 HD0 场景 |
 | Web 聊天室订阅 | 每个聊天室实例[按会话推送](../../packages/ema-world-web/src/world.ts#L683)，各会话共用[一个心跳计时器](../../packages/ema-world-web/src/world.ts#L705) | [注销会话](../../packages/ema-world-web/src/world.ts#L435)关闭它的订阅，不影响其他会话。最后一位订阅者退出就停发心跳 |
 | QQ 网关 | [重连](../../packages/ema-world-qqbot/src/gateway.ts#L144)时先停掉上一条连接的心跳和重试 | 旧连接的[鉴权](../../packages/ema-world-qqbot/src/gateway.ts#L404)或[消息处理](../../packages/ema-world-qqbot/src/gateway.ts#L330)即使稍后报错，也不会让新连接掉线 |
 | B 站浏览与轮询 | 主动浏览[按开始时的绑定选账本](../../packages/ema-world-bilibili/src/world-auth-media.ts#L489)。[默认不轮询](../../packages/ema-world-bilibili/src/index.ts#L74)，扩展[启用后](../../packages/ema-world-bilibili/src/world.ts#L477)同类请求不重叠 | 停用时[取消排队中的浏览](../../packages/ema-world-bilibili/src/world-auth-media.ts#L142)。[停止轮询](../../packages/ema-world-bilibili/src/world.ts#L493)后，迟到的[评论](../../packages/ema-world-bilibili/src/world-ingest.ts#L305)和[私信](../../packages/ema-world-bilibili/src/world-ingest.ts#L393)不再写入 |
@@ -26,15 +26,15 @@
 
 ## 启动失败的边界
 
-**World 决定插件能否完成装配。** [宿主](../../packages/use-ema/src/world-client.ts#L98) 为启动握手设置 35 秒计时器。启动报错或到期会请求子进程停止。父端等待退出，[`setup`](../../packages/use-ema/src/index.ts#L375) 走统一清理路径并向 Penguin 报错，不在宿主内另建 Hub。
+**World 决定插件能否完成装配。** [宿主](../../packages/use-ema/src/world-client.ts#L98) 为启动握手设置 35 秒计时器。启动报错或到期会请求子进程停止。父端等待退出，[`setup`](../../packages/use-ema/src/index.ts#L384) 走统一清理路径并向 Penguin 报错，不在宿主内另建 Hub。
 
 子进程按适配器的装配进度移交清理责任：
 
-1. [World 子进程](../../packages/use-ema/src/world-main.ts#L72)先核对已安装模块和导出的工厂，再逐个创建适配器。每个实例一创建就[交给 Hub 保管](../../packages/use-ema/src/world-main.ts#L100)，之后的绑定或下一个工厂失败也能释放它。
+1. [World 子进程](../../packages/use-ema/src/world-main.ts#L71)先核对已安装模块和导出的工厂，再逐个创建适配器。每个实例一创建就[交给 Hub 保管](../../packages/use-ema/src/world-main.ts#L99)，之后的绑定或下一个工厂失败也能释放它。
 2. [WorldHub](../../packages/ema/src/world-hub.ts#L41) 在适配器启动成功后改为持有返回的句柄。出错时先释放未完成启动的实例，再逆序释放已有句柄。单个清理函数抛错不妨碍后续清理。
-3. [World 退出](../../packages/use-ema/src/world-main.ts#L181)时取消待处理的 HTTP 请求，关闭[公共书架和贴图存储](../../packages/use-ema/src/routes/hub-sticker-surf-routes.ts#L325)、Hub、预算账本及按需打开的插件存储。
+3. [World 退出](../../packages/use-ema/src/world-main.ts#L185)时取消待处理的 HTTP 请求，关闭[公共书架和贴图存储](../../packages/use-ema/src/routes/hub-sticker-surf-routes.ts#L325)、Hub、预算账本及按需打开的插件存储。
 
-**角色和 Room 分别启动。** 单个[角色恢复](../../packages/use-ema/src/services/actor-host.ts#L321)失败时，宿主把该角色标为离线。Room 进程启动后，宿主最多等 35 秒接收[端口就绪通知](../../packages/use-ema/src/children.ts#L117)。进程提前退出、通知无效或超时均视为启动失败，清理后可以重试。就绪后的[取票失败](../../packages/ema-world-room/src/device.ts#L52)只拒绝本次访问，不能据此判断进程已退出。
+**角色和 Room 分别启动。** 单个[角色恢复](../../packages/use-ema/src/services/actor-host.ts#L323)失败时，宿主把该角色标为离线。Room 进程启动后，宿主最多等 35 秒接收[端口就绪通知](../../packages/use-ema/src/children.ts#L117)。进程提前退出、通知无效或超时均视为启动失败，清理后可以重试。就绪后的[取票失败](../../packages/ema-world-room/src/device.ts#L52)只拒绝本次访问，不能据此判断进程已退出。
 
 ## 运行中断与恢复
 
@@ -46,11 +46,11 @@
 
 ## 插件卸载与等待范围
 
-**先交还场景，再关闭 World。** [插件的卸载回调](../../packages/use-ema/src/index.ts#L305)同时通知 Room、角色和 Companion 停止，保留与 World 的通信。角色等在途操作结束，仍要[通知 World 关闭场景](../../packages/use-ema/src/world-client.ts#L131)，最后[释放存档写锁](../../packages/ema-world-room-hd0/resident/service.mjs#L644)。
+**先交还场景，再关闭 World。** [插件的卸载回调](../../packages/use-ema/src/index.ts#L314)同时通知 Room、角色和 Companion 停止，保留与 World 的通信。角色等在途操作结束，仍要[通知 World 关闭场景](../../packages/use-ema/src/world-client.ts#L131)，最后[释放存档写锁](../../packages/ema-world-room-hd0/resident/service.mjs#L644)。
 
-[`ActorHost.dispose`](../../packages/use-ema/src/services/actor-host.ts) 撤销工具登记、[释放记忆实例](../../packages/use-ema/src/services/actor-host.ts#L328)，等启停任务结束后停止其余角色。检索会[取消未完成的工作](../../packages/use-ema/src/services/memory-reader.ts#L114)，已发出的模型请求仍要结算。即使某项清理失败，插件也会等三方收尾，再[关闭 World](../../packages/use-ema/src/index.ts#L308)，最后逆序释放房间绑定、账本、媒体暂存和其他注册，并报告错误。
+[`ActorHost.dispose`](../../packages/use-ema/src/services/actor-host.ts) 撤销工具登记、[释放记忆实例](../../packages/use-ema/src/services/actor-host.ts#L330)，等启停任务结束后停止其余角色。检索会[取消未完成的工作](../../packages/use-ema/src/services/memory-reader.ts#L114)，已发出的模型请求仍要结算。即使某项清理失败，插件也会等三方收尾，再[关闭 World](../../packages/use-ema/src/index.ts#L317)，最后逆序释放房间绑定、账本、媒体暂存和其他注册，并报告错误。
 
-**子进程退出。** [`ownChild`](../../packages/use-ema/src/children.ts) [断开 IPC](../../packages/use-ema/src/children.ts#L33) 后等待子进程退出，5 秒未退出就发出 `SIGKILL`。即便父端异常消失，[World](../../packages/use-ema/src/world-main.ts#L181) 和 [Room](../../packages/ema-world-room/runtime/start.mjs#L462) 也各自监听断开信号，进入清理时另设 3 秒的退出计时器。两者都不限制宿主中所有清理任务的总耗时。
+**子进程退出。** [`ownChild`](../../packages/use-ema/src/children.ts) [断开 IPC](../../packages/use-ema/src/children.ts#L33) 后等待子进程退出，5 秒未退出就发出 `SIGKILL`。即便父端异常消失，[World](../../packages/use-ema/src/world-main.ts#L185) 和 [Room](../../packages/ema-world-room/runtime/start.mjs#L462) 也各自监听断开信号，进入清理时另设 3 秒的退出计时器。两者都不限制宿主中所有清理任务的总耗时。
 
 调用清理函数与等待清理完成是两件事：
 

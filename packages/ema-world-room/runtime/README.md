@@ -21,8 +21,8 @@ pnpm lab:room --check
 
 These checks require **no personal assets**. With `EMA_ROOM_ASSETS` unset,
 `pnpm lab:room --check` validates the build and exits without starting a server.
-For private tests with local assets, first check
-[permissions](../README.md#private-asset-conversion). Point
+To use an existing HD0 file, see [Room’s local import](../README.md#open-hd0-locally).
+The optional developer lab uses a Unity directory instead. Point
 `--assets` (or `EMA_ROOM_ASSETS`) at an existing, separately licensed Unity
 **Assets** folder containing both `HashidaWorks/HD0/` and
 `Yume Yoi Sakura/Snow/`. Do not copy the Unity project into Git.

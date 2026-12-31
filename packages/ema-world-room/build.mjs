@@ -5,6 +5,8 @@ import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync, mkdirSync, copyFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { HD0_SOURCE } from "../ema-world-room-hd0/src/source.ts";
+import { acquireNotices } from "../ema-world-room-hd0/notices.mjs";
 
 const here=dirname(fileURLToPath(import.meta.url));
 const ui=join(here,"workbenches/room/ui");
@@ -20,8 +22,12 @@ const web = {target:"es2022",platform:"browser",bundle:true,format:"esm",charset
 const vendor = dir => ({name:"room-three",setup(api) {
   api.onResolve({filter:/^three$/},()=>({path:dir+"/vendor/three.module.min.js",external:true}));
 }});
-await build({...web,entryPoints:[join(ui,"app.mjs")],outdir:join(ui,"dist"),
+const menu=await build({...web,entryPoints:[join(ui,"app.mjs")],outdir:join(ui,"dist"),write:false,
+  define:{__HD0_SOURCE__:JSON.stringify(HD0_SOURCE)},
   splitting:true,chunkNames:"[name]",plugins:[browserOnly,vendor("./hd0")]});
+for (const file of menu.outputFiles) {
+  writeFileSync(file.path,basename(file.path)==="acquire.js" ? acquireNotices+"\n"+file.text : file.contents);
+}
 const three = dirname(fileURLToPath(import.meta.resolve("three")));
 for (const file of ["three.module.min.js","three.core.min.js","../LICENSE"]) {
   copyFileSync(join(three,file),join(out,"vendor",basename(file)));

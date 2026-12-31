@@ -82,8 +82,15 @@ const PLUGIN_CATALOG_META = {
     title: "EMA Rooms",
     title_zh: "EMA 房间",
     description_zh:
-      "在 Penguin 中打开本地房间与外观文件，进入三维场景，与已创建的 EMA 伙伴交谈。",
+      "在 Penguin 中体验示例房间，或通过配对来访，与已创建的 EMA 伙伴见面和交谈。",
     categories: ["entertainment", "learning-life"],
+  },
+  "@penguinharness/ema-world-room-hd0": {
+    title: "EMA World · HD0",
+    title_zh: "EMA 世界 · HD0 住处",
+    description_zh:
+      "让伙伴在关闭房间页面后也能继续生活。请在伙伴所在的宿主上与同版本 EMA 工坊一起安装或升级。插件不含第三方场景或角色素材。",
+    categories: ["learning-life", "entertainment"],
   },
   "@penguinharness/ema-real-world": {
     title: "EMA Real World",

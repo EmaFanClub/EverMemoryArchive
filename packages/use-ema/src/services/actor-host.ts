@@ -33,7 +33,7 @@ type Worker = { port:ActorPort; active(verified?:{ record:Owner; home:string }):
 type ActorSlot = { report: ActorStatus; transition?: Promise<void>; worker?: Worker };
 function offline(error: unknown): ActorStatus {
   const reason = error instanceof Error ? error.message : error;
-  return { state: "offline", reason: reason === "invalid_binding" || reason === "busy" || reason === "disconnected"
+  return { state: "offline", reason: reason === "invalid_binding" || reason === "busy" || reason === "disconnected" || reason === "hd0_missing"
     ? reason : "storage" };
 }
 const json = (path: string) => JSON.parse(readFileSync(path, "utf8"));
@@ -250,6 +250,8 @@ export class ActorHost {
       if (worker) await worker.stop();
       const { record: initial, home, role, grant, dir } = binding;
       if (!initial.enabled || this.closed) return;
+      // Missing home code is not a storage error. Leave the checkpoint and writer untouched.
+      if (this.actions.mounted?.("hd0") === false) throw Error("hd0_missing");
       slot.report = { state: "starting" };
       const abort = new AbortController();
       const memory = this.memory(id);

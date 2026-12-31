@@ -191,9 +191,6 @@ importers:
 
   .:
     devDependencies:
-      '@prism-shadow/EverMemoryArchive':
-        specifier: workspace:*
-        version: link:packages/ema
       '@prismshadow/penguin-ui':
         specifier: 0.2.20
         version: 0.2.20(@types/react@19.3.4)(micromark-util-types@2.0.3)(micromark@4.0.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
@@ -212,9 +209,6 @@ importers:
       prettier:
         specifier: ^3.5.0
         version: 3.9.10
-      rxjs:
-        specifier: 7.8.2
-        version: 7.8.2
       three:
         specifier: 0.180.0
         version: 0.180.0
@@ -312,6 +306,30 @@ importers:
       hono:
         specifier: ^4.13.16
         version: 4.13.16
+
+  packages/ema-world-room-hd0:
+    devDependencies:
+      '@prism-shadow/EverMemoryArchive':
+        specifier: workspace:*
+        version: link:../ema
+      '@prismshadow/penguin-core':
+        specifier: ^0.2.21
+        version: 0.2.21(@aws-sdk/credential-provider-node@3.972.93)(@smithy/signature-v4@5.7.5)(ws@8.22.1)(zod@4.6.7)
+      '@types/three':
+        specifier: 0.180.0
+        version: 0.180.0
+      entities:
+        specifier: 6.0.1
+        version: 6.0.1
+      modern-tar:
+        specifier: 0.8.7
+        version: 0.8.7
+      rxjs:
+        specifier: 7.8.2
+        version: 7.8.2
+      three:
+        specifier: 0.180.0
+        version: 0.180.0
 
   packages/ema-world-web:
     devDependencies:
@@ -2356,6 +2374,10 @@ packages:
 
   mlly@1.8.2:
     resolution: {integrity: sha512-d+ObxMQFmbt10sretNDytwt85VrbkhhUA/JBGm1MPaWJ65Cl4wOgLaB1NYvJSZ0Ef03MMEU/0xpPMXUIQ29UfA==}
+
+  modern-tar@0.8.7:
+    resolution: {integrity: sha512-q17gyzLiCw2wf/Rcl5c3EA5ynB2hOHb5+qMpbaILOQBaTiBx9bumfXC5sMk0wQrVoLtlBhW77dJTnLArlczsGg==}
+    engines: {node: '>=18.0.0'}
 
   ms@2.0.0:
     resolution: {integrity: sha512-Tpp60P6IUJDTuOq/5Z8cdskzJujfwqfOTkrwIwj7IRISpnkJnT6SyJ4PCPnGMoFjC9ddhal5KVIYtAt97ix05A==}
@@ -5478,6 +5500,8 @@ snapshots:
       pathe: 2.0.3
       pkg-types: 1.3.1
       ufo: 1.6.4
+
+  modern-tar@0.8.7: {}
 
   ms@2.0.0: {}
 

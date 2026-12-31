@@ -1,7 +1,7 @@
 # Resident room · visiting a running Actor
 
 [UseEma](../../use-ema/src/services/actor-host.ts) manages the Actor Session.
-In [`ema-world-room-hd0`](../../ema-world-room-hd0/README.md), the
+In [`@penguinharness/ema-world-room-hd0`](../../ema-world-room-hd0/README.md), the
 [resident](../../ema-world-room-hd0/resident/service.mjs) commits the archive.
 [HD0World](../../ema-world-room-hd0/runtime/world.mjs) advances the
 [home](../../ema-world-room-hd0/runtime/scene.mjs) and returns action results.
@@ -11,8 +11,8 @@ viewer starts neither a second Actor nor another writer.
 ## Open the right room
 
 Use the [paired workbench](../README.md#live-rooms-on-penguin-desktop) for
-a live visit. The launcher checks the project, resident and installed
-assets. An appearance file, a name or a browser-generated client ID cannot
+a live visit. The launcher checks the project, resident and paired files.
+An appearance file, a name or a browser-generated client ID cannot
 choose a resident. A room opened from files is a foreground scene; the
 [local lab](README.md) is a rehearsal, not evidence of a visit.
 

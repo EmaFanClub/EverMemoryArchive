@@ -16,11 +16,9 @@
 
 ## HD0 与 Room
 
-**两个目录对应同一间房。** [ema-world-room](../../packages/ema-world-room/src/index.ts#L56) 是来访插件，提供工作台和场景。你可以[单独逛示例房间](boot.md#打开与关闭房间)，配对后看怜家的实况。[ema-world-room-hd0](../../packages/ema-world-room-hd0/README.md) 是这间房的常驻端，沿用住处的[世界标识 hd0](../../packages/use-ema/src/world-main.ts#L83)。
+**一间房，两个插件。** [ema-world-room-hd0](../../packages/ema-world-room-hd0/README.md) 是常驻的世界插件，在伙伴所在的机器上通过 `UseEmaPlugin.worlds` [登记 hd0](../../packages/ema-world-room-hd0/src/index.ts#L20)。[ema-world-room](../../packages/ema-world-room/src/index.ts#L30) 是来访端。你可以[单独逛示例或在本机打开作者素材](boot.md#打开与关闭房间)，但要看怜家的实况，仍须配对。
 
-HD0 不是独立插件，也不另起进程。`use-ema` 把它装配到[现有进程](boot.md#进程关系图)：
-
-- **World 子进程。** WorldHub 中的 [`HD0World`](../../packages/ema-world-room-hd0/runtime/world.mjs) 为每份打开的存档维护一个 [`Scene`](../../packages/ema-world-room-hd0/runtime/scene.mjs)。关掉来访窗口，住处仍推进阅读和已开始的动作。
+- **World 子进程。** [`createWorld`](../../packages/ema-world-room-hd0/src/index.ts) 创建 [`HD0World`](../../packages/ema-world-room-hd0/runtime/world.mjs)，为每份打开的存档维护一个 [`Scene`](../../packages/ema-world-room-hd0/runtime/scene.mjs)。关掉来访窗口，住处仍推进阅读和已开始的动作。
 - **Penguin 宿主。** [`startActor`](../../packages/ema-world-room-hd0/resident/managed.mjs) 将住户接到角色的[同一个前台](actor.md#前台回合的状态机)。住户端安排[观察](attention.md#调度与恢复)、提交[检查点](storage.md#世界与适配器)，用 [`residentRoom`](../../packages/ema-world-room-hd0/src/room-actor.ts) 管理与原页的互动。
 
 EMA 的 [World SDK](../../packages/ema/src/world-sdk.ts) 提供通用的[物件占用与交付](../../packages/ema/src/worlds/object-lifecycle.ts)。[调灯和泡茶等动作](../../packages/ema-world-room-hd0/src/hd0-actions.ts)由 HD0 定义，不从 EMA 包根或 `/world-sdk` 导出。角色记忆仍[识别 Room 私聊来源](../../packages/ema/src/cognition/actor-memory.ts#L21)。
@@ -91,7 +89,7 @@ QQ 群消息和私聊优先按[频道绑定](../../packages/ema-world-qqbot/src/
 
 | 主动联系的条件 | 约束 |
 | --- | --- |
-| 对象 | [本机授权](../../packages/use-ema/src/services/actor-host.ts#L269)绑定角色实例，[接收方](../../packages/use-ema/src/services/qq-delivery.mjs#L26)限定 QQ 应用、频道和唯一的群。`initiative = "outgoing"` 只表示对方欢迎联系，不授予发送权 |
+| 对象 | [本机授权](../../packages/use-ema/src/services/actor-host.ts#L271)绑定角色实例，[接收方](../../packages/use-ema/src/services/qq-delivery.mjs#L26)限定 QQ 应用、频道和唯一的群。`initiative = "outgoing"` 只表示对方欢迎联系，不授予发送权 |
 | 时机 | 默认限北京时间 09:00（含）至 22:00（不含），且[确认访客离开](perception.md#时效与断线)满 5 分钟、未满 24 小时。`anytime: true` 只免去[这两项要求](../../packages/use-ema/src/services/qq-delivery.mjs#L106)，访客在旁或在场情况不明时也可考虑联系 |
 | 忙碌与间隔 | 你已表明忙碌时，即使开了 `anytime` 或[临时呼唤过她](../../packages/ema-world-room-hd0/tests/delivery.check.mjs#L89)，她仍不能主动联系群友。上次设备投递已发送或结果不明，须间隔至少 24 小时 |
 | 发送 | 仅可用当下空闲的[手机或电脑](../../packages/ema-world-room-hd0/runtime/device.mjs#L44)，启用和接续设备时[重看当前现场](../../packages/use-ema/src/services/qq-delivery.mjs#L148)，交出前[复核授权、设备凭据、网关和时机](../../packages/use-ema/src/services/qq-delivery.mjs#L76)。从开始使用到交出消息须少于 30 秒。仍受[待答来信](../../packages/use-ema/src/services/companion-runtime.ts#L329)、[静默时段、冷却与日限额](../../packages/ema/src/activities/store.ts#L37)约束 |

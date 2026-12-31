@@ -119,6 +119,15 @@ function collectWorldContributions(
     if (dispose) mounts.defer(dispose);
     const url = new URL(moduleUrl);
     if (url.protocol !== "file:") throw Error("Expected an installed World module: " + safeWorldId);
+    if (safeWorldId === "hd0") {
+      // Only this installed module receives private scene checkpoints. Never trust data.packageName.
+      const main = fs.realpathSync(url);
+      const dir = path.dirname(path.dirname(main));
+      const pkg = JSON.parse(fs.readFileSync(path.join(dir, "package.json"), "utf8"));
+      if (entry.from !== "EmaRoomHd0Plugin" || entry.id !== "ema-world-room-hd0.world" ||
+          pkg.name !== "@penguinharness/ema-world-room-hd0" || path.resolve(dir, pkg.main) !== main)
+        throw Error("Invalid HD0 World installation");
+    }
     worldsById.set(safeWorldId, {
       contributionId: entry.id,
       moduleUrl,

@@ -19,7 +19,9 @@
         <div class="menu">
           <button id="live" type="button" hidden>回家<small></small></button>
           <button id="enter" type="submit">体验示例房间</button>
-          <button id="change" type="button" title="选择 .ema-room 房间包或 .ema-avatar 外观包，可同时导入"><span>从本机导入</span><small></small></button>
+          <button id="change" type="button" title="HD0 原始 ZIP 或 .unitypackage 仅在本次访问中使用。也支持 .ema-room 和 .ema-avatar"><span>从本机导入</span><small></small></button>
+          <button id="openFolder" type="button" title="只选择已解开的 Assets/HashidaWorks/HD0 目录，不要选择上层 Assets">打开 HD0 文件夹</button>
+          <a id="author" target="_blank" rel="noopener noreferrer" title="前往作者的 BOOTH 页面，自行确认条款并下载 HD0">从作者处获取 HD0<small>BOOTH ↗</small></a>
           <button id="looks" type="button">角色外观<small></small></button>
           <button id="list" type="button">选择对话伙伴<small></small></button>
           <button id="forget" type="button" hidden>移除本机资源</button>
@@ -44,7 +46,8 @@
         </section>
         <button id="done" type="button">完成</button>
       </div>
-      <input hidden type="file" id="world" multiple accept=".ema-room,.ema-avatar">
+      <input hidden type="file" id="world" multiple accept=".zip,.unitypackage,.ema-room,.ema-avatar">
+      <input hidden type="file" id="folder" webkitdirectory multiple>
       <input hidden type="file" id="partner" accept=".ema-avatar">
       <input hidden type="file" id="player" accept=".ema-avatar">
     </fieldset>
@@ -67,6 +70,7 @@
 <div id="stage" hidden>
   <div class="roomBar">
     <button type="button" id="leave">‹ &nbsp; 换房间</button>
+    <span id="preview" hidden>HD0 · 仅本机预览</span>
     <button type="button" id="connect" hidden>只看房间 · 选择对话伙伴</button>
   </div>
 </div>

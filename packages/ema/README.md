@@ -4,7 +4,7 @@
 
 EMA provides Actor sessions, perception, attention, memory, prompt generators and a World SDK. World plugins import `@prism-shadow/EverMemoryArchive/world-sdk` for adapter contracts and shared object lifecycle operations.
 
-The product assembles the headless dwelling and its resident connection from [HD0](../ema-world-room-hd0/README.md). Neither this package's root nor `/world-sdk` exports HD0 actions. [Room](../../docs/reference/world.md#hd0-与-room) is the viewing and interaction interface, not the owner of the simulation.
+The separate [HD0 World plugin](../ema-world-room-hd0/README.md) runs the dwelling. [Room](../../docs/reference/world.md#hd0-与-room) provides the visitor interface. Neither this package's root nor `/world-sdk` exports HD0 actions.
 
 ## Installation
 

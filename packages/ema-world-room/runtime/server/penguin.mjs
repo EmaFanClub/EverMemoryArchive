@@ -1,24 +1,55 @@
 // A separate, time-bounded entrance for the local Penguin workbench. It never
 // exposes the standalone bookmark, including to the embedding document.
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
-import { dirname,join } from "node:path";
-import { openPackage } from "../contracts/assets.mjs";
+import { existsSync, lstatSync, openAsBlob, readFileSync, realpathSync } from "node:fs";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
+import { contents, openPackage } from "../contracts/assets.mjs";
 
 const digest=data=>createHash("sha256").update(data).digest("hex");
+
+async function install(directory,name,kind,expected) {
+  const file=join(directory,name);
+  let bytes;
+  try {
+    const stat=lstatSync(file);
+    if (!stat.isFile() || stat.size>(kind==="room"?256:96)*2**20) throw Error();
+    bytes=readFileSync(file);
+  } catch { throw Error("Cannot read installed asset"); }
+  if (digest(bytes)!==expected) throw Error("Installed asset changed");
+  return openPackage(new Blob([bytes]),kind);
+}
+
+// Only the owner's pairing command supplies a new source. An installed grant
+// pins one file, never a directory, lookup path or download destination.
+export async function pairedWorld(directory,grant,source) {
+  if (grant && !Object.hasOwn(grant,"worldSource"))
+    return {scene:await install(directory,"world.ema-room","room",grant.world)};
+  try {
+    const worldSource=grant ? grant.worldSource : resolve(source);
+    if (typeof worldSource!=="string" || !isAbsolute(worldSource) || /^[\\/]{2}/.test(worldSource) ||
+        !/^[^:]+\.(?:zip|unitypackage|ema-room)$/i.test(basename(worldSource)) ||
+        realpathSync(worldSource)!==worldSource || !lstatSync(worldSource).isFile()) throw Error();
+    const hd0=/\.ema-room$/i.test(worldSource) ? null : await import("../../../ema-world-room-hd0/src/acquire.ts");
+    const file=await openAsBlob(worldSource);
+    if (!file.size || file.size>(hd0 ? hd0.HD0_MAX_BYTES : 256*2**20)) throw Error();
+    const hash=createHash("sha256");
+    for await (const chunk of file.stream()) hash.update(chunk);
+    const world=hash.digest("hex");
+    if (grant && world!==grant.world) throw Error();
+    const scene=hd0 ? contents({kind:"room",id:"hd0",adapter:"hd0-v1"},await hd0.acquireHD0(file))
+      : await openPackage(file,"room");
+    return {scene,world,worldSource};
+  } catch { throw Error("Cannot verify the local HD0 ZIP, .unitypackage or existing .ema-room"); }
+}
 
 export async function installedHome(file,identity,now=Date.now) {
   if (!file || !existsSync(file)) return null;
   const raw=readFileSync(file,"utf8"), d=JSON.parse(raw);
   if (d.v!==1 || d.actor!==identity.id || !/^[0-9a-f]{64}$/.test(d.proof) ||
       !/^[a-zA-Z0-9_-]{1,80}$/.test(d.project)) throw Error("Room pairing mismatch");
-  async function install(name,kind,expected) {
-    const bytes=readFileSync(join(dirname(file),"installed",name));
-    if (digest(bytes)!==expected) throw Error("Installed asset changed");
-    return openPackage(new Blob([bytes]),kind);
-  }
-  const world=await install("world.ema-room","room",d.world);
-  const model=await install("resident.ema-avatar","avatar",d.avatar);
+  const directory=join(dirname(file),"installed");
+  const {scene:world}=await pairedWorld(directory,d);
+  const model=await install(directory,"resident.ema-avatar","avatar",d.avatar);
   if (world.adapter!=="hd0-v1" || model.adapter!=="ema.partner.v1" || model.id!==identity.id)
     throw Error("Installed appearance mismatch");
   const data=Buffer.from(model.data);
