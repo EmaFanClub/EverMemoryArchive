@@ -375,7 +375,7 @@ export function checkPackageBoundaries(trackedFiles, ratchet, errors, repoRoot =
   const isPluginSpecifier = (spec) =>
     typeof spec === "string" &&
     (spec.startsWith("@penguinharness/") ||
-      /(?:^|\/)(?:ema-world-[^/]+|use-ema|ema-persona-[^/]+)(?:\/|$)/.test(spec));
+      /(?:^|\/)(?:ema-world-[^/]+|use-ema|ema-studio|ema-persona-[^/]+)(?:\/|$)/.test(spec));
 
   for (const rel of trackedFiles) {
     if (
@@ -480,7 +480,7 @@ export function checkPackageBoundaries(trackedFiles, ratchet, errors, repoRoot =
     const coreFiles = loadTsProgramSourceFiles(emaPkgDir);
     for (const absFile of coreFiles) {
       const relFromPackages = path.relative(packagesDir, absFile).replace(/\\/g, "/");
-      if (/^(?:ema-world-[^/]+|use-ema|ema-persona-[^/]+)\//.test(relFromPackages)) {
+      if (/^(?:ema-world-[^/]+|use-ema|ema-studio|ema-persona-[^/]+)\//.test(relFromPackages)) {
         errors.push(
           `[G-5] Core packages/ema TypeScript module graph transitively includes plugin file "packages/${relFromPackages}".`,
         );

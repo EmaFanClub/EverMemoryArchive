@@ -1,9 +1,9 @@
 import type { WorkbenchPackage, WorkbenchResponse } from "@prismshadow/penguin-server/plugin";
 
 /**
- * Thin zero-dependency Penguin Workbench entry for @penguinharness/use-ema.
+ * Penguin Workbench entry for @penguinharness/ema-studio.
  *
- * All companion studio data & world endpoints are served by the plugin's
+ * Companion data and World endpoints remain under the EMA host's
  * HttpModule routes (`/api/plugins/@penguinharness/use-ema/*`). This workbench
  * provides the App Center / `card.onboarding` entry and exposes host-scoped
  * Agent queries when needed.

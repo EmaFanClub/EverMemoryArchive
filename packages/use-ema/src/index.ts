@@ -1,11 +1,9 @@
 /**
- * @penguinharness/use-ema — Penguin Hybrid Plugin for EverMemoryArchive (EMA).
+ * @penguinharness/use-ema — Penguin service for EverMemoryArchive (EMA).
  *
  * Contributes:
- * - `PluginLibraryModule.cards` with `onboarding: "ema"` so installing onto an Agent
- *   immediately opens the Multi-Companion Studio;
- * - `PluginLibraryModule.workbenches` shipping the zero-dependency `workbenches/ema` shell;
- * - `HttpModule.routes` mounting the Studio API at `/api/plugins/@penguinharness/use-ema`;
+ * - `HttpModule.routes` for the EMA API and Actor MCP;
+ * - `ema.setup` and skills for managing companions without a workbench;
  * - `UseEmaPlugin.personas` slot (`EmaPersonaRegistry`) accepting built-in character card
  *   contributions from separate persona plugin packages.
  */
@@ -213,17 +211,14 @@ function collectPersonaContributions(
     "PluginLibraryModule.cards": [
       {
         id: "use-ema.card",
-        title: "EMA Studio",
-        titleZh: "EMA 伴侣工坊",
-        descriptionZh:
-          "EverMemoryArchive 多伴侣工坊：创建与管理多个终身 AI 伴侣，支持基础设定、剧本与约束训练、实时陪伴对话（含内心独白与记忆档案）及外部世界按需接入。",
-        shortDescription:
-          "Multi-companion studio to create, train, chat with, and connect lifelong AI companions.",
-        shortDescriptionZh: "多伴侣工坊：设定、训练、陪伴对话与外部世界按需接入。",
+        title: "EMA Service",
+        titleZh: "EMA 服务",
+        descriptionZh: "管理 EMA 伙伴、记忆和世界接入。无需安装工坊即可运行伙伴。",
+        shortDescription: "Run companions, manage memory and connect Worlds without a workbench.",
+        shortDescriptionZh: "运行伙伴、管理记忆并接入世界，无需安装工坊。",
         category: "learning-life",
         icon: "icon.png",
         preinstall: false,
-        onboarding: "ema",
       },
     ],
     "PluginCliCommandsProvider.commands": [
@@ -251,13 +246,6 @@ function collectPersonaContributions(
         id: "use-ema.skill.ema-world",
         name: "ema-world",
         path: "skills/ema-world",
-      },
-    ],
-    "PluginLibraryModule.workbenches": [
-      {
-        id: "use-ema.workbench.ema",
-        name: "ema",
-        path: "workbenches/ema",
       },
     ],
     "HttpModule.routes": [

@@ -151,7 +151,7 @@ it("pins one target, rejects stale writes, and restores only the confirmed resul
 
 it("keeps manual edits without Teacher, excludes private values and acknowledges only the earlier batch", async () => {
   const { app, post, read } = studio(userId, "password");
-  const { editFetch, setEditSession } = await import("../studio/changes.js");
+  const { editFetch, setEditSession } = await import("../../ema-studio/studio/changes.js");
   setEditSession();
   const local = vi.fn((url: string, init: RequestInit) => app.request(url, init));
   vi.stubGlobal("fetch", local);
@@ -257,12 +257,12 @@ it("binds the live editor to one pin and accepts only the operator's explicit, c
   app.post("/api/sessions/s1/tasks", c => c.json({ sessionId }, 202));
   const api = vi.fn(async (url: string, init: RequestInit) => app.request(url, init));
   vi.stubGlobal("fetch", api);
-  const { getTeacherSession, sendTeacherMessage, acknowledgeTeacherBrief } = await import("../studio/teacher-session.js");
-  const { state } = await import("../studio/state.js");
-  const { teacherProposals } = await import("../studio/teacher-proposal.js");
-  const { setEditSession } = await import("../studio/changes.js");
-  const { readPersona, saveProfile } = await import("../studio/profile.js");
-  const { openEditor, editScope, finishEdit, cancelEdit } = await import("../studio/panels.js");
+  const { getTeacherSession, sendTeacherMessage, acknowledgeTeacherBrief } = await import("../../ema-studio/studio/teacher-session.js");
+  const { state } = await import("../../ema-studio/studio/state.js");
+  const { teacherProposals } = await import("../../ema-studio/studio/teacher-proposal.js");
+  const { setEditSession } = await import("../../ema-studio/studio/changes.js");
+  const { readPersona, saveProfile } = await import("../../ema-studio/studio/profile.js");
+  const { openEditor, editScope, finishEdit, cancelEdit } = await import("../../ema-studio/studio/panels.js");
   const session = (await getTeacherSession())!;
   setEditSession(session);
   state.personas = [{ id, name: "苍星怜" }, { id: "snow", name: "小怜", displayName: id }];

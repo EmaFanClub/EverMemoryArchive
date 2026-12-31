@@ -6,5 +6,5 @@
     "rewriteRelativeImportExtensions": true
   },
   "include": ["src/**/*.ts"],
-  "exclude": ["node_modules", "dist", "tests/**/*", "workbenches/**/*"]
+  "exclude": ["node_modules", "dist", "tests/**/*"]
 }

@@ -210,7 +210,7 @@ export function endpoints(
       "本轮给出 `from` 才能回想，与是否有收件对象 `to` 无关。`query` 填记得的一段原话。默认记忆忽略大小写和空白后按连续文字匹配，不分词，也不做语义搜索。例如「约定 第三章」匹配不到「约定明天读第三章」。 " +
         link("近期对话与主动回想", "memory:近期对话的选取"),
       "## Studio 与工坊",
-      "工坊管理接口挂在 " + code(admin) + "，使用 Penguin 用户认证。下表列出相对路径。`GET /persona/chat` 读取角色会话，`POST /persona/chat` 发送消息或重置。工坊私聊带 `turnId` 时，可用原编号和原文重试。对应模块：" +
+      "EMA 服务在 " + code(admin) + " 提供管理接口，使用 Penguin 用户认证。工坊是这些接口的客户端。下表列出相对路径。`GET /persona/chat` 读取角色会话，`POST /persona/chat` 发送消息或重置。工坊私聊带 `turnId` 时，可用原编号和原文重试。对应模块：" +
         " " + mod("UseEmaPlugin"),
       "`POST /persona/chat/receipt` 供 Room 使用。`send` 提交带编号的消息，`status` 只查结果，不会重发。两个入口按角色、来源和项目分别核对编号。" +
         " " + link("私聊回执与重试", "storage:私聊回执与重试"),
@@ -218,10 +218,10 @@ export function endpoints(
         "。编辑提交到各自的业务接口，`/studio/receipts` 只管理提议、结果和摘要回执。它与对话模型、音色和自主活动设置都要求桌面或密码登录的管理员身份。",
       table(["相对路径", "方法", "分派或处理器"], studio),
       "## Room 与 Real World",
-      "这两组管理请求各用本插件的前缀。Room 的 `/status` 查询本机配对，`/open` 在房间就绪后返回访问地址。现实世界插件（Real World）供所有者查询状态、搜索城市和配置数据源。跨世界访问由工坊的 `/access/worlds` 审批。",
+      "这两组管理请求各用本插件的前缀。Room 的 `/status` 查询本机配对，`/open` 在房间就绪后返回访问地址。现实世界插件（Real World）供所有者查询状态、搜索城市和配置数据源。工坊通过 EMA 服务的 `/access/worlds` 提交跨世界访问审批。",
       table(["插件", "相对路径", "方法", "分派"], extra),
       "## World 路由约定",
-      "下列 `/world/` 路径也接在工坊插件前缀后。宿主路由器先处理请求，没有匹配时才通过进程间通信（IPC）转给 World 子进程。`:id` 表示路径参数，`*` 表示处理器继续解析余下的路径。路由入口：" +
+      "下列 `/world/` 路径也接在 EMA 服务前缀后。宿主路由器先处理请求，没有匹配时才通过进程间通信（IPC）转给 World 子进程。`:id` 表示路径参数，`*` 表示处理器继续解析余下的路径。路由入口：" +
         " " + fileLink(code("createUseEmaRoutes"), host + "routes.ts"),
       ...hub,
     ),

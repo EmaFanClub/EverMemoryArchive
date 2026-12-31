@@ -1,5 +1,5 @@
 import { apiUrl, escapeHtml, inspecting, state } from "./state.js";
-import type { Trajectory, TrailEvent } from "../src/services/trajectory.js";
+import type { Trajectory, TrailEvent } from "@penguinharness/use-ema/companion-contract";
 
 type Week = Trajectory["weeks"][number];
 type Metric = keyof Week["totals"];

@@ -12,7 +12,7 @@ import {
 } from "node:fs";
 import { createUseEmaRoutes } from "../src/routes.js";
 import { currentOrigin, withOrigin } from "../src/services/origin-store.js";
-import { describe as describeTaste, template, validTaste, blank } from "../src/origin-taste.js";
+import { describe as describeTaste, facets, validTaste, type Taste } from "../src/companion-contract.js";
 const dirs: string[] = [];
 afterEach(() => {
   for (const d of dirs.splice(0)) rmSync(d, { force: true, recursive: true });
@@ -39,7 +39,8 @@ async function setup() {
     });
   return { raw, get, post };
 }
-const first = { id: "fish", revision: 0, confirm: true, taste: template() };
+const sample: Taste = { facets: [...facets], skipGags: true, seek: [], skip: [] };
+const first = { id: "fish", revision: 0, confirm: true, taste: sample };
 describe("author-only starting preferences", () => {
   it("is inert until explicitly confirmed, scoped to the character and not an experience", async () => {
     const { raw, get, post } = await setup(),
@@ -61,16 +62,16 @@ describe("author-only starting preferences", () => {
     expect(out.endsWith(input)).toBe(true);
     expect(withOrigin(raw("other"), input)).toBe(input);
     expect(readFileSync(join(dir, "persona.toml"), "utf8")).toBe('[persona]\nid="fish"\n');
-    expect(currentOrigin(dir)?.editions[0].taste).toEqual(template());
+    expect(currentOrigin(dir)?.editions[0].taste).toEqual(sample);
   });
   it("rejects stale saves, retains bounded revisions and lets the author unset only the overlay", async () => {
     const { get, post, raw } = await setup();
     await post(first);
     expect((await post({ ...first, taste: null })).status).toBe(409);
-    expect(currentOrigin(raw("fish"))?.editions[0].taste).toEqual(template());
+    expect(currentOrigin(raw("fish"))?.editions[0].taste).toEqual(sample);
     for (let revision = 1; revision <= 9; revision++)
       expect(
-        (await post({ ...first, revision, taste: revision % 2 === 1 ? null : template() })).status,
+        (await post({ ...first, revision, taste: revision % 2 === 1 ? null : sample })).status,
       ).toBe(200);
     const state = (await (await get()).json()) as { revision: number; editions: unknown[] };
     expect(state.revision).toBe(10);
@@ -95,8 +96,9 @@ describe("author-only starting preferences", () => {
     expect(readFileSync(p, "utf8")).toContain('id="other"');
   });
   it("allows short, distinct taste words but not bare empty revisions, markup, or unknown switches", () => {
-    expect(validTaste(blank())).toBe(false);
-    expect(validTaste({ ...blank(), seek: ["胶片摄影"] })).toBe(true);
+    const empty = { facets: [], skipGags: false, seek: [], skip: [] };
+    expect(validTaste(empty)).toBe(false);
+    expect(validTaste({ ...empty, seek: ["胶片摄影"] })).toBe(true);
     for (const bad of [
       { seek: ["</tag>"] },
       { facets: ["fake"] },
@@ -105,11 +107,11 @@ describe("author-only starting preferences", () => {
       { skipGags: "no" },
       { prompt: "script" },
     ])
-      expect(validTaste({ ...template(), ...bad })).toBe(false);
+      expect(validTaste({ ...sample, ...bad })).toBe(false);
   });
   it("presents the previewed preferences without changing what the actor can see", async () => {
     const { raw, post } = await setup();
-    const taste = { ...template(), seek: ["雨声"], skip: ["整蛊合集"] };
+    const taste = { ...sample, seek: ["雨声"], skip: ["整蛊合集"] };
     const input = "<Observation>整蛊合集、雨声、搞笑段子</Observation>";
     expect((await post({ ...first, taste })).status).toBe(200);
     const context = withOrigin(raw("fish"), input);

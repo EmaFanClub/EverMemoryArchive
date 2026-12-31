@@ -1,5 +1,5 @@
 {
- "hash": "1f40385d538a5f5b00bb3472418ac011d4c455fd0a3e068867b92dd02cde5ab3",
+ "hash": "20e3b99fda66c693252744c5ebb6aa51002a18dbed23d6863c05d49fc97ed6e8",
  "ifaces": {
   "@penguinharness/use-ema#EmaPersonaRegistry": {
    "name": "EmaPersonaRegistry",
@@ -381,15 +381,14 @@
     "PluginLibraryModule.cards": [
      {
       "id": "use-ema.card",
-      "title": "EMA Studio",
-      "titleZh": "EMA 伴侣工坊",
-      "descriptionZh": "EverMemoryArchive 多伴侣工坊：创建与管理多个终身 AI 伴侣，支持基础设定、剧本与约束训练、实时陪伴对话（含内心独白与记忆档案）及外部世界按需接入。",
-      "shortDescription": "Multi-companion studio to create, train, chat with, and connect lifelong AI companions.",
-      "shortDescriptionZh": "多伴侣工坊：设定、训练、陪伴对话与外部世界按需接入。",
+      "title": "EMA Service",
+      "titleZh": "EMA 服务",
+      "descriptionZh": "管理 EMA 伙伴、记忆和世界接入。无需安装工坊即可运行伙伴。",
+      "shortDescription": "Run companions, manage memory and connect Worlds without a workbench.",
+      "shortDescriptionZh": "运行伙伴、管理记忆并接入世界，无需安装工坊。",
       "category": "learning-life",
       "icon": "icon.png",
-      "preinstall": false,
-      "onboarding": "ema"
+      "preinstall": false
      }
     ],
     "PluginCliCommandsProvider.commands": [
@@ -415,13 +414,6 @@
       "id": "use-ema.skill.ema-world",
       "name": "ema-world",
       "path": "skills/ema-world"
-     }
-    ],
-    "PluginLibraryModule.workbenches": [
-     {
-      "id": "use-ema.workbench.ema",
-      "name": "ema",
-      "path": "workbenches/ema"
      }
     ],
     "HttpModule.routes": [

@@ -1,4 +1,4 @@
-import { isStudioSource } from "../src/services/delivery.js";
+import { isStudioSource } from "@penguinharness/use-ema/companion-contract";
 import { nightSea } from "./night-sea.js";
 import { state } from "./state.js";
 import type { ChatMessageItem } from "./types.js";

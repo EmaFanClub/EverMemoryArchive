@@ -82,7 +82,7 @@ export async function whenCompanionIdle(directory: string) {
 export interface PersonaChatMessage extends ActorMessage {
   id: string;
   action?: string;
-  delivery?: import("./delivery.js").Delivery;
+  delivery?: import("../companion-contract.js").Delivery;
   worldReceipt?: import("@prism-shadow/EverMemoryArchive").ActionReceipt & { label?: string };
 }
 

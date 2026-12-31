@@ -37,10 +37,17 @@ const PLUGINS_INDEX_GIT_URL = `https://github.com/${PLUGINS_INDEX_REPO}.git`;
  */
 const PLUGIN_CATALOG_META = {
   "@penguinharness/use-ema": {
-    title: "EverMemoryArchive (EMA)",
-    title_zh: "EverMemoryArchive (EMA)",
+    title: "EMA Service",
+    title_zh: "EMA 服务",
     description_zh:
-      "EverMemoryArchive (EMA) 多伴侣工作台插件：开箱引导创建与训练长期记忆伴侣，支持人格卡导入、对话、世界接入与双轨预算管理。",
+      "管理 EverMemoryArchive (EMA) 伙伴、记忆和世界接入，可独立运行。如需桌面工坊，请同时安装同版本的 EMA 伴侣工坊。",
+    categories: ["learning-life", "entertainment"],
+  },
+  "@penguinharness/ema-studio": {
+    title: "EMA Studio",
+    title_zh: "EMA 伴侣工坊",
+    description_zh:
+      "创建、训练和管理 EMA 伙伴，聊天并查看记忆和世界。新项目请将同版本的 EMA 服务与本工坊一同应用到默认 Agent。旧工坊仍归 use-ema 的项目暂不支持原地迁移。",
     categories: ["learning-life", "entertainment"],
   },
   "@penguinharness/ema-persona-aoi-rei": {
@@ -89,7 +96,7 @@ const PLUGIN_CATALOG_META = {
     title: "EMA World · HD0",
     title_zh: "EMA 世界 · HD0 住处",
     description_zh:
-      "让伙伴在关闭房间页面后也能继续生活。请在伙伴所在的宿主上与同版本 EMA 工坊一起安装或升级。插件不含第三方场景或角色素材。",
+      "让伙伴在关闭房间页面后也能继续生活。请在伙伴所在的宿主上与同版本 EMA 服务一起安装或升级。插件不含第三方场景或角色素材。",
     categories: ["learning-life", "entertainment"],
   },
   "@penguinharness/ema-real-world": {
@@ -565,10 +572,10 @@ async function main() {
       verifyZeroNpmPlugins(REPO_ROOT);
       console.log("  Verified all @penguinharness/* plugins satisfy zero-npm direct-install rules.");
 
-      // 2c. Verify every @penguinharness/* tarball (no workspace: leaks, entry + use-ema UI/WASM assets)
+      // 2c. Check all entries and verify the service codecs and Studio UI in their own packages.
       const packedPlugins = verifyAllPluginTarballs(REPO_ROOT, childEnv());
       console.log(
-        `  Verified ${packedPlugins.length} plugin tarballs (zero workspace: leaks, all entries & use-ema app.js/style.css/silk.wasm present).`,
+        `  Verified ${packedPlugins.length} plugin tarballs (zero workspace: leaks, all entries, use-ema codecs and ema-studio UI present).`,
       );
 
       // 3. Commit, tag, and atomically push branch + tag

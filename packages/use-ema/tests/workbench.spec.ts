@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { iconImage, projectConfigPath, readLibraryPackage } from "@prismshadow/penguin-core";
+import { projectConfigPath, readLibraryPackage } from "@prismshadow/penguin-core";
 import { Hono } from "hono";
 import { stringify } from "smol-toml";
 import { ActorHost } from "../src/services/actor-host.js";
@@ -95,17 +95,13 @@ describe("Penguin Hybrid Plugin (@penguinharness/use-ema)", () => {
     }
   });
 
-  it("loads cleanly via Penguin readLibraryPackage with PNG icon, valid SVG workbench icon, and onboarding", () => {
+  it("loads the EMA service without installing a second Studio workbench", () => {
     const plugin = readLibraryPackage(pkgRoot, { strict: true });
     expect(plugin.name).toBe("use-ema");
-    expect(plugin.onboarding).toBe("ema");
+    expect(plugin.onboarding).toBeUndefined();
     expect(plugin.modules).toBe(true);
     expect(plugin.icon?.format).toBe("png");
-    expect(plugin.workbenches?.map((w) => w.name)).toEqual(["ema"]);
-    const wbIcon = plugin.workbenches?.[0]?.files["ui/icon.svg"];
-    expect(typeof wbIcon).toBe("string");
-    const checked = iconImage(new TextEncoder().encode(wbIcon!), "icon.svg");
-    expect("icon" in checked).toBe(true);
+    expect(plugin.workbenches ?? []).toHaveLength(0);
   });
 
   it("registers both built-in persona card packages into the import catalog without auto-creating active companions", async () => {

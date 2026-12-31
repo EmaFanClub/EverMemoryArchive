@@ -1,7 +1,7 @@
 {
   "name": "@penguinharness/use-ema",
   "version": "0.2.1",
-  "description": "Penguin plugin & Multi-Companion Studio for EverMemoryArchive (EMA), with automatic post-install onboarding.",
+  "description": "Penguin service for EverMemoryArchive (EMA) companions, memory and World integrations.",
   "keywords": [
     "penguin-plugin",
     "penguinharness",
@@ -31,6 +31,10 @@
       "types": "./dist/persona-contract.d.ts",
       "default": "./dist/persona-contract.js"
     },
+    "./companion-contract": {
+      "types": "./dist/companion-contract.d.ts",
+      "default": "./dist/companion-contract.js"
+    },
     "./world-contract": {
       "types": "./dist/world-contract.d.ts",
       "default": "./dist/world-contract.js"
@@ -39,21 +43,15 @@
   "files": [
     "dist",
     "skills",
-    "workbenches/ema/index.ts",
-    "workbenches/ema/package.json",
-    "workbenches/ema/ui/index.html",
-    "workbenches/ema/ui/icon.svg",
-    "workbenches/ema/ui/*.tsx",
-    "workbenches/ema/ui/view.ts",
-    "workbenches/ema/ui/dist",
     "icon.png",
     "ifaces.json",
     "README.md"
   ],
   "scripts": {
     "gen:ifaces": "penguin-gen-ifaces --project tsconfig.json --out ifaces.json",
-    "build": "pnpm run gen:ifaces && tsup",
-    "typecheck": "tsc --noEmit && tsc -p tsconfig.ui.json --noEmit",
+    "build": "pnpm run gen:ifaces && tsup && pnpm run build:contract",
+    "build:contract": "tsup src/companion-contract.ts --no-config --platform browser --target es2022 --format esm --no-splitting --dts",
+    "typecheck": "tsc --noEmit",
     "test": "vitest run"
   },
   "engines": {
@@ -72,7 +70,6 @@
     "@prism-shadow/EverMemoryArchive": "workspace:*",
     "@prismshadow/penguin-core": "^0.2.21",
     "hono": "^4.13.16",
-    "playwright": "^1.65.0",
     "silk-wasm": "^3.7.1",
     "smol-toml": "^1.9.1",
     "yaml": "^2.9.1",

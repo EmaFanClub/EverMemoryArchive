@@ -280,6 +280,18 @@ importers:
         specifier: ^4.13.16
         version: 4.13.16
 
+  packages/ema-studio:
+    devDependencies:
+      '@penguinharness/use-ema':
+        specifier: workspace:*
+        version: link:../use-ema
+      '@prism-shadow/EverMemoryArchive':
+        specifier: workspace:*
+        version: link:../ema
+      '@prismshadow/penguin-core':
+        specifier: ^0.2.21
+        version: 0.2.21(@aws-sdk/credential-provider-node@3.972.93)(@smithy/signature-v4@5.7.5)(ws@8.22.1)(zod@4.6.7)
+
   packages/ema-world-bilibili:
     devDependencies:
       '@prism-shadow/EverMemoryArchive':
@@ -357,9 +369,6 @@ importers:
       hono:
         specifier: ^4.13.16
         version: 4.13.16
-      playwright:
-        specifier: ^1.65.0
-        version: 1.65.0
       silk-wasm:
         specifier: ^3.7.1
         version: 3.7.1

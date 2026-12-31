@@ -21,7 +21,7 @@ import { ActorActions } from "../src/services/actor-actions.js";
 import { getAgentStateDir } from "../src/shared.js";
 import { actorTools } from "./actor-tools.js";
 import { closeAllBudgetLedgers } from "../src/services/budget-ledger.js";
-import { template } from "../src/origin-taste.js";
+import { facets, type Taste } from "../src/companion-contract.js";
 
 vi.mock("../src/services/model-catalog.js", async (original) => ({
   ...(await original<object>()),
@@ -54,7 +54,8 @@ const past = card(0, "第一册", "A"),
   skip = card(3, "搞笑段子", "A"),
   other = card(4, "月球", "C");
 const shelf = [past, skip, song, other, sequel];
-const save = (dir: string, revision: number, taste = template()) =>
+const reading: Taste = { facets: [...facets], skipGags: true, seek: [], skip: [] };
+const save = (dir: string, revision: number, taste = reading) =>
   originRequest(dir, "POST", { id, revision, confirm: true, taste });
 function setup() {
   const root = mkdtempSync(join(tmpdir(), "ema-shared-"));
@@ -168,7 +169,7 @@ describe("one subject over time", () => {
     cfg.activities!.personas[id] = { ...pin, publicShelf: false };
     expect(desk.request(offer, later)).toBeUndefined();
     cfg.activities!.personas[id] = pin;
-    expect(save(dir, 1, { ...template(), skip: ["音乐"] }).status).toBe(200);
+    expect(save(dir, 1, { ...reading, skip: ["音乐"] }).status).toBe(200);
     const menu = desk.request(offer, later);
     const chosen = menu && "count" in menu && menu.items.find(c => c.title === song.title);
     if (!chosen) throw Error("missing choice");

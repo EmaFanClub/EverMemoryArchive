@@ -71,7 +71,7 @@
 
 ## 私聊回执与重试
 
-**草稿只留在当前页。** 工坊按[机器、项目和伙伴 ID](../../packages/use-ema/studio/state.ts#L54)分别暂存草稿和待确认的消息。[重试](../../packages/use-ema/studio/chat.ts#L56)只向原机提交同一条消息和编号。已发送的消息和回执也保存在原机。
+**草稿只留在当前页。** 工坊按[机器、项目和伙伴 ID](../../packages/ema-studio/studio/state.ts#L54)分别暂存草稿和待确认的消息。[重试](../../packages/ema-studio/studio/chat.ts#L56)只向原机提交同一条消息和编号。已发送的消息和回执也保存在原机。
 
 本地房间的「换房间」会暂存[按伙伴分开的输入](../../packages/ema-world-room/workbenches/room/ui/app.mjs#L253)。未选伙伴时写的草稿可在第一次选人后接着写；若已写过给这位伙伴的草稿，优先恢复那一份。刷新、关页或进入配对实况都不会带入这些文字。只有提交后才涉及回执。
 
@@ -81,7 +81,7 @@
 
 **先查旧答复，再认领编号。** 取消息对的 [`ActorStore.pair`](../../packages/ema/src/actor-store.ts) 和认领编号的 [`ActorStore.claim`](../../packages/ema/src/actor-store.ts) 共用 [`ActorStore.turn`](../../packages/ema/src/actor-store.ts)。发送时，两步在[同一事务](../../packages/use-ema/tests/turn-receipts.spec.ts#L113)里完成。只有认领成功的一方执行，不持锁等待模型。[私聊成功](../../packages/use-ema/src/studio-chat.ts#L198)时，来信、答复（可为空）、游标和 `done` 在同一事务内生效。认领后若进程中断，模型或平台可能已处理请求，不能据此重发。
 
-[断线回查](actor.md#中断与恢复)只读不认领。回执、消息对和工坊需要的对话记录都来自[同一份快照](../../packages/ema/src/actor-store.ts#L487)。重置不会把旧答复接到新对话里。旧档已有[相邻的来信和答复](../../packages/use-ema/src/module.ts#L636)时，即使回执仍为 `claimed` 也可恢复。
+[断线回查](actor.md#中断与恢复)只读不认领。回执、消息对和工坊需要的对话记录都来自[同一份快照](../../packages/ema/src/actor-store.ts#L487)。重置不会把旧答复接到新对话里。旧档已有[相邻的来信和答复](../../packages/use-ema/src/module.ts#L637)时，即使回执仍为 `claimed` 也可恢复。
 
 - **重置后**，[`ActorStore.reset`](../../packages/ema/src/actor-store.ts) 将 `claimed` 改为 `failed`。`done` 对应的消息对已清除时返回 `retired`。保留凭据的编号仍能防重，只有消息、没有凭据的旧对话不能。
 - **只有认领记录时**，本进程仍在执行或认领未满 150 秒，查询返回 `working`；否则返回 `uncertain`。这不是清理期限。[失败或结果未明](../../packages/use-ema/tests/turn-receipts.spec.ts)都不自动重试。
@@ -140,8 +140,8 @@
 
 | 位置 | 写入与边界 |
 | --- | --- |
-| Room 与工坊的 IndexedDB | Room 的 [`ema-rooms/installed`](../../packages/ema-world-room/workbenches/room/ui/library.mjs#L7) 按浏览器来源和项目保存 `.ema-room` 与外观副本，不复制内置示例。[直接打开 HD0 原文件或目录](../../packages/ema-world-room/workbenches/room/ui/app.mjs#L272) 不写入这个库。工坊的 [`ema-portrait-v1/roles`](../../packages/use-ema/studio/portrait.ts#L98) 保存模型与纹理。开启本地拍照时，[照片和开关](../../packages/ema-world-room/runtime/client/life-photos.mjs#L11)按浏览器来源和角色隔离，最多 24 张 |
-| 浏览器本地存储 | 工坊在 [`sessionStorage`](../../packages/use-ema/studio/personas.ts#L95) 按工作台路径记住当前选择，恢复远端对话时[重新核对名单](../../packages/use-ema/studio/personas.ts#L558)；[`localStorage`](../../packages/use-ema/studio/teacher-session.ts#L69) 记 Teacher 会话号。Room 可在本机保存[语音开关](../../packages/ema-world-room/runtime/client/voice-choice.mjs#L15)和[灯光、便笺等场景状态](../../packages/ema-world-room/runtime/scene/home.mjs#L59)，不替代宿主检查点 |
+| Room 与工坊的 IndexedDB | Room 的 [`ema-rooms/installed`](../../packages/ema-world-room/workbenches/room/ui/library.mjs#L7) 按浏览器来源和项目保存 `.ema-room` 与外观副本，不复制内置示例。[直接打开 HD0 原文件或目录](../../packages/ema-world-room/workbenches/room/ui/app.mjs#L272) 不写入这个库。工坊的 [`ema-portrait-v1/roles`](../../packages/ema-studio/studio/portrait.ts#L98) 保存模型与纹理。开启本地拍照时，[照片和开关](../../packages/ema-world-room/runtime/client/life-photos.mjs#L11)按浏览器来源和角色隔离，最多 24 张 |
+| 浏览器本地存储 | 工坊在 [`sessionStorage`](../../packages/ema-studio/studio/personas.ts#L95) 按工作台路径记住当前选择，恢复远端对话时[重新核对名单](../../packages/ema-studio/studio/personas.ts#L558)；[`localStorage`](../../packages/ema-studio/studio/teacher-session.ts#L69) 记 Teacher 会话号。Room 可在本机保存[语音开关](../../packages/ema-world-room/runtime/client/voice-choice.mjs#L15)和[灯光、便笺等场景状态](../../packages/ema-world-room/runtime/scene/home.mjs#L59)，不替代宿主检查点 |
 | 配对房间[本地发件箱](../../packages/ema-world-room/runtime/client/boot.mjs#L417) | 用 `localStorage` 或 `sessionStorage` 至多保留[两条已提交的文字、编号和时间](../../packages/ema/src/turn-delivery.ts#L57)，用于断线回查，不存草稿。只有确认未送达，才可在[提交后 15 分钟内](../../packages/ema/src/turn-delivery.ts#L43)补发原文，不延续现场许可 |
 | Windows `%LOCALAPPDATA%/EMA/` | [配对工具](../../packages/ema-world-room/tools/pair.mjs#L121)写 `Rooms/device.json`、`HD0-Visit/<访问 ID>/room.json.workbench` 和 `installed/` 下的住客外观。新配对记录[场景原件的路径和摘要](../../packages/ema-world-room/runtime/server/penguin.mjs#L24)，请保留原件。旧配对沿用 `installed/world.ema-room`。连接地址由 `room.json` 提供 |
 

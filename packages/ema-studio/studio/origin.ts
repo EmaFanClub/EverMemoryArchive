@@ -2,8 +2,6 @@ import { apiUrl, editing, state, escapeHtml as esc } from "./state.js";
 import { editFetch } from "./changes.js";
 import { editFields, editorSignal, finishEdit } from "./panels.js";
 import {
-  template,
-  blank,
   describe,
   facets,
   descriptions,
@@ -11,7 +9,10 @@ import {
   type Facet,
   type Taste,
   type OriginState,
-} from "../src/origin-taste.js";
+} from "@penguinharness/use-ema/companion-contract";
+
+const template = (): Taste => ({ facets: [...facets], skipGags: true, seek: [], skip: [] });
+const blank = (): Taste => ({ facets: [], skipGags: false, seek: [], skip: [] });
 
 const names: Record<Facet, string> = {
   home: "自己的小世界",

@@ -12,11 +12,11 @@
  *   2. Every `@penguinharness/*` `.tgz` tarball produced by `pnpm pack`:
  *        - ships its declared `main` entry (e.g. `dist/index.js`)
  *        - contains zero unresolved `"workspace:"` protocol specifiers in packed `package.json`
- *        - for `@penguinharness/use-ema`, ships the native Studio views,
- *          the iframe bundle and stylesheet, and self-contained audio and image codecs
+ *        - for `@penguinharness/use-ema`, ships the World worker and self-contained codecs
+ *        - for `@penguinharness/ema-studio`, ships the workbench, views, iframe bundle and stylesheet
  *
  * Usage:
- *   node scripts/check-packages.mjs [--manifests-only | --smoke-use-ema | --pack-use-ema]
+ *   node scripts/check-packages.mjs [--manifests-only | --smoke-use-ema | --pack-use-ema | --pack-studio]
  */
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -31,7 +31,11 @@ import { pnpmCommand } from "./pnpm-command.mjs";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 export const REPO_ROOT = path.resolve(__dirname, "..");
 
-const REQUIRED_USE_EMA_ASSETS = [
+const REQUIRED_STUDIO_ASSETS = [
+  "workbenches/ema/index.ts",
+  "workbenches/ema/package.json",
+  "workbenches/ema/ui/index.html",
+  "workbenches/ema/ui/icon.svg",
   "workbenches/ema/ui/studio.tsx",
   "workbenches/ema/ui/menus.tsx",
   "workbenches/ema/ui/thread.tsx",
@@ -39,6 +43,9 @@ const REQUIRED_USE_EMA_ASSETS = [
   "workbenches/ema/ui/view.ts",
   "workbenches/ema/ui/dist/app.js",
   "workbenches/ema/ui/dist/style.css",
+];
+const REQUIRED_USE_EMA_ASSETS = [
+  "icon.png",
   // fork() resolves this entry at runtime; static import checks cannot see it.
   "dist/world-main.js",
   "dist/silk.wasm",
@@ -211,7 +218,7 @@ export function verifyZeroNpmPlugins(repoRoot = REPO_ROOT) {
 // published release bytes, not a second archive built from the extracted tree.
 export function studioReleaseAsset(tgzPath, version, bytes) {
   const asset = path.basename(tgzPath);
-  if (asset !== `penguinharness-use-ema-${version}.tgz`) {
+  if (asset !== `penguinharness-use-ema-${version}.tgz` && asset !== `penguinharness-ema-studio-${version}.tgz`) {
     throw new Error(`Unexpected Studio release asset: ${asset}`);
   }
   const out = path.join(REPO_ROOT, "dist", asset);
@@ -266,12 +273,18 @@ function verifySingleTarball(manifestPath, env, keepStudio = false) {
       );
     }
 
-    if (pkg.name === "@penguinharness/use-ema") {
-      const missing = REQUIRED_USE_EMA_ASSETS.filter((asset) => !entries.has(`package/${asset}`));
+    const service = pkg.name === "@penguinharness/use-ema";
+    const studio = pkg.name === "@penguinharness/ema-studio";
+    if (service || studio) {
+      const required = studio ? REQUIRED_STUDIO_ASSETS : REQUIRED_USE_EMA_ASSETS;
+      const missing = required.filter((asset) => !entries.has(`package/${asset}`));
       if (missing.length > 0) {
         throw new Error(
-          `packages/use-ema tarball is missing required asset(s): ${missing.join(", ")} (run pnpm build first).`,
+          `${pkg.name} tarball is missing required asset(s): ${missing.join(", ")} (run pnpm build first).`,
         );
+      }
+      if (service && Array.from(entries).some((entry) => entry.startsWith("package/workbenches/ema/"))) {
+        throw new Error("The ema workbench belongs exclusively to @penguinharness/ema-studio.");
       }
     }
 
@@ -303,7 +316,7 @@ function verifySingleTarball(manifestPath, env, keepStudio = false) {
     if (typeof pkg.name === "string" && pkg.name.startsWith("@penguinharness/")) {
       verifyBundledPluginSelfContained(pkg.name, tgzPath, entries);
     }
-    if (pkg.name === "@penguinharness/use-ema") {
+    if (service || studio) {
       execFileSync("tar", ["-xzf", tgzPath], { cwd: tmpDir });
       execFileSync(process.execPath, [path.join(REPO_ROOT, "e2e/use-ema.install.mjs")], {
         cwd: tmpDir,
@@ -312,11 +325,7 @@ function verifySingleTarball(manifestPath, env, keepStudio = false) {
         timeout: 30_000,
       });
       if (keepStudio) {
-        const { out, bytes, integrity } = studioReleaseAsset(tgzPath, pkg.version, fs.readFileSync(tgzPath));
-        fs.mkdirSync(path.dirname(out), { recursive: true });
-        fs.writeFileSync(out, bytes);
-        console.log("[pack:studio]", out, integrity);
-        console.log("[pack:studio] Release asset only. Penguin cannot import a local .tgz as a ZIP or CLI file path.");
+        return studioReleaseAsset(tgzPath, pkg.version, fs.readFileSync(tgzPath));
       }
     }
     return pkg.name;
@@ -351,16 +360,31 @@ export const verifyUseEmaTarball = verifyAllPluginTarballs;
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const [, , mode] = process.argv;
-  if (process.argv.length > 3 || (mode && !["--manifests-only", "--smoke-use-ema", "--pack-use-ema"].includes(mode))) {
-    console.error("Usage: node scripts/check-packages.mjs [--manifests-only | --smoke-use-ema | --pack-use-ema]");
+  if (process.argv.length > 3 || (mode && !["--manifests-only", "--smoke-use-ema", "--pack-use-ema", "--pack-studio"].includes(mode))) {
+    console.error("Usage: node scripts/check-packages.mjs [--manifests-only | --smoke-use-ema | --pack-use-ema | --pack-studio]");
     process.exit(2);
   }
   const checked = verifyZeroNpmPlugins(REPO_ROOT);
   console.log(
     `[check:packages] Verified ${checked.length} @penguinharness/* plugin manifests (G-3 zero-npm).`,
   );
-  if (mode === "--pack-use-ema" || mode === "--smoke-use-ema") {
-    verifySingleTarball(path.join(REPO_ROOT, "packages/use-ema/package.json"), process.env, mode === "--pack-use-ema");
+  const service = path.join(REPO_ROOT, "packages/use-ema/package.json");
+  if (mode === "--smoke-use-ema") {
+    verifySingleTarball(service, process.env);
+  } else if (mode === "--pack-use-ema" || mode === "--pack-studio") {
+    const manifests = [service];
+    if (mode === "--pack-studio") manifests.push(path.join(REPO_ROOT, "packages/ema-studio/package.json"));
+    if (new Set(manifests.map((file) => JSON.parse(fs.readFileSync(file, "utf8")).version)).size !== 1) {
+      throw new Error("The EMA service and Studio must have the same release version.");
+    }
+    // Complete both independent checks before exposing either release asset.
+    const assets = manifests.map((file) => verifySingleTarball(file, process.env, true));
+    for (const { out, bytes, integrity } of assets) {
+      fs.mkdirSync(path.dirname(out), { recursive: true });
+      fs.writeFileSync(out, bytes);
+      console.log("[pack:studio]", out, integrity);
+    }
+    console.log("[pack:studio] Release assets only. Penguin cannot import a local .tgz as a ZIP or CLI file path.");
   } else if (!mode) {
     const packed = verifyAllWorkspaceTarballs(REPO_ROOT);
     console.log(

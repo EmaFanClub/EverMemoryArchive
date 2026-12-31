@@ -1,5 +1,7 @@
 import { planSmileTiming, smilePhase } from "@prism-shadow/EverMemoryArchive/expression";
-import { deliveryFrame, type Delivery, type Pose } from "../src/services/delivery.js";
+import { deliveryStyle, isDelivery, type Delivery } from "@penguinharness/use-ema/companion-contract";
+
+export type Pose = [number, number, number, number];
 
 // Optional normalized head inclination for a held listening gesture.
 // Short clips, the opening smile and neutral resets keep the legacy tuple.
@@ -11,6 +13,40 @@ const ease = (x: number) => {
   return v * v * (3 - 2 * v);
 };
 const neutral = (): Pose => [0, 0, 0, 0];
+
+// Eye smile, mouth corners and gaze; jaw motion stays on the audio clock.
+const poses = {
+  joy: [0.5, 0.45, 0.07],
+  care: [0.12, 0.12, -0.1],
+  sadness: [0, -0.25, -0.23],
+  surprise: [0, 0, 0.21],
+  anger: [0, -0.3, 0.02],
+} as const;
+
+export function deliveryFrame(cue: unknown, phase: number): Pose {
+  if (!isDelivery(cue) || !Number.isFinite(phase) || phase <= 0 || phase >= 1) return neutral();
+  const [eyes, form, gaze] = poses[deliveryStyle(cue)];
+  const amount = cue.endsWith(".soft") ? 0.5 : 1;
+  const hold = amount * ease(phase / 0.22) * ease((1 - phase) / 0.34);
+  const glance = amount * ease(phase / 0.12) * ease((0.7 - phase) / 0.42);
+  if (cue === "joy.soft" || cue === "joy.clear") {
+    // V3: keep a readable 30% hold for both, rather than compressing
+    // soft joy into a blink. Let the gaze return before the corners fall.
+    const arc = (from: number, peak: number, release: number, end: number) =>
+      ease((phase - from) / (peak - from)) * ease((end - phase) / (end - release));
+    const open = cue === "joy.clear";
+    const closure = open
+      ? 0.977 * arc(0.115, 0.31, 0.61, 0.86)
+      : 0.19 * arc(0.105, 0.285, 0.69, 0.89) + 0.615 * arc(0.14, 0.31, 0.61, 0.825);
+    return [
+      (open ? 1 : 0.96) * arc(0.035, 0.235, 0.685, 0.94),
+      (open ? 0.995 : 0.84) * arc(0.01, open ? 0.245 : 0.31, 0.77, 1),
+      gaze * glance,
+      closure,
+    ];
+  }
+  return [eyes * hold, form * hold, gaze * glance, 0];
+}
 
 // Power is only a clock. Do not infer a new emotion from volume or text.
 // Keep a connected phrase across consonants, but let real pauses relax it.

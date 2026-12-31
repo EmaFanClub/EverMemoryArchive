@@ -20,7 +20,7 @@ includes HD0 assets. The [local lab](runtime/README.md#from-a-checkout) and the 
 2. Room chat uses the [HD0 connection](../use-ema/src/studio-chat.ts). Without HD0,
    use Studio for private chat. In Room, select **只看房间 · 选择对话伙伴**. Choose a
    companion and click **完成**. If the list is empty, [create a companion
-   in Studio](../use-ema/README.md#first-run-in-penguin), then **重新加载**.
+   in Studio](../ema-studio/README.md#first-run-in-penguin), then **重新加载**.
    Only the text you send is shared by default. **场景互动** also shares your
    position, activity and available actions for that message.
 3. Press Enter to write. **回看** shows recent conversation from this visit only.
@@ -63,7 +63,7 @@ installers and releases.
 
 ## Live rooms on Penguin Desktop
 
-With the [updated Studio and Room workbenches](../../docs/reference/migration.md#升级工坊),
+With the [Studio and Room workbenches](../../docs/reference/migration.md#升级工坊),
 an administrator with project access can select **进入房间** in a companion’s Studio chat.
 The local **EMA 房间** checks the project, resident and host against this device’s
 pairing before it opens. For a remote resident, connect the machine in Penguin

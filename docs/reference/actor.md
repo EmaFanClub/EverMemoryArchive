@@ -10,7 +10,7 @@
 
 **任务（Task）**是宿主交给模型的一次处理请求，**回复**是角色决定说给对方的话。一轮里可以接连行动，也可以不行动、不回复。
 
-她根据[自己的偏好](../../packages/use-ema/src/services/origin-store.ts#L104)、眼前的事和记得的经历选择。工坊「出场设定」中的[「通常略过」](../../packages/use-ema/studio/origin.ts#L96)是一种倾向，不会从[公共书架](world.md#公共书架)删去标题。
+她根据[自己的偏好](../../packages/use-ema/src/services/origin-store.ts#L104)、眼前的事和记得的经历选择。工坊「出场设定」中的[「通常略过」](../../packages/ema-studio/studio/origin.ts#L97)是一种倾向，不会从[公共书架](world.md#公共书架)删去标题。
 
 朋友去接电话时，她可以在上文里留一句「等她回来，再一起读完这页」。这句[私语](memory.md#角色的私有表达)是她此刻表达的想法（OS）。不需要工具、固定格式或老师 Ema 在场，也不要求每轮都写。
 
@@ -82,7 +82,7 @@
 | `recalled` | 随提交记下已补入当前句柄的旧消息位置，换句柄时重算。`seen` 不能代替这份记录 |
 | `privateFrom` | [当前句柄首次接过的本地私聊](../../packages/ema/src/cognition/actor-session.ts#L103)起点。供[对外发言前核对](memory.md#近期对话的选取)，不用于补入对话；换句柄时重新起算 |
 
-**工坊私聊默认「跟随角色」。** 依次看[角色设置、EMA 全局设置](../../packages/use-ema/src/services/model-catalog.ts#L28)、[当前 Penguin 项目的默认模型](../../packages/use-ema/src/services/model-catalog.ts#L41)和目录推荐，避免交谈与观察仅因默认值不同就换句柄。你在当前账号和项目下为伙伴[保存的选择](../../packages/use-ema/tests/chat-archive.spec.ts#L395)仍有效时优先使用；选回「跟随角色」并保存即可清除。只有选出的模型不同才因此换句柄。
+**工坊私聊默认「跟随角色」。** 依次看[角色设置、EMA 全局设置](../../packages/use-ema/src/services/model-catalog.ts#L28)、[当前 Penguin 项目的默认模型](../../packages/use-ema/src/services/model-catalog.ts#L41)和目录推荐，避免交谈与观察仅因默认值不同就换句柄。你在当前账号和项目下为伙伴[保存的选择](../../packages/use-ema/tests/chat-archive.spec.ts#L299)仍有效时优先使用；选回「跟随角色」并保存即可清除。只有选出的模型不同才因此换句柄。
 
 **显式选用支持续接的 Codex 桥时，正常回合沿用 Penguin 句柄和同一条 Codex 原生线程。** 冷启动或压缩后历史不再匹配时另开线程。记忆选取用的目录不进角色线程。
 
@@ -114,7 +114,7 @@
 
 **私聊断线。** [`privateTurn`](../../packages/use-ema/src/module.ts) 按[角色、项目、来源和回合编号](storage.md#私聊回执与重试)查回已提交的答复。重发时核对去掉首尾空白的正文。换正文会[报冲突](../../packages/use-ema/src/services/turn-receipts.ts#L39)；只改附件字段仍取原答复，不会重新看图。只有认领记录时不自动重做，旧式无编号请求不保证防重。
 
-- **工坊。** 点击「核对并重试上条」，[`submit`](../../packages/use-ema/studio/chat.ts) 沿用原编号和原请求，不重跑已提交的任务或朗读。直接再发会开启新一轮。
+- **工坊。** 点击「核对并重试上条」，[`submit`](../../packages/ema-studio/studio/chat.ts) 沿用原编号和原请求，不重跑已提交的任务或朗读。直接再发会开启新一轮。
 - **配对房间。** 同一页面已收到动作，随后却[查不到该编号](../../packages/ema-world-room/runtime/client/boot.mjs#L425)，就按结果不明处理，不再补发来信。
 - **独立前台。** 无论是否共享现场，页面仍活跃时只核对[当前这次交谈的编号](../../packages/ema-world-room/workbenches/room/ui/bridge.mjs#L49)。查回的结果只含文字，查不到也不重发。
 

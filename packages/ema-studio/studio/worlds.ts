@@ -14,7 +14,7 @@ import { editFetch } from "./changes.js";
 import { editFields, editScope, finishEdit } from "./panels.js";
 import { refreshAccess, stopAccess } from "./world-access.js";
 import type { WorldCatalogEntry, WorldState, WorldSummaryStatus } from "./types.js";
-import type { EmaWorldConfigField, EmaWorldContribution } from "../src/world-contract.js";
+import type { EmaWorldConfigField, EmaWorldContribution } from "@penguinharness/use-ema/world-contract";
 
 export const WORLD_CATALOG: WorldCatalogEntry[] = [
   {

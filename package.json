@@ -18,7 +18,7 @@
     "test:room": "node --test packages/ema-world-room/runtime/tests/*.test.mjs",
     "lab:identity": "vitest run packages/use-ema/tests/reading.spec.ts packages/use-ema/tests/world-reading.spec.ts packages/use-ema/tests/shared-identity.spec.ts",
     "lab:dialogue": "node scripts/dialogue-lab.mjs",
-    "pack:studio": "pnpm --filter @penguinharness/use-ema... run build && node scripts/check-packages.mjs --pack-use-ema",
+    "pack:studio": "pnpm --filter @penguinharness/ema-studio... run build && node scripts/check-packages.mjs --pack-studio",
     "check:packages": "node scripts/check-packages.mjs",
     "check:governance": "node scripts/check-governance.mjs",
     "docs:reference": "node scripts/reference.mjs --serve",

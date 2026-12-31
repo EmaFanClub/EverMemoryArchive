@@ -30,7 +30,7 @@ EMA 以**角色**而不是聊天窗口为连续性的单位。[World](world.md) 
 
 ## 用设计检验接口
 
-**来信看来源和编号。** 你在工坊私聊和 Room 里各发一次「灯有点亮」，即使编号相同，也是[两条不同的来信](../../packages/use-ema/tests/chat-archive.spec.ts#L140)。两轮提交后，两端各用原编号重传原话，只[取回各自的答复](actor.md#中断与恢复)，即使答复为空。
+**来信看来源和编号。** 你在工坊私聊和 Room 里各发一次「灯有点亮」，即使编号相同，也是[两条不同的来信](../../packages/use-ema/tests/chat-archive.spec.ts#L132)。两轮提交后，两端各用原编号重传原话，只[取回各自的答复](actor.md#中断与恢复)，即使答复为空。
 
 **发言看原频道的回执。** QQ 确认发出「稍等」后，即使前台[随后断流](../../packages/use-ema/tests/actor-observation.spec.ts#L286)，也不撤销这条消息。反过来，顺利结束一轮并不能证明她说过话。[回合进度和行动结果分别确认](actor.md#提交与回执)。
 
@@ -38,4 +38,4 @@ EMA 以**角色**而不是聊天窗口为连续性的单位。[World](world.md) 
 
 **启用是设置，在线是[运行状态](../../packages/use-ema/src/services/actor-host.ts#L169)。** 已启用的伙伴也可能暂时离线。暂停的是自主活动，她仍能[处理来信](../../packages/use-ema/tests/actor-observation.spec.ts#L1882)，只是宿主不再提供实时的阅读状态。
 
-Penguin 通过 `use-ema` 接入 EMA。[工坊左栏的老师 Ema](boot.md#工坊里的对话)用独立会话帮你管理伙伴，给她的消息不写入伙伴的经历。另见[设计约定](../../specs/ARCHITECTURE.md)、[宿主与启动](boot.md)、[存储](storage.md)和[升级工坊](migration.md#升级工坊)。
+Penguin 通过 [use-ema](../../packages/use-ema/README.md) 运行伙伴；新装时要用工坊，再装 [ema-studio](../../packages/ema-studio/README.md)。[工坊左栏的老师 Ema](boot.md#工坊里的对话)用独立会话帮你管理伙伴，给她的消息不写入伙伴的经历。另见[设计约定](../../specs/ARCHITECTURE.md)、[宿主与启动](boot.md)、[存储](storage.md)和[升级工坊](migration.md#升级工坊)。

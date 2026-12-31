@@ -1,6 +1,7 @@
 import { join } from "node:path";
 import { sanitizeTextForMiniMaxTts, type EmaGlobalConfig, type EmaTtsSynthesizer } from "@prism-shadow/EverMemoryArchive";
-import { isStudioSource, voiceDelivery } from "./delivery.js";
+import { isStudioSource } from "../companion-contract.js";
+import { voiceDelivery } from "./delivery.js";
 import { SAFE_SEGMENT_RE } from "../shared.js";
 import { chatStore } from "./chat-session.js";
 import { canSelectStudioVoice, studioVoice } from "./studio-voice.js";

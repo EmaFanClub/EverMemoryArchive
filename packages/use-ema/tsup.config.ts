@@ -24,58 +24,40 @@ async function bundleMedia(dist: string): Promise<void> {
   });
 }
 
-export default defineConfig([
-  {
-    entry: {
-      index: "src/index.ts",
-      "world-main": "src/world-main.ts",
-      module: "src/module.ts",
-      "persona-contract": "src/persona-contract.ts",
-      "world-contract": "src/world-contract.ts",
-    },
-    format: ["esm"],
-    platform: "node",
-    target: "node24",
-    dts: true,
-    // Penguin includes CommonJS dependencies; provide Node require in ESM chunks.
-    banner: { js: 'const require=process.getBuiltinModule("node:module").createRequire(import.meta.url);' },
-    define: { __EMA_EMBEDDED_MEDIA__: "true" },
-    clean: true,
-    removeNodeProtocol: false,
-    noExternal: [
-      "@prism-shadow/EverMemoryArchive",
-      "@prismshadow/penguin-core",
-      "@modelcontextprotocol/server",
-      "yaml",
-      "zod",
-      "hono",
-      "smol-toml",
-      "fast-xml-parser",
-    ],
-    external: ["playwright", "qrcode-terminal"],
-    onSuccess: async () => {
-      // tsup cleans generated JS, not files copied by an older build.
-      const dist = path.join(PKG_DIR, "dist");
-      if (fs.realpathSync(dist) !== path.join(fs.realpathSync(PKG_DIR), "dist"))
-        throw Error("Refusing linked plugin output");
-      fs.rmSync(path.join(dist, "vrc-probe.py"), { force: true });
-      await bundleMedia(dist);
-    },
+export default defineConfig({
+  entry: {
+    index: "src/index.ts",
+    "world-main": "src/world-main.ts",
+    module: "src/module.ts",
+    "persona-contract": "src/persona-contract.ts",
+    "world-contract": "src/world-contract.ts",
   },
-  {
-    entry: {
-      app: "studio/main.ts",
-      style: "workbenches/ema/ui/style.css",
-    },
-    outDir: "workbenches/ema/ui/dist",
-    format: ["iife"],
-    platform: "browser",
-    target: "es2022",
-    dts: false,
-    clean: true,
-    sourcemap: false,
-    outExtension() {
-      return { js: ".js" };
-    },
+  format: ["esm"],
+  platform: "node",
+  target: "node24",
+  dts: true,
+  // Penguin includes CommonJS dependencies; provide Node require in ESM chunks.
+  banner: { js: 'const require=process.getBuiltinModule("node:module").createRequire(import.meta.url);' },
+  define: { __EMA_EMBEDDED_MEDIA__: "true" },
+  clean: true,
+  removeNodeProtocol: false,
+  noExternal: [
+    "@prism-shadow/EverMemoryArchive",
+    "@prismshadow/penguin-core",
+    "@modelcontextprotocol/server",
+    "yaml",
+    "zod",
+    "hono",
+    "smol-toml",
+    "fast-xml-parser",
+  ],
+  external: ["qrcode-terminal"],
+  onSuccess: async () => {
+    // tsup cleans generated JS, not files copied by an older build.
+    const dist = path.join(PKG_DIR, "dist");
+    if (fs.realpathSync(dist) !== path.join(fs.realpathSync(PKG_DIR), "dist"))
+      throw Error("Refusing linked plugin output");
+    fs.rmSync(path.join(dist, "vrc-probe.py"), { force: true });
+    await bundleMedia(dist);
   },
-]);
+});

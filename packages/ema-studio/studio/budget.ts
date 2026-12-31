@@ -21,7 +21,7 @@ import type {
   BudgetSummaryPayload,
 } from "./types.js";
 
-import { allowanceUsd, USD_TO_RMB } from "../src/currency.js";
+import { allowanceUsd, USD_TO_RMB } from "@penguinharness/use-ema/companion-contract";
 
 const CATEGORY_COLORS: Record<string, string> = {
   chat_reply: "#3b82f6",

@@ -1,5 +1,5 @@
 import type { DialogueSignal } from "@prism-shadow/EverMemoryArchive/expression";
-import { isDelivery } from "../src/services/delivery.js";
+import { isDelivery } from "@penguinharness/use-ema/companion-contract";
 import { readingMs } from "./delivery-track.js";
 
 const origin = "http://127.0.0.1:17367";

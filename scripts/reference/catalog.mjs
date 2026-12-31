@@ -11,8 +11,14 @@ const core = "packages/ema/src/",
 const packages = {
   "use-ema": [
     "接入",
-    "在 Penguin 中运行 EMA 工坊和角色，管理世界服务（World）与房间界面（Room）两个子进程。",
-    "角色不依赖房间。宿主收集世界声明和角色卡，把来信交给对应角色。只有一个合格的[住处](world.md#hd0-与-room)时才接入；Room 在访客打开配对房间时才启动。",
+    "在 Penguin 中运行角色与世界服务，提供管理接口、角色工具、技能和命令。",
+    "不安装[工坊](#packages/ema-studio)也能运行。服务收集世界声明和角色卡，把来信交给对应角色。只有一个合格的[住处](world.md#hd0-与-room)时才接入；Room 在访客打开配对房间时才启动。",
+    "boot",
+  ],
+  "ema-studio": [
+    "入口",
+    "登记 EMA 伴侣工坊和应用入口，提供私聊、审批和管理界面。",
+    "工坊名仍是 `ema`。Studio 依赖 [EMA 服务](#packages/use-ema)，向原服务接口提交请求。角色登记、权限检查和存档留在服务端；来访配对由 [Room](#packages/ema-world-room) 核对。",
     "boot",
   ],
   "ema-world-room": [
@@ -54,13 +60,13 @@ const packages = {
   "ema-persona-aoi-rei": [
     "角色卡",
     "向工坊提供苍星怜的角色卡和素材。",
-    "插件登记角色标识 aoi_rei 和显示名，工坊通过绑定函数取得包内只读素材目录。导入后的角色存档由项目管理。",
+    "插件登记角色标识 aoi_rei 和显示名，服务通过绑定函数取得包内只读素材目录。导入后的角色存档由项目管理。",
     "actor",
   ],
   "ema-persona-sakana": [
     "角色卡",
     "向工坊提供大肥鱼（Sakana）的角色卡和素材。",
-    "插件登记角色标识 sakana-kawaii 和显示名，工坊通过绑定函数取得包内只读素材目录。导入后的角色存档由项目管理。",
+    "插件登记角色标识 sakana-kawaii 和显示名，服务通过绑定函数取得包内只读素材目录。导入后的角色存档由项目管理。",
     "actor",
   ],
   ema: [
@@ -94,7 +100,10 @@ const contracts = [
     EmaWorldPluginRegistry: "列出世界插件的声明，或按世界标识查询一项声明。",
     EmaWorldPluginRegistrySlots: "分别接收世界适配器的模块来源和房间插件的启动回调。",
     EmaWorldContribution: "世界插件声明的标识、能力、配置项及可申请的跨世界操作。",
-    WorldSource: "插件提供已安装的模块地址。可选的 `residence` 表示该世界可作为[住处](world.md#hd0-与-room)，住户侧的函数不经 IPC 发送。",
+    WorldSource: "插件提供已安装的模块地址。可选的 `settings`、`contact` 和 `residence` 分别支持本机配置、联系人核对和[住处](world.md#hd0-与-room)。这些函数不经 IPC 发送。",
+    WorldSettings: "插件解释本世界的配置字段，提交对应的修改。宿主控制配置写入和已挂载世界的请求入口。",
+    WorldContact: "插件按频道确定候选收件人，核实已配对的联系人。可选的 `passive` 查询回复窗口是否仍开放，未知不是许可。",
+    LocalWorld: "按世界标识留在宿主的配置和联系人能力。World 子进程离线时仍能读取配置，不能据此判断平台在线。",
     EmaWorldFactoryDeps: "创建适配器时传入的配置、存储和可选的来信、媒体处理函数。只有接入的住处取得 `publishScene`，向宿主推送现场变化。",
     EmaWorldCompanionDispatchRequest: "适配器交给宿主的来信，包含来源频道、说话人、内容和可选的接收角色。",
     EmaWorldCompanionDispatchResult: "宿主指定接收角色和回复方。接管回复不表示来信已入队，也不表示回复已发出或送达。",
@@ -233,7 +242,7 @@ const slot = (name) => link(name, "slots/" + name);
 const list = (items) => items.join(" · ") || "—";
 const short = (qualified) => qualified.split("#").at(-1);
 const itemName = (c) =>
-  c.prefix || c.key || c.worldId || c.personaId || c.name || c.titleZh || c.id;
+  c.prefix || c.key || c.worldId || c.personaId || c.name || c.titleZh || c.deps?.map(d => d.package).join(", ") || c.id;
 const use = (m) =>
   Object.entries(m.requires).map(
     ([k, v]) => at(code(k), m.file, m.fields.get(k)) + " → " + iface(short(v.iface)),
@@ -243,10 +252,11 @@ const provide = (m) =>
     ([k, v]) => at(code(k), m.file, m.fields.get(k)) + " → " + iface(short(v)),
   );
 const slotInfo = {
-  "UseEmaPlugin.personas": "角色卡插件交给工坊的是名称、标识和读取素材目录的函数。工坊据此列出可导入的角色卡。",
-  "UseEmaPlugin.worlds": "插件声明世界标识、能力和配置项，并提供已安装模块的地址。宿主收集这些信息，World 子进程调用 createWorld 创建适配器。",
+  "UseEmaPlugin.personas": "角色卡插件向 EMA 服务提供名称、标识和读取素材目录的函数。工坊从服务端列出可导入的角色卡。",
+  "UseEmaPlugin.worlds": "插件声明世界标识、能力和配置项，并提供已安装模块的地址。World 子进程调用 createWorld 创建适配器，宿主保留可选的本机能力。",
   "UseEmaPlugin.rooms": "房间插件登记一个接收启动函数的回调。宿主把启动函数交给插件，插件核对本机配对后再请求宿主打开 Room。",
   "PluginLibraryModule.cards": "插件提供名称、简介和分类，Penguin 据此在插件库展示卡片。",
+  "PluginLibraryModule.deps": "声明插件运行所需的其他插件。[工坊](#packages/ema-studio)需要 [EMA 服务](#packages/use-ema)，服务本身不需要工坊。声明不代替在目标 Agent 上[启用技能和工作台](migration.md#升级工坊)。",
   "PluginLibraryModule.skills": "插件提供技能名称和说明文件目录，供宿主加载。执行命令时仍需核对调用者的权限。",
   "PluginLibraryModule.workbenches": "插件登记工作台名称和入口目录，Penguin 据此打开对应界面。",
   "HttpModule.routes": "插件声明请求路径的公共前缀和认证要求。Penguin 按前缀把请求交给绑定的处理器。",
@@ -314,8 +324,10 @@ export function catalog(ctx) {
     const base = "packages/" + dir + "/",
       file = base + "src/index.ts";
     const meta = JSON.parse(read(base + "package.json"));
+    const pluginDeps = new Set();
     if (meta.files?.includes("ifaces.json")) {
       const manifest = JSON.parse(read(base + "ifaces.json"));
+      for (const dep of manifest.deps ?? []) pluginDeps.add(dep.package);
       for (const entry of Object.values(manifest.ifaces)) pluginIfaces.set(entry.name, entry);
       for (const name of manifest.plugin.modules) {
         const m = manifest.modules[name];
@@ -374,7 +386,7 @@ export function catalog(ctx) {
       const src = entry.replace(/^\.\/dist\//, "src/").replace(/\.js$/, ".ts");
       return { key, entry, src, dir, file: base + src, name: meta.name + key.slice(1) };
     });
-    return { dir, meta, role, summary, boundary, guide, entries };
+    return { dir, meta, role, summary, boundary, guide, entries, pluginDeps };
   });
   const types = contracts.flatMap(([file, guide, descriptions, implementation = file]) =>
     Object.entries(descriptions).map(([name, description]) => {
@@ -406,7 +418,7 @@ export function catalog(ctx) {
       ...p.meta.devDependencies,
       ...p.meta.peerDependencies,
     };
-    return all.filter((q) => Object.hasOwn(deps, q.meta.name));
+    return all.filter((q) => Object.hasOwn(deps, q.meta.name) || p.pluginDeps.has(q.meta.name));
   };
   const received = (m) => [...registry.keys()].filter((key) => key.startsWith(m.name + "."));
   const graph = all.map((p) => ({
@@ -429,7 +441,7 @@ export function catalog(ctx) {
       "## 包与职责",
       table(["目录", "类别", "职责"], all.map(summary)),
       "## 如何读依赖",
-      "依赖来自包清单，包含开发依赖。插件通过贡献槽登记扩展，例如 HD0 向 use-ema 登记可选的住处。登记扩展不代表 use-ema 依赖或自动安装它。" +
+      "依赖来自包清单（含开发依赖）和[插件依赖声明](#slots/PluginLibraryModule.deps)。例如，Studio 依赖 use-ema。HD0 只是向 use-ema 登记可选的住处，服务不依赖它。" +
         " " + link("贡献槽", "slots"),
     ),
   );
@@ -660,11 +672,13 @@ export function catalog(ctx) {
     const dir = file.split("/")[1];
     const section = dir === "ema"
       ? "EMA 核心"
-      : file.startsWith(host)
-        ? "Penguin 宿主"
-        : file.startsWith(resident)
-          ? "HD0 住户"
-          : "World 与房间";
+      : dir === "ema-studio"
+        ? "EMA 工坊"
+        : file.startsWith(host)
+          ? "Penguin 宿主"
+          : file.startsWith(resident)
+            ? "HD0 住户"
+            : "World 与房间";
     if (!sections.has(section)) sections.set(section, []);
     const reference = types.find((t) => t.name === name && t.file === file);
     const links = [...topics].map(([title, id]) => link(title, id));

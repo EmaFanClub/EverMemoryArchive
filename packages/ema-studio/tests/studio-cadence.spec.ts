@@ -1,6 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { deliveryTrack, readingMs } from "../studio/delivery-track.js";
-import { deliveryFrame } from "../src/services/delivery.js";
+import { deliveryFrame, deliveryTrack, readingMs } from "../studio/delivery-track.js";
 import { planSmileTiming, smilePhase } from "@prism-shadow/EverMemoryArchive/expression";
 
 const text = "下雨了。车站前面的几棵树都换了颜色。你听见雨声了吗？";

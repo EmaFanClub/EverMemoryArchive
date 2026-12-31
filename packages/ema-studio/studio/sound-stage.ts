@@ -1,7 +1,6 @@
-import { deliveryFrame, isDelivery, isStudioSource } from "../src/services/delivery.js";
+import { isDelivery, isStudioSource } from "@penguinharness/use-ema/companion-contract";
 import type { ChatMessageItem } from "./types.js";
 import { deliveryTrack, readingMs } from "./delivery-track.js";
-export { deliveryFrame };
 import { portraitKey, portraitStore, choosePortrait, snapshot, type Portrait } from "./portrait.js";
 import { petEngine, PetUnavailable } from "./pet-engine.js";
 import { apiUrl, showToast, state } from "./state.js";

@@ -18,7 +18,7 @@
 
 **常驻的是角色，住处是可选的 World。** 没有住处时，同一个 [`ActorLoop`](../../packages/ema/runtime/actor/service.mjs) 仍按时观察，感知时间和已接入世界的通知，按授权行动。此时没有虚构的房间、身体动作或物件状态。
 
-世界插件经 `UseEmaPlugin.worlds` 提供可选的 [`residence`](../../packages/use-ema/src/world-contract.ts#L144)。宿主在[装配时](../../packages/use-ema/src/index.ts#L161)只接入唯一合格的住处；没有或同时有多个时，都不选房。换住处不换角色的时钟、会话和记忆，各处的[物理进度分开保存](storage.md#世界与适配器)。
+世界插件经 `UseEmaPlugin.worlds` 提供可选的 [`residence`](../../packages/use-ema/src/world-contract.ts#L144)。宿主在[装配时](../../packages/use-ema/src/index.ts#L159)只接入唯一合格的住处；没有或同时有多个时，都不选房。换住处不换角色的时钟、会话和记忆，各处的[物理进度分开保存](storage.md#世界与适配器)。
 
 **以 HD0 为例。** [ema-world-room-hd0](../../packages/ema-world-room-hd0/README.md) 提供住处，[ema-world-room](../../packages/ema-world-room/src/index.ts#L30) 是来访端。旧配对只通往原住处。[预览素材或「换房间」](boot.md#打开与关闭房间)只改变本机看到的场景，不会替伙伴搬家。
 
@@ -69,7 +69,7 @@ EMA 的 [World SDK](../../packages/ema/src/world-sdk.ts) 提供通用的[物件�
 
 ## 公共书架
 
-**内容来自公开来源，伙伴之间不共用目录和翻阅记录。** 为伙伴[开通 `public_shelf` 并配置来源](../../packages/use-ema/src/services/reading.ts#L48)后，她能在[没有现场交谈和访客见闻的常规观察](../../packages/use-ema/src/services/actor-runner.ts#L324)或[收到绑定频道的普通来信](../../packages/use-ema/src/services/world-dispatch.ts#L251)时翻阅，不需要主动发信权。[订阅或推荐](../../packages/use-ema/tests/shared-identity.spec.ts#L261)不会立即抓取内容，首次查询可能还是空的。
+**内容来自公开来源，伙伴之间不共用目录和翻阅记录。** 为伙伴[开通 `public_shelf` 并配置来源](../../packages/use-ema/src/services/reading.ts#L48)后，她能在[没有现场交谈和访客见闻的常规观察](../../packages/use-ema/src/services/actor-runner.ts#L324)或[收到绑定频道的普通来信](../../packages/use-ema/src/services/world-dispatch.ts#L251)时翻阅，不需要主动发信权。[订阅或推荐](../../packages/use-ema/tests/shared-identity.spec.ts#L262)不会立即抓取内容，首次查询可能还是空的。
 
 读到页末，她想知道候鸟怎样在夜间辨认方向。`act({here, world: "shelf", action: "list", args: {q: "候鸟"}})` 在[来源、标题、作者和分类](../../packages/use-ema/src/services/reading.ts#L78)里查找，按在架顺序列出匹配项，不附正文。你的[建议另列](../../packages/use-ema/tests/reading.spec.ts#L79)，不替她挑选。
 
@@ -101,6 +101,8 @@ QQ 群消息和私聊优先按[频道绑定](../../packages/ema-world-qqbot/src/
 | 发送 | HD0 只用当下空闲的[手机或电脑](../../packages/ema-world-room-hd0/runtime/device.mjs#L44)，交出前[核对设备凭据](../../packages/ema-world-room-hd0/resident/contact.mjs#L53)。所有发送都要[复核授权、网关和时机](../../packages/ema-world-qqbot/src/delivery.mjs#L56)，从开始投递到交出消息须少于 30 秒。仍受[待答来信](../../packages/use-ema/src/services/companion-runtime.ts#L327)、[静默时段、冷却与日限额](../../packages/ema/src/activities/store.ts#L37)约束 |
 
 [QQ 发送接口](../../packages/ema-world-qqbot/src/outbound.ts#L178)优先使用[被动回复窗口](../../packages/ema-world-qqbot/src/world.ts#L67)，每条群内 @ 消息或私聊来信可在一小时内回复至多五次。旁听到的群内发言不延长窗口。窗口外[不能发送语音](../../packages/ema-world-qqbot/src/outbound.ts#L181)，主动发言还须有相应的额度和权限。平台拒绝主动发言时，管理员可在[连接状态](../../packages/ema-world-qqbot/src/world.ts#L368)查看原因。
+
+**查看窗口不占用回复次数。** 宿主在查询前后[核对原配对和在线角色](../../packages/use-ema/src/services/inbox-receipts.ts#L89)，由 [QQ 插件](../../packages/ema-world-qqbot/src/contact.ts#L11)查询当前频道。只返回 `open`、`closed` 或 `unknown`。离线、授权失效或配对变化时不能判断，不等于窗口已关闭。
 
 **平台确认发送，不代表对方已读。** [`postWorldMessages`](../../packages/ema/src/world-post.ts) 请求发送，[`sendWorldMessages`](../../packages/ema/src/world-post.ts) 按原频道的消息编号[逐条确认](../../packages/ema/src/cognition/world-posts.ts#L13)。每条[确认的发言](../../packages/use-ema/src/services/world-dispatch.ts#L89)立即入档。连发时若[同频道已有新来信](../../packages/ema/src/world-post.ts#L84)，就不再发余下的消息。`ok` 表示至少发出一条，`sentCount` 等于 `totalCount` 才是全部发出。
 

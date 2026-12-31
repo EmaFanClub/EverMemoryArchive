@@ -12,14 +12,6 @@ import { prepareQQDelivery, prepareWorldDelivery } from "../src/module.js";
 import { chatStore, enqueueCompanionTurn, getPersonaChatState, resetPersonaChatState } from "../src/services/chat-session.js";
 import { turnKey } from "../src/services/turn-receipts.js";
 
-const narrate=vi.hoisted(()=>vi.fn());
-const renderReceipt=vi.hoisted(()=>vi.fn());
-vi.mock("../studio/view.js",()=>({studioView:{renderReceipt}}));
-vi.mock("../studio/sound-stage.js",()=>({
-  beginStudioReply:()=>narrate, showStudioComment:vi.fn(), leaveStage:vi.fn(),
-}));
-vi.mock("../studio/budget.js",()=>({refreshCurrentSpending:vi.fn()}));
-
 const roots:string[]=[];
 afterEach(()=>{for(const dir of roots.splice(0))rmSync(dir,{recursive:true,force:true});});
 function fixture(host?:WorkbenchHost,actors?:ReturnType<typeof mountedHD0>){
@@ -304,94 +296,6 @@ describe("archive safety",()=>{
   });
 });
 
-it("keeps a lost send separate from a new draft, a new Actor and a reset",async()=>{
-  const input={value:""};
-  let resets=0;
-  let retry: HTMLButtonElement|undefined;
-  const send={before:(button:HTMLButtonElement)=>{retry=button;}};
-  vi.stubGlobal("window",{location:{pathname:"/projects/test"}});
-  vi.stubGlobal("crypto",{getRandomValues:crypto.getRandomValues.bind(crypto)});
-  vi.stubGlobal("document",{
-    getElementById:(id:string)=>id==="btn-use-send"?send:id==="use-chat-input"?input:id==="btn-use-retry"?retry:null,
-    createElement:()=>({remove(){retry=undefined;}}),
-  });
-  const sent: {message:string;turnId:string}[]=[];
-  const reply={id:"reply",role:"companion",speaker:"sample",text:"ok"};
-  const chat={messages:[reply]};
-  let outcome="lost";
-  vi.stubGlobal("fetch",async (_:string,init?:RequestInit)=>{
-    if(!init)return Response.json({chat});
-    const req=JSON.parse(String(init.body));
-    if(req.reset){
-      ++resets;
-      expect(new Headers(init.headers).has("X-Ema-Edit")).toBe(true);
-      return Response.json({success:true,chat:{messages:[]}});
-    }
-    sent.push(req);
-    if(outcome==="lost")throw Error("connection lost");
-    if(outcome==="failed")return Response.json({state:outcome},{status:500});
-    if(outcome==="invalid")return Response.json({state:outcome},{status:400});
-    return Response.json({success:true,chat,reply,recovered:outcome==="recovered"});
-  });
-  try {
-    const {state}=await import("../studio/state.js");
-    const {sendChatMessage,switchComposer,resetChatSession}=await import("../studio/chat.js");
-    const select=(id:string)=>{switchComposer(id);state.currentId=id;};
-    state.step="use";select("sample");
-    renderReceipt.mockClear();
-    await sendChatMessage("hello");
-    expect(input.value).toBe("");
-    expect(sent).toHaveLength(1);
-    expect(sent[0].turnId).toMatch(/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/);
-    expect(retry).toBeDefined();
-    select("other");expect(retry).toBeUndefined();
-    select("sample");input.value="draft";
-    expect(renderReceipt.mock.calls).toEqual([[],[]]);
-    outcome="recovered";
-    retry!.onclick!.call(retry!, {} as PointerEvent);
-    await vi.waitFor(()=>expect(state.chatSending).toBe(false));
-    expect(sent[1]).toEqual(sent[0]);
-    expect(input.value).toBe("draft");
-    expect(narrate).not.toHaveBeenCalledWith(reply);
-    expect(retry).toBeUndefined();
-    outcome="done";
-    await sendChatMessage("hello");
-    expect(sent[2].turnId).not.toBe(sent[0].turnId);
-    expect(narrate).toHaveBeenCalledWith(reply);
-    outcome="failed";
-    await sendChatMessage("failed");
-    expect(state.chatSending).toBe(false);
-    expect(retry).toBeUndefined();
-    outcome="lost";
-    await sendChatMessage("lost");
-    expect(retry).toBeDefined();
-    await resetChatSession();
-    expect(resets).toBe(0);
-    expect(retry).toBeDefined();
-    const panels=await import("../studio/panels.js");
-    const scope={signal:new AbortController().signal,action:"reset" as const,persona:"sample",title:"重置会话"};
-    vi.spyOn(panels,"editScope").mockReturnValue(scope);
-    const finish=vi.spyOn(panels,"finishEdit").mockImplementation(()=>{});
-    vi.stubGlobal("crypto",{randomUUID});
-    await resetChatSession();
-    expect(resets).toBe(1);
-    expect(finish).toHaveBeenCalledWith(scope.signal);
-    expect(retry).toBeUndefined();
-    expect(renderReceipt.mock.calls).toEqual([[],[],[]]);
-    outcome="invalid";
-    await sendChatMessage("rejected");
-    expect(input.value).toBe("draft");
-    input.value="";
-    await sendChatMessage("rejected");
-    expect(input.value).toBe("rejected");
-    input.value="";
-    vi.stubGlobal("crypto",undefined);
-    await sendChatMessage("unavailable");
-    expect(input.value).toBe("unavailable");
-    expect(sent.at(-1)?.message).toBe("rejected");
-  } finally {vi.restoreAllMocks();vi.unstubAllGlobals();}
-});
-
 it("scopes model receipts and chat overrides to the signed-in Studio account and companion",async()=>{
   const {Hono}=await import("hono");
   const {createUseEmaRoutes}=await import("../src/routes.js");
@@ -444,71 +348,6 @@ it("scopes model receipts and chat overrides to the signed-in Studio account and
     expect(readStudioModel(cfg,scope,id)).toBeNull();
     expect(readFileSync(join(dir,"persona.toml"))).toEqual(profile);
     expect(fetch).not.toHaveBeenCalled();
-  }finally{vi.restoreAllMocks();vi.unstubAllGlobals();}
-});
-
-it("only saves a confirmed catalogue choice; the browser never overrides the server on send",async()=>{
-  vi.resetModules();
-  const model={provider:"custom",modelId:"other"};
-  const legacy=new Map([["ema.selectedModel:test:sample","custom::other"]]);
-  const label={textContent:""},trigger={},save={disabled:true,onclick:null as null|(()=>Promise<void>)};
-  const buttons=[{onclick:null},{onclick:null}] as {onclick:null|(()=>void)}[];
-  const list={innerHTML:"",replaceChildren(){},querySelectorAll:()=>buttons};
-  const elements:Record<string,unknown>={"model-trigger":trigger,"model-trigger-label":label,"model-dropdown-list":list,"btn-save-model":save};
-  vi.stubGlobal("window",{location:{pathname:"/projects/test"}});
-  vi.stubGlobal("document",{getElementById:(id:string)=>elements[id]});
-  vi.stubGlobal("localStorage",{getItem:legacy.get.bind(legacy),setItem:legacy.set.bind(legacy),removeItem:legacy.delete.bind(legacy)});
-  const posts:Record<string,unknown>[]=[];
-  let saved:typeof model|null=null;
-  vi.stubGlobal("fetch",async (url:string,init?:RequestInit)=>{
-    if(url.includes("/models?"))return Response.json({models:[model]});
-    if(!init?.body)return Response.json({ok:true,id:"sample",model:saved});
-    const body=JSON.parse(String(init.body));
-    posts.push(body);
-    if(url.endsWith("/persona/chat"))return Response.json({success:true,chat:{messages:[]}});
-    expect(new Headers(init.headers).has("X-Ema-Edit")).toBe(true);
-    saved=body.provider?model:null;
-    return Response.json({ok:true,id:"sample",changed:true,model:saved});
-  });
-  try{
-    const {state}=await import("../studio/state.js");
-    const panels=await import("../studio/panels.js");
-    const {loadAvailableModels}=await import("../studio/models.js");
-    const {sendChatMessage,switchComposer}=await import("../studio/chat.js");
-    state.currentId="sample";state.step="teacher";
-    const life=new AbortController();
-    vi.spyOn(panels,"editScope").mockReturnValue({action:"model",persona:"sample",title:"对话模型",signal:life.signal});
-    const draft=vi.spyOn(panels,"editFields").mockReturnValue({provider:"custom",model:"missing"});
-    const finish=vi.spyOn(panels,"finishEdit").mockImplementation(()=>{});
-    await loadAvailableModels();
-    expect(save.disabled).toBe(true);
-    expect(label.textContent).toBe("跟随角色");
-    draft.mockReturnValue({provider:"custom",model:"other"});
-    await loadAvailableModels();
-    expect(save.disabled).toBe(false);
-    expect(label.textContent).toBe("跟随角色");
-    buttons[0].onclick!();
-    expect(save.disabled).toBe(true);
-    buttons[1].onclick!();
-    expect(posts).toEqual([]);
-    await save.onclick!();
-    expect(posts).toEqual([{id:"sample",projectId:"test",provider:"custom",model:"other"}]);
-    expect(finish).toHaveBeenCalledWith(life.signal);
-    expect(label.textContent).toBe("other");
-    expect(state.step).toBe("teacher");
-    state.step="use";
-    switchComposer("sample");
-    await sendChatMessage("now");
-    expect(posts[1]).not.toHaveProperty("provider");
-    expect(posts[1]).not.toHaveProperty("modelId");
-    draft.mockReturnValue({});
-    await loadAvailableModels();
-    expect(label.textContent).toBe("other");
-    buttons[0].onclick!();
-    await save.onclick!();
-    expect(posts[2]).toMatchObject({provider:"",model:""});
-    expect(label.textContent).toBe("跟随角色");
-    expect(legacy).toEqual(new Map([["ema.selectedModel:test:sample","custom::other"]]));
   }finally{vi.restoreAllMocks();vi.unstubAllGlobals();}
 });
 

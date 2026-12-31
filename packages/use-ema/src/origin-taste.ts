@@ -5,8 +5,6 @@ export type Taste = { facets: Facet[]; skipGags: boolean; seek: string[]; skip: 
 export type Edition = { revision: number; updated: number; taste: Taste | null };
 export type OriginState = { id: string; revision: number; editions: Edition[] };
 
-export const template = (): Taste => ({ facets: [...facets], skipGags: true, seek: [], skip: [] });
-export const blank = (): Taste => ({ facets: [], skipGags: false, seek: [], skip: [] });
 export const descriptions: Record<Facet, string> = {
   home: "会回到自己喜欢的作品里，不必把所有发现都分享出去。",
   story: "爱读书，会惦记故事里的人，愿意把同一本书慢慢读下去。",

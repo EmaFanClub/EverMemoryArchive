@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { ACTOR_STORE_FILE, ActorStore, MiniMaxTtsSynthesizer, DEFAULT_MINIMAX_TTS_MODEL } from "@prism-shadow/EverMemoryArchive";
 import type { PersonaChatMessage } from "../src/services/chat-session.js";
+import { voiceDelivery } from "../src/services/delivery.js";
 import { createUseEmaRoutes } from "../src/routes.js";
 const dirs: string[] = [];
 afterEach(() => {
@@ -89,6 +90,13 @@ function fixture() {
 }
 
 describe("Studio voice, without an actor or QQ", () => {
+  it("adapts known delivery cues to the configured speech rate and its limits", () => {
+    expect(voiceDelivery("unknown.soft", 1)).toEqual({});
+    expect(voiceDelivery("joy.clear", 1.25)).toEqual({ emotion: "happy", speed: 1.3 });
+    expect(voiceDelivery("care.soft", 0.5)).toEqual({ emotion: "calm", speed: 0.5 });
+    expect(voiceDelivery("joy.clear", 2).speed).toBe(2);
+  });
+
   it("passes only the visible speech through the real MP3 encoder path with an offline transport", async () => {
     const { select, save, base, calls, file } = fixture();
     save([base]);

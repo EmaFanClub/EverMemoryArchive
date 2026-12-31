@@ -1,9 +1,6 @@
 import { it, expect, vi, afterEach, describe } from "vitest";
-import {
-  deliveryFrame,
-  voiceDelivery,
-  isDelivery,
-} from "../src/services/delivery.js";
+import { isDelivery } from "@penguinharness/use-ema/companion-contract";
+import { deliveryFrame } from "../studio/delivery-track.js";
 import {
   beginStudioReply,
   connectStage,
@@ -53,14 +50,10 @@ describe("Studio delivery", () => {
       70,
     ]) {
       expect(isDelivery(bad)).toBe(false);
-      expect(voiceDelivery(bad, 1)).toEqual({});
       expect(deliveryFrame(bad, 0.5)).toEqual([0, 0, 0, 0]);
     }
   });
-  it("adapts to the configured rate and never opens the mouth", () => {
-    expect(voiceDelivery("joy.clear", 1.25)).toEqual({ emotion: "happy", speed: 1.3 });
-    expect(voiceDelivery("care.soft", 0.5)).toEqual({ emotion: "calm", speed: 0.5 });
-    expect(voiceDelivery("joy.clear", 2).speed).toBe(2);
+  it("distinguishes cue intensity and returns to neutral outside the active phase", () => {
     expect(deliveryFrame("joy.soft", 0.4)[0]).toBeLessThan(deliveryFrame("joy.clear", 0.4)[0]);
     for (const phase of [Number.NaN, 0, 1, 1.1])
       expect(deliveryFrame("joy.clear", phase)).toEqual([0, 0, 0, 0]);
