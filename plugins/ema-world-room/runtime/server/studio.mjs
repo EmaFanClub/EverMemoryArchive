@@ -1,5 +1,5 @@
 import { turnPerception, chooseView, createVision, visualPacket } from "@prism-shadow/ema-world/scene";
-import {scanActorLogSource} from "@prism-shadow/ema-actor/actor-store.js";
+import {scanActorLogSource} from "@prism-shadow/ema-actor/store.js";
 import {roomEntities,details} from "../../../ema-world-room-hd0/src/hd0-vision.ts";
 import { residentIdentity } from "./identity.mjs";
 import { cleanView, cleanMotion } from "../scene/room-policy.mjs";

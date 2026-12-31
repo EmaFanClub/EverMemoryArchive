@@ -1,9 +1,9 @@
 import fs from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { ActorStore } from "@prism-shadow/ema-actor";
+import { ActorStore } from "@prism-shadow/ema-actor/store.js";
 import { readingRoute, readPageReceipts } from "@prism-shadow/ema-world/reading/index.js";
-import type { RouteKey } from "@prism-shadow/ema-world/settings.js";
+import type { RouteKey } from "@prism-shadow/ema-core/config.js";
 import {
   decodeAttempts,
   trailRoute,

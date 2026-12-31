@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { fixture, watch } from "./fixture.mjs";
 import { pageFor } from "./presence-page.mjs";
-import { HOLD, CNY } from "@prism-shadow/ema-actor";
+import { HOLD, CNY } from "../resident/energy.ts";
 import { lingering } from "../resident/reading-awareness.mjs";
 import { Book, habitat, node, item, BASE, LIST } from "../runtime/reading.mjs";
 const { page } = await import("../resident/journal.mjs");

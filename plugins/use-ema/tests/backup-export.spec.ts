@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { EmaPersonalMemoStore } from "@prism-shadow/ema-action/notebook.js";
 import { ensureEmaGlobalConfig } from "@prism-shadow/ema-penguin/project.js";
 import { loadOrCreateCognitiveState, saveCognitiveState } from "@prism-shadow/ema-persona/state.js";
-import { restoreFullActivityBackup } from "@prism-shadow/ema-actor/activities/store-backup.js";
+import { restoreFullActivityBackup } from "../src/services/activity-archive.js";
 import { updateEmaSensesSection, updateEmaWorldSection } from "@prism-shadow/ema-penguin/project-write.js";
 import { handleWorkbenchRequest } from "../src/module.js";
 

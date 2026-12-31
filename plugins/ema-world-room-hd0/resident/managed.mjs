@@ -2,7 +2,8 @@
 import { existsSync, lstatSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { receiptWindow } from "@prism-shadow/ema-memory";
-import { withSnapshot, reject } from "@prism-shadow/ema-actor";
+import { withSnapshot } from "@prism-shadow/ema-core/snapshot.js";
+import { reject } from "./io.ts";
 import { ActorRuntime } from "./service.mjs";
 import { body, gesture, readEpisodes } from "./continuity.mjs";
 import { handle, privateOp } from "./gate.mjs";

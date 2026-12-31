@@ -2,12 +2,13 @@ import { visionModel } from "../src/services/vision-model.js";
 import { expect, it, vi } from "vitest";
 import fs from "node:fs";
 import net from "node:net";
-import { randomBytes } from "node:crypto";
+import { hash, randomBytes } from "node:crypto";
 import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { actorDigest, CNY, Energy, HOLD } from "@prism-shadow/ema-actor";
+import { CNY, Energy, HOLD } from "../../ema-world-room-hd0/resident/energy.js";
+import { FixtureEnergy } from "../../ema-world-room-hd0/tests/energy.js";
 import { privateLens } from "../../ema-world-room-hd0/src/private-lens.js";
 import { sightTool } from "@prism-shadow/ema-world/scene";
 
@@ -15,10 +16,10 @@ it("an attached meter cannot bootstrap a missing or empty allowance",()=>{
   const home=fs.mkdtempSync(join(tmpdir(),"ema-sight-empty-"));
   const file=join(home,"energy.sqlite");
   try {
-    expect(()=>new Energy(home,{existing:true})).toThrow();
+    expect(()=>new Energy(home)).toThrow();
     expect(fs.existsSync(file)).toBe(false);
     fs.writeFileSync(file,"");
-    expect(()=>new Energy(home,{existing:true})).toThrow();
+    expect(()=>new Energy(home)).toThrow();
     expect(fs.statSync(file).size).toBe(0);
   } finally { fs.rmSync(home,{recursive:true,force:true}); }
 });
@@ -47,7 +48,7 @@ it("the installed standalone lens proves the live grant and accounts once in the
   const actorId="fixture",service="ema-fixture-life",project="default_project";
   const root=join(home,".local/share",service),state=join(root,"state");
   const directory=join(home,".penguin/data/projects",project,"agents/system_agent/app/data/ema/fixtures",actorId);
-  const key=actorDigest(directory),space=join(home,".local/share/ema/actor-spaces",key);
+  const key=hash("sha256", directory),space=join(home,".local/share/ema/actor-spaces",key);
   const lib=join(home,".penguin/lib/node_modules/@prismshadow/penguin-core/dist");
   const nonce=randomBytes(16).toString("hex"),channel="/tmp/ema-turn-"+nonce;
   const win=process.platform==="win32";
@@ -69,14 +70,14 @@ it("the installed standalone lens proves the live grant and accounts once in the
       peer.end(JSON.stringify({image,marks}));
     });
   });
-  let energy:Energy|undefined;
+  let energy:FixtureEnergy|undefined;
   try {
     for(const folder of [state,directory,space,lib])fs.mkdirSync(folder,{recursive:true,mode:0o700});
     const life=join(root,"current","life"),eyes=join(life,"eye-actor");
     fs.mkdirSync(life,{recursive:true,mode:0o700});
     const grant=join(space,"grant.json");
     const setGrant=(source:string)=>fs.writeFileSync(grant,JSON.stringify({v:1,actor:actorId,key,project,space:"studio:chat",source}),{mode:0o600});
-    setGrant(actorDigest(state));
+    setGrant(hash("sha256", state));
     fs.writeFileSync(join(life,"installed-resident"),actorId);
     fs.writeFileSync(join(life,"identities.json"),JSON.stringify({[actorId]:{root:"fixtures/"+actorId,service}}));
     // No installed SDK or model. Observe only invocation count and shape.
@@ -109,13 +110,13 @@ it("the installed standalone lens proves the live grant and accounts once in the
     fs.writeFileSync(eyes,actorId);
     expect(await privateLens(opts)).toBeUndefined();
     expect(fs.existsSync(join(state,"energy.sqlite"))).toBe(false);
-    energy=new Energy(state);
+    energy=new FixtureEnergy(state);
     fs.chmodSync(join(state,"energy.sqlite"),0o600);
     expect(await privateLens({...opts,directory:home})).toBeUndefined();
     expect(await privateLens({...opts,actorId:"other"})).toBeUndefined();
-    setGrant(actorDigest(home));
+    setGrant(hash("sha256", home));
     expect(await privateLens(opts)).toBeUndefined();
-    setGrant(actorDigest(state));
+    setGrant(hash("sha256", state));
     const expired=await privateLens(opts);
     expect(expired).toBeDefined();
     fs.unlinkSync(eyes);

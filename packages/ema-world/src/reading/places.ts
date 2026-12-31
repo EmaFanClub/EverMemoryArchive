@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { readPlaces, writePlaces } from "./shelf-store.js";
 import type { EmaInput } from "../interfaces.js";
-import type { RouteKey } from "../settings.js";
+import type { RouteKey } from "@prism-shadow/ema-core/config.js";
 import { normalizePlaceName as norm, placeLabel as label, type ReadingPin as Pin } from "./options.js";
 
 // A place is neither an input channel nor a user identity. The capability to

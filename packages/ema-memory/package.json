@@ -8,6 +8,7 @@
     ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" },
     "./archive/store.js": "./dist/archive/store.js",
     "./archive/verbatim.js": "./dist/archive/verbatim.js",
+    "./cognition/dialogue.js": "./dist/cognition/dialogue.js",
     "./cognition/semantic-memory.js": "./dist/cognition/semantic-memory.js",
     "./episodes.js": "./dist/episodes.js",
     "./forgetting.js": "./dist/forgetting.js",
@@ -21,6 +22,10 @@
     "test": "vitest run"
   },
   "devDependencies": {
-    "@prism-shadow/ema-actor": "workspace:*"
+    "@prism-shadow/ema-action": "workspace:*",
+    "@prism-shadow/ema-actor": "workspace:*",
+    "@prism-shadow/ema-cognition": "workspace:*",
+    "@prism-shadow/ema-core": "workspace:*",
+    "@prism-shadow/ema-world": "workspace:*"
   }
 }

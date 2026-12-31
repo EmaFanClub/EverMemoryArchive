@@ -1,5 +1,6 @@
 import { planEvidence } from "@prism-shadow/ema-world/scene";
-import { actorFaults, reviewEffects, reviewResults, reviewTrajectory } from "@prism-shadow/ema-actor/cognition/trajectory-review.js";
+import { actorFaults, reviewEffects, reviewResults } from "@prism-shadow/ema-world/trajectory.js";
+import { reviewTrajectory } from "./trajectory-review.ts";
 import { residentIdentity, residentNode } from "./identity.mjs";
 import {hd0Gestures,hd0Local,hd0Labels,hd0JournalActions as actions,hd0RoomActions,readExecution} from "../../../ema-world-room-hd0/src/hd0-actions.ts";
 import {pulseFields,pulseObjects,pulseSteps} from "../../../ema-world-room-hd0/src/hd0-view.ts";

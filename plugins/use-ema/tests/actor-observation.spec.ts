@@ -10,10 +10,14 @@ import * as penguin from "@prismshadow/penguin-core";
 import { stringify } from "smol-toml";
 import { sendPersonaChatMessage } from "../src/studio-chat.js";
 import { createUseEmaRoutes } from "../src/routes.js";
-import {
-  actorBinding, actorDigest, actorEvidence, DEFAULT_ACTOR_CONTEXT_BYTES, readArchiveCheckpoint,
-  sharedRoute, startActor, type ActorBinding,
-} from "@prism-shadow/ema-actor";
+import { hash } from "node:crypto";
+import type { ActorBinding } from "@prism-shadow/ema-actor";
+import { actorEvidence } from "@prism-shadow/ema-actor/evidence.js";
+import { readRuntimeCheckpoint } from "@prism-shadow/ema-penguin/runtime-lease.js";
+import { startActor } from "../src/services/actor-host.js";
+import { DEFAULT_ACTOR_CONTEXT_BYTES } from "@prism-shadow/ema-memory/cognition/dialogue.js";
+import { sharedRoute } from "@prism-shadow/ema-world/contact.js";
+import { actorBinding } from "../src/services/actor-binding.js";
 import { emptyMetrics } from "@prism-shadow/ema-penguin/pricing.js";
 import { ensureEmaGlobalConfig } from "@prism-shadow/ema-penguin/project.js";
 import { loadOrCreateCognitiveState, saveCognitiveState } from "@prism-shadow/ema-persona/state.js";
@@ -148,7 +152,7 @@ function fixture(missing = false, at = new Date().toISOString()) {
     return Response.json({session:{sessionId:session,agentId:id,approvalMode:mode,status:"idle"}});
   });
   const usage = vi.fn();
-  const key=actorDigest(role), space=join(home,key), source=actorDigest(state);
+  const key=hash("sha256", role), space=join(home,key), source=hash("sha256", state);
   const grant={v:1,actor:id,key,source,space:"studio:chat",project:"default_project"};
   mkdirSync(space,{mode:0o700});
   writeFileSync(join(space,"grant.json"),JSON.stringify(grant),{mode:0o600});
@@ -256,6 +260,7 @@ it.each(["archive","disconnect","partial","lost","other","blocked","beforeSend",
   const confirmed=fault==="archive" || fault==="disconnect" || fault==="partial";
   const uncertain=fault==="lost" || fault==="other";
   const retry=!confirmed && !uncertain;
+  let beforeReset:unknown, afterReset:unknown;
   const request=f.actions.requestWorld!;
   f.actions.requestWorld=(path,init)=>{
     if(init.method!=="POST")return request(path,init);
@@ -269,7 +274,12 @@ it.each(["archive","disconnect","partial","lost","other","blocked","beforeSend",
   if(confirmed || uncertain || fault==="beforeSend" || fault==="blocked")f.control.accepted=async()=>{
     if(fault==="other")f.control.ackChannel="elsewhere";
     await f.tools().post(confirmed?["first","second"]:["other"]);
-    if(fault==="archive") resetPersonaChatState(id,f.dir);
+    if(fault==="archive") {
+      const current=f.tools();
+      beforeReset=await current.recall("阿南");
+      resetPersonaChatState(id,f.dir);
+      afterReset=await current.recall("阿南");
+    }
   };
   if(fault==="forged")f.events.push(...forgedPost("fake"));
   if(fault==="draft")f.events.push(forgedPost("draft")[0]);
@@ -283,6 +293,10 @@ it.each(["archive","disconnect","partial","lost","other","blocked","beforeSend",
   expect(f.sent.map(m=>m.message)).toEqual(confirmed?["first","second"]:uncertain?["other"]:[]);
   expect(pending).toBe(retry);
   expect(beforeAcceptance).toEqual([]);
+  if (fault==="archive") {
+    expect(beforeReset).toContain("阿南");
+    expect(afterReset).toBe("没有找到相关经历。");
+  }
   expect(firstStages).toEqual(fault==="reject"?[]:confirmed
     ? ["submitted","handoff","posted",...(fault==="archive"?["returned"]:[])]
     : uncertain ? ["submitted","handoff","uncertain"]
@@ -1503,7 +1517,7 @@ it("checks installation changes during a task, on the next task and after revoca
   const f=fixture(), path=join(f.space,"grant.json");
   await f.inbound();
   const before=f.chat().actorSession!;
-  const replacement={...f.grant,source:actorDigest("replacement")};
+  const replacement={...f.grant,source:hash("sha256", "replacement")};
   f.control.during=async()=>{writeFileSync(path,JSON.stringify(replacement))};
   await expect(f.inbound()).rejects.toThrow("invalid_binding");
   delete before.handle;
@@ -1827,8 +1841,10 @@ it.each(["revoke","reset"])("rechecks the live Room claim before hand-off (%s)",
 });
 
 it("lets a private Studio task see a real HD0 receipt before finishing, even without a spoken line",async()=>{
-  const f=fixture(), port=await startActor(f.state,f.bindActor(),async()=>({speech:""}),()=>true,()=>{},
-    reason=>{throw Error(reason)},hd0,null,now=>now+600);
+  const f=fixture(), port=await startActor(f.state,{
+    binding:f.bindActor(), active:()=>true, residence:hd0, idleUntil:now=>now+600,
+    observe:async()=>({speech:""}), fail(reason) { throw Error(reason); },
+  });
   try {
     const actors={...f.owner.actors,port:()=>port,status:()=>({state:"online" as const})};
     const send=()=>sendPersonaChatMessage(id,"我在这儿",undefined,f.dir,{...f.options,runtime:{dataRoot:home,actors}});
@@ -1855,7 +1871,7 @@ it("lets a private Studio task see a real HD0 receipt before finishing, even wit
     expect(f.tasks.map(t=>t.session)).toEqual(["live","live","live"]);
     expect(f.tasks[2].text).toContain("开始了，不代表完成");
   } finally {await port.close()}
-  expect(readArchiveCheckpoint(f.state)).toMatchObject({worldState:{receipts:[expect.anything()]}});
+  expect(readRuntimeCheckpoint(f.state)).toMatchObject({worldState:{receipts:[expect.anything()]}});
 });
 
 it("drops task bindings on disposal and does not reopen them for a late submission",async()=>{

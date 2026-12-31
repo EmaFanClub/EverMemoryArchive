@@ -1,8 +1,10 @@
 import { readFileSync } from "node:fs";
 import { basename } from "node:path";
-import { ActorStore, historyWindow, type ActorStoreChat } from "@prism-shadow/ema-actor/actor-store.js";
-import { actorEvidence, clip, code, isSnapshot, list, plain, row, sizeOf, suffix, turnId, type ActorEvidence, type Episode } from "@prism-shadow/ema-actor/cognition/actor-evidence.js";
-import { withSnapshot } from "@prism-shadow/ema-actor/cognition/history-window.js";
+import { historyWindow, type ActorStoreChat } from "@prism-shadow/ema-actor/store.js";
+import { actorEvidence, isSnapshot, turnId, type ActorEvidence } from "@prism-shadow/ema-actor/evidence.js";
+import { clip, code, list, plain, row, type Episode } from "@prism-shadow/ema-cognition/context-perception.js";
+import { withSnapshot } from "@prism-shadow/ema-core/snapshot.js";
+import { sizeOf, suffix } from "./dialogue.js";
 import { coldArchive, readStoredScenes, verbatimScenes } from "../archive/verbatim.js";
 import { rollups } from "../memory-index.js";
 import type { EpochMemoryIndexItem } from "../records.js";
@@ -97,7 +99,6 @@ export function recallMemory(directory:string, source:ActorStoreChat | ActorEvid
   const original = isSnapshot(source) ? source : actorEvidence(source,actor,Date.now());
   const {chat} = original;
   if (!key || original.actor !== actor || chat.personaId !== actor || chat.agentId !== actor.replace(/-/g,"_")) return missing;
-  if (new ActorStore(directory).head()?.resetId !== chat.resetId) return missing;
   const excerpt = fragment(key);
   const found:string[] = [], matched = new Set<string>();
   const add = (source:string, text:string, at?:number, world?:string, speaker?:string) => {

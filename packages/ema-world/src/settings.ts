@@ -1,12 +1,19 @@
 import path from "node:path";
 import {
-  type ConfigSource, parseStringRecord, requireNonEmptyString, requireStringArray, resolveConfigRelativePath,
+  type ConfigSource, type RouteKey, parseStringRecord, requireNonEmptyString, requireStringArray, resolveConfigRelativePath,
 } from "@prism-shadow/ema-core/config.js";
 
-export interface RouteKey {
-  world: string;
-  channelId: string;
-  scope: string;
+const privateRoutes = { studio:"studio:chat", webui:"webui:chat", hd0:"hd0:room" } as const;
+type Origin = keyof typeof privateRoutes;
+
+export function isPrivateWorld(world: unknown): world is Origin {
+  return typeof world === "string" && Object.hasOwn(privateRoutes, world);
+}
+
+/** Source of a local conversation, not the grant that owns its archive.
+ * Studio records predate the distinction: never infer a room or a device. */
+export function privateOrigin(world: unknown, channel: unknown): Origin | undefined {
+  return isPrivateWorld(world) && privateRoutes[world] === channel ? world : undefined;
 }
 
 /** The World snapshot and its source for diagnostics, independent of the host. */

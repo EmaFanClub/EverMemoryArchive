@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { randomUUID } from "node:crypto";
+import { hash, randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -7,7 +7,6 @@ import { tmpdir } from "node:os";
 import { mountedHD0 } from "./hd0.js";
 import { createUseEmaRoutes } from "../src/routes.js";
 import type { WorkbenchHost } from "../src/shared.js";
-import { actorDigest } from "@prism-shadow/ema-actor";
 import { publicSpeech, splitActorText } from "@prism-shadow/ema-action/public-speech.js";
 import { prepareQQDelivery, prepareWorldDelivery } from "../src/module.js";
 import { chatStore, enqueueCompanionTurn, getPersonaChatState, resetPersonaChatState } from "../src/services/chat-session.js";
@@ -94,7 +93,7 @@ describe("archive safety",()=>{
   });
   it("recognizes a legacy QQ receipt key only for QQ",()=>{
     const f=fixture(), log=f.read(), channel="qqbot:group:sample", at=Date.now();
-    log.messages=[{id:"msg_c_life_"+actorDigest(JSON.stringify([channel,"r"])),role:"companion",
+    log.messages=[{id:"msg_c_life_"+hash("sha256", JSON.stringify([channel,"r"])),role:"companion",
       speaker:f.id,world:"qqbot",channel,at:new Date(at).toISOString(),text:"old"}];
     writeFileSync(f.file,JSON.stringify(log));
     prepareQQDelivery(f.dir,channel)(true,at,"r","duplicate");
@@ -418,7 +417,7 @@ describe("Studio chat refresh",()=>{
     f.store.reset({...log,resetId:randomUUID()});
     const reset=await f.get(latest);
     expect(reset.status).toBe(200);
-    f.store.claim(actorDigest("key"),actorDigest("fp"));
+    f.store.claim(hash("sha256", "key"),hash("sha256", "fp"));
     expect((await f.get(reset.headers.get("etag")!)).status).toBe(304);
   });
 

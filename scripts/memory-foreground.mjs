@@ -132,7 +132,8 @@ export async function foreground({log,turns,identity="A".repeat(985)},{read=lexi
   const key=createHash("sha256").update(directory).digest("hex"),source="a".repeat(64);
   const grant=join(home,key);
   fs.mkdirSync(grant,{mode:0o700});fs.mkdirSync(directory);
-  fs.writeFileSync(join(grant,"grant.json"),JSON.stringify({v:1,key,source,actor:safeId,project:projectId,space:"studio:chat"}),{mode:0o600});
+  const binding={directory,persona:safeId,key,source,project:projectId,space:"studio:chat",privateDir:grant};
+  fs.writeFileSync(join(grant,"grant.json"),JSON.stringify({v:1,key,source,actor:safeId,project:projectId,space:binding.space}),{mode:0o600});
   fs.writeFileSync(join(directory,"AGENTS.md"),identity);
   const store=chatStore(directory);
   store.reset({title:"bench",updatedAt:"",resetId:"bench",agentId:safeId,...log});
@@ -167,7 +168,7 @@ export async function foreground({log,turns,identity="A".repeat(985)},{read=lexi
     o.onSubmitted();
     return {sessionId,toolCallsCount:0,metrics:{}}
    }};
-   const ctx={safeId,directory,identity,projectId,chat,memory,connection,readMemory,installation:()=>({root:home,source,memory,connection}),transport:{kind:"penguin",client}};
+   const ctx={safeId,directory,identity,projectId,chat,memory,connection,readMemory,installation:()=>({root:home,binding,source,memory,connection}),transport:{kind:"penguin",client}};
    const view={audience,prompt:t.prompt??text,...(scene!==undefined?{scene:{offers:[],association:scene}}:{batch:[input]})};
    if(scene && t.associationUntil!==undefined)view.scene.associationUntil=t.associationUntil;
    if(post){

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { T, usage, withRoom } from "./presence-fixture.mjs";
 import { watch } from "./fixture.mjs";
-import { midnight } from "@prism-shadow/ema-actor";
+import { midnight } from "../resident/energy.ts";
 import { item, node } from "../runtime/reading.mjs";
 import { pairedActor } from "../../ema-world-room/runtime/tests/paired-fixture.mjs";
 const continuity = await import("../resident/continuity.mjs");

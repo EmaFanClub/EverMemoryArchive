@@ -7,7 +7,8 @@ import { receivedMessage } from "./services/world-dispatch.js";
 import { addressCue } from "./services/inbox-receipts.js";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { actorBinding, actorDialogue, privateOrigin } from "@prism-shadow/ema-actor";
+import { actorDialogue } from "@prism-shadow/ema-memory/cognition/dialogue.js";
+import { privateOrigin } from "@prism-shadow/ema-world/settings.js";
 import { escapeXml, formatBatchToXml } from "@prism-shadow/ema-cognition/input-xml.js";
 import { formatWorldLocalTimeContext } from "@prism-shadow/ema-cognition/world-turn.js";
 import type { EmaInput } from "@prism-shadow/ema-world/interfaces.js";
@@ -16,7 +17,7 @@ import { noteTurn } from "./services/trajectory-store.js";
 import { recordSessionBudgetSpend } from "./services/budget-ledger.js";
 import { personaExists } from "./services/persona-store.js";
 import { ChatArchiveError, chatStore, enqueueCompanionTurn, type PersonaChatMessage, type PersonaChatSession } from "./services/chat-session.js";
-import { assembleActorTurn, resolveActorContext, type ActorOptions } from "./services/actor-context.js";
+import { assembleBoundTurn, resolveActorContext, type ActorOptions } from "./services/actor-context.js";
 export { assembleActorTurn } from "./services/actor-context.js";
 
 // The original Room's receipt namespace is not shared with other residences.
@@ -140,7 +141,7 @@ export async function sendPersonaChatMessage(
     const { charName, chat, directory, projectId:project } = ctx;
     const nowMs = Date.now();
     const installed = ctx.installation();
-    const actor = installed && assembleActorTurn(directory, project, "message", nowMs, { ...installed, log:chat, audience:route });
+    const actor = installed && assembleBoundTurn(installed.binding, "message", nowMs, { ...installed, log:chat, audience:route });
     // A missing or rejected scene must not fall back to the private text tools.
     const isText = actor && !fromRoom && !options?.viewChannel;
     const textTurn = isText ? await openTextWorld(directory, project, input.id, () => actors?.port(safeId)) : undefined;
@@ -154,7 +155,7 @@ export async function sendPersonaChatMessage(
     });
     const shared = actor && ctx.encounter?.local({
       at: nowMs, input, chat, scene: textTurn?.frame.world, visible: actor.shared,
-      binding: actor.shared?.length ? actorBinding(directory, project, "studio:chat", installed.root) : undefined,
+      binding: actor.shared?.length ? installed.binding : undefined,
     });
     const channel=options?.viewChannel;
     // Only a standalone pairing can present its own camera grant and meter.

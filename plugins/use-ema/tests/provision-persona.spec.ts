@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { Hono } from "hono";
-import { ACTOR_STORE_FILE, ActorStore } from "@prism-shadow/ema-actor";
+import { ACTOR_STORE_FILE, ActorStore } from "@prism-shadow/ema-actor/store.js";
 import { createUseEmaRoutes } from "../src/routes.js";
 import { resolveEmaConfig } from "../src/shared.js";
 import { importPersonaCard } from "../src/services/persona-store.js";

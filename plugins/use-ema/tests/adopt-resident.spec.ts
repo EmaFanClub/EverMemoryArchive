@@ -4,12 +4,13 @@ import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { stringify } from "smol-toml";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { ActorStore, readArchiveCheckpoint } from "@prism-shadow/ema-actor";
-import { routePin } from "../../ema-world-qqbot/src/pin.mjs";
+import { ActorStore } from "@prism-shadow/ema-actor/store.js";
+import { acquireRuntimeLease, readRuntimeCheckpoint } from "@prism-shadow/ema-penguin/runtime-lease.js";
+import { routePin } from "../../ema-world-qqbot/src/pin.ts";
 
 vi.mock("node:os", async original => ({ ...await original<typeof import("node:os")>(), homedir: vi.fn() }));
-vi.mock("@prism-shadow/ema-actor", async original => {
-  const io = await original<typeof import("@prism-shadow/ema-actor")>();
+vi.mock("../../ema-world-room-hd0/resident/io.ts", async original => {
+  const io = await original<typeof import("../../ema-world-room-hd0/resident/io.js")>();
   if (process.getuid) return io;
   // Windows lacks a POSIX owner/mode. Keep the real type, link and size checks.
   return { ...io, owned(path: string, dir = false, max: number | null = 32768) {
@@ -48,7 +49,7 @@ afterEach(() => {
 
 async function fixture(contact = true) {
   const { adopt } = await import("../scripts/adopt-resident.mjs");
-  const { digest } = await import("@prism-shadow/ema-actor");
+  const { digest } = await import("../../ema-world-room-hd0/resident/io.js");
   const { Scene } = await import("../../ema-world-room-hd0/runtime/scene.mjs");
   const { fixtureBook } = await import("../../ema-world-room-hd0/runtime/reading-library.mjs");
   const project = join(root, ".penguin/data/projects/default_project");
@@ -107,7 +108,7 @@ async function fixture(contact = true) {
     }));
   return { run: (mode: string) => adopt(mode, resident, id), source, owner, marker, role, grant,
     snapshot, resume, saved, qq, writer, queue, proof, receipt, chat, scene, library,
-    checkpoint: () => readArchiveCheckpoint(home) };
+    checkpoint: () => readRuntimeCheckpoint(home) };
 }
 
 it.each([true, false])("adopts the existing paused archive without changing contact authority (%s)", async contact => {
@@ -138,6 +139,33 @@ it.each([true, false])("adopts the existing paused archive without changing cont
   expect(await f.run("verify")).toEqual({ ...status, mode:"verify", bound:true });
   write(outside, { ...f.qq, instance, anytime: true });
   await expect(f.run("verify")).rejects.toThrow("contact_changed");
+});
+
+it("keeps one actor clock and the original notebook across a change of residence",()=>{
+  const dir=root, file=join(dir,"writer.sqlite");
+  const home={habitat:{at:"desk"},bookmarks:{novel:{at:32}}};
+  const visit=(name:string|null,run:(writer:ReturnType<typeof acquireRuntimeLease>)=>void)=>{
+    const writer=acquireRuntimeLease(dir,undefined,name);
+    try { run(writer); } finally { writer.close(); }
+  };
+  visit("hd0",w=>w.commit(home,{next:1,memo:"old note"}));
+  sql(file,"CREATE TRIGGER no_world BEFORE UPDATE OF world ON checkpoint BEGIN SELECT RAISE(ABORT,'world touched'); END;");
+  visit(null,w=>{
+    expect(w.read()).toEqual({next:1,pending:false,errors:0});
+    w.commit(undefined,{next:2,pending:true,memory:"rain"});
+  });
+  sql(file,"DROP TRIGGER no_world");
+  visit("garden",w=>{
+    expect(w.world).toBeUndefined();
+    expect(w.read()).toEqual({next:2,pending:true,errors:0,memory:"rain"});
+    w.commit({pot:{water:4}},{next:3,memory:"sun"},{memo:"garden note"});
+  });
+  visit("hd0",w=>{
+    expect(w.world).toEqual(home);
+    expect(w.read()).toMatchObject({next:3,memory:"sun",memo:"old note"});
+    w.commit({...home,habitat:{at:"shelf"}},{next:4},{});
+  });
+  expect(readRuntimeCheckpoint(dir,undefined,"garden")).toMatchObject({next:4,pot:{water:4},memo:"garden note"});
 });
 
 it("never replaces a missing or foreign database checkpoint with the old JSON", async () => {

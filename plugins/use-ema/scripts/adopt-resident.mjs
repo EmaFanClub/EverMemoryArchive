@@ -7,10 +7,12 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { isDeepStrictEqual as equal } from "node:util";
 import { parse } from "smol-toml";
-import {
-  ActorStore, acquireArchiveWriter, readArchiveCheckpoint, actorBinding,
-  installation, restorableClock, digest, owned, read,
-} from "@prism-shadow/ema-actor";
+import { ActorStore } from "@prism-shadow/ema-actor/store.js";
+import { restorableClock } from "@prism-shadow/ema-cognition/attention.js";
+import { acquireRuntimeLease, readRuntimeCheckpoint } from "@prism-shadow/ema-penguin/runtime-lease.js";
+import { actorBinding } from "../src/services/actor-binding.ts";
+import { installation } from "../../ema-world-room-hd0/resident/identity.ts";
+import { digest, owned, read } from "../../ema-world-room-hd0/resident/io.ts";
 import { worldCheckpoint } from "../../ema-world-room-hd0/runtime/checkpoint.mjs";
 import { installedLibrary } from "../../ema-world-room-hd0/runtime/reading-habitat.mjs";
 import { Scene } from "../../ema-world-room-hd0/runtime/scene.mjs";
@@ -109,11 +111,11 @@ export async function adopt(mode, resident, id, option) {
   check(["check", "adopt", "verify"].includes(mode), "mode");
   const p = residentPaths(resident, id);
   if (p.contact) {
-    const { audienceFor } = await import("../../ema-world-qqbot/src/pin.mjs");
+    const { audienceFor } = await import("../../ema-world-qqbot/src/pin.ts");
     check(audienceFor(id, p.cfg, p.contact), "contact");
   }
-  const lease = mode === "adopt" ? acquireArchiveWriter(p.home, p.source) : null;
-  const checkpoint = () => lease ? lease.read() : readArchiveCheckpoint(p.home, p.source);
+  const lease = mode === "adopt" ? acquireRuntimeLease(p.home, p.source) : null;
+  const checkpoint = () => lease ? lease.read() : readRuntimeCheckpoint(p.home, p.source);
   try {
     const saved = checkpoint(), chat = new ActorStore(p.role).read();
     check(saved && restorableClock(saved) && saved.worldState?.v === 1 && saved.habitat && saved.dwelling, "checkpoint");

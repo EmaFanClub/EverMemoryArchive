@@ -2,7 +2,7 @@
 import {lstatSync} from "node:fs";
 import {join} from "node:path";
 import { CONTINUOUS_WINDOW_MS, prepareEpisodes } from "@prism-shadow/ema-memory";
-import { digest, owned } from "@prism-shadow/ema-actor";
+import { digest, owned } from "./io.ts";
 import {live,view} from "../runtime/device.mjs";
 import {NAME,readJournal,recent} from "./journal.mjs";
 

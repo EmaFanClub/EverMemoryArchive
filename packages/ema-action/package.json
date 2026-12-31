@@ -6,9 +6,12 @@
   "sideEffects": false,
   "exports": {
     ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" },
+    "./delivery-store.js": "./dist/delivery-store.js",
     "./notebook.js": "./dist/notebook.js",
+    "./private-quote.js": "./dist/private-quote.js",
     "./public-reactions.js": "./dist/public-reactions.js",
     "./public-speech.js": "./dist/public-speech.js",
+    "./quiet-policy.js": "./dist/quiet-policy.js",
     "./sticker-store.js": "./dist/sticker-store.js"
   },
   "scripts": {
@@ -18,5 +21,8 @@
   },
   "dependencies": {
     "fast-xml-parser": "^5.12.0"
+  },
+  "devDependencies": {
+    "@prism-shadow/ema-core": "workspace:*"
   }
 }

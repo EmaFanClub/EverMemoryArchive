@@ -4,7 +4,7 @@ import path from "node:path";
 import { parse as parseToml, stringify as stringifyToml } from "smol-toml";
 import { requireNonEmptyString } from "@prism-shadow/ema-core/config.js";
 import { parseWorldSettings, type WorldSettings } from "@prism-shadow/ema-world/settings.js";
-import { parseActivitiesConfig, type EmaActivitiesConfig } from "@prism-shadow/ema-actor/activities/config.js";
+import { parseActivitiesConfig, type EmaActivitiesConfig } from "./activities.js";
 import { parseBudgetConfig } from "@prism-shadow/ema-budget/config.js";
 import type { EmaBudgetPolicyConfig } from "@prism-shadow/ema-budget/pricing-policy.js";
 import { parseCognitionConfig, type EmaCognitionConfig } from "@prism-shadow/ema-cognition/profile.js";

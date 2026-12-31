@@ -3,7 +3,8 @@ import path from "node:path";
 import { contextSink, createInbox, responseAccess } from "./inbox-receipts.js";
 import {
   EmaActivityStore, deliveryRoute, evaluateProactiveOutbound,
-} from "@prism-shadow/ema-actor/activities/store.js";
+} from "@prism-shadow/ema-action/delivery-store.js";
+import { getLocalTimeParts } from "@prism-shadow/ema-budget/local-clock.js";
 import { EmaChannelDeferManager } from "@prism-shadow/ema-cognition/channel-defer.js";
 import { EmaMediaScratchpad } from "@prism-shadow/ema-cognition/media-scratchpad.js";
 import { ContextPerception } from "@prism-shadow/ema-cognition/context-perception.js";
@@ -342,7 +343,10 @@ export function createCompanionRuntime(deps: CompanionRuntimeDeps) {
     const delivery = deliveryFor(resolved, world, channelId);
     if (!delivery) return { allow: false, reason: "delivery_store_unavailable" };
     const { store, route, settings } = delivery;
-    const gate = evaluateProactiveOutbound(store, route, settings);
+    const nowMs = Date.now();
+    const gate = evaluateProactiveOutbound(store, route, settings, {
+      nowMs, ...getLocalTimeParts(nowMs, settings.policy.timeZone),
+    });
     if (!gate.allow) {
       return {
         allow: false,

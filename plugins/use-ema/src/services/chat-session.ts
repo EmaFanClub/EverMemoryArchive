@@ -3,10 +3,11 @@ import { DatabaseSync } from "node:sqlite";
 import { setTimeout as delay } from "node:timers/promises";
 import * as fs from "node:fs";
 import * as path from "node:path";
+import type { ActorAudience } from "@prism-shadow/ema-actor";
 import {
-  actorDigest, ActorStore, ActorStoreError as ChatArchiveError, privateOrigin, type ActorAudience,
-  type ActorMessage, type ActorStoreChat,
-} from "@prism-shadow/ema-actor";
+  ActorStore, ActorStoreError as ChatArchiveError, type ActorMessage, type ActorStoreChat,
+} from "@prism-shadow/ema-actor/store.js";
+import { privateOrigin } from "@prism-shadow/ema-world/settings.js";
 import { worldSpeaker } from "@prism-shadow/ema-cognition/speaker.js";
 import type { WorldPost } from "@prism-shadow/ema-action";
 import { assertSafeId, getPersonasDir, toAgentId } from "../shared.js";
@@ -163,7 +164,7 @@ export function readStudioChat(id: string, personasDir: string, previous?: strin
   const store = chatStore(path.join(personasDir, id));
   const headers = { "Cache-Control": "private, no-store", ETag: "" };
   const unchanged = (version: string) => {
-    headers.ETag = 'W/"' + actorDigest(version) + '"';
+    headers.ETag = 'W/"' + crypto.hash("sha256", version) + '"';
     return headers.ETag === previous;
   };
   let chat = store.read(unchanged);
@@ -185,8 +186,8 @@ export function recordWorldPost(store: ReturnType<typeof chatStore>, seed: Omit<
   post: WorldPost & { channel: string; sentAtMs: number }, incoming?: readonly PersonaChatMessage[]) {
   const { world, channel, messageId, text, sentAtMs } = post;
   if (!messageId?.trim() || !text?.trim()) return false;
-  const id = "msg_c_post_" + actorDigest(JSON.stringify([world, channel, messageId]));
-  const legacy = "msg_c_life_" + actorDigest(JSON.stringify([channel, messageId]));
+  const id = "msg_c_post_" + crypto.hash("sha256", JSON.stringify([world, channel, messageId]));
+  const legacy = "msg_c_life_" + crypto.hash("sha256", JSON.stringify([channel, messageId]));
   return store.append(seed, { id, role:"companion", speaker:seed.personaId, world, channel, text,
     at:new Date(sentAtMs).toISOString() }, legacy, incoming);
 }

@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { T, withRoom, usage } from "./presence-fixture.mjs";
 import { watch } from "./fixture.mjs";
-import { CNY, HOLD, price } from "@prism-shadow/ema-actor";
+import { CNY, HOLD, price } from "../resident/energy.ts";
 const { cups } = await import("../runtime/dwelling.mjs");
 
 test("A second sip after typing joins the first open observation without pushing it back or polling", t =>
@@ -296,7 +296,8 @@ test("An unavailable model does not charge or spin on the same batch; a new sip 
 test("A scheduled observation absorbs the whole scene once; a phone adds a destination, not more facts", async () => {
   const run=phone=>withRoom(async r=>{
     const {l}=r;
-    if (phone) l.channel={offers:()=>[{via:"phone",label:"用手机联系"}]};
+    l.channel={audience:()=>undefined,accepts:assert.fail};
+    if (phone) l.channel.offers=()=>[{via:"phone",label:"用手机联系",prepare:assert.fail}];
     await r.tea();
     l.hear("qq",()=>true);
     let label,scene;
@@ -308,7 +309,7 @@ test("A scheduled observation absorbs the whole scene once; a phone adds a desti
     l.next=r.at(5);
     await r.turn(5);
     await r.tick(12);
-    assert.equal(label,phone?"用手机联系（限一条）：":undefined);
+    assert.equal(label,phone?"用手机联系":undefined);
     assert.equal(r.calls[0].heard.qq,1);
     assert.equal(r.calls[0].nearbyChanges[0].count,3);
     assert.equal(r.rows()[0].trigger,"timer");

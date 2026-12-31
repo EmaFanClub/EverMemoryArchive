@@ -12,7 +12,7 @@ import type {SenseRuntime} from "../src/services/sense-runtime.js";
 import {createUseEmaRoutes} from "../src/routes.js";
 import {createPersona} from "../src/module.js";
 import {createCompanionRuntime} from "../src/services/companion-runtime.js";
-import {postOnce,canContact} from "../../ema-world-qqbot/src/delivery.mjs";
+import {postOnce,canContact} from "../../ema-world-qqbot/src/delivery.ts";
 
 // Real HTTP, configuration and ledger. The adapter never leaves this process.
 it("keeps the actor's clock and applies the current QQ policy only to actual deliveries", async ()=>{
@@ -81,16 +81,17 @@ it("keeps the actor's clock and applies the current QQ policy only to actual del
     expect(await attempt()).toEqual({status:"cancelled"});
     expect(acknowledgements).toHaveLength(3);
     quietHours(false);
-    const store=runtime.deliveryStores.get(actor)!;
+    using receipts=new DatabaseSync(join(cfg.personasDir,actor,"activities.sqlite"),{readOnly:true});
+    const rows=receipts.prepare("SELECT channel_id AS channelId,adapter_message_id AS adapterMessageId FROM proactive_deliveries");
     expect(await attempt()).toEqual({status:"uncertain"});
     expect(await attempt()).toEqual({status:"uncertain"});
-    expect(store.listRecentProactiveDeliveries()).toEqual([]);
+    expect(rows.all()).toEqual([]);
     expect(await attempt()).toEqual({status:"sent",id:"fixture-ack"});
     expect(await attempt()).toEqual({status:"cancelled"});
     await send({channelId:channelId+"other",proactive:true,content:"test"});
     expect(results).toEqual(["quiet_policy_blocked:quiet_hours","ok","ok","ok",
       "quiet_policy_blocked:daily_cap_reached:1/1","quiet_policy_blocked:route_mismatch"]);
-    expect(store.listRecentProactiveDeliveries()).toMatchObject([{channelId,adapterMessageId:"fixture-ack"}]);
+    expect(rows.all()).toMatchObject([{channelId,adapterMessageId:"fixture-ack"}]);
     expect(vi.getTimerCount()).toBe(timers);
   } finally { await runtime.dispose();mediaScratchpad.dispose();vi.useRealTimers(); }
   expect(runtime.deliveryStores.size).toBe(0);

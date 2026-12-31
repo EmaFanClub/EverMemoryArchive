@@ -41,8 +41,8 @@ function transport({ chat, projectId: project }: ActorContext) {
   let opened = 0;
   return async (identity: string) => {
     const turn = await runActorSession(chat, { transport: "penguin", project, identity },
-      async active => ({ sessionId: active?.handle ?? "s" + ++opened }));
-    turn.commit(chat, () => {});
+      async ({active}) => ({ sessionId: active?.handle ?? "s" + ++opened }));
+    turn.commit(chat);
     return chat.actorSession!;
   };
 }

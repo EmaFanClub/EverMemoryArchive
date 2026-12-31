@@ -1,7 +1,9 @@
 // Test transport only. This uses the very same Scene as the World child,
 // with the fixture clock, in-process fixture books and no real-time timer.
 import { lingering } from "../resident/reading-awareness.mjs";
-import { digest, Energy, midnight } from "@prism-shadow/ema-actor";
+import { digest } from "../resident/io.ts";
+import { FixtureEnergy } from "./energy.ts";
+import { midnight } from "../resident/energy.ts";
 import { ActorRuntime } from "../resident/service.mjs";
 import { Scene } from "../runtime/scene.mjs";
 import { loadLibrary } from "../runtime/reading.mjs";
@@ -40,7 +42,7 @@ export async function openActor(home,now,opts) {
   }
   const actor=await ActorRuntime.open(home,now,{scope:digest(home),idleUntil:at=>at+600,...opts,openScene,observe});
   actor.respond=opts.observe;
-  try { actor.energy=new Energy(home); } catch (e) { await actor.close(); throw e; }
+  try { actor.energy=new FixtureEnergy(home); } catch (e) { await actor.close(); throw e; }
   const close=actor.close.bind(actor);
   let closing;
   actor.close=()=>closing??=close().finally(()=>actor.energy.close());

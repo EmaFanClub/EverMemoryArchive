@@ -1,8 +1,8 @@
+import { hash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { actorDigest } from "@prism-shadow/ema-actor/cognition/actor-session.js";
 import {
   appendColdArchiveRecord,
   readColdArchiveRecords,
@@ -411,7 +411,7 @@ describe("Scene indexing D_0 & Forgetting-Checked Compression D_1", () => {
     expect(calls[1]).toEqual(calls[0]);
     expect(d0?.agentsMdSynced).toBe(false);
     expect(state.memoryIndex).toHaveLength(1);
-    expect(state.memoryIndex[0].sceneId).toBe("live_" + actorDigest(JSON.stringify(["sess-test-1",1,1])));
+    expect(state.memoryIndex[0].sceneId).toBe("live_" + hash("sha256", JSON.stringify(["sess-test-1",1,1])));
     expect(state.sessionTurnCursors["sess-test-1"]).toBe(1);
     expect(readCognitiveState(statePath)).toMatchObject({...legacy, sessionTurnCursors: {"sess-test-1":1}});
     expect(JSON.parse(fs.readFileSync(statePath, "utf8")).sessionTurnCursors).toEqual({});
@@ -542,7 +542,7 @@ describe("Scene indexing D_0 & Forgetting-Checked Compression D_1", () => {
       });
     }
 
-    const expectedNewSceneId = "live_" + actorDigest(JSON.stringify(["sess-test-2",1,1]));
+    const expectedNewSceneId = "live_" + hash("sha256", JSON.stringify(["sess-test-2",1,1]));
     let compressionAttempt = 0;
     let blindReaderSawRawMarker = false;
     let blindReaderAgentId = "";

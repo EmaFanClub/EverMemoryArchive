@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { T, usage, withRoom } from "./presence-fixture.mjs";
-import { digest } from "@prism-shadow/ema-actor";
+import { digest } from "../resident/io.ts";
 const { archive, project } = await import("../resident/review-store.mjs");
 const { body, readEpisodes } = await import("../resident/continuity.mjs");
 const { finish } = await import("../runtime/dwelling.mjs");

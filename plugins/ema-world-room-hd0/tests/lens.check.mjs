@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-const {eyePacket} = await import("../resident/lens.mjs");
+import { eyePacket } from "../src/private-lens.ts";
 const image = "data:image/jpeg;base64," + Buffer.concat([
   Buffer.from("ffd8ffc00011080240038003","hex"),Buffer.alloc(97560),Buffer.from("ffd9","hex"),
 ]).toString("base64");

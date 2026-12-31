@@ -2,8 +2,9 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { fixture, fixtureHome } from "./fixture.mjs";
-import { readArchiveCheckpoint, read, save } from "@prism-shadow/ema-actor";
+import { fixture, fixtureHome, save } from "./fixture.mjs";
+import { readRuntimeCheckpoint } from "@prism-shadow/ema-penguin/runtime-lease.js";
+import { read } from "../resident/io.ts";
 import { BASE, chapter, fixtureBook, habitat, node } from "../runtime/reading.mjs";
 
 const {can}=await import("../runtime/activity.mjs");
@@ -11,7 +12,7 @@ const now=1797573934;
 const offline=()=>{ throw Error("offline"); };
 const cursor=l=>[l.r.book.edition,l.r.cursor.a,l.r.clock,l.r.end];
 const saved=l=>{
-  const {edition,at,clock,end}=readArchiveCheckpoint(l.home);
+  const {edition,at,clock,end}=readRuntimeCheckpoint(l.home);
   return [edition,at,clock,end];
 };
 function legacy(state,marks) {
@@ -131,7 +132,7 @@ test("missing paper reader marks fall back only to the same edition and an exact
   a.r.clock=.64;
   const expected=cursor(a);
   await a.close();
-  const original=readArchiveCheckpoint(a.home);
+  const original=readRuntimeCheckpoint(a.home);
   assert.ok(!existsSync(join(a.home,"reader")));
   assert.ok(!Object.hasOwn(original.bookmarks,expected[0]));
   delete original.bookmarks;
@@ -146,7 +147,7 @@ test("missing paper reader marks fall back only to the same edition and an exact
     assert.deepEqual(cursor(b),change==="same"?expected:[expected[0],change==="newer"?newer:0,0,false]);
     await b.close();
     assert.deepEqual(read(join(home,"reader","marks.json")),marks);
-    assert.equal(readArchiveCheckpoint(home).habitat.marks[2].at,b.r.cursor.a);
+    assert.equal(readRuntimeCheckpoint(home).habitat.marks[2].at,b.r.cursor.a);
   }
 });
 
@@ -198,7 +199,7 @@ test("a pending restart cancels the old page-end alarm but keeps the later deadl
   await a.perform({action:"read",untilEnd:true},now);
   a.r.clock=a.r.duration-.1;
   await a.close();
-  const original=readArchiveCheckpoint(a.home);
+  const original=readRuntimeCheckpoint(a.home);
   for (const delay of [0,600]) {
     const home=legacy({...original,pending:true,next:now+delay});
     const b=await open({book,home});
@@ -214,7 +215,7 @@ test("a pending restart cancels the old page-end alarm but keeps the later deadl
 test("only an absent legacy pending flag defaults to false",async t=>{
   const open=session(t), a=await open();
   await a.close();
-  const old=readArchiveCheckpoint(a.home);
+  const old=readRuntimeCheckpoint(a.home);
   delete old.pending;
   old.next=now;
   const b=await open({home:legacy(old)});
@@ -232,7 +233,7 @@ test("a missing local edition mark recovers from an exact line, never a changed 
   a.r.clock=.26;
   const expected=cursor(a);
   await a.close();
-  const snapshot=readArchiveCheckpoint(a.home);
+  const snapshot=readRuntimeCheckpoint(a.home);
   delete snapshot.bookmarks;
   await assert.rejects(open({home:legacy(snapshot,{[expected[0]]:{at:expected[1]+1}})}),/invalid bookmark/);
   for (const variant of ["same","newer","wrong","middle"]) {

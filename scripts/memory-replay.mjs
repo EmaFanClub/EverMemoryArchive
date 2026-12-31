@@ -6,8 +6,8 @@ import {mkdtempSync,rmSync} from "node:fs";
 import {join} from "node:path";
 import {fileURLToPath,pathToFileURL} from "node:url";
 import {fork,newborn,observe} from "./twin-lab.mjs";
-import {actorHistory,DEFAULT_ACTOR_CONTEXT_BYTES} from "../packages/ema-actor/dist/cognition/actor-evidence.js";
-import {reviewTrajectory} from "../packages/ema-actor/dist/cognition/trajectory-review.js";
+import {actorHistory,DEFAULT_ACTOR_CONTEXT_BYTES} from "../packages/ema-memory/dist/cognition/dialogue.js";
+import {reviewTrajectory} from "../plugins/ema-world-room/runtime/server/trajectory-review.ts";
 import {worldSpeaker} from "../packages/ema-cognition/dist/speaker.js";
 import {microDream,actorProjection,memoryCue,prepareMicroDream,recollect} from "../packages/ema-memory/dist/index.js";
 const {memoryAblations,runMemoryReplay}=await replayFixture();
@@ -320,9 +320,12 @@ if (process.argv[2]==="--locomo") {
     const revision="670642e2b1d0da048ce1ee7602831b96ee32cc9d";
     const pinned=execFileSync("git",["show",revision+":"+pinnedPath],{cwd:root,encoding:"utf8",env:{...process.env,GIT_NO_LAZY_FETCH:"1"}});
     // Keep the pinned selector, but supply the same authorized iterator as every other arm.
-    const evidence=replace(pinned,"./actor-memory.js","@prism-shadow/ema-actor/cognition/actor-evidence.js");
-    const session=replace(evidence,"./actor-session.js","@prism-shadow/ema-actor/cognition/actor-session.js");
-    const B=replace(session,"clip, dialogue,","clip, actorEvidence,")+
+    const evidence=replace(pinned,'import { clip, dialogue, dialogueRow, evidence, type DialogueItem } from "./actor-memory.js";',
+      'import { actorEvidence, unseen, type DialogueItem } from "@prism-shadow/ema-actor/evidence.js";\n'+
+      'import { clip } from "@prism-shadow/ema-cognition/context-perception.js";\n'+
+      'import { dialogueRow, evidence } from "./dialogue.js";');
+    const B=replace(evidence,'import { unseen, type ActorAudience, type ActorSession } from "./actor-session.js";',
+      'import type { ActorAudience, ActorSession } from "@prism-shadow/ema-actor";')+
       "\nfunction dialogue(chat,actor,now,audience,active,range){return actorEvidence(chat,actor,now,audience).lines(active,range);}";
     const HC=readFileSync(new URL("packages/ema-memory/src/cognition/memory-association.ts",root),"utf8");
     function replace(code,call,off) {

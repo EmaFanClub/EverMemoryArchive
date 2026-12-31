@@ -1,7 +1,7 @@
 import { provisionPersona } from "./services/provision-persona.js";
 import { sendPersonaChatMessage } from "./studio-chat.js";
 export { buildCompanionChatPrompt, assembleActorTurn, sendPersonaChatMessage } from "./studio-chat.js";
-import { privateOrigin } from "@prism-shadow/ema-actor";
+import { privateOrigin } from "@prism-shadow/ema-world/settings.js";
 import type { SightReceipt } from "@prism-shadow/ema-world/scene";
 import {turnReceipt} from "./services/turn-receipts.js";
 import { readStudioModel } from "./routes/studio-model.js";

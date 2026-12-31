@@ -1,5 +1,6 @@
-import { actorDigest, type LiveConversationTurn } from "@prism-shadow/ema-actor/cognition/actor-session.js";
-import { memoryScope, turnId } from "@prism-shadow/ema-actor/cognition/actor-evidence.js";
+import { hash } from "node:crypto";
+import { turnId, type LiveConversationTurn } from "@prism-shadow/ema-actor/evidence.js";
+import { memoryScope } from "./cognition/dialogue.js";
 import type { EpochMemoryIndexItem, SceneMemoryIndexItem } from "./records.js";
 import { readColdArchiveRecords } from "./archive/store.js";
 import { formatMemoryIndexMarkdown, planIndexMigration } from "./memory-index.js";
@@ -15,7 +16,7 @@ export function prepareDreamScene(
   pin?: { world?: string; channelId: string; scope: string }, liveArchive?: string,
 ) {
   const first = turns[0], last = turns[turns.length - 1];
-  let sceneId = "live_" + actorDigest(JSON.stringify([routeSessionId,first.turnIndex,last.turnIndex]));
+  let sceneId = "live_" + hash("sha256", JSON.stringify([routeSessionId,first.turnIndex,last.turnIndex]));
   // A pre-transaction Actor write may have left the turns without an index.
   // Only full Actor turn IDs prove ownership; trace replay IDs used suffixes.
   if (liveArchive !== undefined) {

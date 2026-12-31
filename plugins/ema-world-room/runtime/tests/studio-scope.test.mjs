@@ -5,7 +5,7 @@ import {spawn} from "node:child_process";
 import {mkdirSync,mkdtempSync,readdirSync,rmSync,writeFileSync} from "node:fs";
 import {join} from "node:path";
 import {tmpdir} from "node:os";
-import {ActorStore,ACTOR_STORE_FILE} from "@prism-shadow/ema-actor/actor-store.js";
+import {ActorStore,ACTOR_STORE_FILE} from "@prism-shadow/ema-actor/store.js";
 import {residentIdentity} from "../server/identity.mjs";
 import {studioBridge,dispatchStudio,historyPage} from "../server/studio.mjs";
 import {turnPerception} from "@prism-shadow/ema-world/scene";

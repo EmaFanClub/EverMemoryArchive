@@ -3,7 +3,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { describe, expect, it, onTestFinished } from "vitest";
-import { ActorStore } from "@prism-shadow/ema-actor/actor-store.js";
+import { ActorStore } from "@prism-shadow/ema-actor/store.js";
 import { buildWorldAgentTurnPrompt } from "@prism-shadow/ema-cognition/world-turn.js";
 import { PenguinServerLLMClient } from "@prism-shadow/ema-penguin/llm-client.js";
 import { evaluateBehavioralTurnQuality as quality, evaluateConversationRhythm } from "./quality.js";

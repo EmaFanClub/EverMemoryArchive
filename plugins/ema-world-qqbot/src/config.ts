@@ -1,13 +1,13 @@
 /** QQ's view of the shared TOML snapshot. No gateway, session or database is opened here. */
 import fs from "node:fs";
-import { pinnedGroup, routePin } from "./pin.mjs";
+import { pinnedGroup, routePin } from "./pin.ts";
 import path from "node:path";
 import { MAX_OBSERVER_CONTEXT_MESSAGES } from "@prism-shadow/ema-cognition/input-xml.js";
 import { parseStringRecord, resolveConfigRelativePath } from "@prism-shadow/ema-core/config.js";
 import { readRegularFileBounded } from "@prism-shadow/ema-cognition/safe-file-read.js";
 import { worldDbPath, worldSection, type WorldSettings } from "@prism-shadow/ema-world/settings.js";
-import type { EmaActivitiesConfig } from "@prism-shadow/ema-actor/activities/config.js";
-import type { SharedRoute } from "@prism-shadow/ema-actor";
+import type { EmaActivitiesConfig } from "@prism-shadow/ema-penguin/activities.js";
+import type { SharedRoute } from "@prism-shadow/ema-world/contact.js";
 
 export type QQSettings = WorldSettings & { activities?: EmaActivitiesConfig };
 

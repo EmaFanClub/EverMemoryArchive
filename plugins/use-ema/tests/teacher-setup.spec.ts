@@ -14,7 +14,8 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { beforeEach, afterEach, it, expect, vi } from "vitest";
 import { EmaBudgetLedger } from "@prism-shadow/ema-budget";
-import { actorDigest, readArchiveCheckpoint } from "@prism-shadow/ema-actor";
+import { hash } from "node:crypto";
+import { readRuntimeCheckpoint } from "@prism-shadow/ema-penguin/runtime-lease.js";
 import { PenguinServerLLMClient } from "@prism-shadow/ema-penguin/llm-client.js";
 import { emptyMetrics } from "@prism-shadow/ema-penguin/pricing.js";
 import type { EmaWorld } from "@prism-shadow/ema-world/interfaces.js";
@@ -791,7 +792,7 @@ it("runs the published actor from Teacher without a room, resumes once and respe
       { world: "hd0", costUsd: 0.0007, promptTokens: 200, responseTokens: 30 },
     ]);
     await host.dispose();
-    const saved = readArchiveCheckpoint(home)!;
+    const saved = readRuntimeCheckpoint(home)!;
     expect(saved.habitat).toMatchObject({at:"desk"});
     expect((await call("actor", id)).actor.state).toBe("offline");
     closeAllBudgetLedgers();
@@ -806,7 +807,7 @@ it("runs the published actor from Teacher without a room, resumes once and respe
       { root: host.space(id), snapshot: host.snapshot });
     expect(turn()?.context).toContain("desk");
     expect((await call("actor", id, { pause: true, confirm: true })).actor.state).toBe("paused");
-    expect(readArchiveCheckpoint(home)?.habitat).toEqual(saved.habitat);
+    expect(readRuntimeCheckpoint(home)?.habitat).toEqual(saved.habitat);
     const paused = turn();
     expect(paused?.context).not.toContain('"current":');
     expect(paused?.context).toContain("+move");
@@ -872,7 +873,7 @@ it("a separately granted Teacher resident uses the same first-turn device proof 
     writeFileSync(path, stringify(raw));
     const { contact } = await import("../../ema-world-qqbot/src/contact.js");
     host.local = world => world === "qqbot" ? { contact } : undefined;
-    const { routeFor } = await import("../../ema-world-qqbot/src/delivery.mjs");
+    const { routeFor } = await import("../../ema-world-qqbot/src/delivery.ts");
     const { instance } = JSON.parse(readFileSync(join(dir, "owner.json"),"utf8"));
     const { pin } = routeFor(id, raw, live)!;
     writeFileSync(join(dir, "outside-grant.json"), JSON.stringify({actor:id,instance,pin,anytime:true}), {mode:0o600});
@@ -924,7 +925,7 @@ it("a separately granted Teacher resident uses the same first-turn device proof 
     expect(seen).toEqual(["GET /world/qqbot/status","GET /world/qqbot/status","POST /world/qqbot/actions/message.post"]);
     expect(sent).toEqual([{ channelId: channel, content: message, proactive: true }]);
     await host.setEnabled(id, false);
-    const saved = readArchiveCheckpoint(join(dir, "state"))!;
+    const saved = readRuntimeCheckpoint(join(dir, "state"))!;
     expect(saved.outbound).toBeNull();
     expect(saved).not.toHaveProperty("course");
     expect(JSON.stringify(saved)).not.toContain(message);
@@ -948,13 +949,13 @@ it("honours an existing archive grant without enrolling a new actor under the re
   const prior="prior", fresh="fresh", root=dirname(cfg().configPath);
   for (const id of [prior,fresh]) expect((await call("create",id,{name:id,confirm:true})).ok).toBe(true);
   const old=join(root,"life",prior), home=join(old,"state"), role=join(cfg().personasDir,prior);
-  const key=actorDigest(role), grant=join(old,"spaces",key);
+  const key=hash("sha256", role), grant=join(old,"spaces",key);
   const {instance}=JSON.parse(readFileSync(join(role,".creation.json"),"utf8"));
   mkdirSync(home,{recursive:true,mode:0o700});
   mkdirSync(grant,{recursive:true,mode:0o700});
   writeFileSync(join(old,"owner.json"),JSON.stringify({instance,enabled:false}),{mode:0o600});
   writeFileSync(join(grant,"grant.json"),JSON.stringify({v:1,key,actor:prior,space:"studio:chat",
-    project:caller.projectId,source:actorDigest(home)}),{mode:0o600});
+    project:caller.projectId,source:hash("sha256", home)}),{mode:0o600});
   const host=new ActorHost(dataRoot,cfg(),openScene);
   try {
     host.restore();

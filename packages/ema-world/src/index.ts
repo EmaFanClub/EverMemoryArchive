@@ -8,4 +8,3 @@ export * from "./world-state.js";
 export * from "./world-post.js";
 export * from "./worlds/party.js";
 export type { AccessPartition } from "./access-store.js";
-export type { RouteKey } from "./settings.js";

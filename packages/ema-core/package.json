@@ -6,7 +6,8 @@
   "sideEffects": false,
   "exports": {
     "./cli.js": "./dist/cli.js",
-    "./config.js": "./dist/config.js"
+    "./config.js": "./dist/config.js",
+    "./snapshot.js": "./dist/snapshot.js"
   },
   "scripts": {
     "build": "node -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\" && tsc",

@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { pipe } from "../../ema-world-room-hd0/resident/protocol.mjs";
+import { pipe } from "../../ema-world-room-hd0/resident/io.ts";
 import { openResidentRoom } from "../../ema-world-room-hd0/resident/resident-room.js";
 import { residentIdentity } from "../../ema-world-room/runtime/server/identity.mjs";
 
@@ -20,7 +20,7 @@ vi.mock("node:fs", async load => {
   if (process.platform !== "win32") return fs;
   return { ...fs, realpathSync: (p: string) => p, lstatSync: () => undefined, chmodSync() {} };
 });
-vi.mock("@prism-shadow/ema-actor", async load => {
+vi.mock("../../ema-world-room-hd0/resident/io.ts", async load => {
   const io = await load<Record<string, unknown>>();
   return process.platform === "win32" ? { ...io, owned: (p: string) => p.startsWith("\\\\.\\pipe\\ema-") } : io;
 });

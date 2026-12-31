@@ -1,5 +1,6 @@
 import { basename } from "node:path";
-import { exact, reject, permitted } from "@prism-shadow/ema-actor";
+import { exact, reject } from "./io.ts";
+import { permitted } from "./identity.ts";
 
 // Only the exact private World operations below can reach the writer.
 export const privateOp = op => typeof op==="string" && op.startsWith("world.");

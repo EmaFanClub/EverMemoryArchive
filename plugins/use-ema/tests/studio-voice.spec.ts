@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { ACTOR_STORE_FILE, ActorStore } from "@prism-shadow/ema-actor";
+import { ACTOR_STORE_FILE, ActorStore } from "@prism-shadow/ema-actor/store.js";
 import { MiniMaxTtsSynthesizer, DEFAULT_MINIMAX_TTS_MODEL } from "@prism-shadow/ema-cognition/senses/index.js";
 import type { PersonaChatMessage } from "../src/services/chat-session.js";
 import { voiceDelivery } from "../src/services/delivery.js";

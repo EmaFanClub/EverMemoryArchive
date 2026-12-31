@@ -1,6 +1,6 @@
 import { validatePublicHttpsFeedUrl } from "../public-url.js";
 import { requireStringArray } from "@prism-shadow/ema-core/config.js";
-import type { RouteKey } from "../settings.js";
+import type { RouteKey } from "@prism-shadow/ema-core/config.js";
 
 export interface EmaPersonaInterestConfig {
   /** Combined companion & owner-cultivated interest topics (e.g. ["可爱动物", "深海生物", "AI Agent"]). */

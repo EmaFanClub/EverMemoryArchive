@@ -1,7 +1,10 @@
 import { expect, it, vi } from "vitest";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { startActor, actorBinding, actorDigest, readArchiveCheckpoint } from "@prism-shadow/ema-actor";
+import { hash } from "node:crypto";
+import { readRuntimeCheckpoint } from "@prism-shadow/ema-penguin/runtime-lease.js";
+import { startActor } from "../src/services/actor-host.js";
+import { actorBinding } from "../src/services/actor-binding.js";
 import { hd0, mountedHD0 } from "./hd0.js";
 import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync, unlinkSync } from "node:fs";
 import { ensureEmaGlobalConfig } from "@prism-shadow/ema-penguin/project.js";
@@ -164,16 +167,20 @@ it("inspects without acting, executes directly once, shares the receipt and resp
   try {
     const {actions,globalCfg,runtime}=workshop(home,"offline");
     const personas=globalCfg.personasDir, dir=join(personas,"offline");
-    const state=join(home,"state"), spaces=join(home,"spaces"), key=actorDigest(dir);
+    const state=join(home,"state"), spaces=join(home,"spaces"), key=hash("sha256", dir);
     const space=join(spaces,key), grant=join(space,"grant.json");
     mkdirSync(state,{mode:0o700});
     mkdirSync(space,{mode:0o700,recursive:true});
-    writeFileSync(grant,JSON.stringify({v:1,key,source:actorDigest(state),actor:"offline",
+    writeFileSync(grant,JSON.stringify({v:1,key,source:hash("sha256", state),actor:"offline",
       space:"studio:chat",project:"default_project"}),{mode:0o600});
     const binding=()=>actorBinding(dir,"default_project","studio:chat",spaces);
     let nextAt=0;
-    actor=await startActor(state,binding()!,async()=>{throw Error("unexpected observation")},
-      ()=>!!binding(),status=>{nextAt=status.nextAt;},reason=>{throw Error(reason)},hd0,null,now=>now+600);
+    actor=await startActor(state,{
+      binding:binding()!, active:()=>!!binding(), residence:hd0, idleUntil:now=>now+600,
+      async observe() { throw Error("unexpected observation"); },
+      report(status) { nextAt=status.nextAt; },
+      fail(reason) { throw Error(reason); },
+    });
     const port=()=>binding()?actor:undefined;
     const actors={actions,port,space:()=>spaces,status:()=>({state:"online" as const})};
     const before=nextAt;
@@ -207,7 +214,7 @@ it("inspects without acting, executes directly once, shares the receipt and resp
     expect((await send()).reply.worldReceipt).toBeUndefined();
     expect(prompts[0]).toMatch(/^here: \S+/m);
     expect(prompts[0]).not.toMatch(/^choice: /m);
-    expect(prompts[0]).not.toContain(actorDigest(state));
+    expect(prompts[0]).not.toContain(hash("sha256", state));
     expect(actor.body()).toMatchObject({current:{activity:"resting"}});
     response='<Action intent="brew">不执行。</Action>';
     const silent=await send();
@@ -242,7 +249,7 @@ it("inspects without acting, executes directly once, shares the receipt and resp
     expect(prompts).toHaveLength(4);
     await actor.close();
     actor=undefined;
-    expect(readArchiveCheckpoint(state)).toMatchObject({
+    expect(readRuntimeCheckpoint(state)).toMatchObject({
       dwelling:{current:{id:"brew"}}, worldState:{receipts:[{id:"move.shelf"},{id:"brew"}]}, next:before,
     });
   } finally {

@@ -4,38 +4,21 @@
   "private": true,
   "type": "module",
   "sideEffects": false,
-  "main": "./dist/index.js",
-  "types": "./dist/index.d.ts",
+  "main": "./dist/session.js",
+  "types": "./dist/session.d.ts",
   "exports": {
-    ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" },
-    "./activities/config.js": "./dist/activities/config.js",
-    "./activities/quiet-policy.js": "./dist/activities/quiet-policy.js",
-    "./activities/self-schedule.js": "./dist/activities/self-schedule.js",
-    "./activities/store-backup.js": "./dist/activities/store-backup.js",
-    "./activities/store.js": "./dist/activities/store.js",
-    "./activities/types.js": "./dist/activities/types.js",
-    "./actor-store.js": "./dist/actor-store.js",
-    "./cognition/actor-evidence.js": "./dist/cognition/actor-evidence.js",
-    "./cognition/actor-session.js": "./dist/cognition/actor-session.js",
-    "./cognition/actor-turn.js": "./dist/cognition/actor-turn.js",
-    "./cognition/history-window.js": "./dist/cognition/history-window.js",
-    "./cognition/shared-moments.js": "./dist/cognition/shared-moments.js",
-    "./cognition/trajectory-review.js": "./dist/cognition/trajectory-review.js",
-    "./contact.js": "./dist/contact.js",
-    "./room-event.js": "./dist/room-event.js",
-    "./runtime/actor/identity.mjs": "./dist/runtime/actor/identity.mjs",
-    "./runtime/io.mjs": "./dist/runtime/io.mjs"
+    ".": { "types": "./dist/session.d.ts", "default": "./dist/session.js" },
+    "./evidence.js": "./dist/evidence.js",
+    "./store.js": "./dist/store.js"
   },
   "scripts": {
-    "build": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\" && tsc && node -e \"require('node:fs').cpSync('src/runtime','dist/runtime',{recursive:true})\"",
+    "build": "node -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\" && tsc",
     "typecheck": "tsc --noEmit",
     "test": "vitest run"
   },
   "devDependencies": {
     "@prism-shadow/ema-action": "workspace:*",
-    "@prism-shadow/ema-budget": "workspace:*",
     "@prism-shadow/ema-cognition": "workspace:*",
-    "@prism-shadow/ema-core": "workspace:*",
     "@prism-shadow/ema-world": "workspace:*"
   }
 }

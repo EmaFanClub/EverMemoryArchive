@@ -1,7 +1,7 @@
 // One bounded read per operator request. The caller can select a numeric page
 // boundary or a review, never SQL, a filesystem path, a resident or an action.
 import {readSync} from "node:fs";
-import { installation, stateHome } from "@prism-shadow/ema-actor/runtime/actor/identity.mjs";
+import { installation, stateHome } from "./identity.ts";
 import {page} from "./journal.mjs";
 import {archive} from "./review-store.mjs";
 export * from "./journal.mjs";

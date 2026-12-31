@@ -1,11 +1,1 @@
-{
-  "extends": "../../tsconfig.base.json",
-  "compilerOptions": {
-    "outDir": "./dist",
-    "rootDir": "./src",
-    "sourceMap": false,
-    "declarationMap": false,
-    "types": ["node"]
-  },
-  "include": ["src/**/*"]
-}
+{ "extends": "../tsconfig.private.json" }

@@ -1,8 +1,11 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { ActorStore, actorBinding, actorDigest, type ActorBinding } from "@prism-shadow/ema-actor";
+import { hash } from "node:crypto";
+import type { ActorBinding } from "@prism-shadow/ema-actor";
+import { ActorStore } from "@prism-shadow/ema-actor/store.js";
+import { actorBinding } from "../src/services/actor-binding.js";
 import { readEpisodes } from "../../ema-world-room-hd0/resident/continuity.mjs";
 import { Journal } from "../../ema-world-room-hd0/resident/journal.mjs";
 import { assembleActorTurn, buildCompanionChatPrompt } from "../src/studio-chat.js";
@@ -13,8 +16,8 @@ afterEach(() => rmSync(root, {recursive:true, force:true}));
 
 function setup() {
   root = realpathSync(mkdtempSync(join(tmpdir(), "ema-actor-slice-")));
-  const dir = join(root, actor), key = actorDigest(dir), store = join(root, key);
-  const state = join(root, "state"), source = actorDigest(state);
+  const dir = join(root, actor), key = hash("sha256", dir), store = join(root, key);
+  const state = join(root, "state"), source = hash("sha256", state);
   mkdirSync(dir); mkdirSync(store, {mode:0o700}); mkdirSync(state, {mode:0o700});
   const grant = join(store, "grant.json");
   const put = (file:string, value:unknown) => writeFileSync(file, JSON.stringify(value), {mode:0o600});
@@ -82,6 +85,8 @@ it("fits the same receipts for observations and messages, without rereading betw
 
 it("does not use a snapshot for another actor, space, source or time, or read after revocation", () => {
   const {studio, clock, snapshot, binding, grant} = setup();
+  expect(actorBinding(binding.directory, "another", space, root)).toBeUndefined();
+  expect(actorBinding(binding.directory, project, "qq", root)).toBeUndefined();
   for (const patch of [{persona:"other"}, {space:"group"}, {source:"f".repeat(64)}, {at:now+1}]) {
     const {recorded} = snapshot({...binding,...patch}, patch.at ?? now);
     const other = {recorded, body:undefined};
@@ -90,6 +95,10 @@ it("does not use a snapshot for another actor, space, source or time, or read af
     expect(message.included).toEqual(["dialogue"]);
     expect(message.memoryStats).toBeUndefined();
     expect(clock()!.memoryStats).toBeUndefined();
+  }
+  if (process.getuid) {
+    chmodSync(grant, 0o644);
+    expect(studio()).toBeUndefined();
   }
   unlinkSync(grant);
   snapshot.mockClear();

@@ -2,7 +2,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { parse as parseToml, stringify as stringifyToml } from "smol-toml";
-import { ActorStore, ActorStoreError } from "@prism-shadow/ema-actor";
+import { ActorStore, ActorStoreError } from "@prism-shadow/ema-actor/store.js";
 import type { EmaGlobalConfig } from "@prism-shadow/ema-penguin/project.js";
 import type { BuiltinPersonaEntry } from "../persona-contract.js";
 import {

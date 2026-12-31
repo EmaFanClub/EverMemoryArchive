@@ -6,7 +6,7 @@ import * as d from "./dwelling.mjs";
 import { resolve, can, enact, surroundings, entryAction } from "./activity.mjs";
 import { hd0Personal, hd0SkillObject } from "../src/hd0-actions.ts";
 import * as device from "./device.mjs";
-import { reject } from "@prism-shadow/ema-actor/runtime/io.mjs";
+import { reject } from "../resident/io.ts";
 
 export const create = now => new WorldOwner("hd0",{habitat:h.initial(),dwelling:d.initial(now)});
 const title=s=>Array.from(s.replace(/[<>\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/gu,"")).slice(0,36).join("").trim()||"书";

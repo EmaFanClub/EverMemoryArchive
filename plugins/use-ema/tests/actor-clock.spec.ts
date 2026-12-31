@@ -2,16 +2,18 @@ import { contact } from "../../ema-world-qqbot/src/contact.js";
 const local=(world:string)=>world==="qqbot"?{contact}:undefined;
 import { contextSink, createInbox } from "../src/services/inbox-receipts.js";
 import { contactFor } from "../src/services/shared-turn.js";
+import { sharedRoute } from "@prism-shadow/ema-world/contact.js";
 import { openTextWorld } from "../src/services/text-world.js";
 import { mkdirSync, mkdtempSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import {
-  actorDigest, readArchiveCheckpoint, sharedRoute, startActor, type ActorBinding, type ActorPort,
-} from "@prism-shadow/ema-actor";
+import { hash } from "node:crypto";
+import type { ActorBinding } from "@prism-shadow/ema-actor";
+import { readRuntimeCheckpoint } from "@prism-shadow/ema-penguin/runtime-lease.js";
+import { startActor, type ActorPort } from "../src/services/actor-host.js";
 import { actorFrame } from "@prism-shadow/ema-memory";
-import { ContextPerception } from "@prism-shadow/ema-cognition/context-perception.js";
+import { actorCurrent, ContextPerception } from "@prism-shadow/ema-cognition/context-perception.js";
 import { HD0World } from "../../ema-world-room-hd0/runtime/world.mjs";
 import { hd0, openScene, readEpisodes } from "./hd0.js";
 
@@ -22,7 +24,7 @@ let port: ActorPort, status: {attention:string; nextAt:number};
 function frame(port?: ActorPort) {
   const at = Date.now();
   return actorFrame(binding, at, undefined, undefined, undefined, {
-    recorded: readEpisodes(home, binding, at), body: port?.body(),
+    recorded: readEpisodes(home, binding, at), current: actorCurrent(binding, at, port?.body()),
   });
 }
 const decision = vi.fn(async (v:any) => {
@@ -33,8 +35,10 @@ const decision = vi.fn(async (v:any) => {
   return {speech:""};
 });
 async function boot(decide: (view:any)=>Promise<object> = decision, seconds=600) {
-  const actor = await startActor(home, binding, decide, () => true, update => {status=update;},
-    reason => { throw Error(reason); }, hd0,null,now=>now+seconds);
+  const actor = await startActor(home, {
+    binding, observe: decide, active: () => true, report: update => {status=update;},
+    fail(reason) { throw Error(reason); }, residence: hd0, idleUntil: now => now + seconds,
+  });
   port=actor;
   stop=actor.close;
   return actor;
@@ -43,8 +47,8 @@ beforeEach(() => {
   vi.useFakeTimers({ now: now * 1000 });
   decision.mockClear();
   home = mkdtempSync(join(tmpdir(), "actor-clock-"));
-  binding = { privateDir: home, directory: home, source: actorDigest(home), persona: "iris",
-    key: actorDigest(home), space: "studio:chat", project: "default_project" };
+  binding = { privateDir: home, directory: home, source: hash("sha256", home), persona: "iris",
+    key: hash("sha256", home), space: "studio:chat", project: "default_project" };
 });
 afterEach(async () => {
   await stop?.();
@@ -95,7 +99,7 @@ it("resuming a finished lease yields one receipt and no extra decision before th
   await boot();
   await vi.advanceTimersByTimeAsync(47000);
   await stop!();
-  expect(readArchiveCheckpoint(home)).toMatchObject({dwelling:{cups:[0,150]}});
+  expect(readRuntimeCheckpoint(home)).toMatchObject({dwelling:{cups:[0,150]}});
   const resumed = await boot();
   await vi.advanceTimersByTimeAsync(11000);
   const current = frame(resumed);
@@ -106,7 +110,7 @@ it("resuming a finished lease yields one receipt and no extra decision before th
   await vi.advanceTimersByTimeAsync(2000);
   expect(decision).toHaveBeenCalledTimes(2);
   await stop!();
-  expect(readArchiveCheckpoint(home)).toMatchObject({dwelling:{current:null}});
+  expect(readRuntimeCheckpoint(home)).toMatchObject({dwelling:{current:null}});
 });
 
 it("does not reuse a receipt id from a previously managed writer or reset a missing checkpoint", async () => {
@@ -151,18 +155,18 @@ it("rejects a late answer even after a new owner takes over; an interrupted turn
   await expect(boot()).rejects.toThrow("busy");
   pending.resolve({speech:""});
   await closing;
-  expect(readArchiveCheckpoint(home)?.pending).toBe(true);
+  expect(readRuntimeCheckpoint(home)?.pending).toBe(true);
   await boot();
   await vi.advanceTimersByTimeAsync(299000);
   expect(decision).not.toHaveBeenCalled();
   await stop!();
   expect(frame().recorded).toBeUndefined();
-  expect(readArchiveCheckpoint(home)).toMatchObject({dwelling:{current:null},next:now+305});
+  expect(readRuntimeCheckpoint(home)).toMatchObject({dwelling:{current:null},next:now+305});
 });
 
 it("holds a due quiet turn behind an inbound message and consumes only live cues", async () => {
   const calls:any[]=[];
-  const directory=join(home,"iris"), spaces=join(home,"spaces"), key=actorDigest(directory);
+  const directory=join(home,"iris"), spaces=join(home,"spaces"), key=hash("sha256", directory);
   const privateDir=join(spaces,key);
   mkdirSync(directory);
   mkdirSync(privateDir,{recursive:true,mode:0o700});
@@ -210,7 +214,7 @@ it("holds a due quiet turn behind an inbound message and consumes only live cues
   expect(calls).toHaveLength(2);
   expect(calls[1].facts.heard).toBeUndefined();
   await stop!();
-  expect(JSON.stringify(readArchiveCheckpoint(home))).not.toContain("heard");
+  expect(JSON.stringify(readRuntimeCheckpoint(home))).not.toContain("heard");
 });
 
 it.each([false,true])("a text turn acts once in the same HD0 archive without a visit (lost ACK: %s)", async lost => {
@@ -237,7 +241,7 @@ it.each([false,true])("a text turn acts once in the same HD0 archive without a v
   expect(decision).not.toHaveBeenCalled();
   await vi.advanceTimersByTimeAsync(1002);
   await stop!();
-  expect(readArchiveCheckpoint(home)).toMatchObject({dwelling:{cups:[0,150]}});
+  expect(readRuntimeCheckpoint(home)).toMatchObject({dwelling:{cups:[0,150]}});
   expect(decision).toHaveBeenCalledTimes(1);
 });
 
@@ -270,7 +274,7 @@ it.each([
   expect(port.body()).toMatchObject({current:{activity:"brew"}});
   await vi.advanceTimersByTimeAsync(48000);
   await stop!();
-  expect(readArchiveCheckpoint(home)).toMatchObject({outcome:"brew",errors:0,dwelling:{cups:[0,150]}});
+  expect(readRuntimeCheckpoint(home)).toMatchObject({outcome:"brew",errors:0,dwelling:{cups:[0,150]}});
   expect(frame().recorded?.events.map(e => e.action)).toEqual(lost ? ["brew"] : ["move", "brew"]);
   expect(decide).toHaveBeenCalledOnce();
   expect(stages).toEqual(["started"]);

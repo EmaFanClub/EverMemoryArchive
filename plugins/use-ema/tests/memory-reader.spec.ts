@@ -1,6 +1,6 @@
 import { setImmediate } from "node:timers/promises";
 import { afterEach, expect, it, vi } from "vitest";
-import { actorEvidence } from "@prism-shadow/ema-actor";
+import { actorEvidence } from "@prism-shadow/ema-actor/evidence.js";
 import { actorProjection } from "@prism-shadow/ema-memory";
 import type { EmaGlobalConfig } from "@prism-shadow/ema-penguin/project.js";
 import { localReader, memoryReader, MemoryReaders } from "../src/services/memory-reader.js";

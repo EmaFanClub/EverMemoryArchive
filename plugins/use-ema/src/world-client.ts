@@ -3,7 +3,7 @@ import type { IncomingMessage } from "node:http";
 import type { Socket } from "node:net";
 import { SimpleEmaRouter } from "@prism-shadow/ema-world/router.js";
 import type { ContextHandle, EmaInput, ResponseAction } from "@prism-shadow/ema-world/interfaces.js";
-import { roomEvent, type RoomSession } from "@prism-shadow/ema-actor";
+import type { RoomSession } from "@prism-shadow/ema-world/scene";
 import type { CompanionRuntime } from "./services/companion-runtime.js";
 import { ownChild, type BoundRoom } from "./children.js";
 import { worldFetch } from "./world-http.js";
@@ -231,7 +231,7 @@ export class WorldProcess {
         },
         event(client: string, frame: object) {
           if (page?.client !== client) return false;
-          roomEvent(page.session, frame, () => disconnect(client));
+          void page.session.onEvent(frame);
           return page?.client === client;
         },
         leave,

@@ -3,7 +3,10 @@ import { homedir, tmpdir } from "node:os";
 import { DatabaseSync } from "node:sqlite";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { actorBinding, actorDigest, readArchiveCheckpoint, runActorSession } from "@prism-shadow/ema-actor";
+import { hash } from "node:crypto";
+import { runActorSession } from "@prism-shadow/ema-actor";
+import { readRuntimeCheckpoint } from "@prism-shadow/ema-penguin/runtime-lease.js";
+import { actorBinding } from "../src/services/actor-binding.js";
 import { ensureEmaGlobalConfig } from "@prism-shadow/ema-penguin/project.js";
 import { resolveActorContext } from "../src/services/actor-context.js";
 import { ActorHost } from "../src/services/actor-host.js";
@@ -34,11 +37,11 @@ afterEach(async () => {
 
 async function fixture({ managed = true } = {}) {
   const cfg = ensureEmaGlobalConfig({ dataRoot: root });
-  const role = join(cfg.personasDir, id), key = actorDigest(role), instance = crypto.randomUUID();
+  const role = join(cfg.personasDir, id), key = hash("sha256", role), instance = crypto.randomUUID();
   const dir = join(dirname(cfg.configPath), "actors", id), owner = join(dir, "owner.json");
   const local = join(root, ".local", "share"), home = join(local, resident, "state");
   const spaces = join(local, "ema", "actor-spaces"), grant = join(spaces, key, "grant.json");
-  const source = actorDigest(home);
+  const source = hash("sha256", home);
   for (const path of [role, home, dirname(grant), dir]) mkdirSync(path, { recursive: true, mode: 0o700 });
   write(join(role, ".creation.json"), { registered: true, instance, syncResult: { personaId: id } });
   write(grant, { v: 1, actor: id, key, project: "default_project", space: "studio:chat", source });
@@ -95,7 +98,7 @@ it("only an explicit Studio start enrols a published profile, and retry uses the
 
 it("keeps a migrated actor online without opening or replacing its unmounted home", async () => {
   const { home, open, role } = await fixture();
-  const prior = readArchiveCheckpoint(home);
+  const prior = readRuntimeCheckpoint(home);
   host.residence = undefined;
   expect(await host.setEnabled(id, true)).toMatchObject({ state:"online", canVisit:false });
   expect(host.port(id)?.input).toBeTypeOf("function");
@@ -104,7 +107,7 @@ it("keeps a migrated actor online without opening or replacing its unmounted hom
   expect(openRoom).not.toHaveBeenCalled();
   await host.setEnabled(id, false);
   expect(prior?.dwelling).toBeDefined();
-  expect(readArchiveCheckpoint(home)?.dwelling).toEqual(prior?.dwelling);
+  expect(readRuntimeCheckpoint(home)?.dwelling).toEqual(prior?.dwelling);
   withHD0(host);
   host.localViewer = "hd0";
   expect(await host.setEnabled(id, true)).toMatchObject({ state:"online", canVisit:true });
@@ -182,16 +185,16 @@ it("drains Room on pause and retires the handle only when the resident loses its
     { createSession: vi.fn(), run: vi.fn(), sessionResult: vi.fn() });
   const open = () => runActorSession(ctx.chat, {
     transport: "host", project: ctx.projectId, identity: ctx.identity, grant: ctx.installation()?.source,
-  }, async active => ({ sessionId: active?.handle ?? crypto.randomUUID() }));
+  }, async ({active}) => ({ sessionId: active?.handle ?? crypto.randomUUID() }));
   const first = await open();
-  first.commit(ctx.chat, () => {});
+  first.commit(ctx.chat);
   expect((await host.setEnabled(id, false)).state).toBe("paused");
   expect(close).toHaveBeenCalledBefore(closeScene);
   expect(host.port(id)).toBeUndefined();
   expect(await turn?.room("inspect", {}, () => {})).toMatchObject({ stage: "rejected", reason: "permission" });
   expect(snapshot()?.recorded?.events).toEqual(committed);
-  expect(readArchiveCheckpoint(home)?.source).toBe(source);
-  write(join(home, "resume.json"), {source:actorDigest("retired")});
+  expect(readRuntimeCheckpoint(home)?.source).toBe(source);
+  write(join(home, "resume.json"), {source:hash("sha256", "retired")});
   expect(snapshot()?.body).toBeUndefined();
   expect(snapshot()?.recorded?.events).toEqual(committed);
   expect(JSON.parse(readFileSync(owner, "utf8"))).toEqual({ instance, resident, enabled: false, version:expect.any(String) });
@@ -211,11 +214,11 @@ it("will not adopt an unbound, missing or replaced archive", async () => {
   expect(existsSync(join(root, ".local", "share", "ema-absent-life"))).toBe(false);
   write(owner, { instance, resident, enabled: true });
   const original = JSON.parse(readFileSync(grant, "utf8"));
-  write(grant, { ...original, source: actorDigest("another") });
+  write(grant, { ...original, source: hash("sha256", "another") });
   expect(host.space(id)).toBeUndefined();
   write(grant, original);
   const resume = join(home, "resume.json");
-  write(resume, { source: actorDigest("foreign") });
+  write(resume, { source: hash("sha256", "foreign") });
   expect(await host.setEnabled(id, true)).toEqual({ state: "offline", reason: "invalid_binding" });
   rmSync(resume);
   expect(await host.setEnabled(id, true)).toEqual({ state: "offline", reason: "invalid_binding" });

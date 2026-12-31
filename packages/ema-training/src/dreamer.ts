@@ -21,7 +21,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { loadEmaGlobalConfig } from "@prism-shadow/ema-penguin/project.js";
-import type { LiveConversationTurn } from "@prism-shadow/ema-actor/cognition/actor-session.js";
+import type { LiveConversationTurn } from "@prism-shadow/ema-actor/evidence.js";
 import type { MemoryItem } from "@prism-shadow/ema-memory/records.js";
 import type { LlmCallMetrics, LlmCallOptions } from "@prism-shadow/ema-penguin/sse-stream.js";
 import { type SceneWindow, saveCognitiveStateIfUnchanged, type CompanionCognitiveState } from "@prism-shadow/ema-persona/state.js";

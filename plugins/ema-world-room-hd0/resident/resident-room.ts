@@ -1,8 +1,12 @@
+import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { chmodSync, lstatSync, realpathSync, unlinkSync } from "node:fs";
 import { createServer, type Socket } from "node:net";
-import { owned, type RoomPort } from "@prism-shadow/ema-actor";
-import { line, pipe, projectionFrame, serveEncounter } from "./protocol.mjs";
+import type { RoomPort, RoomSession } from "@prism-shadow/ema-world/scene";
+import { owned, pipe } from "./io.ts";
+import {
+  encounterGreeting, frames, FRAME_BYTES, projectionFrame, readFrame, replaced, roomFrame,
+} from "../src/room-wire.ts";
 
 // Only after startActor has taken the original home's writer lease. The socket
 // carries the paired Room's packets, never the old private World control plane.
@@ -28,9 +32,9 @@ export async function openResidentRoom(home: string, port: RoomPort): Promise<()
 
   // Only the installed relay chooses a mode. No event can change it.
   async function serve(socket: Socket) {
-    const mode = (await line(socket, "encounter\n".length, 2000)).toString();
+    const mode = await readMode(socket);
     if (closing || socket.destroyed || socket.readableEnded) return;
-    if (mode === "encounter") return serveEncounter(socket, peer => port.open(peer));
+    if (mode === "encounter") return serveEncounter(socket, port);
     if ((mode !== "watch" && mode !== "monitor") || viewers >= 2) return void socket.destroy();
 
     const monitor = mode === "monitor";
@@ -57,4 +61,59 @@ export async function openResidentRoom(home: string, port: RoomPort): Promise<()
   try { chmodSync(path, 0o600); }
   catch (err) { await close(); throw err; }
   return close;
+}
+
+// The mode must be a single line. An event queued with it is not admitted.
+function readMode(socket: Socket) {
+  return new Promise<string>((resolve, reject) => {
+    let data = Buffer.alloc(0);
+    const failed = () => finish();
+    const timer = setTimeout(failed, 2000);
+    function finish(mode?: string) {
+      clearTimeout(timer);
+      socket.off("data", ondata).off("error", failed).off("end", failed).off("close", failed);
+      if (mode === undefined) reject(Error("bad line"));
+      else resolve(mode);
+    }
+    function ondata(chunk: Buffer) {
+      if (data.length + chunk.length > "encounter\n".length) return failed();
+      data = Buffer.concat([data, chunk]);
+      const end = data.indexOf(10);
+      if (end !== -1) finish(end === data.length - 1 ? data.toString("utf8", 0, end) : undefined);
+    }
+    socket.on("data", ondata).once("error", failed).once("end", failed).once("close", failed);
+  });
+}
+
+// Each admitted socket owns exactly one peer. No address field or reply lookup.
+async function serveEncounter(socket: Socket, port: RoomPort) {
+  let session: RoomSession | undefined, closed = false;
+  function close(reason?: string) {
+    if (closed) return;
+    closed = true;
+    // A normal socket already ends its writer on incoming EOF.
+    if (socket.destroyed || socket.writableEnded) return;
+    const done = () => socket.destroy();
+    if (reason === "replaced") socket.end(replaced + "\n", done);
+    else socket.end(done);
+  }
+  function send(value: object) {
+    if (closed || socket.destroyed || socket.writableEnded) return false;
+    try {
+      if (socket.write(roomFrame(value))) return true;
+    } catch { /* A bad frame is not a successful delivery. */ }
+    socket.destroy();
+    return false;
+  }
+  try {
+    session = port.open({ client: randomUUID(), send, close });
+    socket.write(encounterGreeting + "\n");
+    await frames(socket.iterator({ destroyOnReturn: false }), FRAME_BYTES, text => {
+      if (!closed && !socket.destroyed) void session?.onEvent(readFrame(text));
+    });
+  } catch { socket.destroy(); }
+  finally {
+    close();
+    session?.close();
+  }
 }

@@ -1,7 +1,7 @@
 import { fork } from "node:child_process";
 import { once } from "node:events";
 import { createServer } from "node:net";
-import type { RoomPort } from "@prism-shadow/ema-actor";
+import type { RoomPort } from "@prism-shadow/ema-world/scene";
 import type { WorldProcess } from "./world-client.js";
 import type { RoomLaunch } from "./world-contract.js";
 import type { Hono } from "hono";

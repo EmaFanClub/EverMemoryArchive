@@ -1,18 +1,22 @@
 import { it, expect, afterEach } from "vitest";
-import { openSync,closeSync,mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync, chmodSync, existsSync } from "node:fs";
-import { ActorStore, historyWindow, type ActorMessage } from "@prism-shadow/ema-actor/actor-store.js";
+import { hash } from "node:crypto";
+import { openSync,closeSync,mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync, existsSync } from "node:fs";
+import { ActorStore, ActorStoreError, historyWindow, type ActorMessage } from "@prism-shadow/ema-actor/store.js";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { actorBinding, echoesPrivate, type ActorEvent } from "@prism-shadow/ema-actor/cognition/actor-turn.js";
-import { actorFrame, actorProjection } from "../src/cognition/projection.js";
+import { echoesPrivate } from "@prism-shadow/ema-action/private-quote.js";
+import { actorCurrent, type ActorEvent, type Episode } from "@prism-shadow/ema-cognition/context-perception.js";
+import { privateOrigin } from "@prism-shadow/ema-world/settings.js";
+import { actorFrame, actorProjection, type ActorFrame } from "../src/cognition/projection.js";
 import { recallMemory, sceneWindow } from "../src/cognition/recall.js";
 import { prepareEpisodes } from "../src/cognition/continuous-memory.js";
-import { DEFAULT_ACTOR_CONTEXT_BYTES, actorDialogue, actorEvidence, actorHistory, committedActorTurns, dialogueRow, evidence, memoryScope, privateOrigin } from "@prism-shadow/ema-actor/cognition/actor-evidence.js";
+import { actorEvidence, committedActorTurns, scanDialogue, type DialogueItem } from "@prism-shadow/ema-actor/evidence.js";
+import { DEFAULT_ACTOR_CONTEXT_BYTES, actorDialogue, actorHistory, dialogueRow, evidence, memoryScope, sizeOf, suffix } from "../src/cognition/dialogue.js";
 import { memoryCue, microDream, prepareMicroDream, recollect } from "../src/cognition/memory-association.js";
-import { actorDigest, runActorSession, type ActorSession } from "@prism-shadow/ema-actor/cognition/actor-session.js";
+import { runActorSession, type ActorSession } from "@prism-shadow/ema-actor";
 
 const now = 1790000000000, at = new Date(now).toISOString(), space = "studio:chat";
-const actor = "sample", project = "p", source = actorDigest("mock");
+const actor = "sample", project = "p", source = hash("sha256", "mock");
 const visitor = {role:"user", world:"studio", channel:space, speaker:"player", senderId:"player", at, text:"琴谱呢"};
 const self = {role:"companion", speaker:actor, at, text:"留了书签", os:"excluded", action:"excluded"};
 const chat = {personaId:actor, messages:[visitor,self]};
@@ -20,19 +24,22 @@ const homes:string[] = [];
 afterEach(()=>{ for(const h of homes.splice(0))rmSync(h,{recursive:true,force:true}); });
 function fixture(legacy=true){
   const root=mkdtempSync(join(tmpdir(),"ema-fixture-")); homes.push(root);
-  const dir=join(root,actor), key=actorDigest(dir), p=join(root,key);
-  mkdirSync(dir);mkdirSync(p,{mode:0o700});
+  const dir=join(root,actor);
+  mkdirSync(dir);
   const save=(path:string,content:unknown)=>writeFileSync(path,JSON.stringify(content),{mode:0o600});
-  save(join(p,"grant.json"),{v:1,actor,key,space,source,project});
   if (legacy) save(join(dir,"chat-session.json"),chat);
   save(join(dir,"cognitive-state.json"),{memoryIndex:[
     {scope:space,sceneId:"s",summary:"午后"},
     {sceneId:"mixed",summary:"excluded"},{scope:"qq",sceneId:"q",summary:"excluded"}]});
   const body={v:1,actor,space,source,at:now,current:{place:"sofa",activity:"reading",page:3,lines:"excluded"},
     wish:"excluded", events:["activity","reflection","displayed","pending"].map(kind=>({kind,at:now,text:kind==="pending"?"excluded":"句子"+kind}))};
-  const bind=()=>actorBinding(dir,project,space,root)!;
-  const read=(time=now,input:unknown=body)=>actorFrame(bind(),time,undefined,undefined,undefined,{body:input});
-  return {root,dir,p,bind,body,read};
+  const bind=()=>({directory:dir,persona:actor,space,source});
+  const read=(time=now,input:unknown=body,grant=bind(),recorded?:ActorFrame["recorded"])=>{
+    const experience:Episode[]=[];
+    const current=actorCurrent(grant,time,input,experience);
+    return actorFrame(grant,time,new ActorStore(dir).read(),undefined,undefined,{current,experience,recorded});
+  };
+  return {dir,bind,body,read};
 }
 function lampReceipt(){
   const scope={actor,space,source};
@@ -60,12 +67,12 @@ it("pairs each supplied category list with its own full or recent prompt",()=>{
   const {bind,body,read}=fixture(),recorded=lampReceipt();
   const binding=bind();
   const observe=(time=now,grant=binding)=>
-    actorProjection(actorFrame(grant,time,undefined,undefined,undefined,{body,recorded}),"clock");
+    actorProjection(read(time,body,grant,recorded),"clock");
   const recent=actorProjection(read(),"clock");
   const full=observe();
   expect(full.context).toContain("lamp_dim");
   expect(observe(now+1).context).not.toContain("lamp_dim");
-  expect(observe(now,{...binding,source:actorDigest("other")}).context).not.toContain("lamp_dim");
+  expect(observe(now,{...binding,source:hash("sha256", "other")}).context).not.toContain("lamp_dim");
   expect(full.included).toEqual([...recent.included,"continuous"]);
   expect(full.recentContext).toBe(recent.context);
   expect(full.recentIncluded).toEqual(recent.included);
@@ -127,10 +134,8 @@ it("recalls explicit facts and closed epochs without importing a mixed summary o
   expect(memory).toContain("约好还伞");
   expect(memory).not.toMatch(/excluded|rolled/);
 });
-it("rejects other grants, stale state and other projections",()=>{
-  const {root,dir,p,bind,body,read}=fixture();
-  expect(actorBinding(dir,"another",space,root)).toBeUndefined();
-  expect(actorBinding(dir,project,"qq",root)).toBeUndefined();
+it("rejects stale state and other projections",()=>{
+  const {body,read}=fixture();
   const stale=read(now+121000);
   expect(stale.current).toBeUndefined();
   expect(stale.experience).toHaveLength(3);
@@ -138,7 +143,6 @@ it("rejects other grants, stale state and other projections",()=>{
   for(const swap of [{actor:"other"},{space:"group"},{source:"wrong"},{at:now+60000}]){
     expect(read(now,{...body,...swap}).experience).toHaveLength(0);
   }
-  if(process.getuid){chmodSync(join(p,"grant.json"),0o644);expect(bind()).toBeUndefined();}
 });
 it("bounds a fact-heavy scene without discarding its summary or editing the archive",()=>{
   const {dir,bind}=fixture();
@@ -323,7 +327,7 @@ it("does not resend a known position when switching rooms moves the directory ed
   const messages=Array.from({length:380},(_,i)=>line(i,"编号"+i+"x".repeat(120),"A",now-8*86400000));
   const log={personaId:actor,agentId:actor,messages,actorSession:undefined as ActorSession|undefined};
   const start=await runActorSession(log,target,async()=>({sessionId:"live"}));
-  start.commit(log,()=>{});
+  start.commit(log);
   const id=log.actorSession!.id, sent:boolean[]=[];
   for(const k of ["A","B","A"]){
     const here=room(k), index=k==="A"?65:67;
@@ -332,15 +336,17 @@ it("does not resend a known position when switching rooms moves the directory ed
     const {visible}=actorProjection(frame,"message",limit);
     const plan=await microDream(log,actor,now,here,"下一句",async()=>JSON.stringify([index]),visible);
     expect(plan?.picks.map(p=>p.index)).toEqual([index]);
-    const turn=await runActorSession(log,target,async active=>{
-      expect(active).toMatchObject({id,handle:"live"});
+    const turn=await runActorSession(log,target,async session=>{
       const hand=recollect(log,actor,now,here,[index],visible);
-      const delta={...frame,dialogue:actorHistory(log,actor,now,here,active,limit)};
-      const view=actorProjection(delta,"message",limit,hand,active);
+      const view=session.render("live",active=>{
+        expect(active).toMatchObject({id,handle:"live"});
+        const delta={...frame,dialogue:actorHistory(log,actor,now,here,active,limit)};
+        return actorProjection(delta,"message",limit,hand,active);
+      });
       sent.push(view.included.includes("recalled"));
-      return {sessionId:"live",recalled:view.recalled};
+      return {sessionId:"live"};
     });
-    turn.commit(log,()=>{},undefined,turn.result.recalled);
+    turn.commit(log);
   }
   expect(sent).toEqual([true,true,false]);
 });
@@ -754,7 +760,7 @@ it("restores one ordered history without counting pairs or lines, or replaying a
   expect(history.filter(item=>!item.world)).toHaveLength(10);
   expect(actorHistory(log,"other",now)).toEqual([]);
   writeFileSync(join(dir,"chat-session.json"),JSON.stringify(log));
-  expect(actorFrame(bind(),now).dialogue).toEqual(history);
+  expect(actorFrame(bind(),now,new ActorStore(dir).read()).dialogue).toEqual(history);
   messages.push(messages[0],messages[1],{...messages[0],actorTurn:31,text:"orphan"});
   expect(actorHistory(log,actor,now)).toEqual(history);
 });
@@ -767,7 +773,7 @@ it("checks the actual start of a World batch, including a replay directly after 
   expect(history.map(p=>p.visitor||p.self)).toEqual(["问","答","另问"]);
   expect(history.every(p=>p.elsewhere)).toBe(true);
   writeFileSync(join(dir,"chat-session.json"),JSON.stringify(log));
-  expect(actorFrame(bind(),now,undefined,here).dialogue).toEqual(history);
+  expect(actorFrame(bind(),now,new ActorStore(dir).read(),here).dialogue).toEqual(history);
   const group=[ask,{...ask,senderId:"other"},reply,{...reply,text:"补充"}];
   expect(actorHistory({personaId:actor,messages:[...group,...group]},actor,now).map(p=>p.visitor||p.self))
     .toEqual(["问","问","答","补充"]);
@@ -825,18 +831,22 @@ it("keeps the same scoped window after a large legacy snapshot and rejects torn 
   writeFileSync(file,raw);
   writeFileSync(join(dir,"cognitive-state.json"),JSON.stringify({memoryIndex:[
     ...filler,{scope:space,sceneId:"recent",summary:"fixture"},{scope:"other",sceneId:"x",summary:"excluded"}]}));
-  const frame=actorFrame(bind(),now,undefined,here);
+  const store=new ActorStore(dir);
+  const tail=suffix<DialogueItem>(DEFAULT_ACTOR_CONTEXT_BYTES,(item,next)=>sizeOf(dialogueRow(item,next)));
+  const scan=()=>scanDialogue(store,actor,now,here,tail.add);
+  expect(scan()).toBe(true);
+  const frame=actorFrame(bind(),now,{personaId:actor,messages},here);
   expect(frame.dialogue.at(-1)?.self).toBe("");
-  expect(frame.dialogue).toEqual(actorHistory({personaId:actor,messages},actor,now,here));
+  expect(frame.dialogue).toEqual(tail.items);
   expect(frame.dialogue.at(-3)?.self).toBe(posts.at(-1)?.text);
   expect(Buffer.byteLength(evidence(frame.dialogue.map((d,i,rows)=>dialogueRow(d,rows[i-1]))))).toBeLessThanOrEqual(DEFAULT_ACTOR_CONTEXT_BYTES);
   expect(Buffer.byteLength(actorProjection(frame,"message").context)).toBeLessThanOrEqual(DEFAULT_ACTOR_CONTEXT_BYTES);
   expect(frame.scenes).toEqual([{scene:"recent",summary:"fixture"}]);
   writeFileSync(join(dir,"cognitive-state.json"),"{}");
   writeFileSync(file,raw.slice(0,-1));
-  expect(actorFrame(bind(),now).dialogue).toEqual([]);
+  expect(scan).toThrow(ActorStoreError);
   writeFileSync(file,raw.replace('"personaId":"sample"','"personaId":"other"'));
-  expect(actorFrame(bind(),now).dialogue).toEqual([]);
+  expect(scan).toThrow(ActorStoreError);
 });
 
 it("matches decoded top-level keys and refuses a second spelling of the same key",()=>{
@@ -856,7 +866,7 @@ it("matches decoded top-level keys and refuses a second spelling of the same key
 
 it("reads the Actor Store without creating it, mutating it or reviving an obsolete transcript",()=>{
   const {dir,bind}=fixture(false), store=new ActorStore(dir), binding=bind();
-  expect(actorFrame(binding,now).dialogue).toEqual([]);
+  expect(actorFrame(binding,now,store.read()).dialogue).toEqual([]);
   expect(existsSync(store.file)).toBe(false);
   const route={world:"hd0",channel:"hd0:room",actorTurn:1};
   const log=store.update({personaId:actor,agentId:actor,title:"",updatedAt:at,messages:[]},latest=>{
@@ -866,10 +876,12 @@ it("reads the Actor Store without creating it, mutating it or reviving an obsole
   });
   writeFileSync(join(dir,"chat-session.json"),JSON.stringify(chat));
   const saved=readFileSync(store.file);
-  expect(actorFrame(binding,now).dialogue).toEqual(actorHistory(log,actor,now));
-  expect(actorFrame(binding,now).dialogue).toEqual([{at:now,origin:"hd0",visitor:"new",self:""}]);
+  const frame=actorFrame(binding,now,store.read());
+  expect(frame.dialogue).toEqual(actorHistory(log,actor,now));
+  expect(frame.dialogue).toEqual([{at:now,origin:"hd0",visitor:"new",self:""}]);
   expect(readFileSync(store.file).equals(saved)).toBe(true);
   writeFileSync(store.file,"damaged");
+  expect(()=>store.read()).toThrow(ActorStoreError);
   expect(actorFrame(binding,now).dialogue).toEqual([]);
   expect(readFileSync(store.file,"utf8")).toBe("damaged");
 });
@@ -982,7 +994,8 @@ function separatedHistory(monthFrom=Infinity) {
 }
 
 it("completes a cold view at its exact escaped size without spending the activity receipt",()=>{
-  const {bind,body}=fixture(false),binding=bind(),view={body,recorded:lampReceipt()};
+  const {bind,body}=fixture(false),binding=bind(),experience:Episode[]=[];
+  const view={current:actorCurrent(binding,now,body,experience),experience,recorded:lampReceipt()};
   const log={personaId:actor,messages:[{...visitor,text:"更早的暗号"},self,
     {...visitor,senderId:"other",text:"excluded"},self,{...visitor,text:"青瓷<&>🦌".repeat(180)},self,visitor,self]};
   const direct=actorProjection(actorFrame(binding,now,log,undefined,4096,view),"message",4096);
