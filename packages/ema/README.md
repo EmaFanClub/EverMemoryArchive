@@ -2,7 +2,7 @@
 
 ## Overview
 
-This is EMA’s public API and CLI. Its [build](build.mjs) includes the private World, Actor, memory and expression libraries. Install just this package; do not import the workspace libraries directly.
+This package defines EMA’s [public entry points](package.json). Its [build](build.mjs) includes the [implementations](../../specs/ARCHITECTURE.md#2-monorepo-package-topology) and the [`ema` command](../ema-cli/src/bin.ts). Install just this package; do not import the private workspace packages.
 
 Use [`@prism-shadow/EverMemoryArchive/actor`](src/actor.ts) for the Node host and its memory helpers, `/world-sdk` for adapter contracts and object lifecycles, and `/scene` and `/expression` for browser-side perception and motion. The root API, `/training` and `/prompts` remain available.
 

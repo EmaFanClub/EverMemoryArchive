@@ -75,10 +75,10 @@ World 有独立的事件循环。适配器执行同步操作时，Penguin 仍能
 
 ## Penguin 装配顺序
 
-1. **确定数据位置。** 插件解析项目数据目录，用 [`ensureEmaGlobalConfig`](../../packages/ema/src/config.ts) 准备 EMA 配置，创建 [`ActorHost`](../../plugins/use-ema/src/services/actor-host.ts) 和子进程管理对象。此时尚未创建子进程。
+1. **确定数据位置。** 插件解析项目数据目录，用 [`ensureEmaGlobalConfig`](../../packages/ema-config/src/index.ts) 准备 EMA 配置，创建 [`ActorHost`](../../plugins/use-ema/src/services/actor-host.ts) 和子进程管理对象。此时尚未创建子进程。
 2. **登记入口。** 宿主收集[模块地址与世界声明](../../plugins/use-ema/src/index.ts#L331)和角色卡。由 [`createCompanionRuntime`](../../plugins/use-ema/src/services/companion-runtime.ts) 准备外部收件箱，登记认知、记忆与备忘路由，接好[来信和现场变化的回调](../../plugins/use-ema/src/world-client.ts#L51)。
-3. **装配世界。** World 子进程[加载已安装的模块](../../plugins/use-ema/src/world-main.ts#L72)，调用各自的 `createWorld`，通过 [`extraWorlds`](../../plugins/use-ema/src/world-main.ts#L106) 交给 [`createWorldHubInstance`](../../packages/ema/src/world-hub.ts)。只有[选中的住处](world.md#hd0-与-room)接收现场推送接口，启动时不挂载[环境访问端口](resources.md#生命周期表)。宿主只接收[实际挂载的标识和能力](../../plugins/use-ema/src/world-ipc.ts#L32)，查询状态、变更绑定或[补全附件](../../plugins/use-ema/src/world-client.ts#L126)都交给同一个 World 执行。
-4. **开放入口，恢复角色。** [插件](../../plugins/use-ema/src/index.ts#L371)绑定 Room 启动函数、[服务路由](../../plugins/use-ema/src/routes.ts)、[`createActorMcp`](../../plugins/use-ema/src/services/actor-mcp.ts) 提供的角色工具和管理命令，登记卸载回调。[`ActorHost.restore`](../../plugins/use-ema/src/services/actor-host.ts) 只恢复已登记且启用的角色，按角色安排[下一次观察](attention.md#调度与恢复)。装配期间的来信先入队，角色工具就绪后[开始取件](../../plugins/use-ema/src/services/companion-runtime.ts#L363)，不等所有角色上线。旧投递记录不能代替[角色登记](../../plugins/use-ema/src/services/actor-host.ts#L187)，绑定 QQ 频道也不等于启动角色。
+3. **装配世界。** World 子进程[加载已安装的模块](../../plugins/use-ema/src/world-main.ts#L72)，调用各自的 `createWorld`，通过 [`extraWorlds`](../../plugins/use-ema/src/world-main.ts#L106) 交给 [`createWorldHubInstance`](../../packages/ema-penguin/src/world-hub.ts)。只有[选中的住处](world.md#hd0-与-room)接收现场推送接口，启动时不挂载[环境访问端口](resources.md#生命周期表)。宿主只接收[实际挂载的标识和能力](../../plugins/use-ema/src/world-ipc.ts#L32)，查询状态、变更绑定或[补全附件](../../plugins/use-ema/src/world-client.ts#L126)都交给同一个 World 执行。
+4. **开放入口，恢复角色。** [插件](../../plugins/use-ema/src/index.ts#L371)绑定 Room 启动函数、[服务路由](../../plugins/use-ema/src/routes.ts)、[`createActorMcp`](../../plugins/use-ema/src/services/actor-mcp.ts) 提供的角色工具和管理命令，登记卸载回调。[`ActorHost.restore`](../../plugins/use-ema/src/services/actor-host.ts) 只恢复已登记且启用的角色，按角色安排[下一次观察](attention.md#调度与恢复)。装配期间的来信先入队，角色工具就绪后[开始取件](../../plugins/use-ema/src/services/companion-runtime.ts#L340)，不等所有角色上线。旧投递记录不能代替[角色登记](../../plugins/use-ema/src/services/actor-host.ts#L187)，绑定 QQ 频道也不等于启动角色。
 
 ## 挂载与运行状态
 
@@ -86,7 +86,7 @@ World 有独立的事件循环。适配器执行同步操作时，Penguin 仍能
 
 | 观察位置 | 可确认的状态 |
 | --- | --- |
-| [`ema world ls`](../../packages/ema/src/cli/world-commands.ts#L308) → `/world/routes` | 路由归属。标为 `UseEma` 的路由在宿主执行，未匹配的请求经 [`worldFetch`](../../plugins/use-ema/src/world-http.ts) 转交 World。没有公开路由的适配器也能挂载 |
+| [`ema world ls`](../../packages/ema-cli/src/world-commands.ts#L308) → `/world/routes` | 路由归属。标为 `UseEma` 的路由在宿主执行，未匹配的请求经 [`worldFetch`](../../plugins/use-ema/src/world-http.ts) 转交 World。没有公开路由的适配器也能挂载 |
 | 工坊 [`GET /world-config`](../../plugins/use-ema/src/routes/world-budget.ts#L90) | 打开或保存时[读取配置](../../plugins/ema-studio/studio/worlds.ts#L687)。`server.activeWorlds` 是[实际挂载清单](../../plugins/use-ema/src/world-client.ts#L29)，QQ 网关是否就绪看 `live.qqbot.gatewayState`。[定时刷新 QQ](../../plugins/ema-studio/studio/worlds.ts#L736) 只查 [`/world/qqbot/status`](../../plugins/ema-world-qqbot/src/world-routes.ts#L110)，不刷新其他 World。工坊显示[账号默认角色](../../plugins/ema-world-qqbot/src/config.ts#L166)，[单个频道的绑定](world.md#qq-来信与主动联系)只对该频道优先 |
 | [`penguin ema setup inspect qqbot`](../../plugins/use-ema/src/services/teacher-setup.ts#L204) | 只查 [QQ 的挂载、连接和绑定状态](../../plugins/use-ema/src/services/teacher-setup.ts#L62)。省略 `qqbot` 则列出已挂载的世界、伙伴名字和运行状态，以及是否配置了语音。[列出名字](../../plugins/use-ema/src/services/teacher-setup.ts#L209)不必像[展示角色卡](../../plugins/use-ema/src/services/persona-store.ts#L161)那样加载头像、检查脚本 |
 | [`ActorHost.status`](../../plugins/use-ema/src/services/actor-host.ts) | [`GET /world/activity/status`](../../plugins/use-ema/src/routes/hub-cognitive-routes.ts#L139) 默认查询角色是否托管及运行状态。带[配对凭据的查询](../../plugins/use-ema/src/routes/hub-cognitive-routes.ts#L148)只返回原频道的[回复窗口状态](world.md#qq-来信与主动联系)。工作台的 `/health` 只证明工作台可响应 |
@@ -95,7 +95,7 @@ World 有独立的事件循环。适配器执行同步操作时，Penguin 仍能
 
 只有[确认归属的 EMA 角色](../../plugins/use-ema/src/services/actor-mcp-config.ts#L16)接入本机 MCP 工具，不包括 Ema 或同名的其他 Agent。Penguin 建会话时识别[发言、行动和回忆](actor.md#任务与回复)三种工具，[当前任务](actor.md#提交与回执)再按权限提供收件对象、可访问的 World 和记忆来源。初次接入、更改端口或工具定义后，下一轮重开[模型会话句柄](actor.md#游标与传输)，保留角色记录。
 
-`ema world` 是命令行客户端，`ls`、`get`、`post` 和 `defer` 都不启动监听服务。`ema world post` 供人工操作，角色[在 QQ 发言](world.md#qq-来信与主动联系)则使用 MCP 工具。未指定 `--url` 时，客户端[查找正在运行的宿主](../../packages/ema/src/world-connection.ts#L218)，找不到就报离线。QQ 的 [`status --no-probe`](../../plugins/ema-world-qqbot/src/cli.ts#L165) 只检查配置。
+`ema world` 是命令行客户端，`ls`、`get`、`post` 和 `defer` 都不启动监听服务。`ema world post` 供人工操作，角色[在 QQ 发言](world.md#qq-来信与主动联系)则使用 MCP 工具。未指定 `--url` 时，客户端[查找正在运行的宿主](../../packages/ema-penguin/src/world-connection.ts#L218)，找不到就报离线。QQ 的 [`status --no-probe`](../../plugins/ema-world-qqbot/src/cli.ts#L165) 只检查配置。
 
 两个世界都有 `lobby` 频道时，`ema world defer --world web --channel lobby --cancel` [只取消 Web 里的延迟提醒](../../packages/ema-actor/src/channel-defer.ts#L135)。没有这条提醒就返回 [`cancelled: false`](../../plugins/use-ema/src/routes/hub-cognitive-routes.ts#L104)。省略 `--world` 时，[取频道名中第一个冒号前的部分](../../packages/ema-actor/src/input-batcher.ts#L49)，没有冒号则用 `world`。
 

@@ -103,11 +103,10 @@ function isBareNonNodeSpecifier(spec) {
   return true;
 }
 
-// The published portal is one package. Workspace links cannot satisfy its
-// private Actor, Memory, World or expression imports on a consumer's machine.
+// The published portal ships its private modules, not workspace links.
 export function verifyPortalOutput(dir) {
   const pkg = JSON.parse(fs.readFileSync(path.join(dir, "package.json"), "utf8"));
-  const internal = /^@prism-shadow\/ema-(?:actor|memory|world|expression)(?:\/|$)/;
+  const internal = /^@prism-shadow\/ema-/;
   for (const field of ["dependencies", "optionalDependencies", "peerDependencies"]) {
     for (const dep of Object.keys(pkg[field] ?? {})) {
       if (internal.test(dep)) throw new Error(`EMA cannot ship a private dependency: ${dep}`);

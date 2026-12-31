@@ -2,7 +2,7 @@ import { afterEach, describe, it, expect } from "vitest";
 import { mkdtempSync, rmSync, existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { parseActivitiesConfig } from "../src/config-parsers.js";
+import { parseActivitiesConfig } from "#config/parsers.js";
 import {
   placeStatus,
   receivePlaceGuidance,

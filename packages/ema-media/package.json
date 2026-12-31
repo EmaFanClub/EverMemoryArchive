@@ -1,0 +1,31 @@
+{
+  "name": "@prism-shadow/ema-media",
+  "version": "0.2.1",
+  "private": true,
+  "type": "module",
+  "sideEffects": [
+    "./dist/media-preview-worker.js"
+  ],
+  "exports": {
+    "./senses/config.js": "./dist/senses/config.js",
+    "./senses/types.js": "./dist/senses/types.js"
+  },
+  "imports": {
+    "#actor/*": "@prism-shadow/ema-actor/*",
+    "#world": "@prism-shadow/ema-world",
+    "#world/*": "@prism-shadow/ema-world/*"
+  },
+  "scripts": {
+    "build": "node -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\" && tsc",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@imagemagick/magick-wasm": "0.0.47",
+    "silk-wasm": "^3.7.1"
+  },
+  "devDependencies": {
+    "@prism-shadow/ema-actor": "workspace:*",
+    "@prism-shadow/ema-world": "workspace:*"
+  }
+}

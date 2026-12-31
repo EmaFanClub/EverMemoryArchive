@@ -1,0 +1,17 @@
+{
+  "name": "@prism-shadow/ema-budget",
+  "version": "0.2.1",
+  "private": true,
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" },
+    "./local-clock.js": "./dist/local-clock.js",
+    "./pricing-policy.js": "./dist/pricing-policy.js"
+  },
+  "scripts": {
+    "build": "node -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\" && tsc",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  }
+}

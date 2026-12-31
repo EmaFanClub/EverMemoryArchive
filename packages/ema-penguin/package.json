@@ -1,0 +1,37 @@
+{
+  "name": "@prism-shadow/ema-penguin",
+  "version": "0.2.1",
+  "private": true,
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" },
+    "./llm-client.js": "./dist/llm-client.js",
+    "./pricing.js": "./dist/pricing.js",
+    "./sse-stream.js": "./dist/sse-stream.js",
+    "./trace-parser.js": "./dist/trace-parser.js",
+    "./world-connection.js": "./dist/world-connection.js"
+  },
+  "imports": {
+    "#actor/*": "@prism-shadow/ema-actor/*",
+    "#config": "@prism-shadow/ema-config",
+    "#world": "@prism-shadow/ema-world",
+    "#world/*": "@prism-shadow/ema-world/*"
+  },
+  "scripts": {
+    "build": "node -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\" && tsc",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@prismshadow/amsp": "^0.2.21",
+    "@prismshadow/penguin-core": "^0.2.21",
+    "fast-xml-parser": "^5.12.0",
+    "smol-toml": "^1.9.1"
+  },
+  "devDependencies": {
+    "@prism-shadow/ema-actor": "workspace:*",
+    "@prism-shadow/ema-config": "workspace:*",
+    "@prism-shadow/ema-world": "workspace:*"
+  }
+}

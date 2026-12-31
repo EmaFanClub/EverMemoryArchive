@@ -59,23 +59,6 @@ export function registerHubStickerAndSurfRoutes(
   shelf?: DiscoveryShelf,
 ) {
   const reading = new ReadingDesk(() => companion.loadLatestConfig(), shelf);
-  const stores = new Map<string, { personaDir: string; store: EmaStickerStore }>();
-
-  const getStore = (personaId: string, cfg: EmaGlobalConfig): EmaStickerStore => {
-    const personaDir = path.resolve(cfg.personasDir, personaId);
-    const cached = stores.get(personaId);
-    if (cached && cached.personaDir === personaDir) return cached.store;
-    if (cached) {
-      try {
-        cached.store.close();
-      } catch {
-        // Ignore close failure
-      }
-    }
-    const store = new EmaStickerStore(personaDir);
-    stores.set(personaId, { personaDir, store });
-    return store;
-  };
 
   host.router.serve(
     "/world/personal/reactions",
@@ -132,26 +115,30 @@ export function registerHubStickerAndSurfRoutes(
         if (limitRaw && (!Number.isInteger(limit) || (limit as number) <= 0)) {
           return jsonRes({ error: "limit must be a positive integer." }, 400);
         }
-        const store = getStore(resolved.personaId, latestCfg);
-        const stickers = store.list({
-          query: ctx.query.get("q") || undefined,
-          tag: ctx.query.get("tag") || undefined,
-          limit,
-        });
-        return {
-          ok: true,
-          personaId: resolved.personaId,
-          stickersDir: store.stickersDir,
-          count: stickers.length,
-          stickers: stickers.map((s) => ({
-            id: s.id,
-            path: s.filePath,
-            mimeType: s.mimeType,
-            tags: s.tags,
-            note: s.note,
-            source: s.source,
-          })),
-        };
+        const store = new EmaStickerStore(path.resolve(latestCfg.personasDir, resolved.personaId));
+        try {
+          const stickers = store.list({
+            query: ctx.query.get("q") || undefined,
+            tag: ctx.query.get("tag") || undefined,
+            limit,
+          });
+          return {
+            ok: true,
+            personaId: resolved.personaId,
+            stickersDir: store.stickersDir,
+            count: stickers.length,
+            stickers: stickers.map((s) => ({
+              id: s.id,
+              path: s.filePath,
+              mimeType: s.mimeType,
+              tags: s.tags,
+              note: s.note,
+              source: s.source,
+            })),
+          };
+        } finally {
+          store.close();
+        }
       }
 
       if (ctx.method === "POST") {
@@ -178,8 +165,9 @@ export function registerHubStickerAndSurfRoutes(
           : typeof body.tags === "string"
             ? [body.tags]
             : [];
+        let store: EmaStickerStore | undefined;
         try {
-          const store = getStore(resolved.personaId, latestCfg);
+          store = new EmaStickerStore(path.resolve(latestCfg.personasDir, resolved.personaId));
           const rec = store.save({
             filePath: rawPath,
             tags,
@@ -203,6 +191,8 @@ export function registerHubStickerAndSurfRoutes(
             { error: err instanceof Error ? err.message : "Failed to save sticker." },
             400,
           );
+        } finally {
+          store?.close();
         }
       }
 
@@ -221,9 +211,13 @@ export function registerHubStickerAndSurfRoutes(
         if (!id) {
           return jsonRes({ error: "id is required." }, 400);
         }
-        const store = getStore(resolved.personaId, latestCfg);
-        const removed = store.remove(id);
-        return { ok: true, personaId: resolved.personaId, id, removed };
+        const store = new EmaStickerStore(path.resolve(latestCfg.personasDir, resolved.personaId));
+        try {
+          const removed = store.remove(id);
+          return { ok: true, personaId: resolved.personaId, id, removed };
+        } finally {
+          store.close();
+        }
       }
 
       return jsonRes({ error: "GET, POST, or DELETE required." }, 405);
@@ -321,16 +315,6 @@ export function registerHubStickerAndSurfRoutes(
       const result = body && typeof body === "object" && reading.request(body);
       return result ? jsonRes(result) : jsonRes({ error: "Reading unavailable." }, 404);
     },
-    dispose: () => {
-      reading.dispose();
-      for (const entry of stores.values()) {
-        try {
-          entry.store.close();
-        } catch {
-          // Ignore close failure
-        }
-      }
-      stores.clear();
-    },
+    dispose: () => reading.dispose(),
   };
 }

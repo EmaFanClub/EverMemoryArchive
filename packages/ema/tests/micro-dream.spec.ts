@@ -68,6 +68,92 @@ function writeSampleTrace(tracePath: string, turns: Array<{ user: string; assist
 }
 
 describe("Scene indexing D_0 & Forgetting-Checked Compression D_1", () => {
+  it("isolates incremental D_0 batches and never treats a summary as an instruction to open or close a loop", async () => {
+    const tmp = mkTmpDir();
+    const statePath = path.join(tmp, "cognitive-state.json");
+    const archiveDbPath = path.join(tmp, "cold-archive.sqlite");
+    const tracePath = path.join(tmp, "sess-ol_001.jsonl");
+
+    const mixed = [
+      {
+        user: "<Input><Channel>qqbot:c2c:owner</Channel><Name>主人</Name><Message>私聊秘密：今晚去体检</Message></Input>",
+        assistant: "<OS>记下</OS><Action>好</Action>",
+      },
+      {
+        user: "<Input><Channel>qqbot:group:g1</Channel><Name>群友</Name><Message>群里哈喽</Message></Input>",
+        assistant: "<OS>打招呼</OS><Action>哈喽</Action>",
+      },
+    ];
+    writeSampleTrace(tracePath, mixed);
+    const prompts: string[] = [];
+
+    const fakeClient = new PenguinServerLLMClient({ baseUrl: "http://localhost:9999" });
+    fakeClient.complete = async (prompt): Promise<LlmCallResponse> => {
+      prompts.push(prompt);
+      return {
+        text: JSON.stringify({
+          title: "fixture", summary: "recorded",
+          openLoops: [{ title: "invented", summary: "invented follow-up", dueInMinutes: 60 }],
+          resolvedLoopIds: ["invented-resolution"],
+        }),
+        thinking: "", sessionId: "summary", metrics: emptyMetrics(),
+      };
+    };
+
+    const state = loadOrCreateCognitiveState({
+      statePath,
+      agentId: "sakana_test",
+      companionName: "鱼鱼",
+      protagonistName: "主人",
+    });
+
+    const engine = new EmaMicroDreamEngine(
+      {
+        targetCharacter: "鱼鱼",
+        protagonistCharacter: "主人",
+        companionAgentId: "sakana_test",
+        archiveDbPath,
+        statePath,
+        syncAgentOnDisk: false,
+        memoryRoute: { channelId: "qqbot:c2c:owner", scope: "private" },
+      },
+      { client: fakeClient },
+    );
+
+    const mixedRes = await engine.runMicroDreamD0(state, {
+      routeSessionId: "sess-ol",
+      tracePathOverride: tracePath,
+    });
+    expect(mixedRes.status).toBe("committed");
+    expect(mixedRes.newSceneItem?.scope).toBeUndefined();
+    expect(mixedRes.archivedTurnsCount).toBe(2);
+
+    writeSampleTrace(tracePath, [
+      ...mixed,
+      {
+        user: "<Input><Channel>qqbot:c2c:owner</Channel><Name>主人</Name><Message>我晚上八点要去拔智齿</Message></Input>",
+        assistant: "<OS>安慰</OS><Action>别怕</Action>",
+      },
+    ]);
+    const singleRes = await engine.runMicroDreamD0(state, {
+      routeSessionId: "sess-ol",
+      tracePathOverride: tracePath,
+    });
+    expect(singleRes.status).toBe("committed");
+    expect(singleRes.newSceneItem?.scope).toBe("private");
+    expect(singleRes.archivedTurnsCount).toBe(1);
+    expect(prompts).toHaveLength(2);
+    expect(prompts[1]).toContain("拔智齿");
+    expect(prompts[1]).not.toMatch(/体检|qqbot:group:g1/);
+    expect(prompts.join("")).not.toMatch(/openLoops|resolvedLoopIds/);
+    for (const output of [mixedRes, singleRes, state]) {
+      expect(JSON.stringify(output)).not.toMatch(/invented|extractedOpenLoops|resolvedLoopIds/);
+    }
+    const stored = readCognitiveState(statePath);
+    expect(stored?.memoryIndex).toHaveLength(2);
+    expect(JSON.stringify(stored)).not.toContain("invented");
+  });
+
   it("finds exact 0-based root assistant ordinal while skipping compaction spans, scalars, and subagents", () => {
     const trace = [
       JSON.stringify({ type: "event_msg", payload: { type: "session_meta" } }), // 0

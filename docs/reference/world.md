@@ -6,7 +6,7 @@
 
 **发在共享频道里的消息，不一定是给角色的来信。** 一条消息可以发布在[某个频道](../../packages/ema-world/src/channel.ts#L82)，甚至被她看见，却没有交给她处理。
 
-World 用 [`EmaInput`](../../packages/ema-world/src/interfaces.ts) 说明来自哪个世界和频道、谁在何时发了什么、事件编号是多少。工坊与 Room 私聊[直接排进角色的前台](../../plugins/use-ema/src/studio-chat.ts#L110)。QQ 等外部世界[转交来信](../../plugins/use-ema/src/world-main.ts#L93)后，宿主[核对收件角色](../../plugins/use-ema/src/services/companion-runtime.ts#L268)，再[投进 Actor 收件箱](../../plugins/use-ema/src/services/companion-runtime.ts#L289)。同一世界、同一频道写给同一角色的消息可[合为一批](storage.md#世界与适配器)。[取件时](../../plugins/use-ema/src/services/companion-runtime.ts#L222)再核实绑定，失效不转给别人。
+World 用 [`EmaInput`](../../packages/ema-world/src/interfaces.ts) 说明来自哪个世界和频道、谁在何时发了什么、事件编号是多少。工坊与 Room 私聊[直接排进角色的前台](../../plugins/use-ema/src/studio-chat.ts#L110)。QQ 等外部世界[转交来信](../../plugins/use-ema/src/world-main.ts#L93)后，宿主[核对收件角色](../../plugins/use-ema/src/services/companion-runtime.ts#L245)，再[投进 Actor 收件箱](../../plugins/use-ema/src/services/companion-runtime.ts#L266)。同一世界、同一频道写给同一角色的消息可[合为一批](storage.md#世界与适配器)。[取件时](../../plugins/use-ema/src/services/companion-runtime.ts#L199)再核实绑定，失效不转给别人。
 
 「把阅读灯调暗些」是明确的来信，不必等到下一次观察。灯光变暗则是她可能[看见的变化](perception.md)，由[注意力](attention.md)安排何时处理。
 
@@ -63,7 +63,7 @@ EMA 的 [World SDK](../../packages/ema/src/world-sdk.ts) 提供通用的[物件�
 
 可选的 Web 聊天室把[收到输入](../../plugins/ema-world-web/src/web-routes.ts#L396)和[发布消息](../../plugins/ema-world-web/src/world.ts#L683)分开。`/world/web/input` 成功只表示收件。[会话历史](../../plugins/ema-world-web/src/web-routes.ts#L468)只列已发布的事件。断线后带上 [`lastEventId`](../../plugins/ema-world-web/src/web-routes.ts#L497) 重连，订阅会[补发该序号之后仍有记录的事件](../../plugins/ema-world-web/src/world.ts#L770)，不补心跳。
 
-工坊里填写的 [Web 频道](../../plugins/ema-world-web/src/config.ts#L18)只给 [`ema world post`](../../packages/ema/src/cli/world-commands.ts#L425) 提供默认值，不影响伙伴私聊，也不授予发言权。默认宿主不会把聊天室或 [Penguin Channel](../../packages/ema/src/worlds/penguin-channel-world.ts#L81) 的帖子自动交给伙伴。
+工坊里填写的 [Web 频道](../../plugins/ema-world-web/src/config.ts#L18)只给 [`ema world post`](../../packages/ema-cli/src/world-commands.ts#L425) 提供默认值，不影响伙伴私聊，也不授予发言权。默认宿主不会把聊天室或 [Penguin Channel](../../packages/ema-penguin/src/channel-world.ts#L82) 的帖子自动交给伙伴。
 
 有些接入只提供观察，例如居住世界经[授权](../../packages/ema-world/src/world-access.ts)读取[当地天气](../../plugins/ema-world-real/src/index.ts)。只有独立配对的 Room 对话另获[取景](../../plugins/ema-world-room-hd0/src/private-lens.ts#L48)许可时，才可使用 `sight`。托管角色即使暂停或离线，也[不能借此取得画面](../../plugins/use-ema/src/studio-chat.ts#L159)。任一方睡觉、洗漱或淋浴等[私密活动](../../plugins/ema-world-room-hd0/src/hd0-actions.ts#L256)期间暂停取景。查询 `sight` 只得到方向、目标和可看的细节。她可以看向前方，也可以对准指定目标。每轮只有[一次实际取景机会](../../packages/ema-world/src/cognition/conversation-sight.ts#L74)。成功后可用 [`keepPhoto`](../../packages/ema-world/src/cognition/conversation-sight.ts#L67) 请求在本机留一张脱敏照片，`requested` 不等于已经保存。
 
@@ -87,7 +87,7 @@ EMA 的 [World SDK](../../packages/ema/src/world-sdk.ts) 提供通用的[物件�
 
 ## QQ 来信与主动联系
 
-QQ 群消息和私聊优先按[频道绑定](../../plugins/ema-world-qqbot/src/world-helpers.ts#L142)交给角色。有效回复窗口内，[观察桥](../../plugins/ema-world-qqbot/src/observer-bridge.ts#L484)也能转交[没有再次 @ 她的群内发言](../../packages/ema/src/prompts/world-turn.ts#L82)，是否接话由她决定。[暂存结束](../../plugins/ema-world-qqbot/src/observer-bridge.ts#L626)和[排到前台、补齐附件后](../../plugins/use-ema/src/services/companion-runtime.ts#L239)都要复核收件人。改绑后的新角色不会收到原来那批消息。[官方接口与观察桥能对应到同一群、同一联系人](../../plugins/ema-world-qqbot/src/config.ts#L178)时，[共享授权](../../plugins/use-ema/src/services/inbox-receipts.ts#L51)可提供消息条数，不交出正文，也不另开回复窗口。
+QQ 群消息和私聊优先按[频道绑定](../../plugins/ema-world-qqbot/src/world-helpers.ts#L142)交给角色。有效回复窗口内，[观察桥](../../plugins/ema-world-qqbot/src/observer-bridge.ts#L484)也能转交[没有再次 @ 她的群内发言](../../packages/ema-actor/src/cognition/world-turn.ts#L84)，是否接话由她决定。[暂存结束](../../plugins/ema-world-qqbot/src/observer-bridge.ts#L626)和[排到前台、补齐附件后](../../plugins/use-ema/src/services/companion-runtime.ts#L216)都要复核收件人。改绑后的新角色不会收到原来那批消息。[官方接口与观察桥能对应到同一群、同一联系人](../../plugins/ema-world-qqbot/src/config.ts#L178)时，[共享授权](../../plugins/use-ema/src/services/inbox-receipts.ts#L51)可提供消息条数，不交出正文，也不另开回复窗口。
 
 [收到 QQ 来信时](../../plugins/use-ema/src/services/actor-runner.ts#L72)，[在线且绑定有效](../../plugins/use-ema/src/services/actor-context.ts#L149)的角色可从[本机端口](../../plugins/ema-world-room-hd0/resident/managed.mjs#L58)现取[当前活动](../../packages/ema-actor/src/cognition/actor-turn.ts#L64)，例如正在读的书和页码。这类快照如果已经超过两分钟，不再作为当下活动带入；这不是[房间实况](boot.md#打开与关闭房间)的断线条件。是否提起由她决定，发来消息的人并不因此能查看房间。
 
@@ -102,7 +102,7 @@ QQ 群消息和私聊优先按[频道绑定](../../plugins/ema-world-qqbot/src/w
 | 对象 | [本机授权](../../plugins/use-ema/src/services/actor-host.ts#L286)绑定角色实例，[接收方](../../plugins/ema-world-qqbot/src/pin.mjs#L22)限定 QQ 应用、频道和唯一的群。`initiative = "outgoing"` 只表示对方欢迎联系，不授予发送权 |
 | 时机 | 默认限北京时间 09:00（含）至 22:00（不含）。在 HD0 还要[确认访客离开](perception.md#时效与断线)满 5 分钟、未满 24 小时。`anytime: true` 只免去[这两项要求](../../plugins/ema-world-qqbot/src/delivery.mjs#L86) |
 | 忙碌与间隔 | HD0 住户睡觉或访客[已表明忙碌](../../plugins/ema-world-room-hd0/resident/contact.mjs#L24)时，即使开了 `anytime` 也不能主动联系。无论有无住处，上次发送已确认或结果不明，须间隔至少 24 小时 |
-| 发送 | HD0 只用当下空闲的[手机或电脑](../../plugins/ema-world-room-hd0/runtime/device.mjs#L44)，交出前[核对设备凭据](../../plugins/ema-world-room-hd0/resident/contact.mjs#L53)。所有发送都要[复核授权、网关和时机](../../plugins/ema-world-qqbot/src/delivery.mjs#L56)，从开始投递到交出消息须少于 30 秒。仍受[待答来信](../../plugins/use-ema/src/services/companion-runtime.ts#L327)、[静默时段、冷却与日限额](../../packages/ema/src/activities/store.ts#L38)约束 |
+| 发送 | HD0 只用当下空闲的[手机或电脑](../../plugins/ema-world-room-hd0/runtime/device.mjs#L44)，交出前[核对设备凭据](../../plugins/ema-world-room-hd0/resident/contact.mjs#L53)。所有发送都要[复核授权、网关和时机](../../plugins/ema-world-qqbot/src/delivery.mjs#L56)，从开始投递到交出消息须少于 30 秒。仍受[待答来信](../../plugins/use-ema/src/services/companion-runtime.ts#L304)、[静默时段、冷却与日限额](../../packages/ema-actor/src/activities/store.ts#L30)约束 |
 
 [QQ 发送接口](../../plugins/ema-world-qqbot/src/outbound.ts#L178)优先使用[被动回复窗口](../../plugins/ema-world-qqbot/src/world.ts#L67)，每条群内 @ 消息或私聊来信可在一小时内回复至多五次。旁听到的群内发言不延长窗口。窗口外[不能发送语音](../../plugins/ema-world-qqbot/src/outbound.ts#L181)，主动发言还须有相应的额度和权限。平台拒绝主动发言时，管理员可在[连接状态](../../plugins/ema-world-qqbot/src/world.ts#L368)查看原因。
 

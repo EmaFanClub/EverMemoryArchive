@@ -1,0 +1,39 @@
+{
+  "name": "@prism-shadow/ema-cli",
+  "version": "0.2.1",
+  "private": true,
+  "type": "module",
+  "sideEffects": [
+    "./dist/bin.js"
+  ],
+  "exports": {
+    ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" }
+  },
+  "imports": {
+    "#config": "@prism-shadow/ema-config",
+    "#config/*": "@prism-shadow/ema-config/*",
+    "#memory/*": "@prism-shadow/ema-memory/*",
+    "#penguin/*": "@prism-shadow/ema-penguin/*",
+    "#persona/*": "@prism-shadow/ema-persona/*",
+    "#personal/*": "@prism-shadow/ema-personal/*",
+    "#training": "@prism-shadow/ema-training",
+    "#training/*": "@prism-shadow/ema-training/*",
+    "#world/*": "@prism-shadow/ema-world/*"
+  },
+  "scripts": {
+    "build": "node -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\" && tsc && node build.mjs",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@prismshadow/penguin-core": "^0.2.21"
+  },
+  "devDependencies": {
+    "@prism-shadow/ema-config": "workspace:*",
+    "@prism-shadow/ema-memory": "workspace:*",
+    "@prism-shadow/ema-penguin": "workspace:*",
+    "@prism-shadow/ema-persona": "workspace:*",
+    "@prism-shadow/ema-personal": "workspace:*",
+    "@prism-shadow/ema-training": "workspace:*",
+    "@prism-shadow/ema-world": "workspace:*"
+  }
+}

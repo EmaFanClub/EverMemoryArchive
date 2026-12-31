@@ -1,18 +1,22 @@
 import path from "node:path";
 import {
   coldArchive,
+  EmaPersonalMemoStore,
   legacyMemoryContext,
   listArchiveScenes,
   readArchiveIndex,
   readColdArchiveSceneVerbatim,
   readPersonalMemoSnapshot,
   resolveEpochChildScenes,
+  type AddPersonalMemoInput,
   type EmaGlobalConfig,
+  type ListPersonalMemosQuery,
+  type PersonalMemoItem,
   type SimpleEmaRouter,
+  type UpdatePersonalMemoInput,
 } from "@prism-shadow/EverMemoryArchive";
 import { assertSafeId } from "../shared.js";
 import { listPersonaIds } from "../services/persona-store.js";
-import type { CompanionRuntime } from "../services/companion-runtime.js";
 
 function jsonRes(body: unknown, status: number, noStore = false): Response {
   return new Response(JSON.stringify(body), {
@@ -58,10 +62,8 @@ function resolveScopedMemoPersona(
  */
 export function registerHubMemoryAndMemoRoutes(
   host: { router: SimpleEmaRouter },
-  companion: CompanionRuntime,
+  { loadLatestConfig }: { loadLatestConfig(): EmaGlobalConfig },
 ): void {
-  const { loadLatestConfig, personalMemoStores, getOrCreatePersonalMemoStore } = companion;
-
   function serveMemory(resource: "context" | "scenes" | "scene" | "epoch", description: string) {
     const route = "/world/memory/" + resource;
     host.router.serve(route, (ctx) => {
@@ -104,93 +106,86 @@ export function registerHubMemoryAndMemoRoutes(
   serveMemory("scene", "Read verbatim original turns for a cold-archive sceneId (RFC-0009 r_k=retrieve)");
   serveMemory("epoch", "Expand an L1 epochId into its child L0 scene pointers");
 
+  function writeMemo(raw: unknown, encodedId?: string): Response {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+      return jsonRes({ error: "JSON object body required." }, 400, true);
+    }
+    const body = raw as Record<string, unknown>;
+    const scope = typeof body.scope === "string" ? body.scope.trim() : "";
+    if (!scope) {
+      const error = encodedId === undefined ? "Explicit non-empty scope string is required."
+        : "Explicit non-empty scope string is required for memo mutations.";
+      return jsonRes({ error }, 400, true);
+    }
+    const cfg = loadLatestConfig();
+    const personaId = resolveScopedMemoPersona(cfg, body.personaId, "personaId");
+    if (personaId instanceof Response) return personaId;
+
+    let id = "";
+    const action = typeof body.action === "string" ? body.action.trim() : "";
+    if (encodedId !== undefined) {
+      try {
+        id = decodeURIComponent(encodedId).trim();
+      } catch {
+        return jsonRes({ error: "Malformed memo id encoding." }, 400, true);
+      }
+      if (!id || !action) return jsonRes({ error: "memo id and action are required." }, 400, true);
+    }
+
+    let store: EmaPersonalMemoStore | undefined;
+    try {
+      store = new EmaPersonalMemoStore(path.resolve(cfg.personasDir, personaId, "personal-memo.sqlite"));
+      let item: PersonalMemoItem | null = null;
+      if (!id) item = store.addItem(raw as AddPersonalMemoInput);
+      else if (action === "update") item = store.updateItem(id, raw as UpdatePersonalMemoInput, scope);
+      else if (action === "complete") item = store.completeItem(id, scope);
+      else if (action === "reopen") item = store.reopenItem(id, scope);
+      else if (action === "archive") item = store.archiveItem(id, scope);
+      else if (action === "delete") {
+        if (store.deleteItem(id, scope)) return jsonRes({ ok: true, personaId, id, deleted: true }, 200, true);
+      } else {
+        return jsonRes({
+          error: `Invalid action '${action}'. Expected complete, reopen, archive, update, or delete.`,
+        }, 400, true);
+      }
+      return item
+        ? jsonRes({ ok: true, personaId, item }, 200, true)
+        : jsonRes({ error: `Memo "${id}" not found.` }, 404, true);
+    } catch (err) {
+      const fallback = id ? "Memo action failed." : "Invalid memo payload.";
+      return jsonRes({ error: err instanceof Error ? err.message : fallback }, 400, true);
+    } finally {
+      store?.dispose();
+    }
+  }
+
   host.router.serve(
     "/world/personal/memos",
     (ctx) => {
-      const latestCfg = loadLatestConfig();
-
-      if (ctx.method === "GET") {
-        const explicitScope = ctx.query.get("scope")?.trim() || "";
-        if (!explicitScope) {
-          return jsonRes(
-            { error: "Explicit non-empty scope query parameter is required." },
-            400,
-            true,
-          );
-        }
-        const personaId = resolveScopedMemoPersona(latestCfg, ctx.query.get("persona"), "persona");
-        if (personaId instanceof Response) return personaId;
-
-        const limitRaw = ctx.query.get("limit");
-        const limit = limitRaw ? Number(limitRaw) : undefined;
-        if (limitRaw && (!Number.isInteger(limit) || (limit as number) <= 0)) {
-          return jsonRes({ error: "limit must be a positive integer." }, 400, true);
-        }
-        const dbPath = path.resolve(
-          latestCfg.personasDir,
-          personaId,
-          "personal-memo.sqlite",
-        );
-        try {
-          const cached = personalMemoStores.get(personaId);
-          const query = {
-            kind: (ctx.query.get("kind")?.trim() || undefined) as any,
-            status: (ctx.query.get("status")?.trim() || undefined) as any,
-            tag: ctx.query.get("tag")?.trim() || undefined,
-            query: ctx.query.get("q")?.trim() || undefined,
-            scope: explicitScope,
-            limit,
-          };
-          const snap =
-            cached?.dbPath === dbPath
-              ? cached.readConsistentSnapshot(query)
-              : readPersonalMemoSnapshot(dbPath, query);
-          return jsonRes(
-            { ok: true, personaId, scope: explicitScope, ...snap },
-            200,
-            true,
-          );
-        } catch (err) {
-          return jsonRes(
-            { error: err instanceof Error ? err.message : "Invalid query." },
-            400,
-            true,
-          );
-        }
-      }
-
-      if (ctx.method !== "POST") {
-        return jsonRes({ error: "GET or POST required." }, 405, true);
-      }
-      if (!ctx.body || typeof ctx.body !== "object" || Array.isArray(ctx.body)) {
-        return jsonRes({ error: "JSON object body required." }, 400, true);
-      }
-      const body = ctx.body as Record<string, unknown>;
-      const explicitScope = typeof body.scope === "string" ? body.scope.trim() : "";
-      if (!explicitScope) {
-        return jsonRes({ error: "Explicit non-empty scope string is required." }, 400, true);
-      }
-      const personaId = resolveScopedMemoPersona(latestCfg, body.personaId, "personaId");
+      if (ctx.method === "POST") return writeMemo(ctx.body);
+      if (ctx.method !== "GET") return jsonRes({ error: "GET or POST required." }, 405, true);
+      const scope = ctx.query.get("scope")?.trim();
+      if (!scope) return jsonRes({ error: "Explicit non-empty scope query parameter is required." }, 400, true);
+      const cfg = loadLatestConfig();
+      const personaId = resolveScopedMemoPersona(cfg, ctx.query.get("persona"), "persona");
       if (personaId instanceof Response) return personaId;
-
+      const raw = ctx.query.get("limit");
+      const limit = raw ? Number(raw) : undefined;
+      if (limit !== undefined && (!Number.isInteger(limit) || limit <= 0)) {
+        return jsonRes({ error: "limit must be a positive integer." }, 400, true);
+      }
       try {
-        const store = getOrCreatePersonalMemoStore(personaId, latestCfg);
-        const item = store.addItem({
-          kind: body.kind as any,
-          title: body.title as string,
-          content: body.content as string | undefined,
-          tags: body.tags as string[] | undefined,
-          priority: body.priority as any,
-          dueAtMs: body.dueAtMs as number | null | undefined,
-          scope: explicitScope,
-        });
-        return jsonRes({ ok: true, personaId, item }, 200, true);
+        const dbPath = path.resolve(cfg.personasDir, personaId, "personal-memo.sqlite");
+        const snapshot = readPersonalMemoSnapshot(dbPath, {
+          scope, limit,
+          kind: ctx.query.get("kind")?.trim() || undefined,
+          status: ctx.query.get("status")?.trim() || undefined,
+          tag: ctx.query.get("tag")?.trim() || undefined,
+          query: ctx.query.get("q")?.trim() || undefined,
+        } as ListPersonalMemosQuery);
+        return jsonRes({ ok: true, personaId, scope, ...snapshot }, 200, true);
       } catch (err) {
-        return jsonRes(
-          { error: err instanceof Error ? err.message : "Invalid memo payload." },
-          400,
-          true,
-        );
+        return jsonRes({ error: err instanceof Error ? err.message : "Invalid query." }, 400, true);
       }
     },
     "Scoped personal todos, memos, and bookmarks (strict explicit scope required)",
@@ -198,90 +193,9 @@ export function registerHubMemoryAndMemoRoutes(
 
   host.router.serve(
     "/world/personal/memos/:id/action",
-    (ctx) => {
-      if (ctx.method !== "POST") {
-        return jsonRes({ error: "POST required." }, 405, true);
-      }
-      if (!ctx.body || typeof ctx.body !== "object" || Array.isArray(ctx.body)) {
-        return jsonRes({ error: "JSON object body required." }, 400, true);
-      }
-      const latestCfg = loadLatestConfig();
-      const body = ctx.body as Record<string, unknown>;
-      const explicitScope = typeof body.scope === "string" ? body.scope.trim() : "";
-      if (!explicitScope) {
-        return jsonRes(
-          { error: "Explicit non-empty scope string is required for memo mutations." },
-          400,
-          true,
-        );
-      }
-      const personaId = resolveScopedMemoPersona(latestCfg, body.personaId, "personaId");
-      if (personaId instanceof Response) return personaId;
-
-      let memoId = "";
-      try {
-        memoId = decodeURIComponent(ctx.params.id || "").trim();
-      } catch {
-        return jsonRes({ error: "Malformed memo id encoding." }, 400, true);
-      }
-      const action = typeof body.action === "string" ? body.action.trim() : "";
-      if (!memoId || !action) {
-        return jsonRes({ error: "memo id and action are required." }, 400, true);
-      }
-      const store = getOrCreatePersonalMemoStore(personaId, latestCfg);
-      try {
-        if (action === "delete") {
-          const deleted = store.deleteItem(memoId, explicitScope);
-          if (!deleted) {
-            return jsonRes({ error: `Memo "${memoId}" not found.` }, 404, true);
-          }
-          return jsonRes(
-            { ok: true, personaId, id: memoId, deleted: true },
-            200,
-            true,
-          );
-        }
-        let updated;
-        if (action === "complete") {
-          updated = store.completeItem(memoId, explicitScope);
-        } else if (action === "reopen") {
-          updated = store.reopenItem(memoId, explicitScope);
-        } else if (action === "archive") {
-          updated = store.archiveItem(memoId, explicitScope);
-        } else if (action === "update") {
-          updated = store.updateItem(
-            memoId,
-            {
-              title: body.title as string | undefined,
-              content: body.content as string | undefined,
-              tags: body.tags as string[] | undefined,
-              priority: body.priority as any,
-              status: body.status as any,
-              dueAtMs: body.dueAtMs as number | null | undefined,
-            },
-            explicitScope,
-          );
-        } else {
-          return jsonRes(
-            {
-              error: `Invalid action '${action}'. Expected complete, reopen, archive, update, or delete.`,
-            },
-            400,
-            true,
-          );
-        }
-        if (!updated) {
-          return jsonRes({ error: `Memo "${memoId}" not found.` }, 404, true);
-        }
-        return jsonRes({ ok: true, personaId, item: updated }, 200, true);
-      } catch (err) {
-        return jsonRes(
-          { error: err instanceof Error ? err.message : "Memo action failed." },
-          400,
-          true,
-        );
-      }
-    },
+    (ctx) => ctx.method === "POST"
+      ? writeMemo(ctx.body, ctx.params.id || "")
+      : jsonRes({ error: "POST required." }, 405, true),
     "Mutate a personal memo/todo with mandatory scope binding (uniform 404 on missing/cross-scope)",
   );
 }

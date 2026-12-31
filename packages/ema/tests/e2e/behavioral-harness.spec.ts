@@ -6,7 +6,7 @@ import { postReceipt } from "@prism-shadow/EverMemoryArchive/world-sdk";
 import { evaluateBehavioralTurnQuality as quality, evaluateConversationRhythm } from "./quality.js";
 import { evaluateToolFirewallDecision, listen, localWorlds, post, song } from "./worlds.js";
 
-const cli = fileURLToPath(new URL("../../bin/ema.js", import.meta.url));
+const cli = fileURLToPath(new URL("../../dist/cli/bin.js", import.meta.url));
 async function world(url: string, method: string, path: string, ...args: string[]) {
   const { stdout } = await promisify(execFile)(process.execPath,
     [cli, "world", method, "--url", url, path, "--raw", ...args], { timeout: 15_000 });

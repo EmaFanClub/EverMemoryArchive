@@ -145,12 +145,14 @@ const JS_TS_EXTS = new Set([".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs"
 
 const FORBIDDEN_CORE_MODULES_IN_WORLD_PLUGINS = [
   /^index\.(?:d\.ts|ts|js)$/,
-  /^cli\.(?:d\.ts|ts|js)$/,
+  /^cli(?:\/|\.(?:d\.ts|ts|js)$)/,
   /^training\//,
   /^dreaming\//,
   /^compaction\//,
   /^testing\//,
   /^prompts\//,
+  /^penguin\/llm-client\./,
+  /^persona\//,
   /^(?:actor\/)?cognition\/(?:llm-client|persona-mutator)\./,
 ];
 
@@ -183,8 +185,17 @@ function resolveStaticStringExpr(expr, constStrings) {
  * Extracts all static, type, and dynamic module references from a TS/JS file
  * using the TypeScript Compiler API AST (never regexes on source syntax).
  */
-export function extractModuleReferencesFromSource(fileName, sourceText) {
+export function extractModuleReferencesFromSource(fileName, sourceText, errors) {
   const sf = ts.createSourceFile(fileName, sourceText, ts.ScriptTarget.Latest, true);
+  if (errors && fileName.startsWith("packages/ema/src/")) {
+    for (const s of sf.statements) {
+      if ((ts.isImportDeclaration(s) && s.importClause) || ts.isExportDeclaration(s) ||
+          ts.isTypeAliasDeclaration(s) || ts.isInterfaceDeclaration(s)) continue;
+      if (ts.isVariableStatement(s) && (s.declarationList.flags & ts.NodeFlags.Const) &&
+          s.declarationList.declarations.every(d => ts.isIdentifier(d.name) && d.initializer && ts.isIdentifier(d.initializer))) continue;
+      errors.push(`[G-5] ${fileName}:${sf.getLineAndCharacterOfPosition(s.getStart(sf)).line + 1} implements behavior in the EMA portal; move it to a private package.`);
+    }
+  }
   const constStrings = new Map();
 
   // First pass: collect top-level & block-local `const name = "literal"` bindings
@@ -391,20 +402,20 @@ export function checkPackageBoundaries(trackedFiles, ratchet, errors, repoRoot =
       continue;
     }
     const text = fs.readFileSync(path.join(repoRoot, rel), "utf8");
-    const refs = extractModuleReferencesFromSource(rel, text);
+    const refs = extractModuleReferencesFromSource(rel, text, errors);
     for (const ref of refs) {
       if (ref.kind !== "dynamic" && isPluginSpecifier(ref.specifier)) {
         errors.push(
           `[G-5] ${rel} statically imports plugin module "${ref.specifier}" (core -> plugin dependency forbidden)`,
         );
-      } else if (ref.kind === "dynamic" && rel !== "packages/ema/src/cli/plugins.ts") {
+      } else if (ref.kind === "dynamic" && rel !== "packages/ema-cli/src/plugins.ts") {
         if (ref.specifier === null) {
           errors.push(
-            `[G-5] ${rel} uses non-literal dynamic import/require (${ref.expressionText}) outside cli/plugins.ts`,
+            `[G-5] ${rel} uses non-literal dynamic import/require (${ref.expressionText}) outside ema-cli/src/plugins.ts`,
           );
         } else if (isPluginSpecifier(ref.specifier)) {
           errors.push(
-            `[G-5] ${rel} dynamically loads plugin module "${ref.specifier}" outside cli/plugins.ts`,
+            `[G-5] ${rel} dynamically loads plugin module "${ref.specifier}" outside ema-cli/src/plugins.ts`,
           );
         }
       }

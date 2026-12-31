@@ -15,4 +15,4 @@
 | `resident/` | [住户端](resident/service.mjs)扩展 [ActorLoop](../../packages/ema-actor/src/runtime/actor/service.mjs)，把现场接到同一角色前台，随角色进度提交这间房的检查点。 |
 | `tests/` | [物件规则](tests/resident.spec.ts)与[运行时检查](tests/memory-receipts.check.mjs)。 |
 
-见 [HD0 与 Room](../../docs/reference/world.md#hd0-与-room)、[进程关系](../../docs/reference/boot.md#进程关系图)及[离线验证](../../packages/ema/runtime/README.md#开发与验证)。
+见 [HD0 与 Room](../../docs/reference/world.md#hd0-与-room)、[进程关系](../../docs/reference/boot.md#进程关系图)及[离线验证](../../packages/ema-actor/README.md#开发与验证)。

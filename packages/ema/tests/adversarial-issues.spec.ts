@@ -366,7 +366,7 @@ describe("Adversarial Issues Verification Suite", () => {
     });
   });
 
-  describe("CLI Commands (bin/ema.js)", () => {
+  describe("CLI Commands (dist/cli/bin.js)", () => {
     let hub: ReturnType<typeof createWorldHubInstance>;
     let host: ReturnType<typeof createServer>;
     let url: string;
@@ -469,7 +469,7 @@ owner_approved_bins = []
       const { promisify } = await import("util");
       const { fileURLToPath } = await import("node:url");
       const execFileAsync = promisify(execFile);
-      const cliPath = fileURLToPath(new URL("../bin/ema.js", import.meta.url));
+      const cliPath = fileURLToPath(new URL("../dist/cli/bin.js", import.meta.url));
 
       const { stdout } = await execFileAsync(
         "node",
@@ -488,7 +488,7 @@ owner_approved_bins = []
       const { promisify } = await import("util");
       const { fileURLToPath } = await import("node:url");
       const execFileAsync = promisify(execFile);
-      const cliPath = fileURLToPath(new URL("../bin/ema.js", import.meta.url));
+      const cliPath = fileURLToPath(new URL("../dist/cli/bin.js", import.meta.url));
 
       const { stdout } = await execFileAsync(
         "node",
@@ -507,7 +507,7 @@ owner_approved_bins = []
 
     it("panics immediately when global or agent config.toml is missing or malformed", async () => {
       const path = await import("node:path");
-      const { loadEmaGlobalConfig, loadEmaAgentConfig } = await import("../src/config.js");
+      const { loadEmaGlobalConfig, loadEmaAgentConfig } = await import("#config");
 
       expect(() => loadEmaGlobalConfig("/tmp/non-existent-ema-config-99999.toml")).toThrow(
         /\[EMA Config Panic\] Global config\.toml not found/,
@@ -529,7 +529,7 @@ owner_approved_bins = []
       expect(sakanaCfg.world).not.toHaveProperty("url");
       expect(sakanaCfg.sandbox?.ownerApprovedBins).toEqual([]);
 
-      const { assertSandboxBinaryAllowed } = await import("../src/config.js");
+      const { assertSandboxBinaryAllowed } = await import("#config");
       expect(() => assertSandboxBinaryAllowed("node", globalCfg, sakanaCfg)).not.toThrow();
       expect(() => assertSandboxBinaryAllowed("ssh", globalCfg, sakanaCfg)).toThrow(
         /\[EMA Sandbox Panic\] Binary 'ssh' is blocked \(not in sandbox bin whitelist\)\. Execution requires explicit approval from the EMA Agent Owner/,

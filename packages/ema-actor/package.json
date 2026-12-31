@@ -8,19 +8,29 @@
   "types": "./dist/index.d.ts",
   "exports": {
     ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" },
+    "./activities/types.js": "./dist/activities/types.js",
     "./actor-store.js": "./dist/actor-store.js",
     "./cognition/actor-session.js": "./dist/cognition/actor-session.js",
     "./cognition/actor-evidence.js": "./dist/cognition/actor-evidence.js",
     "./cognition/actor-turn.js": "./dist/cognition/actor-turn.js",
+    "./cognition/attention.js": "./dist/cognition/attention.js",
     "./cognition/history-window.js": "./dist/cognition/history-window.js",
-    "./cognition/shared-moments.js": "./dist/cognition/shared-moments.js"
+    "./cognition/shared-moments.js": "./dist/cognition/shared-moments.js",
+    "./cognition/world-turn.js": "./dist/cognition/world-turn.js",
+    "./public-speech.js": "./dist/public-speech.js"
   },
-  "imports": { "#world": "@prism-shadow/ema-world" },
+  "imports": {
+    "#budget/*": "@prism-shadow/ema-budget/*",
+    "#world": "@prism-shadow/ema-world"
+  },
   "scripts": {
     "build": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\" && tsc && node -e \"require('node:fs').cpSync('src/runtime','dist/runtime',{recursive:true})\"",
     "typecheck": "tsc --noEmit",
     "test": "vitest run"
   },
   "dependencies": { "fast-xml-parser": "^5.12.0" },
-  "devDependencies": { "@prism-shadow/ema-world": "workspace:*" }
+  "devDependencies": {
+    "@prism-shadow/ema-budget": "workspace:*",
+    "@prism-shadow/ema-world": "workspace:*"
+  }
 }

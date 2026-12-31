@@ -10,14 +10,28 @@
     "directory": "packages/ema"
   },
   "type": "module",
-  "sideEffects": ["./dist/media-preview-worker.js"],
+  "sideEffects": ["./dist/cli/bin.js", "./dist/media/media-preview-worker.js"],
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "imports": {
     "#actor": "./dist/actor/index.js",
     "#actor/*": "./dist/actor/*",
+    "#budget": "./dist/budget/index.js",
+    "#budget/*": "./dist/budget/*",
+    "#cli": "./dist/cli/index.js",
+    "#cli/*": "./dist/cli/*",
+    "#config": "./dist/config/index.js",
+    "#config/*": "./dist/config/*",
+    "#media/*": "./dist/media/*",
     "#memory": "./dist/memory/index.js",
     "#memory/*": "./dist/memory/*",
+    "#penguin": "./dist/penguin/index.js",
+    "#penguin/*": "./dist/penguin/*",
+    "#persona": "./dist/persona/index.js",
+    "#persona/*": "./dist/persona/*",
+    "#personal/*": "./dist/personal/*",
+    "#training": "./dist/training/index.js",
+    "#training/*": "./dist/training/*",
     "#world": "./dist/world/index.js",
     "#world/*": "./dist/world/*"
   },
@@ -38,7 +52,7 @@
       "types": "./dist/scene.d.ts",
       "default": "./dist/scene.js"
     },
-    "./media-preview-worker": "./dist/media-preview-worker.js",
+    "./media-preview-worker": "./dist/media/media-preview-worker.js",
     "./expression": {
       "types": "./dist/expression/index.d.ts",
       "default": "./dist/expression/index.js"
@@ -53,11 +67,10 @@
     }
   },
   "bin": {
-    "ema": "./bin/ema.js"
+    "ema": "./dist/cli/bin.js"
   },
   "files": [
     "dist",
-    "bin",
     "README.md"
   ],
   "engines": {
@@ -88,8 +101,16 @@
   },
   "devDependencies": {
     "@prism-shadow/ema-actor": "workspace:*",
+    "@prism-shadow/ema-budget": "workspace:*",
+    "@prism-shadow/ema-cli": "workspace:*",
+    "@prism-shadow/ema-config": "workspace:*",
     "@prism-shadow/ema-expression": "workspace:*",
+    "@prism-shadow/ema-media": "workspace:*",
     "@prism-shadow/ema-memory": "workspace:*",
+    "@prism-shadow/ema-penguin": "workspace:*",
+    "@prism-shadow/ema-persona": "workspace:*",
+    "@prism-shadow/ema-personal": "workspace:*",
+    "@prism-shadow/ema-training": "workspace:*",
     "@prism-shadow/ema-world": "workspace:*",
     "@types/qrcode-terminal": "^0.12.2",
     "playwright": "^1.65.0",

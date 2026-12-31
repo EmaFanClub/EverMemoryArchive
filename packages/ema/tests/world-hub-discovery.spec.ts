@@ -3,14 +3,14 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { runScheduleCliCommand } from "../src/cli/schedule-commands.js";
-import { ensureEmaGlobalConfig } from "../src/config.js";
+import { runScheduleCliCommand } from "#cli/schedule-commands.js";
+import { ensureEmaGlobalConfig } from "#config";
 import {
   USE_EMA_WORLD_ROUTE_PREFIX,
   discoverHostedWorldHub,
   resolveWorldHubConnection,
-} from "../src/world-connection.js";
-import { createWorldHubInstance, type SharedWorldHub } from "../src/world-hub.js";
+} from "#penguin/world-connection.js";
+import { createWorldHubInstance, type SharedWorldHub } from "#penguin/world-hub.js";
 import type { EmaCtx } from "#world/interfaces.js";
 import { postWorldMessages } from "#world/world-post.js";
 
@@ -211,7 +211,7 @@ describe("World child Hub & CLI Auto-Discovery", () => {
   });
 
   it("rejects removed server commands before trying to load a config or contact the host", async () => {
-    const { runWorldCliCommand } = await import("../src/cli/world-commands.js");
+    const { runWorldCliCommand } = await import("#cli/world-commands.js");
     await expect(
       runWorldCliCommand(["world", "serve", "--config", "not-a-world-config.toml"], () => {}),
     ).rejects.toThrow("Expected 'ema world ls|get|post|defer'");
@@ -418,7 +418,7 @@ describe("World child Hub & CLI Auto-Discovery", () => {
   });
 
   it("sends multi-bubble --message posts sequentially and stops when pendingInbound arrives mid-burst", async () => {
-    const { runWorldCliCommand } = await import("../src/cli/world-commands.js");
+    const { runWorldCliCommand } = await import("#cli/world-commands.js");
     const sent: string[] = [];
     const reads: Record<string, string>[] = [];
     let pendingInbound: Array<{ text: string }> = [];

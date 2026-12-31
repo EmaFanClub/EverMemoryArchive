@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { runEmaCli } from "../src/cli.js";
+import { runEmaCli } from "#cli";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   appendColdArchiveRecord,

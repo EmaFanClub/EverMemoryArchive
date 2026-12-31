@@ -1,13 +1,14 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import fs from "node:fs";
 import path from "node:path";
+import { tmpdir } from "node:os";
 import { execFileSync } from "node:child_process";
 import {
   PenguinServerLLMClient,
   type LlmCallOptions,
-  type LlmCompletionResult,
+  type LlmCallResponse,
 } from "../src/index.js";
-import { loadUnifiedTomlConfig, washDatasetFromConfig, trainFromConfig, managePersonaFromConfig } from "../src/training/index.js";
+import { loadUnifiedTomlConfig, washDatasetFromConfig, trainFromConfig, managePersonaFromConfig } from "#training";
 
 class MockCliLLMClient extends PenguinServerLLMClient {
   public seenPrompts: string[] = [];
@@ -15,7 +16,7 @@ class MockCliLLMClient extends PenguinServerLLMClient {
   public override async complete(
     prompt: string,
     _options: LlmCallOptions,
-  ): Promise<LlmCompletionResult> {
+  ): Promise<LlmCallResponse> {
     this.seenPrompts.push(prompt);
     const metrics = {
       latencyMs: 10,
@@ -90,7 +91,7 @@ describe("Unified Single-TOML Training, Washing & Persona CLI", () => {
   let tmpDir = "";
 
   beforeEach(() => {
-    tmpDir = fs.mkdtempSync("/tmp/ema-unified-cli-test-");
+    tmpDir = fs.mkdtempSync(path.join(tmpdir(), "ema-unified-cli-test-"));
   });
 
   afterEach(() => {
@@ -200,11 +201,11 @@ describe("Unified Single-TOML Training, Washing & Persona CLI", () => {
     expect(syncedMd).toContain(syncPrompt);
   });
 
-  it("executes `ema.js wash` and `ema.js persona` via CLI with a single TOML config", () => {
+  it("executes `ema wash` and `ema persona` via CLI with a single TOML config", () => {
     const personaDir = path.join(tmpDir, "cli-fish");
     const configPath = path.join(personaDir, "persona.toml");
     const appDataDir = path.join(tmpDir, "app-data-cli");
-    const emaBin = path.resolve(__dirname, "../bin/ema.js");
+    const emaBin = path.resolve(__dirname, "../dist/cli/bin.js");
 
     const initOut = execFileSync(
       "node",

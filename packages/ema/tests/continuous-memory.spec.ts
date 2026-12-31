@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { continuousMemory, prepareEpisodes, CONTINUOUS_WINDOW_MS, type EpisodeReceipt } from "#memory/cognition/continuous-memory.js";
 import { memoryAblations } from "./memory-replay.js";
-import { PenguinServerLLMClient } from "../src/penguin/llm-client.js";
+import { PenguinServerLLMClient } from "#penguin/llm-client.js";
 
 const t = Date.UTC(2026,0,10);
 const scope = { actor:"a", source:"grant", space:"one" };
