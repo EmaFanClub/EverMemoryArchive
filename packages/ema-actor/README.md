@@ -5,9 +5,10 @@
 | 边界 | 入口与职责 |
 | --- | --- |
 | 启停 | [ActorHost](../../plugins/use-ema/src/services/actor-host.ts) 按发布身份串行启停。[startActor](src/runtime/actor/managed.mjs) 绑定存档，只有唯一合格的[住处](../../docs/reference/world.md#hd0-与-room)才接入场景。 |
-| 收件 | World 提供[输入事实](../ema-world/src/interfaces.ts)。宿主核对收件人，向[收件箱](src/input-batcher.ts)投递外部来信。工坊和 Room 私聊直接排进前台。 |
-| 观察 | [感知](src/cognition/world-attention.ts)合并同一段共享里亲眼见到的变化。[注意力](src/cognition/attention.ts)结合到访、呼唤、活动进度和前台忙闲决定何时观察。 |
+| 收件 | World 提供[输入事实](../ema-world/src/interfaces.ts)。宿主核对收件人，向[收件箱](../ema-cognition/src/input-batcher.ts)投递外部来信。工坊和 Room 私聊直接排进前台。 |
+| 观察 | [感知](../ema-cognition/src/world-attention.ts)合并同一段共享里亲眼见到的变化。[注意力](src/cognition/attention.ts)结合到访、呼唤、活动进度和前台忙闲决定何时观察。 |
 | 处理 | 观察和来信进入[同一个前台](../../plugins/use-ema/src/services/actor-runner.ts)。[接单](../../docs/reference/actor.md#前台回合的状态机)时才划去已提交的变化和通知，后来发生的事留到下一轮。 |
+| 行动 | 角色从[本轮目标和世界](../ema-action/src/index.ts)中选择向谁发言、做什么。宿主核验权限，目标或世界执行并返回[回执](../../docs/reference/actor.md#提交与回执)。模型的普通终稿不自动发送。 |
 | 提交 | Actor 持有[写锁](src/archive-writer.ts)，在 `writer.sqlite` 保存角色进度。接入住处时同一事务更新该住处的物理状态；没有住处时保留原场景。 |
 
 ## 同一份世界，多个入口

@@ -1,6 +1,6 @@
 import { resolve } from "node:path";
 import { actorDigest, DEFAULT_PENGUIN_PROJECT_ID, readWorldState, type ActionReceipt, type WorldState } from "@prism-shadow/EverMemoryArchive";
-import type { World } from "./actor-actions.js";
+import type { World } from "@prism-shadow/EverMemoryArchive/action";
 import type { ActorPort } from "./actor-host.js";
 
 export interface TextTurn {

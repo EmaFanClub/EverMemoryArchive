@@ -1,6 +1,6 @@
-// Run from this checkout after building packages/ema. No network or real clients.
+// Run from this checkout after building packages/ema-action-motion. No network or real clients.
 import assert from "node:assert/strict";
-import { pairScores, inspectPairPose } from "../../../packages/ema/dist/expression/index.js";
+import { pairScores, inspectPairPose } from "../../../packages/ema-action-motion/dist/index.js";
 import { rehearse } from "./pair-rehearsal.mjs";
 const stats = {
   scores: 0,

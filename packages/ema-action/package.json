@@ -1,0 +1,19 @@
+{
+  "name": "@prism-shadow/ema-action",
+  "version": "0.2.1",
+  "private": true,
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" },
+    "./notebook.js": "./dist/notebook.js",
+    "./public-speech.js": "./dist/public-speech.js"
+  },
+  "scripts": {
+    "build": "node -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\" && tsc",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "fast-xml-parser": "^5.12.0"
+  }
+}

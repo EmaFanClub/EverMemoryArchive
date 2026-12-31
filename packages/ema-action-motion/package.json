@@ -1,5 +1,5 @@
 {
-  "name": "@prism-shadow/ema-expression",
+  "name": "@prism-shadow/ema-action-motion",
   "version": "0.2.1",
   "private": true,
   "description": "Browser-safe timing and contact motion for EMA renderers.",

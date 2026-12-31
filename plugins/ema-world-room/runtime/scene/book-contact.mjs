@@ -6,7 +6,7 @@ import {
   sampleTransfer,
   sampleLeaf,
   startContact,
-} from "@prism-shadow/EverMemoryArchive/expression";
+} from "@prism-shadow/EverMemoryArchive/action-motion";
 
 // World-space endpoints come from the shelf / actor adapter. The inverse
 // transfer and its visual projection use the very same displacement curve.

@@ -11,7 +11,7 @@ import { openMemory, type Reading } from "./session-memory.js";
 import { assembleActorTurn, resolveActorContext, type ActorContext, type SessionHost } from "./actor-context.js";
 import { ChatArchiveError, chatStore, enqueueCompanionTurn, type PersonaChatSession } from "./chat-session.js";
 import { presentOrigin } from "./origin-store.js";
-import { worldNames, type Environment, type Speak, type Worlds } from "./actor-actions.js";
+import { TurnActions, type PostTarget, type Worlds } from "@prism-shadow/EverMemoryArchive/action";
 import { mediaWorlds } from "./media-worlds.js";
 import type { Actors } from "./actor-host.js";
 
@@ -20,8 +20,8 @@ interface Observation {
   worlds?: Worlds;
   discover?: boolean;
   batch?: readonly EmaInput[];
-  local?: "chat" | "presence";
-  reply?: Speak;
+  privateTurn?: boolean;
+  targets?: readonly PostTarget[];
   validate?(): void;
   audience?: ActorAudience;
   header?: string;
@@ -65,7 +65,7 @@ export async function runForeground(ctx: ActorContext, view: Observation,
   store = chatStore(ctx.directory),
 ) {
   const { directory, safeId, chat, transport, projectId, identity } = ctx;
-  const { audience, scene, reply } = view;
+  const { audience, scene } = view;
   const actions = ctx.mcpUrl ? ctx.actions : undefined;
   const now = Date.now(), installed = ctx.installation();
   // The actor's own state comes from the installation, never from the route.
@@ -103,20 +103,13 @@ export async function runForeground(ctx: ActorContext, view: Observation,
   const references: string[] = [];
   const facts: string[] | undefined = scene?.event === "clock" && !scene.addressed && view.discover &&
     actions?.requestWorld && ctx.instance && installed?.offline === false ? [] : undefined;
-  let environment: Environment | undefined;
-  const posts = new Map<string, Speak>();
-  let speech = "";
+  let turnActions: TurnActions | undefined;
   const recalled: string[] = [];
   const memory = memoryView.recall && { from:ref(), recall(query:string) {
     const result = memoryView.recall!(query);
     recalled.push(result);
     return result;
   } };
-  const offerPost = (label: string, send: Speak) => {
-    const to = ref();
-    posts.set(to, send);
-    references.push(label, "to: " + to);
-  };
   if (actions) {
     if (memory) references.push("from: " + memory.from);
     if (view.discover) validate();
@@ -127,27 +120,14 @@ export async function runForeground(ctx: ActorContext, view: Observation,
         instance: ctx.instance, online: installed?.offline === false, signal: controls.signal, facts,
       }),
     };
-    const names = worldNames(worlds);
-    if (names.length) {
-      environment = { here: ref(), worlds };
-      references.push(`here: ${environment.here} (${names.join(", ")})`);
-    }
-    if (view.local) offerPost(view.local === "presence" ? "在房间里说话（限一条）：" : "回复当前私聊（多段合为一句台词）：", async messages => {
-      const text = messages.join("\n");
-      if (speech || (view.local === "presence" && (messages.length !== 1 || !canSay(text))))
-        return { stage: "rejected", reason: "message" };
-      speech = text;
-      return { stage: "queued" };
-    });
-    if (reply) offerPost("回复当前交谈对象：", async (messages,check) =>
-      messages.every(canSay) && (messages.length < 2 || canSay(messages.join("")))
-        ? reply(messages,check) : {stage:"rejected",reason:"message"});
-    for (const {label, post} of scene?.recipient?.targets ?? []) {
-      offerPost(label + "（限一条）：", async messages =>
-        messages.length === 1 && canSay(messages[0])
-          ? post(messages[0])
-          : { stage: "rejected", reason: "message" });
-    }
+    const targets = view.privateTurn ? view.targets : view.targets?.map<PostTarget>(target => ({
+      label: target.label,
+      post: (messages, check) => messages.every(canSay) && (messages.length < 2 || canSay(messages.join("")))
+        ? target.post(messages, check) : { stage: "rejected", reason: "message" },
+    }));
+    turnActions = new TurnActions({ worlds, targets }, ref);
+    if (turnActions.here) references.push(`here: ${turnActions.here} (${turnActions.names.join(", ")})`);
+    for (const { label, to } of turnActions.targets) references.push(label, "to: " + to);
   }
   let sent!: ReturnType<typeof render>;
   // A reused handle also heard the private turns directly, even without a
@@ -192,7 +172,7 @@ export async function runForeground(ctx: ActorContext, view: Observation,
     let close: (() => Promise<void>) | undefined;
     const beforeSubmit = (sessionId: string) => {
       validate();
-      close = actions?.open(sessionId, { posts, environment, memory, validate });
+      close = actions?.open(sessionId, { turn: turnActions, memory, validate });
       controls.beforeSubmit?.(sessionId);
       // Once the request leaves, even a lost response can mean the model
       // remembers it. Lend only the actual reused handle, until commit makes
@@ -233,7 +213,7 @@ export async function runForeground(ctx: ActorContext, view: Observation,
   }
   const turn = await runActorSession(chat, {
     transport:transport.kind, identity, project:projectId,
-    grant:installed?.source, privateTurn:view.local==="chat",
+    grant:installed?.source, privateTurn:view.privateTurn,
     transient:view.transient || controls.images?.some(image => !!image.trim()),
   }, submit).catch(error=>{
     lookup.failed?.();
@@ -260,7 +240,7 @@ export async function runForeground(ctx: ActorContext, view: Observation,
   // A final model message belongs to this session. Only World posts cross
   // into the conversation, including for a silent turn with a real action.
   const { sessionId, metrics, toolCallsCount, toolCalls } = turn.result;
-  return { res: { sessionId, metrics, toolCallsCount, toolCalls }, commit, speech, failed:lookup.failed,
+  return { res: { sessionId, metrics, toolCallsCount, toolCalls }, commit, failed:lookup.failed,
     included: sent.included, shared: sent.shared };
 }
 
@@ -318,9 +298,20 @@ export function runObservation(owner:ObservationOwner, observation:WorldObservat
       facts !== undefined && "<Observation>" + escapeXml(JSON.stringify(facts)) + "</Observation>",
       peer?.outgoing && "对方欢迎你主动来聊天。",
     ].filter(Boolean).join("\n");
-    const {res,commit,included,speech,shared,failed}=await runForeground(ctx,{
+    let speech = "";
+    const targets: PostTarget[] = [];
+    if (addressed && observation.room) targets.push({
+      label: "在房间里说话（限一条）：",
+      post(messages) {
+        if (speech || messages.length !== 1) return { stage: "rejected", reason: "message" };
+        speech = messages[0];
+        return { stage: "queued" };
+      },
+    });
+    targets.push(...recipient?.targets ?? []);
+    const {res,commit,included,shared,failed}=await runForeground(ctx,{
       frame: actor, prompt, header: '<Event kind="' + event + '"/>', validate: validateAudience,
-      local: addressed && observation.room ? "presence" : undefined,
+      targets,
       scene: observation, discover: event === "clock" && cfg.activities?.personas[id]?.publicShelf,
     },{
       signal,

@@ -1,7 +1,7 @@
 {
   "name": "@prism-shadow/EverMemoryArchive",
   "version": "0.2.1",
-  "description": "EverMemoryArchive public API and CLI for actors, memory, Worlds and expression.",
+  "description": "EverMemoryArchive public API and CLI for actors, cognition, memory, Worlds and actions.",
   "author": "Ema Fan Club",
   "license": "Apache-2.0",
   "repository": {
@@ -10,26 +10,27 @@
     "directory": "packages/ema"
   },
   "type": "module",
-  "sideEffects": ["./dist/cli/bin.js", "./dist/media/media-preview-worker.js"],
+  "sideEffects": ["./dist/cli/bin.js", "./dist/cognition/media-preview-worker.js"],
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "imports": {
+    "#action": "./dist/action/index.js",
+    "#action/*": "./dist/action/*",
     "#actor": "./dist/actor/index.js",
     "#actor/*": "./dist/actor/*",
     "#budget": "./dist/budget/index.js",
     "#budget/*": "./dist/budget/*",
     "#cli": "./dist/cli/index.js",
     "#cli/*": "./dist/cli/*",
+    "#cognition/*": "./dist/cognition/*",
     "#config": "./dist/config/index.js",
     "#config/*": "./dist/config/*",
-    "#media/*": "./dist/media/*",
     "#memory": "./dist/memory/index.js",
     "#memory/*": "./dist/memory/*",
     "#penguin": "./dist/penguin/index.js",
     "#penguin/*": "./dist/penguin/*",
     "#persona": "./dist/persona/index.js",
     "#persona/*": "./dist/persona/*",
-    "#personal/*": "./dist/personal/*",
     "#training": "./dist/training/index.js",
     "#training/*": "./dist/training/*",
     "#world": "./dist/world/index.js",
@@ -44,6 +45,14 @@
       "types": "./dist/training/index.d.ts",
       "default": "./dist/training/index.js"
     },
+    "./action": {
+      "types": "./dist/action/index.d.ts",
+      "default": "./dist/action/index.js"
+    },
+    "./action-motion": {
+      "types": "./dist/action-motion/index.d.ts",
+      "default": "./dist/action-motion/index.js"
+    },
     "./actor": {
       "types": "./dist/actor.d.ts",
       "default": "./dist/actor.js"
@@ -52,10 +61,10 @@
       "types": "./dist/scene.d.ts",
       "default": "./dist/scene.js"
     },
-    "./media-preview-worker": "./dist/media/media-preview-worker.js",
+    "./media-preview-worker": "./dist/cognition/media-preview-worker.js",
     "./expression": {
-      "types": "./dist/expression/index.d.ts",
-      "default": "./dist/expression/index.js"
+      "types": "./dist/action-motion/index.d.ts",
+      "default": "./dist/action-motion/index.js"
     },
     "./world-sdk": {
       "types": "./dist/world-sdk.d.ts",
@@ -100,16 +109,16 @@
     }
   },
   "devDependencies": {
+    "@prism-shadow/ema-action": "workspace:*",
+    "@prism-shadow/ema-action-motion": "workspace:*",
     "@prism-shadow/ema-actor": "workspace:*",
     "@prism-shadow/ema-budget": "workspace:*",
     "@prism-shadow/ema-cli": "workspace:*",
+    "@prism-shadow/ema-cognition": "workspace:*",
     "@prism-shadow/ema-config": "workspace:*",
-    "@prism-shadow/ema-expression": "workspace:*",
-    "@prism-shadow/ema-media": "workspace:*",
     "@prism-shadow/ema-memory": "workspace:*",
     "@prism-shadow/ema-penguin": "workspace:*",
     "@prism-shadow/ema-persona": "workspace:*",
-    "@prism-shadow/ema-personal": "workspace:*",
     "@prism-shadow/ema-training": "workspace:*",
     "@prism-shadow/ema-world": "workspace:*",
     "@types/qrcode-terminal": "^0.12.2",

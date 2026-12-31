@@ -1,4 +1,4 @@
-// Frozen out-of-domain check. Usage after building packages/ema:
+// Frozen out-of-domain check. Usage after building packages/ema-action-motion:
 // node scripts/expression/evaluate.mjs /path/to/fsdd/recordings
 // FSDD 26eb9aaf76e81b692f806f9140c2d2777410d7a1, CC BY-SA 4.0
 // https://github.com/Jakobovski/free-spoken-digit-dataset
@@ -6,7 +6,7 @@
 // not semantic timing. Keep rejected examples in all end-to-end metrics.
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { planSmileTiming } from "../../packages/ema/dist/expression/index.js";
+import { planSmileTiming } from "../../packages/ema-action-motion/dist/index.js";
 const folder = process.argv[2];
 if (!folder) throw Error("Expected FSDD recordings directory");
 const names = readdirSync(folder)

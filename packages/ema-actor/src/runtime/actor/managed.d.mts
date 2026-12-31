@@ -1,3 +1,4 @@
+import type {PostTarget, World} from "#action";
 import type {ActorBinding, ActorEvent} from "../../cognition/actor-turn.js";
 import type {ActorAnswer, ActorLoop, ActorReport} from "./service.mjs";
 import type {AutonomousMemory} from "./memory.mjs";
@@ -10,9 +11,9 @@ export type WorldObservation = {
   association?:string;
   recipient?:{
     current():ContactTarget | undefined;
-    targets:{label:string;post(text:string):ActionReceipt}[];
+    targets:readonly PostTarget[];
   };
-  room?(action:string|undefined,args:Record<string,unknown>,check:()=>void):unknown;
+  room?:World;
   event:ActorEvent; addressed?:boolean; facts?:unknown;
 };
 export type RoomPeer = {

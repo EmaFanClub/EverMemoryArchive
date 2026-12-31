@@ -22,7 +22,8 @@ import {
   type ImagePreviewCompressor,
 } from "./media-preview.js";
 import { isPathWithinAllowedRoots, readRegularFileBounded } from "./safe-file-read.js";
-import { inspectOrDecodeInboundAudio, type EmaSttTranscriber } from "./senses/index.js";
+import { inspectOrDecodeInboundAudio } from "./senses/stt.js";
+import type { EmaSttTranscriber } from "./senses/types.js";
 
 export {
   defaultCompressImagePreview,

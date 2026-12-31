@@ -190,6 +190,7 @@ for (const [expected,cases] of Object.entries({
       assert.equal(event,present?"arrival":"clock");
       assert.ok(facts.habitat);
       const target=view.recipient?.targets.find(t=>t.label.includes(via==="phone"?"手机":"电脑"));
+      const post=text=>target.post([text],()=>{});
       assert.equal(!!target,scenario!=="no-grant");
       assert.ok(!("offers" in view));
       if (scenario==="bad-id") {
@@ -197,7 +198,7 @@ for (const [expected,cases] of Object.entries({
       } else if (scenario==="during-observation") {
         const before=await room("inspect",{},()=>{});
         incoming();
-        assert.deepEqual(target.post(speech),{stage:"rejected",reason:"unavailable"});
+        assert.deepEqual(post(speech),{stage:"rejected",reason:"unavailable"});
         assert.deepEqual(await room("inspect",{},()=>{}),before);
       } else if (present) {
         assert.ok((await room("inspect",{object:"visitor"},()=>{})).verbs.includes("glance"));
@@ -209,15 +210,20 @@ for (const [expected,cases] of Object.entries({
             revision:l.habitat.revision,serial:l.dwelling.rev})).ok);
           assert.deepEqual(await room("inspect",{},()=>{}),{stage:"rejected",reason:"expired"});
         }
-        assert.deepEqual(target.post("密钥 abc"),{stage:"rejected",reason:"message"});
+        assert.deepEqual(post("密钥 abc"),{stage:"rejected",reason:"message"});
         assert.ok(route.accepts(secret));
-        assert.deepEqual(target.post(secret),{stage:"rejected",reason:"message"});
-        assert.deepEqual(target.post(speech),{stage:"queued"});
-      } else if (!["no-choice","no-grant"].includes(scenario)) target.post(scenario==="silent"?"":speech);
+        assert.deepEqual(post(secret),{stage:"rejected",reason:"message"});
+        if (scenario==="phone") {
+          assert.deepEqual(target.post([speech,speech],()=>{}),{stage:"rejected",reason:"message"});
+          assert.throws(()=>target.post([speech],()=>{throw Error("expired");}),/expired/);
+          assert.equal(l.turn.pending,undefined);
+        }
+        assert.deepEqual(post(speech),{stage:"queued"});
+      } else if (!["no-choice","no-grant"].includes(scenario)) post(scenario==="silent"?"":speech);
       if (scenario==="after-selection") incoming();
       if (scenario==="grant-lost-at-commit") grant=null;
       if (scenario==="task-lost") throw Error("SSE lost before commit");
-      if (scenario==="second-selection") assert.equal(target.post(speech).stage,"rejected");
+      if (scenario==="second-selection") assert.equal(post(speech).stage,"rejected");
       if (scenario==="withdrawn-caption") {
         guest.view.listening=false;
         guest.update();
@@ -328,7 +334,7 @@ test("the first eligible retry after backoff can still choose a QQ device",async
   const l=await fixture({now,clock:()=>now,observe:({recipient})=>{
     offers.push(recipient?.targets.length??0);
     if (offers.length===1) return {error:"stream"};
-    recipient?.targets[0].post("午安");
+    recipient?.targets[0].post(["午安"],()=>{});
     return {usage};
   }});
   try {

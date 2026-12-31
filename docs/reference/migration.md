@@ -36,7 +36,7 @@
 - **已有配对的来访设备。** 对已固定入口的 `penguin-v1` 配对，按[配对说明](../../plugins/ema-world-room/README.md)用 `build-host.mjs` 在原来访目录下构建完整的新程序。新入口是 `room-code/<构建标识>/plugins/ema-world-room/runtime/start.mjs`，[只有既有配对可用旧目录](../../plugins/ema-world-room/src/launcher.ts#L28)。用 `pair.mjs --update-launcher` [核对原配对并替换入口路径和摘要](../../plugins/ema-world-room/tools/pair.mjs#L98)，不要手改路径。沿用原项目、伙伴、主机、授权、房间和外观，包括已配置的来访者 Snow。
 - **远端原机。** 更新 `use-ema`，把 [owner.mjs](../../plugins/ema-world-room-hd0/resident/owner.mjs) [连同依赖构建](../../plugins/use-ema/tests/resident-room.spec.ts#L95)到原 `current/life/` 目录。实况和互动[统一使用新版入口](../../plugins/ema-world-room/runtime/server/resident.mjs#L13)，不再调用旧 `feed.mjs`。要查看[轨迹、回顾或收件箱](../../plugins/ema-world-room/runtime/server/trajectory.mjs#L237)，还需分别构建同版的 [trajectory.mjs](../../plugins/ema-world-room-hd0/resident/trajectory.mjs) 和 [inbox.mjs](../../plugins/ema-world-room-hd0/resident/inbox.mjs)，仍放在原 `current/life/` 下。[已登记的伙伴](migration.md#从独立运行时迁移)保留原实例和存档，不重新登记。
 
-**本机角色。** 保留 `--host @actor`。实况和互动走[宿主 IPC](../../plugins/use-ema/src/world-client.ts#L156)，不走远端协议。
+**本机角色。** 保留 `--host @actor`。实况和互动走[宿主 IPC](../../plugins/use-ema/src/world-client.ts#L161)，不走远端协议。
 
 **工作台和来访程序分别更新。** 旧来访程序（如 `9bba0582`）启用 `notice-visit` 后，连续看实况约六秒就可能通知伙伴你来了。只想旁观时，先核对配对指向的来访程序，再按本版的[来访规则](perception.md#只看与来访)打开。
 
@@ -110,13 +110,15 @@ Penguin 宿主内的 [`ActorHost`](../../plugins/use-ema/src/services/actor-host
 
 WorldHub 不再自建输入队列。托管角色使用宿主的 [`CompanionRuntime`](../../plugins/use-ema/src/services/companion-runtime.ts)；独立使用 SDK 时，如需本地收集事件，须显式传入 `ctx.inputBatcher`。未指定存储时不再读写旧原型目录。
 
-[`openQueue`](../../packages/ema-actor/src/input-batcher.ts) 在打开旧队列时用一个事务把 `input_queue` 的单一消息号主键改成 `(id, world)`，保留原顺序、时间和已有的来信凭据。重启后按[交接状态](storage.md#世界与适配器)恢复，不重排可能已经发言的批次。旧版已忽略的同号来信无法靠迁移找回。
+[`openQueue`](../../packages/ema-cognition/src/input-batcher.ts) 在打开旧队列时用一个事务把 `input_queue` 的单一消息号主键改成 `(id, world)`，保留原顺序、时间和已有的来信凭据。重启后按[交接状态](storage.md#世界与适配器)恢复，不重排可能已经发言的批次。旧版已忽略的同号来信无法靠迁移找回。
 
 **书架。** 用 [`readDiscoveryShelf`](../../packages/ema-world/src/reading/discovery.ts#L117) 查缓存；[`DiscoveryShelf.read`](../../packages/ema-world/src/reading/discovery.ts#L127) 返回 `{ cards, guidance, readable }`，不再提供 `chooseDiscoveries`。调用 [`readPageReceipts`](../../packages/ema-world/src/reading/shelf-store.ts#L120)时，第四个参数传起始时间或待查的内容标识数组。`recordPageReceipt` 只传角色目录、浏览范围、内容标识和打开时间，由存储核对前一次打开。
 
 **阅读协作实验。** SDK 已移除 `conveneReading`、`interestAgent`、`continuityAgent` 和类型 `ReadingFrame`、`InterestView`、`ContinuityView`、`ReadingAgents`、`ReadingDecision`，不保留别名。删除这些导入。角色直接[查目录和翻开摘录](world.md#公共书架)，不需要先提名候选。[`npm run lab:identity`](../IDENTITY.md) 现在验证实际的阅读路径。
 
-**对话。** 构造来信时不再传 `flowState` 或维护 `EmaConversationFlowTracker`。提示词用 [`formatBatchToXml`](../../packages/ema-actor/src/cognition/input-xml.ts) 格式化[原消息和时间](../../packages/ema-actor/src/cognition/world-turn.ts#L64)，不加载收件队列。
+**对话。** 构造来信时不再传 `flowState` 或维护 `EmaConversationFlowTracker`。提示词用 [`formatBatchToXml`](../../packages/ema-cognition/src/input-xml.ts) 格式化[原消息和时间](../../packages/ema-cognition/src/world-turn.ts#L64)，不加载收件队列。
+
+**主动发言。** `/actor` 的 [`WorldObservation`](../../packages/ema-actor/src/runtime/actor/managed.d.mts) 中，`recipient.targets` 现为 `readonly PostTarget[]`。从 `/action` 导入 [`PostTarget`](../../packages/ema-action/src/index.ts)，把 `post(text)` 改为 `post(messages, check)`，执行前调用 `check()`。原来的单条调用改传 `[text]` 和本轮校验函数；[主动联系仍限一条](../../packages/ema-actor/src/runtime/actor/service.mjs#L156)，`queued` 不表示已发送。
 
 **B 站直播。** [订阅时指定房间](../../plugins/ema-world-bilibili/src/world.ts#L103)。收到礼物、醒目留言或大航海事件后，若要致谢，用 [`danmaku.send`](../../plugins/ema-world-bilibili/src/world-action-docs.ts#L61) 明确给出房间 `roomId` 和正文 `message`。原 `danmaku.thank_*` 和对应短名不再可用。
 

@@ -1,5 +1,5 @@
 {
-  "name": "@prism-shadow/ema-media",
+  "name": "@prism-shadow/ema-cognition",
   "version": "0.2.1",
   "private": true,
   "type": "module",
@@ -8,10 +8,13 @@
   ],
   "exports": {
     "./senses/config.js": "./dist/senses/config.js",
-    "./senses/types.js": "./dist/senses/types.js"
+    "./senses/types.js": "./dist/senses/types.js",
+    "./speaker.js": "./dist/speaker.js",
+    "./world-attention.js": "./dist/world-attention.js",
+    "./world-turn.js": "./dist/world-turn.js"
   },
   "imports": {
-    "#actor/*": "@prism-shadow/ema-actor/*",
+    "#action/*": "@prism-shadow/ema-action/*",
     "#world": "@prism-shadow/ema-world",
     "#world/*": "@prism-shadow/ema-world/*"
   },
@@ -22,10 +25,11 @@
   },
   "dependencies": {
     "@imagemagick/magick-wasm": "0.0.47",
+    "fast-xml-parser": "^5.12.0",
     "silk-wasm": "^3.7.1"
   },
   "devDependencies": {
-    "@prism-shadow/ema-actor": "workspace:*",
+    "@prism-shadow/ema-action": "workspace:*",
     "@prism-shadow/ema-world": "workspace:*"
   }
 }

@@ -18,7 +18,7 @@ export type OpenScene = (
   close(): Promise<void>;
 }>;
 
-export type WorldClient = Pick<WorldProcess, "router" | "mounted" | "inspect" | "bind" | "enrich" | "access" | "local">;
+export type WorldClient = Pick<WorldProcess, "router" | "mounted" | "inspect" | "bind" | "enrich" | "access" | "local" | "action">;
 
 /** UseEma owns the child and the live Actor callbacks, never a second Hub or adapter. */
 export class WorldProcess {
@@ -121,6 +121,11 @@ export class WorldProcess {
 
   bind(id: string, actor: string | null) {
     return this.call("bind", id, actor);
+  }
+
+  action(id: string, actor: string) {
+    if (!this.worlds.get(id)?.actions) return;
+    return (action?: string) => this.call("act", id, actor, action);
   }
 
   async enrich(id: string, input: readonly EmaInput[]) {

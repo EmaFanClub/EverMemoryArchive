@@ -8,7 +8,8 @@ import {
 } from "@prism-shadow/EverMemoryArchive";
 import { BilibiliWorld } from "../../ema-world-bilibili/src/world.js";
 import { createUseEmaRoutes } from "../src/routes.js";
-import { ActorActions, type ActInput, type Worlds } from "../src/services/actor-actions.js";
+import { TurnActions, type ActInput, type Worlds } from "@prism-shadow/EverMemoryArchive/action";
+import { ActorActions } from "../src/services/actor-actions.js";
 import { createActorMcp } from "../src/services/actor-mcp.js";
 import { mediaWorlds } from "../src/services/media-worlds.js";
 import { ReadingDesk } from "../src/services/reading.js";
@@ -25,7 +26,7 @@ const input = (content: string): EmaInput => ({
 function task(actions: ActorActions, worlds: Worlds) {
   const here = crypto.randomUUID(), name = "mcp__ema__act";
   let toolCallId: string, input: ActInput;
-  const close = actions.open("live", { environment: { here, worlds }, validate() {} });
+  const close = actions.open("live", { turn: new TurnActions({ worlds }, () => here), validate() {} });
   const mcp = createActorMcp(actions, {
     listToolCalls: () => [{ name, toolCallId }],
     liveRun: () => ({ omitted: 0, records: [{ type: "model_msg", payload: {

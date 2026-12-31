@@ -34,10 +34,15 @@ export function endpoints(
     if (ts.isCallExpression(n) && n.expression.name?.text === "registerTool")
       registrations.set(n.arguments[0].text, n);
   });
+  const actorInputs = declaration(actionsFile, "ActorInputs").type.members;
   function tool(name, type, section) {
     const node = registrations.get(name);
     if (!node) throw Error("Missing EMA tool: " + name);
-    const fields = declaration(actionsFile, type).type.members.map((m) => m.name.text + (m.questionToken ? "?" : ""));
+    const argument = actorInputs.find((m) => m.name.text === name)?.type;
+    const shape = type === "ActorInputs" ? argument
+      : argument?.typeName?.text === type && declaration("packages/ema-action/src/index.ts", type).type;
+    if (!shape || !ts.isTypeLiteralNode(shape)) throw Error("Check ActorInputs against " + type);
+    const fields = shape.members.map((m) => m.name.text + (m.questionToken ? "?" : ""));
     const input = node.arguments[1].properties.find((p) => p.name?.text === "inputSchema")?.initializer;
     const schema = input?.expression?.name?.text === "refine" ? input.expression.expression : input;
     const inputs = schema?.arguments[0].properties.map((p) =>
@@ -208,7 +213,7 @@ export function endpoints(
         link("实际回执", "actor:提交与回执") + "为准。",
       "## 现场行动与回忆",
       tool("act", "ActInput", "现场行动与回忆"),
-      "`here` 是" + link("本轮现场凭证", "interfaces/Environment") + "。只传 `here` 返回 `worlds`；加上 `world` 可查这个世界的操作和参数。",
+      "`here` 指向" + link("本轮可访问的世界", "interfaces/Worlds") + "。只传 `here` 返回 `worlds`；加上 `world` 可查这个世界的操作和参数。",
       "已知操作可以直接调用。`action` 必须指明 `world`，`args` 只能跟随 `action`。下表是" + link("现有 World 的例子", "world:世界与适配器") + "，当下能用哪些，以本轮授权和执行时的现场为准。",
       table(["world", "action 与 args", "实际含义"], [
         [code("room"), "`inspect({object?})` · `move({object})` · `listen({object: 'visitor'})`", "自述含 `description` 和无需指定物件的 `verbs`。用 `inspect` 查现场，指定 `object` 则查该对象的动词。侧耳听时，`action` 填 `listen`，`args` 填 `{object: 'visitor'}`，仍须核对" + link("当时的许可", "perception:交谈与原位动作") + "。"],
@@ -218,7 +223,7 @@ export function endpoints(
         [code("invitation"), "`offer({activity, when})` · `withdraw({ref})` · `answer({ref, state})`", "记录发出的邀请、撤回或对方的回应，不代替发言。"],
       ]),
       "例如 `act({here, world: 'room', action: 'move', args: {object: 'desk'}})` 请求走到书桌旁。是否生效看" + link("执行回执", "world:行动与回执") + "；`started` 只表示已经开始。",
-      tool("recall", "RecallInput", "现场行动与回忆"),
+      tool("recall", "ActorInputs", "现场行动与回忆"),
       "本轮给出 `from` 才能回想，与是否有收件对象 `to` 无关。`query` 填记得的一段原话。默认记忆忽略大小写和空白后按连续文字匹配，不分词，也不做语义搜索。例如「约定 第三章」匹配不到「约定明天读第三章」。 " +
         link("近期对话与主动回想", "memory:近期对话的选取"),
       "## Studio 与工坊",
@@ -329,6 +334,7 @@ export function endpoints(
       "`ema world` 访问运行中的宿主或 `--url` 指定的服务。B 站结果可由[插件格式化](../../plugins/ema-world-bilibili/src/cli.ts)。`--raw` 不加载展示逻辑。",
     ),
   );
-  if (tools.length !== registrations.size) throw Error("Review EMA tool registrations");
+  if (tools.length !== registrations.size || tools.length !== actorInputs.length)
+    throw Error("Review EMA tool registrations");
   return tools;
 }

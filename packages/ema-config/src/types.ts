@@ -9,7 +9,7 @@ import type { ReadingOptions } from "#world/reading/options.js";
 import type { RouteKey, WorldSettings } from "#world/settings.js";
 import type { QuietPolicyConfig } from "#actor/activities/types.js";
 import type { EmaBudgetPolicyConfig } from "#budget/pricing-policy.js";
-import type { EmaSensesConfig } from "#media/senses/types.js";
+import type { EmaSensesConfig } from "#cognition/senses/types.js";
 
 export const DEFAULT_PENGUIN_PROJECT_ID = "default_project";
 export const PENGUIN_SYSTEM_AGENT_ID = "system_agent";

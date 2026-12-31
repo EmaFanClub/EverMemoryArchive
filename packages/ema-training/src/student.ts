@@ -1,5 +1,5 @@
 import fs from "node:fs";
-import { splitActorText } from "#actor/public-speech.js";
+import { splitActorText } from "#action/public-speech.js";
 import type { MemoryItem } from "#memory/records.js";
 import type { PenguinServerLLMClient } from "#penguin/llm-client.js";
 import { extractJsonFromLlm, type LlmCallMetrics, type LlmCallOptions } from "#penguin/sse-stream.js";

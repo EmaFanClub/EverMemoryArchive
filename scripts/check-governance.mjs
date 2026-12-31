@@ -438,7 +438,7 @@ export function checkPackageBoundaries(trackedFiles, ratchet, errors, repoRoot =
   }
 
   // 1d. Plugins consume public EMA entries, never implementation package paths.
-  const worldEntries = new Set(["world-sdk", "actor", "scene", "expression"]
+  const worldEntries = new Set(["world-sdk", "action", "action-motion", "actor", "scene", "expression"]
     .map((entry) => "@prism-shadow/EverMemoryArchive/" + entry));
   for (const rel of trackedFiles) {
     if (
@@ -466,7 +466,7 @@ export function checkPackageBoundaries(trackedFiles, ratchet, errors, repoRoot =
       ) {
         errors.push(
           `[G-5] ${rel} imports non-SDK core entrypoint "${ref.specifier}" (${ref.kind}); ` +
-            `use a public EMA World, Scene, Actor or expression entry.`,
+            `use a public EMA World, Action, Motion, Scene or Actor entry.`,
         );
       } else if (ref.specifier.startsWith(".")) {
         const resolvedTarget = path.resolve(path.dirname(absFile), ref.specifier);

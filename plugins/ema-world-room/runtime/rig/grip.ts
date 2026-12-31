@@ -5,7 +5,7 @@ import {
   type FingerPad,
   type PinchFit,
   type SupportLip,
-} from "@prism-shadow/EverMemoryArchive/expression";
+} from "@prism-shadow/EverMemoryArchive/action-motion";
 import type { HandTarget } from "../contracts/pose.ts";
 
 // Distance from the IK wrist joint to the ordinary palm target, in metres.

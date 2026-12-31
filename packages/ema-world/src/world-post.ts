@@ -1,58 +1,6 @@
-import { postReceipt } from "./cognition/world-posts.js";
+import { postReceipt, sendWorldMessages, type Confirm, type TextPost } from "#action";
 
 type RequestWorld = (route: string, init: RequestInit) => Promise<unknown>;
-type Confirm = (post: { world: string; channel: string; messageId: string; text: string }) => void | Promise<void>;
-type TextPost = { world: string; channel: string; messages: readonly string[]; delayMs?: number };
-
-/** One platform hand-off per message. A later failure must not lose or replay a confirmed prefix. */
-export async function sendWorldMessages(target: TextPost & {
-  send(text: string): Promise<unknown>;
-  interrupted(): boolean | Promise<boolean>;
-  onConfirmed?: Confirm;
-  throwFirst?: boolean;
-}) {
-  const { world, channel, messages, delayMs = 600 } = target;
-  const delay = Number.isFinite(delayMs) ? Math.max(0, Math.min(5000, Math.round(delayMs))) : 600;
-  const messageIds: string[] = [];
-  let mode: string | undefined;
-  let interruptedByInbound = false;
-  let failure: "cancelled" | "uncertain" | undefined;
-  for (const text of messages) {
-    if (messageIds.length) {
-      if (delay) await new Promise(resolve => setTimeout(resolve, delay));
-      if (await target.interrupted()) {
-        interruptedByInbound = true;
-        break;
-      }
-    }
-    const throwFirst = target.throwFirst && !messageIds.length;
-    let ack: { mode?: unknown } | undefined;
-    try {
-      ack = await target.send(text) as typeof ack;
-    } catch (err) {
-      if (throwFirst) throw err;
-    }
-    const receipt = postReceipt(ack, world, channel, { previous: messageIds });
-    if (receipt.status !== "sent") {
-      if (throwFirst) throw Error("Unconfirmed message");
-      failure = receipt.status;
-      break;
-    }
-    if (typeof ack?.mode === "string") mode = ack.mode;
-    messageIds.push(receipt.id);
-    await target.onConfirmed?.({ world, channel, messageId: receipt.id, text });
-  }
-  const sentCount = messageIds.length;
-  return {
-    ok: sentCount > 0, channelId: channel, mode,
-    sentCount, totalCount: messages.length, sentMessages: messages.slice(0, sentCount),
-    messageIds, messageId: messageIds.at(-1), interruptedByInbound,
-    ...(failure === "cancelled" ? { blocked: true } : {}),
-    ...(failure === "uncertain" ? { uncertain: true } : {}),
-    ...(sentCount && failure ? { partial: true } : {}),
-    ...(interruptedByInbound ? { remainingMessages: messages.slice(sentCount) } : {}),
-  };
-}
 
 function post(request: RequestWorld, path: string, body: Record<string, unknown>) {
   return request(path, {

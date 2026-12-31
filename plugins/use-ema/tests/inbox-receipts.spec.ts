@@ -81,7 +81,7 @@ it("context handles stop at revocation, preserve failed turn status, and never a
 it("a scoped contact may supply context, never an ACK; no route, text or sender retained",async()=>{
  const {ContextPerception,buildWorldAgentTurnPrompt,sharedRoute,actorDigest}=await import("@prism-shadow/EverMemoryArchive");
  const {contactFor,contactTurn,encounter}=await import("../src/services/shared-turn.js");
- const {worldNames}=await import("../src/services/actor-actions.js");
+ const {worldNames}=await import("@prism-shadow/EverMemoryArchive/action");
  const {contextSink}=await import("../src/services/inbox-receipts.js");
  const {mkdirSync}=await import("node:fs");
  const base=mkdtempSync(join(tmpdir(),"context-handoff-")),home=process.env.HOME,profile=process.env.USERPROFILE;

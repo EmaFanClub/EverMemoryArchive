@@ -1,4 +1,4 @@
-import { planSmileTiming, smilePhase } from "@prism-shadow/EverMemoryArchive/expression";
+import { planSmileTiming, smilePhase } from "@prism-shadow/EverMemoryArchive/action-motion";
 import { deliveryStyle, isDelivery, type Delivery } from "@penguinharness/use-ema/companion-contract";
 
 export type Pose = [number, number, number, number];

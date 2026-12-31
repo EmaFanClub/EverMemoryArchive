@@ -1,23 +1,14 @@
 import type { AmspRecord } from "@prismshadow/penguin-core";
+import type { ActInput, PostInput, TurnActions } from "@prism-shadow/EverMemoryArchive/action";
 import { isDeepStrictEqual } from "node:util";
 import { setTimeout as delay } from "node:timers/promises";
 import type { PenguinRunningTools } from "../index.js";
 
-export type PostInput = { to: string; messages: string[] };
-export type ActInput = { here: string; world?: string; action?: string; args?: Record<string, unknown> };
-export type RecallInput = { from: string; query: string };
-type Input = PostInput | ActInput | RecallInput;
-export type ActorTool = "post" | "act" | "recall";
-export type World = (action: string | undefined, args: Record<string, unknown>, check: () => void) => unknown;
-export type Worlds = Record<string, World | undefined>;
-export type Environment = { here: string; worlds: Worlds };
-export function worldNames(worlds: Worlds) {
-  return Object.keys(worlds).filter(name => typeof worlds[name] === "function");
-}
-export type Speak = (messages: string[], check: () => void) => Promise<unknown>;
+export type ActorInputs = { post: PostInput; act: ActInput; recall: { from: string; query: string } };
+export type ActorTool = keyof ActorInputs;
+type Input = ActorInputs[ActorTool];
 type Grants = {
-  posts?: ReadonlyMap<string, Speak>;
-  environment?: Environment;
+  turn?: TurnActions;
   memory?: { from: string; recall(query: string): unknown };
   validate(): void;
 };
@@ -25,30 +16,6 @@ type Task = Grants & {
   enqueue(work: () => unknown): Promise<unknown>;
   claimed: Set<string>;
 };
-
-// The turn grants access to Worlds, not a snapshot of their possible actions.
-function resolve(task: Grants, tool: ActorTool, input: Input) {
-  if (tool === "post" && "to" in input) {
-    const send = task.posts?.get(input.to);
-    if (send) return (check: () => void) => send(input.messages, check);
-  }
-  const { memory, environment } = task;
-  if (tool === "recall" && memory && "from" in input && memory.from === input.from)
-    return () => memory.recall(input.query);
-  if (tool === "act" && environment && "here" in input && environment.here === input.here) {
-    const { worlds } = environment;
-    const { world, action, args } = input;
-    if (world === undefined) return () => ({ worlds: worldNames(worlds) });
-    const current = () => Object.hasOwn(worlds, world) ? worlds[world] : undefined;
-    const run = current();
-    if (typeof run === "function")
-      return async (check: () => void) => {
-        if (current() !== run) throw Error("Expired EMA world");
-        return (await run(action, args ?? {}, check)) ?? { stage: "rejected", reason: "unavailable" };
-      };
-  }
-  return undefined;
-}
 
 // The HTTP transport has no Penguin session id. Require the complete root
 // tool call in the same live run, not an example, child agent or summary.
@@ -81,9 +48,8 @@ export class ActorActions {
   open(session: string, grants: Grants) {
     if (this.closed) throw Error("Actor host closed");
     if (!session || this.tasks.has(session)) throw Error("Actor session busy");
-    const { environment } = grants;
-    if (environment && (!environment.here.trim() ||
-        [...this.tasks.values()].some(task => task.environment?.here === environment.here)))
+    const here = grants.turn?.here;
+    if (here && [...this.tasks.values()].some(task => task.turn?.here === here))
       throw Error("Invalid EMA environment");
     let pending = Promise.resolve();
     const enqueue = (work: () => unknown) => {
@@ -102,7 +68,10 @@ export class ActorActions {
   async call(tool: ActorTool, input: Input, host: PenguinRunningTools) {
     const name = "mcp__ema__" + tool;
     for (const [session, task] of this.tasks) {
-      const run = resolve(task, tool, input);
+      const { memory, turn } = task;
+      const run = "from" in input
+        ? tool === "recall" && memory && memory.from === input.from && (() => memory.recall(input.query))
+        : tool !== "recall" && turn?.resolve(tool, input);
       if (!run) continue;
       const active = () => host.listToolCalls(session).filter(t => t.name === name);
       const ids = new Set(active().map(t => t.toolCallId).filter(id => !task.claimed.has(id)));

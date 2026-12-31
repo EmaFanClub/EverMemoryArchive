@@ -97,6 +97,7 @@ export class WorldActionRegistry {
   #generation = 0;
   #disposed = false;
   #binding?: WorldActionProvider;
+  get bound() { return !this.#disposed && !!this.#binding && this.#definitions.size > 0; }
   /** World-owned adapter; the host supplies the actor and routes the choice.
    * No raw input, URL, argument bag or client-chosen executor is accepted. */
   bind(provider: WorldActionProvider) {

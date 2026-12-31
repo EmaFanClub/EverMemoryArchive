@@ -4,7 +4,7 @@
 
 This package defines EMA’s [public entry points](package.json). Its [build](build.mjs) includes the [implementations](../../specs/ARCHITECTURE.md#2-monorepo-package-topology) and the [`ema` command](../ema-cli/src/bin.ts). Install just this package; do not import the private workspace packages.
 
-Use [`@prism-shadow/EverMemoryArchive/actor`](src/actor.ts) for the Node host and its memory helpers, `/world-sdk` for adapter contracts and object lifecycles, and `/scene` and `/expression` for browser-side perception and motion. The root API, `/training` and `/prompts` remain available.
+Use [`@prism-shadow/EverMemoryArchive/actor`](src/actor.ts) for the Node host, [`/action`](../ema-action/src/index.ts) for a turn’s `post` targets and `act` handlers, and `/world-sdk` for adapter contracts. The host still checks each call. Browser clients use `/scene` for perception and [`/action-motion`](../ema-action-motion/src/index.ts) for motion; `/expression` points to the same implementation. The root API, `/training` and `/prompts` remain available.
 
 The [ActorLoop](../ema-actor/src/runtime/actor/service.mjs) tracks time and notices with or without a residence. A residence is an optional World, such as [HD0](../../plugins/ema-world-room-hd0/README.md). [Room](../../docs/reference/world.md#hd0-与-room) is a visitor interface, not a requirement for running an Actor. Neither this package's root nor `/world-sdk` exports HD0 actions.
 

@@ -395,6 +395,7 @@ describe("World child Hub & CLI Auto-Discovery", () => {
       .toMatchObject({ ok: false, uncertain: true, sentMessages: [], messageIds: [] });
     for (const next of [
       { ok: true, channelId: channel, messageId: "first" },
+      { ok: true, stage: "queued", channelId: channel, messageId: "local-only" },
       { ok: true, channelId: channel, messageId: "second", blocked: true },
       { ok: true, channelId: channel, messageId: "second", uncertain: true },
       { ok: true, channelId: channel, messageIds: ["second", "extra"], sentCount: 1 },

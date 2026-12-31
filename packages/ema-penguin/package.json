@@ -13,6 +13,8 @@
     "./world-connection.js": "./dist/world-connection.js"
   },
   "imports": {
+    "#action": "@prism-shadow/ema-action",
+    "#action/*": "@prism-shadow/ema-action/*",
     "#actor/*": "@prism-shadow/ema-actor/*",
     "#config": "@prism-shadow/ema-config",
     "#world": "@prism-shadow/ema-world",
@@ -30,6 +32,7 @@
     "smol-toml": "^1.9.1"
   },
   "devDependencies": {
+    "@prism-shadow/ema-action": "workspace:*",
     "@prism-shadow/ema-actor": "workspace:*",
     "@prism-shadow/ema-config": "workspace:*",
     "@prism-shadow/ema-world": "workspace:*"

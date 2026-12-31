@@ -1,11 +1,12 @@
 import { expect, it, vi } from "vitest";
-import { ActorActions, type Worlds } from "../src/services/actor-actions.js";
+import { TurnActions, type Worlds } from "@prism-shadow/EverMemoryArchive/action";
+import { ActorActions } from "../src/services/actor-actions.js";
 import { actorCall } from "./actor-tools.js";
 
 it("binds identical actions to each turn, even with the same running call id", async () => {
   const actions = new ActorActions();
   const open = (id: string, here: string) => actions.open(id, {
-    environment: { here, worlds: { room: () => id } }, validate() {},
+    turn: new TurnActions({ worlds: { room: () => id } }, () => here), validate() {},
   });
   const input = (here: string) => ({ here, world: "room", action: "look", args: { at: "desk" } });
   const a = open("A", "first"), b = open("B", "second");
@@ -31,7 +32,7 @@ it("exposes only current own worlds and rechecks a queued dispatch", async () =>
   const actions = new ActorActions();
   const run = vi.fn(() => ({ actions: ["look"] }));
   const worlds: Worlds = Object.assign(Object.create({ inherited: run }), { room: run, off: undefined });
-  const close = actions.open("A", { environment: { here: "current", worlds }, validate() {} });
+  const close = actions.open("A", { turn: new TurnActions({ worlds }, () => "current"), validate() {} });
   const call = (world?: string, action?: string) =>
     actorCall(actions, "A", "act", { here: "current", ...(world && { world }), ...(action && { action }) });
   expect(await call()).toEqual({ worlds: ["room"] });

@@ -14,13 +14,13 @@ import {
   DEFAULT_MINIMAX_TTS_MODEL,
   DEFAULT_STT_MODEL,
   validateSttEndpointUrl,
-} from "#media/senses/config.js";
+} from "#cognition/senses/config.js";
 import type {
   EmaSensesConfig,
   EmaSttConfig,
   EmaTtsConfig,
   EmaTtsTimberWeight,
-} from "#media/senses/types.js";
+} from "#cognition/senses/types.js";
 import type { EmaActivitiesConfig, EmaPersonaActivityConfig } from "./types.js";
 
 export function resolveConfigRelativePath(rawPath: string, configPath: string): string {

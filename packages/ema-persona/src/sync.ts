@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { parse as parseToml } from "smol-toml";
 import { loadEmaGlobalConfig } from "#config";
-import type { DialogueMode } from "#actor/cognition/world-turn.js";
+import type { DialogueMode } from "#cognition/world-turn.js";
 import { isPrivateMemoryScope, prefixMemory } from "#memory/memory-index.js";
 import type { EpochMemoryIndexItem, SceneMemoryIndexItem } from "#memory/records.js";
 import type { CompanionPersonality } from "./personality.js";

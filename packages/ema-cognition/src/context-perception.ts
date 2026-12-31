@@ -1,5 +1,5 @@
 import type { ContextHandle } from "#world";
-import type { ContextStage } from "../inbox-store.js";
+import type { ContextStage } from "./inbox-store.js";
 
 export interface ContextTurn {
   include(line:object): boolean;

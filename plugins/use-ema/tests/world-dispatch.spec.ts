@@ -30,7 +30,7 @@ vi.mock("../src/services/trajectory-store.js", () => ({ noteTurn() {} }));
 
 // Each line is a separate post; a broken stream can follow any acknowledged prefix.
 function replies(lines: string[], disconnect: boolean) {
-  run.mockImplementationOnce(async (_, { reply, worlds }) => {
+  run.mockImplementationOnce(async (_, { targets: [{ post: reply }], worlds }) => {
     expect(worlds.invitation).toBe(invitation);
     for (const line of lines) await reply([line], () => {});
     if (disconnect) throw Error("disconnected");
@@ -45,7 +45,7 @@ it.each(["silent", "blocked", "wrong-channel", "wrong-world", "empty-id", "missi
     request.mockResolvedValue(channel === "blocked" ? { ok: false, blocked: true }
       : { ok: true, messageId: channel === "empty-id" ? " " : channel === "missing-id" ? undefined : "out",
         world: channel === "wrong-world" ? "another" : "web", channelId: channel === "wrong-channel" ? "elsewhere" : channel });
-    replies(channel === "silent" ? [] : ["hello"], dropped);
+    replies(channel === "silent" ? [] : sent ? ["hello", "duplicate"] : ["hello"], dropped);
     const inbound = claimedWorld.inbound("fixture", [{
       id: "in", world: "web", partId: channel, sender: { id: "human", name: "test" },
       timestamp: Date.now(), content: "hello",
@@ -75,7 +75,7 @@ it("commits each ACK before the next request, preserving interleaved device spee
     snapshots.push(rows().map(m => m.text));
     return {};
   });
-  run.mockImplementationOnce(async ({ chat }, { reply }) => {
+  run.mockImplementationOnce(async ({ chat }, { targets: [{ post: reply }] }) => {
     await reply(["first"], () => {});
     store.append(chat, { id: "side", world: "web", channel: "club", role: "companion",
       speaker: "fixture", at: chat.updatedAt, text: "device" });
@@ -98,7 +98,7 @@ it.each(["inbound", "defer"])("settles %s once before a failed commit without re
   const metrics = { promptTokens: 10, responseTokens: 4, costUsd: 0.01 };
   request.mockResolvedValue({ ok: true, messageId: "out", channelId: "club" });
   const commit = vi.fn(() => { throw Error("archive changed"); });
-  run.mockImplementationOnce(async (_, { reply }) => {
+  run.mockImplementationOnce(async (_, { targets: [{ post: reply }] }) => {
     await reply(["first"], () => {});
     return { res: { metrics }, commit };
   });
@@ -122,7 +122,7 @@ it("a reset during a send cannot move its ACK to the new archive or authorize an
     return { ok: true, channelId: "club", messageId: "delivered" };
   });
   const commit = vi.fn();
-  run.mockImplementationOnce(async (_, { reply }) => {
+  run.mockImplementationOnce(async (_, { targets: [{ post: reply }] }) => {
     expect(await reply(["first"], () => {})).toMatchObject({ sentCount: 1, messageIds: ["delivered"] });
     await reply(["next"], () => {});
     return { res: { metrics: { promptTokens: 1 } }, commit };
@@ -156,12 +156,14 @@ it.each(["ok", "unknown", "refused"])("only an explicit refusal can restore repl
     : ["handoff", "first", first === "ok" ? "posted" : "uncertain", "second"]);
 });
 
-it("does not send when recording the handoff fails", async () => {
-  request.mockClear();
-  replies(["first"], false);
+it.each(["handoff", "posted"])("stops at a failed inbox marker, retaining any actual ACK: %s", async fault => {
+  request.mockClear().mockResolvedValue({ ok: true, messageId: "one", channelId: "club" });
+  replies(["first", "next"], false);
   await expect(claimedWorld.inbound("fixture", batch, "fixture", {
-    inboundStage(stage) { if (stage === "handoff") throw Error("queue busy"); },
+    inboundStage(stage) { if (stage === fault) throw Error("queue busy"); },
   })).rejects.toThrow("queue busy");
-  expect(request).not.toHaveBeenCalled();
-  expect(chatStore(directory).head()).toBeUndefined();
+  expect(request).toHaveBeenCalledTimes(fault === "handoff" ? 0 : 1);
+  expect(chatStore(directory).read()?.messages.map(m => m.text)).toEqual(
+    fault === "handoff" ? undefined : ["heard", "first"],
+  );
 });

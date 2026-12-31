@@ -6,7 +6,6 @@ export * from "./worlds/sqlite-store.js";
 export * from "./world-hub.js";
 export * from "./world-state.js";
 export * from "./world-post.js";
-export * from "./cognition/world-posts.js";
 export * from "./worlds/party.js";
 export type { AccessPartition } from "./access-store.js";
 export type { RouteKey } from "./settings.js";

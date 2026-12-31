@@ -1,7 +1,7 @@
 # Studio expression / V4
 
-`@prism-shadow/EverMemoryArchive/expression` exposes the [browser-safe implementation](../../packages/ema-expression/src/index.ts)
-through EMA. No new service, client dependency, speaker data or avatar asset. It measures **when**,
+`@prism-shadow/EverMemoryArchive/action-motion` and the existing `/expression` entry expose the
+[same browser-safe implementation](../../packages/ema-action-motion/src/index.ts). It measures **when**,
 not **what** someone feels. No inference on QQ, text, chat history or another person's voice.
 
 - Studio can attach a typed delivery to a fresh Actor action. Only the saved companion
@@ -28,7 +28,7 @@ not **what** someone feels. No inference on QQ, text, chat history or another pe
 ## Reproduce without a TTS account
 
 ```sh
-pnpm --filter @prism-shadow/EverMemoryArchive... run build
+pnpm --dir packages/ema-action-motion build
 node scripts/expression/train.mjs
 node scripts/expression/evaluate.mjs /path/to/free-spoken-digit-dataset/recordings
 ```
