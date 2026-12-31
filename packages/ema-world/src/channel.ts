@@ -1,32 +1,4 @@
 /**
- * @prism-shadow/ema - Social Media Channel & Node Primitives
- *
- * Implements core primitives defined in RFC-0002 (Social Media Channel Architecture):
- * - EmaNode: Entities inhabiting external social worlds (person, bot, organization)
- * - EmaChannel: Interaction / publication channels extended per World
- * - EmaChannelItem: Cached items inside channels with relative temporal grounding
- * - EmaActionDoc: Hierarchical action documentation schema
- * - Read-through caching helpers & agent-adapted relative timestamps
- */
-
-export { normalizeFriendlySpeakerName, worldSpeaker, sharedRoute, contactGrant, sharedAccess, contactInputs,
-  type SharedRoute, type ContactAccess, type ContactInput } from "#actor/contact.js";
-
-/**
- * Guard that verifies the calling agent's identity is present in the environment.
- * Refuses dispatch without PENGUIN_AGENT_ID.
- */
-export function assertAgentIdentity(env: Record<string, string | undefined> = process.env): string {
-  const agentId = env.PENGUIN_AGENT_ID?.trim();
-  if (!agentId) {
-    throw new Error(
-      "refusing to dispatch without an agent identity; channel send would run as the server owner",
-    );
-  }
-  return agentId;
-}
-
-/**
  * Temporal context anchoring relative calculations for LLM agents.
  */
 export interface EmaTemporalContext {

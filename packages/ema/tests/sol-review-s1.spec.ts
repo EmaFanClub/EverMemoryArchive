@@ -164,6 +164,7 @@ describe("Sol-Review Wave S1 Security Regressions (packages/ema)", () => {
       ).rejects.toThrow(/outside allowed media scratchpad roots/i);
 
       // 2. Symlink inside allowedLocalRoots pointing outside -> rejected
+      fs.mkdirSync(padDir, { recursive: true });
       const linkInside = path.join(padDir, "evil-link.png");
       fs.symlinkSync(secretFile, linkInside);
       await expect(

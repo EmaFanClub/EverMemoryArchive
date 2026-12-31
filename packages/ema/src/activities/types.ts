@@ -1,3 +1,6 @@
+import type { RouteKey } from "#world/settings.js";
+export type { RouteKey };
+
 export type OpenLoopStatus = "open" | "followed_up" | "resolved" | "expired";
 
 export type SelfScheduleKind = "thought" | "commitment" | "self_activity";
@@ -9,12 +12,6 @@ export type SelfScheduleStatus =
   | "cancelled"
   | "superseded_by_inbound"
   | "expired";
-
-export interface RouteKey {
-  world: string;
-  channelId: string;
-  scope: string;
-}
 
 interface ScheduledItem extends RouteKey {
   id: string;
@@ -103,15 +100,4 @@ export interface QuietPolicyDecision {
   action: "deliver" | "record_as_diary_only" | "drop";
   reason: string;
   nextAllowedAtMs?: number;
-}
-
-export interface EmaPersonaInterestConfig {
-  /** Combined companion & owner-cultivated interest topics (e.g. ["可爱动物", "深海生物", "AI Agent"]). */
-  readonly topics: ReadonlyArray<string>;
-  /** Browse public Bilibili popular feed (read-only, zero cookies required; explicit opt-in). */
-  readonly bilibiliEnabled?: boolean;
-  /** Optional owner-configured HTTPS RSS/Atom feed URLs (standard port 443, public IPs only). */
-  readonly rssFeeds?: ReadonlyArray<string>;
-  /** Maximum fresh items evaluated per browse session (1..10, default 5). */
-  readonly maxItemsPerBrowse?: number;
 }

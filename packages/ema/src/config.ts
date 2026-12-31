@@ -14,6 +14,7 @@ import { memoryModelsFor, parseCognitionConfig } from "./cognition/profile.js";
 import os from "node:os";
 import path from "node:path";
 import { parse as parseToml, stringify as stringifyToml } from "smol-toml";
+import { requireStringArray } from "#world/settings.js";
 import {
   parseActivitiesConfig,
   parseBudgetConfig,
@@ -23,7 +24,6 @@ import {
   resolveConfigRelativePath,
 } from "./config-parsers.js";
 import {
-  requireStringArray,
   DEFAULT_GLOBAL_CONFIG_PATH,
   DEFAULT_PENGUIN_PROJECT_ID,
   resolveEmaPluginDataDir,
@@ -34,31 +34,12 @@ import {
   type EnsureEmaGlobalConfigOptions,
 } from "./config-types.js";
 
+export { requireStringArray, worldDbPath, worldSection, worldStringList } from "#world/settings.js";
 export * from "./config-types.js";
 export * from "./config-writers.js";
 
 export { parseStringRecord, resolveConfigRelativePath } from "./config-parsers.js";
 export { readRegularFileBounded } from "./safe-file-read.js";
-
-/** Inspect only the selected World's settings, from the same bytes as its bindings. */
-export function worldSection(cfg: EmaGlobalConfig, id: string): Readonly<Record<string, unknown>> {
-  const sections = cfg.world.sections;
-  const raw = sections && Object.hasOwn(sections, id) ? sections[id] : undefined;
-  if (raw === undefined) return {};
-  if (!raw || typeof raw !== "object" || Array.isArray(raw))
-    throw Error(`[EMA Config Panic] Invalid [world.${id}] in ${cfg.configPath}`);
-  return raw as Record<string, unknown>;
-}
-
-export function worldStringList(cfg: EmaGlobalConfig, id: string, field: string, defaults: string[] = []) {
-  const raw = worldSection(cfg, id)[field];
-  return raw === undefined ? defaults : requireStringArray(raw, `world.${id}.${field}`, cfg.configPath);
-}
-
-export function worldDbPath(cfg: EmaGlobalConfig, id: string) {
-  const custom = cfg.world.customDbPaths;
-  return custom && Object.hasOwn(custom, id) ? custom[id] : path.join(cfg.world.dataDir, id + "-world.sqlite");
-}
 
 /**
  * Ensures an explicit global EMA `config.toml` and its core directories

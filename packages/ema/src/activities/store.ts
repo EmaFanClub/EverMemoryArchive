@@ -12,7 +12,8 @@ import {
   listSelfSchedulesOnDb,
   type ScheduleFilter,
 } from "./self-schedule.js";
-import { evaluateQuietPolicy, getLocalTimeParts } from "./quiet-policy.js";
+import { getLocalTimeParts } from "../local-clock.js";
+import { evaluateQuietPolicy } from "./quiet-policy.js";
 import type {
   ProactiveDeliveryRecord,
   QuietPolicyConfig,

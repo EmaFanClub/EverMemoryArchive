@@ -1,9 +1,9 @@
 import path from "node:path";
 import fs from "node:fs";
 import { loadEmaGlobalConfig } from "../config.js";
-import type { EmaPersonaActivityConfig as Pin } from "../config-types.js";
+import type { ReadingPin as Pin } from "#world/reading/options.js";
 import type { EmaInput } from "#world/interfaces.js";
-import { placeStatus, receivePlaceGuidance } from "../activities/places.js";
+import { placeStatus, receivePlaceGuidance } from "#world/reading/places.js";
 
 type TelegramUpdate = {
   update_id: number;

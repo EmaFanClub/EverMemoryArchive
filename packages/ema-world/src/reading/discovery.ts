@@ -1,5 +1,5 @@
 import { readShelfSources, saveShelfSource } from "./shelf-store.js";
-import type { EmaPersonaActivityConfig as Pin } from "../config-types.js";
+import type { ReadingPin as Pin } from "./options.js";
 import { placePlan, type Provider } from "./places.js";
 import { browseSurfFeed } from "./surf-feeds.js";
 
@@ -111,10 +111,10 @@ async function refresh(dir: string, pin: Pin, now: number, sources: Source[], br
   }
 }
 
-export function refreshDiscoveryShelf(dir: string, pin: Pin, now = Date.now(), browse = browseSurfFeed) {
+export function refreshDiscoveryShelf<P extends Pin>(dir: string, pin: P, now = Date.now(), browse = browseSurfFeed) {
   return refresh(dir, pin, now, snapshot(dir, pin, now).sources, browse, () => pin);
 }
-export function readDiscoveryShelf(dir: string, pin: Pin, now = Date.now()): DiscoveryCard[] {
+export function readDiscoveryShelf<P extends Pin>(dir: string, pin: P, now = Date.now()): DiscoveryCard[] {
   return [...cards(snapshot(dir, pin, now).sources, now)];
 }
 
@@ -124,7 +124,7 @@ export class DiscoveryShelf {
   private readonly browse: typeof browseSurfFeed;
   constructor(browse = browseSurfFeed) { this.browse = browse; }
 
-  read(dir: string, pin: Pin, current?: Current, now = Date.now(), binding?: string) {
+  read<P extends Pin>(dir: string, pin: P, current?: Current, now = Date.now(), binding?: string) {
     if (this.closed) return { cards: [], guidance: [], readable: false };
     const view = snapshot(dir, pin, now);
     const running = pending.get(dir);

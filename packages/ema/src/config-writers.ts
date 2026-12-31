@@ -9,7 +9,7 @@ import { parse as parseToml, stringify as stringifyToml } from "smol-toml";
 import {
   validateBudgetPolicyConfig,
   type EmaBudgetPolicyConfig,
-} from "./budget/index.js";
+} from "./budget/pricing-policy.js";
 import { parseBudgetConfig } from "./config-parsers.js";
 /**
  * Cross-process atomic lockfile around read-modify-write config updates so concurrent

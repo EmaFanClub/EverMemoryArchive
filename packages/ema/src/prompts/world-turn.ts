@@ -1,16 +1,7 @@
 /** Shared prompts for incoming messages and the end of an explicit defer. */
 
-import { formatBatchToXml } from "../input-batcher.js";
+import { escapeXml, formatBatchToXml } from "../input-xml.js";
 import type { EmaInput } from "#world/interfaces.js";
-
-function escapeXml(raw: string): string {
-  return String(raw)
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&apos;");
-}
 
 export function formatWorldLocalTimeContext(nowMs: number = Date.now()): string {
   const d = new Date(nowMs);

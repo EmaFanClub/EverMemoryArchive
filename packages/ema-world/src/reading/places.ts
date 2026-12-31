@@ -1,116 +1,19 @@
-import { fetchHttpsPublicPinned, validatePublicHttpsFeedUrl } from "./net-guard.js";
+import { fetchHttpsPublicPinned, validatePublicHttpsFeedUrl } from "../net-guard.js";
 import type { BrowseSurfFeedOptions } from "./surf-feeds.js";
 import { createHash } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { readPlaces, writePlaces } from "./shelf-store.js";
-import type { EmaInput } from "#world/interfaces.js";
-import { requireStringArray, type EmaPersonaActivityConfig as Pin } from "../config-types.js";
-import type { RouteKey, EmaPersonaInterestConfig } from "./types.js";
+import type { EmaInput } from "../interfaces.js";
+import type { RouteKey } from "../settings.js";
+import { normalizePlaceName as norm, placeLabel as label, type ReadingPin as Pin } from "./options.js";
 
 // A place is neither an input channel nor a user identity. The capability to
 // read it comes from an installed source, not from the spelling of a message.
 type Op = "feed" | "remove" | "prefer" | "pause" | "restore" | "forget";
 type Request = { op: Op; name: string; topic?: string };
-const label = /^[\p{L}\p{N}][\p{L}\p{N}\x20_.-]{0,39}$/u;
-const norm = (s: string) => s.normalize("NFKC").toLowerCase().replace(/\s+/g, "");
-export function parsePlaceOptions(entry: Record<string, unknown>) {
-  const raw = entry.place_guides,
-    aliases = entry.place_aliases;
-  const opts: Pick<Pin, "placeGuides" | "placeAliases" | "placeFeeds" | "placeAddress"> = {};
-  const invalid = () => new Error("[EMA Config Panic] Invalid place_guides or place_aliases.");
-  const id = (s: unknown): s is string =>
-    typeof s === "string" &&
-    s.length > 0 &&
-    s.length <= 200 &&
-    s.trim() === s &&
-    !/[\p{Cc}\p{Cf}]/u.test(s);
-  if (entry.place_feeds !== undefined) {
-    if (typeof entry.place_feeds !== "boolean") throw invalid();
-    opts.placeFeeds = entry.place_feeds;
-  }
-  if (entry.place_address !== undefined) {
-    if (typeof entry.place_address !== "string" || !label.test(entry.place_address))
-      throw invalid();
-    opts.placeAddress = entry.place_address.normalize("NFKC");
-  }
-  if (raw !== undefined) {
-    if (!Array.isArray(raw) || raw.length > 16) throw invalid();
-    opts.placeGuides = raw.map((g) => {
-      if (!g || !id(g.world) || !id(g.channel_id) || !id(g.sender_id)) throw invalid();
-      return { world: g.world, channelId: g.channel_id, senderId: g.sender_id };
-    });
-  }
-  if (aliases !== undefined) {
-    if (!aliases || typeof aliases !== "object" || Array.isArray(aliases)) throw invalid();
-    const used = new Set(["b站", "bilibili"]);
-    opts.placeAliases = {};
-    for (const [host, name] of Object.entries(aliases)) {
-      if (
-        !/^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(host) ||
-        typeof name !== "string" ||
-        !label.test(name) ||
-        name.includes(".") ||
-        used.has(norm(name))
-      )
-        throw invalid();
-      used.add(norm(name));
-      opts.placeAliases[host] = name;
-    }
-  }
-  return opts;
-}
-// Public reading subscriptions do not require an account or an installed social World.
-export function parseReadingInterests(rawInt: Record<string, unknown>, personaId: string, sourcePath: string): EmaPersonaInterestConfig {
-  const topics =
-    rawInt.topics !== undefined
-      ? requireStringArray(
-          rawInt.topics,
-          `activities.personas.${personaId}.interests.topics`,
-          sourcePath,
-        ).filter(Boolean)
-      : [];
-  if (
-    rawInt.bilibili_enabled !== undefined &&
-    typeof rawInt.bilibili_enabled !== "boolean"
-  ) {
-    throw new Error(
-      `[EMA Config Panic] activities.personas.${personaId}.interests.bilibili_enabled must be boolean in ${sourcePath}`,
-    );
-  }
-  if (
-    rawInt.max_items_per_browse !== undefined &&
-    (typeof rawInt.max_items_per_browse !== "number" ||
-      !Number.isInteger(rawInt.max_items_per_browse) ||
-      rawInt.max_items_per_browse < 1 ||
-      rawInt.max_items_per_browse > 10)
-  ) {
-    throw new Error(
-      `[EMA Config Panic] Invalid max_items_per_browse in ${sourcePath} (expected integer 1..10)`,
-    );
-  }
-  let rssFeeds: string[] | undefined;
-  if (rawInt.rss_feeds !== undefined) {
-    const rawFeeds = requireStringArray(
-      rawInt.rss_feeds,
-      `activities.personas.${personaId}.interests.rss_feeds`,
-      sourcePath,
-    ).filter(Boolean);
-    rssFeeds = rawFeeds.map((u) => validatePublicHttpsFeedUrl(u));
-  }
-  return {
-    topics,
-    ...(rawInt.bilibili_enabled !== undefined
-      ? { bilibiliEnabled: rawInt.bilibili_enabled }
-      : {}),
-    ...(rssFeeds ? { rssFeeds } : {}),
-    ...(typeof rawInt.max_items_per_browse === "number"
-      ? { maxItemsPerBrowse: rawInt.max_items_per_browse }
-      : {}),
-  };
-}
 
 export type Provider = { key: string; label: string; options: BrowseSurfFeedOptions };
-export function configuredSources(pin: Pin): Provider[] {
+export function configuredSources<P extends Pin>(pin: P): Provider[] {
   if (!pin.publicShelf) return [];
   const out: Provider[] = [];
   if (pin.interests?.bilibiliEnabled)
@@ -173,7 +76,7 @@ export const readingRoute = (pin: RouteKey) =>
   createHash("sha256")
     .update(JSON.stringify([pin.world, pin.channelId, pin.scope]))
     .digest("hex");
-function entries(db: DatabaseSync, pin: Pin): Row[] {
+function entries(db: DatabaseSync, pin: RouteKey): Row[] {
   return db
     .prepare(
       "SELECT k,name,state,topic,updated FROM directions WHERE scope=? ORDER BY updated DESC LIMIT 64",
@@ -286,7 +189,7 @@ function change(dir: string, pin: Pin, request: Request, at: number) {
   });
 }
 
-export function placePlan(dir: string, pin: Pin) {
+export function placePlan<P extends Pin>(dir: string, pin: P) {
   const all = rows(dir, pin);
   const { providers, labels } = catalog(pin, all);
   const preferred: { source: string; topic: string }[] = [],
@@ -307,15 +210,15 @@ export function placePlan(dir: string, pin: Pin) {
     status: { configured: Object.fromEntries(labels), preferred, paused, wanted },
   };
 }
-export function placeStatus(dir: string, pin: Pin) {
+export function placeStatus<P extends Pin>(dir: string, pin: P) {
   return placePlan(dir, pin).status;
 }
 
 /** Accept explicit suggestions only from operator-bound world / channel / sender
  * triples. No raw chat, history or sender is stored. Feed addresses require separate opt-in. */
-export function receivePlaceGuidance(
+export function receivePlaceGuidance<P extends Pin>(
   dir: string,
-  pin: Pin,
+  pin: P,
   events: ReadonlyArray<EmaInput>,
 ): string[] {
   if (!pin.publicShelf || !pin.placeGuides?.length) return [];

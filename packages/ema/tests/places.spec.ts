@@ -11,8 +11,8 @@ import {
   DiscoveryShelf,
   buildWorldAgentTurnPrompt,
   type EmaInput,
+  type browseSurfFeed,
 } from "../src/index.js";
-import type { browseSurfFeed } from "../src/activities/surf-feeds.js";
 import { pollPlaceGuides, telegramPlaceInputs } from "../src/cli/telegram-places.js";
 const raw = {
   world: "qqbot",

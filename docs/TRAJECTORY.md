@@ -21,7 +21,7 @@
 
 [同一份摘录](../plugins/use-ema/src/services/reading.ts)以来源、地址、标题和正文一起识别。同一浏览范围内确实再次翻开，才记录上次打开时间。跨日才计重访；上次在图表范围外，仍可核对时间，但不增加本期打开次数。同作者、同栏目不算重开，也不能据此推测她想接着读。
 
-`places.sqlite` 的[翻阅记录](../packages/ema/src/activities/shelf-store.ts)按角色、世界、频道和范围区分。只保存时间、内容标识和先后关系，不能从中恢复原文。旧 `reading.sqlite` 的接管见[迁移边界](reference/migration.md#旧会话与回执)。
+`places.sqlite` 的[翻阅记录](../packages/ema-world/src/reading/shelf-store.ts)按角色、世界、频道和范围区分。只保存时间、内容标识和先后关系，不能从中恢复原文。旧 `reading.sqlite` 的接管见[迁移边界](reference/migration.md#旧会话与回执)。
 
 ## 用足迹研究下一版
 

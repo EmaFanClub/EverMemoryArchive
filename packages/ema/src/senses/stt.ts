@@ -10,11 +10,8 @@
 
 import path from "node:path";
 import { readRegularFileBounded } from "../safe-file-read.js";
-import {
-  postHttpsPublicPinned,
-  validatePublicHttpsFeedUrl,
-  type PublicDnsLookupFn,
-} from "../activities/net-guard.js";
+import { postHttpsPublicPinned, type PublicDnsLookupFn } from "#world/net-guard.js";
+import { DEFAULT_STT_MODEL, validateSttEndpointUrl } from "./config.js";
 import {
   DEFAULT_SILK_SAMPLE_RATE,
   QQ_VOICE_MAX_BYTES,
@@ -29,7 +26,6 @@ import type {
   EmaSttTranscriber,
 } from "./types.js";
 
-export const DEFAULT_STT_MODEL = "whisper-1";
 export const DEFAULT_STT_TIMEOUT_MS = 15_000;
 export const MAX_STT_RESPONSE_BYTES = 256 * 1024;
 export const MAX_STT_TRANSCRIPT_CHARS = 2000;
@@ -163,19 +159,6 @@ async function withSttConcurrencySlot<T>(fn: () => Promise<T>): Promise<T> {
       activeSttCalls = Math.max(0, activeSttCalls - 1);
     }
   }
-}
-
-export function validateSttEndpointUrl(rawBaseUrl: string): string {
-  const safeBase = validatePublicHttpsFeedUrl(rawBaseUrl.trim().replace(/\/+$/, ""));
-  const parsed = new URL(safeBase);
-  const cleanPath = parsed.pathname.replace(/\/+$/, "");
-  if (cleanPath.endsWith("/audio/transcriptions")) {
-    return `${parsed.origin}${cleanPath}`;
-  }
-  if (cleanPath.endsWith("/v1")) {
-    return `${parsed.origin}${cleanPath}/audio/transcriptions`;
-  }
-  return `${parsed.origin}${cleanPath}/v1/audio/transcriptions`;
 }
 
 function resolveSttApiKey(cfg: EmaSttConfig): string | null {

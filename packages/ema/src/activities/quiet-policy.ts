@@ -1,3 +1,4 @@
+import { localClock } from "../local-clock.js";
 import type { QuietPolicyConfig, QuietPolicyDecision } from "./types.js";
 
 export const DEFAULT_QUIET_POLICY: QuietPolicyConfig = {
@@ -27,46 +28,6 @@ export function validateQuietPolicyConfig(input?: Partial<QuietPolicyConfig>): Q
   }
   if (cfg.timeZone !== undefined) new Intl.DateTimeFormat("en-US", { timeZone: cfg.timeZone });
   return cfg;
-}
-
-// One local calendar for --at, delivery windows and wake planning. Wall times
-// are encoded as UTC fields while doing calendar arithmetic, never as instants.
-export function localClock(timeZone?: string) {
-  const formatter = new Intl.DateTimeFormat("en-US", {
-    timeZone: timeZone || undefined, year: "numeric", month: "2-digit", day: "2-digit",
-    weekday: "short", hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23",
-  });
-  function read(ms: number) {
-    const p = Object.fromEntries(formatter.formatToParts(ms).map(({ type, value }) => [type, value]));
-    const midnight = Date.UTC(+p.year, +p.month - 1, +p.day);
-    const minuteOfDay = +p.hour * 60 + +p.minute;
-    return {
-      midnight, minuteOfDay, dayOfWeek: p.weekday,
-      localTimeText: `${p.year}-${p.month}-${p.day} ${p.hour}:${p.minute}`,
-      wallMs: midnight + minuteOfDay * 60_000 + +p.second * 1000,
-    };
-  }
-  function resolve(wallMs: number) {
-    let guess = wallMs;
-    for (let i = 0; i < 4; i++) {
-      const offset = read(guess).wallMs - wallMs;
-      if (!offset) break;
-      guess -= offset;
-    }
-    return guess;
-  }
-  return { read, resolve };
-}
-
-export function getLocalTimeParts(nowMs: number, timeZone?: string) {
-  const clock = localClock(timeZone);
-  const { minuteOfDay, localTimeText, dayOfWeek, midnight } = clock.read(nowMs);
-  // Resolve *both* midnights: the elapsed local day can have 23 or 25 hours.
-  return {
-    minuteOfDay, localTimeText, dayOfWeek,
-    dayStartMs: clock.resolve(midnight),
-    dayEndMs: clock.resolve(midnight + 86_400_000),
-  };
 }
 
 export function isMinuteInQuietHours(minute: number, start: number, end: number): boolean {

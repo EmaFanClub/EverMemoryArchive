@@ -14,9 +14,9 @@ import {
   stickerDrawerTags,
   EmaActivityStore,
   EmaStickerStore,
+  type browseSurfFeed,
 } from "../src/index.js";
 import { parseActivitiesConfig } from "../src/config-parsers.js";
-import type { browseSurfFeed } from "../src/activities/surf-feeds.js";
 
 const hour = 3600000,
   now = Date.parse("2026-12-14T09:00:00Z"),

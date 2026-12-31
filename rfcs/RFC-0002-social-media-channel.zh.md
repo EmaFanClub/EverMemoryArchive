@@ -164,7 +164,7 @@ Ema 通过统一交互接口或 HTTP 动作端点执行动作：
 
 ### 1. 核心契约与最低能力要求
 
-具体 TypeScript 接口与类型声明定义在 `packages/ema/src/channel.ts`。本节阐述各原语在架构层面**至少需要具备的能力与属性**：
+具体 TypeScript 接口与类型声明定义在 [`packages/ema-world/src/channel.ts`](../packages/ema-world/src/channel.ts)。本节阐述各原语在架构层面**至少需要具备的能力与属性**：
 
 #### (1) `Node`（社交实体原语）
 - **全局唯一寻址**：必须提供带世界前缀的唯一标识（`id`，如 `bilibili:person:<uid>`）以及所属 `world`。

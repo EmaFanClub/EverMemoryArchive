@@ -15,7 +15,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { getLocalTimeParts } from "../activities/quiet-policy.js";
+import { localClock } from "../local-clock.js";
 import {
   estimateMediaSenseCostUsd,
   validateBudgetPolicyConfig,
@@ -36,49 +36,6 @@ import {
 export * from "./pricing-policy.js";
 
 const LEISURE_HOLD_PREFIX = "bud_leisure_";
-
-function getLocalMonthBoundsMs(nowMs: number, timeZone: string): { monthStartMs: number; monthEndMs: number } {
-  const formatter = new Intl.DateTimeFormat("en-US", {
-    timeZone,
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-    hourCycle: "h23",
-  });
-  const parseParts = (ts: number) => {
-    const parts = formatter.formatToParts(new Date(ts));
-    const pick = (t: string) => Number.parseInt(parts.find((p) => p.type === t)?.value || "0", 10);
-    return {
-      year: pick("year"),
-      month: pick("month"),
-      day: pick("day"),
-      hour: pick("hour") % 24,
-      minute: pick("minute"),
-      second: pick("second"),
-    };
-  };
-  const resolveMidnight = (year: number, month: number, day: number): number => {
-    const targetUtcAsWall = Date.UTC(year, month - 1, day, 0, 0, 0, 0);
-    let guess = targetUtcAsWall;
-    for (let i = 0; i < 4; i++) {
-      const obs = parseParts(guess);
-      const obsAsUtc = Date.UTC(obs.year, obs.month - 1, obs.day, obs.hour, obs.minute, obs.second, 0);
-      const diff = obsAsUtc - targetUtcAsWall;
-      if (diff === 0) break;
-      guess -= diff;
-    }
-    return guess;
-  };
-  const cur = parseParts(nowMs);
-  const monthStartMs = resolveMidnight(cur.year, cur.month, 1);
-  const nextYear = cur.month === 12 ? cur.year + 1 : cur.year;
-  const nextMonth = cur.month === 12 ? 1 : cur.month + 1;
-  const monthEndMs = resolveMidnight(nextYear, nextMonth, 1);
-  return { monthStartMs, monthEndMs };
-}
 
 function openBudgetDb(dbPath: string): DatabaseSync {
   if (dbPath !== ":memory:") {
@@ -573,8 +530,11 @@ export class EmaBudgetLedger {
   ): DualTrackBudgetSummary {
     this.assertOpen();
     const policy = this.policy(policyInput);
-    const { dayStartMs, dayEndMs } = getLocalTimeParts(nowMs, policy.timeZone);
-    const { monthStartMs, monthEndMs } = getLocalMonthBoundsMs(nowMs, policy.timeZone);
+    const clock = localClock(policy.timeZone);
+    const { year, month, midnight } = clock.read(nowMs);
+    const { dayStartMs, dayEndMs } = clock.dayBounds(midnight);
+    const monthStartMs = clock.resolve(Date.UTC(year, month - 1, 1));
+    const monthEndMs = clock.resolve(Date.UTC(year, month, 1));
 
     const queryBreakdown = (track: EmaBudgetTrack, startMs: number, endMs: number): TrackBreakdown[] => {
       const rows = this.db

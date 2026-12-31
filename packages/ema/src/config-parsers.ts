@@ -3,26 +3,25 @@
  */
 
 import path from "node:path";
-import type { EmaPersonaInterestConfig, QuietPolicyConfig } from "./activities/types.js";
-import { parsePlaceOptions, parseReadingInterests } from "./activities/places.js";
+import { parsePlaceOptions, parseReadingInterests } from "#world/reading/options.js";
+import type { QuietPolicyConfig } from "./activities/types.js";
 import {
   validateBudgetPolicyConfig,
   type EmaBudgetPolicyConfig,
-} from "./budget/index.js";
+} from "./budget/pricing-policy.js";
 import {
   DEFAULT_MINIMAX_TTS_MAX_CHARS,
   DEFAULT_MINIMAX_TTS_MODEL,
   DEFAULT_STT_MODEL,
-  type EmaSensesConfig,
-  type EmaSttConfig,
-  type EmaTtsConfig,
-  type EmaTtsTimberWeight,
   validateSttEndpointUrl,
-} from "./senses/index.js";
+} from "./senses/config.js";
 import type {
-  EmaActivitiesConfig,
-  EmaPersonaActivityConfig,
-} from "./config-types.js";
+  EmaSensesConfig,
+  EmaSttConfig,
+  EmaTtsConfig,
+  EmaTtsTimberWeight,
+} from "./senses/types.js";
+import type { EmaActivitiesConfig, EmaPersonaActivityConfig } from "./config-types.js";
 
 export function resolveConfigRelativePath(rawPath: string, configPath: string): string {
   const trimmed = rawPath.trim();
@@ -526,7 +525,7 @@ export function parseActivitiesConfig(
       quietPolicy = parsedQp;
     }
 
-    let interests: EmaPersonaInterestConfig | undefined;
+    let interests: EmaPersonaActivityConfig["interests"];
     if (entry.interests !== undefined) {
       if (
         !entry.interests ||

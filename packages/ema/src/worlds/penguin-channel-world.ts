@@ -19,7 +19,7 @@ import {
   type EmaWorldPart,
   type Id,
 } from "#world/interfaces.js";
-import { assertAgentIdentity } from "../channel.js";
+import { assertAgentIdentity } from "../penguin-identity.js";
 import { worldStringList, type EmaGlobalConfig } from "../config.js";
 
 export function penguinChannels(cfg: EmaGlobalConfig) {

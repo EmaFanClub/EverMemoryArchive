@@ -4,7 +4,7 @@
 
 ## 事件与来信
 
-**发在共享频道里的消息，不一定是给角色的来信。** 消息可以已经发布、甚至被她看见，却没有交给她处理。
+**发在共享频道里的消息，不一定是给角色的来信。** 一条消息可以发布在[某个频道](../../packages/ema-world/src/channel.ts#L82)，甚至被她看见，却没有交给她处理。
 
 [`EmaInput`](../../packages/ema-world/src/interfaces.ts) 标明世界、频道、事件编号、发信人、时间和内容。工坊与 Room 私聊[直接排进角色的前台](../../plugins/use-ema/src/studio-chat.ts#L110)。QQ 等外部来信先由[宿主](../../plugins/use-ema/src/services/companion-runtime.ts#L268)核对收件角色，再进入[收件箱](storage.md#世界与适配器)。同一世界、同一频道里写给同一角色的消息可以合成一批。[取件时](../../plugins/use-ema/src/services/companion-runtime.ts#L222)再核实收件角色，原绑定失效不把来信转给别人。
 
@@ -75,17 +75,17 @@ EMA 的 [World SDK](../../packages/ema/src/world-sdk.ts) 提供通用的[物件�
 
 读到页末，她想知道候鸟怎样在夜间辨认方向。`act({here, world: "shelf", action: "list", args: {q: "候鸟"}})` 在[来源、标题、作者和分类](../../plugins/use-ema/src/services/reading.ts#L78)里查找，按在架顺序列出匹配项，不附正文。你的[建议另列](../../plugins/use-ema/tests/reading.spec.ts#L79)，不替她挑选。
 
-她选中《候鸟夜航》，用这一条的 `item` 调用 `act({here, world: "shelf", action: "open", args: {item}})`。**下次可以沿用 `item`**，但即使会话没变，也要换成[本轮的 `here`](../../plugins/use-ema/tests/world-reading.spec.ts#L156)。 World 复核角色实例和[浏览范围](../../packages/ema/src/activities/places.ts#L172)，只交回[仍在架的原摘录](../../plugins/use-ema/src/services/reading.ts#L69)，不会用同一网址的新内容顶替。
+她选中《候鸟夜航》，用这一条的 `item` 调用 `act({here, world: "shelf", action: "open", args: {item}})`。**下次可以沿用 `item`**，但即使会话没变，也要换成[本轮的 `here`](../../plugins/use-ema/tests/world-reading.spec.ts#L156)。 World 复核角色实例和[浏览范围](../../packages/ema-world/src/reading/places.ts#L75)，只交回[仍在架的原摘录](../../plugins/use-ema/src/services/reading.ts#L69)，不会用同一网址的新内容顶替。
 
 查询目录不算翻阅。翻开摘录时，World 尝试记下时间。[再次翻开同一份摘录](../../plugins/use-ema/tests/reading.spec.ts#L294)时，要有更早的[翻阅记录](storage.md#角色正本与整理)可核对，才算重读。即使记录暂时写不进去，书架仍可[交回摘录](../../plugins/use-ema/tests/reading.spec.ts#L313)。翻开不代表读完全文、喜欢或分享过。
 
 **暂停自主活动和撤销阅读授权不同。** 暂停后，她收到同频道来信仍可查有效缓存。即使[来源暂时离线](../../plugins/use-ema/tests/world-reading.spec.ts#L166)，未过期的摘录也能打开。若暂停该来源、撤销授权或[摘录过期](../../plugins/use-ema/tests/reading.spec.ts#L195)，她就不能再用原标识打开它。
 
-伙伴在线时，World 借观察或来信[在后台刷新](../../plugins/use-ema/src/services/media-worlds.ts#L98)，前台不等，刷新也不唤醒她。每次[只查一个到期来源，同一来源至少间隔两小时](../../packages/ema/src/activities/discovery.ts#L79)。抓取失败保留有效缓存，写入前复核[原绑定](../../plugins/use-ema/src/services/reading.ts#L57)和[来源授权](../../packages/ema/src/activities/discovery.ts#L103)。只有[这类常规观察](../../plugins/use-ema/src/services/actor-runner.ts#L104)收到[及时回报](../../plugins/use-ema/tests/actor-observation.spec.ts#L448)，才提示「公共书架有可读摘录」。有提示不代表刚有更新，没提示不代表书架为空。
+伙伴在线时，World 借观察或来信[在后台刷新](../../plugins/use-ema/src/services/media-worlds.ts#L98)，前台不等，刷新也不唤醒她。每次[只查一个到期来源，同一来源至少间隔两小时](../../packages/ema-world/src/reading/discovery.ts#L79)。抓取失败保留有效缓存，写入前复核[原绑定](../../plugins/use-ema/src/services/reading.ts#L57)和[来源授权](../../packages/ema-world/src/reading/discovery.ts#L103)。只有[这类常规观察](../../plugins/use-ema/src/services/actor-runner.ts#L104)收到[及时回报](../../plugins/use-ema/tests/actor-observation.spec.ts#L448)，才提示「公共书架有可读摘录」。有提示不代表刚有更新，没提示不代表书架为空。
 
 ## QQ 来信与主动联系
 
-QQ 群消息和私聊优先按[频道绑定](../../plugins/ema-world-qqbot/src/world-helpers.ts#L142)交给角色。有效回复窗口内，[观察桥](../../plugins/ema-world-qqbot/src/observer-bridge.ts#L484)也能转交[没有再次 @ 她的群内发言](../../packages/ema/src/prompts/world-turn.ts#L91)，是否接话由她决定。[暂存结束](../../plugins/ema-world-qqbot/src/observer-bridge.ts#L626)和[排到前台、补齐附件后](../../plugins/use-ema/src/services/companion-runtime.ts#L239)都要复核收件人。改绑后的新角色不会收到原来那批消息。[官方接口与观察桥能对应到同一群、同一联系人](../../plugins/ema-world-qqbot/src/config.ts#L178)时，[共享授权](../../plugins/use-ema/src/services/inbox-receipts.ts#L51)可提供消息条数，不交出正文，也不另开回复窗口。
+QQ 群消息和私聊优先按[频道绑定](../../plugins/ema-world-qqbot/src/world-helpers.ts#L142)交给角色。有效回复窗口内，[观察桥](../../plugins/ema-world-qqbot/src/observer-bridge.ts#L484)也能转交[没有再次 @ 她的群内发言](../../packages/ema/src/prompts/world-turn.ts#L82)，是否接话由她决定。[暂存结束](../../plugins/ema-world-qqbot/src/observer-bridge.ts#L626)和[排到前台、补齐附件后](../../plugins/use-ema/src/services/companion-runtime.ts#L239)都要复核收件人。改绑后的新角色不会收到原来那批消息。[官方接口与观察桥能对应到同一群、同一联系人](../../plugins/ema-world-qqbot/src/config.ts#L178)时，[共享授权](../../plugins/use-ema/src/services/inbox-receipts.ts#L51)可提供消息条数，不交出正文，也不另开回复窗口。
 
 [收到 QQ 来信时](../../plugins/use-ema/src/services/actor-runner.ts#L72)，[在线且绑定有效](../../plugins/use-ema/src/services/actor-context.ts#L149)的角色可从[本机端口](../../plugins/ema-world-room-hd0/resident/managed.mjs#L58)现取[当前活动](../../packages/ema-actor/src/cognition/actor-turn.ts#L79)，例如正在读的书和页码。这类快照如果已经超过两分钟，不再作为当下活动带入；这不是[房间实况](boot.md#打开与关闭房间)的断线条件。是否提起由她决定，发来消息的人并不因此能查看房间。
 
@@ -100,7 +100,7 @@ QQ 群消息和私聊优先按[频道绑定](../../plugins/ema-world-qqbot/src/w
 | 对象 | [本机授权](../../plugins/use-ema/src/services/actor-host.ts#L286)绑定角色实例，[接收方](../../plugins/ema-world-qqbot/src/pin.mjs#L22)限定 QQ 应用、频道和唯一的群。`initiative = "outgoing"` 只表示对方欢迎联系，不授予发送权 |
 | 时机 | 默认限北京时间 09:00（含）至 22:00（不含）。在 HD0 还要[确认访客离开](perception.md#时效与断线)满 5 分钟、未满 24 小时。`anytime: true` 只免去[这两项要求](../../plugins/ema-world-qqbot/src/delivery.mjs#L86) |
 | 忙碌与间隔 | HD0 住户睡觉或访客[已表明忙碌](../../plugins/ema-world-room-hd0/resident/contact.mjs#L24)时，即使开了 `anytime` 也不能主动联系。无论有无住处，上次发送已确认或结果不明，须间隔至少 24 小时 |
-| 发送 | HD0 只用当下空闲的[手机或电脑](../../plugins/ema-world-room-hd0/runtime/device.mjs#L44)，交出前[核对设备凭据](../../plugins/ema-world-room-hd0/resident/contact.mjs#L53)。所有发送都要[复核授权、网关和时机](../../plugins/ema-world-qqbot/src/delivery.mjs#L56)，从开始投递到交出消息须少于 30 秒。仍受[待答来信](../../plugins/use-ema/src/services/companion-runtime.ts#L327)、[静默时段、冷却与日限额](../../packages/ema/src/activities/store.ts#L37)约束 |
+| 发送 | HD0 只用当下空闲的[手机或电脑](../../plugins/ema-world-room-hd0/runtime/device.mjs#L44)，交出前[核对设备凭据](../../plugins/ema-world-room-hd0/resident/contact.mjs#L53)。所有发送都要[复核授权、网关和时机](../../plugins/ema-world-qqbot/src/delivery.mjs#L56)，从开始投递到交出消息须少于 30 秒。仍受[待答来信](../../plugins/use-ema/src/services/companion-runtime.ts#L327)、[静默时段、冷却与日限额](../../packages/ema/src/activities/store.ts#L38)约束 |
 
 [QQ 发送接口](../../plugins/ema-world-qqbot/src/outbound.ts#L178)优先使用[被动回复窗口](../../plugins/ema-world-qqbot/src/world.ts#L67)，每条群内 @ 消息或私聊来信可在一小时内回复至多五次。旁听到的群内发言不延长窗口。窗口外[不能发送语音](../../plugins/ema-world-qqbot/src/outbound.ts#L181)，主动发言还须有相应的额度和权限。平台拒绝主动发言时，管理员可在[连接状态](../../plugins/ema-world-qqbot/src/world.ts#L368)查看原因。
 

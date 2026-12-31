@@ -164,7 +164,7 @@ Ema executes the action via `world.interact(...)` or HTTP endpoint:
 
 ### 1. Core Contract & Requirement Baseline
 
-Canonical TypeScript interfaces and contracts are defined in `packages/ema/src/channel.ts`. This section outlines the architectural **minimum required capabilities and attributes**:
+Canonical TypeScript interfaces and contracts are defined in [`packages/ema-world/src/channel.ts`](../packages/ema-world/src/channel.ts). This section outlines the architectural **minimum required capabilities and attributes**:
 
 #### (1) `Node` (Social Actor Primitive)
 - **Global Identity**: Must provide a globally unique address (`id`) qualified by world (e.g. `bilibili:person:<uid>`) and originating `world` identifier.

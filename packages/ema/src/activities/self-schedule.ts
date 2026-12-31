@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
-import { localClock } from "./quiet-policy.js";
+import { localClock } from "../local-clock.js";
 import type { RouteKey } from "./store-schema.js";
 import type {
   SelfScheduleKind,

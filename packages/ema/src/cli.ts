@@ -8,27 +8,6 @@
  * - Sandbox policy & profiling: `sandbox status|check-bin|profile`
  */
 
-import { runMemoCliCommand, runMemoryCliCommand } from "./cli/memory-memo-commands.js";
-import { runScheduleCliCommand } from "./cli/schedule-commands.js";
-import { runPlacesCli } from "./cli/telegram-places.js";
-import { runStickerCliCommand } from "./cli/sticker-commands.js";
-import {
-  runCompactCliCommand,
-  runDreamCliCommand,
-  runEvalCliCommand,
-  runPersonaCliCommand,
-  runTrainCliCommand,
-  runWashCliCommand,
-} from "./cli/training-commands.js";
-import { runWorldCliCommand } from "./cli/world-commands.js";
-import { assertSandboxBinaryAllowed, loadEmaAgentConfig, loadEmaGlobalConfig } from "./config.js";
-import {
-  buildLinuxBwrapWhitelistArgs,
-  buildMacosSeatbeltWhitelistProfile,
-  buildWindowsWslBwrapWhitelistArgs,
-  getEmaSandboxStatus,
-} from "./sandbox/index.js";
-
 export function printEmaCliUsage(): void {
   console.log(`EMA Command-Line Interface (RFC-0001 .. RFC-0008)
 
@@ -114,12 +93,14 @@ async function runSandboxCliCommand(args: string[]): Promise<void> {
     }
   }
 
+  const { assertSandboxBinaryAllowed, loadEmaAgentConfig, loadEmaGlobalConfig } = await import("./config.js");
   const globalCfg = loadEmaGlobalConfig(configPath);
   const agentCfg = agentId
     ? loadEmaAgentConfig(agentId, { globalConfigPath: configPath })
     : null;
 
   if (sub === "status") {
+    const { getEmaSandboxStatus } = await import("./sandbox/index.js");
     const status = getEmaSandboxStatus({
       configPath,
       agentId,
@@ -139,6 +120,11 @@ async function runSandboxCliCommand(args: string[]): Promise<void> {
     return;
   }
   if (sub === "profile") {
+    const {
+      buildLinuxBwrapWhitelistArgs,
+      buildMacosSeatbeltWhitelistProfile,
+      buildWindowsWslBwrapWhitelistArgs,
+    } = await import("./sandbox/index.js");
     const plat = targetPlatform || process.platform;
     if (plat === "linux") {
       console.log(
@@ -219,17 +205,17 @@ export async function runEmaCli(argv: string[] = process.argv.slice(2)): Promise
     case "sandbox":
       return runSandboxCliCommand(args);
     case "world":
-      return runWorldCliCommand(args, printEmaCliUsage);
+      return (await import("./cli/world-commands.js")).runWorldCliCommand(args, printEmaCliUsage);
     case "schedule":
-      return runScheduleCliCommand(args);
+      return (await import("./cli/schedule-commands.js")).runScheduleCliCommand(args);
     case "memory":
-      return runMemoryCliCommand(args);
+      return (await import("./cli/memory-memo-commands.js")).runMemoryCliCommand(args);
     case "memo":
-      return runMemoCliCommand(args);
+      return (await import("./cli/memory-memo-commands.js")).runMemoCliCommand(args);
     case "places":
-      return runPlacesCli(args);
+      return (await import("./cli/telegram-places.js")).runPlacesCli(args);
     case "sticker":
-      return runStickerCliCommand(args);
+      return (await import("./cli/sticker-commands.js")).runStickerCliCommand(args);
     case "qqbot":
     case "qq":
       return runPluginWorldCli(
@@ -251,17 +237,17 @@ export async function runEmaCli(argv: string[] = process.argv.slice(2)): Promise
       );
     case "wash":
     case "dataset":
-      return runWashCliCommand(args);
+      return (await import("./cli/training-commands.js")).runWashCliCommand(args);
     case "persona":
-      return runPersonaCliCommand(args);
+      return (await import("./cli/training-commands.js")).runPersonaCliCommand(args);
     case "train":
-      return runTrainCliCommand(args);
+      return (await import("./cli/training-commands.js")).runTrainCliCommand(args);
     case "eval":
-      return runEvalCliCommand(args);
+      return (await import("./cli/training-commands.js")).runEvalCliCommand(args);
     case "compact":
-      return runCompactCliCommand(args);
+      return (await import("./cli/training-commands.js")).runCompactCliCommand(args);
     case "dream":
-      return runDreamCliCommand(args);
+      return (await import("./cli/training-commands.js")).runDreamCliCommand(args);
     default:
       printEmaCliUsage();
       process.exitCode = 1;
