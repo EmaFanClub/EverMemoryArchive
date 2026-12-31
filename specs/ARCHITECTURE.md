@@ -65,6 +65,7 @@ The [RFC index](../rfcs/README.md) records the status of each document. Citing a
 | `plugins/ema-world-bilibili` (`@penguinharness/ema-world-bilibili`) | Bilibili World plugin (native CDP browser, QR login, channels, multimodal video/audio sense)                                    | Depends on core SDK only; zero runtime npm deps                             |
 | `plugins/ema-world-web` (`@penguinharness/ema-world-web`)           | Web Room World plugin (shared browser chatrooms & SSE)                                                                          | Depends on core SDK only; zero runtime npm deps                             |
 | `plugins/ema-persona-*`                                             | Built-in Persona catalog plugins (`sakana`, `aoi-rei`)                                                                                     | Data + minimal registration only; zero runtime npm deps                     |
+| [`plugins/ema-places-telegram`](../plugins/ema-places-telegram/README.md) | Opt-in private recommendations for the public shelf | Terminal-only `ema places telegram` command, not a Penguin World |
 
 A residence is an optional World, not an Actor dependency. At startup [UseEma](../plugins/use-ema/src/index.ts) connects a residence only if exactly one eligible plugin provides it. With zero or multiple candidates, the Actor still observes time and connected Worlds and can act within its grants. There is no synthetic physical scene.
 
@@ -131,7 +132,7 @@ The following rules are **not yet codified in RFC-0001..RFC-0009**. Each rule is
 ### G-5 `[Not in RFC]` Package Boundary Isolation & World Plugin Ownership
 
 - **Rule**:
-  1. Neither the portal nor its private packages may statically import from or depend on any `@penguinharness/*` package. Only `packages/ema/src/cli.ts` may dynamically resolve optional CLI plugins. The WorldHub does not discover or start its own server.
+  1. Neither the portal nor its private packages may statically import or depend on plugins. The [portal build](../packages/ema/build.mjs) records `emaCli` declarations without importing plugin code. Only the [terminal loader](../packages/ema/src/cli/plugins.ts) dynamically resolves optional `./cli` entries. The WorldHub does not discover or start its own server.
   2. Concrete platform World implementations must live in dedicated `plugins/ema-world-*` packages (`ema-world-qqbot`, `ema-world-bilibili`, `ema-world-web`), not in `packages/ema/src/worlds/`.
   3. Plugins use public EMA entries, never private packages or implementation paths. World plugin source uses `@prism-shadow/EverMemoryArchive/world-sdk`, `/actor`, `/scene` or `/expression` as needed, not the root barrel.
 - **Why necessary**: Keeping concrete platform Worlds inside `packages/ema` bloats `@penguinharness/use-ema` and couples core releases to platform-specific fixes; conversely, importing the root barrel into bundled zero-npm world plugins duplicates > 1 MB of unused core runtime per plugin.
@@ -157,6 +158,6 @@ The following rules are **not yet codified in RFC-0001..RFC-0009**. Each rule is
 
 ### G-8 `[Not in RFC]` Eval-First Behavioral Changes (No Blind Prompt Patching)
 
-- **Rule**: Changes intended to alter companion tone, conversational pacing, proactive behavior, or memory recall quality must not be merged solely by appending ad-hoc imperative clauses to system prompts. Behavioral changes should be backed by a reproducible test/eval scenario in `packages/ema/src/testing/` or `packages/ema/tests/` consistent with [RFC-0005](../rfcs/RFC-0005-script-to-persona-memory-training.md) and [RFC-0009](../rfcs/RFC-0009-memory-model.md).
+- **Rule**: Changes intended to alter companion tone, conversational pacing, proactive behavior, or memory recall quality must not be merged solely by appending ad-hoc imperative clauses to system prompts. Use a reproducible scenario in [the test suite](../packages/ema/tests/), consistent with [RFC-0005](../rfcs/RFC-0005-script-to-persona-memory-training.md) and [RFC-0009](../rfcs/RFC-0009-memory-model.md). The [behavioral harness](../packages/ema/tests/e2e/behavioral-harness.spec.ts) exercises the actual World adapters with local I/O substitutes.
 - **Why necessary**: Unverified prompt patches frequently cause brittle tone artifacts (e.g., mechanical questioning habits or sycophantic drift) and conflict with trained persona/memory mechanisms.
 - **Status**: Engineering review policy (reinforces RFC-0005 / RFC-0009).

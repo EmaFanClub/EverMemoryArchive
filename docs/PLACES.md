@@ -45,5 +45,5 @@ rss_feeds = ["https://books.example.org/feed"]
 
 - 只有匹配 `world`、`channel_id` 和 `sender_id` 的直接消息能更改浏览指引。`places.sqlite` 按浏览范围保存指引和翻阅记录，按来源保存公开缓存。不同授权入口不交换对话或身份。`ema places list --persona example` 中，`configured` 表示已配置，不等于读过；`wanted` 表示待接入。
 - 新世界可以提供标准 EMA 收件事件，也可以在核实授权后调用 `receivePlaceGuidance`。`placePlan` 只开放已接入且未暂停的来源。对尚未接入的地方，只记名称和可选话题。
-- Telegram 目前为独立的、可选的**私人推荐入口**，不是 Telegram 会话机器人、用户账号同步器或频道采集器。只在本人明确同意并配置专用 Bot、私聊数字 ID 后，在独立本地进程中提供环境变量 EMA_PLACES_TELEGRAM_BOT_TOKEN，运行 `ema places telegram --persona example`（可加 `--once` 做一次长轮询）。不要把凭据发到聊天里。专用 bot 不能与 webhook 或其他轮询客户端共用。停止该进程即停止接收。仅处理启动后的明确指令，丢弃群聊、转发、回复、机器人或未授权输入，不向 Telegram 发送消息，不将对话转交模型。除中文形式外支持 /visit、/pause、/resume、/forget、/feed、/unfeed。结果在本地列表核对。
+- [Telegram 私聊荐读](../plugins/ema-places-telegram/README.md)是可选的**终端插件**。经本人授权并配置专用 Bot 和私聊 ID 后，在本机运行 `ema places telegram --persona example`。仅接收启动后的直接推荐，不回信、不转交模型。除中文形式外支持 /visit、/pause、/resume、/forget、/feed、/unfeed。用内建的 `ema places list` 核对结果，无需启动接收器。
 - Telegram [Bot API](https://core.telegram.org/bots/api#getupdates) 和 [内容许可](https://telegram.org/tos/content-licensing)。普通公开可见性不等于同意将频道历史交给模型。需要新的内容读者时要确认来源授权，而非抓取历史。

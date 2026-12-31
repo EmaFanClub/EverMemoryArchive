@@ -294,6 +294,12 @@ importers:
         specifier: ^0.2.21
         version: 0.2.21(@aws-sdk/credential-provider-node@3.972.93)(@smithy/signature-v4@5.7.5)(ws@8.22.1)(zod@4.6.7)
 
+  plugins/ema-places-telegram:
+    devDependencies:
+      '@prism-shadow/EverMemoryArchive':
+        specifier: workspace:*
+        version: link:../../packages/ema
+
   plugins/ema-studio:
     devDependencies:
       '@penguinharness/use-ema':

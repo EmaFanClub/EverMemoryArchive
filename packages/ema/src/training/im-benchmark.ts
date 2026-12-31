@@ -14,18 +14,19 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import type { LlmCallMetrics } from "../cognition/types.js";
-import { PenguinServerLLMClient, sumMetrics } from "../cognition/llm-client.js";
+import type { LlmCallMetrics } from "../penguin/sse-stream.js";
+import { PenguinServerLLMClient } from "../penguin/llm-client.js";
+import { sumMetrics } from "../penguin/pricing.js";
 import {
   extractJsonFromLlm,
   parseStudentTurnOutput,
-} from "../cognition/persona-mutator.js";
+} from "../persona/persona-mutator.js";
 import {
   evaluateSceneObjectiveMetrics,
   type ObjectiveEvalConfig,
   type ObjectiveTurnEval,
   type WindowObjectiveSummary,
-} from "../cognition/objective-eval.js";
+} from "./objective-eval.js";
 
 export interface HeldOutImTurn {
   turnId: string;

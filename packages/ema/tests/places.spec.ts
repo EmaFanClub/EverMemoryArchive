@@ -13,7 +13,6 @@ import {
   type EmaInput,
   type browseSurfFeed,
 } from "../src/index.js";
-import { pollPlaceGuides, telegramPlaceInputs } from "../src/cli/telegram-places.js";
 const raw = {
   world: "qqbot",
   channel_id: "qqbot:group:lab",
@@ -25,7 +24,6 @@ const raw = {
   place_guides: [
     { world: "qqbot", channel_id: "qqbot:group:lab", sender_id: "member" },
     { world: "web", channel_id: "desk", sender_id: "a" },
-    { world: "telegram", channel_id: "12", sender_id: "12" },
   ],
   interests: {
     topics: ["old"],
@@ -38,16 +36,6 @@ const config = (extra: object = {}) =>
     .fixture;
 const pin = config(),
   now = Date.parse("2026-12-14T12:00:00+08:00");
-const update = (text: string, extra: object = {}, id = 42) => ({
-  update_id: id,
-  message: {
-    chat: { type: "private", id: 12 },
-    from: { id: 12, is_bot: false },
-    text,
-    date: now / 1000,
-    ...extra,
-  },
-});
 const dirs: string[] = [];
 const temp = () => {
   const d = mkdtempSync(join(tmpdir(), "ema-places-test-"));
@@ -167,46 +155,6 @@ describe("places: input world, destinations and actor are independent", () => {
     expect(connected.wanted).toEqual([]);
     send(d, "取消推荐：新书店");
     expect(placeStatus(d, pin).wanted).toEqual([]);
-  });
-  it("accepts only private, direct, current Telegram requests and advances offsets without sending text to an actor", async () => {
-    const d = temp();
-    const line = "/pause B站";
-    const bad = [
-      { chat: { id: 12, type: "group" } },
-      { forward_origin: {} },
-      { via_bot: {} },
-      { reply_to_message: {} },
-      { from: { id: 12, is_bot: true } },
-      { from: { id: 15, is_bot: false } },
-      { date: now / 1000 - 1 },
-    ];
-    expect(
-      telegramPlaceInputs(
-        bad.map((x) => update(line, x)),
-        now / 1000,
-      ),
-    ).toEqual([]);
-    const unknown = update(line, {
-      from: { id: 13, is_bot: false },
-      chat: { type: "private", id: 13 },
-    });
-    expect(receivePlaceGuidance(d, pin, telegramPlaceInputs([unknown]))).toEqual([]);
-    let calls = 0;
-    const poll = async (r: { allowed_updates: string[] }) => {
-      calls++;
-      expect(r.allowed_updates).toEqual(["message"]);
-      return [update(line)];
-    };
-    const step = await pollPlaceGuides(d, pin, poll, now / 1000);
-    expect(step).toEqual({ offset: 43, handled: 1 });
-    expect(placeStatus(d, pin).paused).toEqual(["B站"]);
-    expect((await pollPlaceGuides(d, pin, poll, now / 1000, step.offset)).handled).toBe(0);
-    await expect(pollPlaceGuides(d, { ...pin, placeGuides: [] }, poll, 0)).rejects.toThrow(
-      /No private/,
-    );
-    expect(calls).toBe(2);
-    send(d, "恢复：B站", { world: "web", partId: "desk", sender: { id: "a", name: "" } });
-    expect(placeStatus(d, pin).paused).toEqual([]);
   });
   it("registers, fetches and removes an explicit public feed without treating its text as a request", async () => {
     const d = temp(),

@@ -1,8 +1,21 @@
-/**
- * @prism-shadow/ema - Penguin session types and turn watchdog
- */
+// Penguin session types and turn watchdog.
 
-import type { LlmCallMetrics } from "./types.js";
+// A chunk boundary is not a newline. Starting a new request or using a tool
+// ends the preamble. Live delivery and trace replay follow the same rule.
+export function collectReply(text: string, p: Record<string, unknown>): string {
+  if (p.type === "request_begin" || p.type === "tool_call") return "";
+  return p.type === "text" && p.role === "assistant" && typeof p.text === "string" ? text + p.text : text;
+}
+
+export interface LlmCallMetrics {
+  latencyMs: number;
+  promptTokens: number;
+  cachedTokens: number;
+  thoughtsTokens: number;
+  responseTokens: number;
+  totalTokens: number;
+  costUsd: number;
+}
 
 export interface LlmCallOptions {
   agentId?: string;

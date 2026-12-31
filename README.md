@@ -30,7 +30,7 @@
 
 ## 📦 Packages in this Repository
 
-`packages/` contains EMA’s public API and three private libraries. [Penguin plugins](plugins/) live in `plugins/` and import the public API, not the private libraries. See [package boundaries](specs/ARCHITECTURE.md#2-monorepo-package-topology) for the complete list.
+`packages/` contains EMA’s public API and three private libraries. [Penguin plugins and CLI extensions](plugins/) use the public API, not the private libraries. See [package boundaries](specs/ARCHITECTURE.md#2-monorepo-package-topology) for the complete list.
 
 | Package                                     | Path               | Description                                                                                                                                 |
 | ------------------------------------------- | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -39,6 +39,7 @@
 | [`@penguinharness/ema-studio`](plugins/ema-studio) | `plugins/ema-studio` | Optional `ema` workbench for creation, private chat and management. [Studio voice and local Live2D](plugins/ema-studio/STAGE.md). |
 | World plugins | `plugins/ema-world-*` | Optional [HD0 residence](plugins/ema-world-room-hd0), [Room visitor](plugins/ema-world-room), [Real World](plugins/ema-world-real), [VRChat](plugins/ema-world-vrc), [QQ](plugins/ema-world-qqbot), [Bilibili](plugins/ema-world-bilibili) and [Web](plugins/ema-world-web). |
 | Persona plugins | `plugins/ema-persona-*` | Character cards for [Aoi Rei](plugins/ema-persona-aoi-rei) and [Sakana](plugins/ema-persona-sakana). |
+| [`@prism-shadow/ema-places-telegram`](plugins/ema-places-telegram) | `plugins/ema-places-telegram` | Optional terminal command for private reading recommendations. No Penguin service or chat bot. |
 
 ---
 

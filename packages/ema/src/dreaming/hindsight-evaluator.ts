@@ -10,17 +10,35 @@
  *    can run the exact same forward-backward RSI verification loop as offline `train`.
  */
 
-import type {
-  CompanionPersonality,
-  HindsightTurnEvaluation,
-  LlmCallMetrics,
-  MemoryItem,
-  SceneWindow,
-  TurnBundle,
-} from "../cognition/types.js";
-import { matchedTurn, observedOS } from "../cognition/turn-evidence.js";
-import type { LlmCallOptions, PenguinServerLLMClient } from "../cognition/llm-client.js";
-import { extractJsonFromLlm } from "../cognition/persona-mutator.js";
+import type { LlmCallMetrics, LlmCallOptions } from "../penguin/sse-stream.js";
+import type { MemoryItem } from "#actor/cognition/types.js";
+import type { SceneWindow, TurnBundle } from "../training/dataset.js";
+import { matchedTurn, observedOS } from "../compaction/turn-evidence.js";
+import type { PenguinServerLLMClient } from "../penguin/llm-client.js";
+import { extractJsonFromLlm, type CompanionPersonality } from "../persona/persona-mutator.js";
+
+/**
+ * Hindsight evaluation of a live turn during RFC-0007 `dreaming`, using subsequent user reactions
+ * Input_{t+1..t+k} and anchor personality rules instead of script Ground Truth.
+ */
+export interface HindsightTurnEvaluation {
+  turnId: string;
+  sceneId: string;
+  turnIndexInScene: number;
+  inputText: string;
+  observedOS: string | null;
+  observedAction: string;
+  nextInput: string | null;
+  osScore: number | null;
+  actionScore: number;
+  combinedScore: number;
+  driftDetected: boolean;
+  diagnostic: string;
+  /** Counterfactual ideal inner monologue OS_t^* synthesized in hindsight */
+  synthesizedDreamOS: string;
+  /** Counterfactual ideal reply a_t^dream synthesized in hindsight */
+  synthesizedDreamAction: string;
+}
 
 export async function evaluateSceneInHindsight(options: {
   client: PenguinServerLLMClient;

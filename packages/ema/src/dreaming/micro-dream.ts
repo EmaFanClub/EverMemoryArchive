@@ -1,9 +1,12 @@
-import type { CompanionCognitiveState as State, LlmCallMetrics, SceneMemoryIndexItem } from "../cognition/types.js";
-import { type LlmCallOptions, PenguinServerLLMClient, emptyMetrics, sumMetrics } from "../cognition/llm-client.js";
-import { extractJsonFromLlm, formatMemoryIndexMarkdown, syncCompanionAgentState } from "../cognition/persona-mutator.js";
+import type { LlmCallMetrics, LlmCallOptions } from "../penguin/sse-stream.js";
+import type { SceneMemoryIndexItem } from "#actor/cognition/types.js";
+import { PenguinServerLLMClient } from "../penguin/llm-client.js";
+import { emptyMetrics, sumMetrics } from "../penguin/pricing.js";
+import { extractJsonFromLlm, formatMemoryIndexMarkdown, syncCompanionAgentState } from "../persona/persona-mutator.js";
 import {
   StaleCognitiveStateError, mutateCognitiveStateAtomic,
   readColdArchiveRecords, saveCognitiveStateIfUnchanged,
+  type CompanionCognitiveState as State,
 } from "../compaction/archive-store.js";
 import { memoryScope, type committedActorTurns } from "#actor/cognition/actor-memory.js";
 import { actorDigest } from "#actor/cognition/actor-session.js";

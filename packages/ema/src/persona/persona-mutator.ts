@@ -12,23 +12,76 @@ import fs from "node:fs";
 import path from "node:path";
 import { parse as parseToml } from "smol-toml";
 import { loadEmaGlobalConfig } from "../config.js";
-import type { DialogueMode } from "./profile.js";
+import type { DialogueMode } from "../config-profile.js";
 import { prefixMemory } from "#actor/cognition/actor-memory.js";
+import type { EpochMemoryIndexItem, MemoryItem, SceneMemoryIndexItem } from "#actor/cognition/types.js";
+import type { LlmCallMetrics, LlmCallOptions } from "../penguin/sse-stream.js";
+import type { SceneWindow } from "../training/dataset.js";
+import { splitActorText } from "./public-speech.js";
+import type { PenguinServerLLMClient } from "../penguin/llm-client.js";
 
 export const ACTOR_MEMORY_MARKER = "<!-- EMA_SCOPED_MEMORY_V1 -->";
 export const NATIVE_DIALOGUE_MARKER = "<!-- EMA_DIALOGUE_NATIVE_V1 -->";
-import type {
-  CompanionPersonality,
-  CompressionPromptConfig,
-  EpochMemoryIndexItem,
-  ExternalPersonaSeedBundle,
-  LlmCallMetrics,
-  MemoryItem,
-  SceneMemoryIndexItem,
-  SceneWindow,
-} from "./types.js";
-import { splitActorText } from "./turn-evidence.js";
-import type { LlmCallOptions, PenguinServerLLMClient } from "./llm-client.js";
+
+/**
+ * Structured Companion Personality P_{u,v} (RFC-0004 ~ RFC-0007).
+ */
+export interface CompanionPersonality {
+  /** Version label, e.g. "P_0_0", "P_0_1", "P_1_0" */
+  version: string;
+  /** Target character display name */
+  name: string;
+  /** Core identity, background, worldview, and bond with the counterpart */
+  coreIdentity: string;
+  /** Archetype & emotional dynamics */
+  emotionalDynamics: string[];
+  /** Concrete speech style rules, sentence length constraints, and catchphrases */
+  speechStyleRules: string[];
+  /** Latent <OS> inner monologue cognitive patterns that bridge Input -> Action */
+  cognitiveOSPatterns: string[];
+  /** Signature physical actions & behavioral habits */
+  behavioralHabits: string[];
+  /** Anti-OOC negative constraints accumulated via Teacher RSI / Dreaming diagnostics */
+  antiOocConstraints: string[];
+  /** Concrete ground-truth <Input -> OS -> Action> few-shot exemplars anchoring syntax, length, and tone */
+  goldenExemplars?: Array<{
+    scenario: string;
+    input: string;
+    os: string;
+    action: string;
+  }>;
+  /** Evolution changelog across training and dreaming windows */
+  mutationHistory: Array<{
+    fromVersion: string;
+    toVersion: string;
+    sceneId: string;
+    reason: string;
+    scoreBefore: number;
+    scoreAfter?: number;
+  }>;
+}
+
+/**
+ * External configuration bundle for loading character-specific aliases and initial P_{0,0}
+ * from a JSON file outside the repository.
+ */
+export interface ExternalPersonaSeedBundle {
+  targetCharacter: string;
+  protagonistCharacter?: string;
+  speakerAliases?: string[];
+  sceneSpeakerOverrides?: Record<string, string[]>;
+  personality: CompanionPersonality;
+}
+
+/**
+ * Trainable compression prompt configuration C_{u,v} (RFC-0004 / RFC-0006).
+ */
+export interface CompressionPromptConfig {
+  version: string;
+  instructions: string;
+  maxSummaryChars: number;
+  maxKeyFacts: number;
+}
 
 /**
  * Extracts <OS> and <Action> blocks from model output.

@@ -6,24 +6,27 @@
  * and counterfactual dreaming replay (`dreaming/`).
  */
 
-import type {
-  CompanionPersonality,
-  EpochMemoryIndexItem,
-  LlmCallMetrics,
-  ScoredMemoryItem,
-  SceneMemoryIndexItem,
-  SceneWindow,
-  TurnBundle,
-} from "./types.js";
-import { matchedTurn } from "./turn-evidence.js";
-import type { LlmCallOptions, PenguinServerLLMClient } from "./llm-client.js";
+import type { EpochMemoryIndexItem, SceneMemoryIndexItem, MemoryItem } from "#actor/cognition/types.js";
+import type { LlmCallMetrics, LlmCallOptions } from "../penguin/sse-stream.js";
+import type { SceneWindow, TurnBundle } from "./dataset.js";
+import { matchedTurn } from "../compaction/turn-evidence.js";
+import type { PenguinServerLLMClient } from "../penguin/llm-client.js";
 import {
   extractJsonFromLlm,
   formatMemoryIndexMarkdown,
   parseStudentTurnOutput,
   syncCompanionAgentState,
-} from "./persona-mutator.js";
+  type CompanionPersonality,
+} from "../persona/persona-mutator.js";
 import { evaluateSceneObjectiveMetrics, type ObjectiveEvalConfig } from "./objective-eval.js";
+
+export interface ScoredMemoryItem extends MemoryItem {
+  origin: "training";
+  osConsistent: boolean;
+  osScore: number;
+  actionScore: number;
+  combinedScore: number;
+}
 
 export interface ForwardPrediction {
   turn: TurnBundle;

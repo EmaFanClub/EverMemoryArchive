@@ -9,9 +9,10 @@ function walk(node, visit) {
 }
 
 export function endpoints(
-  { ast, declaration, add },
+  { ast, declaration, add, read },
   slots,
   { code, link, fileLink, at, lineOf, table, page, mod, slot },
+  packages,
 ) {
   const http = slots.get("HttpModule.routes");
   const commands = slots.get("PluginCliCommandsProvider.commands");
@@ -246,37 +247,45 @@ export function endpoints(
     schedule: "查看或取消旧排期。旧排期不会唤醒角色。",
     memory: "列出场景和时期，按场景编号读原文，或按时期编号查所属场景。",
     memo: "记录、查询和更新待办、备忘或书签。",
-    places: "列出已配置的内容来源或接收 Telegram 推荐。",
+    "places.list": "列出指定角色的书架来源，不启动推荐接收器。",
     sticker: "保存、查找或移除角色的表情素材。",
-    qq: "配置 QQ 连接、查看状态或发送消息。",
-    bilibili: "扫码登录 B 站或发布动态。",
-    dataset: "将角色脚本整理成按场景和回合排列的训练数据。",
+    wash: "将角色脚本整理成按场景和回合排列的训练数据。",
     persona: "查看、初始化或同步角色配置与 AGENTS.md。",
     train: "用场景数据训练角色，保存训练检查点。",
     eval: "对比基线和候选版本，输出多轮对话评估结果。",
     compact: "按指定会话压缩记忆并更新索引。",
     dream: "整理新增回合和记忆索引，可持续监测变化。",
   };
-  const rows = [],
-    aliases = [],
-    options = [];
+  const rows = [], options = [], keys = new Set();
   let actions;
-  walk(declaration(cli, "runEmaCli"), (n) => {
-    if (!ts.isCaseClause(n)) return;
-    aliases.push(code("ema " + n.expression.text));
-    if (!n.statements.length) return;
-    const call = n.statements[0].expression;
-    const handler = ts.isPropertyAccessExpression(call.expression)
-      ? call.expression.name.text : call.expression.getText();
-    const description = purpose[n.expression.text];
-    if (!description) throw Error("Document EMA command: " + n.expression.text);
-    rows.push([
-      aliases.splice(0).join(" / "),
-      description,
-      at(handler, cli, n),
-      handler === "runPluginWorldCli" ? code(call.arguments[2].text) : "—",
-    ]);
-  });
+  function names(key, aliases = []) {
+    return [key, ...aliases].map((k) => {
+      if (!k || keys.has(k)) throw Error("Review EMA command: " + k);
+      keys.add(k);
+      return code("ema " + k.replaceAll(".", " "));
+    }).join(" / ");
+  }
+  const builtins = core + "cli/commands.ts";
+  for (const entry of declaration(builtins, "builtins").initializer.elements) {
+    const field = (key) => entry.properties.find((p) => p.name?.text === key)?.initializer;
+    const key = field("key").text;
+    const aliases = field("aliases")?.elements.map((n) => n.text);
+    const run = field("run");
+    const handler = run?.body.expression?.name?.text;
+    if (!purpose[key] || !handler) throw Error("Document EMA command: " + key);
+    rows.push([names(key, aliases), purpose[key], at("内建", builtins, field("key")), at(handler, builtins, run)]);
+  }
+  for (const { dir, base, meta, entries } of packages) {
+    const spec = meta.emaCli;
+    if (!spec) continue;
+    const file = base + "package.json";
+    const line = read(file).split("\n").findIndex((s) => /"emaCli"\s*:/.test(s)) + 1;
+    const cliEntry = entries.find((e) => e.key === "./cli");
+    const start = cliEntry && ast(cliEntry.file).statements.find((n) =>
+      ts.isExportAssignment(n) || n.modifiers?.some((m) => m.kind === ts.SyntaxKind.DefaultKeyword));
+    if (!line || !spec.summary?.zh || !start) throw Error("Review CLI contribution: " + dir);
+    rows.push([names(spec.key, spec.aliases), spec.summary.zh, fileLink(dir, file + "#L" + line), at("./cli", cliEntry.file, start)]);
+  }
   walk(declaration(teacher, "teacherCommand"), (n) => {
     if (!ts.isCallExpression(n)) return;
     const [name, description] = n.arguments;
@@ -314,9 +323,10 @@ export function endpoints(
       "`inspect` 和 `memory` 只查询状态。管理员通过命令提交变更需要 `--confirm`。命令行新建角色默认开启自主活动，添加 `--pause` 可让它保持暂停。开启或恢复自主活动后，即使无人交谈也可能产生模型费用。",
       table(["选项", "命令帮助原文", "源码"], options),
       "## 核心 ema",
-      "`ema --help` 只显示用法；执行子命令时才按首个参数加载对应模块。`ema world` 访问正在运行的宿主或 `--url` 指定的服务。QQ 和 B 站专用命令调用相应插件导出的函数。" +
+      "下表列出内建命令和仓库中声明的可选命令。门户[构建时](../../packages/ema/build.mjs)读取 `emaCli` 声明；`ema --help` 只列出本机能找到入口的命令。执行时按命令名或别名加载实现。" +
         " " + fileLink(code("runEmaCli"), cli) + " · " + link("宿主与启动", "boot"),
-      table(["命令或别名", "用途", "分派函数", "插件导出"], rows),
+      table(["命令或别名", "用途", "声明", "处理入口"], rows),
+      "`ema world` 访问运行中的宿主或 `--url` 指定的服务。B 站结果可由[插件格式化](../../plugins/ema-world-bilibili/src/cli.ts)。`--raw` 不加载展示逻辑。",
     ),
   );
   if (tools.length !== registrations.size) throw Error("Review EMA tool registrations");

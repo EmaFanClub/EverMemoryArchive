@@ -3,7 +3,7 @@
  * prompt, or affect a choice. No hidden scratch, fallback trace, dialogue,
  * page content or external command is a valid source.
  */
-import {reviewTag, type ObserverFinding, type ReviewScope} from "#actor/cognition/trajectory-review.js";
+import {reviewTag, type ObserverFinding, type ReviewScope} from "./trajectory-review.js";
 
 export type ReviewVoice = "os" | "feeling" | "wish" | "note";
 export interface ReviewMaterial extends ReviewScope {

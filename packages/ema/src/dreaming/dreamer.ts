@@ -21,37 +21,57 @@
 import fs from "node:fs";
 import path from "node:path";
 import { loadEmaGlobalConfig } from "../config.js";
-import type {
-  CompanionCognitiveState,
-  DreamCycleResult,
-  LiveConversationTurn,
-  LlmCallMetrics,
-  MemoryItem,
-  SceneWindow,
-} from "../cognition/types.js";
-import {
-  type LlmCallOptions,
-  PenguinServerLLMClient,
-  estimateActiveContextTokensFromTrace,
-  sumMetrics,
-} from "../cognition/llm-client.js";
+import type { LiveConversationTurn, MemoryItem } from "#actor/cognition/types.js";
+import type { LlmCallMetrics, LlmCallOptions } from "../penguin/sse-stream.js";
+import type { SceneWindow } from "../training/dataset.js";
+import { PenguinServerLLMClient } from "../penguin/llm-client.js";
+import { estimateActiveContextTokensFromTrace } from "../penguin/trace-parser.js";
+import { sumMetrics } from "../penguin/pricing.js";
 import {
   mutatePersonalityWithAnchors,
   syncCompanionAgentState,
-} from "../cognition/persona-mutator.js";
+} from "../persona/persona-mutator.js";
 import {
   evaluateScenePredictionsWithTarget,
   runCompanionSceneForward,
-} from "../cognition/forward.js";
+} from "../training/forward.js";
 import {
   readColdArchiveRecords,
   saveCognitiveStateIfUnchanged,
+  type CompanionCognitiveState,
 } from "../compaction/archive-store.js";
 import {
   EmaMemoryCompactor,
   type EmaCompactorConfig,
+  type CompactionRunResult,
 } from "../compaction/compactor.js";
 import { evaluateSceneInHindsight } from "./hindsight-evaluator.js";
+
+/**
+ * Result of running an RFC-0007 `dreaming` consolidation cycle (foreground or parallel background).
+ */
+export interface DreamCycleResult {
+  agentId: string;
+  routeSessionId?: string;
+  compactionResult?: CompactionRunResult;
+  evaluatedSceneCount: number;
+  evaluatedTurnCount: number;
+  /** Null when no observed turns were evaluated. */
+  meanDaytimeScore: number | null;
+  driftFailureCount: number;
+  consolidatedFactCount: number;
+  personalityVersionBefore: string;
+  personalityVersionAfter: string;
+  personalityMutated: boolean;
+  mutationReason?: string;
+  replayScoreBefore?: number;
+  replayScoreAfter?: number;
+  anchorBenchmarkScore?: number;
+  /** Null when no replay gate ran. */
+  gatePassed: boolean | null;
+  syncedAgentsMdPath?: string;
+  metrics: LlmCallMetrics;
+}
 
 export interface EmaDreamerConfig {
   targetCharacter: string;

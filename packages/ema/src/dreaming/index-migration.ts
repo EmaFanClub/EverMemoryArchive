@@ -1,4 +1,4 @@
-import type { EpochMemoryIndexItem, SceneMemoryIndexItem } from "../cognition/types.js";
+import type { EpochMemoryIndexItem, SceneMemoryIndexItem } from "#actor/cognition/types.js";
 import type { IndexMigrationPlan } from "./micro-dream-types.js";
 
 const text = (value: unknown) => typeof value === "string" ? value.trim() : "";

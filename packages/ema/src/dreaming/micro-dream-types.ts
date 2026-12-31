@@ -1,6 +1,7 @@
-import type { EpochMemoryIndexItem, LiveConversationTurn, LlmCallMetrics, SceneMemoryIndexItem } from "../cognition/types.js";
-import { liveItem } from "../cognition/turn-evidence.js";
-import { formatMemoryIndexMarkdown } from "../cognition/persona-mutator.js";
+import type { EpochMemoryIndexItem, LiveConversationTurn, SceneMemoryIndexItem } from "#actor/cognition/types.js";
+import type { LlmCallMetrics } from "../penguin/sse-stream.js";
+import { liveItem } from "../compaction/turn-evidence.js";
+import { formatMemoryIndexMarkdown } from "../persona/persona-mutator.js";
 import type { ColdArchiveEntry } from "../compaction/archive-store.js";
 
 export const DEFAULT_D1_MAX_INDEX_BYTES = 32 * 1024;
@@ -77,7 +78,7 @@ export interface IndexMigrationPlan {
 }
 
 export interface EmaMicroDreamConfig {
-  dialogue?: import("../cognition/profile.js").DialogueMode;
+  dialogue?: import("../config-profile.js").DialogueMode;
   memoryRoute?: { world?: string; channelId: string; scope: string };
   targetCharacter: string;
   protagonistCharacter?: string;
@@ -95,7 +96,7 @@ export interface EmaMicroDreamConfig {
   d1MaxAttempts?: number;
   d1SampleCount?: number;
   d1PassMinScore?: number;
-  model?: Pick<import("../cognition/llm-client.js").LlmCallOptions, "provider" | "modelId" | "thinkingLevel">;
+  model?: Pick<import("../penguin/sse-stream.js").LlmCallOptions, "provider" | "modelId" | "thinkingLevel">;
   d0Model?: EmaMicroDreamConfig["model"];
   selector?: DreamSampleSelector;
   teacher?: DreamForgettingTeacher;

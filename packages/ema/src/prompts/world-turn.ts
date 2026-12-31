@@ -26,7 +26,7 @@ export function formatWorldLocalTimeContext(nowMs: number = Date.now()): string 
 }
 
 interface InitiativeContext {
-  dialogue?: import("../cognition/profile.js").DialogueMode;
+  dialogue?: import("../config-profile.js").DialogueMode;
   contactNote?: string;
   contactFacts?: readonly string[];
   initiative?: "outgoing";

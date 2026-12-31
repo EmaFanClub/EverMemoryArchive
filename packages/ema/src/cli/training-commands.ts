@@ -6,7 +6,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { EmaMemoryCompactor, loadOrCreateCognitiveState } from "../compaction/index.js";
 import { EmaDreamEngine, startParallelRouteSessionConsolidator } from "../dreaming/dreamer.js";
-import { loadExternalPersonaSeed } from "../cognition/persona-mutator.js";
+import { loadExternalPersonaSeed } from "../persona/persona-mutator.js";
 import {
   EmaPersonaTrainer,
   loadGalgameDataset,

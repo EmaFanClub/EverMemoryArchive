@@ -1,8 +1,8 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { evaluateQuietPolicy } from "../src/activities/quiet-policy.js";
 import type { QuietPolicyConfig } from "../src/activities/types.js";
-import { PenguinServerLLMClient } from "../src/cognition/llm-client.js";
-import { watchTurn } from "../src/cognition/sse-stream.js";
+import { PenguinServerLLMClient } from "../src/penguin/llm-client.js";
+import { watchTurn } from "../src/penguin/sse-stream.js";
 
 const now = Date.parse("2026-12-13T13:24:25+08:00");
 const testPolicy = (policy: Partial<QuietPolicyConfig>, overrides: Record<string, unknown> = {}) =>

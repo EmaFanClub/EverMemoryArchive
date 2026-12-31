@@ -1,9 +1,14 @@
 // No network or live store. A deliberately simple reader tests the measuring
 // instrument. Its verdicts are NOT estimates of model quality.
 import assert from "node:assert/strict";
+import {execFileSync} from "node:child_process";
+import {mkdtempSync,rmSync} from "node:fs";
+import {join} from "node:path";
+import {fileURLToPath,pathToFileURL} from "node:url";
 import {fork,newborn,observe} from "./twin-lab.mjs";
-import {reviewTrajectory} from "../packages/ema/dist/actor/index.js";
-import { memoryAblations, runMemoryReplay } from "../packages/ema/dist/testing/memory-replay.js";
+import {reviewTrajectory,actorHistory,microDream,actorProjection,DEFAULT_ACTOR_CONTEXT_BYTES,
+  memoryCue,prepareMicroDream,recollect,worldSpeaker} from "../packages/ema/dist/actor/index.js";
+const {memoryAblations,runMemoryReplay}=await replayFixture();
 const at = Date.UTC(2026, 1, 6, 18);
 const hour = 3600000;
 const scope = { actor:"example", space:"private", source:"local" };
@@ -105,8 +110,6 @@ console.log("Independent forks, tool calls and read-only receipt history: OK");
 if (process.argv[2]==="--locomo") {
   const {readFileSync}=await import("node:fs");
   const {createHash}=await import("node:crypto");
-  const {actorHistory,microDream,actorProjection,DEFAULT_ACTOR_CONTEXT_BYTES,
-    memoryCue,prepareMicroDream,recollect,worldSpeaker}=await import("../packages/ema/dist/cognition/index.js");
   const args=process.argv.slice(4), fullLog=args.includes("--full-log");
   const submitted=args.find(x=>x.startsWith("--submitted="))?.slice("--submitted=".length);
   assert.ok(submitted===undefined || fullLog && ["prior","after"].includes(submitted),"expected --full-log --submitted=prior|after");
@@ -310,7 +313,6 @@ if (process.argv[2]==="--locomo") {
   // The only Git read is opt-in and pinned. Use the existing compiled imports;
   // swap just the two extra nomination lists, never the archive or projection.
   async function readers() {
-    const {execFileSync}=await import("node:child_process");
     const {registerHooks}=await import("node:module");
     const root=new URL("../",import.meta.url), pinnedPath="packages/ema/src/cognition/memory-association.ts";
     const revision="670642e2b1d0da048ce1ee7602831b96ee32cc9d";
@@ -410,3 +412,18 @@ if (process.argv[2]==="--locomo") {
     console.log(JSON.stringify({co,skipped,groups,changed,costsByStage,elapsedMs:Math.round(performance.now()-started)}));
   }
 } else assert.ok(!process.argv[2],"expected --locomo <local path>");
+
+// Keep the test reader out of the published build. Compile it inside the
+// package so Node resolves the same public Actor entry as the tests do.
+async function replayFixture() {
+  const tests=new URL("../packages/ema/tests/",import.meta.url);
+  const out=mkdtempSync(new URL(".replay-",tests));
+  try {
+    execFileSync(process.execPath,[fileURLToPath(import.meta.resolve("typescript/bin/tsc")),
+      "--strict","--skipLibCheck","--target","ES2022","--module","NodeNext",
+      "--rootDir",".","--outDir",out,"memory-replay.ts"],{cwd:tests,stdio:"inherit"});
+    return await import(pathToFileURL(join(out,"memory-replay.js")));
+  } finally {
+    rmSync(out,{recursive:true,force:true});
+  }
+}

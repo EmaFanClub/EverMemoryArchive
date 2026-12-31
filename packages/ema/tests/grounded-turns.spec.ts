@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseSessionTraceTurns } from "../src/cognition/trace-parser.js";
+import { parseSessionTraceTurns } from "../src/penguin/trace-parser.js";
 import { acknowledgedMessageIds } from "#world/cognition/world-posts.js";
 
 const channel = "qqbot:group:room";

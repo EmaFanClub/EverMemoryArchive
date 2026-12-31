@@ -1,10 +1,6 @@
-import path from "node:path";
-import fs from "node:fs";
-import { loadEmaGlobalConfig } from "../config.js";
-import type { ReadingPin as Pin } from "#world/reading/options.js";
-import type { EmaInput } from "#world/interfaces.js";
-import { placeStatus, receivePlaceGuidance } from "#world/reading/places.js";
+import { receivePlaceGuidance, resolvePlacesTarget, type EmaInput } from "@prism-shadow/EverMemoryArchive";
 
+type Pin = ReturnType<typeof resolvePlacesTarget>["pin"];
 type TelegramUpdate = {
   update_id: number;
   message?: {
@@ -82,36 +78,14 @@ export async function pollPlaceGuides(
     offset: fresh.reduce((n, x) => Math.max(n, x.update_id + 1), offset),
   };
 }
-export async function runPlacesCli(args: string[]) {
-  const mode = args[1];
-  if (!mode || mode === "--help") {
-    console.log(
-      "ema places list --persona ID | ema places telegram --persona ID [--once] (dedicated opt-in private guide bot only)",
-    );
-    return;
-  }
-  const value = (key: string) => {
-    const i = args.indexOf(key);
-    return i >= 2 ? args[i + 1] : undefined;
-  };
-  const id = value("--persona");
-  if (!id || !/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$/.test(id))
-    throw new Error("Explicit --persona ID required.");
-  const cfg = loadEmaGlobalConfig(value("--config")),
-    pin = cfg.activities?.personas[id];
-  if (!pin?.publicShelf) throw new Error("Shelf disabled.");
-  const dir = path.join(cfg.personasDir, id);
-  if (!fs.lstatSync(dir).isDirectory()) throw new Error("Unknown persona directory.");
-  if (mode === "list") {
-    console.log(JSON.stringify(placeStatus(dir, pin)));
-    return;
-  }
-  if (mode !== "telegram") throw new Error("Expected places list or places telegram.");
-  // This process is separate from Penguin. No connection unless explicitly started.
-  const token = process.env.EMA_PLACES_TELEGRAM_BOT_TOKEN?.trim();
-  if (!token || !/^\d+:[A-Za-z0-9_-]+$/.test(token))
-    throw new Error("Set EMA_PLACES_TELEGRAM_BOT_TOKEN only for a dedicated local process.");
+export async function runTelegramPlacesCli(args: string[]) {
+  if (args[0] !== "places" || args[1] !== "telegram") throw new Error("Expected places telegram.");
+  const { dir, pin } = resolvePlacesTarget(args);
   const getUpdates: GetUpdates = async (request) => {
+    // Read the token only after the shelf and its private guide binding have passed validation.
+    const token = process.env.EMA_PLACES_TELEGRAM_BOT_TOKEN?.trim();
+    if (!token || !/^\d+:[A-Za-z0-9_-]+$/.test(token))
+      throw new Error("Set EMA_PLACES_TELEGRAM_BOT_TOKEN only for a dedicated local process.");
     try {
       const res = await fetch("https://api.telegram.org/bot" + token + "/getUpdates", {
         method: "POST",
@@ -139,3 +113,5 @@ export async function runPlacesCli(args: string[]) {
     if (result.handled) console.log("Place requests processed:", result.handled);
   } while (!args.includes("--once"));
 }
+
+export default runTelegramPlacesCli;

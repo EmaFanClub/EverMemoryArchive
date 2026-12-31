@@ -4,11 +4,16 @@
 
 import fs from "node:fs";
 import path from "node:path";
+import { worldPresentation } from "./plugins.js";
 import { postWorldAction } from "#world/world-post.js";
 import { loadEmaAgentConfig } from "../config.js";
 import { resolveWorldHubConnection, requestWorldHubEndpoint } from "../world-connection.js";
 
-function formatWorldCliResultCompact(targetPath: string, result: unknown): unknown {
+function formatWorldCliResultCompact(
+  targetPath: string,
+  result: unknown,
+  presentation: Awaited<ReturnType<typeof worldPresentation>>,
+): unknown {
   if (!result || typeof result !== "object" || Array.isArray(result)) return result;
   const r = result as Record<string, any>;
   if (/\/channels\/[^/]+\/items(?:\?|$)/i.test(targetPath) && Array.isArray(r.items)) {
@@ -19,12 +24,11 @@ function formatWorldCliResultCompact(targetPath: string, result: unknown): unkno
           : undefined;
       const sender = item?.sender?.name || item?.author || item?.sender?.id || undefined;
       const content = String(item?.content ?? item?.text ?? item?.name ?? "").slice(0, 240);
-      const bvid = item?.metadata?.bvid;
       const url = item?.url || item?.metadata?.url;
       return {
         ...(ts ? { time: ts } : {}),
         ...(sender ? { sender } : {}),
-        ...(bvid ? { bvid } : {}),
+        ...presentation?.formatWorldItem?.(item),
         ...(url ? { url } : {}),
         content,
         ...(Array.isArray(item?.attachments) && item.attachments.length > 0
@@ -38,65 +42,6 @@ function formatWorldCliResultCompact(targetPath: string, result: unknown): unkno
       total: r.items.length,
       showing: recent.length,
       items: recent,
-    };
-  }
-  if (
-    /\/world\/bilibili\/actions\/browse(?:\?|$)/i.test(targetPath) &&
-    r.result &&
-    typeof r.result === "object"
-  ) {
-    const br = r.result as Record<string, any>;
-    return {
-      success: Boolean(r.success),
-      authenticated: Boolean(br.authenticated),
-      source: br.source,
-      ...(br.keyword ? { keyword: br.keyword } : {}),
-      items: Array.isArray(br.items)
-        ? br.items.map((it: any) => ({
-            bvid: it.bvid,
-            title: it.title,
-            author: it.author,
-            ...(it.stats ? { stats: it.stats } : {}),
-          }))
-        : [],
-    };
-  }
-  if (
-    /\/world\/bilibili\/actions\/(?:inspect|watch|listen)(?:\?|$)/i.test(targetPath) &&
-    r.result &&
-    typeof r.result === "object"
-  ) {
-    const sr = r.result as Record<string, any>;
-    const meta = sr.metadata && typeof sr.metadata === "object" ? sr.metadata : null;
-    return {
-      success: Boolean(r.success),
-      action: r.action,
-      modality: sr.modality,
-      bvid: sr.bvid,
-      ...(sr.cached ? { cached: true } : {}),
-      ...(sr.model ? { model: sr.model } : {}),
-      ...(sr.audioSeconds ? { audioSeconds: sr.audioSeconds } : {}),
-      ...(sr.frameCount ? { frameCount: sr.frameCount } : {}),
-      ...(typeof sr.costUsd === "number" ? { costUsd: sr.costUsd } : {}),
-      ...(meta
-        ? {
-            title: meta.title,
-            author: meta.author,
-            durationSec: meta.durationSec,
-            ...(meta.desc ? { desc: String(meta.desc).slice(0, 200) } : {}),
-            ...(meta.coverUrl ? { coverUrl: meta.coverUrl } : {}),
-            ...(Array.isArray(meta.tags) && meta.tags.length > 0
-              ? { tags: meta.tags.slice(0, 6) }
-              : {}),
-            ...(Array.isArray(meta.topComments) && meta.topComments.length > 0
-              ? { topComments: meta.topComments.slice(0, 4) }
-              : {}),
-          }
-        : {}),
-      ...(sr.observation ? { observation: sr.observation } : {}),
-      ...(sr.honestyHint ? { honestyHint: sr.honestyHint } : {}),
-      ...(sr.approvalRequestId ? { approvalRequestId: sr.approvalRequestId } : {}),
-      ...(sr.budgetDecision ? { budgetReason: sr.budgetDecision.reason } : {}),
     };
   }
   if (/\/actions\/message\.post(?:\?|$)/i.test(targetPath)) {
@@ -122,7 +67,7 @@ function formatWorldCliResultCompact(targetPath: string, result: unknown): unkno
     }
     return out;
   }
-  return result;
+  return presentation?.formatWorldResult?.(targetPath, r) ?? result;
 }
 
 function readLocalMediaAttachment(spec: {
@@ -133,7 +78,7 @@ function readLocalMediaAttachment(spec: {
   const ext = path.extname(resolvedMediaPath).toLowerCase();
   if (spec.kind === "audio" && ext !== ".silk" && ext !== ".slk") {
     throw new Error(
-      `[EMA World CLI Panic] --audio only supports verified Tencent .silk/.slk files (got '${ext || "none"}'). Use --voice "<text>" for TTS voice bubbles.`,
+      `[EMA World CLI Panic] --audio only supports verified .silk/.slk files (got '${ext || "none"}'). Use --voice "<text>" for TTS voice bubbles.`,
     );
   }
   const MAX_MEDIA_BYTES = 5 * 1024 * 1024;
@@ -160,7 +105,7 @@ function readLocalMediaAttachment(spec: {
       totalRead += bytesRead;
       if (totalRead > MAX_MEDIA_BYTES) {
         throw new Error(
-          `[EMA World CLI Panic] Media file exceeds QQ Bot 5 MiB limit (> ${MAX_MEDIA_BYTES} bytes).`,
+          `[EMA World CLI Panic] Media file exceeds 5 MiB limit (> ${MAX_MEDIA_BYTES} bytes).`,
         );
       }
       chunks.push(Buffer.from(chunk.subarray(0, bytesRead)));
@@ -351,9 +296,12 @@ export async function runWorldCliCommand(
       parseTextOnNonJson: true,
     });
 
+  const rawFlag = args.includes("--raw");
+  const presentation = !rawFlag && (sub === "get" || sub === "post") && positional[0]
+    ? await worldPresentation(positional[0])
+    : undefined;
   const printWorldCliJson = (targetPath: string, result: unknown) => {
-    const rawFlag = args.includes("--raw");
-    const payload = rawFlag ? result : formatWorldCliResultCompact(targetPath, result);
+    const payload = rawFlag ? result : formatWorldCliResultCompact(targetPath, result, presentation);
     console.log(rawFlag ? JSON.stringify(payload, null, 2) : JSON.stringify(payload));
   };
 
@@ -450,7 +398,7 @@ export async function runWorldCliCommand(
       (typeof payloadObj.content === "string" && payloadObj.content.trim().length > 0);
     if ((effectiveVoiceText || flagAudio !== undefined) && hasTextMessage) {
       throw new Error(
-        "[EMA World CLI Panic] QQ voice/audio bubbles cannot carry text content simultaneously; send text in a separate post.",
+        "[EMA World CLI Panic] Voice/audio bubbles cannot carry text content simultaneously; send text in a separate post.",
       );
     }
 
@@ -491,7 +439,7 @@ export async function runWorldCliCommand(
     const channelId = (flagChannel || positional[0] || "").trim();
     if (!channelId) {
       throw new Error(
-        'Missing --channel for \'ema world defer\'. Example: ema world defer --channel "qqbot:c2c:..." --seconds 6 --reason "等待对方补完文字"',
+        'Missing --channel for \'ema world defer\'. Example: ema world defer --channel "<channel-id>" --seconds 6 --reason "等待对方补完文字"',
       );
     }
     const payloadObj: Record<string, unknown> = {

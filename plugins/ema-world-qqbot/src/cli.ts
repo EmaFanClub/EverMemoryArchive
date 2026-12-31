@@ -230,3 +230,7 @@ export async function runQQBotCli(
     console.log(JSON.stringify(result, null, 2));
   }
 }
+
+export default function command(args: string[]): Promise<void> {
+  return runQQBotCli(args[1], args.slice(2));
+}

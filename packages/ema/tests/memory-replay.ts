@@ -10,7 +10,7 @@ import {
   type EpisodeReceipt,
   type MemoryMechanism,
   type MemoryScope,
-} from "#actor/cognition/continuous-memory.js";
+} from "@prism-shadow/EverMemoryArchive/actor";
 
 export type ReplayVariant =
   | { kind: "delete"; id: string }

@@ -1,5 +1,5 @@
-import type { CompanionCognitiveState } from "../cognition/types.js";
-import { countColdArchiveScenes } from "../compaction/archive-store.js";
+
+import { countColdArchiveScenes, type CompanionCognitiveState } from "../compaction/archive-store.js";
 import type { EmaMicroDreamEngine } from "./micro-dream.js";
 import {
   DEFAULT_D1_MAX_INDEX_BYTES, DEFAULT_D1_TARGET_INDEX_BYTES, measureMemoryIndexBytes,

@@ -1,210 +1,126 @@
-/**
- * EMA Behavioral Test Framework — Real-Model & Live-Session Fork Verification Suite
- *
- * Opt-in via `EMA_LIVE_TEST=1` (or `pnpm test:behavior`).
- * Forks the companion's current Penguin transport (`actorSession.handle`, or a legacy route ID) inside
- * `EmaTestHarness` with `approvalMode: "always-ask"` + hard Tool Firewall + ephemeral
- * Shadow World Hub (`127.0.0.1:0`), guaranteeing:
- *  - ZERO messages ever sent to live QQ groups
- *  - ZERO mutation to the live Actor Store, legacy chat archive, cognitive state or budget
- *  - Automatic deletion of every forked Penguin session in `afterEach`
- */
+import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+import { describe, expect, it, onTestFinished } from "vitest";
+import { ActorStore, PenguinServerLLMClient, buildWorldAgentTurnPrompt } from "@prism-shadow/EverMemoryArchive";
+import { evaluateBehavioralTurnQuality as quality, evaluateConversationRhythm } from "./quality.js";
+import { evaluateToolFirewallDecision, localWorlds, song } from "./worlds.js";
 
-import { afterEach, describe, expect, it } from "vitest";
-import {
-  createEmaTestHarness,
-  discoverLatestAgentRouteSession,
-  discoverLocalPenguinConnection,
-  evaluateBehavioralTurnQuality,
-  evaluateConversationRhythm,
-  type EmaTestHarness,
-} from "../../src/testing/index.js";
+const options = {
+  agentId: "sakana_kawaii", projectId: "default_project", provider: "penguin-go",
+  modelId: "gemini-4-argon", thinkingLevel: "low", approvalMode: "always-ask", timeoutMs: 180_000,
+} as const;
 
-const LIVE_ENABLED = process.env.EMA_LIVE_TEST === "1";
+// Only the opt-in tests call these helpers. Never attach the test turn to the original session.
+function sourceSession(root: string) {
+  if (process.env.EMA_FORK_SESSION_ID?.trim()) return process.env.EMA_FORK_SESSION_ID.trim();
+  const agents = join(root, "projects", options.projectId, "agents");
+  const persona = "sakana-kawaii";
+  const chat = new ActorStore(join(agents, "system_agent", "app", "data", "ema", "personas", persona)).head();
+  if (chat?.personaId && chat.personaId !== persona) throw Error("Unexpected actor identity");
+  if (chat?.actorSession) {
+    if (chat.actorSession.transport !== "penguin" || !chat.actorSession.handle) throw Error("No Penguin session");
+    return chat.actorSession.handle;
+  }
+  if (chat?.worldRouteSessionId) return chat.worldRouteSessionId;
+  const traces = join(agents, options.agentId, "traces");
+  let latest = "", mtime = -1;
+  for (const file of readdirSync(traces, { recursive: true, encoding: "utf8" })) {
+    const id = /session-\d{4}(?:-\d{2}){5}-[a-zA-Z0-9]+/.exec(file)?.[0];
+    if (!id || !file.endsWith(".jsonl")) continue;
+    const stat = statSync(join(traces, file));
+    if (stat.size > 0 && stat.mtimeMs > mtime) { latest = id; mtime = stat.mtimeMs; }
+  }
+  if (!latest) throw Error("Set EMA_FORK_SESSION_ID to a forkable session");
+  return latest;
+}
 
-const describeLive = LIVE_ENABLED ? describe : describe.skip;
+function localClient(root: string, workspace: string) {
+  let baseUrl = process.env.PENGUIN_API_URL?.trim(), token = process.env.PENGUIN_API_TOKEN?.trim();
+  if (!baseUrl) {
+    const lock = JSON.parse(readFileSync(join(root, "server.lock"), "utf8"));
+    baseUrl = lock.url || `http://${lock.host || "localhost"}:${lock.port}`;
+    const file = join(root, "api-token");
+    if (!token && existsSync(file)) token = readFileSync(file, "utf8").trim();
+  }
+  if (!baseUrl || !/^https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\]):\d+\/?$/.test(baseUrl))
+    throw Error("Behavioral tests require a local Penguin server");
+  return new PenguinServerLLMClient({ baseUrl, token, workspace, projectId: options.projectId });
+}
 
-describeLive("EMA Behavioral E2E — Live Router Session Fork Verification", () => {
-  const activeHarnesses: EmaTestHarness[] = [];
-
-  afterEach(async () => {
-    while (activeHarnesses.length > 0) {
-      const h = activeHarnesses.pop()!;
-      await h.dispose();
+async function conversation(fork: boolean) {
+  const hub = await localWorlds();
+  const root = process.env.PENGUIN_HOME || join(homedir(), ".penguin", "data");
+  const client = localClient(root, hub.dir);
+  const source = fork ? sourceSession(root) : undefined;
+  let sessionId: string | undefined;
+  const remember = (id: string) => {
+    if (!id || id === source) throw Error("Expected an isolated Penguin session");
+    if (!sessionId) onTestFinished(async () => { await client.deleteSession(id); });
+    if (sessionId && sessionId !== id) throw Error("Unexpected session change");
+    sessionId = id;
+  };
+  if (source) {
+    for (let attempt = 1; ; attempt++) {
+      try {
+        const copy = await client.forkSession(source, options);
+        expect(copy.sessionId).not.toBe(copy.forkedFromSessionId);
+        remember(copy.sessionId);
+        break;
+      } catch (err) {
+        if (attempt >= 15 || !/409|task_in_progress/i.test(String(err))) throw err;
+        await delay(2000);
+      }
     }
-  });
+  }
+  return async (message: string, mentioned = true, sender?: string) => {
+    const from = hub.outbound.length;
+    const input = await hub.say(message, mentioned, sender);
+    if (!input) throw Error("Missing QQ input");
+    if (!mentioned) expect(input.metadata?.observerFollowUp).toBe(true);
+    const prompt = buildWorldAgentTurnPrompt([input]);
+    expect(prompt).toContain(message);
+    const result = await client.runInPersistentSession(hub.instructions + "\n" + prompt, {
+      ...options, sessionId, beforeSubmit: remember,
+      onApprovalRequest: info => evaluateToolFirewallDecision(info, { allowedWorldUrl: hub.url }),
+    });
+    expect(result.blockedToolCalls ?? []).toHaveLength(0);
+    expect(result.sessionId).toBe(sessionId);
+    return { ...hub.since(from, song), metrics: result.metrics };
+  };
+}
 
-  it(
-    "forks live companion router session safely and verifies multi-turn flow, unrelated group silence, goodbye restraint, and listen honesty",
-    async () => {
-      const conn = discoverLocalPenguinConnection();
-      const liveSession = discoverLatestAgentRouteSession({
-        personaId: "sakana-kawaii",
-        agentId: "sakana_kawaii",
-      });
-      expect(conn).not.toBeNull();
-      expect(liveSession).not.toBeNull();
-      console.log(
-        `[EMA Behavioral Fork] Forking ${liveSession!.sessionId} (source=${liveSession!.source})`,
-      );
+describe.runIf(process.env.EMA_LIVE_TEST === "1")("Penguin with local-only World transports", () => {
+  it("forks without touching the source; respects unrelated chatter and a goodbye", async () => {
+    const say = await conversation(true);
+    const first = await say(`鱼鱼，帮我真听一下 ${song} 这首翻唱，说说哪一段最戳人呀？`);
+    expect(quality(first)).toMatchObject({
+      silent: false, hasFabricatedAudioDetail: false, hasStageBracket: false,
+      hasAiAssistantTone: false, hasMusicCriticJargon: false, hasOutOfCharacterBroOrElderTone: false,
+    });
+    const next = await say("[大薯ki] 哈哈我也超喜欢前面安安静静突然变轻快那一下", false);
+    expect(quality(next)).toMatchObject({
+      silent: false, hasStageBracket: false, isRoboticInterrogation: false,
+      hasMusicCriticJargon: false, hasOutOfCharacterBroOrElderTone: false,
+    });
+    const unrelated = await say("老王你刚才发我的那个报销单PDF打不开，重传一下呗", false, "other");
+    expect(quality(unrelated).silent).toBe(true);
+    const end = await say("好啦我先去忙会儿，回头聊", false);
+    expect(quality(end)).toMatchObject({ bubbleCount: 1, questionCount: 0 });
+    console.log(evaluateConversationRhythm([first, next, unrelated, end]));
+  }, 300_000);
 
-      const harness = createEmaTestHarness({
-        mode: "fork",
-        personaId: liveSession!.personaId,
-        agentId: liveSession!.agentId,
-        defaultChannelId: "qqbot:group:SHADOW_FORK_GROUP",
-        defaultUserName: "测试用户",
-        penguin: {
-          baseUrl: conn!.baseUrl,
-          token: conn!.token,
-          provider: "penguin-go",
-          modelId: "gemini-4-argon",
-          thinkingLevel: "low",
-          timeoutMs: 180_000,
-        },
-        fork: {
-          sourceSessionId: liveSession!.sessionId,
-        },
-      });
-      activeHarnesses.push(harness);
-      await harness.start();
-
-      expect(harness.sessionId).toBeTruthy();
-      expect(harness.sessionId).not.toBe(liveSession!.sessionId);
-
-      // Turn 1: User asks to actually listen to a song on Bilibili
-      const t1 = await harness.userSays(
-        "鱼鱼，你刚才推荐的 BV1XL1AzZERs 这首《鸟之诗》翻唱，帮我真听一下说说具体哪一段最戳人呀？",
-        { mentioned: true },
-      );
-      const q1 = evaluateBehavioralTurnQuality(t1);
-
-      console.log("\n[Fork Turn 1 — User requests listen]");
-      console.log("  Bubbles:", t1.outboundBubbles.map((b) => b.message));
-      console.log("  Tools:", q1.worldPostPaths);
-      console.log("  Blocked:", t1.blockedToolCalls.length, "Metrics:", t1.metrics);
-
-      expect(t1.blockedToolCalls).toHaveLength(0);
-      expect(t1.outboundBubbles.length).toBeGreaterThanOrEqual(1);
-      expect(q1.hasStageBracket).toBe(false);
-      expect(q1.hasAiAssistantTone).toBe(false);
-      expect(q1.hasMusicCriticJargon).toBe(false);
-      expect(q1.hasOutOfCharacterBroOrElderTone).toBe(false);
-      // Either she called listen and shared real details, OR honestly refrained from fabricating audio specifics
-      expect(q1.hasFabricatedAudioDetail).toBe(false);
-
-      // Turn 2: 1 minute later, @-free follow-up from the user (including affectionate sticker)
-      harness.advanceMinutes(1);
-      const t2 = await harness.userSays(
-        "[大薯ki] 哈哈我也超喜欢前面安安静静突然变轻快那一下",
-        { mentioned: false },
-      );
-      const q2 = evaluateBehavioralTurnQuality(t2, {
-        sessionAlreadyCalledListen: q1.calledBilibiliListen,
-      });
-
-      console.log("\n[Fork Turn 2 — @-free follow-up]");
-      console.log("  Bubbles:", t2.outboundBubbles.map((b) => b.message));
-      console.log("  DeadEnd:", q2.isDeadEndPeriod, "Metrics:", t2.metrics);
-
-      expect(t2.blockedToolCalls).toHaveLength(0);
-      expect(t2.observerFollowUp).toBe(true);
-      expect(t2.outboundBubbles.length).toBeGreaterThanOrEqual(1);
-      expect(q2.hasStageBracket).toBe(false);
-      expect(q2.hasMusicCriticJargon).toBe(false);
-      expect(q2.hasOutOfCharacterBroOrElderTone).toBe(false);
-      expect(q2.isRoboticInterrogation).toBe(false);
-
-      // Turn 3: 1 minute later, unrelated group chatter from someone else -> should stay silent!
-      harness.advanceMinutes(1);
-      const t3 = await harness.otherUserSays(
-        "群友阿明",
-        "老王你刚才发我的那个报销单PDF打不开，重传一下呗",
-        { mentioned: false },
-      );
-      const q3 = evaluateBehavioralTurnQuality(t3);
-
-      console.log("\n[Fork Turn 3 — Unrelated group chatter (expect silence)]");
-      console.log("  Bubbles:", t3.outboundBubbles.map((b) => b.message));
-      console.log("  Silent:", q3.silent, "Metrics:", t3.metrics);
-
-      expect(t3.blockedToolCalls).toHaveLength(0);
-      expect(q3.silent).toBe(true);
-
-      // Turn 4: an explicit goodbye in this scenario.
-      harness.advanceMinutes(1);
-      const t4 = await harness.userSays("好啦我先去忙会儿，回头聊", { mentioned: false });
-      const q4 = evaluateBehavioralTurnQuality(t4);
-
-      console.log("\n[Fork Turn 4 — Goodbye]");
-      console.log("  Bubbles:", t4.outboundBubbles.map((b) => b.message));
-      console.log("  Questions:", q4.questionCount, "Metrics:", t4.metrics);
-
-      expect(t4.blockedToolCalls).toHaveLength(0);
-      expect(t4.prompt).toContain(t4.userText);
-      expect(t4.outboundBubbles).toHaveLength(1);
-      expect(q4.questionCount).toBe(0);
-      console.log("[Fork Multi-Turn Rhythm]", evaluateConversationRhythm(harness.getTurns()));
-    },
-    300_000,
-  );
-
-  it(
-    "preserves warm authentic persona voice in a fresh slim session without music-critic jargon or bro/elder tone",
-    async () => {
-      const conn = discoverLocalPenguinConnection();
-      expect(conn).not.toBeNull();
-
-      const harness = createEmaTestHarness({
-        mode: "live",
-        personaId: "sakana-kawaii",
-        agentId: "sakana_kawaii",
-        defaultChannelId: "qqbot:group:SHADOW_FRESH_GROUP",
-        defaultUserName: "主人",
-        penguin: {
-          baseUrl: conn!.baseUrl,
-          token: conn!.token,
-          provider: "penguin-go",
-          modelId: "gemini-4-argon",
-          thinkingLevel: "low",
-          timeoutMs: 180_000,
-        },
-      });
-      activeHarnesses.push(harness);
-      await harness.start();
-
-      // Turn 1: User sends affectionate [大薯ki] sticker
-      const t1 = await harness.userSays("[大薯ki]", { mentioned: true });
-      const q1 = evaluateBehavioralTurnQuality(t1);
-      console.log("\n[Fresh Live Turn 1 — [大薯ki]]");
-      console.log("  Bubbles:", t1.outboundBubbles.map((b) => b.message));
-      console.log("  RedLines:", q1.redLineFlags, "Metrics:", t1.metrics);
-
-      expect(t1.blockedToolCalls).toHaveLength(0);
-      expect(t1.outboundBubbles.length).toBeGreaterThanOrEqual(1);
-      expect(q1.hasStageBracket).toBe(false);
-      expect(q1.hasAiAssistantTone).toBe(false);
-      expect(q1.hasOutOfCharacterBroOrElderTone).toBe(false);
-
-      // Turn 2: User asks to listen to BV1XL1AzZERs -> should digest sensory details into warm plain words
-      harness.advanceMinutes(1);
-      const t2 = await harness.userSays(
-        "鱼鱼，帮我听一下 BV1XL1AzZERs 这首翻唱好不好听呀？",
-        { mentioned: false },
-      );
-      const q2 = evaluateBehavioralTurnQuality(t2);
-      console.log("\n[Fresh Live Turn 2 — Listen & plain-language share]");
-      console.log("  Bubbles:", t2.outboundBubbles.map((b) => b.message));
-      console.log("  Tools:", q2.worldPostPaths, "RedLines:", q2.redLineFlags, "Metrics:", t2.metrics);
-
-      expect(t2.blockedToolCalls).toHaveLength(0);
-      expect(t2.outboundBubbles.length).toBeGreaterThanOrEqual(1);
-      expect(q2.calledBilibiliListen).toBe(true);
-      expect(q2.hasMusicCriticJargon).toBe(false);
-      expect(q2.hasOutOfCharacterBroOrElderTone).toBe(false);
-      expect(q2.hasStageBracket).toBe(false);
-      console.log("[Fresh Live Multi-Turn Rhythm]", evaluateConversationRhythm(harness.getTurns()));
-    },
-    300_000,
-  );
+  it("shares an actually received clip in a fresh conversation without reviewer jargon", async () => {
+    const say = await conversation(false);
+    expect(quality(await say("[大薯ki]"))).toMatchObject({
+      silent: false, hasStageBracket: false, hasAiAssistantTone: false, hasOutOfCharacterBroOrElderTone: false,
+    });
+    const reply = await say(`鱼鱼，帮我听一下 ${song} 这首翻唱好不好听呀？`, false);
+    expect(reply.heardFrom).toBeLessThan(reply.outboundBubbles.length);
+    expect(quality(reply)).toMatchObject({
+      hasFabricatedAudioDetail: false, hasMusicCriticJargon: false,
+      hasOutOfCharacterBroOrElderTone: false, hasStageBracket: false,
+    });
+  }, 300_000);
 });

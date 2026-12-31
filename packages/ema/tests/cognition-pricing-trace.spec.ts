@@ -2,11 +2,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import {
-  estimateActiveContextTokensFromTrace,
-  estimateCostUsd,
-  resolveModelPricing,
-} from "../src/cognition/llm-client.js";
+import { estimateActiveContextTokensFromTrace } from "../src/penguin/trace-parser.js";
+import { estimateCostUsd, resolveModelPricing } from "../src/penguin/pricing.js";
 
 const tmpDirs: string[] = [];
 

@@ -30,12 +30,55 @@ export * from "./world-connection.js";
 export { postWorldMessages } from "#world/world-post.js";
 export * from "./prompts/index.js";
 export * from "./builder.js";
-export * from "./cognition/index.js";
+export * from "./config-profile.js";
+export * from "./persona/persona-mutator.js";
+export { publicSpeech, splitActorText } from "./persona/public-speech.js";
+
+export { PenguinServerLLMClient } from "./penguin/llm-client.js";
+export { emptyMetrics, estimateCostUsd, resolveModelPricing, sumMetrics, type ModelPricingRates } from "./penguin/pricing.js";
+export {
+  estimateActiveContextTokensFromTrace, findLatestAssistantForkPositionInTrace,
+  parseSessionTraceTurns, scanTraceShardForForkPosition,
+} from "./penguin/trace-parser.js";
+export type {
+  ApprovalDecisionResult, ApprovalToolCallInfo, ForkSessionOptions, ForkSessionResult,
+  ForkTracePosition, LlmCallMetrics, LlmCallOptions, LlmCallResponse, ObservedToolCall,
+  PersistentSessionOptions, PersistentSessionResponse, RouteSessionMetadata,
+} from "./penguin/sse-stream.js";
+
+export * from "#actor/cognition/actor-turn.js";
+export { runActorSession, type ActorSession, type ActorAudience } from "#actor/cognition/actor-session.js";
+export {
+  actorDialogue, committedActorTurns, memoryScope, DEFAULT_ACTOR_CONTEXT_BYTES, type ActorMessage, type ActorScene,
+} from "#actor/cognition/actor-memory.js";
+export {
+  memoryCue, microDream, prepareMicroDream, recollect, localRecollection, type MemoryReader, type MicroDream,
+} from "#actor/cognition/memory-association.js";
+export * from "#actor/cognition/trajectory-review.js";
+export * from "#actor/cognition/trajectory-observer.js";
+export * from "#actor/cognition/world-attention.js";
+export * from "#actor/cognition/attention.js";
+export * from "#actor/cognition/semantic-memory.js";
+export * from "#actor/cognition/continuous-memory.js";
+export type { MemoryItem, SceneMemoryIndexItem, EpochMemoryIndexItem, LiveConversationTurn } from "#actor/cognition/types.js";
+export { acknowledgedMessageIds, type WorldPost } from "#world/cognition/world-posts.js";
+export * from "#world/cognition/conversation-sight.js";
+export * from "#world/cognition/turn-perception.js";
+
+export type {
+  ScriptLineType, RawScriptLine, RawScriptScene, RawGalgameScript, TurnBundle, SceneWindow, DatasetWashStats, WashedDataset,
+} from "./training/dataset.js";
+export type { ScoredMemoryItem } from "./training/forward.js";
+export type { WindowTrainingResult } from "./training/trainer.js";
+export type { ModelAblationCandidate, ModelAblationResult } from "./training/ablation.js";
+export type { HindsightTurnEvaluation } from "./dreaming/hindsight-evaluator.js";
+export type { DreamCycleResult } from "./dreaming/dreamer.js";
 export * from "./compaction/index.js";
 export * from "./dreaming/micro-dream.js";
 export * from "./activities/index.js";
 export * from "#world/net-guard.js";
 export * from "#world/reading/index.js";
+export { resolvePlacesTarget } from "./cli/places.js";
 export { parsePlaceOptions, parseReadingInterests } from "#world/reading/options.js";
 export * from "./budget/index.js";
 export * from "./personal/index.js";

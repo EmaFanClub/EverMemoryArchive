@@ -1,5 +1,5 @@
-import type { LiveConversationTurn, SceneMemoryIndexItem } from "../cognition/types.js";
-import { extractJsonFromLlm } from "../cognition/persona-mutator.js";
+import type { LiveConversationTurn, SceneMemoryIndexItem } from "#actor/cognition/types.js";
+import { extractJsonFromLlm } from "../persona/persona-mutator.js";
 import { formatTurnsSnippet } from "./micro-dream-types.js";
 
 export type ParsedMicroDreamD0Output = Pick<SceneMemoryIndexItem, "title" | "summary" | "innerOSArc" | "keyFacts">;

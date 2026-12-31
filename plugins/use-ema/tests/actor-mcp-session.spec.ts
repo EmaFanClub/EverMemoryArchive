@@ -1,8 +1,6 @@
 import { setTimeout as delay } from "node:timers/promises";
 import { Hono } from "hono";
-import { postWorldMessages, SimpleEmaRouter } from "@prism-shadow/EverMemoryArchive";
-// Test fixture only; never part of the public SDK or the host bundle.
-import { FakeQqBotWorld } from "../../../packages/ema/src/testing/fake-qqbot-world.js";
+import { postWorldMessages } from "@prism-shadow/EverMemoryArchive";
 import {
   Environment, Session, assistantText, toolCall, userText,
   type AmspRecord, type LLMInterface,
@@ -100,28 +98,22 @@ it.each([
 ])("links an executing post to its root record (approve=$approve, lag=$lag ms)", async ({ approve, lag }) => {
   const input: PostInput = { to: "test-ref", messages: ["第一句。\n\n第二句，$5 '\" --channel 不改变收件人", "字面量 \\n 不改写"] };
   const channel = "qqbot:group:fixture";
-  const qq = new FakeQqBotWorld(), router = new SimpleEmaRouter();
-  const binding = qq.start({ router });
-  router.serve("/world/pending", () => ({ pendingInbound: [] }));
-  try {
-    qq.injectGroupMessage({ channelId: channel, content: "test", mentioned: true });
-    const send: Speak = (messages, check) => postWorldMessages(async (path, init) => {
-      check();
-      return (await router.app.request(path, init)).json();
-    }, { world: "qqbot", channel, messages, delayMs: 0 });
-    const posts = new Map([[input.to, send]]);
-    const [output] = await run({ ...task, posts }, [{ tool: "post", input }], approve, lag);
-    const sent = qq.getOutboundMessages();
-    expect(sent.map(m => [m.channelId, m.message])).toEqual(approve ? input.messages.map(m => [channel, m]) : []);
-    if (approve) {
-      expect(JSON.parse(output)).toMatchObject({
-        ok: true, world: "qqbot", channelId: channel, sentCount: 2,
-        messageIds: sent.map(m => m.id), sentMessages: input.messages,
-      });
-    }
-  } finally {
-    binding.dispose();
-  }
+  const sent: { channelId: string; message: string }[] = [];
+  const send: Speak = (messages, check) => postWorldMessages(async (path, init) => {
+    check();
+    if (path.startsWith("/world/pending?")) return { pendingInbound: [] };
+    if (path !== "/world/qqbot/actions/message.post" || init.method !== "POST") throw Error("Unexpected route: " + path);
+    const post = JSON.parse(String(init.body));
+    sent.push(post);
+    return { ok: true, world: "qqbot", channelId: post.channelId, messageId: "ack-" + sent.length };
+  }, { world: "qqbot", channel, messages, delayMs: 0 });
+  const posts = new Map([[input.to, send]]);
+  const [output] = await run({ ...task, posts }, [{ tool: "post", input }], approve, lag);
+  expect(sent).toEqual(approve ? input.messages.map(message => ({ channelId: channel, message })) : []);
+  if (approve) expect(JSON.parse(output)).toMatchObject({
+    ok: true, world: "qqbot", channelId: channel, sentCount: 2,
+    messageIds: ["ack-1", "ack-2"], sentMessages: input.messages,
+  });
 });
 
 it("inspects the current world, acts and recalls in one turn with no speech destination", async () => {

@@ -1,4 +1,4 @@
-import type { EmaGlobalConfig } from "../config-types.js";
+import type { EmaGlobalConfig } from "./config-types.js";
 
 /** Assembly choices are independent of the identity and of the pinned route. */
 export type DialogueMode = "assisted" | "native";
