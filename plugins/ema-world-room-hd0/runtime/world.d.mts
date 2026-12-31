@@ -1,4 +1,4 @@
-import type { EmaWorld } from "@prism-shadow/EverMemoryArchive/world-sdk";
+import type { EmaWorld } from "@prism-shadow/ema-world/interfaces.js";
 
 export declare class HD0World implements EmaWorld {
   constructor(publish: (id: number, frame: object | null) => Promise<void>);

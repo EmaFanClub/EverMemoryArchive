@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
-import { localClock } from "#budget/local-clock.js";
+import { localClock } from "@prism-shadow/ema-budget/local-clock.js";
 import type {
   RouteKey,
   SelfScheduleKind,

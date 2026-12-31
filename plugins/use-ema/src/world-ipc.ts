@@ -1,7 +1,7 @@
-import type {
-  AccessFrame, ContextNotice, EmaInput, EmaWorld, SimpleEmaRouter, WorldAccess,
-} from "@prism-shadow/EverMemoryArchive";
-import type { ActionReceipt } from "@prism-shadow/EverMemoryArchive/world-sdk";
+import type { AccessFrame, WorldAccess } from "@prism-shadow/ema-world";
+import type { ContextNotice, EmaInput, EmaWorld } from "@prism-shadow/ema-world/interfaces.js";
+import type { SimpleEmaRouter } from "@prism-shadow/ema-world/router.js";
+import type { ActionReceipt } from "@prism-shadow/ema-world/scene";
 import type {
   EmaWorldCompanionDispatchRequest, EmaWorldCompanionDispatchResult,
   EmaWorldMediaEnrichRequest, RegisteredWorldPluginEntry,

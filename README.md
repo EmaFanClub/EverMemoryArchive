@@ -34,7 +34,8 @@
 
 | Package                                     | Path               | Description                                                                                                                                 |
 | ------------------------------------------- | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| [`@prism-shadow/EverMemoryArchive`](packages/ema) | `packages/ema` | Public API, prompts, training tools, World SDK, [Party listener](packages/ema/PARTY.md) and CLI. The [CLI](packages/ema-cli/src/bin.ts) dispatches commands on demand. |
+| [`@prism-shadow/EverMemoryArchive`](packages/ema) | `packages/ema` | The [`ema` command](packages/ema/src/cli/bin.ts) only. No library exports. |
+| [Workspace capabilities](specs/ARCHITECTURE.md#2-monorepo-package-topology) | `packages/ema-*` | Private packages used directly by the CLI and plugins. For example, [World](packages/ema-world) provides the [Party listener](packages/ema/PARTY.md). |
 | [`@penguinharness/use-ema`](plugins/use-ema) | `plugins/use-ema` | Runs companions and Worlds in Penguin. Owns the EMA API, permissions, management commands and skills. |
 | [`@penguinharness/ema-studio`](plugins/ema-studio) | `plugins/ema-studio` | Optional `ema` workbench for creation, private chat and management. [Studio voice and local Live2D](plugins/ema-studio/STAGE.md). |
 | World plugins | `plugins/ema-world-*` | Optional [HD0 residence](plugins/ema-world-room-hd0), [Room visitor](plugins/ema-world-room), [Real World](plugins/ema-world-real), [VRChat](plugins/ema-world-vrc), [QQ](plugins/ema-world-qqbot), [Bilibili](plugins/ema-world-bilibili) and [Web](plugins/ema-world-web). |

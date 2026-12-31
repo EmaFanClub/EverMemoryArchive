@@ -6,8 +6,10 @@ import {mkdtempSync,rmSync} from "node:fs";
 import {join} from "node:path";
 import {fileURLToPath,pathToFileURL} from "node:url";
 import {fork,newborn,observe} from "./twin-lab.mjs";
-import {reviewTrajectory,actorHistory,microDream,actorProjection,DEFAULT_ACTOR_CONTEXT_BYTES,
-  memoryCue,prepareMicroDream,recollect,worldSpeaker} from "../packages/ema/dist/actor.js";
+import {actorHistory,DEFAULT_ACTOR_CONTEXT_BYTES} from "../packages/ema-actor/dist/cognition/actor-evidence.js";
+import {reviewTrajectory} from "../packages/ema-actor/dist/cognition/trajectory-review.js";
+import {worldSpeaker} from "../packages/ema-cognition/dist/speaker.js";
+import {microDream,actorProjection,memoryCue,prepareMicroDream,recollect} from "../packages/ema-memory/dist/index.js";
 const {memoryAblations,runMemoryReplay}=await replayFixture();
 const at = Date.UTC(2026, 1, 6, 18);
 const hour = 3600000;
@@ -318,8 +320,8 @@ if (process.argv[2]==="--locomo") {
     const revision="670642e2b1d0da048ce1ee7602831b96ee32cc9d";
     const pinned=execFileSync("git",["show",revision+":"+pinnedPath],{cwd:root,encoding:"utf8",env:{...process.env,GIT_NO_LAZY_FETCH:"1"}});
     // Keep the pinned selector, but supply the same authorized iterator as every other arm.
-    const evidence=replace(pinned,"./actor-memory.js","#actor/cognition/actor-evidence.js");
-    const session=replace(evidence,"./actor-session.js","#actor/cognition/actor-session.js");
+    const evidence=replace(pinned,"./actor-memory.js","@prism-shadow/ema-actor/cognition/actor-evidence.js");
+    const session=replace(evidence,"./actor-session.js","@prism-shadow/ema-actor/cognition/actor-session.js");
     const B=replace(session,"clip, dialogue,","clip, actorEvidence,")+
       "\nfunction dialogue(chat,actor,now,audience,active,range){return actorEvidence(chat,actor,now,audience).lines(active,range);}";
     const HC=readFileSync(new URL("packages/ema-memory/src/cognition/memory-association.ts",root),"utf8");
@@ -336,7 +338,7 @@ if (process.argv[2]==="--locomo") {
       off:noH(noC(HC)),base:replace(B,"if (budget>=0) extend(","if (false) extend(")};
     const result={};
     for (const [name,source] of Object.entries(sources)) {
-      const target=new URL("packages/ema/dist/memory/cognition/memory-association.js?arm="+name,root).href;
+      const target=new URL("packages/ema-memory/dist/cognition/memory-association.js?arm="+name,root).href;
       const hook=registerHooks({load:(url,ctx,next)=>url===target
         ? {source,format:"module-typescript",shortCircuit:true} : next(url,ctx)});
       try { result[name]=(await import(target)).prepareMicroDream; }
@@ -415,16 +417,15 @@ if (process.argv[2]==="--locomo") {
   }
 } else assert.ok(!process.argv[2],"expected --locomo <local path>");
 
-// Keep the test reader out of the published build. Compile it inside the
-// package so Node resolves the same public Actor entry as the tests do.
+// Compile the fixture and its one pure source dependency only for this replay.
 async function replayFixture() {
-  const tests=new URL("../packages/ema/tests/",import.meta.url);
+  const tests=new URL("../packages/ema-memory/tests/",import.meta.url);
   const out=mkdtempSync(new URL(".replay-",tests));
   try {
     execFileSync(process.execPath,[fileURLToPath(import.meta.resolve("typescript/bin/tsc")),
       "--strict","--skipLibCheck","--target","ES2022","--module","NodeNext",
-      "--rootDir",".","--outDir",out,"memory-replay.ts"],{cwd:tests,stdio:"inherit"});
-    return await import(pathToFileURL(join(out,"memory-replay.js")));
+      "--rootDir","..","--outDir",out,"memory-replay.ts"],{cwd:tests,stdio:"inherit"});
+    return await import(pathToFileURL(join(out,"tests","memory-replay.js")));
   } finally {
     rmSync(out,{recursive:true,force:true});
   }

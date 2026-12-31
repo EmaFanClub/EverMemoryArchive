@@ -1,12 +1,17 @@
 /** World main. No server socket, session, model loop or independent configuration discovery. */
 import path from "node:path";
 import type { Socket } from "node:net";
+import { createWorldHubInstance } from "@prism-shadow/ema-penguin/world-hub.js";
+import { loadEmaGlobalConfig } from "@prism-shadow/ema-penguin/project.js";
+import { worldDbPath } from "@prism-shadow/ema-world/settings.js";
+import { SqliteWorldStore } from "@prism-shadow/ema-world/worlds/sqlite-store.js";
 import {
-  createWorldHubInstance, loadEmaGlobalConfig, worldDbPath, SqliteWorldStore,
-  DEFAULT_BUDGET_POLICY, DEFAULT_PENGUIN_PROJECT_ID, EMA_APP_ID, validateBudgetPolicyConfig,
-  type ContextSource, type EmaBudgetLedger, type EmaBudgetPolicyConfig, type EmaInput,
-  type EmaWorld, type SharedWorldHub,
-} from "@prism-shadow/EverMemoryArchive";
+  DEFAULT_BUDGET_POLICY, validateBudgetPolicyConfig, type EmaBudgetPolicyConfig,
+} from "@prism-shadow/ema-budget/pricing-policy.js";
+import { DEFAULT_PENGUIN_PROJECT_ID, EMA_APP_ID } from "@prism-shadow/ema-penguin/paths.js";
+import type { ContextSource, EmaInput, EmaWorld } from "@prism-shadow/ema-world/interfaces.js";
+import type { EmaBudgetLedger } from "@prism-shadow/ema-budget";
+import type { SharedWorldHub } from "@prism-shadow/ema-world";
 import type { EmaWorldFactory } from "./world-contract.js";
 import { connect, type Handlers, type Upgrade } from "./fork-ipc.js";
 import type { HostCalls, WorldBoot, WorldCalls } from "./world-ipc.js";

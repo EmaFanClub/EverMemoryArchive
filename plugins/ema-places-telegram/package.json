@@ -36,17 +36,15 @@
     "README.md"
   ],
   "scripts": {
-    "build": "tsc",
+    "build": "tsup src/cli.ts --config ../../scripts/tsup-private.ts --platform node --target node22 --format esm --no-splitting --clean",
     "typecheck": "tsc --noEmit",
     "test": "vitest run"
   },
   "engines": {
     "node": ">=22.5.0"
   },
-  "peerDependencies": {
-    "@prism-shadow/EverMemoryArchive": "workspace:*"
-  },
   "devDependencies": {
-    "@prism-shadow/EverMemoryArchive": "workspace:*"
+    "@prism-shadow/ema-penguin": "workspace:*",
+    "@prism-shadow/ema-world": "workspace:*"
   }
 }

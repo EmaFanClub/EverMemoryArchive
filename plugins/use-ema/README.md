@@ -58,10 +58,10 @@ and implement `setDefaultPersona` to support live default binding. Room is a sep
 
 ## Build & Test
 
-After installing dependencies, build EMA first. From the workspace root:
+After installing dependencies, build the service's workspace dependencies. From the workspace root:
 
 ```sh
-pnpm --filter @prism-shadow/EverMemoryArchive... run build
+pnpm --filter "@penguinharness/use-ema^..." run build
 pnpm --filter @penguinharness/use-ema typecheck
 pnpm --filter @penguinharness/use-ema test
 ```

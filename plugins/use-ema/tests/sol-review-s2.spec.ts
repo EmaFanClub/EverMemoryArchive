@@ -2,14 +2,11 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import {
-  loadOrCreateCognitiveState,
-  saveCognitiveState,
-  SimpleEmaRouter,
-  publicSpeech,
-  syncCompanionAgentState,
-  updateEmaWorldConfig,
-} from "@prism-shadow/EverMemoryArchive";
+import { loadOrCreateCognitiveState, saveCognitiveState } from "@prism-shadow/ema-persona/state.js";
+import { SimpleEmaRouter } from "@prism-shadow/ema-world/router.js";
+import { publicSpeech } from "@prism-shadow/ema-action/public-speech.js";
+import { syncCompanionAgentState } from "@prism-shadow/ema-persona/sync.js";
+import { updateEmaWorldConfig } from "@prism-shadow/ema-penguin/project-write.js";
 import {
   createPersona,
   handleWorkbenchRequest,

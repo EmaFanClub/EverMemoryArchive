@@ -20,18 +20,18 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import { loadEmaGlobalConfig } from "#penguin/project.js";
-import type { LiveConversationTurn } from "#actor/cognition/actor-session.js";
-import type { MemoryItem } from "#memory/records.js";
-import type { LlmCallMetrics, LlmCallOptions } from "#penguin/sse-stream.js";
-import { type SceneWindow, saveCognitiveStateIfUnchanged, type CompanionCognitiveState } from "#persona/state.js";
-import { PenguinServerLLMClient } from "#penguin/llm-client.js";
-import { estimateActiveContextTokensFromTrace } from "#penguin/trace-parser.js";
-import { sumMetrics } from "#penguin/pricing.js";
+import { loadEmaGlobalConfig } from "@prism-shadow/ema-penguin/project.js";
+import type { LiveConversationTurn } from "@prism-shadow/ema-actor/cognition/actor-session.js";
+import type { MemoryItem } from "@prism-shadow/ema-memory/records.js";
+import type { LlmCallMetrics, LlmCallOptions } from "@prism-shadow/ema-penguin/sse-stream.js";
+import { type SceneWindow, saveCognitiveStateIfUnchanged, type CompanionCognitiveState } from "@prism-shadow/ema-persona/state.js";
+import { PenguinServerLLMClient } from "@prism-shadow/ema-penguin/llm-client.js";
+import { estimateActiveContextTokensFromTrace } from "@prism-shadow/ema-penguin/trace-parser.js";
+import { sumMetrics } from "@prism-shadow/ema-penguin/pricing.js";
 import { mutatePersonalityWithAnchors } from "./student.js";
-import { syncCompanionAgentState } from "#persona/sync.js";
+import { syncCompanionAgentState } from "@prism-shadow/ema-persona/sync.js";
 import { evaluateScenePredictionsWithTarget, runCompanionSceneForward } from "./forward.js";
-import { readColdArchiveRecords } from "#memory/archive/store.js";
+import { readColdArchiveRecords } from "@prism-shadow/ema-memory/archive/store.js";
 import { EmaMemoryCompactor, type EmaCompactorConfig, type CompactionRunResult } from "./compactor.js";
 import { evaluateSceneInHindsight } from "./hindsight-evaluator.js";
 

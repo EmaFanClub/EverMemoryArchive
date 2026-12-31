@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { deliveryFrame, deliveryTrack, readingMs } from "../studio/delivery-track.js";
-import { planSmileTiming, smilePhase } from "@prism-shadow/EverMemoryArchive/action-motion";
+import { planSmileTiming, smilePhase } from "@prism-shadow/ema-action-motion";
 
 const text = "下雨了。车站前面的几棵树都换了颜色。你听见雨声了吗？";
 function take(ms: number, runs: number[][], rate = 16000) {

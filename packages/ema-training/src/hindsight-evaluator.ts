@@ -10,12 +10,12 @@
  *    can run the exact same forward-backward RSI verification loop as offline `train`.
  */
 
-import { type LlmCallMetrics, type LlmCallOptions, extractJsonFromLlm } from "#penguin/sse-stream.js";
-import type { MemoryItem } from "#memory/records.js";
-import type { SceneWindow, TurnBundle } from "#persona/state.js";
-import { matchedTurn, observedOS } from "#memory/episodes.js";
-import type { PenguinServerLLMClient } from "#penguin/llm-client.js";
-import type { CompanionPersonality } from "#persona";
+import { type LlmCallMetrics, type LlmCallOptions, extractJsonFromLlm } from "@prism-shadow/ema-penguin/sse-stream.js";
+import type { MemoryItem } from "@prism-shadow/ema-memory/records.js";
+import type { SceneWindow, TurnBundle } from "@prism-shadow/ema-persona/state.js";
+import { matchedTurn, observedOS } from "@prism-shadow/ema-memory/episodes.js";
+import type { PenguinServerLLMClient } from "@prism-shadow/ema-penguin/llm-client.js";
+import type { CompanionPersonality } from "@prism-shadow/ema-persona/personality.js";
 
 /**
  * Hindsight evaluation of a live turn during RFC-0007 `dreaming`, using subsequent user reactions

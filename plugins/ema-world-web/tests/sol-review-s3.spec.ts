@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { SimpleEmaInputBatcher, SimpleEmaRouter } from "@prism-shadow/EverMemoryArchive/world-sdk";
+import { SimpleEmaInputBatcher } from "@prism-shadow/ema-cognition/input-batcher.js";
+import { SimpleEmaRouter } from "@prism-shadow/ema-world/router.js";
 import { WebWorld } from "../src/index.js";
 import { parseWebInteractArgs } from "../src/web-codec.js";
 

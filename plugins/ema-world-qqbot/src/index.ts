@@ -7,16 +7,11 @@
 
 import { Bind, Module } from "@prismshadow/penguin-core/plugin";
 import type { Plugin } from "@prismshadow/penguin-core/plugin";
-import type {
-  EmaAttachment,
-  EmaGlobalConfig,
-  EmaTtsSynthesizer,
-  EmaWorld,
-  SqliteWorldStore,
-} from "@prism-shadow/EverMemoryArchive/world-sdk";
+import type { EmaAttachment, EmaWorld, SqliteWorldStore } from "@prism-shadow/ema-world";
+import type { EmaTtsSynthesizer } from "@prism-shadow/ema-cognition/senses/types.js";
 import { createQQBotWorld } from "./world.js";
 import { QQBindingError } from "./world-helpers.js";
-import { qqBotConfig, qqDefaultPersona } from "./config.js";
+import { qqBotConfig, qqDefaultPersona, type QQSettings } from "./config.js";
 import { settings } from "./settings.js";
 import { contact } from "./contact.js";
 
@@ -75,8 +70,8 @@ export class EmaWorldQQBotPlugin {
   @Bind("ema-world-qqbot.world") world = () => ({ moduleUrl: import.meta.url, settings, contact });
 }
 
-export const createWorld = (deps: {
-  config: EmaGlobalConfig;
+export const createWorld = <C extends QQSettings>(deps: {
+  config: C;
   store: SqliteWorldStore;
   dbPath: string;
   getTtsSynthesizer?: () => EmaTtsSynthesizer | null;

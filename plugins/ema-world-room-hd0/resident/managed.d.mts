@@ -1,3 +1,6 @@
-import type { Residence } from "@prism-shadow/EverMemoryArchive/actor";
+import type { ActorBinding, Residence } from "@prism-shadow/ema-actor";
+import type { ActorFrame } from "@prism-shadow/ema-memory";
 
-export const residence: Readonly<Required<Pick<Residence, "Runtime" | "restore" | "port" | "readEpisodes">>>;
+export const residence: Readonly<Required<Pick<Residence, "Runtime" | "restore" | "port">> & {
+  readEpisodes(home: string, binding: ActorBinding, nowMs: number): ActorFrame["recorded"];
+}>;

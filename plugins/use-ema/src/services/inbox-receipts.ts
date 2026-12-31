@@ -3,9 +3,15 @@ import { useMedium } from "./text-world.js";
 import { randomBytes, randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { actorDigest, sharedAccess, escapeXml, type EmaRouter, type ContextPerception, type ContextSink, type EmaGlobalConfig, type EmaInput, type InboxAttention,
-  type ActorBinding, type InboxBasis, inboxModeFor as modeFor, recordInboxReceipt as recordReceipt,
-} from "@prism-shadow/EverMemoryArchive";
+import { actorDigest, sharedAccess, type ActorBinding } from "@prism-shadow/ema-actor";
+import { escapeXml } from "@prism-shadow/ema-cognition/input-xml.js";
+import type { EmaRouter, ContextSink, EmaInput } from "@prism-shadow/ema-world/interfaces.js";
+import type { ContextPerception } from "@prism-shadow/ema-cognition/context-perception.js";
+import type { EmaGlobalConfig } from "@prism-shadow/ema-penguin/project.js";
+import type { InboxAttention } from "@prism-shadow/ema-cognition/input-batcher.js";
+import {
+  inboxModeFor as modeFor, recordInboxReceipt as recordReceipt, type InboxBasis,
+} from "@prism-shadow/ema-cognition/inbox-store.js";
 import { boundActor, contactFor } from "./shared-turn.js";
 import { sanitizeSingleLineText } from "./persona-store.js";
 

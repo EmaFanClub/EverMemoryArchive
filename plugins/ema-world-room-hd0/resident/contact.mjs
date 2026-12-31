@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
-import { accessReady } from "@prism-shadow/EverMemoryArchive/scene";
+import { accessReady } from "@prism-shadow/ema-world/scene";
 import { hd0Remark } from "../src/hd0-view.ts";
-import { copies } from "@prism-shadow/EverMemoryArchive/actor";
+import { copies } from "@prism-shadow/ema-actor";
 // Public-line validation is shared with the publishing boundary.
 
 export function copiesPrivate(text,q,note) {

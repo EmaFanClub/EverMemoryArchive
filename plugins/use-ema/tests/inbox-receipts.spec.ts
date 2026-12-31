@@ -6,8 +6,10 @@ import {existsSync,mkdirSync,mkdtempSync,writeFileSync,rmSync} from "node:fs";
 import {join} from "node:path";
 import {tmpdir} from "node:os";
 import {DatabaseSync} from "node:sqlite";
-import {inboxReport} from "@prism-shadow/EverMemoryArchive/actor";
-import {EmaMediaScratchpad,ensureEmaGlobalConfig,SimpleEmaInputBatcher} from "@prism-shadow/EverMemoryArchive";
+import {inboxReport} from "@prism-shadow/ema-cognition/inbox-store.js";
+import { EmaMediaScratchpad } from "@prism-shadow/ema-cognition/media-scratchpad.js";
+import { ensureEmaGlobalConfig } from "@prism-shadow/ema-penguin/project.js";
+import { SimpleEmaInputBatcher } from "@prism-shadow/ema-cognition/input-batcher.js";
 import {createCompanionRuntime} from "../src/services/companion-runtime.js";
 import {claimedWorld} from "../src/services/world-dispatch.js";
 import {conversationCue,modeFor,priorityBasis,recordReceipt} from "../src/services/inbox-receipts.js";
@@ -36,7 +38,8 @@ it("one pinned conversation, two source identities; natural speech needs no @",(
   expect(conversationCue([msg("a","obs:101",route,{partyAudience:"member"})],true)).toBe("");
 });
 it("context is not a message: trace only original included lines on an eligible matching turn",async()=>{
- const {ContextPerception,formatBatchToXml}=await import("@prism-shadow/EverMemoryArchive");
+ const { ContextPerception } = await import("@prism-shadow/ema-cognition/context-perception.js");
+ const { formatBatchToXml } = await import("@prism-shadow/ema-cognition/input-xml.js");
  const p=new ContextPerception(), scope={world:"qqbot",actor:"fixture",channel:route};
  const stages:string[]=[];
  const handle=p.capture(scope,s=>stages.push(s));
@@ -64,7 +67,8 @@ it("context is not a message: trace only original included lines on an eligible 
  expect(stages).toEqual(["observed","included","contextReturned"]);
 });
 it("context handles stop at revocation, preserve failed turn status, and never affect ordinary input",async()=>{
- const {ContextPerception,formatBatchToXml}=await import("@prism-shadow/EverMemoryArchive");
+ const { ContextPerception } = await import("@prism-shadow/ema-cognition/context-perception.js");
+ const { formatBatchToXml } = await import("@prism-shadow/ema-cognition/input-xml.js");
  const p=new ContextPerception(), scope={world:"qqbot",actor:"fixture",channel:route};
  const events:string[]=[];
  const x={text:"withheld"},y={text:"live line"},empty={text:"\u0000"};
@@ -79,9 +83,11 @@ it("context handles stop at revocation, preserve failed turn status, and never a
  expect(events).toEqual(["xobserved","yobserved","zobserved","yincluded","ycontextFailed"]);
 });
 it("a scoped contact may supply context, never an ACK; no route, text or sender retained",async()=>{
- const {ContextPerception,buildWorldAgentTurnPrompt,sharedRoute,actorDigest}=await import("@prism-shadow/EverMemoryArchive");
+ const { ContextPerception } = await import("@prism-shadow/ema-cognition/context-perception.js");
+ const { buildWorldAgentTurnPrompt } = await import("@prism-shadow/ema-cognition/world-turn.js");
+ const { sharedRoute, actorDigest } = await import("@prism-shadow/ema-actor");
  const {contactFor,contactTurn,encounter}=await import("../src/services/shared-turn.js");
- const {worldNames}=await import("@prism-shadow/EverMemoryArchive/action");
+ const {worldNames}=await import("@prism-shadow/ema-action");
  const {contextSink}=await import("../src/services/inbox-receipts.js");
  const {mkdirSync}=await import("node:fs");
  const base=mkdtempSync(join(tmpdir(),"context-handoff-")),home=process.env.HOME,profile=process.env.USERPROFILE;
@@ -271,7 +277,8 @@ it("only a new arrival changes the last recipient and interrupts a channel defer
 });
 
 it("passive status: only a pinned one-peer route may distinguish open from closed",async()=>{
-  const {actorDigest,sharedRoute,SimpleEmaRouter}=await import("@prism-shadow/EverMemoryArchive");
+  const { actorDigest, sharedRoute } = await import("@prism-shadow/ema-actor");
+  const { SimpleEmaRouter } = await import("@prism-shadow/ema-world/router.js");
   const {replyWindow}=await import("../src/services/inbox-receipts.js");
   const {mkdtempDisposableSync}=await import("node:fs");
   using home=mkdtempDisposableSync(join(tmpdir(),"ema-paired-"));

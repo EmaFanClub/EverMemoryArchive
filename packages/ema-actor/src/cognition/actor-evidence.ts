@@ -1,9 +1,7 @@
 import { basename } from "node:path";
 import { ActorStore, ActorStoreError, type ActorMessage } from "../actor-store.js";
-import { normalizeFriendlySpeakerName, worldSpeaker } from "#cognition/speaker.js";
+import { normalizeFriendlySpeakerName, worldSpeaker } from "@prism-shadow/ema-cognition/speaker.js";
 import { unseen, type ActorAudience, type ActorSession, type LiveConversationTurn } from "./actor-session.js";
-
-export type { ActorMessage } from "../actor-store.js";
 
 const privateRoutes = { studio:"studio:chat", webui:"webui:chat", hd0:"hd0:room" } as const;
 type Origin = keyof typeof privateRoutes;

@@ -2,7 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {sample} from "../../../ema-world-room-hd0/tests/presence-fixture.mjs";
 import {sense} from "../../../ema-world-room-hd0/resident/journal.mjs";
-import {Perception} from "@prism-shadow/EverMemoryArchive/actor";
+import {Perception} from "@prism-shadow/ema-cognition/world-attention.js";
 import {pulseFields,pulseObjects,pulseSteps} from "../../../ema-world-room-hd0/src/hd0-view.ts";
 import {readTrajectory} from '../server/trajectory.mjs';
 import {explain} from '../client/trajectory.mjs';

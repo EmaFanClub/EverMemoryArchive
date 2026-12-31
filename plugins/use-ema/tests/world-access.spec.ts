@@ -1,6 +1,6 @@
 import type { WorldClient } from "../src/world-client.js";
 import { it, expect } from "vitest";
-import { WorldAccess } from "@prism-shadow/EverMemoryArchive";
+import { WorldAccess } from "@prism-shadow/ema-world";
 import { createUseEmaRoutes } from "../src/routes.js";
 it("only the workbench owner route accepts scoped decisions; ignores no extra fields", async () => {
   const access = new WorldAccess();

@@ -8,23 +8,15 @@
 
 import { randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
+import { assertAgentIdentity } from "@prism-shadow/ema-penguin/identity.js";
 import {
-  EmaWorld,
-  assertAgentIdentity,
-  createTemporalEnvelope,
-  formatAgentRelativeTime,
-  type Disposable,
-  type EmaActionDoc,
-  type EmaActor,
-  type EmaChannelItem,
-  type EmaCtx,
-  type EmaInput,
-  type EmaNode,
-  type EmaSender,
-  type EmaTemporalContext,
-  type EmaWorldPart,
-  type Id,
-} from "@prism-shadow/EverMemoryArchive/world-sdk";
+  EmaWorld, type Disposable, type EmaActor, type EmaCtx, type EmaInput, type EmaSender,
+  type EmaWorldPart, type Id,
+} from "@prism-shadow/ema-world/interfaces.js";
+import {
+  createTemporalEnvelope, formatAgentRelativeTime, type EmaActionDoc, type EmaChannelItem,
+  type EmaNode, type EmaTemporalContext,
+} from "@prism-shadow/ema-world/channel.js";
 import type {
   WebChannel,
   WebClientMetadata,

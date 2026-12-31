@@ -1,4 +1,6 @@
-import { receivePlaceGuidance, resolvePlacesTarget, type EmaInput } from "@prism-shadow/EverMemoryArchive";
+import { resolvePlacesTarget } from "@prism-shadow/ema-penguin/places.js";
+import type { EmaInput } from "@prism-shadow/ema-world/interfaces.js";
+import { receivePlaceGuidance } from "@prism-shadow/ema-world/reading/places.js";
 
 type Pin = ReturnType<typeof resolvePlacesTarget>["pin"];
 type TelegramUpdate = {
@@ -80,7 +82,10 @@ export async function pollPlaceGuides(
 }
 export async function runTelegramPlacesCli(args: string[]) {
   if (args[0] !== "places" || args[1] !== "telegram") throw new Error("Expected places telegram.");
-  const { dir, pin } = resolvePlacesTarget(args);
+  const { dir, pin } = resolvePlacesTarget(
+    args.find((_, i) => args[i - 1] === "--persona"),
+    args.find((_, i) => args[i - 1] === "--config"),
+  );
   const getUpdates: GetUpdates = async (request) => {
     // Read the token only after the shelf and its private guide binding have passed validation.
     const token = process.env.EMA_PLACES_TELEGRAM_BOT_TOKEN?.trim();

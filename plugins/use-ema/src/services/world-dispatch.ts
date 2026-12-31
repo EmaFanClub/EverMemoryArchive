@@ -4,18 +4,15 @@ import { runForeground } from "./actor-runner.js";
 import { resolveActorContext, type ActorContext, type ActorOptions } from "./actor-context.js";
 export { computeAgentsStylePrefixHash } from "./actor-context.js";
 import * as path from "node:path";
-import type { PostTarget, World } from "@prism-shadow/EverMemoryArchive/action";
-import {
-  worldSpeaker,
-  receivePlaceGuidance,
-  dialogueForRoute,
-  EmaMediaScratchpad,
-  buildWorldAgentTurnPrompt,
-  buildWorldDeferElapsedPrompt,
-  type ContextTurn,
-  type EmaInput,
-  postWorldMessages,
-} from "@prism-shadow/EverMemoryArchive";
+import type { PostTarget, World } from "@prism-shadow/ema-action";
+import { worldSpeaker } from "@prism-shadow/ema-cognition/speaker.js";
+import { receivePlaceGuidance } from "@prism-shadow/ema-world/reading/index.js";
+import { dialogueForRoute } from "@prism-shadow/ema-actor/activities/config.js";
+import { EmaMediaScratchpad } from "@prism-shadow/ema-cognition/media-scratchpad.js";
+import { buildWorldAgentTurnPrompt, buildWorldDeferElapsedPrompt } from "@prism-shadow/ema-cognition/world-turn.js";
+import type { ContextTurn } from "@prism-shadow/ema-cognition/context-perception.js";
+import type { EmaInput } from "@prism-shadow/ema-world/interfaces.js";
+import { postWorldMessages } from "@prism-shadow/ema-world/world-post.js";
 import { assertSafeId, getPersonasDir } from "../shared.js";
 import { noteTurn, type TurnMeta } from "./trajectory-store.js";
 import { recordSessionBudgetSpend } from "./budget-ledger.js";
@@ -182,7 +179,7 @@ async function inbound(
   options?: ActorOptions & {
     actions?: { world: string; channel: string; run: World };
     mediaScratchpad?: EmaMediaScratchpad;
-    perception?: import("@prism-shadow/EverMemoryArchive").ContextPerception;
+    perception?: import("@prism-shadow/ema-cognition/context-perception.js").ContextPerception;
     responses?: ReturnType<typeof import("./inbox-receipts.js").responseAccess>;
     inboundStage?: InboundStage;
   },

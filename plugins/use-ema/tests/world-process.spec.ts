@@ -5,9 +5,12 @@ import { mkdirSync, mkdtempDisposableSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import {
-  EmaMediaScratchpad, emptyMetrics, ensureEmaGlobalConfig, PenguinServerLLMClient, updateEmaWorldConfig, type EmaInput,
-} from "@prism-shadow/EverMemoryArchive";
+import { EmaMediaScratchpad } from "@prism-shadow/ema-cognition/media-scratchpad.js";
+import { emptyMetrics } from "@prism-shadow/ema-penguin/pricing.js";
+import { ensureEmaGlobalConfig } from "@prism-shadow/ema-penguin/project.js";
+import { PenguinServerLLMClient } from "@prism-shadow/ema-penguin/llm-client.js";
+import { updateEmaWorldConfig } from "@prism-shadow/ema-penguin/project-write.js";
+import type { EmaInput } from "@prism-shadow/ema-world/interfaces.js";
 import { WorldProcess } from "../src/world-client.js";
 import { pairedRoom, RoomProcess } from "../src/children.js";
 import { createCompanionRuntime, type CompanionRuntime } from "../src/services/companion-runtime.js";

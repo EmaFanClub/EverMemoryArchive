@@ -10,12 +10,12 @@
 import fs from "node:fs";
 import path from "node:path";
 import { parse as parseToml, stringify as stringifyToml } from "smol-toml";
-import type { LlmCallMetrics } from "#penguin/sse-stream.js";
-import type { SceneMemoryIndexItem } from "#memory/records.js";
-import { PenguinServerLLMClient } from "#penguin/llm-client.js";
-import { sumMetrics } from "#penguin/pricing.js";
-import { extractPreservedProtocolBlocks, renderCompanionAgentsMd, syncCompanionAgentState } from "#persona/sync.js";
-import type { CompanionPersonality } from "#persona";
+import type { LlmCallMetrics } from "@prism-shadow/ema-penguin/sse-stream.js";
+import type { SceneMemoryIndexItem } from "@prism-shadow/ema-memory/records.js";
+import { PenguinServerLLMClient } from "@prism-shadow/ema-penguin/llm-client.js";
+import { sumMetrics } from "@prism-shadow/ema-penguin/pricing.js";
+import { extractPreservedProtocolBlocks, renderCompanionAgentsMd, syncCompanionAgentState } from "@prism-shadow/ema-persona/sync.js";
+import type { CompanionPersonality } from "@prism-shadow/ema-persona/personality.js";
 import {
   buildInitialPersonalityFromPersonaToml, buildPersonaTomlDataset, filterPostTrainingMemoryIndex,
   type PersonaTomlBundle,

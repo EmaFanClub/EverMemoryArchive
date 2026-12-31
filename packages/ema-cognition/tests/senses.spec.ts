@@ -13,7 +13,7 @@ import {
   resolveMiniMaxTtsApiKey,
   sanitizeTextForMiniMaxTts,
 } from "../src/senses/index.js";
-import { SimpleEmaRouter } from "#world";
+import { SimpleEmaRouter } from "@prism-shadow/ema-world/router.js";
 
 function generateTestPcm24k(durationSec = 0.5, freqHz = 440): Uint8Array {
   const sampleRate = 24_000;

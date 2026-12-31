@@ -13,16 +13,12 @@ import { existsSync, mkdtempSync, mkdirSync, readdirSync, rmSync, writeFileSync,
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { beforeEach, afterEach, it, expect, vi } from "vitest";
-import {
-  EmaBudgetLedger,
-  actorDigest,
-  readArchiveCheckpoint,
-  PenguinServerLLMClient,
-  emptyMetrics,
-  type EmaWorld,
-  updateEmaWorldConfig,
-  updateEmaSensesSection,
-} from "@prism-shadow/EverMemoryArchive";
+import { EmaBudgetLedger } from "@prism-shadow/ema-budget";
+import { actorDigest, readArchiveCheckpoint } from "@prism-shadow/ema-actor";
+import { PenguinServerLLMClient } from "@prism-shadow/ema-penguin/llm-client.js";
+import { emptyMetrics } from "@prism-shadow/ema-penguin/pricing.js";
+import type { EmaWorld } from "@prism-shadow/ema-world/interfaces.js";
+import { updateEmaWorldConfig, updateEmaSensesSection } from "@prism-shadow/ema-penguin/project-write.js";
 import { readLibraryPackage, installSkill } from "@prismshadow/penguin-core";
 import { getAgentStateDir, resolveEmaConfig } from "../src/shared.js";
 import { createUseEmaRoutes } from "../src/routes.js";

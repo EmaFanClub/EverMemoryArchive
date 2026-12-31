@@ -118,7 +118,7 @@ function initPlaces(s) {
 }
 import {
   activitySchedule, openJourney, assignActivity, currentLeg, arriveAt, retireActivity, mayStep,
-} from "@prism-shadow/EverMemoryArchive/scene";
+} from "@prism-shadow/ema-world/scene";
 
 // Adapters name only their own legs. A manual destination revokes that
 // participant's ticket, not the other person's current journey.

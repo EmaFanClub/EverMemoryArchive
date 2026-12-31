@@ -63,15 +63,10 @@ jobs:
           pnpm build
           pnpm typecheck
           pnpm test
-          pnpm check:packages
           pnpm check:governance
 
-      - name: Pack the EMA portal and plugins
-        run: |
-          mkdir -p "$RUNNER_TEMP/tarballs"
-          while IFS= read -r manifest; do
-            pnpm --dir "${manifest%/package.json}" pack --pack-destination "$RUNNER_TEMP/tarballs"
-          done < "$RUNNER_TEMP/ema-release-manifests"
+      - name: Verify the exact CLI and plugin tarballs to release
+        run: node scripts/check-packages.mjs --release-dir "$RUNNER_TEMP/tarballs"
 
       - name: Create GitHub release with changelog and tarballs
         env:

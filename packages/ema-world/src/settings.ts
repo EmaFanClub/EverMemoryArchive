@@ -1,7 +1,7 @@
 import path from "node:path";
 import {
   type ConfigSource, parseStringRecord, requireNonEmptyString, requireStringArray, resolveConfigRelativePath,
-} from "#core/config.js";
+} from "@prism-shadow/ema-core/config.js";
 
 export interface RouteKey {
   world: string;

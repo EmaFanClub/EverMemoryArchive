@@ -1,19 +1,19 @@
-import type { LlmCallMetrics, LlmCallOptions } from "#penguin/sse-stream.js";
-import { PenguinServerLLMClient } from "#penguin/llm-client.js";
-import { emptyMetrics, sumMetrics } from "#penguin/pricing.js";
-import type { SceneMemoryIndexItem } from "#memory/records.js";
+import type { LlmCallMetrics, LlmCallOptions } from "@prism-shadow/ema-penguin/sse-stream.js";
+import { PenguinServerLLMClient } from "@prism-shadow/ema-penguin/llm-client.js";
+import { emptyMetrics, sumMetrics } from "@prism-shadow/ema-penguin/pricing.js";
+import type { SceneMemoryIndexItem } from "@prism-shadow/ema-memory/records.js";
 import { syncCompanionAgentState } from "../sync.js";
-import { StaleCognitiveStateError, readColdArchiveRecords } from "#memory/archive/store.js";
+import { StaleCognitiveStateError, readColdArchiveRecords } from "@prism-shadow/ema-memory/archive/store.js";
 import { mutateCognitiveStateAtomic, saveCognitiveStateIfUnchanged, type CompanionCognitiveState as State } from "../state.js";
-import type { committedActorTurns } from "#actor/cognition/actor-evidence.js";
+import type { committedActorTurns } from "@prism-shadow/ema-actor/cognition/actor-evidence.js";
 import { BlindReaderForgettingTeacher, decodeDreamReply } from "./forgetting-teacher.js";
-import { incompleteEvaluation } from "#memory/forgetting.js";
-import { turnsToMemoryItems } from "#memory/episodes.js";
-import { buildCompressionDreamD1Prompt, prepareDreamScene, parseMicroDreamD0Output, compressionCandidate } from "#memory/micro-dream.js";
+import { incompleteEvaluation } from "@prism-shadow/ema-memory/forgetting.js";
+import { turnsToMemoryItems } from "@prism-shadow/ema-memory/episodes.js";
+import { buildCompressionDreamD1Prompt, prepareDreamScene, parseMicroDreamD0Output, compressionCandidate } from "@prism-shadow/ema-memory/micro-dream.js";
 import {
   DEFAULT_D1_MAX_INDEX_BYTES, DEFAULT_D1_TARGET_INDEX_BYTES, RandomTrajectorySelector,
   measureMemoryIndexBytes, formatMemoryIndexMarkdown,
-} from "#memory/memory-index.js";
+} from "@prism-shadow/ema-memory/memory-index.js";
 import type { CompressionDreamD1Result, EmaMicroDreamConfig, MicroDreamD0Result } from "./micro-dream-types.js";
 
 export * from "./micro-dream-types.js";

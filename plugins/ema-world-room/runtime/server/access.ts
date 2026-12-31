@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { planFact } from '@prism-shadow/EverMemoryArchive/scene'
+import { planFact } from '@prism-shadow/ema-world/scene'
 import {
   hd0Gestures, hd0Join, hd0Writes, isHD0Sky, isHD0VisitorActivity,
   type HD0Motion, type HD0View,

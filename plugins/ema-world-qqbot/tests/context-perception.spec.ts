@@ -1,5 +1,7 @@
 import {it,expect,vi} from "vitest";
-import {ContextPerception, SimpleEmaRouter, SqliteWorldStore, formatBatchToXml, type EmaCtx} from "@prism-shadow/EverMemoryArchive";
+import { ContextPerception } from "@prism-shadow/ema-cognition/context-perception.js";
+import { SimpleEmaRouter, SqliteWorldStore, type EmaCtx } from "@prism-shadow/ema-world";
+import { formatBatchToXml } from "@prism-shadow/ema-cognition/input-xml.js";
 import {createQQBotWorld} from "../src/index.js";
 
 function setup(accepted?:Promise<boolean>,nickname="fixture"){

@@ -1,7 +1,8 @@
 // Only the live actor can supply a body. Historical facts come from its journal.
 import {lstatSync} from "node:fs";
 import {join} from "node:path";
-import { CONTINUOUS_WINDOW_MS, prepareEpisodes, digest, owned } from "@prism-shadow/EverMemoryArchive/actor";
+import { CONTINUOUS_WINDOW_MS, prepareEpisodes } from "@prism-shadow/ema-memory";
+import { digest, owned } from "@prism-shadow/ema-actor";
 import {live,view} from "../runtime/device.mjs";
 import {NAME,readJournal,recent} from "./journal.mjs";
 

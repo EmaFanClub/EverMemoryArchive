@@ -1,4 +1,4 @@
-import { localClock } from "#budget/local-clock.js";
+import { localClock } from "@prism-shadow/ema-budget/local-clock.js";
 import type { QuietPolicyConfig, QuietPolicyDecision } from "./types.js";
 
 export const DEFAULT_QUIET_POLICY: QuietPolicyConfig = {

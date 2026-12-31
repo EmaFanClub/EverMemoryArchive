@@ -2,7 +2,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { ActorStore, actorBinding, actorDigest, type ActorBinding } from "@prism-shadow/EverMemoryArchive";
+import { ActorStore, actorBinding, actorDigest, type ActorBinding } from "@prism-shadow/ema-actor";
 import { readEpisodes } from "../../ema-world-room-hd0/resident/continuity.mjs";
 import { Journal } from "../../ema-world-room-hd0/resident/journal.mjs";
 import { assembleActorTurn, buildCompanionChatPrompt } from "../src/studio-chat.js";

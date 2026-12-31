@@ -12,14 +12,12 @@ import { studioModel } from "./routes/studio-model.js";
 import { studioActorSetting } from "./services/companion-settings.js";
 import { resolveEmaConfig } from "./shared.js";
 import { speakBubble } from "./services/speak-bubble.js";
-import type { EmaTtsSynthesizer } from "@prism-shadow/EverMemoryArchive";
+import type { EmaTtsSynthesizer } from "@prism-shadow/ema-cognition/senses/index.js";
+import { acknowledgedMessageIds } from "@prism-shadow/ema-action";
+import { DEFAULT_PENGUIN_PROJECT_ID } from "@prism-shadow/ema-penguin/paths.js";
 import {
-  acknowledgedMessageIds,
-  DEFAULT_PENGUIN_PROJECT_ID,
-  EMA_ROUTER_MAX_BODY_BYTES,
-  PayloadTooLargeError,
-  readRequestBytesBounded,
-} from "@prism-shadow/EverMemoryArchive";
+  EMA_ROUTER_MAX_BODY_BYTES, PayloadTooLargeError, readRequestBytesBounded,
+} from "@prism-shadow/ema-world/router.js";
 import {
   handleWorkbenchRequest,
   workbenchRoutePath,

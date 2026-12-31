@@ -16,12 +16,9 @@ import type { Socket } from "node:net";
 import { Bind, Interface, Module, Provide, Use } from "@prismshadow/penguin-core/plugin";
 import type { ClassCtx, Plugin } from "@prismshadow/penguin-core/plugin";
 import type { Hono } from "hono";
-import {
-  DEFAULT_PENGUIN_PROJECT_ID,
-  EMA_APP_ID,
-  EmaMediaScratchpad,
-  ensureEmaGlobalConfig,
-} from "@prism-shadow/EverMemoryArchive";
+import { DEFAULT_PENGUIN_PROJECT_ID, EMA_APP_ID } from "@prism-shadow/ema-penguin/paths.js";
+import { EmaMediaScratchpad } from "@prism-shadow/ema-cognition/media-scratchpad.js";
+import { ensureEmaGlobalConfig } from "@prism-shadow/ema-penguin/project.js";
 import { assertSafeId, closeAllBudgetLedgers } from "./module.js";
 import { WorldProcess } from "./world-client.js";
 import {

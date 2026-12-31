@@ -5,7 +5,8 @@ import {it,expect} from "vitest";
 import {mkdtempSync,writeFileSync,mkdirSync,rmSync} from "node:fs";
 import {join} from "node:path";
 import {tmpdir} from "node:os";
-import {actorDigest,actorBinding,actorFrame,actorProjection,contactGrant,sharedRoute} from "@prism-shadow/EverMemoryArchive";
+import { actorDigest, actorBinding, contactGrant, sharedRoute } from "@prism-shadow/ema-actor";
+import { actorFrame, actorProjection } from "@prism-shadow/ema-memory";
 import {contactFor,contactTurn,encounter} from "../src/services/shared-turn.js";
 const channel="qqbot:group:groupLink",who="demo";
 const config:any={activities:{personas:{[who]:{channelId:channel,world:"qqbot",allowRouteDrift:false}}},

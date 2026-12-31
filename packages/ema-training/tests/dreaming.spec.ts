@@ -2,11 +2,11 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { PenguinServerLLMClient } from "#penguin/llm-client.js";
-import { loadOrCreateCognitiveState, readCognitiveState } from "#persona/state.js";
-import type { LlmCallResponse } from "#penguin/sse-stream.js";
+import { PenguinServerLLMClient } from "@prism-shadow/ema-penguin/llm-client.js";
+import { loadOrCreateCognitiveState, readCognitiveState } from "@prism-shadow/ema-persona/state.js";
+import type { LlmCallResponse } from "@prism-shadow/ema-penguin/sse-stream.js";
 import { evaluateSceneInHindsight } from "../src/hindsight-evaluator.js";
-import { turnsToMemoryItems } from "#memory/episodes.js";
+import { turnsToMemoryItems } from "@prism-shadow/ema-memory/episodes.js";
 import { EmaDreamEngine, startParallelRouteSessionConsolidator } from "../src/dreamer.js";
 
 function makeMockMetrics() {

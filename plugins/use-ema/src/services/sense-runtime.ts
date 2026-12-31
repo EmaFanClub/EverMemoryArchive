@@ -1,13 +1,10 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import {
-  EmaSenseRegistry,
-  MiniMaxTtsSynthesizer,
-  createSttTranscriber,
-  loadEmaGlobalConfigFromText,
-  type EmaSttTranscriber,
+  EmaSenseRegistry, MiniMaxTtsSynthesizer, createSttTranscriber, type EmaSttTranscriber,
   type EmaTtsSynthesizer,
-} from "@prism-shadow/EverMemoryArchive";
+} from "@prism-shadow/ema-cognition/senses/index.js";
+import { loadEmaGlobalConfigFromText } from "@prism-shadow/ema-penguin/project.js";
 
 const MAX_SENSE_CONFIG_BYTES = 256 * 1024;
 

@@ -1,7 +1,7 @@
 // This is the wire allowlist, shared at both ends of the room connection.
 // It is not a grant or a source of actions.
 
-import type { actorFaults } from "@prism-shadow/EverMemoryArchive/world-sdk";
+import type { actorFaults } from "@prism-shadow/ema-actor/cognition/trajectory-review.js";
 export const pulseObjects=["tea","dishes","lamp","curtain","rack","cooler","plant.living","plant.shelf","plant.desk","plant.balcony"];
 // The wire and journal must fit one complete observation, including refills.
 export const pulseFields=16, pulseSteps=15;

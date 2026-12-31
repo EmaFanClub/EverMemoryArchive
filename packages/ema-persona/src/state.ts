@@ -3,7 +3,7 @@ import {
   createInitialPersonalityTemplate,
   type CompanionPersonality, type CompressionPromptConfig,
 } from "./personality.js";
-import { archiveState, archivePosition, type Location, type MemoryState } from "#memory/archive/store.js";
+import { archiveState, archivePosition, type Location, type MemoryState } from "@prism-shadow/ema-memory/archive/store.js";
 
 export type ScriptLineType = "narration" | "dialogue" | "monologue";
 

@@ -1,9 +1,10 @@
 import { defineConfig, type Options } from "tsup";
+import privateBuild from "../../scripts/tsup-private.js";
 import { acquireNotices, notices } from "./notices.mjs";
 
 const shared = {
   format: ["esm"],
-  dts: true,
+  dts: privateBuild.dts,
   splitting: false,
   removeNodeProtocol: false,
   esbuildPlugins: [
@@ -31,7 +32,7 @@ export default defineConfig([
     entry: { index: "src/index.ts" },
     platform: "node",
     target: "node24",
-    noExternal: ["@prism-shadow/EverMemoryArchive", "@prismshadow/penguin-core", "entities", "rxjs"],
+    noExternal: [...privateBuild.noExternal, "@prismshadow/penguin-core", "entities", "rxjs"],
     banner: { js: notices("@prismshadow/penguin-core", "entities", "rxjs") },
   },
   {

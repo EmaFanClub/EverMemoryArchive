@@ -7,11 +7,14 @@
   "exports": {
     ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" },
     "./notebook.js": "./dist/notebook.js",
-    "./public-speech.js": "./dist/public-speech.js"
+    "./public-reactions.js": "./dist/public-reactions.js",
+    "./public-speech.js": "./dist/public-speech.js",
+    "./sticker-store.js": "./dist/sticker-store.js"
   },
   "scripts": {
     "build": "node -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\" && tsc",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
   },
   "dependencies": {
     "fast-xml-parser": "^5.12.0"

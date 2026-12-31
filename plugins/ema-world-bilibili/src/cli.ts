@@ -1,6 +1,6 @@
 import path from "node:path";
 import type { BilibiliBrowseFeedResult } from "./login.js";
-import type { EmaChannelItem } from "./types.js";
+import type { EmaChannelItem } from "@prism-shadow/ema-world/channel.js";
 import type { BilibiliAuthMediaController } from "./world-auth-media.js";
 
 /** CLI handler loaded on demand by `ema bilibili`. */

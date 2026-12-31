@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {gift} from "../../../ema-world-room-hd0/tests/presence-fixture.mjs";
-import {evaluateWorldAttention as evaluate} from "@prism-shadow/EverMemoryArchive/actor";
+import {evaluateWorldAttention as evaluate} from "@prism-shadow/ema-cognition/world-attention.js";
 import {readTrajectory} from "../server/trajectory.mjs";
 import {explain} from "../client/trajectory.mjs";
 import {rainOptions} from "../scene/rain-policy.ts";

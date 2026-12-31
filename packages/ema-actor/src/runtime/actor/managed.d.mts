@@ -1,4 +1,4 @@
-import type {PostTarget, World} from "#action";
+import type {PostTarget, World} from "@prism-shadow/ema-action";
 import type {ActorBinding, ActorEvent} from "../../cognition/actor-turn.js";
 import type {ActorAnswer, ActorLoop, ActorReport} from "./service.mjs";
 import type {AutonomousMemory} from "./memory.mjs";
@@ -55,8 +55,8 @@ export type Residence = {
     hint:string;
     world:NonNullable<WorldObservation["room"]>;
     lens?(grant:{channel:unknown; actorId:string; directory:string; turn:string; project:string;
-      vision(id:string):Promise<import("#world").ConversationVisualPorts["run"]|undefined>}):
-      Promise<import("#world").ConversationLens|undefined>;
+      vision(id:string):Promise<import("@prism-shadow/ema-world/scene").ConversationVisualPorts["run"]|undefined>}):
+      Promise<import("@prism-shadow/ema-world/scene").ConversationLens|undefined>;
     finish():object|undefined;
   } | undefined;
   Runtime:typeof ActorLoop;

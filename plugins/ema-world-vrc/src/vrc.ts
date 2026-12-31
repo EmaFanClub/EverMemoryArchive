@@ -3,7 +3,7 @@
  * spawn a process. Only a foreground desktop host can consume that request.
  * No account names, instance secrets, OS commands or guest lists in state.
  */
-import type { Disposable, EmaActor, EmaCtx, EmaWorld, EmaWorldPart } from "@prism-shadow/EverMemoryArchive/world-sdk";
+import type { Disposable, EmaActor, EmaCtx, EmaWorld, EmaWorldPart } from "@prism-shadow/ema-world/interfaces.js";
 
 export const VRC_WORLD_ID = "vrc";
 export type VrcPhase =

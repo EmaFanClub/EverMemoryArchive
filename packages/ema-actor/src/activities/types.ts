@@ -1,4 +1,4 @@
-import type { RouteKey } from "#world";
+import type { RouteKey } from "@prism-shadow/ema-world/settings.js";
 export type { RouteKey };
 
 export type OpenLoopStatus = "open" | "followed_up" | "resolved" | "expired";

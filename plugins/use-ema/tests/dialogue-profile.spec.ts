@@ -2,15 +2,12 @@ import { describe, expect, it, afterEach } from "vitest";
 import { existsSync, mkdtempSync, rmSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
+import { EmaPersonalMemoStore } from "@prism-shadow/ema-action/notebook.js";
+import { ensureEmaGlobalConfig } from "@prism-shadow/ema-penguin/project.js";
+import { loadOrCreateCognitiveState, saveCognitiveState } from "@prism-shadow/ema-persona/state.js";
 import {
-  EmaPersonalMemoStore,
-  ensureEmaGlobalConfig,
-  loadOrCreateCognitiveState,
-  saveCognitiveState,
-  syncCompanionAgentState,
-  ACTOR_MEMORY_MARKER,
-  NATIVE_DIALOGUE_MARKER,
-} from "@prism-shadow/EverMemoryArchive";
+  syncCompanionAgentState, ACTOR_MEMORY_MARKER, NATIVE_DIALOGUE_MARKER,
+} from "@prism-shadow/ema-persona/sync.js";
 import { refreshDialoguePrefix } from "../src/services/persona-sync.js";
 import { computeAgentsStylePrefixHash } from "../src/services/world-dispatch.js";
 

@@ -5,14 +5,10 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { describe, it, expect, afterEach, vi } from "vitest";
-import {
-  SimpleEmaInputBatcher,
-  SimpleEmaRouter,
-  ensureEmaGlobalConfig, loadEmaGlobalConfig, updateEmaActivitiesPersonaSection, type EmaGlobalConfig,
-  SqliteWorldStore,
-  type EmaCtx,
-  type EmaInput,
-} from "@prism-shadow/EverMemoryArchive";
+import { SimpleEmaInputBatcher } from "@prism-shadow/ema-cognition/input-batcher.js";
+import { SimpleEmaRouter, SqliteWorldStore, type EmaCtx, type EmaInput } from "@prism-shadow/ema-world";
+import { ensureEmaGlobalConfig, loadEmaGlobalConfig } from "@prism-shadow/ema-penguin/project.js";
+import { updateEmaActivitiesPersonaSection } from "@prism-shadow/ema-penguin/project-write.js";
 import {
   createQQBotRestClient,
   createQQBotTokenManager,
@@ -1078,7 +1074,7 @@ describe("@penguinharness/ema-world-qqbot", () => {
 
 describe("QQ settings", () => {
   const settings = (qqbot: Record<string, unknown>) => qqBotConfig({
-    configPath: "fixture", appDataDir: ".", personasDir: ".", world: {dataDir: ".", sections: {qqbot}},
+    configPath: "fixture", world: {dataDir: ".", sections: {qqbot}},
   });
 
   it("distinguishes an absent, zero and invalid QQ limit", () => {

@@ -1,4 +1,4 @@
-import { advanceContact, startContact } from "@prism-shadow/EverMemoryArchive/action-motion";
+import { advanceContact, startContact } from "@prism-shadow/ema-action-motion/contact.js";
 import { contactCommand, contactState, transferPath } from "./book-contact.mjs";
 import { savePaused } from "./paused-store.mjs";
 import { actors, placeOf, placeLabels, isSuspended } from "./activity-model.mjs";

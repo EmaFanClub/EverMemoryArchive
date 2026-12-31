@@ -1,4 +1,4 @@
-import type { PlanEvidence } from "@prism-shadow/EverMemoryArchive/world-sdk";
+import type { PlanEvidence } from "@prism-shadow/ema-world/action-plan.js";
 import type { RoomCall, RoomDelivery, RoomPage, RoomPlace, RoomReport } from "./room.ts";
 
 export const FRAME_BYTES = 60 * 1024;

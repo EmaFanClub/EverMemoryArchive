@@ -41,4 +41,4 @@ recent_user_grace_minutes = 0
 - **停用**：移除 initiative 和自己加入的时间/策略覆盖，重新载入插件。
   保留聊天、原始归档及原有日程。模型覆盖另在 model.personas.<id> 中管理。
 
-验证：`pnpm --dir packages/ema exec vitest run tests/initiative.spec.ts tests/self-schedule.spec.ts`。
+验证：`pnpm --dir packages/ema-penguin exec vitest run tests/initiative.spec.ts` 和 `pnpm --dir packages/ema-actor exec vitest run tests/self-schedule.spec.ts`。

@@ -4,7 +4,7 @@ import {
   attentionDue, resumeAttention, retryAttention, attentionDeadline, idleDeadline,
 } from "../../cognition/attention.js";
 import { actorFaults } from "../../cognition/trajectory-review.js";
-import { Perception } from "#cognition/world-attention.js";
+import { Perception } from "@prism-shadow/ema-cognition/world-attention.js";
 import { copies } from "../../cognition/private-quote.js";
 import { reject } from "../io.mjs";
 import { bindMemory } from "./memory.mjs";

@@ -9,11 +9,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createHash } from "node:crypto";
-import {
-  buildPersonaStyleAnchorBlock,
-  renderCompanionAgentsMd,
-  buildWorldAgentTurnPrompt,
-} from "../packages/ema/dist/index.js";
+import { buildPersonaStyleAnchorBlock, renderCompanionAgentsMd } from "../packages/ema-persona/dist/sync.js";
+import { buildWorldAgentTurnPrompt } from "../packages/ema-cognition/dist/world-turn.js";
 
 const flags = new Set(process.argv.slice(2));
 for (const f of flags)

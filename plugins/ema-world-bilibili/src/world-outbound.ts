@@ -1,12 +1,8 @@
-import {
-  assertAgentIdentity,
-  type Disposable,
-  type EmaActor,
-  type EmaCtx,
-  type Id,
-} from "@prism-shadow/EverMemoryArchive/world-sdk";
+import { assertAgentIdentity } from "@prism-shadow/ema-penguin/identity.js";
+import type { Disposable, EmaActor, EmaCtx, Id } from "@prism-shadow/ema-world";
+import type { EmaChannelItem } from "@prism-shadow/ema-world/channel.js";
 import type { BilibiliPublishDynamicResult } from "./login.js";
-import type { BilibiliDispatchRecord, BilibiliWorldOptions, EmaChannelItem } from "./types.js";
+import type { BilibiliDispatchRecord, BilibiliWorldOptions } from "./types.js";
 import { BILIBILI_OUTBOUND_ACTIONS } from "./world-guards.js";
 import type { BilibiliSocialStore } from "./world-social-store.js";
 

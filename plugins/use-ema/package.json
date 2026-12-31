@@ -50,7 +50,7 @@
   "scripts": {
     "gen:ifaces": "penguin-gen-ifaces --project tsconfig.json --out ifaces.json",
     "build": "pnpm run gen:ifaces && tsup && pnpm run build:contract",
-    "build:contract": "tsup src/companion-contract.ts --no-config --platform browser --target es2022 --format esm --no-splitting --dts",
+    "build:contract": "tsup src/companion-contract.ts --config ../../scripts/tsup-private.ts --platform browser --target es2022 --format esm --no-splitting",
     "typecheck": "tsc --noEmit",
     "test": "vitest run"
   },
@@ -67,7 +67,14 @@
   },
   "devDependencies": {
     "@modelcontextprotocol/server": "2.4.0",
-    "@prism-shadow/EverMemoryArchive": "workspace:*",
+    "@prism-shadow/ema-action": "workspace:*",
+    "@prism-shadow/ema-actor": "workspace:*",
+    "@prism-shadow/ema-budget": "workspace:*",
+    "@prism-shadow/ema-cognition": "workspace:*",
+    "@prism-shadow/ema-memory": "workspace:*",
+    "@prism-shadow/ema-penguin": "workspace:*",
+    "@prism-shadow/ema-persona": "workspace:*",
+    "@prism-shadow/ema-world": "workspace:*",
     "@prismshadow/penguin-core": "^0.2.21",
     "hono": "^4.13.16",
     "silk-wasm": "^3.7.1",

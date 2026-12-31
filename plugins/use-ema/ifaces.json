@@ -1,5 +1,5 @@
 {
- "hash": "bc3b08a052366e5e60f645f2966cbda34f3de5a4cb0976aaffab355c65fc4cd5",
+ "hash": "3f592cfacf79a751f4e10be6d59b262c1e9df5ec95c1b1907edbd32e11547780",
  "ifaces": {
   "@penguinharness/use-ema#EmaPersonaRegistry": {
    "name": "EmaPersonaRegistry",
@@ -120,7 +120,7 @@
            "opaque": "@penguinharness/use-ema#WorldContact"
           },
           "residence": {
-           "opaque": "@prism-shadow/EverMemoryArchive#EmaResidence"
+           "opaque": "@prism-shadow/ema-actor#EmaResidence"
           },
           "dispose": {
            "fn": {
@@ -309,7 +309,7 @@
    "cacheDir": "string",
    "stateDir": "string"
   },
-  "@prism-shadow/EverMemoryArchive#AccessOperation": {
+  "@prism-shadow/ema-world#AccessOperation": {
    "scope": "string",
    "label": "string",
    "kind": "'read'|'write'|'send'|'control'",
@@ -317,7 +317,7 @@
   },
   "typescript#Array<AccessOperation>": [
    {
-    "$ref": "@prism-shadow/EverMemoryArchive#AccessOperation"
+    "$ref": "@prism-shadow/ema-world#AccessOperation"
    },
    "[]"
   ],

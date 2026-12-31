@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { actorEvidence, actorHistory } from "#actor/cognition/actor-evidence.js";
+import { actorEvidence, actorHistory } from "@prism-shadow/ema-actor/cognition/actor-evidence.js";
 import { actorProjection } from "../src/cognition/projection.js";
 import { localRecollection } from "../src/cognition/memory-association.js";
 

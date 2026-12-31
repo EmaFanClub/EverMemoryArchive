@@ -2,7 +2,8 @@ import { randomUUID } from "node:crypto";
 import * as fs from "node:fs";
 import { basename, dirname, join, relative } from "node:path";
 import { isMap, isSeq, parseDocument } from "yaml";
-import { ACTOR_MEMORY_MARKER, NATIVE_DIALOGUE_MARKER, type EmaGlobalConfig } from "@prism-shadow/EverMemoryArchive";
+import { ACTOR_MEMORY_MARKER, NATIVE_DIALOGUE_MARKER } from "@prism-shadow/ema-persona/sync.js";
+import type { EmaGlobalConfig } from "@prism-shadow/ema-penguin/project.js";
 import { getAgentStateDir, SAFE_SEGMENT_RE, toAgentId, warnNonFatal, type UseEmaRuntimeOptions } from "../shared.js";
 import { personaExists } from "./persona-store.js";
 

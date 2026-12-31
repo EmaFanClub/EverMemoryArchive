@@ -265,7 +265,7 @@ test("only a monitor can see the public household fields and closed menu",()=>{
 
 test("inspector and Studio use one projection; preview never starts or replaces an action",async()=>{
   const {traces}=await import("../scene/action-trace.mjs");
-  const {describeWorldFacts}=await import("@prism-shadow/EverMemoryArchive/scene");
+  const {describeWorldFacts}=await import("@prism-shadow/ema-world/scene");
   const {hd0SceneFacts}=await import("../../../ema-world-room-hd0/src/hd0-actions.ts");
   const f=frame(),s=room(f),t=ai.offerTurn(s),count=traces().length;
   assert.equal(ai.objectPreview(s),describeWorldFacts(hd0SceneFacts(t.view)));

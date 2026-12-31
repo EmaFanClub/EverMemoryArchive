@@ -1,12 +1,8 @@
 import path from "node:path";
 import { Bind, Module } from "@prismshadow/penguin-core/plugin";
 import type { Plugin } from "@prismshadow/penguin-core/plugin";
-import {
-  EmaWorld,
-  type EmaCtx,
-  type EmaGlobalConfig,
-  type Disposable,
-} from "@prism-shadow/EverMemoryArchive/world-sdk";
+import { EmaWorld, type Disposable, type EmaCtx } from "@prism-shadow/ema-world/interfaces.js";
+import type { WorldSettings } from "@prism-shadow/ema-world/settings.js";
 import { Hono } from "hono";
 import { RealityBroker } from "./broker.js";
 import { ownerRoutes } from "./admin.js";
@@ -34,7 +30,7 @@ export class RealWorld extends EmaWorld {
     throw Error("Request access from a registered World. No chat or actor route.");
   }
 }
-export function createWorld({config}: {config: EmaGlobalConfig}) {
+export function createWorld({config}: {config: WorldSettings}) {
   const file = path.join(config.world.dataDir, "real-world", "settings.json");
   return new RealWorld(new RealityBroker({ file }));
 }

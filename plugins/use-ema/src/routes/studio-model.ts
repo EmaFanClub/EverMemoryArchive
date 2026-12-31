@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
-import type { EmaGlobalConfig } from "@prism-shadow/EverMemoryArchive";
+import type { EmaGlobalConfig } from "@prism-shadow/ema-penguin/project.js";
 import type { UseEmaRuntimeOptions, WorkbenchRequest, WorkbenchResponse } from "../shared.js";
 import { listAvailableChatModels } from "../services/model-catalog.js";
 import { personaExists, publishedInstance } from "../services/persona-store.js";

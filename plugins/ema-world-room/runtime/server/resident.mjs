@@ -1,7 +1,7 @@
 import { residentNode } from "./identity.mjs";
 import {houseIds,sharedIds} from "../scene/household-state.mjs";
 import {readRoomFrame} from "../../../ema-world-room-hd0/src/hd0-view.ts";
-import {actorFaults} from "@prism-shadow/EverMemoryArchive/scene";
+import {actorFaults} from "@prism-shadow/ema-actor/cognition/trajectory-review.js";
 import { frames, projectionBytes } from "../../../ema-world-room-hd0/src/room-wire.ts";
 import { spawn } from "node:child_process";
 

@@ -5,8 +5,8 @@ import { parse as parseToml, stringify as stringifyToml } from "smol-toml";
 import {
   validateBudgetPolicyConfig,
   type EmaBudgetPolicyConfig,
-} from "#budget/pricing-policy.js";
-import { encodeBudgetConfig, parseBudgetConfig } from "#budget/config.js";
+} from "@prism-shadow/ema-budget/pricing-policy.js";
+import { encodeBudgetConfig, parseBudgetConfig } from "@prism-shadow/ema-budget/config.js";
 
 type Table = Record<string, unknown>;
 type UpdateSection = (prev: Table) => Table;

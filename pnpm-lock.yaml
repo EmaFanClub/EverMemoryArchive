@@ -224,9 +224,6 @@ importers:
 
   packages/ema:
     dependencies:
-      '@imagemagick/magick-wasm':
-        specifier: 0.0.47
-        version: 0.0.47
       '@prismshadow/amsp':
         specifier: ^0.2.21
         version: 0.2.21
@@ -236,12 +233,6 @@ importers:
       fast-xml-parser:
         specifier: ^5.12.0
         version: 5.12.0
-      hono:
-        specifier: ^4.13.16
-        version: 4.13.16
-      silk-wasm:
-        specifier: ^3.7.1
-        version: 3.7.1
       smol-toml:
         specifier: ^1.9.1
         version: 1.9.1
@@ -249,18 +240,12 @@ importers:
       '@prism-shadow/ema-action':
         specifier: workspace:*
         version: link:../ema-action
-      '@prism-shadow/ema-action-motion':
-        specifier: workspace:*
-        version: link:../ema-action-motion
       '@prism-shadow/ema-actor':
         specifier: workspace:*
         version: link:../ema-actor
       '@prism-shadow/ema-budget':
         specifier: workspace:*
         version: link:../ema-budget
-      '@prism-shadow/ema-cli':
-        specifier: workspace:*
-        version: link:../ema-cli
       '@prism-shadow/ema-cognition':
         specifier: workspace:*
         version: link:../ema-cognition
@@ -282,15 +267,6 @@ importers:
       '@prism-shadow/ema-world':
         specifier: workspace:*
         version: link:../ema-world
-      '@types/qrcode-terminal':
-        specifier: ^0.12.2
-        version: 0.12.2
-      playwright:
-        specifier: ^1.65.0
-        version: 1.65.0
-      qrcode-terminal:
-        specifier: ^0.12.0
-        version: 0.12.0
 
   packages/ema-action:
     dependencies:
@@ -319,34 +295,6 @@ importers:
         version: link:../ema-world
 
   packages/ema-budget: {}
-
-  packages/ema-cli:
-    dependencies:
-      '@prismshadow/penguin-core':
-        specifier: ^0.2.21
-        version: 0.2.21(@aws-sdk/credential-provider-node@3.972.93)(@smithy/signature-v4@5.7.5)(ws@8.22.1)(zod@4.6.7)
-    devDependencies:
-      '@prism-shadow/ema-action':
-        specifier: workspace:*
-        version: link:../ema-action
-      '@prism-shadow/ema-core':
-        specifier: workspace:*
-        version: link:../ema-core
-      '@prism-shadow/ema-memory':
-        specifier: workspace:*
-        version: link:../ema-memory
-      '@prism-shadow/ema-penguin':
-        specifier: workspace:*
-        version: link:../ema-penguin
-      '@prism-shadow/ema-persona':
-        specifier: workspace:*
-        version: link:../ema-persona
-      '@prism-shadow/ema-training':
-        specifier: workspace:*
-        version: link:../ema-training
-      '@prism-shadow/ema-world':
-        specifier: workspace:*
-        version: link:../ema-world
 
   packages/ema-cognition:
     dependencies:
@@ -483,48 +431,84 @@ importers:
 
   plugins/ema-places-telegram:
     devDependencies:
-      '@prism-shadow/EverMemoryArchive':
+      '@prism-shadow/ema-penguin':
         specifier: workspace:*
-        version: link:../../packages/ema
+        version: link:../../packages/ema-penguin
+      '@prism-shadow/ema-world':
+        specifier: workspace:*
+        version: link:../../packages/ema-world
 
   plugins/ema-studio:
     devDependencies:
       '@penguinharness/use-ema':
         specifier: workspace:*
         version: link:../use-ema
-      '@prism-shadow/EverMemoryArchive':
+      '@prism-shadow/ema-action-motion':
         specifier: workspace:*
-        version: link:../../packages/ema
+        version: link:../../packages/ema-action-motion
       '@prismshadow/penguin-core':
         specifier: ^0.2.21
         version: 0.2.21(@aws-sdk/credential-provider-node@3.972.93)(@smithy/signature-v4@5.7.5)(ws@8.22.1)(zod@4.6.7)
 
   plugins/ema-world-bilibili:
     devDependencies:
-      '@prism-shadow/EverMemoryArchive':
+      '@prism-shadow/ema-budget':
         specifier: workspace:*
-        version: link:../../packages/ema
+        version: link:../../packages/ema-budget
+      '@prism-shadow/ema-cognition':
+        specifier: workspace:*
+        version: link:../../packages/ema-cognition
+      '@prism-shadow/ema-penguin':
+        specifier: workspace:*
+        version: link:../../packages/ema-penguin
+      '@prism-shadow/ema-world':
+        specifier: workspace:*
+        version: link:../../packages/ema-world
       '@prismshadow/penguin-core':
         specifier: ^0.2.21
         version: 0.2.21(@aws-sdk/credential-provider-node@3.972.93)(@smithy/signature-v4@5.7.5)(ws@8.22.1)(zod@4.6.7)
+      '@types/qrcode-terminal':
+        specifier: ^0.12.2
+        version: 0.12.2
+      playwright:
+        specifier: ^1.65.0
+        version: 1.65.0
+      qrcode-terminal:
+        specifier: ^0.12.0
+        version: 0.12.0
       smol-toml:
         specifier: ^1.9.1
         version: 1.9.1
 
   plugins/ema-world-qqbot:
     devDependencies:
-      '@prism-shadow/EverMemoryArchive':
+      '@prism-shadow/ema-action':
         specifier: workspace:*
-        version: link:../../packages/ema
+        version: link:../../packages/ema-action
+      '@prism-shadow/ema-actor':
+        specifier: workspace:*
+        version: link:../../packages/ema-actor
+      '@prism-shadow/ema-cognition':
+        specifier: workspace:*
+        version: link:../../packages/ema-cognition
+      '@prism-shadow/ema-core':
+        specifier: workspace:*
+        version: link:../../packages/ema-core
+      '@prism-shadow/ema-penguin':
+        specifier: workspace:*
+        version: link:../../packages/ema-penguin
+      '@prism-shadow/ema-world':
+        specifier: workspace:*
+        version: link:../../packages/ema-world
       '@prismshadow/penguin-core':
         specifier: ^0.2.21
         version: 0.2.21(@aws-sdk/credential-provider-node@3.972.93)(@smithy/signature-v4@5.7.5)(ws@8.22.1)(zod@4.6.7)
 
   plugins/ema-world-real:
     devDependencies:
-      '@prism-shadow/EverMemoryArchive':
+      '@prism-shadow/ema-world':
         specifier: workspace:*
-        version: link:../../packages/ema
+        version: link:../../packages/ema-world
       '@prismshadow/penguin-core':
         specifier: ^0.2.21
         version: 0.2.21(@aws-sdk/credential-provider-node@3.972.93)(@smithy/signature-v4@5.7.5)(ws@8.22.1)(zod@4.6.7)
@@ -534,9 +518,21 @@ importers:
 
   plugins/ema-world-room:
     devDependencies:
-      '@prism-shadow/EverMemoryArchive':
+      '@prism-shadow/ema-action-motion':
         specifier: workspace:*
-        version: link:../../packages/ema
+        version: link:../../packages/ema-action-motion
+      '@prism-shadow/ema-actor':
+        specifier: workspace:*
+        version: link:../../packages/ema-actor
+      '@prism-shadow/ema-cognition':
+        specifier: workspace:*
+        version: link:../../packages/ema-cognition
+      '@prism-shadow/ema-memory':
+        specifier: workspace:*
+        version: link:../../packages/ema-memory
+      '@prism-shadow/ema-world':
+        specifier: workspace:*
+        version: link:../../packages/ema-world
       '@prismshadow/penguin-core':
         specifier: ^0.2.21
         version: 0.2.21(@aws-sdk/credential-provider-node@3.972.93)(@smithy/signature-v4@5.7.5)(ws@8.22.1)(zod@4.6.7)
@@ -546,9 +542,21 @@ importers:
 
   plugins/ema-world-room-hd0:
     devDependencies:
-      '@prism-shadow/EverMemoryArchive':
+      '@prism-shadow/ema-actor':
         specifier: workspace:*
-        version: link:../../packages/ema
+        version: link:../../packages/ema-actor
+      '@prism-shadow/ema-cognition':
+        specifier: workspace:*
+        version: link:../../packages/ema-cognition
+      '@prism-shadow/ema-memory':
+        specifier: workspace:*
+        version: link:../../packages/ema-memory
+      '@prism-shadow/ema-penguin':
+        specifier: workspace:*
+        version: link:../../packages/ema-penguin
+      '@prism-shadow/ema-world':
+        specifier: workspace:*
+        version: link:../../packages/ema-world
       '@prismshadow/penguin-core':
         specifier: ^0.2.21
         version: 0.2.21(@aws-sdk/credential-provider-node@3.972.93)(@smithy/signature-v4@5.7.5)(ws@8.22.1)(zod@4.6.7)
@@ -570,9 +578,9 @@ importers:
 
   plugins/ema-world-vrc:
     devDependencies:
-      '@prism-shadow/EverMemoryArchive':
+      '@prism-shadow/ema-world':
         specifier: workspace:*
-        version: link:../../packages/ema
+        version: link:../../packages/ema-world
       '@prismshadow/penguin-core':
         specifier: ^0.2.21
         version: 0.2.21(@aws-sdk/credential-provider-node@3.972.93)(@smithy/signature-v4@5.7.5)(ws@8.22.1)(zod@4.6.7)
@@ -582,9 +590,15 @@ importers:
 
   plugins/ema-world-web:
     devDependencies:
-      '@prism-shadow/EverMemoryArchive':
+      '@prism-shadow/ema-cognition':
         specifier: workspace:*
-        version: link:../../packages/ema
+        version: link:../../packages/ema-cognition
+      '@prism-shadow/ema-penguin':
+        specifier: workspace:*
+        version: link:../../packages/ema-penguin
+      '@prism-shadow/ema-world':
+        specifier: workspace:*
+        version: link:../../packages/ema-world
       '@prismshadow/penguin-core':
         specifier: ^0.2.21
         version: 0.2.21(@aws-sdk/credential-provider-node@3.972.93)(@smithy/signature-v4@5.7.5)(ws@8.22.1)(zod@4.6.7)
@@ -594,9 +608,30 @@ importers:
       '@modelcontextprotocol/server':
         specifier: 2.4.0
         version: 2.4.0
-      '@prism-shadow/EverMemoryArchive':
+      '@prism-shadow/ema-action':
         specifier: workspace:*
-        version: link:../../packages/ema
+        version: link:../../packages/ema-action
+      '@prism-shadow/ema-actor':
+        specifier: workspace:*
+        version: link:../../packages/ema-actor
+      '@prism-shadow/ema-budget':
+        specifier: workspace:*
+        version: link:../../packages/ema-budget
+      '@prism-shadow/ema-cognition':
+        specifier: workspace:*
+        version: link:../../packages/ema-cognition
+      '@prism-shadow/ema-memory':
+        specifier: workspace:*
+        version: link:../../packages/ema-memory
+      '@prism-shadow/ema-penguin':
+        specifier: workspace:*
+        version: link:../../packages/ema-penguin
+      '@prism-shadow/ema-persona':
+        specifier: workspace:*
+        version: link:../../packages/ema-persona
+      '@prism-shadow/ema-world':
+        specifier: workspace:*
+        version: link:../../packages/ema-world
       '@prismshadow/penguin-core':
         specifier: ^0.2.21
         version: 0.2.21(@aws-sdk/credential-provider-node@3.972.93)(@smithy/signature-v4@5.7.5)(ws@8.22.1)(zod@4.6.7)

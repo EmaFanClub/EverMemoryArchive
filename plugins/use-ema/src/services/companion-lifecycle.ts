@@ -1,25 +1,22 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { DEFAULT_PENGUIN_PROJECT_ID } from "@prism-shadow/ema-penguin/paths.js";
 import {
-  DEFAULT_PENGUIN_PROJECT_ID,
-  inspectMicroDream,
-  validateQuietPolicyConfig,
-  EmaMicroDreamCoordinator,
-  EmaMicroDreamEngine,
-  PenguinServerLLMClient,
-  getLocalTimeParts,
-  coldArchive,
-  loadOrCreateCognitiveState,
-  readActivityStoreSnapshot,
-  readArchiveIndex,
-  cognitionFor,
-  committedActorTurns,
-  memoryModelsFor,
-  type EmaGlobalConfig,
-  type EmaPersonaActivityConfig,
-  type EmaMicroDreamConfig,
+  inspectMicroDream, EmaMicroDreamCoordinator, EmaMicroDreamEngine, type EmaMicroDreamConfig,
   type MicroDreamCoordinatorStatus,
-} from "@prism-shadow/EverMemoryArchive";
+} from "@prism-shadow/ema-persona/dreaming/micro-dream.js";
+import { validateQuietPolicyConfig } from "@prism-shadow/ema-actor/activities/quiet-policy.js";
+import { PenguinServerLLMClient } from "@prism-shadow/ema-penguin/llm-client.js";
+import { getLocalTimeParts } from "@prism-shadow/ema-budget/local-clock.js";
+import { coldArchive } from "@prism-shadow/ema-memory";
+import { loadOrCreateCognitiveState } from "@prism-shadow/ema-persona/state.js";
+import { readActivityStoreSnapshot } from "@prism-shadow/ema-actor/activities/store-backup.js";
+import { readArchiveIndex } from "@prism-shadow/ema-memory/archive/store.js";
+import { cognitionFor } from "@prism-shadow/ema-cognition/profile.js";
+import { committedActorTurns } from "@prism-shadow/ema-actor";
+import { memoryModelsFor } from "@prism-shadow/ema-penguin/model.js";
+import type { EmaGlobalConfig } from "@prism-shadow/ema-penguin/project.js";
+import type { EmaPersonaActivityConfig } from "@prism-shadow/ema-actor/activities/config.js";
 import {
   assertSafeId,
   toAgentId,

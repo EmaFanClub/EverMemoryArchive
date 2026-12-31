@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { T, withRoom, usage } from "./presence-fixture.mjs";
 import { watch } from "./fixture.mjs";
-import { CNY, HOLD, price } from "@prism-shadow/EverMemoryArchive/actor";
+import { CNY, HOLD, price } from "@prism-shadow/ema-actor";
 const { cups } = await import("../runtime/dwelling.mjs");
 
 test("A second sip after typing joins the first open observation without pushing it back or polling", t =>

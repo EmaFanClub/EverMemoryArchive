@@ -2,10 +2,14 @@
 import fs from "node:fs";
 import { pinnedGroup, routePin } from "./pin.mjs";
 import path from "node:path";
-import {
-  MAX_OBSERVER_CONTEXT_MESSAGES, parseStringRecord, readRegularFileBounded, resolveConfigRelativePath,
-  worldDbPath, worldSection, type EmaGlobalConfig, type SharedRoute,
-} from "@prism-shadow/EverMemoryArchive/world-sdk";
+import { MAX_OBSERVER_CONTEXT_MESSAGES } from "@prism-shadow/ema-cognition/input-xml.js";
+import { parseStringRecord, resolveConfigRelativePath } from "@prism-shadow/ema-core/config.js";
+import { readRegularFileBounded } from "@prism-shadow/ema-cognition/safe-file-read.js";
+import { worldDbPath, worldSection, type WorldSettings } from "@prism-shadow/ema-world/settings.js";
+import type { EmaActivitiesConfig } from "@prism-shadow/ema-actor/activities/config.js";
+import type { SharedRoute } from "@prism-shadow/ema-actor";
+
+export type QQSettings = WorldSettings & { activities?: EmaActivitiesConfig };
 
 export interface EmaWorldQQBotConfig {
   dbPath: string;
@@ -76,7 +80,7 @@ export function resolveQQBotAppSecret(
   return (cfg.appSecret || "").trim();
 }
 
-export function qqBotConfig(cfg: EmaGlobalConfig, dbPath = worldDbPath(cfg, "qqbot")): EmaWorldQQBotConfig {
+export function qqBotConfig(cfg: QQSettings, dbPath = worldDbPath(cfg, "qqbot")): EmaWorldQQBotConfig {
   const obj = worldSection(cfg, "qqbot"), sourcePath = cfg.configPath;
   for (const [personaId, pin] of Object.entries(cfg.activities?.personas ?? {})) {
     if (pin.world === "qqbot" && !parseQQBotChannelId(pin.channelId)) {
@@ -162,7 +166,7 @@ export function qqBotConfig(cfg: EmaGlobalConfig, dbPath = worldDbPath(cfg, "qqb
   };
 }
 
-export function qqDefaultPersona(cfg: EmaGlobalConfig, qq = qqBotConfig(cfg)) {
+export function qqDefaultPersona(cfg: QQSettings, qq = qqBotConfig(cfg)) {
   return cfg.world.bindings?.qqbot?.trim() || qq.defaultPersona;
 }
 
@@ -175,7 +179,7 @@ export function setQQDefaultPersona(world: Record<string, unknown>, target: stri
 }
 
 /** The official and observer IDs must identify one peer on one pinned route. */
-export function contactFor(world: string, channel: string, persona: string, config?: EmaGlobalConfig):
+export function contactFor(world: string, channel: string, persona: string, config?: QQSettings):
     (SharedRoute & { device: { account: string; pin: string } }) | undefined {
   if (world !== "qqbot" || !config) return;
   const target = config.activities?.personas?.[persona];

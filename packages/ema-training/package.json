@@ -8,15 +8,8 @@
     ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" },
     "./compactor.js": "./dist/compactor.js",
     "./dreamer.js": "./dist/dreamer.js",
+    "./objective-eval.js": "./dist/objective-eval.js",
     "./student.js": "./dist/student.js"
-  },
-  "imports": {
-    "#action/*": "@prism-shadow/ema-action/*",
-    "#actor/*": "@prism-shadow/ema-actor/*",
-    "#memory/*": "@prism-shadow/ema-memory/*",
-    "#penguin/*": "@prism-shadow/ema-penguin/*",
-    "#persona": "@prism-shadow/ema-persona",
-    "#persona/*": "@prism-shadow/ema-persona/*"
   },
   "scripts": {
     "build": "node -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\" && tsc",

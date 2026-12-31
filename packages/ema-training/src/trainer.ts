@@ -9,17 +9,17 @@
  * 5. Scene Compaction (`compactSceneMemory`): Compress {MemoryItem_t} -> MemoryIndex_{0,x} (delegates to `compactor`)
  */
 
-import { type LlmCallMetrics, type LlmCallOptions, extractJsonFromLlm } from "#penguin/sse-stream.js";
-import type { MemoryItem, SceneMemoryIndexItem } from "#memory/records.js";
-import type { SceneWindow, TurnBundle } from "#persona/state.js";
-import { PenguinServerLLMClient } from "#penguin/llm-client.js";
-import { sumMetrics } from "#penguin/pricing.js";
+import { type LlmCallMetrics, type LlmCallOptions, extractJsonFromLlm } from "@prism-shadow/ema-penguin/sse-stream.js";
+import type { MemoryItem, SceneMemoryIndexItem } from "@prism-shadow/ema-memory/records.js";
+import type { SceneWindow, TurnBundle } from "@prism-shadow/ema-persona/state.js";
+import { PenguinServerLLMClient } from "@prism-shadow/ema-penguin/llm-client.js";
+import { sumMetrics } from "@prism-shadow/ema-penguin/pricing.js";
 import {
   createDefaultCompressionPrompt, createInitialPersonalityTemplate, type CompanionPersonality,
   type CompressionPromptConfig,
-} from "#persona";
+} from "@prism-shadow/ema-persona/personality.js";
 import { mutatePersonalityWithAnchors } from "./student.js";
-import { syncCompanionAgentState } from "#persona/sync.js";
+import { syncCompanionAgentState } from "@prism-shadow/ema-persona/sync.js";
 import {
   buildCompanionReactPrompt, evaluateScenePredictionsWithTarget, type ForwardPrediction,
   runCompanionSceneForward, type ScoredMemoryItem,

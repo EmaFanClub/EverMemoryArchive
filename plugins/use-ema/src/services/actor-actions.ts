@@ -1,5 +1,5 @@
 import type { AmspRecord } from "@prismshadow/penguin-core";
-import type { ActInput, PostInput, TurnActions } from "@prism-shadow/EverMemoryArchive/action";
+import type { ActInput, PostInput, TurnActions } from "@prism-shadow/ema-action";
 import { isDeepStrictEqual } from "node:util";
 import { setTimeout as delay } from "node:timers/promises";
 import type { PenguinRunningTools } from "../index.js";

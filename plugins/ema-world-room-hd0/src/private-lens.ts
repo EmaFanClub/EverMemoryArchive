@@ -3,7 +3,7 @@ import { randomBytes } from "node:crypto"
 import { createConnection } from "node:net"
 import { lstatSync } from "node:fs"
 import { join } from "node:path"
-import { visualDigest,offerConversationSight,describeExposure,type ConversationVisualPorts,type ConversationLens,type ConversationAim as Aim } from "@prism-shadow/EverMemoryArchive/scene"
+import { visualDigest,offerConversationSight,describeExposure,type ConversationVisualPorts,type ConversationLens,type ConversationAim as Aim } from "@prism-shadow/ema-world/scene"
 
 // The room adapter runs under the same account and owns a private single-use
 // pipe. Only the aim leaves through this socket, not a prompt or a reply.

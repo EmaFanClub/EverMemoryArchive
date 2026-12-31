@@ -2,16 +2,12 @@
  * @penguinharness/ema-world-qqbot - Router Endpoints for QQBotWorld
  */
 
-import {
-  MINIMAX_VALID_EMOTIONS,
-  sendWorldMessages,
-  type Disposable,
-  type EmaAttachment,
-  type EmaCtx,
-  type EmaTtsEmotion,
-  type SqliteWorldStore,
-  type StoredObserverFace,
-} from "@prism-shadow/EverMemoryArchive/world-sdk";
+import { MINIMAX_VALID_EMOTIONS } from "@prism-shadow/ema-cognition/senses/index.js";
+import { sendWorldMessages } from "@prism-shadow/ema-action";
+import type {
+  Disposable, EmaAttachment, EmaCtx, SqliteWorldStore, StoredObserverFace,
+} from "@prism-shadow/ema-world";
+import type { EmaTtsEmotion } from "@prism-shadow/ema-cognition/senses/types.js";
 import { normalizeFaceSummary } from "./observer.js";
 import { QQPostBlocked } from "./outbound.js";
 import type { QQBotWorldConfig } from "./world-helpers.js";

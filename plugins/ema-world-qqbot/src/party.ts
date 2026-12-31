@@ -1,9 +1,5 @@
 import { createHash } from "node:crypto";
-import {
-  createPartyListener,
-  type PartyAttention,
-  type PartyListener,
-} from "@prism-shadow/EverMemoryArchive/world-sdk";
+import { createPartyListener, type PartyAttention, type PartyListener } from "@prism-shadow/ema-world";
 import type { ObserverGroupContextMessage } from "./observer.js";
 import type { QQBotWorldConfig } from "./world-helpers.js";
 

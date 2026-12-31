@@ -1,5 +1,5 @@
 import type { Socket } from "node:net";
-import type { RoomPort } from "@prism-shadow/EverMemoryArchive/actor";
+import type { RoomPort } from "@prism-shadow/ema-actor";
 
 export const encounterGreeting: string;
 export const FRAME_BYTES: number;

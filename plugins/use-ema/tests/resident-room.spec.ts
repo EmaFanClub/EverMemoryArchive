@@ -20,7 +20,7 @@ vi.mock("node:fs", async load => {
   if (process.platform !== "win32") return fs;
   return { ...fs, realpathSync: (p: string) => p, lstatSync: () => undefined, chmodSync() {} };
 });
-vi.mock("@prism-shadow/EverMemoryArchive/actor", async load => {
+vi.mock("@prism-shadow/ema-actor", async load => {
   const io = await load<Record<string, unknown>>();
   return process.platform === "win32" ? { ...io, owned: (p: string) => p.startsWith("\\\\.\\pipe\\ema-") } : io;
 });

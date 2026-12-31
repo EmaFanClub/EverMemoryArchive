@@ -1,12 +1,12 @@
 import { setTimeout as delay } from "node:timers/promises";
 import { Hono } from "hono";
-import { postWorldMessages } from "@prism-shadow/EverMemoryArchive";
+import { postWorldMessages } from "@prism-shadow/ema-world/world-post.js";
 import {
   Environment, Session, assistantText, toolCall, userText,
   type AmspRecord, type LLMInterface,
 } from "@prismshadow/penguin-core";
 import { afterEach, expect, it, vi } from "vitest";
-import { TurnActions, type PostInput, type Speak } from "@prism-shadow/EverMemoryArchive/action";
+import { TurnActions, type PostInput, type Speak } from "@prism-shadow/ema-action";
 import { ActorActions, type ActorTool } from "../src/services/actor-actions.js";
 import { createActorMcp } from "../src/services/actor-mcp.js";
 

@@ -5,25 +5,25 @@
   "type": "module",
   "sideEffects": false,
   "exports": {
-    ".": {
-      "types": "./dist/index.d.ts",
-      "default": "./dist/index.js"
-    },
-    "./scene": {
-      "types": "./dist/scene.d.ts",
-      "default": "./dist/scene.js"
-    },
+    ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" },
+    "./action-plan.js": "./dist/action-plan.js",
+    "./channel.js": "./dist/channel.js",
     "./interfaces.js": "./dist/interfaces.js",
     "./net-guard.js": "./dist/net-guard.js",
     "./public-url.js": "./dist/public-url.js",
+    "./reading/discovery.js": "./dist/reading/discovery.js",
+    "./reading/index.js": "./dist/reading/index.js",
     "./reading/options.js": "./dist/reading/options.js",
     "./reading/places.js": "./dist/reading/places.js",
+    "./reading/surf-feeds.js": "./dist/reading/surf-feeds.js",
+    "./router.js": "./dist/router.js",
+    "./scene": { "types": "./dist/scene.d.ts", "default": "./dist/scene.js" },
     "./settings.js": "./dist/settings.js",
-    "./world-post.js": "./dist/world-post.js"
-  },
-  "imports": {
-    "#action": "@prism-shadow/ema-action",
-    "#core/*": "@prism-shadow/ema-core/*"
+    "./world-access.js": "./dist/world-access.js",
+    "./world-hub.js": "./dist/world-hub.js",
+    "./world-post.js": "./dist/world-post.js",
+    "./world-state.js": "./dist/world-state.js",
+    "./worlds/sqlite-store.js": "./dist/worlds/sqlite-store.js"
   },
   "scripts": {
     "build": "node -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\" && tsc",

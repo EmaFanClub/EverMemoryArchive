@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, afterEach, test } from "node:test";
 import { setImmediate as flush } from "node:timers/promises";
-import { visualPacket, visualDigest, describeExposure, offerConversationSight, sightTool } from "@prism-shadow/EverMemoryArchive/scene";
+import { visualPacket, visualDigest, describeExposure, offerConversationSight, sightTool } from "@prism-shadow/ema-world/scene";
 import { dispatchStudio,studioBridge } from "../server/studio.mjs";
 import { roomEntities } from "../../../ema-world-room-hd0/src/hd0-vision.ts";
 

@@ -1,5 +1,5 @@
-import type { LlmCallMetrics, ObservedToolCall } from "@prism-shadow/EverMemoryArchive";
-import { detectStageBracket, detectTrailingQuestion } from "#training/objective-eval.js";
+import type { LlmCallMetrics, ObservedToolCall } from "@prism-shadow/ema-penguin/sse-stream.js";
+import { detectStageBracket, detectTrailingQuestion } from "@prism-shadow/ema-training/objective-eval.js";
 
 interface Turn {
   outboundBubbles: string[];

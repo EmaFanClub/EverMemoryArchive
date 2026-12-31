@@ -9,11 +9,9 @@ import fs from "node:fs";
 import path from "node:path";
 import { Bind, Module } from "@prismshadow/penguin-core/plugin";
 import type { Plugin } from "@prismshadow/penguin-core/plugin";
-import {
-  type EmaGlobalConfig,
-  type EmaWorld,
-  type SqliteWorldStore,
-} from "@prism-shadow/EverMemoryArchive/world-sdk";
+import type { EmaWorld } from "@prism-shadow/ema-world/interfaces.js";
+import type { WorldSettings } from "@prism-shadow/ema-world/settings.js";
+import type { SqliteWorldStore } from "@prism-shadow/ema-world/worlds/sqlite-store.js";
 import { WebWorld } from "./world.js";
 
 import { webSessions, settings } from "./config.js";
@@ -21,7 +19,12 @@ import { webSessions, settings } from "./config.js";
 export const PACKAGE_NAME = "@penguinharness/ema-world-web";
 export const WORLD_ID = "web";
 
-function resolvePrimaryCompanionInfo(cfg: EmaGlobalConfig): { id: string; name: string } {
+type WebConfig = WorldSettings & {
+  personasDir: string;
+  activities?: { personas: Record<string, unknown> };
+};
+
+function resolvePrimaryCompanionInfo(cfg: WebConfig): { id: string; name: string } {
   const pinnedPersonaId = Object.keys(cfg.activities?.personas || {})[0];
   let companionId = pinnedPersonaId || "companion";
   let companionName = pinnedPersonaId || "EMA Companion";
@@ -91,7 +94,7 @@ export class EmaWorldWebPlugin {
 }
 
 export const createWorld = (deps: {
-  config: EmaGlobalConfig;
+  config: WebConfig;
   store: SqliteWorldStore;
   dbPath: string;
 }): EmaWorld => {

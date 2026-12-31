@@ -1,4 +1,5 @@
-import { loadEmaGlobalConfig, updateEmaWorldConfig, type EmaGlobalConfig } from "@prism-shadow/EverMemoryArchive";
+import { loadEmaGlobalConfig, type EmaGlobalConfig } from "@prism-shadow/ema-penguin/project.js";
+import { updateEmaWorldConfig } from "@prism-shadow/ema-penguin/project-write.js";
 import type { WorldClient } from "../world-client.js";
 
 // Keep dispatch order and both explicit defaults so setup can detect conflicts.

@@ -7,18 +7,21 @@
     "./dist/media-preview-worker.js"
   ],
   "exports": {
+    "./channel-defer.js": "./dist/channel-defer.js",
+    "./context-perception.js": "./dist/context-perception.js",
+    "./inbox-store.js": "./dist/inbox-store.js",
+    "./input-batcher.js": "./dist/input-batcher.js",
+    "./input-xml.js": "./dist/input-xml.js",
+    "./media-preview-worker.js": "./dist/media-preview-worker.js",
+    "./media-scratchpad.js": "./dist/media-scratchpad.js",
     "./profile.js": "./dist/profile.js",
+    "./safe-file-read.js": "./dist/safe-file-read.js",
     "./senses/config.js": "./dist/senses/config.js",
+    "./senses/index.js": "./dist/senses/index.js",
     "./senses/types.js": "./dist/senses/types.js",
     "./speaker.js": "./dist/speaker.js",
     "./world-attention.js": "./dist/world-attention.js",
     "./world-turn.js": "./dist/world-turn.js"
-  },
-  "imports": {
-    "#action/*": "@prism-shadow/ema-action/*",
-    "#core/*": "@prism-shadow/ema-core/*",
-    "#world": "@prism-shadow/ema-world",
-    "#world/*": "@prism-shadow/ema-world/*"
   },
   "scripts": {
     "build": "node -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\" && tsc",

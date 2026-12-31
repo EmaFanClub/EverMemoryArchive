@@ -5,13 +5,8 @@
 import crypto from "node:crypto";
 import { qqChannelPersona, type EmaWorldQQBotConfig } from "./config.js";
 export { parseQQBotChannelId } from "./config.js";
-import type {
-  EmaAttachment,
-  EmaInput,
-  EmaTtsSynthesizer,
-  PartyListener,
-  SqliteWorldStore,
-} from "@prism-shadow/EverMemoryArchive/world-sdk";
+import type { EmaAttachment, EmaInput, PartyListener, SqliteWorldStore } from "@prism-shadow/ema-world";
+import type { EmaTtsSynthesizer } from "@prism-shadow/ema-cognition/senses/types.js";
 import type { QQBotTokenManager } from "./auth.js";
 import type { QQBotEventEnvelope } from "./gateway.js";
 import type { QQBotRestClient } from "./rest.js";

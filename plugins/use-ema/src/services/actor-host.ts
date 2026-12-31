@@ -3,9 +3,13 @@ import { dirname, join, resolve } from "node:path";
 import { homedir } from "node:os";
 import { isDeepStrictEqual } from "node:util";
 import { parse } from "smol-toml";
-import { actorBinding, actorDigest, idleDeadline, loadEmaGlobalConfig, readArchiveCheckpoint,
-  DEFAULT_PENGUIN_PROJECT_ID as project, type ActorBinding, type EmaGlobalConfig } from "@prism-shadow/EverMemoryArchive";
-import { startActor, type ActorPort, type Residence, type WorldObservation } from "@prism-shadow/EverMemoryArchive/actor";
+import {
+  actorBinding, actorDigest, idleDeadline, readArchiveCheckpoint, startActor, type ActorBinding,
+  type ActorPort, type WorldObservation,
+} from "@prism-shadow/ema-actor";
+import { loadEmaGlobalConfig, type EmaGlobalConfig } from "@prism-shadow/ema-penguin/project.js";
+import { DEFAULT_PENGUIN_PROJECT_ID as project } from "@prism-shadow/ema-penguin/paths.js";
+import type { Residence } from "../world-contract.js";
 import { leisureMeter } from "./budget-ledger.js";
 import { defaultMemory, type Memory } from "./session-memory.js";
 import { ActorActions } from "./actor-actions.js";

@@ -1,5 +1,5 @@
 import { basename } from "node:path";
-import { exact, reject, permitted } from "@prism-shadow/EverMemoryArchive/actor";
+import { exact, reject, permitted } from "@prism-shadow/ema-actor";
 
 // Only the exact private World operations below can reach the writer.
 export const privateOp = op => typeof op==="string" && op.startsWith("world.");

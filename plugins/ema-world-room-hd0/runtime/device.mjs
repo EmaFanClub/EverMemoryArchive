@@ -1,7 +1,7 @@
 import { isDeepStrictEqual as same } from "node:util";
-import { openWorldAccess } from "@prism-shadow/EverMemoryArchive/scene";
+import { openWorldAccess } from "@prism-shadow/ema-world/scene";
 import { hd0DeviceBusy as busy } from "../src/hd0-actions.ts";
-import { exact, key, reject } from "@prism-shadow/EverMemoryArchive/actor";
+import { exact, key, reject } from "@prism-shadow/ema-actor/runtime/io.mjs";
 export { busy };
 
 const devicesInWorld = [

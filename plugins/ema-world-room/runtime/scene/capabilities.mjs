@@ -1,5 +1,5 @@
 import {preparing,cancelPreparation} from "./intent.mjs";
-import { WorldActionRegistry, beginJoint, advanceJoint } from "@prism-shadow/EverMemoryArchive/scene";
+import { WorldActionRegistry, beginJoint, advanceJoint } from "@prism-shadow/ema-world/scene";
 import {dayIntent,leaveDay} from "./activities.mjs";
 import {mealIntent} from "./meal.mjs";
 import {sofaIntent} from "./sofa.mjs";

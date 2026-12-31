@@ -7,13 +7,11 @@
 import fs from "node:fs";
 import path from "node:path";
 import {
-  EmaWorld,
-  type Disposable,
-  type EmaActor,
-  type EmaCtx,
-  type EmaWorldPart,
-  type Id,
-} from "@prism-shadow/EverMemoryArchive/world-sdk";
+  EmaWorld, type Disposable, type EmaActor, type EmaCtx, type EmaWorldPart, type Id,
+} from "@prism-shadow/ema-world";
+import type {
+  EmaActionDoc, EmaChannelItem, EmaNode, EmaTemporalEnvelope,
+} from "@prism-shadow/ema-world/channel.js";
 import {
   BilibiliLoginManager,
   browseBilibiliFeedViaBrowser,
@@ -24,17 +22,9 @@ import {
   type BilibiliLoginOptions,
 } from "./login.js";
 import type { BilibiliInspectResult, BilibiliMediaSenseResult } from "./media-sense.js";
-import {
-  type BilibiliChannel,
-  type BilibiliContentFilterConfig,
-  type BilibiliDispatchRecord,
-  type BilibiliLiveRawEvent,
-  type BilibiliRateLimitConfig,
-  type BilibiliWorldOptions,
-  type EmaActionDoc,
-  type EmaChannelItem,
-  type EmaNode,
-  type EmaTemporalEnvelope,
+import type {
+  BilibiliChannel, BilibiliContentFilterConfig, BilibiliDispatchRecord, BilibiliLiveRawEvent,
+  BilibiliRateLimitConfig, BilibiliWorldOptions,
 } from "./types.js";
 import { checkBilibiliContentFilter } from "./filter.js";
 import { getBilibiliActionDoc, listBilibiliActions } from "./world-action-docs.js";

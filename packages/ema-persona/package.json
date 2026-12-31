@@ -6,14 +6,10 @@
   "sideEffects": false,
   "exports": {
     ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" },
+    "./dreaming/micro-dream.js": "./dist/dreaming/micro-dream.js",
+    "./personality.js": "./dist/personality.js",
     "./state.js": "./dist/state.js",
     "./sync.js": "./dist/sync.js"
-  },
-  "imports": {
-    "#actor/*": "@prism-shadow/ema-actor/*",
-    "#cognition/*": "@prism-shadow/ema-cognition/*",
-    "#memory/*": "@prism-shadow/ema-memory/*",
-    "#penguin/*": "@prism-shadow/ema-penguin/*"
   },
   "scripts": {
     "build": "node -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\" && tsc",

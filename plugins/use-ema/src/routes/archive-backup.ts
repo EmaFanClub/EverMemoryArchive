@@ -4,19 +4,17 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { parse as parseToml, stringify as stringifyToml } from "smol-toml";
 import {
-  DEFAULT_D1_MAX_INDEX_BYTES,
-  DEFAULT_D1_TARGET_INDEX_BYTES,
-  EmaActivityStore,
-  coldArchive,
-  loadOrCreateCognitiveState,
-  measureMemoryIndexBytes,
-  mutateCognitiveStateAtomic,
-  readArchiveIndex,
-  readCognitiveState,
-  readPersonalMemoSnapshot,
-  syncCompanionAgentState,
-  type EmaGlobalConfig,
-} from "@prism-shadow/EverMemoryArchive";
+  DEFAULT_D1_MAX_INDEX_BYTES, DEFAULT_D1_TARGET_INDEX_BYTES, measureMemoryIndexBytes,
+} from "@prism-shadow/ema-memory/memory-index.js";
+import { EmaActivityStore } from "@prism-shadow/ema-actor/activities/store.js";
+import { coldArchive } from "@prism-shadow/ema-memory";
+import {
+  loadOrCreateCognitiveState, mutateCognitiveStateAtomic, readCognitiveState,
+} from "@prism-shadow/ema-persona/state.js";
+import { readArchiveIndex } from "@prism-shadow/ema-memory/archive/store.js";
+import { readPersonalMemoSnapshot } from "@prism-shadow/ema-action/notebook.js";
+import { syncCompanionAgentState } from "@prism-shadow/ema-persona/sync.js";
+import type { EmaGlobalConfig } from "@prism-shadow/ema-penguin/project.js";
 import {
   assertSafeId,
   getAgentStateDir,

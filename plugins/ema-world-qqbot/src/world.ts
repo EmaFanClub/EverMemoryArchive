@@ -13,19 +13,10 @@ import { resolveQQBotAppSecret } from "./config.js";
 import type { IncomingMessage } from "node:http";
 import type { Duplex } from "node:stream";
 import {
-  EmaWorld,
-  type Disposable,
-  type EmaActor,
-  type EmaAttachment,
-  type EmaCtx,
-  type ContextSink,
-  type EmaInput,
-  type EmaTtsEmotion,
-  type EmaTtsSynthesizer,
-  type Id,
-  type SqliteWorldStore,
-  type StoredObserverFace,
-} from "@prism-shadow/EverMemoryArchive/world-sdk";
+  EmaWorld, type Disposable, type EmaActor, type EmaAttachment, type EmaCtx, type ContextSink,
+  type EmaInput, type Id, type SqliteWorldStore, type StoredObserverFace,
+} from "@prism-shadow/ema-world";
+import type { EmaTtsEmotion, EmaTtsSynthesizer } from "@prism-shadow/ema-cognition/senses/types.js";
 import {
   createQQBotTokenManager,
   signQQBotWebhookChallenge,

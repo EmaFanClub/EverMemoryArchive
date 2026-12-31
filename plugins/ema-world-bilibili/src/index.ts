@@ -9,11 +9,8 @@
 import path from "node:path";
 import { Bind, Module } from "@prismshadow/penguin-core/plugin";
 import type { Plugin } from "@prismshadow/penguin-core/plugin";
-import {
-  type EmaGlobalConfig,
-  type EmaWorld,
-  type SqliteWorldStore,
-} from "@prism-shadow/EverMemoryArchive/world-sdk";
+import type { WorldSettings } from "@prism-shadow/ema-world/settings.js";
+import type { EmaWorld, SqliteWorldStore } from "@prism-shadow/ema-world";
 import { BilibiliWorld } from "./world.js";
 
 import { bilibiliTargets, settings } from "./config.js";
@@ -63,8 +60,8 @@ export class EmaWorldBilibiliPlugin {
   @Bind("ema-world-bilibili.world") world = () => ({ moduleUrl: import.meta.url, settings });
 }
 
-export const createWorld = (deps: {
-  config: EmaGlobalConfig;
+export const createWorld = <C extends WorldSettings>(deps: {
+  config: C;
   store: SqliteWorldStore;
   dbPath: string;
 }): EmaWorld => {

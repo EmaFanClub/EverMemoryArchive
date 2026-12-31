@@ -1,6 +1,7 @@
-import type { ActorAudience, EmaInput } from "@prism-shadow/EverMemoryArchive";
+import type { ActorAudience } from "@prism-shadow/ema-actor";
+import type { EmaInput } from "@prism-shadow/ema-world/interfaces.js";
 import { asRecord } from "../shared.js";
-import type { World, Worlds } from "@prism-shadow/EverMemoryArchive/action";
+import type { World, Worlds } from "@prism-shadow/ema-action";
 import type { ActorActions } from "./actor-actions.js";
 import { shelfActions } from "./reading.js";
 

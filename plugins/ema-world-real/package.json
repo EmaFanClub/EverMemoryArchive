@@ -49,7 +49,7 @@
     }
   },
   "devDependencies": {
-    "@prism-shadow/EverMemoryArchive": "workspace:*",
+    "@prism-shadow/ema-world": "workspace:*",
     "@prismshadow/penguin-core": "^0.2.21",
     "hono": "^4.13.16"
   }

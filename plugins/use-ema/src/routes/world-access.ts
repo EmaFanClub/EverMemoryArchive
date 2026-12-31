@@ -1,5 +1,5 @@
 import type { WorldClient } from "../world-client.js";
-import { readRequestBytesBounded } from "@prism-shadow/EverMemoryArchive";
+import { readRequestBytesBounded } from "@prism-shadow/ema-world/router.js";
 
 // Mounted ONLY on the user-authenticated Studio router. Not registered on
 // EmaRouter, /world/*, actor tools, chat, or the workbench agent bridge.

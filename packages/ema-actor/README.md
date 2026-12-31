@@ -19,7 +19,7 @@
 
 仓库开发使用 Node 24 和锁文件中的依赖。在根目录运行：
 
-    pnpm --filter @prism-shadow/EverMemoryArchive... run build
+    pnpm --filter "@penguinharness/ema-world-room^..." --filter "@penguinharness/ema-world-room-hd0^..." run build
     pnpm test:runtime
     pnpm test:room
     pnpm test:memory

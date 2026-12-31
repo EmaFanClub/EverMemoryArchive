@@ -2,7 +2,8 @@ import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it, onTestFinished, vi } from "vitest";
-import { emptyMetrics, ensureEmaGlobalConfig } from "@prism-shadow/EverMemoryArchive";
+import { emptyMetrics } from "@prism-shadow/ema-penguin/pricing.js";
+import { ensureEmaGlobalConfig } from "@prism-shadow/ema-penguin/project.js";
 import {
   closeAllBudgetLedgers, getOrCreateBudgetLedgerForPersona, leisureMeter, recordSessionBudgetSpend,
 } from "../src/services/budget-ledger.js";

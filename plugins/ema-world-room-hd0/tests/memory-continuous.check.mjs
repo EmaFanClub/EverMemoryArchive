@@ -7,7 +7,7 @@ import {randomUUID} from "node:crypto";
 import {join} from "node:path";
 import {fixtureHome} from "./fixture.mjs";
 import {withRoom} from "./presence-fixture.mjs";
-import { installation, privateGrant, digest, save, actorBinding } from "@prism-shadow/EverMemoryArchive/actor";
+import { installation, privateGrant, digest, save, actorBinding } from "@prism-shadow/ema-actor";
 
 const { actor:ACTOR, persona:PERSONA, state:STATE }=installation();
 const c=await import("../resident/continuity.mjs");

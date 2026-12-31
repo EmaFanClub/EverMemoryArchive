@@ -1,5 +1,5 @@
 import { expect, it, vi } from "vitest";
-import { TurnActions, type Worlds } from "@prism-shadow/EverMemoryArchive/action";
+import { TurnActions, type Worlds } from "@prism-shadow/ema-action";
 import { ActorActions } from "../src/services/actor-actions.js";
 import { actorCall } from "./actor-tools.js";
 

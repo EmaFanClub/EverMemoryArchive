@@ -4,8 +4,8 @@ import { join, resolve } from "node:path";
 import { lstatSync, readFileSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 export { roomEntities, details } from "../src/hd0-vision.ts";
-import { owned, installation, privateGrant, Energy } from "@prism-shadow/EverMemoryArchive/actor";
-import { visualPacket } from "@prism-shadow/EverMemoryArchive/scene";
+import { owned, installation, privateGrant, Energy } from "@prism-shadow/ema-actor";
+import { visualPacket } from "@prism-shadow/ema-world/scene";
 import { roomEntities } from "../src/hd0-vision.ts";
 
 export function bindLens(actor,service,directory) {

@@ -3,14 +3,10 @@
  */
 
 import {
-  MINIMAX_VALID_EMOTIONS,
-  sanitizeTextForMiniMaxTts,
-  type EmaAttachment,
-  type ResponseAction,
-  type EmaTtsEmotion,
-  type EmaTtsSynthesizer,
-  type SqliteWorldStore,
-} from "@prism-shadow/EverMemoryArchive/world-sdk";
+  MINIMAX_VALID_EMOTIONS, sanitizeTextForMiniMaxTts,
+} from "@prism-shadow/ema-cognition/senses/index.js";
+import type { EmaAttachment, ResponseAction, SqliteWorldStore } from "@prism-shadow/ema-world";
+import type { EmaTtsEmotion, EmaTtsSynthesizer } from "@prism-shadow/ema-cognition/senses/types.js";
 import {
   assertValidQQPathSegment,
   validateQQBotAttachmentUpload,

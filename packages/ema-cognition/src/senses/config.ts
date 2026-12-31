@@ -1,5 +1,5 @@
-import { requireNonEmptyString, resolveConfigRelativePath } from "#core/config.js";
-import { validatePublicHttpsFeedUrl } from "#world/public-url.js";
+import { requireNonEmptyString, resolveConfigRelativePath } from "@prism-shadow/ema-core/config.js";
+import { validatePublicHttpsFeedUrl } from "@prism-shadow/ema-world/public-url.js";
 import type { EmaSensesConfig, EmaSttConfig, EmaTtsConfig, EmaTtsTimberWeight } from "./types.js";
 
 export const DEFAULT_MINIMAX_TTS_MODEL = "speech-2.8-hd";

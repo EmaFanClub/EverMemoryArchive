@@ -1,4 +1,4 @@
-import type { ContextHandle } from "#world";
+import type { ContextHandle } from "@prism-shadow/ema-world/interfaces.js";
 import type { ContextStage } from "./inbox-store.js";
 
 export interface ContextTurn {

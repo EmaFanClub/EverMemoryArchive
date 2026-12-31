@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { parseSessionTraceTurns } from "../src/trace-parser.js";
-import { acknowledgedMessageIds } from "#action";
+import { acknowledgedMessageIds } from "@prism-shadow/ema-action";
 
 const channel = "qqbot:group:room";
 const user = (text: string) => ({ type: "text", role: "user", text });

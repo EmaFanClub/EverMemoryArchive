@@ -1,5 +1,5 @@
-import { recallAssociations } from "@prism-shadow/EverMemoryArchive/actor";
-import { describeWorldFacts } from "@prism-shadow/EverMemoryArchive/scene";
+import { recallAssociations } from "@prism-shadow/ema-memory";
+import { describeWorldFacts } from "@prism-shadow/ema-world/scene";
 import { hd0ChangeFacts } from "../src/hd0-actions.ts";
 // The attention policy sees scoped, opaque references only. No words from
 // the reader, memories, observer or wish are used to invent an association.

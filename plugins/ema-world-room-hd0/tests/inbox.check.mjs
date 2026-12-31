@@ -12,7 +12,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { selection, receipts, report } from "../resident/inbox.mjs";
-import { inboxModeFor, inboxReport } from "@prism-shadow/EverMemoryArchive/actor";
+import { inboxModeFor, inboxReport } from "@prism-shadow/ema-cognition/inbox-store.js";
 const now = 1766000000000;
 
 function scratch(t) {

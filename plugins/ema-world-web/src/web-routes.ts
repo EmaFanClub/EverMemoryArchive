@@ -2,17 +2,11 @@
  * @penguinharness/ema-world-web - Action Schema & Router Endpoint Registration
  */
 
+import type { Disposable, EmaCtx, EmaInput, EmaWorldPart } from "@prism-shadow/ema-world/interfaces.js";
 import {
-  createTemporalEnvelope,
-  type Disposable,
-  type EmaActionDoc,
-  type EmaChannelItem,
-  type EmaCtx,
-  type EmaInput,
-  type EmaNode,
+  createTemporalEnvelope, type EmaActionDoc, type EmaChannelItem, type EmaNode,
   type EmaTemporalContext,
-  type EmaWorldPart,
-} from "@prism-shadow/EverMemoryArchive/world-sdk";
+} from "@prism-shadow/ema-world/channel.js";
 import type {
   WebChannel,
   WebClientMetadata,

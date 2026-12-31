@@ -15,12 +15,10 @@ import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
 import { DatabaseSync } from "node:sqlite";
-import {
-  SimpleEmaRouter,
-  SimpleEmaInputBatcher,
-  PenguinChannelWorld,
-  formatAgentRelativeTime,
-} from "../../../../packages/ema/dist/index.js";
+import { SimpleEmaRouter } from "../../../../packages/ema-world/dist/index.js";
+import { SimpleEmaInputBatcher } from "../../../../packages/ema-cognition/dist/input-batcher.js";
+import { PenguinChannelWorld } from "../../../../packages/ema-penguin/dist/index.js";
+import { formatAgentRelativeTime } from "../../../../packages/ema-world/dist/channel.js";
 import {
   BilibiliWorld,
   BilibiliContentFilterError,

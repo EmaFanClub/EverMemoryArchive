@@ -1,5 +1,5 @@
-import { actorDigest, type LiveConversationTurn } from "#actor/cognition/actor-session.js";
-import { memoryScope, turnId } from "#actor/cognition/actor-evidence.js";
+import { actorDigest, type LiveConversationTurn } from "@prism-shadow/ema-actor/cognition/actor-session.js";
+import { memoryScope, turnId } from "@prism-shadow/ema-actor/cognition/actor-evidence.js";
 import type { EpochMemoryIndexItem, SceneMemoryIndexItem } from "./records.js";
 import { readColdArchiveRecords } from "./archive/store.js";
 import { formatMemoryIndexMarkdown, planIndexMigration } from "./memory-index.js";

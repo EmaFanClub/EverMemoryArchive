@@ -7,10 +7,13 @@ import { mkdirSync, mkdtempSync, rmSync, unlinkSync, writeFileSync } from "node:
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { actorDigest, actorFrame, type ActorBinding, ContextPerception, readArchiveCheckpoint, sharedRoute } from "@prism-shadow/EverMemoryArchive";
+import {
+  actorDigest, readArchiveCheckpoint, sharedRoute, startActor, type ActorBinding, type ActorPort,
+} from "@prism-shadow/ema-actor";
+import { actorFrame } from "@prism-shadow/ema-memory";
+import { ContextPerception } from "@prism-shadow/ema-cognition/context-perception.js";
 import { HD0World } from "../../ema-world-room-hd0/runtime/world.mjs";
 import { hd0, openScene, readEpisodes } from "./hd0.js";
-import { startActor, type ActorPort } from "@prism-shadow/EverMemoryArchive/actor";
 
 const now = 1800000000;
 let home: string, binding: ActorBinding;

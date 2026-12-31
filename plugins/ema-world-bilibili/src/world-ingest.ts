@@ -1,4 +1,4 @@
-import type { EmaCtx, EmaInput } from "@prism-shadow/EverMemoryArchive/world-sdk";
+import type { EmaCtx, EmaInput } from "@prism-shadow/ema-world";
 import type { BilibiliLiveRawEvent, BilibiliRawComment, BilibiliRawDm } from "./types.js";
 import type { BilibiliSocialStore } from "./world-social-store.js";
 

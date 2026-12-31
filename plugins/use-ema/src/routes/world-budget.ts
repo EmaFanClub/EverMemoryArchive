@@ -1,17 +1,12 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { parse as parseToml, stringify as stringifyToml } from "smol-toml";
-import {
-  EmaBudgetLedger,
-  loadEmaGlobalConfig,
-  updateEmaWorldConfig,
-  penguinChannels,
-  splitList,
-  worldSection,
-  validateBudgetPolicyConfig,
-  type EmaBudgetPolicyConfig,
-  type EmaGlobalConfig,
-} from "@prism-shadow/EverMemoryArchive";
+import { EmaBudgetLedger } from "@prism-shadow/ema-budget";
+import { loadEmaGlobalConfig, type EmaGlobalConfig } from "@prism-shadow/ema-penguin/project.js";
+import { updateEmaWorldConfig } from "@prism-shadow/ema-penguin/project-write.js";
+import { penguinChannels } from "@prism-shadow/ema-penguin/channel-world.js";
+import { splitList, worldSection } from "@prism-shadow/ema-world/settings.js";
+import { validateBudgetPolicyConfig, type EmaBudgetPolicyConfig } from "@prism-shadow/ema-budget/pricing-policy.js";
 import {
   SAFE_SEGMENT_RE,
   assertSafeId,

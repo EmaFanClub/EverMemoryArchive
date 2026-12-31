@@ -4,7 +4,7 @@
  *
  * Checks:
  *   1. Package Boundary Isolation (G-5):
- *      - The EMA portal and its private packages must never depend on or import plugins.
+ *      - The EMA CLI and private packages must never depend on or import plugins.
  *      - No new platform World directories under `packages/<core>/src/worlds/` beyond grandfathered legacy dirs.
  *   2. Single-File Complexity Ratchet (G-6):
  *      - New/non-grandfathered production code files must stay <= `defaultMaxLines` (1000).
@@ -144,7 +144,7 @@ function isTestFile(rel) {
 const JS_TS_EXTS = new Set([".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs"]);
 
 const FORBIDDEN_CORE_MODULES_IN_WORLD_PLUGINS = [
-  /^index\.(?:d\.ts|ts|js)$/,
+  /^core\/cli\./,
   /^cli(?:\/|\.(?:d\.ts|ts|js)$)/,
   /^training\//,
   /^dreaming\//,
@@ -185,17 +185,8 @@ function resolveStaticStringExpr(expr, constStrings) {
  * Extracts all static, type, and dynamic module references from a TS/JS file
  * using the TypeScript Compiler API AST (never regexes on source syntax).
  */
-export function extractModuleReferencesFromSource(fileName, sourceText, errors) {
+export function extractModuleReferencesFromSource(fileName, sourceText) {
   const sf = ts.createSourceFile(fileName, sourceText, ts.ScriptTarget.Latest, true);
-  if (errors && fileName.startsWith("packages/ema/src/")) {
-    for (const s of sf.statements) {
-      if ((ts.isImportDeclaration(s) && s.importClause) || ts.isExportDeclaration(s) ||
-          ts.isTypeAliasDeclaration(s) || ts.isInterfaceDeclaration(s)) continue;
-      if (ts.isVariableStatement(s) && (s.declarationList.flags & ts.NodeFlags.Const) &&
-          s.declarationList.declarations.every(d => ts.isIdentifier(d.name) && d.initializer && ts.isIdentifier(d.initializer))) continue;
-      errors.push(`[G-5] ${fileName}:${sf.getLineAndCharacterOfPosition(s.getStart(sf)).line + 1} implements behavior in the EMA portal; move it to a private package.`);
-    }
-  }
   const constStrings = new Map();
 
   // First pass: collect top-level & block-local `const name = "literal"` bindings
@@ -370,53 +361,89 @@ export function checkPackageBoundaries(trackedFiles, ratchet, errors, repoRoot =
   const pluginsDir = path.join(repoRoot, "plugins");
   const coreDirs = fs.readdirSync(packagesDir, { withFileTypes: true })
     .filter((item) => item.isDirectory() && fs.existsSync(path.join(packagesDir, item.name, "package.json")));
+  const cli = "@prism-shadow/EverMemoryArchive";
+  const manifests = new Map();
+  const domains = new Map();
+  const plugins = new Set();
+  for (const file of [
+    ...coreDirs.map(({ name }) => `packages/${name}/package.json`),
+    ...trackedFiles.filter((rel) => /^plugins\/[^/]+\/package\.json$/.test(rel)),
+  ]) {
+    const pkg = JSON.parse(fs.readFileSync(path.join(repoRoot, file), "utf8"));
+    manifests.set(file.slice(0, -"/package.json".length), pkg);
+    if (file.startsWith("plugins/")) plugins.add(pkg.name);
+    else if (pkg.private === true) domains.set(pkg.name, pkg);
+    else if (pkg.name !== cli || pkg.main || pkg.types || Object.keys(pkg.exports ?? {}).length) {
+      errors.push(`[G-5] ${file}: only the EMA CLI may ship from packages/, without library exports.`);
+    }
+  }
   // CLI-only extensions need not use the Penguin package scope.
-  const pluginNames = trackedFiles
-    .filter((rel) => /^plugins\/[^/]+\/package\.json$/.test(rel))
-    .map((rel) => JSON.parse(fs.readFileSync(path.join(repoRoot, rel), "utf8")).name);
   const isPluginSpecifier = (spec) =>
     typeof spec === "string" &&
     (spec.startsWith("@penguinharness/") || /(?:^|\/)plugins\//.test(spec) ||
-      pluginNames.some((name) => spec === name || spec.startsWith(name + "/")));
+      plugins.has(spec.split("/").slice(0, 2).join("/")));
 
-  // 1a. No plugin dependencies in the portal or in its implementation packages.
-  for (const { name } of coreDirs) {
-    const manifest = `packages/${name}/package.json`;
-    const pkg = JSON.parse(fs.readFileSync(path.join(repoRoot, manifest), "utf8"));
-    if (isPluginSpecifier(pkg.name)) errors.push(`[G-5] ${pkg.name} belongs in plugins/, not packages/.`);
+  // 1a. Direct imports are development edges. No production dependency on
+  // unpublished packages, no plugin in the CLI/domain graph, no CLI as a library.
+  for (const [dir, pkg] of manifests) {
+    const core = dir.startsWith("packages/");
+    if (core && isPluginSpecifier(pkg.name)) errors.push(`[G-5] ${pkg.name} belongs in plugins/, not packages/.`);
     for (const field of ["dependencies", "devDependencies", "peerDependencies", "optionalDependencies"]) {
-      for (const dep of Object.keys(pkg[field] || {})) {
-        if (isPluginSpecifier(dep)) {
-          errors.push(`[G-5] ${manifest} ${field} must not reference ${dep}`);
+      for (const [dep, version] of Object.entries(pkg[field] ?? {})) {
+        if ((core && isPluginSpecifier(dep)) || dep === cli ||
+            (domains.has(dep) && (field !== "devDependencies" || version !== "workspace:*")) ||
+            (dir === "packages/ema-core" && (domains.has(dep) || dep.startsWith("@prismshadow/")))) {
+          errors.push(`[G-5] ${dir}/package.json ${field} must not reference ${dep}`);
         }
       }
     }
   }
 
-  // 1b. Core sources: zero static/type plugin imports; dynamic loading allowlisted.
+  // 1b. Check actual specifiers against each package's declared exports.
   for (const rel of trackedFiles) {
-    if (
-      !/^packages\/[^/]+\/(?:src|bin)\//.test(rel) ||
-      !JS_TS_EXTS.has(path.extname(rel).toLowerCase())
-    ) {
-      continue;
+    const core = /^packages\/[^/]+\/(?:src|bin)\//.test(rel);
+    if ((!core && !rel.startsWith("plugins/")) || isTestFile(rel) ||
+        !JS_TS_EXTS.has(path.extname(rel).toLowerCase())) continue;
+    const dir = rel.split("/").slice(0, 2).join("/");
+    const pkg = manifests.get(dir);
+    const worldSource = /^plugins\/ema-world-[^/]+\/src\//.test(rel);
+    const loader = rel === "packages/ema/src/cli/plugins.ts";
+    if (dir === "packages/ema" && !rel.startsWith("packages/ema/src/cli/")) {
+      errors.push(`[G-5] ${rel}: packages/ema is CLI-only.`);
     }
-    const text = fs.readFileSync(path.join(repoRoot, rel), "utf8");
-    const refs = extractModuleReferencesFromSource(rel, text, errors);
-    for (const ref of refs) {
-      if (ref.kind !== "dynamic" && isPluginSpecifier(ref.specifier)) {
-        errors.push(
-          `[G-5] ${rel} statically imports plugin module "${ref.specifier}" (core -> plugin dependency forbidden)`,
-        );
-      } else if (ref.kind === "dynamic" && rel !== "packages/ema-cli/src/plugins.ts") {
-        if (ref.specifier === null) {
-          errors.push(
-            `[G-5] ${rel} uses non-literal dynamic import/require (${ref.expressionText}) outside ema-cli/src/plugins.ts`,
-          );
-        } else if (isPluginSpecifier(ref.specifier)) {
-          errors.push(
-            `[G-5] ${rel} dynamically loads plugin module "${ref.specifier}" outside ema-cli/src/plugins.ts`,
-          );
+    const absFile = path.join(repoRoot, rel);
+    for (const { kind, specifier: spec, expressionText } of extractModuleReferencesFromSource(rel, fs.readFileSync(absFile, "utf8"))) {
+      if (spec === null) {
+        if ((core && !loader) || worldSource) {
+          errors.push(`[G-5] ${rel} uses non-literal dynamic import/require (${expressionText}).`);
+        }
+        continue;
+      }
+      if (isPluginSpecifier(spec)) {
+        if (core && !(loader && kind === "dynamic")) {
+          errors.push(`[G-5] ${rel} imports plugin "${spec}" (${kind}); only the CLI plugin loader may dynamically load plugins.`);
+        }
+        continue;
+      }
+      if (spec.startsWith(".")) {
+        const target = path.resolve(path.dirname(absFile), spec);
+        if (target.startsWith(packagesDir + path.sep) && !target.startsWith(path.join(repoRoot, dir) + path.sep)) {
+          const dest = path.relative(repoRoot, target).replace(/\\/g, "/");
+          errors.push(`[G-5] ${rel} escapes into ${dest} via relative path "${spec}"; use package exports.`);
+        }
+        continue;
+      }
+      const name = spec.split("/").slice(0, 2).join("/");
+      if (name === cli || spec.startsWith("#") || /(?:^|\/)packages\/ema(?:-|\/)/.test(spec)) {
+        errors.push(`[G-5] ${rel} bypasses package exports via "${spec}".`);
+      } else if (name.startsWith("@prism-shadow/ema-")) {
+        const subpath = "." + spec.slice(name.length);
+        if (pkg?.devDependencies?.[name] !== "workspace:*" || !Object.hasOwn(domains.get(name)?.exports ?? {}, subpath)) {
+          errors.push(`[G-5] ${rel} uses undeclared or unexported "${spec}".`);
+        }
+        const module = spec.slice("@prism-shadow/ema-".length) + (subpath === "." ? "/index.js" : "");
+        if (worldSource && FORBIDDEN_CORE_MODULES_IN_WORLD_PLUGINS.some((re) => re.test(module))) {
+          errors.push(`[G-5] ${rel} imports non-World module "${spec}".`);
         }
       }
     }
@@ -437,60 +464,18 @@ export function checkPackageBoundaries(trackedFiles, ratchet, errors, repoRoot =
     }
   }
 
-  // 1d. Plugins consume public EMA entries, never implementation package paths.
-  const worldEntries = new Set(["world-sdk", "action", "action-motion", "actor", "scene", "expression"]
-    .map((entry) => "@prism-shadow/EverMemoryArchive/" + entry));
-  for (const rel of trackedFiles) {
-    if (
-      !rel.startsWith("plugins/") || isTestFile(rel) ||
-      !JS_TS_EXTS.has(path.extname(rel).toLowerCase())
-    ) {
-      continue;
-    }
-    const worldSource = /^plugins\/ema-world-[^/]+\/src\//.test(rel);
-    const absFile = path.join(repoRoot, rel);
-    const text = fs.readFileSync(absFile, "utf8");
-    const refs = extractModuleReferencesFromSource(rel, text);
-    for (const ref of refs) {
-      if (worldSource && ref.kind === "dynamic" && ref.specifier === null) {
-        errors.push(
-          `[G-5] ${rel} uses non-literal dynamic import/require (${ref.expressionText}); world plugins must use static or literal module specifiers.`,
-        );
-        continue;
-      }
-      if (typeof ref.specifier !== "string") continue;
-      if (
-        worldSource && (ref.specifier === "@prism-shadow/EverMemoryArchive" ||
-          ref.specifier.startsWith("@prism-shadow/EverMemoryArchive/")) &&
-        !worldEntries.has(ref.specifier)
-      ) {
-        errors.push(
-          `[G-5] ${rel} imports non-SDK core entrypoint "${ref.specifier}" (${ref.kind}); ` +
-            `use a public EMA World, Action, Motion, Scene or Actor entry.`,
-        );
-      } else if (ref.specifier.startsWith(".")) {
-        const resolvedTarget = path.resolve(path.dirname(absFile), ref.specifier);
-        if (resolvedTarget.startsWith(packagesDir + path.sep)) {
-          const dest = path.relative(repoRoot, resolvedTarget).replace(/\\/g, "/");
-          errors.push(`[G-5] ${rel} escapes into ${dest} via relative path "${ref.specifier}"; use public EMA exports.`);
-        }
-      } else if (/(?:^|\/)packages\/ema(?:-|\/)|^@prism-shadow\/ema-/.test(ref.specifier)) {
-        errors.push(`[G-5] ${rel} bypasses package exports via "${ref.specifier}"; use public EMA exports.`);
+  // 1d. Missing declarations otherwise disappear silently from the transitive graph.
+  for (const [dir, pkg] of manifests) {
+    if (!domains.has(pkg.name)) continue;
+    for (const target of Object.values(pkg.exports ?? {})) {
+      const types = typeof target === "string" ? target.replace(/\.([cm]?)js$/, ".d.$1ts") : target.types;
+      if (!types || !fs.existsSync(path.join(repoRoot, dir, types))) {
+        errors.push(`[G-5] Missing ${path.posix.join(dir, types ?? "declarations")} — build the packages before checking the module graph.`);
       }
     }
   }
 
-  // 1e. Compiler transitive module graph check (ts.createProgram) — catches indirect/transitive leaks
-  const emaPkgDir = path.join(packagesDir, "ema");
-  const emaDistPrefix = `${path.join(emaPkgDir, "dist")}${path.sep}`;
-  const emaSrcPrefix = `${path.join(emaPkgDir, "src")}${path.sep}`;
-  const worldSdkDts = path.join(emaPkgDir, "dist", "world-sdk.d.ts");
-  if (!fs.existsSync(worldSdkDts)) {
-    errors.push(
-      `[G-5] Missing packages/ema/dist/world-sdk.d.ts — run "pnpm build" before "pnpm check:governance" so transitive module graph checks run against built types.`,
-    );
-  }
-
+  // 1e. Compiler transitive module graph check — catches indirect leaks.
   for (const { name } of coreDirs) {
     const coreFiles = loadTsProgramSourceFiles(path.join(packagesDir, name));
     for (const absFile of coreFiles) {
@@ -508,15 +493,11 @@ export function checkPackageBoundaries(trackedFiles, ratchet, errors, repoRoot =
       const worldPkgDir = path.join(pluginsDir, entry.name);
       const sourceFiles = loadTsProgramSourceFiles(worldPkgDir);
       for (const absFile of sourceFiles) {
-        let innerRel = null;
-        if (absFile.startsWith(emaDistPrefix)) {
-          innerRel = absFile.slice(emaDistPrefix.length).replace(/\\/g, "/");
-        } else if (absFile.startsWith(emaSrcPrefix)) {
-          innerRel = absFile.slice(emaSrcPrefix.length).replace(/\\/g, "/");
-        }
+        const file = path.relative(packagesDir, absFile).replace(/\\/g, "/");
+        const innerRel = file.replace(/^ema(?:-([^/]+))?\/(?:src|dist)\//, (_, domain) => domain ? domain + "/" : "");
         if (innerRel && FORBIDDEN_CORE_MODULES_IN_WORLD_PLUGINS.some((re) => re.test(innerRel))) {
           errors.push(
-            `[G-5] plugins/${entry.name} TypeScript module graph transitively pulls non-SDK core module "packages/ema/${innerRel}".`,
+            `[G-5] plugins/${entry.name} TypeScript module graph transitively pulls non-World module "packages/${file}".`,
           );
         }
       }

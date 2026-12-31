@@ -55,7 +55,11 @@
     }
   },
   "devDependencies": {
-    "@prism-shadow/EverMemoryArchive": "workspace:*",
+    "@prism-shadow/ema-actor": "workspace:*",
+    "@prism-shadow/ema-cognition": "workspace:*",
+    "@prism-shadow/ema-memory": "workspace:*",
+    "@prism-shadow/ema-penguin": "workspace:*",
+    "@prism-shadow/ema-world": "workspace:*",
     "@prismshadow/penguin-core": "^0.2.21",
     "@types/three": "0.180.0",
     "entities": "6.0.1",

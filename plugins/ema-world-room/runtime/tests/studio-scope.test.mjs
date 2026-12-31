@@ -5,10 +5,10 @@ import {spawn} from "node:child_process";
 import {mkdirSync,mkdtempSync,readdirSync,rmSync,writeFileSync} from "node:fs";
 import {join} from "node:path";
 import {tmpdir} from "node:os";
-import {ActorStore,ACTOR_STORE_FILE} from "@prism-shadow/EverMemoryArchive/actor";
+import {ActorStore,ACTOR_STORE_FILE} from "@prism-shadow/ema-actor/actor-store.js";
 import {residentIdentity} from "../server/identity.mjs";
 import {studioBridge,dispatchStudio,historyPage} from "../server/studio.mjs";
-import {turnPerception} from "@prism-shadow/EverMemoryArchive/scene";
+import {turnPerception} from "@prism-shadow/ema-world/scene";
 const hash=x=>createHash("sha256").update(x).digest("hex");
 const scan=messages=>visit=>{messages.forEach(visit);return {personaId:"x"};};
 const message=()=>({client:randomUUID(),id:randomUUID(),words:"test",confirm:true,revision:11,lens:true,

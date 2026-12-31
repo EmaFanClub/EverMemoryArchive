@@ -3,11 +3,9 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it, onTestFinished, vi } from "vitest";
-import {
-  EmaMediaScratchpad,
-  ensureEmaGlobalConfig,
-  updateEmaWorldConfig,
-} from "@prism-shadow/EverMemoryArchive";
+import { EmaMediaScratchpad } from "@prism-shadow/ema-cognition/media-scratchpad.js";
+import { ensureEmaGlobalConfig } from "@prism-shadow/ema-penguin/project.js";
+import { updateEmaWorldConfig } from "@prism-shadow/ema-penguin/project-write.js";
 import { createCompanionRuntime } from "../src/services/companion-runtime.js";
 import { enqueueCompanionTurn } from "../src/services/chat-session.js";
 import { createPersona } from "../src/services/persona-store.js";

@@ -1,7 +1,7 @@
 /** Shared prompts for incoming messages and the end of an explicit defer. */
 
 import { escapeXml, formatBatchToXml } from "./input-xml.js";
-import type { EmaInput } from "#world";
+import type { EmaInput } from "@prism-shadow/ema-world/interfaces.js";
 
 export function formatWorldLocalTimeContext(nowMs: number = Date.now()): string {
   const d = new Date(nowMs);

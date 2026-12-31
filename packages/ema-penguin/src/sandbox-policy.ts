@@ -1,4 +1,4 @@
-import { requireNonEmptyString, requireStringArray } from "#core/config.js";
+import { requireNonEmptyString, requireStringArray } from "@prism-shadow/ema-core/config.js";
 
 export interface EmaGlobalSandboxConfig {
   owner: string;

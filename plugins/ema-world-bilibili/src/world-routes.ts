@@ -1,20 +1,9 @@
-import type {
-  EmaActionDoc,
-  EmaActor,
-  EmaInput,
-  EmaRouteContext,
-  EmaWorldPart,
-  Id,
-} from "@prism-shadow/EverMemoryArchive/world-sdk";
 import {
-  createTemporalEnvelope,
-  type BilibiliChannel,
-  type BilibiliDispatchRecord,
-  type BilibiliRateLimitConfig,
-  type EmaChannelItem,
-  type EmaNode,
+  createTemporalEnvelope, type EmaActionDoc, type EmaChannelItem, type EmaNode,
   type EmaTemporalEnvelope,
-} from "./types.js";
+} from "@prism-shadow/ema-world/channel.js";
+import type { EmaActor, EmaInput, EmaRouteContext, EmaWorldPart, Id } from "@prism-shadow/ema-world";
+import type { BilibiliChannel, BilibiliDispatchRecord, BilibiliRateLimitConfig } from "./types.js";
 import type { BilibiliBrowseFeedOptions, BilibiliBrowseFeedResult } from "./login.js";
 import type { BilibiliInteraction } from "./world-outbound.js";
 import type { BilibiliAuthMediaController, BilibiliAuthStatus, BilibiliMediaSource } from "./world-auth-media.js";

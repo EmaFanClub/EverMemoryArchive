@@ -1,11 +1,11 @@
-import { describeWorldFacts, type WorldObjectRef } from "@prism-shadow/EverMemoryArchive/scene";
+import { describeWorldFacts, type WorldObjectRef } from "@prism-shadow/ema-world/scene";
 import {
   readHD0View as roomView, bindHD0Motion, readHD0Motion, hd0SceneFacts,
   hd0Labels, hd0Fixture, hd0SkillObject, isHD0Destination, hd0CanOfferSight,
   type HD0View as RoomView, type HD0Motion as RoomMotion,
 } from "./hd0-actions.js";
 import { privateLens } from "./private-lens.js";
-import type { Residence, WorldObservation } from "@prism-shadow/EverMemoryArchive/actor";
+import type { Residence, WorldObservation } from "@prism-shadow/ema-actor";
 export { roomView, type RoomView, type RoomMotion };
 
 // Name the actor's movement, not the visitor's controls.

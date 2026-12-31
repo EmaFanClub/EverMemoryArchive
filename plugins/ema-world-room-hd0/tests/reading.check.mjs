@@ -3,7 +3,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { digest, read, save } from "@prism-shadow/EverMemoryArchive/actor";
+import { digest, read, save } from "@prism-shadow/ema-actor";
 import { BASE, CLASSIC, LIST, Room, Book, fixtureBook, loadLibrary, classic, item, node,
   recent, contents, chapter, habitat } from "../runtime/reading.mjs";
 import { worldCheckpoint } from "../runtime/checkpoint.mjs";

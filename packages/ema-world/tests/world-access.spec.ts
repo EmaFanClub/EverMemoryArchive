@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { mkdtempSync, rmSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
+import { SqliteWorldStore } from "../src/worlds/sqlite-store.js";
 import { WorldAccess, type AccessOperation, type WorldAccessPort } from "../src/world-access.js";
 import { AccessStore } from "../src/access-store.js";
 import { createWorldHub } from "../src/world-hub.js";
@@ -262,4 +263,24 @@ describe("Shared World permissions", () => {
     store.set(revoked, track.id);
     expect(() => store.set(track, revoked.id)).toThrow("stale decision");
   });
+});
+
+it("supports refunding passive reply window and daily quota on pre-send failure", () => {
+  const store = new SqliteWorldStore(":memory:", "qqbot");
+  try {
+    const now = Date.now();
+    store.recordReplyWindow("qqbot:c2c:u1", "msg-1", 60_000, now, { maxReplies: 1 });
+    const claimed = store.consumeReplyWindow("qqbot:c2c:u1", now, "msg-1");
+    expect(claimed?.msgSeq).toBe(1);
+    expect(store.consumeReplyWindow("qqbot:c2c:u1", now, "msg-1")).toBeNull();
+    store.refundReplyWindow("qqbot:c2c:u1", "msg-1", 1);
+    expect(store.consumeReplyWindow("qqbot:c2c:u1", now, "msg-1")?.msgSeq).toBe(1);
+
+    expect(store.reserveDailyQuota("qqbot:app1", "2026-12-10", 1)).toBe(true);
+    expect(store.reserveDailyQuota("qqbot:app1", "2026-12-10", 1)).toBe(false);
+    store.refundDailyQuota("qqbot:app1", "2026-12-10");
+    expect(store.reserveDailyQuota("qqbot:app1", "2026-12-10", 1)).toBe(true);
+  } finally {
+    store.close();
+  }
 });

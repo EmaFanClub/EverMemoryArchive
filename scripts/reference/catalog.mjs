@@ -14,10 +14,10 @@ const actor = "packages/ema-actor/src/",
   host = "plugins/use-ema/src/";
 const packages = {
   ema: [
-    "门户",
-    "声明公共入口，构建时把内部包的产物合入同一发布包。",
-    "插件从门户导入。按下表的源码列找入口；例如 [World SDK](../../packages/ema/src/world-sdk.ts) 汇合接口，[World](#packages/ema-world) 实现路由，[Penguin](#packages/ema-penguin) 按配置装配。命令行由 [ema-cli](#packages/ema-cli) 实现。",
-    "boot",
+    "终端",
+    "只提供 ema 命令，按需加载内建处理器和可用的插件命令。",
+    "[构建](../../packages/ema/build.mjs)收集插件的终端声明，不加载插件。这里没有库导出；工作区代码直接引用各能力包。[penguin ema setup](#packages/use-ema) 是宿主命令。",
+    "cli",
   ],
   "ema-actor": [
     "内部能力",
@@ -28,19 +28,19 @@ const packages = {
   "ema-memory": [
     "内部能力",
     "从角色已提交的记录中选取经历、查找原话，维护场景归档与索引。",
-    "读取[角色](#packages/ema-actor)提供的记录，不拥有前台会话。由[门户的 /actor 入口](../../packages/ema/src/actor.ts)汇合既有接口；宿主选择记忆实现，模型调用与训练不在此包。",
+    "读取[角色](#packages/ema-actor)提供的记录，不拥有前台会话。宿主选择记忆实现，模型调用与训练不在此包。",
     "memory:替换角色记忆",
   ],
   "ema-world": [
     "内部能力",
     "提供世界与频道契约、路由、访问权限、现场交互和公共书架。",
-    "WorldHub 负责适配器的生命周期。[Penguin 接入](#packages/ema-penguin)装配其内置频道。适配器从门户的 `./world-sdk` 取用接口，浏览器从 `./scene` 取用场景能力。",
+    "WorldHub 负责适配器的生命周期，[Penguin 接入](#packages/ema-penguin)装配内置频道。适配器直接使用[世界契约](../../packages/ema-world/src/interfaces.ts)，浏览器使用[场景入口](../../packages/ema-world/src/scene.ts)。",
     "world",
   ],
   "ema-core": [
     "内部能力",
     "提供配置来源、路径与字符串校验，以及终端扩展的类型约定。",
-    "这个私有包不读写文件，也不加载插件。[Penguin 接入](#packages/ema-penguin)读取项目配置，各模块解释自己的字段；[终端](#packages/ema-cli)按需加载命令。",
+    "这个私有包不读写文件，也不加载插件。[Penguin 接入](#packages/ema-penguin)读取项目配置，各模块解释自己的字段；[终端](#packages/ema)按需加载命令。",
     "storage:根目录与归属",
   ],
   "ema-budget": [
@@ -64,7 +64,7 @@ const packages = {
   "ema-training": [
     "内部能力",
     "处理训练剧本，执行训练、复盘和评估。",
-    "从门户的 `./training` 入口使用。[训练任务](../../packages/ema-training/src/unified-cli.ts)与角色上线后的自动整理分开。",
+    "[训练任务](../../packages/ema-training/src/unified-cli.ts)与角色上线后的[自动整理](#packages/ema-persona)分开。",
     "cli",
   ],
   "ema-cognition": [
@@ -76,19 +76,13 @@ const packages = {
   "ema-action": [
     "内部能力",
     "把角色选择的 post 和 act 对应到本轮目标和世界，核对发言回执。",
-    "门户的 `./action` 提供[回合动作](#interfaces/TurnActions)，不授予权限。[备忘](../../packages/ema-action/src/notebook.ts)、[表情收藏](../../packages/ema-action/src/sticker-store.ts)和[公开图录](../../packages/ema-action/src/public-reactions.ts)是独立按需工具，不是角色的新命令。",
+    "[回合动作](#interfaces/TurnActions)只使用宿主交给它的目标，不授予权限。[备忘](../../packages/ema-action/src/notebook.ts)、[表情收藏](../../packages/ema-action/src/sticker-store.ts)和[公开图录](../../packages/ema-action/src/public-reactions.ts)是独立按需工具，不是角色的新命令。",
     "actor:任务与回复",
-  ],
-  "ema-cli": [
-    "内部能力",
-    "分派终端命令，按需加载内建处理器和可用的插件命令。",
-    "发布包的 `ema` 从[这里启动](../../packages/ema-cli/src/bin.ts)。[构建](../../packages/ema-cli/build.mjs)只收集插件声明，不装载插件；`penguin ema setup` 另由 [use-ema](#packages/use-ema) 提供。",
-    "cli",
   ],
   "ema-action-motion": [
     "内部能力",
     "计算 3D 姿态、接触动作和表情时机。",
-    "门户的 `./action-motion` 和原 `./expression` 指向[同一实现](../../packages/ema-action-motion/src/index.ts)。渲染端控制画面，不能据此判定角色已发言或世界已完成动作。",
+    "[动作与表情](../../packages/ema-action-motion/src/index.ts)供渲染端控制画面，不能据此判定角色已发言或世界已完成动作。",
     "perception",
   ],
   "use-ema": [
@@ -237,7 +231,7 @@ const contracts = [
   }],
   [host + "world-ipc.ts", "boot", {
     InstalledWorld: "World 启动后报告能否查询设置、变更绑定、补全附件、提供动作或接受观察端的 WebSocket 升级请求。不表示平台在线，也不授予角色操作权。",
-    WorldCalls: "宿主调用同一个 World 子进程，装配世界、转交请求并操作现场。[内部请求](../../plugins/use-ema/src/world-main.ts#L136)由宿主标明来源，不按 URL 推断权限。来信世界的 [act](world.md#世界与适配器) 走进程间调用，不是公开 HTTP 路由。",
+    WorldCalls: "宿主调用同一个 World 子进程，装配世界、转交请求并操作现场。[内部请求](../../plugins/use-ema/src/world-main.ts#L141)由宿主标明来源，不按 URL 推断权限。来信世界的 [act](world.md#世界与适配器) 走进程间调用，不是公开 HTTP 路由。",
     HostCalls: "World 子进程回调宿主，报告现场变化、递交来信或核对回复条件。",
   }],
   [actor + "cognition/attention.ts", "attention", {
@@ -377,21 +371,18 @@ const slotInfo = {
   "PluginLibraryModule.workbenches": "插件登记工作台名称和入口目录，Penguin 据此打开对应界面。",
   "HttpModule.routes": "插件声明请求路径的公共前缀和认证要求。Penguin 按前缀把请求交给绑定的处理器。",
   "PluginCliCommandsProvider.commands":
-    "插件向 Penguin 注册管理员命令 penguin ema setup。独立的 ema 命令由 [ema-cli](#packages/ema-cli) 分派。",
+    "插件向 Penguin 注册管理员命令 penguin ema setup。独立的 [ema 命令](#packages/ema)由终端分派。",
 };
 
-function connect({ root, ast }, entries, aliases, types) {
+function connect({ root, ast }, entries, types) {
   // Resolve the package entries, not every export in a source file. Restrict
   // TypeScript to this workspace's source: no installed packages or dist.
   const options = {
-    noLib: true, types: [], moduleResolution: ts.ModuleResolutionKind.Bundler,
-    paths: {
-      ...Object.fromEntries(entries.map(({ name, file }) => [name, [path.resolve(root, file)]])),
-      ...aliases,
-    },
+    noLib: true, allowJs: true, types: [], moduleResolution: ts.ModuleResolutionKind.Bundler,
+    paths: Object.fromEntries(entries.map(({ name, file }) => [name, [path.resolve(root, file)]])),
   };
   const relative = (file) => path.relative(root, path.resolve(root, file)).split(path.sep).join("/");
-  const local = (file) => /^(?:(?:packages|plugins)\/[\w-]+\/src|plugins\/ema-world-room-hd0\/resident)\/.+\.m?ts$/.test(relative(file));
+  const local = (file) => /^(?:(?:packages|plugins)\/[\w-]+\/src|plugins\/ema-world-room-hd0\/resident)\/.+\.(?:m?ts|mjs)$/.test(relative(file));
   const files = new Set([...entries, ...types].map((item) => item.file));
   const checker = ts.createProgram([...files], options, {
     ...ts.createCompilerHost(options),
@@ -406,7 +397,6 @@ function connect({ root, ast }, entries, aliases, types) {
     return known.get(sym?.declarations?.[0]);
   };
   for (const entry of entries) {
-    if (entry.private) continue;
     const module = checker.getSymbolAtLocation(ast(entry.file));
     for (const s of checker.getExportsOfModule(module)) {
       const t = contract(s);
@@ -446,13 +436,10 @@ export function catalog(ctx) {
   const dirs = Object.keys(packages);
   if (inventory.size !== dirs.length || dirs.some((dir) => !inventory.has(dir)))
     throw Error("Update reference package boundaries: " + [...inventory.values()].join(", "));
-  // The portal embeds each private build at dist/<slug>/. Keep its own
-  // forwarding files (e.g. dist/actor.js) distinct from dist/actor/index.js.
+  // Each package owns its exported paths. Copied .mjs files retain their suffix.
   function sourceOf(dir, entry) {
     const local = entry.replace(/^\.\/dist\//, "").replace(/\.js$/, ".ts");
-    const [slug, ...rest] = local.split("/");
-    const owner = dir === "ema" && rest.length && inventory.get("ema-" + slug);
-    return owner ? owner + "src/" + rest.join("/") : inventory.get(dir) + "src/" + local;
+    return inventory.get(dir) + "src/" + local;
   }
   const all = dirs.map((dir) => {
     const base = inventory.get(dir),
@@ -533,11 +520,7 @@ export function catalog(ctx) {
       };
     }),
   );
-  const portal = all.find((p) => p.dir === "ema");
-  const aliases = Object.fromEntries(Object.entries(portal.meta.imports).map(
-    ([key, entry]) => [key, [path.resolve(root, sourceOf("ema", entry))]],
-  ));
-  connect(ctx, all.flatMap((p) => p.entries), aliases, types);
+  connect(ctx, all.flatMap((p) => p.entries), types);
   for (const name of pluginIfaces.keys()) {
     if (!types.some((t) => t.name === name)) throw Error("Document new plugin interface: " + name);
   }
@@ -575,7 +558,7 @@ export function catalog(ctx) {
     "包",
     page(
       "工作区包",
-      "`packages/` 放公共门户与内部能力包，`plugins/` 放 Penguin 插件和可选的终端命令。打开目录名可查导出入口、插件模块和依赖。",
+      "[ema](#packages/ema) 只提供终端命令。其余 `packages/` 是私有能力包，工作区按各包声明的路径直接导入。`plugins/` 放 Penguin 插件和可选的终端扩展。",
       "## 包与职责",
       table(["目录", "类别", "职责"], all.map(summary)),
       "## 如何读依赖",
@@ -603,8 +586,8 @@ export function catalog(ctx) {
         [manifest, owned.length && fileLink("ifaces.json", p.base + "ifaces.json")]
           .filter(Boolean)
           .join(" · "),
-        table(
-          ["导出路径", "对应源码", "构建产物"],
+        p.entries.length && table(
+          [meta.private ? "仓内导出路径" : "导出路径", "对应源码", "构建产物"],
           p.entries.map(({ key, src, entry, file }) => [code(key), fileLink(src, file), code(entry)]),
         ),
         dir === "ema" && "终端命令：" + fileLink("ema", sourceOf(dir, meta.bin.ema)) + " → " + code(meta.bin.ema) + " · " + link("命令表", "cli"),
@@ -691,7 +674,7 @@ export function catalog(ctx) {
       ["接口或类型", "用途", "声明包", "导出路径"],
       items.map(({ name, purpose, dir, entries }) => [
         iface(name), purpose, pkg(dir),
-        entries.length ? list(entries.map((e) => code(e.dir === dir ? e.key : e.name))) : "未导出",
+        entries.length ? list(entries.map((e) => (e.private ? "仓内 " : "") + code(e.dir === dir ? e.key : e.name))) : "未导出",
       ]),
     );
   add(
@@ -700,7 +683,7 @@ export function catalog(ctx) {
     "接口",
     page(
       "接口与数据契约",
-      "打开名称可查声明和实现。导出路径中的 `.` 表示包根，`./` 开头的是子路径。内部能力包不单独发布；这里只列公共包和插件入口。",
+      "打开名称可查声明和实现。导出路径中的 `.` 表示包根，`./` 开头的是子路径。标有「仓内」的入口属于私有包，不是可单独安装的 SDK。",
       "## 插件声明",
       "Penguin 按 `ifaces.json` 把提供者的实现交给声明依赖的插件模块。可从包里导入类型，不等于已取得相应服务。",
       inventoryRows(types.filter((t) => pluginIfaces.has(t.name))),
@@ -726,8 +709,8 @@ export function catalog(ctx) {
         t.purpose,
         list([pkg(t.dir), fileLink(code(t.name), t.file), link("相关运行路径", t.guide)]),
         t.entries.length
-          ? "可从这里导入：" + list(t.entries.map((e) => fileLink(e.name, e.file)))
-          : "公共包和插件入口没有导出这个名称。",
+          ? "导入路径：" + list(t.entries.map((e) => (e.private ? "仓内 " : "") + fileLink(e.name, e.file)))
+          : "工作区包没有导出这个名称。",
         t.operations.length && "相关实现：" + list(t.operations.map((name) => fileLink(code(name), t.implementation))),
         wiring && "## 依赖注入",
         wiring &&

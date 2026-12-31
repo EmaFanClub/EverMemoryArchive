@@ -1,5 +1,4 @@
 import { Bind, Module, type Plugin } from "@prismshadow/penguin-core/plugin";
-import type { Residence } from "@prism-shadow/EverMemoryArchive/actor";
 import { residence as resident } from "../resident/managed.mjs";
 import { HD0World } from "../runtime/world.mjs";
 import { chat } from "./room-turn.js";
@@ -8,7 +7,7 @@ export const PACKAGE_NAME = "@penguinharness/ema-world-room-hd0";
 export const WORLD_ID = "hd0";
 
 // Only the host starts a resident. Binding this plugin does not open an archive.
-export const residence: Readonly<Residence> = Object.freeze({ ...resident, chat });
+export const residence = Object.freeze({ ...resident, chat });
 
 @Module({
   contributes: {

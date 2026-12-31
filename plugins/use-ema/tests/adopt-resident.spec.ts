@@ -4,12 +4,12 @@ import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { stringify } from "smol-toml";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { ActorStore, readArchiveCheckpoint } from "@prism-shadow/EverMemoryArchive/actor";
+import { ActorStore, readArchiveCheckpoint } from "@prism-shadow/ema-actor";
 import { routePin } from "../../ema-world-qqbot/src/pin.mjs";
 
 vi.mock("node:os", async original => ({ ...await original<typeof import("node:os")>(), homedir: vi.fn() }));
-vi.mock("@prism-shadow/EverMemoryArchive/actor", async original => {
-  const io = await original<typeof import("@prism-shadow/EverMemoryArchive/actor")>();
+vi.mock("@prism-shadow/ema-actor", async original => {
+  const io = await original<typeof import("@prism-shadow/ema-actor")>();
   if (process.getuid) return io;
   // Windows lacks a POSIX owner/mode. Keep the real type, link and size checks.
   return { ...io, owned(path: string, dir = false, max: number | null = 32768) {
@@ -48,7 +48,7 @@ afterEach(() => {
 
 async function fixture(contact = true) {
   const { adopt } = await import("../scripts/adopt-resident.mjs");
-  const { digest } = await import("@prism-shadow/EverMemoryArchive/actor");
+  const { digest } = await import("@prism-shadow/ema-actor");
   const { Scene } = await import("../../ema-world-room-hd0/runtime/scene.mjs");
   const { fixtureBook } = await import("../../ema-world-room-hd0/runtime/reading-library.mjs");
   const project = join(root, ".penguin/data/projects/default_project");

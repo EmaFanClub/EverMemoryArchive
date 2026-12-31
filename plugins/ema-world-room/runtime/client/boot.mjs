@@ -48,7 +48,7 @@ async function json(url, options, id, onMotion) {
   if (!r.ok) throw Error(result.error || "本地房间没有响应");
   return result;
 }
-import {deliveryOutbox,deliverTurn} from "@prism-shadow/EverMemoryArchive/scene";
+import {deliveryOutbox,deliverTurn} from "@prism-shadow/ema-world/scene";
 import { bindEyeAssets, captureEyes, lensBlock } from "./eyes.mjs";
 import { residentView as renderResidentEvidence, provideLens, studioTurn, interruptStudioView } from "./resident-view.mjs";
 const api = (name, data, signal, onMotion) =>

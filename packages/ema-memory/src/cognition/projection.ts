@@ -1,8 +1,8 @@
-import { actorDigest, type ActorAudience, type ActorSession } from "#actor/cognition/actor-session.js";
-import { ACTOR_EVENTS, actorCurrent, type ActorBinding, type ActorEvent } from "#actor/cognition/actor-turn.js";
+import { actorDigest, type ActorAudience, type ActorSession } from "@prism-shadow/ema-actor/cognition/actor-session.js";
+import { ACTOR_EVENTS, actorCurrent, type ActorBinding, type ActorEvent } from "@prism-shadow/ema-actor/cognition/actor-turn.js";
 import { actorEvidence, clip, dialogueRow, dialogueWindow, evidence, row, sizeOf, DEFAULT_ACTOR_CONTEXT_BYTES,
-  type ActorEvidence, type DialogueItem, type CurrentActivity, type Episode } from "#actor/cognition/actor-evidence.js";
-import { sharedRecall, type SharedRecall } from "#actor/cognition/shared-moments.js";
+  type ActorEvidence, type DialogueItem, type CurrentActivity, type Episode } from "@prism-shadow/ema-actor/cognition/actor-evidence.js";
+import { sharedRecall, type SharedRecall } from "@prism-shadow/ema-actor/cognition/shared-moments.js";
 import { sceneWindow, type ActorScene } from "./recall.js";
 import type { prepareEpisodes } from "./continuous-memory.js";
 import { fitRecollection, MAX_RECALLED, type MicroDream } from "./memory-association.js";

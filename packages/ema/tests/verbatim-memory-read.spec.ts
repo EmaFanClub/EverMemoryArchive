@@ -1,16 +1,15 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { runEmaCli } from "#cli";
+import { runEmaCli } from "../src/cli/index.js";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   appendColdArchiveRecord,
-  loadOrCreateCognitiveState,
   readColdArchiveSceneVerbatim,
-  renderCompanionAgentsMd,
   resolveEpochChildScenes,
-  saveCognitiveState,
-} from "../src/index.js";
+} from "@prism-shadow/ema-memory/archive/store.js";
+import { loadOrCreateCognitiveState, saveCognitiveState } from "@prism-shadow/ema-persona/state.js";
+import { renderCompanionAgentsMd } from "@prism-shadow/ema-persona/sync.js";
 
 const tempDirs: string[] = [];
 function makeTmpDir(): string {

@@ -9,7 +9,7 @@
  * 4. Explicit or end-of-batch session flush (`session_flush`)
  */
 
-import type { LiveConversationTurn } from "#actor/cognition/actor-session.js";
+import type { LiveConversationTurn } from "@prism-shadow/ema-actor/cognition/actor-session.js";
 import type { MemoryItem } from "./records.js";
 
 /**

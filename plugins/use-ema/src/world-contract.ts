@@ -7,16 +7,17 @@
  */
 
 import { Interface, type Opaque, type Slot } from "@prismshadow/penguin-core/plugin";
-import type { ContactTarget, Residence } from "@prism-shadow/EverMemoryArchive/actor";
-import type {
-  AccessOperation,
-  EmaAttachment,
-  EmaGlobalConfig,
-  EmaRouter,
-  EmaTtsSynthesizer,
-  EmaWorld,
-  SqliteWorldStore,
-} from "@prism-shadow/EverMemoryArchive";
+import type { ContactTarget, ActorBinding, Residence as ActorResidence } from "@prism-shadow/ema-actor";
+import type { ActorFrame } from "@prism-shadow/ema-memory";
+import type { AccessOperation } from "@prism-shadow/ema-world";
+import type { EmaAttachment, EmaRouter, EmaWorld } from "@prism-shadow/ema-world/interfaces.js";
+import type { EmaGlobalConfig } from "@prism-shadow/ema-penguin/project.js";
+import type { EmaTtsSynthesizer } from "@prism-shadow/ema-cognition/senses/index.js";
+import type { SqliteWorldStore } from "@prism-shadow/ema-world/worlds/sqlite-store.js";
+
+export type Residence = ActorResidence & {
+  readEpisodes?(home: string, binding: ActorBinding, nowMs: number): ActorFrame["recorded"];
+};
 
 /** Declarative configuration field rendered dynamically by Studio Step 4 or inspected by CLI. */
 export interface EmaWorldConfigField {
@@ -184,6 +185,6 @@ export type WorldContact = {
   ): { audience(): ContactTarget | undefined; accepts(text: unknown): boolean } | null;
   recipient(config: EmaGlobalConfig, channel: string): string | undefined;
   route(world: string, channel: string, persona: string, config?: EmaGlobalConfig):
-    (import("@prism-shadow/EverMemoryArchive").SharedRoute & { device?: { account: string; pin: string } }) | undefined;
+    (import("@prism-shadow/ema-actor").SharedRoute & { device?: { account: string; pin: string } }) | undefined;
   passive?(router: Router, channel: string, actor: string, account?: string): Promise<"unknown" | "open" | "closed">;
 };

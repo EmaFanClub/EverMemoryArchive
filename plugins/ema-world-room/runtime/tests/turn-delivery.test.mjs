@@ -1,7 +1,7 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
 import {randomUUID} from "node:crypto";
-import {deliverTurn,deliveryOutbox} from "@prism-shadow/EverMemoryArchive/scene";
+import {deliverTurn,deliveryOutbox} from "@prism-shadow/ema-world/scene";
 import {studioBridge} from "../server/studio.mjs";
 import {conversation} from "../client/duplex.mjs";
 const turn=()=>({words:"一行",id:randomUUID(),at:Date.now()});

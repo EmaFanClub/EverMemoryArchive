@@ -1,4 +1,4 @@
-import { startContact } from "@prism-shadow/EverMemoryArchive/action-motion";
+import { startContact } from "@prism-shadow/ema-action-motion/contact.js";
 import { contactCommand, observedLeaf } from "./book-contact.mjs";
 import { visiting, handleVisit } from "./visit-actions.mjs";
 import {observeHouse,stageHouse,walkToWork} from "./dwelling-pose.mjs";

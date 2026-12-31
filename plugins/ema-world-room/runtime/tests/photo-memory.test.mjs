@@ -1,6 +1,6 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
-import {acceptPhotograph,isLocalPhotograph} from "@prism-shadow/EverMemoryArchive/scene";
+import {acceptPhotograph,isLocalPhotograph} from "@prism-shadow/ema-world/scene";
 
 const jpeg="data:image/jpeg;base64,/9j/"+"A".repeat(1024);
 const id="a".repeat(24),proof="b".repeat(64),grant="local-generation";

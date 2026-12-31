@@ -1,7 +1,7 @@
-import type { SceneMemoryIndexItem } from "#memory/records.js";
-import type { DreamSampleSelector } from "#memory/memory-index.js";
-import type { ForgettingCheck, ForgettingGrade } from "#memory/forgetting.js";
-import type { LlmCallMetrics, LlmCallOptions } from "#penguin/sse-stream.js";
+import type { SceneMemoryIndexItem } from "@prism-shadow/ema-memory/records.js";
+import type { DreamSampleSelector } from "@prism-shadow/ema-memory/memory-index.js";
+import type { ForgettingCheck, ForgettingGrade } from "@prism-shadow/ema-memory/forgetting.js";
+import type { LlmCallMetrics, LlmCallOptions } from "@prism-shadow/ema-penguin/sse-stream.js";
 
 export interface ForgettingEvalResult extends ForgettingGrade {
   metrics: LlmCallMetrics;
@@ -13,7 +13,7 @@ export interface DreamForgettingTeacher {
 }
 
 export interface EmaMicroDreamConfig {
-  dialogue?: import("#cognition/world-turn.js").DialogueMode;
+  dialogue?: import("@prism-shadow/ema-cognition/world-turn.js").DialogueMode;
   memoryRoute?: { world?: string; channelId: string; scope: string };
   targetCharacter: string;
   protagonistCharacter?: string;

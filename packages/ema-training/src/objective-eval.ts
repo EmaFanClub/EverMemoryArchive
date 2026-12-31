@@ -9,7 +9,7 @@
  * - Window-level corpus Distinct-2 & length distribution telemetry
  */
 
-import type { ObjectiveTurnMetrics } from "#memory/records.js";
+import type { ObjectiveTurnMetrics } from "@prism-shadow/ema-memory/records.js";
 export type { ObjectiveTurnMetrics };
 
 export interface ObjectiveTurnEval {

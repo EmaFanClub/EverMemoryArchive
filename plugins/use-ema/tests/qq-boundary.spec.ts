@@ -4,8 +4,9 @@ import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {DatabaseSync} from "node:sqlite";
 import {it,expect,vi} from "vitest";
-import {EmaMediaScratchpad,ensureEmaGlobalConfig,loadEmaGlobalConfig,
-  updateEmaActivitiesPersonaSection,updateEmaWorldConfig} from "@prism-shadow/EverMemoryArchive";
+import { EmaMediaScratchpad } from "@prism-shadow/ema-cognition/media-scratchpad.js";
+import { ensureEmaGlobalConfig, loadEmaGlobalConfig } from "@prism-shadow/ema-penguin/project.js";
+import { updateEmaActivitiesPersonaSection, updateEmaWorldConfig } from "@prism-shadow/ema-penguin/project-write.js";
 import {registerHubCognitiveRoutes} from "../src/routes/hub-cognitive-routes.js";
 import type {SenseRuntime} from "../src/services/sense-runtime.js";
 import {createUseEmaRoutes} from "../src/routes.js";

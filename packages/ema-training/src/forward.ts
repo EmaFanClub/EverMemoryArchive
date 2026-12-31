@@ -6,15 +6,15 @@
  * and counterfactual dreaming replay.
  */
 
-import type { EpochMemoryIndexItem, SceneMemoryIndexItem, MemoryItem } from "#memory/records.js";
-import { type LlmCallMetrics, type LlmCallOptions, extractJsonFromLlm } from "#penguin/sse-stream.js";
-import type { SceneWindow, TurnBundle } from "#persona/state.js";
-import { formatMemoryIndexMarkdown } from "#memory/memory-index.js";
-import { matchedTurn } from "#memory/episodes.js";
-import type { PenguinServerLLMClient } from "#penguin/llm-client.js";
+import type { EpochMemoryIndexItem, SceneMemoryIndexItem, MemoryItem } from "@prism-shadow/ema-memory/records.js";
+import { type LlmCallMetrics, type LlmCallOptions, extractJsonFromLlm } from "@prism-shadow/ema-penguin/sse-stream.js";
+import type { SceneWindow, TurnBundle } from "@prism-shadow/ema-persona/state.js";
+import { formatMemoryIndexMarkdown } from "@prism-shadow/ema-memory/memory-index.js";
+import { matchedTurn } from "@prism-shadow/ema-memory/episodes.js";
+import type { PenguinServerLLMClient } from "@prism-shadow/ema-penguin/llm-client.js";
 import { parseStudentTurnOutput } from "./student.js";
-import { syncCompanionAgentState } from "#persona/sync.js";
-import type { CompanionPersonality } from "#persona";
+import { syncCompanionAgentState } from "@prism-shadow/ema-persona/sync.js";
+import type { CompanionPersonality } from "@prism-shadow/ema-persona/personality.js";
 import { evaluateSceneObjectiveMetrics, type ObjectiveEvalConfig } from "./objective-eval.js";
 
 export interface ScoredMemoryItem extends MemoryItem {

@@ -2,18 +2,15 @@ import type { WorldClient } from "../world-client.js";
 import path from "node:path";
 import { contextSink, createInbox, responseAccess } from "./inbox-receipts.js";
 import {
-  EmaActivityStore,
-  deliveryRoute,
-  evaluateProactiveOutbound,
-  EmaChannelDeferManager,
-  EmaMediaScratchpad,
-  ContextPerception,
-  SimpleEmaInputBatcher,
-  loadEmaGlobalConfig,
-  type EmaGlobalConfig,
-  type EmaInput,
-  type EmaMicroDreamCoordinator,
-} from "@prism-shadow/EverMemoryArchive";
+  EmaActivityStore, deliveryRoute, evaluateProactiveOutbound,
+} from "@prism-shadow/ema-actor/activities/store.js";
+import { EmaChannelDeferManager } from "@prism-shadow/ema-cognition/channel-defer.js";
+import { EmaMediaScratchpad } from "@prism-shadow/ema-cognition/media-scratchpad.js";
+import { ContextPerception } from "@prism-shadow/ema-cognition/context-perception.js";
+import { SimpleEmaInputBatcher } from "@prism-shadow/ema-cognition/input-batcher.js";
+import { loadEmaGlobalConfig, type EmaGlobalConfig } from "@prism-shadow/ema-penguin/project.js";
+import type { EmaInput } from "@prism-shadow/ema-world/interfaces.js";
+import type { EmaMicroDreamCoordinator } from "@prism-shadow/ema-persona/dreaming/micro-dream.js";
 import { activitySettings } from "./companion-lifecycle.js";
 import { archiveFor, unmountedMemory } from "./session-memory.js";
 import { listPersonaIds, personaExists } from "./persona-store.js";

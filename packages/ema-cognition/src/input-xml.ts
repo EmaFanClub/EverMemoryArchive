@@ -1,7 +1,7 @@
 import { XMLBuilder, XMLValidator } from "fast-xml-parser";
 import { worldSpeaker } from "./speaker.js";
 import type { ContextTurn } from "./context-perception.js";
-import type { EmaInput, EmaAttachment } from "#world";
+import type { EmaInput, EmaAttachment } from "@prism-shadow/ema-world/interfaces.js";
 
 const xmlBuilder = new XMLBuilder({
   ignoreAttributes: false,

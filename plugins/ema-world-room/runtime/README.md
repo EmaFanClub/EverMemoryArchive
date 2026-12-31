@@ -14,7 +14,7 @@ in `plugins/ema-world-room/runtime`.
 
 ```sh
 pnpm install --frozen-lockfile
-pnpm --filter @prism-shadow/EverMemoryArchive... run build
+pnpm --filter "@penguinharness/ema-world-room^..." run build
 pnpm typecheck:room
 pnpm test:room
 pnpm lab:room --check

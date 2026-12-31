@@ -10,7 +10,7 @@
 
 import path from "node:path";
 import { readRegularFileBounded } from "../safe-file-read.js";
-import { postHttpsPublicPinned, type PublicDnsLookupFn } from "#world/net-guard.js";
+import { postHttpsPublicPinned, type PublicDnsLookupFn } from "@prism-shadow/ema-world/net-guard.js";
 import { DEFAULT_STT_MODEL, validateSttEndpointUrl } from "./config.js";
 import {
   DEFAULT_SILK_SAMPLE_RATE,

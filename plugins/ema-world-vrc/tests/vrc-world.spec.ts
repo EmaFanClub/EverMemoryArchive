@@ -1,5 +1,6 @@
 import { describe, it, expect, vi } from "vitest";
-import { SimpleEmaRouter, type EmaCtx, type EmaActor } from "@prism-shadow/EverMemoryArchive/world-sdk";
+import type { EmaActor, EmaCtx } from "@prism-shadow/ema-world/interfaces.js";
+import { SimpleEmaRouter } from "@prism-shadow/ema-world/router.js";
 import { EmaWorldVrcPlugin, createWorld } from "../src/index.js";
 import { VrcWorld, vrcWorldId } from "../src/vrc.js";
 
