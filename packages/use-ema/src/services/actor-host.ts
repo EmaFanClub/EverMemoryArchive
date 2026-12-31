@@ -5,7 +5,7 @@ import { isDeepStrictEqual } from "node:util";
 import { parse } from "smol-toml";
 import { actorBinding, actorDigest, idleDeadline, loadEmaGlobalConfig, readArchiveCheckpoint,
   DEFAULT_PENGUIN_PROJECT_ID as project, type ActorBinding, type EmaGlobalConfig } from "@prism-shadow/EverMemoryArchive";
-import { readEpisodes, startActor, type ActorPort, type WorldObservation } from "../../../ema-world-hd0/resident/managed.mjs";
+import { readEpisodes, startActor, type ActorPort, type WorldObservation } from "../../../ema-world-room-hd0/resident/managed.mjs";
 import { leisureMeter } from "./budget-ledger.js";
 import { defaultMemory, type Memory } from "./session-memory.js";
 import { ActorActions } from "./actor-actions.js";

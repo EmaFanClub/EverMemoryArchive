@@ -1,9 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {usage,withRoom} from "../../../ema-world-hd0/tests/presence-fixture.mjs";
+import {usage,withRoom} from "../../../ema-world-room-hd0/tests/presence-fixture.mjs";
 import {readTrajectory} from "../server/trajectory.mjs";
 import {explain} from "../client/trajectory.mjs";
-const {readEpisodes}=await import("../../../ema-world-hd0/resident/continuity.mjs");
+const {readEpisodes}=await import("../../../ema-world-room-hd0/resident/continuity.mjs");
 test("room evidence: not a shared activity until the broker confirms the pair actually joined",()=>withRoom(({l})=>{
  const receipts=[["completed","invite"],["rejected","read_with"],["completed","read_with"],
    ["completed","listen_with"],["unconfirmed","game_with"]];

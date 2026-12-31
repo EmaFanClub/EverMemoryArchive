@@ -1,7 +1,7 @@
 import { fork } from "node:child_process";
 import { once } from "node:events";
 import { createServer } from "node:net";
-import type { ActorPort } from "../../ema-world-hd0/resident/managed.mjs";
+import type { ActorPort } from "../../ema-world-room-hd0/resident/managed.mjs";
 import type { WorldProcess } from "./world-client.js";
 import type { RoomLaunch } from "./world-contract.js";
 import type { RoomMotion } from "./services/room-turn.js";

@@ -1,5 +1,5 @@
 /// <reference lib="dom.asynciterable" />
-import { frames } from '../../../ema-world-hd0/src/room-wire.ts'
+import { frames } from '../../../ema-world-room-hd0/src/room-wire.ts'
 
 const limit = 64 * 1024
 

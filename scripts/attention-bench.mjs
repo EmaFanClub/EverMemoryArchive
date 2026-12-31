@@ -7,10 +7,10 @@
 // CPU-only fixture timings as an LLM latency, a token count or a bill.
 import assert from "node:assert/strict";
 import { cpus } from "node:os";
-import "../packages/ema-world-hd0/tests/resolve.mjs";
-const { pageFor, visitorView } = await import("../packages/ema-world-hd0/tests/presence-page.mjs");
-const { Scene } = await import("../packages/ema-world-hd0/runtime/scene.mjs");
-const { ActorRuntime } = await import("../packages/ema-world-hd0/resident/service.mjs");
+import "../packages/ema-world-room-hd0/tests/resolve.mjs";
+const { pageFor, visitorView } = await import("../packages/ema-world-room-hd0/tests/presence-page.mjs");
+const { Scene } = await import("../packages/ema-world-room-hd0/runtime/scene.mjs");
+const { ActorRuntime } = await import("../packages/ema-world-room-hd0/resident/service.mjs");
 const { DEFAULT_ACTOR_CONTEXT_BYTES } = await import("../packages/ema/src/cognition/actor-memory.ts");
 const { actorHistory, actorProjection } = await import("../packages/ema/src/cognition/actor-turn.ts");
 const { prepareMicroDream, recollect } = await import("../packages/ema/src/cognition/memory-association.ts");

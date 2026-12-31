@@ -1,4 +1,4 @@
-import type { HD0Scene } from "../../../ema-world-hd0/src/hd0-actions.ts";
+import type { HD0Scene } from "../../../ema-world-room-hd0/src/hd0-actions.ts";
 
 type Place = { seat: HD0Scene["seat"]; slot?: number };
 type Visitor = Place & { book?: number; record?: number; side?: number };

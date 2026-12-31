@@ -1,6 +1,6 @@
 # HD0 · 无界面住处
 
-`ema-world-hd0` 是房间的常驻端，沿用世界标识 `hd0`，随宿主和 World 装配，不是独立插件，也不另起进程。来访端 [ema-world-room](../ema-world-room/src/index.ts) 可以单独展示示例，配对后显示住处实况。
+`ema-world-room-hd0` 是房间的常驻端，沿用世界标识 `hd0`，随宿主和 World 装配，不是独立插件，也不另起进程。来访插件 [ema-world-room](../ema-world-room/README.md#live-rooms-on-penguin-desktop) 可以单独展示示例场景，配对后显示这间房的实况。
 
 | 目录 | 入口与职责 |
 | --- | --- |

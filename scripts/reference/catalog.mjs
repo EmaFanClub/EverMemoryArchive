@@ -5,7 +5,7 @@ import ts from "typescript";
 import { endpoints } from "./endpoints.mjs";
 
 const core = "packages/ema/src/",
-  resident = "packages/ema-world-hd0/resident/",
+  resident = "packages/ema-world-room-hd0/resident/",
   host = "packages/use-ema/src/";
 const packages = {
   "use-ema": [
@@ -218,7 +218,7 @@ function table(names, rows) {
 const page = (title, ...content) => ["# " + title, ...content].filter(Boolean).join("\n\n");
 const pkg = (dir) => link(dir, "packages/" + dir);
 // HD0 is internal source, not a package or a plugin manifest.
-const directory = (dir) => dir === "ema-world-hd0" ? link(dir, "world:hd0-与-room") : pkg(dir);
+const directory = (dir) => dir === "ema-world-room-hd0" ? link(dir, "world:hd0-与-room") : pkg(dir);
 const mod = (name) => link(name, "modules/" + name);
 const iface = (name) => link(name, "interfaces/" + name);
 const slot = (name) => link(name, "slots/" + name);
@@ -254,7 +254,7 @@ function connect({ root, ast }, entries, types) {
     paths: Object.fromEntries(entries.map(({ name, file }) => [name, [path.resolve(root, file)]])),
   };
   const relative = (file) => path.relative(root, path.resolve(root, file)).split(path.sep).join("/");
-  const local = (file) => /^packages\/(?:[\w-]+\/(?:src|runtime)|ema-world-hd0\/resident)\/.+\.m?ts$/.test(relative(file));
+  const local = (file) => /^packages\/(?:[\w-]+\/(?:src|runtime)|ema-world-room-hd0\/resident)\/.+\.m?ts$/.test(relative(file));
   const files = new Set([...entries, ...types].map((item) => item.file));
   const checker = ts.createProgram([...files], options, {
     ...ts.createCompilerHost(options),
@@ -420,7 +420,7 @@ export function catalog(ctx) {
       "包是工作区中有独立 `package.json` 的代码或素材目录。按职责找到包后，打开目录名可查导出入口、插件模块和依赖。",
       "## 包与职责",
       table(["目录", "类别", "职责"], all.map(summary)),
-      directory("ema-world-hd0") + " 是随产品组装的内部源码，没有独立的包清单，不计入包依赖图。",
+      directory("ema-world-room-hd0") + " 是来访插件 " + pkg("ema-world-room") + " 对接的房间常驻端，随产品组装，不单列为包。",
       "## 如何读依赖",
       "依赖来自包清单，包含开发依赖。宿主还通过贡献槽接收插件扩展。例如，QQ 插件依赖核心包 ema，同时向 use-ema 登记适配器。use-ema 无须把 QQ 插件列为依赖。" +
         " " + link("贡献槽", "slots"),

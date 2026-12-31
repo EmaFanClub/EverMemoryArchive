@@ -1,7 +1,7 @@
 import { residentNode } from "./identity.mjs";
 import {houseIds,sharedIds} from "../scene/household-state.mjs";
-import {readRoomFrame} from "../../../ema-world-hd0/src/hd0-view.ts";
-import { frames, projectionBytes } from "../../../ema-world-hd0/src/room-wire.ts";
+import {readRoomFrame} from "../../../ema-world-room-hd0/src/hd0-view.ts";
+import { frames, projectionBytes } from "../../../ema-world-room-hd0/src/room-wire.ts";
 import { spawn } from "node:child_process";
 
 // The SSH alias is supplied only when starting this dedicated process. No HTTP

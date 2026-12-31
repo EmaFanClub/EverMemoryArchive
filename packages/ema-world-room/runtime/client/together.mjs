@@ -1,6 +1,6 @@
 import { residentLabel } from "../scene/label.mjs";
-import { hd0Labels } from "../../../ema-world-hd0/src/hd0-actions.ts";
-import { bookConflict } from "../../../ema-world-hd0/src/hd0-view.ts";
+import { hd0Labels } from "../../../ema-world-room-hd0/src/hd0-actions.ts";
+import { bookConflict } from "../../../ema-world-room-hd0/src/hd0-view.ts";
 import {residentDevice} from "../scene/household-state.mjs";
 import {createFrameRuntime} from "./frame-runtime.mjs";
 import {contactView} from './page.ts';

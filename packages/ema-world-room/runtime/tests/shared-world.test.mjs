@@ -1,12 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {usage,withRoom} from "../../../ema-world-hd0/tests/presence-fixture.mjs";
+import {usage,withRoom} from "../../../ema-world-room-hd0/tests/presence-fixture.mjs";
 import * as ai from "../scene/entry.mjs";
 import {pairedActor} from "./paired-fixture.mjs";
 import {household} from "../scene/household-state.mjs";
 import {dispatchOrbit,expandRain} from "../scene/rain-orbit.mjs";
 import {rainOptions} from "../scene/rain-policy.ts";
-import {hd0Shared,hd0SkillObject} from "../../../ema-world-hd0/src/hd0-actions.ts";
+import {hd0Shared,hd0SkillObject} from "../../../ema-world-room-hd0/src/hd0-actions.ts";
 import {speechFlow,phraseTimes} from "../client/beats.mjs";
 import {speaker} from "../client/duplex.mjs";
 import {windowOutlook} from "../scene/outlook.mjs";

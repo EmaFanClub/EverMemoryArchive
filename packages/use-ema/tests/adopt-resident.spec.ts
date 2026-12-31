@@ -19,7 +19,7 @@ vi.mock("../../ema/runtime/io.mjs", async original => {
   } };
 });
 const shelf = vi.hoisted(() => vi.fn());
-vi.mock("../../ema-world-hd0/runtime/reading-habitat.mjs", async original => ({
+vi.mock("../../ema-world-room-hd0/runtime/reading-habitat.mjs", async original => ({
   ...await original<object>(), installedLibrary: shelf,
 }));
 
@@ -50,8 +50,8 @@ afterEach(() => {
 async function fixture(contact = true) {
   const { adopt } = await import("../scripts/adopt-resident.mjs");
   const { digest } = await import("../../ema/runtime/io.mjs");
-  const { Scene } = await import("../../ema-world-hd0/runtime/scene.mjs");
-  const { fixtureBook } = await import("../../ema-world-hd0/runtime/reading-library.mjs");
+  const { Scene } = await import("../../ema-world-room-hd0/runtime/scene.mjs");
+  const { fixtureBook } = await import("../../ema-world-room-hd0/runtime/reading-library.mjs");
   const project = join(root, ".penguin/data/projects/default_project");
   const app = join(project, "agents/system_agent/app/data/ema"), role = join(app, "personas", id);
   const agent = join(project, "agents", agentId, "agent_state");

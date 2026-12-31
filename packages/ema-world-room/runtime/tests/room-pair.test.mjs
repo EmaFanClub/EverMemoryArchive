@@ -5,7 +5,7 @@ import * as ai from "../scene/entry.mjs";
 import { V, arm, rot } from "../rig/math.mjs";
 import { sharedBook } from "../rig/shared-book.mjs";
 import { roomGesture } from "../rig/room-gesture.mjs";
-import { withRoom } from "../../../ema-world-hd0/tests/presence-fixture.mjs";
+import { withRoom } from "../../../ema-world-room-hd0/tests/presence-fixture.mjs";
 import { pairedActor } from "./paired-fixture.mjs";
 import { tick as advance, roomFrame, send, paint } from "./room-fixture.mjs";
 import { studioBridge } from "../server/studio.mjs";

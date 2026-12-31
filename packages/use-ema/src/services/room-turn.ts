@@ -3,7 +3,7 @@ import {
   readHD0View as roomView, bindHD0Motion, readHD0Motion, hd0SceneFacts,
   hd0Labels, hd0Fixture, hd0SkillObject, isHD0Destination,
   type HD0View as RoomView, type HD0Motion as RoomMotion,
-} from "../../../ema-world-hd0/src/hd0-actions.js";
+} from "../../../ema-world-room-hd0/src/hd0-actions.js";
 import type { World } from "./actor-actions.js";
 export { roomView, type RoomView, type RoomMotion };
 

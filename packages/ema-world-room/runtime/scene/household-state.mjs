@@ -1,10 +1,10 @@
 import { residentLabel } from "../scene/label.mjs";
-import {hd0House,hd0Shared,hd0Labels} from "../../../ema-world-hd0/src/hd0-actions.ts";
-import {readHousehold} from "../../../ema-world-hd0/src/hd0-view.ts";
+import {hd0House,hd0Shared,hd0Labels} from "../../../ema-world-room-hd0/src/hd0-actions.ts";
+import {readHousehold} from "../../../ema-world-room-hd0/src/hd0-view.ts";
 export const houseIds=hd0House.map(d=>d.id);
 export const sharedIds=hd0Shared.map(d=>d.id);
 export const household=x=>readHousehold(x,houseIds,sharedIds);
-export {pulseObjects,pulsePhases,readPulse} from "../../../ema-world-hd0/src/hd0-view.ts";
+export {pulseObjects,pulsePhases,readPulse} from "../../../ema-world-room-hd0/src/hd0-view.ts";
 
 export function residentDevice(s){
   const h=s?.house,d=h?.dwelling?.device;

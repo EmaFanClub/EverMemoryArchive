@@ -3,7 +3,7 @@ import { createRoomPatcher } from "./room-patch.mjs";
 import { qqScreen } from "./qq-screen.mjs";
 import { residentLabel, setResidentLabel } from "../scene/label.mjs";
 import { createFrameRuntime } from "./frame-runtime.mjs";
-import {hd0Labels} from "../../../ema-world-hd0/src/hd0-actions.ts";
+import {hd0Labels} from "../../../ema-world-room-hd0/src/hd0-actions.ts";
 import { chatState, visitStrip } from "./visit.mjs";
 import { audioFor, conversation, speaker } from "./duplex.mjs";
 import { readStudioReply } from "../contracts/studio-reply.mjs";

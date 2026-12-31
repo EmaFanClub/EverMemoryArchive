@@ -28,17 +28,17 @@
 
 ## 升级配对房间
 
-**远端住所从 `book-v1` 升到 [`room-v2`](../../packages/ema-world-hd0/src/room-wire.ts#L6)，两端的配对程序要用同一发布提交构建。** 本版 8 个插件都不包含这两端独立安装的程序。先核对[配对目标](boot.md#打开与关闭房间)，结束旧来访，更新两端后再从 Studio 进入。
+**远端住所从 `book-v1` 升到 [`room-v2`](../../packages/ema-world-room-hd0/src/room-wire.ts#L6)，两端的配对程序要用同一发布提交构建。** 本版 8 个插件都不包含这两端独立安装的程序。先核对[配对目标](boot.md#打开与关闭房间)，结束旧来访，更新两端后再从 Studio 进入。
 
 - **已有配对的来访设备。** 对已固定入口的 `penguin-v1` 配对，按[配对说明](../../packages/ema-world-room/README.md)用 `build-host.mjs` 在原来访目录下构建完整的新程序。新入口是 `room-code/<构建标识>/packages/ema-world-room/runtime/start.mjs`，[只有既有配对可用旧目录](../../packages/ema-world-room/src/launcher.ts#L29)。用 `pair.mjs --update-launcher` [核对原配对并替换入口路径和摘要](../../packages/ema-world-room/tools/pair.mjs#L98)，不要手改路径。沿用原项目、伙伴、主机、授权、房间和外观，包括已配置的来访者 Snow。
-- **远端原机。** 更新 `use-ema`，把 [owner.mjs](../../packages/ema-world-hd0/resident/owner.mjs) [连同依赖构建](../../packages/use-ema/tests/resident-room.spec.ts#L95)到原 `current/life/` 目录。实况和互动[统一使用新版入口](../../packages/ema-world-room/runtime/server/resident.mjs#L13)，不再调用旧 `feed.mjs`。要查看[轨迹、回顾或收件箱](../../packages/ema-world-room/runtime/server/trajectory.mjs#L238)，还需分别构建同版的 [trajectory.mjs](../../packages/ema-world-hd0/resident/trajectory.mjs) 和 [inbox.mjs](../../packages/ema/runtime/actor/inbox.mjs)，否则可能读到旧记录。[已登记的伙伴](migration.md#从独立运行时迁移)保留原实例和存档，不重新登记。
+- **远端原机。** 更新 `use-ema`，把 [owner.mjs](../../packages/ema-world-room-hd0/resident/owner.mjs) [连同依赖构建](../../packages/use-ema/tests/resident-room.spec.ts#L95)到原 `current/life/` 目录。实况和互动[统一使用新版入口](../../packages/ema-world-room/runtime/server/resident.mjs#L13)，不再调用旧 `feed.mjs`。要查看[轨迹、回顾或收件箱](../../packages/ema-world-room/runtime/server/trajectory.mjs#L238)，还需分别构建同版的 [trajectory.mjs](../../packages/ema-world-room-hd0/resident/trajectory.mjs) 和 [inbox.mjs](../../packages/ema/runtime/actor/inbox.mjs)，否则可能读到旧记录。[已登记的伙伴](migration.md#从独立运行时迁移)保留原实例和存档，不重新登记。
 - **本机角色。** 配套更新本机 Room、来访程序和 `use-ema`，保留 `--host @actor`。实况和互动走[宿主 IPC](../../packages/use-ema/src/world-client.ts#L147)，不走远端协议。
 
 **工作台和来访程序分别更新。** 旧来访程序（如 `9bba0582`）启用 `notice-visit` 后，连续看实况约六秒就可能通知伙伴你来了。只想旁观时，先核对配对指向的来访程序，再按本版的[来访规则](perception.md#只看与来访)打开。
 
 **让她看见和允许动手，分开授权。** 在配对工坊里，`notice-visit` 开启[来访](perception.md#只看与来访)，加上 `world-attention` 就能让访客选择分享近旁活动。使用灯和茶具另开 `world-actions`，移书只看可用的书架。`share-life` 允许隔得较远时也分享同室活动，`share-sky` 允许近旁分享天气。两者都需要 `world-attention`；天气另需 `real-world`。
 
-**能看实况不代表能互动。** 原机的 `--watch` 和 `--watch --monitor` 只订阅实况。呼唤、移书和使用茶具走[单独的互动连接](../../packages/ema-world-hd0/resident/owner.mjs#L73) `--encounter`，收到 [`room-v2` 确认](../../packages/ema-world-room/runtime/server/contact.mjs#L50)后才能传递现场事件。版本不符就中止。
+**能看实况不代表能互动。** 原机的 `--watch` 和 `--watch --monitor` 只订阅实况。呼唤、移书和使用茶具走[单独的互动连接](../../packages/ema-world-room-hd0/resident/owner.mjs#L73) `--encounter`，收到 [`room-v2` 确认](../../packages/ema-world-room/runtime/server/contact.mjs#L50)后才能传递现场事件。版本不符就中止。
 
 在仓库根目录运行 `node node_modules/vitest/vitest.mjs run --no-cache packages/use-ema/tests/resident-room.spec.ts`，可在[临时目录](../../packages/use-ema/tests/resident-room.spec.ts#L82)核对入口与本地宿主的通信。这不会更新远端入口，也不能证明实际部署的版本已经匹配。
 
@@ -46,8 +46,8 @@
 
 Penguin 宿主内的 [`ActorHost`](../../packages/use-ema/src/services/actor-host.ts) 接管角色启停，不再加载 Life。[查看自主活动](../../packages/use-ema/src/services/companion-settings.ts#L111)或用 `penguin ema setup actor <id>` 查询，都不会接管旧档。已发布但从未托管的伙伴，只有在[没有旧运行档和旧授权](../../packages/use-ema/src/services/actor-host.ts#L171)时，管理员才能在[工坊](boot.md#工坊里的对话)点「启动」首次开通。
 
-- **本地存档。** 新实例使用 `actors/`。已绑定的旧实例可能[沿用原目录](storage.md#旧档和开发输出)，因为授权绑定了绝对路径。[`ActorRuntime.restore`](../../packages/ema-world-hd0/resident/service.mjs) 可从旧检查点接续未过期的牵挂。中断的设备操作按[提交阶段](storage.md#世界与适配器)恢复，不补发旧草稿。
-- **自主活动。** 宿主只让[已登记且启用的角色](../../packages/use-ema/src/services/actor-host.ts#L252)恢复运行。旧档中因单次费用高于预估而留下的 `prevent` 不代表用户暂停。[恢复时沿用角色自己的观察时间和账本](../../packages/ema-world-hd0/tests/lifecycle.check.mjs#L56)，余额不足仍要等到续额；不重放上一次请求。
+- **本地存档。** 新实例使用 `actors/`。已绑定的旧实例可能[沿用原目录](storage.md#旧档和开发输出)，因为授权绑定了绝对路径。[`ActorRuntime.restore`](../../packages/ema-world-room-hd0/resident/service.mjs) 可从旧检查点接续未过期的牵挂。中断的设备操作按[提交阶段](storage.md#世界与适配器)恢复，不补发旧草稿。
+- **自主活动。** 宿主只让[已登记且启用的角色](../../packages/use-ema/src/services/actor-host.ts#L252)恢复运行。旧档中因单次费用高于预估而留下的 `prevent` 不代表用户暂停。[恢复时沿用角色自己的观察时间和账本](../../packages/ema-world-room-hd0/tests/lifecycle.check.mjs#L56)，余额不足仍要等到续额；不重放上一次请求。
 
 **已在 Penguin 登记的伙伴不要再次登记。** 更新原机程序前停止旧写入者，保留[原角色目录、实例、`owner.json` 和授权](../../packages/use-ema/src/services/actor-host.ts#L102)，连同书库和整个 `state/` 原地接续。已暂停的伙伴仍暂停。
 
@@ -57,10 +57,10 @@ Penguin 宿主内的 [`ActorHost`](../../packages/use-ema/src/services/actor-hos
 
 只有旧主机上已经存在角色、会话、书架和授权，且未在 Penguin 登记时，才使用[原地登记工具](../../packages/use-ema/scripts/adopt-resident.mjs)。它不创建角色，也不搬迁存档。Linux 上由同一个系统用户运行，宿主和 World 须保留原来的主目录。
 
-1. 在源码根目录用 Node 24 运行 `node --import ./packages/ema-world-hd0/tests/resolve.mjs packages/use-ema/scripts/adopt-resident.mjs check <服务名> <角色ID>`。服务名不带 `.service`。检查只读；正在读网络章节时，显式附加 `--check-current-chapter` 才会按原阅读规则重开原章，核对版本和光标。
+1. 在源码根目录用 Node 24 运行 `node --import ./packages/ema-world-room-hd0/tests/resolve.mjs packages/use-ema/scripts/adopt-resident.mjs check <服务名> <角色ID>`。服务名不带 `.service`。检查只读；正在读网络章节时，显式附加 `--check-current-chapter` 才会按原阅读规则重开原章，核对版本和光标。
 2. 确认没有在途投递或来信、角色模型和计价可用，停止旧服务。将同一命令的 `check` 换成 `adopt`。登记工具取得原存档的独占写锁，在原角色目录登记实例，写入指向原服务目录的 `owner.json`，将已有外联授权绑定到该实例，给检查点补上原授权的来源标识。登记完成后角色仍暂停。
 3. 以 `verify` 核对实例、存档和授权。加载配套插件，确认角色处于暂停状态，再从 Studio 的「查看 → 自主活动」点「启动」，或用 `penguin ema setup actor <角色ID> --resume --confirm`。保留 `current/life` 下的身份与书库清单和原 `state` 目录，不能让新旧进程同时运行。
-4. 核实新宿主持有原写锁，Room 能显示实况，再核对书的版本、页、行和行内进度。仅在旧检查点没有书签时，才[读入旧 `reader/marks.json`](../../packages/ema-world-hd0/runtime/scene.mjs#L80)。[原章不可用或已换版](../../packages/ema-world-hd0/runtime/scene.mjs#L91)时保留原位，不能据此认定已经续读。确认原章已打开后再取消旧服务的自动启动。
+4. 核实新宿主持有原写锁，Room 能显示实况，再核对书的版本、页、行和行内进度。仅在旧检查点没有书签时，才[读入旧 `reader/marks.json`](../../packages/ema-world-room-hd0/runtime/scene.mjs#L80)。[原章不可用或已换版](../../packages/ema-world-room-hd0/runtime/scene.mjs#L91)时保留原位，不能据此认定已经续读。确认原章已打开后再取消旧服务的自动启动。
 
 无法核对原书、路径或授权时不切换。新宿主已经写入进度后，不要直接重启旧服务。
 
@@ -86,9 +86,9 @@ Penguin 宿主内的 [`ActorHost`](../../packages/use-ema/src/services/actor-hos
 
 需要安全隔离时，须先为各方单独创建 Actor，分别核对存档和授权。
 
-**Room 相伴回执。** 只读旧轨迹不改库。角色首次[以写入者身份打开](../../packages/ema-world-hd0/resident/journal.mjs#L298)时，在同一事务里迁移 `plan_receipts`。旧回执仍按时间、动作和结果去重，不补发新编号。旧版能读但不能继续写这张表；降级须恢复升级前的存档。
+**Room 相伴回执。** 只读旧轨迹不改库。角色首次[以写入者身份打开](../../packages/ema-world-room-hd0/resident/journal.mjs#L298)时，在同一事务里迁移 `plan_receipts`。旧回执仍按时间、动作和结果去重，不补发新编号。旧版能读但不能继续写这张表；降级须恢复升级前的存档。
 
-**旧 Life 活动。** 接管时先读旧检查点里的 `receipts`。缺少这一项，或上次迁入只留有旧编号标记，才查 `continuous-life.json` 或 `episodes.json`。近 72 小时内、[与原绑定一致](../../packages/ema-world-hd0/resident/managed.mjs#L23)的 `life:*` 回执按原编号[一次性导入轨迹库](../../packages/ema-world-hd0/resident/journal.mjs#L332)。旧文件原样保留，不作日常读取或恢复的依据。
+**旧 Life 活动。** 接管时先读旧检查点里的 `receipts`。缺少这一项，或上次迁入只留有旧编号标记，才查 `continuous-life.json` 或 `episodes.json`。近 72 小时内、[与原绑定一致](../../packages/ema-world-room-hd0/resident/managed.mjs#L23)的 `life:*` 回执按原编号[一次性导入轨迹库](../../packages/ema-world-room-hd0/resident/journal.mjs#L332)。旧文件原样保留，不作日常读取或恢复的依据。
 
 **记忆冷档。** 首次[提交认知状态](../../packages/ema/src/compaction/archive-store.ts#L57)前，仍可读取[旧 `cognitive-state.json`](../../packages/ema/src/compaction/verbatim.ts#L11)。接管后，原文、索引和进度只在 `cold-archive.sqlite` 更新。[新库不完整](../../packages/ema/src/compaction/verbatim.ts#L53)时先停写核对。不要移走整库：只剩旧文件时，无法区分首次升级和新库丢失。
 

@@ -1,5 +1,5 @@
 import {test} from 'node:test';
-import {usage,withRoom} from '../../../ema-world-hd0/tests/presence-fixture.mjs';
+import {usage,withRoom} from '../../../ema-world-room-hd0/tests/presence-fixture.mjs';
 import {residentNode} from '../server/identity.mjs';
 import assert from 'node:assert/strict';
 import {EventEmitter} from 'node:events';

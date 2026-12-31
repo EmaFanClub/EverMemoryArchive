@@ -5,6 +5,6 @@
     "outDir": "./dist",
     "rewriteRelativeImportExtensions": true
   },
-  "include": ["src/**/*.ts", "../ema-world-hd0/src/**/*.ts"],
+  "include": ["src/**/*.ts", "../ema-world-room-hd0/src/**/*.ts"],
   "exclude": ["node_modules", "dist", "tests/**/*", "workbenches/**/*"]
 }

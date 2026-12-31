@@ -28,7 +28,7 @@ const hash=x=>createHash("sha256").update(JSON.stringify(x)).digest("hex");
 const git=(...argv)=>execFileSync("git",argv,{cwd:fileURLToPath(root),encoding:"utf8",windowsHide:true});
 const rev=process.env.EMA_BENCH_REV;
 if(rev)assert.match(rev,/^[0-9a-f]{8,40}$/i);
-const packages=["packages/ema","packages/ema-world-hd0","packages/use-ema"];
+const packages=["packages/ema","packages/ema-world-room-hd0","packages/use-ema"];
 const changed=new Set(rev?git("diff","--name-only","--no-renames",rev,"--",...packages).split("\n"):[]);
 const data=s=>"data:text/javascript,"+encodeURIComponent(s);
 const isPackage=url=>packages.some(pkg=>url?.startsWith(root+pkg+"/"));

@@ -1,4 +1,4 @@
-import { HD0World } from "../../ema-world-hd0/runtime/world.mjs";
+import { HD0World } from "../../ema-world-room-hd0/runtime/world.mjs";
 import type { OpenScene } from "../src/world-client.js";
 
 // Use the actual child adapter with a controllable clock, not a second simulator.

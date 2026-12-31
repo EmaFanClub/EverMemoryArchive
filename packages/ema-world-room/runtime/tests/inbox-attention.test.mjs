@@ -113,7 +113,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const runtime = new URL("../../../ema/runtime/",import.meta.url);
-const resolver = new URL("../../../ema-world-hd0/tests/resolve.mjs",import.meta.url);
+const resolver = new URL("../../../ema-world-room-hd0/tests/resolve.mjs",import.meta.url);
 await import(resolver);
 const {selection,receipts,report,replyStatus} = await import(new URL("actor/inbox.mjs",runtime));
 const {sharedRoute} = await import(new URL("../src/cognition/shared-moments.ts",runtime));

@@ -1,9 +1,10 @@
 # Resident room · visiting a running Actor
 
 [UseEma](../../use-ema/src/services/actor-host.ts) manages the Actor Session.
-The [resident](../../ema-world-hd0/resident/service.mjs) commits the archive.
-[HD0World](../../ema-world-hd0/runtime/world.mjs) advances the
-[home](../../ema-world-hd0/runtime/scene.mjs) and returns action results.
+In [`ema-world-room-hd0`](../../ema-world-room-hd0/README.md), the
+[resident](../../ema-world-room-hd0/resident/service.mjs) commits the archive.
+[HD0World](../../ema-world-room-hd0/runtime/world.mjs) advances the
+[home](../../ema-world-room-hd0/runtime/scene.mjs) and returns action results.
 Room shows the home and carries the choices of the visiting page. Opening a
 viewer starts neither a second Actor nor another writer.
 
@@ -21,7 +22,7 @@ choose a resident. A room opened from files is a foreground scene; the
   on their original host. Update Room, the pairing service and UseEma
   together. Check the [installed relay](../../../docs/reference/migration.md#升级配对房间)
   on the original host. Read-only subscriptions are separate
-  from the [`room-v2` interaction stream](../../ema-world-hd0/src/room-wire.ts).
+  from the [`room-v2` interaction stream](../../ema-world-room-hd0/src/room-wire.ts).
   Moving a book uses that same interaction stream, not a separate SSH
   command. A picture alone is not a successful interaction check.
 
@@ -65,7 +66,7 @@ or collection; opening history never sends her a message or a wake-up. Use
 room may change between the start of an attempt and its receipt. A planned
 time is not a guarantee, especially with an end-of-spread trigger.
 
-The resident's [journal](../../ema-world-hd0/resident/journal.mjs) is the only
+The resident's [journal](../../ema-world-room-hd0/resident/journal.mjs) is the only
 writer of `state/trajectory.sqlite`, independent of the checkpoint in
 `state/writer.sqlite` and persona memory. Each action has an id.
 Each step refers to the first id of its turn. The journal records reservation,
@@ -89,12 +90,12 @@ rows immediately. The writer prunes on startup and about once per minute
 while running. The owner-only bridge fetches 10 rows at a time by id with
 a fixed read-only helper. No raw model output, page text, comments, chat,
 URLs, external titles or personal configuration. No browser storage.
-For the [journal fixtures](../../ema-world-hd0/tests/memory-trajectory.check.mjs)
+For the [journal fixtures](../../ema-world-room-hd0/tests/memory-trajectory.check.mjs)
 and [Room projection and privacy checks](tests/trajectory.test.mjs), run from
 the repository root:
 
 ```sh
-node --test packages/ema-world-hd0/tests/memory-trajectory.check.mjs packages/ema-world-room/runtime/tests/trajectory.test.mjs
+node --test packages/ema-world-room-hd0/tests/memory-trajectory.check.mjs packages/ema-world-room/runtime/tests/trajectory.test.mjs
 ```
 
 ## Visiting and calling

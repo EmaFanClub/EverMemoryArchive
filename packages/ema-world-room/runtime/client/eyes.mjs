@@ -1,4 +1,4 @@
-import { hd0PrivateActivity } from "../../../ema-world-hd0/src/hd0-actions.ts";
+import { hd0PrivateActivity } from "../../../ema-world-room-hd0/src/hd0-actions.ts";
 import { gazeSpot } from "../rig/attention.ts";
 import { mosaic } from "./eye-projection.mjs";
 

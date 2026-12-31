@@ -1,17 +1,17 @@
 # EMA · 运行时与住处的分工
 
-本目录保留[读写与校验](io.mjs)、[安装身份](actor/identity.mjs)、[收件检查](actor/inbox.mjs)和[旧实例费用账本](actor/energy.mjs)。[HD0 住处与住户连接](../../ema-world-hd0/README.md)由 `use-ema` 组装。Room 展示实况，把互动送给角色，由原页面确认呈现。关闭 Room 不停止角色，打开 Room 不创建第二份世界。
+本目录保留[读写与校验](io.mjs)、[安装身份](actor/identity.mjs)、[收件检查](actor/inbox.mjs)和[旧实例费用账本](actor/energy.mjs)。[HD0 住处与住户连接](../../ema-world-room-hd0/README.md)由 `use-ema` 组装。Room 展示实况，把互动送给角色，由原页面确认呈现。关闭 Room 不停止角色，打开 Room 不创建第二份世界。
 
 见[进程关系](../../../docs/reference/boot.md)、[来访与见闻](../../../docs/reference/perception.md)、[注意力](../../../docs/reference/attention.md)和[资源与退出](../../../docs/reference/resources.md)。
 
 | 边界 | 入口与职责 |
 | --- | --- |
-| 谁持有角色 | [ActorHost](../../use-ema/src/services/actor-host.ts) 按发布身份串行启停。[startActor](../../ema-world-hd0/resident/managed.mjs) 在宿主进程绑定一个存档和一个场景。 |
-| 谁推进物理世界 | [World 子进程](../../use-ema/src/world-main.ts)把 [HD0World](../../ema-world-hd0/runtime/world.mjs) 挂到 WorldHub。[Scene](../../ema-world-hd0/runtime/scene.mjs) 接受命令、推进活动和书页，发回可观察事实与真实结果。 |
+| 谁持有角色 | [ActorHost](../../use-ema/src/services/actor-host.ts) 按发布身份串行启停。[startActor](../../ema-world-room-hd0/resident/managed.mjs) 在宿主进程绑定一个存档和一个场景。 |
+| 谁推进物理世界 | [World 子进程](../../use-ema/src/world-main.ts)把 [HD0World](../../ema-world-room-hd0/runtime/world.mjs) 挂到 WorldHub。[Scene](../../ema-world-room-hd0/runtime/scene.mjs) 接受命令、推进活动和书页，发回可观察事实与真实结果。 |
 | 何时观察 | [感知](../src/cognition/world-attention.ts)合并同一段共享里亲眼见到的变化。[注意力](../src/cognition/attention.ts)结合这些变化、到访、呼唤、活动进度和前台忙闲，决定何时观察。 |
-| 谁处理观察 | [ActorRuntime](../../ema-world-hd0/resident/service.mjs) 把观察交给[处理来信的同一个前台](../../use-ema/src/services/actor-runner.ts)。[接单](../../../docs/reference/actor.md#前台回合的状态机)时才划去这次提交的变化和通知，后来发生的事留到下一轮。 |
+| 谁处理观察 | [ActorRuntime](../../ema-world-room-hd0/resident/service.mjs) 把观察交给[处理来信的同一个前台](../../use-ema/src/services/actor-runner.ts)。[接单](../../../docs/reference/actor.md#前台回合的状态机)时才划去这次提交的变化和通知，后来发生的事留到下一轮。 |
 | 谁提交 | [WorldOwner](../src/world-state.ts) 重验可执行动作并给出回执。Actor 持有 [写锁](../src/archive-writer.ts)，在 `writer.sqlite` 的同一事务里保存物理状态、书签和角色进度。感想不交给 HD0。 |
-| 谁能看到 | 宿主用 [RxJS 让各页共享同一次采样](../../ema-world-hd0/src/room-watch.ts)。新页先收到当前实况，此后只有[这页能看到的内容](../../ema-world-hd0/src/hd0-view.ts)变了，实况才更新，序号加一。[当面的回应和操作结果](../../ema-world-hd0/src/room-actor.ts)只发给[原页](../../ema-world-hd0/src/room.ts)，由它核对你是否仍愿意接话或允许这个动作。 |
+| 谁能看到 | 宿主用 [RxJS 让各页共享同一次采样](../../ema-world-room-hd0/src/room-watch.ts)。新页先收到当前实况，此后只有[这页能看到的内容](../../ema-world-room-hd0/src/hd0-view.ts)变了，实况才更新，序号加一。[当面的回应和操作结果](../../ema-world-room-hd0/src/room-actor.ts)只发给[原页](../../ema-world-room-hd0/src/room.ts)，由它核对你是否仍愿意接话或允许这个动作。 |
 
 ## 同一份世界，多个入口
 

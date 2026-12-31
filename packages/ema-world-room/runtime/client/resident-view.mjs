@@ -1,6 +1,6 @@
 import {chooseView,createVision,settleView,visualPacket,visualDigest} from "../../../ema/src/cognition/vision.ts";
 import {photoLease,keepPhotograph,showAlbum} from "./life-photos.mjs";
-import {roomEntities,details} from "../../../ema-world-hd0/src/hd0-vision.ts";
+import {roomEntities,details} from "../../../ema-world-room-hd0/src/hd0-vision.ts";
 
 // Only a scoped ticket starts an exposure. The Inspector is a read-only
 // subscriber and never reads from the live world, even on view changes.

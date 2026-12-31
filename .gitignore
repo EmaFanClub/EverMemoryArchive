@@ -42,5 +42,13 @@ Thumbs.db
 # Local developer privacy denylist (never commit personal identifiers)
 .ema-privacy-denylist.local
 
+# Keep private Room packs, avatars and local HD0 source assets out of Git.
+*.ema-room
+*.ema-avatar
+**/HashidaWorks/HD0/
+HD0.fbx
+HD0_v*.unitypackage
+HD0_v*.zip
+
 # Protect untracked private assets left in the retired Room source directory.
 /scripts/expression/room/

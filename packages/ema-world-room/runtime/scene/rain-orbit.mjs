@@ -17,7 +17,7 @@ import { editions } from "./editions.mjs";
 import { vinylSnapshot, primaryAction } from "./vinyl.mjs";
 import { fireRecord } from "./vinyl-bar.mjs";
 import { zones } from "./home.mjs";
-import { hd0Shared, hd0SkillObject } from "../../../ema-world-hd0/src/hd0-actions.ts";
+import { hd0Shared, hd0SkillObject } from "../../../ema-world-room-hd0/src/hd0-actions.ts";
 import { nightRole, personalNight, personalNightCue } from "./night-model.mjs";
 import { visiting, ownCue, feedback, askResident } from "./visit-actions.mjs";
 import { residentJob } from "./household-state.mjs";

@@ -3,8 +3,8 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, unlinkSync, writeFileSync
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { ActorStore, actorBinding, actorDigest, type ActorBinding } from "@prism-shadow/EverMemoryArchive";
-import { readEpisodes } from "../../ema-world-hd0/resident/continuity.mjs";
-import { Journal } from "../../ema-world-hd0/resident/journal.mjs";
+import { readEpisodes } from "../../ema-world-room-hd0/resident/continuity.mjs";
+import { Journal } from "../../ema-world-room-hd0/resident/journal.mjs";
 import { assembleActorTurn, buildCompanionChatPrompt } from "../src/studio-chat.js";
 
 const now = Date.UTC(2026, 10, 21, 12), actor = "fixture", project = "demo", space = "studio:chat";

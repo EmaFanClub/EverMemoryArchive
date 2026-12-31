@@ -28,6 +28,7 @@ if (kind==="avatar") {
   attachPartner(new Group(),neutral(model),model);
   pack=await encode("avatar",h.format,h.actor,new Map([["model.bin",data]]));
 } else {
+  console.error("HD0: Use locally only as permitted by the license; do not redistribute the original assets or the converted .ema-room file. https://booth.pm/ja/items/8963569");
   const root=realpathSync(source);
   function within(file) {
     allowed(file);

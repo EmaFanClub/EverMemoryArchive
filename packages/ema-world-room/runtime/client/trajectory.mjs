@@ -1,5 +1,5 @@
 import { residentLabel } from "../scene/label.mjs";
-import {hd0Labels,hd0Fixture,hd0Book} from "../../../ema-world-hd0/src/hd0-actions.ts";
+import {hd0Labels,hd0Fixture,hd0Book} from "../../../ema-world-room-hd0/src/hd0-actions.ts";
 import {traces} from "../scene/action-trace.mjs";
 import {placeLabel} from '../scene/resident-state.mjs';
 import {catalog,retired} from "../scene/editions.mjs";

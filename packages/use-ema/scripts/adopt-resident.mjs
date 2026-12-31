@@ -11,11 +11,11 @@ import { ActorStore } from "../../ema/src/actor-store.ts";
 import { acquireArchiveWriter, readArchiveCheckpoint } from "../../ema/src/archive-writer.ts";
 import { actorBinding } from "../../ema/src/cognition/actor-turn.ts";
 import { installation } from "../../ema/runtime/actor/identity.mjs";
-import { restorableClock } from "../../ema-world-hd0/resident/service.mjs";
+import { restorableClock } from "../../ema-world-room-hd0/resident/service.mjs";
 import { digest, owned, read } from "../../ema/runtime/io.mjs";
-import { worldCheckpoint } from "../../ema-world-hd0/runtime/checkpoint.mjs";
-import { installedLibrary } from "../../ema-world-hd0/runtime/reading-habitat.mjs";
-import { Scene } from "../../ema-world-hd0/runtime/scene.mjs";
+import { worldCheckpoint } from "../../ema-world-room-hd0/runtime/checkpoint.mjs";
+import { installedLibrary } from "../../ema-world-room-hd0/runtime/reading-habitat.mjs";
+import { Scene } from "../../ema-world-room-hd0/runtime/scene.mjs";
 import { audienceFor } from "../src/services/qq-delivery.mjs";
 
 const root = homedir();

@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { encounterGreeting, FRAME_BYTES, frames, readFrame, replaced, roomFrame } from "../../../ema-world-hd0/src/room-wire.ts";
+import { encounterGreeting, FRAME_BYTES, frames, readFrame, replaced, roomFrame } from "../../../ema-world-room-hd0/src/room-wire.ts";
 import { residentCommand } from "./resident.mjs";
 
 // One authenticated page owns one SSH stream. Never route a response by

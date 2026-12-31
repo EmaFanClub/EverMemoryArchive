@@ -13,7 +13,7 @@
     "typecheck:room": "tsc -p packages/ema-world-room/runtime/tsconfig.json --noEmit",
     "test": "pnpm --recursive run test && pnpm run test:memory && pnpm run test:runtime && pnpm run test:room",
     "test:memory": "node scripts/memory-replay.mjs",
-    "test:runtime": "node --test --test-concurrency=4 packages/ema-world-hd0/tests/*.check.mjs && vitest run packages/ema-world-hd0/tests",
+    "test:runtime": "node --test --test-concurrency=4 packages/ema-world-room-hd0/tests/*.check.mjs && vitest run packages/ema-world-room-hd0/tests",
     "lab:room": "node --max-old-space-size=640 packages/ema-world-room/runtime/start.mjs",
     "test:room": "node --test packages/ema-world-room/runtime/tests/*.test.mjs",
     "lab:identity": "vitest run packages/use-ema/tests/reading.spec.ts packages/use-ema/tests/world-reading.spec.ts packages/use-ema/tests/shared-identity.spec.ts",

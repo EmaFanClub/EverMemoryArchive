@@ -4,14 +4,18 @@
 It doesn't run a second agent. The renderer is Three.js / WebGL. This build
 doesn't require a headset or implement WebXR.
 
-The [local room lab](runtime/README.md#from-a-checkout) runs the renderer
-and controls from this checkout. The [HD0 home](../ema-world-hd0/README.md)
-advances the resident's activities even when no Room page is open.
+Room is the visitor’s side. In a [live room](#live-rooms-on-penguin-desktop),
+it shows the home managed by [`ema-world-room-hd0`](../ema-world-room-hd0/README.md).
+The home runs with the host, not as a second plugin. It keeps the resident’s
+reading progress even when you close Room. Try the renderer and controls
+without a resident in the [local lab](runtime/README.md#from-a-checkout).
 
 ## Open a room
 
 1. On an unpaired device, choose **体验示例房间**. Walk around with WASD.
    The built-in room and **星猫** appearance need no imports or existing companion.
+   The example uses Three.js geometry and matches some HD0 interaction points
+   (book spines and potted plants) without including HD0’s original FBX or textures.
    An appearance changes what you see. It does not choose who hears you.
 2. To chat, select **只看房间 · 选择对话伙伴** inside the room. Choose a
    companion and click **完成**. If the list is empty, [create a companion
@@ -23,7 +27,8 @@ advances the resident's activities even when no Room page is open.
    and press Enter to continue a draft for the same companion. Drafts never
    send automatically. Reloading clears them.
 
-**Bring your own assets.** Use HTTPS or localhost for file checks. Select
+**Bring your own assets.** Check [private conversion and permissions](#private-asset-conversion)
+before importing. Use HTTPS or localhost for file checks. Select
 **从本机导入** or drop a `.ema-room`, a `.ema-avatar` or both on the title screen.
 Empty slots use built-in assets. In **角色外观**, **我** defaults to a separate
 instance of the same appearance. Choose a different avatar and click **完成**
@@ -89,7 +94,7 @@ and QQ screen access are not part of this binding.
 
 For an SSH home moving from `book-v1` to `room-v2`, update the visitor
 program on this device. On the original host, update UseEma and the bundled
-[resident relay](../ema-world-hd0/resident/owner.mjs) at `current/life/owner.mjs`.
+[resident relay](../ema-world-room-hd0/resident/owner.mjs) at `current/life/owner.mjs`.
 Updating the two workbenches alone does not change the
 [paired programs](../../docs/reference/migration.md#升级配对房间). A working live
 view only verifies viewing. Local `@actor` homes use IPC instead.
@@ -135,21 +140,40 @@ room, private settings or sampled piano bank ships here.
 
 ## Build and content
 
-From `packages/ema-world-room` in the source workspace with dependencies installed:
+From `packages/ema-world-room` with dependencies installed, build and check
+the plugin. No third-party room or avatar is needed. For an npm archive,
+replace `OUTPUT_DIRECTORY` with an existing directory outside the checkout.
 
 ```sh
 pnpm build
 pnpm test
-node tools/pack.mjs avatar /path/to/model.bin /local/actor.ema-avatar
-node tools/pack.mjs hd0 /path/to/HashidaWorks/HD0 /local/home.ema-room
 node tools/check-release.mjs
-npm pack --offline --ignore-scripts --pack-destination /local
+npm pack --offline --ignore-scripts --pack-destination OUTPUT_DIRECTORY
 ```
 
-Use an existing directory outside this checkout. The asset compiler never
-overwrites existing files. It accepts one nonprivate ema.partner.v1 humanoid,
-not raw FBX/VRM. HD0 imports only scene geometry and referenced textures.
-These exports are for local use; verify redistribution permission separately.
+### Private asset conversion
+
+Use `hd0` with your own authorized copy of HD0 only for private local use
+where permitted by the [HD0 terms from 橋田製作所](https://booth.pm/ja/items/8963569).
+Permission to publish a VRChat world does not allow redistribution of
+reusable 3D data, including modified versions.
+
+EMA’s code and tool licenses do not cover third-party originals or converted
+packs. Keep both, including HD0 `.ema-room` files, out of repositories,
+installers and releases.
+
+Run these optional commands from the same source directory, separately
+from the plugin build. Replace the placeholders with your own input and
+output paths. Choose new output files outside the checkout.
+
+```sh
+node tools/pack.mjs hd0 HD0_DIRECTORY OUTPUT.ema-room
+node tools/pack.mjs avatar MODEL.bin OUTPUT.ema-avatar
+```
+
+The [converter](tools/pack.mjs) takes scene geometry and referenced textures
+from the HD0 directory. For avatars it accepts one nonprivate `ema.partner.v1`
+humanoid, not raw FBX/VRM. It never overwrites an existing file.
 
 An ema.assets.v1 file contains a little-endian uint32 UTF-8 manifest length,
 JSON (format, kind, id, adapter, ordered files with name, size and sha256),

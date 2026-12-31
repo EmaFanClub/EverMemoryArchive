@@ -5,7 +5,7 @@ import { PassThrough } from "node:stream";
 import { setImmediate } from "node:timers/promises";
 import { remoteRoom } from "../server/contact.mjs";
 import { residentSource } from "../server/resident.mjs";
-import { encounterGreeting, FRAME_BYTES, replaced, roomFrame } from "../../../ema-world-hd0/src/room-wire.ts";
+import { encounterGreeting, FRAME_BYTES, replaced, roomFrame } from "../../../ema-world-room-hd0/src/room-wire.ts";
 
 function channel() {
   return Object.assign(new EventEmitter(),{

@@ -5,7 +5,7 @@ import { setImmediate as flush } from "node:timers/promises";
 import { visualPacket,visualDigest } from "../../../ema/src/cognition/vision.ts";
 import { describeExposure,offerConversationSight,sightTool } from "../../../ema/src/cognition/conversation-sight.ts";
 import { dispatchStudio,studioBridge } from "../server/studio.mjs";
-import { roomEntities } from "../../../ema-world-hd0/src/hd0-vision.ts";
+import { roomEntities } from "../../../ema-world-room-hd0/src/hd0-vision.ts";
 
 // Minimal Inspector DOM. No real page, renderer, service, credentials or model.
 class Element {

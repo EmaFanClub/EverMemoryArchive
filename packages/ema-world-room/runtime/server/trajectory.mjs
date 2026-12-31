@@ -1,8 +1,8 @@
 import {planEvidence} from "../../../ema/src/action-plan.ts";
 import { reviewEffects, reviewResults, reviewTrajectory } from "../../../ema/src/cognition/trajectory-review.ts";
 import { residentIdentity, residentNode } from "./identity.mjs";
-import {hd0Gestures,hd0Local,hd0Labels,hd0JournalActions as actions,hd0RoomActions,readExecution} from "../../../ema-world-hd0/src/hd0-actions.ts";
-import {pulseFields,pulseObjects,pulseSteps,turnFaults} from "../../../ema-world-hd0/src/hd0-view.ts";
+import {hd0Gestures,hd0Local,hd0Labels,hd0JournalActions as actions,hd0RoomActions,readExecution} from "../../../ema-world-room-hd0/src/hd0-actions.ts";
+import {pulseFields,pulseObjects,pulseSteps,turnFaults} from "../../../ema-world-room-hd0/src/hd0-view.ts";
 import {spawn} from 'node:child_process';
 import {residentCommand} from './resident.mjs';
 import {placeLabel} from '../scene/resident-state.mjs';

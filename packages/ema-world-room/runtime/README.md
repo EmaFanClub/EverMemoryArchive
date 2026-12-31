@@ -3,7 +3,8 @@
 This is the desktop renderer and interaction lab for the [Room workbench](../README.md).
 It is not a separate npm package, a VRChat client, or an always-on service.
 The simulated scene does not prove that a persona read a book or watched a video.
-For a running Actor, see [paired visits, controls and receipts](RESIDENT.md).
+For a live visit to the [HD0 home](../../ema-world-room-hd0/README.md),
+see [pairing, controls and receipts](RESIDENT.md).
 
 ## From a checkout
 
@@ -20,14 +21,15 @@ pnpm lab:room --check
 
 These checks require **no personal assets**. With `EMA_ROOM_ASSETS` unset,
 `pnpm lab:room --check` validates the build and exits without starting a server.
-To use the actual models, point
+For private tests with local assets, first check
+[permissions](../README.md#private-asset-conversion). Point
 `--assets` (or `EMA_ROOM_ASSETS`) at an existing, separately licensed Unity
 **Assets** folder containing both `HashidaWorks/HD0/` and
 `Yume Yoi Sakura/Snow/`. Do not copy the Unity project into Git.
 
 ```sh
-pnpm lab:room --check --assets "/path/to/World/Assets"
-pnpm lab:room --assets "/path/to/World/Assets" --open
+pnpm lab:room --check --assets ASSETS_DIRECTORY
+pnpm lab:room --assets ASSETS_DIRECTORY --open
 ```
 
 The asset-backed check parses the room and two Snow avatars, samples both
@@ -486,7 +488,7 @@ The remaining water, light settings and player preferences persist in this brows
 Reloading always leaves one glass on the nightstand, not a pending handoff.
 The room makes no activity choices or scheduled trips. Local callers can query
 `objectSnapshot(state)` for currently available actions and submit one explicit
-`perform(state, "prop:…")` at a time. No connection to Sakana or model is made.
+`perform(state, "prop:…")` at a time. This connects to neither a resident nor a model.
 
 All optional inputs are **trusted, private local files** supplied at startup
 from outside the checkout:
@@ -540,7 +542,7 @@ Clock-based daylight is an approximation, independent of debug speed.
 Outdoor values drive the balcony, line drying and gradual indoor drift;
 indoor temperature remains simulated. The operator may revoke each scope.
 Missing values revert to simulation. Rehearsals do not read the live feed.
-No room or avatar files are part of the package.
+The plugin does not include your imported room or avatar files.
 
 The window clock and sky respond to the same permission-filtered view. The
 clock reads HH:mm from the provider, not the device or debug speed. Daylight
@@ -672,8 +674,8 @@ books, chat transcripts, recordings or hot-reload caches belong in this tree.
 
 Live visits use [page.ts](client/page.ts) for the visitor's choices and
 [access.ts](server/access.ts) for the pairing's grants. The
-[resident port](../../ema-world-hd0/src/room-actor.ts) sees only what the
-visit permits. The [HD0 scene](../../ema-world-hd0/runtime/scene.mjs)
+[resident port](../../ema-world-room-hd0/src/room-actor.ts) sees only what the
+visit permits. The [HD0 scene](../../ema-world-room-hd0/runtime/scene.mjs)
 confirms physical changes; the originating page confirms display.
 
 Edit the TypeScript implementation for frame orchestration, pose projection,

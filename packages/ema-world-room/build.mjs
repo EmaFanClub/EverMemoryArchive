@@ -12,7 +12,7 @@ const src=join(here,"runtime");
 const out=join(ui,"dist/hd0");
 mkdirSync(join(out,"vendor"),{recursive:true});
 const browserOnly = {name:"room-browser",setup(api) {
-  api.onLoad({filter:/[\\/]ema-world-hd0[\\/](runtime|resident)[\\/]/},({path})=>{
+  api.onLoad({filter:/[\\/]ema-world-room-hd0[\\/](runtime|resident)[\\/]/},({path})=>{
     throw Error("Unexpected room build input: "+path);
   });
 }};

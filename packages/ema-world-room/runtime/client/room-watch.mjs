@@ -1,7 +1,7 @@
 import { residentLabel } from "../scene/label.mjs";
 import {editions} from '../scene/editions.mjs';
 import {mountTrajectory} from './trajectory.mjs';
-import {hd0Fixture} from "../../../ema-world-hd0/src/hd0-actions.ts";
+import {hd0Fixture} from "../../../ema-world-room-hd0/src/hd0-actions.ts";
 import {title} from './room-log.mjs';
 
 export function pulseHint(p){

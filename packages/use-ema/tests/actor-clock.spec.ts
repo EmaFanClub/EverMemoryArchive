@@ -6,9 +6,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { actorDigest, actorFrame, type ActorBinding, ContextPerception, readArchiveCheckpoint, sharedRoute } from "@prism-shadow/EverMemoryArchive";
-import { HD0World } from "../../ema-world-hd0/runtime/world.mjs";
+import { HD0World } from "../../ema-world-room-hd0/runtime/world.mjs";
 import { openScene } from "./hd0.js";
-import { readEpisodes, startActor, type ActorPort } from "../../ema-world-hd0/resident/managed.mjs";
+import { readEpisodes, startActor, type ActorPort } from "../../ema-world-room-hd0/resident/managed.mjs";
 
 const now = 1800000000;
 let home: string, binding: ActorBinding;

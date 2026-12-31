@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
-import {withRoom} from "../../../ema-world-hd0/tests/presence-fixture.mjs";
+import {withRoom} from "../../../ema-world-room-hd0/tests/presence-fixture.mjs";
 import {workingRoom} from "./paired-fixture.mjs";
 import {roomFrame,send,tick as advance} from "./room-fixture.mjs";
 import * as ai from '../scene/entry.mjs';

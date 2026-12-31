@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { usage } from "../../../ema-world-hd0/tests/presence-fixture.mjs";
-import { pageFor } from "../../../ema-world-hd0/tests/presence-page.mjs";
+import { usage } from "../../../ema-world-room-hd0/tests/presence-fixture.mjs";
+import { pageFor } from "../../../ema-world-room-hd0/tests/presence-page.mjs";
 import { touches } from "../scene/affection-policy.mjs";
 import { residentLabel } from "../scene/label.mjs";
 import { roomAccess } from "../server/access.ts";

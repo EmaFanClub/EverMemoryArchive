@@ -1,6 +1,6 @@
 import { service } from "./service.mjs";
 import { residentDevice } from "./household-state.mjs";
-import { hd0DeviceBusy, hd0TouchLimit } from "../../../ema-world-hd0/src/hd0-actions.ts";
+import { hd0DeviceBusy, hd0TouchLimit } from "../../../ema-world-room-hd0/src/hd0-actions.ts";
 import { actors, placeOf } from "./activity-model.mjs";
 import { available } from "./transitions.mjs";
 import { assignLeg, legReady, ownsLeg, retireJourney } from "./places.mjs";

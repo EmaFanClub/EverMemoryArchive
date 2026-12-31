@@ -1,5 +1,5 @@
-import { createRoomPage, type RoomPlace } from "../../../ema-world-hd0/src/room.ts";
-import { isResidentFrame, type PageFrame, type ResidentFrame } from "../../../ema-world-hd0/src/room-wire.ts";
+import { createRoomPage, type RoomPlace } from "../../../ema-world-room-hd0/src/room.ts";
+import { isResidentFrame, type PageFrame, type ResidentFrame } from "../../../ema-world-room-hd0/src/room-wire.ts";
 import type { HouseView, WorldFrame } from "../contracts/world.ts";
 import { blocks, clear, hdZone } from "../scene/floor.mjs";
 import { residentLabel } from "../scene/label.mjs";

@@ -1,6 +1,6 @@
 /** World main. No server socket, session, model loop or independent configuration discovery. */
 import path from "node:path";
-import { HD0World } from "../../ema-world-hd0/runtime/world.mjs";
+import { HD0World } from "../../ema-world-room-hd0/runtime/world.mjs";
 import type { Socket } from "node:net";
 import {
   createWorldHubInstance, loadEmaGlobalConfig, SqliteWorldStore, VrcWorld,

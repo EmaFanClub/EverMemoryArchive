@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {gift} from "../../../ema-world-hd0/tests/presence-fixture.mjs";
+import {gift} from "../../../ema-world-room-hd0/tests/presence-fixture.mjs";
 import {evaluateWorldAttention as evaluate} from "../../../ema/src/cognition/world-attention.ts";
 import {readTrajectory} from "../server/trajectory.mjs";
 import {explain} from "../client/trajectory.mjs";

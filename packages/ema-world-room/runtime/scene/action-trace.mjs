@@ -1,4 +1,4 @@
-import {hd0Writes,hd0Labels,hd0SkillObject} from "../../../ema-world-hd0/src/hd0-actions.ts";
+import {hd0Writes,hd0Labels,hd0SkillObject} from "../../../ema-world-room-hd0/src/hd0-actions.ts";
 
 // Shared across the hot-swappable behaviour and the inspector bundles.
 // No free-form text, positions, message identifiers, books or actor history.

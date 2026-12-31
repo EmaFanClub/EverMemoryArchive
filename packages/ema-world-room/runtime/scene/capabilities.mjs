@@ -4,7 +4,7 @@ import {beginJoint,advanceJoint} from "../../../ema/src/cognition/joint-session.
 import {dayIntent,leaveDay} from "./activities.mjs";
 import {mealIntent} from "./meal.mjs";
 import {sofaIntent} from "./sofa.mjs";
-import {hd0Company,hd0Catalog,hd0Gestures,hd0Join,hd0Local,hd0Plants,hd0Places,hd0CanGesture,hd0DeviceBusy,hd0HandsFree,hd0Writes} from "../../../ema-world-hd0/src/hd0-actions.ts";
+import {hd0Company,hd0Catalog,hd0Gestures,hd0Join,hd0Local,hd0Plants,hd0Places,hd0CanGesture,hd0DeviceBusy,hd0HandsFree,hd0Writes} from "../../../ema-world-room-hd0/src/hd0-actions.ts";
 import {trackTurn} from "./action-trace.mjs";
 import {residentDevice} from "./household-state.mjs";
 import {bodies,cancelSkills,finishBody,shown,startGesture,stepGesture} from "./receipts.ts";

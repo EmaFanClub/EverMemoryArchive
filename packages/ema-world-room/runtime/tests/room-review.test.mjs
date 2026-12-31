@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {withRoom} from "../../../ema-world-hd0/tests/presence-fixture.mjs";
-import {archive} from "../../../ema-world-hd0/resident/review-store.mjs";
+import {withRoom} from "../../../ema-world-room-hd0/tests/presence-fixture.mjs";
+import {archive} from "../../../ema-world-room-hd0/resident/review-store.mjs";
 import * as ai from "../scene/entry.mjs";
 import {pairedActor} from "./paired-fixture.mjs";
 import {paint,tick,until} from "./room-fixture.mjs";

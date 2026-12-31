@@ -3,11 +3,11 @@ import { planFact } from '../../../ema/src/action-plan.ts'
 import {
   hd0Gestures, hd0Join, hd0Writes, isHD0Sky, isHD0VisitorActivity,
   type HD0Motion, type HD0View,
-} from '../../../ema-world-hd0/src/hd0-actions.ts'
-import { bookConflict } from '../../../ema-world-hd0/src/hd0-view.ts'
+} from '../../../ema-world-room-hd0/src/hd0-actions.ts'
+import { bookConflict } from '../../../ema-world-room-hd0/src/hd0-view.ts'
 import {
   isPageFrame, isResidentFrame, type ActorFrame, type PageFrame,
-} from '../../../ema-world-hd0/src/room-wire.ts'
+} from '../../../ema-world-room-hd0/src/room-wire.ts'
 import type { Channel } from './http.ts'
 
 type Link = {

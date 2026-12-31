@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { sharedAccess, escapeXml, type ContextPerception, type ContextSink, type EmaGlobalConfig, type EmaInput, type InboxAttention,
   type ActorBinding, type InboxBasis, inboxModeFor as modeFor, recordInboxReceipt as recordReceipt,
 } from "@prism-shadow/EverMemoryArchive";
-import { remoteActivityHint } from "../../../ema-world-hd0/src/hd0-view.js";
+import { remoteActivityHint } from "../../../ema-world-room-hd0/src/hd0-view.js";
 import { boundActor, contactFor } from "./shared-turn.js";
 import { sanitizeSingleLineText } from "./persona-store.js";
 

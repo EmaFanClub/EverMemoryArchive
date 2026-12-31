@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 import * as ai from "../scene/entry.mjs";
-import {withRoom} from "../../../ema-world-hd0/tests/presence-fixture.mjs";
+import {withRoom} from "../../../ema-world-room-hd0/tests/presence-fixture.mjs";
 import {pairedActor} from "./paired-fixture.mjs";
 import {paint} from "./room-fixture.mjs";
 import {household} from "../scene/household-state.mjs";

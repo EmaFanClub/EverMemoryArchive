@@ -1,11 +1,11 @@
 import {turnPerception} from "../../../ema/src/cognition/turn-perception.ts";
 import {scanActorLogSource} from "../../../ema/src/actor-store.ts";
 import {chooseView,createVision,visualPacket} from "../../../ema/src/cognition/vision.ts";
-import {roomEntities,details} from "../../../ema-world-hd0/src/hd0-vision.ts";
+import {roomEntities,details} from "../../../ema-world-room-hd0/src/hd0-vision.ts";
 import { residentIdentity } from "./identity.mjs";
 import { cleanView, cleanMotion } from "../scene/room-policy.mjs";
 import { readStudioReply } from "../contracts/studio-reply.mjs";
-import {hd0CanOfferSight,hd0Company,hd0DeviceBusy,hd0Gestures,hd0HandsFree,hd0Local,hd0Writes} from "../../../ema-world-hd0/src/hd0-actions.ts";
+import {hd0CanOfferSight,hd0Company,hd0DeviceBusy,hd0Gestures,hd0HandsFree,hd0Local,hd0Writes} from "../../../ema-world-room-hd0/src/hd0-actions.ts";
 import {touches} from "../scene/affection-policy.mjs";
 import { spawn } from "node:child_process";
 import { residentCommand } from "./resident.mjs";

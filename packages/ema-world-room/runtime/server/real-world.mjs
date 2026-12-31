@@ -1,5 +1,5 @@
 import { connect } from "../../../use-ema/src/fork-ipc.ts";
-import { isHD0Sky } from "../../../ema-world-hd0/src/hd0-actions.ts";
+import { isHD0Sky } from "../../../ema-world-room-hd0/src/hd0-actions.ts";
 import { randomUUID } from "node:crypto";
 
 // A local actor and real-world grants share one bidirectional fork channel.

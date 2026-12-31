@@ -1,4 +1,4 @@
-import { bindLens, roomEntities, details, visualDigest } from "../../../ema-world-hd0/resident/lens.mjs"
+import { bindLens, roomEntities, details, visualDigest } from "../../../ema-world-room-hd0/resident/lens.mjs"
 import { randomBytes } from "node:crypto"
 import { createConnection } from "node:net"
 import { readFileSync, lstatSync } from "node:fs"

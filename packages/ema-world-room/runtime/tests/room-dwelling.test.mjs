@@ -5,7 +5,7 @@ import {readFileSync} from "node:fs";
 import * as ai from "../scene/entry.mjs";
 import {houseIds,household} from "../scene/household-state.mjs";
 import {homePose} from "../scene/dwelling-pose.mjs";
-import {withRoom} from "../../../ema-world-hd0/tests/presence-fixture.mjs";
+import {withRoom} from "../../../ema-world-room-hd0/tests/presence-fixture.mjs";
 import {pairedActor} from "./paired-fixture.mjs";
 import {dispatchStudio} from "../server/studio.mjs";
 import {EventEmitter} from "node:events";
@@ -266,7 +266,7 @@ test("only a monitor can see the public household fields and closed menu",()=>{
 test("inspector and Studio use one projection; preview never starts or replaces an action",async()=>{
   const {traces}=await import("../scene/action-trace.mjs");
   const {describeWorldFacts}=await import("../../../ema/src/world-actions.ts");
-  const {hd0SceneFacts}=await import("../../../ema-world-hd0/src/hd0-actions.ts");
+  const {hd0SceneFacts}=await import("../../../ema-world-room-hd0/src/hd0-actions.ts");
   const f=frame(),s=room(f),t=ai.offerTurn(s),count=traces().length;
   assert.equal(ai.objectPreview(s),describeWorldFacts(hd0SceneFacts(t.view)));
   assert(ai.objectPreview(s).includes('<X id="desk">书桌</X>'));
