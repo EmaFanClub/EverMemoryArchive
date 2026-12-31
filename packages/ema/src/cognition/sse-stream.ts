@@ -1,5 +1,5 @@
 /**
- * @prism-shadow/ema - SSE Frame Parser & Penguin Session Client Types
+ * @prism-shadow/ema - Penguin session types and turn watchdog
  */
 
 import type { LlmCallMetrics } from "./types.js";
@@ -116,12 +116,6 @@ export interface PersistentSessionResponse extends LlmCallResponse {
   blockedToolCalls?: ObservedToolCall[];
 }
 
-export interface SseFrame {
-  id?: string;
-  event?: string;
-  data: string;
-}
-
 /**
  * Explicit caller deadlines and ephemeral worker timeouts are absolute.
  * For an actor, 180s is an idle interval, not the entire multi-tool turn.
@@ -168,69 +162,6 @@ export function watchTurn(
       clearTimeout(timer);
     },
   };
-}
-
-export async function* parseSseStream(
-  body: ReadableStream<Uint8Array>,
-  signal?: AbortSignal,
-): AsyncGenerator<SseFrame, void, unknown> {
-  const reader = body.getReader();
-  const decoder = new TextDecoder();
-  let buffer = "";
-  let id: string | undefined;
-  let event: string | undefined;
-  let data: string[] = [];
-
-  const flush = (): SseFrame | null => {
-    if (data.length === 0 && event === undefined) {
-      id = undefined;
-      event = undefined;
-      return null;
-    }
-    const frame: SseFrame = {
-      ...(id !== undefined ? { id } : {}),
-      ...(event !== undefined ? { event } : {}),
-      data: data.join("\n"),
-    };
-    event = undefined;
-    data = [];
-    return frame;
-  };
-
-  try {
-    for (;;) {
-      if (signal?.aborted) return;
-      const { done, value } = await reader.read();
-      if (done) return;
-      buffer += decoder.decode(value, { stream: true });
-      for (;;) {
-        const nl = buffer.indexOf("\n");
-        if (nl === -1) break;
-        let line = buffer.slice(0, nl);
-        buffer = buffer.slice(nl + 1);
-        if (line.endsWith("\r")) line = line.slice(0, -1);
-        if (line === "") {
-          const frame = flush();
-          if (frame) yield frame;
-          continue;
-        }
-        if (line.startsWith(":")) continue;
-        const colon = line.indexOf(":");
-        const field = colon === -1 ? line : line.slice(0, colon);
-        let val = colon === -1 ? "" : line.slice(colon + 1);
-        if (val.startsWith(" ")) val = val.slice(1);
-        if (field === "data") data.push(val);
-        else if (field === "event") event = val;
-        else if (field === "id") id = val;
-      }
-    }
-  } finally {
-    try {
-      await reader.cancel();
-    } catch {
-      // ignore
-    }
-  }
 }
 
 export function parseToolArgs(rawArgs: unknown): Record<string, unknown> {

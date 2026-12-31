@@ -69,7 +69,9 @@
 
 [会话快照](#interfaces/PersonaChatSession)包含消息和可选的 [`ActorSession`](../../packages/ema/src/cognition/actor-session.ts) 游标。**逻辑 ID 标记这代角色会话，句柄指向当前模型会话**，默认是 Penguin 的 `sessionId`。换句柄时聊天和[逻辑 ID 仍沿用](../../packages/ema/src/cognition/actor-session.ts#L105)。
 
-默认前台用[已有句柄](../../packages/use-ema/src/services/actor-runner.ts#L218)续接 Penguin Server 会话，通过 [HTTP 提交任务](../../packages/ema/src/cognition/llm-client.ts#L667)、[SSE 接收事件](../../packages/ema/src/cognition/llm-client.ts#L629)。[复盘](../../packages/ema/src/cognition/llm-client.ts#L300)和[压缩估算](../../packages/ema/src/dreaming/dreamer.ts#L602)会读取 trace，前台不逐轮扫描。需要模型[选取记忆位置](memory.md#微做梦)时，[记忆读取器](../../packages/use-ema/src/services/memory-reader.ts#L165)独立调用 `streamProjectModel`，不占用角色句柄。
+默认前台用[已有句柄](../../packages/use-ema/src/services/actor-runner.ts#L218)续接 Penguin Server 会话。先[打开 SSE 事件流](../../packages/ema/src/cognition/llm-client.ts#L629)，由 `@prismshadow/amsp` 的 [`readSse`](../../packages/ema/src/cognition/llm-client.ts#L639) 分帧。EMA [确认会话空闲](../../packages/ema/src/cognition/llm-client.ts#L646)后才[通过 HTTP 提交任务](../../packages/ema/src/cognition/llm-client.ts#L667)。
+
+[复盘](../../packages/ema/src/cognition/llm-client.ts#L300)和[压缩估算](../../packages/ema/src/dreaming/dreamer.ts#L602)会读取 trace，前台不逐轮扫描。需要模型[选取记忆位置](memory.md#微做梦)时，[记忆读取器](../../packages/use-ema/src/services/memory-reader.ts#L165)独立调用 `streamProjectModel`，不占用角色句柄。
 
 | 字段 | 作用 |
 | --- | --- |
