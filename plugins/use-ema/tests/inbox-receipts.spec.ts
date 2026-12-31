@@ -1,4 +1,5 @@
 import { contact } from "../../ema-world-qqbot/src/contact.js";
+import { sharedRoute } from "@prism-shadow/ema-world/contact.js";
 const local=(world:string)=>world==="qqbot"?{contact}:undefined;
 const actors={local,status:()=>({state:"unmanaged" as const}),port:()=>undefined,space:()=>undefined};
 import {it,expect,vi} from "vitest";
@@ -85,7 +86,7 @@ it("context handles stop at revocation, preserve failed turn status, and never a
 it("a scoped contact may supply context, never an ACK; no route, text or sender retained",async()=>{
  const { ContextPerception } = await import("@prism-shadow/ema-cognition/context-perception.js");
  const { buildWorldAgentTurnPrompt } = await import("@prism-shadow/ema-cognition/world-turn.js");
- const { sharedRoute, actorDigest } = await import("@prism-shadow/ema-actor");
+ const { actorDigest } = await import("@prism-shadow/ema-actor");
  const {contactFor,contactTurn,encounter}=await import("../src/services/shared-turn.js");
  const {worldNames}=await import("@prism-shadow/ema-action");
  const {contextSink}=await import("../src/services/inbox-receipts.js");
@@ -277,7 +278,7 @@ it("only a new arrival changes the last recipient and interrupts a channel defer
 });
 
 it("passive status: only a pinned one-peer route may distinguish open from closed",async()=>{
-  const { actorDigest, sharedRoute } = await import("@prism-shadow/ema-actor");
+  const { actorDigest } = await import("@prism-shadow/ema-actor");
   const { SimpleEmaRouter } = await import("@prism-shadow/ema-world/router.js");
   const {replyWindow}=await import("../src/services/inbox-receipts.js");
   const {mkdtempDisposableSync}=await import("node:fs");

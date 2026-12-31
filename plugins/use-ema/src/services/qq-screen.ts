@@ -2,8 +2,9 @@ import { join } from "node:path";
 import type { EmaGlobalConfig } from "@prism-shadow/ema-penguin/project.js";
 import type { EmaInput } from "@prism-shadow/ema-world/interfaces.js";
 import type { Actors } from "./actor-host.js";
-import { boundActor, contactFor } from "./shared-turn.js";
-import { residentBody, sharedAccess } from "./inbox-receipts.js";
+import { boundActor } from "./actor-binding.js";
+import { contactFor, sharedAccess } from "./shared-turn.js";
+import { residentBody } from "./inbox-receipts.js";
 
 type Row = {side:"self"|"peer"; at:number; text:string};
 type Screen = {ok:false} | {ok:true; via:"phone"|"computer"; begin:number; rows:Row[]};

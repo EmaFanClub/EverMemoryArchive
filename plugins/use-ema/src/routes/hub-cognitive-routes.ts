@@ -1,7 +1,8 @@
 import { replyWindow } from "../services/inbox-receipts.js";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { formatSelfScheduleLocalTime, readSelfSchedules } from "@prism-shadow/ema-actor/activities/self-schedule.js";
+import { readSelfSchedules } from "../services/activity-archive.js";
+import { localClock } from "@prism-shadow/ema-budget/local-clock.js";
 import { loadEmaGlobalConfig, type EmaGlobalConfig } from "@prism-shadow/ema-penguin/project.js";
 import { validateBudgetPolicyConfig } from "@prism-shadow/ema-budget/pricing-policy.js";
 import type { EmaRouteContext } from "@prism-shadow/ema-world/interfaces.js";
@@ -285,12 +286,12 @@ export function registerHubCognitiveRoutes(
       return jsonRes({ ok: true, personaId, id, cancelled }, 200, true);
     }
     const timeZone = cfg.activities?.personas?.[personaId]?.quietPolicy?.timeZone;
+    const clock = localClock(timeZone);
     const schedules = readSelfSchedules(file, {
       world: ctx.query.get("world")?.trim() || undefined,
       channelId: ctx.query.get("channel")?.trim() || undefined,
-      statuses: ctx.query.get("all") === "1" ? undefined : ["pending"],
-      limit: 20,
-    }).map(s => ({ ...s, localTime: formatSelfScheduleLocalTime(s.fireAtMs, timeZone) }));
+      pending: ctx.query.get("all") !== "1",
+    }).map(s => ({ ...s, localTime: clock.read(s.fireAtMs).localTimeText }));
     return jsonRes({ ok: true, personaId, schedules }, 200, true);
   }, "List or cancel archived schedules");
 

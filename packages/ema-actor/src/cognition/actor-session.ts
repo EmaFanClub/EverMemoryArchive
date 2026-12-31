@@ -1,4 +1,5 @@
-import { createHash, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { TurnActions, type PostTarget, type Worlds } from "@prism-shadow/ema-action";
 
 /** The actor's own message boundaries. One message uses the existing text
  * field; a joined batch needs the separate originals for verbatim recall. */
@@ -83,9 +84,32 @@ interface Connection {
   /** One-use material must never enter a transport that another task can resume. */
   transient?: boolean;
   privateTurn?: boolean;
-  episodes?: string;
+  tools?: SessionTools;
 }
 
+export interface SessionGrants {
+  turn?: TurnActions;
+  memory?: { from: string; recall(query: string): unknown };
+  validate(): void;
+}
+
+export interface SessionTools {
+  host: { open(session: string, grants: SessionGrants): () => Promise<void> };
+  worlds: Worlds;
+  targets?: readonly PostTarget[];
+  recall?(query: string): string;
+  validate(): void;
+}
+
+type Seen = Pick<ActorSession, "episodes" | "recalled">;
+export interface SessionTurn {
+  readonly bound?: ActorSession;
+  readonly active?: ActorSession;
+  render<T extends Seen>(id: string | undefined, project: (active: ActorSession | undefined, refs: readonly string[]) => T): T;
+  bind(id: string): ActorSession | undefined;
+}
+
+const ref = () => randomBytes(12).toString("base64url");
 export const actorDigest = (value: string) => createHash("sha256").update(value).digest("hex");
 
 export function unseen(session: ActorSession, position: number) {
@@ -103,7 +127,7 @@ export function unseen(session: ActorSession, position: number) {
 export async function runActorSession<T extends { sessionId: string }>(
   start: ActorLog,
   target: Connection,
-  submit: (active: ActorSession | undefined, bound: ActorSession | undefined) => Promise<T>,
+  submit: (turn: SessionTurn) => Promise<T>,
 ) {
   const { transport, project, identity, grant, transient } = target;
   const binding = actorDigest(JSON.stringify([
@@ -114,16 +138,40 @@ export async function runActorSession<T extends { sessionId: string }>(
   // A borrowed or lost handle needs a cold prompt, not a different log.
   const bound = !transient && previous?.binding === binding && previous.seen <= before ? previous : undefined;
   const active = bound?.handle ? bound : undefined;
-  const result = await submit(active, bound);
+  const current = (id?: string) => active?.handle === id ? active : undefined;
+  const { tools } = target;
+  const memory = tools?.recall && { from: ref(), recall: tools.recall };
+  const turn = tools && new TurnActions(tools, ref);
+  const refs: string[] = [];
+  if (memory) refs.push("from: " + memory.from);
+  if (turn?.here) refs.push(`here: ${turn.here} (${turn.names.join(", ")})`);
+  for (const { label, to } of turn?.targets ?? []) refs.push(label, "to: " + to);
+
+  let sent: Seen | undefined, close: (() => Promise<void>) | undefined;
+  let result: T;
+  try {
+    result = await submit({
+      active, bound,
+      render(id, project) {
+        const slice = project(current(id), refs);
+        sent = slice;
+        return slice;
+      },
+      bind(id) {
+        if (tools) close = tools.host.open(id, { turn, memory, validate: tools.validate });
+        return current(id);
+      },
+    });
+  } finally { await close?.(); }
   const positions:number[] = [];
 
   // A fallback after 404 can fit a different slice than the warm prompt.
-  function commit(latest: ActorLog, append: () => void, episodes = target.episodes, recalled?:readonly number[]) {
+  function commit<L extends ActorLog>(latest: L, append?: (log: L) => void) {
     const end = latest.messages.length;
     const stored = latest.actorSession;
     if (latest.personaId !== start.personaId || latest.agentId !== start.agentId ||
         latest.resetId !== start.resetId || end < before) throw Error("Actor archive changed");
-    append();
+    append?.(latest);
     // Only this serialized foreground writes actorTurn. Device receipts can
     // interleave its batches; only those gaps belong in the next warm prompt.
     positions.length = 0;
@@ -136,7 +184,8 @@ export async function runActorSession<T extends { sessionId: string }>(
       gap = i+1;
     }
     if (gap<end) late.push(gap,end);
-    const resumed = active?.handle === result.sessionId ? active : undefined;
+    const resumed = current(result.sessionId);
+    const {episodes, recalled} = sent ?? {};
     const remembered = episodes ?? resumed?.episodes;
     const privateFrom = resumed?.privateFrom ?? (target.privateTurn && end < latest.messages.length ? end : undefined);
     const next: ActorSession = {

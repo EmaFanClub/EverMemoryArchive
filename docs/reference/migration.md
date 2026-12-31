@@ -48,12 +48,12 @@
 
 ## 从独立运行时迁移
 
-Penguin 宿主内的 [`ActorHost`](../../plugins/use-ema/src/services/actor-host.ts) 接管角色启停，不再加载 Life。[查看自主活动](../../plugins/use-ema/src/services/companion-settings.ts#L112)或用 `penguin ema setup actor <id>` 查询，都不会接管旧档。已发布但从未托管的伙伴，只有在[没有旧运行档和旧授权](../../plugins/use-ema/src/services/actor-host.ts#L191)时，管理员才能在[工坊](boot.md#工坊里的对话)点「启动」首次开通。
+Penguin 宿主内的 [`ActorHost`](../../plugins/use-ema/src/services/actor-host.ts) 接管角色启停，不再加载 Life。[查看自主活动](../../plugins/use-ema/src/services/companion-settings.ts#L112)或用 `penguin ema setup actor <id>` 查询，都不会接管旧档。已发布但从未托管的伙伴，只有在[没有旧运行档和旧授权](../../plugins/use-ema/src/services/actor-host.ts#L192)时，管理员才能在[工坊](boot.md#工坊里的对话)点「启动」首次开通。
 
 - **本地存档。** 新实例使用 `actors/`。已绑定的旧实例可能[沿用原目录](storage.md#旧档和开发输出)，因为授权绑定了绝对路径。[`ActorRuntime.restore`](../../plugins/ema-world-room-hd0/resident/service.mjs) 可从旧检查点接续未过期的牵挂。中断的设备操作按[提交阶段](storage.md#世界与适配器)恢复，不补发旧草稿。
-- **自主活动。** 宿主只让[已登记且启用的角色](../../plugins/use-ema/src/services/actor-host.ts#L272)恢复运行。旧档中因单次费用高于预估而留下的 `prevent` 不代表用户暂停。[恢复时沿用角色自己的观察时间和账本](../../plugins/ema-world-room-hd0/tests/lifecycle.check.mjs#L57)，余额不足仍要等到续额；不重放上一次请求。
+- **自主活动。** 宿主只让[已登记且启用的角色](../../plugins/use-ema/src/services/actor-host.ts#L273)恢复运行。旧档中因单次费用高于预估而留下的 `prevent` 不代表用户暂停。[恢复时沿用角色自己的观察时间和账本](../../plugins/ema-world-room-hd0/tests/lifecycle.check.mjs#L57)，余额不足仍要等到续额；不重放上一次请求。
 
-**已在 Penguin 登记的伙伴不要再次登记。** 更新原机程序前停止旧写入者，保留[原角色目录、实例、`owner.json` 和授权](../../plugins/use-ema/src/services/actor-host.ts#L120)，连同书库和整个 `state/` 原地接续。已暂停的伙伴仍暂停。
+**已在 Penguin 登记的伙伴不要再次登记。** 更新原机程序前停止旧写入者，保留[原角色目录、实例、`owner.json` 和授权](../../plugins/use-ema/src/services/actor-host.ts#L121)，连同书库和整个 `state/` 原地接续。已暂停的伙伴仍暂停。
 
 旧版 `writer.sqlite` 可能只作写锁，未建表时从 `resume.json` 恢复。[首次提交](../../packages/ema-actor/src/archive-writer.ts#L187)后，世界和角色进度以库中的 `checkpoint` 为准。保留数据库及事务日志，不要用旧 JSON 回退或直接降级。[已建表却缺少记录](../../packages/ema-actor/src/archive-writer.ts#L70)或库损坏时停写核查。
 
@@ -72,7 +72,7 @@ Penguin 宿主内的 [`ActorHost`](../../plugins/use-ema/src/services/actor-host
 
 旧对话和训练样本中的动作标签只作文本保留。工具仍是 [`post`、`act` 和 `recall`](actor.md#任务与回复)。把 `act({choice})` 改为 [`act({here, world, action, args})`](#http:现场行动与回忆)，没有参数时省略 `args`。例如[走到书桌旁](../../plugins/ema-world-room-hd0/src/room-turn.ts#L88)，用 `move` 配合 `args: {object: "desk"}`，不用地点名当动作。不要重放旧动作编号，也不要把上轮的 `here` 用在下一轮。
 
-[`refreshDialoguePrefix`](../../plugins/use-ema/src/services/persona-sync.ts#L278) 只更新[能完整识别的旧版说明](../../plugins/use-ema/src/services/persona-sync.ts#L138)，不改源人设。自行编辑的提示和 [`ema-world` 技能](../../plugins/use-ema/src/services/persona-sync.ts#L96)需在 Penguin 中核对。MCP [工具定义改变](../../plugins/use-ema/src/services/actor-context.ts#L139)时，角色会用新的模型会话接续，保留原来的角色身份和聊天记录。
+[`refreshDialoguePrefix`](../../plugins/use-ema/src/services/persona-sync.ts#L278) 只更新[能完整识别的旧版说明](../../plugins/use-ema/src/services/persona-sync.ts#L138)，不改源人设。自行编辑的提示和 [`ema-world` 技能](../../plugins/use-ema/src/services/persona-sync.ts#L96)需在 Penguin 中核对。MCP [工具定义改变](../../plugins/use-ema/src/services/actor-context.ts#L155)时，角色会用新的模型会话接续，保留原来的角色身份和聊天记录。
 
 ## 旧会话与回执
 
@@ -96,7 +96,7 @@ Penguin 宿主内的 [`ActorHost`](../../plugins/use-ema/src/services/actor-host
 
 **记忆冷档。** 首次[提交认知状态](../../packages/ema-memory/src/archive/store.ts#L64)前，仍可读取[旧 `cognitive-state.json`](../../packages/ema-memory/src/archive/verbatim.ts#L19)。接管后，原文、索引和进度只在 `cold-archive.sqlite` 更新。[新库不完整](../../packages/ema-memory/src/archive/verbatim.ts#L61)时先停写核对。不要移走整库：只剩旧文件时，无法区分首次升级和新库丢失。
 
-新场景按[完整会话和首末位置](../../packages/ema-memory/src/micro-dream.ts#L18)编号。旧版整理中断留下的原文，只有逐条核对会话、位置和[原话](../../packages/ema-memory/src/archive/store.ts#L97)后，才能沿用旧编号补全索引。
+新场景按[完整会话和首末位置](../../packages/ema-memory/src/micro-dream.ts#L19)编号。旧版整理中断留下的原文，只有逐条核对会话、位置和[原话](../../packages/ema-memory/src/archive/store.ts#L97)后，才能沿用旧编号补全索引。
 
 **公共书架。** `places.sqlite` 按来源接管缓存。只有尚未接管的来源才读[旧 `public-shelf-<key>.json`](../../packages/ema-world/src/reading/shelf-store.ts#L56)。[首次写翻阅记录](../../packages/ema-world/src/reading/shelf-store.ts#L93)时，在同一事务内导入 `reading.sqlite`。缓存过期或记录清理后，都不从旧件补回。
 
@@ -132,5 +132,5 @@ WorldHub 不再自建输入队列。托管角色使用宿主的 [`CompanionRunti
 
 只有最后一个调用者已经切换、未完成请求已有归属、需要恢复的旧档都能由新路径读取，才可删除旧入口。
 
-- **旧排期。** `ema schedule ls` [查看旧记录](../../packages/ema/src/cli/schedule-commands.ts#L6)，`ema schedule cancel <id>` 取消指定记录。[/world/schedule](../../plugins/use-ema/src/routes/hub-cognitive-routes.ts#L271) 不再接受新排期。旧排期即使到点，也不会触发[自主观察](attention.md#调度与恢复)。
+- **旧排期。** `ema schedule ls` [查看旧记录](../../packages/ema/src/cli/schedule-commands.ts#L6)，`ema schedule cancel <id>` 取消指定记录。[/world/schedule](../../plugins/use-ema/src/routes/hub-cognitive-routes.ts#L272) 不再接受新排期。旧排期即使到点，也不会触发[自主观察](attention.md#调度与恢复)。
 - [场景整理](memory.md#后台整理与回忆索引)时，[`EmaMicroDreamEngine.runMicroDreamD0`](../../packages/ema-persona/src/dreaming/micro-dream.ts) 仅在显式回放或未接入角色日志时读取模型轨迹。在线角色日志为空时，不能改读轨迹代替已提交的对话。

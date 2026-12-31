@@ -8,9 +8,10 @@ import { DatabaseSync } from "node:sqlite";
 import { isDeepStrictEqual as equal } from "node:util";
 import { parse } from "smol-toml";
 import {
-  ActorStore, acquireArchiveWriter, readArchiveCheckpoint, actorBinding,
+  ActorStore, acquireArchiveWriter, readArchiveCheckpoint,
   restorableClock,
 } from "@prism-shadow/ema-actor";
+import { actorBinding } from "../src/services/actor-binding.ts";
 import { installation } from "../../ema-world-room-hd0/resident/identity.ts";
 import { digest, owned, read } from "../../ema-world-room-hd0/resident/io.ts";
 import { worldCheckpoint } from "../../ema-world-room-hd0/runtime/checkpoint.mjs";

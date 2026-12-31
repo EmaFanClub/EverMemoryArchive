@@ -2,7 +2,7 @@ import { describe, expect, it, afterEach } from "vitest";
 import { mkdtempSync, rmSync, writeFileSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { dialogueForRoute } from "@prism-shadow/ema-actor/activities/config.js";
+import { dialogueForRoute } from "@prism-shadow/ema-penguin/activities.js";
 import { cognitionFor, parseCognitionConfig } from "@prism-shadow/ema-cognition/profile.js";
 import {
   buildWorldAgentTurnPrompt,

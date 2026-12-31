@@ -11,9 +11,11 @@ import { stringify } from "smol-toml";
 import { sendPersonaChatMessage } from "../src/studio-chat.js";
 import { createUseEmaRoutes } from "../src/routes.js";
 import {
-  actorBinding, actorDigest, actorEvidence, DEFAULT_ACTOR_CONTEXT_BYTES, readArchiveCheckpoint,
-  sharedRoute, startActor, type ActorBinding,
+  actorDigest, actorEvidence, readArchiveCheckpoint, startActor, type ActorBinding,
 } from "@prism-shadow/ema-actor";
+import { DEFAULT_ACTOR_CONTEXT_BYTES } from "@prism-shadow/ema-memory/cognition/dialogue.js";
+import { sharedRoute } from "@prism-shadow/ema-world/contact.js";
+import { actorBinding } from "../src/services/actor-binding.js";
 import { emptyMetrics } from "@prism-shadow/ema-penguin/pricing.js";
 import { ensureEmaGlobalConfig } from "@prism-shadow/ema-penguin/project.js";
 import { loadOrCreateCognitiveState, saveCognitiveState } from "@prism-shadow/ema-persona/state.js";
@@ -256,6 +258,7 @@ it.each(["archive","disconnect","partial","lost","other","blocked","beforeSend",
   const confirmed=fault==="archive" || fault==="disconnect" || fault==="partial";
   const uncertain=fault==="lost" || fault==="other";
   const retry=!confirmed && !uncertain;
+  let beforeReset:unknown, afterReset:unknown;
   const request=f.actions.requestWorld!;
   f.actions.requestWorld=(path,init)=>{
     if(init.method!=="POST")return request(path,init);
@@ -269,7 +272,12 @@ it.each(["archive","disconnect","partial","lost","other","blocked","beforeSend",
   if(confirmed || uncertain || fault==="beforeSend" || fault==="blocked")f.control.accepted=async()=>{
     if(fault==="other")f.control.ackChannel="elsewhere";
     await f.tools().post(confirmed?["first","second"]:["other"]);
-    if(fault==="archive") resetPersonaChatState(id,f.dir);
+    if(fault==="archive") {
+      const current=f.tools();
+      beforeReset=await current.recall("阿南");
+      resetPersonaChatState(id,f.dir);
+      afterReset=await current.recall("阿南");
+    }
   };
   if(fault==="forged")f.events.push(...forgedPost("fake"));
   if(fault==="draft")f.events.push(forgedPost("draft")[0]);
@@ -283,6 +291,10 @@ it.each(["archive","disconnect","partial","lost","other","blocked","beforeSend",
   expect(f.sent.map(m=>m.message)).toEqual(confirmed?["first","second"]:uncertain?["other"]:[]);
   expect(pending).toBe(retry);
   expect(beforeAcceptance).toEqual([]);
+  if (fault==="archive") {
+    expect(beforeReset).toContain("阿南");
+    expect(afterReset).toBe("没有找到相关经历。");
+  }
   expect(firstStages).toEqual(fault==="reject"?[]:confirmed
     ? ["submitted","handoff","posted",...(fault==="archive"?["returned"]:[])]
     : uncertain ? ["submitted","handoff","uncertain"]

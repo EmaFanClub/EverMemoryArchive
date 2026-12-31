@@ -3,7 +3,7 @@ import { useMedium } from "./text-world.js";
 import { randomBytes, randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { actorDigest, sharedAccess, type ActorBinding } from "@prism-shadow/ema-actor";
+import { actorDigest, type ActorBinding } from "@prism-shadow/ema-actor";
 import { escapeXml } from "@prism-shadow/ema-cognition/input-xml.js";
 import type { EmaRouter, ContextSink, EmaInput } from "@prism-shadow/ema-world/interfaces.js";
 import type { ContextPerception } from "@prism-shadow/ema-cognition/context-perception.js";
@@ -12,7 +12,8 @@ import type { InboxAttention } from "@prism-shadow/ema-cognition/input-batcher.j
 import {
   inboxModeFor as modeFor, recordInboxReceipt as recordReceipt, type InboxBasis,
 } from "@prism-shadow/ema-cognition/inbox-store.js";
-import { boundActor, contactFor } from "./shared-turn.js";
+import { boundActor } from "./actor-binding.js";
+import { contactFor, sharedAccess } from "./shared-turn.js";
 import { sanitizeSingleLineText } from "./persona-store.js";
 
 type Target = {personaId:string;latestCfg:EmaGlobalConfig};
@@ -49,7 +50,7 @@ export function conversationCue(batch:readonly EmaInput[],paired:boolean,name?:s
     addressCue(name)+"\n";
 }
 
-export { sharedAccess, modeFor, recordReceipt };
+export { modeFor, recordReceipt };
 
 // The World ID comes from the mounted host, not the event. Use only the
 // already-approved one-peer route, including both identity namespaces. No

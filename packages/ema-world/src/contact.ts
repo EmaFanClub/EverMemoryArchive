@@ -1,14 +1,24 @@
 /** Invitations have one owner and one pinned route. Only the originating
  * turn can update them; a recalled invitation never grants access. */
 import {createHash, randomBytes} from "node:crypto";
-import {closeSync, openSync, readFileSync, realpathSync, renameSync,
-        unlinkSync, writeFileSync, fsyncSync, lstatSync} from "node:fs";
-import {join} from "node:path";
-import {isDeepStrictEqual} from "node:util";
-import {withSnapshot} from "./history-window.js";
-import type {ActorBinding} from "./actor-turn.js";
+import { isDeepStrictEqual } from "node:util";
 
-import {contactInputs, sharedAccess, type ContactInput, type ContactAccess, type SharedRoute} from "../contact.js";
+export type SharedRoute = {world:string; channel:string; account:string; people:readonly string[]};
+export function sharedRoute(p: SharedRoute) {
+  if (!p || !isConcept(p.world) ||
+      !Array.isArray(p.people) || !p.people.length ||
+      [p.channel,p.account,...p.people].some(id => typeof id !== "string" || !id.trim())) return "";
+  return hash([p.world,p.channel,p.account,[...p.people].sort()]);
+}
+
+export type ContactInput = {id:string; at:number; sender:string; content:string};
+export function contactInputs(route:SharedRoute|null, grant:{at:number; since:number}, inputs:readonly ContactInput[]) {
+  return inputs.length <= 10 && inputs.every(m =>
+    Number.isSafeInteger(m.at) && m.at >= grant.since && m.at <= grant.at + 1000 && grant.at - m.at <= 15*60000 &&
+    typeof m.id === "string" && m.id && m.content?.trim() &&
+    (route ? route.people.includes(m.sender) : m.sender === "player"));
+}
+
 type Access={route:string;since:number;offset:number;activities:string[]};
 const timeLabel={soon:"一会儿",today:"今天",tonight:"今晚",tomorrow:"明天",tomorrowNight:"明晚",later:"改天"};
 const answerLabel={accepted:"明确答应",declined:"明确拒绝",deferred:"改天再说",unclear:"回应未明",different:"并非本人"};
@@ -26,48 +36,8 @@ const hash=(v:unknown)=>createHash("sha256").update(JSON.stringify(v)).digest("h
 const isConcept=(s:unknown):s is string=>typeof s==="string"&&/^[a-zA-Z][a-zA-Z0-9._-]{0,39}$/.test(s);
 const stamp=(v:unknown):v is number=>Number.isSafeInteger(v)&&Number(v)>0;
 const digest=(v:unknown):v is string=>typeof v==="string"&&/^[a-f0-9]{64}$/.test(v);
-const obj=(v:unknown):v is Record<string,unknown>=>!!v&&typeof v==="object"&&!Array.isArray(v);
 const oneOf=<T extends string>(a:readonly T[],v:unknown):v is T=>typeof v==="string"&&a.some(k=>k===v);
 const H=3600000,D=24*H;
-function load(file:string):unknown{
- return withSnapshot(file,true,(fd,size)=>size<=32768?JSON.parse(readFileSync(fd,"utf8")):null)??null;
-}
-function access(b:ActorBinding,now:number,route:SharedRoute|null=null,turn?:Turn){
- try{
-  if(!stamp(now)||realpathSync(b.privateDir)!==b.privateDir)return;
-  const st=lstatSync(b.privateDir);
-  if(!st.isDirectory()||process.getuid&&(st.uid!==process.getuid()||(st.mode&63)))return;
-  const bound=(v:unknown)=>obj(v)&&v.v===1&&v.actor===b.persona&&v.key===b.key&&v.project===b.project&&v.space===b.space&&v.source===b.source;
-  if(!bound(load(join(b.privateDir,"grant.json"))))return;
-  const permit=sharedAccess(b,route,now,turn?.contact);
-  if(!permit || (turn && !contactInputs(route,permit,turn.inputs)))return;
-  const {offset,activities}=permit;
-  if(typeof offset!=="number"||!Number.isInteger(offset)||Math.abs(offset)>840||
-     !Array.isArray(activities)||!activities.length||activities.length>48||!activities.every(isConcept))return;
-  const g={route:permit.route,since:permit.since,offset,activities};
-  const scope=hash([b.key,b.project,b.space,b.source,g.route,g.since,g.activities,g.offset]);
-  const file=join(b.privateDir,"shared-moments.json");
-  const raw=lstatSync(file,{throwIfNoEntry:false})?load(file) as Index|null:undefined;
-  const db:Index={scope,seq:0,moments:[]};
-  if(raw===null)return;
-  if(raw!==undefined&&raw.scope===scope){
-   if(!(raw.seq===0||stamp(raw.seq))||raw.seq>=2**48||!Array.isArray(raw.moments)||raw.moments.length>12)return;
-   db.seq=raw.seq;
-   for(const m of raw.moments){
-    if(!stamp(m.id)||m.id>raw.seq||!isConcept(m.from)||!g.activities.includes(m.activity)||!oneOf(times,m.when)||
-       !Array.isArray(m.history)||!m.history.length||m.history.length>6||m.history[0]?.state!=="offered")return;
-    let at=g.since;
-    const history:Evidence[]=[];
-    for(const e of m.history){
-     if(!stamp(e.at)||e.at<at||e.at>now+1000||!digest(e.proof)||!oneOf(states,e.state))return;
-     at=e.at;history.push({at,proof:e.proof,state:e.state});
-    }
-    if(now-at<7*D)db.moments.push({...(m.privateChange===true?{privateChange:true as const}:{}),id:m.id,activity:m.activity,when:m.when,from:m.from,history});
-   }
-  }
-  return {g,db,file,version:hash(raw??null)};
- }catch{return;}
-}
 function windowOf(m:Moment,offset:number){
  const at=m.history[0]!.at, delta=offset*60000, day=Math.floor((at+delta)/D)*D-delta;
  switch(m.when){
@@ -91,22 +61,48 @@ function recall(db:Index,g:Access,now:number){
  return db.moments.map(m=>({m,row:view(m,g,now)})).filter(x=>x.row.state!=="different")
    .sort(({row:x},{row:y})=>weight(y)-weight(x)||x.ageMinutes-y.ageMinutes||y.ref-x.ref).slice(0,3);
 }
-export function sharedRecall(b:ActorBinding,now:number):SharedRecall[]{
- const a=access(b,now);
- return a?recall(a.db,a.g,now).map(x=>x.row):[];
-}
 const terminal=(s:State)=>["withdrawn","declined","different"].includes(s);
-type Turn={at:number;inputs:readonly ContactInput[];visible?:readonly SharedRecall[];contact?:ContactAccess};
+export type ContactTurn={at:number;inputs:readonly ContactInput[];visible?:readonly SharedRecall[]};
+type Publish=(next:Index,at:number)=>boolean;
 type Change=(posted:boolean,at:number)=>boolean;
+
+/** Interpret a single authorized snapshot. Only the owner can publish its successor. */
+export function invitations(saved: unknown, scope: string,
+  permit: {route:string;since:number;offset:unknown;activities:unknown}, now:number,
+  publish:Publish) {
+ const {offset,activities}=permit;
+ if(typeof offset!=="number"||!Number.isInteger(offset)||Math.abs(offset)>840||
+    !Array.isArray(activities)||!activities.length||activities.length>48||!activities.every(isConcept))return;
+ const g={route:permit.route,since:permit.since,offset,activities};
+ const raw=saved as Index|undefined|null;
+ const db:Index={scope,seq:0,moments:[]};
+ if(raw===null)return;
+ if(raw!==undefined&&raw.scope===scope){
+  if(!(raw.seq===0||stamp(raw.seq))||raw.seq>=2**48||!Array.isArray(raw.moments)||raw.moments.length>12)return;
+  db.seq=raw.seq;
+  for(const m of raw.moments){
+   if(!stamp(m.id)||m.id>raw.seq||!isConcept(m.from)||!g.activities.includes(m.activity)||!oneOf(times,m.when)||
+      !Array.isArray(m.history)||!m.history.length||m.history.length>6||m.history[0]?.state!=="offered")return;
+   let at=g.since;
+   const history:Evidence[]=[];
+   for(const e of m.history){
+    if(!stamp(e.at)||e.at<at||e.at>now+1000||!digest(e.proof)||!oneOf(states,e.state))return;
+    at=e.at;history.push({at,proof:e.proof,state:e.state});
+   }
+   if(now-at<7*D)db.moments.push({...(m.privateChange===true?{privateChange:true as const}:{}),id:m.id,activity:m.activity,when:m.when,from:m.from,history});
+  }
+ }
+ const recent=recall(db,g,now);
+ return {rows:recent.map(x=>x.row),open:(route:SharedRoute|null,t:ContactTurn)=>open(db,g,recent,route,t,publish)};
+}
+
 /** A turn can record one change, never send an invitation or answer for the other person. */
-function open(b:ActorBinding,route:SharedRoute|null,t:Turn) {
+function open(db:Index,g:Access,recent:ReturnType<typeof recall>,route:SharedRoute|null,t:ContactTurn,
+  publish:Publish) {
  if(!route&&!t.inputs.length)return;
- const a=access(b,t.at,route,t);
- if(!a)return;
- const {g,db,file,version}=a;
- const selected=recall(db,g,t.at).filter(({m,row})=>
+ const selected=recent.filter(({m,row})=>
    row.period!=="past"&&!terminal(row.state)&&(route?m.from===route.world&&!m.privateChange:
-     !t.visible||t.visible.some(v=>isDeepStrictEqual(v,row))));
+     t.visible?.some(v=>isDeepStrictEqual(v,row))));
  if(!route&&!selected.length)return;
  const inputKey=t.inputs.length?hash([!!route,g.route,t.inputs.map(i=>i.id)]):randomBytes(32).toString("hex");
  let pending:Change|undefined, closed=false;
@@ -155,38 +151,12 @@ function open(b:ActorBinding,route:SharedRoute|null,t:Turn) {
   if(closed)return false;
   closed=true;
   if(!pending||!stamp(at)||at<t.at||at-t.at>5*60000)return false;
-  // The exclusive file is the replacement. Publishing it also releases the lock.
-  const lock=file+".lock";
-  let fd:number|undefined, published=false;
-  try{
-   fd=openSync(lock,"wx",0o600);
-   const current=access(b,at,route);
-   if(!current||current.version!==version||current.db.scope!==db.scope||
-      db.moments.some(m=>m.history.some(e=>e.proof===inputKey))||!pending(posted===true,at))return false;
-   db.moments=db.moments.sort((x,y)=>x.history.at(-1)!.at-y.history.at(-1)!.at).slice(-12);
-   writeFileSync(fd,JSON.stringify(db));
-   fsyncSync(fd);
-   renameSync(lock,file);
-   published=true;
-   return true;
-  }catch{return false;}
-  finally{
-   if(fd!==undefined)closeSync(fd);
-   if(fd!==undefined&&!published)try{unlinkSync(lock);}catch{}
-  }
+  if(db.moments.some(m=>m.history.some(e=>e.proof===inputKey))||!pending(posted===true,at))return false;
+  db.moments=db.moments.sort((x,y)=>x.history.at(-1)!.at-y.history.at(-1)!.at).slice(-12);
+  return publish(db,at);
  }
- return {rows,invitation,finish};
-}
-export function sharedWorldTurn(b:ActorBinding,route:SharedRoute,t:Turn){return route ? open(b,route,t) : undefined;}
-export function sharedPrivateTurn(b:ActorBinding,t:Turn){return open(b,null,t);}
-
-type Window=NonNullable<ReturnType<typeof open>>;
-
-export function sharedHint(window:Window|undefined,source:"private"|"world",canAnswer=true){
- if(!window)return "";
- const prior=window.rows.length>0;
- const world=source==="world";
- return "\n"+(world?"只记录实际发出或撤回的邀请。":"")+
-   (world&&prior?"此前的邀请（非新消息）："+JSON.stringify(window.rows)+"。":"")+
-   (prior&&canAnswer?"只按对方本次回应更新。":"")+"邀请不是提醒。转述、假设、含糊应声或沉默都不算答应。";
+ const hint="\n"+(route?"只记录实际发出或撤回的邀请。":"")+
+   (route&&rows.length?"此前的邀请（非新消息）："+JSON.stringify(rows)+"。":"")+
+   (rows.length&&t.inputs.length?"只按对方本次回应更新。":"")+"邀请不是提醒。转述、假设、含糊应声或沉默都不算答应。";
+ return {rows,hint,invitation,finish};
 }

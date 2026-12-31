@@ -1,8 +1,10 @@
 import {
-  ACTOR_EVENTS, actorCurrent, actorEvidence, actorHistory, autonomous, type ActorBinding,
+  ACTOR_EVENTS, actorEvidence, autonomous, type ActorBinding,
   type ActorEvidence, type ActorSession, type AutonomousMemory,
 } from "@prism-shadow/ema-actor";
 import { actorFrame, actorProjection, recallMemory, sceneWindow, type ActorFrame } from "@prism-shadow/ema-memory";
+import { actorHistory } from "@prism-shadow/ema-memory/cognition/dialogue.js";
+import { actorCurrent } from "@prism-shadow/ema-cognition/context-perception.js";
 import { cognitionFor } from "@prism-shadow/ema-cognition/profile.js";
 import type { EmaGlobalConfig } from "@prism-shadow/ema-penguin/project.js";
 import type { EmaInput } from "@prism-shadow/ema-world/interfaces.js";
@@ -10,7 +12,7 @@ import { warnNonFatal } from "../shared.js";
 import type { PersonaChatSession } from "./chat-session.js";
 import { createCompanionMicroDreamCoordinator } from "./companion-lifecycle.js";
 import { localReader, memoryReader, MemoryReaders } from "./memory-reader.js";
-import { encounter } from "./shared-turn.js";
+import { encounter, sharedRecall } from "./shared-turn.js";
 
 export const actorEvents=ACTOR_EVENTS;
 export type MemoryInput = {
@@ -35,6 +37,7 @@ export type Memory = {
 export type Connection = {dataRoot:string;config:EmaGlobalConfig;provider:string;modelId:string};
 type ArchiveInput = MemoryInput & {
   directory:string; log?:PersonaChatSession; binding?:ActorBinding; connection?:Connection;
+  dialogue?:ActorFrame["dialogue"];
   elastic?:boolean; offline?:boolean; snapshot?:{recorded?:ActorFrame["recorded"]; body?:unknown};
 };
 type Slice = Omit<MemoryTurn,"commit"> & Partial<Omit<ReturnType<typeof actorProjection>,"privateWords">>;
@@ -112,11 +115,16 @@ export function openMemory(memory:Memory,input:ArchiveInput):OpenTurn {
 function archive(input:ArchiveInput, read?:ReturnType<typeof memoryReader>, extra=0):Slice & Pick<OpenTurn,"prepare"|"refit"> {
   const {directory,actor,log,binding,audience,now,budget,event}=input;
   const source=log && actorEvidence(log,actor,now,audience);
-  const frame:ActorFrame=binding ? actorFrame(binding,now,source,audience,budget,input.snapshot) : {
-    actor, scenes:sceneWindow({directory,persona:actor}), experience:[],
+  const experience:ActorFrame["experience"]=[];
+  const current=binding && actorCurrent(binding,now,input.snapshot?.body,experience);
+  const frame:ActorFrame=binding ? actorFrame(binding,now,source,audience,budget,{
+    recorded:input.snapshot?.recorded, current:input.offline ? undefined : current, experience,
+    shared:sharedRecall(binding,now),
+  }) : {
+    actor, scenes:sceneWindow({directory,persona:actor}), experience,
     dialogue:source ? actorHistory(source,actor,now,audience) : [],
   };
-  if (input.offline) delete frame.current;
+  if (input.dialogue) frame.dialogue = input.dialogue;
   const direct=actorProjection(frame,event,budget);
   function refit(room=budget, active?:ActorSession, selected?:Parameters<typeof actorProjection>[3]) {
     const limit=Math.min(room,budget);

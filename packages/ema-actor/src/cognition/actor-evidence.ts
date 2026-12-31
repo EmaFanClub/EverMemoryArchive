@@ -1,31 +1,8 @@
-import { basename } from "node:path";
-import { ActorStore, ActorStoreError, type ActorMessage } from "../actor-store.js";
+import type { ActorMessage, ActorStore } from "../actor-store.js";
+import { row, list, code, plain, clip } from "@prism-shadow/ema-cognition/context-perception.js";
+import { isPrivateWorld, privateOrigin } from "@prism-shadow/ema-world/settings.js";
 import { normalizeFriendlySpeakerName, worldSpeaker } from "@prism-shadow/ema-cognition/speaker.js";
 import { unseen, type ActorAudience, type ActorSession, type LiveConversationTurn } from "./actor-session.js";
-
-const privateRoutes = { studio:"studio:chat", webui:"webui:chat", hd0:"hd0:room" } as const;
-type Origin = keyof typeof privateRoutes;
-
-/** Source of a local conversation, not the grant that owns its archive.
- * Studio records predate the distinction: never infer a room or a device. */
-export function privateOrigin(world: unknown, channel: unknown): Origin | undefined {
-  if (typeof world !== "string" || !Object.hasOwn(privateRoutes, world)) return;
-  const origin = world as Origin;
-  return privateRoutes[origin] === channel ? origin : undefined;
-}
-
-/** Use an installed scope only for the route it actually binds. Outside a
- * pin a fully qualified channel still identifies its own audience. */
-export function memoryScope(
-  world: string, channel: string, pin?: { world: string; channelId: string; scope: string },
-): string | undefined {
-  if (!world || !channel) return;
-  if (Object.hasOwn(privateRoutes, world)) return privateOrigin(world, channel) ? "studio:chat" : undefined;
-  if (pin?.world === world && pin.channelId === channel) {
-    return pin.scope && pin.scope !== "studio:chat" ? pin.scope : undefined;
-  }
-  return channel.startsWith(world + ":") && channel !== pin?.scope ? channel : undefined;
-}
 
 export const turnId = (session:string, end:number) => session + "#" + end;
 
@@ -71,7 +48,7 @@ export function committedActorTurns(store: ActorStore, cursors: Readonly<Record<
     if (batch.length && !sameBatch(batch[batch.length-1], m)) finish();
     if (!batch.length) {
       // Private turns remain local. The next channel starts its own scene.
-      if (!m.world || !m.channel || Object.hasOwn(privateRoutes, m.world) || !startsAt(m.actorTurn, i)) return true;
+      if (!m.world || !m.channel || isPrivateWorld(m.world) || !startsAt(m.actorTurn, i)) return true;
       if (turns.length && (m.world !== turns[0].world || m.channel !== turns[0].channel)) return false;
       first = i;
     }
@@ -85,35 +62,10 @@ export function committedActorTurns(store: ActorStore, cursors: Readonly<Record<
 }
 
 type Row = Record<string, unknown>;
-/** Default for identity and evidence together. Callers can pass their actual room. */
-export const DEFAULT_ACTOR_CONTEXT_BYTES = 32 * 1024;
-export type Episode = { at: number; kind: "activity" | "reflection" | "displayed"; text: string };
-export type CurrentActivity = { at: number; place: string; activity: string; book?: string; page?: number };
 export type DialogueItem = {
   at: number; visitor: string; self: string; origin?: "webui" | "hd0";
   world?: string; senderName?: string; elsewhere?: boolean;
 };
-/** One row per line or exchange. Print the date and source once per run.
- * For byte accounting either neighbour works: reversing a run changes
- * which row pays for its header, never the size of the header. */
-export function dialogueRow(d:DialogueItem, neighbour?:DialogueItem) {
-  const time=new Date(d.at).toISOString().slice(0,16);
-  const same=neighbour && d.world===neighbour.world && d.origin===neighbour.origin &&
-    d.elsewhere===neighbour.elsewhere && Math.floor(d.at/86400000)===Math.floor(neighbour.at/86400000);
-  const stamp=same ? time.slice(11) : time+"Z "+(d.elsewhere?"别处:":"")+(d.world??d.origin??"studio");
-  return [stamp,d.senderName??"",d.visitor,...(d.self?[d.self]:[])];
-}
-export const row = (v:unknown): Row => v && typeof v==="object" && !Array.isArray(v) ? v as Row : {};
-export const list = (v:unknown):unknown[] => Array.isArray(v)?v:[];
-export const code = (v:unknown) => typeof v==="string" && /^[\w:.-]{1,100}$/.test(v)?v:"";
-export const plain = (v:unknown) => typeof v === "string" ? v.replace(/[\p{C}\s]+/gu," ").trim() : "";
-export function clip(v:unknown,n:number) {
-  const s=plain(v);
-  return s.length<=n?s:Array.from(s.slice(0,2*n)).slice(0,n-1).join("")+"…";
-}
-
-export const evidence = (x:unknown)=>JSON.stringify(x).replace(/</g,"\\u003c").replace(/>/g,"\\u003e").replace(/&/g,"\\u0026");
-export const sizeOf = (value: unknown) => Buffer.byteLength(evidence(value));
 
 // A new input after an acknowledgement cannot continue its batch.
 function sameBatch(a:Row | ActorMessage,b:Row | ActorMessage) {
@@ -134,7 +86,7 @@ const words=(text:unknown)=>typeof text==="string" ? text : "";
 function speech(a:Row, b:Row, i:number, start:number, actor:string, now:number, audience?:ActorAudience) {
   const at=Date.parse(String(b.at)), world=code(b.world);
   if (!Number.isFinite(at) || at>now+1000 || (b.role==="companion" && b.speaker!==actor)) return;
-  const local=!b.world || Object.hasOwn(privateRoutes,world);
+  const local=!b.world || isPrivateWorld(world);
   const source=local ? a : b;
   const elsewhere=audience && (audience.world!==source.world || audience.channel!==source.channel);
   if (local) {
@@ -222,62 +174,16 @@ export function actorEvidence<T>(input:T|ActorEvidence<T>,actor:string,now:numbe
   return {[signed]:true,chat,actor,now,audience,messages,lines};
 }
 
-export function actorHistory(chat:unknown, actor:string, now:number,
-  audience?:ActorAudience, active?:ActorSession, limit=DEFAULT_ACTOR_CONTEXT_BYTES):DialogueItem[] {
-  const items:DialogueItem[] = [];
-  let bytes = 1;
-  for (const {item} of actorEvidence(chat,actor,now,audience).lines(active)) {
-    bytes += sizeOf(dialogueRow(item,items.at(-1))) + 1;
-    if (items.length && bytes > limit) break;
-    items.push(item);
-    if (bytes >= limit) break;
-  }
-  return items.reverse();
-}
-
-/** Flat view for callers that display individual lines, not a second history. */
-export function actorDialogue(actor: string, messages: readonly ActorMessage[], audience: ActorAudience, active?: ActorSession) {
-  type Line = Pick<ActorMessage, "role" | "text" | "at" | "senderName"> & {world:string; elsewhere:boolean};
-  const lines: Line[] = [];
-  for (const item of actorHistory({personaId:actor, messages}, actor, Date.now(), audience, active)) {
-    const source = {world:item.world ?? item.origin ?? "studio", elsewhere:!!item.elsewhere, at:new Date(item.at).toISOString()};
-    if (item.visitor) lines.push({...source, role:"user", text:item.visitor, senderName:item.senderName});
-    if (item.self) lines.push({...source, role:"companion", text:item.self});
-  }
-  return lines;
-}
-
-export function dialogueWindow({directory, persona, space}: {directory:string; persona:string; space:string},
-  now: number, audience?: ActorAudience, log?: unknown, limit=DEFAULT_ACTOR_CONTEXT_BYTES): DialogueItem[] {
-  if (space !== "studio:chat" || basename(directory) !== persona) return [];
-  if (log) return actorHistory(log,persona,now,audience,undefined,limit);
-  // The standalone reader keeps only the suffix that could fit on the wire.
-  const window=suffix<DialogueItem>(limit,(item,next)=>sizeOf(dialogueRow(item,next)));
+/** Verify a forward-only archive without holding its history in memory.
+ * The caller must discard the collected tail if the archive belongs to another actor. */
+export function scanDialogue(store: ActorStore, actor: string, now: number, audience: ActorAudience | undefined,
+  add: (item?: DialogueItem) => void): boolean {
   let previous: Row = {}, start = 0;
-  try {
-    const head = new ActorStore(directory).scan((message,i) => {
-      const current = row(message);
-      if (!sameBatch(previous, current)) start = i;
-      window.add(speech(previous,current,i,start,persona,now,audience)?.item);
-      previous = current;
-    });
-    return head?.personaId === persona ? window.items : [];
-  } catch (err) {
-    if (err instanceof ActorStoreError) return [];
-    throw err;
-  }
-}
-
-// Forward-only stores retain the same bounded tail. Preserve the final
-// exchange intact until the caller knows the real presentation budget.
-export function suffix<T>(limit:number, cost:(item:T,next?:T)=>number) {
-  const items:T[]=[];
-  let bytes=1;
-  function add(item?:T) {
-    if (!item) return;
-    bytes+=cost(item,items.at(-1))+1;
-    items.push(item);
-    while (items.length>1 && bytes>limit) bytes-=cost(items.shift()!,items[0])+1;
-  }
-  return { items, add };
+  const head = store.scan((message,i) => {
+    const current = row(message);
+    if (!sameBatch(previous,current)) start = i;
+    add(speech(previous,current,i,start,actor,now,audience)?.item);
+    previous = current;
+  });
+  return head?.personaId === actor;
 }

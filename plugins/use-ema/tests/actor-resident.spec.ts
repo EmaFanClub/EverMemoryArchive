@@ -3,7 +3,8 @@ import { homedir, tmpdir } from "node:os";
 import { DatabaseSync } from "node:sqlite";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { actorBinding, actorDigest, readArchiveCheckpoint, runActorSession } from "@prism-shadow/ema-actor";
+import { actorDigest, readArchiveCheckpoint, runActorSession } from "@prism-shadow/ema-actor";
+import { actorBinding } from "../src/services/actor-binding.js";
 import { ensureEmaGlobalConfig } from "@prism-shadow/ema-penguin/project.js";
 import { resolveActorContext } from "../src/services/actor-context.js";
 import { ActorHost } from "../src/services/actor-host.js";
@@ -182,9 +183,9 @@ it("drains Room on pause and retires the handle only when the resident loses its
     { createSession: vi.fn(), run: vi.fn(), sessionResult: vi.fn() });
   const open = () => runActorSession(ctx.chat, {
     transport: "host", project: ctx.projectId, identity: ctx.identity, grant: ctx.installation()?.source,
-  }, async active => ({ sessionId: active?.handle ?? crypto.randomUUID() }));
+  }, async ({active}) => ({ sessionId: active?.handle ?? crypto.randomUUID() }));
   const first = await open();
-  first.commit(ctx.chat, () => {});
+  first.commit(ctx.chat);
   expect((await host.setEnabled(id, false)).state).toBe("paused");
   expect(close).toHaveBeenCalledBefore(closeScene);
   expect(host.port(id)).toBeUndefined();

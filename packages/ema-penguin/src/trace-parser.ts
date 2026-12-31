@@ -12,7 +12,7 @@ import {
   approximateTokens,
 } from "@prismshadow/penguin-core/context-limits";
 import type { LiveConversationTurn } from "@prism-shadow/ema-actor/cognition/actor-session.js";
-import { privateOrigin } from "@prism-shadow/ema-actor/cognition/actor-evidence.js";
+import { privateOrigin } from "@prism-shadow/ema-world/settings.js";
 import { acknowledgedMessageIds, type WorldPost } from "@prism-shadow/ema-action";
 import { XMLParser } from "fast-xml-parser";
 import { collectReply } from "./sse-stream.js";

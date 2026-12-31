@@ -8,14 +8,13 @@ import {
   type SceneMemoryIndexItem,
 } from "@prism-shadow/ema-memory";
 import {
-  exportFullActivityBackup, restoreFullActivityBackup,
-} from "@prism-shadow/ema-actor/activities/store-backup.js";
+  exportFullActivityBackup, restoreFullActivityBackup, type DreamJournalEntry, type OpenLoopRecord,
+} from "../services/activity-archive.js";
 import { generatePenguinSystemConfigYaml } from "@prism-shadow/ema-persona";
 import {
   loadOrCreateCognitiveState, readArchiveSnapshot, saveCognitiveState, type CompanionCognitiveState,
 } from "@prism-shadow/ema-persona/state.js";
 import { syncCompanionAgentState } from "@prism-shadow/ema-persona/sync.js";
-import type { DreamJournalEntry, OpenLoopRecord } from "@prism-shadow/ema-actor/activities/types.js";
 import {
   assertSafeId,
   getAgentStateDir,
@@ -236,18 +235,10 @@ export async function handleBackupSnapshotRoute(
     let dreamJournalTruncated = false;
     try {
       const actDbPath = path.join(personaDir, "activities.sqlite");
-      const actBackup = exportFullActivityBackup(actDbPath, {
-        maxOpenLoops: 200,
-        maxJournalEntries: 200,
-      });
-      if (actBackup.exists) {
-        activities = {
-          openLoops: actBackup.openLoops,
-          dreamJournal: actBackup.dreamJournal,
-        };
-        openLoopsTruncated = actBackup.openLoopsTruncated;
-        dreamJournalTruncated = actBackup.dreamJournalTruncated;
-      }
+      const actBackup = exportFullActivityBackup(actDbPath);
+      activities = { openLoops: actBackup.openLoops, dreamJournal: actBackup.dreamJournal };
+      openLoopsTruncated = actBackup.openLoopsTruncated;
+      dreamJournalTruncated = actBackup.dreamJournalTruncated;
     } catch {
       warnings.push("activities.sqlite backup failed");
     }

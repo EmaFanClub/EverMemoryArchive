@@ -1,15 +1,16 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { ACTOR_TOOLS } from "@prism-shadow/ema-persona";
-import {
-  actorBinding, actorDigest, DEFAULT_ACTOR_CONTEXT_BYTES, type ActorAudience, type ActorEvent,
-} from "@prism-shadow/ema-actor";
+import { actorDigest, type ActorAudience, type ActorBinding, type ActorEvent } from "@prism-shadow/ema-actor";
+import { scanDialogue, type DialogueItem } from "@prism-shadow/ema-actor/cognition/actor-evidence.js";
+import { DEFAULT_ACTOR_CONTEXT_BYTES, dialogueRow, sizeOf, suffix } from "@prism-shadow/ema-memory/cognition/dialogue.js";
+import { actorBinding, currentBinding, managedBinding } from "./actor-binding.js";
 import { buildPersonaStyleAnchorBlock, renderCompanionAgentsMd } from "@prism-shadow/ema-persona/sync.js";
 import { PenguinServerLLMClient } from "@prism-shadow/ema-penguin/llm-client.js";
 import { loadEmaGlobalConfig, type EmaGlobalConfig } from "@prism-shadow/ema-penguin/project.js";
 import { DEFAULT_PENGUIN_PROJECT_ID } from "@prism-shadow/ema-penguin/paths.js";
 import { assertSafeId, type UseEmaRuntimeOptions, type WorkbenchHost } from "../shared.js";
-import { actorArchive, type PersonaChatSession } from "./chat-session.js";
+import { actorArchive, ChatArchiveError, chatStore, type PersonaChatSession } from "./chat-session.js";
 import { actorModelPreference, listAvailableChatModels, projectChatModel, resolvePenguinServerConnection } from "./model-catalog.js";
 import { refreshDialoguePrefix } from "./persona-sync.js";
 import { publishedInstance, readActorProfile } from "./persona-store.js";
@@ -20,16 +21,22 @@ import type { Actors } from "./actor-host.js";
 
 const toolContract = actorDigest(JSON.stringify(ACTOR_TOOLS));
 
-/** One actor, independent transports. Permission comes from the installed
- * binding, never a client-provided room flag, message or model output. */
+type TurnOptions = {
+  ceiling?: number; offline?: boolean; log?: PersonaChatSession; audience?: ActorAudience;
+  snapshot?: Actors["snapshot"]; memory?: Memory; connection?: Connection; instance?: string;
+};
+
+/** The public entry accepts a location, never a caller-asserted grant. */
 export function assembleActorTurn(
   directory: string, project: string, event: ActorEvent, now = Date.now(),
-  options: { root?: string; ceiling?: number; offline?: boolean; log?: PersonaChatSession; audience?: ActorAudience;
-    snapshot?: Actors["snapshot"]; memory?:Memory; connection?:Connection; instance?:string } = {},
+  options: TurnOptions & { root?: string } = {},
 ) {
-  const { root } = options;
-  const binding = actorBinding(directory, project, "studio:chat", root);
-  if (!binding) return;
+  const binding = actorBinding(directory, project, "studio:chat", options.root);
+  return binding && assembleBoundTurn(binding, event, now, options);
+}
+
+export function assembleBoundTurn(binding: ActorBinding, event: ActorEvent, now: number, options: TurnOptions) {
+  const { directory, project } = binding;
   // A newly published companion already has a compiled identity, not necessarily training.
   const checkpoint = path.join(directory, "trained-checkpoint.json");
   const anchor = buildPersonaStyleAnchorBlock(path.join(directory, "persona.toml"), "native");
@@ -42,16 +49,25 @@ export function assembleActorTurn(
   const identity = withOrigin(directory, profile);
   const {log, audience} = options;
   const budget = (options.ceiling ?? DEFAULT_ACTOR_CONTEXT_BYTES) - Buffer.byteLength(identity);
-  const turn = openMemory(options.memory ?? unmountedMemory, {
-    directory, actor:binding.persona, projectId:project, binding, event, now, log, audience, budget,
+  const memory = options.memory ?? unmountedMemory;
+  // Both entry points have already bound studio:chat to this directory.
+  // Only standalone reads need a bounded tail; never open it for another provider.
+  let dialogue: DialogueItem[] | undefined;
+  if (!log && archiveFor(memory)) {
+    const tail = suffix<DialogueItem>(budget, (item, next) => sizeOf(dialogueRow(item, next)));
+    try {
+      if (scanDialogue(chatStore(directory), binding.persona, now, audience, tail.add)) dialogue = tail.items;
+    } catch (error) {
+      if (!(error instanceof ChatArchiveError)) throw error;
+    }
+  }
+  const turn = openMemory(memory, {
+    directory, actor:binding.persona, projectId:project, binding, event, now, log, dialogue, audience, budget,
     instance:options.instance, connection:options.connection, offline:options.offline,
     elastic:options.ceiling===undefined, snapshot:options.snapshot?.(binding,now),
   });
   const refit=turn.refit;
-  const valid = () => {
-    const grant = actorBinding(directory, project, binding.space, root);
-    return grant?.source === binding.source && grant.key === binding.key;
-  };
+  const valid = () => currentBinding(binding);
   return Object.assign(turn,{identity, fence:binding.source, valid,
     refit(...args:Parameters<NonNullable<typeof turn.refit>>) {
       if (!valid()) return;
@@ -143,12 +159,10 @@ export async function resolveActorContext(
     if (publishedInstance(personasDir, safeId) !== instance) throw Error("invalid_binding");
     const owner = runtime?.actors;
     if (!owner) return;
-    const { state } = owner.status(safeId);
-    if (state === "unmanaged") return;
-    const root = owner.space(safeId);
-    if (!root) return;
-    const binding = actorBinding(directory, projectId, "studio:chat", root);
-    return binding && { root, memory, connection, instance, source: binding.source, offline: state !== "online", snapshot: owner.snapshot };
+    const managed = managedBinding(directory, projectId, owner);
+    if (!managed?.binding) return;
+    const { root, binding, offline } = managed;
+    return { root, binding, memory, connection, instance, source: binding.source, offline, snapshot: owner.snapshot };
   }
   const transport = host
     ? { kind: "host" as const, client: host }

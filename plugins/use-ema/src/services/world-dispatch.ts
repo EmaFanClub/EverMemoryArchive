@@ -7,7 +7,7 @@ import * as path from "node:path";
 import type { PostTarget, World } from "@prism-shadow/ema-action";
 import { worldSpeaker } from "@prism-shadow/ema-cognition/speaker.js";
 import { receivePlaceGuidance } from "@prism-shadow/ema-world/reading/index.js";
-import { dialogueForRoute } from "@prism-shadow/ema-actor/activities/config.js";
+import { dialogueForRoute } from "@prism-shadow/ema-penguin/activities.js";
 import { EmaMediaScratchpad } from "@prism-shadow/ema-cognition/media-scratchpad.js";
 import { buildWorldAgentTurnPrompt, buildWorldDeferElapsedPrompt } from "@prism-shadow/ema-cognition/world-turn.js";
 import type { ContextTurn } from "@prism-shadow/ema-cognition/context-perception.js";

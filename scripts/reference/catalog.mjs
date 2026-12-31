@@ -21,14 +21,14 @@ const packages = {
   ],
   "ema-actor": [
     "内部能力",
-    "推进角色循环，维护注意力、会话和角色存档。",
-    "从[感知](#packages/ema-cognition)取得本轮可见的内容，决定何时观察。即使没有住处或不使用额外记忆，角色仍能在原会话中交谈、观察和行动。",
+    "推进角色循环，维护注意力、会话游标和已提交的记录。",
+    "[会话](#interfaces/SessionTurn)按实际模型句柄选择本轮输入、绑定工具。授权和模型调用在[宿主](#packages/use-ema)。不使用额外记忆或住处时仍可交谈、观察和行动。",
     "actor",
   ],
   "ema-memory": [
     "内部能力",
     "从角色已提交的记录中选取经历、查找原话，维护场景归档与索引。",
-    "读取[角色](#packages/ema-actor)提供的记录，不拥有前台会话。宿主选择记忆实现，模型调用与训练不在此包。",
+    "从宿主交来的[角色记录](#packages/ema-actor)选取上文。当前活动、经历和获准回想的邀请由宿主提供；记忆不自行打开角色会话库或验证安装授权。",
     "memory:替换角色记忆",
   ],
   "ema-world": [
@@ -39,8 +39,8 @@ const packages = {
   ],
   "ema-core": [
     "内部能力",
-    "提供配置来源、路径与字符串校验，以及终端扩展的类型约定。",
-    "这个私有包不读写文件，也不加载插件。[Penguin 接入](#packages/ema-penguin)读取项目配置，各模块解释自己的字段；[终端](#packages/ema)按需加载命令。",
+    "提供配置来源、路由键、只读文件快照与终端扩展类型。",
+    "这个私有包检查[文件快照](../../packages/ema-core/src/snapshot.ts)，不解释业务字段或加载插件。[Penguin 接入](#packages/ema-penguin)读取项目配置，[终端](#packages/ema)按需加载命令。",
     "storage:根目录与归属",
   ],
   "ema-budget": [
@@ -70,13 +70,13 @@ const packages = {
   "ema-cognition": [
     "内部能力",
     "按收件人分批处理来信，整理可见变化、附件与语音。",
-    "World 提供事实，[收件箱](../../packages/ema-cognition/src/input-batcher.ts)处理投递，[角色](#packages/ema-actor)决定何时回应。媒体预览使用[独立工作线程](../../packages/ema-cognition/src/media-preview-worker.ts)。",
+    "World 提供事实，[收件箱](../../packages/ema-cognition/src/input-batcher.ts)处理投递，[当前感知](../../packages/ema-cognition/src/context-perception.ts)核对现场来源与时效。媒体预览使用[独立工作线程](../../packages/ema-cognition/src/media-preview-worker.ts)。",
     "world:事件与来信",
   ],
   "ema-action": [
     "内部能力",
-    "把角色选择的 post 和 act 对应到本轮目标和世界，核对发言回执。",
-    "[回合动作](#interfaces/TurnActions)只使用宿主交给它的目标，不授予权限。[备忘](../../packages/ema-action/src/notebook.ts)、[表情收藏](../../packages/ema-action/src/sticker-store.ts)和[公开图录](../../packages/ema-action/src/public-reactions.ts)是独立按需工具，不是角色的新命令。",
+    "把角色选择的 post 和 act 对应到本轮目标和世界，检查投递条件和回执。",
+    "[回合动作](#interfaces/TurnActions)只使用宿主提供的目标。[投递账本](../../packages/ema-action/src/delivery-store.ts)和[静默规则](../../packages/ema-action/src/quiet-policy.ts)不授予联系权限。[备忘](../../packages/ema-action/src/notebook.ts)、[表情收藏](../../packages/ema-action/src/sticker-store.ts)和[公开图录](../../packages/ema-action/src/public-reactions.ts)是独立按需工具。",
     "actor:任务与回复",
   ],
   "ema-action-motion": [
@@ -163,6 +163,7 @@ const packages = {
 const contracts = [
   ["packages/ema-core/src/config.ts", "storage:根目录与归属", {
     ConfigSource: ["标记配置快照的来源文件。相对路径以它所在的目录为准，绝对路径和 :memory: 原样保留。", "resolveConfigRelativePath"],
+    RouteKey: "配置指定的世界、频道和范围。投递前须核对三者，不因路由匹配而获得授权。",
   }],
   ["packages/ema-core/src/cli.ts", "cli", {
     EmaCliModule: "终端扩展的默认命令和可选显示格式器，不是 Penguin 服务端命令。",
@@ -279,6 +280,7 @@ const contracts = [
   }],
   [actor + "cognition/actor-session.ts", "actor:游标与传输", {
     ActorSession: ["游标标记已处理范围、其中待补的设备回执及当前句柄已取回的原文位置。句柄失效不改变角色的逻辑会话。", "runActorSession"],
+    SessionTurn: ["本轮会话。bound 保留绑定相符的记录，active 还要求有可续句柄。render 按实际会话准备输入，bind 只在本轮挂接工具。", "runActorSession"],
     ActorAudience: "本轮面向的世界、频道和可选范围。它标明听众，不授予角色档案的读取权。",
   }],
   [host + "services/session-memory.ts", "memory:替换角色记忆", {
@@ -287,11 +289,11 @@ const contracts = [
     MemoryTurn: ["返回本轮的上下文，可提供主动查回和提交回调。提交只通知本轮同一世界和频道新存的非空文字。", "openMemory"],
   }],
   [actor + "actor-store.ts", "memory:近期对话的选取", {
-    ActorMessage: ["角色日志中的一条来信或发言。回想外部来信时，[`worldSpeaker`](../../packages/ema-cognition/src/speaker.ts) 生成的署名与原话分开，不证明跨世界身份。私聊可提交空回复表示沉默；平台确认的主动发言可以单独入档。", "actorHistory", "committedActorTurns"],
+    ActorMessage: ["角色日志中的一条来信或发言。回想外部来信时，[`worldSpeaker`](../../packages/ema-cognition/src/speaker.ts) 生成的署名与原话分开，不证明跨世界身份。私聊可提交空回复表示沉默；平台确认的主动发言可以单独入档。", "actorEvidence", "committedActorTurns"],
   }, actor + "cognition/actor-evidence.ts"],
   [actor + "cognition/actor-evidence.ts", "memory:近期对话的选取", {
-    DialogueItem: "前台取用的一条外部消息或一对私聊记录。留空的一侧不补写，换现场也保留来源。",
-  }],
+    DialogueItem: ["前台取用的一条外部消息或一对私聊记录。留空的一侧不补写，换现场也保留来源。", "actorHistory", "actorDialogue"],
+  }, memory + "cognition/dialogue.ts"],
   [memory + "cognition/recall.ts", "memory:近期对话的选取", {
     ActorScene: ["从回忆索引选出的场景或时期摘要及关键事实，不含完整原文。", "sceneWindow", "recallMemory"],
   }],
@@ -303,8 +305,8 @@ const contracts = [
     ActorFrame: ["默认记忆与本地检索共用的对话、场景和生活经历。前台按本轮预算选取材料。", "actorFrame", "actorProjection"],
   }],
   [actor + "cognition/actor-turn.ts", "actor:换了现场如何接续", {
-    ActorBinding: ["核对角色、项目和安装授权后取得的本地绑定。它决定可读的生活经历，不由来信指定。", "actorBinding"],
-  }],
+    ActorBinding: ["宿主核对角色、项目和安装授权后交给会话的本地绑定。来信不能指定它或绕过撤权。", "actorBinding", "currentBinding"],
+  }, host + "services/actor-binding.ts"],
   [actor + "cognition/actor-session.ts", "memory:后台整理与回忆索引", {
     LiveConversationTurn: ["后台整理的一轮输入。在线路径按已提交的外部交谈分批，分别保留来信、确认的发言和可选的私有表达。", "liveItem"],
   }, memory + "episodes.ts"],

@@ -5,6 +5,13 @@ export interface ConfigSource {
   configPath: string;
 }
 
+/** Exact route pinned by configuration, independent of any World implementation. */
+export interface RouteKey {
+  world: string;
+  channelId: string;
+  scope: string;
+}
+
 export function resolveConfigRelativePath(rawPath: string, configPath: string): string {
   const trimmed = rawPath.trim();
   if (trimmed === ":memory:" || path.isAbsolute(trimmed)) return trimmed;

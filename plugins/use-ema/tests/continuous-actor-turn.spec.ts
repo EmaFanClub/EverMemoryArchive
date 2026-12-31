@@ -1,8 +1,9 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { ActorStore, actorBinding, actorDigest, type ActorBinding } from "@prism-shadow/ema-actor";
+import { ActorStore, actorDigest, type ActorBinding } from "@prism-shadow/ema-actor";
+import { actorBinding } from "../src/services/actor-binding.js";
 import { readEpisodes } from "../../ema-world-room-hd0/resident/continuity.mjs";
 import { Journal } from "../../ema-world-room-hd0/resident/journal.mjs";
 import { assembleActorTurn, buildCompanionChatPrompt } from "../src/studio-chat.js";
@@ -82,6 +83,8 @@ it("fits the same receipts for observations and messages, without rereading betw
 
 it("does not use a snapshot for another actor, space, source or time, or read after revocation", () => {
   const {studio, clock, snapshot, binding, grant} = setup();
+  expect(actorBinding(binding.directory, "another", space, root)).toBeUndefined();
+  expect(actorBinding(binding.directory, project, "qq", root)).toBeUndefined();
   for (const patch of [{persona:"other"}, {space:"group"}, {source:"f".repeat(64)}, {at:now+1}]) {
     const {recorded} = snapshot({...binding,...patch}, patch.at ?? now);
     const other = {recorded, body:undefined};
@@ -90,6 +93,10 @@ it("does not use a snapshot for another actor, space, source or time, or read af
     expect(message.included).toEqual(["dialogue"]);
     expect(message.memoryStats).toBeUndefined();
     expect(clock()!.memoryStats).toBeUndefined();
+  }
+  if (process.getuid) {
+    chmodSync(grant, 0o644);
+    expect(studio()).toBeUndefined();
   }
   unlinkSync(grant);
   snapshot.mockClear();

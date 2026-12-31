@@ -1,7 +1,8 @@
 import { expect, it, vi } from "vitest";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { startActor, actorBinding, actorDigest, readArchiveCheckpoint } from "@prism-shadow/ema-actor";
+import { startActor, actorDigest, readArchiveCheckpoint } from "@prism-shadow/ema-actor";
+import { actorBinding } from "../src/services/actor-binding.js";
 import { hd0, mountedHD0 } from "./hd0.js";
 import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync, unlinkSync } from "node:fs";
 import { ensureEmaGlobalConfig } from "@prism-shadow/ema-penguin/project.js";

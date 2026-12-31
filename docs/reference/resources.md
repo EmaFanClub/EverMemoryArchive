@@ -34,12 +34,12 @@
 2. [WorldHub](../../packages/ema-world/src/world-hub.ts#L36) 在适配器启动成功后改为持有返回的句柄。出错时先释放未完成启动的实例，再逆序释放已有句柄。单个清理函数抛错不妨碍后续清理。
 3. [World 退出](../../plugins/use-ema/src/world-main.ts#L198)时取消待处理的 HTTP 请求，关闭[公共书架](../../plugins/use-ema/src/routes/hub-sticker-surf-routes.ts#L314)、Hub、预算账本及按需打开的插件存储。
 
-**角色和 Room 分别启动。** 单个[角色恢复](../../plugins/use-ema/src/services/actor-host.ts#L343)失败时，宿主把该角色标为离线。Room 进程启动后，宿主最多等 35 秒接收[端口就绪通知](../../plugins/use-ema/src/children.ts#L119)。进程提前退出、通知无效或超时均视为启动失败，清理后可以重试。就绪后的[取票失败](../../plugins/ema-world-room/src/device.ts#L52)只拒绝本次访问，不能据此判断进程已退出。
+**角色和 Room 分别启动。** 单个[角色恢复](../../plugins/use-ema/src/services/actor-host.ts#L344)失败时，宿主把该角色标为离线。Room 进程启动后，宿主最多等 35 秒接收[端口就绪通知](../../plugins/use-ema/src/children.ts#L119)。进程提前退出、通知无效或超时均视为启动失败，清理后可以重试。就绪后的[取票失败](../../plugins/ema-world-room/src/device.ts#L52)只拒绝本次访问，不能据此判断进程已退出。
 
 ## 运行中断与恢复
 
 - **暂停角色。** [`ActorHost.setEnabled`](../../plugins/use-ema/src/services/actor-host.ts) 先保存停用状态，再按该角色的启停顺序执行关闭。宿主中断观察，[`ActorLoop.close`](../../packages/ema-actor/src/runtime/actor/service.mjs) 停表并等待在途操作。绑定已失效或常规观察仍在决策时，不用关闭时的状态覆盖已保存的进度。
-- **单个场景失效。** [HD0 的计时回调](../../plugins/ema-world-room-hd0/runtime/world.mjs#L76) 在推进或发布失败时移除该场景，发送空帧通知宿主停止对应角色。其他场景可以继续运行。若此时手动恢复该角色，宿主会[等旧场景释放写锁](../../plugins/use-ema/src/services/actor-host.ts#L270)，再核对角色实例、授权和启用状态。等待期间已暂停或重建的角色不会被这次请求启动。
+- **单个场景失效。** [HD0 的计时回调](../../plugins/ema-world-room-hd0/runtime/world.mjs#L76) 在推进或发布失败时移除该场景，发送空帧通知宿主停止对应角色。其他场景可以继续运行。若此时手动恢复该角色，宿主会[等旧场景释放写锁](../../plugins/use-ema/src/services/actor-host.ts#L271)，再核对角色实例、授权和启用状态。等待期间已暂停或重建的角色不会被这次请求启动。
 - **World 进程断开。** [IPC 通道](../../plugins/use-ema/src/fork-ipc.ts#L36)先拒绝尚未完成的调用，不自动重发。宿主随后[清空挂载清单](../../plugins/use-ema/src/world-client.ts#L92)，通知关联角色离线，释放上下文句柄，取消待确认的响应动作。新的适配器请求返回 `503`。插件不会自动重启 World。
 
 重新打开存档时，宿主从[同一份检查点](../../packages/ema-actor/src/runtime/actor/service.mjs#L25)恢复角色，只接续当前住处的物理状态。中断只能停止本地等待，不能撤回已经发出的消息。见[设备投递的恢复边界](storage.md#世界与适配器)和[动作回执](boot.md#现场变化与动作回执)。
@@ -48,12 +48,12 @@
 
 **先交还场景，再关闭 World。** [插件的卸载回调](../../plugins/use-ema/src/index.ts#L322)同时通知 Room、角色和 Companion 停止，保留与 World 的通信。角色等在途操作结束，若有场景就[通知 World 关闭](../../plugins/use-ema/src/world-client.ts#L146)，最后[释放存档写锁](../../packages/ema-actor/src/runtime/actor/service.mjs#L352)。
 
-[`ActorHost.dispose`](../../plugins/use-ema/src/services/actor-host.ts) 撤销工具登记、[释放记忆实例](../../plugins/use-ema/src/services/actor-host.ts#L350)，等启停任务结束后停止其余角色。检索会[取消未完成的工作](../../plugins/use-ema/src/services/memory-reader.ts#L117)，已发出的模型请求仍要结算。即使某项清理失败，插件也会等三方收尾，再[关闭 World](../../plugins/use-ema/src/index.ts#L321)，最后逆序释放房间绑定、账本、媒体暂存和其他注册，并报告错误。
+[`ActorHost.dispose`](../../plugins/use-ema/src/services/actor-host.ts) 撤销工具登记、[释放记忆实例](../../plugins/use-ema/src/services/actor-host.ts#L351)，等启停任务结束后停止其余角色。检索会[取消未完成的工作](../../plugins/use-ema/src/services/memory-reader.ts#L117)，已发出的模型请求仍要结算。即使某项清理失败，插件也会等三方收尾，再[关闭 World](../../plugins/use-ema/src/index.ts#L321)，最后逆序释放房间绑定、账本、媒体暂存和其他注册，并报告错误。
 
 **子进程退出。** [`ownChild`](../../plugins/use-ema/src/children.ts) [断开 IPC](../../plugins/use-ema/src/children.ts#L32) 后等待子进程退出，5 秒未退出就发出 `SIGKILL`。即便父端异常消失，[World](../../plugins/use-ema/src/world-main.ts#L198) 和 [Room](../../plugins/ema-world-room/runtime/start.mjs#L462) 也各自监听断开信号，进入清理时另设 3 秒的退出计时器。两者都不限制宿主中所有清理任务的总耗时。
 
 调用清理函数与等待清理完成是两件事：
 
 - Penguin Core `0.2.21` 的 `bootModules` 用 `drain` 同步调用已登记的清理函数，不等待返回的 Promise。[离线安装检查](../../e2e/use-ema.install.mjs#L185)逐个等待清理完成，不能据此判断桌面宿主何时已退出。
-- [Companion](../../plugins/use-ema/src/services/companion-runtime.ts#L374) 关闭收件入口，取消等待入场的任务和延迟提醒，[最多等 5 秒](../../plugins/use-ema/src/services/companion-runtime.ts#L382)让[各角色正在处理的批次](../../packages/ema-cognition/src/input-batcher.ts#L644)结束，再关闭收件箱、整理器和投递存储。超时不代表消息未发出，重启按[收件箱里的记录](storage.md#世界与适配器)处理。
+- [Companion](../../plugins/use-ema/src/services/companion-runtime.ts#L378) 关闭收件入口，取消等待入场的任务和延迟提醒，[最多等 5 秒](../../plugins/use-ema/src/services/companion-runtime.ts#L386)让[各角色正在处理的批次](../../packages/ema-cognition/src/input-batcher.ts#L644)结束，再关闭收件箱、整理器和投递存储。超时不代表消息未发出，重启按[收件箱里的记录](storage.md#世界与适配器)处理。
 - [记忆整理器](../../packages/ema-persona/src/dreaming/micro-dream-coordinator.ts#L148) 清除待处理通知和定时器，已开始的整理任务没有统一的等待接口。

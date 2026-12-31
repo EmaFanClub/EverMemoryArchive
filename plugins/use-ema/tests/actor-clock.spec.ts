@@ -2,16 +2,17 @@ import { contact } from "../../ema-world-qqbot/src/contact.js";
 const local=(world:string)=>world==="qqbot"?{contact}:undefined;
 import { contextSink, createInbox } from "../src/services/inbox-receipts.js";
 import { contactFor } from "../src/services/shared-turn.js";
+import { sharedRoute } from "@prism-shadow/ema-world/contact.js";
 import { openTextWorld } from "../src/services/text-world.js";
 import { mkdirSync, mkdtempSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
-  actorDigest, readArchiveCheckpoint, sharedRoute, startActor, type ActorBinding, type ActorPort,
+  actorDigest, readArchiveCheckpoint, startActor, type ActorBinding, type ActorPort,
 } from "@prism-shadow/ema-actor";
 import { actorFrame } from "@prism-shadow/ema-memory";
-import { ContextPerception } from "@prism-shadow/ema-cognition/context-perception.js";
+import { actorCurrent, ContextPerception } from "@prism-shadow/ema-cognition/context-perception.js";
 import { HD0World } from "../../ema-world-room-hd0/runtime/world.mjs";
 import { hd0, openScene, readEpisodes } from "./hd0.js";
 
@@ -22,7 +23,7 @@ let port: ActorPort, status: {attention:string; nextAt:number};
 function frame(port?: ActorPort) {
   const at = Date.now();
   return actorFrame(binding, at, undefined, undefined, undefined, {
-    recorded: readEpisodes(home, binding, at), body: port?.body(),
+    recorded: readEpisodes(home, binding, at), current: actorCurrent(binding, at, port?.body()),
   });
 }
 const decision = vi.fn(async (v:any) => {

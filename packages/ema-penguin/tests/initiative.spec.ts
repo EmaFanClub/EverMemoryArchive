@@ -2,12 +2,13 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { parseActivitiesConfig } from "@prism-shadow/ema-actor/activities/config.js";
+import { parseActivitiesConfig } from "../src/activities.js";
+import { getLocalTimeParts } from "@prism-shadow/ema-budget/local-clock.js";
 import {
   EmaActivityStore,
   deliveryRoute,
   evaluateProactiveOutbound,
-} from "@prism-shadow/ema-actor/activities/store.js";
+} from "@prism-shadow/ema-action/delivery-store.js";
 import { updateEmaActivitiesPersonaSection } from "../src/project-write.js";
 import { ensureEmaGlobalConfig, loadEmaGlobalConfig } from "../src/project.js";
 
@@ -54,22 +55,23 @@ describe("Opt-in initiative and delivery policy", () => {
     expect(deliveryRoute("qqbot", channel).scope).toBe(channel);
 
     const now = Date.parse("2026-12-07T02:00:00+08:00");
+    const clock = { nowMs: now, ...getLocalTimeParts(now, "Asia/Shanghai") };
     const store = new EmaActivityStore(":memory:");
     try {
       store.recordUserInbound({ ...dm, nowMs: now - 1000 });
-      expect(evaluateProactiveOutbound(store, route, settings, now)).toMatchObject({
+      expect(evaluateProactiveOutbound(store, route, settings, clock)).toMatchObject({
         allow: true, reason: "advisory_mechanism_only",
       });
       for (const target of [dm, { ...route, world: "web" }, { ...route, channelId: "other" }, { ...route, scope: "other" }]) {
-        expect(evaluateProactiveOutbound(store, target, settings, now)).toMatchObject({
-          allow: false, reason: "route_mismatch", action: "drop",
+        expect(evaluateProactiveOutbound(store, target, settings, clock)).toMatchObject({
+          allow: false, reason: "route_mismatch",
         });
       }
       const enforce = { pinnedRoute: pin, policy: { timeZone: "Asia/Shanghai" } };
-      expect(evaluateProactiveOutbound(store, route, enforce, now).reason).toBe("quiet_hours");
+      expect(evaluateProactiveOutbound(store, route, enforce, clock).reason).toBe("quiet_hours");
       store.recordUserInbound({ ...route, nowMs: now - 1000 });
-      expect(evaluateProactiveOutbound(store, route, enforce, now).allow).toBe(true);
-      expect(store.listRecentProactiveDeliveries()).toEqual([]);
+      expect(evaluateProactiveOutbound(store, route, enforce, clock).allow).toBe(true);
+      expect(store.getDeliveryStats(clock.dayStartMs, clock.dayEndMs, route).personaSentTodayCount).toBe(0);
     } finally {
       store.dispose();
     }

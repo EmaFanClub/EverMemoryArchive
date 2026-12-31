@@ -2,20 +2,22 @@ import { DEFAULT_PENGUIN_PROJECT_ID } from "@prism-shadow/ema-penguin/paths.js";
 import { loadEmaGlobalConfig, type EmaGlobalConfig } from "@prism-shadow/ema-penguin/project.js";
 import type { EmaInput } from "@prism-shadow/ema-world/interfaces.js";
 import {
-  DEFAULT_ACTOR_CONTEXT_BYTES, actorEvidence, echoesPrivate, memoryScope, privateOrigin,
-  runActorSession, type ActorAudience, type ActorSession, type WorldObservation,
+  actorEvidence, runActorSession, type ActorAudience, type ActorSession,
+  type SessionTurn, type SessionTools, type WorldObservation,
 } from "@prism-shadow/ema-actor";
+import { DEFAULT_ACTOR_CONTEXT_BYTES, memoryScope } from "@prism-shadow/ema-memory/cognition/dialogue.js";
+import { privateOrigin } from "@prism-shadow/ema-world/settings.js";
+import { echoesPrivate } from "@prism-shadow/ema-action/private-quote.js";
 import { emptyMetrics } from "@prism-shadow/ema-penguin/pricing.js";
 import { escapeXml } from "@prism-shadow/ema-cognition/input-xml.js";
 import type { PersistentSessionOptions, PersistentSessionResponse } from "@prism-shadow/ema-penguin/sse-stream.js";
 import { realpathSync } from "node:fs";
-import { randomBytes } from "node:crypto";
 import { join, basename, dirname } from "node:path";
 import { openMemory, type Reading } from "./session-memory.js";
-import { assembleActorTurn, resolveActorContext, type ActorContext, type SessionHost } from "./actor-context.js";
+import { assembleBoundTurn, resolveActorContext, type ActorContext, type SessionHost } from "./actor-context.js";
 import { ChatArchiveError, chatStore, enqueueCompanionTurn, type PersonaChatSession } from "./chat-session.js";
 import { presentOrigin } from "./origin-store.js";
-import { TurnActions, type PostTarget, type Worlds } from "@prism-shadow/ema-action";
+import type { PostTarget, Worlds } from "@prism-shadow/ema-action";
 import { mediaWorlds } from "./media-worlds.js";
 import type { Actors } from "./actor-host.js";
 
@@ -31,10 +33,8 @@ interface Observation {
   header?: string;
   prompt: string;
   transient?: boolean;
-  frame?: ReturnType<typeof assembleActorTurn>;
+  frame?: ReturnType<typeof assembleBoundTurn>;
 }
-
-const ref = () => randomBytes(12).toString("base64url");
 
 async function runWorkbench(host: SessionHost, agentId: string, prompt: string, options: PersistentSessionOptions): Promise<PersistentSessionResponse> {
   const { sessionId: id } = options;
@@ -73,7 +73,7 @@ export async function runForeground(ctx: ActorContext, view: Observation,
   const actions = ctx.mcpUrl ? ctx.actions : undefined;
   const now = Date.now(), installed = ctx.installation();
   // The actor's own state comes from the installation, never from the route.
-  const frame = view.frame ?? (installed && assembleActorTurn(directory, projectId, "message", now,
+  const frame = view.frame ?? (installed && assembleBoundTurn(installed.binding, "message", now,
     { ...installed, log:chat, audience }));
   const memoryView = frame ?? openMemory(ctx.memory,{
     projectId, instance:ctx.instance, connection:ctx.connection,
@@ -88,7 +88,7 @@ export async function runForeground(ctx: ActorContext, view: Observation,
     view.validate?.();
   }
   let lookup:Reading = memoryView;
-  function render(active?:ActorSession) {
+  function render(active?:ActorSession, references: readonly string[] = []) {
     const slice = lookup.project ? lookup.project(active) : active && memoryView.refit ? memoryView.refit(undefined,active) : memoryView;
     if (!slice) throw Error("invalid_binding");
     const known = active && slice.episodeKey && active.episodes === slice.episodeKey;
@@ -102,37 +102,31 @@ export async function runForeground(ctx: ActorContext, view: Observation,
     };
   }
 
-  // One task owns the current scene, its own memories and zero or more
-  // destinations. The transport handle and reference values never leave it.
-  const references: string[] = [];
   const facts: string[] | undefined = scene?.event === "clock" && !scene.addressed && view.discover &&
     actions?.requestWorld && ctx.instance && installed?.offline === false ? [] : undefined;
-  let turnActions: TurnActions | undefined;
   const recalled: string[] = [];
-  const memory = memoryView.recall && { from:ref(), recall(query:string) {
-    const result = memoryView.recall!(query);
-    recalled.push(result);
-    return result;
-  } };
-  if (actions) {
-    if (memory) references.push("from: " + memory.from);
-    if (view.discover) validate();
-    const worlds: Worlds = {
+  if (actions && view.discover) validate();
+  const tools: SessionTools | undefined = actions && {
+    host: actions, validate,
+    worlds: {
       ...view.worlds,
       ...(scene?.room && { room: scene.room }),
       ...mediaWorlds(safeId, actions, view, {
         instance: ctx.instance, online: installed?.offline === false, signal: controls.signal, facts,
       }),
-    };
-    const targets = view.privateTurn ? view.targets : view.targets?.map<PostTarget>(target => ({
+    },
+    targets: view.privateTurn ? view.targets : view.targets?.map<PostTarget>(target => ({
       label: target.label,
       post: (messages, check) => messages.every(canSay) && (messages.length < 2 || canSay(messages.join("")))
         ? target.post(messages, check) : { stage: "rejected", reason: "message" },
-    }));
-    turnActions = new TurnActions({ worlds, targets }, ref);
-    if (turnActions.here) references.push(`here: ${turnActions.here} (${turnActions.names.join(", ")})`);
-    for (const { label, to } of turnActions.targets) references.push(label, "to: " + to);
-  }
+    })),
+    recall: memoryView.recall && (query => {
+      if (store.head()?.resetId !== chat.resetId) return "没有找到相关经历。";
+      const result = memoryView.recall!(query);
+      recalled.push(result);
+      return result;
+    }),
+  };
   let sent!: ReturnType<typeof render>;
   // A reused handle also heard the private turns directly, even without a
   // memory provider. Check only on outbound speech, never in its prompt.
@@ -155,7 +149,8 @@ export async function runForeground(ctx: ActorContext, view: Observation,
   }
   let prior:string[]|undefined;
   const canSay=(text:string)=>!echoesPrivate(text,sent.privateWords,recalled,prior??=priorWords());
-  async function submit(active?: ActorSession, bound?: ActorSession) {
+  async function submit(session: SessionTurn) {
+    const {active, bound} = session;
     const read = !view.transient && !controls.images?.length ? memoryView.prepare : undefined;
     if (read) validate();
     // Use the handshake to prepare the reader or collect timely World facts.
@@ -170,22 +165,21 @@ export async function runForeground(ctx: ActorContext, view: Observation,
     async function prepare(sessionId?: string) {
       if (pair) lookup = await reading ?? memoryView;
       signal?.throwIfAborted();
-      sent = render(active?.handle === sessionId ? active : undefined);
+      sent = session.render(sessionId, render);
       return sent.text;
     }
-    let close: (() => Promise<void>) | undefined;
     const beforeSubmit = (sessionId: string) => {
       validate();
-      close = actions?.open(sessionId, { turn: turnActions, memory, validate });
+      const borrowed = session.bind(sessionId);
       controls.beforeSubmit?.(sessionId);
       // Once the request leaves, even a lost response can mean the model
       // remembers it. Lend only the actual reused handle, until commit makes
       // it safe to resume again. A fresh session (including 404) is not saved yet.
-      if (active?.handle === sessionId) {
+      if (borrowed) {
         store.update(chat, latest => {
           const cursor = latest.actorSession;
           if (!cursor || latest.agentId !== chat.agentId || latest.messages.length < chat.messages.length ||
-              JSON.stringify(cursor) !== JSON.stringify(active)) throw new ChatArchiveError("changed");
+              JSON.stringify(cursor) !== JSON.stringify(borrowed)) throw new ChatArchiveError("changed");
           delete cursor.handle;
           return true;
         });
@@ -211,12 +205,10 @@ export async function runForeground(ctx: ActorContext, view: Observation,
         await Promise.allSettled([task,reading]);
       }
       throw error;
-    } finally {
-      await close?.();
     }
   }
   const turn = await runActorSession(chat, {
-    transport:transport.kind, identity, project:projectId,
+    transport:transport.kind, identity, project:projectId, tools,
     grant:installed?.source, privateTurn:view.privateTurn,
     transient:view.transient || controls.images?.some(image => !!image.trim()),
   }, submit).catch(error=>{
@@ -228,7 +220,7 @@ export async function runForeground(ctx: ActorContext, view: Observation,
     checkGrant();
     const saved=store.update(chat, latest => {
       const start = latest.messages.length;
-      const changed = turn.commit(latest, () => append?.(latest), sent.episodes, sent.recalled);
+      const changed = turn.commit(latest, append);
       for (let i = start; i < latest.messages.length; i++) latest.messages[i].actorTurn = start + 1;
       if (!changed) return false;
       // Retire legacy handles only after a successful, authenticated turn.
@@ -281,7 +273,7 @@ export function runObservation(owner:ObservationOwner, observation:WorldObservat
     });
     const {event,addressed,facts,recipient}=observation;
     const installed=ctx.installation();
-    const actor=installed && assembleActorTurn(role,ctx.projectId,event,Date.now(),{...installed,log:ctx.chat});
+    const actor=installed && assembleBoundTurn(installed.binding,event,Date.now(),{...installed,log:ctx.chat});
     if (!actor?.valid()) throw Error("invalid_binding");
     const peer=recipient?.current();
     if (recipient && !peer) throw Error("stale");

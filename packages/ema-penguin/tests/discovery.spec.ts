@@ -3,11 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync, mkdirSync, existsSync } from "node:
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { createHash } from "node:crypto";
-import {
-  reactionSample,
-  publicReactions,
-  stickerDrawerTags,
-} from "@prism-shadow/ema-action/public-reactions.js";
+import { publicReactions } from "@prism-shadow/ema-action/public-reactions.js";
 import { EmaStickerStore } from "@prism-shadow/ema-action/sticker-store.js";
 import { buildWorldAgentTurnPrompt } from "@prism-shadow/ema-cognition/world-turn.js";
 import {
@@ -17,8 +13,7 @@ import {
 } from "@prism-shadow/ema-world/reading/discovery.js";
 import { receivePlaceGuidance } from "@prism-shadow/ema-world/reading/places.js";
 import type { browseSurfFeed } from "@prism-shadow/ema-world/reading/surf-feeds.js";
-import { parseActivitiesConfig } from "../src/activities/config.js";
-import { EmaActivityStore } from "../src/activities/store.js";
+import { parseActivitiesConfig } from "../src/activities.js";
 
 const hour = 3600000,
   now = Date.parse("2026-12-14T09:00:00Z"),
@@ -160,10 +155,8 @@ describe("passive discovery and intentional curation", () => {
     expect(all[2].url).toBe("https://example.org/a");
     expect(readDiscoveryShelf(dir, { ...pin, publicShelf: false }, now + 5)).toEqual([]);
   });
-  it("keeps the entire catalogue in publication order regardless of interests, hour or social sightings", async () => {
-    const dir = tmp(),
-      shelf = new DiscoveryShelf(browse),
-      seen = new EmaActivityStore(":memory:");
+  it("keeps the entire catalogue in publication order regardless of interests or hour", async () => {
+    const dir = tmp(), shelf = new DiscoveryShelf(browse);
     try {
       await refreshDiscoveryShelf(dir, pin, now, browse);
       await refreshDiscoveryShelf(dir, pin, now, browse);
@@ -171,17 +164,11 @@ describe("passive discovery and intentional curation", () => {
       const catalogue = { cards, guidance: [], readable: false };
       expect(cards).toHaveLength(3);
       expect(shelf.read(dir, pin, undefined, now)).toEqual(catalogue);
-      seen.markSocialItemsSeen([cards[0].url], now);
-      expect(seen.filterUnseenSocialUrls([cards[0].url], now)).toEqual([]);
       const other = { ...pin, interests: { ...pin.interests, topics: ["flower"] } };
       expect(shelf.read(dir, other, undefined, now + hour)).toEqual(catalogue);
       expect(existsSync(join(dir, "personal-memo.sqlite"))).toBe(false);
-      expect(seen.filterUnseenSocialUrls([cards[0].url], now + 15 * 24 * hour)).toEqual([
-        cards[0].url,
-      ]);
     } finally {
       shelf.dispose();
-      seen.dispose();
     }
   });
   it("retains a stale source on failure only up to its original TTL", async () => {
@@ -197,9 +184,7 @@ describe("passive discovery and intentional curation", () => {
     expect(readDiscoveryShelf(dir, only, now + 73 * hour)).toEqual([]);
   });
   it("keeps a licensed preview out of the personal vault until an explicit choice", () => {
-    const dir = tmp(),
-      person = tmp(),
-      seen = new EmaActivityStore(":memory:");
+    const dir = tmp(), person = tmp();
     const root = join(dir, "public-reactions");
     mkdirSync(root);
     const png = Buffer.from(
@@ -221,30 +206,19 @@ describe("passive discovery and intentional curation", () => {
     );
     expect(publicReactions(dir)).toEqual([]);
     writeFileSync(join(root, "LICENSE"), "fixture");
-    expect(publicReactions(dir)).toHaveLength(1);
+    const catalogue = publicReactions(dir);
+    expect(catalogue).toHaveLength(1);
+    const [pic] = catalogue;
+    expect(pic.sha256).toBe(item.sha256);
+    expect(existsSync(join(person, "stickers.sqlite"))).toBe(false);
+    const personal = new EmaStickerStore(person);
     try {
-      const pic = reactionSample(dir, person, seen, now)!;
-      expect(pic.image).toBe("data:image/png;base64," + png.toString("base64"));
-      seen.markSocialItemsSeen([pic.slot], now);
-      expect(reactionSample(dir, person, seen, now + 1000)).toBeUndefined();
-      expect(reactionSample(dir, person, seen, now + 5 * hour)?.key).toBe(pic.key);
-      expect(existsSync(join(person, "stickers.sqlite"))).toBe(false);
-      const personal = new EmaStickerStore(person);
-      try {
-        expect(personal.list()).toHaveLength(0);
-        personal.save({ filePath: pic.filePath, tags: ["自己取的"] });
-        personal.save({ filePath: pic.filePath, tags: ["再用"] });
-        expect(personal.list()).toHaveLength(1);
-        expect(stickerDrawerTags(person)).toContain("再用");
-        expect(reactionSample(dir, person, seen, now + 5 * hour)).toBeUndefined();
-      } finally {
-        personal.close();
-      }
-      writeFileSync(pic.filePath, Buffer.concat([png, Buffer.from("tamper")]));
-      expect(reactionSample(dir, tmp(), seen, now + 5 * hour)).toBeUndefined();
-    } finally {
-      seen.dispose();
-    }
+      expect(personal.list()).toHaveLength(0);
+      personal.save({ filePath: pic.filePath, tags: ["自己取的"] });
+      personal.save({ filePath: pic.filePath, tags: ["再用"] });
+      expect(personal.list()).toHaveLength(1);
+      expect(personal.list()[0].tags).toContain("再用");
+    } finally { personal.close(); }
   });
   it("keeps attachment status without teaching file access or sticker commands", () => {
     const render = (kind: "image" | "sticker", status: string) =>

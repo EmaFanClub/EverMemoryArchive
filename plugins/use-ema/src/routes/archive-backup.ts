@@ -6,7 +6,7 @@ import { parse as parseToml, stringify as stringifyToml } from "smol-toml";
 import {
   DEFAULT_D1_MAX_INDEX_BYTES, DEFAULT_D1_TARGET_INDEX_BYTES, measureMemoryIndexBytes,
 } from "@prism-shadow/ema-memory/memory-index.js";
-import { EmaActivityStore } from "@prism-shadow/ema-actor/activities/store.js";
+import { EmaActivityStore } from "@prism-shadow/ema-action/delivery-store.js";
 import { coldArchive } from "@prism-shadow/ema-memory";
 import {
   loadOrCreateCognitiveState, mutateCognitiveStateAtomic, readCognitiveState,

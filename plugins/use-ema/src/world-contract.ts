@@ -185,6 +185,6 @@ export type WorldContact = {
   ): { audience(): ContactTarget | undefined; accepts(text: unknown): boolean } | null;
   recipient(config: EmaGlobalConfig, channel: string): string | undefined;
   route(world: string, channel: string, persona: string, config?: EmaGlobalConfig):
-    (import("@prism-shadow/ema-actor").SharedRoute & { device?: { account: string; pin: string } }) | undefined;
+    (import("@prism-shadow/ema-world/contact.js").SharedRoute & { device?: { account: string; pin: string } }) | undefined;
   passive?(router: Router, channel: string, actor: string, account?: string): Promise<"unknown" | "open" | "closed">;
 };

@@ -1,5 +1,7 @@
 import { createHash } from "node:crypto";
-import { actorEvidence, clip, dialogueRow, evidence, sizeOf, type ActorEvidence, type DialogueItem } from "@prism-shadow/ema-actor/cognition/actor-evidence.js";
+import { actorEvidence, type ActorEvidence, type DialogueItem } from "@prism-shadow/ema-actor/cognition/actor-evidence.js";
+import { clip } from "@prism-shadow/ema-cognition/context-perception.js";
+import { dialogueRow, evidence, sizeOf } from "./dialogue.js";
 import { unseen, type ActorAudience, type ActorSession } from "@prism-shadow/ema-actor/cognition/actor-session.js";
 import { CONTINUOUS_WINDOW_MS } from "./continuous-memory.js";
 

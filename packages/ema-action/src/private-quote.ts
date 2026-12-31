@@ -17,3 +17,9 @@ export function copies(text:unknown, value:unknown):boolean {
   }
   return false;
 }
+
+/** Utterance permission belongs to the host. The projection only identifies
+ * words actually present; the same check also covers explicit quotations. */
+export function echoesPrivate(text:string, ...words:(readonly string[])[]) {
+  return Array.from(text).length>=4 && copies(text,words);
+}

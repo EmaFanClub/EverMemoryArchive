@@ -9,7 +9,6 @@ import { fixtureHome, save } from "./fixture.mjs";
 import {withRoom} from "./presence-fixture.mjs";
 import { installation, privateGrant } from "../resident/identity.ts";
 import { digest } from "../resident/io.ts";
-import { actorBinding } from "@prism-shadow/ema-actor";
 
 const { actor:ACTOR, persona:PERSONA, state:STATE }=installation();
 const c=await import("../resident/continuity.mjs");
@@ -175,11 +174,9 @@ test("a granted reader sees committed rows only; a busy archive never blocks the
   for(const p of [actor,home,dir])mkdirSync(p,{mode:0o700,recursive:true});
   const grant=join(dir,"grant.json");
   const good={v:1,actor:ACTOR,space:"studio:chat",source:digest(home),project:"default_project",key};
-  const authorize=()=>actorBinding(actor,good.project,good.space,spaces);
-  assert.equal(authorize(),undefined);
+  assert.equal(privateGrant(home,root),null);
   save(grant,good);
-  const access=authorize();
-  assert.ok(access);
+  const access={persona:ACTOR,space:good.space,source:good.source};
   assert.equal(c.readEpisodes(home,access,ms),undefined);
   assert.ok(!existsSync(join(home,"trajectory.sqlite")));
 
@@ -188,7 +185,7 @@ test("a granted reader sees committed rows only; a busy archive never blocks the
   const j=new Journal(home,now);
   assert.ok(j.witnessed({action:"read_with",status:"completed",at:now}));
   save(grant,{...good,source:digest("other")});
-  assert.equal(c.readEpisodes(home,authorize(),ms),undefined);
+  assert.equal(c.readEpisodes(home,{...access,source:digest("other")},ms),undefined);
   assert.equal(privateGrant(home,root),null);
   save(grant,good);
   const query=()=>c.readEpisodes(home,access,ms);
@@ -228,6 +225,5 @@ test("a granted reader sees committed rows only; a busy archive never blocks the
   assert.deepEqual(archive(home,now),history);
   unlinkSync(grant);
   assert.deepEqual(archive(home,now),history);
-  assert.equal(authorize(),undefined);
   assert.equal(privateGrant(home,root),null);
 });

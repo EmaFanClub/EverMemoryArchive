@@ -9,7 +9,7 @@ import { EmaPersonalMemoStore } from "@prism-shadow/ema-action/notebook.js";
 import { appendColdArchiveRecord, readColdArchiveRecords } from "@prism-shadow/ema-memory/archive/store.js";
 import {
   exportFullActivityBackup, restoreFullActivityBackup,
-} from "@prism-shadow/ema-actor/activities/store-backup.js";
+} from "../src/services/activity-archive.js";
 import { formatMemoryIndexMarkdown } from "@prism-shadow/ema-memory/memory-index.js";
 import {
   loadOrCreateCognitiveState, readCognitiveState, saveCognitiveState,

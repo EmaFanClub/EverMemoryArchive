@@ -10,7 +10,7 @@ import { cpus } from "node:os";
 import { pageFor, visitorView } from "../plugins/ema-world-room-hd0/tests/presence-page.mjs";
 import { Scene } from "../plugins/ema-world-room-hd0/runtime/scene.mjs";
 import { ActorRuntime } from "../plugins/ema-world-room-hd0/resident/service.mjs";
-import { DEFAULT_ACTOR_CONTEXT_BYTES, actorHistory } from "../packages/ema-actor/dist/cognition/actor-evidence.js";
+import { DEFAULT_ACTOR_CONTEXT_BYTES, actorHistory } from "../packages/ema-memory/dist/cognition/dialogue.js";
 import { actorProjection, prepareMicroDream, recollect } from "../packages/ema-memory/dist/index.js";
 
 // Remove the concern before sampling. Each replay owns its clock and changes.

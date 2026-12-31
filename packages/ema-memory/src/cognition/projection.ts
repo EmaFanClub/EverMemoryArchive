@@ -1,8 +1,10 @@
+import { basename } from "node:path";
 import { actorDigest, type ActorAudience, type ActorSession } from "@prism-shadow/ema-actor/cognition/actor-session.js";
-import { ACTOR_EVENTS, actorCurrent, type ActorBinding, type ActorEvent } from "@prism-shadow/ema-actor/cognition/actor-turn.js";
-import { actorEvidence, clip, dialogueRow, dialogueWindow, evidence, row, sizeOf, DEFAULT_ACTOR_CONTEXT_BYTES,
-  type ActorEvidence, type DialogueItem, type CurrentActivity, type Episode } from "@prism-shadow/ema-actor/cognition/actor-evidence.js";
-import { sharedRecall, type SharedRecall } from "@prism-shadow/ema-actor/cognition/shared-moments.js";
+import { ACTOR_EVENTS, type ActorBinding, type ActorEvent } from "@prism-shadow/ema-actor/cognition/actor-turn.js";
+import { actorEvidence, type ActorEvidence, type DialogueItem } from "@prism-shadow/ema-actor/cognition/actor-evidence.js";
+import { clip, row, type CurrentActivity, type Episode } from "@prism-shadow/ema-cognition/context-perception.js";
+import type { SharedRecall } from "@prism-shadow/ema-world/contact.js";
+import { actorHistory, dialogueRow, evidence, sizeOf, DEFAULT_ACTOR_CONTEXT_BYTES } from "./dialogue.js";
 import { sceneWindow, type ActorScene } from "./recall.js";
 import type { prepareEpisodes } from "./continuous-memory.js";
 import { fitRecollection, MAX_RECALLED, type MicroDream } from "./memory-association.js";
@@ -18,17 +20,17 @@ export interface ActorFrame {
   current?: CurrentActivity;
 }
 
-export function actorFrame(binding:ActorBinding,now=Date.now(), log?: {personaId:string; messages:readonly unknown[]}|ActorEvidence,
+export function actorFrame(binding:Pick<ActorBinding,"persona"|"space"|"source"|"directory">,now=Date.now(),
+  log?: {personaId:string; messages:readonly unknown[]}|ActorEvidence,
   audience?:ActorAudience, limit=DEFAULT_ACTOR_CONTEXT_BYTES,
-  {recorded,body}:{recorded?:ActorFrame["recorded"];body?:unknown}={}):ActorFrame {
+  {recorded,current,experience=[],shared}:Partial<Pick<ActorFrame,"recorded"|"current"|"experience"|"shared">>={}):ActorFrame {
   const {persona:actor,space,source,directory}=binding;
-  const dialogue=dialogueWindow(binding,now,audience,log,limit);
-  const frame:ActorFrame={actor,space,scenes:sceneWindow({directory,persona:actor}),dialogue,experience:[]};
+  const dialogue=log && space==="studio:chat" && basename(directory)===actor
+    ? actorHistory(log,actor,now,audience,undefined,limit) : [];
+  const frame:ActorFrame={actor,space,scenes:sceneWindow({directory,persona:actor}),dialogue,experience};
   if (recorded?.now===now && recorded.scope.actor===actor && recorded.scope.space===space &&
       recorded.scope.source===source && recorded.events.length) frame.recorded=recorded;
-  const shared=sharedRecall(binding,now);
-  if (shared.length) frame.shared=shared;
-  const current=actorCurrent(binding,now,body,frame.experience);
+  if (shared?.length) frame.shared=shared;
   if (current) frame.current=current;
   return frame;
 }

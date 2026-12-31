@@ -6,6 +6,7 @@
   "sideEffects": false,
   "exports": {
     ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" },
+    "./activities.js": "./dist/activities.js",
     "./channel-world.js": "./dist/channel-world.js",
     "./identity.js": "./dist/identity.js",
     "./llm-client.js": "./dist/llm-client.js",

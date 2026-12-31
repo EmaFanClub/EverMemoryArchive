@@ -4,9 +4,10 @@ import { setTimeout as delay } from "node:timers/promises";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import {
-  actorDigest, ActorStore, ActorStoreError as ChatArchiveError, privateOrigin, type ActorAudience,
+  actorDigest, ActorStore, ActorStoreError as ChatArchiveError, type ActorAudience,
   type ActorMessage, type ActorStoreChat,
 } from "@prism-shadow/ema-actor";
+import { privateOrigin } from "@prism-shadow/ema-world/settings.js";
 import { worldSpeaker } from "@prism-shadow/ema-cognition/speaker.js";
 import type { WorldPost } from "@prism-shadow/ema-action";
 import { assertSafeId, getPersonasDir, toAgentId } from "../shared.js";

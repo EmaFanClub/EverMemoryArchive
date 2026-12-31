@@ -1,7 +1,33 @@
-import { localClock } from "@prism-shadow/ema-budget/local-clock.js";
-import type { QuietPolicyConfig, QuietPolicyDecision } from "./types.js";
+export interface QuietPolicyConfig {
+  /** Advisory mode bypasses timing limits, never route checks by the caller. */
+  mode?: "advisory" | "enforce";
+  /** Local minute-of-day when quiet hours begin (default: 23*60+30 = 23:30). */
+  quietHoursStartMinute: number;
+  /** Local minute-of-day when quiet hours end (default: 7*60+30 = 07:30). */
+  quietHoursEndMinute: number;
+  /** If user sent a message in the SAME scope within this many minutes, allow follow-up even in quiet hours (default: 30). */
+  recentUserGraceMinutes: number;
+  /** Optional proactive turn cap per persona-local calendar day, not a message quota. */
+  dailyProactiveCap?: number;
+  /** Opt in to a per-route cooldown with exponential backoff. */
+  minCooldownMinutes?: number;
+  /** Opt in to suppression / decay after this many unanswered deliveries. */
+  maxConsecutiveUnanswered?: number;
+  /** Hours before retry after reaching the unanswered limit (default 24). */
+  unansweredDecayHours?: number;
+  /** Base interval beyond that limit (default 48h, capped at 72h). */
+  nightlightIntervalHours?: number;
+  /** Optional explicit IANA timezone (default: system local timezone). */
+  timeZone?: string;
+}
 
-export const DEFAULT_QUIET_POLICY: QuietPolicyConfig = {
+export interface QuietPolicyDecision {
+  allow: boolean;
+  reason: string;
+  nextAllowedAtMs?: number;
+}
+
+const DEFAULT_QUIET_POLICY: QuietPolicyConfig = {
   quietHoursStartMinute: 23 * 60 + 30,
   quietHoursEndMinute: 7 * 60 + 30,
   recentUserGraceMinutes: 30,
@@ -35,11 +61,9 @@ export function isMinuteInQuietHours(minute: number, start: number, end: number)
 }
 
 export interface QuietPolicyEvalInput {
-  scope: string;
-  commitment?: boolean;
-  /** A specific promised follow-up, not merely an open loop present in context. */
-  followUp?: { id: string; scope: string };
   nowMs: number;
+  /** The same local clock reading that supplied the delivery day bounds. */
+  minuteOfDay: number;
   /** Persona-wide proactive deliveries in `[dayStartMs, dayEndMs)`. */
   sentTodayCount: number;
   /** Most recent proactive delivery timestamp on this exact target route `(world, channelId, scope)`. */
@@ -52,33 +76,21 @@ export interface QuietPolicyEvalInput {
 }
 
 function allow(reason: string): QuietPolicyDecision {
-  return { allow: true, action: "deliver", reason };
+  return { allow: true, reason };
 }
 
 function defer(reason: string, nextAllowedAtMs?: number): QuietPolicyDecision {
-  const decision: QuietPolicyDecision = { allow: false, action: "record_as_diary_only", reason };
+  const decision: QuietPolicyDecision = { allow: false, reason };
   if (nextAllowedAtMs !== undefined) decision.nextAllowedAtMs = nextAllowedAtMs;
   return decision;
 }
 
 export function evaluateQuietPolicy(input: QuietPolicyEvalInput): QuietPolicyDecision {
   const cfg = validateQuietPolicyConfig(input.policy);
-  const { scope, followUp, nowMs, sentTodayCount, lastSentAtMs, lastUserInboundAtMs } = input;
+  const { minuteOfDay, nowMs, sentTodayCount, lastSentAtMs, lastUserInboundAtMs } = input;
   const { dailyProactiveCap: cap, maxConsecutiveUnanswered: max } = cfg;
-  if (followUp && followUp.scope !== scope) {
-    return { allow: false, action: "drop", reason: `scope_mismatch:${followUp.scope}->${scope}` };
-  }
   if (cfg.mode === "advisory") return allow("advisory_mechanism_only");
 
-  // An explicit commitment may use a reserve, but cannot override a zero cap.
-  if (input.commitment === true) {
-    const limit = cap ? cap + 2 : cap;
-    return limit !== undefined && sentTodayCount >= limit
-      ? defer(`commitment_cap_reached:${sentTodayCount}/${limit}`)
-      : allow("allowed_commitment");
-  }
-
-  const { minuteOfDay } = localClock(cfg.timeZone).read(nowMs);
   const elapsed = lastUserInboundAtMs === null ? Infinity : nowMs - lastUserInboundAtMs;
   const grace = elapsed >= 0 && elapsed <= cfg.recentUserGraceMinutes * 60_000;
   if (!grace && isMinuteInQuietHours(minuteOfDay, cfg.quietHoursStartMinute, cfg.quietHoursEndMinute)) {
@@ -98,10 +110,9 @@ export function evaluateQuietPolicy(input: QuietPolicyEvalInput): QuietPolicyDec
   }
 
   if (cfg.minCooldownMinutes && lastSentAtMs !== null) {
-    const awaited = followUp?.id && unanswered === 0 && lastUserInboundAtMs !== null && lastUserInboundAtMs > lastSentAtMs;
     const cooldown = cfg.minCooldownMinutes * 60_000 * 2 ** Math.max(0, unanswered);
     const remaining = cooldown - (nowMs - lastSentAtMs);
-    if (!awaited && remaining > 0) {
+    if (remaining > 0) {
       return defer(`cooldown_active:${Math.ceil(remaining / 60_000)}m_remaining`, lastSentAtMs + cooldown);
     }
   }

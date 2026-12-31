@@ -44,7 +44,7 @@
 
 倒茶、喝茶、再喝一口可以[一起看](../../packages/ema-cognition/src/world-attention.ts#L135)。喝空又泡满，前一杯喝过的事实还在，新茶却不是她刚递给你的那一杯。[注意力](attention.md#常规观察与短判断)安排何时想一想，添不添茶由怜决定。
 
-[明确发给她的话](world.md#事件与来信)直接作为来信交到前台。获准旁听的群聊只是背景；只有[通知](../../plugins/use-ema/src/services/inbox-receipts.ts#L83)时，她知道的是[消息条数](../../packages/ema-actor/src/runtime/actor/service.mjs#L111)，不是正文。
+[明确发给她的话](world.md#事件与来信)直接作为来信交到前台。获准旁听的群聊只是背景；只有[通知](../../plugins/use-ema/src/services/inbox-receipts.ts#L84)时，她知道的是[消息条数](../../packages/ema-actor/src/runtime/actor/service.mjs#L111)，不是正文。
 
 ## 现场与主动阅读
 

@@ -2,7 +2,6 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { EmaActivityStore } from "@prism-shadow/ema-actor/activities/store.js";
 import { createInitialPersonalityTemplate } from "../src/personality.js";
 import {
   PERSONA_STYLE_ANCHOR_END,
@@ -115,17 +114,5 @@ describe("Persona Style Anchor & Protocol Block Identity", () => {
     expect(blocks2).toHaveLength(2);
     expect(secondMd).toContain("5～22 字轻快短句");
     expect(secondMd).toContain("<!-- EMA_CUSTOM_CHANNEL_PROTOCOL_START -->");
-  });
-});
-
-describe("Remembered social items", () => {
-  it("enforces hard row cap eviction in seen_social_items", () => {
-    const store = new EmaActivityStore(":memory:");
-    const baseMs = Date.UTC(2026, 11, 7, 11, 0);
-    store.markSocialItemsSeen(["https://a.test/1"], baseMs + 1, 2);
-    store.markSocialItemsSeen(["https://a.test/2", "https://a.test/3"], baseMs + 2, 2);
-    expect(store.filterUnseenSocialUrls(["https://a.test/1"], baseMs + 3)).toHaveLength(1);
-    expect(store.filterUnseenSocialUrls(["https://a.test/3"], baseMs + 3)).toHaveLength(0);
-    store.dispose();
   });
 });

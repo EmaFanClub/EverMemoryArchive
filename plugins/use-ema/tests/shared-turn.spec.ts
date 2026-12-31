@@ -5,9 +5,11 @@ import {it,expect} from "vitest";
 import {mkdtempSync,writeFileSync,mkdirSync,rmSync} from "node:fs";
 import {join} from "node:path";
 import {tmpdir} from "node:os";
-import { actorDigest, actorBinding, contactGrant, sharedRoute } from "@prism-shadow/ema-actor";
+import { actorDigest } from "@prism-shadow/ema-actor";
+import { actorBinding } from "../src/services/actor-binding.js";
+import { sharedRoute } from "@prism-shadow/ema-world/contact.js";
 import { actorFrame, actorProjection } from "@prism-shadow/ema-memory";
-import {contactFor,contactTurn,encounter} from "../src/services/shared-turn.js";
+import {contactFor,contactTurn,encounter,sharedAccess,sharedRecall} from "../src/services/shared-turn.js";
 const channel="qqbot:group:groupLink",who="demo";
 const config:any={activities:{personas:{[who]:{channelId:channel,world:"qqbot",allowRouteDrift:false}}},
  world:{dataDir:".",bindings:{qqbot:who},sections:{qqbot:{default_persona:who,app_id:"example",observer_bot_user_id:"202",
@@ -28,9 +30,12 @@ it("same existing conversation: ACK-only invitation, observer reply, arrival, re
      writeFileSync(join(store,name+".json"),JSON.stringify(data),{mode:0o600});
    }
    const binding=actorBinding(dir,"p","studio:chat")!;
-   expect(contactGrant(binding,{...grant,since:at,route:""},{...route,people:[]},at)).toBeUndefined();
-   expect(contactGrant(binding,{...grant,since:at,route:sharedRoute(route)},route,NaN)).toBeUndefined();
-   const view=()=>actorProjection(actorFrame(binding,Date.now()),"arrival");
+   expect(sharedAccess(binding,{...route,people:[]},at)).toBeUndefined();
+   expect(sharedAccess(binding,route,NaN)).toBeUndefined();
+   const view=()=>{
+     const now=Date.now();
+     return actorProjection(actorFrame(binding,now,undefined,undefined,undefined,{shared:sharedRecall(binding,now)}),"arrival");
+   };
    let i=0;
    const event=(sender?:string,preview=false)=>encounter.remote(contactTurn(dir,"p",who,config,"qqbot",channel,Date.now(),
      sender?[{id:"id"+(++i),sender:{id:sender,name:"same"},timestamp:Date.now(),world:"qqbot",partId:channel,content:"虚构答复"}]:[],preview,actors));

@@ -11,7 +11,7 @@ import {
 } from "@prism-shadow/ema-world/reading/discovery.js";
 import { placeStatus, receivePlaceGuidance } from "@prism-shadow/ema-world/reading/places.js";
 import type { browseSurfFeed } from "@prism-shadow/ema-world/reading/surf-feeds.js";
-import { parseActivitiesConfig } from "../src/activities/config.js";
+import { parseActivitiesConfig } from "../src/activities.js";
 const raw = {
   world: "qqbot",
   channel_id: "qqbot:group:lab",

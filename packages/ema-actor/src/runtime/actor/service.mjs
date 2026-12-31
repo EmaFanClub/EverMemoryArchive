@@ -5,7 +5,7 @@ import {
 } from "../../cognition/attention.js";
 import { actorFaults } from "@prism-shadow/ema-world/trajectory.js";
 import { Perception } from "@prism-shadow/ema-cognition/world-attention.js";
-import { copies } from "../../cognition/private-quote.js";
+import { copies } from "@prism-shadow/ema-action/private-quote.js";
 import { bindMemory } from "./memory.mjs";
 
 const clock=()=>Date.now()/1000;

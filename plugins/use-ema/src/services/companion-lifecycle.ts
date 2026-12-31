@@ -5,18 +5,18 @@ import {
   inspectMicroDream, EmaMicroDreamCoordinator, EmaMicroDreamEngine, type EmaMicroDreamConfig,
   type MicroDreamCoordinatorStatus,
 } from "@prism-shadow/ema-persona/dreaming/micro-dream.js";
-import { validateQuietPolicyConfig } from "@prism-shadow/ema-actor/activities/quiet-policy.js";
+import { validateQuietPolicyConfig } from "@prism-shadow/ema-action/quiet-policy.js";
 import { PenguinServerLLMClient } from "@prism-shadow/ema-penguin/llm-client.js";
 import { getLocalTimeParts } from "@prism-shadow/ema-budget/local-clock.js";
 import { coldArchive } from "@prism-shadow/ema-memory";
 import { loadOrCreateCognitiveState } from "@prism-shadow/ema-persona/state.js";
-import { readActivityStoreSnapshot } from "@prism-shadow/ema-actor/activities/store-backup.js";
+import { readActivityStoreSnapshot } from "./activity-archive.js";
 import { readArchiveIndex } from "@prism-shadow/ema-memory/archive/store.js";
 import { cognitionFor } from "@prism-shadow/ema-cognition/profile.js";
 import { committedActorTurns } from "@prism-shadow/ema-actor";
 import { memoryModelsFor } from "@prism-shadow/ema-penguin/model.js";
 import type { EmaGlobalConfig } from "@prism-shadow/ema-penguin/project.js";
-import type { EmaPersonaActivityConfig } from "@prism-shadow/ema-actor/activities/config.js";
+import type { EmaPersonaActivityConfig } from "@prism-shadow/ema-penguin/activities.js";
 import {
   assertSafeId,
   toAgentId,
@@ -174,7 +174,7 @@ export function readCompanionActivityStatusSnapshot(options: CompanionOptions) {
   const { dayStartMs, dayEndMs } = getLocalTimeParts(Date.now(), policy.timeZone);
   const dbPath = path.join(options.personasDir, safeId, "activities.sqlite");
   const snap = readActivityStoreSnapshot(dbPath, dayStartMs, dayEndMs, pinnedRoute);
-  if (!snap.exists) return null;
+  if (!snap) return null;
   return {
     status: {
       openLoopsCount: snap.openLoopsCount,

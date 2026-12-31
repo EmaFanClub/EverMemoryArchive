@@ -3,13 +3,10 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ActorStore, type ActorStoreChat } from "@prism-shadow/ema-actor/actor-store.js";
-import {
-  actorEvidence,
-  actorHistory,
-  committedActorTurns,
-} from "@prism-shadow/ema-actor/cognition/actor-evidence.js";
+import { actorEvidence, committedActorTurns } from "@prism-shadow/ema-actor/cognition/actor-evidence.js";
+import { actorHistory } from "../src/cognition/dialogue.js";
 import { runActorSession } from "@prism-shadow/ema-actor/cognition/actor-session.js";
-import { echoesPrivate } from "@prism-shadow/ema-actor/cognition/actor-turn.js";
+import { echoesPrivate } from "@prism-shadow/ema-action/private-quote.js";
 import { appendColdArchiveRecord, archivePosition, archiveState } from "../src/archive/store.js";
 import { actorProjection } from "../src/cognition/projection.js";
 import { recallMemory } from "../src/cognition/recall.js";
@@ -195,12 +192,10 @@ it("searches each speaker's actual message, not the envelope or adjacent bubbles
   expect(recallMemory(directory,next,"署名")).toContain("「[时间 | 来源 | 署名] 这是实际文字」");
 });
 
-it("uses only the current actor and supplied experience and stops on a conversation reset", () => {
+it("uses only the current actor and supplied experience", () => {
   const events = [{kind:"activity" as const, text:"摘了几颗蓝莓", at:Date.now()}];
   expect(recallMemory(directory,chat,"蓝莓",events)).toContain("摘了几颗蓝莓");
   expect(recallMemory(directory,{...chat,personaId:"other"},"蓝莓",events)).toBe(missing);
-  new ActorStore(directory).reset({...chat,resetId:"next"});
-  expect(recallMemory(directory,chat,"蓝莓",events)).toBe(missing);
 });
 
 it("links adjacent senders by committed batch, not message offsets or display names", async () => {
@@ -210,7 +205,7 @@ it("links adjacent senders by committed batch, not message offsets or display na
     world:route.world, channel:route.channel });
   const log = { ...chat, messages: [line("first")] };
   const run = await runActorSession(log, route, async () => ({sessionId:"one"}));
-  run.commit(log, () => {});
+  run.commit(log);
   const user = (actorTurn: number, senderId?: string) =>
     ({...line("hello"), actorTurn, role:"user" as const, senderId, senderName:"same name"});
   const messages = [...log.messages, user(2,"first-id"), {...line("yes"),actorTurn:2},

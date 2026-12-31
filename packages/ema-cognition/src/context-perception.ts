@@ -1,6 +1,39 @@
 import type { ContextHandle } from "@prism-shadow/ema-world/interfaces.js";
 import type { ContextStage } from "./inbox-store.js";
 
+type Row = Record<string, unknown>;
+export type Episode = { at: number; kind: "activity" | "reflection" | "displayed"; text: string };
+export type CurrentActivity = { at: number; place: string; activity: string; book?: string; page?: number };
+export const row = (v:unknown): Row => v && typeof v==="object" && !Array.isArray(v) ? v as Row : {};
+export const list = (v:unknown):unknown[] => Array.isArray(v)?v:[];
+export const code = (v:unknown) => typeof v==="string" && /^[\w:.-]{1,100}$/.test(v)?v:"";
+export const plain = (v:unknown) => typeof v === "string" ? v.replace(/[\p{C}\s]+/gu," ").trim() : "";
+export function clip(v:unknown,n:number) {
+  const s=plain(v);
+  return s.length<=n?s:Array.from(s.slice(0,2*n)).slice(0,n-1).join("")+"…";
+}
+
+/** Only a memory-bearing frame also takes the verified events. */
+export function actorCurrent(binding:{persona:string;space:string;source:string},now:number,body:unknown,into?:Episode[]):CurrentActivity | undefined {
+  const snap=row(body);
+  const valid=(t:unknown):t is number=>typeof t==="number" && Number.isSafeInteger(t) && t<=now+1000 && t>=now-86400000;
+  if (snap.v!==1 || snap.actor!==binding.persona || snap.space!==binding.space ||
+      snap.source!==binding.source || !valid(snap.at)) return;
+  if (into) {
+    for (const raw of list(snap.events)) {
+      const {kind,at,text}=row(raw);
+      if (!valid(at) || at>snap.at || !(kind==="activity" || kind==="displayed" || kind==="reflection")) continue;
+      const t=clip(text,108);
+      if (t) into.push({kind,at,text:t});
+    }
+    into.sort((a,b)=>a.at-b.at);
+  }
+  const c=row(snap.current), place=code(c.place), activity=code(c.activity), book=clip(c.book,64);
+  if (now-snap.at<=120000 && place && activity) return {at:snap.at,place,activity,...(book?{book}:{}),
+    ...(typeof c.page==="number" && Number.isSafeInteger(c.page) && c.page>=0 ? {page:c.page} : {})};
+  return undefined;
+}
+
 export interface ContextTurn {
   include(line:object): boolean;
   submitted():void;

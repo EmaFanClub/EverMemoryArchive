@@ -6,7 +6,7 @@ import {ACTIONS,ROOM,PLACES,roomReceipt,witnessKey} from "./journal.mjs";
 import {IDS} from "../runtime/dwelling.mjs";
 import {effect} from "../src/resident.ts";
 import { record as object } from "./io.ts";
-import { copies } from "@prism-shadow/ema-actor";
+import { copies } from "@prism-shadow/ema-action/private-quote.js";
 
 export {ROOM};
 export const DAY=86400;

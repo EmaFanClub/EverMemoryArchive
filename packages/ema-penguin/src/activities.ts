@@ -1,9 +1,9 @@
 import { cognitionFor, type CognitionProfile, type EmaCognitionConfig } from "@prism-shadow/ema-cognition/profile.js";
 import { parseReadingOptions, type ReadingOptions } from "@prism-shadow/ema-world/reading/options.js";
-import { requireNonEmptyString } from "@prism-shadow/ema-core/config.js";
-import { parseRouteKey, type RouteKey } from "@prism-shadow/ema-world/settings.js";
-import type { Cadence } from "../cognition/attention.js";
-import type { QuietPolicyConfig } from "./types.js";
+import { requireNonEmptyString, type RouteKey } from "@prism-shadow/ema-core/config.js";
+import { parseRouteKey } from "@prism-shadow/ema-world/settings.js";
+import type { Cadence } from "@prism-shadow/ema-actor";
+import type { QuietPolicyConfig } from "@prism-shadow/ema-action/quiet-policy.js";
 
 export interface EmaPersonaActivityConfig extends Cadence, RouteKey, ReadingOptions {
   /** Explicit opt-in for a single pinned channel; never inferred from persona or world. */

@@ -4,7 +4,7 @@ import { homedir } from "node:os";
 import { isDeepStrictEqual } from "node:util";
 import { parse } from "smol-toml";
 import {
-  actorBinding, actorDigest, idleDeadline, readArchiveCheckpoint, startActor, type ActorBinding,
+  actorDigest, idleDeadline, readArchiveCheckpoint, startActor, type ActorBinding,
   type ActorPort, type WorldObservation,
 } from "@prism-shadow/ema-actor";
 import { loadEmaGlobalConfig, type EmaGlobalConfig } from "@prism-shadow/ema-penguin/project.js";
@@ -13,6 +13,7 @@ import type { Residence } from "../world-contract.js";
 import { leisureMeter } from "./budget-ledger.js";
 import { defaultMemory, type Memory } from "./session-memory.js";
 import { ActorActions } from "./actor-actions.js";
+import { actorBinding } from "./actor-binding.js";
 import { runObservation } from "./actor-runner.js";
 import { prepareWorldDelivery } from "./chat-session.js";
 import { publishedInstance } from "./persona-store.js";

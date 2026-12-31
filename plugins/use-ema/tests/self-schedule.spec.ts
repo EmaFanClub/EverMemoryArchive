@@ -3,8 +3,8 @@ import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it } from "vitest";
-import { EmaActivityStore } from "../src/activities/store.js";
-import { readSelfSchedules } from "../src/activities/self-schedule.js";
+import { EmaActivityStore } from "@prism-shadow/ema-action/delivery-store.js";
+import { readSelfSchedules } from "../src/services/activity-archive.js";
 
 const route = { world: "qqbot", channelId: "qqbot:group:example", scope: "friends" };
 
@@ -25,14 +25,14 @@ describe("Historical self-schedules", () => {
       const store = new EmaActivityStore(file);
       try {
         store.recordUserInbound({ ...route, nowMs: 100 });
-        expect(store.listSelfSchedules()).toEqual([]);
+        expect(readSelfSchedules(file)).toEqual([]);
         expect(store.cancelSelfSchedule("missing")).toBe(false);
       } finally {
         store.dispose();
       }
       const db = new DatabaseSync(file, { readOnly: true });
       try {
-        expect(db.prepare("SELECT name FROM sqlite_schema WHERE name IN ('activity_ticks','self_schedules')").all())
+        expect(db.prepare("SELECT name FROM sqlite_schema WHERE name IN ('activity_ticks','self_schedules','seen_social_items')").all())
           .toEqual([]);
       } finally {
         db.close();
@@ -62,13 +62,13 @@ describe("Historical self-schedules", () => {
       } finally {
         db.close();
       }
-      const pending = readSelfSchedules(file, { ...route, statuses: ["pending"] });
+      const pending = readSelfSchedules(file, { ...route, pending: true });
       expect(pending).toMatchObject([{ id: "a", note: "旧念头", fireAtMs: 10, cancelOnUserReply: true }]);
       const store = new EmaActivityStore(file);
       try {
         store.recordUserInbound({ ...route, nowMs: 100 });
-        expect(store.listSelfSchedules({ ...route, statuses: ["pending"] })).toEqual(pending);
-        expect(store.listRecentProactiveDeliveries()).toEqual([]);
+        expect(readSelfSchedules(file, { ...route, pending: true })).toEqual(pending);
+        expect(store.getDeliveryStats(0, 1000, route).personaSentTodayCount).toBe(0);
         expect(store.cancelSelfSchedule("c", 101)).toBe(false);
         expect(store.cancelSelfSchedule("a", 102)).toBe(true);
         expect(store.cancelSelfSchedule("a", 103)).toBe(false);
