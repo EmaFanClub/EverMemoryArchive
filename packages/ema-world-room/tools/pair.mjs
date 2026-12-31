@@ -4,7 +4,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, rmdirSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { openPackage } from "../../../scripts/expression/room/contracts/assets.mjs";
+import { openPackage } from "../runtime/contracts/assets.mjs";
 import { launchPlan } from "../src/launcher.ts";
 
 const valid=id=>typeof id==="string" && /^[a-zA-Z0-9_-]{1,80}$/.test(id);
@@ -38,7 +38,7 @@ if(process.argv.slice(2).some(arg=>arg==="--inspect" || arg.startsWith("--inspec
       inspect:{type:"boolean"},project:{type:"string"},actor:{type:"string"},
     }});
     const {endpoint,grant}=currentPair(project,actor);
-    const {cwd}=await launchPlan(grant.launcher,endpoint,actor);
+    const {cwd}=await launchPlan(grant.launcher,endpoint,actor,"installed");
     const hash=name=>{
       const file=join(cwd,"server",name);
       if(realpathSync(file)!==file || lstatSync(file).nlink!==1) throw Error("Unexpected module");
@@ -74,7 +74,7 @@ if (!current && (realpathSync(host)!==resolve(host) || !lstatSync(endpoint).isFi
 if(current){
   // The installed binding is authoritative. Old CLI arguments may confirm it, never change it.
   const active=current.grant.launcher;
-  await launchPlan(active,endpoint,actor);
+  await launchPlan(active,endpoint,actor,"installed");
   if(realpathSync(installed)!==resolve(installed) ||
      (args.host!==undefined && args.host!==active.host) ||
      (assets!==undefined && realpathSync(assets)!==active.assets) ||

@@ -50,7 +50,7 @@ Ctrl K 或 Cmd K 搜索。点击源码链接查看构建时的片段和行号。
 | 启动顺序、业务边界、已知缺口、迁移条件 | `docs/reference/*.md`，随实现人工维护 |
 | 栏目、页序与侧栏短名 | [生成器](../../scripts/reference.mjs)的 `navigation` 只登记各栏的根页。顶栏、侧栏、前后翻页和站内搜索路径共用这份目录 |
 | 逻辑架构图、进程图与注意力图 | `scripts/reference/` 下的 `map.html`、`process.html`、`attention.html`，分别插在[角色如何感知和行动](README.md#角色如何感知和行动)、[进程关系图](boot.md#进程关系图)、[从感知到行动](attention.md#从感知到行动)三个二级标题下 |
-| 包、导出、工作区依赖 | `packages/*/package.json`，只表示声明关系，不包含所有动态导入 |
+| 包、导出、工作区依赖 | `packages/*/package.json`，只表示声明关系。[HD0](world.md#hd0-与-room) 等内部源码按目录链接，不计为独立包 |
 | 模块、注入、提供、贡献及 HTTP 前缀 | 各插件 `ifaces.json`；修改装饰器后先用该插件的构建命令更新清单 |
 | 接口签名与源码位置 | [生成器](../../scripts/reference.mjs) 用 TypeScript 读取声明，不执行被引用的代码 |
 | Studio、Hub 与命令 | 对应路由处理器和 CLI 分派代码；动态路径、使用条件与副作用仍需阅读实现 |

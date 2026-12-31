@@ -6,7 +6,7 @@ import {
 import { realpathSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { join, basename, dirname } from "node:path";
-import type { WorldObservation } from "../../../ema/runtime/actor/managed.mjs";
+import type { WorldObservation } from "../../../ema-world-hd0/resident/managed.mjs";
 import { openMemory, type Reading } from "./session-memory.js";
 import { assembleActorTurn, resolveActorContext, type ActorContext, type SessionHost } from "./actor-context.js";
 import { ChatArchiveError, chatStore, enqueueCompanionTurn, type PersonaChatSession } from "./chat-session.js";

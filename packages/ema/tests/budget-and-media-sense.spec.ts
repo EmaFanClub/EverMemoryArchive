@@ -27,7 +27,7 @@ describe("Dual-Track Budget Ledger, Gate & Bilibili Watch/Listen Senses", () => 
         mode: "text_only", leisureDailyCapUsd: 0.05, leisureMonthlyCapUsd: 0.1,
       });
       b.updatePolicy({ leisureDailyCapUsd: 0 });
-      expect(a.reserveLeisure(defaults, 0.00001, "test", "fixture")).toBeUndefined();
+      expect(a.reserveLeisure(defaults, 0.00001, "test", "fixture", "garden")).toBeUndefined();
       const spend = { track: "leisure", category: "world_browse", estimatedUsd: 0.01 } as const;
       expect(authorizeBudgetSpend(spend, defaults, a).allow).toBe(false);
       expect(authorizeBudgetSpend({ ...spend, track: "essential", category: "chat_reply" }, defaults, a).allow).toBe(true);
@@ -53,22 +53,22 @@ describe("Dual-Track Budget Ledger, Gate & Bilibili Watch/Listen Senses", () => 
     try {
       ledger.recordSpend({ track: "essential", category: "chat_reply", costUsd: 1 });
       ledger.recordSpend({ track: "leisure", category: "world_browse", costUsd: 0.01 });
-      const id = ledger.reserveLeisure(policy, 0.03, "fixture", "offline");
+      const id = ledger.reserveLeisure(policy, 0.03, "fixture", "offline", "garden");
       expect(id).toBeTruthy();
       ledger.close(); // No usage: the full reservation must survive.
       ledger = new EmaBudgetLedger(db, options);
       expect(ledger.getSummary(policy).leisure.todayUsd).toBe(0.04);
-      expect(ledger.reserveLeisure(policy, 0.000001, "fixture", "offline")).toBeUndefined();
+      expect(ledger.reserveLeisure(policy, 0.000001, "fixture", "offline", "library")).toBeUndefined();
       now += 86_400_000;
-      expect(ledger.reserveLeisure(policy, 0.010001, "fixture", "offline")).toBeUndefined();
-      ledger.settleLeisure(id!, 0.02, 140, 17);
-      ledger.settleLeisure(id!, 0.001, 1, 1);
+      expect(ledger.reserveLeisure(policy, 0.010001, "fixture", "offline", "library")).toBeUndefined();
+      ledger.settleLeisure(id!, 0.02, 140, 17, "garden");
+      ledger.settleLeisure(id!, 0.001, 1, 1, "garden");
       expect(ledger.listRecentEntries().find((row) => row.id === id)).toMatchObject({
         provider: "fixture", model: "offline", trigger: "idle_wakeup", category: "world_proactive",
-        track: "leisure", costUsd: 0.02, promptTokens: 140, responseTokens: 17,
+        track: "leisure", world: "garden", costUsd: 0.02, promptTokens: 140, responseTokens: 17,
       });
       expect(ledger.getSummary(policy).leisure).toMatchObject({ todayUsd: 0, monthUsd: 0.03 });
-      expect(ledger.reserveLeisure(policy, 0.02, "fixture", "offline")).toBeTruthy();
+      expect(ledger.reserveLeisure(policy, 0.02, "fixture", "offline", "library")).toBeTruthy();
     } finally {
       ledger.close();
       rmSync(dir, { recursive: true, force: true });
@@ -79,20 +79,22 @@ describe("Dual-Track Budget Ledger, Gate & Bilibili Watch/Listen Senses", () => 
     const ledger = new EmaBudgetLedger(":memory:");
     try {
       for (const usd of [0, -1, NaN, Infinity]) {
-        expect(ledger.reserveLeisure(undefined, usd, "fixture", "offline")).toBeUndefined();
+        expect(ledger.reserveLeisure(undefined, usd, "fixture", "offline", "garden")).toBeUndefined();
       }
-      expect(() => ledger.reserveLeisure({ timeZone: "invalid/zone" }, 0.01, "fixture", "offline")).toThrow();
+      expect(ledger.reserveLeisure(undefined, 0.02, "fixture", "offline", "")).toBeUndefined();
+      expect(() => ledger.reserveLeisure({ timeZone: "invalid/zone" }, 0.01, "fixture", "offline", "garden")).toThrow();
       expect(ledger.listRecentEntries()).toEqual([]);
-      const id = ledger.reserveLeisure(undefined, 0.02, "fixture", "offline")!;
+      const id = ledger.reserveLeisure(undefined, 0.02, "fixture", "offline", "garden")!;
       const ordinary = ledger.recordSpend({
-        track: "leisure", category: "world_proactive", trigger: "idle_wakeup", world: "hd0", costUsd: 0.01,
+        track: "leisure", category: "world_proactive", trigger: "idle_wakeup", world: "garden", costUsd: 0.01,
       });
       const before = ledger.listRecentEntries();
-      ledger.settleLeisure(ordinary.id, 0.001, 10, 1);
-      ledger.settleLeisure(id, NaN, 10, 1);
-      ledger.settleLeisure(id, 0.001, 0, 0);
-      ledger.settleLeisure(id, 0.001, -1, 1);
-      ledger.settleLeisure(id, 0.001, 10, 1.5);
+      ledger.settleLeisure(ordinary.id, 0.001, 10, 1, "garden");
+      ledger.settleLeisure(id, 0.001, 10, 1, "library");
+      ledger.settleLeisure(id, NaN, 10, 1, "garden");
+      ledger.settleLeisure(id, 0.001, 0, 0, "garden");
+      ledger.settleLeisure(id, 0.001, -1, 1, "garden");
+      ledger.settleLeisure(id, 0.001, 10, 1.5, "garden");
       expect(ledger.listRecentEntries()).toEqual(before);
     } finally {
       ledger.close();

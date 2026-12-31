@@ -16,8 +16,8 @@ import { createPersona, updatePersonaProfile } from "../src/services/persona-sto
 import { createCompanionMicroDreamCoordinator } from "../src/services/companion-lifecycle.js";
 import { roomView } from "../src/services/room-turn.js";
 import { closeAllBudgetLedgers, getOrCreateBudgetLedgerForPersona, leisureMeter } from "../src/services/budget-ledger.js";
-import { readEpisodes, startActor } from "../../ema/runtime/actor/managed.mjs";
-import { Journal } from "../../ema/runtime/actor/journal.mjs";
+import { readEpisodes, startActor } from "../../ema-world-hd0/resident/managed.mjs";
+import { Journal } from "../../ema-world-hd0/resident/journal.mjs";
 import { openScene } from "./hd0.js";
 import { actorCall, actorTools } from "./actor-tools.js";
 import { ActorActions } from "../src/services/actor-actions.js";

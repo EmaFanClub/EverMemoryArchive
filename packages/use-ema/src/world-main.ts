@@ -1,6 +1,6 @@
 /** World main. No server socket, session, model loop or independent configuration discovery. */
 import path from "node:path";
-import { HD0World } from "../../ema/runtime/hd0/world.mjs";
+import { HD0World } from "../../ema-world-hd0/runtime/world.mjs";
 import type { Socket } from "node:net";
 import {
   createWorldHubInstance, loadEmaGlobalConfig, SqliteWorldStore, VrcWorld,
@@ -79,6 +79,8 @@ async function boot({ dataRoot, configPath, entries, hostRoutes }: WorldBoot) {
   if (hub) throw Error("World already started");
   if (resources.disposed) throw Error("World stopped during boot");
   function* installed() {
+    // Own the simulation even without a Room. Only pairing supplies its access identity.
+    yield { worldId: "hd0", world: hd0, mountAccess: false } as const;
     for (const [index, { worldId: id, installation, operations }] of entries.entries()) {
       const selfManaged = id === "bilibili" || id === "web";
       const custom = world.customDbPaths && Object.hasOwn(world.customDbPaths, id) && world.customDbPaths[id];
@@ -100,7 +102,7 @@ async function boot({ dataRoot, configPath, entries, hostRoutes }: WorldBoot) {
     }
   }
   hub = resources.adopt(createWorldHubInstance({
-    config, hostRoutes, hd0, extraWorlds: installed(),
+    config, hostRoutes, extraWorlds: installed(),
     accessOwner: {
       owner: path.resolve(dataRoot || world.dataDir),
       project: [EMA_APP_ID, DEFAULT_PENGUIN_PROJECT_ID, path.resolve(configPath)].join(":"),

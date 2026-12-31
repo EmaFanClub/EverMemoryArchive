@@ -11,18 +11,18 @@ import type { Disposable, EmaCtx, EmaWorld } from "./interfaces.js";
 export interface SharedWorldHubOptions {
   /** Use the same snapshot that the child passed to the factories. */
   config?: EmaGlobalConfig;
-  /** Internal physical world. Room borrows its real-world port only while paired. */
-  hd0?: EmaWorld;
   configPath?: string;
   /** Parent routes are listed for discovery only. They never execute in World. */
   hostRoutes?: ReturnType<SimpleEmaRouter["listRoutes"]>;
-  /** Optional horizontally contributed worlds (from `UseEmaPlugin.worlds`) mounted into this hub. */
+  /** Host registrations, including adapters contributed by `UseEmaPlugin.worlds`. */
   extraWorlds?: Iterable<{
     worldId: string;
     world: EmaWorld;
     operations?: readonly AccessOperation[];
     /** Supplied by trusted host registration, not contribution JSON. */
     installation?: string;
+    /** Host only: start with just the router; the host owns any later access mount. */
+    mountAccess?: false;
   }>;
   accessOwner?: { owner: string; project: string };
 }
@@ -41,7 +41,6 @@ export interface SharedWorldHub {
 export function createWorldHubInstance(options: SharedWorldHubOptions = {}): SharedWorldHub {
   // Each successful start trades the unstarted adapter for its returned handle.
   const pending = new Set<EmaWorld>();
-  if (options.hd0) pending.add(options.hd0);
   const registry = new Map<string, EmaWorld>();
   const actionWorlds = new Map<string, WorldActionRegistry>();
   const handles: Disposable[] = [];
@@ -81,7 +80,6 @@ export function createWorldHubInstance(options: SharedWorldHubOptions = {}): Sha
 
     pending.add(channelWorld);
     registry.set("channel", channelWorld);
-    if (options.hd0) registry.set("hd0", options.hd0);
     for (const { worldId, world: instance } of extras) {
       if (worldId === "channel" || worldId === "routes") throw Error(`Reserved worldId: ${worldId}`);
       if (registry.has(worldId)) throw Error(`Duplicate worldId: ${worldId}`);
@@ -97,33 +95,26 @@ export function createWorldHubInstance(options: SharedWorldHubOptions = {}): Sha
       { worldId: "channel", world: channelWorld, installation: "ema/builtin/channel@1" },
       ...extras,
     ];
-    // Mount every port before starting the first adapter, independent of order.
-    const mounted = entries.map(({ worldId, world: instance, installation, operations }) => {
+    // Mount all startup ports before starting the first adapter, independent of order.
+    const mounted = entries.map(({ worldId, world: instance, installation, operations, mountAccess }) => {
+      const name = instance === channelWorld ? "PenguinChannelWorld"
+        : worldId.charAt(0).toUpperCase() + worldId.slice(1) + "World";
+      const routes: EmaCtx["router"] = {
+        serve: (path, handler, description) => router.serve(path, handler, description, name),
+        read: router.read.bind(router),
+        listRoutes: router.listRoutes.bind(router),
+      };
+      if (mountAccess === false) return { instance, ctx: { router: routes } };
       const { port } = own(access.mount(worldId, {
         installation, declarations: operations,
       }));
       const actions = own(new WorldActionRegistry(worldId, port));
       actionWorlds.set(worldId, actions);
-      const name = instance === channelWorld ? "PenguinChannelWorld"
-        : worldId.charAt(0).toUpperCase() + worldId.slice(1) + "World";
-      const ctx: EmaCtx = {
-        access: port, actions,
-        router: {
-          serve: (path, handler, description) => router.serve(path, handler, description, name),
-          read: router.read.bind(router),
-          listRoutes: router.listRoutes.bind(router),
-        },
-      };
-      return { instance, ctx };
+      return { instance, ctx: { access: port, actions, router: routes } };
     });
     for (const { instance, ctx } of mounted) {
       own(instance.start(ctx));
       pending.delete(instance);
-    }
-
-    if (options.hd0) {
-      own(options.hd0.start({ router }));
-      pending.delete(options.hd0);
     }
 
     const listFormattedRoutes = () => [...router.listRoutes(), ...(options.hostRoutes ?? [])]

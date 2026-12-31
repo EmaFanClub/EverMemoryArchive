@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { remoteActivityHint, readWorldState, textWorldHint, type WorldState } from "../src/world-state.js";
+import { readWorldState, textWorldHint, type WorldState } from "../src/world-state.js";
 
 const now = 1_820_000_000_000;
 const frame: WorldState = {
@@ -62,7 +62,7 @@ describe("readWorldState", () => {
 it("grounds speech in visible state and receipts, not co-presence or implied execution", () => {
   const hint = textWorldHint(frame);
   for (const s of ["纯文字", "不代表对方与你同处", "花园", "散步", "花盆", "土壤干燥",
-    "播种已完成", "只说话", "启动不代表完成"]) {
+    "播种已完成", "不是镜头画面", "只说话", "启动不代表完成"]) {
     expect(hint).toContain(s);
   }
   expect(hint).not.toContain(frame.revision);
@@ -70,14 +70,4 @@ it("grounds speech in visible state and receipts, not co-presence or implied exe
   const none = textWorldHint({ ...frame, last: { ...frame.last!, status: "cancelled" } });
   expect(none).toContain("播种已取消");
   expect(none).not.toContain("intent=");
-});
-
-it("preserves the actor without manufacturing eyesight, a raw location or stale state", () => {
-  expect(textWorldHint(frame)).toContain("不是镜头画面");
-  expect(remoteActivityHint("reading",now,now)).toContain("读书");
-  expect(remoteActivityHint("reading",now-56000,now)).toContain("读书");
-  expect(remoteActivityHint("music",now-65000,now)).toContain("听音乐");
-  for (const item of [null,{}, "reading\nsecret","shower","__proto__", "a private book"])
-    expect(remoteActivityHint(item,now,now)).toBe("");
-  for(const at of [now-65001,now+1001,NaN])expect(remoteActivityHint("reading",at,now)).toBe("");
 });

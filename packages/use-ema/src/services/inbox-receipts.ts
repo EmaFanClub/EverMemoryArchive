@@ -3,9 +3,10 @@ import { useMedium } from "./text-world.js";
 import { randomBytes, randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { sharedAccess, escapeXml, remoteActivityHint, type ContextPerception, type ContextSink, type EmaGlobalConfig, type EmaInput, type InboxAttention,
+import { sharedAccess, escapeXml, type ContextPerception, type ContextSink, type EmaGlobalConfig, type EmaInput, type InboxAttention,
   type ActorBinding, type InboxBasis, inboxModeFor as modeFor, recordInboxReceipt as recordReceipt,
 } from "@prism-shadow/EverMemoryArchive";
+import { remoteActivityHint } from "../../../ema-world-hd0/src/hd0-view.js";
 import { boundActor, contactFor } from "./shared-turn.js";
 import { sanitizeSingleLineText } from "./persona-store.js";
 

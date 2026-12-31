@@ -9,8 +9,8 @@
 export * from "./interfaces.js";
 export * from "./world-access.js";
 export * from "./world-actions.js";
+export type { PlanEvidence } from "./action-plan.js";
 export { sendWorldMessages } from "./world-post.js";
-export * from "./worlds/hd0-actions.js";
 export type { AccessPartition } from "./access-store.js";
 export * from "./channel.js";
 export * from "./router.js";

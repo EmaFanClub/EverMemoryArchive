@@ -4,6 +4,10 @@
 It doesn't run a second agent. The renderer is Three.js / WebGL. This build
 doesn't require a headset or implement WebXR.
 
+The [local room lab](runtime/README.md#from-a-checkout) runs the renderer
+and controls from this checkout. The [HD0 home](../ema-world-hd0/README.md)
+advances the resident's activities even when no Room page is open.
+
 ## Open a room
 
 1. On an unpaired device, choose **体验示例房间**. Walk around with WASD.
@@ -49,7 +53,7 @@ seat, using a household item or sending a message with the scene can also start
 a visit. Drafts, menus, **E** calls and moving a physical book do
 not. The latest call invites at most one reply. **离开** returns to
 watching. A lost connection is not a departure. See
-[visiting and calling](../../scripts/expression/room/RESIDENT.md#visiting-and-calling).
+[visiting and calling](runtime/RESIDENT.md#visiting-and-calling).
 
 Pairing is provisioned on the local device outside the package: the
 owner's home host installs the two packs under its own `installed/`
@@ -63,7 +67,8 @@ or the parent disappears.
 The optional local player override stays with the host; without it the
 host mounts two independent copies of the resident appearance.
 
-Build the Room entry **on the target platform** from this source directory:
+Run the following commands from `packages/ema-world-room` in the checkout.
+Build the Room entry **on the target platform** with
 `node tools/build-host.mjs NEW_DIRECTORY`. Use a fresh directory under
 `EMA/HD0-Visit/VISIT/room-code/` in local app data. The command checks
 the entry with an empty PATH; it does not install assets or grant permissions.
@@ -73,16 +78,17 @@ Pair the device once:
 node tools/pair.mjs --project PROJECT --visit VISIT --actor ACTOR --room FILE.ema-room --avatar FILE.ema-avatar --launcher ENTRY --host HOST
 ```
 
-VISIT names an existing provisioned visit. ENTRY is the absolute path to that release's
-`scripts/expression/room/start.mjs`; HOST is the configured SSH alias for an existing remote home.
+VISIT names an existing provisioned visit. ENTRY is the absolute path to
+`NEW_DIRECTORY/packages/ema-world-room/runtime/start.mjs` in the new release,
+not the launcher in the checkout. HOST is the configured SSH alias for an existing remote home.
 For a local companion managed by this plugin, set `--host "@actor"` explicitly.
 The Room uses the pinned actor over IPC, never SSH. It opens with an empty shelf,
 not the remote library or rehearsal books. Remote-only voice, history, trajectory
 and QQ screen access are not part of this binding.
 
 For an SSH home moving from `book-v1` to `room-v2`, update the visitor
-program on this device and both UseEma and the bundled `current/life/owner.mjs`
-on the original host. Updating the two workbenches alone does not change the
+program on this device and both UseEma and the bundled [resident relay](../ema-world-hd0/resident/owner.mjs)
+at `current/life/owner.mjs` on the original host. Updating the two workbenches alone does not change the
 [paired programs](../../docs/reference/migration.md#升级配对房间). A working live
 view only verifies viewing. Local `@actor` homes use IPC instead.
 
@@ -100,6 +106,8 @@ directory under the **same** visit’s `room-code/`. Then run:
 node tools/pair.mjs --project PROJECT --actor ACTOR --update-launcher --launcher ENTRY
 ```
 
+The [launcher check](src/launcher.ts) accepts the old layout only when
+reading an existing pairing. New builds and updates use the path above.
 Only the entry path and digest change. The host, permissions, installed packs
 and visitor appearance stay in place. Do not repeat the original options or
 pair again. Reopen the workbench after updating both ends.
@@ -125,7 +133,7 @@ room, private settings or sampled piano bank ships here.
 
 ## Build and content
 
-From packages/ema-world-room in the source workspace with dependencies installed:
+From `packages/ema-world-room` in the source workspace with dependencies installed:
 
 ```sh
 pnpm build
@@ -145,6 +153,7 @@ An ema.assets.v1 file contains a little-endian uint32 UTF-8 manifest length,
 JSON (format, kind, id, adapter, ordered files with name, size and sha256),
 then exactly those bytes. Checksums detect corruption, not authorship. Use
 trusted packs only. No extraction paths, executable entries or grants. New
-layouts register a validator in `scripts/expression/room/contracts/assets.mjs`, a renderer in ui/app.mjs and
-a build entry. HD0's furniture and coordinates belong to its adapter only.
+layouts register a [validator](runtime/contracts/assets.mjs), a
+[renderer](workbenches/room/ui/app.mjs) and a [build entry](build.mjs).
+HD0's furniture and coordinates belong to its adapter only.
 The npm archive uses explicit files and excludes the source-side compiler.

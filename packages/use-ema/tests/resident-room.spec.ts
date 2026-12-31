@@ -8,9 +8,9 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { pipe } from "../../ema/runtime/actor/protocol.mjs";
+import { pipe } from "../../ema-world-hd0/resident/protocol.mjs";
 import { openResidentRoom } from "../src/services/resident-room.js";
-import { residentIdentity } from "../../../scripts/expression/room/server/identity.mjs";
+import { residentIdentity } from "../../ema-world-room/runtime/server/identity.mjs";
 
 // Windows has named pipes but no Unix socket inode. Only substitute its
 // filesystem metadata; the actual socket, greeting and request framing run.
@@ -92,7 +92,7 @@ describe("the installed owner and the live resident socket", () => {
     mkdirSync(state, { recursive: true, mode: 0o700 });
     if (windows) writeFileSync(pipe(state), "");
     await build({
-      entryPoints: [fileURLToPath(new URL("../../ema/runtime/actor/owner.mjs", import.meta.url))],
+      entryPoints: [fileURLToPath(new URL("../../ema-world-hd0/resident/owner.mjs", import.meta.url))],
       outfile: join(current, "life/owner.mjs"), platform: "node", target: "node24", format: "esm", bundle: true,
     });
     writeFileSync(join(current, "life/identities.json"), JSON.stringify({

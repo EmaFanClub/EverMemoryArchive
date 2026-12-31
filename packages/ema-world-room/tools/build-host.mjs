@@ -8,7 +8,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("../../../", import.meta.url));
-const room = "scripts/expression/room/";
+const room = "packages/ema-world-room/runtime/";
 const require = createRequire(import.meta.url);
 
 export async function buildHost(target) {
@@ -32,7 +32,7 @@ export async function buildHost(target) {
   });
   for (const name of Object.keys(metafile.inputs)) {
     if (name==="packages/use-ema/src/fork-ipc.ts" || name===room+"rig/style.json" || name===room+"client/tuning.json") { include(name); continue; }
-    if (!/^(?:scripts\/expression\/room\/|packages\/ema\/src\/)[\w/.-]+\.(?:m?js|ts|css)$/.test(name))
+    if (!/^packages\/(?:ema-world-room\/runtime|ema(?:-world-hd0)?\/src)\/[\w/.-]+\.(?:m?js|ts|css)$/.test(name))
       throw Error("Unapproved host input: " + name);
     include(name);
   }

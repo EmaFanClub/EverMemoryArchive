@@ -1,4 +1,4 @@
-import { readStudioReply } from "../../../../../scripts/expression/room/contracts/studio-reply.mjs";
+import { readStudioReply } from "../../../runtime/contracts/studio-reply.mjs";
 
 // Keep authentication in Penguin. Neither an appearance nor a room selects the
 // recipient, project, server, credits, or the right to send a turn.

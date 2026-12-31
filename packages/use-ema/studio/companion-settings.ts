@@ -1,4 +1,4 @@
-import { hd0Labels } from "../../ema/src/worlds/hd0-actions.js";
+import { hd0Labels } from "../../ema-world-hd0/src/hd0-actions.js";
 import type { ActorStatus as Actor } from "../src/services/actor-host.js";
 import { editFetch } from "./changes.js";
 import { editScope, finishEdit } from "./panels.js";

@@ -12,7 +12,6 @@ export * from "./world-actions.js";
 export { planDetail, planEvidence, type PlanDetail, type PlanEvidence, type PlanResult } from "./action-plan.js";
 export * from "./world-state.js";
 export * from "./world-media.js";
-export * from "./worlds/hd0-actions.js";
 export * from "./archive-writer.js";
 export { ActorStore, ActorStoreError, ACTOR_STORE_FILE, type ActorStoreChat } from "./actor-store.js";
 export * from "./cognition/lingering.js";

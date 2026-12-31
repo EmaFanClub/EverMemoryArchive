@@ -1,7 +1,7 @@
 import { expect, it, vi } from "vitest";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { startActor } from "../../ema/runtime/actor/managed.mjs";
+import { startActor } from "../../ema-world-hd0/resident/managed.mjs";
 import { openScene } from "./hd0.js";
 import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync, unlinkSync } from "node:fs";
 import { actorBinding, actorDigest, ensureEmaGlobalConfig, readArchiveCheckpoint, type WorldState } from "@prism-shadow/EverMemoryArchive";

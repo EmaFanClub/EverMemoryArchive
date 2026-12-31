@@ -1,7 +1,7 @@
 import { BoxGeometry, CircleGeometry, CylinderGeometry, PlaneGeometry, SphereGeometry, type BufferGeometry } from "three";
 import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
-import { books } from "../../../scripts/expression/room/rig/shelf-parts.mjs";
-import { plots } from "../../../scripts/expression/room/scene/plant-layout.mjs";
+import { books } from "../runtime/rig/shelf-parts.mjs";
+import { plots } from "../runtime/scene/plant-layout.mjs";
 import { binary } from "./starter-bin.ts";
 
 // HD0 uses material names to pick up objects, dim lamps and fold the curtains.

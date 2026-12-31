@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { encode,openPackage } from "../../../scripts/expression/room/contracts/assets.mjs";
+import { encode,openPackage } from "../runtime/contracts/assets.mjs";
 import { ownerApi } from "../workbenches/room/ui/bridge.mjs";
 import { deliverTurn } from "../../ema/src/turn-delivery.ts";
 

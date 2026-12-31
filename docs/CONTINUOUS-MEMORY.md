@@ -102,7 +102,7 @@ Qt3 5966 12446 0 24 [2,1,0]
 
 #### 联想的输入开销
 
-**本节记录 `99382b64`，链接定位当前用例，复核旧数值须用当时的目录。** 离线回放串联[现场选取](../packages/ema/runtime/tests/presence-association.check.mjs#L247)和[接单后找回](../packages/use-ema/tests/actor-observation.spec.ts#L976)，用线索与原话中重合的连续两个汉字模拟选取。按 UTF-8 计文本字节，不是单项测试输出、计费 token 或语义命中率。
+**本节记录 `99382b64`，链接定位当前用例，复核旧数值须用当时的目录。** 离线回放串联[现场选取](../packages/ema-world-hd0/tests/presence-association.check.mjs#L247)和[接单后找回](../packages/use-ema/tests/actor-observation.spec.ts#L976)，用线索与原话中重合的连续两个汉字模拟选取。按 UTF-8 计文本字节，不是单项测试输出、计费 token 或语义命中率。
 
 **同一段经历换版本。** 回放茶具成组变化、喝茶、灯光变化、QQ 追问和定时观察共 5 轮，40 天前说好选青瓷的原话从第 5 轮提前到第 2 轮带入。`4a97ad1d` 只在追问提交后选一次，`99382b64` 的前三次观察各多选一次，合计输入从 5,690 增至 22,133 字节。换成 80 条短历史，首轮就有原话，两版都不发选取请求。
 
@@ -226,9 +226,9 @@ B 是 `670642e2` 的原排序，H 用[混合检索](../packages/ema/src/cognitio
 
 ### 即时变化与持续活动
 
-[翻页对照](../packages/ema/runtime/tests/memory-continuous.check.mjs)把实际翻页、重复决定和未完成的回合分开。只核对发生了哪一步，不把翻页算作读完或读懂。
+[翻页对照](../packages/ema-world-hd0/tests/memory-continuous.check.mjs)把实际翻页、重复决定和未完成的回合分开。只核对发生了哪一步，不把翻页算作读完或读懂。
 
-[调灯对照](../packages/ema/runtime/tests/memory-receipts.check.mjs)分别让灯在回答之前和之后变暗，再设一组回答超时的情形。逐次核对哪一个动作有了结果、何时能看见、是否只计一次。只有预计结束时间、没有实际结果的对照组不应出现「已完成」。
+[调灯对照](../packages/ema-world-hd0/tests/memory-receipts.check.mjs)分别让灯在回答之前和之后变暗，再设一组回答超时的情形。逐次核对哪一个动作有了结果、何时能看见、是否只计一次。只有预计结束时间、没有实际结果的对照组不应出现「已完成」。
 
 ### 会话接续与输入开销
 

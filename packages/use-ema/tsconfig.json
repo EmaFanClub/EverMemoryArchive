@@ -3,8 +3,8 @@
   "compilerOptions": {
     "lib": ["ES2022", "DOM", "DOM.Iterable", "ESNext.Disposable"],
     "outDir": "./dist",
-    "rootDir": "./src"
+    "rewriteRelativeImportExtensions": true
   },
-  "include": ["src/**/*.ts"],
+  "include": ["src/**/*.ts", "../ema-world-hd0/src/**/*.ts"],
   "exclude": ["node_modules", "dist", "tests/**/*", "workbenches/**/*"]
 }

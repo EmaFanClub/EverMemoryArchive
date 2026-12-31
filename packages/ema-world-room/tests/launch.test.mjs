@@ -12,7 +12,7 @@ import { build } from "esbuild";
 import { Hono } from "hono";
 import { spawnSync } from "node:child_process";
 import { buildHost } from "../tools/build-host.mjs";
-import { encode } from "../../../scripts/expression/room/contracts/assets.mjs";
+import { encode } from "../runtime/contracts/assets.mjs";
 
 // Exercise the same routes as the plugin, including a real subprocess. The
 // synthetic host has no renderer, account, SSH command or resident access.
@@ -63,7 +63,7 @@ async function room(t,actor,auth) {
   const env={...process.env};
   const home=join(dir,"EMA","HD0-Visit","slot");
   const endpoint=join(home,"room.json");
-  const entry=join(home,"room-code","example","scripts","expression","room","start.mjs");
+  const entry=join(home,"room-code","example","packages","ema-world-room","runtime","start.mjs");
   const trap=createServer(()=>assert.fail("no request to a room outside UseEma"));
   trap.listen(0,"127.0.0.1");
   await once(trap,"listening");
@@ -112,6 +112,15 @@ async function room(t,actor,auth) {
   process.env.EMA_ROOM_ASSETS="not-authorized";
   process.env.NODE_OPTIONS="--no-warnings";
   return {call,pair,save,starts,entry,port,endpoint,owner,release,offline:()=>new Promise(r=>trap.close(r))};
+}
+
+function previousPair(h) {
+  const entry=join(dirname(h.endpoint),"room-code","previous","scripts","expression","room","start.mjs");
+  mkdirSync(dirname(entry),{recursive:true});
+  writeFileSync(entry,fixture);
+  h.pair.launcher.path=entry;
+  h.save();
+  return entry;
 }
 
 test("a Studio visit rechecks project access, actor and the exact managed machine before opening",async t=>{
@@ -173,8 +182,9 @@ test("a Studio visit rechecks project access, actor and the exact managed machin
   assert.equal(h.starts(),1);
 });
 
-test("Penguin opens a paired cold room without a system runtime, exactly once",async t=>{
+test("Penguin opens a previously paired cold room without a system runtime, exactly once",async t=>{
   const home=await room(t);
+  previousPair(home);
   await home.offline();
   const status=await home.call("status");
   assert.equal(status.status,200);
@@ -220,8 +230,11 @@ test("an answering stranger, a stale grant or tampered host never triggers a lau
   assert.deepEqual(await (await h.call()).json(),{error:"home",stage:"startup"});
   await h.offline();
   const valid=h.pair.launcher;
+  const wrong=join(dirname(h.entry),"..","other","start.mjs");
+  mkdirSync(dirname(wrong));
+  writeFileSync(wrong,fixture);
   for(const launcher of [undefined,{...valid,runtime:"other"},{...valid,host:"--bad"},{...valid,args:["--open"]},
-                         {...valid,hash:"0".repeat(64)},{...valid,features:["invented"]},
+                         {...valid,path:wrong},{...valid,hash:"0".repeat(64)},{...valid,features:["invented"]},
                          {...valid,features:["world-attention"]},{...valid,features:["share-life"]},
                          {...valid,features:["notice-visit","world-actions","world-attention","share-sky"]}]){
     h.pair.launcher=launcher;
@@ -286,12 +299,13 @@ test("a replacement @actor launcher opens the paired room without a remote shelf
   const assets=join(folder,"sample-assets");
   mkdirSync(assets);
   Object.assign(h.pair.launcher,{host:"@actor",assets,features:["notice-visit","world-actions","world-attention","share-life"]});
-  h.save();
+  const previous=previousPair(h);
   const pair=() => JSON.parse(readFileSync(h.endpoint+".workbench"));
   const update=(launcher,...args)=>spawnSync(process.execPath,[
     fileURLToPath(new URL("../tools/pair.mjs",import.meta.url)),
     "--project","sample","--actor","example","--update-launcher","--launcher",launcher,...args,
   ],{encoding:"utf8",timeout:15000,windowsHide:true});
+  assert.equal(update(previous).status,1);
   assert.equal(update(entry,"--host","other-host").status,1);
   assert.equal(update(entry,"--features","affection").status,1);
   assert.deepEqual(pair(),h.pair);
@@ -308,9 +322,10 @@ test("a replacement @actor launcher opens the paired room without a remote shelf
   assert.equal(new URL((await opened.json()).url).port,String(h.port));
   await h.owner.dispose();
   assert.equal(update(h.entry,"--visit","slot","--host","@actor").status,0);
-  assert.deepEqual(pair(),h.pair);
+  const restored={...h.pair,launcher:{...h.pair.launcher,path:h.entry}};
+  assert.deepEqual(pair(),restored);
   writeFileSync(join(installed,"world.ema-room"),"changed");
   assert.equal(update(entry).status,1);
-  assert.deepEqual(pair(),h.pair);
+  assert.deepEqual(pair(),restored);
   assert.equal(h.starts(),0);
 });

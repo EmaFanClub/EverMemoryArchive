@@ -5,18 +5,19 @@ import ts from "typescript";
 import { endpoints } from "./endpoints.mjs";
 
 const core = "packages/ema/src/",
+  resident = "packages/ema-world-hd0/resident/",
   host = "packages/use-ema/src/";
 const packages = {
   "use-ema": [
     "接入",
     "在 Penguin 中运行 EMA 工坊和角色，管理世界服务（World）与房间界面（Room）两个子进程。",
-    "宿主收集世界声明和角色卡，把来信交给对应角色。World 子进程装配适配器，Room 在访客打开房间时才启动。",
+    "宿主收集世界声明和角色卡，把来信交给对应角色。宿主连接 [HD0 住户](world.md#hd0-与-room)，World 子进程装配住处和适配器。Room 在访客打开配对房间时才启动。",
     "boot",
   ],
   "ema-world-room": [
     "入口",
-    "核对本机配对信息，为工作台打开对应角色的房间（Room）。",
-    "房间插件通过 UseEmaPlugin.rooms 取得启动函数。它把启动方案交给宿主，等 Room 就绪后取回本次访问地址。角色仍由宿主管理。",
+    "提供 Room 工作台、场景显示与来访程序，核对本机配对信息。",
+    "房间插件通过 UseEmaPlugin.rooms 取得启动函数。配对时它把启动方案交给宿主，等待独立安装的[来访程序](migration.md#升级配对房间)就绪。Room 不持有 [HD0 住处](world.md#hd0-与-room)的物理状态。",
     "boot",
   ],
   "ema-world-qqbot": [
@@ -113,11 +114,12 @@ const contracts = [
     BilibiliMediaSenseResult: "B 站视听请求的结果，含处理方式、成功状态和可用的观察内容。",
   }],
   [core + "world-hub.ts", "boot", {
+    SharedWorldHubOptions: ["宿主通过 `extraWorlds` 登记世界。`mountAccess: false` 只传路由器，不在启动时分配跨世界访问端口或动作表。[配对房间的端口](resources.md#生命周期表)由宿主按需挂载。", "createWorldHubInstance"],
     SharedWorldHub: "World 子进程集中管理适配器、访问权限、动作和路由的对象。",
   }],
   [host + "world-ipc.ts", "boot", {
     InstalledWorld: "World 启动后按标识返回的能力，说明能否查询设置、变更绑定、补全附件或接受观察端的 WebSocket 升级请求，不表示平台在线。",
-    WorldCalls: "宿主调用同一个 World 子进程，装配世界、查询或调用适配器、转交请求并操作现场。[内部请求](../../packages/use-ema/src/world-main.ts#L133)由宿主标明来自角色还是指定适配器的管理入口，不按 URL 推断权限。",
+    WorldCalls: "宿主调用同一个 World 子进程，装配世界、查询或调用适配器、转交请求并操作现场。[内部请求](../../packages/use-ema/src/world-main.ts#L135)由宿主标明来自角色还是指定适配器的管理入口，不按 URL 推断权限。",
     HostCalls: "World 子进程回调宿主，报告现场变化、递交来信或核对回复条件。",
   }],
   [core + "cognition/attention.ts", "attention", {
@@ -132,10 +134,10 @@ const contracts = [
   [host + "services/actor-host.ts", "boot:挂载与运行状态", {
     ActorStatus: ["宿主对外报告的托管状态、当前活动和下次检查时间。角色在线与本轮能否发言是两项判断。", "ActorHost.status"],
   }],
-  ["packages/ema/runtime/actor/managed.d.mts", "actor", {
-    ActorPort: ["宿主启动常驻角色后取得的端口。房间用 `watch` 订阅只读实况，用 `open` 与[发起互动的原页](boot.md#打开与关闭房间)双向传递现场事件。移书和喝茶都通过原页提交。", "startActor"],
-    WorldObservation: "常驻角色交给前台的一次观察。`facts` 是此刻可见的事实，`addressed` 表示这次能当面回应，`recipient` 另列获准主动联系的对象。`room` 处理住处和访客的查询与行动，发言和动作分别复核[当时的许可](perception.md#交谈与原位动作)。注意力选中的变化在接单后才可用于联想。",
-  }, "packages/ema/runtime/actor/managed.mjs"],
+  [resident + "managed.d.mts", "actor", {
+    ActorPort: ["宿主连接 HD0 住户后取得的端口。房间用 `watch` 订阅只读实况，用 `open` 与[发起互动的原页](boot.md#打开与关闭房间)双向传递现场事件。移书和喝茶都通过原页提交。", "startActor"],
+    WorldObservation: "HD0 住户交给前台的一次观察。`facts` 是此刻可见的事实，`addressed` 表示这次能当面回应，`recipient` 另列获准主动联系的对象。`room` 处理住处和访客的查询与行动，发言和动作分别复核[当时的许可](perception.md#交谈与原位动作)。注意力选中的变化在接单后才可用于联想。",
+  }, resident + "managed.mjs"],
   [core + "world-state.ts", "world", {
     WorldState: "某一时刻的位置、活动、物件和上一次操作结果。快照用来描述现场，不授予行动权。",
   }],
@@ -215,6 +217,8 @@ function table(names, rows) {
 }
 const page = (title, ...content) => ["# " + title, ...content].filter(Boolean).join("\n\n");
 const pkg = (dir) => link(dir, "packages/" + dir);
+// HD0 is internal source, not a package or a plugin manifest.
+const directory = (dir) => dir === "ema-world-hd0" ? link(dir, "world:hd0-与-room") : pkg(dir);
 const mod = (name) => link(name, "modules/" + name);
 const iface = (name) => link(name, "interfaces/" + name);
 const slot = (name) => link(name, "slots/" + name);
@@ -250,7 +254,7 @@ function connect({ root, ast }, entries, types) {
     paths: Object.fromEntries(entries.map(({ name, file }) => [name, [path.resolve(root, file)]])),
   };
   const relative = (file) => path.relative(root, path.resolve(root, file)).split(path.sep).join("/");
-  const local = (file) => /^packages\/[\w-]+\/(?:src|runtime)\/.+\.m?ts$/.test(relative(file));
+  const local = (file) => /^packages\/(?:[\w-]+\/(?:src|runtime)|ema-world-hd0\/resident)\/.+\.m?ts$/.test(relative(file));
   const files = new Set([...entries, ...types].map((item) => item.file));
   const checker = ts.createProgram([...files], options, {
     ...ts.createCompilerHost(options),
@@ -416,6 +420,7 @@ export function catalog(ctx) {
       "包是工作区中有独立 `package.json` 的代码或素材目录。按职责找到包后，打开目录名可查导出入口、插件模块和依赖。",
       "## 包与职责",
       table(["目录", "类别", "职责"], all.map(summary)),
+      directory("ema-world-hd0") + " 是随产品组装的内部源码，没有独立的包清单，不计入包依赖图。",
       "## 如何读依赖",
       "依赖来自包清单，包含开发依赖。宿主还通过贡献槽接收插件扩展。例如，QQ 插件依赖核心包 ema，同时向 use-ema 登记适配器。use-ema 无须把 QQ 插件列为依赖。" +
         " " + link("贡献槽", "slots"),
@@ -525,9 +530,9 @@ export function catalog(ctx) {
       .map((m) => mod(m.name));
   const inventoryRows = (items) =>
     table(
-      ["接口或类型", "用途", "声明包", "导出路径"],
+      ["接口或类型", "用途", "声明目录", "导出路径"],
       items.map(({ name, purpose, dir, entries }) => [
-        iface(name), purpose, pkg(dir),
+        iface(name), purpose, directory(dir),
         entries.length ? list(entries.map((e) => code(e.dir === dir ? e.key : e.name))) : "未导出",
       ]),
     );
@@ -561,7 +566,7 @@ export function catalog(ctx) {
       page(
         t.name,
         t.purpose,
-        list([pkg(t.dir), fileLink(code(t.name), t.file), link("相关运行路径", t.guide)]),
+        list([directory(t.dir), fileLink(code(t.name), t.file), link("相关运行路径", t.guide)]),
         t.entries.length
           ? "可从这里导入：" + list(t.entries.map((e) => fileLink(e.name, e.file)))
           : "此类型供内部实现使用，包入口没有导出这个名称。",
@@ -646,12 +651,12 @@ export function catalog(ctx) {
   const sections = new Map();
   for (const { name, file, topics } of symbols.sort((a, b) => a.name.localeCompare(b.name, "en"))) {
     const dir = file.split("/")[1];
-    const section = file.startsWith(core)
+    const section = dir === "ema"
       ? "EMA 核心"
       : file.startsWith(host)
         ? "Penguin 宿主"
-        : file.startsWith("packages/ema/runtime/actor/")
-          ? "常驻角色"
+        : file.startsWith(resident)
+          ? "HD0 住户"
           : "World 与房间";
     if (!sections.has(section)) sections.set(section, []);
     const reference = types.find((t) => t.name === name && t.file === file);
@@ -661,7 +666,7 @@ export function catalog(ctx) {
       .get(section)
       .push([
         fileLink(code(name), file),
-        file.startsWith("packages/") ? pkg(dir) : "Room",
+        file.startsWith("packages/") ? directory(dir) : code(file.split("/")[0]),
         list(links),
       ]);
   }
@@ -674,7 +679,7 @@ export function catalog(ctx) {
       "这里列出手册与接口页引用的声明，以及角色工具的注册位置。打开符号可定位源码，打开相关主题可查看用法。其他包能否导入某个类型，见接口页列出的导出路径。" +
         " " + link("工作区包", "packages"),
       ...[...sections].map(
-        ([name, items]) => "## " + name + "\n\n" + table(["源码符号", "所属包", "相关主题"], items),
+        ([name, items]) => "## " + name + "\n\n" + table(["源码符号", "所属目录", "相关主题"], items),
       ),
     ),
   );

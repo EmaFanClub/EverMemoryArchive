@@ -50,14 +50,9 @@ export function idleDeadline(now: number, cadence: Cadence = {}, sample = Math.r
   return Math.floor(now) + 60 * Math.round(from + (to - from) * sample);
 }
 
-export function attentionDeadline(now:number,idle:number|((now:number)=>number),end?:number,reading?:number) {
-  const wake=Number.isFinite(end) ? end! : reading && Number.isSafeInteger(reading) ? Math.floor(now)+reading :
-    typeof idle==="function" ? idle(now) : idle;
+export function attentionDeadline(now:number,idle:number|((now:number)=>number),end?:number) {
+  const wake=Number.isFinite(end) ? end! : typeof idle==="function" ? idle(now) : idle;
   return Math.max(Math.floor(now)+60,Math.ceil(wake));
-}
-
-export function pageDeadline(now:number,next:number,started:number) {
-  return Math.max(started+60,Math.min(next,Math.floor(now)+1));
 }
 
 export function retryAttention(previous:number,f:{error:string; now:number; renew?:number; blocked?:boolean}) {

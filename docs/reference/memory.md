@@ -9,7 +9,7 @@
 | 宿主选择 | 前台能用什么 | 后台做什么 |
 | --- | --- | --- |
 | [`defaultMemory`](../../packages/use-ema/src/services/session-memory.ts)（默认） | 近期交谈、已确认的活动和场景，能按原话查找。`standard` 保留这些能力，`actor` 还可用[模型选取](memory.md#微做梦) | 整理场景和索引。启用模型选取时，[注意到的变化](attention.md#从感知到行动)也可触发联想 |
-| [`localMemory`](../../packages/use-ema/src/services/session-memory.ts) | [本机检索](memory.md#本地检索与持续联想)能顺着线索查多条原话。[沿用会话时跳过已记下的位置](../../packages/use-ema/tests/actor-observation.spec.ts#L1990) | 保留[自主观察中的回顾](../../packages/ema/runtime/actor/memory.mjs#L19)和读书感想。用注意力选中的变化或已发出的新回复在后台找旧话，不请模型选取或整理索引 |
+| [`localMemory`](../../packages/use-ema/src/services/session-memory.ts) | [本机检索](memory.md#本地检索与持续联想)能顺着线索查多条原话。[沿用会话时跳过已记下的位置](../../packages/use-ema/tests/actor-observation.spec.ts#L1990) | 保留[自主观察中的回顾](../../packages/ema-world-hd0/resident/memory.mjs#L15)和读书感想。用注意力选中的变化或已发出的新回复在后台找旧话，不请模型选取或整理索引 |
 | [`noMemory`](../../packages/use-ema/src/services/session-memory.ts)（普通 Agent） | 处理来信和观察，保留[眼前的身体与活动](../../packages/ema/src/cognition/actor-turn.ts#L65)，不从旧档补入经历，也没有主动查回的 `from` | 照常观察和行动，不作额外回顾、联想或整理 |
 
 **眼前的事实不靠回忆提供。** 替换或关闭记忆后，宿主仍按授权带入[当前活动和书页](../../packages/use-ema/tests/memory-port.spec.ts#L153)，按当前配对提供[可用的称呼](boot.md#工坊里的对话)。注意力仍能安排观察，角色照常发言和行动。选读[公共书架](world.md#公共书架)上的摘录是 World 提供的行动，不依赖记忆实现。[交谈](storage.md#角色正本与整理)和[动作回执](world.md#行动与回执)照常入档。恢复运行可以读检查点，不等于给模型补回旧经历；角色自身的模型调用仍按原规则计费。
@@ -36,7 +36,7 @@ export function emaModule(manifests: ManifestTable) {
 
 例如，[只记上次交谈第一句的实现](../../packages/use-ema/tests/memory-port.spec.ts#L30)可以按项目、角色实例、重置标识和频道分开保存。交谈[提交后](../../packages/use-ema/src/services/actor-runner.ts#L257)，`commit` 才收到本轮同一世界和频道的[非空文字](../../packages/use-ema/src/services/session-memory.ts#L101)，每条 [MemoryLine](../../packages/use-ema/src/services/session-memory.ts#L20) 只含发言方、正文和时间。期间由设备单独写入的发言不算本轮内容；[中途断线](../../packages/use-ema/tests/memory-port.spec.ts#L178)不会把上一句盖掉，[通知失败](../../packages/use-ema/src/services/session-memory.ts#L105)也不会撤销已经提交的交谈。
 
-要让角色独处时也能回顾，可实现 [`autonomous`](../../packages/ema/runtime/actor/managed.d.mts#L5)。角色启动时创建一份记录本：`observe` 根据[眼前的事实](../../packages/ema/runtime/actor/service.mjs#L328)补充回忆，`record` 接收动作结果。HD0 按[世界的执行结果](../../packages/ema/runtime/actor/service.mjs#L418)通知，早于角色保存检查点；Room 共读则在[相伴回执入账](../../packages/ema/runtime/actor/service.mjs#L480)后通知，同一回执只通知一次。记忆接收失败不改变已发生的事。
+要让角色独处时也能回顾，可实现 [`autonomous`](../../packages/ema-world-hd0/resident/managed.d.mts#L5)。角色启动时创建一份记录本：`observe` 根据[眼前的事实](../../packages/ema-world-hd0/resident/service.mjs#L331)补充回忆，`record` 接收动作结果。HD0 按[世界的执行结果](../../packages/ema-world-hd0/resident/service.mjs#L422)通知，早于角色保存检查点；Room 共读则在[相伴回执入账](../../packages/ema-world-hd0/resident/service.mjs#L484)后通知，同一回执只通知一次。记忆接收失败不改变已发生的事。
 
 ## 连续记忆与联想
 
@@ -68,16 +68,16 @@ export function emaModule(manifests: ManifestTable) {
 | 材料 | 前台现在能用到什么 | 可能漏掉什么 |
 | --- | --- | --- |
 | 交谈 | [同一角色会话](actor.md#换了现场如何接续)沿用上文，重连时从已提交的对话末尾恢复 | 恢复按篇幅取舍，今天的约定也可能被后来的留言挤掉 |
-| 活动 | 按[结果确认的时间](../../packages/ema/runtime/actor/journal.mjs#L210)取近 72 小时已入档的回执，按开始时间排列，区分完成、中断和失败 | [从新到旧取材](../../packages/ema/src/cognition/continuous-memory.ts#L98)，填满篇幅即可停，最多保留 2048 项。片段占用[剩余篇幅](../../packages/ema/src/cognition/actor-turn.ts#L150)，至多 [4 KiB](../../packages/ema/src/cognition/continuous-memory.ts#L42) |
+| 活动 | 按[结果确认的时间](../../packages/ema-world-hd0/resident/journal.mjs#L210)取近 72 小时已入档的回执，按开始时间排列，区分完成、中断和失败 | [从新到旧取材](../../packages/ema/src/cognition/continuous-memory.ts#L98)，填满篇幅即可停，最多保留 2048 项。片段占用[剩余篇幅](../../packages/ema/src/cognition/actor-turn.ts#L150)，至多 [4 KiB](../../packages/ema/src/cognition/continuous-memory.ts#L42) |
 | 上文之外的交谈 | [本地检索](memory.md#本地检索与持续联想)或[模型选取](memory.md#微做梦)按线索找原话。角色也能[主动核对](memory.md#近期对话的选取) | 转题、后台选取未完成或原话放不下时，可能漏掉关键的更正 |
 
-**行动和感受各有自己的时间。** 她读到半页停下来，世界确认她开始休息时就[保留刚才读到的位置](../../packages/ema/runtime/tests/memory-receipts.check.mjs#L207)。即使这轮回答超时，阅读也已中断。她若留下感想，另记一笔。
+**行动和感受各有自己的时间。** 她读到半页停下来，世界确认她开始休息时就[保留刚才读到的位置](../../packages/ema-world-hd0/tests/memory-receipts.check.mjs#L207)。即使这轮回答超时，阅读也已中断。她若留下感想，另记一笔。
 
-观察时，记忆把[眼前情景和物件变化勾起的牵挂](../../packages/ema/src/cognition/lingering.ts#L83)一起带给怜，注意力不再另查。[走到书桌旁](../../packages/ema/runtime/tests/memory-receipts.check.mjs#L308)会留下移动记录，改变她能做的事，不重新取一轮回忆。桌边勾起的愿望若[还没出现在她的观察里](../../packages/ema/runtime/tests/reading-attention.check.mjs#L371)，就留给下一轮。接着读同一本书又立刻休息时，[前一次中断已经续上](../../packages/ema/runtime/tests/reading-attention.check.mjs#L357)。
+观察时，记忆把[眼前情景和物件变化勾起的牵挂](../../packages/ema/src/cognition/lingering.ts#L83)一起带给怜，注意力不再另查。[走到书桌旁](../../packages/ema-world-hd0/tests/memory-receipts.check.mjs#L312)会留下移动记录，改变她能做的事，不重新取一轮回忆。桌边勾起的愿望若[还没出现在她的观察里](../../packages/ema-world-hd0/tests/reading-attention.check.mjs#L372)，就留给下一轮。接着读同一本书又立刻休息时，[前一次中断已经续上](../../packages/ema-world-hd0/tests/reading-attention.check.mjs#L358)。
 
-**进度与结果属于[同一次行动](../../packages/ema/runtime/actor/journal.mjs#L173)。** Room 能显示调灯进度，[近期经历](../../packages/ema/runtime/tests/memory-continuous.check.mjs#L104)等[完成或取消](../../packages/ema/runtime/tests/memory-receipts.check.mjs#L183)才记结果。查书失败算一次经历，已经在休息时再选休息不另记一次开始。她回想过调灯，后来拿起手机发消息，[换了设备也不重复回顾](../../packages/ema/runtime/tests/delivery.check.mjs#L315)。
+**进度与结果属于[同一次行动](../../packages/ema-world-hd0/resident/journal.mjs#L173)。** Room 能显示调灯进度，[近期经历](../../packages/ema-world-hd0/tests/memory-continuous.check.mjs#L106)等[完成或取消](../../packages/ema-world-hd0/tests/memory-receipts.check.mjs#L183)才记结果。查书失败算一次经历，已经在休息时再选休息不另记一次开始。她回想过调灯，后来拿起手机发消息，[换了设备也不重复回顾](../../packages/ema-world-hd0/tests/delivery.check.mjs#L315)。
 
-**回顾不会消耗经历。** 在 Room 一起读过书，近期经历和长期回顾都取自[同一份相伴回执](../../packages/ema/runtime/actor/journal.mjs#L111)。同一次共读只凭[这张回执](../../packages/ema/runtime/actor/continuity.mjs#L117)进入近期经历，感想可以另记。供反思的短清单只留最近[八条](../../packages/ema/runtime/actor/reflection.mjs#L86)。清单用完，回执仍在；只出现在清单里的事也不能据此补进历史。
+**回顾不会消耗经历。** 在 Room 一起读过书，近期经历和长期回顾都取自[同一份相伴回执](../../packages/ema-world-hd0/resident/journal.mjs#L111)。同一次共读只凭[这张回执](../../packages/ema-world-hd0/resident/continuity.mjs#L117)进入近期经历，感想可以另记。供反思的短清单只留最近[八条](../../packages/ema-world-hd0/resident/reflection.mjs#L86)。清单用完，回执仍在；只出现在清单里的事也不能据此补进历史。
 
 ```text
 HD0 行动结果、Room 相伴回执
@@ -87,7 +87,7 @@ HD0 行动结果、Room 相伴回执
        └─ 近 30 天   → 跨日行动回顾
 ```
 
-**30 天回顾**从[行动日志](../../packages/ema/runtime/actor/review-store.mjs#L51)读取[常规观察和重试中的选择](../../packages/ema/runtime/actor/review-store.mjs#L29)。统计[跨日重复的行动](../../packages/ema/src/cognition/trajectory-review.ts#L231)时只算已生效或已完成的步骤，不用聊天或私有笔记推测偏好。配对 Room 仍能展示[以前记录的主题，不显示私有正文](../../scripts/expression/room/tests/room-review.test.mjs#L78)。
+**30 天回顾**从[行动日志](../../packages/ema-world-hd0/resident/review-store.mjs#L51)读取[常规观察和重试中的选择](../../packages/ema-world-hd0/resident/review-store.mjs#L29)。统计[跨日重复的行动](../../packages/ema/src/cognition/trajectory-review.ts#L231)时只算已生效或已完成的步骤，不用聊天或私有笔记推测偏好。配对 Room 仍能展示[以前记录的主题，不显示私有正文](../../packages/ema-world-room/runtime/tests/room-review.test.mjs#L78)。
 
 ## 在场与入档
 
@@ -95,7 +95,7 @@ HD0 行动结果、Room 相伴回执
 
 她没有答话。正常提交后，你的原话和她的空回复[一起入档](actor.md#提交与回执)。这只能确认你提过建议、她没开口。她是否答应、读到了哪里，要分别看她的回应和[阅读进度](storage.md#世界与适配器)。
 
-**她当面说的话看[原页的呈现回执](perception.md#回应与呈现)。** 原页确认完整显示的台词，才会出现在[她近期说过的话](../../packages/ema/runtime/actor/service.mjs#L467)中。她选好却没展示的台词、你未发送的草稿，都不能当成交谈留给她。
+**她当面说的话看[原页的呈现回执](perception.md#回应与呈现)。** 原页确认完整显示的台词，才会出现在[她近期说过的话](../../packages/ema-world-hd0/resident/service.mjs#L471)中。她选好却没展示的台词、你未发送的草稿，都不能当成交谈留给她。
 
 工坊的「摘录最近一句」由你发起。它取[最近一条非空来信](../../packages/use-ema/src/routes/archive-backup.ts#L52)的前 60 个可见字符，保留来源和署名，写入用户笔记。若最后一条来信来自 QQ 群，就按群聊来信摘录；没有来信时不写笔记。
 

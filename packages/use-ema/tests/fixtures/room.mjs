@@ -1,5 +1,5 @@
 // An isolated Room client: no renderer, owner files, SSH, persona or model.
-import { openReality, roomReality } from "../../../../scripts/expression/room/server/real-world.mjs";
+import { openReality, roomReality } from "../../../ema-world-room/runtime/server/real-world.mjs";
 
 const port = openReality(true);
 process.on("message", async ({ probe }) => {

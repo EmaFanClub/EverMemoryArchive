@@ -8,15 +8,20 @@ import { fileURLToPath } from "node:url";
 
 const here=dirname(fileURLToPath(import.meta.url));
 const ui=join(here,"workbenches/room/ui");
-const src=join(here,"../../scripts/expression/room");
+const src=join(here,"runtime");
 const out=join(ui,"dist/hd0");
 mkdirSync(join(out,"vendor"),{recursive:true});
+const browserOnly = {name:"room-browser",setup(api) {
+  api.onLoad({filter:/[\\/]ema-world-hd0[\\/](runtime|resident)[\\/]/},({path})=>{
+    throw Error("Unexpected room build input: "+path);
+  });
+}};
 const web = {target:"es2022",platform:"browser",bundle:true,format:"esm",charset:"utf8",minify:true};
 const vendor = dir => ({name:"room-three",setup(api) {
   api.onResolve({filter:/^three$/},()=>({path:dir+"/vendor/three.module.min.js",external:true}));
 }});
 await build({...web,entryPoints:[join(ui,"app.mjs")],outdir:join(ui,"dist"),
-  splitting:true,chunkNames:"[name]",plugins:[vendor("./hd0")]});
+  splitting:true,chunkNames:"[name]",plugins:[browserOnly,vendor("./hd0")]});
 const three = dirname(fileURLToPath(import.meta.resolve("three")));
 for (const file of ["three.module.min.js","three.core.min.js","../LICENSE"]) {
   copyFileSync(join(three,file),join(out,"vendor",basename(file)));
@@ -33,7 +38,7 @@ const graph = await build({
   entryPoints:{boot:"client/boot.mjs",room:"client/room.css",behavior:"scene/entry.mjs",rig:"rig/entry.mjs",camera:"client/camera.mjs"},
   outExtension:{".js":".mjs"},
   define:{__HD0_LABEL__:"document.documentElement.dataset.label",__HD0_SPINES__:"11"},
-  plugins:[vendor("."),{name:"packaged-room",setup(api){
+  plugins:[browserOnly,vendor("."),{name:"packaged-room",setup(api){
     // The standalone client cannot request a developer skin as a fallback.
     api.onLoad({filter:/[\\/]rig[\\/]avatar\.mjs$/},()=>({
       contents:'function absent(){throw Error("请在入口选择外观包")} export {absent as decode,absent as snow,absent as loadSnow};',
@@ -73,5 +78,5 @@ shell=replace(shell,"SNOW &nbsp; × &nbsp; ASTRA","EMA · ROOMS");
 shell=shell.replaceAll("HD0 和两只 Snow","房间与两份外观").replaceAll("Astra","EMA");
 writeFileSync(join(out,"index.html"),shell);
 await build({...web,entryPoints:[join(ui,"hd0-entry.mjs")],outfile:join(out,"entry.js"),
-  external:["./boot.mjs"],define:{__ROOM_REVISION__:JSON.stringify(revision)}});
+  plugins:[browserOnly],external:["./boot.mjs"],define:{__ROOM_REVISION__:JSON.stringify(revision)}});
 console.log("EMA Rooms: "+Object.keys(graph.metafile.inputs).length+" runtime inputs; no asset directories copied");

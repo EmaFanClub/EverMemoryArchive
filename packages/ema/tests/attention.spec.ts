@@ -1,5 +1,5 @@
 import { expect, it, vi } from "vitest";
-import { attentionDue, attentionDeadline, idleDeadline, pageDeadline, retryAttention, resumeAttention } from "../src/cognition/attention.js";
+import { attentionDue, attentionDeadline, idleDeadline, retryAttention, resumeAttention } from "../src/cognition/attention.js";
 import { Perception } from "../src/cognition/world-attention.js";
 
 it("uses the actor's idle interval, independent of where she may post", () => {
@@ -22,14 +22,11 @@ it("preserves future alarms and quarantines interrupted turns instead of replayi
   expect(() => resumeAttention(100, { next: -1, pending: false })).toThrow();
 });
 
-it("uses the actual lease, page or configured idle opportunity, never model-supplied seconds", () => {
+it("uses the actual lease before the configured idle opportunity, never model-supplied seconds", () => {
   const idle = vi.fn((now: number) => now + 300);
-  expect(pageDeadline(101.4, 230, 100)).toBe(160);
-  expect(pageDeadline(200, 230, 100)).toBe(201);
   expect(attentionDeadline(100,400)).toBe(400);
   expect(attentionDeadline(100,idle,190)).toBe(190);
   expect(attentionDeadline(100,400,109)).toBe(160);
-  expect(attentionDeadline(100,idle,undefined,421)).toBe(521);
   expect(idle).not.toHaveBeenCalled();
   expect(attentionDeadline(100,idle)).toBe(400);
   expect(idle.mock.calls).toEqual([[100]]);

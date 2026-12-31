@@ -1,7 +1,8 @@
 import { openTextWorld } from "./services/text-world.js";
 import { textWorldHint, type WorldState } from "@prism-shadow/EverMemoryArchive";
 import {privateLens} from "./services/private-lens.js";
-import {dialogueSightHint,hd0CanOfferSight,sightTool,type SightReceipt} from "@prism-shadow/EverMemoryArchive";
+import { dialogueSightHint, sightTool, type SightReceipt } from "@prism-shadow/EverMemoryArchive";
+import { hd0CanOfferSight } from "../../ema-world-hd0/src/hd0-actions.js";
 import { roomWorld, roomHint, roomView, type RoomView, type RoomMotion } from "./services/room-turn.js";
 import { runForeground } from "./services/actor-runner.js";
 import { receivedMessage } from "./services/world-dispatch.js";

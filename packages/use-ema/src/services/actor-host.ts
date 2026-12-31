@@ -5,7 +5,7 @@ import { isDeepStrictEqual } from "node:util";
 import { parse } from "smol-toml";
 import { actorBinding, actorDigest, idleDeadline, loadEmaGlobalConfig, readArchiveCheckpoint,
   DEFAULT_PENGUIN_PROJECT_ID as project, type ActorBinding, type EmaGlobalConfig } from "@prism-shadow/EverMemoryArchive";
-import { readEpisodes, startActor, type ActorPort, type WorldObservation } from "../../../ema/runtime/actor/managed.mjs";
+import { readEpisodes, startActor, type ActorPort, type WorldObservation } from "../../../ema-world-hd0/resident/managed.mjs";
 import { leisureMeter } from "./budget-ledger.js";
 import { defaultMemory, type Memory } from "./session-memory.js";
 import { ActorActions } from "./actor-actions.js";
@@ -290,6 +290,7 @@ export class ActorHost {
       };
       const idleUntil = (now:number) =>
         idleDeadline(now, loadEmaGlobalConfig(this.cfg.configPath).activities?.personas?.[id]);
+      // use-ema wires the concrete HD0 resident here; the host owns its lifetime.
       const port = await startActor(home, { ...grant, resident: initial.resident !== undefined }, observe, active,
         status => { if (!abort.signal.aborted) slot.report = {...status,state:"online"}; },
         reason => {

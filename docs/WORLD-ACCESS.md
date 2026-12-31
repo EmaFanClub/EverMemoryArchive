@@ -1,6 +1,6 @@
 # World 间的访问请求与授权
 
-**状态：本地实现。** 决策归宿主，数据源归提供者，使用归发起方。[World Hub](../packages/ema/src/world-hub.ts) 为每个注册实例注入专有的 [EmaCtx.access](../packages/ema/src/interfaces.ts)，不再由天气插件扫描注册表、向每个插件塞专用端口。安装、注册、配置和对话都不会自动授权。
+**状态：本地实现。** 决策归宿主，数据源归提供者，使用归发起方。[WorldHub](../packages/ema/src/world-hub.ts) 默认给每个适配器注入专有的 [EmaCtx.access](../packages/ema/src/interfaces.ts)。[HD0 住处](reference/world.md#hd0-与-room) 启动时只接收路由器，配对房间按需挂载访问端口。安装、注册、配置和对话都不会自动授权。
 
 ## 用户怎么用
 
@@ -43,12 +43,12 @@ const title = (await ctx.access?.read("music", ["track"]))?.data.track;
 - 读取前后复核同一端口、注册、来源、期限与授权，过滤未批准的顶层 scope。控制操作在提交前必须调用 check。撤销阻止新读取及旧异步结果，不能追回已经展示的内容或撤回已提交的操作；消费方负责丢弃旧缓存。
 - [SQLite](../packages/ema/src/access-store.ts) 仅保存长期决定、绑定摘要和决策事件，不保存读数、凭据、城市或用途正文。World 在 `world.dataDir/access/grants.sqlite` 按个人实例和项目分区。持久绑定包括发起与提供安装标识、操作定义、来源版本。没有可信安装标识或分区时只提供临时选项。不要提交数据库。
 - [配对入口](../packages/ema-world-room/src/launcher.ts) 从本机配对路径、角色和已验证的启动文件摘要确定 HD0 的安装标识。[UseEma](../packages/use-ema/src/world-client.ts) 在 Room 就绪后绑定读取和申请；[World](../packages/use-ema/src/world-main.ts) 首次使用时挂载 `hd0`，房间断连即注销。页面不能指定提供者、申请者或用途。
-- 当前宿主面向一位可信所有者的个人实例，管理路由走 Penguin 用户认证。它不是多租户 ACL 或同进程插件沙箱。所有注册世界都能接入同一端口，但不会自动改写插件已有的第三方登录、HTTP 路由或直连调用；提供者必须显式接入，不能另开绕过审批的数据接口。
+- 当前宿主面向一位可信所有者的个人实例，管理路由走 Penguin 用户认证。它不是多租户 ACL 或同进程插件沙箱。访问端口不会自动改写插件已有的第三方登录、HTTP 路由或直连调用；提供者必须显式接入，不能另开绕过审批的数据接口。
 
 ## 验证与后续
 
 - [通用权限测试](../packages/ema/tests/world-access.spec.ts)：音乐、阅读、控制与读取隔离、换源、会话、拒绝、撤销、跨实例/项目与异步复核。
-- [现实插件测试](../packages/ema-real-world/tests/reality.spec.ts)、[工坊路由测试](../packages/use-ema/tests/world-access.spec.ts)、[窗景测试](../scripts/expression/room/tests/window-preview.test.mjs)。
+- [现实插件测试](../packages/ema-real-world/tests/reality.spec.ts)、[工坊路由测试](../packages/use-ema/tests/world-access.spec.ts)、[窗景测试](../packages/ema-world-room/runtime/tests/window-preview.test.mjs)。
 - 后续逐项迁移存量 World 的跨世界操作。多人宿主需要从已验证的登录上下文解析具体所有者并分区，不能直接复用个人实例的默认项目策略。
 
 关联：[RFC-0001 World 与 Actor](../rfcs/RFC-0001-ema-worlds-and-actors.zh.md) · [RFC-0008 工作区边界](../rfcs/RFC-0008-ema-data-and-config.zh.md)

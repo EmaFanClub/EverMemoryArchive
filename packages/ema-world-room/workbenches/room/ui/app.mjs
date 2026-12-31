@@ -1,7 +1,7 @@
 import { library } from "./library.mjs";
 import { HomeNotice, requestHome, visit } from "./home.mjs";
 import { paintEvening } from "./evening.mjs";
-import { contents, openPackage } from "../../../../../scripts/expression/room/contracts/assets.mjs";
+import { contents, openPackage } from "../../../runtime/contracts/assets.mjs";
 import { ownerApi } from "./bridge.mjs";
 
 // Room registrations point at shipped, audited code. Never navigate to a

@@ -2,7 +2,7 @@ import { once } from "node:events";
 import { chmodSync, lstatSync, realpathSync, unlinkSync } from "node:fs";
 import { createServer, type Socket } from "node:net";
 import type { ActorPort } from "./actor-host.js";
-import { line, pipe, projectionFrame, serveEncounter } from "../../../ema/runtime/actor/protocol.mjs";
+import { line, pipe, projectionFrame, serveEncounter } from "../../../ema-world-hd0/resident/protocol.mjs";
 // @ts-expect-error Shared JavaScript filesystem predicate.
 import { owned } from "../../../ema/runtime/io.mjs";
 

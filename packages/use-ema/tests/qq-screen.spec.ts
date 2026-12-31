@@ -4,7 +4,7 @@ import { routePin } from "../src/services/qq-delivery.mjs";
 import { join } from "node:path";
 import { mkdirSync, mkdtempSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { actorBinding, actorDigest, sharedRoute, type EmaGlobalConfig, type EmaInput, type ResponseAction } from "@prism-shadow/EverMemoryArchive";
-import { startActor, type ActorPort } from "../../ema/runtime/actor/managed.mjs";
+import { startActor, type ActorPort } from "../../ema-world-hd0/resident/managed.mjs";
 import { openScene } from "./hd0.js";
 import { responseAccess } from "../src/services/inbox-receipts.js";
 import { readQQScreen } from "../src/services/qq-screen.js";

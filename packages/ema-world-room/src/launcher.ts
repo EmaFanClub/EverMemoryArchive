@@ -12,7 +12,7 @@ export type Program = {
 const switches = ["notice-visit", "affection", "world-actions", "world-attention", "real-world"];
 const allowed = new Set([...switches, "share-life", "share-sky"]);
 
-export async function launchPlan(program: Program, endpoint: string, actor: string) {
+export async function launchPlan(program: Program, endpoint: string, actor: string, source: "installed" | "candidate" = "candidate") {
   if (typeof actor !== "string" || !/^[a-zA-Z0-9_-]{1,80}$/.test(actor) ||
       program.runtime !== "penguin-v1" ||
       Object.keys(program).some(k => !["runtime","path","hash","host","assets","features"].includes(k)) ||
@@ -23,8 +23,11 @@ export async function launchPlan(program: Program, endpoint: string, actor: stri
   // Use the same canonicalizer as pair.mjs. On Windows the native async
   // variant can change the case of a parent directory after provisioning.
   const parts = relative(join(dirname(endpoint), "room-code"), entry).split(sep);
+  // Only a recorded pairing may still name the previous installed layout.
+  const suffix = parts.slice(1).join("/");
   if (parts.length !== 5 || !/^[A-Za-z0-9_-]{1,96}$/.test(parts[0]) ||
-      parts.slice(1).join("/") !== "scripts/expression/room/start.mjs" ||
+      (suffix !== "packages/ema-world-room/runtime/start.mjs" &&
+       !(source === "installed" && suffix === "scripts/expression/room/start.mjs")) ||
       realpathSync(entry) !== entry) throw Error("room host");
   const stat = await lstat(entry);
   if (!stat.isFile() || stat.size > 1024 * 1024 ||

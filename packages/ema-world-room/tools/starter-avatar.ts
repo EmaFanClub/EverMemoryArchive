@@ -1,6 +1,6 @@
 import { CapsuleGeometry, CircleGeometry, ConeGeometry, SphereGeometry, TorusGeometry,
   type BufferGeometry, type Vector3Tuple } from "three";
-import type { PartnerPack } from "../../../scripts/expression/room/rig/partner.ts";
+import type { PartnerPack } from "../runtime/rig/partner.ts";
 import { binary } from "./starter-bin.ts";
 
 /** Star, a little stargazing cat. The suit and paws follow the ordinary Room skeleton. */

@@ -1,5 +1,5 @@
-import { cleanView,cleanMotion } from "../../../../../scripts/expression/room/scene/room-policy.mjs";
-import { hd0Gestures, hd0Social, hd0Places, hd0Company } from "../../../../ema/src/worlds/hd0-actions.ts";
+import { cleanView,cleanMotion } from "../../../runtime/scene/room-policy.mjs";
+import { hd0Gestures, hd0Social, hd0Places, hd0Company } from "../../../../ema-world-hd0/src/hd0-actions.ts";
 // No actions that require a life-service writer or a separate contact grant.
 const foreground = new Set([...hd0Gestures,...hd0Social,...hd0Places,...hd0Company]
   .map(x=>x.id).filter(id=>!["hug","pat","kiss"].includes(id)));

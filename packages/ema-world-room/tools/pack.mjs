@@ -1,7 +1,7 @@
 // Run from the source tree. No glob over the workspace or the user's home.
 import { basename, extname, relative, resolve, isAbsolute } from "node:path";
 import { lstatSync, readFileSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
-import { encode, header } from "../../../scripts/expression/room/contracts/assets.mjs";
+import { encode, header } from "../runtime/contracts/assets.mjs";
 
 const [kind, source, dest, ...rest] = process.argv.slice(2);
 if (rest.length || !["avatar","hd0"].includes(kind) || !source || !dest ||
@@ -21,8 +21,8 @@ if (kind==="avatar") {
   if (h.format!=="ema.partner.v1" || /snow/i.test(JSON.stringify(h)))
     throw Error("Expected a non-private EMA appearance");
   // Verify the full skin and motion contract before writing anything.
-  const { decodePartner, attachPartner }=await import("../../../scripts/expression/room/rig/partner.ts");
-  const { neutral }=await import("../../../scripts/expression/room/rig/neutral.mjs");
+  const { decodePartner, attachPartner }=await import("../runtime/rig/partner.ts");
+  const { neutral }=await import("../runtime/rig/neutral.mjs");
   const { Group }=await import("three");
   const model=decodePartner(data.buffer.slice(data.byteOffset,data.byteOffset+data.length),h.actor);
   attachPartner(new Group(),neutral(model),model);
@@ -40,7 +40,7 @@ if (kind==="avatar") {
     for (const name of readdirSync(file)) checkTree(resolve(file,name));
   }
   for (const name of ["Models","Textures","Materials","Prefabs"]) checkTree(resolve(root,name));
-  const { openRoom }=await import("../../../scripts/expression/room/server/hd0.mjs");
+  const { openRoom }=await import("../runtime/server/hd0.mjs");
   const scene=openRoom(root), { bin }=scene.readRoom();
   const files=new Map([["room.bin",bin]]);
   const keys=new Set(header(bin).objects.map(o=>o.tex).filter(Boolean));

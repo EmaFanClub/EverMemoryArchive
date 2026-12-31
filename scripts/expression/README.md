@@ -58,5 +58,5 @@ the animation is preferred. Do not tune against this benchmark and call it a fre
 
 ## Local two-person room
 
-[Room development and tests](room/README.md) live beside the desktop OSC lab.
+[Room development and tests](../../packages/ema-world-room/runtime/README.md) live in the Room plugin.
 The renderer is an opt-in workspace tool, not a runtime dependency of the EMA package.

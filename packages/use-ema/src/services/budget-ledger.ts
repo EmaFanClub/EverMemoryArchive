@@ -115,6 +115,7 @@ export async function pricedModel(dataRoot: string, cfg: EmaGlobalConfig, id: st
 // Reserve before submission. Actual usage affects the next budget check,
 // not whether the completed turn can be saved.
 export async function leisureMeter(dataRoot:string,cfg:EmaGlobalConfig,id:string) {
+  const world="hd0";
   const ledger=getOrCreateBudgetLedgerForPersona(id,cfg.personasDir);
   if (!ledger) throw Error("disconnected");
   const {model,price,hold}=await pricedModel(dataRoot,cfg,id);
@@ -122,7 +123,7 @@ export async function leisureMeter(dataRoot:string,cfg:EmaGlobalConfig,id:string
   return {
     model,
     reserve() {
-      ticket=ledger.reserveLeisure(cfg.budget,hold,model.provider,model.model_id);
+      ticket=ledger.reserveLeisure(cfg.budget,hold,model.provider,model.model_id,world);
       if (!ticket) throw Object.assign(Error("budget_limit"), {
         renew: Math.ceil(getLocalTimeParts(Date.now(),ledger.policy(cfg.budget).timeZone).dayEndMs/1000),
       });
@@ -134,7 +135,7 @@ export async function leisureMeter(dataRoot:string,cfg:EmaGlobalConfig,id:string
       if (!validCounts(input,cached,output) || !(input || cached || output)) return;
       const cost=(input*price.cache_write+cached*price.cache_read+output*price.output)/1e6;
       try {
-        ledger.settleLeisure(ticket,Math.max(0.000001,cost),input+cached,output);
+        ledger.settleLeisure(ticket,Math.max(0.000001,cost),input+cached,output,world);
       } catch (err) {
         warnNonFatal("budget-ledger:settle", err);
       }

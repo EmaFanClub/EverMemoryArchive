@@ -1,17 +1,10 @@
 # @prism-shadow/EverMemoryArchive
 
-> Core system prompt and personality configuration library for **EverMemoryArchive (EMA)** in PenguinHarness.
->
-> _"We build lifelong AI companions that grow, remember, and evolve with you."_
-
----
-
 ## Overview
 
-`@prism-shadow/EverMemoryArchive` provides structured prompt generators, memory lifecycle templates, and personality feature injectors to:
+EMA provides Actor sessions, perception, attention, memory, prompt generators and a World SDK. World plugins import `@prism-shadow/EverMemoryArchive/world-sdk` for adapter contracts and shared object lifecycle operations.
 
-1. **Create brand-new EMA Lifelong Companion Agents** with rich episodic memory architectures, emotional grounding, circadian rhythms, and ontological knowledge pillars.
-2. **Install EMA Personality Features into existing Penguin agents** (e.g., developers, researchers, assistants), endowing them with relational warmth, personal preference memory, and continuous growth without disrupting their primary domain capabilities.
+The product assembles the headless dwelling and its resident connection from [HD0](../ema-world-hd0/README.md). Neither this package's root nor `/world-sdk` exports HD0 actions. [Room](../../docs/reference/world.md#hd0-与-room) is the viewing and interaction interface, not the owner of the simulation.
 
 ## Installation
 

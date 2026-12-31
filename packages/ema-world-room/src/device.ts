@@ -53,7 +53,7 @@ async function open(endpoint:string,pair:Pair,origin:string, requireLaunch:()=>R
   const {port}=await read(endpoint);
   if (!Number.isInteger(port)||port<1024||port>65535) throw Error("room");
   if (pair.launcher?.runtime !== "penguin-v1") throw new EntryError("upgrade");
-  const plan = await launchPlan(pair.launcher,endpoint,pair.actor)
+  const plan = await launchPlan(pair.launcher,endpoint,pair.actor,"installed")
     .catch(() => { throw new EntryError("installation"); });
   const start=requireLaunch();
   try { await start(plan, port); }

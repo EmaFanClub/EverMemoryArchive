@@ -28,9 +28,10 @@ const hash=x=>createHash("sha256").update(JSON.stringify(x)).digest("hex");
 const git=(...argv)=>execFileSync("git",argv,{cwd:fileURLToPath(root),encoding:"utf8",windowsHide:true});
 const rev=process.env.EMA_BENCH_REV;
 if(rev)assert.match(rev,/^[0-9a-f]{8,40}$/i);
-const changed=new Set(rev?git("diff","--name-only","--no-renames",rev,"--","packages/ema","packages/use-ema").split("\n"):[]);
+const packages=["packages/ema","packages/ema-world-hd0","packages/use-ema"];
+const changed=new Set(rev?git("diff","--name-only","--no-renames",rev,"--",...packages).split("\n"):[]);
 const data=s=>"data:text/javascript,"+encodeURIComponent(s);
-const isPackage=url=>url?.startsWith(root+"packages/ema/")||url?.startsWith(root+"packages/use-ema/");
+const isPackage=url=>packages.some(pkg=>url?.startsWith(root+pkg+"/"));
 registerHooks({
  resolve(spec,ctx,next){
   const importer=ctx.parentURL??"";
@@ -39,10 +40,11 @@ registerHooks({
    if(spec==="./budget-ledger.js")return next(data("export const pricedModel=()=>({model:{provider:'local',model_id:'mock'}}),recordSessionBudgetSpend=()=>{}"));
   }
   if(spec==="@prism-shadow/EverMemoryArchive")return next(root+"packages/ema/src/index.ts");
-  if(isPackage(importer)&&spec.startsWith(".")&&spec.endsWith(".js")){
-   const ts=new URL(spec.slice(0,-3)+".ts",importer);
-   if(changed.has(decodeURIComponent(ts.href.slice(root.length))))return {url:ts.href,shortCircuit:true};
-   if(fs.existsSync(ts))return next(ts.href);
+   if(isPackage(importer)&&spec.startsWith(".")){
+    const source=new URL(spec.replace(/\.js$/,".ts"),importer);
+    // A moved module can exist only at the selected revision, not on disk.
+    if(changed.has(decodeURIComponent(source.href.slice(root.length))))return {url:source.href,shortCircuit:true};
+    if(spec.endsWith(".js")&&fs.existsSync(source))return next(source.href);
   }
   return next(spec,ctx)
  },
