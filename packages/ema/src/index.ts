@@ -10,14 +10,20 @@ export { planDetail, planEvidence, type PlanDetail, type PlanEvidence, type Plan
 export * from "#world/world-state.js";
 export * from "#world/world-media.js";
 export * from "#actor/archive-writer.js";
-export { ActorStore, ActorStoreError, ACTOR_STORE_FILE, type ActorStoreChat } from "#actor/actor-store.js";
+export { ActorStore, ActorStoreError, ACTOR_STORE_FILE, type ActorStoreChat, type ActorMessage } from "#actor/actor-store.js";
 export * from "#world/cognition/lingering.js";
 export type { AccessPartition } from "#world/access-store.js";
 export * from "#world/channel.js";
 export * from "#actor/contact.js";
 export { assertAgentIdentity } from "./penguin-identity.js";
 export * from "#world/router.js";
-export * from "./input-batcher.js";
+export { SimpleEmaInputBatcher, type EmaBatcherOptions, type InboxAttention } from "#actor/input-batcher.js";
+export { EmaChannelDeferManager, type ChannelDeferEntry, type ChannelDeferScheduleResult } from "#actor/channel-defer.js";
+export { ContextPerception, type ContextTurn } from "#actor/cognition/context-perception.js";
+export {
+  escapeXml, formatBatchToXml, MAX_OBSERVER_CONTEXT_MESSAGES, validateInputXml, type FormatBatchXmlOptions,
+} from "#actor/cognition/input-xml.js";
+export type { ContextStage, InboxMode, InboxBasis, InboxStage, InboxRoute, InboxEvent } from "#actor/inbox-store.js";
 export { inboxModeFor, recordInboxReceipt } from "#actor/inbox-store.js";
 export * from "./media-scratchpad.js";
 export * from "#world/worlds/sqlite-store.js";
@@ -46,21 +52,29 @@ export type {
   PersistentSessionOptions, PersistentSessionResponse, RouteSessionMetadata,
 } from "./penguin/sse-stream.js";
 
-export * from "#actor/cognition/actor-turn.js";
-export { runActorSession, type ActorSession, type ActorAudience } from "#actor/cognition/actor-session.js";
 export {
-  actorDialogue, committedActorTurns, memoryScope, DEFAULT_ACTOR_CONTEXT_BYTES, type ActorMessage, type ActorScene,
-} from "#actor/cognition/actor-memory.js";
+  ACTOR_EVENTS, actorBinding, actorCurrent, echoesPrivate, type ActorBinding, type ActorEvent,
+} from "#actor/cognition/actor-turn.js";
 export {
-  memoryCue, microDream, prepareMicroDream, recollect, localRecollection, type MemoryReader, type MicroDream,
-} from "#actor/cognition/memory-association.js";
+  actorDigest, runActorSession, type ActorSession, type ActorAudience, type LiveConversationTurn,
+} from "#actor/cognition/actor-session.js";
+export {
+  actorDialogue, committedActorTurns, memoryScope, DEFAULT_ACTOR_CONTEXT_BYTES,
+  privateOrigin, actorHistory, actorEvidence, type ActorEvidence,
+} from "#actor/cognition/actor-evidence.js";
+export { sharedWorldTurn, sharedPrivateTurn, sharedRecall, sharedHint, type SharedRecall } from "#actor/cognition/shared-moments.js";
 export * from "#actor/cognition/trajectory-review.js";
 export * from "#actor/cognition/trajectory-observer.js";
 export * from "#actor/cognition/world-attention.js";
 export * from "#actor/cognition/attention.js";
-export * from "#actor/cognition/semantic-memory.js";
-export * from "#actor/cognition/continuous-memory.js";
-export type { MemoryItem, SceneMemoryIndexItem, EpochMemoryIndexItem, LiveConversationTurn } from "#actor/cognition/types.js";
+export { actorFrame, actorProjection, type ActorFrame } from "#memory/cognition/projection.js";
+export { sceneWindow, recallMemory, type ActorScene } from "#memory/cognition/recall.js";
+export {
+  memoryCue, microDream, prepareMicroDream, recollect, localRecollection, type MemoryReader, type MicroDream,
+} from "#memory/cognition/memory-association.js";
+export * from "#memory/cognition/semantic-memory.js";
+export * from "#memory/cognition/continuous-memory.js";
+export type { MemoryItem, SceneMemoryIndexItem, EpochMemoryIndexItem } from "#memory/records.js";
 export { acknowledgedMessageIds, type WorldPost } from "#world/cognition/world-posts.js";
 export * from "#world/cognition/conversation-sight.js";
 export * from "#world/cognition/turn-perception.js";
@@ -73,7 +87,25 @@ export type { WindowTrainingResult } from "./training/trainer.js";
 export type { ModelAblationCandidate, ModelAblationResult } from "./training/ablation.js";
 export type { HindsightTurnEvaluation } from "./dreaming/hindsight-evaluator.js";
 export type { DreamCycleResult } from "./dreaming/dreamer.js";
-export * from "./compaction/index.js";
+export * from "./compaction/archive-store.js";
+export { convertSliceToSceneAndMemoryItems } from "./training/dataset.js";
+export * from "./compaction/compactor.js";
+export {
+  coldArchive, type ColdArchiveEntry, type CommonGroundMap, appendColdArchiveRecord,
+  countColdArchiveScenes, readColdArchiveRecords, readColdArchiveRecordsBounded,
+  readColdArchiveSceneVerbatim, readArchiveIndex, listArchiveScenes, legacyMemoryContext,
+  resolveEpochChildScenes, StaleCognitiveStateError,
+} from "#memory/archive/store.js";
+export {
+  type EpisodicWindowSlice, type BoundaryDetectorOptions, sliceTurnsIntoEpisodicWindows, turnsToMemoryItems,
+} from "#memory/episodes.js";
+export {
+  isPrivateMemoryScope, formatMemoryIndexMarkdown, measureMemoryIndexBytes,
+  DEFAULT_D1_MAX_INDEX_BYTES, DEFAULT_D1_TARGET_INDEX_BYTES, planIndexMigration,
+  RandomTrajectorySelector, type DreamSampleSelector, type IndexMigrationPlan,
+} from "#memory/memory-index.js";
+export { formatTurnsSnippet } from "#memory/micro-dream.js";
+export type { ForgettingVerdictItem } from "#memory/forgetting.js";
 export * from "./dreaming/micro-dream.js";
 export * from "./activities/index.js";
 export * from "#world/net-guard.js";

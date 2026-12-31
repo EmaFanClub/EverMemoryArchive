@@ -1,0 +1,17 @@
+{
+  "name": "@prism-shadow/ema-memory",
+  "version": "0.2.1",
+  "private": true,
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" }
+  },
+  "imports": { "#actor/*": "@prism-shadow/ema-actor/*" },
+  "scripts": {
+    "build": "node -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\" && tsc",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "devDependencies": { "@prism-shadow/ema-actor": "workspace:*" }
+}

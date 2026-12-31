@@ -23,6 +23,11 @@ export function isInboxMode(value: unknown): value is InboxMode {
   return value === "prompt" || value === "balanced" || value === "arrival";
 }
 
+export function isInboxRoute(t?: InboxRoute): t is InboxRoute {
+  return !!t && typeof t.actor === "string" && /^[a-zA-Z0-9_-]{1,96}$/.test(t.actor)
+    && isInboxMode(t.mode) && bases.includes(t.basis);
+}
+
 function privateFile(file: string) {
   const st = lstatSync(file, { throwIfNoEntry: false });
   if (st && (!st.isFile() || st.nlink !== 1 || realpathSync(file) !== resolve(file) ||

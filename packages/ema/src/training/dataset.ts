@@ -6,6 +6,8 @@
  */
 
 import fs from "node:fs";
+import { liveItem, type EpisodicWindowSlice } from "#memory/episodes.js";
+import type { MemoryItem } from "#memory/records.js";
 
 export type ScriptLineType = "narration" | "dialogue" | "monologue";
 
@@ -75,6 +77,79 @@ export interface SceneWindow {
   /** Lines appearing after the target character's final turn in the scene */
   trailingLines: RawScriptLine[];
   trailingText: string;
+}
+
+/**
+ * Converts a live `EpisodicWindowSlice` into a `SceneWindow` and `MemoryItem[]`
+ * compatible with `compactSceneMemory` and `EmaDreamEngine`.
+ */
+export function convertSliceToSceneAndMemoryItems(
+  slice: EpisodicWindowSlice,
+  targetCharacter: string,
+): {
+  scene: SceneWindow;
+  items: MemoryItem[];
+} {
+  const turns: TurnBundle[] = [];
+  const items: MemoryItem[] = [];
+  const speakers = new Set<string>([targetCharacter]);
+
+  for (let i = 0; i < slice.turns.length; i++) {
+    const lt = slice.turns[i];
+    speakers.add(lt.sender || "Owner");
+    const turnId = `${slice.sceneId}#turn-${String(i + 1).padStart(2, "0")}`;
+    const formattedInput = lt.inputText.startsWith("[")
+      ? lt.inputText
+      : `【${lt.sender || "Owner"}】: ${lt.inputText}`;
+
+    turns.push({
+      id: turnId,
+      sceneId: slice.sceneId,
+      turnIndexInScene: i + 1,
+      globalTurnIndex: lt.turnIndex,
+      inputLines: [
+        {
+          index: i * 2,
+          global_index: lt.turnIndex * 2,
+          type: "dialogue",
+          speaker: lt.sender || "Owner",
+          text: lt.inputText,
+          raw: formattedInput,
+        },
+      ],
+      inputText: formattedInput,
+      gtActionLines: [
+        {
+          index: i * 2 + 1,
+          global_index: lt.turnIndex * 2 + 1,
+          type: "dialogue",
+          speaker: targetCharacter,
+          text: lt.actionText,
+          raw: lt.actionText,
+        },
+      ],
+      gtActionText: lt.actionText,
+      explicitOS: lt.latentOS || null,
+    });
+
+    items.push(liveItem(slice.sceneId, slice.turns, i, formattedInput, turnId));
+  }
+
+  const scene: SceneWindow = {
+    sceneId: slice.sceneId,
+    order: slice.order,
+    chapter: slice.chapter,
+    title: slice.title,
+    setting: slice.setting,
+    isHScene: false,
+    characters: [...speakers],
+    rawLineCount: slice.turns.length * 2,
+    turns,
+    trailingLines: [],
+    trailingText: "",
+  };
+
+  return { scene, items };
 }
 
 export interface DatasetWashStats {

@@ -1,7 +1,7 @@
 import { closeSync, lstatSync, mkdirSync, openSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import type { MemoryItem, EpochMemoryIndexItem, SceneMemoryIndexItem } from "../cognition/types.js";
+import type { MemoryItem, EpochMemoryIndexItem, SceneMemoryIndexItem } from "../records.js";
 
 export interface ColdArchiveEntry {
   archiveId: string;

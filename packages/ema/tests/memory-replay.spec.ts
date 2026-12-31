@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import type { EpisodeReceipt, MemoryMechanism } from "#actor/cognition/continuous-memory.js";
+import type { EpisodeReceipt, MemoryMechanism } from "#memory/cognition/continuous-memory.js";
 import {
   runMemoryReplay,
   type ReplayInput,

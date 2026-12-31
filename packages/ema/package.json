@@ -16,6 +16,8 @@
   "imports": {
     "#actor": "./dist/actor/index.js",
     "#actor/*": "./dist/actor/*",
+    "#memory": "./dist/memory/index.js",
+    "#memory/*": "./dist/memory/*",
     "#world": "./dist/world/index.js",
     "#world/*": "./dist/world/*"
   },
@@ -29,8 +31,8 @@
       "default": "./dist/training/index.js"
     },
     "./actor": {
-      "types": "./dist/actor/index.d.ts",
-      "default": "./dist/actor/index.js"
+      "types": "./dist/actor.d.ts",
+      "default": "./dist/actor.js"
     },
     "./scene": {
       "types": "./dist/scene.d.ts",
@@ -87,6 +89,7 @@
   "devDependencies": {
     "@prism-shadow/ema-actor": "workspace:*",
     "@prism-shadow/ema-expression": "workspace:*",
+    "@prism-shadow/ema-memory": "workspace:*",
     "@prism-shadow/ema-world": "workspace:*",
     "@types/qrcode-terminal": "^0.12.2",
     "playwright": "^1.65.0",

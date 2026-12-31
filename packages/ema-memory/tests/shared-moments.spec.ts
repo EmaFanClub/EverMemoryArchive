@@ -2,8 +2,9 @@ import {it,expect} from "vitest";
 import {mkdtempSync,writeFileSync,mkdirSync,readFileSync,rmSync,unlinkSync} from "node:fs";
 import {join} from "node:path";
 import {tmpdir} from "node:os";
-import {actorDigest,actorBinding,actorFrame,actorProjection,sharedRoute,sharedRecall,sharedWorldTurn,
-  sharedPrivateTurn,sharedHint} from "../src/cognition/actor-turn.js";
+import {actorDigest,actorBinding,sharedRoute,sharedRecall,sharedWorldTurn,
+  sharedPrivateTurn,sharedHint} from "#actor/cognition/actor-turn.js";
+import {actorFrame,actorProjection} from "../src/cognition/projection.js";
 const world={world:"garden",channel:"plot",account:"npc",people:["guest","same-guest"]};
 const t=Date.UTC(2026,11,19,9);
 type Window=ReturnType<typeof sharedWorldTurn>;

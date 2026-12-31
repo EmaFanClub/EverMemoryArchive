@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
-import { actorEvidence } from "../src/cognition/actor-memory.js";
-import { actorHistory, actorProjection } from "../src/cognition/actor-turn.js";
+import { actorEvidence, actorHistory } from "#actor/cognition/actor-evidence.js";
+import { actorProjection } from "../src/cognition/projection.js";
 import { localRecollection } from "../src/cognition/memory-association.js";
 
 const now=Date.parse("2026-10-10T12:00:00Z"), actor="river";

@@ -13,8 +13,9 @@ import path from "node:path";
 import { parse as parseToml } from "smol-toml";
 import { loadEmaGlobalConfig } from "../config.js";
 import type { DialogueMode } from "../config-profile.js";
-import { prefixMemory } from "#actor/cognition/actor-memory.js";
-import type { EpochMemoryIndexItem, MemoryItem, SceneMemoryIndexItem } from "#actor/cognition/types.js";
+import { prefixMemory } from "#memory/cognition/recall.js";
+import { isPrivateMemoryScope } from "#memory/memory-index.js";
+import type { EpochMemoryIndexItem, MemoryItem, SceneMemoryIndexItem } from "#memory/records.js";
 import type { LlmCallMetrics, LlmCallOptions } from "../penguin/sse-stream.js";
 import type { SceneWindow } from "../training/dataset.js";
 import { splitActorText } from "./public-speech.js";
@@ -195,57 +196,6 @@ export function createDefaultCompressionPrompt(
       "3. keyFacts（1～3条短句）：提取后续剧情或对话中必须记住的事实锚点（人物身份、地点设定、重要约定、特殊喜好）。",
     ].join("\n"),
   };
-}
-
-export function isPrivateMemoryScope(scope?: string): boolean {
-  if (!scope || typeof scope !== "string") return false;
-  const s = scope.trim().toLowerCase();
-  return s.includes(":c2c:") || s.startsWith("private:") || s.includes(":dm:");
-}
-
-/**
- * Formats the In-Context MemoryIndex (supporting both L1 Epoch rollups and L0 Scene indices)
- * into a compact Markdown block.
- */
-export function formatMemoryIndexMarkdown(
-  memoryIndex: SceneMemoryIndexItem[],
-  l1MemoryIndex: EpochMemoryIndexItem[] = [],
-): string {
-  const activeL0 = memoryIndex.filter((m) => !m.rolledUpIntoEpochId);
-
-  if (l1MemoryIndex.length === 0 && activeL0.length === 0) {
-    return "（当前尚无已归档的场景记忆，处于初遇/序章阶段。）";
-  }
-
-  const lines: string[] = [];
-
-  if (l1MemoryIndex.length > 0) {
-    lines.push(`### A. 阶段汇总记忆 (Level-1 Epoch MemoryIndex — 共 ${l1MemoryIndex.length} 卷)`);
-    for (const ep of l1MemoryIndex) {
-      const facts =
-        ep.consolidatedKeyFacts && ep.consolidatedKeyFacts.length > 0
-          ? ` | 核心沉淀: ${ep.consolidatedKeyFacts.join("；")}`
-          : "";
-      lines.push(
-        `- **[${ep.epochId} | ${ep.title} (${ep.timeSpan}, 涵盖 ${ep.sourceSceneIds.length} 幕)]**: ${ep.summary} *(心境演进: ${ep.emotionalEvolutionArc})*${facts}`,
-      );
-    }
-    if (activeL0.length > 0) {
-      lines.push("");
-      lines.push(`### B. 近期具体场景记忆 (Level-0 Scene MemoryIndex — 共 ${activeL0.length} 幕)`);
-    }
-  }
-
-  for (const item of activeL0) {
-    const facts =
-      item.keyFacts && item.keyFacts.length > 0 ? ` | 关键记忆: ${item.keyFacts.join("；")}` : "";
-    const privacyTag = isPrivateMemoryScope(item.scope) ? " · 私域" : "";
-    lines.push(
-      `- **[${item.sceneId} | ${item.title} (${item.setting}${privacyTag})]**: ${item.summary} *(内心OS: ${item.innerOSArc})*${facts}`,
-    );
-  }
-
-  return lines.join("\n");
 }
 
 export const PERSONA_STYLE_ANCHOR_ID = "EMA_PERSONA_STYLE_ANCHOR";

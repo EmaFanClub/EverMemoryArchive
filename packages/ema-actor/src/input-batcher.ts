@@ -1,121 +1,23 @@
-/**
- * @prism-shadow/ema - SimpleEmaInputBatcher & XML Protocol (RFC-0001)
- *
- * Implements a transactional, crash-safe input queue using SQLite (node:sqlite)
- * and robust XML building/validation using fast-xml-parser.
- */
-
 import fs from "node:fs";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
 import { DatabaseSync, type StatementSync } from "node:sqlite";
-import { formatLocalHms } from "./input-xml.js";
-export { escapeXml, formatBatchToXml, MAX_OBSERVER_CONTEXT_MESSAGES, validateInputXml, type FormatBatchXmlOptions } from "./input-xml.js";
-import type { EmaAttachment, EmaInput, EmaInputBatcher, Disposable } from "#world/interfaces.js";
-import type { ContextStage, InboxRoute, InboxStage, InboxEvent, InboxTicket as Ticket } from "#actor/inbox-store.js";
-export type { ContextStage, InboxMode, InboxBasis, InboxStage, InboxRoute, InboxEvent } from "#actor/inbox-store.js";
+import type { EmaAttachment, EmaInput, EmaInputBatcher, Disposable } from "#world";
+import { isInboxRoute, type InboxRoute, type InboxStage, type InboxEvent, type InboxTicket as Ticket } from "./inbox-store.js";
 
 /** Inbound scheduling is independent of attention and outbound
  * grants. Only a mounted host interprets a World envelope. The queue stores
  * a private random receipt, never a copy of the payload in its event log. */
-/** Passive delivery and the right to start a turn are separate.
- * A world supplies only the authenticated party, not text, to admission.
- * The returned handle follows the existing in-memory context item. Never
- * enqueue that item and never use a match on words, names or timestamps.
- */
-export type ContextNotice = Readonly<{ channel:string; sender:string; reason:"reply-unavailable" }>;
-export interface ContextHandle {
-  /** A remote sink confirms admission asynchronously. A local handle is already accepted. */
-  readonly accepted?: Promise<boolean>;
-  bind(line:object):void;
-  supersede():void;
-  /** The original ephemeral buffer item was evicted. */
-  release?():void;
-}
-export type ContextSink = (notice:ContextNotice)=>ContextHandle|undefined;
-export interface ResponseAction {
-  valid(): boolean | Promise<boolean>;
-  posted(): void | Promise<void>;
-  cancel?(): void;
-}
-export interface ContextSource {
-  bindContextPerception(sink:ContextSink):void;
-  /** Only an acknowledged physical precondition can accompany a real outbound action. */
-  bindResponseGate?(available:(channel:string)=>boolean|Promise<boolean>,
-    prepare:(channel:string,passive:boolean,via?:"phone"|"computer")=>Promise<ResponseAction>):void;
-}
-export interface ContextTurn {
-  include(line:object): boolean;
-  submitted():void;
-  settled(ok:boolean):void;
-}
-type Scope=Readonly<{actor:string;world:string;channel:string}>;
-type Link={scope:Scope;valid:()=>boolean;state:ContextStage;event:(stage:ContextStage)=>void};
-
-/** One per mounted host. Receipts are sidecars of the actual line objects,
- * not IDs on EmaInput (which can be serialized, copied or forged). */
-export class ContextPerception {
-  private readonly lines = new WeakMap<object, Link>();
-  capture(scope:Scope, record:(stage:ContextStage)=>void, valid:()=>boolean=()=>true):ContextHandle {
-    const link:Link={scope:{...scope},state:"observed",valid,event(stage){
-      link.state=stage;
-      try {record(stage);} catch { /* diagnostics are not a delivery dependency */ }
-    }};
-    link.event("observed");
-    return {
-      bind:line=>{this.lines.set(line,link);},
-      supersede:()=>{if(link.state==="observed")link.event("superseded");}
-    };
-  }
-
-  turn(scope:Scope,eligible:boolean):ContextTurn {
-    const selected=new Set<Link>(),sent=new Set<Link>();
-    let dispatched=false;
-    return {
-      include:line=>{
-        const link=this.lines.get(line);
-        if(!link)return true; // established, unrelated World context
-        if(!eligible || link.state==="superseded" || scope.actor!==link.scope.actor ||
-          scope.world!==link.scope.world || scope.channel!==link.scope.channel)return false;
-        try { if(!link.valid())return false; } catch { return false; }
-        if(link.state==="observed"&&!dispatched)selected.add(link);
-        return true;
-      },
-      submitted:()=>{
-        if(dispatched)return;
-        dispatched=true;
-        for(const link of selected)if(link.state==="observed"){
-          link.event("included");
-          sent.add(link);
-        }
-        selected.clear();
-      },
-      settled:ok=>{
-        for(const link of sent)link.event(ok?"contextReturned":"contextFailed");
-        sent.clear();
-      },
-    };
-  }
-}
-
 export interface InboxAttention {
   classify(input: EmaInput): InboxRoute | undefined;
   record(event: InboxEvent): void;
 }
 
-function validRoute(t?: InboxRoute): t is InboxRoute {
-  return !!t && typeof t.actor === "string" && /^[a-zA-Z0-9_-]{1,96}$/.test(t.actor)
-    && ["prompt","balanced","arrival"].includes(t.mode)
-    && ["direct","reply","owner","contact","ordinary"].includes(t.basis);
-}
 function ticketFrom(value: string | null): Ticket | undefined {
-  if (!value) return;
-  try {
-    const t = JSON.parse(value) as Ticket;
-    if (validRoute(t) && typeof t.ref === "string" && /^[a-f0-9-]{36}$/.test(t.ref)
-        && Number.isSafeInteger(t.queued) && t.queued > 0)
-      return { ref:t.ref, queued:t.queued, actor:t.actor, mode:t.mode, basis:t.basis };
-  } catch { /* capture is optional; never drop an input */ }
+  const t = safeParseJson<Ticket>(value);
+  if (isInboxRoute(t) && typeof t.ref === "string" && /^[a-f0-9-]{36}$/.test(t.ref)
+      && Number.isSafeInteger(t.queued) && t.queued > 0)
+    return { ref:t.ref, queued:t.queued, actor:t.actor, mode:t.mode, basis:t.basis };
   return undefined;
 }
 
@@ -144,7 +46,7 @@ type QueueKey = Pick<EmaInput, "world" | "id">;
 type QueueStatus = "pending" | "batched" | "handoff" | "completed";
 const COMPLETED_TTL_MS = 3600000;
 
-function channelWorld(channelId: string, world?: string): string {
+export function channelWorld(channelId: string, world?: string): string {
   return world?.trim() || (channelId.includes(":") ? channelId.split(":")[0] : "world");
 }
 
@@ -403,7 +305,7 @@ export class SimpleEmaInputBatcher implements EmaInputBatcher {
   private offer(input: EmaInput, queued: number): Ticket | undefined {
     try {
       const route = this.attention?.classify(input);
-      if (validRoute(route)) return { actor:route.actor, basis:route.basis, mode:route.mode,
+      if (isInboxRoute(route)) return { actor:route.actor, basis:route.basis, mode:route.mode,
         ref:randomUUID(), queued };
     } catch { /* an unavailable policy must not make a World deaf */ }
     return undefined;
@@ -679,7 +581,7 @@ export class SimpleEmaInputBatcher implements EmaInputBatcher {
       senderName: r.sender_name,
       content: r.content,
       timestamp: r.timestamp,
-      time: formatLocalHms(r.timestamp),
+      time: new Date(r.timestamp).toTimeString().slice(0, 8),
       attachmentsCount: storedAttachments(r.attachments).length,
     }));
   }
@@ -757,154 +659,5 @@ export class SimpleEmaInputBatcher implements EmaInputBatcher {
         this.db.close();
       } catch {}
     }
-  }
-}
-
-export interface ChannelDeferEntry {
-  readonly world: string;
-  readonly channelId: string;
-  readonly seconds: number;
-  readonly reason?: string;
-  readonly personaId?: string;
-  readonly scheduledAt: number;
-  readonly firesAt: number;
-}
-
-export interface ChannelDeferScheduleResult {
-  readonly ok: true;
-  readonly scheduled: boolean;
-  readonly cancelledByInbound?: boolean;
-  readonly world: string;
-  readonly channelId: string;
-  readonly seconds: number;
-  readonly firesAt?: number;
-  readonly reason?: string;
-  readonly pendingInbound?: ReturnType<SimpleEmaInputBatcher["peekPending"]>;
-}
-
-/**
- * Non-blocking, interruptible per-channel patience timer driven by the Agent's own prompt judgment.
- *
- * Unlike brittle code heuristics or blocking `sleep`, when the Agent believes the user is still
- * typing (e.g. just sent a bare screenshot or opening emoji), it calls `ema world defer --seconds N`
- * and ends the foreground turn immediately:
- *  - If any real inbound message arrives on that channel within N seconds -> timer is cancelled
- *    silently and the new message wakes the Agent normally with prior context intact.
- *  - If the channel remains quiet for N seconds -> `onExpire` fires once so the Agent can respond
- *    naturally or stay silent.
- */
-export class EmaChannelDeferManager implements Disposable {
-  private readonly timers = new Map<
-    string,
-    { timer: ReturnType<typeof setTimeout>; entry: ChannelDeferEntry }
-  >();
-  private readonly minSeconds: number;
-  private readonly maxSeconds: number;
-  private readonly peekPendingFn?: (channelId: string, world?: string) => ReturnType<SimpleEmaInputBatcher["peekPending"]>;
-  private readonly onExpire: (entry: ChannelDeferEntry) => void | Promise<void>;
-
-  constructor(options: {
-    onExpire: (entry: ChannelDeferEntry) => void | Promise<void>;
-    peekPending?: (channelId: string, world?: string) => ReturnType<SimpleEmaInputBatcher["peekPending"]>;
-    minSeconds?: number;
-    maxSeconds?: number;
-  }) {
-    this.onExpire = options.onExpire;
-    this.peekPendingFn = options.peekPending;
-    this.minSeconds = options.minSeconds ?? 1;
-    this.maxSeconds = options.maxSeconds ?? 120;
-  }
-
-  private keyFor(channelId: string, world?: string): string {
-    const ch = channelId.trim();
-    return JSON.stringify([channelWorld(ch, world), ch]);
-  }
-
-  schedule(params: {
-    channelId: string;
-    world?: string;
-    seconds?: number;
-    reason?: string;
-    personaId?: string;
-  }): ChannelDeferScheduleResult {
-    const channelId = params.channelId.trim();
-    if (!channelId) {
-      throw new Error("channelId is required for defer.");
-    }
-    const world = channelWorld(channelId, params.world);
-    const rawSeconds = Number.isFinite(params.seconds) ? Number(params.seconds) : 6;
-    const seconds = Math.max(this.minSeconds, Math.min(this.maxSeconds, rawSeconds));
-    const reason = params.reason?.trim() || undefined;
-
-    // Cancel any previous defer on this exact (world, channelId) tuple first.
-    this.cancel(channelId, world);
-
-    // Factual check: if unread inbound messages are already queued on this exact (world, channel), do not arm a stale timer.
-    const pending = this.peekPendingFn ? this.peekPendingFn(channelId, world) : [];
-    if (pending.length > 0) {
-      return {
-        ok: true,
-        scheduled: false,
-        cancelledByInbound: true,
-        world,
-        channelId,
-        seconds,
-        reason,
-        pendingInbound: pending,
-      };
-    }
-
-    const scheduledAt = Date.now();
-    const firesAt = scheduledAt + Math.round(seconds * 1000);
-    const entry: ChannelDeferEntry = {
-      world,
-      channelId,
-      seconds,
-      reason,
-      personaId: params.personaId?.trim() || undefined,
-      scheduledAt,
-      firesAt,
-    };
-
-    const key = this.keyFor(channelId, world);
-    const timer = setTimeout(() => {
-      this.timers.delete(key);
-      // Final check: if a real message arrived right before firing on this exact (world, channel), stay quiet.
-      const latestPending = this.peekPendingFn ? this.peekPendingFn(channelId, world) : [];
-      if (latestPending.length > 0) return;
-      Promise.resolve(this.onExpire(entry)).catch((err) => {
-        console.error("[EmaChannelDeferManager] Error in onExpire callback:", err);
-      });
-    }, Math.round(seconds * 1000));
-
-    this.timers.set(key, { timer, entry });
-    return {
-      ok: true,
-      scheduled: true,
-      world,
-      channelId,
-      seconds,
-      firesAt,
-      reason,
-    };
-  }
-
-  cancel(channelId: string, world?: string): boolean {
-    const key = this.keyFor(channelId, world);
-    const existing = this.timers.get(key);
-    if (!existing) return false;
-    clearTimeout(existing.timer);
-    return this.timers.delete(key);
-  }
-
-  list(): ChannelDeferEntry[] {
-    return [...this.timers.values()].map((item) => item.entry);
-  }
-
-  dispose(): void {
-    for (const { timer } of this.timers.values()) {
-      clearTimeout(timer);
-    }
-    this.timers.clear();
   }
 }

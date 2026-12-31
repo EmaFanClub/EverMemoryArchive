@@ -10,12 +10,11 @@
  */
 
 import path from "node:path";
-import type {
-  EpochMemoryIndexItem, LiveConversationTurn, MemoryItem, SceneMemoryIndexItem,
-} from "#actor/cognition/types.js";
+import type { LiveConversationTurn } from "#actor/cognition/actor-session.js";
+import type { EpochMemoryIndexItem, MemoryItem, SceneMemoryIndexItem } from "#memory/records.js";
 import type { LlmCallMetrics, LlmCallOptions } from "../penguin/sse-stream.js";
-import type { SceneWindow } from "../training/dataset.js";
-import { observedOS } from "./turn-evidence.js";
+import { convertSliceToSceneAndMemoryItems, type SceneWindow } from "../training/dataset.js";
+import { observedOS, sliceTurnsIntoEpisodicWindows, type BoundaryDetectorOptions } from "#memory/episodes.js";
 import { PenguinServerLLMClient } from "../penguin/llm-client.js";
 import { sumMetrics } from "../penguin/pricing.js";
 import {
@@ -24,14 +23,8 @@ import {
   syncCompanionAgentState,
   type CompressionPromptConfig,
 } from "../persona/persona-mutator.js";
-import {
-  type BoundaryDetectorOptions,
-  convertSliceToSceneAndMemoryItems,
-  sliceTurnsIntoEpisodicWindows,
-} from "./boundary-detector.js";
-import {
-  type ColdArchiveEntry, coldArchive, saveCognitiveStateIfUnchanged, type CompanionCognitiveState,
-} from "./archive-store.js";
+import { coldArchive, type ColdArchiveEntry } from "#memory/archive/verbatim.js";
+import { saveCognitiveStateIfUnchanged, type CompanionCognitiveState } from "./archive-store.js";
 
 /**
  * Result of running RFC-0006 `compact` over a stream of conversation turns or existing L0 indices.

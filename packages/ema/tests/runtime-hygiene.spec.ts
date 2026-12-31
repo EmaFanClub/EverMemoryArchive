@@ -1,10 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
   createInitialPersonalityTemplate,
+  extractJsonFromLlm,
   renderCompanionAgentsMd,
 } from "../src/persona/persona-mutator.js";
 import { parseSessionTraceTurns } from "../src/penguin/trace-parser.js";
-import { parseMicroDreamD0Output } from "../src/dreaming/micro-dream-prompts.js";
+import { parseMicroDreamD0Output } from "#memory/micro-dream.js";
 
 describe("Runtime hygiene: zero-noise memory and AGENTS.md dedupe", () => {
   it("parseSessionTraceTurns skips historical silent idle_wakeup turns while keeping active turns", () => {
@@ -55,7 +56,7 @@ describe("Runtime hygiene: zero-noise memory and AGENTS.md dedupe", () => {
   });
 
   it("keeps actual scene evidence, not speculative advice or generated small-talk lists", () => {
-    const parsed = parseMicroDreamD0Output(
+    const parsed = parseMicroDreamD0Output(extractJsonFromLlm(
       JSON.stringify({
         title: "闲聊",
         summary: "聊了晚饭和音乐",
@@ -68,7 +69,7 @@ describe("Runtime hygiene: zero-noise memory and AGENTS.md dedupe", () => {
           { topic: "弥汐新投稿", context: "喜欢她唱的慢节奏英文歌" },
         ],
       }),
-    );
+    ));
     expect(parsed).toEqual({
       title: "闲聊", summary: "聊了晚饭和音乐", innerOSArc: "轻松", keyFacts: ["喜欢木吉他"],
     });

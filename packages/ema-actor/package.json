@@ -7,7 +7,13 @@
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "exports": {
-    ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" }
+    ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" },
+    "./actor-store.js": "./dist/actor-store.js",
+    "./cognition/actor-session.js": "./dist/cognition/actor-session.js",
+    "./cognition/actor-evidence.js": "./dist/cognition/actor-evidence.js",
+    "./cognition/actor-turn.js": "./dist/cognition/actor-turn.js",
+    "./cognition/history-window.js": "./dist/cognition/history-window.js",
+    "./cognition/shared-moments.js": "./dist/cognition/shared-moments.js"
   },
   "imports": { "#world": "@prism-shadow/ema-world" },
   "scripts": {
@@ -15,5 +21,6 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run"
   },
+  "dependencies": { "fast-xml-parser": "^5.12.0" },
   "devDependencies": { "@prism-shadow/ema-world": "workspace:*" }
 }

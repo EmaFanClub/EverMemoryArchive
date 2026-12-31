@@ -2,10 +2,10 @@ import { expect, it, onTestFinished, vi } from "vitest";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ActorStore } from "#actor/actor-store.js";
+import { ActorStore, type ActorMessage } from "#actor/actor-store.js";
 import { runActorSession, type ActorSession } from "#actor/cognition/actor-session.js";
-import { actorDialogue, committedActorTurns, memoryScope, type ActorMessage } from "#actor/cognition/actor-memory.js";
-import { turnsToMemoryItems } from "../src/dreaming/micro-dream-types.js";
+import { actorDialogue, committedActorTurns, memoryScope } from "#actor/cognition/actor-evidence.js";
+import { turnsToMemoryItems } from "#memory/episodes.js";
 
 const route = { world:"group", channel:"group:x", scope:"friends", transport:"penguin" as const,
   project:"home", identity:"actor:model" };

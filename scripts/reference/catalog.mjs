@@ -6,6 +6,7 @@ import { endpoints } from "./endpoints.mjs";
 
 const core = "packages/ema/src/",
   actor = "packages/ema-actor/src/",
+  memory = "packages/ema-memory/src/",
   world = "packages/ema-world/src/",
   resident = "plugins/ema-world-room-hd0/resident/",
   host = "plugins/use-ema/src/";
@@ -13,14 +14,20 @@ const packages = {
   ema: [
     "门户",
     "提供公共 API、命令行、训练工具和宿主装配。",
-    "构建时将 [角色](#packages/ema-actor)、[世界](#packages/ema-world)和[表达](#packages/ema-expression)的产物放进同一包。插件按用途从门户导入，不需要安装内部包。",
+    "构建时将[世界](#packages/ema-world)、[角色](#packages/ema-actor)、[记忆](#packages/ema-memory)和[表达](#packages/ema-expression)的产物放进同一包。插件从门户导入，不需要安装内部包。",
     "boot",
   ],
   "ema-actor": [
     "内部能力",
     "推进角色循环，维护注意力、会话、收件箱和角色存档。",
-    "通过[门户](#packages/ema)的 `./actor` 入口供 Node 宿主使用。角色可持续观察已接入的世界，不要求绑定住处。",
+    "接收 World 的事实，按收件人分批处理来信。即使没有住处或不使用额外记忆，角色仍能在原会话中继续交谈、观察和行动。",
     "actor",
+  ],
+  "ema-memory": [
+    "内部能力",
+    "从角色已提交的记录中选取经历、查找原话，维护场景归档与索引。",
+    "读取[角色](#packages/ema-actor)提供的记录，不拥有前台会话。由[门户的 /actor 入口](../../packages/ema/src/actor.ts)汇合既有接口；宿主选择记忆实现，模型调用与训练不在此包。",
+    "memory:替换角色记忆",
   ],
   "ema-world": [
     "内部能力",
@@ -145,10 +152,12 @@ const contracts = [
     EmaWorld: "世界适配器的启动、交互与资源释放接口。",
     EmaCtx: "适配器启动时取得的路由器和可选服务。托管模式下输入队列留在宿主。",
     EmaInput: "一次输入的来源、说话人、时间和消息编号。收到输入不表示角色已处理或已将它入档。",
-    EmaInputBatcher: "接收单条输入，在一批消息就绪时通知订阅者。",
     EmaRouter: "按路径前缀登记处理器，读取资源或列出已登记的路由。",
     Disposable: "调用 dispose 结束订阅或释放相应资源。",
   }],
+  [world + "interfaces.ts", "world:事件与来信", {
+    EmaInputBatcher: ["World 约定怎样提交输入、订阅就绪批次。托管角色由宿主接入 Actor 收件箱，独立适配器不自带队列。", "SimpleEmaInputBatcher.push", "SimpleEmaInputBatcher.onBatch"],
+  }, actor + "input-batcher.ts"],
   [core + "senses/types.ts", "world", {
     EmaTtsSynthesizer: "查询语音服务状态，或把文字合成为语音。",
   }],
@@ -214,25 +223,31 @@ const contracts = [
     MemoryTurn: ["返回本轮的上下文，可提供主动查回和提交回调。提交只通知本轮同一世界和频道新存的非空文字。", "openMemory"],
   }],
   [actor + "actor-store.ts", "memory:近期对话的选取", {
-    ActorMessage: ["角色日志中的一条来信或发言。回想外部来信时，[`worldSpeaker`](../../packages/ema-actor/src/contact.ts) 生成的署名与原话分开，不证明跨世界身份。私聊可提交空回复表示沉默；平台确认的主动发言可以单独入档。", "actorHistory", "committedActorTurns", "recallMemory"],
-  }, actor + "cognition/actor-memory.ts"],
-  [actor + "cognition/actor-memory.ts", "memory:近期对话的选取", {
-    ActorScene: ["从回忆索引选出的场景或时期摘要及关键事实，不含完整原文。", "sceneWindow"],
+    ActorMessage: ["角色日志中的一条来信或发言。回想外部来信时，[`worldSpeaker`](../../packages/ema-actor/src/contact.ts) 生成的署名与原话分开，不证明跨世界身份。私聊可提交空回复表示沉默；平台确认的主动发言可以单独入档。", "actorHistory", "committedActorTurns"],
+  }, actor + "cognition/actor-evidence.ts"],
+  [actor + "cognition/actor-evidence.ts", "memory:近期对话的选取", {
     DialogueItem: "前台取用的一条外部消息或一对私聊记录。留空的一侧不补写，换现场也保留来源。",
   }],
-  [actor + "cognition/memory-association.ts", "memory:微做梦", {
+  [memory + "cognition/recall.ts", "memory:近期对话的选取", {
+    ActorScene: ["从回忆索引选出的场景或时期摘要及关键事实，不含完整原文。", "sceneWindow", "recallMemory"],
+  }],
+  [memory + "cognition/memory-association.ts", "memory:微做梦", {
     MemoryReader: ["根据来信、已提交的交谈或注意力选中的变化，从目录中选出原文位置。不调用工具。", "memoryCue", "prepareMicroDream", "microDream"],
     MicroDream: ["本地检索和模型选取按当前快照取回的原话、位置和基准时刻。优先保留本轮所选，后台联想可作补充，按入档顺序呈现。", "microDream", "localRecollection", "recollect", "fitRecollection"],
   }],
-  [actor + "cognition/actor-turn.ts", "actor:换了现场如何接续", {
+  [memory + "cognition/projection.ts", "actor:换了现场如何接续", {
     ActorFrame: ["默认记忆与本地检索共用的对话、场景和生活经历。前台按本轮预算选取材料。", "actorFrame", "actorProjection"],
+  }],
+  [actor + "cognition/actor-turn.ts", "actor:换了现场如何接续", {
     ActorBinding: ["核对角色、项目和安装授权后取得的本地绑定。它决定可读的生活经历，不由来信指定。", "actorBinding"],
   }],
-  [actor + "cognition/types.ts", "memory:后台整理与回忆索引", {
+  [actor + "cognition/actor-session.ts", "memory:后台整理与回忆索引", {
     LiveConversationTurn: ["后台整理的一轮输入。在线路径按已提交的外部交谈分批，分别保留来信、确认的发言和可选的私有表达。", "liveItem"],
+  }, memory + "episodes.ts"],
+  [memory + "records.ts", "memory:后台整理与回忆索引", {
     MemoryItem: ["场景档案中的一轮记录。在线整理和训练共用这个结构，判断私有表达是否可信还要看来源。", "liveItem", "observedOS"],
-  }, core + "compaction/turn-evidence.ts"],
-  [actor + "cognition/types.ts", "memory:后台整理与回忆索引", {
+  }, memory + "episodes.ts"],
+  [memory + "records.ts", "memory:后台整理与回忆索引", {
     SceneMemoryIndexItem: ["后台把一段交谈整理成场景，保存摘要、关键事实和可选的原文位置。", "EmaMicroDreamEngine.runMicroDreamD0"],
     EpochMemoryIndexItem: ["压缩索引时把多个场景归入一个时期，保存时期摘要和来源场景编号。", "EmaMicroDreamEngine.runCompressionDreamD1"],
   }, core + "dreaming/micro-dream.ts"],
@@ -242,9 +257,9 @@ const contracts = [
   [core + "dreaming/micro-dream-coordinator.ts", "memory:回忆的验证", {
     MicroDreamCoordinatorStatus: ["既有索引、冷档和本次运行的整理与压缩状态。Teacher 的记忆查询只返回部分统计和最近结果，不返回对话原文。", "EmaMicroDreamCoordinator.getStatus"],
   }],
-  [actor + "compaction/verbatim.ts", "storage:角色正本与整理", {
-    ColdArchiveEntry: ["角色冷档中的一个场景，含归档编号、场景编号、标题、背景、归档时间与逐轮原文 `items`。摘要索引另存，场景编号只在本人的档案内定位，不授予读取权。", "readColdArchiveSceneVerbatim", "readArchiveSnapshot", "saveCognitiveState"],
-  }, core + "compaction/archive-store.ts"],
+  [memory + "archive/verbatim.ts", "storage:角色正本与整理", {
+    ColdArchiveEntry: ["角色冷档中的一个场景，含归档编号、场景编号、标题、背景、归档时间与逐轮原文 `items`。摘要索引另存，场景编号只在本人的档案内定位，不授予读取权。", "readColdArchiveSceneVerbatim", "readArchiveSnapshot", "archiveState"],
+  }, memory + "archive/store.ts"],
   [actor + "actor-store.ts", "storage:角色正本与整理", {
     ActorStoreMeta: ["会话头，含角色标识、重置标识和可选的会话进度。读取会话头时不返回消息列表。", "ActorStore.head"],
     ActorStoreMessage: ["带消息编号的入档记录。宿主按编号查找相邻的私聊来信和回复，不能只凭回执还原原话。", "ActorStore.pair"],
@@ -309,6 +324,8 @@ function connect({ root, ast }, entries, types) {
       // The portal copies these modules under dist/; resolve its imports against source.
       "#actor": [path.resolve(root, actor, "index.ts")],
       "#actor/*": [path.resolve(root, actor, "*")],
+      "#memory": [path.resolve(root, memory, "index.ts")],
+      "#memory/*": [path.resolve(root, memory, "*")],
       "#world": [path.resolve(root, world, "index.ts")],
       "#world/*": [path.resolve(root, world, "*")],
     },
@@ -433,8 +450,8 @@ export function catalog(ctx) {
     const entries = Object.entries(meta.exports).map(([key, value]) => {
       const entry = typeof value === "string" ? value : (value.default ?? value.import);
       const local = entry.replace(/^\.\/dist\//, "src/").replace(/\.js$/, ".ts");
-      const file = dir === "ema" && (key === "./actor" || key === "./expression")
-        ? inventory.get("ema-" + key.slice(2)) + "src/index.ts"
+      const file = dir === "ema" && key === "./expression"
+        ? inventory.get("ema-expression") + "src/index.ts"
         : base + local;
       return { key, entry, src: path.posix.relative(base, file), dir, file, name: meta.name + key.slice(1), private: meta.private };
     });

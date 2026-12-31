@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { continuousMemory, prepareEpisodes, CONTINUOUS_WINDOW_MS, type EpisodeReceipt } from "#actor/cognition/continuous-memory.js";
+import { continuousMemory, prepareEpisodes, CONTINUOUS_WINDOW_MS, type EpisodeReceipt } from "#memory/cognition/continuous-memory.js";
 import { memoryAblations } from "./memory-replay.js";
 import { PenguinServerLLMClient } from "../src/penguin/llm-client.js";
 

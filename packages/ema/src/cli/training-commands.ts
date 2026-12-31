@@ -4,7 +4,8 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import { EmaMemoryCompactor, loadOrCreateCognitiveState } from "../compaction/index.js";
+import { EmaMemoryCompactor } from "../compaction/compactor.js";
+import { loadOrCreateCognitiveState } from "../compaction/archive-store.js";
 import { EmaDreamEngine, startParallelRouteSessionConsolidator } from "../dreaming/dreamer.js";
 import { loadExternalPersonaSeed } from "../persona/persona-mutator.js";
 import {

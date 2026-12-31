@@ -97,7 +97,7 @@ World 有独立的事件循环。适配器执行同步操作时，Penguin 仍能
 
 `ema world` 是命令行客户端，`ls`、`get`、`post` 和 `defer` 都不启动监听服务。`ema world post` 供人工操作，角色[在 QQ 发言](world.md#qq-来信与主动联系)则使用 MCP 工具。未指定 `--url` 时，客户端[查找正在运行的宿主](../../packages/ema/src/world-connection.ts#L218)，找不到就报离线。QQ 的 [`status --no-probe`](../../plugins/ema-world-qqbot/src/cli.ts#L165) 只检查配置。
 
-两个世界都有 `lobby` 频道时，`ema world defer --world web --channel lobby --cancel` [只取消 Web 里的延迟提醒](../../packages/ema/src/input-batcher.ts#L892)。没有这条提醒就返回 [`cancelled: false`](../../plugins/use-ema/src/routes/hub-cognitive-routes.ts#L104)。省略 `--world` 时，[取频道名中第一个冒号前的部分](../../packages/ema/src/input-batcher.ts#L147)，没有冒号则用 `world`。
+两个世界都有 `lobby` 频道时，`ema world defer --world web --channel lobby --cancel` [只取消 Web 里的延迟提醒](../../packages/ema-actor/src/channel-defer.ts#L135)。没有这条提醒就返回 [`cancelled: false`](../../plugins/use-ema/src/routes/hub-cognitive-routes.ts#L104)。省略 `--world` 时，[取频道名中第一个冒号前的部分](../../packages/ema-actor/src/input-batcher.ts#L49)，没有冒号则用 `world`。
 
 ## 现场变化与动作回执
 

@@ -30,11 +30,11 @@
 
 ## 📦 Packages in this Repository
 
-`packages/` contains EMA’s public API and three private libraries. [Penguin plugins and CLI extensions](plugins/) use the public API, not the private libraries. See [package boundaries](specs/ARCHITECTURE.md#2-monorepo-package-topology) for the complete list.
+`packages/` contains EMA’s public API and four private libraries. [Penguin plugins and CLI extensions](plugins/) use the public API, not the private libraries. See [package boundaries](specs/ARCHITECTURE.md#2-monorepo-package-topology) for the complete list.
 
 | Package                                     | Path               | Description                                                                                                                                 |
 | ------------------------------------------- | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| [`@prism-shadow/EverMemoryArchive`](packages/ema) | `packages/ema` | Public API, prompts, training tools, World SDK, [Party listener](packages/ema/PARTY.md) and CLI. Its build includes [Actor](packages/ema-actor), [World](packages/ema-world) and [expression](packages/ema-expression). |
+| [`@prism-shadow/EverMemoryArchive`](packages/ema) | `packages/ema` | Public API, prompts, training tools, World SDK, [Party listener](packages/ema/PARTY.md) and CLI. Its build includes [World](packages/ema-world), [Actor](packages/ema-actor), [memory](packages/ema-memory) and [expression](packages/ema-expression). |
 | [`@penguinharness/use-ema`](plugins/use-ema) | `plugins/use-ema` | Runs companions and Worlds in Penguin. Owns the EMA API, permissions, management commands and skills. |
 | [`@penguinharness/ema-studio`](plugins/ema-studio) | `plugins/ema-studio` | Optional `ema` workbench for creation, private chat and management. [Studio voice and local Live2D](plugins/ema-studio/STAGE.md). |
 | World plugins | `plugins/ema-world-*` | Optional [HD0 residence](plugins/ema-world-room-hd0), [Room visitor](plugins/ema-world-room), [Real World](plugins/ema-world-real), [VRChat](plugins/ema-world-vrc), [QQ](plugins/ema-world-qqbot), [Bilibili](plugins/ema-world-bilibili) and [Web](plugins/ema-world-web). |

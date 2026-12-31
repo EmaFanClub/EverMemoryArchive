@@ -95,6 +95,33 @@ export interface EmaInput {
   readonly metadata?: Record<string, unknown>;
 }
 
+/** Passive delivery and the right to start a turn are separate.
+ * A world supplies only the authenticated party, not text, to admission.
+ * The returned handle follows the existing in-memory context item. Never
+ * enqueue that item and never use a match on words, names or timestamps.
+ */
+export type ContextNotice = Readonly<{ channel:string; sender:string; reason:"reply-unavailable" }>;
+export interface ContextHandle {
+  /** A remote sink confirms admission asynchronously. A local handle is already accepted. */
+  readonly accepted?: Promise<boolean>;
+  bind(line:object):void;
+  supersede():void;
+  /** The original ephemeral buffer item was evicted. */
+  release?():void;
+}
+export type ContextSink = (notice:ContextNotice)=>ContextHandle|undefined;
+export interface ResponseAction {
+  valid(): boolean | Promise<boolean>;
+  posted(): void | Promise<void>;
+  cancel?(): void;
+}
+export interface ContextSource {
+  bindContextPerception(sink:ContextSink):void;
+  /** Only an acknowledged physical precondition can accompany a real outbound action. */
+  bindResponseGate?(available:(channel:string)=>boolean|Promise<boolean>,
+    prepare:(channel:string,passive:boolean,via?:"phone"|"computer")=>Promise<ResponseAction>):void;
+}
+
 /**
  * Context passed to route handlers when reading world resources.
  */

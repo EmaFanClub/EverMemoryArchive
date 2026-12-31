@@ -21,7 +21,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import { loadEmaGlobalConfig } from "../config.js";
-import type { LiveConversationTurn, MemoryItem } from "#actor/cognition/types.js";
+import type { LiveConversationTurn } from "#actor/cognition/actor-session.js";
+import type { MemoryItem } from "#memory/records.js";
 import type { LlmCallMetrics, LlmCallOptions } from "../penguin/sse-stream.js";
 import type { SceneWindow } from "../training/dataset.js";
 import { PenguinServerLLMClient } from "../penguin/llm-client.js";
@@ -35,8 +36,8 @@ import {
   evaluateScenePredictionsWithTarget,
   runCompanionSceneForward,
 } from "../training/forward.js";
+import { readColdArchiveRecords } from "#memory/archive/store.js";
 import {
-  readColdArchiveRecords,
   saveCognitiveStateIfUnchanged,
   type CompanionCognitiveState,
 } from "../compaction/archive-store.js";

@@ -1,80 +1,15 @@
-import type { EpochMemoryIndexItem, LiveConversationTurn, SceneMemoryIndexItem } from "#actor/cognition/types.js";
-import type { LlmCallMetrics } from "../penguin/sse-stream.js";
-import { liveItem } from "../compaction/turn-evidence.js";
-import { formatMemoryIndexMarkdown } from "../persona/persona-mutator.js";
-import type { ColdArchiveEntry } from "../compaction/archive-store.js";
+import type { SceneMemoryIndexItem } from "#memory/records.js";
+import type { DreamSampleSelector } from "#memory/memory-index.js";
+import type { ForgettingCheck, ForgettingGrade } from "#memory/forgetting.js";
+import type { LlmCallMetrics, LlmCallOptions } from "../penguin/sse-stream.js";
 
-export const DEFAULT_D1_MAX_INDEX_BYTES = 32 * 1024;
-export const DEFAULT_D1_TARGET_INDEX_BYTES = 24 * 1024;
-
-export function measureMemoryIndexBytes(scenes: SceneMemoryIndexItem[], epochs: EpochMemoryIndexItem[] = []) {
-  return Buffer.byteLength(formatMemoryIndexMarkdown(scenes, epochs));
-}
-
-export interface DreamSampleSelector {
-  readonly id: string;
-  select(records: readonly ColdArchiveEntry[], count: number): ColdArchiveEntry[];
-}
-
-export class RandomTrajectorySelector implements DreamSampleSelector {
-  readonly id = "random-trajectory-selector";
-  private readonly rng: () => number;
-  constructor(rng = Math.random) { this.rng = rng; }
-
-  select(records: readonly ColdArchiveEntry[], count: number) {
-    return this.draw(records, count);
-  }
-
-  draw<T>(records: readonly T[], count: number) {
-    const copy = [...records];
-    const n = Math.max(0, Math.min(count, copy.length));
-    for (let i = 0; i < n; i++) {
-      const j = i + Math.floor(this.rng() * (copy.length - i));
-      [copy[i], copy[j]] = [copy[j], copy[i]];
-    }
-    return copy.slice(0, n);
-  }
-}
-
-export interface ForgettingVerdictItem {
-  sceneId: string;
-  archiveRef: string;
-  probeQuestion: string;
-  blindRecall: string;
-  forgotten: boolean;
-  score: number;
-  missingFact?: string;
-  reason: string;
-}
-
-export interface ForgettingEvalResult {
-  sampledCount: number;
-  forgottenCount: number;
-  avgScore: number;
-  passed: boolean;
-  inconclusive: boolean;
-  inconclusiveReason?: string;
-  verdicts: ForgettingVerdictItem[];
-  missingFacts: string[];
+export interface ForgettingEvalResult extends ForgettingGrade {
   metrics: LlmCallMetrics;
 }
 
 export interface DreamForgettingTeacher {
   readonly id: string;
-  evaluateForgetting(input: {
-    candidateIndexMarkdown: string;
-    sampledTrajectories: readonly ColdArchiveEntry[];
-    targetCharacter: string;
-    passMinScore?: number;
-  }): Promise<ForgettingEvalResult>;
-}
-
-export interface IndexMigrationPlan {
-  valid: boolean;
-  reason?: string;
-  nextL1: EpochMemoryIndexItem[];
-  nextMemoryIndex: SceneMemoryIndexItem[];
-  candidateActiveL0: SceneMemoryIndexItem[];
+  evaluateForgetting(input: ForgettingCheck): Promise<ForgettingEvalResult>;
 }
 
 export interface EmaMicroDreamConfig {
@@ -96,7 +31,7 @@ export interface EmaMicroDreamConfig {
   d1MaxAttempts?: number;
   d1SampleCount?: number;
   d1PassMinScore?: number;
-  model?: Pick<import("../penguin/sse-stream.js").LlmCallOptions, "provider" | "modelId" | "thinkingLevel">;
+  model?: Pick<LlmCallOptions, "provider" | "modelId" | "thinkingLevel">;
   d0Model?: EmaMicroDreamConfig["model"];
   selector?: DreamSampleSelector;
   teacher?: DreamForgettingTeacher;
@@ -141,14 +76,4 @@ export interface CompressionDreamD1Result {
   bestAvgScore: number;
   attempts: CompressionDreamD1Attempt[];
   metrics: LlmCallMetrics;
-}
-
-export function turnsToMemoryItems(sceneId: string, turns: LiveConversationTurn[]) {
-  return turns.map((t, i) => liveItem(sceneId, turns, i, `[${t.timestamp} | ${t.channel} | ${t.sender}] ${t.inputText}`));
-}
-
-export function formatTurnsSnippet(turns: LiveConversationTurn[]) {
-  return turns.map(t =>
-    `- [${t.turnId} | ${t.timestamp} | ${t.channel} | ${t.sender}] Input: ${t.inputText} => OS: ${t.latentOS || "(未记录)"} => Action: ${t.actionText}`
-  ).join("\n");
 }

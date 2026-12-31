@@ -9,7 +9,7 @@ import {
   type LlmCallResponse,
 } from "../src/index.js";
 import { evaluateSceneInHindsight } from "../src/dreaming/hindsight-evaluator.js";
-import { turnsToMemoryItems } from "../src/dreaming/micro-dream-types.js";
+import { turnsToMemoryItems } from "#memory/episodes.js";
 import { EmaDreamEngine, startParallelRouteSessionConsolidator } from "../src/dreaming/dreamer.js";
 
 function makeMockMetrics() {

@@ -7,7 +7,7 @@ import path from "node:path";
 import {
   coldArchive, legacyMemoryContext, listArchiveScenes, readArchiveIndex,
   readColdArchiveSceneVerbatim, resolveEpochChildScenes, type ColdArchiveEntry,
-} from "../compaction/index.js";
+} from "#memory/archive/store.js";
 import { loadEmaGlobalConfig } from "../config.js";
 import { parseDueExpression } from "../personal/index.js";
 import { resolveWorldHubConnection, requestWorldHubEndpoint } from "../world-connection.js";
