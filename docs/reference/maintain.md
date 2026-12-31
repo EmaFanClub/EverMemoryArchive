@@ -8,7 +8,7 @@
 
 请新读者只看设计，**先写下什么情况下会看到什么结果**，再对照实际行为，记下漏掉的条件和猜错的结果。作者核对设计和实现，删去多余的隐含规则，把必要的条件写回主说明。改后请另一位没读过这段说明的人换个情形再试。
 
-以[主动联系 QQ](world.md#qq-来信与主动联系)为例。**平台回执确认发送，本地日志记录发言。** 若平台已经确认，[随后入档失败](../../packages/use-ema/src/services/qq-delivery.mjs#L96)，消息仍算已发出。若请求已经交出却[没有取得可靠回执](../../packages/use-ema/src/services/qq-delivery.mjs#L49)，发送结果仍不明。两种情况都不自动补发。
+以[主动联系 QQ](world.md#qq-来信与主动联系)为例。**平台回执确认发送，本地日志记录发言。** 若平台已经确认，[随后入档失败](../../packages/use-ema/src/services/qq-delivery.mjs#L95)，消息仍算已发出。若请求已经交出却[没有取得可靠回执](../../packages/use-ema/src/services/qq-delivery.mjs#L48)，发送结果仍不明。两种情况都不自动补发。
 
 ## 本地阅读
 
@@ -50,7 +50,7 @@ Ctrl K 或 Cmd K 搜索。点击源码链接查看构建时的片段和行号。
 | 启动顺序、业务边界、已知缺口、迁移条件 | `docs/reference/*.md`，随实现人工维护 |
 | 栏目、页序与侧栏短名 | [生成器](../../scripts/reference.mjs)的 `navigation` 只登记各栏的根页。顶栏、侧栏、前后翻页和站内搜索路径共用这份目录 |
 | 逻辑架构图、进程图与注意力图 | `scripts/reference/` 下的 `map.html`、`process.html`、`attention.html`，分别插在[角色如何感知和行动](README.md#角色如何感知和行动)、[进程关系图](boot.md#进程关系图)、[从感知到行动](attention.md#从感知到行动)三个二级标题下 |
-| 包、导出、工作区依赖 | `packages/*/package.json` 与插件 `ifaces.json` 的 `deps`，只表示声明关系 |
+| 包、导出、工作区依赖 | `packages/*/package.json`，只表示声明关系。插件如何接入宿主见贡献槽 |
 | 模块、注入、提供、贡献及 HTTP 前缀 | 各插件 `ifaces.json`；修改装饰器后先用该插件的构建命令更新清单 |
 | 接口签名与源码位置 | [生成器](../../scripts/reference.mjs) 用 TypeScript 读取声明，不执行被引用的代码 |
 | Studio、Hub 与命令 | 对应路由处理器和 CLI 分派代码；动态路径、使用条件与副作用仍需阅读实现 |

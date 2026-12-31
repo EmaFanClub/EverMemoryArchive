@@ -1,5 +1,5 @@
 import {it,expect} from "vitest";
-import {roomHint,roomView,roomWorld,type RoomMotion,type RoomView} from "../src/services/room-turn.js";
+import {roomHint,roomView,roomWorld,type RoomMotion,type RoomView} from "../../ema-world-room-hd0/src/room-turn.js";
 function select(v:RoomView,action:string,args={},motion?:RoomMotion){
   const act=roomWorld(v,()=>motion,m=>{motion=m});
   return act(action,args,()=>{})?motion:undefined;

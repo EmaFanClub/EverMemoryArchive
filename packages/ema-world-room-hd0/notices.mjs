@@ -4,7 +4,8 @@ import { readFileSync } from "node:fs";
 export function notices(...names) {
   return names
     .map((name) => {
-      const text = readFileSync(new URL(`./node_modules/${name}/LICENSE`, import.meta.url), "utf8");
+      const file = name === "rxjs" ? "LICENSE.txt" : "LICENSE";
+      const text = readFileSync(new URL(`./node_modules/${name}/${file}`, import.meta.url), "utf8");
       return `/*! ${name}\n${text}\n*/`;
     })
     .join("\n");

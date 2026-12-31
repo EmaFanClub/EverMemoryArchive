@@ -2,11 +2,12 @@
  * Horizontal World plugin contribution contract for `@penguinharness/use-ema`.
  *
  * External world plugins (such as `@penguinharness/ema-world-qqbot`) contribute
- * metadata to `UseEmaPlugin.worlds`. Only the World child imports the bound
- * module to call its `createWorld` factory with its local `SqliteWorldStore`.
+ * metadata to `UseEmaPlugin.worlds`. Only the World child calls `createWorld`
+ * with its local `SqliteWorldStore`. A residence also exports its host-side capabilities.
  */
 
 import { Interface, type Opaque, type Slot } from "@prismshadow/penguin-core/plugin";
+import type { Residence } from "../../ema/runtime/actor/managed.mjs";
 import type {
   AccessOperation,
   EmaAttachment,
@@ -118,6 +119,8 @@ export type EmaWorldFactory = (deps: EmaWorldFactoryDeps) => Opaque<"EmaWorld", 
 /** Code binding, not contribution data or a path taken from an API request. */
 export type WorldSource = (owner: Opaque<"WorldOwnerFetch", (req: Request) => Promise<Response>>) => {
   moduleUrl: string;
+  /** The installed module's residence export. Never part of World metadata or IPC. */
+  residence?: Opaque<"EmaResidence", Residence>;
   dispose?: () => void;
 };
 
@@ -131,7 +134,7 @@ export interface RegisteredWorldPluginEntry extends EmaWorldContribution {
 
 /** The paired-device plugin validates the plan. Only UseEma owns the process. */
 export type RoomLaunch = (
-  plan: { cwd: string; args: string[]; env: NodeJS.ProcessEnv; reality?: string },
+  plan: { cwd: string; args: string[]; env: NodeJS.ProcessEnv; residence: string; reality?: string },
   port: number,
 ) => Promise<void>;
 export type BindRoom = (start: Opaque<"RoomLaunch", RoomLaunch>) => () => void;

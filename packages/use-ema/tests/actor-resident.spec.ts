@@ -9,11 +9,11 @@ import { ActorHost } from "../src/services/actor-host.js";
 import { leisureMeter } from "../src/services/budget-ledger.js";
 import { studioActorSetting } from "../src/services/companion-settings.js";
 import { openTextWorld } from "../src/services/text-world.js";
-import { openScene } from "./hd0.js";
+import { openScene, withHD0 } from "./hd0.js";
 
 const openRoom = vi.hoisted(() => vi.fn());
 vi.mock("node:os", async original => ({ ...await original<typeof import("node:os")>(), homedir: vi.fn() }));
-vi.mock("../src/services/resident-room.js", () => ({ openResidentRoom: openRoom }));
+vi.mock("../../ema-world-room-hd0/resident/resident-room.js", () => ({ openResidentRoom: openRoom }));
 vi.mock("../src/services/budget-ledger.js", () => ({ leisureMeter: vi.fn() }));
 
 const id = "aoi_rei", resident = "ema-aoi-rei-life";
@@ -47,17 +47,17 @@ async function fixture({ managed = true } = {}) {
   write(join(home, "resume.json"), { ...(scene.frame as {state: object}).state, source, next: Date.now()/1000 + 600 });
   await scene.close();
   const open = vi.fn(openScene), closeScene = vi.fn();
-  host = new ActorHost(root, cfg, async (...args) => {
+  host = withHD0(new ActorHost(root, cfg, async (...args) => {
     const live = await open(...args);
     return { ...live, close: async () => { closeScene(); await live.close(); } };
-  });
+  }));
   return { dir, owner, instance, home, spaces, grant, source, open, closeScene, role };
 }
 
 it("only an explicit Studio start enrols a published profile, and retry uses the same owner", async () => {
   const cfg = ensureEmaGlobalConfig({ dataRoot: root }), role = join(cfg.personasDir, id);
   const open = vi.fn(openScene).mockRejectedValueOnce(Error("Child IPC disconnected"));
-  host = new ActorHost(root, cfg, open);
+  host = withHD0(new ActorHost(root, cfg, open));
   mkdirSync(role, { recursive: true });
   const instance = crypto.randomUUID(), owner = join(dirname(cfg.configPath), "actors", id, "owner.json");
   write(join(role, ".creation.json"), { registered:true, instance, syncResult:{ personaId:id } });
@@ -92,6 +92,31 @@ it("only an explicit Studio start enrols a published profile, and retry uses the
   expect((await status()).body).toMatchObject({ state:"paused" });
 });
 
+it("keeps a migrated actor online without opening or replacing its unmounted home", async () => {
+  const { home, open, role } = await fixture();
+  const prior = readArchiveCheckpoint(home);
+  host.residence = undefined;
+  expect(await host.setEnabled(id, true)).toMatchObject({ state:"online", canVisit:false });
+  expect(host.port(id)?.input).toBeTypeOf("function");
+  expect(await openTextWorld(role, "default_project", "unmounted", () => host.port(id))).toBeUndefined();
+  expect(open).not.toHaveBeenCalled();
+  expect(openRoom).not.toHaveBeenCalled();
+  await host.setEnabled(id, false);
+  expect(prior?.dwelling).toBeDefined();
+  expect(readArchiveCheckpoint(home)?.dwelling).toEqual(prior?.dwelling);
+  withHD0(host);
+  host.localViewer = "hd0";
+  expect(await host.setEnabled(id, true)).toMatchObject({ state:"online", canVisit:true });
+  const original = host.residence!;
+  host.residence = { ...original, id:"garden" };
+  expect(host.port(id)?.open).toBeTypeOf("function");
+  expect(host.port(id)?.watch).toBeTypeOf("function");
+  expect(host.status(id)).toMatchObject({ state:"online", canVisit:false });
+  host.residence = original;
+  expect(host.status(id).canVisit).toBe(true);
+  expect(openRoom).toHaveBeenCalledOnce();
+});
+
 it.each([false, true])("failed starts preserve the prior enabled=%s intent across reload", async enabled => {
   const { owner, instance, open, closeScene } = await fixture();
   write(owner, { instance, resident, enabled });
@@ -100,7 +125,7 @@ it.each([false, true])("failed starts preserve the prior enabled=%s intent acros
   expect(closeScene).toHaveBeenCalledOnce();
   expect(JSON.parse(readFileSync(owner, "utf8")).enabled).toBe(enabled);
   await host.dispose();
-  host = new ActorHost(root, ensureEmaGlobalConfig({ dataRoot: root }), open);
+  host = withHD0(new ActorHost(root, ensureEmaGlobalConfig({ dataRoot: root }), open));
   host.restore();
   await vi.advanceTimersByTimeAsync(0);
   expect(host.status(id).state).toBe(enabled ? "online" : "paused");

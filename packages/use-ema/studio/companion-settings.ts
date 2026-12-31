@@ -1,4 +1,3 @@
-import { hd0Labels } from "../../ema-world-room-hd0/src/hd0-actions.js";
 import type { ActorStatus as Actor } from "../src/services/actor-host.js";
 import { editFetch } from "./changes.js";
 import { editScope, finishEdit } from "./panels.js";
@@ -9,7 +8,6 @@ const reasons: Record<string, string> = {
   pricing_missing: "尚未配置模型价格", model_missing: "尚未配置模型", budget_limit: "预算不足",
   disconnected: "连接已断开", host_missing: "运行服务不可用", busy: "服务繁忙",
   storage: "无法访问存档", invalid_binding: "无法核实伙伴归属",
-  hd0_missing: "请安装房间世界 ema-world-room-hd0",
   setup: "配置不可用", stream: "回复中断", format: "回复格式异常", auth: "授权失败",
   quota: "额度不可用", rate: "请求受限", upstream: "上游异常", request: "请求未通过",
   timeout: "决策超时", connection: "连接失败", usage: "用量未确认", action: "行动失败", transport: "通信中断",
@@ -28,9 +26,15 @@ function activityLabel(actor: Actor) {
 }
 
 let activityRead: { id: string; controller: AbortController } | undefined;
-export function stopActivityRead() {
+function cancelActivityRead() {
   activityRead?.controller.abort();
   activityRead = undefined;
+}
+
+export function stopActivityRead() {
+  cancelActivityRead();
+  // A remote desk never requests this local status, even for the same actor id.
+  document.getElementById("room-open")?.removeAttribute("hidden");
 }
 
 function showActivityNotice(actor?: Actor) {
@@ -51,7 +55,7 @@ export async function loadActivitySummary() {
     grid.replaceChildren();
   }
   if (activityRead?.id === id) return;
-  stopActivityRead();
+  cancelActivityRead();
   notice.hidden = true;
   const controller = new AbortController(), { signal } = controller;
   activityRead = { id, controller };
@@ -62,17 +66,17 @@ export async function loadActivitySummary() {
     if (signal.aborted) return;
     const actor = status && ("state" in status ? status : status.actor);
     if (ok !== true || personaId !== id || !actor || !Object.hasOwn(activity, actor.state)) throw Error();
+    document.getElementById("room-open")?.toggleAttribute("hidden", actor.canVisit === false);
     showActivityNotice(actor);
     if (!inspecting("step-routine")) return;
     meta.textContent = activityLabel(actor);
     if (actor.state !== "online") return;
-    const labels: Record<string, string> = {
+    const attention: Record<string, string> = {
       ready: "待命", deciding: "思考中", deferred: "稍后再看",
-      resting: "休息", reading: "读书", browsing: "浏览资料",
     };
     const rows = [
-      ["当前活动", labels[actor.activity ?? ""] ?? hd0Labels[actor.activity ?? ""] ?? "—"],
-      ["注意力", labels[actor.attention ?? ""] ?? "—"],
+      ["当前活动", actor.activityLabel ?? "—"],
+      ["注意力", attention[actor.attention ?? ""] ?? "—"],
       ["常规定时", fmtClock((actor.nextAt ?? 0) * 1000)],
     ];
     grid.innerHTML = rows.map(([label, value]) =>
@@ -135,8 +139,8 @@ export function openCompanionSettings(action: "tone" | "activity", id: string, o
     revision = version;
     const retry = actor.state === "offline" && actor.reason !== "invalid_binding";
     if (origin) {
-      // A versioned management result supersedes an older routine read.
-      stopActivityRead();
+      // The management response supersedes the routine, not the room capability.
+      cancelActivityRead();
       showActivityNotice(actor);
     }
     current.textContent = activityLabel(actor) + (retry

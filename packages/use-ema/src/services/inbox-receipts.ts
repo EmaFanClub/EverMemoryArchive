@@ -6,7 +6,6 @@ import { join } from "node:path";
 import { sharedAccess, escapeXml, type ContextPerception, type ContextSink, type EmaGlobalConfig, type EmaInput, type InboxAttention,
   type ActorBinding, type InboxBasis, inboxModeFor as modeFor, recordInboxReceipt as recordReceipt,
 } from "@prism-shadow/EverMemoryArchive";
-import { remoteActivityHint } from "../../../ema-world-room-hd0/src/hd0-view.js";
 import { boundActor, contactFor } from "./shared-turn.js";
 import { sanitizeSingleLineText } from "./persona-store.js";
 
@@ -85,7 +84,7 @@ export function contextSink(world:string, resolve:Resolve, personasDir:string, t
   };
 }
 
-// A device belongs to a live actor instance. A replacement, even at the same
+// A reply belongs to a live actor instance. A replacement, even at the same
 // directory and with the same grant, cannot inherit a turn in progress.
 type Turn = {scope:string; port:ActorPort; expires:number; phone?:()=>void};
 type LiveBody = {
@@ -95,13 +94,21 @@ type LiveBody = {
   media?:("phone"|"computer")[];
   device?:{world:string; via:string; phase:string; begin:number; until:number};
 };
-export function residentBody(b:ActorBinding,actors?:Actors) {
+function liveActor(world:string,b:ActorBinding,actors?:Actors) {
   const port=actors?.port(b.persona);
   if(!port||port.directory!==b.directory||port.key!==b.key||port.source!==b.source)throw Error("actor unavailable");
-  const snap=port.body() as LiveBody|undefined,now=Date.now();
-  if(!snap||snap.v!==1||snap.source!==b.source||snap.space!==b.space||snap.actor!==b.persona||
+  // Only the QQ device protocol speaks this body format. A missing view
+  // from a participating device is not permission to bypass it.
+  if(world!=="qqbot"||!port.glance)return {port};
+  const snap=port.body?.() as LiveBody|undefined,now=Date.now();
+  if(!snap?.current||snap.v!==1||snap.source!==b.source||snap.space!==b.space||snap.actor!==b.persona||
      !Number.isSafeInteger(snap.at)||now-snap.at>120000||snap.at>now+1000)throw Error("stale body");
   return {snap,now,port};
+}
+export function residentBody(b:ActorBinding,actors?:Actors) {
+  const live=liveActor("qqbot",b,actors);
+  if(!live.snap)throw Error("no body");
+  return live;
 }
 export function responseAccess(resolve:Resolve,personasDir:string,actors?:Actors){
   const turns=new Map<string,Turn>();
@@ -118,11 +125,12 @@ export function responseAccess(resolve:Resolve,personasDir:string,actors?:Actors
       return; // hosts without a resident retain their normal transport contract
     }
     connected.add(actor);
-    const {snap,now,port}=residentBody(b,actors);
-    if(b.persona!==actor||!snap.current)throw Error("stale body");
+    if(b.persona!==actor)throw Error("actor unavailable");
+    const {snap,now,port}=liveActor(world,b,actors);
+    // The World owns ordinary delivery permission. Pin the live actor.
+    if(!snap)return {actor,port,scope:actor};
     const {sleep,glance}=snap.current;
     const awake=sleep===undefined;
-    if(awake&&world!=="qqbot")return;
     if(!awake&&(!Array.isArray(sleep)||sleep.length!==2||!sleep.every(Number.isSafeInteger)||
         sleep[0]*1000>now||sleep[1]*1000<=now))throw Error("sleep transition");
     // An awake resident can use the ordinary transport. Sleep requires a live pairing.
@@ -153,14 +161,18 @@ export function responseAccess(resolve:Resolve,personasDir:string,actors?:Actors
     const {world,partId:channel}=first;
     try {
       const s=inspect(world,channel);
-      if(!s||s.actor!==actor||!batch.every(m=>m.world===world&&m.partId===channel&&
-        s.route.people.includes(m.sender.id)&&(m.metadata?.targetPersona===undefined||m.metadata.targetPersona===actor)&&
+      if(!s)return none;
+      if(s.actor!==actor||!batch.every(m=>m.world===world&&m.partId===channel&&
+        (m.metadata?.targetPersona===undefined||m.metadata.targetPersona===actor)))return {...none,canReply:false};
+      const {route}=s;
+      if(route&&!batch.every(m=>route.people.includes(m.sender.id)&&
         m.metadata?.partyAudience!=="member"&&m.metadata?.audience!=="other"))return none;
       const k=key(world,channel);
       const turn={scope:s.scope,port:s.port,phone,expires:Date.now()+120000};
       turns.set(k,turn);
       const close=()=>{if(turns.get(k)===turn)turns.delete(k);};
-      if(s.awake)return {hint:remoteActivityHint(s.activity,s.observedAt,Date.now()),canReply:s.media.length>0,close};
+      if(!route)return {...none,close};
+      if(s.awake)return {hint:s.port.remoteActivityHint?.(s.activity,s.observedAt,Date.now())??"",canReply:s.media.length>0,close};
       const last=s.glance;
       const state=last&&last.until>Date.now()
         ? "你刚才短暂醒来拿起了手机。"+(last.posted?"刚才的回复已发出。":"还没有确认发送。")
@@ -177,6 +189,7 @@ export function responseAccess(resolve:Resolve,personasDir:string,actors?:Actors
         if(turn)throw Error("turn no longer bound");
         return;
       }
+      if(!turn&&!s.route)return {...s,turn};
       if(!turn&&s.awake)return; // Other channels and authorized autonomous sends.
       if(!turn||turn.port!==s.port||turn.scope!==s.scope||turn.expires<=Date.now())throw Error("no live turn");
       return {...s,turn};
@@ -186,9 +199,15 @@ export function responseAccess(resolve:Resolve,personasDir:string,actors?:Actors
     }
     async function prepare(channel:string,passive:boolean,via?:"phone"|"computer"){
       const s=check(channel);
-      if(!s){
+      if(!s?.route){
         if(via)throw Error("No device grant");
-        return {valid:()=>!check(channel),posted(){}};
+        const valid=()=>{
+          try {
+            const next=check(channel);
+            return next?.turn===s?.turn&&next?.port===s?.port;
+          }catch{return false;}
+        };
+        return {valid,posted(){}};
       }
       if(s.awake){
         if(!passive)throw Error("Device reply needs an open window");
@@ -220,9 +239,9 @@ export function responseAccess(resolve:Resolve,personasDir:string,actors?:Actors
       }
       if(via && via!=="phone")throw Error("Only the bedside phone is reachable");
       const token=randomUUID();
-      if(!passive||!s.port.glance(token,"begin"))throw Error("cannot interrupt sleep");
+      if(!passive||!s.port.glance?.(token,"begin"))throw Error("cannot interrupt sleep");
       const change=(phase:"posted"|"end")=>{
-        if(actors?.port(s.actor)===s.port)s.port.glance(token,phase);
+        if(actors?.port(s.actor)===s.port)s.port.glance?.(token,phase);
       };
       const cancel=()=>change("end");
       try {

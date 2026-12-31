@@ -14,13 +14,12 @@ import {
 } from "@prism-shadow/EverMemoryArchive";
 import { createPersona, updatePersonaProfile } from "../src/services/persona-store.js";
 import { createCompanionMicroDreamCoordinator } from "../src/services/companion-lifecycle.js";
-import { roomView } from "../src/services/room-turn.js";
+import { roomView } from "../../ema-world-room-hd0/src/room-turn.js";
 import { closeAllBudgetLedgers, getOrCreateBudgetLedgerForPersona, leisureMeter } from "../src/services/budget-ledger.js";
-import { readEpisodes, startActor } from "../../ema-world-room-hd0/resident/managed.mjs";
+import { startActor } from "../../ema/runtime/actor/managed.mjs";
 import { Journal } from "../../ema-world-room-hd0/resident/journal.mjs";
-import { openScene } from "./hd0.js";
+import { hd0, mountedHD0, readEpisodes } from "./hd0.js";
 import { actorCall, actorTools } from "./actor-tools.js";
-import { ActorActions } from "../src/services/actor-actions.js";
 import { runForeground, runObservation } from "../src/services/actor-runner.js";
 import { memoryReader, MemoryReaders } from "../src/services/memory-reader.js";
 import { localMemory, noMemory, withReaders } from "../src/services/session-memory.js";
@@ -69,13 +68,13 @@ function fixture(missing = false, at = new Date().toISOString()) {
     {sceneId:"old",scope:channel,summary:"outdated",rolledUpIntoEpochId:"past"},
   ]}));
   let stream!: ReadableStreamDefaultController<Uint8Array>, created = 0, mode = "read-only";
-  const actions=new ActorActions(), room=vi.fn(async (action:string|undefined,_args:Record<string,unknown>,check:()=>void)=>{
+  const { actions, residence }=mountedHD0(), room=vi.fn(async (action:string|undefined,_args:Record<string,unknown>,check:()=>void)=>{
     check();
     return action==="rest"?{id:action,stage:"completed"}:{stage:"rejected",reason:"unavailable"};
   });
   const state=join(home,"state");
   const readers=new MemoryReaders(), memory=withReaders(readers);
-  const actors={actions,memory:()=>memory,port:()=>undefined,space:()=>home,
+  const actors={actions,residence,memory:()=>memory,port:()=>undefined,space:()=>home,
     status:()=>({state:"online" as "online"|"paused"}),
     snapshot:(binding:ActorBinding,now:number)=>({recorded:readEpisodes(state,binding,now),body:control.body})};
   const policies:string[]=[], approvals:string[]=[];
@@ -452,7 +451,11 @@ it("observes only a timely shelf fact at the clock, without waiting or carrying 
   let calls = 0;
   f.actions.requestWorld = async () => ++calls === 1 ? ready.promise : calls === 2 ? late.promise : { ok: true };
   f.control.selected = () => ready.resolve(result);
-  await f.alone();
+  const actors = { ...f.owner.actors, residence: undefined, snapshot: undefined };
+  await runObservation({ ...f.owner, actors }, { event: "clock" });
+  expect(f.tasks[0].text).toMatch(/^here: \S+ \(shelf\)$/m);
+  expect(f.tasks[0].text).not.toMatch(/"current":|在房间里说话/);
+  expect(f.tasks[0].text).toContain("private-sentinel");
   await f.alone();
   late.resolve(result);
   await f.alone();
@@ -1812,7 +1815,7 @@ it.each(["revoke","reset"])("rechecks the live Room claim before hand-off (%s)",
 
 it("lets a private Studio task see a real HD0 receipt before finishing, even without a spoken line",async()=>{
   const f=fixture(), port=await startActor(f.state,f.bindActor(),async()=>({speech:""}),()=>true,()=>{},
-    reason=>{throw Error(reason)},openScene,null,now=>now+600);
+    reason=>{throw Error(reason)},hd0,null,now=>now+600);
   try {
     const actors={...f.owner.actors,port:()=>port,status:()=>({state:"online" as const})};
     const send=()=>sendPersonaChatMessage(id,"我在这儿",undefined,f.dir,{...f.options,runtime:{dataRoot:home,actors}});
@@ -2095,7 +2098,7 @@ it("commits actions above the estimate and keeps the session when the next reser
   writeFileSync(penguin.projectConfigPath(home,"default_project"),stringify({default_model:model,models:[{...model,pricing}]}));
   const cfg={...f.cfg,budget:{...ledger.policy(f.cfg.budget),leisureDailyCapUsd:.12,leisureMonthlyCapUsd:.2}};
   async function observe() {
-    Object.assign(f.owner,await leisureMeter(home,cfg,id));
+    Object.assign(f.owner,await leisureMeter(home,cfg,id,"hd0"));
     f.events.push({type:"token_usage",request:{cache_write:24000,cache_read:5000,output:100}});
     f.control.accepted=async()=>{const t=f.tools();await t.act("room","rest");};
     await f.alone();
@@ -2110,6 +2113,7 @@ it("commits actions above the estimate and keeps the session when the next reser
   expect(f.tasks.map(t=>t.session)).toEqual(["live","live"]);
   expect(f.room.mock.calls.map(([action])=>action)).toEqual(["rest","rest"]);
   expect(ledger.getSummary(cfg.budget).leisure.todayUsd).toBeCloseTo(.108714,6);
+  expect(ledger.listRecentEntries().map(row=>row.world)).toEqual(["hd0","hd0"]);
   expect(f.sent).toEqual([]);
 });
 

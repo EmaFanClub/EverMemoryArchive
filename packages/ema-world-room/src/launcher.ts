@@ -70,7 +70,8 @@ export async function launchPlan(program: Program, endpoint: string, actor: stri
   const reality = features.includes("real-world")
     ? createHash("sha256").update(JSON.stringify([endpoint, actor, program.hash])).digest("hex")
     : undefined;
-  return {cwd, args, env, reality};
+  // This viewer speaks hd0-v1. Neither an old pairing nor a visit request selects a residence.
+  return {cwd, args, env, reality, residence: "hd0"};
 }
 
 export type RoomLaunch = (plan: Awaited<ReturnType<typeof launchPlan>>, port: number) => Promise<void>;

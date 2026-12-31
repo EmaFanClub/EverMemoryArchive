@@ -1,6 +1,7 @@
 import { residentNode } from "./identity.mjs";
 import {houseIds,sharedIds} from "../scene/household-state.mjs";
 import {readRoomFrame} from "../../../ema-world-room-hd0/src/hd0-view.ts";
+import {actorFaults} from "../../../ema/src/cognition/trajectory-review.ts";
 import { frames, projectionBytes } from "../../../ema-world-room-hd0/src/room-wire.ts";
 import { spawn } from "node:child_process";
 
@@ -18,7 +19,7 @@ export function residentCommand(host,{monitor=false,encounter=false}={}) {
 
 // The transport sequence and auth flag are not page capabilities.
 export function readFrame(x,monitor=false) {
-  const frame=readRoomFrame(x,monitor,houseIds,sharedIds);
+  const frame=readRoomFrame(x,monitor,houseIds,sharedIds,actorFaults);
   if (!frame) return null;
   const {seq,age,auth,...value}=frame;
   if (auth && value.status==="deferred") value.reason="auth";

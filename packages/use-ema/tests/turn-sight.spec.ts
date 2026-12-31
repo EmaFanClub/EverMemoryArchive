@@ -4,7 +4,7 @@ import {mkdtempSync,rmSync} from "node:fs";
 import {createServer} from "node:net";
 import {join} from "node:path";
 import {tmpdir} from "node:os";
-import {takeExposure} from "../src/services/private-lens.js";
+import {takeExposure} from "../../ema-world-room-hd0/src/private-lens.js";
 import {ActorActions} from "../src/services/actor-actions.js";
 import {actorTools} from "./actor-tools.js";
 import {dialogueSightHint,sightTool,describeExposure} from "@prism-shadow/EverMemoryArchive";

@@ -4,7 +4,7 @@ import {
   type ActorBinding, type ActorEvidence, type ActorFrame,
   type ActorSession, type EmaGlobalConfig, type EmaInput,
 } from "@prism-shadow/EverMemoryArchive";
-import { autonomous, type AutonomousMemory } from "../../../ema-world-room-hd0/resident/managed.mjs";
+import { autonomous, type AutonomousMemory } from "../../../ema/runtime/actor/memory.mjs";
 import { warnNonFatal } from "../shared.js";
 import type { PersonaChatSession } from "./chat-session.js";
 import { createCompanionMicroDreamCoordinator } from "./companion-lifecycle.js";

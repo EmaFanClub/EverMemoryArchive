@@ -5,35 +5,37 @@ import { isDeepStrictEqual } from "node:util";
 import { parse } from "smol-toml";
 import { actorBinding, actorDigest, idleDeadline, loadEmaGlobalConfig, readArchiveCheckpoint,
   DEFAULT_PENGUIN_PROJECT_ID as project, type ActorBinding, type EmaGlobalConfig } from "@prism-shadow/EverMemoryArchive";
-import { readEpisodes, startActor, type ActorPort, type WorldObservation } from "../../../ema-world-room-hd0/resident/managed.mjs";
+import { startActor, type ActorPort, type Residence, type WorldObservation } from "../../../ema/runtime/actor/managed.mjs";
 import { leisureMeter } from "./budget-ledger.js";
 import { defaultMemory, type Memory } from "./session-memory.js";
 import { ActorActions } from "./actor-actions.js";
 import { runObservation } from "./actor-runner.js";
 import { privateChannel } from "./qq-delivery.mjs";
 import { prepareWorldDelivery } from "./chat-session.js";
-import { openResidentRoom } from "./resident-room.js";
 import { publishedInstance } from "./persona-store.js";
 import type { OpenScene } from "../world-client.js";
+import { canVisit } from "../children.js";
 import { SAFE_SEGMENT_RE } from "../shared.js";
 
 export type ActorStatus = {
   state: "online" | "offline" | "paused" | "unmanaged" | "starting";
   version?: string;
   activity?: string;
+  activityLabel?: string;
+  canVisit?: boolean;
   attention?: string;
   reason?: string;
   nextAt?: number;
 };
 export type { ActorPort };
 export type Actors = Pick<ActorHost,"status"|"space"|"port"> &
-  Partial<Pick<ActorHost,"actions"|"memory"|"create"|"canEnrol"|"setEnabled"|"snapshot">>;
+  Partial<Pick<ActorHost,"actions"|"memory"|"create"|"canEnrol"|"setEnabled"|"snapshot"|"residence">>;
 type Owner = { instance:string; enabled:boolean; resident?:string; version?:string };
 type Worker = { port:ActorPort; active(verified?:{ record:Owner; home:string }):boolean; stop(reason?: string): Promise<void> };
 type ActorSlot = { report: ActorStatus; transition?: Promise<void>; worker?: Worker };
 function offline(error: unknown): ActorStatus {
   const reason = error instanceof Error ? error.message : error;
-  return { state: "offline", reason: reason === "invalid_binding" || reason === "busy" || reason === "disconnected" || reason === "hd0_missing"
+  return { state: "offline", reason: reason === "invalid_binding" || reason === "busy" || reason === "disconnected"
     ? reason : "storage" };
 }
 const json = (path: string) => JSON.parse(readFileSync(path, "utf8"));
@@ -51,13 +53,19 @@ const directory = (path: string) => {
 // Keep the switch and the lifetime outside the exportable character package.
 export class ActorHost {
   readonly actions = new ActorActions();
+  residence?: { id: string; code: Residence };
+  /** Residence supported by the installed local viewer, independent of remote visits. */
+  localViewer?: string;
+  get localRoom() {
+    return this.residence?.id === this.localViewer ? this.residence : undefined;
+  }
   private readonly memories = new Map<string, Memory>();
   private readonly slots = new Map<string, ActorSlot>();
   private readonly base: string;
   private readonly previous: string;
   private closed = false;
 
-  constructor(private dataRoot: string, private cfg: EmaGlobalConfig, private openScene: OpenScene,
+  constructor(private dataRoot: string, private cfg: EmaGlobalConfig, private openScene: OpenScene | undefined,
               requestWorld?: ActorActions["requestWorld"],
               private readonly createMemory: (id: string) => Memory = defaultMemory,
               private readonly releaseActor?: (id: string, instance: string) => Promise<void>) {
@@ -81,6 +89,12 @@ export class ActorHost {
   port(id:string): ActorPort | undefined {
     const worker=this.slots.get(id)?.worker;
     return worker?.active()?worker.port:undefined;
+  }
+
+  private get scene() {
+    const { residence, openScene } = this;
+    return residence && openScene && this.actions.mounted?.(residence.id) !== false
+      ? { ...residence, openScene } : undefined;
   }
 
   private paths(id: string) {
@@ -137,6 +151,7 @@ export class ActorHost {
       const owner = this.binding(binding.persona);
       const { home, grant, record } = owner;
       if (!isDeepStrictEqual(grant, binding)) return;
+      const residence = this.scene;
       const slot = this.slots.get(binding.persona), worker = slot?.worker;
       if (worker) {
         if (!worker.active(owner)) return;
@@ -144,10 +159,10 @@ export class ActorHost {
         // Starting and draining can still hold the exclusive checkpoint.
         if (slot?.transition) return;
         if (record.resident) residentFile(join(home, "writer.sqlite"));
-        if (!readArchiveCheckpoint(home, grant.source)?.source) return;
+        if (!readArchiveCheckpoint(home, grant.source, residence?.id ?? null)?.source) return;
       }
       // A live body does not require reading any historical records.
-      return { get recorded() { return readEpisodes(home, grant, now); }, body: worker?.port.body() };
+      return { get recorded() { return residence?.code.readEpisodes?.(home, grant, now); }, body: worker?.port.body?.() };
     } catch { return undefined; }
   };
 
@@ -162,7 +177,8 @@ export class ActorHost {
       else if (this.closed || !slot) status = offline("disconnected");
       else if (slot.report.state !== "online") status = slot.report;
       else if (!slot.worker) status = { state: "starting" };
-      else status = slot.worker.active(binding) ? slot.report : offline("invalid_binding");
+      else status = slot.worker.active(binding)
+        ? { ...slot.report, canVisit: !!this.localRoom && canVisit(slot.worker.port) } : offline("invalid_binding");
       return version ? { ...status, version } : status;
     } catch { return offline("invalid_binding"); }
   }
@@ -250,8 +266,7 @@ export class ActorHost {
       if (worker) await worker.stop();
       const { record: initial, home, role, grant, dir } = binding;
       if (!initial.enabled || this.closed) return;
-      // Missing home code is not a storage error. Leave the checkpoint and writer untouched.
-      if (this.actions.mounted?.("hd0") === false) throw Error("hd0_missing");
+      const residence = this.scene;
       slot.report = { state: "starting" };
       const abort = new AbortController();
       const memory = this.memory(id);
@@ -286,20 +301,19 @@ export class ActorHost {
         if (!active()) throw Error("invalid_binding");
         const cfg = loadEmaGlobalConfig(this.cfg.configPath);
         if (cfg.personasDir !== this.cfg.personasDir) throw Error("invalid_binding");
-        const meter = await leisureMeter(this.dataRoot,cfg,id);
+        const meter = await leisureMeter(this.dataRoot,cfg,id,residence?.id ?? null);
         return runObservation({role,dataRoot:this.dataRoot,configPath:cfg.configPath,
           actors:this,signal:abort.signal,...meter}, view);
       };
       const idleUntil = (now:number) =>
         idleDeadline(now, loadEmaGlobalConfig(this.cfg.configPath).activities?.personas?.[id]);
-      // use-ema wires the concrete HD0 resident here; the host owns its lifetime.
       const port = await startActor(home, { ...grant, resident: initial.resident !== undefined }, observe, active,
         status => { if (!abort.signal.aborted) slot.report = {...status,state:"online"}; },
         reason => {
           if (abort.signal.aborted) return;
           abort.abort();
           void slot.worker?.stop(reason);
-        },this.openScene,channel,idleUntil,memory.autonomous ?? null);
+        },residence,channel,idleUntil,memory.autonomous ?? null);
       let closeRoom: (() => Promise<void>) | undefined;
       let stopping: Promise<void> | undefined;
       const stop = (reason = "disconnected") => stopping ??= (async () => {
@@ -313,8 +327,8 @@ export class ActorHost {
         } finally { delete slot.worker; }
       })();
       if (!active()) return await stop();
-      if (initial.resident) {
-        try { closeRoom = await openResidentRoom(home, port); }
+      if (initial.resident && port.openResidentRoom) {
+        try { closeRoom = await port.openResidentRoom(); }
         catch (err) { return await stop(err instanceof Error && err.message === "invalid_binding" ? "invalid_binding" : "disconnected"); }
         if (!active()) return await stop();
       }

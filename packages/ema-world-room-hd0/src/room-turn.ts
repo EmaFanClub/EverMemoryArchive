@@ -1,10 +1,11 @@
-import { describeWorldFacts, type WorldObjectRef } from "@prism-shadow/EverMemoryArchive";
+import { describeWorldFacts, type WorldObjectRef } from "@prism-shadow/EverMemoryArchive/world-sdk";
 import {
   readHD0View as roomView, bindHD0Motion, readHD0Motion, hd0SceneFacts,
-  hd0Labels, hd0Fixture, hd0SkillObject, isHD0Destination,
+  hd0Labels, hd0Fixture, hd0SkillObject, isHD0Destination, hd0CanOfferSight,
   type HD0View as RoomView, type HD0Motion as RoomMotion,
-} from "../../../ema-world-room-hd0/src/hd0-actions.js";
-import type { World } from "./actor-actions.js";
+} from "./hd0-actions.js";
+import { privateLens } from "./private-lens.js";
+import type { Residence, WorldObservation } from "../resident/managed.mjs";
 export { roomView, type RoomView, type RoomMotion };
 
 // Name the actor's movement, not the visitor's controls.
@@ -85,7 +86,7 @@ function describe(view: RoomView, busy: boolean, prior: RoomMotion | undefined, 
 // Describing the scene is optional. A direct verb uses the same live room gate
 // as the renderer; a separate change of attention never queues a second motor.
 export function roomWorld(view: RoomView, get: () => RoomMotion | undefined,
-                          set: (m: RoomMotion, motor: boolean) => void): World {
+                          set: (m: RoomMotion, motor: boolean) => void): NonNullable<WorldObservation["room"]> {
   return (action, args, check) => {
     check();
     const prior = get();
@@ -117,3 +118,20 @@ export function roomWorld(view: RoomView, get: () => RoomMotion | undefined,
     return { stage: "queued" };
   };
 }
+
+// Handing a movement to the live page is not permission to replay it.
+// A later change of focus still belongs to the final receipt.
+export const chat: NonNullable<Residence["chat"]> = (scene, handoff) => {
+  const view = roomView(scene);
+  if (!view) return;
+  let motion: RoomMotion | undefined, handed: RoomMotion | undefined;
+  return {
+    hint: roomHint(view),
+    world: roomWorld(view, () => motion, (next, motor) => {
+      motion = next;
+      if (motor && handoff) handoff(handed = next);
+    }),
+    lens: hd0CanOfferSight(view) ? privateLens : undefined,
+    finish: () => !handed ? motion : motion?.focus && motion.focus !== handed.focus ? { focus: motion.focus } : undefined,
+  };
+};

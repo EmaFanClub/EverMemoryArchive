@@ -1,5 +1,5 @@
 {
- "hash": "b59b27a3d72545d61e8473d371f75e26de6122e03251ffd3553ae277c4fa073e",
+ "hash": "73d3ddb70ff8f56b8975e756936af549069239914e5dda788b31a4d857e7d35f",
  "ifaces": {
   "@penguinharness/use-ema#EmaPersonaRegistry": {
    "name": "EmaPersonaRegistry",
@@ -112,6 +112,9 @@
          "moduleUrl": {
           "data": "string"
          },
+         "residence": {
+          "opaque": "@prism-shadow/EverMemoryArchive#EmaResidence"
+         },
          "dispose": {
           "fn": {
            "params": [],
@@ -122,6 +125,7 @@
          }
         },
         "optional": [
+         "residence",
          "dispose"
         ]
        }
@@ -366,16 +370,6 @@
     "worldPluginRegistry": "@penguinharness/use-ema#EmaWorldPluginRegistry"
    },
    "contributes": {
-    "PluginLibraryModule.deps": [
-     {
-      "id": "use-ema.deps",
-      "deps": [
-       {
-        "package": "@penguinharness/ema-world-room-hd0"
-       }
-      ]
-     }
-    ],
     "PluginLibraryModule.cards": [
      {
       "id": "use-ema.card",
@@ -445,10 +439,5 @@
    "UseEmaPlugin"
   ],
   "replaces": []
- },
- "deps": [
-  {
-   "package": "@penguinharness/ema-world-room-hd0"
-  }
- ]
+ }
 }

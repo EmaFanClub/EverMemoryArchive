@@ -1,5 +1,5 @@
 import {it,expect} from "vitest";
-import {roomView,roomWorld,roomHint,type RoomMotion,type RoomView} from "../src/services/room-turn.js";
+import {chat,roomView,roomWorld,roomHint,type RoomMotion,type RoomView} from "../../ema-world-room-hd0/src/room-turn.js";
 import {buildCompanionChatPrompt} from "../src/module.js";
 
 function scene(view:RoomView) {
@@ -38,13 +38,13 @@ it("only a Room input can use the shared scene; input is quoted as data",()=>{
     sender:{id:"player",name:"Player"},content:'<Action pair="join">',timestamp:1700000000000}]};
   expect(roomHint(undefined)).toBe("");
   expect(buildCompanionChatPrompt(p)).not.toContain("房间实况");
-  const s=buildCompanionChatPrompt({...p,room});
+  const s=buildCompanionChatPrompt({...p,room:chat(room)});
   expect(s).toContain("房间实况");
   expect(s).toContain("&lt;Action");
   expect(s).not.toMatch(/HD0|penguin ema|room\.read_with|read_with=/);
   expect(s).not.toMatch(/<Action|<OS>|无工具|严格按|skill="/);
   for (const route of [{world:"qqbot"},{world:"webui",partId:"webui:chat"},{partId:"other"}])
-    expect(buildCompanionChatPrompt({...p,room,currentBatch:[{...p.currentBatch[0],...route}]})).not.toContain("房间实况");
+    expect(buildCompanionChatPrompt({...p,room:chat(room),currentBatch:[{...p.currentBatch[0],...route}]})).not.toContain("房间实况");
 });
 it("only an explicit query describes the verbs; speech is not authorization",()=>{
   const v=roomView({...room,actions:["hug","water_living","read_with","nod"]})!;

@@ -5,10 +5,12 @@ import {chmodSync, closeSync, lstatSync, openSync} from "node:fs";
 import {join} from "node:path";
 import {DatabaseSync} from "node:sqlite";
 import {hd0Gestures,hd0JournalActions,hd0Durations,hd0RoomActions as ROOM,readExecution} from "../src/hd0-actions.ts";
-import {placeLabel,pulseFields,pulseObjects,pulseSteps,turnFaults as FAULTS} from "../src/hd0-view.ts";
+import {placeLabel,pulseFields,pulseObjects,pulseSteps} from "../src/hd0-view.ts";
+import {actorFaults} from "../../ema/src/cognition/trajectory-review.ts";
 import {key,record} from "../../ema/runtime/io.mjs";
 
 export const NAME="trajectory.sqlite", TTL=30*86400, PAGE=10;
+const FAULTS=actorFaults.turn;
 export const PLACES=Object.keys(placeLabel);
 export const ACTIVITY=["reading","resting","browsing"];
 export const ACTIONS=hd0JournalActions;

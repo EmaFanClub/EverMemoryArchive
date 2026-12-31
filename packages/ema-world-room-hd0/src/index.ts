@@ -1,8 +1,13 @@
 import { Bind, Module, type Plugin } from "@prismshadow/penguin-core/plugin";
+import { residence as resident, type Residence } from "../resident/managed.mjs";
 import { HD0World } from "../runtime/world.mjs";
+import { chat } from "./room-turn.js";
 
 export const PACKAGE_NAME = "@penguinharness/ema-world-room-hd0";
 export const WORLD_ID = "hd0";
+
+// Only the host starts a resident. Binding this plugin does not open an archive.
+export const residence: Readonly<Residence> = Object.freeze({ ...resident, chat });
 
 @Module({
   contributes: {
@@ -28,7 +33,11 @@ export const WORLD_ID = "hd0";
   },
 })
 export class EmaRoomHd0Plugin {
-  @Bind("ema-world-room-hd0.world") world = () => ({ moduleUrl: import.meta.url });
+  @Bind("ema-world-room-hd0.world")
+  world = (): { moduleUrl: string; residence: typeof residence } => ({
+    moduleUrl: import.meta.url,
+    residence,
+  });
 }
 
 // The World child supplies the private IPC port. A viewer is never its owner.

@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ensureEmaGlobalConfig, type EmaInput } from "@prism-shadow/EverMemoryArchive";
 import { WorldProcess } from "../src/world-client.js";
-import { RoomProcess } from "../src/children.js";
+import { pairedRoom, RoomProcess } from "../src/children.js";
 import type { CompanionRuntime } from "../src/services/companion-runtime.js";
 
 const entry = (id: string) => ({
@@ -41,7 +41,8 @@ it("hosts two adapters in one child; dispatch, stream cancellation and ACKs go t
   try {
     await world.start({ dataRoot: root.path, configPath, entries: [entry("qqbot"),entry("web")] }, host as unknown as CompanionRuntime);
     expect(world.mounted.has("hd0")).toBe(false);
-    await expect(world.openScene(root.path, undefined, vi.fn(), vi.fn())).rejects.toThrow("hd0_missing");
+    expect(world.residence).toBeUndefined();
+    await expect(world.openScene(root.path, undefined, vi.fn(), vi.fn())).rejects.toThrow("residence_missing");
     const { pid, parent } = await world.router.read<{pid: number; parent: number}>("/world/qqbot/status");
     expect(parent).toBe(process.pid);
     expect(pid).not.toBe(parent);
@@ -83,6 +84,79 @@ it("hosts two adapters in one child; dispatch, stream cancellation and ACKs go t
   } finally { await world.dispose(); root.remove(); }
 });
 
+it("only the selected residence receives checkpoints and can publish to its live scene", async () => {
+  using root = mkdtempDisposableSync(join(tmpdir(), "ema-residence-"));
+  const world = new WorldProcess();
+  const port = { open: vi.fn(), watch: vi.fn() };
+  const resident = vi.fn((id:string) => pairedRoom(id, { port: () => port }));
+  const room = new RoomProcess(world, resident);
+  const bind = vi.spyOn(world, "bindRoom");
+  const { configPath } = ensureEmaGlobalConfig({ dataRoot: root.path });
+  // Both fixtures have a request method. Its presence does not make one a residence.
+  const fixture = (id: string) => ({
+    ...entry(id),
+    moduleUrl: "data:text/javascript," + encodeURIComponent(`
+      export const WORLD_ID = ${JSON.stringify(id)};
+      export function createWorld({ publishScene }) {
+        let opened = 0;
+        return {
+          start({ router }) {
+            return router.serve("/world/" + WORLD_ID, () => ({ selected: !!publishScene, opened }));
+          },
+          async request(ref, command) {
+            if (command.op === "close") return {};
+            if (command.op === "open") {
+              opened++;
+              return { frame: { world: WORLD_ID, saved: command.saved } };
+            }
+            await publishScene(ref, { world: WORLD_ID });
+            return {};
+          },
+        };
+      }
+    `),
+  });
+  const first = vi.fn(), second = vi.fn(), retired = vi.fn();
+  try {
+    await world.start({ dataRoot: root.path, configPath, residence: "loft",
+      entries: [fixture("gallery"), fixture("loft")] }, {} as never);
+    expect(world.residence).toBe("loft");
+    // A prior pairing cannot look up the new resident, even under the same actor id.
+    const plan = roomPlan(root.path);
+    await expect(room.start({ ...plan, args: [plan.args[0], "--host", "@actor"],
+      env: { ...plan.env, EMA_ROOM_LOCAL: "1", EMA_ROOM_ACTOR: "A" } }, 0)).rejects.toThrow("offline");
+    expect(resident).not.toHaveBeenCalled();
+    // A visit-capable residence does not automatically own the old chat receipts.
+    const visit = resident("A");
+    expect(visit?.open).toBeTypeOf("function");
+    expect(visit?.chat).toBeUndefined();
+    // A remote viewer can still open, but gets a prompt negative reply, not a local grant.
+    await room.start(plan, 0);
+    const [[child, installation]] = bind.mock.calls;
+    expect(installation).toBeUndefined();
+    for (const op of ["read", "request"])
+      expect(await probeRoom(child, { op, fields: ["weather"] })).toMatchObject({
+        frame: { connected: false, permissions: {}, data: {} },
+      });
+    await expect(room.start({...plan, residence: "loft"}, 0)).rejects.toThrow("room start");
+    const a = await world.openScene(join(root.path, "A"), { key: "A" }, first, retired);
+    const b = await world.openScene(join(root.path, "B"), undefined, second, retired);
+    expect(a.frame).toEqual({ world: "loft", saved: { key: "A" } });
+    await a.send({ op: "sense", world: "gallery" });
+    expect(first).toHaveBeenCalledWith({ world: "loft" });
+    expect(second).not.toHaveBeenCalled();
+    expect(await world.router.read("/world/gallery")).toEqual({ selected: false, opened: 0 });
+    expect(await world.router.read("/world/loft")).toEqual({ selected: true, opened: 2 });
+    await a.close();
+    await expect(a.send({ op: "sense" })).rejects.toThrow("disconnected");
+    await b.send({ op: "sense" });
+    expect(second).toHaveBeenCalledOnce();
+    expect(first).toHaveBeenCalledOnce();
+  } finally { await Promise.all([room.dispose(), world.dispose()]); }
+  expect(retired).toHaveBeenCalledOnce();
+  expect(world.residence).toBeUndefined();
+});
+
 it("rejects concurrent World boot and drops pending calls on an unexpected exit, without retrying", async () => {
   using root = mkdtempDisposableSync(join(tmpdir(), "ema-failed-"));
   const world = new WorldProcess(), other = new WorldProcess();
@@ -105,7 +179,7 @@ it("rejects concurrent World boot and drops pending calls on an unexpected exit,
 
 function roomPlan(cwd: string) {
   const args = [fileURLToPath(new URL("./fixtures/room.mjs", import.meta.url)), "0"];
-  return {cwd, args, env: {ELECTRON_RUN_AS_NODE: "1"}, reality: "paired"};
+  return {cwd, args, env: {ELECTRON_RUN_AS_NODE: "1"}, residence: homeWorld.worldId, reality: "paired"};
 }
 
 // The child can exchange IPC before replying to a probe.
@@ -121,7 +195,7 @@ async function probeRoom(child: ChildProcess, probe: object): Promise<{frame: un
 it("shares failed Room readiness through child exit, then starts one replacement", async () => {
   using root = mkdtempDisposableSync(join(tmpdir(), "ema-room-retry-"));
   const bindRoom = vi.fn<WorldProcess["bindRoom"]>();
-  const room = new RoomProcess({bindRoom});
+  const room = new RoomProcess({bindRoom, residence: homeWorld.worldId});
   const start = () => room.start(roomPlan(root.path), 0);
   let during!: Promise<void>;
   bindRoom.mockImplementationOnce(child => {
@@ -144,7 +218,8 @@ it("uses the same WorldAccess for a paired Room and the owner's real adapter", a
   const real = { worldId: "real", displayName: "Real", contributionId: "real", installation: "test-real",
     moduleUrl: new URL("../../ema-real-world/dist/index.js", import.meta.url).href };
   try {
-    await world.start({ configPath, dataRoot: root.path, entries: [homeWorld, entry("qqbot"), real] }, {} as never);
+    await world.start({ configPath, dataRoot: root.path, residence: homeWorld.worldId,
+      entries: [homeWorld, entry("qqbot"), real] }, {} as never);
     expect([...world.mounted.keys()]).toEqual(["channel", "hd0", "qqbot", "real"]);
     const owner = await world.ownerRequest({ world: "real" }, new Request("http://localhost/configure", {
       method: "POST", headers: {"x-ema-reality": "owner", "content-type": "application/json"},
@@ -152,6 +227,11 @@ it("uses the same WorldAccess for a paired Room and the owner's real adapter", a
     }));
     expect(owner.status).toBe(200);
     const {pid, parent} = await world.router.read<{pid: number; parent: number}>("/world/qqbot/status");
+    const port = { open: vi.fn(), watch: vi.fn() };
+    const visit = pairedRoom("A", {port: () => port}, {
+      request: async () => Response.json({version:1, turnId:"old", recovered:true}),
+    });
+    expect(await visit?.chat?.("", undefined, "old", true)).toMatchObject({turnId:"old", recovered:true});
     await room.start(roomPlan(root.path), 0);
     expect(bind).toHaveBeenCalledTimes(1);
     const [[child]] = bind.mock.calls;
@@ -185,7 +265,7 @@ it("keeps independent clocks and returns one HD0 completion without a Room or ac
   const frames: object[] = [], offline = vi.fn();
   const home = join(root.path, "A");
   try {
-    await world.start({ configPath, dataRoot:root.path, entries: [homeWorld] }, {} as never);
+    await world.start({ configPath, dataRoot:root.path, residence: homeWorld.worldId, entries: [homeWorld] }, {} as never);
     const a = await world.openScene(home, undefined, f => frames.push(f), offline);
     await expect(world.openScene(home,undefined,()=>{},offline)).rejects.toThrow("busy");
     const b = await world.openScene(join(root.path, "B"), undefined, f => frames.push(f), offline);

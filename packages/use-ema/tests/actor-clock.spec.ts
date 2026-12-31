@@ -7,8 +7,8 @@ import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { actorDigest, actorFrame, type ActorBinding, ContextPerception, readArchiveCheckpoint, sharedRoute } from "@prism-shadow/EverMemoryArchive";
 import { HD0World } from "../../ema-world-room-hd0/runtime/world.mjs";
-import { openScene } from "./hd0.js";
-import { readEpisodes, startActor, type ActorPort } from "../../ema-world-room-hd0/resident/managed.mjs";
+import { hd0, openScene, readEpisodes } from "./hd0.js";
+import { startActor, type ActorPort } from "../../ema/runtime/actor/managed.mjs";
 
 const now = 1800000000;
 let home: string, binding: ActorBinding;
@@ -29,7 +29,7 @@ const decision = vi.fn(async (v:any) => {
 });
 async function boot(decide: (view:any)=>Promise<object> = decision, seconds=600) {
   const actor = await startActor(home, binding, decide, () => true, update => {status=update;},
-    reason => { throw Error(reason); }, openScene,null,now=>now+seconds);
+    reason => { throw Error(reason); }, hd0,null,now=>now+seconds);
   port=actor;
   stop=actor.close;
   return actor;

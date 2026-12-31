@@ -1,6 +1,6 @@
 # @penguinharness/use-ema
 
-UseEma runs inside Penguin. It owns one attached World process (one Hub, all installed adapters) and one on-demand attached Room process. Perception, attention, a single Actor Session per companion, and memory stay in UseEma. See [startup and shutdown](../../docs/reference/boot.md).
+UseEma runs inside Penguin. Each companion has one [ActorLoop](../ema/runtime/actor/service.mjs), one foreground session and its own memory. The loop can observe time, hear from connected Worlds and use authorized actions without a home or Room. The World child hosts the active adapters; a paired visit starts Room on demand. See [startup and shutdown](../../docs/reference/boot.md).
 
 > Penguin Hybrid Plugin & Multi-Companion Studio for **EverMemoryArchive (EMA)**.
 > Open **EMA Studio** from the default Agent in Penguin’s default project.
@@ -16,10 +16,9 @@ Already using Studio? Check the [upgrade path](../../docs/reference/migration.md
    **插件市场 → 导入插件 → 链接** in Penguin Desktop, paste the package link and
    click **安装**. The host needs network access and npm.
    If you have just installed Node.js for npm, restart Penguin first.
-   This source version declares [the HD0 World plugin](../ema-world-room-hd0/README.md)
-   as a code-only dependency. Supported Penguin hosts resolve it during marketplace
-   installation. On older hosts or when sideloading, check that the matching plugin
-   is installed and enabled on the UseEma host. Reuse your existing HD0 assets.
+   A home is optional. To use [HD0](../ema-world-room-hd0/README.md), enable it as
+   the only residence on the companion's host. At startup, UseEma connects exactly
+   one eligible residence. With none or several, companions run without a physical scene.
 
    On the plugin’s detail page, choose **安装到 Agent** for the default Agent in the default
    project. For an existing installation, apply **更新** there. Restart if prompted.

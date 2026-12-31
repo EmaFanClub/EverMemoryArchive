@@ -4,6 +4,7 @@ import { DatabaseSync } from "node:sqlite";
 import { existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
+import { mountedHD0 } from "./hd0.js";
 import { createUseEmaRoutes } from "../src/routes.js";
 import type { WorkbenchHost } from "../src/shared.js";
 import { actorDigest, publicSpeech, splitActorText } from "@prism-shadow/EverMemoryArchive";
@@ -21,13 +22,13 @@ vi.mock("../studio/budget.js",()=>({refreshCurrentSpending:vi.fn()}));
 
 const roots:string[]=[];
 afterEach(()=>{for(const dir of roots.splice(0))rmSync(dir,{recursive:true,force:true});});
-function fixture(host?:WorkbenchHost){
+function fixture(host?:WorkbenchHost,actors?:ReturnType<typeof mountedHD0>){
   const root=mkdtempSync(join(tmpdir(),"ema-archive-"));
   roots.push(root);
   const id="sample", personasDir=join(root,"personas"), dir=join(personasDir,id);
   mkdirSync(dir,{recursive:true});
   writeFileSync(join(dir,"persona.toml"),'[persona]\nid="sample"\n');
-  const app=createUseEmaRoutes({host,appDataDir:root,configPath:join(root,"config.toml"),personasDir});
+  const app=createUseEmaRoutes({host,actors,appDataDir:root,configPath:join(root,"config.toml"),personasDir});
   const url="/api/plugins/@penguinharness/use-ema/persona/chat";
   const get=(tag?:string)=>app.request(url+"?id="+id,{headers:tag?{"If-None-Match":tag}:{}});
   const post=(patch:object,suffix="")=>app.request(url+suffix,{method:"POST",headers:{"content-type":"application/json"},
@@ -109,11 +110,12 @@ describe("archive safety",()=>{
   });
   it("accepts each private send once, not each HTTP request or distinct text",async()=>{
     let calls=0;
+    const actors=mountedHD0();
     const f=fixture({
       async createSession(){return {sessionId:"local"};},
       async run(sessionId){calls++;return {sessionId,queued:true};},
       async sessionResult(){return {status:"completed",text:"",error:null};},
-    });
+    }, actors);
     const message="调暗些",projectId="default_project",turnId=randomUUID();
     const request={message,projectId,turnId,op:"send",world:"webui",channel:"webui:chat"};
     const web={message,projectId,turnId,world:"hd0",channel:"hd0:room",fromRoom:true};
@@ -127,7 +129,13 @@ describe("archive safety",()=>{
     expect(await (await f.post(web)).json()).toMatchObject({success:true,recovered:true,reply:first.reply,chat:first.chat});
     expect((await f.post({...web,message:"改词"})).status).toBe(409);
     expect(await (await f.post(request,"/receipt")).json()).toMatchObject({state:"done",recovered:false,say:""});
+    actors.actions.mounted=()=>false;
     expect(await (await f.post(request,"/receipt")).json()).toEqual({state:"done",recovered:true,say:"",turnId,version:1});
+    const fresh=()=>f.post({...request,turnId:randomUUID()},"/receipt").then(r=>r.json());
+    expect(await fresh()).toMatchObject({state:"failed"});
+    actors.residence={...actors.residence,id:"garden"};
+    actors.actions.mounted=()=>true;
+    expect(await fresh()).toMatchObject({state:"failed"});
     const rows=f.read().messages;
     expect(rows.map(m=>[m.world,m.channel])).toEqual([
       ["webui","webui:chat"],["webui","webui:chat"],["hd0","hd0:room"],["hd0","hd0:room"],

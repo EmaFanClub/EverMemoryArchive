@@ -16,7 +16,7 @@ import { createPersona } from "../src/services/persona-store.js";
 import { getTrajectory } from "../src/services/trajectory.js";
 import { registerHubStickerAndSurfRoutes } from "../src/routes/hub-sticker-surf-routes.js";
 import { actorTools } from "./actor-tools.js";
-import { openScene } from "./hd0.js";
+import { openScene, withHD0 } from "./hd0.js";
 
 it("a quiet managed clock reaches the public shelf without an inbound message", async () => {
   const home = realpathSync(mkdtempSync(join(tmpdir(), "ema-world-reading-")));
@@ -76,8 +76,8 @@ it("a quiet managed clock reaches the public shelf without an inbound message", 
     world = registerHubStickerAndSurfRoutes(
       {router: new SimpleEmaRouter()}, {loadLatestConfig: config}, new DiscoveryShelf(browse),
     );
-    host = new ActorHost(home, config(), openScene, undefined, undefined,
-      async (actor, instance) => world.releaseActor(actor, instance));
+    host = withHD0(new ActorHost(home, config(), openScene, undefined, undefined,
+      async (actor, instance) => world.releaseActor(actor, instance)));
     host.actions.mcpUrl = () => "http://localhost:17001/api/ema/mcp";
     host.actions.requestWorld = async (path, init, owner) => {
       if (owner !== "actor") throw Error("Not an actor request");

@@ -73,7 +73,7 @@ async function room(t,actor,auth) {
     launcher:{runtime:"penguin-v1",path:entry,hash:hash(fixture),host:"sample-host"}};
   const save=()=>writeFileSync(endpoint+".workbench", JSON.stringify(pair));
   const starts=()=>existsSync(endpoint+".starts")?readFileSync(endpoint+".starts","utf8").length:0;
-  const plugin=new EmaRoomPlugin(), owner=new RoomProcess({bindRoom:(_child,reality,bound)=>{
+  const plugin=new EmaRoomPlugin(), owner=new RoomProcess({residence:"hd0",bindRoom:(_child,reality,bound)=>{
     assert.equal(reality,undefined);
     assert.ok(actor && actor===bound);
   }},id=>id===descriptor.actor?actor:undefined);
@@ -217,6 +217,7 @@ test("only an explicit local pair selects the bound actor, with no SSH fallback"
   const home=await room(t);
   const {launcher,actor}=home.pair;
   const plan=await launchPlan({...launcher,host:"@actor"},home.endpoint,actor);
+  assert.equal(plan.residence,"hd0");
   assert.deepEqual(plan.args.slice(1,3),["--host","@actor"]);
   assert.equal(plan.env.EMA_ROOM_LOCAL,"1");
   assert.equal(plan.env.EMA_ROOM_ACTOR,actor);
@@ -235,6 +236,7 @@ test("an answering stranger, a stale grant or tampered host never triggers a lau
   writeFileSync(wrong,fixture);
   for(const launcher of [undefined,{...valid,runtime:"other"},{...valid,host:"--bad"},{...valid,args:["--open"]},
                          {...valid,path:wrong},{...valid,hash:"0".repeat(64)},{...valid,features:["invented"]},
+                         {...valid,residence:"loft"},
                          {...valid,features:["world-attention"]},{...valid,features:["share-life"]},
                          {...valid,features:["notice-visit","world-actions","world-attention","share-sky"]}]){
     h.pair.launcher=launcher;

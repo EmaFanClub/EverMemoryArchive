@@ -1,9 +1,7 @@
+import { visionModel } from "./services/vision-model.js";
 import { openTextWorld } from "./services/text-world.js";
 import { textWorldHint, type WorldState } from "@prism-shadow/EverMemoryArchive";
-import {privateLens} from "./services/private-lens.js";
 import { dialogueSightHint, sightTool, type SightReceipt } from "@prism-shadow/EverMemoryArchive";
-import { hd0CanOfferSight } from "../../ema-world-room-hd0/src/hd0-actions.js";
-import { roomWorld, roomHint, roomView, type RoomView, type RoomMotion } from "./services/room-turn.js";
 import { runForeground } from "./services/actor-runner.js";
 import { receivedMessage } from "./services/world-dispatch.js";
 import { addressCue } from "./services/inbox-receipts.js";
@@ -18,6 +16,9 @@ import { ChatArchiveError, chatStore, enqueueCompanionTurn, type PersonaChatMess
 import { assembleActorTurn, resolveActorContext, type ActorOptions } from "./services/actor-context.js";
 export { assembleActorTurn } from "./services/actor-context.js";
 
+// The original Room's receipt namespace is not shared with other residences.
+export const roomOrigin = { world:"hd0", partId:"hd0:room" } as const;
+
 /** Standalone callers can supply history. Live Studio gets it from runForeground. */
 export function buildCompanionChatPrompt(options: {
   charName: string;
@@ -25,7 +26,7 @@ export function buildCompanionChatPrompt(options: {
   history?: ReadonlyArray<PersonaChatMessage>;
   currentBatch: ReadonlyArray<EmaInput>;
   noStageBrackets?: boolean;
-  room?: RoomView;
+  room?: {hint:string};
   privateWorld?: WorldState;
   nowMs?: number;
 }): string {
@@ -59,7 +60,7 @@ export function buildCompanionChatPrompt(options: {
     `### 当前收到的外部世界输入 (RFC-0001 XML)`,
     currentInputXml,
     ``,
-    origin === "hd0" || origin === "studio" ? roomHint(options.room) : "",
+    origin === "hd0" || origin === "studio" ? options.room?.hint : "",
     world && textWorldHint(world),
     omitStageBrackets && "台词不写舞台旁白。",
   ]
@@ -75,13 +76,13 @@ export async function sendPersonaChatMessage(
   options?: ActorOptions & {
     receiptKey?: string;
     viewChannel?: {channel:unknown; turn:string; report:(r:SightReceipt)=>void};
-    room?: RoomView;
+    room?: unknown;
     fromRoom?: boolean;
-    onMotion?: (m: RoomMotion) => void;
+    onMotion?: (m: object) => void;
   },
 ): Promise<{
   reply: PersonaChatMessage;
-  motion?: RoomMotion;
+  motion?: object;
   chat: PersonaChatSession;
   model?: { provider: string; modelId: string };
 }> {
@@ -96,13 +97,12 @@ export async function sendPersonaChatMessage(
   const port=actors?.port(safeId);
   const ref=crypto.randomUUID();
   const key = options?.receiptKey ?? ref;
-  const room = roomView(options?.room);
   // A Room receipt can carry words without sharing a scene. Neither the
   // sender nor the message body can supply a route or grant a tool.
   const fromRoom = options?.fromRoom === true || options?.room != null;
   const input: EmaInput = {
     id: `msg_u_${key}`, timestamp: Date.now(), content: userMessage.trim(),
-    ...(fromRoom ? { world:"hd0", partId:"hd0:room" } : { world:"webui", partId:"webui:chat" }),
+    ...(fromRoom ? roomOrigin : { world:"webui", partId:"webui:chat" }),
     sender: { id:"player", name:"用户" }, metadata: { targetPersona: safeId },
   };
   const route = { world: input.world, channel: input.partId };
@@ -122,6 +122,17 @@ export async function sendPersonaChatMessage(
         throw new ChatArchiveError("changed");
     }
     checkClaim();
+    // The original Room client has a fixed origin. Never reinterpret its
+    // scene, camera grant or text-only turn as another residence's input.
+    const home = fromRoom ? actors?.residence : undefined;
+    if (fromRoom && (home?.id !== input.world || !home.code.chat || !actors?.actions?.mounted?.(home.id)))
+      throw Error("Room unavailable");
+    const handoff = options?.onMotion;
+    const room = home?.code.chat?.(options?.room, handoff && (motion => {
+      checkDirectory();
+      checkClaim();
+      handoff(motion);
+    }));
     const ctx = await resolveActorContext(safeId, personasDir, options, host);
     const { charName, chat, directory, projectId:project } = ctx;
     const nowMs = Date.now();
@@ -145,22 +156,12 @@ export async function sendPersonaChatMessage(
     const channel=options?.viewChannel;
     // Only a standalone pairing can present its own camera grant and meter.
     // A paused, offline or revoked managed actor must not borrow them.
-    const lens=channel&&hd0CanOfferSight(room)&&actors?.status(safeId).state==="unmanaged"
-      ? await privateLens({channel:channel.channel,actorId:safeId,turn:channel.turn,project,directory}) : undefined;
+    const lens=channel&&actors?.status(safeId).state==="unmanaged"
+      ? await room?.lens?.({channel:channel.channel,actorId:safeId,turn:channel.turn,project,directory,vision:id=>visionModel(project,id)}) : undefined;
     const sight=lens && sightTool(lens);
-    let motion: RoomMotion | undefined, handed: RoomMotion | undefined;
-    function selectMotion(m: RoomMotion, motor: boolean) {
-      // Keep the motor selected for the rest of this turn. Hand-off is not
-      // bodily completion, and a lost delivery is not permission to replay it.
-      if (!motor || !options?.onMotion) { motion = m; return; }
-      checkDirectory();
-      checkClaim();
-      motion = handed = m;
-      options.onMotion(m);
-    }
     const worlds = {
       ...shared?.worlds,
-      room: room ? roomWorld(room, () => motion, selectMotion) : textTurn?.room,
+      room: room?.world ?? textTurn?.room,
       sight: sight?.world,
     };
     const observation = incomingPrompt + addressCue(ctx.protagonistName) + (actor || lens ? [
@@ -199,8 +200,7 @@ export async function sendPersonaChatMessage(
     noteTurn(directory, { ...route, kind: "chat",
       started: nowMs, ended: Date.now(), received: 1, posted: speech ? 1 : 0, shown: 0, preview: false, failed: false }, res.toolCalls);
 
-    // A later, independent focus still belongs to the reply.
-    if (handed) motion = motion?.focus && motion.focus !== handed.focus ? { focus: motion.focus } : undefined;
+    const motion = room?.finish();
     return {
       reply: replyMsg,
       ...(motion ? { motion } : {}),

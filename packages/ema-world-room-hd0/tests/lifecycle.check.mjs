@@ -88,7 +88,7 @@ test("a crash after applying a plan preserves the longer deadline; fractional ch
   try { await l.decide(now); } finally { await l.close(); }
   assert(snapshot.pending && snapshot.next===now+3600);
   const writer=acquireArchiveWriter(l.home);
-  try { writer.commit({},{...snapshot,next:snapshot.next+.25}); }
+  try { writer.commit(undefined,{next:snapshot.next+.25,pending:snapshot.pending,errors:snapshot.errors}); }
   finally { writer.close(); }
   b=await fixture({home:l.home,now:now+1});
   assert.equal(b.next,now+3601);

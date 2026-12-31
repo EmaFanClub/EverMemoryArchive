@@ -29,10 +29,11 @@ function fixture() {
 
 it("keeps an unconfirmed hold without failing the completed action; settles that exact hold once", async () => {
   const {home,cfg,ledger} = fixture();
-  const meter = await leisureMeter(home,cfg,id);
+  const meter = await leisureMeter(home,cfg,id,null);
   meter.reserve();
   const held = ledger.listRecentEntries();
-  expect(held).toMatchObject([{promptTokens:0,responseTokens:0,costUsd:0.043008}]);
+  expect(held).toMatchObject([{world:null,promptTokens:0,responseTokens:0,costUsd:0.043008}]);
+  ledger.settleLeisure(held[0].id,0.000001,1,1,"hd0");
   meter.settle();
   meter.settle(emptyMetrics());
   meter.settle({...usage,cachedTokens:-1});
@@ -46,9 +47,10 @@ it("keeps an unconfirmed hold without failing the completed action; settles that
 
 it("does not reopen a closed owner or fail the task when settlement is late", async () => {
   const {home,cfg,ledger} = fixture();
-  const meter = await leisureMeter(home,cfg,id);
+  const meter = await leisureMeter(home,cfg,id,"garden");
   meter.reserve();
   const held = ledger.listRecentEntries();
+  expect(held[0].world).toBe("garden");
   closeAllBudgetLedgers();
   meter.settle(usage);
   expect(getOrCreateBudgetLedgerForPersona(id,cfg.personasDir)!.listRecentEntries()).toEqual(held);

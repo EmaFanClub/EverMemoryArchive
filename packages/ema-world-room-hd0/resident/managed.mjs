@@ -4,11 +4,11 @@ import { join } from "node:path";
 import { receiptWindow } from "../../ema/src/cognition/continuous-memory.ts";
 import { withSnapshot } from "../../ema/src/cognition/history-window.ts";
 import { ActorRuntime } from "./service.mjs";
-import { body, gesture } from "./continuity.mjs";
+import { body, gesture, readEpisodes } from "./continuity.mjs";
 import { handle, privateOp } from "./gate.mjs";
-import { digest, reject } from "../../ema/runtime/io.mjs";
-export { readEpisodes } from "./continuity.mjs";
-export { autonomous } from "./memory.mjs";
+import { reject } from "../../ema/runtime/io.mjs";
+import { remoteActivityHint } from "../src/hd0-view.ts";
+import { openResidentRoom } from "./resident-room.ts";
 
 // One import, never a recovery source for a live archive. Old Life committed
 // resume.receipts first; only earlier owners and migrated clocks need the file.
@@ -52,31 +52,11 @@ function restore(l,s,now) {
   l.retrospect={memories,events:[],seq:memories.length};
 }
 
-export async function startActor(home,binding,observe,active,report,fail,openScene,channel=null,idleUntil,memory) {
-  const {persona,project,space,source}=binding;
-  if (digest(home)!==source || !active()) throw Error("invalid_binding");
-  let l;
-  try {
-    l=await ActorRuntime.open(home,Date.now()/1000,{
-      binding,active,report,observe,idleUntil,restore,openScene,memory,offline:()=>fail("disconnected"),
-      scope:digest(JSON.stringify(["personas/"+persona,project,space])),
-    });
-    if (!active()) throw Error("invalid_binding");
-    l.channel=channel;
-    l.persist();
-    l.emit(l.clock());
-  } catch(e) {
-    await l?.close();
-    if (e?.message==="Child IPC disconnected" || e?.message==="HD0 disconnected") throw Error("disconnected");
-    throw Error(["busy","invalid_binding","disconnected"].includes(e?.message)?e.message:"storage");
-  }
-  l.start(fail);
+function port(l) {
+  const {binding}=l, {persona,source,space}=binding;
   const privateGrant=()=>[binding.privateDir,{v:1,actor:persona,source,space}];
-  return {
-    directory:binding.directory,key:binding.key,source,
-    close:()=>l.close(),
-    input(ref,stage) { if (l.live()) l.input(ref,stage); },
-    notice(world,valid) { return l.hear(world,()=>l.live() && valid()); },
+  const room={
+    remoteActivityHint,
     body() {
       try { if (l.live()) return body(l,l.clock()); }
       catch { /* A missing live view does not invalidate the journal. */ }
@@ -97,4 +77,8 @@ export async function startActor(home,binding,observe,active,report,fail,openSce
       return l.watch(frame=>listener(l.live() ? frame : null),monitor);
     },
   };
+  if (binding.resident) room.openResidentRoom=()=>openResidentRoom(l.home,room);
+  return room;
 }
+
+export const residence=Object.freeze({ Runtime:ActorRuntime, restore, port, readEpisodes });

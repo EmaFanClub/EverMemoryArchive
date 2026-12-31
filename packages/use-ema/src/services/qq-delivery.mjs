@@ -1,8 +1,7 @@
 // Neither actor nor browser supplies an address, handle, project or HTTP target.
 // Only an operator-pinned route of the existing active plugin is eligible.
-import {createHash,randomBytes} from "node:crypto";
+import {createHash} from "node:crypto";
 import {postReceipt} from "../../../ema/src/cognition/world-posts.ts";
-import {accessReady} from "../../../ema/src/world-media.ts";
 
 // Same wire boundary at selection, reservation and post. This is not a
 // vocabulary of acceptable conversation. Private source checks are separate.
@@ -32,7 +31,7 @@ function configured(actor,config){
     String(map[ch]??map[ch.slice("qqbot:group:".length)])!==String(groups[0]))return;
  return {world:t.world,channel:ch,pin:routePin(actor,qq.app_id,ch,groups[0])};
 }
-// Read authority is for the *same* installed conversation as the device.
+// Read authority is for the *same* installed conversation as the grant.
 // A contact preference cannot select a destination or grant delivery.
 export function audienceFor(actor,config,grant){
  const target=configured(actor,config);
@@ -78,13 +77,13 @@ export function privateChannel(actor,readGrant,config,request,prepareDelivery){
    if(!target || !live(l.clock()))return "cancelled";
    let finish;
    try{finish=await prepareDelivery?.({world:target.world,channel:target.channel});}catch{return "cancelled";}
-   // Ask HD0 last: neither a gateway wait nor a chat snapshot may spend
-   // yesterday's device proof. No await between this check and handoff.
-   const {proof}=await medium("proof",l.clock());
+   // A mounted medium must still authorize this handoff after the gateway
+   // and archive waits. No await between the final check and submission.
+   const verify=medium && await medium.proof();
    const at=l.clock(), now=Math.floor(at);
-   if(!live(at,audience)||!accessReady(proof,"message",started,now))return "cancelled";
+   if(!live(at,audience)||medium&&!verify(now))return "cancelled";
    const previous=l.lineAttempt;
-   l.outbound.phase="submitting";
+   medium?.submitting();
    l.lineAttempt=now;
    l.persist();
    const {status,id}=await postOnce(target,grant,text,started,now,body=>request("/world/qqbot/actions/message.post",{
@@ -101,71 +100,51 @@ export function privateChannel(actor,readGrant,config,request,prepareDelivery){
    start:(...args)=>start(send,...args),open:async()=>!!await inspect()};
 }
 
-// The grant authorizes a channel, never a send. Local time, absence and the
-// rolling limit affect only QQ, not whether the actor gets to think or act.
+// No presence provider is different from an unknown or busy visitor.
+// Local time and the rolling limit apply to the channel in either case.
 export function canContact(now,company,lastAttempt,anytime) {
   if (!Number.isSafeInteger(now) || now<1 || company==="occupied") return false;
   return contactHour((Math.floor(now/3600)+8)%24,anytime)
-    && (anytime || company==="away") && (lastAttempt===0 ||
+    && (company===undefined || anytime===true || company==="away") && (lastAttempt===0 ||
       Number.isSafeInteger(lastAttempt) && lastAttempt>0 && now-lastAttempt>=86400);
 }
 
-// Offers use the observation. Recheck the same source before each device handoff.
 function available(l,at) {
   const now=Math.floor(at), ch=l.channel;
-  const occupied=l.room.capture()?.busy || l.dwelling.current?.id==="sleep";
-  const company=occupied ? "occupied" : l.awaySince ? "away" : "unknown";
-  return !l.closed && ch &&
-    canContact(now,company,l.lineAttempt,ch.anytime) &&
-    (ch.anytime || l.awaySince>0 && now-l.awaySince>=300 && now-l.awaySince<86400);
-}
-
-function devices(l,now) {
-  // audience checks both the current grant and its route.
-  return !l.delivery && available(l,now) && l.channel.audience() ? l.view.media : [];
+  if (l.closed || !ch) return false;
+  const company=l.contactMedia ? l.contactMedia.presence(now)??"unknown" : undefined;
+  return canContact(now,company,l.lineAttempt,ch.anytime);
 }
 
 export function contactOptions(l,now) {
-  return devices(l,now).map(via=>({via,label:via==="phone"?"用手机在 QQ 群里说话":"到书桌前用电脑在 QQ 群里说话"}));
+  if (l.delivery || !available(l,now) || !l.channel.audience()) return [];
+  const label="在 QQ 群里说话";
+  return l.contactMedia ? l.contactMedia.offers(label) : [{via:"qqbot",label}];
 }
 
-// The sole alarm is owned by the actor. The token and text never enter
-// resume.json, a World frame, a history entry or a retry queue.
+// The sole alarm belongs to the actor. Neither a draft nor a pending send
+// enters the checkpoint or a retry queue.
 async function start(send,l,via,text,revision,at) {
-  const key=l.journal.key, started=Math.floor(at), channel=l.channel;
-  if (!key || !outsideText(text) || !devices(l,at).includes(via)) return;
-  const token=randomBytes(32).toString('hex');
-  const medium=(phase,now)=>l.command({op:"medium",revision,req:{via,token,phase}},now);
-  const opening=await medium("opening",at);
-  if (!opening?.ok) return;
-  const trace={via,started};
-  l.journal.safe(l.journal.openDevice,trace);
-  l.outbound={key,phase:"opening"};
-  const ticket={interrupted:l.turn?.interrupted,at:Math.max(started+1,at+opening.delay/1000),async advance() {
+  const started=Math.floor(at), channel=l.channel, provider=l.contactMedia;
+  if (!outsideText(text) || !contactOptions(l,at).some(t=>t.via===via)) return;
+  const medium=provider && await provider.open(via,revision,at);
+  if (provider && !medium) return;
+  const ticket={interrupted:l.turn?.interrupted,at:medium?.at??started+1,async advance() {
     const now=l.clock();
     if (now<ticket.at) return;
-    const live=(time,verify=channel.ready)=>!ticket.interrupted && l.channel===channel &&
+    const live=(time,verify=channel.ready)=>!ticket.interrupted && l.channel===channel && l.contactMedia===provider &&
       available(l,time) && verify() && Math.floor(time)>started && Math.floor(time)-started<30;
     let result="cancelled";
-    if (trace.opened) {
-      if (live(now)) result=await send(l,text,started,medium,live);
-    } else {
-      const opening=!!trace.taken;
-      const ready=!opening || live(now) && await channel.open().catch(()=>false);
-      const at=l.clock();
-      if (ready && live(at) && (await medium(opening?"opened":"active",at))?.ok) {
-        trace[opening?"opened":"taken"]=Math.floor(at);
-        ticket.at=Math.floor(at)+1;
-        l.journal.safe(l.journal.access,key,trace);
-        return;
-      }
-    }
+    if (medium?.pending) {
+      const next=await medium.advance(live,channel.open);
+      if (next) { ticket.at=next; return; }
+    } else if (live(now)) result=await send(l,text,started,medium,live);
     const done=l.clock();
     l.delivery=null;
-    l.outbound=null;
-    l.journal.safe(l.journal.delivery,key,result,Math.floor(done));
+    if (medium) medium.finish(result,done);
+    else l.record({source:"qqbot",action:"post",status:result,at:Math.floor(done)});
     l.persist();
-    await medium(result==="sent"?"posted":"cancelled",done);
+    await medium?.release(result,done);
   }};
   l.delivery=ticket;
   return true;

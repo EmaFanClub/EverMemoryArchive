@@ -7,6 +7,7 @@ import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { ACTOR_STORE_FILE, ActorStore, ActorStoreError, type ActorStoreChat, type ActorStoreMessage } from "../src/actor-store.js";
+import { acquireArchiveWriter, readArchiveCheckpoint } from "../src/archive-writer.js";
 
 const roots:string[]=[];
 afterEach(()=>{
@@ -33,6 +34,33 @@ function sql(file:string,command:string){
   const db=new DatabaseSync(file);
   try{db.exec(command);}finally{db.close();}
 }
+
+it("keeps one actor clock and the original notebook across a change of residence",()=>{
+  const {dir}=fixture(), file=join(dir,"writer.sqlite");
+  const home={habitat:{at:"desk"},bookmarks:{novel:{at:32}}};
+  const visit=(name:string|null,run:(writer:ReturnType<typeof acquireArchiveWriter>)=>void)=>{
+    const writer=acquireArchiveWriter(dir,undefined,name);
+    try { run(writer); } finally { writer.close(); }
+  };
+  visit("hd0",w=>w.commit(home,{next:1,memo:"old note"}));
+  sql(file,"CREATE TRIGGER no_world BEFORE UPDATE OF world ON checkpoint BEGIN SELECT RAISE(ABORT,'world touched'); END;");
+  visit(null,w=>{
+    expect(w.read()).toEqual({next:1,pending:false,errors:0});
+    w.commit(undefined,{next:2,pending:true,memory:"rain"});
+  });
+  sql(file,"DROP TRIGGER no_world");
+  visit("garden",w=>{
+    expect(w.world).toBeUndefined();
+    expect(w.read()).toEqual({next:2,pending:true,errors:0,memory:"rain"});
+    w.commit({pot:{water:4}},{next:3,memory:"sun"},{memo:"garden note"});
+  });
+  visit("hd0",w=>{
+    expect(w.world).toEqual(home);
+    expect(w.read()).toMatchObject({next:3,memory:"sun",memo:"old note"});
+    w.commit({...home,habitat:{at:"shelf"}},{next:4},{});
+  });
+  expect(readArchiveCheckpoint(dir,undefined,"garden")).toMatchObject({next:4,pot:{water:4},memo:"garden note"});
+});
 
 it("leaves probes read-only, then imports both receipt generations and preserves absolute positions",()=>{
   const {dir,store,json,old}=fixture();

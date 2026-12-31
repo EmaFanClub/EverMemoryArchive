@@ -5,13 +5,14 @@ import ts from "typescript";
 import { endpoints } from "./endpoints.mjs";
 
 const core = "packages/ema/src/",
+  actor = "packages/ema/runtime/actor/",
   resident = "packages/ema-world-room-hd0/resident/",
   host = "packages/use-ema/src/";
 const packages = {
   "use-ema": [
     "接入",
     "在 Penguin 中运行 EMA 工坊和角色，管理世界服务（World）与房间界面（Room）两个子进程。",
-    "宿主收集世界声明和角色卡，把来信交给对应角色。World 子进程加载已启用的世界插件。Room 在访客打开配对房间时才启动。",
+    "角色不依赖房间。宿主收集世界声明和角色卡，把来信交给对应角色。只有一个合格的[住处](world.md#hd0-与-room)时才接入；Room 在访客打开配对房间时才启动。",
     "boot",
   ],
   "ema-world-room": [
@@ -23,7 +24,7 @@ const packages = {
   "ema-world-room-hd0": [
     "世界",
     "运行 HD0 住处，推进阅读和动作，向配对的 Room 提供现场。",
-    "世界插件通过 `UseEmaPlugin.worlds` 登记 `hd0`，由 World 子进程创建 [HD0World](world.md#hd0-与-room)。插件不含场景素材；[Room](#packages/ema-world-room) 通过 `./acquire` 在本机读取用户从作者处取得的原件。",
+    "可选的[住处插件](world.md#hd0-与-room)。宿主接入 `hd0` 时，World 子进程创建 HD0World。插件不含场景素材；[Room](#packages/ema-world-room) 通过 `./acquire` 在本机读取用户从作者处取得的原件。",
     "world",
   ],
   "ema-world-qqbot": [
@@ -93,7 +94,8 @@ const contracts = [
     EmaWorldPluginRegistry: "列出世界插件的声明，或按世界标识查询一项声明。",
     EmaWorldPluginRegistrySlots: "分别接收世界适配器的模块来源和房间插件的启动回调。",
     EmaWorldContribution: "世界插件声明的标识、能力、配置项及可申请的跨世界操作。",
-    EmaWorldFactoryDeps: "创建适配器时传入的配置、存储和可选的来信、媒体处理函数。HD0 另用 `publishScene` 向宿主推送现场变化。",
+    WorldSource: "插件提供已安装的模块地址。可选的 `residence` 表示该世界可作为[住处](world.md#hd0-与-room)，住户侧的函数不经 IPC 发送。",
+    EmaWorldFactoryDeps: "创建适配器时传入的配置、存储和可选的来信、媒体处理函数。只有接入的住处取得 `publishScene`，向宿主推送现场变化。",
     EmaWorldCompanionDispatchRequest: "适配器交给宿主的来信，包含来源频道、说话人、内容和可选的接收角色。",
     EmaWorldCompanionDispatchResult: "宿主指定接收角色和回复方。接管回复不表示来信已入队，也不表示回复已发出或送达。",
     EmaWorldMediaEnrichRequest: "按原消息编号补交迟到的附件和摘要。",
@@ -125,7 +127,7 @@ const contracts = [
   }],
   [host + "world-ipc.ts", "boot", {
     InstalledWorld: "World 启动后按标识返回的能力，说明能否查询设置、变更绑定、补全附件或接受观察端的 WebSocket 升级请求，不表示平台在线。",
-    WorldCalls: "宿主调用同一个 World 子进程，装配世界、查询或调用适配器、转交请求并操作现场。[内部请求](../../packages/use-ema/src/world-main.ts#L135)由宿主标明来自角色还是指定适配器的管理入口，不按 URL 推断权限。",
+    WorldCalls: "宿主调用同一个 World 子进程，装配世界、查询或调用适配器、转交请求并操作现场。[内部请求](../../packages/use-ema/src/world-main.ts#L140)由宿主标明来自角色还是指定适配器的管理入口，不按 URL 推断权限。",
     HostCalls: "World 子进程回调宿主，报告现场变化、递交来信或核对回复条件。",
   }],
   [core + "cognition/attention.ts", "attention", {
@@ -138,12 +140,14 @@ const contracts = [
     AttentionOpportunity: ["变化与某条线索有关、普通变化成组，或不足以单独引发判断。常规观察先到或同时到，就不另开一轮短判断。", "evaluateWorldAttention"],
   }],
   [host + "services/actor-host.ts", "boot:挂载与运行状态", {
-    ActorStatus: ["宿主对外报告的托管状态、当前活动和下次检查时间。角色在线与本轮能否发言是两项判断。", "ActorHost.status"],
+    ActorStatus: ["宿主对外报告的托管状态、当前活动和下次检查时间。角色在线不代表有可来访的住处；`canVisit` 表示是否提供了来访端口。", "ActorHost.status"],
   }],
-  [resident + "managed.d.mts", "actor", {
-    ActorPort: ["宿主连接 HD0 住户后取得的端口。房间用 `watch` 订阅只读实况，用 `open` 与[发起互动的原页](boot.md#打开与关闭房间)双向传递现场事件。移书和喝茶都通过原页提交。", "startActor"],
-    WorldObservation: "HD0 住户交给前台的一次观察。`facts` 是此刻可见的事实，`addressed` 表示这次能当面回应，`recipient` 另列获准主动联系的对象。`room` 处理住处和访客的查询与行动，发言和动作分别复核[当时的许可](perception.md#交谈与原位动作)。注意力选中的变化在接单后才可用于联想。",
-  }, resident + "managed.mjs"],
+  [actor + "managed.d.mts", "actor", {
+    ActorPort: ["宿主启动角色后取得的端口。角色可以接收来信与世界通知，房间的订阅与互动能力是可选的。", "startActor"],
+    Residence: "住处插件提供的宿主端入口，接入角色循环，可按需读取已有的现场经历。",
+    RoomPort: "来访端用 `watch` 订阅只读实况，用 `open` 与[发起互动的原页](boot.md#打开与关闭房间)双向传递现场事件。",
+    WorldObservation: "角色交给前台的一次观察。没有住处时，`facts` 仍能提供时间和世界通知。`recipient` 列出获准主动联系的对象；可选的 `room` 处理住处和访客的查询与行动，`addressed` 表示本次可以当面回应。",
+  }, actor + "managed.mjs"],
   [core + "world-state.ts", "world", {
     WorldState: "某一时刻的位置、活动、物件和上一次操作结果。快照用来描述现场，不授予行动权。",
   }],
@@ -229,7 +233,7 @@ const slot = (name) => link(name, "slots/" + name);
 const list = (items) => items.join(" · ") || "—";
 const short = (qualified) => qualified.split("#").at(-1);
 const itemName = (c) =>
-  c.prefix || c.key || c.worldId || c.personaId || c.name || c.titleZh || c.deps?.map((d) => d.package).join(", ") || c.id;
+  c.prefix || c.key || c.worldId || c.personaId || c.name || c.titleZh || c.id;
 const use = (m) =>
   Object.entries(m.requires).map(
     ([k, v]) => at(code(k), m.file, m.fields.get(k)) + " → " + iface(short(v.iface)),
@@ -243,7 +247,6 @@ const slotInfo = {
   "UseEmaPlugin.worlds": "插件声明世界标识、能力和配置项，并提供已安装模块的地址。宿主收集这些信息，World 子进程调用 createWorld 创建适配器。",
   "UseEmaPlugin.rooms": "房间插件登记一个接收启动函数的回调。宿主把启动函数交给插件，插件核对本机配对后再请求宿主打开 Room。",
   "PluginLibraryModule.cards": "插件提供名称、简介和分类，Penguin 据此在插件库展示卡片。",
-  "PluginLibraryModule.deps": "声明安装插件时需要的其他插件。支持依赖解析的插件市场可随 `use-ema` 安装 [HD0 世界插件](#packages/ema-world-room-hd0)，不下载场景素材。老宿主或手工侧载请[确认住处已启用](migration.md#升级工坊)。",
   "PluginLibraryModule.skills": "插件提供技能名称和说明文件目录，供宿主加载。执行命令时仍需核对调用者的权限。",
   "PluginLibraryModule.workbenches": "插件登记工作台名称和入口目录，Penguin 据此打开对应界面。",
   "HttpModule.routes": "插件声明请求路径的公共前缀和认证要求。Penguin 按前缀把请求交给绑定的处理器。",
@@ -311,10 +314,8 @@ export function catalog(ctx) {
     const base = "packages/" + dir + "/",
       file = base + "src/index.ts";
     const meta = JSON.parse(read(base + "package.json"));
-    const pluginDeps = new Set();
     if (meta.files?.includes("ifaces.json")) {
       const manifest = JSON.parse(read(base + "ifaces.json"));
-      for (const dep of manifest.deps ?? []) pluginDeps.add(dep.package);
       for (const entry of Object.values(manifest.ifaces)) pluginIfaces.set(entry.name, entry);
       for (const name of manifest.plugin.modules) {
         const m = manifest.modules[name];
@@ -373,7 +374,7 @@ export function catalog(ctx) {
       const src = entry.replace(/^\.\/dist\//, "src/").replace(/\.js$/, ".ts");
       return { key, entry, src, dir, file: base + src, name: meta.name + key.slice(1) };
     });
-    return { dir, meta, role, summary, boundary, guide, entries, pluginDeps };
+    return { dir, meta, role, summary, boundary, guide, entries };
   });
   const types = contracts.flatMap(([file, guide, descriptions, implementation = file]) =>
     Object.entries(descriptions).map(([name, description]) => {
@@ -405,7 +406,7 @@ export function catalog(ctx) {
       ...p.meta.devDependencies,
       ...p.meta.peerDependencies,
     };
-    return all.filter((q) => Object.hasOwn(deps, q.meta.name) || p.pluginDeps.has(q.meta.name));
+    return all.filter((q) => Object.hasOwn(deps, q.meta.name));
   };
   const received = (m) => [...registry.keys()].filter((key) => key.startsWith(m.name + "."));
   const graph = all.map((p) => ({
@@ -428,7 +429,7 @@ export function catalog(ctx) {
       "## 包与职责",
       table(["目录", "类别", "职责"], all.map(summary)),
       "## 如何读依赖",
-      "依赖来自包清单（含开发依赖）和[插件安装声明](#slots/PluginLibraryModule.deps)。宿主还通过贡献槽接收插件扩展。例如，QQ 插件依赖核心包 ema，同时向 use-ema 登记适配器。use-ema 无须把 QQ 插件列为依赖。" +
+      "依赖来自包清单，包含开发依赖。插件通过贡献槽登记扩展，例如 HD0 向 use-ema 登记可选的住处。登记扩展不代表 use-ema 依赖或自动安装它。" +
         " " + link("贡献槽", "slots"),
     ),
   );

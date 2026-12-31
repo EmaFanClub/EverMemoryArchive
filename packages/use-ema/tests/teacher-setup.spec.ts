@@ -1,7 +1,7 @@
 import type { WorldClient } from "../src/world-client.js";
 import { Hono } from "hono";
 import * as penguin from "@prismshadow/penguin-core";
-import { openScene } from "./hd0.js";
+import { openScene, withHD0 } from "./hd0.js";
 import { actorTools } from "./actor-tools.js";
 import { ActorHost } from "../src/services/actor-host.js";
 import { readSavedChat } from "../src/services/chat-session.js";
@@ -741,7 +741,7 @@ it("ships the actor in the plugin, without a second runtime or model protocol", 
 });
 
 function offlineHost(request?: ConstructorParameters<typeof ActorHost>[3], releaseActor?: ConstructorParameters<typeof ActorHost>[5]) {
-  const host = new ActorHost(dataRoot, cfg(), openScene, request, undefined, releaseActor);
+  const host = withHD0(new ActorHost(dataRoot, cfg(), openScene, request, undefined, releaseActor));
   host.actions.mcpUrl = () => "http://localhost:17001/api/ema/mcp";
   return host;
 }

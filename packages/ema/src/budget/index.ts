@@ -278,13 +278,14 @@ export class EmaBudgetLedger {
     holdUsd: number,
     provider: string,
     model: string,
-    world: string,
+    world: string | null,
   ): string | undefined {
     this.assertOpen();
-    if (!world || !Number.isFinite(holdUsd) || holdUsd <= 0) return;
+    // An explicit null means the Actor has no mounted residence.
+    if ((world !== null && !world) || !Number.isFinite(holdUsd) || holdUsd <= 0) return;
     // Never round a reservation down to the ledger's six-place precision.
     const costUsd = Math.ceil(holdUsd * 1_000_000) / 1_000_000;
-    const source = { track: "leisure", category: "world_proactive", world, trigger: "idle_wakeup" } as const;
+    const source = { track: "leisure", category: "world_proactive", world: world ?? undefined, trigger: "idle_wakeup" } as const;
     this.db.exec("BEGIN IMMEDIATE");
     try {
       const nowMs = this.clockNow();
@@ -303,16 +304,16 @@ export class EmaBudgetLedger {
   }
 
   /** Only a confirmed, nonempty usage report can consume a leisure hold, once. */
-  settleLeisure(id: string, actualUsd: number, prompt: number, output: number, world: string): void {
+  settleLeisure(id: string, actualUsd: number, prompt: number, output: number, world: string | null): void {
     this.assertOpen();
-    if (!world || !id.startsWith(LEISURE_HOLD_PREFIX) || !Number.isFinite(actualUsd) || actualUsd <= 0 ||
+    if ((world !== null && !world) || !id.startsWith(LEISURE_HOLD_PREFIX) || !Number.isFinite(actualUsd) || actualUsd <= 0 ||
         !Number.isSafeInteger(prompt) || prompt < 0 || !Number.isSafeInteger(output) || output < 0 ||
         prompt + output === 0) return;
     const costUsd = Number(actualUsd.toFixed(6));
     if (!costUsd) return;
     this.db.prepare(
       `UPDATE budget_ledger SET cost_usd = ?, prompt_tokens = ?, response_tokens = ?, summary = '自主活动 · 已结算'
-       WHERE id = ? AND track = 'leisure' AND category = 'world_proactive' AND world = ?
+       WHERE id = ? AND track = 'leisure' AND category = 'world_proactive' AND world IS ?
          AND trigger = 'idle_wakeup' AND prompt_tokens = 0 AND response_tokens = 0`,
     ).run(costUsd, prompt, output, id, world);
   }

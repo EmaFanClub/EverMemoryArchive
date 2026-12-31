@@ -1,12 +1,9 @@
-import { bindLens, roomEntities, details, visualDigest } from "../../../ema-world-room-hd0/resident/lens.mjs"
+import { bindLens, roomEntities, details, visualDigest } from "../resident/lens.mjs"
 import { randomBytes } from "node:crypto"
 import { createConnection } from "node:net"
-import { readFileSync, lstatSync } from "node:fs"
-import { homedir } from "node:os"
+import { lstatSync } from "node:fs"
 import { join } from "node:path"
-import { pathToFileURL } from "node:url"
-import { parse as parseToml } from "smol-toml"
-import { offerConversationSight,describeExposure,type ConversationLens,type ConversationAim as Aim } from "@prism-shadow/EverMemoryArchive"
+import { offerConversationSight,describeExposure,type ConversationVisualPorts,type ConversationLens,type ConversationAim as Aim } from "@prism-shadow/EverMemoryArchive/world-sdk"
 
 // The room adapter runs under the same account and owns a private single-use
 // pipe. Only the aim leaves through this socket, not a prompt or a reply.
@@ -29,7 +26,8 @@ export async function takeExposure(pipe:string,turn:string,actor:string,choice:A
 
 // Only the standalone installation owns this socket, sight grant and meter.
 // No runtime loader, planner process, or fallback to a different budget.
-export async function privateLens(opts:{channel:unknown;actorId:string;directory:string;turn:string;project:string}):Promise<ConversationLens|undefined>{
+export async function privateLens(opts:{channel:unknown;actorId:string;directory:string;turn:string;project:string;
+  vision(id:string):Promise<ConversationVisualPorts["run"]|undefined>}):Promise<ConversationLens|undefined>{
   try{
     const {actorId,directory,turn,project}=opts
     const grant=opts.channel as {nonce:string;service:string}
@@ -44,7 +42,6 @@ export async function privateLens(opts:{channel:unknown;actorId:string;directory
     }
     const original=endpoint()
     if(!original)return
-    const home=homedir()
     const account=bindLens(actorId,grant.service,directory)
     if(!account)return
     const targets=details.filter((k:string)=>["place","person"].includes(roomEntities[k].kind))
@@ -56,23 +53,10 @@ export async function privateLens(opts:{channel:unknown;actorId:string;directory
       const {image,marks}=await takeExposure(pipe,turn,actorId,{...choice,id})
       const frame=account.frame({image,marks,focus:choice.focus})
       if(!frame)return
-      const lib=join(home,".penguin/lib/node_modules/@prismshadow/penguin-core/dist/index.js")
-      const core=await import(pathToFileURL(lib).href)
-      const file=core.projectConfigPath(join(home,".penguin/data"),project)
-      const config=core.projectConfigFromTable(file,parseToml(readFileSync(file,"utf8")))
-      const model={provider:"custom",model_id:"gpt-6.3-astra"}
-      const price=config.models.find((m:any)=>m.provider===model.provider&&m.model_id===model.model_id)?.pricing
-      if(price?.unit!=="usd_per_mtok"||!Object.entries({cache_read:.04,cache_write:.8,output:4}).every(
-        ([k,v])=>Number.isFinite(price[k])&&Math.abs(7*price[k]-v)<1e-6))return
       try{
-        return await describeExposure({
-          hold:account.hold,settle:account.settle,digest:visualDigest,
-          run:(system,parts,done)=>core.streamProjectModel({
-            config,model,sessionId:"ema-sight-"+id,
-            messages:[{role:"user",content_items:parts}],signal:AbortSignal.timeout(38000),idleTimeoutMs:30000,
-            uniConfig:{system_prompt:system,thinking_level:core.mapThinkingLevel("low"),thinking_summary:false,max_tokens:768}
-          },(fin:any)=>done(fin?.status,fin?.usage&&core.usageToTokenCounts(fin.usage)))
-        },frame,choice)
+        const run=await opts.vision(id)
+        if(!run)return
+        return await describeExposure({hold:account.hold,settle:account.settle,digest:visualDigest,run},frame,choice)
       }finally{account.close()}
     }})
   }catch{return}

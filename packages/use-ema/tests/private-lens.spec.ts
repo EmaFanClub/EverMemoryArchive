@@ -1,3 +1,4 @@
+import { visionModel } from "../src/services/vision-model.js";
 import { expect, it, vi } from "vitest";
 import fs from "node:fs";
 import net from "node:net";
@@ -8,7 +9,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { actorDigest } from "@prism-shadow/EverMemoryArchive";
 import { CNY, Energy, HOLD } from "../../ema/runtime/actor/energy.mjs";
-import { privateLens } from "../src/services/private-lens.js";
+import { privateLens } from "../../ema-world-room-hd0/src/private-lens.js";
 import { sightTool } from "@prism-shadow/EverMemoryArchive";
 
 it("an attached meter cannot bootstrap a missing or empty allowance",()=>{
@@ -53,7 +54,7 @@ it("the installed standalone lens proves the live grant and accounts once in the
   const win=process.platform==="win32";
   const pipe=win?"\\\\.\\pipe\\ema-turn-"+nonce:join(channel,"frame");
   const now=1797696200,aim={action:"observe"};
-  const opts={channel:{service,nonce},directory,actorId,turn:"test",project};
+  const opts={channel:{service,nonce},directory,actorId,turn:"test",project,vision:(id:string)=>visionModel(project,id)};
   const jpeg="data:image/jpeg;base64,"+Buffer.concat([
     Buffer.from("ffd8ffc00011080240038003","hex"),Buffer.alloc(97560),Buffer.from("ffd9","hex"),
   ]).toString("base64");

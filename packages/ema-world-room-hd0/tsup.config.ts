@@ -31,8 +31,8 @@ export default defineConfig([
     entry: { index: "src/index.ts" },
     platform: "node",
     target: "node24",
-    noExternal: ["@prismshadow/penguin-core", "entities"],
-    banner: { js: notices("@prismshadow/penguin-core", "entities") },
+    noExternal: ["@prism-shadow/EverMemoryArchive", "@prismshadow/penguin-core", "entities", "rxjs"],
+    banner: { js: notices("@prismshadow/penguin-core", "entities", "rxjs") },
   },
   {
     ...shared,

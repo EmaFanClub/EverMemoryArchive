@@ -13,7 +13,6 @@ import { studioActorSetting } from "./services/companion-settings.js";
 import { createVrcDesktop } from "./services/vrc-desktop.js";
 import { resolveEmaConfig } from "./shared.js";
 import { speakBubble } from "./services/speak-bubble.js";
-import type { RoomMotion } from "./services/room-turn.js";
 import type { EmaTtsSynthesizer } from "@prism-shadow/EverMemoryArchive";
 import {
   acknowledgedMessageIds,
@@ -201,7 +200,7 @@ export function createUseEmaRoutes(deps: UseEmaRoutesDeps = {}): Hono {
     // SSH carries the same event and final receipt on its one authenticated POST.
     const tag = route === "/persona/chat" && c.req.method === "GET" && c.req.header("If-None-Match");
     const req = { method: c.req.method, path: route, query, body, ...(tag && { headers: { "if-none-match": tag } }) };
-    const invoke = async (onMotion?: (m: RoomMotion) => void): Promise<WorkbenchResponse> => {
+    const invoke = async (onMotion?: (m: object) => void): Promise<WorkbenchResponse> => {
       if (settings) {
         const response = voiceSetup(resolveEmaConfig(deps).configPath, req.method, body);
         return { status: response.status, body: await response.json(), headers: { "Cache-Control": "no-store" } };
@@ -211,7 +210,7 @@ export function createUseEmaRoutes(deps: UseEmaRoutesDeps = {}): Hono {
       if (route === "/persona/model") return studioModel(req, resolveEmaConfig(deps), scope!, deps);
       return handleWorkbenchRequest({ ...req, path: subPath, onMotion, studio: scope }, deps.host, deps);
     };
-    const local: {onMotion?: (m: RoomMotion) => void} = c.env ?? {};
+    const local: {onMotion?: (m: object) => void} = c.env ?? {};
     let res;
     if (route === "/studio/receipts") {
       c.header("Cache-Control", "no-store");
@@ -221,8 +220,8 @@ export function createUseEmaRoutes(deps: UseEmaRoutesDeps = {}): Hono {
     } else if (route === "/persona/chat/receipt" && c.req.method === "POST" && query.stream === "1" &&
         body && typeof body === "object" && "turnId" in body && "op" in body && body.op === "send") {
       const id = body.turnId;
-      let publish!: (motion: RoomMotion) => void;
-      const first = new Promise<{motion: RoomMotion}>(resolve => { publish = motion => resolve({motion}); });
+      let publish!: (motion: object) => void;
+      const first = new Promise<{motion: object}>(resolve => { publish = motion => resolve({motion}); });
       const done = invoke(publish);
       const event = await Promise.race([first, done]);
       if ("motion" in event) {

@@ -4,8 +4,8 @@ import { routePin } from "../src/services/qq-delivery.mjs";
 import { join } from "node:path";
 import { mkdirSync, mkdtempSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { actorBinding, actorDigest, sharedRoute, type EmaGlobalConfig, type EmaInput, type ResponseAction } from "@prism-shadow/EverMemoryArchive";
-import { startActor, type ActorPort } from "../../ema-world-room-hd0/resident/managed.mjs";
-import { openScene } from "./hd0.js";
+import { startActor, type ActorPort } from "../../ema/runtime/actor/managed.mjs";
+import { hd0 } from "./hd0.js";
 import { responseAccess } from "../src/services/inbox-receipts.js";
 import { readQQScreen } from "../src/services/qq-screen.js";
 import { contactFor } from "../src/services/shared-turn.js";
@@ -46,7 +46,7 @@ async function managed(sleep=false){
   const actor=await startActor(home,binding,async view=>{
     if (sleep) await view.room!("sleep", {}, () => {});
     return {};
-  },()=>true,()=>{},reason=>{ throw Error(reason); },openScene,null,at=>at+600);
+  },()=>true,()=>{},reason=>{ throw Error(reason); },hd0,null,at=>at+600);
   close=actor.close;
   let current:ActorPort|undefined=actor;
   const replace=(port?:ActorPort)=>{current=port;};

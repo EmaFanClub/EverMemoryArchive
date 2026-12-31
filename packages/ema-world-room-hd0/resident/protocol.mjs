@@ -1,23 +1,13 @@
 // Resident socket protocol. This module must never run a CLI when bundled.
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
-import { record } from "../../ema/runtime/io.mjs";
+import { roomEvent } from "../../ema/runtime/actor/room-event.ts";
 import { frames, FRAME_BYTES, encounterGreeting, readFrame, replaced, roomFrame } from "../src/room-wire.ts";
 
-export { FRAME_BYTES, encounterGreeting, roomFrame };
+export { FRAME_BYTES, encounterGreeting, roomFrame, roomEvent };
 export { projectionFrame } from "../src/room-wire.ts";
 // The paired installation and the offline adoption check share this filename.
 export const pipe = home => join(home,"books.sock");
-
-// Start in order. A slow action must never delay or consume a withdrawal.
-export function roomEvent(session,frame,fail) {
-  if (!record(frame) || typeof frame.type!=="string" ||
-      Object.hasOwn(frame,"op") || Object.hasOwn(frame,"client")) return fail();
-  try {
-    const work=session.onEvent(frame);
-    if (work) Promise.resolve(work).catch(()=>fail());
-  } catch { fail(); }
-}
 
 // Each admitted socket owns exactly one peer. There is no address field,
 // reply lookup or other capability reachable from the live frame reader.

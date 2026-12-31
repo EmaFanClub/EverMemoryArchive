@@ -1,16 +1,12 @@
 import * as reflection from "./reflection.mjs";
 import * as association from "./association.mjs";
 import { readAssociations } from "../../ema/src/cognition/semantic-memory.ts";
+import { bindMemory as bind } from "../../ema/runtime/actor/memory.mjs";
 import { digest, record } from "../../ema/runtime/io.mjs";
 import { eventsOf } from "./continuity.mjs";
 import { lingering, perception } from "./reading-awareness.mjs";
 
-// The host selects one implementation per resident. A replacement sees only
-// local evidence; opting into the built-in notebook never lends it the actor.
-export const autonomous = ({prior}) => prior();
-export function bindMemory(l,make=autonomous) {
-  return make?.({id:l.binding?.persona??"offline",prior:()=>notebook(l)})??null;
-}
+export const bindMemory = (l,make) => bind(l,make,notebook);
 
 const notebook=l=>({
   restore(now,prior) {

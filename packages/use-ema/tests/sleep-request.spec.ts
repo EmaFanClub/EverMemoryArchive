@@ -1,5 +1,5 @@
 import {it,expect} from "vitest";
-import {roomHint,roomView,roomWorld,type RoomMotion} from "../src/services/room-turn.js";
+import {roomHint,roomView,roomWorld,type RoomMotion} from "../../ema-world-room-hd0/src/room-turn.js";
 const room={v:2,fish:"desk",seat:"away",activity:"free",phase:"solo",actions:["sleep_with","game_with","bed"]};
 const busy={...room,doing:"game",actions:["break_activity"],goals:["sleep_with"]};
 function select(v:object,action:string,args={}) {

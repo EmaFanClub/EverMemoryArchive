@@ -11,13 +11,17 @@ export interface TextTurn {
 
 type Owner = () => ActorPort | undefined;
 
+function hasWorld(peer: ActorPort | undefined): peer is ActorPort & Required<Pick<ActorPort,"world">> {
+  return typeof peer?.world === "function";
+}
+
 /** Use only the bound actor's live port. A lost ACK never triggers a second send. */
 export async function openTextWorld(directory: string, project: string, turn: string,
                                     owner: Owner): Promise<TextTurn | undefined> {
   try {
     if (project !== DEFAULT_PENGUIN_PROJECT_ID) return;
     const peer = owner();
-    if (!peer || peer.directory !== resolve(directory)) return;
+    if (!hasWorld(peer) || peer.directory !== resolve(directory)) return;
     const packet = await peer.world({ op: "world.view" });
     if (packet?.ok !== true || owner() !== peer) return;
     const frame = readWorldState(packet.frame, Date.now());
@@ -71,7 +75,7 @@ export async function useMedium(directory:string,source:string,session:{
   via:"phone"|"computer";phase:"opening"|"active"|"posted";token:string;route:string;since:number;
 }, owner: Owner) {
   const peer=owner();
-  if (!peer || peer.directory!==resolve(directory) || source!==peer.source) throw Error("Device owner changed");
+  if (!hasWorld(peer) || peer.directory!==resolve(directory) || source!==peer.source) throw Error("Device owner changed");
   const ack=await peer.world({op:"world.device",session});
   const view=ack?.device as {via:string;phase:string;begin:number;until:number;world:string}|undefined;
   if(owner()!==peer||ack?.ok!==true||!view||view.world!=="qqbot"||view.via!==session.via||view.phase!==session.phase||

@@ -1,8 +1,8 @@
 import { expect, it, vi } from "vitest";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { startActor } from "../../ema-world-room-hd0/resident/managed.mjs";
-import { openScene } from "./hd0.js";
+import { startActor } from "../../ema/runtime/actor/managed.mjs";
+import { hd0, mountedHD0 } from "./hd0.js";
 import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync, unlinkSync } from "node:fs";
 import { actorBinding, actorDigest, ensureEmaGlobalConfig, readArchiveCheckpoint, type WorldState } from "@prism-shadow/EverMemoryArchive";
 import { createUseEmaRoutes } from "../src/routes.js";
@@ -10,21 +10,18 @@ import { getAgentStateDir } from "../src/shared.js";
 import { createPersona } from "../src/services/persona-store.js";
 import { actorTools } from "./actor-tools.js";
 import { buildCompanionChatPrompt, sendPersonaChatMessage } from "../src/studio-chat.js";
-import { ActorActions } from "../src/services/actor-actions.js";
 import type { PersonaChatSession } from "../src/services/chat-session.js";
 import { openTextWorld } from "../src/services/text-world.js";
-import * as camera from "../src/services/private-lens.js";
-import { roomView } from "../src/services/room-turn.js";
+import * as camera from "../../ema-world-room-hd0/src/private-lens.js";
+import { roomView } from "../../ema-world-room-hd0/src/room-turn.js";
 
 function workshop(dataRoot: string, id: string) {
   const globalCfg = ensureEmaGlobalConfig({ dataRoot });
   createPersona({ id, name: id, owner: "Visitor" }, globalCfg.personasDir, globalCfg);
   const file = join(getAgentStateDir(id, globalCfg), "system_config.yaml");
   writeFileSync(file, "tools: { builtin: [] }\n");
-  const actions = new ActorActions();
+  const actors = mountedHD0(), { actions } = actors;
   actions.mcpUrl = () => "http://localhost:17001/api/ema/mcp";
-  const actors = { actions, port: () => undefined,
-    space: () => undefined, status: () => ({ state: "unmanaged" as const }) };
   const runtime = { actors, dataRoot, configPath: globalCfg.configPath, personasDir: globalCfg.personasDir };
   return { globalCfg, runtime, actions, file };
 }
@@ -175,7 +172,7 @@ it("inspects without acting, executes directly once, shares the receipt and resp
     const binding=()=>actorBinding(dir,"default_project","studio:chat",spaces);
     let nextAt=0;
     actor=await startActor(state,binding()!,async()=>{throw Error("unexpected observation")},
-      ()=>!!binding(),status=>{nextAt=status.nextAt;},reason=>{throw Error(reason)},openScene,null,now=>now+600);
+      ()=>!!binding(),status=>{nextAt=status.nextAt;},reason=>{throw Error(reason)},hd0,null,now=>now+600);
     const port=()=>binding()?actor:undefined;
     const actors={actions,port,space:()=>spaces,status:()=>({state:"online" as const})};
     const before=nextAt;

@@ -15,6 +15,8 @@ export type WorldBoot = {
   dataRoot: string;
   configPath: string;
   entries: RegisteredWorldPluginEntry[];
+  /** A single verified installation selected by the host, never by contribution data. */
+  residence?: string;
   hostRoutes: ReturnType<SimpleEmaRouter["listRoutes"]>;
 };
 export type WireRequest = {
@@ -43,7 +45,7 @@ export interface WorldCalls {
 }
 
 export interface HostCalls {
-  physical(id: number, frame: object | null): void;
+  physical(world: string, id: number, frame: object | null): void;
   dispatch(input: EmaWorldCompanionDispatchRequest): EmaWorldCompanionDispatchResult | null;
   media(input: EmaWorldMediaEnrichRequest): { updatedInPlace: boolean } | null;
   observe(id: string, ref: number, notice: ContextNotice): boolean;

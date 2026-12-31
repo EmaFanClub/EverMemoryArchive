@@ -1,16 +1,13 @@
 // This is the wire allowlist, shared at both ends of the room connection.
 // It is not a grant or a source of actions.
 
-export const transportFaults = ["timeout","connection","transport","upstream","stream"];
-export const turnFaults = [...transportFaults,'setup','format','auth','quota','rate','request','usage','action'];
-export const faults = [...turnFaults,'budget_limit'];
-const visibleFaults = [...transportFaults,"budget_limit"];
+import type { actorFaults } from "@prism-shadow/EverMemoryArchive/world-sdk";
 export const pulseObjects=["tea","dishes","lamp","curtain","rack","cooler","plant.living","plant.shelf","plant.desk","plant.balcony"];
 // The wire and journal must fit one complete observation, including refills.
 export const pulseFields=16, pulseSteps=15;
 export const pulsePhases=["batch","busy","routine","cooldown","thinking","failed","judged","expired","limited"];
 const object=(x:unknown):x is Record<string,unknown>=>!!x&&typeof x==="object"&&!Array.isArray(x);
-const inList=(keys:string[],v:unknown):v is string=>typeof v==="string"&&keys.includes(v);
+const inList=(keys:readonly string[],v:unknown):v is string=>typeof v==="string"&&keys.includes(v);
 export function readPulse(p:unknown){
   if(!object(p)||!inList(pulsePhases,p.phase)||!range(p.count,pulseFields*pulseSteps)||
     !Array.isArray(p.objects)||p.objects.length>pulseObjects.length||!p.objects.every(k=>pulseObjects.includes(k)))return;
@@ -143,7 +140,7 @@ export function hd0Remark(raw:unknown):raw is string {
 
 // The owner and the Room both apply this allowlist. A visible pose alone
 // never supplies a live household or the size of its bound shelf.
-export function readRoomFrame(x:unknown,monitor:boolean,houseIds:string[],sharedIds:string[]){
+export function readRoomFrame(x:unknown,monitor:boolean,houseIds:string[],sharedIds:string[],faults:typeof actorFaults){
   if(!object(x))return null;
   const {seq,age,status,auth,activity}=x;
   if(!range(seq,Number.MAX_SAFE_INTEGER)||!range(age,Number.MAX_SAFE_INTEGER)||
@@ -154,7 +151,7 @@ export function readRoomFrame(x:unknown,monitor:boolean,houseIds:string[],shared
   const time=(v:unknown)=>integer(v,946684800,4102444799);
   const timing=monitor===true && t && time(t.at) && time(t.since) && time(t.next) && t.since<=t.at ?
     {at:t.at,since:t.since,next:t.next,untilEnd:t.untilEnd===true,
-      ...(["deferred","blocked"].includes(status)&&inList(faults,fault)?{fault}:{})}:undefined;
+      ...(["deferred","blocked"].includes(status)&&(fault==="budget_limit"||inList(faults.turn,fault))?{fault}:{})}:undefined;
   const view=timing?{...frame,timing}:frame;
   if(!ready && x.habitat===undefined)return view;
   if(!inList(["reading","browsing","resting"],activity)||ready&&auth)return null;
@@ -162,9 +159,10 @@ export function readRoomFrame(x:unknown,monitor:boolean,houseIds:string[],shared
   const habitat=readHabitat(x.habitat);
   if(!habitat)return null;
   // A deferral needs a publishable retry reason, not an unverified raw fault.
+  const visible=(value:unknown)=>value==="budget_limit"||inList(faults.transport,value);
   const live=monitor===true && !auth && (
-    ready && fault==null || status==="deciding" && (fault==null || inList(visibleFaults,fault)) ||
-    status==="deferred" && inList(visibleFaults,timing?.fault));
+    ready && fault==null || status==="deciding" && (fault==null || visible(fault)) ||
+    status==="deferred" && visible(timing?.fault));
   if(!live || x.home===undefined){
     delete habitat.spines;
     return {...view,activity,habitat};
@@ -184,12 +182,15 @@ const summary = new Map<string, string>([
   ["clear", "收拾餐具"], ["laundry", "做家务"], ["collect", "做家务"],
   ["brew", "泡茶"], ["drink", "喝茶"], ["water_break", "喝水"],
 ]);
+export function activitySummary(activity: string): string | undefined {
+  return summary.get(activity);
+}
 export function remoteActivityHint(activity: unknown, at: number, now: number): string {
   // Outside a pending decision, the writer normally refreshes unchanged
   // activity every two 25 s Room frames. Reject stale evidence independently.
   if (typeof activity !== "string" || !Number.isSafeInteger(now) || !Number.isSafeInteger(at)
       || now < 0 || at < 0 || now - at > 65000 || at - now > 1000) return "";
-  const label = summary.get(activity);
+  const label = activitySummary(activity);
   if (!label) return "";
   return "\n【本轮近况】你正在" + label + "。这是你自己的生活状态，不是镜头画面。此刻没有新画面不等于你离开了那里。" +
     "旧的近况不代表现在。可以继续手头的事，不必汇报，不透露私人细节。\n";

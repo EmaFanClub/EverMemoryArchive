@@ -2,11 +2,10 @@ import type { ChildProcess } from "node:child_process";
 import type { IncomingMessage } from "node:http";
 import type { Socket } from "node:net";
 import { SimpleEmaRouter, type ContextHandle, type EmaInput, type ResponseAction } from "@prism-shadow/EverMemoryArchive";
-import type { RoomSession } from "../../ema-world-room-hd0/resident/managed.mjs";
-import { roomEvent } from "../../ema-world-room-hd0/resident/protocol.mjs";
+import type { RoomSession } from "../../ema/runtime/actor/managed.mjs";
+import { roomEvent } from "../../ema/runtime/actor/room-event.js";
 import type { CompanionRuntime } from "./services/companion-runtime.js";
 import { ownChild, type BoundRoom } from "./children.js";
-import type { RoomMotion } from "./services/room-turn.js";
 import { worldFetch } from "./world-http.js";
 import { connect, type Call, type Handlers } from "./fork-ipc.js";
 import type { HostCalls, InstalledWorld, WorldBoot, WorldCalls, WorldOwner } from "./world-ipc.js";
@@ -26,6 +25,8 @@ export class WorldProcess {
   readonly router = new SimpleEmaRouter();
   private worlds = new Map<string, InstalledWorld>();
   get mounted(): ReadonlyMap<string, InstalledWorld> { return this.worlds; }
+  private residenceId?: string;
+  get residence() { return this.residenceId; }
   readonly access = {
     list: () => this.call("listAccess"),
     decide: (...args: Parameters<WorldCalls["decide"]>) => this.call("decide", ...args),
@@ -45,7 +46,8 @@ export class WorldProcess {
     const actions = new Map<number, ResponseAction>();
     let sequence = 0;
     const host = {
-      physical: (id, frame) => {
+      physical: (world, id, frame) => {
+        if (!this.residenceId || world !== this.residenceId) return;
         const home = this.scenes.get(id);
         if (!frame) {
           this.scenes.delete(id);
@@ -85,7 +87,8 @@ export class WorldProcess {
     } satisfies Handlers<HostCalls>;
     const call = this.call = connect<WorldCalls>(child, host, undefined, () => {
       this.worlds.clear();
-      for (const id of this.scenes.keys()) host.physical(id, null);
+      if (this.residenceId) for (const id of this.scenes.keys()) host.physical(this.residenceId, id, null);
+      this.residenceId = undefined;
       for (const ref of receipts.keys()) host.drop(ref, false);
       for (const ref of actions.keys()) host.finish(ref, false);
     });
@@ -98,9 +101,12 @@ export class WorldProcess {
     const timeout = setTimeout(() => void lease.dispose(), 35000);
     try {
       const hostRoutes = this.router.listRoutes().map(r => ({ ...r, worldName: "UseEma" }));
+      const { residence } = options;
       const mounted = await call("boot", { ...options, hostRoutes });
       if (!child.connected) throw Error("World offline");
       this.worlds = mounted;
+      if (residence && mounted.has(residence) && options.entries.some(entry => entry.worldId === residence))
+        this.residenceId = residence;
     } catch (error) {
       await lease.dispose();
       throw error;
@@ -125,6 +131,7 @@ export class WorldProcess {
   /** The binding and storage location come only from the owner's archive.
    * A reopened actor gets a new handle: late frames cannot enter a new turn. */
   readonly openScene: OpenScene = async (home, saved, onFrame, offline) => {
+    if (!this.residenceId) throw Error("residence_missing");
     const id = ++this.nextScene;
     this.scenes.set(id, { onFrame, offline });
     const close = async () => {
@@ -166,15 +173,19 @@ export class WorldProcess {
       feed=undefined;
       current.cancel?.();
     }
+    const chat = actor?.chat;
+    // A remote viewer can be paired without a matching local residence.
+    // Acknowledge its weather calls without borrowing another home's grant.
+    const reality = (fields?: string[]) => installation
+      ? this.call("reality", installation, fields)
+      : { connected: false, permissions: {}, data: {} };
     const send=connect<{
       project(id:number,frame:object):void;
       deliver(client:string, frame:object|null, reason?:string):void;
-      motion(turnId:string,m:RoomMotion,nonce:string):boolean;
+      motion(turnId:string,m:object,nonce:string):boolean;
     }>(child, {
-      ...(installation && {
-        read: () => this.call("reality", installation),
-        request: (fields: string[]) => this.call("reality", installation, fields),
-      }),
+      read: () => reality(),
+      request: reality,
       ...(actor && {
         watch(id:number) {
           if (!child.connected || !Number.isSafeInteger(id) || feed) throw Error("Room unavailable");
@@ -216,8 +227,10 @@ export class WorldProcess {
           return page?.client === client;
         },
         leave,
+      }),
+      ...(chat && {
         // A receipt id can be retried. This nonce belongs to one open call on this fork.
-        chat:(words,scene,id,lookup,nonce):Promise<unknown> => actor.chat(words,scene,id,lookup,
+        chat:(words,scene,id,lookup,nonce):Promise<unknown> => chat(words,scene,id,lookup,
           !lookup && typeof nonce==="string" && nonce.length===36 ? motion=>{
             void send("motion",id,motion,nonce).catch(()=>{});
           } : undefined),

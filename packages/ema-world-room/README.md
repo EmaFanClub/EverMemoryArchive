@@ -4,11 +4,11 @@
 It doesn't run a second agent. The renderer is Three.js / WebGL. This build
 doesn't require a headset or implement WebXR.
 
-Room is the visitor’s side. For a [live room](#live-rooms-on-penguin-desktop),
-the separate [`@penguinharness/ema-world-room-hd0`](../ema-world-room-hd0/README.md)
-plugin provides the `hd0` World. The resident can keep reading after you close
-Room. Neither plugin includes HD0 assets. The [local lab](runtime/README.md#from-a-checkout)
-and the example below need no resident.
+Room is the visitor’s side. A companion can run without Room or a home.
+For a [live HD0 visit](#live-rooms-on-penguin-desktop), the optional
+[`@penguinharness/ema-world-room-hd0`](../ema-world-room-hd0/README.md) plugin
+provides the physical World. Reading continues when you close Room. Neither plugin
+includes HD0 assets. The [local lab](runtime/README.md#from-a-checkout) and the example below need no resident.
 
 ## Open a room
 
@@ -17,7 +17,8 @@ and the example below need no resident.
    The example uses Three.js geometry and matches some HD0 interaction points
    (book spines and potted plants) without including HD0’s original FBX or textures.
    An appearance changes what you see. It does not choose who hears you.
-2. To chat, select **只看房间 · 选择对话伙伴** inside the room. Choose a
+2. Room chat uses the [HD0 connection](../use-ema/src/studio-chat.ts). Without HD0,
+   use Studio for private chat. In Room, select **只看房间 · 选择对话伙伴**. Choose a
    companion and click **完成**. If the list is empty, [create a companion
    in Studio](../use-ema/README.md#first-run-in-penguin), then **重新加载**.
    Only the text you send is shared by default. **场景互动** also shares your
@@ -33,7 +34,8 @@ Choose a different avatar and click **完成** to change it.
 
 ### Open HD0 locally
 
-**Already paired?** Open your room as usual. If you have
+**Already paired?** The pairing still points to the original home, not a replacement.
+Open that home as usual. If you have
 `installed/world.ema-room`, there’s no need to find a ZIP, download HD0
 again or repeat pairing.
 
@@ -71,7 +73,7 @@ chat. The current Room client does not create a pairing, start the resident or a
 When this device has a paired home for this project, opening the workbench
 asks UseEma to start or reuse its Room child. Room displays the paired
 resident; it has no Actor, attention scheduler or memory of its own. **换房间** returns to
-the title screen; **回家** reconnects. A failed live connection does not
+the title screen without changing the companion’s residence; **回家** reconnects. A failed live connection does not
 launch a simulated resident. The example and imported rooms are local scenes.
 Their starting pose and objects are independent of the resident’s actual home.
 
@@ -156,7 +158,9 @@ depends on the live shelf, not on `world-actions`. A hug also needs
 `share-life` (activities across the room) and `share-sky` (local weather)
 require `world-attention`; weather also requires `real-world`. The paired
 Room can request and read approved fields from the existing
-[Real World](../ema-real-world/README.md) adapter through UseEma.
+[Real World](../ema-real-world/README.md) adapter only when the local residence
+matches the viewer. Without a local HD0, an existing remote pairing can still
+reach its original home but cannot use another residence’s weather access.
 Configuration and approvals stay in Penguin.
 The old standalone grant database is not imported. Pairing pins the entry
 without starting a session. Opening a cold room uses Penguin's

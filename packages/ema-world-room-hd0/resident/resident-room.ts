@@ -1,14 +1,14 @@
 import { once } from "node:events";
 import { chmodSync, lstatSync, realpathSync, unlinkSync } from "node:fs";
 import { createServer, type Socket } from "node:net";
-import type { ActorPort } from "./actor-host.js";
-import { line, pipe, projectionFrame, serveEncounter } from "../../../ema-world-room-hd0/resident/protocol.mjs";
+import type { RoomPort } from "../../ema/runtime/actor/managed.mjs";
+import { line, pipe, projectionFrame, serveEncounter } from "./protocol.mjs";
 // @ts-expect-error Shared JavaScript filesystem predicate.
-import { owned } from "../../../ema/runtime/io.mjs";
+import { owned } from "../../ema/runtime/io.mjs";
 
 // Only after startActor has taken the original home's writer lease. The socket
 // carries the paired Room's packets, never the old private World control plane.
-export async function openResidentRoom(home: string, port: Pick<ActorPort, "open" | "watch">): Promise<() => Promise<void>> {
+export async function openResidentRoom(home: string, port: RoomPort): Promise<() => Promise<void>> {
   if (!owned(home, true) || realpathSync(home) !== home) throw Error("invalid_binding");
   const path = pipe(home);
   const prior = lstatSync(path, { throwIfNoEntry: false });

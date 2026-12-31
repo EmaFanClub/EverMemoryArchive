@@ -35,6 +35,7 @@ resources.defer(closeAllBudgetLedgers);
 let hub: SharedWorldHub;
 let personal: ReturnType<typeof registerHubStickerAndSurfRoutes>;
 const adapter = (id: string) => hub.registry.get(id) as Adapter | undefined;
+let residence: { world: string; request: NonNullable<Adapter["request"]> } | undefined;
 let room: ReturnType<SharedWorldHub["access"]["mount"]> | undefined;
 let sequence = 0;
 const lines = new WeakMap<object, number>();
@@ -62,7 +63,7 @@ function bindHost(id: string, world: Adapter) {
   );
 }
 
-async function boot({ dataRoot, configPath, entries, hostRoutes }: WorldBoot) {
+async function boot({ dataRoot, configPath, entries, hostRoutes, residence: selected }: WorldBoot) {
   const loadLatestConfig = () => loadEmaGlobalConfig(configPath);
   const config = loadLatestConfig();
   const { world } = config;
@@ -77,9 +78,10 @@ async function boot({ dataRoot, configPath, entries, hostRoutes }: WorldBoot) {
   }));
   if (hub) throw Error("World already started");
   if (resources.disposed) throw Error("World stopped during boot");
+  const residenceIndex = selected ? entries.findIndex(entry => entry.worldId === selected) : -1;
   function* installed() {
     for (const [index, { worldId: id, installation, operations }] of entries.entries()) {
-      const physical = id === "hd0";
+      const physical = index === residenceIndex;
       const selfManaged = id === "bilibili" || id === "web";
       const custom = world.customDbPaths && Object.hasOwn(world.customDbPaths, id) && world.customDbPaths[id];
       const dbPath = custom || (selfManaged ? world[id].dbPath : path.join(world.dataDir, id + "-world.sqlite"));
@@ -87,7 +89,7 @@ async function boot({ dataRoot, configPath, entries, hostRoutes }: WorldBoot) {
       let store: SqliteWorldStore | undefined;
       const instance: Adapter = factories[index]({
         config, dbPath,
-        ...(physical && { publishScene: (ref, frame) => host("physical", ref, frame) }),
+        ...(physical && { publishScene: (ref, frame) => host("physical", id, ref, frame) }),
         get store() {
           return store ??= stores.adopt(SqliteWorldStore.open(storeFile, id), db => db.close());
         },
@@ -97,7 +99,10 @@ async function boot({ dataRoot, configPath, entries, hostRoutes }: WorldBoot) {
       });
       // Transfer ownership before binding. Only a paired Room can supply the home access identity.
       yield { worldId: id, installation, operations, world: instance, mountAccess: physical ? false as const : undefined };
-      if (physical && typeof instance.request !== "function") throw Error("Missing HD0 scene port");
+      if (physical) {
+        if (typeof instance.request !== "function") throw Error("Missing residence scene port");
+        residence = { world: id, request: instance.request.bind(instance) };
+      }
       bindHost(id, instance);
     }
   }
@@ -142,18 +147,19 @@ const host = connect<HostCalls>(process, {
   releaseActor: (persona, instance) => personal.releaseActor(persona, instance),
   ...requests,
   scene(id, command) {
-    const home = adapter("hd0");
-    if (!home?.request) throw Error("hd0_missing");
-    return home.request(id, command);
+    // The command never gets to choose which World receives a checkpoint.
+    if (!residence) throw Error("residence_missing");
+    return residence.request(id, command);
   },
   inspect: id => adapter(id)?.setupStatus?.(),
   bind: (id, personaId) => adapter(id)!.setDefaultPersona!(personaId),
   reality(installation, fields) {
     // The launcher's verified identity comes from UseEma, not a frame or a URL.
-    room ??= hub.access.mount("hd0", { installation });
+    if (!residence) return { connected: false, permissions: {}, data: {} };
+    room ??= hub.access.mount(residence.world, { installation });
     return fields === undefined
       ? room.port.read("real")
-      : room.port.request("real", fields, "HD0：同步窗外光照与天气，估算阳台体感、室温变化和晾晒速度。");
+      : room.port.request("real", fields, "住处：同步窗外光照与天气，估算室外体感和室温变化。");
   },
   leaveRoom() {
     room?.dispose();

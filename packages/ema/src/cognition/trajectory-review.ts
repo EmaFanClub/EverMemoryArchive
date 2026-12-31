@@ -6,6 +6,12 @@
 export type ReviewScope = Readonly<{ actor: string; space: string }>;
 export const reviewResults = Object.freeze(["applied","started","completed","cancelled","failed","unconfirmed"] as const);
 export const reviewEffects = Object.freeze(["echo","offered","release"] as const);
+// A turn and its observers must agree which failures admit a retry.
+const transport = Object.freeze(["timeout","connection","transport","upstream","stream"]);
+export const actorFaults = Object.freeze({
+  transport,
+  turn: Object.freeze([...transport,"setup","format","auth","quota","rate","request","usage","action"]),
+});
 export type ReviewResult = typeof reviewResults[number];
 export type ReviewEffect = typeof reviewEffects[number];
 export interface TrajectoryFact {

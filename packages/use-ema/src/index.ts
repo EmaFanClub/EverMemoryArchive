@@ -40,6 +40,7 @@ import {
   type RegisteredWorldPluginEntry,
 } from "./world-contract.js";
 import { createUseEmaRoutes } from "./routes.js";
+import { roomOrigin } from "./studio-chat.js";
 import { RoomProcess, pairedRoom } from "./children.js";
 import { ActorHost } from "./services/actor-host.js";
 import type { Memory } from "./services/session-memory.js";
@@ -95,8 +96,9 @@ function collectWorldContributions(
   rawContributions: ReadonlyArray<{ id: string; from?: string; data: unknown; code?: unknown }>,
   client: WorldProcess,
   mounts: AsyncDisposableStack,
-): Map<string, RegisteredWorldPluginEntry> {
+) {
   const worldsById = new Map<string, RegisteredWorldPluginEntry>();
+  const homes: RegisteredWorldPluginEntry[] = [];
   for (const entry of rawContributions) {
     const data = entry.data as unknown as EmaWorldContribution;
     const source = entry.code as WorldSource | undefined;
@@ -115,20 +117,22 @@ function collectWorldContributions(
     if (worldsById.has(safeWorldId)) {
       throw new Error(`[use-ema] Duplicate world contribution for worldId '${safeWorldId}'.`);
     }
-    const { moduleUrl, dispose } = source(req => client.ownerRequest({ world: safeWorldId }, req));
+    const { moduleUrl, residence, dispose } = source(req => client.ownerRequest({ world: safeWorldId }, req));
     if (dispose) mounts.defer(dispose);
     const url = new URL(moduleUrl);
     if (url.protocol !== "file:") throw Error("Expected an installed World module: " + safeWorldId);
-    if (safeWorldId === "hd0") {
-      // Only this installed module receives private scene checkpoints. Never trust data.packageName.
+    if (residence) {
+      // A home can receive private checkpoints. Check the installed entry, not data.packageName.
       const main = fs.realpathSync(url);
       const dir = path.dirname(path.dirname(main));
       const pkg = JSON.parse(fs.readFileSync(path.join(dir, "package.json"), "utf8"));
-      if (entry.from !== "EmaRoomHd0Plugin" || entry.id !== "ema-world-room-hd0.world" ||
-          pkg.name !== "@penguinharness/ema-world-room-hd0" || path.resolve(dir, pkg.main) !== main)
-        throw Error("Invalid HD0 World installation");
+      const table = JSON.parse(fs.readFileSync(path.join(dir, "ifaces.json"), "utf8"));
+      const declared = entry.from && table.modules?.[entry.from]?.contributes?.["UseEmaPlugin.worlds"];
+      if (pkg.name !== `@penguinharness/ema-world-room-${safeWorldId}` || path.resolve(dir, pkg.main) !== main ||
+          !Array.isArray(declared) || !declared.some(item => item.id === entry.id && item.worldId === safeWorldId))
+        throw Error("Invalid residence installation: " + safeWorldId);
     }
-    worldsById.set(safeWorldId, {
+    const installed: RegisteredWorldPluginEntry = {
       contributionId: entry.id,
       moduleUrl,
       // Only installed code, not self-reported metadata, can carry a persistent grant.
@@ -145,9 +149,13 @@ function collectWorldContributions(
       packageName: typeof data.packageName === "string" ? data.packageName : undefined,
       capabilities: data.capabilities,
       configFields: Array.isArray(data.configFields) ? data.configFields : undefined,
-    });
+    };
+    worldsById.set(safeWorldId, installed);
+    if (residence) homes.push(installed);
   }
-  return worldsById;
+  // Never assign a private archive by contribution order. Other Worlds can still run.
+  if (homes.length > 1) for (const home of homes) worldsById.delete(home.worldId);
+  return { entries: worldsById, home: homes.length === 1 ? homes[0] : undefined };
 }
 
 function collectPersonaContributions(
@@ -193,12 +201,6 @@ function collectPersonaContributions(
 
 @Module({
   contributes: {
-    "PluginLibraryModule.deps": [
-      {
-        id: "use-ema.deps",
-        deps: [{ package: "@penguinharness/ema-world-room-hd0" }],
-      },
-    ],
     "PluginLibraryModule.cards": [
       {
         id: "use-ema.card",
@@ -314,7 +316,7 @@ export class UseEmaPlugin {
       return ack;
     };
     const actors = new ActorHost(dataRoot, emaConfig, world.openScene, requestWorld, this.memory, world.releaseActor);
-    const room = new RoomProcess(world, id => pairedRoom(id, actors, this.routes));
+    const room = new RoomProcess(world, id => pairedRoom(id, actors, actors.localRoom?.code.chat ? this.routes : undefined));
     let closeCompanion: (() => Promise<void>) | undefined;
     let stopping: Promise<void> | undefined;
     const stop = () => stopping ??= (async () => {
@@ -327,7 +329,13 @@ export class UseEmaPlugin {
       if (failed) throw failed.reason;
     })();
     try {
-      const entries = collectWorldContributions(contributions.worlds ?? [], world, mounts);
+      const { entries, home } = collectWorldContributions(contributions.worlds ?? [], world, mounts);
+      if (home) {
+        // Take executable code from the verified entry itself, not the contributor's return value.
+        const { residence: code }: Pick<ReturnType<WorldSource>, "residence"> = await import(home.moduleUrl);
+        if (typeof code?.Runtime !== "function") throw Error("Invalid residence: " + home.worldId);
+        actors.residence = { id: home.worldId, code };
+      }
       if (process.env.EMA_VRC_AGENT_ID?.trim()) {
         if (entries.has("vrc")) throw Error("Duplicate World: vrc");
         entries.set("vrc", {
@@ -363,9 +371,13 @@ export class UseEmaPlugin {
       closeCompanion = companion.dispose;
       registerHubCognitiveRoutes(world, { companion, senses, actors });
       registerHubMemoryAndMemoRoutes(world, companion);
-      await world.start({ dataRoot, configPath: emaConfig.configPath, entries: [...entries.values()] }, companion);
-      for (const { code } of contributions.rooms ?? []) {
-        if (typeof code === "function") mounts.defer((code as BindRoom)(room.start));
+      await world.start({
+        dataRoot, configPath: emaConfig.configPath, entries: [...entries.values()], residence: home?.worldId,
+      }, companion);
+      for (const { id, code } of contributions.rooms ?? []) {
+        if (typeof code !== "function") continue;
+        mounts.defer((code as BindRoom)(room.start));
+        if (id === "ema-world-room.host") actors.localViewer = roomOrigin.world;
       }
       const runtime = {
         dataRoot, configPath: emaConfig.configPath, actors, builtinPersonas, worldPlugins,

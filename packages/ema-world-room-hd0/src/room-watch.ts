@@ -3,6 +3,7 @@ import {
 } from "rxjs";
 import { hd0House, hd0Shared } from "./hd0-actions.ts";
 import { readRoomFrame } from "./hd0-view.ts";
+import type { actorFaults } from "@prism-shadow/EverMemoryArchive/world-sdk";
 
 const houseIds = hd0House.map(d => d.id), sharedIds = hd0Shared.map(d => d.id);
 type View = {
@@ -22,12 +23,12 @@ function revision(previous: Revision, frame: Frame): Revision {
   return { key, seq, frame: frame && { ...frame, seq } };
 }
 
-export function roomWatch(read: (now: number) => View, clock: () => number) {
+export function roomWatch(read: (now: number) => View, clock: () => number, faults: typeof actorFaults) {
   const samples = new Subject<number>();
   const view = samples.pipe(map(read), share());
   function audience(monitor: boolean) {
     const project = ({ refreshAt, ...value }: View) => ({
-      frame: readRoomFrame({ ...value, seq: 0, age: 0 }, monitor, houseIds, sharedIds),
+      frame: readRoomFrame({ ...value, seq: 0, age: 0 }, monitor, houseIds, sharedIds, faults),
       refreshAt,
     });
     const current = view.pipe(map(project));
