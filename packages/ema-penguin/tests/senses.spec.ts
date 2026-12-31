@@ -2,7 +2,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { expect, it, onTestFinished } from "vitest";
-import { ensureEmaGlobalConfig, loadEmaGlobalConfig, updateEmaSensesSection } from "../src/index.js";
+import { ensureEmaGlobalConfig, loadEmaGlobalConfig } from "../src/project.js";
+import { updateEmaSensesSection } from "../src/project-write.js";
 
 function makeTmpDir() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ema-senses-config-"));

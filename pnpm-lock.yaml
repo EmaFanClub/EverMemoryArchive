@@ -264,9 +264,9 @@ importers:
       '@prism-shadow/ema-cognition':
         specifier: workspace:*
         version: link:../ema-cognition
-      '@prism-shadow/ema-config':
+      '@prism-shadow/ema-core':
         specifier: workspace:*
-        version: link:../ema-config
+        version: link:../ema-core
       '@prism-shadow/ema-memory':
         specifier: workspace:*
         version: link:../ema-memory
@@ -311,6 +311,9 @@ importers:
       '@prism-shadow/ema-cognition':
         specifier: workspace:*
         version: link:../ema-cognition
+      '@prism-shadow/ema-core':
+        specifier: workspace:*
+        version: link:../ema-core
       '@prism-shadow/ema-world':
         specifier: workspace:*
         version: link:../ema-world
@@ -326,9 +329,9 @@ importers:
       '@prism-shadow/ema-action':
         specifier: workspace:*
         version: link:../ema-action
-      '@prism-shadow/ema-config':
+      '@prism-shadow/ema-core':
         specifier: workspace:*
-        version: link:../ema-config
+        version: link:../ema-core
       '@prism-shadow/ema-memory':
         specifier: workspace:*
         version: link:../ema-memory
@@ -360,28 +363,14 @@ importers:
       '@prism-shadow/ema-action':
         specifier: workspace:*
         version: link:../ema-action
+      '@prism-shadow/ema-core':
+        specifier: workspace:*
+        version: link:../ema-core
       '@prism-shadow/ema-world':
         specifier: workspace:*
         version: link:../ema-world
 
-  packages/ema-config:
-    dependencies:
-      smol-toml:
-        specifier: ^1.9.1
-        version: 1.9.1
-    devDependencies:
-      '@prism-shadow/ema-actor':
-        specifier: workspace:*
-        version: link:../ema-actor
-      '@prism-shadow/ema-budget':
-        specifier: workspace:*
-        version: link:../ema-budget
-      '@prism-shadow/ema-cognition':
-        specifier: workspace:*
-        version: link:../ema-cognition
-      '@prism-shadow/ema-world':
-        specifier: workspace:*
-        version: link:../ema-world
+  packages/ema-core: {}
 
   packages/ema-memory:
     devDependencies:
@@ -410,9 +399,15 @@ importers:
       '@prism-shadow/ema-actor':
         specifier: workspace:*
         version: link:../ema-actor
-      '@prism-shadow/ema-config':
+      '@prism-shadow/ema-budget':
         specifier: workspace:*
-        version: link:../ema-config
+        version: link:../ema-budget
+      '@prism-shadow/ema-cognition':
+        specifier: workspace:*
+        version: link:../ema-cognition
+      '@prism-shadow/ema-core':
+        specifier: workspace:*
+        version: link:../ema-core
       '@prism-shadow/ema-world':
         specifier: workspace:*
         version: link:../ema-world
@@ -429,9 +424,6 @@ importers:
       '@prism-shadow/ema-cognition':
         specifier: workspace:*
         version: link:../ema-cognition
-      '@prism-shadow/ema-config':
-        specifier: workspace:*
-        version: link:../ema-config
       '@prism-shadow/ema-memory':
         specifier: workspace:*
         version: link:../ema-memory
@@ -451,9 +443,6 @@ importers:
       '@prism-shadow/ema-actor':
         specifier: workspace:*
         version: link:../ema-actor
-      '@prism-shadow/ema-config':
-        specifier: workspace:*
-        version: link:../ema-config
       '@prism-shadow/ema-memory':
         specifier: workspace:*
         version: link:../ema-memory
@@ -476,6 +465,9 @@ importers:
       '@prism-shadow/ema-action':
         specifier: workspace:*
         version: link:../ema-action
+      '@prism-shadow/ema-core':
+        specifier: workspace:*
+        version: link:../ema-core
 
   plugins/ema-persona-aoi-rei:
     devDependencies:

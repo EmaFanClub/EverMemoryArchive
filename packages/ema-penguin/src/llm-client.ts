@@ -14,7 +14,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { aborted } from "node:util";
 import { readSse } from "@prismshadow/amsp";
-import { loadEmaGlobalConfig } from "#config";
+import { loadEmaGlobalConfig } from "./project.js";
 import type { LiveConversationTurn } from "#actor/cognition/actor-session.js";
 import { estimateCostUsd } from "./pricing.js";
 import {

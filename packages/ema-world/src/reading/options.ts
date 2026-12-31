@@ -1,5 +1,6 @@
 import { validatePublicHttpsFeedUrl } from "../public-url.js";
-import { requireStringArray, type RouteKey } from "../settings.js";
+import { requireStringArray } from "#core/config.js";
+import type { RouteKey } from "../settings.js";
 
 export interface EmaPersonaInterestConfig {
   /** Combined companion & owner-cultivated interest topics (e.g. ["可爱动物", "深海生物", "AI Agent"]). */
@@ -128,5 +129,23 @@ export function parseReadingInterests(
     ...(typeof rawInt.max_items_per_browse === "number"
       ? { maxItemsPerBrowse: rawInt.max_items_per_browse }
       : {}),
+  };
+}
+
+export function parseReadingOptions(
+  entry: Record<string, unknown>, personaId: string, sourcePath: string,
+): ReadingOptions {
+  if (entry.public_shelf !== undefined && typeof entry.public_shelf !== "boolean") {
+    throw new Error(`[EMA Config Panic] Expected boolean activities.personas.${personaId}.public_shelf`);
+  }
+  const raw = entry.interests;
+  if (raw !== undefined && (!raw || typeof raw !== "object" || Array.isArray(raw))) {
+    throw new Error(`[EMA Config Panic] Invalid activities.personas.${personaId}.interests in ${sourcePath}`);
+  }
+  const interests = raw ? parseReadingInterests(raw as Record<string, unknown>, personaId, sourcePath) : undefined;
+  return {
+    ...parsePlaceOptions(entry),
+    ...(entry.public_shelf === true ? { publicShelf: true } : {}),
+    ...(interests ? { interests } : {}),
   };
 }

@@ -507,7 +507,8 @@ owner_approved_bins = []
 
     it("panics immediately when global or agent config.toml is missing or malformed", async () => {
       const path = await import("node:path");
-      const { loadEmaGlobalConfig, loadEmaAgentConfig } = await import("#config");
+      const { loadEmaGlobalConfig } = await import("#penguin/project.js");
+      const { loadEmaAgentConfig, assertSandboxBinaryAllowed } = await import("#penguin/sandbox.js");
 
       expect(() => loadEmaGlobalConfig("/tmp/non-existent-ema-config-99999.toml")).toThrow(
         /\[EMA Config Panic\] Global config\.toml not found/,
@@ -529,7 +530,6 @@ owner_approved_bins = []
       expect(sakanaCfg.world).not.toHaveProperty("url");
       expect(sakanaCfg.sandbox?.ownerApprovedBins).toEqual([]);
 
-      const { assertSandboxBinaryAllowed } = await import("#config");
       expect(() => assertSandboxBinaryAllowed("node", globalCfg, sakanaCfg)).not.toThrow();
       expect(() => assertSandboxBinaryAllowed("ssh", globalCfg, sakanaCfg)).toThrow(
         /\[EMA Sandbox Panic\] Binary 'ssh' is blocked \(not in sandbox bin whitelist\)\. Execution requires explicit approval from the EMA Agent Owner/,

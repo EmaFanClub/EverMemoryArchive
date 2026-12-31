@@ -19,11 +19,10 @@ import {
   type EmaWorldPart,
   type Id,
 } from "#world";
-import { worldStringList } from "#world/settings.js";
-import type { EmaGlobalConfig } from "#config";
+import { worldStringList, type WorldSettings } from "#world/settings.js";
 import { assertAgentIdentity } from "./identity.js";
 
-export function penguinChannels(cfg: EmaGlobalConfig) {
+export function penguinChannels<C extends WorldSettings>(cfg: C) {
   return worldStringList(cfg, "channel", "channels");
 }
 

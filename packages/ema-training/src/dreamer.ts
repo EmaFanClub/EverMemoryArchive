@@ -20,7 +20,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import { loadEmaGlobalConfig } from "#config";
+import { loadEmaGlobalConfig } from "#penguin/project.js";
 import type { LiveConversationTurn } from "#actor/cognition/actor-session.js";
 import type { MemoryItem } from "#memory/records.js";
 import type { LlmCallMetrics, LlmCallOptions } from "#penguin/sse-stream.js";

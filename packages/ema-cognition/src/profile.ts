@@ -1,5 +1,4 @@
-import type { DialogueMode } from "#cognition/world-turn.js";
-import type { EmaGlobalConfig } from "./types.js";
+import type { DialogueMode } from "./world-turn.js";
 
 /** Assembly choices are independent of the identity and of the pinned route. */
 export interface CognitionProfile {
@@ -39,47 +38,9 @@ export function parseCognitionConfig(raw: unknown): EmaCognitionConfig | undefin
   return { personas };
 }
 
-export function cognitionFor(
-  cfg: EmaGlobalConfig | undefined,
+export function cognitionFor<C extends object>(
+  cfg: (C & { cognition?: EmaCognitionConfig }) | undefined,
   id: string,
 ): Readonly<CognitionProfile> {
   return cfg?.cognition?.personas[id] ?? DEFAULT_PROFILE;
-}
-
-/** No model-name guessing, no route fallback. Never put channel tastes in the shared prefix. */
-export function dialogueForRoute(
-  cfg: EmaGlobalConfig | undefined,
-  id: string,
-  world: string,
-  channelId: string,
-) {
-  const { dialogue } = cognitionFor(cfg, id);
-  const pin = cfg?.activities?.personas[id];
-  if (!pin || pin.world !== world || pin.channelId !== channelId) return { dialogue };
-  return { dialogue, initiative: pin.initiative, contactNote: pin.contactNote, contactFacts: pin.contactFacts,
-    stickerDrawer: pin.stickerDrawer, publicShelf: pin.publicShelf };
-}
-
-export function memoryModelsFor(cfg: EmaGlobalConfig, id: string) {
-  if (cognitionFor(cfg, id).memory === "standard") {
-    return {
-      d0Model: {
-        provider: "penguin-go",
-        modelId: "gemini-3.8-flash",
-        thinkingLevel: "low" as const,
-      },
-    };
-  }
-  const override = cfg.model?.personas?.[id];
-  const provider = override?.provider || cfg.model?.provider;
-  const modelId = override?.modelId || cfg.model?.modelId;
-  if (!provider || !modelId) {
-    throw new Error(
-      `[EMA Config Panic] cognition.personas.${id}.memory=actor needs an explicit provider and model_id`,
-    );
-  }
-  return {
-    d0Model: { provider, modelId, thinkingLevel: "low" as const },
-    model: { provider, modelId, thinkingLevel: "high" as const },
-  };
 }

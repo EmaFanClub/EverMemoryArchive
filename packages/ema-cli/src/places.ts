@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { loadEmaGlobalConfig } from "#config";
+import { loadEmaGlobalConfig } from "#penguin/project.js";
 import type { ReadingPin } from "#world/reading/options.js";
 import { placeStatus } from "#world/reading/places.js";
 

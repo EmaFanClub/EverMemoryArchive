@@ -10,7 +10,7 @@ import {
   loadEmaGlobalConfig,
   updateEmaActivitiesPersonaSection,
 } from "../src/index.js";
-import { parseActivitiesConfig } from "#config/parsers.js";
+import { parseActivitiesConfig } from "#actor/activities/config.js";
 
 describe("Opt-in initiative and delivery policy", () => {
   it("preserves the default; reads and validates explicit policy and initiative", () => {

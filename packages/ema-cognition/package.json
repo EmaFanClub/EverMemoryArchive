@@ -7,6 +7,7 @@
     "./dist/media-preview-worker.js"
   ],
   "exports": {
+    "./profile.js": "./dist/profile.js",
     "./senses/config.js": "./dist/senses/config.js",
     "./senses/types.js": "./dist/senses/types.js",
     "./speaker.js": "./dist/speaker.js",
@@ -15,6 +16,7 @@
   },
   "imports": {
     "#action/*": "@prism-shadow/ema-action/*",
+    "#core/*": "@prism-shadow/ema-core/*",
     "#world": "@prism-shadow/ema-world",
     "#world/*": "@prism-shadow/ema-world/*"
   },
@@ -30,6 +32,7 @@
   },
   "devDependencies": {
     "@prism-shadow/ema-action": "workspace:*",
+    "@prism-shadow/ema-core": "workspace:*",
     "@prism-shadow/ema-world": "workspace:*"
   }
 }

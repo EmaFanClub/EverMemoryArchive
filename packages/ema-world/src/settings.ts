@@ -1,4 +1,7 @@
 import path from "node:path";
+import {
+  type ConfigSource, parseStringRecord, requireNonEmptyString, requireStringArray, resolveConfigRelativePath,
+} from "#core/config.js";
 
 export interface RouteKey {
   world: string;
@@ -7,8 +10,7 @@ export interface RouteKey {
 }
 
 /** The World snapshot and its source for diagnostics, independent of the host. */
-export interface WorldSettings {
-  configPath: string;
+export interface WorldSettings extends ConfigSource {
   world: {
     dataDir: string;
     /** TOML snapshot. Installed Worlds own validation and defaults for their own table. */
@@ -20,13 +22,15 @@ export interface WorldSettings {
   };
 }
 
-export function requireStringArray(val: unknown, fieldName: string, sourcePath: string): string[] {
-  if (!Array.isArray(val) || val.some((item) => typeof item !== "string")) {
-    throw new Error(
-      `[EMA Config Panic] Missing or invalid string array field '${fieldName}' in ${sourcePath}`,
-    );
+export function splitList(val: unknown): string[] {
+  if (Array.isArray(val)) return val.map((x) => String(x).trim()).filter(Boolean);
+  if (typeof val === "string") {
+    return val
+      .split(/[,，\n\s]+/)
+      .map((x) => x.trim())
+      .filter(Boolean);
   }
-  return val.map((item) => item.trim());
+  return [];
 }
 
 /** Inspect only the selected World's settings, from the same bytes as its bindings. */
@@ -47,4 +51,41 @@ export function worldStringList<C extends WorldSettings>(cfg: C, id: string, fie
 export function worldDbPath<C extends WorldSettings>(cfg: C, id: string) {
   const custom = cfg.world.customDbPaths;
   return custom && Object.hasOwn(custom, id) ? custom[id] : path.join(cfg.world.dataDir, id + "-world.sqlite");
+}
+
+/** Resolve the [world] envelope only. Each installed World interprets its table. */
+export function parseWorldSettings(raw: unknown, sourcePath: string): WorldSettings["world"] {
+  if (!raw || typeof raw !== "object") {
+    throw new Error(`[EMA Config Panic] Missing [world] section in ${sourcePath}`);
+  }
+  const { data_dir, bindings: bound, installed_by_persona, ...sections } = raw as Record<string, unknown>;
+  const dataDir = requireNonEmptyString(data_dir, "world.data_dir", sourcePath);
+  const customDbPaths: Record<string, string> = Object.create(null);
+  for (const [id, table] of Object.entries(sections)) {
+    if (!table || typeof table !== "object" || Array.isArray(table) || !("db_path" in table)) continue;
+    const file = table.db_path;
+    if (typeof file === "string" && file.trim()) customDbPaths[id] = resolveConfigRelativePath(file, sourcePath);
+  }
+  const bindings = parseStringRecord(bound);
+  return { dataDir, sections, customDbPaths, ...(bindings ? { bindings } : {}) };
+}
+
+export function parseAgentWorlds(raw: unknown, sourcePath: string): Record<string, { channelId: string }> {
+  const worlds: Record<string, { channelId: string }> = Object.create(null);
+  for (const [id, table] of Object.entries(raw ?? {})) {
+    if (table && typeof table === "object" && "channel_id" in table) {
+      worlds[id] = { channelId: requireNonEmptyString(table.channel_id, `world.${id}.channel_id`, sourcePath) };
+    }
+  }
+  return worlds;
+}
+
+export function parseRouteKey(entry: Record<string, unknown>, personaId: string, sourcePath: string): RouteKey {
+  const field = `activities.personas.${personaId}`;
+  const world = requireNonEmptyString(entry.world, field + ".world", sourcePath);
+  const channelId = requireNonEmptyString(entry.channel_id, field + ".channel_id", sourcePath);
+  if (entry.scope !== undefined && typeof entry.scope !== "string") {
+    throw new Error(`[EMA Config Panic] ${field}.scope must be a string in ${sourcePath}`);
+  }
+  return { world, channelId, scope: entry.scope?.trim() || channelId };
 }

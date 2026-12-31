@@ -4,7 +4,7 @@ import {
   coldArchive, legacyMemoryContext, listArchiveScenes, readArchiveIndex,
   readColdArchiveSceneVerbatim, resolveEpochChildScenes, type ColdArchiveEntry,
 } from "#memory/archive/store.js";
-import { loadEmaGlobalConfig } from "#config";
+import { loadEmaGlobalConfig } from "#penguin/project.js";
 import { resolveWorldHubConnection, requestWorldHubEndpoint } from "#penguin/world-connection.js";
 
 export async function runMemoryCliCommand(args: string[]): Promise<void> {

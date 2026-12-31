@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { runScheduleCliCommand } from "#cli/schedule-commands.js";
-import { ensureEmaGlobalConfig } from "#config";
+import { ensureEmaGlobalConfig } from "#penguin/project.js";
 import {
   USE_EMA_WORLD_ROUTE_PREFIX,
   discoverHostedWorldHub,

@@ -10,7 +10,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { parse as parseToml } from "smol-toml";
-import { loadEmaGlobalConfig } from "#config";
+import { loadEmaGlobalConfig } from "./project.js";
 import type { LlmCallMetrics } from "./sse-stream.js";
 
 export interface ModelPricingRates {
