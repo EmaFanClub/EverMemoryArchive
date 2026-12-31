@@ -21,14 +21,150 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import {
-  assertSandboxBinaryAllowed,
-  isEmaAgent,
-  loadEmaAgentConfig,
-  loadEmaGlobalConfig,
-  type EmaAgentSpecificConfig,
-  type EmaGlobalConfig,
-} from "./index.js";
+import { parse as parseToml } from "smol-toml";
+import { type ConfigSource, requireNonEmptyString, requireStringArray } from "#core/config.js";
+import { parseAgentWorlds } from "#world/settings.js";
+import { loadEmaGlobalConfig, type EmaGlobalConfig } from "./project.js";
+
+export interface EmaAgentSpecificConfig extends ConfigSource {
+  agent: {
+    id: string;
+    name: string;
+    owner: string;
+  };
+  world: Record<string, {channelId: string}>;
+  sandbox?: {
+    ownerApprovedBins: string[];
+  };
+}
+
+/**
+ * Loads and validates an agent-specific `config.toml` file
+ * (`<app_data_dir>/agents/<agentId>/agent_state/config.toml`).
+ * Panics immediately if the file is missing or malformed.
+ */
+export function loadEmaAgentConfig(
+  agentId: string,
+  options:
+    | string
+    | {
+        globalConfigPath?: string;
+        agentConfigPath?: string;
+        appDataDir?: string;
+      } = {},
+): EmaAgentSpecificConfig {
+  const opts = typeof options === "string" ? { appDataDir: options } : options;
+  if (!opts.agentConfigPath) {
+    if (!agentId || agentId === "." || agentId === ".." || !/^[A-Za-z0-9._-]+$/.test(agentId)) {
+      throw new Error(`[EMA Config Panic] Invalid agentId '${agentId}'.`);
+    }
+  }
+  const appDataDir = opts.appDataDir || loadEmaGlobalConfig(opts.globalConfigPath).appDataDir;
+  const resolvedAgentPath = opts.agentConfigPath
+    ? path.resolve(opts.agentConfigPath)
+    : path.join(appDataDir, "agents", agentId, "agent_state", "config.toml");
+
+  if (!fs.existsSync(resolvedAgentPath)) {
+    throw new Error(
+      `[EMA Config Panic] Agent config.toml for '${agentId}' not found at: ${resolvedAgentPath}`,
+    );
+  }
+
+  const rawText = fs.readFileSync(resolvedAgentPath, "utf8");
+  const parsed = parseToml(rawText);
+
+  if (!parsed.agent || typeof parsed.agent !== "object") {
+    throw new Error(`[EMA Config Panic] Missing [agent] section in ${resolvedAgentPath}`);
+  }
+  const agent = parsed.agent as Record<string, unknown>;
+  const world = parseAgentWorlds(parsed.world, resolvedAgentPath);
+  return {
+    configPath: resolvedAgentPath,
+    agent: {
+      id: requireNonEmptyString(agent.id, "agent.id", resolvedAgentPath),
+      name: requireNonEmptyString(agent.name, "agent.name", resolvedAgentPath),
+      owner: requireNonEmptyString(agent.owner, "agent.owner", resolvedAgentPath),
+    },
+    world,
+    ...(parsed.sandbox && typeof parsed.sandbox === "object"
+      ? {
+          sandbox: {
+            ownerApprovedBins: requireStringArray(
+              (parsed.sandbox as Record<string, unknown>).owner_approved_bins,
+              "sandbox.owner_approved_bins",
+              resolvedAgentPath,
+            ),
+          },
+        }
+      : {}),
+  };
+}
+
+/**
+ * Verifies that `binName` is in the global `allowed_bins` or the agent's `owner_approved_bins`.
+ * Panics immediately if the binary is not whitelisted, requiring explicit EMA Agent Owner approval.
+ */
+export function assertSandboxBinaryAllowed(
+  binName: string,
+  globalCfg: EmaGlobalConfig,
+  agentCfg?: EmaAgentSpecificConfig | null,
+): void {
+  if (!globalCfg.sandbox || globalCfg.sandbox.allowedBins.length === 0) {
+    throw new Error(
+      `[EMA Sandbox Panic] Missing or empty [sandbox].allowed_bins in ${globalCfg.configPath}`,
+    );
+  }
+  const baseName = path.basename(binName.trim());
+  const allowed = new Set([
+    ...globalCfg.sandbox.allowedBins,
+    ...(agentCfg?.sandbox?.ownerApprovedBins ?? []),
+  ]);
+  if (!allowed.has(baseName)) {
+    const owner = agentCfg?.agent.owner || globalCfg.sandbox.owner;
+    const targetConfig = agentCfg?.configPath || globalCfg.configPath;
+    throw new Error(
+      `[EMA Sandbox Panic] Binary '${baseName}' is blocked (not in sandbox bin whitelist). Execution requires explicit approval from the EMA Agent Owner ('${owner}') via [sandbox].owner_approved_bins in ${targetConfig}.`,
+    );
+  }
+}
+
+/**
+ * Determines whether a given agent is an EMA companion agent subject to the
+ * Dual-Whitelist sandbox. An agent is an EMA companion if:
+ * 1. It is explicitly listed in `[sandbox].ema_agents` in global `config.toml`, OR
+ * 2. Its agent directory contains `agent_state/config.toml` with valid `[agent]` and `[world]` sections.
+ */
+export function isEmaAgent(
+  agentId: string,
+  options: {
+    globalCfg?: EmaGlobalConfig | null;
+    agentDir?: string;
+    appDataDir?: string;
+  } = {},
+): boolean {
+  if (options.globalCfg?.sandbox?.emaAgents?.includes(agentId)) {
+    return true;
+  }
+  const appDataDir = options.appDataDir ?? options.globalCfg?.appDataDir;
+  const agentDir =
+    options.agentDir ??
+    (appDataDir ? path.join(appDataDir, "agents", agentId) : undefined);
+  if (agentDir) {
+    const agentCfgPath = path.join(agentDir, "agent_state", "config.toml");
+    if (fs.existsSync(agentCfgPath)) {
+      try {
+        const raw = fs.readFileSync(agentCfgPath, "utf8");
+        const parsed = parseToml(raw);
+        if (parsed && typeof parsed === "object" && parsed.agent && parsed.world) {
+          return true;
+        }
+      } catch {
+        return false;
+      }
+    }
+  }
+  return false;
+}
 
 export interface EmaSandboxProfileOptions {
   workspaceRoot: string;
@@ -525,5 +661,3 @@ export function getEmaSandboxStatus(options: {
     sshBlocked: !effectiveBins.includes("ssh"),
   };
 }
-
-export { assertSandboxBinaryAllowed, isEmaAgent };

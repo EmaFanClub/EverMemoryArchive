@@ -2,7 +2,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { EMA_APP_ID, PENGUIN_SYSTEM_AGENT_ID, resolveEmaPluginDataDir } from "#config";
+import { EMA_APP_ID, PENGUIN_SYSTEM_AGENT_ID, resolveEmaPluginDataDir } from "./paths.js";
 
 export const USE_EMA_WORLD_ROUTE_PREFIX = "/api/plugins/@penguinharness/use-ema";
 

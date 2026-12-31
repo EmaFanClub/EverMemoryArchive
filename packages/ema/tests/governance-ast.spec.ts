@@ -6,7 +6,7 @@ import {
   checkPackageBoundaries,
   extractModuleReferencesFromSource,
 } from "../../../scripts/check-governance.mjs";
-import { loadEmaAgentConfig } from "#config";
+import { loadEmaAgentConfig } from "#penguin/sandbox.js";
 import { evaluateToolFirewallDecision } from "./e2e/worlds.js";
 import { SqliteWorldStore } from "#world/worlds/sqlite-store.js";
 

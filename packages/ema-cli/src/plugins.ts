@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { pathToFileURL } from "node:url";
+import type { EmaCliModule } from "#core/cli.js";
 import type { CliCommandData } from "@prismshadow/penguin-core/cli";
 
 // EMA runs its existing argv handlers in the terminal. This isn't a Penguin
@@ -11,12 +12,6 @@ type Contribution = CliCommandData & {
   usage: string;
   aliases?: string[];
   world?: string;
-};
-
-type LocalCli = {
-  default(args: string[]): Promise<void>;
-  formatWorldItem?(item: Record<string, unknown>): Record<string, unknown> | undefined;
-  formatWorldResult?(targetPath: string, result: Record<string, unknown>): unknown;
 };
 
 const manifest = new URL("./plugins.json", import.meta.url);
@@ -44,7 +39,7 @@ function resolve(entry: Contribution): URL | undefined {
 
 export const plugins = entries.map(entry => {
   const url = resolve(entry);
-  const load = url && ((): Promise<LocalCli> => import(url.href));
+  const load = url && ((): Promise<EmaCliModule> => import(url.href));
   return { ...entry, load };
 });
 

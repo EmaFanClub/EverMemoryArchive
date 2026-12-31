@@ -24,8 +24,15 @@ export {
   escapeXml, formatBatchToXml, MAX_OBSERVER_CONTEXT_MESSAGES, validateInputXml, type FormatBatchXmlOptions,
 } from "#cognition/input-xml.js";
 export type { ContextStage, InboxMode, InboxBasis, InboxStage, InboxRoute, InboxEvent } from "#cognition/inbox-store.js";
-export * from "#config";
-export { requireStringArray, worldDbPath, worldSection, worldStringList } from "#world/settings.js";
+export { requireStringArray, parseStringRecord, resolveConfigRelativePath } from "#core/config.js";
+export { splitList, worldDbPath, worldSection, worldStringList } from "#world/settings.js";
+export type { EmaPersonaActivityConfig, EmaActivitiesConfig } from "#actor/activities/config.js";
+export type { EmaPersonaModelOverride, EmaModelConfig } from "#penguin/model.js";
+export type { EmaGlobalSandboxConfig } from "#penguin/sandbox-policy.js";
+export * from "#penguin/paths.js";
+export * from "#penguin/project.js";
+export * from "#penguin/project-write.js";
+export { type EmaAgentSpecificConfig, loadEmaAgentConfig, assertSandboxBinaryAllowed, isEmaAgent } from "#penguin/sandbox.js";
 export { readRegularFileBounded } from "#cognition/safe-file-read.js";
 export * from "#world/worlds/sqlite-store.js";
 export * from "#world/worlds/party.js";

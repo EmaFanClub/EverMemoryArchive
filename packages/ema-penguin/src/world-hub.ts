@@ -2,7 +2,7 @@
 import fs from "node:fs";
 import { createWorldHub, type SharedWorldHub, type WorldHubOptions } from "#world";
 import { worldDbPath } from "#world/settings.js";
-import { loadEmaGlobalConfig, type EmaGlobalConfig } from "#config";
+import { loadEmaGlobalConfig, type EmaGlobalConfig } from "./project.js";
 import { PenguinChannelWorld, penguinChannels } from "./channel-world.js";
 
 export type { SharedWorldHub };

@@ -21,7 +21,10 @@
     "./settings.js": "./dist/settings.js",
     "./world-post.js": "./dist/world-post.js"
   },
-  "imports": { "#action": "@prism-shadow/ema-action" },
+  "imports": {
+    "#action": "@prism-shadow/ema-action",
+    "#core/*": "@prism-shadow/ema-core/*"
+  },
   "scripts": {
     "build": "node -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\" && tsc",
     "typecheck": "tsc --noEmit",
@@ -31,5 +34,8 @@
     "@prismshadow/penguin-core": "^0.2.21",
     "hono": "^4.13.16"
   },
-  "devDependencies": { "@prism-shadow/ema-action": "workspace:*" }
+  "devDependencies": {
+    "@prism-shadow/ema-action": "workspace:*",
+    "@prism-shadow/ema-core": "workspace:*"
+  }
 }

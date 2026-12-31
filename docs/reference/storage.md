@@ -9,14 +9,16 @@
 
 ## 根目录与归属
 
-以正在使用的 `config.toml` 为准。[`UseEmaPlugin.setup`](../../plugins/use-ema/src/index.ts) 优先用 Penguin 提供的插件数据目录；缺省由 [`resolveEmaPluginDataDir`](../../packages/ema-config/src/types.ts) 定位到 `<dataRoot>/projects/default_project/agents/system_agent/app/data/ema`，数据根默认 `~/.penguin/data`。[`ensureEmaGlobalConfig`](../../packages/ema-config/src/index.ts) 首次只创建通用配置、角色和世界目录。已有的 `[world.<id>]` 表保留在同一份配置快照里，由 [QQ](../../plugins/ema-world-qqbot/src/config.ts)、[B 站](../../plugins/ema-world-bilibili/src/config.ts)、[Web](../../plugins/ema-world-web/src/config.ts) 或[内置频道](../../packages/ema-penguin/src/channel-world.ts)各自读取；缺少某个 World 的表不影响其他 World 启动。
+[`UseEmaPlugin.setup`](../../plugins/use-ema/src/index.ts) 优先用 Penguin 提供的插件数据目录；缺省由 [`resolveEmaPluginDataDir`](../../packages/ema-penguin/src/paths.ts) 定位到 `<dataRoot>/projects/default_project/agents/system_agent/app/data/ema`，数据根默认 `~/.penguin/data`。[`ensureEmaGlobalConfig`](../../packages/ema-penguin/src/project.ts) 准备角色和世界目录，仅在缺少 `config.toml` 时创建默认文件。也可指定外部文件，例如 [`ema places list --persona ID --config PATH`](../../packages/ema-cli/src/places.ts#L16) 通过 [`loadEmaGlobalConfig`](../../packages/ema-penguin/src/project.ts) 读取；文件不存在则报错，不补建。
+
+[`loadEmaGlobalConfigFromText`](../../packages/ema-penguin/src/project.ts) 将同一份 TOML 交给各模块解析：[世界](../../packages/ema-world/src/settings.ts)、[活动](../../packages/ema-actor/src/activities/config.ts)、[预算](../../packages/ema-budget/src/config.ts)、[认知](../../packages/ema-cognition/src/profile.ts)、[语音](../../packages/ema-cognition/src/senses/config.ts)、[模型](../../packages/ema-penguin/src/model.ts)和[沙箱](../../packages/ema-penguin/src/sandbox-policy.ts)。`[world.<id>]` 下的平台字段由 [QQ](../../plugins/ema-world-qqbot/src/config.ts)、[B 站](../../plugins/ema-world-bilibili/src/config.ts)、[Web](../../plugins/ema-world-web/src/config.ts) 或[内置频道](../../packages/ema-penguin/src/channel-world.ts)各自解释；缺少某个 World 的表不影响其他 World 启动。
 
 | 归属 | 默认位置 | 负责的记录 |
 | --- | --- | --- |
-| 插件 | `config.toml` 所在目录 | 世界连接、活动与语音配置。[解析语音设置](../../packages/ema-cognition/src/senses/config.ts)不加载语音引擎。工坊保存时[加锁更新对应配置段](../../packages/ema-config/src/writers.ts#L142) |
+| 插件 | `config.toml` 所在目录 | 解析语音设置不加载语音引擎。工坊保存时[加锁后重读并更新对应配置段](../../packages/ema-penguin/src/project-write.ts#L112) |
 | 角色 | `personas_dir/<角色 ID>/`，默认为插件下的 `personas/` | 角色定义、对话、记忆和预算，不按频道拆分 |
 | 生活现场 | 插件下的 `actors/<角色 ID>/` | `state/` 存现场和行动，`spaces/<角色路径摘要>/` 绑定私有空间 |
-| 世界 | `world.data_dir`，默认 `worlds/` | 收件队列、权限、平台消息和媒体。[`loadEmaGlobalConfigFromText`](../../packages/ema-config/src/index.ts) 按配置文件解析 `[world.<id>].db_path`；未指定时 [`worldDbPath`](../../packages/ema-world/src/settings.ts) 默认取 `<id>-world.sqlite` |
+| 世界 | `world.data_dir`，默认 `worlds/` | 收件队列、权限、平台消息和媒体。[`parseWorldSettings`](../../packages/ema-world/src/settings.ts) 以配置文件所在目录为基准解析 `[world.<id>].db_path` 的相对路径；未指定时 [`worldDbPath`](../../packages/ema-world/src/settings.ts) 默认取 `<id>-world.sqlite` |
 | Penguin | `app_data_dir` 默认指向项目目录 | `agents/<agentId>/` 下是宿主 Agent 的配置、笔记和追踪，独立于角色目录 |
 
 ## 角色正本与整理
@@ -38,7 +40,7 @@
 | `personal-memo.sqlite` | [`EmaPersonalMemoStore`](../../packages/ema-action/src/notebook.ts) 保存用户管理的备忘、待办和书签。不会自动写入角色记忆或触发活动 | [单条更新](../../packages/ema-action/src/notebook.ts#L436)同时检查编号和范围；[列表与汇总](../../packages/ema-action/src/notebook.ts#L464)可在同一读事务中查看 |
 | `stickers.sqlite` 与 `stickers/` | [`EmaStickerStore`](../../packages/ema-action/src/sticker-store.ts) 按内容去重，保存用户为角色收藏的表情、标签和备注。浏览[公开图录](../../plugins/use-ema/src/routes/hub-sticker-surf-routes.ts#L64)不加入收藏，收藏不触发发图 | 导入外部图片时[先写文件再插入索引](../../packages/ema-action/src/sticker-store.ts#L268)，中断可能留下未索引图片。目录也可含手动加入的原件，重扫不能还原全部备注 |
 | `activities.sqlite` | [`EmaActivityStore`](../../packages/ema-actor/src/activities/store.ts) 保存未完事项、日记、来信时间、主动投递与浏览记录。[旧排期](migration.md#兼容路径的删除条件)仍可查看和取消 | 记录[已看网址](../../packages/ema-actor/src/activities/store.ts#L216)时默认保留 14 天内至多 5000 条。此限额不适用于日记或投递 |
-| `places.sqlite` | World 解析[去处设置](../../packages/ema-world/src/reading/options.ts#L33)与[阅读兴趣](../../packages/ema-world/src/reading/options.ts#L81)，按浏览范围保存[订阅和偏好](../../packages/ema-world/src/reading/places.ts#L138)。[公共书架](world.md#公共书架)只收[来自指定站点的 HTTPS 网址](../../packages/ema-world/src/reading/discovery.ts#L25)，[更新缓存](../../packages/ema-world/src/reading/discovery.ts#L105)时按规范网址替换同址条目，每源至多 24 条，仅用 72 小时内的内容 | [翻阅记录](../../packages/ema-world/src/reading/shelf-store.ts#L110)只留时间、内容标识与先后关系，写入时保留 90 天内最近 6000 条。记录失败仍可翻开，不能凭历史还原摘录 |
+| `places.sqlite` | World 解析[去处设置](../../packages/ema-world/src/reading/options.ts#L34)与[阅读兴趣](../../packages/ema-world/src/reading/options.ts#L82)，按浏览范围保存[订阅和偏好](../../packages/ema-world/src/reading/places.ts#L138)。[公共书架](world.md#公共书架)只收[来自指定站点的 HTTPS 网址](../../packages/ema-world/src/reading/discovery.ts#L25)，[更新缓存](../../packages/ema-world/src/reading/discovery.ts#L105)时按规范网址替换同址条目，每源至多 24 条，仅用 72 小时内的内容 | [翻阅记录](../../packages/ema-world/src/reading/shelf-store.ts#L110)只留时间、内容标识与先后关系，写入时保留 90 天内最近 6000 条。记录失败仍可翻开，不能凭历史还原摘录 |
 | `budget.sqlite` | [`getOrCreateBudgetLedgerForPersona`](../../plugins/use-ema/src/services/budget-ledger.ts) 管理本地账本。[私聊用量](../../plugins/use-ema/src/studio-chat.ts#L187)归发起请求的实例，不能记到同名的新伙伴。[外部来信与延迟提醒](../../plugins/use-ema/tests/world-dispatch.spec.ts#L97)、[关联回忆](../../plugins/use-ema/src/services/memory-reader.ts#L173)和[后台整理](../../plugins/use-ema/src/services/companion-lifecycle.ts#L156)直接记账。[首次查询](../../plugins/use-ema/src/routes/world-budget.ts#L305)也可能建库 | D0 归档、D1 压缩按[每次调用返回的用量](../../packages/ema-persona/src/dreaming/micro-dream.ts#L98)记到原实例，不以摘要采纳为前提。日、月预算用 [`localClock`](../../packages/ema-budget/src/local-clock.ts) 按[预算时区](../../packages/ema-budget/src/index.ts#L533)划分。自主活动先[核额并预留](../../packages/ema-budget/src/index.ts#L246)，中断可留下预留额。账面费用是估算，并非平台账单 |
 | `trajectory.sqlite` | [`noteTurn`](../../plugins/use-ema/src/services/trajectory-store.ts) 记时间、路线摘要和工具尝试，不存聊天全文 | 写入和清理在同一事务内，按结束时间保留 90 天内最近 6000 条。轨迹漏记不回滚聊天 |
 
@@ -122,7 +124,7 @@
 | --- | --- |
 | `input-batcher.sqlite` | [`SimpleEmaInputBatcher`](../../packages/ema-cognition/src/input-batcher.ts) 按世界和消息号防重，[不同世界同号](../../packages/ema-cognition/tests/input-batcher.spec.ts#L14)各自独立。原消息还在排队且频道匹配时可补附件。清理只删创建逾一小时且已完成的记录 |
 | `access/grants.sqlite` | [`AccessStore`](../../packages/ema-world/src/access-store.ts) 按账号、项目、World、提供方和范围保存授权决定。[编号相同也不能覆盖另一项授权](../../packages/ema-world/src/access-store.ts#L51)。拒绝或撤回后须先[重置](../../packages/ema-world/src/world-access.ts#L229)才能重新授权。工坊另表保存[修改回执和已读进度](../../plugins/use-ema/src/services/studio-receipts.ts#L55)、[私聊模型选择](../../plugins/use-ema/src/routes/studio-model.ts#L45)，按配置、项目和账号隔离，不授予权限或改变项目默认模型 |
-| `channel-world.sqlite` | [`PenguinChannelWorld`](../../packages/ema-penguin/src/channel-world.ts) 保存[已见消息编号、频道和登记时间](../../packages/ema-penguin/src/channel-world.ts#L202)，丢失后可能重复处理。正文只在进程里[保留最近 200 条](../../packages/ema-penguin/src/channel-world.ts#L310) |
+| `channel-world.sqlite` | [`PenguinChannelWorld`](../../packages/ema-penguin/src/channel-world.ts) 保存[已见消息编号、频道和登记时间](../../packages/ema-penguin/src/channel-world.ts#L201)，丢失后可能重复处理。正文只在进程里[保留最近 200 条](../../packages/ema-penguin/src/channel-world.ts#L309) |
 | `qqbot-world.sqlite` | [`SqliteWorldStore`](../../packages/ema-world/src/worlds/sqlite-store.ts) 存消息、回复窗口、观察与每日额度。写入时清同频道过期窗口及超过 24 小时的观察记录，不按此期限删消息 |
 | `web-world.sqlite` | [Web 聊天室](world.md#世界与适配器)保留消息和事件。工坊与 Room 新私聊不再写副本；[旧索引仍可查](../../plugins/ema-world-web/tests/web-world.spec.ts#L739)，升级不回收这部分空间。[`WebWorldStorage.deleteSession`](../../plugins/ema-world-web/src/web-storage.ts) 只删会话，不删事件和索引 |
 | `bilibili-world.sqlite` | [`BilibiliSocialStore`](../../plugins/ema-world-bilibili/src/world-social-store.ts) 存社交内容与已见事件；内存去重上限不限制磁盘占用 |
@@ -149,7 +151,7 @@
 
 - **宿主追踪。** `server.lock`、`api-token` 用于连接 Penguin。项目追踪 `agents/<agentId>/traces/<日期>/*.jsonl` 不能替代聊天档。子进程输出由启动者决定是否保存。
 - **Agent 目录。** [`compileAndSyncPersonaDetails`](../../plugins/use-ema/src/services/persona-sync.ts) 在 `agent_state/` 同步 `AGENTS.md`、技能和 `system_config.yaml`。[角色工具接入](../../plugins/use-ema/src/services/actor-mcp-config.ts#L55)只维护自己的 MCP 配置。`config.toml` 可含 Agent 独立配置；工坊把[用户笔记](../../plugins/use-ema/src/routes/archive-backup.ts#L499)另写成 `memory/user/*.md`，不能将整个目录视作缓存。
-- **临时文件。** 配置[先写临时文件再替换](../../packages/ema-config/src/writers.ts#L67)。配置锁的[30 秒陈旧期](../../packages/ema-config/src/writers.ts#L21)不适用于其他锁。SQLite 的 `-journal`、`-wal`、`-shm` 可能参与事务与恢复，应与主库一并保护。见[资源与退出](resources.md)。
+- **临时文件。** 配置[先写临时文件再替换](../../packages/ema-penguin/src/project-write.ts#L67)。配置锁的[30 秒陈旧期](../../packages/ema-penguin/src/project-write.ts#L21)不适用于其他锁。SQLite 的 `-journal`、`-wal`、`-shm` 可能参与事务与恢复，应与主库一并保护。见[资源与退出](resources.md)。
 - **创建与恢复。** 角色目录旁的 `.new-…`、`.creating-…` 用于创建；`.restore-…`、`.restore-agent-…` 分别在角色和宿主 Agent 的父目录暂存恢复数据。中断后先核对实例发布状态与在途请求。
 - **便携快照。** [`handleBackupSnapshotRoute`](../../plugins/use-ema/src/routes/backup-snapshot.ts) 导出角色定义、认知状态及部分活动、备忘和笔记。认知状态和可选冷档从[同一份快照](../../plugins/use-ema/src/routes/backup-snapshot.ts#L199)读取，认知状态上限 2 MiB，冷档上限 500 个场景、3 MiB，超出即拒绝。恢复到新角色时[一并写入](../../plugins/use-ema/src/routes/backup-snapshot.ts#L635)。不含浏览指引、书架缓存与翻阅记录，也不能完整恢复聊天、现场、授权、世界、预算和宿主状态。
 

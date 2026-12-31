@@ -8,6 +8,7 @@
   "types": "./dist/index.d.ts",
   "exports": {
     ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" },
+    "./activities/config.js": "./dist/activities/config.js",
     "./activities/types.js": "./dist/activities/types.js",
     "./actor-store.js": "./dist/actor-store.js",
     "./cognition/actor-session.js": "./dist/cognition/actor-session.js",
@@ -21,7 +22,9 @@
     "#action": "@prism-shadow/ema-action",
     "#budget/*": "@prism-shadow/ema-budget/*",
     "#cognition/*": "@prism-shadow/ema-cognition/*",
-    "#world": "@prism-shadow/ema-world"
+    "#core/*": "@prism-shadow/ema-core/*",
+    "#world": "@prism-shadow/ema-world",
+    "#world/*": "@prism-shadow/ema-world/*"
   },
   "scripts": {
     "build": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\" && tsc && node -e \"require('node:fs').cpSync('src/runtime','dist/runtime',{recursive:true})\"",
@@ -32,6 +35,7 @@
     "@prism-shadow/ema-action": "workspace:*",
     "@prism-shadow/ema-budget": "workspace:*",
     "@prism-shadow/ema-cognition": "workspace:*",
+    "@prism-shadow/ema-core": "workspace:*",
     "@prism-shadow/ema-world": "workspace:*"
   }
 }

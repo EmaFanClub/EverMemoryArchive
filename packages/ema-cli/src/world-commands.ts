@@ -6,7 +6,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { worldPresentation } from "./plugins.js";
 import { postWorldAction } from "#world/world-post.js";
-import { loadEmaAgentConfig } from "#config";
+import { loadEmaAgentConfig } from "#penguin/sandbox.js";
 import { resolveWorldHubConnection, requestWorldHubEndpoint } from "#penguin/world-connection.js";
 
 function formatWorldCliResultCompact(

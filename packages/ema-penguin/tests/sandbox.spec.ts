@@ -4,13 +4,11 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { stringify as stringifyToml } from "smol-toml";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { loadEmaGlobalConfig } from "../src/project.js";
 import {
   assertSandboxBinaryAllowed,
   isEmaAgent,
   loadEmaAgentConfig,
-  loadEmaGlobalConfig,
-} from "../src/index.js";
-import {
   buildLinuxBwrapWhitelistArgs,
   buildMacosSeatbeltWhitelistProfile,
   buildWindowsWslBwrapWhitelistArgs,

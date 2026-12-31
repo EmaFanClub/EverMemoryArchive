@@ -6,6 +6,7 @@
   "sideEffects": false,
   "exports": {
     ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" },
+    "./config.js": "./dist/config.js",
     "./local-clock.js": "./dist/local-clock.js",
     "./pricing-policy.js": "./dist/pricing-policy.js"
   },

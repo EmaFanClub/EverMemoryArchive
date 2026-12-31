@@ -13,7 +13,6 @@
   "imports": {
     "#action/*": "@prism-shadow/ema-action/*",
     "#actor/*": "@prism-shadow/ema-actor/*",
-    "#config": "@prism-shadow/ema-config",
     "#memory/*": "@prism-shadow/ema-memory/*",
     "#penguin/*": "@prism-shadow/ema-penguin/*",
     "#persona": "@prism-shadow/ema-persona",
@@ -30,7 +29,6 @@
   "devDependencies": {
     "@prism-shadow/ema-action": "workspace:*",
     "@prism-shadow/ema-actor": "workspace:*",
-    "@prism-shadow/ema-config": "workspace:*",
     "@prism-shadow/ema-memory": "workspace:*",
     "@prism-shadow/ema-penguin": "workspace:*",
     "@prism-shadow/ema-persona": "workspace:*"

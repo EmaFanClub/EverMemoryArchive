@@ -65,7 +65,7 @@ EMA 的 [World SDK](../../packages/ema/src/world-sdk.ts) 提供通用的[物件�
 
 可选的 Web 聊天室把[收到输入](../../plugins/ema-world-web/src/web-routes.ts#L396)和[发布消息](../../plugins/ema-world-web/src/world.ts#L683)分开。`/world/web/input` 成功只表示收件。[会话历史](../../plugins/ema-world-web/src/web-routes.ts#L468)只列已发布的事件。断线后带上 [`lastEventId`](../../plugins/ema-world-web/src/web-routes.ts#L497) 重连，订阅会[补发该序号之后仍有记录的事件](../../plugins/ema-world-web/src/world.ts#L770)，不补心跳。
 
-工坊里填写的 [Web 频道](../../plugins/ema-world-web/src/config.ts#L18)只给 [`ema world post`](../../packages/ema-cli/src/world-commands.ts#L425) 提供默认值，不影响伙伴私聊，也不授予发言权。默认宿主不会把聊天室或 [Penguin Channel](../../packages/ema-penguin/src/channel-world.ts#L82) 的帖子自动交给伙伴。
+工坊里填写的 [Web 频道](../../plugins/ema-world-web/src/config.ts#L18)只给 [`ema world post`](../../packages/ema-cli/src/world-commands.ts#L425) 提供默认值，不影响伙伴私聊，也不授予发言权。默认宿主不会把聊天室或 [Penguin Channel](../../packages/ema-penguin/src/channel-world.ts#L81) 的帖子自动交给伙伴。
 
 有些接入只提供观察，例如居住世界经[授权](../../packages/ema-world/src/world-access.ts)读取[当地天气](../../plugins/ema-world-real/src/index.ts)。只有独立配对的 Room 对话另获[取景](../../plugins/ema-world-room-hd0/src/private-lens.ts#L48)许可时，才可使用 `sight`。托管角色即使暂停或离线，也[不能借此取得画面](../../plugins/use-ema/src/studio-chat.ts#L159)。任一方睡觉、洗漱或淋浴等[私密活动](../../plugins/ema-world-room-hd0/src/hd0-actions.ts#L256)期间暂停取景。查询 `sight` 只得到方向、目标和可看的细节。她可以看向前方，也可以对准指定目标。每轮只有[一次实际取景机会](../../packages/ema-world/src/cognition/conversation-sight.ts#L74)。成功后可用 [`keepPhoto`](../../packages/ema-world/src/cognition/conversation-sight.ts#L67) 请求在本机留一张脱敏照片，`requested` 不等于已经保存。
 

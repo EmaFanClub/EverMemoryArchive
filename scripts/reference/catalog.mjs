@@ -37,11 +37,11 @@ const packages = {
     "WorldHub 负责适配器的生命周期。[Penguin 接入](#packages/ema-penguin)装配其内置频道。适配器从门户的 `./world-sdk` 取用接口，浏览器从 `./scene` 取用场景能力。",
     "world",
   ],
-  "ema-config": [
+  "ema-core": [
     "内部能力",
-    "读写配置，解析运行档案和沙箱选项。",
-    "从[配置入口](../../packages/ema-config/src/index.ts)读取设置。具体平台的凭据和频道配置由各 World 解释。",
-    "boot",
+    "提供配置来源、路径与字符串校验，以及终端扩展的类型约定。",
+    "这个私有包不读写文件，也不加载插件。[Penguin 接入](#packages/ema-penguin)读取项目配置，各模块解释自己的字段；[终端](#packages/ema-cli)按需加载命令。",
+    "storage:根目录与归属",
   ],
   "ema-budget": [
     "内部能力",
@@ -52,7 +52,7 @@ const packages = {
   "ema-penguin": [
     "内部能力",
     "连接 Penguin 会话、处理事件流与用量，装配 WorldHub。",
-    "提供[模型客户端](../../packages/ema-penguin/src/llm-client.ts)和 [Penguin 频道](../../packages/ema-penguin/src/channel-world.ts)。实际加载插件与启停角色的是 [use-ema](#packages/use-ema)。",
+    "[读取](../../packages/ema-penguin/src/project.ts)和[更新](../../packages/ema-penguin/src/project-write.ts)项目配置，提供[模型客户端](../../packages/ema-penguin/src/llm-client.ts)和 [Penguin 频道](../../packages/ema-penguin/src/channel-world.ts)。实际加载插件与启停角色的是 [use-ema](#packages/use-ema)。",
     "actor:游标与传输",
   ],
   "ema-persona": [
@@ -167,6 +167,15 @@ const packages = {
 
 // A description may also name source-checked operations on that contract, not additional interfaces.
 const contracts = [
+  ["packages/ema-core/src/config.ts", "storage:根目录与归属", {
+    ConfigSource: ["标记配置快照的来源文件。相对路径以它所在的目录为准，绝对路径和 :memory: 原样保留。", "resolveConfigRelativePath"],
+  }],
+  ["packages/ema-core/src/cli.ts", "cli", {
+    EmaCliModule: "终端扩展的默认命令和可选显示格式器，不是 Penguin 服务端命令。",
+  }],
+  ["packages/ema-penguin/src/project.ts", "storage:根目录与归属", {
+    EmaGlobalConfig: ["把各模块解析的设置汇合为一份项目快照。初始化可以创建缺失的默认配置，直接读取要求文件已存在。", "ensureEmaGlobalConfig", "loadEmaGlobalConfig", "loadEmaGlobalConfigFromText"],
+  }],
   [host + "index.ts", "boot", {
     PenguinConfig: "Penguin 向插件提供数据根目录、监听地址和实际端口。宿主据此为角色配置本机 MCP 入口。",
     PenguinRunningTools: "按会话查询正在执行的工具调用和本轮事件。宿主核对主任务的调用编号、工具名和完整参数。",

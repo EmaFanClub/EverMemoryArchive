@@ -1,3 +1,13 @@
+import { loadEmaGlobalConfig } from "#penguin/project.js";
+import {
+  assertSandboxBinaryAllowed,
+  buildLinuxBwrapWhitelistArgs,
+  buildMacosSeatbeltWhitelistProfile,
+  buildWindowsWslBwrapWhitelistArgs,
+  getEmaSandboxStatus,
+  loadEmaAgentConfig,
+} from "#penguin/sandbox.js";
+
 export async function runSandboxCliCommand(args: string[]): Promise<void> {
   const sub = args[1] || "status";
   let configPath: string | undefined;
@@ -27,14 +37,12 @@ export async function runSandboxCliCommand(args: string[]): Promise<void> {
     }
   }
 
-  const { assertSandboxBinaryAllowed, loadEmaAgentConfig, loadEmaGlobalConfig } = await import("#config");
   const globalCfg = loadEmaGlobalConfig(configPath);
   const agentCfg = agentId
     ? loadEmaAgentConfig(agentId, { globalConfigPath: configPath })
     : null;
 
   if (sub === "status") {
-    const { getEmaSandboxStatus } = await import("#config/sandbox.js");
     const status = getEmaSandboxStatus({
       configPath,
       agentId,
@@ -54,11 +62,6 @@ export async function runSandboxCliCommand(args: string[]): Promise<void> {
     return;
   }
   if (sub === "profile") {
-    const {
-      buildLinuxBwrapWhitelistArgs,
-      buildMacosSeatbeltWhitelistProfile,
-      buildWindowsWslBwrapWhitelistArgs,
-    } = await import("#config/sandbox.js");
     const plat = targetPlatform || process.platform;
     if (plat === "linux") {
       console.log(

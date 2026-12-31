@@ -1,0 +1,15 @@
+{
+  "name": "@prism-shadow/ema-core",
+  "version": "0.2.1",
+  "private": true,
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    "./cli.js": "./dist/cli.js",
+    "./config.js": "./dist/config.js"
+  },
+  "scripts": {
+    "build": "node -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\" && tsc",
+    "typecheck": "tsc --noEmit"
+  }
+}
