@@ -3,10 +3,9 @@ import { acquireArchiveWriter } from "../../archive-writer.js";
 import {
   attentionDue, resumeAttention, retryAttention, attentionDeadline, idleDeadline,
 } from "../../cognition/attention.js";
-import { actorFaults } from "../../cognition/trajectory-review.js";
+import { actorFaults } from "@prism-shadow/ema-world/trajectory.js";
 import { Perception } from "@prism-shadow/ema-cognition/world-attention.js";
 import { copies } from "../../cognition/private-quote.js";
-import { reject } from "../io.mjs";
 import { bindMemory } from "./memory.mjs";
 
 const clock=()=>Date.now()/1000;
@@ -194,7 +193,7 @@ export class ActorLoop {
   #closing;
   get working() { return this.#active>0; }
   async using(fn) {
-    if (this.closed) return reject("busy");
+    if (this.closed) return {ok:false,reason:"busy"};
     this.#active++;
     try { return await fn(); }
     finally {

@@ -9,7 +9,7 @@
 | 宿主选择 | 前台能用什么 | 后台做什么 |
 | --- | --- | --- |
 | [`defaultMemory`](../../plugins/use-ema/src/services/session-memory.ts)（默认） | 近期交谈、已确认的活动和场景，能按原话查找。`standard` 保留这些能力，`actor` 还可用[模型选取](memory.md#微做梦) | 整理场景和索引。启用模型选取时，[注意到的变化](attention.md#从感知到行动)也可触发联想 |
-| [`localMemory`](../../plugins/use-ema/src/services/session-memory.ts) | [本机检索](memory.md#本地检索与持续联想)能顺着线索查多条原话。[沿用会话时跳过已记下的位置](../../plugins/use-ema/tests/actor-observation.spec.ts#L2006) | 保留[自主观察中的回顾](../../plugins/ema-world-room-hd0/resident/memory.mjs#L10)和读书感想。用注意力选中的变化或已发出的新回复在后台找旧话，不请模型选取或整理索引 |
+| [`localMemory`](../../plugins/use-ema/src/services/session-memory.ts) | [本机检索](memory.md#本地检索与持续联想)能顺着线索查多条原话。[沿用会话时跳过已记下的位置](../../plugins/use-ema/tests/actor-observation.spec.ts#L2006) | 保留[自主观察中的回顾](../../plugins/ema-world-room-hd0/resident/memory.mjs#L11)和读书感想。用注意力选中的变化或已发出的新回复在后台找旧话，不请模型选取或整理索引 |
 | [`noMemory`](../../plugins/use-ema/src/services/session-memory.ts)（普通 Agent） | 处理来信和观察，保留[眼前的身体与活动](../../packages/ema-actor/src/cognition/actor-turn.ts#L46)，不从旧档补入经历，也没有主动查回的 `from` | 照常观察和行动，不作额外回顾、联想或整理 |
 
 **眼前的事实不靠回忆提供。** 替换或关闭记忆后，宿主仍按授权带入[当前活动和书页](../../plugins/use-ema/tests/memory-port.spec.ts#L157)，按当前配对提供[可用的称呼](boot.md#工坊里的对话)。注意力仍能安排观察，角色照常发言和行动。选读[公共书架](world.md#公共书架)上的摘录是 World 提供的行动，不依赖记忆实现。[交谈](storage.md#角色正本与整理)和[动作回执](world.md#行动与回执)照常入档。恢复运行可以读检查点，不等于给模型补回旧经历；角色自身的模型调用仍按原规则计费。
@@ -36,7 +36,7 @@ export function emaModule(manifests: ManifestTable) {
 
 例如，[只记上次交谈第一句的实现](../../plugins/use-ema/tests/memory-port.spec.ts#L34)可以按项目、角色实例、重置标识和频道分开保存。交谈[提交后](../../plugins/use-ema/src/services/actor-runner.ts#L241)，`commit` 才收到本轮同一世界和频道的[非空文字](../../plugins/use-ema/src/services/session-memory.ts#L102)，每条 [MemoryLine](../../plugins/use-ema/src/services/session-memory.ts#L21) 只含发言方、正文和时间。期间由设备单独写入的发言不算本轮内容；[中途断线](../../plugins/use-ema/tests/memory-port.spec.ts#L182)不会把上一句盖掉，[通知失败](../../plugins/use-ema/src/services/session-memory.ts#L106)也不会撤销已经提交的交谈。
 
-自主观察可使用 [`AutonomousMemory`](../../packages/ema-actor/src/runtime/actor/memory.d.mts) 提供的记录本。`observe` 根据[眼前的事实](../../packages/ema-actor/src/runtime/actor/service.mjs#L168)补充回忆，`record` 接收动作结果。没有住处时，`prior()` 不提供现场记录本，角色会话里的记忆仍在。HD0 按[世界的执行结果](../../plugins/ema-world-room-hd0/resident/service.mjs#L327)通知，早于角色保存检查点；Room 共读则在[相伴回执入账](../../plugins/ema-world-room-hd0/resident/service.mjs#L370)后通知，同一回执只通知一次。记忆接收失败不改变已发生的事。
+自主观察可使用 [`AutonomousMemory`](../../packages/ema-actor/src/runtime/actor/memory.d.mts) 提供的记录本。`observe` 根据[眼前的事实](../../packages/ema-actor/src/runtime/actor/service.mjs#L167)补充回忆，`record` 接收动作结果。没有住处时，`prior()` 不提供现场记录本，角色会话里的记忆仍在。HD0 按[世界的执行结果](../../plugins/ema-world-room-hd0/resident/service.mjs#L329)通知，早于角色保存检查点；Room 共读则在[相伴回执入账](../../plugins/ema-world-room-hd0/resident/service.mjs#L372)后通知，同一回执只通知一次。记忆接收失败不改变已发生的事。
 
 ## 连续记忆与联想
 
@@ -75,19 +75,19 @@ export function emaModule(manifests: ManifestTable) {
 
 观察时，记忆把[眼前情景和物件变化勾起的牵挂](../../packages/ema-world/src/cognition/lingering.ts#L85)一起带给怜，注意力不再另查。[走到书桌旁](../../plugins/ema-world-room-hd0/tests/memory-receipts.check.mjs#L312)会留下移动记录，改变她能做的事，不重新取一轮回忆。桌边勾起的愿望若[还没出现在她的观察里](../../plugins/ema-world-room-hd0/tests/reading-attention.check.mjs#L372)，就留给下一轮。接着读同一本书又立刻休息时，[前一次中断已经续上](../../plugins/ema-world-room-hd0/tests/reading-attention.check.mjs#L358)。
 
-**进度与结果属于[同一次行动](../../plugins/ema-world-room-hd0/resident/journal.mjs#L175)。** Room 能显示调灯进度，[近期经历](../../plugins/ema-world-room-hd0/tests/memory-continuous.check.mjs#L104)等[完成或取消](../../plugins/ema-world-room-hd0/tests/memory-receipts.check.mjs#L183)才记结果。查书失败算一次经历，已经在休息时再选休息不另记一次开始。她回想过调灯，后来拿起手机发消息，[换了设备也不重复回顾](../../plugins/ema-world-room-hd0/tests/delivery.check.mjs#L321)。
+**进度与结果属于[同一次行动](../../plugins/ema-world-room-hd0/resident/journal.mjs#L175)。** Room 能显示调灯进度，[近期经历](../../plugins/ema-world-room-hd0/tests/memory-continuous.check.mjs#L106)等[完成或取消](../../plugins/ema-world-room-hd0/tests/memory-receipts.check.mjs#L183)才记结果。查书失败算一次经历，已经在休息时再选休息不另记一次开始。她回想过调灯，后来拿起手机发消息，[换了设备也不重复回顾](../../plugins/ema-world-room-hd0/tests/delivery.check.mjs#L321)。
 
-**回顾不会消耗经历。** 在 Room 一起读过书，近期经历和长期回顾都取自[同一份相伴回执](../../plugins/ema-world-room-hd0/resident/journal.mjs#L113)。同一次共读只凭[这张回执](../../plugins/ema-world-room-hd0/resident/continuity.mjs#L117)进入近期经历，感想可以另记。供反思的短清单只留最近[八条](../../plugins/ema-world-room-hd0/resident/reflection.mjs#L85)。清单用完，回执仍在；只出现在清单里的事也不能据此补进历史。
+**回顾不会消耗经历。** 在 Room 一起读过书，近期经历和长期回顾都取自[同一份相伴回执](../../plugins/ema-world-room-hd0/resident/journal.mjs#L113)。同一次共读只凭[这张回执](../../plugins/ema-world-room-hd0/resident/continuity.mjs#L117)进入近期经历，感想可以另记。供反思的短清单只留最近[八条](../../plugins/ema-world-room-hd0/resident/reflection.mjs#L86)。清单用完，回执仍在；只出现在清单里的事也不能据此补进历史。
 
 ```text
 HD0 行动结果、Room 相伴回执
             ↓
     trajectory.sqlite
        ├─ 近 72 小时 → 本轮取用的经历
-       └─ 近 30 天   → 跨日行动回顾
+       └─ 近 30 天   → Room 的 7 天或 30 天回顾
 ```
 
-**30 天回顾**从[行动日志](../../plugins/ema-world-room-hd0/resident/review-store.mjs#L51)读取[常规观察和重试中的选择](../../plugins/ema-world-room-hd0/resident/review-store.mjs#L29)。统计[跨日重复的行动](../../packages/ema-actor/src/cognition/trajectory-review.ts#L231)时只算已生效或已完成的步骤，不用聊天或私有笔记推测偏好。配对 Room 仍能展示[以前记录的主题，不显示私有正文](../../plugins/ema-world-room/runtime/tests/room-review.test.mjs#L78)。
+**Room「生活轨迹」里的长期回顾**由来访端按[7 天或 30 天](../../plugins/ema-world-room/runtime/server/trajectory.mjs#L140)汇总，不写入角色记忆。HD0 从[行动日志](../../plugins/ema-world-room-hd0/resident/review-store.mjs#L51)提取[常规观察和重试中的选择](../../plugins/ema-world-room-hd0/resident/review-store.mjs#L29)。[跨日重复](../../plugins/ema-world-room/runtime/server/trajectory-review.ts#L191)只算已生效或完成的行动，不用聊天或私有笔记推测偏好。[旧主题仍可查看，私有正文不显示](../../plugins/ema-world-room/runtime/tests/room-review.test.mjs#L78)。
 
 ## 在场与入档
 
@@ -95,7 +95,7 @@ HD0 行动结果、Room 相伴回执
 
 她没有答话。正常提交后，你的原话和她的空回复[一起入档](actor.md#提交与回执)。这只能确认你提过建议、她没开口。她是否答应、读到了哪里，要分别看她的回应和[阅读进度](storage.md#世界与适配器)。
 
-**她当面说的话看[原页的呈现回执](perception.md#回应与呈现)。** 原页确认完整显示的台词，才会出现在[她近期说过的话](../../plugins/ema-world-room-hd0/resident/service.mjs#L356)中。她选好却没展示的台词、你未发送的草稿，都不能当成交谈留给她。
+**她当面说的话看[原页的呈现回执](perception.md#回应与呈现)。** 原页确认完整显示的台词，才会出现在[她近期说过的话](../../plugins/ema-world-room-hd0/resident/service.mjs#L358)中。她选好却没展示的台词、你未发送的草稿，都不能当成交谈留给她。
 
 工坊的「摘录最近一句」由你发起。它取[最近一条非空来信](../../plugins/use-ema/src/routes/archive-backup.ts#L50)的前 60 个可见字符，保留来源和署名，写入用户笔记。若最后一条来信来自 QQ 群，就按群聊来信摘录；没有来信时不写笔记。
 

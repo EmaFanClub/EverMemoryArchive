@@ -19,6 +19,7 @@
     "./router.js": "./dist/router.js",
     "./scene": { "types": "./dist/scene.d.ts", "default": "./dist/scene.js" },
     "./settings.js": "./dist/settings.js",
+    "./trajectory.js": "./dist/trajectory.js",
     "./world-access.js": "./dist/world-access.js",
     "./world-hub.js": "./dist/world-hub.js",
     "./world-post.js": "./dist/world-post.js",

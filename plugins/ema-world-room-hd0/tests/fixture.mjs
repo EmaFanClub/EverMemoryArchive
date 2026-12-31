@@ -1,4 +1,4 @@
-import { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after } from "node:test";
@@ -8,6 +8,10 @@ export function watch(actor,monitor=true) {
   let latest;
   actor.watch(frame => { latest=frame; },monitor);
   return () => latest;
+}
+
+export function save(path, data) {
+  writeFileSync(path, JSON.stringify(data), { mode: 0o600 });
 }
 
 export function fixtureHome() {

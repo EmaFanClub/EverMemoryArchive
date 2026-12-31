@@ -1,11 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { join } from "node:path";
-import { fixture, fixtureHome } from "./fixture.mjs";
+import { fixture, fixtureHome, save } from "./fixture.mjs";
 import { withRoom } from "./presence-fixture.mjs";
 import { pageFor, visitorView } from "./presence-page.mjs";
 import { pairedActor } from "../../ema-world-room/runtime/tests/paired-fixture.mjs";
-import { digest, save } from "@prism-shadow/ema-actor";
+import { digest } from "../resident/io.ts";
 import { outsideText, privateChannel, postOnce, routeFor } from "../../ema-world-qqbot/src/delivery.mjs";
 const { Journal, page }=await import("../resident/journal.mjs");
 const noon=Date.parse("2026-06-18T12:00:00+08:00")/1000;

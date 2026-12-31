@@ -2,8 +2,9 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { fixture, fixtureHome } from "./fixture.mjs";
-import { readArchiveCheckpoint, read, save } from "@prism-shadow/ema-actor";
+import { fixture, fixtureHome, save } from "./fixture.mjs";
+import { readArchiveCheckpoint } from "@prism-shadow/ema-actor";
+import { read } from "../resident/io.ts";
 import { BASE, chapter, fixtureBook, habitat, node } from "../runtime/reading.mjs";
 
 const {can}=await import("../runtime/activity.mjs");

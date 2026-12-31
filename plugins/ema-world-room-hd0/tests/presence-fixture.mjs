@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { fixture, fixtureHome } from "./fixture.mjs";
 import { pageFor, visitorView } from "./presence-page.mjs";
-import { digest } from "@prism-shadow/ema-actor";
+import { digest } from "../resident/io.ts";
 const { page } = await import("../resident/journal.mjs");
 
 export const T = 1797696200;

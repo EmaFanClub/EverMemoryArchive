@@ -34,7 +34,7 @@
 **旧远端协议 `book-v1` 才需两端一起升级。** 更新插件不会替换配对程序。先核对[配对目标](boot.md#打开与关闭房间)，结束旧来访，用同一发布提交构建两端程序，再从 Studio 进入。
 
 - **已有配对的来访设备。** 对已固定入口的 `penguin-v1` 配对，按[配对说明](../../plugins/ema-world-room/README.md)用 `build-host.mjs` 在原来访目录下构建完整的新程序。新入口是 `room-code/<构建标识>/plugins/ema-world-room/runtime/start.mjs`，[只有既有配对可用旧目录](../../plugins/ema-world-room/src/launcher.ts#L28)。用 `pair.mjs --update-launcher` [核对原配对并替换入口路径和摘要](../../plugins/ema-world-room/tools/pair.mjs#L98)，不要手改路径。沿用原项目、伙伴、主机、授权、房间和外观，包括已配置的来访者 Snow。
-- **远端原机。** 更新 `use-ema`，把 [owner.mjs](../../plugins/ema-world-room-hd0/resident/owner.mjs) [连同依赖构建](../../plugins/use-ema/tests/resident-room.spec.ts#L95)到原 `current/life/` 目录。实况和互动[统一使用新版入口](../../plugins/ema-world-room/runtime/server/resident.mjs#L13)，不再调用旧 `feed.mjs`。要查看[轨迹、回顾或收件箱](../../plugins/ema-world-room/runtime/server/trajectory.mjs#L238)，还需分别构建同版的 [trajectory.mjs](../../plugins/ema-world-room-hd0/resident/trajectory.mjs) 和 [inbox.mjs](../../plugins/ema-world-room-hd0/resident/inbox.mjs)，仍放在原 `current/life/` 下。[已登记的伙伴](migration.md#从独立运行时迁移)保留原实例和存档，不重新登记。
+- **远端原机。** 更新 `use-ema`，把 [owner.mjs](../../plugins/ema-world-room-hd0/resident/owner.mjs) [连同依赖构建](../../plugins/use-ema/tests/resident-room.spec.ts#L95)到原 `current/life/` 目录。实况和互动[统一使用新版入口](../../plugins/ema-world-room/runtime/server/resident.mjs#L13)，不再调用旧 `feed.mjs`。要查看[轨迹、回顾或收件箱](../../plugins/ema-world-room/runtime/server/trajectory.mjs#L239)，还需分别构建同版的 [trajectory.mjs](../../plugins/ema-world-room-hd0/resident/trajectory.mjs) 和 [inbox.mjs](../../plugins/ema-world-room-hd0/resident/inbox.mjs)，仍放在原 `current/life/` 下。[已登记的伙伴](migration.md#从独立运行时迁移)保留原实例和存档，不重新登记。
 
 **本机角色。** 保留 `--host @actor`。实况和互动走[宿主 IPC](../../plugins/use-ema/src/world-client.ts#L162)，不走远端协议。
 
@@ -51,7 +51,7 @@
 Penguin 宿主内的 [`ActorHost`](../../plugins/use-ema/src/services/actor-host.ts) 接管角色启停，不再加载 Life。[查看自主活动](../../plugins/use-ema/src/services/companion-settings.ts#L112)或用 `penguin ema setup actor <id>` 查询，都不会接管旧档。已发布但从未托管的伙伴，只有在[没有旧运行档和旧授权](../../plugins/use-ema/src/services/actor-host.ts#L191)时，管理员才能在[工坊](boot.md#工坊里的对话)点「启动」首次开通。
 
 - **本地存档。** 新实例使用 `actors/`。已绑定的旧实例可能[沿用原目录](storage.md#旧档和开发输出)，因为授权绑定了绝对路径。[`ActorRuntime.restore`](../../plugins/ema-world-room-hd0/resident/service.mjs) 可从旧检查点接续未过期的牵挂。中断的设备操作按[提交阶段](storage.md#世界与适配器)恢复，不补发旧草稿。
-- **自主活动。** 宿主只让[已登记且启用的角色](../../plugins/use-ema/src/services/actor-host.ts#L272)恢复运行。旧档中因单次费用高于预估而留下的 `prevent` 不代表用户暂停。[恢复时沿用角色自己的观察时间和账本](../../plugins/ema-world-room-hd0/tests/lifecycle.check.mjs#L54)，余额不足仍要等到续额；不重放上一次请求。
+- **自主活动。** 宿主只让[已登记且启用的角色](../../plugins/use-ema/src/services/actor-host.ts#L272)恢复运行。旧档中因单次费用高于预估而留下的 `prevent` 不代表用户暂停。[恢复时沿用角色自己的观察时间和账本](../../plugins/ema-world-room-hd0/tests/lifecycle.check.mjs#L57)，余额不足仍要等到续额；不重放上一次请求。
 
 **已在 Penguin 登记的伙伴不要再次登记。** 更新原机程序前停止旧写入者，保留[原角色目录、实例、`owner.json` 和授权](../../plugins/use-ema/src/services/actor-host.ts#L120)，连同书库和整个 `state/` 原地接续。已暂停的伙伴仍暂停。
 
@@ -92,7 +92,7 @@ Penguin 宿主内的 [`ActorHost`](../../plugins/use-ema/src/services/actor-host
 
 **Room 相伴回执。** 只读旧轨迹不改库。角色首次[以写入者身份打开](../../plugins/ema-world-room-hd0/resident/journal.mjs#L296)时，在同一事务里迁移 `plan_receipts`。旧回执仍按时间、动作和结果去重，不补发新编号。旧版能读但不能继续写这张表；降级须恢复升级前的存档。
 
-**旧 Life 活动。** 接管时先读旧检查点里的 `receipts`。缺少这一项，或上次迁入只留有旧编号标记，才查 `continuous-life.json` 或 `episodes.json`。近 72 小时内、[与原绑定一致](../../plugins/ema-world-room-hd0/resident/managed.mjs#L22)的 `life:*` 回执按原编号[一次性导入轨迹库](../../plugins/ema-world-room-hd0/resident/journal.mjs#L324)。旧文件原样保留，不作日常读取或恢复的依据。
+**旧 Life 活动。** 接管时先读旧检查点里的 `receipts`。缺少这一项，或上次迁入只留有旧编号标记，才查 `continuous-life.json` 或 `episodes.json`。近 72 小时内、[与原绑定一致](../../plugins/ema-world-room-hd0/resident/managed.mjs#L23)的 `life:*` 回执按原编号[一次性导入轨迹库](../../plugins/ema-world-room-hd0/resident/journal.mjs#L324)。旧文件原样保留，不作日常读取或恢复的依据。
 
 **记忆冷档。** 首次[提交认知状态](../../packages/ema-memory/src/archive/store.ts#L64)前，仍可读取[旧 `cognitive-state.json`](../../packages/ema-memory/src/archive/verbatim.ts#L19)。接管后，原文、索引和进度只在 `cold-archive.sqlite` 更新。[新库不完整](../../packages/ema-memory/src/archive/verbatim.ts#L61)时先停写核对。不要移走整库：只剩旧文件时，无法区分首次升级和新库丢失。
 
@@ -122,7 +122,7 @@ WorldHub 不再自建输入队列。托管角色使用宿主的 [`CompanionRunti
 
 **对话。** 构造来信时不再传 `flowState` 或维护 `EmaConversationFlowTracker`。提示词用 [`formatBatchToXml`](../../packages/ema-cognition/src/input-xml.ts) 格式化[原消息和时间](../../packages/ema-cognition/src/world-turn.ts#L64)，不加载收件队列。
 
-**主动发言。** `@prism-shadow/ema-actor` 的 [`WorldObservation`](../../packages/ema-actor/src/runtime/actor/managed.d.mts) 中，`recipient.targets` 现为 `readonly PostTarget[]`。从 `@prism-shadow/ema-action` 导入 [`PostTarget`](../../packages/ema-action/src/index.ts)，把 `post(text)` 改为 `post(messages, check)`，执行前调用 `check()`。原来的单条调用改传 `[text]` 和本轮校验函数；[主动联系仍限一条](../../packages/ema-actor/src/runtime/actor/service.mjs#L156)，`queued` 不表示已发送。
+**主动发言。** `@prism-shadow/ema-actor` 的 [`WorldObservation`](../../packages/ema-actor/src/runtime/actor/managed.d.mts) 中，`recipient.targets` 现为 `readonly PostTarget[]`。从 `@prism-shadow/ema-action` 导入 [`PostTarget`](../../packages/ema-action/src/index.ts)，把 `post(text)` 改为 `post(messages, check)`，执行前调用 `check()`。原来的单条调用改传 `[text]` 和本轮校验函数；[主动联系仍限一条](../../packages/ema-actor/src/runtime/actor/service.mjs#L155)，`queued` 不表示已发送。
 
 **B 站通用类型。** 插件不再转出 `createTemporalEnvelope`、`formatAgentRelativeTime`、`EmaActionDoc`、`EmaChannel`、`EmaChannelItem`、`EmaNode`、`EmaTemporalContext` 和 `EmaTemporalEnvelope`。仓内改从 [@prism-shadow/ema-world/channel.js](../../packages/ema-world/src/channel.ts) 导入。
 

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { fixture, watch } from "./fixture.mjs";
 import { pageFor } from "./presence-page.mjs";
-import { digest } from "@prism-shadow/ema-actor";
+import { digest } from "../resident/io.ts";
 import { WorldOwner } from "@prism-shadow/ema-world/world-state.js";
 import { LIST, item, node } from "../runtime/reading.mjs";
 const d=await import("../runtime/dwelling.mjs");

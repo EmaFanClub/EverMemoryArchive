@@ -2,9 +2,12 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { symlinkSync,existsSync,mkdirSync,writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { fixture,fixtureHome,watch } from "./fixture.mjs";
+import { fixture, fixtureHome, watch, save } from "./fixture.mjs";
 import { pageFor } from "./presence-page.mjs";
-import { digest, save, CNY, CAP, HOLD, Energy, day, midnight, price, acquireArchiveWriter, readArchiveCheckpoint } from "@prism-shadow/ema-actor";
+import { digest } from "../resident/io.ts";
+import { CNY, CAP, HOLD, day, midnight, price } from "../resident/energy.ts";
+import { FixtureEnergy } from "./energy.ts";
+import { acquireArchiveWriter, readArchiveCheckpoint } from "@prism-shadow/ema-actor";
 
 const {page}=await import("../resident/journal.mjs");
 const {begin}=await import("../runtime/dwelling.mjs");
@@ -21,13 +24,13 @@ async function open(t, options={}) {
 
 test("the shared monetary reservation survives restarts, competing writers and the local day boundary",()=>{
   const dir=fixtureHome();
-  let a=new Energy(dir);
+  let a=new FixtureEnergy(dir);
   assert.equal(price({cache_read:1e6,cache_write:1e6,output:1e6})/CNY,4.84);
   for (const cache_write of [-1,0.25,"10",true,2**53]) assert.throws(()=>price({...usage,cache_write}));
   const id=a.hold(now);
   a.close();
-  a=new Energy(dir);
-  const b=new Energy(dir);
+  a=new FixtureEnergy(dir);
+  const b=new FixtureEnergy(dir);
   try {
     assert.equal(a.meter(now).held,HOLD/CNY);
     a.settle(id,usage);
@@ -54,7 +57,7 @@ test("the shared monetary reservation survives restarts, competing writers and t
 test("an old reservation overrun no longer freezes the actor, but the ledger still defers until renewal",async t=>{
   let l;
   t.after(()=>l?.close());
-  const home=fixtureHome(),energy=new Energy(home);
+  const home=fixtureHome(),energy=new FixtureEnergy(home);
   try { energy.settle(energy.hold(now),{...usage,output:20000}); }
   finally { energy.close(); }
   save(join(home,"resume.json"),{next:now+5,prevent:true});

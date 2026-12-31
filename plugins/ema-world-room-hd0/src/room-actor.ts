@@ -1,3 +1,4 @@
+import type { RoomPeer, RoomSession } from "@prism-shadow/ema-world/scene";
 import type { RoomCall, RoomPage, RoomPart, RoomPlace } from "./room.ts";
 import type { ActorFrame, ResidentFrame } from "./room-wire.ts";
 
@@ -14,7 +15,6 @@ type Actor<Fact> = {
   witness(fact?: Fact): void;
   changed(frame?: ActorFrame): void;
 };
-type Port = { send(frame: ResidentFrame): boolean | void; close?(reason: string): void };
 
 function command(frame: Operation) {
   if (frame.type === "seat") return { op: frame.type, ...frame.request };
@@ -32,7 +32,7 @@ function position(place: RoomPlace, at: string): RoomPlace {
 // The resident owns one interactive page. Replacing that page also retires
 // its unanswered offers; no renderer can acknowledge another page's work.
 export function residentRoom<Fact extends object>(actor: Actor<Fact>) {
-  let owner: { port: Port; offered: number } | undefined;
+  let owner: { port: RoomPeer; offered: number } | undefined;
   let pending = new Map<string, OnShown>();
   let page: RoomPage | undefined;
   let place: RoomPlace | undefined;
@@ -134,13 +134,17 @@ export function residentRoom<Fact extends object>(actor: Actor<Fact>) {
     };
   }
 
-  function open(port: Port) {
+  function open(port: RoomPeer): RoomSession {
     if (!actor.active()) throw Error("disconnected");
     close("replaced");
     const link = owner = { port, offered: 0 };
 
-    async function onEvent(frame: ActorFrame) {
+    function failed() {
       if (owner !== link) return;
+      try { close(); } finally { port.close(); }
+    }
+
+    async function dispatch(frame: ActorFrame) {
       if (!actor.active()) return close("disconnected");
       switch (frame.type) {
         case "result": {
@@ -174,7 +178,16 @@ export function residentRoom<Fact extends object>(actor: Actor<Fact>) {
         }
       }
     }
-    return { onEvent, close() { if (owner === link) close(); } };
+    return {
+      onEvent(frame: ActorFrame) {
+        if (owner !== link) return;
+        if (!frame || typeof frame !== "object" || Array.isArray(frame) || typeof frame.type !== "string" ||
+            Object.hasOwn(frame, "op") || Object.hasOwn(frame, "client")) return failed();
+        // Start in order without blocking a withdrawal behind a slow action.
+        return dispatch(frame).catch(failed);
+      },
+      close() { if (owner === link) close(); },
+    };
   }
 
   return {

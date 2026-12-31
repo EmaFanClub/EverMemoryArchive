@@ -7,7 +7,7 @@ import {join} from "node:path";
 import {fileURLToPath,pathToFileURL} from "node:url";
 import {fork,newborn,observe} from "./twin-lab.mjs";
 import {actorHistory,DEFAULT_ACTOR_CONTEXT_BYTES} from "../packages/ema-actor/dist/cognition/actor-evidence.js";
-import {reviewTrajectory} from "../packages/ema-actor/dist/cognition/trajectory-review.js";
+import {reviewTrajectory} from "../plugins/ema-world-room/runtime/server/trajectory-review.ts";
 import {worldSpeaker} from "../packages/ema-cognition/dist/speaker.js";
 import {microDream,actorProjection,memoryCue,prepareMicroDream,recollect} from "../packages/ema-memory/dist/index.js";
 const {memoryAblations,runMemoryReplay}=await replayFixture();

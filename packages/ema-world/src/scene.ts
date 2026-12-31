@@ -10,3 +10,18 @@ export * from "./cognition/lingering.js";
 export * from "./cognition/vision.js";
 export * from "./cognition/photo-memory.js";
 export * from "./turn-delivery.js";
+
+/** One interactive room connection; watching the public projection is independent. */
+export type RoomPeer = {
+  client: string;
+  send(frame: object): boolean | void;
+  close(reason?: string): void;
+};
+export type RoomSession = {
+  onEvent(frame: object): void | Promise<void>;
+  close(reason?: string): void;
+};
+export type RoomPort = {
+  open(peer: RoomPeer): RoomSession;
+  watch(listener: (frame: object | null) => void, monitor?: boolean): () => void;
+};

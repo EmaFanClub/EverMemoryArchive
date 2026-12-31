@@ -4,7 +4,9 @@ import { join, resolve } from "node:path";
 import { lstatSync, readFileSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 export { roomEntities, details } from "../src/hd0-vision.ts";
-import { owned, installation, privateGrant, Energy } from "@prism-shadow/ema-actor";
+import { owned } from "./io.ts";
+import { installation, privateGrant } from "./identity.ts";
+import { Energy } from "./energy.ts";
 import { visualPacket } from "@prism-shadow/ema-world/scene";
 import { roomEntities } from "../src/hd0-vision.ts";
 
@@ -35,7 +37,7 @@ export function bindLens(actor,service,directory) {
     },
     hold() {
       if (!exposed || ledger || !current()) return;
-      ledger=new Energy(home,{existing:true});
+      ledger=new Energy(home);
       ticket=ledger.hold(Date.now()/1000);
       return ticket??undefined;
     },

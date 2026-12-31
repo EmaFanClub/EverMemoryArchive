@@ -1,7 +1,8 @@
 import { once } from "node:events";
 import { chmodSync, lstatSync, realpathSync, unlinkSync } from "node:fs";
 import { createServer, type Socket } from "node:net";
-import { owned, type RoomPort } from "@prism-shadow/ema-actor";
+import type { RoomPort } from "@prism-shadow/ema-world/scene";
+import { owned } from "./io.ts";
 import { line, pipe, projectionFrame, serveEncounter } from "./protocol.mjs";
 
 // Only after startActor has taken the original home's writer lease. The socket

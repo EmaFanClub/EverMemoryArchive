@@ -2,7 +2,7 @@
 // location or who moved it. Observing is read-only until the owner commits.
 import { hd0SkillObject } from "../src/hd0-actions.ts";
 import { effectTargets as targets } from "../src/resident.ts";
-import { exact, record } from "@prism-shadow/ema-actor";
+import { exact, record } from "./io.ts";
 import { CATALOG, PLACES, nearby, surface } from "../runtime/reading-habitat.mjs";
 import { concerns, lingeringText } from "@prism-shadow/ema-world/scene";
 

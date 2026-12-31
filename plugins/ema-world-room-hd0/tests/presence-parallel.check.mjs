@@ -4,6 +4,35 @@ import { T, usage, withRoom } from "./presence-fixture.mjs";
 import { watch } from "./fixture.mjs";
 const { cups } = await import("../runtime/dwelling.mjs");
 
+test("A slow page action cannot outlive leave, close its replacement or choose its route", t =>
+  withRoom(async ({l}) => {
+    const sent=[], closed=[], work=[];
+    t.mock.method(l,"interact",()=>{
+      const action=Promise.withResolvers();
+      work.push(action);
+      return action.promise;
+    });
+    const open=client=>l.open({client,send:x=>sent.push(x),close:reason=>closed.push([client,reason])});
+    const use={type:"use",id:"1",skill:"brew",serial:l.dwelling.rev,revision:l.habitat.revision};
+    const first=open("first"), slow=first.onEvent(use);
+    first.onEvent({type:"leave"});
+    work[0].resolve({ok:true,serial:1});
+    await slow;
+    assert.deepEqual(sent,[]);
+    const stale=first.onEvent(use), second=open("second");
+    work[1].reject(Error("old"));
+    await stale;
+    assert.deepEqual(closed,[["first","replaced"]]);
+    second.onEvent({...use,client:"first"});
+    open("third").onEvent({...use,op:"activate"});
+    assert.equal(work.length,2);
+    assert.deepEqual(closed.slice(1),[["second",undefined],["third",undefined]]);
+    const failed=open("last").onEvent(use);
+    work[2].reject(Error("failed"));
+    await failed;
+    assert.deepEqual(closed.at(-1),["last",undefined]);
+  }));
+
 // Stop at an actual model/tool boundary, not at a guessed transport latency.
 // Assertions run outside respond(): a rejected model call is a valid product
 // outcome and must not accidentally swallow a failed test.

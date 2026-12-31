@@ -7,7 +7,9 @@ import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { actorDigest, CNY, Energy, HOLD } from "@prism-shadow/ema-actor";
+import { actorDigest } from "@prism-shadow/ema-actor";
+import { CNY, Energy, HOLD } from "../../ema-world-room-hd0/resident/energy.js";
+import { FixtureEnergy } from "../../ema-world-room-hd0/tests/energy.js";
 import { privateLens } from "../../ema-world-room-hd0/src/private-lens.js";
 import { sightTool } from "@prism-shadow/ema-world/scene";
 
@@ -15,10 +17,10 @@ it("an attached meter cannot bootstrap a missing or empty allowance",()=>{
   const home=fs.mkdtempSync(join(tmpdir(),"ema-sight-empty-"));
   const file=join(home,"energy.sqlite");
   try {
-    expect(()=>new Energy(home,{existing:true})).toThrow();
+    expect(()=>new Energy(home)).toThrow();
     expect(fs.existsSync(file)).toBe(false);
     fs.writeFileSync(file,"");
-    expect(()=>new Energy(home,{existing:true})).toThrow();
+    expect(()=>new Energy(home)).toThrow();
     expect(fs.statSync(file).size).toBe(0);
   } finally { fs.rmSync(home,{recursive:true,force:true}); }
 });
@@ -69,7 +71,7 @@ it("the installed standalone lens proves the live grant and accounts once in the
       peer.end(JSON.stringify({image,marks}));
     });
   });
-  let energy:Energy|undefined;
+  let energy:FixtureEnergy|undefined;
   try {
     for(const folder of [state,directory,space,lib])fs.mkdirSync(folder,{recursive:true,mode:0o700});
     const life=join(root,"current","life"),eyes=join(life,"eye-actor");
@@ -109,7 +111,7 @@ it("the installed standalone lens proves the live grant and accounts once in the
     fs.writeFileSync(eyes,actorId);
     expect(await privateLens(opts)).toBeUndefined();
     expect(fs.existsSync(join(state,"energy.sqlite"))).toBe(false);
-    energy=new Energy(state);
+    energy=new FixtureEnergy(state);
     fs.chmodSync(join(state,"energy.sqlite"),0o600);
     expect(await privateLens({...opts,directory:home})).toBeUndefined();
     expect(await privateLens({...opts,actorId:"other"})).toBeUndefined();

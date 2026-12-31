@@ -9,8 +9,10 @@ import { isDeepStrictEqual as equal } from "node:util";
 import { parse } from "smol-toml";
 import {
   ActorStore, acquireArchiveWriter, readArchiveCheckpoint, actorBinding,
-  installation, restorableClock, digest, owned, read,
+  restorableClock,
 } from "@prism-shadow/ema-actor";
+import { installation } from "../../ema-world-room-hd0/resident/identity.ts";
+import { digest, owned, read } from "../../ema-world-room-hd0/resident/io.ts";
 import { worldCheckpoint } from "../../ema-world-room-hd0/runtime/checkpoint.mjs";
 import { installedLibrary } from "../../ema-world-room-hd0/runtime/reading-habitat.mjs";
 import { Scene } from "../../ema-world-room-hd0/runtime/scene.mjs";

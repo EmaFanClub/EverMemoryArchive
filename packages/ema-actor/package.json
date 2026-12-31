@@ -20,11 +20,7 @@
     "./cognition/actor-turn.js": "./dist/cognition/actor-turn.js",
     "./cognition/history-window.js": "./dist/cognition/history-window.js",
     "./cognition/shared-moments.js": "./dist/cognition/shared-moments.js",
-    "./cognition/trajectory-review.js": "./dist/cognition/trajectory-review.js",
-    "./contact.js": "./dist/contact.js",
-    "./room-event.js": "./dist/room-event.js",
-    "./runtime/actor/identity.mjs": "./dist/runtime/actor/identity.mjs",
-    "./runtime/io.mjs": "./dist/runtime/io.mjs"
+    "./contact.js": "./dist/contact.js"
   },
   "scripts": {
     "build": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\" && tsc && node -e \"require('node:fs').cpSync('src/runtime','dist/runtime',{recursive:true})\"",

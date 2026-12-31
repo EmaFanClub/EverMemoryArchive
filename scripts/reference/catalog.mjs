@@ -249,9 +249,13 @@ const contracts = [
   [actor + "runtime/actor/managed.d.mts", "actor", {
     ActorPort: ["宿主启动角色后取得的端口。角色可以接收来信与世界通知，房间的订阅与互动能力是可选的。", "startActor"],
     Residence: "住处插件提供的宿主端入口，接入角色循环，可按需读取已有的现场经历。",
-    RoomPort: "来访端用 `watch` 订阅只读实况，用 `open` 与[发起互动的原页](boot.md#打开与关闭房间)双向传递现场事件。",
     WorldObservation: "角色交给前台的一次观察。没有住处时，`facts` 仍能提供时间和世界通知。`recipient` 列出获准主动联系的对象；可选的 `room` 处理住处和访客的查询与行动，`addressed` 表示本次可以当面回应。",
   }, actor + "runtime/actor/managed.mjs"],
+  [world + "scene.ts", "boot:打开与关闭房间", {
+    RoomPort: "住处的来访接口。watch 订阅只读实况，open 建立互动连接。订阅不等于加入现场。",
+    RoomPeer: "一次来访的对端。住处通过它向原页发送现场消息或关闭连接。",
+    RoomSession: "住处接收原页事件的连接。它不是角色的前台会话。HD0 在[住户端](../../plugins/ema-world-room-hd0/src/room-actor.ts)处理事件。",
+  }],
   [world + "world-state.ts", "world", {
     WorldState: "某一时刻的位置、活动、物件和上一次操作结果。快照用来描述现场，不授予行动权。",
   }],

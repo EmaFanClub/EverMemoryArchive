@@ -43,7 +43,7 @@ World 有独立的事件循环。适配器执行同步操作时，Penguin 仍能
 
 **暂停的是自主活动，私聊仍然可用。** 在伙伴私聊中，「伙伴设置 → 自主活动」和「查看 → 自主活动」打开[同一张管理表](../../plugins/ema-studio/studio/personas.ts#L258)。管理员也可以在 Ema 的「修改 → 自主活动」中选人。运行或启动中可点「暂停」，输入框上方随即显示[「自主活动已暂停，仍可聊天」](../../plugins/ema-studio/studio/companion-settings.ts#L24)。点这条提示或「日常作息」里的[「管理自主活动」](../../plugins/ema-studio/studio/main.ts#L206)只打开管理表，点「启动」才尝试恢复，失败则[保留暂停](../../plugins/use-ema/src/services/actor-host.ts#L241)。
 
-**启用是设置，在线是状态。** 角色可以在线而没有房间。本机来访端[不匹配当前住处](../../plugins/use-ema/src/services/actor-host.ts#L64)或[不能来访](../../plugins/use-ema/src/services/actor-host.ts#L185)时，工坊[隐藏「进入房间」](../../plugins/ema-studio/studio/companion-settings.ts#L37)，仍可私聊。自主观察[先核价再开账本](../../plugins/use-ema/src/services/budget-ledger.ts#L120)。模型或价格暂缺时，角色仍可在线，本轮[延后再试](../../packages/ema-actor/src/runtime/actor/service.mjs#L306)，[不发起推理、不扣费](../../plugins/use-ema/tests/teacher-setup.spec.ts#L991)。自主预算不足会[推迟常规观察](../../plugins/ema-world-room-hd0/tests/memory-receipts.check.mjs#L53)。即使[手动暂停](resources.md#运行中断与恢复)，处理私聊、[外部来信或延迟提醒](../../plugins/use-ema/src/services/world-dispatch.ts#L114)仍可能产生费用。
+**启用是设置，在线是状态。** 角色可以在线而没有房间。本机来访端[不匹配当前住处](../../plugins/use-ema/src/services/actor-host.ts#L64)或[不能来访](../../plugins/use-ema/src/services/actor-host.ts#L185)时，工坊[隐藏「进入房间」](../../plugins/ema-studio/studio/companion-settings.ts#L37)，仍可私聊。自主观察[先核价再开账本](../../plugins/use-ema/src/services/budget-ledger.ts#L120)。模型或价格暂缺时，角色仍可在线，本轮[延后再试](../../packages/ema-actor/src/runtime/actor/service.mjs#L305)，[不发起推理、不扣费](../../plugins/use-ema/tests/teacher-setup.spec.ts#L991)。自主预算不足会[推迟常规观察](../../plugins/ema-world-room-hd0/tests/memory-receipts.check.mjs#L53)。即使[手动暂停](resources.md#运行中断与恢复)，处理私聊、[外部来信或延迟提醒](../../plugins/use-ema/src/services/world-dispatch.ts#L114)仍可能产生费用。
 
 **在对话里修改设置。** 在怜的私聊里，点「伙伴设置 → 资料与称呼」或「调整音色」，[只能改怜的设置](../../plugins/ema-studio/studio/personas.ts#L256)。在老师 Ema 的「修改」菜单里可以先选人。[编辑卡](../../plugins/ema-studio/studio/panels.ts#L81)始终开在当前对话里。
 
@@ -106,9 +106,9 @@ World 有独立的事件循环。适配器执行同步操作时，Penguin 仍能
 - **随命令返回。** 访客调亮灯，[HD0](../../plugins/ema-world-room-hd0/runtime/world.mjs#L18) 一并返回操作结果 `value` 和现场帧 `frame`。是否让角色知道是访客动的手，另看[这次变化能否见证](perception.md#现场与见证)。
 - **由现场推送。** 角色调暗灯，命令先返回 `started`。到期时 [HD0 的计时器](../../plugins/ema-world-room-hd0/runtime/world.mjs#L76) 经 `HostCalls.physical` 推送完成事件。若下一条命令先发现动作完成，也能随命令带回事件。
 
-**你调亮灯后可以马上关掉共享。** 房间服务[继续接收原页的更改](../../plugins/ema-world-room/runtime/server/http.ts#L89)，不必等住处回话。已交给住处的操作照常处理。若共享在确认前已中断，亮度变化就不会算作[怜在近旁的见闻](../../plugins/ema-world-room-hd0/src/room-actor.ts#L169)。
+**你调亮灯后可以马上关掉共享。** 房间服务[继续接收原页的更改](../../plugins/ema-world-room/runtime/server/http.ts#L89)，不必等住处回话。HD0 [核对连接和事件格式](../../plugins/ema-world-room-hd0/src/room-actor.ts#L182)，不让耗时操作挡住撤回。已交给住处的操作照常处理。若共享在确认前已中断，亮度变化就不会算作[怜在近旁的见闻](../../plugins/ema-world-room-hd0/src/room-actor.ts#L173)。
 
-[`ActorRuntime.receive`](../../plugins/ema-world-room-hd0/resident/service.mjs) 按动作名称、开始时间和记录编号把事件交给[对应的动作](../../plugins/ema-world-room-hd0/resident/service.mjs#L127)。[轨迹库暂时不可写](../../plugins/ema-world-room-hd0/tests/memory-receipts.check.mjs#L245)时，角色仍能得知结果。下一步能否执行，要按当前现场重新核验。见[感知](perception.md)和[运行中断与恢复](resources.md#运行中断与恢复)。
+[`ActorRuntime.receive`](../../plugins/ema-world-room-hd0/resident/service.mjs) 按动作名称、开始时间和记录编号把事件交给[对应的动作](../../plugins/ema-world-room-hd0/resident/service.mjs#L129)。[轨迹库暂时不可写](../../plugins/ema-world-room-hd0/tests/memory-receipts.check.mjs#L245)时，角色仍能得知结果。下一步能否执行，要按当前现场重新核验。见[感知](perception.md)和[运行中断与恢复](resources.md#运行中断与恢复)。
 
 ## 打开与关闭房间
 
@@ -132,17 +132,17 @@ World 有独立的事件循环。适配器执行同步操作时，Penguin 仍能
 
 宿主用 RxJS 让不同的观看者[共用一次采样](../../plugins/ema-world-room-hd0/src/room-watch.ts#L27)。每页先收到当前实况，之后只收到看得见的变化，例如[手机上的「已发送」提示消失](resources.md#生命周期表)。你泡好茶，再喝一口，配对房间里能看到杯里的茶先多后少。普通旁观者[看不到水量](../../plugins/ema-world-room-hd0/src/hd0-view.ts#L168)，如果只有水量变了，他们的实况和序号就都不变。
 
-**同一时间只有一页能参与现场互动。** 房间服务用[已认证的入口、页面标识和本次连接号](../../plugins/ema-world-room/runtime/server/http.ts#L103)辨认原页。[同一条页面连接](../../plugins/ema-world-room/runtime/client/http.ts#L51)接收公开近况与本页的私下回应。请求送达不代表[操作完成或回应已显示](perception.md#回应与呈现)。
+**同一时间只有一页能参与现场互动。** 房间服务用[已认证的入口、页面标识和本次连接号](../../plugins/ema-world-room/runtime/server/http.ts#L103)辨认原页。[同一条页面连接](../../plugins/ema-world-room/runtime/client/http.ts#L51)可以接收公开近况与本页的私下回应。住处用 World 的 [`RoomPort`](../../packages/ema-world/src/scene.ts) 区分只读订阅与互动连接；换页不重置[角色会话](actor.md#游标与传输)。请求送达不代表[操作完成或回应已显示](perception.md#回应与呈现)。
 
 来访、呼唤、[获准的物件操作或移书](../../plugins/ema-world-room/runtime/server/access.ts#L100)、[带现场的私聊](../../plugins/ema-world-room/runtime/server/studio.mjs#L224)可以让新页接手互动。[住客端](../../plugins/ema-world-room-hd0/src/room-actor.ts#L139)切换后，原页只保留公开近况。单纯看实况、发送纯文字、查回执或取语音都不接手。接手也不一定是来访：你可以单独叫她一声。
 
 | 配对目标 | 如何联系同一个角色 |
 | --- | --- |
 | 本机 `@actor` | 来访端的[启动方案指定 hd0](../../plugins/ema-world-room/src/launcher.ts#L75)。[本机住处匹配](../../plugins/use-ema/src/children.ts#L107)后，[`pairedRoom`](../../plugins/use-ema/src/children.ts) 才绑定在线角色。住处不符或角色不在线就停止，不改用 SSH。[Room 子进程](../../plugins/ema-world-room/runtime/server/real-world.mjs#L7)经 [`WorldProcess.bindRoom`](../../plugins/use-ema/src/world-client.ts#L162) 传递实况，互动只认[原页标识](../../plugins/ema-world-room/runtime/server/http.ts#L63)。 |
-| 已有远端配对 | 经 [SSH](../../plugins/ema-world-room/runtime/server/resident.mjs#L9) 连接原主机的配对服务。私有 `books.sock` 上的 `watch` 和 `monitor` 只[订阅实况](../../plugins/ema-world-room-hd0/resident/resident-room.ts#L38)。互动时 [`remoteRoom`](../../plugins/ema-world-room/runtime/server/contact.mjs) 为原页打开 [`owner.mjs --encounter`](../../plugins/ema-world-room-hd0/resident/owner.mjs#L73) 连接。原宿主的 [`serveEncounter`](../../plugins/ema-world-room-hd0/resident/protocol.mjs) 为[这条连接分配内部标识](../../plugins/ema-world-room-hd0/resident/protocol.mjs#L33)，[版本核对](migration.md#升级配对房间)通过后才能传递现场事件。移书也走这条连接，不另开 SSH。 |
+| 已有远端配对 | 经 [SSH](../../plugins/ema-world-room/runtime/server/resident.mjs#L9) 连接原主机的配对服务。私有 `books.sock` 上的 `watch` 和 `monitor` 只[订阅实况](../../plugins/ema-world-room-hd0/resident/resident-room.ts#L39)。互动时 [`remoteRoom`](../../plugins/ema-world-room/runtime/server/contact.mjs) 为原页打开 [`owner.mjs --encounter`](../../plugins/ema-world-room-hd0/resident/owner.mjs#L73) 连接。原宿主的 [`serveEncounter`](../../plugins/ema-world-room-hd0/resident/protocol.mjs) 为[这条连接分配内部标识](../../plugins/ema-world-room-hd0/resident/protocol.mjs#L32)，[版本核对](migration.md#升级配对房间)通过后才能传递现场事件。移书也走这条连接，不另开 SSH。 |
 
 **看得见书架，未必能挪书。** 普通只读实况[不提供操作所需的书位信息](../../plugins/ema-world-room-hd0/src/hd0-view.ts#L167)。在配对房间里，[移书](world.md#行动与回执)看书架权限和书的状态，喝茶看茶具权限和杯里的茶。
 
-两种接法都把互动交给[同一个角色入口](../../plugins/ema-world-room-hd0/resident/managed.mjs#L74)，本机不会启动或迁移远端角色。[私聊](storage.md#私聊回执与重试)交给对应的 Penguin，两端配对桥都使用 [`default_project`](../../plugins/use-ema/src/children.ts#L64)。本机只向[提供聊天的原 HD0 住处](../../plugins/use-ema/src/index.ts#L315)开放[配对回执](../../plugins/use-ema/src/world-client.ts#L239)，其他住处即使支持聊天也不能读取。[远端回看](../../plugins/ema-world-room/runtime/server/studio.mjs#L14)只读该角色在 Room 和旧 Studio 的对话，每页最多 48 条非空文字，不含私有笔记。
+两种接法都把互动交给[同一个角色入口](../../plugins/ema-world-room-hd0/resident/managed.mjs#L75)，本机不会启动或迁移远端角色。[私聊](storage.md#私聊回执与重试)交给对应的 Penguin，两端配对桥都使用 [`default_project`](../../plugins/use-ema/src/children.ts#L64)。本机只向[提供聊天的原 HD0 住处](../../plugins/use-ema/src/index.ts#L315)开放[配对回执](../../plugins/use-ema/src/world-client.ts#L239)，其他住处即使支持聊天也不能读取。[远端回看](../../plugins/ema-world-room/runtime/server/studio.mjs#L14)只读该角色在 Room 和旧 Studio 的对话，每页最多 48 条非空文字，不含私有笔记。
 
 关页后，[本地角色的 Room 会在空闲时退出](resources.md#生命周期表)，已有远端配对则可保留本机监听。两者都不靠页面维持角色和 World 的运行。

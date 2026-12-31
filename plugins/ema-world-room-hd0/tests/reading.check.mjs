@@ -3,11 +3,11 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { digest, read, save } from "@prism-shadow/ema-actor";
+import { digest, read } from "../resident/io.ts";
 import { BASE, CLASSIC, LIST, Room, Book, fixtureBook, loadLibrary, classic, item, node,
   recent, contents, chapter, habitat } from "../runtime/reading.mjs";
 import { worldCheckpoint } from "../runtime/checkpoint.mjs";
-import { fixtureHome } from "./fixture.mjs";
+import { fixtureHome, save } from "./fixture.mjs";
 import { perception, lingering, retireShelf } from "../resident/reading-awareness.mjs";
 
 

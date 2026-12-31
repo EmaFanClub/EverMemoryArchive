@@ -1,7 +1,6 @@
 // Resident socket protocol. This module must never run a CLI when bundled.
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
-import { roomEvent } from "@prism-shadow/ema-actor/room-event.js";
 import { frames, FRAME_BYTES, encounterGreeting, readFrame, replaced, roomFrame } from "../src/room-wire.ts";
 
 export { FRAME_BYTES, encounterGreeting, roomFrame };
@@ -33,7 +32,7 @@ export async function serveEncounter(socket,open) {
     session=open({client:randomUUID(),send,close});
     socket.write(encounterGreeting+"\n");
     await frames(socket.iterator({destroyOnReturn:false}),FRAME_BYTES,text=>{
-      if (!closed && !socket.destroyed) roomEvent(session,readFrame(text),close);
+      if (!closed && !socket.destroyed) void session.onEvent(readFrame(text));
     });
   } catch { socket.destroy(); }
   finally {

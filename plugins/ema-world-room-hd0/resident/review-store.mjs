@@ -1,7 +1,7 @@
 // Read-only 30-day facts. Nothing here amends a turn, calls an actor, or
 // changes the resident's permissions or schedule.
 import {ACTIONS,ACTIVITY,PLACES,ROOM,TTL,number,one,readJournal,readRound,witnesses} from "./journal.mjs";
-import { courseEvidence } from "@prism-shadow/ema-actor/cognition/trajectory-review.js";
+import { courseEvidence, reviewEffects } from "@prism-shadow/ema-world/trajectory.js";
 
 const activities=new Set(ACTIONS);
 const experiences=new Set([...ACTIONS,...ROOM]);
@@ -43,7 +43,7 @@ export function project(packet,now){
       if(row.considered.length<4&&experiences.has(e.action))row.considered.push(e.action);
     }
   }
-  const prior=number(review?.prior),effect=one(review?.effect,["echo","release","offered"]);
+  const prior=number(review?.prior),effect=one(review?.effect,reviewEffects);
   if(prior&&effect&&prior<turn)Object.assign(row,{ref:prior,effect});
   return row;
 }

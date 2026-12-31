@@ -1,7 +1,9 @@
 // HD0 projects the World child's scene into the host's single actor loop.
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { ActorLoop, actorFaults, exact, reject } from "@prism-shadow/ema-actor";
+import { ActorLoop } from "@prism-shadow/ema-actor";
+import { actorFaults } from "@prism-shadow/ema-world/trajectory.js";
+import { exact, reject } from "./io.ts";
 import { hd0Labels } from "../src/hd0-actions.ts";
 import { activitySummary } from "../src/hd0-view.ts";
 import { roomWatch } from "../src/room-watch.ts";

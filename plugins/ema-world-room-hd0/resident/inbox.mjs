@@ -3,8 +3,8 @@
 import { lstatSync, readSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { resolveWorldHubConnection, requestWorldHubEndpoint } from "@prism-shadow/ema-penguin/world-connection.js";
-import { ROOT, stateHome, privateGrant, permitted, installation } from "@prism-shadow/ema-actor/runtime/actor/identity.mjs";
-import { digest, exact, owned, read } from "@prism-shadow/ema-actor/runtime/io.mjs";
+import { ROOT, stateHome, privateGrant, permitted, installation } from "./identity.ts";
+import { digest, exact, owned, read } from "./io.ts";
 import { isInboxMode, inboxReceipts as receipts, inboxReport } from "@prism-shadow/ema-cognition/inbox-store.js";
 export { receipts };
 

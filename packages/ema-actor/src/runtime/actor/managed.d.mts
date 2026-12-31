@@ -1,4 +1,5 @@
 import type {PostTarget, World} from "@prism-shadow/ema-action";
+import type {RoomPort} from "@prism-shadow/ema-world/scene";
 import type {ActorBinding, ActorEvent} from "../../cognition/actor-turn.js";
 import type {ActorAnswer, ActorLoop, ActorReport} from "./service.mjs";
 import type {AutonomousMemory} from "./memory.mjs";
@@ -15,19 +16,6 @@ export type WorldObservation = {
   };
   room?:World;
   event:ActorEvent; addressed?:boolean; facts?:unknown;
-};
-export type RoomPeer = {
-  client:string;
-  send(frame:object):boolean|void;
-  close(reason?:string):void;
-};
-export type RoomSession = {
-  onEvent(frame:object):void|Promise<void>;
-  close(reason?:string):void;
-};
-export type RoomPort = {
-  open(peer:RoomPeer):RoomSession;
-  watch(listener:(frame:object|null)=>void,monitor?:boolean):()=>void;
 };
 type ScenePort = Partial<RoomPort> & {
   world?(request:object):Promise<{ok?:unknown;reason?:unknown;device?:unknown;delay?:unknown;frame?:unknown;stage?:unknown;id?:unknown;label?:unknown}>;

@@ -1,19 +1,14 @@
+import {
+  courseEvidence, evidenceToken as token, positiveInteger as positive, reviewEffects, reviewResults,
+  type CourseEvidence, type ReviewEffect, type ReviewResult,
+} from "@prism-shadow/ema-world/trajectory.js";
+
 /**
  * Retrospective analysis of opt-in, private evidence. No inference, replay,
  * LLM, filesystem, or scheduling. Time is Unix seconds. World adapters bind
  * actor + space from trusted configuration, never from the observer's query.
  */
 export type ReviewScope = Readonly<{ actor: string; space: string }>;
-export const reviewResults = Object.freeze(["applied","started","completed","cancelled","failed","unconfirmed"] as const);
-export const reviewEffects = Object.freeze(["echo","offered","release"] as const);
-// A turn and its observers must agree which failures admit a retry.
-const transport = Object.freeze(["timeout","connection","transport","upstream","stream"]);
-export const actorFaults = Object.freeze({
-  transport,
-  turn: Object.freeze([...transport,"setup","format","auth","quota","rate","request","usage","action"]),
-});
-export type ReviewResult = typeof reviewResults[number];
-export type ReviewEffect = typeof reviewEffects[number];
 export interface TrajectoryFact {
   turn: number; at: number; action: string; result: ReviewResult;
   course?: CourseEvidence;
@@ -68,10 +63,6 @@ export interface TrajectoryReview {
   intentions: IntentTrail[]; unmatched: number;
 }
 
-const token = (x: unknown): x is string =>
-  typeof x === "string" && /^[a-zA-Z][a-zA-Z0-9_.:-]{0,63}$/.test(x);
-const positive = (x: unknown): x is number => typeof x === "number" && Number.isSafeInteger(x) && x > 0;
-
 /** Observer output boundary. Never return the underlying OS or a transcript. */
 export function reviewTag(x: unknown): string | undefined {
   if (typeof x !== "string" || x.length > 32) return;
@@ -102,47 +93,10 @@ const calendar = (zone: string) => {
   return (seconds: number) => fmt.format(seconds*1000);
 };
 
-/**
- * Link only actor-declared intentions. This is an observer, not a planner:
- * the last observation is not a pending job, a preference or a motive.
- */
-export interface CourseEvidence {
-  goal?: "formed" | "blocked" | "possible" | "attempted" | "chosen" | "dropped";
-  goalAction?: string; goalSource?: number; goalReplaces?: number;
-  change?: "formed" | "replaced" | "wait" | "offered" | "attempt" | "unavailable" | "dropped";
-  source?: number; ref?: number; replaces?: number;
-  channel?: "outside" | "voice" | "motion";
-  delivery?: "sent" | "uncertain" | "cancelled" | "displayed";
-}
 type Step = NonNullable<CourseEvidence["goal" | "change"]> | "superseded";
 export interface IntentTrail {
   world: string; source: number; kind: "activity" | "contact"; action?: string;
   steps: { turn: number; at: number; step: Step; result?: ReviewResult | CourseEvidence["delivery"] }[];
-}
-
-/** Finite projection at both adapter boundaries. No themes, body text or OS. */
-export function courseEvidence(raw: CourseEvidence | undefined, turn: number,
-  allowed: ReadonlySet<string>): CourseEvidence | undefined {
-  if (!raw || !positive(turn)) return;
-  const out: CourseEvidence = {};
-  if (positive(raw.goalSource) && raw.goalSource <= turn && token(raw.goalAction) &&
-      allowed.has(raw.goalAction) && ["formed","blocked","possible","attempted","chosen","dropped"].includes(raw.goal!)) {
-    out.goal=raw.goal; out.goalAction=raw.goalAction; out.goalSource=raw.goalSource;
-    if (raw.goal==="formed" && raw.goalSource===turn && positive(raw.goalReplaces) &&
-        raw.goalReplaces<turn) out.goalReplaces=raw.goalReplaces;
-  }
-  if (positive(raw.source) && raw.source<=turn && positive(raw.ref) &&
-      ["formed","replaced","wait","offered","attempt","unavailable","dropped"].includes(raw.change!)) {
-    out.change=raw.change; out.ref=raw.ref; out.source=raw.source;
-    if (raw.change==="replaced" && raw.source===turn && positive(raw.replaces) &&
-        raw.replaces<turn) out.replaces=raw.replaces;
-    if (raw.change==="attempt" && ["outside","voice","motion"].includes(raw.channel!)) {
-      out.channel=raw.channel;
-      if ((raw.channel==="outside" && ["sent","cancelled","uncertain"].includes(raw.delivery!)) ||
-          (raw.channel==="voice" && raw.delivery==="displayed")) out.delivery=raw.delivery;
-    }
-  }
-  return out.change || out.goal ? out : undefined;
 }
 
 function traceIntentions(ordered: Point[]) {
