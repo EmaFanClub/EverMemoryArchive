@@ -1,7 +1,9 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { ACTOR_TOOLS } from "@prism-shadow/ema-persona";
-import { actorDigest, type ActorAudience, type ActorBinding, type ActorEvent } from "@prism-shadow/ema-actor";
+import { hash } from "node:crypto";
+import type { ActorAudience, ActorBinding } from "@prism-shadow/ema-actor";
+import type { ActorEvent } from "@prism-shadow/ema-cognition/context-perception.js";
 import { scanDialogue, type DialogueItem } from "@prism-shadow/ema-actor/evidence.js";
 import { DEFAULT_ACTOR_CONTEXT_BYTES, dialogueRow, sizeOf, suffix } from "@prism-shadow/ema-memory/cognition/dialogue.js";
 import { actorBinding, currentBinding, managedBinding } from "./actor-binding.js";
@@ -19,7 +21,7 @@ import { existingActorConfig } from "./actor-mcp-config.js";
 import { archiveFor, memoryIdentity, openMemory, unmountedMemory, type Connection, type Memory } from "./session-memory.js";
 import type { Actors } from "./actor-host.js";
 
-const toolContract = actorDigest(JSON.stringify(ACTOR_TOOLS));
+const toolContract = hash("sha256", JSON.stringify(ACTOR_TOOLS));
 
 type TurnOptions = {
   ceiling?: number; offline?: boolean; log?: PersonaChatSession; audience?: ActorAudience;
@@ -83,7 +85,7 @@ export function computeAgentsStylePrefixHash(agentsMdPath: string): string | und
     const memIdx = raw.indexOf("## 7.");
     const stylePrefix = (memIdx >= 0 ? raw.slice(0, memIdx) : raw).trim();
     if (!stylePrefix) return undefined;
-    return actorDigest(stylePrefix).slice(0, 16);
+    return hash("sha256", stylePrefix).slice(0, 16);
   } catch {
     return undefined;
   }

@@ -5,7 +5,7 @@ import {it,expect} from "vitest";
 import {mkdtempSync,writeFileSync,mkdirSync,rmSync} from "node:fs";
 import {join} from "node:path";
 import {tmpdir} from "node:os";
-import { actorDigest } from "@prism-shadow/ema-actor";
+import { hash } from "node:crypto";
 import { actorBinding } from "../src/services/actor-binding.js";
 import { sharedRoute } from "@prism-shadow/ema-world/contact.js";
 import { actorFrame, actorProjection } from "@prism-shadow/ema-memory";
@@ -22,7 +22,7 @@ it("same existing conversation: ACK-only invitation, observer reply, arrival, re
    mkdirSync(dir);
    const route=contactFor("qqbot",channel,who,config,actors)!;
    expect(route.people).toEqual(["official","obs:101"]);
-   const key=actorDigest(dir),store=join(root,".local/share/ema/actor-spaces",key);
+   const key=hash("sha256", dir),store=join(root,".local/share/ema/actor-spaces",key);
    mkdirSync(store,{recursive:true,mode:0o700});
    const grant={v:1,key,space:"studio:chat",actor:who,project:"p",source:"e".repeat(64)};
    const at=Date.now()-3000;

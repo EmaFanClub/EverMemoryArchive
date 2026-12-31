@@ -1,10 +1,11 @@
 import { it, expect, afterEach } from "vitest";
+import { hash } from "node:crypto";
 import { openSync,closeSync,mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync, existsSync } from "node:fs";
 import { ActorStore, ActorStoreError, historyWindow, type ActorMessage } from "@prism-shadow/ema-actor/store.js";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { echoesPrivate } from "@prism-shadow/ema-action/private-quote.js";
-import { actorCurrent, type Episode } from "@prism-shadow/ema-cognition/context-perception.js";
+import { actorCurrent, type ActorEvent, type Episode } from "@prism-shadow/ema-cognition/context-perception.js";
 import { privateOrigin } from "@prism-shadow/ema-world/settings.js";
 import { actorFrame, actorProjection, type ActorFrame } from "../src/cognition/projection.js";
 import { recallMemory, sceneWindow } from "../src/cognition/recall.js";
@@ -12,10 +13,10 @@ import { prepareEpisodes } from "../src/cognition/continuous-memory.js";
 import { actorEvidence, committedActorTurns, scanDialogue, type DialogueItem } from "@prism-shadow/ema-actor/evidence.js";
 import { DEFAULT_ACTOR_CONTEXT_BYTES, actorDialogue, actorHistory, dialogueRow, evidence, memoryScope, sizeOf, suffix } from "../src/cognition/dialogue.js";
 import { memoryCue, microDream, prepareMicroDream, recollect } from "../src/cognition/memory-association.js";
-import { actorDigest, runActorSession, type ActorEvent, type ActorSession } from "@prism-shadow/ema-actor";
+import { runActorSession, type ActorSession } from "@prism-shadow/ema-actor";
 
 const now = 1790000000000, at = new Date(now).toISOString(), space = "studio:chat";
-const actor = "sample", project = "p", source = actorDigest("mock");
+const actor = "sample", project = "p", source = hash("sha256", "mock");
 const visitor = {role:"user", world:"studio", channel:space, speaker:"player", senderId:"player", at, text:"琴谱呢"};
 const self = {role:"companion", speaker:actor, at, text:"留了书签", os:"excluded", action:"excluded"};
 const chat = {personaId:actor, messages:[visitor,self]};
@@ -71,7 +72,7 @@ it("pairs each supplied category list with its own full or recent prompt",()=>{
   const full=observe();
   expect(full.context).toContain("lamp_dim");
   expect(observe(now+1).context).not.toContain("lamp_dim");
-  expect(observe(now,{...binding,source:actorDigest("other")}).context).not.toContain("lamp_dim");
+  expect(observe(now,{...binding,source:hash("sha256", "other")}).context).not.toContain("lamp_dim");
   expect(full.included).toEqual([...recent.included,"continuous"]);
   expect(full.recentContext).toBe(recent.context);
   expect(full.recentIncluded).toEqual(recent.included);

@@ -1,6 +1,7 @@
 import { basename, join } from "node:path";
 import { closeSync, constants, fsyncSync, lstatSync, openSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
-import { actorDigest, type ActorBinding } from "@prism-shadow/ema-actor";
+import { hash } from "node:crypto";
+import type { ActorBinding } from "@prism-shadow/ema-actor";
 import { withSnapshot } from "@prism-shadow/ema-core/snapshot.js";
 import { contactInputs, invitations, sharedRoute, type ContactTurn, type SharedRecall, type SharedRoute } from "@prism-shadow/ema-world/contact.js";
 import { privateOrigin } from "@prism-shadow/ema-world/settings.js";
@@ -37,7 +38,7 @@ export function sharedAccess(b:ActorBinding, target:SharedRoute|null, at=Date.no
 
 type Permit = NonNullable<ReturnType<typeof sharedAccess>>;
 function ledger(b:ActorBinding, route:SharedRoute|null, permit:Permit) {
-  const scopeOf = (g:Permit) => actorDigest(JSON.stringify([b.key,b.project,b.space,b.source,g.route,g.since,g.activities,g.offset]));
+  const scopeOf = (g:Permit) => hash("sha256", JSON.stringify([b.key,b.project,b.space,b.source,g.route,g.since,g.activities,g.offset]));
   const scope = scopeOf(permit), file = join(b.privateDir,"shared-moments.json");
   const load = () => lstatSync(file,{throwIfNoEntry:false}) ? readPrivate(file,32768) : undefined;
   const saved = load();

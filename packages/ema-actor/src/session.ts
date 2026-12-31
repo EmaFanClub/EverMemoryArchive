@@ -1,13 +1,7 @@
-import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { hash, randomBytes, randomUUID } from "node:crypto";
 import { TurnActions, type PostTarget, type Worlds } from "@prism-shadow/ema-action";
 
-/**
- * RFC 0010: one actor, observations rather than personality modes.
- * The caller supplies authority. Events never grant access or select an identity.
- * Rebuild from committed sources; this is not another transcript or a task queue.
- */
-export const ACTOR_EVENTS = Object.freeze(["message", "arrival", "call", "clock", "presence"] as const);
-export type ActorEvent = typeof ACTOR_EVENTS[number];
+/** The caller binds the actor. An observation never grants access or selects an identity. */
 export interface ActorBinding {
   directory: string;
   persona: string;
@@ -16,44 +10,6 @@ export interface ActorBinding {
   source: string;
   project: string;
   privateDir: string;
-}
-
-/** The actor's own message boundaries. One message uses the existing text
- * field; a joined batch needs the separate originals for verbatim recall. */
-interface SpeechSource {
-  world: string;
-  received: { at:string; speaker:string; text?:string }[];
-  sent: { at:string; text?:string }[];
-}
-
-/**
- * A live conversation turn extracted from an Actor's Route Session trace or transcript (RFC-0006 / RFC-0007).
- */
-export interface LiveConversationTurn {
-  /** End cursor: message count in the Actor log, turn count in a replay. */
-  turnIndex: number;
-  /** Stable turn identifier, e.g. "session-619e98db#turn-004" */
-  turnId: string;
-  /** ISO-8601 timestamp when the user message arrived */
-  timestamp: string;
-  /** Parsed sender display name or user ID */
-  sender: string;
-  /** Present when built from the committed Actor log, not a formatted trace. */
-  speech?: SpeechSource;
-  /** Normalized World from a trusted input or a committed receipt. */
-  world?: string;
-  /** Parsed channel or world context (e.g. "qq:group:2000000001", "direct") */
-  channel: string;
-  /** A wake, a batch or an unknown speaker cannot attest a personal follow-up. */
-  ambiguousSource?: true;
-  /** Resolved locally while reading the Actor log; never export the sender ID. */
-  sameSourceAsPrevious?: boolean;
-  /** User input text */
-  inputText: string;
-  /** Online: the note saved with the first confirmed post, if any. Trace replay reads the recorded private expression. */
-  latentOS: string;
-  /** Online: confirmed posts in this batch. Trace replay uses routed receipts or the recorded local speech. */
-  actionText: string;
 }
 
 /**
@@ -127,16 +83,6 @@ export interface SessionTurn {
 }
 
 const ref = () => randomBytes(12).toString("base64url");
-export const actorDigest = (value: string) => createHash("sha256").update(value).digest("hex");
-
-export function unseen(session: ActorSession, position: number) {
-  if (position >= session.seen) return true;
-  const {late} = session;
-  if (late) for (let i=0; i<late.length && position>=late[i]; i+=2) {
-    if (position<late[i+1]) return true;
-  }
-  return false;
-}
 
 /** Execute once against one snapshot. The caller owns serialization and
  * durable storage. Only after the caller has validated the result can it
@@ -147,7 +93,7 @@ export async function runActorSession<T extends { sessionId: string }>(
   submit: (turn: SessionTurn) => Promise<T>,
 ) {
   const { transport, project, identity, grant, transient } = target;
-  const binding = actorDigest(JSON.stringify([
+  const binding = hash("sha256", JSON.stringify([
     start.personaId, start.agentId, start.resetId, project, transport, identity, grant,
   ]));
   const before = start.messages.length;

@@ -2,7 +2,8 @@ import { afterEach, expect, it, vi } from "vitest";
 import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { actorDigest, type ActorBinding } from "@prism-shadow/ema-actor";
+import { hash } from "node:crypto";
+import type { ActorBinding } from "@prism-shadow/ema-actor";
 import { ActorStore } from "@prism-shadow/ema-actor/store.js";
 import { actorBinding } from "../src/services/actor-binding.js";
 import { readEpisodes } from "../../ema-world-room-hd0/resident/continuity.mjs";
@@ -15,8 +16,8 @@ afterEach(() => rmSync(root, {recursive:true, force:true}));
 
 function setup() {
   root = realpathSync(mkdtempSync(join(tmpdir(), "ema-actor-slice-")));
-  const dir = join(root, actor), key = actorDigest(dir), store = join(root, key);
-  const state = join(root, "state"), source = actorDigest(state);
+  const dir = join(root, actor), key = hash("sha256", dir), store = join(root, key);
+  const state = join(root, "state"), source = hash("sha256", state);
   mkdirSync(dir); mkdirSync(store, {mode:0o700}); mkdirSync(state, {mode:0o700});
   const grant = join(store, "grant.json");
   const put = (file:string, value:unknown) => writeFileSync(file, JSON.stringify(value), {mode:0o600});

@@ -51,7 +51,7 @@ World 用 [`EmaInput`](../../packages/ema-world/src/interfaces.ts) 说明来自�
 
 她要[停下游戏去沙发](../../plugins/ema-world-room/runtime/tests/goal-progress.test.mjs#L182)，得等结束游戏的回执和现场变化[互相印证](../../plugins/ema-world-room/runtime/scene/intent.mjs#L71)，再看能不能去。结束游戏不等于已经到座。
 
-**关掉 Room 后，怜仍能自己行动。** 她可以在一次[观察](../../plugins/ema-world-room-hd0/resident/service.mjs#L247)里走到桌旁[接着泡茶](../../plugins/use-ema/tests/actor-observation.spec.ts#L416)。查进度看[原动作的回执](../../plugins/ema-world-room-hd0/resident/service.mjs#L305)，不用再泡一壶。她[翻到下一页](../../plugins/ema-world-room-hd0/runtime/reading-habitat.mjs#L244)只是开始读，[视线移到页末](../../plugins/ema-world-room-hd0/runtime/activity.mjs#L195)才算读完这一页。
+**关掉 Room 后，怜仍能自己行动。** 她可以在一次[观察](../../plugins/ema-world-room-hd0/resident/service.mjs#L247)里走到桌旁[接着泡茶](../../plugins/use-ema/tests/actor-observation.spec.ts#L417)。查进度看[原动作的回执](../../plugins/ema-world-room-hd0/resident/service.mjs#L305)，不用再泡一壶。她[翻到下一页](../../plugins/ema-world-room-hd0/runtime/reading-habitat.mjs#L244)只是开始读，[视线移到页末](../../plugins/ema-world-room-hd0/runtime/activity.mjs#L195)才算读完这一页。
 
 她走到桌旁却没能打开在线书架，随后回答超时。[Room 轨迹](../../plugins/ema-world-room/runtime/tests/trajectory.test.mjs#L128)仍会分别显示[移动成功、查书失败](../../plugins/ema-world-room-hd0/tests/memory-receipts.check.mjs#L128)。超时是整轮的结局，不改写已经发生的事。回执可成为[近期经历](memory.md#当前覆盖)，[下次观察](attention.md#调度与恢复)另按活动进度安排。
 
@@ -87,23 +87,23 @@ World 用 [`EmaInput`](../../packages/ema-world/src/interfaces.ts) 说明来自�
 
 **暂停自主活动和撤销阅读授权不同。** 暂停后，她收到同频道来信仍可查有效缓存。即使[来源暂时离线](../../plugins/use-ema/tests/world-reading.spec.ts#L168)，未过期的摘录也能打开。若暂停该来源、撤销授权或[摘录过期](../../plugins/use-ema/tests/reading.spec.ts#L197)，她就不能再用原标识打开它。
 
-伙伴在线时，World 借观察或来信[在后台刷新](../../plugins/use-ema/src/services/media-worlds.ts#L100)，前台不等，刷新也不唤醒她。每次[只查一个到期来源，同一来源至少间隔两小时](../../packages/ema-world/src/reading/discovery.ts#L79)。抓取失败保留有效缓存，写入前复核[原绑定](../../plugins/use-ema/src/services/reading.ts#L57)和[来源授权](../../packages/ema-world/src/reading/discovery.ts#L103)。只有[这类常规观察](../../plugins/use-ema/src/services/actor-runner.ts#L104)收到[及时回报](../../plugins/use-ema/tests/actor-observation.spec.ts#L468)，才提示「公共书架有可读摘录」。有提示不代表刚有更新，没提示不代表书架为空。
+伙伴在线时，World 借观察或来信[在后台刷新](../../plugins/use-ema/src/services/media-worlds.ts#L100)，前台不等，刷新也不唤醒她。每次[只查一个到期来源，同一来源至少间隔两小时](../../packages/ema-world/src/reading/discovery.ts#L79)。抓取失败保留有效缓存，写入前复核[原绑定](../../plugins/use-ema/src/services/reading.ts#L57)和[来源授权](../../packages/ema-world/src/reading/discovery.ts#L103)。只有[这类常规观察](../../plugins/use-ema/src/services/actor-runner.ts#L104)收到[及时回报](../../plugins/use-ema/tests/actor-observation.spec.ts#L469)，才提示「公共书架有可读摘录」。有提示不代表刚有更新，没提示不代表书架为空。
 
 ## QQ 来信与主动联系
 
 QQ 群消息和私聊优先按[频道绑定](../../plugins/ema-world-qqbot/src/world-helpers.ts#L137)交给角色。有效回复窗口内，[观察桥](../../plugins/ema-world-qqbot/src/observer-bridge.ts#L482)也能转交[没有再次 @ 她的群内发言](../../packages/ema-cognition/src/world-turn.ts#L84)，是否接话由她决定。[暂存结束](../../plugins/ema-world-qqbot/src/observer-bridge.ts#L624)和[排到前台、补齐附件后](../../plugins/use-ema/src/services/companion-runtime.ts#L214)都要复核收件人。改绑后的新角色不会收到原来那批消息。[官方接口与观察桥能对应到同一群、同一联系人](../../plugins/ema-world-qqbot/src/config.ts#L182)时，[共享授权](../../plugins/use-ema/src/services/inbox-receipts.ts#L58)可提供消息条数，不交出正文，也不另开回复窗口。
 
-[收到 QQ 来信时](../../plugins/use-ema/src/services/actor-runner.ts#L75)，[在线且绑定有效](../../plugins/use-ema/src/services/actor-binding.ts#L35)的角色可从[本机端口](../../plugins/ema-world-room-hd0/resident/managed.mjs#L60)现取[当前活动](../../packages/ema-cognition/src/context-perception.ts#L31)，例如正在读的书和页码。这类快照如果已经超过两分钟，不再作为当下活动带入；这不是[房间实况](boot.md#打开与关闭房间)的断线条件。是否提起由她决定，发来消息的人并不因此能查看房间。
+[收到 QQ 来信时](../../plugins/use-ema/src/services/actor-runner.ts#L75)，[在线且绑定有效](../../plugins/use-ema/src/services/actor-binding.ts#L36)的角色可从[本机端口](../../plugins/ema-world-room-hd0/resident/managed.mjs#L60)现取[当前活动](../../packages/ema-cognition/src/context-perception.ts#L35)，例如正在读的书和页码。这类快照如果已经超过两分钟，不再作为当下活动带入；这不是[房间实况](boot.md#打开与关闭房间)的断线条件。是否提起由她决定，发来消息的人并不因此能查看房间。
 
 **回复原频道。** `to` 是本轮回复对象的临时引用，不是群号。只有[回复 QQ 且住处提供设备操作](../../plugins/use-ema/src/services/inbox-receipts.ts#L137)时才检查身体状态，[暂时取不到现场](../../plugins/use-ema/src/services/inbox-receipts.ts#L140)不能绕过检查。没有住处、住处不提供设备操作或回复其他世界时，仍[按频道授权回复](../../plugins/use-ema/src/services/inbox-receipts.ts#L166)。
 
 在 HD0 绑定共享访问时，World [优先沿用手边仍获准的设备](../../plugins/use-ema/src/services/inbox-receipts.ts#L251)，否则按现场顺序取第一台可用设备。清醒时没有可用设备就[不提供该回复对象](../../plugins/use-ema/src/services/world-dispatch.ts#L268)。取消投递时，[只释放这次尚未发出的设备占用](../../plugins/ema-world-room-hd0/runtime/device.mjs#L66)。睡眠中只能[临时拿起床边手机](../../plugins/use-ema/src/services/inbox-receipts.ts#L277)回复来信。宿主按[这次拿起手机的时间](../../plugins/ema-world-room-hd0/resident/continuity.mjs#L76)等待，发送前再确认[设备已经就绪](../../plugins/use-ema/src/services/inbox-receipts.ts#L298)。[上次拿过手机](storage.md#世界与适配器)不代表此刻可以用。
 
-**主动联系。** [常规观察](attention.md#观察范围与联系权限)时，没有住处也可按授权[直接选择 QQ 群](../../plugins/ema-world-qqbot/src/delivery.ts#L87)。在 HD0，来访者和群友是[不同的发言目标](../../plugins/use-ema/tests/actor-mcp-session.spec.ts#L152)，[手机和电脑](../../plugins/ema-world-room-hd0/resident/contact.mjs#L28)各自[绑定到对应的 `to`](../../packages/ema-penguin/src/observation.ts#L284)。草稿只写[「嗯」](../../plugins/ema-world-room-hd0/tests/delivery.check.mjs#L12)也可以，但不能为空，投递前仍须核对[隐私内容](../../plugins/ema-world-qqbot/src/delivery.ts#L9)和下列条件。
+**主动联系。** [常规观察](attention.md#观察范围与联系权限)时，没有住处也可按授权[直接选择 QQ 群](../../plugins/ema-world-qqbot/src/delivery.ts#L87)。在 HD0，来访者和群友是[不同的发言目标](../../plugins/use-ema/tests/actor-mcp-session.spec.ts#L152)，[手机和电脑](../../plugins/ema-world-room-hd0/resident/contact.mjs#L28)各自[绑定到对应的 `to`](../../packages/ema-penguin/src/observation.ts#L285)。草稿只写[「嗯」](../../plugins/ema-world-room-hd0/tests/delivery.check.mjs#L12)也可以，但不能为空，投递前仍须核对[隐私内容](../../plugins/ema-world-qqbot/src/delivery.ts#L9)和下列条件。
 
 | 主动联系的条件 | 约束 |
 | --- | --- |
-| 对象 | [本机授权](../../plugins/use-ema/src/services/actor-host.ts#L332)绑定角色实例，[接收方](../../plugins/ema-world-qqbot/src/pin.ts#L31)限定 QQ 应用、频道和唯一的群。`initiative = "outgoing"` 只表示对方欢迎联系，不授予发送权 |
+| 对象 | [本机授权](../../plugins/use-ema/src/services/actor-host.ts#L333)绑定角色实例，[接收方](../../plugins/ema-world-qqbot/src/pin.ts#L31)限定 QQ 应用、频道和唯一的群。`initiative = "outgoing"` 只表示对方欢迎联系，不授予发送权 |
 | 时机 | 默认限北京时间 09:00（含）至 22:00（不含）。在 HD0 还要[确认访客离开](perception.md#时效与断线)满 5 分钟、未满 24 小时。`anytime: true` 只免去[这两项要求](../../plugins/ema-world-qqbot/src/delivery.ts#L70) |
 | 忙碌与间隔 | HD0 住户睡觉或访客[已表明忙碌](../../plugins/ema-world-room-hd0/resident/contact.mjs#L24)时，即使开了 `anytime` 也不能主动联系。无论有无住处，上次发送已确认或结果不明，须间隔至少 24 小时 |
 | 发送 | HD0 只用当下空闲的[手机或电脑](../../plugins/ema-world-room-hd0/runtime/device.mjs#L44)，交出前[核对设备凭据](../../plugins/ema-world-room-hd0/resident/contact.mjs#L53)。所有发送都要[复核授权、网关和时机](../../plugins/ema-world-qqbot/src/delivery.ts#L120)，从开始投递到交出消息须少于 30 秒。仍受[待答来信](../../plugins/use-ema/src/services/companion-runtime.ts#L335)、[指定路线](../../packages/ema-action/src/delivery-store.ts#L149)和[静默时段、冷却与日限额](../../packages/ema-action/src/quiet-policy.ts#L88)约束 |
@@ -116,8 +116,8 @@ QQ 群消息和私聊优先按[频道绑定](../../plugins/ema-world-qqbot/src/w
 
 QQ 直接连发时，只让[同一频道实际收到的新消息](../../plugins/ema-world-qqbot/src/world-routes.ts#L232)打断这一批。另一个群的来信、已识别的重复副本和只作背景的片段都不算。[本地日志写入结果](../../plugins/ema-world-qqbot/src/outbound.ts#L318)单列记录，不推翻平台确认，也不触发重发。
 
-**没有邀请授权也能正常交谈。** 只有[启用相应记忆](../../plugins/use-ema/src/services/actor-context.ts#L175)且[授权有效](../../plugins/use-ema/src/services/shared-turn.ts#L28)时，`invitation` 才能列出[可约的活动、时段和邀请](../../packages/ema-world/src/contact.ts#L115)。群里的 `offer` 与 `withdraw` 等[原频道的发言确认](../../plugins/use-ema/src/services/world-dispatch.ts#L129)后才生效。有了新来信，才可用 [`answer`](../../packages/ema-world/src/contact.ts#L137) 记下对方的回应。私聊只能更正[本轮可见的邀请](../../packages/ema-world/src/contact.ts#L104)，更正不传回原群。记录不会替人答应或到点自动发消息。
+**没有邀请授权也能正常交谈。** 只有[启用相应记忆](../../plugins/use-ema/src/services/actor-context.ts#L177)且[授权有效](../../plugins/use-ema/src/services/shared-turn.ts#L29)时，`invitation` 才能列出[可约的活动、时段和邀请](../../packages/ema-world/src/contact.ts#L115)。群里的 `offer` 与 `withdraw` 等[原频道的发言确认](../../plugins/use-ema/src/services/world-dispatch.ts#L129)后才生效。有了新来信，才可用 [`answer`](../../packages/ema-world/src/contact.ts#L137) 记下对方的回应。私聊只能更正[本轮可见的邀请](../../packages/ema-world/src/contact.ts#L104)，更正不传回原群。记录不会替人答应或到点自动发消息。
 
-设备接下草稿只表示排队（[`queued`](../../packages/ema-penguin/src/observation.ts#L293)）。[本地日限额已满](../../plugins/ema-world-qqbot/src/outbound.ts#L194)等明确拦截算取消（`cancelled`），不占联系间隔；拿到[原频道的有效消息编号](../../plugins/ema-world-qqbot/src/delivery.ts#L47)才算发出（`sent`）；交出后回执丢失或对不上则结果不明（`uncertain`），按一次尝试计。取消和结果不明都不自动补发。
+设备接下草稿只表示排队（[`queued`](../../packages/ema-penguin/src/observation.ts#L294)）。[本地日限额已满](../../plugins/ema-world-qqbot/src/outbound.ts#L194)等明确拦截算取消（`cancelled`），不占联系间隔；拿到[原频道的有效消息编号](../../plugins/ema-world-qqbot/src/delivery.ts#L47)才算发出（`sent`）；交出后回执丢失或对不上则结果不明（`uncertain`），按一次尝试计。取消和结果不明都不自动补发。
 
 角色[打开或使用设备](../../plugins/ema-world-room-hd0/src/hd0-actions.ts#L33)时，暂时不能调灯。消息发出后，只要灯仍可调，她就能动手，即使 Room 还在[显示「已发送」](../../plugins/ema-world-room/runtime/client/together.mjs#L77)。来访者能否自己调灯，取决于[访客权限和物件状态](../../plugins/ema-world-room/runtime/scene/visit-actions.mjs#L61)。

@@ -8,7 +8,8 @@ import { mkdirSync, mkdtempSync, rmSync, unlinkSync, writeFileSync } from "node:
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { actorDigest, type ActorBinding } from "@prism-shadow/ema-actor";
+import { hash } from "node:crypto";
+import type { ActorBinding } from "@prism-shadow/ema-actor";
 import { readRuntimeCheckpoint } from "@prism-shadow/ema-penguin/runtime-lease.js";
 import { startActor, type ActorPort } from "../src/services/actor-host.js";
 import { actorFrame } from "@prism-shadow/ema-memory";
@@ -46,8 +47,8 @@ beforeEach(() => {
   vi.useFakeTimers({ now: now * 1000 });
   decision.mockClear();
   home = mkdtempSync(join(tmpdir(), "actor-clock-"));
-  binding = { privateDir: home, directory: home, source: actorDigest(home), persona: "iris",
-    key: actorDigest(home), space: "studio:chat", project: "default_project" };
+  binding = { privateDir: home, directory: home, source: hash("sha256", home), persona: "iris",
+    key: hash("sha256", home), space: "studio:chat", project: "default_project" };
 });
 afterEach(async () => {
   await stop?.();
@@ -165,7 +166,7 @@ it("rejects a late answer even after a new owner takes over; an interrupted turn
 
 it("holds a due quiet turn behind an inbound message and consumes only live cues", async () => {
   const calls:any[]=[];
-  const directory=join(home,"iris"), spaces=join(home,"spaces"), key=actorDigest(directory);
+  const directory=join(home,"iris"), spaces=join(home,"spaces"), key=hash("sha256", directory);
   const privateDir=join(spaces,key);
   mkdirSync(directory);
   mkdirSync(privateDir,{recursive:true,mode:0o700});

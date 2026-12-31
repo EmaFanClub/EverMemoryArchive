@@ -10,7 +10,8 @@ import * as penguin from "@prismshadow/penguin-core";
 import { stringify } from "smol-toml";
 import { sendPersonaChatMessage } from "../src/studio-chat.js";
 import { createUseEmaRoutes } from "../src/routes.js";
-import { actorDigest, type ActorBinding } from "@prism-shadow/ema-actor";
+import { hash } from "node:crypto";
+import type { ActorBinding } from "@prism-shadow/ema-actor";
 import { actorEvidence } from "@prism-shadow/ema-actor/evidence.js";
 import { readRuntimeCheckpoint } from "@prism-shadow/ema-penguin/runtime-lease.js";
 import { startActor } from "../src/services/actor-host.js";
@@ -151,7 +152,7 @@ function fixture(missing = false, at = new Date().toISOString()) {
     return Response.json({session:{sessionId:session,agentId:id,approvalMode:mode,status:"idle"}});
   });
   const usage = vi.fn();
-  const key=actorDigest(role), space=join(home,key), source=actorDigest(state);
+  const key=hash("sha256", role), space=join(home,key), source=hash("sha256", state);
   const grant={v:1,actor:id,key,source,space:"studio:chat",project:"default_project"};
   mkdirSync(space,{mode:0o700});
   writeFileSync(join(space,"grant.json"),JSON.stringify(grant),{mode:0o600});
@@ -1516,7 +1517,7 @@ it("checks installation changes during a task, on the next task and after revoca
   const f=fixture(), path=join(f.space,"grant.json");
   await f.inbound();
   const before=f.chat().actorSession!;
-  const replacement={...f.grant,source:actorDigest("replacement")};
+  const replacement={...f.grant,source:hash("sha256", "replacement")};
   f.control.during=async()=>{writeFileSync(path,JSON.stringify(replacement))};
   await expect(f.inbound()).rejects.toThrow("invalid_binding");
   delete before.handle;

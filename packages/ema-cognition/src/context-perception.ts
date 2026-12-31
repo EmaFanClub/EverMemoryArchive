@@ -1,6 +1,10 @@
 import type { ContextHandle } from "@prism-shadow/ema-world/interfaces.js";
 import type { ContextStage } from "./inbox-store.js";
 
+/** Observation events never grant access or select an identity. */
+export const ACTOR_EVENTS = Object.freeze(["message", "arrival", "call", "clock", "presence"] as const);
+export type ActorEvent = typeof ACTOR_EVENTS[number];
+
 type Row = Record<string, unknown>;
 export type Episode = { at: number; kind: "activity" | "reflection" | "displayed"; text: string };
 export type CurrentActivity = { at: number; place: string; activity: string; book?: string; page?: number };

@@ -1,5 +1,5 @@
 import { resolve } from "node:path";
-import { actorDigest } from "@prism-shadow/ema-actor";
+import { hash } from "node:crypto";
 import { DEFAULT_PENGUIN_PROJECT_ID } from "@prism-shadow/ema-penguin/paths.js";
 import { readWorldState, type WorldState } from "@prism-shadow/ema-world/world-state.js";
 import type { ActionReceipt } from "@prism-shadow/ema-world/scene";
@@ -54,7 +54,7 @@ export async function openTextWorld(directory: string, project: string, turn: st
       if (sent) return { world, stage:"rejected", reason:"expired" };
       sent = true;
       const id = object ? action + "." + object : action;
-      const selection = { action, ...args, world, revision, at, turn: actorDigest(JSON.stringify([peer.key,peer.source,turn])) };
+      const selection = { action, ...args, world, revision, at, turn: hash("sha256", JSON.stringify([peer.key,peer.source,turn])) };
       try {
         const ack = await peer.world({ op:"world.act", selection });
         if (ack?.ok === true && ack.id === id &&

@@ -1,6 +1,7 @@
 import type { PostTarget, World } from "@prism-shadow/ema-action";
 import { copies } from "@prism-shadow/ema-action/private-quote.js";
-import type { ActorBinding, ActorEvent } from "@prism-shadow/ema-actor";
+import type { ActorBinding } from "@prism-shadow/ema-actor";
+import type { ActorEvent } from "@prism-shadow/ema-cognition/context-perception.js";
 import {
   attentionDue, resumeAttention, retryAttention, attentionDeadline, idleDeadline, restorableClock, type AttentionState,
 } from "@prism-shadow/ema-cognition/attention.js";

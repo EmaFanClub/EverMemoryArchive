@@ -285,7 +285,7 @@ const contracts = [
   }],
   [host + "services/session-memory.ts", "memory:替换角色记忆", {
     Memory: ["宿主按角色创建并复用的记忆实现。用 id 标识实现，open 提供本轮内容。可配自主观察时的回顾与卸载时的清理。", "defaultMemory", "localMemory", "noMemory"],
-    MemoryInput: ["自定义记忆本轮可用的角色、项目、实例、事件、时刻、听众与篇幅。会话信息只含重置标识，不含记录正文。", "actorEvents"],
+    MemoryInput: ["自定义记忆本轮可用的角色、项目、实例、[感知事件](../../packages/ema-cognition/src/context-perception.ts#L5)、时刻、听众与篇幅。会话信息只含重置标识，不含记录正文。", "openMemory"],
     MemoryTurn: ["返回本轮的上下文，可提供主动查回和提交回调。提交只通知本轮同一世界和频道新存的非空文字。", "openMemory"],
   }],
   [actor + "store.ts", "memory:近期对话的选取", {
@@ -307,9 +307,9 @@ const contracts = [
   [actor + "session.ts", "actor:换了现场如何接续", {
     ActorBinding: ["宿主核对角色、项目和安装授权后交给会话的本地绑定。来信不能指定它或绕过撤权。", "actorBinding", "currentBinding"],
   }, host + "services/actor-binding.ts"],
-  [actor + "session.ts", "memory:后台整理与回忆索引", {
-    LiveConversationTurn: ["后台整理的一轮输入。在线路径按已提交的外部交谈分批，分别保留来信、确认的发言和可选的私有表达。", "liveItem"],
-  }, memory + "episodes.ts"],
+  [actor + "evidence.ts", "memory:后台整理与回忆索引", {
+    LiveConversationTurn: ["按频道和批次从已提交的外部交谈中读出一轮，分别保留来信、确认的发言和可选的私有表达。同源判断在本地完成，不带出发送者 ID。", "committedActorTurns"],
+  }],
   [memory + "records.ts", "memory:后台整理与回忆索引", {
     MemoryItem: ["场景档案中的一轮记录。在线整理和训练共用这个结构，判断私有表达是否可信还要看来源。", "liveItem", "observedOS"],
   }, memory + "episodes.ts"],

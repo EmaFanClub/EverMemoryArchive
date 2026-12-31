@@ -10,7 +10,7 @@
  */
 
 import path from "node:path";
-import type { LiveConversationTurn } from "@prism-shadow/ema-actor";
+import type { LiveConversationTurn } from "@prism-shadow/ema-actor/evidence.js";
 import type { EpochMemoryIndexItem, MemoryItem, SceneMemoryIndexItem } from "@prism-shadow/ema-memory/records.js";
 import { type LlmCallMetrics, type LlmCallOptions, extractJsonFromLlm } from "@prism-shadow/ema-penguin/sse-stream.js";
 import { convertSliceToSceneAndMemoryItems } from "./dataset.js";

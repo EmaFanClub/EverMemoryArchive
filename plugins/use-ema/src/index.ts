@@ -418,7 +418,8 @@ export type {
   RoomLaunch,
 } from "./world-contract.js";
 export { createUseEmaRoutes } from "./routes.js";
-export { actorEvents, defaultMemory, localMemory, noMemory } from "./services/session-memory.js";
+export { ACTOR_EVENTS as actorEvents } from "@prism-shadow/ema-cognition/context-perception.js";
+export { defaultMemory, localMemory, noMemory } from "./services/session-memory.js";
 export type { Memory, MemoryInput, MemoryLine, MemoryTurn } from "./services/session-memory.js";
 export type { UseEmaRoutesDeps } from "./routes.js";
 export * from "./module.js";

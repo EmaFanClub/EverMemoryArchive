@@ -1,7 +1,8 @@
+import { hash } from "node:crypto";
 import { basename } from "node:path";
-import { ACTOR_EVENTS, actorDigest, type ActorAudience, type ActorBinding, type ActorEvent, type ActorSession } from "@prism-shadow/ema-actor";
+import type { ActorAudience, ActorBinding, ActorSession } from "@prism-shadow/ema-actor";
 import { actorEvidence, type ActorEvidence, type DialogueItem } from "@prism-shadow/ema-actor/evidence.js";
-import { clip, row, type CurrentActivity, type Episode } from "@prism-shadow/ema-cognition/context-perception.js";
+import { ACTOR_EVENTS, clip, row, type ActorEvent, type CurrentActivity, type Episode } from "@prism-shadow/ema-cognition/context-perception.js";
 import type { SharedRecall } from "@prism-shadow/ema-world/contact.js";
 import { actorHistory, dialogueRow, evidence, sizeOf, DEFAULT_ACTOR_CONTEXT_BYTES } from "./dialogue.js";
 import { sceneWindow, type ActorScene } from "./recall.js";
@@ -81,7 +82,7 @@ export function actorProjection(frame:ActorFrame,event:ActorEvent,limit=DEFAULT_
     Number.isSafeInteger(remaining) && remaining>0 ? recorded.slice(remaining) : undefined;
   if (view?.events.length) used+=view.bytes+1;
   // Different tickets can render the same minute and action. Only the fitted slice was seen.
-  const episodeKey=view?.events.length ? actorDigest(JSON.stringify([view.events,view.text])) : undefined;
+  const episodeKey=view?.events.length ? hash("sha256",JSON.stringify([view.events,view.text])) : undefined;
 
   function project({dialogue:items,recalled,added}:ReturnType<typeof fitRecollection>) {
     // The selector needs the boundary, not a rendered copy of every candidate.

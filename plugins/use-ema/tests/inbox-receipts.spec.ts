@@ -1,3 +1,4 @@
+import { hash } from "node:crypto";
 import { contact } from "../../ema-world-qqbot/src/contact.js";
 import { sharedRoute } from "@prism-shadow/ema-world/contact.js";
 const local=(world:string)=>world==="qqbot"?{contact}:undefined;
@@ -86,7 +87,6 @@ it("context handles stop at revocation, preserve failed turn status, and never a
 it("a scoped contact may supply context, never an ACK; no route, text or sender retained",async()=>{
  const { ContextPerception } = await import("@prism-shadow/ema-cognition/context-perception.js");
  const { buildWorldAgentTurnPrompt } = await import("@prism-shadow/ema-cognition/world-turn.js");
- const { actorDigest } = await import("@prism-shadow/ema-actor");
  const {contactFor,contactTurn,encounter}=await import("../src/services/shared-turn.js");
  const {worldNames}=await import("@prism-shadow/ema-action");
  const {contextSink}=await import("../src/services/inbox-receipts.js");
@@ -94,7 +94,7 @@ it("a scoped contact may supply context, never an ACK; no route, text or sender 
  const base=mkdtempSync(join(tmpdir(),"context-handoff-")),home=process.env.HOME,profile=process.env.USERPROFILE;
  process.env.HOME=base;process.env.USERPROFILE=base;
  try {
-  const actor="fixture",who=join(base,actor),key=actorDigest(who);
+  const actor="fixture",who=join(base,actor),key=hash("sha256", who);
   const folder=join(base,".local/share/ema/actor-spaces",key);
   mkdirSync(who);mkdirSync(folder,{recursive:true,mode:0o700});
   const cfg={...target.latestCfg,personasDir:base};
@@ -278,13 +278,12 @@ it("only a new arrival changes the last recipient and interrupts a channel defer
 });
 
 it("passive status: only a pinned one-peer route may distinguish open from closed",async()=>{
-  const { actorDigest } = await import("@prism-shadow/ema-actor");
   const { SimpleEmaRouter } = await import("@prism-shadow/ema-world/router.js");
   const {replyWindow}=await import("../src/services/inbox-receipts.js");
   const {mkdtempDisposableSync}=await import("node:fs");
   using home=mkdtempDisposableSync(join(tmpdir(),"ema-paired-"));
   const actor=target.personaId, directory=join(home.path,actor);
-  const key=actorDigest(directory), folder=join(home.path,key);
+  const key=hash("sha256", directory), folder=join(home.path,key);
   mkdirSync(directory);
   mkdirSync(folder,{mode:0o700});
   const binding={v:1,key,actor,space:"studio:chat",project:"default_project",source:"e".repeat(64)};
@@ -292,7 +291,7 @@ it("passive status: only a pinned one-peer route may distinguish open from close
   const pin=cfg.activities.personas[actor];
   const paired=contact.route(pin.world,pin.channelId,actor,cfg)!;
   const grant={...binding,route:sharedRoute(paired),since:Date.now()-1000};
-  const proof=actorDigest(JSON.stringify([key,binding.source,grant.route,grant.since]));
+  const proof=hash("sha256", JSON.stringify([key,binding.source,grant.route,grant.since]));
   const save=(name:string,data:object)=>writeFileSync(join(folder,name+".json"),JSON.stringify(data),{mode:0o600});
   save("grant",binding);
   const port={...binding,directory};

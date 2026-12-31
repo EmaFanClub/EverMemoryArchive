@@ -14,7 +14,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { beforeEach, afterEach, it, expect, vi } from "vitest";
 import { EmaBudgetLedger } from "@prism-shadow/ema-budget";
-import { actorDigest } from "@prism-shadow/ema-actor";
+import { hash } from "node:crypto";
 import { readRuntimeCheckpoint } from "@prism-shadow/ema-penguin/runtime-lease.js";
 import { PenguinServerLLMClient } from "@prism-shadow/ema-penguin/llm-client.js";
 import { emptyMetrics } from "@prism-shadow/ema-penguin/pricing.js";
@@ -949,13 +949,13 @@ it("honours an existing archive grant without enrolling a new actor under the re
   const prior="prior", fresh="fresh", root=dirname(cfg().configPath);
   for (const id of [prior,fresh]) expect((await call("create",id,{name:id,confirm:true})).ok).toBe(true);
   const old=join(root,"life",prior), home=join(old,"state"), role=join(cfg().personasDir,prior);
-  const key=actorDigest(role), grant=join(old,"spaces",key);
+  const key=hash("sha256", role), grant=join(old,"spaces",key);
   const {instance}=JSON.parse(readFileSync(join(role,".creation.json"),"utf8"));
   mkdirSync(home,{recursive:true,mode:0o700});
   mkdirSync(grant,{recursive:true,mode:0o700});
   writeFileSync(join(old,"owner.json"),JSON.stringify({instance,enabled:false}),{mode:0o600});
   writeFileSync(join(grant,"grant.json"),JSON.stringify({v:1,key,actor:prior,space:"studio:chat",
-    project:caller.projectId,source:actorDigest(home)}),{mode:0o600});
+    project:caller.projectId,source:hash("sha256", home)}),{mode:0o600});
   const host=new ActorHost(dataRoot,cfg(),openScene);
   try {
     host.restore();

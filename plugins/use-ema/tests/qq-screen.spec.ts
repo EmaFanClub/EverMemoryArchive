@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { routePin } from "../../ema-world-qqbot/src/pin.ts";
 import { join } from "node:path";
 import { mkdirSync, mkdtempSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
-import { actorDigest } from "@prism-shadow/ema-actor";
+import { hash } from "node:crypto";
 import { startActor, type ActorPort } from "../src/services/actor-host.js";
 import { sharedRoute } from "@prism-shadow/ema-world/contact.js";
 import { actorBinding } from "../src/services/actor-binding.js";
@@ -37,9 +37,9 @@ async function managed(sleep=false){
     try { await close?.(); }
     finally { vi.useRealTimers(); rmSync(dir,{recursive:true,force:true}); }
   });
-  const role=join(dir,id), root=join(dir,"spaces"), key=actorDigest(role), space=join(root,key);
+  const role=join(dir,id), root=join(dir,"spaces"), key=hash("sha256", role), space=join(root,key);
   const cfg=config(dir), since=Date.now()-5000, home=join(dir,"state");
-  const grant={v:1,key,actor:id,project:"default_project",space:"studio:chat",source:actorDigest(home)};
+  const grant={v:1,key,actor:id,project:"default_project",space:"studio:chat",source:hash("sha256", home)};
   mkdirSync(role);
   mkdirSync(home,{mode:0o700});
   mkdirSync(space,{recursive:true,mode:0o700});

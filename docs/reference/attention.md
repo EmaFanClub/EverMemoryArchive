@@ -1,6 +1,6 @@
 # 注意力：观察时机与前台优先级
 
-**怜看见你喝茶，可以继续读书。** Room [送来或撤回见闻](../../plugins/ema-world-room-hd0/resident/service.mjs#L80)。[注意力](../../packages/ema-cognition/src/attention.ts#L16)根据[感知留下的变化和当下状态](../../packages/ema-penguin/src/observation.ts#L341)决定何时观察，不必再查房间。观察和来信交给同一个[角色会话](actor.md)。答话、读书还是添茶，由怜自己选。
+**怜看见你喝茶，可以继续读书。** Room [送来或撤回见闻](../../plugins/ema-world-room-hd0/resident/service.mjs#L80)。[注意力](../../packages/ema-cognition/src/attention.ts#L16)根据[感知留下的变化和当下状态](../../packages/ema-penguin/src/observation.ts#L342)决定何时观察，不必再查房间。观察和来信交给同一个[角色会话](actor.md)。答话、读书还是添茶，由怜自己选。
 
 ## 从感知到行动
 
@@ -20,7 +20,7 @@ Room 的[实时感知](../../plugins/ema-world-room/runtime/client/room-watch.mj
 
 ## 前台优先级
 
-[新的来信](world.md#事件与来信)排入前台，[未开始的观察让路](../../packages/ema-penguin/src/observation.ts#L378)。正在处理的来访、呼唤或短判断会被打断。常规观察还没选主动联系时，撤下联系选项后仍可继续。已交给住处的动作和已发出的消息不因此撤销。
+[新的来信](world.md#事件与来信)排入前台，[未开始的观察让路](../../packages/ema-penguin/src/observation.ts#L379)。正在处理的来访、呼唤或短判断会被打断。常规观察还没选主动联系时，撤下联系选项后仍可继续。已交给住处的动作和已发出的消息不因此撤销。
 
 一轮观察可以同时带上来访、呼唤和物件变化。[调度时](../../packages/ema-cognition/src/attention.ts#L22)，已经到点的常规观察可以收下这些事；否则先看明确的呼唤，再看到访和物件变化。重复报告位置不是新到访。怜睡着时，画面更新也不会叫醒她。
 
@@ -30,7 +30,7 @@ Room 的[实时感知](../../plugins/ema-world-room/runtime/client/room-watch.mj
 
 ## 提交与消费
 
-**[接单](actor.md#前台回合的状态机)时，角色才划去[这轮提交的到访和变化](../../plugins/ema-world-room-hd0/resident/service.mjs#L324)及[通知](../../packages/ema-penguin/src/observation.ts#L417)。** 即使随后沉默或被打断，也不重复提交。等候接单时你又喝完了剩下的茶，这一轮只算到「还剩 50 毫升」，[最后一口和刚到的新通知](../../plugins/ema-world-room-hd0/tests/presence-ambient.check.mjs#L161)留给下一轮。
+**[接单](actor.md#前台回合的状态机)时，角色才划去[这轮提交的到访和变化](../../plugins/ema-world-room-hd0/resident/service.mjs#L324)及[通知](../../packages/ema-penguin/src/observation.ts#L418)。** 即使随后沉默或被打断，也不重复提交。等候接单时你又喝完了剩下的茶，这一轮只算到「还剩 50 毫升」，[最后一口和刚到的新通知](../../plugins/ema-world-room-hd0/tests/presence-ambient.check.mjs#L161)留给下一轮。
 
 [提交前](../../plugins/use-ema/src/services/actor-runner.ts#L263)要[复核现场和通知授权](../../plugins/ema-world-room-hd0/tests/presence-ambient.check.mjs#L189)，并预留预算。没接单不占次数。一次短判断没交出去，[不能反复用同一批变化重试](../../plugins/ema-world-room-hd0/tests/presence-ambient.check.mjs#L277)。有新变化或轮到常规观察时，按当时的事实重新判断。
 
@@ -48,7 +48,7 @@ Room 的[实时感知](../../plugins/ema-world-room/runtime/client/room-watch.mj
 
 ## 调度与恢复
 
-**关掉 Room 与[暂停角色](resources.md#运行中断与恢复)不同。** 没有住处时，[驻端时钟](../../packages/ema-penguin/src/observation.ts#L299)仍按时发起观察，能得知当前时间和其他世界的通知。`penguin ema setup actor <id>` 的 `nextAt` 显示常规观察时间，[空闲时默认间隔 120–240 分钟](../../packages/ema-cognition/src/attention.ts#L59)。
+**关掉 Room 与[暂停角色](resources.md#运行中断与恢复)不同。** 没有住处时，[驻端时钟](../../packages/ema-penguin/src/observation.ts#L300)仍按时发起观察，能得知当前时间和其他世界的通知。`penguin ema setup actor <id>` 的 `nextAt` 显示常规观察时间，[空闲时默认间隔 120–240 分钟](../../packages/ema-cognition/src/attention.ts#L59)。
 
 HD0 住户端按[计时活动和阅读进度](../../plugins/ema-world-room-hd0/resident/service.mjs#L431)给出预计结束时间，[注意力据此安排常规观察](../../packages/ema-cognition/src/attention.ts#L67)。[读到页末](../../plugins/ema-world-room-hd0/resident/service.mjs#L127)可以把观察提前，但最早也要等到[这页翻开满 60 秒](../../plugins/ema-world-room-hd0/tests/reader-resume.check.mjs#L172)。已经按[调灯的进度](../../plugins/ema-world-room-hd0/tests/memory-receipts.check.mjs#L31)排好时间，就不会因为答复超时再推迟。
 

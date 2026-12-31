@@ -2,7 +2,7 @@ import {it,expect} from "vitest";
 import {mkdtempSync,writeFileSync,mkdirSync,readFileSync,rmSync,unlinkSync} from "node:fs";
 import {join} from "node:path";
 import {tmpdir} from "node:os";
-import {actorDigest} from "@prism-shadow/ema-actor";
+import { hash } from "node:crypto";
 import {actorBinding} from "../src/services/actor-binding.js";
 import {sharedRoute} from "@prism-shadow/ema-world/contact.js";
 import {sharedRecall,paired} from "../src/services/shared-turn.js";
@@ -25,7 +25,7 @@ function answer(w:Window,reply:string,at:number){
 function fixture(){
  const root=mkdtempSync(join(tmpdir(),"ema-moment-")),dir=join(root,"actor");
  mkdirSync(dir);
- const key=actorDigest(dir),state=join(root,key);
+ const key=hash("sha256", dir),state=join(root,key);
  mkdirSync(state,{mode:0o700});
  const save=(k:string,v:unknown)=>writeFileSync(join(state,k+".json"),JSON.stringify(v),{mode:0o600});
  const g={key,space:"private",actor:"actor",project:"p",v:1,source:"f".repeat(64)};

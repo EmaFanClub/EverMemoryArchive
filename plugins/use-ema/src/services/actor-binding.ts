@@ -2,7 +2,8 @@ import { lstatSync, readFileSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
-import { actorDigest, type ActorBinding } from "@prism-shadow/ema-actor";
+import { hash } from "node:crypto";
+import type { ActorBinding } from "@prism-shadow/ema-actor";
 import { withSnapshot } from "@prism-shadow/ema-core/snapshot.js";
 import type { Actors } from "./actor-host.js";
 
@@ -10,7 +11,7 @@ import type { Actors } from "./actor-host.js";
  * No discovery, no data for other worlds and no writes while resolving. */
 export function actorBinding(directory:string,project:string,space:string,
   root=join(homedir(),".local","share","ema","actor-spaces")): ActorBinding|undefined {
-  const dir=resolve(directory),persona=basename(dir),key=actorDigest(dir);
+  const dir=resolve(directory),persona=basename(dir),key=hash("sha256", dir);
   if (![persona, project, space].every(v => typeof v === "string" && /^[\w:.-]{1,100}$/.test(v))) return;
   const privateDir=join(root,key);
   try {

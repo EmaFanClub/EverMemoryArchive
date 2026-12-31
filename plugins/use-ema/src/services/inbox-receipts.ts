@@ -1,9 +1,9 @@
 import type { ActorPort, Actors } from "./actor-host.js";
 import { useMedium } from "./text-world.js";
-import { randomBytes, randomUUID } from "node:crypto";
+import { hash, randomBytes, randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { actorDigest, type ActorBinding } from "@prism-shadow/ema-actor";
+import type { ActorBinding } from "@prism-shadow/ema-actor";
 import { escapeXml } from "@prism-shadow/ema-cognition/input-xml.js";
 import type { EmaRouter, ContextSink, EmaInput } from "@prism-shadow/ema-world/interfaces.js";
 import type { ContextPerception } from "@prism-shadow/ema-cognition/context-perception.js";
@@ -105,7 +105,7 @@ export async function replyWindow(actor:string, proof:string, load:()=>EmaGlobal
     if (!binding || binding.persona!==actor || binding.directory!==port.directory ||
         binding.source!==port.source || binding.key!==port.key) return;
     const g=sharedAccess(binding,route);
-    if (!g || actorDigest(JSON.stringify([binding.key,binding.source,g.route,g.since]))!==proof) return;
+    if (!g || hash("sha256", JSON.stringify([binding.key,binding.source,g.route,g.since]))!==proof) return;
     return {port,contact,route};
   }
   try {

@@ -3,7 +3,8 @@ import { dirname, join, resolve } from "node:path";
 import { homedir } from "node:os";
 import { isDeepStrictEqual } from "node:util";
 import { parse } from "smol-toml";
-import { actorDigest, type ActorBinding } from "@prism-shadow/ema-actor";
+import { hash } from "node:crypto";
+import type { ActorBinding } from "@prism-shadow/ema-actor";
 import { idleDeadline } from "@prism-shadow/ema-cognition/attention.js";
 import { ObservationClock, type ObservationOptions, type ScenePort, type WorldObservation } from "@prism-shadow/ema-penguin/observation.js";
 import { readRuntimeCheckpoint } from "@prism-shadow/ema-penguin/runtime-lease.js";
@@ -69,13 +70,13 @@ type Launch = Pick<ObservationOptions, "observe" | "report" | "channel" | "idleU
 export async function startActor(home: string, { binding, residence, fail, ...options }: Launch):
   Promise<ActorPort & { close(): Promise<void> }> {
   const { directory, key, persona, project, space, source } = binding;
-  if (actorDigest(home) !== source || !options.active()) throw Error("invalid_binding");
+  if (hash("sha256", home) !== source || !options.active()) throw Error("invalid_binding");
   let close: (() => Promise<void>) | undefined;
   try {
     const loop = await ObservationClock.open(home, undefined, {
       ...options, binding, offline: () => fail("disconnected"),
       residence: residence?.id ?? null, openScene: residence?.openScene, restore: residence?.code.restore,
-      scope: actorDigest(JSON.stringify(["personas/" + persona, project, space])),
+      scope: hash("sha256", JSON.stringify(["personas/" + persona, project, space])),
     }, residence?.code.Runtime);
     close = () => loop.close();
     if (!options.active()) throw Error("invalid_binding");
@@ -181,7 +182,7 @@ export class ActorHost {
     }
     if (realpathSync(paths.home) !== paths.home) throw Error("invalid_binding");
     const grant = actorBinding(role, project, "studio:chat", paths.spaces);
-    if (!grant || grant.source !== actorDigest(paths.home)) throw Error("invalid_binding");
+    if (!grant || grant.source !== hash("sha256", paths.home)) throw Error("invalid_binding");
     return { ...paths, grant, record };
   }
 
@@ -234,7 +235,7 @@ export class ActorHost {
     const { dir, role } = this.paths(id);
     return !this.closed && !this.slots.has(id) && ![
       dir, join(this.previous, id),
-      join(homedir(), ".local/share/ema/actor-spaces", actorDigest(role)),
+      join(homedir(), ".local/share/ema/actor-spaces", hash("sha256", role)),
     ].some(path => lstatSync(path, { throwIfNoEntry: false }));
   }
 
@@ -249,10 +250,10 @@ export class ActorHost {
       // Publish the owner and grant together so a failed first attempt is retryable.
       draft = mkdtempSync(join(this.base, ".new-"));
       directory(join(draft, "state"));
-      const key = actorDigest(role);
+      const key = hash("sha256", role);
       const space = join(draft, "spaces", key);
       directory(space);
-      const grant = { v: 1, actor: id, key, project, space: "studio:chat", source: actorDigest(home) };
+      const grant = { v: 1, actor: id, key, project, space: "studio:chat", source: hash("sha256", home) };
       writeFileSync(join(space, "grant.json"), JSON.stringify(grant), { flag: "wx", mode: 0o600 });
       writeFileSync(join(draft, "owner.json"), JSON.stringify({ instance, enabled }), { flag: "wx", mode: 0o600 });
       renameSync(draft, dir);

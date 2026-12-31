@@ -1,7 +1,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
-import { actorDigest } from "@prism-shadow/ema-actor";
+import { hash } from "node:crypto";
 import { coldArchive } from "@prism-shadow/ema-memory";
 import { readCognitiveState } from "@prism-shadow/ema-persona/state.js";
 import {
@@ -100,7 +100,7 @@ export function syncCompanionWorldSkill(agentStateDir: string): string | null {
   if (file) {
     if (!file.isFile() || file.nlink !== 1) return null;
     const text = fs.readFileSync(targetPath, "utf8").replaceAll("\r\n", "\n");
-    if (!previousWorldSkills.has(actorDigest(text))) return null;
+    if (!previousWorldSkills.has(hash("sha256", text))) return null;
   }
   const srcPath = resolveEmaWorldSkillSourcePath();
   if (!fs.existsSync(srcPath)) return null;
@@ -153,7 +153,7 @@ const previousRoleGuides = new Set([
 ]);
 
 function shippedLines(lines: string[], start: number, known: ReadonlySet<string>) {
-  return [1, 2, 3].find(n => known.has(actorDigest(lines.slice(start, start + n).join("\n")))) ?? 0;
+  return [1, 2, 3].find(n => known.has(hash("sha256", lines.slice(start, start + n).join("\n")))) ?? 0;
 }
 
 const formerInvariant = "- **always_os_grounded**: 每次回应前先以第一人称进行简短真实的内心思考 (<OS>)，再输出自然回复 (<Action>)。";
@@ -184,7 +184,7 @@ function refreshGuides(directory: string, name: string) {
     if (!count) continue;
     const end = i + count;
     // Only the pre-MCP templates had a separate terminal environment.
-    if (actorDigest(lines.slice(end, end + 29).join("\n")) === previousTail) {
+    if (hash("sha256", lines.slice(end, end + 29).join("\n")) === previousTail) {
       lines.splice(end, 29, ...promptTail.map(indent));
     }
     lines.splice(i, count, ...actionGuide.map(indent));
