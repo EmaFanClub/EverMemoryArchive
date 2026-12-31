@@ -1,0 +1,50 @@
+{
+ "hash": "52089038f686a2b1be996631ba47c6a283868f69fbe9e0daefccb1d6de47e83a",
+ "ifaces": {},
+ "types": {},
+ "modules": {
+  "EmaWorldVrcPlugin": {
+   "name": "EmaWorldVrcPlugin",
+   "kind": "module",
+   "requires": {},
+   "provides": {},
+   "contributes": {
+    "PluginLibraryModule.cards": [
+     {
+      "id": "ema-world-vrc.card",
+      "title": "EMA World · VRChat",
+      "titleZh": "EMA 世界 · VRChat",
+      "shortDescription": "Open a VRChat desktop window on this computer after confirmation.",
+      "shortDescriptionZh": "经本人确认后，在本机打开 VRChat 桌面窗口。不自动登录或进房。",
+      "category": "learning-life",
+      "preinstall": false
+     }
+    ],
+    "UseEmaPlugin.worlds": [
+     {
+      "id": "ema-world-vrc.world",
+      "worldId": "vrc",
+      "displayName": "VRChat",
+      "packageName": "@penguinharness/ema-world-vrc",
+      "description": "本地 Profile 1，由操作者启动；不自动登录或进房。"
+     }
+    ],
+    "HttpModule.routes": [
+     {
+      "id": "EmaVrcRoutes.routes",
+      "prefix": "/api/plugins/@penguinharness/ema-world-vrc",
+      "auth": "user",
+      "order": 69
+     }
+    ]
+   },
+   "children": []
+  }
+ },
+ "plugin": {
+  "modules": [
+   "EmaWorldVrcPlugin"
+  ],
+  "replaces": []
+ }
+}

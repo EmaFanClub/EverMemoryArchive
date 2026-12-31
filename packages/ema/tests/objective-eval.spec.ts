@@ -5,8 +5,8 @@ import {
   type LlmCompletionResult,
   type SceneWindow,
 } from "../src/index.js";
-import { evaluateScenePredictionsWithTarget } from "../src/cognition/forward.js";
-import { countNetDialogueChars, detectKaomoji, detectStageBracket, evaluateSceneObjectiveMetrics, evaluateTurnObjectiveMetrics, extractInputDialogueChars } from "../src/cognition/objective-eval.js";
+import { evaluateScenePredictionsWithTarget } from "../src/training/forward.js";
+import { countNetDialogueChars, detectKaomoji, detectStageBracket, evaluateSceneObjectiveMetrics, evaluateTurnObjectiveMetrics, extractInputDialogueChars } from "../src/training/objective-eval.js";
 
 class InflatingTeacherClient extends PenguinServerLLMClient {
   public override async complete(

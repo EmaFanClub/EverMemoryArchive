@@ -11,33 +11,41 @@
 
 import path from "node:path";
 import type {
-  CompanionCognitiveState,
-  CompactionRunResult,
-  CompressionPromptConfig,
-  EpochMemoryIndexItem,
-  LiveConversationTurn,
-  LlmCallMetrics,
-  MemoryItem,
-  SceneMemoryIndexItem,
-  SceneWindow,
-} from "../cognition/types.js";
-import { observedOS } from "../cognition/turn-evidence.js";
-import {
-  type LlmCallOptions,
-  PenguinServerLLMClient,
-  sumMetrics,
-} from "../cognition/llm-client.js";
+  EpochMemoryIndexItem, LiveConversationTurn, MemoryItem, SceneMemoryIndexItem,
+} from "#actor/cognition/types.js";
+import type { LlmCallMetrics, LlmCallOptions } from "../penguin/sse-stream.js";
+import type { SceneWindow } from "../training/dataset.js";
+import { observedOS } from "./turn-evidence.js";
+import { PenguinServerLLMClient } from "../penguin/llm-client.js";
+import { sumMetrics } from "../penguin/pricing.js";
 import {
   createDefaultCompressionPrompt,
   extractJsonFromLlm,
   syncCompanionAgentState,
-} from "../cognition/persona-mutator.js";
+  type CompressionPromptConfig,
+} from "../persona/persona-mutator.js";
 import {
   type BoundaryDetectorOptions,
   convertSliceToSceneAndMemoryItems,
   sliceTurnsIntoEpisodicWindows,
 } from "./boundary-detector.js";
-import { type ColdArchiveEntry, coldArchive, saveCognitiveStateIfUnchanged } from "./archive-store.js";
+import {
+  type ColdArchiveEntry, coldArchive, saveCognitiveStateIfUnchanged, type CompanionCognitiveState,
+} from "./archive-store.js";
+
+/**
+ * Result of running RFC-0006 `compact` over a stream of conversation turns or existing L0 indices.
+ */
+export interface CompactionRunResult {
+  newL0Items: SceneMemoryIndexItem[];
+  newL1Items: EpochMemoryIndexItem[];
+  retriedWithReflectionCount: number;
+  compressionMutatedTo?: CompressionPromptConfig;
+  compactedTurnCount: number;
+  previousCursor: number;
+  newCursor: number;
+  metrics: LlmCallMetrics;
+}
 
 export interface EmaCompactorConfig {
   targetCharacter: string;

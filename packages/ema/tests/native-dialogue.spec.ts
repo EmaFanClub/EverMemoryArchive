@@ -2,7 +2,7 @@ import { describe, expect, it, afterEach } from "vitest";
 import { mkdtempSync, rmSync, writeFileSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { evaluateBehavioralTurnQuality, type EmaTestTurnResult } from "../src/testing/assertions.js";
+import { evaluateBehavioralTurnQuality } from "./e2e/quality.js";
 import {
   buildWorldAgentTurnPrompt,
   buildWorldDeferElapsedPrompt,
@@ -178,15 +178,7 @@ describe("Independent EMA assembly", () => {
       expect(prompt).not.toMatch(/exec_command|ema (?:world|memory|schedule|memo|sticker|act)|sceneId|epochId|\/world\/|--message|--image|--proactive|\\n/);
     }
   });
-  const behavioralTurn = (messages: string[]) => ({
-    userText: "这首好听",
-    outboundBubbles: messages.map((message, i) => ({
-      id: "ack-" + i, channelId: "fixture", message, atMs: i, atIso: new Date(i).toISOString(),
-    })),
-    metrics: {},
-    toolCalls: [],
-    blockedToolCalls: [],
-  }) as unknown as EmaTestTurnResult;
+  const behavioralTurn = (outboundBubbles: string[]) => ({ outboundBubbles });
   it("distinguishes missing input usage from a measured cache miss", () => {
     const turn = behavioralTurn([]);
     const ratio = (promptTokens: number, cachedTokens: number) => {
@@ -213,7 +205,7 @@ describe("Independent EMA assembly", () => {
       arguments: {},
     };
     expect(evaluateBehavioralTurnQuality({ ...turn, toolCalls: [shell] })).toMatchObject({
-      calledMessagePost: false, calledAct: false, calledMemoryRead: false, worldPostPaths: [], silent: true,
+      calledMessagePost: false, calledAct: false, calledMemoryRead: false, silent: true,
     });
     const act = { toolName: "mcp__ema__act", arguments: { here: "current", world: "room", action: "rest" } };
     const recall = { toolName: "mcp__ema__recall", arguments: { from: "own", query: "前天" } };

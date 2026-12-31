@@ -8,16 +8,12 @@
  * 3. Post-training memory pruning per `[memory_policy]` (retaining `pre_meeting_peer` Chapters 1-5)
  */
 
-import type {
-  CompanionPersonality,
-  RawGalgameScript,
-  RawScriptLine,
-  RawScriptScene,
-  SceneMemoryIndexItem,
-  ScriptLineType,
-  WashedDataset,
-} from "../cognition/types.js";
-import { washGalgameScript } from "./dataset.js";
+import type { CompanionPersonality } from "../persona/persona-mutator.js";
+import type { SceneMemoryIndexItem } from "#actor/cognition/types.js";
+import {
+  washGalgameScript, type RawGalgameScript, type RawScriptLine, type RawScriptScene,
+  type ScriptLineType, type WashedDataset,
+} from "./dataset.js";
 
 export interface PersonaTomlBundle {
   personaId: string;

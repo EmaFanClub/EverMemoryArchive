@@ -82,6 +82,18 @@ const packages = {
     "所有者在现实世界工作台配置数据源，在 EMA 工坊逐项审批。适配器通过只读端口返回申请方获准读取的字段。",
     "world",
   ],
+  "ema-world-vrc": [
+    "世界",
+    "经本人确认后在本机打开 VRChat 桌面窗口，可选接入只读的 World 状态。",
+    "桌面入口由本机插件提供，不要求设置角色。仅在指定 `EMA_VRC_AGENT_ID` 时登记 `vrc`。[查询连接状态](#http:vrchat)不能启动客户端、登录或选择目的地。",
+    "world",
+  ],
+  "ema-places-telegram": [
+    "命令行",
+    "从获准的 Telegram 私聊接收书架推荐。",
+    "可选的[本地终端命令](#cli)。它不向 Penguin 注册 World，不收取历史对话，也不向 Telegram 发送回复。内建的 `ema places list` 不需要此插件。",
+    "world:公共书架",
+  ],
   "ema-persona-aoi-rei": [
     "角色卡",
     "向工坊提供苍星怜的角色卡和素材。",
@@ -119,7 +131,7 @@ const contracts = [
     EmaWorldPluginRegistry: "列出世界插件的声明，或按世界标识查询一项声明。",
     EmaWorldPluginRegistrySlots: "分别接收世界适配器的模块来源和房间插件的启动回调。",
     EmaWorldContribution: "世界插件声明的标识、能力、配置项及可申请的跨世界操作。",
-    WorldSource: "插件提供已安装的模块地址。可选的 `settings`、`contact` 和 `residence` 分别支持本机配置、联系人核对和[住处](world.md#hd0-与-room)。这些函数不经 IPC 发送。",
+    WorldSource: "插件提供已安装的模块地址，返回 `undefined` 则不在本机挂载这个 World。可选的 `settings`、`contact` 和 `residence` 分别支持本机配置、联系人核对和[住处](world.md#hd0-与-room)。这些函数不经 IPC 发送。",
     WorldSettings: "插件解释本世界的配置字段，提交对应的修改。宿主控制配置写入和已挂载世界的请求入口。",
     WorldContact: "插件按频道确定候选收件人，核实已配对的联系人。可选的 `passive` 查询回复窗口是否仍开放，未知不是许可。",
     LocalWorld: "按世界标识留在宿主的配置和联系人能力。World 子进程离线时仍能读取配置，不能据此判断平台在线。",
@@ -157,7 +169,7 @@ const contracts = [
   }],
   [host + "world-ipc.ts", "boot", {
     InstalledWorld: "World 启动后按标识返回的能力，说明能否查询设置、变更绑定、补全附件或接受观察端的 WebSocket 升级请求，不表示平台在线。",
-    WorldCalls: "宿主调用同一个 World 子进程，装配世界、查询或调用适配器、转交请求并操作现场。[内部请求](../../plugins/use-ema/src/world-main.ts#L136)由宿主标明来自角色还是指定适配器的管理入口，不按 URL 推断权限。",
+    WorldCalls: "宿主调用同一个 World 子进程，装配世界、查询或调用适配器、转交请求并操作现场。[内部请求](../../plugins/use-ema/src/world-main.ts#L135)由宿主标明来自角色还是指定适配器的管理入口，不按 URL 推断权限。",
     HostCalls: "World 子进程回调宿主，报告现场变化、递交来信或核对回复条件。",
   }],
   [actor + "cognition/attention.ts", "attention", {
@@ -219,12 +231,12 @@ const contracts = [
   [actor + "cognition/types.ts", "memory:后台整理与回忆索引", {
     LiveConversationTurn: ["后台整理的一轮输入。在线路径按已提交的外部交谈分批，分别保留来信、确认的发言和可选的私有表达。", "liveItem"],
     MemoryItem: ["场景档案中的一轮记录。在线整理和训练共用这个结构，判断私有表达是否可信还要看来源。", "liveItem", "observedOS"],
-  }, core + "cognition/turn-evidence.ts"],
+  }, core + "compaction/turn-evidence.ts"],
   [actor + "cognition/types.ts", "memory:后台整理与回忆索引", {
     SceneMemoryIndexItem: ["后台把一段交谈整理成场景，保存摘要、关键事实和可选的原文位置。", "EmaMicroDreamEngine.runMicroDreamD0"],
     EpochMemoryIndexItem: ["压缩索引时把多个场景归入一个时期，保存时期摘要和来源场景编号。", "EmaMicroDreamEngine.runCompressionDreamD1"],
   }, core + "dreaming/micro-dream.ts"],
-  [core + "cognition/types.ts", "memory:后台整理与回忆索引", {
+  [core + "compaction/archive-store.ts", "memory:后台整理与回忆索引", {
     CompanionCognitiveState: "角色的人格、场景与时期索引、各会话的整理进度。这里的进度不是前台处理来信的游标。",
   }],
   [core + "dreaming/micro-dream-coordinator.ts", "memory:回忆的验证", {
@@ -477,7 +489,7 @@ export function catalog(ctx) {
     "包",
     page(
       "工作区包",
-      "`packages/` 放公共门户与内部能力包，`plugins/` 放 Penguin 插件。打开目录名可查导出入口、插件模块和依赖。",
+      "`packages/` 放公共门户与内部能力包，`plugins/` 放 Penguin 插件和可选的终端命令。打开目录名可查导出入口、插件模块和依赖。",
       "## 包与职责",
       table(["目录", "类别", "职责"], all.map(summary)),
       "## 如何读依赖",
@@ -695,7 +707,7 @@ export function catalog(ctx) {
       ),
     );
   }
-  const tools = endpoints(ctx, slots, { code, link, fileLink, at, lineOf, table, page, mod, slot });
+  const tools = endpoints(ctx, slots, { code, link, fileLink, at, lineOf, table, page, mod, slot }, all);
   const symbols = [...guidesBySymbol.values(), ...tools].map((s) => ({ ...s, topics: new Map(s.topics) }));
   for (const { name: type, operations, implementation: file } of types) {
     for (const name of operations) {

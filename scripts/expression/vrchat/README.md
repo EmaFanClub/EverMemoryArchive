@@ -39,7 +39,8 @@ whether the isolated Profile 1 desktop client is running. Use `--observe-login`
 only after seeing its login screen. Neither option can launch a client.
 Only `--home` requests the official launcher, with a fixed desktop profile
 and OSC ports 19020/19021. It never signs in or chooses a destination.
-Studio and the CLI share the same read-only Windows PowerShell probe. Missing
+To use this control in Studio, enable the optional [VRChat plugin](../../../plugins/ema-world-vrc)
+on this computer. It shares the CLI’s read-only Windows PowerShell probe. Missing
 process details, competing profiles, busy endpoints or a changed preflight
 prevent launch; process presence does not confirm an account or room.
 

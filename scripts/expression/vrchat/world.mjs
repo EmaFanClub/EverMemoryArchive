@@ -1,12 +1,12 @@
 /** Foreground Windows adapter. Only --home may open the official client.
  * --attach and --observe-login are strictly observational; no fallback to launch.
  * There is no link, password, browser, OSC or instance-joining input here. */
-import { VrcWorld } from "../../../packages/ema/src/worlds/vrc.ts";
+import { VrcWorld } from "../../../plugins/ema-world-vrc/src/vrc.ts";
 import {
   canStart,
   desktop,
   startDesktop,
-} from "../../../plugins/use-ema/src/services/vrc-transport.ts";
+} from "../../../plugins/ema-world-vrc/src/vrc-transport.ts";
 
 export async function runWorld(args, host = desktop, platform = process.platform) {
   if (args.length !== 1 || !["--home", "--attach", "--observe-login"].includes(args[0]))

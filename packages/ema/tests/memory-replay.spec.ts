@@ -6,7 +6,7 @@ import {
   type ReplayOptions,
   type ReplayProbe,
   type ReplayReply,
-} from "../src/testing/memory-replay.js";
+} from "./memory-replay.js";
 
 // Entirely synthetic. The reader echoes slots to test the protocol; no model
 // is involved and these tests make no claim about language quality.

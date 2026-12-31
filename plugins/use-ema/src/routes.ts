@@ -10,7 +10,6 @@ import { worldAccessRoute } from "./routes/world-access.js";
 import { studioEdit, studioReceipts } from "./routes/studio-edits.js";
 import { studioModel } from "./routes/studio-model.js";
 import { studioActorSetting } from "./services/companion-settings.js";
-import { createVrcDesktop } from "./services/vrc-desktop.js";
 import { resolveEmaConfig } from "./shared.js";
 import { speakBubble } from "./services/speak-bubble.js";
 import type { EmaTtsSynthesizer } from "@prism-shadow/EverMemoryArchive";
@@ -44,7 +43,6 @@ export interface UseEmaRoutesDeps extends UseEmaRuntimeOptions {
 
 export function createUseEmaRoutes(deps: UseEmaRoutesDeps = {}): Hono {
   const app = new Hono();
-  const vrcDesktop = createVrcDesktop();
 
   app.all("*", async (c) => {
     const reqUrl = new URL(c.req.url);
@@ -71,7 +69,6 @@ export function createUseEmaRoutes(deps: UseEmaRoutesDeps = {}): Hono {
         return c.json({ error: "JSON required." }, 415);
     }
     if (edit === undefined && subPath === "/access/worlds") return worldAccessRoute(c.req.raw, deps.worldClient?.access);
-    if (edit === undefined && subPath === "/desktop/vrc") return vrcDesktop(c.req.raw);
 
     // Keep the original signed bytes and headers. Run delivery policy on the host before IPC.
     if (edit === undefined && deps.worldClient && (subPath === "/world" || subPath.startsWith("/world/"))) {

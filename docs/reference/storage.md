@@ -25,7 +25,7 @@
 
 | 角色定义与选择 | 谁在何时保存 |
 | --- | --- |
-| `package.json`、`persona.toml`、`script/*.toml`、`avatar.png` | [创建或修改角色](../../plugins/use-ema/src/services/persona-store.ts#L680)时写入。训练工具按配置生成数据集、[训练检查点 `trained-checkpoint.json`](../../packages/ema/src/training/unified-cli.ts#L622)和 `AGENTS.md`，不是每轮对话都生成 |
+| `package.json`、`persona.toml`、`script/*.toml`、`avatar.png` | [创建或修改角色](../../plugins/use-ema/src/services/persona-store.ts#L680)时写入。训练工具按配置生成数据集、[训练检查点 `trained-checkpoint.json`](../../packages/ema/src/training/unified-cli.ts#L619)和 `AGENTS.md`，不是每轮对话都生成 |
 | `origin-taste.json` | [确认出场设定](../../plugins/use-ema/src/services/origin-store.ts#L69)时核对版本并保留最近 8 版 |
 | 插件下的 `studio-voices/<角色 ID>-<实例>` | [`studioVoice`](../../plugins/use-ema/src/services/studio-voice.ts) 在选音色时记录语音 ID，改回继承时移除。不含录音或密钥 |
 
@@ -34,12 +34,12 @@
 | 角色目录顶层 | 谁写入什么 | 提交与恢复边界 |
 | --- | --- | --- |
 | `actor.sqlite` | [`ActorStore`](../../packages/ema-actor/src/actor-store.ts) 保存对话和会话进度。发言凭[原频道的回执](world.md#qq-来信与主动联系)入档，设备确认不必等角色交谈结束 | 补入旧话时，[游标](actor.md#游标与传输)只记原文位置。带编号的私聊保存[完成回执](storage.md#私聊回执与重试)，重置清除对话但保留防重记录 |
-| `cold-archive.sqlite` | 保存认知状态、[场景原文与索引](../../packages/ema/src/compaction/archive-store.ts#L289)。[后台整理](memory.md#后台整理与回忆索引)把新场景、索引和整理进度[一并提交](../../packages/ema/src/dreaming/micro-dream.ts#L156) | 失败不发布半份场景，不影响已提交的对话。压缩索引不删原文 |
+| `cold-archive.sqlite` | 保存认知状态、[场景原文与索引](../../packages/ema/src/compaction/archive-store.ts#L322)。[后台整理](memory.md#后台整理与回忆索引)把新场景、索引和整理进度[一并提交](../../packages/ema/src/dreaming/micro-dream.ts#L159) | 失败不发布半份场景，不影响已提交的对话。压缩索引不删原文 |
 | `personal-memo.sqlite` | [`EmaPersonalMemoStore`](../../packages/ema/src/personal/memo-store.ts) 独立保存备忘、待办与书签。可手动查阅，不触发自主活动 | [单条更新](../../packages/ema/src/personal/memo-store.ts#L386)同时检查编号和范围；[列表与汇总](../../packages/ema/src/personal/memo-store.ts#L414)可在同一读事务中查看 |
 | `stickers.sqlite` 与 `stickers/` | [`EmaStickerStore`](../../packages/ema/src/personal/sticker-store.ts) 按内容去重，索引图片、标签和备注 | 导入外部图片时[先写文件再插入索引](../../packages/ema/src/personal/sticker-store.ts#L266)，中断可能留下未索引图片。目录也可含手动加入的原件，重扫不能还原全部备注 |
 | `activities.sqlite` | [`EmaActivityStore`](../../packages/ema/src/activities/store.ts) 保存未完事项、日记、来信时间、主动投递与浏览记录。[旧排期](migration.md#兼容路径的删除条件)仍可查看和取消 | 记录[已看网址](../../packages/ema/src/activities/store.ts#L224)时默认保留 14 天内至多 5000 条。此限额不适用于日记或投递 |
 | `places.sqlite` | World 解析[去处设置](../../packages/ema-world/src/reading/options.ts#L33)与[阅读兴趣](../../packages/ema-world/src/reading/options.ts#L81)，按浏览范围保存[订阅和偏好](../../packages/ema-world/src/reading/places.ts#L138)。[公共书架](world.md#公共书架)只收[来自指定站点的 HTTPS 网址](../../packages/ema-world/src/reading/discovery.ts#L25)，[更新缓存](../../packages/ema-world/src/reading/discovery.ts#L105)时按规范网址替换同址条目，每源至多 24 条，仅用 72 小时内的内容 | [翻阅记录](../../packages/ema-world/src/reading/shelf-store.ts#L110)只留时间、内容标识与先后关系，写入时保留 90 天内最近 6000 条。记录失败仍可翻开，不能凭历史还原摘录 |
-| `budget.sqlite` | [`getOrCreateBudgetLedgerForPersona`](../../plugins/use-ema/src/services/budget-ledger.ts) 管理本地账本。[私聊用量](../../plugins/use-ema/src/studio-chat.ts#L178)归发起请求的实例，不能记到同名的新伙伴。[外部来信与延迟提醒](../../plugins/use-ema/tests/world-dispatch.spec.ts#L97)、[关联回忆](../../plugins/use-ema/src/services/memory-reader.ts#L173)和[后台整理](../../plugins/use-ema/src/services/companion-lifecycle.ts#L156)直接记账。[首次查询](../../plugins/use-ema/src/routes/world-budget.ts#L305)也可能建库 | D0 归档、D1 压缩按[每次调用返回的用量](../../packages/ema/src/dreaming/micro-dream.ts#L97)记到原实例，不以摘要采纳为前提。日、月预算用 [`localClock`](../../packages/ema/src/local-clock.ts) 按[预算时区](../../packages/ema/src/budget/index.ts#L533)划分。自主活动先[核额并预留](../../packages/ema/src/budget/index.ts#L246)，中断可留下预留额。账面费用是估算，并非平台账单 |
+| `budget.sqlite` | [`getOrCreateBudgetLedgerForPersona`](../../plugins/use-ema/src/services/budget-ledger.ts) 管理本地账本。[私聊用量](../../plugins/use-ema/src/studio-chat.ts#L178)归发起请求的实例，不能记到同名的新伙伴。[外部来信与延迟提醒](../../plugins/use-ema/tests/world-dispatch.spec.ts#L97)、[关联回忆](../../plugins/use-ema/src/services/memory-reader.ts#L173)和[后台整理](../../plugins/use-ema/src/services/companion-lifecycle.ts#L156)直接记账。[首次查询](../../plugins/use-ema/src/routes/world-budget.ts#L305)也可能建库 | D0 归档、D1 压缩按[每次调用返回的用量](../../packages/ema/src/dreaming/micro-dream.ts#L100)记到原实例，不以摘要采纳为前提。日、月预算用 [`localClock`](../../packages/ema/src/local-clock.ts) 按[预算时区](../../packages/ema/src/budget/index.ts#L533)划分。自主活动先[核额并预留](../../packages/ema/src/budget/index.ts#L246)，中断可留下预留额。账面费用是估算，并非平台账单 |
 | `trajectory.sqlite` | [`noteTurn`](../../plugins/use-ema/src/services/trajectory-store.ts) 记时间、路线摘要和工具尝试，不存聊天全文 | 写入和清理在同一事务内，按结束时间保留 90 天内最近 6000 条。轨迹漏记不回滚聊天 |
 
 **同一网址不一定是同一页。** 书架按[来源、规范网址、标题和摘录](../../plugins/use-ema/src/services/reading.ts#L10)区分页面。同址改标题或摘录就算新页，只改署名不算。同一浏览范围内，目录可显示[上次翻开的时间](../../plugins/use-ema/src/services/reading.ts#L96)。同日再打开，足迹也可显示「再次翻开同一条摘要」；周统计的[跨日重访](../../plugins/use-ema/src/services/trajectory.ts#L296)只计跨过服务端本地自然日的重访，还包括其他探索。
@@ -128,7 +128,7 @@
 | `bilibili-world.sqlite` | [`BilibiliSocialStore`](../../plugins/ema-world-bilibili/src/world-social-store.ts) 存社交内容与已见事件；内存去重上限不限制磁盘占用 |
 | 登录与连接 | QQ 密钥可由 `app_secret_file` 指定，也可能[直接写在插件配置里](../../plugins/ema-world-qqbot/src/settings.ts#L46)。B 站的 [`bilibili-profile/`](../../plugins/ema-world-bilibili/src/index.ts#L80)、[登录文件](../../plugins/ema-world-bilibili/src/world-auth-media.ts#L196) `bilibili-cookies.json`、`bilibili-storage-state.json` 和二维码与社交库分开。不要公开这些文件 |
 | `media-scratchpad/`、`surf-cache/` | 空闲或只收文字时不建附件目录。[首次存取](../../packages/ema/src/media-scratchpad.ts#L223)才打开 `index.sqlite`。保存时 [`EmaMediaScratchpad.prune`](../../packages/ema/src/media-scratchpad.ts) 按最后访问时间和容量清理 `orig/`、`preview/`（默认 7 天、500 MiB），保护当前项。[浏览图片](../../packages/ema-world/src/reading/surf-feeds.ts#L501)另按内容去重，单张限 5 MiB，无同等总限额 |
-| `real-world/settings.json`、VRC | 现实适配器[覆盖保存设置](../../plugins/ema-world-real/src/broker.ts#L100)。[`VrcWorld`](../../packages/ema/src/worlds/vrc.ts) 的连接状态不证明聊天已归档 |
+| `real-world/settings.json`、VRC | 现实适配器[覆盖保存设置](../../plugins/ema-world-real/src/broker.ts#L100)。[`VrcWorld`](../../plugins/ema-world-vrc/src/vrc.ts) 的连接状态不证明聊天已归档 |
 
 **收件箱里的「完成」不代表送达。** 回复来信时，宿主先[把原批标为 `handoff`](../../packages/ema/src/input-batcher.ts#L368)，[写不成就不发](../../plugins/use-ema/tests/world-dispatch.spec.ts#L159)。进程中断后，[重开收件箱](../../packages/ema/src/input-batcher.ts#L220)会重排还在处理的 `batched`，把 `handoff` 结为完成。即使在记下交接、尚未发出的间隙停机，也不自动重发。平台确认和本地入档并非一次事务，可能已经发出却没留下原文。
 

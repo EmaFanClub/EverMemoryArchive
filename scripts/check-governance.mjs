@@ -359,14 +359,23 @@ export function checkPackageBoundaries(trackedFiles, ratchet, errors, repoRoot =
   const pluginsDir = path.join(repoRoot, "plugins");
   const coreDirs = fs.readdirSync(packagesDir, { withFileTypes: true })
     .filter((item) => item.isDirectory() && fs.existsSync(path.join(packagesDir, item.name, "package.json")));
+  // CLI-only extensions need not use the Penguin package scope.
+  const pluginNames = trackedFiles
+    .filter((rel) => /^plugins\/[^/]+\/package\.json$/.test(rel))
+    .map((rel) => JSON.parse(fs.readFileSync(path.join(repoRoot, rel), "utf8")).name);
+  const isPluginSpecifier = (spec) =>
+    typeof spec === "string" &&
+    (spec.startsWith("@penguinharness/") || /(?:^|\/)plugins\//.test(spec) ||
+      pluginNames.some((name) => spec === name || spec.startsWith(name + "/")));
+
   // 1a. No plugin dependencies in the portal or in its implementation packages.
   for (const { name } of coreDirs) {
     const manifest = `packages/${name}/package.json`;
     const pkg = JSON.parse(fs.readFileSync(path.join(repoRoot, manifest), "utf8"));
-    if (pkg.name?.startsWith("@penguinharness/")) errors.push(`[G-5] ${pkg.name} belongs in plugins/, not packages/.`);
+    if (isPluginSpecifier(pkg.name)) errors.push(`[G-5] ${pkg.name} belongs in plugins/, not packages/.`);
     for (const field of ["dependencies", "devDependencies", "peerDependencies", "optionalDependencies"]) {
       for (const dep of Object.keys(pkg[field] || {})) {
-        if (dep.startsWith("@penguinharness/")) {
+        if (isPluginSpecifier(dep)) {
           errors.push(`[G-5] ${manifest} ${field} must not reference ${dep}`);
         }
       }
@@ -374,10 +383,6 @@ export function checkPackageBoundaries(trackedFiles, ratchet, errors, repoRoot =
   }
 
   // 1b. Core sources: zero static/type plugin imports; dynamic loading allowlisted.
-  const isPluginSpecifier = (spec) =>
-    typeof spec === "string" &&
-    (spec.startsWith("@penguinharness/") || /(?:^|\/)plugins\//.test(spec));
-
   for (const rel of trackedFiles) {
     if (
       !/^packages\/[^/]+\/(?:src|bin)\//.test(rel) ||
@@ -392,14 +397,14 @@ export function checkPackageBoundaries(trackedFiles, ratchet, errors, repoRoot =
         errors.push(
           `[G-5] ${rel} statically imports plugin module "${ref.specifier}" (core -> plugin dependency forbidden)`,
         );
-      } else if (ref.kind === "dynamic" && rel !== "packages/ema/src/cli.ts") {
+      } else if (ref.kind === "dynamic" && rel !== "packages/ema/src/cli/plugins.ts") {
         if (ref.specifier === null) {
           errors.push(
-            `[G-5] ${rel} uses non-literal dynamic import/require (${ref.expressionText}) outside cli.ts`,
+            `[G-5] ${rel} uses non-literal dynamic import/require (${ref.expressionText}) outside cli/plugins.ts`,
           );
         } else if (isPluginSpecifier(ref.specifier)) {
           errors.push(
-            `[G-5] ${rel} dynamically loads plugin module "${ref.specifier}" outside cli.ts`,
+            `[G-5] ${rel} dynamically loads plugin module "${ref.specifier}" outside cli/plugins.ts`,
           );
         }
       }

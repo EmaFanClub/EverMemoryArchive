@@ -18,7 +18,7 @@
 
 **常驻的是角色，住处是可选的 World。** 没有住处时，同一个 [`ActorLoop`](../../packages/ema-actor/src/runtime/actor/service.mjs) 仍按时观察，感知时间和已接入世界的通知，按授权行动。此时没有虚构的房间、身体动作或物件状态。
 
-世界插件经 `UseEmaPlugin.worlds` 提供可选的 [`residence`](../../plugins/use-ema/src/world-contract.ts#L144)。宿主在[装配时](../../plugins/use-ema/src/index.ts#L159)只接入唯一合格的住处；没有或同时有多个时，都不选房。换住处不换角色的时钟、会话和记忆，各处的[物理进度分开保存](storage.md#世界与适配器)。
+世界插件经 `UseEmaPlugin.worlds` 提供可选的 [`residence`](../../plugins/use-ema/src/world-contract.ts#L144)。宿主在[装配时](../../plugins/use-ema/src/index.ts#L161)只接入唯一合格的住处；没有或同时有多个时，都不选房。换住处不换角色的时钟、会话和记忆，各处的[物理进度分开保存](storage.md#世界与适配器)。
 
 **以 HD0 为例。** [ema-world-room-hd0](../../plugins/ema-world-room-hd0/README.md) 提供住处，[ema-world-room](../../plugins/ema-world-room/src/index.ts#L30) 是来访端。旧配对只通往原住处。[预览素材或「换房间」](boot.md#打开与关闭房间)只改变本机看到的场景，不会替伙伴搬家。
 
@@ -55,13 +55,15 @@ EMA 的 [World SDK](../../packages/ema/src/world-sdk.ts) 提供通用的[物件�
 
 ## 世界与适配器
 
+**打开 VRChat 和接入 World 是两件事。** 在本机启用 [ema-world-vrc](../../plugins/ema-world-vrc/src/index.ts) 后，点击工坊的[「一起去 VRChat」](../../plugins/ema-studio/studio/vrc-door.ts#L42)，再次确认才会请求启动桌面客户端，不会自动登录或进房。另设 `EMA_VRC_AGENT_ID` 才提供[只读状态查询](../../plugins/ema-world-vrc/src/vrc.ts#L68)。
+
 **一个 [`here`](actor.md#任务与回复) 对应角色本轮可访问的世界。** 只传 `here` 得到世界名，加上 `world` 才能问该处的用法。[安装适配器](boot.md#挂载与运行状态)或[注册 HTTP 路由](../../packages/ema-world/src/world-hub.ts#L89)本身不授予角色操作权。
 
 **私聊与共享频道分开。** 工坊里给老师 [Ema](boot.md#工坊里的对话)的消息留在管理会话；伙伴私聊的来源是 `webui:chat`，Room 交谈的来源是 `hd0:room`。私聊没附有效现场时，[只送文字](../../plugins/use-ema/src/studio-chat.ts#L142)，不改走工坊的私有操作通道。主动提交给私聊的现场和[来访时持续分享的见闻](perception.md#只看与来访)分别核对。
 
 可选的 Web 聊天室把[收到输入](../../plugins/ema-world-web/src/web-routes.ts#L396)和[发布消息](../../plugins/ema-world-web/src/world.ts#L683)分开。`/world/web/input` 成功只表示收件。[会话历史](../../plugins/ema-world-web/src/web-routes.ts#L468)只列已发布的事件。断线后带上 [`lastEventId`](../../plugins/ema-world-web/src/web-routes.ts#L497) 重连，订阅会[补发该序号之后仍有记录的事件](../../plugins/ema-world-web/src/world.ts#L770)，不补心跳。
 
-工坊里填写的 [Web 频道](../../plugins/ema-world-web/src/config.ts#L18)只给 [`ema world post`](../../packages/ema/src/cli/world-commands.ts#L477) 提供默认值，不影响伙伴私聊，也不授予发言权。默认宿主不会把聊天室或 [Penguin Channel](../../packages/ema/src/worlds/penguin-channel-world.ts#L81) 的帖子自动交给伙伴。
+工坊里填写的 [Web 频道](../../plugins/ema-world-web/src/config.ts#L18)只给 [`ema world post`](../../packages/ema/src/cli/world-commands.ts#L425) 提供默认值，不影响伙伴私聊，也不授予发言权。默认宿主不会把聊天室或 [Penguin Channel](../../packages/ema/src/worlds/penguin-channel-world.ts#L81) 的帖子自动交给伙伴。
 
 有些接入只提供观察，例如居住世界经[授权](../../packages/ema-world/src/world-access.ts)读取[当地天气](../../plugins/ema-world-real/src/index.ts)。只有独立配对的 Room 对话另获[取景](../../plugins/ema-world-room-hd0/src/private-lens.ts#L48)许可时，才可使用 `sight`。托管角色即使暂停或离线，也[不能借此取得画面](../../plugins/use-ema/src/studio-chat.ts#L159)。任一方睡觉、洗漱或淋浴等[私密活动](../../plugins/ema-world-room-hd0/src/hd0-actions.ts#L256)期间暂停取景。查询 `sight` 只得到方向、目标和可看的细节。她可以看向前方，也可以对准指定目标。每轮只有[一次实际取景机会](../../packages/ema-world/src/cognition/conversation-sight.ts#L74)。成功后可用 [`keepPhoto`](../../packages/ema-world/src/cognition/conversation-sight.ts#L67) 请求在本机留一张脱敏照片，`requested` 不等于已经保存。
 
@@ -93,7 +95,7 @@ QQ 群消息和私聊优先按[频道绑定](../../plugins/ema-world-qqbot/src/w
 
 在 HD0 绑定共享访问时，World [优先沿用手边仍获准的设备](../../plugins/use-ema/src/services/inbox-receipts.ts#L244)，否则按现场顺序取第一台可用设备。清醒时没有可用设备就[不提供该回复对象](../../plugins/use-ema/src/services/world-dispatch.ts#L253)。取消投递时，[只释放这次尚未发出的设备占用](../../plugins/ema-world-room-hd0/runtime/device.mjs#L66)。睡眠中只能[临时拿起床边手机](../../plugins/use-ema/src/services/inbox-receipts.ts#L270)回复来信。宿主按[这次拿起手机的时间](../../plugins/ema-world-room-hd0/resident/continuity.mjs#L75)等待，发送前再确认[设备已经就绪](../../plugins/use-ema/src/services/inbox-receipts.ts#L291)。[上次拿过手机](storage.md#世界与适配器)不代表此刻可以用。
 
-**主动联系。** [常规观察](attention.md#观察范围与联系权限)时，没有住处也可按授权[直接选择 QQ 群](../../plugins/ema-world-qqbot/src/delivery.mjs#L103)。在 HD0，来访者和群友是[不同的发言目标](../../plugins/use-ema/tests/actor-mcp-session.spec.ts#L159)，[手机和电脑](../../plugins/ema-world-room-hd0/resident/contact.mjs#L28)各自[绑定到对应的 `to`](../../packages/ema-actor/src/runtime/actor/service.mjs#L160)。草稿只写[「嗯」](../../plugins/ema-world-room-hd0/tests/delivery.check.mjs#L12)也可以，但不能为空，投递前仍须核对[隐私内容](../../plugins/ema-world-qqbot/src/delivery.mjs#L8)和下列条件。
+**主动联系。** [常规观察](attention.md#观察范围与联系权限)时，没有住处也可按授权[直接选择 QQ 群](../../plugins/ema-world-qqbot/src/delivery.mjs#L103)。在 HD0，来访者和群友是[不同的发言目标](../../plugins/use-ema/tests/actor-mcp-session.spec.ts#L151)，[手机和电脑](../../plugins/ema-world-room-hd0/resident/contact.mjs#L28)各自[绑定到对应的 `to`](../../packages/ema-actor/src/runtime/actor/service.mjs#L160)。草稿只写[「嗯」](../../plugins/ema-world-room-hd0/tests/delivery.check.mjs#L12)也可以，但不能为空，投递前仍须核对[隐私内容](../../plugins/ema-world-qqbot/src/delivery.mjs#L8)和下列条件。
 
 | 主动联系的条件 | 约束 |
 | --- | --- |

@@ -23,6 +23,19 @@
     ".": {
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
+    },
+    "./cli": {
+      "types": "./dist/cli.d.ts",
+      "default": "./dist/cli.js"
+    }
+  },
+  "emaCli": {
+    "key": "bilibili",
+    "world": "bilibili",
+    "usage": "[login|post-dynamic] [options]",
+    "summary": {
+      "en": "Interactive QR login or dynamic publishing for Bilibili",
+      "zh": "哔哩哔哩扫码登录或发布动态"
     }
   },
   "files": [

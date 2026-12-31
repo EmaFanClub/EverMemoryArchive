@@ -1,5 +1,5 @@
 {
- "hash": "20e3b99fda66c693252744c5ebb6aa51002a18dbed23d6863c05d49fc97ed6e8",
+ "hash": "bc3b08a052366e5e60f645f2966cbda34f3de5a4cb0976aaffab355c65fc4cd5",
  "ifaces": {
   "@penguinharness/use-ema#EmaPersonaRegistry": {
    "name": "EmaPersonaRegistry",
@@ -108,34 +108,36 @@
         }
        ],
        "returns": {
-        "object": {
-         "moduleUrl": {
-          "data": "string"
-         },
-         "settings": {
-          "opaque": "@penguinharness/use-ema#WorldSettings"
-         },
-         "contact": {
-          "opaque": "@penguinharness/use-ema#WorldContact"
-         },
-         "residence": {
-          "opaque": "@prism-shadow/EverMemoryArchive#EmaResidence"
-         },
-         "dispose": {
-          "fn": {
-           "params": [],
-           "returns": {
-            "void": true
+        "maybe": {
+         "object": {
+          "moduleUrl": {
+           "data": "string"
+          },
+          "settings": {
+           "opaque": "@penguinharness/use-ema#WorldSettings"
+          },
+          "contact": {
+           "opaque": "@penguinharness/use-ema#WorldContact"
+          },
+          "residence": {
+           "opaque": "@prism-shadow/EverMemoryArchive#EmaResidence"
+          },
+          "dispose": {
+           "fn": {
+            "params": [],
+            "returns": {
+             "void": true
+            }
            }
           }
-         }
-        },
-        "optional": [
-         "settings",
-         "contact",
-         "residence",
-         "dispose"
-        ]
+         },
+         "optional": [
+          "settings",
+          "contact",
+          "residence",
+          "dispose"
+         ]
+        }
        }
       }
      }

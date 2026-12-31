@@ -2,7 +2,7 @@
 import path from "node:path";
 import type { Socket } from "node:net";
 import {
-  createWorldHubInstance, loadEmaGlobalConfig, worldDbPath, SqliteWorldStore, VrcWorld,
+  createWorldHubInstance, loadEmaGlobalConfig, worldDbPath, SqliteWorldStore,
   DEFAULT_BUDGET_POLICY, DEFAULT_PENGUIN_PROJECT_ID, EMA_APP_ID, validateBudgetPolicyConfig,
   type ContextSource, type EmaBudgetLedger, type EmaBudgetPolicyConfig, type EmaInput,
   type EmaWorld, type SharedWorldHub,
@@ -70,7 +70,6 @@ async function boot({ dataRoot, configPath, entries, hostRoutes, residence: sele
   const senses = createSenseRuntime(configPath);
   // Resolve installed code before opening databases. No factory is reconstructed from source text.
   const factories = await Promise.all(entries.map(async ({ moduleUrl, worldId }): Promise<EmaWorldFactory> => {
-    if (moduleUrl === "builtin:vrc") return () => new VrcWorld(process.env.EMA_VRC_AGENT_ID!.trim());
     const source = await import(moduleUrl);
     if (source.WORLD_ID !== worldId || typeof source.createWorld !== "function")
       throw Error(`Invalid installed World module: ${worldId}`);

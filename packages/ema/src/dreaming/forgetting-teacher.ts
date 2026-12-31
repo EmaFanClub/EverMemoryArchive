@@ -1,7 +1,8 @@
-import type { LlmCallMetrics } from "../cognition/types.js";
-import { observedOS } from "../cognition/turn-evidence.js";
-import { type LlmCallOptions, type PenguinServerLLMClient, sumMetrics } from "../cognition/llm-client.js";
-import { extractJsonFromLlm } from "../cognition/persona-mutator.js";
+import type { LlmCallMetrics, LlmCallOptions } from "../penguin/sse-stream.js";
+import { observedOS } from "../compaction/turn-evidence.js";
+import type { PenguinServerLLMClient } from "../penguin/llm-client.js";
+import { sumMetrics } from "../penguin/pricing.js";
+import { extractJsonFromLlm } from "../persona/persona-mutator.js";
 import type { DreamForgettingTeacher, ForgettingEvalResult, EmaMicroDreamConfig } from "./micro-dream-types.js";
 
 export type BlindReaderTeacherOptions = Pick<EmaMicroDreamConfig, "evaluatorAgentId" | "model"> & {

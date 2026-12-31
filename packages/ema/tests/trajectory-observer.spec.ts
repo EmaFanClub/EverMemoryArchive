@@ -1,5 +1,5 @@
 import {expect,it} from "vitest";
-import {observeTrajectory,catalogReader,type ReviewMaterial} from "../src/cognition/trajectory-observer.js";
+import {observeTrajectory,catalogReader,type ReviewMaterial} from "#actor/cognition/trajectory-observer.js";
 const scope={actor:"resident",space:"private"};
 const now=1800000000;
 const os:ReviewMaterial={...scope,at:now-60,turn:1,kind:"os",body:"记得花园里那一小株蒲公英"};

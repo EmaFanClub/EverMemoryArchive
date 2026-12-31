@@ -3,7 +3,7 @@
  * Setup and client CLI for `@penguinharness/ema-world-qqbot`.
  */
 
-import { runQQBotCli } from "../dist/index.js";
+import { runQQBotCli } from "../dist/cli.js";
 
 const [subcommand, ...rest] = process.argv.slice(2);
 runQQBotCli(subcommand, rest).catch((err) => {

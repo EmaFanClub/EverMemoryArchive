@@ -79,6 +79,13 @@ const PLUGIN_CATALOG_META = {
       "EverMemoryArchive (EMA) 官方 B 站世界插件，支持扫码登录与持久浏览器 Profile、刷推荐流、弹幕/评论/私信及受双轨预算管理的看视频与听歌能力。",
     categories: ["entertainment", "learning-life"],
   },
+  "@penguinharness/ema-world-vrc": {
+    title: "EMA World: VRChat",
+    title_zh: "EMA 世界插件：VRChat",
+    description_zh:
+      "可选的本机 VRChat 接入。由用户在桌面确认启动，不自动登录或进入房间。",
+    categories: ["entertainment", "learning-life"],
+  },
   "@penguinharness/ema-world-web": {
     title: "EMA World: Web Room",
     title_zh: "EMA 世界插件：Web 聊天室",

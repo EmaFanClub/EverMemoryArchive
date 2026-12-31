@@ -6,14 +6,95 @@
  */
 
 import fs from "node:fs";
-import type {
-  DatasetWashStats,
-  RawGalgameScript,
-  RawScriptLine,
-  SceneWindow,
-  TurnBundle,
-  WashedDataset,
-} from "../cognition/types.js";
+
+export type ScriptLineType = "narration" | "dialogue" | "monologue";
+
+export interface RawScriptLine {
+  index: number;
+  global_index: number;
+  type: ScriptLineType;
+  speaker: string | null;
+  text: string;
+  raw: string;
+}
+
+export interface RawScriptScene {
+  scene_id: string;
+  title: string;
+  setting_time: string | null;
+  setting: string | null;
+  order: number;
+  line_count: number;
+  characters: string[];
+  lines: RawScriptLine[];
+}
+
+export interface RawGalgameScript {
+  schema_version: string;
+  metadata?: Record<string, unknown>;
+  scenes: RawScriptScene[];
+}
+
+/**
+ * A single training or replay turn bundle q_t = <Input_t, GT_Action_t>.
+ */
+export interface TurnBundle {
+  /** Globally unique turn ID, e.g. "scene_01#turn-03" */
+  id: string;
+  /** Scene identifier */
+  sceneId: string;
+  /** 1-based turn index within the scene */
+  turnIndexInScene: number;
+  /** 1-based global turn index across the dataset D */
+  globalTurnIndex: number;
+  /** Non-target lines preceding this turn (narration + other speakers' lines) */
+  inputLines: RawScriptLine[];
+  /** Formatted Input_t string shown to the Student & Teacher */
+  inputText: string;
+  /** Consecutive target-character lines coalesced into this turn */
+  gtActionLines: RawScriptLine[];
+  /** Formatted Ground Truth Action_t^* (or synthesized dream target a_t^dream) */
+  gtActionText: string;
+  /** Explicit monologue lines if present in this turn */
+  explicitOS: string | null;
+}
+
+/**
+ * A scene window containing sequential TurnBundles for episodic training, replay, & compaction.
+ */
+export interface SceneWindow {
+  sceneId: string;
+  order: number;
+  chapter: string;
+  title: string;
+  setting: string;
+  isHScene: boolean;
+  characters: string[];
+  rawLineCount: number;
+  turns: TurnBundle[];
+  /** Lines appearing after the target character's final turn in the scene */
+  trailingLines: RawScriptLine[];
+  trailingText: string;
+}
+
+export interface DatasetWashStats {
+  totalRawScenes: number;
+  storyScenesWithTarget: number;
+  nonHScenesWithTarget: number;
+  hScenesWithTarget: number;
+  selectedSceneCount: number;
+  totalRawTargetLines: number;
+  totalTurnBundles: number;
+  explicitTargetMonologues: number;
+  speakerAliasCounts: Record<string, number>;
+}
+
+export interface WashedDataset {
+  targetCharacter: string;
+  protagonistCharacter: string;
+  stats: DatasetWashStats;
+  scenes: SceneWindow[];
+}
 
 export interface WashDatasetOptions {
   /** Primary target character name to train as the companion */

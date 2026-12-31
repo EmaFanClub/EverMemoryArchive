@@ -118,7 +118,7 @@ export function verifyPortalOutput(dir) {
   }
   const dist = path.resolve(dir, "dist");
   for (const file of fs.readdirSync(dist, { recursive: true })) {
-    if (file.startsWith("testing" + path.sep) || !/\.(?:[cm]?js|d\.[cm]?ts)$/.test(file)) continue;
+    if (!/\.(?:[cm]?js|d\.[cm]?ts)$/.test(file)) continue;
     const abs = path.join(dist, file);
     const text = fs.readFileSync(abs, "utf8");
     const resolve = createRequire(abs).resolve;

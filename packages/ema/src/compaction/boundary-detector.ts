@@ -9,14 +9,29 @@
  * 4. Explicit or end-of-batch session flush (`session_flush`)
  */
 
-import type {
-  EpisodicWindowSlice,
-  LiveConversationTurn,
-  MemoryItem,
-  SceneWindow,
-  TurnBundle,
-} from "../cognition/types.js";
-import { liveItem } from "../cognition/turn-evidence.js";
+import type { LiveConversationTurn, MemoryItem } from "#actor/cognition/types.js";
+import type { SceneWindow, TurnBundle } from "../training/dataset.js";
+import { liveItem } from "./turn-evidence.js";
+
+/**
+ * An episodic window sliced from a live conversation stream by the Boundary Detector (RFC-0006).
+ */
+export interface EpisodicWindowSlice {
+  sceneId: string;
+  order: number;
+  chapter: string;
+  title: string;
+  setting: string;
+  boundaryReason:
+    | "token_watermark"
+    | "turn_watermark"
+    | "idle_gap"
+    | "channel_shift"
+    | "session_flush";
+  startTurnIndex: number;
+  endTurnIndex: number;
+  turns: LiveConversationTurn[];
+}
 
 export interface BoundaryDetectorOptions {
   /** Starting order number for newly sliced scenes (1-based) */

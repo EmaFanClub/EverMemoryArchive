@@ -10,27 +10,24 @@
 import fs from "node:fs";
 import path from "node:path";
 import { parse as parseToml, stringify as stringifyToml } from "smol-toml";
-import type {
-  CompanionPersonality,
-  LlmCallMetrics,
-  SceneMemoryIndexItem,
-  WashedDataset,
-  WindowTrainingResult,
-} from "../cognition/types.js";
-import { PenguinServerLLMClient, sumMetrics } from "../cognition/llm-client.js";
+import type { LlmCallMetrics } from "../penguin/sse-stream.js";
+import type { SceneMemoryIndexItem } from "#actor/cognition/types.js";
+import { PenguinServerLLMClient } from "../penguin/llm-client.js";
+import { sumMetrics } from "../penguin/pricing.js";
 import {
   extractPreservedProtocolBlocks,
   renderCompanionAgentsMd,
   syncCompanionAgentState,
-} from "../cognition/persona-mutator.js";
+  type CompanionPersonality,
+} from "../persona/persona-mutator.js";
 import {
   buildInitialPersonalityFromPersonaToml,
   buildPersonaTomlDataset,
   filterPostTrainingMemoryIndex,
   type PersonaTomlBundle,
 } from "./persona-toml.js";
-import { loadGalgameDataset } from "./dataset.js";
-import { EmaPersonaTrainer } from "./trainer.js";
+import { loadGalgameDataset, type WashedDataset } from "./dataset.js";
+import { EmaPersonaTrainer, type WindowTrainingResult } from "./trainer.js";
 
 export interface UnifiedPersonaConfig {
   /** Absolute path to the single TOML configuration file */

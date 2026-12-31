@@ -10,37 +10,47 @@
  * 5. Scene Compaction (`compactSceneMemory`): Compress {MemoryItem_t} -> MemoryIndex_{0,x} (delegates to `compaction/compactor`)
  */
 
-import type {
-  CompanionPersonality,
-  CompressionPromptConfig,
-  LlmCallMetrics,
-  MemoryItem,
-  ScoredMemoryItem,
-  SceneMemoryIndexItem,
-  SceneWindow,
-  TurnBundle,
-  WindowTrainingResult,
-} from "../cognition/types.js";
-import {
-  type LlmCallOptions,
-  PenguinServerLLMClient,
-  sumMetrics,
-} from "../cognition/llm-client.js";
+import type { LlmCallMetrics, LlmCallOptions } from "../penguin/sse-stream.js";
+import type { MemoryItem, SceneMemoryIndexItem } from "#actor/cognition/types.js";
+import type { SceneWindow, TurnBundle } from "./dataset.js";
+import { PenguinServerLLMClient } from "../penguin/llm-client.js";
+import { sumMetrics } from "../penguin/pricing.js";
 import {
   createDefaultCompressionPrompt,
   createInitialPersonalityTemplate,
   extractJsonFromLlm,
   mutatePersonalityWithAnchors,
   syncCompanionAgentState,
-} from "../cognition/persona-mutator.js";
+  type CompanionPersonality, type CompressionPromptConfig,
+} from "../persona/persona-mutator.js";
 import {
   buildCompanionReactPrompt,
   evaluateScenePredictionsWithTarget,
   type ForwardPrediction,
   runCompanionSceneForward,
-} from "../cognition/forward.js";
-import { evaluateSceneObjectiveMetrics } from "../cognition/objective-eval.js";
+  type ScoredMemoryItem,
+} from "./forward.js";
+import { evaluateSceneObjectiveMetrics, type WindowObjectiveSummary } from "./objective-eval.js";
 import { EmaMemoryCompactor } from "../compaction/compactor.js";
+
+export interface WindowTrainingResult {
+  sceneId: string;
+  title: string;
+  turnCount: number;
+  personalityVersionUsed: string;
+  personalityMutatedTo?: string;
+  attempts: number;
+  initialMeanScore: number;
+  finalMeanScore: number;
+  osConsistencyRate: number;
+  meanOsScore: number;
+  meanActionScore: number;
+  objectiveSummary?: WindowObjectiveSummary;
+  reflectionScore?: number;
+  memoryIndexItem: SceneMemoryIndexItem;
+  items: ScoredMemoryItem[];
+  metrics: LlmCallMetrics;
+}
 
 export interface TrainerConfig {
   /** Target character display name */

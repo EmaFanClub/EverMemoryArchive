@@ -83,7 +83,7 @@ export interface EmaGlobalConfig extends WorldSettings {
   appDataDir: string;
   personasDir: string;
   model?: EmaModelConfig;
-  cognition?: import("./cognition/profile.js").EmaCognitionConfig;
+  cognition?: import("./config-profile.js").EmaCognitionConfig;
   senses?: EmaSensesConfig;
   activities?: EmaActivitiesConfig;
   budget?: EmaBudgetPolicyConfig;

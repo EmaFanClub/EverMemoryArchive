@@ -118,7 +118,9 @@ function collectWorldContributions(
     if (worldsById.has(safeWorldId)) {
       throw new Error(`[use-ema] Duplicate world contribution for worldId '${safeWorldId}'.`);
     }
-    const { moduleUrl, residence, settings, contact, dispose } = source(req => client.ownerRequest({ world: safeWorldId }, req));
+    const binding = source(req => client.ownerRequest({ world: safeWorldId }, req));
+    if (binding === undefined) continue;
+    const { moduleUrl, residence, settings, contact, dispose } = binding;
     if (dispose) mounts.defer(dispose);
     const url = new URL(moduleUrl);
     if (url.protocol !== "file:") throw Error("Expected an installed World module: " + safeWorldId);
@@ -330,17 +332,9 @@ export class UseEmaPlugin {
       actors.local = world.local;
       if (home) {
         // Take executable code from the verified entry itself, not the contributor's return value.
-        const { residence: code }: Pick<ReturnType<WorldSource>, "residence"> = await import(home.moduleUrl);
+        const { residence: code }: Pick<NonNullable<ReturnType<WorldSource>>, "residence"> = await import(home.moduleUrl);
         if (typeof code?.Runtime !== "function") throw Error("Invalid residence: " + home.worldId);
         actors.residence = { id: home.worldId, code };
-      }
-      if (process.env.EMA_VRC_AGENT_ID?.trim()) {
-        if (entries.has("vrc")) throw Error("Duplicate World: vrc");
-        entries.set("vrc", {
-          contributionId: "ema-world-vrc.world", moduleUrl: "builtin:vrc",
-          worldId: "vrc", displayName: "VRChat", packageName: USE_EMA_PACKAGE,
-          description: "本地 Profile 1，由操作者启动；不自动登录或进房。",
-        });
       }
       const worldPlugins = [...entries.values()].map(
         ({ moduleUrl: _url, contributionId: _id, installation: _install, ...meta }) => meta,

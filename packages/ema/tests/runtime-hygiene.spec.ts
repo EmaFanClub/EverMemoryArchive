@@ -2,8 +2,8 @@ import { describe, expect, it } from "vitest";
 import {
   createInitialPersonalityTemplate,
   renderCompanionAgentsMd,
-} from "../src/cognition/persona-mutator.js";
-import { parseSessionTraceTurns } from "../src/cognition/trace-parser.js";
+} from "../src/persona/persona-mutator.js";
+import { parseSessionTraceTurns } from "../src/penguin/trace-parser.js";
 import { parseMicroDreamD0Output } from "../src/dreaming/micro-dream-prompts.js";
 
 describe("Runtime hygiene: zero-noise memory and AGENTS.md dedupe", () => {

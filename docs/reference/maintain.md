@@ -53,7 +53,7 @@ Ctrl K 或 Cmd K 搜索。点击源码链接查看构建时的片段和行号。
 | 包、导出、工作区依赖 | [目录索引](../../scripts/reference/catalog.mjs)读取 `packages/*` 和 `plugins/*` 的包清单与插件 `ifaces.json` 中的 `deps`。门户的 `/actor` 和 `/expression` [随门户构建](../../packages/ema/build.mjs)，源码定位回内部包。插件如何接入宿主见贡献槽 |
 | 模块、注入、提供、贡献及 HTTP 前缀 | 各插件 `ifaces.json`；修改装饰器后先用该插件的构建命令更新清单 |
 | 接口签名与源码位置 | [生成器](../../scripts/reference.mjs) 用 TypeScript 读取声明，不执行被引用的代码 |
-| 服务、Hub 与命令 | 对应路由处理器和 CLI 分派代码；动态路径、使用条件与副作用仍需阅读实现 |
+| 服务、Hub 与命令 | 对应路由处理器、[内建命令表](../../packages/ema/src/cli/commands.ts)与插件包清单的 `emaCli`、`./cli`；当前终端能用哪些命令，以 `ema --help` 为准 |
 
 逻辑图用职责命名节点，用箭头表示请求、数据或结果的去向。图中若使用 `{{ownChild}}` 这样的符号占位符，所在手册页必须有唯一对应的同名源码链接。链接可以在该页其他小节，不能从别页借用。
 

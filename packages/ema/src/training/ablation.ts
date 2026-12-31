@@ -10,15 +10,42 @@
  * - Token consumption & cache efficiency
  */
 
-import type {
-  CompanionPersonality,
-  ModelAblationCandidate,
-  ModelAblationResult,
-  SceneWindow,
-} from "../cognition/types.js";
-import { PenguinServerLLMClient, sumMetrics, emptyMetrics } from "../cognition/llm-client.js";
+import type { SceneWindow } from "./dataset.js";
+import type { LlmCallMetrics } from "../penguin/sse-stream.js";
+import { PenguinServerLLMClient } from "../penguin/llm-client.js";
+import { sumMetrics, emptyMetrics } from "../penguin/pricing.js";
 import { EmaPersonaTrainer } from "./trainer.js";
-import { createInitialPersonalityTemplate } from "../cognition/persona-mutator.js";
+import { createInitialPersonalityTemplate, type CompanionPersonality } from "../persona/persona-mutator.js";
+
+export interface ModelAblationCandidate {
+  id: string;
+  provider: string;
+  modelId: string;
+  thinkingLevel: "low" | "medium" | "high" | "xhigh" | "max";
+}
+
+export interface ModelAblationResult {
+  candidate: ModelAblationCandidate;
+  sceneCount: number;
+  turnCount: number;
+  formatSuccessRate: number;
+  osConsistencyRate: number;
+  meanOsScore: number;
+  meanActionScore: number;
+  meanCombinedScore: number;
+  totalLatencyMs: number;
+  msPerTurn: number;
+  metrics: LlmCallMetrics;
+  sampleOutputs: Array<{
+    turnId: string;
+    inputText: string;
+    predictedOS: string;
+    predictedAction: string;
+    gtActionText: string;
+    combinedScore: number;
+  }>;
+  error?: string;
+}
 
 export interface RunAblationOptions {
   candidates: readonly ModelAblationCandidate[];

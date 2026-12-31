@@ -23,6 +23,21 @@
     ".": {
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
+    },
+    "./cli": {
+      "types": "./dist/cli.d.ts",
+      "default": "./dist/cli.js"
+    }
+  },
+  "emaCli": {
+    "key": "qqbot",
+    "aliases": [
+      "qq"
+    ],
+    "usage": "[setup|status|send] [options]",
+    "summary": {
+      "en": "Configure or inspect QQ; send through the running World adapter",
+      "zh": "配置或查看 QQ，通过运行中的世界发送消息"
     }
   },
   "bin": {

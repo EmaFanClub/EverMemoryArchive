@@ -7,7 +7,7 @@ import {
   extractModuleReferencesFromSource,
 } from "../../../scripts/check-governance.mjs";
 import { loadEmaAgentConfig } from "../src/config.js";
-import { evaluateToolFirewallDecision } from "../src/testing/tool-firewall.js";
+import { evaluateToolFirewallDecision } from "./e2e/worlds.js";
 import { SqliteWorldStore } from "#world/worlds/sqlite-store.js";
 
 describe("Governance AST module reference extractor (G-5)", () => {

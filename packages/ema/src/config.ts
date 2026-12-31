@@ -10,7 +10,7 @@
  */
 
 import fs from "node:fs";
-import { memoryModelsFor, parseCognitionConfig } from "./cognition/profile.js";
+import { memoryModelsFor, parseCognitionConfig } from "./config-profile.js";
 import os from "node:os";
 import path from "node:path";
 import { parse as parseToml, stringify as stringifyToml } from "smol-toml";

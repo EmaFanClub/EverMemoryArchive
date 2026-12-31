@@ -21,12 +21,11 @@ export * from "./input-batcher.js";
 export * from "./config.js";
 export * from "#world/worlds/sqlite-store.js";
 export * from "#world/worlds/party.js";
-export * from "./worlds/vrc.js";
 export * from "./budget/index.js";
 export * from "./senses/index.js";
 export { resolveEffectiveWorldConfigPath, resolveWorldHubConnection, requestWorldHubEndpoint } from "./world-connection.js";
 export * from "#actor/cognition/trajectory-review.js";
-export * from "./cognition/trajectory-observer.js";
+export * from "#actor/cognition/trajectory-observer.js";
 
 export * from "#world/worlds/object-lifecycle.js";
 export * from "#world/cognition/conversation-sight.js";
