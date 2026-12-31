@@ -26,7 +26,7 @@
 
 ## 启动失败的边界
 
-**World 决定插件能否完成装配。** [宿主](../../packages/use-ema/src/world-client.ts#L98) 为启动握手设置 35 秒计时器。启动报错或到期会请求子进程停止。父端等待退出，[`setup`](../../packages/use-ema/src/index.ts#L384) 走统一清理路径并向 Penguin 报错，不在宿主内另建 Hub。
+**World 决定插件能否完成装配。** [宿主](../../packages/use-ema/src/world-client.ts#L98) 为启动握手设置 35 秒计时器。启动报错或到期会请求子进程停止。父端等待退出，[`setup`](../../packages/use-ema/src/index.ts#L390) 走统一清理路径并向 Penguin 报错，不在宿主内另建 Hub。
 
 子进程按适配器的装配进度移交清理责任：
 
@@ -46,9 +46,9 @@
 
 ## 插件卸载与等待范围
 
-**先交还场景，再关闭 World。** [插件的卸载回调](../../packages/use-ema/src/index.ts#L314)同时通知 Room、角色和 Companion 停止，保留与 World 的通信。角色等在途操作结束，仍要[通知 World 关闭场景](../../packages/use-ema/src/world-client.ts#L131)，最后[释放存档写锁](../../packages/ema-world-room-hd0/resident/service.mjs#L644)。
+**先交还场景，再关闭 World。** [插件的卸载回调](../../packages/use-ema/src/index.ts#L320)同时通知 Room、角色和 Companion 停止，保留与 World 的通信。角色等在途操作结束，仍要[通知 World 关闭场景](../../packages/use-ema/src/world-client.ts#L131)，最后[释放存档写锁](../../packages/ema-world-room-hd0/resident/service.mjs#L644)。
 
-[`ActorHost.dispose`](../../packages/use-ema/src/services/actor-host.ts) 撤销工具登记、[释放记忆实例](../../packages/use-ema/src/services/actor-host.ts#L330)，等启停任务结束后停止其余角色。检索会[取消未完成的工作](../../packages/use-ema/src/services/memory-reader.ts#L114)，已发出的模型请求仍要结算。即使某项清理失败，插件也会等三方收尾，再[关闭 World](../../packages/use-ema/src/index.ts#L317)，最后逆序释放房间绑定、账本、媒体暂存和其他注册，并报告错误。
+[`ActorHost.dispose`](../../packages/use-ema/src/services/actor-host.ts) 撤销工具登记、[释放记忆实例](../../packages/use-ema/src/services/actor-host.ts#L330)，等启停任务结束后停止其余角色。检索会[取消未完成的工作](../../packages/use-ema/src/services/memory-reader.ts#L114)，已发出的模型请求仍要结算。即使某项清理失败，插件也会等三方收尾，再[关闭 World](../../packages/use-ema/src/index.ts#L323)，最后逆序释放房间绑定、账本、媒体暂存和其他注册，并报告错误。
 
 **子进程退出。** [`ownChild`](../../packages/use-ema/src/children.ts) [断开 IPC](../../packages/use-ema/src/children.ts#L33) 后等待子进程退出，5 秒未退出就发出 `SIGKILL`。即便父端异常消失，[World](../../packages/use-ema/src/world-main.ts#L185) 和 [Room](../../packages/ema-world-room/runtime/start.mjs#L462) 也各自监听断开信号，进入清理时另设 3 秒的退出计时器。两者都不限制宿主中所有清理任务的总耗时。
 

@@ -8,10 +8,12 @@
 
 | 入口 | 插件包与职责 | v0.2.0 工作台 | v0.2.1 源码对应的工作台 |
 | --- | --- | --- | --- |
-| EMA 伴侣工坊（Studio） | [`@penguinharness/use-ema`](../../packages/use-ema/src/index.ts#L239) 提供 `ema`，用于创建、管理和私聊 | `2026.12.28.7` | [Studio 2026.12.30.4](../../packages/use-ema/workbenches/ema/package.json#L6) |
+| EMA 伴侣工坊（Studio） | [`@penguinharness/use-ema`](../../packages/use-ema/src/index.ts#L245) 提供 `ema`，用于创建、管理和私聊 | `2026.12.28.7` | [Studio 2026.12.30.4](../../packages/use-ema/workbenches/ema/package.json#L6) |
 | EMA 房间（Room） | [`@penguinharness/ema-world-room`](../../packages/ema-world-room/src/index.ts#L52) 提供 `room`，用于逛场景和访问伙伴住所 | `2026.12.20.22` | [Room 2026.12.30.3](../../packages/ema-world-room/workbenches/room/package.json#L6) |
 
-**住处改为独立世界插件。** 在运行 `use-ema` 的原机安装并启用同版 [`@penguinharness/ema-world-room-hd0`](../../packages/ema-world-room-hd0/README.md)，重载后确认[实际挂载清单](boot.md#挂载与运行状态) `server.activeWorlds` 列出 `hd0`。只更新来访端不会补装住处，伙伴可能[离线](../../packages/use-ema/src/services/actor-host.ts#L254)（`hd0_missing`）。世界标识和[存档](storage.md#世界与适配器)不变，续用旧档不需要场景素材。
+**住处是独立世界插件。** `use-ema` [声明依赖](../../packages/use-ema/src/index.ts#L196) [`@penguinharness/ema-world-room-hd0`](../../packages/ema-world-room-hd0/README.md)，支持依赖解析的插件市场可随同安装。老宿主或手工侧载时，在伙伴原机确认住处已启用；若出现 [`hd0_missing`](../../packages/use-ema/src/services/actor-host.ts#L254)，重载后检查[实际挂载清单](boot.md#挂载与运行状态)是否列出 `hd0`。原存档和配对继续用，不必重新获取素材。
+
+核对宿主的 `@prismshadow/penguin-core` 版本：[Studio](../../packages/use-ema/package.json#L63) 声明 `>=0.2.20`，[HD0](../../packages/ema-world-room-hd0/package.json#L50) 和 [Room](../../packages/ema-world-room/package.json#L66) 均声明 `>=0.2.21`。
 
 从 0.1.2 升级前，先看[旧会话与回执](migration.md#旧会话与回执)，停止共用存档的旧进程。`use-ema` 与已安装的 World 适配器要一起更新。
 
@@ -20,7 +22,7 @@
 1. **插件库**保存供宿主加载的程序包。标准安装位置是 Penguin 数据根下的 `plugins/node_modules/@penguinharness/`，各包有自己的目录。
 2. **Agent** 持有实际启用的工作台。在插件详情点[「安装到 Agent」](../../e2e/use-ema.e2e.test.ts#L130)或「更新」。默认项目、默认 Agent 的工作台在 `projects/default_project/agents/default_agent/agent_state/workbenches/` 下的 `ema/` 和 `room/`。
 
-只更新插件库，Agent 可能仍用旧界面。按提示重启后，核对各工作台的 `penguin.version`。Studio 还带有[两项技能](../../packages/use-ema/ifaces.json#L396) `ema-world` 和 `ema-teacher`，给 Ema 发消息时会[核对技能和管理命令](../../packages/use-ema/studio/teacher-session.ts#L75)。
+只更新插件库，Agent 可能仍用旧界面。按提示重启后，核对各工作台的 `penguin.version`。Studio 还带有[两项技能](../../packages/use-ema/ifaces.json#L406) `ema-world` 和 `ema-teacher`，给 Ema 发消息时会[核对技能和管理命令](../../packages/use-ema/studio/teacher-session.ts#L75)。
 
 **角色、对话和世界进度留在伙伴所在机器的 [EMA 数据目录](storage.md#根目录与归属)。** 本机打开[配对住所](boot.md#打开与关闭房间)时沿用设备的房间与外观配置。配有 Snow 时，Snow 是来访的「我」。
 

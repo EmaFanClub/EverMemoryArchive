@@ -193,6 +193,12 @@ function collectPersonaContributions(
 
 @Module({
   contributes: {
+    "PluginLibraryModule.deps": [
+      {
+        id: "use-ema.deps",
+        deps: [{ package: "@penguinharness/ema-world-room-hd0" }],
+      },
+    ],
     "PluginLibraryModule.cards": [
       {
         id: "use-ema.card",

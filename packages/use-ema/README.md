@@ -16,6 +16,10 @@ Already using Studio? Check the [upgrade path](../../docs/reference/migration.md
    **插件市场 → 导入插件 → 链接** in Penguin Desktop, paste the package link and
    click **安装**. The host needs network access and npm.
    If you have just installed Node.js for npm, restart Penguin first.
+   This source version declares [the HD0 World plugin](../ema-world-room-hd0/README.md)
+   as a code-only dependency. Supported Penguin hosts resolve it during marketplace
+   installation. On older hosts or when sideloading, check that the matching plugin
+   is installed and enabled on the UseEma host. Reuse your existing HD0 assets.
 
    On the plugin’s detail page, choose **安装到 Agent** for the default Agent in the default
    project. For an existing installation, apply **更新** there. Restart if prompted.

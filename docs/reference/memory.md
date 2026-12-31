@@ -14,7 +14,7 @@
 
 **眼前的事实不靠回忆提供。** 替换或关闭记忆后，宿主仍按授权带入[当前活动和书页](../../packages/use-ema/tests/memory-port.spec.ts#L153)，按当前配对提供[可用的称呼](boot.md#工坊里的对话)。注意力仍能安排观察，角色照常发言和行动。选读[公共书架](world.md#公共书架)上的摘录是 World 提供的行动，不依赖记忆实现。[交谈](storage.md#角色正本与整理)和[动作回执](world.md#行动与回执)照常入档。恢复运行可以读检查点，不等于给模型补回旧经历；角色自身的模型调用仍按原规则计费。
 
-可信宿主在装载插件前设置 [`UseEmaPlugin.memory`](../../packages/use-ema/src/index.ts#L273)。下面沿用宿主的模块清单，让 `pilot` 不加记忆，`reader` 在本地检索，其他角色沿用默认记忆。
+可信宿主在装载插件前设置 [`UseEmaPlugin.memory`](../../packages/use-ema/src/index.ts#L279)。下面沿用宿主的模块清单，让 `pilot` 不加记忆，`reader` 在本地检索，其他角色沿用默认记忆。
 
 ```ts
 import { moduleDefOf, type ManifestTable } from "@prismshadow/penguin-core/kernel";

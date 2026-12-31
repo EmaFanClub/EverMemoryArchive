@@ -60,7 +60,7 @@ The [RFC index](../rfcs/README.md) records the status of each document. Citing a
 | `packages/ema-world-web` (`@penguinharness/ema-world-web`)           | Web Room World plugin (shared browser chatrooms & SSE)                                                                          | Depends on core SDK only; zero runtime npm deps                             |
 | `packages/ema-persona-*`                                             | Built-in Persona catalog plugins (`sakana`, `aoi-rei`)                                                                                     | Data + minimal registration only; zero runtime npm deps                     |
 
-Install the [HD0 World plugin](../packages/ema-world-room-hd0/README.md) alongside `use-ema` on the resident's host. The existing `hd0` archive can resume without a viewer. The plugin ships code, not the author's assets. Reading a [local archive](../packages/ema-world-room-hd0/src/acquire.ts) does not grant a [paired visit](../packages/ema-world-room/README.md#live-rooms-on-penguin-desktop). The core still recognizes the [Room origin in conversation history](../packages/ema/src/cognition/actor-memory.ts).
+`use-ema` declares the [HD0 World plugin](../packages/ema-world-room-hd0/README.md) as a Penguin installation dependency. The existing `hd0` archive can resume without a viewer. The plugin ships code, not the author's assets. Reading a [local archive](../packages/ema-world-room-hd0/src/acquire.ts) does not grant a [paired visit](../packages/ema-world-room/README.md#live-rooms-on-penguin-desktop). The core still recognizes the [Room origin in conversation history](../packages/ema/src/cognition/actor-memory.ts).
 
 ### Current deployment and ownership
 

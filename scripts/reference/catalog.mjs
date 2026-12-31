@@ -229,7 +229,7 @@ const slot = (name) => link(name, "slots/" + name);
 const list = (items) => items.join(" · ") || "—";
 const short = (qualified) => qualified.split("#").at(-1);
 const itemName = (c) =>
-  c.prefix || c.key || c.worldId || c.personaId || c.name || c.titleZh || c.id;
+  c.prefix || c.key || c.worldId || c.personaId || c.name || c.titleZh || c.deps?.map((d) => d.package).join(", ") || c.id;
 const use = (m) =>
   Object.entries(m.requires).map(
     ([k, v]) => at(code(k), m.file, m.fields.get(k)) + " → " + iface(short(v.iface)),
@@ -243,6 +243,7 @@ const slotInfo = {
   "UseEmaPlugin.worlds": "插件声明世界标识、能力和配置项，并提供已安装模块的地址。宿主收集这些信息，World 子进程调用 createWorld 创建适配器。",
   "UseEmaPlugin.rooms": "房间插件登记一个接收启动函数的回调。宿主把启动函数交给插件，插件核对本机配对后再请求宿主打开 Room。",
   "PluginLibraryModule.cards": "插件提供名称、简介和分类，Penguin 据此在插件库展示卡片。",
+  "PluginLibraryModule.deps": "声明安装插件时需要的其他插件。支持依赖解析的插件市场可随 `use-ema` 安装 [HD0 世界插件](#packages/ema-world-room-hd0)，不下载场景素材。老宿主或手工侧载请[确认住处已启用](migration.md#升级工坊)。",
   "PluginLibraryModule.skills": "插件提供技能名称和说明文件目录，供宿主加载。执行命令时仍需核对调用者的权限。",
   "PluginLibraryModule.workbenches": "插件登记工作台名称和入口目录，Penguin 据此打开对应界面。",
   "HttpModule.routes": "插件声明请求路径的公共前缀和认证要求。Penguin 按前缀把请求交给绑定的处理器。",
@@ -310,8 +311,10 @@ export function catalog(ctx) {
     const base = "packages/" + dir + "/",
       file = base + "src/index.ts";
     const meta = JSON.parse(read(base + "package.json"));
+    const pluginDeps = new Set();
     if (meta.files?.includes("ifaces.json")) {
       const manifest = JSON.parse(read(base + "ifaces.json"));
+      for (const dep of manifest.deps ?? []) pluginDeps.add(dep.package);
       for (const entry of Object.values(manifest.ifaces)) pluginIfaces.set(entry.name, entry);
       for (const name of manifest.plugin.modules) {
         const m = manifest.modules[name];
@@ -370,7 +373,7 @@ export function catalog(ctx) {
       const src = entry.replace(/^\.\/dist\//, "src/").replace(/\.js$/, ".ts");
       return { key, entry, src, dir, file: base + src, name: meta.name + key.slice(1) };
     });
-    return { dir, meta, role, summary, boundary, guide, entries };
+    return { dir, meta, role, summary, boundary, guide, entries, pluginDeps };
   });
   const types = contracts.flatMap(([file, guide, descriptions, implementation = file]) =>
     Object.entries(descriptions).map(([name, description]) => {
@@ -402,7 +405,7 @@ export function catalog(ctx) {
       ...p.meta.devDependencies,
       ...p.meta.peerDependencies,
     };
-    return all.filter((q) => Object.hasOwn(deps, q.meta.name));
+    return all.filter((q) => Object.hasOwn(deps, q.meta.name) || p.pluginDeps.has(q.meta.name));
   };
   const received = (m) => [...registry.keys()].filter((key) => key.startsWith(m.name + "."));
   const graph = all.map((p) => ({
@@ -425,7 +428,7 @@ export function catalog(ctx) {
       "## 包与职责",
       table(["目录", "类别", "职责"], all.map(summary)),
       "## 如何读依赖",
-      "依赖来自包清单，包含开发依赖。宿主还通过贡献槽接收插件扩展。例如，QQ 插件依赖核心包 ema，同时向 use-ema 登记适配器。use-ema 无须把 QQ 插件列为依赖。" +
+      "依赖来自包清单（含开发依赖）和[插件安装声明](#slots/PluginLibraryModule.deps)。宿主还通过贡献槽接收插件扩展。例如，QQ 插件依赖核心包 ema，同时向 use-ema 登记适配器。use-ema 无须把 QQ 插件列为依赖。" +
         " " + link("贡献槽", "slots"),
     ),
   );
