@@ -1,3 +1,4 @@
+import { EmaWorldQQBotPlugin } from "../../ema-world-qqbot/src/index.js";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -18,7 +19,9 @@ function setup(...actors: string[]) {
   for (const id of actors) createPersona({ id, name: id, owner: "Fixture" }, emaConfig.personasDir, emaConfig);
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   const mediaScratchpad = new EmaMediaScratchpad({ dir: join(dataRoot, "scratchpad") });
-  const open = () => createCompanionRuntime({ dataRoot, emaConfig, mediaScratchpad });
+  const source = new EmaWorldQQBotPlugin().world();
+  const worldClient = { local: (id:string) => id==="qqbot" ? source : undefined, enrich: async () => undefined };
+  const open = () => createCompanionRuntime({ dataRoot, emaConfig, mediaScratchpad, worldClient });
   const runtime = open();
   onTestFinished(async () => {
     await runtime.dispose();

@@ -1,5 +1,5 @@
 {
- "hash": "8447b570c2c4872c27e9aecf42122225ae74f902244f52062db0affd68fc37ea",
+ "hash": "9f38c12f28a514df667911a4508817cd3b2c52c31a009c335705d0951c4cde9a",
  "ifaces": {},
  "types": {},
  "modules": {
@@ -34,6 +34,12 @@
        "media": true
       },
       "configFields": [
+       {
+        "key": "channelId",
+        "label": "频道 ID",
+        "type": "text",
+        "placeholder": "web:chatroom:default"
+       },
        {
         "key": "initialSessions",
         "label": "初始房间列表",

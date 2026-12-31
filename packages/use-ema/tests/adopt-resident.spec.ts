@@ -6,7 +6,7 @@ import { stringify } from "smol-toml";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { ActorStore } from "../../ema/src/actor-store.js";
 import { readArchiveCheckpoint } from "../../ema/src/archive-writer.js";
-import { routePin } from "../src/services/qq-delivery.mjs";
+import { routePin } from "../../ema-world-qqbot/src/pin.mjs";
 
 vi.mock("node:os", async original => ({ ...await original<typeof import("node:os")>(), homedir: vi.fn() }));
 vi.mock("../../ema/runtime/io.mjs", async original => {

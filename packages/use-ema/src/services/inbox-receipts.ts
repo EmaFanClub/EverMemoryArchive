@@ -3,7 +3,7 @@ import { useMedium } from "./text-world.js";
 import { randomBytes, randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { sharedAccess, escapeXml, type ContextPerception, type ContextSink, type EmaGlobalConfig, type EmaInput, type InboxAttention,
+import { actorDigest, sharedAccess, escapeXml, type EmaRouter, type ContextPerception, type ContextSink, type EmaGlobalConfig, type EmaInput, type InboxAttention,
   type ActorBinding, type InboxBasis, inboxModeFor as modeFor, recordInboxReceipt as recordReceipt,
 } from "@prism-shadow/EverMemoryArchive";
 import { boundActor, contactFor } from "./shared-turn.js";
@@ -15,13 +15,13 @@ type Resolve = (world:string, channel:string, preferred?:string)=>Target|null;
 // These are dispatch hints, not authorizations or inferences from message text.
 // A transport may declare the intended audience in its normalized envelope.
 // Only a pinned peer in the pinned channel can get the relationship boost.
-export function priorityBasis(input:EmaInput,target:Target):InboxBasis {
+export function priorityBasis(input:EmaInput,target:Target,actors?:Pick<Actors,"local">):InboxBasis {
   const m=input.metadata;
   if(m?.partyAudience==="member" || m?.audience==="other")return "ordinary";
   if(m?.partyAudience==="companion" || m?.audience==="reply")return "reply";
   if(input.sender.isOwner===true)return "owner";
   if(m?.audience==="direct" || m?.audience==="mention")return "direct";
-  const match=contactFor(input.world,input.partId,target.personaId,target.latestCfg);
+  const match=contactFor(input.world,input.partId,target.personaId,target.latestCfg,actors);
   if(match?.people.includes(input.sender.id))return "contact";
   return "ordinary";
 }
@@ -56,7 +56,7 @@ export function contextSink(world:string, resolve:Resolve, personasDir:string, t
       const target=resolve(world,channel);
       if(!target || target.latestCfg.personasDir!==personasDir)return;
       const actor=target.personaId;
-      const route=contactFor(world,channel,actor,target.latestCfg);
+      const route=contactFor(world,channel,actor,target.latestCfg,actors);
       if(!route?.people.includes(sender))return;
       const b=boundActor(join(personasDir,actor),"default_project",actors);
       if(!b||b.persona!==actor)return;
@@ -82,6 +82,34 @@ export function contextSink(world:string, resolve:Resolve, personasDir:string, t
       return {...handle,release};
     }catch{return;}
   };
+}
+
+// The inspector never supplies a destination. Recheck both the private grant
+// and the live owner after the adapter query; a missing witness is not "closed".
+export async function replyWindow(actor:string, proof:string, load:()=>EmaGlobalConfig,
+  actors:Actors, router:Pick<EmaRouter,"read">) {
+  function current() {
+    const cfg=load(), pin=cfg.activities?.personas[actor], port=actors.port(actor);
+    if (!pin || !port) return;
+    const contact=actors.local?.(pin.world)?.contact;
+    const route=contact?.route(pin.world,pin.channelId,actor,cfg);
+    if (!route || !contact?.passive) return;
+    const binding=boundActor(join(cfg.personasDir,actor),"default_project",actors);
+    if (!binding || binding.persona!==actor || binding.directory!==port.directory ||
+        binding.source!==port.source || binding.key!==port.key) return;
+    const g=sharedAccess(binding,route);
+    if (!g || actorDigest(JSON.stringify([binding.key,binding.source,g.route,g.since]))!==proof) return;
+    return {port,contact,route};
+  }
+  try {
+    const pair=current();
+    if (pair) {
+      const status=await pair.contact.passive!(router,pair.route.channel,actor,pair.route.device?.account);
+      const latest=current();
+      if (latest?.port===pair.port && latest.contact===pair.contact && (status==="open" || status==="closed")) return status;
+    }
+  } catch { /* Offline, incompatible, revoked or no longer paired. */ }
+  return "unknown";
 }
 
 // A reply belongs to a live actor instance. A replacement, even at the same
@@ -134,7 +162,7 @@ export function responseAccess(resolve:Resolve,personasDir:string,actors?:Actors
     if(!awake&&(!Array.isArray(sleep)||sleep.length!==2||!sleep.every(Number.isSafeInteger)||
         sleep[0]*1000>now||sleep[1]*1000<=now))throw Error("sleep transition");
     // An awake resident can use the ordinary transport. Sleep requires a live pairing.
-    const route=contactFor(world,channel,actor,target.latestCfg);
+    const route=contactFor(world,channel,actor,target.latestCfg,actors);
     if(awake&&(!route||!existsSync(join(b.privateDir,"shared-access.json"))))return;
     if(!route)throw Error("unbound route");
     const g=sharedAccess(b,route,now);
@@ -285,7 +313,7 @@ export function createInbox(resolve:Resolve,personasDir:string,actors?:Actors): 
       const target=resolve(input.world,input.partId,typeof preferred==="string"?preferred:undefined);
       if(!target || target.latestCfg.personasDir!==personasDir)return;
       const actor=target.personaId;
-      return { actor, basis:priorityBasis(input,target), mode:modeFor(folder(actor)) };
+      return { actor, basis:priorityBasis(input,target,actors), mode:modeFor(folder(actor)) };
     },
     record(event){
       actors?.port(event.actor)?.input(event.ref,event.stage);

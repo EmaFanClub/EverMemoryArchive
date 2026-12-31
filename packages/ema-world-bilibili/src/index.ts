@@ -16,6 +16,8 @@ import {
 } from "@prism-shadow/EverMemoryArchive/world-sdk";
 import { BilibiliWorld } from "./world.js";
 
+import { bilibiliTargets, settings } from "./config.js";
+
 export const PACKAGE_NAME = "@penguinharness/ema-world-bilibili";
 export const WORLD_ID = "bilibili";
 
@@ -58,7 +60,7 @@ export const WORLD_ID = "bilibili";
   },
 })
 export class EmaWorldBilibiliPlugin {
-  @Bind("ema-world-bilibili.world") world = () => ({ moduleUrl: import.meta.url });
+  @Bind("ema-world-bilibili.world") world = () => ({ moduleUrl: import.meta.url, settings });
 }
 
 export const createWorld = (deps: {
@@ -66,7 +68,7 @@ export const createWorld = (deps: {
   store: SqliteWorldStore;
   dbPath: string;
 }): EmaWorld => {
-  const bili = deps.config.world.bilibili;
+  const bili = bilibiliTargets(deps.config);
   const hasPollTargets =
     (bili.rooms?.length ?? 0) > 0 ||
     (bili.videoTargets?.length ?? 0) > 0 ||
@@ -77,7 +79,7 @@ export const createWorld = (deps: {
     dmTargets: bili.dmTargets,
     userDataDir: path.join(deps.config.world.dataDir, "bilibili-profile"),
     passive: !hasPollTargets,
-    dbPath: bili.dbPath || deps.dbPath,
+    dbPath: deps.dbPath,
   });
 };
 

@@ -5,12 +5,12 @@ import {
   ensureEmaGlobalConfig,
   loadEmaGlobalConfig,
   resolveEffectiveWorldConfigPath,
-  resolveQQBotAppSecret,
   resolveWorldHubConnection,
   requestWorldHubEndpoint,
   updateEmaWorldSection,
-  type EmaWorldQQBotConfig,
 } from "@prism-shadow/EverMemoryArchive/world-sdk";
+
+import { qqBotConfig, resolveQQBotAppSecret } from "./config.js";
 
 export function printQQBotCliUsage(): void {
   console.log(`EMA Official QQ Bot CLI (Headless / Remote-Server Friendly)
@@ -36,18 +36,9 @@ function loadConfigForQQBot(configPath?: string, bootstrap = false) {
     : loadEmaGlobalConfig(effectivePath);
 }
 
-function getQQBotConfigOrThrow(configPath?: string): {
-  configPath: string;
-  qqbot: EmaWorldQQBotConfig;
-} {
-  const cfg = loadConfigForQQBot(configPath, false);
-  const qqbot = cfg.world.qqbot ?? {
-    dbPath: path.join(cfg.world.dataDir, "qqbot-world.sqlite"),
-    appId: "",
-    transport: "websocket" as const,
-    sandbox: false,
-  };
-  return { configPath: cfg.configPath, qqbot };
+function getQQBotConfigOrThrow(configPath?: string) {
+  const cfg = loadConfigForQQBot(configPath);
+  return { configPath: cfg.configPath, qqbot: qqBotConfig(cfg) };
 }
 
 export async function runQQBotCli(

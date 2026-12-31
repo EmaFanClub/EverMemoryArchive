@@ -2,7 +2,7 @@
 import path from "node:path";
 import type { Socket } from "node:net";
 import {
-  createWorldHubInstance, loadEmaGlobalConfig, SqliteWorldStore, VrcWorld,
+  createWorldHubInstance, loadEmaGlobalConfig, worldDbPath, SqliteWorldStore, VrcWorld,
   DEFAULT_BUDGET_POLICY, DEFAULT_PENGUIN_PROJECT_ID, EMA_APP_ID, validateBudgetPolicyConfig,
   type ContextSource, type EmaBudgetLedger, type EmaBudgetPolicyConfig, type EmaInput,
   type EmaWorld, type SharedWorldHub,
@@ -14,7 +14,7 @@ import { worldRequests } from "./world-http.js";
 import { registerHubStickerAndSurfRoutes } from "./routes/hub-sticker-surf-routes.js";
 import { createSenseRuntime } from "./services/sense-runtime.js";
 import { closeAllBudgetLedgers, getOrCreateBudgetLedgerForPersona } from "./services/budget-ledger.js";
-import { listPersonas } from "./services/persona-store.js";
+import { resolveTargetPersonaId } from "./services/persona-store.js";
 
 type Adapter = EmaWorld & Partial<ContextSource> & {
   request?: Handlers<WorldCalls>["scene"];
@@ -82,16 +82,13 @@ async function boot({ dataRoot, configPath, entries, hostRoutes, residence: sele
   function* installed() {
     for (const [index, { worldId: id, installation, operations }] of entries.entries()) {
       const physical = index === residenceIndex;
-      const selfManaged = id === "bilibili" || id === "web";
-      const custom = world.customDbPaths && Object.hasOwn(world.customDbPaths, id) && world.customDbPaths[id];
-      const dbPath = custom || (selfManaged ? world[id].dbPath : path.join(world.dataDir, id + "-world.sqlite"));
-      const storeFile = selfManaged ? path.join(world.dataDir, id + "-plugin-store.sqlite") : dbPath;
+      const dbPath = worldDbPath(config, id);
       let store: SqliteWorldStore | undefined;
       const instance: Adapter = factories[index]({
         config, dbPath,
         ...(physical && { publishScene: (ref, frame) => host("physical", id, ref, frame) }),
         get store() {
-          return store ??= stores.adopt(SqliteWorldStore.open(storeFile, id), db => db.close());
+          return store ??= stores.adopt(SqliteWorldStore.open(dbPath, id), db => db.close());
         },
         getTtsSynthesizer: senses.refreshSensesFromConfig,
         dispatchToCompanion: input => host("dispatch", { ...input, worldId: id }),
@@ -123,8 +120,7 @@ async function boot({ dataRoot, configPath, entries, hostRoutes, residence: sele
     getLedger(forActor) {
       try {
         const latest = loadLatestConfig();
-        const actor = latest.world.bindings?.bilibili || latest.world.qqbot?.defaultPersona ||
-          listPersonas(latest.personasDir)[0]?.id;
+        const actor = resolveTargetPersonaId(latest.world.bindings?.bilibili, latest.personasDir);
         if (forActor !== undefined && actor !== forActor) return null;
         return actor ? getOrCreateBudgetLedgerForPersona(actor, latest.personasDir) : null;
       } catch { return null; }

@@ -1,7 +1,8 @@
+import { replyWindow } from "../services/inbox-receipts.js";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import {
-  formatSelfScheduleLocalTime,
+  formatSelfScheduleLocalTime, loadEmaGlobalConfig,
   readSelfSchedules,
   validateBudgetPolicyConfig,
   type EmaGlobalConfig,
@@ -12,7 +13,7 @@ import { assertSafeId } from "../shared.js";
 import { getOrCreateBudgetLedgerForPersona } from "../services/budget-ledger.js";
 import { readCompanionDreamStatusSnapshot } from "../services/companion-lifecycle.js";
 import { chatStore } from "../services/chat-session.js";
-import { listPersonaIds, personaExists } from "../services/persona-store.js";
+import { listPersonaIds, personaExists, resolveTargetPersonaId } from "../services/persona-store.js";
 import type { CompanionRuntime } from "../services/companion-runtime.js";
 import type { SenseRuntime } from "../services/sense-runtime.js";
 
@@ -39,8 +40,7 @@ function commandBody(ctx: EmaRouteContext) {
 
 function commandPersona(raw: unknown, cfg: EmaGlobalConfig, archive = false) {
   const ids = listPersonaIds(cfg.personasDir);
-  const id = (typeof raw === "string" && raw.trim()) || cfg.world.qqbot?.defaultPersona ||
-    (archive ? ids[0] : undefined);
+  const id = (typeof raw === "string" && raw.trim()) || (archive && ids.length === 1 ? ids[0] : undefined);
   if (!id) return jsonRes({ error: "personaId is required." }, 400);
   let personaId: string;
   try {
@@ -54,7 +54,7 @@ function commandPersona(raw: unknown, cfg: EmaGlobalConfig, archive = false) {
 
 export interface HubCognitiveRoutesDeps {
   companion: CompanionRuntime;
-  actors: Pick<import("../services/actor-host.js").Actors, "status">;
+  actors: import("../services/actor-host.js").Actors;
   senses: SenseRuntime;
 }
 
@@ -136,13 +136,18 @@ export function registerHubCognitiveRoutes(
   );
 
   // Inspect only: neither route starts a worker or opens a delivery store.
-  host.router.serve("/world/activity/status", ctx => {
+  host.router.serve("/world/activity/status", async ctx => {
     if (ctx.method !== "GET") return jsonRes({ error: "GET required." }, 405, true);
     const cfg = loadLatestConfig();
     const filter = ctx.query.get("persona")?.trim();
     if (filter) {
       const personaId = commandPersona(filter, cfg);
       if (personaId instanceof Response) return personaId;
+      const pair = ctx.headers?.get("x-ema-pair");
+      if (pair !== null && pair !== undefined) {
+        const passive = await replyWindow(personaId, pair, () => loadEmaGlobalConfig(cfg.configPath), deps.actors, host.router);
+        return jsonRes({passive}, 200, true);
+      }
       return jsonRes({ ok: true, personaId, status: deps.actors.status(personaId) }, 200, true);
     }
     const ids = listPersonaIds(cfg.personasDir).filter(id => personaExists(id, cfg.personasDir));
@@ -296,11 +301,7 @@ export function registerHubCognitiveRoutes(
     "/world/budget/status",
     (ctx) => {
       const latest = loadLatestConfig();
-      const rawPid =
-        ctx.query?.get("personaId")?.trim() ||
-        latest.world.qqbot?.defaultPersona ||
-        listPersonaIds(latest.personasDir)[0] ||
-        "";
+      const rawPid = resolveTargetPersonaId(ctx.query?.get("personaId") ?? undefined, latest.personasDir);
       let safePid = "";
       try {
         safePid = rawPid ? assertSafeId(rawPid, "personaId") : "";

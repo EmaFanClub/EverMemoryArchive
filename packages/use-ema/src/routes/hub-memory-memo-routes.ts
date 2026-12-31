@@ -42,7 +42,7 @@ function resolveScopedMemoPersona(
 ): string | Response {
   const ids = listPersonaIds(cfg.personasDir);
   const candidate = (typeof raw === "string" && raw.trim()) ||
-    cfg.world.qqbot?.defaultPersona?.trim() || (ids.length === 1 ? ids[0] : "");
+    (ids.length === 1 ? ids[0] : "");
   if (!candidate) return jsonRes({ error: field + " is required." }, 400, true);
   try {
     const id = assertSafeId(candidate, field);

@@ -6,7 +6,7 @@ import { withRoom } from "./presence-fixture.mjs";
 import { pageFor, visitorView } from "./presence-page.mjs";
 import { pairedActor } from "../../ema-world-room/runtime/tests/paired-fixture.mjs";
 import { digest,save } from "../../ema/runtime/io.mjs";
-import { outsideText, privateChannel, postOnce, routeFor } from "../../use-ema/src/services/qq-delivery.mjs";
+import { outsideText, privateChannel, postOnce, routeFor } from "../../ema-world-qqbot/src/delivery.mjs";
 const { Journal, page }=await import("../resident/journal.mjs");
 const noon=Date.parse("2026-06-18T12:00:00+08:00")/1000;
 test("ordinary conversation survives the final post boundary; routes, numbers and secrets do not", async()=>{

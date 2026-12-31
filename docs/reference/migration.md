@@ -8,7 +8,7 @@
 
 | 入口 | 插件包与职责 | v0.2.0 工作台 | v0.2.1 源码对应的工作台 |
 | --- | --- | --- | --- |
-| EMA 伴侣工坊（Studio） | [`@penguinharness/use-ema`](../../packages/use-ema/src/index.ts#L263) 提供 `ema`，用于创建、管理和私聊 | `2026.12.28.7` | [Studio 2026.12.30.4](../../packages/use-ema/workbenches/ema/package.json#L6) |
+| EMA 伴侣工坊（Studio） | [`@penguinharness/use-ema`](../../packages/use-ema/src/index.ts#L272) 提供 `ema`，用于创建、管理和私聊 | `2026.12.28.7` | [Studio 2026.12.30.4](../../packages/use-ema/workbenches/ema/package.json#L6) |
 | EMA 房间（Room） | [`@penguinharness/ema-world-room`](../../packages/ema-world-room/src/index.ts#L52) 提供 `room`，用于逛场景和访问伙伴住所 | `2026.12.20.22` | [Room 2026.12.30.3](../../packages/ema-world-room/workbenches/room/package.json#L6) |
 
 **从 v0.2.1 升级。** 该版内建 HD0，没有独立的住处插件。现在只更新 `use-ema`，伙伴仍能常驻。要接续原房间，在伙伴原机启用对应的 [HD0](../../packages/ema-world-room-hd0/README.md)，在来访端更新 [Room](migration.md#升级配对房间)。沿用已登记的安装路径和素材，重载后核对[实际挂载清单](boot.md#挂载与运行状态)。多个合格住处同时启用时，宿主不自动选房。
@@ -22,11 +22,11 @@
 1. **插件库**保存供宿主加载的程序包。标准安装位置是 Penguin 数据根下的 `plugins/node_modules/@penguinharness/`，各包有自己的目录。
 2. **Agent** 持有实际启用的工作台。在插件详情点[「安装到 Agent」](../../e2e/use-ema.e2e.test.ts#L130)或「更新」。默认项目、默认 Agent 的工作台在 `projects/default_project/agents/default_agent/agent_state/workbenches/` 下的 `ema/` 和 `room/`。
 
-只更新插件库，Agent 可能仍用旧界面。按提示重启后，核对各工作台的 `penguin.version`。Studio 还带有[两项技能](../../packages/use-ema/ifaces.json#L400) `ema-world` 和 `ema-teacher`，给 Ema 发消息时会[核对技能和管理命令](../../packages/use-ema/studio/teacher-session.ts#L75)。
+只更新插件库，Agent 可能仍用旧界面。按提示重启后，核对各工作台的 `penguin.version`。Studio 还带有[两项技能](../../packages/use-ema/ifaces.json#L408) `ema-world` 和 `ema-teacher`，给 Ema 发消息时会[核对技能和管理命令](../../packages/use-ema/studio/teacher-session.ts#L75)。
 
 **角色、对话和世界进度留在伙伴所在机器的 [EMA 数据目录](storage.md#根目录与归属)。** 本机打开[配对住所](boot.md#打开与关闭房间)时沿用设备的房间与外观配置。配有 Snow 时，Snow 是来访的「我」。
 
-**[跨机私聊](boot.md#工坊里的对话)不必迁移角色。** 原机已有名单和私聊服务时，在默认项目里为 `use-ema` 明确指定原机，或更新本机 Room 以读取已有配对。更新本机 Studio 并在 Penguin 中连接原机。Penguin 需提供[项目机器目录](../../packages/use-ema/studio/remote-personas.ts#L64)、授权代理、应用导航和本版插件装配所需的 [`listToolCalls`](../../packages/use-ema/src/index.ts#L67) 等接口。[去伙伴家](boot.md#打开与关闭房间)还需要双方匹配的来访程序。
+**[跨机私聊](boot.md#工坊里的对话)不必迁移角色。** 原机已有名单和私聊服务时，在默认项目里为 `use-ema` 明确指定原机，或更新本机 Room 以读取已有配对。更新本机 Studio 并在 Penguin 中连接原机。Penguin 需提供[项目机器目录](../../packages/use-ema/studio/remote-personas.ts#L64)、授权代理、应用导航和本版插件装配所需的 [`listToolCalls`](../../packages/use-ema/src/index.ts#L69) 等接口。[去伙伴家](boot.md#打开与关闭房间)还需要双方匹配的来访程序。
 
 **离线验收用同一份临时存档加载两次插件。** [首次创建](../../e2e/use-ema.install.mjs#L110)时暂停自主活动。重新加载后重交创建请求，普通用户被拒，管理员[取回原结果](../../e2e/use-ema.install.mjs#L152)，伙伴仍暂停，对话和预算保留。[检查构建目录](../../packages/use-ema/README.md)不需要重新打包。检查时模拟宿主登记和模型，不能替代在桌面上打开更新后的工作台。
 
@@ -39,7 +39,7 @@
 - **已有配对的来访设备。** 对已固定入口的 `penguin-v1` 配对，按[配对说明](../../packages/ema-world-room/README.md)用 `build-host.mjs` 在原来访目录下构建完整的新程序。新入口是 `room-code/<构建标识>/packages/ema-world-room/runtime/start.mjs`，[只有既有配对可用旧目录](../../packages/ema-world-room/src/launcher.ts#L29)。用 `pair.mjs --update-launcher` [核对原配对并替换入口路径和摘要](../../packages/ema-world-room/tools/pair.mjs#L98)，不要手改路径。沿用原项目、伙伴、主机、授权、房间和外观，包括已配置的来访者 Snow。
 - **远端原机。** 更新 `use-ema`，把 [owner.mjs](../../packages/ema-world-room-hd0/resident/owner.mjs) [连同依赖构建](../../packages/use-ema/tests/resident-room.spec.ts#L95)到原 `current/life/` 目录。实况和互动[统一使用新版入口](../../packages/ema-world-room/runtime/server/resident.mjs#L13)，不再调用旧 `feed.mjs`。要查看[轨迹、回顾或收件箱](../../packages/ema-world-room/runtime/server/trajectory.mjs#L238)，还需分别构建同版的 [trajectory.mjs](../../packages/ema-world-room-hd0/resident/trajectory.mjs) 和 [inbox.mjs](../../packages/ema/runtime/actor/inbox.mjs)，否则可能读到旧记录。[已登记的伙伴](migration.md#从独立运行时迁移)保留原实例和存档，不重新登记。
 
-**本机角色。** 保留 `--host @actor`。实况和互动走[宿主 IPC](../../packages/use-ema/src/world-client.ts#L154)，不走远端协议。
+**本机角色。** 保留 `--host @actor`。实况和互动走[宿主 IPC](../../packages/use-ema/src/world-client.ts#L157)，不走远端协议。
 
 **工作台和来访程序分别更新。** 旧来访程序（如 `9bba0582`）启用 `notice-visit` 后，连续看实况约六秒就可能通知伙伴你来了。只想旁观时，先核对配对指向的来访程序，再按本版的[来访规则](perception.md#只看与来访)打开。
 
@@ -125,5 +125,5 @@ WorldHub 不再自建输入队列。托管角色使用宿主的 [`CompanionRunti
 
 只有最后一个调用者已经切换、未完成请求已有归属、需要恢复的旧档都能由新路径读取，才可删除旧入口。
 
-- **旧排期。** `ema schedule ls` [查看旧记录](../../packages/ema/src/cli/schedule-commands.ts#L6)，`ema schedule cancel <id>` 取消指定记录。[/world/schedule](../../packages/use-ema/src/routes/hub-cognitive-routes.ts#L269) 不再接受新排期。旧排期即使到点，也不会触发[自主观察](attention.md#调度与恢复)。
+- **旧排期。** `ema schedule ls` [查看旧记录](../../packages/ema/src/cli/schedule-commands.ts#L6)，`ema schedule cancel <id>` 取消指定记录。[/world/schedule](../../packages/use-ema/src/routes/hub-cognitive-routes.ts#L274) 不再接受新排期。旧排期即使到点，也不会触发[自主观察](attention.md#调度与恢复)。
 - [场景整理](memory.md#后台整理与回忆索引)时，[`EmaMicroDreamEngine.runMicroDreamD0`](../../packages/ema/src/dreaming/micro-dream.ts) 仅在显式回放或未接入角色日志时读取模型轨迹。在线角色日志为空时，不能改读轨迹代替已提交的对话。

@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import { qqBotConfig, resolveQQBotAppSecret } from "../src/config.js";
 import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
@@ -7,7 +8,7 @@ import { describe, it, expect, afterEach, vi } from "vitest";
 import {
   SimpleEmaInputBatcher,
   SimpleEmaRouter,
-  ensureEmaGlobalConfig,
+  ensureEmaGlobalConfig, loadEmaGlobalConfig, updateEmaActivitiesPersonaSection, type EmaGlobalConfig,
   SqliteWorldStore,
   type EmaCtx,
   type EmaInput,
@@ -995,7 +996,7 @@ describe("@penguinharness/ema-world-qqbot", () => {
       fs.writeFileSync(path.join(root.path, "server.lock"), JSON.stringify({port:12345}));
       await runQQBotCli("send", [...args, "--group", "fixture", "-m", "test"]);
       expect(requests).toEqual(["/world/routes", "/world/qqbot/actions/message.post"]);
-      expect(fs.existsSync(cfg.world.qqbot!.dbPath)).toBe(false);
+      expect(fs.existsSync(qqBotConfig(cfg).dbPath)).toBe(false);
     } finally {
       vi.unstubAllGlobals();
       output.mockRestore();
@@ -1072,5 +1073,75 @@ describe("@penguinharness/ema-world-qqbot", () => {
       spy.mockRestore();
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
+  });
+});
+
+describe("QQ settings", () => {
+  const settings = (qqbot: Record<string, unknown>) => qqBotConfig({
+    configPath: "fixture", appDataDir: ".", personasDir: ".", world: {dataDir: ".", sections: {qqbot}},
+  });
+
+  it("distinguishes an absent, zero and invalid QQ limit", () => {
+    const parse = (x: unknown) =>
+      settings({ proactive_daily_limit: x })?.proactiveDailyLimit;
+    expect(parse(undefined)).toBeUndefined();
+    expect(parse(0)).toBe(0);
+    expect(parse(5)).toBe(5);
+    for (const x of [-1, "4", 1.2, NaN]) expect(() => parse(x)).toThrow(/proactive_daily_limit/);
+  });
+
+  it("uses the explicit observed bot identity, not a name, app ID or inferred account", () => {
+    const parse = (x: unknown) =>
+      settings({ observer_bot_user_id: x })?.observerBotUserId;
+    expect(parse(undefined)).toBeUndefined();
+    expect(parse(" 12345 ")).toBe("12345");
+    for (const x of ["", "display name", 123]) expect(() => parse(x)).toThrow(/observer_bot_user_id/);
+  });
+
+  it("requires one-to-one human links distinct from the observer bot identity", () => {
+    const parse = (links: unknown) =>
+      settings({ observer_bot_user_id: "901", observer_user_map: links });
+    expect(parse({ a: "123", b: "456" })?.observerUserMap).toEqual({ a: "123", b: "456" });
+    for (const x of [{ a: 123 }, { a: "901" }, { a: "123", b: "123" }, { a: "nickname" }, []]) {
+      expect(() => parse(x)).toThrow(/observer_user_map/);
+    }
+  });
+
+  it("resolveQQBotAppSecret blocks symlinks and oversized secret files", () => {
+    using temp = fs.mkdtempDisposableSync(path.join(os.tmpdir(), "ema-qq-secret-"));
+    const tmpDir = temp.path;
+    const secretFile = path.join(tmpDir, "qq.secret");
+    fs.writeFileSync(secretFile, "valid-secret-value\n", "utf8");
+    expect(resolveQQBotAppSecret({ appSecretFile: secretFile })).toBe("valid-secret-value");
+
+    const symSecret = path.join(tmpDir, "qq-link.secret");
+    fs.symlinkSync(secretFile, symSecret);
+    expect(() => resolveQQBotAppSecret({ appSecretFile: symSecret })).toThrow(/symlink/i);
+
+    const bigSecret = path.join(tmpDir, "qq-big.secret");
+    fs.writeFileSync(bigSecret, "x".repeat(5000), "utf8");
+    expect(() => resolveQQBotAppSecret({ appSecretFile: bigSecret })).toThrow(/exceeds maximum/i);
+  });
+
+  it("rejects malformed qqbot channel_id prefixes when this World reads its settings", () => {
+    using temp = fs.mkdtempDisposableSync(path.join(os.tmpdir(), "ema-qq-channel-"));
+    const cfg = ensureEmaGlobalConfig({dataRoot: temp.path});
+    // Malformed qqbot channel_id missing 'qqbot:' prefix must panic fail-fast
+    updateEmaActivitiesPersonaSection(cfg.configPath, "sakana-kawaii", () => ({
+      world: "qqbot",
+      channel_id: "group:MISSING_PREFIX",
+    }));
+    expect(() => qqBotConfig(loadEmaGlobalConfig(cfg.configPath))).toThrow(/must start with 'qqbot:c2c:' or 'qqbot:group:'/);
+
+    // Valid qqbot:group: prefix loads cleanly
+    updateEmaActivitiesPersonaSection(cfg.configPath, "sakana-kawaii", () => ({
+      world: "qqbot",
+      channel_id: "qqbot:group:GROUP_OPENID_EXAMPLE_0001",
+    }));
+    const validReloaded = loadEmaGlobalConfig(cfg.configPath);
+    expect(() => qqBotConfig(validReloaded)).not.toThrow();
+    expect(validReloaded.activities?.personas["sakana-kawaii"]?.channelId).toBe(
+      "qqbot:group:GROUP_OPENID_EXAMPLE_0001",
+    );
   });
 });

@@ -1,6 +1,6 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
-import {canContact,postOnce,routeFor} from "../../../use-ema/src/services/qq-delivery.mjs";
+import {canContact,postOnce,routeFor} from "../../../ema-world-qqbot/src/delivery.mjs";
 
 function outbox(stamp,text){
  const posted=[];

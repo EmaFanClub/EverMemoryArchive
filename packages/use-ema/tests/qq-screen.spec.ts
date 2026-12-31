@@ -1,6 +1,8 @@
+import { contact } from "../../ema-world-qqbot/src/contact.js";
+const local=(world:string)=>world==="qqbot"?{contact}:undefined;
 import { expect, it, onTestFinished, vi } from "vitest";
 import { tmpdir } from "node:os";
-import { routePin } from "../src/services/qq-delivery.mjs";
+import { routePin } from "../../ema-world-qqbot/src/pin.mjs";
 import { join } from "node:path";
 import { mkdirSync, mkdtempSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { actorBinding, actorDigest, sharedRoute, type EmaGlobalConfig, type EmaInput, type ResponseAction } from "@prism-shadow/EverMemoryArchive";
@@ -15,10 +17,10 @@ function config(personasDir:string) {
   return {
     personasDir,
     activities: { personas: { [id]: { world: "qqbot", channelId: channel, allowRouteDrift: false } } },
-    world: { bindings: { qqbot: id }, qqbot: {
-      appId: "example", defaultPersona: id, observerBotUserId: "system",
-      observerGroups: ["group"], observerGroupMap: { groupLink: "group" }, observerUserMap: { official: "visitor" },
-    } },
+    world: { dataDir: ".", bindings: { qqbot: id }, sections: { qqbot: {
+      app_id: "example", default_persona: id, observer_bot_user_id: "202",
+      observer_groups: ["group"], observer_group_map: { groupLink: "group" }, observer_user_map: { official: "101" },
+    } } },
   } as unknown as EmaGlobalConfig;
 }
 
@@ -38,7 +40,7 @@ async function managed(sleep=false){
   mkdirSync(home,{mode:0o700});
   mkdirSync(space,{recursive:true,mode:0o700});
   const shared=join(space,"shared-access.json");
-  const route=sharedRoute(contactFor("qqbot",channel,id,cfg)!);
+  const route=sharedRoute(contactFor("qqbot",channel,id,cfg,{local})!);
   const pair=(at=since)=>writeFileSync(shared,JSON.stringify({...grant,route,since:at}),{mode:0o600});
   writeFileSync(join(space,"grant.json"),JSON.stringify(grant),{mode:0o600});
   pair();
@@ -50,7 +52,7 @@ async function managed(sleep=false){
   close=actor.close;
   let current:ActorPort|undefined=actor;
   const replace=(port?:ActorPort)=>{current=port;};
-  const actors={status:()=>({state:"online" as const}), space:()=>root,
+  const actors={local,status:()=>({state:"online" as const}), space:()=>root,
     port:(name:string)=>name===id?current:undefined};
   const access=responseAccess(()=>({personaId:id,latestCfg:cfg}),dir,actors);
   const peer:EmaInput={id:"fake-input",world:"qqbot",partId:channel,

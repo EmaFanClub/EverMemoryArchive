@@ -1,16 +1,14 @@
 /**
- * @prism-shadow/ema - Fail-Fast TOML Section Parsers (budget, qqbot, senses, activities)
+ * @prism-shadow/ema - Fail-Fast TOML Section Parsers (budget, senses, activities)
  */
 
 import path from "node:path";
 import type { EmaPersonaInterestConfig, QuietPolicyConfig } from "./activities/types.js";
-import { parsePlaceOptions } from "./activities/places.js";
-import { validatePublicHttpsFeedUrl } from "./activities/net-guard.js";
+import { parsePlaceOptions, parseReadingInterests } from "./activities/places.js";
 import {
   validateBudgetPolicyConfig,
   type EmaBudgetPolicyConfig,
 } from "./budget/index.js";
-import { MAX_OBSERVER_CONTEXT_MESSAGES } from "./input-batcher.js";
 import {
   DEFAULT_MINIMAX_TTS_MAX_CHARS,
   DEFAULT_MINIMAX_TTS_MODEL,
@@ -24,7 +22,6 @@ import {
 import type {
   EmaActivitiesConfig,
   EmaPersonaActivityConfig,
-  EmaWorldQQBotConfig,
 } from "./config-types.js";
 
 export function resolveConfigRelativePath(rawPath: string, configPath: string): string {
@@ -40,15 +37,6 @@ export function requireNonEmptyString(val: unknown, fieldName: string, sourcePat
     );
   }
   return val.trim();
-}
-
-export function requireStringArray(val: unknown, fieldName: string, sourcePath: string): string[] {
-  if (!Array.isArray(val) || val.some((item) => typeof item !== "string")) {
-    throw new Error(
-      `[EMA Config Panic] Missing or invalid string array field '${fieldName}' in ${sourcePath}`,
-    );
-  }
-  return val.map((item) => item.trim());
 }
 
 export function parseStringRecord(val: unknown): Record<string, string> | undefined {
@@ -91,96 +79,6 @@ export function parseBudgetConfig(raw: unknown): EmaBudgetPolicyConfig | undefin
   if (typeof r.vision_provider === "string") out.visionProvider = r.vision_provider;
   if (typeof r.vision_model === "string") out.visionModel = r.vision_model;
   return validateBudgetPolicyConfig(out);
-}
-
-export function parseQQBotConfig(
-  raw: unknown,
-  worldsDir: string,
-  sourcePath: string,
-): EmaWorldQQBotConfig | undefined {
-  if (!raw || typeof raw !== "object") {
-    return undefined;
-  }
-  const obj = raw as Record<string, unknown>;
-  const observerBotUserId = obj.observer_bot_user_id;
-  if (observerBotUserId !== undefined &&
-      (typeof observerBotUserId !== "string" || !/^\d{1,64}$/.test(observerBotUserId.trim()))) {
-    throw new Error(`[EMA Config Panic] Invalid world.qqbot.observer_bot_user_id in ${sourcePath}`);
-  }
-  const userMap = obj.observer_user_map;
-  let observerUserMap: Record<string, string> | undefined;
-  if (userMap !== undefined) {
-    const entries = userMap && typeof userMap === "object" && !Array.isArray(userMap)
-      ? Object.entries(userMap) : [];
-    if (!entries.length || entries.some(([id, uid]) => !/^[A-Za-z0-9_-]{1,128}$/.test(id) ||
-        typeof uid !== "string" || !/^\d{1,64}$/.test(uid) || uid === String(observerBotUserId ?? "").trim()) ||
-        new Set(entries.map(([, uid]) => uid)).size !== entries.length) {
-      throw new Error('[EMA Config Panic] Invalid world.qqbot.observer_user_map in ' + sourcePath);
-    }
-    observerUserMap = Object.fromEntries(entries);
-  }
-  const limit = obj.proactive_daily_limit;
-  if (limit !== undefined && (typeof limit !== "number" || !Number.isSafeInteger(limit) || limit < 0)) {
-    throw new Error(`[EMA Config Panic] Invalid world.qqbot.proactive_daily_limit in ${sourcePath}`);
-  }
-  const rawTransport = typeof obj.transport === "string" ? obj.transport.trim() : "websocket";
-  if (rawTransport !== "websocket" && rawTransport !== "webhook" && rawTransport !== "passive") {
-    throw new Error(
-      `[EMA Config Panic] Invalid world.qqbot.transport '${rawTransport}' in ${sourcePath} (expected websocket | webhook | passive)`,
-    );
-  }
-  const dbPath =
-    typeof obj.db_path === "string" && obj.db_path.trim()
-      ? resolveConfigRelativePath(obj.db_path, sourcePath)
-      : path.join(worldsDir, "qqbot-world.sqlite");
-  return {
-    dbPath,
-    appId: typeof obj.app_id === "string" ? obj.app_id.trim() : "",
-    appSecret:
-      typeof obj.app_secret === "string" && obj.app_secret.trim()
-        ? obj.app_secret.trim()
-        : undefined,
-    appSecretFile:
-      typeof obj.app_secret_file === "string" && obj.app_secret_file.trim()
-        ? resolveConfigRelativePath(obj.app_secret_file, sourcePath)
-        : undefined,
-    transport: rawTransport,
-    sandbox: Boolean(obj.sandbox),
-    defaultPersona:
-      typeof obj.default_persona === "string" && obj.default_persona.trim()
-        ? obj.default_persona.trim()
-        : undefined,
-    personaByOpenId: parseStringRecord(obj.persona_by_openid),
-    aliases: parseStringRecord(obj.aliases),
-    ...(limit !== undefined ? { proactiveDailyLimit: limit } : {}),
-    observerToken:
-      typeof obj.observer_token === "string" && obj.observer_token.trim()
-        ? obj.observer_token.trim()
-        : undefined,
-    observerWsUrl:
-      typeof obj.observer_ws_url === "string" && obj.observer_ws_url.trim()
-        ? obj.observer_ws_url.trim()
-        : undefined,
-    observerGroups: Array.isArray(obj.observer_groups)
-      ? obj.observer_groups.map((g) => String(g ?? "").trim()).filter(Boolean)
-      : undefined,
-    observerGroupMap: parseStringRecord(obj.observer_group_map),
-    ...(observerUserMap ? { observerUserMap } : {}),
-    ...(observerBotUserId ? { observerBotUserId: observerBotUserId.trim() } : {}),
-    observerContextMessages:
-      obj.observer_context_messages === undefined
-        ? undefined
-        : typeof obj.observer_context_messages === "number" &&
-            Number.isInteger(obj.observer_context_messages) &&
-            obj.observer_context_messages >= 0 &&
-            obj.observer_context_messages <= MAX_OBSERVER_CONTEXT_MESSAGES
-          ? obj.observer_context_messages
-          : (() => {
-              throw new Error(
-                `[EMA Config Panic] Invalid world.qqbot.observer_context_messages in ${sourcePath} (expected integer 0..${MAX_OBSERVER_CONTEXT_MESSAGES})`,
-              );
-            })(),
-  };
 }
 
 export function parseSensesConfig(raw: unknown, sourcePath: string): EmaSensesConfig | undefined {
@@ -453,15 +351,6 @@ export function parseActivitiesConfig(
       `activities.personas.${personaId}.channel_id`,
       sourcePath,
     );
-    if (
-      world === "qqbot" &&
-      !channelId.startsWith("qqbot:c2c:") &&
-      !channelId.startsWith("qqbot:group:")
-    ) {
-      throw new Error(
-        `[EMA Config Panic] activities.personas.${personaId}.channel_id for world='qqbot' must start with 'qqbot:c2c:' or 'qqbot:group:' (got '${channelId}') in ${sourcePath}`,
-      );
-    }
     if (entry.scope !== undefined && typeof entry.scope !== "string") {
       throw new Error(
         `[EMA Config Panic] activities.personas.${personaId}.scope must be a string in ${sourcePath}`,
@@ -648,68 +537,7 @@ export function parseActivitiesConfig(
           `[EMA Config Panic] Invalid activities.personas.${personaId}.interests in ${sourcePath}`,
         );
       }
-      const rawInt = entry.interests as Record<string, unknown>;
-      const topics =
-        rawInt.topics !== undefined
-          ? requireStringArray(
-              rawInt.topics,
-              `activities.personas.${personaId}.interests.topics`,
-              sourcePath,
-            ).filter(Boolean)
-          : [];
-      const bilibiliKeywords =
-        rawInt.bilibili_keywords !== undefined
-          ? requireStringArray(
-              rawInt.bilibili_keywords,
-              `activities.personas.${personaId}.interests.bilibili_keywords`,
-              sourcePath,
-            ).filter(Boolean)
-          : undefined;
-      if (
-        rawInt.bilibili_enabled !== undefined &&
-        typeof rawInt.bilibili_enabled !== "boolean"
-      ) {
-        throw new Error(
-          `[EMA Config Panic] activities.personas.${personaId}.interests.bilibili_enabled must be boolean in ${sourcePath}`,
-        );
-      }
-      if (rawInt.hn_enabled !== undefined && typeof rawInt.hn_enabled !== "boolean") {
-        throw new Error(
-          `[EMA Config Panic] activities.personas.${personaId}.interests.hn_enabled must be boolean in ${sourcePath}`,
-        );
-      }
-      if (
-        rawInt.max_items_per_browse !== undefined &&
-        (typeof rawInt.max_items_per_browse !== "number" ||
-          !Number.isInteger(rawInt.max_items_per_browse) ||
-          rawInt.max_items_per_browse < 1 ||
-          rawInt.max_items_per_browse > 10)
-      ) {
-        throw new Error(
-          `[EMA Config Panic] Invalid max_items_per_browse in ${sourcePath} (expected integer 1..10)`,
-        );
-      }
-      let rssFeeds: string[] | undefined;
-      if (rawInt.rss_feeds !== undefined) {
-        const rawFeeds = requireStringArray(
-          rawInt.rss_feeds,
-          `activities.personas.${personaId}.interests.rss_feeds`,
-          sourcePath,
-        ).filter(Boolean);
-        rssFeeds = rawFeeds.map((u) => validatePublicHttpsFeedUrl(u));
-      }
-      interests = {
-        topics,
-        ...(rawInt.bilibili_enabled !== undefined
-          ? { bilibiliEnabled: rawInt.bilibili_enabled }
-          : {}),
-        ...(bilibiliKeywords ? { bilibiliKeywords } : {}),
-        ...(rawInt.hn_enabled !== undefined ? { hnEnabled: rawInt.hn_enabled } : {}),
-        ...(rssFeeds ? { rssFeeds } : {}),
-        ...(typeof rawInt.max_items_per_browse === "number"
-          ? { maxItemsPerBrowse: rawInt.max_items_per_browse }
-          : {}),
-      };
+      interests = parseReadingInterests(entry.interests as Record<string, unknown>, personaId, sourcePath);
     }
 
     personas[personaId] = {

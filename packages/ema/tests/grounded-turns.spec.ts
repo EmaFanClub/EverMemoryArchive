@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { parseSessionTraceTurns } from "../src/cognition/trace-parser.js";
 import { acknowledgedMessageIds } from "../src/cognition/world-posts.js";
-import { parseQQBotConfig } from "../src/config-parsers.js";
 
 const channel = "qqbot:group:room";
 const user = (text: string) => ({ type: "text", role: "user", text });
@@ -25,14 +24,6 @@ const trace = (...events: unknown[]) => parseSessionTraceTurns(
 );
 
 describe("One external conversation, not a transcript of model inputs", () => {
-  it("uses the explicit observed bot identity, not a name, app ID or inferred account", () => {
-    const parse = (x: unknown) =>
-      parseQQBotConfig({ observer_bot_user_id: x }, ".", "fixture")?.observerBotUserId;
-    expect(parse(undefined)).toBeUndefined();
-    expect(parse(" 12345 ")).toBe("12345");
-    for (const x of ["", "display name", 123]) expect(() => parse(x)).toThrow(/observer_bot_user_id/);
-  });
-
   it("does not archive an authored disposition as someone speaking, even for plain fallback inputs", () => {
     for (const prefix of ['revision="1"', 'source="author" kind="disposition" revision="2"']) {
       const header = `<OriginTaste ${prefix}>\nlikes books\n</OriginTaste>\n`;
@@ -101,15 +92,6 @@ describe("One external conversation, not a transcript of model inputs", () => {
     }]);
     expect(trace(msg, post, ok, end)).toMatchObject([{ sender: "guest", actionText: "first" }]);
   });
-});
-
-it("requires one-to-one human links distinct from the observer bot identity", () => {
-  const parse = (links: unknown) =>
-    parseQQBotConfig({ observer_bot_user_id: "901", observer_user_map: links }, ".", "test");
-  expect(parse({ a: "123", b: "456" })?.observerUserMap).toEqual({ a: "123", b: "456" });
-  for (const x of [{ a: 123 }, { a: "901" }, { a: "123", b: "123" }, { a: "nickname" }, []]) {
-    expect(() => parse(x)).toThrow(/observer_user_map/);
-  }
 });
 
 describe("Confirmed speech is route-bound, not the last model message", () => {

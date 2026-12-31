@@ -11,36 +11,6 @@ import {
   type EmaBudgetPolicyConfig,
 } from "./budget/index.js";
 import { parseBudgetConfig } from "./config-parsers.js";
-import type { EmaWorldQQBotConfig } from "./config-types.js";
-import { readRegularFileBounded } from "./safe-file-read.js";
-
-const MAX_APP_SECRET_FILE_BYTES = 4096;
-
-export function resolveQQBotAppSecret(
-  cfg: Pick<EmaWorldQQBotConfig, "appSecret" | "appSecretFile">,
-): string {
-  if (cfg.appSecretFile) {
-    const resolved = path.resolve(cfg.appSecretFile);
-    if (!fs.existsSync(resolved)) {
-      throw new Error(`[EMA Config Panic] qqbot.app_secret_file not found: ${resolved}`);
-    }
-    return readRegularFileBounded(resolved, MAX_APP_SECRET_FILE_BYTES, "qqbot.app_secret_file")
-      .toString("utf8")
-      .trim();
-  }
-  return (cfg.appSecret || "").trim();
-}
-
-function tomlContainsSecrets(rawToml: Record<string, any>): boolean {
-  const hasSecretStr = (v: unknown) => typeof v === "string" && v.trim().length > 0;
-  return Boolean(
-    hasSecretStr(rawToml?.world?.qqbot?.app_secret) ||
-      hasSecretStr(rawToml?.world?.qqbot?.observer_token) ||
-      hasSecretStr(rawToml?.senses?.tts?.api_key) ||
-      hasSecretStr(rawToml?.senses?.stt?.api_key),
-  );
-}
-
 /**
  * Cross-process atomic lockfile around read-modify-write config updates so concurrent
  * writers cannot clobber each other or resurrect a freshly removed secret.
@@ -97,7 +67,7 @@ function withConfigFileLock<T>(resolvedPath: string, fn: () => T): T {
 function writeTomlDocumentAtomic(
   resolvedPath: string,
   rawToml: Record<string, any>,
-  options: { chmod0600?: boolean } = {},
+  _options: { chmod0600?: boolean } = {},
 ): void {
   const serialized = stringifyToml(rawToml);
   const dir = path.dirname(resolvedPath);
@@ -105,17 +75,9 @@ function writeTomlDocumentAtomic(
     dir,
     `.config.toml.${process.pid}.${crypto.randomBytes(6).toString("hex")}.tmp`,
   );
-  const mustBe0600 = Boolean(options.chmod0600) || tomlContainsSecrets(rawToml);
-  let targetMode = 0o644;
-  if (mustBe0600) {
-    targetMode = 0o600;
-  } else if (process.platform !== "win32") {
-    try {
-      targetMode = fs.statSync(resolvedPath).mode & 0o777;
-    } catch {
-      targetMode = 0o644;
-    }
-  }
+  // Opaque World tables may contain credentials unknown to the host.
+  // Every replacement is private, even if a different section was edited.
+  const targetMode = 0o600;
   try {
     const fd = fs.openSync(
       tmpPath,
@@ -174,7 +136,7 @@ export function updateEmaWorldConfig(
 
 /**
  * Safely patches a single `[world.<worldKey>]` table in `config.toml` and persists it atomically.
- * Used by horizontal world plugins (e.g. `ema qqbot setup`) so they do not need
+ * Used by horizontal world plugins so they do not need
  * their own TOML parser dependency.
  */
 export function updateEmaWorldSection(

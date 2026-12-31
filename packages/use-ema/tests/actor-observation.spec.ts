@@ -1,3 +1,5 @@
+import { contact } from "../../ema-world-qqbot/src/contact.js";
+const local=(world:string)=>world==="qqbot"?{contact}:undefined;
 import { mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -2074,11 +2076,12 @@ it.each([false,true])("offers the current form of address only to the local or b
   await sendPersonaChatMessage(id,"小船<&>",undefined,dir,{...f.options,fromRoom:true});
   cfg.activities={personas:{[id]:{world,channelId:channel,scope:channel,allowRouteDrift:false}}};
   cfg.world.bindings={[world]:id};
-  cfg.world.qqbot={appId:"test",dbPath:"",sandbox:true,transport:"passive",defaultPersona:id,
-    observerGroups:["group"],observerGroupMap:{example:"group"},observerUserMap:{visitor:"peer"}};
+  cfg.world.sections={qqbot:{app_id:"test",sandbox:true,transport:"passive",default_persona:id,
+    observer_groups:["group"],observer_group_map:{example:"group"},observer_user_map:{visitor:"101"}}};
+  Object.assign(f.owner.actors,{local});
   await f.inbound();
   writeFileSync(join(space,"shared-access.json"),JSON.stringify({...grant,activities:["read"],offset:0,
-    since:Date.now()-1000,route:sharedRoute(contactFor(world,channel,id,cfg)!)}),{mode:0o600});
+    since:Date.now()-1000,route:sharedRoute(contactFor(world,channel,id,cfg,{local})!)}),{mode:0o600});
   await f.inbound();
   for(const sender of ["other","visitor"])await dispatchWorldInputToAgentSession(id,[{id:"other-"+sender,world,
     partId:channel,sender:{id:sender,name:"Reader"},metadata:sender==="visitor"?{partyAudience:"member"}:{},

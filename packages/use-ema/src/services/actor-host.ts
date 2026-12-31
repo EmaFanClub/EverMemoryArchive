@@ -10,10 +10,9 @@ import { leisureMeter } from "./budget-ledger.js";
 import { defaultMemory, type Memory } from "./session-memory.js";
 import { ActorActions } from "./actor-actions.js";
 import { runObservation } from "./actor-runner.js";
-import { privateChannel } from "./qq-delivery.mjs";
 import { prepareWorldDelivery } from "./chat-session.js";
 import { publishedInstance } from "./persona-store.js";
-import type { OpenScene } from "../world-client.js";
+import type { OpenScene, WorldClient } from "../world-client.js";
 import { canVisit } from "../children.js";
 import { SAFE_SEGMENT_RE } from "../shared.js";
 
@@ -29,7 +28,7 @@ export type ActorStatus = {
 };
 export type { ActorPort };
 export type Actors = Pick<ActorHost,"status"|"space"|"port"> &
-  Partial<Pick<ActorHost,"actions"|"memory"|"create"|"canEnrol"|"setEnabled"|"snapshot"|"residence">>;
+  Partial<Pick<ActorHost,"actions"|"memory"|"create"|"canEnrol"|"setEnabled"|"snapshot"|"residence"|"local">>;
 type Owner = { instance:string; enabled:boolean; resident?:string; version?:string };
 type Worker = { port:ActorPort; active(verified?:{ record:Owner; home:string }):boolean; stop(reason?: string): Promise<void> };
 type ActorSlot = { report: ActorStatus; transition?: Promise<void>; worker?: Worker };
@@ -53,6 +52,7 @@ const directory = (path: string) => {
 // Keep the switch and the lifetime outside the exportable character package.
 export class ActorHost {
   readonly actions = new ActorActions();
+  local?: WorldClient["local"];
   residence?: { id: string; code: Residence };
   /** Residence supported by the installed local viewer, independent of remote visits. */
   localViewer?: string;
@@ -284,17 +284,19 @@ export class ActorHost {
       if (initial.resident) residentFile(join(home, "writer.sqlite"));
       // The grant lives beside the owner, not in an imported persona or in a prompt.
       const file = join(dir, "outside-grant.json");
-      let channel: ReturnType<typeof privateChannel> = null;
+      let channel = null;
       const { requestWorld } = this.actions;
-      if (requestWorld && existsSync(file)) {
-        channel = privateChannel(id, () => {
-          if (!active()) return;
+      // Existing grants are specific to QQ. A config edit cannot hand them to another World.
+      const delivery = this.local?.("qqbot")?.contact?.delivery;
+      if (delivery && requestWorld && existsSync(file)) {
+        channel = delivery(id, () => {
+          if (!active() || this.local?.("qqbot")?.contact?.delivery !== delivery) return;
           const s = lstatSync(file);
           if (!s.isFile() || s.nlink !== 1 || s.size > 1024 ||
               (process.getuid && (s.uid !== process.getuid() || (s.mode & 0o077)))) return;
           const pin = json(file);
           if (pin.instance === initial.instance) return pin;
-        }, () => parse(readFileSync(this.cfg.configPath, "utf8")), requestWorld,
+        }, () => parse(readFileSync(this.cfg.configPath, "utf8")), (path, init) => requestWorld(path, init),
         target => prepareWorldDelivery(role, target));
       }
       const observe = async (view: WorldObservation) => {

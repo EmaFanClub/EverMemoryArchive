@@ -1,3 +1,4 @@
+import {qqBotConfig} from "../../ema-world-qqbot/src/config.js";
 import { Hono } from "hono";
 import { updateEmaWorldConfig } from "@prism-shadow/EverMemoryArchive";
 import { randomUUID } from "node:crypto";
@@ -81,7 +82,7 @@ it("records a saved QQ configuration once without claiming a failed gateway relo
   verified = true;
   const response = await save();
   expect(await response.json()).toMatchObject({ success: false, saved: true, connected: false, error: "gateway-offline" });
-  expect(resolveEmaConfig({ dataRoot }).world.qqbot?.appId).toBe("1020001");
+  expect(qqBotConfig(resolveEmaConfig({ dataRoot })).appId).toBe("1020001");
   const log = await read(sessionId, true);
   expect(log.count).toBe(1);
   expect(log.summary).toMatch(/已保存.*未连接/);

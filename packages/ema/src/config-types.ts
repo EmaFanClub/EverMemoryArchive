@@ -38,52 +38,6 @@ export const DEFAULT_GLOBAL_CONFIG_PATH = path.join(
   "config.toml",
 );
 
-export interface EmaWorldWebConfig {
-  dbPath: string;
-  initialSessions: string[];
-  channelId?: string;
-}
-
-export interface EmaWorldQQBotConfig {
-  dbPath: string;
-  appId: string;
-  appSecret?: string;
-  appSecretFile?: string;
-  transport: "websocket" | "webhook" | "passive";
-  sandbox: boolean;
-  defaultPersona?: string;
-  personaByOpenId?: Record<string, string>;
-  aliases?: Record<string, string>;
-  /** Optional local per-app limit on proactive message bubbles per UTC day. Zero disables active sends. */
-  proactiveDailyLimit?: number;
-  /** Optional Bearer / X-Signature / access_token protecting observer push & WS endpoints. */
-  observerToken?: string;
-  /** Optional Forward OneBot 11 Universal WebSocket URL (e.g. `ws://127.0.0.1:13001/`). */
-  observerWsUrl?: string;
-  /** Optional QQ group IDs observed by SnowLuma/OneBot for active `get_group_msg_history` WS lookup. */
-  observerGroups?: string[];
-  /** Optional explicit map from official `group_openid` (or `qqbot:group:<openid>`) to OneBot numeric `group_id`. */
-  observerGroupMap?: Record<string, string>;
-  /** Bot's sender ID in OneBot, distinct from the observing account and official app ID. */
-  observerBotUserId?: string;
-  /** Verified human bindings: official member openid -> OneBot user ID. Never infer from names. */
-  observerUserMap?: Record<string, string>;
-  /** Max preceding observed group messages attached when @mentioned (0..15, default 6; 0 disables). */
-  observerContextMessages?: number;
-}
-
-export interface EmaWorldBilibiliConfig {
-  dbPath: string;
-  rooms: string[];
-  videoTargets: string[];
-  dmTargets: string[];
-}
-
-export interface EmaWorldChannelConfig {
-  dbPath: string;
-  channels: string[];
-}
-
 export interface EmaGlobalSandboxConfig {
   owner: string;
   allowedBins: string[];
@@ -107,9 +61,9 @@ export interface EmaPersonaActivityConfig {
   placeFeeds?: boolean;
   placeAddress?: string;
   stickerDrawer?: boolean;
-  /** Pinned target world (e.g. `"qqbot"`). Proactive messages NEVER drift away from this target. */
+  /** Pinned target world. Proactive messages NEVER drift away from this target. */
   world: string;
-  /** Pinned target channel ID (e.g. `"qqbot:group:8FBC7C..."`). */
+  /** Pinned target channel ID. */
   channelId: string;
   /** Scope tag for memory & Open Loops isolation (defaults to `channelId`). */
   scope: string;
@@ -125,7 +79,7 @@ export interface EmaPersonaActivityConfig {
   allowRouteDrift?: boolean;
   /** Optional per-persona Quiet Policy overrides. */
   quietPolicy?: Partial<QuietPolicyConfig>;
-  /** Optional interest profile for autonomous social media browsing (Bilibili / HN / RSS). */
+  /** Optional interest profile for autonomous social media browsing. */
   interests?: EmaPersonaInterestConfig;
 }
 
@@ -151,13 +105,11 @@ export interface EmaGlobalConfig {
   cognition?: import("./cognition/profile.js").EmaCognitionConfig;
   world: {
     dataDir: string;
-    web: EmaWorldWebConfig;
-    qqbot?: EmaWorldQQBotConfig;
-    bilibili: EmaWorldBilibiliConfig;
-    channel: EmaWorldChannelConfig;
+    /** TOML snapshot. Installed Worlds own validation and defaults for their own table. */
+    sections?: Readonly<Record<string, unknown>>;
     /** Resolved `db_path` overrides for any horizontally contributed `[world.<id>]` tables. */
     customDbPaths?: Record<string, string>;
-    /** Explicit per-world companion bindings (`[world.bindings]`, e.g. `qqbot = "sakana-kawaii"`). */
+    /** Explicit per-world companion bindings (`[world.bindings]`). */
     bindings?: Record<string, string>;
   };
   senses?: EmaSensesConfig;
@@ -173,11 +125,7 @@ export interface EmaAgentSpecificConfig {
     name: string;
     owner: string;
   };
-  world: {
-    web: {
-      channelId: string;
-    };
-  };
+  world: Record<string, {channelId: string}>;
   sandbox?: {
     ownerApprovedBins: string[];
   };
@@ -199,4 +147,13 @@ export interface EnsureEmaGlobalConfigOptions {
   appDataDir?: string;
   /** Explicit personas directory (defaults to `<emaDataDir>/personas`). */
   personasDir?: string;
+}
+
+export function requireStringArray(val: unknown, fieldName: string, sourcePath: string): string[] {
+  if (!Array.isArray(val) || val.some((item) => typeof item !== "string")) {
+    throw new Error(
+      `[EMA Config Panic] Missing or invalid string array field '${fieldName}' in ${sourcePath}`,
+    );
+  }
+  return val.map((item) => item.trim());
 }

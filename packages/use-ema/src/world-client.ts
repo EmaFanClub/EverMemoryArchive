@@ -9,6 +9,7 @@ import { ownChild, type BoundRoom } from "./children.js";
 import { worldFetch } from "./world-http.js";
 import { connect, type Call, type Handlers } from "./fork-ipc.js";
 import type { HostCalls, InstalledWorld, WorldBoot, WorldCalls, WorldOwner } from "./world-ipc.js";
+import type { LocalWorld } from "./world-contract.js";
 
 export type OpenScene = (
   home: string, saved: object | undefined, onFrame: (frame: object) => void, offline: () => void,
@@ -18,11 +19,13 @@ export type OpenScene = (
   close(): Promise<void>;
 }>;
 
-export type WorldClient = Pick<WorldProcess, "router" | "mounted" | "inspect" | "bind" | "enrich" | "access">;
+export type WorldClient = Pick<WorldProcess, "router" | "mounted" | "inspect" | "bind" | "enrich" | "access" | "local">;
 
 /** UseEma owns the child and the live Actor callbacks, never a second Hub or adapter. */
 export class WorldProcess {
   readonly router = new SimpleEmaRouter();
+  /** Parent-only bindings stay available for configuration even when the child is offline. */
+  local?: (id: string) => LocalWorld | undefined;
   private worlds = new Map<string, InstalledWorld>();
   get mounted(): ReadonlyMap<string, InstalledWorld> { return this.worlds; }
   private residenceId?: string;

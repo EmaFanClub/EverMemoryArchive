@@ -18,6 +18,7 @@ import {
 } from "../src/module.js";
 import { registerHubMemoryAndMemoRoutes } from "../src/routes/hub-memory-memo-routes.js";
 import type { CompanionRuntime } from "../src/services/companion-runtime.js";
+import { WorldProcess } from "../src/world-client.js";
 
 describe("Sol-Review Wave S2 Reliability Regressions (packages/use-ema)", () => {
   let tmpDir = "";
@@ -164,14 +165,24 @@ describe("Sol-Review Wave S2 Reliability Regressions (packages/use-ema)", () => 
     const { configPath } = resolveEmaConfig({ dataRoot });
     updateEmaWorldConfig(configPath, world => {
       world.bindings = { qqbot: "aoi-s2", web: "web-s2" };
-      world.qqbot = { default_persona: "legacy", transport: "passive" };
+      world.qqbot = { default_persona: "legacy", transport: "passive", app_secret: "private-fixture" };
     });
+    const worldClient = new WorldProcess();
+    const worldPlugins: import("../src/world-contract.js").EmaWorldContribution[] = [];
     const snapshot = async () => (await handleWorkbenchRequest(
-      { method: "GET", path: "/world-config" }, undefined, { dataRoot },
+      { method: "GET", path: "/world-config" }, undefined, { dataRoot, worldClient, worldPlugins },
     )).body;
+    const absent = await snapshot();
+    expect(absent).not.toHaveProperty("connectors.qqbot");
+    expect(JSON.stringify(absent)).not.toContain("private-fixture");
+    const { settings } = await import("../../ema-world-qqbot/src/settings.js");
+    worldClient.local = id => id === "qqbot" ? { settings } : undefined;
+    const manifest = JSON.parse(fs.readFileSync(new URL("../../ema-world-qqbot/ifaces.json", import.meta.url), "utf8"));
+    worldPlugins.push(...manifest.modules.EmaWorldQQBotPlugin.contributes["UseEmaPlugin.worlds"]);
+    expect(JSON.stringify(await snapshot())).not.toContain("private-fixture");
     expect(await snapshot()).toMatchObject({
       bindings: { qqbot: "aoi-s2", web: "web-s2" },
-      connectors: { qqbot: { defaultPersona: "aoi-s2" } },
+      connectors: { qqbot: { defaultPersona: "aoi-s2", hasAppSecret: true } },
     });
     updateEmaWorldConfig(configPath, world => { delete world.bindings; });
     expect(await snapshot()).toMatchObject({

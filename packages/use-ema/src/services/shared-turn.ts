@@ -1,11 +1,15 @@
 import { basename } from "node:path";
 import {
-  actorBinding, contactFor, contactInputs, sharedAccess, escapeXml, privateOrigin, sharedHint, sharedPrivateTurn, sharedWorldTurn,
+  actorBinding, contactInputs, sharedAccess, escapeXml, privateOrigin, sharedHint, sharedPrivateTurn, sharedWorldTurn,
   type ActorBinding, type EmaGlobalConfig, type EmaInput, type SharedRecall,
 } from "@prism-shadow/EverMemoryArchive";
 import type { Actors } from "./actor-host.js";
 import type { PersonaChatSession } from "./chat-session.js";
-export { contactFor };
+
+// Without an installed contact provider there is no evidence of a paired peer.
+export function contactFor(world:string, channel:string, persona:string, config?:EmaGlobalConfig, actors?:Pick<Actors,"local">) {
+  return actors?.local?.(world)?.contact?.route(world, channel, persona, config);
+}
 
 // A provisioned actor never falls through to another installation's grant.
 export function boundActor(dir:string,project:string,actors?:Actors) {
@@ -51,7 +55,7 @@ export function contactTurn(dir: string, project: string, persona: string, confi
     (m.metadata?.targetPersona === undefined || m.metadata.targetPersona === persona));
   const current = { at, eligible };
   if (eligible) try {
-    const route = contactFor(world, channel, persona, config);
+    const route = contactFor(world, channel, persona, config, actors);
     const binding = route && boundActor(dir, project, actors);
     if (route && binding?.persona === persona) {
       const contact = sharedAccess(binding, route, at), inputs = batch.map(message);

@@ -16,6 +16,8 @@ import {
 } from "@prism-shadow/EverMemoryArchive/world-sdk";
 import { WebWorld } from "./world.js";
 
+import { webSessions, settings } from "./config.js";
+
 export const PACKAGE_NAME = "@penguinharness/ema-world-web";
 export const WORLD_ID = "web";
 
@@ -72,6 +74,7 @@ function resolvePrimaryCompanionInfo(cfg: EmaGlobalConfig): { id: string; name: 
           media: true,
         },
         configFields: [
+          { key: "channelId", label: "频道 ID", type: "text", placeholder: "web:chatroom:default" },
           {
             key: "initialSessions",
             label: "初始房间列表",
@@ -84,7 +87,7 @@ function resolvePrimaryCompanionInfo(cfg: EmaGlobalConfig): { id: string; name: 
   },
 })
 export class EmaWorldWebPlugin {
-  @Bind("ema-world-web.world") world = () => ({ moduleUrl: import.meta.url });
+  @Bind("ema-world-web.world") world = () => ({ moduleUrl: import.meta.url, settings });
 }
 
 export const createWorld = (deps: {
@@ -94,10 +97,10 @@ export const createWorld = (deps: {
 }): EmaWorld => {
   const companion = resolvePrimaryCompanionInfo(deps.config);
   return new WebWorld({
-    initialSessions: deps.config.world.web.initialSessions,
+    initialSessions: webSessions(deps.config),
     companionId: companion.id,
     companionName: companion.name,
-    dbPath: deps.config.world.web.dbPath || deps.dbPath,
+    dbPath: deps.dbPath,
     heartbeatIntervalMs: 0,
   });
 };

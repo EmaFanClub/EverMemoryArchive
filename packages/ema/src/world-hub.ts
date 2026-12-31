@@ -1,11 +1,11 @@
 /** The World child owns the registry, adapters, routes and access grants. No listener. */
 import fs from "node:fs";
 import path from "node:path";
-import { loadEmaGlobalConfig, type EmaGlobalConfig } from "./config.js";
+import { loadEmaGlobalConfig, worldDbPath, type EmaGlobalConfig } from "./config.js";
 import { SimpleEmaRouter } from "./router.js";
 import { WorldActionRegistry } from "./world-actions.js";
 import { WorldAccess, type AccessOperation } from "./world-access.js";
-import { PenguinChannelWorld } from "./worlds/penguin-channel-world.js";
+import { PenguinChannelWorld, penguinChannels } from "./worlds/penguin-channel-world.js";
 import type { Disposable, EmaCtx, EmaWorld } from "./interfaces.js";
 
 export interface SharedWorldHubOptions {
@@ -69,13 +69,13 @@ export function createWorldHubInstance(options: SharedWorldHubOptions = {}): Sha
     fs.mkdirSync(world.dataDir, { recursive: true });
 
     const router = new SimpleEmaRouter();
-    const realPenguinChannels = world.channel.channels.filter(
+    const realPenguinChannels = penguinChannels(cfg).filter(
       (c) => typeof c === "string" && c.trim() && c.trim() !== "default_channel",
     );
     const channelWorld = new PenguinChannelWorld({
       channels: realPenguinChannels,
       passive: !process.env.PENGUIN_ORG_ID,
-      stateFile: world.channel.dbPath,
+      stateFile: worldDbPath(cfg, "channel"),
     });
 
     pending.add(channelWorld);

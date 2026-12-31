@@ -472,9 +472,9 @@ export async function runWorldCliCommand(
       if (!payloadObj.senderName) payloadObj.senderName = agentCfg.agent.name;
       if (!payloadObj.actorId) payloadObj.actorId = `actor:${agentCfg.agent.id}`;
       if (!payloadObj.actorName) payloadObj.actorName = agentCfg.agent.name;
-      if (!payloadObj.channelId && agentCfg.world.web.channelId) {
-        payloadObj.channelId = agentCfg.world.web.channelId;
-      }
+      const destination = /^\/world\/([^/]+)\//.exec(targetPath)?.[1];
+      const channel = destination && agentCfg.world[destination]?.channelId;
+      if (!payloadObj.channelId && channel) payloadObj.channelId = channel;
     }
 
     const result = await postWorldAction(requestWorldOverHttp, targetPath, payloadObj, burstMessages, flagDelayMs);

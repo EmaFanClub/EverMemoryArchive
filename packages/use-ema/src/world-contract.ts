@@ -7,11 +7,12 @@
  */
 
 import { Interface, type Opaque, type Slot } from "@prismshadow/penguin-core/plugin";
-import type { Residence } from "../../ema/runtime/actor/managed.mjs";
+import type { ContactTarget, Residence } from "../../ema/runtime/actor/managed.mjs";
 import type {
   AccessOperation,
   EmaAttachment,
   EmaGlobalConfig,
+  EmaRouter,
   EmaTtsSynthesizer,
   EmaWorld,
   SqliteWorldStore,
@@ -116,13 +117,35 @@ export interface EmaWorldFactoryDeps {
 /** Exported by the installed module. Never sent across IPC. */
 export type EmaWorldFactory = (deps: EmaWorldFactoryDeps) => Opaque<"EmaWorld", EmaWorld>;
 
+type Fields = Record<string, unknown>;
+type Router = Pick<EmaRouter, "read">;
+
+/** Only the World knows its settings. The host owns the configuration write and live router. */
+export type WorldSettings = {
+  read(config: EmaGlobalConfig, agent: Fields): Fields;
+  save(
+    config: EmaGlobalConfig,
+    input: Fields,
+    commit: (patch: (section: Fields) => void, agent?: Fields) => void,
+    test: boolean,
+    router?: Router,
+  ): Promise<Fields | void> | void;
+  disconnect?(router: Router): Promise<unknown>;
+  binding?(config: EmaGlobalConfig): string | undefined;
+  setBinding?(world: Fields, target: string | null): void;
+};
+
 /** Code binding, not contribution data or a path taken from an API request. */
 export type WorldSource = (owner: Opaque<"WorldOwnerFetch", (req: Request) => Promise<Response>>) => {
   moduleUrl: string;
+  settings?: Opaque<"WorldSettings", WorldSettings>;
+  contact?: Opaque<"WorldContact", WorldContact>;
   /** The installed module's residence export. Never part of World metadata or IPC. */
   residence?: Opaque<"EmaResidence", Residence>;
   dispose?: () => void;
 };
+
+export type LocalWorld = Readonly<Pick<ReturnType<WorldSource>, "settings" | "contact">>;
 
 /** Resolved external world plugin entry collected by `UseEmaPlugin`. */
 export interface RegisteredWorldPluginEntry extends EmaWorldContribution {
@@ -151,3 +174,16 @@ export abstract class EmaWorldPluginRegistry {
   abstract list(): readonly EmaWorldContribution[];
   abstract get(worldId: string): EmaWorldContribution | undefined;
 }
+
+/** Optional live correspondence. Only installed code resolves a paired peer or its reply window. */
+export type WorldContact = {
+  delivery?(actor: string, readGrant: () => unknown, config: () => unknown,
+    request: (path: string, init: RequestInit) => Promise<unknown>,
+    prepare: (target: Pick<ContactTarget, "world" | "channel">) =>
+      (confirmed: boolean, at: number, receipt: string, text: string) => void,
+  ): { audience(): ContactTarget | undefined; accepts(text: unknown): boolean } | null;
+  recipient(config: EmaGlobalConfig, channel: string): string | undefined;
+  route(world: string, channel: string, persona: string, config?: EmaGlobalConfig):
+    (import("@prism-shadow/EverMemoryArchive").SharedRoute & { device?: { account: string; pin: string } }) | undefined;
+  passive?(router: Router, channel: string, actor: string, account?: string): Promise<"unknown" | "open" | "closed">;
+};

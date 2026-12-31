@@ -127,7 +127,7 @@ const contracts = [
   }],
   [host + "world-ipc.ts", "boot", {
     InstalledWorld: "World 启动后按标识返回的能力，说明能否查询设置、变更绑定、补全附件或接受观察端的 WebSocket 升级请求，不表示平台在线。",
-    WorldCalls: "宿主调用同一个 World 子进程，装配世界、查询或调用适配器、转交请求并操作现场。[内部请求](../../packages/use-ema/src/world-main.ts#L140)由宿主标明来自角色还是指定适配器的管理入口，不按 URL 推断权限。",
+    WorldCalls: "宿主调用同一个 World 子进程，装配世界、查询或调用适配器、转交请求并操作现场。[内部请求](../../packages/use-ema/src/world-main.ts#L136)由宿主标明来自角色还是指定适配器的管理入口，不按 URL 推断权限。",
     HostCalls: "World 子进程回调宿主，报告现场变化、递交来信或核对回复条件。",
   }],
   [core + "cognition/attention.ts", "attention", {

@@ -1,7 +1,6 @@
 import { join } from "node:path";
 import type { EmaGlobalConfig, EmaInput } from "@prism-shadow/EverMemoryArchive";
 import type { Actors } from "./actor-host.js";
-import { routePin } from "./qq-delivery.mjs";
 import { boundActor, contactFor } from "./shared-turn.js";
 import { residentBody, sharedAccess } from "./inbox-receipts.js";
 
@@ -14,8 +13,8 @@ function resolve(cfg:EmaGlobalConfig, id:string, via:string, begin:number, actor
   if(!actors||!/^[a-zA-Z0-9_-]+$/.test(id))return;
   const channel=cfg.activities?.personas?.[id]?.channelId;
   if(!channel)return;
-  const route=contactFor("qqbot",channel,id,cfg);
-  if(!route)return;
+  const route=contactFor("qqbot",channel,id,cfg,actors);
+  if(!route?.device)return;
   const b=boundActor(join(cfg.personasDir,id),"default_project",actors);
   if(!b||b.persona!==id)return;
   const g=sharedAccess(b,route,begin);
@@ -23,9 +22,7 @@ function resolve(cfg:EmaGlobalConfig, id:string, via:string, begin:number, actor
   const {snap,now,port}=residentBody(b,actors), d=snap.device;
   if(d?.world!=="qqbot"||d.via!==via||d.begin!==begin||!["active","posted"].includes(d.phase)||
     !Number.isSafeInteger(d.until)||d.until>begin+120000||now<begin||now>=d.until)return;
-  const {appId,observerGroups}=cfg.world.qqbot!;
-  return {port,...g,channel,people:route.people,bot:"bot:"+appId,
-    pin:routePin(id,String(appId),channel,String(observerGroups![0]))};
+  return {port,...g,channel,people:route.people,bot:"bot:"+route.device.account,pin:route.device.pin};
 }
 
 export async function readQQScreen(config:()=>EmaGlobalConfig,input:unknown,

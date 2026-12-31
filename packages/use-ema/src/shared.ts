@@ -126,17 +126,6 @@ export function getAgentStateDir(personaId: string, cfg: EmaGlobalConfig): strin
   return path.join(cfg.appDataDir, "agents", toAgentId(personaId), "agent_state");
 }
 
-export function splitList(val: unknown): string[] {
-  if (Array.isArray(val)) return val.map((x) => String(x).trim()).filter(Boolean);
-  if (typeof val === "string") {
-    return val
-      .split(/[,，\n\s]+/)
-      .map((x) => x.trim())
-      .filter(Boolean);
-  }
-  return [];
-}
-
 export function toErrorMessage(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }

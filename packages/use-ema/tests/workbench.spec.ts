@@ -807,7 +807,10 @@ describe("Penguin Hybrid Plugin (@penguinharness/use-ema)", () => {
       const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "use-ema-worlds-di-"));
       const disposers: Array<() => void | Promise<void>> = [];
 
-      const factory = () => ({ moduleUrl: new URL("./fixtures/qqbot.mjs", import.meta.url).href });
+      const { settings } = await import("../../ema-world-qqbot/src/settings.js");
+      const manifest = JSON.parse(fs.readFileSync(path.join(qqbotDir, "ifaces.json"), "utf8"));
+      const [data] = manifest.modules.EmaWorldQQBotPlugin.contributes["UseEmaPlugin.worlds"];
+      const factory = () => ({ moduleUrl: new URL("./fixtures/qqbot.mjs", import.meta.url).href, settings });
       const plugin = new UseEmaPlugin();
       const appDataDir = path.join(
         tmpRoot,
@@ -848,11 +851,7 @@ describe("Penguin Hybrid Plugin (@penguinharness/use-ema)", () => {
           worlds: [
             {
               id: "ema-world-qqbot.world",
-              data: {
-                worldId: "qqbot",
-                displayName: "官方 QQ 机器人",
-                packageName: "@penguinharness/ema-world-qqbot",
-              },
+              data,
               code: factory,
             },
           ],

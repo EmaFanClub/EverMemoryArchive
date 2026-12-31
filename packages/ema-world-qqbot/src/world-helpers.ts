@@ -3,13 +3,13 @@
  */
 
 import crypto from "node:crypto";
-import { qqChannelPersona, type PartyListener } from "@prism-shadow/EverMemoryArchive/world-sdk";
-export { parseQQBotChannelId } from "@prism-shadow/EverMemoryArchive/world-sdk";
+import { qqChannelPersona, type EmaWorldQQBotConfig } from "./config.js";
+export { parseQQBotChannelId } from "./config.js";
 import type {
   EmaAttachment,
   EmaInput,
   EmaTtsSynthesizer,
-  EmaWorldQQBotConfig,
+  PartyListener,
   SqliteWorldStore,
 } from "@prism-shadow/EverMemoryArchive/world-sdk";
 import type { QQBotTokenManager } from "./auth.js";

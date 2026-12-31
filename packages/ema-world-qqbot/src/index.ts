@@ -15,6 +15,9 @@ import type {
   SqliteWorldStore,
 } from "@prism-shadow/EverMemoryArchive/world-sdk";
 import { createQQBotWorld } from "./world.js";
+import { qqBotConfig, qqDefaultPersona } from "./config.js";
+import { settings } from "./settings.js";
+import { contact } from "./contact.js";
 
 export const PACKAGE_NAME = "@penguinharness/ema-world-qqbot";
 export const WORLD_ID = "qqbot";
@@ -68,7 +71,7 @@ export const WORLD_ID = "qqbot";
   },
 })
 export class EmaWorldQQBotPlugin {
-  @Bind("ema-world-qqbot.world") world = () => ({ moduleUrl: import.meta.url });
+  @Bind("ema-world-qqbot.world") world = () => ({ moduleUrl: import.meta.url, settings, contact });
 }
 
 export const createWorld = (deps: {
@@ -100,14 +103,8 @@ export const createWorld = (deps: {
     preferredPersonaId?: string;
   }) => Promise<{ updatedInPlace: boolean } | null>;
 }): EmaWorld => {
-  const qqbotCfg = deps.config.world.qqbot ?? {
-    dbPath: deps.dbPath,
-    appId: "",
-    transport: "websocket" as const,
-    sandbox: false,
-  };
-  const bindings = deps.config.world.bindings;
-  const defaultPersona = bindings && Object.hasOwn(bindings, WORLD_ID) && bindings[WORLD_ID]?.trim();
+  const qqbotCfg = qqBotConfig(deps.config, deps.dbPath);
+  const defaultPersona = qqDefaultPersona(deps.config, qqbotCfg);
   return createQQBotWorld({
     config: defaultPersona ? { ...qqbotCfg, defaultPersona } : qqbotCfg,
     store: deps.store,

@@ -9,11 +9,11 @@
  */
 
 import { EventEmitter } from "node:events";
+import { resolveQQBotAppSecret } from "./config.js";
 import type { IncomingMessage } from "node:http";
 import type { Duplex } from "node:stream";
 import {
   EmaWorld,
-  resolveQQBotAppSecret,
   type Disposable,
   type EmaActor,
   type EmaAttachment,

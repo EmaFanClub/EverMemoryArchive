@@ -110,10 +110,6 @@ export interface EmaPersonaInterestConfig {
   readonly topics: ReadonlyArray<string>;
   /** Browse public Bilibili popular feed (read-only, zero cookies required; explicit opt-in). */
   readonly bilibiliEnabled?: boolean;
-  /** Optional keywords for ranking Bilibili items. */
-  readonly bilibiliKeywords?: ReadonlyArray<string>;
-  /** Browse Hacker News public top stories (read-only Firebase JSON API; explicit opt-in). */
-  readonly hnEnabled?: boolean;
   /** Optional owner-configured HTTPS RSS/Atom feed URLs (standard port 443, public IPs only). */
   readonly rssFeeds?: ReadonlyArray<string>;
   /** Maximum fresh items evaluated per browse session (1..10, default 5). */

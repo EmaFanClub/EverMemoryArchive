@@ -874,7 +874,9 @@ it("a separately granted Teacher resident uses the same first-turn device proof 
       default_persona: id, app_id: "123", observer_groups:["77"], observer_group_map:{fixture:"77"} } };
     raw.activities = { personas: { [id]: {world:"qqbot", channel_id:channel, allow_route_drift:false, initiative:"outgoing"} } };
     writeFileSync(path, stringify(raw));
-    const { routeFor } = await import("../src/services/qq-delivery.mjs");
+    const { contact } = await import("../../ema-world-qqbot/src/contact.js");
+    host.local = world => world === "qqbot" ? { contact } : undefined;
+    const { routeFor } = await import("../../ema-world-qqbot/src/delivery.mjs");
     const { instance } = JSON.parse(readFileSync(join(dir, "owner.json"),"utf8"));
     const { pin } = routeFor(id, raw, live)!;
     writeFileSync(join(dir, "outside-grant.json"), JSON.stringify({actor:id,instance,pin,anytime:true}), {mode:0o600});

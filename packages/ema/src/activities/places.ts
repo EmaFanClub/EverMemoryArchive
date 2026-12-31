@@ -4,8 +4,8 @@ import { createHash } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { readPlaces, writePlaces } from "./shelf-store.js";
 import type { EmaInput } from "../interfaces.js";
-import type { EmaPersonaActivityConfig as Pin } from "../config-types.js";
-import type { RouteKey } from "./types.js";
+import { requireStringArray, type EmaPersonaActivityConfig as Pin } from "../config-types.js";
+import type { RouteKey, EmaPersonaInterestConfig } from "./types.js";
 
 // A place is neither an input channel nor a user identity. The capability to
 // read it comes from an installed source, not from the spelling of a message.
@@ -59,6 +59,56 @@ export function parsePlaceOptions(entry: Record<string, unknown>) {
   }
   return opts;
 }
+// Public reading subscriptions do not require an account or an installed social World.
+export function parseReadingInterests(rawInt: Record<string, unknown>, personaId: string, sourcePath: string): EmaPersonaInterestConfig {
+  const topics =
+    rawInt.topics !== undefined
+      ? requireStringArray(
+          rawInt.topics,
+          `activities.personas.${personaId}.interests.topics`,
+          sourcePath,
+        ).filter(Boolean)
+      : [];
+  if (
+    rawInt.bilibili_enabled !== undefined &&
+    typeof rawInt.bilibili_enabled !== "boolean"
+  ) {
+    throw new Error(
+      `[EMA Config Panic] activities.personas.${personaId}.interests.bilibili_enabled must be boolean in ${sourcePath}`,
+    );
+  }
+  if (
+    rawInt.max_items_per_browse !== undefined &&
+    (typeof rawInt.max_items_per_browse !== "number" ||
+      !Number.isInteger(rawInt.max_items_per_browse) ||
+      rawInt.max_items_per_browse < 1 ||
+      rawInt.max_items_per_browse > 10)
+  ) {
+    throw new Error(
+      `[EMA Config Panic] Invalid max_items_per_browse in ${sourcePath} (expected integer 1..10)`,
+    );
+  }
+  let rssFeeds: string[] | undefined;
+  if (rawInt.rss_feeds !== undefined) {
+    const rawFeeds = requireStringArray(
+      rawInt.rss_feeds,
+      `activities.personas.${personaId}.interests.rss_feeds`,
+      sourcePath,
+    ).filter(Boolean);
+    rssFeeds = rawFeeds.map((u) => validatePublicHttpsFeedUrl(u));
+  }
+  return {
+    topics,
+    ...(rawInt.bilibili_enabled !== undefined
+      ? { bilibiliEnabled: rawInt.bilibili_enabled }
+      : {}),
+    ...(rssFeeds ? { rssFeeds } : {}),
+    ...(typeof rawInt.max_items_per_browse === "number"
+      ? { maxItemsPerBrowse: rawInt.max_items_per_browse }
+      : {}),
+  };
+}
+
 export type Provider = { key: string; label: string; options: BrowseSurfFeedOptions };
 export function configuredSources(pin: Pin): Provider[] {
   if (!pin.publicShelf) return [];

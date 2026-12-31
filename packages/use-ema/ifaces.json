@@ -1,5 +1,5 @@
 {
- "hash": "73d3ddb70ff8f56b8975e756936af549069239914e5dda788b31a4d857e7d35f",
+ "hash": "1f40385d538a5f5b00bb3472418ac011d4c455fd0a3e068867b92dd02cde5ab3",
  "ifaces": {
   "@penguinharness/use-ema#EmaPersonaRegistry": {
    "name": "EmaPersonaRegistry",
@@ -112,6 +112,12 @@
          "moduleUrl": {
           "data": "string"
          },
+         "settings": {
+          "opaque": "@penguinharness/use-ema#WorldSettings"
+         },
+         "contact": {
+          "opaque": "@penguinharness/use-ema#WorldContact"
+         },
          "residence": {
           "opaque": "@prism-shadow/EverMemoryArchive#EmaResidence"
          },
@@ -125,6 +131,8 @@
          }
         },
         "optional": [
+         "settings",
+         "contact",
          "residence",
          "dispose"
         ]

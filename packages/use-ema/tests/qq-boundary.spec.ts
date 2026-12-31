@@ -11,7 +11,7 @@ import type {SenseRuntime} from "../src/services/sense-runtime.js";
 import {createUseEmaRoutes} from "../src/routes.js";
 import {createPersona} from "../src/module.js";
 import {createCompanionRuntime} from "../src/services/companion-runtime.js";
-import {postOnce,canContact} from "../src/services/qq-delivery.mjs";
+import {postOnce,canContact} from "../../ema-world-qqbot/src/delivery.mjs";
 
 // Real HTTP, configuration and ledger. The adapter never leaves this process.
 it("keeps the actor's clock and applies the current QQ policy only to actual deliveries", async ()=>{

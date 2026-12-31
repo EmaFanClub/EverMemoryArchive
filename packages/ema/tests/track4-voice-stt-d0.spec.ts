@@ -19,7 +19,6 @@ import {
   loadEmaGlobalConfig,
   loadOrCreateCognitiveState,
   readCognitiveState,
-  updateEmaActivitiesPersonaSection,
   updateEmaSensesSection,
   validateInputXml,
   validateSttEndpointUrl,
@@ -183,7 +182,7 @@ describe("Track 4: Bidirectional SILK Voice, STT Sense, GroupContext XML & D0 ro
     expect(statusJson).not.toContain("sk-secret-stt-key-999");
   });
 
-  it("enforces 0600 on config.toml when senses.stt.api_key is saved and rejects malformed qqbot channel_id prefixes", () => {
+  it("enforces 0600 on config.toml when senses.stt.api_key is saved", () => {
     const dir = makeTmpDir();
     const cfg = ensureEmaGlobalConfig({ dataRoot: dir });
 
@@ -202,22 +201,6 @@ describe("Track 4: Bidirectional SILK Voice, STT Sense, GroupContext XML & D0 ro
     expect(reloaded.senses?.stt?.provider).toBe("openai-compatible");
     expect(reloaded.senses?.stt?.language).toBe("zh");
 
-    // Malformed qqbot channel_id missing 'qqbot:' prefix must panic fail-fast
-    updateEmaActivitiesPersonaSection(cfg.configPath, "sakana-kawaii", () => ({
-      world: "qqbot",
-      channel_id: "group:MISSING_PREFIX",
-    }));
-    expect(() => loadEmaGlobalConfig(cfg.configPath)).toThrow(/must start with 'qqbot:c2c:' or 'qqbot:group:'/);
-
-    // Valid qqbot:group: prefix loads cleanly
-    updateEmaActivitiesPersonaSection(cfg.configPath, "sakana-kawaii", () => ({
-      world: "qqbot",
-      channel_id: "qqbot:group:GROUP_OPENID_EXAMPLE_0001",
-    }));
-    const validReloaded = loadEmaGlobalConfig(cfg.configPath);
-    expect(validReloaded.activities?.personas["sakana-kawaii"]?.channelId).toBe(
-      "qqbot:group:GROUP_OPENID_EXAMPLE_0001",
-    );
   });
 
   it("decodes inbound .silk audio in EmaMediaScratchpad, transcribes with STT, degrades gracefully on failure, and emits valid XML", async () => {

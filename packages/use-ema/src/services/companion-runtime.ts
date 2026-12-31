@@ -11,7 +11,6 @@ import {
   ContextPerception,
   SimpleEmaInputBatcher,
   loadEmaGlobalConfig,
-  qqChannelPersona,
   type EmaGlobalConfig,
   type EmaInput,
   type EmaMicroDreamCoordinator,
@@ -32,7 +31,7 @@ export interface CompanionRuntimeDeps {
   actors?: import("./actor-host.js").Actors;
   dataRoot: string;
   emaConfig: EmaGlobalConfig;
-  worldClient?: Pick<WorldClient, "enrich">;
+  worldClient?: Pick<WorldClient, "enrich" | "local">;
   mediaScratchpad: EmaMediaScratchpad;
 }
 
@@ -150,29 +149,28 @@ export function createCompanionRuntime(deps: CompanionRuntimeDeps) {
     }
   };
 
-  type Target = { personaId: string; latestCfg: EmaGlobalConfig };
+  type Target = { personaId: string; latestCfg: EmaGlobalConfig; contact?: import("../world-contract.js").WorldContact };
   function resolveTargetPersona(worldId: string, channelId: string, preferredPersonaId?: string): Target | null {
     if (signal.aborted) return null;
     const latestCfg = loadLatestConfig();
     const validIds = listPersonaIds(latestCfg.personasDir);
-    // QQ names the recipient it observed. This constrains delivery, never overrides a changed binding.
-    const qq = worldId === "qqbot";
-    const override = qq ? qqChannelPersona(latestCfg.world.qqbot?.personaByOpenId, channelId) : preferredPersonaId;
-    for (const id of worldBindingCandidates(latestCfg, worldId, override)) {
-      const personaId = qq ? id.trim() : id;
-      if (qq && preferredPersonaId?.trim() && preferredPersonaId.trim() !== personaId) return null;
-      if (validIds.includes(personaId)) return { personaId, latestCfg };
-      // A deleted QQ group/contact binding must not leak its input to the default actor.
-      if (qq) return null;
+    // A contact provider knows the intended peer. A stale or deleted override
+    // must not cause an incoming conversation to fall through to a different actor.
+    const contact = worldClient?.local?.(worldId)?.contact;
+    const override = contact ? contact.recipient(latestCfg, channelId) : preferredPersonaId;
+    for (const id of worldBindingCandidates(latestCfg, worldId, override, worldClient)) {
+      const personaId = contact ? id.trim() : id;
+      if (contact && preferredPersonaId?.trim() && preferredPersonaId.trim() !== personaId) return null;
+      if (validIds.includes(personaId)) return { personaId, latestCfg, contact };
+      if (contact) return null;
     }
     return null;
   }
 
-  // A QQ binding can change while a wake waits for the actor or for attachments.
   function currentTarget(queued: Target, world: string, channelId: string): Target | null {
-    if (world !== "qqbot") return queued;
+    if (!queued.contact) return queued;
     const current = resolveTargetPersona(world, channelId, queued.personaId);
-    return current?.latestCfg.personasDir === queued.latestCfg.personasDir ? current : null;
+    return current?.contact === queued.contact && current?.latestCfg.personasDir === queued.latestCfg.personasDir ? current : null;
   }
 
   function deliveryFor({ personaId, latestCfg }: Target, world: string, channelId: string) {
@@ -329,7 +327,7 @@ export function createCompanionRuntime(deps: CompanionRuntimeDeps) {
     if (inputBatcher.hasUnanswered(world, channelId)) {
       return { allow: false, reason: "pending_inbound_on_channel" };
     }
-    const preferred = world === "qqbot" ? undefined : inputBatcher.latestRecipient(world, channelId);
+    const preferred = worldClient?.local?.(world)?.contact ? undefined : inputBatcher.latestRecipient(world, channelId);
     const resolved = resolveTargetPersona(world, channelId, preferred);
     if (!resolved) {
       return { allow: false, reason: "no_bound_persona" };

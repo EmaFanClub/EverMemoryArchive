@@ -115,8 +115,7 @@ import { fileURLToPath } from "node:url";
 const runtime = new URL("../../../ema/runtime/",import.meta.url);
 const resolver = new URL("../../../ema-world-room-hd0/tests/resolve.mjs",import.meta.url);
 await import(resolver);
-const {selection,receipts,report,replyStatus} = await import(new URL("actor/inbox.mjs",runtime));
-const {sharedRoute} = await import(new URL("../src/cognition/shared-moments.ts",runtime));
+const {selection,receipts,report} = await import(new URL("actor/inbox.mjs",runtime));
 
 function scratch(t) {
   const path=mkdtempSync(join(tmpdir(),"ema-inbox-test-"));
@@ -218,48 +217,4 @@ test("native inbox: exclusive 30-day cutoff and row cursor, legacy phone column,
       db.exec("ROLLBACK");
     }
   } finally { db.close(); }
-});
-
-test("passive status: only a pinned one-peer route may distinguish open from closed",t=>{
-  const root=scratch(t), directory=join(root,"personas","fixture"), dataDir=join(root,"worlds");
-  mkdirSync(directory,{recursive:true});
-  mkdirSync(dataDir);
-  const actor="fixture",channel="qqbot:group:fixture",group="group",appId="app";
-  const binding={persona:actor,directory,key:"a".repeat(64),source:"b".repeat(64),
-    project:"default_project",space:"studio:chat"};
-  const route=sharedRoute({world:"qqbot",channel,account:JSON.stringify([appId,group]),people:["peer","obs:user"]});
-  const grant={v:1,actor,key:binding.key,source:binding.source,project:binding.project,
-    space:binding.space,route,since:now-10};
-  const qqbot={appId,defaultPersona:actor,observerGroups:[group],observerGroupMap:{[channel]:group},
-    observerUserMap:{peer:"user",self:"bot"},observerBotUserId:"bot"};
-  const pin={world:"qqbot",channelId:channel,allowRouteDrift:false};
-  const cfg={world:{bindings:{qqbot:actor},dataDir,qqbot},activities:{personas:{[actor]:pin}}};
-  const status=(at=now)=>replyStatus(binding,cfg,grant,at);
-  assert.equal(status(),"unknown");
-  const file=join(dataDir,"qqbot-world.sqlite"), db=new DatabaseSync(file);
-  try {
-    db.exec("CREATE TABLE reply_windows(channel_id TEXT,expires_at INTEGER,next_seq INTEGER,max_seq INTEGER)");
-    const insert=db.prepare("INSERT INTO reply_windows VALUES (?,?,?,?)");
-    insert.run(channel,now+1,2,2);
-    insert.run(channel,now+2000,3,2);
-    insert.run("different",now+2000,1,3);
-  } finally { db.close(); }
-  const original=readFileSync(file);
-  assert.equal(status(),"open");
-  assert.equal(status(now+1),"closed");
-  for (const patch of [{actor:"different"},{key:"other"},{route:"other"},{source:"other"},
-                       {project:"other"},{space:"other"},{since:now+1}])
-    assert.equal(replyStatus(binding,cfg,{...grant,...patch},now),"unknown");
-  pin.allowRouteDrift=true;
-  assert.equal(status(),"unknown");
-  pin.allowRouteDrift=false;
-  qqbot.observerUserMap.another="other";
-  assert.equal(status(),"unknown");
-  delete qqbot.observerUserMap.another;
-  qqbot.observerGroups.push("other");
-  assert.equal(status(),"unknown");
-  qqbot.observerGroups.pop();
-  cfg.world.dataDir=directory;
-  assert.equal(status(),"unknown");
-  assert.deepEqual(readFileSync(file),original);
 });

@@ -1,7 +1,7 @@
 // Neither actor nor browser supplies an address, handle, project or HTTP target.
 // Only an operator-pinned route of the existing active plugin is eligible.
-import {createHash} from "node:crypto";
-import {postReceipt} from "../../../ema/src/cognition/world-posts.ts";
+import {postReceipt} from "@prism-shadow/EverMemoryArchive/world-sdk";
+import {audienceFor, configured} from "./pin.mjs";
 
 // Same wire boundary at selection, reservation and post. This is not a
 // vocabulary of acceptable conversation. Private source checks are separate.
@@ -19,25 +19,6 @@ export function outsideText(text){
 export const contactHour = (hour,anytime) => Number.isInteger(hour) && hour>=0 && hour<24 &&
   (anytime===true || hour>=9 && hour<22);
 
-export function routePin(actor,appId,channel,group) {
- return createHash("sha256").update(JSON.stringify([actor,String(appId),channel,String(group)])).digest("hex");
-}
-function configured(actor,config){
- const qq=config?.world?.qqbot,t=config?.activities?.personas?.[actor];
- const ch=t?.channel_id,groups=qq?.observer_groups,map=qq?.observer_group_map;
- if(!actor||!qq?.app_id||config.world.bindings?.qqbot!==actor||qq.default_persona!==actor||
-    !/^qqbot:group:[\w-]{5,160}$/.test(ch)||t?.world!=="qqbot"||t.allow_route_drift!==false||
-    !Array.isArray(groups)||groups.length!==1||!groups[0]||!map||Object.keys(map).length!==1||
-    String(map[ch]??map[ch.slice("qqbot:group:".length)])!==String(groups[0]))return;
- return {world:t.world,channel:ch,pin:routePin(actor,qq.app_id,ch,groups[0])};
-}
-// Read authority is for the *same* installed conversation as the grant.
-// A contact preference cannot select a destination or grant delivery.
-export function audienceFor(actor,config,grant){
- const target=configured(actor,config);
- if(target&&grant?.actor===actor&&target.pin===grant.pin)
-   return {world:target.world,channel:target.channel,outgoing:config.activities.personas[actor].initiative==="outgoing"};
-}
 export function routeFor(actor,config,live){
  const target=configured(actor,config),qq=config?.world?.qqbot;
  if(!target||live?.configured!==true||live?.gatewayState!=="ready"||live.defaultPersona!==actor||

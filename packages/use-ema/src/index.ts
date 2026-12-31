@@ -36,6 +36,7 @@ import {
   EmaWorldPluginRegistry,
   type BindRoom,
   type EmaWorldContribution,
+  type LocalWorld,
   type WorldSource,
   type RegisteredWorldPluginEntry,
 } from "./world-contract.js";
@@ -90,7 +91,8 @@ export abstract class PenguinSetupUsage {
   ): Promise<Array<{ date: string; cost: number }>>;
 }
 
-const RESERVED_WORLD_IDS = new Set(["channel", "routes"]);
+// Each connector owns [world.<id>], never the host's routing or installation keys.
+const RESERVED_WORLD_IDS = new Set(["channel", "routes", "data_dir", "bindings", "installed", "installed_by_persona"]);
 
 function collectWorldContributions(
   rawContributions: ReadonlyArray<{ id: string; from?: string; data: unknown; code?: unknown }>,
@@ -98,6 +100,7 @@ function collectWorldContributions(
   mounts: AsyncDisposableStack,
 ) {
   const worldsById = new Map<string, RegisteredWorldPluginEntry>();
+  const local = new Map<string, LocalWorld>();
   const homes: RegisteredWorldPluginEntry[] = [];
   for (const entry of rawContributions) {
     const data = entry.data as unknown as EmaWorldContribution;
@@ -117,7 +120,7 @@ function collectWorldContributions(
     if (worldsById.has(safeWorldId)) {
       throw new Error(`[use-ema] Duplicate world contribution for worldId '${safeWorldId}'.`);
     }
-    const { moduleUrl, residence, dispose } = source(req => client.ownerRequest({ world: safeWorldId }, req));
+    const { moduleUrl, residence, settings, contact, dispose } = source(req => client.ownerRequest({ world: safeWorldId }, req));
     if (dispose) mounts.defer(dispose);
     const url = new URL(moduleUrl);
     if (url.protocol !== "file:") throw Error("Expected an installed World module: " + safeWorldId);
@@ -151,10 +154,16 @@ function collectWorldContributions(
       configFields: Array.isArray(data.configFields) ? data.configFields : undefined,
     };
     worldsById.set(safeWorldId, installed);
+    if (settings || contact) local.set(safeWorldId, { settings, contact });
     if (residence) homes.push(installed);
   }
   // Never assign a private archive by contribution order. Other Worlds can still run.
   if (homes.length > 1) for (const home of homes) worldsById.delete(home.worldId);
+  // The registry and child receive only data. No callbacks or account state cross IPC.
+  if (local.size) {
+    client.local = id => worldsById.has(id) ? local.get(id) : undefined;
+    mounts.defer(() => local.clear());
+  }
   return { entries: worldsById, home: homes.length === 1 ? homes[0] : undefined };
 }
 
@@ -330,6 +339,7 @@ export class UseEmaPlugin {
     })();
     try {
       const { entries, home } = collectWorldContributions(contributions.worlds ?? [], world, mounts);
+      actors.local = world.local;
       if (home) {
         // Take executable code from the verified entry itself, not the contributor's return value.
         const { residence: code }: Pick<ReturnType<WorldSource>, "residence"> = await import(home.moduleUrl);
@@ -423,6 +433,8 @@ export type {
   EmaWorldFactoryDeps,
   EmaWorldPluginRegistrySlots,
   RegisteredWorldPluginEntry,
+  WorldContact,
+  WorldSettings,
   WorldSource,
   RoomLaunch,
 } from "./world-contract.js";

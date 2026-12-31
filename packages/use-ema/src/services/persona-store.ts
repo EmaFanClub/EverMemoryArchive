@@ -973,5 +973,6 @@ export function resolveTargetPersonaId(
 ): string | null {
   const trimmed = (requestedId || "").trim();
   if (trimmed) return trimmed;
-  return listPersonaIds(personasDir)[0] ?? null;
+  const ids = listPersonaIds(personasDir);
+  return ids.length === 1 ? ids[0] : null;
 }

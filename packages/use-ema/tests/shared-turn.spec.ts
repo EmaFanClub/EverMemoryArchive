@@ -1,3 +1,6 @@
+import { contact } from "../../ema-world-qqbot/src/contact.js";
+const local=(world:string)=>world==="qqbot"?{contact}:undefined;
+const actors={local,status:()=>({state:"unmanaged" as const}),port:()=>undefined,space:()=>undefined};
 import {it,expect} from "vitest";
 import {mkdtempSync,writeFileSync,mkdirSync,rmSync} from "node:fs";
 import {join} from "node:path";
@@ -6,16 +9,16 @@ import {actorDigest,actorBinding,actorFrame,actorProjection,contactGrant,sharedR
 import {contactFor,contactTurn,encounter} from "../src/services/shared-turn.js";
 const channel="qqbot:group:groupLink",who="demo";
 const config:any={activities:{personas:{[who]:{channelId:channel,world:"qqbot",allowRouteDrift:false}}},
- world:{bindings:{qqbot:who},qqbot:{defaultPersona:who,appId:"example",observerBotUserId:"system",
- observerGroups:["group"],observerGroupMap:{groupLink:"group"},observerUserMap:{official:"visitor"}}}};
+ world:{dataDir:".",bindings:{qqbot:who},sections:{qqbot:{default_persona:who,app_id:"example",observer_bot_user_id:"202",
+ observer_groups:["group"],observer_group_map:{groupLink:"group"},observer_user_map:{official:"101"}}}}};
 it("same existing conversation: ACK-only invitation, observer reply, arrival, refusal, zero sends",async()=>{
  const root=mkdtempSync(join(tmpdir(),"ema-shared-route-")),dir=join(root,who);
  const home=process.env.HOME,profile=process.env.USERPROFILE;
  process.env.HOME=root;process.env.USERPROFILE=root;
  try{
    mkdirSync(dir);
-   const route=contactFor("qqbot",channel,who,config)!;
-   expect(route.people).toEqual(["official","obs:visitor"]);
+   const route=contactFor("qqbot",channel,who,config,actors)!;
+   expect(route.people).toEqual(["official","obs:101"]);
    const key=actorDigest(dir),store=join(root,".local/share/ema/actor-spaces",key);
    mkdirSync(store,{recursive:true,mode:0o700});
    const grant={v:1,key,space:"studio:chat",actor:who,project:"p",source:"e".repeat(64)};
@@ -29,7 +32,7 @@ it("same existing conversation: ACK-only invitation, observer reply, arrival, re
    const view=()=>actorProjection(actorFrame(binding,Date.now()),"arrival");
    let i=0;
    const event=(sender?:string,preview=false)=>encounter.remote(contactTurn(dir,"p",who,config,"qqbot",channel,Date.now(),
-     sender?[{id:"id"+(++i),sender:{id:sender,name:"same"},timestamp:Date.now(),world:"qqbot",partId:channel,content:"虚构答复"}]:[],preview));
+     sender?[{id:"id"+(++i),sender:{id:sender,name:"same"},timestamp:Date.now(),world:"qqbot",partId:channel,content:"虚构答复"}]:[],preview,actors));
    const invite=(spoken:boolean)=>{
       const turn=event();
       expect(turn.hint).not.toMatch(/<Shared:|penguin|invite offer/);
@@ -49,9 +52,9 @@ it("same existing conversation: ACK-only invitation, observer reply, arrival, re
      turn.finish(false);
    };
    await new Promise(done=>setTimeout(done,5));
-   respond("obs:visitor","accepted");
+   respond("obs:101","accepted");
    expect(view().shared?.[0]?.state).toBe("accepted");
-   expect(view().context).not.toMatch(/虚构答复|晚上一起读书吗|groupLink|obs:visitor/);
+   expect(view().context).not.toMatch(/虚构答复|晚上一起读书吗|groupLink|obs:101/);
    await new Promise(done=>setTimeout(done,5));
    respond("official","declined");
    expect(view().shared?.[0]?.state).toBe("declined");

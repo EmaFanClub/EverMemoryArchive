@@ -17,14 +17,13 @@ import { parse as parseToml, stringify as stringifyToml } from "smol-toml";
 import {
   parseActivitiesConfig,
   parseBudgetConfig,
-  parseQQBotConfig,
   parseSensesConfig,
   parseStringRecord,
   requireNonEmptyString,
-  requireStringArray,
   resolveConfigRelativePath,
 } from "./config-parsers.js";
 import {
+  requireStringArray,
   DEFAULT_GLOBAL_CONFIG_PATH,
   DEFAULT_PENGUIN_PROJECT_ID,
   resolveEmaPluginDataDir,
@@ -38,28 +37,27 @@ import {
 export * from "./config-types.js";
 export * from "./config-writers.js";
 
-export function parseQQBotChannelId(
-  channelId: string,
-): { scope: "c2c" | "group"; openId: string } | null {
-  for (const scope of ["c2c", "group"] as const) {
-    const prefix = `qqbot:${scope}:`;
-    if (channelId.startsWith(prefix)) {
-      const openId = channelId.slice(prefix.length).trim();
-      return openId ? { scope, openId } : null;
-    }
-  }
-  return null;
+export { parseStringRecord, resolveConfigRelativePath } from "./config-parsers.js";
+export { readRegularFileBounded } from "./safe-file-read.js";
+
+/** Inspect only the selected World's settings, from the same bytes as its bindings. */
+export function worldSection(cfg: EmaGlobalConfig, id: string): Readonly<Record<string, unknown>> {
+  const sections = cfg.world.sections;
+  const raw = sections && Object.hasOwn(sections, id) ? sections[id] : undefined;
+  if (raw === undefined) return {};
+  if (!raw || typeof raw !== "object" || Array.isArray(raw))
+    throw Error(`[EMA Config Panic] Invalid [world.${id}] in ${cfg.configPath}`);
+  return raw as Record<string, unknown>;
 }
 
-/** The QQ adapter and the host must agree on the override before applying a default. */
-export function qqChannelPersona(
-  map: Readonly<Record<string, string>> | undefined,
-  channelId: string,
-): string | undefined {
-  if (!map) return undefined;
-  if (Object.hasOwn(map, channelId) && map[channelId]) return map[channelId];
-  const openId = parseQQBotChannelId(channelId)?.openId;
-  return openId && Object.hasOwn(map, openId) ? map[openId] : undefined;
+export function worldStringList(cfg: EmaGlobalConfig, id: string, field: string, defaults: string[] = []) {
+  const raw = worldSection(cfg, id)[field];
+  return raw === undefined ? defaults : requireStringArray(raw, `world.${id}.${field}`, cfg.configPath);
+}
+
+export function worldDbPath(cfg: EmaGlobalConfig, id: string) {
+  const custom = cfg.world.customDbPaths;
+  return custom && Object.hasOwn(custom, id) ? custom[id] : path.join(cfg.world.dataDir, id + "-world.sqlite");
 }
 
 /**
@@ -103,29 +101,9 @@ export function ensureEmaGlobalConfig(
       world: {
         data_dir: worldsDir,
         installed_by_persona: {},
-        web: {
-          db_path: path.join(worldsDir, "web-world.sqlite"),
-          initial_sessions: ["default"],
-        },
-        qqbot: {
-          db_path: path.join(worldsDir, "qqbot-world.sqlite"),
-          app_id: "",
-          transport: "websocket",
-          sandbox: false,
-        },
-        bilibili: {
-          db_path: path.join(worldsDir, "bilibili-world.sqlite"),
-          rooms: [],
-          video_targets: [],
-          dm_targets: [],
-        },
-        channel: {
-          db_path: path.join(worldsDir, "channel-world.sqlite"),
-          channels: [],
-        },
       },
     };
-    fs.writeFileSync(configPath, stringifyToml(initialDoc), "utf8");
+    fs.writeFileSync(configPath, stringifyToml(initialDoc), { mode: 0o600 });
   }
 
   const loaded = loadEmaGlobalConfig(configPath);
@@ -220,18 +198,10 @@ export function loadEmaGlobalConfigFromText(
 
   const dataDir = requireNonEmptyString(world.data_dir, "world.data_dir", resolvedPath);
 
-  if (!world.web || typeof world.web !== "object") {
-    throw new Error(`[EMA Config Panic] Missing [world.web] section in ${resolvedPath}`);
-  }
-  if (!world.bilibili || typeof world.bilibili !== "object") {
-    throw new Error(`[EMA Config Panic] Missing [world.bilibili] section in ${resolvedPath}`);
-  }
-  if (!world.channel || typeof world.channel !== "object") {
-    throw new Error(`[EMA Config Panic] Missing [world.channel] section in ${resolvedPath}`);
-  }
+  const { data_dir, bindings: bound, installed_by_persona, ...sections } = world;
 
   const customDbPaths: Record<string, string> = Object.create(null);
-  for (const [key, section] of Object.entries(world)) {
+  for (const [key, section] of Object.entries(sections)) {
     if (
       section &&
       typeof section === "object" &&
@@ -250,7 +220,7 @@ export function loadEmaGlobalConfigFromText(
   const cognition = parseCognitionConfig(parsed.cognition);
   const activities = parseActivitiesConfig(parsed.activities, resolvedPath);
   const budget = parseBudgetConfig(parsed.budget);
-  const bindings = parseStringRecord(world.bindings);
+  const bindings = parseStringRecord(bound);
   const model = parseModelConfig(parsed.model);
 
   const cfg: EmaGlobalConfig = {
@@ -259,46 +229,7 @@ export function loadEmaGlobalConfigFromText(
     personasDir,
     world: {
       dataDir,
-      web: {
-        dbPath: resolveConfigRelativePath(
-          requireNonEmptyString(world.web.db_path, "world.web.db_path", resolvedPath),
-          resolvedPath,
-        ),
-        initialSessions: requireStringArray(
-          world.web.initial_sessions,
-          "world.web.initial_sessions",
-          resolvedPath,
-        ),
-      },
-      qqbot: parseQQBotConfig(world.qqbot, dataDir, resolvedPath),
-      bilibili: {
-        dbPath: resolveConfigRelativePath(
-          requireNonEmptyString(world.bilibili.db_path, "world.bilibili.db_path", resolvedPath),
-          resolvedPath,
-        ),
-        rooms: requireStringArray(world.bilibili.rooms, "world.bilibili.rooms", resolvedPath),
-        videoTargets: requireStringArray(
-          world.bilibili.video_targets,
-          "world.bilibili.video_targets",
-          resolvedPath,
-        ),
-        dmTargets: requireStringArray(
-          world.bilibili.dm_targets,
-          "world.bilibili.dm_targets",
-          resolvedPath,
-        ),
-      },
-      channel: {
-        dbPath: resolveConfigRelativePath(
-          requireNonEmptyString(world.channel.db_path, "world.channel.db_path", resolvedPath),
-          resolvedPath,
-        ),
-        channels: requireStringArray(
-          world.channel.channels,
-          "world.channel.channels",
-          resolvedPath,
-        ),
-      },
+      sections,
       customDbPaths,
       ...(bindings ? { bindings } : {}),
     },
@@ -381,11 +312,10 @@ export function loadEmaAgentConfig(
   if (!parsed.agent || typeof parsed.agent !== "object") {
     throw new Error(`[EMA Config Panic] Missing [agent] section in ${resolvedAgentPath}`);
   }
-  if (!parsed.world || typeof parsed.world !== "object") {
-    throw new Error(`[EMA Config Panic] Missing [world] section in ${resolvedAgentPath}`);
-  }
-  if (!parsed.world.web || typeof parsed.world.web !== "object") {
-    throw new Error(`[EMA Config Panic] Missing [world.web] section in ${resolvedAgentPath}`);
+  const world: EmaAgentSpecificConfig["world"] = Object.create(null);
+  for (const [id, entry] of Object.entries(parsed.world ?? {})) {
+    if (entry && typeof entry === "object" && "channel_id" in entry)
+      world[id] = {channelId: requireNonEmptyString(entry.channel_id, `world.${id}.channel_id`, resolvedAgentPath)};
   }
 
   return {
@@ -395,15 +325,7 @@ export function loadEmaAgentConfig(
       name: requireNonEmptyString(parsed.agent.name, "agent.name", resolvedAgentPath),
       owner: requireNonEmptyString(parsed.agent.owner, "agent.owner", resolvedAgentPath),
     },
-    world: {
-      web: {
-        channelId: requireNonEmptyString(
-          parsed.world.web.channel_id,
-          "world.web.channel_id",
-          resolvedAgentPath,
-        ),
-      },
-    },
+    world,
     ...(parsed.sandbox && typeof parsed.sandbox === "object"
       ? {
           sandbox: {
@@ -482,4 +404,15 @@ export function isEmaAgent(
     }
   }
   return false;
+}
+
+export function splitList(val: unknown): string[] {
+  if (Array.isArray(val)) return val.map((x) => String(x).trim()).filter(Boolean);
+  if (typeof val === "string") {
+    return val
+      .split(/[,，\n\s]+/)
+      .map((x) => x.trim())
+      .filter(Boolean);
+  }
+  return [];
 }

@@ -5,6 +5,9 @@ import {
   EmaBudgetLedger,
   loadEmaGlobalConfig,
   updateEmaWorldConfig,
+  penguinChannels,
+  splitList,
+  worldSection,
   validateBudgetPolicyConfig,
   type EmaBudgetPolicyConfig,
   type EmaGlobalConfig,
@@ -13,7 +16,6 @@ import {
   SAFE_SEGMENT_RE,
   assertSafeId,
   getAgentStateDir,
-  splitList,
   toErrorMessage,
   warnNonFatal,
   type UseEmaRuntimeOptions,
@@ -21,7 +23,8 @@ import {
   type WorkbenchResponse,
 } from "../shared.js";
 import { getOrCreateBudgetLedgerForPersona } from "../services/budget-ledger.js";
-import { bindWorld, worldBindingCandidates } from "../services/world-binding.js";
+import { bindWorld, setWorldBinding, worldBindingCandidates } from "../services/world-binding.js";
+import type { EmaWorldConfigField, WorldSettings } from "../world-contract.js";
 import { listPersonas, personaExists, resolveTargetPersonaId } from "../services/persona-store.js";
 
 export interface WorldBudgetRouteContext {
@@ -36,7 +39,7 @@ export interface WorldBudgetRouteContext {
 // is a configuration choice, not evidence that an adapter is running.
 function savedWorlds(configPath: string) {
   const { world } = parseToml(fs.readFileSync(configPath, "utf-8")) as {
-    world?: { installed?: unknown; installed_by_persona?: unknown; qqbot?: { app_secret?: unknown } };
+    world?: { installed?: unknown; installed_by_persona?: unknown };
   };
   const installed = new Set(Array.isArray(world?.installed) ? world.installed.map(String).filter(Boolean) : []);
   if (world?.installed_by_persona && typeof world.installed_by_persona === "object") {
@@ -45,7 +48,31 @@ function savedWorlds(configPath: string) {
       for (const item of list) if (typeof item === "string" && item.trim()) installed.add(item.trim());
     }
   }
-  return { installed: [...installed], hasInlineSecret: Boolean(world?.qqbot?.app_secret) };
+  return [...installed];
+}
+
+type Fields = Record<string, unknown>;
+
+// Penguin Channel is the host's built-in World. Installed Worlds supply their own code.
+const channel: WorldSettings = {
+  read: cfg => ({ channels: penguinChannels(cfg) }),
+  save: (_cfg, input, commit) => commit(section => { section.channels = splitList(input.channels); }),
+};
+const channelFields: EmaWorldConfigField[] = [{ key: "channels", label: "频道", type: "text" }];
+const textList = (value: unknown) => Array.isArray(value) && value.every(item => typeof item === "string");
+
+function publicFields(fields: EmaWorldConfigField[], values: Readonly<Fields>) {
+  const visible: Fields = {};
+  for (const { key, type } of fields) {
+    const value = values[key];
+    if (type === "secret") {
+      const flag = "has" + key[0].toUpperCase() + key.slice(1);
+      visible[flag] = Boolean(values[flag] || value);
+    } else if (typeof value === "string" || typeof value === "boolean" || textList(value)) {
+      visible[key] = value;
+    }
+  }
+  return visible;
 }
 
 export async function handleWorldAndBudgetRoute(
@@ -55,53 +82,44 @@ export async function handleWorldAndBudgetRoute(
 
   const client = runtime?.worldClient;
 
-  // World Configuration & Connection (Step 4: Connect World)
+  const settings = (id: string) => id === "channel" ? channel : client?.local?.(id)?.settings;
+  const fieldsFor = (id: string) => {
+    const fields = id === "channel" ? channelFields : runtime?.worldPlugins?.find(p => p.worldId === id)?.configFields;
+    return fields?.every(f => SAFE_SEGMENT_RE.test(f.key) && ["text", "secret", "select", "boolean"].includes(f.type)) ? fields : [];
+  };
   if (req.method === "GET" && routePath === "/world-config") {
     const personaId = resolveTargetPersonaId(req.query?.id, personasDir);
     const activeWorlds = client ? [...client.mounted.keys()] : [];
-    const { installed } = savedWorlds(globalCfg.configPath);
+    const installed = savedWorlds(globalCfg.configPath);
     const bindings = { ...globalCfg.world.bindings };
-    const defaultPersona = worldBindingCandidates(globalCfg, "qqbot")[0] ?? "";
-    if (defaultPersona) bindings.qqbot = defaultPersona;
-
-    const availablePersonas = listPersonas(personasDir).map((p) => ({
-      id: p.id,
-      name: p.name || p.id,
-    }));
-
-    let agentWebChannelId = "web:chatroom:default";
+    let agent: Record<string, Fields> = {};
     if (personaId && SAFE_SEGMENT_RE.test(personaId)) {
-      const agentCfgPath = path.join(getAgentStateDir(personaId, globalCfg), "config.toml");
-      if (fs.existsSync(agentCfgPath)) {
-        try {
-          const agentCfg = parseToml(fs.readFileSync(agentCfgPath, "utf-8")) as any;
-          if (agentCfg?.world?.web?.channel_id) {
-            agentWebChannelId = String(agentCfg.world.web.channel_id);
-          }
-        } catch (err) {
-    warnNonFatal("routes:world-budget", err);
-  }
+      const file = path.join(getAgentStateDir(personaId, globalCfg), "config.toml");
+      if (fs.existsSync(file)) {
+        try { agent = (parseToml(fs.readFileSync(file, "utf8")).world ?? {}) as typeof agent; }
+        catch (err) { warnNonFatal("routes:world-budget", err); }
       }
     }
 
-    const readLiveStatusSafe = async (worldKey: string): Promise<Record<string, unknown> | null> => {
-      if (!client?.mounted.has(worldKey)) return null;
-      try {
-        return (await client.router.read(`/world/${worldKey}/status`, {
-          method: "GET",
-        })) as Record<string, unknown>;
-      } catch {
-        return null;
+    // The response is a projection of installed contributions, not a dump of config.toml.
+    const connectors: Record<string, Fields> = {};
+    for (const id of ["channel", ...(runtime?.worldPlugins?.map(p => p.worldId) ?? [])]) {
+      const fields = fieldsFor(id);
+      if (!fields.length) continue;
+      const owner = settings(id);
+      const values = owner?.read(globalCfg, agent[id] ?? {}) ?? worldSection(globalCfg, id);
+      const view = publicFields(fields, values);
+      if (owner?.binding) {
+        const bound = worldBindingCandidates(globalCfg, id, undefined, client)[0];
+        if (bound) bindings[id] = bound;
+        view.defaultPersona = bound ?? "";
       }
-    };
-    const [qqbotLiveStatus, bilibiliLiveStatus, webLiveStatus, channelLiveStatus] =
-      await Promise.all([
-        readLiveStatusSafe("qqbot"),
-        readLiveStatusSafe("bilibili"),
-        readLiveStatusSafe("web"),
-        readLiveStatusSafe("channel"),
-      ]);
-
+      connectors[id] = view;
+    }
+    const live = await Promise.all(Object.keys(connectors).map(async id => {
+      const status = client?.mounted.has(id) ? await client.router.read(`/world/${id}/status`).catch(() => null) : null;
+      return [id, status];
+    }));
     return {
       status: 200,
       body: {
@@ -116,124 +134,50 @@ export async function handleWorldAndBudgetRoute(
         },
         worldPlugins: runtime?.worldPlugins ?? [],
         bindings,
-        personas: availablePersonas,
-        live: {
-          qqbot: qqbotLiveStatus,
-          bilibili: bilibiliLiveStatus,
-          web: webLiveStatus,
-          channel: channelLiveStatus,
-        },
-        connectors: {
-          qqbot: {
-            appId: globalCfg.world.qqbot?.appId || "",
-            hasAppSecret: Boolean(
-              globalCfg.world.qqbot?.appSecret || globalCfg.world.qqbot?.appSecretFile,
-            ),
-            transport: globalCfg.world.qqbot?.transport || "websocket",
-            sandbox: Boolean(globalCfg.world.qqbot?.sandbox),
-            defaultPersona,
-          },
-          bilibili: {
-            rooms: globalCfg.world.bilibili.rooms,
-            videoTargets: globalCfg.world.bilibili.videoTargets,
-            dmTargets: globalCfg.world.bilibili.dmTargets,
-          },
-          web: {
-            channelId: agentWebChannelId,
-            initialSessions: globalCfg.world.web.initialSessions,
-          },
-          channel: {
-            channels: globalCfg.world.channel.channels,
-          },
-        },
+        personas: listPersonas(personasDir).map(p => ({ id: p.id, name: p.name || p.id })),
+        live: Object.fromEntries(live),
+        connectors,
       },
     };
   }
 
   if (req.method === "POST" && routePath === "/world-config") {
-    const body = (req.body || {}) as {
-      id?: string;
-      action?: "install" | "uninstall" | "configure" | "bind";
-      connector?: "qqbot" | "bilibili" | "web" | "channel" | string;
-      personaId?: string;
-      config?: any;
-      testConnection?: boolean;
+    const body = (req.body ?? {}) as {
+      id?: string; action?: string; connector?: string; personaId?: string;
+      config?: Record<string, unknown>; testConnection?: boolean;
     };
-    const personaId = resolveTargetPersonaId(body.id, personasDir);
-    let safeId = "";
-    try {
-      safeId = personaId ? assertSafeId(personaId, "persona id") : "";
-    } catch (err: unknown) {
-      return { status: 400, body: { error: toErrorMessage(err) } };
-    }
-    const rawConnector = typeof body.connector === "string" ? body.connector.trim() : "";
-    if (body.connector !== undefined && (!rawConnector || !SAFE_SEGMENT_RE.test(rawConnector))) {
+    const connector = typeof body.connector === "string" ? body.connector.trim() : "";
+    if (body.connector !== undefined && !SAFE_SEGMENT_RE.test(connector)) {
       return { status: 400, body: { error: "Invalid world connector identifier." } };
     }
-    const connector = rawConnector || undefined;
-    body.connector = connector;
-    if (connector === "qqbot" && body.config?.defaultPersona !== undefined) {
-      return { status: 400, body: { error: "请使用独立的绑定选项更改 QQ 回复伙伴。" } };
+    const { config } = body;
+    if (config?.defaultPersona !== undefined) {
+      return { status: 400, body: { error: "请使用独立的绑定选项更改回复伙伴。" } };
     }
-
-    let saved;
+    let currentInstalled: string[];
     try {
-      saved = savedWorlds(globalCfg.configPath);
-    } catch (err: unknown) {
+      currentInstalled = savedWorlds(globalCfg.configPath);
+    } catch (err) {
       return { status: 500, body: { error: `Failed to read config.toml: ${toErrorMessage(err)}` } };
     }
-    const { installed: currentInstalled, hasInlineSecret } = saved;
-
-    if (body.action === "uninstall" && body.connector) {
-      const remaining = currentInstalled.filter((c) => c !== body.connector);
-      updateEmaWorldConfig(
-        globalCfg.configPath,
-        (world) => {
-          world.installed = remaining;
-          if (world.installed_by_persona && typeof world.installed_by_persona === "object") {
-            const cleaned: Record<string, unknown> = {};
-            for (const [k, v] of Object.entries(
-              world.installed_by_persona as Record<string, unknown>,
-            )) {
-              if (Array.isArray(v)) {
-                cleaned[k] = v.filter((c) => c !== body.connector);
-              }
-            }
-            world.installed_by_persona = cleaned;
+    const owner = settings(connector);
+    const router = client?.mounted.has(connector) ? client.router : undefined;
+    if (body.action === "uninstall" && connector) {
+      const installed = currentInstalled.filter(c => c !== connector);
+      updateEmaWorldConfig(globalCfg.configPath, world => {
+        world.installed = installed;
+        if (world.installed_by_persona && typeof world.installed_by_persona === "object") {
+          for (const [id, list] of Object.entries(world.installed_by_persona)) {
+            if (Array.isArray(list)) (world.installed_by_persona as Record<string, unknown>)[id] = list.filter(c => c !== connector);
           }
-          if (world.bindings && typeof world.bindings === "object") {
-            const nextBindings = { ...(world.bindings as Record<string, unknown>) };
-            delete nextBindings[body.connector!];
-            world.bindings = nextBindings;
-          }
-          if (body.connector === "qqbot" && world.qqbot && typeof world.qqbot === "object") {
-            const nextQQ = { ...(world.qqbot as Record<string, unknown>) };
-            delete nextQQ.default_persona;
-            world.qqbot = nextQQ;
-          }
-        },
-        { chmod0600: hasInlineSecret },
-      );
-      if (body.connector === "qqbot" && client?.mounted.has("qqbot")) {
-        await client.router
-          .read("/world/qqbot/actions/reconfigure", {
-            method: "POST",
-            headers: { "content-type": "application/json" },
-            body: JSON.stringify({ transport: "passive", defaultPersona: "" }),
-          })
-          .catch(() => {});
-      }
-      return {
-        status: 200,
-        body: {
-          success: true,
-          installed: remaining,
-          message: "已移除该外部世界",
-        },
-      };
+        }
+        setWorldBinding(world, connector, null, client);
+      });
+      if (router) await owner?.disconnect?.(router);
+      return { status: 200, body: { success: true, installed, message: "已移除该外部世界" } };
     }
 
-    if (body.action === "bind" && body.connector) {
+    if (body.action === "bind" && connector) {
       let targetPersona = "";
       if (typeof body.personaId === "string" && body.personaId.trim()) {
         try {
@@ -245,7 +189,7 @@ export async function handleWorldAndBudgetRoute(
           return { status: 404, body: { error: `Persona '${targetPersona}' not found.` } };
         }
       }
-      const { after, saved, applied } = await bindWorld(globalCfg.configPath, client, body.connector, targetPersona || null);
+      const { after, saved, applied } = await bindWorld(globalCfg.configPath, client, connector, targetPersona || null);
       if (!saved) return { status: 409, body: { error: "默认伙伴设置已变化，请刷新后核对。" } };
       const setting = targetPersona ? "已保存默认伙伴设置" : "已清除默认伙伴设置";
       return {
@@ -261,252 +205,71 @@ export async function handleWorldAndBudgetRoute(
       };
     }
 
-    if (body.connector && !currentInstalled.includes(body.connector)) {
-      currentInstalled.push(body.connector);
+    if (connector && !currentInstalled.includes(connector)) {
+      currentInstalled.push(connector);
     }
 
     if (body.action === "install") {
-      updateEmaWorldConfig(
-        globalCfg.configPath,
-        (world) => {
+      updateEmaWorldConfig(globalCfg.configPath, world => { world.installed = currentInstalled; });
+      return { status: 200, body: {
+        success: true, installed: currentInstalled, message: "已添加外部世界，请完成配置并绑定伴侣",
+      }};
+    }
+
+    if (config) {
+      const fields = fieldsFor(connector);
+      const input: Fields = {};
+      for (const [key, value] of Object.entries(config)) {
+        const field = fields.find(f => f.key === key);
+        const list = owner && field?.type === "text" && textList(value);
+        if (!field || (field.type === "boolean" ? typeof value !== "boolean" : typeof value !== "string" && !list) ||
+            (field.type === "select" && !field.options?.includes(String(value)))) {
+          return { status: 400, body: { error: "不支持该配置字段或选项。" } };
+        }
+        if (field.type !== "secret" || String(value).trim()) input[key] = value;
+      }
+      if (!Object.keys(input).length) return { status: 400, body: { error: "没有可保存的配置。" } };
+      const commit = (patch: (section: Fields) => void, personal?: Fields) => {
+        const id = personal && resolveTargetPersonaId(body.id, personasDir);
+        if (personal && (!id || !SAFE_SEGMENT_RE.test(id) || !personaExists(id, personasDir))) throw Error("Persona not found.");
+        updateEmaWorldConfig(globalCfg.configPath, world => {
+          const old = world[connector];
+          const section: Fields = old && typeof old === "object" ? { ...old } : {};
+          patch(section);
+          world[connector] = section;
           world.installed = currentInstalled;
-        },
-        { chmod0600: hasInlineSecret },
-      );
-      return {
-        status: 200,
-        body: {
-          success: true,
-          installed: currentInstalled,
-          message: "已添加外部世界，请完成配置并绑定伴侣",
-        },
+        });
+        if (id && personal) {
+          const dir = getAgentStateDir(id, globalCfg);
+          fs.mkdirSync(dir, { recursive: true });
+          const file = path.join(dir, "config.toml");
+          if (fs.existsSync(file)) updateEmaWorldConfig(file, world => { world[connector] = personal; });
+          else fs.writeFileSync(file, stringifyToml({ world: { [connector]: personal } }), { flag: "wx", mode: 0o600 });
+        }
       };
+      if (owner) {
+        const result = await owner.save(globalCfg, input, commit, body.testConnection !== false, router);
+        if (result) return { status: 200, body: { ...result, installed: currentInstalled } };
+      } else commit(section => Object.assign(section, input));
+    } else if (!body.testConnection || !connector) {
+      return { status: 400, body: { error: "缺少可保存的配置。" } };
     }
-
-    const worldsDir = globalCfg.world.dataDir;
-    const incomingSecret =
-      body.connector === "qqbot" && body.config && typeof body.config.appSecret === "string"
-        ? body.config.appSecret.trim()
-        : "";
-    // For official QQ Bot with live verification enabled, probe Tencent BEFORE persisting so
-    // invalid credentials never overwrite config.toml or falsely mark the bot as configured.
-    if (
-      body.connector === "qqbot" &&
-      body.config &&
-      body.testConnection !== false &&
-      client?.mounted.has("qqbot")
-    ) {
-      const candidateAppId = String(body.config.appId || "").trim();
-      const candidateSandbox = Boolean(body.config.sandbox);
-      const candidatePayload: Record<string, unknown> = {
-        appId: candidateAppId,
-        sandbox: candidateSandbox,
-      };
-      if (incomingSecret) {
-        candidatePayload.appSecret = incomingSecret;
-      } else if (globalCfg.world.qqbot?.appSecretFile) {
-        candidatePayload.appSecretFile = globalCfg.world.qqbot.appSecretFile;
-      } else if (globalCfg.world.qqbot?.appSecret) {
-        candidatePayload.appSecret = globalCfg.world.qqbot.appSecret;
-      }
-
-      const probeRes = (await client.router.read("/world/qqbot/actions/probe", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify(candidatePayload),
-      })) as { ok?: boolean; error?: string; gatewayUrl?: string };
-      if (!probeRes?.ok) {
-        const errMsg = probeRes?.error || "QQ 开放平台连接校验失败，请检查 AppID 与 AppSecret。";
-        return {
-          status: 200,
-          body: {
-            success: false,
-            saved: false,
-            probeOk: false,
-            connected: false,
-            installed: currentInstalled,
-            error: errMsg,
-            message: errMsg,
-          },
-        };
-      }
-    }
-
-    // Connection settings never choose a recipient. Only the explicit bind action does.
-    updateEmaWorldConfig(
-      globalCfg.configPath,
-      (world) => {
-        world.installed = currentInstalled;
-
-        if (body.connector === "qqbot" && body.config) {
-          const prev =
-            world.qqbot && typeof world.qqbot === "object"
-              ? { ...(world.qqbot as Record<string, unknown>) }
-              : {};
-          const appId = String(body.config.appId || "").trim();
-          const rawTransport = String(body.config.transport || "websocket").trim();
-          const transport =
-            rawTransport === "webhook" || rawTransport === "passive" ? rawTransport : "websocket";
-          const nextQQBot: Record<string, unknown> = {
-            ...prev,
-            db_path: prev.db_path || path.join(worldsDir, "qqbot-world.sqlite"),
-            app_id: appId,
-            transport,
-            sandbox: Boolean(body.config.sandbox),
-          };
-          if (incomingSecret) {
-            nextQQBot.app_secret = incomingSecret;
-            delete nextQQBot.app_secret_file;
-          }
-          world.qqbot = nextQQBot;
-        } else if (body.connector === "bilibili" && body.config) {
-          const prev =
-            world.bilibili && typeof world.bilibili === "object"
-              ? { ...(world.bilibili as Record<string, unknown>) }
-              : {};
-          world.bilibili = {
-            ...prev,
-            db_path: prev.db_path || path.join(worldsDir, "bilibili-world.sqlite"),
-            rooms: splitList(body.config.rooms),
-            video_targets: splitList(body.config.videoTargets),
-            dm_targets: splitList(body.config.dmTargets),
-          };
-        } else if (body.connector === "web" && body.config) {
-          const prev =
-            world.web && typeof world.web === "object"
-              ? { ...(world.web as Record<string, unknown>) }
-              : {};
-          world.web = {
-            ...prev,
-            db_path: prev.db_path || path.join(worldsDir, "web-world.sqlite"),
-            initial_sessions: splitList(body.config.initialSessions || ["default"]),
-          };
-        } else if (body.connector === "channel" && body.config) {
-          const prev =
-            world.channel && typeof world.channel === "object"
-              ? { ...(world.channel as Record<string, unknown>) }
-              : {};
-          world.channel = {
-            ...prev,
-            db_path: prev.db_path || path.join(worldsDir, "channel-world.sqlite"),
-            channels: splitList(body.config.channels),
-          };
-        }
-      },
-      { chmod0600: Boolean(incomingSecret || hasInlineSecret) },
-    );
-
-    if (body.connector === "web" && body.config && safeId) {
-      if (!personaExists(safeId, personasDir)) {
-        return { status: 404, body: { error: `Persona '${safeId}' not found.` } };
-      }
-      const chId = String(body.config.channelId || "web:chatroom:default").trim();
-      const agentStateDir = getAgentStateDir(safeId, globalCfg);
-      fs.mkdirSync(agentStateDir, { recursive: true });
-      const agentCfgPath = path.join(agentStateDir, "config.toml");
-      let agentCfg: any = {};
-      if (fs.existsSync(agentCfgPath)) {
-        try {
-          agentCfg = parseToml(fs.readFileSync(agentCfgPath, "utf-8"));
-        } catch {
-          agentCfg = {};
-        }
-      }
-      agentCfg.world ??= {};
-      agentCfg.world.web = { channel_id: chId };
-      fs.writeFileSync(agentCfgPath, stringifyToml(agentCfg), "utf-8");
-    }
-
-    const configUpdated = Boolean(body.config && body.connector);
-
-    // Official QQ Bot supports zero-restart hot reconnect immediately after verified save.
-    if (body.connector === "qqbot" && body.config) {
-      const latestCfg = loadEmaGlobalConfig(globalCfg.configPath);
-      const latestQQBot = latestCfg.world.qqbot;
-      const qqbotMounted = client?.mounted.has("qqbot");
-      if (client && qqbotMounted && latestQQBot) {
-        const defaultPersona = worldBindingCandidates(latestCfg, "qqbot")[0] ?? "";
-        let reconfigRes: { ok?: boolean; error?: string; status?: Record<string, unknown> } | null = null;
-        try {
-          reconfigRes = (await client.router.read("/world/qqbot/actions/reconfigure", {
-            method: "POST",
-            headers: { "content-type": "application/json" },
-            body: JSON.stringify({ ...latestQQBot, defaultPersona, waitReadyMs: 6_000 }),
-          })) as { ok?: boolean; error?: string; status?: Record<string, unknown> };
-        } catch (err: unknown) {
-          return {
-            status: 200,
-            body: {
-              success: false,
-              saved: true,
-              probeOk: true,
-              connected: false,
-              installed: currentInstalled,
-              error: toErrorMessage(err),
-              message: `配置已保存，但热重载 QQ 网关失败：${toErrorMessage(err)}`,
-            },
-          };
-        }
-
-        if (reconfigRes?.ok === false) {
-          const errMsg =
-            reconfigRes.error ||
-            String(reconfigRes.status?.lastError || "WebSocket 网关握手失败，请检查机器人事件权限。");
-          return {
-            status: 200,
-            body: {
-              success: false,
-              saved: true,
-              probeOk: true,
-              connected: false,
-              installed: currentInstalled,
-              liveStatus: reconfigRes.status ?? null,
-              error: errMsg,
-              message: errMsg,
-            },
-          };
-        }
-
-        const isReady = reconfigRes?.status?.gatewayState === "ready";
-        const modeHint =
-          latestQQBot.transport === "webhook"
-            ? "校验通过并已生效（Webhook 模式需配合公网 HTTPS 反代监听）"
-            : isReady
-              ? defaultPersona
-                ? "已连上官方 QQ 机器人，现在可以直接在 QQ 里发消息测试"
-                : "已连上 QQ 网关，请选择一位绑定伴侣后启用自动回复"
-              : "校验通过，正在完成 WebSocket 握手（状态将自动刷新）";
-        return {
-          status: 200,
-          body: {
-            success: true,
-            saved: true,
-            probeOk: true,
-            connected: isReady,
-            restartRequired: false,
-            installed: currentInstalled,
-            liveStatus: reconfigRes?.status ?? null,
-            message: modeHint,
-          },
-        };
-      }
-    }
-
+    const configUpdated = Boolean(config);
     let probeMessage = configUpdated
       ? "配置已写入 config.toml（重新加载插件后对已启动的世界实例生效）"
-      : "配置已写入 config.toml";
+      : "仅检测连接，不修改配置";
     if (body.testConnection) {
-      const targetWorld = body.connector || "web";
+      const targetWorld = connector;
       if (!client?.mounted.has(targetWorld)) {
-        probeMessage = `配置已保存，但尚未挂载 ${targetWorld} 世界插件（请在 Penguin 插件市场安装并启用 @penguinharness/ema-world-${targetWorld}）`;
+        probeMessage = `尚未挂载 ${targetWorld} 世界插件（请在 Penguin 插件市场安装并启用 @penguinharness/ema-world-${targetWorld}）`;
       } else {
         try {
           await client.router.read(`/world/${targetWorld}`, { method: "GET" });
           probeMessage = configUpdated
             ? `配置已保存，当前世界网关 (/world/${targetWorld}) 连通正常（新参数将在重新加载插件后生效）`
-            : `配置已保存，世界网关 (/world/${targetWorld}) 连通正常`;
+            : `世界网关 (/world/${targetWorld}) 连通正常`;
         } catch (e: unknown) {
-          probeMessage = `配置已保存，世界网关探测失败 (${(toErrorMessage(e) || "连接失败")})`;
+          probeMessage = `世界网关探测失败 (${(toErrorMessage(e) || "连接失败")})`;
         }
       }
     }
@@ -524,11 +287,7 @@ export async function handleWorldAndBudgetRoute(
 
   // ---- Dual-Track Budget & Multimodal Sense Authorization API ----
   if (routePath === "/budget" && req.method === "GET") {
-    const rawPid =
-      (req.query?.personaId || "").trim() ||
-      globalCfg.world.qqbot?.defaultPersona ||
-      listPersonas(personasDir)[0]?.id ||
-      "";
+    const rawPid = resolveTargetPersonaId(req.query?.personaId, personasDir);
     let safePid = "";
     try {
       safePid = rawPid ? assertSafeId(rawPid, "personaId") : "";
@@ -604,11 +363,7 @@ export async function handleWorldAndBudgetRoute(
     if (!decision) {
       return { status: 400, body: { error: "decision must be 'approved' or 'denied'." } };
     }
-    const rawPid =
-      (body.personaId || req.query?.personaId || "").trim() ||
-      globalCfg.world.qqbot?.defaultPersona ||
-      listPersonas(personasDir)[0]?.id ||
-      "";
+    const rawPid = resolveTargetPersonaId(body.personaId || req.query?.personaId, personasDir);
     if (!rawPid) {
       return { status: 400, body: { error: "personaId is required." } };
     }

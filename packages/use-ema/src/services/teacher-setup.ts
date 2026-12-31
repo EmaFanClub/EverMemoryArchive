@@ -226,7 +226,7 @@ async function execute(
     before.next !== "choose_persona" ||
     runtime.worldClient?.mounted.get(target) !== mount ||
     !personaExists(persona, cfg.personasDir) ||
-    worldBindingCandidates(resolveEmaConfig(runtime), target).length > 0
+    worldBindingCandidates(resolveEmaConfig(runtime), target, undefined, client).length > 0
   )
     return { ok: false, stage: "binding_not_available", world: before };
   const { after, applied: ok } = await bindWorld(cfg.configPath, client, target, persona);

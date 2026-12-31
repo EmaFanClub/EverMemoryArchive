@@ -1,3 +1,5 @@
+import { contact } from "../../ema-world-qqbot/src/contact.js";
+const local=(world:string)=>world==="qqbot"?{contact}:undefined;
 import { contextSink, createInbox } from "../src/services/inbox-receipts.js";
 import { contactFor } from "../src/services/shared-turn.js";
 import { openTextWorld } from "../src/services/text-world.js";
@@ -167,8 +169,8 @@ it("holds a due quiet turn behind an inbound message and consumes only live cues
   save("grant",grant);
   const channel="qqbot:group:pair", world="qqbot";
   const latestCfg:any={personasDir:home,activities:{personas:{iris:{world,channelId:channel,allowRouteDrift:false}}},
-    world:{bindings:{qqbot:"iris"},qqbot:{appId:"app",defaultPersona:"iris",observerGroups:["group"],
-      observerGroupMap:{pair:"group"},observerUserMap:{official:"peer"},observerBotUserId:"self"}}};
+    world:{dataDir:".",bindings:{qqbot:"iris"},sections:{qqbot:{app_id:"app",default_persona:"iris",observer_groups:["group"],
+      observer_group_map:{pair:"group"},observer_user_map:{official:"101"},observer_bot_user_id:"202"}}}};
   const resolve=()=>({personaId:"iris",latestCfg});
   const actor=await boot(async (q:any)=>{
     calls.push(q);
@@ -176,11 +178,11 @@ it("holds a due quiet turn behind an inbound message and consumes only live cues
     await q.room("rest",{},()=>{});
     return {speech:""};
   },60);
-  const actors={status:()=>({state:"online" as const}),space:()=>spaces,port:()=>actor};
+  const actors={local,status:()=>({state:"online" as const}),space:()=>spaces,port:()=>actor};
   const sink=contextSink(world,resolve,home,new ContextPerception(),actors);
-  const signal={channel,sender:"obs:peer",reason:"reply-unavailable" as const};
+  const signal={channel,sender:"obs:101",reason:"reply-unavailable" as const};
   expect(sink(signal)).toBeUndefined();
-  const route=sharedRoute(contactFor(world,channel,"iris",latestCfg)!);
+  const route=sharedRoute(contactFor(world,channel,"iris",latestCfg,actors)!);
   save("shared-access",{...grant,route,since:Date.now()-5000});
   expect(sink({...signal,sender:"obs:stranger"})).toBeUndefined();
   expect(sink(signal)).toBeDefined(); // becomes ineligible when the person is re-bound below
@@ -199,7 +201,7 @@ it("holds a due quiet turn behind an inbound message and consumes only live cues
   stage("done");
   await vi.advanceTimersByTimeAsync(2);
   expect(calls[0]?.facts.heard).toEqual({qqbot:1});
-  expect(JSON.stringify(calls[0])).not.toMatch(/obs:peer|qqbot:group:pair|official/);
+  expect(JSON.stringify(calls[0])).not.toMatch(/obs:101|qqbot:group:pair|official/);
   expect(calls[0].recipient).toBeUndefined();
   await vi.advanceTimersByTimeAsync(status.nextAt*1000-Date.now()+1);
   expect(calls).toHaveLength(2);

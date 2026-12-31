@@ -14,6 +14,7 @@ import { editFetch } from "./changes.js";
 import { editFields, editScope, finishEdit } from "./panels.js";
 import { refreshAccess, stopAccess } from "./world-access.js";
 import type { WorldCatalogEntry, WorldState, WorldSummaryStatus } from "./types.js";
+import type { EmaWorldConfigField, EmaWorldContribution } from "../src/world-contract.js";
 
 export const WORLD_CATALOG: WorldCatalogEntry[] = [
   {
@@ -41,6 +42,28 @@ export const WORLD_CATALOG: WorldCatalogEntry[] = [
     hasTest: false,
   },
 ];
+
+// A plugin can advertise fields to an older host that cannot save them.
+// Only the host's public settings projection makes a custom form editable.
+type WorldPanel = WorldCatalogEntry & Pick<EmaWorldContribution, "configFields">;
+let catalog: WorldPanel[] = WORLD_CATALOG;
+
+function worldPanels(plugins: EmaWorldContribution[], connectors: WorldState["connectors"]) {
+  const projected = (id: string) => Object.hasOwn(connectors, id) && !!connectors[id];
+  const panels: WorldPanel[] = WORLD_CATALOG.filter(item => projected(item.key));
+  for (const { worldId, displayName, description, configFields } of plugins) {
+    if (!projected(worldId) || !Array.isArray(configFields) || !configFields.length ||
+        panels.some(item => item.key === worldId)) continue;
+    if (!configFields.every(f => f?.key && (f.type === "text" || f.type === "secret" || f.type === "boolean" ||
+        (f.type === "select" && Array.isArray(f.options) && f.options.length)))) continue;
+    panels.push({ key: worldId, name: displayName, desc: description ?? "", hasTest: false, configFields });
+  }
+  return panels;
+}
+
+function fieldId(world: string, field: EmaWorldConfigField) {
+  return `world-${world}-${field.key}-${field.type}`;
+}
 
 export const worldState: WorldState = {
   installed: [],
@@ -246,7 +269,9 @@ export function getWorldSummaryAndStatus(
       : "未配置组织频道（需填写频道名并配置 PENGUIN_ORG_ID）";
     return { active, statusText: active ? "已启用" : "未配置", summary };
   }
-  return { active: false, statusText: "待配置", summary: "" };
+  const live = worldState.live[key];
+  const active = live?.configured === true;
+  return { active, statusText: active ? "已配置" : "已添加", summary: "" };
 }
 
 function biliAuthPanel(): string {
@@ -414,14 +439,32 @@ export function renderWorldConfigFields(
       </div>
     `;
   }
-  return "";
+  const fields = catalog.find(item => item.key === key)?.configFields;
+  return fields?.map(field => {
+    const id = escapeHtml(fieldId(key, field));
+    const secret = field.type === "secret";
+    const saved = secret && cfg["has" + field.key[0].toUpperCase() + field.key.slice(1)] === true;
+    const value = secret ? "" : cfg[field.key];
+    const attrs = `id="${id}" class="field-input field-input-sm" ${field.required && !saved ? "required" : ""}`;
+    const options = field.type === "boolean" ? ["false", "true"] : field.type === "select" ? field.options : undefined;
+    const input = options
+      ? `<select ${attrs}>${field.type === "boolean" ? "" : '<option value="">请选择</option>'}${options.map(option =>
+          `<option value="${escapeHtml(option)}" ${String(value) === option ? "selected" : ""}>${
+            field.type === "boolean" ? (option === "true" ? "是" : "否") : escapeHtml(option)
+          }</option>`).join("")}</select>`
+      : `<input ${attrs} type="${secret ? "password" : "text"}" autocomplete="${secret ? "new-password" : "off"}"
+          value="${escapeHtml(value ?? "")}" placeholder="${escapeHtml(field.placeholder)}">`;
+    return `<div class="field-group"><label for="${id}" class="field-label">${escapeHtml(field.label)}${
+      saved ? "（留空保持不变）" : field.required ? " *" : ""
+    }</label>${input}</div>`;
+  }).join("") ?? "";
 }
 
 export function renderWorldCatalog() {
   const listEl = document.getElementById("world-catalog-list");
   if (!listEl) return;
 
-  listEl.innerHTML = WORLD_CATALOG.map((item) => {
+  listEl.innerHTML = catalog.map((item) => {
     const isInstalled = worldState.installed.includes(item.key);
     return `
       <div class="world-catalog-row">
@@ -452,9 +495,11 @@ function savedDefault(key: string): string {
 }
 
 function worldSummary(key: string) {
-  const meta = WORLD_CATALOG.find(w => w.key === key);
+  const meta = catalog.find(w => w.key === key);
   const name = getPersonaDisplayName(savedDefault(key));
-  const { active, isError, statusText, summary } = getWorldSummaryAndStatus(key, worldState.connectors);
+  const { active, isError, statusText, summary }: WorldSummaryStatus = meta
+    ? getWorldSummaryAndStatus(key, worldState.connectors)
+    : { active: false, statusText: "暂无设置", summary: "当前宿主没有提供这个世界的可编辑配置。" };
   return `
     <div class="world-item-head">
       <span class="world-item-title">${escapeHtml(meta?.name || key)}</span>
@@ -484,7 +529,7 @@ export function renderInstalledWorldsList() {
       <div class="world-empty-card" data-edit-only>
         <div class="world-empty-title">选择一个平台立刻接入</div>
         <div class="world-quick-picks">
-          ${WORLD_CATALOG.map(
+          ${catalog.map(
             (item) =>
               `<button class="btn ${item.key === "qqbot" ? "btn-primary" : "btn-secondary"} btn-sm" data-quick-install-world="${escapeHtml(item.key)}" type="button">+ ${escapeHtml(item.name)}</button>`,
           ).join("")}
@@ -503,22 +548,22 @@ export function renderInstalledWorldsList() {
 
   if (inEditor() && !listEl.firstElementChild) {
     const { world } = editFields();
-    if (typeof world === "string" && worldState.installed.includes(world) && WORLD_CATALOG.some(item => item.key === world))
+    if (typeof world === "string" && worldState.installed.includes(world) && catalog.some(item => item.key === world))
       worldState.expandedKey = world;
   }
   listEl.innerHTML =
     noPersonaBanner +
     worldState.installed
     .map((key) => {
-      const meta = WORLD_CATALOG.find((w) => w.key === key) || { key, name: key, desc: "", hasTest: false };
-      const isExpanded = worldState.expandedKey === key;
+      const meta = catalog.find(w => w.key === key);
+      const isExpanded = meta && worldState.expandedKey === key;
       const isSaving = worldState.savingKey === key;
       const currentDefault = savedDefault(key);
       const primaryBtnLabel = isSaving
         ? "连接中…"
         : key === "qqbot"
           ? "保存并连接"
-          : meta.hasTest
+          : meta?.hasTest
             ? "保存并测试连接"
             : "保存配置";
 
@@ -528,7 +573,7 @@ export function renderInstalledWorldsList() {
             <div class="world-item-left" data-world-summary="${escapeHtml(key)}">${worldSummary(key)}</div>
             <div class="world-item-actions" data-edit-only>
               ${
-                (worldState.personas || []).length > 0
+                meta && worldState.personas.length > 0
                   ? `
                 <select class="world-bind-select" data-bind-world="${escapeHtml(key)}" aria-label="设置默认伙伴">
                   <option value="" ${!currentDefault ? "selected" : ""}>不设默认伙伴</option>
@@ -541,7 +586,7 @@ export function renderInstalledWorldsList() {
               `
                   : ""
               }
-              <button class="btn btn-secondary btn-sm" data-toggle-world-cfg="${escapeHtml(key)}" type="button">${isExpanded ? "收起" : "配置"}</button>
+              ${meta ? `<button class="btn btn-secondary btn-sm" data-toggle-world-cfg="${escapeHtml(key)}" type="button">${isExpanded ? "收起" : "配置"}</button>` : ""}
               <button class="btn btn-ghost btn-sm" data-uninstall-world="${escapeHtml(key)}" type="button">移除</button>
             </div>
           </div>
@@ -632,6 +677,7 @@ export function stopWorldPolling(): void {
   if (worldState.pollTimer) clearTimeout(worldState.pollTimer);
   worldState.pollTimer = null;
   worldState.expandedKey = worldState.savingKey = null;
+  catalog = WORLD_CATALOG;
   worldState.inlineErrorByKey = {};
   worldState.draftByKey = {};
   worldState.biliAuth = null;
@@ -666,6 +712,7 @@ export async function loadWorldConfig(preserveEditor = false): Promise<void> {
 
     worldState.installed = Array.isArray(data.installed) ? data.installed : [];
     worldState.connectors = data.connectors || {};
+    catalog = worldPanels(Array.isArray(data.worldPlugins) ? data.worldPlugins : [], worldState.connectors);
     worldState.bindings = data.bindings || {};
     worldState.personas = Array.isArray(data.personas) ? data.personas : [];
     worldState.live = data.live || {};
@@ -881,7 +928,10 @@ async function postWorldConfig(body: Record<string, unknown>) {
     body: JSON.stringify(body),
   }, standalone ? "manual" : undefined);
   const data = await res.json();
-  if (!res.ok || (data.success !== true && !res.headers.get("X-Ema-Edit")))
+  // QQ can persist settings even if its connection probe failed.
+  const saved = res.headers.has("X-Ema-Edit") &&
+    (body.action !== "configure" || (body.connector === "qqbot" && data.saved === true));
+  if (!res.ok || (data.success !== true && !saved))
     throw new Error(data.error || data.message || "世界配置未确认");
   if (!standalone) finishEdit(scope?.signal, true);
   return data;
@@ -940,6 +990,17 @@ export async function saveWorldConnector(connector: string, testConnection: bool
     config = {
       channels: inputById("channel-list")?.value.trim() || "",
     };
+  } else {
+    const fields = catalog.find(item => item.key === connector)?.configFields;
+    if (!fields?.length) return showError("这个世界未提供可保存的设置。");
+    for (const field of fields) {
+      const id = fieldId(connector, field);
+      const input = field.type === "select" || field.type === "boolean" ? selectById(id) : inputById(id);
+      if (!input) return showError("世界设置已变化，请重新打开配置。");
+      if ((field.type === "secret" || field.type === "select") && !input.value.trim()) continue;
+      config[field.key] = field.type === "boolean" ? input.value === "true" : input.value;
+    }
+    if (!Object.keys(config).length) return showError("没有填写新设置，原配置未更改。");
   }
 
   worldState.savingKey = connector;

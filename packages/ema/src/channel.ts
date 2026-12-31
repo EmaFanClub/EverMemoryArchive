@@ -10,7 +10,6 @@
  */
 
 import { createHash } from "node:crypto";
-import type { EmaGlobalConfig } from "./config-types.js";
 import type { ActorBinding } from "./cognition/actor-turn.js";
 import { constants, lstatSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -24,7 +23,7 @@ export function normalizeFriendlySpeakerName(name: string | undefined, fallback:
 /** A route-local display label, never proof of identity or authority. */
 export function worldSpeaker(world: string, channel: string, senderId: string | undefined, senderName: string | undefined) {
   const name = normalizeFriendlySpeakerName(senderName, "");
-  // QQ observer records can pair an obs:<id> key with the bare ID as a fallback name.
+  // Observer records can pair an obs:<id> key with the bare ID as a fallback name.
   if (name && name !== senderId && senderId !== "obs:" + name) return name;
   if (!senderId) return "对方";
   const key = JSON.stringify([world, channel, senderId]);
@@ -37,22 +36,6 @@ export function sharedRoute(p: SharedRoute) {
       !Array.isArray(p.people) || !p.people.length ||
       [p.channel,p.account,...p.people].some(id => typeof id !== "string" || !id.trim())) return "";
   return createHash("sha256").update(JSON.stringify([p.world,p.channel,p.account,[...p.people].sort()])).digest("hex");
-}
-
-/** The official and observer IDs must identify one peer on one pinned route. */
-export function contactFor(world: string, channel: string, persona: string, config?: EmaGlobalConfig): SharedRoute | undefined {
-  const pin = config?.activities?.personas?.[persona];
-  if (world !== "qqbot" || !pin || pin.world !== world || pin.channelId !== channel ||
-      pin.allowRouteDrift !== false || config?.world?.bindings?.[world] !== persona) return;
-  const q = config.world.qqbot, groups = q?.observerGroups, links = q?.observerGroupMap;
-  if (!q?.appId || q.defaultPersona !== persona || !channel.startsWith("qqbot:group:") ||
-      !Array.isArray(groups) || groups.length !== 1 || !groups[0] || !links || Object.keys(links).length !== 1 ||
-      String(links[channel] ?? links[channel.slice("qqbot:group:".length)]) !== String(groups[0])) return;
-  const people = Object.entries(q.observerUserMap ?? {}).filter(([, id]) => String(id) !== String(q.observerBotUserId));
-  if (people.length !== 1) return;
-  const [official, observer] = people[0]!;
-  if (!official || !observer || official.startsWith("obs:") || official.startsWith("bot:")) return;
-  return { world, channel, account: JSON.stringify([String(q.appId), String(groups[0])]), people: [official, "obs:" + observer] };
 }
 
 /** Verify a mounted route, or an existing digest from an older caller. */

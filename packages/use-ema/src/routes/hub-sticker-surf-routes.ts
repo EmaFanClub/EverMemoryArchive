@@ -37,7 +37,6 @@ function resolvePersonaId(
   const validIds = new Set(listPersonaIds(cfg.personasDir));
   const candidate =
     rawPid?.trim() ||
-    cfg.world.qqbot?.defaultPersona?.trim() ||
     (validIds.size === 1 ? [...validIds][0] : "");
   if (!candidate) {
     return { ok: false, response: jsonRes({ error: "personaId is required." }, 400) };

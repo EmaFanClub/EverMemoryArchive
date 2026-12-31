@@ -16,7 +16,6 @@ import { digest, owned, read } from "../../ema/runtime/io.mjs";
 import { worldCheckpoint } from "../../ema-world-room-hd0/runtime/checkpoint.mjs";
 import { installedLibrary } from "../../ema-world-room-hd0/runtime/reading-habitat.mjs";
 import { Scene } from "../../ema-world-room-hd0/runtime/scene.mjs";
-import { audienceFor } from "../src/services/qq-delivery.mjs";
 
 const root = homedir();
 const project = join(root, ".penguin/data/projects/default_project");
@@ -44,7 +43,7 @@ function residentPaths(resident, id) {
   check(grant?.source === digest(home), "grant");
   const file = join(code, "outside-grant.json");
   const contact = existsSync(file) ? read(file) : null;
-  if (contact) check(owned(file, false, 1024) && audienceFor(id, cfg, contact), "contact");
+  if (contact) check(owned(file, false, 1024), "contact");
   return { id, agentId, resident, role, home, cfg, contact, source: grant.source,
     owner: join(app, "actors", id), marker: join(role, ".creation.json") };
 }
@@ -111,6 +110,10 @@ function register(p, saved, world, lease, chat) {
 export async function adopt(mode, resident, id, option) {
   check(["check", "adopt", "verify"].includes(mode), "mode");
   const p = residentPaths(resident, id);
+  if (p.contact) {
+    const { audienceFor } = await import("../../ema-world-qqbot/src/pin.mjs");
+    check(audienceFor(id, p.cfg, p.contact), "contact");
+  }
   const lease = mode === "adopt" ? acquireArchiveWriter(p.home, p.source) : null;
   const checkpoint = () => lease ? lease.read() : readArchiveCheckpoint(p.home, p.source);
   try {

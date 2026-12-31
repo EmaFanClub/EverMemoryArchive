@@ -1,7 +1,6 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { evaluateQuietPolicy } from "../src/activities/quiet-policy.js";
 import type { QuietPolicyConfig } from "../src/activities/types.js";
-import { parseQQBotConfig } from "../src/config-parsers.js";
 import { PenguinServerLLMClient } from "../src/cognition/llm-client.js";
 import { watchTurn } from "../src/cognition/sse-stream.js";
 
@@ -41,14 +40,7 @@ describe("Operator limits are opt-in", () => {
         .action,
     ).toBe("drop");
   });
-  it("distinguishes an absent, zero and invalid QQ limit", () => {
-    const parse = (x: unknown) =>
-      parseQQBotConfig({ proactive_daily_limit: x }, ".", "fixture")?.proactiveDailyLimit;
-    expect(parse(undefined)).toBeUndefined();
-    expect(parse(0)).toBe(0);
-    expect(parse(5)).toBe(5);
-    for (const x of [-1, "4", 1.2, NaN]) expect(() => parse(x)).toThrow(/proactive_daily_limit/);
-  });
+
 });
 
 afterEach(() => {
