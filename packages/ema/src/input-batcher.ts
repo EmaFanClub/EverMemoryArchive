@@ -11,7 +11,9 @@ import path from "node:path";
 import { DatabaseSync, type StatementSync } from "node:sqlite";
 import { formatLocalHms } from "./input-xml.js";
 export { escapeXml, formatBatchToXml, MAX_OBSERVER_CONTEXT_MESSAGES, validateInputXml, type FormatBatchXmlOptions } from "./input-xml.js";
-import type { EmaAttachment, EmaInput, EmaInputBatcher, Disposable } from "./interfaces.js";
+import type { EmaAttachment, EmaInput, EmaInputBatcher, Disposable } from "#world/interfaces.js";
+import type { ContextStage, InboxRoute, InboxStage, InboxEvent, InboxTicket as Ticket } from "#actor/inbox-store.js";
+export type { ContextStage, InboxMode, InboxBasis, InboxStage, InboxRoute, InboxEvent } from "#actor/inbox-store.js";
 
 /** Inbound scheduling is independent of attention and outbound
  * grants. Only a mounted host interprets a World envelope. The queue stores
@@ -22,7 +24,6 @@ import type { EmaAttachment, EmaInput, EmaInputBatcher, Disposable } from "./int
  * enqueue that item and never use a match on words, names or timestamps.
  */
 export type ContextNotice = Readonly<{ channel:string; sender:string; reason:"reply-unavailable" }>;
-export type ContextStage = "observed"|"included"|"contextReturned"|"contextFailed"|"superseded";
 export interface ContextHandle {
   /** A remote sink confirms admission asynchronously. A local handle is already accepted. */
   readonly accepted?: Promise<boolean>;
@@ -97,13 +98,6 @@ export class ContextPerception {
   }
 }
 
-export type InboxMode = "prompt" | "balanced" | "arrival";
-export type InboxBasis = "direct" | "reply" | "owner" | "contact" | "ordinary";
-export type InboxStage = ContextStage | "queued" | "batched" | "session" | "submitted" | "returned" |
-  "phone" | "posted" | "done" | "failed" | "unrouted" | "changed";
-export type InboxRoute = { actor: string; basis: InboxBasis; mode: InboxMode };
-type Ticket = InboxRoute & { ref: string; queued: number };
-export type InboxEvent = Ticket & { stage: InboxStage; at: number; count: number };
 export interface InboxAttention {
   classify(input: EmaInput): InboxRoute | undefined;
   record(event: InboxEvent): void;

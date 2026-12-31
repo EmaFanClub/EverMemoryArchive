@@ -1,0 +1,66 @@
+{
+  "name": "@penguinharness/ema-world-room-hd0",
+  "version": "0.2.1",
+  "description": "HD0 World adapter for EMA Rooms. Code only; no third-party scene or avatar assets are included.",
+  "keywords": [
+    "penguin-plugin",
+    "penguinharness",
+    "ema",
+    "ema-world",
+    "hd0"
+  ],
+  "author": "Ema Fan Club",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/EmaFanClub/EverMemoryArchive.git",
+    "directory": "plugins/ema-world-room-hd0"
+  },
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./acquire": {
+      "types": "./dist/acquire.d.ts",
+      "default": "./dist/acquire.js"
+    }
+  },
+  "files": [
+    "dist/index.js",
+    "dist/index.d.ts",
+    "dist/acquire.js",
+    "dist/acquire.d.ts",
+    "ifaces.json",
+    "README.md"
+  ],
+  "scripts": {
+    "gen:ifaces": "penguin-gen-ifaces --project tsconfig.json --out ifaces.json",
+    "build": "pnpm run gen:ifaces && tsup",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test --test-concurrency=4 tests/*.check.mjs && vitest run tests"
+  },
+  "engines": {
+    "node": ">=24"
+  },
+  "peerDependencies": {
+    "@prismshadow/penguin-core": ">=0.2.21"
+  },
+  "peerDependenciesMeta": {
+    "@prismshadow/penguin-core": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@prism-shadow/EverMemoryArchive": "workspace:*",
+    "@prismshadow/penguin-core": "^0.2.21",
+    "@types/three": "0.180.0",
+    "entities": "6.0.1",
+    "modern-tar": "0.8.7",
+    "rxjs": "7.8.2",
+    "three": "0.180.0"
+  }
+}

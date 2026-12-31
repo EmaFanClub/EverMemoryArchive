@@ -2,7 +2,7 @@
 /**
  * Automated end-to-end release script for EverMemoryArchive:
  *   1. Validates semver & CHANGELOG.md section for `## [<version>]`
- *   2. Bumps every `packages/<pkg>/package.json` to `<version>`
+ *   2. Bumps public packages and plugins to `<version>`
  *   3. Runs full `pnpm build`, `pnpm typecheck`, `pnpm test`, and UI tarball check
  *   4. Commits `release(v<version>)`, creates annotated tag `v<version>`, pushes branch + tag
  *   5. Waits for GitHub Actions `release.yml` to publish the GitHub Release & `.tgz` assets
@@ -23,6 +23,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { listWorkspacePackageManifests, verifyAllPluginTarballs, verifyZeroNpmPlugins } from "./check-packages.mjs";
 import { pnpmCommand } from "./pnpm-command.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -37,10 +38,17 @@ const PLUGINS_INDEX_GIT_URL = `https://github.com/${PLUGINS_INDEX_REPO}.git`;
  */
 const PLUGIN_CATALOG_META = {
   "@penguinharness/use-ema": {
-    title: "EverMemoryArchive (EMA)",
-    title_zh: "EverMemoryArchive (EMA)",
+    title: "EMA Service",
+    title_zh: "EMA 服务",
     description_zh:
-      "EverMemoryArchive (EMA) 多伴侣工作台插件：开箱引导创建与训练长期记忆伴侣，支持人格卡导入、对话、世界接入与双轨预算管理。",
+      "管理 EverMemoryArchive (EMA) 伙伴、记忆和世界接入，可独立运行。如需桌面工坊，请同时安装同版本的 EMA 伴侣工坊。",
+    categories: ["learning-life", "entertainment"],
+  },
+  "@penguinharness/ema-studio": {
+    title: "EMA Studio",
+    title_zh: "EMA 伴侣工坊",
+    description_zh:
+      "创建、训练和管理 EMA 伙伴，聊天并查看记忆和世界。新项目请将同版本的 EMA 服务与本工坊一同应用到默认 Agent。旧工坊仍归 use-ema 的项目暂不支持原地迁移。",
     categories: ["learning-life", "entertainment"],
   },
   "@penguinharness/ema-persona-aoi-rei": {
@@ -82,10 +90,17 @@ const PLUGIN_CATALOG_META = {
     title: "EMA Rooms",
     title_zh: "EMA 房间",
     description_zh:
-      "在 Penguin 中打开本地房间与外观文件，进入三维场景，与已创建的 EMA 伙伴交谈。",
+      "在 Penguin 中体验示例房间，或通过配对来访，与已创建的 EMA 伙伴见面和交谈。",
     categories: ["entertainment", "learning-life"],
   },
-  "@penguinharness/ema-real-world": {
+  "@penguinharness/ema-world-room-hd0": {
+    title: "EMA World · HD0",
+    title_zh: "EMA 世界 · HD0 住处",
+    description_zh:
+      "让伙伴在关闭房间页面后也能继续生活。请在伙伴所在的宿主上与同版本 EMA 服务一起安装或升级。插件不含第三方场景或角色素材。",
+    categories: ["learning-life", "entertainment"],
+  },
+  "@penguinharness/ema-world-real": {
     title: "EMA Real World",
     title_zh: "EMA 现实世界",
     description_zh:
@@ -197,16 +212,6 @@ function resolveGithubOwner(explicitOwner) {
   throw new Error(
     "Unable to determine GitHub login. Pass --owner <github-handle> or run `gh auth login`.",
   );
-}
-
-function listWorkspacePackageManifests() {
-  const packagesDir = path.join(REPO_ROOT, "packages");
-  return fs
-    .readdirSync(packagesDir, { withFileTypes: true })
-    .filter((d) => d.isDirectory())
-    .map((d) => path.join(packagesDir, d.name, "package.json"))
-    .filter((p) => fs.existsSync(p))
-    .sort();
 }
 
 function assertChangelogHasVersion(version) {
@@ -480,7 +485,7 @@ async function main() {
   const expectedAssets = expectedPluginAssets(version);
 
   if (expectedAssets.length === 0) {
-    throw new Error("No @penguinharness/* plugin packages found under packages/.");
+    throw new Error("No @penguinharness/* plugin packages found under plugins/.");
   }
   const missingCatalog = expectedAssets.filter((a) => !PLUGIN_CATALOG_META[a.name]);
   if (missingCatalog.length > 0) {
@@ -502,7 +507,6 @@ async function main() {
 
   const owner = skipIndex ? "" : resolveGithubOwner(explicitOwner);
   if (!indexOnly) {
-    const { verifyAllPluginTarballs, verifyZeroNpmPlugins } = await import("./check-packages.mjs");
     console.log(`==> Releasing ${SOURCE_REPO} ${tagName}...`);
     const branch = capture("git", ["branch", "--show-current"]);
     if (!branch) {
@@ -558,10 +562,10 @@ async function main() {
       verifyZeroNpmPlugins(REPO_ROOT);
       console.log("  Verified all @penguinharness/* plugins satisfy zero-npm direct-install rules.");
 
-      // 2c. Verify every @penguinharness/* tarball (no workspace: leaks, entry + use-ema UI/WASM assets)
+      // 2c. Check all entries and verify the service codecs and Studio UI in their own packages.
       const packedPlugins = verifyAllPluginTarballs(REPO_ROOT, childEnv());
       console.log(
-        `  Verified ${packedPlugins.length} plugin tarballs (zero workspace: leaks, all entries & use-ema app.js/style.css/silk.wasm present).`,
+        `  Verified ${packedPlugins.length} plugin tarballs (zero workspace: leaks, all entries, use-ema codecs and ema-studio UI present).`,
       );
 
       // 3. Commit, tag, and atomically push branch + tag

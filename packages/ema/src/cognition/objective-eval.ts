@@ -9,18 +9,8 @@
  * - Window-level corpus Distinct-2 & length distribution telemetry
  */
 
-export interface ObjectiveTurnMetrics {
-  inputDialogueChars: number;
-  predChars: number;
-  gtChars: number;
-  commaCount: number;
-  periodCount: number;
-  hasKaomoji: boolean;
-  hasTrailingQuestion: boolean;
-  adjacentBigramJaccard: number;
-  nameCallingHit: boolean;
-  unpromptedLoreHit: boolean;
-}
+import type { ObjectiveTurnMetrics } from "#actor/cognition/types.js";
+export type { ObjectiveTurnMetrics };
 
 export interface ObjectiveTurnEval {
   objectiveScore: number;

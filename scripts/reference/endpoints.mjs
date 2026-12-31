@@ -1,7 +1,7 @@
 // Index explicit dispatch branches. A router registration isn't a promise about HTTP verbs.
 import ts from "typescript";
 
-const host = "packages/use-ema/src/";
+const host = "plugins/use-ema/src/";
 const core = "packages/ema/src/";
 function walk(node, visit) {
   visit(node);
@@ -80,7 +80,7 @@ export function endpoints(
   const groups = [
     [
       "World 子进程 · Hub 与内建通道",
-      [core + "world-hub.ts", core + "worlds/penguin-channel-world.ts", core + "worlds/vrc.ts"],
+      ["packages/ema-world/src/world-hub.ts", core + "worlds/penguin-channel-world.ts", core + "worlds/vrc.ts"],
       "WorldHub 列出已登记的路由，包括宿主提供的路由名称。内建频道可查消息；启用 VRChat 适配器后还可查它的连接状态。",
     ],
     [
@@ -97,19 +97,19 @@ export function endpoints(
     ],
     [
       "QQ Bot",
-      ["packages/ema-world-qqbot/src/world-routes.ts"],
+      ["plugins/ema-world-qqbot/src/world-routes.ts"],
       "适配器按频道查询、发送或撤回消息。被动回复受平台窗口约束；主动发言受限时查连接状态。发送结果核对原频道和平台返回的消息编号。",
     ],
     [
       "Web",
-      ["packages/ema-world-web/src/web-routes.ts"],
+      ["plugins/ema-world-web/src/web-routes.ts"],
       "Web 聊天室默认使用 `/world/web` 前缀。客户端用 `/input` 提交事件，按会话从 `history` 读取近期发布记录，或通过 `stream` 订阅后续事件。",
     ],
     [
       "Bilibili",
       [
-        "packages/ema-world-bilibili/src/world.ts",
-        "packages/ema-world-bilibili/src/world-routes.ts",
+        "plugins/ema-world-bilibili/src/world.ts",
+        "plugins/ema-world-bilibili/src/world-routes.ts",
       ],
       "弹幕、私信、评论回复和点赞分别指定 `roomId`、`mid`、`targetId` 和 `postId`，点赞另需 `commentId`。`accepted` 仅表示发送端接受了请求，不代表送达。发布动态取得 `dynamicId` 才记为 `published`。",
     ],
@@ -145,8 +145,8 @@ export function endpoints(
     }
     return ["## " + title, purpose, table(["注册路径或分派前缀", "源码"], rows)];
   });
-  const room = "packages/ema-world-room/src/device.ts",
-    real = "packages/ema-real-world/src/admin.ts";
+  const room = "plugins/ema-world-room/src/device.ts",
+    real = "plugins/ema-world-real/src/admin.ts";
   const extra = [];
   walk(declaration(room, "homeRoutes"), (n) => {
     if (
@@ -210,7 +210,7 @@ export function endpoints(
       "本轮给出 `from` 才能回想，与是否有收件对象 `to` 无关。`query` 填记得的一段原话。默认记忆忽略大小写和空白后按连续文字匹配，不分词，也不做语义搜索。例如「约定 第三章」匹配不到「约定明天读第三章」。 " +
         link("近期对话与主动回想", "memory:近期对话的选取"),
       "## Studio 与工坊",
-      "工坊管理接口挂在 " + code(admin) + "，使用 Penguin 用户认证。下表列出相对路径。`GET /persona/chat` 读取角色会话，`POST /persona/chat` 发送消息或重置。工坊私聊带 `turnId` 时，可用原编号和原文重试。对应模块：" +
+      "EMA 服务在 " + code(admin) + " 提供管理接口，使用 Penguin 用户认证。工坊是这些接口的客户端。下表列出相对路径。`GET /persona/chat` 读取角色会话，`POST /persona/chat` 发送消息或重置。工坊私聊带 `turnId` 时，可用原编号和原文重试。对应模块：" +
         " " + mod("UseEmaPlugin"),
       "`POST /persona/chat/receipt` 供 Room 使用。`send` 提交带编号的消息，`status` 只查结果，不会重发。两个入口按角色、来源和项目分别核对编号。" +
         " " + link("私聊回执与重试", "storage:私聊回执与重试"),
@@ -218,10 +218,10 @@ export function endpoints(
         "。编辑提交到各自的业务接口，`/studio/receipts` 只管理提议、结果和摘要回执。它与对话模型、音色和自主活动设置都要求桌面或密码登录的管理员身份。",
       table(["相对路径", "方法", "分派或处理器"], studio),
       "## Room 与 Real World",
-      "这两组管理请求各用本插件的前缀。Room 的 `/status` 查询本机配对，`/open` 在房间就绪后返回访问地址。现实世界插件（Real World）供所有者查询状态、搜索城市和配置数据源。跨世界访问由工坊的 `/access/worlds` 审批。",
+      "这两组管理请求各用本插件的前缀。Room 的 `/status` 查询本机配对，`/open` 在房间就绪后返回访问地址。现实世界插件（Real World）供所有者查询状态、搜索城市和配置数据源。工坊通过 EMA 服务的 `/access/worlds` 提交跨世界访问审批。",
       table(["插件", "相对路径", "方法", "分派"], extra),
       "## World 路由约定",
-      "下列 `/world/` 路径也接在工坊插件前缀后。宿主路由器先处理请求，没有匹配时才通过进程间通信（IPC）转给 World 子进程。`:id` 表示路径参数，`*` 表示处理器继续解析余下的路径。路由入口：" +
+      "下列 `/world/` 路径也接在 EMA 服务前缀后。宿主路由器先处理请求，没有匹配时才通过进程间通信（IPC）转给 World 子进程。`:id` 表示路径参数，`*` 表示处理器继续解析余下的路径。路由入口：" +
         " " + fileLink(code("createUseEmaRoutes"), host + "routes.ts"),
       ...hub,
     ),

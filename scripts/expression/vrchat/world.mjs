@@ -6,7 +6,7 @@ import {
   canStart,
   desktop,
   startDesktop,
-} from "../../../packages/use-ema/src/services/vrc-transport.ts";
+} from "../../../plugins/use-ema/src/services/vrc-transport.ts";
 
 export async function runWorld(args, host = desktop, platform = process.platform) {
   if (args.length !== 1 || !["--home", "--attach", "--observe-login"].includes(args[0]))

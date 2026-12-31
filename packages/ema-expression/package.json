@@ -1,0 +1,17 @@
+{
+  "name": "@prism-shadow/ema-expression",
+  "version": "0.2.1",
+  "private": true,
+  "description": "Browser-safe timing and contact motion for EMA renderers.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" }
+  },
+  "scripts": {
+    "build": "node -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\" && tsc",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  }
+}

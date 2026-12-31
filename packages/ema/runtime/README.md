@@ -1,17 +1,17 @@
-# EMA · Actor 与 HD0
+# EMA · 运行时与住处的分工
 
-同一个角色有一个 Actor Session。UseEma 接受前台输入、管理感知和注意力、持有存档写锁。World 子进程推进 HD0。Room 展示实况，把互动送给角色，由原页面确认呈现。关闭 Room 不停止角色，打开 Room 不创建第二份世界。
+[`ActorLoop`](../../ema-actor/src/runtime/actor/service.mjs) 持有角色的时钟、观察调度和写锁。没有住处也能感知时间、接收已接入世界的通知并按授权行动，不创建物理场景。[HD0](../../../plugins/ema-world-room-hd0/README.md) 是可选的住处，Room 是来访端，二者都不持有第二个角色。
 
 见[进程关系](../../../docs/reference/boot.md)、[来访与见闻](../../../docs/reference/perception.md)、[注意力](../../../docs/reference/attention.md)和[资源与退出](../../../docs/reference/resources.md)。
 
 | 边界 | 入口与职责 |
 | --- | --- |
-| 谁持有角色 | [ActorHost](../../use-ema/src/services/actor-host.ts) 按发布身份串行启停。[startActor](actor/managed.mjs) 绑定一个存档和一个场景。 |
-| 谁推进物理世界 | [HD0World](hd0/world.mjs) 是 WorldHub 的内建适配器。[Scene](hd0/scene.mjs) 接受命令、推进活动和书页，发回可观察事实与真实结果。 |
-| 何时观察 | [感知](../src/cognition/world-attention.ts)合并同一段共享里亲眼见到的变化。[注意力](../src/cognition/attention.ts)结合这些变化、到访、呼唤、活动进度和前台忙闲，决定何时观察。 |
-| 谁处理观察 | [ActorRuntime](actor/service.mjs) 把观察交给[处理来信的同一个前台](../../use-ema/src/services/actor-runner.ts)。[接单](../../../docs/reference/actor.md#前台回合的状态机)时才划去这次提交的变化和通知，后来发生的事留到下一轮。 |
-| 谁提交 | [WorldOwner](../src/world-state.ts) 重验可执行动作并给出回执。Actor 持有 [写锁](../src/archive-writer.ts)，在 `writer.sqlite` 的同一事务里保存物理状态、书签和角色进度。感想不交给 HD0。 |
-| 谁能看到 | 宿主用 [RxJS 让各页共享同一次采样](../src/worlds/room-watch.ts)。新页先收到当前实况，此后只有[这页能看到的内容](../src/worlds/hd0-view.ts)变了，实况才更新，序号加一。[当面的回应和操作结果](../src/worlds/room-actor.ts)只发给[原页](../src/worlds/room.ts)，由它核对你是否仍愿意接话或允许这个动作。 |
+| 谁持有角色 | [ActorHost](../../../plugins/use-ema/src/services/actor-host.ts) 按发布身份串行启停。[startActor](../../ema-actor/src/runtime/actor/managed.mjs) 在宿主绑定存档，只有唯一合格的[住处](../../../docs/reference/world.md#hd0-与-room)才接入场景。 |
+| 谁推进物理世界 | 以 HD0 为例，[World 子进程](../../../plugins/use-ema/src/world-main.ts)把 [HD0World](../../../plugins/ema-world-room-hd0/runtime/world.mjs) 挂到 WorldHub。[Scene](../../../plugins/ema-world-room-hd0/runtime/scene.mjs) 接受命令、推进活动和书页，发回可观察事实与真实结果。 |
+| 何时观察 | [感知](../../ema-actor/src/cognition/world-attention.ts)合并同一段共享里亲眼见到的变化。[注意力](../../ema-actor/src/cognition/attention.ts)结合这些变化、到访、呼唤、活动进度和前台忙闲，决定何时观察。 |
+| 谁处理观察 | [ActorLoop](../../ema-actor/src/runtime/actor/service.mjs) 把观察交给[处理来信的同一个前台](../../../plugins/use-ema/src/services/actor-runner.ts)。[接单](../../../docs/reference/actor.md#前台回合的状态机)时才划去这次提交的变化和通知，后来发生的事留到下一轮。 |
+| 谁提交 | Actor 持有[写锁](../../ema-actor/src/archive-writer.ts)，在 `writer.sqlite` 保存角色进度。接入住处时同一事务更新该住处的物理状态；没有住处时保留原场景，不读写其中的物件。 |
+| 谁能看到 | 宿主用 [RxJS 让各页共享同一次采样](../../../plugins/ema-world-room-hd0/src/room-watch.ts)。新页先收到当前实况，此后只有[这页能看到的内容](../../../plugins/ema-world-room-hd0/src/hd0-view.ts)变了，实况才更新，序号加一。[当面的回应和操作结果](../../../plugins/ema-world-room-hd0/src/room-actor.ts)只发给[原页](../../../plugins/ema-world-room-hd0/src/room.ts)，由它核对你是否仍愿意接话或允许这个动作。 |
 
 ## 同一份世界，多个入口
 
@@ -24,6 +24,7 @@
 
 仓库开发使用 Node 24 和锁文件中的依赖。在根目录运行：
 
+    pnpm --filter @prism-shadow/EverMemoryArchive... run build
     pnpm test:runtime
     pnpm test:room
     pnpm test:memory
@@ -32,7 +33,7 @@
 
 ## Penguin 托管：Teacher 新建角色
 
-安装 use-ema 后，使用默认项目中已标价的聊天模型。常驻角色直接运行在 Penguin 插件的 JavaScript 运行时，
+启用 `use-ema`，使用默认项目中已标价的聊天模型。常驻角色直接运行在 Penguin 插件的 JavaScript 运行时，
 普通用户无需另装解释器或配置 PATH。
 Teacher 先说明持续调用费用，在确认创建时一并启用，或用 `--pause` 只注册。运行 `penguin ema setup actor <id>`
 检查运行状态与下次注意力机会；`--pause --confirm` 暂停，`--resume --confirm` 恢复。角色能聊天不表示已经托管。

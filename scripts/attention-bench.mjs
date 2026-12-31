@@ -7,13 +7,11 @@
 // CPU-only fixture timings as an LLM latency, a token count or a bill.
 import assert from "node:assert/strict";
 import { cpus } from "node:os";
-import "../packages/ema/runtime/tests/resolve.mjs";
-const { pageFor, visitorView } = await import("../packages/ema/runtime/tests/presence-page.mjs");
-const { Scene } = await import("../packages/ema/runtime/hd0/scene.mjs");
-const { ActorRuntime } = await import("../packages/ema/runtime/actor/service.mjs");
-const { DEFAULT_ACTOR_CONTEXT_BYTES } = await import("../packages/ema/src/cognition/actor-memory.ts");
-const { actorHistory, actorProjection } = await import("../packages/ema/src/cognition/actor-turn.ts");
-const { prepareMicroDream, recollect } = await import("../packages/ema/src/cognition/memory-association.ts");
+import { pageFor, visitorView } from "../plugins/ema-world-room-hd0/tests/presence-page.mjs";
+import { Scene } from "../plugins/ema-world-room-hd0/runtime/scene.mjs";
+import { ActorRuntime } from "../plugins/ema-world-room-hd0/resident/service.mjs";
+import { DEFAULT_ACTOR_CONTEXT_BYTES, actorHistory, actorProjection, prepareMicroDream, recollect }
+  from "../packages/ema/dist/actor/index.js";
 
 // Remove the concern before sampling. Each replay owns its clock and changes.
 const policies = ["current","noConcern"];
@@ -54,7 +52,7 @@ async function accept({writes,concern,reading=false,timer=5,sharing=true,delay=0
     accepted={at:time,early:kind==="ambient",change,kind,facts:view.facts,association:view.association,activity:l.activity,
       slots:l.pulseSlots,checkpoint};
   }},{
-    commit(_,state) { checkpoint={until:state.until,next:state.next,slots:[...state.pulseSlots]}; },
+    commit(_,actor,notebook) { checkpoint={until:notebook.until,next:actor.next,slots:[...notebook.pulseSlots]}; },
   });
   l.until=reading;
   l.next=T+timer;

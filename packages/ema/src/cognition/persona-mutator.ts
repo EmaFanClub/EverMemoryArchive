@@ -13,7 +13,7 @@ import path from "node:path";
 import { parse as parseToml } from "smol-toml";
 import { loadEmaGlobalConfig } from "../config.js";
 import type { DialogueMode } from "./profile.js";
-import { prefixMemory } from "./actor-memory.js";
+import { prefixMemory } from "#actor/cognition/actor-memory.js";
 
 export const ACTOR_MEMORY_MARKER = "<!-- EMA_SCOPED_MEMORY_V1 -->";
 export const NATIVE_DIALOGUE_MARKER = "<!-- EMA_DIALOGUE_NATIVE_V1 -->";

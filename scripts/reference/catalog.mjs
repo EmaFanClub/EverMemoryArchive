@@ -5,19 +5,58 @@ import ts from "typescript";
 import { endpoints } from "./endpoints.mjs";
 
 const core = "packages/ema/src/",
-  host = "packages/use-ema/src/";
+  actor = "packages/ema-actor/src/",
+  world = "packages/ema-world/src/",
+  resident = "plugins/ema-world-room-hd0/resident/",
+  host = "plugins/use-ema/src/";
 const packages = {
+  ema: [
+    "门户",
+    "提供公共 API、命令行、训练工具和宿主装配。",
+    "构建时将 [角色](#packages/ema-actor)、[世界](#packages/ema-world)和[表达](#packages/ema-expression)的产物放进同一包。插件按用途从门户导入，不需要安装内部包。",
+    "boot",
+  ],
+  "ema-actor": [
+    "内部能力",
+    "推进角色循环，维护注意力、会话、收件箱和角色存档。",
+    "通过[门户](#packages/ema)的 `./actor` 入口供 Node 宿主使用。角色可持续观察已接入的世界，不要求绑定住处。",
+    "actor",
+  ],
+  "ema-world": [
+    "内部能力",
+    "提供世界契约、路由、访问权限与现场交互。",
+    "WorldHub 负责适配器的生命周期。门户装配 Penguin 频道，通过 `./world-sdk` 提供适配器接口，浏览器从 `./scene` 取用场景能力。",
+    "world",
+  ],
+  "ema-expression": [
+    "内部能力",
+    "计算表情时机、接触动作与姿态。",
+    "渲染端从[门户](#packages/ema)的 `./expression` 入口取用计算结果，自行控制画面。",
+    "perception",
+  ],
   "use-ema": [
     "接入",
-    "在 Penguin 中运行 EMA 工坊和角色，管理世界服务（World）与房间界面（Room）两个子进程。",
-    "宿主收集世界声明和角色卡，把来信交给对应角色。World 子进程装配适配器，Room 在访客打开房间时才启动。",
+    "在 Penguin 中运行角色与世界服务，提供管理接口、角色工具、技能和命令。",
+    "不安装[工坊](#packages/ema-studio)也能运行。服务收集世界声明和角色卡，把来信交给对应角色。只有一个合格的[住处](world.md#hd0-与-room)时才接入；Room 在访客打开配对房间时才启动。",
+    "boot",
+  ],
+  "ema-studio": [
+    "入口",
+    "登记 EMA 伴侣工坊和应用入口，提供私聊、审批和管理界面。",
+    "工坊名仍是 `ema`。Studio 依赖 [EMA 服务](#packages/use-ema)，向原服务接口提交请求。角色登记、权限检查和存档留在服务端；来访配对由 [Room](#packages/ema-world-room) 核对。",
     "boot",
   ],
   "ema-world-room": [
     "入口",
-    "核对本机配对信息，为工作台打开对应角色的房间（Room）。",
-    "房间插件通过 UseEmaPlugin.rooms 取得启动函数。它把启动方案交给宿主，等 Room 就绪后取回本次访问地址。角色仍由宿主管理。",
+    "提供 Room 工作台、场景显示与来访程序，核对本机配对信息。",
+    "来访插件通过 `UseEmaPlugin.rooms` 取得启动函数。配对时它把启动方案交给宿主，等待独立安装的[来访程序](migration.md#升级配对房间)就绪。[HD0 住处](world.md#hd0-与-room)的物理状态由[世界插件](#packages/ema-world-room-hd0)持有。",
     "boot",
+  ],
+  "ema-world-room-hd0": [
+    "世界",
+    "运行 HD0 住处，推进阅读和动作，向配对的 Room 提供现场。",
+    "可选的[住处插件](world.md#hd0-与-room)。宿主接入 `hd0` 时，World 子进程创建 HD0World。插件不含场景素材；[Room](#packages/ema-world-room) 通过 `./acquire` 在本机读取用户从作者处取得的原件。",
+    "world",
   ],
   "ema-world-qqbot": [
     "世界",
@@ -37,7 +76,7 @@ const packages = {
     "Web 聊天室按会话把事件写入 SQLite，向订阅者推送发布的消息和表情。入站接口返回事件编号，确认聊天室已接收。默认宿主不把这些事件派给角色。",
     "world",
   ],
-  "ema-real-world": [
+  "ema-world-real": [
     "世界",
     "按授权向其他世界提供当地时间、天气和室外温湿度。",
     "所有者在现实世界工作台配置数据源，在 EMA 工坊逐项审批。适配器通过只读端口返回申请方获准读取的字段。",
@@ -46,19 +85,13 @@ const packages = {
   "ema-persona-aoi-rei": [
     "角色卡",
     "向工坊提供苍星怜的角色卡和素材。",
-    "插件登记角色标识 aoi_rei 和显示名，工坊通过绑定函数取得包内只读素材目录。导入后的角色存档由项目管理。",
+    "插件登记角色标识 aoi_rei 和显示名，服务通过绑定函数取得包内只读素材目录。导入后的角色存档由项目管理。",
     "actor",
   ],
   "ema-persona-sakana": [
     "角色卡",
     "向工坊提供大肥鱼（Sakana）的角色卡和素材。",
-    "插件登记角色标识 sakana-kawaii 和显示名，工坊通过绑定函数取得包内只读素材目录。导入后的角色存档由项目管理。",
-    "actor",
-  ],
-  ema: [
-    "核心",
-    "处理角色的感知、注意力、会话与记忆，提供世界适配器开发接口、训练工具和命令行。",
-    "核心把现场变化整理成可供角色判断的观察，按已提交的记录重建会话上下文。平台插件通过世界开发接口（World SDK）接入，由 World 子进程加载。",
+    "插件登记角色标识 sakana-kawaii 和显示名，服务通过绑定函数取得包内只读素材目录。导入后的角色存档由项目管理。",
     "actor",
   ],
 };
@@ -71,7 +104,7 @@ const contracts = [
     PenguinAppData: "按项目和应用标识查询数据、缓存和状态目录。",
     PenguinSetupUsage: "按项目、会话和时间范围查询每日费用。",
   }],
-  ["packages/ema-world-room/src/index.ts", "boot", {
+  ["plugins/ema-world-room/src/index.ts", "boot", {
     ProjectAccess: "从工坊进入房间时，向 Penguin 核对当前用户是否能访问这个项目。",
     ProjectMachines: "按项目查询机器及连接。房间用所选机器的当前别名核对本机已有的远端配对。",
     RoomConnection: "表示 Penguin 已连接这台机器。房间只检查连接是否存在，实况与互动仍走原配对。",
@@ -86,12 +119,16 @@ const contracts = [
     EmaWorldPluginRegistry: "列出世界插件的声明，或按世界标识查询一项声明。",
     EmaWorldPluginRegistrySlots: "分别接收世界适配器的模块来源和房间插件的启动回调。",
     EmaWorldContribution: "世界插件声明的标识、能力、配置项及可申请的跨世界操作。",
-    EmaWorldFactoryDeps: "创建适配器时传入的配置、存储和可选的来信、媒体处理函数。",
+    WorldSource: "插件提供已安装的模块地址。可选的 `settings`、`contact` 和 `residence` 分别支持本机配置、联系人核对和[住处](world.md#hd0-与-room)。这些函数不经 IPC 发送。",
+    WorldSettings: "插件解释本世界的配置字段，提交对应的修改。宿主控制配置写入和已挂载世界的请求入口。",
+    WorldContact: "插件按频道确定候选收件人，核实已配对的联系人。可选的 `passive` 查询回复窗口是否仍开放，未知不是许可。",
+    LocalWorld: "按世界标识留在宿主的配置和联系人能力。World 子进程离线时仍能读取配置，不能据此判断平台在线。",
+    EmaWorldFactoryDeps: "创建适配器时传入的配置、存储和可选的来信、媒体处理函数。只有接入的住处取得 `publishScene`，向宿主推送现场变化。",
     EmaWorldCompanionDispatchRequest: "适配器交给宿主的来信，包含来源频道、说话人、内容和可选的接收角色。",
     EmaWorldCompanionDispatchResult: "宿主指定接收角色和回复方。接管回复不表示来信已入队，也不表示回复已发出或送达。",
     EmaWorldMediaEnrichRequest: "按原消息编号补交迟到的附件和摘要。",
   }],
-  [core + "interfaces.ts", "world", {
+  [world + "interfaces.ts", "world", {
     EmaActor: "适配器收到的操作方标识和会话信息，不是宿主托管的角色实例。",
     EmaWorld: "世界适配器的启动、交互与资源释放接口。",
     EmaCtx: "适配器启动时取得的路由器和可选服务。托管模式下输入队列留在宿主。",
@@ -103,40 +140,45 @@ const contracts = [
   [core + "senses/types.ts", "world", {
     EmaTtsSynthesizer: "查询语音服务状态，或把文字合成为语音。",
   }],
-  [core + "world-access.ts", "world", {
+  [world + "world-access.ts", "world", {
     WorldAccessPort: "世界通过此端口提供操作、申请访问或使用已获准的操作。",
   }],
   [core + "activities/discovery.ts", "world:公共书架", {
-    DiscoveryCard: ["缓存里的一份公开摘录，附来源、地址、标题、抓取时间以及可选的作者和分类。`DiscoveryShelf.read` 提供条目和建议，也能单独查明是否有可读摘录。角色查询目录只取得标题等信息和[摘录标识](../../packages/use-ema/src/services/reading.ts#L66)。", "DiscoveryShelf.read", "readDiscoveryShelf"],
+    DiscoveryCard: ["缓存里的一份公开摘录，附来源、地址、标题、抓取时间以及可选的作者和分类。`DiscoveryShelf.read` 提供条目和建议，也能单独查明是否有可读摘录。角色查询目录只取得标题等信息和[摘录标识](../../plugins/use-ema/src/services/reading.ts#L66)。", "DiscoveryShelf.read", "readDiscoveryShelf"],
   }],
-  ["packages/ema-world-bilibili/src/media-sense.ts", "world", {
+  ["plugins/ema-world-bilibili/src/media-sense.ts", "world", {
     BilibiliMediaSenseResult: "B 站视听请求的结果，含处理方式、成功状态和可用的观察内容。",
   }],
   [core + "world-hub.ts", "boot", {
-    SharedWorldHub: "World 子进程集中管理适配器、访问权限、动作和路由的对象。",
+    SharedWorldHubOptions: ["宿主通过 `extraWorlds` 登记世界。`mountAccess: false` 只传路由器，不在启动时分配跨世界访问端口或动作表。[配对房间的端口](resources.md#生命周期表)由宿主按需挂载。", "createWorldHubInstance"],
+  }],
+  [world + "world-hub.ts", "boot", {
+    SharedWorldHub: ["World 子进程集中管理适配器、访问权限、动作和路由的对象。", "createWorldHub"],
   }],
   [host + "world-ipc.ts", "boot", {
     InstalledWorld: "World 启动后按标识返回的能力，说明能否查询设置、变更绑定、补全附件或接受观察端的 WebSocket 升级请求，不表示平台在线。",
-    WorldCalls: "宿主调用同一个 World 子进程，装配世界、查询或调用适配器、转交请求并操作现场。[内部请求](../../packages/use-ema/src/world-main.ts#L133)由宿主标明来自角色还是指定适配器的管理入口，不按 URL 推断权限。",
+    WorldCalls: "宿主调用同一个 World 子进程，装配世界、查询或调用适配器、转交请求并操作现场。[内部请求](../../plugins/use-ema/src/world-main.ts#L136)由宿主标明来自角色还是指定适配器的管理入口，不按 URL 推断权限。",
     HostCalls: "World 子进程回调宿主，报告现场变化、递交来信或核对回复条件。",
   }],
-  [core + "cognition/attention.ts", "attention", {
+  [actor + "cognition/attention.ts", "attention", {
     AttentionState: ["结合活动、前台占用、常规观察时间和物件变化，确定下次检查时刻。`slots` 记短判断的接单时间（秒），不决定访客的许可。返回 `at: Infinity` 表示暂时没有可开始的时刻。", "attentionDue"],
   }],
-  [core + "cognition/world-attention.ts", "attention", {
+  [actor + "cognition/world-attention.ts", "attention", {
     VisibleChange: ["World 确认的物件属性变化。只汇总[同一段近旁共享中见证的变化](perception.md#现场与见证)，同一动作造成的各项变化用同一编号传入。", "Perception.add"],
     AttentionEvidence: "同一角色在同一世界里与物件有关的线索。牵挂和经历沿用来源的有效期。交到访客手里的那份茶点，按[实际交付和第一次取用](attention.md#常规观察与短判断)核对。",
     AttentionSample: ["一次判断所见的目标、独立变化次数、候选线索及已用的线索标识。", "Perception.sample"],
     AttentionOpportunity: ["变化与某条线索有关、普通变化成组，或不足以单独引发判断。常规观察先到或同时到，就不另开一轮短判断。", "evaluateWorldAttention"],
   }],
   [host + "services/actor-host.ts", "boot:挂载与运行状态", {
-    ActorStatus: ["宿主对外报告的托管状态、当前活动和下次检查时间。角色在线与本轮能否发言是两项判断。", "ActorHost.status"],
+    ActorStatus: ["宿主对外报告的托管状态、当前活动和下次检查时间。角色在线不代表有可来访的住处；`canVisit` 表示是否提供了来访端口。", "ActorHost.status"],
   }],
-  ["packages/ema/runtime/actor/managed.d.mts", "actor", {
-    ActorPort: ["宿主启动常驻角色后取得的端口。房间用 `watch` 订阅只读实况，用 `open` 与[发起互动的原页](boot.md#打开与关闭房间)双向传递现场事件。移书和喝茶都通过原页提交。", "startActor"],
-    WorldObservation: "常驻角色交给前台的一次观察。`facts` 是此刻可见的事实，`addressed` 表示这次能当面回应，`recipient` 另列获准主动联系的对象。`room` 处理住处和访客的查询与行动，发言和动作分别复核[当时的许可](perception.md#交谈与原位动作)。注意力选中的变化在接单后才可用于联想。",
-  }, "packages/ema/runtime/actor/managed.mjs"],
-  [core + "world-state.ts", "world", {
+  [actor + "runtime/actor/managed.d.mts", "actor", {
+    ActorPort: ["宿主启动角色后取得的端口。角色可以接收来信与世界通知，房间的订阅与互动能力是可选的。", "startActor"],
+    Residence: "住处插件提供的宿主端入口，接入角色循环，可按需读取已有的现场经历。",
+    RoomPort: "来访端用 `watch` 订阅只读实况，用 `open` 与[发起互动的原页](boot.md#打开与关闭房间)双向传递现场事件。",
+    WorldObservation: "角色交给前台的一次观察。没有住处时，`facts` 仍能提供时间和世界通知。`recipient` 列出获准主动联系的对象；可选的 `room` 处理住处和访客的查询与行动，`addressed` 表示本次可以当面回应。",
+  }, actor + "runtime/actor/managed.mjs"],
+  [world + "world-state.ts", "world", {
     WorldState: "某一时刻的位置、活动、物件和上一次操作结果。快照用来描述现场，不授予行动权。",
   }],
   [host + "services/actor-actions.ts", "actor:任务与回复", {
@@ -150,7 +192,7 @@ const contracts = [
     WorldClient: ["工坊和老师 Ema 使用同一份挂载清单。适配器、访问授权和执行结果都由 World 持有。", "WorldProcess.inspect", "WorldProcess.bind", "WorldProcess.enrich"],
     OpenScene: "打开居住场景，返回初始状态和用于发送请求、关闭场景的方法。",
   }],
-  [core + "cognition/actor-session.ts", "actor:游标与传输", {
+  [actor + "cognition/actor-session.ts", "actor:游标与传输", {
     ActorSession: ["游标标记已处理范围、其中待补的设备回执及当前句柄已取回的原文位置。句柄失效不改变角色的逻辑会话。", "runActorSession"],
     ActorAudience: "本轮面向的世界、频道和可选范围。它标明听众，不授予角色档案的读取权。",
   }],
@@ -159,37 +201,39 @@ const contracts = [
     MemoryInput: ["自定义记忆本轮可用的角色、项目、实例、事件、时刻、听众与篇幅。会话信息只含重置标识，不含记录正文。", "actorEvents"],
     MemoryTurn: ["返回本轮的上下文，可提供主动查回和提交回调。提交只通知本轮同一世界和频道新存的非空文字。", "openMemory"],
   }],
-  [core + "actor-store.ts", "memory:近期对话的选取", {
-    ActorMessage: ["角色日志中的一条来信或发言。回想外部来信时，[`worldSpeaker`](../../packages/ema/src/channel.ts) 生成的署名与原话分开，不证明跨世界身份。私聊可提交空回复表示沉默；平台确认的主动发言可以单独入档。", "actorHistory", "committedActorTurns", "recallMemory"],
-  }, core + "cognition/actor-memory.ts"],
-  [core + "cognition/actor-memory.ts", "memory:近期对话的选取", {
+  [actor + "actor-store.ts", "memory:近期对话的选取", {
+    ActorMessage: ["角色日志中的一条来信或发言。回想外部来信时，[`worldSpeaker`](../../packages/ema-actor/src/contact.ts) 生成的署名与原话分开，不证明跨世界身份。私聊可提交空回复表示沉默；平台确认的主动发言可以单独入档。", "actorHistory", "committedActorTurns", "recallMemory"],
+  }, actor + "cognition/actor-memory.ts"],
+  [actor + "cognition/actor-memory.ts", "memory:近期对话的选取", {
     ActorScene: ["从回忆索引选出的场景或时期摘要及关键事实，不含完整原文。", "sceneWindow"],
     DialogueItem: "前台取用的一条外部消息或一对私聊记录。留空的一侧不补写，换现场也保留来源。",
   }],
-  [core + "cognition/memory-association.ts", "memory:微做梦", {
+  [actor + "cognition/memory-association.ts", "memory:微做梦", {
     MemoryReader: ["根据来信、已提交的交谈或注意力选中的变化，从目录中选出原文位置。不调用工具。", "memoryCue", "prepareMicroDream", "microDream"],
     MicroDream: ["本地检索和模型选取按当前快照取回的原话、位置和基准时刻。优先保留本轮所选，后台联想可作补充，按入档顺序呈现。", "microDream", "localRecollection", "recollect", "fitRecollection"],
   }],
-  [core + "cognition/actor-turn.ts", "actor:换了现场如何接续", {
+  [actor + "cognition/actor-turn.ts", "actor:换了现场如何接续", {
     ActorFrame: ["默认记忆与本地检索共用的对话、场景和生活经历。前台按本轮预算选取材料。", "actorFrame", "actorProjection"],
     ActorBinding: ["核对角色、项目和安装授权后取得的本地绑定。它决定可读的生活经历，不由来信指定。", "actorBinding"],
   }],
-  [core + "cognition/types.ts", "memory:后台整理与回忆索引", {
+  [actor + "cognition/types.ts", "memory:后台整理与回忆索引", {
     LiveConversationTurn: ["后台整理的一轮输入。在线路径按已提交的外部交谈分批，分别保留来信、确认的发言和可选的私有表达。", "liveItem"],
     MemoryItem: ["场景档案中的一轮记录。在线整理和训练共用这个结构，判断私有表达是否可信还要看来源。", "liveItem", "observedOS"],
   }, core + "cognition/turn-evidence.ts"],
-  [core + "cognition/types.ts", "memory:后台整理与回忆索引", {
+  [actor + "cognition/types.ts", "memory:后台整理与回忆索引", {
     SceneMemoryIndexItem: ["后台把一段交谈整理成场景，保存摘要、关键事实和可选的原文位置。", "EmaMicroDreamEngine.runMicroDreamD0"],
     EpochMemoryIndexItem: ["压缩索引时把多个场景归入一个时期，保存时期摘要和来源场景编号。", "EmaMicroDreamEngine.runCompressionDreamD1"],
-    CompanionCognitiveState: "角色的人格、场景与时期索引、各会话的整理进度。这里的进度不是前台处理来信的游标。",
   }, core + "dreaming/micro-dream.ts"],
+  [core + "cognition/types.ts", "memory:后台整理与回忆索引", {
+    CompanionCognitiveState: "角色的人格、场景与时期索引、各会话的整理进度。这里的进度不是前台处理来信的游标。",
+  }],
   [core + "dreaming/micro-dream-coordinator.ts", "memory:回忆的验证", {
     MicroDreamCoordinatorStatus: ["既有索引、冷档和本次运行的整理与压缩状态。Teacher 的记忆查询只返回部分统计和最近结果，不返回对话原文。", "EmaMicroDreamCoordinator.getStatus"],
   }],
-  [core + "compaction/archive-store.ts", "storage:角色正本与整理", {
+  [actor + "compaction/verbatim.ts", "storage:角色正本与整理", {
     ColdArchiveEntry: ["角色冷档中的一个场景，含归档编号、场景编号、标题、背景、归档时间与逐轮原文 `items`。摘要索引另存，场景编号只在本人的档案内定位，不授予读取权。", "readColdArchiveSceneVerbatim", "readArchiveSnapshot", "saveCognitiveState"],
-  }],
-  [core + "actor-store.ts", "storage:角色正本与整理", {
+  }, core + "compaction/archive-store.ts"],
+  [actor + "actor-store.ts", "storage:角色正本与整理", {
     ActorStoreMeta: ["会话头，含角色标识、重置标识和可选的会话进度。读取会话头时不返回消息列表。", "ActorStore.head"],
     ActorStoreMessage: ["带消息编号的入档记录。宿主按编号查找相邻的私聊来信和回复，不能只凭回执还原原话。", "ActorStore.pair"],
     ActorStoreChat: ["本地会话库中的角色信息与消息快照。宿主同时提交带编号的私聊消息和完成回执，后台场景索引另存。", "ActorStore", "ActorStore.read", "ActorStore.append", "ActorStore.update"],
@@ -221,7 +265,7 @@ const slot = (name) => link(name, "slots/" + name);
 const list = (items) => items.join(" · ") || "—";
 const short = (qualified) => qualified.split("#").at(-1);
 const itemName = (c) =>
-  c.prefix || c.key || c.worldId || c.personaId || c.name || c.titleZh || c.id;
+  c.prefix || c.key || c.worldId || c.personaId || c.name || c.titleZh || c.deps?.map(d => d.package).join(", ") || c.id;
 const use = (m) =>
   Object.entries(m.requires).map(
     ([k, v]) => at(code(k), m.file, m.fields.get(k)) + " → " + iface(short(v.iface)),
@@ -231,15 +275,16 @@ const provide = (m) =>
     ([k, v]) => at(code(k), m.file, m.fields.get(k)) + " → " + iface(short(v)),
   );
 const slotInfo = {
-  "UseEmaPlugin.personas": "角色卡插件交给工坊的是名称、标识和读取素材目录的函数。工坊据此列出可导入的角色卡。",
-  "UseEmaPlugin.worlds": "插件声明世界标识、能力和配置项，并提供已安装模块的地址。宿主收集这些信息，World 子进程调用 createWorld 创建适配器。",
+  "UseEmaPlugin.personas": "角色卡插件向 EMA 服务提供名称、标识和读取素材目录的函数。工坊从服务端列出可导入的角色卡。",
+  "UseEmaPlugin.worlds": "插件声明世界标识、能力和配置项，并提供已安装模块的地址。World 子进程调用 createWorld 创建适配器，宿主保留可选的本机能力。",
   "UseEmaPlugin.rooms": "房间插件登记一个接收启动函数的回调。宿主把启动函数交给插件，插件核对本机配对后再请求宿主打开 Room。",
   "PluginLibraryModule.cards": "插件提供名称、简介和分类，Penguin 据此在插件库展示卡片。",
+  "PluginLibraryModule.deps": "声明插件运行所需的其他插件。[工坊](#packages/ema-studio)需要 [EMA 服务](#packages/use-ema)，服务本身不需要工坊。声明不代替在目标 Agent 上[启用技能和工作台](migration.md#升级工坊)。",
   "PluginLibraryModule.skills": "插件提供技能名称和说明文件目录，供宿主加载。执行命令时仍需核对调用者的权限。",
   "PluginLibraryModule.workbenches": "插件登记工作台名称和入口目录，Penguin 据此打开对应界面。",
   "HttpModule.routes": "插件声明请求路径的公共前缀和认证要求。Penguin 按前缀把请求交给绑定的处理器。",
   "PluginCliCommandsProvider.commands":
-    "插件向 Penguin 注册管理员命令 penguin ema setup。独立的 ema 命令由核心包分派。",
+    "插件向 Penguin 注册管理员命令 penguin ema setup。独立的 ema 命令由 EMA 门户分派。",
 };
 
 function connect({ root, ast }, entries, types) {
@@ -247,10 +292,17 @@ function connect({ root, ast }, entries, types) {
   // TypeScript to this workspace's source: no installed packages or dist.
   const options = {
     noLib: true, types: [], moduleResolution: ts.ModuleResolutionKind.Bundler,
-    paths: Object.fromEntries(entries.map(({ name, file }) => [name, [path.resolve(root, file)]])),
+    paths: {
+      ...Object.fromEntries(entries.map(({ name, file }) => [name, [path.resolve(root, file)]])),
+      // The portal copies these modules under dist/; resolve its imports against source.
+      "#actor": [path.resolve(root, actor, "index.ts")],
+      "#actor/*": [path.resolve(root, actor, "*")],
+      "#world": [path.resolve(root, world, "index.ts")],
+      "#world/*": [path.resolve(root, world, "*")],
+    },
   };
   const relative = (file) => path.relative(root, path.resolve(root, file)).split(path.sep).join("/");
-  const local = (file) => /^packages\/[\w-]+\/(?:src|runtime)\/.+\.m?ts$/.test(relative(file));
+  const local = (file) => /^(?:(?:packages|plugins)\/[\w-]+\/src|plugins\/ema-world-room-hd0\/resident)\/.+\.m?ts$/.test(relative(file));
   const files = new Set([...entries, ...types].map((item) => item.file));
   const checker = ts.createProgram([...files], options, {
     ...ts.createCompilerHost(options),
@@ -265,6 +317,7 @@ function connect({ root, ast }, entries, types) {
     return known.get(sym?.declarations?.[0]);
   };
   for (const entry of entries) {
+    if (entry.private) continue;
     const module = checker.getSymbolAtLocation(ast(entry.file));
     for (const s of checker.getExportsOfModule(module)) {
       const t = contract(s);
@@ -292,18 +345,26 @@ export function catalog(ctx) {
   const modules = [],
     slots = new Map(),
     pluginIfaces = new Map();
-  const inventory = fs
-    .readdirSync(path.join(root, "packages"))
-    .filter((d) => fs.existsSync(path.join(root, "packages", d, "package.json")));
+  const inventory = new Map();
+  for (const folder of ["packages", "plugins"]) {
+    for (const dir of fs.readdirSync(path.join(root, folder))) {
+      const base = folder + "/" + dir + "/";
+      if (!fs.existsSync(path.join(root, base, "package.json"))) continue;
+      if (inventory.has(dir)) throw Error("Duplicate reference package: " + dir);
+      inventory.set(dir, base);
+    }
+  }
   const dirs = Object.keys(packages);
-  if (inventory.sort().join() !== [...dirs].sort().join())
-    throw Error("Update reference package boundaries: " + inventory.join(", "));
+  if (inventory.size !== dirs.length || dirs.some((dir) => !inventory.has(dir)))
+    throw Error("Update reference package boundaries: " + [...inventory.values()].join(", "));
   const all = dirs.map((dir) => {
-    const base = "packages/" + dir + "/",
+    const base = inventory.get(dir),
       file = base + "src/index.ts";
     const meta = JSON.parse(read(base + "package.json"));
+    const pluginDeps = new Set();
     if (meta.files?.includes("ifaces.json")) {
       const manifest = JSON.parse(read(base + "ifaces.json"));
+      for (const dep of manifest.deps ?? []) pluginDeps.add(dep.package);
       for (const entry of Object.values(manifest.ifaces)) pluginIfaces.set(entry.name, entry);
       for (const name of manifest.plugin.modules) {
         const m = manifest.modules[name];
@@ -359,10 +420,13 @@ export function catalog(ctx) {
     const [role, summary, boundary, guide] = packages[dir];
     const entries = Object.entries(meta.exports).map(([key, value]) => {
       const entry = typeof value === "string" ? value : (value.default ?? value.import);
-      const src = entry.replace(/^\.\/dist\//, "src/").replace(/\.js$/, ".ts");
-      return { key, entry, src, dir, file: base + src, name: meta.name + key.slice(1) };
+      const local = entry.replace(/^\.\/dist\//, "src/").replace(/\.js$/, ".ts");
+      const file = dir === "ema" && (key === "./actor" || key === "./expression")
+        ? inventory.get("ema-" + key.slice(2)) + "src/index.ts"
+        : base + local;
+      return { key, entry, src: path.posix.relative(base, file), dir, file, name: meta.name + key.slice(1), private: meta.private };
     });
-    return { dir, meta, role, summary, boundary, guide, entries };
+    return { dir, base, meta, role, summary, boundary, guide, entries, pluginDeps };
   });
   const types = contracts.flatMap(([file, guide, descriptions, implementation = file]) =>
     Object.entries(descriptions).map(([name, description]) => {
@@ -394,7 +458,7 @@ export function catalog(ctx) {
       ...p.meta.devDependencies,
       ...p.meta.peerDependencies,
     };
-    return all.filter((q) => Object.hasOwn(deps, q.meta.name));
+    return all.filter((q) => Object.hasOwn(deps, q.meta.name) || p.pluginDeps.has(q.meta.name));
   };
   const received = (m) => [...registry.keys()].filter((key) => key.startsWith(m.name + "."));
   const graph = all.map((p) => ({
@@ -406,18 +470,18 @@ export function catalog(ctx) {
       .filter(([key, rows]) => registry.has(key) && rows.some((r) => r.dir === p.dir))
       .map(([key]) => key),
   }));
-  const summary = (p) => [pkg(p.dir), p.role, p.summary];
+  const summary = (p) => [link(p.base.slice(0, -1), "packages/" + p.dir), p.role, p.summary];
   add(
     "packages",
     "索引",
     "包",
     page(
       "工作区包",
-      "包是工作区中有独立 `package.json` 的代码或素材目录。按职责找到包后，打开目录名可查导出入口、插件模块和依赖。",
+      "`packages/` 放公共门户与内部能力包，`plugins/` 放 Penguin 插件。打开目录名可查导出入口、插件模块和依赖。",
       "## 包与职责",
       table(["目录", "类别", "职责"], all.map(summary)),
       "## 如何读依赖",
-      "依赖来自包清单，包含开发依赖。宿主还通过贡献槽接收插件扩展。例如，QQ 插件依赖核心包 ema，同时向 use-ema 登记适配器。use-ema 无须把 QQ 插件列为依赖。" +
+      "依赖来自包清单（含开发依赖）和[插件依赖声明](#slots/PluginLibraryModule.deps)。例如，Studio 依赖 use-ema。HD0 只是向 use-ema 登记可选的住处，服务不依赖它。" +
         " " + link("贡献槽", "slots"),
     ),
   );
@@ -426,7 +490,7 @@ export function catalog(ctx) {
     const owned = modules.filter((m) => m.dir === dir);
     const accepts = owned.flatMap(received);
     const offered = types.filter((t) => t.dir === dir).map((t) => iface(t.name));
-    const file = "packages/" + dir + "/package.json";
+    const file = p.base + "package.json";
     const manifest = fileLink("package.json", file);
     add(
       "packages/" + dir,
@@ -438,7 +502,7 @@ export function catalog(ctx) {
         "## 职责与边界",
         p.boundary + " " + link("查看运行路径", guide),
         "## 入口与导出",
-        [manifest, owned.length && fileLink("ifaces.json", "packages/" + dir + "/ifaces.json")]
+        [manifest, owned.length && fileLink("ifaces.json", p.base + "ifaces.json")]
           .filter(Boolean)
           .join(" · "),
         table(
@@ -537,7 +601,7 @@ export function catalog(ctx) {
     "接口",
     page(
       "接口与数据契约",
-      "从表中选择类型，打开名称可查完整声明和相关实现。导出路径中的 `.` 表示包根，`./` 开头的是子路径。「未导出」表示包入口没有导出这个名称。",
+      "打开名称可查声明和实现。导出路径中的 `.` 表示包根，`./` 开头的是子路径。内部能力包不单独发布；这里只列公共包和插件入口。",
       "## 插件声明",
       "Penguin 按 `ifaces.json` 把提供者的实现交给声明依赖的插件模块。可从包里导入类型，不等于已取得相应服务。",
       inventoryRows(types.filter((t) => pluginIfaces.has(t.name))),
@@ -564,7 +628,7 @@ export function catalog(ctx) {
         list([pkg(t.dir), fileLink(code(t.name), t.file), link("相关运行路径", t.guide)]),
         t.entries.length
           ? "可从这里导入：" + list(t.entries.map((e) => fileLink(e.name, e.file)))
-          : "此类型供内部实现使用，包入口没有导出这个名称。",
+          : "公共包和插件入口没有导出这个名称。",
         t.operations.length && "相关实现：" + list(t.operations.map((name) => fileLink(code(name), t.implementation))),
         wiring && "## 依赖注入",
         wiring &&
@@ -646,13 +710,15 @@ export function catalog(ctx) {
   const sections = new Map();
   for (const { name, file, topics } of symbols.sort((a, b) => a.name.localeCompare(b.name, "en"))) {
     const dir = file.split("/")[1];
-    const section = file.startsWith(core)
-      ? "EMA 核心"
-      : file.startsWith(host)
-        ? "Penguin 宿主"
-        : file.startsWith("packages/ema/runtime/actor/")
-          ? "常驻角色"
-          : "World 与房间";
+    const section = file.startsWith("packages/")
+      ? packages[dir][0] + " · " + dir
+      : dir === "ema-studio"
+        ? "EMA 工坊"
+        : file.startsWith(host)
+          ? "Penguin 宿主"
+          : file.startsWith(resident)
+            ? "HD0 住户"
+            : "World 与房间";
     if (!sections.has(section)) sections.set(section, []);
     const reference = types.find((t) => t.name === name && t.file === file);
     const links = [...topics].map(([title, id]) => link(title, id));
@@ -661,7 +727,7 @@ export function catalog(ctx) {
       .get(section)
       .push([
         fileLink(code(name), file),
-        file.startsWith("packages/") ? pkg(dir) : "Room",
+        inventory.has(dir) ? pkg(dir) : code(file.split("/")[0]),
         list(links),
       ]);
   }

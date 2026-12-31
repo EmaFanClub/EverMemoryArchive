@@ -1,13 +1,12 @@
 /**
- * Single-instance headful Electron E2E smoke suite for `@penguinharness/use-ema` and its
- * two built-in persona card contribution plugins (`@penguinharness/ema-persona-aoi-rei` and
- * `@penguinharness/ema-persona-sakana`).
+ * Single-instance headful Electron E2E smoke suite for the EMA service, Studio,
+ * the HD0 World and two persona card plugins.
  *
  * Verifies the real runtime paths inside PenguinHarness desktop shell:
- *   1. Linking & activating `@penguinharness/use-ema` (HttpModule.routes + PNG icon + `onboarding: "ema"`).
- *   2. Installing `use-ema` onto `default_agent` so `workbenches/ema` (with traced EMA `ui/icon.svg`) mounts cleanly.
+ *   1. Activating the headless service and the separate Studio plugin.
+ *   2. Applying both to `default_agent`; only Studio owns `workbenches/ema` and onboarding.
  *   3. Opening Studio with 0 companions lands on Ema, with manual creation still available.
- *   4. Linking & activating both built-in character card packages wires `UseEmaPlugin.personas` via Penguin DI:
+ *   4. Adding HD0 and both persona cards to an existing Studio wires the World and persona contributions:
  *      - The first companion is created by name, a second imported from a card.
  *      - Switch chats, pause and restart activity, read back edits, and connect a local World.
  */
@@ -72,7 +71,7 @@ interface ElectronDriver {
 
 describe.skipIf(!available)("use-ema headful electron e2e", () => {
   it(
-    "installs use-ema + two persona card plugins and verifies icons, DI, inline editing and inspection in Electron",
+    "installs the EMA service and Studio, adds HD0 and two persona cards, and verifies icons, DI, editing and inspection in Electron",
     async () => {
       const driver = (await import(pathToFileURL(DRIVER_PATH).href)) as ElectronDriver;
       const dataDir = await mkdtemp(path.join(os.tmpdir(), "ema-electron-"));
@@ -101,11 +100,13 @@ describe.skipIf(!available)("use-ema headful electron e2e", () => {
         });
         expect(configured.ok).toBe(true);
 
-        // 1. Link & activate @penguinharness/use-ema hybrid plugin on the server
-        const useEmaDir = path.join(REPO_ROOT, "packages", "use-ema");
-        const pluginName = await driver.installPlugin(harness, useEmaDir, { force: true });
-        expect(pluginName).toBe("@penguinharness/use-ema");
-        await driver.waitForActive(harness, pluginName, 60_000);
+        // The host may run alone. This desktop journey explicitly selects both packages.
+        const plugins = ["use-ema", "ema-studio"];
+        for (const dir of plugins) {
+          const name = await driver.installPlugin(harness, path.join(REPO_ROOT, "plugins", dir), { force: true });
+          expect(name).toBe(`@penguinharness/${dir}`);
+          await driver.waitForActive(harness, name, 60_000);
+        }
 
         // Verify plugin icon endpoint serves the real PNG EMA logo
         const iconRes = await fetch(`${base}/api/plugins/use-ema/icon`, { headers: authHeaders });
@@ -124,19 +125,28 @@ describe.skipIf(!available)("use-ema headful electron e2e", () => {
         const allPlugins = (libBody.groups ?? []).flatMap((g) => g.plugins ?? []);
         const useEmaEntry = allPlugins.find((p) => p.name === "use-ema");
         expect(useEmaEntry).toBeDefined();
-        expect(useEmaEntry?.onboarding).toBe("ema");
-        expect(useEmaEntry?.workbenches?.some((w) => w.name === "ema")).toBe(true);
+        expect(useEmaEntry?.onboarding).toBeFalsy();
+        expect(allPlugins.filter((p) => p.onboarding === "ema").map((p) => p.name)).toEqual(["ema-studio"]);
+        expect(allPlugins.filter((p) => p.workbenches?.some((w) => w.name === "ema")).map((p) => p.name))
+          .toEqual(["ema-studio"]);
 
-        // 2. Install library plugin onto default_agent (copies zero-dep workbenches/ema)
-        const agentInstallRes = await fetch(
-          `${base}/api/projects/${encodeURIComponent(project)}/agents/default_agent/plugins`,
-          {
-            method: "POST",
-            headers: { ...authHeaders, "content-type": "application/json" },
-            body: JSON.stringify({ names: ["use-ema"] }),
-          },
-        );
+        // An older installation can still own the same workbench name. Do not
+        // delete it or rewrite its owner: Penguin must manage that transition.
+        const agentPlugins = `${base}/api/projects/${encodeURIComponent(project)}/agents/default_agent/plugins`;
+        const owners = async () => {
+          const res = await fetch(agentPlugins, { headers: authHeaders });
+          expect(res.ok).toBe(true);
+          const { workbenches } = await res.json() as { workbenches: Array<{ name: string; plugin: string }> };
+          return workbenches.filter((w) => w.name === "ema").map((w) => w.plugin);
+        };
+        expect(await owners()).toEqual([]);
+        const agentInstallRes = await fetch(agentPlugins, {
+          method: "POST",
+          headers: { ...authHeaders, "content-type": "application/json" },
+          body: JSON.stringify({ names: plugins }),
+        });
         expect(agentInstallRes.ok).toBe(true);
+        expect(await owners()).toEqual(["ema-studio"]);
 
         // 3. Open EMA Studio before installing persona cards -> lands on Ema
         const appUrl = `${base}/app/${encodeURIComponent(project)}/default_agent/ema/ema`;
@@ -195,22 +205,24 @@ describe.skipIf(!available)("use-ema headful electron e2e", () => {
         await expectChat("Ema", "先想一想名字");
         await composer.fill("");
 
-        // 4. Link & activate the 2 built-in persona card plugins (contributed via UseEmaPlugin.personas)
-        const aoiPkgName = await driver.installPlugin(
-          harness,
-          path.join(REPO_ROOT, "packages", "ema-persona-aoi-rei"),
-          { force: true },
-        );
-        expect(aoiPkgName).toBe("@penguinharness/ema-persona-aoi-rei");
-        await driver.waitForActive(harness, aoiPkgName, 60_000);
-
-        const sakanaPkgName = await driver.installPlugin(
-          harness,
-          path.join(REPO_ROOT, "packages", "ema-persona-sakana"),
-          { force: true },
-        );
-        expect(sakanaPkgName).toBe("@penguinharness/ema-persona-sakana");
-        await driver.waitForActive(harness, sakanaPkgName, 60_000);
+        // 4. An existing Studio needs the HD0 World on its host, not the Room viewer.
+        for (const dir of ["ema-world-room-hd0", "ema-persona-aoi-rei", "ema-persona-sakana"]) {
+          const name = await driver.installPlugin(harness, path.join(REPO_ROOT, "plugins", dir), { force: true });
+          expect(name).toBe(`@penguinharness/${dir}`);
+          await driver.waitForActive(harness, name, 60_000);
+        }
+        const worldRes = await fetch(`${base}/api/plugins/@penguinharness/use-ema/world-config`, {
+          headers: authHeaders,
+        });
+        expect(worldRes.status).toBe(200);
+        const worlds = (await worldRes.json()) as {
+          worldPlugins: Array<{ worldId: string; packageName?: string }>;
+          server: { activeWorlds: string[] };
+        };
+        expect(worlds.worldPlugins).toContainEqual(expect.objectContaining({
+          worldId: "hd0", packageName: "@penguinharness/ema-world-room-hd0",
+        }));
+        expect(worlds.server.activeWorlds).toContain("hd0");
 
         // Verify Penguin DI wired both persona card contributions into UseEmaPlugin.personas
         const healthRes = await fetch(`${base}/api/plugins/@penguinharness/use-ema/health`, {

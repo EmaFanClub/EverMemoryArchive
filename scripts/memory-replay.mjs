@@ -2,7 +2,7 @@
 // instrument. Its verdicts are NOT estimates of model quality.
 import assert from "node:assert/strict";
 import {fork,newborn,observe} from "./twin-lab.mjs";
-import {reviewTrajectory} from "../packages/ema/dist/cognition/trajectory-review.js";
+import {reviewTrajectory} from "../packages/ema/dist/actor/index.js";
 import { memoryAblations, runMemoryReplay } from "../packages/ema/dist/testing/memory-replay.js";
 const at = Date.UTC(2026, 1, 6, 18);
 const hour = 3600000;
@@ -312,13 +312,13 @@ if (process.argv[2]==="--locomo") {
   async function readers() {
     const {execFileSync}=await import("node:child_process");
     const {registerHooks}=await import("node:module");
-    const root=new URL("../",import.meta.url), path="packages/ema/src/cognition/memory-association.ts";
+    const root=new URL("../",import.meta.url), pinnedPath="packages/ema/src/cognition/memory-association.ts";
     const revision="670642e2b1d0da048ce1ee7602831b96ee32cc9d";
-    const pinned=execFileSync("git",["show",revision+":"+path],{cwd:root,encoding:"utf8",env:{...process.env,GIT_NO_LAZY_FETCH:"1"}});
+    const pinned=execFileSync("git",["show",revision+":"+pinnedPath],{cwd:root,encoding:"utf8",env:{...process.env,GIT_NO_LAZY_FETCH:"1"}});
     // Keep the pinned selector, but supply the same authorized iterator as every other arm.
     const B=replace(pinned,"clip, dialogue,","clip, actorEvidence,")+
       "\nfunction dialogue(chat,actor,now,audience,active,range){return actorEvidence(chat,actor,now,audience).lines(active,range);}";
-    const HC=readFileSync(new URL(path,root),"utf8");
+    const HC=readFileSync(new URL("packages/ema-actor/src/cognition/memory-association.ts",root),"utf8");
     function replace(code,call,off) {
       assert.equal(code.split(call).length,2,"Expected exactly one "+call);
       return code.replace(call,off);
@@ -332,7 +332,7 @@ if (process.argv[2]==="--locomo") {
       off:noH(noC(HC)),base:replace(B,"if (budget>=0) extend(","if (false) extend(")};
     const result={};
     for (const [name,source] of Object.entries(sources)) {
-      const target=new URL("packages/ema/dist/cognition/memory-association.js?arm="+name,root).href;
+      const target=new URL("packages/ema/dist/actor/cognition/memory-association.js?arm="+name,root).href;
       const hook=registerHooks({load:(url,ctx,next)=>url===target
         ? {source,format:"module-typescript",shortCircuit:true} : next(url,ctx)});
       try { result[name]=(await import(target)).prepareMicroDream; }

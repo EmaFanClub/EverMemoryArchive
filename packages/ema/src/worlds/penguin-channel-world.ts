@@ -18,8 +18,13 @@ import {
   type Disposable,
   type EmaWorldPart,
   type Id,
-} from "../interfaces.js";
+} from "#world/interfaces.js";
 import { assertAgentIdentity } from "../channel.js";
+import { worldStringList, type EmaGlobalConfig } from "../config.js";
+
+export function penguinChannels(cfg: EmaGlobalConfig) {
+  return worldStringList(cfg, "channel", "channels");
+}
 
 export interface PenguinChannelWorldOptions {
   /** Array of monitored channel IDs (Parts). None by default. */

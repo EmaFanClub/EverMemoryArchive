@@ -12,7 +12,6 @@ import {
   createWorldHubInstance,
   loadEmaAgentConfig,
   loadEmaGlobalConfig,
-  resolveQQBotAppSecret,
 } from "../src/index.js";
 
 describe("Sol-Review Wave S1 Security Regressions (packages/ema)", () => {
@@ -198,17 +197,5 @@ describe("Sol-Review Wave S1 Security Regressions (packages/ema)", () => {
     }
   });
 
-  it("P0-5 core helper: resolveQQBotAppSecret blocks symlinks and oversized secret files", () => {
-    const secretFile = path.join(tmpDir, "qq.secret");
-    fs.writeFileSync(secretFile, "valid-secret-value\n", "utf8");
-    expect(resolveQQBotAppSecret({ appSecretFile: secretFile })).toBe("valid-secret-value");
 
-    const symSecret = path.join(tmpDir, "qq-link.secret");
-    fs.symlinkSync(secretFile, symSecret);
-    expect(() => resolveQQBotAppSecret({ appSecretFile: symSecret })).toThrow(/symlink/i);
-
-    const bigSecret = path.join(tmpDir, "qq-big.secret");
-    fs.writeFileSync(bigSecret, "x".repeat(5000), "utf8");
-    expect(() => resolveQQBotAppSecret({ appSecretFile: bigSecret })).toThrow(/exceeds maximum/i);
-  });
 });

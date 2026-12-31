@@ -10,7 +10,7 @@ import {
   type EpisodeReceipt,
   type MemoryMechanism,
   type MemoryScope,
-} from "../cognition/continuous-memory.js";
+} from "#actor/cognition/continuous-memory.js";
 
 export type ReplayVariant =
   | { kind: "delete"; id: string }

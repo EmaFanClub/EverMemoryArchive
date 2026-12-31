@@ -11,8 +11,8 @@ import {
   resolveWorldHubConnection,
 } from "../src/world-connection.js";
 import { createWorldHubInstance, type SharedWorldHub } from "../src/world-hub.js";
-import type { EmaCtx } from "../src/interfaces.js";
-import { postWorldMessages } from "../src/world-post.js";
+import type { EmaCtx } from "#world/interfaces.js";
+import { postWorldMessages } from "#world/world-post.js";
 
 describe("World child Hub & CLI Auto-Discovery", () => {
   const disposables: Array<() => Promise<void> | void> = [];

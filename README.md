@@ -20,9 +20,9 @@
 
 **EverMemoryArchive (EMA)** gives each companion one continuing history across conversations and places. A companion reading in her room can get a question on QQ, finish the page and decide how to reply. Changing where you talk does not create a new companion or give other people access to her history.
 
-**[Start in EMA Studio](packages/use-ema/README.md#first-run-in-penguin)** · Copy the link to `penguinharness-use-ema-<version>.tgz` from the [latest release](https://github.com/EmaFanClub/EverMemoryArchive/releases/latest). In Penguin Desktop, import it via **插件市场 → 导入插件 → 链接** (requires npm on the host), then **apply it to the default Agent** in the default project. Use **修改 → 创建伙伴** and pick your companion in Studio’s sidebar. Select **Ema** for setup help. Opening settings and viewing records do not call a model.
+**[Start in EMA Studio](plugins/ema-studio/README.md#first-run-in-penguin)** · For a new installation of this version, apply both `use-ema` (service) and `ema-studio` (workbench) to the default Agent in Penguin’s default project. Choose **修改 → 创建伙伴** and pick your companion in Studio’s sidebar. [The service](plugins/use-ema/README.md) can run companions without Studio, Room or a residence.
 
-**[Upgrading](docs/reference/migration.md)** · Apply the workbench update to the Agent as well as updating the plugin library. A companion stays on her original host. For a [paired home](packages/ema-world-room/README.md#live-rooms-on-penguin-desktop), update both ends of the visit together. See the [release notes](CHANGELOG.md) before changing a running host.
+**[Existing installations](docs/reference/migration.md#升级工坊)** · If `use-ema` already owns the `ema` workbench, keep it in place. Penguin cannot transfer ownership to the separate Studio plugin in place. Check the [release notes](CHANGELOG.md) before changing a running host.
 
 **Design / 设计** · [多 Agent 协作协议：单一 Actor、推理预算与响应时延](rfcs/RFC-0010-shared-identity.zh.md) · [Multi-Agent Coordination Protocol: One Actor, Inference Budgets and Response Latency](rfcs/RFC-0010-shared-identity.md) · [All RFCs](rfcs/README.md)
 
@@ -30,12 +30,15 @@
 
 ## 📦 Packages in this Repository
 
-This repository is organized as a `pnpm` monorepo:
+`packages/` contains EMA’s public API and three private libraries. [Penguin plugins](plugins/) live in `plugins/` and import the public API, not the private libraries. See [package boundaries](specs/ARCHITECTURE.md#2-monorepo-package-topology) for the complete list.
 
 | Package                                     | Path               | Description                                                                                                                                 |
 | ------------------------------------------- | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| [`@prism-shadow/EverMemoryArchive`](packages/ema) | `packages/ema` | Core system prompt & configuration library for creating EMA agents or installing personality features into existing Penguin agents. Includes the [Party listener](packages/ema/PARTY.md). |
-| [`@penguinharness/use-ema`](packages/use-ema) | `packages/use-ema` | Penguin Hybrid Plugin (`ifaces.json`, `HttpModule.routes`, `workbenches/ema` with `card.onboarding: "ema"`) providing the Multi-Companion Studio. [Studio voice and local Live2D](packages/use-ema/STAGE.md). |
+| [`@prism-shadow/EverMemoryArchive`](packages/ema) | `packages/ema` | Public API, prompts, training tools, World SDK, [Party listener](packages/ema/PARTY.md) and CLI. Its build includes [Actor](packages/ema-actor), [World](packages/ema-world) and [expression](packages/ema-expression). |
+| [`@penguinharness/use-ema`](plugins/use-ema) | `plugins/use-ema` | Runs companions and Worlds in Penguin. Owns the EMA API, permissions, management commands and skills. |
+| [`@penguinharness/ema-studio`](plugins/ema-studio) | `plugins/ema-studio` | Optional `ema` workbench for creation, private chat and management. [Studio voice and local Live2D](plugins/ema-studio/STAGE.md). |
+| World plugins | `plugins/ema-world-*` | Optional [HD0 residence](plugins/ema-world-room-hd0), [Room visitor](plugins/ema-world-room), [Real World](plugins/ema-world-real), [QQ](plugins/ema-world-qqbot), [Bilibili](plugins/ema-world-bilibili) and [Web](plugins/ema-world-web). |
+| Persona plugins | `plugins/ema-persona-*` | Character cards for [Aoi Rei](plugins/ema-persona-aoi-rei) and [Sakana](plugins/ema-persona-sakana). |
 
 ---
 
@@ -86,7 +89,7 @@ pnpm persona sync --config personas/sakana-kawaii/persona.toml --prompt "同步�
 
 Workspace build & test scripts:
 
-- `pnpm build`: Compiles TypeScript packages (`@prism-shadow/EverMemoryArchive` and `@penguinharness/use-ema`).
+- `pnpm build`: Builds the workspace packages.
 - `pnpm typecheck`: Performs full type-checking with `tsc --noEmit`.
 - `pnpm test`: Runs Vitest across all test suites.
 - `pnpm format`: Formats code with Prettier.

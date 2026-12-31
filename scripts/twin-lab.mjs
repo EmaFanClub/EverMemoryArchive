@@ -1,8 +1,7 @@
 // Paired, fictional worlds. Run after the core build. There is no provider,
 // credential, evaluator, session or production store here. The driver supplies
 // ONE stateless actor call per observation, never the teacher's interpretation.
-import {actorProjection} from "../packages/ema/dist/cognition/actor-turn.js";
-import {prepareEpisodes} from "../packages/ema/dist/cognition/continuous-memory.js";
+import {actorProjection,prepareEpisodes} from "../packages/ema/dist/actor/index.js";
 
 const grant={actor:"guest",space:"private",source:"fixture"};
 export function newborn(identity){

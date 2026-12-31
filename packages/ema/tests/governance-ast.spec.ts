@@ -8,7 +8,7 @@ import {
 } from "../../../scripts/check-governance.mjs";
 import { loadEmaAgentConfig } from "../src/config.js";
 import { evaluateToolFirewallDecision } from "../src/testing/tool-firewall.js";
-import { SqliteWorldStore } from "../src/worlds/sqlite-store.js";
+import { SqliteWorldStore } from "#world/worlds/sqlite-store.js";
 
 describe("Governance AST module reference extractor (G-5)", () => {
   it("extracts static, multiline re-export, type import, dynamic import, const alias, and createRequire", () => {
@@ -75,26 +75,26 @@ describe("Governance AST module reference extractor (G-5)", () => {
     );
   });
 
-  it("catches world-plugin /prompts imports, relative ../ema escapes, non-literal dynamic imports, and missing world-sdk.d.ts", () => {
+  it("catches world-plugin /prompts imports, relative package escapes, non-literal dynamic imports, and missing world-sdk.d.ts", () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "ema-gov-s4-"));
     try {
       fs.mkdirSync(path.join(tmp, "packages/ema/src"), { recursive: true });
-      fs.mkdirSync(path.join(tmp, "packages/ema-world-demo/src"), { recursive: true });
+      fs.mkdirSync(path.join(tmp, "plugins/ema-world-demo/src"), { recursive: true });
       fs.writeFileSync(
         path.join(tmp, "packages/ema/package.json"),
         JSON.stringify({ name: "@prism-shadow/EverMemoryArchive" }),
       );
       fs.writeFileSync(
-        path.join(tmp, "packages/ema-world-demo/src/bad.ts"),
+        path.join(tmp, "plugins/ema-world-demo/src/bad.ts"),
         `
           import { x } from "@prism-shadow/EverMemoryArchive/prompts";
-          import { y } from "../../ema/src/config.js";
+          import { y } from "../../../packages/ema/src/config.js";
           export async function load(name: string) { return import(name); }
         `,
       );
       const errors: string[] = [];
       checkPackageBoundaries(
-        ["packages/ema-world-demo/src/bad.ts"],
+        ["plugins/ema-world-demo/src/bad.ts"],
         { allowedLegacyCoreWorlds: [] },
         errors,
         tmp,

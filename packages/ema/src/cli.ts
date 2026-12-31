@@ -177,7 +177,7 @@ async function runSandboxCliCommand(args: string[]): Promise<void> {
 
 async function runPluginWorldCli(
   pkgName: string,
-  siblingDir: string,
+  pluginDir: string,
   exportFn: string,
   missingMessage: string,
   sub: string | undefined,
@@ -189,8 +189,12 @@ async function runPluginWorldCli(
     mod = await import(pkgName);
   } catch {
     try {
-      const siblingEntry = new URL(`../../${siblingDir}/dist/index.js`, import.meta.url).href;
-      mod = await import(siblingEntry);
+      // Only a source checkout has sibling workspace plugins. An installed
+      // CLI must not try a guessed filesystem location outside its package.
+      if (new URL("../", import.meta.url).pathname.endsWith("/packages/ema/")) {
+        const entry = new URL(`../../../plugins/${pluginDir}/dist/index.js`, import.meta.url);
+        mod = await import(entry.href);
+      }
     } catch {
       mod = null;
     }

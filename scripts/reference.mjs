@@ -79,7 +79,7 @@ function navigation(pages) {
 async function reference(previous) {
   const revision = git("rev-parse", "HEAD");
   const dirty = Boolean(published ? git("status", "--porcelain", "-uno")
-    : git("status", "--porcelain", "--", "packages", "scripts", "docs", "specs", "package.json"));
+    : git("status", "--porcelain", "--", "packages", "plugins", "scripts", "docs", "specs", "package.json"));
   if (published && (dirty || git("rev-parse", "--is-shallow-repository") !== "false"))
     throw Error("Static Reference needs a clean checkout with full Git history.");
   const repo = repository + "/blob/" + revision + "/";
@@ -175,7 +175,7 @@ async function reference(previous) {
     const [rawPath, location] = target.split("#L");
     const file = path.posix.normalize(path.posix.join(folder, rawPath));
     if (
-      !/^(?:packages|docs|scripts|specs|e2e|rfcs)\/[\w./-]+\.(?:ts|mts|mjs|md|json)$/.test(file) ||
+      !/^(?:packages|plugins|docs|scripts|specs|e2e|rfcs)\/[\w./-]+\.(?:ts|mts|mjs|md|json)$/.test(file) ||
       !fs.existsSync(path.join(root, file))
     )
       throw Error("Broken reference: " + target);

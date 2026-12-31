@@ -13,13 +13,13 @@
 import fs from "node:fs";
 import path from "node:path";
 import { aborted } from "node:util";
+import { readSse } from "@prismshadow/amsp";
 import { loadEmaGlobalConfig } from "../config.js";
 import type { LiveConversationTurn } from "./types.js";
 import { estimateCostUsd } from "./pricing.js";
 import { collectReply } from "./turn-evidence.js";
 import { parseSessionTraceTurns, scanTraceShardForForkPosition } from "./trace-parser.js";
 import {
-  parseSseStream,
   watchTurn,
   parseToolArgs,
   type ForkSessionOptions,
@@ -596,7 +596,7 @@ export class PenguinServerLLMClient {
     let responseTokens = 0;
     let totalTokens = 0;
 
-    let iterator: AsyncGenerator<{ id?: string; event?: string; data: string }> | null = null;
+    let iterator: ReturnType<typeof readSse> | null = null;
     let completedIdle = false;
     let unused = options.createdNewSession && typeof prompt === "function";
     try {
@@ -636,7 +636,7 @@ export class PenguinServerLLMClient {
         throw new Error(`Failed to open SSE stream for ${sessionId}: HTTP ${sseRes.status}`);
       }
 
-      iterator = parseSseStream(sseRes.body, abortController.signal);
+      iterator = readSse(sseRes.body, abortController.signal);
       for (;;) {
         const { done, value } = await iterator.next();
         if (done || !value) throw new Error("SSE stream closed before ready");
@@ -750,7 +750,7 @@ export class PenguinServerLLMClient {
           continue;
         }
 
-        if (frame.event !== undefined) continue;
+        if (frame.event !== null) continue;
 
         try {
           const msg = JSON.parse(frame.data);

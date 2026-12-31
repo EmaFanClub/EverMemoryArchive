@@ -27,9 +27,9 @@ import {
 } from "../cognition/llm-client.js";
 import type { LlmCallMetrics } from "../cognition/types.js";
 import { SimpleEmaInputBatcher } from "../input-batcher.js";
-import type { Disposable, EmaAttachment, EmaCtx, EmaInput } from "../interfaces.js";
+import type { Disposable, EmaAttachment, EmaCtx, EmaInput } from "#world/interfaces.js";
 import { buildWorldAgentTurnPrompt } from "../prompts/world-turn.js";
-import { SimpleEmaRouter } from "../router.js";
+import { SimpleEmaRouter } from "#world/router.js";
 import type { EmaTestTurnResult } from "./assertions.js";
 import { FakeBilibiliWorld } from "./fake-bilibili-world.js";
 import { FakeQqBotWorld, type FakeQqBotOutboundMessage } from "./fake-qqbot-world.js";

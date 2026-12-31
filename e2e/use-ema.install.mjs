@@ -1,5 +1,5 @@
 // node scripts/check-packages.mjs --smoke-use-ema (after build, Node 24+).
-// Pass a built plugin directory to check it without packing. All host calls are in-memory doubles.
+// Pass either built plugin directory to check it without packing. All host calls are in-memory doubles.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { stripTypeScriptTypes } from "node:module";
@@ -10,18 +10,41 @@ const root = path.resolve("data");
 const pluginDir = path.resolve(process.argv[2] ?? "package");
 const read = (file) => readFileSync(path.join(pluginDir, file), "utf8");
 const pkg = JSON.parse(read("package.json"));
-assert.equal(pkg.name, "@penguinharness/use-ema");
 const table = JSON.parse(read("ifaces.json"));
+if (pkg.name === "@penguinharness/ema-studio") {
+  assert.deepEqual(table.plugin.modules, ["EmaStudioPlugin"]);
+  const entries = table.modules.EmaStudioPlugin.contributes;
+  assert.deepEqual(entries["PluginLibraryModule.deps"].flatMap((item) => item.deps), [
+    { package: "@penguinharness/use-ema" },
+  ]);
+  assert.deepEqual(entries["PluginLibraryModule.cards"].map((c) => c.onboarding), ["ema"]);
+  assert.deepEqual(entries["PluginLibraryModule.workbenches"].map((w) => w.name), ["ema"]);
+  assert.equal(entries["HttpModule.routes"], undefined);
+  assert.equal(entries["PluginLibraryModule.skills"], undefined);
+  assert.equal(entries["PluginCliCommandsProvider.commands"], undefined);
+  const studio = await import(pathToFileURL(path.resolve(pluginDir, pkg.main)));
+  assert.deepEqual(studio.default.modules, [studio.EmaStudioPlugin]);
+  const workbench = entries["PluginLibraryModule.workbenches"][0].path;
+  assert.equal(workbench, "workbenches/ema");
+  assert.match(read(entries["PluginLibraryModule.cards"][0].icon), /<svg\b/);
+  assert.match(read(workbench + "/ui/index.html"), /<script[^>]+src=/i);
+  // This standalone entry has only type imports. Node won't strip .ts under node_modules.
+  const source = stripTypeScriptTypes(read(workbench + "/index.ts"));
+  const wb = await import("data:text/javascript," + encodeURIComponent(source));
+  const { main } = wb.default.modules.Workbench.create({ use: { host: {} } }).api;
+  assert.deepEqual((await main.handle({ method: "GET", path: "/health" })).body, {
+    ok: true,
+    workbench: "ema",
+  });
+  console.log(`[install] ${pkg.name}@${pkg.version} workbench=ema onboarding=ema`);
+  process.exit(0);
+}
+assert.equal(pkg.name, "@penguinharness/use-ema");
 assert.deepEqual(table.plugin.modules, ["UseEmaPlugin"]);
 const entries = table.modules.UseEmaPlugin.contributes;
-assert.deepEqual(
-  entries["PluginLibraryModule.cards"].map((c) => c.onboarding),
-  ["ema"],
-);
-assert.deepEqual(
-  entries["PluginLibraryModule.workbenches"].map((w) => w.name),
-  ["ema"],
-);
+assert.deepEqual(entries["PluginLibraryModule.cards"].map((c) => c.onboarding), [undefined]);
+assert.equal(entries["PluginLibraryModule.workbenches"], undefined);
+assert.equal(entries["PluginLibraryModule.deps"], undefined);
 const teacher = entries["PluginLibraryModule.skills"].find((s) => s.name === "ema-teacher");
 const guide = read(teacher.path + "/SKILL.md");
 assert.match(guide, /penguin ema setup inspect/);
@@ -41,9 +64,6 @@ assert.deepEqual(
   entries["HttpModule.routes"].map(({ prefix, auth }) => [prefix, auth]),
   [["/api/ema/mcp", "none"], [prefix, "user"]],
 );
-const workbench = entries["PluginLibraryModule.workbenches"][0].path;
-const html = read(workbench + "/ui/index.html");
-assert.match(html, /<script[^>]+src=/i);
 
 // Exercise the registered command in the extracted package, not a source import.
 async function manage(plugin, verb, id, opts = {}) {
@@ -69,14 +89,6 @@ globalThis.fetch = async (url, init) => {
   calls.push([init?.method, String(url), JSON.parse(init.body).agentId]);
   return Response.json({ agent: { agentId: "first_demo" } }, { status: 201 });
 };
-// This standalone entry has only type imports. Node won't strip .ts under node_modules.
-const source = stripTypeScriptTypes(read(workbench + "/index.ts"));
-const wb = await import("data:text/javascript," + encodeURIComponent(source));
-const { main } = wb.default.modules.Workbench.create({ use: { host: {} } }).api;
-assert.deepEqual((await main.handle({ method: "GET", path: "/health" })).body, {
-  ok: true,
-  workbench: "ema",
-});
 const draft = { id: "first-demo", name: "Test" };
 for (const pass of [1, 2]) {
   const entry = pathToFileURL(path.resolve(pluginDir, pkg.main));

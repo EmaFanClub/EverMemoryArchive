@@ -1,7 +1,7 @@
 {
   "name": "@prism-shadow/EverMemoryArchive",
   "version": "0.2.1",
-  "description": "EverMemoryArchive core system prompt configuration for creating EMA companion agents or installing personality features into existing Penguin agents.",
+  "description": "EverMemoryArchive public API and CLI for actors, memory, Worlds and expression.",
   "author": "Ema Fan Club",
   "license": "Apache-2.0",
   "repository": {
@@ -10,9 +10,15 @@
     "directory": "packages/ema"
   },
   "type": "module",
-  "sideEffects": false,
+  "sideEffects": ["./dist/media-preview-worker.js"],
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
+  "imports": {
+    "#actor": "./dist/actor/index.js",
+    "#actor/*": "./dist/actor/*",
+    "#world": "./dist/world/index.js",
+    "#world/*": "./dist/world/*"
+  },
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
@@ -22,6 +28,15 @@
       "types": "./dist/training/index.d.ts",
       "default": "./dist/training/index.js"
     },
+    "./actor": {
+      "types": "./dist/actor/index.d.ts",
+      "default": "./dist/actor/index.js"
+    },
+    "./scene": {
+      "types": "./dist/scene.d.ts",
+      "default": "./dist/scene.js"
+    },
+    "./media-preview-worker": "./dist/media-preview-worker.js",
     "./expression": {
       "types": "./dist/expression/index.d.ts",
       "default": "./dist/expression/index.js"
@@ -48,17 +63,17 @@
     "node": ">=22.5.0"
   },
   "scripts": {
-    "build": "node -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\" && tsc",
+    "build": "node build.mjs && tsc",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:behavior": "EMA_LIVE_TEST=1 vitest run tests/e2e/behavioral-live.spec.ts"
   },
   "dependencies": {
     "@imagemagick/magick-wasm": "0.0.47",
+    "@prismshadow/amsp": "^0.2.21",
     "@prismshadow/penguin-core": "^0.2.21",
     "fast-xml-parser": "^5.12.0",
     "hono": "^4.13.16",
-    "rxjs": "7.8.2",
     "silk-wasm": "^3.7.1",
     "smol-toml": "^1.9.1"
   },
@@ -71,6 +86,9 @@
     }
   },
   "devDependencies": {
+    "@prism-shadow/ema-actor": "workspace:*",
+    "@prism-shadow/ema-expression": "workspace:*",
+    "@prism-shadow/ema-world": "workspace:*",
     "@types/qrcode-terminal": "^0.12.2",
     "playwright": "^1.65.0",
     "qrcode-terminal": "^0.12.0"

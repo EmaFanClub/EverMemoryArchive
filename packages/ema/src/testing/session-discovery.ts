@@ -5,7 +5,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { ActorStore } from "../actor-store.js";
+import { ActorStore } from "#actor/actor-store.js";
 
 export interface BilibiliTestFixtureVideo {
   bvid: string;
