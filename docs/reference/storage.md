@@ -16,7 +16,7 @@
 | 插件 | `config.toml` 所在目录 | 世界连接、活动与语音配置。[解析语音设置](../../packages/ema/src/senses/config.ts)不加载语音引擎。工坊保存时[加锁更新对应配置段](../../packages/ema/src/config-writers.ts#L142) |
 | 角色 | `personas_dir/<角色 ID>/`，默认为插件下的 `personas/` | 角色定义、对话、记忆和预算，不按频道拆分 |
 | 生活现场 | 插件下的 `actors/<角色 ID>/` | `state/` 存现场和行动，`spaces/<角色路径摘要>/` 绑定私有空间 |
-| 世界 | `world.data_dir`，默认 `worlds/` | 收件队列、权限、平台消息和媒体。各适配器可配置 `[world.<id>].db_path`；相对路径由 [`loadEmaGlobalConfigFromText`](../../packages/ema/src/config.ts) 按配置文件解析 |
+| 世界 | `world.data_dir`，默认 `worlds/` | 收件队列、权限、平台消息和媒体。[`loadEmaGlobalConfigFromText`](../../packages/ema/src/config.ts) 按配置文件解析 `[world.<id>].db_path`；未指定时 [`worldDbPath`](../../packages/ema-world/src/settings.ts) 默认取 `<id>-world.sqlite` |
 | Penguin | `app_data_dir` 默认指向项目目录 | `agents/<agentId>/` 下是宿主 Agent 的配置、笔记和追踪，独立于角色目录 |
 
 ## 角色正本与整理
@@ -38,7 +38,7 @@
 | `personal-memo.sqlite` | [`EmaPersonalMemoStore`](../../packages/ema/src/personal/memo-store.ts) 独立保存备忘、待办与书签。可手动查阅，不触发自主活动 | [单条更新](../../packages/ema/src/personal/memo-store.ts#L386)同时检查编号和范围；[列表与汇总](../../packages/ema/src/personal/memo-store.ts#L414)可在同一读事务中查看 |
 | `stickers.sqlite` 与 `stickers/` | [`EmaStickerStore`](../../packages/ema/src/personal/sticker-store.ts) 按内容去重，索引图片、标签和备注 | 导入外部图片时[先写文件再插入索引](../../packages/ema/src/personal/sticker-store.ts#L266)，中断可能留下未索引图片。目录也可含手动加入的原件，重扫不能还原全部备注 |
 | `activities.sqlite` | [`EmaActivityStore`](../../packages/ema/src/activities/store.ts) 保存未完事项、日记、来信时间、主动投递与浏览记录。[旧排期](migration.md#兼容路径的删除条件)仍可查看和取消 | 记录[已看网址](../../packages/ema/src/activities/store.ts#L224)时默认保留 14 天内至多 5000 条。此限额不适用于日记或投递 |
-| `places.sqlite` | 门户[解析阅读配置](../../packages/ema/src/config-parsers.ts#L375)，World 按浏览范围保存[订阅和偏好](../../packages/ema-world/src/reading/places.ts#L137)。[公共书架](world.md#公共书架)只收[来自指定站点的 HTTPS 网址](../../packages/ema-world/src/reading/discovery.ts#L25)，[更新缓存](../../packages/ema-world/src/reading/discovery.ts#L105)时按规范网址替换同址条目，每源至多 24 条，仅用 72 小时内的内容 | [翻阅记录](../../packages/ema-world/src/reading/shelf-store.ts#L110)只留时间、内容标识与先后关系，写入时保留 90 天内最近 6000 条。记录失败仍可翻开，不能凭历史还原摘录 |
+| `places.sqlite` | World 解析[去处设置](../../packages/ema-world/src/reading/options.ts#L33)与[阅读兴趣](../../packages/ema-world/src/reading/options.ts#L81)，按浏览范围保存[订阅和偏好](../../packages/ema-world/src/reading/places.ts#L138)。[公共书架](world.md#公共书架)只收[来自指定站点的 HTTPS 网址](../../packages/ema-world/src/reading/discovery.ts#L25)，[更新缓存](../../packages/ema-world/src/reading/discovery.ts#L105)时按规范网址替换同址条目，每源至多 24 条，仅用 72 小时内的内容 | [翻阅记录](../../packages/ema-world/src/reading/shelf-store.ts#L110)只留时间、内容标识与先后关系，写入时保留 90 天内最近 6000 条。记录失败仍可翻开，不能凭历史还原摘录 |
 | `budget.sqlite` | [`getOrCreateBudgetLedgerForPersona`](../../plugins/use-ema/src/services/budget-ledger.ts) 管理本地账本。[私聊用量](../../plugins/use-ema/src/studio-chat.ts#L178)归发起请求的实例，不能记到同名的新伙伴。[外部来信与延迟提醒](../../plugins/use-ema/tests/world-dispatch.spec.ts#L97)、[关联回忆](../../plugins/use-ema/src/services/memory-reader.ts#L173)和[后台整理](../../plugins/use-ema/src/services/companion-lifecycle.ts#L156)直接记账。[首次查询](../../plugins/use-ema/src/routes/world-budget.ts#L305)也可能建库 | D0 归档、D1 压缩按[每次调用返回的用量](../../packages/ema/src/dreaming/micro-dream.ts#L97)记到原实例，不以摘要采纳为前提。日、月预算用 [`localClock`](../../packages/ema/src/local-clock.ts) 按[预算时区](../../packages/ema/src/budget/index.ts#L533)划分。自主活动先[核额并预留](../../packages/ema/src/budget/index.ts#L246)，中断可留下预留额。账面费用是估算，并非平台账单 |
 | `trajectory.sqlite` | [`noteTurn`](../../plugins/use-ema/src/services/trajectory-store.ts) 记时间、路线摘要和工具尝试，不存聊天全文 | 写入和清理在同一事务内，按结束时间保留 90 天内最近 6000 条。轨迹漏记不回滚聊天 |
 

@@ -1,3 +1,6 @@
+import type { RouteKey } from "#world/settings.js";
+export type { RouteKey };
+
 export type OpenLoopStatus = "open" | "followed_up" | "resolved" | "expired";
 
 export type SelfScheduleKind = "thought" | "commitment" | "self_activity";
@@ -9,12 +12,6 @@ export type SelfScheduleStatus =
   | "cancelled"
   | "superseded_by_inbound"
   | "expired";
-
-export interface RouteKey {
-  world: string;
-  channelId: string;
-  scope: string;
-}
 
 interface ScheduledItem extends RouteKey {
   id: string;

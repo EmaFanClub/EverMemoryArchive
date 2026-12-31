@@ -75,7 +75,7 @@ EMA 的 [World SDK](../../packages/ema/src/world-sdk.ts) 提供通用的[物件�
 
 读到页末，她想知道候鸟怎样在夜间辨认方向。`act({here, world: "shelf", action: "list", args: {q: "候鸟"}})` 在[来源、标题、作者和分类](../../plugins/use-ema/src/services/reading.ts#L78)里查找，按在架顺序列出匹配项，不附正文。你的[建议另列](../../plugins/use-ema/tests/reading.spec.ts#L79)，不替她挑选。
 
-她选中《候鸟夜航》，用这一条的 `item` 调用 `act({here, world: "shelf", action: "open", args: {item}})`。**下次可以沿用 `item`**，但即使会话没变，也要换成[本轮的 `here`](../../plugins/use-ema/tests/world-reading.spec.ts#L156)。 World 复核角色实例和[浏览范围](../../packages/ema-world/src/reading/places.ts#L74)，只交回[仍在架的原摘录](../../plugins/use-ema/src/services/reading.ts#L69)，不会用同一网址的新内容顶替。
+她选中《候鸟夜航》，用这一条的 `item` 调用 `act({here, world: "shelf", action: "open", args: {item}})`。**下次可以沿用 `item`**，但即使会话没变，也要换成[本轮的 `here`](../../plugins/use-ema/tests/world-reading.spec.ts#L156)。 World 复核角色实例和[浏览范围](../../packages/ema-world/src/reading/places.ts#L75)，只交回[仍在架的原摘录](../../plugins/use-ema/src/services/reading.ts#L69)，不会用同一网址的新内容顶替。
 
 查询目录不算翻阅。翻开摘录时，World 尝试记下时间。[再次翻开同一份摘录](../../plugins/use-ema/tests/reading.spec.ts#L294)时，要有更早的[翻阅记录](storage.md#角色正本与整理)可核对，才算重读。即使记录暂时写不进去，书架仍可[交回摘录](../../plugins/use-ema/tests/reading.spec.ts#L313)。翻开不代表读完全文、喜欢或分享过。
 

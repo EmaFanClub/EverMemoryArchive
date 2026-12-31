@@ -5,7 +5,8 @@
 import os from "node:os";
 import path from "node:path";
 import type { Cadence } from "#actor/cognition/attention.js";
-import type { ReadingPin } from "#world/reading/options.js";
+import type { ReadingOptions } from "#world/reading/options.js";
+import type { RouteKey, WorldSettings } from "#world/settings.js";
 import type { QuietPolicyConfig } from "./activities/types.js";
 import type { EmaBudgetPolicyConfig } from "./budget/pricing-policy.js";
 import type { EmaSensesConfig } from "./senses/types.js";
@@ -47,7 +48,7 @@ export interface EmaGlobalSandboxConfig {
   emaAgents?: string[];
 }
 
-export interface EmaPersonaActivityConfig extends Cadence, ReadingPin {
+export interface EmaPersonaActivityConfig extends Cadence, RouteKey, ReadingOptions {
   /** Explicit opt-in for a single pinned channel; never inferred from persona or world. */
   initiative?: "outgoing";
   /** Private operator-provided preference, for this route only. */
@@ -78,21 +79,11 @@ export interface EmaModelConfig extends EmaPersonaModelOverride {
   personas?: Record<string, EmaPersonaModelOverride>;
 }
 
-export interface EmaGlobalConfig {
-  configPath: string;
+export interface EmaGlobalConfig extends WorldSettings {
   appDataDir: string;
   personasDir: string;
   model?: EmaModelConfig;
   cognition?: import("./cognition/profile.js").EmaCognitionConfig;
-  world: {
-    dataDir: string;
-    /** TOML snapshot. Installed Worlds own validation and defaults for their own table. */
-    sections?: Readonly<Record<string, unknown>>;
-    /** Resolved `db_path` overrides for any horizontally contributed `[world.<id>]` tables. */
-    customDbPaths?: Record<string, string>;
-    /** Explicit per-world companion bindings (`[world.bindings]`). */
-    bindings?: Record<string, string>;
-  };
   senses?: EmaSensesConfig;
   activities?: EmaActivitiesConfig;
   budget?: EmaBudgetPolicyConfig;
@@ -128,13 +119,4 @@ export interface EnsureEmaGlobalConfigOptions {
   appDataDir?: string;
   /** Explicit personas directory (defaults to `<emaDataDir>/personas`). */
   personasDir?: string;
-}
-
-export function requireStringArray(val: unknown, fieldName: string, sourcePath: string): string[] {
-  if (!Array.isArray(val) || val.some((item) => typeof item !== "string")) {
-    throw new Error(
-      `[EMA Config Panic] Missing or invalid string array field '${fieldName}' in ${sourcePath}`,
-    );
-  }
-  return val.map((item) => item.trim());
 }

@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { readPlaces, writePlaces } from "./shelf-store.js";
 import type { EmaInput } from "../interfaces.js";
+import type { RouteKey } from "../settings.js";
 import { normalizePlaceName as norm, placeLabel as label, type ReadingPin as Pin } from "./options.js";
 
 // A place is neither an input channel nor a user identity. The capability to
@@ -12,7 +13,7 @@ type Op = "feed" | "remove" | "prefer" | "pause" | "restore" | "forget";
 type Request = { op: Op; name: string; topic?: string };
 
 export type Provider = { key: string; label: string; options: BrowseSurfFeedOptions };
-export function configuredSources(pin: Pin): Provider[] {
+export function configuredSources<P extends Pin>(pin: P): Provider[] {
   if (!pin.publicShelf) return [];
   const out: Provider[] = [];
   if (pin.interests?.bilibiliEnabled)
@@ -71,11 +72,11 @@ function parse(s: string, address?: string): Request | "list" | undefined {
   return { op, name, ...(topic ? { topic } : {}) };
 }
 type Row = { k: string; name: string; state: string; topic: string; updated: number };
-export const readingRoute = (pin: Pin) =>
+export const readingRoute = (pin: RouteKey) =>
   createHash("sha256")
     .update(JSON.stringify([pin.world, pin.channelId, pin.scope]))
     .digest("hex");
-function entries(db: DatabaseSync, pin: Pin): Row[] {
+function entries(db: DatabaseSync, pin: RouteKey): Row[] {
   return db
     .prepare(
       "SELECT k,name,state,topic,updated FROM directions WHERE scope=? ORDER BY updated DESC LIMIT 64",
@@ -188,7 +189,7 @@ function change(dir: string, pin: Pin, request: Request, at: number) {
   });
 }
 
-export function placePlan(dir: string, pin: Pin) {
+export function placePlan<P extends Pin>(dir: string, pin: P) {
   const all = rows(dir, pin);
   const { providers, labels } = catalog(pin, all);
   const preferred: { source: string; topic: string }[] = [],
@@ -209,15 +210,15 @@ export function placePlan(dir: string, pin: Pin) {
     status: { configured: Object.fromEntries(labels), preferred, paused, wanted },
   };
 }
-export function placeStatus(dir: string, pin: Pin) {
+export function placeStatus<P extends Pin>(dir: string, pin: P) {
   return placePlan(dir, pin).status;
 }
 
 /** Accept explicit suggestions only from operator-bound world / channel / sender
  * triples. No raw chat, history or sender is stored. Feed addresses require separate opt-in. */
-export function receivePlaceGuidance(
+export function receivePlaceGuidance<P extends Pin>(
   dir: string,
-  pin: Pin,
+  pin: P,
   events: ReadonlyArray<EmaInput>,
 ): string[] {
   if (!pin.publicShelf || !pin.placeGuides?.length) return [];
