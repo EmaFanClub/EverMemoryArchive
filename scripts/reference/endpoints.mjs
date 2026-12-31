@@ -2,7 +2,7 @@
 import ts from "typescript";
 
 const host = "plugins/use-ema/src/";
-const core = "packages/ema/src/";
+const terminal = "packages/ema-cli/src/";
 function walk(node, visit) {
   visit(node);
   ts.forEachChild(node, (child) => walk(child, visit));
@@ -85,7 +85,7 @@ export function endpoints(
   const groups = [
     [
       "World 子进程 · Hub 与内建通道",
-      ["packages/ema-world/src/world-hub.ts", core + "worlds/penguin-channel-world.ts"],
+      ["packages/ema-world/src/world-hub.ts", "packages/ema-penguin/src/channel-world.ts"],
       "WorldHub 列出已登记的路由，包括宿主提供的路由名称。内建频道可查消息。",
     ],
     [
@@ -239,7 +239,7 @@ export function endpoints(
     ),
   );
 
-  const cli = core + "cli.ts",
+  const cli = terminal + "index.ts",
     teacher = host + "services/teacher-setup.ts";
   const purpose = {
     sandbox: "查看沙箱状态、核对可执行文件或生成平台配置。",
@@ -265,7 +265,7 @@ export function endpoints(
       return code("ema " + k.replaceAll(".", " "));
     }).join(" / ");
   }
-  const builtins = core + "cli/commands.ts";
+  const builtins = terminal + "commands.ts";
   for (const entry of declaration(builtins, "builtins").initializer.elements) {
     const field = (key) => entry.properties.find((p) => p.name?.text === key)?.initializer;
     const key = field("key").text;
@@ -323,7 +323,7 @@ export function endpoints(
       "`inspect` 和 `memory` 只查询状态。管理员通过命令提交变更需要 `--confirm`。命令行新建角色默认开启自主活动，添加 `--pause` 可让它保持暂停。开启或恢复自主活动后，即使无人交谈也可能产生模型费用。",
       table(["选项", "命令帮助原文", "源码"], options),
       "## 核心 ema",
-      "下表列出内建命令和仓库中声明的可选命令。门户[构建时](../../packages/ema/build.mjs)读取 `emaCli` 声明；`ema --help` 只列出本机能找到入口的命令。执行时按命令名或别名加载实现。" +
+      "[终端入口](../../packages/ema-cli/src/bin.ts)调用下表中的内建命令和可选命令。ema-cli [构建时](../../packages/ema-cli/build.mjs)读取 `emaCli` 声明；`ema --help` 只列出本机能找到入口的命令。执行时按命令名或别名加载实现。" +
         " " + fileLink(code("runEmaCli"), cli) + " · " + link("宿主与启动", "boot"),
       table(["命令或别名", "用途", "声明", "处理入口"], rows),
       "`ema world` 访问运行中的宿主或 `--url` 指定的服务。B 站结果可由[插件格式化](../../plugins/ema-world-bilibili/src/cli.ts)。`--raw` 不加载展示逻辑。",

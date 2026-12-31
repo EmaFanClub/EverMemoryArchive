@@ -7,7 +7,6 @@ import {
   evaluateProactiveOutbound,
   EmaChannelDeferManager,
   EmaMediaScratchpad,
-  EmaPersonalMemoStore,
   ContextPerception,
   SimpleEmaInputBatcher,
   loadEmaGlobalConfig,
@@ -69,7 +68,6 @@ export function createCompanionRuntime(deps: CompanionRuntimeDeps) {
 
   const microDreamCoordinators = new Map<string, EmaMicroDreamCoordinator>();
   const deliveryStores = new Map<string, EmaActivityStore>();
-  const personalMemoStores = new Map<string, EmaPersonalMemoStore>();
 
   const loadLatestConfig = (): EmaGlobalConfig => {
     try {
@@ -77,27 +75,6 @@ export function createCompanionRuntime(deps: CompanionRuntimeDeps) {
     } catch {
       return emaConfig;
     }
-  };
-
-  const getOrCreatePersonalMemoStore = (
-    personaId: string,
-    latestCfg: EmaGlobalConfig,
-  ): EmaPersonalMemoStore => {
-    signal.throwIfAborted();
-    const resolvedDbPath = path.resolve(latestCfg.personasDir, personaId, "personal-memo.sqlite");
-    const existing = personalMemoStores.get(personaId);
-    if (existing?.dbPath === resolvedDbPath) return existing;
-    if (existing) {
-      try {
-        existing.dispose();
-      } catch {
-        // Ignore close error on personasDir change
-      }
-      personalMemoStores.delete(personaId);
-    }
-    const store = new EmaPersonalMemoStore(resolvedDbPath);
-    personalMemoStores.set(personaId, store);
-    return store;
   };
 
   const getDeliveryStore = (personaId: string, latestCfg: EmaGlobalConfig): EmaActivityStore | null => {
@@ -377,7 +354,7 @@ export function createCompanionRuntime(deps: CompanionRuntimeDeps) {
     } finally {
       clearTimeout(timer);
       inputBatcher.dispose();
-      for (const pool of [microDreamCoordinators, deliveryStores, personalMemoStores]) {
+      for (const pool of [microDreamCoordinators, deliveryStores]) {
         for (const worker of pool.values()) {
           try { worker.dispose(); } catch { /* still release the other actors */ }
         }
@@ -397,9 +374,7 @@ export function createCompanionRuntime(deps: CompanionRuntimeDeps) {
     deferManager,
     microDreamCoordinators,
     deliveryStores,
-    personalMemoStores,
     loadLatestConfig,
-    getOrCreatePersonalMemoStore,
     getDeliveryStore,
     getOrCreateMicroDreamCoordinator,
     dispatchToCompanion,

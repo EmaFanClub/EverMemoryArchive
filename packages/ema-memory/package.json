@@ -5,7 +5,14 @@
   "type": "module",
   "sideEffects": false,
   "exports": {
-    ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" }
+    ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" },
+    "./archive/store.js": "./dist/archive/store.js",
+    "./archive/verbatim.js": "./dist/archive/verbatim.js",
+    "./episodes.js": "./dist/episodes.js",
+    "./forgetting.js": "./dist/forgetting.js",
+    "./memory-index.js": "./dist/memory-index.js",
+    "./micro-dream.js": "./dist/micro-dream.js",
+    "./records.js": "./dist/records.js"
   },
   "imports": { "#actor/*": "@prism-shadow/ema-actor/*" },
   "scripts": {

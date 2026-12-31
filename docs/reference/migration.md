@@ -34,7 +34,7 @@
 **旧远端协议 `book-v1` 才需两端一起升级。** 更新插件不会替换配对程序。先核对[配对目标](boot.md#打开与关闭房间)，结束旧来访，用同一发布提交构建两端程序，再从 Studio 进入。
 
 - **已有配对的来访设备。** 对已固定入口的 `penguin-v1` 配对，按[配对说明](../../plugins/ema-world-room/README.md)用 `build-host.mjs` 在原来访目录下构建完整的新程序。新入口是 `room-code/<构建标识>/plugins/ema-world-room/runtime/start.mjs`，[只有既有配对可用旧目录](../../plugins/ema-world-room/src/launcher.ts#L28)。用 `pair.mjs --update-launcher` [核对原配对并替换入口路径和摘要](../../plugins/ema-world-room/tools/pair.mjs#L98)，不要手改路径。沿用原项目、伙伴、主机、授权、房间和外观，包括已配置的来访者 Snow。
-- **远端原机。** 更新 `use-ema`，把 [owner.mjs](../../plugins/ema-world-room-hd0/resident/owner.mjs) [连同依赖构建](../../plugins/use-ema/tests/resident-room.spec.ts#L95)到原 `current/life/` 目录。实况和互动[统一使用新版入口](../../plugins/ema-world-room/runtime/server/resident.mjs#L13)，不再调用旧 `feed.mjs`。要查看[轨迹、回顾或收件箱](../../plugins/ema-world-room/runtime/server/trajectory.mjs#L237)，还需分别构建同版的 [trajectory.mjs](../../plugins/ema-world-room-hd0/resident/trajectory.mjs) 和 [inbox.mjs](../../packages/ema/runtime/actor/inbox.mjs)，否则可能读到旧记录。[已登记的伙伴](migration.md#从独立运行时迁移)保留原实例和存档，不重新登记。
+- **远端原机。** 更新 `use-ema`，把 [owner.mjs](../../plugins/ema-world-room-hd0/resident/owner.mjs) [连同依赖构建](../../plugins/use-ema/tests/resident-room.spec.ts#L95)到原 `current/life/` 目录。实况和互动[统一使用新版入口](../../plugins/ema-world-room/runtime/server/resident.mjs#L13)，不再调用旧 `feed.mjs`。要查看[轨迹、回顾或收件箱](../../plugins/ema-world-room/runtime/server/trajectory.mjs#L237)，还需分别构建同版的 [trajectory.mjs](../../plugins/ema-world-room-hd0/resident/trajectory.mjs) 和 [inbox.mjs](../../plugins/ema-world-room-hd0/resident/inbox.mjs)，仍放在原 `current/life/` 下。[已登记的伙伴](migration.md#从独立运行时迁移)保留原实例和存档，不重新登记。
 
 **本机角色。** 保留 `--host @actor`。实况和互动走[宿主 IPC](../../plugins/use-ema/src/world-client.ts#L156)，不走远端协议。
 
@@ -116,7 +116,7 @@ WorldHub 不再自建输入队列。托管角色使用宿主的 [`CompanionRunti
 
 **阅读协作实验。** SDK 已移除 `conveneReading`、`interestAgent`、`continuityAgent` 和类型 `ReadingFrame`、`InterestView`、`ContinuityView`、`ReadingAgents`、`ReadingDecision`，不保留别名。删除这些导入。角色直接[查目录和翻开摘录](world.md#公共书架)，不需要先提名候选。[`npm run lab:identity`](../IDENTITY.md) 现在验证实际的阅读路径。
 
-**对话。** 构造来信时不再传 `flowState` 或维护 `EmaConversationFlowTracker`。提示词用 [`formatBatchToXml`](../../packages/ema-actor/src/cognition/input-xml.ts) 格式化[原消息和时间](../../packages/ema/src/prompts/world-turn.ts#L62)，不加载收件队列。
+**对话。** 构造来信时不再传 `flowState` 或维护 `EmaConversationFlowTracker`。提示词用 [`formatBatchToXml`](../../packages/ema-actor/src/cognition/input-xml.ts) 格式化[原消息和时间](../../packages/ema-actor/src/cognition/world-turn.ts#L64)，不加载收件队列。
 
 **B 站直播。** [订阅时指定房间](../../plugins/ema-world-bilibili/src/world.ts#L103)。收到礼物、醒目留言或大航海事件后，若要致谢，用 [`danmaku.send`](../../plugins/ema-world-bilibili/src/world-action-docs.ts#L61) 明确给出房间 `roomId` 和正文 `message`。原 `danmaku.thank_*` 和对应短名不再可用。
 
@@ -124,5 +124,5 @@ WorldHub 不再自建输入队列。托管角色使用宿主的 [`CompanionRunti
 
 只有最后一个调用者已经切换、未完成请求已有归属、需要恢复的旧档都能由新路径读取，才可删除旧入口。
 
-- **旧排期。** `ema schedule ls` [查看旧记录](../../packages/ema/src/cli/schedule-commands.ts#L6)，`ema schedule cancel <id>` 取消指定记录。[/world/schedule](../../plugins/use-ema/src/routes/hub-cognitive-routes.ts#L274) 不再接受新排期。旧排期即使到点，也不会触发[自主观察](attention.md#调度与恢复)。
-- [场景整理](memory.md#后台整理与回忆索引)时，[`EmaMicroDreamEngine.runMicroDreamD0`](../../packages/ema/src/dreaming/micro-dream.ts) 仅在显式回放或未接入角色日志时读取模型轨迹。在线角色日志为空时，不能改读轨迹代替已提交的对话。
+- **旧排期。** `ema schedule ls` [查看旧记录](../../packages/ema-cli/src/schedule-commands.ts#L6)，`ema schedule cancel <id>` 取消指定记录。[/world/schedule](../../plugins/use-ema/src/routes/hub-cognitive-routes.ts#L274) 不再接受新排期。旧排期即使到点，也不会触发[自主观察](attention.md#调度与恢复)。
+- [场景整理](memory.md#后台整理与回忆索引)时，[`EmaMicroDreamEngine.runMicroDreamD0`](../../packages/ema-persona/src/dreaming/micro-dream.ts) 仅在显式回放或未接入角色日志时读取模型轨迹。在线角色日志为空时，不能改读轨迹代替已提交的对话。

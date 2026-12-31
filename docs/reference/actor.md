@@ -22,7 +22,7 @@
 
 ## 换了现场如何接续
 
-**换了现场，仍可沿用原来的模型会话。** [Room 私聊、一次观察和 QQ 来信](../../plugins/use-ema/tests/actor-observation.spec.ts#L1572)是三个任务。宿主先[核对绑定](../../packages/ema-actor/src/cognition/actor-session.ts#L115)，再向 [Penguin 查询原会话的状态](../../packages/ema/src/penguin/llm-client.ts#L478)。原会话空闲可用就接着用。[谁在场、允许怎样互动](perception.md#现场与见证)以本轮为准。
+**换了现场，仍可沿用原来的模型会话。** [Room 私聊、一次观察和 QQ 来信](../../plugins/use-ema/tests/actor-observation.spec.ts#L1572)是三个任务。宿主先[核对绑定](../../packages/ema-actor/src/cognition/actor-session.ts#L115)，再向 [Penguin 查询原会话的状态](../../packages/ema-penguin/src/llm-client.ts#L478)。原会话空闲可用就接着用。[谁在场、允许怎样互动](perception.md#现场与见证)以本轮为准。
 
 [前台](../../plugins/use-ema/src/services/actor-runner.ts#L189)按实际接通的会话准备输入，具体带入哪些往事由[宿主为角色选用的记忆](memory.md#替换角色记忆)决定。默认记忆和本地检索在沿用会话时[只补入](../../plugins/use-ema/src/services/session-memory.ts#L123)新增对话、迟到的回执和这次想起的原话；[重开会话](actor.md#中断与恢复)时从[近期记录](memory.md#近期对话的选取)接起。
 
@@ -36,15 +36,15 @@
 
 ## 前台回合的状态机
 
-**同一角色一次只处理一个前台回合。** [收件箱](../../packages/ema-actor/src/input-batcher.ts#L361)按角色分别取件，[不同角色不必互等](../../packages/ema-actor/tests/input-batcher.spec.ts#L50)。每个角色的来信、私聊和观察排在自己的前台。[外部行动](world.md#行动与回执)另有进度：群消息可能在任务结束前发出，设备草稿则等提交后才投递。
+**同一角色一次只处理一个前台回合。** [收件箱](../../packages/ema-actor/src/input-batcher.ts#L361)按角色分别取件，[不同角色不必互等](../../packages/ema-actor/tests/input-batcher.spec.ts#L54)。每个角色的来信、私聊和观察排在自己的前台。[外部行动](world.md#行动与回执)另有进度：群消息可能在任务结束前发出，设备草稿则等提交后才投递。
 
 | 回合状态 | 推进条件 | 失败与并发 |
 | --- | --- | --- |
 | 排队 | [创建](../../plugins/use-ema/src/services/provision-persona.ts#L139)和前台回合按[所在角色库与登记身份](../../plugins/use-ema/src/services/chat-session.ts#L17)共用一条队列 | 不同角色库的同名伙伴互不等待。前一轮失败不阻塞下一轮，已取消的观察不执行 |
-| 准备 | 需要[模型选取原话](memory.md#微做梦)时，宿主可以[一边找原话，一边核对或新建 Penguin 会话](../../plugins/use-ema/src/services/actor-runner.ts#L179)。[本轮输入备好后](../../packages/ema/src/penguin/llm-client.ts#L592)才打开事件流，确认空闲后由 `beforeSubmit` 复验绑定、登记引用 | 托管观察在出队时和预扣预算前复查事实；过期就退出（`expired`），不预扣也不发任务 |
-| 接单 | Penguin 的 `POST /api/sessions/{id}/tasks` 成功后触发 [`PersistentSessionOptions`](../../packages/ema/src/penguin/sse-stream.ts) 的 `onSubmitted`；可选的 [`SessionHost`](../../plugins/use-ema/src/services/actor-context.ts) 以 `host.run` 成功为准 | 打开事件流和预扣预算不算接单。请求被拒，不消费[这批观察](attention.md#提交与消费) |
+| 准备 | 需要[模型选取原话](memory.md#微做梦)时，宿主可以[一边找原话，一边核对或新建 Penguin 会话](../../plugins/use-ema/src/services/actor-runner.ts#L179)。[本轮输入备好后](../../packages/ema-penguin/src/llm-client.ts#L592)才打开事件流，确认空闲后由 `beforeSubmit` 复验绑定、登记引用 | 托管观察在出队时和预扣预算前复查事实；过期就退出（`expired`），不预扣也不发任务 |
+| 接单 | Penguin 的 `POST /api/sessions/{id}/tasks` 成功后触发 [`PersistentSessionOptions`](../../packages/ema-penguin/src/sse-stream.ts) 的 `onSubmitted`；可选的 [`SessionHost`](../../plugins/use-ema/src/services/actor-context.ts) 以 `host.run` 成功为准 | 打开事件流和预扣预算不算接单。请求被拒，不消费[这批观察](attention.md#提交与消费) |
 | 调用工具 | 调用成功不等于动作完成。角色按[世界回执](world.md#行动与回执)继续判断，例如 `started` 只表示已开始 | 工具被拒，任务仍可成功；后续断流也不撤销已生效的行动 |
-| 等待结束 | Penguin 主任务的最后一次请求成功、不再调用工具，收到 `task_end` 后回到 `idle`。旧流没有任务标记时须先见本轮运行或输出。`SessionHost` 以 `completed` 为准 | [空闲不等于成功](../../packages/ema/tests/actor-limits.spec.ts#L73)。取消、重试耗尽、超时或断流留下的半句不提交，压缩摘要也不是回复 |
+| 等待结束 | Penguin 主任务的最后一次请求成功、不再调用工具，收到 `task_end` 后回到 `idle`。旧流没有任务标记时须先见本轮运行或输出。`SessionHost` 以 `completed` 为准 | [空闲不等于成功](../../packages/ema-penguin/tests/actor-limits.spec.ts#L32)。取消、重试耗尽、超时或断流留下的半句不提交，压缩摘要也不是回复 |
 | 提交 | [`ActorStore.update`](../../packages/ema-actor/src/actor-store.ts) 复核当前日志，更新会话进度 | 角色、Agent、重置代次不符或日志缩短就拒绝覆盖。写入失败不推进游标 |
 | 释放 | 下一轮从已提交状态开始 | 客户端断开不撤销提交 |
 
@@ -69,9 +69,9 @@
 
 [会话快照](#interfaces/PersonaChatSession)包含消息和可选的 [`ActorSession`](../../packages/ema-actor/src/cognition/actor-session.ts) 游标。**逻辑 ID 标记这代角色会话，句柄指向当前模型会话**，默认是 Penguin 的 `sessionId`。换句柄时聊天和[逻辑 ID 仍沿用](../../packages/ema-actor/src/cognition/actor-session.ts#L143)。
 
-默认前台用[已有句柄](../../plugins/use-ema/src/services/actor-runner.ts#L218)续接 Penguin Server 会话。先[打开 SSE 事件流](../../packages/ema/src/penguin/llm-client.ts#L602)，由 `@prismshadow/amsp` 的 [`readSse`](../../packages/ema/src/penguin/llm-client.ts#L612) 分帧。EMA [确认会话空闲](../../packages/ema/src/penguin/llm-client.ts#L619)后才[通过 HTTP 提交任务](../../packages/ema/src/penguin/llm-client.ts#L640)。
+默认前台用[已有句柄](../../plugins/use-ema/src/services/actor-runner.ts#L218)续接 Penguin Server 会话。先[打开 SSE 事件流](../../packages/ema-penguin/src/llm-client.ts#L602)，由 `@prismshadow/amsp` 的 [`readSse`](../../packages/ema-penguin/src/llm-client.ts#L612) 分帧。EMA [确认会话空闲](../../packages/ema-penguin/src/llm-client.ts#L619)后才[通过 HTTP 提交任务](../../packages/ema-penguin/src/llm-client.ts#L640)。
 
-[复盘](../../packages/ema/src/penguin/llm-client.ts#L273)和[压缩估算](../../packages/ema/src/dreaming/dreamer.ts#L623)会读取 trace，前台不逐轮扫描。需要模型[选取记忆位置](memory.md#微做梦)时，[记忆读取器](../../plugins/use-ema/src/services/memory-reader.ts#L165)独立调用 `streamProjectModel`，不占用角色句柄。
+[复盘](../../packages/ema-penguin/src/llm-client.ts#L273)和[压缩估算](../../packages/ema-training/src/dreamer.ts#L610)会读取 trace，前台不逐轮扫描。需要模型[选取记忆位置](memory.md#微做梦)时，[记忆读取器](../../plugins/use-ema/src/services/memory-reader.ts#L165)独立调用 `streamProjectModel`，不占用角色句柄。
 
 | 字段 | 作用 |
 | --- | --- |
@@ -86,7 +86,7 @@
 
 **显式选用支持续接的 Codex 桥时，正常回合沿用 Penguin 句柄和同一条 Codex 原生线程。** 冷启动或压缩后历史不再匹配时另开线程。记忆选取用的目录不进角色线程。
 
-**提示缓存（prompt cache）由模型服务管理。** [缓存命中量](../../packages/ema/src/penguin/llm-client.ts#L796)按复用的输入 token 计。沿用句柄不保证命中，命中也不能证明是哪次会话。[测试报告](../../packages/ema/tests/native-dialogue.spec.ts#L182)中输入用量缺失或为零时，命中率记为 `null`；有输入且确认零命中才记 `0`。[独立桥实验](../CONTINUOUS-MEMORY.md#L233)分列角色请求和含选取的整轮。
+**提示缓存（prompt cache）由模型服务管理。** [缓存命中量](../../packages/ema-penguin/src/llm-client.ts#L796)按复用的输入 token 计。沿用句柄不保证命中，命中也不能证明是哪次会话。[测试报告](../../packages/ema/tests/native-dialogue.spec.ts#L182)中输入用量缺失或为零时，命中率记为 `null`；有输入且确认零命中才记 `0`。[独立桥实验](../CONTINUOUS-MEMORY.md#L233)分列角色请求和含选取的整轮。
 
 换了交谈对象或地点，只换本轮可用的引用。[工具说明的摘要](../../plugins/use-ema/src/services/actor-context.ts#L137)也参与会话绑定，说明改变时即使名称没变，也会[重新连接一次](../../plugins/use-ema/tests/actor-mcp-config.spec.ts#L49)。
 
@@ -104,8 +104,8 @@
 
 **恢复模型会话不重发消息，也不重做动作。**
 
-- **预检未通过。** 宿主[取消本轮尚未完成的选取](../../plugins/use-ema/tests/actor-observation.spec.ts#L1120)，保留原句柄。若已新建会话、尚在等原话，尝试[回收这个空会话](../../packages/ema/tests/actor-limits.spec.ts#L105)。开始打开事件流后就不再假定会话未用。
-- **发任务前，Penguin [报告旧会话不存在](../../packages/ema/src/penguin/llm-client.ts#L487)（404）。** 宿主的 Penguin 客户端[新建会话](../../packages/ema/src/penguin/llm-client.ts#L504)，前台从同一批记录准备输入。能[带齐原话](../../plugins/use-ema/tests/actor-observation.spec.ts#L2037)就直接用，否则沿用本轮的选取结果，不会重复发起选取或角色任务。会话忙碌或网络临时故障时不另开会话。
+- **预检未通过。** 宿主[取消本轮尚未完成的选取](../../plugins/use-ema/tests/actor-observation.spec.ts#L1120)，保留原句柄。若已新建会话、尚在等原话，尝试[回收这个空会话](../../packages/ema-penguin/tests/actor-limits.spec.ts#L64)。开始打开事件流后就不再假定会话未用。
+- **发任务前，Penguin [报告旧会话不存在](../../packages/ema-penguin/src/llm-client.ts#L487)（404）。** 宿主的 Penguin 客户端[新建会话](../../packages/ema-penguin/src/llm-client.ts#L504)，前台从同一批记录准备输入。能[带齐原话](../../plugins/use-ema/tests/actor-observation.spec.ts#L2037)就直接用，否则沿用本轮的选取结果，不会重复发起选取或角色任务。会话忙碌或网络临时故障时不另开会话。
 - **任务已发起但未提交。** 请求结果不明、接单后断流或本地写入失败，下一轮从已入档的记录接起，不复用这次的句柄。旧任务不能借它调用新工具。
 
 **回复 QQ 时断流。** 群友问「现在方便吗？」QQ 确认了「稍等」，第二句「我马上来」的回执丢失，随后任务中断。此时[来信和「稍等」已入档](../../plugins/use-ema/tests/world-dispatch.spec.ts#L67)，游标没有推进。不能把第二句记成她说过的话，也不能据此断定群友没收到。

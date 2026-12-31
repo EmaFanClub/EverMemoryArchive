@@ -8,7 +8,7 @@ EverMemoryArchive (EMA) 将剧本清洗、因果潜变量逆向训练（RFC-0003
 | **2. 执行训练** | `pnpm train` | `--config <persona.toml> --prompt "<训练指令>"` | 按 Prompt 注入训练优化方向，执行 Student 前向推演 + Teacher 审稿评分 + 锁锚点 RSI 人格演化 + 场景记忆压缩，并按 `[memory_policy]` 裁剪预演记忆，输出 `trained-checkpoint.json` 与 `AGENTS.md`。 |
 | **3. 管理 Persona** | `pnpm persona` | `--config <persona.toml> [init\|show\|sync] [--prompt "<指令>"]` | 初始化新角色配置（`init`）、查看角色与检查点状态（`show`）、或将训练好的人格与记忆同步到 Penguin Agent 及 Web Companion Portal（`sync`）。 |
 
-> 也可以直接调用底层 CLI：`node packages/ema/bin/ema.js <wash|train|persona> ...`，并且支持位置参数简写：`pnpm wash <persona.toml> "<prompt>"`。
+> 构建后也可直接调用 CLI：`node packages/ema/dist/cli/bin.js <wash|train|persona> ...`，并且支持位置参数简写：`pnpm wash <persona.toml> "<prompt>"`。
 
 ---
 

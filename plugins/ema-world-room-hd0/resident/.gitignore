@@ -1,0 +1,12 @@
+# Only code belongs here. A deployed resident is provisioned separately.
+**/__pycache__/
+**/*.pyc
+**/*.json
+**/*.sqlite*
+**/*.sock
+**/installed-*
+**/eye-actor
+**/browser.mjs
+**/state/
+**/shelf/
+**/ema-observer.mjs

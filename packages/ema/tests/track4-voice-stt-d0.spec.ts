@@ -13,13 +13,10 @@ import {
   decodeSilkToWav,
   encodePcmToSilk,
   encodePcmToWav,
-  ensureEmaGlobalConfig,
   formatBatchToXml,
   inspectOrDecodeInboundAudio,
-  loadEmaGlobalConfig,
   loadOrCreateCognitiveState,
   readCognitiveState,
-  updateEmaSensesSection,
   validateInputXml,
   validateSttEndpointUrl,
   type EmaInput,
@@ -182,25 +179,71 @@ describe("Track 4: Bidirectional SILK Voice, STT Sense, GroupContext XML & D0 ro
     expect(statusJson).not.toContain("sk-secret-stt-key-999");
   });
 
-  it("enforces 0600 on config.toml when senses.stt.api_key is saved", () => {
+  it("caps inline previews per batch at maxInlineImagesPerBatch while keeping all originals in scratchpad", async () => {
     const dir = makeTmpDir();
-    const cfg = ensureEmaGlobalConfig({ dataRoot: dir });
+    const scratchpad = new EmaMediaScratchpad({
+      dir,
+      maxInlineImagesPerBatch: 2,
+      maxDownloadBytes: 2_000,
+      fetchImpl: (async (url: string | URL | Request) => {
+        const s = String(url);
+        if (s.includes("too-big")) {
+          return new Response(Buffer.alloc(5_000, 9), {
+            status: 200,
+            headers: { "content-type": "image/png" },
+          });
+        }
+        const seed = Number(s.split("/").pop()?.replace(/\D/g, "") || "1");
+        return new Response(Buffer.alloc(300, seed), {
+          status: 200,
+          headers: { "content-type": "image/png" },
+        });
+      }) as typeof fetch,
+      compressor: async (_origPath, _mime, outPath) => {
+        const preview = Buffer.from("webp-preview");
+        fs.mkdirSync(path.dirname(outPath), { recursive: true });
+        fs.writeFileSync(outPath, preview);
+        return { data: preview, mimeType: "image/webp", origWidth: 640, origHeight: 480 };
+      },
+    });
 
-    updateEmaSensesSection(cfg.configPath, "stt", () => ({
-      provider: "openai-compatible",
-      base_url: "https://api.openai.com/v1",
-      api_key: "sk-stt-filemode-secret",
-      model: "whisper-1",
-      language: "zh",
-    }));
-    const mode = fs.statSync(cfg.configPath).mode & 0o777;
-    if (process.platform !== "win32") {
-      expect(mode).toBe(0o600);
+    try {
+      const batch: EmaInput[] = [
+        {
+          id: "m1",
+          world: "qqbot",
+          partId: "qqbot:group:g1",
+          sender: { id: "u1", name: "Alice" },
+          content: "看这几张图",
+          timestamp: Date.parse("2026-12-07T02:54:42+08:00"),
+          attachments: [
+            { kind: "image", url: "https://cdn.example.com/1.png", mimeType: "image/png" },
+            { kind: "image", url: "https://cdn.example.com/2.png", mimeType: "image/png" },
+            { kind: "image", url: "https://cdn.example.com/3.png", mimeType: "image/png" },
+            { kind: "image", url: "https://cdn.example.com/too-big.png", mimeType: "image/png" },
+          ],
+        },
+      ];
+
+      const prepared = await scratchpad.prepareBatch(batch);
+      expect(prepared.inlineImages).toHaveLength(2);
+      expect(prepared.inlineImages[0].imageUrl).toMatch(/^data:image\/webp;base64,/);
+
+      const atts = prepared.batch[0].attachments!;
+      expect(atts[0].platformRef).toBe("inline_preview");
+      expect(atts[1].platformRef).toBe("inline_preview");
+      expect(atts[2].platformRef).toBe("scratchpad_only");
+      expect(atts[2].localPath && fs.existsSync(atts[2].localPath)).toBe(true);
+      expect(atts[3].platformRef).toBe("download_failed");
+
+      const xml = formatBatchToXml(prepared.batch, { includeMessageTime: true });
+      expect(xml).toContain('time="');
+      expect(xml).toContain('status="inline_preview"');
+      expect(xml).toContain('status="scratchpad_only"');
+      expect(xml).toContain('orig="640x480"');
+    } finally {
+      scratchpad.dispose();
     }
-    const reloaded = loadEmaGlobalConfig(cfg.configPath);
-    expect(reloaded.senses?.stt?.provider).toBe("openai-compatible");
-    expect(reloaded.senses?.stt?.language).toBe("zh");
-
   });
 
   it("decodes inbound .silk audio in EmaMediaScratchpad, transcribes with STT, degrades gracefully on failure, and emits valid XML", async () => {

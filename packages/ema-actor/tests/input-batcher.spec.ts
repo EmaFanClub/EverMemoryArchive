@@ -1,5 +1,9 @@
 import { DatabaseSync } from "node:sqlite";
-import { expect, it, vi } from "vitest";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { expect, it, onTestFinished, vi } from "vitest";
+import { EmaChannelDeferManager } from "../src/channel-defer.js";
 import { SimpleEmaInputBatcher } from "../src/input-batcher.js";
 
 const input = (world: string) => ({
@@ -320,4 +324,109 @@ it.each([
       expect(log).toHaveBeenCalledTimes(when === "drain" ? 1 : 0);
     } finally { next.dispose(); }
   } finally { resume(); queue.dispose(); log.mockRestore(); db.close(); }
+});
+
+function batchDbPath() {
+  const dir = mkdtempSync(join(tmpdir(), "ema-batcher-"));
+  onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
+  return join(dir, "batcher.sqlite");
+}
+
+it("persists and restores EmaInput attachments across SQLite SimpleEmaInputBatcher flush", async () => {
+  const dbPath = batchDbPath();
+  const batcher = new SimpleEmaInputBatcher({ dbPath, debounceMs: 5000, maxWaitMs: 5000 });
+  try {
+    batcher.push({
+      id: "img-msg-1",
+      world: "qqbot",
+      partId: "qqbot:c2c:user1",
+      sender: { id: "user1", name: "User" },
+      content: "",
+      timestamp: 1_700_000_000_000,
+      attachments: [
+        {
+          kind: "image",
+          url: "https://cdn.example.com/cat.jpg",
+          mimeType: "image/jpeg",
+          width: 800,
+          height: 600,
+        },
+      ],
+    });
+    const flushed = await batcher.flush();
+    expect(flushed).toHaveLength(1);
+    expect(flushed[0].attachments).toHaveLength(1);
+    expect(flushed[0].attachments?.[0].url).toBe("https://cdn.example.com/cat.jpg");
+    expect(flushed[0].attachments?.[0].width).toBe(800);
+  } finally {
+    batcher.dispose();
+  }
+});
+
+it("supports EmaChannelDeferManager non-blocking expiry, inbound cancellation, and pendingInbound peek", async () => {
+  const batcher = new SimpleEmaInputBatcher({
+    dbPath: batchDbPath(),
+    debounceMs: 5000,
+    maxWaitMs: 5000,
+  });
+  const expired: string[] = [];
+  const deferMgr = new EmaChannelDeferManager({
+    minSeconds: 0.05,
+    peekPending: (channelId) => batcher.peekPending({ partId: channelId }),
+    onExpire: (entry) => {
+      expired.push(`${entry.channelId}:${entry.reason ?? ""}`);
+    },
+  });
+
+  try {
+    // 1. Schedule defer on quiet channel -> fires after ~60ms
+    const res1 = deferMgr.schedule({
+      channelId: "qqbot:c2c:u1",
+      world: "qqbot",
+      seconds: 0.06,
+      reason: "等待图片说明",
+    });
+    expect(res1.scheduled).toBe(true);
+    expect(deferMgr.list()).toHaveLength(1);
+    await new Promise((r) => setTimeout(r, 120));
+    expect(expired).toEqual(["qqbot:c2c:u1:等待图片说明"]);
+    expect(deferMgr.list()).toHaveLength(0);
+
+    // 2. Schedule defer -> cancelled before expiry when new inbound arrives
+    const res2 = deferMgr.schedule({
+      channelId: "qqbot:c2c:u1",
+      world: "qqbot",
+      seconds: 0.12,
+      reason: "等待半截句",
+    });
+    expect(res2.scheduled).toBe(true);
+    expect(deferMgr.cancel("qqbot:c2c:u1")).toBe(true);
+    await new Promise((r) => setTimeout(r, 160));
+    expect(expired).toHaveLength(1);
+
+    // 3. When unread message is already queued, peekPending detects it and schedule() refuses stale defer
+    batcher.push({
+      id: "unread-1",
+      world: "qqbot",
+      partId: "qqbot:c2c:u1",
+      sender: { id: "u1", name: "User" },
+      content: "你看这个报错",
+      timestamp: Date.parse("2026-12-07T09:35:10+08:00"),
+    });
+    const pending = batcher.peekPending({ partId: "qqbot:c2c:u1" });
+    expect(pending).toHaveLength(1);
+    expect(pending[0].content).toBe("你看这个报错");
+
+    const res3 = deferMgr.schedule({
+      channelId: "qqbot:c2c:u1",
+      world: "qqbot",
+      seconds: 0.06,
+    });
+    expect(res3.scheduled).toBe(false);
+    expect(res3.cancelledByInbound).toBe(true);
+    expect(res3.pendingInbound).toHaveLength(1);
+  } finally {
+    deferMgr.dispose();
+    batcher.dispose();
+  }
 });

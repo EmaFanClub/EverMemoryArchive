@@ -6,7 +6,7 @@ import {
   checkPackageBoundaries,
   extractModuleReferencesFromSource,
 } from "../../../scripts/check-governance.mjs";
-import { loadEmaAgentConfig } from "../src/config.js";
+import { loadEmaAgentConfig } from "#config";
 import { evaluateToolFirewallDecision } from "./e2e/worlds.js";
 import { SqliteWorldStore } from "#world/worlds/sqlite-store.js";
 
@@ -88,7 +88,7 @@ describe("Governance AST module reference extractor (G-5)", () => {
         path.join(tmp, "plugins/ema-world-demo/src/bad.ts"),
         `
           import { x } from "@prism-shadow/EverMemoryArchive/prompts";
-          import { y } from "../../../packages/ema/src/config.js";
+          import { loadEmaAgentConfig } from "../../../packages/ema/src/index.js";
           export async function load(name: string) { return import(name); }
         `,
       );

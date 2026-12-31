@@ -10,7 +10,7 @@ export function formatTurnsSnippet(turns: LiveConversationTurn[]) {
   ).join("\n");
 }
 
-export function prepareMicroDream(
+export function prepareDreamScene(
   routeSessionId: string, turns: LiveConversationTurn[], targetCharacter: string,
   pin?: { world?: string; channelId: string; scope: string }, liveArchive?: string,
 ) {

@@ -16,7 +16,7 @@ import {
   EmaStickerStore,
   type browseSurfFeed,
 } from "../src/index.js";
-import { parseActivitiesConfig } from "../src/config-parsers.js";
+import { parseActivitiesConfig } from "#config/parsers.js";
 
 const hour = 3600000,
   now = Date.parse("2026-12-14T09:00:00Z"),

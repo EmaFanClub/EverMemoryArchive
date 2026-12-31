@@ -2,7 +2,6 @@
  * @prism-shadow/EverMemoryArchive — shared Node API for EMA and its plugins.
  */
 
-export * from "./types.js";
 export * from "#world/interfaces.js";
 export * from "#world/world-access.js";
 export * from "#world/world-actions.js";
@@ -15,7 +14,6 @@ export * from "#world/cognition/lingering.js";
 export type { AccessPartition } from "#world/access-store.js";
 export * from "#world/channel.js";
 export * from "#actor/contact.js";
-export { assertAgentIdentity } from "./penguin-identity.js";
 export * from "#world/router.js";
 export { SimpleEmaInputBatcher, type EmaBatcherOptions, type InboxAttention } from "#actor/input-batcher.js";
 export { EmaChannelDeferManager, type ChannelDeferEntry, type ChannelDeferScheduleResult } from "#actor/channel-defer.js";
@@ -25,32 +23,21 @@ export {
 } from "#actor/cognition/input-xml.js";
 export type { ContextStage, InboxMode, InboxBasis, InboxStage, InboxRoute, InboxEvent } from "#actor/inbox-store.js";
 export { inboxModeFor, recordInboxReceipt } from "#actor/inbox-store.js";
-export * from "./media-scratchpad.js";
+export * from "#media/media-scratchpad.js";
 export * from "#world/worlds/sqlite-store.js";
 export * from "#world/worlds/party.js";
-export * from "./worlds/penguin-channel-world.js";
-export * from "./config.js";
-export * from "./sandbox/index.js";
-export * from "./world-hub.js";
-export * from "./world-connection.js";
 export { postWorldMessages } from "#world/world-post.js";
-export * from "./prompts/index.js";
-export * from "./builder.js";
-export * from "./config-profile.js";
-export * from "./persona/persona-mutator.js";
-export { publicSpeech, splitActorText } from "./persona/public-speech.js";
 
-export { PenguinServerLLMClient } from "./penguin/llm-client.js";
-export { emptyMetrics, estimateCostUsd, resolveModelPricing, sumMetrics, type ModelPricingRates } from "./penguin/pricing.js";
-export {
-  estimateActiveContextTokensFromTrace, findLatestAssistantForkPositionInTrace,
-  parseSessionTraceTurns, scanTraceShardForForkPosition,
-} from "./penguin/trace-parser.js";
-export type {
-  ApprovalDecisionResult, ApprovalToolCallInfo, ForkSessionOptions, ForkSessionResult,
-  ForkTracePosition, LlmCallMetrics, LlmCallOptions, LlmCallResponse, ObservedToolCall,
-  PersistentSessionOptions, PersistentSessionResponse, RouteSessionMetadata,
-} from "./penguin/sse-stream.js";
+export * from "#penguin";
+export * from "#config";
+export { requireStringArray, worldDbPath, worldSection, worldStringList } from "#world/settings.js";
+export { readRegularFileBounded } from "#media/safe-file-read.js";
+export * from "#config/sandbox.js";
+export * from "#config/profile.js";
+export * from "#persona";
+export * from "#persona/sync.js";
+export * from "#actor/cognition/world-turn.js";
+export { publicSpeech, splitActorText } from "#actor/public-speech.js";
 
 export {
   ACTOR_EVENTS, actorBinding, actorCurrent, echoesPrivate, type ActorBinding, type ActorEvent,
@@ -79,17 +66,23 @@ export { acknowledgedMessageIds, type WorldPost } from "#world/cognition/world-p
 export * from "#world/cognition/conversation-sight.js";
 export * from "#world/cognition/turn-perception.js";
 
-export type {
-  ScriptLineType, RawScriptLine, RawScriptScene, RawGalgameScript, TurnBundle, SceneWindow, DatasetWashStats, WashedDataset,
-} from "./training/dataset.js";
-export type { ScoredMemoryItem } from "./training/forward.js";
-export type { WindowTrainingResult } from "./training/trainer.js";
-export type { ModelAblationCandidate, ModelAblationResult } from "./training/ablation.js";
-export type { HindsightTurnEvaluation } from "./dreaming/hindsight-evaluator.js";
-export type { DreamCycleResult } from "./dreaming/dreamer.js";
-export * from "./compaction/archive-store.js";
-export { convertSliceToSceneAndMemoryItems } from "./training/dataset.js";
-export * from "./compaction/compactor.js";
+export {
+  type ScriptLineType, type RawScriptLine, type TurnBundle, type SceneWindow, type CompanionCognitiveState,
+  loadOrCreateCognitiveState, readCognitiveState, readArchiveSnapshot, saveCognitiveState,
+  saveCognitiveStateIfUnchanged, mutateCognitiveStateAtomic,
+} from "#persona/state.js";
+export {
+  convertSliceToSceneAndMemoryItems, type RawScriptScene, type RawGalgameScript, type DatasetWashStats, type WashedDataset,
+} from "#training/dataset.js";
+export {
+  parseStudentTurnOutput, mutatePersonalityWithAnchors, loadExternalPersonaSeed, type ExternalPersonaSeedBundle,
+} from "#training/student.js";
+export type { ScoredMemoryItem } from "#training/forward.js";
+export type { WindowTrainingResult } from "#training/trainer.js";
+export type { ModelAblationCandidate, ModelAblationResult } from "#training/ablation.js";
+export type { HindsightTurnEvaluation } from "#training/hindsight-evaluator.js";
+export type { DreamCycleResult } from "#training/dreamer.js";
+export * from "#training/compactor.js";
 export {
   coldArchive, type ColdArchiveEntry, type CommonGroundMap, appendColdArchiveRecord,
   countColdArchiveScenes, readColdArchiveRecords, readColdArchiveRecordsBounded,
@@ -106,12 +99,24 @@ export {
 } from "#memory/memory-index.js";
 export { formatTurnsSnippet } from "#memory/micro-dream.js";
 export type { ForgettingVerdictItem } from "#memory/forgetting.js";
-export * from "./dreaming/micro-dream.js";
-export * from "./activities/index.js";
+export * from "#persona/dreaming/micro-dream.js";
+
+export * from "#actor/activities/types.js";
+export * from "#actor/activities/store.js";
+export * from "#actor/activities/store-backup.js";
+export type { ActivityDeliveryStats } from "#actor/activities/store-schema.js";
+export { formatSelfScheduleLocalTime, readSelfSchedules } from "#actor/activities/self-schedule.js";
+export {
+  DEFAULT_QUIET_POLICY, validateQuietPolicyConfig, isMinuteInQuietHours,
+  evaluateQuietPolicy, type QuietPolicyEvalInput,
+} from "#actor/activities/quiet-policy.js";
+export { getLocalTimeParts } from "#budget/local-clock.js";
 export * from "#world/net-guard.js";
 export * from "#world/reading/index.js";
-export { resolvePlacesTarget } from "./cli/places.js";
+export { resolvePlacesTarget } from "#cli/places.js";
 export { parsePlaceOptions, parseReadingInterests } from "#world/reading/options.js";
-export * from "./budget/index.js";
-export * from "./personal/index.js";
-export * from "./senses/index.js";
+export * from "#budget";
+export * from "#personal/notebook.js";
+export * from "#personal/sticker-store.js";
+export * from "#personal/public-reactions.js";
+export * from "#media/senses/index.js";

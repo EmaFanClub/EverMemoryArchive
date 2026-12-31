@@ -50,5 +50,10 @@ HD0.fbx
 HD0_v*.unitypackage
 HD0_v*.zip
 
-# Protect untracked private assets left in the retired Room source directory.
+# Protect untracked private assets and bindings left in retired source directories.
 /scripts/expression/room/
+/packages/ema/runtime/
+
+# Provisioned actor identity files never belong to the shared library.
+/packages/ema-actor/src/runtime/actor/installed-resident
+/packages/ema-actor/src/runtime/actor/identities.json

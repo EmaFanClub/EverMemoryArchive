@@ -103,7 +103,7 @@ HD0 行动结果、Room 相伴回执
 
 她可以接着自己的[私语](actor.md#任务与回复)往下想，**不必把每个念头写成笔记。** 换会话后未必找得回没留档的私语。聊天档里没写，不代表她没想过，也不代表 Penguin 没有[会话追踪](storage.md#运行与退出)。
 
-按设计，用户授权后，老师 Ema 可以旁观角色当轮表达的想法，不能读取模型的隐藏推理。**目前 Ema 还不能实时旁观。** 后台的[自动评分器](../../packages/ema/src/dreaming/forgetting-teacher.ts#L30)事后抽查已保存的材料，与 Ema 的管理会话无关。
+按设计，用户授权后，老师 Ema 可以旁观角色当轮表达的想法，不能读取模型的隐藏推理。**目前 Ema 还不能实时旁观。** 后台的[自动评分器](../../packages/ema-persona/src/dreaming/forgetting-teacher.ts#L29)事后抽查已保存的材料，与 Ema 的管理会话无关。
 
 ## 本地检索与持续联想
 
@@ -171,21 +171,21 @@ HD0 行动结果、Room 相伴回执
 
 ## 后台整理与回忆索引
 
-**[默认记忆的整理器](../../plugins/use-ema/src/services/companion-runtime.ts#L127)只整理外部频道的交谈，包括私信。** 外部来信或延迟接话的回合提交后，宿主[通知后台](../../plugins/use-ema/src/services/companion-runtime.ts#L189)。后台从本代整理进度续读[已提交的记录](../../packages/ema-actor/src/cognition/actor-evidence.ts#L39)，按来源和频道分批，跳过 Room、工坊和旧 Studio 私聊。若读进度后、扫描前[重置了聊天](../../packages/ema/tests/actor-session.spec.ts#L92)，就丢弃这批记录。分批整理不等于分群隔离。同一角色在乙群交谈时，上文仍可能带入[甲群的场景摘要](../../packages/ema-memory/src/cognition/recall.ts#L202)。
+**[默认记忆的整理器](../../plugins/use-ema/src/services/companion-runtime.ts#L104)只整理外部频道的交谈，包括私信。** 外部来信或延迟接话的回合提交后，宿主[通知后台](../../plugins/use-ema/src/services/companion-runtime.ts#L166)。后台从本代整理进度续读[已提交的记录](../../packages/ema-actor/src/cognition/actor-evidence.ts#L39)，按来源和频道分批，跳过 Room、工坊和旧 Studio 私聊。若读进度后、扫描前[重置了聊天](../../packages/ema/tests/actor-session.spec.ts#L92)，就丢弃这批记录。分批整理不等于分群隔离。同一角色在乙群交谈时，上文仍可能带入[甲群的场景摘要](../../packages/ema-memory/src/cognition/recall.ts#L177)。
 
-**交谈整理成场景（[D0](../../packages/ema/src/dreaming/micro-dream.ts#L101)）。** 记忆包从[已提交的对话准备材料](../../packages/ema-memory/src/micro-dream.ts#L13)，由门户调用模型提取摘要和关键事实。摘要有效且[整理进度没有被其他任务推进](../../packages/ema/src/dreaming/micro-dream.ts#L138)，才把原文、索引和新进度一起写入[冷档](storage.md#角色正本与整理)。这不启动[剧本训练](../../packages/ema/src/training/dataset.ts#L86)。
+**交谈整理成场景（[D0](../../packages/ema-persona/src/dreaming/micro-dream.ts#L103)）。** 记忆包从[已提交的对话准备材料](../../packages/ema-memory/src/micro-dream.ts#L13)，[在线整理器](../../packages/ema-persona/src/dreaming/micro-dream.ts#L90)调用模型提取摘要和关键事实。摘要有效且[整理进度没有被其他任务推进](../../packages/ema-persona/src/dreaming/micro-dream.ts#L140)，才把原文、索引和新进度一起写入[冷档](storage.md#角色正本与整理)。这不启动[剧本训练](../../packages/ema-training/src/dataset.ts#L34)。
 
-**多个场景归入一个时期（[D1](../../packages/ema/src/dreaming/micro-dream.ts#L172)）。** 索引超出容量时，后台尝试[合并较早的场景](../../packages/ema-memory/src/memory-index.ts#L99)。默认[先抽取场景编号](../../packages/ema/src/dreaming/micro-dream.ts#L64)，只读样本原话，同轮重试用同一批。压缩后通过[盲读校验](../../packages/ema-memory/src/forgetting.ts#L36)且[原索引未被更新](../../packages/ema/src/dreaming/micro-dream.ts#L230)才替换索引，原文不变。
+**多个场景归入一个时期（[D1](../../packages/ema-persona/src/dreaming/micro-dream.ts#L174)）。** 索引超出容量时，后台尝试[合并较早的场景](../../packages/ema-memory/src/memory-index.ts#L125)。默认[先抽取场景编号](../../packages/ema-persona/src/dreaming/micro-dream.ts#L66)，只读样本原话，同轮重试用同一批。压缩后通过[盲读校验](../../packages/ema-memory/src/forgetting.ts#L36)且[原索引未被更新](../../packages/ema-persona/src/dreaming/micro-dream.ts#L232)才替换索引，原文不变。
 
-整理、压缩和校验每次[返回用量](../../packages/ema/src/dreaming/micro-dream.ts#L88)，宿主就按阶段记入[角色的必要开销](../../plugins/use-ema/src/services/companion-lifecycle.ts#L156)，即使摘要无效或候选索引未通过。D0 汇总中包含的 D1 用量不重复入账。
+整理、压缩和校验每次[返回用量](../../packages/ema-persona/src/dreaming/micro-dream.ts#L90)，宿主就按阶段记入[角色的必要开销](../../plugins/use-ema/src/services/companion-lifecycle.ts#L156)，即使摘要无效或候选索引未通过。D0 汇总中包含的 D1 用量不重复入账。
 
-托管角色的[身份说明](../../plugins/use-ema/src/services/actor-context.ts#L39)不夹带旧角色卡末尾的情景记忆索引。管理端仍能查看[旧索引的内容](../../plugins/use-ema/src/routes/hub-memory-memo-routes.ts#L93)；知道场景编号，就能[直接核对原文](../../plugins/use-ema/src/routes/hub-memory-memo-routes.ts#L87)，不依赖索引可读。
+托管角色的[身份说明](../../plugins/use-ema/src/services/actor-context.ts#L39)不夹带旧角色卡末尾的情景记忆索引。管理端仍能查看[旧索引的内容](../../plugins/use-ema/src/routes/hub-memory-memo-routes.ts#L95)；知道场景编号，就能[直接核对原文](../../plugins/use-ema/src/routes/hub-memory-memo-routes.ts#L89)，不依赖索引可读。
 
 ## 回忆的边界
 
 **托管角色每轮的身份和记忆共用一份篇幅。** 默认 [32 KiB](../../packages/ema-actor/src/cognition/actor-evidence.ts#L92)，宿主[显式指定上限](../../plugins/use-ema/src/services/actor-context.ts#L42)时以 `ceiling` 为准，[可以更小也可以更大](../../plugins/use-ema/tests/actor-observation.spec.ts#L927)，不会自动放宽。先扣除身份占用的 UTF-8 字节，剩下的才供本轮记忆使用。
 
-[相邻记录](../../packages/ema-actor/src/cognition/actor-evidence.ts#L102)的日期和来源相同时只写一次，听到的话与自己说过的话分开列。[场景摘要和事实](../../packages/ema-memory/src/cognition/recall.ts#L77)合计最多占 [4 KiB](../../packages/ema-memory/src/cognition/recall.ts#L42)。[上文放不下](../../packages/ema-memory/src/cognition/projection.ts#L53)时优先保留最近的交谈；单条太长也可能只带入节选。取舍不改写原档。
+[相邻记录](../../packages/ema-actor/src/cognition/actor-evidence.ts#L102)的日期和来源相同时只写一次，听到的话与自己说过的话分开列。[场景摘要和事实](../../packages/ema-memory/src/cognition/recall.ts#L52)合计最多占 [4 KiB](../../packages/ema-memory/src/cognition/recall.ts#L17)。[上文放不下](../../packages/ema-memory/src/cognition/projection.ts#L53)时优先保留最近的交谈；单条太长也可能只带入节选。取舍不改写原档。
 
 **本地检索和模型选取共用同一套取舍规则。** [`fitRecollection`](../../packages/ema-memory/src/cognition/memory-association.ts) 对每份结果[先尝试近 30 天的原话](../../packages/ema-memory/tests/actor-turn.spec.ts#L635)，再试更早的。组内按选取次序取舍，最后按入档顺序呈现。沿用会话时，只用新增对话和迟到回执留下的余量。重建上文若需腾位置，近 30 天的原话只能换下 72 小时以前的交谈，[更早的原话](../../packages/ema-memory/tests/actor-turn.spec.ts#L615)只能换下 30 天以前的交谈。两者都不占用活动回执的篇幅。[一条也放不下](../../packages/ema-memory/tests/actor-turn.spec.ts#L710)时保留原上文。
 
@@ -220,8 +220,8 @@ HD0 行动结果、Room 相伴回执
 
 即使[本轮输入含有原话](../../plugins/use-ema/tests/actor-observation.spec.ts#L919)，也要看她怎样用。你问「上次我提议从哪儿读？」她能答出「第三章」，又没把提议当成约定或阅读进度，才算用对。若在外部频道提议，还要核对摘要有没有写成承诺。
 
-**在线整理读的是角色的聊天档，不是模型的输出流。** 从[历史追踪](../../packages/ema/src/penguin/trace-parser.ts#L181)还原 QQ 发言时，只认同一轮主任务中[调用编号相符](../../packages/ema/tests/grounded-turns.spec.ts#L56)的 `mcp__ema__post` 调用和成功回执。世界、频道和发送条数必须吻合，消息编号与 `sentMessages` 中的正文逐条对应。不能从普通回复、命令参数或 Shell 输出推断她在 QQ 说过什么。
+**在线整理读的是角色的聊天档，不是模型的输出流。** 从[历史追踪](../../packages/ema-penguin/src/trace-parser.ts#L181)还原 QQ 发言时，只认同一轮主任务中[调用编号相符](../../packages/ema-penguin/tests/grounded-turns.spec.ts#L56)的 `mcp__ema__post` 调用和成功回执。世界、频道和发送条数必须吻合，消息编号与 `sentMessages` 中的正文逐条对应。不能从普通回复、命令参数或 Shell 输出推断她在 QQ 说过什么。
 
-`included` [只列出本轮材料的类别](../../packages/ema-memory/src/cognition/projection.ts#L91)。按需读取的活动若[尚有未读记录](../../packages/ema-memory/src/cognition/projection.ts#L105)，不报告确切的遗漏条数。[索引的抽样校验](../../packages/ema/src/dreaming/micro-dream.ts#L209)只检查选中的事实。这些信息不能证明她用对了哪句话，或推算她平时会忘掉多少。
+`included` [只列出本轮材料的类别](../../packages/ema-memory/src/cognition/projection.ts#L91)。按需读取的活动若[尚有未读记录](../../packages/ema-memory/src/cognition/projection.ts#L105)，不报告确切的遗漏条数。[索引的抽样校验](../../packages/ema-persona/src/dreaming/micro-dream.ts#L211)只检查选中的事实。这些信息不能证明她用对了哪句话，或推算她平时会忘掉多少。
 
 [档案统计](../../plugins/use-ema/src/services/companion-lifecycle.ts#L73)能从既有索引和冷档读取。Ema 可另查[本次运行的整理结果](../../plugins/use-ema/src/services/teacher-setup.ts#L130)：最近一次整理是否写入索引，最近一次压缩前后索引有多大、新索引是否采用。两次记录未必来自同批交谈。没有运行中的整理器，不等于没有旧档。

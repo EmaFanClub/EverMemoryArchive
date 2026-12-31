@@ -12,7 +12,15 @@
     "./scene": {
       "types": "./dist/scene.d.ts",
       "default": "./dist/scene.js"
-    }
+    },
+    "./cognition/world-posts.js": "./dist/cognition/world-posts.js",
+    "./interfaces.js": "./dist/interfaces.js",
+    "./net-guard.js": "./dist/net-guard.js",
+    "./public-url.js": "./dist/public-url.js",
+    "./reading/options.js": "./dist/reading/options.js",
+    "./reading/places.js": "./dist/reading/places.js",
+    "./settings.js": "./dist/settings.js",
+    "./world-post.js": "./dist/world-post.js"
   },
   "scripts": {
     "build": "node -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\" && tsc",

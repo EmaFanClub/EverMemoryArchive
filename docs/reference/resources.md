@@ -32,7 +32,7 @@
 
 1. [World 子进程](../../plugins/use-ema/src/world-main.ts#L72)先核对已安装模块和导出的工厂，再逐个创建适配器。每个实例一创建就[交给 Hub 保管](../../plugins/use-ema/src/world-main.ts#L97)，之后的绑定或下一个工厂失败也能释放它。
 2. [WorldHub](../../packages/ema-world/src/world-hub.ts#L36) 在适配器启动成功后改为持有返回的句柄。出错时先释放未完成启动的实例，再逆序释放已有句柄。单个清理函数抛错不妨碍后续清理。
-3. [World 退出](../../plugins/use-ema/src/world-main.ts#L186)时取消待处理的 HTTP 请求，关闭[公共书架和贴图存储](../../plugins/use-ema/src/routes/hub-sticker-surf-routes.ts#L324)、Hub、预算账本及按需打开的插件存储。
+3. [World 退出](../../plugins/use-ema/src/world-main.ts#L186)时取消待处理的 HTTP 请求，关闭[公共书架](../../plugins/use-ema/src/routes/hub-sticker-surf-routes.ts#L318)、Hub、预算账本及按需打开的插件存储。
 
 **角色和 Room 分别启动。** 单个[角色恢复](../../plugins/use-ema/src/services/actor-host.ts#L339)失败时，宿主把该角色标为离线。Room 进程启动后，宿主最多等 35 秒接收[端口就绪通知](../../plugins/use-ema/src/children.ts#L119)。进程提前退出、通知无效或超时均视为启动失败，清理后可以重试。就绪后的[取票失败](../../plugins/ema-world-room/src/device.ts#L52)只拒绝本次访问，不能据此判断进程已退出。
 
@@ -55,5 +55,5 @@
 调用清理函数与等待清理完成是两件事：
 
 - Penguin Core `0.2.21` 的 `bootModules` 用 `drain` 同步调用已登记的清理函数，不等待返回的 Promise。[离线安装检查](../../e2e/use-ema.install.mjs#L185)逐个等待清理完成，不能据此判断桌面宿主何时已退出。
-- [Companion](../../plugins/use-ema/src/services/companion-runtime.ts#L367) 关闭收件入口，取消等待入场的任务和延迟提醒，[最多等 5 秒](../../plugins/use-ema/src/services/companion-runtime.ts#L375)让[各角色正在处理的批次](../../packages/ema-actor/src/input-batcher.ts#L644)结束，再关闭收件箱、投递和备忘存储。超时不代表消息未发出，重启按[收件箱里的记录](storage.md#世界与适配器)处理。
-- [记忆整理器](../../packages/ema/src/dreaming/micro-dream-coordinator.ts#L148) 清除待处理通知和定时器，已开始的整理任务没有统一的等待接口。
+- [Companion](../../plugins/use-ema/src/services/companion-runtime.ts#L344) 关闭收件入口，取消等待入场的任务和延迟提醒，[最多等 5 秒](../../plugins/use-ema/src/services/companion-runtime.ts#L352)让[各角色正在处理的批次](../../packages/ema-actor/src/input-batcher.ts#L644)结束，再关闭收件箱、整理器和投递存储。超时不代表消息未发出，重启按[收件箱里的记录](storage.md#世界与适配器)处理。
+- [记忆整理器](../../packages/ema-persona/src/dreaming/micro-dream-coordinator.ts#L148) 清除待处理通知和定时器，已开始的整理任务没有统一的等待接口。

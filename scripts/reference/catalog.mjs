@@ -4,17 +4,17 @@ import path from "node:path";
 import ts from "typescript";
 import { endpoints } from "./endpoints.mjs";
 
-const core = "packages/ema/src/",
-  actor = "packages/ema-actor/src/",
+const actor = "packages/ema-actor/src/",
   memory = "packages/ema-memory/src/",
+  persona = "packages/ema-persona/src/",
   world = "packages/ema-world/src/",
   resident = "plugins/ema-world-room-hd0/resident/",
   host = "plugins/use-ema/src/";
 const packages = {
   ema: [
     "门户",
-    "提供公共 API、命令行、训练工具和宿主装配。",
-    "构建时将[世界](#packages/ema-world)、[角色](#packages/ema-actor)、[记忆](#packages/ema-memory)和[表达](#packages/ema-expression)的产物放进同一包。插件从门户导入，不需要安装内部包。",
+    "声明公共入口，构建时把内部包的产物合入同一发布包。",
+    "插件从门户导入。按下表的源码列找入口；例如 [World SDK](../../packages/ema/src/world-sdk.ts) 汇合接口，[World](#packages/ema-world) 实现路由，[Penguin](#packages/ema-penguin) 按配置装配。命令行由 [ema-cli](#packages/ema-cli) 实现。",
     "boot",
   ],
   "ema-actor": [
@@ -32,8 +32,56 @@ const packages = {
   "ema-world": [
     "内部能力",
     "提供世界与频道契约、路由、访问权限、现场交互和公共书架。",
-    "WorldHub 负责适配器的生命周期。门户装配 Penguin 频道，通过 `./world-sdk` 提供适配器接口，浏览器从 `./scene` 取用场景能力。",
+    "WorldHub 负责适配器的生命周期。[Penguin 接入](#packages/ema-penguin)装配其内置频道。适配器从门户的 `./world-sdk` 取用接口，浏览器从 `./scene` 取用场景能力。",
     "world",
+  ],
+  "ema-config": [
+    "内部能力",
+    "读写配置，解析运行档案和沙箱选项。",
+    "从[配置入口](../../packages/ema-config/src/index.ts)读取设置。具体平台的凭据和频道配置由各 World 解释。",
+    "boot",
+  ],
+  "ema-budget": [
+    "内部能力",
+    "计算本地日期、检查价格，预留和结算模型费用。",
+    "宿主按角色打开账本。只算日期时可单用[本地时钟](../../packages/ema-budget/src/local-clock.ts)，不打开账本。",
+    "storage:角色正本与整理",
+  ],
+  "ema-penguin": [
+    "内部能力",
+    "连接 Penguin 会话、处理事件流与用量，装配 WorldHub。",
+    "提供[模型客户端](../../packages/ema-penguin/src/llm-client.ts)和 [Penguin 频道](../../packages/ema-penguin/src/channel-world.ts)。实际加载插件与启停角色的是 [use-ema](#packages/use-ema)。",
+    "actor:游标与传输",
+  ],
+  "ema-persona": [
+    "内部能力",
+    "生成人格提示、同步角色档案，调度在线记忆整理。",
+    "用[整理器](../../packages/ema-persona/src/dreaming/micro-dream.ts)连接记忆算法、模型和归档。整理已提交的交谈不等于运行剧本训练。",
+    "memory:后台整理与回忆索引",
+  ],
+  "ema-training": [
+    "内部能力",
+    "处理训练剧本，执行训练、复盘和评估。",
+    "从门户的 `./training` 入口使用。[训练任务](../../packages/ema-training/src/unified-cli.ts)与角色上线后的自动整理分开。",
+    "cli",
+  ],
+  "ema-media": [
+    "内部能力",
+    "按需暂存附件，生成预览，处理语音。",
+    "媒体预览有[独立的工作线程入口](../../packages/ema-media/src/media-preview-worker.ts)；[语音配置](../../packages/ema-media/src/senses/config.ts)可单独读取。",
+    "resources",
+  ],
+  "ema-personal": [
+    "内部能力",
+    "管理用户操作的备忘本、表情收藏和公开图录。",
+    "[备忘](../../packages/ema-personal/src/notebook.ts)不自动进入角色记忆。浏览[公开图录](../../packages/ema-personal/src/public-reactions.ts)不会加入[个人收藏](../../packages/ema-personal/src/sticker-store.ts)，收藏也不发送图片。",
+    "storage:角色正本与整理",
+  ],
+  "ema-cli": [
+    "内部能力",
+    "分派终端命令，按需加载内建处理器和可用的插件命令。",
+    "发布包的 `ema` 从[这里启动](../../packages/ema-cli/src/bin.ts)。[构建](../../packages/ema-cli/build.mjs)只收集插件声明，不装载插件；`penguin ema setup` 另由 [use-ema](#packages/use-ema) 提供。",
+    "cli",
   ],
   "ema-expression": [
     "内部能力",
@@ -158,7 +206,7 @@ const contracts = [
   [world + "interfaces.ts", "world:事件与来信", {
     EmaInputBatcher: ["World 约定怎样提交输入、订阅就绪批次。托管角色由宿主接入 Actor 收件箱，独立适配器不自带队列。", "SimpleEmaInputBatcher.push", "SimpleEmaInputBatcher.onBatch"],
   }, actor + "input-batcher.ts"],
-  [core + "senses/types.ts", "world", {
+  ["packages/ema-media/src/senses/types.ts", "world", {
     EmaTtsSynthesizer: "查询语音服务状态，或把文字合成为语音。",
   }],
   [world + "world-access.ts", "world", {
@@ -170,7 +218,7 @@ const contracts = [
   ["plugins/ema-world-bilibili/src/media-sense.ts", "world", {
     BilibiliMediaSenseResult: "B 站视听请求的结果，含处理方式、成功状态和可用的观察内容。",
   }],
-  [core + "world-hub.ts", "boot", {
+  ["packages/ema-penguin/src/world-hub.ts", "boot", {
     SharedWorldHubOptions: ["宿主通过 `extraWorlds` 登记世界。`mountAccess: false` 只传路由器，不在启动时分配跨世界访问端口或动作表。[配对房间的端口](resources.md#生命周期表)由宿主按需挂载。", "createWorldHubInstance"],
   }],
   [world + "world-hub.ts", "boot", {
@@ -250,11 +298,11 @@ const contracts = [
   [memory + "records.ts", "memory:后台整理与回忆索引", {
     SceneMemoryIndexItem: ["后台把一段交谈整理成场景，保存摘要、关键事实和可选的原文位置。", "EmaMicroDreamEngine.runMicroDreamD0"],
     EpochMemoryIndexItem: ["压缩索引时把多个场景归入一个时期，保存时期摘要和来源场景编号。", "EmaMicroDreamEngine.runCompressionDreamD1"],
-  }, core + "dreaming/micro-dream.ts"],
-  [core + "compaction/archive-store.ts", "memory:后台整理与回忆索引", {
+  }, persona + "dreaming/micro-dream.ts"],
+  [persona + "state.ts", "memory:后台整理与回忆索引", {
     CompanionCognitiveState: "角色的人格、场景与时期索引、各会话的整理进度。这里的进度不是前台处理来信的游标。",
   }],
-  [core + "dreaming/micro-dream-coordinator.ts", "memory:回忆的验证", {
+  [persona + "dreaming/micro-dream-coordinator.ts", "memory:回忆的验证", {
     MicroDreamCoordinatorStatus: ["既有索引、冷档和本次运行的整理与压缩状态。Teacher 的记忆查询只返回部分统计和最近结果，不返回对话原文。", "EmaMicroDreamCoordinator.getStatus"],
   }],
   [memory + "archive/verbatim.ts", "storage:角色正本与整理", {
@@ -311,23 +359,17 @@ const slotInfo = {
   "PluginLibraryModule.workbenches": "插件登记工作台名称和入口目录，Penguin 据此打开对应界面。",
   "HttpModule.routes": "插件声明请求路径的公共前缀和认证要求。Penguin 按前缀把请求交给绑定的处理器。",
   "PluginCliCommandsProvider.commands":
-    "插件向 Penguin 注册管理员命令 penguin ema setup。独立的 ema 命令由 EMA 门户分派。",
+    "插件向 Penguin 注册管理员命令 penguin ema setup。独立的 ema 命令由 [ema-cli](#packages/ema-cli) 分派。",
 };
 
-function connect({ root, ast }, entries, types) {
+function connect({ root, ast }, entries, aliases, types) {
   // Resolve the package entries, not every export in a source file. Restrict
   // TypeScript to this workspace's source: no installed packages or dist.
   const options = {
     noLib: true, types: [], moduleResolution: ts.ModuleResolutionKind.Bundler,
     paths: {
       ...Object.fromEntries(entries.map(({ name, file }) => [name, [path.resolve(root, file)]])),
-      // The portal copies these modules under dist/; resolve its imports against source.
-      "#actor": [path.resolve(root, actor, "index.ts")],
-      "#actor/*": [path.resolve(root, actor, "*")],
-      "#memory": [path.resolve(root, memory, "index.ts")],
-      "#memory/*": [path.resolve(root, memory, "*")],
-      "#world": [path.resolve(root, world, "index.ts")],
-      "#world/*": [path.resolve(root, world, "*")],
+      ...aliases,
     },
   };
   const relative = (file) => path.relative(root, path.resolve(root, file)).split(path.sep).join("/");
@@ -386,6 +428,14 @@ export function catalog(ctx) {
   const dirs = Object.keys(packages);
   if (inventory.size !== dirs.length || dirs.some((dir) => !inventory.has(dir)))
     throw Error("Update reference package boundaries: " + [...inventory.values()].join(", "));
+  // The portal embeds each private build at dist/<slug>/. Keep its own
+  // forwarding files (e.g. dist/actor.js) distinct from dist/actor/index.js.
+  function sourceOf(dir, entry) {
+    const local = entry.replace(/^\.\/dist\//, "").replace(/\.js$/, ".ts");
+    const [slug, ...rest] = local.split("/");
+    const owner = dir === "ema" && rest.length && inventory.get("ema-" + slug);
+    return owner ? owner + "src/" + rest.join("/") : inventory.get(dir) + "src/" + local;
+  }
   const all = dirs.map((dir) => {
     const base = inventory.get(dir),
       file = base + "src/index.ts";
@@ -449,10 +499,7 @@ export function catalog(ctx) {
     const [role, summary, boundary, guide] = packages[dir];
     const entries = Object.entries(meta.exports).map(([key, value]) => {
       const entry = typeof value === "string" ? value : (value.default ?? value.import);
-      const local = entry.replace(/^\.\/dist\//, "src/").replace(/\.js$/, ".ts");
-      const file = dir === "ema" && key === "./expression"
-        ? inventory.get("ema-expression") + "src/index.ts"
-        : base + local;
+      const file = sourceOf(dir, entry);
       return { key, entry, src: path.posix.relative(base, file), dir, file, name: meta.name + key.slice(1), private: meta.private };
     });
     return { dir, base, meta, role, summary, boundary, guide, entries, pluginDeps };
@@ -468,7 +515,11 @@ export function catalog(ctx) {
       };
     }),
   );
-  connect(ctx, all.flatMap((p) => p.entries), types);
+  const portal = all.find((p) => p.dir === "ema");
+  const aliases = Object.fromEntries(Object.entries(portal.meta.imports).map(
+    ([key, entry]) => [key, [path.resolve(root, sourceOf("ema", entry))]],
+  ));
+  connect(ctx, all.flatMap((p) => p.entries), aliases, types);
   for (const name of pluginIfaces.keys()) {
     if (!types.some((t) => t.name === name)) throw Error("Document new plugin interface: " + name);
   }
@@ -538,6 +589,7 @@ export function catalog(ctx) {
           ["导出路径", "对应源码", "构建产物"],
           p.entries.map(({ key, src, entry, file }) => [code(key), fileLink(src, file), code(entry)]),
         ),
+        dir === "ema" && "终端命令：" + fileLink("ema", sourceOf(dir, meta.bin.ema)) + " → " + code(meta.bin.ema) + " · " + link("命令表", "cli"),
         owned.length && "## 模块与贡献",
         owned.length &&
           table(

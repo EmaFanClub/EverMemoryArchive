@@ -1,6 +1,32 @@
 import type { EpochMemoryIndexItem, SceneMemoryIndexItem } from "./records.js";
 import type { ColdArchiveEntry } from "./archive/verbatim.js";
 
+/** A mixed epoch can't be shown as a whole. Fall back to its own visible
+ * children, never the other sources, a missing parent or an orphan. */
+export function* rollups(epochs: EpochMemoryIndexItem[], parents: Map<string, string>) {
+  for (const ep of epochs) {
+    if (!ep?.epochId || !Array.isArray(ep.sourceSceneIds) || !ep.sourceSceneIds.length) continue;
+    const visible = (id: string) => parents.get(id) === ep.epochId;
+    if (ep.sourceSceneIds.every(visible)) yield ep;
+    else yield* ep.sourceSceneIds.filter(visible);
+  }
+}
+
+/** The installed agent prefix is shared by every audience. Only authored
+ * background belongs there, never live dialogue (including older unscoped D0). */
+export function prefixMemory(index: SceneMemoryIndexItem[], epochs: EpochMemoryIndexItem[] = []) {
+  const authored = index.filter(m => !m.scope && m.chapter !== "live_runtime" && !m.sceneId.startsWith("live_"));
+  const parents = new Map(authored.map(m => [m.sceneId, m.rolledUpIntoEpochId ?? ""]));
+  const l1MemoryIndex: EpochMemoryIndexItem[] = [];
+  const separate = new Set<string>();
+  for (const item of rollups(epochs, parents)) {
+    if (typeof item === "string") separate.add(item);
+    else l1MemoryIndex.push(item);
+  }
+  const memoryIndex = authored.map(m => separate.has(m.sceneId) ? { ...m, rolledUpIntoEpochId: undefined } : m);
+  return { memoryIndex, l1MemoryIndex };
+}
+
 export function isPrivateMemoryScope(scope?: string): boolean {
   if (!scope || typeof scope !== "string") return false;
   const s = scope.trim().toLowerCase();
