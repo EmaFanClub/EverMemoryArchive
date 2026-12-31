@@ -2,11 +2,10 @@
 // an actor, path, query, route or operation on the resident.
 import { lstatSync, readSync, realpathSync } from "node:fs";
 import { join } from "node:path";
-import { resolveWorldHubConnection, requestWorldHubEndpoint } from "@prism-shadow/EverMemoryArchive/world-sdk";
-import {
-  ROOT, stateHome, privateGrant, permitted, installation, digest, exact, owned, read,
-  isInboxMode, inboxReceipts as receipts, inboxReport,
-} from "@prism-shadow/EverMemoryArchive/actor";
+import { resolveWorldHubConnection, requestWorldHubEndpoint } from "@prism-shadow/ema-penguin/world-connection.js";
+import { ROOT, stateHome, privateGrant, permitted, installation } from "@prism-shadow/ema-actor/runtime/actor/identity.mjs";
+import { digest, exact, owned, read } from "@prism-shadow/ema-actor/runtime/io.mjs";
+import { isInboxMode, inboxReceipts as receipts, inboxReport } from "@prism-shadow/ema-cognition/inbox-store.js";
 export { receipts };
 
 // Provisioning belongs beside this command, not beside the shared library.

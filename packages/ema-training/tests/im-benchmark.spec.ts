@@ -2,8 +2,8 @@ import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { PenguinServerLLMClient } from "#penguin/llm-client.js";
-import type { LlmCallOptions, LlmCallResponse } from "#penguin/sse-stream.js";
+import { PenguinServerLLMClient } from "@prism-shadow/ema-penguin/llm-client.js";
+import type { LlmCallOptions, LlmCallResponse } from "@prism-shadow/ema-penguin/sse-stream.js";
 import {
   DEFAULT_SAKANA_HELDOUT_SCENARIOS, runHeldOutImComparison, stripProtocolBlocksFromAgentsMd,
 } from "../src/index.js";

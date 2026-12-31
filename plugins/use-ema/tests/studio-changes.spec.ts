@@ -1,7 +1,7 @@
 import { qqBotConfig } from "../../ema-world-qqbot/src/config.js";
 import { EmaWorldQQBotPlugin, WORLD_ID } from "../../ema-world-qqbot/src/index.js";
 import { Hono } from "hono";
-import { updateEmaWorldConfig } from "@prism-shadow/EverMemoryArchive";
+import { updateEmaWorldConfig } from "@prism-shadow/ema-penguin/project-write.js";
 import { randomUUID } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";

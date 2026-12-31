@@ -1,7 +1,7 @@
-import { cognitionFor, type CognitionProfile, type EmaCognitionConfig } from "#cognition/profile.js";
-import { parseReadingOptions, type ReadingOptions } from "#world/reading/options.js";
-import { requireNonEmptyString } from "#core/config.js";
-import { parseRouteKey, type RouteKey } from "#world/settings.js";
+import { cognitionFor, type CognitionProfile, type EmaCognitionConfig } from "@prism-shadow/ema-cognition/profile.js";
+import { parseReadingOptions, type ReadingOptions } from "@prism-shadow/ema-world/reading/options.js";
+import { requireNonEmptyString } from "@prism-shadow/ema-core/config.js";
+import { parseRouteKey, type RouteKey } from "@prism-shadow/ema-world/settings.js";
 import type { Cadence } from "../cognition/attention.js";
 import type { QuietPolicyConfig } from "./types.js";
 

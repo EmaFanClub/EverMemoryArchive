@@ -2,9 +2,9 @@
 // location or who moved it. Observing is read-only until the owner commits.
 import { hd0SkillObject } from "../src/hd0-actions.ts";
 import { effectTargets as targets } from "../src/resident.ts";
-import { exact, record } from "@prism-shadow/EverMemoryArchive/actor";
+import { exact, record } from "@prism-shadow/ema-actor";
 import { CATALOG, PLACES, nearby, surface } from "../runtime/reading-habitat.mjs";
-import { concerns, lingeringText } from "@prism-shadow/EverMemoryArchive/scene";
+import { concerns, lingeringText } from "@prism-shadow/ema-world/scene";
 
 const AREAS = {night:["night"],sofa:["sofa"],table:["table"],shelf:["shelf","tray"]};
 const world = library => ({places:PLACES,catalog:library?.catalog ?? CATALOG,targets});

@@ -1,13 +1,14 @@
 import { defineConfig } from "tsup";
+import privateBuild from "../../scripts/tsup-private.js";
 
 export default defineConfig({
   entry: { index: "src/index.ts" },
   format: ["esm"],
   platform: "node",
   target: "node24",
-  dts: true,
+  dts: privateBuild.dts,
   clean: true,
   splitting: false,
   removeNodeProtocol: false,
-  noExternal: ["@prism-shadow/EverMemoryArchive", "@prismshadow/penguin-core", "hono"],
+  noExternal: [...privateBuild.noExternal, "@prismshadow/penguin-core", "hono"],
 });

@@ -1,17 +1,21 @@
+import { DEFAULT_PENGUIN_PROJECT_ID } from "@prism-shadow/ema-penguin/paths.js";
+import { loadEmaGlobalConfig, type EmaGlobalConfig } from "@prism-shadow/ema-penguin/project.js";
+import type { EmaInput } from "@prism-shadow/ema-world/interfaces.js";
 import {
-  DEFAULT_PENGUIN_PROJECT_ID, loadEmaGlobalConfig, type EmaGlobalConfig, type EmaInput,
-  DEFAULT_ACTOR_CONTEXT_BYTES, actorEvidence, echoesPrivate, emptyMetrics, escapeXml, memoryScope, privateOrigin, runActorSession,
-  type ActorAudience, type ActorSession, type PersistentSessionOptions, type PersistentSessionResponse,
-} from "@prism-shadow/EverMemoryArchive";
+  DEFAULT_ACTOR_CONTEXT_BYTES, actorEvidence, echoesPrivate, memoryScope, privateOrigin,
+  runActorSession, type ActorAudience, type ActorSession, type WorldObservation,
+} from "@prism-shadow/ema-actor";
+import { emptyMetrics } from "@prism-shadow/ema-penguin/pricing.js";
+import { escapeXml } from "@prism-shadow/ema-cognition/input-xml.js";
+import type { PersistentSessionOptions, PersistentSessionResponse } from "@prism-shadow/ema-penguin/sse-stream.js";
 import { realpathSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { join, basename, dirname } from "node:path";
-import type { WorldObservation } from "@prism-shadow/EverMemoryArchive/actor";
 import { openMemory, type Reading } from "./session-memory.js";
 import { assembleActorTurn, resolveActorContext, type ActorContext, type SessionHost } from "./actor-context.js";
 import { ChatArchiveError, chatStore, enqueueCompanionTurn, type PersonaChatSession } from "./chat-session.js";
 import { presentOrigin } from "./origin-store.js";
-import { TurnActions, type PostTarget, type Worlds } from "@prism-shadow/EverMemoryArchive/action";
+import { TurnActions, type PostTarget, type Worlds } from "@prism-shadow/ema-action";
 import { mediaWorlds } from "./media-worlds.js";
 import type { Actors } from "./actor-host.js";
 

@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import type { EmaGlobalConfig, EmaTtsSynthesizer } from "@prism-shadow/EverMemoryArchive";
+import type { EmaGlobalConfig } from "@prism-shadow/ema-penguin/project.js";
+import type { EmaTtsSynthesizer } from "@prism-shadow/ema-cognition/senses/index.js";
 import { publishedInstance } from "./persona-store.js";
 
 // Default availability remains independent of a selection on a single companion.

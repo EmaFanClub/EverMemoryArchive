@@ -1,4 +1,4 @@
-import type { Disposable } from "#world";
+import type { Disposable } from "@prism-shadow/ema-world/interfaces.js";
 import { channelWorld, type SimpleEmaInputBatcher } from "./input-batcher.js";
 
 type Pending = ReturnType<SimpleEmaInputBatcher["peekPending"]>;

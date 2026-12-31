@@ -1,14 +1,7 @@
 import { setImmediate as nextTurn } from "node:timers/promises";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type {
-  EmaGlobalConfig,
-} from "@prism-shadow/EverMemoryArchive/world-sdk";
-import {
-  SimpleEmaInputBatcher,
-  SimpleEmaRouter,
-  SqliteWorldStore,
-  type EmaCtx,
-} from "@prism-shadow/EverMemoryArchive";
+import { SimpleEmaInputBatcher } from "@prism-shadow/ema-cognition/input-batcher.js";
+import { SimpleEmaRouter, SqliteWorldStore, type EmaCtx } from "@prism-shadow/ema-world";
 import {
   EmaWorldQQBotPlugin,
   createWorld,
@@ -105,7 +98,7 @@ it("routes a bound QQ group to its actor, records only the platform ACK and dedu
     };
     expect(new EmaWorldQQBotPlugin().world().moduleUrl).toMatch(/^file:/);
     const world = createWorld({
-      config: { world: { dataDir: ".", sections: { qqbot } } } as EmaGlobalConfig,
+      config: { configPath: "fixture", world: { dataDir: ".", sections: { qqbot } } },
       store,
       dbPath: ":memory:",
       dispatchToCompanion: async (req) => {
@@ -253,9 +246,9 @@ describe("Track 5: Connection Self-Healing & Health Alerting", () => {
     const passive = createQQBotWorld({ store, config });
     expect(passive.setupStatus()).toEqual({ configured: true, connection: "disabled" });
     const mounted = createWorld({
-      config: { world: { dataDir: ".", sections: { qqbot: {
+      config: { configPath: "fixture", world: { dataDir: ".", sections: { qqbot: {
         app_id: config.appId, app_secret: config.appSecret, transport: config.transport, default_persona: config.defaultPersona,
-      } }, bindings: { qqbot: "current" } } } as EmaGlobalConfig,
+      } }, bindings: { qqbot: "current" } } },
       dbPath: ":memory:", store, dispatchToCompanion: async () => null,
     });
     expect(mounted.setupStatus?.()?.defaultBinding?.personaId).toBe("current");

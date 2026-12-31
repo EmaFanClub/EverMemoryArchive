@@ -3,9 +3,9 @@
 This is an opt-in local puppetry experiment for a user-controlled test avatar.
 It does not sign in, observe other accounts, send chat, move the player, or
 upload an avatar. Personal Unity projects and model assets stay on the owner's
-computer. The pure sampler lives in the existing EMA expression package.
+computer. The pure sampler lives in [ema-action-motion](../../../packages/ema-action-motion/src/index.ts).
 
-After building packages/ema, run `node scripts/expression/vrchat/test.mjs`
+After `pnpm --dir packages/ema-action-motion build`, run `node scripts/expression/vrchat/test.mjs`
 for a synthetic two-socket test on ephemeral loopback ports. To use a compatible
 avatar, enable OSC, run `node scripts/expression/vrchat/start.mjs --local`,
 then toggle EMA on the avatar. Default OSC ports are 9001 in, 9000 out.

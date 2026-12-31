@@ -1,4 +1,4 @@
-import { WorldAccess } from "@prism-shadow/EverMemoryArchive/world-sdk";
+import { WorldAccess } from "@prism-shadow/ema-world/world-access.js";
 import { describe, it, expect, vi } from "vitest";
 import { readFileSync, mkdtempDisposableSync } from "node:fs";
 import { tmpdir } from "node:os";

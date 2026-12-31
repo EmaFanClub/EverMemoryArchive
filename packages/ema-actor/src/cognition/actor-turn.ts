@@ -10,11 +10,7 @@ import { withSnapshot } from "./history-window.js";
 import { copies } from "./private-quote.js";
 import { actorDigest } from "./actor-session.js";
 import { row, list, code, clip, type CurrentActivity, type Episode } from "./actor-evidence.js";
-export { actorDigest } from "./actor-session.js";
-export { privateOrigin, actorHistory, actorEvidence, type ActorEvidence } from "./actor-evidence.js";
 
-export {sharedWorldTurn,sharedPrivateTurn,sharedRecall,sharedRoute,sharedHint} from "./shared-moments.js";
-export type {SharedRecall,SharedRoute} from "./shared-moments.js";
 export const ACTOR_EVENTS=Object.freeze(["message","arrival","call","clock","presence"] as const);
 export type ActorEvent=typeof ACTOR_EVENTS[number];
 export interface ActorBinding {

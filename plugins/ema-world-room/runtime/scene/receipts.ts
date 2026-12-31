@@ -1,4 +1,4 @@
-import type { ActionReason, ActorActionTurn } from "@prism-shadow/EverMemoryArchive/scene";
+import type { ActionReason, ActorActionTurn } from "@prism-shadow/ema-world/scene";
 import type { HouseView, WorldFrame } from "../contracts/world.ts";
 
 type Beat = { kind: string; start: number; duration: number; out?: number };

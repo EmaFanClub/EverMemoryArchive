@@ -1,10 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import {
-  SimpleEmaInputBatcher,
-  SimpleEmaRouter,
-  SqliteWorldStore,
-  type EmaCtx,
-} from "@prism-shadow/EverMemoryArchive";
+import { SimpleEmaInputBatcher } from "@prism-shadow/ema-cognition/input-batcher.js";
+import { SimpleEmaRouter, SqliteWorldStore, type EmaCtx } from "@prism-shadow/ema-world";
 import {
   ObserverGroupContextBuffer,
   createQQBotWorld,

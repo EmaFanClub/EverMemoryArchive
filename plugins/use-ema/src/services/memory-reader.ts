@@ -1,10 +1,13 @@
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { setImmediate } from "node:timers/promises";
+import { actorEvidence, type ActorAudience, type ActorEvidence, type ActorSession } from "@prism-shadow/ema-actor";
 import {
-  actorEvidence, localRecollection, memoryCue, prepareMicroDream, recollect, worldSpeaker,
-  type ActorAudience, type ActorEvidence, type ActorSession, type EmaGlobalConfig, type EmaInput, type MemoryReader,
-} from "@prism-shadow/EverMemoryArchive";
+  localRecollection, memoryCue, prepareMicroDream, recollect, type MemoryReader,
+} from "@prism-shadow/ema-memory";
+import { worldSpeaker } from "@prism-shadow/ema-cognition/speaker.js";
+import type { EmaGlobalConfig } from "@prism-shadow/ema-penguin/project.js";
+import type { EmaInput } from "@prism-shadow/ema-world/interfaces.js";
 import { pricedModel, recordSessionBudgetSpend } from "./budget-ledger.js";
 import { chatStore, whenCompanionIdle, type PersonaChatSession } from "./chat-session.js";
 import { publishedInstance } from "./persona-store.js";

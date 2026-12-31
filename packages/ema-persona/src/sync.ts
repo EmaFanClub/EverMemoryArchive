@@ -1,10 +1,10 @@
 import fs from "node:fs";
 import path from "node:path";
 import { parse as parseToml } from "smol-toml";
-import { loadEmaGlobalConfig } from "#penguin/project.js";
-import type { DialogueMode } from "#cognition/world-turn.js";
-import { isPrivateMemoryScope, prefixMemory } from "#memory/memory-index.js";
-import type { EpochMemoryIndexItem, SceneMemoryIndexItem } from "#memory/records.js";
+import { loadEmaGlobalConfig } from "@prism-shadow/ema-penguin/project.js";
+import type { DialogueMode } from "@prism-shadow/ema-cognition/world-turn.js";
+import { isPrivateMemoryScope, prefixMemory } from "@prism-shadow/ema-memory/memory-index.js";
+import type { EpochMemoryIndexItem, SceneMemoryIndexItem } from "@prism-shadow/ema-memory/records.js";
 import type { CompanionPersonality } from "./personality.js";
 
 export const ACTOR_MEMORY_MARKER = "<!-- EMA_SCOPED_MEMORY_V1 -->";

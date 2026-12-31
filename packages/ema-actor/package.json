@@ -9,22 +9,22 @@
   "exports": {
     ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" },
     "./activities/config.js": "./dist/activities/config.js",
+    "./activities/quiet-policy.js": "./dist/activities/quiet-policy.js",
+    "./activities/self-schedule.js": "./dist/activities/self-schedule.js",
+    "./activities/store-backup.js": "./dist/activities/store-backup.js",
+    "./activities/store.js": "./dist/activities/store.js",
     "./activities/types.js": "./dist/activities/types.js",
     "./actor-store.js": "./dist/actor-store.js",
-    "./cognition/actor-session.js": "./dist/cognition/actor-session.js",
     "./cognition/actor-evidence.js": "./dist/cognition/actor-evidence.js",
+    "./cognition/actor-session.js": "./dist/cognition/actor-session.js",
     "./cognition/actor-turn.js": "./dist/cognition/actor-turn.js",
-    "./cognition/attention.js": "./dist/cognition/attention.js",
     "./cognition/history-window.js": "./dist/cognition/history-window.js",
-    "./cognition/shared-moments.js": "./dist/cognition/shared-moments.js"
-  },
-  "imports": {
-    "#action": "@prism-shadow/ema-action",
-    "#budget/*": "@prism-shadow/ema-budget/*",
-    "#cognition/*": "@prism-shadow/ema-cognition/*",
-    "#core/*": "@prism-shadow/ema-core/*",
-    "#world": "@prism-shadow/ema-world",
-    "#world/*": "@prism-shadow/ema-world/*"
+    "./cognition/shared-moments.js": "./dist/cognition/shared-moments.js",
+    "./cognition/trajectory-review.js": "./dist/cognition/trajectory-review.js",
+    "./contact.js": "./dist/contact.js",
+    "./room-event.js": "./dist/room-event.js",
+    "./runtime/actor/identity.mjs": "./dist/runtime/actor/identity.mjs",
+    "./runtime/io.mjs": "./dist/runtime/io.mjs"
   },
   "scripts": {
     "build": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\" && tsc && node -e \"require('node:fs').cpSync('src/runtime','dist/runtime',{recursive:true})\"",

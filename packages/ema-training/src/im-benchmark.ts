@@ -14,9 +14,9 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import { type LlmCallMetrics, extractJsonFromLlm } from "#penguin/sse-stream.js";
-import { PenguinServerLLMClient } from "#penguin/llm-client.js";
-import { sumMetrics } from "#penguin/pricing.js";
+import { type LlmCallMetrics, extractJsonFromLlm } from "@prism-shadow/ema-penguin/sse-stream.js";
+import { PenguinServerLLMClient } from "@prism-shadow/ema-penguin/llm-client.js";
+import { sumMetrics } from "@prism-shadow/ema-penguin/pricing.js";
 import { parseStudentTurnOutput } from "./student.js";
 import {
   evaluateSceneObjectiveMetrics, type ObjectiveEvalConfig, type ObjectiveTurnEval,

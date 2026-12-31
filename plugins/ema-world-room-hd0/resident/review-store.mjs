@@ -1,7 +1,7 @@
 // Read-only 30-day facts. Nothing here amends a turn, calls an actor, or
 // changes the resident's permissions or schedule.
 import {ACTIONS,ACTIVITY,PLACES,ROOM,TTL,number,one,readJournal,readRound,witnesses} from "./journal.mjs";
-import { courseEvidence } from "@prism-shadow/EverMemoryArchive/scene";
+import { courseEvidence } from "@prism-shadow/ema-actor/cognition/trajectory-review.js";
 
 const activities=new Set(ACTIONS);
 const experiences=new Set([...ACTIONS,...ROOM]);

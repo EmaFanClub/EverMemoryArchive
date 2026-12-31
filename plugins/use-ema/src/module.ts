@@ -1,7 +1,8 @@
 import { provisionPersona } from "./services/provision-persona.js";
 import { sendPersonaChatMessage } from "./studio-chat.js";
 export { buildCompanionChatPrompt, assembleActorTurn, sendPersonaChatMessage } from "./studio-chat.js";
-import { privateOrigin, type SightReceipt } from "@prism-shadow/EverMemoryArchive";
+import { privateOrigin } from "@prism-shadow/ema-actor";
+import type { SightReceipt } from "@prism-shadow/ema-world/scene";
 import {turnReceipt} from "./services/turn-receipts.js";
 import { readStudioModel } from "./routes/studio-model.js";
 import type { StudioScope } from "./services/studio-receipts.js";
@@ -14,7 +15,7 @@ import type { StudioScope } from "./services/studio-receipts.js";
  */
 
 import * as path from "node:path";
-import { DEFAULT_EMA_CONFIG, DEFAULT_PERSONALITY_FEATURE_CONFIG, EMA_AGENT_PRESETS, PERSONALITY_FEATURE_PRESETS, buildPersonalityFeaturePrompt, generateEmaAgent, generatePenguinSystemConfigYaml, getAgentPreset, getPersonalityPreset, hasPersonalityFeature, installPersonalityFeatureToAgentsMd, validateEmaAgentConfig, type EmaAgentConfig, type EmaPersonalityFeatureConfig } from "@prism-shadow/EverMemoryArchive";
+import { DEFAULT_EMA_CONFIG, DEFAULT_PERSONALITY_FEATURE_CONFIG, EMA_AGENT_PRESETS, PERSONALITY_FEATURE_PRESETS, buildPersonalityFeaturePrompt, generateEmaAgent, generatePenguinSystemConfigYaml, getAgentPreset, getPersonalityPreset, hasPersonalityFeature, installPersonalityFeatureToAgentsMd, validateEmaAgentConfig, type EmaAgentConfig, type EmaPersonalityFeatureConfig } from "@prism-shadow/ema-persona";
 import { USE_EMA_SERVICE, USE_EMA_VERSION, assertSafeId, resolveEmaConfig, toErrorMessage, type UseEmaRuntimeOptions, type WorkbenchHost, type WorkbenchRequest, type WorkbenchResponse } from "./shared.js";
 import { listAvailableChatModels } from "./services/model-catalog.js";
 import {
@@ -38,7 +39,7 @@ import { handleWorldAndBudgetRoute } from "./routes/world-budget.js";
 export {
   buildWorldAgentTurnPrompt,
   buildWorldDeferElapsedPrompt,
-} from "@prism-shadow/EverMemoryArchive";
+} from "@prism-shadow/ema-cognition/world-turn.js";
 export {
   USE_EMA_SERVICE,
   USE_EMA_VERSION,

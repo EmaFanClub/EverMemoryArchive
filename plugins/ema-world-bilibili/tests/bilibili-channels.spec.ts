@@ -3,17 +3,12 @@ import path from "node:path";
 import os from "node:os";
 import { DatabaseSync } from "node:sqlite";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { SimpleEmaRouter, type EmaCtx, type EmaActor } from "@prism-shadow/ema-world";
+import { SimpleEmaInputBatcher } from "@prism-shadow/ema-cognition/input-batcher.js";
 import {
-  SimpleEmaRouter,
-  SimpleEmaInputBatcher,
-  formatAgentRelativeTime,
-  type EmaCtx,
-  type EmaActor,
-  type EmaNode,
-  type EmaChannelItem,
-  type EmaTemporalEnvelope,
+  formatAgentRelativeTime, type EmaNode, type EmaChannelItem, type EmaTemporalEnvelope,
   type EmaActionDoc,
-} from "@prism-shadow/EverMemoryArchive";
+} from "@prism-shadow/ema-world/channel.js";
 import {
   BilibiliWorld,
   BilibiliRateLimitError,

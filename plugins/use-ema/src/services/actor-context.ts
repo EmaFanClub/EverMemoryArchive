@@ -1,11 +1,13 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { ACTOR_TOOLS } from "@prism-shadow/ema-persona";
 import {
-  ACTOR_TOOLS, actorBinding, actorDigest, buildPersonaStyleAnchorBlock,
-  renderCompanionAgentsMd, PenguinServerLLMClient, loadEmaGlobalConfig,
-  DEFAULT_PENGUIN_PROJECT_ID, DEFAULT_ACTOR_CONTEXT_BYTES,
-  type ActorAudience, type ActorEvent, type EmaGlobalConfig,
-} from "@prism-shadow/EverMemoryArchive";
+  actorBinding, actorDigest, DEFAULT_ACTOR_CONTEXT_BYTES, type ActorAudience, type ActorEvent,
+} from "@prism-shadow/ema-actor";
+import { buildPersonaStyleAnchorBlock, renderCompanionAgentsMd } from "@prism-shadow/ema-persona/sync.js";
+import { PenguinServerLLMClient } from "@prism-shadow/ema-penguin/llm-client.js";
+import { loadEmaGlobalConfig, type EmaGlobalConfig } from "@prism-shadow/ema-penguin/project.js";
+import { DEFAULT_PENGUIN_PROJECT_ID } from "@prism-shadow/ema-penguin/paths.js";
 import { assertSafeId, type UseEmaRuntimeOptions, type WorkbenchHost } from "../shared.js";
 import { actorArchive, type PersonaChatSession } from "./chat-session.js";
 import { actorModelPreference, listAvailableChatModels, projectChatModel, resolvePenguinServerConnection } from "./model-catalog.js";

@@ -2,7 +2,7 @@
 // the same household rules for self-directed work, Studio and visits.
 import * as house from "../src/resident.ts";
 import { hd0Labels } from "../src/hd0-actions.ts";
-import { exact, reject } from "@prism-shadow/EverMemoryArchive/actor";
+import { exact, reject } from "@prism-shadow/ema-actor/runtime/io.mjs";
 
 export { initial, validate, levels, cups, plates, deltas, summary, local, durations as DURATION }
   from "../src/resident.ts";

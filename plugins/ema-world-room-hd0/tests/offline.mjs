@@ -1,7 +1,7 @@
 // Test transport only. This uses the very same Scene as the World child,
 // with the fixture clock, in-process fixture books and no real-time timer.
 import { lingering } from "../resident/reading-awareness.mjs";
-import { digest, Energy, midnight } from "@prism-shadow/EverMemoryArchive/actor";
+import { digest, Energy, midnight } from "@prism-shadow/ema-actor";
 import { ActorRuntime } from "../resident/service.mjs";
 import { Scene } from "../runtime/scene.mjs";
 import { loadLibrary } from "../runtime/reading.mjs";

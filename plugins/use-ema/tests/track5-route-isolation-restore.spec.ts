@@ -4,18 +4,16 @@ import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it } from "vitest";
+import { EmaChannelDeferManager } from "@prism-shadow/ema-cognition/channel-defer.js";
+import { EmaPersonalMemoStore } from "@prism-shadow/ema-action/notebook.js";
+import { appendColdArchiveRecord, readColdArchiveRecords } from "@prism-shadow/ema-memory/archive/store.js";
 import {
-  EmaChannelDeferManager,
-  EmaPersonalMemoStore,
-  appendColdArchiveRecord,
-  exportFullActivityBackup,
-  formatMemoryIndexMarkdown,
-  loadOrCreateCognitiveState,
-  readColdArchiveRecords,
-  readCognitiveState,
-  restoreFullActivityBackup,
-  saveCognitiveState,
-} from "@prism-shadow/EverMemoryArchive";
+  exportFullActivityBackup, restoreFullActivityBackup,
+} from "@prism-shadow/ema-actor/activities/store-backup.js";
+import { formatMemoryIndexMarkdown } from "@prism-shadow/ema-memory/memory-index.js";
+import {
+  loadOrCreateCognitiveState, readCognitiveState, saveCognitiveState,
+} from "@prism-shadow/ema-persona/state.js";
 import {
   dispatchWorldInputToAgentSession,
   handleWorkbenchRequest,

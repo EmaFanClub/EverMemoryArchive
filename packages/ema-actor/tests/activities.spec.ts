@@ -2,7 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { getLocalTimeParts } from "#budget/local-clock.js";
+import { getLocalTimeParts } from "@prism-shadow/ema-budget/local-clock.js";
 import { evaluateQuietPolicy, isMinuteInQuietHours } from "../src/activities/quiet-policy.js";
 import { EmaActivityStore, evaluateProactiveOutbound } from "../src/activities/store.js";
 import {

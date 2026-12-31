@@ -1,13 +1,11 @@
 import { createServer } from "node:http";
 import { describe, it, expect, vi, beforeAll, afterAll } from "vitest";
-import {
-  createWorldHubInstance,
-  SimpleEmaRouter,
-  SimpleEmaInputBatcher,
-  formatBatchToXml,
-  PenguinChannelWorld,
-  type EmaInput,
-} from "../src/index.js";
+import { createWorldHubInstance } from "@prism-shadow/ema-penguin/world-hub.js";
+import { PenguinChannelWorld } from "@prism-shadow/ema-penguin/channel-world.js";
+import { SimpleEmaRouter } from "@prism-shadow/ema-world/router.js";
+import type { EmaInput } from "@prism-shadow/ema-world/interfaces.js";
+import { SimpleEmaInputBatcher } from "@prism-shadow/ema-cognition/input-batcher.js";
+import { formatBatchToXml } from "@prism-shadow/ema-cognition/input-xml.js";
 
 describe("Adversarial Issues Verification Suite", () => {
   describe("Router Issues", () => {
@@ -507,8 +505,8 @@ owner_approved_bins = []
 
     it("panics immediately when global or agent config.toml is missing or malformed", async () => {
       const path = await import("node:path");
-      const { loadEmaGlobalConfig } = await import("#penguin/project.js");
-      const { loadEmaAgentConfig, assertSandboxBinaryAllowed } = await import("#penguin/sandbox.js");
+      const { loadEmaGlobalConfig } = await import("@prism-shadow/ema-penguin/project.js");
+      const { loadEmaAgentConfig, assertSandboxBinaryAllowed } = await import("@prism-shadow/ema-penguin/sandbox.js");
 
       expect(() => loadEmaGlobalConfig("/tmp/non-existent-ema-config-99999.toml")).toThrow(
         /\[EMA Config Panic\] Global config\.toml not found/,

@@ -1,20 +1,15 @@
 import path from "node:path";
+import { coldArchive } from "@prism-shadow/ema-memory";
 import {
-  coldArchive,
-  EmaPersonalMemoStore,
-  legacyMemoryContext,
-  listArchiveScenes,
-  readArchiveIndex,
-  readColdArchiveSceneVerbatim,
-  readPersonalMemoSnapshot,
+  EmaPersonalMemoStore, readPersonalMemoSnapshot, type AddPersonalMemoInput,
+  type ListPersonalMemosQuery, type PersonalMemoItem, type UpdatePersonalMemoInput,
+} from "@prism-shadow/ema-action/notebook.js";
+import {
+  legacyMemoryContext, listArchiveScenes, readArchiveIndex, readColdArchiveSceneVerbatim,
   resolveEpochChildScenes,
-  type AddPersonalMemoInput,
-  type EmaGlobalConfig,
-  type ListPersonalMemosQuery,
-  type PersonalMemoItem,
-  type SimpleEmaRouter,
-  type UpdatePersonalMemoInput,
-} from "@prism-shadow/EverMemoryArchive";
+} from "@prism-shadow/ema-memory/archive/store.js";
+import type { EmaGlobalConfig } from "@prism-shadow/ema-penguin/project.js";
+import type { SimpleEmaRouter } from "@prism-shadow/ema-world/router.js";
 import { assertSafeId } from "../shared.js";
 import { listPersonaIds } from "../services/persona-store.js";
 

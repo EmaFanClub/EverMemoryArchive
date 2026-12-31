@@ -2,7 +2,7 @@
 import { decodeHTML } from "entities";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { digest, read } from "@prism-shadow/EverMemoryArchive/actor";
+import { digest, read } from "@prism-shadow/ema-actor/runtime/io.mjs";
 
 export const BASE = "https://www.yamibo.com";
 export const LIST = BASE + "/novel/list?q=1";

@@ -11,7 +11,7 @@ import {
   listSelfSchedulesOnDb,
   type ScheduleFilter,
 } from "./self-schedule.js";
-import { getLocalTimeParts } from "#budget/local-clock.js";
+import { getLocalTimeParts } from "@prism-shadow/ema-budget/local-clock.js";
 import { evaluateQuietPolicy } from "./quiet-policy.js";
 import type {
   ProactiveDeliveryRecord,

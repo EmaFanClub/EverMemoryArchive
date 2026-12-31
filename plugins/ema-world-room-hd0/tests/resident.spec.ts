@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { describeWorldFacts } from "@prism-shadow/EverMemoryArchive/world-sdk";
+import { describeWorldFacts } from "@prism-shadow/ema-world/scene";
 import { hd0Book, hd0Fixture, hd0House, hd0ObservationFacts, hd0Shared, hd0SkillObject, matchesHD0Target } from "../src/hd0-actions.js";
 import { remoteActivityHint } from "../src/hd0-view.js";
 import * as house from "../src/resident.js";

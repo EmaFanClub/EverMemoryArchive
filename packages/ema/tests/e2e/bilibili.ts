@@ -1,5 +1,7 @@
 import { join } from "node:path";
-import { DEFAULT_BUDGET_POLICY, EmaBudgetLedger, type EmaCtx } from "@prism-shadow/EverMemoryArchive/world-sdk";
+import { EmaBudgetLedger } from "@prism-shadow/ema-budget";
+import { DEFAULT_BUDGET_POLICY } from "@prism-shadow/ema-budget/pricing-policy.js";
+import type { EmaCtx } from "@prism-shadow/ema-world/interfaces.js";
 import { BilibiliWorld } from "../../../../plugins/ema-world-bilibili/src/world.js";
 
 const unavailable = async (): Promise<never> => { throw new Error("Offline media fixture"); };

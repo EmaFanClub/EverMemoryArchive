@@ -2,7 +2,7 @@ import { expect, it } from "vitest";
 import { mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { placeStatus, receivePlaceGuidance } from "@prism-shadow/EverMemoryArchive";
+import { placeStatus, receivePlaceGuidance } from "@prism-shadow/ema-world/reading/places.js";
 import { pollPlaceGuides, telegramPlaceInputs } from "../src/cli.js";
 
 const pin = {

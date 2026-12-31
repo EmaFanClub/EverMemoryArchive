@@ -1,5 +1,5 @@
 // Node 24: node scripts/memory-foreground.mjs [--actor | --standard | --local | --nop] [--smoke]
-// Set EMA_BENCH_REV=381d5f27 to overlay changed modules from Git in memory.
+// Set EMA_BENCH_REV=381d5f27 to read the selected sources from Git in memory.
 // Synthetic traces only. Real actor task/commit and isolated SQLite, no model or delivery.
 // Run in a dedicated process: the resolver replaces only the reader's provider and pricing.
 // --actor (bench default) opts into the automatic reader. --standard leaves the product profile unset.
@@ -25,20 +25,30 @@ import {createHash} from "node:crypto";
 import {ea1} from "./memory-ea1-fixture.mjs";
 const root=new URL("../",import.meta.url).href;
 const hash=x=>createHash("sha256").update(JSON.stringify(x)).digest("hex");
-const git=(...argv)=>execFileSync("git",argv,{cwd:fileURLToPath(root),encoding:"utf8",windowsHide:true});
+const git=(...argv)=>execFileSync("git",argv,{cwd:fileURLToPath(root),encoding:"utf8",windowsHide:true,env:{...process.env,GIT_NO_LAZY_FETCH:"1"}});
 const rev=process.env.EMA_BENCH_REV;
 if(rev)assert.match(rev,/^[0-9a-f]{8,40}$/i);
-const {devDependencies}=JSON.parse(fs.readFileSync(new URL("packages/ema/package.json",root),"utf8"));
-const packages=["packages/ema",...Object.keys(devDependencies)
-  .filter(name=>name.startsWith("@prism-shadow/ema-")).map(name=>"packages/"+name.split("/")[1]),
-  "plugins/ema-world-room-hd0","plugins/use-ema"];
+const packages=["plugins/ema-world-room-hd0/","plugins/use-ema/"];
+if(rev)packages.push("packages/");
 // Only a historical Git blob may use the pre-split layout. The loader always
 // runs in the current workspace, next to the current plugin dependencies.
 const priorLayout=rev && !git("ls-tree","-d","--name-only",rev,"plugins/use-ema").trim();
+// The old source tree exists only in Git. Resolve its external imports from
+// the workspace packages that still declare them, not a stale node_modules.
+const legacyDeps=new Map();
+if(priorLayout){
+  for(const name of fs.readdirSync(new URL("packages/",root))){
+    const dir="packages/"+name, manifest=new URL(dir+"/package.json",root);
+    if(!fs.existsSync(manifest))continue;
+    const pkg=JSON.parse(fs.readFileSync(manifest,"utf8"));
+    if(!pkg.private)continue;
+    for(const dep of Object.keys(pkg.dependencies??{}))legacyDeps.set(dep,manifest.href);
+  }
+}
 const gitPath=path=>priorLayout?path.replace(/^plugins\//,"packages/"):path;
-const changed=new Set(rev?git("diff","--name-only","--no-renames",rev,"--",...packages.map(gitPath)).split("\n"):[]);
+const manifests=new Map();
 const data=s=>"data:text/javascript,"+encodeURIComponent(s);
-const isPackage=url=>packages.some(pkg=>url?.startsWith(root+pkg+"/"));
+const isPackage=url=>packages.some(pkg=>url?.startsWith(root+pkg));
 registerHooks({
  resolve(spec,ctx,next){
   const importer=ctx.parentURL??"";
@@ -46,22 +56,37 @@ registerHooks({
    if(spec==="@prismshadow/penguin-core")return next(data("export const mapThinkingLevel=String,streamProjectModel=(...a)=>globalThis.__emaBenchRead(...a)"));
    if(spec==="./budget-ledger.js")return next(data("export const pricedModel=()=>({model:{provider:'local',model_id:'mock'}}),recordSessionBudgetSpend=()=>{}"));
   }
-  if(spec==="@prism-shadow/EverMemoryArchive")return next(root+"packages/ema/src/index.ts");
-   if(isPackage(importer)&&spec.startsWith(".")){
+  if(priorLayout && spec==="@prism-shadow/EverMemoryArchive")
+    return {url:root+"packages/ema/src/index.ts",shortCircuit:true};
+  if(priorLayout && importer.startsWith(root+"packages/ema/")){
+    const parentURL=legacyDeps.get(spec.split("/").slice(0,spec.startsWith("@")?2:1).join("/"));
+    if(parentURL)return next(spec,{...ctx,parentURL});
+  }
+  // Only the selected revision's explicit exports can name a private leaf.
+  // Never run today's dist or guess a replacement for a missing export.
+  if(rev && spec.startsWith("@prism-shadow/")){
+    const [,name,...subpath]=spec.split("/"),dir="packages/"+name+"/";
+    if(!manifests.has(dir))manifests.set(dir,JSON.parse(git("show",rev+":"+dir+"package.json")));
+    const pkg=manifests.get(dir),entry=pkg.exports?.[subpath.length?"./"+subpath.join("/"): "."];
+    const target=typeof entry==="string"?entry:entry?.default;
+    assert(pkg.private && pkg.name==="@prism-shadow/"+name && target?.startsWith("./dist/"),"Unsupported export "+spec+" at "+rev);
+    return {url:root+dir+target.replace("./dist/","src/").replace(/\.js$/,".ts"),shortCircuit:true};
+  }
+  if(isPackage(importer)&&spec.startsWith(".")){
     const source=new URL(spec.replace(/\.js$/,".ts"),importer);
     if(priorLayout && source.href.startsWith(root+"plugins/ema/"))
       source.href=root+"packages/ema/"+source.href.slice((root+"plugins/ema/").length);
     // A moved module can exist only at the selected revision, not on disk.
-    if(changed.has(gitPath(decodeURIComponent(source.href.slice(root.length)))))return {url:source.href,shortCircuit:true};
+    if(rev)return {url:source.href,shortCircuit:true};
     if(spec.endsWith(".js")&&fs.existsSync(source))return next(source.href);
   }
   return next(spec,ctx)
  },
  load(url,ctx,next){
    if(!isPackage(url))return next(url,ctx);
-   const path=gitPath(decodeURIComponent(url.slice(root.length))),prior=changed.has(path);
-   if(!prior&&!url.endsWith(".ts"))return next(url,ctx);
-   const source=prior?git("show",rev+":"+path):fs.readFileSync(new URL(url),"utf8");
+   if(!rev&&!url.endsWith(".ts"))return next(url,ctx);
+   const path=gitPath(decodeURIComponent(url.slice(root.length)));
+   const source=rev?git("show",rev+":"+path):fs.readFileSync(new URL(url),"utf8");
    return {format:"module",source:url.endsWith(".ts")?ts.transpileModule(source,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ESNext,experimentalDecorators:true}}).outputText:source,shortCircuit:true}
  }
 });
@@ -72,7 +97,7 @@ const {memoryReader,MemoryReaders}=await service("memory-reader");
 const factory=rev ? git("ls-tree","--name-only",rev,gitPath(dir+"session-memory.ts")).trim() : fs.existsSync(new URL(dir+"session-memory.ts",root));
 const engine=factory && await service("session-memory");
 const {chatStore}=await service("chat-session");
-const {cognitionFor}=await import("@prism-shadow/EverMemoryArchive");
+const cognitionFor=priorLayout && !engine && (await import("@prism-shadow/EverMemoryArchive")).cognitionFor;
 
 // Fixed lexical control: first distinctive overlap and a disjoint second source; no access to marks.
 export function lexical(index,cue){

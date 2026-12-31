@@ -9,7 +9,6 @@ import {withSnapshot} from "./history-window.js";
 import type {ActorBinding} from "./actor-turn.js";
 
 import {contactInputs, sharedAccess, type ContactInput, type ContactAccess, type SharedRoute} from "../contact.js";
-export {sharedRoute, type SharedRoute} from "../contact.js";
 type Access={route:string;since:number;offset:number;activities:string[]};
 const timeLabel={soon:"一会儿",today:"今天",tonight:"今晚",tomorrow:"明天",tomorrowNight:"明晚",later:"改天"};
 const answerLabel={accepted:"明确答应",declined:"明确拒绝",deferred:"改天再说",unclear:"回应未明",different:"并非本人"};

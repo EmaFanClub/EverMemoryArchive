@@ -2,7 +2,11 @@ export * from "./actor-store.js";
 export * from "./archive-writer.js";
 export * from "./contact.js";
 export * from "./cognition/actor-turn.js";
-export { actorDialogue, committedActorTurns, memoryScope, DEFAULT_ACTOR_CONTEXT_BYTES } from "./cognition/actor-evidence.js";
+export {
+  actorDialogue, actorEvidence, actorHistory, committedActorTurns, memoryScope, privateOrigin,
+  DEFAULT_ACTOR_CONTEXT_BYTES, type ActorEvidence,
+} from "./cognition/actor-evidence.js";
+export { sharedWorldTurn, sharedPrivateTurn, sharedRecall, sharedHint, type SharedRecall } from "./cognition/shared-moments.js";
 export * from "./cognition/actor-session.js";
 export * from "./cognition/attention.js";
 export * from "./cognition/trajectory-review.js";

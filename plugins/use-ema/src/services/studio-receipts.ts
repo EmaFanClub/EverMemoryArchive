@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import type { EmaGlobalConfig } from "@prism-shadow/EverMemoryArchive";
+import type { EmaGlobalConfig } from "@prism-shadow/ema-penguin/project.js";
 
 export type StudioScope = { projectId: string; userId: string };
 export type StudioPin = { sessionId: string; turn: string; target: string; id: string; editAction: string; name?: string };

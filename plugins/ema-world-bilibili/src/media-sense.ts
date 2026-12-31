@@ -15,10 +15,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { parse as parseToml } from "smol-toml";
-import {
-  computeActualTokenCostUsd,
-  type EmaMediaModality,
-} from "@prism-shadow/EverMemoryArchive/world-sdk";
+import { computeActualTokenCostUsd, type EmaMediaModality } from "@prism-shadow/ema-budget";
 import { loadChromiumLauncher, resolveSystemChromeExecutablePath } from "./cdp-browser.js";
 import { checkInPageBilibiliNav } from "./login.js";
 

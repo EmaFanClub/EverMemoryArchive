@@ -1,10 +1,11 @@
 import {
-  ACTOR_EVENTS, actorCurrent, actorEvidence, actorFrame, actorHistory, actorProjection, cognitionFor,
-  recallMemory, sceneWindow,
-  type ActorBinding, type ActorEvidence, type ActorFrame,
-  type ActorSession, type EmaGlobalConfig, type EmaInput,
-} from "@prism-shadow/EverMemoryArchive";
-import { autonomous, type AutonomousMemory } from "@prism-shadow/EverMemoryArchive/actor";
+  ACTOR_EVENTS, actorCurrent, actorEvidence, actorHistory, autonomous, type ActorBinding,
+  type ActorEvidence, type ActorSession, type AutonomousMemory,
+} from "@prism-shadow/ema-actor";
+import { actorFrame, actorProjection, recallMemory, sceneWindow, type ActorFrame } from "@prism-shadow/ema-memory";
+import { cognitionFor } from "@prism-shadow/ema-cognition/profile.js";
+import type { EmaGlobalConfig } from "@prism-shadow/ema-penguin/project.js";
+import type { EmaInput } from "@prism-shadow/ema-world/interfaces.js";
 import { warnNonFatal } from "../shared.js";
 import type { PersonaChatSession } from "./chat-session.js";
 import { createCompanionMicroDreamCoordinator } from "./companion-lifecycle.js";

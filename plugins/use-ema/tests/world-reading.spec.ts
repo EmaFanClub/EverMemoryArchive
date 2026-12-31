@@ -2,10 +2,12 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { projectConfigPath } from "@prismshadow/penguin-core";
-import {
-  DiscoveryShelf, emptyMetrics, ensureEmaGlobalConfig, loadEmaGlobalConfig, PenguinServerLLMClient,
-  receivePlaceGuidance, SimpleEmaRouter, updateEmaActivitiesPersonaSection, type browseSurfFeed,
-} from "@prism-shadow/EverMemoryArchive";
+import { DiscoveryShelf, receivePlaceGuidance, type browseSurfFeed } from "@prism-shadow/ema-world/reading/index.js";
+import { emptyMetrics } from "@prism-shadow/ema-penguin/pricing.js";
+import { ensureEmaGlobalConfig, loadEmaGlobalConfig } from "@prism-shadow/ema-penguin/project.js";
+import { PenguinServerLLMClient } from "@prism-shadow/ema-penguin/llm-client.js";
+import { SimpleEmaRouter } from "@prism-shadow/ema-world/router.js";
+import { updateEmaActivitiesPersonaSection } from "@prism-shadow/ema-penguin/project-write.js";
 import { stringify } from "smol-toml";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { getAgentStateDir } from "../src/shared.js";

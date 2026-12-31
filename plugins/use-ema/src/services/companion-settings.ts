@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
-import type { EmaGlobalConfig, EmaTtsSynthesizer } from "@prism-shadow/EverMemoryArchive";
+import type { EmaGlobalConfig } from "@prism-shadow/ema-penguin/project.js";
+import type { EmaTtsSynthesizer } from "@prism-shadow/ema-cognition/senses/index.js";
 import { SAFE_SEGMENT_RE, type WorkbenchResponse } from "../shared.js";
 import type { ActorHost, ActorStatus, Actors } from "./actor-host.js";
 import { listPersonaIds, publishedInstance } from "./persona-store.js";

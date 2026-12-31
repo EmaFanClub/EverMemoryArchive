@@ -1,5 +1,6 @@
 import { setImmediate } from "node:timers/promises";
-import { SqliteWorldStore, type EmaCtx, type EmaInput } from "@prism-shadow/EverMemoryArchive/world-sdk";
+import type { EmaCtx, EmaInput } from "@prism-shadow/ema-world/interfaces.js";
+import { SqliteWorldStore } from "@prism-shadow/ema-world/worlds/sqlite-store.js";
 import { createQQBotRestClient, createQQBotTokenManager, createQQBotWorld } from "../../../../plugins/ema-world-qqbot/src/index.js";
 
 // Only transport is local. The installed adapter owns routing, reply windows and receipts.

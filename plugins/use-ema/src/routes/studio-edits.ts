@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { join } from "node:path";
-import type { EmaGlobalConfig } from "@prism-shadow/EverMemoryArchive";
+import type { EmaGlobalConfig } from "@prism-shadow/ema-penguin/project.js";
 import type { WorkbenchRequest, WorkbenchResponse } from "../shared.js";
 import { listPersonas, readActorProfile } from "../services/persona-store.js";
 import { classifyStudioChange } from "../services/studio-changes.js";

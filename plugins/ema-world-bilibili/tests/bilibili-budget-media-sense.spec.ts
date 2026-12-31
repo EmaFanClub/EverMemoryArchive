@@ -1,12 +1,9 @@
 import { tmpdir } from "node:os";
 import { describe, expect, it, vi } from "vitest";
 import {
-  DEFAULT_BUDGET_POLICY,
-  EmaBudgetLedger,
-  SimpleEmaRouter,
-  estimateMediaSenseCostUsd,
-  type EmaBudgetPolicyConfig,
-} from "@prism-shadow/EverMemoryArchive";
+  DEFAULT_BUDGET_POLICY, EmaBudgetLedger, estimateMediaSenseCostUsd, type EmaBudgetPolicyConfig,
+} from "@prism-shadow/ema-budget";
+import { SimpleEmaRouter } from "@prism-shadow/ema-world";
 import {
   BilibiliWorld,
   listenBilibiliVideoAudioViaBrowser,

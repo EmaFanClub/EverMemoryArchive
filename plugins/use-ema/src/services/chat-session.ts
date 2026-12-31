@@ -4,9 +4,11 @@ import { setTimeout as delay } from "node:timers/promises";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import {
-  actorDigest, ActorStore, ActorStoreError as ChatArchiveError, privateOrigin, worldSpeaker,
-  type ActorAudience, type ActorMessage, type ActorStoreChat, type WorldPost,
-} from "@prism-shadow/EverMemoryArchive";
+  actorDigest, ActorStore, ActorStoreError as ChatArchiveError, privateOrigin, type ActorAudience,
+  type ActorMessage, type ActorStoreChat,
+} from "@prism-shadow/ema-actor";
+import { worldSpeaker } from "@prism-shadow/ema-cognition/speaker.js";
+import type { WorldPost } from "@prism-shadow/ema-action";
 import { assertSafeId, getPersonasDir, toAgentId } from "../shared.js";
 import { readActorProfile } from "./persona-store.js";
 
@@ -83,7 +85,7 @@ export interface PersonaChatMessage extends ActorMessage {
   id: string;
   action?: string;
   delivery?: import("../companion-contract.js").Delivery;
-  worldReceipt?: import("@prism-shadow/EverMemoryArchive").ActionReceipt & { label?: string };
+  worldReceipt?: import("@prism-shadow/ema-world/scene").ActionReceipt & { label?: string };
 }
 
 export { ChatArchiveError };

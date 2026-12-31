@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
-import { PenguinServerLLMClient } from "#penguin/llm-client.js";
-import type { LlmCallOptions, LlmCallResponse } from "#penguin/sse-stream.js";
-import type { SceneWindow } from "#persona/state.js";
+import { PenguinServerLLMClient } from "@prism-shadow/ema-penguin/llm-client.js";
+import type { LlmCallOptions, LlmCallResponse } from "@prism-shadow/ema-penguin/sse-stream.js";
+import type { SceneWindow } from "@prism-shadow/ema-persona/state.js";
 import { evaluateScenePredictionsWithTarget } from "../src/forward.js";
 import {
   countNetDialogueChars, detectKaomoji, detectStageBracket, evaluateSceneObjectiveMetrics,

@@ -1,12 +1,12 @@
 // A text conversation gets an observation from this owner, not an implicit
 // visit. The same leases, room, book and receipt history are used by both.
-import { WorldOwner } from "@prism-shadow/EverMemoryArchive/world-sdk";
+import { WorldOwner } from "@prism-shadow/ema-world/world-state.js";
 import { habitat as h } from "./reading.mjs";
 import * as d from "./dwelling.mjs";
 import { resolve, can, enact, surroundings, entryAction } from "./activity.mjs";
 import { hd0Personal, hd0SkillObject } from "../src/hd0-actions.ts";
 import * as device from "./device.mjs";
-import { reject } from "@prism-shadow/EverMemoryArchive/actor";
+import { reject } from "@prism-shadow/ema-actor/runtime/io.mjs";
 
 export const create = now => new WorldOwner("hd0",{habitat:h.initial(),dwelling:d.initial(now)});
 const title=s=>Array.from(s.replace(/[<>\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/gu,"")).slice(0,36).join("").trim()||"书";

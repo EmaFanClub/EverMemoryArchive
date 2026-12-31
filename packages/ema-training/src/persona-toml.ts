@@ -8,10 +8,10 @@
  * 3. Post-training memory pruning per `[memory_policy]` (retaining `pre_meeting_peer` Chapters 1-5)
  */
 
-import type { CompanionPersonality } from "#persona";
-import type { SceneMemoryIndexItem } from "#memory/records.js";
+import type { CompanionPersonality } from "@prism-shadow/ema-persona/personality.js";
+import type { SceneMemoryIndexItem } from "@prism-shadow/ema-memory/records.js";
 import { washGalgameScript, type RawGalgameScript, type RawScriptScene, type WashedDataset } from "./dataset.js";
-import type { RawScriptLine, ScriptLineType } from "#persona/state.js";
+import type { RawScriptLine, ScriptLineType } from "@prism-shadow/ema-persona/state.js";
 
 export interface PersonaTomlBundle {
   personaId: string;

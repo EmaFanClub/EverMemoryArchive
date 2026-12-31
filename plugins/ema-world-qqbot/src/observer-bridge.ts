@@ -7,16 +7,14 @@
 
 import crypto from "node:crypto";
 import { QQParty } from "./party.js";
-import { worldSpeaker, type ContextHandle, type ContextSink, type PartyAttention } from "@prism-shadow/EverMemoryArchive/world-sdk";
+import { worldSpeaker } from "@prism-shadow/ema-cognition/speaker.js";
+import type {
+  ContextHandle, ContextSink, PartyAttention, EmaAttachment, EmaInput, SqliteWorldStore,
+  StoredObserverFace,
+} from "@prism-shadow/ema-world";
 import { BoundFlowPairs } from "./flow-pairs.js";
 import type { IncomingMessage } from "node:http";
 import type { Duplex } from "node:stream";
-import type {
-  EmaAttachment,
-  EmaInput,
-  SqliteWorldStore,
-  StoredObserverFace,
-} from "@prism-shadow/EverMemoryArchive/world-sdk";
 import {
   ObserverGroupContextBuffer,
   type ObserverGroupContextMessage,

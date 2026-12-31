@@ -32,6 +32,21 @@ describe("Penguin task result", () => {
   it("accepts silence only after the last request completed", async () => {
     await expect(turn([begin, tool, end, ack, begin, end])).resolves.toMatchObject({ text: "" });
   });
+
+  it.each([true,false])("only omits repeated evidence if the session exists: %s", async exists => {
+    const c = new PenguinServerLLMClient({baseUrl:"http://fixture.invalid"});
+    const submit = vi.fn(async()=>({ text:"ok" }));
+    Object.assign(c,{
+      streamSessionTurn:submit,
+      requestJson:async(method:string)=>{
+        if(method==="GET"&&!exists)throw Error("HTTP 404 on GET /api/sessions/old");
+        return {session:{sessionId:method==="GET"?"old":"new"}};
+      },
+    });
+    await c.runInPersistentSession("full",{sessionId:"old",resumedPrompt:"recent"});
+    expect(submit).toHaveBeenCalledExactlyOnceWith(exists?"old":"new",exists?"recent":"full",expect.anything());
+  });
+
   it.each([
     [abort], [begin, text], [begin, text, { ...end, status: "aborted" }, abort], [begin, text, retry],
     [begin, tool, end, ack, { type: "compaction_begin" }, { type: "compaction_end", status: "fatal" }],

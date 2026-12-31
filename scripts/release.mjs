@@ -23,7 +23,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { listWorkspacePackageManifests, verifyAllPluginTarballs, verifyZeroNpmPlugins } from "./check-packages.mjs";
+import { listWorkspacePackageManifests, verifyAllWorkspaceTarballs, verifyZeroNpmPlugins } from "./check-packages.mjs";
 import { pnpmCommand } from "./pnpm-command.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -570,9 +570,9 @@ async function main() {
       console.log("  Verified all @penguinharness/* plugins satisfy zero-npm direct-install rules.");
 
       // 2c. Check all entries and verify the service codecs and Studio UI in their own packages.
-      const packedPlugins = verifyAllPluginTarballs(REPO_ROOT, childEnv());
+      const packed = verifyAllWorkspaceTarballs(REPO_ROOT, childEnv());
       console.log(
-        `  Verified ${packedPlugins.length} plugin tarballs (zero workspace: leaks, all entries, use-ema codecs and ema-studio UI present).`,
+        `  Verified ${packed.length} workspace tarballs (zero workspace: leaks, all entries, use-ema codecs and ema-studio UI present).`,
       );
 
       // 3. Commit, tag, and atomically push branch + tag

@@ -1,5 +1,5 @@
 import { gripTarget } from "./grip.ts";
-import { sampleLeaf } from "@prism-shadow/EverMemoryArchive/action-motion";
+import { sampleLeaf } from "@prism-shadow/ema-action-motion/contact.js";
 import { handoff } from "../scene/book-contact.mjs";
 import { bookAside } from "./tea.mjs";
 import { sharedBook } from "./shared-book.mjs";

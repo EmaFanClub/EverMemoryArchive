@@ -9,16 +9,12 @@
 
 import path from "node:path";
 import {
-  browseSurfFeed,
-  type DiscoveryShelf,
-  readDiscoveryShelf,
-  publicReactions,
-  EmaStickerStore,
-  fetchSurfImageToCache,
-  type EmaGlobalConfig,
-  type SimpleEmaRouter,
-  type SurfFeedSource,
-} from "@prism-shadow/EverMemoryArchive";
+  browseSurfFeed, readDiscoveryShelf, fetchSurfImageToCache, type DiscoveryShelf, type SurfFeedSource,
+} from "@prism-shadow/ema-world/reading/index.js";
+import { publicReactions } from "@prism-shadow/ema-action/public-reactions.js";
+import { EmaStickerStore } from "@prism-shadow/ema-action/sticker-store.js";
+import type { EmaGlobalConfig } from "@prism-shadow/ema-penguin/project.js";
+import type { SimpleEmaRouter } from "@prism-shadow/ema-world/router.js";
 import { assertSafeId } from "../shared.js";
 import { listPersonaIds } from "../services/persona-store.js";
 import { ReadingDesk } from "../services/reading.js";

@@ -1,17 +1,15 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
+import { actorDigest } from "@prism-shadow/ema-actor";
+import { coldArchive } from "@prism-shadow/ema-memory";
+import { readCognitiveState } from "@prism-shadow/ema-persona/state.js";
 import {
-  actorDigest,
-  coldArchive,
-  readCognitiveState,
-  syncCompanionAgentState,
-  cognitionFor,
-  ACTOR_MEMORY_MARKER,
-  ACTOR_TOOLS,
-  NATIVE_DIALOGUE_MARKER,
-  type EmaGlobalConfig,
-} from "@prism-shadow/EverMemoryArchive";
+  syncCompanionAgentState, ACTOR_MEMORY_MARKER, NATIVE_DIALOGUE_MARKER,
+} from "@prism-shadow/ema-persona/sync.js";
+import { cognitionFor } from "@prism-shadow/ema-cognition/profile.js";
+import { ACTOR_TOOLS } from "@prism-shadow/ema-persona";
+import type { EmaGlobalConfig } from "@prism-shadow/ema-penguin/project.js";
 import { EMA_WORLD_SKILL_NAME, getAgentStateDir, warnNonFatal } from "../shared.js";
 
 export interface CompilablePersonaDetails {

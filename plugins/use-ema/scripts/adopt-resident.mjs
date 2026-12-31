@@ -10,7 +10,7 @@ import { parse } from "smol-toml";
 import {
   ActorStore, acquireArchiveWriter, readArchiveCheckpoint, actorBinding,
   installation, restorableClock, digest, owned, read,
-} from "@prism-shadow/EverMemoryArchive/actor";
+} from "@prism-shadow/ema-actor";
 import { worldCheckpoint } from "../../ema-world-room-hd0/runtime/checkpoint.mjs";
 import { installedLibrary } from "../../ema-world-room-hd0/runtime/reading-habitat.mjs";
 import { Scene } from "../../ema-world-room-hd0/runtime/scene.mjs";

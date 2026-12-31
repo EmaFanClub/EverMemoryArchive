@@ -1,5 +1,5 @@
 import { validatePublicHttpsFeedUrl } from "../public-url.js";
-import { requireStringArray } from "#core/config.js";
+import { requireStringArray } from "@prism-shadow/ema-core/config.js";
 import type { RouteKey } from "../settings.js";
 
 export interface EmaPersonaInterestConfig {

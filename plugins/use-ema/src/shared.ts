@@ -4,7 +4,7 @@ import * as path from "node:path";
 import {
   ensureEmaGlobalConfig,
   type EmaGlobalConfig,
-} from "@prism-shadow/EverMemoryArchive";
+} from "@prism-shadow/ema-penguin/project.js";
 import type { WorldClient } from "./world-client.js";
 import type { BuiltinPersonaEntry } from "./persona-contract.js";
 import type { EmaWorldContribution } from "./world-contract.js";

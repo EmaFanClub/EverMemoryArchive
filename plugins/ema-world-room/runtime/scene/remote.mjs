@@ -1,4 +1,4 @@
-import { acquireItem, itemLedger, releaseItem, stepItem } from "@prism-shadow/EverMemoryArchive/scene";
+import { acquireItem, itemLedger, releaseItem, stepItem } from "@prism-shadow/ema-world/scene";
 
 // A viewing session may exist without ever touching the remote. Bind the
 // hand lease to that session, never to a video stream or a particular rig.

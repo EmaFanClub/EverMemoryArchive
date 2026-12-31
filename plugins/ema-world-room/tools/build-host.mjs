@@ -1,9 +1,8 @@
 // Owner-side build: a trusted host is code, not a room or avatar pack.
 // No checkout, package manager, developer junction or system JS runtime at open.
 import { build } from "esbuild";
-import ts from "typescript";
 import { execFileSync } from "node:child_process";
-import { constants, copyFileSync, lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { constants, copyFileSync, lstatSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -11,53 +10,6 @@ import { fileURLToPath } from "node:url";
 const root = fileURLToPath(new URL("../../../", import.meta.url));
 const room = "plugins/ema-world-room/runtime/";
 const require = createRequire(import.meta.url);
-const ema = "@prism-shadow/EverMemoryArchive";
-const ports = ["scene", "action-motion", "actor"].map(key=>ema+"/"+key);
-
-// Only the named values reached by the installed viewer belong in its local
-// ESM package. The Actor reader serializes functions for SSH; do not minify.
-async function hostApi(inputs) {
-  const used = new Map(ports.map(id=>[id,new Set()]));
-  for (const [file,{imports}] of Object.entries(inputs)) {
-    const linked = imports.filter(i=>used.has(i.path));
-    if (!linked.length) continue;
-    if (linked.some(i=>i.kind!=="import-statement")) throw Error("Expected static EMA imports: " + file);
-    const source = ts.createSourceFile(file, readFileSync(join(root,file),"utf8"), ts.ScriptTarget.Latest);
-    for (const node of source.statements) {
-      if (!ts.isImportDeclaration(node)) continue;
-      const names = used.get(node.moduleSpecifier.text);
-      if (!names || node.importClause?.isTypeOnly) continue;
-      const named = node.importClause?.namedBindings;
-      if (!named || !ts.isNamedImports(named) || node.importClause.name)
-        throw Error("Expected named EMA imports: " + file);
-      for (const item of named.elements) if (!item.isTypeOnly) names.add((item.propertyName ?? item.name).text);
-    }
-  }
-  const files = new Map(), exports = {};
-  const dist = dirname(require.resolve(ema));
-  for (const [id,names] of used) {
-    if (!names.size) continue;
-    const key = id.slice(ema.length+1);
-    const contents = "export {" + [...names].join(",") + "} from " + JSON.stringify(id);
-    const {metafile,outputFiles} = await build({
-      absWorkingDir: root, stdin:{contents,resolveDir:import.meta.dirname},
-      platform:key==="actor"?"node":"browser", target:"es2022", bundle:true,
-      format:"esm", charset:"utf8", write:false, metafile:true,
-    });
-    const output = Object.values(metafile.outputs)[0];
-    for (const input of Object.keys(output.inputs)) {
-      if (input==="<stdin>") continue;
-      const path = relative(dist,resolve(root,input)).replaceAll("\\","/");
-      if (!/^[\w/-]+\.js$/.test(path)) throw Error("Unapproved EMA code: " + input);
-    }
-    if (output.imports.some(i=>key!=="actor" || !i.path.startsWith("node:")))
-      throw Error("Unexpected EMA dependency: " + id);
-    exports["./"+key] = "./"+key+".js";
-    files.set(key+".js",outputFiles[0].contents);
-  }
-  files.set("package.json",JSON.stringify({private:true,type:"module",exports}));
-  return files;
-}
 
 export async function buildHost(target) {
   const out = resolve(target);
@@ -75,14 +27,26 @@ export async function buildHost(target) {
     "rig/entry.mjs","scene/entry.mjs","client/resident.mjs","client/resident.css"].map(p=>room+p);
   const {metafile} = await build({
     absWorkingDir:root, entryPoints:entries, bundle:true, write:false, metafile:true,
-    platform:"node", format:"esm", outdir:"dist", external:["esbuild","three","*.local.bin",...ports],
+    platform:"node", format:"esm", outdir:"dist", external:["esbuild","three","*.local.bin"],
     logLevel:"silent",
   });
   // HD0 imports the web reader. Keep only its reached JS chunks, never the
   // filesystem adapter or the package manager's directory layout.
   const hd0 = createRequire(join(root, "plugins/ema-world-room-hd0/package.json"));
   const tar = dirname(hd0.resolve("modern-tar/package.json"));
-  for (const name of Object.keys(metafile.inputs)) {
+  for (const [name, {imports}] of Object.entries(metafile.inputs)) {
+    // Keep real package boundaries for runtime ESM and the owner's shelf build.
+    // Copy only reached JavaScript and its original exports, never an entire dist.
+    const leaf = /^packages\/(ema-actor|ema-world|ema-action-motion)\/(dist\/[\w/-]+\.js)$/.exec(name);
+    if (leaf) {
+      const [, id, file] = leaf;
+      if (imports.some(i => i.external && (name !== "packages/ema-actor/dist/actor-store.js" || !i.path.startsWith("node:"))))
+        throw Error("Unexpected EMA dependency: " + name);
+      const pkg = "node_modules/@prism-shadow/" + id + "/";
+      if (!files.has(pkg + "package.json")) include(pkg + "package.json", join(root, "packages", id, "package.json"));
+      include(pkg + file, join(root, name));
+      continue;
+    }
     const chunk = relative(tar, resolve(root, name)).replaceAll("\\", "/");
     if (/^dist\/(?:web\/index|packer-[\w-]+)\.js$/.test(chunk)) {
       include("node_modules/modern-tar/" + chunk, join(tar, chunk));
@@ -110,12 +74,8 @@ export async function buildHost(target) {
     "examples/jsm/curves/NURBSCurve.js","examples/jsm/curves/NURBSUtils.js",
     "build/three.module.js","build/three.core.js","build/three.module.min.js","build/three.core.min.js"]);
 
-  const api = await hostApi(metafile.inputs);
   mkdirSync(out, {mode:0o700}); // fresh release only; never overlay an active host
   writeFileSync(join(out,"package.json"), '{"private":true,"type":"module"}\n', {flag:"wx"});
-  const portal = join(out,"node_modules",ema);
-  mkdirSync(portal,{recursive:true,mode:0o700});
-  for (const [name,contents] of api) writeFileSync(join(portal,name),contents,{flag:"wx"});
   for (const [name,file] of files) {
     const to=join(out,name);
     mkdirSync(dirname(to),{recursive:true,mode:0o700});

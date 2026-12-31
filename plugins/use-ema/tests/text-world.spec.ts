@@ -1,10 +1,11 @@
 import { expect, it, vi } from "vitest";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { startActor } from "@prism-shadow/EverMemoryArchive/actor";
+import { startActor, actorBinding, actorDigest, readArchiveCheckpoint } from "@prism-shadow/ema-actor";
 import { hd0, mountedHD0 } from "./hd0.js";
 import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync, unlinkSync } from "node:fs";
-import { actorBinding, actorDigest, ensureEmaGlobalConfig, readArchiveCheckpoint, type WorldState } from "@prism-shadow/EverMemoryArchive";
+import { ensureEmaGlobalConfig } from "@prism-shadow/ema-penguin/project.js";
+import type { WorldState } from "@prism-shadow/ema-world/world-state.js";
 import { createUseEmaRoutes } from "../src/routes.js";
 import { getAgentStateDir } from "../src/shared.js";
 import { createPersona } from "../src/services/persona-store.js";

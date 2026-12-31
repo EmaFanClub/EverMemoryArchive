@@ -2,7 +2,7 @@
 import { lstatSync, realpathSync } from "node:fs";
 import { createConnection } from "node:net";
 import { join } from "node:path";
-import { installation, stateHome } from "@prism-shadow/EverMemoryArchive/actor";
+import { installation, stateHome } from "@prism-shadow/ema-actor/runtime/actor/identity.mjs";
 import { pipe } from "./protocol.mjs";
 import { encounterGreeting, frames, FRAME_BYTES, projectionBytes, readFrame } from "../src/room-wire.ts";
 

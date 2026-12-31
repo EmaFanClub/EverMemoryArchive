@@ -1,7 +1,7 @@
 // Resident socket protocol. This module must never run a CLI when bundled.
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
-import { roomEvent } from "@prism-shadow/EverMemoryArchive/actor";
+import { roomEvent } from "@prism-shadow/ema-actor/room-event.js";
 import { frames, FRAME_BYTES, encounterGreeting, readFrame, replaced, roomFrame } from "../src/room-wire.ts";
 
 export { FRAME_BYTES, encounterGreeting, roomFrame };

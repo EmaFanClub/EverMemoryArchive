@@ -1,4 +1,4 @@
-import type { EmaActionDoc } from "./types.js";
+import type { EmaActionDoc } from "@prism-shadow/ema-world/channel.js";
 
 export const BILIBILI_ACTION_DOCS: ReadonlyArray<EmaActionDoc> = [
   {

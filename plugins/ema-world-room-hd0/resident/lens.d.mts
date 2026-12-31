@@ -1,4 +1,4 @@
-import type {ConversationVisualPart, ConversationVisualPorts} from "@prism-shadow/EverMemoryArchive/scene";
+import type {ConversationVisualPart, ConversationVisualPorts} from "@prism-shadow/ema-world/scene";
 export const roomEntities: Readonly<Record<string, {name:string;kind:string}>>;
 export const details: readonly string[];
 export function bindLens(actor:string, service:string, directory:string):

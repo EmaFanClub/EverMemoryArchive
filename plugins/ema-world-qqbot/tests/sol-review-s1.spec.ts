@@ -3,12 +3,8 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import {
-  SimpleEmaInputBatcher,
-  SimpleEmaRouter,
-  SqliteWorldStore,
-  type EmaCtx,
-} from "@prism-shadow/EverMemoryArchive/world-sdk";
+import { SimpleEmaInputBatcher } from "@prism-shadow/ema-cognition/input-batcher.js";
+import { SimpleEmaRouter, SqliteWorldStore, type EmaCtx } from "@prism-shadow/ema-world";
 import { createQQBotWorld } from "../src/index.js";
 
 describe("QQ Bot security regressions", () => {

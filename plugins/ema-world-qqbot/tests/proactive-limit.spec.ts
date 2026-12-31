@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
-import { SqliteWorldStore } from "@prism-shadow/EverMemoryArchive";
+import { SqliteWorldStore } from "@prism-shadow/ema-world";
 import { QQPostBlocked, replyToQQBotChannel, type QQBotOutboundDeps } from "../src/outbound.js";
 import type { QQBotRestClient } from "../src/rest.js";
 

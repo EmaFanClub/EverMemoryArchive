@@ -8,7 +8,7 @@ import { createTea } from "../rig/tea.mjs";
 import { remoteRig } from "../rig/remote.mjs";
 import { remoteState } from "../scene/remote.mjs";
 import { roomMeshes } from "../client/room-meshes.mjs";
-import { acquireItem } from "@prism-shadow/EverMemoryArchive/scene";
+import { acquireItem } from "@prism-shadow/ema-world/scene";
 
 const cfg=JSON.parse(readFileSync(new URL("../client/tuning.json",import.meta.url)));
 const tick=(s,n,input={x:0,z:0})=>{for(let i=0;i<n;i++)ai.step(s,input,cfg,1/30)};

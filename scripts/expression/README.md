@@ -1,7 +1,7 @@
 # Studio expression / V4
 
-`@prism-shadow/EverMemoryArchive/action-motion` and the existing `/expression` entry expose the
-[same browser-safe implementation](../../packages/ema-action-motion/src/index.ts). It measures **when**,
+The private workspace package [`@prism-shadow/ema-action-motion`](../../packages/ema-action-motion/src/index.ts)
+provides browser-safe timing. It measures **when**,
 not **what** someone feels. No inference on QQ, text, chat history or another person's voice.
 
 - Studio can attach a typed delivery to a fresh Actor action. Only the saved companion

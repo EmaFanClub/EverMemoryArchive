@@ -9,17 +9,17 @@
  * 5. Scene Compaction (`compactSceneMemory`): Compress {MemoryItem_t} -> MemoryIndex_{0,x} (delegates to `compactor`)
  */
 
-import { type LlmCallMetrics, type LlmCallOptions, extractJsonFromLlm } from "#penguin/sse-stream.js";
-import type { MemoryItem, SceneMemoryIndexItem } from "#memory/records.js";
-import type { SceneWindow, TurnBundle } from "#persona/state.js";
-import { PenguinServerLLMClient } from "#penguin/llm-client.js";
-import { sumMetrics } from "#penguin/pricing.js";
+import { type LlmCallMetrics, type LlmCallOptions, extractJsonFromLlm } from "@prism-shadow/ema-penguin/sse-stream.js";
+import type { MemoryItem, SceneMemoryIndexItem } from "@prism-shadow/ema-memory/records.js";
+import type { SceneWindow, TurnBundle } from "@prism-shadow/ema-persona/state.js";
+import { PenguinServerLLMClient } from "@prism-shadow/ema-penguin/llm-client.js";
+import { sumMetrics } from "@prism-shadow/ema-penguin/pricing.js";
 import {
   createDefaultCompressionPrompt, createInitialPersonalityTemplate, type CompanionPersonality,
   type CompressionPromptConfig,
-} from "#persona";
+} from "@prism-shadow/ema-persona/personality.js";
 import { mutatePersonalityWithAnchors } from "./student.js";
-import { syncCompanionAgentState } from "#persona/sync.js";
+import { syncCompanionAgentState } from "@prism-shadow/ema-persona/sync.js";
 import {
   buildCompanionReactPrompt, evaluateScenePredictionsWithTarget, type ForwardPrediction,
   runCompanionSceneForward, type ScoredMemoryItem,
@@ -91,6 +91,7 @@ export interface TrainerConfig {
 
 export class EmaPersonaTrainer {
   public readonly client: PenguinServerLLMClient;
+  private readonly appDataDir?: string;
   public readonly config: Required<TrainerConfig>;
   public personality: CompanionPersonality;
   public anchorPersonality: CompanionPersonality;
@@ -101,12 +102,14 @@ export class EmaPersonaTrainer {
     config: TrainerConfig,
     options?: {
       client?: PenguinServerLLMClient;
+      appDataDir?: string;
       initialPersonality?: CompanionPersonality;
       initialCompressionPrompt?: CompressionPromptConfig;
       initialMemoryIndex?: SceneMemoryIndexItem[];
     },
   ) {
     this.client = options?.client || new PenguinServerLLMClient();
+    this.appDataDir = options?.appDataDir;
     const targetCharacter =
       config.targetCharacter || options?.initialPersonality?.name || "Companion";
     const protagonistCharacter = config.protagonistCharacter || "主角";
@@ -284,6 +287,7 @@ export class EmaPersonaTrainer {
       scene,
       batchSize: this.config.studentBatchSize,
       syncAgentOnDisk: this.config.syncAgentOnDisk,
+      appDataDir: this.appDataDir,
       companionAgentId: this.config.companionAgentId,
       useSelfRolloutHistory: this.config.useSelfRolloutHistory,
     });
@@ -448,6 +452,7 @@ export class EmaPersonaTrainer {
         personality: this.personality,
         memoryIndex: this.memoryIndex,
         agentId: this.config.companionAgentId,
+        appDataDir: this.appDataDir,
         protagonistName: this.config.protagonistCharacter,
         thinkingLevel: this.config.studentModel.thinkingLevel,
       });

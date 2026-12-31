@@ -1,11 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import {
-  SimpleEmaRouter,
-  SimpleEmaInputBatcher,
-  formatBatchToXml,
-  type EmaCtx,
-  type EmaActor,
-} from "@prism-shadow/EverMemoryArchive";
+import { SimpleEmaRouter, type EmaCtx, type EmaActor } from "@prism-shadow/ema-world";
+import { SimpleEmaInputBatcher } from "@prism-shadow/ema-cognition/input-batcher.js";
+import { formatBatchToXml } from "@prism-shadow/ema-cognition/input-xml.js";
 import {
   BilibiliWorld,
   BilibiliRateLimitError,

@@ -100,8 +100,8 @@ or the parent disappears.
 The optional local player override stays with the host; without it the
 host mounts two independent copies of the resident appearance.
 
-From the repository root, build EMA and its dependencies with
-`pnpm --filter @prism-shadow/EverMemoryArchive... run build`.
+From the repository root, build Room's workspace dependencies with
+`pnpm --filter "@penguinharness/ema-world-room^..." run build`.
 Run the following commands from `plugins/ema-world-room`.
 Build the Room entry **on the target platform** with
 `node tools/build-host.mjs NEW_DIRECTORY`. Use a fresh directory under

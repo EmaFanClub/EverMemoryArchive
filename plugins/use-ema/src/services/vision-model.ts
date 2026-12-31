@@ -3,7 +3,7 @@ import { homedir } from "node:os"
 import { join } from "node:path"
 import { pathToFileURL } from "node:url"
 import { parse } from "smol-toml"
-import type { ConversationVisualPorts } from "@prism-shadow/EverMemoryArchive/world-sdk"
+import type { ConversationVisualPorts } from "@prism-shadow/ema-world/scene"
 
 // The paired installation owns its model and tariff, not the incoming scene.
 export async function visionModel(project:string,id:string):Promise<ConversationVisualPorts["run"]|undefined>{

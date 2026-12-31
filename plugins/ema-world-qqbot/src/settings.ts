@@ -1,8 +1,9 @@
-import { loadEmaGlobalConfig, type EmaGlobalConfig, type EmaRouter } from "@prism-shadow/EverMemoryArchive/world-sdk";
-import { qqBotConfig, qqDefaultPersona, setQQDefaultPersona } from "./config.js";
+import { loadEmaGlobalConfig } from "@prism-shadow/ema-penguin/project.js";
+import type { EmaRouter } from "@prism-shadow/ema-world";
+import { qqBotConfig, qqDefaultPersona, setQQDefaultPersona, type QQSettings } from "./config.js";
 
 // The settings reader is also used offline. Never load a gateway or expose credentials.
-function publicQQSettings(cfg: EmaGlobalConfig) {
+function publicQQSettings(cfg: QQSettings) {
   const qq = qqBotConfig(cfg);
   return {
     appId: qq.appId,
@@ -21,7 +22,7 @@ function post(router: Router, action: "probe" | "reconfigure", body: Fields) {
 }
 
 async function saveQQConnection(
-  cfg: EmaGlobalConfig, input: Fields, commit: (patch: (section: Fields) => void) => void, test: boolean, router?: Router,
+  cfg: QQSettings, input: Fields, commit: (patch: (section: Fields) => void) => void, test: boolean, router?: Router,
 ) {
   const appId = String(input.appId || "").trim();
   const appSecret = typeof input.appSecret === "string" ? input.appSecret.trim() : "";
@@ -69,7 +70,7 @@ async function saveQQConnection(
 export const settings = {
   read: publicQQSettings,
   save: saveQQConnection,
-  binding: (cfg: EmaGlobalConfig) => qqBotConfig(cfg).defaultPersona,
+  binding: (cfg: QQSettings) => qqBotConfig(cfg).defaultPersona,
   setBinding: setQQDefaultPersona,
   disconnect: (router: Router) => post(router, "reconfigure", { transport: "passive", defaultPersona: "" }),
 };

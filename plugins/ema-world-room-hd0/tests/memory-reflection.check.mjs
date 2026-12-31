@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { copies } from "@prism-shadow/EverMemoryArchive/actor";
+import { copies } from "@prism-shadow/ema-actor";
 import {withRoom} from "./presence-fixture.mjs";
 const {page}=await import("../resident/journal.mjs");
 const r=await import("../resident/reflection.mjs");

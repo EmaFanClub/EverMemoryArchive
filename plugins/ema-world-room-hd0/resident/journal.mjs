@@ -1,12 +1,13 @@
 // A transcript of typed effects, never an input to a decision. One attempt has
 // one row, even when a lease, device or renderer confirms it much later.
-import { planEvidence, actorFaults } from "@prism-shadow/EverMemoryArchive/scene";
+import { planEvidence } from "@prism-shadow/ema-world/action-plan.js";
+import { actorFaults } from "@prism-shadow/ema-actor/cognition/trajectory-review.js";
 import {chmodSync, closeSync, lstatSync, openSync} from "node:fs";
 import {join} from "node:path";
 import {DatabaseSync} from "node:sqlite";
 import {hd0Gestures,hd0JournalActions,hd0Durations,hd0RoomActions as ROOM,readExecution} from "../src/hd0-actions.ts";
 import {placeLabel,pulseFields,pulseObjects,pulseSteps} from "../src/hd0-view.ts";
-import { key, record } from "@prism-shadow/EverMemoryArchive/actor";
+import { key, record } from "@prism-shadow/ema-actor/runtime/io.mjs";
 
 export const NAME="trajectory.sqlite", TTL=30*86400, PAGE=10;
 const FAULTS=actorFaults.turn;

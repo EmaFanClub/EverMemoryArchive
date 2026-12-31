@@ -5,7 +5,7 @@ import {lingering} from "./reading-awareness.mjs";
 import {ACTIONS,ROOM,PLACES,roomReceipt,witnessKey} from "./journal.mjs";
 import {IDS} from "../runtime/dwelling.mjs";
 import {effect} from "../src/resident.ts";
-import { record as object, copies } from "@prism-shadow/EverMemoryArchive/actor";
+import { record as object, copies } from "@prism-shadow/ema-actor";
 
 export {ROOM};
 export const DAY=86400;

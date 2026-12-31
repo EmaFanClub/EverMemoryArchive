@@ -1,4 +1,4 @@
-import { describeWorldFacts } from "@prism-shadow/EverMemoryArchive/scene";
+import { describeWorldFacts } from "@prism-shadow/ema-world/scene";
 import { hd0SceneFacts, hd0Company, hd0Gestures, hd0Join, hd0Stage, hd0Writes } from "../../../ema-world-room-hd0/src/hd0-actions.ts";
 import { actors, placeOf } from "./activity-model.mjs";
 import { tickAffection, visitorBoundary } from "./affection.mjs";

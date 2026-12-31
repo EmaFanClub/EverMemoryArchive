@@ -2,25 +2,20 @@ import crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { parse as parseToml } from "smol-toml";
+import { EmaPersonalMemoStore, readPersonalMemoSnapshot } from "@prism-shadow/ema-action/notebook.js";
 import {
-  EmaPersonalMemoStore,
-  coldArchive,
-  exportFullActivityBackup,
-  generatePenguinSystemConfigYaml,
-  loadOrCreateCognitiveState,
-  readArchiveSnapshot,
-  readPersonalMemoSnapshot,
-  restoreFullActivityBackup,
-  saveCognitiveState,
-  syncCompanionAgentState,
-  type ColdArchiveEntry,
-  type CompanionCognitiveState,
-  type DreamJournalEntry,
-  type EpochMemoryIndexItem,
-  type MemoryItem,
-  type OpenLoopRecord,
+  coldArchive, type ColdArchiveEntry, type EpochMemoryIndexItem, type MemoryItem,
   type SceneMemoryIndexItem,
-} from "@prism-shadow/EverMemoryArchive";
+} from "@prism-shadow/ema-memory";
+import {
+  exportFullActivityBackup, restoreFullActivityBackup,
+} from "@prism-shadow/ema-actor/activities/store-backup.js";
+import { generatePenguinSystemConfigYaml } from "@prism-shadow/ema-persona";
+import {
+  loadOrCreateCognitiveState, readArchiveSnapshot, saveCognitiveState, type CompanionCognitiveState,
+} from "@prism-shadow/ema-persona/state.js";
+import { syncCompanionAgentState } from "@prism-shadow/ema-persona/sync.js";
+import type { DreamJournalEntry, OpenLoopRecord } from "@prism-shadow/ema-actor/activities/types.js";
 import {
   assertSafeId,
   getAgentStateDir,

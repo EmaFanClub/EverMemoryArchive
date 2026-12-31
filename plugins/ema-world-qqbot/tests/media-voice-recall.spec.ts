@@ -1,12 +1,8 @@
 import { describe, expect, it } from "vitest";
-import {
-  SimpleEmaInputBatcher,
-  SimpleEmaRouter,
-  SqliteWorldStore,
-  encodePcmToSilk,
-  isSilkBuffer,
-  type EmaTtsSynthesizer,
-} from "@prism-shadow/EverMemoryArchive";
+import { SimpleEmaInputBatcher } from "@prism-shadow/ema-cognition/input-batcher.js";
+import { SimpleEmaRouter, SqliteWorldStore } from "@prism-shadow/ema-world";
+import { encodePcmToSilk, isSilkBuffer } from "@prism-shadow/ema-cognition/senses/index.js";
+import type { EmaTtsSynthesizer } from "@prism-shadow/ema-cognition/senses/types.js";
 import {
   QQBOT_MAX_MEDIA_BYTES,
   createQQBotRestClient,

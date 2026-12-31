@@ -430,3 +430,24 @@ it("supports EmaChannelDeferManager non-blocking expiry, inbound cancellation, a
     batcher.dispose();
   }
 });
+
+it("handles dispose() cleanly during deferred-ack flush without throwing", async () => {
+  const batcher = new SimpleEmaInputBatcher({
+    dbPath: ":memory:",
+    debounceMs: 5,
+    deferredAck: true,
+  });
+  batcher.onBatch(async () => {
+    batcher.dispose();
+    throw new Error("listener aborted on shutdown");
+  });
+  batcher.push({
+    id: "m-dispose-1",
+    world: "web",
+    partId: "web:default",
+    sender: { id: "u1", name: "User" },
+    content: "hello",
+    timestamp: Date.now(),
+  });
+  await expect(batcher.flush()).resolves.toBeDefined();
+});

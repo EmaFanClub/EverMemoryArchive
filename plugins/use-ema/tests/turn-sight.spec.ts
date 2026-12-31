@@ -6,9 +6,9 @@ import {join} from "node:path";
 import {tmpdir} from "node:os";
 import {takeExposure} from "../../ema-world-room-hd0/src/private-lens.js";
 import {ActorActions} from "../src/services/actor-actions.js";
-import {TurnActions} from "@prism-shadow/EverMemoryArchive/action";
+import {TurnActions} from "@prism-shadow/ema-action";
 import {actorTools} from "./actor-tools.js";
-import {dialogueSightHint,sightTool,describeExposure} from "@prism-shadow/EverMemoryArchive";
+import {dialogueSightHint,sightTool,describeExposure} from "@prism-shadow/ema-world/scene";
 const proof="c".repeat(64),action="杯子在桌上。";
 function lens(){return {id:"1",targets:["visitor","table"],details:["visitor","cup0"],current:()=>true,inspect:vi.fn(async()=>({answer:action,proof}))}}
 const check=()=>{};

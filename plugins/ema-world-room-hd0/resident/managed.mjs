@@ -1,7 +1,8 @@
 // Bind an HD0 resident to one archive and its child scene.
 import { existsSync, lstatSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { receiptWindow, withSnapshot, reject } from "@prism-shadow/EverMemoryArchive/actor";
+import { receiptWindow } from "@prism-shadow/ema-memory";
+import { withSnapshot, reject } from "@prism-shadow/ema-actor";
 import { ActorRuntime } from "./service.mjs";
 import { body, gesture, readEpisodes } from "./continuity.mjs";
 import { handle, privateOp } from "./gate.mjs";

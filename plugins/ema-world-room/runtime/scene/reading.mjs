@@ -4,7 +4,7 @@ import { enter } from "./mode.ts";
 import { walkPath } from "./destinations.mjs";
 import { distance, clear, obstruction } from "./floor.mjs";
 import { soft, gait, laneGap, seatRoute } from "./movement.mjs";
-import { mayStep } from "@prism-shadow/EverMemoryArchive/scene";
+import { mayStep } from "@prism-shadow/ema-world/scene";
 
 // Only an optional local edition enters the in-memory build. Page turns are offline.
 import { volume } from "./editions.mjs";

@@ -1,10 +1,10 @@
 import fs from "node:fs";
-import { splitActorText } from "#action/public-speech.js";
-import type { MemoryItem } from "#memory/records.js";
-import type { PenguinServerLLMClient } from "#penguin/llm-client.js";
-import { extractJsonFromLlm, type LlmCallMetrics, type LlmCallOptions } from "#penguin/sse-stream.js";
-import type { CompanionPersonality } from "#persona";
-import type { SceneWindow } from "#persona/state.js";
+import { splitActorText } from "@prism-shadow/ema-action/public-speech.js";
+import type { MemoryItem } from "@prism-shadow/ema-memory/records.js";
+import type { PenguinServerLLMClient } from "@prism-shadow/ema-penguin/llm-client.js";
+import { extractJsonFromLlm, type LlmCallMetrics, type LlmCallOptions } from "@prism-shadow/ema-penguin/sse-stream.js";
+import type { CompanionPersonality } from "@prism-shadow/ema-persona/personality.js";
+import type { SceneWindow } from "@prism-shadow/ema-persona/state.js";
 
 /**
  * External configuration bundle for loading character-specific aliases and initial P_{0,0}

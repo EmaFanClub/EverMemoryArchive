@@ -2,15 +2,15 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { PenguinServerLLMClient } from "@prism-shadow/ema-penguin/llm-client.js";
+import { emptyMetrics } from "@prism-shadow/ema-penguin/pricing.js";
+import { ensureEmaGlobalConfig } from "@prism-shadow/ema-penguin/project.js";
+import { parseSessionTraceTurns } from "@prism-shadow/ema-penguin/trace-parser.js";
 import {
-  PenguinServerLLMClient,
-  emptyMetrics,
-  ensureEmaGlobalConfig,
-  parseSessionTraceTurns,
   refreshDiscoveryShelf, readingRoute, readPageReceipts, recordPageReceipt, receivePlaceGuidance,
-  SimpleEmaRouter, DiscoveryShelf,
-  type DiscoveryCard,
-} from "@prism-shadow/EverMemoryArchive";
+  DiscoveryShelf, type DiscoveryCard,
+} from "@prism-shadow/ema-world/reading/index.js";
+import { SimpleEmaRouter } from "@prism-shadow/ema-world/router.js";
 import { ReadingDesk, pageId } from "../src/services/reading.js";
 import { publishedInstance } from "../src/services/persona-store.js";
 import { registerHubStickerAndSurfRoutes } from "../src/routes/hub-sticker-surf-routes.js";

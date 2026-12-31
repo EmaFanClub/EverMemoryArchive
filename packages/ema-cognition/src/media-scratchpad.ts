@@ -15,8 +15,8 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import type { Disposable, EmaAttachment, EmaInput } from "#world/interfaces.js";
-import { fetchHttpsPublicPinnedBytes } from "#world/net-guard.js";
+import type { Disposable, EmaAttachment, EmaInput } from "@prism-shadow/ema-world/interfaces.js";
+import { fetchHttpsPublicPinnedBytes } from "@prism-shadow/ema-world/net-guard.js";
 import {
   defaultCompressImagePreview,
   type ImagePreviewCompressor,

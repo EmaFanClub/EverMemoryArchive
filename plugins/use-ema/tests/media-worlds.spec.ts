@@ -2,13 +2,15 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
-import {
-  DEFAULT_BUDGET_POLICY, DiscoveryShelf, EmaBudgetLedger, SimpleEmaRouter, refreshDiscoveryShelf,
-  type EmaGlobalConfig, type EmaInput,
-} from "@prism-shadow/EverMemoryArchive";
+import { DEFAULT_BUDGET_POLICY } from "@prism-shadow/ema-budget/pricing-policy.js";
+import { DiscoveryShelf, refreshDiscoveryShelf } from "@prism-shadow/ema-world/reading/index.js";
+import { EmaBudgetLedger } from "@prism-shadow/ema-budget";
+import { SimpleEmaRouter } from "@prism-shadow/ema-world/router.js";
+import type { EmaGlobalConfig } from "@prism-shadow/ema-penguin/project.js";
+import type { EmaInput } from "@prism-shadow/ema-world/interfaces.js";
 import { BilibiliWorld } from "../../ema-world-bilibili/src/world.js";
 import { createUseEmaRoutes } from "../src/routes.js";
-import { TurnActions, type ActInput, type Worlds } from "@prism-shadow/EverMemoryArchive/action";
+import { TurnActions, type ActInput, type Worlds } from "@prism-shadow/ema-action";
 import { ActorActions } from "../src/services/actor-actions.js";
 import { createActorMcp } from "../src/services/actor-mcp.js";
 import { mediaWorlds } from "../src/services/media-worlds.js";

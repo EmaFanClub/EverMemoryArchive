@@ -3,7 +3,7 @@ import {
 } from "rxjs";
 import { hd0House, hd0Shared } from "./hd0-actions.ts";
 import { readRoomFrame } from "./hd0-view.ts";
-import type { actorFaults } from "@prism-shadow/EverMemoryArchive/world-sdk";
+import type { actorFaults } from "@prism-shadow/ema-actor/cognition/trajectory-review.js";
 
 const houseIds = hd0House.map(d => d.id), sharedIds = hd0Shared.map(d => d.id);
 type View = {

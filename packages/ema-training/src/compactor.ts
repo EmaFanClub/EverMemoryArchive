@@ -10,17 +10,17 @@
  */
 
 import path from "node:path";
-import type { LiveConversationTurn } from "#actor/cognition/actor-session.js";
-import type { EpochMemoryIndexItem, MemoryItem, SceneMemoryIndexItem } from "#memory/records.js";
-import { type LlmCallMetrics, type LlmCallOptions, extractJsonFromLlm } from "#penguin/sse-stream.js";
+import type { LiveConversationTurn } from "@prism-shadow/ema-actor/cognition/actor-session.js";
+import type { EpochMemoryIndexItem, MemoryItem, SceneMemoryIndexItem } from "@prism-shadow/ema-memory/records.js";
+import { type LlmCallMetrics, type LlmCallOptions, extractJsonFromLlm } from "@prism-shadow/ema-penguin/sse-stream.js";
 import { convertSliceToSceneAndMemoryItems } from "./dataset.js";
-import { type SceneWindow, saveCognitiveStateIfUnchanged, type CompanionCognitiveState } from "#persona/state.js";
-import { observedOS, sliceTurnsIntoEpisodicWindows, type BoundaryDetectorOptions } from "#memory/episodes.js";
-import { PenguinServerLLMClient } from "#penguin/llm-client.js";
-import { sumMetrics } from "#penguin/pricing.js";
-import { createDefaultCompressionPrompt, type CompressionPromptConfig } from "#persona";
-import { syncCompanionAgentState } from "#persona/sync.js";
-import { coldArchive, type ColdArchiveEntry } from "#memory/archive/verbatim.js";
+import { type SceneWindow, saveCognitiveStateIfUnchanged, type CompanionCognitiveState } from "@prism-shadow/ema-persona/state.js";
+import { observedOS, sliceTurnsIntoEpisodicWindows, type BoundaryDetectorOptions } from "@prism-shadow/ema-memory/episodes.js";
+import { PenguinServerLLMClient } from "@prism-shadow/ema-penguin/llm-client.js";
+import { sumMetrics } from "@prism-shadow/ema-penguin/pricing.js";
+import { createDefaultCompressionPrompt, type CompressionPromptConfig } from "@prism-shadow/ema-persona/personality.js";
+import { syncCompanionAgentState } from "@prism-shadow/ema-persona/sync.js";
+import { coldArchive, type ColdArchiveEntry } from "@prism-shadow/ema-memory/archive/verbatim.js";
 
 /**
  * Result of running RFC-0006 `compact` over a stream of conversation turns or existing L0 indices.

@@ -1,4 +1,4 @@
-import {acceptPhotograph,isLocalPhotograph} from "@prism-shadow/EverMemoryArchive/scene";
+import {acceptPhotograph,isLocalPhotograph} from "@prism-shadow/ema-world/scene";
 
 // Local to this browser origin and installed resident. No fallback to the
 // network, telemetry, session history, caches or transferable room packages.

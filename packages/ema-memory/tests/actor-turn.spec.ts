@@ -1,15 +1,15 @@
 import { it, expect, afterEach } from "vitest";
 import { openSync,closeSync,mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync, chmodSync, existsSync } from "node:fs";
-import { ActorStore, historyWindow } from "#actor/actor-store.js";
+import { ActorStore, historyWindow, type ActorMessage } from "@prism-shadow/ema-actor/actor-store.js";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { actorBinding, actorDigest, echoesPrivate, privateOrigin, type ActorEvent } from "#actor/cognition/actor-turn.js";
+import { actorBinding, echoesPrivate, type ActorEvent } from "@prism-shadow/ema-actor/cognition/actor-turn.js";
 import { actorFrame, actorProjection } from "../src/cognition/projection.js";
 import { recallMemory, sceneWindow } from "../src/cognition/recall.js";
 import { prepareEpisodes } from "../src/cognition/continuous-memory.js";
-import { DEFAULT_ACTOR_CONTEXT_BYTES, actorDialogue, actorEvidence, actorHistory, committedActorTurns, dialogueRow, evidence, memoryScope, type ActorMessage } from "#actor/cognition/actor-evidence.js";
+import { DEFAULT_ACTOR_CONTEXT_BYTES, actorDialogue, actorEvidence, actorHistory, committedActorTurns, dialogueRow, evidence, memoryScope, privateOrigin } from "@prism-shadow/ema-actor/cognition/actor-evidence.js";
 import { memoryCue, microDream, prepareMicroDream, recollect } from "../src/cognition/memory-association.js";
-import { runActorSession, type ActorSession } from "#actor/cognition/actor-session.js";
+import { actorDigest, runActorSession, type ActorSession } from "@prism-shadow/ema-actor/cognition/actor-session.js";
 
 const now = 1790000000000, at = new Date(now).toISOString(), space = "studio:chat";
 const actor = "sample", project = "p", source = actorDigest("mock");

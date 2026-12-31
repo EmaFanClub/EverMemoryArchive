@@ -6,23 +6,20 @@
   "sideEffects": false,
   "exports": {
     ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" },
+    "./channel-world.js": "./dist/channel-world.js",
+    "./identity.js": "./dist/identity.js",
     "./llm-client.js": "./dist/llm-client.js",
+    "./model.js": "./dist/model.js",
+    "./paths.js": "./dist/paths.js",
+    "./places.js": "./dist/places.js",
     "./pricing.js": "./dist/pricing.js",
+    "./project-write.js": "./dist/project-write.js",
     "./project.js": "./dist/project.js",
     "./sandbox.js": "./dist/sandbox.js",
     "./sse-stream.js": "./dist/sse-stream.js",
     "./trace-parser.js": "./dist/trace-parser.js",
-    "./world-connection.js": "./dist/world-connection.js"
-  },
-  "imports": {
-    "#action": "@prism-shadow/ema-action",
-    "#action/*": "@prism-shadow/ema-action/*",
-    "#actor/*": "@prism-shadow/ema-actor/*",
-    "#budget/*": "@prism-shadow/ema-budget/*",
-    "#cognition/*": "@prism-shadow/ema-cognition/*",
-    "#core/*": "@prism-shadow/ema-core/*",
-    "#world": "@prism-shadow/ema-world",
-    "#world/*": "@prism-shadow/ema-world/*"
+    "./world-connection.js": "./dist/world-connection.js",
+    "./world-hub.js": "./dist/world-hub.js"
   },
   "scripts": {
     "build": "node -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\" && tsc && node -e \"const fs=require('node:fs'); fs.cpSync('bin','dist/bin',{recursive:true}); fs.chmodSync('dist/bin/bwrap-whitelist',0o755); fs.chmodSync('dist/bin/sandbox-profile',0o644)\"",

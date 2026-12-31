@@ -1,6 +1,6 @@
-import { splitList, worldStringList, type EmaGlobalConfig } from "@prism-shadow/EverMemoryArchive/world-sdk";
+import { splitList, worldStringList, type WorldSettings } from "@prism-shadow/ema-world/settings.js";
 
-export function bilibiliTargets(cfg: EmaGlobalConfig) {
+export function bilibiliTargets(cfg: WorldSettings) {
   return {
     rooms: worldStringList(cfg, "bilibili", "rooms"),
     videoTargets: worldStringList(cfg, "bilibili", "video_targets"),
@@ -11,7 +11,7 @@ export function bilibiliTargets(cfg: EmaGlobalConfig) {
 type Fields = Record<string, unknown>;
 export const settings = {
   read: bilibiliTargets,
-  save(_cfg: EmaGlobalConfig, input: Fields, commit: (patch: (section: Fields) => void) => void) {
+  save(_cfg: WorldSettings, input: Fields, commit: (patch: (section: Fields) => void) => void) {
     commit(section => {
       section.rooms = splitList(input.rooms);
       section.video_targets = splitList(input.videoTargets);

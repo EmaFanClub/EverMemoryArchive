@@ -1,6 +1,6 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
-import {openWorldAccess,accessReady} from "@prism-shadow/EverMemoryArchive/scene";
+import {openWorldAccess,accessReady} from "@prism-shadow/ema-world/scene";
 
 // No room, chat protocol, profile, capability name, or device id is special.
 const scene={revision:3,at:"garden",operation:"observe",free:["ear","sight"],

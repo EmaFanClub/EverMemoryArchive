@@ -2,14 +2,10 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import fs from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import {
-  SimpleEmaRouter,
-  SimpleEmaInputBatcher,
-  formatBatchToXml,
-  type EmaCtx,
-  type EmaActor,
-  type EmaInput,
-} from "@prism-shadow/EverMemoryArchive";
+import { SimpleEmaInputBatcher } from "@prism-shadow/ema-cognition/input-batcher.js";
+import { formatBatchToXml } from "@prism-shadow/ema-cognition/input-xml.js";
+import type { EmaCtx, EmaActor, EmaInput } from "@prism-shadow/ema-world/interfaces.js";
+import { SimpleEmaRouter } from "@prism-shadow/ema-world/router.js";
 import {
   WebWorld,
   type WebOutboundEvent,

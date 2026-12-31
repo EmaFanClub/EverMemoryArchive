@@ -1,7 +1,7 @@
 /** Assemble the configured Penguin channel alongside installed Worlds. */
 import fs from "node:fs";
-import { createWorldHub, type SharedWorldHub, type WorldHubOptions } from "#world";
-import { worldDbPath } from "#world/settings.js";
+import { createWorldHub, type SharedWorldHub, type WorldHubOptions } from "@prism-shadow/ema-world/world-hub.js";
+import { worldDbPath } from "@prism-shadow/ema-world/settings.js";
 import { loadEmaGlobalConfig, type EmaGlobalConfig } from "./project.js";
 import { PenguinChannelWorld, penguinChannels } from "./channel-world.js";
 

@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { encode,openPackage } from "../runtime/contracts/assets.mjs";
 import { ownerApi } from "../workbenches/room/ui/bridge.mjs";
-import { deliverTurn } from "@prism-shadow/EverMemoryArchive/scene";
+import { deliverTurn } from "@prism-shadow/ema-world/scene";
 
 function room() {
   const json=new TextEncoder().encode(JSON.stringify({

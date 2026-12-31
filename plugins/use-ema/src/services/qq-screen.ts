@@ -1,5 +1,6 @@
 import { join } from "node:path";
-import type { EmaGlobalConfig, EmaInput } from "@prism-shadow/EverMemoryArchive";
+import type { EmaGlobalConfig } from "@prism-shadow/ema-penguin/project.js";
+import type { EmaInput } from "@prism-shadow/ema-world/interfaces.js";
 import type { Actors } from "./actor-host.js";
 import { boundActor, contactFor } from "./shared-turn.js";
 import { residentBody, sharedAccess } from "./inbox-receipts.js";

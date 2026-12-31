@@ -14,7 +14,7 @@
  */
 
 import fs from "node:fs";
-import { publicSpeech } from "#action/public-speech.js";
+import { publicSpeech } from "@prism-shadow/ema-action/public-speech.js";
 import path from "node:path";
 import { DEFAULT_MINIMAX_TTS_MAX_CHARS } from "./config.js";
 import { encodePcmToSilk, MAX_SILK_DURATION_SEC, QQ_VOICE_MAX_BYTES } from "./silk.js";

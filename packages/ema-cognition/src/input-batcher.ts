@@ -2,7 +2,7 @@ import fs from "node:fs";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
 import { DatabaseSync, type StatementSync } from "node:sqlite";
-import type { EmaAttachment, EmaInput, EmaInputBatcher, Disposable } from "#world";
+import type { EmaAttachment, EmaInput, EmaInputBatcher, Disposable } from "@prism-shadow/ema-world/interfaces.js";
 import { isInboxRoute, type InboxRoute, type InboxStage, type InboxEvent, type InboxTicket as Ticket } from "./inbox-store.js";
 
 /** Inbound scheduling is independent of attention and outbound

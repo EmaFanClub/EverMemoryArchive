@@ -1,11 +1,6 @@
 import { describe, it, expect, afterEach } from "vitest";
-import {
-  SimpleEmaRouter,
-  SqliteWorldStore,
-  formatBatchToXml,
-  type EmaCtx,
-  type EmaInput,
-} from "@prism-shadow/EverMemoryArchive";
+import { SimpleEmaRouter, SqliteWorldStore, type EmaCtx, type EmaInput } from "@prism-shadow/ema-world";
+import { formatBatchToXml } from "@prism-shadow/ema-cognition/input-xml.js";
 import { createQQBotWorld } from "../src/index.js";
 import type { QQBotWorldOptions } from "../src/world-helpers.js";
 const cleanup: Array<() => void> = [];

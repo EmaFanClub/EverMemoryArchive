@@ -1,4 +1,4 @@
-import { readRequestBytesBounded } from "@prism-shadow/EverMemoryArchive";
+import { readRequestBytesBounded } from "@prism-shadow/ema-world/router.js";
 import type { Call } from "./fork-ipc.js";
 import type { WireRequest, WireResponse, WorldCalls, WorldOwner } from "./world-ipc.js";
 

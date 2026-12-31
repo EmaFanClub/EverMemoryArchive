@@ -1,14 +1,11 @@
 /** Setup edits the local TOML. Live probes and sends always use the running adapter. */
 import fs from "node:fs";
 import path from "node:path";
+import { ensureEmaGlobalConfig, loadEmaGlobalConfig } from "@prism-shadow/ema-penguin/project.js";
 import {
-  ensureEmaGlobalConfig,
-  loadEmaGlobalConfig,
-  resolveEffectiveWorldConfigPath,
-  resolveWorldHubConnection,
-  requestWorldHubEndpoint,
-  updateEmaWorldSection,
-} from "@prism-shadow/EverMemoryArchive/world-sdk";
+  resolveEffectiveWorldConfigPath, resolveWorldHubConnection, requestWorldHubEndpoint,
+} from "@prism-shadow/ema-penguin/world-connection.js";
+import { updateEmaWorldSection } from "@prism-shadow/ema-penguin/project-write.js";
 
 import { qqBotConfig, resolveQQBotAppSecret } from "./config.js";
 

@@ -1,8 +1,11 @@
 import { basename } from "node:path";
 import {
-  actorBinding, contactInputs, sharedAccess, escapeXml, privateOrigin, sharedHint, sharedPrivateTurn, sharedWorldTurn,
-  type ActorBinding, type EmaGlobalConfig, type EmaInput, type SharedRecall,
-} from "@prism-shadow/EverMemoryArchive";
+  actorBinding, contactInputs, sharedAccess, privateOrigin, sharedHint, sharedPrivateTurn,
+  sharedWorldTurn, type ActorBinding, type SharedRecall,
+} from "@prism-shadow/ema-actor";
+import { escapeXml } from "@prism-shadow/ema-cognition/input-xml.js";
+import type { EmaGlobalConfig } from "@prism-shadow/ema-penguin/project.js";
+import type { EmaInput } from "@prism-shadow/ema-world/interfaces.js";
 import type { Actors } from "./actor-host.js";
 import type { PersonaChatSession } from "./chat-session.js";
 

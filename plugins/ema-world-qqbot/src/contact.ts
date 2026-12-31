@@ -1,9 +1,9 @@
-import type { EmaGlobalConfig, EmaRouter } from "@prism-shadow/EverMemoryArchive/world-sdk";
-import { contactFor, qqBotConfig, qqChannelPersona } from "./config.js";
+import type { EmaRouter } from "@prism-shadow/ema-world";
+import { contactFor, qqBotConfig, qqChannelPersona, type QQSettings } from "./config.js";
 import { privateChannel } from "./delivery.mjs";
 
 export const contact = {
-  recipient(cfg: EmaGlobalConfig, channel: string) {
+  recipient(cfg: QQSettings, channel: string) {
     return qqChannelPersona(qqBotConfig(cfg).personaByOpenId, channel);
   },
   route: contactFor,

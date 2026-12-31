@@ -2,10 +2,8 @@ import { describe, expect, it } from "vitest";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import {
-  SqliteWorldStore,
-  ensureEmaGlobalConfig,
-} from "@prism-shadow/EverMemoryArchive";
+import { ensureEmaGlobalConfig } from "@prism-shadow/ema-penguin/project.js";
+import { SqliteWorldStore } from "@prism-shadow/ema-world/worlds/sqlite-store.js";
 import plugin, {
   EmaWorldWebPlugin,
   createWorld,

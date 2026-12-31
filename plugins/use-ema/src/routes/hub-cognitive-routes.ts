@@ -1,14 +1,11 @@
 import { replyWindow } from "../services/inbox-receipts.js";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import {
-  formatSelfScheduleLocalTime, loadEmaGlobalConfig,
-  readSelfSchedules,
-  validateBudgetPolicyConfig,
-  type EmaGlobalConfig,
-  type EmaRouteContext,
-  type SimpleEmaRouter,
-} from "@prism-shadow/EverMemoryArchive";
+import { formatSelfScheduleLocalTime, readSelfSchedules } from "@prism-shadow/ema-actor/activities/self-schedule.js";
+import { loadEmaGlobalConfig, type EmaGlobalConfig } from "@prism-shadow/ema-penguin/project.js";
+import { validateBudgetPolicyConfig } from "@prism-shadow/ema-budget/pricing-policy.js";
+import type { EmaRouteContext } from "@prism-shadow/ema-world/interfaces.js";
+import type { SimpleEmaRouter } from "@prism-shadow/ema-world/router.js";
 import { assertSafeId } from "../shared.js";
 import { getOrCreateBudgetLedgerForPersona } from "../services/budget-ledger.js";
 import { readCompanionDreamStatusSnapshot } from "../services/companion-lifecycle.js";

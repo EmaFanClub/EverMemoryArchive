@@ -1,4 +1,4 @@
-import { postReceipt, sendWorldMessages, type Confirm, type TextPost } from "#action";
+import { postReceipt, sendWorldMessages, type Confirm, type TextPost } from "@prism-shadow/ema-action";
 
 type RequestWorld = (route: string, init: RequestInit) => Promise<unknown>;
 

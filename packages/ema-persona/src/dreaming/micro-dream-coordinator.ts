@@ -1,5 +1,5 @@
-import { countColdArchiveScenes } from "#memory/archive/store.js";
-import { DEFAULT_D1_MAX_INDEX_BYTES, DEFAULT_D1_TARGET_INDEX_BYTES, measureMemoryIndexBytes } from "#memory/memory-index.js";
+import { countColdArchiveScenes } from "@prism-shadow/ema-memory/archive/store.js";
+import { DEFAULT_D1_MAX_INDEX_BYTES, DEFAULT_D1_TARGET_INDEX_BYTES, measureMemoryIndexBytes } from "@prism-shadow/ema-memory/memory-index.js";
 import type { CompanionCognitiveState } from "../state.js";
 import type { EmaMicroDreamEngine } from "./micro-dream.js";
 import type { CompressionDreamD1Result as D1, EmaMicroDreamConfig, MicroDreamD0Result as D0 } from "./micro-dream-types.js";

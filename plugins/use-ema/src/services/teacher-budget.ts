@@ -1,6 +1,8 @@
 import { setTimeout as delay } from "node:timers/promises";
 import type { CliCommandCaller } from "@prismshadow/penguin-core/cli";
-import { DEFAULT_BUDGET_POLICY, DEFAULT_PENGUIN_PROJECT_ID as project, getLocalTimeParts } from "@prism-shadow/EverMemoryArchive";
+import { DEFAULT_BUDGET_POLICY } from "@prism-shadow/ema-budget/pricing-policy.js";
+import { DEFAULT_PENGUIN_PROJECT_ID as project } from "@prism-shadow/ema-penguin/paths.js";
+import { getLocalTimeParts } from "@prism-shadow/ema-budget/local-clock.js";
 import type { PenguinSetupUsage } from "../index.js";
 import { getOrCreateBudgetLedgerForPersona } from "./budget-ledger.js";
 import { publishedInstance } from "./persona-store.js";

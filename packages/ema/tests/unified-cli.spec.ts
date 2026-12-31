@@ -3,12 +3,9 @@ import fs from "node:fs";
 import path from "node:path";
 import { tmpdir } from "node:os";
 import { execFileSync } from "node:child_process";
-import {
-  PenguinServerLLMClient,
-  type LlmCallOptions,
-  type LlmCallResponse,
-} from "../src/index.js";
-import { loadUnifiedTomlConfig, washDatasetFromConfig, trainFromConfig, managePersonaFromConfig } from "#training";
+import { PenguinServerLLMClient } from "@prism-shadow/ema-penguin/llm-client.js";
+import type { LlmCallOptions, LlmCallResponse } from "@prism-shadow/ema-penguin/sse-stream.js";
+import { loadUnifiedTomlConfig, washDatasetFromConfig, trainFromConfig, managePersonaFromConfig } from "@prism-shadow/ema-training";
 
 class MockCliLLMClient extends PenguinServerLLMClient {
   public seenPrompts: string[] = [];

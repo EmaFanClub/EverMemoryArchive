@@ -1,13 +1,11 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import type { CliCommandCaller, CliCommandCode } from "@prismshadow/penguin-core/cli";
-import {
-  DEFAULT_PENGUIN_PROJECT_ID,
-  type EmaBudgetPolicyConfig,
-  type EmaGlobalConfig,
-  type EmaTtsSynthesizer,
-  type MicroDreamCoordinatorStatus,
-} from "@prism-shadow/EverMemoryArchive";
+import { DEFAULT_PENGUIN_PROJECT_ID } from "@prism-shadow/ema-penguin/paths.js";
+import type { EmaBudgetPolicyConfig } from "@prism-shadow/ema-budget/pricing-policy.js";
+import type { EmaGlobalConfig } from "@prism-shadow/ema-penguin/project.js";
+import type { EmaTtsSynthesizer } from "@prism-shadow/ema-cognition/senses/index.js";
+import type { MicroDreamCoordinatorStatus } from "@prism-shadow/ema-persona/dreaming/micro-dream.js";
 import {
   resolveEmaConfig,
   SAFE_SEGMENT_RE,

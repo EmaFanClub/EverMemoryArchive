@@ -1,5 +1,5 @@
 import test from "node:test";
-import { reviewTrajectory } from "@prism-shadow/EverMemoryArchive/scene";
+import { reviewTrajectory } from "@prism-shadow/ema-actor/cognition/trajectory-review.js";
 import assert from "node:assert/strict";
 import {execFileSync} from "node:child_process";
 import {linkSync,mkdirSync,readFileSync,unlinkSync} from "node:fs";
@@ -8,7 +8,7 @@ import {DatabaseSync} from "node:sqlite";
 import {fileURLToPath} from "node:url";
 import {withRoom} from "./presence-fixture.mjs";
 import {fixtureHome,watch} from "./fixture.mjs";
-import { midnight, installation } from "@prism-shadow/EverMemoryArchive/actor";
+import { midnight, installation } from "@prism-shadow/ema-actor";
 
 const { state:STATE }=installation();
 

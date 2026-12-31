@@ -1,8 +1,8 @@
 import { readFileSync } from "node:fs";
 import { basename } from "node:path";
-import { ActorStore, historyWindow, type ActorStoreChat } from "#actor/actor-store.js";
-import { actorEvidence, clip, code, isSnapshot, list, plain, row, sizeOf, suffix, turnId, type ActorEvidence, type Episode } from "#actor/cognition/actor-evidence.js";
-import { withSnapshot } from "#actor/cognition/history-window.js";
+import { ActorStore, historyWindow, type ActorStoreChat } from "@prism-shadow/ema-actor/actor-store.js";
+import { actorEvidence, clip, code, isSnapshot, list, plain, row, sizeOf, suffix, turnId, type ActorEvidence, type Episode } from "@prism-shadow/ema-actor/cognition/actor-evidence.js";
+import { withSnapshot } from "@prism-shadow/ema-actor/cognition/history-window.js";
 import { coldArchive, readStoredScenes, verbatimScenes } from "../archive/verbatim.js";
 import { rollups } from "../memory-index.js";
 import type { EpochMemoryIndexItem } from "../records.js";

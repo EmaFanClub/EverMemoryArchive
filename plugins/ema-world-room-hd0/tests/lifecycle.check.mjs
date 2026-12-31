@@ -4,7 +4,7 @@ import { symlinkSync,existsSync,mkdirSync,writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fixture,fixtureHome,watch } from "./fixture.mjs";
 import { pageFor } from "./presence-page.mjs";
-import { digest, save, CNY, CAP, HOLD, Energy, day, midnight, price, acquireArchiveWriter, readArchiveCheckpoint } from "@prism-shadow/EverMemoryArchive/actor";
+import { digest, save, CNY, CAP, HOLD, Energy, day, midnight, price, acquireArchiveWriter, readArchiveCheckpoint } from "@prism-shadow/ema-actor";
 
 const {page}=await import("../resident/journal.mjs");
 const {begin}=await import("../runtime/dwelling.mjs");

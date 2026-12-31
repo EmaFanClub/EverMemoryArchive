@@ -477,7 +477,7 @@ describe("Penguin Hybrid Plugin (@penguinharness/use-ema)", () => {
 
   it("serves /world/routes and /world-config via the World child without a separate TCP server", async () => {
     const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "use-ema-test-worldhub-"));
-    const { ensureEmaGlobalConfig } = await import("@prism-shadow/EverMemoryArchive");
+    const { ensureEmaGlobalConfig } = await import("@prism-shadow/ema-penguin/project.js");
     const { configPath } = ensureEmaGlobalConfig({ dataRoot: tmpRoot });
     const worldClient = new WorldProcess();
     worldClient.router.serve("/world/memory/fixture", () => ({ ok: true }));
@@ -1154,9 +1154,8 @@ describe("Penguin Hybrid Plugin (@penguinharness/use-ema)", () => {
         }
 
         // Replay uses the confirmed World text, not the draft or the final private text.
-        const { parseSessionTraceTurns, SimpleEmaInputBatcher } = await import(
-          "@prism-shadow/EverMemoryArchive"
-        );
+        const { parseSessionTraceTurns } = await import("@prism-shadow/ema-penguin/trace-parser.js");
+        const { SimpleEmaInputBatcher } = await import("@prism-shadow/ema-cognition/input-batcher.js");
         const traceJsonl = [
           JSON.stringify({
             type: "model_msg",

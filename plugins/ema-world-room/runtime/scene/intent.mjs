@@ -1,4 +1,4 @@
-import { planDetail } from "@prism-shadow/EverMemoryArchive/scene";
+import { planDetail } from "@prism-shadow/ema-world/scene";
 import { touches } from "./affection-policy.mjs";
 
 // A single selected destination may be waiting for the resident to finish

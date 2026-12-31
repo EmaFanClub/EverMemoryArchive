@@ -1,4 +1,4 @@
-import {chooseView,createVision,settleView,visualPacket,visualDigest} from "@prism-shadow/EverMemoryArchive/scene";
+import {chooseView,createVision,settleView,visualPacket,visualDigest} from "@prism-shadow/ema-world/scene";
 import {photoLease,keepPhotograph,showAlbum} from "./life-photos.mjs";
 import {roomEntities,details} from "../../../ema-world-room-hd0/src/hd0-vision.ts";
 

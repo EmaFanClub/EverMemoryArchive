@@ -5,7 +5,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { text } from "node:stream/consumers";
 import { onTestFinished } from "vitest";
-import { SimpleEmaInputBatcher, SimpleEmaRouter } from "@prism-shadow/EverMemoryArchive";
+import { SimpleEmaInputBatcher } from "@prism-shadow/ema-cognition/input-batcher.js";
+import { SimpleEmaRouter } from "@prism-shadow/ema-world/router.js";
 import { mountBilibili } from "./bilibili.js";
 import { mountQQ } from "./qq.js";
 

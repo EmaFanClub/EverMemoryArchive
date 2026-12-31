@@ -1,7 +1,8 @@
 import { createHash, randomUUID } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import type { EmaBudgetPolicyConfig, EmaGlobalConfig } from "@prism-shadow/EverMemoryArchive";
+import type { EmaBudgetPolicyConfig } from "@prism-shadow/ema-budget/pricing-policy.js";
+import type { EmaGlobalConfig } from "@prism-shadow/ema-penguin/project.js";
 import {
   assertSafeId,
   getAgentStateDir,

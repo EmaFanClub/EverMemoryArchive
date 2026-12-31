@@ -7,10 +7,9 @@ import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { actorDigest } from "@prism-shadow/EverMemoryArchive";
-import { CNY, Energy, HOLD } from "@prism-shadow/EverMemoryArchive/actor";
+import { actorDigest, CNY, Energy, HOLD } from "@prism-shadow/ema-actor";
 import { privateLens } from "../../ema-world-room-hd0/src/private-lens.js";
-import { sightTool } from "@prism-shadow/EverMemoryArchive";
+import { sightTool } from "@prism-shadow/ema-world/scene";
 
 it("an attached meter cannot bootstrap a missing or empty allowance",()=>{
   const home=fs.mkdtempSync(join(tmpdir(),"ema-sight-empty-"));

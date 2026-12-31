@@ -1,8 +1,9 @@
 import type { ChildProcess } from "node:child_process";
 import type { IncomingMessage } from "node:http";
 import type { Socket } from "node:net";
-import { SimpleEmaRouter, type ContextHandle, type EmaInput, type ResponseAction } from "@prism-shadow/EverMemoryArchive";
-import { roomEvent, type RoomSession } from "@prism-shadow/EverMemoryArchive/actor";
+import { SimpleEmaRouter } from "@prism-shadow/ema-world/router.js";
+import type { ContextHandle, EmaInput, ResponseAction } from "@prism-shadow/ema-world/interfaces.js";
+import { roomEvent, type RoomSession } from "@prism-shadow/ema-actor";
 import type { CompanionRuntime } from "./services/companion-runtime.js";
 import { ownChild, type BoundRoom } from "./children.js";
 import { worldFetch } from "./world-http.js";

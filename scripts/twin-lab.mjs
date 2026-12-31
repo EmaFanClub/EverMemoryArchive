@@ -1,7 +1,7 @@
-// Paired, fictional worlds. Run after the core build. There is no provider,
+// Paired, fictional worlds. Run after building Memory. There is no provider,
 // credential, evaluator, session or production store here. The driver supplies
 // ONE stateless actor call per observation, never the teacher's interpretation.
-import {actorProjection,prepareEpisodes} from "../packages/ema/dist/actor.js";
+import {actorProjection,prepareEpisodes} from "../packages/ema-memory/dist/index.js";
 
 const grant={actor:"guest",space:"private",source:"fixture"};
 export function newborn(identity){

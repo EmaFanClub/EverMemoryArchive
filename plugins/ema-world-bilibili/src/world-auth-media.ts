@@ -1,14 +1,10 @@
 import fs from "node:fs";
 import path from "node:path";
 import {
-  DEFAULT_BUDGET_POLICY,
-  authorizeBudgetSpend,
-  estimateMediaSenseCostUsd,
-  type BudgetAuthorizationDecision,
-  type EmaBudgetLedger,
-  type EmaBudgetPolicyConfig,
+  DEFAULT_BUDGET_POLICY, authorizeBudgetSpend, estimateMediaSenseCostUsd,
+  type BudgetAuthorizationDecision, type EmaBudgetLedger, type EmaBudgetPolicyConfig,
   type EmaBudgetTrack,
-} from "@prism-shadow/EverMemoryArchive/world-sdk";
+} from "@prism-shadow/ema-budget";
 import {
   BilibiliLoginManager,
   type BilibiliBrowseFeedOptions,

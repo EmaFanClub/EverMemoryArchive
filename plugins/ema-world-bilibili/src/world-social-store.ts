@@ -2,14 +2,10 @@ import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync, type StatementSync } from "node:sqlite";
 import {
-  createTemporalEnvelope,
-  formatAgentRelativeTime,
-  type BilibiliChannel,
-  type BilibiliChannelKind,
-  type EmaChannelItem,
-  type EmaNode,
+  createTemporalEnvelope, formatAgentRelativeTime, type EmaChannelItem, type EmaNode,
   type EmaTemporalContext,
-} from "./types.js";
+} from "@prism-shadow/ema-world/channel.js";
+import type { BilibiliChannel, BilibiliChannelKind } from "./types.js";
 
 export interface BilibiliSocialStoreOptions {
   dbPath?: string;

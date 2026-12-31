@@ -3,9 +3,11 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import {
-  DiscoveryShelf, readDiscoveryShelf, readingRoute, readPageReceipts, receivePlaceGuidance, refreshDiscoveryShelf, SimpleEmaRouter,
-  type DiscoveryCard, type EmaGlobalConfig,
-} from "@prism-shadow/EverMemoryArchive";
+  DiscoveryShelf, readDiscoveryShelf, readingRoute, readPageReceipts, receivePlaceGuidance,
+  refreshDiscoveryShelf, type DiscoveryCard,
+} from "@prism-shadow/ema-world/reading/index.js";
+import { SimpleEmaRouter } from "@prism-shadow/ema-world/router.js";
+import type { EmaGlobalConfig } from "@prism-shadow/ema-penguin/project.js";
 import { registerHubStickerAndSurfRoutes } from "../src/routes/hub-sticker-surf-routes.js";
 import { originRequest } from "../src/services/origin-store.js";
 import { pageId } from "../src/services/reading.js";

@@ -2,7 +2,7 @@ import { lstatSync } from "node:fs";
 import { join } from "node:path";
 import { Book, Room, chapter, isChapter, habitat as h } from "./reading.mjs";
 import { sharedTea } from "../src/resident.ts";
-import { exact, key, read, record, reject } from "@prism-shadow/EverMemoryArchive/actor";
+import { exact, key, read, record, reject } from "@prism-shadow/ema-actor/runtime/io.mjs";
 import * as d from "./dwelling.mjs";
 import * as home from "./home.mjs";
 import * as activity from "./activity.mjs";

@@ -22,8 +22,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { parse as parseToml } from "smol-toml";
-import { type ConfigSource, requireNonEmptyString, requireStringArray } from "#core/config.js";
-import { parseAgentWorlds } from "#world/settings.js";
+import { type ConfigSource, requireNonEmptyString, requireStringArray } from "@prism-shadow/ema-core/config.js";
+import { parseAgentWorlds } from "@prism-shadow/ema-world/settings.js";
 import { loadEmaGlobalConfig, type EmaGlobalConfig } from "./project.js";
 
 export interface EmaAgentSpecificConfig extends ConfigSource {

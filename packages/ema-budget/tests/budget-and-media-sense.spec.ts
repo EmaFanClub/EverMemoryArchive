@@ -288,3 +288,36 @@ describe("Dual-track budget, local days and media authorization", () => {
     ledger.close();
   });
 });
+
+it("enforces atomic single-use approval consumption and locks terminal approval states in EmaBudgetLedger", () => {
+  const ledger = new EmaBudgetLedger(":memory:");
+  try {
+    const req = ledger.createApprovalRequest({
+      track: "leisure",
+      category: "world_watch_frames",
+      world: "bilibili",
+      itemId: "video:BV1test",
+      modality: "frames",
+      estimatedUsd: 0.05,
+      reason: "watch",
+      title: "Test video",
+    });
+
+    const approved = ledger.resolveApproval(req.id, "approved");
+    expect(approved?.status).toBe("approved");
+
+    // Terminal state cannot be flipped back to denied
+    expect(ledger.resolveApproval(req.id, "denied")).toBeNull();
+
+    // Atomic consumption succeeds exactly once
+    const firstConsume = ledger.consumeActiveApproval("bilibili", "video:BV1test", "frames");
+    expect(firstConsume?.status).toBe("consumed");
+    const secondConsume = ledger.consumeActiveApproval("bilibili", "video:BV1test", "frames");
+    expect(secondConsume).toBeNull();
+
+    // Consumed ticket cannot be re-approved
+    expect(ledger.resolveApproval(req.id, "approved")).toBeNull();
+  } finally {
+    ledger.close();
+  }
+});

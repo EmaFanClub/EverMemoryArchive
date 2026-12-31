@@ -10,12 +10,12 @@
  * - Token consumption & cache efficiency
  */
 
-import type { SceneWindow } from "#persona/state.js";
-import type { LlmCallMetrics } from "#penguin/sse-stream.js";
-import { PenguinServerLLMClient } from "#penguin/llm-client.js";
-import { sumMetrics, emptyMetrics } from "#penguin/pricing.js";
+import type { SceneWindow } from "@prism-shadow/ema-persona/state.js";
+import type { LlmCallMetrics } from "@prism-shadow/ema-penguin/sse-stream.js";
+import { PenguinServerLLMClient } from "@prism-shadow/ema-penguin/llm-client.js";
+import { sumMetrics, emptyMetrics } from "@prism-shadow/ema-penguin/pricing.js";
 import { EmaPersonaTrainer } from "./trainer.js";
-import { createInitialPersonalityTemplate, type CompanionPersonality } from "#persona";
+import { createInitialPersonalityTemplate, type CompanionPersonality } from "@prism-shadow/ema-persona/personality.js";
 
 export interface ModelAblationCandidate {
   id: string;

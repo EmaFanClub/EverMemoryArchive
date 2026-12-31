@@ -2,7 +2,8 @@ import { execFile } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { expect, it } from "vitest";
-import { postReceipt } from "@prism-shadow/EverMemoryArchive/world-sdk";
+import { postReceipt } from "@prism-shadow/ema-action";
+import { emptyMetrics } from "@prism-shadow/ema-penguin/pricing.js";
 import { evaluateBehavioralTurnQuality as quality, evaluateConversationRhythm } from "./quality.js";
 import { evaluateToolFirewallDecision, listen, localWorlds, post, song } from "./worlds.js";
 
@@ -72,4 +73,93 @@ it("distinguishes ordinary conversation from a music review, lecturing and repea
   expect(evaluateConversationRhythm([q, answer, line("开头钢琴安安静静的，听得心情都变好啦")]))
     .toMatchObject({ spokenTurns: 3, maxConsecutiveTrailingQuestions: 1, hasTrailingQuestionHabit: false });
   expect(evaluateConversationRhythm([q, line("你也喜欢这版的节奏嘛？")]).hasTrailingQuestionHabit).toBe(true);
+});
+
+const behavioralTurn = (outboundBubbles: string[]) => ({ outboundBubbles });
+it("distinguishes missing input usage from a measured cache miss", () => {
+  const turn = behavioralTurn([]);
+  const ratio = (promptTokens: number, cachedTokens: number) => {
+    const metrics = { ...emptyMetrics(), promptTokens, cachedTokens };
+    return quality({ ...turn, metrics }).cacheHitRatio;
+  };
+  expect(quality(turn).cacheHitRatio).toBeNull();
+  expect(ratio(0, 0)).toBeNull();
+  expect(ratio(140, 0)).toBe(0);
+  expect(ratio(47, 93)).toBe(0.6643);
+});
+it("separates post attempts from confirmed speech", () => {
+  const turn = behavioralTurn([]);
+  const post = { toolName: "mcp__ema__post", arguments: { to: "contact", messages: ["草稿"] } };
+  expect(quality({ ...turn, toolCalls: [post] })).toMatchObject({
+    calledMessagePost: true, silent: true, bubbleCount: 0,
+  });
+  const blocked = { ...post, decision: "deny" as const };
+  expect(quality({ ...turn, toolCalls: [blocked], blockedToolCalls: [blocked] }))
+    .toMatchObject({ calledMessagePost: true, silent: true, firewallBlockedCount: 1 });
+  const shell = {
+    toolName: "exec_command",
+    command: "ema world post /world/qqbot/actions/message.post",
+    arguments: {},
+  };
+  expect(quality({ ...turn, toolCalls: [shell] })).toMatchObject({
+    calledMessagePost: false, calledAct: false, calledMemoryRead: false, silent: true,
+  });
+  const act = { toolName: "mcp__ema__act", arguments: { here: "current", world: "room", action: "rest" } };
+  const recall = { toolName: "mcp__ema__recall", arguments: { from: "own", query: "前天" } };
+  expect(quality({ ...turn, toolCalls: [act, recall] })).toMatchObject({
+    calledAct: true, calledMemoryRead: true, calledMessagePost: false, silent: true,
+  });
+  expect(quality(behavioralTurn(["收到"]))).toMatchObject({
+    calledMessagePost: false, silent: false, bubbleCount: 1,
+  });
+});
+it("does not estimate willingness to reply from number of bubbles, length or filler", () => {
+  for (const msgs of [
+    ["我想听你挑一首。"],
+    ["哈哈，我想听你挑一首。"],
+    ["我想听", "你挑一首。"],
+  ]) {
+    const turn = behavioralTurn(msgs);
+    expect(quality(turn)).toMatchObject({
+      continuation: "unjudged",
+      isDeadEndPeriod: null,
+    });
+    expect(quality(turn, { continuation: "blocked" }).isDeadEndPeriod).toBe(
+      true,
+    );
+    expect(
+      quality(turn, { continuation: "complete" }).isDeadEndPeriod,
+    ).toBe(false);
+  }
+});
+
+it("blocks background & and mismatched --world-url in behavioral tool firewall", () => {
+  const policy = { allowedWorldUrl: "http://127.0.0.1:43127" };
+  expect(
+    evaluateToolFirewallDecision(
+      {
+        toolName: "exec_command",
+        command: "ema world ls --world-url http://127.0.0.1:17480",
+      },
+      policy,
+    ).decision,
+  ).toBe("deny");
+  expect(
+    evaluateToolFirewallDecision(
+      {
+        toolName: "exec_command",
+        command: "ema world ls --url http://127.0.0.1:43127 & whoami",
+      },
+      policy,
+    ).decision,
+  ).toBe("deny");
+  expect(
+    evaluateToolFirewallDecision(
+      {
+        toolName: "exec_command",
+        command: "ema world ls --world-url http://127.0.0.1:43127",
+      },
+      policy,
+    ).decision,
+  ).toBe("allow");
 });

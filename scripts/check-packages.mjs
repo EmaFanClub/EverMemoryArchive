@@ -9,19 +9,20 @@
  *        - every `peerDependencies` entry marked `optional: true` in `peerDependenciesMeta`
  *        - zero `preinstall` / `install` / `postinstall` scripts
  *        - `engines.node` declared
- *   2. Every `@penguinharness/*` `.tgz` tarball produced by `pnpm pack`:
+ *   2. Every public `.tgz` tarball produced by `pnpm pack`:
  *        - ships its declared `main` entry (e.g. `dist/index.js`)
  *        - contains zero unresolved `"workspace:"` protocol specifiers in packed `package.json`
  *        - for `@penguinharness/use-ema`, ships the World worker and self-contained codecs
  *        - for `@penguinharness/ema-studio`, ships the workbench, views, iframe bundle and stylesheet
  *
  * Usage:
- *   node scripts/check-packages.mjs [--manifests-only | --smoke-use-ema | --pack-use-ema | --pack-studio]
+ *   node scripts/check-packages.mjs [--manifests-only | --smoke-use-ema | --pack-use-ema | --pack-studio | --release-dir <dir>]
  */
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
-import { createRequire, isBuiltin } from "node:module";
+import { isBuiltin } from "node:module";
+import { isDeepStrictEqual } from "node:util";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -103,72 +104,95 @@ function isBareNonNodeSpecifier(spec) {
   return true;
 }
 
-// The published portal ships its private modules, not workspace links.
-export function verifyPortalOutput(dir) {
+const CLI = "@prism-shadow/EverMemoryArchive";
+
+function verifyCli(dir, pkg, workspace) {
+  const bin = path.join(dir, "dist/cli/bin.js");
+  if (pkg.bin?.ema?.replace(/^\.\//, "") !== "dist/cli/bin.js" || pkg.main || pkg.types || Object.keys(pkg.exports ?? {}).length ||
+      !fs.readFileSync(bin, "utf8").startsWith("#!/usr/bin/env node")) {
+    throw new Error("EMA must ship the runnable CLI, not a library.");
+  }
+  if (process.platform !== "win32") fs.accessSync(bin, fs.constants.X_OK);
+  const commands = JSON.parse(fs.readFileSync(path.join(dir, "dist/cli/plugins.json"), "utf8"));
+  const contributions = workspace.filter(({ pkg }) => pkg.emaCli);
+  if (commands.length !== contributions.length) throw new Error("Stale EMA CLI command list.");
+  for (const { file, pkg } of contributions) {
+    const checkout = `../../plugins/${path.basename(path.dirname(file))}/${pkg.exports["./cli"].default.slice(2)}`;
+    if (!commands.some(command => isDeepStrictEqual(command, { ...pkg.emaCli, name: pkg.name, checkout }))) {
+      throw new Error(`Missing or stale CLI contribution from ${pkg.name}.`);
+    }
+  }
+  for (const name of ["bwrap-whitelist", "sandbox-profile"]) {
+    const file = path.join(dir, "dist/penguin/bin", name);
+    if (!fs.readFileSync(file).equals(fs.readFileSync(path.join(REPO_ROOT, "packages/ema-penguin/bin", name)))) {
+      throw new Error(`Wrong CLI sandbox asset: ${name}`);
+    }
+    if (process.platform !== "win32" && name === "bwrap-whitelist") fs.accessSync(file, fs.constants.X_OK);
+  }
+}
+
+// Inspect the same JS and declarations locally and after extraction. Private
+// workspace links are build inputs only; public CLI extensions are not private.
+export function verifyDistributionOutput(dir) {
   const pkg = JSON.parse(fs.readFileSync(path.join(dir, "package.json"), "utf8"));
-  const internal = /^@prism-shadow\/ema-/;
+  const workspace = listWorkspacePackageManifests().map(file => ({
+    file, pkg: JSON.parse(fs.readFileSync(file, "utf8")),
+  }));
+  const publicNames = new Set(workspace.map(({ pkg }) => pkg.name));
+  const internal = name => name === CLI || (name.startsWith("@prism-shadow/ema-") && !publicNames.has(name));
   for (const field of ["dependencies", "optionalDependencies", "peerDependencies"]) {
     for (const dep of Object.keys(pkg[field] ?? {})) {
-      if (internal.test(dep)) throw new Error(`EMA cannot ship a private dependency: ${dep}`);
+      if (internal(dep)) throw new Error(`${pkg.name} cannot ship a private or CLI dependency: ${dep}`);
     }
   }
   for (const file of collectDeclaredPackageFiles(pkg)) {
-    if (!fs.existsSync(path.join(dir, file))) throw new Error(`Missing EMA entry: ${file}`);
+    if (!fs.existsSync(path.join(dir, file))) throw new Error(`Missing ${pkg.name} entry: ${file}`);
   }
-  const dist = path.resolve(dir, "dist");
+  if (pkg.name === CLI) verifyCli(dir, pkg, workspace);
+  const outputs = new Set(["dist"]);
+  for (const file of pkg.files ?? []) {
+    const ui = file.match(/^workbenches\/[^/]+\/ui\/dist(?:\/|$)/);
+    if (ui) outputs.add(ui[0].replace(/\/$/, ""));
+  }
+  for (const output of outputs) verifyBundledImports(pkg, path.resolve(dir, output), internal);
+}
+
+function verifyBundledImports(pkg, dist, internal) {
   for (const file of fs.readdirSync(dist, { recursive: true })) {
     if (!/\.(?:[cm]?js|d\.[cm]?ts)$/.test(file)) continue;
     const abs = path.join(dist, file);
     const text = fs.readFileSync(abs, "utf8");
-    const resolve = createRequire(abs).resolve;
-    for (const { specifier } of extractModuleReferencesFromSource(file, text)) {
-      if (!specifier) continue;
-      if (internal.test(specifier) || (specifier.startsWith("#") && !resolve(specifier).startsWith(dist + path.sep))) {
-        throw new Error(`EMA ${file} references a private package outside dist: ${specifier}`);
-      }
+    const declaration = /\.d\.[cm]?ts$/.test(file);
+    if (!declaration && /\b(?:spawn|execFile|exec)(?:Sync)?\s*\(\s*["'`](?:python(?:[23](?:\.\d+)?)?|py)(?:\.exe)?(?:["'`]|\s)/i.test(text)) {
+      throw new Error(`${pkg.name} directly invokes an external interpreter in ${file}`);
     }
-  }
-}
-
-function verifyBundledPluginSelfContained(pkgName, tgzPath, entries) {
-  const jsEntries = Array.from(entries).filter((e) =>
-    /^package\/dist\/.*\.(?:js|mjs|cjs)$/.test(e),
-  );
-  for (const entry of jsEntries) {
-    const fileRes = spawnSync("tar", ["-xOf", tgzPath, entry], {
-      encoding: "utf8",
-      maxBuffer: 32 * 1024 * 1024,
-    });
-    if (fileRes.status !== 0) {
-      throw new Error(`Failed to read ${entry} from ${pkgName} tarball: ${fileRes.stderr || ""}`);
-    }
-    // Check the shipped code, not just manifest dependencies. This also
-    // catches inline interpreter snippets in an otherwise bundled plugin.
-    if (/\b(?:spawn|execFile|exec)(?:Sync)?\s*\(\s*["'`](?:python(?:[23](?:\.\d+)?)?|py)(?:\.exe)?(?:["'`]|\s)/i.test(fileRes.stdout))
-      throw Error(pkgName + " directly invokes an external interpreter in " + entry);
-    const refs = extractModuleReferencesFromSource(entry, fileRes.stdout || "");
-    for (const ref of refs) {
-      if (ref.kind === "static" && isBareNonNodeSpecifier(ref.specifier)) {
-        throw new Error(
-          `${pkgName} tarball entry "${entry}" has unbundled bare static import "${ref.specifier}" (violates G-3 zero-npm self-containment).`,
-        );
+    for (const { kind, specifier: spec } of extractModuleReferencesFromSource(file, text)) {
+      if (!spec || isBuiltin(spec)) continue;
+      const name = spec.startsWith("@") ? spec.split("/").slice(0, 2).join("/") : spec.split("/")[0];
+      if (internal(name) || spec.startsWith("#") || spec.startsWith("file:") || path.isAbsolute(spec) ||
+          /(?:^|\/)packages\/ema(?:-|\/)/.test(spec)) {
+        throw new Error(`${pkg.name} ${file} references an unpublished module: ${spec}`);
       }
-      if (
-        ref.kind === "dynamic" &&
-        typeof ref.specifier === "string" &&
-        isBareNonNodeSpecifier(ref.specifier) &&
-        !ALLOWED_OPTIONAL_DYNAMIC_BARE_IMPORTS.has(ref.specifier)
-      ) {
-        throw new Error(
-          `${pkgName} tarball entry "${entry}" has unbundled bare dynamic import "${ref.specifier}" (violates G-3 zero-npm self-containment).`,
-        );
+      if (spec.startsWith(".")) {
+        const target = path.resolve(path.dirname(abs), spec);
+        // The service resolves its own installed version with createRequire.
+        if (target === path.resolve(dist, "../package.json")) continue;
+        const types = target.replace(/\.([cm]?)js$/, ".d.$1ts");
+        if (!target.startsWith(dist + path.sep) || !(fs.existsSync(target) || (declaration && fs.existsSync(types)))) {
+          throw new Error(`${pkg.name} ${file} has an unresolved local import: ${spec}`);
+        }
+      } else if (!declaration && isBareNonNodeSpecifier(spec)) {
+        if (pkg.name === CLI && Object.hasOwn(pkg.dependencies, name)) continue;
+        if (pkg.name === "@penguinharness/ema-world-bilibili" &&
+            kind === "dynamic" && ALLOWED_OPTIONAL_DYNAMIC_BARE_IMPORTS.has(spec)) continue;
+        throw new Error(`${pkg.name} ${file} has unbundled bare ${kind} import "${spec}" (G-3).`);
       }
     }
   }
 }
 
 export function listWorkspacePackageManifests(repoRoot = REPO_ROOT) {
-  // Private capability packages build before EMA but ship only inside its dist.
+  // Only public manifests describe release artifacts; private packages are build inputs.
   return ["packages", "plugins"].flatMap((root) => {
     const dir = path.join(repoRoot, root);
     if (!fs.existsSync(dir)) return [];
@@ -255,7 +279,7 @@ export function studioReleaseAsset(tgzPath, version, bytes) {
   return { out, bytes, integrity };
 }
 
-function verifySingleTarball(manifestPath, env, keepStudio = false) {
+function verifySingleTarball(manifestPath, env, keepStudio = false, releaseDir) {
   const pkg = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
   const pkgDir = path.dirname(manifestPath);
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "ema-pack-check-"));
@@ -342,15 +366,9 @@ function verifySingleTarball(manifestPath, env, keepStudio = false) {
       );
     }
 
-    if (typeof pkg.name === "string" && pkg.name.startsWith("@penguinharness/")) {
-      verifyBundledPluginSelfContained(pkg.name, tgzPath, entries);
-    }
-    if (pkg.name === "@prism-shadow/EverMemoryArchive") {
-      execFileSync("tar", ["-xzf", tgzPath], { cwd: tmpDir });
-      verifyPortalOutput(path.join(tmpDir, "package"));
-    }
+    execFileSync("tar", ["-xzf", tgzPath], { cwd: tmpDir });
+    verifyDistributionOutput(path.join(tmpDir, "package"));
     if (service || studio) {
-      execFileSync("tar", ["-xzf", tgzPath], { cwd: tmpDir });
       execFileSync(process.execPath, [path.join(REPO_ROOT, "e2e/use-ema.install.mjs")], {
         cwd: tmpDir,
         env: { HOME: tmpDir, USERPROFILE: tmpDir, PENGUIN_API_URL: "https://penguin.invalid" },
@@ -361,40 +379,24 @@ function verifySingleTarball(manifestPath, env, keepStudio = false) {
         return studioReleaseAsset(tgzPath, pkg.version, fs.readFileSync(tgzPath));
       }
     }
+    if (releaseDir) fs.copyFileSync(tgzPath, path.join(releaseDir, tarballs[0]), fs.constants.COPYFILE_EXCL);
     return pkg.name;
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 }
 
-export function verifyAllPluginTarballs(repoRoot = REPO_ROOT, env = process.env) {
-  const manifests = listWorkspacePackageManifests(repoRoot);
-  const verified = [];
-
-  for (const manifestPath of manifests) {
-    const pkg = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
-    if (typeof pkg.name !== "string" || !pkg.name.startsWith("@penguinharness/")) continue;
-    verified.push(verifySingleTarball(manifestPath, env));
-  }
-
-  return verified;
+export function verifyAllWorkspaceTarballs(repoRoot = REPO_ROOT, env = process.env, releaseDir) {
+  // Never upload a second, unchecked pack or mix it with stale archives.
+  if (releaseDir) fs.mkdirSync(releaseDir);
+  return listWorkspacePackageManifests(repoRoot).map(file => verifySingleTarball(file, env, false, releaseDir));
 }
-
-export function verifyAllWorkspaceTarballs(repoRoot = REPO_ROOT, env = process.env) {
-  const manifests = listWorkspacePackageManifests(repoRoot);
-  const verified = [];
-  for (const manifestPath of manifests) {
-    verified.push(verifySingleTarball(manifestPath, env));
-  }
-  return verified;
-}
-
-export const verifyUseEmaTarball = verifyAllPluginTarballs;
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const [, , mode] = process.argv;
-  if (process.argv.length > 3 || (mode && !["--manifests-only", "--smoke-use-ema", "--pack-use-ema", "--pack-studio"].includes(mode))) {
-    console.error("Usage: node scripts/check-packages.mjs [--manifests-only | --smoke-use-ema | --pack-use-ema | --pack-studio]");
+  const [, , mode, releaseDir] = process.argv;
+  if (mode === "--release-dir" ? process.argv.length !== 4 || !path.isAbsolute(releaseDir) :
+      process.argv.length > 3 || (mode && !["--manifests-only", "--smoke-use-ema", "--pack-use-ema", "--pack-studio"].includes(mode))) {
+    console.error("Usage: node scripts/check-packages.mjs [--manifests-only | --smoke-use-ema | --pack-use-ema | --pack-studio | --release-dir <dir>]");
     process.exit(2);
   }
   const checked = verifyZeroNpmPlugins(REPO_ROOT);
@@ -418,8 +420,8 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
       console.log("[pack:studio]", out, integrity);
     }
     console.log("[pack:studio] Release assets only. Penguin cannot import a local .tgz as a ZIP or CLI file path.");
-  } else if (!mode) {
-    const packed = verifyAllWorkspaceTarballs(REPO_ROOT);
+  } else if (!mode || mode === "--release-dir") {
+    const packed = verifyAllWorkspaceTarballs(REPO_ROOT, process.env, releaseDir);
     console.log(
       `[check:packages] Verified ${packed.length} workspace tarballs (zero workspace: leaks, all exports/types/bin/assets & G-3 AST zero-bare-import verified).`,
     );

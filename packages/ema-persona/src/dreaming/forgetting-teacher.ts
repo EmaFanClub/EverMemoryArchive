@@ -1,7 +1,7 @@
-import { extractJsonFromLlm, type LlmCallMetrics, type LlmCallOptions } from "#penguin/sse-stream.js";
-import type { PenguinServerLLMClient } from "#penguin/llm-client.js";
-import { sumMetrics } from "#penguin/pricing.js";
-import { checkForgetting, type ForgettingCheck } from "#memory/forgetting.js";
+import { extractJsonFromLlm, type LlmCallMetrics, type LlmCallOptions } from "@prism-shadow/ema-penguin/sse-stream.js";
+import type { PenguinServerLLMClient } from "@prism-shadow/ema-penguin/llm-client.js";
+import { sumMetrics } from "@prism-shadow/ema-penguin/pricing.js";
+import { checkForgetting, type ForgettingCheck } from "@prism-shadow/ema-memory/forgetting.js";
 import type { DreamForgettingTeacher, ForgettingEvalResult, EmaMicroDreamConfig } from "./micro-dream-types.js";
 
 export type BlindReaderTeacherOptions = Pick<EmaMicroDreamConfig, "evaluatorAgentId" | "model"> & {

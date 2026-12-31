@@ -6,9 +6,9 @@
  */
 
 import fs from "node:fs";
-import type { RawScriptLine, SceneWindow, TurnBundle } from "#persona/state.js";
-import { liveItem, type EpisodicWindowSlice } from "#memory/episodes.js";
-import type { MemoryItem } from "#memory/records.js";
+import type { RawScriptLine, SceneWindow, TurnBundle } from "@prism-shadow/ema-persona/state.js";
+import { liveItem, type EpisodicWindowSlice } from "@prism-shadow/ema-memory/episodes.js";
+import type { MemoryItem } from "@prism-shadow/ema-memory/records.js";
 
 export interface RawScriptScene {
   scene_id: string;

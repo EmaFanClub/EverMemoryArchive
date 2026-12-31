@@ -1,6 +1,6 @@
 /** Portable HD0 vocabulary. This is metadata, not an executor or a grant.
  * No player words, asset paths, arbitrary targets, command strings or scripts. */
-import type { ActionDefinition, WorldFact, WorldObjectRef } from "@prism-shadow/EverMemoryArchive/world-sdk";
+import type { ActionDefinition, WorldFact, WorldObjectRef } from "@prism-shadow/ema-world/scene";
 const family = (group:string, labels:Record<string,string>):ActionDefinition[] =>
   Object.entries(labels).map(([id,label])=>Object.freeze({id,group,label}));
 

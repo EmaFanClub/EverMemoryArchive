@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { createInitialPersonalityTemplate } from "#persona";
-import { extractJsonFromLlm, type LlmCallResponse } from "#penguin/sse-stream.js";
-import { formatMemoryIndexMarkdown } from "#memory/memory-index.js";
+import { createInitialPersonalityTemplate } from "@prism-shadow/ema-persona/personality.js";
+import { extractJsonFromLlm, type LlmCallResponse } from "@prism-shadow/ema-penguin/sse-stream.js";
+import { formatMemoryIndexMarkdown } from "@prism-shadow/ema-memory/memory-index.js";
 import { parseStudentTurnOutput } from "../src/student.js";
-import { renderCompanionAgentsMd } from "#persona/sync.js";
+import { renderCompanionAgentsMd } from "@prism-shadow/ema-persona/sync.js";
 import type { RawGalgameScript } from "../src/dataset.js";
 import {
   buildPersonaTomlDataset, EmaPersonaTrainer, filterPostTrainingMemoryIndex, formatInputLine,

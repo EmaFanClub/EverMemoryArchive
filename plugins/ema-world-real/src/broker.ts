@@ -1,11 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { readFileSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
-import {
-  type AccessState,
-  type WorldAccessPort,
-  type AccessOperation,
-} from "@prism-shadow/EverMemoryArchive/world-sdk";
+import type { AccessState, AccessOperation, WorldAccessPort } from "@prism-shadow/ema-world/world-access.js";
 import {
   OutdoorSource,
   defaults,

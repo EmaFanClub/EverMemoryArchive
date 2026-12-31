@@ -5,7 +5,7 @@ import { fixture, fixtureHome } from "./fixture.mjs";
 import { withRoom } from "./presence-fixture.mjs";
 import { pageFor, visitorView } from "./presence-page.mjs";
 import { pairedActor } from "../../ema-world-room/runtime/tests/paired-fixture.mjs";
-import { digest, save } from "@prism-shadow/EverMemoryArchive/actor";
+import { digest, save } from "@prism-shadow/ema-actor";
 import { outsideText, privateChannel, postOnce, routeFor } from "../../ema-world-qqbot/src/delivery.mjs";
 const { Journal, page }=await import("../resident/journal.mjs");
 const noon=Date.parse("2026-06-18T12:00:00+08:00")/1000;

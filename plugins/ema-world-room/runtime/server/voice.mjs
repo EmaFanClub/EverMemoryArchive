@@ -34,8 +34,10 @@ async function renderOnHost(residentId) {
       // An in-room aside isn't a Studio turn. Use the very same EMA adapter
       // and voice config without creating a fake bubble or modifying memory.
       const { readFileSync } = await import("node:fs");
-      const { MiniMaxTtsSynthesizer, loadEmaGlobalConfigFromText, sanitizeTextForMiniMaxTts } =
-        await import(pathToFileURL(home + "/work/org/ema/EverMemoryArchive/packages/ema/dist/index.js"));
+      const packages = home + "/work/org/ema/EverMemoryArchive/packages/";
+      const { loadEmaGlobalConfigFromText } = await import(pathToFileURL(packages + "ema-penguin/dist/project.js"));
+      const { MiniMaxTtsSynthesizer, sanitizeTextForMiniMaxTts } =
+        await import(pathToFileURL(packages + "ema-cognition/dist/senses/minimax-tts.js"));
       const file = home + "/.penguin/data/projects/default_project/agents/system_agent/app/data/ema/config.toml";
       const config = loadEmaGlobalConfigFromText(readFileSync(file, "utf8"), file).senses?.tts;
       if (!config || typeof remark !== "string" || Array.from(remark).length > 108) throw Error();

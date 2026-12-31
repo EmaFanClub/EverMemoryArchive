@@ -1,6 +1,6 @@
 // Local visitor controller. The SDK owns claims/progress, this adapter supplies
 // contact evidence from the simulation. Rendering is a read-only, optional view.
-import {itemLedger,acquireItem,releaseItem,stepItem,itemReceipt} from "@prism-shadow/EverMemoryArchive/scene";
+import {itemLedger,acquireItem,releaseItem,stepItem,itemReceipt} from "@prism-shadow/ema-world/scene";
 import {sinkDuration} from "./sink-steps.mjs";
 import {stairTime} from "./stool.mjs";
 import {placesAction} from "./places.mjs";

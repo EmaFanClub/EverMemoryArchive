@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { parse } from "smol-toml";
-import { updateEmaSensesSection } from "@prism-shadow/EverMemoryArchive";
+import { updateEmaSensesSection } from "@prism-shadow/ema-penguin/project-write.js";
 
 // Studio administers only its own service entry. Teacher can choose an
 // individual voice, but never receives a credential or a file path.

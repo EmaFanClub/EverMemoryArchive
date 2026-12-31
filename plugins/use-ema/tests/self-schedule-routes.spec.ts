@@ -1,6 +1,7 @@
 import type { WorldClient } from "../src/world-client.js";
 import { describe, expect, it, vi } from "vitest";
-import { postWorldMessages, SimpleEmaRouter } from "@prism-shadow/EverMemoryArchive";
+import { postWorldMessages } from "@prism-shadow/ema-world/world-post.js";
+import { SimpleEmaRouter } from "@prism-shadow/ema-world/router.js";
 import { createUseEmaRoutes } from "../src/routes.js";
 
 const channel = "qqbot:group:TEST";

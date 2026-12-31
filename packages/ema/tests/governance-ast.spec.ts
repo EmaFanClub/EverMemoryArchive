@@ -6,9 +6,6 @@ import {
   checkPackageBoundaries,
   extractModuleReferencesFromSource,
 } from "../../../scripts/check-governance.mjs";
-import { loadEmaAgentConfig } from "#penguin/sandbox.js";
-import { evaluateToolFirewallDecision } from "./e2e/worlds.js";
-import { SqliteWorldStore } from "#world/worlds/sqlite-store.js";
 
 describe("Governance AST module reference extractor (G-5)", () => {
   it("extracts static, multiline re-export, type import, dynamic import, const alias, and createRequire", () => {
@@ -75,26 +72,37 @@ describe("Governance AST module reference extractor (G-5)", () => {
     );
   });
 
-  it("catches world-plugin /prompts imports, relative package escapes, non-literal dynamic imports, and missing world-sdk.d.ts", () => {
+  it("checks World imports against real package exports and built declarations", () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "ema-gov-s4-"));
     try {
       fs.mkdirSync(path.join(tmp, "packages/ema/src"), { recursive: true });
+      fs.mkdirSync(path.join(tmp, "packages/ema-world"), { recursive: true });
       fs.mkdirSync(path.join(tmp, "plugins/ema-world-demo/src"), { recursive: true });
       fs.writeFileSync(
         path.join(tmp, "packages/ema/package.json"),
         JSON.stringify({ name: "@prism-shadow/EverMemoryArchive" }),
       );
       fs.writeFileSync(
+        path.join(tmp, "packages/ema-world/package.json"),
+        JSON.stringify({ name: "@prism-shadow/ema-world", private: true, exports: { ".": "./dist/index.js" } }),
+      );
+      fs.writeFileSync(
+        path.join(tmp, "plugins/ema-world-demo/package.json"),
+        JSON.stringify({ name: "@penguinharness/ema-world-demo", devDependencies: { "@prism-shadow/ema-world": "workspace:*" } }),
+      );
+      fs.writeFileSync(
         path.join(tmp, "plugins/ema-world-demo/src/bad.ts"),
         `
           import { x } from "@prism-shadow/EverMemoryArchive/prompts";
+          import { World } from "@prism-shadow/ema-world";
+          import { hidden } from "@prism-shadow/ema-world/dist/private.js";
           import { loadEmaAgentConfig } from "../../../packages/ema/src/index.js";
           export async function load(name: string) { return import(name); }
         `,
       );
       const errors: string[] = [];
       checkPackageBoundaries(
-        ["plugins/ema-world-demo/src/bad.ts"],
+        ["plugins/ema-world-demo/package.json", "plugins/ema-world-demo/src/bad.ts"],
         { allowedLegacyCoreWorlds: [] },
         errors,
         tmp,
@@ -102,68 +110,11 @@ describe("Governance AST module reference extractor (G-5)", () => {
       expect(errors.some((e) => e.includes("/prompts"))).toBe(true);
       expect(errors.some((e) => e.includes("escapes into packages/ema"))).toBe(true);
       expect(errors.some((e) => e.includes("non-literal dynamic import"))).toBe(true);
-      expect(errors.some((e) => e.includes("Missing packages/ema/dist/world-sdk.d.ts"))).toBe(true);
+      expect(errors.some((e) => e.includes("Missing packages/ema-world/dist/index.d.ts"))).toBe(true);
+      expect(errors.some((e) => e.includes("@prism-shadow/ema-world/dist/private.js"))).toBe(true);
+      expect(errors.some((e) => e.includes('"@prism-shadow/ema-world"'))).toBe(false);
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true });
-    }
-  });
-});
-
-describe("Wave S4 P2 core hardening", () => {
-  it("blocks background & and mismatched --world-url in behavioral tool firewall", () => {
-    const policy = { allowedWorldUrl: "http://127.0.0.1:43127" };
-    expect(
-      evaluateToolFirewallDecision(
-        {
-          toolName: "exec_command",
-          command: "ema world ls --world-url http://127.0.0.1:17480",
-        },
-        policy,
-      ).decision,
-    ).toBe("deny");
-    expect(
-      evaluateToolFirewallDecision(
-        {
-          toolName: "exec_command",
-          command: "ema world ls --url http://127.0.0.1:43127 & whoami",
-        },
-        policy,
-      ).decision,
-    ).toBe("deny");
-    expect(
-      evaluateToolFirewallDecision(
-        {
-          toolName: "exec_command",
-          command: "ema world ls --world-url http://127.0.0.1:43127",
-        },
-        policy,
-      ).decision,
-    ).toBe("allow");
-  });
-
-  it("rejects path traversal agentId in loadEmaAgentConfig", () => {
-    expect(() =>
-      loadEmaAgentConfig("../../etc", { appDataDir: "/tmp/nonexistent-ema-app" }),
-    ).toThrow(/Invalid agentId/);
-  });
-
-  it("supports refunding passive reply window and daily quota on pre-send failure", () => {
-    const store = new SqliteWorldStore(":memory:");
-    try {
-      const now = Date.now();
-      store.recordReplyWindow("qqbot:c2c:u1", "msg-1", 60_000, now, { maxReplies: 1 });
-      const claimed = store.consumeReplyWindow("qqbot:c2c:u1", now, "msg-1");
-      expect(claimed?.msgSeq).toBe(1);
-      expect(store.consumeReplyWindow("qqbot:c2c:u1", now, "msg-1")).toBeNull();
-      store.refundReplyWindow("qqbot:c2c:u1", "msg-1", 1);
-      expect(store.consumeReplyWindow("qqbot:c2c:u1", now, "msg-1")?.msgSeq).toBe(1);
-
-      expect(store.reserveDailyQuota("qqbot:app1", "2026-12-10", 1)).toBe(true);
-      expect(store.reserveDailyQuota("qqbot:app1", "2026-12-10", 1)).toBe(false);
-      store.refundDailyQuota("qqbot:app1", "2026-12-10");
-      expect(store.reserveDailyQuota("qqbot:app1", "2026-12-10", 1)).toBe(true);
-    } finally {
-      store.close();
     }
   });
 });

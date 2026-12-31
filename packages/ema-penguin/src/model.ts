@@ -1,4 +1,4 @@
-import { cognitionFor, type EmaCognitionConfig } from "#cognition/profile.js";
+import { cognitionFor, type EmaCognitionConfig } from "@prism-shadow/ema-cognition/profile.js";
 
 export interface EmaPersonaModelOverride {
   provider?: string;

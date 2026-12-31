@@ -1,5 +1,6 @@
 import { join } from "node:path";
-import { sanitizeTextForMiniMaxTts, type EmaGlobalConfig, type EmaTtsSynthesizer } from "@prism-shadow/EverMemoryArchive";
+import { sanitizeTextForMiniMaxTts, type EmaTtsSynthesizer } from "@prism-shadow/ema-cognition/senses/index.js";
+import type { EmaGlobalConfig } from "@prism-shadow/ema-penguin/project.js";
 import { isStudioSource } from "../companion-contract.js";
 import { voiceDelivery } from "./delivery.js";
 import { SAFE_SEGMENT_RE } from "../shared.js";

@@ -2,7 +2,7 @@ import { Book, habitat as h, node, LIST, recent } from "./reading.mjs";
 import * as d from "./dwelling.mjs";
 import * as device from "./device.mjs";
 import { hd0Fixture, hd0SkillObject } from "../src/hd0-actions.ts";
-import { reject } from "@prism-shadow/EverMemoryArchive/actor";
+import { reject } from "@prism-shadow/ema-actor/runtime/io.mjs";
 
 const clip=(s,n)=>Array.from(s).slice(0,n).join("");
 const online=l=>l.habitat.hand==null && typeof l.r.fetch==="function";

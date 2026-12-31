@@ -11,14 +11,20 @@ import { stringify } from "smol-toml";
 import { sendPersonaChatMessage } from "../src/studio-chat.js";
 import { createUseEmaRoutes } from "../src/routes.js";
 import {
-  actorBinding, actorDigest, actorEvidence, type ActorBinding, DEFAULT_ACTOR_CONTEXT_BYTES, emptyMetrics, ensureEmaGlobalConfig, loadOrCreateCognitiveState,
-  parseSessionTraceTurns, PenguinServerLLMClient, readArchiveCheckpoint, saveCognitiveState, sceneWindow, sharedRoute, SimpleEmaInputBatcher,
-} from "@prism-shadow/EverMemoryArchive";
+  actorBinding, actorDigest, actorEvidence, DEFAULT_ACTOR_CONTEXT_BYTES, readArchiveCheckpoint,
+  sharedRoute, startActor, type ActorBinding,
+} from "@prism-shadow/ema-actor";
+import { emptyMetrics } from "@prism-shadow/ema-penguin/pricing.js";
+import { ensureEmaGlobalConfig } from "@prism-shadow/ema-penguin/project.js";
+import { loadOrCreateCognitiveState, saveCognitiveState } from "@prism-shadow/ema-persona/state.js";
+import { parseSessionTraceTurns } from "@prism-shadow/ema-penguin/trace-parser.js";
+import { PenguinServerLLMClient } from "@prism-shadow/ema-penguin/llm-client.js";
+import { sceneWindow } from "@prism-shadow/ema-memory";
+import { SimpleEmaInputBatcher } from "@prism-shadow/ema-cognition/input-batcher.js";
 import { createPersona, updatePersonaProfile } from "../src/services/persona-store.js";
 import { createCompanionMicroDreamCoordinator } from "../src/services/companion-lifecycle.js";
 import { roomView } from "../../ema-world-room-hd0/src/room-turn.js";
 import { closeAllBudgetLedgers, getOrCreateBudgetLedgerForPersona, leisureMeter } from "../src/services/budget-ledger.js";
-import { startActor } from "@prism-shadow/EverMemoryArchive/actor";
 import { Journal } from "../../ema-world-room-hd0/resident/journal.mjs";
 import { hd0, mountedHD0, readEpisodes } from "./hd0.js";
 import { actorCall, actorTools } from "./actor-tools.js";

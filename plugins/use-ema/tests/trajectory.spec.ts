@@ -11,7 +11,8 @@ import {
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { DatabaseSync } from "node:sqlite";
-import { ActorStore, ACTOR_STORE_FILE, readingRoute, recordPageReceipt } from "@prism-shadow/EverMemoryArchive";
+import { ActorStore, ACTOR_STORE_FILE } from "@prism-shadow/ema-actor";
+import { readingRoute, recordPageReceipt } from "@prism-shadow/ema-world/reading/index.js";
 import { getTrajectory } from "../src/services/trajectory.js";
 import { decodeAttempts, noteTurn, type TurnMeta } from "../src/services/trajectory-store.js";
 import { handleWorkbenchRequest } from "../src/module.js";

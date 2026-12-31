@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {recallAssociations} from "@prism-shadow/EverMemoryArchive/actor";
+import {recallAssociations} from "@prism-shadow/ema-memory/cognition/semantic-memory.js";
 import {skyForEncounter} from "../server/real-world.mjs";
 
 test("stored links recall from live matching cues only; no editing turn, crossover or renewal",()=>{

@@ -1,6 +1,6 @@
 // Neither actor nor browser supplies an address, handle, project or HTTP target.
 // Only an operator-pinned route of the existing active plugin is eligible.
-import {postReceipt} from "@prism-shadow/EverMemoryArchive/world-sdk";
+import { postReceipt } from "@prism-shadow/ema-action";
 import {audienceFor, configured} from "./pin.mjs";
 
 // Same wire boundary at selection, reservation and post. This is not a

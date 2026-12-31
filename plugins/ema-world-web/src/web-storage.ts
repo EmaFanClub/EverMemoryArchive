@@ -9,7 +9,7 @@ import {
   formatAgentRelativeTime,
   type EmaChannelItem,
   type EmaNode,
-} from "@prism-shadow/EverMemoryArchive/world-sdk";
+} from "@prism-shadow/ema-world/channel.js";
 import type {
   WebChannel,
   WebChannelKind,

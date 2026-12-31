@@ -1,7 +1,8 @@
 // HD0 owns physical reachability and the mounted edition, not reading policy.
 import { existsSync, realpathSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
-import { installation, ROOT, digest, exact, read, reject } from "@prism-shadow/EverMemoryArchive/actor";
+import { installation, ROOT } from "@prism-shadow/ema-actor/runtime/actor/identity.mjs";
+import { digest, exact, read, reject } from "@prism-shadow/ema-actor/runtime/io.mjs";
 import { Book, classic } from "./reading-library.mjs";
 import { matchesHD0Target } from "../src/hd0-actions.ts";
 import { bookCapacity as CAPACITY, bookLocation as where, bookBlock, bookConflict,

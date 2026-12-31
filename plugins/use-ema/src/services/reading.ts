@@ -1,9 +1,9 @@
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 import {
-  DiscoveryShelf, readingRoute, readPageReceipts, recordPageReceipt,
-  type DiscoveryCard, type EmaGlobalConfig,
-} from "@prism-shadow/EverMemoryArchive";
+  DiscoveryShelf, readingRoute, readPageReceipts, recordPageReceipt, type DiscoveryCard,
+} from "@prism-shadow/ema-world/reading/index.js";
+import type { EmaGlobalConfig } from "@prism-shadow/ema-penguin/project.js";
 import { asRecord, SAFE_SEGMENT_RE } from "../shared.js";
 import { publishedInstance } from "./persona-store.js";
 
