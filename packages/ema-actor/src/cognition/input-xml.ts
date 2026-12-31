@@ -1,7 +1,7 @@
 import { XMLBuilder, XMLValidator } from "fast-xml-parser";
-import { worldSpeaker } from "#actor/contact.js";
-import type { ContextTurn } from "./input-batcher.js";
-import type { EmaInput, EmaAttachment } from "#world/interfaces.js";
+import { worldSpeaker } from "../contact.js";
+import type { ContextTurn } from "./context-perception.js";
+import type { EmaInput, EmaAttachment } from "#world";
 
 const xmlBuilder = new XMLBuilder({
   ignoreAttributes: false,
@@ -16,8 +16,7 @@ const xmlBuilder = new XMLBuilder({
  * Validates whether an XML string is well-formed using fast-xml-parser.
  */
 export function validateInputXml(xml: string): boolean {
-  const result = XMLValidator.validate(xml);
-  return result === true;
+  return XMLValidator.validate(xml) === true;
 }
 
 export interface FormatBatchXmlOptions {
@@ -30,35 +29,14 @@ export interface FormatBatchXmlOptions {
   includeMessageTime?: boolean;
 }
 
-export function formatLocalHms(timestampMs: number): string {
-  const d = new Date(timestampMs);
-  const hh = String(d.getHours()).padStart(2, "0");
-  const mm = String(d.getMinutes()).padStart(2, "0");
-  const ss = String(d.getSeconds()).padStart(2, "0");
-  return `${hh}:${mm}:${ss}`;
-}
+const formatLocalHms = (at: number) => new Date(at).toTimeString().slice(0, 8);
 
 export const MAX_OBSERVER_CONTEXT_MESSAGES = 15;
 
 function sanitizeXmlSafeText(raw: string, maxChars: number): string {
-  // Strip XML 1.0 illegal control chars, non-characters (U+FFFE/U+FFFF), and lone UTF-16 surrogates
-  let cleaned = raw.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\uFFFE\uFFFF]/g, " ");
-  let safeSurrogates = "";
-  for (let i = 0; i < cleaned.length; i++) {
-    const code = cleaned.charCodeAt(i);
-    if (code >= 0xd800 && code <= 0xdbff) {
-      const next = i + 1 < cleaned.length ? cleaned.charCodeAt(i + 1) : 0;
-      if (next >= 0xdc00 && next <= 0xdfff) {
-        safeSurrogates += cleaned[i] + cleaned[i + 1];
-        i += 1;
-      }
-    } else if (code >= 0xdc00 && code <= 0xdfff) {
-      // Skip unpaired low surrogate
-    } else {
-      safeSurrogates += cleaned[i];
-    }
-  }
-  cleaned = safeSurrogates.replace(/\s+/g, " ").trim();
+  // In Unicode mode a valid surrogate pair is one code point, not two lone surrogates.
+  const cleaned = raw.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\uFFFE\uFFFF]/gu, " ")
+    .replace(/[\uD800-\uDFFF]/gu, "").replace(/\s+/g, " ").trim();
   const chars = Array.from(cleaned);
   return chars.length > maxChars ? `${chars.slice(0, maxChars).join("")}...` : cleaned;
 }

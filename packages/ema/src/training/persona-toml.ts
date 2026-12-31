@@ -9,7 +9,7 @@
  */
 
 import type { CompanionPersonality } from "../persona/persona-mutator.js";
-import type { SceneMemoryIndexItem } from "#actor/cognition/types.js";
+import type { SceneMemoryIndexItem } from "#memory/records.js";
 import {
   washGalgameScript, type RawGalgameScript, type RawScriptLine, type RawScriptScene,
   type ScriptLineType, type WashedDataset,

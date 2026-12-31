@@ -11,7 +11,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { parse as parseToml, stringify as stringifyToml } from "smol-toml";
 import type { LlmCallMetrics } from "../penguin/sse-stream.js";
-import type { SceneMemoryIndexItem } from "#actor/cognition/types.js";
+import type { SceneMemoryIndexItem } from "#memory/records.js";
 import { PenguinServerLLMClient } from "../penguin/llm-client.js";
 import { sumMetrics } from "../penguin/pricing.js";
 import {

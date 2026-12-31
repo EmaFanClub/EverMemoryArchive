@@ -7,7 +7,7 @@ import {join} from "node:path";
 import {fileURLToPath,pathToFileURL} from "node:url";
 import {fork,newborn,observe} from "./twin-lab.mjs";
 import {reviewTrajectory,actorHistory,microDream,actorProjection,DEFAULT_ACTOR_CONTEXT_BYTES,
-  memoryCue,prepareMicroDream,recollect,worldSpeaker} from "../packages/ema/dist/actor/index.js";
+  memoryCue,prepareMicroDream,recollect,worldSpeaker} from "../packages/ema/dist/actor.js";
 const {memoryAblations,runMemoryReplay}=await replayFixture();
 const at = Date.UTC(2026, 1, 6, 18);
 const hour = 3600000;
@@ -318,9 +318,11 @@ if (process.argv[2]==="--locomo") {
     const revision="670642e2b1d0da048ce1ee7602831b96ee32cc9d";
     const pinned=execFileSync("git",["show",revision+":"+pinnedPath],{cwd:root,encoding:"utf8",env:{...process.env,GIT_NO_LAZY_FETCH:"1"}});
     // Keep the pinned selector, but supply the same authorized iterator as every other arm.
-    const B=replace(pinned,"clip, dialogue,","clip, actorEvidence,")+
+    const evidence=replace(pinned,"./actor-memory.js","#actor/cognition/actor-evidence.js");
+    const session=replace(evidence,"./actor-session.js","#actor/cognition/actor-session.js");
+    const B=replace(session,"clip, dialogue,","clip, actorEvidence,")+
       "\nfunction dialogue(chat,actor,now,audience,active,range){return actorEvidence(chat,actor,now,audience).lines(active,range);}";
-    const HC=readFileSync(new URL("packages/ema-actor/src/cognition/memory-association.ts",root),"utf8");
+    const HC=readFileSync(new URL("packages/ema-memory/src/cognition/memory-association.ts",root),"utf8");
     function replace(code,call,off) {
       assert.equal(code.split(call).length,2,"Expected exactly one "+call);
       return code.replace(call,off);
@@ -334,7 +336,7 @@ if (process.argv[2]==="--locomo") {
       off:noH(noC(HC)),base:replace(B,"if (budget>=0) extend(","if (false) extend(")};
     const result={};
     for (const [name,source] of Object.entries(sources)) {
-      const target=new URL("packages/ema/dist/actor/cognition/memory-association.js?arm="+name,root).href;
+      const target=new URL("packages/ema/dist/memory/cognition/memory-association.js?arm="+name,root).href;
       const hook=registerHooks({load:(url,ctx,next)=>url===target
         ? {source,format:"module-typescript",shortCircuit:true} : next(url,ctx)});
       try { result[name]=(await import(target)).prepareMicroDream; }

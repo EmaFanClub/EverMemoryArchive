@@ -17,7 +17,13 @@ export * from "#world/channel.js";
 export * from "#actor/contact.js";
 export { assertAgentIdentity } from "./penguin-identity.js";
 export * from "#world/router.js";
-export * from "./input-batcher.js";
+export { SimpleEmaInputBatcher, type EmaBatcherOptions, type InboxAttention } from "#actor/input-batcher.js";
+export { EmaChannelDeferManager, type ChannelDeferEntry, type ChannelDeferScheduleResult } from "#actor/channel-defer.js";
+export { ContextPerception, type ContextTurn } from "#actor/cognition/context-perception.js";
+export {
+  escapeXml, formatBatchToXml, MAX_OBSERVER_CONTEXT_MESSAGES, validateInputXml, type FormatBatchXmlOptions,
+} from "#actor/cognition/input-xml.js";
+export type { ContextStage, InboxMode, InboxBasis, InboxStage, InboxRoute, InboxEvent } from "#actor/inbox-store.js";
 export * from "./config.js";
 export * from "#world/worlds/sqlite-store.js";
 export * from "#world/worlds/party.js";

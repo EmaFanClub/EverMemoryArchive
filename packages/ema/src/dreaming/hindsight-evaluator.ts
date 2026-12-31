@@ -11,9 +11,9 @@
  */
 
 import type { LlmCallMetrics, LlmCallOptions } from "../penguin/sse-stream.js";
-import type { MemoryItem } from "#actor/cognition/types.js";
+import type { MemoryItem } from "#memory/records.js";
 import type { SceneWindow, TurnBundle } from "../training/dataset.js";
-import { matchedTurn, observedOS } from "../compaction/turn-evidence.js";
+import { matchedTurn, observedOS } from "#memory/episodes.js";
 import type { PenguinServerLLMClient } from "../penguin/llm-client.js";
 import { extractJsonFromLlm, type CompanionPersonality } from "../persona/persona-mutator.js";
 

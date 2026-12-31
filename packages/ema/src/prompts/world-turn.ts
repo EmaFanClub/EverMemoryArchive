@@ -1,6 +1,6 @@
 /** Shared prompts for incoming messages and the end of an explicit defer. */
 
-import { escapeXml, formatBatchToXml } from "../input-xml.js";
+import { escapeXml, formatBatchToXml } from "#actor/cognition/input-xml.js";
 import type { EmaInput } from "#world/interfaces.js";
 
 export function formatWorldLocalTimeContext(nowMs: number = Date.now()): string {

@@ -11,7 +11,7 @@
  */
 
 import type { LlmCallMetrics, LlmCallOptions } from "../penguin/sse-stream.js";
-import type { MemoryItem, SceneMemoryIndexItem } from "#actor/cognition/types.js";
+import type { MemoryItem, SceneMemoryIndexItem } from "#memory/records.js";
 import type { SceneWindow, TurnBundle } from "./dataset.js";
 import { PenguinServerLLMClient } from "../penguin/llm-client.js";
 import { sumMetrics } from "../penguin/pricing.js";

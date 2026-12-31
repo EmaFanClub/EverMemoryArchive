@@ -11,7 +11,7 @@ import { pageFor, visitorView } from "../plugins/ema-world-room-hd0/tests/presen
 import { Scene } from "../plugins/ema-world-room-hd0/runtime/scene.mjs";
 import { ActorRuntime } from "../plugins/ema-world-room-hd0/resident/service.mjs";
 import { DEFAULT_ACTOR_CONTEXT_BYTES, actorHistory, actorProjection, prepareMicroDream, recollect }
-  from "../packages/ema/dist/actor/index.js";
+  from "../packages/ema/dist/actor.js";
 
 // Remove the concern before sampling. Each replay owns its clock and changes.
 const policies = ["current","noConcern"];

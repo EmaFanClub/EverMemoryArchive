@@ -1,13 +1,9 @@
-
-import { countColdArchiveScenes, type CompanionCognitiveState } from "../compaction/archive-store.js";
+import { countColdArchiveScenes } from "#memory/archive/store.js";
+import { DEFAULT_D1_MAX_INDEX_BYTES, DEFAULT_D1_TARGET_INDEX_BYTES, measureMemoryIndexBytes } from "#memory/memory-index.js";
+import type { CompanionCognitiveState } from "../compaction/archive-store.js";
 import type { EmaMicroDreamEngine } from "./micro-dream.js";
-import {
-  DEFAULT_D1_MAX_INDEX_BYTES, DEFAULT_D1_TARGET_INDEX_BYTES, measureMemoryIndexBytes,
-  type CompressionDreamD1Result, type EmaMicroDreamConfig, type MicroDreamD0Result,
-} from "./micro-dream-types.js";
+import type { CompressionDreamD1Result as D1, EmaMicroDreamConfig, MicroDreamD0Result as D0 } from "./micro-dream-types.js";
 
-type D0 = MicroDreamD0Result;
-type D1 = CompressionDreamD1Result;
 const compression = (result: D0 | D1) => "status" in result ? result.d1Result : result;
 export interface MicroDreamCoordinatorOptions {
   engine: EmaMicroDreamEngine;

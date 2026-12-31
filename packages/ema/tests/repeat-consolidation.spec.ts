@@ -4,7 +4,7 @@ import {
   type EpochMemoryIndexItem,
   type SceneMemoryIndexItem,
 } from "../src/index.js";
-import { buildCompressionDreamD1Prompt } from "../src/dreaming/micro-dream-prompts.js";
+import { buildCompressionDreamD1Prompt } from "#memory/micro-dream.js";
 
 const oldIds = Array.from({ length: 8 }, (_, i) => "old" + i);
 const scene = (sceneId: string, order: number): SceneMemoryIndexItem => ({

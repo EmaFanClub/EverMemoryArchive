@@ -1,5 +1,96 @@
-import type { EpochMemoryIndexItem, SceneMemoryIndexItem } from "#actor/cognition/types.js";
-import type { IndexMigrationPlan } from "./micro-dream-types.js";
+import type { EpochMemoryIndexItem, SceneMemoryIndexItem } from "./records.js";
+import type { ColdArchiveEntry } from "./archive/verbatim.js";
+
+export function isPrivateMemoryScope(scope?: string): boolean {
+  if (!scope || typeof scope !== "string") return false;
+  const s = scope.trim().toLowerCase();
+  return s.includes(":c2c:") || s.startsWith("private:") || s.includes(":dm:");
+}
+
+/**
+ * Formats the In-Context MemoryIndex (supporting both L1 Epoch rollups and L0 Scene indices)
+ * into a compact Markdown block.
+ */
+export function formatMemoryIndexMarkdown(
+  memoryIndex: SceneMemoryIndexItem[],
+  l1MemoryIndex: EpochMemoryIndexItem[] = [],
+): string {
+  const activeL0 = memoryIndex.filter((m) => !m.rolledUpIntoEpochId);
+
+  if (l1MemoryIndex.length === 0 && activeL0.length === 0) {
+    return "（当前尚无已归档的场景记忆，处于初遇/序章阶段。）";
+  }
+
+  const lines: string[] = [];
+
+  if (l1MemoryIndex.length > 0) {
+    lines.push(`### A. 阶段汇总记忆 (Level-1 Epoch MemoryIndex — 共 ${l1MemoryIndex.length} 卷)`);
+    for (const ep of l1MemoryIndex) {
+      const facts =
+        ep.consolidatedKeyFacts && ep.consolidatedKeyFacts.length > 0
+          ? ` | 核心沉淀: ${ep.consolidatedKeyFacts.join("；")}`
+          : "";
+      lines.push(
+        `- **[${ep.epochId} | ${ep.title} (${ep.timeSpan}, 涵盖 ${ep.sourceSceneIds.length} 幕)]**: ${ep.summary} *(心境演进: ${ep.emotionalEvolutionArc})*${facts}`,
+      );
+    }
+    if (activeL0.length > 0) {
+      lines.push("");
+      lines.push(`### B. 近期具体场景记忆 (Level-0 Scene MemoryIndex — 共 ${activeL0.length} 幕)`);
+    }
+  }
+
+  for (const item of activeL0) {
+    const facts =
+      item.keyFacts && item.keyFacts.length > 0 ? ` | 关键记忆: ${item.keyFacts.join("；")}` : "";
+    const privacyTag = isPrivateMemoryScope(item.scope) ? " · 私域" : "";
+    lines.push(
+      `- **[${item.sceneId} | ${item.title} (${item.setting}${privacyTag})]**: ${item.summary} *(内心OS: ${item.innerOSArc})*${facts}`,
+    );
+  }
+
+  return lines.join("\n");
+}
+
+export const DEFAULT_D1_MAX_INDEX_BYTES = 32 * 1024;
+export const DEFAULT_D1_TARGET_INDEX_BYTES = 24 * 1024;
+
+export function measureMemoryIndexBytes(scenes: SceneMemoryIndexItem[], epochs: EpochMemoryIndexItem[] = []) {
+  return Buffer.byteLength(formatMemoryIndexMarkdown(scenes, epochs));
+}
+
+export interface DreamSampleSelector {
+  readonly id: string;
+  select(records: readonly ColdArchiveEntry[], count: number): ColdArchiveEntry[];
+}
+
+export class RandomTrajectorySelector implements DreamSampleSelector {
+  readonly id = "random-trajectory-selector";
+  private readonly rng: () => number;
+  constructor(rng = Math.random) { this.rng = rng; }
+
+  select(records: readonly ColdArchiveEntry[], count: number) {
+    return this.draw(records, count);
+  }
+
+  draw<T>(records: readonly T[], count: number) {
+    const copy = [...records];
+    const n = Math.max(0, Math.min(count, copy.length));
+    for (let i = 0; i < n; i++) {
+      const j = i + Math.floor(this.rng() * (copy.length - i));
+      [copy[i], copy[j]] = [copy[j], copy[i]];
+    }
+    return copy.slice(0, n);
+  }
+}
+
+export interface IndexMigrationPlan {
+  valid: boolean;
+  reason?: string;
+  nextL1: EpochMemoryIndexItem[];
+  nextMemoryIndex: SceneMemoryIndexItem[];
+  candidateActiveL0: SceneMemoryIndexItem[];
+}
 
 const text = (value: unknown) => typeof value === "string" ? value.trim() : "";
 const facts = (value: unknown, fallback: string[] = []) =>

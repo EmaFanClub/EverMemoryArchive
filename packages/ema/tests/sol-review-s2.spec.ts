@@ -8,7 +8,7 @@ import {
   appendColdArchiveRecord,
   countColdArchiveScenes,
 } from "../src/index.js";
-import { planIndexMigration } from "../src/dreaming/index-migration.js";
+import { planIndexMigration } from "#memory/memory-index.js";
 
 describe("Sol-Review Wave S2 Reliability Regressions (packages/ema)", () => {
   it("preserves private scene scope tags across D_1 compression index migration", () => {

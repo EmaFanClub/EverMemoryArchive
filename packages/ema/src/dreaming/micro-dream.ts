@@ -1,27 +1,23 @@
 import type { LlmCallMetrics, LlmCallOptions } from "../penguin/sse-stream.js";
-import type { SceneMemoryIndexItem } from "#actor/cognition/types.js";
+import type { SceneMemoryIndexItem } from "#memory/records.js";
 import { PenguinServerLLMClient } from "../penguin/llm-client.js";
 import { emptyMetrics, sumMetrics } from "../penguin/pricing.js";
-import { extractJsonFromLlm, formatMemoryIndexMarkdown, syncCompanionAgentState } from "../persona/persona-mutator.js";
-import {
-  StaleCognitiveStateError, mutateCognitiveStateAtomic,
-  readColdArchiveRecords, saveCognitiveStateIfUnchanged,
-  type CompanionCognitiveState as State,
-} from "../compaction/archive-store.js";
-import { memoryScope, type committedActorTurns } from "#actor/cognition/actor-memory.js";
-import { actorDigest } from "#actor/cognition/actor-session.js";
-import { BlindReaderForgettingTeacher } from "./forgetting-teacher.js";
-import { planIndexMigration } from "./index-migration.js";
-import { buildCompressionDreamD1Prompt, buildMicroDreamD0Prompt, parseMicroDreamD0Output } from "./micro-dream-prompts.js";
+import { syncCompanionAgentState } from "../persona/persona-mutator.js";
+import { StaleCognitiveStateError, readColdArchiveRecords } from "#memory/archive/store.js";
+import { mutateCognitiveStateAtomic, saveCognitiveStateIfUnchanged, type CompanionCognitiveState as State } from "../compaction/archive-store.js";
+import type { committedActorTurns } from "#actor/cognition/actor-evidence.js";
+import { BlindReaderForgettingTeacher, decodeDreamReply } from "./forgetting-teacher.js";
+import { incompleteEvaluation } from "#memory/forgetting.js";
+import { turnsToMemoryItems } from "#memory/episodes.js";
+import { buildCompressionDreamD1Prompt, prepareMicroDream, parseMicroDreamD0Output, compressionCandidate } from "#memory/micro-dream.js";
 import {
   DEFAULT_D1_MAX_INDEX_BYTES, DEFAULT_D1_TARGET_INDEX_BYTES, RandomTrajectorySelector,
-  measureMemoryIndexBytes, turnsToMemoryItems, type CompressionDreamD1Result, type EmaMicroDreamConfig,
-  type MicroDreamD0Result,
-} from "./micro-dream-types.js";
+  measureMemoryIndexBytes, formatMemoryIndexMarkdown,
+} from "#memory/memory-index.js";
+import type { CompressionDreamD1Result, EmaMicroDreamConfig, MicroDreamD0Result } from "./micro-dream-types.js";
 
 export * from "./micro-dream-types.js";
-export * from "./index-migration.js";
-export * from "./forgetting-teacher.js";
+export { BlindReaderForgettingTeacher, type BlindReaderTeacherOptions } from "./forgetting-teacher.js";
 export * from "./micro-dream-coordinator.js";
 
 type Services = {
@@ -125,34 +121,15 @@ export class EmaMicroDreamEngine {
     };
     if (!turns.length) return {...batch, status: "no_work", skipped: true, reason: "no_new_turns", metrics: emptyMetrics()};
 
-    const first = turns[0], last = turns[turns.length - 1];
-    let sceneId = "live_" + actorDigest(JSON.stringify([routeSessionId,first.turnIndex,last.turnIndex]));
-    // A pre-transaction Actor write may have left the turns without an index.
-    // Only full Actor turn IDs prove ownership; trace replay IDs used suffixes.
-    if (read) {
-      const tag = routeSessionId.replace(/[^a-zA-Z0-9_-]/g, "").slice(-8) || "live";
-      const legacy = `live_${tag}_${first.turnIndex}_${last.turnIndex}`;
-      const [prior] = readColdArchiveRecords(c.archiveDbPath, legacy);
-      if (prior?.items.length === turns.length && prior.items.every((item, i) =>
-        item.turnId === routeSessionId + "#" + turns[i].turnIndex)) sceneId = legacy;
-    }
-    const channels = [...new Set(turns.map(t => t.channel).filter(Boolean))];
-    const setting = (first.timestamp || new Date().toISOString()).slice(0, 10) + " · " + (channels.join(", ") || "direct");
-    const title = (first.inputText.replace(/\s+/g, " ").slice(0, 18) || sceneId) + "…";
-    const archiveRef = `archive://L0/${sceneId}`;
-    const result = await this.complete("D0", buildMicroDreamD0Prompt({
-      targetCharacter: c.targetCharacter, firstTurnIndex: first.turnIndex, lastTurnIndex: last.turnIndex,
-      channels, archiveRef, newTurns: turns,
-    }));
-    const summary = parseMicroDreamD0Output(result.text);
+    const { prompt, sceneId, title, setting, archiveRef, scope, last } = prepareMicroDream(
+      routeSessionId, turns, c.targetCharacter, c.memoryRoute, read ? c.archiveDbPath : undefined,
+    );
+    const result = await this.complete("D0", prompt);
+    const summary = parseMicroDreamD0Output(decodeDreamReply(result.text));
     if (!summary.summary) return {
       ...batch, status: "rejected_invalid_output", reason: "invalid_d0_json_output", metrics: result.metrics,
     };
 
-    const {world, channel} = first, pin = c.memoryRoute;
-    const scope = !turns.every(t => t.world === world && t.channel === channel) ? undefined : world
-      ? memoryScope(world, channel, pin && {...pin, world: pin.world ?? world})
-      : pin?.channelId === channel ? pin.scope : undefined;
     const record = {archiveId: "arc_" + sceneId, sceneId, title, setting, items: turnsToMemoryItems(sceneId, turns)};
     let newSceneItem: SceneMemoryIndexItem;
     try {
@@ -220,41 +197,22 @@ export class EmaMicroDreamEngine {
       const prompt = buildCompressionDreamD1Prompt({...input, attempt, feedbackMissingFacts, lastRejectHint: report.rejectReason ?? ""});
       const {text, metrics} = await this.complete("D1", prompt);
       report.metrics = sumMetrics([report.metrics, metrics]);
+      const candidate = compressionCandidate(decodeDreamReply(text), {snapshotMemoryIndex, snapshotL1Index}, input);
       const entry: CompressionDreamD1Result["attempts"][number] = {
-        attempt, candidateBytes: bytesBefore, withinBudget: false, migrationValid: false, compressionMetrics: metrics,
+        attempt, ...candidate.check, compressionMetrics: metrics,
       };
       report.attempts.push(entry);
       const reject = (why: string) => { report.rejectReason = entry.rejectReason = why; };
-      let raw;
-      try { raw = extractJsonFromLlm<{l1MemoryIndex?: unknown; activeL0?: unknown}>(text); }
-      catch { reject("invalid_compression_json"); continue; }
-      const plan = planIndexMigration({
-        snapshotMemoryIndex, snapshotL1Index,
-        rawCandidateL1: Array.isArray(raw?.l1MemoryIndex) ? raw.l1MemoryIndex : [],
-        rawCandidateL0: Array.isArray(raw?.activeL0) ? raw.activeL0 : [],
-      });
-      if (!plan.valid) { reject("invalid_migration:" + plan.reason); continue; }
-      entry.migrationValid = true;
-      const candidateIndexMarkdown = formatMemoryIndexMarkdown(plan.nextMemoryIndex, plan.nextL1);
-      const bytes = entry.candidateBytes = Buffer.byteLength(candidateIndexMarkdown);
-      entry.withinBudget = bytes <= targetIndexBytes;
-      if (!entry.withinBudget) { reject(`exceeds_target_bytes:${bytes}>${targetIndexBytes}`); continue; }
-      if (bytes >= bytesBefore) { reject(`did_not_shrink:${bytes}>=${bytesBefore}`); continue; }
+      if ("reason" in candidate) { reject(candidate.reason); continue; }
+      const { plan, candidateIndexMarkdown, check: {candidateBytes: bytes} } = candidate;
 
-      // Never pay for blind evaluation of an impossible candidate; compare eligible ones to the same sample.
       const grade = await this.teacher.evaluateForgetting({
         candidateIndexMarkdown, sampledTrajectories: sample, targetCharacter: c.targetCharacter, passMinScore: c.d1PassMinScore,
       });
       entry.evalResult = grade;
       report.metrics = sumMetrics([report.metrics, grade.metrics]);
-      if (grade.inconclusive) { reject("inconclusive_eval:" + (grade.inconclusiveReason || "unknown")); continue; }
-      const verified = new Set(grade.verdicts.map(v => v.sceneId));
-      if (grade.sampledCount !== sample.length || grade.verdicts.length !== sample.length ||
-          verified.size !== sample.length ||
-          !sample.every(t => verified.has(t.sceneId))) {
-        reject("inconclusive_eval:invalid_coverage");
-        continue;
-      }
+      const problem = incompleteEvaluation(grade, sample);
+      if (problem) { reject(problem); continue; }
       if (grade.forgottenCount < report.bestForgottenCount ||
           grade.forgottenCount === report.bestForgottenCount && grade.avgScore > report.bestAvgScore) {
         report.bestForgottenCount = grade.forgottenCount;

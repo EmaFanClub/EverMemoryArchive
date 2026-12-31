@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
-import { actorEvidence, clip, dialogueRow, evidence, sizeOf, type ActorEvidence, type DialogueItem } from "./actor-memory.js";
-import { unseen, type ActorAudience, type ActorSession } from "./actor-session.js";
+import { actorEvidence, clip, dialogueRow, evidence, sizeOf, type ActorEvidence, type DialogueItem } from "#actor/cognition/actor-evidence.js";
+import { unseen, type ActorAudience, type ActorSession } from "#actor/cognition/actor-session.js";
 import { CONTINUOUS_WINDOW_MS } from "./continuous-memory.js";
 
 export type MemoryReader = (system:string, index:string, cue:string) => Promise<string>;
@@ -50,7 +50,6 @@ export function memoryCue(lines:Iterable<CueLine>, firstReceipt=Infinity):Cue {
 type Entry = {i:number; item:DialogueItem};
 type Term = string|number;
 const body = ({item}:Entry) => (item.visitor+"\n"+item.self).toLowerCase();
-const words = new Intl.Segmenter("und",{granularity:"word"});
 const order = (scores:number[]) => scores.map((_,i)=>i).filter(i=>scores[i]>0).sort((a,b)=>scores[b]-scores[a]);
 
 // Whole words outside Han runs; overlapping Han pairs, including supplementary code points.
@@ -122,7 +121,9 @@ function hybrid(primary:number[], query:Set<Term>, docs:Term[][]) {
 const line=(row:Entry, previous?:Entry, id:number|null=row.i) => JSON.stringify([id,...dialogueRow(row.item,previous?.item)]);
 const bytes=(text:string)=>Buffer.byteLength(text)+1; // newline; first one is free
 
+let words: Intl.Segmenter | undefined;
 function ranker(focus:string, rows?:Entry[]) {
+  words ??= new Intl.Segmenter("und",{granularity:"word"});
   const query=new Set(terms(focus));
   const keys=new Set(Array.from(words.segment(focus.toLowerCase())).filter(w=>w.isWordLike).map(w=>w.segment));
   const weigh=(base:string[])=>Array.from(keys,t=>[t,Array.from(t).length/Math.sqrt(1+base.filter(s=>s.includes(t)).length)] as const);

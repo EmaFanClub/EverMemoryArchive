@@ -36,7 +36,7 @@ EMA 以**角色**而不是聊天窗口为连续性的单位。[World](world.md) 
 
 ## 部署与存储
 
-**源码分包不等于进程划分。** `packages/ema` 是[公共入口](../../packages/ema/package.json)，构建时合入[角色](../../packages/ema-actor/src/index.ts)、[世界](../../packages/ema-world/src/index.ts)和[表达](../../packages/ema-expression/src/index.ts)三个内部包。`plugins/` 下的 Penguin 插件只用公共入口，不需要单独安装这三个包。
+**源码分包不等于进程划分。** [EMA 门户](../../packages/ema/package.json)构建时合入[世界](../../packages/ema-world/src/index.ts)、[角色](../../packages/ema-actor/src/index.ts)、[记忆](../../packages/ema-memory/src/index.ts)和[表达](../../packages/ema-expression/src/index.ts)。插件只用公共入口；[不用额外记忆](memory.md#替换角色记忆)是宿主对角色的选择，不必卸载任何包。
 
 **启用是设置，在线是[运行状态](../../plugins/use-ema/src/services/actor-host.ts#L169)。** 已启用的伙伴也可能暂时离线。暂停的是自主活动，她仍能[处理来信](../../plugins/use-ema/tests/actor-observation.spec.ts#L1886)，只是宿主不再提供实时的阅读状态。
 

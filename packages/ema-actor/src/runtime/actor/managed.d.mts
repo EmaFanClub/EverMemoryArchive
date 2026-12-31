@@ -1,4 +1,4 @@
-import type {ActorBinding, ActorEvent, ActorFrame} from "../../cognition/actor-turn.js";
+import type {ActorBinding, ActorEvent} from "../../cognition/actor-turn.js";
 import type {ActorAnswer, ActorLoop, ActorReport} from "./service.mjs";
 import type {AutonomousMemory} from "./memory.mjs";
 
@@ -43,9 +43,9 @@ export type ActorPort = ScenePort & {
   notice(world:string, valid:()=>boolean):()=>void;
 };
 
-export function startActor(home:string, binding:ActorBinding & {resident?:boolean},
+export function startActor<T extends Residence = Residence>(home:string, binding:ActorBinding & {resident?:boolean},
   observe:(view:WorldObservation)=>Promise<ActorAnswer>, active:()=>boolean, report:(status:ActorReport)=>void,
-  fail:(reason:string)=>void, residence?:{id:string; code:Residence; openScene:Function},
+  fail:(reason:string)=>void, residence?:{id:string; code:T; openScene:Function},
   channel?:unknown, idleUntil?:(now:number)=>number, memory?:AutonomousMemory|null
 ):Promise<ActorPort & {close():Promise<void>}>;
 
@@ -61,5 +61,4 @@ export type Residence = {
   Runtime:typeof ActorLoop;
   restore?(loop:ActorLoop,saved:unknown,now:number):void;
   port?(loop:ActorLoop):ScenePort;
-  readEpisodes?(home:string,binding:ActorBinding,nowMs:number):ActorFrame["recorded"];
 };

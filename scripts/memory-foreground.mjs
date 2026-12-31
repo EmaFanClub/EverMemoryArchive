@@ -28,7 +28,9 @@ const hash=x=>createHash("sha256").update(JSON.stringify(x)).digest("hex");
 const git=(...argv)=>execFileSync("git",argv,{cwd:fileURLToPath(root),encoding:"utf8",windowsHide:true});
 const rev=process.env.EMA_BENCH_REV;
 if(rev)assert.match(rev,/^[0-9a-f]{8,40}$/i);
-const packages=["packages/ema","packages/ema-actor","packages/ema-world","packages/ema-expression",
+const {devDependencies}=JSON.parse(fs.readFileSync(new URL("packages/ema/package.json",root),"utf8"));
+const packages=["packages/ema",...Object.keys(devDependencies)
+  .filter(name=>name.startsWith("@prism-shadow/ema-")).map(name=>"packages/"+name.split("/")[1]),
   "plugins/ema-world-room-hd0","plugins/use-ema"];
 // Only a historical Git blob may use the pre-split layout. The loader always
 // runs in the current workspace, next to the current plugin dependencies.

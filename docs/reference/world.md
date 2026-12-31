@@ -6,7 +6,7 @@
 
 **发在共享频道里的消息，不一定是给角色的来信。** 一条消息可以发布在[某个频道](../../packages/ema-world/src/channel.ts#L82)，甚至被她看见，却没有交给她处理。
 
-[`EmaInput`](../../packages/ema-world/src/interfaces.ts) 标明世界、频道、事件编号、发信人、时间和内容。工坊与 Room 私聊[直接排进角色的前台](../../plugins/use-ema/src/studio-chat.ts#L110)。QQ 等外部来信先由[宿主](../../plugins/use-ema/src/services/companion-runtime.ts#L268)核对收件角色，再进入[收件箱](storage.md#世界与适配器)。同一世界、同一频道里写给同一角色的消息可以合成一批。[取件时](../../plugins/use-ema/src/services/companion-runtime.ts#L222)再核实收件角色，原绑定失效不把来信转给别人。
+World 用 [`EmaInput`](../../packages/ema-world/src/interfaces.ts) 说明来自哪个世界和频道、谁在何时发了什么、事件编号是多少。工坊与 Room 私聊[直接排进角色的前台](../../plugins/use-ema/src/studio-chat.ts#L110)。QQ 等外部世界[转交来信](../../plugins/use-ema/src/world-main.ts#L93)后，宿主[核对收件角色](../../plugins/use-ema/src/services/companion-runtime.ts#L268)，再[投进 Actor 收件箱](../../plugins/use-ema/src/services/companion-runtime.ts#L289)。同一世界、同一频道写给同一角色的消息可[合为一批](storage.md#世界与适配器)。[取件时](../../plugins/use-ema/src/services/companion-runtime.ts#L222)再核实绑定，失效不转给别人。
 
 「把阅读灯调暗些」是明确的来信，不必等到下一次观察。灯光变暗则是她可能[看见的变化](perception.md)，由[注意力](attention.md)安排何时处理。
 
@@ -25,7 +25,7 @@
 - **World 子进程。** [`createWorld`](../../plugins/ema-world-room-hd0/src/index.ts) 创建 [`HD0World`](../../plugins/ema-world-room-hd0/runtime/world.mjs)，为每份打开的存档维护一个 [`Scene`](../../plugins/ema-world-room-hd0/runtime/scene.mjs)。关掉来访窗口，住处仍推进阅读和已开始的动作。
 - **Penguin 宿主。** 宿主从 EMA 的 `/actor` 入口调用 [`startActor`](../../packages/ema-actor/src/runtime/actor/managed.mjs)。HD0 的 [`ActorRuntime`](../../plugins/ema-world-room-hd0/resident/service.mjs) 扩展角色循环，把现场交给[同一个前台](actor.md#前台回合的状态机)，用 [`residentRoom`](../../plugins/ema-world-room-hd0/src/room-actor.ts) 管理与原页的互动。
 
-EMA 的 [World SDK](../../packages/ema/src/world-sdk.ts) 提供通用的[物件占用与交付](../../packages/ema-world/src/worlds/object-lifecycle.ts)。[调灯和泡茶等动作](../../plugins/ema-world-room-hd0/src/hd0-actions.ts)由 HD0 定义，不从 EMA 包根或 `/world-sdk` 导出。角色记忆仍[识别 Room 私聊来源](../../packages/ema-actor/src/cognition/actor-memory.ts#L21)。
+EMA 的 [World SDK](../../packages/ema/src/world-sdk.ts) 提供通用的[物件占用与交付](../../packages/ema-world/src/worlds/object-lifecycle.ts)。[调灯和泡茶等动作](../../plugins/ema-world-room-hd0/src/hd0-actions.ts)由 HD0 定义，不从 EMA 包根或 `/world-sdk` 导出。角色记忆仍[识别 Room 私聊来源](../../packages/ema-actor/src/cognition/actor-evidence.ts#L9)。
 
 物件牵挂只认本场景的 `targets`。未提供时用 [`concerns.targets`](../../packages/ema-world/src/cognition/lingering.ts#L19)，仍可显式填入这个 Set，默认留空。HD0 从[动作效果](../../plugins/ema-world-room-hd0/src/resident.ts#L26)取出灯、茶具等目标，[只交给自己的场景](../../plugins/ema-world-room-hd0/resident/reading-awareness.mjs#L10)。书与地点不需要物件表。
 
@@ -89,7 +89,7 @@ EMA 的 [World SDK](../../packages/ema/src/world-sdk.ts) 提供通用的[物件�
 
 QQ 群消息和私聊优先按[频道绑定](../../plugins/ema-world-qqbot/src/world-helpers.ts#L142)交给角色。有效回复窗口内，[观察桥](../../plugins/ema-world-qqbot/src/observer-bridge.ts#L484)也能转交[没有再次 @ 她的群内发言](../../packages/ema/src/prompts/world-turn.ts#L82)，是否接话由她决定。[暂存结束](../../plugins/ema-world-qqbot/src/observer-bridge.ts#L626)和[排到前台、补齐附件后](../../plugins/use-ema/src/services/companion-runtime.ts#L239)都要复核收件人。改绑后的新角色不会收到原来那批消息。[官方接口与观察桥能对应到同一群、同一联系人](../../plugins/ema-world-qqbot/src/config.ts#L178)时，[共享授权](../../plugins/use-ema/src/services/inbox-receipts.ts#L51)可提供消息条数，不交出正文，也不另开回复窗口。
 
-[收到 QQ 来信时](../../plugins/use-ema/src/services/actor-runner.ts#L72)，[在线且绑定有效](../../plugins/use-ema/src/services/actor-context.ts#L149)的角色可从[本机端口](../../plugins/ema-world-room-hd0/resident/managed.mjs#L58)现取[当前活动](../../packages/ema-actor/src/cognition/actor-turn.ts#L79)，例如正在读的书和页码。这类快照如果已经超过两分钟，不再作为当下活动带入；这不是[房间实况](boot.md#打开与关闭房间)的断线条件。是否提起由她决定，发来消息的人并不因此能查看房间。
+[收到 QQ 来信时](../../plugins/use-ema/src/services/actor-runner.ts#L72)，[在线且绑定有效](../../plugins/use-ema/src/services/actor-context.ts#L149)的角色可从[本机端口](../../plugins/ema-world-room-hd0/resident/managed.mjs#L58)现取[当前活动](../../packages/ema-actor/src/cognition/actor-turn.ts#L64)，例如正在读的书和页码。这类快照如果已经超过两分钟，不再作为当下活动带入；这不是[房间实况](boot.md#打开与关闭房间)的断线条件。是否提起由她决定，发来消息的人并不因此能查看房间。
 
 **回复原频道。** `to` 是本轮回复对象的临时引用，不是群号。只有[回复 QQ 且住处提供设备操作](../../plugins/use-ema/src/services/inbox-receipts.ts#L130)时才检查身体状态，[暂时取不到现场](../../plugins/use-ema/src/services/inbox-receipts.ts#L133)不能绕过检查。没有住处、住处不提供设备操作或回复其他世界时，仍[按频道授权回复](../../plugins/use-ema/src/services/inbox-receipts.ts#L159)。
 

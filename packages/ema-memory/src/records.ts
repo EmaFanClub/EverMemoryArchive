@@ -1,3 +1,5 @@
+import type { LiveConversationTurn } from "#actor/cognition/actor-session.js";
+
 /** Stored per-turn measurements. The evaluator itself is not part of recall. */
 export interface ObjectiveTurnMetrics {
   inputDialogueChars: number;
@@ -12,14 +14,6 @@ export interface ObjectiveTurnMetrics {
   unpromptedLoreHit: boolean;
 }
 
-/** The actor's own message boundaries. One message uses the existing text
- * field; a joined batch needs the separate originals for verbatim recall. */
-interface SpeechSource {
-  world: string;
-  received: { at:string; speaker:string; text?:string }[];
-  sent: { at:string; text?:string }[];
-}
-
 /**
  * A committed episodic turn memory item: MemoryItem_t = <Input_t, OS_t, Action_t>.
  */
@@ -30,7 +24,7 @@ export interface MemoryItem {
   inputText: string;
   /** Missing on legacy rows: their OS cannot be verified. */
   origin?: "live" | "training" | "counterfactual";
-  speech?: SpeechSource;
+  speech?: LiveConversationTurn["speech"];
   /** Adjacent live input from the same sender and channel, not proof of a reaction. */
   sameSourceAsPrevious?: true;
   /** Student's predicted or live latent OS_t */
@@ -107,34 +101,4 @@ export interface EpochMemoryIndexItem {
   consolidatedKeyFacts: string[];
   /** Optional reconstructibility score (0-100) */
   reflectionScore?: number;
-}
-
-/**
- * A live conversation turn extracted from an Actor's Route Session trace or transcript (RFC-0006 / RFC-0007).
- */
-export interface LiveConversationTurn {
-  /** End cursor: message count in the Actor log, turn count in a replay. */
-  turnIndex: number;
-  /** Stable turn identifier, e.g. "session-619e98db#turn-004" */
-  turnId: string;
-  /** ISO-8601 timestamp when the user message arrived */
-  timestamp: string;
-  /** Parsed sender display name or user ID */
-  sender: string;
-  /** Present when built from the committed Actor log, not a formatted trace. */
-  speech?: SpeechSource;
-  /** Normalized World from a trusted input or a committed receipt. */
-  world?: string;
-  /** Parsed channel or world context (e.g. "qq:group:2000000001", "direct") */
-  channel: string;
-  /** A wake, a batch or an unknown speaker cannot attest a personal follow-up. */
-  ambiguousSource?: true;
-  /** Resolved locally while reading the Actor log; never export the sender ID. */
-  sameSourceAsPrevious?: boolean;
-  /** User input text */
-  inputText: string;
-  /** Online: the note saved with the first confirmed post, if any. Trace replay reads the recorded private expression. */
-  latentOS: string;
-  /** Online: confirmed posts in this batch. Trace replay uses routed receipts or the recorded local speech. */
-  actionText: string;
 }

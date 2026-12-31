@@ -2,9 +2,9 @@
 
 ## Overview
 
-This is EMA’s public API and CLI. Its [build](build.mjs) includes the private Actor, World and expression libraries. Install just this package; do not import the workspace libraries directly.
+This is EMA’s public API and CLI. Its [build](build.mjs) includes the private World, Actor, memory and expression libraries. Install just this package; do not import the workspace libraries directly.
 
-Use `@prism-shadow/EverMemoryArchive/actor` for the Node host, `/world-sdk` for adapter contracts and object lifecycles, and `/scene` and `/expression` for browser-side perception and motion. The root API, `/training` and `/prompts` remain available.
+Use [`@prism-shadow/EverMemoryArchive/actor`](src/actor.ts) for the Node host and its memory helpers, `/world-sdk` for adapter contracts and object lifecycles, and `/scene` and `/expression` for browser-side perception and motion. The root API, `/training` and `/prompts` remain available.
 
 The [ActorLoop](../ema-actor/src/runtime/actor/service.mjs) tracks time and notices with or without a residence. A residence is an optional World, such as [HD0](../../plugins/ema-world-room-hd0/README.md). [Room](../../docs/reference/world.md#hd0-与-room) is a visitor interface, not a requirement for running an Actor. Neither this package's root nor `/world-sdk` exports HD0 actions.
 

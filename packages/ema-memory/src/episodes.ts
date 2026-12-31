@@ -9,9 +9,8 @@
  * 4. Explicit or end-of-batch session flush (`session_flush`)
  */
 
-import type { LiveConversationTurn, MemoryItem } from "#actor/cognition/types.js";
-import type { SceneWindow, TurnBundle } from "../training/dataset.js";
-import { liveItem } from "./turn-evidence.js";
+import type { LiveConversationTurn } from "#actor/cognition/actor-session.js";
+import type { MemoryItem } from "./records.js";
 
 /**
  * An episodic window sliced from a live conversation stream by the Boundary Detector (RFC-0006).
@@ -170,75 +169,38 @@ export function sliceTurnsIntoEpisodicWindows(
   return windows;
 }
 
-/**
- * Converts a live `EpisodicWindowSlice` into a `SceneWindow` and `MemoryItem[]`
- * compatible with `compactSceneMemory` and `EmaDreamEngine`.
- */
-export function convertSliceToSceneAndMemoryItems(
-  slice: EpisodicWindowSlice,
-  targetCharacter: string,
-): {
-  scene: SceneWindow;
-  items: MemoryItem[];
-} {
-  const turns: TurnBundle[] = [];
-  const items: MemoryItem[] = [];
-  const speakers = new Set<string>([targetCharacter]);
-
-  for (let i = 0; i < slice.turns.length; i++) {
-    const lt = slice.turns[i];
-    speakers.add(lt.sender || "Owner");
-    const turnId = `${slice.sceneId}#turn-${String(i + 1).padStart(2, "0")}`;
-    const formattedInput = lt.inputText.startsWith("[")
-      ? lt.inputText
-      : `【${lt.sender || "Owner"}】: ${lt.inputText}`;
-
-    turns.push({
-      id: turnId,
-      sceneId: slice.sceneId,
-      turnIndexInScene: i + 1,
-      globalTurnIndex: lt.turnIndex,
-      inputLines: [
-        {
-          index: i * 2,
-          global_index: lt.turnIndex * 2,
-          type: "dialogue",
-          speaker: lt.sender || "Owner",
-          text: lt.inputText,
-          raw: formattedInput,
-        },
-      ],
-      inputText: formattedInput,
-      gtActionLines: [
-        {
-          index: i * 2 + 1,
-          global_index: lt.turnIndex * 2 + 1,
-          type: "dialogue",
-          speaker: targetCharacter,
-          text: lt.actionText,
-          raw: lt.actionText,
-        },
-      ],
-      gtActionText: lt.actionText,
-      explicitOS: lt.latentOS || null,
-    });
-
-    items.push(liveItem(slice.sceneId, slice.turns, i, formattedInput, turnId));
-  }
-
-  const scene: SceneWindow = {
-    sceneId: slice.sceneId,
-    order: slice.order,
-    chapter: slice.chapter,
-    title: slice.title,
-    setting: slice.setting,
-    isHScene: false,
-    characters: [...speakers],
-    rawLineCount: slice.turns.length * 2,
-    turns,
-    trailingLines: [],
-    trailingText: "",
+/** Live transcripts are observations, not evaluated training examples. */
+export function liveItem(
+  sceneId: string, turns: LiveConversationTurn[], index: number, inputText: string,
+  turnId = turns[index].turnId,
+): MemoryItem {
+  const t = turns[index], previous = turns[index - 1];
+  // Only trace replays lack the Actor log's source comparison.
+  const adjacent = previous && (t.sameSourceAsPrevious ?? (
+    !t.ambiguousSource && !previous.ambiguousSource && t.turnIndex === previous.turnIndex + 1 &&
+    t.channel && previous.channel === t.channel && t.sender && previous.sender === t.sender
+  ));
+  return {
+    origin: "live", turnId, sceneId, turnIndexInScene: index + 1,
+    ...(t.speech ? {speech:t.speech, inputText:t.inputText} : {inputText}),
+    ...(adjacent ? { sameSourceAsPrevious: true } : {}),
+    predictedOS: t.latentOS, committedOS: t.latentOS,
+    predictedAction: t.actionText, gtActionText: t.actionText,
+    osConsistent: null, osScore: null, actionScore: null, combinedScore: null, diagnostic: "",
   };
+}
 
-  return { scene, items };
+/** Legacy records mixed actor tags, provider reasoning and invented defaults. */
+export function observedOS(item: MemoryItem): string | null {
+  return item.origin === "live" ? item.committedOS?.trim() || null : null;
+}
+
+/** Reordering is fine. A missing or duplicate ID is never positional evidence. */
+export function matchedTurn<T extends { turnId?: string }>(rows: T[], id: string): T | undefined {
+  const matches = rows.filter(row => row?.turnId === id);
+  return id && matches.length === 1 ? matches[0] : undefined;
+}
+
+export function turnsToMemoryItems(sceneId: string, turns: LiveConversationTurn[]) {
+  return turns.map((t, i) => liveItem(sceneId, turns, i, `[${t.timestamp} | ${t.channel} | ${t.sender}] ${t.inputText}`));
 }

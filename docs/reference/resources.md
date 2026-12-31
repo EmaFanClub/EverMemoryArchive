@@ -55,5 +55,5 @@
 调用清理函数与等待清理完成是两件事：
 
 - Penguin Core `0.2.21` 的 `bootModules` 用 `drain` 同步调用已登记的清理函数，不等待返回的 Promise。[离线安装检查](../../e2e/use-ema.install.mjs#L185)逐个等待清理完成，不能据此判断桌面宿主何时已退出。
-- [Companion](../../plugins/use-ema/src/services/companion-runtime.ts#L367) 关闭收件入口，取消等待入场的任务和延迟提醒，[最多等 5 秒](../../plugins/use-ema/src/services/companion-runtime.ts#L375)让[各角色正在处理的批次](../../packages/ema/src/input-batcher.ts#L742)结束，再关闭收件箱、投递和备忘存储。超时不代表消息未发出，重启按[收件箱里的记录](storage.md#世界与适配器)处理。
-- [记忆整理器](../../packages/ema/src/dreaming/micro-dream-coordinator.ts#L152) 清除待处理通知和定时器，已开始的整理任务没有统一的等待接口。
+- [Companion](../../plugins/use-ema/src/services/companion-runtime.ts#L367) 关闭收件入口，取消等待入场的任务和延迟提醒，[最多等 5 秒](../../plugins/use-ema/src/services/companion-runtime.ts#L375)让[各角色正在处理的批次](../../packages/ema-actor/src/input-batcher.ts#L644)结束，再关闭收件箱、投递和备忘存储。超时不代表消息未发出，重启按[收件箱里的记录](storage.md#世界与适配器)处理。
+- [记忆整理器](../../packages/ema/src/dreaming/micro-dream-coordinator.ts#L148) 清除待处理通知和定时器，已开始的整理任务没有统一的等待接口。

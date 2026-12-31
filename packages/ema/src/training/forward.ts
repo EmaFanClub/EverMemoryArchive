@@ -6,14 +6,14 @@
  * and counterfactual dreaming replay (`dreaming/`).
  */
 
-import type { EpochMemoryIndexItem, SceneMemoryIndexItem, MemoryItem } from "#actor/cognition/types.js";
+import type { EpochMemoryIndexItem, SceneMemoryIndexItem, MemoryItem } from "#memory/records.js";
 import type { LlmCallMetrics, LlmCallOptions } from "../penguin/sse-stream.js";
 import type { SceneWindow, TurnBundle } from "./dataset.js";
-import { matchedTurn } from "../compaction/turn-evidence.js";
+import { formatMemoryIndexMarkdown } from "#memory/memory-index.js";
+import { matchedTurn } from "#memory/episodes.js";
 import type { PenguinServerLLMClient } from "../penguin/llm-client.js";
 import {
   extractJsonFromLlm,
-  formatMemoryIndexMarkdown,
   parseStudentTurnOutput,
   syncCompanionAgentState,
   type CompanionPersonality,
