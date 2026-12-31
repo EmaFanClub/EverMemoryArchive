@@ -18,7 +18,7 @@
 
 **常驻的是角色，住处是可选的 World。** 没有住处时，同一个 [`ActorLoop`](../../packages/ema-actor/src/runtime/actor/service.mjs) 仍按时观察，感知时间和已接入世界的通知，按授权行动。此时没有虚构的房间、身体动作或物件状态。
 
-世界插件经 `UseEmaPlugin.worlds` 提供可选的 [`residence`](../../plugins/use-ema/src/world-contract.ts#L144)。宿主在[装配时](../../plugins/use-ema/src/index.ts#L159)只接入唯一合格的住处；没有或同时有多个时，都不选房。换住处不换角色的时钟、会话和记忆，各处的[物理进度分开保存](storage.md#世界与适配器)。
+世界插件经 `UseEmaPlugin.worlds` 提供可选的 [`residence`](../../plugins/use-ema/src/world-contract.ts#L144)。宿主在[装配时](../../plugins/use-ema/src/index.ts#L161)只接入唯一合格的住处；没有或同时有多个时，都不选房。换住处不换角色的时钟、会话和记忆，各处的[物理进度分开保存](storage.md#世界与适配器)。
 
 **以 HD0 为例。** [ema-world-room-hd0](../../plugins/ema-world-room-hd0/README.md) 提供住处，[ema-world-room](../../plugins/ema-world-room/src/index.ts#L30) 是来访端。旧配对只通往原住处。[预览素材或「换房间」](boot.md#打开与关闭房间)只改变本机看到的场景，不会替伙伴搬家。
 
@@ -54,6 +54,8 @@ EMA 的 [World SDK](../../packages/ema/src/world-sdk.ts) 提供通用的[物件�
 她走到桌旁却没能打开在线书架，随后回答超时。[Room 轨迹](../../plugins/ema-world-room/runtime/tests/trajectory.test.mjs#L128)仍会分别显示[移动成功、查书失败](../../plugins/ema-world-room-hd0/tests/memory-receipts.check.mjs#L128)。超时是整轮的结局，不改写已经发生的事。回执可成为[近期经历](memory.md#当前覆盖)，[下次观察](attention.md#调度与恢复)另按活动进度安排。
 
 ## 世界与适配器
+
+**打开 VRChat 和接入 World 是两件事。** 在本机启用 [ema-world-vrc](../../plugins/ema-world-vrc/src/index.ts) 后，点击工坊的[「一起去 VRChat」](../../plugins/ema-studio/studio/vrc-door.ts#L42)，再次确认才会请求启动桌面客户端，不会自动登录或进房。另设 `EMA_VRC_AGENT_ID` 才提供[只读状态查询](../../plugins/ema-world-vrc/src/vrc.ts#L68)。
 
 **一个 [`here`](actor.md#任务与回复) 对应角色本轮可访问的世界。** 只传 `here` 得到世界名，加上 `world` 才能问该处的用法。[安装适配器](boot.md#挂载与运行状态)或[注册 HTTP 路由](../../packages/ema-world/src/world-hub.ts#L89)本身不授予角色操作权。
 

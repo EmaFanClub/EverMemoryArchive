@@ -22,6 +22,11 @@ export function endpoints(
   }
   const mcp = mount("UseEmaRoutes.mcp", "none");
   const admin = mount("UseEmaRoutes.routes", "user");
+  const vrc = "plugins/ema-world-vrc/src/";
+  const desktop = mount("EmaVrcRoutes.routes", "user") + "/desktop/vrc";
+  if (!declaration(vrc + "index.ts", "EmaWorldVrcPlugin.setup").getText().includes('"/desktop/vrc"') ||
+      !declaration(vrc + "vrc-desktop.ts", "createVrcDesktop").getText().includes('req.method !== "POST"'))
+    throw Error("Review VRChat desktop route");
   const actorMcp = host + "services/actor-mcp.ts", actionsFile = host + "services/actor-actions.ts";
   const registrations = new Map(), tools = [];
   walk(declaration(actorMcp, "createActorMcp"), (n) => {
@@ -64,7 +69,6 @@ export function endpoints(
   // Delegated handlers: pin both the path and the implementation, not a guessed verb from an outer guard.
   for (const [route, verbs, file, name] of [
     ["/settings/voice", "GET / POST", "services/voice-setup.ts", "voiceSetup"],
-    ["/desktop/vrc", "POST", "services/vrc-desktop.ts", "createVrcDesktop"],
     ["/access/worlds", "GET / POST", "routes/world-access.ts", "worldAccessRoute"],
     ["/studio/receipts", "GET / POST", "routes/studio-edits.ts", "studioReceipts"],
     ["/persona/model", "GET / POST", "routes/studio-model.ts", "studioModel"],
@@ -80,8 +84,15 @@ export function endpoints(
   const groups = [
     [
       "World 子进程 · Hub 与内建通道",
-      ["packages/ema-world/src/world-hub.ts", core + "worlds/penguin-channel-world.ts", core + "worlds/vrc.ts"],
-      "WorldHub 列出已登记的路由，包括宿主提供的路由名称。内建频道可查消息；启用 VRChat 适配器后还可查它的连接状态。",
+      ["packages/ema-world/src/world-hub.ts", core + "worlds/penguin-channel-world.ts"],
+      "WorldHub 列出已登记的路由，包括宿主提供的路由名称。内建频道可查消息。",
+    ],
+    [
+      "VRChat",
+      [vrc + "vrc.ts"],
+      "启用插件并指定 `EMA_VRC_AGENT_ID` 后，World 只提供状态查询。本机桌面入口另走 " +
+        code("POST " + desktop) + "。" + fileLink(code("createVrcDesktop"), vrc + "vrc-desktop.ts") +
+        " 核对本机同源请求；`prepare` 取得的短期凭据须在用户确认后随 `open` 交回。",
     ],
     [
       "World 子进程 · 书架、贴图与浏览",

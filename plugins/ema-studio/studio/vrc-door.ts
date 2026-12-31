@@ -1,6 +1,6 @@
 // This is a LOCAL Penguin action. Do not route it via the remote persona's
 // apiUrl(), the agent, chat, a custom scheme or a public HTTP listener.
-const endpoint = "/api/plugins/@penguinharness/use-ema/desktop/vrc";
+const endpoint = "/api/plugins/@penguinharness/ema-world-vrc/desktop/vrc";
 const glyph =
   '<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 5.8h12a3 3 0 0 1 3 2.6l.9 7a2.4 2.4 0 0 1-2.4 2.7h-2.7c-2.4 0-2.6-3.5-4.8-3.5s-2.4 3.5-4.8 3.5H4.5a2.4 2.4 0 0 1-2.4-2.7l.9-7A3 3 0 0 1 6 5.8Z"/><path d="M7 10v1m10-1v1"/></svg>';
 
@@ -20,6 +20,7 @@ const messages: Record<string, [string, string]> = {
     "请在 VRChat 中确认是陪伴账号。若停在登录页，请使用 VRChat 账号登录。",
   ],
   missing: ["没有找到 VRChat", "请先通过 Steam 安装并打开一次 VRChat，再回来重试。"],
+  unavailable: ["本机尚未提供 VRChat 入口", "请在本机 Penguin 安装或启用 ema-world-vrc 插件，再回来重试。"],
   conflict: [
     "暂时不能再开一个窗口",
     "其他窗口或应用正在使用预留的位置。请先检查已有的 VRChat 窗口。",
@@ -105,8 +106,12 @@ export function vrcDoor(anchor: HTMLElement) {
           signal: ctrl.signal,
         });
         if (current !== modal || !modal.open) return;
+        if (res.status === 404) {
+          draw("unavailable");
+          return;
+        }
         if (
-          [401, 403, 404, 405].includes(res.status) ||
+          [401, 403, 405].includes(res.status) ||
           !res.headers.get("content-type")?.includes("application/json")
         ) {
           draw("unsupported");

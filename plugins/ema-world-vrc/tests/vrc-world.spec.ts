@@ -1,15 +1,21 @@
 import { describe, it, expect, vi } from "vitest";
-import type { EmaCtx, EmaActor } from "#world/interfaces.js";
-import { SimpleEmaRouter } from "#world/router.js";
-import { VrcWorld, vrcWorldId } from "../src/worlds/vrc.js";
+import { SimpleEmaRouter, type EmaCtx, type EmaActor } from "@prism-shadow/EverMemoryArchive/world-sdk";
+import { EmaWorldVrcPlugin, createWorld } from "../src/index.js";
+import { VrcWorld, vrcWorldId } from "../src/vrc.js";
 
 const actor: EmaActor = { agentId: "companion", id: "a", name: "a", session: "s" };
 const ctx = () => ({ router: new SimpleEmaRouter() }) as EmaCtx;
 const key = "wrld_00000000-0000-0000-0000-000000000001";
 describe("vrc world / foreground home entry", () => {
-  it("mounts a read-only status; an actor cannot launch, confirm home or bind another companion", async () => {
-    const c = ctx(),
-      w = new VrcWorld(actor.agentId);
+  it("only mounts for the assigned actor, who cannot launch or confirm home", async ({ onTestFinished }) => {
+    onTestFinished(() => { vi.unstubAllEnvs(); });
+    const plugin = new EmaWorldVrcPlugin();
+    vi.stubEnv("EMA_VRC_AGENT_ID", " ");
+    expect(plugin.world()).toBeUndefined();
+    expect(createWorld).toThrow();
+    vi.stubEnv("EMA_VRC_AGENT_ID", " " + actor.agentId + " ");
+    expect(plugin.world()?.moduleUrl).toMatch(/^file:/);
+    const c = ctx(), w = createWorld();
     const handle = w.start(c);
     expect(await c.router.read("/world/vrc/status")).toMatchObject({
       phase: "idle",

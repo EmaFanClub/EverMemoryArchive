@@ -1,10 +1,9 @@
 /**
- * Desktop-only VRC capability on Penguin's authenticated local use-ema route.
+ * Desktop-only VRC capability on the plugin's authenticated local route.
  * Nothing supplied by a page, actor or world is interpreted as a path, argument
  * or destination. A process is evidence of a window, never of an account.
  */
 import { randomUUID } from "node:crypto";
-import { VrcWorld } from "@prism-shadow/EverMemoryArchive";
 import {
   canStart,
   desktop,
@@ -26,7 +25,6 @@ export function createVrcDesktop(host: DesktopHost = desktop, now: () => number 
     (probing ??= host.probe().finally(() => {
       probing = undefined;
     }));
-  const world = new VrcWorld("local-companion");
   function reply(stage: Stage, code = 200, key?: string) {
     return Response.json(
       { stage, ...(key ? { ticket: key } : {}) },
@@ -43,6 +41,8 @@ export function createVrcDesktop(host: DesktopHost = desktop, now: () => number 
       req.method !== "POST" ||
       req.headers.get("origin") !== u.origin ||
       req.headers.get("sec-fetch-site") !== "same-origin" ||
+      req.headers.has("x-ema-edit") ||
+      req.headers.has("x-forwarded-for") ||
       req.headers.has("x-forwarded-host") ||
       req.headers.has("forwarded") ||
       (req.headers.get("content-length") ?? "0") !== "0" ||
@@ -71,15 +71,11 @@ export function createVrcDesktop(host: DesktopHost = desktop, now: () => number 
             if (launch.stage === "failed") return reply("failed", 503);
             return reply(launch.stage);
           }
-          const visit = world.requestHome();
           watching = true;
-          void world
-            .openHome(visit, () => launch.running)
-            .then((ok) => {
-              failed = !ok;
-              visit.dispose();
-              watching = false;
-            });
+          void launch.running.then((ok) => {
+            failed = !ok;
+            watching = false;
+          });
           return reply("starting");
         } finally {
           opening = false;

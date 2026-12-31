@@ -9,7 +9,7 @@ import {
   profilePolicy,
   type DesktopHost,
   type Snapshot,
-} from "../src/services/vrc-transport.js";
+} from "../src/vrc-transport.js";
 
 // Never read real processes, registry, accounts, executable files or sockets.
 const child = { execFile: vi.fn(), spawn: vi.fn() };

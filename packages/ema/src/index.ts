@@ -22,7 +22,6 @@ export { inboxModeFor, recordInboxReceipt } from "#actor/inbox-store.js";
 export * from "./media-scratchpad.js";
 export * from "#world/worlds/sqlite-store.js";
 export * from "#world/worlds/party.js";
-export * from "./worlds/vrc.js";
 export * from "./worlds/penguin-channel-world.js";
 export * from "./config.js";
 export * from "./sandbox/index.js";

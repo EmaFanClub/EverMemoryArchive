@@ -375,6 +375,18 @@ importers:
         specifier: 0.180.0
         version: 0.180.0
 
+  plugins/ema-world-vrc:
+    devDependencies:
+      '@prism-shadow/EverMemoryArchive':
+        specifier: workspace:*
+        version: link:../../packages/ema
+      '@prismshadow/penguin-core':
+        specifier: ^0.2.21
+        version: 0.2.21(@aws-sdk/credential-provider-node@3.972.93)(@smithy/signature-v4@5.7.5)(ws@8.22.1)(zod@4.6.7)
+      hono:
+        specifier: ^4.13.16
+        version: 4.13.16
+
   plugins/ema-world-web:
     devDependencies:
       '@prism-shadow/EverMemoryArchive':

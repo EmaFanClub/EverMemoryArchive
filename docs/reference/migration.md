@@ -8,18 +8,18 @@
 
 | 插件 | 本版职责 | v0.2.0 工作台 | v0.2.1 工作台 |
 | --- | --- | --- | --- |
-| [use-ema](../../plugins/use-ema/src/index.ts#L251) | 在伙伴原机运行角色与世界，提供 API、管理命令和技能。单独运行不需要界面 | 内置 Studio `2026.12.28.7` | 内置 Studio `2026.12.30.4` |
+| [use-ema](../../plugins/use-ema/src/index.ts#L253) | 在伙伴原机运行角色与世界，提供 API、管理命令和技能。单独运行不需要界面 | 内置 Studio `2026.12.28.7` | 内置 Studio `2026.12.30.4` |
 | [ema-studio](../../plugins/ema-studio/src/index.ts#L27) | 登记 `ema`，用于创建、管理和私聊 | 未单独分包 | 未单独分包 |
 | [ema-world-room](../../plugins/ema-world-room/src/index.ts#L52) | 登记 `room`，用于逛场景和访问伙伴住所 | `2026.12.20.22` | [2026.12.30.3](../../plugins/ema-world-room/workbenches/room/package.json#L6) |
 
 **新装 Studio 要两项。** [工坊声明依赖服务](../../plugins/ema-studio/src/index.ts#L7)，反向没有依赖。请核对宿主 `@prismshadow/penguin-core` 版本：[服务](../../plugins/use-ema/package.json#L61) 声明 `>=0.2.20`，[Studio](../../plugins/ema-studio/package.json#L45)、[HD0](../../plugins/ema-world-room-hd0/package.json#L50) 和 [Room](../../plugins/ema-world-room/package.json#L66) 均声明 `>=0.2.21`。
 
-1. **插件库。** 按[安装说明](../../plugins/ema-studio/README.md)选择同版 `use-ema` 和 `ema-studio`。用链接导入时，将[对应的两个 `.tgz`](../../scripts/release.mjs#L234) 的下载链接分别粘贴到「插件市场 → 导入插件 → 链接」。宿主需要联网并找到 npm，不能把归档当 ZIP 上传。
-2. **默认项目的默认 Agent。** 对两项都执行[「安装到 Agent」](../../e2e/use-ema.e2e.test.ts#L143)，只装进插件库不够。确认出现 [`ema` 工作台](../../plugins/ema-studio/workbenches/ema/package.json#L6)和服务的[两项技能](../../plugins/use-ema/ifaces.json#L407) `ema-world`、`ema-teacher`。给 Ema 发消息时，工坊[核对教师技能和管理命令](../../plugins/ema-studio/studio/teacher-session.ts#L75)。
+1. **插件库。** 按[安装说明](../../plugins/ema-studio/README.md)选择同版 `use-ema` 和 `ema-studio`。用链接导入时，将[对应的两个 `.tgz`](../../scripts/release.mjs#L241) 的下载链接分别粘贴到「插件市场 → 导入插件 → 链接」。宿主需要联网并找到 npm，不能把归档当 ZIP 上传。
+2. **默认项目的默认 Agent。** 对两项都执行[「安装到 Agent」](../../e2e/use-ema.e2e.test.ts#L143)，只装进插件库不够。确认出现 [`ema` 工作台](../../plugins/ema-studio/workbenches/ema/package.json#L6)和服务的[两项技能](../../plugins/use-ema/ifaces.json#L409) `ema-world`、`ema-teacher`。给 Ema 发消息时，工坊[核对教师技能和管理命令](../../plugins/ema-studio/studio/teacher-session.ts#L75)。
 
 **住处另选。** v0.2.1 内建 HD0。新版 `use-ema` 可以单独让伙伴常驻；要接续原房间，在伙伴原机启用对应的 [HD0](../../plugins/ema-world-room-hd0/README.md)，在来访端使用配套的 [Room](migration.md#升级配对房间)。沿用已登记的安装路径和素材，重载后核对[实际挂载清单](boot.md#挂载与运行状态)。多个合格住处同时启用时，宿主不自动选房。
 
-**现实世界插件改名。** 从 v0.2.1 升级时，用 [`@penguinharness/ema-world-real`](../../plugins/ema-world-real/README.md) 替换 `@penguinharness/ema-real-world`，不要同时启用。两者的 World 标识都是 `real`。工坊、[设置路径](storage.md#世界与适配器)和 Room 配对不变；[安装指纹](../../plugins/use-ema/src/index.ts#L140)改变后须重新授权。
+**现实世界插件改名。** 从 v0.2.1 升级时，用 [`@penguinharness/ema-world-real`](../../plugins/ema-world-real/README.md) 替换 `@penguinharness/ema-real-world`，不要同时启用。两者的 World 标识都是 `real`。工坊、[设置路径](storage.md#世界与适配器)和 Room 配对不变；[安装指纹](../../plugins/use-ema/src/index.ts#L142)改变后须重新授权。
 
 **角色、对话和世界进度留在伙伴所在机器的 [EMA 数据目录](storage.md#根目录与归属)。** 本机打开[配对住所](boot.md#打开与关闭房间)时沿用设备的房间与外观配置。配有 Snow 时，Snow 是来访的「我」。
 

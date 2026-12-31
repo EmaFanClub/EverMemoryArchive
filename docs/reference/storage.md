@@ -128,7 +128,7 @@
 | `bilibili-world.sqlite` | [`BilibiliSocialStore`](../../plugins/ema-world-bilibili/src/world-social-store.ts) 存社交内容与已见事件；内存去重上限不限制磁盘占用 |
 | 登录与连接 | QQ 密钥可由 `app_secret_file` 指定，也可能[直接写在插件配置里](../../plugins/ema-world-qqbot/src/settings.ts#L46)。B 站的 [`bilibili-profile/`](../../plugins/ema-world-bilibili/src/index.ts#L80)、[登录文件](../../plugins/ema-world-bilibili/src/world-auth-media.ts#L196) `bilibili-cookies.json`、`bilibili-storage-state.json` 和二维码与社交库分开。不要公开这些文件 |
 | `media-scratchpad/`、`surf-cache/` | 空闲或只收文字时不建附件目录。[首次存取](../../packages/ema/src/media-scratchpad.ts#L223)才打开 `index.sqlite`。保存时 [`EmaMediaScratchpad.prune`](../../packages/ema/src/media-scratchpad.ts) 按最后访问时间和容量清理 `orig/`、`preview/`（默认 7 天、500 MiB），保护当前项。[浏览图片](../../packages/ema-world/src/reading/surf-feeds.ts#L501)另按内容去重，单张限 5 MiB，无同等总限额 |
-| `real-world/settings.json`、VRC | 现实适配器[覆盖保存设置](../../plugins/ema-world-real/src/broker.ts#L100)。[`VrcWorld`](../../packages/ema/src/worlds/vrc.ts) 的连接状态不证明聊天已归档 |
+| `real-world/settings.json`、VRC | 现实适配器[覆盖保存设置](../../plugins/ema-world-real/src/broker.ts#L100)。[`VrcWorld`](../../plugins/ema-world-vrc/src/vrc.ts) 的连接状态不证明聊天已归档 |
 
 **收件箱里的「完成」不代表送达。** 回复来信时，宿主先[把原批标为 `handoff`](../../packages/ema/src/input-batcher.ts#L368)，[写不成就不发](../../plugins/use-ema/tests/world-dispatch.spec.ts#L159)。进程中断后，[重开收件箱](../../packages/ema/src/input-batcher.ts#L220)会重排还在处理的 `batched`，把 `handoff` 结为完成。即使在记下交接、尚未发出的间隙停机，也不自动重发。平台确认和本地入档并非一次事务，可能已经发出却没留下原文。
 

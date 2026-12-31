@@ -1,6 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
-import { createVrcDesktop, type DesktopHost } from "../src/services/vrc-desktop.js";
-const uri = "http://127.0.0.1:17200/api/plugins/@penguinharness/use-ema/desktop/vrc";
+import { Hono } from "hono";
+import { EmaWorldVrcPlugin } from "../src/index.js";
+import { desktop } from "../src/vrc-transport.js";
+import { createVrcDesktop, type DesktopHost } from "../src/vrc-desktop.js";
+const prefix = "/api/plugins/@penguinharness/ema-world-vrc";
+const uri = "http://127.0.0.1:17200" + prefix + "/desktop/vrc";
 function req(verb: string, ticket = "", url = uri, origin = new URL(url).origin) {
   return new Request(url, {
     method: "POST",
@@ -15,23 +19,30 @@ function fake() {
   return host;
 }
 describe("VRC local desktop action", () => {
-  it("cannot launch via GET, a forwarded call, foreign page, arguments or replay", async () => {
-    const host = fake();
-    const door = createVrcDesktop(host);
+  it("cannot launch via GET, a forwarded call, foreign page, arguments or replay", async ({ onTestFinished }) => {
+    onTestFinished(() => { vi.restoreAllMocks(); });
+    const probe = vi.spyOn(desktop, "probe").mockResolvedValue({ stage: "unknown" });
+    const open = vi.spyOn(desktop, "open").mockResolvedValue();
+    const plugin = new EmaWorldVrcPlugin();
+    plugin.setup();
+    const route = new Hono().route(prefix, plugin.routes);
     const forwarded = req("prepare");
     forwarded.headers.set("x-forwarded-host", "remote");
+    const edit = req("prepare");
+    edit.headers.set("x-ema-edit", "edit");
     for (const r of [
       new Request(uri),
       req("open", "", uri, "https://outside.example"),
-      req("prepare", "", "https://outside.example/"),
+      req("prepare", "", "https://outside.example" + prefix + "/desktop/vrc"),
       req("open", "", uri + "?path=bad"),
       forwarded,
+      edit,
     ]) {
-      expect((await door(r)).status).toBe(403);
+      expect((await route.fetch(r)).status).toBe(403);
     }
-    expect((await door(req("open"))).status).toBe(409);
-    expect(host.probe).not.toHaveBeenCalled();
-    expect(host.open).not.toHaveBeenCalled();
+    expect((await route.fetch(req("open"))).status).toBe(409);
+    expect(probe).not.toHaveBeenCalled();
+    expect(open).not.toHaveBeenCalled();
   });
   it("issues a bounded single-use grant and does not leak launcher paths", async () => {
     let t = 1;

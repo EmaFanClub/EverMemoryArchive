@@ -135,7 +135,7 @@ export type WorldSettings = {
   setBinding?(world: Fields, target: string | null): void;
 };
 
-/** Code binding, not contribution data or a path taken from an API request. */
+/** Installed code may decline to mount a World on this host by returning undefined. */
 export type WorldSource = (owner: Opaque<"WorldOwnerFetch", (req: Request) => Promise<Response>>) => {
   moduleUrl: string;
   settings?: Opaque<"WorldSettings", WorldSettings>;
@@ -143,9 +143,9 @@ export type WorldSource = (owner: Opaque<"WorldOwnerFetch", (req: Request) => Pr
   /** The installed module's residence export. Never part of World metadata or IPC. */
   residence?: Opaque<"EmaResidence", Residence>;
   dispose?: () => void;
-};
+} | undefined;
 
-export type LocalWorld = Readonly<Pick<ReturnType<WorldSource>, "settings" | "contact">>;
+export type LocalWorld = Readonly<Pick<NonNullable<ReturnType<WorldSource>>, "settings" | "contact">>;
 
 /** Resolved external world plugin entry collected by `UseEmaPlugin`. */
 export interface RegisteredWorldPluginEntry extends EmaWorldContribution {
