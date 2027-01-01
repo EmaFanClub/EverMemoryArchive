@@ -1,0 +1,23 @@
+{
+  "name": "ema-studio",
+  "type": "module",
+  "penguin": {
+    "version": "2027.01.02.1",
+    "modules": [{
+      "name": "Workbench",
+      "requires": {
+        "host": { "iface": "@prismshadow/penguin-server#WorkbenchHost", "from": "Host" }
+      },
+      "provides": { "main": "@prismshadow/penguin-server#WorkbenchMain" },
+      "contributes": {
+        "WebModule.sessionTabs": [{
+          "id": "ema.studio.main",
+          "key": "main",
+          "title": "EMA Studio",
+          "titleZh": "EMA Studio",
+          "renderer": { "iframe": { "src": "ui/index.html" } }
+        }]
+      }
+    }]
+  }
+}

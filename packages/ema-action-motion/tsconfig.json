@@ -1,6 +1,0 @@
-{
-  "extends": "../tsconfig.private.json",
-  "compilerOptions": {
-    "types": []
-  }
-}
