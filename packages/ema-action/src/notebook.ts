@@ -276,16 +276,16 @@ function summary(db: DatabaseSync, now: number, scope?: string): PersonalMemoSum
   return { total, openTodos, doneTodos, memos, bookmarks, overdueTodos };
 }
 
-function transaction<T>(db: DatabaseSync, read: () => T): T {
+function transaction<T>(db: DatabaseSync, work: () => T): T {
   db.exec("BEGIN");
   try {
-    const result = read();
+    const result = work();
     db.exec("COMMIT");
     return result;
   } catch (error) {
     try {
       db.exec("ROLLBACK");
-    } catch { /* Keep the original read error if SQLite already rolled back. */ }
+    } catch { /* Keep the original error if SQLite already rolled back. */ }
     throw error;
   }
 }
@@ -317,7 +317,11 @@ export function readPersonalMemoSnapshot(
   query: ListPersonalMemosQuery = {},
   nowMs = Date.now(),
 ): ReturnType<typeof snapshot> {
-  return cold(dbPath, db => snapshot(db, query, nowMs)) ?? {
+  return cold(dbPath, db => snapshot(db, query, nowMs)) ?? emptyPersonalMemoSnapshot();
+}
+
+export function emptyPersonalMemoSnapshot(): ReturnType<typeof snapshot> {
+  return {
     items: [], summary: { total: 0, openTodos: 0, doneTodos: 0, memos: 0, bookmarks: 0, overdueTodos: 0 },
   };
 }
@@ -365,6 +369,34 @@ export class EmaPersonalMemoStore {
       this.db.close();
       throw error;
     }
+  }
+
+  /** A portable snapshot carries values and scope, not local item IDs. */
+  static restoreSnapshot(dbPath: string, items: readonly unknown[]): number {
+    if (!items.length) return 0;
+    const store = new EmaPersonalMemoStore(dbPath);
+    try {
+      return transaction(store.db, () => {
+        let restored = 0;
+        for (const item of items) {
+          if (!item || typeof item !== "object") continue;
+          const m = item as Partial<PersonalMemoItem>;
+          if (typeof m.title !== "string" || !m.title.trim() || typeof m.scope !== "string" || !m.scope.trim()) continue;
+          const created = store.addItem({
+            title: m.title, scope: m.scope,
+            kind: m.kind && VALID_PERSONAL_KINDS.has(m.kind) ? m.kind : "memo",
+            content: typeof m.content === "string" ? m.content : undefined,
+            tags: Array.isArray(m.tags) ? m.tags.map(String) : undefined,
+            priority: m.priority && VALID_PERSONAL_PRIORITIES.has(m.priority) ? m.priority : undefined,
+            dueAtMs: Number.isFinite(m.dueAtMs) ? m.dueAtMs : undefined,
+          });
+          if (m.status === "done" || m.status === "archived")
+            store.updateItem(created.id, { status: m.status }, created.scope);
+          restored++;
+        }
+        return restored;
+      });
+    } finally { store.dispose(); }
   }
 
   private initSchema(): void {

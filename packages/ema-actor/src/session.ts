@@ -1,6 +1,7 @@
 import { hash, randomUUID } from "node:crypto";
-import type { PostTarget, World } from "@prism-shadow/ema-action";
-import type { SharedRecall } from "@prism-shadow/ema-world/contact.js";
+import type { PostTarget, Worlds } from "@prism-shadow/ema-action";
+import type { OpenTurn, Slice, TurnMemory } from "@prism-shadow/ema-memory";
+import type { EmaInput } from "@prism-shadow/ema-world/interfaces.js";
 import type { ActorSession, ActorStoreChat, ActorStoreMessage } from "@prism-shadow/ema-transcript/reader.js";
 import type { ActorStore, ActorWrite } from "@prism-shadow/ema-transcript/store.js";
 import { actionsFor, type ActionAccess } from "./actions.js";
@@ -41,7 +42,7 @@ export async function runActorSession<Result extends TaskResult>(
   const cancel = new AbortController();
   const external = connection.turn.signal;
   const signal = external ? AbortSignal.any([cancel.signal, external]) : cancel.signal;
-  const reading = connection.memory(session.bound, signal);
+  const reading = readMemory(connection, session.bound, signal);
   const model = interact(session, connection, reading, signal);
   let result, committed;
   try {
@@ -79,10 +80,19 @@ function bindLog<Result extends TaskResult>(
   return { start, input, anchor, cursor, bound: turn.transient ? undefined : cursor };
 }
 
+async function readMemory<Result extends TaskResult>(
+  { memory, turn, perception: { batch, now, cue } }: ActorConnection<Result>,
+  bound: ActorSession | undefined, signal: AbortSignal,
+) {
+  if (!batch || turn.transient || !memory.prepare) return memory;
+  turn.validate();
+  return await memory.prepare({ batch, now, cue, bound, signal, validate: turn.validate }) ?? memory;
+}
+
 async function interact<Result extends TaskResult>(
   { start, bound, input }: ReturnType<typeof bindLog>,
   connection: ActorConnection<Result>,
-  reading: SessionMemory | Promise<SessionMemory>, signal: AbortSignal,
+  reading: Promise<TurnMemory>, signal: AbortSignal,
 ) {
   const { perception, actions: access, store, checkGrant } = connection;
   const actions = access && actionsFor(access, start, store, input);
@@ -90,7 +100,7 @@ async function interact<Result extends TaskResult>(
   let close: (() => Promise<void>) | undefined;
 
   // Only the actual handle can reuse earlier memory or private speech.
-  const res = await connection.run(async id => {
+  const prompt = async (id?: string) => {
     const memory = await reading;
     signal.throwIfAborted();
     const resumed = id && id === bound?.handle ? bound : undefined;
@@ -98,9 +108,13 @@ async function interact<Result extends TaskResult>(
     selected = { memory, recall, resumed };
     const { origin = "", current, hints = [] } = perception;
     return origin + [input.header, recall.context, current, input.prompt, ...hints, ...(actions?.references ?? [])].filter(Boolean).join("\n");
-  }, {
+  };
+  // Resolve a warm handle (including 404) or overlap the handshake with real work.
+  const pending = perception.hints || (!connection.turn.transient && connection.memory.prepare && perception.batch?.length);
+  const res = await connection.run(bound?.handle || pending ? prompt : await prompt(), {
     sessionId: bound?.handle, signal,
     beforeSubmit(id) {
+      connection.turn.validate();
       if (!selected) throw Error("Missing actor input");
       const { memory, recall, resumed } = selected;
       close = actions?.open(id, resumed, recall.privateWords ?? [], () => memory.forSession().privateWords ?? []);
@@ -188,7 +202,8 @@ export interface SessionInput {
   prompt: string;
   header?: string;
   targets?: readonly PostTarget[];
-  room?: World;
+  route?: Worlds;
+  scene?: Worlds;
   privateTurn?: boolean;
   receiptKey?: string;
   onSubmitted?(): void;
@@ -200,24 +215,9 @@ export interface SessionInput {
 }
 
 interface SelectedMemory {
-  memory: SessionMemory;
-  recall: ReturnType<SessionMemory["forSession"]>;
+  memory: TurnMemory;
+  recall: Slice;
   resumed?: ActorSession;
-}
-
-export interface SessionMemory {
-  forSession(resumed?: ActorSession): {
-    context: string;
-    privateWords?: readonly string[];
-    presented?: readonly number[];
-    episodeKey?: string;
-    recalled?: readonly number[];
-    included?: string[];
-    shared?: SharedRecall[];
-  };
-  submitted?(check: () => void): void;
-  commit?(saved: ActorStoreChat, positions: readonly number[], check: () => void): void;
-  failed?(): void;
 }
 
 export interface ActorConnection<Result extends TaskResult> {
@@ -229,21 +229,25 @@ export interface ActorConnection<Result extends TaskResult> {
   store: Pick<ActorStore, "append" | "update" | "head">;
   checkGrant(): void;
   perception: {
+    now: number;
+    batch?: readonly EmaInput[];
+    cue?: string;
     origin?: string;
     current?: string;
     hints?: readonly string[];
   };
   turn: {
+    validate(): void;
     transient?: boolean;
     signal?: AbortSignal;
     reserve?(): void;
     finish?(result: Result): void;
   };
   actions?: ActionAccess;
-  memory(bound: ActorSession | undefined, signal: AbortSignal): SessionMemory | Promise<SessionMemory>;
-  /** Transport awaits prompt (after resolving a warm handle), calls beforeSubmit immediately
+  memory: OpenTurn;
+  /** Transport resolves a deferred prompt against the actual handle and calls beforeSubmit immediately
    * before sending, onSubmitted only after acceptance, and returns the session that ran it. */
-  run(prompt: (id?: string) => Promise<string>, options: {
+  run(prompt: string | ((id?: string) => Promise<string>), options: {
     sessionId?: string;
     signal: AbortSignal;
     beforeSubmit(id: string): void;

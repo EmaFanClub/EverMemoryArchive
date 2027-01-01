@@ -2,7 +2,13 @@ import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
-export type TurnKind = "chat" | "idle" | "thought" | "commitment" | "self_activity" | "defer";
+const turnKinds = ["chat", "idle", "thought", "commitment", "self_activity", "defer"] as const;
+export type TurnKind = typeof turnKinds[number];
+
+export function turnKind(value: unknown): TurnKind | "other" {
+  return turnKinds.find(kind => kind === value) ?? "other";
+}
+
 export interface TurnMeta {
   world: string;
   channel: string;
@@ -41,13 +47,14 @@ export const trailWake = (id: string) => key(["wake", id]);
 
 // The classifier only emits a short enum. No command strings, tool outputs,
 // private arguments, assistant drafts, prompts or reasoning cross this boundary.
+const attemptLimit = 24;
 const capabilities = new Map(tools.map((name) => ["mcp__ema__" + name, name]));
 export function decodeAttempts(s: unknown): Attempt[] {
   try {
     const a = JSON.parse(String(s));
     if (!Array.isArray(a)) return [];
     return a
-      .slice(0, 24)
+      .slice(0, attemptLimit)
       .filter((x) => x && capabilityNames.includes(x.name))
       .map((x) => ({ name: x.name, blocked: x.blocked === true }));
   } catch {
@@ -59,7 +66,7 @@ export function noteTurn(dir: string, m: TurnMeta, calls: readonly Observation[]
   let db: DatabaseSync | undefined;
   try {
     const actions = calls
-      .slice(0, 24)
+      .slice(0, attemptLimit)
       .map((o) => ({ name: capabilities.get(o.toolName) ?? "other", blocked: o.decision === "deny" }));
     const bounded = (n: number) => Math.max(0, Math.min(10000, Math.trunc(n)));
     db = new DatabaseSync(join(dir, "trajectory.sqlite"), { timeout: 150 });

@@ -19,7 +19,7 @@ export const openScene: OpenScene = async (home, saved, onFrame, offline) => {
 export const hd0 = { id:"hd0", code:{...residence,chat}, openScene };
 export function mountedHD0() {
   return { residence:hd0, mcp:new ActorMcp(), mounted:(id:string)=>id===hd0.id,
-    port:()=>undefined, space:()=>undefined, status:()=>({state:"unmanaged" as const}) };
+    port:()=>undefined, managed:()=>undefined, status:()=>({state:"unmanaged" as const}) };
 }
 export const { readEpisodes } = residence;
 export function withHD0(host: ActorHost) {

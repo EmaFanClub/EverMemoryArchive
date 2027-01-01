@@ -31,7 +31,7 @@ export async function observeWorld<Result extends { sessionId: string }>(
 ) {
   const {event, facts, speech, recipient, room} = view;
   const {included, shared} = await runActorSession(start, connection, {
-    ...observationPrompt(event, facts, peer?.outgoing), room, onSubmitted: view.submitted,
+    ...observationPrompt(event, facts, peer?.outgoing), scene: room && { room }, onSubmitted: view.submitted,
     targets: speech ? [speech, ...(recipient?.targets ?? [])] : recipient?.targets,
   });
   return {included, shared};

@@ -26,7 +26,7 @@ function fixture(id = "scene-demo") {
   const yaml = "# keep\nsystem_prompt: authored\ntools:\n  builtin: []\n  mcpServers:\n    - name: other\n      config: { command: other }\n";
   writeFileSync(file, yaml);
   const actors: Actors = { mcp: new ActorMcp(), status: () => ({ state: "unmanaged" as const }),
-    port: () => undefined, space: () => undefined };
+    port: () => undefined, managed: () => undefined };
   const runtime = { dataRoot: root, actors };
   vi.stubGlobal("fetch", vi.fn());
   let opened = 0;
@@ -46,7 +46,7 @@ function fixture(id = "scene-demo") {
 async function run(ctx: ActorContext) {
   const audience = { world:"web", channel:"inbox" };
   const { saved } = await receiveWorld(ctx.chat, actorConnection(ctx, { audience }), {
-    ...audience, nowMs: Date.now(), defer:{ waitedSeconds: 60 }, options:{}, confirmed:[],
+    ...audience, defer:{ waitedSeconds: 60 }, options:{}, confirmed:[],
   });
   return saved.actorSession!;
 }

@@ -9,11 +9,12 @@ import { SimpleEmaRouter } from "@prism-shadow/ema-world/router.js";
 import type { EmaGlobalConfig } from "@prism-shadow/ema-penguin/project.js";
 import type { EmaInput } from "@prism-shadow/ema-world/interfaces.js";
 import { BilibiliWorld } from "../../ema-world-bilibili/src/world.js";
+import { media } from "../../ema-world-bilibili/src/media.js";
 import { createUseEmaRoutes } from "../src/routes.js";
 import { TurnActions, type ActInput, type Worlds } from "@prism-shadow/ema-action";
 import { ActorMcp } from "@prism-shadow/ema-actor/mcp.js";
 import { mediaWorlds } from "../src/services/media-worlds.js";
-import { ReadingDesk } from "../src/services/reading.js";
+import { readingDesk } from "../src/routes/hub-sticker-surf-routes.js";
 import { WorldProcess } from "../src/world-client.js";
 import { worldFetch, worldRequests } from "../src/world-http.js";
 
@@ -56,6 +57,8 @@ it("binds the incoming link, never another query, page, actor or unconfirmed obs
   const clean = "https://www.bilibili.com/video/" + bvid;
   expect(offer(url)).toBeUndefined();
   host.mounted = id => id === "bilibili";
+  expect(offer(url)).toBeUndefined();
+  host.local = id => id === "bilibili" ? { media } : undefined;
   expect(offer("https://example.org/video/" + bvid + " " + clean + "?p=2")).toBeUndefined();
   const video = offer("「" + url + "」 " + url)!;
   await expect(video("watch", { url }, () => { throw Error("expired"); })).rejects.toThrow("expired");
@@ -94,7 +97,7 @@ it("lists four sources only on demand and rechecks access when reopening an exac
     }
   }
   const cfg = { personasDir: root, activities: { personas: { demo: pin } } } as unknown as EmaGlobalConfig;
-  const desk = new ReadingDesk(() => cfg, new DiscoveryShelf(async () => { throw Error("offline"); }));
+  const desk = readingDesk(() => cfg, new DiscoveryShelf(async () => { throw Error("offline"); }));
   const requests: object[] = [];
   const start = () => task(mediaWorlds("demo", {
     async requestWorld(path, init, owner) {
@@ -164,7 +167,7 @@ it("uses the mounted Bilibili routes, matching actor ledger and only the senses 
   const app = createUseEmaRoutes({ worldClient });
   const run = async (action: string, actor = "demo") => {
     const { act, close } = task(mediaWorlds(actor, {
-      mounted: id => id === "bilibili",
+      mounted: id => id === "bilibili", local: id => id === "bilibili" ? { media } : undefined,
       requestWorld: async (path, init) => (await app.request(path, init)).json(),
     }, { batch: [input(url)] }, { online: true }));
     try { return await act("bilibili", action, { url }); }

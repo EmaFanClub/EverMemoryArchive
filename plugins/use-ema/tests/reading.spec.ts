@@ -10,7 +10,7 @@ import { SimpleEmaRouter } from "@prism-shadow/ema-world/router.js";
 import type { EmaGlobalConfig } from "@prism-shadow/ema-penguin/project.js";
 import { registerHubStickerAndSurfRoutes } from "../src/routes/hub-sticker-surf-routes.js";
 import { originRequest } from "../src/services/origin-store.js";
-import { pageId } from "../src/services/reading.js";
+import { pageId } from "@prism-shadow/ema-world/reading/index.js";
 import { getTrajectory } from "../src/services/trajectory.js";
 
 const id = "demo", hour = 3_600_000, t = new Date(2026, 11, 11, 20, 10).getTime();

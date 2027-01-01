@@ -1,4 +1,5 @@
-import {originRequest} from "../services/origin-store.js";
+import { readPersonaSource, readCardProfile } from "@prism-shadow/ema-persona/card.js";
+import { originRequest } from "../services/origin-store.js";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -11,41 +12,201 @@ import { coldArchive } from "@prism-shadow/ema-memory";
 import {
   loadOrCreateCognitiveState, mutateCognitiveStateAtomic, readCognitiveState,
 } from "@prism-shadow/ema-persona/state.js";
-import { readArchiveIndex } from "@prism-shadow/ema-memory/archive/store.js";
+import { readArchiveIndex, type MemoryState } from "@prism-shadow/ema-memory/archive/store.js";
 import { readPersonalMemoSnapshot } from "@prism-shadow/ema-action/notebook.js";
 import { syncCompanionAgentState } from "@prism-shadow/ema-persona/sync.js";
-import type { EmaGlobalConfig } from "@prism-shadow/ema-penguin/project.js";
 import {
-  assertSafeId,
-  getAgentStateDir,
-  toAgentId,
-  toErrorMessage,
-  warnNonFatal,
-  type UseEmaRuntimeOptions,
-  type WorkbenchHost,
-  type WorkbenchRequest,
-  type WorkbenchResponse,
+  asRecord, assertSafeId, getAgentStateDir, toAgentId, toErrorMessage, warnNonFatal,
+  type WorkbenchContext, type WorkbenchRoutes,
 } from "../shared.js";
 import {
-  getPersona,
-  listPersonaIds,
-  personaExists,
-  resolveTargetPersonaId,
-  sanitizeSingleLineText,
+  readPersonaMemories, readTraining, listPersonaIds, personaExists, resolveTargetPersonaId, sanitizeSingleLineText,
 } from "../services/persona-store.js";
 import { ActorReader } from "@prism-shadow/ema-transcript/reader.js";
 import { studioSource, type PersonaChatMessage } from "../services/chat-session.js";
 import { readCompanionActivityStatusSnapshot } from "../services/companion-lifecycle.js";
 import { getTrajectory } from "../services/trajectory.js";
-import { handleBackupSnapshotRoute } from "./backup-snapshot.js";
+import { edit } from "./studio-edits.js";
 
-export interface ArchiveRouteContext {
-  req: WorkbenchRequest;
-  routePath: string;
-  personasDir: string;
-  globalCfg: EmaGlobalConfig;
-  host?: WorkbenchHost;
-  runtime?: UseEmaRuntimeOptions;
+const noStore = { "cache-control": "no-store" };
+const error = (status: number, message: string) => ({ status, headers: noStore, body: { error: message } });
+const text = (value: unknown) => typeof value === "string" ? value.trim() : "";
+
+// Archive inspection also covers older directories with no published card.
+function archivePersona(personasDir: string, rawId: string) {
+  if (!rawId) return error(400, "Missing required 'id' query parameter.");
+  let id: string;
+  try { id = assertSafeId(rawId, "persona id"); }
+  catch (e) { return error(400, toErrorMessage(e)); }
+  if (!listPersonaIds(personasDir).includes(id)) return error(404, `Persona "${id}" not found.`);
+  return { id, dir: path.join(personasDir, id) };
+}
+
+function memoryView(directory: string) {
+  const policy = { maxIndexBytes: DEFAULT_D1_MAX_INDEX_BYTES, targetIndexBytes: DEFAULT_D1_TARGET_INDEX_BYTES };
+  try {
+    const index = readArchiveIndex(directory);
+    const indexBytes = index ? measureMemoryIndexBytes(index.memoryIndex, index.l1MemoryIndex) : 0;
+    return {
+      ...policy, state: index ? "ready" : "empty", updatedAt: index?.updatedAt ?? null,
+      indexBytes, overBudget: indexBytes > policy.maxIndexBytes,
+      scenes: index?.memoryIndex ?? [], l1Epochs: index?.l1MemoryIndex ?? [],
+    };
+  } catch {
+    return { ...policy, state: "read_error", updatedAt: null, indexBytes: 0, overBudget: false, scenes: [], l1Epochs: [] };
+  }
+}
+
+function activityView({ personasDir, globalCfg }: WorkbenchContext, personaId: string) {
+  const empty = { openLoops: [], dreamJournal: [], status: null };
+  try {
+    const saved = readCompanionActivityStatusSnapshot({ personaId, personasDir, globalCfg });
+    return saved
+      ? { state: "ready", openLoops: saved.openLoops, dreamJournal: saved.recentJournal, status: saved.status }
+      : { state: "empty", ...empty };
+  } catch { return { state: "read_error", ...empty }; }
+}
+
+function memoView(directory: string) {
+  const db = path.join(directory, "personal-memo.sqlite");
+  try {
+    const saved = readPersonalMemoSnapshot(db, { limit: 100 });
+    return { state: fs.existsSync(db) ? "ready" : "empty", ...saved };
+  } catch { return { state: "read_error", items: [], summary: null }; }
+}
+
+function archive(ctx: WorkbenchContext) {
+  const target = archivePersona(ctx.personasDir, text(ctx.query.id));
+  if ("status" in target) return target;
+  const { id, dir } = target;
+  // A damaged journal must not hide an independent, readable memory index.
+  return { status: 200, headers: noStore, body: {
+    ok: true, personaId: id, memory: memoryView(dir), activities: activityView(ctx, id), personalMemos: memoView(dir),
+  } };
+}
+
+function trajectory({ personasDir, query, globalCfg }: WorkbenchContext) {
+  const target = archivePersona(personasDir, text(query.id));
+  if ("status" in target) return target;
+  const { id, dir } = target, weeks = Number(query.weeks ?? 4);
+  if (![4, 8, 12].includes(weeks)) return error(400, "Choose 4, 8 or 12 weeks.");
+  if (!fs.lstatSync(dir).isDirectory()) return error(404, "Persona unavailable.");
+  return { status: 200, headers: noStore, body: getTrajectory(dir, id, globalCfg.activities?.personas[id], weeks) };
+}
+
+// Refusals inside the transaction must abort it, not publish a new revision of the old index.
+class SceneError extends Error {
+  constructor(readonly status: 400 | 404, message: string) { super(message); }
+}
+
+function editScene(ctx: WorkbenchContext) {
+  const body = asRecord(ctx.body);
+  const id = text(body.id), sceneId = text(body.sceneId);
+  const action = text(body.action) === "forget" ? "remove_from_index" : text(body.action);
+  if (!id || !sceneId || (action !== "edit" && action !== "remove_from_index") ||
+      (ctx.studioEdit && (body.action !== action || body.id !== id)))
+    return error(400, "id, sceneId, and action ('edit' | 'remove_from_index') are required.");
+
+  return edit(ctx, "memory", id, () => {
+    const target = archivePersona(ctx.personasDir, id);
+    if ("status" in target) return target;
+
+    const patch: Partial<Pick<MemoryState["memoryIndex"][number], "title" | "summary" | "innerOSArc" | "keyFacts">> = {};
+    if (action === "edit") {
+      for (const key of ["title", "summary", "innerOSArc"] as const) {
+        const value = body[key];
+        if (value === undefined) continue;
+        if (typeof value !== "string") return error(400, `${key} must be a string.`);
+        patch[key] = value.trim();
+      }
+      if (body.keyFacts !== undefined) {
+        const facts = body.keyFacts;
+        if (!Array.isArray(facts) || facts.length > 20 ||
+            facts.some(f => typeof f !== "string" || Array.from(f.trim()).length > 200))
+          return error(400, "keyFacts must be an array of at most 20 strings (<= 200 chars each).");
+        patch.keyFacts = facts.map(text).filter(Boolean);
+      }
+    }
+
+    const location = coldArchive(target.dir), agentId = toAgentId(id);
+    try {
+      const stored = readCognitiveState(location);
+      if (!stored) return error(404, "No cognitive state found for this persona.");
+      // Fill missing defaults only for sparse pre-migration JSON.
+      const fallback = stored.agentId && stored.personality && stored.protagonistName
+        ? stored : loadOrCreateCognitiveState({ ...location, agentId, companionName: id });
+      const { state } = mutateCognitiveStateAtomic(location, fallback, latest => {
+        const memoryIndex = [...latest.memoryIndex];
+        const i = memoryIndex.findIndex(m => m.sceneId === sceneId);
+        if (i < 0) throw new SceneError(404, `Memory scene "${sceneId}" not found.`);
+        if (action === "remove_from_index") memoryIndex.splice(i, 1);
+        else {
+          // Only the four editable fields can change. Keep archiveRef, scope and provenance.
+          const next = { ...memoryIndex[i], ...patch };
+          if (!next.title || Array.from(next.title).length > 200)
+            throw new SceneError(400, "title must be 1..200 characters.");
+          if (!next.summary || Array.from(next.summary).length > 1500)
+            throw new SceneError(400, "summary must be 1..1500 characters.");
+          if (Array.from(next.innerOSArc).length > 300)
+            throw new SceneError(400, "innerOSArc must be <= 300 characters.");
+          memoryIndex[i] = next;
+        }
+        return { nextState: { ...latest, memoryIndex }, result: undefined };
+      });
+      // AGENTS.md is a separate projection. A sync failure cannot undo the edit.
+      let agentsMdSynced = true;
+      try {
+        syncCompanionAgentState({
+          personality: state.personality, memoryIndex: state.memoryIndex, l1MemoryIndex: state.l1MemoryIndex,
+          agentId, protagonistName: state.protagonistName, appDataDir: ctx.globalCfg.appDataDir,
+          personaTomlPath: path.join(target.dir, "persona.toml"), preserveProtocolBlocks: true,
+        });
+      } catch { agentsMdSynced = false; }
+      const indexBytes = measureMemoryIndexBytes(state.memoryIndex, state.l1MemoryIndex);
+      return {
+        status: 200, headers: noStore,
+        body: {
+          ok: true, committed: true, agentsMdSynced, ...(!agentsMdSynced && { syncError: "projection_sync_failed" }),
+          personaId: id, action, scope: "active_memory_index_only", coldArchiveUntouched: true,
+          sceneId, updatedAt: state.updatedAt, indexBytes, overBudget: indexBytes > DEFAULT_D1_MAX_INDEX_BYTES,
+          scenesCount: state.memoryIndex.length,
+        },
+        change: { summary: action === "edit" ? "已修改记忆索引" : "已从记忆索引移除" },
+      };
+    } catch (e) {
+      return e instanceof SceneError ? error(e.status, e.message) : error(500, "Failed to commit memory archive edit.");
+    }
+  });
+}
+
+function closeLoop(ctx: WorkbenchContext) {
+  const body = asRecord(ctx.body), { action } = body;
+  const id = text(body.id), loopId = text(body.loopId);
+  if (!id || !loopId || (action !== "resolve" && action !== "dismiss") || (ctx.studioEdit && body.id !== id))
+    return error(400, "id, loopId, and action ('resolve' | 'dismiss') are required.");
+  return edit(ctx, "memory", id, () => {
+    const target = archivePersona(ctx.personasDir, id);
+    if ("status" in target) return target;
+    const db = path.join(target.dir, "activities.sqlite");
+    const missing = () => error(404, `Open loop "${loopId}" not found.`);
+    if (!fs.existsSync(db)) return missing();
+    let store: EmaActivityStore | undefined;
+    try {
+      store = new EmaActivityStore(db);
+      const outcome = store.setOpenLoopTerminalStatusById(loopId, action === "resolve" ? "resolved" : "expired");
+      if (outcome === "not_found") return missing();
+      if (outcome === "conflict_terminal")
+        return error(409, `Open loop "${loopId}" is already closed with a different terminal status.`);
+      return {
+        status: 200, headers: noStore,
+        body: { ok: true, personaId: id, loopId, action, alreadyTerminal: outcome === "already_same" },
+        change: outcome === "updated" ? { summary: action === "resolve" ? "已完成待办" : "已忽略待办" } : undefined,
+      };
+    } catch { return error(500, "Failed to update open loop."); }
+    finally {
+      try { store?.dispose(); } catch (e) { warnNonFatal("routes:archive-backup", e); }
+    }
+  });
 }
 
 function recentNote(directory: string) {
@@ -63,614 +224,157 @@ function recentNote(directory: string) {
   return { title: ["来信摘录", source, name].filter(Boolean).join(" · "), content };
 }
 
-export async function handleArchiveAndBackupRoute(
-  ctx: ArchiveRouteContext,
-): Promise<WorkbenchResponse | null> {
-  const { req, routePath, personasDir, globalCfg } = ctx;
+function saveWorkspace(ctx: WorkbenchContext, id: string, body: Record<string, unknown>) {
+  const home = path.resolve(os.homedir()), raw = text(body.workspacePath);
+  const directory = raw ? path.resolve(raw) : path.join(home, "work", "ema-gallery", id);
+  const forbidden = [path.resolve(ctx.globalCfg.appDataDir), path.resolve(ctx.personasDir),
+    path.join(home, ".penguin"), path.join(home, ".ssh"), "/etc"];
+  if (directory === path.parse(directory).root || directory === home || forbidden.some(root => {
+    const rel = path.relative(root, directory);
+    return !rel.startsWith("..") && !path.isAbsolute(rel);
+  })) return error(400, "Workspace path cannot point to system root, home root, or Penguin/EMA internal directories.");
 
-  if (routePath === "/persona/backup" || routePath === "/persona/backup/restore") {
-    return handleBackupSnapshotRoute(ctx);
-  }
+  const agent = getAgentStateDir(id, ctx.globalCfg), file = path.join(agent, "config.toml");
+  const config = fs.existsSync(file) ? parseToml(fs.readFileSync(file, "utf8")) : {};
+  const workspace = { path: directory, mode: body.workspaceMode === "repo" ? "repo" : "gallery" };
+  fs.mkdirSync(agent, { recursive: true });
+  fs.writeFileSync(file, stringifyToml({ ...config, workspace }), "utf8");
+  return { status: 200, body: { success: true, workspace }, change: { summary: "已保存工作区设置" } };
+}
 
-  if(routePath==="/persona/origin-taste"){
-    let id:string;
-    try{id=assertSafeId(req.query?.id??"","persona id")}catch{return {status:400,body:{error:"需要有效的角色。"}}}
-    if(!personaExists(id,personasDir))return {status:404,body:{error:"角色不存在。"}};
-    return originRequest(path.join(personasDir,id),req.method,req.body);
-  }
-
-  // ArchiveView unified read-only inspection (Memory Index + Open Loops + Dream Journal + Personal Memos)
-  if (req.method === "GET" && (routePath === "/persona/archive" || routePath === "/persona/trajectory")) {
-    const rawId = req.query?.id?.trim();
-    if (!rawId) {
-      return {
-        status: 400,
-        headers: { "cache-control": "no-store" },
-        body: { error: "Missing required 'id' query parameter." },
-      };
-    }
-    let safeId: string;
+function userMemory(ctx: WorkbenchContext) {
+  const { personasDir, globalCfg } = ctx;
+  const body = asRecord(ctx.body), { action } = body;
+  if (body.id != null && typeof body.id !== "string") return error(400, "Invalid persona id.");
+  const requested = body.id ?? undefined;
+  if (ctx.studioEdit && (!requested || requested !== requested.trim() ||
+      !(action === "workspace" || action === "add" || action === "consolidate" || action === "delete" && body.memoryId)))
+    return error(400, "修改信息不完整。");
+  const id = resolveTargetPersonaId(requested, personasDir);
+  if (!id) return error(400, "Missing required 'id' parameter.");
+  return edit(ctx, action === "workspace" ? "workspace" : "memory", id, () => {
     try {
-      safeId = assertSafeId(rawId, "persona id");
-    } catch (err) {
-      return {
-        status: 400,
-        headers: { "cache-control": "no-store" },
-        body: { error: err instanceof Error ? err.message : "Invalid persona id." },
-      };
-    }
-    if (!listPersonaIds(personasDir).includes(safeId)) {
-      return {
-        status: 404,
-        headers: { "cache-control": "no-store" },
-        body: { error: `Persona "${safeId}" not found.` },
-      };
-    }
-
-    const personaDir = path.join(personasDir, safeId);
-    if (routePath === "/persona/trajectory") {
-      const weeks = Number(req.query?.weeks ?? 4);
-      const headers = { "cache-control": "no-store" };
-      if (![4, 8, 12].includes(weeks)) return { status: 400, headers, body: { error: "Choose 4, 8 or 12 weeks." } };
-      if (!fs.lstatSync(personaDir).isDirectory()) return { status: 404, headers, body: { error: "Persona unavailable." } };
-      const report = getTrajectory(personaDir, safeId, globalCfg.activities?.personas[safeId], weeks);
-      return { status: 200, headers, body: report };
-    }
-    let memoryStatus: "ready" | "empty" | "read_error" = "empty";
-    let index;
-    let indexBytes = 0;
-    try {
-      index = readArchiveIndex(personaDir);
-      if (index) {
-        indexBytes = measureMemoryIndexBytes(index.memoryIndex, index.l1MemoryIndex);
-        memoryStatus = "ready";
-      }
-    } catch {
-      memoryStatus = "read_error";
-    }
-
-    let activitiesSection: {
-      state: "ready" | "empty" | "read_error";
-      openLoops: unknown[];
-      dreamJournal: unknown[];
-      status: unknown;
-    } = { state: "empty", openLoops: [], dreamJournal: [], status: null };
-    try {
-      const actSnap = readCompanionActivityStatusSnapshot({
-        personaId: safeId,
-        personasDir,
-        globalCfg,
-      });
-      if (actSnap) {
-        activitiesSection = {
-          state: "ready",
-          openLoops: actSnap.openLoops,
-          dreamJournal: actSnap.recentJournal,
-          status: actSnap.status,
-        };
-      }
-    } catch {
-      activitiesSection = { state: "read_error", openLoops: [], dreamJournal: [], status: null };
-    }
-
-    const memoDbPath = path.join(personaDir, "personal-memo.sqlite");
-    let memosSection: {
-      state: "ready" | "empty" | "read_error";
-      items: unknown[];
-      summary: unknown;
-    } = {
-      state: "empty",
-      items: [],
-      summary: { total: 0, openTodos: 0, doneTodos: 0, memos: 0, bookmarks: 0, overdueTodos: 0 },
-    };
-    try {
-      const memoSnap = readPersonalMemoSnapshot(memoDbPath, { limit: 100 });
-      memosSection = {
-        state: fs.existsSync(memoDbPath) ? "ready" : "empty",
-        items: memoSnap.items,
-        summary: memoSnap.summary,
-      };
-    } catch {
-      memosSection = {
-        state: "read_error",
-        items: [],
-        summary: null,
-      };
-    }
-
-    return {
-      status: 200,
-      headers: { "cache-control": "no-store" },
-      body: {
-        ok: true,
-        personaId: safeId,
-        memory: {
-          state: memoryStatus,
-          updatedAt: index?.updatedAt ?? null,
-          indexBytes,
-          maxIndexBytes: DEFAULT_D1_MAX_INDEX_BYTES,
-          targetIndexBytes: DEFAULT_D1_TARGET_INDEX_BYTES,
-          overBudget: indexBytes > DEFAULT_D1_MAX_INDEX_BYTES,
-          scenes: index?.memoryIndex ?? [],
-          l1Epochs: index?.l1MemoryIndex ?? [],
-        },
-        activities: activitiesSection,
-        personalMemos: memosSection,
-      },
-    };
-  }
-
-  // Correct the archive index atomically; AGENTS.md is a separate projection.
-  if (req.method === "POST" && routePath === "/persona/archive/memory-edit") {
-    const body = (req.body && typeof req.body === "object" && !Array.isArray(req.body)
-      ? req.body
-      : {}) as {
-      id?: unknown;
-      sceneId?: unknown;
-      action?: unknown;
-      title?: unknown;
-      summary?: unknown;
-      innerOSArc?: unknown;
-      keyFacts?: unknown;
-    };
-    const rawId = typeof body.id === "string" ? body.id.trim() : "";
-    const sceneId = typeof body.sceneId === "string" ? body.sceneId.trim() : "";
-    const rawAction = typeof body.action === "string" ? body.action.trim() : "";
-    const action =
-      rawAction === "remove_from_index" || rawAction === "forget"
-        ? "remove_from_index"
-        : rawAction === "edit"
-          ? "edit"
-          : "";
-    if (!rawId || !sceneId || !action) {
-      return {
-        status: 400,
-        body: { error: "id, sceneId, and action ('edit' | 'remove_from_index') are required." },
-      };
-    }
-    let safeId: string;
-    try {
-      safeId = assertSafeId(rawId, "persona id");
-    } catch (err) {
-      return {
-        status: 400,
-        body: { error: err instanceof Error ? err.message : "Invalid persona id." },
-      };
-    }
-    if (!listPersonaIds(personasDir).includes(safeId)) {
-      return { status: 404, body: { error: `Persona "${safeId}" not found.` } };
-    }
-
-    // Validate input before opening the archive.
-    if (action === "edit") {
-      if (body.title !== undefined && typeof body.title !== "string") {
-        return { status: 400, body: { error: "title must be a string." } };
-      }
-      if (body.summary !== undefined && typeof body.summary !== "string") {
-        return { status: 400, body: { error: "summary must be a string." } };
-      }
-      if (body.innerOSArc !== undefined && typeof body.innerOSArc !== "string") {
-        return { status: 400, body: { error: "innerOSArc must be a string." } };
-      }
-      if (
-        body.keyFacts !== undefined &&
-        (!Array.isArray(body.keyFacts) ||
-          body.keyFacts.length > 20 ||
-          body.keyFacts.some((f) => typeof f !== "string" || Array.from(f.trim()).length > 200))
-      ) {
-        return {
-          status: 400,
-          body: { error: "keyFacts must be an array of at most 20 strings (<= 200 chars each)." },
-        };
-      }
-    }
-
-    const personaDir = path.join(personasDir, safeId);
-    const archive = coldArchive(personaDir);
-    try {
-      const stored = readCognitiveState(archive);
-      if (!stored) {
-        return { status: 404, body: { error: "No cognitive state found for this persona." } };
-      }
-
-      // Sparse pre-migration JSON may be missing the persona defaults needed on its first commit.
-      const fallback = stored.agentId && stored.personality && stored.protagonistName
-        ? stored
-        : loadOrCreateCognitiveState({ ...archive, agentId: toAgentId(safeId), companionName: safeId });
-
-      const { state: committed, result: mutationOutcome } = mutateCognitiveStateAtomic<
-        { status: "ok" } | { status: "not_found" } | { status: "invalid"; error: string }
-      >(
-        archive,
-        fallback,
-        (latest) => {
-          const idx = latest.memoryIndex.findIndex((m) => m.sceneId === sceneId);
-          if (idx < 0) {
-            return { nextState: latest, result: { status: "not_found" as const } };
-          }
-          const nextMemoryIndex = [...latest.memoryIndex];
-          if (action === "remove_from_index") {
-            nextMemoryIndex.splice(idx, 1);
-            return {
-              nextState: { ...latest, memoryIndex: nextMemoryIndex },
-              result: { status: "ok" as const },
-            };
-          }
-          const cur = nextMemoryIndex[idx];
-          const nextTitle =
-            typeof body.title === "string" ? body.title.trim() : cur.title;
-          const nextSummary =
-            typeof body.summary === "string" ? body.summary.trim() : cur.summary;
-          const nextArc =
-            typeof body.innerOSArc === "string" ? body.innerOSArc.trim() : cur.innerOSArc;
-          if (!nextTitle || Array.from(nextTitle).length > 200) {
-            return {
-              nextState: latest,
-              result: { status: "invalid" as const, error: "title must be 1..200 characters." },
-            };
-          }
-          if (!nextSummary || Array.from(nextSummary).length > 1500) {
-            return {
-              nextState: latest,
-              result: { status: "invalid" as const, error: "summary must be 1..1500 characters." },
-            };
-          }
-          if (Array.from(nextArc).length > 300) {
-            return {
-              nextState: latest,
-              result: { status: "invalid" as const, error: "innerOSArc must be <= 300 characters." },
-            };
-          }
-          const nextKeyFacts =
-            Array.isArray(body.keyFacts)
-              ? (body.keyFacts as string[]).map((f) => f.trim()).filter(Boolean)
-              : cur.keyFacts;
-
-          // Always preserve original archiveRef so lossless cold-archive link is never broken.
-          nextMemoryIndex[idx] = {
-            ...cur,
-            title: nextTitle,
-            summary: nextSummary,
-            innerOSArc: nextArc,
-            keyFacts: nextKeyFacts,
-            archiveRef: cur.archiveRef,
-          };
-          return {
-            nextState: { ...latest, memoryIndex: nextMemoryIndex },
-            result: { status: "ok" as const },
-          };
-        },
-      );
-
-      if (mutationOutcome.status === "not_found") {
-        return { status: 404, body: { error: `Memory scene "${sceneId}" not found.` } };
-      }
-      if (mutationOutcome.status === "invalid") {
-        return { status: 400, body: { error: mutationOutcome.error } };
-      }
-
-      // A projection failure must not be reported as a failed archive commit.
-      let agentsMdSynced = true;
-      let syncError: string | undefined;
-      try {
-        syncCompanionAgentState({
-          personality: committed.personality,
-          memoryIndex: committed.memoryIndex,
-          l1MemoryIndex: committed.l1MemoryIndex,
-          agentId: toAgentId(safeId),
-          protagonistName: committed.protagonistName,
-          appDataDir: globalCfg.appDataDir,
-          personaTomlPath: path.join(personaDir, "persona.toml"),
-          preserveProtocolBlocks: true,
-        });
-      } catch {
-        agentsMdSynced = false;
-        syncError = "projection_sync_failed";
-      }
-
-      const indexBytes = measureMemoryIndexBytes(committed.memoryIndex, committed.l1MemoryIndex);
-      return {
-        status: 200,
-        headers: { "cache-control": "no-store" },
-        body: {
-          ok: true,
-          committed: true,
-          agentsMdSynced,
-          ...(syncError ? { syncError } : {}),
-          personaId: safeId,
-          action,
-          scope: "active_memory_index_only",
-          coldArchiveUntouched: true,
-          sceneId,
-          updatedAt: committed.updatedAt,
-          indexBytes,
-          overBudget: indexBytes > DEFAULT_D1_MAX_INDEX_BYTES,
-          scenesCount: committed.memoryIndex.length,
-        },
-      };
-    } catch {
-      return {
-        status: 500,
-        body: { error: "Failed to commit memory archive edit." },
-      };
-    }
-  }
-
-  // ArchiveView Open-Loop resolution/dismissal
-  if (req.method === "POST" && routePath === "/persona/archive/open-loop") {
-    const body = (req.body && typeof req.body === "object" && !Array.isArray(req.body)
-      ? req.body
-      : {}) as {
-      id?: unknown;
-      loopId?: unknown;
-      action?: unknown;
-    };
-    const rawId = typeof body.id === "string" ? body.id.trim() : "";
-    const loopId = typeof body.loopId === "string" ? body.loopId.trim() : "";
-    const action = body.action === "resolve" || body.action === "dismiss" ? body.action : "";
-    if (!rawId || !loopId || !action) {
-      return {
-        status: 400,
-        body: { error: "id, loopId, and action ('resolve' | 'dismiss') are required." },
-      };
-    }
-    let safeId: string;
-    try {
-      safeId = assertSafeId(rawId, "persona id");
-    } catch (err) {
-      return {
-        status: 400,
-        body: { error: err instanceof Error ? err.message : "Invalid persona id." },
-      };
-    }
-    if (!listPersonaIds(personasDir).includes(safeId)) {
-      return { status: 404, body: { error: `Persona "${safeId}" not found.` } };
-    }
-    const personaDir = path.join(personasDir, safeId);
-    const activityDbPath = path.join(personaDir, "activities.sqlite");
-    if (!fs.existsSync(activityDbPath)) {
-      return { status: 404, body: { error: `Open loop "${loopId}" not found.` } };
-    }
-    let store: EmaActivityStore | null = null;
-    try {
-      store = new EmaActivityStore(activityDbPath);
-      const outcome = store.setOpenLoopTerminalStatusById(
-        loopId,
-        action === "resolve" ? "resolved" : "expired",
-      );
-      if (outcome === "not_found") {
-        return { status: 404, body: { error: `Open loop "${loopId}" not found.` } };
-      }
-      if (outcome === "conflict_terminal") {
-        return {
-          status: 409,
-          body: { error: `Open loop "${loopId}" is already closed with a different terminal status.` },
-        };
-      }
-      return {
-        status: 200,
-        headers: { "cache-control": "no-store" },
-        body: {
-          ok: true,
-          personaId: safeId,
-          loopId,
-          action,
-          alreadyTerminal: outcome === "already_same",
-        },
-      };
-    } catch {
-      return { status: 500, body: { error: "Failed to update open loop." } };
-    } finally {
-      if (store) {
-        try {
-          store.dispose();
-        } catch (err) {
-    warnNonFatal("routes:archive-backup", err);
-  }
-      }
-    }
-  }
-
-  // Memory & Workspace Management (Step 3: Use Drawer)
-  if (req.method === "POST" && routePath === "/persona/memory") {
-    const body = (req.body || {}) as {
-      id?: string;
-      action?: "add" | "delete" | "consolidate" | "workspace";
-      title?: string;
-      content?: string;
-      memoryId?: string;
-      workspacePath?: string;
-      workspaceMode?: "gallery" | "repo";
-    };
-    const personaId = resolveTargetPersonaId(body.id, personasDir);
-    if (!personaId) {
-      return { status: 400, body: { error: "Missing required 'id' parameter." } };
-    }
-    try {
-      const safeId = assertSafeId(personaId, "persona id");
-      if (!personaExists(safeId, personasDir)) {
-        return { status: 404, body: { error: `Persona '${safeId}' not found.` } };
-      }
-      const excerpt = body.action === "consolidate";
-      const note = excerpt ? recentNote(path.join(personasDir, safeId)) : body;
-      if (!note) return { status: 409, body: { error: "暂无可摘录的来信。" } };
-      const agentStateDir = getAgentStateDir(safeId, globalCfg);
-      const memDir = path.join(agentStateDir, "memory", "user");
-      fs.mkdirSync(memDir, { recursive: true });
-
-      if (body.action === "workspace") {
-        const rawWorkspace = (body.workspacePath || "").trim();
-        const candidateWorkspace = rawWorkspace
-          ? path.resolve(rawWorkspace)
-          : path.join(os.homedir(), "work", "ema-gallery", safeId);
-        const parsedRoot = path.parse(candidateWorkspace).root;
-        const resolvedHome = path.resolve(os.homedir());
-        const forbiddenRoots = [
-          path.resolve(globalCfg.appDataDir),
-          path.resolve(personasDir),
-          path.join(resolvedHome, ".penguin"),
-          path.join(resolvedHome, ".ssh"),
-          "/etc",
-        ];
-        const isInside = (child: string, parent: string) => {
-          const rel = path.relative(parent, child);
-          return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
-        };
-        if (
-          candidateWorkspace === parsedRoot ||
-          candidateWorkspace === resolvedHome ||
-          forbiddenRoots.some((f) => isInside(candidateWorkspace, f))
-        ) {
-          return {
-            status: 400,
-            body: { error: "Workspace path cannot point to system root, home root, or Penguin/EMA internal directories." },
-          };
-        }
-
-        const agentCfgPath = path.join(agentStateDir, "config.toml");
-        let cfg: any = {};
-        if (fs.existsSync(agentCfgPath)) {
-          try {
-            cfg = parseToml(fs.readFileSync(agentCfgPath, "utf-8"));
-          } catch {
-            cfg = {};
-          }
-        }
-        cfg.workspace = {
-          path: candidateWorkspace,
-          mode: body.workspaceMode === "repo" ? "repo" : "gallery",
-        };
-        fs.writeFileSync(agentCfgPath, stringifyToml(cfg), "utf-8");
-        return { status: 200, body: { success: true, workspace: cfg.workspace } };
-      }
-
-      if (body.action === "delete" && body.memoryId) {
-        const safeMemId = assertSafeId(body.memoryId, "memoryId");
-        const target = path.join(memDir, `${safeMemId}.md`);
+      assertSafeId(id, "persona id");
+      if (!personaExists(id, personasDir)) return error(404, `Persona '${id}' not found.`);
+      if (action === "workspace") return saveWorkspace(ctx, id, body);
+      const directory = path.join(getAgentStateDir(id, globalCfg), "memory", "user");
+      if (action === "delete" && body.memoryId) {
+        const key = assertSafeId(typeof body.memoryId === "string" ? body.memoryId : "", "memoryId");
+        const target = path.join(directory, key + ".md");
         const changed = fs.existsSync(target);
+        const persona = readPersonaMemories(id, personasDir, globalCfg, { id: key });
         if (changed) fs.rmSync(target);
         return {
-          status: 200,
-          body: { success: true, changed, persona: getPersona(safeId, personasDir, globalCfg) },
+          status: 200, body: { success: true, changed, persona },
+          change: changed ? { summary: "已删除笔记" } : undefined,
         };
       }
-
-      const title = sanitizeSingleLineText(note.title || "");
-      const content = (note.content || "").trim();
-      if (!title || !content) {
-        return { status: 400, body: { error: "请填写记忆标题与内容" } };
-      }
+      const excerpt = action === "consolidate";
+      const note = excerpt ? recentNote(path.join(personasDir, id)) : body;
+      if (!note) return error(409, "暂无可摘录的来信。");
+      const title = sanitizeSingleLineText(text(note.title)), content = text(note.content);
+      if (!title || !content) return error(400, "请填写记忆标题与内容");
       const slug = `${excerpt ? "session-note" : "mem"}-${Date.now().toString(36)}`;
-      const today = new Date().toISOString().slice(0, 10);
-      const md = [
-        `---`,
-        `name: ${title}`,
-        `description: ${sanitizeSingleLineText(excerpt ? content : content.slice(0, 100))}`,
-        `updated_at: ${today}`,
-        `---`,
-        ``,
-        content,
-      ].join("\n");
-      fs.writeFileSync(path.join(memDir, `${slug}.md`), md, "utf-8");
+      const description = sanitizeSingleLineText(excerpt ? content : content.slice(0, 100));
+      const md = ["---", `name: ${title}`, `description: ${description}`,
+        `updated_at: ${new Date().toISOString().slice(0, 10)}`, "---", "", content].join("\n");
+      const persona = readPersonaMemories(id, personasDir, globalCfg, { id: slug, text: md });
+      fs.mkdirSync(directory, { recursive: true });
+      fs.writeFileSync(path.join(directory, slug + ".md"), md, "utf8");
       return {
-        status: 200,
-        body: { success: true, persona: getPersona(safeId, personasDir, globalCfg) },
+        status: 200, body: { success: true, persona },
+        change: { summary: excerpt ? "已摘录最近一条来信" : "已添加笔记" },
       };
-    } catch (err: unknown) {
-      return { status: 400, body: { error: toErrorMessage(err) } };
-    }
-  }
-
-  // Preview Training / Playscript Artifact File (Step 2)
-  if (req.method === "GET" && routePath === "/persona/artifact") {
-    const personaId = resolveTargetPersonaId(req.query?.id, personasDir);
-    if (!personaId) {
-      return { status: 404, body: { error: "No persona found." } };
-    }
-    const relFile = (req.query?.file || "persona.toml").trim();
-    const details = getPersona(personaId, personasDir, globalCfg);
-    if (!details) {
-      return { status: 404, body: { error: `Persona '${personaId}' not found.` } };
-    }
-    if (relFile === "script-chapters" || relFile === "script-and-constraints") {
-      const content = [
-        `# 剧本 (${details.profile?.displayName || personaId})`,
-        `剧本总规模: ${details.stats?.chapterCount || 0} 幕剧情 (${details.stats?.lineCount || 0} 行台词/动作)`,
-        ``,
-        `## 一、日常主线剧本 (script/chapters.toml)`,
-        (details.chaptersToml || "").slice(0, 16000),
-        details.autonomyToml
-          ? `\n## 二、独立生活剧本 (script/autonomy.toml)\n${details.autonomyToml.slice(0, 8000)}`
-          : "",
-      ]
-        .filter(Boolean)
-        .join("\n");
-      return {
-        status: 200,
-        body: { success: true, file: "剧本", path: `${details.path}/script/chapters.toml`, content },
-      };
-    }
-    if (relFile === "training-constraints") {
-      const content = [
-        `# 约束 (${details.profile?.displayName || personaId})`,
-        ``,
-        `## 一、角色与训练约束配置 (persona.toml)`,
-        (details.personaToml || "").trim(),
-        details.indexToml
-          ? `\n## 二、剧本轨道与权重配置 (script/index.toml)\n${details.indexToml.trim()}`
-          : "",
-      ]
-        .filter(Boolean)
-        .join("\n");
-      return {
-        status: 200,
-        body: { success: true, file: "约束", path: `${details.path}/persona.toml`, content },
-      };
-    }
-    if (relFile === "bench-scores") {
-      const { initialMeanScore, finalMeanScore } = details.training.scores.overall;
-      const content = [
-        `# 训练分数 (${details.profile.displayName})`,
-        Number.isFinite(initialMeanScore) ? `- 初始基线: ${initialMeanScore} 分` : "",
-        Number.isFinite(finalMeanScore) ? `- 最终综合得分: ${finalMeanScore} 分` : "尚无最终评分",
-      ].filter(Boolean).join("\n");
-      return {
-        status: 200,
-        body: {
-          success: true,
-          file: "训练分数",
-          path: `${details.path}/trained-checkpoint.json`,
-          content,
-        },
-      };
-    }
-    if (
-      relFile === "checkpoint" ||
-      relFile === "prompt-role" ||
-      relFile === "prompt-personality" ||
-      relFile === "context-memory"
-    ) {
-      const labelMap: Record<string, string> = {
-        checkpoint: "检查点",
-        "prompt-role": "系统提示词·角色设定",
-        "prompt-personality": "系统提示词·性格设定",
-        "context-memory": "上下文·记忆",
-      };
-      return {
-        status: 200,
-        body: {
-          success: true,
-          file: labelMap[relFile],
-          path: `${details.path}/${relFile === "checkpoint" ? "trained-checkpoint.json" : "AGENTS.md"}`,
-          content:
-            details.trainedAgentsMd ||
-            details.personaToml ||
-            JSON.stringify(details.trainedSummary || {}, null, 2),
-        },
-      };
-    }
-    return { status: 400, body: { error: `Unsupported artifact: ${relFile}` } };
-  }
-
-  return null;
+    } catch (e) { return error(400, toErrorMessage(e)); }
+  });
 }
+
+function origin(ctx: WorkbenchContext) {
+  const { personasDir, method, query, body } = ctx;
+  let id: string;
+  try { id = assertSafeId(query.id ?? "", "persona id"); }
+  catch { return error(400, "需要有效的角色。"); }
+  const input = asRecord(body);
+  if (ctx.studioEdit && (method !== "POST" || input.confirm !== true || query.id !== id || id !== input.id || typeof input.revision !== "number"))
+    return error(400, "修改信息不完整。");
+  return edit(ctx, "origin", id, () => {
+    if (!personaExists(id, personasDir)) return error(404, "角色不存在。");
+    const result = originRequest(path.join(personasDir, id), method, body);
+    return {
+      status: result.status, headers: result.headers, body: result.body,
+      change: "changed" in result && result.changed ? { summary: "已更新出场设定" } : undefined,
+    };
+  });
+}
+
+function artifact({ query, personasDir }: WorkbenchContext) {
+  const id = resolveTargetPersonaId(query.id, personasDir);
+  if (!id) return error(404, "No persona found.");
+  const file = (query.file || "persona.toml").trim();
+  try { assertSafeId(id, "persona id"); }
+  catch { return error(400, "Invalid persona id."); }
+  const dir = path.join(personasDir, id);
+  if (!fs.existsSync(dir)) return error(404, `Persona '${id}' not found.`);
+  const preview = (label: string, relative: string, ...parts: string[]) => ({
+    status: 200, headers: noStore,
+    body: { success: true, file: label, path: relative ? path.join(dir, relative) : "", content: parts.filter(Boolean).join("\n") },
+  });
+  function optional(relative: string) {
+    const pathName = path.join(dir, relative);
+    return fs.existsSync(pathName) ? fs.readFileSync(pathName, "utf8") : "";
+  }
+  switch (file) {
+    case "script-chapters":
+    case "script-and-constraints": {
+      const details = readPersonaSource(dir, id, toAgentId(id));
+      const name = details.profile.displayName || id;
+      return preview("剧本", "script/chapters.toml",
+        `# 剧本 (${name})`,
+        `剧本总规模: ${details.stats?.chapterCount || 0} 幕剧情 (${details.stats?.lineCount || 0} 行台词/动作)`,
+        "## 一、日常主线剧本 (script/chapters.toml)", (details.chaptersToml || "").slice(0, 16000),
+        details.autonomyToml ? `\n## 二、独立生活剧本 (script/autonomy.toml)\n${details.autonomyToml.slice(0, 8000)}` : "");
+    }
+    case "training-constraints": {
+      const { profile, personaToml } = readCardProfile(dir, id);
+      const name = profile.displayName || id;
+      const index = optional("script/index.toml");
+      return preview("约束", "persona.toml", `# 约束 (${name})`,
+        "## 一、角色与训练约束配置 (persona.toml)", personaToml.trim(),
+        index ? `\n## 二、剧本轨道与权重配置 (script/index.toml)\n${index.trim()}` : "");
+    }
+    case "bench-scores":
+    case "checkpoint": {
+      const { trainedSummary: saved } = readTraining(dir);
+      const checkpoint = file === "checkpoint";
+      if (checkpoint && !saved) return error(404, "此伙伴还没有训练检查点。");
+      const { initialMeanScore, finalMeanScore } = saved?.overallSummary ?? {};
+      // A checkpoint contains private episodes and mutation text. Preview measurements only.
+      return preview(checkpoint ? "训练摘要" : "训练分数", "trained-checkpoint.json",
+        checkpoint && saved && Number.isSafeInteger(saved.epochsCompleted) ? `训练轮次：${saved.epochsCompleted}` : "",
+        Number.isFinite(initialMeanScore) ? `初始基线：${initialMeanScore} 分` : "",
+        Number.isFinite(finalMeanScore) ? `最终综合得分：${finalMeanScore} 分` : "尚无最终评分",
+        checkpoint && saved ? `保留记忆：${saved.retainedMemoryCount} 条` : "");
+    }
+    case "prompt-role":
+    case "prompt-personality": {
+      const { profile, personaToml, packageJson } = readCardProfile(dir, id);
+      if (!personaToml && !packageJson) return error(404, "此伙伴还没有角色资料。");
+      return preview("当前角色资料", personaToml ? "persona.toml" : "package.json",
+        profile.displayName, profile.summary, `称呼：${profile.owner}`,
+        profile.tone ? `语气：${profile.tone}` : "", profile.rhythm ? `节奏：${profile.rhythm}` : "");
+    }
+    case "context-memory":
+      return preview("记忆档案", "", "请在工坊的「档案」页查看此伙伴的记忆索引和笔记。");
+    default: return error(400, `Unsupported artifact: ${file}`);
+  }
+}
+
+export const archiveRoutes = {
+  "* /persona/origin-taste": { edit: true, json: true, handle: origin },
+  "GET /persona/archive": archive,
+  "GET /persona/trajectory": trajectory,
+  "POST /persona/archive/memory-edit": { edit: true, handle: editScene },
+  "POST /persona/archive/open-loop": { edit: true, handle: closeLoop },
+  "POST /persona/memory": { edit: true, handle: userMemory },
+  "GET /persona/artifact": artifact,
+} satisfies WorkbenchRoutes;

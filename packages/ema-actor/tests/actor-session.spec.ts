@@ -11,7 +11,8 @@ type Connection = ActorConnection<{sessionId:string; text:string}>;
 
 function run(log: Log, overrides: Partial<Connection> = {}, input: Parameters<typeof runActorSession>[2] = { prompt: "now" }) {
   const connection: Connection = {
-    transport: "penguin", project: "home", identity: "actor:model", perception: {}, turn: {},
+    transport: "penguin", project: "home", identity: "actor:model",
+    perception: { now: Date.now(), batch: [] }, turn: { validate() {} },
     checkGrant() {},
     store: { head: () => log, append() { throw Error("unexpected post"); }, update(_, change) {
       const next = structuredClone(log);
@@ -20,10 +21,10 @@ function run(log: Log, overrides: Partial<Connection> = {}, input: Parameters<ty
       if (outcome !== "unchanged") Object.assign(log, next);
       return log;
     } },
-    memory: () => ({ forSession: () => ({ context: "" }) }),
+    memory: { context: "", forSession: () => ({ context: "" }) },
     async run(prompt, options) {
       const sessionId = options.sessionId ?? "one";
-      const text = await prompt(sessionId);
+      const text = typeof prompt === "string" ? prompt : await prompt(sessionId);
       options.beforeSubmit(sessionId);
       options.onSubmitted();
       return { sessionId, text };
@@ -37,31 +38,31 @@ it("accounts for actual writes, not interleaved receipts or the log tail", async
   const log = archive();
   const positions: number[] = [];
   await run(log, { async run(prompt, options) {
-    const text = await prompt("one");
+    const text = typeof prompt === "string" ? prompt : await prompt("one");
     options.beforeSubmit("one");
     log.messages.push(...["device", "incoming", "reply", "device", "second reply", "after"].map(line));
     positions.push(2, 3, 5);
     return { sessionId: "one", text };
   } }, { prompt: "now", reply: { positions, remaining: () => [] } });
   expect(log.actorSession).toMatchObject({ start: 1, seen: 6, late: [1, 2, 4, 5] });
-  await run(log, { memory: () => ({ forSession: () => ({ context: "device and after", presented: [4, 6] }) }) });
+  await run(log, { memory: { context: "", forSession: () => ({ context: "device and after", presented: [4, 6] }) } });
   expect(log.actorSession).toMatchObject({ seen: 7, late: [1, 2] });
 });
 
 it("prepares for the actual replacement handle and keeps gaps, not the old handle's private markers", async () => {
   const log = archive();
   await run(log, {
-    memory: () => ({ forSession: () => ({ context: "episodes", episodeKey: "old", recalled: [0] }) }),
+    memory: { context: "episodes", forSession: () => ({ context: "episodes", episodeKey: "old", recalled: [0] }) },
   }, { prompt:"now", privateTurn:true, reply:{ remaining: () => [line("private"), line("answer")] } });
   const id = log.actorSession!.id;
   log.messages.push(line("pending"), line("shown"));
   const { res } = await run(log, {
-    memory: () => ({ forSession: active => ({
+    memory: { context: "episodes", forSession: active => ({
       context: active ? "recent" : "episodes", episodeKey: active?.episodes, presented: [4],
-    }) }),
+    }) },
     async run(prompt, options) {
       expect(options.sessionId).toBe("one");
-      const text = await prompt("new");
+      const text = typeof prompt === "string" ? prompt : await prompt("new");
       options.beforeSubmit("new");
       return { sessionId: "new", text };
     },
@@ -76,23 +77,22 @@ it("withdraws the reused handle before sending and drains its actions even on fa
   await run(log);
   const order: string[] = [];
   await expect(run(log, {
-    memory: () => ({ forSession: () => ({ context: "" }), failed: () => order.push("failed") }),
+    memory: { context: "", forSession: () => ({ context: "" }), failed: () => order.push("failed") },
     actions: { validate() {}, now: Date.now(), mcp: {
       open(id) { order.push(id); return async () => { order.push("closed"); }; },
     } },
     async run(prompt, options) {
-      await prompt("one");
+      if (typeof prompt !== "string") await prompt("one");
       options.beforeSubmit("one");
       expect(log.actorSession?.handle).toBeUndefined();
       throw Error("response lost");
     },
   })).rejects.toThrow("response lost");
   expect(order).toEqual(["one", "closed", "failed"]);
-  await run(log, { memory(bound) {
-    expect(bound?.handle).toBeUndefined();
-    expect(bound?.id).toBe(log.actorSession?.id);
-    return { forSession: () => ({ context: "" }) };
-  } });
+  expect(log.actorSession?.handle).toBeUndefined();
+  const previous = log.actorSession!.id;
+  await run(log);
+  expect(log.actorSession).toMatchObject({ id: previous, handle: "one" });
 });
 
 it("rejects cross-binding reuse and never lends a one-use turn to the next listener", async () => {
@@ -100,19 +100,21 @@ it("rejects cross-binding reuse and never lends a one-use turn to the next liste
   await run(log);
   const id = log.actorSession!.id;
   for (const change of [{identity:"new"}, {grant:"changed"}, {project:"another"}, {transport:"host" as const}]) {
-    await expect(run(log, { ...change, memory(bound) {
-      expect(bound).toBeUndefined();
+    await expect(run(log, { ...change, async run(_, {sessionId}) {
+      expect(sessionId).toBeUndefined();
       throw Error("offline");
     } })).rejects.toThrow("offline");
   }
   log.messages.push(line("not yet submitted"));
-  await run(log, { turn: { transient: true }, memory(bound) {
-    expect(bound).toBeUndefined();
-    return { forSession: () => ({ context: "image", episodeKey: "one-off" }) };
+  await run(log, { turn: { transient: true, validate() {} }, memory: {
+    context: "image", forSession(active) {
+      expect(active).toBeUndefined();
+      return { context: "image", episodeKey: "one-off" };
+    },
   } }, { prompt:"now", reply:{ remaining: () => [line("confirmed")] } });
   expect(log.actorSession).toMatchObject({ id, seen: 3, late: [1, 2] });
   expect(log.actorSession?.handle ?? log.actorSession?.episodes).toBeUndefined();
-  await run(log, { memory: () => ({ forSession: () => ({ context: "pending", presented: [1] }) }) });
+  await run(log, { memory: { context: "", forSession: () => ({ context: "pending", presented: [1] }) } });
   expect(log.actorSession).toMatchObject({ id, handle: "one", seen: 3 });
   expect(log.actorSession?.late).toBeUndefined();
 });

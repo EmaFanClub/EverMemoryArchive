@@ -1,55 +1,21 @@
 import { visionModel } from "./services/vision-model.js";
 import { openTextWorld } from "./services/text-world.js";
-import type { WorldState } from "@prism-shadow/ema-world/world-state.js";
 import { dialogueSightHint, sightTool, type SightReceipt } from "@prism-shadow/ema-world/scene";
 import { receivePrivate } from "@prism-shadow/ema-actor";
-import { buildPrivateTurnPrompt, formatWorldLocalTimeContext } from "@prism-shadow/ema-cognition/world-turn.js";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { actorDialogue } from "@prism-shadow/ema-memory/cognition/dialogue.js";
-import { escapeXml } from "@prism-shadow/ema-cognition/input-xml.js";
 import type { EmaInput } from "@prism-shadow/ema-world/interfaces.js";
 import { assertSafeId, getPersonasDir, type WorkbenchHost } from "./shared.js";
 import { noteTurn } from "./services/trajectory-store.js";
 import { recordSessionBudgetSpend } from "./services/budget-ledger.js";
 import { personaExists, sanitizeSingleLineText } from "./services/persona-store.js";
 import { ChatArchiveError, chatStore, enqueueCompanionTurn, type PersonaChatMessage, type PersonaChatSession } from "./services/chat-session.js";
-import { actorConnection, assembleBoundTurn, resolveActorContext, type ActorOptions } from "./services/actor-context.js";
+import { actorConnection, resolveActorContext, type ActorOptions } from "./services/actor-context.js";
+export { buildCompanionChatPrompt } from "@prism-shadow/ema-actor/context.js";
 export { assembleActorTurn } from "./services/actor-context.js";
 
 // The original Room's receipt namespace is not shared with other residences.
 export const roomOrigin = { world:"hd0", partId:"hd0:room" } as const;
-
-/** Standalone callers can supply history. Live Studio uses the actor's projection. */
-export function buildCompanionChatPrompt(options: {
-  charName: string;
-  personaId?: string;
-  history?: ReadonlyArray<PersonaChatMessage>;
-  currentBatch: ReadonlyArray<EmaInput>;
-  noStageBrackets?: boolean;
-  room?: {hint:string};
-  privateWorld?: WorldState;
-  nowMs?: number;
-}): string {
-  const { charName, history, currentBatch, noStageBrackets = false, nowMs = Date.now() } = options;
-  const first = currentBatch[0];
-  const primaryWorld = first?.world || "webui";
-  const channel = first?.partId;
-
-  // Legacy standalone prompts carry a display name, not necessarily a persona ID.
-  const speaker = options.personaId ?? history?.find(m =>
-    m.role === "companion" && m.world === primaryWorld && m.channel === channel)?.speaker;
-  const recentHistory = history?.length && channel ? actorDialogue(speaker ?? charName, history,
-    {world:primaryWorld, channel}).map(m => {
-    const name = m.role === "companion" ? charName : m.senderName || "用户";
-    const source = `world="${escapeXml(m.world)}"${m.elsewhere ? ' elsewhere="true"' : ""}`;
-    const at = formatWorldLocalTimeContext(Date.parse(m.at)).slice(0, 16);
-    return `<Turn role="${m.role}" speaker="${escapeXml(name)}" ${source} at="${at}">${escapeXml(m.text)}</Turn>`;
-  }).join("\n") : "";
-  return buildPrivateTurnPrompt(currentBatch, nowMs, {
-    roomHint:options.room?.hint, privateWorld:options.privateWorld, noStageBrackets,
-  }, recentHistory);
-}
 
 export async function sendPersonaChatMessage(
   personaId: string,
@@ -119,29 +85,15 @@ export async function sendPersonaChatMessage(
     const ctx = await resolveActorContext(safeId, personasDir, options, host);
     const { chat, directory, projectId:project } = ctx;
     const nowMs = Date.now();
-    const installed = ctx.installation();
-    const actor = installed && assembleBoundTurn(installed.binding, "message", nowMs, { ...installed, log:chat, audience:route });
-    // A missing or rejected scene must not fall back to the private text tools.
-    const isText = actor && !fromRoom && !options?.viewChannel;
-    const textTurn = isText ? await openTextWorld(directory, project, input.id, () => actors?.port(safeId)) : undefined;
-    const shared = actor && ctx.encounter?.local({
-      at: nowMs, input, chat, scene: textTurn?.frame.world, visible: actor.shared,
-      binding: actor.shared?.length ? installed.binding : undefined,
-    });
     const channel=options?.viewChannel;
     // Only a standalone pairing can present its own camera grant and meter.
     // A paused, offline or revoked managed actor must not borrow them.
     const lens=channel&&actors?.status(safeId).state==="unmanaged"
       ? await room?.lens?.({channel:channel.channel,actorId:safeId,turn:channel.turn,project,directory,vision:id=>visionModel(project,id)}) : undefined;
     const sight=lens && sightTool(lens);
-    const worlds = {
-      ...shared?.worlds,
-      room: room?.world ?? textTurn?.room,
-      sight: sight?.world,
-    };
     const usedModel = ctx.transport.kind === "host" ? undefined : {provider: ctx.provider, modelId: ctx.modelId};
-    const { res, saved, speech } = await receivePrivate(chat, actorConnection(ctx, {
-      audience: route, worlds, batch: [input], transient: !!lens, frame: actor,
+    const connection = actorConnection(ctx, {
+      nowMs, audience:route, batch:[input], transient:!!lens,
       finish({metrics}) {
         if (usedModel) recordSessionBudgetSpend({
           personaId: safeId, personasDir, instance:ctx.instance ?? "", track:"essential", category:"chat_reply",
@@ -150,14 +102,26 @@ export async function sendPersonaChatMessage(
         });
         checkDirectory();
       },
-    }), {
-      input, key, nowMs, receiptKey: options?.receiptKey,
+    });
+    // A missing or rejected scene must not fall back to the private text tools.
+    const managed = !!connection.grant;
+    const isText = managed && !fromRoom && !channel;
+    const textTurn = isText ? await openTextWorld(directory, project, input.id, () => actors?.port(safeId)) : undefined;
+    if (isText) connection.checkGrant();
+    const visible = connection.memory.shared;
+    const shared = managed ? ctx.encounter?.local({
+      at: nowMs, input, chat, scene:textTurn?.frame.world, visible,
+      binding:visible?.length ? ctx.installation()?.binding : undefined,
+    }) : undefined;
+    const { res, saved, speech } = await receivePrivate(chat, connection, {
+      input, key, receiptKey: options?.receiptKey,
+      worlds: { ...shared?.worlds, room:room?.world ?? textTurn?.room, sight:sight?.world },
       options: {
         protagonistName: sanitizeSingleLineText(ctx.protagonistName ?? ""),
         noStageBrackets: !!room || ctx.noStageBrackets, roomHint: room?.hint,
         privateWorld: isText ? textTurn?.frame ?? false : undefined,
         sharedHint: shared?.hint,
-        sightHint: lens ? dialogueSightHint(lens) : actor && room ? false : undefined,
+        sightHint: lens ? dialogueSightHint(lens) : managed && room ? false : undefined,
       },
       worldReceipt: () => textTurn?.receipt,
     });

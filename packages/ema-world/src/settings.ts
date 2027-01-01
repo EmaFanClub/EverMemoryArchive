@@ -35,6 +35,8 @@ export interface WorldSettings extends ConfigSource {
     customDbPaths?: Record<string, string>;
     /** Explicit per-world companion bindings (`[world.bindings]`). */
     bindings?: Record<string, string>;
+    /** Configured installations, including legacy per-companion entries. Not a live mount list. */
+    installed?: string[];
   };
 }
 
@@ -69,12 +71,39 @@ export function worldDbPath<C extends WorldSettings>(cfg: C, id: string) {
   return custom && Object.hasOwn(custom, id) ? custom[id] : path.join(cfg.world.dataDir, id + "-world.sqlite");
 }
 
+function installedWorlds(installed: unknown, legacy: unknown) {
+  const ids = new Set(Array.isArray(installed) ? installed.map(String).filter(Boolean) : []);
+  if (legacy && typeof legacy === "object") {
+    for (const list of Object.values(legacy)) {
+      if (!Array.isArray(list)) continue;
+      for (const id of list) if (typeof id === "string" && id.trim()) ids.add(id.trim());
+    }
+  }
+  return ids;
+}
+
+/** Merge into the locked document, not a snapshot taken before an asynchronous probe. */
+export function setWorldInstalled(world: Record<string, unknown>, id: string, enabled: boolean) {
+  const legacy = world.installed_by_persona;
+  const ids = installedWorlds(world.installed, legacy);
+  if (enabled) ids.add(id);
+  else {
+    ids.delete(id);
+    if (legacy && typeof legacy === "object") {
+      for (const [key, list] of Object.entries(legacy)) {
+        if (Array.isArray(list)) (legacy as Record<string, unknown>)[key] = list.filter(x => typeof x !== "string" || x.trim() !== id);
+      }
+    }
+  }
+  world.installed = [...ids];
+}
+
 /** Resolve the [world] envelope only. Each installed World interprets its table. */
 export function parseWorldSettings(raw: unknown, sourcePath: string): WorldSettings["world"] {
   if (!raw || typeof raw !== "object") {
     throw new Error(`[EMA Config Panic] Missing [world] section in ${sourcePath}`);
   }
-  const { data_dir, bindings: bound, installed_by_persona, ...sections } = raw as Record<string, unknown>;
+  const { data_dir, bindings: bound, installed, installed_by_persona, ...sections } = raw as Record<string, unknown>;
   const dataDir = requireNonEmptyString(data_dir, "world.data_dir", sourcePath);
   const customDbPaths: Record<string, string> = Object.create(null);
   for (const [id, table] of Object.entries(sections)) {
@@ -83,7 +112,7 @@ export function parseWorldSettings(raw: unknown, sourcePath: string): WorldSetti
     if (typeof file === "string" && file.trim()) customDbPaths[id] = resolveConfigRelativePath(file, sourcePath);
   }
   const bindings = parseStringRecord(bound);
-  return { dataDir, sections, customDbPaths, ...(bindings ? { bindings } : {}) };
+  return { dataDir, sections, customDbPaths, installed: [...installedWorlds(installed, installed_by_persona)], ...(bindings ? { bindings } : {}) };
 }
 
 export function parseAgentWorlds(raw: unknown, sourcePath: string): Record<string, { channelId: string }> {

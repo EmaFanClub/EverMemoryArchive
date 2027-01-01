@@ -5,8 +5,10 @@ import { DatabaseSync } from "node:sqlite";
 import type { RouteKey } from "@prism-shadow/ema-core/config.js";
 import { hasSchedules, openActivitiesDb, queryDeliveryStatsOnDb } from "@prism-shadow/ema-action/delivery-store.js";
 
-type OpenLoopStatus = "open" | "followed_up" | "resolved" | "expired";
-
+const loopStatuses = ["open", "followed_up", "resolved", "expired"] as const;
+const journalKinds = ["activity_diary", "suppressed_proactive", "reflection", "open_loop_note"] as const;
+type OpenLoopStatus = typeof loopStatuses[number];
+type DreamJournalKind = typeof journalKinds[number];
 type SelfScheduleKind = "thought" | "commitment" | "self_activity";
 
 type SelfScheduleStatus =
@@ -17,54 +19,10 @@ type SelfScheduleStatus =
   | "superseded_by_inbound"
   | "expired";
 
-interface ScheduledItem extends RouteKey {
-  id: string;
-  createdAtMs: number;
-  updatedAtMs: number;
-}
+export type OpenLoopRecord = ReturnType<typeof mapLoopRow>;
+export type DreamJournalEntry = ReturnType<typeof mapJournalRow>;
 
-interface SelfScheduleRecord extends ScheduledItem {
-  /** Reconsideration count, not evidence of delivery. */
-  reviewCount?: number;
-  personaId: string;
-  kind: SelfScheduleKind;
-  fireAtMs: number;
-  note: string;
-  cancelOnUserReply: boolean;
-  status: SelfScheduleStatus;
-  firedAtMs: number | null;
-}
-
-export interface OpenLoopRecord extends ScheduledItem {
-  title: string;
-  summary: string;
-  status: OpenLoopStatus;
-  dueAtMs: number | null;
-  sourceRef: string;
-  followUpCount: number;
-  lastFollowedUpAtMs: number | null;
-}
-
-type DreamJournalKind =
-  | "activity_diary"
-  | "suppressed_proactive"
-  | "reflection"
-  | "open_loop_note";
-
-export interface DreamJournalEntry {
-  id: string;
-  createdAtMs: number;
-  kind: DreamJournalKind;
-  scope: string;
-  mood: string;
-  title: string;
-  content: string;
-  relatedLoopId: string | null;
-  delivered: boolean;
-  surfacedAtMs: number | null;
-}
-
-function mapLoopRow(row: Record<string, unknown>): OpenLoopRecord {
+function mapLoopRow(row: Record<string, unknown>) {
   return {
     id: String(row.id),
     title: String(row.title),
@@ -83,7 +41,7 @@ function mapLoopRow(row: Record<string, unknown>): OpenLoopRecord {
   };
 }
 
-function mapJournalRow(row: Record<string, unknown>): DreamJournalEntry {
+function mapJournalRow(row: Record<string, unknown>) {
   return {
     id: String(row.id),
     createdAtMs: Number(row.created_at_ms),
@@ -98,7 +56,7 @@ function mapJournalRow(row: Record<string, unknown>): DreamJournalEntry {
   };
 }
 
-function mapSelfScheduleRow(row: Record<string, unknown>): SelfScheduleRecord {
+function mapSelfScheduleRow(row: Record<string, unknown>) {
   return {
     id: String(row.id),
     personaId: String(row.persona_id),
@@ -106,6 +64,7 @@ function mapSelfScheduleRow(row: Record<string, unknown>): SelfScheduleRecord {
     channelId: String(row.channel_id),
     scope: String(row.scope),
     kind: row.kind as SelfScheduleKind,
+    // Reconsideration is not evidence of delivery.
     ...(Number(row.review_count) > 0 ? { reviewCount: Number(row.review_count) } : {}),
     fireAtMs: Number(row.fire_at_ms),
     note: String(row.note),
@@ -117,10 +76,24 @@ function mapSelfScheduleRow(row: Record<string, unknown>): SelfScheduleRecord {
   };
 }
 
-export function readSelfSchedules(dbPath: string, filter: Partial<RouteKey> & { pending?: boolean } = {}): SelfScheduleRecord[] {
-  if (!fs.existsSync(dbPath)) return [];
-  const db = new DatabaseSync(dbPath, { readOnly: true });
+/** Missing histories are normal. Reject links rather than following them outside the persona. */
+export function readHistoryDb<T>(file: string, read: (db: DatabaseSync) => T): T | undefined {
+  const stat = fs.lstatSync(file, { throwIfNoEntry: false });
+  if (!stat) return;
+  if (!stat.isFile()) throw new Error("Expected a regular history file");
+  const db = new DatabaseSync(file, { readOnly: true });
   try {
+    db.exec("BEGIN");
+    const snapshot = read(db);
+    db.exec("COMMIT");
+    return snapshot;
+  } finally {
+    db.close();
+  }
+}
+
+export function readSelfSchedules(dbPath: string, filter: Partial<RouteKey> & { pending?: boolean } = {}) {
+  return readHistoryDb(dbPath, db => {
     if (!hasSchedules(db)) return [];
     const { world, channelId, scope, pending } = filter;
     return db.prepare(
@@ -129,7 +102,7 @@ export function readSelfSchedules(dbPath: string, filter: Partial<RouteKey> & { 
       " ORDER BY fire_at_ms ASC, created_at_ms ASC LIMIT 20",
     ).all(world ?? null, world ?? null, channelId ?? null, channelId ?? null, scope ?? null, scope ?? null, pending ? 1 : 0)
       .map(mapSelfScheduleRow);
-  } finally { db.close(); }
+  }) ?? [];
 }
 
 /** The status view needs counts as well as the most recent items, all in one snapshot. */
@@ -139,10 +112,7 @@ export function readActivityStoreSnapshot(
   dayEndMs: number,
   targetRoute?: RouteKey,
 ) {
-  if (!fs.existsSync(dbPath)) return;
-  const db = new DatabaseSync(dbPath, { readOnly: true });
-  try {
-    db.exec("BEGIN");
+  return readHistoryDb(dbPath, db => {
     const openLoopsCountRow = db
       .prepare(`SELECT COUNT(*) AS cnt FROM open_loops WHERE status IN ('open', 'followed_up')`)
       .get() as { cnt: number };
@@ -160,7 +130,6 @@ export function readActivityStoreSnapshot(
       .all()
       .map(mapJournalRow);
     const deliveryStats = queryDeliveryStatsOnDb(db, dayStartMs, dayEndMs, targetRoute);
-    db.exec("COMMIT");
     return {
       openLoopsCount: Number(openLoopsCountRow?.cnt ?? 0),
       journalCount: Number(journalCountRow?.cnt ?? 0),
@@ -168,34 +137,28 @@ export function readActivityStoreSnapshot(
       recentJournal,
       deliveryStats,
     };
-  } finally {
-    db.close();
-  }
+  });
 }
 
 /** The existing backup format exports at most 200 entries per table; one extra row signals truncation. */
 export function exportFullActivityBackup(dbPath: string) {
-  if (!fs.existsSync(dbPath)) return { openLoops: [], dreamJournal: [], openLoopsTruncated: false, dreamJournalTruncated: false };
   const limit = 200;
-  const db = new DatabaseSync(dbPath, { readOnly: true });
-  try {
-    db.exec("BEGIN");
+  return readHistoryDb(dbPath, db => {
     const openLoops = db.prepare("SELECT * FROM open_loops ORDER BY created_at_ms ASC LIMIT ?").all(limit + 1);
     const journal = db.prepare("SELECT * FROM dream_journal ORDER BY created_at_ms ASC LIMIT ?").all(limit + 1);
-    db.exec("COMMIT");
     return {
       openLoops: openLoops.slice(0, limit).map(mapLoopRow),
       dreamJournal: journal.slice(0, limit).map(mapJournalRow),
       openLoopsTruncated: openLoops.length > limit,
       dreamJournalTruncated: journal.length > limit,
     };
-  } finally { db.close(); }
+  }) ?? { openLoops: [], dreamJournal: [], openLoopsTruncated: false, dreamJournalTruncated: false };
 }
 
-/**
- * Losslessly restores validated `open_loops` and `dream_journal` entries into a freshly created
- * `activities.sqlite` store inside a single transaction.
- */
+const clean = (value: unknown) => typeof value === "string" ? value.trim() : "";
+const millis = (value: unknown) => typeof value === "number" && Number.isFinite(value) ? Math.floor(value) : null;
+
+// Restore both v1 tables together. Keep legacy defaults for sparse snapshots.
 export function restoreFullActivityBackup(
   dbPath: string,
   data: {
@@ -203,110 +166,60 @@ export function restoreFullActivityBackup(
     dreamJournal?: ReadonlyArray<Partial<DreamJournalEntry>>;
   },
 ): { restoredOpenLoops: number; restoredDreamJournal: number } {
+  if (!data.openLoops?.length && !data.dreamJournal?.length)
+    return { restoredOpenLoops: 0, restoredDreamJournal: 0 };
   const db = openActivitiesDb(dbPath);
   let restoredOpenLoops = 0;
   let restoredDreamJournal = 0;
   try {
-    const validLoopStatuses = new Set(["open", "followed_up", "resolved", "expired"]);
-    const validJournalKinds = new Set([
-      "activity_diary",
-      "suppressed_proactive",
-      "reflection",
-      "open_loop_note",
-    ]);
     const nowMs = Date.now();
     db.exec("BEGIN IMMEDIATE");
-    try {
-      const insertLoop = db.prepare(`
-        INSERT OR REPLACE INTO open_loops (
-          id, title, summary, scope, world, channel_id,
-          due_at_ms, status, follow_up_count, last_followed_up_at_ms,
-          source_ref, created_at_ms, updated_at_ms
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      `);
-      for (const l of data.openLoops ?? []) {
-        const id =
-          typeof l.id === "string" && l.id.trim()
-            ? l.id.trim()
-            : `loop_${crypto.randomBytes(6).toString("hex")}`;
-        const title = typeof l.title === "string" ? l.title.trim() : "";
-        const summary = typeof l.summary === "string" ? l.summary.trim() : "";
-        const scope = typeof l.scope === "string" ? l.scope.trim() : "";
-        const world = typeof l.world === "string" ? l.world.trim() : "";
-        const channelId = typeof l.channelId === "string" ? l.channelId.trim() : "";
-        if (!title || !summary || !scope || !world || !channelId) continue;
-        const status =
-          typeof l.status === "string" && validLoopStatuses.has(l.status) ? l.status : "open";
-        const dueAtMs =
-          typeof l.dueAtMs === "number" && Number.isFinite(l.dueAtMs) ? Math.floor(l.dueAtMs) : null;
-        const followUpCount =
-          typeof l.followUpCount === "number" &&
-          Number.isInteger(l.followUpCount) &&
-          l.followUpCount >= 0
-            ? l.followUpCount
-            : 0;
-        const lastFollowedUpAtMs =
-          typeof l.lastFollowedUpAtMs === "number" && Number.isFinite(l.lastFollowedUpAtMs)
-            ? Math.floor(l.lastFollowedUpAtMs)
-            : null;
-        const sourceRef =
-          typeof l.sourceRef === "string" && l.sourceRef.trim()
-            ? l.sourceRef.trim()
-            : "restored://backup";
-        const createdAtMs =
-          typeof l.createdAtMs === "number" && Number.isFinite(l.createdAtMs)
-            ? Math.floor(l.createdAtMs)
-            : nowMs;
-        const updatedAtMs =
-          typeof l.updatedAtMs === "number" && Number.isFinite(l.updatedAtMs)
-            ? Math.floor(l.updatedAtMs)
-            : createdAtMs;
-        insertLoop.run(id, title, summary, scope, world, channelId, dueAtMs, status, followUpCount,
-          lastFollowedUpAtMs, sourceRef, createdAtMs, updatedAtMs);
-        restoredOpenLoops += 1;
-      }
-
-      const insertJournal = db.prepare(`
-        INSERT OR REPLACE INTO dream_journal (
-          id, created_at_ms, kind, scope, mood, title, content,
-          related_loop_id, delivered, surfaced_at_ms
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      `);
-      for (const j of data.dreamJournal ?? []) {
-        const id =
-          typeof j.id === "string" && j.id.trim()
-            ? j.id.trim()
-            : `jrnl_${crypto.randomBytes(6).toString("hex")}`;
-        const createdAtMs =
-          typeof j.createdAtMs === "number" && Number.isFinite(j.createdAtMs)
-            ? Math.floor(j.createdAtMs)
-            : nowMs;
-        const kind =
-          typeof j.kind === "string" && validJournalKinds.has(j.kind) ? j.kind : "activity_diary";
-        const scope = typeof j.scope === "string" && j.scope.trim() ? j.scope.trim() : "default";
-        const mood = typeof j.mood === "string" && j.mood.trim() ? j.mood.trim() : "calm";
-        const title = typeof j.title === "string" ? j.title.trim() : "";
-        const content = typeof j.content === "string" ? j.content.trim() : "";
-        if (!title || !content) continue;
-        const relatedLoopId =
-          typeof j.relatedLoopId === "string" && j.relatedLoopId.trim()
-            ? j.relatedLoopId.trim()
-            : null;
-        const delivered = j.delivered ? 1 : 0;
-        const surfacedAtMs =
-          typeof j.surfacedAtMs === "number" && Number.isFinite(j.surfacedAtMs)
-            ? Math.floor(j.surfacedAtMs)
-            : null;
-        insertJournal.run(id, createdAtMs, kind, scope, mood, title, content, relatedLoopId, delivered, surfacedAtMs);
-        restoredDreamJournal += 1;
-      }
-      db.exec("COMMIT");
-    } catch (err) {
-      db.exec("ROLLBACK");
-      throw err;
+    const insertLoop = db.prepare(`
+      INSERT OR REPLACE INTO open_loops (
+        id, title, summary, scope, world, channel_id,
+        due_at_ms, status, follow_up_count, last_followed_up_at_ms,
+        source_ref, created_at_ms, updated_at_ms
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `);
+    for (const l of data.openLoops ?? []) {
+      const title = clean(l.title), summary = clean(l.summary);
+      const scope = clean(l.scope), world = clean(l.world), channel = clean(l.channelId);
+      if (!title || !summary || !scope || !world || !channel) continue;
+      const created = millis(l.createdAtMs) ?? nowMs;
+      const count = l.followUpCount ?? 0;
+      insertLoop.run(
+        clean(l.id) || `loop_${crypto.randomBytes(6).toString("hex")}`,
+        title, summary, scope, world, channel, millis(l.dueAtMs),
+        l.status && loopStatuses.includes(l.status) ? l.status : "open",
+        Number.isInteger(count) && count >= 0 ? count : 0,
+        millis(l.lastFollowedUpAtMs), clean(l.sourceRef) || "restored://backup",
+        created, millis(l.updatedAtMs) ?? created,
+      );
+      restoredOpenLoops++;
     }
+
+    const insertJournal = db.prepare(`
+      INSERT OR REPLACE INTO dream_journal (
+        id, created_at_ms, kind, scope, mood, title, content,
+        related_loop_id, delivered, surfaced_at_ms
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `);
+    for (const j of data.dreamJournal ?? []) {
+      const title = clean(j.title), content = clean(j.content);
+      if (!title || !content) continue;
+      insertJournal.run(
+        clean(j.id) || `jrnl_${crypto.randomBytes(6).toString("hex")}`,
+        millis(j.createdAtMs) ?? nowMs,
+        j.kind && journalKinds.includes(j.kind) ? j.kind : "activity_diary",
+        clean(j.scope) || "default", clean(j.mood) || "calm", title, content,
+        clean(j.relatedLoopId) || null, j.delivered ? 1 : 0, millis(j.surfacedAtMs),
+      );
+      restoredDreamJournal++;
+    }
+    db.exec("COMMIT");
     return { restoredOpenLoops, restoredDreamJournal };
   } finally {
+    // Closing the connection rolls back an uncommitted transaction.
     db.close();
   }
 }

@@ -1,20 +1,19 @@
 import { qqBotConfig } from "../../ema-world-qqbot/src/config.js";
 import { EmaWorldQQBotPlugin, WORLD_ID } from "../../ema-world-qqbot/src/index.js";
-import { Hono } from "hono";
+import { studioApp, studioPath as root } from "./studio.js";
 import { updateEmaWorldConfig } from "@prism-shadow/ema-penguin/project-write.js";
 import { randomUUID } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { createUseEmaRoutes } from "../src/routes.js";
 import type { WorldClient } from "../src/world-client.js";
 import { resolveEmaConfig, type UseEmaRuntimeOptions } from "../src/shared.js";
 import { chatStore, getPersonaChatState } from "../src/services/chat-session.js";
 import { writePersonaDraft } from "../src/services/persona-store.js";
 import { listStudioReceipts, runStudioEdit, StudioReceiptConflict, withStudioDb } from "../src/services/studio-receipts.js";
 
-const root = "/api/plugins/@penguinharness/use-ema", log = "/studio/receipts", profile = "/persona/profile";
+const log = "/studio/receipts", profile = "/persona/profile";
 const userId = "alex", sessionId = "s1", id = "rei";
 const proposal = { sessionId, turn: "2026-12-28T09:00:00.000Z", id, target: "苍星", editAction: "persona" };
 const owner = { id, owner: "林林", expected: { owner: "小林" } };
@@ -33,13 +32,7 @@ afterEach(() => {
 });
 
 function studio(user = userId, sessionVia = "desktop", isAdmin = true, worlds: Pick<UseEmaRuntimeOptions, "worldClient" | "worldPlugins"> = {}) {
-  const app = new Hono<{ Variables: { user: { userId: string; isAdmin: boolean }; sessionVia: string } }>();
-  app.use("*", async (c, next) => {
-    c.set("user", { userId: user, isAdmin });
-    c.set("sessionVia", sessionVia);
-    await next();
-  });
-  app.route(root, createUseEmaRoutes({ dataRoot, ...worlds }));
+  const app = studioApp({ dataRoot, ...worlds }, { userId: user, isAdmin }, sessionVia);
   const post = (path: string, body: object, edit?: object) => app.request(root + path, {
     method: "POST", body: JSON.stringify(body), headers: {
       "content-type": "application/json",
@@ -140,15 +133,23 @@ it("pins one target, rejects stale writes, and restores only the confirmed resul
   const { post, read } = studio();
   const pin = { action: "pin", userId, ...proposal };
   const edit = { userId, sessionId, requestId: randomUUID(), proposal };
+  const card = () => readFileSync(join(resolveEmaConfig({ dataRoot }).personasDir, id, "persona.toml"), "utf8");
+  const original = card();
   expect((await post(log, pin)).status).toBe(200);
   expect((await post(log, { ...pin, target: id })).status).toBe(409);
-  expect((await post(profile, { ...owner, expected: { owner: "过期" } }, edit)).status).toBe(409);
+  const stale = await post(profile, { ...owner, expected: { owner: "过期" } }, edit);
+  expect(stale.status).toBe(409);
+  expect(stale.headers.has("X-Ema-Edit")).toBe(false);
+  expect(card()).toBe(original);
   const pending = await read();
   expect(pending.count).toBe(0);
   expect(pending.receipts[0].result).toBeUndefined();
 
   const saved = await post(profile, owner, edit);
   expect(saved.status).toBe(200);
+  expect(saved.headers.has("X-Ema-Replayed")).toBe(false);
+  const confirmed = card();
+  expect(confirmed).toContain(owner.owner);
   const { name, ...result } = JSON.parse(decodeURIComponent(saved.headers.get("X-Ema-Edit")!));
   expect(name).toBe("苍星怜");
   expect(result).toMatchObject({ state: "saved", before: "小林", after: "林林" });
@@ -160,6 +161,7 @@ it("pins one target, rejects stale writes, and restores only the confirmed resul
   expect((await reopened.post(profile, owner, edit)).headers.get("X-Ema-Replayed")).toBe("1");
   const repeat = { id, owner: "重复", expected: { owner: "林林" } };
   expect((await reopened.post(profile, repeat, { ...edit, requestId: randomUUID() })).status).toBe(409);
+  expect(card()).toBe(confirmed);
   expect((await reopened.read()).count).toBe(1);
 });
 

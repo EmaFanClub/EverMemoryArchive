@@ -8,8 +8,7 @@ import { loadOrCreateCognitiveState, saveCognitiveState } from "@prism-shadow/em
 import {
   syncCompanionAgentState, ACTOR_MEMORY_MARKER, NATIVE_DIALOGUE_MARKER,
 } from "@prism-shadow/ema-persona/sync.js";
-import { refreshDialoguePrefix } from "../src/services/persona-sync.js";
-import { computeAgentsStylePrefixHash } from "../src/services/world-dispatch.js";
+import { computeAgentsStylePrefixHash, readActorIdentity, refreshDialoguePrefix } from "../src/services/persona-sync.js";
 
 const roots: string[] = [];
 afterEach(() => {
@@ -252,6 +251,14 @@ describe("Live dialogue projection", () => {
     refresh();
     expect(readFileSync(yaml, "utf8")).toBe(personal);
     expect(readFileSync(path, "utf8")).toBe(custom);
+  });
+  it("does not truncate a handwritten identity at an ordinary numbered heading", () => {
+    const { dir } = setup(), path = join(dir, "AGENTS.md");
+    writeFileSync(path, "自定义身份\n## 7. 舞台\n保留这句话");
+    const before = computeAgentsStylePrefixHash(path);
+    expect(readActorIdentity(dir)).toContain("保留这句话");
+    writeFileSync(path, "自定义身份\n## 7. 舞台\n换成另一句话");
+    expect(computeAgentsStylePrefixHash(path)).not.toBe(before);
   });
   it("does not recognize other YAML fields or quoted setup text as the default role", () => {
     const { dir, path, cfg } = setup();

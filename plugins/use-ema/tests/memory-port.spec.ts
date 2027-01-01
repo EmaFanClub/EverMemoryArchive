@@ -14,11 +14,11 @@ import { ActorHost, runObservation } from "../src/services/actor-host.js";
 import { closeAllBudgetLedgers, getOrCreateBudgetLedgerForPersona } from "../src/services/budget-ledger.js";
 import { getPersonaChatState } from "../src/services/chat-session.js";
 import { createCompanionRuntime } from "../src/services/companion-runtime.js";
-import { MemoryReaders } from "../src/services/memory-reader.js";
+import { MemoryReaders } from "@prism-shadow/ema-memory";
 import { createPersona } from "../src/services/persona-store.js";
 import { defaultMemory, localMemory, noMemory, type Memory } from "../src/services/session-memory.js";
 import { dispatchWorldInputToAgentSession } from "../src/services/world-dispatch.js";
-import { actorTools } from "./actor-tools.js";
+import { actorTools, managedAt } from "./actor-tools.js";
 
 vi.mock("@prismshadow/penguin-core", async original => ({
   ...await original<typeof penguin>(), streamProjectModel: vi.fn(),
@@ -107,7 +107,7 @@ function fixture() {
     const host = new ActorHost(home, cfg, () => { throw Error("offline"); }, undefined, memory);
     onTestFinished(() => host.dispose());
     const actors = { mcp, mcpUrl: () => "http://127.0.0.1:7364/api/ema/mcp", memory: host.memory.bind(host), port: () => undefined,
-      space: () => home, status: () => ({ state: "online" as const }),
+      managed: managedAt(home), status: () => ({ state: "online" as const }),
       snapshot: () => ({ get recorded() { history(); return undefined; }, body }) };
     const owner = { actors, role, dataRoot: home, configPath: cfg.configPath, model,
       signal: new AbortController().signal, reserve: vi.fn(), settle };
@@ -139,8 +139,14 @@ it("swaps memory without replacing the actor, its live senses or its task grants
   writeFileSync(join(role, "cognitive-state.json"), index);
   const first = "Meet at the green bench", second = "Which bench?";
   for (const memory of [defaultMemory, pocket, noMemory]) {
-    // Replacing open on a spread built-in must not inherit access to the private archive.
-    const { actors, observe, send } = install(actor => actor === "other" ? { ...defaultMemory(), ...pocket() } : memory());
+    const { actors, observe, send } = install(actor => {
+      if (actor === "other") return { ...defaultMemory(), ...pocket() };
+      if (actor === "copy") {
+        const original = defaultMemory();
+        return { ...original, open: original.open };
+      }
+      return memory();
+    });
     await send(first);
     await send(second);
     await observe({ room, event: "clock", facts: { lamp: "live-light" } });
@@ -163,12 +169,12 @@ it("swaps memory without replacing the actor, its live senses or its task grants
       expect(history).not.toHaveBeenCalled();
       expect(select).not.toHaveBeenCalled();
       expect(cold.text + warm.text + alone.text).not.toMatch(/old-sentinel|prior-scene|old-body/);
-      if (memory === pocket) register("other");
+      if (memory === pocket) { register("other"); register("copy"); }
       const runtime = createCompanionRuntime({ actors, mediaScratchpad, dataRoot: home, emaConfig: cfg });
       try {
         expect(runtime.getOrCreateMicroDreamCoordinator(id, cfg)).toBeNull();
-        if (memory === pocket) expect(runtime.getOrCreateMicroDreamCoordinator("other", cfg)).toBeNull();
-        expect(runtime.deliveryStores.size).toBe(0);
+        if (memory === pocket) for (const name of ["other", "copy"])
+          expect(runtime.getOrCreateMicroDreamCoordinator(name, cfg)).toBeNull();
       } finally { await runtime.dispose(); }
       expect(alone.text).not.toContain("memo:");
       if (memory === pocket) {

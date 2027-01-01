@@ -2,770 +2,300 @@ import crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { parse as parseToml } from "smol-toml";
-import { EmaPersonalMemoStore, readPersonalMemoSnapshot } from "@prism-shadow/ema-action/notebook.js";
 import {
-  coldArchive, type ColdArchiveEntry, type EpochMemoryIndexItem, type MemoryItem,
-  type SceneMemoryIndexItem,
-} from "@prism-shadow/ema-memory";
-import {
-  exportFullActivityBackup, restoreFullActivityBackup, type DreamJournalEntry, type OpenLoopRecord,
-} from "../services/activity-archive.js";
+  EmaPersonalMemoStore, emptyPersonalMemoSnapshot, readPersonalMemoSnapshot,
+} from "@prism-shadow/ema-action/notebook.js";
+import { readRegularFileBounded } from "@prism-shadow/ema-cognition/safe-file-read.js";
+import { coldArchive } from "@prism-shadow/ema-memory/archive/store.js";
 import { generatePenguinSystemConfigYaml } from "@prism-shadow/ema-persona";
 import {
-  loadOrCreateCognitiveState, readArchiveSnapshot, saveCognitiveState, type CompanionCognitiveState,
+  decodePortableState, loadOrCreateCognitiveState, readPortableState, saveCognitiveState,
 } from "@prism-shadow/ema-persona/state.js";
+import { ownerLabel } from "@prism-shadow/ema-persona/card.js";
 import { syncCompanionAgentState } from "@prism-shadow/ema-persona/sync.js";
 import {
-  assertSafeId,
-  getAgentStateDir,
-  getErrorCode,
-  toAgentId,
-  warnNonFatal,
-  type WorkbenchResponse,
+  asRecord, assertSafeId, getAgentStateDir, getErrorCode, toAgentId, toErrorMessage, warnNonFatal,
+  type WorkbenchContext, type WorkbenchRoutes,
 } from "../shared.js";
+import { exportFullActivityBackup, restoreFullActivityBackup } from "../services/activity-archive.js";
+import { personaExists } from "../services/persona-store.js";
 import { syncCompanionWorldSkill } from "../services/persona-sync.js";
-import type { ArchiveRouteContext } from "./archive-backup.js";
+import { edit } from "./studio-edits.js";
 
-function isPlainRecord(val: unknown): val is Record<string, unknown> {
-  return Boolean(val && typeof val === "object" && !Array.isArray(val));
+const schemaVersion = "ema-portable-snapshot/v1";
+const cardBytes = 128 * 1024, noteBytes = 64 * 1024, totalNoteBytes = 1024 * 1024, noteCount = 100;
+const noStore = { "cache-control": "no-store" };
+const error = (status: number, message: string) => ({ status, headers: noStore, body: { error: message } });
+
+// The v1 checksum covers these fields, in this order, never the manifest. JSON omits an absent coldArchive.
+function digest(b: Record<string, unknown>) {
+  const payload = {
+    schemaVersion: b.schemaVersion, excludesGlobalConfig: b.excludesGlobalConfig,
+    containsUserFreeText: b.containsUserFreeText, exportedAt: b.exportedAt, personaId: b.personaId,
+    personaToml: b.personaToml, cognitiveState: b.cognitiveState, activities: b.activities,
+    personalMemos: b.personalMemos, userMemoryNotes: b.userMemoryNotes, coldArchive: b.coldArchive,
+  };
+  return crypto.createHash("sha256").update(JSON.stringify(payload), "utf8").digest("hex");
 }
 
-const MAX_ARCHIVE_SCENES = 500;
-
-// Export and restore must agree on which v1 indices can round-trip. Older
-// snapshots may omit either level, but a damaged one must not turn into [].
-function indexRows<K extends "sceneId" | "epochId">(raw: unknown, key: K) {
-  if (raw === undefined) return [];
-  if (!Array.isArray(raw)) throw new TypeError("Invalid memory index");
-  if (raw.length > (key === "sceneId" ? 2000 : 200)) throw new RangeError("Memory index exceeds cap");
-  const seen = new Set<string>();
-  for (const row of raw) {
-    if (!isPlainRecord(row) || typeof row.summary !== "string") throw new TypeError("Invalid index entry");
-    const id = row[key];
-    if (typeof id !== "string" || !id.trim() || seen.has(id.trim())) throw new TypeError("Invalid index ID");
-    seen.add(id.trim());
-  }
-  return raw as Array<Record<K | "summary", string> & Record<string, unknown>>;
-}
-
-// Legacy v1 snapshots may have no archive or omit archivedAt. Do not silently
-// discard malformed rows or let a second scene overwrite an earlier one.
-type RestoreScene = Omit<ColdArchiveEntry, "archivedAt"> & { archivedAt?: string };
-
-function portableScenes(raw: unknown): RestoreScene[] | undefined {
-  if (raw === undefined) return [];
-  if (!Array.isArray(raw) || raw.length > MAX_ARCHIVE_SCENES) return;
-  const scenes = new Set<string>(), archives = new Set<string>();
-  const records: RestoreScene[] = [];
-  for (const entry of raw) {
-    if (!isPlainRecord(entry)) return;
-    const archiveId = typeof entry.archiveId === "string" ? entry.archiveId.trim() : "";
-    const sceneId = typeof entry.sceneId === "string" ? entry.sceneId.trim() : "";
-    if (!archiveId || !sceneId || archives.has(archiveId) || scenes.has(sceneId)) return;
-    if (!Array.isArray(entry.items) || !entry.items.every(item =>
-      isPlainRecord(item) && typeof item.turnId === "string" && item.turnId.length > 0 &&
-      Number.isSafeInteger(item.turnIndexInScene) && typeof item.inputText === "string"
-    )) return;
-    archives.add(archiveId);
-    scenes.add(sceneId);
-    records.push({
-      archiveId, sceneId,
-      title: typeof entry.title === "string" ? entry.title : sceneId,
-      setting: typeof entry.setting === "string" ? entry.setting : "",
-      ...(typeof entry.archivedAt === "string" ? { archivedAt: entry.archivedAt } : {}),
-      items: entry.items as MemoryItem[],
-    });
-  }
-  return records;
-}
-
-function readRegularFileBoundedNoFollow(
-  trustedRoot: string,
-  relSegments: string[],
-  maxBytes: number,
-): { ok: true; text: string; bytes: number } | { ok: false; reason: string } {
-  if (!fs.existsSync(trustedRoot)) return { ok: false, reason: "root_missing" };
-  let rootReal: string;
+// The file reader owns descriptor checks and size limits; do not follow a link
+// anywhere in the selected subtree, including on platforms without O_NOFOLLOW.
+function readText(root: string, segments: string[], limit: number, warnings: string[], label: string) {
+  const skip = (reason: string) => { warnings.push(`${label} skipped (${reason})`); };
   try {
-    rootReal = fs.realpathSync(trustedRoot);
-  } catch {
-    return { ok: false, reason: "root_unresolvable" };
-  }
-  const targetPath = path.resolve(rootReal, ...relSegments);
-  if (targetPath !== rootReal && !targetPath.startsWith(`${rootReal}${path.sep}`)) {
-    return { ok: false, reason: "outside_trusted_root" };
-  }
-  let cursor = rootReal;
-  for (let i = 0; i < relSegments.length - 1; i++) {
-    cursor = path.join(cursor, relSegments[i]);
-    try {
+    const base = fs.realpathSync(root);
+    const target = path.resolve(base, ...segments);
+    if (!target.startsWith(base + path.sep)) return skip("outside_trusted_root");
+    let cursor = base;
+    for (const segment of segments) {
+      cursor = path.join(cursor, segment);
       const st = fs.lstatSync(cursor);
-      if (!st.isDirectory() || st.isSymbolicLink()) {
-        return { ok: false, reason: "ancestor_not_real_dir" };
+      if (st.isSymbolicLink()) return skip("symlink_rejected");
+      if (cursor !== target) {
+        if (!st.isDirectory()) return skip("ancestor_not_real_dir");
+      } else {
+        if (!st.isFile() || st.nlink !== 1) return skip("not_regular_file");
+        if (st.size > limit) return skip("exceeds_byte_limit");
       }
-    } catch {
-      return { ok: false, reason: "missing" };
     }
+    return readRegularFileBounded(target, limit).toString("utf8");
+  } catch (e) {
+    if (getErrorCode(e) !== "ENOENT") skip("read_failed");
+    return;
   }
-  let fd: number | null = null;
+}
+
+type Note = { file: string; content: string };
+function readNotes(root: string, warnings: string[]) {
+  const notes: Note[] = [];
+  let bytes = 0, truncated = false;
   try {
-    const flags = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0);
-    fd = fs.openSync(targetPath, flags);
-    const st = fs.fstatSync(fd);
-    if (!st.isFile()) return { ok: false, reason: "not_regular_file" };
-    if (st.size > maxBytes) return { ok: false, reason: "exceeds_byte_limit" };
-    const buf = Buffer.alloc(st.size);
-    const n = fs.readSync(fd, buf, 0, st.size, 0);
-    return { ok: true, text: buf.subarray(0, n).toString("utf-8"), bytes: n };
-  } catch (err: unknown) {
-    if (getErrorCode(err) === "ENOENT") return { ok: false, reason: "missing" };
-    if (getErrorCode(err) === "ELOOP") return { ok: false, reason: "symlink_rejected" };
-    return { ok: false, reason: "read_failed" };
-  } finally {
-    if (fd !== null) {
-      try {
-        fs.closeSync(fd);
-      } catch (err) {
-        warnNonFatal("routes:backup-snapshot", err);
-      }
+    const memory = path.join(root, "memory"), directory = path.join(memory, "user");
+    for (const p of [memory, directory]) {
+      const stat = fs.lstatSync(p, { throwIfNoEntry: false });
+      if (!stat) return { notes, truncated };
+      if (!stat.isDirectory() || stat.isSymbolicLink()) throw new Error("Not a regular directory");
     }
-  }
+    const names = fs.readdirSync(directory).filter(f => f.endsWith(".md")).sort();
+    truncated = names.length > noteCount;
+    for (const file of names.slice(0, noteCount)) {
+      const content = readText(root, ["memory", "user", file], noteBytes, warnings, `note '${file}'`);
+      if (typeof content !== "string") continue;
+      bytes += Buffer.byteLength(content);
+      if (bytes > totalNoteBytes) { truncated = true; break; }
+      notes.push({ file, content });
+    }
+  } catch { warnings.push("memory/user directory unreadable"); }
+  return { notes, truncated };
 }
 
-export async function handleBackupSnapshotRoute(
-  ctx: ArchiveRouteContext,
-): Promise<WorkbenchResponse | null> {
-  const { req, routePath, personasDir, globalCfg } = ctx;
+function exportBackup({ query, personasDir, globalCfg }: WorkbenchContext) {
+  const rawId = (query.id || query.persona || "").trim();
+  if (!rawId) return error(400, "id query parameter is required.");
+  let id: string;
+  try { id = assertSafeId(rawId, "persona id"); }
+  catch (e) { return error(400, toErrorMessage(e)); }
+  const directory = path.join(personasDir, id);
+  try {
+    const stat = fs.lstatSync(directory);
+    if (!stat.isDirectory() || stat.isSymbolicLink() ||
+        !fs.realpathSync(directory).startsWith(fs.realpathSync(personasDir) + path.sep) ||
+        !personaExists(id, personasDir)) throw new Error("Missing persona");
+  } catch { return error(404, `Persona "${id}" not found.`); }
 
-  // Portable Companion Snapshot Export (ArchiveView 1-Click Snapshot; excludes global config.toml)
-  if (req.method === "GET" && routePath === "/persona/backup") {
-    const rawId = (req.query?.id || req.query?.persona || "").trim();
-    if (!rawId) {
-      return { status: 400, body: { error: "id query parameter is required." } };
-    }
-    let safeId: string;
-    try {
-      safeId = assertSafeId(rawId, "persona id");
-    } catch (err) {
-      return {
-        status: 400,
-        body: { error: err instanceof Error ? err.message : "Invalid persona id." },
-      };
-    }
+  const exportedAt = new Date().toISOString();
+  const warnings: string[] = [];
+  const personaToml = readText(personasDir, [id, "persona.toml"], cardBytes, warnings, "persona.toml") || "";
+  const includeCold = query.includeColdArchive === "1" || query.includeColdArchive === "true";
+  let archive;
+  try {
+    archive = readPortableState(directory, toAgentId(id), id, includeCold);
+  } catch (e) {
+    return e instanceof RangeError
+      ? error(413, "Cognitive state or cold archive exceeds the portable snapshot limit.")
+      : error(500, "Cannot export a consistent cognitive state and cold archive.");
+  }
+  const { cognitiveState, scenes } = archive;
+  let activity;
+  try { activity = exportFullActivityBackup(path.join(directory, "activities.sqlite")); }
+  catch { warnings.push("activities.sqlite backup failed"); }
+  const activities = { openLoops: activity?.openLoops ?? [], dreamJournal: activity?.dreamJournal ?? [] };
+  let personalMemos;
+  try { personalMemos = readPersonalMemoSnapshot(path.join(directory, "personal-memo.sqlite"), { limit: 200 }); }
+  catch {
+    warnings.push("personal-memo.sqlite snapshot failed");
+    personalMemos = emptyPersonalMemoSnapshot();
+  }
+  const { notes, truncated: notesTruncated } = readNotes(getAgentStateDir(id, globalCfg), warnings);
+  const truncated = {
+    openLoops: activity?.openLoopsTruncated ?? false, dreamJournal: activity?.dreamJournalTruncated ?? false,
+    personalMemos: personalMemos.summary.total > personalMemos.items.length, userMemoryNotes: notesTruncated,
+    ...(includeCold ? { coldArchive: false } : {}),
+  };
+  const payload = {
+    schemaVersion, excludesGlobalConfig: true, containsUserFreeText: true, exportedAt, personaId: id,
+    personaToml, cognitiveState, activities, personalMemos, userMemoryNotes: notes,
+    ...(includeCold ? { coldArchive: scenes } : {}),
+  };
+  return {
+    status: 200,
+    headers: { ...noStore, "content-disposition": `attachment; filename="ema-snapshot-${id}-${exportedAt.slice(0, 10)}.json"` },
+    body: {
+      ...payload, integrity: { algorithm: "sha256", sha256: digest(payload) },
+      manifest: {
+        partialSnapshot: !includeCold || Object.values(truncated).some(Boolean) || warnings.length > 0,
+        coldArchiveIncluded: includeCold,
+        counts: {
+          memoryIndexScenes: cognitiveState?.memoryIndex.length ?? 0,
+          l1Epochs: cognitiveState?.l1MemoryIndex.length ?? 0,
+          openLoops: activities.openLoops.length, dreamJournal: activities.dreamJournal.length,
+          personalMemos: personalMemos.items.length, userMemoryNotes: notes.length,
+          ...(includeCold ? { coldArchiveScenes: scenes.length } : {}),
+        },
+        truncated, warnings,
+      },
+    },
+  };
+}
 
-    const personaDir = path.join(personasDir, safeId);
-    let personaExists = false;
-    try {
-      const rootReal = fs.realpathSync(personasDir);
-      const dirSt = fs.lstatSync(personaDir);
-      if (dirSt.isDirectory() && !dirSt.isSymbolicLink()) {
-        const dirReal = fs.realpathSync(personaDir);
-        if (dirReal.startsWith(`${rootReal}${path.sep}`)) {
-          personaExists =
-            fs.existsSync(path.join(dirReal, "package.json")) ||
-            fs.existsSync(path.join(dirReal, "persona.toml"));
-        }
-      }
-    } catch {
-      personaExists = false;
-    }
-    if (!personaExists) {
-      return { status: 404, body: { error: `Persona "${safeId}" not found.` } };
-    }
+function restoreBackup(ctx: WorkbenchContext) {
+  const body = asRecord(ctx.body);
+  const raw = typeof body.targetPersonaId === "string" ? body.targetPersonaId.trim() : "";
+  if (!raw || (ctx.studioEdit && raw !== body.targetPersonaId)) return error(400, "targetPersonaId is required.");
+  let id: string;
+  try { id = assertSafeId(raw, "targetPersonaId"); }
+  catch (e) { return error(400, toErrorMessage(e)); }
+  // Replays must reach the existing receipt, not fail the new-ID check a second time.
+  return edit(ctx, "import", "", () => restore(ctx, id, body.backup));
+}
 
-    const exportedAt = new Date().toISOString();
-    const dateTag = exportedAt.slice(0, 10);
-    const warnings: string[] = [];
+function restore({ personasDir, globalCfg }: WorkbenchContext, id: string, raw: unknown) {
+  const agentId = toAgentId(id), agentParent = path.join(globalCfg.appDataDir, "agents");
+  const personaDir = path.join(personasDir, id), agentDir = path.join(agentParent, agentId);
+  const conflict = () => error(409,
+    `Persona "${id}" or its canonical agent "${agentId}" already exists. Choose a new unused persona ID.`);
+  const occupied = () => [personaDir, agentDir].some(p => fs.lstatSync(p, { throwIfNoEntry: false }));
+  if (occupied()) return conflict();
+  for (const existing of fs.readdirSync(personasDir)) {
+    if (!existing.startsWith(".") && toAgentId(existing) === agentId)
+      return error(409, `Canonical agent ID "${agentId}" collides with existing persona "${existing}".`);
+  }
 
-    const tomlRes = readRegularFileBoundedNoFollow(personasDir, [safeId, "persona.toml"], 128 * 1024);
-    const personaToml = tomlRes.ok ? tomlRes.text : "";
-    if (!tomlRes.ok && tomlRes.reason !== "missing") {
-      warnings.push(`persona.toml skipped (${tomlRes.reason})`);
-    }
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return error(400, "backup object is required.");
+  const backup = asRecord(raw);
+  if (backup.schemaVersion !== schemaVersion)
+    return error(400, `Unsupported backup schemaVersion (expected '${schemaVersion}').`);
+  const { algorithm, sha256 } = asRecord(backup.integrity);
+  if (algorithm !== "sha256" || typeof sha256 !== "string" || !/^[a-f0-9]{64}$/i.test(sha256.trim()))
+    return error(400, "Valid integrity.sha256 checksum is required for backup restore.");
+  if (!crypto.timingSafeEqual(Buffer.from(sha256.trim(), "hex"), Buffer.from(digest(backup), "hex")))
+    return error(400, "Backup integrity checksum mismatch.");
 
-    // A light export reads the index only. In a full export the index and its
-    // verbatim scenes must belong to the same SQLite read transaction.
-    const includeColdArchive =
-      req.query?.includeColdArchive === "1" || req.query?.includeColdArchive === "true";
-    let state: CompanionCognitiveState | undefined;
-    let coldArchive: RestoreScene[];
-    try {
-      const snapshot = readArchiveSnapshot(personaDir, {
-        maxScenes: includeColdArchive ? MAX_ARCHIVE_SCENES : 0,
-        maxBytes: 3 * 1024 * 1024,
-        maxStateBytes: 2 * 1024 * 1024,
-      });
-      if (snapshot.truncated) throw new RangeError();
-      const scenes = portableScenes(snapshot.records);
-      if (!scenes || scenes.length !== snapshot.totalCount) throw new Error("Incomplete archive");
-      coldArchive = scenes;
-      state = snapshot.state;
-      indexRows(state?.memoryIndex, "sceneId");
-      indexRows(state?.l1MemoryIndex, "epochId");
-    } catch (err) {
-      const oversized = err instanceof RangeError;
-      return {
-        status: oversized ? 413 : 500,
-        headers: { "cache-control": "no-store" },
-        body: { error: oversized
-          ? "Cognitive state or cold archive exceeds the portable snapshot limit."
-          : "Cannot export a consistent cognitive state and cold archive." },
-      };
-    }
-    // v1 is portable data, not a live session. Never copy session handles,
-    // replay positions, or other unlisted state into a new persona.
-    const cognitiveState = state ? {
-      agentId: typeof state.agentId === "string" ? state.agentId : toAgentId(safeId),
-      companionName: "companionName" in state && typeof state.companionName === "string"
-        ? state.companionName
-        : state.personality?.name || safeId,
-      protagonistName: typeof state.protagonistName === "string" ? state.protagonistName : "",
-      personality: state.personality ?? null,
-      memoryIndex: state.memoryIndex ?? [],
-      l1MemoryIndex: state.l1MemoryIndex ?? [],
-      sessionTurnCursors: {},
-      updatedAt: typeof state.updatedAt === "string" ? state.updatedAt : null,
-    } : null;
+  const personaToml = typeof backup.personaToml === "string" ? backup.personaToml : "";
+  if (Buffer.byteLength(personaToml) > cardBytes) return error(400, "personaToml exceeds 128 KiB cap.");
+  let card: Record<string, unknown>;
+  try { card = personaToml.trim() ? parseToml(personaToml) : {}; }
+  catch { return error(400, "personaToml is not valid TOML."); }
+  const state = decodePortableState(backup.cognitiveState, backup.coldArchive);
+  if (state.error !== undefined) return error(400, state.error);
 
-    let activities: { openLoops: unknown[]; dreamJournal: unknown[] } = {
-      openLoops: [],
-      dreamJournal: [],
+  const rawNotes = Array.isArray(backup.userMemoryNotes) ? backup.userMemoryNotes : [];
+  if (rawNotes.length > noteCount) return error(400, "userMemoryNotes exceeds 100-file cap.");
+  const notes = new Map<string, string>();
+  let bytes = 0;
+  for (const entry of rawNotes) {
+    if (!entry || typeof entry !== "object") return error(400, "Invalid entry in userMemoryNotes.");
+    const { file, content } = asRecord(entry);
+    if (typeof file !== "string" || !/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}\.md$/.test(file) || notes.has(file))
+      return error(400, `Invalid or duplicate userMemoryNotes filename: ${String(file)}`);
+    if (typeof content !== "string") return error(400, `Invalid content for note: ${file}`);
+    const size = Buffer.byteLength(content);
+    bytes += size;
+    if (size > noteBytes || bytes > totalNoteBytes) return error(400, "userMemoryNotes exceeds byte cap.");
+    notes.set(file, content);
+  }
+
+  const activities = asRecord(backup.activities), memos = asRecord(backup.personalMemos);
+  const openLoops = Array.isArray(activities.openLoops) ? activities.openLoops : [];
+  const dreamJournal = Array.isArray(activities.dreamJournal) ? activities.dreamJournal : [];
+  const items = Array.isArray(memos.items) ? memos.items : [];
+  if (openLoops.length > 500 || dreamJournal.length > 500) return error(400, "activities backup exceeds 500-item cap.");
+  if (items.length > 500) return error(400, "personalMemos exceeds 500-item cap.");
+
+  const persona = asRecord(card.persona), identity = asRecord(card.identity);
+  const displayName = String(persona.display_name || persona.name || identity.name || state.companionName || id).trim() || id;
+  const fallback = String(state.protagonistName || persona.owner || "你").trim() || "你";
+  const protagonistName = ownerLabel(asRecord(card.speech_style).pronouns_target, fallback);
+
+  // Both trees stay private until every store and derived file has been written.
+  // If the second rename fails, remove only the agent we published ourselves.
+  let staging: string | undefined, agent: string | undefined;
+  try {
+    staging = fs.mkdtempSync(path.join(personasDir, ".restore-"));
+    fs.mkdirSync(agentParent, { recursive: true, mode: 0o700 });
+    agent = fs.mkdtempSync(path.join(agentParent, ".restore-agent-"));
+    const agentState = path.join(agent, "agent_state"), noteDir = path.join(agentState, "memory", "user");
+    fs.mkdirSync(noteDir, { recursive: true, mode: 0o700 });
+    const fileOptions = { mode: 0o600, flag: "wx" };
+    const manifest = {
+      name: id, fullName: displayName, restoredFrom: typeof backup.personaId === "string" ? backup.personaId : undefined,
+      restoredAt: new Date().toISOString(),
     };
-    let openLoopsTruncated = false;
-    let dreamJournalTruncated = false;
-    try {
-      const actDbPath = path.join(personaDir, "activities.sqlite");
-      const actBackup = exportFullActivityBackup(actDbPath);
-      activities = { openLoops: actBackup.openLoops, dreamJournal: actBackup.dreamJournal };
-      openLoopsTruncated = actBackup.openLoopsTruncated;
-      dreamJournalTruncated = actBackup.dreamJournalTruncated;
-    } catch {
-      warnings.push("activities.sqlite backup failed");
+    fs.writeFileSync(path.join(staging, "package.json"), JSON.stringify(manifest, null, 2), fileOptions);
+    const personaTomlPath = path.join(staging, "persona.toml");
+    if (personaToml.trim()) fs.writeFileSync(personaTomlPath, personaToml, fileOptions);
+    const archive = coldArchive(staging);
+    const restored = loadOrCreateCognitiveState({
+      ...archive, agentId, companionName: displayName, protagonistName, initialPersonality: state.initialPersonality,
+    });
+    restored.memoryIndex = state.memoryIndex;
+    restored.l1MemoryIndex = state.l1MemoryIndex;
+    saveCognitiveState(archive, restored, state.records);
+
+    const activity = restoreFullActivityBackup(path.join(staging, "activities.sqlite"), { openLoops, dreamJournal });
+    const personalMemos = EmaPersonalMemoStore.restoreSnapshot(path.join(staging, "personal-memo.sqlite"), items);
+    const system = generatePenguinSystemConfigYaml({ name: displayName, bio: `Restored EMA companion (${id})` });
+    fs.writeFileSync(path.join(agentState, "system_config.yaml"), system, fileOptions);
+    for (const [file, content] of notes) {
+      const flags = fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_NOFOLLOW;
+      const fd = fs.openSync(path.join(noteDir, file), flags, 0o600);
+      try { fs.writeFileSync(fd, content, "utf8"); }
+      finally { fs.closeSync(fd); }
     }
+    syncCompanionAgentState({
+      personality: restored.personality, memoryIndex: restored.memoryIndex, l1MemoryIndex: restored.l1MemoryIndex,
+      agentId: path.basename(agent), protagonistName: restored.protagonistName,
+      appDataDir: globalCfg.appDataDir, personaTomlPath, preserveProtocolBlocks: false,
+    });
+    syncCompanionWorldSkill(agentState);
 
-    let personalMemos: { items: unknown[]; summary: unknown } = {
-      items: [],
-      summary: { total: 0, openTodos: 0, doneTodos: 0, memos: 0, bookmarks: 0, overdueTodos: 0 },
-    };
-    const memoDbPath = path.join(personaDir, "personal-memo.sqlite");
-    try {
-      const memoSnap = readPersonalMemoSnapshot(memoDbPath, { limit: 200 });
-      personalMemos = {
-        items: memoSnap.items,
-        summary: memoSnap.summary,
-      };
-    } catch {
-      warnings.push("personal-memo.sqlite snapshot failed");
-    }
-
-    const userMemoryNotes: Array<{ file: string; content: string }> = [];
-    let notesTruncated = false;
-    const MAX_NOTES_COUNT = 100;
-    const MAX_NOTE_BYTES = 64 * 1024;
-    const MAX_NOTES_TOTAL_BYTES = 1024 * 1024;
-    let notesBytesTotal = 0;
-    const agentStateRoot = getAgentStateDir(safeId, globalCfg);
-    const memDir = path.join(agentStateRoot, "memory", "user");
-    if (fs.existsSync(memDir)) {
-      try {
-        const memDirSt = fs.lstatSync(memDir);
-        if (memDirSt.isDirectory() && !memDirSt.isSymbolicLink()) {
-          const allFiles = fs
-            .readdirSync(memDir)
-            .filter((f) => f.endsWith(".md"))
-            .sort();
-          if (allFiles.length > MAX_NOTES_COUNT) notesTruncated = true;
-          for (const file of allFiles.slice(0, MAX_NOTES_COUNT)) {
-            const noteRes = readRegularFileBoundedNoFollow(
-              agentStateRoot,
-              ["memory", "user", file],
-              MAX_NOTE_BYTES,
-            );
-            if (!noteRes.ok) {
-              if (noteRes.reason !== "missing") {
-                warnings.push(`note '${file}' skipped (${noteRes.reason})`);
-              }
-              continue;
-            }
-            if (notesBytesTotal + noteRes.bytes > MAX_NOTES_TOTAL_BYTES) {
-              notesTruncated = true;
-              break;
-            }
-            notesBytesTotal += noteRes.bytes;
-            userMemoryNotes.push({ file, content: noteRes.text });
-          }
-        }
-      } catch {
-        warnings.push("memory/user directory unreadable");
-      }
-    }
-
-    const totalMemosCount = Number(
-      (personalMemos.summary as { total?: number } | null)?.total ?? personalMemos.items.length,
-    );
-    const truncated = {
-      openLoops: openLoopsTruncated,
-      dreamJournal: dreamJournalTruncated,
-      personalMemos: totalMemosCount > personalMemos.items.length,
-      userMemoryNotes: notesTruncated,
-      ...(includeColdArchive ? { coldArchive: false } : {}),
-    };
-    const corePayload = {
-      schemaVersion: "ema-portable-snapshot/v1",
-      excludesGlobalConfig: true,
-      containsUserFreeText: true,
-      exportedAt,
-      personaId: safeId,
-      personaToml,
-      cognitiveState,
-      activities,
-      personalMemos,
-      userMemoryNotes,
-      ...(includeColdArchive ? { coldArchive } : {}),
-    };
-    const integritySha256 = crypto
-      .createHash("sha256")
-      .update(JSON.stringify(corePayload), "utf8")
-      .digest("hex");
-
+    if (occupied()) return conflict();
+    fs.renameSync(agent, agentDir);
+    agent = agentDir;
+    fs.renameSync(staging, personaDir);
+    staging = agent = undefined;
     return {
-      status: 200,
-      headers: {
-        "cache-control": "no-store",
-        "content-disposition": `attachment; filename="ema-snapshot-${safeId}-${dateTag}.json"`,
-      },
+      status: 201, headers: noStore,
       body: {
-        ...corePayload,
-        integrity: { algorithm: "sha256", sha256: integritySha256 },
-        manifest: {
-          partialSnapshot:
-            !includeColdArchive ||
-            truncated.openLoops ||
-            truncated.dreamJournal ||
-            truncated.personalMemos ||
-            truncated.userMemoryNotes ||
-            warnings.length > 0,
-          coldArchiveIncluded: includeColdArchive,
-          counts: {
-            memoryIndexScenes: cognitiveState?.memoryIndex.length ?? 0,
-            l1Epochs: cognitiveState?.l1MemoryIndex.length ?? 0,
-            openLoops: activities.openLoops.length,
-            dreamJournal: activities.dreamJournal.length,
-            personalMemos: personalMemos.items.length,
-            userMemoryNotes: userMemoryNotes.length,
-            ...(includeColdArchive ? { coldArchiveScenes: coldArchive.length } : {}),
-          },
-          truncated,
-          warnings,
+        ok: true, personaId: id, agentId, agentsMdSynced: true,
+        restored: {
+          memoryIndexScenes: restored.memoryIndex.length, l1Epochs: restored.l1MemoryIndex.length,
+          coldArchiveScenes: state.records.length, openLoops: activity.restoredOpenLoops,
+          dreamJournal: activity.restoredDreamJournal, personalMemos, userMemoryNotes: notes.size,
         },
       },
+      change: { summary: "已从备份导入伙伴", id },
     };
-  }
-
-  // Verified Companion Backup Restore (strictly creates a NEW persona ID; never overwrites live personas or global config)
-  if (req.method === "POST" && routePath === "/persona/backup/restore") {
-    const body = (req.body && typeof req.body === "object" && !Array.isArray(req.body)
-      ? req.body
-      : {}) as {
-      targetPersonaId?: unknown;
-      backup?: unknown;
-    };
-    const rawTargetId = typeof body.targetPersonaId === "string" ? body.targetPersonaId.trim() : "";
-    if (!rawTargetId) {
-      return { status: 400, body: { error: "targetPersonaId is required." } };
-    }
-    let safeTargetId: string;
-    try {
-      safeTargetId = assertSafeId(rawTargetId, "targetPersonaId");
-    } catch (err) {
-      return {
-        status: 400,
-        body: { error: err instanceof Error ? err.message : "Invalid targetPersonaId." },
-      };
-    }
-
-    const finalPersonaDir = path.join(personasDir, safeTargetId);
-    const targetAgentId = toAgentId(safeTargetId);
-    const targetAgentRoot = path.join(globalCfg.appDataDir, "agents", targetAgentId);
-
-    if (fs.existsSync(finalPersonaDir) || fs.existsSync(targetAgentRoot)) {
-      return {
-        status: 409,
-        body: {
-          error: `Persona "${safeTargetId}" or its canonical agent "${targetAgentId}" already exists. Choose a new unused persona ID.`,
-        },
-      };
-    }
-    try {
-      for (const existingEntry of fs.readdirSync(personasDir)) {
-        if (existingEntry.startsWith(".")) continue;
-        if (toAgentId(existingEntry) === targetAgentId) {
-          return {
-            status: 409,
-            body: {
-              error: `Canonical agent ID "${targetAgentId}" collides with existing persona "${existingEntry}".`,
-            },
-          };
-        }
-      }
-    } catch (err) {
-      warnNonFatal("routes:backup-snapshot", err);
-    }
-
-    if (!body.backup || typeof body.backup !== "object" || Array.isArray(body.backup)) {
-      return { status: 400, body: { error: "backup object is required." } };
-    }
-    const backup = body.backup as Record<string, unknown>;
-    if (backup.schemaVersion !== "ema-portable-snapshot/v1") {
-      return {
-        status: 400,
-        body: { error: "Unsupported backup schemaVersion (expected 'ema-portable-snapshot/v1')." },
-      };
-    }
-
-    const integ = backup.integrity as { algorithm?: unknown; sha256?: unknown } | null | undefined;
-    if (
-      !integ ||
-      integ.algorithm !== "sha256" ||
-      typeof integ.sha256 !== "string" ||
-      !/^[a-f0-9]{64}$/i.test(integ.sha256.trim())
-    ) {
-      return {
-        status: 400,
-        body: { error: "Valid integrity.sha256 checksum is required for backup restore." },
-      };
-    }
-    {
-      const coreForCheck: Record<string, unknown> = {
-        schemaVersion: backup.schemaVersion,
-        excludesGlobalConfig: backup.excludesGlobalConfig,
-        containsUserFreeText: backup.containsUserFreeText,
-        exportedAt: backup.exportedAt,
-        personaId: backup.personaId,
-        personaToml: backup.personaToml,
-        cognitiveState: backup.cognitiveState,
-        activities: backup.activities,
-        personalMemos: backup.personalMemos,
-        userMemoryNotes: backup.userMemoryNotes,
-        ...(backup.coldArchive !== undefined ? { coldArchive: backup.coldArchive } : {}),
-      };
-      const expectedHash = crypto
-        .createHash("sha256")
-        .update(JSON.stringify(coreForCheck), "utf8")
-        .digest("hex");
-      const a = Buffer.from(integ.sha256.trim().toLowerCase(), "utf8");
-      const b = Buffer.from(expectedHash, "utf8");
-      if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
-        return { status: 400, body: { error: "Backup integrity checksum mismatch." } };
-      }
-    }
-
-    const personaToml = typeof backup.personaToml === "string" ? backup.personaToml : "";
-    if (Buffer.byteLength(personaToml, "utf8") > 128 * 1024) {
-      return { status: 400, body: { error: "personaToml exceeds 128 KiB cap." } };
-    }
-    let parsedToml: Record<string, unknown> = {};
-    if (personaToml.trim()) {
-      try {
-        parsedToml = parseToml(personaToml) as Record<string, unknown>;
-      } catch {
-        return { status: 400, body: { error: "personaToml is not valid TOML." } };
-      }
-    }
-
-    const srcState = backup.cognitiveState ?? {};
-    if (!isPlainRecord(srcState)) {
-      return { status: 400, body: { error: "cognitiveState must be an object or null." } };
-    }
-    let validatedMemoryIndex: SceneMemoryIndexItem[];
-    let validatedL1Index: EpochMemoryIndexItem[];
-    try {
-      validatedMemoryIndex = indexRows(srcState.memoryIndex, "sceneId").map((sc, i) => ({
-        sceneId: sc.sceneId.trim(),
-        order: typeof sc.order === "number" ? sc.order : i + 1,
-        chapter: typeof sc.chapter === "string" ? sc.chapter : "live_runtime",
-        title: typeof sc.title === "string" ? sc.title : sc.sceneId.trim(),
-        setting: typeof sc.setting === "string" ? sc.setting : "",
-        summary: sc.summary,
-        innerOSArc: typeof sc.innerOSArc === "string" ? sc.innerOSArc : "",
-        keyFacts: Array.isArray(sc.keyFacts) ? sc.keyFacts.map(String) : [],
-        ...(typeof sc.reflectionScore === "number" ? { reflectionScore: sc.reflectionScore } : {}),
-        ...(typeof sc.archiveRef === "string" ? { archiveRef: sc.archiveRef } : {}),
-        ...(typeof sc.scope === "string" ? { scope: sc.scope } : {}),
-        ...(typeof sc.rolledUpIntoEpochId === "string" ? { rolledUpIntoEpochId: sc.rolledUpIntoEpochId } : {}),
-      }));
-      validatedL1Index = indexRows(srcState.l1MemoryIndex, "epochId") as unknown as EpochMemoryIndexItem[];
-    } catch {
-      return { status: 400, body: { error: "Expected at most 2000 distinct memory scenes and 200 distinct epochs." } };
-    }
-
-    const SAFE_NOTE_FILE_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}\.md$/;
-    const rawNotes = Array.isArray(backup.userMemoryNotes) ? backup.userMemoryNotes : [];
-    if (rawNotes.length > 100) {
-      return { status: 400, body: { error: "userMemoryNotes exceeds 100-file cap." } };
-    }
-    const validatedNotes: Array<{ file: string; content: string }> = [];
-    const seenNoteFiles = new Set<string>();
-    let totalNoteBytes = 0;
-    for (const n of rawNotes) {
-      if (!n || typeof n !== "object") {
-        return { status: 400, body: { error: "Invalid entry in userMemoryNotes." } };
-      }
-      const rec = n as { file?: unknown; content?: unknown };
-      if (
-        typeof rec.file !== "string" ||
-        !SAFE_NOTE_FILE_RE.test(rec.file) ||
-        seenNoteFiles.has(rec.file)
-      ) {
-        return {
-          status: 400,
-          body: { error: `Invalid or duplicate userMemoryNotes filename: ${String(rec.file)}` },
-        };
-      }
-      if (typeof rec.content !== "string") {
-        return { status: 400, body: { error: `Invalid content for note: ${rec.file}` } };
-      }
-      const bytes = Buffer.byteLength(rec.content, "utf8");
-      if (bytes > 64 * 1024 || totalNoteBytes + bytes > 1024 * 1024) {
-        return { status: 400, body: { error: "userMemoryNotes exceeds byte cap." } };
-      }
-      seenNoteFiles.add(rec.file);
-      totalNoteBytes += bytes;
-      validatedNotes.push({ file: rec.file, content: rec.content });
-    }
-
-    const records = portableScenes(backup.coldArchive);
-    if (!records) {
-      return { status: 400, body: { error: "Expected at most 500 valid, distinct coldArchive scenes." } };
-    }
-    const rawActivities =
-      backup.activities && typeof backup.activities === "object"
-        ? (backup.activities as { openLoops?: unknown; dreamJournal?: unknown })
-        : {};
-    const rawLoops = Array.isArray(rawActivities.openLoops) ? rawActivities.openLoops : [];
-    const rawJournal = Array.isArray(rawActivities.dreamJournal) ? rawActivities.dreamJournal : [];
-    if (rawLoops.length > 500 || rawJournal.length > 500) {
-      return { status: 400, body: { error: "activities backup exceeds 500-item cap." } };
-    }
-    const rawMemosSection =
-      backup.personalMemos && typeof backup.personalMemos === "object"
-        ? (backup.personalMemos as { items?: unknown })
-        : {};
-    const rawMemos = Array.isArray(rawMemosSection.items) ? rawMemosSection.items : [];
-    if (rawMemos.length > 500) {
-      return { status: 400, body: { error: "personalMemos exceeds 500-item cap." } };
-    }
-
-    const tomlPersona = isPlainRecord(parsedToml.persona) ? parsedToml.persona : {};
-    const tomlIdentity = isPlainRecord(parsedToml.identity) ? parsedToml.identity : {};
-    const companionName = typeof srcState.companionName === "string" ? srcState.companionName : "";
-    const displayName =
-      String(
-        tomlPersona.display_name || tomlPersona.name || tomlIdentity.name || companionName || safeTargetId,
-      ).trim() || safeTargetId;
-    const cogProtagonist = typeof srcState.protagonistName === "string" ? srcState.protagonistName : "";
-    const protagonistName = String(cogProtagonist || tomlPersona.owner || "你").trim() || "你";
-
-    const nonce = `${process.pid}-${crypto.randomBytes(6).toString("hex")}`;
-    const stagingDir = path.join(personasDir, `.restore-${nonce}`);
-    const agentsParentDir = path.join(globalCfg.appDataDir, "agents");
-    const stagingAgentRoot = path.join(agentsParentDir, `.restore-agent-${nonce}`);
-    let publishedAgentRoot = false;
-    let restoredOpenLoops = 0;
-    let restoredDreamJournal = 0;
-    let restoredMemos = 0;
-    let restoredNotes = 0;
-
-    try {
-      fs.mkdirSync(stagingDir, { recursive: true, mode: 0o700 });
-      fs.mkdirSync(path.join(stagingAgentRoot, "agent_state", "memory", "user"), {
-        recursive: true,
-        mode: 0o700,
-      });
-
-      fs.writeFileSync(
-        path.join(stagingDir, "package.json"),
-        JSON.stringify(
-          {
-            name: safeTargetId,
-            fullName: displayName,
-            restoredFrom: typeof backup.personaId === "string" ? backup.personaId : undefined,
-            restoredAt: new Date().toISOString(),
-          },
-          null,
-          2,
-        ),
-        { encoding: "utf-8", mode: 0o600 },
-      );
-      if (personaToml.trim()) {
-        fs.writeFileSync(path.join(stagingDir, "persona.toml"), personaToml, {
-          encoding: "utf-8",
-          mode: 0o600,
-        });
-      }
-
-      const archive = coldArchive(stagingDir);
-      const initial = srcState.personality;
-      const restoredState = loadOrCreateCognitiveState({
-        ...archive,
-        agentId: targetAgentId,
-        companionName: displayName,
-        protagonistName,
-        initialPersonality: isPlainRecord(initial)
-          ? initial as unknown as CompanionCognitiveState["personality"]
-          : undefined,
-      });
-      restoredState.memoryIndex = validatedMemoryIndex;
-      restoredState.l1MemoryIndex = validatedL1Index;
-      // One transaction writes the state and every scene before staging is published.
-      saveCognitiveState(archive, restoredState, records);
-
-      if (rawLoops.length > 0 || rawJournal.length > 0) {
-        const actRes = restoreFullActivityBackup(path.join(stagingDir, "activities.sqlite"), {
-          openLoops: rawLoops as ReadonlyArray<Partial<OpenLoopRecord>>,
-          dreamJournal: rawJournal as ReadonlyArray<Partial<DreamJournalEntry>>,
-        });
-        restoredOpenLoops = actRes.restoredOpenLoops;
-        restoredDreamJournal = actRes.restoredDreamJournal;
-      }
-
-      if (rawMemos.length > 0) {
-        const memoStore = new EmaPersonalMemoStore(path.join(stagingDir, "personal-memo.sqlite"));
-        try {
-          for (const item of rawMemos) {
-            if (!item || typeof item !== "object") continue;
-            const m = item as Record<string, unknown>;
-            const title = typeof m.title === "string" ? m.title.trim() : "";
-            const scope = typeof m.scope === "string" ? m.scope.trim() : "";
-            const kind =
-              m.kind === "todo" || m.kind === "memo" || m.kind === "bookmark" ? m.kind : "memo";
-            if (!title || !scope) continue;
-            const created = memoStore.addItem({
-              kind,
-              title,
-              content: typeof m.content === "string" ? m.content : undefined,
-              tags: Array.isArray(m.tags) ? m.tags.map(String) : undefined,
-              priority:
-                m.priority === "low" || m.priority === "normal" || m.priority === "high"
-                  ? m.priority
-                  : undefined,
-              dueAtMs:
-                typeof m.dueAtMs === "number" && Number.isFinite(m.dueAtMs) ? m.dueAtMs : undefined,
-              scope,
-            });
-            if (m.status === "done") memoStore.completeItem(created.id, scope);
-            else if (m.status === "archived") memoStore.archiveItem(created.id, scope);
-            restoredMemos += 1;
-          }
-        } finally {
-          memoStore.dispose();
-        }
-      }
-
-      const sysCfgYaml = generatePenguinSystemConfigYaml({
-        name: displayName,
-        bio: `Restored EMA companion (${safeTargetId})`,
-      });
-      fs.writeFileSync(
-        path.join(stagingAgentRoot, "agent_state", "system_config.yaml"),
-        sysCfgYaml,
-        { encoding: "utf-8", mode: 0o600 },
-      );
-      for (const note of validatedNotes) {
-        const notePath = path.join(stagingAgentRoot, "agent_state", "memory", "user", note.file);
-        const flags =
-          fs.constants.O_WRONLY |
-          fs.constants.O_CREAT |
-          fs.constants.O_EXCL |
-          (fs.constants.O_NOFOLLOW ?? 0);
-        let fd: number | null = null;
-        try {
-          fd = fs.openSync(notePath, flags, 0o600);
-          fs.writeFileSync(fd, note.content, "utf-8");
-          restoredNotes += 1;
-        } finally {
-          if (fd !== null) {
-            try {
-              fs.closeSync(fd);
-            } catch (err) {
-              warnNonFatal("routes:backup-snapshot", err);
-            }
-          }
-        }
-      }
-
-      syncCompanionAgentState({
-        personality: restoredState.personality,
-        memoryIndex: restoredState.memoryIndex,
-        l1MemoryIndex: restoredState.l1MemoryIndex,
-        agentId: path.basename(stagingAgentRoot),
-        protagonistName: restoredState.protagonistName,
-        appDataDir: globalCfg.appDataDir,
-        personaTomlPath: path.join(stagingDir, "persona.toml"),
-        preserveProtocolBlocks: false,
-      });
-      syncCompanionWorldSkill(path.join(stagingAgentRoot, "agent_state"));
-
-      if (fs.existsSync(finalPersonaDir) || fs.existsSync(targetAgentRoot)) {
-        throw new Error(`CONFLICT:${safeTargetId}`);
-      }
-      fs.renameSync(stagingAgentRoot, targetAgentRoot);
-      publishedAgentRoot = true;
-      fs.renameSync(stagingDir, finalPersonaDir);
-
-      return {
-        status: 201,
-        headers: { "cache-control": "no-store" },
-        body: {
-          ok: true,
-          personaId: safeTargetId,
-          agentId: targetAgentId,
-          agentsMdSynced: true,
-          restored: {
-            memoryIndexScenes: restoredState.memoryIndex.length,
-            l1Epochs: restoredState.l1MemoryIndex.length,
-            coldArchiveScenes: records.length,
-            openLoops: restoredOpenLoops,
-            dreamJournal: restoredDreamJournal,
-            personalMemos: restoredMemos,
-            userMemoryNotes: restoredNotes,
-          },
-        },
-      };
-    } catch (err) {
-      try {
-        if (fs.existsSync(stagingDir)) fs.rmSync(stagingDir, { recursive: true, force: true });
-      } catch (e) {
-        warnNonFatal("routes:backup-snapshot", e);
-      }
-      try {
-        if (fs.existsSync(stagingAgentRoot)) {
-          fs.rmSync(stagingAgentRoot, { recursive: true, force: true });
-        }
-      } catch (e) {
-        warnNonFatal("routes:backup-snapshot", e);
-      }
-      if (publishedAgentRoot) {
-        try {
-          if (fs.existsSync(targetAgentRoot)) {
-            fs.rmSync(targetAgentRoot, { recursive: true, force: true });
-          }
-        } catch (e) {
-          warnNonFatal("routes:backup-snapshot", e);
-        }
-      }
-      const msg = err instanceof Error ? err.message : "Restore failed.";
-      if (msg.startsWith("CONFLICT:")) {
-        return {
-          status: 409,
-          body: {
-            error: `Persona "${safeTargetId}" or canonical agent "${targetAgentId}" already exists.`,
-          },
-        };
-      }
-      return { status: 500, body: { error: "Failed to restore companion backup." } };
+  } catch { return error(500, "Failed to restore companion backup."); }
+  finally {
+    for (const pending of [staging, agent]) if (pending) {
+      try { fs.rmSync(pending, { recursive: true, force: true }); }
+      catch (e) { warnNonFatal("routes:backup-snapshot", e); }
     }
   }
-
-  return null;
 }
+
+export const backupRoutes = {
+  "GET /persona/backup": exportBackup,
+  "POST /persona/backup/restore": { edit: true, handle: restoreBackup },
+} satisfies WorkbenchRoutes;

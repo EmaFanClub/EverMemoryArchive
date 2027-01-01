@@ -1,6 +1,8 @@
-import { readShelfSources, saveShelfSource } from "./shelf-store.js";
+import { createHash } from "node:crypto";
+import type { World } from "@prism-shadow/ema-action";
+import { readPageReceipts, readShelfSources, recordPageReceipt, saveShelfSource } from "./shelf-store.js";
 import type { ReadingPin as Pin } from "./options.js";
-import { placePlan, type Provider } from "./places.js";
+import { placePlan, readingRoute, type Provider } from "./places.js";
 import { browseSurfFeed } from "./surf-feeds.js";
 
 // A public reading shelf is deliberately not a memo store or activity log.
@@ -118,6 +120,36 @@ export function readDiscoveryShelf<P extends Pin>(dir: string, pin: P, now = Dat
   return [...cards(snapshot(dir, pin, now).sources, now)];
 }
 
+export const pageId = (card: DiscoveryCard) => createHash("sha256")
+  .update(JSON.stringify([card.source, card.url, card.title, card.excerpt]))
+  .digest("hex");
+
+const shelfActions = {
+  list: "{q?, offset?} 按原序查书架标题。q 可查来源、标题、作者或标签，翻页用 nextOffset。",
+  open: "{item} 打开指定在架摘录。item 取自目录。",
+};
+
+/** Discover only in the background. The owner channel delivers a catalogue or an excerpt on demand. */
+export function shelfWorld(send: (command: object) => Promise<unknown>, online: boolean,
+  facts?: string[], signal?: AbortSignal): World {
+  const rejected = { stage: "rejected", reason: "unavailable" };
+  if (online) void send({ refreshOnly: true }).then(result => {
+    if (result && typeof result === "object" && "ok" in result && result.ok === true &&
+        "readable" in result && result.readable === true && !signal?.aborted) facts?.push("公共书架有可读摘录。");
+  }).catch(() => {});
+  return async (action, args, check) => {
+    check();
+    if (action === undefined && !Object.keys(args).length) return { stage: "completed", actions: shelfActions };
+    if (!action || !Object.hasOwn(shelfActions, action)) return rejected;
+    const receipt = await send({ action, args }).catch(() => undefined) as Record<string, unknown> | undefined;
+    check();
+    if (receipt?.stage !== "completed" || receipt.externalData !== true || !Array.isArray(receipt.items)) return rejected;
+    if (action === "open" && (receipt.excerptOnly !== true || typeof receipt.items[0]?.excerpt !== "string" ||
+        !receipt.items[0].excerpt.trim())) return rejected;
+    return receipt;
+  };
+}
+
 /** Owned by World. Observations see the current shelf; refresh never wakes or waits for an Actor. */
 export class DiscoveryShelf {
   private closed = false;
@@ -139,6 +171,79 @@ export class DiscoveryShelf {
       },
       guidance: view.guidance,
     };
+  }
+
+  // An item names one excerpt, not permission to open it. Resolve the current grant on every request.
+  request(input: Record<string, unknown>,
+    resolve: (persona: string, instance: string) => { dir: string; pin: Pin } | undefined, now = Date.now()) {
+    const { persona, instance, online, world, channel, ...command } = input;
+    if (typeof persona !== "string" ||
+        typeof instance !== "string" || !instance || typeof online !== "boolean") return;
+    // Refresh is private maintenance, never an action or an argument to one.
+    const { action, args, refreshOnly } = command;
+    if (refreshOnly === true) {
+      if (!online || Object.keys(command).length !== 1) return;
+    } else if (Object.keys(command).length !== 2 || typeof action !== "string" ||
+        !Object.hasOwn(shelfActions, action) || !args || typeof args !== "object" || Array.isArray(args)) return;
+    const fields = (args ?? {}) as Record<string, unknown>;
+    const { item, q = "", offset = 0 } = fields;
+    if (action === "open" && (typeof item !== "string" || !item || Object.keys(fields).length !== 1)) return;
+    if (action === "list" && Object.keys(fields).some(k => k !== "q" && k !== "offset")) return;
+    if (typeof q !== "string" || q.length > 64 || typeof offset !== "number" ||
+        !Number.isSafeInteger(offset) || offset < 0) return;
+
+    const access = resolve(persona, instance);
+    if (!access?.pin.publicShelf || !access.pin.scope?.trim()) return;
+    const { pin, dir } = access;
+    if (world !== undefined || channel !== undefined) {
+      if (world !== pin.world || channel !== pin.channelId) return;
+    } else if (!online) return;
+    const route = readingRoute(pin);
+    const binding = JSON.stringify([persona, instance]);
+    const view = this.read(dir, pin, !refreshOnly ? undefined : () => {
+      const live = resolve(persona, instance);
+      if (live?.pin.publicShelf && readingRoute(live.pin) === route && live.dir === dir) return live.pin;
+      return undefined;
+    }, now, binding);
+    if (refreshOnly) return view.readable ? { ok: true, readable: true } : { ok: true };
+
+    const key = (id: string) => createHash("sha256").update(binding).update(route).update(id)
+      .digest().subarray(0, 12).toString("base64url");
+    const { cards, guidance } = view;
+    if (action === "open") {
+      const card = cards.find(c => c.excerpt && key(pageId(c)) === item);
+      if (!card) return;
+      try { recordPageReceipt(dir, route, pageId(card), now); }
+      catch { /* A broken trail cannot suppress a real excerpt. */ }
+      const { source, title, excerpt } = card;
+      return { stage: "completed", externalData: true, excerptOnly: true, items: [{ source, title, excerpt }] };
+    }
+
+    const query = q.trim().toLowerCase();
+    const matches = cards.filter(c => c.excerpt &&
+      (!query || [c.source, c.title, c.author, c.tag].some(s => s?.toLowerCase().includes(query))));
+    const count = matches.length, readable = matches.slice(offset);
+    const keys = readable.map(pageId);
+    let opened: Map<string, number> | undefined;
+    if (keys.length) {
+      try {
+        opened = new Map(readPageReceipts(dir, route, now, keys).map(({ item, at }) => [item, at]));
+      } catch { /* The catalogue is still readable without a trail. */ }
+    }
+    // Leave room for the tool envelope in the existing 16k reply budget.
+    const receipt = { stage: "completed", externalData: true, count, guidance };
+    let size = JSON.stringify({ ...receipt, items: [], nextOffset: count }).length;
+    const items = [];
+    for (const [i, { source, title, author, tag }] of readable.entries()) {
+      const at = opened?.get(keys[i]);
+      const row = { item: key(keys[i]), source, title, author, tag,
+        openedAt: at === undefined ? undefined : new Date(at).toISOString() };
+      size += JSON.stringify(row).length + 1;
+      if (size > 15_000) break;
+      items.push(row);
+    }
+    const next = offset + items.length;
+    return { ...receipt, items, nextOffset: next < count ? next : undefined };
   }
 
   release(binding: string) {

@@ -86,6 +86,17 @@ export function paired(b:ActorBinding, route:SharedRoute|null, turn:ContactTurn)
 
 const message = (m: EmaInput) => ({ id: m.id, at: m.timestamp, sender: m.sender.id, content: m.content });
 
+export function onRoute(m:EmaInput, world:string, channel:string, persona:string) {
+  return m.world === world && m.partId === channel &&
+    (m.metadata?.targetPersona === undefined || m.metadata.targetPersona === persona);
+}
+
+function invitation(peer:ReturnType<typeof paired>) {
+  const turn = peer?.();
+  return { hint: turn?.hint ?? "", worlds: { invitation: turn?.invitation },
+    finish: (spoken: boolean) => turn?.finish(spoken, Date.now()) };
+}
+
 type Local = {
   at: number; input: EmaInput; chat: PersonaChatSession; scene?: string;
   binding?: ActorBinding; visible?: readonly SharedRecall[];
@@ -94,9 +105,8 @@ type Local = {
 function local({ at, input, chat, scene, binding, visible }: Local) {
   if (!privateOrigin(input.world, input.partId) || input.sender.id !== "player" ||
       input.metadata?.targetPersona !== chat.personaId) return;
-  const turn = binding?.persona === chat.personaId && visible?.length
-    ? paired(binding, null, { at, inputs: [message(input)], visible })?.() : undefined;
-  let hint = turn?.hint ?? "";
+  const turn = invitation(binding?.persona === chat.personaId && visible?.length
+    ? paired(binding, null, { at, inputs: [message(input)], visible }) : undefined);
   // The last receipt on this exact conversation is not a fresh physical observation.
   if (scene) for (let i = chat.messages.length - 1; i >= 0; i--) {
     const row = chat.messages[i];
@@ -105,34 +115,25 @@ function local({ at, input, chat, scene, binding, visible }: Local) {
     if (receipt && receipt.world === scene) {
       const stage = receipt.stage === "started" ? "开始了，不代表完成" : receipt.stage === "completed" ? "完成" :
         receipt.stage === "cancelled" ? "已中断" : receipt.stage === "rejected" ? "未执行" : "未确认";
-      hint = "\n上次" + escapeXml(receipt.label || "行动") + "的回执：" + stage + "。以本轮状态为准，不自动重做。" + hint;
+      turn.hint = "\n上次" + escapeXml(receipt.label || "行动") + "的回执：" + stage + "。以本轮状态为准，不自动重做。" + turn.hint;
     }
     break;
   }
-  return { hint, worlds: { invitation: turn?.invitation }, finish: (spoken: boolean) => turn?.finish(spoken, Date.now()) };
+  return turn;
 }
 
 // Identity and the current batch are available without a memory implementation.
 export function contactTurn(dir: string, project: string, persona: string, config: EmaGlobalConfig | undefined,
   world: string, channel: string, at: number, batch: readonly EmaInput[] = [], preview = false, actors?: Actors) {
-  const eligible = !preview && basename(dir) === persona && batch.every(m =>
-    m.world === world && m.partId === channel && m.id &&
-    (m.metadata?.targetPersona === undefined || m.metadata.targetPersona === persona));
-  const current = { at, eligible };
+  const eligible = !preview && basename(dir) === persona && batch.every(m => m.id && onRoute(m,world,channel,persona));
   if (eligible) try {
     const route = contactFor(world, channel, persona, config, actors);
     const binding = route && boundActor(dir, project, actors);
     if (route && binding?.persona === persona) {
-      return { ...current, peer: paired(binding, route, { at, inputs:batch.map(message) }) };
+      return { eligible, peer: paired(binding, route, { at, inputs:batch.map(message) }) };
     }
   } catch { /* A missing or revoked pairing must not prevent ordinary conversation. */ }
-  return { ...current, peer: undefined };
+  return { eligible, peer: undefined };
 }
 
-function remote({ peer }: ReturnType<typeof contactTurn>) {
-  const turn = peer?.();
-  return { hint: turn?.hint ?? "", worlds: { invitation: turn?.invitation },
-    finish: (spoken: boolean) => turn?.finish(spoken, Date.now()) };
-}
-
-export const encounter = { local, remote };
+export const encounter = { local, remote: ({peer}:ReturnType<typeof contactTurn>) => invitation(peer) };

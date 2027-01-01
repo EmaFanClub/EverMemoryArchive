@@ -14,12 +14,11 @@ import {
 } from "../shared.js";
 import type { PenguinSetupUsage } from "../index.js";
 import { teacherMeter } from "./teacher-budget.js";
-import { actorResult, setActivity, toneSetting } from "./companion-settings.js";
+import { actorResult, allowance, setActivity, toneSetting } from "./companion-settings.js";
 import { bindWorld, inspectWorld, worldBindingCandidates } from "./world-binding.js";
-import type { ActorHost, ActorStatus } from "./actor-host.js";
-import { cardHeader, listPersonaIds, personaExists, publishedInstance } from "./persona-store.js";
-import { getOrCreateBudgetLedgerForPersona } from "./budget-ledger.js";
-import { allowanceUsd, USD_TO_RMB } from "../currency.js";
+import type { ActorHost } from "./actor-host.js";
+import { cardHeader, listPersonaIds, personaExists } from "./persona-store.js";
+import { allowanceUsd } from "../currency.js";
 import { provisionPersona } from "./provision-persona.js";
 
 type TeacherRuntime = UseEmaRuntimeOptions & { getTtsSynthesizer?: () => EmaTtsSynthesizer | null };
@@ -93,22 +92,6 @@ function describeWorld({ id, world, facts, saved, consistent }: Awaited<ReturnTy
   return { ...out, next: "verify_delivery" };
 }
 
-function allowance(cfg: EmaGlobalConfig, id: string, patch: Partial<EmaBudgetPolicyConfig>) {
-  const instance = publishedInstance(cfg.personasDir, id);
-  if (!instance) return { ok: false, stage: "unmanaged" };
-  const ledger = getOrCreateBudgetLedgerForPersona(id, cfg.personasDir);
-  if (!ledger || ledger.subject !== instance) return { ok: false, stage: "unmanaged" };
-  const change = Object.keys(patch).length > 0;
-  const changed = change && ledger.updatePolicy(patch);
-  const { policy, leisure } = ledger.getSummary(cfg.budget);
-  const cny = (amount: number) => Number((amount * USD_TO_RMB).toFixed(2));
-  return {
-    ok: true, id, stage: changed ? "saved" : change ? "unchanged" : "status",
-    leisure: { mode: policy.mode, dailyCny: cny(leisure.dailyCapUsd), monthlyCny: cny(leisure.monthlyCapUsd),
-      dailyCapped: leisure.dailyCapped, monthlyCapped: leisure.monthlyCapped, cnyPerUsd: USD_TO_RMB },
-  };
-}
-
 async function execute(
   runtime: TeacherRuntime,
   caller: CliCommandCaller | undefined,
@@ -164,17 +147,12 @@ async function execute(
   if (verb === "create" && target && name?.trim() && !persona) {
     if (opts.confirm !== true) return { ok: false, stage: "confirmation_required" };
     const result = await provisionPersona({ id: target, name, owner, summary, tone }, cfg, runtime, {
-      host, pause, budget: hasCap ? { limits: patch, save: id => allowance(cfg, id, patch).ok } : undefined,
+      host, pause, budget: hasCap ? patch : undefined,
     });
-    const { stage, replayed, retryable, actor } = result.body as {
-      stage: string;
-      replayed?: boolean;
-      retryable?: boolean;
-      actor?: ActorStatus;
-    };
-    const id = target.toLowerCase();
-    const ok = result.status === 200 && stage === "ready";
-    return { ok, id, stage, replayed, retryable, actor };
+    const { ok, id, stage } = result;
+    return "actor" in result
+      ? { ok, id, stage, replayed: result.replayed, actor: result.actor }
+      : { ok, id, stage, retryable: result.retryable };
   }
   if (verb === "budget") {
     if (!target || !actors.has(target) || (!hasCap && opts.confirm))
@@ -263,7 +241,7 @@ export function teacherCommand(
           // An accounting outage must not turn a published companion into a failed setup.
           const applied = result.ok && opts.confirm === true &&
             !("replayed" in result && result.replayed) && !("stage" in result && result.stage === "unchanged");
-          const actor = verb === "bind" ? opts.persona : verb === "create" ? target?.toLowerCase() : target;
+          const actor = verb === "bind" ? opts.persona : "id" in result ? result.id : target;
           const inspected = result.ok && !opts.confirm && ["inspect", "actor", "voice", "budget"].includes(verb);
           if (finish && (applied || inspected)) {
             await finish(applied ? "apply" : "inspect", verb === "inspect" ? undefined : actor)

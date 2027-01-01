@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { ActorStore } from "@prism-shadow/ema-transcript/store.js";
 import type { PersistentSessionOptions } from "@prism-shadow/ema-penguin/sse-stream.js";
 import { ActorMcp } from "@prism-shadow/ema-actor/mcp.js";
-import { noMemory } from "../src/services/session-memory.js";
+import { installMemory, noMemory } from "../src/services/session-memory.js";
 import { actorTools } from "./actor-tools.js";
 import { chatStore } from "../src/services/chat-session.js";
 import { claimedWorld } from "../src/services/world-dispatch.js";
@@ -28,7 +28,7 @@ vi.mock("../src/services/actor-context.js", async original => ({
     const mcp = new ActorMcp();
     const chat = { personaId: "fixture", agentId: "fixture", title: "test", updatedAt: new Date().toISOString(), messages: [] };
     return {
-      safeId: "fixture", directory, instance: "published", actors: { mcp, requestWorld: request }, chat, memory: noMemory(),
+      safeId: "fixture", directory, instance: "published", actors: { mcp, requestWorld: request }, chat, memory: installMemory(noMemory()),
       installation: () => undefined, mcpUrl: "offline", projectId: "test", identity: "fixture",
       encounter: { remote: () => ({ finish, worlds: { invitation } }) },
       transport: { kind: "penguin", client: {

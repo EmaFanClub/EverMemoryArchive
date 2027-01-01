@@ -4,6 +4,7 @@ import { expect, it, onTestFinished, vi } from "vitest";
 import { tmpdir } from "node:os";
 import { routePin } from "../../ema-world-qqbot/src/pin.ts";
 import { join } from "node:path";
+import { managedAt } from "./actor-tools.js";
 import { mkdirSync, mkdtempSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { hash } from "node:crypto";
 import { startActor, type ActorPort } from "../src/services/actor-host.js";
@@ -60,7 +61,7 @@ async function managed(sleep=false){
   close=actor.close;
   let current:ActorPort|undefined=actor;
   const replace=(port?:ActorPort)=>{current=port;};
-  const actors={local,status:()=>({state:"online" as const}), space:()=>root,
+  const actors={local,status:()=>({state:"online" as const}), managed:managedAt(root),
     port:(name:string)=>name===id?current:undefined};
   const access=responseAccess(()=>({personaId:id,latestCfg:cfg}),dir,actors);
   const peer:EmaInput={id:"fake-input",world:"qqbot",partId:channel,

@@ -1,4 +1,3 @@
-import * as fs from "node:fs";
 import * as path from "node:path";
 import { ACTOR_TOOLS } from "@prism-shadow/ema-persona";
 import { hash } from "node:crypto";
@@ -6,23 +5,22 @@ import type { ActorBinding } from "@prism-shadow/ema-penguin/observation.js";
 import type { WorldObservation } from "@prism-shadow/ema-actor/observation.js";
 import type { ActorEvent } from "@prism-shadow/ema-cognition/context-perception.js";
 import type { ActorAudience } from "@prism-shadow/ema-cognition/evidence.js";
-import type { ActorSession } from "@prism-shadow/ema-transcript/reader.js";
-import { DEFAULT_ACTOR_CONTEXT_BYTES } from "@prism-shadow/ema-memory/cognition/dialogue.js";
-import { actorBinding, currentBinding, managedBinding } from "./actor-binding.js";
-import { buildPersonaStyleAnchorBlock, renderCompanionAgentsMd } from "@prism-shadow/ema-persona/sync.js";
+import { prepareActorTurn, previewActorTurn } from "@prism-shadow/ema-actor/context.js";
+import { actorBinding, currentBinding } from "./actor-binding.js";
+import { readActorProfile } from "@prism-shadow/ema-persona/card.js";
 import { PenguinServerLLMClient } from "@prism-shadow/ema-penguin/llm-client.js";
 import { loadEmaGlobalConfig, type EmaGlobalConfig } from "@prism-shadow/ema-penguin/project.js";
 import { DEFAULT_PENGUIN_PROJECT_ID } from "@prism-shadow/ema-penguin/paths.js";
 import { assertSafeId, type UseEmaRuntimeOptions, type WorkbenchHost } from "../shared.js";
 import { actorArchive, chatStore, type PersonaChatSession } from "./chat-session.js";
 import { actorModelPreference, listAvailableChatModels, projectChatModel, resolvePenguinServerConnection } from "./model-catalog.js";
-import { refreshDialoguePrefix } from "./persona-sync.js";
-import { publishedInstance, readActorProfile } from "./persona-store.js";
-import { presentOrigin, withOrigin, currentOrigin } from "./origin-store.js";
+import { readActorIdentity, readInstalledIdentity, refreshDialoguePrefix } from "./persona-sync.js";
+import { publishedInstance } from "./persona-store.js";
+import { presentOrigin, currentOrigin } from "./origin-store.js";
 import { existingActorConfig } from "./penguin-tools.js";
-import { archiveFor, memoryIdentity, openMemory, unmountedMemory, type Connection, type Memory } from "./session-memory.js";
+import { installMemory, unmountedMemory, type Connection, type Memory } from "./session-memory.js";
 import type { Actors } from "./actor-host.js";
-import { perceive, type ActorConnection } from "@prism-shadow/ema-actor";
+import type { ActorConnection } from "@prism-shadow/ema-actor";
 import type { EmaInput } from "@prism-shadow/ema-world/interfaces.js";
 import type { Worlds } from "@prism-shadow/ema-action";
 import type { PersistentSessionResponse } from "@prism-shadow/ema-penguin/sse-stream.js";
@@ -43,71 +41,14 @@ export function assembleActorTurn(
 ) {
   const binding = actorBinding(directory, project, "studio:chat", options.root);
   if (!binding) return;
-  const { memory, reserved, ...frame } = assembleBoundTurn(binding, event, now, options);
-  const { forSession, prepare, refit, ...initial } = memory;
-  // The published preview includes the same live observation after each fitted history.
-  function preview(slice: ReturnType<typeof forSession>, limit = Infinity) {
-    const {context, recentContext, ...facts} = slice === memory ? initial : slice;
-    const current = reserved - 1 <= limit ? frame.current : undefined;
-    const complete = (text: string) => [text, current].filter(Boolean).join("\n");
-    return { ...facts, context:complete(context),
-      ...(recentContext !== undefined && {recentContext:complete(recentContext)}) };
-  }
-  return { ...frame, ...preview(initial),
-    prepare:prepare && (async ({active, ...request}: Parameters<typeof prepare>[0] & {active?:ActorSession}) => {
-      const read = await prepare({...request, bound:request.bound ?? active});
-      if (!read) return;
-      const {forSession:select, ...callbacks} = read;
-      return {...callbacks, project:(active?: ActorSession) => preview(select(active))};
-    }),
-    refit(limit?: number, active?: ActorSession) {
-      if (!frame.valid()) return;
-      const slice = refit ? refit(limit === undefined ? undefined : limit - reserved, active) : initial;
-      return slice && preview(slice, limit);
-    },
-  };
-}
-
-export function assembleBoundTurn(binding: ActorBinding, event: ActorEvent, now: number, options: TurnOptions) {
-  const { directory, project } = binding;
-  // A newly published companion already has a compiled identity, not necessarily training.
-  const checkpoint = path.join(directory, "trained-checkpoint.json");
-  const anchor = buildPersonaStyleAnchorBlock(path.join(directory, "persona.toml"), "native");
-  const source = fs.existsSync(checkpoint)
-    ? renderCompanionAgentsMd(JSON.parse(fs.readFileSync(checkpoint, "utf8")).personality, undefined, {
-        dialogue: "native", preservedProtocolBlocks: anchor ? [anchor] : [],
-      })
-    : fs.readFileSync(path.join(directory, "AGENTS.md"), "utf8");
-  const profile = source.split("## 7. 情景记忆索引")[0].trimEnd();
-  const identity = withOrigin(directory, profile);
-  const {log, audience} = options;
-  const memory = options.memory ?? unmountedMemory;
-  const archive = !!archiveFor(memory);
-  const snapshot = options.snapshot?.(binding, now);
-  const available = (options.ceiling ?? DEFAULT_ACTOR_CONTEXT_BYTES) - Buffer.byteLength(identity);
-  const { current, reserved, budget, experience } = perceive(binding, now, snapshot?.body, available, {
-    offline: options.offline, collectExperience: archive,
+  const frame = prepareActorTurn({
+    directory:binding.directory, actor:binding.persona, projectId:project, binding, event, now,
+    log:options.log, audience:options.audience, instance:options.instance, connection:options.connection,
+  }, installMemory(options.memory), {
+    identity:readActorIdentity(binding.directory), ceiling:options.ceiling,
+    snapshot:options.snapshot?.(binding, now), offline:options.offline,
   });
-  const turn = openMemory(memory, {
-    directory, actor:binding.persona, projectId:project, binding, event, now, log, audience, budget,
-    instance:options.instance, connection:options.connection, elastic:options.ceiling===undefined,
-    experience, recorded:archive ? snapshot?.recorded : undefined,
-  });
-  return { identity, fence:binding.source, valid:() => currentBinding(binding),
-    current, reserved, memory:turn, shared:turn.shared };
-}
-
-export function computeAgentsStylePrefixHash(agentsMdPath: string): string | undefined {
-  if (!agentsMdPath || !fs.existsSync(agentsMdPath)) return undefined;
-  try {
-    const raw = fs.readFileSync(agentsMdPath, "utf8");
-    const memIdx = raw.indexOf("## 7.");
-    const stylePrefix = (memIdx >= 0 ? raw.slice(0, memIdx) : raw).trim();
-    if (!stylePrefix) return undefined;
-    return hash("sha256", stylePrefix).slice(0, 16);
-  } catch {
-    return undefined;
-  }
+  return { fence:binding.source, ...previewActorTurn(frame, () => currentBinding(binding)) };
 }
 
 export interface ActorOptions {
@@ -162,29 +103,27 @@ export async function resolveActorContext(
   const agentsMdPath = appData && path.join(appData, "agents", chat.agentId, "agent_state", "AGENTS.md");
   const instance = publishedInstance(personasDir, safeId);
   const existing = existingActorConfig(runtime, config, directory, projectId, chat.agentId, instance);
-  const memory = runtime?.actors?.memory?.(safeId) ?? unmountedMemory;
-  const archive = archiveFor(memory);
-  if (config && existing?.prefix) {
-    refreshDialoguePrefix(config, safeId, chat.agentId, directory, existing.prefix, profile.charName, archive?.readPersonaCognition ?? null);
-  }
+  const actors = runtime?.actors;
+  const memory = actors?.memory?.(safeId) ?? unmountedMemory;
+  const { archive } = memory;
+  const prefix = config && existing?.prefix
+    ? refreshDialoguePrefix(config, safeId, chat.agentId, directory, existing.prefix, profile.charName, archive?.readPersonaCognition ?? null)
+    : readInstalledIdentity(agentsMdPath);
   const origin = currentOrigin(directory);
   const mcpUrl = existing?.mcpUrl;
   const connection = !host && runtime?.dataRoot && config && projectId===DEFAULT_PENGUIN_PROJECT_ID
     ? {dataRoot:runtime.dataRoot,config,provider,modelId} : undefined;
   // Penguin discovers tools at handle creation. A new signature changes the
   // binding, not the actor's history; changing scenes does neither.
-  const identity = JSON.stringify([directory, instance, computeAgentsStylePrefixHash(agentsMdPath), origin?.revision,
-    provider, modelId, ...memoryIdentity(memory), ...(mcpUrl ? [mcpUrl, toolContract] : [])]);
+  const identity = JSON.stringify([directory, instance, prefix.hash, origin?.revision,
+    provider, modelId, ...memory.identity, ...(mcpUrl ? [mcpUrl, toolContract] : [])]);
   // The installation owns the actor's experience, not a particular audience.
   // A revoked managed grant must not fall through to a standalone installation.
   function installation() {
-    if (publishedInstance(personasDir, safeId) !== instance) throw Error("invalid_binding");
-    const owner = runtime?.actors;
-    if (!owner) return;
-    const managed = managedBinding(directory, projectId, owner);
+    if (actors !== runtime?.actors || publishedInstance(personasDir, safeId) !== instance) throw Error("invalid_binding");
+    const managed = actors?.managed(directory, projectId);
     if (!managed?.binding) return;
-    const { root, binding, offline } = managed;
-    return { root, binding, memory, connection, instance, source: binding.source, offline, snapshot: owner.snapshot };
+    return { binding:managed.binding, offline:managed.offline, snapshot:actors?.snapshot };
   }
   const transport = host
     ? { kind: "host" as const, client: host }
@@ -194,23 +133,25 @@ export async function resolveActorContext(
       };
   return {
     safeId, directory, origin, config, chat, identity, installation, ...profile,
+    profileIdentity: prefix.identity && presentOrigin(origin, prefix.identity),
     memory, encounter:archive?.encounter, connection, instance, projectId, provider, modelId, thinkingLevel,
-    transport, actors:runtime?.actors, mcpUrl,
+    transport, actors, mcpUrl,
   };
 }
 
 type TaskResult = Pick<PersistentSessionResponse, "sessionId" | "metrics" | "toolCallsCount" | "toolCalls">;
 type Session = ActorConnection<TaskResult>;
 
-type Observation = Session["turn"] & {
+type Observation = Omit<Session["turn"], "validate"> & {
   scene?: WorldObservation;
+  nowMs?: number;
   worlds?: Worlds;
   discover?: boolean;
   batch?: readonly EmaInput[];
   images?: string[];
   validate?(): void;
   audience?: ActorAudience;
-  frame?: ReturnType<typeof assembleBoundTurn>;
+  ceiling?: number;
 };
 
 // Workbench is an alternate transport, not a second session owner.
@@ -230,10 +171,11 @@ async function runWorkbench(host: SessionHost, agentId: string, text: string,
   throw Error("Host session timed out waiting for completion");
 }
 
-// A queued association keeps this fence, not the observation or the chat snapshot.
-function grantCheck(installation: ActorContext["installation"], source?: string, fence?: string, valid?: () => boolean) {
+// A queued association keeps the grant, not the chat or observation.
+function grantCheck(installation: ActorContext["installation"], binding?: ActorBinding) {
   return () => {
-    if (installation()?.source !== source || (valid && (fence !== source || !valid()))) throw Error("invalid_binding");
+    const live = installation()?.binding;
+    if (live?.source !== binding?.source || live?.privateDir !== binding?.privateDir) throw Error("invalid_binding");
   };
 }
 
@@ -241,14 +183,19 @@ function grantCheck(installation: ActorContext["installation"], source?: string,
 export function actorConnection(ctx: ActorContext, view: Observation, store = chatStore(ctx.directory)): Session {
   const { directory, safeId, chat, transport, projectId, identity } = ctx;
   const { audience, scene, signal, images } = view;
-  const now = Date.now(), installed = ctx.installation();
-  const frame = view.frame ?? (installed && assembleBoundTurn(installed.binding, "message", now,
-    { ...installed, log:chat, audience }));
-  const memory = frame?.memory ?? openMemory(ctx.memory, {
-    projectId, instance:ctx.instance, connection:ctx.connection,
-    directory, actor:safeId, now, audience, log:chat, event:"message", budget:DEFAULT_ACTOR_CONTEXT_BYTES, elastic:true,
+  const now = view.nowMs ?? Date.now(), installed = ctx.installation();
+  const binding = installed?.binding;
+  const event: ActorEvent = scene?.event ?? "message";
+  if (scene && !binding) throw Error("invalid_binding");
+  const { memory, current } = prepareActorTurn({
+    directory, actor:safeId, projectId, binding, event, now,
+    instance:ctx.instance, connection:ctx.connection, log:chat, audience,
+  }, ctx.memory, {
+    identity:binding ? ctx.profileIdentity ?? readActorIdentity(directory) : undefined,
+    snapshot:installed?.snapshot?.(installed.binding, now), offline:installed?.offline, ceiling:view.ceiling,
   });
-  const checkGrant = grantCheck(ctx.installation, installed?.source, frame?.fence, frame?.valid);
+  const checkGrant = grantCheck(ctx.installation, binding);
+  if (scene) checkGrant();
   function validate() {
     signal?.throwIfAborted();
     checkGrant();
@@ -262,33 +209,24 @@ export function actorConnection(ctx: ActorContext, view: Observation, store = ch
   if (actors?.mcp && view.discover) validate();
   const tools: Session["actions"] = actors?.mcp && {
     mcp: actors.mcp, validate, now,
-    worlds: {
-      ...view.worlds,
-      ...mediaWorlds(safeId, actors, view, { instance:ctx.instance, online, signal, facts }),
-    },
+    worlds: view.worlds,
+    media: mediaWorlds(safeId, actors, view, { instance:ctx.instance, online, signal, facts }),
     recall: memory.recall,
   };
-  const read = !view.transient && !images?.length ? memory.prepare : undefined;
+  // Keep original messages for recall; attached images are one-use model input.
+  const batch = images?.length ? undefined : view.batch ?? [];
+  const transient = view.transient || images?.some(image => !!image.trim());
   return {
-    transport:transport.kind, identity, project:projectId, grant:installed?.source, store,
-    checkGrant, actions:tools,
-    perception: { origin:presentOrigin(ctx.origin, ""), current:frame?.current, hints:facts },
-    turn: { transient:view.transient || images?.some(image => !!image.trim()), signal, reserve:view.reserve, finish:view.finish },
-    async memory(bound, signal) {
-      if (!read) return memory;
-      validate();
-      return await read({ now, batch:view.batch ?? [], bound, validate, signal, cue:scene?.association }) ?? memory;
-    },
-    async run(prompt, {sessionId, signal, beforeSubmit, onSubmitted}) {
-      const options = {
-        sessionId, signal, onSubmitted,
-        beforeSubmit(id: string) { validate(); beforeSubmit(id); },
-      };
-      if (transport.kind === "host")
-        return runWorkbench(transport.client, chat.agentId, await prompt(sessionId), options);
-      // Let Penguin resolve a warm handle (including a 404) or overlap a useful lookup.
-      const input = sessionId || facts || (read && view.batch?.length) ? prompt : await prompt();
-      const { sessionId:id, metrics, toolCallsCount, toolCalls } = await transport.client.runInPersistentSession(input, {
+    transport:transport.kind, identity, project:projectId, grant:binding?.source, store,
+    checkGrant, actions:tools, memory,
+    perception: { origin:presentOrigin(ctx.origin, ""), current, hints:facts, now, batch, cue:scene?.association },
+    turn: { transient, signal, validate, reserve:view.reserve, finish:view.finish },
+    async run(prompt, options) {
+      if (transport.kind === "host") {
+        const text = typeof prompt === "function" ? await prompt(options.sessionId) : prompt;
+        return runWorkbench(transport.client, chat.agentId, text, options);
+      }
+      const { sessionId:id, metrics, toolCallsCount, toolCalls } = await transport.client.runInPersistentSession(prompt, {
         ...options, images, projectId, agentId:chat.agentId,
         provider:ctx.provider, modelId:ctx.modelId, thinkingLevel:ctx.thinkingLevel,
         title: ctx.charName + " · 常驻会话",

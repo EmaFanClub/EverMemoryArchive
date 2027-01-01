@@ -12,6 +12,7 @@ import type { Plugin } from "@prismshadow/penguin-core/plugin";
 import type { WorldSettings } from "@prism-shadow/ema-world/settings.js";
 import type { EmaWorld, SqliteWorldStore } from "@prism-shadow/ema-world";
 import { BilibiliWorld } from "./world.js";
+import { media } from "./media.js";
 
 import { bilibiliTargets, settings } from "./config.js";
 
@@ -57,7 +58,7 @@ export const WORLD_ID = "bilibili";
   },
 })
 export class EmaWorldBilibiliPlugin {
-  @Bind("ema-world-bilibili.world") world = () => ({ moduleUrl: import.meta.url, settings });
+  @Bind("ema-world-bilibili.world") world = () => ({ moduleUrl: import.meta.url, settings, media });
 }
 
 export const createWorld = <C extends WorldSettings>(deps: {

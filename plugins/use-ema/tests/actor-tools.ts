@@ -1,4 +1,8 @@
 import type { ActorMcp, ActorTool } from "@prism-shadow/ema-actor/mcp.js";
+import { actorBinding } from "../src/services/actor-binding.js";
+
+export const managedAt = (root: string, offline = false) => (directory: string, project: string) =>
+  ({ binding: actorBinding(directory, project, "studio:chat", root), offline });
 
 // Only the host's view of the live root call is synthetic.
 export function actorCall(mcp: ActorMcp, session: string, tool: ActorTool,

@@ -1,7 +1,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { parse } from "smol-toml";
 import type { EmaGlobalConfig } from "@prism-shadow/ema-penguin/project.js";
+import { DEFAULT_PENGUIN_PROJECT_ID } from "@prism-shadow/ema-penguin/paths.js";
 import {
   assertSafeId,
   getDataRootOverride,
@@ -39,13 +39,15 @@ export function actorModelPreference(cfg: EmaGlobalConfig | undefined, id: strin
 // Read the same project model for chat and metered observation. Only the
 // metered caller requires a price; loading a turn must not migrate the file.
 export async function projectChatModel(dataRoot: string, projectId: string, preferred: ReturnType<typeof actorModelPreference>) {
-  const { projectConfigPath, projectConfigFromTable } = await import("@prismshadow/penguin-core");
+  const { projectConfigPath, parseProjectConfigToml, projectConfigFromTable, getModel } =
+    await import("@prismshadow/penguin-core");
   const file = projectConfigPath(dataRoot, assertSafeId(projectId, "project id"));
-  const config = projectConfigFromTable(file, parse(fs.readFileSync(file, "utf8")));
+  const config = projectConfigFromTable(file, parseProjectConfigToml(fs.readFileSync(file, "utf8")));
   const provider = preferred.provider || config.default_model?.provider;
   const modelId = preferred.modelId || config.default_model?.model_id;
-  const entry = config.models.find(m => m.provider === provider && m.model_id === modelId);
-  if (!provider || !modelId || !entry || !isChatCapableModelId(modelId)) throw Error("model_missing");
+  if (!provider || !modelId || !isChatCapableModelId(modelId)) throw Error("model_missing");
+  const entry = getModel(config, { provider, model_id: modelId });
+  if (!entry) throw Error("model_missing");
   return { config, entry };
 }
 
@@ -128,7 +130,7 @@ export function resolvePenguinServerConnection(dataRoot?: string): {
 
 export async function listAvailableChatModels(
   runtime?: UseEmaRuntimeOptions,
-  projectId = "default_project",
+  projectId = DEFAULT_PENGUIN_PROJECT_ID,
 ): Promise<{
   models: ChatModelOption[];
   recommended: ChatModelOption | null;

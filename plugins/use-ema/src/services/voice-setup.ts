@@ -16,30 +16,27 @@ function state(settings: Record<string, unknown>) {
   return { service: "external" };
 }
 
-export function voiceSetup(path: string, method: string, body: unknown): Response {
-  const reply = (status: number, info = {}) =>
-    Response.json(info, { status, headers: { "Cache-Control": "no-store" } });
+export function voiceStatus(path: string) {
+  const { senses } = parse(readFileSync(path, "utf8")) as { senses?: { tts?: Record<string, unknown> } };
+  return state(senses?.tts ?? {});
+}
+
+export function setVoiceService(path: string, action: "link" | "unlink", key: unknown, revision: unknown) {
+  const link = action === "link";
+  if (link && (typeof key !== "string" || !/^[A-Za-z0-9._~+/=-]{12,2048}$/.test(key)))
+    return { stage: "invalid" } as const;
   const conflict = Error("stale_settings");
+  const next = link ? { provider: "minimax", studio_setup: randomUUID(), api_key: key } : {};
   try {
-    if (method === "GET") {
-      const { senses } = parse(readFileSync(path, "utf8")) as { senses?: { tts?: Record<string, unknown> } };
-      return reply(200, state(senses?.tts ?? {}));
-    }
-    const { action, key, revision } = (body ?? {}) as Record<string, unknown>;
-    const link = action === "link";
-    if (method !== "POST" || (!link && action !== "unlink") ||
-        (link && (typeof key !== "string" || !/^[A-Za-z0-9._~+/=-]{12,2048}$/.test(key))))
-      return reply(400);
-    // A stale dialog may not replace or remove a different credential.
-    const next = link ? { provider: "minimax", studio_setup: randomUUID(), api_key: key } : {};
     updateEmaSensesSection(path, "tts", prev => {
       const current = state(prev);
       if (link ? current.service !== "missing" :
         current.service !== "linked" || current.revision !== revision) throw conflict;
       return next;
     }, { chmod0600: true });
-    return reply(200, state(next));
+    return { stage: "saved", state: state(next) } as const;
   } catch (e) {
-    return reply(e === conflict ? 409 : 503); // never include body, errors or paths
+    if (e === conflict) return { stage: "stale" } as const;
+    throw e;
   }
 }

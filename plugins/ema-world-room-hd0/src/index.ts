@@ -7,7 +7,10 @@ export const PACKAGE_NAME = "@penguinharness/ema-world-room-hd0";
 export const WORLD_ID = "hd0";
 
 // Only the host starts a resident. Binding this plugin does not open an archive.
-export const residence = Object.freeze({ ...resident, chat });
+export const residence = Object.freeze({
+  ...resident, chat,
+  viewer: Object.freeze({ id: "ema-world-room.host", from: "EmaRoomPlugin" }),
+});
 
 @Module({
   contributes: {

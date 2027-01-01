@@ -1,11 +1,12 @@
-import fs from "node:fs";
+import { readHistoryDb } from "./activity-archive.js";
 import { join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
+import type { DatabaseSync } from "node:sqlite";
 import { ActorReader } from "@prism-shadow/ema-transcript/reader.js";
 import { readingRoute, readPageReceipts } from "@prism-shadow/ema-world/reading/index.js";
 import type { RouteKey } from "@prism-shadow/ema-core/config.js";
 import {
   decodeAttempts,
+  turnKind,
   trailRoute,
   trailWake,
   type Attempt,
@@ -36,8 +37,6 @@ export type TrailEvent = {
 function numberOf(value: unknown) {
   return typeof value === "number" && Number.isSafeInteger(value) && value > 0 ? value : 0;
 }
-const kinds: TurnKind[] = ["chat", "idle", "defer", "commitment", "thought", "self_activity"];
-const kind = (v: unknown): EventKind => kinds.find((x) => x === v) ?? "other";
 const proactiveKind = (k: EventKind) => k !== "chat" && k !== "defer";
 function dateStart(at: number, offset = 0) {
   const d = new Date(at);
@@ -101,20 +100,20 @@ export function getTrajectory(
   const deliveries = new Map<string, TrailEvent>();
 
   function dbRead(name: string, f: (db: DatabaseSync) => void) {
-    const file = join(dir, name + ".sqlite");
-    if (!fs.existsSync(file)) return;
-    let db: DatabaseSync | undefined;
     try {
-      if (!fs.lstatSync(file).isFile()) throw new Error();
-      db = new DatabaseSync(file, { readOnly: true });
-      db.exec("BEGIN");
-      f(db);
-      db.exec("COMMIT");
+      readHistoryDb(join(dir, name + ".sqlite"), f);
     } catch {
       warnings.push(name);
-    } finally {
-      db?.close();
     }
+  }
+
+  function explore(w: (typeof weeks)[number], entry: TrailEvent, previous?: number) {
+    increment(w, "explore", entry.at);
+    if (previous && dateStart(previous) !== dateStart(entry.at)) {
+      w.returned++;
+      entry.previous = previous;
+    }
+    events.push(entry);
   }
   // A companion row can be silent. Only retain route, day and presence of speech,
   // never a sender, conversation, URL, title, free text, tool input or prompt.
@@ -188,7 +187,7 @@ export function getTrajectory(
     const posted = numberOf(r.posted),
       received = numberOf(r.received);
     const event: TrailEvent = existing ?? {
-      kind: kind(r.kind),
+      kind: turnKind(r.kind),
       at,
       result: r.failed ? "failed" : posted ? "posted" : "quiet",
     };
@@ -200,7 +199,7 @@ export function getTrajectory(
     event.actions = decodeAttempts(r.actions);
     if (existing) {
       // A legacy turn can describe its own delivery; a schedule is not a receipt.
-      existing.kind = kind(r.kind);
+      existing.kind = turnKind(r.kind);
     } else {
       events.push(event);
       if (posted) activity(routeDays[source], at, "companion");
@@ -281,7 +280,7 @@ export function getTrajectory(
         const w = week(at);
         if (!w) continue;
         w.page++;
-        increment(w, "explore", at);
+
         const entry: TrailEvent = { at, kind: "page", result: "recorded" };
         const prior = numberOf(row.prior);
         if (
@@ -295,11 +294,7 @@ export function getTrajectory(
           if (row.via === "revisit") before ??= prior;
           else w.related++; // Legacy link metadata, not a repeat visit.
         }
-        if (before && dateStart(before) !== dateStart(at)) {
-          w.returned++;
-          entry.previous = before;
-        }
-        events.push(entry);
+        explore(w, entry, before);
       }
     } catch {
       warnings.push("reading");
@@ -316,18 +311,18 @@ export function getTrajectory(
       ["world_listen_full", "listen"],
       ["world_listen_clip", "listen"],
     ]);
-    const where =
-      "track='leisure' AND trigger='idle_wakeup' AND category IN ('world_browse','world_inspect','world_watch_frames','world_listen_full','world_listen_clip')";
+    const categories = [...map.keys()];
+    const where = `track='leisure' AND trigger='idle_wakeup' AND category IN (${categories.map(() => "?").join(",")})`;
     bottom(
       "explore",
-      numberOf(sql(db, "SELECT min(created_at_ms) t FROM budget_ledger WHERE " + where)[0]?.t),
+      numberOf(sql(db, "SELECT min(created_at_ms) t FROM budget_ledger WHERE " + where, ...categories)[0]?.t),
     );
     const rows = sql(
       db,
       "SELECT created_at_ms,category,item_id FROM budget_ledger WHERE " +
         where +
         " AND created_at_ms BETWEEN ? AND ? ORDER BY created_at_ms",
-      dateStart(now, -83),
+      ...categories, dateStart(now, -83),
       now,
     );
     const last = new Map<string, number>();
@@ -342,13 +337,9 @@ export function getTrajectory(
       if (key) last.set(key, at);
       if (!w) continue;
       w[k]++;
-      increment(w, "explore", at);
+
       const entry: TrailEvent = { at, kind: k, result: "recorded" };
-      if (before && dateStart(before) !== dateStart(at)) {
-        w.returned++;
-        entry.previous = before;
-      }
-      events.push(entry);
+      explore(w, entry, before);
     }
   });
   // Count only archive creation timestamps, not text or internal annotations.

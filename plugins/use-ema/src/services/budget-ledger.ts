@@ -6,7 +6,7 @@ import { getLocalTimeParts } from "@prism-shadow/ema-budget/local-clock.js";
 import type { EmaGlobalConfig } from "@prism-shadow/ema-penguin/project.js";
 import type { PersistentSessionResponse } from "@prism-shadow/ema-penguin/sse-stream.js";
 import {
-  computeActualTokenCostUsd, type EmaBudgetCategory, type EmaBudgetTrack,
+  sessionCharge, sessionPricing, type EmaBudgetCategory, type EmaBudgetTrack,
 } from "@prism-shadow/ema-budget/pricing-policy.js";
 import { assertSafeId, warnNonFatal } from "../shared.js";
 
@@ -14,6 +14,16 @@ import { actorModelPreference, projectChatModel } from "./model-catalog.js";
 import { publishedInstance } from "./persona-store.js";
 
 const budgetLedgersByPath = new Map<string, EmaBudgetLedger>();
+let hosts = 0;
+
+// Penguin can reuse this module while the previous host is still draining.
+// Each host's disposable stack runs its release exactly once.
+export function retainBudgetLedgers() {
+  ++hosts;
+  return () => {
+    if (--hosts === 0) closeAllBudgetLedgers();
+  };
+}
 
 function ledgerFor(personaId: string, personasDir: string, instance?: string): EmaBudgetLedger | null {
   const safeId = assertSafeId(personaId, "persona id");
@@ -51,11 +61,7 @@ export function closeAllBudgetLedgers(): void {
   budgetLedgersByPath.clear();
 }
 
-function validCounts(input: number, cached: number, output: number): boolean {
-  return [input, cached, output, input + cached].every(n => Number.isSafeInteger(n) && n >= 0);
-}
-
-export function recordSessionBudgetSpend(input: {
+export function recordSessionBudgetSpend({ personaId, personasDir, instance, metrics, ...entry }: {
   personaId: string;
   personasDir: string;
   instance?: string;
@@ -64,37 +70,16 @@ export function recordSessionBudgetSpend(input: {
   world?: string;
   provider?: string;
   model?: string;
-  metrics?: {
-    promptTokens?: number;
-    cachedTokens?: number;
-    responseTokens?: number;
-    costUsd?: number;
-  };
+  metrics?: Parameters<typeof sessionCharge>[0];
   summary: string;
   trigger: "user_request" | "idle_wakeup" | "background_dream" | "manual_test";
 }): void {
   let ledger: EmaBudgetLedger | null = null;
   try {
-    if (!input.metrics) return;
-    const {promptTokens:uncached = 0, cachedTokens = 0, responseTokens = 0, costUsd} = input.metrics;
-    const promptTokens = uncached + cachedTokens;
-    if (!validCounts(uncached, cachedTokens, responseTokens) ||
-        (costUsd !== undefined && (!Number.isFinite(costUsd) || costUsd < 0)) ||
-        (!promptTokens && !responseTokens && !costUsd)) return;
-    ledger = ledgerFor(input.personaId, input.personasDir, input.instance);
-    if (!ledger) return;
-    ledger.recordSpend({
-      track: input.track,
-      category: input.category,
-      world: input.world ?? null,
-      provider: input.provider ?? null,
-      model: input.model ?? null,
-      promptTokens,
-      responseTokens,
-      costUsd: costUsd ?? computeActualTokenCostUsd({modelId:input.model, promptTokens, responseTokens}),
-      summary: input.summary,
-      trigger: input.trigger,
-    });
+    const charge = sessionCharge(metrics, entry.model);
+    if (!charge) return;
+    ledger = ledgerFor(personaId, personasDir, instance);
+    ledger?.recordSpend({ ...entry, ...charge });
   } catch (err) {
     warnNonFatal("budget-ledger:record-spend", err);
   } finally {
@@ -104,20 +89,13 @@ export function recordSessionBudgetSpend(input: {
 
 export async function pricedModel(dataRoot: string, cfg: EmaGlobalConfig, id: string) {
   const { config, entry } = await projectChatModel(dataRoot, DEFAULT_PENGUIN_PROJECT_ID, actorModelPreference(cfg, id));
-  const price = entry.pricing;
-  if (!price || price.unit !== "usd_per_mtok" ||
-      ![price.cache_read, price.cache_write, price.output].every(n => Number.isFinite(n) && n >= 0) ||
-      !price.cache_write || !price.output) throw Error("pricing_missing");
-  // Preserve the existing reservation floor, not a claim that a warm session
-  // has no history. Charge the actual uncached, cached and output counts.
-  const hold = (16384 * Math.max(price.cache_write, price.cache_read) + 1024 * price.output) / 1e6;
-  return { config, model: {provider:entry.provider,model_id:entry.model_id}, price, hold };
+  return { config, model: { provider: entry.provider, model_id: entry.model_id }, ...sessionPricing(entry.pricing) };
 }
 
 // Reserve before submission. Actual usage affects the next budget check,
 // not whether the completed turn can be saved.
 export async function leisureMeter(dataRoot:string,cfg:EmaGlobalConfig,id:string,world:string|null) {
-  const {model,price,hold}=await pricedModel(dataRoot,cfg,id);
+  const {model,costUsd,hold}=await pricedModel(dataRoot,cfg,id);
   const ledger=getOrCreateBudgetLedgerForPersona(id,cfg.personasDir);
   if (!ledger) throw Error("disconnected");
   let ticket:string|undefined;
@@ -132,11 +110,12 @@ export async function leisureMeter(dataRoot:string,cfg:EmaGlobalConfig,id:string
     settle(metrics?:PersistentSessionResponse["metrics"]) {
       // No confirmed usage: keep the original hold, not a failed task or a free turn.
       if (!ticket || !metrics) return;
-      const {promptTokens:input,cachedTokens:cached,responseTokens:output}=metrics;
-      if (!validCounts(input,cached,output) || !(input || cached || output)) return;
-      const cost=(input*price.cache_write+cached*price.cache_read+output*price.output)/1e6;
+      const { promptTokens, cachedTokens, responseTokens } = metrics;
+      const charge = sessionCharge({ promptTokens, cachedTokens, responseTokens,
+        costUsd: costUsd(promptTokens, cachedTokens, responseTokens) });
+      if (!charge) return;
       try {
-        ledger.settleLeisure(ticket,Math.max(0.000001,cost),input+cached,output,world);
+        ledger.settleLeisure(ticket, Math.max(0.000001, charge.costUsd), charge.promptTokens, charge.responseTokens, world);
       } catch (err) {
         warnNonFatal("budget-ledger:settle", err);
       }

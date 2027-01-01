@@ -1,5 +1,5 @@
 {
- "hash": "6fcd4ad925e0ec30c45a83ad12d81318ba0c039c252f7ded4b2d7fb7b09ebff4",
+ "hash": "535c094e8a9e0d9fdbe08099bc030f4a72a105060c1c0cae1dba6732d979fa7d",
  "ifaces": {
   "@penguinharness/use-ema#EmaPersonaRegistry": {
    "name": "EmaPersonaRegistry",
@@ -119,6 +119,9 @@
           "contact": {
            "opaque": "@penguinharness/use-ema#WorldContact"
           },
+          "media": {
+           "opaque": "@penguinharness/use-ema#WorldMedia"
+          },
           "residence": {
            "opaque": "@prism-shadow/ema-penguin#EmaResidence"
           },
@@ -134,6 +137,7 @@
          "optional": [
           "settings",
           "contact",
+          "media",
           "residence",
           "dispose"
          ]

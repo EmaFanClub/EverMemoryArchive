@@ -1,10 +1,8 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import type { ActorBinding } from "@prism-shadow/ema-penguin/observation.js";
-import { addressedElsewhere } from "@prism-shadow/ema-cognition/speaker.js";
 import { join, resolve as resolvePath } from "node:path";
 import type { EmaGlobalConfig } from "@prism-shadow/ema-penguin/project.js";
-import type { EmaInput } from "@prism-shadow/ema-world/interfaces.js";
 import type { Actors } from "./actor-host.js";
 import { boundActor } from "./actor-binding.js";
 import { contactFor, sharedAccess } from "./shared-turn.js";
@@ -32,18 +30,19 @@ export function inspectReply(world:string,channel:string,b:ActorBinding,cfg:EmaG
   const actor=b.persona;
   const {snap,now,port}=liveActor(world,b,actors);
   // The World owns ordinary delivery permission. Pin the live actor.
-  if(!snap)return {actor,port,scope:actor};
+  const ordinary={actor,port,scope:actor,route:undefined};
+  if(!snap)return ordinary;
   const {sleep,glance}=snap.current;
   const awake=sleep===undefined;
   if(!awake&&(!Array.isArray(sleep)||sleep.length!==2||!sleep.every(Number.isSafeInteger)||
       sleep[0]*1000>now||sleep[1]*1000<=now))throw Error("sleep transition");
   // An awake resident can use the ordinary transport. Sleep requires a live pairing.
   const route=contactFor(world,channel,actor,cfg,actors);
-  if(awake&&(!route||!existsSync(join(b.privateDir,"shared-access.json"))))return;
+  if(awake&&(!route||!existsSync(join(b.privateDir,"shared-access.json"))))return ordinary;
   if(!route)throw Error("unbound route");
   const g=sharedAccess(b,route,now);
   if(!g){
-    if(awake)return;
+    if(awake)return ordinary;
     throw Error("unbound person");
   }
   const scope=JSON.stringify([g.route,g.since,...(sleep??[])]);
@@ -171,7 +170,7 @@ function resolve(cfg:EmaGlobalConfig, id:string, via:string, begin:number, actor
   const d=snap.device;
   if(d?.world!=="qqbot"||d.via!==via||d.begin!==begin||!["active","posted"].includes(d.phase)||
     !Number.isSafeInteger(d.until)||d.until>begin+120000||now<begin||now>=d.until)return;
-  return {port,...g,channel,people:route.people,bot:"bot:"+route.device.account,pin:route.device.pin};
+  return {port,...g,channel,people:route.people,account:route.device.account,pin:route.device.pin};
 }
 
 export async function readQQScreen(config:()=>EmaGlobalConfig,input:unknown,
@@ -184,30 +183,19 @@ export async function readQQScreen(config:()=>EmaGlobalConfig,input:unknown,
     const current=()=>resolve(config(),id,via,begin,actors);
     const access=current();
     if(!access || pin!==undefined && pin!==access.pin)return denied;
+    const screen=actors?.local?.("qqbot")?.contact?.screen;
+    if(!screen)return denied;
     const valid=()=>{
       const next=current();
-      return next?.port===access.port && next.route===access.route && next.since===access.since;
+      return next?.port===access.port && next.route===access.route && next.since===access.since &&
+        actors?.local?.("qqbot")?.contact?.screen===screen;
     };
-    const live=await read("/world/qqbot/status") as {configured:boolean;gatewayState:string;defaultPersona:string;appId:string};
-    if(!live?.configured || live.gatewayState!=="ready" || live.defaultPersona!==id ||
-       "bot:"+live.appId!==access.bot || !valid())return denied;
-    const {channel,people,bot,since}=access;
-    const page=await read("/world/qqbot/channels/"+encodeURIComponent(channel)+"/items?limit=30") as
-      {world:string;channelId:string;items:EmaInput[]};
-    if(page?.world!=="qqbot"||page.channelId!==channel||!Array.isArray(page.items)||!valid())return denied;
-    const rows:Row[]=[], seen=new Set<string>();
-    for(const m of page.items.slice(0,30)){
-      if(m?.world!=="qqbot"||m.partId!==channel||typeof m.id!=="string"||!m.id||seen.has(m.id)||
-        !Number.isSafeInteger(m.timestamp)||m.timestamp<since||m.timestamp>Date.now()+1000||
-        m.metadata?.recalled||m.metadata?.draft||addressedElsewhere(m))continue;
-      const self=m.metadata?.direction==="outbound";
-      if(self?m.sender?.id!==bot:!people.includes(m.sender?.id)||m.sender?.id===bot)continue;
-      const raw=typeof m.content==="string"?m.content.trim():"";
-      const text=raw?raw.slice(0,1000):m.attachments?.length?"[附件]":"";
-      if(!text)continue;
-      seen.add(m.id);
-      rows.push({side:self?"self":"peer",at:m.timestamp,text});
-    }
-    return {ok:true,via,begin,rows:rows.sort((a,b)=>a.at-b.at).slice(-12)};
+    const {channel,people,account,since}=access;
+    const rows=await screen({actor:id,channel,account,people,since},async uri=>{
+      const result=await read(uri);
+      if(!valid())throw Error("Device turn expired");
+      return result;
+    });
+    return rows && valid()?{ok:true,via,begin,rows}:denied;
   } catch { return denied; }
 }

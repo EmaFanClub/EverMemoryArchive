@@ -2,26 +2,17 @@ import { mkdtempSync, readdirSync, readFileSync, writeFileSync, mkdirSync, rmSyn
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { Hono } from "hono";
+import { studioApp, studioPath as prefix } from "./studio.js";
 import { ActorStore } from "@prism-shadow/ema-transcript/store.js";
 import { ACTOR_STORE_FILE } from "@prism-shadow/ema-transcript/reader.js";
-import { createUseEmaRoutes } from "../src/routes.js";
 import { resolveEmaConfig } from "../src/shared.js";
 import { importPersonaCard } from "../src/services/persona-store.js";
 
 let dataRoot: string;
-const prefix = "/api/plugins/@penguinharness/use-ema";
 const input = { id: "first-demo", name: "Example", traits: ["reading"] };
 const registry = vi.fn<typeof fetch>();
-const restart = (sessionVia = "desktop", isAdmin = true) => {
-  const app = new Hono<{ Variables: { user: { userId: string; isAdmin: boolean }; sessionVia: string } }>();
-  app.use("*", async (c, next) => {
-    c.set("user", { userId: "alex", isAdmin });
-    c.set("sessionVia", sessionVia);
-    await next();
-  });
-  return app.route(prefix, createUseEmaRoutes({ dataRoot }));
-};
+const restart = (sessionVia = "desktop", isAdmin = true) =>
+  studioApp({ dataRoot }, { userId: "alex", isAdmin }, sessionVia);
 const create = (draft: Record<string, unknown> = input, app = restart()) =>
   app.request(prefix + "/persona/create", {
     method: "POST",

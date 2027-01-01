@@ -82,7 +82,7 @@ export function originRequest(dir: string, method: string, body: unknown) {
     } finally {
       if (fs.existsSync(tmp)) fs.unlinkSync(tmp);
     }
-    return { headers, status: 200, body: next };
+    return { headers, status: 200, body: next, changed: true };
   } catch {
     return error(409, "无法安全读写出场设定，原有内容未覆盖。");
   }

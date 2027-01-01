@@ -4,7 +4,6 @@ import * as path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { loadOrCreateCognitiveState, saveCognitiveState } from "@prism-shadow/ema-persona/state.js";
 import { SimpleEmaRouter } from "@prism-shadow/ema-world/router.js";
-import { publicSpeech } from "@prism-shadow/ema-action/public-speech.js";
 import { syncCompanionAgentState } from "@prism-shadow/ema-persona/sync.js";
 import { updateEmaWorldConfig } from "@prism-shadow/ema-penguin/project-write.js";
 import {
@@ -126,11 +125,6 @@ describe("Sol-Review Wave S2 Reliability Regressions (plugins/use-ema)", () => {
     expect((await router.app.request(`/world/memory/scene?persona=${id}&sceneId=s1`)).status).toBe(500);
     expect(update).toThrow("Cannot read the memory archive.");
     expect(contents()).toEqual(before);
-  });
-
-  it("allows silent companion replies when tool calls already posted outbound messages", () => {
-    expect(publicSpeech("")).toBe("");
-    expect(publicSpeech("<OS>只留给自己的话</OS>")).toBe("");
   });
 
   it("validates connector and defaultPersona on POST /world-config", async () => {

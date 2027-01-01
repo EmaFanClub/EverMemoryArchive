@@ -1,6 +1,6 @@
 import { contact } from "../../ema-world-qqbot/src/contact.js";
 const local=(world:string)=>world==="qqbot"?{contact}:undefined;
-const actors={local,status:()=>({state:"unmanaged" as const}),port:()=>undefined,space:()=>undefined};
+const actors={local,status:()=>({state:"unmanaged" as const}),port:()=>undefined,managed:()=>undefined};
 import {it,expect} from "vitest";
 import {mkdtempSync,writeFileSync,mkdirSync,rmSync} from "node:fs";
 import {join} from "node:path";

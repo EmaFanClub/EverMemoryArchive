@@ -13,7 +13,7 @@ import { loadEmaGlobalConfig, type EmaGlobalConfig } from "@prism-shadow/ema-pen
 import type { EmaInput } from "@prism-shadow/ema-world/interfaces.js";
 import type { EmaMicroDreamCoordinator } from "@prism-shadow/ema-persona/dreaming/micro-dream.js";
 import { activitySettings } from "./companion-lifecycle.js";
-import { archiveFor, unmountedMemory } from "./session-memory.js";
+import { unmountedMemory } from "./session-memory.js";
 import { listPersonaIds, personaExists } from "./persona-store.js";
 import { claimedWorld } from "./world-dispatch.js";
 import { enqueueCompanionTurn } from "./chat-session.js";
@@ -55,13 +55,14 @@ export function createCompanionRuntime(deps: CompanionRuntimeDeps) {
   const { signal } = lifetime;
   const perception=new ContextPerception();
   const responses=responseAccess(resolveTargetPersona,emaConfig.personasDir,actors);
+  const inbox = createInbox(emaConfig.personasDir, actors);
   const batcherDbPath = path.join(emaConfig.world.dataDir, "input-batcher.sqlite");
   const inputBatcher = new SimpleEmaInputBatcher({
     dbPath: batcherDbPath,
     debounceMs: 1200,
     maxWaitMs: 3000,
     deferredAck: true,
-    attention: createInbox(resolveTargetPersona,emaConfig.personasDir,actors),
+    attention: inbox,
   });
 
   const microDreamCoordinators = new Map<string, EmaMicroDreamCoordinator>();
@@ -99,7 +100,7 @@ export function createCompanionRuntime(deps: CompanionRuntimeDeps) {
   ): EmaMicroDreamCoordinator | null => {
     if (signal.aborted) return null;
     try {
-      const createCoordinator = archiveFor(actors?.memory?.(personaId) ?? unmountedMemory)?.createCoordinator;
+      const createCoordinator = (actors?.memory?.(personaId) ?? unmountedMemory).archive?.createCoordinator;
       if (!createCoordinator) return null;
       const existing = microDreamCoordinators.get(personaId);
       if (existing?.isCurrent()) return existing;
@@ -279,7 +280,8 @@ export function createCompanionRuntime(deps: CompanionRuntimeDeps) {
       },
     };
     // A replay or duplicate is not a new interruption.
-    if (inputBatcher.push(worldInput)) deferManager.cancel(req.channelId, req.worldId);
+    if (inputBatcher.push(worldInput, inbox.classify(worldInput, resolved)))
+      deferManager.cancel(req.channelId, req.worldId);
     return { personaId: resolved.personaId, replyText: "", handledByAgent: true };
   }
 
@@ -372,8 +374,8 @@ export function createCompanionRuntime(deps: CompanionRuntimeDeps) {
     },
     inputBatcher,
     deferManager,
-    microDreamCoordinators,
-    deliveryStores,
+    dreamStatus: (id: string) => microDreamCoordinators.get(id)?.getStatus(),
+    dreamStatuses: () => Object.fromEntries(Array.from(microDreamCoordinators, ([id, worker]) => [id, worker.getStatus()])),
     loadLatestConfig,
     getDeliveryStore,
     getOrCreateMicroDreamCoordinator,

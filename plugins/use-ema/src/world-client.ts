@@ -19,13 +19,14 @@ export type OpenScene = (
   close(): Promise<void>;
 }>;
 
-export type WorldClient = Pick<WorldProcess, "router" | "mounted" | "inspect" | "bind" | "enrich" | "access" | "local" | "action">;
+export type WorldClient = Pick<WorldProcess, "router" | "mounted" | "inspect" | "bind" | "enrich" | "access" | "local" | "action" | "checkProactiveOutboundBrake">;
 
 /** UseEma owns the child and the live Actor callbacks, never a second Hub or adapter. */
 export class WorldProcess {
   readonly router = new SimpleEmaRouter();
   /** Parent-only bindings stay available for configuration even when the child is offline. */
   local?: (id: string) => LocalWorld | undefined;
+  checkProactiveOutboundBrake?: CompanionRuntime["checkProactiveOutboundBrake"];
   private worlds = new Map<string, InstalledWorld>();
   get mounted(): ReadonlyMap<string, InstalledWorld> { return this.worlds; }
   private residenceId?: string;
@@ -43,6 +44,7 @@ export class WorldProcess {
 
   async start(options: Omit<WorldBoot, "hostRoutes">, companion: CompanionRuntime) {
     if (this.process) throw Error("World already started");
+    this.checkProactiveOutboundBrake = companion.checkProactiveOutboundBrake;
     const lease = this.process = ownChild(new URL("../dist/world-main.js", import.meta.url));
     const { child } = lease;
     const { receipts } = this;

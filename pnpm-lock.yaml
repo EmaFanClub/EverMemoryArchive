@@ -298,6 +298,9 @@ importers:
       '@prism-shadow/ema-cognition':
         specifier: workspace:*
         version: link:../ema-cognition
+      '@prism-shadow/ema-memory':
+        specifier: workspace:*
+        version: link:../ema-memory
       '@prism-shadow/ema-transcript':
         specifier: workspace:*
         version: link:../ema-transcript
@@ -477,6 +480,9 @@ importers:
 
   plugins/ema-world-bilibili:
     devDependencies:
+      '@prism-shadow/ema-action':
+        specifier: workspace:*
+        version: link:../../packages/ema-action
       '@prism-shadow/ema-budget':
         specifier: workspace:*
         version: link:../../packages/ema-budget

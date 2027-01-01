@@ -1,5 +1,5 @@
 import { hash, randomBytes } from "node:crypto";
-import { TurnActions, type PostTarget, type TurnOptions, type World, type WorldPost } from "@prism-shadow/ema-action";
+import { TurnActions, type PostTarget, type TurnOptions, type World, type WorldPost, type Worlds } from "@prism-shadow/ema-action";
 import { priorWords } from "@prism-shadow/ema-cognition/evidence.js";
 import type { ActorSession, ActorStoreChat, ActorStoreMessage, ActorStoreMeta } from "@prism-shadow/ema-transcript/reader.js";
 import type { ActorStore } from "@prism-shadow/ema-transcript/store.js";
@@ -8,6 +8,7 @@ import type { ActorMcp } from "./mcp.js";
 import type { SessionInput } from "./session.js";
 
 export type ActionAccess = Pick<TurnOptions, "worlds" | "recall"> & {
+  media?: Worlds;
   mcp: Pick<ActorMcp, "open">;
   now: number;
   validate(): void;
@@ -15,10 +16,11 @@ export type ActionAccess = Pick<TurnOptions, "worlds" | "recall"> & {
 
 /** These are live operations, not instructions to interpret a model's last message. */
 export function actionsFor(access: ActionAccess, start: ActorStoreChat, store: Pick<ActorStore, "head">,
-  { privateTurn, targets, room }: SessionInput) {
+  { privateTurn, targets, route, scene }: SessionInput) {
   const { worlds, recall, mcp, now, validate } = access;
   const actions = new TurnActions({
-    worlds: room ? { ...worlds, room } : worlds,
+    // A route cannot override installed contact or media grants. A live scene owns its own controls.
+    worlds: { ...route, ...worlds, ...access.media, ...scene },
     targets,
     recall: recall && (query => store.head()?.resetId === start.resetId ? recall(query) : "没有找到相关经历。"),
   }, () => randomBytes(12).toString("base64url"));

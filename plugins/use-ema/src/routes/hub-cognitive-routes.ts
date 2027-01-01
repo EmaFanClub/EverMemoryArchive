@@ -7,22 +7,13 @@ import { loadEmaGlobalConfig, type EmaGlobalConfig } from "@prism-shadow/ema-pen
 import { validateBudgetPolicyConfig } from "@prism-shadow/ema-budget/pricing-policy.js";
 import type { EmaRouteContext } from "@prism-shadow/ema-world/interfaces.js";
 import type { SimpleEmaRouter } from "@prism-shadow/ema-world/router.js";
-import { assertSafeId } from "../shared.js";
+import { assertSafeId, jsonRes } from "../shared.js";
 import { getOrCreateBudgetLedgerForPersona } from "../services/budget-ledger.js";
 import { readCompanionDreamStatusSnapshot } from "../services/companion-lifecycle.js";
 import { ActorReader } from "@prism-shadow/ema-transcript/reader.js";
 import { listPersonaIds, personaExists, resolveTargetPersonaId } from "../services/persona-store.js";
 import type { CompanionRuntime } from "../services/companion-runtime.js";
 import type { SenseRuntime } from "../services/sense-runtime.js";
-
-function jsonRes(body: unknown, status: number, noStore = false): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: noStore
-      ? { "content-type": "application/json", "cache-control": "no-store" }
-      : { "content-type": "application/json" },
-  });
-}
 
 function commandBody(ctx: EmaRouteContext) {
   if (ctx.method !== "POST") return jsonRes({ error: "POST required." }, 405);
@@ -50,29 +41,13 @@ function commandPersona(raw: unknown, cfg: EmaGlobalConfig, archive = false) {
     ? personaId : jsonRes({ error: `Persona "${personaId}" not found.` }, 404);
 }
 
-export interface HubCognitiveRoutesDeps {
-  companion: CompanionRuntime;
-  actors: import("../services/actor-host.js").Actors;
-  senses: SenseRuntime;
-}
-
-/**
- * Registers runtime control & introspection routes in UseEma:
- *   - `/world/defer`, `/world/pending`
- *   - `/world/dream/status`, `/world/dream/trigger`
- *   - `/world/activity/status`, `/world/schedule` (archive only)
- *   - `/world/senses/status`
- *   - `/world/budget/status`
- */
 export function registerHubCognitiveRoutes(
   host: { router: SimpleEmaRouter },
-  deps: HubCognitiveRoutesDeps,
+  { companion, senses, actors }: { companion: CompanionRuntime; senses: SenseRuntime; actors: import("../services/actor-host.js").Actors },
 ): void {
-  const { companion, senses } = deps;
   const {
     inputBatcher,
     deferManager,
-    microDreamCoordinators,
     loadLatestConfig,
     getDeliveryStore,
     getOrCreateMicroDreamCoordinator,
@@ -143,13 +118,13 @@ export function registerHubCognitiveRoutes(
       if (personaId instanceof Response) return personaId;
       const pair = ctx.headers?.get("x-ema-pair");
       if (pair !== null && pair !== undefined) {
-        const passive = await replyWindow(personaId, pair, () => loadEmaGlobalConfig(cfg.configPath), deps.actors, host.router);
+        const passive = await replyWindow(personaId, pair, () => loadEmaGlobalConfig(cfg.configPath), actors, host.router);
         return jsonRes({passive}, 200, true);
       }
-      return jsonRes({ ok: true, personaId, status: deps.actors.status(personaId) }, 200, true);
+      return jsonRes({ ok: true, personaId, status: actors.status(personaId) }, 200, true);
     }
     const ids = listPersonaIds(cfg.personasDir).filter(id => personaExists(id, cfg.personasDir));
-    const personas = Object.fromEntries(ids.map(id => [id, deps.actors.status(id)]));
+    const personas = Object.fromEntries(ids.map(id => [id, actors.status(id)]));
     return jsonRes({ ok: true, personas }, 200, true);
   }, "Inspect the managed actor's current activity");
 
@@ -157,13 +132,12 @@ export function registerHubCognitiveRoutes(
     if (ctx.method !== "GET") return jsonRes({ error: "GET required." }, 405);
     const filter = ctx.query.get("persona")?.trim();
     if (!filter) {
-      const personas = Object.fromEntries(Array.from(microDreamCoordinators, ([id, worker]) => [id, worker.getStatus()]));
-      return { ok: true, personas };
+      return { ok: true, personas: companion.dreamStatuses() };
     }
     const globalCfg = loadLatestConfig();
     const personaId = commandPersona(filter, globalCfg);
     if (personaId instanceof Response) return personaId;
-    const status = microDreamCoordinators.get(personaId)?.getStatus() ??
+    const status = companion.dreamStatus(personaId) ??
       readCompanionDreamStatusSnapshot({ personaId, globalCfg, personasDir: globalCfg.personasDir });
     return { ok: true, personaId, status };
   }, "Inspect background indexing, compression and the memory index byte budget");
@@ -263,8 +237,7 @@ export function registerHubCognitiveRoutes(
       if (ctx.method !== "GET") {
         return jsonRes({ error: "GET required." }, 405, true);
       }
-      senses.refreshSensesFromConfig();
-      return jsonRes({ ok: true, senses: senses.senseRegistry.getPublicStatus() }, 200, true);
+      return jsonRes({ ok: true, senses: senses.status() }, 200, true);
     },
     "Read-only secret-free status of configured Senses (TTS & STT / SILK voice codecs)",
   );

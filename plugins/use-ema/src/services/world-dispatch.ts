@@ -2,7 +2,6 @@ import { receiveWorld, type WorldIncoming } from "@prism-shadow/ema-actor";
 import { sanitizeSingleLineText } from "./persona-store.js";
 import { contactTurn, type encounter } from "./shared-turn.js";
 import { actorConnection, resolveActorContext, type ActorContext, type ActorOptions } from "./actor-context.js";
-export { computeAgentsStylePrefixHash } from "./actor-context.js";
 import * as path from "node:path";
 import type { World } from "@prism-shadow/ema-action";
 import { receivePlaceGuidance } from "@prism-shadow/ema-world/reading/index.js";
@@ -18,7 +17,7 @@ export { buildWorldAgentTurnPrompt, buildWorldDeferElapsedPrompt } from "@prism-
 
 /** Supply the installed tools, original input for memory and accounting.
  * The actor owns speech, including ACKs received before a broken stream. */
-async function dispatch(ctx: ActorContext, event: Omit<WorldIncoming, "confirmed">,
+async function dispatch(ctx: ActorContext, nowMs: number, event: Omit<WorldIncoming, "confirmed">,
   shared: ReturnType<typeof encounter.remote> | undefined,
   source?: { original: readonly EmaInput[]; images: string[]; discover?: boolean },
 ) {
@@ -28,7 +27,7 @@ async function dispatch(ctx: ActorContext, event: Omit<WorldIncoming, "confirmed
   let calls: Parameters<typeof noteTurn>[2];
   try {
     const connection = actorConnection(ctx, {
-      audience:{world,channel}, batch:source?.original, images:source?.images,
+      nowMs, audience:{world,channel}, batch:source?.original, images:source?.images,
       worlds: shared?.worlds,
       discover: source?.discover,
       transient: batch?.some(item => item.attachments?.some(a => a.localPath || a.fileDataBase64 || a.transcript)),
@@ -77,8 +76,8 @@ async function defer(
   const nowMs = Date.now();
   const shared = ctx.encounter?.remote(contactTurn(ctx.directory,ctx.projectId,ctx.safeId,options?.globalCfg,
     event.world,event.channelId,nowMs,[],false,options?.runtime?.actors));
-  return dispatch(ctx, {
-    world: event.world, channel: event.channelId, nowMs,
+  return dispatch(ctx, nowMs, {
+    world: event.world, channel: event.channelId,
     defer: { waitedSeconds: event.waitedSeconds, reason: event.reason },
     options: dialogueForRoute(options?.globalCfg, ctx.safeId, event.world, event.channelId),
     hint: shared?.hint, request: ctx.actors?.requestWorld,
@@ -118,7 +117,6 @@ async function inbound(
   }
 
   const ctx = await resolveActorContext(safeId, personasDir, options);
-  const nowMs = Date.now();
 
   let effectiveBatch: ReadonlyArray<EmaInput> = batch;
   let inlineImageUrls: string[] = [];
@@ -154,13 +152,14 @@ async function inbound(
       placeReceipts = ["去处设置暂不可用，本轮不能确认变更。"];
     }
   }
+  const nowMs = Date.now();
   const current = contactTurn(ctx.directory,ctx.projectId,ctx.safeId,options?.globalCfg,
     primaryWorld,primaryChannel,nowMs,batch,false,options?.runtime?.actors);
   const shared = ctx.encounter?.remote(current);
   const contact = options?.responses?.begin(ctx.safeId, batch, () => options?.inboundStage?.("phone"));
   const actions = options?.actions;
-  return dispatch(ctx, {
-    world: primaryWorld, channel: primaryChannel, nowMs, batch: effectiveBatch,
+  return dispatch(ctx, nowMs, {
+    world: primaryWorld, channel: primaryChannel, batch: effectiveBatch,
     options: { ...route, protagonistName: sanitizeSingleLineText(ctx.protagonistName ?? ""),
       placeReceipts, inlineImagesCount: inlineImageUrls.length },
     peer: !!current.peer, perception: options?.perception, inboundStage: options?.inboundStage,

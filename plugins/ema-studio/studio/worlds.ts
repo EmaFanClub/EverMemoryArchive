@@ -875,11 +875,9 @@ async function postWorldConfig(body: Record<string, unknown>) {
     body: JSON.stringify(body),
   }, standalone ? "manual" : undefined);
   const data = await res.json();
-  // QQ can persist settings even if its connection probe failed.
-  const saved = res.headers.has("X-Ema-Edit") &&
-    (body.action !== "configure" || (body.connector === "qqbot" && data.saved === true));
-  if (!res.ok || (data.success !== true && !saved))
-    throw new Error(data.error || data.message || "世界配置未确认");
+  // A saved edit and a live connection are separate outcomes.
+  if (!res.ok || (data.success !== true && !res.headers.has("X-Ema-Edit")))
+    throw new Error(data.saved === true ? "设置已保存，请刷新核对，不要重复提交。" : data.error || data.message || "世界配置未确认");
   if (!standalone) finishEdit(scope?.signal, true);
   return data;
 }
@@ -954,7 +952,7 @@ export async function saveWorldConnector(connector: string, testConnection: bool
     delete worldState.draftByKey[connector];
     worldState.savingKey = null;
     worldState.expandedKey = null;
-    if (data.success === false) showError("QQ 配置已保存，网关未连接：" + (data.error || data.message || "请检查网关状态"));
+    if (data.success === false) showError("配置已保存，但未生效：" + (data.error || data.message || "请检查连接状态"));
     else showToast(data.message || "配置已保存");
     await loadWorldConfig();
   } catch (err) {

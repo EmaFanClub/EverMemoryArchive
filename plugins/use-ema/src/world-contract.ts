@@ -7,6 +7,7 @@
  */
 
 import { Interface, type Opaque, type Slot } from "@prismshadow/penguin-core/plugin";
+import type { World } from "@prism-shadow/ema-action";
 import type { ActorChannel, ContactTarget } from "@prism-shadow/ema-actor/observation.js";
 import type { ActorBinding, Residence as ActorResidence } from "@prism-shadow/ema-penguin/observation.js";
 import type { ActorFrame } from "@prism-shadow/ema-memory";
@@ -17,6 +18,8 @@ import type { EmaTtsSynthesizer } from "@prism-shadow/ema-cognition/senses/index
 import type { SqliteWorldStore } from "@prism-shadow/ema-world/worlds/sqlite-store.js";
 
 export type Residence = ActorResidence & {
+  /** Only this installed Room contribution speaks this home's local protocol. */
+  viewer?: { id: string; from: string };
   readEpisodes?(home: string, binding: ActorBinding, nowMs: number): ActorFrame["recorded"];
 };
 
@@ -134,12 +137,15 @@ export type WorldSource = (owner: Opaque<"WorldOwnerFetch", (req: Request) => Pr
   moduleUrl: string;
   settings?: Opaque<"WorldSettings", WorldSettings>;
   contact?: Opaque<"WorldContact", WorldContact>;
-  /** The installed module's residence export. Never part of World metadata or IPC. */
+  /** Only links approved for this mounted source, never the surrounding conversation. */
+  media?: Opaque<"WorldMedia", (urls: readonly string[],
+    run: (action: string, url: string) => Promise<unknown>) => World | undefined>;
+  /** Reference to the module export. The host loads code only from the verified entry. */
   residence?: Opaque<"EmaResidence", Residence>;
   dispose?: () => void;
 } | undefined;
 
-export type LocalWorld = Readonly<Pick<NonNullable<ReturnType<WorldSource>>, "settings" | "contact">>;
+export type LocalWorld = Readonly<Pick<NonNullable<ReturnType<WorldSource>>, "settings" | "contact" | "media">>;
 
 /** Resolved external world plugin entry collected by `UseEmaPlugin`. */
 export interface RegisteredWorldPluginEntry extends EmaWorldContribution {
@@ -171,6 +177,8 @@ export abstract class EmaWorldPluginRegistry {
 
 /** Optional live correspondence. Only installed code resolves a paired peer or its reply window. */
 export type WorldContact = {
+  screen?(target: { actor: string; channel: string; account: string; people: readonly string[]; since: number },
+    read: (uri: string) => Promise<unknown>): Promise<{ side: "self" | "peer"; at: number; text: string }[] | undefined>;
   delivery?(actor: string, readGrant: () => unknown, config: () => unknown,
     request: (path: string, init: RequestInit) => Promise<unknown>,
     prepare: (target: Pick<ContactTarget, "world" | "channel">) =>

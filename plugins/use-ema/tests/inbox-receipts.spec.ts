@@ -2,10 +2,11 @@ import { hash } from "node:crypto";
 import { contact } from "../../ema-world-qqbot/src/contact.js";
 import { sharedRoute } from "@prism-shadow/ema-world/contact.js";
 const local=(world:string)=>world==="qqbot"?{contact}:undefined;
-const actors={local,status:()=>({state:"unmanaged" as const}),port:()=>undefined,space:()=>undefined};
+const actors={local,status:()=>({state:"unmanaged" as const}),port:()=>undefined,managed:()=>undefined};
 import {it,expect,vi} from "vitest";
 import {existsSync,mkdirSync,mkdtempSync,writeFileSync,rmSync} from "node:fs";
 import {join} from "node:path";
+import { managedAt } from "./actor-tools.js";
 import {tmpdir} from "node:os";
 import {DatabaseSync} from "node:sqlite";
 import {inboxReport, inboxModeFor as modeFor, recordInboxReceipt as recordReceipt} from "@prism-shadow/ema-cognition/inbox-store.js";
@@ -29,8 +30,8 @@ function msg(id:string,sender="official",partId=route,metadata:any={}):any{
 it("one pinned conversation, two source identities; natural speech needs no @",()=>{
   const cfg=structuredClone(target);
   cfg.latestCfg.personasDir="fixture";
-  const inbox=createInbox(()=>cfg,cfg.latestCfg.personasDir,{...actors,status:()=>({state:"offline"})});
-  const basis=(input:ReturnType<typeof msg>)=>inbox.classify(input)?.basis;
+  const inbox=createInbox(cfg.latestCfg.personasDir,{...actors,status:()=>({state:"offline"}),managed:()=>({offline:true})});
+  const basis=(input:ReturnType<typeof msg>)=>inbox.classify(input,cfg)?.basis;
   for(const sender of ["official","obs:101"]){
     expect(basis(msg("a",sender))).toBe("contact");
     expect(basis(msg("a",sender,"elsewhere"))).toBe("ordinary");
@@ -174,14 +175,14 @@ it("a scoped contact may supply context, never an ACK; no route, text or sender 
 it("no starvation, conversation order, deduplication, user-selectable scheduling",async()=>{
   for (const mode of ["prompt","balanced","arrival"] as const){
     const seen:string[]=[],log:any[]=[];
-    const q=new SimpleEmaInputBatcher({dbPath:":memory:",deferredAck:true,attention:{
-      classify:m=>({mode,actor:"fixture",basis:m.sender.id==="guest"?"ordinary":"direct"}),record:x=>{log.push(x);}
-    }});
+    const q=new SimpleEmaInputBatcher({dbPath:":memory:",deferredAck:true,attention:{record:x=>{log.push(x);}}});
+    const ordinary={mode,actor:"fixture",basis:"ordinary"} as const;
+    const direct={...ordinary,basis:"direct"} as const;
     try{
       q.onBatch(batch=>{seen.push(batch.map(m=>m.id).join("+"));});
-      q.push(msg("zero","guest","other"));
-      q.push(msg("one","guest"));q.push(msg("two"));q.push(msg("two"));
-      for(const n of ["a","b","c","d"])q.push(msg(n,"official",n));
+      q.push(msg("zero","guest","other"),ordinary);
+      q.push(msg("one","guest"),ordinary);q.push(msg("two"),direct);q.push(msg("two"),direct);
+      for(const n of ["a","b","c","d"])q.push(msg(n,"official",n),direct);
       await q.flush();
       expect(seen).toEqual(mode==="arrival"?["zero","one+two","a","b","c","d"]:["one+two","a","b","zero","c","d"]);
       expect(log.filter(x=>x.stage==="done")).toHaveLength(7);
@@ -270,9 +271,10 @@ it("only a new arrival changes the last recipient and interrupts a channel defer
     await send("two","new");
     expect(runtime.checkProactiveOutboundBrake({world,channelId}))
       .toEqual({allow:false,reason:"pending_inbound_on_channel"});
-    expect(runtime.deliveryStores.size).toBe(0);
+    const archives=()=>["old","new"].filter(id=>existsSync(join(emaConfig.personasDir,id,"activities.sqlite")));
+    expect(archives()).toEqual([]);
     await runtime.inputBatcher.flush();
-    expect(runtime.deliveryStores.size).toBe(2);
+    expect(archives()).toEqual(["old","new"]);
     const afterDrain=last();
     runtime.deferManager.schedule({world,channelId,seconds:60});
     await send("one","old");
@@ -307,7 +309,7 @@ it("passive status: only a pinned one-peer route may distinguish open from close
   const save=(name:string,data:object)=>writeFileSync(join(folder,name+".json"),JSON.stringify(data),{mode:0o600});
   save("grant",binding);
   const port={...binding,directory};
-  const owner={local,status:()=>({state:"online"}),space:()=>home.path,port:()=>port} as any;
+  const owner={local,status:()=>({state:"online"}),managed:managedAt(home.path),port:()=>port} as any;
   const router=new SimpleEmaRouter();
   let active=true,online=true,changed=()=>{};
   router.serve("/world/qqbot/status",()=>({configured:online,gatewayState:"ready",defaultPersona:actor,appId:"app"}));

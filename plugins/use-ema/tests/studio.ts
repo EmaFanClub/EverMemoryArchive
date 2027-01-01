@@ -1,0 +1,16 @@
+import { Hono } from "hono";
+import { createUseEmaRoutes, type UseEmaRoutesDeps } from "../src/routes.js";
+
+export const studioPath = "/api/plugins/@penguinharness/use-ema";
+type User = { userId: string; isAdmin: boolean };
+
+// Supply only the identity that Penguin normally adds. The real routes decide access.
+export function studioApp(deps: UseEmaRoutesDeps, user: User, sessionVia = "desktop", path = studioPath) {
+  const app = new Hono<{ Variables: { user: User; sessionVia: string } }>();
+  app.use("*", async (c, next) => {
+    c.set("user", user);
+    c.set("sessionVia", sessionVia);
+    await next();
+  });
+  return app.route(path, createUseEmaRoutes(deps));
+}

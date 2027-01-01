@@ -4,7 +4,7 @@ import { createServer } from "node:net";
 import type { RoomPort } from "@prism-shadow/ema-world/scene";
 import type { WorldProcess } from "./world-client.js";
 import type { RoomLaunch } from "./world-contract.js";
-import type { Hono } from "hono";
+import { DEFAULT_PENGUIN_PROJECT_ID } from "@prism-shadow/ema-penguin/paths.js";
 
 /** One owner per child. The IPC connection is also the child's parent-liveness signal. */
 export function ownChild(entry: string | URL, args: string[] = [], env?: NodeJS.ProcessEnv, cwd?: string) {
@@ -49,7 +49,7 @@ export function canVisit(port: Partial<RoomPort> | undefined): port is RoomPort 
 }
 
 export function pairedRoom(id: string, actors: {port(id:string): Partial<RoomPort> | undefined},
-  routes?: Pick<Hono,"request">): BoundRoom | undefined {
+  receipt?: (body:unknown, onMotion?:(m:object)=>void)=>Promise<{version:number; turnId:string}>): BoundRoom | undefined {
   const actor=actors.port(id);
   if (!canVisit(actor)) return;
   const current = () => {
@@ -59,18 +59,15 @@ export function pairedRoom(id: string, actors: {port(id:string): Partial<RoomPor
   return {
     open:peer=>current().open(peer),
     watch:deliver=>current().watch(deliver),
-    chat:routes ? async (words, scene, turnId, lookup, onMotion) => {
+    chat:receipt ? async (words, scene, turnId, lookup, onMotion) => {
       current();
-      const body={id, projectId:"default_project", turnId, op:lookup?"status":"send",
+      const body={id, projectId:DEFAULT_PENGUIN_PROJECT_ID, turnId, op:lookup?"status":"send",
         ...(!lookup && {message:words, room:scene})};
-      const res=await routes.request("/persona/chat/receipt", {
-        method:"POST", headers:{"content-type":"application/json"}, body:JSON.stringify(body),
-      }, onMotion && {onMotion:(m:object)=>{
+      const result=await receipt(body, onMotion && (m=>{
         if (actors.port(id)===actor) onMotion(m);
-      }});
-      const result = await res.json() as {version?:number; turnId?:string};
+      }));
       current();
-      if (!res.ok || result.version!==1 || result.turnId!==turnId) throw Error("Room chat receipt");
+      if (result?.version!==1 || result.turnId!==turnId) throw Error("Room chat receipt");
       return result;
     } : undefined,
   };
@@ -85,26 +82,30 @@ export class RoomProcess {
   constructor(private readonly world: Pick<WorldProcess, "bindRoom" | "residence">,
               private readonly resident?:(id:string)=>BoundRoom | undefined) {}
 
-  readonly start: RoomLaunch = async (plan, port) => {
+  readonly matches = (id: string) => !this.closed && !!id && id === this.world.residence;
+  readonly start: RoomLaunch = (plan, port) => this.open(plan, port, this.matches(plan.residence));
+  // Other viewers may still visit a remote home, but never select a local actor or weather grant.
+  readonly remote: RoomLaunch = (plan, port) => this.open(plan, port, false);
+
+  private async open(plan: Parameters<RoomLaunch>[0], port: number, matches: boolean) {
     if (this.closed) throw Error("room start");
     // A second ticket may share readiness, never change the fork's actor or grants.
     const { EMA_ROOM_ACTOR, EMA_ROOM_LOCAL, EMA_ROOM_VISIT_FILE } = plan.env;
-    const binding = JSON.stringify([plan.args, EMA_ROOM_ACTOR, EMA_ROOM_LOCAL, EMA_ROOM_VISIT_FILE, plan.residence, plan.reality]);
+    const binding = JSON.stringify([plan.args, EMA_ROOM_ACTOR, EMA_ROOM_LOCAL, EMA_ROOM_VISIT_FILE, plan.residence, plan.reality, matches]);
     if (!this.active) {
-      const ready = this.launch(plan, port);
+      const ready = this.launch(plan, port, matches);
       this.active = { port, binding, ready };
       const clear = () => { this.active = this.lease = undefined; };
       void ready.then(lease => lease.closed.then(clear), clear);
     }
     if (this.active.port !== port || this.active.binding !== binding) throw Error("room start");
     await this.active.ready;
-  };
+  }
 
-  private async launch({ args: [entry, ...args], cwd, env, residence, reality }: Parameters<RoomLaunch>[0], port: number) {
+  private async launch({ args: [entry, ...args], cwd, env, reality }: Parameters<RoomLaunch>[0], port: number, matches: boolean) {
     // A remote pair stays remote. Only an owner-provisioned @actor selects
     // this plugin's archive; neither the web viewer nor a reply supplies an id.
     const local=args[0]==="--host" && args[1]==="@actor";
-    const matches = !!residence && residence === this.world.residence;
     const actor=local && matches && env.EMA_ROOM_LOCAL==="1" && env.EMA_ROOM_ACTOR ? this.resident?.(env.EMA_ROOM_ACTOR) : undefined;
     if (local && !actor) throw Error("Room actor offline");
     // Don't launch against or send a pairing challenge to an externally held port.

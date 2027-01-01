@@ -9,6 +9,7 @@
   "exports": {
     ".": { "types": "./dist/world.d.ts", "default": "./dist/world.js" },
     "./actions.js": "./dist/actions.js",
+    "./context.js": "./dist/context.js",
     "./mcp.js": "./dist/mcp.js",
     "./observation.js": "./dist/observation.js"
   },
@@ -25,6 +26,7 @@
   "devDependencies": {
     "@prism-shadow/ema-action": "workspace:*",
     "@prism-shadow/ema-cognition": "workspace:*",
+    "@prism-shadow/ema-memory": "workspace:*",
     "@prism-shadow/ema-transcript": "workspace:*",
     "@prism-shadow/ema-world": "workspace:*"
   }

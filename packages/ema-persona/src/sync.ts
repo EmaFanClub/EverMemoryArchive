@@ -6,9 +6,34 @@ import type { DialogueMode } from "@prism-shadow/ema-cognition/world-turn.js";
 import { isPrivateMemoryScope, prefixMemory } from "@prism-shadow/ema-memory/memory-index.js";
 import type { EpochMemoryIndexItem, SceneMemoryIndexItem } from "@prism-shadow/ema-memory/records.js";
 import type { CompanionPersonality } from "./personality.js";
+import { ownerLabel, type CardDocument, type PersonaSource } from "./card.js";
 
 export const ACTOR_MEMORY_MARKER = "<!-- EMA_SCOPED_MEMORY_V1 -->";
 export const NATIVE_DIALOGUE_MARKER = "<!-- EMA_DIALOGUE_NATIVE_V1 -->";
+const memoryTitle = "## 7. 情景记忆索引";
+
+// Only the historical exporter used this exact signature. It is evidence
+// of an old installation, not a rule for where an author's identity ends.
+export function hasLegacyMemoryIndex(text: string) {
+  return text.includes(memoryTitle + " (In-Context MemoryIndex");
+}
+
+const memoryMarker = new RegExp("^" + ACTOR_MEMORY_MARKER + "\\r?$", "m");
+
+/** Read an existing installation, not an intermediate rendering. An authored
+ * document without our marker is indivisible. Old EMA exports had a divider
+ * before the index but no marker, and some put the marker below its title. */
+export function companionPrefix(text: string) {
+  const native = text.startsWith(NATIVE_DIALOGUE_MARKER);
+  const body = native ? text.slice(NATIVE_DIALOGUE_MARKER.length).trimStart() : text;
+  const generated = /^# [^\r\n]+ — EverMemoryArchive \(EMA\) /.test(body);
+  const marker = text.search(memoryMarker);
+  const legacy = marker < 0 && generated ? /^---(?=\r?\n\r?\n## )/m.exec(text) : null;
+  let identity = marker < 0 ? text : text.slice(0, marker);
+  if (legacy) identity = text.slice(0, legacy.index + 3);
+  else if (marker >= 0) identity = identity.replace(/(^|\n)---\r?\n\r?\n## [^\r\n]+\r?\n$/, "$1---");
+  return { identity: identity.trimEnd(), native, generated, scoped: marker >= 0, legacy: !!legacy };
+}
 
 export const PERSONA_STYLE_ANCHOR_ID = "EMA_PERSONA_STYLE_ANCHOR";
 export const PERSONA_STYLE_ANCHOR_START = `<!-- ${PERSONA_STYLE_ANCHOR_ID}_START -->`;
@@ -21,6 +46,16 @@ function sanitizeAnchorFieldText(raw: unknown): string {
     .trim();
 }
 
+function readStyle(source?: string | CardDocument): CardDocument | undefined {
+  if (typeof source !== "string") return source;
+  try {
+    return parseToml(fs.readFileSync(source, "utf8")) as CardDocument;
+  } catch {
+    // Background sync can retain the installed anchor if the card is absent or unreadable.
+    return undefined;
+  }
+}
+
 /**
  * Builds an immutable `<!-- EMA_PERSONA_STYLE_ANCHOR_START -->` block directly from `persona.toml`
  * (`[speech_style]` tone, rhythm, forbidden_quirks, pronouns + `[invariants]`).
@@ -28,16 +63,11 @@ function sanitizeAnchorFieldText(raw: unknown): string {
  * background `D_0`/`D_1`/`DreamEngine` syncs can NEVER erase these hard speech constraints.
  */
 export function buildPersonaStyleAnchorBlock(
-  personaTomlPath: string,
+  source: string | CardDocument,
   dialogue: DialogueMode = "assisted",
 ): string | null {
-  if (!personaTomlPath || !fs.existsSync(personaTomlPath)) return null;
-  let parsed: Record<string, any>;
-  try {
-    parsed = parseToml(fs.readFileSync(personaTomlPath, "utf8")) as Record<string, any>;
-  } catch {
-    return null;
-  }
+  const parsed = readStyle(source);
+  if (!parsed) return null;
   const speech =
     parsed?.speech_style && typeof parsed.speech_style === "object" ? parsed.speech_style : {};
   const invariants =
@@ -109,6 +139,55 @@ function getProtocolBlockId(block: string): string | null {
   return m ? m[1] : null;
 }
 
+/** An untrained card has an authored voice and optional examples, not a
+ * cognitive snapshot. Compile it once for the local copy and the installation. */
+export function renderCardIdentity(card: PersonaSource, dialogue: DialogueMode) {
+  const { profile, parsed, id, agentId } = card;
+  const traits = Object.entries(profile.traits).map(([k,v]) => `- **${k}**: ${v}`).join("\n");
+  if (dialogue === "native") {
+    return [
+      NATIVE_DIALOGUE_MARKER, "# " + profile.displayName, profile.summary, traits,
+      parsed.persona && buildPersonaStyleAnchorBlock(parsed.persona, dialogue),
+      "分清自己的念头、提议与已发生的事。不要编造共同经历。",
+    ].filter(Boolean).join("\n\n");
+  }
+  const boundaries = Object.entries(profile.invariants)
+    .filter(([key]) => key !== "always_os_grounded")
+    .map(([k,v]) => `- **${k}**: ${v}`).join("\n");
+  const quirks = parsed.persona?.speech_style?.forbidden_quirks;
+  const forbidden = Array.isArray(quirks)
+    ? quirks.filter((q): q is string => typeof q === "string" && !!q.trim()).map(q => "- " + q.trim()).join("\n")
+    : "";
+  const [head] = id.toLowerCase().split(/[-_]/);
+  const names = [profile.name, profile.displayName].map(s => s.trim().toLowerCase());
+  function ownLine(line: unknown): line is { text: string } {
+    if (!line || typeof line !== "object") return false;
+    const { type, speaker, text } = line as { type?: unknown; speaker?: unknown; text?: unknown };
+    if (type !== "dialogue" || typeof speaker !== "string" || typeof text !== "string") return false;
+    const who = speaker.trim().toLowerCase();
+    if (!who || ["player", "user", "narrator"].includes(who)) return false;
+    return who === "self" || who === id.toLowerCase() || who === agentId.toLowerCase() ||
+      (head.length >= 2 && who === head) || names.some(name => name.includes(who));
+  }
+  const examples = card.chapters.flatMap(c => c.lines?.filter(ownLine).slice(0, 2) ?? []).slice(0, 8)
+    .map(l => `- 「${l.text.replace(/^[「“]+|[」”]+$/g, "")}」`).join("\n");
+  return [
+    `# ${profile.name} (${profile.displayName}) — EMA Companion Agent`,
+    "## 核心身份与关系定位",
+    `- **角色标识**: \`${id}\` (Agent ID: \`${agentId}\`)`,
+    `- **显示名称**: ${profile.displayName}`,
+    `- **对用户的称呼**: ${profile.owner}`,
+    `- **核心定位**: ${profile.summary}`,
+    "## 性格维度", traits || "- 温柔专注、保持自然连贯的陪伴感",
+    "## 语言风格与行为不变量",
+    profile.tone && `- **语调**: ${profile.tone}`,
+    profile.rhythm && `- **节奏**: ${profile.rhythm}`,
+    boundaries || "- 每次回应前先以第一人称体察对方状态，再用自然口语回应。",
+    forbidden && `## 表达禁区（务必避免）\n${forbidden}\n`,
+    examples && `## 剧本语感参考\n${examples}\n`,
+  ].filter(Boolean).join("\n");
+}
+
 /**
  * Extracts standalone line-delimited protocol blocks (e.g. `<!-- EMA_WEB_CHANNEL_PROTOCOL_START -->...`)
  * matching each start marker with its own identical block ID end marker, so syncing preserves active
@@ -142,55 +221,15 @@ export function extractPreservedProtocolBlocks(existingAgentsMd: string): string
   return blocks;
 }
 
-/**
- * Renders the complete `AGENTS.md` content for a companion Penguin agent,
- * combining Personality P_{u,v}, Hierarchical In-Context MemoryIndex, and preserved channel protocols.
- */
-export function renderCompanionAgentsMd(
+function renderPersonality(
   personality: CompanionPersonality,
-  memoryIndex: SceneMemoryIndexItem[] = [],
-  options?: {
-    protagonistName?: string;
-    l1MemoryIndex?: EpochMemoryIndexItem[];
-    preservedProtocolBlocks?: string[];
-    foreground?: boolean;
-    dialogue?: DialogueMode;
-  },
+  dialogue: DialogueMode = "assisted",
+  styleAnchor?: string | null,
 ): string {
-  const protagonist = options?.protagonistName || "对方";
-  const l1MemoryIndex = options?.l1MemoryIndex || [];
-  // Render the authored background, not the storage index or its lookup keys.
-  const memories = [
-    ...l1MemoryIndex.map(ep =>
-      [ep.title, ep.timeSpan, ep.summary, ep.emotionalEvolutionArc, ...(ep.consolidatedKeyFacts ?? [])]),
-    ...memoryIndex.filter(item => !item.rolledUpIntoEpochId).map(item =>
-      [item.title, item.setting, isPrivateMemoryScope(item.scope) ? "私域" : "", item.summary, item.innerOSArc, ...(item.keyFacts ?? [])]),
-  ].map(parts => "- " + parts.filter(Boolean).join("；"));
-
-  const allBlocks = options?.preservedProtocolBlocks ?? [];
-  // Keep at most ONE style anchor block (identified strictly by its own standalone block ID).
-  const firstStyleAnchor = allBlocks.find((b) => getProtocolBlockId(b) === PERSONA_STYLE_ANCHOR_ID);
-  const trailingProtocolBlocks = allBlocks.filter(
-    (b) => getProtocolBlockId(b) !== PERSONA_STYLE_ANCHOR_ID,
-  );
-  const styleAnchorSection = firstStyleAnchor ? `\n${firstStyleAnchor}\n` : "";
-  const preservedSuffix =
-    trailingProtocolBlocks.length > 0 ? `\n---\n\n${trailingProtocolBlocks.join("\n\n")}\n` : "";
-
-  const exemplarsSection =
-    Array.isArray(personality.goldenExemplars) && personality.goldenExemplars.length > 0
-      ? `\n## 6.5 语感参考\n以下仅供体会语感：\n\n${personality.goldenExemplars
-          .map(
-            (ex, idx) =>
-              `- **范例 ${idx + 1}（${ex.scenario}）**\n  - 输入: ${ex.input}\n  - 回应: ${ex.action}`,
-          )
-          .join("\n")}\n`
-      : "";
-
   const COMPILED_ANCHOR_PREFIX_RE = /^(?:语调与口语表达准则|标点与节奏分布准则|禁用表达习惯)[：:]/;
   const dedupeLines = (
     items: ReadonlyArray<string>,
-    skipIfIn?: string,
+    skipIfIn?: string | null,
     dropCompiledAnchorPrefixes = false,
   ): string[] => {
     const seen = new Set<string>();
@@ -212,10 +251,8 @@ export function renderCompanionAgentsMd(
   };
 
   const emotionalLines = dedupeLines(personality.emotionalDynamics);
-  const speechLines = dedupeLines(personality.speechStyleRules, firstStyleAnchor, true);
-  const osLines = dedupeLines(personality.cognitiveOSPatterns);
-  const habitLines = dedupeLines(personality.behavioralHabits);
-  const antiOocLines = dedupeLines(personality.antiOocConstraints, firstStyleAnchor);
+  const speechLines = dedupeLines(personality.speechStyleRules, styleAnchor, true);
+  const antiOocLines = dedupeLines(personality.antiOocConstraints, styleAnchor);
 
   const identity = `# ${personality.name} — EverMemoryArchive (EMA) 伴侣人格与记忆档案 (${personality.version})
 
@@ -226,6 +263,25 @@ ${personality.coreIdentity}
 ${emotionalLines.map((d) => `- ${d}`).join("\n")}
 
 `;
+  if (dialogue === "native") {
+    // A named TOML boundary takes precedence over old training instructions.
+    return [
+      NATIVE_DIALOGUE_MARKER,
+      identity.trimEnd(),
+      styleAnchor?.trim() || speechLines.join("\n"),
+      styleAnchor ? "" : antiOocLines.join("\n"),
+      "分清自己的念头、向对方的提议、双方的约定和已经发生的事。不要替对方做决定或编造共同经历。",
+      "---",
+    ].filter(Boolean).join("\n\n");
+  }
+  const osLines = dedupeLines(personality.cognitiveOSPatterns);
+  const habitLines = dedupeLines(personality.behavioralHabits);
+  const styleAnchorSection = styleAnchor ? `\n${styleAnchor}\n` : "";
+  const exemplarsSection = Array.isArray(personality.goldenExemplars) && personality.goldenExemplars.length
+    ? `\n## 6.5 语感参考\n以下仅供体会语感：\n\n${personality.goldenExemplars
+        .map((ex, idx) => `- **范例 ${idx + 1}（${ex.scenario}）**\n  - 输入: ${ex.input}\n  - 回应: ${ex.action}`)
+        .join("\n")}\n`
+    : "";
   const assistedStyle = `## 3. 语言风格与台词铁律 (Speech Style Rules)
 ${speechLines.map((r) => `- ${r}`).join("\n")}${styleAnchorSection}
 ## 4. 情绪与视角
@@ -237,36 +293,66 @@ ${habitLines.map((h) => `- ${h}`).join("\n")}
 ## 6. 反 OOC 负向约束 (Anti-OOC Constraints)
 ${antiOocLines.map((c) => `- ${c}`).join("\n")}
 ${exemplarsSection}`;
-  const memory = `---
+  return `${identity}${assistedStyle}\n---`;
+}
 
-## 7. 情景记忆索引
-${options?.foreground ? ACTOR_MEMORY_MARKER + "\n" : ""}以下是你（${personality.name}）与${protagonist}及同伴的经历摘要，不是逐字原话。
+type IdentityOptions = {
+  protagonistName?: string;
+  preservedProtocolBlocks?: string[];
+  dialogue?: DialogueMode;
+  personaToml?: string | CardDocument;
+};
+
+/** The two labels are for presentation only. Neither the checkpoint nor
+ * anyone's earlier words and names are rewritten when a card is edited. */
+export function renderCompanionIdentity(personality: CompanionPersonality, options: IdentityOptions = {}) {
+  const { dialogue, preservedProtocolBlocks: blocks = [] } = options;
+  const card = readStyle(options.personaToml);
+  const display = card?.persona?.display_name;
+  const name = typeof display === "string" && display.trim() ? display.trim() : personality.name;
+  const protagonist = ownerLabel(card?.speech_style?.pronouns_target, options.protagonistName || "对方");
+  const anchor = (card && buildPersonaStyleAnchorBlock(card, dialogue)) ??
+    blocks.find(b => getProtocolBlockId(b) === PERSONA_STYLE_ANCHOR_ID);
+  return { identity: renderPersonality({ ...personality, name }, dialogue, anchor), name, protagonist };
+}
+
+type DocumentOptions = IdentityOptions & { l1MemoryIndex?: EpochMemoryIndexItem[]; foreground?: boolean };
+
+function companionDocument(
+  personality: CompanionPersonality,
+  index: SceneMemoryIndexItem[],
+  options: DocumentOptions,
+) {
+  const { dialogue, preservedProtocolBlocks: blocks = [] } = options;
+  const { identity, name, protagonist } = renderCompanionIdentity(personality, options);
+  const protocols = blocks.filter(b => getProtocolBlockId(b) !== PERSONA_STYLE_ANCHOR_ID);
+  const suffix = protocols.length ? `\n---\n\n${protocols.join("\n\n")}\n` : "";
+  // Only a filtered index may carry the shared-prefix marker. Full training
+  // reports retain their original records, independent of the installed view.
+  const { memoryIndex, l1MemoryIndex } = options.foreground
+    ? prefixMemory(index, options.l1MemoryIndex)
+    : { memoryIndex: index, l1MemoryIndex: options.l1MemoryIndex ?? [] };
+  const memories = [
+    ...l1MemoryIndex.map(ep =>
+      [ep.title, ep.timeSpan, ep.summary, ep.emotionalEvolutionArc, ...(ep.consolidatedKeyFacts ?? [])]),
+    ...memoryIndex.filter(item => !item.rolledUpIntoEpochId).map(item =>
+      [item.title, item.setting, isPrivateMemoryScope(item.scope) ? "私域" : "", item.summary, item.innerOSArc, ...(item.keyFacts ?? [])]),
+  ].map(parts => "- " + parts.filter(Boolean).join("；"));
+  const memory = `${memoryTitle}
+${options.foreground ? ACTOR_MEMORY_MARKER + "\n" : ""}以下是你（${name}）与${protagonist}及同伴的经历摘要，不是逐字原话。
 
 ${memories.join("\n") || "当下可见的经历随情境提供。"}`;
+  const text = dialogue === "native" ? [identity, memory, suffix].filter(Boolean).join("\n\n") + "\n"
+    : `${identity}\n\n${memory}\n${suffix}`;
+  return { identity, text };
+}
 
-  if (options?.dialogue === "native") {
-    // Identity and evidence live across models. The examples, frequency targets
-    // and training transcript format are not part of the actor's identity.
-    return (
-      [
-        NATIVE_DIALOGUE_MARKER,
-        identity.trimEnd(),
-        styleAnchorSection.trim() || speechLines.join("\n"),
-        // Older checkpoints duplicated cadence and transcript instructions in
-        // antiOocConstraints. Prefer current, named TOML boundaries when available.
-        firstStyleAnchor ? "" : antiOocLines.join("\n"),
-        "分清自己的念头、向对方的提议、双方的约定和已经发生的事。不要替对方做决定或编造共同经历。",
-        memory,
-        preservedSuffix,
-      ]
-        .filter(Boolean)
-        .join("\n\n") + "\n"
-    );
-  }
-
-  return `${identity}${assistedStyle}
-${memory}
-${preservedSuffix}`;
+export function renderCompanionAgentsMd(
+  personality: CompanionPersonality,
+  memoryIndex: SceneMemoryIndexItem[] = [],
+  options: DocumentOptions = {},
+): string {
+  return companionDocument(personality, memoryIndex, options).text;
 }
 
 /**
@@ -282,10 +368,11 @@ export function syncCompanionAgentState(options: {
   protagonistName?: string;
   appDataDir?: string;
   personaTomlPath?: string;
+  personaToml?: CardDocument;
   thinkingLevel?: "low" | "medium" | "high" | "xhigh" | "max";
   preserveProtocolBlocks?: boolean;
   dialogue?: DialogueMode;
-}): { agentsMdPath: string; systemConfigPath: string } {
+}): { agentsMdPath: string; systemConfigPath: string; identity: string } {
   const agentId = options.agentId;
   const appDataDir = options.appDataDir || loadEmaGlobalConfig().appDataDir;
 
@@ -303,25 +390,11 @@ export function syncCompanionAgentState(options: {
     if (!dialogue && existingMd.startsWith(NATIVE_DIALOGUE_MARKER)) dialogue = "native";
     preservedProtocolBlocks = extractPreservedProtocolBlocks(existingMd);
   }
-  const nonStyleBlocks = preservedProtocolBlocks.filter(
-    (b) => getProtocolBlockId(b) !== PERSONA_STYLE_ANCHOR_ID,
-  );
-  const existingStyleAnchor = preservedProtocolBlocks.find(
-    (b) => getProtocolBlockId(b) === PERSONA_STYLE_ANCHOR_ID,
-  );
-  const freshStyleAnchor = options.personaTomlPath
-    ? buildPersonaStyleAnchorBlock(options.personaTomlPath, dialogue)
-    : null;
-  const effectiveStyleAnchor = freshStyleAnchor ?? existingStyleAnchor ?? null;
-  preservedProtocolBlocks = effectiveStyleAnchor
-    ? [effectiveStyleAnchor, ...nonStyleBlocks]
-    : nonStyleBlocks;
-
-  const shared = prefixMemory(options.memoryIndex, options.l1MemoryIndex);
-  const mdContent = renderCompanionAgentsMd(options.personality, shared.memoryIndex, {
+  const { identity, text: mdContent } = companionDocument(options.personality, options.memoryIndex, {
     dialogue, foreground: true,
+    personaToml: options.personaToml ?? options.personaTomlPath,
     protagonistName: options.protagonistName,
-    l1MemoryIndex: shared.l1MemoryIndex,
+    l1MemoryIndex: options.l1MemoryIndex,
     preservedProtocolBlocks,
   });
   // Scoped memory changes no longer rewrite the global prompt on idle.
@@ -362,5 +435,5 @@ export function syncCompanionAgentState(options: {
     }
   }
 
-  return { agentsMdPath, systemConfigPath };
+  return { agentsMdPath, systemConfigPath, identity };
 }

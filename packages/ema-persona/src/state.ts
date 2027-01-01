@@ -3,7 +3,7 @@ import {
   createInitialPersonalityTemplate,
   type CompanionPersonality, type CompressionPromptConfig,
 } from "./personality.js";
-import { archiveState, archivePosition, type Location, type MemoryState } from "@prism-shadow/ema-memory/archive/store.js";
+import { archiveState, archivePosition, type Location, type MemoryState, type ColdArchiveEntry } from "@prism-shadow/ema-memory/archive/store.js";
 
 export type ScriptLineType = "narration" | "dialogue" | "monologue";
 
@@ -107,4 +107,117 @@ export function loadOrCreateCognitiveState(options: Location & {
     state.commonGround = raw.commonGround && typeof raw.commonGround === "object" ? raw.commonGround : undefined;
   }
   return state;
+}
+
+function isPlainRecord(val: unknown): val is Record<string, unknown> {
+  return Boolean(val && typeof val === "object" && !Array.isArray(val));
+}
+
+const MAX_ARCHIVE_SCENES = 500;
+
+// Export and restore must agree on which v1 indices can round-trip. Older
+// snapshots may omit either level, but a damaged one must not turn into [].
+function indexRows<K extends "sceneId" | "epochId">(raw: unknown, key: K) {
+  if (raw === undefined) return [];
+  if (!Array.isArray(raw)) throw new TypeError("Invalid memory index");
+  if (raw.length > (key === "sceneId" ? 2000 : 200)) throw new RangeError("Memory index exceeds cap");
+  const seen = new Set<string>();
+  for (const row of raw) {
+    if (!isPlainRecord(row) || typeof row.summary !== "string") throw new TypeError("Invalid index entry");
+    const id = row[key];
+    if (typeof id !== "string" || !id.trim() || seen.has(id.trim())) throw new TypeError("Invalid index ID");
+    seen.add(id.trim());
+  }
+  return raw as Array<Record<K | "summary", string> & Record<string, unknown>>;
+}
+
+// Legacy v1 snapshots may have no archive or omit archivedAt. Do not silently
+// discard malformed rows or let a second scene overwrite an earlier one.
+type RestoreScene = Omit<ColdArchiveEntry, "archivedAt"> & { archivedAt?: string };
+
+function portableScenes(raw: unknown): RestoreScene[] | undefined {
+  if (raw === undefined) return [];
+  if (!Array.isArray(raw) || raw.length > MAX_ARCHIVE_SCENES) return;
+  const scenes = new Set<string>(), archives = new Set<string>();
+  const records: RestoreScene[] = [];
+  for (const entry of raw) {
+    if (!isPlainRecord(entry)) return;
+    const archiveId = typeof entry.archiveId === "string" ? entry.archiveId.trim() : "";
+    const sceneId = typeof entry.sceneId === "string" ? entry.sceneId.trim() : "";
+    if (!archiveId || !sceneId || archives.has(archiveId) || scenes.has(sceneId)) return;
+    if (!Array.isArray(entry.items) || !entry.items.every(item =>
+      isPlainRecord(item) && typeof item.turnId === "string" && item.turnId.length > 0 &&
+      Number.isSafeInteger(item.turnIndexInScene) && typeof item.inputText === "string"
+    )) return;
+    archives.add(archiveId);
+    scenes.add(sceneId);
+    records.push({
+      archiveId, sceneId,
+      title: typeof entry.title === "string" ? entry.title : sceneId,
+      setting: typeof entry.setting === "string" ? entry.setting : "",
+      ...(typeof entry.archivedAt === "string" ? { archivedAt: entry.archivedAt } : {}),
+      items: entry.items as ColdArchiveEntry["items"],
+    });
+  }
+  return records;
+}
+
+/** Portable v1 is not a running session. Keep both indices and optional scenes
+ * at one revision, and never carry cursors, handles or other private state. */
+export function readPortableState(directory: string, agentId: string, name: string, includeCold: boolean) {
+  const { state, records, truncated, totalCount } = readArchiveSnapshot(directory, {
+    maxScenes: includeCold ? MAX_ARCHIVE_SCENES : 0,
+    maxBytes: 3 * 1024 * 1024, maxStateBytes: 2 * 1024 * 1024,
+  });
+  if (truncated) throw new RangeError("Archive exceeds portable snapshot limit");
+  const scenes = portableScenes(records);
+  if (!scenes || scenes.length !== totalCount) throw new Error("Incomplete archive");
+  indexRows(state?.memoryIndex, "sceneId");
+  indexRows(state?.l1MemoryIndex, "epochId");
+  const cognitiveState = state ? {
+    agentId: typeof state.agentId === "string" ? state.agentId : agentId,
+    companionName: "companionName" in state && typeof state.companionName === "string"
+      ? state.companionName : state.personality?.name || name,
+    protagonistName: typeof state.protagonistName === "string" ? state.protagonistName : "",
+    personality: state.personality ?? null,
+    memoryIndex: state.memoryIndex ?? [],
+    l1MemoryIndex: state.l1MemoryIndex ?? [],
+    sessionTurnCursors: {},
+    updatedAt: typeof state.updatedAt === "string" ? state.updatedAt : null,
+  } : null;
+  return { cognitiveState, scenes };
+}
+
+/** Validate the entire snapshot before creating either target directory. */
+export function decodePortableState(raw: unknown, cold: unknown) {
+  const s = raw ?? {};
+  if (!isPlainRecord(s)) return { error: "cognitiveState must be an object or null." };
+  let memoryIndex: MemoryState["memoryIndex"], l1MemoryIndex: MemoryState["l1MemoryIndex"];
+  try {
+    memoryIndex = indexRows(s.memoryIndex, "sceneId").map((sc, i) => ({
+      sceneId: sc.sceneId.trim(),
+      order: typeof sc.order === "number" ? sc.order : i + 1,
+      chapter: typeof sc.chapter === "string" ? sc.chapter : "live_runtime",
+      title: typeof sc.title === "string" ? sc.title : sc.sceneId.trim(),
+      setting: typeof sc.setting === "string" ? sc.setting : "",
+      summary: sc.summary,
+      innerOSArc: typeof sc.innerOSArc === "string" ? sc.innerOSArc : "",
+      keyFacts: Array.isArray(sc.keyFacts) ? sc.keyFacts.map(String) : [],
+      ...(typeof sc.reflectionScore === "number" ? { reflectionScore: sc.reflectionScore } : {}),
+      ...(typeof sc.archiveRef === "string" ? { archiveRef: sc.archiveRef } : {}),
+      ...(typeof sc.scope === "string" ? { scope: sc.scope } : {}),
+      ...(typeof sc.rolledUpIntoEpochId === "string" ? { rolledUpIntoEpochId: sc.rolledUpIntoEpochId } : {}),
+    }));
+    l1MemoryIndex = indexRows(s.l1MemoryIndex, "epochId") as unknown as MemoryState["l1MemoryIndex"];
+  } catch {
+    return { error: "Expected at most 2000 distinct memory scenes and 200 distinct epochs." };
+  }
+  const records = portableScenes(cold);
+  if (!records) return { error: "Expected at most 500 valid, distinct coldArchive scenes." };
+  return {
+    memoryIndex, l1MemoryIndex, records,
+    companionName: typeof s.companionName === "string" ? s.companionName : "",
+    protagonistName: typeof s.protagonistName === "string" ? s.protagonistName : "",
+    initialPersonality: isPlainRecord(s.personality) ? s.personality as unknown as CompanionPersonality : undefined,
+  };
 }

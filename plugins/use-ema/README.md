@@ -1,6 +1,6 @@
 # @penguinharness/use-ema
 
-**EMA service for Penguin.** Companions run without [EMA Studio](../ema-studio/README.md). Each active companion has an [observation clock](../../packages/ema-penguin/src/observation.ts). [Incoming messages and private chat](../../packages/ema-actor/src/world.ts) share one foreground session with [observations](../../packages/ema-actor/src/observation.ts). A companion can receive World notices and use authorized actions without a home or Room. The World child hosts the active adapters; a paired visit starts Room on demand. See [startup and shutdown](../../docs/reference/boot.md).
+**EMA service for Penguin.** A companion can run without [Studio](../ema-studio/README.md), a residence or Room. [Incoming messages and private chat](../../packages/ema-actor/src/world.ts) share one session with [observations](../../packages/ema-actor/src/observation.ts). The host checks permissions. The Actor decides whether to speak or act; the World reports what actually happened. See [startup and shutdown](../../docs/reference/boot.md).
 
 ## First run in Penguin
 
@@ -52,9 +52,9 @@ and implement `setDefaultPersona` to support live default binding. Room is a sep
 
 ## Package Structure
 
-- [Plugin registration](src/index.ts) owns `/api/plugins/@penguinharness/use-ema`, commands and skills. It mounts [Actor’s tools](../../packages/ema-actor/src/mcp.ts) at `/api/ema/mcp`. The host [connects the Agent and supplies live calls](src/services/penguin-tools.ts).
-- [ActorHost](src/services/actor-host.ts) restores each enabled companion. [WorldProcess](src/world-client.ts) runs the installed Worlds in a child process.
-- [Room](../ema-world-room/src/device.ts) checks its device pairing; the [service](src/children.ts) starts the visitor process on demand. Opening Studio does not grant access to a home.
+- [Plugin setup](src/index.ts) mounts the [management API](src/routes.ts) and [Actor tools](../../packages/ema-actor/src/mcp.ts). Each [workbench operation](src/routes/workbench.ts) declares its access requirements. The handler saves the change and reports the result. Studio receipts do not trigger a Teacher call.
+- [ActorHost](src/services/actor-host.ts) restores enabled companions. The host supplies [installation and model access](src/services/actor-context.ts) and [live tool calls](src/services/penguin-tools.ts). [WorldProcess](src/world-client.ts) runs the adapters in a child process.
+- [Room](../ema-world-room/src/device.ts) checks device pairing before the [service](src/children.ts) starts a visit. On shutdown, Room, companions and the inbox release their resources while World is still available.
 
 ## Build & Test
 

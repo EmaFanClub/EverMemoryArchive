@@ -152,6 +152,45 @@ export function estimateMediaSenseCostUsd(input: {
   return Number(raw.toFixed(6));
 }
 
+/** A project price is required for metered work. Never substitute the sense-model estimate. */
+export function sessionPricing(price?: {
+  unit: string;
+  cache_read: number;
+  cache_write: number;
+  output: number;
+} | null) {
+  if (price?.unit !== "usd_per_mtok" ||
+      ![price.cache_read, price.cache_write, price.output].every(n => Number.isFinite(n) && n >= 0) ||
+      !price.cache_write || !price.output) throw Error("pricing_missing");
+  const { cache_read, cache_write, output } = price;
+  return {
+    // Reserve against the higher input rate. Settlement uses the actual split.
+    hold: (16384 * Math.max(cache_write, cache_read) + 1024 * output) / 1e6,
+    costUsd: (input: number, cached: number, response: number) =>
+      (input * cache_write + cached * cache_read + response * output) / 1e6,
+  };
+}
+
+/** Prompt usage from a session is uncached; the ledger stores both input buckets together. */
+export function sessionCharge(metrics: {
+  promptTokens?: number;
+  cachedTokens?: number;
+  responseTokens?: number;
+  costUsd?: number;
+} | undefined, modelId?: string) {
+  if (!metrics) return;
+  const { promptTokens: input = 0, cachedTokens = 0, responseTokens = 0, costUsd } = metrics;
+  const promptTokens = input + cachedTokens;
+  if (![input, cachedTokens, responseTokens, promptTokens].every(n => Number.isSafeInteger(n) && n >= 0) ||
+      (costUsd !== undefined && (!Number.isFinite(costUsd) || costUsd < 0)) ||
+      (!promptTokens && !responseTokens && !costUsd)) return;
+  return {
+    promptTokens,
+    responseTokens,
+    costUsd: costUsd ?? computeActualTokenCostUsd({ modelId, promptTokens, responseTokens }),
+  };
+}
+
 export function computeActualTokenCostUsd(input: {
   modelId?: string;
   promptTokens: number;

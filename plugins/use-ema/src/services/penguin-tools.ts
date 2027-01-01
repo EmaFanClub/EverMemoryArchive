@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import * as fs from "node:fs";
 import { basename, dirname, join, relative } from "node:path";
 import { isMap, isSeq, parseDocument } from "yaml";
-import { ACTOR_MEMORY_MARKER, NATIVE_DIALOGUE_MARKER } from "@prism-shadow/ema-persona/sync.js";
+import { ACTOR_MEMORY_MARKER, NATIVE_DIALOGUE_MARKER, hasLegacyMemoryIndex } from "@prism-shadow/ema-persona/sync.js";
 import type { AmspRecord } from "@prismshadow/penguin-core";
 import type { ReadCalls } from "@prism-shadow/ema-actor/mcp.js";
 import type { PenguinRunningTools } from "../index.js";
@@ -61,7 +61,7 @@ export function existingActorConfig(runtime: UseEmaRuntimeOptions | undefined, c
     const text = guide && !fs.existsSync(join(directory, ".creation.json"))
       ? fs.readFileSync(agents, "utf8") : "";
     const legacy = text.startsWith(NATIVE_DIALOGUE_MARKER) || text.includes(ACTOR_MEMORY_MARKER) ||
-      text.includes("## 7. 情景记忆索引 (In-Context MemoryIndex") ||
+      hasLegacyMemoryIndex(text) ||
       text.includes("— EMA Companion Agent") && text.includes("(Agent ID: `" + agentId + "`)");
     if (!instance && !legacy) return;
     const raw = fs.readFileSync(file, "utf8");

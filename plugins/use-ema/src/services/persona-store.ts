@@ -11,15 +11,16 @@ import {
   getAgentStateDir,
   getPersonasDir,
   toAgentId,
-  toErrorMessage,
   warnNonFatal,
 } from "../shared.js";
 import { compileAndSyncPersonaDetails, readPersonaCognition } from "./persona-sync.js";
-
-export { patchCompanionSystemConfigYaml, syncCompanionWorldSkill } from "./persona-sync.js";
+import {
+  AVATAR_EXTS, cardAsset, editProfile, readCardProfile, readPersonaSource,
+  updateCardFiles, writeDraftCard, writePersonaCard,
+  type CardFiles, type CardPackage, type PersonaDraft, type PersonaSource, type ProfileEdit,
+} from "@prism-shadow/ema-persona/card.js";
 
 const MAX_AVATAR_BYTES = 512 * 1024;
-const ALLOWED_AVATAR_EXTS = new Set([".png", ".jpg", ".jpeg", ".webp"]);
 
 export function sanitizeSingleLineText(value: string, fallback = ""): string {
   const cleaned = String(value ?? "")
@@ -57,81 +58,44 @@ export function personaExists(personaId: string, personasDir = getPersonasDir())
 export function readAvatarDataUrl(filePath: string, allowedRootDir?: string): string | null {
   if (typeof filePath !== "string" || !filePath.trim()) return null;
   const ext = path.extname(filePath).toLowerCase();
-  if (!ALLOWED_AVATAR_EXTS.has(ext)) return null;
+  if (!AVATAR_EXTS.has(ext)) return null;
 
-  const resolvedPath = path.resolve(filePath);
-  if (allowedRootDir) {
-    try {
-      const realRoot = fs.realpathSync(path.resolve(allowedRootDir));
-      const realFile = fs.realpathSync(resolvedPath);
-      const rel = path.relative(realRoot, realFile);
+  let fd: number | undefined;
+  try {
+    const resolved = path.resolve(filePath);
+    if (allowedRootDir) {
+      const rel = path.relative(fs.realpathSync(allowedRootDir), fs.realpathSync(resolved));
       if (rel.startsWith("..") || path.isAbsolute(rel)) return null;
-    } catch {
-      return null;
     }
-  }
-
-  let fd: number;
-  try {
-    const flags =
-      fs.constants.O_RDONLY |
-      (fs.constants.O_NOFOLLOW ?? 0) |
-      (fs.constants.O_NONBLOCK ?? 0);
-    fd = fs.openSync(resolvedPath, flags);
-  } catch {
-    return null;
-  }
-  try {
+    fd = fs.openSync(resolved, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
     const stat = fs.fstatSync(fd);
-    if (!stat.isFile() || stat.size <= 0 || stat.size > MAX_AVATAR_BYTES) return null;
-    const chunks: Buffer[] = [];
-    let total = 0;
-    const tmp = Buffer.allocUnsafe(Math.min(64 * 1024, MAX_AVATAR_BYTES + 1));
-    for (;;) {
-      const n = fs.readSync(fd, tmp, 0, tmp.length, null);
-      if (n <= 0) break;
-      total += n;
-      if (total > MAX_AVATAR_BYTES) return null;
-      chunks.push(Buffer.from(tmp.subarray(0, n)));
+    if (!stat.isFile() || !stat.size || stat.size > MAX_AVATAR_BYTES) return null;
+    // Read one bounded snapshot, refusing a file that grew or shrank during the read.
+    const data = Buffer.allocUnsafe(stat.size + 1);
+    let n = 0;
+    while (n < data.length) {
+      const bytes = fs.readSync(fd, data, n, data.length - n, null);
+      if (!bytes) break;
+      n += bytes;
     }
-    const mime =
-      ext === ".webp"
-        ? "image/webp"
-        : ext === ".jpg" || ext === ".jpeg"
-          ? "image/jpeg"
-          : "image/png";
-    return `data:${mime};base64,${Buffer.concat(chunks, total).toString("base64")}`;
+    if (n !== stat.size) return null;
+    const mime = ext === ".webp" ? "webp" : ext === ".png" ? "png" : "jpeg";
+    return `data:image/${mime};base64,${data.toString("base64", 0, n)}`;
   } catch {
     return null;
   } finally {
-    try {
-      fs.closeSync(fd);
-    } catch {
-      // Ignore close error
-    }
+    if (fd !== undefined) try { fs.closeSync(fd); } catch { /* optional preview */ }
   }
 }
 
-export function resolvePersonaAvatarDataUrl(personaPath: string, pkg?: any): string | null {
-  const candidates: string[] = [];
-  if (typeof pkg?.avatar === "string") {
-    const rawAvatar = pkg.avatar.trim();
-    if (
-      rawAvatar &&
-      !/[/\\]|\.\.|\0/.test(rawAvatar) &&
-      ALLOWED_AVATAR_EXTS.has(path.extname(rawAvatar).toLowerCase())
-    ) {
-      candidates.push(path.join(personaPath, rawAvatar));
-    }
-  }
-  candidates.push(
-    path.join(personaPath, "avatar.png"),
-    path.join(personaPath, "avatar.webp"),
-    path.join(personaPath, "avatar.jpg"),
-  );
-  for (const c of candidates) {
-    const dataUrl = readAvatarDataUrl(c, personaPath);
-    if (dataUrl) return dataUrl;
+export function resolvePersonaAvatarDataUrl(personaPath: string, pkg?: { avatar?: unknown } | null): string | null {
+  const avatar = typeof pkg?.avatar === "string" ? pkg.avatar.trim() : "";
+  const candidates = new Set<string>();
+  if (avatar && !/[/\\]|\.\.|\0/.test(avatar)) candidates.add(avatar);
+  candidates.add("avatar.png").add("avatar.webp").add("avatar.jpg");
+  for (const name of candidates) {
+    const url = readAvatarDataUrl(path.join(personaPath, name), personaPath);
+    if (url) return url;
   }
   return null;
 }
@@ -150,7 +114,7 @@ export interface PersonaCardCatalogItem {
 }
 
 export function cardHeader(dir: string) {
-  let pkg: { name?: string; fullName?: string; description?: string; archetype?: string; avatar?: string };
+  let pkg: CardPackage;
   try {
     pkg = JSON.parse(fs.readFileSync(path.join(dir, "package.json"), "utf8"));
   } catch {
@@ -200,20 +164,6 @@ export function listPersonaCards(
   return cards;
 }
 
-// A card carries authored assets, not an installed actor's state.
-const CARD_FILES = new Set([
-  "package.json", "persona.toml", "AGENTS.md", "trained-checkpoint.json", "training-sessions.json",
-]);
-function cardAsset(root: string, file: string) {
-  const relative = path.relative(root, file);
-  const stat = fs.lstatSync(file);
-  if (relative === "script") return stat.isDirectory();
-  if (!stat.isFile()) return false;
-  const { dir, ext } = path.parse(relative);
-  if (dir) return dir === "script" && ext === ".toml";
-  return CARD_FILES.has(relative) || ALLOWED_AVATAR_EXTS.has(ext.toLowerCase());
-}
-
 /** Resolve only a registered package. Parsing it never consults the current installation. */
 export function parsePersonaCard(
   cardId: string,
@@ -226,18 +176,11 @@ export function parsePersonaCard(
     throw new Error(`Persona card '${safeCardId}' not found`);
   }
   const id = assertSafeId(targetId?.trim() || safeCardId, "persona id");
-  const { profile } = readPersona(id, entry.personaDir);
+  const { profile } = readCardProfile(entry.personaDir, id);
   return {
     cardId: safeCardId, id, name: profile.displayName || profile.name || id,
     importedFrom: entry.packageName || entry.contributionId, personaDir: entry.personaDir,
   };
-}
-
-export function writePersonaCard(card: ReturnType<typeof parsePersonaCard>, dir: string) {
-  fs.cpSync(card.personaDir, dir, {
-    recursive: true,
-    filter: source => source === card.personaDir || cardAsset(card.personaDir, source),
-  });
 }
 
 /** Offline template copy only. Studio publishes through provisionPersona. */
@@ -274,17 +217,18 @@ export function importPersonaCard(
   };
 }
 
-export function getSpeakerAvatarsMap(personasDir = getPersonasDir()): Record<string, string> {
-  const result: Record<string, string> = {};
-  if (!fs.existsSync(personasDir)) return result;
-  for (const entry of fs.readdirSync(personasDir, { withFileTypes: true })) {
-    if (!entry.isDirectory()) continue;
-    const fromPersona = resolvePersonaAvatarDataUrl(path.join(personasDir, entry.name));
-    if (fromPersona) {
-      result[entry.name] = fromPersona;
-    }
+function speakerAvatars(personasDir: string, selected?: PersonaSource) {
+  const avatars: Record<string, string> = {};
+  for (const id of listPersonaIds(personasDir)) {
+    const pkg = selected?.id === id ? selected.parsed.packageJson : undefined;
+    const url = resolvePersonaAvatarDataUrl(path.join(personasDir, id), pkg);
+    if (url) avatars[id] = url;
   }
-  return result;
+  return avatars;
+}
+
+export function getSpeakerAvatarsMap(personasDir = getPersonasDir()): Record<string, string> {
+  return speakerAvatars(personasDir);
 }
 
 /** The same directory membership as the gallery, without loading cards or images. */
@@ -310,10 +254,17 @@ export function listPersonas(personasDir = getPersonasDir()) {
   });
 }
 
-function loadUserMemories(personaId: string, cfg?: EmaGlobalConfig) {
+type NoteEdit = { id: string; text?: string };
+
+function loadUserMemories(personaId: string, cfg?: EmaGlobalConfig, edit?: NoteEdit) {
   if (!cfg) return [];
   const memDir = path.join(getAgentStateDir(personaId, cfg), "memory", "user");
-  if (!fs.existsSync(memDir)) return [];
+  const files = new Set(fs.existsSync(memDir) ? fs.readdirSync(memDir) : []);
+  if (edit) {
+    const file = edit.id + ".md";
+    if (edit.text === undefined) files.delete(file);
+    else files.add(file);
+  }
   const items: Array<{
     id: string;
     title: string;
@@ -322,10 +273,10 @@ function loadUserMemories(personaId: string, cfg?: EmaGlobalConfig) {
     updatedAt: string;
     source: "user";
   }> = [];
-  for (const file of fs.readdirSync(memDir).sort().reverse()) {
+  for (const file of [...files].sort().reverse()) {
     if (!file.endsWith(".md")) continue;
-    const raw = fs.readFileSync(path.join(memDir, file), "utf-8");
-    const id = file.replace(/\.md$/, "");
+    const id = file.slice(0, -3);
+    const raw = edit?.id === id && edit.text !== undefined ? edit.text : fs.readFileSync(path.join(memDir, file), "utf8");
     let title = id;
     let summary = "";
     let updatedAt = "";
@@ -371,34 +322,10 @@ function loadWorkspaceConfig(personaId: string, cfg?: EmaGlobalConfig) {
         };
       }
     } catch (err) {
-    warnNonFatal("persona-store", err);
-  }
+      warnNonFatal("persona-store", err);
+    }
   }
   return { path: defaultPath, mode: "gallery" as const };
-}
-
-function ownerLabel(pronouns: unknown) {
-  const names = Array.isArray(pronouns)
-    ? pronouns.filter((p): p is string => typeof p === "string" && !!p.trim()).map(p => p.trim())
-    : [];
-  const label = names.find(p => p.includes("主人")) || names[0] || "你";
-  return label.replace(/^(.+?)[（(][\s\S]*$/, "$1").trim() || label;
-}
-
-/** Runtime needs only the authored labels, not the Workbench gallery,
- * training sessions, scripts or user-memory catalogue. */
-export function readActorProfile(directory: string) {
-  const file = path.join(directory, "persona.toml");
-  const card = (fs.existsSync(file) ? parseToml(fs.readFileSync(file, "utf8")) : {}) as {
-    persona?: { name?:string; display_name?:string };
-    speech_style?: { pronouns_target?:unknown };
-    invariants?: object;
-  };
-  return {
-    charName: card.persona?.display_name || card.persona?.name || path.basename(directory),
-    protagonistName: ownerLabel(card.speech_style?.pronouns_target),
-    noStageBrackets: Object.hasOwn(card.invariants ?? {}, "no_stage_brackets"),
-  };
 }
 
 export function getPersona(
@@ -409,63 +336,61 @@ export function getPersona(
   const safeId = assertSafeId(id, "persona id");
   const personaPath = path.join(personasDir, safeId);
   if (!fs.existsSync(personaPath)) return null;
-  return readPersona(safeId, personaPath, personasDir, cfg);
+  return personaDetails(readPersonaSource(personaPath, safeId, toAgentId(safeId)), personasDir, cfg);
 }
 
-function readPersona(safeId: string, personaPath: string, personasDir?: string, cfg?: EmaGlobalConfig) {
-  const personaTomlPath = path.join(personaPath, "persona.toml");
-  const trainedAgentsMdPath = path.join(personaPath, "AGENTS.md");
-  const trainedCheckpointPath = path.join(personaPath, "trained-checkpoint.json");
-  const read = (file: string) => fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "";
-  const rawPackageJson = read(path.join(personaPath, "package.json"));
-  const rawPersonaToml = read(personaTomlPath);
-  const rawIndexToml = read(path.join(personaPath, "script", "index.toml"));
-  const rawChaptersToml = read(path.join(personaPath, "script", "chapters.toml"));
-  const rawAutonomyToml = read(path.join(personaPath, "script", "autonomy.toml"));
-  const trainedAgentsMd = read(trainedAgentsMdPath);
+export function readTraining(directory: string) {
+  const file = path.join(directory, "trained-checkpoint.json");
+  if (!fs.existsSync(file)) return { trainedSummary: null, retained: [] };
+  const ckpt = JSON.parse(fs.readFileSync(file, "utf8"));
+  const retained = Array.isArray(ckpt.retainedMemoryIndex) ? ckpt.retainedMemoryIndex : [];
+  const trainedSummary = {
+    version: ckpt.personality?.version ?? ckpt.trainedPersonality?.version,
+    epochsCompleted: ckpt.epochsCompleted,
+    overallSummary: ckpt.overallSummary,
+    dailyTrackSummary: ckpt.dailyTrackSummary,
+    autonomyTrackSummary: ckpt.autonomyTrackSummary,
+    mutationCount: ckpt.trainedPersonality?.mutationHistory?.length || 0,
+    mutationHistory: ckpt.trainedPersonality?.mutationHistory || [],
+    retainedMemoryCount: retained.length,
+    totalMemoryCount: ckpt.allSceneMemoryIndex?.length || 0,
+  };
+  return { trainedSummary, retained };
+}
 
-  let trainedSummary: any = null;
-  let episodicMemories: Array<any> = [];
-  if (fs.existsSync(trainedCheckpointPath)) {
-    const ckpt = JSON.parse(fs.readFileSync(trainedCheckpointPath, "utf-8"));
-    const retained = Array.isArray(ckpt.retainedMemoryIndex) ? ckpt.retainedMemoryIndex : [];
-    episodicMemories = retained.map((m: any, idx: number) => ({
-      id: m.id || `ep-${idx + 1}`,
-      title: m.title || m.scene || `记忆 #${idx + 1}`,
-      summary: m.summary || m.content || "",
-      content: m.content || m.summary || "",
-      updatedAt: m.updatedAt || "",
-      source: "episodic",
-    }));
-    trainedSummary = {
-      version: ckpt.personality?.version ?? ckpt.trainedPersonality?.version,
-      epochsCompleted: ckpt.epochsCompleted,
-      overallSummary: ckpt.overallSummary,
-      dailyTrackSummary: ckpt.dailyTrackSummary,
-      autonomyTrackSummary: ckpt.autonomyTrackSummary,
-      mutationCount: ckpt.trainedPersonality?.mutationHistory?.length || 0,
-      mutationHistory: ckpt.trainedPersonality?.mutationHistory || [],
-      retainedMemoryCount: retained.length,
-      totalMemoryCount: ckpt.allSceneMemoryIndex?.length || 0,
-    };
+function withEpisodes(notes: ReturnType<typeof loadUserMemories>, retained: unknown[]) {
+  return [...notes, ...retained.map((m: any, idx) => ({
+    id: m.id || `ep-${idx + 1}`,
+    title: m.title || m.scene || `记忆 #${idx + 1}`,
+    summary: m.summary || m.content || "",
+    content: m.content || m.summary || "",
+    updatedAt: m.updatedAt || "",
+    source: "episodic",
+  }))];
+}
+
+// Prepare the response before committing a note. A broken training preview
+// cannot erase a user's notes or turn a successful write into a retry.
+export function readPersonaMemories(id: string, personasDir: string, cfg: EmaGlobalConfig, edit: NoteEdit) {
+  const safeId = assertSafeId(id, "persona id");
+  const notes = loadUserMemories(safeId, cfg, edit);
+  try {
+    const { retained } = readTraining(path.join(personasDir, safeId));
+    return { id: safeId, memories: withEpisodes(notes, retained) };
+  } catch {
+    warnNonFatal("persona-store", "Training preview unavailable.");
+    return { id: safeId, memories: notes };
   }
+}
 
-  const parsedPackageJson: any = rawPackageJson ? JSON.parse(rawPackageJson) : null;
-  const parsedPersona: any = rawPersonaToml ? parseToml(rawPersonaToml) : null;
-  const parsedIndex: any = rawIndexToml ? parseToml(rawIndexToml) : null;
-  const parsedChapters: any = rawChaptersToml ? parseToml(rawChaptersToml) : null;
-  const parsedAutonomy: any = rawAutonomyToml ? parseToml(rawAutonomyToml) : null;
-
-  const dailyChList = Array.isArray(parsedChapters?.chapters) ? parsedChapters.chapters : [];
-  const autoChList = Array.isArray(parsedAutonomy?.chapters) ? parsedAutonomy.chapters : [];
-  const allChList = [...dailyChList, ...autoChList];
-  const lineCount = allChList.reduce(
-    (acc: number, c: any) => acc + (Array.isArray(c.lines) ? c.lines.length : 0),
-    0,
-  );
-
-  const pBlock = parsedPersona?.persona || {};
-  const speechObj = parsedPersona?.speech_style || {};
+// Only the full workbench view needs every avatar, training run and saved memory.
+function personaDetails(source: PersonaSource, personasDir: string, cfg?: EmaGlobalConfig) {
+  const { id: safeId, path: personaPath, parsed } = source;
+  const read = (file: string) => fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "";
+  const rawIndexToml = read(path.join(personaPath, "script", "index.toml"));
+  const { trainedSummary, retained } = readTraining(personaPath);
+  const memories = withEpisodes(loadUserMemories(safeId, cfg), retained);
+  const avatars = speakerAvatars(personasDir, source);
   const ov = trainedSummary?.overallSummary || {};
   const sessionsPath = path.join(personaPath, "training-sessions.json");
   const customSessions = fs.existsSync(sessionsPath)
@@ -478,34 +403,12 @@ function readPersona(safeId: string, personaPath: string, personasDir?: string, 
       }))
     : [];
 
-  const userMemories = loadUserMemories(safeId, cfg);
-  const allMemories = [...userMemories, ...episodicMemories];
-
   return {
-    id: safeId,
-    agentId: toAgentId(safeId),
-    path: personaPath,
-    avatarDataUrl: resolvePersonaAvatarDataUrl(personaPath, parsedPackageJson),
-    speakerAvatars: personasDir ? getSpeakerAvatarsMap(personasDir) : {},
-    profile: {
-      id: safeId,
-      name: pBlock.name || parsedPackageJson?.fullName || parsedPackageJson?.name || safeId,
-      displayName: pBlock.display_name || parsedPackageJson?.fullName || parsedPackageJson?.name || safeId,
-      owner: ownerLabel(speechObj.pronouns_target),
-      archetype: pBlock.archetype || parsedPackageJson?.archetype || "companion",
-      summary: pBlock.summary || parsedPackageJson?.description || "",
-      tone: speechObj.tone || "",
-      rhythm: speechObj.rhythm || "",
-      traits: pBlock.traits || parsedPersona?.traits || {},
-      invariants: parsedPersona?.invariants || {},
-    },
-    chapters: allChList,
-    stats: {
-      chapterCount: allChList.length,
-      lineCount,
-      memoryCount: allMemories.length,
-    },
-    memories: allMemories,
+    ...source,
+    avatarDataUrl: Object.hasOwn(avatars, safeId) ? avatars[safeId] : null,
+    speakerAvatars: avatars,
+    stats: { ...source.stats, memoryCount: memories.length },
+    memories,
     workspace: loadWorkspaceConfig(safeId, cfg),
     training: {
       sessions: normalizedSessions,
@@ -518,77 +421,31 @@ function readPersona(safeId: string, personaPath: string, personasDir?: string, 
         autonomyTrack: trainedSummary?.autonomyTrackSummary || null,
       },
       artifacts: [
-        {
-          file: "checkpoint",
-          label: "检查点",
-          skill: "ema-training",
-          exists: fs.existsSync(trainedCheckpointPath),
-          summary: "",
-        },
-        {
-          file: "prompt-role",
-          label: "系统提示词·角色设定",
-          skill: "ema-training",
-          exists: fs.existsSync(trainedAgentsMdPath) || fs.existsSync(personaTomlPath),
-          summary: "",
-        },
-        {
-          file: "prompt-personality",
-          label: "系统提示词·性格设定",
-          skill: "ema-training",
-          exists: fs.existsSync(trainedAgentsMdPath) || fs.existsSync(personaTomlPath),
-          summary: "",
-        },
-        {
-          file: "context-memory",
-          label: "上下文·记忆",
-          skill: "ema-training",
-          exists: allMemories.length > 0,
-          summary: "",
-        },
+        { file: "checkpoint", label: "训练摘要", exists: !!trainedSummary },
+        { file: "prompt-role", label: "当前角色资料", exists: !!(source.personaToml || source.packageJson) },
       ],
     },
-    packageJson: rawPackageJson,
-    personaToml: rawPersonaToml,
     indexToml: rawIndexToml,
-    chaptersToml: rawChaptersToml,
-    autonomyToml: rawAutonomyToml,
-    trainedAgentsMd,
     trainedSummary,
-    parsed: {
-      packageJson: parsedPackageJson,
-      persona: parsedPersona,
-      index: parsedIndex,
-      chapters: parsedChapters,
-      autonomy: parsedAutonomy,
-    },
+    parsed: { ...parsed, index: rawIndexToml ? parseToml(rawIndexToml) : null },
   };
 }
 
-function requirePersona(personaId: string, personasDir: string, cfg?: EmaGlobalConfig) {
-  const details = getPersona(personaId, personasDir, cfg);
-  if (!details) throw new Error(`Persona '${personaId}' not found`);
-  return details;
+function personaSource(id: string, personasDir: string) {
+  const safeId = assertSafeId(id, "persona id");
+  const dir = path.join(personasDir, safeId);
+  if (!fs.existsSync(dir)) throw new Error(`Persona '${id}' not found`);
+  return readPersonaSource(dir, safeId, toAgentId(safeId));
 }
 
-export function compileAndSyncPersona(
-  personaId: string,
-  personasDir: string,
-  cfg?: EmaGlobalConfig,
-) {
-  return compileAndSyncPersonaDetails(requirePersona(personaId, personasDir, cfg), cfg);
+export function compileAndSyncPersona(id: string, personasDir: string, cfg?: EmaGlobalConfig) {
+  return compileAndSyncPersonaDetails(personaSource(id, personasDir), cfg);
 }
 
-export interface PersonaDraft {
-  id?: string;
-  name?: string;
-  owner?: string;
-  summary?: string;
-  tone?: string;
-  traits?: string[];
-  greeting?: string;
-  templateId?: string;
-  avatarDataUrl?: string;
+export function trainPersona(id: string, personasDir: string, cfg?: EmaGlobalConfig) {
+  const source = personaSource(id, personasDir);
+  const syncResult = compileAndSyncPersonaDetails(source, cfg);
+  return { success: true, syncResult, persona: personaDetails(source, personasDir, cfg) };
 }
 
 export function pendingPersonaDir(personasDir: string, agentId: string) {
@@ -628,194 +485,52 @@ export function createPersona(body: PersonaDraft, personasDir = getPersonasDir()
   assertAgentAvailable(personasDir, normalizedId);
 
   writePersonaDraft(body, normalizedId, targetDir, personasDir);
-  const syncResult = compileAndSyncPersona(normalizedId, personasDir, cfg);
-  const persona = getPersona(normalizedId, personasDir, cfg);
-  return {
-    success: true,
-    persona,
-    syncResult,
-  };
+  return trainPersona(normalizedId, personasDir, cfg);
+}
+
+function writeAvatar(directory: string, dataUrl: string) {
+  const match = /^data:image\/(png|jpeg|jpg|webp);base64,([A-Za-z0-9+/=]+)$/.exec(dataUrl.trim());
+  if (!match) {
+    throw new Error("Invalid avatar dataUrl: expected base64-encoded PNG, JPEG, or WebP");
+  }
+  const buf = Buffer.from(match[2], "base64");
+  if (buf.length > MAX_AVATAR_BYTES) throw new Error("Avatar file too large (max 512 KiB)");
+  const file = path.join(directory, "avatar.png");
+  fs.writeFileSync(file, buf);
+  return `data:image/png;base64,${buf.toString("base64")}`;
 }
 
 export function writePersonaDraft(
   body: PersonaDraft, normalizedId: string, targetDir: string, personasDir: string,
 ) {
   const displayName = sanitizeSingleLineText(body.name || "", normalizedId);
-  const ownerName = (body.owner || "主人").trim();
-  const summary = (body.summary || "安静陪伴、共同成长的终身 AI 伴侣。").trim();
-  const tone = (body.tone || "自然温和、真诚克制，像熟悉的老朋友一样交流。").trim();
-  const greeting = (body.greeting || `你好，${ownerName}，我是${displayName}。以后请多指教。`).trim();
-
   fs.mkdirSync(path.join(targetDir, "script"), { recursive: true });
-
-  if (body.avatarDataUrl && body.avatarDataUrl.startsWith("data:image/")) {
-    const match = /^data:image\/(png|jpeg|jpg|webp);base64,([A-Za-z0-9+/=]+)$/.exec(
-      body.avatarDataUrl.trim(),
-    );
-    if (!match) {
-      throw new Error("Invalid avatar dataUrl: expected base64-encoded PNG, JPEG, or WebP");
-    }
-    const buf = Buffer.from(match[2], "base64");
-    if (buf.length > 512 * 1024) {
-      throw new Error("Avatar file too large (max 512 KiB)");
-    }
-    fs.writeFileSync(path.join(targetDir, "avatar.png"), buf);
+  if (body.avatarDataUrl?.startsWith("data:image/")) {
+    writeAvatar(targetDir, body.avatarDataUrl);
   } else if (body.templateId && SAFE_SEGMENT_RE.test(body.templateId)) {
     const templateAvatar = path.join(personasDir, body.templateId, "avatar.png");
     if (fs.existsSync(templateAvatar)) {
       fs.copyFileSync(templateAvatar, path.join(targetDir, "avatar.png"));
     }
   }
-
-  const pkgJson = {
-    name: normalizedId,
-    fullName: displayName,
-    version: "1.0.0",
-    description: summary,
-    character: normalizedId,
-    avatar: "avatar.png",
-    archetype: "custom_companion",
-    author: "User",
-    license: "MIT",
-  };
-  fs.writeFileSync(path.join(targetDir, "package.json"), JSON.stringify(pkgJson, null, 2), "utf-8");
-
-  const traitsMap: Record<string, string> = {};
-  const inputTraits =
-    Array.isArray(body.traits) && body.traits.length > 0 ? body.traits : [summary];
-  inputTraits.forEach((t, idx) => {
-    if (t && t.trim()) {
-      traitsMap[`trait_${idx + 1}`] = t.trim();
-    }
-  });
-
-  const personaTomlObj = {
-    persona: {
-      id: normalizedId,
-      name: displayName,
-      display_name: displayName,
-      avatar: "avatar.png",
-      archetype: "custom_companion",
-      summary,
-      traits: traitsMap,
-    },
-    speech_style: {
-      tone,
-      rhythm: "自然口语化表达，单次回复简洁有温度。",
-      pronouns_self: ["我"],
-      pronouns_target: [ownerName, "你"],
-    },
-    invariants: {
-      natural_companion: "保持真实陪伴感，不说教，不使用生硬的客服套话。",
-    },
-  };
-  fs.writeFileSync(path.join(targetDir, "persona.toml"), stringifyToml(personaTomlObj), "utf-8");
-
-  const initialChapters = {
-    chapters: [
-      {
-        id: "ch_01_first_meeting",
-        title: "第一幕：初遇",
-        setting: "安静的工作桌前",
-        time: "初遇之时",
-        lines: [
-          {
-            index: 1,
-            global_index: 1,
-            type: "monologue",
-            speaker: normalizedId,
-            text: `终于见到${ownerName}了，要先好好打个招呼才行。`,
-          },
-          {
-            index: 2,
-            global_index: 2,
-            type: "dialogue",
-            speaker: normalizedId,
-            text: greeting,
-          },
-        ],
-      },
-    ],
-  };
-  fs.writeFileSync(
-    path.join(targetDir, "script", "chapters.toml"),
-    stringifyToml(initialChapters),
-    "utf-8",
-  );
-  fs.writeFileSync(
-    path.join(targetDir, "script", "index.toml"),
-    stringifyToml({
-      script: {
-        persona_id: normalizedId,
-        total_chapters: 1,
-        updated_at: new Date().toISOString(),
-      },
-    }),
-    "utf-8",
-  );
+  writeDraftCard(body, normalizedId, displayName, targetDir);
 }
 
 export function updatePersonaProfile(
-  body: {
-    id?: string;
-    displayName?: string;
-    owner?: string;
-    expected?: { owner?: string; displayName?: string };
-    summary?: string;
-    tone?: string;
-    traits?: Record<string, string>;
-    invariants?: Record<string, string>;
-  },
-  personasDir = getPersonasDir(),
-  cfg?: EmaGlobalConfig,
+  body: ProfileEdit, personasDir = getPersonasDir(), cfg?: EmaGlobalConfig,
 ) {
-  if (!body.id) {
-    throw new Error("Missing required 'id' parameter.");
-  }
-  const details = requirePersona(body.id, personasDir, cfg);
-  const { expected } = body;
-  if ((expected?.owner !== undefined && expected.owner !== details.profile.owner) ||
-      (expected?.displayName !== undefined && expected.displayName !== details.profile.displayName)) {
-    return { success: false, error: "伙伴资料已变化，请重新核对后再保存。" };
-  }
-  const pkg = details.parsed.packageJson || { name: details.id };
-  const pToml = details.parsed.persona || {};
-  if (!pToml.persona) pToml.persona = {};
-  if (!pToml.speech_style) pToml.speech_style = {};
-  if (!pToml.invariants) pToml.invariants = {};
+  if (!body.id) throw new Error("Missing required 'id' parameter.");
+  const source = personaSource(body.id, personasDir);
+  const displayName = body.displayName === undefined ? undefined : sanitizeSingleLineText(body.displayName, source.id);
+  const change = editProfile(source, { ...body, displayName });
+  if (!change) return { success: false as const, error: "伙伴资料已变化，请重新核对后再保存。" };
 
-  if (body.displayName !== undefined) {
-    pToml.persona.display_name = sanitizeSingleLineText(body.displayName, details.id);
-    pkg.fullName = pToml.persona.display_name;
-  }
-  if (body.summary !== undefined) {
-    pToml.persona.summary = body.summary.trim();
-    pkg.description = pToml.persona.summary;
-  }
-  if (body.owner !== undefined) {
-    pToml.speech_style.pronouns_target = [body.owner.trim(), "你"];
-  }
-  if (body.tone !== undefined) {
-    pToml.speech_style.tone = body.tone.trim();
-  }
-  if (body.traits && typeof body.traits === "object") {
-    pToml.persona.traits = body.traits;
-  }
-  if (body.invariants && typeof body.invariants === "object") {
-    pToml.invariants = body.invariants;
-  }
-
-  // Check the existing archive before changing either profile file; compile from the same snapshot.
-  const snapshot = cfg && readPersonaCognition(details.path, details.agentId);
-  fs.writeFileSync(path.join(details.path, "package.json"), JSON.stringify(pkg, null, 2), "utf-8");
-  fs.writeFileSync(path.join(details.path, "persona.toml"), stringifyToml(pToml), "utf-8");
-
-  const syncResult = compileAndSyncPersonaDetails(requirePersona(details.id, personasDir, cfg), cfg, snapshot);
-  return {
-    success: true,
-    persona: getPersona(details.id, personasDir, cfg),
-    syncResult,
-  };
+  // A corrupt snapshot must fail before either write. Sync the same authored source.
+  const snapshot = cfg && readPersonaCognition(source.path, source.agentId);
+  if (change.updatePackage) fs.writeFileSync(path.join(source.path, "package.json"), source.packageJson);
+  fs.writeFileSync(path.join(source.path, "persona.toml"), source.personaToml);
+  const syncResult = compileAndSyncPersonaDetails(source, cfg, snapshot);
+  return { success: true as const, before: change.before, persona: { id: source.id, profile: source.profile }, syncResult };
 }
 
 export function updatePersonaAvatar(
@@ -828,33 +543,19 @@ export function updatePersonaAvatar(
   if (!fs.existsSync(personaPath)) {
     throw new Error(`Persona '${safeId}' not found at ${personaPath}`);
   }
-  const match = /^data:image\/(png|jpeg|jpg|webp);base64,([A-Za-z0-9+/=]+)$/.exec(dataUrl.trim());
-  if (!match) {
-    throw new Error("Invalid avatar dataUrl: expected base64-encoded PNG, JPEG, or WebP");
-  }
-  const buf = Buffer.from(match[2], "base64");
-  if (buf.length > 512 * 1024) {
-    throw new Error("Avatar file too large (max 512 KiB)");
-  }
-  const targetAvatarPath = path.join(personaPath, "avatar.png");
-  fs.writeFileSync(targetAvatarPath, buf);
+  const avatarDataUrl = writeAvatar(personaPath, dataUrl);
 
   return {
     success: true,
     id: safeId,
-    avatarDataUrl: readAvatarDataUrl(targetAvatarPath),
+    avatarDataUrl,
     timestamp: new Date().toISOString(),
   };
 }
 
 export function updatePersona(
   id: string,
-  data: {
-    packageJson?: string;
-    personaToml?: string;
-    indexToml?: string;
-    chaptersToml?: string;
-  },
+  data: CardFiles,
   personasDir = getPersonasDir(),
 ) {
   const safeId = assertSafeId(id, "persona id");
@@ -862,56 +563,7 @@ export function updatePersona(
   if (!fs.existsSync(personaPath)) {
     throw new Error(`Persona '${safeId}' not found at ${personaPath}`);
   }
-
-  if (data.packageJson !== undefined) {
-    try {
-      JSON.parse(data.packageJson);
-    } catch (err: unknown) {
-      throw new Error(`Invalid package.json: ${toErrorMessage(err)}`);
-    }
-  }
-  if (data.personaToml !== undefined) {
-    try {
-      parseToml(data.personaToml);
-    } catch (err: unknown) {
-      throw new Error(`Invalid persona.toml: ${toErrorMessage(err)}`);
-    }
-  }
-  if (data.indexToml !== undefined) {
-    try {
-      parseToml(data.indexToml);
-    } catch (err: unknown) {
-      throw new Error(`Invalid script/index.toml: ${toErrorMessage(err)}`);
-    }
-  }
-  if (data.chaptersToml !== undefined) {
-    try {
-      parseToml(data.chaptersToml);
-    } catch (err: unknown) {
-      throw new Error(`Invalid script/chapters.toml: ${toErrorMessage(err)}`);
-    }
-  }
-
-  const updatedFiles: string[] = [];
-  const scriptDir = path.join(personaPath, "script");
-  fs.mkdirSync(scriptDir, { recursive: true });
-
-  if (data.packageJson !== undefined) {
-    fs.writeFileSync(path.join(personaPath, "package.json"), data.packageJson, "utf-8");
-    updatedFiles.push("package.json");
-  }
-  if (data.personaToml !== undefined) {
-    fs.writeFileSync(path.join(personaPath, "persona.toml"), data.personaToml, "utf-8");
-    updatedFiles.push("persona.toml");
-  }
-  if (data.indexToml !== undefined) {
-    fs.writeFileSync(path.join(scriptDir, "index.toml"), data.indexToml, "utf-8");
-    updatedFiles.push("script/index.toml");
-  }
-  if (data.chaptersToml !== undefined) {
-    fs.writeFileSync(path.join(scriptDir, "chapters.toml"), data.chaptersToml, "utf-8");
-    updatedFiles.push("script/chapters.toml");
-  }
+  const updatedFiles = updateCardFiles(personaPath, data);
 
   return {
     success: true,
@@ -931,17 +583,16 @@ export function appendChapterLine(
   },
   personasDir = getPersonasDir(),
 ) {
-  const current = getPersona(id, personasDir);
-  if (!current || !current.chaptersToml) {
-    throw new Error(`Persona or chapters.toml not found for '${id}'`);
-  }
-
-  const parsed = parseToml(current.chaptersToml) as any;
-  if (!parsed.chapters || !Array.isArray(parsed.chapters)) {
+  const safeId = assertSafeId(id, "persona id");
+  const file = path.join(personasDir, safeId, "script", "chapters.toml");
+  const raw = fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "";
+  if (!raw) throw new Error(`Persona or chapters.toml not found for '${id}'`);
+  const parsed = parseToml(raw) as { chapters?: { id?: string; lines?: unknown[] }[] };
+  if (!Array.isArray(parsed.chapters)) {
     throw new Error(`No chapters array found in chapters.toml`);
   }
 
-  const chapter = parsed.chapters.find((c: any) => c.id === chapterId) || parsed.chapters[0];
+  const chapter = parsed.chapters.find(c => c.id === chapterId) || parsed.chapters[0];
   if (!chapter) {
     throw new Error(`Chapter '${chapterId}' not found`);
   }
@@ -957,7 +608,7 @@ export function appendChapterLine(
   };
 
   chapter.lines.push(newLine);
-  updatePersona(current.id, { chaptersToml: stringifyToml(parsed) }, personasDir);
+  fs.writeFileSync(file, stringifyToml(parsed));
 
   return {
     success: true,
@@ -966,7 +617,6 @@ export function appendChapterLine(
     totalLines: chapter.lines.length,
   };
 }
-
 
 export function resolveTargetPersonaId(
   requestedId: string | undefined,

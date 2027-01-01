@@ -1,12 +1,13 @@
-import { createHash } from "node:crypto";
+import type { EmaBudgetPolicyConfig } from "@prism-shadow/ema-budget/pricing-policy.js";
 import type { EmaGlobalConfig } from "@prism-shadow/ema-penguin/project.js";
 import type { EmaTtsSynthesizer } from "@prism-shadow/ema-cognition/senses/index.js";
-import { SAFE_SEGMENT_RE, type WorkbenchResponse } from "../shared.js";
-import type { ActorHost, ActorStatus, Actors } from "./actor-host.js";
-import { listPersonaIds, publishedInstance } from "./persona-store.js";
+import { USD_TO_RMB } from "../currency.js";
+import type { ActorStatus, Actors } from "./actor-host.js";
+import { getOrCreateBudgetLedgerForPersona } from "./budget-ledger.js";
+import { publishedInstance } from "./persona-store.js";
 import { canSelectStudioVoice, studioVoice } from "./studio-voice.js";
 
-type Control = Pick<ActorHost, "status"> & Partial<Pick<ActorHost, "create" | "setEnabled">>;
+type Control = Pick<Actors, "status" | "create" | "setEnabled">;
 const MANAGED_STATES = new Set(["online", "offline", "paused", "starting"]);
 const tag = (value?: string) =>
   value && /^[a-z][a-z0-9_]{0,47}$/.test(value) ? value : undefined;
@@ -54,6 +55,26 @@ export async function setActivity(host: Control | undefined, id: string, enabled
   return { ok: reached(actor.state, enabled), id, stage: actor.state, actor };
 }
 
+// Only Studio can explicitly enrol an already published but unmanaged profile.
+// Looking at it (or asking Teacher to resume it) never grants that permission.
+export function studioActivity(actors: Actors, id: string) {
+  const current = actors.status(id);
+  const enrol = current.state === "unmanaged";
+  const set = enrol
+    ? actors.canEnrol?.(id) && actors.create?.bind(actors)
+    : MANAGED_STATES.has(current.state) && actors.setEnabled?.bind(actors);
+  if (!set) return;
+  return {
+    current, reason: tag(current.reason),
+    async change(enabled: boolean) {
+      if (enrol && !enabled) return;
+      const unchanged = reached(current.state, enabled);
+      const actor = unchanged ? current : await set(id, enabled);
+      return { actor, unchanged, ok: reached(actor.state, enabled), reason: tag(actor.reason) };
+    },
+  };
+}
+
 type Tone = { voice_id: string } | { inherit: true };
 export function toneSetting(cfg: EmaGlobalConfig, id: string, tts?: EmaTtsSynthesizer | null, change?: Tone) {
   const voice = studioVoice(cfg, id);
@@ -68,59 +89,18 @@ export function toneSetting(cfg: EmaGlobalConfig, id: string, tts?: EmaTtsSynthe
   return { ...result, id, configured, canSelectVoice, selected };
 }
 
-// Only the signed-in Studio administrator route calls this. An editor belongs
-// to one published companion and the setting it displayed, not just a folder ID.
-export async function studioActorSetting(
-  cfg: EmaGlobalConfig, actors: Actors | undefined, route: "/persona/tone" | "/persona/activity",
-  method: string, query: Record<string, string>, body: unknown, tts?: EmaTtsSynthesizer | null,
-): Promise<WorkbenchResponse> {
-  const fail = (status: number, stage = "invalid_request") => ({ status, body: { ok: false, stage } });
-  if (method !== "GET" && method !== "POST") return fail(405);
-  const read = method === "GET";
-  const headers = { "Cache-Control": "no-store" };
-  const fields = (body ?? {}) as Record<string, unknown>;
-  const id = read ? query.id : fields.id;
-  if (typeof id !== "string" || !SAFE_SEGMENT_RE.test(id)) return fail(400);
-  if (!read && (fields.confirm !== true || typeof fields.revision !== "string")) return fail(400);
-  try {
-    if (!listPersonaIds(cfg.personasDir).includes(id)) return fail(404, "unmanaged");
-    const instance = publishedInstance(cfg.personasDir, id);
-    if (!instance) return fail(409, "unmanaged");
-    const revision = (value: unknown) => createHash("sha256")
-      .update(JSON.stringify([route, id, instance, value])).digest("hex");
-    const only = (key: string) => Object.keys(fields).every(k => ["id", "revision", "confirm", key].includes(k));
-    if (route === "/persona/tone") {
-      const before = toneSetting(cfg, id, tts);
-      if (!("selected" in before)) return fail(409, before.stage);
-      const rev = revision(before.selected);
-      if (read) return { status: 200, headers, body: { ...before, revision: rev } };
-      if (fields.revision !== rev) return fail(409, "stale");
-      const change: Tone | undefined =
-        only("inherit") && fields.inherit === true ? { inherit: true } :
-        only("voice_id") && typeof fields.voice_id === "string" ? { voice_id: fields.voice_id } : undefined;
-      if (!change) return fail(400);
-      const saved = toneSetting(cfg, id, tts, change);
-      return saved.ok ? { status: 200, body: { ok: true, id, stage: saved.stage } } : fail(400, saved.stage);
-    }
-    if (!actors?.setEnabled) return fail(503, "host_missing");
-    const current = actors.status(id);
-    const { state, reason } = current;
-    const enrol = state === "unmanaged" && actors.create && actors.canEnrol?.(id);
-    if (!enrol && !MANAGED_STATES.has(state)) return fail(409, "unmanaged");
-    const activityRevision = ({state, version}: ActorStatus) => revision(version ? [state, version] : state);
-    const rev = activityRevision(current);
-    if (read) return { status: 200, headers, body: { ok: true, id, stage: "status", state, revision: rev,
-      ...(state === "offline" && { reason: tag(reason) }) } };
-    if (fields.revision !== rev) return fail(409, "stale");
-    if (!only("enabled") || typeof fields.enabled !== "boolean") return fail(400);
-    if (enrol && !fields.enabled) return fail(409, "unmanaged");
-    if (reached(state, fields.enabled))
-      return { status: 200, body: { ok: true, id, stage: "unchanged", revision: rev } };
-    const actor = enrol ? await actors.create!(id, true) : await actors.setEnabled(id, fields.enabled);
-    return reached(actor.state, fields.enabled)
-      ? { status: 200, body: { ok: true, id, stage: actor.state, revision: activityRevision(actor) } }
-      : { status: 503, body: { ok: false, stage: actor.state, reason: tag(actor.reason) } };
-  } catch {
-    return fail(503, "unavailable");
-  }
+export function allowance(cfg: EmaGlobalConfig, id: string, patch: Partial<EmaBudgetPolicyConfig>) {
+  const instance = publishedInstance(cfg.personasDir, id);
+  if (!instance) return { ok: false, stage: "unmanaged" };
+  const ledger = getOrCreateBudgetLedgerForPersona(id, cfg.personasDir);
+  if (!ledger || ledger.subject !== instance) return { ok: false, stage: "unmanaged" };
+  const change = Object.keys(patch).length > 0;
+  const changed = change && ledger.updatePolicy(patch);
+  const { policy, leisure } = ledger.getSummary(cfg.budget);
+  const cny = (amount: number) => Number((amount * USD_TO_RMB).toFixed(2));
+  return {
+    ok: true, id, stage: changed ? "saved" : change ? "unchanged" : "status",
+    leisure: { mode: policy.mode, dailyCny: cny(leisure.dailyCapUsd), monthlyCny: cny(leisure.monthlyCapUsd),
+      dailyCapped: leisure.dailyCapped, monthlyCapped: leisure.monthlyCapped, cnyPerUsd: USD_TO_RMB },
+  };
 }

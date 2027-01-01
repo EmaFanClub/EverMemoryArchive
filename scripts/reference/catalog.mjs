@@ -23,7 +23,7 @@ const packages = {
   "ema-actor": [
     "内部能力",
     "从世界来信、私聊或自主观察进入同一个角色会话。在模型运行中发言或行动，按真实回执提交。",
-    "[接收来信](../../packages/ema-actor/src/world.ts)或[选择观察时机](../../packages/ema-actor/src/observation.ts)，把感知和[记忆](#interfaces/SessionMemory)交给[角色会话](../../packages/ema-actor/src/session.ts)。[本轮动作](../../packages/ema-actor/src/actions.ts)经 [MCP](#interfaces/ActorMcp) 核实后执行。[宿主](#packages/use-ema)提供授权、模型连接和读写能力。",
+    "[接收来信](../../packages/ema-actor/src/world.ts)或[选择观察时机](../../packages/ema-actor/src/observation.ts)，把感知和[记忆](#interfaces/TurnMemory)交给[角色会话](../../packages/ema-actor/src/session.ts)。[本轮动作](../../packages/ema-actor/src/actions.ts)经 [MCP](#interfaces/ActorMcp) 核实后执行。[宿主](#packages/use-ema)提供授权、模型连接和读写能力。",
     "actor",
   ],
   "ema-transcript": [
@@ -35,7 +35,7 @@ const packages = {
   "ema-memory": [
     "内部能力",
     "从角色已提交的记录中选取经历、查找原话，维护场景归档与索引。",
-    "内置记忆从[角色记录](#packages/ema-transcript)、经历和获准回想的邀请中选取上文，不自行打开会话库或验证安装授权。[当前活动](#packages/ema-cognition)由感知核实，独立送入会话。",
+    "从[对话](#packages/ema-transcript)、经历和获准回想的邀请中[选取上文](../../packages/ema-memory/src/turn.ts)。宿主校验安装授权，提供模型连接；[联想](../../packages/ema-memory/src/association.ts)在这里排队并按听众复核。当前活动独立来自[感知](#packages/ema-cognition)。",
     "memory:替换角色记忆",
   ],
   "ema-world": [
@@ -94,8 +94,8 @@ const packages = {
   ],
   "use-ema": [
     "接入",
-    "在 Penguin 中运行角色与世界服务，挂载角色工具，提供管理接口、技能和命令。",
-    "不安装[工坊](#packages/ema-studio)也能运行。服务收集世界声明和角色卡，把来信交给对应角色。只有一个合格的[住处](world.md#hd0-与-room)时才接入；Room 在访客打开配对房间时才启动。",
+    "Penguin 加载的 EMA 服务。接入角色与世界，提供管理接口、技能和命令。",
+    "[启动](../../plugins/use-ema/src/index.ts)时接收角色卡和世界声明。宿主核对权限，把来信交给[角色](#packages/ema-actor)，把管理请求交给[对应操作](../../plugins/use-ema/src/routes/workbench.ts)。无需安装[工坊](#packages/ema-studio)也能运行。卸载时先停角色，再关闭世界。",
     "boot",
   ],
   "ema-studio": [
@@ -199,10 +199,10 @@ const contracts = [
     EmaWorldPluginRegistry: "列出世界插件的声明，或按世界标识查询一项声明。",
     EmaWorldPluginRegistrySlots: "分别接收世界适配器的模块来源和房间插件的启动回调。",
     EmaWorldContribution: "世界插件声明的标识、能力、配置项及可申请的跨世界操作。",
-    WorldSource: "插件提供已安装的模块地址，返回 `undefined` 则不在本机挂载这个 World。可选的 `settings`、`contact` 和 `residence` 分别支持本机配置、联系人核对和[住处](world.md#hd0-与-room)。这些函数不经 IPC 发送。",
+    WorldSource: "插件提供已安装的模块地址，返回 `undefined` 则不在本机挂载这个 World。可选的 `settings`、`contact`、`media` 和 `residence` 分别支持本机配置、联系人核对、站内媒体操作和[住处](world.md#hd0-与-room)。这些函数不经 IPC 发送。",
     WorldSettings: "插件解释本世界的配置字段，提交对应的修改。宿主控制配置写入和已挂载世界的请求入口。",
-    WorldContact: "插件按频道确定候选收件人，核实已配对的联系人。可选的 `passive` 查询回复窗口是否仍开放，未知不是许可。",
-    LocalWorld: "按世界标识留在宿主的配置和联系人能力。World 子进程离线时仍能读取配置，不能据此判断平台在线。",
+    WorldContact: "插件按频道确定候选收件人，核实已配对的联系人。可选的 `passive` 查询回复窗口是否仍开放，未知不是许可。`screen` 只读当前配对设备获准显示的记录。",
+    LocalWorld: "按世界标识留在宿主的配置、联系人和媒体能力。World 子进程离线时仍能读取配置，不能据此判断平台在线。",
     EmaWorldFactoryDeps: "创建适配器时传入的配置、存储和可选的来信、媒体处理函数。只有接入的住处取得 `publishScene`，向宿主推送现场变化。",
     EmaWorldCompanionDispatchRequest: "适配器交给宿主的来信，包含来源频道、说话人、内容和可选的接收角色。",
     EmaWorldCompanionDispatchResult: "宿主指定接收角色和回复方。接管回复不表示来信已入队，也不表示回复已发出或送达。",
@@ -226,7 +226,7 @@ const contracts = [
     WorldAccessPort: "世界通过此端口提供操作、申请访问或使用已获准的操作。",
   }],
   [world + "reading/discovery.ts", "world:公共书架", {
-    DiscoveryCard: ["缓存里的一份公开摘录，附来源、地址、标题、抓取时间以及可选的作者和分类。`DiscoveryShelf.read` 提供条目和建议，也能单独查明是否有可读摘录。角色查询目录只取得标题等信息和[摘录标识](../../plugins/use-ema/src/services/reading.ts#L66)。", "DiscoveryShelf.read", "readDiscoveryShelf"],
+    DiscoveryCard: ["缓存里的一份公开摘录，附来源、地址、标题、抓取时间以及可选的作者和分类。`DiscoveryShelf.read` 提供条目和建议，也能单独查明是否有可读摘录。角色查询目录只取得标题等信息和[摘录标识](../../packages/ema-world/src/reading/discovery.ts#L210)。", "DiscoveryShelf.read", "readDiscoveryShelf"],
   }],
   ["plugins/ema-world-bilibili/src/media-sense.ts", "world", {
     BilibiliMediaSenseResult: "B 站视听请求的结果，含处理方式、成功状态和可用的观察内容。",
@@ -297,8 +297,11 @@ const contracts = [
   }],
   [actor + "session.ts", "actor:任务与回复", {
     ActorConnection: ["宿主提供现场来源、记忆实现、模型连接、授权检查和读写能力。世界来信与私聊共用会话，分别处理发言。", "receiveWorld", "receivePrivate"],
-    SessionMemory: "按本轮实际接通的模型会话选取记忆。可接收接单、提交或失败通知。现场不依赖记忆。",
   }, actor + "world.ts"],
+  [memory + "turn.ts", "memory:替换角色记忆", {
+    OpenTurn: ["本轮可传给角色的记忆。按剩余篇幅给出材料，可以提供查询、检索准备和缩减内容的能力。", "openArchive"],
+    TurnMemory: "按实际接通的模型会话选取上文；可以接收接单、提交或失败的通知。当前活动单独来自感知。",
+  }],
   [transcript + "reader.ts", "actor:游标与传输", {
     ActorSession: ["同一代角色会话保留逻辑 ID 和整理起点。换模型句柄不换身份；进度按实际送入和本轮写入的位置推进。", "ActorReader.head", "ActorReader.read"],
   }],
@@ -307,8 +310,8 @@ const contracts = [
   }],
   [host + "services/session-memory.ts", "memory:替换角色记忆", {
     Memory: ["宿主按角色创建并复用的记忆实现。用 id 标识实现，open 提供本轮内容。可配自主观察时的回顾与卸载时的清理。", "defaultMemory", "localMemory", "noMemory"],
-    MemoryInput: ["自定义记忆本轮可用的角色、项目、实例、[感知事件](../../packages/ema-cognition/src/context-perception.ts#L5)、时刻、听众与篇幅。会话信息只含重置标识，不含记录正文。", "openMemory"],
-    MemoryTurn: ["返回本轮的上下文，可提供主动查回和提交回调。提交只通知本轮同一世界和频道新存的非空文字。", "openMemory"],
+    MemoryInput: ["自定义记忆本轮可用的角色、项目、实例、[感知事件](../../packages/ema-cognition/src/context-perception.ts#L5)、时刻、听众与篇幅。会话信息只含重置标识，不含记录正文。", "external"],
+    MemoryTurn: ["返回本轮的上下文，可提供主动查回和提交回调。提交只通知本轮同一世界和频道新存的非空文字。", "external"],
   }],
   [transcript + "reader.ts", "memory:近期对话的选取", {
     ActorMessage: ["角色日志中的一条来信或发言。回想外部来信时，[`worldSpeaker`](../../packages/ema-cognition/src/speaker.ts) 生成的署名与原话分开，不证明跨世界身份。私聊可提交空回复表示沉默；平台确认的主动发言可以单独入档。", "actorEvidence", "committedActorTurns"],
@@ -395,7 +398,7 @@ const provide = (m) =>
 const slotInfo = {
   "UseEmaPlugin.personas": "角色卡插件向 EMA 服务提供名称、标识和读取素材目录的函数。工坊从服务端列出可导入的角色卡。",
   "UseEmaPlugin.worlds": "插件声明世界标识、能力和配置项，并提供已安装模块的地址。World 子进程调用 createWorld 创建适配器，宿主保留可选的本机能力。",
-  "UseEmaPlugin.rooms": "房间插件登记一个接收启动函数的回调。宿主把启动函数交给插件，插件核对本机配对后再请求宿主打开 Room。",
+  "UseEmaPlugin.rooms": "房间插件登记一个接收启动函数的回调。住处声明的来访端可以请求打开本机配对；其他来访端只支持远端配对。",
   "PluginLibraryModule.cards": "插件提供名称、简介和分类，Penguin 据此在插件库展示卡片。",
   "PluginLibraryModule.deps": "声明插件运行所需的其他插件。[工坊](#packages/ema-studio)需要 [EMA 服务](#packages/use-ema)，服务本身不需要工坊。声明不代替在目标 Agent 上[启用技能和工作台](migration.md#升级工坊)。",
   "PluginLibraryModule.skills": "插件提供技能名称和说明文件目录，供宿主加载。执行命令时仍需核对调用者的权限。",

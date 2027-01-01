@@ -613,6 +613,7 @@ async function saveBudgetPolicy(): Promise<void> {
     if (data.personaId !== targetPersonaId) throw Error("伙伴已变更");
     state.budget = data;
     updateTopbarBudgetPill(data.summary);
+    if (data.changed === false) return setSaveStatus("预算设置没有变化。");
     finishEdit(signal);
   } catch (err) {
     if (saveSeq !== budgetSaveSeq || targetPersonaId !== state.currentId) return;

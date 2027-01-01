@@ -19,7 +19,8 @@ import type { Hono } from "hono";
 import { DEFAULT_PENGUIN_PROJECT_ID, EMA_APP_ID } from "@prism-shadow/ema-penguin/paths.js";
 import { EmaMediaScratchpad } from "@prism-shadow/ema-cognition/media-scratchpad.js";
 import { ensureEmaGlobalConfig } from "@prism-shadow/ema-penguin/project.js";
-import { assertSafeId, closeAllBudgetLedgers } from "./module.js";
+import { assertSafeId } from "./shared.js";
+import { retainBudgetLedgers } from "./services/budget-ledger.js";
 import { WorldProcess } from "./world-client.js";
 import {
   EmaPersonaRegistry,
@@ -32,10 +33,12 @@ import {
   type BindRoom,
   type EmaWorldContribution,
   type LocalWorld,
+  type Residence,
   type WorldSource,
   type RegisteredWorldPluginEntry,
 } from "./world-contract.js";
-import { createUseEmaRoutes } from "./routes.js";
+import { createUseEmaRoutes, forwardWorld, type UseEmaRoutesDeps } from "./routes.js";
+import { roomReceipt } from "./routes/chat.js";
 import { roomOrigin } from "./studio-chat.js";
 import { RoomProcess, pairedRoom } from "./children.js";
 import { ActorHost } from "./services/actor-host.js";
@@ -117,7 +120,7 @@ function collectWorldContributions(
     }
     const binding = source(req => client.ownerRequest({ world: safeWorldId }, req));
     if (binding === undefined) continue;
-    const { moduleUrl, residence, settings, contact, dispose } = binding;
+    const { moduleUrl, residence, settings, contact, media, dispose } = binding;
     if (dispose) mounts.defer(dispose);
     const url = new URL(moduleUrl);
     if (url.protocol !== "file:") throw Error("Expected an installed World module: " + safeWorldId);
@@ -151,7 +154,7 @@ function collectWorldContributions(
       configFields: Array.isArray(data.configFields) ? data.configFields : undefined,
     };
     worldsById.set(safeWorldId, installed);
-    if (settings || contact) local.set(safeWorldId, { settings, contact });
+    if (settings || contact || media) local.set(safeWorldId, { settings, contact, media });
     if (residence) homes.push(installed);
   }
   // Never assign a private archive by contribution order. Other Worlds can still run.
@@ -303,37 +306,39 @@ export class UseEmaPlugin {
     const world = this.world = new WorldProcess();
     const mounts = new AsyncDisposableStack();
     const senses = createSenseRuntime(emaConfig.configPath);
+    const runtime: UseEmaRoutesDeps = {
+      dataRoot, configPath: emaConfig.configPath, worldClient: world,
+      getTtsSynthesizer: senses.refreshSensesFromConfig,
+    };
     const requestWorld = async (path: string, init: RequestInit, owner?: "actor") => {
+      const request = new Request("http://world" + path, init);
       const res = owner
-        ? await world.ownerRequest(owner, new Request("http://world" + path, init))
-        : await this.routes.request(path, init);
+        ? await world.ownerRequest(owner, request)
+        : await forwardWorld(request, new URL(request.url).pathname, runtime);
       const ack = await res.json() as { ok?: boolean; blocked?: boolean };
       if (!res.ok && !(ack?.ok === false && ack.blocked)) throw Error("World request failed");
       return ack;
     };
     const actors = new ActorHost(dataRoot, emaConfig, world.openScene, requestWorld, this.memory, world.releaseActor);
-    const room = new RoomProcess(world, id => pairedRoom(id, actors, actors.localRoom?.code.chat ? this.routes : undefined));
-    let closeCompanion: (() => Promise<void>) | undefined;
+    runtime.actors = actors;
+    const room = new RoomProcess(world, id => {
+      const home = actors.residence;
+      if (!home || !actors.canVisit?.(home.id)) return;
+      return pairedRoom(id, actors, home.id === roomOrigin.world && home.code.chat
+        ? (body, onMotion) => roomReceipt(body, runtime, onMotion) : undefined);
+    });
     let stopping: Promise<void> | undefined;
-    const stop = () => stopping ??= (async () => {
-      // Actors still need World IPC to release their scenes. Close World before the ledgers.
-      await using cleanup = mounts;
-      cleanup.defer(() => world.dispose());
-      const clients = [() => room.dispose(), () => actors.dispose(), closeCompanion];
-      const results = await Promise.allSettled(clients.map(async close => close?.()));
-      const failed = results.find(result => result.status === "rejected");
-      if (failed) throw failed.reason;
-    })();
+    const stop = () => stopping ??= mounts.disposeAsync();
     try {
       const { entries, home } = collectWorldContributions(contributions.worlds ?? [], world, mounts);
       actors.local = world.local;
       if (home) {
         // Take executable code from the verified entry itself, not the contributor's return value.
-        const { residence: code }: Pick<NonNullable<ReturnType<WorldSource>>, "residence"> = await import(home.moduleUrl);
+        const { residence: code }: { residence: Residence } = await import(home.moduleUrl);
         if (typeof code?.Runtime !== "function") throw Error("Invalid residence: " + home.worldId);
         actors.residence = { id: home.worldId, code };
       }
-      const worldPlugins = [...entries.values()].map(
+      const worldPlugins = runtime.worldPlugins = [...entries.values()].map(
         ({ moduleUrl: _url, contributionId: _id, installation: _install, ...meta }) => meta,
       );
       this.worldPluginRegistry = {
@@ -341,7 +346,7 @@ export class UseEmaPlugin {
         get: id => worldPlugins.find(entry => entry.worldId === id),
       };
       const byId = collectPersonaContributions(contributions.personas ?? []);
-      const builtinPersonas = [...byId.values()];
+      const builtinPersonas = runtime.builtinPersonas = [...byId.values()];
       this.personaRegistry = {
         list: () => builtinPersonas,
         get: id => byId.get(id),
@@ -352,28 +357,32 @@ export class UseEmaPlugin {
         getAudioTranscriber: senses.getSttTranscriber,
       });
       mounts.defer(() => mediaScratchpad.dispose());
-      mounts.defer(closeAllBudgetLedgers);
+      mounts.defer(retainBudgetLedgers());
+      mounts.defer(() => world.dispose());
       const companion = createCompanionRuntime({
         actors,
         dataRoot, emaConfig, worldClient: world, mediaScratchpad,
       });
-      closeCompanion = companion.dispose;
+      // Drain all clients while World IPC, accounting and the media store are still live.
+      mounts.defer(async () => {
+        const results = await Promise.allSettled([room, actors, companion].map(async client => client.dispose()));
+        const failed = results.find(result => result.status === "rejected");
+        if (failed) throw failed.reason;
+      });
       registerHubCognitiveRoutes(world, { companion, senses, actors });
       registerHubMemoryAndMemoRoutes(world, companion);
       await world.start({
         dataRoot, configPath: emaConfig.configPath, entries: [...entries.values()], residence: home?.worldId,
       }, companion);
-      for (const { id, code } of contributions.rooms ?? []) {
+      // Older installations of the original residence predate viewer declarations.
+      const viewer = actors.residence?.code.viewer ?? (home?.worldId === roomOrigin.world
+        ? { id: "ema-world-room.host", from: "EmaRoomPlugin" } : undefined);
+      for (const { id, from, code } of contributions.rooms ?? []) {
         if (typeof code !== "function") continue;
-        mounts.defer((code as BindRoom)(room.start));
-        if (id === "ema-world-room.host") actors.localViewer = roomOrigin.world;
+        const paired = !!viewer?.id && !!viewer.from && id === viewer.id && from === viewer.from;
+        if (paired) actors.canVisit = room.matches;
+        mounts.defer((code as BindRoom)(paired ? room.start : room.remote));
       }
-      const runtime = {
-        dataRoot, configPath: emaConfig.configPath, actors, builtinPersonas, worldPlugins,
-        worldClient: world,
-        getTtsSynthesizer: senses.refreshSensesFromConfig,
-        checkProactiveOutboundBrake: companion.checkProactiveOutboundBrake,
-      };
       this.routes = createUseEmaRoutes(runtime);
       this.mcp = actors.mcp.routes(readCalls(this.runningTools));
       actors.mcpUrl = () => {
@@ -383,7 +392,7 @@ export class UseEmaPlugin {
         return port ? `http://${loopback}:${port}/api/ema/mcp` : undefined;
       };
       actors.mounted = id => world.mounted.has(id);
-      this.teacher = teacherCommand(runtime, actors, this.usage, id => companion.microDreamCoordinators.get(id)?.getStatus());
+      this.teacher = teacherCommand(runtime, actors, this.usage, companion.dreamStatus);
       effect(stop);
       actors.restore();
       companion.start();

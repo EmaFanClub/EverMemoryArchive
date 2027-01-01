@@ -10,6 +10,7 @@ const input = (world: string) => ({
   world, id: "local-id", partId: "room", sender: { id: "sender", name: "fixture" },
   content: world, timestamp: 1,
 });
+const direct = (actor: string) => ({ actor, mode: "prompt", basis: "direct" } as const);
 
 it("routes attachments and acknowledgements by World without rewriting message IDs", async () => {
   const queue = new SimpleEmaInputBatcher();
@@ -49,9 +50,7 @@ it("requires a consumer for each deferred partition, even when a listener detach
 });
 
 it("hands off B while A is busy, keeping A's follow-ups together and open to late media", async () => {
-  const queue = new SimpleEmaInputBatcher({ deferredAck: true, attention: {
-    classify: m => ({ actor: m.partId, mode: "prompt", basis: "direct" }), record() {},
-  } });
+  const queue = new SimpleEmaInputBatcher({ deferredAck: true, attention: { record() {} } });
   let release!: () => void;
   const gate = new Promise<void>(resolve => { release = resolve; });
   const seen: string[] = [];
@@ -62,18 +61,18 @@ it("hands off B while A is busy, keeping A's follow-ups together and open to lat
       if (batch[0].id === a.id) await gate;
       seen.push("done " + queue.recipient(batch));
     });
-    queue.push(a);
+    queue.push(a, direct("A"));
     const first = queue.flush();
     const next = { ...a, id: "next" };
-    queue.push(next);
-    queue.push(b);
+    queue.push(next, direct("A"));
+    queue.push(b, direct("B"));
     expect(await queue.flush()).toMatchObject([b]);
     expect(seen).toEqual([a.id, "other", "done B"]);
     expect(queue.hasUnanswered("one", "B")).toBe(false);
     expect(queue.hasUnanswered("one", "A")).toBe(true);
     const media = [{ kind: "image", url: "image:A" }] as const;
     expect(queue.attachToPending(next, media)).toBe(true);
-    queue.push({ ...a, id: "last" });
+    queue.push({ ...a, id: "last" }, direct("A"));
     release();
     expect(await first).toMatchObject([a, { ...next, attachments: media }, { id: "last" }]);
     expect(seen.slice(-3)).toEqual(["done A", "next+last", "done A"]);
@@ -84,7 +83,7 @@ it.each(["handoff", "posted", "uncertain"] as const)("persists %s before the lis
   const db = new DatabaseSync(":memory:");
   const events: string[] = [];
   const queue = new SimpleEmaInputBatcher({ db, deferredAck: true, attention: {
-    classify: () => ({ actor: "a", mode: "prompt", basis: "direct" }), record(e) { events.push(e.stage); },
+    record(e) { events.push(e.stage); },
   } });
   let release!: () => void;
   const gate = new Promise<void>(resolve => { release = resolve; });
@@ -102,7 +101,7 @@ it.each(["handoff", "posted", "uncertain"] as const)("persists %s before the lis
       }
       await gate;
     });
-    queue.push(input("one"));
+    queue.push(input("one"), direct("a"));
     const flight = queue.flush();
     expect(before).toBe("batched");
     expect(status()).toBe(stage === "handoff" ? "handoff" : "completed");
@@ -120,9 +119,7 @@ it.each(["handoff", "posted", "uncertain"] as const)("persists %s before the lis
 
 it.each(["full", "reopened"])("blocks POST if the whole batch cannot be claimed: %s", async failure => {
   const db = new DatabaseSync(":memory:");
-  const queue = new SimpleEmaInputBatcher({ db, deferredAck: true, attention: {
-    classify: () => ({ actor: "a", mode: "prompt", basis: "direct" }), record() {},
-  } });
+  const queue = new SimpleEmaInputBatcher({ db, deferredAck: true, attention: { record() {} } });
   const log = vi.spyOn(console, "error").mockImplementation(() => {});
   const send = vi.fn();
   try {
@@ -133,8 +130,8 @@ it.each(["full", "reopened"])("blocks POST if the whole batch cannot be claimed:
       queue.note(batch, "handoff");
       send();
     });
-    queue.push(input("one"));
-    queue.push({ ...input("one"), id: "last" });
+    queue.push(input("one"), direct("a"));
+    queue.push({ ...input("one"), id: "last" }, direct("a"));
     await queue.flush();
     expect(send).not.toHaveBeenCalled();
     expect(log).toHaveBeenCalledOnce();
@@ -145,9 +142,7 @@ it.each(["full", "reopened"])("blocks POST if the whole batch cannot be claimed:
 
 it("remembers arrival order, not completion order, while stopping two actors", async () => {
   vi.useFakeTimers();
-  const queue = new SimpleEmaInputBatcher({ deferredAck: true, attention: {
-    classify: m => ({ actor: m.id, mode: "prompt", basis: "direct" }), record() {},
-  } });
+  const queue = new SimpleEmaInputBatcher({ deferredAck: true, attention: { record() {} } });
   const channel = "one:room";
   let release!: () => void;
   const gate = new Promise<void>(resolve => { release = resolve; });
@@ -160,14 +155,14 @@ it("remembers arrival order, not completion order, while stopping two actors", a
       settled.push(actor);
     });
     const old = { ...input("one"), partId: channel, id: "old" };
-    queue.push(old);
-    queue.push({ ...old, id: "new", timestamp: 0 });
-    expect(queue.push(old)).toBe(false);
+    queue.push(old, direct("old"));
+    queue.push({ ...old, id: "new", timestamp: 0 }, direct("new"));
+    expect(queue.push(old, direct("old"))).toBe(false);
     expect(queue.latestRecipient(undefined, channel)).toBe("new");
     expect(queue.latestRecipient("two", channel)).toBeUndefined();
     const flight = queue.flush();
     const done = queue.stop()!.then(() => settled.push("stopped"));
-    expect(queue.push({ ...old, id: "late" })).toBe(false);
+    expect(queue.push({ ...old, id: "late" }, direct("late"))).toBe(false);
     await vi.advanceTimersByTimeAsync(0);
     expect(settled).toEqual(["new"]);
     expect(queue.hasUnanswered("one", channel)).toBe(true);
@@ -183,9 +178,7 @@ it("remembers arrival order, not completion order, while stopping two actors", a
 it.each([true, false])("retries just the failed World with deferred ack, scheduling=%s", async scheduled => {
   const queue = new SimpleEmaInputBatcher({
     deferredAck: true,
-    attention: scheduled ? {
-      classify: () => ({ actor: "fixture", basis: "direct", mode: "prompt" }), record() {},
-    } : undefined,
+    attention: scheduled ? { record() {} } : undefined,
   });
   const log = vi.spyOn(console, "error").mockImplementation(() => {});
   let failed = false;
@@ -196,8 +189,9 @@ it.each([true, false])("retries just the failed World with deferred ack, schedul
         throw Error("retry one");
       }
     });
-    queue.push(input("one"));
-    queue.push(input("two"));
+    const ticket = scheduled ? direct("fixture") : undefined;
+    queue.push(input("one"), ticket);
+    queue.push(input("two"), ticket);
     expect((await queue.flush()).map(m => m.world)).toEqual(["one", "two"]);
     expect(queue.hasUnanswered("two", "room")).toBe(false);
     expect(await queue.flush()).toMatchObject([input("one")]);

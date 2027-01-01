@@ -40,7 +40,7 @@ export function stopAccess() {
   if (block) { block.hidden = true; block.replaceChildren(); }
 }
 
-async function call(body?: unknown): Promise<Row[]> {
+async function call(body?: unknown) {
   const response = await fetch(apiUrl("access/worlds"), {
     method: body ? "POST" : "GET",
     credentials: "same-origin",
@@ -51,10 +51,8 @@ async function call(body?: unknown): Promise<Row[]> {
     },
     body: body ? JSON.stringify(body) : undefined,
   });
-  const json = await response.json();
-  if (!response.ok || !Array.isArray(json.requests))
-    throw Error(json.error || "无法读取世界权限。");
-  return json.requests;
+  if (!response.ok) throw Error((await response.json()).error || "无法读取世界权限。");
+  return response;
 }
 function entry(row: Row) {
   const box = make("article"),
@@ -84,14 +82,13 @@ function entry(row: Row) {
       window.clearTimeout(timer);
       b.disabled = true;
       try {
-        const rows = await call({ id: row.id, action, duration });
-        if (id === epoch && editing("step-world")) render(rows);
+        await call({ id: row.id, action, duration });
       } catch (e) {
         if (id === epoch && editing("step-world")) showError(e instanceof Error ? e.message : "操作未生效");
       } finally {
         if (id === epoch) {
-          busy = false;
-          b.disabled = false;
+          // Retire stale controls before fetching the authoritative list.
+          stopAccess();
           void refreshAccess();
         }
       }
@@ -145,7 +142,9 @@ export async function refreshAccess() {
   if (timer) clearTimeout(timer);
   const id = ++epoch;
   try {
-    const rows = await call();
+    const response = await call();
+    const rows = (await response.json()).requests;
+    if (!Array.isArray(rows)) throw Error();
     if (id === epoch && editing("step-world")) render(rows);
   } catch {
     if (id === epoch && editing("step-world")) {

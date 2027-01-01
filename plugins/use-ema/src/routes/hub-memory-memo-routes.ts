@@ -10,17 +10,8 @@ import {
 } from "@prism-shadow/ema-memory/archive/store.js";
 import type { EmaGlobalConfig } from "@prism-shadow/ema-penguin/project.js";
 import type { SimpleEmaRouter } from "@prism-shadow/ema-world/router.js";
-import { assertSafeId } from "../shared.js";
+import { assertSafeId, jsonRes } from "../shared.js";
 import { listPersonaIds } from "../services/persona-store.js";
-
-function jsonRes(body: unknown, status: number, noStore = false): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: noStore
-      ? { "content-type": "application/json", "cache-control": "no-store" }
-      : { "content-type": "application/json" },
-  });
-}
 
 function resolveMemoryPersonaId(
   rawPersona: string | null,

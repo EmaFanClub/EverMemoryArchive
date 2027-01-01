@@ -46,6 +46,31 @@ export interface WorkbenchResponse {
   bytes?: Uint8Array;
 }
 
+// Per-call values, not part of the wire request or the public SDK.
+export interface WorkbenchContext extends WorkbenchRequest {
+  query: Record<string, string>;
+  personasDir: string;
+  globalCfg: EmaGlobalConfig;
+  runtime: UseEmaRuntimeOptions;
+  host?: WorkbenchHost;
+  studio?: import("./services/studio-receipts.js").StudioScope;
+  studioEdit?: import("./routes/studio-edits.js").ApplyStudioEdit;
+  onMotion?: (motion: object) => void;
+  getTtsSynthesizer?: () => import("@prism-shadow/ema-cognition/senses/index.js").EmaTtsSynthesizer | null;
+}
+
+type Operation = (ctx: WorkbenchContext) => WorkbenchResponse | Promise<WorkbenchResponse>;
+export interface WorkbenchOperation {
+  handle: Operation;
+  access?: "admin" | "scope" | "project";
+  edit?: boolean;
+  json?: boolean;
+  studioOnly?: boolean;
+  motion?: boolean;
+  maxBytes?: number;
+}
+export type WorkbenchRoutes = Record<string, Operation | WorkbenchOperation>;
+
 export interface UseEmaRuntimeOptions {
   actors?: import("./services/actor-host.js").Actors;
   /** Penguin server data root (e.g. Paths.root). */
@@ -151,4 +176,8 @@ export function warnNonFatal(scope: string, err: unknown): void {
   if (process.env.EMA_DEBUG_NONFATAL === "1") {
     console.warn(`[use-ema:${scope}] ${toErrorMessage(err)}`);
   }
+}
+
+export function jsonRes(body: unknown, status = 200, noStore = false): Response {
+  return Response.json(body, { status, headers: noStore ? { "cache-control": "no-store" } : undefined });
 }

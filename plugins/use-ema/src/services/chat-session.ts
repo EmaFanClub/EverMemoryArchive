@@ -10,8 +10,12 @@ import { privateOrigin } from "@prism-shadow/ema-world/settings.js";
 import { worldSpeaker } from "@prism-shadow/ema-cognition/speaker.js";
 import { inActorTurn } from "@prism-shadow/ema-actor";
 import { recordWorldPost } from "@prism-shadow/ema-actor/actions.js";
+import { readActorProfile } from "@prism-shadow/ema-persona/card.js";
 import { actorQueueKey, assertSafeId, getPersonasDir, toAgentId } from "../shared.js";
-import { readActorProfile } from "./persona-store.js";
+
+function chatDirectory(personaId: string, personasDir: string) {
+  return path.join(personasDir, assertSafeId(personaId, "persona id"));
+}
 
 /**
  * Serializes all foreground actor-session mutations (World inbound batches, defer wakeups,
@@ -21,7 +25,7 @@ import { readActorProfile } from "./persona-store.js";
 export function enqueueCompanionTurn<T>(
   personaId: string, fn: () => Promise<T>, personasDir: string, signal?: AbortSignal,
 ): Promise<T> {
-  const directory = path.join(personasDir, assertSafeId(personaId, "persona id"));
+  const directory = chatDirectory(personaId, personasDir);
   return inActorTurn(actorQueueKey(directory), async () => {
     // Autonomous turns and chat share this queue. The lease also covers overlapping plugin
     // instances during reload; short archive writes remain available for ACKs.
@@ -57,31 +61,27 @@ export function chatStore(directory: string) {
   return new ActorStore<PersonaChatMessage>(directory);
 }
 
-function emptyArchive(id: string, displayName: string): PersonaChatSession {
+function emptyChat(directory: string, displayName = readActorProfile(directory).charName): PersonaChatSession {
+  const id = path.basename(directory);
   return {
     personaId:id, agentId:toAgentId(id), title:`与 ${displayName} 对话`,
     updatedAt:new Date().toISOString(), messages:[],
   };
 }
 
-function emptyChat(personaId: string, personasDir: string) {
-  const id = assertSafeId(personaId, "persona id");
-  return emptyArchive(id, readActorProfile(path.join(personasDir, id)).charName);
-}
-
 export function readSavedChat(
   personaId: string,
   personasDir: string,
 ): PersonaChatSession | undefined {
-  const safeId = assertSafeId(personaId, "persona id");
-  return chatStore(path.join(personasDir, safeId)).read();
+  return chatStore(chatDirectory(personaId, personasDir)).read();
 }
 
 export function getPersonaChatState(
   personaId: string,
   personasDir = getPersonasDir(),
 ): PersonaChatSession {
-  return readSavedChat(personaId, personasDir) ?? emptyChat(personaId, personasDir);
+  const directory = chatDirectory(personaId, personasDir);
+  return chatStore(directory).read() ?? emptyChat(directory);
 }
 
 // A display label is not proof of identity. Never write it into the actor's log.
@@ -123,7 +123,7 @@ export function studioChat(chat: PersonaChatSession) {
 }
 
 export function readStudioChat(id: string, personasDir: string, previous?: string) {
-  const store = chatStore(path.join(personasDir, id));
+  const store = chatStore(chatDirectory(id, personasDir));
   const headers = { "Cache-Control": "private, no-store", ETag: "" };
   const unchanged = (version: string) => {
     headers.ETag = 'W/"' + crypto.hash("sha256", version) + '"';
@@ -131,15 +131,15 @@ export function readStudioChat(id: string, personasDir: string, previous?: strin
   };
   let chat = store.read(unchanged);
   if (!chat && !headers.ETag) {
-    chat = emptyChat(id, personasDir);
+    chat = emptyChat(store.directory);
     if (unchanged(JSON.stringify([store.instance, id, chat.title]))) chat = undefined;
   }
   return chat ? { status: 200, headers, body: { success: true, chat: studioChat(chat) } } : { status: 304, headers };
 }
 
 export function actorArchive(id: string, personasDir: string, displayName?: string) {
-  const directory = path.join(personasDir, assertSafeId(id, "persona id"));
-  return chatStore(directory).recover().read() ?? emptyArchive(id, displayName ?? readActorProfile(directory).charName);
+  const directory = chatDirectory(id, personasDir);
+  return chatStore(directory).recover().read() ?? emptyChat(directory, displayName);
 }
 
 /** Snapshot the chat generation before handing a draft to the device. This is
@@ -147,8 +147,8 @@ export function actorArchive(id: string, personasDir: string, displayName?: stri
  * a draft, or an unacknowledged send; never roll back a newer chat on ACK. */
 export function prepareWorldDelivery(personaDir: string, { world, channel }: ActorAudience) {
   const store = chatStore(personaDir).recover();
-  const id = assertSafeId(path.basename(personaDir), "persona id");
-  const started = store.head() ?? emptyArchive(id, readActorProfile(personaDir).charName);
+  assertSafeId(path.basename(personaDir), "persona id");
+  const started = store.head() ?? emptyChat(personaDir);
   return (confirmed: boolean, at: number, receipt: string, text: string) => {
     if (confirmed) recordWorldPost(store, started, { world, channel, messageId:receipt, text, sentAtMs:at });
   };
@@ -158,9 +158,8 @@ export function resetPersonaChatState(
   personaId: string,
   personasDir = getPersonasDir(),
 ): PersonaChatSession {
-  const safeId = assertSafeId(personaId, "persona id");
-  const store = chatStore(path.join(personasDir, safeId));
-  const seed = emptyChat(safeId, personasDir);
+  const store = chatStore(chatDirectory(personaId, personasDir));
+  const seed = emptyChat(store.directory);
   seed.resetId = crypto.randomUUID();
   store.reset(seed);
   return seed;

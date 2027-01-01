@@ -297,21 +297,18 @@ describe("archive safety",()=>{
 });
 
 it("scopes model receipts and chat overrides to the signed-in Studio account and companion",async()=>{
-  const {Hono}=await import("hono");
-  const {createUseEmaRoutes}=await import("../src/routes.js");
+  const {studioApp}=await import("./studio.js");
   const {resolveEmaConfig}=await import("../src/shared.js");
   const {readStudioModel}=await import("../src/routes/studio-model.js");
   const {id,dir,personasDir,read}=fixture();
   const runtime={dataRoot:dirname(personasDir),personasDir}, cfg=resolveEmaConfig(runtime);
   const catalogue=await import("../src/services/model-catalog.js"), chat=await import("../src/studio-chat.js");
-  const model={provider:"custom",modelId:"other"}, projectId="default_project", scope={userId:"first",projectId};
+  const model={provider:"custom",modelId:"other"}, projectId="default_project", scope={userId:"first",projectId,isAdmin:true};
   const models=vi.spyOn(catalogue,"listAvailableChatModels").mockResolvedValue({models:[{...model,displayName:"Other",configured:true}],recommended:null});
   const session=read();
   const send=vi.spyOn(chat,"sendPersonaChatMessage").mockResolvedValue({chat:session,reply:session.messages[0]});
   vi.stubGlobal("fetch",vi.fn(()=>{throw Error("unexpected external call");}));
-  const app=new Hono<{Variables:{user:{userId:string;isAdmin:boolean};sessionVia:string}}>();
-  app.use("*",async(c,next)=>{c.set("user",{userId:scope.userId,isAdmin:true});c.set("sessionVia","desktop");await next();});
-  app.route("/",createUseEmaRoutes(runtime));
+  const app=studioApp(runtime,scope,"desktop","/");
   const post=(path:string,values:object)=>app.request("/persona/"+path,{
     method:"POST",headers:{"content-type":"application/json",
       ...(path==="model"&&{"X-Ema-Edit":encodeURIComponent(JSON.stringify({requestId:randomUUID()}))})},

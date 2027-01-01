@@ -7,6 +7,7 @@ import { openTextWorld } from "../src/services/text-world.js";
 import { mkdirSync, mkdtempSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { managedAt } from "./actor-tools.js";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { hash } from "node:crypto";
 import type { ActorBinding } from "@prism-shadow/ema-penguin/observation.js";
@@ -184,7 +185,7 @@ it("holds a due quiet turn behind an inbound message and consumes only live cues
     await q.room("rest",{},()=>{});
     return {speech:""};
   },60);
-  const actors={local,status:()=>({state:"online" as const}),space:()=>spaces,port:()=>actor};
+  const actors={local,status:()=>({state:"online" as const}),managed:managedAt(spaces),port:()=>actor};
   const sink=contextSink(world,resolve,home,new ContextPerception(),actors);
   const signal={channel,sender:"obs:101",reason:"reply-unavailable" as const};
   expect(sink(signal)).toBeUndefined();
@@ -196,7 +197,7 @@ it("holds a due quiet turn behind an inbound message and consumes only live cues
   sink(signal)!.supersede();
   sink(signal)!.release!();
   expect(sink(signal)).toBeDefined();
-  const inbox=createInbox(resolve,home,actors);
+  const inbox=createInbox(home,actors);
   const stage=(stage:"queued"|"submitted"|"done")=>inbox.record({stage,ref:"in",at:Date.now(),
     actor:"iris",basis:"contact",mode:"prompt",queued:now*1000,count:1});
   stage("queued");

@@ -18,7 +18,6 @@ export function priorityBasis(input: EmaInput, peers: () => readonly string[] | 
 
 /** The queue stores a private random receipt, never a copy of the payload in its event log. */
 export interface InboxAttention {
-  classify(input: EmaInput): InboxRoute | undefined;
   record(event: InboxEvent): void;
 }
 
@@ -306,19 +305,12 @@ export class SimpleEmaInputBatcher implements EmaInputBatcher {
     return ticketFrom(row?.inbox_ticket as string | null)?.actor;
   }
 
-  private offer(input: EmaInput, queued: number): Ticket | undefined {
-    try {
-      const route = this.attention?.classify(input);
-      if (isInboxRoute(route)) return { actor:route.actor, basis:route.basis, mode:route.mode,
-        ref:randomUUID(), queued };
-    } catch { /* an unavailable policy must not make a World deaf */ }
-    return undefined;
-  }
-
   /** Only a new, persisted arrival should update the host's channel routing. */
-  push(input: EmaInput): boolean {
+  push(input: EmaInput, route?: InboxRoute): boolean {
     if (this.stopped) return false;
-    const queued = Date.now(), ticket = this.offer(input,queued);
+    const queued = Date.now();
+    const ticket = this.attention && isInboxRoute(route)
+      ? {actor: route.actor, basis: route.basis, mode: route.mode, ref: randomUUID(), queued} : undefined;
     try {
       const write = this.insertStmt.run(
         input.id,

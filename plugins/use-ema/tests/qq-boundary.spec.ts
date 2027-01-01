@@ -49,7 +49,7 @@ it("keeps the actor's clock and applies the current QQ policy only to actual del
   });
   const mediaScratchpad=new EmaMediaScratchpad({dir:join(dataRoot,"scratchpad")});
   const snapshot={state:"online" as const,activity:"reading",attention:"ready",nextAt:time/1000+180};
-  const actors={port:()=>undefined,space:()=>undefined,
+  const actors={port:()=>undefined,managed:()=>undefined,
     status:(id:string)=>id===actor?snapshot:{state:"unmanaged" as const}};
   const timers=vi.getTimerCount();
   const runtime=createCompanionRuntime({dataRoot,emaConfig:loadEmaGlobalConfig(cfg.configPath),
@@ -65,7 +65,6 @@ it("keeps the actor's clock and applies the current QQ policy only to actual del
     });
     expect((await hub.router.app.request(archive,{method:"POST"})).status).toBe(405);
     expect(vi.getTimerCount()).toBe(timers);
-    expect(runtime.deliveryStores.size).toBe(0);
     const app=createUseEmaRoutes({worldClient:hub,checkProactiveOutboundBrake:runtime.checkProactiveOutboundBrake});
     const results:string[]=[];
     const send=async(body:object)=>{
@@ -94,5 +93,4 @@ it("keeps the actor's clock and applies the current QQ policy only to actual del
     expect(rows.all()).toMatchObject([{channelId,adapterMessageId:"fixture-ack"}]);
     expect(vi.getTimerCount()).toBe(timers);
   } finally { await runtime.dispose();mediaScratchpad.dispose();vi.useRealTimers(); }
-  expect(runtime.deliveryStores.size).toBe(0);
 });

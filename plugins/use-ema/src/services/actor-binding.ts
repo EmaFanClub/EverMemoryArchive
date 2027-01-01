@@ -31,19 +31,7 @@ export function currentBinding(binding: ActorBinding): boolean {
   return isDeepStrictEqual(actorBinding(directory, project, space, dirname(privateDir)), binding);
 }
 
-// Missing ownership and a revoked managed grant are different: only the first
-// permits an independent installation to supply a contact.
-export function managedBinding(directory: string, project: string, actors?: Actors) {
-  if (!actors) return;
-  const id = basename(directory);
-  const { state } = actors.status(id);
-  if (state === "unmanaged") return;
-  const root = actors.space(id);
-  const binding = root ? actorBinding(directory, project, "studio:chat", root) : undefined;
-  return { binding, root, offline: state !== "online" };
-}
-
 export function boundActor(directory: string, project: string, actors?: Actors) {
-  const managed = managedBinding(directory, project, actors);
+  const managed = actors?.managed(directory, project);
   return managed ? managed.binding : actorBinding(directory, project, "studio:chat");
 }

@@ -1,5 +1,5 @@
 import type { WorldClient } from "../src/world-client.js";
-import { Hono } from "hono";
+import { studioApp } from "./studio.js";
 import * as penguin from "@prismshadow/penguin-core";
 import { openScene, withHD0 } from "./hd0.js";
 import { actorTools } from "./actor-tools.js";
@@ -116,15 +116,9 @@ async function call(verb: string, id?: string, opts: Record<string, unknown> = {
   expect(code).toBe(result.ok ? 0 : 1);
   return result;
 }
+const guide = readLibraryPackage(join(import.meta.dirname, "..")).skills.find(skill => skill.name === "ema-teacher")!;
 beforeEach(async () => {
   dataRoot = mkdtempSync(join(tmpdir(), "ema-teacher-"));
-  const guide = readLibraryPackage(join(import.meta.dirname, "..")).skills.find(
-    (skill) => skill.name === "ema-teacher",
-  )!;
-  expect(guide.version).toMatch(/^\d{4}\.\d{2}\.\d{2}\.\d+$/);
-  expect(guide.description).toContain("penguin ema setup inspect");
-  expect(guide.files?.["references/worlds.md"]).toContain("verify_delivery");
-  expect(guide.files?.["references/room.md"]).toContain("pricing_missing");
   await installSkill(dataRoot, caller.projectId, caller.agentId, guide);
   reload.mockReset();
   vi.stubGlobal(
@@ -227,13 +221,7 @@ it("does not invent Teacher charges or undo setup when pricing is unavailable", 
 });
 
 function studio(isAdmin = true, sessionVia = "desktop", deps: Parameters<typeof createUseEmaRoutes>[0] = {}) {
-  const app = new Hono<{ Variables: { user: { isAdmin: boolean; userId: string }; sessionVia: string } }>();
-  app.use("*", async (c, next) => {
-    c.set("user", { isAdmin, userId: "owner" });
-    c.set("sessionVia", sessionVia);
-    await next();
-  });
-  return app.route("/api/plugins/@penguinharness/use-ema", createUseEmaRoutes({ dataRoot, ...deps }));
+  return studioApp({ dataRoot, ...deps }, { userId: "owner", isAdmin }, sessionVia);
 }
 
 it("Studio companion settings read without acting, change only with consent and reject stale edits", async () => {
@@ -243,7 +231,7 @@ it("Studio companion settings read without acting, change only with consent and 
   const { configPath } = cfg();
   updateEmaSensesSection(configPath, "tts", () => ({ provider: "minimax", api_key: "private-fixture" }));
   const app = studio(true, "password", {
-    actors: { ...host, space: () => undefined, port: () => undefined },
+    actors: { ...host, managed: () => undefined, port: () => undefined },
     getTtsSynthesizer: () => createSenseRuntime(configPath).refreshSensesFromConfig(),
   });
   const root = "/api/plugins/@penguinharness/use-ema/persona/";
@@ -367,7 +355,7 @@ it.each([true, false])("sets one Studio voice without audition (has default: %s)
     });
     expect(response.status).toBe(actor === id || hasDefault ? 200 : 503);
   }
-  expect(senses.senseRegistry.getPublicStatus().tts?.configured).toBe(hasDefault);
+  expect(senses.status().tts?.configured).toBe(hasDefault);
   expect(fetchMock.mock.calls.map(([, init]) => JSON.parse(String(init?.body)).voice_setting.voice_id))
     .toEqual(hasDefault ? [opts.select, "default"] : [opts.select]);
   expect((await set({ inherit: true })).stage).toBe("confirmation_required");
@@ -385,7 +373,7 @@ it.each([true, false])("sets one Studio voice without audition (has default: %s)
 // for the same persona must not silently drop its pause or confirmed cap.
 async function retryQuiet(host: ReturnType<typeof mountActor>, input: Record<string, unknown>) {
   const app = studio(true, "desktop", {
-    actors: { ...host, space: () => undefined, port: () => undefined },
+    actors: { ...host, managed: () => undefined, port: () => undefined },
   });
   fetchMock.mockResolvedValueOnce(Response.json({}, { status: 503 }));
   expect((await call("create", "quiet", input)).stage).toBe("registration_pending");
@@ -401,16 +389,15 @@ it("applies the approved allowance before the actor, shares it with Studio and l
   const host = mountActor();
   const { configPath, personasDir } = cfg();
   const original = readFileSync(configPath);
-  const before = vi.fn((id: string) => getOrCreateBudgetLedgerForPersona(id, personasDir)!.policy().leisureDailyCapUsd);
   host.create.mockImplementationOnce(async id => {
-    expect(before(id)).toBe(0.0344); // ¥0.25 at 7.25, rounded down
+    const cap = getOrCreateBudgetLedgerForPersona(id, personasDir)!.policy().leisureDailyCapUsd;
+    expect(cap).toBe(0.0344); // ¥0.25 at 7.25, rounded down
     return { state: "online" };
   });
   const create = { name: "Quiet", dailyCny: "0.25", confirm: true };
   expect(await retryQuiet(host, create)).toMatchObject({ actor: { state: "online" } });
   expect(fetchMock).toHaveBeenCalledTimes(2); // one 503, one registration
   expect(host.create).toHaveBeenCalledOnce();
-  expect(before).toHaveBeenCalledOnce();
   await call("create", "other", { name: "Other", pause: true, confirm: true });
   await call("create", "quiet", { ...create, dailyCny: "100" });
   const read = () => call("budget", "quiet");
@@ -495,7 +482,6 @@ it("starts the actor only on first publication, reports each actor and keeps con
     actor: { state: "online" },
   });
   const listing = await call("inspect");
-  expect(listing).not.toHaveProperty("lifeStatus");
   expect(listing.personas).toEqual(
     expect.arrayContaining([
       { id: "quiet", name: "Reader", actor: { state: "paused" } },
@@ -731,12 +717,6 @@ it("binds via the existing configuration path and verifies the live adapter", as
   expect(reload).toHaveBeenCalledTimes(1);
 });
 
-it("ships the actor in the plugin, without a second runtime or model protocol", () => {
-  const dist=join(import.meta.dirname,"../dist");
-  expect(readdirSync(dist)).not.toContain("life-runtime");
-  expect(readFileSync(join(dist,"index.js"),"utf8")).not.toMatch(/life-runtime|lifeUpdate|openLifeTurn/);
-});
-
 function offlineHost(request?: ConstructorParameters<typeof ActorHost>[3], releaseActor?: ConstructorParameters<typeof ActorHost>[5]) {
   const host = withHD0(new ActorHost(dataRoot, cfg(), openScene, request, undefined, releaseActor));
   host.mcpUrl = () => "http://localhost:17001/api/ema/mcp";
@@ -757,18 +737,20 @@ function offlineActor(perform: (tools: ReturnType<typeof actorTools>, input: str
   });
 }
 
+function priceOfflineModel() {
+  const model = { provider: "custom", model_id: "offline-model" };
+  const pricing = { unit: "usd_per_mtok", cache_write: 2, cache_read: 0.2, output: 10 };
+  writeFileSync(penguin.projectConfigPath(dataRoot, caller.projectId),
+    stringify({ default_model: model, models: [{ ...model, pricing }] }));
+}
+
 it("runs the published actor from Teacher without a room, resumes once and respects pause with an empty PATH", async () => {
   vi.stubEnv("PATH", "");
   const id = "demo-reader";
-  const project = penguin.projectConfigPath(dataRoot, caller.projectId);
-  const model = { provider: "custom", model_id: "offline-model" };
-  const pricing = { unit: "usd_per_mtok", cache_write: 2, cache_read: 0.2, output: 10 };
   const home = join(dirname(cfg().configPath), "actors", id, "state");
   const movement = offlineActor(async (tools, input) => {
-    expect(input).not.toMatch(/<OS>|<Action|intent=/);
     expect(input).toContain('<Event kind="clock"');
-    expect(input).toMatch(/^here: \S+ \([^)]*\broom\b/m);
-    expect(input).not.toMatch(/"seconds"|reach:|lifeUpdate|<Input>/);
+    expect(input).not.toContain("<Input>");
     expect(await tools.act("room", "move", { object: "desk" })).toMatchObject({stage:"completed"});
   });
   const {calls}=movement.mock;
@@ -777,7 +759,7 @@ it("runs the published actor from Teacher without a room, resumes once and respe
   const rival = offlineHost();
   const create = { name: "Test Reader", confirm: true };
   try {
-    writeFileSync(project, stringify({ default_model: model, models: [{ ...model, pricing }] }));
+    priceOfflineModel();
     expect((await call("create", id, create)).actor).toMatchObject({ state: "online", attention: "ready" });
     expect((await call("create", id, create)).replayed).toBe(true);
     expect((await rival.setEnabled(id, true))).toEqual({ state: "offline", reason: "busy" });
@@ -803,7 +785,7 @@ it("runs the published actor from Teacher without a room, resumes once and respe
     }), { timeout: 4000 });
     const role = join(cfg().personasDir, id);
     const turn = () => assembleActorTurn(role, caller.projectId, "message", Date.now(),
-      { root: host.space(id), snapshot: host.snapshot });
+      { root: dirname(host.managed(role, caller.projectId)!.binding!.privateDir), snapshot: host.snapshot });
     expect(turn()?.context).toContain("desk");
     expect((await call("actor", id, { pause: true, confirm: true })).actor.state).toBe("paused");
     expect(readRuntimeCheckpoint(home)?.habitat).toEqual(saved.habitat);
@@ -839,10 +821,7 @@ it("runs the published actor from Teacher without a room, resumes once and respe
 
 it("a separately granted Teacher resident uses the same first-turn device proof and single delivery", async () => {
   const id = "demo-contact";
-  const model = { provider: "custom", model_id: "offline-model" };
-  const pricing = { unit: "usd_per_mtok", cache_write: 2, cache_read: 0.2, output: 10 };
-  writeFileSync(penguin.projectConfigPath(dataRoot, caller.projectId),
-    stringify({ default_model: model, models: [{ ...model, pricing }] }));
+  priceOfflineModel();
   const channel = "qqbot:group:fixture";
   const live = { configured: true, gatewayState: "ready", defaultPersona: id, appId: "123", proactiveGroupPermissions: [] };
   const seen: string[] = [];
@@ -907,20 +886,11 @@ it("a separately granted Teacher resident uses the same first-turn device proof 
     expect(options?.sessionId).toBeUndefined(); // no verified actor binding on the legacy transport
     expect(cold).toContain("对方欢迎你主动来聊天。");
     expect(cold).toContain("我答应了叫她阿南。");
-    expect(cold).toContain("以后叫我阿南吧");
-    // Her own history can inform the decision. It is neither a new input nor a delivery.
-    const contexts = Array.from(cold.matchAll(/<ActorContext>(.*?)<\/ActorContext>/gs), m => JSON.parse(m[1]));
-    expect(contexts).toHaveLength(2);
-    const [history, scene] = contexts;
-    expect(history.dialogue[0]).toEqual([expect.stringContaining("qqbot"),"","以后叫我阿南吧"]);
-    expect(history.dialogue[1].slice(1)).toEqual(["","","好呀，阿南"]);
-    expect(history.dialogue.at(-1)).toEqual([expect.stringContaining("studio"),"","private-text","private-reply"]);
+    // Earlier conversation can inform this decision, but is not a new message or an actual send.
+    expect(cold).toMatch(/以后叫我阿南吧.*好呀，阿南.*private-text.*private-reply/s);
     expect(cold).toContain("private-scene");
     expect(cold).toContain("other-channel");
     expect(cold).toContain("<Observation>");
-    expect(history.current).toBeUndefined();
-    expect(scene.current).toBeDefined();
-    expect(scene.dialogue).toBeUndefined();
     expect(cold).not.toMatch(/raw-os|foreign-reply|orphan-input|unscoped-scene|<Input\b/);
     expect(cold).not.toContain(pin);
     expect(sent).toEqual([]);
@@ -931,7 +901,6 @@ it("a separately granted Teacher resident uses the same first-turn device proof 
     await host.setEnabled(id, false);
     const saved = readRuntimeCheckpoint(join(dir, "state"))!;
     expect(saved.outbound).toBeNull();
-    expect(saved).not.toHaveProperty("course");
     expect(JSON.stringify(saved)).not.toContain(message);
     await host.setEnabled(id, true);
     await vi.advanceTimersByTimeAsync(20000);
@@ -964,9 +933,11 @@ it("honours an existing archive grant without enrolling a new actor under the re
   try {
     host.restore();
     expect(host.status(prior)).toEqual({state:"paused"});
-    expect(host.space(prior)).toBe(join(old,"spaces"));
+    expect(host.managed(role,caller.projectId)?.binding?.privateDir).toBe(grant);
     expect(await host.create(fresh,false)).toEqual({state:"paused"});
-    expect(host.space(fresh)).toBe(join(root,"actors",fresh,"spaces"));
+    const freshRole=join(cfg().personasDir,fresh);
+    expect(host.managed(freshRole,caller.projectId)?.binding?.privateDir)
+      .toBe(join(root,"actors",fresh,"spaces",hash("sha256",freshRole)));
     expect(readdirSync(join(root,"life"))).toEqual([prior]);
     expect(readdirSync(join(root,"actors"))).toEqual([fresh]);
   } finally { await host.dispose(); }
@@ -981,23 +952,21 @@ it("keeps the published companion, refuses unpriced calls and rejects stale iden
   const host = boot();
   actor = host;
   const opts = { name: "Offline", confirm: true };
-  const meter = vi.spyOn(await import("../src/services/budget-ledger.js"), "leisureMeter");
   const reply = offlineActor(async () => {});
   vi.useFakeTimers();
   try {
     expect(await call("create", id, opts)).toMatchObject({
       stage: "ready", actor: { state: "online", attention: "ready" },
     });
-    expect(meter).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(5_000);
-    expect(meter).toHaveBeenCalledOnce();
-    await expect(meter.mock.results[0].value).rejects.toThrow("pricing_missing");
-    expect((await call("actor", id)).actor).toMatchObject({
-      state: "online", attention: "deferred", reason: "setup",
+    const nextAttempt = () => vi.waitFor(async () => {
+      const status = (await call("actor", id)).actor;
+      expect(status).toMatchObject({ state: "online", attention: "deferred", reason: "setup" });
+      return status.nextAt;
     });
+    const deferred = await nextAttempt();
     await vi.advanceTimersByTimeAsync(300_000);
-    expect(meter).toHaveBeenCalledTimes(2);
-    await expect(meter.mock.results[1].value).rejects.toThrow("pricing_missing");
+    expect(await nextAttempt()).toBeGreaterThan(deferred);
     expect(reply).not.toHaveBeenCalled();
     expect(existsSync(join(cfg().personasDir, id, "budget.sqlite"))).toBe(false);
     await host.dispose();

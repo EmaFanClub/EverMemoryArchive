@@ -276,21 +276,29 @@ async function probeRoom(child: ChildProcess, probe: object): Promise<{frame: un
   throw Error("no Room reply");
 }
 
-it("shares failed Room readiness through child exit, then starts one replacement", async () => {
+it("shares failed Room readiness through child exit, then starts one replacement without lending local grants", async () => {
   using root = mkdtempDisposableSync(join(tmpdir(), "ema-room-retry-"));
   const bindRoom = vi.fn<WorldProcess["bindRoom"]>();
-  const room = new RoomProcess({bindRoom, residence: homeWorld.worldId});
-  const start = () => room.start(roomPlan(root.path), 0);
+  const resident = vi.fn(() => undefined), plan = roomPlan(root.path);
+  const room = new RoomProcess({bindRoom, residence: homeWorld.worldId}, resident);
+  const start = () => room.remote(plan, 0);
   let during!: Promise<void>;
   bindRoom.mockImplementationOnce(child => {
     child.once("exit", () => queueMicrotask(() => { during = start(); }));
     throw Error("bind failed");
   });
   try {
+    await expect(room.remote({
+      ...plan, args: [plan.args[0], "--host", "@actor"],
+      env: {...plan.env, EMA_ROOM_LOCAL: "1", EMA_ROOM_ACTOR: "A"},
+    }, 0)).rejects.toThrow("Room actor offline");
+    expect(resident).not.toHaveBeenCalled();
     await expect(start()).rejects.toThrow("room start");
     await expect(during).rejects.toThrow("room start");
     await Promise.all([start(), start()]);
+    await expect(room.start(plan, 0)).rejects.toThrow("room start");
     expect(bindRoom).toHaveBeenCalledTimes(2);
+    expect(bindRoom).toHaveBeenLastCalledWith(expect.anything(), undefined, undefined);
   } finally { await room.dispose(); }
 });
 
@@ -312,9 +320,8 @@ it("uses the same WorldAccess for a paired Room and the owner's real adapter", a
     expect(owner.status).toBe(200);
     const {pid, parent} = await world.router.read<{pid: number; parent: number}>("/world/qqbot/status");
     const port = { open: vi.fn(), watch: vi.fn() };
-    const visit = pairedRoom("A", {port: () => port}, {
-      request: async () => Response.json({version:1, turnId:"old", recovered:true}),
-    });
+    const visit = pairedRoom("A", {port: () => port}, async () =>
+      ({version:1, turnId:"old", recovered:true}));
     expect(await visit?.chat?.("", undefined, "old", true)).toMatchObject({turnId:"old", recovered:true});
     await room.start(roomPlan(root.path), 0);
     expect(bind).toHaveBeenCalledTimes(1);

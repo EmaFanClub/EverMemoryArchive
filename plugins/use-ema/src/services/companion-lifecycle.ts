@@ -26,7 +26,8 @@ import {
 } from "../shared.js";
 import { recordSessionBudgetSpend } from "./budget-ledger.js";
 import { resolvePenguinServerConnection } from "./model-catalog.js";
-import { personaExists, readActorProfile } from "./persona-store.js";
+import { personaExists } from "./persona-store.js";
+import { readActorProfile } from "@prism-shadow/ema-persona/card.js";
 
 interface CompanionOptions {
   personaId: string;

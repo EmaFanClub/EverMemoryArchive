@@ -6,6 +6,7 @@
   "sideEffects": false,
   "exports": {
     ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" },
+    "./card.js": "./dist/card.js",
     "./dreaming/micro-dream.js": "./dist/dreaming/micro-dream.js",
     "./personality.js": "./dist/personality.js",
     "./state.js": "./dist/state.js",

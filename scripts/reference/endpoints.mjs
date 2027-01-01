@@ -8,6 +8,38 @@ function walk(node, visit) {
   ts.forEachChild(node, (child) => walk(child, visit));
 }
 
+// Read concrete method/path keys and their source locations, not the registrar or generated JS.
+export function workbenchRoutes(ast) {
+  const dir = host + "routes/";
+  const routes = [];
+  const keys = new Set();
+  function collect(file, symbol) {
+    const { statements } = ast(file);
+    const vars = statements.filter(ts.isVariableStatement).flatMap(s => s.declarationList.declarations);
+    const value = vars.find(d => d.name.getText() === symbol)?.initializer;
+    const table = value && ts.isSatisfiesExpression(value) ? value.expression : value;
+    if (!table || !ts.isObjectLiteralExpression(table)) throw Error("Check WorkbenchRoutes: " + file);
+    for (const node of table.properties) {
+      if (ts.isSpreadAssignment(node)) {
+        const name = node.expression.getText();
+        const source = statements.filter(ts.isImportDeclaration).find(s =>
+          s.importClause?.namedBindings?.elements?.some(e => e.name.text === name))?.moduleSpecifier.text;
+        const stem = source?.match(/^\.\/([\w-]+)\.js$/)?.[1];
+        if (!stem) throw Error("Check workbench route import: " + name);
+        collect(dir + stem + ".ts", name);
+        continue;
+      }
+      const key = node.name.text;
+      const match = key?.match(/^([A-Z]+|\*) (\/\S*)$/);
+      if (!match || keys.has(key)) throw Error("Invalid or duplicate workbench route: " + key);
+      keys.add(key);
+      routes.push({ method: match[1], path: match[2], file, node });
+    }
+  }
+  collect(dir + "workbench.ts", "routes");
+  return routes;
+}
+
 export function endpoints(
   { ast, declaration, add, read },
   slots,
@@ -55,38 +87,20 @@ export function endpoints(
       " · " + at(code(symbol), actorMcp, node);
   }
   const location = (file, node) => at(file.split("/").at(-1), file, node);
-  const studio = [];
-  const files = [
-    "module.ts",
-    "routes/archive-backup.ts",
-    "routes/backup-snapshot.ts",
-    "routes/world-budget.ts",
-  ];
-  for (const file of files.map((f) => host + f)) {
-    walk(ast(file), (n) => {
-      if (!ts.isIfStatement(n)) return;
-      const when = n.expression.getText();
-      const verbs = [...when.matchAll(/req\.method\s*===\s*"(\w+)"/g)].map((m) => m[1]);
-      if (!verbs.length) return;
-      const paths = [...when.matchAll(/routePath\s*===\s*"(\/[^"]*)"/g)].map((m) => m[1]);
-      if (when.includes("budgetApprovalMatch")) paths.push("/budget/approvals/:id");
-      for (const route of paths) studio.push([code(route), verbs.join(" / "), location(file, n)]);
-    });
-  }
-  // Delegated handlers: pin both the path and the implementation, not a guessed verb from an outer guard.
-  for (const [route, verbs, file, name] of [
-    ["/settings/voice", "GET / POST", "services/voice-setup.ts", "voiceSetup"],
-    ["/access/worlds", "GET / POST", "routes/world-access.ts", "worldAccessRoute"],
-    ["/studio/receipts", "GET / POST", "routes/studio-edits.ts", "studioReceipts"],
-    ["/persona/model", "GET / POST", "routes/studio-model.ts", "studioModel"],
-    ["/persona/tone", "GET / POST", "services/companion-settings.ts", "studioActorSetting"],
-    ["/persona/activity", "GET / POST", "services/companion-settings.ts", "studioActorSetting"],
-    ["/persona/voice", "POST", "routes.ts", "createUseEmaRoutes"],
-    ["/persona/origin-taste", "GET / POST", "services/origin-store.ts", "originRequest"],
+  const studio = workbenchRoutes(ast).map(({ path, method, file, node }) =>
+    [code(path), method === "*" ? "GET / POST" : method, location(file, node)]);
+  // Parameterized approvals and native Request/Response handlers live outside the table.
+  for (const [route, verbs, file, token] of [
+    ["/budget/approvals/:id", "POST", "routes/workbench.ts", "budgetApproval(ctx,"],
+    ["/access/worlds", "GET / POST", "routes.ts", "worldAccessRoute(raw,"],
+    ["/persona/voice", "POST", "routes.ts", "speakBubble(body,"],
   ]) {
-    if (!ast(host + "routes.ts").text.includes('"' + route + '"'))
-      throw Error("Review Studio route: " + route);
-    studio.push([code(route), verbs, fileLink(code(name), host + file)]);
+    let call;
+    walk(ast(host + file), n => {
+      if (ts.isCallExpression(n) && n.getText().startsWith(token)) call = n;
+    });
+    if (!call) throw Error("Review Studio route: " + route);
+    studio.push([code(route), verbs, location(host + file, call)]);
   }
   const groups = [
     [
@@ -232,11 +246,11 @@ export function endpoints(
         " " + mod("UseEmaPlugin"),
       "`POST /persona/chat/receipt` 供 Room 使用。`send` 提交带编号的消息，`status` 只查结果，不会重发。两个入口按角色、来源和项目分别核对编号。" +
         " " + link("私聊回执与重试", "storage:私聊回执与重试"),
-      "菜单与 Ema 提议共用" + link("工坊编辑器", "boot:入口对照") +
-        "。编辑提交到各自的业务接口，`/studio/receipts` 只管理提议、结果和摘要回执。它与对话模型、音色和自主活动设置都要求桌面或密码登录的管理员身份。",
+      "菜单与 Ema 提议共用" + link("工坊编辑器", "boot:管理操作与回执") +
+        "。各业务接口保存变更，`/studio/receipts` 记录提议、结果和供老师下次读取的摘要。这些回执与对话模型、音色、自主活动设置都要求桌面或密码登录的管理员身份。",
       table(["相对路径", "方法", "分派或处理器"], studio),
       "## Room 与 Real World",
-      "这两组管理请求各用本插件的前缀。Room 的 `/status` 查询本机配对，`/open` 在房间就绪后返回访问地址。现实世界插件（Real World）供所有者查询状态、搜索城市和配置数据源。工坊通过 EMA 服务的 `/access/worlds` 提交跨世界访问审批。",
+      "这两组管理请求各用本插件的前缀。Room 的 `/status` 查询本机配对，`/open` 在房间就绪后返回访问地址。现实世界插件供所有者查询状态、搜索城市和配置数据源。工坊用 `/access/worlds` 管理跨世界访问：" + fileLink("POST 成功", host + "routes/world-access.ts") + "只确认审批；另用 GET 刷新列表。列表暂不可用时只重试读取，不重复提交决定。",
       table(["插件", "相对路径", "方法", "分派"], extra),
       "## World 路由约定",
       "下列 `/world/` 路径也接在 EMA 服务前缀后。宿主路由器先处理请求，没有匹配时才通过进程间通信（IPC）转给 World 子进程。`:id` 表示路径参数，`*` 表示处理器继续解析余下的路径。路由入口：" +

@@ -16,7 +16,7 @@ export interface ActorBinding {
 }
 
 export type ScenePort = Partial<RoomPort> & {
-  world?(request:object):Promise<{ok?:unknown;reason?:unknown;device?:unknown;delay?:unknown;frame?:unknown;stage?:unknown;id?:unknown;label?:unknown}>;
+  world?: import("@prism-shadow/ema-world/world-state.js").WorldRequest;
   body?():unknown;
   glance?(token:string,phase:"begin"|"posted"|"end"):boolean;
   remoteActivityHint?(activity:unknown,at:number,now:number):string;

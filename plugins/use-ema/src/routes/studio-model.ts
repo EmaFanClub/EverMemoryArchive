@@ -1,7 +1,8 @@
 import { existsSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import type { EmaGlobalConfig } from "@prism-shadow/ema-penguin/project.js";
-import type { UseEmaRuntimeOptions, WorkbenchRequest, WorkbenchResponse } from "../shared.js";
+import type { WorkbenchContext, WorkbenchResponse } from "../shared.js";
+import { edit } from "./studio-edits.js";
 import { listAvailableChatModels } from "../services/model-catalog.js";
 import { personaExists, publishedInstance } from "../services/persona-store.js";
 import { studioPartition, withStudioDb, type StudioScope } from "../services/studio-receipts.js";
@@ -19,8 +20,9 @@ export function readStudioModel(cfg: EmaGlobalConfig, scope: StudioScope, id: st
   } finally { db.close(); }
 }
 
-export async function studioModel(req: WorkbenchRequest, cfg: EmaGlobalConfig, scope: StudioScope,
-  runtime?: UseEmaRuntimeOptions): Promise<WorkbenchResponse> {
+export async function studioModel(req: WorkbenchContext): Promise<WorkbenchResponse> {
+  const { globalCfg: cfg, runtime } = req;
+  const scope = req.studio!;
   const body = req.body as { id?: string; provider?: string; model?: string; projectId?: string } | undefined;
   const project = req.method === "GET" ? req.query?.projectId : body?.projectId;
   if (project !== undefined && project !== scope.projectId)
@@ -34,25 +36,30 @@ export async function studioModel(req: WorkbenchRequest, cfg: EmaGlobalConfig, s
   const { provider, model: modelId } = body ?? {};
   if (typeof provider !== "string" || typeof modelId !== "string" || !!provider !== !!modelId)
     return { status: 400, body: { error: "请同时选择提供方和对话模型。" } };
-  const instance = publishedInstance(cfg.personasDir, id) ?? "";
-  if (provider) {
-    const { models } = await listAvailableChatModels(runtime, scope.projectId);
-    if (!models.some(m => m.provider === provider && m.modelId === modelId))
-      return { status: 400, body: { error: "当前项目没有这个对话模型。" } };
-    if (!personaExists(id, cfg.personasDir) || (publishedInstance(cfg.personasDir, id) ?? "") !== instance)
-      return { status: 409, body: { error: "伙伴已变化，请重新打开设置。" } };
-  }
-  const changed = withStudioDb(cfg, scope, (db, space) => {
-    db.exec(`CREATE TABLE IF NOT EXISTS studio_models (
-      space TEXT NOT NULL, persona TEXT NOT NULL, instance TEXT NOT NULL, provider TEXT NOT NULL,
-      model TEXT NOT NULL, PRIMARY KEY (space, persona)) STRICT`);
-    const result = provider
-      ? db.prepare(`INSERT INTO studio_models VALUES (?, ?, ?, ?, ?)
-          ON CONFLICT(space,persona) DO UPDATE SET instance=excluded.instance,provider=excluded.provider,model=excluded.model
-          WHERE instance!=excluded.instance OR provider!=excluded.provider OR model!=excluded.model`)
-        .run(space, id, instance, provider, modelId)
-      : db.prepare("DELETE FROM studio_models WHERE space=? AND persona=? AND instance=?").run(space, id, instance);
-    return result.changes > 0;
+  return edit(req, "model", id, async () => {
+    const instance = publishedInstance(cfg.personasDir, id) ?? "";
+    if (provider) {
+      const { models } = await listAvailableChatModels(runtime, scope.projectId);
+      if (!models.some(m => m.provider === provider && m.modelId === modelId))
+        return { status: 400, body: { error: "当前项目没有这个对话模型。" } };
+      if (!personaExists(id, cfg.personasDir) || (publishedInstance(cfg.personasDir, id) ?? "") !== instance)
+        return { status: 409, body: { error: "伙伴已变化，请重新打开设置。" } };
+    }
+    const changed = withStudioDb(cfg, scope, (db, space) => {
+      db.exec(`CREATE TABLE IF NOT EXISTS studio_models (
+        space TEXT NOT NULL, persona TEXT NOT NULL, instance TEXT NOT NULL, provider TEXT NOT NULL,
+        model TEXT NOT NULL, PRIMARY KEY (space, persona)) STRICT`);
+      const result = provider
+        ? db.prepare(`INSERT INTO studio_models VALUES (?, ?, ?, ?, ?)
+            ON CONFLICT(space,persona) DO UPDATE SET instance=excluded.instance,provider=excluded.provider,model=excluded.model
+            WHERE instance!=excluded.instance OR provider!=excluded.provider OR model!=excluded.model`)
+          .run(space, id, instance, provider, modelId)
+        : db.prepare("DELETE FROM studio_models WHERE space=? AND persona=? AND instance=?").run(space, id, instance);
+      return result.changes > 0;
+    });
+    return {
+      body: { ok: true, id, changed, model: provider ? { provider, modelId } : null },
+      change: changed ? { summary: "已修改对话模型" } : undefined,
+    };
   });
-  return { status: 200, body: { ok: true, id, changed, model: provider ? { provider, modelId } : null } };
 }

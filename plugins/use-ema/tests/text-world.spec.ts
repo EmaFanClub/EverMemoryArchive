@@ -153,7 +153,8 @@ it("only an explicitly unmanaged Room can present its separate camera grant", as
     }
     expect(lens).not.toHaveBeenCalled();
     for(const state of ["offline","paused","starting","online","unmanaged"] as const) {
-      const actors={...runtime.actors,status:()=>({state})};
+      const actors={...runtime.actors,status:()=>({state}),
+        managed:()=>state==="unmanaged"?undefined:{binding:undefined,offline:state!=="online"}};
       await sendPersonaChatMessage("demo","hi",host,globalCfg.personasDir,{runtime:{...runtime,actors},globalCfg,room,viewChannel});
       expect(lens).toHaveBeenCalledTimes(state==="unmanaged"?1:0);
     }
@@ -185,7 +186,7 @@ it("inspects without acting, executes directly once, shares the receipt and resp
     });
     const port=()=>binding()?actor:undefined;
     const {mcp,mcpUrl}=runtime.actors;
-    const actors={mcp,mcpUrl,port,space:()=>spaces,status:()=>({state:"online" as const})};
+    const actors={mcp,mcpUrl,port,managed:()=>({binding:binding(),offline:false}),status:()=>({state:"online" as const})};
     const before=nextAt;
     const prompts:string[]=[];
     let response="可以说泡茶，但先不做。";

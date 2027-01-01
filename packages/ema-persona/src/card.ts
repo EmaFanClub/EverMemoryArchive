@@ -1,0 +1,288 @@
+import * as fs from "node:fs";
+import * as path from "node:path";
+import { parse as parseToml, stringify as stringifyToml } from "smol-toml";
+
+// A contributed card carries authored assets, never an installation's logs or grants.
+export const AVATAR_EXTS = new Set([".png", ".jpg", ".jpeg", ".webp"]);
+const CARD_FILES = new Set([
+  "package.json", "persona.toml", "AGENTS.md", "trained-checkpoint.json", "training-sessions.json",
+]);
+export function cardAsset(root: string, file: string) {
+  const relative = path.relative(root, file);
+  const stat = fs.lstatSync(file);
+  if (relative === "script") return stat.isDirectory();
+  if (!stat.isFile()) return false;
+  const { dir, ext } = path.parse(relative);
+  if (dir) return dir === "script" && ext === ".toml";
+  return CARD_FILES.has(relative) || AVATAR_EXTS.has(ext.toLowerCase());
+}
+
+export function writePersonaCard(card: { personaDir: string }, dir: string) {
+  fs.cpSync(card.personaDir, dir, {
+    recursive: true,
+    filter: file => file === card.personaDir || cardAsset(card.personaDir, file),
+  });
+}
+
+export type CardPackage = { name?: string; fullName?: string; description?: string; archetype?: string; avatar?: string };
+export type CardDocument = {
+  persona?: { name?: string; display_name?: string; archetype?: string; summary?: string; traits?: Record<string, unknown> };
+  speech_style?: { tone?: string; rhythm?: string; pronouns_self?: unknown; pronouns_target?: unknown; forbidden_quirks?: unknown };
+  traits?: Record<string, unknown>;
+  invariants?: Record<string, unknown>;
+};
+
+export function ownerLabel(pronouns: unknown, fallback = "你") {
+  const names = Array.isArray(pronouns)
+    ? pronouns.filter((p): p is string => typeof p === "string" && !!p.trim()).map(p => p.trim())
+    : [];
+  const label = names.find(p => p.includes("主人")) || names[0];
+  if (!label) return fallback;
+  return label.replace(/^(.+?)[（(][\s\S]*$/, "$1").trim() || label;
+}
+
+function text(dir: string, name: string) {
+  const file = path.join(dir, name);
+  return fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "";
+}
+
+function parse<T>(raw: string) {
+  return raw ? parseToml(raw) as T : null;
+}
+
+/** Foreground and observation need only the current directory's authored labels. */
+export function readActorProfile(directory: string) {
+  const card = parse<CardDocument>(text(directory, "persona.toml"));
+  return {
+    charName: card?.persona?.display_name || card?.persona?.name || path.basename(directory),
+    protagonistName: ownerLabel(card?.speech_style?.pronouns_target),
+    noStageBrackets: Object.hasOwn(card?.invariants ?? {}, "no_stage_brackets"),
+  };
+}
+
+function profileOf(id: string, persona: CardDocument | null, pkg: CardPackage | null) {
+  const role = persona?.persona;
+  const speech = persona?.speech_style;
+  const label = pkg?.fullName || pkg?.name || id;
+  return {
+    id, name: role?.name || label, displayName: role?.display_name || label,
+    owner: ownerLabel(speech?.pronouns_target),
+    archetype: role?.archetype || pkg?.archetype || "companion",
+    summary: role?.summary || pkg?.description || "",
+    tone: speech?.tone || "", rhythm: speech?.rhythm || "",
+    traits: role?.traits || persona?.traits || {}, invariants: persona?.invariants || {},
+  };
+}
+
+export function readCardProfile(dir: string, id: string) {
+  const packageJson = text(dir, "package.json");
+  const personaToml = text(dir, "persona.toml");
+  const pkg: CardPackage | null = packageJson ? JSON.parse(packageJson) : null;
+  const persona = parse<CardDocument>(personaToml);
+  return { packageJson, personaToml, parsed: { packageJson: pkg, persona }, profile: profileOf(id, persona, pkg) };
+}
+
+export type CardScript = { chapters?: { id?: string; lines?: unknown[] }[] };
+
+/** The authoring source: no installation history, avatars, memory or training output. */
+export function readPersonaSource(dir: string, id: string, agentId: string) {
+  const card = readCardProfile(dir, id);
+  const chaptersToml = text(dir, "script/chapters.toml");
+  const autonomyToml = text(dir, "script/autonomy.toml");
+  const chapters = parse<CardScript>(chaptersToml);
+  const autonomy = parse<CardScript>(autonomyToml);
+  const all = [chapters, autonomy].flatMap(s => Array.isArray(s?.chapters) ? s.chapters : []);
+  return {
+    id, agentId, path: dir, ...card, chaptersToml, autonomyToml, chapters: all,
+    stats: {
+      chapterCount: all.length,
+      lineCount: all.reduce((n, c) => n + (Array.isArray(c.lines) ? c.lines.length : 0), 0),
+    },
+    parsed: { ...card.parsed, chapters, autonomy },
+  };
+}
+
+export type PersonaSource = ReturnType<typeof readPersonaSource>;
+export type ProfileEdit = {
+  id?: string;
+  displayName?: string;
+  owner?: string;
+  expected?: { owner?: string; displayName?: string };
+  summary?: string;
+  tone?: string;
+  traits?: Record<string, string>;
+  invariants?: Record<string, string>;
+};
+
+/** Compare against the actual profile. No file is touched until the host validates its snapshot. */
+export function editProfile(source: PersonaSource, edit: ProfileEdit) {
+  const { profile, parsed } = source;
+  const { expected, displayName, summary, owner, tone, traits, invariants } = edit;
+  if ((expected?.owner !== undefined && expected.owner !== profile.owner) ||
+      (expected?.displayName !== undefined && expected.displayName !== profile.displayName)) return;
+
+  const before = {
+    ...(owner !== undefined && { owner: profile.owner }),
+    ...(displayName !== undefined && { displayName: profile.displayName }),
+  };
+  const persona = parsed.persona ?? {};
+  const pkg = parsed.packageJson ?? { name: source.id };
+  let updatePackage = false;
+  if (displayName !== undefined) {
+    (persona.persona ??= {}).display_name = displayName;
+    updatePackage = pkg.fullName !== displayName;
+    pkg.fullName = displayName;
+  }
+  if (summary !== undefined) {
+    const value = summary.trim();
+    (persona.persona ??= {}).summary = value;
+    updatePackage ||= pkg.description !== value;
+    pkg.description = value;
+  }
+  if (owner !== undefined) (persona.speech_style ??= {}).pronouns_target = [owner.trim(), "你"];
+  if (tone !== undefined) (persona.speech_style ??= {}).tone = tone.trim();
+  if (traits && typeof traits === "object") (persona.persona ??= {}).traits = traits;
+  if (invariants && typeof invariants === "object") persona.invariants = invariants;
+
+  parsed.persona = persona;
+  source.personaToml = stringifyToml(persona);
+  if (updatePackage) {
+    parsed.packageJson = pkg;
+    source.packageJson = JSON.stringify(pkg, null, 2);
+  }
+  source.profile = profileOf(source.id, persona, parsed.packageJson);
+  return { before, updatePackage };
+}
+
+export interface PersonaDraft {
+  id?: string;
+  name?: string;
+  owner?: string;
+  summary?: string;
+  tone?: string;
+  traits?: string[];
+  greeting?: string;
+  templateId?: string;
+  avatarDataUrl?: string;
+}
+
+export function writeDraftCard(body: PersonaDraft, normalizedId: string, displayName: string, targetDir: string) {
+  const ownerName = (body.owner || "主人").trim();
+  const summary = (body.summary || "安静陪伴、共同成长的终身 AI 伴侣。").trim();
+  const tone = (body.tone || "自然温和、真诚克制，像熟悉的老朋友一样交流。").trim();
+  const greeting = (body.greeting || `你好，${ownerName}，我是${displayName}。以后请多指教。`).trim();
+
+  const pkgJson = {
+    name: normalizedId,
+    fullName: displayName,
+    version: "1.0.0",
+    description: summary,
+    character: normalizedId,
+    avatar: "avatar.png",
+    archetype: "custom_companion",
+    author: "User",
+    license: "MIT",
+  };
+  fs.writeFileSync(path.join(targetDir, "package.json"), JSON.stringify(pkgJson, null, 2), "utf-8");
+
+  const traitsMap: Record<string, string> = {};
+  const inputTraits =
+    Array.isArray(body.traits) && body.traits.length > 0 ? body.traits : [summary];
+  inputTraits.forEach((t, idx) => {
+    if (t && t.trim()) {
+      traitsMap[`trait_${idx + 1}`] = t.trim();
+    }
+  });
+
+  const personaTomlObj = {
+    persona: {
+      id: normalizedId,
+      name: displayName,
+      display_name: displayName,
+      avatar: "avatar.png",
+      archetype: "custom_companion",
+      summary,
+      traits: traitsMap,
+    },
+    speech_style: {
+      tone,
+      rhythm: "自然口语化表达，单次回复简洁有温度。",
+      pronouns_self: ["我"],
+      pronouns_target: [ownerName, "你"],
+    },
+    invariants: {
+      natural_companion: "保持真实陪伴感，不说教，不使用生硬的客服套话。",
+    },
+  };
+  fs.writeFileSync(path.join(targetDir, "persona.toml"), stringifyToml(personaTomlObj), "utf-8");
+
+  const initialChapters = {
+    chapters: [
+      {
+        id: "ch_01_first_meeting",
+        title: "第一幕：初遇",
+        setting: "安静的工作桌前",
+        time: "初遇之时",
+        lines: [
+          {
+            index: 1,
+            global_index: 1,
+            type: "monologue",
+            speaker: normalizedId,
+            text: `终于见到${ownerName}了，要先好好打个招呼才行。`,
+          },
+          {
+            index: 2,
+            global_index: 2,
+            type: "dialogue",
+            speaker: normalizedId,
+            text: greeting,
+          },
+        ],
+      },
+    ],
+  };
+  fs.writeFileSync(
+    path.join(targetDir, "script", "chapters.toml"),
+    stringifyToml(initialChapters),
+    "utf-8",
+  );
+  fs.writeFileSync(
+    path.join(targetDir, "script", "index.toml"),
+    stringifyToml({
+      script: {
+        persona_id: normalizedId,
+        total_chapters: 1,
+        updated_at: new Date().toISOString(),
+      },
+    }),
+    "utf-8",
+  );
+}
+
+const editableFiles = {
+  packageJson: "package.json", personaToml: "persona.toml",
+  indexToml: "script/index.toml", chaptersToml: "script/chapters.toml",
+} as const;
+export type CardFiles = Partial<Record<keyof typeof editableFiles, string>>;
+
+/** Validate every supplied file before replacing the first one. */
+export function updateCardFiles(directory: string, data: CardFiles) {
+  const writes: [string, string][] = [];
+  for (const key of Object.keys(editableFiles) as (keyof CardFiles)[]) {
+    const raw = data[key];
+    if (raw === undefined) continue;
+    const file = editableFiles[key];
+    try {
+      if (key === "packageJson") JSON.parse(raw);
+      else parseToml(raw);
+    } catch (err) {
+      throw new Error(`Invalid ${file}: ${err instanceof Error ? err.message : String(err)}`);
+    }
+    writes.push([file, raw]);
+  }
+  if (writes.some(([file]) => file.startsWith("script/")))
+    fs.mkdirSync(path.join(directory, "script"), { recursive: true });
+  for (const [file, raw] of writes) fs.writeFileSync(path.join(directory, file), raw);
+  return writes.map(([file]) => file);
+}

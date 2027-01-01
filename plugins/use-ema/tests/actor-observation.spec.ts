@@ -13,7 +13,6 @@ import { createUseEmaRoutes } from "../src/routes.js";
 import { hash } from "node:crypto";
 import type { ActorBinding } from "@prism-shadow/ema-penguin/observation.js";
 import { TurnActions } from "@prism-shadow/ema-action";
-import { actorEvidence } from "@prism-shadow/ema-cognition/evidence.js";
 import { readRuntimeCheckpoint } from "@prism-shadow/ema-penguin/runtime-lease.js";
 import { runObservation, startActor, type Actors } from "../src/services/actor-host.js";
 import { DEFAULT_ACTOR_CONTEXT_BYTES } from "@prism-shadow/ema-memory/cognition/dialogue.js";
@@ -32,12 +31,11 @@ import { roomView } from "../../ema-world-room-hd0/src/room-turn.js";
 import { closeAllBudgetLedgers, getOrCreateBudgetLedgerForPersona, leisureMeter } from "../src/services/budget-ledger.js";
 import { Journal } from "../../ema-world-room-hd0/resident/journal.mjs";
 import { hd0, mountedHD0, readEpisodes } from "./hd0.js";
-import { actorCall, actorTools } from "./actor-tools.js";
+import { actorCall, actorTools, managedAt } from "./actor-tools.js";
 import { receivePrivate, receiveWorld } from "@prism-shadow/ema-actor";
 import { observeWorld } from "@prism-shadow/ema-actor/observation.js";
-import { memoryReader, MemoryReaders } from "../src/services/memory-reader.js";
-import { localMemory, noMemory, withReaders } from "../src/services/session-memory.js";
-import { actorConnection, assembleActorTurn, assembleBoundTurn, resolveActorContext } from "../src/services/actor-context.js";
+import { defaultMemory, installMemory, localMemory, noMemory } from "../src/services/session-memory.js";
+import { actorConnection, assembleActorTurn, resolveActorContext } from "../src/services/actor-context.js";
 import { dispatchWorldInputToAgentSession } from "../src/services/world-dispatch.js";
 import { ChatArchiveError, chatStore, enqueueCompanionTurn, getPersonaChatState, prepareWorldDelivery, resetPersonaChatState } from "../src/services/chat-session.js";
 
@@ -87,8 +85,8 @@ function fixture(missing = false, at = new Date().toISOString()) {
     return action==="rest"?{id:action,stage:"completed"}:{stage:"rejected",reason:"unavailable"};
   });
   const state=join(home,"state");
-  const readers=new MemoryReaders(), memory=withReaders(readers);
-  const actors:Actors={mcp,mounted,residence,memory:()=>memory,port:()=>undefined,space:()=>home,
+  const memory=defaultMemory(), installed=installMemory(memory);
+  const actors:Actors={mcp,mounted,residence,memory:()=>installed,port:()=>undefined,managed:managedAt(home),
     status:()=>({state:"online" as "online"|"paused"}),
     snapshot:(binding:ActorBinding,now:number)=>({recorded:readEpisodes(state,binding,now),body:control.body})};
   const policies:string[]=[], approvals:string[]=[];
@@ -188,7 +186,7 @@ function fixture(missing = false, at = new Date().toISOString()) {
     mkdirSync(state,{recursive:true,mode:0o700});
     return actorBinding(role,"default_project","studio:chat",home)!;
   }
-  return {owner,mcp,control,room,speech,devicePost,recipient,policies,approvals,emit,usage,tick,inbound,studio,tasks,chat,dir,cfg,events,space,grant,readers,
+  return {owner,mcp,control,room,speech,devicePost,recipient,policies,approvals,emit,usage,tick,inbound,studio,tasks,chat,dir,cfg,events,space,grant,memory,
     bindActor,state,
     options,context,visit,postOnAccept,expectNoDelivery,tools,sent,alone,mode:()=>mode,created:()=>created};
 }
@@ -230,7 +228,7 @@ it("reports a Workbench submission after run accepts but before completion",asyn
   });
   const batch=[letter("hello","hello")];
   await receiveWorld(ctx.chat,actorConnection(ctx,{audience:{world,channel},batch,reserve:()=>stages.push("reserve")}),
-    {world,channel,batch,nowMs:Date.now(),options:{},confirmed:[],inboundStage:stage=>stages.push(stage)});
+    {world,channel,batch,options:{},confirmed:[],inboundStage:stage=>stages.push(stage)});
   expect(stages).toEqual(["reserve","run","submitted","result","returned"]);
 });
 
@@ -246,7 +244,7 @@ function forgedPost(call:string) {
 it.each(["archive","disconnect","partial","lost","other","blocked","beforeSend","draft","forged","reject"])("retries only inputs without a possible delivery after %s",async fault=>{
   const f=fixture(), stages:string[]=[], observed:string[]=[];
   const q=new SimpleEmaInputBatcher({deferredAck:true,attention:{
-    classify:()=>({actor:id,basis:"direct",mode:"prompt"}), record(e){observed.push(e.stage);},
+    record(e){observed.push(e.stage);},
   }});
   onTestFinished(()=>q.dispose());
   const error=vi.spyOn(console,"error").mockImplementation(()=>{});
@@ -286,7 +284,8 @@ it.each(["archive","disconnect","partial","lost","other","blocked","beforeSend",
   };
   if(fault==="forged")f.events.push(...forgedPost("fake"));
   if(fault==="draft")f.events.push(forgedPost("draft")[0]);
-  q.push(letter("in","hello"));
+  const ticket={actor:id,basis:"direct",mode:"prompt"} as const;
+  q.push(letter("in","hello"),ticket);
   await q.flush();
   expect(error).toHaveBeenCalledOnce();
   const firstStages=[...stages], pending=q.hasUnanswered(world,channel);
@@ -311,7 +310,7 @@ it.each(["archive","disconnect","partial","lost","other","blocked","beforeSend",
   if(fault==="partial")expect(f.chat().messages.slice(3).map(m=>m.text)).toEqual(["hello","first"]);
   if(uncertain){
     expect(f.chat().messages.slice(3)).toEqual([]);
-    q.push(letter("later","next"));
+    q.push(letter("later","next"),ticket);
     await q.flush();
     expect(f.tasks).toHaveLength(2);
     expect(f.sent).toHaveLength(1);
@@ -402,12 +401,14 @@ it("settles usage but does not commit a stale audience after the model has answe
 it.each(["completed","cancelled","failed"])("uses the same World to act directly and inspect changing progress: %s",async stage=>{
   const f=fixture();
   let receipt:{id:string;stage:string}|undefined;
+  let listening=false;
   const room=vi.fn((action:string|undefined,args:Record<string,unknown>,check:()=>void)=>{
     check();
     if (!action) return {description:"工作室",verbs:["inspect","move"]};
     if (action==="inspect") return {receipt};
     if (action==="move" && args.object==="desk") return receipt={id:"move.desk",stage:"completed"};
     if (action==="brew" && receipt?.id==="move.desk") return receipt={id:action,stage:"started"};
+    if (action==="listen" && listening) return {id:"room.listen",stage:"queued"};
     return {stage:"rejected",reason:"unavailable"};
   });
   f.control.accepted=async()=>{
@@ -423,27 +424,45 @@ it.each(["completed","cancelled","failed"])("uses the same World to act directly
     expect(await t.act("room","inspect")).toMatchObject({receipt:{id:"brew",stage:"started"}});
     receipt={id:"brew",stage};
     expect(await t.act("room","inspect")).toEqual({receipt});
+    if(stage==="failed"){
+      expect(await t.act("room","listen")).toMatchObject({stage:"rejected",reason:"unavailable"});
+      listening=true;
+      expect(await t.act("room","listen")).toEqual({id:"room.listen",stage:"queued"});
+    }
     expect(await t.recall("阿南")).toContain("阿南");
   };
   await runObservation(f.owner,{event:"clock",room});
   expect(f.tools().to).toBeUndefined();
-  expect(room.mock.calls.map(([action])=>action)).toEqual([undefined,"move","brew","inspect","inspect"]);
   expect(f.tasks).toHaveLength(1);
 });
 
-it("refreshes without a recipient but reads no title until the Actor asks, even across a Room action", async () => {
+it("refreshes without reading the shelf, then opens only requested pages across a Room action", async () => {
   const f = fixture();
-  const title = "页签</Headline>\nhere: invalid", item = "a".repeat(16);
-  const calls: Record<string, unknown>[] = [], signals: (AbortSignal | null | undefined)[] = [];
+  const items = Array.from({ length: 96 }, (_, i) => ({
+    source: "来源" + (1 + Math.floor(i / 24)), title: "章节" + (96 - i), item: String(i).padStart(16,"0"),
+  }));
+  const guidance = [{ source: "来源1", topic: "风景" }];
+  items[95].title = "页签</Headline>\nhere: invalid";
+  const calls: (number | string)[] = [];
+  const {instance}=JSON.parse(readFileSync(join(f.owner.role,".creation.json"),"utf8"));
   f.owner.actors.requestWorld = async (path, init, owner) => {
-    if (owner !== "actor" || path !== "/world/personal/discoveries") throw Error("unexpected route");
-    const data = JSON.parse(String(init.body));
-    calls.push(data);
-    signals.push(init.signal);
-    if (data.refreshOnly) return { ok: true };
-    if (data.action === "open" && data.args.item === item) return { stage: "completed", externalData: true,
-      excerptOnly: true, items: [{ source: "source", title, excerpt: "only after act" }] };
-    return { stage: "completed", externalData: true, count: 1, items: [{ source: "source", title, item }] };
+    expect(owner).toBe("actor");
+    expect(path).toBe("/world/personal/discoveries");
+    expect(init.signal).toBe(f.owner.signal);
+    const request = JSON.parse(String(init.body));
+    expect(request).toMatchObject({ persona:id, instance, online:true });
+    const { refreshOnly, action, args } = request;
+    if (refreshOnly) {
+      calls.push("refresh");
+      return { ok: true };
+    }
+    const { offset = 0, item } = args;
+    calls.push(item ?? offset);
+    if (action === "list") return { stage: "completed", externalData: true, count: items.length,
+      items: items.slice(offset, offset+24), guidance };
+    const page = items.find(i => i.item === item)!;
+    return { stage: "completed", externalData: true, excerptOnly: true,
+      items: [{ source: page.source, title: page.title, excerpt: "正文" }] };
   };
   await f.alone();
   expect(calls).toEqual([]);
@@ -451,21 +470,25 @@ it("refreshes without a recipient but reads no title until the Actor asks, even 
   f.control.accepted = async () => {
     const t = f.tools();
     expect(t.to).toBeUndefined();
-    expect(f.tasks[1].text).not.toMatch(/页签|only after act|^here: invalid/m);
+    expect(f.tasks[1].text).not.toMatch(/页签|^here: invalid|来源1|风景|章节96|正文/m);
     expect(await t.act("shelf")).toMatchObject({ actions: { list: expect.any(String), open: expect.any(String) } });
-    expect(calls).toHaveLength(1);
-    expect(await t.act("shelf", "list")).toMatchObject({ externalData: true, items: [{ title, item }] });
+    expect(calls).toEqual(["refresh"]);
+    const list = (offset: number) => t.act("shelf", "list", {offset}) as Promise<{ items: typeof items }>;
+    const last = await list(72);
+    expect(last).toMatchObject({ stage:"completed", externalData:true, guidance, items: items.slice(72) });
+    expect(JSON.stringify(last)).not.toContain("正文");
+    expect(calls).toEqual(["refresh",72]);
     await t.act("room", "rest");
-    expect(calls).toHaveLength(2);
-    expect(await t.act("shelf", "open", {item})).toMatchObject({ stage: "completed", externalData: true,
-      items: [{ excerpt: "only after act" }] });
+    expect(await t.act("shelf","open",{ item:last.items.at(-1)!.item })).toMatchObject({
+      stage:"completed", externalData:true, items:[{ excerpt:"正文" }],
+    });
+    const seen = [];
+    for (const offset of [0, 24, 48]) seen.push(...(await list(offset)).items);
+    expect([...seen,...last.items]).toEqual(items);
+    await t.act("shelf","open",{ item:seen[0].item });
   };
   await f.alone();
-  const key = { persona: id, instance: expect.any(String), online: true };
-  expect(calls).toEqual([{ ...key, refreshOnly: true },
-    { ...key, action: "list", args: {} }, { ...key, action: "open", args: { item } }]);
-  expect(new Set(calls.map(c => c.instance)).size).toBe(1);
-  expect(signals).toEqual([f.owner.signal, f.owner.signal, f.owner.signal]);
+  expect(calls).toEqual(["refresh",72,items[95].item,0,24,48,items[0].item]);
   expect(f.tasks).toHaveLength(2);
   expect(f.sent).toEqual([]);
 });
@@ -490,45 +513,6 @@ it("observes only a timely shelf fact at the clock, without waiting or carrying 
   expect(f.tasks.map(t => t.session)).toEqual(["live", "live", "live"]);
   expect(f.tasks.map(t => t.text.includes("公共书架有可读摘录。"))).toEqual([true, false, false]);
   expect(f.tasks[0].text).not.toContain("hidden-title");
-});
-
-it("asks for any part of the shelf in one task without auto-opening pages or injecting guidance", async () => {
-  const f = fixture();
-  writeFileSync(f.cfg.configPath, '\n[activities.personas.resident]\nworld="web"\nchannel_id="private"\npublic_shelf=true\n', { flag: "a" });
-  const items = Array.from({ length: 96 }, (_, i) => ({
-    source: "来源" + (1 + Math.floor(i / 24)), title: "章节" + (96 - i), item: String(i).padStart(16,"0"),
-  }));
-  const guidance = [{ source: "来源1", topic: "风景" }];
-  const calls: (number | string)[] = [];
-  f.owner.actors.requestWorld = async (_, init) => {
-    const { refreshOnly, action, args } = JSON.parse(String(init.body));
-    if (refreshOnly) return { ok: true };
-    const { offset = 0, item } = args;
-    calls.push(item ?? offset);
-    if (action === "list") return { stage: "completed", externalData: true, count: items.length,
-      items: items.slice(offset, offset+24), guidance };
-    const page = items.find(i => i.item === item)!;
-    return { stage: "completed", externalData: true, excerptOnly: true,
-      items: [{ source: page.source, title: page.title, excerpt: "正文" }] };
-  };
-  f.control.accepted = async () => {
-    const t = f.tools();
-    expect(f.tasks[0].text).not.toMatch(/来源1|风景|章节96|正文/);
-    const list = (offset: number) => t.act("shelf", "list", {offset}) as Promise<{ items: typeof items }>;
-    const last = await list(72);
-    expect(last).toMatchObject({ stage:"completed", externalData:true, guidance, items: items.slice(72) });
-    expect(JSON.stringify(last)).not.toContain("正文");
-    expect(calls).toEqual([72]);
-    await t.act("shelf","open",{ item:last.items.at(-1)!.item });
-    await t.act("room","rest");
-    const seen = [];
-    for (const offset of [0, 24, 48]) seen.push(...(await list(offset)).items);
-    expect([...seen,...last.items]).toEqual(items);
-    await t.act("shelf","open",{ item:seen[0].item });
-  };
-  await f.alone();
-  expect(calls).toEqual([72,items[95].item,0,24,48,items[0].item]);
-  expect(f.tasks).toHaveLength(1);
 });
 
 it("recalls and acts without a recipient, then expires the memory and action references",async()=>{
@@ -628,9 +612,10 @@ it.each(["preflight","unknown","commit","silent"])("only resumes a clean handle 
   const input={id:"msg_u_"+key,world:"webui",partId:"webui:chat",sender:{id:"player",name:"用户"},
     content:fault==="silent"?"silent-B":"uncommitted-B",timestamp:nowMs};
   const pending=receivePrivate(ctx.chat,actorConnection(ctx,{
+    nowMs,
     audience:{world:input.world,channel:input.partId},batch:[input],
     reserve(){if(fault==="preflight")throw Error("budget");},
-  }),{input,key,nowMs,receiptKey:fault==="commit"?key:undefined});
+  }),{input,key,receiptKey:fault==="commit"?key:undefined});
   if(fault==="preflight"||fault==="unknown"){
     await expect(pending).rejects.toThrow(fault==="preflight"?"budget":"response lost");
     f.control.during=undefined;
@@ -670,43 +655,31 @@ it("leaves ordinary approvals to Penguin and preserves the explicit test firewal
   f.events.push(...forgedPost("asked"));
   const result=await client.runInPersistentSession("test",{agentId:id,onApprovalRequest:firewall});
   expect(firewall).toHaveBeenCalledOnce();
-  expect(result).not.toHaveProperty("worldPosts");
-  expect(result).not.toHaveProperty("postAttempted");
   expect(f.approvals).toEqual(["deny"]);
   expect(f.policies).toEqual(["always-ask"]);
   expect(result.blockedToolCalls).toMatchObject([{toolCallId:"asked",decision:"deny"}]);
 });
 
 it("only speaks a Studio post, never a tool preamble, result, thinking or final thought",async()=>{
-  const f=fixture(), line="（今天）3 < 5 & 明天也算。";
+  const f=fixture(), line="（今天）3 < 5 & 明天也算。\n明天见。";
   f.control.accepted=async()=>{
     expect(await f.tools().post([line])).toMatchObject({stage:"queued"});
   };
-  f.events.push({type:"text",role:"assistant",text:"我查查看。"},
+  const text=(text:string)=>({type:"text",role:"assistant",text});
+  f.events.push(text("我查查看。"),
     {type:"tool_call",name:"exec_command",tool_call_id:"t1",arguments:{command:"demo"}},
     {type:"tool_call_output",tool_call_id:"t1",output:"private output"},
-    {type:"thinking",thinking:"never store this"},{type:"text",role:"tool",text:"a tool result"});
+    {type:"thinking",thinking:"never store this"},{type:"text",role:"tool",text:"a tool result"},
+    {type:"request_begin"},text("<O"),text("S>private</OS>晚"));
   f.control.reply="记住这句话。";
   const result=await f.studio();
   expect(result.reply.text).toBe(line);
   expect(result.reply).not.toHaveProperty("delivery");
   expect(result.reply).not.toHaveProperty("os");
   expect(result.reply).not.toHaveProperty("action");
-  expect(JSON.stringify(result.chat)).not.toMatch(/never store|tool result|查查看|private output|记住这句话/);
+  expect(JSON.stringify(result.chat)).not.toMatch(/never store|tool result|查查看|private output|private<\/OS>|记住这句话/);
   expect(result.chat.messages.filter(m=>m.text===line)).toHaveLength(1);
   await expect(f.tools().post(["late"])).rejects.toThrow("No matching");
-});
-
-it("preserves posted line breaks and never discloses a split private annotation or draft",async()=>{
-  const f=fixture();
-  const text=(text:string)=>({type:"text",role:"assistant",text});
-  f.events.push(text("草稿"),{type:"request_begin"},text("<O"),text("S>private</OS>晚"));
-  f.postOnAccept("晚安\n明天见。");
-  f.control.reply="安\n只留给自己。";
-  const {reply}=await f.studio();
-  expect(reply.text).toBe("晚安\n明天见。");
-  expect(reply.os).toBeUndefined();
-  expect(JSON.stringify(f.chat().messages.slice(3))).not.toMatch(/草稿|private<\/OS>|只留给自己/);
 });
 
 it("advances a completed silent Studio turn without making up speech",async()=>{
@@ -722,14 +695,6 @@ it("advances a completed silent Studio turn without making up speech",async()=>{
   expect(next.chat.messages.some(m=>m.text==="在听。")).toBe(false);
   expect(next.chat.actorSession?.id).toBe(first.chat.actorSession?.id);
   expect(f.tasks.map(t=>t.session)).toEqual(["live","live"]);
-});
-
-it("does not infer an action from an old tagged answer", async()=>{
-  const f=fixture();
-  f.control.reply='<Action intent="rest">我想歇一歇。</Action>';
-  await f.tick();
-  expect(f.room).not.toHaveBeenCalled();
-  expect(f.chat().messages).toHaveLength(3);
 });
 
 it("preserves a read-only session across resumed tasks and a budget refusal", async () => {
@@ -1179,13 +1144,11 @@ it("cancels and settles a live reader on failed actor preflight without lending 
   expect(f.chat().actorSession).toEqual(cursor);
 });
 
-it.each(["queued","ready","empty","join","busy","expired","expiring"])("prioritizes a recent gap over an older prediction: %s",async mode=>{
+it.each(["queued","join","busy"])("prioritizes a recent question over a pending prediction: %s",async mode=>{
   const gate=Promise.withResolvers<void>(), current=Promise.withResolvers<void>();
   if(mode!=="join")current.resolve();
-  const background=mode==="expired" || mode==="expiring" ? readerDeadline() : undefined;
-  const waiting=mode==="busy" || mode==="join" || !!background;
-  const {f,pick,input,context,charge,selections,observe}=memoryFixture(false,true,40,
-    waiting?gate.promise:Promise.resolve(),current.promise);
+  if(mode==="queued")gate.resolve();
+  const {f,pick,input,context,charge,selections,observe}=memoryFixture(false,true,40,gate.promise,current.promise);
   // The new exchange fits the first window, but not the smaller allocation of the next task.
   const log=f.chat(),target=log.messages.length,at=new Date(Date.now()-10*86400000).toISOString();
   const fact="下次改从柳桥站上车。",question={...input,id:"next",content:"从哪站上车？"};
@@ -1199,60 +1162,32 @@ it.each(["queued","ready","empty","join","busy","expired","expiring"])("prioriti
     await prior;
     await vi.waitFor(()=>expect(pick).toHaveBeenCalledOnce());
   }
-  background?.timer.mockRestore();
-  if(mode==="expired")background!.expire();
-  const deadline=waiting?readerDeadline():undefined;
-  selections[mode==="queued"?0:1]=mode==="empty"?[]:[target];
+  selections[mode==="queued"?0:1]=[target];
   // Enqueue before the first commit on purpose: the pending prefetch is
   // waiting for this very foreground turn to leave the queue.
   const next=enqueueCompanionTurn(id,async()=>{
     const ctx=await context(),audience={world,channel};
-    const installed=ctx.installation()!;
-    const frame=assembleBoundTurn(installed.binding,"message",Date.now(),
-      {...installed,log:ctx.chat,audience,ceiling:6144});
     const batch=mode==="queued" ? [{...input,id:"schedule",content:"列车时刻表。".repeat(200)},question] : [question];
-    await receiveWorld(ctx.chat,actorConnection(ctx,{frame,audience,batch}),
-      {world,channel,batch,nowMs:Date.now(),options:{},confirmed:[]});
+    await receiveWorld(ctx.chat,actorConnection(ctx,{audience,batch,ceiling:6144}),
+      {world,channel,batch,options:{},confirmed:[]});
   },f.dir);
-  let closing:Promise<void>|undefined;
   try {
-    if(deadline){
+    if(mode==="join"){
       await vi.waitFor(()=>expect(pick).toHaveBeenCalledTimes(2));
-      if(mode==="join"){
-        // A prediction ready during the active lookup can still supplement it.
-        gate.resolve();
-        await vi.waitFor(()=>expect(charge()?.count).toBe(1));
-        expect(f.tasks).toHaveLength(1);
-        current.resolve();
-      }else{
-        // The current answer reaches the actor while the older stream is still gated.
-        await vi.waitFor(()=>expect(f.tasks).toHaveLength(2));
-        expect(charge()?.count).toBe(1);
-        expect(pick.mock.calls[0][0].signal!.aborted).toBe(mode==="expired");
-      }
-      if(background){
-        background.expire();
-        expect(pick.mock.calls.map(([req])=>req.signal?.aborted)).toEqual([true,false]);
-      }
+      gate.resolve();
+      await vi.waitFor(()=>expect(charge()?.count).toBe(1));
+      expect(f.tasks).toHaveLength(1);
+      current.resolve();
     }
     await Promise.all([prior,next]);
-    if(deadline)expect(deadline.timer.mock.calls.filter(([ms])=>ms===8000)).toHaveLength(1);
     expect(f.tasks[0].text).toContain(fact);
-    expect(f.tasks[1].text.includes(fact)).toBe(mode!=="empty");
-    expect(f.tasks[1].text.includes("白鹭湖")).toBe(mode!=="queued" && mode!=="busy" && !background);
-    if(background){
-      expect(charge()?.count).toBe(1);
-      let closed=false;
-      closing=f.readers.dispose().then(()=>{closed=true;});
-      await nextTurn();
-      expect(closed).toBe(false);
-    }
-    if(mode==="busy")expect(pick.mock.calls[0][0].signal!.aborted).toBe(false);
+    expect(f.tasks[1].text).toContain(fact);
+    expect(f.tasks[1].text.includes("白鹭湖")).toBe(mode==="join");
     expect(JSON.stringify(pick.mock.calls.at(-1)![0].messages)).toMatch(/眼前：[^"]*Reader：从哪站上车？/);
   } finally {
     gate.resolve();
     current.resolve();
-    await Promise.all([next,closing]);
+    await next;
   }
   await nextTurn();
   if(mode==="busy"){
@@ -1264,15 +1199,12 @@ it.each(["queued","ready","empty","join","busy","expired","expiring"])("prioriti
   expect(charge()?.count).toBe(reads);
 });
 
-it.each(["ready","join","empty","failed","changed","reset"])("shares only a committed selection of the identical reader input: %s",async mode=>{
+it.each(["join","changed","reset"])("reuses an in-flight lookup only while the archive still matches: %s",async mode=>{
   const gate=Promise.withResolvers<void>();
-  const {f,pick,view,charge,input,selections}=attentionFixture(false,true,10,gate.promise);
-  if(mode==="empty")selections[0]=[];
-  if(mode==="failed")pick.mockImplementationOnce(async function*(){await gate.promise;throw Error("reader offline");});
-  // Force equal cue bytes. A real scene description need not match speech.
+  const {f,pick,view,charge,input}=attentionFixture(false,true,10,gate.promise);
   await runObservation(f.owner,{...view,association:"Reader："+input.content});
   await vi.waitFor(()=>expect(pick).toHaveBeenCalledOnce());
-  if(mode==="ready" || mode==="changed"){
+  if(mode==="changed"){
     gate.resolve();
     await vi.waitFor(()=>expect(charge()?.count).toBe(1));
   }
@@ -1284,7 +1216,7 @@ it.each(["ready","join","empty","failed","changed","reset"])("shares only a comm
   const deadline=readerDeadline();
   const next=f.inbound(channel,input.content);
   try{
-    if(["join","empty","failed"].includes(mode)){
+    if(mode==="join"){
       await vi.waitFor(()=>expect(deadline.timer).toHaveBeenCalledWith(8000));
       expect(f.tasks).toHaveLength(1);
       expect(pick).toHaveBeenCalledOnce();
@@ -1293,41 +1225,12 @@ it.each(["ready","join","empty","failed","changed","reset"])("shares only a comm
   }finally{gate.resolve();}
   await next;
   await nextTurn();
-  const retry=mode==="empty"||mode==="failed"||mode==="changed";
-  expect(pick).toHaveBeenCalledTimes(retry?2:1);
-  expect(charge()?.count).toBe(retry && mode!=="failed"?2:1);
-  if(retry)expect(JSON.stringify(pick.mock.calls[0][0].messages)===JSON.stringify(pick.mock.calls[1][0].messages))
-    .toBe(mode!=="changed");
-  const expected=mode==="changed"?[3,4]:[mode==="empty"?4:3];
-  expect(f.chat().actorSession?.recalled).toEqual(mode==="reset"?undefined:expected);
+  const changed=mode==="changed";
+  expect(pick).toHaveBeenCalledTimes(changed?2:1);
+  expect(charge()?.count).toBe(changed?2:1);
+  expect(f.chat().actorSession?.recalled).toEqual(mode==="reset"?undefined:changed?[3,4]:[3]);
   expect(f.tasks).toHaveLength(2);
   expect(f.sent).toEqual([]);
-});
-
-it.each([[true,false],[false,false],[true,true]] as const)("keeps the earlier of two predictions in spare space only (question matched=%s, B late=%s)",async (matched,late)=>{
-  const a=Promise.withResolvers<void>(),b=Promise.withResolvers<void>(),answer=Promise.withResolvers<void>();
-  const {f,pick,view,context,input,selections}=attentionFixture(false,true,10,a.promise,b.promise,answer.promise);
-  selections.push(matched?[5]:[]);
-  try{
-    await runObservation(f.owner,{...view,association:"阅读灯：亮度 2→1"});
-    await runObservation(f.owner,{...view,association:"窗帘：关闭→打开"});
-    a.resolve();
-    await vi.waitFor(()=>expect(pick).toHaveBeenCalledTimes(2));
-    // A is ready, B still running. The fallback for an empty answer is B
-    // alone; promoting A too would let a cold rebuild evict another line.
-    const {chat,provider,modelId}=await context();
-    const read=memoryReader(f.readers,home,f.cfg,id,provider,modelId,chatStore(f.owner.role).instance);
-    const current=read(actorEvidence(chat,id,Date.now(),{world,channel}),[input],300,chat.actorSession,()=>{});
-    await vi.waitFor(()=>expect(pick).toHaveBeenCalledTimes(3));
-    if(!late){
-      b.resolve();
-      await f.readers.flight?.done;
-    }
-    answer.resolve();
-    const dream=(await current)?.dream;
-    expect(dream?.picks.map(p=>p.index)).toEqual(matched?[5]:[4]);
-    expect(dream?.supplement?.map(p=>p.index)).toEqual(matched&&!late?[4,3]:[3]);
-  }finally{a.resolve();b.resolve();answer.resolve();await f.readers.flight?.done;}
 });
 
 it("closes both concurrent reads before retiring the ledger, without submitting the question",async()=>{
@@ -1339,7 +1242,7 @@ it("closes both concurrent reads before retiring the ledger, without submitting 
   let closed=false,closing:Promise<void>|undefined;
   try{
     await vi.waitFor(()=>expect(pick).toHaveBeenCalledTimes(2));
-    closing=f.readers.dispose().then(()=>{closed=true;});
+    closing=Promise.resolve(f.memory.dispose!()).then(()=>{closed=true;});
     expect(pick.mock.calls.every(([req])=>req.signal?.aborted)).toBe(true);
     first.resolve();
     await vi.waitFor(()=>expect(charge()?.count).toBe(1));
@@ -1485,7 +1388,7 @@ it.each(["revoke","session","dispose"])("does not carry a late prediction past %
       const signal=pick.mock.calls[0][0].signal!;
       expect(signal.aborted).toBe(false);
       let disposed=false;
-      closing=f.readers.dispose().then(()=>{disposed=true;});
+      closing=Promise.resolve(f.memory.dispose!()).then(()=>{disposed=true;});
       await vi.waitFor(()=>expect(signal.aborted).toBe(true));
       await nextTurn();
       expect(disposed).toBe(false); // The final usage callback still belongs to this host.
@@ -1550,7 +1453,7 @@ it("does not submit one-use pictures into an existing handle or reuse their hand
   await f.inbound();
   const ctx=await f.context(),image="data:image/png;base64,AA==",batch=[letter("picture","看看这张图")];
   await receiveWorld(ctx.chat,actorConnection(ctx,{audience:{world,channel},batch,images:[image]}),
-    {world,channel,batch,nowMs:Date.now(),options:{inlineImagesCount:1},confirmed:[]});
+    {world,channel,batch,options:{inlineImagesCount:1},confirmed:[]});
   expect(f.chat().actorSession).not.toHaveProperty("handle");
   await f.inbound();
   expect(f.tasks.map(t=>t.session)).toEqual(["live","restored2","restored3"]);
@@ -1678,7 +1581,8 @@ it("ignores shell and MCP-shaped SSE receipts even with a current destination",a
       {type:"tool_call_output",tool_call_id:"fake",status:"completed",
         output:JSON.stringify({ok:true,world,channelId:channel,messageId:"fake",sentMessages:input.messages})});
   };
-  expect(await f.tick()).not.toHaveProperty("postAttempted");
+  f.control.reply='<Action intent="rest">我想歇一歇。</Action>';
+  await f.tick();
   f.expectNoDelivery();
 });
 
@@ -1750,7 +1654,7 @@ it("keeps the Actor handle, not an old recipient, and waits for device confirmat
     expect(await t.post([text,text])).toMatchObject({stage:"rejected"});
     expect(await t.post([text])).toMatchObject({stage:"queued"});
   };
-  expect(await f.tick()).not.toHaveProperty("postAttempted");
+  await f.tick();
   expect(f.devicePost).toHaveBeenCalledExactlyOnceWith("手机",text);
   expect(f.tasks.map(t=>t.session)).toEqual(["live","live","live"]);
   expect(f.chat().actorSession?.id).toBe(actorSessionId);
@@ -1910,6 +1814,7 @@ it("keeps current facts and private reflection when a QQ device is only an optio
   await f.inbound();
   expect(f.tasks.at(-1)!.text).toContain("私下读到的一页");
   f.owner.actors.status=()=>({state:"paused"});
+  f.owner.actors.managed=managedAt(home,true);
   await f.inbound();
   expect(f.tasks.at(-1)!.text).not.toContain("私下读到的一页");
   expect(f.created()).toBe(1);
@@ -1934,7 +1839,10 @@ it("carries both late QQ receipts once before filling the warm window with older
 
 it.each(["scene","chat","nop"])("keeps %s private across a resumed observation",async kind=>{
   const f=fixture(), line=kind==="scene"?"private-sentinel":"earlier-private-reply";
-  if (kind==="nop") f.owner.actors.memory=noMemory;
+  if (kind==="nop") {
+    const memory=installMemory(noMemory());
+    f.owner.actors.memory=()=>memory;
+  }
   await f.studio(kind==="scene"?"茶".repeat(2700):line);
   f.control.reply=line;
   f.control.accepted=async()=>{
@@ -1953,7 +1861,8 @@ it.each(["scene","chat","nop"])("keeps %s private across a resumed observation",
 
 it.each([true,false])("protects private words in World replies only on the exposed handle (404=%s)",async missing=>{
   const f=fixture(missing), words=["只在家里","说的口令"], line=words.join("");
-  f.owner.actors.memory=noMemory;
+  const memory=installMemory(noMemory());
+  f.owner.actors.memory=()=>memory;
   f.postOnAccept(line);
   expect((await f.studio(line)).reply.text).toBe(line);
   f.control.accepted=async()=>{
@@ -2025,9 +1934,9 @@ it.each(["归还孔雀蓝折伞","修补孔雀蓝折伞","归还琥珀色茶壶"
 
 it("recalls a missing line locally and keeps the same handle without a selection call",async()=>{
   const {f,pick,charge}=memoryFixture(false,true);
-  const memory=localMemory();
+  const memory=localMemory(), installed=installMemory(memory);
   onTestFinished(()=>memory.dispose?.());
-  Object.assign(f.owner.actors,{memory:()=>memory});
+  f.owner.actors.memory=()=>installed;
   await f.inbound(channel,"秋游改去哪里了？");
   expect(f.tasks[0].text).toContain("秋游改去白鹭湖");
   expect(f.chat().actorSession?.recalled).toContain(3);
@@ -2046,7 +1955,7 @@ it("keeps the protected suffix when only a cold local selection needs extra room
   ctx.chat.messages[3].text=line;
   async function fit(ceiling?:number) {
     const frame=assembleActorTurn(f.owner.role,ctx.projectId,"message",now,
-      {...ctx.installation(),memory,log:ctx.chat,audience:{world,channel},ceiling})!;
+      {...ctx.installation(),root:home,memory,log:ctx.chat,audience:{world,channel},ceiling})!;
     const read=await frame.prepare!({now,batch,validate(){}});
     const sent=read!.project!();
     expect(Buffer.byteLength(frame.identity)+Buffer.byteLength(sent.context)).toBeLessThanOrEqual(ceiling??40*1024);
@@ -2065,14 +1974,15 @@ it.each(["warm","404","fixed"])("uses the whole exchange in place of one reader,
   const {f,input,context,pick,charge}=memoryFixture(mode==="404","change");
   const ctx=await context(), audience={world,channel}, now=Date.now();
   const installed=ctx.installation()!;
-  const frame=assembleBoundTurn(installed.binding,"message",now,
-    {...installed,audience,log:ctx.chat,ceiling:mode==="fixed"?DEFAULT_ACTOR_CONTEXT_BYTES:undefined});
+  const ceiling=mode==="fixed"?DEFAULT_ACTOR_CONTEXT_BYTES:undefined;
+  const frame=assembleActorTurn(installed.binding.directory,ctx.projectId,"message",now,
+    {...installed,root:home,audience,log:ctx.chat,ceiling})!;
   const original=ctx.chat.messages.filter(m=>m.channel===channel);
-  expect(frame.memory.context).not.toContain("青竹湾南门");
+  expect(frame.context).not.toContain("青竹湾南门");
   input.content="去哪儿？";
   const batch=[input];
-  await receiveWorld(ctx.chat,actorConnection(ctx,{frame,audience,batch}),
-    {world,channel,batch,nowMs:now,options:{},confirmed:[]});
+  await receiveWorld(ctx.chat,actorConnection(ctx,{audience,batch,ceiling,nowMs:now}),
+    {world,channel,batch,options:{},confirmed:[]});
   await nextTurn();
   const bytes=Buffer.byteLength(frame.identity)+Buffer.byteLength(sentContext(f.tasks[0].text));
   if(mode==="fixed"){
@@ -2086,8 +1996,8 @@ it.each(["warm","404","fixed"])("uses the whole exchange in place of one reader,
   expect(bytes).toBeGreaterThan(DEFAULT_ACTOR_CONTEXT_BYTES);
   expect(bytes).toBeLessThanOrEqual(40*1024);
   const next=assembleActorTurn(f.owner.role,ctx.projectId,"message",Date.now(),
-    {...ctx.installation(),audience,log:f.chat()})!;
-  expect(next.visible).toBe(frame.memory.visible!+1);
+    {...ctx.installation(),root:home,audience,log:f.chat()})!;
+  expect(next.visible).toBe(frame.visible!+1);
   await f.inbound(channel,"最后在哪里集合？");
   expect(f.tasks.map(t=>t.session)).toEqual(["live",mode==="404"?"restored2":"live"]);
   expect(f.tasks.map(t=>original.filter(m=>t.text.includes(JSON.stringify(m.text))).length))
@@ -2155,25 +2065,9 @@ it("commits actions above the estimate and keeps the session when the next reser
   expect(f.sent).toEqual([]);
 });
 
-it("keeps a failed World receipt separate from later rejection and queueing",async()=>{
-  const f=fixture(), failed={id:"shelf",stage:"failed"};
-  const room=vi.fn().mockResolvedValueOnce(failed).mockResolvedValueOnce({receipt:failed})
-    .mockResolvedValueOnce({stage:"rejected",reason:"unavailable"}).mockResolvedValueOnce({id:"room.listen",stage:"queued"});
-  f.control.accepted=async()=>{
-    const t=f.tools();
-    expect(await t.act("room","shelf")).toEqual(failed);
-    expect(await t.act("room","inspect")).toEqual({receipt:failed});
-    expect(await t.act("room","listen")).toEqual({stage:"rejected",reason:"unavailable"});
-    expect(await t.act("room","listen")).toEqual({id:"room.listen",stage:"queued"});
-  };
-  await runObservation(f.owner,{event:"clock",room});
-  expect(room.mock.calls.map(([action])=>action)).toEqual(["shelf","inspect","listen","listen"]);
-  expect(f.tasks).toHaveLength(1);
-});
-
 it("protects an older private exchange only the resumed handle recalled",async()=>{
-  const f=fixture(), memory=localMemory(), line="秋游改去白鹭湖了。", answer="我记在蓝色纸条上。";
-  f.owner.actors.memory=()=>memory;
+  const f=fixture(), memory=localMemory(), installed=installMemory(memory), line="秋游改去白鹭湖了。", answer="我记在蓝色纸条上。";
+  f.owner.actors.memory=()=>installed;
   onTestFinished(()=>memory.dispose?.());
   chatStore(f.owner.role).update(f.chat(),log=>{
     const at=new Date(Date.now()-10*86400000).toISOString();

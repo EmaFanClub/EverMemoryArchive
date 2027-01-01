@@ -98,14 +98,16 @@ const dir="plugins/use-ema/src/services/";
 const service=k=>import(root+dir+k+".ts");
 // Only a selected historical runner may expose a caller-owned commit.
 const priorRunner=rev && git("ls-tree","--name-only",rev,gitPath(dir+"actor-runner.ts")).trim();
-const {runForeground,actorConnection,assembleBoundTurn}=await service(priorRunner?"actor-runner":"actor-context");
+const runner=await service(priorRunner?"actor-runner":"actor-context");
+const {runForeground,actorConnection}=runner;
+const priorFrame=rev && runner.assembleBoundTurn;
 const actor=spec=>import(rev ? spec : pathToFileURL(createRequire(root+dir+"actor-context.ts").resolve(spec)).href);
 const api=priorRunner ? {} : await actor("@prism-shadow/ema-actor");
 const priorSession=rev && !api.receiveWorld && api.runActorSession;
 const {observeWorld}=priorRunner || priorSession ? {} : await actor("@prism-shadow/ema-actor/observation.js");
-const {memoryReader,MemoryReaders}=await service("memory-reader");
 const factory=rev ? git("ls-tree","--name-only",rev,gitPath(dir+"session-memory.ts")).trim() : fs.existsSync(new URL(dir+"session-memory.ts",root));
 const engine=factory && await service("session-memory");
+const {memoryReader,MemoryReaders}=rev && !engine ? await service("memory-reader") : {};
 const {chatStore}=await service("chat-session");
 const cognitionFor=priorLayout && !engine && (await import("@prism-shadow/EverMemoryArchive")).cognitionFor;
 
@@ -179,7 +181,7 @@ export async function foreground({log,turns,identity="A".repeat(985)},{read=lexi
     o.onSubmitted();
     return {sessionId,toolCallsCount:0,metrics:{}}
    }};
-   const ctx={safeId,directory,identity,projectId,chat,memory,connection,readMemory,installation:()=>({root:home,binding,source,memory,connection}),transport:{kind:"penguin",client}};
+   const ctx={safeId,directory,identity,projectId,chat,memory,connection,readMemory,installation:()=>({binding,source,memory,connection}),transport:{kind:"penguin",client}};
    const batch=[input];
    let turn;
    if(priorRunner || priorSession){
@@ -200,13 +202,15 @@ export async function foreground({log,turns,identity="A".repeat(985)},{read=lexi
    }else if(scene!==undefined){
     const observation={event:"clock",facts:text,association:scene};
     started=performance.now();
-    const frame=assembleBoundTurn(binding,observation.event,now,{...ctx.installation(),log:chat});
-    turn=await observeWorld(chat,actorConnection(ctx,{frame,scene:observation},store),observation);
+    const view={scene:observation};
+    if(priorFrame)view.frame=priorFrame(binding,observation.event,now,{...ctx.installation(),root:home,log:chat});
+    turn=await observeWorld(chat,actorConnection(ctx,view,store),observation);
     chat=store.read();
    }else{
     started=performance.now();
-    turn=await api.receiveWorld(chat,actorConnection(ctx,{audience,batch},store),
-      {world,channel,nowMs:now,batch,options:{},confirmed:[]});
+    const view={audience,batch},incoming={world,channel,batch,options:{},confirmed:[]};
+    (priorFrame?incoming:view).nowMs=now;
+    turn=await api.receiveWorld(chat,actorConnection(ctx,view,store),incoming);
     chat=turn.saved;
    }
    await tick();

@@ -11,7 +11,8 @@ import {
   DiscoveryShelf, type DiscoveryCard,
 } from "@prism-shadow/ema-world/reading/index.js";
 import { SimpleEmaRouter } from "@prism-shadow/ema-world/router.js";
-import { ReadingDesk, pageId } from "../src/services/reading.js";
+import { pageId } from "@prism-shadow/ema-world/reading/index.js";
+import { readingDesk } from "../src/routes/hub-sticker-surf-routes.js";
 import { publishedInstance } from "../src/services/persona-store.js";
 import { registerHubStickerAndSurfRoutes } from "../src/routes/hub-sticker-surf-routes.js";
 import { currentOrigin, originRequest, withOrigin } from "../src/services/origin-store.js";
@@ -147,7 +148,7 @@ describe("one subject over time", () => {
     const { dir, cfg, offer } = setup();
     opened(dir);
     await stock(dir);
-    const desk = new ReadingDesk(() => cfg);
+    const desk = readingDesk(() => cfg);
     const menu = desk.request(offer, later);
     if (!menu || !("count" in menu)) throw Error("missing catalogue");
     const cards = menu.items;
@@ -163,7 +164,7 @@ describe("one subject over time", () => {
     opened(dir);
     await stock(dir);
     let active = cfg;
-    const desk = new ReadingDesk(() => active);
+    const desk = readingDesk(() => active);
     expect(desk.request({ ...offer, world: "other" }, later)).toBeUndefined();
     expect(desk.request({ ...offer, channel: "other" }, later)).toBeUndefined();
     cfg.activities!.personas[id] = { ...pin, publicShelf: false };
@@ -212,7 +213,7 @@ describe("one subject over time", () => {
       return (await menu.ownerRequest(new Request("http://fixture.invalid" + path, init))).json();
     });
     const actors = { mcp: new ActorMcp(), mcpUrl: () => "http://localhost:17001/api/ema/mcp", requestWorld: request,
-      port: () => undefined, space: () => undefined, status: () => ({ state: "unmanaged" as const }) };
+      port: () => undefined, managed: () => undefined, status: () => ({ state: "unmanaged" as const }) };
     const host = vi
       .spyOn(PenguinServerLLMClient.prototype, "runInPersistentSession")
       .mockImplementation(async (input, options) => {

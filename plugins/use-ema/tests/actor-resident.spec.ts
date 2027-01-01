@@ -11,7 +11,7 @@ import { ensureEmaGlobalConfig } from "@prism-shadow/ema-penguin/project.js";
 import { actorConnection, resolveActorContext } from "../src/services/actor-context.js";
 import { ActorHost } from "../src/services/actor-host.js";
 import { leisureMeter } from "../src/services/budget-ledger.js";
-import { studioActorSetting } from "../src/services/companion-settings.js";
+import { studioApp, studioPath } from "./studio.js";
 import { openTextWorld } from "../src/services/text-world.js";
 import { openScene, withHD0 } from "./hd0.js";
 
@@ -67,16 +67,23 @@ it("only an explicit Studio start enrols a published profile, and retry uses the
   write(join(role, ".creation.json"), { registered:true, instance, syncResult:{ personaId:id } });
   // A delivery store is not an actor archive or a claim to the clock.
   new DatabaseSync(join(role, "activities.sqlite")).close();
-  const status = () => studioActorSetting(cfg, host, "/persona/activity", "GET", { id }, null);
-  const change = (revision: string, enabled: boolean) => studioActorSetting(cfg, host, "/persona/activity",
-    "POST", {}, { id, revision, confirm:true, enabled });
-  const before = (await status()).body as { revision:string };
+  const app = studioApp({ dataRoot: root, actors: host }, { userId: "owner", isAdmin: true });
+  const path = studioPath + "/persona/activity";
+  const status = async () => (await app.request(path + "?id=" + id)).json();
+  const change = async (revision: string, enabled: boolean) => {
+    const response = await app.request(path, {
+      method:"POST", headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({ id, revision, confirm:true, enabled }),
+    });
+    return { status: response.status, body: await response.json() };
+  };
+  const before = await status();
   expect(before).toMatchObject({ state:"unmanaged" });
   expect(existsSync(owner)).toBe(false);
   expect(await change(before.revision, true)).toMatchObject({ status:503, body:{ stage:"offline", reason:"disconnected" } });
   const original = readFileSync(owner);
   expect(JSON.parse(original.toString())).toEqual({ instance, enabled:true });
-  const failed = (await status()).body as { revision:string };
+  const failed = await status();
   const ready = (await change(failed.revision, true)).body as { revision:string };
   expect(ready).toMatchObject({ stage:"online" });
   const port = host.port(id);
@@ -93,7 +100,7 @@ it("only an explicit Studio start enrols a published profile, and retry uses the
   const restarted = (await change(paused.revision, true)).body as { revision:string };
   expect(await change(restarted.revision, false)).toMatchObject({ body:{ stage:"paused" } });
   expect(await change(paused.revision, true)).toMatchObject({ status:409, body:{ stage:"stale" } });
-  expect((await status()).body).toMatchObject({ state:"paused" });
+  expect(await status()).toMatchObject({ state:"paused" });
 });
 
 it("keeps a migrated actor online without opening or replacing its unmounted home", async () => {
@@ -109,7 +116,7 @@ it("keeps a migrated actor online without opening or replacing its unmounted hom
   expect(prior?.dwelling).toBeDefined();
   expect(readRuntimeCheckpoint(home)?.dwelling).toEqual(prior?.dwelling);
   withHD0(host);
-  host.localViewer = "hd0";
+  host.canVisit = worldId => worldId === "hd0";
   expect(await host.setEnabled(id, true)).toMatchObject({ state:"online", canVisit:true });
   const original = host.residence!;
   host.residence = { ...original, id:"garden" };
@@ -167,7 +174,7 @@ it("drains Room on pause and retires the handle only when the resident loses its
   expect(host.canEnrol(id)).toBe(false);
   write(owner, { instance, resident, enabled: false });
   expect(host.status(id).state).toBe("paused");
-  expect(host.space(id)).toBe(spaces);
+  expect(host.managed(role, "default_project")).toMatchObject({ binding: { privateDir: dirname(grant) }, offline: true });
   expect(openRoom).not.toHaveBeenCalled();
   expect((await host.setEnabled(id, true)).state).toBe("online");
   const port = host.port(id)!;
@@ -190,8 +197,9 @@ it("drains Room on pause and retires the handle only when the resident loses its
     });
     const key = crypto.randomUUID(), nowMs = Date.now();
     const input = { id:"msg_u_"+key, world:"webui", partId:"webui:chat", sender:{id:"player",name:"用户"}, content:"hello", timestamp:nowMs };
-    const answer = receivePrivate(ctx.chat, actorConnection(ctx, { audience:{world:input.world,channel:input.partId}, batch:[input] }),
-      {input,key,nowMs});
+    const answer = receivePrivate(ctx.chat, actorConnection(ctx, {
+      nowMs, audience:{world:input.world,channel:input.partId}, batch:[input],
+    }), {input,key});
     await vi.advanceTimersByTimeAsync(350);
     return (await answer).res.sessionId;
   };
@@ -214,7 +222,7 @@ it("drains Room on pause and retires the handle only when the resident loses its
 });
 
 it("will not adopt an unbound, missing or replaced archive", async () => {
-  const { owner, instance, home, grant, source } = await fixture({ managed: false });
+  const { owner, instance, home, grant, source, role } = await fixture({ managed: false });
   for (const name of [undefined, "../" + resident, resident + "/../" + resident, "ema-absent-life"]) {
     write(owner, { instance, enabled: true, resident: name });
     expect(host.status(id)).toEqual({ state: "offline", reason: "invalid_binding" });
@@ -223,7 +231,7 @@ it("will not adopt an unbound, missing or replaced archive", async () => {
   write(owner, { instance, resident, enabled: true });
   const original = JSON.parse(readFileSync(grant, "utf8"));
   write(grant, { ...original, source: hash("sha256", "another") });
-  expect(host.space(id)).toBeUndefined();
+  expect(host.managed(role, "default_project")).toEqual({ offline: true });
   write(grant, original);
   const resume = join(home, "resume.json");
   write(resume, { source: hash("sha256", "foreign") });

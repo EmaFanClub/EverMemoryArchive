@@ -5,58 +5,45 @@ import { hash } from "node:crypto";
 import { coldArchive } from "@prism-shadow/ema-memory";
 import { readCognitiveState } from "@prism-shadow/ema-persona/state.js";
 import {
-  syncCompanionAgentState, ACTOR_MEMORY_MARKER, NATIVE_DIALOGUE_MARKER,
+  companionPrefix, hasLegacyMemoryIndex,
+  renderCardIdentity, renderCompanionIdentity, syncCompanionAgentState,
 } from "@prism-shadow/ema-persona/sync.js";
+import type { PersonaSource } from "@prism-shadow/ema-persona/card.js";
 import { cognitionFor } from "@prism-shadow/ema-cognition/profile.js";
 import { ACTOR_TOOLS } from "@prism-shadow/ema-persona";
 import type { EmaGlobalConfig } from "@prism-shadow/ema-penguin/project.js";
 import { EMA_WORLD_SKILL_NAME, getAgentStateDir, warnNonFatal } from "../shared.js";
+import { withOrigin } from "./origin-store.js";
 
-export interface CompilablePersonaDetails {
-  id: string;
-  agentId: string;
-  path: string;
-  profile: {
-    name: string;
-    displayName: string;
-    owner: string;
-    summary: string;
-    tone: string;
-    rhythm: string;
-    traits: Record<string, unknown>;
-    invariants: Record<string, unknown>;
-  };
-  chapters: any[];
-  parsed?: {
-    persona?: {
-      speech_style?: {
-        forbidden_quirks?: unknown;
-      };
-    };
-  };
+function installed(identity: string): { identity?: string; hash?: string } {
+  const text = identity.trim();
+  return text ? { identity: text, hash: hash("sha256", text).slice(0, 16) } : {};
 }
 
-function isOwnPersonaSpeaker(
-  rawSpeaker: unknown,
-  details: { id: string; agentId: string; profile: { name?: string; displayName?: string } },
-): boolean {
-  const speaker = typeof rawSpeaker === "string" ? rawSpeaker.trim().toLowerCase() : "";
-  if (!speaker || speaker === "player" || speaker === "user" || speaker === "narrator") {
-    return false;
+/** The exact installed identity governs both the budget and session reuse. */
+export function readInstalledIdentity(agentsMdPath: string): ReturnType<typeof installed> {
+  if (!agentsMdPath) return {};
+  try {
+    return installed(companionPrefix(fs.readFileSync(agentsMdPath, "utf8")).identity);
+  } catch {
+    return {};
   }
-  const idLower = details.id.toLowerCase();
-  const agentLower = details.agentId.toLowerCase();
-  const idHead = idLower.split(/[-_]/)[0] || "";
-  const nameLower = (details.profile.name || "").trim().toLowerCase();
-  const displayLower = (details.profile.displayName || "").trim().toLowerCase();
-  return (
-    speaker === "self" ||
-    speaker === idLower ||
-    speaker === agentLower ||
-    (idHead.length >= 2 && speaker === idHead) ||
-    (nameLower.length > 0 && (speaker === nameLower || nameLower.includes(speaker))) ||
-    (displayLower.length > 0 && (speaker === displayLower || displayLower.includes(speaker)))
-  );
+}
+
+export function computeAgentsStylePrefixHash(agentsMdPath: string): string | undefined {
+  return readInstalledIdentity(agentsMdPath).hash;
+}
+
+/** A standalone preview has no installed Penguin handle. Prefer the author's
+ * compiled identity; only an old checkpoint-only directory needs rendering. */
+export function readActorIdentity(directory: string) {
+  const file = path.join(directory, "AGENTS.md");
+  if (fs.existsSync(file)) return withOrigin(directory, companionPrefix(fs.readFileSync(file, "utf8")).identity);
+  const saved = JSON.parse(fs.readFileSync(path.join(directory, "trained-checkpoint.json"), "utf8"));
+  const { identity } = renderCompanionIdentity(saved.personality ?? saved.trainedPersonality, {
+    dialogue: "native", personaToml: path.join(directory, "persona.toml"),
+  });
+  return withOrigin(directory, identity);
 }
 
 function resolveUseEmaPackageRoot(): string {
@@ -283,7 +270,7 @@ export function refreshDialoguePrefix(
   agentsPath: string,
   displayName = agentId,
   readSnapshot: typeof readPersonaCognition | null = readPersonaCognition,
-): void {
+) {
   try { refreshGuides(path.dirname(agentsPath), displayName); }
   catch (err) { warnNonFatal("companion-guides", err); }
   const dialogue = cognitionFor(cfg, id).dialogue;
@@ -293,7 +280,8 @@ export function refreshDialoguePrefix(
     current = current.replace(formerInvariant, "");
   }
   // Guides now live in the system prompt, not the persona. No snapshot is needed.
-  if ((current.includes(ACTOR_MEMORY_MARKER) || current.includes("## 7. 情景记忆索引 (In-Context MemoryIndex")) &&
+  const prefix = companionPrefix(current);
+  if ((prefix.scoped || hasLegacyMemoryIndex(current)) &&
       (current.includes("mcp__ema__") || current.includes("**原文保真铁律"))) {
     const eol = current.includes("\r\n") ? "\r\n" : "\n";
     const lines = current.split(eol);
@@ -306,105 +294,38 @@ export function refreshDialoguePrefix(
     }
     current = lines.join(eol);
   }
-  const legacy = current.includes("## 8. 对话交互与认知输出准则 (Interaction &") ||
-    (current.includes("## 7. 情景记忆索引") && !current.includes(ACTOR_MEMORY_MARKER));
-  const switching = legacy || current.startsWith(NATIVE_DIALOGUE_MARKER) !== (dialogue === "native");
+  const switching = prefix.legacy || (prefix.generated && prefix.native !== (dialogue === "native"));
   const snapshot = switching && readSnapshot?.(dir, agentId);
+  if (snapshot) {
+    return installed(syncCompanionAgentState({ ...snapshot, dialogue, appDataDir: cfg.appDataDir }).identity);
+  }
   if (current !== original) fs.writeFileSync(agentsPath, current);
-  if (snapshot) syncCompanionAgentState({ ...snapshot, dialogue, appDataDir: cfg.appDataDir });
+  return installed(current === original ? prefix.identity : companionPrefix(current).identity);
 }
 
 export function compileAndSyncPersonaDetails(
-  details: CompilablePersonaDetails,
+  details: PersonaSource,
   cfg?: EmaGlobalConfig,
   snapshot = cfg && readPersonaCognition(details.path, details.agentId),
 ) {
-  const { profile, chapters } = details;
-  const { dialogue } = cognitionFor(cfg, details.id);
-  const traitLines = Object.entries(profile.traits || {})
-    .map(([k, v]) => `- **${k}**: ${v}`)
-    .join("\n");
-  const invLines = Object.entries(profile.invariants || {})
-    .filter(([key]) => key !== "always_os_grounded")
-    .map(([k, v]) => `- **${k}**: ${v}`)
-    .join("\n");
-  const rawForbidden = details.parsed?.persona?.speech_style?.forbidden_quirks;
-  const forbiddenLines = Array.isArray(rawForbidden)
-    ? rawForbidden
-        .filter(
-          (item: unknown): item is string => typeof item === "string" && item.trim().length > 0,
-        )
-        .map((item) => `- ${item.trim()}`)
-        .join("\n")
-    : "";
-  const sampleDialogues = (chapters || [])
-    .flatMap((c: any) =>
-      (c.lines || [])
-        .filter((l: any) => l.type === "dialogue" && isOwnPersonaSpeaker(l.speaker, details))
-        .slice(0, 2),
-    )
-    .slice(0, 8)
-    .map((l: any) => `- 「${String(l.text).replace(/^[「“]+|[」”]+$/g, "")}」`)
-    .join("\n");
-
-  const compiledAgentsMd = [
-    `# ${profile.name} (${profile.displayName}) — EMA Companion Agent`,
-    ``,
-    `## 核心身份与关系定位`,
-    `- **角色标识**: \`${details.id}\` (Agent ID: \`${details.agentId}\`)`,
-    `- **显示名称**: ${profile.displayName}`,
-    `- **对用户的称呼**: ${profile.owner}`,
-    `- **核心定位**: ${profile.summary}`,
-    ``,
-    `## 性格维度`,
-    traitLines || `- 温柔专注、保持自然连贯的陪伴感`,
-    ``,
-    `## 语言风格与行为不变量`,
-    profile.tone ? `- **语调**: ${profile.tone}` : "",
-    profile.rhythm ? `- **节奏**: ${profile.rhythm}` : "",
-    invLines || `- 每次回应前先以第一人称体察对方状态，再用自然口语回应。`,
-    ``,
-    forbiddenLines ? `## 表达禁区（务必避免）\n${forbiddenLines}\n` : "",
-    sampleDialogues ? `## 剧本语感参考\n${sampleDialogues}\n` : "",
-  ]
-    .filter(Boolean)
-    .join("\n");
-
+  const { profile, id, agentId, parsed } = details;
+  const { dialogue } = cognitionFor(cfg, id);
+  const synced = cfg && snapshot && syncCompanionAgentState({
+    ...snapshot, dialogue, personaToml: parsed.persona ?? undefined,
+    protagonistName: snapshot.protagonistName || profile.owner,
+    appDataDir: cfg.appDataDir,
+  });
+  const identity = synced?.identity ?? renderCardIdentity(details, dialogue);
   const personaAgentsMdPath = path.join(details.path, "AGENTS.md");
-  fs.writeFileSync(personaAgentsMdPath, compiledAgentsMd, "utf-8");
+  fs.writeFileSync(personaAgentsMdPath, identity, "utf8");
 
   let syncedAgentPath: string | null = null;
   let syncedSkillPath: string | null = null;
   if (cfg) {
-    const agentStateDir = getAgentStateDir(details.id, cfg);
+    const agentStateDir = getAgentStateDir(id, cfg);
     fs.mkdirSync(agentStateDir, { recursive: true });
-    syncedAgentPath = path.join(agentStateDir, "AGENTS.md");
-
-    // Keep authored background in the prefix; scoped evidence stays in its original index.
-    if (snapshot) {
-      syncCompanionAgentState({
-        ...snapshot,
-        dialogue,
-        protagonistName: snapshot.protagonistName || profile.owner,
-        appDataDir: cfg.appDataDir,
-      });
-    } else {
-      const starter =
-        dialogue === "native"
-          ? [
-              NATIVE_DIALOGUE_MARKER,
-              "# " + profile.displayName,
-              profile.summary,
-              traitLines,
-              profile.tone,
-              forbiddenLines,
-              "分清自己的念头、提议与已发生的事。不要编造共同经历。",
-            ]
-              .filter(Boolean)
-              .join("\n\n")
-          : compiledAgentsMd;
-      fs.writeFileSync(syncedAgentPath, starter, "utf-8");
-    }
+    syncedAgentPath = synced?.agentsMdPath ?? path.join(agentStateDir, "AGENTS.md");
+    if (!synced) fs.writeFileSync(syncedAgentPath, identity, "utf8");
     syncedSkillPath = syncCompanionWorldSkill(agentStateDir);
     const systemConfigPath = path.join(agentStateDir, "system_config.yaml");
     if (fs.existsSync(systemConfigPath)) {
@@ -413,8 +334,8 @@ export function compileAndSyncPersonaDetails(
   }
 
   return {
-    personaId: details.id,
-    agentId: details.agentId,
+    personaId: id,
+    agentId,
     personaAgentsMdPath,
     syncedAgentPath,
     syncedSkillPath,

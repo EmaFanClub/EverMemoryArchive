@@ -11,17 +11,17 @@ import { loadEmaGlobalConfig, type EmaGlobalConfig } from "@prism-shadow/ema-pen
 import { DEFAULT_PENGUIN_PROJECT_ID as project } from "@prism-shadow/ema-penguin/paths.js";
 import type { Residence } from "../world-contract.js";
 import { leisureMeter } from "./budget-ledger.js";
-import { autonomousFor, defaultMemory, type Memory } from "./session-memory.js";
+import { defaultMemory, installMemory, type InstalledMemory, type Memory } from "./session-memory.js";
 import { ActorMcp } from "@prism-shadow/ema-actor/mcp.js";
 import { actorBinding } from "./actor-binding.js";
 import { observeWorld, type WorldObservation } from "@prism-shadow/ema-actor/observation.js";
 import { audienceScope } from "@prism-shadow/ema-world/settings.js";
 import type { PersistentSessionResponse } from "@prism-shadow/ema-penguin/sse-stream.js";
-import { actorConnection, assembleBoundTurn, resolveActorContext } from "./actor-context.js";
+import { actorConnection, resolveActorContext } from "./actor-context.js";
 import { enqueueCompanionTurn, prepareWorldDelivery } from "./chat-session.js";
 import { publishedInstance } from "./persona-store.js";
 import type { OpenScene, WorldClient } from "../world-client.js";
-import { canVisit } from "../children.js";
+import { canVisit as hasRoomPort } from "../children.js";
 import { SAFE_SEGMENT_RE } from "../shared.js";
 
 export type ActorStatus = {
@@ -38,7 +38,7 @@ export type ActorPort = ScenePort & Readonly<Pick<ActorBinding, "directory" | "s
   input(ref: string, stage: string): void;
   notice(world: string, valid: () => boolean): () => void;
 };
-export type Actors = Pick<ActorHost,"status"|"space"|"port"> &
+export type Actors = Pick<ActorHost,"status"|"managed"|"port"> &
   Partial<Pick<ActorHost,"mcp"|"mcpUrl"|"requestWorld"|"mounted"|"memory"|"create"|"canEnrol"|"setEnabled"|"snapshot"|"residence"|"local">>;
 type Owner = { instance:string; enabled:boolean; resident?:string; version?:string };
 type Worker = { port:ActorPort; active(verified?:{ record:Owner; home:string }):boolean; stop(reason?: string): Promise<void> };
@@ -129,9 +129,6 @@ export function runObservation(owner:ObservationOwner, observation:WorldObservat
       provider:model.provider,modelId:model.model_id,
     });
     const {event,recipient}=observation;
-    const installed=ctx.installation();
-    const actor=installed && assembleBoundTurn(installed.binding,event,Date.now(),{...installed,log:ctx.chat});
-    if (!actor?.valid()) throw Error("invalid_binding");
     const peer=recipient?.current();
     if (recipient && !peer) throw Error("stale");
     // The foreground grant already owns frame validity, including at commit.
@@ -147,7 +144,7 @@ export function runObservation(owner:ObservationOwner, observation:WorldObservat
       }
     }
     return observeWorld(ctx.chat, actorConnection(ctx, {
-      frame:actor, scene:observation, signal, validate:validateAudience,
+      scene:observation, signal, validate:validateAudience,
       discover:event === "clock" && cfg.activities?.personas[id]?.publicShelf,
       reserve() { checkPending(); owner.reserve(); },
       finish({metrics}) {
@@ -167,12 +164,9 @@ export class ActorHost {
   mounted?(id: string): boolean;
   local?: WorldClient["local"];
   residence?: { id: string; code: Residence };
-  /** Residence supported by the installed local viewer, independent of remote visits. */
-  localViewer?: string;
-  get localRoom() {
-    return this.residence?.id === this.localViewer ? this.residence : undefined;
-  }
-  private readonly memories = new Map<string, Memory>();
+  /** Bound only by the paired viewer, checked against the live World on each read. */
+  canVisit?(worldId: string): boolean;
+  private readonly memories = new Map<string, {adapter: Memory; installed: InstalledMemory}>();
   private readonly slots = new Map<string, ActorSlot>();
   private readonly base: string;
   private readonly previous: string;
@@ -187,15 +181,16 @@ export class ActorHost {
   }
 
   // Keep the installation, not a turn's grants, archive or live handle.
-  memory(id: string): Memory {
+  memory(id: string): InstalledMemory {
     if (this.closed || !SAFE_SEGMENT_RE.test(id)) throw Error("invalid_binding");
     let memory = this.memories.get(id);
     if (!memory) {
-      memory = this.createMemory(id);
-      if (!memory?.id || typeof memory.open !== "function") throw Error("invalid_binding");
+      const adapter = this.createMemory(id);
+      if (!adapter?.id || typeof adapter.open !== "function") throw Error("invalid_binding");
+      memory = {adapter, installed: installMemory(adapter)};
       this.memories.set(id, memory);
     }
-    return memory;
+    return memory.installed;
   }
 
   port(id:string): ActorPort | undefined {
@@ -225,8 +220,7 @@ export class ActorHost {
     return instance;
   }
 
-  private binding(id: string) {
-    const paths = this.paths(id);
+  private binding(id: string, paths = this.paths(id)) {
     const { file, dir, role } = paths;
     if (realpathSync(dir) !== dir || !lstatSync(file).isFile())
       throw Error("invalid_binding");
@@ -251,10 +245,13 @@ export class ActorHost {
     return { ...paths, grant, record };
   }
 
-  space(id: string) {
-    try {
-      return this.binding(id).spaces;
-    } catch { return undefined; }
+  // Only a genuinely unmanaged directory may use an independent installation.
+  // A paused companion can still read its own archive; a revoked grant cannot.
+  managed(directory: string, projectId: string): {binding?: ActorBinding; offline: boolean} | undefined {
+    const { status, grant } = this.inspect(basename(directory));
+    if (status.state === "unmanaged") return;
+    if (!grant || grant.directory !== resolve(directory) || grant.project !== projectId) return {offline: true};
+    return {binding: grant, offline: status.state !== "online"};
   }
 
   // Pausing closes the writer, not access to the actor's own committed history.
@@ -279,20 +276,27 @@ export class ActorHost {
   };
 
   status(id: string): ActorStatus {
+    return this.inspect(id).status;
+  }
+
+  private inspect(id: string): {status: ActorStatus; grant?: ActorBinding} {
     try {
-      if (!existsSync(this.paths(id).file)) return { state: "unmanaged" };
-      const binding = this.binding(id);
-      const { enabled, version } = binding.record;
+      const paths = this.paths(id);
       const slot = this.slots.get(id);
+      if (!lstatSync(paths.file, {throwIfNoEntry: false}))
+        return {status: slot ? offline("invalid_binding") : {state: "unmanaged"}};
+      const binding = this.binding(id, paths);
+      const { enabled, version } = binding.record;
       let status: ActorStatus;
       if (!enabled) status = { state: "paused" };
       else if (this.closed || !slot) status = offline("disconnected");
       else if (slot.report.state !== "online") status = slot.report;
       else if (!slot.worker) status = { state: "starting" };
       else status = slot.worker.active(binding)
-        ? { ...slot.report, canVisit: !!this.localRoom && canVisit(slot.worker.port) } : offline("invalid_binding");
-      return version ? { ...status, version } : status;
-    } catch { return offline("invalid_binding"); }
+        ? { ...slot.report, canVisit: !!this.residence && !!this.canVisit?.(this.residence.id) && hasRoomPort(slot.worker.port) }
+        : offline("invalid_binding");
+      return {status: version ? { ...status, version } : status, grant: binding.grant};
+    } catch { return {status: offline("invalid_binding")}; }
   }
 
   // Merely opening Studio never adopts an existing archive.
@@ -423,7 +427,7 @@ export class ActorHost {
         idleDeadline(now, loadEmaGlobalConfig(this.cfg.configPath).activities?.personas?.[id]);
       const port = await startActor(home, {
         binding: { ...grant, resident: initial.resident !== undefined },
-        observe, active, residence, channel, idleUntil, memory: autonomousFor(memory),
+        observe, active, residence, channel, idleUntil, memory: memory.autonomous ?? null,
         report(status) { if (!abort.signal.aborted) slot.report = { ...status, state: "online" }; },
         fail(reason) {
           if (abort.signal.aborted) return;
@@ -458,7 +462,8 @@ export class ActorHost {
   async dispose() {
     this.closed = true;
     this.mcp.dispose();
-    const closing = [...new Set(this.memories.values())].map(async memory => memory.dispose?.());
+    const adapters = new Set([...this.memories.values()].map(memory => memory.adapter));
+    const closing = [...adapters].map(async adapter => adapter.dispose?.());
     this.memories.clear();
     for (const slot of this.slots.values()) {
       closing.push(Promise.resolve(slot.transition).then(() => slot.worker?.stop()));
