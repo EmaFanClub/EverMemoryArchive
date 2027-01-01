@@ -21,10 +21,10 @@ const now = 1800000000;
 let home: string, binding: ActorBinding;
 let stop: (() => Promise<void>) | undefined;
 let port: ActorPort, status: {attention:string; nextAt:number};
-function frame(port?: ActorPort) {
+function frame() {
   const at = Date.now();
   return actorFrame(binding, at, undefined, undefined, undefined, {
-    recorded: readEpisodes(home, binding, at), current: actorCurrent(binding, at, port?.body()),
+    recorded: readEpisodes(home, binding, at),
   });
 }
 const decision = vi.fn(async (v:any) => {
@@ -102,9 +102,8 @@ it("resuming a finished lease yields one receipt and no extra decision before th
   expect(readRuntimeCheckpoint(home)).toMatchObject({dwelling:{cups:[0,150]}});
   const resumed = await boot();
   await vi.advanceTimersByTimeAsync(11000);
-  const current = frame(resumed);
-  expect(current.recorded?.events.map(e => e.action)).toEqual(["brew"]);
-  expect(current.current?.place).toBe("table");
+  expect(frame().recorded?.events.map(e => e.action)).toEqual(["brew"]);
+  expect(actorCurrent(binding, Date.now(), resumed.body())?.place).toBe("table");
   expect(decision).toHaveBeenCalledTimes(1);
   expect(status.nextAt).toBe(now + 65);
   await vi.advanceTimersByTimeAsync(2000);

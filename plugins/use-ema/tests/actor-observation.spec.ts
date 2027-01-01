@@ -36,7 +36,7 @@ import { actorCall, actorTools } from "./actor-tools.js";
 import { runActorSession } from "@prism-shadow/ema-actor";
 import { memoryReader, MemoryReaders } from "../src/services/memory-reader.js";
 import { localMemory, noMemory, withReaders } from "../src/services/session-memory.js";
-import { actorConnection, assembleActorTurn, resolveActorContext } from "../src/services/actor-context.js";
+import { actorConnection, assembleActorTurn, assembleBoundTurn, resolveActorContext } from "../src/services/actor-context.js";
 import { dispatchWorldInputToAgentSession, receivedMessage } from "../src/services/world-dispatch.js";
 import { ChatArchiveError, chatStore, enqueueCompanionTurn, getPersonaChatState, prepareWorldDelivery, resetPersonaChatState } from "../src/services/chat-session.js";
 
@@ -1198,8 +1198,9 @@ it.each(["queued","ready","empty","join","busy","expired","expiring"])("prioriti
   // waiting for this very foreground turn to leave the queue.
   const next=enqueueCompanionTurn(id,async()=>{
     const ctx=await context(),audience={world,channel};
-    const frame=assembleActorTurn(f.owner.role,ctx.projectId,"message",Date.now(),
-      {...ctx.installation(),log:ctx.chat,audience,ceiling:6144})!;
+    const installed=ctx.installation()!;
+    const frame=assembleBoundTurn(installed.binding,"message",Date.now(),
+      {...installed,log:ctx.chat,audience,ceiling:6144});
     const batch=mode==="queued" ? [{...input,id:"schedule",content:"列车时刻表。".repeat(200)},question] : [question];
     await runActorSession(ctx.chat,actorConnection(ctx,{frame,audience,batch,prompt:question.content,
       finish:()=>batch.map(m=>receivedMessage(m,Date.now())),
@@ -2057,10 +2058,11 @@ it("keeps the protected suffix when only a cold local selection needs extra room
 it.each(["warm","404","fixed"])("uses the whole exchange in place of one reader, respecting the handle and ceiling: %s",async mode=>{
   const {f,input,context,pick,charge}=memoryFixture(mode==="404","change");
   const ctx=await context(), audience={world,channel}, now=Date.now();
-  const frame=assembleActorTurn(f.owner.role,ctx.projectId,"message",now,
-    {...ctx.installation(),audience,log:ctx.chat,ceiling:mode==="fixed"?DEFAULT_ACTOR_CONTEXT_BYTES:undefined})!;
+  const installed=ctx.installation()!;
+  const frame=assembleBoundTurn(installed.binding,"message",now,
+    {...installed,audience,log:ctx.chat,ceiling:mode==="fixed"?DEFAULT_ACTOR_CONTEXT_BYTES:undefined});
   const original=ctx.chat.messages.filter(m=>m.channel===channel);
-  expect(frame.context).not.toContain("青竹湾南门");
+  expect(frame.memory.context).not.toContain("青竹湾南门");
   input.content="去哪儿？";
   await runActorSession(ctx.chat,actorConnection(ctx,{frame,audience,batch:[input],prompt:input.content,
     finish:()=>[receivedMessage(input,now)],
@@ -2079,7 +2081,7 @@ it.each(["warm","404","fixed"])("uses the whole exchange in place of one reader,
   expect(bytes).toBeLessThanOrEqual(40*1024);
   const next=assembleActorTurn(f.owner.role,ctx.projectId,"message",Date.now(),
     {...ctx.installation(),audience,log:f.chat()})!;
-  expect(next.visible).toBe(frame.visible!+1);
+  expect(next.visible).toBe(frame.memory.visible!+1);
   await f.inbound(channel,"最后在哪里集合？");
   expect(f.tasks.map(t=>t.session)).toEqual(["live",mode==="404"?"restored2":"live"]);
   expect(f.tasks.map(t=>original.filter(m=>t.text.includes(JSON.stringify(m.text))).length))

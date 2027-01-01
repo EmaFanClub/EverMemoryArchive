@@ -76,7 +76,7 @@ it("appends a late ACK and commits a silent pair, cursor and receipt without rea
   sql(store.file,`CREATE TRIGGER no_rewrite BEFORE UPDATE ON messages BEGIN SELECT RAISE(ABORT,'old row'); END;
     CREATE TRIGGER no_delete BEFORE DELETE ON messages BEGIN SELECT RAISE(ABORT,'old row'); END;`);
   const parse=vi.spyOn(JSON,"parse");
-  expect(other.append(ack,speech("ack"))).toEqual({start:1,end:2,fresh:true});
+  expect(other.append(ack,speech("ack"))).toEqual({start:1,positions:[1],fresh:true});
   expect(other.append(ack,speech("ack"))).toBeUndefined();
   const result=store.update(start,chat=>{
     expect(chat.messages.map(m=>m.id)).toEqual(["old","ack"]);
@@ -98,21 +98,21 @@ it("numbers each foreground ACK at the actual tail without revisiting previous b
   const anchor={id:"one",start:1,seen:1,transport:"host" as const,binding:"b"};
   const copy=vi.spyOn(start.messages,"slice"), parse=vi.spyOn(JSON,"parse");
   const first=store.append(start,speech("first"),undefined,[ask],anchor)!;
-  expect(first).toEqual({start:1,end:3,fresh:true});
+  expect(first).toEqual({start:1,positions:[1,2],fresh:true});
   expect(other.head()?.actorSession).toEqual(anchor);
   const continuation={postStart:first.start};
   const second=store.append(start,speech("second"),undefined,continuation);
-  expect(second).toEqual({start:3,end:4,fresh:true});
-  expect(other.append(head,speech("side"))).toEqual({start:4,end:5,fresh:true});
+  expect(second).toEqual({start:3,positions:[3],fresh:true});
+  expect(other.append(head,speech("side"))).toEqual({start:4,positions:[4],fresh:true});
   const next=store.append(start,speech("next"),undefined,continuation,{...anchor,id:"wrong"});
-  expect(next).toEqual({start:5,end:6,fresh:true});
+  expect(next).toEqual({start:5,positions:[5],fresh:true});
   expect(other.head()?.actorSession).toEqual(anchor);
   expect(copy).not.toHaveBeenCalled();
   expect(parse.mock.calls.some(([s])=>s.includes('"role"'))).toBe(false);
   parse.mockRestore();
   expect(store.append(start,speech("next"),undefined,continuation)).toBeUndefined();
   expect(store.append(start,speech("next"),undefined,[{...ask,id:"later"}]))
-    .toEqual({start:6,end:7,fresh:false});
+    .toEqual({start:6,positions:[6],fresh:false});
   expect(store.read()?.messages.map(m=>[m.id,m.actorTurn,m.actorPost])).toEqual([
     ["old",undefined,undefined],["ask",2,undefined],["first",2,undefined],["second",4,2],
     ["side",undefined,undefined],["next",6,2],["later",7,undefined],

@@ -37,8 +37,8 @@ function fixture(legacy=true){
   const bind=()=>({directory:dir,persona:actor,space,source});
   const read=(time=now,input:unknown=body,grant=bind(),recorded?:ActorFrame["recorded"])=>{
     const experience:Episode[]=[];
-    const current=actorCurrent(grant,time,input,experience);
-    return actorFrame(grant,time,new ActorStore(dir).read(),undefined,undefined,{current,experience,recorded});
+    actorCurrent(grant,time,input,experience);
+    return actorFrame(grant,time,new ActorStore(dir).read(),undefined,undefined,{experience,recorded});
   };
   return {dir,bind,body,read};
 }
@@ -50,7 +50,8 @@ function lampReceipt(){
   }],scope,now);
 }
 it("a visit, a call and an incoming message never select another actor or erase context",()=>{
-  const frame=fixture().read();
+  const {bind,body,read}=fixture();
+  const frame=read();
   const events:ActorEvent[]=["message","arrival","clock","presence","call"];
   const views=events.map(e=>actorProjection(frame,e).context);
   expect(new Set(views).size).toBe(1);
@@ -60,7 +61,8 @@ it("a visit, a call and an incoming message never select another actor or erase 
   expect(view.included).toEqual(["dialogue","scene","activity","reflection","displayed"]);
   expect(echoesPrivate("留了书签",view.privateWords)).toBe(true);
   expect(echoesPrivate("夜色真好",view.privateWords)).toBe(false);
-  expect(frame.current?.page).toBe(3);
+  expect(actorCurrent(bind(),now,body)?.page).toBe(3);
+  expect(view.context).not.toContain('"current"');
   expect(frame.scenes).toEqual([{scene:"s",summary:"午后"}]);
   expect(views.join("")).not.toContain("excluded");
 });
@@ -136,9 +138,9 @@ it("recalls explicit facts and closed epochs without importing a mixed summary o
   expect(memory).not.toMatch(/excluded|rolled/);
 });
 it("rejects stale state and other projections",()=>{
-  const {body,read}=fixture();
+  const {bind,body,read}=fixture();
   const stale=read(now+121000);
-  expect(stale.current).toBeUndefined();
+  expect(actorCurrent(bind(),now+121000,body)).toBeUndefined();
   expect(stale.experience).toHaveLength(3);
   expect(read(now+86401000).experience).toHaveLength(0);
   for(const swap of [{actor:"other"},{space:"group"},{source:"wrong"},{at:now+60000}]){
@@ -990,7 +992,8 @@ function separatedHistory(monthFrom=Infinity) {
 
 it("completes a cold view at its exact escaped size without spending the activity receipt",()=>{
   const {bind,body}=fixture(false),binding=bind(),experience:Episode[]=[];
-  const view={current:actorCurrent(binding,now,body,experience),experience,recorded:lampReceipt()};
+  actorCurrent(binding,now,body,experience);
+  const view={experience,recorded:lampReceipt()};
   const log={personaId:actor,messages:[{...visitor,text:"更早的暗号"},self,
     {...visitor,senderId:"other",text:"excluded"},self,{...visitor,text:"青瓷<&>🦌".repeat(180)},self,visitor,self]};
   const direct=actorProjection(actorFrame(binding,now,log,undefined,4096,view),"message",4096);

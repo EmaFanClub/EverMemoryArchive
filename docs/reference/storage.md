@@ -54,9 +54,9 @@
 
 ## 会话与锁
 
-**回合锁管谁可以推理，短事务管哪些记录一起生效。** [复用模型会话](actor.md#游标与传输)时，[取下旧句柄](../../packages/ema-actor/src/session.ts#L160)和随提交写回分属两次短事务。等待模型或平台时不占用 `actor.sqlite` 的写锁。
+**回合锁管谁可以推理，短事务管哪些记录一起生效。** [复用模型会话](actor.md#游标与传输)时，[取下旧句柄](../../packages/ema-actor/src/session.ts#L82)和随提交写回分属两次短事务。等待模型或平台时不占用 `actor.sqlite` 的写锁。
 
-[外部发言](actor.md#提交与回执)按世界、频道和平台消息号防重，不能跨重置写入。一个角色会话可有多轮，一轮可多次 `post`。[同一次发送](../../plugins/use-ema/src/services/world-dispatch.ts#L96)的气泡逐条确认，分批入档：`actorTurn` 标记这批记录的起点，后续气泡用 `actorPost` [指回首批](../../packages/ema-transcript/tests/actor-store.spec.ts#L116)。[独立设备](../../plugins/use-ema/src/services/chat-session.ts#L199)的回执即使夹在中间也不归这次发送。首批实际写入可[同时保存本代会话和整理起点](../../packages/ema-transcript/src/store.ts#L246)。收尾时 [`ActorStore.update`](../../packages/ema-transcript/src/store.ts) 才提交会话进度。
+[外部发言](actor.md#提交与回执)按世界、频道和平台消息号防重，不能跨重置写入。一个角色会话可有多轮，一轮可多次 `post`。[同一次发送](../../plugins/use-ema/src/services/world-dispatch.ts#L96)的气泡逐条确认，分批入档：`actorTurn` 标记这批记录的起点，后续气泡用 `actorPost` [指回首批](../../packages/ema-transcript/tests/actor-store.spec.ts#L116)。[会话库](../../packages/ema-transcript/src/store.ts#L245)只返回实际追加的记录位置，[独立设备](../../plugins/use-ema/src/services/chat-session.ts#L199)的回执即使夹在中间也不归这次发送。首批实际写入可[同时保存本代会话和整理起点](../../packages/ema-transcript/src/store.ts#L248)。收尾时 [`ActorStore.update`](../../packages/ema-transcript/src/store.ts) 才提交会话进度。
 
 | 位置 | 保护范围 | 冲突与恢复 |
 | --- | --- | --- |
@@ -83,7 +83,7 @@
 
 **先查旧答复，再认领编号。** 发送时，[`ActorStore.turn`](../../packages/ema-transcript/src/store.ts) 在[同一事务](../../plugins/use-ema/tests/turn-receipts.spec.ts#L113)里查找相邻的私聊消息对，必要时认领新编号。只有认领成功的一方执行，不持锁等待模型。[私聊成功](../../plugins/use-ema/src/studio-chat.ts#L197)时，来信、答复（可为空）、游标和 `done` 在同一事务内生效。认领后若进程中断，模型或平台可能已处理请求，不能据此重发。
 
-[断线回查](actor.md#中断与恢复)只读不认领。回执、消息对和工坊需要的对话记录都来自[同一份快照](../../packages/ema-transcript/src/store.ts#L153)。重置不会把旧答复接到新对话里。旧档已有[相邻的来信和答复](../../plugins/use-ema/src/module.ts#L638)时，即使回执仍为 `claimed` 也可恢复。
+[断线回查](actor.md#中断与恢复)只读不认领。回执、消息对和工坊需要的对话记录都来自[同一份快照](../../packages/ema-transcript/src/store.ts#L154)。重置不会把旧答复接到新对话里。旧档已有[相邻的来信和答复](../../plugins/use-ema/src/module.ts#L638)时，即使回执仍为 `claimed` 也可恢复。
 
 - **重置后**，[`ActorStore.reset`](../../packages/ema-transcript/src/store.ts) 将 `claimed` 改为 `failed`。`done` 对应的消息对已清除时返回 `retired`。保留凭据的编号仍能防重，只有消息、没有凭据的旧对话不能。
 - **只有认领记录时**，本进程仍在执行或认领未满 150 秒，查询返回 `working`；否则返回 `uncertain`。这不是清理期限。[失败或结果未明](../../plugins/use-ema/tests/turn-receipts.spec.ts)都不自动重试。

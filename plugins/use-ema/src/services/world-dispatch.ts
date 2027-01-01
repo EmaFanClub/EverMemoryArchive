@@ -59,7 +59,7 @@ async function worldTurn(ctx: ActorContext, meta: Observation, turn: {
   const request = turn.canReply && ctx.actions?.requestWorld;
   const incoming = () => turn.batch?.map((item, i) => receivedMessage(item, started, i)) ?? [];
   const confirmed: string[] = [];
-  const receipts: NonNullable<ReturnType<typeof actorConnection>["input"]["receipts"]> = { confirmed: [] };
+  const receipts: NonNullable<ReturnType<typeof actorConnection>["turn"]["receipts"]> = { confirmed: [] };
   let outcome: "posted" | "uncertain" | undefined;
   let deliveryError: unknown;
   let completed = false;
@@ -97,7 +97,7 @@ async function worldTurn(ctx: ActorContext, meta: Observation, turn: {
               continuation ?? (first ? incoming() : []), receipts.anchor);
             if (!saved) return;
             continuation ??= {postStart:saved.start};
-            receipts.confirmed.push(saved);
+            receipts.confirmed.push(...saved.positions);
             if (!saved.fresh) return;
           } catch (error) { deliveryError ??= error; }
           confirmed.push(post.text);

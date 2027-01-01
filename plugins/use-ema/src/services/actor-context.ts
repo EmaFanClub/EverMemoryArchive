@@ -3,7 +3,7 @@ import * as path from "node:path";
 import { ACTOR_TOOLS } from "@prism-shadow/ema-persona";
 import { hash } from "node:crypto";
 import type { ActorBinding, WorldObservation } from "@prism-shadow/ema-penguin/observation.js";
-import type { ActorEvent } from "@prism-shadow/ema-cognition/context-perception.js";
+import { actorCurrent, type ActorEvent, type Episode } from "@prism-shadow/ema-cognition/context-perception.js";
 import { priorWords, scanDialogue, type DialogueItem, type ActorAudience } from "@prism-shadow/ema-cognition/evidence.js";
 import { ActorReader, ActorStoreError } from "@prism-shadow/ema-transcript/reader.js";
 import { DEFAULT_ACTOR_CONTEXT_BYTES, dialogueRow, sizeOf, suffix } from "@prism-shadow/ema-memory/cognition/dialogue.js";
@@ -21,7 +21,7 @@ import { presentOrigin, withOrigin, currentOrigin } from "./origin-store.js";
 import { existingActorConfig } from "./actor-mcp-config.js";
 import { archiveFor, memoryIdentity, openMemory, unmountedMemory, type Connection, type Memory } from "./session-memory.js";
 import type { Actors } from "./actor-host.js";
-import type { ActorConnection } from "@prism-shadow/ema-actor";
+import type { ActorConnection, ActorSession } from "@prism-shadow/ema-actor";
 import type { EmaInput } from "@prism-shadow/ema-world/interfaces.js";
 import type { PostTarget, Worlds } from "@prism-shadow/ema-action";
 import type { PersistentSessionResponse } from "@prism-shadow/ema-penguin/sse-stream.js";
@@ -41,7 +41,30 @@ export function assembleActorTurn(
   options: TurnOptions & { root?: string } = {},
 ) {
   const binding = actorBinding(directory, project, "studio:chat", options.root);
-  return binding && assembleBoundTurn(binding, event, now, options);
+  if (!binding) return;
+  const { memory, reserved, ...frame } = assembleBoundTurn(binding, event, now, options);
+  const { forSession, prepare, refit, ...initial } = memory;
+  // The published preview includes the same live observation after each fitted history.
+  function preview(slice: ReturnType<typeof forSession>, limit = Infinity) {
+    const {context, recentContext, ...facts} = slice === memory ? initial : slice;
+    const current = reserved - 1 <= limit ? frame.current : undefined;
+    const complete = (text: string) => [text, current].filter(Boolean).join("\n");
+    return { ...facts, context:complete(context),
+      ...(recentContext !== undefined && {recentContext:complete(recentContext)}) };
+  }
+  return { ...frame, ...initial, ...preview(initial),
+    prepare:prepare && (async ({active, ...request}: Parameters<typeof prepare>[0] & {active?:ActorSession}) => {
+      const read = await prepare({...request, bound:request.bound ?? active});
+      if (!read) return;
+      const {forSession:select, ...callbacks} = read;
+      return {...callbacks, project:(active?: ActorSession) => preview(select(active))};
+    }),
+    refit(limit?: number, active?: ActorSession) {
+      if (!frame.valid()) return;
+      const slice = refit ? refit(limit === undefined ? undefined : limit - reserved, active) : initial;
+      return slice && preview(slice, limit);
+    },
+  };
 }
 
 export function assembleBoundTurn(binding: ActorBinding, event: ActorEvent, now: number, options: TurnOptions) {
@@ -57,12 +80,22 @@ export function assembleBoundTurn(binding: ActorBinding, event: ActorEvent, now:
   const profile = source.split("## 7. 情景记忆索引")[0].trimEnd();
   const identity = withOrigin(directory, profile);
   const {log, audience} = options;
-  const budget = (options.ceiling ?? DEFAULT_ACTOR_CONTEXT_BYTES) - Buffer.byteLength(identity);
   const memory = options.memory ?? unmountedMemory;
+  const archive = archiveFor(memory);
+  const snapshot = options.snapshot?.(binding, now);
+  const experience: Episode[] | undefined = archive ? [] : undefined;
+  const live = actorCurrent(binding, now, snapshot?.body, experience);
+  const block = live && !options.offline
+    ? "<ActorContext>" + JSON.stringify({current:live}).replaceAll("<","\\u003c") + "</ActorContext>" : undefined;
+  const available = (options.ceiling ?? DEFAULT_ACTOR_CONTEXT_BYTES) - Buffer.byteLength(identity);
+  const size = block ? Buffer.byteLength(block) : 0;
+  const current = size <= available ? block : undefined;
+  const reserved = current ? size + 1 : 0;
+  const budget = Math.max(0, available - reserved);
   // Both entry points have already bound studio:chat to this directory.
   // Only standalone reads need a bounded tail; never open it for another provider.
   let dialogue: DialogueItem[] | undefined;
-  if (!log && archiveFor(memory)) {
+  if (!log && archive) {
     const tail = suffix<DialogueItem>(budget, (item, next) => sizeOf(dialogueRow(item, next)));
     try {
       if (scanDialogue(new ActorReader(directory), binding.persona, now, audience, tail.add)) dialogue = tail.items;
@@ -72,17 +105,11 @@ export function assembleBoundTurn(binding: ActorBinding, event: ActorEvent, now:
   }
   const turn = openMemory(memory, {
     directory, actor:binding.persona, projectId:project, binding, event, now, log, dialogue, audience, budget,
-    instance:options.instance, connection:options.connection, offline:options.offline,
-    elastic:options.ceiling===undefined, snapshot:options.snapshot?.(binding,now),
+    instance:options.instance, connection:options.connection, elastic:options.ceiling===undefined,
+    experience, recorded:archive ? snapshot?.recorded : undefined,
   });
-  const refit=turn.refit;
-  const valid = () => currentBinding(binding);
-  return Object.assign(turn,{identity, fence:binding.source, valid,
-    refit(...args:Parameters<NonNullable<typeof turn.refit>>) {
-      if (!valid()) return;
-      return refit ? refit(...args) : turn;
-    },
-  });
+  return { identity, fence:binding.source, valid:() => currentBinding(binding),
+    current, reserved, memory:turn, shared:turn.shared };
 }
 
 export function computeAgentsStylePrefixHash(agentsMdPath: string): string | undefined {
@@ -190,7 +217,7 @@ export async function resolveActorContext(
 type TaskResult = Pick<PersistentSessionResponse, "sessionId" | "metrics" | "toolCallsCount" | "toolCalls">;
 type Session = ActorConnection<PersonaChatSession, TaskResult, ReturnType<typeof openMemory>["shared"]>;
 
-interface Observation extends Omit<Session["input"], "origin" | "current" | "facts"> {
+type Observation = Session["turn"] & Pick<Session["perception"], "header" | "prompt"> & {
   beforeSubmit?(sessionId: string): void;
   onSubmitted?(): void;
   scene?: WorldObservation;
@@ -202,7 +229,7 @@ interface Observation extends Omit<Session["input"], "origin" | "current" | "fac
   validate?(): void;
   audience?: ActorAudience;
   frame?: ReturnType<typeof assembleBoundTurn>;
-}
+};
 
 // Workbench is an alternate transport, not a second session owner.
 async function runWorkbench(host: SessionHost, agentId: string, text: string,
@@ -235,7 +262,7 @@ export function actorConnection(ctx: ActorContext, view: Observation, store = ch
   const now = Date.now(), installed = ctx.installation();
   const frame = view.frame ?? (installed && assembleBoundTurn(installed.binding, "message", now,
     { ...installed, log:chat, audience }));
-  const memory = frame ?? openMemory(ctx.memory, {
+  const memory = frame?.memory ?? openMemory(ctx.memory, {
     projectId, instance:ctx.instance, connection:ctx.connection,
     directory, actor:safeId, now, audience, log:chat, event:"message", budget:DEFAULT_ACTOR_CONTEXT_BYTES, elastic:true,
   });
@@ -266,15 +293,17 @@ export function actorConnection(ctx: ActorContext, view: Observation, store = ch
   return {
     transport:transport.kind, identity, project:projectId, grant:installed?.source, store,
     checkGrant, actions:tools,
-    input: {
-      origin:presentOrigin(ctx.origin, ""), header:view.header, current:memory.current, prompt:view.prompt, facts,
+    perception: {
+      origin:presentOrigin(ctx.origin, ""), header:view.header, current:frame?.current, prompt:view.prompt, hints:facts,
+    },
+    turn: {
       privateTurn:view.privateTurn, transient:view.transient || images?.some(image => !!image.trim()),
       signal, finish:view.finish, receipts:view.receipts, receiptKey:view.receiptKey,
     },
-    async prepare(active, bound, signal) {
+    async memory(bound, signal) {
       if (!read) return memory;
       validate();
-      return await read({ now, batch:view.batch ?? [], active, bound, validate, signal, cue:scene?.association }) ?? memory;
+      return await read({ now, batch:view.batch ?? [], bound, validate, signal, cue:scene?.association }) ?? memory;
     },
     async run(prompt, {sessionId, signal, beforeSubmit, onSubmitted}) {
       const options = {

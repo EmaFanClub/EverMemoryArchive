@@ -20,6 +20,7 @@ function insertRows(db:DatabaseSync) {
   const stmt = db.prepare("INSERT INTO messages(seq,body) VALUES(?,?)");
   return (m:ActorStoreMessage,seq:number) => {
     stmt.run(seq,JSON.stringify(m));
+    return seq;
   };
 }
 function saveMeta(db:DatabaseSync, {messages:_,...meta}:ActorStoreMeta & {messages?:ActorStoreMessage[]}, count:number) {
@@ -222,7 +223,7 @@ export class ActorStore<M extends ActorStoreMessage = ActorStoreMessage> extends
   }
 
   /** A device supplies no batch. A foreground post supplies the incoming rows
-   * once, then its first committed start. Return only new positions [start,end). */
+   * once, then its first committed start. A seeded prefix is not part of this post. */
   append(seed:ActorStoreMeta & {messages?:readonly M[]}, message:M, legacyId?:string,
     batch?: readonly M[] | {postStart:number}, anchor?:ActorStoreMeta["actorSession"]) {
     return this.transact((db,{meta,count})=>{
@@ -239,13 +240,14 @@ export class ActorStore<M extends ActorStoreMessage = ActorStoreMessage> extends
       const insert=insertRows(db);
       if (!meta && prefix) for (const row of prefix) insert(row,count++);
       const start=count, actorTurn=batch ? start+1 : undefined;
-      if (incoming) for (const row of incoming) insert({...row,actorTurn,actorPost:undefined},count++);
-      if (fresh) insert({...message,actorTurn,actorPost:continued ? batch.postStart+1 : undefined},count++);
+      const positions:number[]=[];
+      if (incoming) for (const row of incoming) positions.push(insert({...row,actorTurn,actorPost:undefined},count++));
+      if (fresh) positions.push(insert({...message,actorTurn,actorPost:continued ? batch.postStart+1 : undefined},count++));
       // A device ACK can have created the log before the first foreground write.
       const next={...(meta ?? seed),updatedAt:message.at};
       if (batch && anchor) next.actorSession ??= anchor;
       saveMeta(db,next,count);
-      return {start,end:count,fresh};
+      return {start,positions,fresh};
     });
   }
 

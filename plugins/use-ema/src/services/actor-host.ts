@@ -11,7 +11,7 @@ import { loadEmaGlobalConfig, type EmaGlobalConfig } from "@prism-shadow/ema-pen
 import { DEFAULT_PENGUIN_PROJECT_ID as project } from "@prism-shadow/ema-penguin/paths.js";
 import type { Residence } from "../world-contract.js";
 import { leisureMeter } from "./budget-ledger.js";
-import { defaultMemory, type Memory } from "./session-memory.js";
+import { autonomousFor, defaultMemory, type Memory } from "./session-memory.js";
 import { ActorActions } from "./actor-actions.js";
 import { actorBinding } from "./actor-binding.js";
 import { runActorSession } from "@prism-shadow/ema-actor";
@@ -427,7 +427,7 @@ export class ActorHost {
         idleDeadline(now, loadEmaGlobalConfig(this.cfg.configPath).activities?.personas?.[id]);
       const port = await startActor(home, {
         binding: { ...grant, resident: initial.resident !== undefined },
-        observe, active, residence, channel, idleUntil, memory: memory.autonomous ?? null,
+        observe, active, residence, channel, idleUntil, memory: autonomousFor(memory),
         report(status) { if (!abort.signal.aborted) slot.report = { ...status, state: "online" }; },
         fail(reason) {
           if (abort.signal.aborted) return;

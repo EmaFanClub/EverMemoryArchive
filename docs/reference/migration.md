@@ -72,7 +72,7 @@ Penguin 宿主内的 [`ActorHost`](../../plugins/use-ema/src/services/actor-host
 
 旧对话和训练样本中的动作标签只作文本保留。工具仍是 [`post`、`act` 和 `recall`](actor.md#任务与回复)。把 `act({choice})` 改为 [`act({here, world, action, args})`](#http:现场行动与回忆)，没有参数时省略 `args`。例如[走到书桌旁](../../plugins/ema-world-room-hd0/src/room-turn.ts#L88)，用 `move` 配合 `args: {object: "desk"}`，不用地点名当动作。不要重放旧动作编号，也不要把上轮的 `here` 用在下一轮。
 
-[`refreshDialoguePrefix`](../../plugins/use-ema/src/services/persona-sync.ts#L278) 只更新[能完整识别的旧版说明](../../plugins/use-ema/src/services/persona-sync.ts#L138)，不改源人设。自行编辑的提示和 [`ema-world` 技能](../../plugins/use-ema/src/services/persona-sync.ts#L96)需在 Penguin 中核对。MCP [工具定义改变](../../plugins/use-ema/src/services/actor-context.ts#L165)时，角色会用新的模型会话接续，保留原来的角色身份和聊天记录。
+[`refreshDialoguePrefix`](../../plugins/use-ema/src/services/persona-sync.ts#L278) 只更新[能完整识别的旧版说明](../../plugins/use-ema/src/services/persona-sync.ts#L138)，不改源人设。自行编辑的提示和 [`ema-world` 技能](../../plugins/use-ema/src/services/persona-sync.ts#L96)需在 Penguin 中核对。MCP [工具定义改变](../../plugins/use-ema/src/services/actor-context.ts#L192)时，角色会用新的模型会话接续，保留原来的角色身份和聊天记录。
 
 ## 旧会话与回执
 
@@ -81,12 +81,12 @@ Penguin 宿主内的 [`ActorHost`](../../plugins/use-ema/src/services/actor-host
 [`ActorStore`](../../packages/ema-transcript/src/store.ts) 按角色切换存档，不批量搬迁。[导入角色卡](../../plugins/use-ema/src/services/persona-store.ts#L207)不会复制或覆盖这些会话和回执。
 
 1. **只读时**，没有新库的角色仍读 `chat-session.json`，查[私聊回执](storage.md#私聊回执与重试)时兼容 `.turns/receipts.sqlite` 和更早的单条文件 `.turns/<摘要>`。看历史、查状态不会触发迁移。
-2. **首次写入时**，先在同目录的临时库 `.actor-<UUID>.sqlite` 中用一个事务[导入会话、消息和回执](../../packages/ema-transcript/src/store.ts#L77)。旧回执同号同指纹时以单条文件为准，指纹冲突则中止。提交并关闭后用硬链接发布为 `actor.sqlite`，不覆盖已有库。新请求另行提交。
+2. **首次写入时**，先在同目录的临时库 `.actor-<UUID>.sqlite` 中用一个事务[导入会话、消息和回执](../../packages/ema-transcript/src/store.ts#L78)。旧回执同号同指纹时以单条文件为准，指纹冲突则中止。提交并关闭后用硬链接发布为 `actor.sqlite`，不覆盖已有库。新请求另行提交。
 3. **切换后**，只认 `actor.sqlite`。[配对的 Room](../../plugins/ema-world-room/runtime/server/studio.mjs#L266) 也遵循这一规则。旧档保留，但不会随新消息、回执或重置而更新。不要删库让旧档重新生效。
 
 **切换中断时先核对发布状态。** 发布前中断，下次写入可从旧档重试，不接续临时库。若已发布却未移除临时文件名，同一文件可能仍有两个硬链接，程序会拒绝打开。遇到这种情况、新库损坏或实例不符，须停写核对，不能回退到旧档。[事务日志的恢复](storage.md#会话与锁)另由 SQLite 处理。
 
-**存档切换不等于重置模型会话。** 旧版将世界、频道和记忆范围计入模型会话的绑定。绑定不匹配时，[`runActorSession`](../../packages/ema-actor/src/session.ts) 可从已提交的记录接续。[会话库](../../packages/ema-transcript/src/store.ts#L207)在确有变更的回合提交中移除旧的顶层 `sessionId`、`worldRouteSessionId`、`worldRouteStyleHash`、`hostSessionId` 和 `privateActor`。传输和日志中的同名字段仍有效。
+**存档切换不等于重置模型会话。** 旧版将世界、频道和记忆范围计入模型会话的绑定。绑定不匹配时，[`runActorSession`](../../packages/ema-actor/src/session.ts) 可从已提交的记录接续。[会话库](../../packages/ema-transcript/src/store.ts#L208)在确有变更的回合提交中移除旧的顶层 `sessionId`、`worldRouteSessionId`、`worldRouteStyleHash`、`hostSessionId` 和 `privateActor`。传输和日志中的同名字段仍有效。
 
 需要安全隔离时，须先为各方单独创建 Actor，分别核对存档和授权。
 

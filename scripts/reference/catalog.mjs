@@ -22,7 +22,7 @@ const packages = {
   ],
   "ema-actor": [
     "内部能力",
-    "一个角色只有一个前台会话。每轮按实际句柄准备输入，收回临时工具，提交进度。",
+    "一个角色只有一个前台会话。每轮把来信或观察、当前活动、可想起的旧事和可用的动作一起交给模型。",
     "[宿主](#packages/use-ema)通过 [ActorConnection](#interfaces/ActorConnection) 提供本轮的授权、模型连接和读写能力。[外部发言](#packages/ema-transcript)逐条凭回执保存，不等整轮结束。",
     "actor",
   ],
@@ -35,7 +35,7 @@ const packages = {
   "ema-memory": [
     "内部能力",
     "从角色已提交的记录中选取经历、查找原话，维护场景归档与索引。",
-    "从宿主交来的[角色记录](#packages/ema-transcript)选取上文。当前活动、经历和获准回想的邀请由宿主提供；记忆不自行打开角色会话库或验证安装授权。",
+    "内置记忆从[角色记录](#packages/ema-transcript)、经历和获准回想的邀请中选取上文，不自行打开会话库或验证安装授权。[当前活动](#packages/ema-cognition)由感知核实，独立送入会话。",
     "memory:替换角色记忆",
   ],
   "ema-world": [
@@ -287,7 +287,8 @@ const contracts = [
   }],
   [actor + "session.ts", "actor:游标与传输", {
     ActorSession: ["同一代角色会话保留逻辑 ID 和整理起点。换模型句柄不换身份；续接按实际送入和本轮写入的位置推进，不把日志总长当成已见进度。", "runActorSession"],
-    ActorConnection: ["宿主提供本轮输入、授权检查、模型连接与存储事务。Actor 选择可续句柄，待任务和在途调用结束后统一提交。", "runActorSession"],
+    ActorConnection: ["宿主分别接入感知、记忆和可用动作，提供授权检查、模型连接与存储事务。Actor 等任务和在途调用结束后统一提交。", "runActorSession"],
+    SessionMemory: ["Actor 按实际接通的模型会话取本轮记忆。记忆可在接单、提交或失败时收到通知，当前活动由感知另行提供。", "runActorSession"],
     ActorWrite: ["会话库分清普通写入、成功提交、无须写入与状态冲突。仅取下借用的句柄不算成功提交。", "runActorSession"],
   }],
   [host + "services/session-memory.ts", "memory:替换角色记忆", {

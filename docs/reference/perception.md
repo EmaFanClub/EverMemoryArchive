@@ -10,7 +10,7 @@
 
 ## 现场与见证
 
-你开始互动的这一页（原页）在本机判断[距离和座位](../../plugins/ema-world-room/runtime/client/page.ts#L90)，不传坐标或镜头。共享[当前活动](../../plugins/ema-world-room/runtime/scene/visit-actions.mjs#L138)时，怜能知道你在近旁读书，看不到书页正文。另获许可的[天气类别](../../plugins/ema-world-room/runtime/server/access.ts#L154)只在近旁共享时可见。
+你开始互动的这一页（原页）在本机判断[距离和座位](../../plugins/ema-world-room/runtime/client/page.ts#L90)，不传坐标或镜头。共享[当前活动](../../plugins/ema-world-room/runtime/scene/visit-actions.mjs#L138)时，怜能知道你在近旁读书，看不到书页正文。她[自己读到哪一页](actor.md#任务与回复)由住处提供，不靠你共享。另获许可的[天气类别](../../plugins/ema-world-room/runtime/server/access.ts#L154)只在近旁共享时可见。
 
 **知道你在喝茶，不等于看见你喝了这一口。** 开了[同室共享](../../plugins/ema-world-room-hd0/src/hd0-actions.ts#L208)，怜隔着房间也可能知道你正在喝茶。喝掉多少由[住处](world.md#行动与回执)确认。只有你从动手到确认一直在近旁共享，怜才可能把[这次水量变化](../../plugins/ema-world-room-hd0/src/room-actor.ts#L173)和你联系起来。
 

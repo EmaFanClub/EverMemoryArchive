@@ -2,7 +2,7 @@ import { hash } from "node:crypto";
 import { basename } from "node:path";
 import type { ActorSession } from "@prism-shadow/ema-actor";
 import { actorEvidence, type ActorAudience, type ActorEvidence, type DialogueItem } from "@prism-shadow/ema-cognition/evidence.js";
-import { ACTOR_EVENTS, clip, row, type ActorEvent, type CurrentActivity, type Episode } from "@prism-shadow/ema-cognition/context-perception.js";
+import { ACTOR_EVENTS, clip, row, type ActorEvent, type Episode } from "@prism-shadow/ema-cognition/context-perception.js";
 import type { SharedRecall } from "@prism-shadow/ema-world/contact.js";
 import { actorHistory, dialogueRow, evidence, sizeOf, DEFAULT_ACTOR_CONTEXT_BYTES } from "./dialogue.js";
 import { sceneWindow, type ActorScene } from "./recall.js";
@@ -17,13 +17,12 @@ export interface ActorFrame {
   shared?: SharedRecall[];
   /** Never serialize this carrier: actor/source and evidence IDs stay local. */
   recorded?: ReturnType<typeof prepareEpisodes>;
-  current?: CurrentActivity;
 }
 
 export function actorFrame(binding:{persona:string;space:string;source:string;directory:string},now=Date.now(),
   log?: {personaId:string; messages:readonly unknown[]}|ActorEvidence,
   audience?:ActorAudience, limit=DEFAULT_ACTOR_CONTEXT_BYTES,
-  {recorded,current,experience=[],shared}:Partial<Pick<ActorFrame,"recorded"|"current"|"experience"|"shared">>={}):ActorFrame {
+  {recorded,experience=[],shared}:Partial<Pick<ActorFrame,"recorded"|"experience"|"shared">>={}):ActorFrame {
   const {persona:actor,space,source,directory}=binding;
   const dialogue=log && space==="studio:chat" && basename(directory)===actor
     ? actorHistory(log,actor,now,audience,undefined,limit) : [];
@@ -31,7 +30,6 @@ export function actorFrame(binding:{persona:string;space:string;source:string;di
   if (recorded?.now===now && recorded.scope.actor===actor && recorded.scope.space===space &&
       recorded.scope.source===source && recorded.events.length) frame.recorded=recorded;
   if (shared?.length) frame.shared=shared;
-  if (current) frame.current=current;
   return frame;
 }
 

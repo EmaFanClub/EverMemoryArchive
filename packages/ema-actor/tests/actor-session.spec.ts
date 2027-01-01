@@ -8,7 +8,7 @@ type Connection = ActorConnection<Log, {sessionId:string; text:string}>;
 
 function run(log: Log, overrides: Partial<Connection> = {}) {
   const connection: Connection = {
-    transport: "penguin", project: "home", identity: "actor:model", input: { prompt: "now" },
+    transport: "penguin", project: "home", identity: "actor:model", perception: { prompt: "now" }, turn: {},
     checkGrant() {},
     store: { update(_, change) {
       const next = structuredClone(log);
@@ -17,7 +17,7 @@ function run(log: Log, overrides: Partial<Connection> = {}) {
       if (outcome !== "unchanged") Object.assign(log, next);
       return log;
     } },
-    prepare: () => ({ project: () => ({ context: "" }) }),
+    memory: () => ({ forSession: () => ({ context: "" }) }),
     async run(prompt, options) {
       const sessionId = options.sessionId ?? "one";
       const text = await prompt(sessionId);
@@ -32,29 +32,29 @@ function run(log: Log, overrides: Partial<Connection> = {}) {
 
 it("accounts for actual writes, not interleaved receipts or the log tail", async () => {
   const log = archive();
-  const receipts: NonNullable<Connection["input"]["receipts"]> = { confirmed: [] };
-  await run(log, { input: { prompt: "now", receipts }, async run(prompt, options) {
+  const receipts: NonNullable<Connection["turn"]["receipts"]> = { confirmed: [] };
+  await run(log, { turn: { receipts }, async run(prompt, options) {
     const text = await prompt("one");
     options.beforeSubmit("one");
     log.messages.push(...["device", "incoming", "reply", "device", "second reply", "after"].map(line));
-    receipts.confirmed.push({ start: 2, end: 4 }, { start: 5, end: 6 });
+    receipts.confirmed.push(2, 3, 5);
     return { sessionId: "one", text };
   } });
   expect(log.actorSession).toMatchObject({ start: 1, seen: 6, late: [1, 2, 4, 5] });
-  await run(log, { prepare: () => ({ project: () => ({ context: "device and after", presented: [4, 6] }) }) });
+  await run(log, { memory: () => ({ forSession: () => ({ context: "device and after", presented: [4, 6] }) }) });
   expect(log.actorSession).toMatchObject({ seen: 7, late: [1, 2] });
 });
 
 it("prepares for the actual replacement handle and keeps gaps, not the old handle's private markers", async () => {
   const log = archive();
   await run(log, {
-    input: { prompt: "now", privateTurn: true, finish: () => [line("private"), line("answer")] },
-    prepare: () => ({ project: () => ({ context: "episodes", episodeKey: "old", recalled: [0] }) }),
+    turn: { privateTurn: true, finish: () => [line("private"), line("answer")] },
+    memory: () => ({ forSession: () => ({ context: "episodes", episodeKey: "old", recalled: [0] }) }),
   });
   const id = log.actorSession!.id;
   log.messages.push(line("pending"), line("shown"));
   const { res } = await run(log, {
-    prepare: () => ({ project: active => ({
+    memory: () => ({ forSession: active => ({
       context: active ? "recent" : "episodes", episodeKey: active?.episodes, presented: [4],
     }) }),
     async run(prompt, options) {
@@ -74,7 +74,7 @@ it("withdraws the reused handle before sending and drains its actions even on fa
   await run(log);
   const order: string[] = [];
   await expect(run(log, {
-    prepare: () => ({ project: () => ({ context: "" }), failed: () => order.push("failed") }),
+    memory: () => ({ forSession: () => ({ context: "" }), failed: () => order.push("failed") }),
     actions: { references: [], open(id) { order.push(id); return async () => { order.push("closed"); }; } },
     async run(prompt, options) {
       await prompt("one");
@@ -84,10 +84,10 @@ it("withdraws the reused handle before sending and drains its actions even on fa
     },
   })).rejects.toThrow("response lost");
   expect(order).toEqual(["one", "closed", "failed"]);
-  await run(log, { prepare(active, bound) {
-    expect(active).toBeUndefined();
+  await run(log, { memory(bound) {
+    expect(bound?.handle).toBeUndefined();
     expect(bound?.id).toBe(log.actorSession?.id);
-    return { project: () => ({ context: "" }) };
+    return { forSession: () => ({ context: "" }) };
   } });
 });
 
@@ -96,19 +96,19 @@ it("rejects cross-binding reuse and never lends a one-use turn to the next liste
   await run(log);
   const id = log.actorSession!.id;
   for (const change of [{identity:"new"}, {grant:"changed"}, {project:"another"}, {transport:"host" as const}]) {
-    await expect(run(log, { ...change, prepare(active, bound) {
-      expect(active ?? bound).toBeUndefined();
+    await expect(run(log, { ...change, memory(bound) {
+      expect(bound).toBeUndefined();
       throw Error("offline");
     } })).rejects.toThrow("offline");
   }
   log.messages.push(line("not yet submitted"));
-  await run(log, { input: { prompt: "now", transient: true, finish: () => [line("confirmed")] }, prepare(active, bound) {
-    expect(active ?? bound).toBeUndefined();
-    return { project: () => ({ context: "image", episodeKey: "one-off" }) };
+  await run(log, { turn: { transient: true, finish: () => [line("confirmed")] }, memory(bound) {
+    expect(bound).toBeUndefined();
+    return { forSession: () => ({ context: "image", episodeKey: "one-off" }) };
   } });
   expect(log.actorSession).toMatchObject({ id, seen: 3, late: [1, 2] });
   expect(log.actorSession?.handle ?? log.actorSession?.episodes).toBeUndefined();
-  await run(log, { prepare: () => ({ project: () => ({ context: "pending", presented: [1] }) }) });
+  await run(log, { memory: () => ({ forSession: () => ({ context: "pending", presented: [1] }) }) });
   expect(log.actorSession).toMatchObject({ id, handle: "one", seen: 3 });
   expect(log.actorSession?.late).toBeUndefined();
 });
