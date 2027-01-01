@@ -1,14 +1,14 @@
-# EMA · 角色会话
+# EMA · Actor
 
-**一个角色只有一个前台会话。** 工坊与 Room 私聊、已接入的世界来信和自主观察依次进入 [`runActorSession`](src/session.ts)。换听众不换角色；谁能听见、哪些动作可用，由[宿主](../../plugins/use-ema/src/services/actor-context.ts)逐轮核验。
+**从入口读起。** [世界来信与私聊](src/world.ts)分别由 `receiveWorld` 和 `receivePrivate` 处理。无人说话时，[`Observer`](src/observation.ts) 根据感知和注意力决定何时观察，由 `observeWorld` 把现场交给同一个角色。
 
-[`@prism-shadow/ema-actor`](src/session.ts) 按实际接通的模型会话准备输入，提交请求前取下将复用的句柄，任务结束后撤下本轮工具并等待在途调用。只有整轮成功才保存可续句柄和进度。进度按实际送入和本轮写入的记录计算，不按日志总长计算。
+[角色会话](src/session.ts)按实际接通的模型会话补入记忆。[本轮动作](src/actions.ts)把可达对象、可操作的世界和可查回的记忆交给 `TurnActions`。[宿主](../../plugins/use-ema/src/services/actor-actions.ts)核验正在运行的工具调用，动作和回复不等模型终稿。
 
-[世界确认的发言](../../docs/reference/actor.md#提交与回执)逐条写入[会话库](../ema-transcript/src/store.ts)。首批记录可先确定这一代的整理起点，之后即使断流，[整理器](../ema-cognition/src/evidence.ts)也不会跳过已确认的发言。宿主可[替换或关闭额外记忆](../../docs/reference/memory.md#替换角色记忆)。
+[世界确认的发言](../../docs/reference/actor.md#提交与回执)即时写入[会话库](../ema-transcript/src/store.ts)，整轮成功才保存进度和可续句柄。见[群友问到哪一页、独处时翻页](../../docs/reference/actor.md#任务与回复)。
 
 ## 同一份世界，多个入口
 
-[注意力](../ema-cognition/src/attention.ts)判断何时观察；[驻端时钟](../ema-penguin/src/observation.ts)发起观察，持有[检查点写锁](../ema-penguin/src/runtime-lease.ts)。没有住处也能收到世界通知并按授权行动。接入 [HD0](../../plugins/ema-world-room-hd0/README.md) 后，关闭来访窗口不停止住处。见[进程关系](../../docs/reference/boot.md)。
+[驻端时钟](../ema-penguin/src/observation.ts)负责计时和[检查点写锁](../ema-penguin/src/runtime-lease.ts)。没有住处也能收到世界通知并按授权行动。接入 [HD0](../../plugins/ema-world-room-hd0/README.md) 后，关闭来访窗口不停止住处。见[进程关系](../../docs/reference/boot.md)。
 
 ## 开发与验证
 

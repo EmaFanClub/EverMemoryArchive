@@ -325,7 +325,7 @@ if (process.argv[2]==="--locomo") {
       'import { clip } from "@prism-shadow/ema-cognition/context-perception.js";\n'+
       'import { dialogueRow, evidence } from "./dialogue.js";');
     const B=replace(evidence,'import { unseen, type ActorAudience, type ActorSession } from "./actor-session.js";',
-      'import type { ActorSession } from "@prism-shadow/ema-actor";')+
+      'import type { ActorSession } from "@prism-shadow/ema-transcript/reader.js";')+
       "\nfunction dialogue(chat,actor,now,audience,active,range){return actorEvidence(chat,actor,now,audience).lines(active,range);}";
     const HC=readFileSync(new URL("packages/ema-memory/src/cognition/memory-association.ts",root),"utf8");
     function replace(code,call,off) {

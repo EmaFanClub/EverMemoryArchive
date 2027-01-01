@@ -1,8 +1,26 @@
 import { join, resolve, basename } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
-import type { ActorSession } from "@prism-shadow/ema-actor";
 
 export const ACTOR_STORE_FILE = "actor.sqlite";
+
+export interface ActorSession {
+  /** Stable for the lifetime of this log. Only an explicit reset starts another. */
+  id: string;
+  /** Existing history is still readable, but must not be archived a second time. */
+  start: number;
+  handle?: string;
+  transport: "penguin" | "host";
+  binding: string;
+  /** End of the warm delta we have accounted for, excluding the gaps below. */
+  seen: number;
+  /** First private exchange submitted on this handle, not on an older one. */
+  privateFrom?: number;
+  /** Unpresented positions below seen, as successive [start,end) gaps. */
+  late?: readonly number[];
+  episodes?: string;
+  /** Positions already brought back for this handle, not copies of the text. */
+  recalled?: readonly number[];
+}
 
 export interface ActorMessage {
   /** One-based start of the committed batch. An independent ACK has no pair. */

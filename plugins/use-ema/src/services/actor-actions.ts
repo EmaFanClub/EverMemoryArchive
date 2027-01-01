@@ -1,18 +1,12 @@
 import type { AmspRecord } from "@prismshadow/penguin-core";
-import { TurnActions, type ActionInputs, type TurnOptions } from "@prism-shadow/ema-action";
-import type { ActorSession } from "@prism-shadow/ema-actor";
-import { randomBytes } from "node:crypto";
+import type { ActionInputs } from "@prism-shadow/ema-action";
+import type { SessionGrants } from "@prism-shadow/ema-actor/actions.js";
 import { isDeepStrictEqual } from "node:util";
 import { setTimeout as delay } from "node:timers/promises";
 import type { PenguinRunningTools } from "../index.js";
 
 export type ActorTool = keyof ActionInputs;
 type Input = ActionInputs[ActorTool];
-type SessionGrants = {
-  turn: TurnActions;
-  privateWords?: () => readonly (readonly string[])[];
-  validate(): void;
-};
 type Task = SessionGrants & {
   enqueue(work: () => unknown): Promise<unknown>;
   claimed: Set<string>;
@@ -46,25 +40,6 @@ export class ActorActions {
 
   dispose() { this.closed = true; this.tasks.clear(); }
 
-  grant({ validate, privateTurn, priorWords, ...tools }: TurnOptions & {
-    validate(): void;
-    privateTurn?: boolean;
-    priorWords(active: ActorSession): readonly string[];
-  }) {
-    const turn = new TurnActions(tools, () => randomBytes(12).toString("base64url"));
-    return {
-      references: turn.references,
-      open: (id: string, active: ActorSession | undefined, sent: readonly string[], cold: () => readonly string[]) => {
-        // Only a reused handle heard earlier turns directly. Never put those words in its prompt.
-        let words: readonly (readonly string[])[] | undefined;
-        return this.open(id, {
-          turn, validate,
-          privateWords: privateTurn ? undefined : () => words ??= active ? [sent, cold(), priorWords(active)] : [sent],
-        });
-      },
-    };
-  }
-
   open(session: string, grants: SessionGrants) {
     if (this.closed) throw Error("Actor host closed");
     if (!session || this.tasks.has(session)) throw Error("Actor session busy");
@@ -88,7 +63,7 @@ export class ActorActions {
   async call(tool: ActorTool, input: Input, host: PenguinRunningTools) {
     const name = "mcp__ema__" + tool;
     for (const [session, task] of this.tasks) {
-      const run = task.turn.resolve(tool, input, task.privateWords);
+      const run = task.turn.resolve(tool, input);
       if (!run) continue;
       const active = () => host.listToolCalls(session).filter(t => t.name === name);
       const ids = new Set(active().map(t => t.toolCallId).filter(id => !task.claimed.has(id)));

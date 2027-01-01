@@ -75,7 +75,7 @@ async function accept({writes,concern,reading=false,timer=5,sharing=true,delay=0
     time=T+1+i;
     assert.ok((await page.use({revision:l.habitat.revision,serial:l.dwelling.rev,skill})).ok,skill);
   }
-  time=l.nextObservation(time).at;
+  time=l.observer.next(time).at;
   if (time<questionAt) await l.step(time);
   return accepted;
 }

@@ -34,7 +34,7 @@ test("Watching is not visiting. Returning announces the activity but not a draft
     assert.equal(r.rows()[0].status,"budget");
     l.energy.cap=cap;
     page.update();
-    assert.equal(l.nextObservation(r.at(5)).at,l.next);
+    assert.equal(l.observer.next(r.at(5)).at,l.next);
     l.next=r.at(6);
     await r.turn(6);
     assert.deepEqual(r.calls.map(x=>x.event),["arrival","arrival"]);

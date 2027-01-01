@@ -1,9 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { setImmediate } from "node:timers/promises";
-import type { ActorSession } from "@prism-shadow/ema-actor";
 import { actorEvidence, type ActorEvidence, type ActorAudience } from "@prism-shadow/ema-cognition/evidence.js";
-import { ActorReader } from "@prism-shadow/ema-transcript/reader.js";
+import { ActorReader, type ActorSession, type ActorStoreChat } from "@prism-shadow/ema-transcript/reader.js";
 import {
   localRecollection, memoryCue, prepareMicroDream, recollect, supplementLocal, type MemoryReader,
 } from "@prism-shadow/ema-memory";
@@ -11,7 +10,7 @@ import { worldSpeaker } from "@prism-shadow/ema-cognition/speaker.js";
 import type { EmaGlobalConfig } from "@prism-shadow/ema-penguin/project.js";
 import type { EmaInput } from "@prism-shadow/ema-world/interfaces.js";
 import { pricedModel, recordSessionBudgetSpend } from "./budget-ledger.js";
-import { whenCompanionIdle, type PersonaChatSession } from "./chat-session.js";
+import { whenCompanionIdle } from "./chat-session.js";
 import { publishedInstance } from "./persona-store.js";
 
 type Plan = NonNullable<ReturnType<typeof prepareMicroDream>>;
@@ -22,7 +21,7 @@ type Picks = ReturnType<typeof localRecollection>;
 type Lookup = {dream:Picks; warm?:Picks; consumed?:Selection; older?:boolean};
 type Direct = (bytes:number)=>boolean;
 type Trigger = "user_request" | "background_dream";
-type Evidence = ActorEvidence<PersonaChatSession>;
+type Evidence = ActorEvidence<ActorStoreChat>;
 type Job = {
   directory:string; agentId:string; resetId?:string; session?:string; signal?:AbortSignal;
   grant:()=>void; trigger:Trigger; state:"submitted"|"committed"|"failed"; selection?:Selection;
@@ -123,7 +122,7 @@ export class MemoryReaders {
   }
 }
 
-function* conversation(batch:readonly EmaInput[], saved?:PersonaChatSession, positions:readonly number[]=[], repliesOnly=false) {
+function* conversation(batch:readonly EmaInput[], saved?:ActorStoreChat, positions:readonly number[]=[], repliesOnly=false) {
   let received=false;
   for (const [i,m] of batch.entries()) {
     if (!m.content.trim()) continue;
@@ -281,7 +280,7 @@ function reader(readers:MemoryReaders, directory:string, request?:Request, actor
         if (observation) observation.state="failed";
         if (slot.next===observation) slot.next=undefined;
       },
-      commit(saved:PersonaChatSession,positions:readonly number[],visibleAfter:(log:Evidence)=>number,grant:()=>void) {
+      commit(saved:ActorStoreChat,positions:readonly number[],visibleAfter:(log:Evidence)=>number,grant:()=>void) {
         if (!saved.actorSession || life.aborted) return;
         slot.session=owner(saved.actorSession);
         if (slot.ready===result.consumed) slot.ready=undefined;

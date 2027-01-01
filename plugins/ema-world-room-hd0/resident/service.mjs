@@ -2,7 +2,6 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { ObservationClock } from "@prism-shadow/ema-penguin/observation.js";
-import { Perception } from "@prism-shadow/ema-cognition/world-attention.js";
 import { actorFaults } from "@prism-shadow/ema-world/trajectory.js";
 import { exact, reject } from "./io.ts";
 import { hd0Labels } from "../src/hd0-actions.ts";
@@ -32,7 +31,6 @@ const keys=Object.keys(defaults());
 
 export class ActorRuntime extends ObservationClock {
   static residence="hd0";
-  #perception=new Perception();
 
   async attach(saved,now,options) {
     const {home,lease}=this, legacy=lease.legacy;
@@ -78,7 +76,7 @@ export class ActorRuntime extends ObservationClock {
     this.room=residentRoom({
       active:()=>this.live(),
       at:()=>this.habitat.at,
-      witness:fact=>fact ? this.#perception.add(fact.changes,fact.serial) : this.#perception.clear(),
+      witness:fact=>fact ? this.observer.perception.add(fact.changes,fact.serial) : this.observer.perception.clear(),
       perform:request=>this.interact(request,this.clock()),
       changed:event=>this.#roomChanged(event),
     });
@@ -217,7 +215,7 @@ export class ActorRuntime extends ObservationClock {
     const {habitat,home:house}=this.view.display, home={...house};
     const refreshAt=projectDevice(this,home,now);
     const thinking=this.turn?.kind==="ambient" && this.turn.scene?.valid();
-    const rows=thinking ? this.turn.change.rows : this.#perception.pulse();
+    const rows=thinking ? this.turn.change.rows : this.observer.perception.pulse();
     if (rows.length) home.pulse={phase:thinking?"thinking":"batch",count:rows.reduce((n,x)=>n+x.count,0),
       objects:[...new Set(rows.map(x=>x.object))]};
     const {mode:status,fault}=this.health();
@@ -231,7 +229,7 @@ export class ActorRuntime extends ObservationClock {
     this.#display.publish(now);
   }
 
-  question(now,turn=this.nextObservation(now)) {
+  question(now,turn=this.observer.next(now)) {
     const q=structuredClone(this.view.question);
     const {visitor,call,event}=turn.scene??{};
     if (visitor) q.visitor=visitor;
@@ -240,7 +238,7 @@ export class ActorRuntime extends ObservationClock {
     if (this.notice) q.notice=this.notice;
     this.memory?.orient?.(q,now,turn.change?.links);
     if (turn.change) q.nearbyChanges=turn.change.rows;
-    return this.includeNotices(turn,q);
+    return this.observer.includeNotices(turn,q);
   }
 
   observation(turn,clock) {
@@ -324,7 +322,7 @@ export class ActorRuntime extends ObservationClock {
       valid:()=>!peer || peer.valid(),
       submitted:()=>this.#submitted(turn,clock()),
       association:turn.change && this.memory?.cue?.(turn.change),
-      recipient:this.recipient(turn,()=>turn.revision===this.habitat.revision,text=>copiesPrivate(text,q)),
+      recipient:this.observer.recipient(turn,text=>copiesPrivate(text,q),()=>turn.revision===this.habitat.revision),
       facts:{...facts,previous,onMind:onMind && Object.values(onMind),memories:q.memories,
         review:review && {events:review.events.map(({id,...fact})=>fact),
           previous:review.previous && {feeling:review.previous.feeling,ago:review.previous.ago}}},
@@ -429,12 +427,11 @@ export class ActorRuntime extends ObservationClock {
   }
 
   attention(now) {
-    const scene=this.room.capture(), scope={world:ActorRuntime.residence,actor:this.binding?.persona??"offline"};
-    const change=this.#perception.sample(now,scope,this.memory?.links?.(now)??[],
-      this.attended.filter(x=>x.until>now).map(x=>x.key));
-    const {current}=this.dwelling;
-    return {scene,event:scene?.invitation,busy:scene?.busy,slots:this.pulseSlots,
-      change:change.rows.length ? change : undefined,occupied:!!current,blocked:current?.id==="sleep"};
+    const scene=this.room.capture(), {current}=this.dwelling;
+    return {world:ActorRuntime.residence,scene,event:scene?.invitation,busy:scene?.busy,
+      slots:this.pulseSlots,evidence:this.memory?.links?.(now)??[],
+      spent:this.attended.filter(x=>x.until>now).map(x=>x.key),
+      occupied:!!current,blocked:current?.id==="sleep"};
   }
 
   get actionEnd() { return this.dwelling.current?.end; }

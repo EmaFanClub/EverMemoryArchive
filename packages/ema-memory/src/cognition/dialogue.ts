@@ -1,5 +1,4 @@
-import type { ActorMessage } from "@prism-shadow/ema-transcript/reader.js";
-import type { ActorSession } from "@prism-shadow/ema-actor";
+import type { ActorMessage, ActorSession } from "@prism-shadow/ema-transcript/reader.js";
 import { actorEvidence, type ActorAudience, type DialogueItem } from "@prism-shadow/ema-cognition/evidence.js";
 
 /** Default for identity and evidence together. Callers can pass their actual room. */

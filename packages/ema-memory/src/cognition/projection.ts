@@ -1,6 +1,6 @@
 import { hash } from "node:crypto";
 import { basename } from "node:path";
-import type { ActorSession } from "@prism-shadow/ema-actor";
+import type { ActorSession } from "@prism-shadow/ema-transcript/reader.js";
 import { actorEvidence, type ActorAudience, type ActorEvidence, type DialogueItem } from "@prism-shadow/ema-cognition/evidence.js";
 import { ACTOR_EVENTS, clip, row, type ActorEvent, type Episode } from "@prism-shadow/ema-cognition/context-perception.js";
 import type { SharedRecall } from "@prism-shadow/ema-world/contact.js";

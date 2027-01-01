@@ -280,7 +280,20 @@ importers:
 
   packages/ema-action-motion: {}
 
-  packages/ema-actor: {}
+  packages/ema-actor:
+    devDependencies:
+      '@prism-shadow/ema-action':
+        specifier: workspace:*
+        version: link:../ema-action
+      '@prism-shadow/ema-cognition':
+        specifier: workspace:*
+        version: link:../ema-cognition
+      '@prism-shadow/ema-transcript':
+        specifier: workspace:*
+        version: link:../ema-transcript
+      '@prism-shadow/ema-world':
+        specifier: workspace:*
+        version: link:../ema-world
 
   packages/ema-budget: {}
 
@@ -299,9 +312,6 @@ importers:
       '@prism-shadow/ema-action':
         specifier: workspace:*
         version: link:../ema-action
-      '@prism-shadow/ema-actor':
-        specifier: workspace:*
-        version: link:../ema-actor
       '@prism-shadow/ema-core':
         specifier: workspace:*
         version: link:../ema-core
@@ -319,9 +329,6 @@ importers:
       '@prism-shadow/ema-action':
         specifier: workspace:*
         version: link:../ema-action
-      '@prism-shadow/ema-actor':
-        specifier: workspace:*
-        version: link:../ema-actor
       '@prism-shadow/ema-cognition':
         specifier: workspace:*
         version: link:../ema-cognition
@@ -353,6 +360,9 @@ importers:
       '@prism-shadow/ema-action':
         specifier: workspace:*
         version: link:../ema-action
+      '@prism-shadow/ema-actor':
+        specifier: workspace:*
+        version: link:../ema-actor
       '@prism-shadow/ema-budget':
         specifier: workspace:*
         version: link:../ema-budget
@@ -404,11 +414,7 @@ importers:
         specifier: workspace:*
         version: link:../ema-persona
 
-  packages/ema-transcript:
-    devDependencies:
-      '@prism-shadow/ema-actor':
-        specifier: workspace:*
-        version: link:../ema-actor
+  packages/ema-transcript: {}
 
   packages/ema-world:
     dependencies:
@@ -494,6 +500,9 @@ importers:
       '@prism-shadow/ema-action':
         specifier: workspace:*
         version: link:../../packages/ema-action
+      '@prism-shadow/ema-actor':
+        specifier: workspace:*
+        version: link:../../packages/ema-actor
       '@prism-shadow/ema-cognition':
         specifier: workspace:*
         version: link:../../packages/ema-cognition

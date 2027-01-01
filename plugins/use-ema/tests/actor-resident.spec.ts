@@ -4,7 +4,7 @@ import { DatabaseSync } from "node:sqlite";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { hash } from "node:crypto";
-import { runActorSession } from "@prism-shadow/ema-actor";
+import { receivePrivate } from "@prism-shadow/ema-actor";
 import { readRuntimeCheckpoint } from "@prism-shadow/ema-penguin/runtime-lease.js";
 import { actorBinding } from "../src/services/actor-binding.js";
 import { ensureEmaGlobalConfig } from "@prism-shadow/ema-penguin/project.js";
@@ -188,7 +188,10 @@ it("drains Room on pause and retires the handle only when the resident loses its
       async run(sessionId) { return { sessionId, queued:true }; },
       async sessionResult() { return { status:"completed", text:"", error:null }; },
     });
-    const answer = runActorSession(ctx.chat, actorConnection(ctx, { prompt:"hello" }));
+    const key = crypto.randomUUID(), nowMs = Date.now();
+    const input = { id:"msg_u_"+key, world:"webui", partId:"webui:chat", sender:{id:"player",name:"用户"}, content:"hello", timestamp:nowMs };
+    const answer = receivePrivate(ctx.chat, actorConnection(ctx, { audience:{world:input.world,channel:input.partId}, batch:[input] }),
+      {input,key,nowMs});
     await vi.advanceTimersByTimeAsync(350);
     return (await answer).res.sessionId;
   };

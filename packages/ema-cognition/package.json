@@ -37,7 +37,6 @@
   },
   "devDependencies": {
     "@prism-shadow/ema-action": "workspace:*",
-    "@prism-shadow/ema-actor": "workspace:*",
     "@prism-shadow/ema-core": "workspace:*",
     "@prism-shadow/ema-transcript": "workspace:*",
     "@prism-shadow/ema-world": "workspace:*"

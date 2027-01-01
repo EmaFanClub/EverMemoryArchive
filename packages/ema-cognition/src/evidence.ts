@@ -1,8 +1,7 @@
-import type { ActorMessage, ActorReader } from "@prism-shadow/ema-transcript/reader.js";
+import type { ActorMessage, ActorReader, ActorSession } from "@prism-shadow/ema-transcript/reader.js";
 import { row, list, code, plain, clip } from "./context-perception.js";
 import { isPrivateWorld, privateOrigin } from "@prism-shadow/ema-world/settings.js";
 import { normalizeFriendlySpeakerName, worldSpeaker } from "./speaker.js";
-import type { ActorSession } from "@prism-shadow/ema-actor";
 
 export interface ActorAudience {
   world: string;

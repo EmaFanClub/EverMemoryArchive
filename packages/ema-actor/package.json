@@ -4,14 +4,22 @@
   "private": true,
   "type": "module",
   "sideEffects": false,
-  "main": "./dist/session.js",
-  "types": "./dist/session.d.ts",
+  "main": "./dist/world.js",
+  "types": "./dist/world.d.ts",
   "exports": {
-    ".": { "types": "./dist/session.d.ts", "default": "./dist/session.js" }
+    ".": { "types": "./dist/world.d.ts", "default": "./dist/world.js" },
+    "./actions.js": "./dist/actions.js",
+    "./observation.js": "./dist/observation.js"
   },
   "scripts": {
     "build": "node -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\" && tsc",
     "typecheck": "tsc --noEmit",
     "test": "vitest run"
+  },
+  "devDependencies": {
+    "@prism-shadow/ema-action": "workspace:*",
+    "@prism-shadow/ema-cognition": "workspace:*",
+    "@prism-shadow/ema-transcript": "workspace:*",
+    "@prism-shadow/ema-world": "workspace:*"
   }
 }

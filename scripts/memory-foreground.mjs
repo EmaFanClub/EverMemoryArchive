@@ -98,9 +98,11 @@ const dir="plugins/use-ema/src/services/";
 const service=k=>import(root+dir+k+".ts");
 // Only a selected historical runner may expose a caller-owned commit.
 const priorRunner=rev && git("ls-tree","--name-only",rev,gitPath(dir+"actor-runner.ts")).trim();
-const {runForeground,actorConnection}=await service(priorRunner?"actor-runner":"actor-context");
-const {runActorSession}=priorRunner ? {} : await import(rev ? "@prism-shadow/ema-actor" :
-  pathToFileURL(createRequire(root+dir+"actor-context.ts").resolve("@prism-shadow/ema-actor")).href);
+const {runForeground,actorConnection,assembleBoundTurn}=await service(priorRunner?"actor-runner":"actor-context");
+const actor=spec=>import(rev ? spec : pathToFileURL(createRequire(root+dir+"actor-context.ts").resolve(spec)).href);
+const api=priorRunner ? {} : await actor("@prism-shadow/ema-actor");
+const priorSession=rev && !api.receiveWorld && api.runActorSession;
+const {observeWorld}=priorRunner || priorSession ? {} : await actor("@prism-shadow/ema-actor/observation.js");
 const {memoryReader,MemoryReaders}=await service("memory-reader");
 const factory=rev ? git("ls-tree","--name-only",rev,gitPath(dir+"session-memory.ts")).trim() : fs.existsSync(new URL(dir+"session-memory.ts",root));
 const engine=factory && await service("session-memory");
@@ -129,7 +131,7 @@ export function lexical(index,cue){
 
 const bytes=Buffer.byteLength,day=86400000;
 const tick=()=>new Promise(done=>setImmediate(done));
-export async function foreground({log,turns,identity="A".repeat(985)},{read=lexical,nop=false,post=false,standard=false,local=false}={}){
+export async function foreground({log,turns,identity="A".repeat(985)},{read=lexical,nop=false,standard=false,local=false}={}){
  const safeId=log.personaId,projectId="default_project";
  assert.match(safeId,/^[a-zA-Z][a-zA-Z0-9_-]+$/);
  const home=fs.realpathSync(fs.mkdtempSync(join(tmpdir(),"ema-first-"))),directory=join(home,safeId);
@@ -178,24 +180,35 @@ export async function foreground({log,turns,identity="A".repeat(985)},{read=lexi
     return {sessionId,toolCallsCount:0,metrics:{}}
    }};
    const ctx={safeId,directory,identity,projectId,chat,memory,connection,readMemory,installation:()=>({root:home,binding,source,memory,connection}),transport:{kind:"penguin",client}};
-   const view={audience,prompt:t.prompt??text,...(scene!==undefined?{scene:{offers:[],association:scene}}:{batch:[input]})};
-   if(scene && t.associationUntil!==undefined)view.scene.associationUntil=t.associationUntil;
-   if(post){
-    Object.assign(ctx,{mcpUrl:"local",actions:{open(){}}});
-    if(world==="webui"||world==="hd0")view.local=world==="webui"?"chat":"presence";
-    else view.reply=()=>{throw Error("no delivery")};
+   const batch=[input];
+   let turn;
+   if(priorRunner || priorSession){
+    // Only historical revisions accepted caller-built prompts and rows.
+    const view={audience,prompt:t.prompt??text,...(scene!==undefined?{scene:{offers:[],association:scene}}:{batch})};
+    if(scene && t.associationUntil!==undefined)view.scene.associationUntil=t.associationUntil;
+    const lines=[];
+    if(scene===undefined){
+     const at=new Date(now).toISOString();
+     lines.push({id,...audience,text,at,senderId,senderName,role:"user",speaker:"player"});
+     if(t.answer!==undefined||["webui","hd0","studio"].includes(world))lines.push({id:"actor-"+i,...audience,at,role:"companion",speaker:safeId,text:t.answer??""});
+    }
+    started=performance.now();
+    turn=priorRunner
+      ? await runForeground(ctx,view,{onSubmitted(){}},store)
+      : await priorSession(chat,actorConnection(ctx,{...view,onSubmitted(){},finish:()=>lines},store));
+    chat=priorRunner ? turn.commit(priorTranscript?saved=>{saved.messages.push(...lines)}:lines) : turn.saved;
+   }else if(scene!==undefined){
+    const observation={event:"clock",facts:text,association:scene};
+    started=performance.now();
+    const frame=assembleBoundTurn(binding,observation.event,now,{...ctx.installation(),log:chat});
+    turn=await observeWorld(chat,actorConnection(ctx,{frame,scene:observation},store),observation);
+    chat=store.read();
+   }else{
+    started=performance.now();
+    turn=await api.receiveWorld(chat,actorConnection(ctx,{audience,batch},store),
+      {world,channel,nowMs:now,batch,options:{},confirmed:[]});
+    chat=turn.saved;
    }
-   const lines=[];
-   if(scene===undefined){
-    const at=new Date(now).toISOString();
-    lines.push({id,...audience,text,at,senderId,senderName,role:"user",speaker:"player"});
-    if(t.answer!==undefined||["webui","hd0","studio"].includes(world))lines.push({id:"actor-"+i,...audience,at,role:"companion",speaker:safeId,text:t.answer??""});
-   }
-   started=performance.now();
-   const turn=priorRunner
-     ? await runForeground(ctx,view,{onSubmitted(){}},store)
-     : await runActorSession(chat,actorConnection(ctx,{...view,onSubmitted(){},finish:()=>lines},store));
-   chat=priorRunner ? turn.commit(priorTranscript?saved=>{saved.messages.push(...lines)}:lines) : turn.saved;
    await tick();
    if(fail)throw fail;
    out.push({...sent,included:turn.included,bytes:bytes(sent.prompt),recalled:chat.actorSession?.recalled??[]});

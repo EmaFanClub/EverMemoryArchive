@@ -1,7 +1,7 @@
 // Neither actor nor browser supplies an address, handle, project or HTTP target.
 // Only an operator-pinned route of the existing active plugin is eligible.
 import { postReceipt } from "@prism-shadow/ema-action";
-import type { ActorChannel, ContactOwner, ContactTarget } from "@prism-shadow/ema-penguin/observation.js";
+import type { ActorChannel, ContactOwner, ContactTarget } from "@prism-shadow/ema-actor/observation.js";
 import { audienceFor, configured, fields } from "./pin.ts";
 
 // Same wire boundary at selection, reservation and post. This is not a

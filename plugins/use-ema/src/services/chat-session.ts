@@ -8,7 +8,7 @@ import { ActorStore } from "@prism-shadow/ema-transcript/store.js";
 import { ActorStoreError as ChatArchiveError, type ActorMessage, type ActorStoreChat } from "@prism-shadow/ema-transcript/reader.js";
 import { privateOrigin } from "@prism-shadow/ema-world/settings.js";
 import { worldSpeaker } from "@prism-shadow/ema-cognition/speaker.js";
-import type { WorldPost } from "@prism-shadow/ema-action";
+import { recordWorldPost } from "@prism-shadow/ema-actor/actions.js";
 import { assertSafeId, getPersonasDir, toAgentId } from "../shared.js";
 import { readActorProfile } from "./persona-store.js";
 
@@ -178,19 +178,6 @@ export function readStudioChat(id: string, personasDir: string, previous?: strin
 export function actorArchive(id: string, personasDir: string, displayName?: string) {
   const directory = path.join(personasDir, assertSafeId(id, "persona id"));
   return chatStore(directory).recover().read() ?? emptyArchive(id, displayName ?? readActorProfile(directory).charName);
-}
-
-/** Both delivery paths use the same receipt identity. Old device IDs did
- * not include the world, so only match them against that world's rows. */
-export function recordWorldPost(store: ReturnType<typeof chatStore>, seed: Omit<PersonaChatSession,"messages">,
-  post: WorldPost & { channel: string; sentAtMs: number }, batch?: readonly PersonaChatMessage[] | {postStart:number},
-  anchor?: PersonaChatSession["actorSession"]) {
-  const { world, channel, messageId, text, sentAtMs } = post;
-  if (!messageId?.trim() || !text?.trim()) return;
-  const id = "msg_c_post_" + crypto.hash("sha256", JSON.stringify([world, channel, messageId]));
-  const legacy = "msg_c_life_" + crypto.hash("sha256", JSON.stringify([channel, messageId]));
-  return store.append(seed, { id, role:"companion", speaker:seed.personaId, world, channel, text,
-    at:new Date(sentAtMs).toISOString() }, legacy, batch, anchor);
 }
 
 /** Snapshot the chat generation before handing a draft to the device. This is

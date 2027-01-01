@@ -33,11 +33,12 @@ import { closeAllBudgetLedgers, getOrCreateBudgetLedgerForPersona, leisureMeter 
 import { Journal } from "../../ema-world-room-hd0/resident/journal.mjs";
 import { hd0, mountedHD0, readEpisodes } from "./hd0.js";
 import { actorCall, actorTools } from "./actor-tools.js";
-import { runActorSession } from "@prism-shadow/ema-actor";
+import { receivePrivate, receiveWorld } from "@prism-shadow/ema-actor";
+import { observeWorld } from "@prism-shadow/ema-actor/observation.js";
 import { memoryReader, MemoryReaders } from "../src/services/memory-reader.js";
 import { localMemory, noMemory, withReaders } from "../src/services/session-memory.js";
 import { actorConnection, assembleActorTurn, assembleBoundTurn, resolveActorContext } from "../src/services/actor-context.js";
-import { dispatchWorldInputToAgentSession, receivedMessage } from "../src/services/world-dispatch.js";
+import { dispatchWorldInputToAgentSession } from "../src/services/world-dispatch.js";
 import { ChatArchiveError, chatStore, enqueueCompanionTurn, getPersonaChatState, prepareWorldDelivery, resetPersonaChatState } from "../src/services/chat-session.js";
 
 vi.mock("@prismshadow/penguin-core", async original=>({
@@ -94,7 +95,7 @@ function fixture(missing = false, at = new Date().toISOString()) {
   const control:{selected?:()=>void;ready?:()=>void;reject?:boolean;drop?:boolean;during?:()=>Promise<void>;accepted?:()=>Promise<void>;
     reply?:string;ack?:boolean;ackChannel?:string;body?:unknown}={};
   const events: unknown[] = [];
-  const tasks: {session:string; mode:string; text:string}[] = [];
+  const tasks: {session:string; mode:string; text:string; images:string[]}[] = [];
   const sent: {channelId:string;message:string}[]=[];
   actions.mcpUrl=()=>"http://127.0.0.1:7364/api/ema/mcp";
   actions.requestWorld=async(path,init)=>{
@@ -127,7 +128,7 @@ function fixture(missing = false, at = new Date().toISOString()) {
     }
     if (op === "/stream") return new Response(new ReadableStream({start(c) {stream=c;status("idle");control.ready?.();}}));
     if (op === "/tasks") {
-      tasks.push({session,mode,text:body.input[0].text});
+      tasks.push({session,mode,text:body.input[0].text,images:body.input.slice(1).map((item:{imageUrl:string})=>item.imageUrl)});
       status("running");
       const during=control.during;
       control.during=undefined;
@@ -227,10 +228,10 @@ it("reports a Workbench submission after run accepts but before completion",asyn
     async run(sessionId){stages.push("run");return {sessionId,queued:true};},
     async sessionResult(){stages.push("result");return {status:"completed",text:"",error:null};},
   });
-  await runActorSession(ctx.chat,actorConnection(ctx,{audience:{world,channel},prompt:"hello",
-    beforeSubmit:()=>stages.push("reserve"),onSubmitted:()=>stages.push("submitted"),
-  }));
-  expect(stages).toEqual(["reserve","run","submitted","result"]);
+  const batch=[letter("hello","hello")];
+  await receiveWorld(ctx.chat,actorConnection(ctx,{audience:{world,channel},batch,reserve:()=>stages.push("reserve")}),
+    {world,channel,batch,nowMs:Date.now(),options:{},confirmed:[],inboundStage:stage=>stages.push(stage)});
+  expect(stages).toEqual(["reserve","run","submitted","result","returned"]);
 });
 
 function forgedPost(call:string) {
@@ -338,7 +339,7 @@ it("keeps final thoughts out of independent device and same-route World receipts
 });
 
 function sentContext(prompt:string) {
-  return prompt.split("\n").slice(1).join("\n").split("</ActorContext>")[0]+"</ActorContext>";
+  return prompt.replace(/^<Event [^\n]*\n/,"").split("</ActorContext>")[0]+"</ActorContext>";
 }
 
 it.each([false,true])("reports only memory on the wire and updates episodes without rotating the handle, 404=%s",async missing=>{
@@ -616,20 +617,24 @@ it("releases the scene on cancellation without resuming the interrupted transpor
 it.each(["preflight","unknown","commit","silent"])("only resumes a clean handle after %s",async fault=>{
   const f=fixture();
   await f.inbound(channel,"committed-A");
-  const before=f.chat(), accepted=vi.fn();
+  const before=f.chat(), accepted=f.control.accepted=vi.fn(async()=>{});
   const ctx=await f.context();
   f.control.during=async()=>{
     // A new reader (even after a crash) must not see an in-flight handle.
     expect(f.chat().actorSession).not.toHaveProperty("handle");
     if(fault==="unknown")throw Error("response lost");
   };
-  const pending=runActorSession(ctx.chat,actorConnection(ctx,{audience:{world,channel},prompt:"uncommitted-B",
-    receiptKey:fault==="commit"?"unclaimed":undefined,
-    beforeSubmit(){if(fault==="preflight")throw Error("budget");},onSubmitted:accepted,
-  }));
+  const key=crypto.randomUUID(),nowMs=Date.now();
+  const input={id:"msg_u_"+key,world:"webui",partId:"webui:chat",sender:{id:"player",name:"用户"},
+    content:fault==="silent"?"silent-B":"uncommitted-B",timestamp:nowMs};
+  const pending=receivePrivate(ctx.chat,actorConnection(ctx,{
+    audience:{world:input.world,channel:input.partId},batch:[input],
+    reserve(){if(fault==="preflight")throw Error("budget");},
+  }),{input,key,nowMs,receiptKey:fault==="commit"?key:undefined});
   if(fault==="preflight"||fault==="unknown"){
     await expect(pending).rejects.toThrow(fault==="preflight"?"budget":"response lost");
     f.control.during=undefined;
+    f.control.accepted=undefined;
     expect(accepted).not.toHaveBeenCalled();
   }else{
     if(fault==="commit")await expect(pending).rejects.toThrow(ChatArchiveError);
@@ -638,7 +643,11 @@ it.each(["preflight","unknown","commit","silent"])("only resumes a clean handle 
   }
   const clean=fault==="preflight"||fault==="silent";
   if(!clean)delete before.actorSession!.handle;
-  expect(f.chat()).toEqual(before);
+  if(fault==="silent"){
+    expect(f.chat().messages.slice(before.messages.length)).toMatchObject([
+      {role:"user",text:"silent-B"},{role:"companion",text:""},
+    ]);
+  }else expect(f.chat()).toEqual(before);
   await f.studio();
   expect(f.tasks.at(-1)!.session).toBe(clean?"live":"restored2");
   if(!clean)expect(f.tasks.at(-1)!.text).toContain("committed-A");
@@ -992,8 +1001,8 @@ function memoryFixture(missing:boolean,overflow:boolean|"large"|"change",days=10
   });
   const input=letter("1","周末出门去哪儿？"), {context}=f;
   const observe=async(part=channel)=>{
-    const ctx=await context();
-    return runActorSession(ctx.chat,actorConnection(ctx,{audience:{world,channel:part},prompt:"看看周围"}));
+    const ctx=await context(),scene={event:"clock" as const,room:f.room};
+    return observeWorld(ctx.chat,actorConnection(ctx,{audience:{world,channel:part},scene}),scene);
   };
   const charge=()=>getOrCreateBudgetLedgerForPersona(id,f.dir)!.getSummary().essential.todayBreakdown
     .find(row=>row.category==="memory_recall");
@@ -1202,9 +1211,8 @@ it.each(["queued","ready","empty","join","busy","expired","expiring"])("prioriti
     const frame=assembleBoundTurn(installed.binding,"message",Date.now(),
       {...installed,log:ctx.chat,audience,ceiling:6144});
     const batch=mode==="queued" ? [{...input,id:"schedule",content:"列车时刻表。".repeat(200)},question] : [question];
-    await runActorSession(ctx.chat,actorConnection(ctx,{frame,audience,batch,prompt:question.content,
-      finish:()=>batch.map(m=>receivedMessage(m,Date.now())),
-    }));
+    await receiveWorld(ctx.chat,actorConnection(ctx,{frame,audience,batch}),
+      {world,channel,batch,nowMs:Date.now(),options:{},confirmed:[]});
   },f.dir);
   let closing:Promise<void>|undefined;
   try {
@@ -1269,7 +1277,7 @@ it.each(["ready","join","empty","failed","changed","reset"])("shares only a comm
     await vi.waitFor(()=>expect(charge()?.count).toBe(1));
   }
   if(mode==="changed")chatStore(f.owner.role).update(f.chat(),log=>{
-    log.messages.push(receivedMessage({...input,id:"another",content:"其实时间又改了。"},Date.now()));
+    log.messages.push({...log.messages[0],id:"another",text:"其实时间又改了。",at:new Date().toISOString()});
     return "write";
   });
   if(mode==="reset")resetPersonaChatState(id,f.dir);
@@ -1346,29 +1354,25 @@ it("closes both concurrent reads before retiring the ledger, without submitting 
 
 it.each([true,false])("predicts only after a committed letter for older gaps (committed=%s)",async committed=>{
   const gate=Promise.withResolvers<void>();
-  const {f,pick,input,context,observe,charge}=memoryFixture(false,true,40,gate.promise);
+  const {f,pick,input,observe,charge}=memoryFixture(false,true,40,gate.promise);
   chatStore(f.owner.role).update(f.chat(),log=>{
     log.messages.push({id:"recent",world,channel,speaker:"player",role:"user",
       at:new Date(Date.now()-86400000).toISOString(),text:"昨天买好车票了。"});
     return "write";
   });
-  const ctx=await context();
   try {
     // A blocked reader must not decide when the foreground task is submitted.
     f.control.during=async()=>{
       await nextTurn();
       expect(pick).not.toHaveBeenCalled();
     };
-    const first=runActorSession(ctx.chat,actorConnection(ctx,{
-      audience:{world,channel},batch:[input],prompt:input.content,
-      receiptKey:committed ? undefined : "unclaimed",
-      finish:()=>[receivedMessage(input,Date.now())],
-    }));
+    f.control.drop=!committed;
+    const first=f.inbound(channel,input.content);
     if (committed) {
       await first;
       await vi.waitFor(()=>expect(pick).toHaveBeenCalledOnce());
     } else {
-      await expect(first).rejects.toThrow(ChatArchiveError);
+      await expect(first).rejects.toThrow("SSE stream closed");
       expect(f.chat().actorSession).toBeUndefined();
       expect(pick).not.toHaveBeenCalled();
     }
@@ -1544,12 +1548,14 @@ it("checks installation changes during a task, on the next task and after revoca
 it("does not submit one-use pictures into an existing handle or reuse their handle later",async()=>{
   const f=fixture();
   await f.inbound();
-  const ctx=await f.context();
-  await runActorSession(ctx.chat,actorConnection(ctx,{audience:{world,channel},prompt:"one-use",images:["data:image/png;base64,AA=="]}));
+  const ctx=await f.context(),image="data:image/png;base64,AA==",batch=[letter("picture","看看这张图")];
+  await receiveWorld(ctx.chat,actorConnection(ctx,{audience:{world,channel},batch,images:[image]}),
+    {world,channel,batch,nowMs:Date.now(),options:{inlineImagesCount:1},confirmed:[]});
   expect(f.chat().actorSession).not.toHaveProperty("handle");
   await f.inbound();
   expect(f.tasks.map(t=>t.session)).toEqual(["live","restored2","restored3"]);
-  expect(f.tasks[2].text).not.toContain("one-use");
+  expect(f.tasks.map(t=>t.images)).toEqual([[],[image],[]]);
+  expect(f.tasks[2].text).not.toContain(image);
   expect(f.chat().actorSession?.id).toBe(ctx.chat.actorSession?.id);
 });
 
@@ -2064,11 +2070,11 @@ it.each(["warm","404","fixed"])("uses the whole exchange in place of one reader,
   const original=ctx.chat.messages.filter(m=>m.channel===channel);
   expect(frame.memory.context).not.toContain("青竹湾南门");
   input.content="去哪儿？";
-  await runActorSession(ctx.chat,actorConnection(ctx,{frame,audience,batch:[input],prompt:input.content,
-    finish:()=>[receivedMessage(input,now)],
-  }));
+  const batch=[input];
+  await receiveWorld(ctx.chat,actorConnection(ctx,{frame,audience,batch}),
+    {world,channel,batch,nowMs:now,options:{},confirmed:[]});
   await nextTurn();
-  const bytes=Buffer.byteLength(frame.identity)+Buffer.byteLength(f.tasks[0].text.split("\n"+input.content)[0]);
+  const bytes=Buffer.byteLength(frame.identity)+Buffer.byteLength(sentContext(f.tasks[0].text));
   if(mode==="fixed"){
     expect(bytes).toBeLessThanOrEqual(DEFAULT_ACTOR_CONTEXT_BYTES);
     expect(pick).toHaveBeenCalledOnce();

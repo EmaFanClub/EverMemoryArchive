@@ -1,11 +1,10 @@
-import type { PostTarget, World } from "@prism-shadow/ema-action";
+import { Observer, type ActorAnswer, type ActorChannel, type AttentionSample, type ContactOwner, type Notebook,
+  type ObservationTurn as Turn, type WorldObservation } from "@prism-shadow/ema-actor/observation.js";
 import { copies } from "@prism-shadow/ema-action/private-quote.js";
-import type { ActorEvent } from "@prism-shadow/ema-cognition/context-perception.js";
 import {
-  attentionDue, resumeAttention, retryAttention, attentionDeadline, completedDeadline, idleDeadline, restorableClock, type AttentionState,
+  resumeAttention, attentionDeadline, completedDeadline, idleDeadline, restorableClock,
 } from "@prism-shadow/ema-cognition/attention.js";
 import type { ConversationLens, ConversationVisualPorts, RoomPort } from "@prism-shadow/ema-world/scene";
-import type { SharedRecall } from "@prism-shadow/ema-world/contact.js";
 import { actorFaults } from "@prism-shadow/ema-world/trajectory.js";
 import { acquireRuntimeLease } from "./runtime-lease.js";
 
@@ -20,19 +19,6 @@ export interface ActorBinding {
   privateDir: string;
 }
 
-export type ContactTarget = {world:string; channel:string; outgoing:boolean};
-export type WorldObservation = {
-  valid?():boolean; submitted?():void;
-  /** Selected changes for private recall. */
-  association?:string;
-  recipient?:{
-    current():ContactTarget | undefined;
-    targets:readonly PostTarget[];
-  };
-  room?:World;
-  speech?:PostTarget;
-  event:ActorEvent; addressed?:boolean; facts?:unknown;
-};
 export type ScenePort = Partial<RoomPort> & {
   world?(request:object):Promise<{ok?:unknown;reason?:unknown;device?:unknown;delay?:unknown;frame?:unknown;stage?:unknown;id?:unknown;label?:unknown}>;
   body?():unknown;
@@ -72,12 +58,6 @@ export type Residence = {
   port?(loop: LiveSource): ScenePort;
 };
 
-/** Synchronous, one instance per running actor. Times are Unix seconds. */
-export type Notebook = {
-  observe(input:{at:number; kind:string; facts:Readonly<Record<string,unknown>>}):readonly string[]|undefined;
-  record(receipt:{at:number; source:string; action:string; status:string;
-    turn?:number|null; ticket?:string}):void;
-};
 /** prior() returns undefined when no World provides a notebook. */
 export type AutonomousMemory = (owner:{id:string; prior():Notebook|undefined})=>Notebook|undefined;
 
@@ -89,7 +69,6 @@ export type ActorReport = {
   attention: "ready" | "deciding" | "deferred";
   reason?: string;
 };
-export type ActorAnswer = { included?: readonly string[]; shared?: readonly SharedRecall[] };
 export interface ObservationOptions {
   binding?: ActorBinding & { resident?: boolean };
   residence?: string | null;
@@ -106,48 +85,9 @@ export interface ObservationOptions {
   memory?: AutonomousMemory | null;
 }
 
-export interface ContactOwner {
-  clock(): number;
-  lineAttempt: number;
-  persist(): void;
-  readonly closed: boolean;
-  readonly channel: ActorChannel | null;
-  readonly turn: { interrupted?: boolean } | null;
-  delivery: { at: number; interrupted?: boolean; advance(): Promise<void> } | null;
-  record(event: { source: string; action: string; status: string; at: number }): void;
-}
-type Start = (revision: number | undefined, now: number) => Promise<boolean | undefined>;
-type Offer = {
-  via: string;
-  label: string;
-  prepare(messages: readonly string[], privateText: (text: string) => boolean): Start | undefined;
-};
-export interface ActorChannel {
-  audience(): ContactTarget | undefined;
-  accepts(text: unknown): boolean;
-  offers?(owner: ContactOwner, now: number): readonly Offer[];
-}
-
-type Notice = { world: string; valid(): boolean };
-type Sample = Pick<AttentionState, "event" | "busy" | "change" | "occupied" | "blocked" | "slots"> & { scene?: unknown };
-type Turn = Pick<Sample, "scene" | "change"> & {
-  kind: ReturnType<typeof attentionDue>["trigger"];
-  start: number;
-  notices: Notice[];
-  q?: { targets?: readonly Offer[]; memories?: readonly string[] };
-  interrupted?: boolean;
-  submitted?: boolean;
-  scheduled?: boolean;
-  revision?: number;
-  pending?: { via: string; start: Start };
-  receipt?: unknown;
-  answer?(value: ActorAnswer): void;
-  finish?(end: number, status: string, fault?: string): void;
-};
 type Lease = ReturnType<typeof acquireRuntimeLease>;
 type Fail = (reason: string) => void;
 const clock = () => Date.now() / 1000;
-const rejected = (reason = "unavailable") => ({stage: "rejected", reason});
 
 /** A local observation source with one alarm, one admitted turn and one writer.
  * A clock by itself has no physical state, visitor, journal or notebook. */
@@ -195,7 +135,7 @@ export class ObservationClock implements ContactOwner, LiveSource {
   declare readonly actionEnd?: number;
   declare readonly busyUntil?: number;
   declare readonly unsettled?: boolean;
-  attention?(now: number): Sample;
+  attention?(now: number): AttentionSample;
   sense?(now: number): Promise<void>;
   settle?(): void;
   closeView?(): void;
@@ -254,24 +194,8 @@ export class ObservationClock implements ContactOwner, LiveSource {
       nextAt: this.next, attention, reason: fault ?? undefined});
   }
 
-  #notices = new Set<Notice>();
-  hear(world: string, valid: () => boolean) {
-    const ref = {world, valid};
-    this.#notices.add(ref);
-    if (this.#notices.size > 16) this.#notices.delete(this.#notices.values().next().value!);
-    return () => this.#notices.delete(ref);
-  }
-
-  includeNotices(turn: Turn, facts: Record<string, unknown> & {heard?: Record<string, number>}) {
-    turn.notices = [];
-    for (const ref of this.#notices) {
-      if (!ref.valid()) { this.#notices.delete(ref); continue; }
-      turn.notices.push(ref);
-      const heard: Record<string, number> = facts.heard ??= Object.create(null);
-      heard[ref.world] = (heard[ref.world] ?? 0) + 1;
-    }
-    return facts;
-  }
+  readonly observer = new Observer(this);
+  readonly hear = this.observer.hear;
 
   live(turn?: Turn) {
     return !this.closed && (!turn || this.turn === turn && !turn.interrupted) && (!this.active || this.active());
@@ -287,37 +211,15 @@ export class ObservationClock implements ContactOwner, LiveSource {
     catch { return undefined; }
   }
 
-  recipient(turn: Turn, current: () => boolean, privateText: (text: string) => boolean): WorldObservation["recipient"] {
-    const {q} = turn;
-    const targets = q?.targets?.filter(target => typeof target.prepare === "function");
-    if (!targets?.length || !this.channel) return;
-    // Reservation is not delivery. The channel still rechecks the actual destination.
-    return {
-      current: this.channel.audience,
-      targets: targets.map(target => ({
-        label: target.label,
-        post: (messages, check) => {
-          check();
-          if (!this.live(turn) || !current() || turn.pending || turn.receipt || !q?.targets?.includes(target))
-            return rejected();
-          const start = target.prepare(messages, privateText);
-          if (!start) return rejected("message");
-          turn.pending = {via: target.via, start};
-          return {stage: "queued"};
-        },
-      })),
-    };
-  }
-
   observation(turn: Turn, _clock: Clock): WorldObservation {
-    const facts = this.includeNotices(turn, {time: new Date(turn.start * 1000).toISOString()});
+    const facts = this.observer.includeNotices(turn, {time: new Date(turn.start * 1000).toISOString()});
     if (this.notice) facts.notice = this.notice;
     const memories = this.observeMemory(turn, facts);
     turn.q = {memories};
     if (this.pause && this.channel?.offers) turn.q.targets = this.channel.offers(this, turn.start);
     return {
       event: "clock", facts: {...facts, memories},
-      recipient: this.recipient(turn, () => true, text => copies(text, memories)),
+      recipient: this.observer.recipient(turn, text => copies(text, memories)),
     };
   }
 
@@ -338,7 +240,6 @@ export class ObservationClock implements ContactOwner, LiveSource {
   #active = 0;
   #drained?: () => void;
   #closing?: Promise<void>;
-  #foreground = new Set<string>();
   #timer?: NodeJS.Timeout;
   #fail?: Fail;
   get working() { return this.#active > 0; }
@@ -355,21 +256,11 @@ export class ObservationClock implements ContactOwner, LiveSource {
     this.arm();
   }
 
-  nextObservation(now: number) {
-    const sample = this.attention?.(now);
-    const due = attentionDue({
-      ...sample, now, next: this.next,
-      foreground: !!this.delivery || this.#foreground.size > 0,
-      backoff: this.backoff, retryable: this.fault !== null && actorFaults.transport.includes(this.fault),
-    });
-    return {...due, scene: sample?.scene, change: sample?.change};
-  }
-
   arm() {
     const fail = this.#fail;
     if (!fail || this.closed) return;
     const now = this.clock();
-    const wake = this.working ? Infinity : Math.min(this.nextObservation(now).at,
+    const wake = this.working ? Infinity : Math.min(this.observer.next(now).at,
       this.delivery?.at ?? Infinity, this.busyUntil ?? Infinity);
     const next = this.unsettled ? Math.min(wake, now + 1) : wake;
     if (next === this.alarm) return;
@@ -391,20 +282,7 @@ export class ObservationClock implements ContactOwner, LiveSource {
 
   // Foreground input already owns its admitted turn; never schedule a duplicate.
   input(ref: string, stage: string) {
-    const wasBusy = this.#foreground.size > 0;
-    if (stage === "queued" || stage === "batched") this.#foreground.add(ref);
-    else if (["done", "failed", "unrouted", "changed"].includes(stage)) this.#foreground.delete(ref);
-    if (wasBusy === (this.#foreground.size > 0)) return;
-    if (this.#foreground.size) {
-      const turn = this.turn;
-      if (turn?.kind === "timer" && !turn.pending?.via) delete turn.q?.targets;
-      else if (turn) turn.interrupted = true;
-      if (this.delivery) {
-        this.delivery.interrupted = true;
-        this.delivery.at = this.clock();
-      }
-    }
-    this.arm();
+    if (this.observer.input(ref, stage)) this.arm();
   }
 
   async step(now: number, clock = this.clock) {
@@ -414,74 +292,8 @@ export class ObservationClock implements ContactOwner, LiveSource {
       if (this.sense) await this.sense(now);
       if (!this.closed && this.delivery) await this.delivery.advance();
       if (this.closed) return;
-      const due = this.nextObservation(now);
-      if (due.at > now) return this.emit(now);
-      await this.#decide({kind: due.trigger, start: now, scene: due.scene, change: due.change, notices: []}, clock);
+      await this.observer.observe(now, clock);
     });
-  }
-
-  async #decide(turn: Turn, clock: Clock) {
-    this.turn = turn;
-    const {start} = turn;
-    const timer = this.pause, channel = this.channel;
-    let status = "interrupted", fault: string | undefined;
-    try {
-      const view = this.observation(turn, clock);
-      const {valid, submitted} = view;
-      view.valid = () => this.live(turn) && (!valid || valid()) &&
-        turn.notices.every(ref => this.#notices.has(ref) && ref.valid());
-      // Admission consumes only this prefix. Later facts wait for another turn.
-      view.submitted = () => {
-        if (turn.submitted) return;
-        turn.submitted = true;
-        for (const ref of turn.notices) this.#notices.delete(ref);
-        submitted?.();
-      };
-      if (timer) this.persist();
-      this.emit(start);
-      const answer = await this.observe(view) ?? {};
-      if (this.closed && this.active) return;
-      if (this.active && !this.active()) throw Error("invalid_binding");
-      turn.answer?.(answer);
-      const pending = turn.pending;
-      if (pending?.via && (!this.live(turn) || !channel || this.channel !== channel ||
-        !await pending.start(turn.revision, clock()))) {
-        status = "expired";
-        return;
-      }
-      status = await this.finishTurn(turn, answer, clock);
-    } catch (error) {
-      if (this.closed && this.active) return;
-      const info = error && typeof error === "object" ? error : {};
-      const message = "message" in info && typeof info.message === "string" ? info.message : "";
-      const renew = "renew" in info && typeof info.renew === "number" ? info.renew : undefined;
-      if (this.binding && ["invalid_binding", "disconnected"].includes(message)) throw error;
-      if (message === "expired") status = "expired";
-      else {
-        if (!renew) fault = message === "pricing_missing" || message === "model_missing" ? "setup"
-          : actorFaults.turn.includes(message) ? message : "transport";
-        status = renew ? "budget" : "failed";
-        if (timer && (renew || !turn.scheduled)) {
-          const {stage, ...retry} = retryAttention(this.errors, {now: clock(), error: fault ?? "budget_limit", renew});
-          Object.assign(this, retry);
-          status = stage;
-          if (renew) this.notice = "今日额度预留不足，明天再想";
-          else if (!this.notice || fault !== "action") this.notice = "暂时无法回应";
-        }
-      }
-    } finally {
-      this.turn = null;
-      const end = clock();
-      if (timer && ["ok", "expired", "failed"].includes(status)) {
-        if (status !== "expired" || turn.submitted) { this.fault = null; this.errors = 0; }
-        if (!turn.scheduled || this.next <= end) this.next = attentionDeadline(end, this.idleUntil, this.actionEnd);
-      }
-      turn.finish?.(end, status, fault);
-      if (status !== "interrupted") {
-        this.persist();
-        this.emit(end);
-      }
-    }
   }
 
   close() { return this.#closing ??= this.#shutdown(); }

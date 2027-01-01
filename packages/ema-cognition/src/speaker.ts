@@ -1,4 +1,9 @@
 import { createHash } from "node:crypto";
+import type { EmaInput } from "@prism-shadow/ema-world/interfaces.js";
+
+export function addressedElsewhere(input: EmaInput): boolean {
+  return input.metadata?.partyAudience === "member" || input.metadata?.audience === "other";
+}
 
 export function normalizeFriendlySpeakerName(name: string | undefined, fallback: string) {
   const trimmed = typeof name === "string" ? name.trim() : "";

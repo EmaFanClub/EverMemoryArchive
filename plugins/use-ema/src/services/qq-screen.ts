@@ -1,7 +1,7 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import type { ActorBinding } from "@prism-shadow/ema-penguin/observation.js";
-import { addressedElsewhere } from "@prism-shadow/ema-cognition/input-batcher.js";
+import { addressedElsewhere } from "@prism-shadow/ema-cognition/speaker.js";
 import { join } from "node:path";
 import type { EmaGlobalConfig } from "@prism-shadow/ema-penguin/project.js";
 import type { EmaInput } from "@prism-shadow/ema-world/interfaces.js";

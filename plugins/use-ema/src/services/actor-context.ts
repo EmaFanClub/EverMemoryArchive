@@ -2,10 +2,11 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { ACTOR_TOOLS } from "@prism-shadow/ema-persona";
 import { hash } from "node:crypto";
-import type { ActorBinding, WorldObservation } from "@prism-shadow/ema-penguin/observation.js";
+import type { ActorBinding } from "@prism-shadow/ema-penguin/observation.js";
+import type { WorldObservation } from "@prism-shadow/ema-actor/observation.js";
 import { actorCurrent, type ActorEvent, type Episode } from "@prism-shadow/ema-cognition/context-perception.js";
 import { priorWords, scanDialogue, type DialogueItem, type ActorAudience } from "@prism-shadow/ema-cognition/evidence.js";
-import { ActorReader, ActorStoreError } from "@prism-shadow/ema-transcript/reader.js";
+import { ActorReader, ActorStoreError, type ActorSession } from "@prism-shadow/ema-transcript/reader.js";
 import { DEFAULT_ACTOR_CONTEXT_BYTES, dialogueRow, sizeOf, suffix } from "@prism-shadow/ema-memory/cognition/dialogue.js";
 import { actorBinding, currentBinding, managedBinding } from "./actor-binding.js";
 import { buildPersonaStyleAnchorBlock, renderCompanionAgentsMd } from "@prism-shadow/ema-persona/sync.js";
@@ -21,9 +22,9 @@ import { presentOrigin, withOrigin, currentOrigin } from "./origin-store.js";
 import { existingActorConfig } from "./actor-mcp-config.js";
 import { archiveFor, memoryIdentity, openMemory, unmountedMemory, type Connection, type Memory } from "./session-memory.js";
 import type { Actors } from "./actor-host.js";
-import type { ActorConnection, ActorSession } from "@prism-shadow/ema-actor";
+import type { ActorConnection } from "@prism-shadow/ema-actor";
 import type { EmaInput } from "@prism-shadow/ema-world/interfaces.js";
-import type { PostTarget, Worlds } from "@prism-shadow/ema-action";
+import type { Worlds } from "@prism-shadow/ema-action";
 import type { PersistentSessionResponse } from "@prism-shadow/ema-penguin/sse-stream.js";
 import { emptyMetrics } from "@prism-shadow/ema-penguin/pricing.js";
 import { mediaWorlds } from "./media-worlds.js";
@@ -215,17 +216,14 @@ export async function resolveActorContext(
 }
 
 type TaskResult = Pick<PersistentSessionResponse, "sessionId" | "metrics" | "toolCallsCount" | "toolCalls">;
-type Session = ActorConnection<PersonaChatSession, TaskResult, ReturnType<typeof openMemory>["shared"]>;
+type Session = ActorConnection<TaskResult>;
 
-type Observation = Session["turn"] & Pick<Session["perception"], "header" | "prompt"> & {
-  beforeSubmit?(sessionId: string): void;
-  onSubmitted?(): void;
+type Observation = Session["turn"] & {
   scene?: WorldObservation;
   worlds?: Worlds;
   discover?: boolean;
   batch?: readonly EmaInput[];
   images?: string[];
-  targets?: readonly PostTarget[];
   validate?(): void;
   audience?: ActorAudience;
   frame?: ReturnType<typeof assembleBoundTurn>;
@@ -278,28 +276,22 @@ export function actorConnection(ctx: ActorContext, view: Observation, store = ch
   const facts: string[] | undefined = scene?.event === "clock" && !scene.addressed && view.discover &&
     actions?.requestWorld && ctx.instance && online ? [] : undefined;
   if (actions && view.discover) validate();
-  const tools = actions?.grant({
-    validate, privateTurn:view.privateTurn, targets:view.targets,
+  const tools: Session["actions"] = actions && {
+    host: actions, validate,
     worlds: {
       ...view.worlds,
-      ...(scene?.room && { room:scene.room }),
       ...mediaWorlds(safeId, actions, view, { instance:ctx.instance, online, signal, facts }),
     },
     recall: memory.recall && (query => store.head()?.resetId === chat.resetId
       ? memory.recall!(query) : "没有找到相关经历。"),
     priorWords: active => priorWords(chat, safeId, now, active),
-  });
+  };
   const read = !view.transient && !images?.length ? memory.prepare : undefined;
   return {
     transport:transport.kind, identity, project:projectId, grant:installed?.source, store,
     checkGrant, actions:tools,
-    perception: {
-      origin:presentOrigin(ctx.origin, ""), header:view.header, current:frame?.current, prompt:view.prompt, hints:facts,
-    },
-    turn: {
-      privateTurn:view.privateTurn, transient:view.transient || images?.some(image => !!image.trim()),
-      signal, finish:view.finish, receipts:view.receipts, receiptKey:view.receiptKey,
-    },
+    perception: { origin:presentOrigin(ctx.origin, ""), current:frame?.current, hints:facts },
+    turn: { transient:view.transient || images?.some(image => !!image.trim()), signal, reserve:view.reserve, finish:view.finish },
     async memory(bound, signal) {
       if (!read) return memory;
       validate();
@@ -307,9 +299,8 @@ export function actorConnection(ctx: ActorContext, view: Observation, store = ch
     },
     async run(prompt, {sessionId, signal, beforeSubmit, onSubmitted}) {
       const options = {
-        sessionId, signal,
-        beforeSubmit(id: string) { validate(); beforeSubmit(id, view.beforeSubmit); },
-        onSubmitted() { view.onSubmitted?.(); onSubmitted(); },
+        sessionId, signal, onSubmitted,
+        beforeSubmit(id: string) { validate(); beforeSubmit(id); },
       };
       if (transport.kind === "host")
         return runWorkbench(transport.client, chat.agentId, await prompt(sessionId), options);

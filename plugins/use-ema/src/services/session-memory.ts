@@ -1,4 +1,5 @@
-import type { ActorSession, SessionMemory } from "@prism-shadow/ema-actor";
+import type { ActorSession, ActorStoreChat } from "@prism-shadow/ema-transcript/reader.js";
+import type { SessionMemory } from "@prism-shadow/ema-actor";
 import { actorEvidence, type ActorAudience, type ActorEvidence } from "@prism-shadow/ema-cognition/evidence.js";
 import type { ActorBinding, AutonomousMemory } from "@prism-shadow/ema-penguin/observation.js";
 import { actorFrame, actorProjection, recallMemory, sceneWindow, type ActorFrame } from "@prism-shadow/ema-memory";
@@ -8,7 +9,6 @@ import { cognitionFor } from "@prism-shadow/ema-cognition/profile.js";
 import type { EmaGlobalConfig } from "@prism-shadow/ema-penguin/project.js";
 import type { EmaInput } from "@prism-shadow/ema-world/interfaces.js";
 import { warnNonFatal } from "../shared.js";
-import type { PersonaChatSession } from "./chat-session.js";
 import { createCompanionMicroDreamCoordinator } from "./companion-lifecycle.js";
 import { localReader, memoryReader, MemoryReaders } from "./memory-reader.js";
 import { readPersonaCognition } from "./persona-sync.js";
@@ -35,12 +35,12 @@ export type Memory = {
 
 export type Connection = {dataRoot:string;config:EmaGlobalConfig;provider:string;modelId:string};
 type ArchiveInput = MemoryInput & {
-  directory:string; log?:PersonaChatSession; binding?:ActorBinding; connection?:Connection;
+  directory:string; log?:ActorStoreChat; binding?:ActorBinding; connection?:Connection;
   dialogue?:ActorFrame["dialogue"];
   elastic?:boolean; experience?:ActorFrame["experience"]; recorded?:ActorFrame["recorded"];
 };
 type Slice = Omit<MemoryTurn,"commit"> & Partial<Omit<ReturnType<typeof actorProjection>,"privateWords">>;
-export interface TurnMemory extends SessionMemory<PersonaChatSession, ActorFrame["shared"]> {
+export interface TurnMemory extends SessionMemory {
   forSession(resumed?:ActorSession):Slice;
 }
 export type OpenTurn = Slice & TurnMemory & {

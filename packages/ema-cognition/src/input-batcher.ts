@@ -4,10 +4,7 @@ import path from "node:path";
 import { DatabaseSync, type StatementSync } from "node:sqlite";
 import type { EmaAttachment, EmaInput, EmaInputBatcher, Disposable } from "@prism-shadow/ema-world/interfaces.js";
 import { isInboxRoute, type InboxRoute, type InboxStage, type InboxEvent, type InboxTicket as Ticket } from "./inbox-store.js";
-
-export function addressedElsewhere(input: EmaInput): boolean {
-  return input.metadata?.partyAudience === "member" || input.metadata?.audience === "other";
-}
+import { addressedElsewhere } from "./speaker.js";
 
 // Scheduling never grants a reply. Only consult the pinned route as a last resort.
 export function priorityBasis(input: EmaInput, peers: () => readonly string[] | undefined): InboxRoute["basis"] {

@@ -2,8 +2,9 @@ import { closeSync, openSync, linkSync, unlinkSync, readdirSync } from "node:fs"
 import { join, basename } from "node:path";
 import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
-import type { ActorWrite } from "@prism-shadow/ema-actor";
 import { ActorReader, ActorStoreError, type ActorStoreMeta, type ActorStoreMessage, type ActorStoreChat, type State } from "./reader.js";
+
+export type ActorWrite = "write" | "commit" | "unchanged" | "conflict";
 
 type Receipt = { fp:string; phase:"claimed"|"failed"|"done"; at:number };
 

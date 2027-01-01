@@ -5,7 +5,7 @@ import { isDeepStrictEqual } from "node:util";
 import { parse } from "smol-toml";
 import { hash } from "node:crypto";
 import { idleDeadline } from "@prism-shadow/ema-cognition/attention.js";
-import { ObservationClock, type ActorBinding, type ObservationOptions, type ScenePort, type WorldObservation } from "@prism-shadow/ema-penguin/observation.js";
+import { ObservationClock, type ActorBinding, type ObservationOptions, type ScenePort } from "@prism-shadow/ema-penguin/observation.js";
 import { readRuntimeCheckpoint } from "@prism-shadow/ema-penguin/runtime-lease.js";
 import { loadEmaGlobalConfig, type EmaGlobalConfig } from "@prism-shadow/ema-penguin/project.js";
 import { DEFAULT_PENGUIN_PROJECT_ID as project } from "@prism-shadow/ema-penguin/paths.js";
@@ -14,8 +14,7 @@ import { leisureMeter } from "./budget-ledger.js";
 import { autonomousFor, defaultMemory, type Memory } from "./session-memory.js";
 import { ActorActions } from "./actor-actions.js";
 import { actorBinding } from "./actor-binding.js";
-import { runActorSession } from "@prism-shadow/ema-actor";
-import { observationPrompt } from "@prism-shadow/ema-cognition/world-turn.js";
+import { observeWorld, type WorldObservation } from "@prism-shadow/ema-actor/observation.js";
 import { audienceScope } from "@prism-shadow/ema-world/settings.js";
 import type { PersistentSessionResponse } from "@prism-shadow/ema-penguin/sse-stream.js";
 import { actorConnection, assembleBoundTurn, resolveActorContext } from "./actor-context.js";
@@ -129,7 +128,7 @@ export function runObservation(owner:ObservationOwner, observation:WorldObservat
       runtime:{dataRoot,actors:owner.actors},globalCfg:cfg,projectId:project,
       provider:model.provider,modelId:model.model_id,
     });
-    const {event,speech,facts,recipient}=observation;
+    const {event,recipient}=observation;
     const installed=ctx.installation();
     const actor=installed && assembleBoundTurn(installed.binding,event,Date.now(),{...installed,log:ctx.chat});
     if (!actor?.valid()) throw Error("invalid_binding");
@@ -147,20 +146,16 @@ export function runObservation(owner:ObservationOwner, observation:WorldObservat
             scope(fresh)!==scope(cfg)) throw Error("stale");
       }
     }
-    const {included,shared} = await runActorSession(ctx.chat, actorConnection(ctx, {
-      ...observationPrompt(event, facts, peer?.outgoing),
+    return observeWorld(ctx.chat, actorConnection(ctx, {
       frame:actor, scene:observation, signal, validate:validateAudience,
-      targets:speech ? [speech, ...(recipient?.targets ?? [])] : recipient?.targets,
       discover:event === "clock" && cfg.activities?.personas[id]?.publicShelf,
-      beforeSubmit() { checkPending(); owner.reserve(); },
-      onSubmitted:observation.submitted,
+      reserve() { checkPending(); owner.reserve(); },
       finish({metrics}) {
         owner.settle(metrics);
         validateAudience();
         signal.throwIfAborted();
       },
-    }));
-    return {included,shared};
+    }), observation, peer);
   },dir,signal);
 }
 

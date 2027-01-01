@@ -4,9 +4,8 @@ import { join } from "node:path";
 import { parse } from "yaml";
 import { afterEach, expect, it, vi } from "vitest";
 import { ensureEmaGlobalConfig } from "@prism-shadow/ema-penguin/project.js";
-import { runActorSession } from "@prism-shadow/ema-actor";
+import { receiveWorld } from "@prism-shadow/ema-actor";
 import { ActorActions } from "../src/services/actor-actions.js";
-import { emptyMetrics } from "@prism-shadow/ema-penguin/pricing.js";
 import { actorConnection, resolveActorContext, type ActorContext } from "../src/services/actor-context.js";
 import { createPersona } from "../src/services/persona-store.js";
 import { getAgentStateDir } from "../src/shared.js";
@@ -30,46 +29,43 @@ function fixture(id = "scene-demo") {
     port: () => undefined, space: () => undefined };
   const runtime = { dataRoot: root, actors };
   vi.stubGlobal("fetch", vi.fn());
+  let opened = 0;
+  const host = {
+    async createSession() { return { sessionId: "s" + ++opened }; },
+    async run(sessionId: string) { return { sessionId, queued: true }; },
+    async sessionResult() { return { status:"completed" as const, text:"", error:null }; },
+  };
   const load = (url?: string, projectId?: string) => {
     actions.mcpUrl = () => url;
-    return resolveActorContext(id, cfg.personasDir, { globalCfg: cfg, runtime, projectId, provider: "fixture", modelId: "fixture" });
+    return resolveActorContext(id, cfg.personasDir, { globalCfg: cfg, runtime, projectId, provider: "fixture", modelId: "fixture" }, host);
   };
   const skill = join(state, "skills", "ema-world", "SKILL.md");
   return { cfg, id, file, state, skill, load, yaml, read: () => readFileSync(file, "utf8") };
 }
 
-function transport(ctx: ActorContext) {
-  let opened = 0;
-  return async (identity: string) => {
-    const connection = actorConnection({ ...ctx, identity }, { prompt: "hello" });
-    connection.run = async (prompt, options) => {
-      const sessionId = options.sessionId ?? "s" + ++opened;
-      await prompt(sessionId);
-      options.beforeSubmit(sessionId);
-      options.onSubmitted();
-      return { sessionId, metrics: emptyMetrics(), toolCallsCount: 0 };
-    };
-    const { saved } = await runActorSession(ctx.chat, connection);
-    ctx.chat = saved;
-    return saved.actorSession!;
-  };
+async function run(ctx: ActorContext) {
+  const audience = { world:"web", channel:"inbox" };
+  const { saved } = await receiveWorld(ctx.chat, actorConnection(ctx, { audience }), {
+    ...audience, nowMs: Date.now(), defer:{ waitedSeconds: 60 }, options:{}, confirmed:[],
+  });
+  return saved.actorSession!;
 }
 
 it("refreshes a transport with obsolete argument shapes once without changing the Actor session", async () => {
-  const f = fixture(), ctx = await f.load(local), run = transport(ctx);
+  const f = fixture(), ctx = await f.load(local);
   const before = JSON.parse(ctx.identity);
   // The previous handle discovered the same tool names with different inputs.
   before[before.length - 1] = ["post", "act", "recall"];
-  const first = await run(JSON.stringify(before));
-  expect(await run(ctx.identity)).toMatchObject({ id: first.id, handle: "s2" });
-  expect(await run((await f.load(local)).identity)).toMatchObject({ id: first.id, handle: "s2" });
+  const first = await run({ ...ctx, identity: JSON.stringify(before) });
+  expect(await run(await f.load(local))).toMatchObject({ id: first.id, handle: "s2" });
+  expect(await run(await f.load(local))).toMatchObject({ id: first.id, handle: "s2" });
 });
 
 it("adds the local tools to an existing unmanaged EMA persona and reconnects on endpoint changes", async () => {
-  const f = fixture(), ctx = await f.load(), run = transport(ctx);
+  const f = fixture(), ctx = await f.load();
   expect(f.read()).toBe(f.yaml);
-  const first = await run(ctx.identity);
-  const connect = async (url: string) => run((await f.load(url)).identity);
+  const first = await run(ctx);
+  const connect = async (url: string) => run(await f.load(url));
   expect(await connect(local)).toMatchObject({ id: first.id, handle: "s2" });
   const inode = statSync(f.file, { bigint: true }).ino;
   expect(await connect(local)).toMatchObject({ id: first.id, handle: "s2" });
