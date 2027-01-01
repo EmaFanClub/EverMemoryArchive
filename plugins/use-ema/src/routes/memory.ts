@@ -1,37 +1,30 @@
-import { assertSafeId, toErrorMessage } from "@prism-shadow/ema-core/config.js";
+import { SAFE_SEGMENT_RE, toErrorMessage } from "@prism-shadow/ema-core/config.js";
 import { SceneError } from "@prism-shadow/ema-persona/state.js";
 import { saveMemoryScene } from "@prism-shadow/ema-persona/sync.js";
-import { editPersonaNote, findPersonaDirectory, personaExists, resolveTargetPersonaId } from "@prism-shadow/ema-persona/store.js";
+import { editPersonaNote, findPersonaDirectory, personaExists } from "@prism-shadow/ema-persona/store.js";
 import type { OperationContext, Routes } from "./types.js";
-import { edit, invalid } from "./edits.js";
+import { edit } from "./edits.js";
 
 export const noStore = { "cache-control": "no-store" };
 export const error = (status: number, message: string) => ({ status, headers: noStore, body: { error: message } });
-export const text = (value: unknown) => typeof value === "string" ? value.trim() : "";
 
 // Older archives without a published card remain inspectable.
-export function archivePersona(personasDir: string, rawId: string) {
-  if (!rawId) return error(400, "Missing required 'id' query parameter.");
-  let id: string;
-  try { id = assertSafeId(rawId, "persona id"); }
-  catch (e) { return error(400, toErrorMessage(e)); }
+export function archivePersona({ params: { id }, globalCfg: { personasDir } }: OperationContext) {
   return findPersonaDirectory(id, personasDir) ?? error(404, `Persona "${id}" not found.`);
 }
 
-function editScene(ctx: OperationContext) {
-  const { body } = ctx;
-  const id = text(body.id), sceneId = text(body.sceneId), requested = text(body.action);
-  const action = requested === "forget" ? "remove_from_index" : requested;
-  if (!id || !sceneId || (action !== "edit" && action !== "remove_from_index") ||
-      (ctx.studioEdit && (body.action !== action || body.id !== id)))
-    return error(400, "id, sceneId, and action ('edit' | 'remove_from_index') are required.");
+function memoryIndex(ctx: OperationContext) {
+  const { body, params: { id, sceneId } } = ctx;
+  const remove = ctx.method === "DELETE", keys = Object.keys(body);
+  if (remove ? keys.length !== 0 : !keys.length || keys.some(k => !["title", "summary", "keyFacts", "innerOSArc"].includes(k)))
+    return error(400, "Invalid memory index fields.");
   return edit(ctx, "memory", id, () => {
-    const target = archivePersona(ctx.globalCfg.personasDir, id);
+    const target = archivePersona(ctx);
     if ("status" in target) return target;
     try {
-      const result = saveMemoryScene(target.dir, id, sceneId, ctx.globalCfg.appDataDir, action === "edit" ? body : undefined);
-      return { status: 200, headers: noStore, body: { ok: true, personaId: id, action, sceneId, ...result },
-        change: { summary: action === "edit" ? "已修改记忆索引" : "已从记忆索引移除" } };
+      const result = saveMemoryScene(target.dir, id, sceneId, ctx.globalCfg.appDataDir, remove ? undefined : body);
+      return { status: 200, headers: noStore, body: { ok: true, personaId: id, sceneId, ...result },
+        change: { summary: remove ? "已从记忆索引移除" : "已修改记忆索引" } };
     } catch (e) {
       return e instanceof SceneError ? error(e.reason === "missing" ? 404 : 400, e.message)
         : error(500, "Failed to commit memory archive edit.");
@@ -39,32 +32,28 @@ function editScene(ctx: OperationContext) {
   });
 }
 
-function userMemory(ctx: OperationContext) {
-  const { globalCfg, body } = ctx, { personasDir } = globalCfg;
-  const { action = ctx.studioEdit ? undefined : "add" } = body;
-  if (body.id != null && typeof body.id !== "string") return error(400, "Invalid persona id.");
-  const requested = body.id ?? undefined;
-  if ((ctx.studioEdit && (!requested || requested !== requested.trim())) ||
-      !(action === "add" || action === "consolidate" || action === "delete" && body.memoryId))
-    return { ...invalid(), headers: noStore };
-  const id = resolveTargetPersonaId(requested, personasDir);
-  if (!id) return error(400, "Missing required 'id' parameter.");
+function notes(ctx: OperationContext) {
+  const { globalCfg, body, params: { id, noteId } } = ctx;
+  const remove = ctx.method === "DELETE", excerpt = body.source === "latest-message";
+  if (remove && !SAFE_SEGMENT_RE.test(noteId)) return error(400, "Invalid note id.");
+  const fields = remove ? [] : excerpt ? ["source"] : ["title", "content"];
+  if (Object.keys(body).some(key => !fields.includes(key))) return error(400, "Invalid note fields.");
   return edit(ctx, "memory", id, () => {
     try {
-      assertSafeId(id, "persona id");
-      if (!personaExists(id, personasDir)) return error(404, `Persona '${id}' not found.`);
-      const remove = action === "delete";
-      const saved = editPersonaNote(id, globalCfg, remove ? { id: text(body.memoryId) }
-        : action === "consolidate" ? action : { title: body.title, content: body.content });
+      if (!personaExists(id, globalCfg.personasDir)) return error(404, `Persona '${id}' not found.`);
+      const saved = editPersonaNote(id, globalCfg, remove ? { id: noteId }
+        : excerpt ? "consolidate" : { title: body.title, content: body.content });
       if (!saved) return error(409, "暂无可摘录的来信。");
-      const summary = remove ? "已删除笔记" : action === "consolidate" ? "已摘录最近一条来信" : "已添加笔记";
-      return { status: 200, body: { success: true, persona: saved.persona, ...(remove ? { changed: saved.changed } : {}) },
+      const summary = remove ? "已删除笔记" : excerpt ? "已摘录最近一条来信" : "已添加笔记";
+      return { status: 200, headers: noStore, body: { success: true, persona: saved.persona, ...(remove && { changed: saved.changed }) },
         change: saved.changed ? { summary } : undefined };
     } catch (e) { return error(400, toErrorMessage(e)); }
   });
 }
 
 export const memoryRoutes = {
-  "POST /persona/archive/memory-edit": { edit: true, handle: editScene },
-  "POST /persona/memory": { edit: true, handle: userMemory },
+  "POST /personas/:id/notes": { edit: true, handle: notes },
+  "DELETE /personas/:id/notes/:noteId": { edit: true, handle: notes },
+  "PATCH /personas/:id/memory-index/:sceneId": { edit: true, handle: memoryIndex },
+  "DELETE /personas/:id/memory-index/:sceneId": { edit: true, handle: memoryIndex },
 } satisfies Routes;

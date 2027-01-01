@@ -14,6 +14,7 @@ import {
   CURRENT_MACHINE_ID,
   CURRENT_PROJECT_ID,
   apiUrl,
+  personaUrl,
   buttonById,
   editing,
   escapeHtml,
@@ -403,10 +404,10 @@ function openBackupImport() {
     const submitted = revision;
     submit.disabled = true;
     try {
-      const res = await editFetch(apiUrl("persona/backup/restore"), {
+      const res = await editFetch(personaUrl(targetPersonaId, "/backup"), {
         method: "POST", signal,
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ targetPersonaId, backup }),
+        body: JSON.stringify({ backup }),
       });
       const data = await res.json();
       if (res.status !== 201 || data.ok !== true || data.personaId !== targetPersonaId) {
@@ -488,6 +489,18 @@ export function renderPersonaCardsSection() {
   });
 }
 
+async function publishPersona(input: { cardId: string } | { id: string; name: string; owner: string; avatarDataUrl?: string }) {
+  const res = await editFetch(apiUrl("personas"), {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ ...input, projectId: CURRENT_PROJECT_ID }),
+  });
+  const data = await res.json();
+  const id = "cardId" in input ? input.cardId : input.id.toLowerCase().replace(/[^a-z0-9_-]/g, "-");
+  if (!res.ok || !data.success || data.persona?.id !== id || ("cardId" in input && data.id !== id))
+    throw new Error(data.error || "无法核实伙伴创建结果。");
+  return data;
+}
+
 export async function importBuiltinCard(
   cardId: string,
   triggerBtn: HTMLButtonElement | null,
@@ -501,15 +514,7 @@ export async function importBuiltinCard(
     triggerBtn.textContent = "导入中...";
   }
   try {
-    const res = await editFetch(apiUrl("persona/import"), {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ cardId, projectId: CURRENT_PROJECT_ID }),
-    });
-    const data = await res.json();
-    if (!res.ok || !data.success || data.id !== cardId || data.persona?.id !== cardId) {
-      throw new Error(data.error || "无法核实角色卡导入结果。");
-    }
+    const data = await publishPersona({ cardId });
     if (signal?.aborted) return;
     await Promise.all([fetchPersonaCards(), fetchPersonasList(undefined, true)]);
     finishCreation(signal, data);
@@ -637,16 +642,9 @@ export async function saveOrCreateIdentity() {
       const field = inputById("input-persona-id")!;
       // Keep the same ID on the card if registration needs a retry.
       if (!field.value.trim()) field.value = "ema-" + crypto.randomUUID().slice(0, 13);
-      const id = field.value.trim();
-      const res = await editFetch(apiUrl("persona/create"), {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ id, name, owner: owner || "你", projectId: CURRENT_PROJECT_ID, avatarDataUrl: state.pendingCreateAvatarDataUrl || undefined }),
+      const data = await publishPersona({
+        id: field.value.trim(), name, owner: owner || "你", avatarDataUrl: state.pendingCreateAvatarDataUrl || undefined,
       });
-      const data = await res.json();
-      if (!res.ok || !data.success || data.persona?.id !== id.toLowerCase().replace(/[^a-z0-9_-]/g, "-")) {
-        throw new Error(data.error || "无法核实伙伴创建结果。");
-      }
       if (signal.aborted) return;
       void fetchPersonaCards();
       void fetchPersonasList(undefined, true);

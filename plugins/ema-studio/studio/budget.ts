@@ -1,5 +1,5 @@
 import {
-  apiUrl,
+  personaUrl,
   buttonById,
   editing,
   inspecting,
@@ -288,7 +288,7 @@ export async function loadBudgetSummary(opts: { silent?: boolean } = {}): Promis
     renderSummary();
   }
   try {
-    const res = await fetch(apiUrl(`budget?personaId=${encodeURIComponent(targetPersonaId)}`));
+    const res = await fetch(personaUrl(targetPersonaId, "/budget"));
     const data = (await res.json()) as BudgetSummaryPayload;
     if (!current()) return;
     if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
@@ -602,10 +602,10 @@ async function saveBudgetPolicy(): Promise<void> {
   const targetPersonaId = state.currentId;
   const saveSeq = ++budgetSaveSeq;
   try {
-    const res = await editFetch(apiUrl("budget"), {
-      method: "PUT",
+    const res = await editFetch(personaUrl(targetPersonaId, "/budget/policy"), {
+      method: "PATCH",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ personaId: targetPersonaId, policy }),
+      body: JSON.stringify(policy),
     });
     const data = await res.json();
     if (saveSeq !== budgetSaveSeq || targetPersonaId !== state.currentId) return;
@@ -632,10 +632,10 @@ export async function resolveBudgetApproval(
   const saveSeq = ++budgetSaveSeq;
   const targetPersonaId = state.currentId;
   try {
-    const res = await fetch(apiUrl(`budget/approvals/${encodeURIComponent(approvalId)}`), {
-      method: "POST",
+    const res = await fetch(personaUrl(targetPersonaId, `/budget/approvals/${encodeURIComponent(approvalId)}`), {
+      method: "PATCH",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ personaId: targetPersonaId, decision }),
+      body: JSON.stringify({ decision }),
     });
     const data = await res.json();
     if (saveSeq !== budgetSaveSeq || targetPersonaId !== state.currentId) return;

@@ -1,6 +1,6 @@
 // Public SDK. Browser and SDK calls share the same operations.
 import { prepareWorldDelivery } from "@prism-shadow/ema-actor/chat.js";
-import { asRecord, toErrorMessage } from "@prism-shadow/ema-core/config.js";
+import { toErrorMessage } from "@prism-shadow/ema-core/config.js";
 import { checkPost, isWorld, postTarget } from "@prism-shadow/ema-world/world-http.js";
 import { operation, operationContext } from "./routes/index.js";
 import type { OperationContext, UseEmaRuntimeOptions, WorkbenchHost, WorkbenchRequest, WorkbenchResponse } from "./routes/types.js";
@@ -65,7 +65,7 @@ export {
 // The published JS API supplies structured values; it is not a second
 // transport for signed World requests or the authenticated Studio routes.
 export async function handleWorkbenchRequest(
-  req: WorkbenchRequest & Pick<OperationContext, "studio" | "onMotion">,
+  req: WorkbenchRequest & Pick<OperationContext, "onMotion">,
   host?: WorkbenchHost, runtime: UseEmaRuntimeOptions = {},
 ): Promise<WorkbenchResponse> {
   const path = workbenchRoutePath(req.path);
@@ -91,8 +91,8 @@ export async function handleWorkbenchRequest(
   }
   const entry = operation(req.method, path);
   if (!entry || entry.studioOnly) return { status: 404, body: { error: `Route not found: ${req.method} ${req.path}` } };
-  return entry.handle(operationContext(runtime, {
-    method: req.method, path, body: asRecord(req.body), query: req.query, headers: req.headers,
-    studio: req.studio, onMotion: req.onMotion, host,
-  }));
+  const ctx = operationContext(runtime, entry, {
+    method: req.method, path, body: req.body, query: req.query, headers: req.headers, onMotion: req.onMotion, host,
+  });
+  return "status" in ctx ? ctx : entry.handle(ctx);
 }

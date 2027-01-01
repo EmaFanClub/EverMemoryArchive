@@ -52,7 +52,8 @@ and implement `setDefaultPersona` to support live default binding. Room is a sep
 
 ## Package Structure
 
-- [Plugin setup](src/index.ts) verifies installed extensions and starts [EMA](../../packages/ema/src/main.ts). [HTTP](src/routes.ts) checks access for [Studio](../ema-studio/src/index.ts). It shares an [operation table](src/routes/index.ts) with the [SDK](src/module.ts); Studio-only routes require HTTP.
+- [Plugin setup](src/index.ts) verifies installed extensions and starts [EMA](../../packages/ema/src/main.ts). Upgrade Studio, standalone Room and SDK callers with the service on the companion's host. The [operation table](src/routes/index.ts) defines the method, resource path and access policy; encode each path parameter once, never repeat it in the query or body.
+- Penguin authenticates [HTTP](src/routes.ts) users. The in-process [SDK](src/module.ts) trusts its caller: `handleWorkbenchRequest({ method: "GET", path: "/personas/mira" })` takes structured `query` and `body` separately. It returns 404 for HTTP-only operations. Never expose it as an authentication proxy.
 - [ActorHost](../../packages/ema-actor/src/host.ts) manages companions, their clocks and memory. [World](../../packages/ema-world/src/world-client.ts) starts with EMA; [Room](../../packages/ema-world/src/children.ts) starts on demand. See [startup and shutdown](../../docs/reference/boot.md).
 
 ## Build & Test

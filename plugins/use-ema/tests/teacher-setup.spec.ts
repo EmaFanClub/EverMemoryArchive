@@ -1,5 +1,5 @@
 import type { WorldClient } from "@prism-shadow/ema-world/world-client.js";
-import { studioApp } from "./studio.js";
+import { studioApp, studioPath, studioWrite } from "./studio.js";
 import * as penguin from "@prismshadow/penguin-core";
 import { openScene, withHD0 } from "./hd0.js";
 import { actorTools } from "./actor-tools.js";
@@ -236,52 +236,47 @@ it("Studio companion settings read without acting, change only with consent and 
     actors: { ...host, managed: () => undefined, port: () => undefined },
     getTtsSynthesizer: senses.getTtsSynthesizer,
   });
-  const root = "/api/plugins/@penguinharness/use-ema/persona/";
-  const read = async (key: string) => (await app.request(root + key + "?id=" + id)).json();
-  const write = (key: string, revision: string, change: object) => app.request(root + key, {
-    method: "POST", headers: { "Content-Type": "application/json",
-      "X-Ema-Edit": encodeURIComponent(JSON.stringify({ requestId: crypto.randomUUID() })) },
-    body: JSON.stringify({ id, revision, confirm: true, ...change }),
-  });
-  for (const key of ["tone", "activity"]) {
+  const voice = `/personas/${id}/voice`, activityPath = `/actors/${id}/activity`;
+  const read = async (path: string) => (await app.request(studioPath + path)).json();
+  const request = studioWrite(app);
+  const write = (path: string, revision: string, change: object) =>
+    request("PUT", path, { revision, confirm: true, ...change }, { requestId: crypto.randomUUID() });
+  for (const path of [voice, activityPath])
     for (const other of [studio(false), studio(true, "token")])
-      expect((await other.request(root + key + "?id=" + id)).status).toBe(403);
-  }
-  const tone = await read("tone"), activity = await read("activity");
+      expect((await other.request(studioPath + path)).status).toBe(403);
+  const tone = await read(voice), activity = await read(activityPath);
   expect(tone.selected).toBeNull();
   expect(JSON.stringify(tone)).not.toContain("private-fixture");
   expect(activity.state).toBe("paused");
-  expect((await write("activity", activity.revision, { enabled: true, confirm: false })).status).toBe(400);
-  expect((await write("activity", activity.revision, { enabled: "true" })).status).toBe(400);
-  const unchanged = await write("activity", activity.revision, { enabled: false });
+  expect((await write(activityPath, activity.revision, { enabled: true, confirm: false })).status).toBe(400);
+  expect((await write(activityPath, activity.revision, { enabled: "true" })).status).toBe(400);
+  const unchanged = await write(activityPath, activity.revision, { enabled: false });
   expect(unchanged.status).toBe(200);
   expect(unchanged.headers.has("X-Ema-Edit")).toBe(false);
   expect(host.setEnabled).not.toHaveBeenCalled();
-  expect((await write("tone", tone.revision, { voice_id: "private-fixture" })).status).toBe(400);
-  expect((await write("tone", tone.revision, { voice_id: "one", inherit: true })).status).toBe(400);
-  const selected = await write("tone", tone.revision, { voice_id: "one" });
+  expect((await write(voice, tone.revision, { voice_id: "private-fixture" })).status).toBe(400);
+  expect((await write(voice, tone.revision, { voice_id: "one", inherit: true })).status).toBe(400);
+  const selected = await write(voice, tone.revision, { voice_id: "one" });
   expect(selected.status).toBe(200);
   expect(selected.headers.has("X-Ema-Edit")).toBe(true);
   expect((await call("voice", id)).selected).toBe("one");
-  expect((await write("tone", tone.revision, { inherit: true })).status).toBe(409);
-  expect((await write("tone", (await read("tone")).revision, { inherit: true })).status).toBe(200);
-  expect((await read("tone")).selected).toBeNull();
-  const resumed = await write("activity", activity.revision, { enabled: true });
+  expect((await write(voice, tone.revision, { inherit: true })).status).toBe(409);
+  expect((await write(voice, (await read(voice)).revision, { inherit: true })).status).toBe(200);
+  expect((await read(voice)).selected).toBeNull();
+  const resumed = await write(activityPath, activity.revision, { enabled: true });
   expect(resumed.status).toBe(200);
   expect(resumed.headers.has("X-Ema-Edit")).toBe(true);
-  expect((await write("activity", activity.revision, { enabled: false })).status).toBe(409);
-  expect((await write("activity", (await read("activity")).revision, { enabled: false })).status).toBe(200);
+  expect((await write(activityPath, activity.revision, { enabled: false })).status).toBe(409);
+  expect((await write(activityPath, (await read(activityPath)).revision, { enabled: false })).status).toBe(200);
   expect(host.setEnabled.mock.calls).toEqual([[id, true], [id, false]]);
   expect(fetchMock).not.toHaveBeenCalled();
 });
 
 it("reserves budget changes for an authenticated administrator", async () => {
-  const root = "/api/plugins/@penguinharness/use-ema";
-  for (const guest of [studio(false), studio(true, "token"), studio(true, "unknown")]) {
-    for (const target of ["/budget", "/api/budget/", "/budget/"]) {
-      expect((await guest.request(root + target, { method: "PUT" })).status).toBe(403);
-    }
-  }
+  const policy = "/personas/quiet/budget/policy";
+  for (const guest of [studio(false), studio(true, "token"), studio(true, "unknown")])
+    for (const path of [policy, "/api" + policy + "/", policy + "/"])
+      expect((await studioWrite(guest)("PATCH", path, { leisureDailyCapUsd: 0 })).status).toBe(403);
 });
 
 it.each([true, false])("sets one Studio voice without audition (has default: %s)", async (hasDefault) => {
@@ -316,9 +311,8 @@ it.each([true, false])("sets one Studio voice without audition (has default: %s)
   }));
   const app = createUseEmaRoutes({ dataRoot, getTtsSynthesizer: senses.getTtsSynthesizer });
   for (const actor of [id, "other"]) {
-    const response = await app.request("/api/plugins/@penguinharness/use-ema/persona/voice", {
-      method: "POST", headers: { "content-type": "application/json" },
-      body: JSON.stringify({ id: actor, messageId: "one" }),
+    const response = await app.request(`${studioPath}/personas/${actor}/messages/one/playback`, {
+      method: "POST", headers: { "content-type": "application/json" }, body: "{}",
     });
     expect(response.status).toBe(actor === id || hasDefault ? 200 : 503);
   }
@@ -344,10 +338,7 @@ async function retryQuiet(host: ReturnType<typeof mountActor>, input: Record<str
   });
   fetchMock.mockResolvedValueOnce(Response.json({}, { status: 503 }));
   expect((await call("create", "quiet", input)).stage).toBe("registration_pending");
-  const cross = await app.request("/api/plugins/@penguinharness/use-ema/persona/create", {
-    method: "POST", headers: { "content-type": "application/json" },
-    body: JSON.stringify({ id: "quiet", name: input.name }),
-  });
+  const cross = await studioWrite(app)("POST", "/personas", { id: "quiet", name: input.name });
   expect(cross.status).toBe(409);
   return call("create", "quiet", input);
 }
@@ -373,18 +364,25 @@ it("applies the approved allowance before the actor, shares it with Studio and l
   expect((await call("budget", "quiet", patch)).stage).toBe("saved");
   expect((await call("budget", "quiet", patch)).stage).toBe("unchanged");
 
-  const app = studio();
-  const root = "/api/plugins/@penguinharness/use-ema/budget";
-  const save = (personaId?: string) => app.request(root, {
-    method: "PUT", headers: { "content-type": "application/json" },
-    body: JSON.stringify({ personaId, policy: { leisureDailyCapUsd: 0 } }),
-  });
-  const response = await app.request(root + "?personaId=quiet");
-  expect(await response.json()).toMatchObject({ summary: { policy: { leisureDailyCapUsd: 0.0344, leisureMonthlyCapUsd: 0.2758 } } });
-  for (const id of [undefined, "", "../quiet", "absent"]) expect((await save(id)).status).toBeGreaterThanOrEqual(400);
+  const app = studio(), write = studioWrite(app);
+  const budget = (id: string) => `/personas/${encodeURIComponent(id)}/budget`;
+  const save = (id: string) => write("PATCH", budget(id) + "/policy", { leisureDailyCapUsd: 0 });
+  const response = await app.request(studioPath + budget("quiet"));
+  expect(await response.json()).toMatchObject({ personaId: "quiet", summary: { policy: { leisureDailyCapUsd: 0.0344, leisureMonthlyCapUsd: 0.2758 } } });
+  for (const id of ["", "../quiet", "absent"]) expect((await save(id)).status).toBeGreaterThanOrEqual(400);
   expect((await save("quiet")).status).toBe(200);
   expect((await read()).leisure).toMatchObject({ dailyCny: 0, monthlyCny: 2, dailyCapped: true });
   expect((await call("budget", "other")).leisure).toMatchObject({ dailyCny: 0.36, monthlyCny: 7.25 });
+
+  using ledger = openBudgetLedger("quiet", personasDir)!;
+  const ticket = ledger.createApprovalRequest({
+    track: "leisure", category: "world_watch_frames", world: "bilibili", itemId: "video:a",
+    modality: "frames", estimatedUsd: 0.05, reason: "watch", title: "Test video",
+  });
+  const approve = (id: string) => write("PATCH", budget(id) + "/approvals/" + ticket.id, { decision: "approved" });
+  expect((await approve("other")).status).toBe(404);
+  expect(await (await approve("quiet")).json()).toMatchObject({ personaId: "quiet", approval: { id: ticket.id, status: "approved" } });
+  expect((await approve("quiet")).status).toBe(404);
   expect(readFileSync(configPath)).toEqual(original);
 });
 

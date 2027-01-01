@@ -4,50 +4,16 @@ import { stream } from "hono/streaming";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
 import { forwardWorld, isWorld } from "@prism-shadow/ema-world/world-http.js";
 import { DEFAULT_PENGUIN_PROJECT_ID } from "@prism-shadow/ema-penguin/paths.js";
-import { EMA_ROUTER_MAX_BODY_BYTES, PayloadTooLargeError, readRequestBytesBounded } from "@prism-shadow/ema-world/router.js";
+import { PayloadTooLargeError, readRequestBytesBounded } from "@prism-shadow/ema-world/router.js";
 import { bindStudioEdit, denied, invalid } from "./routes/edits.js";
 import { operation, operationContext } from "./routes/index.js";
 import type { OperationContext, UseEmaRuntimeOptions, WorkbenchResponse } from "./routes/types.js";
-import { asRecord } from "@prism-shadow/ema-core/config.js";
-import { resolveEmaConfig } from "@prism-shadow/ema-penguin/project.js";
-import { speakBubble } from "./routes/voice.js";
 import { workbenchRoutePath } from "./service.js";
 
 export interface UseEmaRoutesDeps extends UseEmaRuntimeOptions, Pick<OperationContext, "host" | "getTtsSynthesizer"> {}
 
-// Mounted ONLY on the user-authenticated Studio router. Not registered on
-// EmaRouter, /world/*, actor tools, chat, or the workbench agent bridge.
-async function worldAccessRoute(req: Request, service?: NonNullable<UseEmaRuntimeOptions["worldClient"]>["access"]): Promise<Response> {
-  const reply = (status: number, data: unknown) =>
-    Response.json(data, { status, headers: { "Cache-Control": "no-store" } });
-  const site = req.headers.get("sec-fetch-site");
-  if (
-    (site && site !== "same-origin" && site !== "none") ||
-    req.headers.get("x-ema-workbench") !== "world-access"
-  )
-    return reply(403, { error: "请从 EMA 工坊管理权限。" });
-  const unavailable = () => reply(503, { error: "世界权限服务未就绪。" });
-  if (!service) return unavailable();
-  if (req.method === "GET") {
-    try { return reply(200, { requests: await service.list() }); }
-    catch { return unavailable(); }
-  }
-  if (req.method !== "POST") return reply(405, { error: "仅支持读取和审批。" });
-  if (req.headers.get("content-type") !== "application/json")
-    return reply(415, { error: "请使用 JSON。" });
-  try {
-    const body = JSON.parse(new TextDecoder().decode(await readRequestBytesBounded(req, 2048)));
-    if (typeof body.id !== "string" || Object.keys(body).some(k => !["id", "action", "duration"].includes(k)))
-      throw Error();
-    await service.decide(body.id, body.action, body.duration);
-  } catch {
-    return reply(409, { error: "申请已变化、来源未配置或此项不支持该期限。请刷新后重试。" });
-  }
-  // The decision is committed. Studio refreshes the list independently.
-  return reply(200, {});
-}
-
-function reply(c: Context, result: WorkbenchResponse) {
+function reply(c: Context, result: WorkbenchResponse | Response) {
+  if (result instanceof Response) return result;
   for (const [name, value] of Object.entries(result.headers ?? {})) c.header(name, value);
   if (result.status === 304) return c.body(null, 304);
   return c.json(result.body ?? {}, (result.status ?? 200) as ContentfulStatusCode);
@@ -56,58 +22,53 @@ function reply(c: Context, result: WorkbenchResponse) {
 export function createUseEmaRoutes(deps: UseEmaRoutesDeps = {}): Hono {
   const app = new Hono();
   app.all("*", async c => {
-    const path = workbenchRoutePath(c.req.path);
-    const { method, raw } = c.req;
-    const edit = c.req.header("X-Ema-Edit");
-    if (edit === undefined) {
-      if (isWorld(path)) return forwardWorld(raw, path, deps.worldClient);
-      if (path === "/access/worlds") return worldAccessRoute(raw, deps.worldClient?.access);
-    }
-
+    const { method, raw } = c.req, url = new URL(raw.url);
+    const path = workbenchRoutePath(url.pathname), edit = c.req.header("X-Ema-Edit");
+    if (edit === undefined && isWorld(path)) return forwardWorld(raw, path, deps.worldClient);
     const route = operation(method, path);
+    if (!route) return c.json({ error: `Route not found: ${method} ${path}` }, 404);
+    const { access } = route;
+    if (access === "scope" || access === "world") c.header("Cache-Control", "no-store");
+    if (access === "world") {
+      const site = c.req.header("sec-fetch-site");
+      if ((site && site !== "same-origin" && site !== "none") || c.req.header("x-ema-workbench") !== "world-access")
+        return c.json({ error: "请从 EMA 工坊管理权限。" }, 403);
+    }
     // Never trust a browser field, the model or a local API token for this identity.
     const { user, sessionVia } = c.var as { user?: { isAdmin?: boolean; userId?: string }; sessionVia?: string };
     const admin = user?.isAdmin === true && (sessionVia === "desktop" || sessionVia === "password");
     const studio = admin && user.userId?.trim() ? { userId: user.userId, projectId: DEFAULT_PENGUIN_PROJECT_ID } : undefined;
-    const scoped = edit !== undefined || route?.access === "scope" || route?.access === "project";
-    if ((scoped && !studio) || (route?.access === "admin" && !admin))
+    const scoped = edit !== undefined || access === "scope" || access === "project";
+    if ((scoped && !studio) || (access === "admin" && !admin))
       return c.json({ error: "Administrator required." }, 403);
-    const bubble = path === "/persona/voice";
-    if (method !== "GET" && (scoped || route?.access || (bubble && method === "POST")) &&
-        !/^application\/json(?:\s*;|$)/i.test(c.req.header("content-type") ?? ""))
-      return c.json({ error: "JSON required." }, 415);
-    if (edit !== undefined && (!route?.edit || (method !== "POST" && method !== "PUT"))) return reply(c, invalid());
-    if (bubble && method !== "POST") return c.json({ error: "POST required." }, 405);
+    if (edit !== undefined && (!route.edit || method === "GET")) return reply(c, invalid());
 
-    const query = Object.fromEntries(new URL(raw.url).searchParams);
-    let body: Record<string, unknown> = {};
-    if (method !== "GET" && method !== "HEAD") {
+    const query = Object.fromEntries(url.searchParams);
+    if (scoped && url.searchParams.getAll("projectId").length > 1) return reply(c, denied());
+    let body: unknown;
+    if (method !== "GET") {
       try {
-        const bytes = await readRequestBytesBounded(raw, route?.maxBytes ?? EMA_ROUTER_MAX_BODY_BYTES);
-        const text = Buffer.from(bytes).toString("utf8");
-        if (text.trim()) body = asRecord(JSON.parse(text));
+        const bytes = await readRequestBytesBounded(raw, route.maxBytes);
+        const mime = c.req.header("content-type") ?? "";
+        if ((method !== "DELETE" || bytes.length) && (scoped || access || route.studioOnly) &&
+            (access === "world" ? mime !== "application/json" : !/^application\/json(?:\s*;|$)/i.test(mime)))
+          return c.json({ error: "JSON required." }, 415);
+        if (bytes.length) body = JSON.parse(Buffer.from(bytes).toString("utf8"));
       } catch (err) {
         if (err instanceof PayloadTooLargeError) return c.json({ error: "Payload too large." }, 413);
         if (err instanceof SyntaxError) return c.json({ error: "Request body must be valid JSON." }, 400);
         throw err;
       }
     }
-    if (scoped && [query.projectId, body.projectId].some(id => id !== undefined && id !== studio!.projectId)) {
-      if (route?.access === "scope") c.header("Cache-Control", "no-store");
-      return route?.access === "project" ? c.json({ error: "Wrong project." }, 403) : reply(c, denied());
-    }
-    if (bubble) return speakBubble(body, resolveEmaConfig(deps), deps.getTtsSynthesizer);
-    if (!route) return c.json({ error: `Route not found: ${method} ${path}` }, 404);
-
-    const ctx = operationContext(deps, {
+    const ctx = operationContext(deps, route, {
       method, path, query, body, studio, host: deps.host, getTtsSynthesizer: deps.getTtsSynthesizer,
       headers: { "if-none-match": c.req.header("If-None-Match") ?? "" },
-    });
+    }, scoped);
+    if ("status" in ctx) return reply(c, ctx);
     if (edit !== undefined) {
       const error = bindStudioEdit(ctx, edit);
-      return reply(c, error ?? await route.handle(ctx));
+      if (error) return reply(c, error);
     }
-
     // SSH gets a live movement followed by the final receipt, or an ordinary
     // JSON response if the turn completes without movement. Never run it twice.
     if (route.motion && query.stream === "1") {
@@ -117,7 +78,7 @@ export function createUseEmaRoutes(deps: UseEmaRoutesDeps = {}): Hono {
       if (!("motion" in event)) return reply(c, event);
       c.header("Content-Type", "application/x-ndjson");
       return stream(c, async out => {
-        await out.writeln(JSON.stringify({ ok: true, id: body.turnId, motion: event.motion }));
+        await out.writeln(JSON.stringify({ ok: true, id: ctx.params.turnId, motion: event.motion }));
         await out.writeln(JSON.stringify((await done).body));
       });
     }

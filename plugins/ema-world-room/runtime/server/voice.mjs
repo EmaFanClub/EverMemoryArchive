@@ -11,9 +11,9 @@ async function renderOnHost(penguin, residentId) {
     if (!messageId) throw Error();
     const { client, baseUrl } = await penguin();
     // Exactly one POST. No redirect, auth replay, fallback synthesis or chat event.
-    const r = await fetch(baseUrl + "/api/plugins/@penguinharness/use-ema/persona/voice", {
-      method: "POST", headers: client.headers({ "content-type": "application/json" }),
-      body: JSON.stringify({ id: residentId, messageId }),
+    const path = `/api/plugins/@penguinharness/use-ema/personas/${encodeURIComponent(residentId)}/messages/${encodeURIComponent(messageId)}/playback`;
+    const r = await fetch(baseUrl + path, {
+      method: "POST", headers: client.headers({ "content-type": "application/json" }), body: "{}",
       redirect: "error", signal: AbortSignal.timeout(52000),
     });
     if (!r.ok || !r.headers.get("content-type")?.startsWith("audio/mpeg")) throw Error();

@@ -38,7 +38,7 @@ const mount = pathname.indexOf("/projects/");
 const apiBase = mount > 0 ? pathname.slice(0, mount).replace(/\/$/, "") : "/api";
 const machine = /\/server\/([^/]+)\/api$/.exec(apiBase);
 export const CURRENT_PROJECT_ID = resolveCurrentProjectId();
-const plugin = "/plugins/@penguinharness/use-ema";
+export const plugin = "/plugins/@penguinharness/use-ema";
 export const PLUGIN_API_PREFIX = apiBase + plugin;
 export const CURRENT_MACHINE_ID = machine ? decodeURIComponent(machine[1]) : undefined;
 export const LOCAL_API_BASE = machine ? apiBase.slice(0, machine.index) + "/api" : apiBase;
@@ -60,7 +60,7 @@ export function chatDesk(id: string, remote?: RemotePartner) {
   const project = CURRENT_PROJECT_ID;
   const key = chatKey(id, machineId);
   const name = remote?.name || state.persona?.profile?.displayName || id;
-  const chatUrl = (machineId ? machineApiBase(machineId) : apiBase) + plugin + "/persona/chat";
+  const chatUrl = personaUrl(id, "/messages", machineId ? machineApiBase(machineId) + plugin : undefined);
   return Object.freeze({ key, machineId, project, id, name, alias: remote?.alias, chatUrl });
 }
 
@@ -69,8 +69,11 @@ export function currentDesk(): Desk | undefined {
 }
 
 export function apiUrl(subPath: string): string {
-  const clean = subPath.replace(/^\/+/, "");
-  return `${PLUGIN_API_PREFIX}/${clean}`;
+  return PLUGIN_API_PREFIX + "/" + subPath.replace(/^\/+/, "");
+}
+
+export function personaUrl(id: string, suffix = "", base = PLUGIN_API_PREFIX): string {
+  return base + "/personas/" + encodeURIComponent(id) + suffix;
 }
 
 export async function localRoomWorkbench(project: string): Promise<string | undefined> {

@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 const draw = vi.hoisted(() => vi.fn());
 const narrate = vi.hoisted(() => vi.fn());
 const renderReceipt = vi.hoisted(() => vi.fn());
+const api = "/api/plugins/@penguinharness/use-ema";
 vi.mock("../studio/view.js", () => ({
   studioView: { renderCompanionThread: draw, renderReceipt },
 }));
@@ -57,6 +58,7 @@ it("checks one visible companion by validator and preserves history position and
     .mockResolvedValueOnce(snapshot("mint", 'W/"b"'))
     .mockResolvedValueOnce(snapshot("later", 'W/"c"'));
   await loadChatSession();
+  expect(get.mock.calls[0][0]).toBe(api + "/personas/fish/messages");
   expect(tag(0)).toBeNull();
   input.value = "unsent";
   Object.assign(stream, { scrollHeight: 700, scrollTop: 10 });
@@ -91,10 +93,10 @@ it("stops on hide, resumes with the same validator, and discards a late read on 
   await vi.advanceTimersByTimeAsync(15_000);
   expect(get).toHaveBeenCalledTimes(2);
   expect(tag(1)).toBe('"a"');
-  state.currentId = "other";
-  switchComposer("other");
+  switchComposer("fish", { machineId: "two", alias: "remote", name: "Fish" });
   expect(get.mock.calls[1][1]?.signal?.aborted).toBe(true);
   await loadChatSession();
+  expect(get.mock.calls[2][0]).toBe("/server/two" + api + "/personas/fish/messages");
   expect(tag(2)).toBeNull();
   late.resolve(snapshot("old desk", '"late"'));
   await resumed;
@@ -159,15 +161,16 @@ it("keeps a lost send separate from a new draft, a new Actor and a reset",async(
   const reply={id:"reply",role:"companion",speaker:"sample",text:"ok"};
   const chat={messages:[reply]};
   let outcome="lost";
-  vi.stubGlobal("fetch",async (_:string,init?:RequestInit)=>{
-    if(!init)return Response.json({chat});
-    const req=JSON.parse(String(init.body));
-    if(req.reset){
+  vi.stubGlobal("fetch",async (url:string,init?:RequestInit)=>{
+    expect(url).toBe(api+"/personas/sample/messages");
+    if(!init?.method)return Response.json({chat});
+    if(init.method==="DELETE"){
+      expect(init.body).toBeUndefined();
       ++resets;
       expect(new Headers(init.headers).has("X-Ema-Edit")).toBe(true);
       return Response.json({success:true,chat:{messages:[]}});
     }
-    sent.push(req);
+    sent.push(JSON.parse(String(init.body)));
     if(outcome==="lost")throw Error("connection lost");
     if(outcome==="failed")return Response.json({state:outcome},{status:500});
     if(outcome==="invalid")return Response.json({state:outcome},{status:400});
@@ -244,18 +247,15 @@ it("only saves a confirmed Penguin choice; the browser never overrides the serve
   vi.stubGlobal("document", {
     baseURI: new URL("./page/", import.meta.url).href, getElementById: (id: string) => elements[id],
   });
-  const posts: Record<string, unknown>[] = [];
+  const modelUrl = api + "/studio/personas/sample/model?projectId=test";
+  const calls: unknown[] = [];
   let saved: typeof model | null = null;
-  vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
-    if (!init?.body) {
-      expect(url).toContain("/persona/model?");
-      return Response.json({ ok: true, id: "sample", model: saved });
-    }
-    const body = JSON.parse(String(init.body));
-    posts.push(body);
-    if (url.endsWith("/persona/chat")) return Response.json({ success: true, chat: { messages: [] } });
-    expect(new Headers(init.headers).has("X-Ema-Edit")).toBe(true);
-    saved = body.provider ? model : null;
+  vi.stubGlobal("fetch", async (url: string, { method = "GET", body, headers }: RequestInit = {}) => {
+    calls.push([method, url, body && JSON.parse(String(body))]);
+    if (method === "GET") return Response.json({ ok: true, id: "sample", model: saved });
+    if (method === "POST") return Response.json({ success: true, chat: { messages: [] } });
+    expect(new Headers(headers).has("X-Ema-Edit")).toBe(true);
+    saved = method === "PUT" ? model : null;
     return Response.json({ ok: true, id: "sample", changed: true, model: saved });
   });
   const { state } = await import("../studio/state.js");
@@ -271,20 +271,20 @@ it("only saves a confirmed Penguin choice; the browser never overrides the serve
   expect(save.disabled).toBe(true);
   await choose.onclick!();
   expect(save.disabled).toBe(false);
-  expect(posts).toEqual([]);
+  expect(calls).toEqual([["GET", modelUrl, undefined]]);
   expect(label.textContent).toBe("跟随角色");
   await save.onclick!();
-  expect(posts).toEqual([{ id: "sample", projectId: "test", provider: "custom", model: "other" }]);
+  expect(calls[1]).toEqual(["PUT", modelUrl, model]);
   expect(finish).toHaveBeenCalledWith(signal);
   expect(label.textContent).toBe("Other");
   state.step = "use";
   switchComposer("sample");
   await sendChatMessage("now");
-  expect(posts[1]).not.toHaveProperty("provider");
-  expect(posts[1]).not.toHaveProperty("modelId");
+  expect(calls[2]).toEqual(["POST", api + "/personas/sample/messages",
+    { projectId: "test", message: "now", turnId: expect.any(String) }]);
   await renderModelSelector();
   follow.onclick!();
   await save.onclick!();
-  expect(posts[2]).toMatchObject({ provider: "", model: "" });
+  expect(calls.slice(3)).toEqual([["GET", modelUrl, undefined], ["DELETE", modelUrl, undefined]]);
   expect(label.textContent).toBe("跟随角色");
 });

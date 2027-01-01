@@ -9,17 +9,30 @@ function walk(node, visit) {
   ts.forEachChild(node, (child) => walk(child, visit));
 }
 
-// Read concrete method/path keys and their source locations, not the registrar or generated JS.
+// Follow the registered spreads and local policy constants without running the plugin.
 export function workbenchRoutes(ast) {
-  const routes = [];
-  const keys = new Set();
+  const routes = new Map();
   function collect(file, symbol) {
     const { statements } = ast(file);
-    const vars = statements.filter(ts.isVariableStatement).flatMap(s => s.declarationList.declarations);
-    const value = vars.find(d => d.name.getText() === symbol)?.initializer;
-    const table = value && ts.isSatisfiesExpression(value) ? value.expression : value;
-    if (!table || !ts.isObjectLiteralExpression(table)) throw Error("Check operation table: " + file);
-    for (const node of table.properties) {
+    const vars = new Map(statements.filter(ts.isVariableStatement)
+      .flatMap(s => s.declarationList.declarations.map(d => [d.name.text, d.initializer])));
+    function properties(value) {
+      if (!value) return;
+      if (ts.isIdentifier(value)) return properties(vars.get(value.text));
+      if (ts.isSatisfiesExpression(value) || ts.isAsExpression(value)) return properties(value.expression);
+      if (ts.isObjectLiteralExpression(value)) return value.properties;
+    }
+    function policy(value, result) {
+      for (const field of properties(value) ?? []) {
+        if (ts.isSpreadAssignment(field)) policy(field.expression, result);
+        else if (["access", "edit", "studioOnly"].includes(field.name.text))
+          result[field.name.text] = ts.isStringLiteral(field.initializer) ? field.initializer.text : JSON.parse(field.initializer.getText());
+      }
+      return result;
+    }
+    const table = properties(vars.get(symbol));
+    if (!table) throw Error("Check operation table: " + file);
+    for (const node of table) {
       if (ts.isSpreadAssignment(node)) {
         const name = node.expression.getText();
         const source = statements.filter(ts.isImportDeclaration).find(s =>
@@ -30,14 +43,13 @@ export function workbenchRoutes(ast) {
         continue;
       }
       const key = node.name.text;
-      const match = key?.match(/^([A-Z]+|\*) (\/\S*)$/);
-      if (!match || keys.has(key)) throw Error("Invalid or duplicate workbench route: " + key);
-      keys.add(key);
-      routes.push({ method: match[1], path: match[2], file, node });
+      const match = key?.match(/^([A-Z]+) (\/\S*)$/);
+      if (!match || routes.has(key)) throw Error("Invalid or duplicate workbench route: " + key);
+      routes.set(key, policy(node.initializer, { method: match[1], path: match[2], file, node }));
     }
   }
   collect(registry, "routes");
-  return routes;
+  return [...routes.values()];
 }
 
 export function endpoints(
@@ -87,21 +99,9 @@ export function endpoints(
       " · " + at(code(symbol), actorMcp, node);
   }
   const location = (file, node) => at(file.split("/").at(-1), file, node);
-  const studio = workbenchRoutes(ast).map(({ path, method, file, node }) =>
-    [code(path), method === "*" ? "GET / POST" : method, location(file, node)]);
-  // Parameterized approvals and native Request/Response handlers live outside the table.
-  for (const [route, verbs, file, token] of [
-    ["/budget/approvals/:id", "POST", registry, "budgetApproval(ctx,"],
-    ["/access/worlds", "GET / POST", host + "routes.ts", "worldAccessRoute(raw,"],
-    ["/persona/voice", "POST", host + "routes.ts", "speakBubble(body,"],
-  ]) {
-    let call;
-    walk(ast(file), n => {
-      if (ts.isCallExpression(n) && n.getText().startsWith(token)) call = n;
-    });
-    if (!call) throw Error("Review Studio route: " + route);
-    studio.push([code(route), verbs, location(file, call)]);
-  }
+  const operations = workbenchRoutes(ast);
+  const studio = operations.map(({ path, method, file, node, access, studioOnly, edit }) =>
+    [code(method + " " + path), code(access ?? "user"), studioOnly ? "—" : "可用", edit ? "支持" : "—", location(file, node)]);
   const groups = [
     [
       "World 子进程 · Hub 与内建通道",
@@ -237,15 +237,13 @@ export function endpoints(
       "本轮给出 `from` 才能回想，与是否有收件对象 `to` 无关。`query` 填记得的一段原话。默认记忆忽略大小写和空白后按连续文字匹配，不分词，也不做语义搜索。例如「约定 第三章」匹配不到「约定明天读第三章」。 " +
         link("近期对话与主动回想", "memory:近期对话的选取"),
       "## Studio 与工坊",
-      link("Studio", "packages/ema-studio") + " 通过 " + mod("UseEmaPlugin") + " 的 " + code(admin) + " 访问管理接口，使用 Penguin 用户认证。下表给出相对路径及" + fileLink("实际分派", registry) + "。",
-      "`GET /persona/chat` 读取角色会话，`POST /persona/chat` 发送消息或重置。私聊带 `turnId` 时，可用原编号和原文重试。",
-      "`POST /persona/chat/receipt` 供 Room 使用。`send` 提交带编号的消息，`status` 只查结果，不会重发。两个入口按角色、来源和项目分别核对编号。" +
-        " " + link("私聊回执与重试", "storage:私聊回执与重试"),
-      "菜单与 Ema 提议共用" + link("工坊编辑器", "boot:管理操作与回执") +
-        "。各业务接口保存变更，`/studio/receipts` 记录提议、结果和供老师下次读取的摘要。这些回执与对话模型、音色、自主活动设置都要求桌面或密码登录的管理员身份。",
-      table(["相对路径", "方法", "分派或处理器"], studio),
+      link("Studio", "packages/ema-studio") + " 和独立 Room 访问伙伴原机的 " + code(admin) + "。" + fileLink("操作表", registry) + "登记 " + operations.length + " 项。`:id` 标识伙伴，不证明调用者身份。路径参数逐段编码，不在查询或正文重复传。",
+      fileLink(code("createUseEmaRoutes"), host + "routes.ts") + " 要求 Penguin 用户认证。`admin` 限桌面或密码登录的管理员；`scope`、`project` 和 " + link("编辑回执", "boot:管理操作与回执") + "（`X-Ema-Edit`）还要核对账号和默认项目。`world` 另查请求来源和工坊审批标头。",
+      "进程内 SDK " + fileLink(code("handleWorkbenchRequest"), host + "module.ts") + " 共用其中 " + operations.filter(r => !r.studioOnly).length + " 项，方法和路径相同，`query`、`body` 分开传。SDK 只供可信调用方使用，不做 Penguin 用户认证；`project` 仍限默认项目。仅限 HTTP 的操作返回 404。",
+      table(["方法与相对路径", "HTTP 身份", "SDK", "编辑回执", "声明"], studio),
+      link("工坊消息与 Room 回合", "storage:私聊回执与重试") + "按伙伴、来源和项目核对编号。工坊对消息集合用 POST 发信，DELETE 重置。独立 Room 用 PUT 提交指定回合，GET 只查结果。",
       "## Room 与 Real World",
-      "Room 的 `/status` 查询本机配对，`/open` 在房间就绪后返回访问地址。现实世界插件只查询城市，不保存来源。工坊用 `/access/worlds` 管理跨世界访问：" + fileLink("POST 成功", host + "routes.ts") + "只确认审批；另用 GET 刷新列表。列表暂不可用时只重试读取，不重复提交决定。",
+      "Room 的 `/status` 查询本机配对，`/open` 在房间就绪后返回访问地址。现实世界插件只查询城市，不保存来源。" + fileLink("跨世界审批", "docs/WORLD-ACCESS.md") + "由工坊提交给 EMA 服务，不经 Room 或 `/world/` 路由转交。",
       table(["插件", "相对路径", "方法", "分派"], extra),
       "## World 路由约定",
       "下列 `/world/` 路径也接在 EMA 服务前缀后。宿主路由器先处理请求，没有匹配时才通过进程间通信（IPC）转给 World 子进程。`:id` 表示路径参数，`*` 表示处理器继续解析余下的路径。路由入口：" +

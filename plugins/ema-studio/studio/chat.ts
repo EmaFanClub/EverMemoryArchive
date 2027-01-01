@@ -5,7 +5,6 @@ import {
   type RemotePartner,
   chatDesk,
   currentDesk,
-  apiUrl,
   buttonById,
   editing,
   inspecting,
@@ -122,8 +121,8 @@ export async function loadChatSession(target = currentDesk()): Promise<void> {
   const { signal } = chatRead;
   let repeat = true;
   try {
-    const res = await fetch(target.chatUrl + "?id=" + encodeURIComponent(target.id), {
-      signal, cache: "no-store", redirect: "error", headers: chatTag ? { "If-None-Match": chatTag } : {},
+    const res = await fetch(target.chatUrl, {
+      signal, mode: "same-origin", cache: "no-store", redirect: "error", headers: chatTag ? { "If-None-Match": chatTag } : {},
     });
     if (res.status === 304) return;
     repeat = res.status >= 500;
@@ -247,7 +246,7 @@ export async function sendChatMessage(rawText: string): Promise<void> {
 
 async function submit(request: ChatRequest, retry: boolean) {
   const { target, message: text, turnId } = request;
-  const { id, project, key } = target;
+  const { project, key } = target;
   if (currentDesk()?.key !== key || pending.has(key)) return;
   stopChatRefresh();
   retryable.delete(key);
@@ -272,9 +271,8 @@ async function submit(request: ChatRequest, retry: boolean) {
   let unresolved = true, failed = false;
   try {
     const res = await fetch(target.chatUrl, {
-      method: "POST", redirect: "error",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ id, projectId: project, message: text, turnId }),
+      method: "POST", mode: "same-origin", redirect: "error", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ projectId: project, message: text, turnId }),
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
@@ -319,11 +317,7 @@ export async function resetChatSession() {
   pending.add(target.key);
   if (composer() === target.key) refreshSend(target.key);
   try {
-    const res = await editFetch(apiUrl("persona/chat"), {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ id: targetId, reset: true }),
-    });
+    const res = await editFetch(target.chatUrl, { method: "DELETE" });
     const data = await res.json();
     if (!res.ok || !data.success || !data.chat) throw new Error(data.error || "未取得重置结果。");
     retryable.delete(target.key);

@@ -96,7 +96,7 @@ the summary pending. Queries, cancellations and failed saves do not count.
 
 ## Build & Test
 
-The [workbench entry](workbenches/ema/index.ts) serves the health check. Penguin compiles the views in `workbenches/ema/ui/`; the [browser bundle](tsup.config.ts) starts at [`studio/main.ts`](studio/main.ts). The [service routes](../use-ema/src/routes.ts), including the companion list at `/personas`, keep the existing `/api/plugins/@penguinharness/use-ema` prefix.
+The [workbench entry](workbenches/ema/index.ts) serves only a health check. The [browser bundle](tsup.config.ts) starts at [`studio/main.ts`](studio/main.ts). Use matching [service routes](../use-ema/src/routes/index.ts) on every companion host under `/api/plugins/@penguinharness/use-ema`. A working list does not prove that the host supports chat or playback.
 
 After `pnpm build`, run `pnpm --filter @penguinharness/ema-studio typecheck` and `pnpm --filter @penguinharness/ema-studio test` from the workspace root.
 

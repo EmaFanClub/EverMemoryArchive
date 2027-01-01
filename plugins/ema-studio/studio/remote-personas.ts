@@ -1,4 +1,4 @@
-import { CURRENT_MACHINE_ID, CURRENT_PROJECT_ID, LOCAL_API_BASE, machineApiBase } from "./state.js";
+import { CURRENT_MACHINE_ID, CURRENT_PROJECT_ID, LOCAL_API_BASE, machineApiBase, plugin as emaPlugin } from "./state.js";
 import type { PersonaListItem } from "./types.js";
 import type { RosterEntry } from "../workbenches/ema/ui/view.js";
 
@@ -39,7 +39,7 @@ async function readRoster({ machineId, alias, connection, reconnect }: Machine):
   // Older servers also send card images. Give each response its own deadline, not the directory's.
   const signal = AbortSignal.timeout(15_000);
   try {
-    const res = await fetch(`${machineApiBase(machineId)}/plugins/@penguinharness/use-ema/personas`, { ...options, signal });
+    const res = await fetch(machineApiBase(machineId) + emaPlugin + "/personas", { ...options, signal });
     if (res.status === 401 || res.status === 403) return { people: [], notice: "无权读取远端伙伴，请检查访问权限" };
     if (res.status === 404) return unavailable("无法访问 EMA，请确认已启用");
     if (!res.ok) return unavailable("伙伴列表读取失败");

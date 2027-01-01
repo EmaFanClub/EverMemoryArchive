@@ -32,6 +32,7 @@ export interface WorkbenchResponse {
 
 export interface OperationContext extends WorkbenchRequest,
   Pick<UseEmaRuntimeOptions, "dataRoot" | "actors" | "builtinPersonas" | "worldClient" | "worldPlugins"> {
+  params: Record<string, string>;
   query: Record<string, string>;
   body: Record<string, unknown>;
   globalCfg: EmaGlobalConfig;
@@ -43,12 +44,11 @@ export interface OperationContext extends WorkbenchRequest,
 }
 
 export type Operation = (ctx: OperationContext) => WorkbenchResponse | Promise<WorkbenchResponse>;
-export interface Route {
-  handle: Operation;
-  access?: "admin" | "scope" | "project";
+export type Route = {
+  access?: "admin" | "scope" | "project" | "world";
   edit?: boolean;
-  studioOnly?: boolean;
   motion?: boolean;
   maxBytes?: number;
-}
-export type Routes = Record<string, Operation | Route>;
+} & ({ studioOnly?: false; handle: Operation } |
+     { studioOnly: true; handle: Operation | ((ctx: OperationContext) => Promise<Response>) });
+export type Routes = Record<`${"GET" | "POST" | "PUT" | "PATCH" | "DELETE"} /${string}`, Operation | Route>;

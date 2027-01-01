@@ -96,7 +96,7 @@ export function toneSetting(
     ok, id, stage, configured: selected ? canSelectVoice : !!tts?.isConfigured, canSelectVoice, selected,
   });
   if (studio) {
-    const revision = hash("sha256", JSON.stringify(["/persona/tone", id, instance, selected]));
+    const revision = hash("sha256", JSON.stringify(["persona.voice", id, instance, selected]));
     if (studio.revision === undefined) return { ...status("status"), revision };
     if (studio.revision !== revision) return { ok: false, stage: "stale" };
     if (change === undefined) return { ok: false, stage: "invalid_request" };

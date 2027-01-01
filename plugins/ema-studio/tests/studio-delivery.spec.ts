@@ -15,10 +15,7 @@ const rig = vi.hoisted(() => ({
   dispose: vi.fn(),
   mounted: vi.fn(),
 }));
-vi.mock("../studio/state.js", () => ({
-  state: { currentId: "a", step: "use", chat: { messages: [] } },
-  apiUrl: () => "/persona/voice",
-}));
+vi.hoisted(() => { vi.stubGlobal("window", { location: { pathname: "/server/one/api/projects/test" } }); });
 vi.mock("../studio/pet-engine.js", () => ({
   petEngine: async () => ({ kind: "pet" }),
 }));
@@ -66,6 +63,8 @@ describe("Studio delivery", () => {
       id: "old",
       delivery: "joy.clear",
     };
+    state.currentId = "a";
+    state.step = "use";
     state.chat = { messages: [old] };
     const nodes = new Map();
     const elem = (id: string) => {
@@ -172,15 +171,13 @@ describe("Studio delivery", () => {
       switched?.({ ...old, ...webui, id: "switched" });
       expect(fetch).not.toHaveBeenCalled();
       const auto = beginStudioReply();
-      const voiced = { ...old, ...webui, id: "spoken" };
+      const voiced = { ...old, ...webui, id: "spoken/1" };
       state.chat.messages.push(voiced);
       auto?.(voiced);
       await vi.waitFor(() => expect(source.onended).toBeTypeOf("function"));
       expect(fetch).toHaveBeenCalledOnce();
-      expect(JSON.parse((fetch.mock.calls[0] as any)[1].body)).toEqual({
-        id: "a",
-        messageId: "spoken",
-      });
+      expect(fetch).toHaveBeenCalledWith("/server/one/api/plugins/@penguinharness/use-ema/personas/a/messages/spoken%2F1/playback",
+        expect.objectContaining({ method: "POST", body: "{}" }));
       // Audio activity centres at 330 ms, while the fixed centre is 460 ms.
       ac.currentTime = 0.23;
       frame?.(performance.now());
@@ -196,7 +193,7 @@ describe("Studio delivery", () => {
       // The same verified bubble reuses the decoded buffer and the same clock.
       const stream = { querySelectorAll: () => voiceButtons };
       const button: any = {
-        dataset: { playVoice: "spoken" }, isConnected: true, textContent: "native icon",
+        dataset: { playVoice: voiced.id }, isConnected: true, textContent: "native icon",
         setAttribute(name: string, value: string) { this[name] = value; },
       };
       voiceButtons.push(button);

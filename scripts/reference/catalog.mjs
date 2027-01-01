@@ -96,7 +96,7 @@ const packages = {
   "use-ema": [
     "接入",
     "把 EMA 应用接入 Penguin，提供管理接口、角色工具、技能和命令。",
-    "[插件](../../plugins/use-ema/src/index.ts)核对安装信息，启动[应用](#packages/ema)。[HTTP](../../plugins/use-ema/src/routes.ts) 核验访问身份，与 [SDK](../../plugins/use-ema/src/module.ts) 按同一张[操作表](../../plugins/use-ema/src/routes/index.ts)转交各组件。",
+    "[插件](../../plugins/use-ema/src/index.ts)核对安装信息，启动[应用](#packages/ema)。[HTTP](../../plugins/use-ema/src/routes.ts) 核对访问身份，进程内 [SDK](../../plugins/use-ema/src/module.ts) 共用[操作表](#http:studio-与工坊)中的非专用项。",
     "boot",
   ],
   "ema-studio": [

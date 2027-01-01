@@ -1,11 +1,15 @@
+import { PatternRouter } from "hono/router/pattern-router";
+import { asRecord, SAFE_SEGMENT_RE } from "@prism-shadow/ema-core/config.js";
+import { DEFAULT_PENGUIN_PROJECT_ID } from "@prism-shadow/ema-penguin/paths.js";
 import { resolveEmaConfig } from "@prism-shadow/ema-penguin/project.js";
 import { service, worldApiPrefix } from "../service.js";
 import { archiveRoutes } from "./archive.js";
-import { budgetApproval, budgetRoutes } from "./budget.js";
+import { budgetRoutes } from "./budget.js";
 import { chatRoutes } from "./chat.js";
-import { studioReceipts } from "./edits.js";
+import { denied, invalid, receiptRoutes } from "./edits.js";
 import { memoryRoutes } from "./memory.js";
 import { personaRoutes } from "./persona.js";
+import { preferenceRoutes } from "./preferences.js";
 import { worldRoutes } from "./world.js";
 import type { Operation, OperationContext, Route, Routes, UseEmaRuntimeOptions, WorkbenchRequest } from "./types.js";
 
@@ -19,31 +23,44 @@ const health: Operation = ({ globalCfg, builtinPersonas }) => {
   } };
 };
 
-// HTTP and structured SDK calls select the same operation. Studio authorization stays on HTTP.
 const routes: Routes = {
-  ...personaRoutes, ...chatRoutes, ...archiveRoutes, ...memoryRoutes, ...worldRoutes, ...budgetRoutes,
-  "GET /": health,
+  ...personaRoutes, ...preferenceRoutes, ...chatRoutes, ...archiveRoutes, ...memoryRoutes, ...worldRoutes, ...budgetRoutes,
+  ...receiptRoutes,
   "GET /health": health,
-  "* /studio/receipts": {
-    access: "scope", studioOnly: true, maxBytes: 4096,
-    handle: ctx => ({ ...studioReceipts(ctx), headers: { "Cache-Control": "no-store" } }),
-  },
 };
 
-export function operation(method: string, path: string): Route | undefined {
-  const approval = method === "POST" && path.match(/^\/budget\/approvals\/([^/]+)$/);
-  if (approval) return { handle: ctx => budgetApproval(ctx, approval[1]) };
-  const entry = routes[`${method} ${path}`] ?? routes[`* ${path}`];
-  return typeof entry === "function" ? { handle: entry } : entry;
+// Match the encoded path before decoding any resource segment, for both transports.
+const router = new PatternRouter<Route>();
+for (const [key, entry] of Object.entries(routes)) {
+  const [method, path] = key.split(" ");
+  router.add(method, path, typeof entry === "function" ? { handle: entry } : entry);
+}
+export function operation(method: string, path: string) {
+  const hit = router.match(method, path)[0].at(0);
+  return hit && { ...hit[0], captures: hit[1] };
 }
 
 export function operationContext(
   runtime: UseEmaRuntimeOptions,
-  request: WorkbenchRequest & Pick<OperationContext, "body" | "studio" | "host" | "onMotion" | "getTtsSynthesizer">,
-): OperationContext {
+  { access, captures }: NonNullable<ReturnType<typeof operation>>,
+  request: WorkbenchRequest & Pick<OperationContext, "studio" | "host" | "onMotion" | "getTtsSynthesizer">,
+  scoped = access === "project",
+): OperationContext | ReturnType<typeof invalid> {
+  const { query = {} } = request, body = asRecord(request.body), params: Record<string, string> = {};
+  if (request.body !== undefined && body !== request.body) return invalid();
+  if (scoped && [query.projectId, body.projectId].some(id => id !== undefined && id !== DEFAULT_PENGUIN_PROJECT_ID)) return denied();
+  const repeated = (key: string) => key in query || key in body;
+  try {
+    for (const [key, value] of Object.entries(captures)) {
+      if (repeated(key)) return invalid();
+      params[key] = decodeURIComponent(String(value));
+    }
+  } catch { return invalid(); }
+  if (params.id && (!SAFE_SEGMENT_RE.test(params.id) || ["personaId", "persona", "targetPersonaId"].some(repeated))) return invalid();
   const { dataRoot, actors, builtinPersonas, worldClient, worldPlugins } = runtime;
+  let config: OperationContext["globalCfg"] | undefined;
   return {
-    ...request, query: request.query ?? {}, globalCfg: resolveEmaConfig(runtime),
+    ...request, query, body, params, get globalCfg() { return config ??= resolveEmaConfig(runtime); },
     dataRoot, actors, builtinPersonas, worldClient, worldPlugins,
   };
 }

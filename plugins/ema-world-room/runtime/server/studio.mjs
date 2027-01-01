@@ -104,7 +104,7 @@ async function postOnHost(penguin,residentId,service,readReply,projectHistory,sc
       await new Promise((ok,fail)=>server.once("error",fail).listen(dir+"/frame",ok));
       channel={nonce:dir.slice(-32),service};
     }
-    const { client } = await penguin();
+    const { client, baseUrl } = await penguin();
     const id = residentId;
     if(op==="qq-screen"){
       function pairedPin() {
@@ -120,16 +120,17 @@ async function postOnHost(penguin,residentId,service,readReply,projectHistory,sc
       process.stdout.write(JSON.stringify(page)+"\n");
       return;
     }
-    const path="/api/plugins/@penguinharness/use-ema/persona/chat/receipt";
-    const body={
-      id, projectId:"default_project", turnId, op, ...(channel?{channel}:{}),
-      ...(op==="send"?{message:words,...(room?{room}:{})}:{}),
-    };
-    // Negotiate once, before writing: even a broken stream may have acted.
-    const result = readReply && op==="send" && room && typeof client.raw==="function"
-      ? await readReply(await client.raw("POST",path+"?stream=1",Buffer.from(JSON.stringify(body))),turnId,
-          ({motion})=>process.stdout.write(JSON.stringify({ok:true,id:turnId,motion})+"\n"))
-      : await client.request("POST",path,body);
+    const path=`/api/plugins/@penguinharness/use-ema/personas/${encodeURIComponent(id)}/turns/${encodeURIComponent(turnId)}`;
+    const send=op==="send", stream=send&&room&&readReply;
+    const query=!send?"?projectId=default_project":stream?"?stream=1":"";
+    // One authenticated request. A cut stream may already have acted.
+    const response=await fetch(baseUrl+path+query,{
+      method:send?"PUT":"GET", headers:client.headers({"content-type":"application/json"}), redirect:"error",
+      body:send?JSON.stringify({projectId:"default_project",message:words,room,channel}):undefined,
+    });
+    if(!response.ok)throw Error();
+    const result=stream ? await readReply(response,turnId,
+      ({motion})=>process.stdout.write(JSON.stringify({ok:true,id:turnId,motion})+"\n")) : await response.json();
     if(result?.version!==1 || result.turnId!==turnId)throw Error();
     const {state,say}=result;
     const replay=op!=="send"||result.recovered;
@@ -234,7 +235,7 @@ export async function dispatchStudio(x,{studio,observer,affection,objects,onMoti
   return result;
 }
 
-// Optional two-frame reply on the original POST. Without an early choice,
+// Optional two-frame reply on the original request. Without an early choice,
 // even a streaming client receives the ordinary JSON response.
 export async function studioResponse(x,ports,req,res) {
   const connected=()=>!res.destroyed&&!res.writableEnded;

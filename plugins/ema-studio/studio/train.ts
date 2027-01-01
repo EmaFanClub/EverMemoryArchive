@@ -1,4 +1,4 @@
-import { apiUrl, byId, escapeHtml, inspecting, state, toErrorMessage } from "./state.js";
+import { personaUrl, byId, escapeHtml, inspecting, state, toErrorMessage } from "./state.js";
 import type { PersonaDetail } from "./types.js";
 
 let closePreview: (() => void) | undefined;
@@ -128,7 +128,7 @@ async function openArtifactPreview(id: string, file: string, button: HTMLElement
   back.focus();
   try {
     const res = await fetch(
-      apiUrl(`persona/artifact?id=${encodeURIComponent(id)}&file=${encodeURIComponent(file)}`),
+      personaUrl(id, `/artifacts/${encodeURIComponent(file)}`),
       { signal: task.signal, cache: "no-store" },
     );
     const data = await res.json();

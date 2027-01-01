@@ -74,31 +74,23 @@ it("keeps identical WebUI and Room words distinct from input through commit", as
     };
     const app=createUseEmaRoutes({...runtime,host});
     const room=roomView({v:2,seat:"sofa",fish:"desk",activity:"read",phase:"solo",actions:["nod"]})!;
-    const request=async (turn?:{turnId:string;op:"send"|"status";room?:typeof room})=>{
-      const res=await app.request(turn?"/persona/chat/receipt":"/persona/chat",{
-        method:"POST",headers:{"content-type":"application/json"},
-        body:JSON.stringify({id:"demo",projectId:"default_project",...(turn ?? {turnId:crypto.randomUUID()}),
-          ...(turn?.op!=="status" && {message:"点点头"})}),
-      });
-      const body=await res.json();
+    const persona="/personas/demo", projectId="default_project", message="点点头";
+    const request=async (method:string,path:string,body?:object)=>{
+      const res=await app.request(persona+path,{method,headers:{"content-type":"application/json"},body:JSON.stringify(body)});
+      const result=await res.json();
       expect(res.status).toBe(200);
-      expect(JSON.stringify(body)).not.toContain(privateText);
-      return body;
+      expect(JSON.stringify(result)).not.toContain(privateText);
+      return result;
     };
-    const history=async ():Promise<PersonaChatSession>=>{
-      const res=await app.request("/persona/chat?id=demo");
-      expect(res.status).toBe(200);
-      const {chat}=await res.json();
-      expect(JSON.stringify(chat)).not.toContain(privateText);
-      return chat;
-    };
-    const web=await request();
+    const send=()=>request("POST","/messages",{projectId,message,turnId:crypto.randomUUID()});
+    const history=async ():Promise<PersonaChatSession>=>(await request("GET","/messages")).chat;
+    const web=await send();
     const log=chatStore(join(runtime.personasDir,"demo"));
     const generation=log.head()?.actorSession?.id;
     expect(readFileSync(file,"utf8")).toContain(runtime.actors.mcpUrl());
     expect(web.reply.text).toBe("好。");
     expect(web.motion).toBeUndefined();
-    const spoken=await request({turnId:crypto.randomUUID(),op:"send",room});
+    const spoken=await request("PUT","/turns/"+crypto.randomUUID(),{projectId,message,room});
     expect(spoken).toMatchObject({state:"done",say:"好。",motion:{skill:"nod"},voiceId:expect.any(String)});
     expect(spoken).not.toHaveProperty("delivery");
     const chat=await history();
@@ -115,8 +107,8 @@ it("keeps identical WebUI and Room words distinct from input through commit", as
       expect(prompts[i]).toContain(`id="${input!.id}"`);
     }
     expect(new Set(chat.messages.map(m=>m.id)).size).toBe(4);
-    const turnId=crypto.randomUUID();
-    const withoutScene=await request({turnId,op:"send"});
+    const turnId=crypto.randomUUID(), turn="/turns/"+turnId;
+    const withoutScene=await request("PUT",turn,{projectId,message});
     expect(withoutScene).toEqual({version:1,turnId,state:"done",say:"",recovered:false});
     expect(prompts[2]).toContain("<Channel>hd0:room</Channel>");
     expect(prompts[2]).not.toContain("房间实况");
@@ -124,14 +116,14 @@ it("keeps identical WebUI and Room words distinct from input through commit", as
     expect(prompts[2]).not.toMatch(/^choice: /m);
     // A later change to scene sharing cannot upgrade or replay an accepted turn.
     const recovered={...withoutScene,recovered:true};
-    expect(await request({turnId,op:"status"})).toEqual(recovered);
-    expect(await request({turnId,op:"send",room})).toEqual(recovered);
+    expect(await request("GET",turn+"?projectId="+projectId)).toEqual(recovered);
+    expect(await request("PUT",turn,{projectId,message,room})).toEqual(recovered);
     expect(prompts).toHaveLength(3);
     const after=await history();
     expect(after.messages).toHaveLength(6);
     expect(after.messages.at(-1)).toMatchObject({channel:"hd0:room",text:""});
     runtime.actors.mcpUrl=()=>undefined;
-    expect((await request()).reply.text).toBe("");
+    expect((await send()).reply.text).toBe("");
     expect(prompts[3]).not.toMatch(/^(to|from|here|choice): /m);
   } finally {vi.unstubAllEnvs();rmSync(root,{recursive:true,force:true});}
 });

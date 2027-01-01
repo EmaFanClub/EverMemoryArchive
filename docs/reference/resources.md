@@ -57,6 +57,6 @@
 
 调用清理函数与等待清理完成是两件事：
 
-- Penguin Core `0.2.21` 的 `bootModules` 用 `drain` 同步调用已登记的清理函数，不等待返回的 Promise。[离线安装检查](../../e2e/use-ema.install.mjs#L185)逐个等待清理完成，不能据此判断桌面宿主何时已退出。
+- Penguin Core `0.2.21` 的 `bootModules` 用 `drain` 同步调用已登记的清理函数，不等待返回的 Promise。[离线安装检查](../../e2e/use-ema.install.mjs#L182)逐个等待清理完成，不能据此判断桌面宿主何时已退出。
 - 收件箱取消等待入场的任务和未到期的提醒，给[正在处理的批次](../../packages/ema-cognition/src/input-batcher.ts#L630)和已开始的延迟接话[合计最多 5 秒](../../packages/ema-actor/src/inbox.ts#L304)收尾。超时不代表未发出，重启按[交接记录](storage.md#世界与适配器)恢复。
 - [记忆整理器](../../packages/ema-persona/src/dreaming/micro-dream-coordinator.ts#L123) 不再接收新任务，清空未开始的通知与定时器，等已启动的整理队列结束。这与收件箱的 5 秒期限分开。

@@ -1,6 +1,6 @@
 import { editFetch } from "./changes.js";
 import { editFields, editScope, finishEdit } from "./panels.js";
-import { CURRENT_PROJECT_ID, apiUrl, buttonById, showError, showToast, state, toErrorMessage } from "./state.js";
+import { CURRENT_PROJECT_ID, apiUrl, buttonById, personaUrl, showError, showToast, state, toErrorMessage } from "./state.js";
 
 type Model = { provider: string; modelId: string; label?: string };
 const follow = "跟随角色";
@@ -29,10 +29,9 @@ export async function renderModelSelector() {
     library.disabled = choose.disabled = reset.disabled = save.disabled = true;
     preview.textContent = "正在读取…";
   }
-  const query = new URLSearchParams({ id, projectId: CURRENT_PROJECT_ID });
-  const url = apiUrl("persona/model");
+  const url = personaUrl(id, "/model", apiUrl("studio")) + "?projectId=" + encodeURIComponent(CURRENT_PROJECT_ID);
   try {
-    const res = await fetch(url + "?" + query, { cache: "no-store", signal });
+    const res = await fetch(url, { cache: "no-store", signal });
     const data = await res.json();
     if (!live()) return;
     if (!res.ok || !data.ok || data.id !== id)
@@ -74,9 +73,8 @@ export async function renderModelSelector() {
       paint(true);
       try {
         const res = await editFetch(url, {
-          method: "POST", headers: { "Content-Type": "application/json" }, signal,
-          body: JSON.stringify({ id, projectId: CURRENT_PROJECT_ID,
-            provider: selected?.provider ?? "", model: selected?.modelId ?? "" }),
+          method: selected ? "PUT" : "DELETE", headers: { "Content-Type": "application/json" }, signal,
+          body: selected ? JSON.stringify({ provider: selected.provider, modelId: selected.modelId }) : undefined,
         });
         const result = await res.json();
         if (!live()) return;

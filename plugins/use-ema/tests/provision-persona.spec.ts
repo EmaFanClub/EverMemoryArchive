@@ -14,7 +14,7 @@ const registry = vi.fn<typeof fetch>();
 const restart = (sessionVia = "desktop", isAdmin = true) =>
   studioApp({ dataRoot }, { userId: "alex", isAdmin }, sessionVia);
 const create = (draft: Record<string, unknown> = input, app = restart()) =>
-  app.request(prefix + "/persona/create", {
+  app.request(prefix + "/personas", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(draft),
@@ -39,9 +39,7 @@ it("requires an interactive administrator even without a Studio edit header", as
   const token = restart("token");
   expect((await create(input, token)).status).toBe(403);
   expect((await create(input, restart("desktop", false))).status).toBe(403);
-  expect((await token.request(prefix + "/persona/import", {
-    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ cardId: "rei" }),
-  })).status).toBe(403);
+  expect((await create({ cardId: "rei" }, token)).status).toBe(403);
   expect((await create({ ...input, projectId: "other" })).status).toBe(403);
   expect(registry).not.toHaveBeenCalled();
 });

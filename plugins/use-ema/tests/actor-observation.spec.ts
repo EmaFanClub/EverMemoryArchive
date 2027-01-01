@@ -1702,16 +1702,17 @@ function liveRoom() {
   const routes=createUseEmaRoutes({dataRoot:home,actors:f.owner.actors});
   const room=roomView({v:2,seat:"sofa",activity:"read",fish:"away",phase:"solo",doing:"cook",
     actions:["nod","break_activity"],awareness:{activity:"working",near:"near"}})!;
-  const request=(op="send")=>routes.request("/persona/chat/receipt?stream=1",{
-    method:"POST",headers:{"content-type":"application/octet-stream"},
-    body:JSON.stringify({id,projectId:"default_project",turnId,op,message:"probe",room}),
+  const path=`/personas/${id}/turns/${turnId}`, projectId="default_project";
+  const request=()=>routes.request(path+"?stream=1",{
+    method:"PUT",headers:{"content-type":"application/octet-stream"},
+    body:JSON.stringify({projectId,message:"probe",room}),
   });
-  const receipt=async(op?:string)=>(await request(op)).json();
-  return {f,turnId,request,receipt};
+  const status=async()=>(await routes.request(path+"?projectId="+projectId)).json();
+  return {f,turnId,request,status};
 }
 
 it.each(["ok","model disconnect","Room disconnect"])("streams only the authorized motor while the Room task is open (%s)",async mode=>{
-  const {f,request,turnId,receipt}=liveRoom(), gate=Promise.withResolvers<void>();
+  const {f,request,turnId,status}=liveRoom(), gate=Promise.withResolvers<void>();
   const drop=mode==="model disconnect";
   f.control.drop=drop;
   f.control.accepted=async()=>{
@@ -1726,18 +1727,18 @@ it.each(["ok","model disconnect","Room disconnect"])("streams only the authorize
     const reader=res.body!.getReader();
     const line=async()=>JSON.parse(new TextDecoder().decode((await reader.read()).value));
     expect(await line()).toEqual({ok:true,id:turnId,motion:{skill:"nod"}});
-    expect(await receipt("status")).toMatchObject({state:"working"});
+    expect(await status()).toMatchObject({state:"working"});
     if(mode==="Room disconnect") await reader.cancel();
     gate.resolve();
     if(mode==="Room disconnect") {
-      await vi.waitFor(async()=>expect(await receipt("status")).toMatchObject({state:"done"}));
+      await vi.waitFor(async()=>expect(await status()).toMatchObject({state:"done"}));
     } else {
       const terminal=await line();
       expect(terminal).toMatchObject(drop?{state:"failed"}:{state:"done",recovered:false,say:"ACK"});
       expect(terminal).not.toHaveProperty("motion");
       expect((await reader.read()).done).toBe(true);
     }
-    const retry=await receipt();
+    const retry=await (await request()).json();
     expect(retry).toMatchObject(drop?{state:"failed"}:{state:"done",recovered:true,say:"ACK"});
     expect(retry).not.toHaveProperty("motion");
     expect(f.tasks).toHaveLength(1);

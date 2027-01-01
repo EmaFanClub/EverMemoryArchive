@@ -63,7 +63,7 @@
 
 [复盘](../../packages/ema-penguin/src/llm-client.ts#L278)和[压缩估算](../../packages/ema-training/src/dreamer.ts#L610)才读 trace，前台不逐轮扫描。[记忆选位](../../packages/ema-actor/src/memory.ts#L125)单独调用 `streamProjectModel`，不占角色句柄。[提示缓存命中量](../../packages/ema-penguin/src/llm-client.ts#L676)按复用的输入 token 计，不能凭命中判断会话身份。
 
-工坊私聊可从输入区的模型按钮打开 [Penguin 模型选择器](../../plugins/ema-studio/studio/models.ts#L59)。选中并保存后，只影响你在该项目、该机器上与这位伙伴的私聊。取消不改。保存「跟随角色」清除[个人选择](../../plugins/use-ema/tests/chat-archive.spec.ts#L299)，恢复[角色和全局设置](../../packages/ema-penguin/src/model-catalog.ts#L22)、[项目默认](../../packages/ema-penguin/src/model-catalog.ts#L35)与目录推荐的顺序。
+工坊私聊可从输入区的模型按钮打开 [Penguin 模型选择器](../../plugins/ema-studio/studio/models.ts#L58)。选中并保存后，只影响你在该项目、该机器上与这位伙伴的私聊。取消不改。保存「跟随角色」清除[个人选择](../../plugins/use-ema/tests/chat-archive.spec.ts#L301)，恢复[角色和全局设置](../../packages/ema-penguin/src/model-catalog.ts#L22)、[项目默认](../../packages/ema-penguin/src/model-catalog.ts#L35)与目录推荐的顺序。
 
 ## 回执与重置交错
 
@@ -81,4 +81,4 @@
 - **外部来信。** [行动](../../packages/ema-actor/src/actions.ts#L92)和[回复](../../packages/ema-actor/src/actions.ts#L119)共用这一批来信的处理记录，交给世界前停用自动重试。只有发言和动作都未交出或都在执行前被明确拒绝，来信才可重新排队。已生效或结果不明的操作[不自动重放](storage.md#世界与适配器)。
 - **私聊断线。** [按项目、角色、来源和编号核对](storage.md#私聊回执与重试)。有完成记录就取原答复，只有认领记录不自动重做。去掉首尾空白后正文不同会[报冲突](../../packages/ema-transcript/src/turn-receipts.ts#L37)，只改附件不重新看图。无编号请求不保证防重。
 
-工坊「核对并重试上条」[沿用原编号](../../plugins/ema-studio/studio/chat.ts#L54)，直接再发会开启新一轮。[Room](../../packages/ema-world/src/turn-delivery.ts) 已收到点头动作但查不到答复时，不补发来信，也不把缺失的台词当作沉默。
+工坊「核对并重试上条」[沿用原编号](../../plugins/ema-studio/studio/chat.ts#L53)，直接再发会开启新一轮。[Room](../../packages/ema-world/src/turn-delivery.ts) 已收到点头动作但查不到答复时，不补发来信，也不把缺失的台词当作沉默。

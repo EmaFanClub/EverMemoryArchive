@@ -80,7 +80,7 @@ export async function studioActivity(
     : MANAGED_STATES.has(current.state) && actors.setEnabled.bind(actors);
   if (!set) return unmanaged;
   const revision = ({ state, version }: ActorStatus) =>
-    hash("sha256", JSON.stringify(["/persona/activity", id, instance, version ? [state, version] : state]));
+    hash("sha256", JSON.stringify(["actor.activity", id, instance, version ? [state, version] : state]));
   if (expected === undefined) return {
     ok: true, id, stage: "status", state: current.state, revision: revision(current),
     ...(current.state === "offline" && { reason: tag(current.reason) }),

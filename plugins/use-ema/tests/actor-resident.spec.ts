@@ -68,12 +68,12 @@ it("only an explicit Studio start enrols a published profile, and retry uses the
   // A delivery store is not an actor archive or a claim to the clock.
   new DatabaseSync(join(role, "activities.sqlite")).close();
   const app = studioApp({ dataRoot: root, actors: host }, { userId: "owner", isAdmin: true });
-  const path = studioPath + "/persona/activity";
-  const status = async () => (await app.request(path + "?id=" + id)).json();
+  const path = `${studioPath}/actors/${id}/activity`;
+  const status = async () => (await app.request(path)).json();
   const change = async (revision: string, enabled: boolean) => {
     const response = await app.request(path, {
-      method:"POST", headers:{"Content-Type":"application/json"},
-      body:JSON.stringify({ id, revision, confirm:true, enabled }),
+      method:"PUT", headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({ revision, confirm:true, enabled }),
     });
     return { status: response.status, body: await response.json() };
   };

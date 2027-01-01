@@ -2,20 +2,24 @@ import { hash } from "node:crypto";
 import { getPersonaChatState, resetChat } from "@prism-shadow/ema-actor/chat.js";
 import { privateTurn, roomReceipt, RoomReceiptError } from "@prism-shadow/ema-actor/private-chat.js";
 import { chatHistory } from "@prism-shadow/ema-cognition/speaker.js";
-import { assertSafeId, SAFE_SEGMENT_RE, toErrorMessage } from "@prism-shadow/ema-core/config.js";
+import { SAFE_SEGMENT_RE, toErrorMessage } from "@prism-shadow/ema-core/config.js";
 import { readStudioModel } from "@prism-shadow/ema-penguin/studio-store.js";
-import { personaExists, resolveTargetPersonaId } from "@prism-shadow/ema-persona/store.js";
+import { personaExists } from "@prism-shadow/ema-persona/store.js";
 import { ActorStoreError } from "@prism-shadow/ema-transcript/reader.js";
 import { edit, invalid } from "./edits.js";
-import type { OperationContext, Routes, WorkbenchResponse } from "./types.js";
+import { speakBubble } from "./voice.js";
+import type { OperationContext, Routes } from "./types.js";
 
-async function receipt({ body, dataRoot, actors, onMotion, host, globalCfg }: OperationContext) {
+async function receipt({ params, method, query, body, dataRoot, actors, onMotion, host, globalCfg }: OperationContext) {
+  const headers = { "Cache-Control": "private, no-store" };
+  if ("op" in body || "op" in query) return { status: 400, headers, body: { state: "invalid" } };
+  const input = method === "GET" ? { ...params, op: "status", projectId: query.projectId } : { ...body, ...params, op: "send" };
   try {
-    return { status: 200, body: await roomReceipt(body, { dataRoot, actors }, onMotion, host, globalCfg) };
+    return { status: 200, headers, body: await roomReceipt(input, { dataRoot, actors }, onMotion, host, globalCfg) };
   } catch (err) {
     if (err instanceof RoomReceiptError)
-      return { status: err.reason === "missing" ? 404 : 400, body: { state: "invalid" } };
-    return { status: 503, body: { state: "uncertain" } };
+      return { status: err.reason === "missing" ? 404 : 400, headers, body: { state: "invalid" } };
+    return { status: 503, headers, body: { state: "uncertain" } };
   }
 }
 
@@ -25,59 +29,61 @@ function chatError(err: unknown, sending = false) {
   return { status: !sending ? 400 : error.includes("not found") ? 404 : error.includes("Invalid") ? 400 : 500, body: { error } };
 }
 
-async function chat(ctx: OperationContext): Promise<WorkbenchResponse> {
-  const { studio, globalCfg, host, dataRoot, actors } = ctx;
-  const { personasDir } = globalCfg;
-  const read = ctx.method === "GET";
-  const b = ctx.body as {
-    id?: string; message?: string; text?: string; turnId?: string; room?: unknown;
-    reset?: boolean; action?: string; provider?: string; modelId?: string; projectId?: string;
-  };
-  if (ctx.studioEdit && (typeof b.id !== "string" || !SAFE_SEGMENT_RE.test(b.id) ||
-      (b.reset !== true && b.action !== "reset"))) return invalid();
-  const target = resolveTargetPersonaId(read ? ctx.query.id : b.id, personasDir);
-  if (!target) return read ? { status: 404, body: { error: "No persona found." } }
-    : { status: 400, body: { error: "Missing required 'id' parameter." } };
+const missing = (id: string) => ({ status: 404, body: { error: `Persona '${id}' not found.` } });
+
+function history({ params: { id }, globalCfg: { personasDir }, headers: request }: OperationContext) {
+  if (!personaExists(id, personasDir)) return missing(id);
+  const headers = { "Cache-Control": "private, no-store", ETag: "" };
   try {
-    const id = assertSafeId(target, "persona id");
-    if (!personaExists(id, personasDir)) return { status: 404, body: { error: `Persona '${id}' not found.` } };
-    if (read) {
-      const headers = { "Cache-Control": "private, no-store", ETag: "" };
-      const saved = getPersonaChatState(id, personasDir, version => {
-        headers.ETag = 'W/"' + hash("sha256", version) + '"';
-        return headers.ETag === ctx.headers?.["if-none-match"];
-      });
-      return saved ? { status: 200, headers, body: { success: true, chat: chatHistory(saved) } } : { status: 304, headers };
-    }
-    if (b.reset || b.action === "reset") return edit(ctx, "reset", id, async () => {
-      try {
-        const cleared = await resetChat(id, personasDir);
-        return { status: 200, body: { success: true, chat: chatHistory(cleared) }, change: { summary: "已重置会话" } };
-      } catch (error) { return chatError(error); }
+    const saved = getPersonaChatState(id, personasDir, version => {
+      headers.ETag = 'W/"' + hash("sha256", version) + '"';
+      return headers.ETag === request?.["if-none-match"];
     });
-    const words = b.message || b.text;
-    if (typeof words !== "string" || !words.trim()) return { status: 400, body: { error: "Missing required 'message' parameter." } };
-    const fromRoom = b.room != null;
-    if (b.turnId !== undefined && (typeof b.turnId !== "string" || fromRoom || typeof b.id !== "string" ||
-        !b.id.trim() || typeof b.projectId !== "string" || !SAFE_SEGMENT_RE.test(b.projectId)))
-      return { status: 400, body: { state: "invalid" } };
-    const model = studio && !fromRoom && !b.provider && !b.modelId && (!b.projectId || b.projectId === studio.projectId)
+    return saved ? { status: 200, headers, body: { success: true, chat: chatHistory(saved) } } : { status: 304, headers };
+  } catch (error) { return chatError(error); }
+}
+
+function reset(ctx: OperationContext) {
+  const { params: { id }, globalCfg: { personasDir } } = ctx;
+  if (Object.keys(ctx.body).length) return invalid();
+  if (!personaExists(id, personasDir)) return missing(id);
+  return edit(ctx, "reset", id, async () => {
+    try {
+      const cleared = await resetChat(id, personasDir);
+      return { status: 200, body: { success: true, chat: chatHistory(cleared) }, change: { summary: "已重置会话" } };
+    } catch (error) { return chatError(error); }
+  });
+}
+
+async function send({ params: { id }, body, studio, globalCfg, host, dataRoot, actors }: OperationContext) {
+  if (!personaExists(id, globalCfg.personasDir)) return missing(id);
+  const { message, turnId, room, provider, modelId, projectId } = body;
+  if ("reset" in body || "action" in body || typeof message !== "string" || !message.trim())
+    return { status: 400, body: { error: "Invalid message." } };
+  const fromRoom = room != null;
+  if ((provider !== undefined && typeof provider !== "string") || (modelId !== undefined && typeof modelId !== "string") ||
+      (projectId !== undefined && typeof projectId !== "string") ||
+      (turnId !== undefined && (typeof turnId !== "string" || fromRoom || !projectId || !SAFE_SEGMENT_RE.test(projectId))))
+    return { status: 400, body: { state: "invalid" } };
+  try {
+    const model = studio && !fromRoom && !provider && !modelId && (!projectId || projectId === studio.projectId)
       ? readStudioModel(globalCfg, studio, id) : null;
-    const { receipt, result } = await privateTurn(id, words.trim(), host, b.turnId, {
-      room: b.room, fromRoom, provider: model?.provider ?? b.provider, modelId: model?.modelId ?? b.modelId,
-      projectId: b.projectId, runtime: { dataRoot, actors }, globalCfg,
+    const { receipt, result } = await privateTurn(id, message.trim(), host, turnId, {
+      room, fromRoom, provider: model?.provider ?? provider, modelId: model?.modelId ?? modelId,
+      projectId, runtime: { dataRoot, actors }, globalCfg,
     });
-    if (receipt && receipt.state !== "done") {
-      const { state } = receipt;
-      const status = state === "invalid" ? 400 : state === "uncertain" ? 503 : state === "failed" ? 500 : 409;
-      return { status, body: { state } };
-    }
-    return { status: 200, body: { success: true, ...result, chat: result && chatHistory(result.chat), recovered: receipt?.recovered } };
-  } catch (error) { return chatError(error, !read); }
+    if (!receipt || receipt.state === "done")
+      return { status: 200, body: { success: true, ...result, chat: result && chatHistory(result.chat), recovered: receipt?.recovered } };
+    const { state } = receipt;
+    return { status: state === "invalid" ? 400 : state === "uncertain" ? 503 : state === "failed" ? 500 : 409, body: { state } };
+  } catch (error) { return chatError(error, true); }
 }
 
 export const chatRoutes = {
-  "GET /persona/chat": chat,
-  "POST /persona/chat": { edit: true, handle: chat },
-  "POST /persona/chat/receipt": { motion: true, handle: receipt },
+  "GET /personas/:id/messages": history,
+  "POST /personas/:id/messages": send,
+  "DELETE /personas/:id/messages": { edit: true, handle: reset },
+  "GET /personas/:id/turns/:turnId": receipt,
+  "PUT /personas/:id/turns/:turnId": { motion: true, handle: receipt },
+  "POST /personas/:id/messages/:messageId/playback": { studioOnly: true, handle: speakBubble },
 } satisfies Routes;

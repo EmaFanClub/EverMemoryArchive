@@ -21,11 +21,14 @@ function fixture(host?:WorkbenchHost,actors?:ReturnType<typeof mountedHD0>){
   mkdirSync(dir,{recursive:true});
   writeFileSync(join(dir,"persona.toml"),'[persona]\nid="sample"\n');
   const app=createUseEmaRoutes({host,actors,appDataDir:root,configPath:join(root,"config.toml"),personasDir});
-  const url="/api/plugins/@penguinharness/use-ema/persona/chat";
-  const get=(tag?:string)=>app.request(url+"?id="+id,{headers:tag?{"If-None-Match":tag}:{}});
-  const post=(patch:object,suffix="")=>app.request(url+suffix,{method:"POST",headers:{"content-type":"application/json"},
-    body:JSON.stringify({id,...patch})});
-  return {id,dir,get,post,personasDir,store:chatStore(dir),file:join(dir,"chat-session.json"), read:()=>getPersonaChatState(id,personasDir)};
+  const path="/api/plugins/@penguinharness/use-ema/personas/"+id, url=path+"/messages";
+  const get=(tag?:string)=>app.request(url,{headers:tag?{"If-None-Match":tag}:{}});
+  const reset=()=>app.request(url,{method:"DELETE"});
+  const headers={"content-type":"application/json"};
+  const post=(body:object)=>app.request(url,{method:"POST",headers,body:JSON.stringify(body)});
+  const put=(turnId:string,body:object)=>app.request(path+"/turns/"+turnId,{method:"PUT",headers,body:JSON.stringify(body)});
+  const receipt=(turnId:string,projectId:string)=>app.request(path+"/turns/"+turnId+"?projectId="+projectId);
+  return {id,dir,get,post,reset,put,receipt,personasDir,store:chatStore(dir),file:join(dir,"chat-session.json"), read:()=>getPersonaChatState(id,personasDir)};
 }
 describe("archive safety",()=>{
   it("cancels queued work without overtaking the owner or blocking a namesake in another archive", async () => {
@@ -109,7 +112,7 @@ describe("archive safety",()=>{
       async sessionResult(){return {status:"completed",text:"",error:null};},
     }, actors);
     const message="调暗些",projectId="default_project",turnId=randomUUID();
-    const request={message,projectId,turnId,op:"send",world:"webui",channel:"webui:chat"};
+    const request={message,projectId,world:"webui",channel:"webui:chat"};
     const web={message,projectId,turnId,world:"hd0",channel:"hd0:room",fromRoom:true};
     const first=await (await f.post(web)).json();
     expect(first).toMatchObject({success:true,reply:{world:"webui",channel:"webui:chat",text:""}});
@@ -120,10 +123,10 @@ describe("archive safety",()=>{
     expect(first.reply.id).toBe("msg_c_"+turnKey("webui:"+projectId,turnId));
     expect(await (await f.post(web)).json()).toMatchObject({success:true,recovered:true,reply:first.reply,chat:first.chat});
     expect((await f.post({...web,message:"改词"})).status).toBe(409);
-    expect(await (await f.post(request,"/receipt")).json()).toMatchObject({state:"done",recovered:false,say:""});
+    expect(await (await f.put(turnId,request)).json()).toMatchObject({state:"done",recovered:false,say:""});
     actors.mounted=()=>false;
-    expect(await (await f.post(request,"/receipt")).json()).toEqual({state:"done",recovered:true,say:"",turnId,version:1});
-    const fresh=()=>f.post({...request,turnId:randomUUID()},"/receipt").then(r=>r.json());
+    expect(await (await f.put(turnId,request)).json()).toEqual({state:"done",recovered:true,say:"",turnId,version:1});
+    const fresh=async()=>(await f.put(randomUUID(),request)).json();
     expect(await fresh()).toMatchObject({state:"failed"});
     actors.residence={...actors.residence,id:"garden"};
     actors.mounted=()=>true;
@@ -136,7 +139,7 @@ describe("archive safety",()=>{
     expect((await f.post({...web,turnId:randomUUID()})).status).toBe(200);
     expect((await f.post({message,projectId})).status).toBe(200);
     expect(calls).toBe(4);
-    await f.post({reset:true});
+    await f.reset();
     expect((await f.post(web)).status).toBe(409);
     expect(f.read().messages).toHaveLength(0);
     expect(calls).toBe(4);
@@ -175,7 +178,6 @@ describe("archive safety",()=>{
     const key=turnKey("studio:"+projectId,turnId),message="调暗些";
     const room={world:"hd0",channel:"hd0:room"},old={world:"studio",channel:"studio:chat"};
     const web={world:"webui",channel:"webui:chat"},qq={world:"qqbot",channel:"qqbot:group"};
-    const receipt=async(op:string)=>(await f.post({...room,projectId,turnId,op,message},"/receipt")).json();
     for(const [input,reply,say] of [[room,room,""],[old,old,"旧答复"],[web,web],[qq,qq],[room,old],[old,room]] as const){
       const raw=JSON.stringify({personaId:f.id,messages:[
         {...qq,id:"msg_u_"+key,role:"user",text:"unrelated"},
@@ -183,10 +185,10 @@ describe("archive safety",()=>{
         {...reply,id:"msg_c_"+key,role:"companion",speaker:f.id,text:say??"private",os:"private"},
       ]});
       writeFileSync(f.file,raw);
-      const result=await receipt("status");
+      const result=await (await f.receipt(turnId,projectId)).json();
       if(say!==undefined){
         expect(result).toEqual({state:"done",say,recovered:true,turnId,version:1});
-        expect(await receipt("send")).toEqual(result);
+        expect(await (await f.put(turnId,{projectId,message})).json()).toEqual(result);
       }else expect(result).toMatchObject({state:"missing"});
       expect(readFileSync(f.file,"utf8")).toBe(raw);
       expect(existsSync(f.store.file)).toBe(false);
@@ -228,7 +230,7 @@ describe("archive safety",()=>{
     "GET, send and reset fail closed without echoing or overwriting damaged history (%#)",async raw=>{
       const f=fixture();
       writeFileSync(f.file,raw);
-      for(const res of [await f.get(),await f.post({message:"fixture"}),await f.post({reset:true})]){
+      for(const res of [await f.get(),await f.post({message:"fixture"}),await f.reset()]){
         expect(res.status).toBe(409);
         expect(await res.text()).not.toContain("secret");
         expect(readFileSync(f.file,"utf8")).toBe(raw);
@@ -297,7 +299,7 @@ describe("archive safety",()=>{
 });
 
 it("scopes model receipts and chat overrides to the signed-in Studio account and companion",async()=>{
-  const {studioApp}=await import("./studio.js");
+  const {studioApp,studioPath,studioWrite}=await import("./studio.js");
   const {id,dir,personasDir,read}=fixture();
   const runtime={dataRoot:dirname(personasDir),personasDir};
   const catalogue=await import("@prism-shadow/ema-penguin/model-catalog.js"), chat=await import("@prism-shadow/ema-actor/private-chat.js");
@@ -306,27 +308,24 @@ it("scopes model receipts and chat overrides to the signed-in Studio account and
   const session=read();
   const send=vi.spyOn(chat,"privateTurn").mockResolvedValue({result:{chat:session,reply:session.messages[0]}});
   vi.stubGlobal("fetch",vi.fn(()=>{throw Error("unexpected external call");}));
-  const app=studioApp(runtime,scope,"desktop","/");
-  const setting=async(target=id)=>(await app.request("/persona/model?id="+target)).json();
-  const post=(path:string,values:object)=>app.request("/persona/"+path,{
-    method:"POST",headers:{"content-type":"application/json",
-      ...(path==="model"&&{"X-Ema-Edit":encodeURIComponent(JSON.stringify({requestId:randomUUID()}))})},
-    body:JSON.stringify({id,projectId,...values}),
-  });
+  const app=studioApp(runtime,scope), write=studioWrite(app);
+  const path=(target=id,project=projectId)=>`/studio/personas/${target}/model?projectId=${project}`;
+  const setting=async(target=id)=>(await app.request(studioPath+path(target))).json();
+  const put=(body:object,project=projectId)=>write("PUT",path(id,project),body,{requestId:randomUUID()});
   const talk=async(values:object={})=>{
-    expect((await post("chat",{message:"hi",...values})).status).toBe(200);
+    expect((await write("POST",`/personas/${id}/messages`,{projectId,message:"hi",...values})).status).toBe(200);
     return send.mock.calls.at(-1)?.[4];
   };
-  const choice={provider:model.provider,model:model.modelId},profile=readFileSync(join(dir,"persona.toml"));
+  const profile=readFileSync(join(dir,"persona.toml"));
   try{
-    expect((await post("model",{...choice,projectId:"other"})).status).toBe(403);
+    expect((await put(model,"other")).status).toBe(403);
     expect(await setting()).toMatchObject({model:null});
-    expect((await post("model",{...choice,model:"missing"})).status).toBe(400);
-    const saved=await post("model",choice);
+    expect((await put({...model,modelId:"missing"})).status).toBe(400);
+    const saved=await put(model);
     expect(await saved.json()).toMatchObject({ok:true,id,changed:true,model});
     expect(JSON.parse(decodeURIComponent(saved.headers.get("X-Ema-Edit")!))).toMatchObject({state:"saved"});
     expect(models).toHaveBeenCalledWith({dataRoot:runtime.dataRoot},projectId);
-    expect((await post("model",choice)).headers.has("X-Ema-Edit")).toBe(false);
+    expect((await put(model)).headers.has("X-Ema-Edit")).toBe(false);
     expect(await setting()).toMatchObject({model});
     expect(await talk()).toMatchObject(model);
     const manual={provider:"explicit",modelId:"another"};
@@ -338,10 +337,11 @@ it("scopes model receipts and chat overrides to the signed-in Studio account and
     mkdirSync(join(personasDir,"second"));
     writeFileSync(join(personasDir,"second","persona.toml"),'[persona]\nid="second"\n');
     expect(await setting("second")).toMatchObject({model:null});
-    expect((await app.request("/persona/model?id="+id+"&projectId=other")).status).toBe(403);
-    expect(await (await post("model",{provider:"",model:""})).json()).toMatchObject({changed:true,model:null});
+    expect((await app.request(studioPath+path(id,"other"))).status).toBe(403);
+    const cleared=await write("DELETE",path(),undefined,{requestId:randomUUID()});
+    expect(await cleared.json()).toMatchObject({changed:true,model:null});
     expect(await setting()).toMatchObject({model:null});
-    await post("model",choice);
+    await put(model);
     writeFileSync(join(dir,".creation.json"),JSON.stringify({registered:true,syncResult:{personaId:id},instance:randomUUID()}));
     expect(await setting()).toMatchObject({model:null});
     expect(readFileSync(join(dir,"persona.toml"))).toEqual(profile);

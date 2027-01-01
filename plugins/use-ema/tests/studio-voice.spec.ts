@@ -69,12 +69,10 @@ function fixture() {
     personasDir,
     getTtsSynthesizer: () => (mode === "off" ? null : tts),
   });
-  const route = "/api/plugins/@penguinharness/use-ema/persona/voice";
-  const select = (patch: Record<string, unknown> = {}, contentType = "application/json") =>
-    app.request(route, {
-      method: "POST",
-      headers: { "content-type": contentType },
-      body: JSON.stringify({ id, messageId: "one", ...patch }),
+  const route = `/api/plugins/@penguinharness/use-ema/personas/${id}/messages`;
+  const select = (body: object = {}, contentType = "application/json", messageId = "one") =>
+    app.request(`${route}/${messageId}/playback`, {
+      method: "POST", headers: { "content-type": contentType }, body: JSON.stringify(body),
     });
   return {
     app,
@@ -168,9 +166,9 @@ describe("Studio voice, without an actor or QQ", () => {
       { messageId: 0 },
     ])
       expect((await select(patch)).status).toBe(400);
-    expect((await select({ messageId: "gone" })).status).toBe(404);
+    expect((await select({}, "application/json", "gone")).status).toBe(404);
     expect((await select({}, "text/plain")).status).toBe(415);
-    expect((await app.request(route)).status).toBe(405);
+    expect((await app.request(route + "/one/playback")).status).toBe(404);
     expect(calls).toHaveLength(0);
   });
   it("rejects private-only, malformed or overlong text instead of silently truncating", async () => {

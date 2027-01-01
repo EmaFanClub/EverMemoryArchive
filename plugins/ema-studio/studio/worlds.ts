@@ -135,10 +135,9 @@ async function bind(world: World, select: HTMLSelectElement) {
   try {
     // Unbinding is never acceptance of a suggestion to bind a companion.
     const manual = scope.anchor && !personaId;
-    const res = await editFetch(apiUrl("worlds"), {
-      method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ worldId: world.id, personaId }),
-    }, manual ? "manual" : undefined);
+    const res = await editFetch(apiUrl(`worlds/${encodeURIComponent(world.id)}/binding`), personaId ? {
+      method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ personaId }),
+    } : { method: "DELETE" }, manual ? "manual" : undefined);
     const data = await res.json();
     if (!res.ok || !data.success || !data.saved || data.boundPersona !== personaId)
       throw Error(data.error || data.message || "未能确认默认伙伴，请重新打开核对。");

@@ -321,12 +321,6 @@ export function compileAndSyncPersona(id: string, personasDir: string, cfg?: Ema
   return compileAndSyncPersonaDetails(personaSource(id, personasDir), cfg);
 }
 
-export function trainPersona(id: string, personasDir: string, cfg?: EmaGlobalConfig) {
-  const source = personaSource(id, personasDir);
-  const syncResult = compileAndSyncPersonaDetails(source, cfg);
-  return { success: true, syncResult, persona: personaDetails(source, cfg) };
-}
-
 export function pendingPersonaDir(personasDir: string, agentId: string) {
   return path.join(personasDir, ".creating-" + agentId);
 }
@@ -364,7 +358,9 @@ export function createPersona(body: PersonaDraft, personasDir = getPersonasDir()
   assertAgentAvailable(personasDir, normalizedId);
 
   writePersonaDraft(body, normalizedId, targetDir, personasDir);
-  return trainPersona(normalizedId, personasDir, cfg);
+  const source = personaSource(normalizedId, personasDir);
+  const syncResult = compileAndSyncPersonaDetails(source, cfg);
+  return { success: true, syncResult, persona: personaDetails(source, cfg) };
 }
 
 export function writePersonaDraft(

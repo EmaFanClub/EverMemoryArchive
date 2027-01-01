@@ -45,7 +45,7 @@ Room 点播按[消息编号](../../plugins/ema-world-room/runtime/server/voice.m
 
 **Room 私聊。** 附带现场时，[房间工具](../../plugins/ema-world-room-hd0/src/room-turn.ts#L89)才列出本次能看的对象。怜若选择调灯，只有原页能按[本轮选定的操作](../../plugins/ema-world-room/runtime/server/access.ts#L46)请求一次。[独立前台房间](../../plugins/ema-world-room/workbenches/room/ui/hd0-entry.mjs#L33)里的操作不改变后台住处。
 
-工坊和 Room 私聊将 [`post`](#http:角色的对外发言) 的多段正文[合成一句台词](../../packages/ema-actor/src/world.ts#L68)，[提交](actor.md#提交与回执)后由客户端决定是否朗读。同一次答复选定的身体动作不能再换，[视线](../../plugins/ema-world-room-hd0/src/room-turn.ts#L104)可以更新。[分步交付](../../plugins/ema-world-room/runtime/server/studio.mjs#L206)时，动作可能先于台词出现。断线后[按原编号查回文字](storage.md#私聊回执与重试)，不重播动作或语音。
+工坊和 Room 私聊将 [`post`](#http:角色的对外发言) 的多段正文[合成一句台词](../../packages/ema-actor/src/world.ts#L68)，[提交](actor.md#提交与回执)后由客户端决定是否朗读。同一次答复选定的身体动作不能再换，[视线](../../plugins/ema-world-room-hd0/src/room-turn.ts#L104)可以更新。[分步交付](../../plugins/ema-world-room/runtime/server/studio.mjs#L207)时，动作可能先于台词出现。断线后[按原编号查回文字](storage.md#私聊回执与重试)，不重播动作或语音。
 
 私聊和观察用[同一套动作](../../plugins/ema-world-room/runtime/scene/companionship.mjs#L138)，表情和身体动作可以并行。点头[排上了](../../plugins/ema-world-room-hd0/src/room-turn.ts#L118)还不算做完，当面的台词和动作由[原页分别确认](perception.md#回应与呈现)。获准记录的[私聊动作结果](../../plugins/ema-world-room/runtime/server/access.ts#L83)按住客[收到时的本地时间](../../plugins/ema-world-room-hd0/resident/service.mjs#L412)入账，同一编号只记一次。
 

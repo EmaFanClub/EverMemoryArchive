@@ -384,16 +384,12 @@ describe("ordinary-user trajectory", () => {
     const d = join((h.body as any).personasDir, id);
     mkdirSync(d, { recursive: true });
     writeFileSync(join(d, "package.json"), JSON.stringify({ name: id, fullName: "demo" }));
-    const get = (query: Record<string, string>) =>
-      handleWorkbenchRequest(
-        { method: "GET", path: "/api/persona/trajectory", query },
-        undefined,
-        runtime,
-      );
-    expect((await get({})).status).toBe(400);
-    expect((await get({ id: "other" })).status).toBe(404);
-    expect((await get({ id, weeks: "25" })).status).toBe(400);
-    const res = await get({ id, weeks: "8" });
+    const get = (target: string, query?: Record<string, string>) =>
+      handleWorkbenchRequest({ method: "GET", path: `/personas/${target}/trajectory`, query }, undefined, runtime);
+    expect((await get("other")).status).toBe(404);
+    expect((await get(id, { id: "other" })).status).toBe(400);
+    expect((await get(id, { weeks: "25" })).status).toBe(400);
+    const res = await get(id, { weeks: "8" });
     expect(res.status).toBe(200);
     expect(res.headers?.["cache-control"]).toBe("no-store");
     expect((res.body as any).weeks).toHaveLength(8);

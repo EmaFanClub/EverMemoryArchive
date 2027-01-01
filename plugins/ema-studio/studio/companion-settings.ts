@@ -1,7 +1,7 @@
 import type { ActorStatus as Actor } from "@prism-shadow/ema-actor/host.js";
 import { editFetch } from "./changes.js";
 import { editScope, finishEdit } from "./panels.js";
-import { CURRENT_MACHINE_ID, apiUrl, escapeHtml, fmtClock, inspecting, showError, showToast, state } from "./state.js";
+import { CURRENT_MACHINE_ID, apiUrl, escapeHtml, fmtClock, inspecting, personaUrl, showError, showToast, state } from "./state.js";
 
 const activity = { online: "正在运行", starting: "正在启动", paused: "已暂停", offline: "当前离线", unmanaged: "尚未启动" };
 const reasons: Record<string, string> = {
@@ -114,7 +114,7 @@ export function openCompanionSettings(action: "tone" | "activity", id: string, o
   if (!origin && (scope?.action !== action || scope.persona !== id)) throw Error("请重新选择伙伴。");
   const controller = new AbortController(), { signal } = controller;
   const draft = scope?.anchor?.fields ?? {};
-  const url = apiUrl("persona/" + action);
+  const url = action === "tone" ? personaUrl(id, "/voice") : apiUrl("actors/" + encodeURIComponent(id) + "/activity");
   const form = document.querySelector<HTMLFormElement>("#companion-" + action)!;
   const current = form.querySelector<HTMLElement>("[data-current]")!;
   const status = form.querySelector<HTMLElement>("[role=status]")!;
@@ -165,7 +165,7 @@ export function openCompanionSettings(action: "tone" | "activity", id: string, o
     status.textContent = notice;
     let error = "暂时无法读取设置，请重试。";
     try {
-      const res = await fetch(url + "?id=" + encodeURIComponent(id), {
+      const res = await fetch(url, {
         cache: "no-store", mode: "same-origin", redirect: "error", signal,
       });
       const data = await res.json();
@@ -201,7 +201,7 @@ export function openCompanionSettings(action: "tone" | "activity", id: string, o
     const toggle = action === "activity";
     const change = toggle ? { enabled } : inherit?.checked ? { inherit: true } : { voice_id: input!.value.trim() };
     const expected = toggle ? enabled ? ["online", "starting"] : ["paused"] : [inherit?.checked ? "inherited" : "selected"];
-    const body = JSON.stringify({ id, revision, confirm: true, ...change });
+    const body = JSON.stringify({ revision, confirm: true, ...change });
     revision = "";
     submit.disabled = true;
     if (input && inherit) input.disabled = inherit.disabled = true;
@@ -209,7 +209,7 @@ export function openCompanionSettings(action: "tone" | "activity", id: string, o
     let notice = "未能确认更改，请核对当前状态。";
     try {
       const res = await editFetch(url, {
-        method: "POST", headers: { "Content-Type": "application/json" }, signal, body,
+        method: "PUT", headers: { "Content-Type": "application/json" }, signal, body,
       }, origin);
       const data = await res.json();
       if (signal.aborted) return;

@@ -264,7 +264,7 @@ describe.skipIf(!available)("use-ema headful electron e2e", () => {
         const onRequest = (request: { method(): string; url(): string }) => {
           if (request.method() !== "POST") return;
           const { pathname } = new URL(request.url());
-          if (pathname.endsWith("/persona/chat") || /\/api\/sessions\/[^/]+\/tasks$/.test(pathname)) sent++;
+          if (/\/(?:use-ema\/personas\/[^/]+\/messages|api\/sessions\/[^/]+\/tasks)$/.test(pathname)) sent++;
         };
         window.context().on("page", onPage);
         window.on("request", onRequest);

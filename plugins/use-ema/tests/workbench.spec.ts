@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { projectConfigPath, readLibraryPackage } from "@prismshadow/penguin-core";
-import { studioApp, studioPath } from "./studio.js";
+import { studioApp, studioPath, studioWrite } from "./studio.js";
 import { stringify } from "smol-toml";
 import { ActorHost } from "@prism-shadow/ema-actor/host.js";
 import { resolveEmaConfig } from "@prism-shadow/ema-penguin/project.js";
@@ -47,10 +47,6 @@ async function publishingStudio(builtinPersonas?: BuiltinPersonaEntry[]) {
   try {
     const runtime: UseEmaRoutesDeps = { dataRoot, builtinPersonas };
     const app = studioApp(runtime, { userId: "alex", isAdmin: true });
-    const post = (path: string, body: object, edit?: object) => app.request(studioPath + path, {
-      method: "POST", body: JSON.stringify(body),
-      headers: { "Content-Type": "application/json", ...(edit && { "X-Ema-Edit": encodeURIComponent(JSON.stringify(edit)) }) },
-    });
 
     // The first GET, not host setup, must bootstrap an empty Studio in Penguin AppData.
     const list = await app.request(studioPath + "/personas");
@@ -63,7 +59,7 @@ async function publishingStudio(builtinPersonas?: BuiltinPersonaEntry[]) {
     fs.writeFileSync(projectConfigPath(dataRoot, "default_project"), stringify({ default_model: model, models: [{ ...model, pricing }] }));
     actors = new ActorHost(dataRoot, resolveEmaConfig(runtime), openScene);
     runtime.actors = actors;
-    return { app, post, actors, registration, dataRoot, close };
+    return { app, write: studioWrite(app), actors, registration, dataRoot, close };
   } catch (error) {
     await close();
     throw error;
@@ -116,7 +112,7 @@ describe("Penguin Hybrid Plugin (@penguinharness/use-ema)", () => {
       },
     ];
 
-    const { app, post, actors, dataRoot: freshRoot, close } = await publishingStudio(builtinPersonas);
+    const { app, write, actors, dataRoot: freshRoot, close } = await publishingStudio(builtinPersonas);
     try {
       // Contributed cards appear in GET /persona-cards with imported: false
       const cardsRes = await app.request("/api/plugins/@penguinharness/use-ema/persona-cards");
@@ -130,7 +126,7 @@ describe("Penguin Hybrid Plugin (@penguinharness/use-ema)", () => {
 
       // Explicitly importing aoi_rei copies it into Penguin's PRFC-0036 AppData folder without mutating the package
       const beforePkgToml = fs.readFileSync(path.join(aoiDir, "persona", "persona.toml"), "utf-8");
-      const importCard = () => post("/persona/import", { cardId: "aoi_rei" });
+      const importCard = () => write("POST", "/personas", { cardId: "aoi_rei" });
       const importRes = await importCard();
       expect(importRes.status).toBe(200);
       const imported = (await importRes.json()) as any;
@@ -152,7 +148,7 @@ describe("Penguin Hybrid Plugin (@penguinharness/use-ema)", () => {
       expect(listAfter.personas.map((p) => p.id)).toEqual(["aoi_rei"]);
 
       // Editing imported persona leaves the source package untouched
-      const editRes = await post("/persona/profile", { id: "aoi_rei", displayName: "怜（自定义）", owner: "伙伴" });
+      const editRes = await write("PATCH", "/personas/aoi_rei", { displayName: "怜（自定义）", owner: "伙伴" });
       expect(editRes.status).toBe(200);
       expect(fs.readFileSync(path.join(aoiDir, "persona", "persona.toml"), "utf-8")).toBe(
         beforePkgToml,
@@ -197,9 +193,9 @@ describe("Penguin Hybrid Plugin (@penguinharness/use-ema)", () => {
   });
 
   it("bootstraps default config on fresh dataRoot and supports first-run onboarding create/profile/memory flow", async () => {
-    const { app, post, actors, registration, close } = await publishingStudio();
+    const { app, write, actors, registration, close } = await publishingStudio();
     try {
-      const create = () => post("/persona/create", { id: "rei-test", name: "苍星怜", owner: "阿怜" });
+      const create = () => write("POST", "/personas", { id: "rei-test", name: "苍星怜", owner: "阿怜" });
       const createRes = await create();
       expect(createRes.status).toBe(200);
       const created = (await createRes.json()) as any;
@@ -211,7 +207,7 @@ describe("Penguin Hybrid Plugin (@penguinharness/use-ema)", () => {
       expect(await (await create()).json()).toMatchObject({ replayed: true, actor: { state: "online" } });
       expect(actors.port(created.persona.id)).toBe(port);
       expect(registration).toHaveBeenCalledTimes(1);
-      const readProfile = () => app.request(studioPath + "/persona?id=rei-test");
+      const readProfile = () => app.request(studioPath + "/personas/rei-test");
       const { persona: initial } = await (await readProfile()).json();
       expect(initial.profile).toMatchObject({ displayName: "苍星怜", owner: "阿怜" });
       expect(fs.existsSync(created.syncResult.syncedAgentPath)).toBe(true);
@@ -221,7 +217,7 @@ describe("Penguin Hybrid Plugin (@penguinharness/use-ema)", () => {
       const manifest = path.join(created.persona.path, "package.json");
       const metadata = () => [fs.statSync(manifest).mtimeMs, fs.readFileSync(manifest, "utf8")];
       const original = metadata();
-      const setOwner = (owner: string) => post("/persona/profile", { id: "rei-test", owner, expected: { owner: "阿怜" } });
+      const setOwner = (owner: string) => write("PATCH", "/personas/rei-test", { owner, expected: { owner: "阿怜" } });
       const address = await setOwner("姐姐");
       expect(address.status).toBe(200);
       const profile = { ...initial.profile, owner: "姐姐" };
@@ -245,20 +241,20 @@ describe("Penguin Hybrid Plugin (@penguinharness/use-ema)", () => {
       expect(await current.json()).toEqual({ success: true, persona });
       expect(registration).toHaveBeenCalledTimes(before);
 
-      const profileRes = await post("/persona/profile", { id: "rei-test", displayName: "怜", owner: "主人" });
+      const profileRes = await write("PATCH", "/personas/rei-test", { displayName: "怜", owner: "主人" });
       expect(profileRes.status).toBe(200);
       expect(await profileRes.json()).toMatchObject({ persona: { profile: { displayName: "怜" } } });
       expect(JSON.parse(fs.readFileSync(manifest, "utf8")).fullName).toBe("怜");
 
-      const addMemRes = await post("/persona/memory", {
-        id: "rei-test", action: "add", title: "作息约定", content: "每晚十一点提醒休息。",
+      const addMemRes = await write("POST", "/personas/rei-test/notes", {
+        title: "作息约定", content: "每晚十一点提醒休息。",
       });
       expect(addMemRes.status).toBe(200);
       const memBody = (await addMemRes.json()) as any;
       expect(memBody.persona.memories.some((m: any) => m.title === "作息约定")).toBe(true);
       const memId = memBody.persona.memories[0].id;
 
-      const delMemRes = await post("/persona/memory", { id: "rei-test", action: "delete", memoryId: memId });
+      const delMemRes = await write("DELETE", `/personas/rei-test/notes/${encodeURIComponent(memId)}`);
       expect(delMemRes.status).toBe(200);
       expect(((await delMemRes.json()) as any).persona.memories).toHaveLength(0);
     } finally {
@@ -267,17 +263,17 @@ describe("Penguin Hybrid Plugin (@penguinharness/use-ema)", () => {
   });
 
   it("only starts a Teacher proposal on confirmation; a replay cannot resume a paused companion", async () => {
-    const { post, registration, actors, close } = await publishingStudio();
+    const { write, registration, actors, close } = await publishingStudio();
     try {
       const id = "teacher-demo", userId = "alex", sessionId = "s1";
-      const proposal = { sessionId, turn: "2026-12-28T09:00:00.000Z", id: "", target: "", editAction: "create" };
-      const pin = await post("/studio/receipts", { userId, action: "pin", ...proposal });
+      const fields = { id: "", target: "", editAction: "create" }, proposal = { sessionId, turn: "create-one", ...fields };
+      const pin = await write("PUT", `/studio/sessions/${sessionId}/proposals/${proposal.turn}`, { userId, state: "pending", ...fields });
       expect(pin.status).toBe(200);
       expect(registration).not.toHaveBeenCalled();
       expect(actors.status(id).state).toBe("unmanaged");
 
       const edit = { requestId: crypto.randomUUID(), userId, sessionId, proposal };
-      const confirm = () => post("/persona/create", { id, name: "林林" }, edit);
+      const confirm = () => write("POST", "/personas", { id, name: "林林" }, edit);
       const saved = await confirm();
       expect(saved.status).toBe(200);
       expect(JSON.parse(decodeURIComponent(saved.headers.get("X-Ema-Edit")!))).toMatchObject({ state: "saved" });
@@ -298,8 +294,8 @@ describe("Penguin Hybrid Plugin (@penguinharness/use-ema)", () => {
     expect(await get("/api/health")).toMatchObject({
       status: 200, body: { status: "ok", service: "@penguinharness/use-ema" },
     });
-    expect((await get("/api/unknown-endpoint")).status).toBe(404);
-    expect((await get("/api/persona/activity")).status).toBe(404);
+    for (const path of ["/", "/actors/rei/activity", "/personas/rei/voice", "/studio/personas/rei/model", "/studio/receipts"])
+      expect((await get(path)).status).toBe(404);
   });
 
   it("lists only mounted Worlds and serves their routes through the World child", async () => {
@@ -405,12 +401,15 @@ describe("Penguin Hybrid Plugin (@penguinharness/use-ema)", () => {
 
     it("opens a listed script, refuses invalid TOML without damage and reloads an appended line", async () => {
       const id = "sakana-chan";
-      const list = await handleWorkbenchRequest({ method: "GET", path: "/api/personas" }, undefined, runtime);
+      const list = await handleWorkbenchRequest({ method: "GET", path: "/personas" }, undefined, runtime);
       expect(list).toMatchObject({ status: 200, body: { personas: expect.arrayContaining([
         expect.objectContaining({ id, hasScript: true, hasConstraints: true }),
       ]) } });
+      const resource = `/personas/${id}`;
+      const conflict = await handleWorkbenchRequest({ method: "GET", path: resource, query: { id: "sakana-kawaii" } }, undefined, runtime);
+      expect(conflict.status).toBe(400);
       const read = async () => {
-        const result = await handleWorkbenchRequest({ method: "GET", path: "/api/persona", query: { id } }, undefined, runtime);
+        const result = await handleWorkbenchRequest({ method: "GET", path: resource }, undefined, runtime);
         expect(result).toMatchObject({ status: 200, body: { success: true, persona: { id } } });
         return (result.body as any).persona;
       };
@@ -433,47 +432,39 @@ describe("Penguin Hybrid Plugin (@penguinharness/use-ema)", () => {
       }
     });
 
-    it("uploads and serves PNG avatars per persona via POST /api/persona/avatar and GET /api/persona", async () => {
+    it("stores and reads a PNG avatar per persona", async () => {
       const tinyPngDataUrl =
         "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
       for (const id of ["sakana-chan", "sakana-kawaii"]) {
         const uploadRes = await handleWorkbenchRequest({
-          method: "POST",
-          path: "/api/persona/avatar",
-          body: { id, dataUrl: tinyPngDataUrl },
+          method: "PUT", path: `/personas/${id}/avatar`, body: { dataUrl: tinyPngDataUrl },
         }, undefined, runtime);
         expect(uploadRes.status).toBe(200);
         expect((uploadRes.body as any).success).toBe(true);
       }
 
       for (const id of ["sakana-chan", "sakana-kawaii"]) {
-        const res = await handleWorkbenchRequest({
-          method: "GET",
-          path: "/api/persona",
-          query: { id },
-        }, undefined, runtime);
+        const res = await handleWorkbenchRequest({ method: "GET", path: `/personas/${id}` }, undefined, runtime);
         expect(res.status).toBe(200);
         const persona = (res.body as any).persona;
         expect(persona.avatarDataUrl).toBe(tinyPngDataUrl);
       }
     });
 
-    it("loads live chat session state for sakana-kawaii via GET /api/persona/chat", async () => {
-      const res = await handleWorkbenchRequest({
-        method: "GET", path: "/api/persona/chat", query: { id: "sakana-kawaii" },
-      }, undefined, runtime);
+    it("loads live chat session state for sakana-kawaii", async () => {
+      const res = await handleWorkbenchRequest({ method: "GET", path: "/personas/sakana-kawaii/messages" }, undefined, runtime);
       expect(res).toMatchObject({
         status: 200,
         body: { success: true, chat: { personaId: "sakana-kawaii", agentId: "sakana_kawaii", messages: [] } },
       });
     });
 
-    it("provides only measured scores and available artifacts via GET /api/persona and /api/persona/artifact", async ({ onTestFinished }) => {
+    it("provides only measured scores and available artifacts", async ({ onTestFinished }) => {
       const id = "sakana-kawaii", file = path.join(tmpPersonasDir, id, "AGENTS.md");
       const privateNote = "private-agents-sentinel";
       fs.writeFileSync(file, privateNote, { flag: "wx" });
       onTestFinished(() => fs.unlinkSync(file));
-      const res = await handleWorkbenchRequest({ method: "GET", path: "/api/persona", query: { id } }, undefined, runtime);
+      const res = await handleWorkbenchRequest({ method: "GET", path: `/personas/${id}` }, undefined, runtime);
       expect(res.status).toBe(200);
       const persona = (res.body as any).persona;
       expect(persona).not.toHaveProperty("trainedAgentsMd");
@@ -485,7 +476,7 @@ describe("Penguin Hybrid Plugin (@penguinharness/use-ema)", () => {
 
       const preview = async (file: string) => {
         const artRes = await handleWorkbenchRequest({
-          method: "GET", path: "/api/persona/artifact", query: { id, file },
+          method: "GET", path: `/personas/${id}/artifacts/${file}`,
         }, undefined, runtime);
         expect(artRes).toMatchObject({ status: 200, body: { success: true, content: expect.stringMatching(/\S/) } });
         expect(JSON.stringify(artRes.body)).not.toContain(privateNote);
@@ -500,18 +491,12 @@ describe("Penguin Hybrid Plugin (@penguinharness/use-ema)", () => {
       expect(await preview("context-memory")).toContain("档案");
     });
 
-    it("keeps training history without creating fictitious running sessions", async () => {
+    it("reads saved training history without changing it", async () => {
       const file = path.join(tmpPersonasDir, "sakana-kawaii", "training-sessions.json");
       const history = [{ sessionId: "prior", title: "existing", type: "playscript" }];
       fs.writeFileSync(file, JSON.stringify(history));
-      const res = await handleWorkbenchRequest({
-        method: "POST", path: "/api/persona/session", body: { id: "sakana-kawaii" },
-      }, undefined, runtime);
-      expect(res.status).toBe(404);
+      const saved = await handleWorkbenchRequest({ method: "GET", path: "/personas/sakana-kawaii" }, undefined, runtime);
       expect(JSON.parse(fs.readFileSync(file, "utf8"))).toEqual(history);
-      const saved = await handleWorkbenchRequest({
-        method: "GET", path: "/api/persona", query: { id: "sakana-kawaii" },
-      }, undefined, runtime);
       expect((saved.body as any).persona.training.sessions[0]).toMatchObject(history[0]);
     });
 
@@ -635,18 +620,15 @@ describe("Penguin Hybrid Plugin (@penguinharness/use-ema)", () => {
 
         expect(running).toMatchObject({ gatewayState: "ready", appId: "fixture", defaultPersona: null });
         const studio = studioApp(plugin.routes, { userId: "alex", isAdmin: true });
-        const bind = (personaId: string) => studio.request(studioPath + "/worlds", {
-          method: "POST", headers: { "content-type": "application/json" },
-          body: JSON.stringify({ worldId: "qqbot", personaId }),
-        });
-        const bindRes = await bind("sakana-kawaii");
+        const binding = "/worlds/qqbot/binding", write = studioWrite(studio);
+        const bindRes = await write("PUT", binding, { personaId: "sakana-kawaii" });
         expect(bindRes.status).toBe(200);
         expect(await bindRes.json()).toMatchObject({ saved: true, applied: true, boundPersona: "sakana-kawaii" });
         expect((await state()).defaultPersona).toBe("sakana-kawaii");
         expect(await (await plugin.routes.request("/worlds")).json()).toMatchObject({
           worlds: [{ id: "channel" }, { id: "qqbot", canBind: true, boundPersona: "sakana-kawaii" }],
         });
-        expect((await bind("")).status).toBe(200);
+        expect((await write("DELETE", binding)).status).toBe(200);
         expect((await state()).defaultPersona).toBeNull();
       } finally {
         for (const dispose of disposers) {

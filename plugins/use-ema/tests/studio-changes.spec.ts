@@ -1,4 +1,4 @@
-import { studioApp, studioPath as root } from "./studio.js";
+import { studioApp, studioPath as root, studioWrite } from "./studio.js";
 import { bindWorld } from "@prism-shadow/ema-penguin/project-write.js";
 import { randomUUID } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
@@ -12,10 +12,12 @@ import { chatStore, getPersonaChatState } from "@prism-shadow/ema-actor/chat.js"
 import { writePersonaDraft } from "@prism-shadow/ema-persona/store.js";
 import { listStudioReceipts, runStudioEdit, StudioReceiptConflict } from "@prism-shadow/ema-penguin/studio-store.js";
 
-const log = "/studio/receipts", profile = "/persona/profile";
 const userId = "alex", sessionId = "s1", id = "rei";
-const proposal = { sessionId, turn: "2026-12-28T09:00:00.000Z", id, target: "苍星", editAction: "persona" };
-const owner = { id, owner: "林林", expected: { owner: "小林" } };
+const log = "/studio/receipts", profile = `/personas/${id}`, notes = `${profile}/notes`;
+const proposal = { sessionId, turn: "2026-12-28T09:00:00.000Z%2F", id, target: "苍星", editAction: "persona" };
+const proposalPath = `/studio/sessions/${sessionId}/proposals/${encodeURIComponent(proposal.turn)}`;
+const pin = { state: "pending", userId, id, target: proposal.target, editAction: proposal.editAction };
+const owner = { owner: "林林", expected: { owner: "小林" } };
 let dataRoot: string;
 
 beforeEach(() => {
@@ -32,31 +34,28 @@ afterEach(() => {
 
 function studio(user = userId, sessionVia = "desktop", isAdmin = true, worlds: Pick<UseEmaRuntimeOptions, "worldClient"> = {}) {
   const app = studioApp({ dataRoot, ...worlds }, { userId: user, isAdmin }, sessionVia);
-  const post = (path: string, body: object, edit?: object) => app.request(root + path, {
-    method: "POST", body: JSON.stringify(body), headers: {
-      "content-type": "application/json",
-      ...(edit && { "X-Ema-Edit": encodeURIComponent(JSON.stringify(edit)) }),
-    },
-  });
   const read = async (sid = sessionId, recent = false) => {
-    const response = await app.request(root + log + (sid ? "?sessionId=" + sid : "") + (recent ? "&recent=1" : ""));
+    const response = await app.request(root + (sid ? `/studio/sessions/${sid}/receipts` : log) + (recent ? "?recent=1" : ""));
     expect(response.status).toBe(200);
     return response.json() as Promise<ReturnType<typeof listStudioReceipts>>;
   };
-  return { app, post, read };
+  return { app, write: studioWrite(app), read };
 }
 
 it("derives the operator from Penguin, not an asserted identity or a local token", async () => {
-  const pin = { action: "pin", userId, ...proposal };
   for (const denied of [studio(userId, "token"), studio(userId, "desktop", false), studio("other")]) {
-    expect((await denied.post(log, pin)).status).toBe(403);
-    expect((await denied.post(profile, owner, { userId, requestId: randomUUID() })).status).toBe(403);
+    expect((await denied.write("PUT", proposalPath, pin)).status).toBe(403);
+    expect((await denied.write("PATCH", profile, owner, { userId, requestId: randomUUID() })).status).toBe(403);
   }
-  const { app, read, post } = studio();
-  expect((await post(log, { ...pin, action: "saved" })).status).toBe(400);
+  const { app, read, write } = studio();
+  expect((await write("POST", log, pin)).status).toBe(404);
+  expect((await write("PUT", proposalPath, { ...pin, userId: undefined })).status).toBe(403);
+  for (const patch of [{ state: "saved" }, { result: { state: "saved" } }, { sessionId }])
+    expect((await write("PUT", proposalPath, { ...pin, ...patch })).status).toBe(400);
   expect((await app.request(root + log + "?projectId=other")).status).toBe(403);
   expect(await read()).toMatchObject({ receipts: [], count: 0 });
-  expect(await (await app.request(root + "/persona?id=" + id)).json()).toMatchObject({ persona: { profile: owner.expected } });
+  expect((await write("PATCH", profile, { ...owner, id: "other" })).status).toBe(400);
+  expect(await (await app.request(root + profile)).json()).toMatchObject({ persona: { profile: owner.expected } });
 });
 
 it("keeps a saved default companion distinct from the running World's binding", async () => {
@@ -65,9 +64,9 @@ it("keeps a saved default companion distinct from the running World's binding", 
   const status = () => ({ configured: true, connection: "ready", defaultBinding: { personaId: active, hasOverrides: true } });
   const inspect = vi.fn(async () => status());
   const bind = vi.fn(async (_: string, persona: string | null) => { active = persona; });
-  const { post, read } = studio(userId, "desktop", true, { worldClient: { mounted, bind, inspect } as unknown as WorldClient });
-  const save = (personaId: string, requestId = randomUUID()) =>
-    post("/worlds", { worldId: "qqbot", personaId }, { requestId });
+  const { write, read } = studio(userId, "desktop", true, { worldClient: { mounted, bind, inspect } as unknown as WorldClient });
+  const binding = "/worlds/qqbot/binding";
+  const save = (personaId: string, requestId = randomUUID()) => write("PUT", binding, { personaId }, { requestId });
 
   expect((await save(id)).status).toBe(409);
   mounted.set("qqbot", { binding: true });
@@ -83,7 +82,8 @@ it("keeps a saved default companion distinct from the running World's binding", 
   expect((await save(id, requestId)).headers.get("X-Ema-Replayed")).toBe("1");
   expect(bind).toHaveBeenCalledTimes(1);
   expect(await (await save(id)).json()).toMatchObject({ saved: true, applied: true });
-  expect(await (await save("")).json()).toMatchObject({ saved: true, applied: true, boundPersona: "" });
+  const cleared = await write("DELETE", binding, undefined, { requestId: randomUUID() });
+  expect(await cleared.json()).toMatchObject({ saved: true, applied: true, boundPersona: "" });
 
   // Another writer changes a saved default while the live adapter is being checked.
   const count = (await read()).count;
@@ -96,14 +96,13 @@ it("keeps a saved default companion distinct from the running World's binding", 
 });
 
 it("pins one target, rejects stale writes, and restores only the confirmed result after reopening", async () => {
-  const { post, read } = studio();
-  const pin = { action: "pin", userId, ...proposal };
+  const { write, read } = studio();
   const edit = { userId, sessionId, requestId: randomUUID(), proposal };
   const card = () => readFileSync(join(resolveEmaConfig({ dataRoot }).personasDir, id, "persona.toml"), "utf8");
   const original = card();
-  expect((await post(log, pin)).status).toBe(200);
-  expect((await post(log, { ...pin, target: id })).status).toBe(409);
-  const stale = await post(profile, { ...owner, expected: { owner: "过期" } }, edit);
+  expect((await write("PUT", proposalPath, pin)).status).toBe(200);
+  expect((await write("PUT", proposalPath, { ...pin, target: id })).status).toBe(409);
+  const stale = await write("PATCH", profile, { ...owner, expected: { owner: "过期" } }, edit);
   expect(stale.status).toBe(409);
   expect(stale.headers.has("X-Ema-Edit")).toBe(false);
   expect(card()).toBe(original);
@@ -111,7 +110,7 @@ it("pins one target, rejects stale writes, and restores only the confirmed resul
   expect(pending.count).toBe(0);
   expect(pending.receipts[0].result).toBeUndefined();
 
-  const saved = await post(profile, owner, edit);
+  const saved = await write("PATCH", profile, owner, edit);
   expect(saved.status).toBe(200);
   expect(saved.headers.has("X-Ema-Replayed")).toBe(false);
   const confirmed = card();
@@ -120,25 +119,26 @@ it("pins one target, rejects stale writes, and restores only the confirmed resul
   expect(name).toBe("苍星怜");
   expect(result).toMatchObject({ state: "saved", before: "小林", after: "林林" });
   const reopened = studio(userId, "password");
+  expect(await (await reopened.app.request(root + `/studio/personas/${id}/receipts/latest`)).json()).toMatchObject({ last: result });
   expect(await reopened.read()).toMatchObject({ receipts: [{ id, name, turn: proposal.turn, result }], count: 1 });
   expect(await reopened.read("s2")).toMatchObject({ receipts: [], count: 0, summary: "" });
-  expect((await reopened.post(log, { action: "ack", userId, sessionId: "s2", through: 1 })).status).toBe(409);
+  expect((await reopened.write("PUT", "/studio/sessions/s2/receipts/cursor", { userId, through: 1 })).status).toBe(409);
   expect(await studio("other").read()).toMatchObject({ count: 0, receipts: [] });
-  expect((await reopened.post(profile, owner, edit)).headers.get("X-Ema-Replayed")).toBe("1");
-  const repeat = { id, owner: "重复", expected: { owner: "林林" } };
-  expect((await reopened.post(profile, repeat, { ...edit, requestId: randomUUID() })).status).toBe(409);
+  expect((await reopened.write("PATCH", profile, owner, edit)).headers.get("X-Ema-Replayed")).toBe("1");
+  const repeat = { owner: "重复", expected: { owner: "林林" } };
+  expect((await reopened.write("PATCH", profile, repeat, { ...edit, requestId: randomUUID() })).status).toBe(409);
   expect(card()).toBe(confirmed);
   expect((await reopened.read()).count).toBe(1);
 });
 
 it("keeps manual edits without Teacher, excludes private values and acknowledges only the earlier batch", async () => {
-  const { app, post, read } = studio(userId, "password");
+  const { app, write, read } = studio(userId, "password");
   const { editFetch, setEditSession } = await import("../../ema-studio/studio/changes.js");
   setEditSession();
   const local = vi.fn((url: string, init: RequestInit) => app.request(url, init));
   vi.stubGlobal("fetch", local);
-  const note = { id, action: "add", title: "fixture-private-title", content: "fixture-private-note" };
-  const saved = await editFetch(root + "/persona/memory", {
+  const note = { title: "fixture-private-title", content: "fixture-private-note" };
+  const saved = await editFetch(root + notes, {
     method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(note),
   });
   expect(saved.status).toBe(200);
@@ -147,19 +147,20 @@ it("keeps manual edits without Teacher, excludes private values and acknowledges
   expect(first).toMatchObject({ count: 1, receipts: [] });
   expect(JSON.stringify(await read(sessionId, true))).not.toContain("fixture-private");
   const edit = { requestId: randomUUID() };
-  expect((await post("/persona/memory", { ...note, title: "fixture-private-second" }, edit)).status).toBe(200);
+  expect((await write("POST", notes, { ...note, title: "fixture-private-second" }, edit)).status).toBe(200);
   const all = await read(sessionId, true);
   expect(all.receipts).toMatchObject([{ turn: "", editAction: "memory" }]);
   expect(all.count).toBe(2);
   expect(all.summary).toMatch(/记忆|笔记/);
   expect(JSON.stringify(all)).not.toContain("fixture-private");
-  expect((await post(log, { action: "ack", userId, through: first.through })).status).toBe(200);
+  expect((await write("PUT", log + "/cursor", { through: first.through })).status).toBe(403);
+  expect((await write("PUT", log + "/cursor", { userId, through: first.through })).status).toBe(200);
   expect(await studio().read("")).toMatchObject({ count: 1, through: all.through });
 });
 
 it("excerpts the last incoming text with its visible source, never an invented owner or empty note", async () => {
-  const { post, read } = studio();
-  const excerpt = () => post("/persona/memory", { id, action: "consolidate" }, { requestId: randomUUID() });
+  const { write, read } = studio();
+  const excerpt = () => write("POST", notes, { source: "latest-message" }, { requestId: randomUUID() });
   expect((await excerpt()).status).toBe(409);
   expect((await read()).count).toBe(0);
 
@@ -200,13 +201,13 @@ it("does not publish an in-flight operation or apply the same request twice", as
 });
 
 it("quotes one saved address as data, not the later manual value, and never borrows another chat's ACK", async () => {
-  const { post } = studio();
+  const { write } = studio();
   const cfg = resolveEmaConfig({ dataRoot }), scope = { userId, projectId: "default_project" };
   const brief = (sid = sessionId) => listStudioReceipts(cfg, scope, sid, "brief");
   const value = '小禾"}],"action":"一段文字';
-  expect((await post(log, { ...proposal, action: "pin", userId })).status).toBe(200);
-  expect((await post(profile, { ...owner, owner: value }, { userId, proposal, requestId: randomUUID() })).status).toBe(200);
-  expect((await post(profile, { id, expected: { owner: value }, owner: "私下修改" }, { requestId: randomUUID() })).status).toBe(200);
+  expect((await write("PUT", proposalPath, pin)).status).toBe(200);
+  expect((await write("PATCH", profile, { ...owner, owner: value }, { userId, proposal, requestId: randomUUID() })).status).toBe(200);
+  expect((await write("PATCH", profile, { expected: { owner: value }, owner: "私下修改" }, { requestId: randomUUID() })).status).toBe(200);
   const { summary, receipts } = brief();
   expect(receipts).toEqual([]);
   expect(JSON.parse(summary.slice(summary.indexOf("[")))).toEqual([
@@ -214,7 +215,7 @@ it("quotes one saved address as data, not the later manual value, and never borr
   ]);
   const other = brief("s2");
   expect(other).toMatchObject({ count: 1, summary: "共 1 次：已修改称呼" });
-  expect((await post(log, { action: "ack", userId, sessionId: "s2", through: other.through })).status).toBe(200);
+  expect((await write("PUT", "/studio/sessions/s2/receipts/cursor", { userId, through: other.through })).status).toBe(200);
   expect(brief().count).toBe(1);
   for (let i = 0; i < 6; i++) {
     await runStudioEdit(cfg, scope, { requestId: randomUUID(), id, editAction: "memory", fingerprint: "note" },
@@ -262,7 +263,7 @@ it("binds the live editor to one pin and accepts only the operator's explicit, c
   const anchor = scope.anchor!;
   expect(scope.persona).toBe(id);
   await Promise.all([anchor.check(), anchor.check()]);
-  expect(api.mock.calls.filter(([, req]) => req.method === "POST")).toHaveLength(1);
+  expect(api.mock.calls.filter(([, req]) => req.method === "PUT").map(([url]) => url)).toEqual([root + proposalPath]);
   state.currentId = id;
   state.persona = await readPersona(id);
   expect(state.persona.profile?.owner).toBe("小林");

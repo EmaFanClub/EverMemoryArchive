@@ -1,6 +1,6 @@
 import { hash } from "node:crypto";
 import { SAFE_SEGMENT_RE } from "@prism-shadow/ema-core/config.js";
-import type { OperationContext, WorkbenchResponse } from "./types.js";
+import type { Operation, OperationContext, Routes, WorkbenchResponse } from "./types.js";
 import { personaName } from "@prism-shadow/ema-persona/store.js";
 import {
   ackStudioReceipts, lastStudioEdit, listStudioReceipts, pinStudioReceipt, runStudioEdit, StudioReceiptConflict,
@@ -26,33 +26,40 @@ function proposal(raw: unknown): StudioPin | undefined {
   return { sessionId, turn, target, id: actor, editAction };
 }
 
-// There is deliberately no endpoint to post a successful save.
-export function studioReceipts(req: OperationContext): WorkbenchResponse {
-  const cfg = req.globalCfg, scope = req.studio!;
-  try {
-    if (req.method === "GET") {
-      const { userId, sessionId, personaId } = req.query;
-      if (userId !== undefined && userId !== scope.userId) return denied();
-      if (sessionId && !id(sessionId)) return invalid();
-      if (personaId !== undefined) return id(personaId) ? { body: { last: lastStudioEdit(cfg, scope, personaId) } } : invalid();
-      return { body: listStudioReceipts(cfg, scope, sessionId, req.query.brief === "1" ? "brief" : req.query.recent === "1") };
-    }
-    if (req.method !== "POST") return error(405, "GET or POST required.");
-    const { body } = req;
-    if (body.userId !== scope.userId) return denied();
-    if (body.action === "ack" && typeof body.through === "number") {
-      if (body.sessionId !== undefined && !id(body.sessionId)) return invalid();
-      ackStudioReceipts(cfg, scope, body.through, body.sessionId);
-      return { body: { ok: true } };
-    }
-    if (body.action !== "pin" && body.action !== "cancel") return invalid();
-    const pin = proposal(body);
-    if (!pin) return invalid();
-    pin.name = personaName(cfg.personasDir, pin.id, pin.target);
-    if (pin.name === undefined) return error(409, "伙伴已变化，请重新核对。");
-    return { body: { receipt: pinStudioReceipt(cfg, scope, pin, body.action === "cancel") } };
-  } catch (e) { return failed(e); }
-}
+const studio = { access: "scope", studioOnly: true, maxBytes: 4096 } as const;
+const scoped = (run: (ctx: OperationContext) => WorkbenchResponse): Operation => ctx => {
+  const { params, query, body, studio: scope } = ctx;
+  if ((query.userId !== undefined && query.userId !== scope!.userId) ||
+      (ctx.method === "PUT" && body.userId !== scope!.userId)) return denied();
+  if ((params.sessionId && !id(params.sessionId)) || "sessionId" in query || "personaId" in query) return invalid();
+  try { return run(ctx); } catch (e) { return failed(e); }
+};
+const list = { ...studio, handle: scoped(({ params, query, globalCfg, studio }) => {
+  if (params.id) return { body: { last: lastStudioEdit(globalCfg, studio!, params.id) } };
+  return { body: listStudioReceipts(globalCfg, studio!, params.sessionId, query.brief === "1" ? "brief" : query.recent === "1") };
+}) };
+const cursor = { ...studio, handle: scoped(({ body, params, globalCfg, studio }) => {
+  if (typeof body.through !== "number" || Object.keys(body).some(k => k !== "through" && k !== "userId")) return invalid();
+  ackStudioReceipts(globalCfg, studio!, body.through, params.sessionId);
+  return { body: { ok: true } };
+}) };
+// A proposal can be cancelled before the editor opens. Only a domain edit can save it.
+const putProposal = scoped(({ body, params, globalCfg, studio }) => {
+  const pin = proposal({ ...body, ...params });
+  if (!pin || (body.state !== "pending" && body.state !== "cancelled") ||
+      Object.keys(body).some(k => !["state", "userId", "id", "target", "editAction"].includes(k))) return invalid();
+  pin.name = personaName(globalCfg.personasDir, pin.id, pin.target);
+  if (pin.name === undefined) return error(409, "伙伴已变化，请重新核对。");
+  return { body: { receipt: pinStudioReceipt(globalCfg, studio!, pin, body.state === "cancelled") } };
+});
+export const receiptRoutes = {
+  "GET /studio/receipts": list,
+  "GET /studio/sessions/:sessionId/receipts": list,
+  "GET /studio/personas/:id/receipts/latest": list,
+  "PUT /studio/receipts/cursor": cursor,
+  "PUT /studio/sessions/:sessionId/receipts/cursor": cursor,
+  "PUT /studio/sessions/:sessionId/proposals/:turn": { ...studio, handle: putProposal },
+} satisfies Routes;
 
 type ChangeResponse = WorkbenchResponse & { change?: StudioChange };
 type Write = () => ChangeResponse | Promise<ChangeResponse>;
@@ -69,7 +76,7 @@ export function bindStudioEdit(req: OperationContext, header: string): Workbench
     return denied();
   const pin = meta.proposal === undefined ? undefined : proposal(meta.proposal);
   if (meta.proposal !== undefined && (!pin || (sessionId && sessionId !== pin.sessionId))) return invalid();
-  // Preserve the request hash for replay, not for inferring what was saved.
+  // Hash the concrete resource path, not the template shared by all companions.
   const fingerprint = hash("sha256", JSON.stringify([req.method, req.path, req.query, req.body]));
   req.studioEdit = { requestId, sessionId, proposal: pin, fingerprint };
   return undefined;

@@ -1,5 +1,5 @@
 import {
-  apiUrl,
+  personaUrl,
   editing,
   inspecting,
   escapeHtml,
@@ -86,7 +86,7 @@ export async function loadPersonaArchive(targetPersonaId = state.currentId) {
   reading?.abort();
   const { signal } = reading = new AbortController();
   try {
-    const res = await fetch(apiUrl(`persona/archive?id=${encodeURIComponent(targetPersonaId)}`), { signal });
+    const res = await fetch(personaUrl(targetPersonaId, "/archive"), { signal });
     const data = await res.json();
     if (signal.aborted || targetPersonaId !== state.currentId) return;
     if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
@@ -110,10 +110,7 @@ export async function exportPortableBackup() {
     await new Promise(resolve => dialog.addEventListener("close", resolve, { once: true }));
     if (state.currentId !== targetPersonaId || !["accept", "full"].includes(dialog.returnValue)) return;
     const full = dialog.returnValue === "full";
-    const query = full
-      ? `persona/backup?id=${encodeURIComponent(targetPersonaId)}&includeColdArchive=1`
-      : `persona/backup?id=${encodeURIComponent(targetPersonaId)}`;
-    const res = await fetch(apiUrl(query));
+    const res = await fetch(personaUrl(targetPersonaId, full ? "/backup?includeColdArchive=1" : "/backup"));
     if (!res.ok) {
       const errData = await res.json().catch(() => ({}));
       throw new Error(errData.error || `HTTP ${res.status}`);
@@ -149,33 +146,35 @@ export async function exportPortableBackup() {
   }
 }
 
-async function save(
-  id: string,
-  path: "persona/memory" | "persona/archive/memory-edit",
-  fields: Record<string, unknown>,
-  message: string,
-) {
+type ArchiveWrite =
+  | { method: "POST"; fields: { title: string; content: string } | { source: "latest-message" } }
+  | { method: "PATCH"; sceneId: string; fields: { title: string; summary: string; keyFacts: string[] } }
+  | { method: "DELETE"; sceneId: string } | { method: "DELETE"; noteId: string };
+
+async function save(id: string, request: ArchiveWrite, message: string) {
   const person = state.persona;
   const signal = editorSignal();
   if (!signal || !editable(id) || person?.id !== id) return;
   try {
-    const res = await editFetch(apiUrl(path), {
-      method: "POST", signal,
+    const path = "sceneId" in request ? `/memory-index/${encodeURIComponent(request.sceneId)}`
+      : "noteId" in request ? `/notes/${encodeURIComponent(request.noteId)}` : "/notes";
+    const res = await editFetch(personaUrl(id, path), {
+      method: request.method, signal,
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ ...fields, id }),
+      body: request.method === "DELETE" ? undefined : JSON.stringify(request.fields),
     });
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
     if (signal.aborted || state.currentId !== id || state.persona !== person) return;
-    if (path === "persona/memory") {
+    if (!("sceneId" in request)) {
       if (data.success !== true || data.persona?.id !== id ||
-        (fields.action === "delete" && typeof data.changed !== "boolean"))
+        (request.method === "DELETE" && typeof data.changed !== "boolean"))
         throw Error(data.error || "未能确认伙伴笔记已保存。");
       person.memories = data.persona.memories;
       renderArchive();
     } else {
-      if (data.ok !== true || data.personaId !== id || data.action !== fields.action ||
-        !fields.sceneId || data.committed !== true || data.sceneId !== fields.sceneId) {
+      if (data.ok !== true || data.personaId !== id || data.committed !== true || data.sceneId !== request.sceneId ||
+        data.scope !== "active_memory_index_only" || data.coldArchiveUntouched !== true) {
         throw Error(data.error || "未能确认档案已更新。");
       }
       if (editing("memory-drawer") || inspecting("memory-drawer")) void loadPersonaArchive(id);
@@ -192,16 +191,16 @@ async function save(
 export async function addManualMemory() {
   const title = inputById("mem-title-input")!;
   const content = textAreaById("mem-content-input")!;
-  const fields = { action: "add", title: title.value.trim(), content: content.value.trim() };
+  const fields = { title: title.value.trim(), content: content.value.trim() };
   if (!fields.title || !fields.content) return showError("请填写笔记标题与内容");
-  const saved = await save(owner, "persona/memory", fields, "已写入笔记");
+  const saved = await save(owner, { method: "POST", fields }, "已写入笔记");
   if (saved && title.value.trim() === fields.title && content.value.trim() === fields.content) {
     title.value = content.value = "";
   }
 }
 
 export function consolidateRecentMemory() {
-  return save(owner, "persona/memory", { action: "consolidate" }, "已摘录最近一条来信");
+  return save(owner, { method: "POST", fields: { source: "latest-message" } }, "已摘录最近一条来信");
 }
 
 // Detach the actual draft while inspecting. Refreshing a list must not recreate its inputs.
@@ -231,10 +230,10 @@ function editScene(id: string, scene: ArchiveSceneEntry) {
     event.preventDefault();
     const submitted = [title.value, summary.value, facts.value];
     const fields = {
-      sceneId: scene.sceneId, action: "edit", title: title.value.trim(), summary: summary.value.trim(),
+      title: title.value.trim(), summary: summary.value.trim(),
       keyFacts: facts.value.split(/\r?\n/).map(s => s.trim()).filter(Boolean),
     };
-    const saved = await save(id, "persona/archive/memory-edit", fields, "记忆索引已更新");
+    const saved = await save(id, { method: "PATCH", sceneId: scene.sceneId, fields }, "记忆索引已更新");
     if (saved && sceneForm === form && [title, summary, facts].every((input, i) => input.value === submitted[i])) {
       sceneForm = undefined;
       renderArchive();
@@ -379,9 +378,9 @@ function renderArchive() {
         const scene = scenes.find(s => s.sceneId === edit);
         if (scene) editScene(boundPersonaId, scene);
       } else if (removeScene) {
-        void save(boundPersonaId, "persona/archive/memory-edit", { action: "remove_from_index", sceneId: removeScene }, "已移出记忆索引，原始归档仍保留");
+        void save(boundPersonaId, { method: "DELETE", sceneId: removeScene }, "已移出记忆索引，原始归档仍保留");
       } else if (delMem) {
-        void save(boundPersonaId, "persona/memory", { action: "delete", memoryId: delMem }, "已删除笔记");
+        void save(boundPersonaId, { method: "DELETE", noteId: delMem }, "已删除笔记");
       }
     };
   }

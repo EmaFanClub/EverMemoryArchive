@@ -21,7 +21,7 @@ afterEach(() => {
   }
 });
 
-describe("ArchiveView Portable Secret-Free Backup API (/persona/backup)", () => {
+describe("Portable persona backup", () => {
   it("exports persona.toml, cognitiveState, activities, personalMemos, and user notes while excluding ALL config secrets", async () => {
     const dir = makeTmpDir();
     const runtime = { dataRoot: dir };
@@ -85,11 +85,10 @@ describe("ArchiveView Portable Secret-Free Backup API (/persona/backup)", () => 
     // Symlink inside memory/user pointing at global config.toml MUST be rejected by O_NOFOLLOW!
     fs.symlinkSync(cfg.configPath, path.join(memDir, "evil-link.md"));
 
-    const res = await handleWorkbenchRequest(
-      { method: "GET", path: "/persona/backup", query: { id: "sakana-backup" } },
-      undefined,
-      runtime,
+    const backup = (id: string) => handleWorkbenchRequest(
+      { method: "GET", path: `/personas/${encodeURIComponent(id)}/backup` }, undefined, runtime,
     );
+    const res = await backup("sakana-backup");
     expect(res.status).toBe(200);
     expect(res.headers?.["cache-control"]).toBe("no-store");
     expect(res.headers?.["content-disposition"]).toMatch(/^attachment; filename="ema-snapshot-sakana-backup-\d{4}-\d{2}-\d{2}\.json"$/);
@@ -111,19 +110,7 @@ describe("ArchiveView Portable Secret-Free Backup API (/persona/backup)", () => 
     const serialized = JSON.stringify(body);
     expect(serialized).not.toContain("EXCLUDED_PROJECT_VALUE");
 
-    // Validation & 404 guards
-    const badId = await handleWorkbenchRequest(
-      { method: "GET", path: "/persona/backup", query: { id: "../etc/passwd" } },
-      undefined,
-      runtime,
-    );
-    expect(badId.status).toBe(400);
-
-    const missing = await handleWorkbenchRequest(
-      { method: "GET", path: "/persona/backup", query: { id: "nonexistent-persona" } },
-      undefined,
-      runtime,
-    );
-    expect(missing.status).toBe(404);
+    expect((await backup("../etc/passwd")).status).toBe(400);
+    expect((await backup("nonexistent-persona")).status).toBe(404);
   });
 });
