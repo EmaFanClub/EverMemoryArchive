@@ -65,8 +65,7 @@ export async function replyWindow(actor:string, proof:string, load:()=>EmaGlobal
     const route=contact?.route(pin.world,pin.channelId,actor,cfg);
     if (!route || !contact?.passive) return;
     const binding=boundActor(join(cfg.personasDir,actor),"default_project",actors);
-    if (!binding || binding.persona!==actor || binding.directory!==port.directory ||
-        binding.source!==port.source || binding.key!==port.key) return;
+    if (!binding || binding.persona!==actor || !matches(port,binding)) return;
     const g=sharedAccess(binding,route);
     if (!g || hash("sha256", JSON.stringify([binding.key,binding.source,g.route,g.since]))!==proof) return;
     return {port,contact,route};
@@ -82,10 +81,8 @@ export async function replyWindow(actor:string, proof:string, load:()=>EmaGlobal
   return "unknown";
 }
 
-function livePort(b:ActorBinding,actors?:Actors){
-  const port=actors?.port(b.persona);
-  if(!port||port.directory!==b.directory||port.key!==b.key||port.source!==b.source)throw Error("actor unavailable");
-  return port;
+function matches(port:ActorPort|undefined,b:ActorBinding):port is ActorPort {
+  return !!port && port.directory===b.directory && port.key===b.key && port.source===b.source;
 }
 
 // A reply belongs to a live actor instance. A replacement, even at the same
@@ -106,9 +103,9 @@ export function responseAccess(resolve:Resolve,personasDir:string,actors?:Actors
       return; // hosts without a resident retain their normal transport contract
     }
     connected.add(actor);
-    if(b.persona!==actor)throw Error("actor unavailable");
-    const port=livePort(b,actors);
-    const owns=()=>actors?.port(actor)===port&&port.directory===b.directory&&port.source===b.source&&port.key===b.key;
+    const port=actors?.port(actor);
+    if(b.persona!==actor||!matches(port,b))throw Error("actor unavailable");
+    const owns=()=>actors?.port(actor)===port&&matches(port,b);
     const peer=contactFor(world,channel,actor,target.latestCfg,actors);
     const grant=peer&&existsSync(join(b.privateDir,"shared-access.json"))?sharedAccess(b,peer):undefined;
     const reply=port.reply?.(world,grant&&{route:grant.route,since:grant.since},owns);
@@ -203,8 +200,8 @@ function resolveScreen(world:string,cfg:EmaGlobalConfig, id:string, via:string, 
   if(!b||b.persona!==id)return;
   const g=sharedAccess(b,route,begin);
   if(!g)return;
-  const port=livePort(b,actors);
-  if(!port.shows?.(world,via,begin))return;
+  const port=actors.port(id);
+  if(!matches(port,b)||!port.shows?.(world,via,begin))return;
   return {port,...g,channel,people:route.people,account:route.device.account,pin:route.device.pin};
 }
 

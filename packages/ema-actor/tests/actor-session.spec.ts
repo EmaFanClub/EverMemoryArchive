@@ -2,17 +2,17 @@ import { expect, it, vi } from "vitest";
 import { TurnActions, type Worlds } from "@prism-shadow/ema-action";
 import { ActorMcp } from "../src/mcp.js";
 import type { ActorStoreChat, ActorStoreMessage } from "@prism-shadow/ema-transcript/reader.js";
-import { runActorSession, type ActorConnection } from "../src/session.js";
+import { runActorSession, type ActorTurn } from "../src/session.js";
 
 const line = (text: string): ActorStoreMessage => ({ id: text, role: "user", speaker: "player", text, at: "2026-01-01T00:00:00Z" });
 const archive = (): ActorStoreChat => ({ personaId: "a", agentId: "a", title: "log", updatedAt: "", messages: [line("legacy")] });
 type Log = ReturnType<typeof archive>;
-type Connection = ActorConnection<{sessionId:string; text:string}>;
+type Turn = ActorTurn<{sessionId:string; text:string}>;
 
-function run(log: Log, overrides: Partial<Connection> = {}, input: Parameters<typeof runActorSession>[2] = { prompt: "now" }) {
-  const connection: Connection = {
-    transport: "penguin", project: "home", identity: "actor:model",
-    perception: { now: Date.now(), batch: [] }, turn: { validate() {} },
+function run(log: Log, overrides: Partial<Turn> = {}, input: Parameters<typeof runActorSession>[1] = { prompt: "now" }) {
+  const turn: Turn = {
+    start: structuredClone(log), transport: "penguin", project: "home", identity: "actor:model",
+    perception: { now: Date.now(), batch: [] }, validate() {},
     checkGrant() {},
     store: { head: () => log, append() { throw Error("unexpected post"); }, update(_, change) {
       const next = structuredClone(log);
@@ -24,21 +24,21 @@ function run(log: Log, overrides: Partial<Connection> = {}, input: Parameters<ty
     memory: { context: "", forSession: () => ({ context: "" }) },
     async run(prompt, options) {
       const sessionId = options.sessionId ?? "one";
-      const text = typeof prompt === "string" ? prompt : await prompt(sessionId);
+      const text = await prompt(sessionId);
       options.beforeSubmit(sessionId);
       options.onSubmitted();
       return { sessionId, text };
     },
     ...overrides,
   };
-  return runActorSession(structuredClone(log), connection, input);
+  return runActorSession(turn, input);
 }
 
 it("accounts for actual writes, not interleaved receipts or the log tail", async () => {
   const log = archive();
   const positions: number[] = [];
   await run(log, { async run(prompt, options) {
-    const text = typeof prompt === "string" ? prompt : await prompt("one");
+    const text = await prompt("one");
     options.beforeSubmit("one");
     log.messages.push(...["device", "incoming", "reply", "device", "second reply", "after"].map(line));
     positions.push(2, 3, 5);
@@ -62,7 +62,7 @@ it("prepares for the actual replacement handle and keeps gaps, not the old handl
     }) },
     async run(prompt, options) {
       expect(options.sessionId).toBe("one");
-      const text = typeof prompt === "string" ? prompt : await prompt("new");
+      const text = await prompt("new");
       options.beforeSubmit("new");
       return { sessionId: "new", text };
     },
@@ -82,7 +82,7 @@ it("withdraws the reused handle before sending and drains its actions even on fa
       open(id) { order.push(id); return async () => { order.push("closed"); }; },
     } },
     async run(prompt, options) {
-      if (typeof prompt !== "string") await prompt("one");
+      await prompt("one");
       options.beforeSubmit("one");
       expect(log.actorSession?.handle).toBeUndefined();
       throw Error("response lost");
@@ -106,7 +106,7 @@ it("rejects cross-binding reuse and never lends a one-use turn to the next liste
     } })).rejects.toThrow("offline");
   }
   log.messages.push(line("not yet submitted"));
-  await run(log, { turn: { transient: true, validate() {} }, memory: {
+  await run(log, { transient: true, memory: {
     context: "image", forSession(active) {
       expect(active).toBeUndefined();
       return { context: "image", episodeKey: "one-off" };

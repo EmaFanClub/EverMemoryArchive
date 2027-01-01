@@ -4,11 +4,12 @@ import type { Actors, LocalWorld, WorldContact } from "./host.js";
 import path from "node:path";
 import { existsSync } from "node:fs";
 import { contextSink, createInbox, responseAccess } from "./receipts.js";
+import type { World } from "@prism-shadow/ema-action";
 import {
   EmaActivityStore, deliveryRoute, evaluateProactiveOutbound,
 } from "@prism-shadow/ema-action/delivery-store.js";
 import { getLocalTimeParts } from "@prism-shadow/ema-budget/local-clock.js";
-import { EmaChannelDeferManager } from "@prism-shadow/ema-cognition/channel-defer.js";
+import { EmaChannelDeferManager, type ChannelDeferEntry } from "@prism-shadow/ema-cognition/channel-defer.js";
 import type { EmaMediaScratchpad } from "@prism-shadow/ema-cognition/media-scratchpad.js";
 import { ContextPerception } from "@prism-shadow/ema-cognition/context-perception.js";
 import { SimpleEmaInputBatcher } from "@prism-shadow/ema-cognition/input-batcher.js";
@@ -37,13 +38,14 @@ export type Inbox = ReturnType<typeof openInbox>;
 
 /** Route accepted inputs through the actor's own foreground queue. */
 export function openInbox({ dataRoot, emaConfig, worldClient, mediaScratchpad, actors }: InboxOptions) {
+  const { personasDir } = emaConfig;
   const loadLatestConfig = configReader(emaConfig);
   const runtime = { dataRoot, actors };
   const lifetime = new AbortController();
   const { signal } = lifetime;
   const perception = new ContextPerception();
-  const responses = responseAccess(resolveTargetPersona, emaConfig.personasDir, actors);
-  const receipts = createInbox(emaConfig.personasDir, actors);
+  const responses = responseAccess(resolveTargetPersona, personasDir, actors);
+  const receipts = createInbox(personasDir, actors);
   const inputBatcher = new SimpleEmaInputBatcher({
     dbPath: path.join(emaConfig.world.dataDir, "input-batcher.sqlite"),
     debounceMs: 1200,
@@ -55,7 +57,7 @@ export function openInbox({ dataRoot, emaConfig, worldClient, mediaScratchpad, a
   const deliveryStores = new Map<string, EmaActivityStore>();
   const activityFile = (id: string, cfg: EmaGlobalConfig) => path.join(cfg.personasDir, id, "activities.sqlite");
   const getDeliveryStore = (personaId: string, latestCfg: EmaGlobalConfig): EmaActivityStore | null => {
-    if (signal.aborted || latestCfg.personasDir !== emaConfig.personasDir ||
+    if (signal.aborted || latestCfg.personasDir !== personasDir ||
         !personaExists(personaId, latestCfg.personasDir)) return null;
     const existing = deliveryStores.get(personaId);
     if (existing) return existing;
@@ -90,12 +92,6 @@ export function openInbox({ dataRoot, emaConfig, worldClient, mediaScratchpad, a
     return null;
   }
 
-  function currentTarget(queued: Target, world: string, channelId: string): Target | null {
-    if (!queued.contact) return queued;
-    const current = resolveTargetPersona(world, channelId, queued.personaId);
-    return current?.contact === queued.contact && current?.latestCfg.personasDir === queued.latestCfg.personasDir ? current : null;
-  }
-
   function deliveryFor({ personaId, latestCfg }: Target, world: string, channelId: string) {
     const store = getDeliveryStore(personaId, latestCfg);
     if (!store) return;
@@ -103,136 +99,119 @@ export function openInbox({ dataRoot, emaConfig, worldClient, mediaScratchpad, a
     return { store, settings, route: deliveryRoute(world, channelId, settings.pinnedRoute) };
   }
 
-  // The queue owns the lease until the turn settles. Unloading cancels waiters,
-  // not acknowledgements from an already submitted turn.
-  function wake({ personaId, latestCfg }: Target, run: () => Promise<{ actorSessionId: string } | undefined>) {
-    return enqueueCompanionTurn(personaId, async () => {
-      const result = await run();
-      if (!signal.aborted && result?.actorSessionId) {
-        actors?.dream?.(personaId, latestCfg)?.notifyBatchProcessed(result.actorSessionId);
-      }
-    }, latestCfg.personasDir, signal);
+  // A preferred recipient is a routing hint, not a grant. Check again at handoff.
+  function actionFor({ personaId, latestCfg, contact }: Target, world: string, channel: string): World | undefined {
+    const act = worldClient?.action?.(world, personaId);
+    const bound = (cfg: EmaGlobalConfig) => {
+      const ids = worldBindingCandidates(cfg, world, contact?.recipient(cfg, channel));
+      return !signal.aborted && cfg.personasDir === personasDir && ids.length > 0 &&
+        ids.every(id => id === personaId) && personaExists(personaId, cfg.personasDir);
+    };
+    if (!act || !bound(latestCfg)) return;
+    return (action, args, check) => {
+      if (Object.keys(args).length || !bound(loadEmaGlobalConfig(emaConfig.configPath)))
+        return { stage: "rejected", reason: "unavailable" };
+      check();
+      return act(action);
+    };
   }
 
-  // Elapsed defers are no longer timers and are not batcher drains.
+  // Expired timers are no longer tracked by the defer manager or the batch drain.
   const activeDefers = new Set<Promise<void>>();
   const deferManager = new EmaChannelDeferManager({
-    peekPending: (channelId, world) =>
-      inputBatcher.peekPending({
-        ...(world ? { world } : {}),
-        partId: channelId,
-      }),
-    onExpire: async ({ world, channelId, personaId: preferred, seconds, reason }) => {
-      const resolved = resolveTargetPersona(world, channelId, preferred ?? inputBatcher.latestRecipient(world, channelId));
-      if (!resolved) return;
-      const turn = wake(resolved, async () => {
-        // While this wake waited for the actor, the same route's input may
-        // already have moved from the pending queue into a batch behind us.
-        if (inputBatcher.hasUnanswered(world, channelId)) return;
-        const current = currentTarget(resolved, world, channelId);
-        if (!current) return;
-        const { personaId, latestCfg } = current;
-        return claimedWorld.defer(personaId, {
-          world, channelId, waitedSeconds: seconds, reason,
-        }, latestCfg.personasDir, { runtime, globalCfg: latestCfg });
-      });
+    peekPending: (partId, world) => inputBatcher.peekPending({ partId, world }),
+    async onExpire(entry) {
+      const turn = wake(entry);
       activeDefers.add(turn);
       try { await turn; } finally { activeDefers.delete(turn); }
     },
   });
 
-  async function consume(batch: readonly EmaInput[]) {
-    if (batch.length === 0) return;
-    const first = batch[0];
-    const preferred =
-      typeof first.metadata?.targetPersona === "string" ? first.metadata.targetPersona : undefined;
-    const original = inputBatcher.recipient(batch);
-    const resolved = resolveTargetPersona(first.world, first.partId, preferred);
-    if (!resolved || original && (resolved.personaId !== original || resolved.latestCfg.personasDir !== emaConfig.personasDir)) {
-      inputBatcher.note(batch, original ? "changed" : "unrouted");
+  function consume(batch: readonly EmaInput[]) {
+    if (!batch.length) return;
+    const { world, partId: channelId, metadata } = batch[0];
+    const preferred = metadata?.targetPersona;
+    return wake({ world, channelId, batch, personaId: typeof preferred === "string" ? preferred : undefined });
+  }
+
+  // Claim the actor once, before enrichment. Unloading cancels waiters, not late ACKs.
+  async function wake(event: ChannelDeferEntry | {
+    world: string; channelId: string; personaId?: string; batch: readonly EmaInput[];
+  }) {
+    const { world, channelId: channel } = event;
+    const batch = "batch" in event ? event.batch : undefined;
+    const preferred = event.personaId ?? (batch ? undefined : inputBatcher.latestRecipient(world, channel));
+    const original = batch && inputBatcher.recipient(batch);
+    const queued = resolveTargetPersona(world, channel, preferred);
+    if (!queued || original && (queued.personaId !== original || queued.latestCfg.personasDir !== personasDir)) {
+      if (batch) inputBatcher.note(batch, original ? "changed" : "unrouted");
       return;
     }
 
-    const { personaId } = resolved;
-    await wake(resolved, async () => {
-      inputBatcher.note(batch,"session");
-      let enrichedBatch = batch;
-      if (worldClient) {
-        try {
-          enrichedBatch = await worldClient.enrich(first.world, batch) ?? batch;
-        } catch { /* Missing attachments must not drop the original message. */ }
-        signal.throwIfAborted();
-      }
-      const current = currentTarget(resolved, first.world, first.partId);
-      if (!current) {
-        inputBatcher.note(batch, "changed");
+    const { personaId, latestCfg } = queued;
+    const dir = latestCfg.personasDir;
+    await enqueueCompanionTurn(personaId, async () => {
+      let enriched: readonly EmaInput[] | undefined;
+      if (batch) {
+        inputBatcher.note(batch, "session");
+        if (worldClient) {
+          try { enriched = await worldClient.enrich(world, batch); }
+          catch { /* Missing attachments must not drop the original message. */ }
+          signal.throwIfAborted();
+        }
+      } else if (inputBatcher.hasUnanswered(world, channel)) return;
+
+      const current = queued.contact ? resolveTargetPersona(world, channel, personaId) : queued;
+      if (!current || current.contact !== queued.contact || current.latestCfg.personasDir !== dir) {
+        if (batch) inputBatcher.note(batch, "changed");
         return;
       }
-      const { latestCfg } = current;
-      // The batcher already selects one actor, world and channel, in timestamp order.
-      // Attachments can enrich the observation but do not set the inbound watermark.
-      try {
-        const delivery = deliveryFor(current, first.world, first.partId);
-        if (delivery) {
-          const at = batch[batch.length - 1].timestamp;
-          delivery.store.recordUserInbound({ ...delivery.route, nowMs: Number.isFinite(at) ? at : Date.now() });
-        }
+      // The watermark belongs to the original message, never an attachment or a timer.
+      if (batch) try {
+        const delivery = deliveryFor(current, world, channel);
+        const at = batch[batch.length - 1].timestamp;
+        delivery?.store.recordUserInbound({ ...delivery.route, nowMs: Number.isFinite(at) ? at : Date.now() });
       } catch (err) {
-        console.warn(
-          `[UseEmaPlugin] Non-fatal activity inbound watermark error:`,
-          err instanceof Error ? err.message : String(err),
-        );
+        console.warn("[UseEmaPlugin] Non-fatal activity inbound watermark error:", err instanceof Error ? err.message : String(err));
       }
 
-      const { world, partId: channel } = first;
-      const act = worldClient?.action?.(world, personaId);
-      const bound = (cfg: EmaGlobalConfig) => {
-        // A sender's preferredPersonaId is a routing hint, not a grant.
-        const ids = worldBindingCandidates(cfg, world, current.contact?.recipient(cfg, channel));
-        return !signal.aborted && cfg.personasDir === emaConfig.personasDir && ids.length > 0 &&
-          ids.every(id => id === personaId) && personaExists(personaId, cfg.personasDir);
-      };
-      return claimedWorld.inbound(personaId, enrichedBatch, latestCfg.personasDir, {
-        runtime, globalCfg: latestCfg, mediaScratchpad, perception, responses,
-        inboundStage: stage => inputBatcher.note(batch, stage),
-        actions: act && original === personaId && bound(latestCfg) ? {
-          world, channel,
-          run(action, args, check) {
-            if (Object.keys(args).length || !bound(loadEmaGlobalConfig(emaConfig.configPath)))
-              return { stage: "rejected", reason: "unavailable" };
-            check();
-            return act(action);
-          },
-        } : undefined,
-      });
-    });
+      const options = { runtime, globalCfg: current.latestCfg };
+      const run = original === personaId && actionFor(current, world, channel);
+      const result = "batch" in event
+        ? await claimedWorld.inbound(personaId, enriched ?? event.batch, dir, {
+            ...options, mediaScratchpad, perception, responses,
+            inboundStage: stage => inputBatcher.note(event.batch, stage),
+            actions: run ? { world, channel, run } : undefined,
+          })
+        : await claimedWorld.defer(personaId, {
+            world, channelId: channel, waitedSeconds: event.seconds, reason: event.reason,
+          }, dir, options);
+      if (!signal.aborted && result.actorSessionId) {
+        actors?.dream?.(personaId, latestCfg)?.notifyBatchProcessed(result.actorSessionId);
+      }
+    }, dir, signal);
   }
 
   async function dispatchToCompanion(
     req: EmaWorldCompanionDispatchRequest,
   ): Promise<EmaWorldCompanionDispatchResult | null> {
-    const resolved = resolveTargetPersona(req.worldId, req.channelId, req.preferredPersonaId);
+    const { worldId: world, channelId: partId, attachments } = req;
+    const resolved = resolveTargetPersona(world, partId, req.preferredPersonaId);
     if (!resolved) return null;
 
     const worldInput: EmaInput = {
-      id:
-        req.messageId ||
-        `msg_${req.worldId}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-      world: req.worldId,
-      partId: req.channelId,
+      id: req.messageId || `msg_${world}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      world, partId,
       // A nickname is presentation, not evidence of who spoke next.
       sender: { id: req.senderId ?? "", name: req.senderName },
       content: req.content,
       timestamp: req.timestamp ?? Date.now(),
-      ...(req.attachments && req.attachments.length > 0 ? { attachments: req.attachments } : {}),
-      metadata: {
-        ...(req.metadata ?? {}),
-        targetPersona: resolved.personaId,
-      },
+      ...(attachments?.length ? { attachments } : {}),
+      metadata: { ...req.metadata, targetPersona: resolved.personaId },
     };
     // A replay or duplicate is not a new interruption.
     if (inputBatcher.push(worldInput, receipts.classify(worldInput, resolved)))
-      deferManager.cancel(req.channelId, req.worldId);
+      deferManager.cancel(partId, world);
     return { personaId: resolved.personaId, replyText: "", handledByAgent: true };
   }
 
@@ -316,7 +295,7 @@ export function openInbox({ dataRoot, emaConfig, worldClient, mediaScratchpad, a
   return {
     perceptionFor(id: string) {
       return {
-        observe: contextSink(id, resolveTargetPersona, emaConfig.personasDir, perception, actors),
+        observe: contextSink(id, resolveTargetPersona, personasDir, perception, actors),
         ...responses.bind(id),
       };
     },

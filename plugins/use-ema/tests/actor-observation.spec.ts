@@ -36,7 +36,7 @@ import { actorCall, actorTools, managedAt } from "./actor-tools.js";
 import { receivePrivate, receiveWorld } from "@prism-shadow/ema-actor";
 import { observeWorld } from "@prism-shadow/ema-actor/observation.js";
 import { defaultMemory, installMemory, localMemory, noMemory } from "@prism-shadow/ema-actor/memory.js";
-import { actorConnection, assembleActorTurn, resolveActorContext } from "@prism-shadow/ema-actor/connection.js";
+import { assembleActorTurn, resolveActorContext } from "@prism-shadow/ema-actor/connection.js";
 import { dispatchWorldInputToAgentSession } from "@prism-shadow/ema-actor/world-dispatch.js";
 import { ActorStoreError } from "@prism-shadow/ema-transcript/reader.js";
 import { chatStore, enqueueCompanionTurn, getPersonaChatState, prepareWorldDelivery, resetPersonaChatState } from "@prism-shadow/ema-actor/chat.js";
@@ -223,13 +223,13 @@ it.each([true,false])("rechecks queued facts before reserving and only consumes 
 
 it("reports a Workbench submission after run accepts but before completion",async()=>{
   const f=fixture(), stages:string[]=[];
-  const ctx=await resolveActorContext(id,f.dir,{globalCfg:f.cfg},{
+  const actor=await resolveActorContext(id,f.dir,{globalCfg:f.cfg},{
     async createSession(){return {sessionId:"local"};},
     async run(sessionId){stages.push("run");return {sessionId,queued:true};},
     async sessionResult(){stages.push("result");return {status:"completed",text:"",error:null};},
   });
   const batch=[letter("hello","hello")];
-  await receiveWorld(ctx.chat,actorConnection(ctx,{audience:{world,channel},batch,reserve:()=>stages.push("reserve")}),
+  await receiveWorld(actor.turn({audience:{world,channel},batch,reserve:()=>stages.push("reserve")}),
     {world,channel,batch,options:{},confirmed:[],inboundStage:stage=>stages.push(stage)});
   expect(stages).toEqual(["reserve","run","submitted","result","returned"]);
 });
@@ -613,7 +613,7 @@ it.each(["preflight","unknown","commit","silent"])("only resumes a clean handle 
   const key=crypto.randomUUID(),nowMs=Date.now();
   const input={id:"msg_u_"+key,world:"webui",partId:"webui:chat",sender:{id:"player",name:"用户"},
     content:fault==="silent"?"silent-B":"uncommitted-B",timestamp:nowMs};
-  const pending=receivePrivate(ctx.chat,actorConnection(ctx,{
+  const pending=receivePrivate(ctx.turn({
     nowMs,
     audience:{world:input.world,channel:input.partId},batch:[input],
     reserve(){if(fault==="preflight")throw Error("budget");},
@@ -974,7 +974,7 @@ function memoryFixture(missing:boolean,overflow:boolean|"large"|"change",days=10
   const input=letter("1","周末出门去哪儿？"), {context}=f;
   const observe=async(part=channel)=>{
     const ctx=await context(),scene={event:"clock" as const,room:f.room};
-    return observeWorld(ctx.chat,actorConnection(ctx,{audience:{world,channel:part},scene}),scene);
+    return observeWorld(ctx.turn({audience:{world,channel:part},scene}),scene);
   };
   const charge = () => {
     using ledger = openBudgetLedger(id, f.dir)!;
@@ -1177,7 +1177,7 @@ it.each(["queued","join","busy"])("prioritizes a recent question over a pending 
   const next=enqueueCompanionTurn(id,async()=>{
     const ctx=await context(),audience={world,channel};
     const batch=mode==="queued" ? [{...input,id:"schedule",content:"列车时刻表。".repeat(200)},question] : [question];
-    await receiveWorld(ctx.chat,actorConnection(ctx,{audience,batch,ceiling:6144}),
+    await receiveWorld(ctx.turn({audience,batch,ceiling:6144}),
       {world,channel,batch,options:{},confirmed:[]});
   },f.dir);
   try {
@@ -1461,7 +1461,7 @@ it("does not submit one-use pictures into an existing handle or reuse their hand
   const f=fixture();
   await f.inbound();
   const ctx=await f.context(),image="data:image/png;base64,AA==",batch=[letter("picture","看看这张图")];
-  await receiveWorld(ctx.chat,actorConnection(ctx,{audience:{world,channel},batch,images:[image]}),
+  await receiveWorld(ctx.turn({audience:{world,channel},batch,images:[image]}),
     {world,channel,batch,options:{inlineImagesCount:1},confirmed:[]});
   expect(f.chat().actorSession).not.toHaveProperty("handle");
   await f.inbound();
@@ -1994,7 +1994,7 @@ it.each(["warm","404","fixed"])("uses the whole exchange in place of one reader,
   expect(frame.context).not.toContain("青竹湾南门");
   input.content="去哪儿？";
   const batch=[input];
-  await receiveWorld(ctx.chat,actorConnection(ctx,{audience,batch,ceiling,nowMs:now}),
+  await receiveWorld(ctx.turn({audience,batch,ceiling,nowMs:now}),
     {world,channel,batch,options:{},confirmed:[]});
   await nextTurn();
   const bytes=Buffer.byteLength(frame.identity)+Buffer.byteLength(sentContext(f.tasks[0].text));

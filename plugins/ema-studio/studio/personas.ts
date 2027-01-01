@@ -160,7 +160,7 @@ export async function choosePersona(person: string | RosterEntry) {
   refreshHeader();
   renderCompanionDropdown();
   renderUseChatStream();
-  const chat = !state.chatSending && loadChatSession();
+  const chat = loadChatSession();
   if (remote) return;
   void loadActivitySummary();
   void renderModelSelector();
@@ -568,7 +568,6 @@ function selectProfile(id: string, persona: typeof state.persona) {
     leaveBudget();
     stopActivityRead();
     state.osToggleIds.clear();
-    state.chat = null;
     state.budget = null;
     const cost = document.getElementById("topbar-budget-text");
     if (cost) cost.textContent = "今日 —";

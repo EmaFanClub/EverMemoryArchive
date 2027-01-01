@@ -5,10 +5,9 @@ import type { ActorEvent } from "@prism-shadow/ema-cognition/context-perception.
 import { attentionDue, attentionDeadline, completedDeadline, retryAttention, type AttentionState } from "@prism-shadow/ema-cognition/attention.js";
 import { Perception, type AttentionEvidence } from "@prism-shadow/ema-cognition/world-attention.js";
 import { observationPrompt } from "@prism-shadow/ema-cognition/world-turn.js";
-import type { ActorStoreChat } from "@prism-shadow/ema-transcript/reader.js";
 import type { SharedRecall } from "@prism-shadow/ema-world/contact.js";
 import { actorFaults } from "@prism-shadow/ema-world/trajectory.js";
-import { runActorSession, type ActorConnection } from "./session.js";
+import { runActorSession, type ActorTurn } from "./session.js";
 
 export type ContactTarget = {world:string; channel:string; outgoing:boolean};
 export type WorldObservation = {
@@ -28,10 +27,10 @@ export type ActorAnswer = { included?: readonly string[]; shared?: readonly Shar
 /** Turn one admitted view into the actor's input and actual opportunities to act.
  * The host has bound the session, validated the recipient and supplied its meter. */
 export async function observeWorld<Result extends { sessionId: string }>(
-  start: ActorStoreChat, connection: ActorConnection<Result>, view: WorldObservation, peer?: ContactTarget,
+  turn: ActorTurn<Result>, view: WorldObservation, peer?: ContactTarget,
 ) {
   const {event, facts, speech, recipient, room} = view;
-  const {included, shared} = await runActorSession(start, connection, {
+  const {included, shared} = await runActorSession(turn, {
     ...observationPrompt(event, facts, peer?.outgoing), scene: room && { room }, onSubmitted: view.submitted,
     targets: speech ? [speech, ...(recipient?.targets ?? [])] : recipient?.targets,
   });

@@ -1,4 +1,4 @@
-import type { ActorStoreChat, ActorStoreMessage } from "@prism-shadow/ema-transcript/reader.js";
+import type { ActorStoreMessage } from "@prism-shadow/ema-transcript/reader.js";
 import type { EmaInput } from "@prism-shadow/ema-world/interfaces.js";
 import type { ActionReceipt } from "@prism-shadow/ema-world/scene";
 import type { ContextPerception } from "@prism-shadow/ema-cognition/context-perception.js";
@@ -9,16 +9,14 @@ import {
 } from "@prism-shadow/ema-cognition/world-turn.js";
 import type { World, Worlds } from "@prism-shadow/ema-action";
 import { InboundClaim, type InboundRoute } from "./actions.js";
-import { runActorSession, type ActorConnection } from "./session.js";
-export { inActorTurn, whenActorIdle, type ActorConnection } from "./session.js";
+import { runActorSession, type ActorTurn } from "./session.js";
+export { inActorTurn, whenActorIdle, type ActorTurn } from "./session.js";
 
 /** A defer wakes the same actor without inventing a new message.
  * Only a granted reply can speak. Every World ACK is durable before the model finishes. */
-export async function receiveWorld<Result extends { sessionId: string }>(
-  start: ActorStoreChat, connection: ActorConnection<Result>, event: WorldIncoming,
-) {
+export async function receiveWorld<Result extends { sessionId: string }>(turn: ActorTurn<Result>, event: WorldIncoming) {
   const { world, channel, options, defer } = event;
-  const { now } = connection.perception;
+  const { start, store, perception: { now } } = turn;
   const batch = event.batch ?? [];
   const paired = !!event.peer && !batch.some(addressedElsewhere);
   const context = event.perception?.turn({ actor: start.personaId, world, channel }, paired);
@@ -30,12 +28,12 @@ export async function receiveWorld<Result extends { sessionId: string }>(
       });
 
   const claim = new InboundClaim({
-    ...event, store: connection.store, seed: start,
+    ...event, store, seed: start,
     incoming: batch.map((item, i) => receivedMessage(item, now, i)),
   });
   let completed = false;
   try {
-    const turn = await runActorSession(start, connection, {
+    const result = await runActorSession(turn, {
       prompt: prompt + (event.hint ?? ""), reply: claim,
       route: event.action && { [world]: claim.action(event.action) },
       targets: event.request ? [claim] : undefined,
@@ -45,7 +43,7 @@ export async function receiveWorld<Result extends { sessionId: string }>(
       },
     });
     completed = true;
-    return turn;
+    return result;
   } finally {
     context?.settled(completed);
   }
@@ -54,12 +52,12 @@ export async function receiveWorld<Result extends { sessionId: string }>(
 /** A private post queues one line. Even silence closes the pair; neither a
  * room action nor the model's final text stands in for spoken words. */
 export async function receivePrivate<Result extends { sessionId: string }>(
-  start: ActorStoreChat, connection: ActorConnection<Result>,
-  { input, key, worlds, options, receiptKey, worldReceipt }: PrivateIncoming,
+  turn: ActorTurn<Result>, { input, key, worlds, options, receiptKey, textTurn }: PrivateIncoming,
 ) {
-  const { now } = connection.perception;
+  const { start, perception: { now } } = turn;
+  const id = `msg_c_${key}`;
   let speech = "";
-  const turn = await runActorSession(start, connection, {
+  const { res, saved } = await runActorSession(turn, {
     prompt: buildPrivateTurnPrompt([input], now, options), receiptKey, privateTurn: true, route: worlds,
     targets: [{
       label: "回复当前私聊（多段合为一句台词）：",
@@ -70,17 +68,15 @@ export async function receivePrivate<Result extends { sessionId: string }>(
       },
     }],
     reply: {
-      remaining() {
-        const receipt = worldReceipt?.();
-        return [receivedMessage(input, now), {
-          ...(receipt ? { worldReceipt: receipt } : {}),
-          id: `msg_c_${key}`, role: "companion", speaker: start.personaId,
-          world: input.world, channel: input.partId, text: speech, at: new Date().toISOString(),
-        }];
-      },
+      remaining: () => [receivedMessage(input, now), {
+        id, role: "companion", speaker: start.personaId, world: input.world, channel: input.partId,
+        text: speech, at: new Date().toISOString(), ...(textTurn?.receipt && { worldReceipt: textTurn.receipt }),
+      }],
     },
   });
-  return { ...turn, speech };
+  const reply = saved.messages.at(-1);
+  if (reply?.id !== id) throw Error("Missing private reply");
+  return { res, saved, reply };
 }
 
 function receivedMessage(item: EmaInput, now: number, index = 0): ActorStoreMessage {
@@ -113,5 +109,5 @@ interface PrivateIncoming {
   worlds?: Worlds;
   options?: PrivateTurnOptions;
   receiptKey?: string;
-  worldReceipt?(): ActionReceipt | undefined;
+  textTurn?: { receipt?: ActionReceipt };
 }

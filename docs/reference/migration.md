@@ -8,22 +8,22 @@
 
 | 插件 | 本版职责 | v0.2.0 工作台 | v0.2.1 工作台 |
 | --- | --- | --- | --- |
-| [use-ema](../../plugins/use-ema/src/index.ts#L300) | 在伙伴原机运行角色与世界，提供 API、管理命令和技能。单独运行不需要界面 | 内置 Studio `2026.12.28.7` | 内置 Studio `2026.12.30.4` |
+| [use-ema](../../plugins/use-ema/src/index.ts#L276) | 在伙伴原机运行角色与世界，提供 API、管理命令和技能。单独运行不需要界面 | 内置 Studio `2026.12.28.7` | 内置 Studio `2026.12.30.4` |
 | [ema-studio](../../plugins/ema-studio/src/index.ts#L27) | 登记 `ema`，用于创建、管理和私聊 | 未单独分包 | 未单独分包 |
 | [ema-world-room](../../plugins/ema-world-room/src/index.ts#L52) | 登记 `room`，用于逛场景和访问伙伴住所 | `2026.12.20.22` | [2026.12.30.3](../../plugins/ema-world-room/workbenches/room/package.json#L6) |
 
-**新装 Studio 要两项。** [工坊依赖服务](../../plugins/ema-studio/src/index.ts#L7)，反向没有依赖。[服务清单](../../plugins/use-ema/package.json#L61)虽声明 Penguin Core `>=0.2.20`，宿主还须提供 [`listToolCalls` 和 `liveRun`](../../plugins/use-ema/src/index.ts#L63)。官方 `0.2.20` 缺少前者，请用 `0.2.21` 或兼容版本。[Studio](../../plugins/ema-studio/package.json#L45)、[HD0](../../plugins/ema-world-room-hd0/package.json#L50) 和 [Room](../../plugins/ema-world-room/package.json#L66) 均声明 `>=0.2.21`。
+**新装 Studio 要两项。** [工坊依赖服务](../../plugins/ema-studio/src/index.ts#L7)，反向没有依赖。[服务清单](../../plugins/use-ema/package.json#L61)虽声明 Penguin Core `>=0.2.20`，宿主还须提供 [`listToolCalls` 和 `liveRun`](../../plugins/use-ema/src/index.ts#L53)。官方 `0.2.20` 缺少前者，请用 `0.2.21` 或兼容版本。[Studio](../../plugins/ema-studio/package.json#L45)、[HD0](../../plugins/ema-world-room-hd0/package.json#L50) 和 [Room](../../plugins/ema-world-room/package.json#L66) 均声明 `>=0.2.21`。
 
 1. **插件库。** 按[安装说明](../../plugins/ema-studio/README.md)选择同版 `use-ema` 和 `ema-studio`。用链接导入时，将[对应的两个 `.tgz`](../../scripts/release.mjs#L241) 的下载链接分别粘贴到「插件市场 → 导入插件 → 链接」。宿主需要联网并找到 npm，不能把归档当 ZIP 上传。
-2. **默认项目的默认 Agent。** 对两项都执行[「安装到 Agent」](../../e2e/use-ema.e2e.test.ts#L143)，只装进插件库不够。确认出现 [`ema` 工作台](../../plugins/ema-studio/workbenches/ema/package.json#L6)和服务的[两项技能](../../plugins/use-ema/ifaces.json#L544) `ema-world`、`ema-teacher`。给 Ema 发消息时，工坊[核对教师技能和管理命令](../../plugins/ema-studio/studio/teacher-session.ts#L75)。
+2. **默认项目的默认 Agent。** 对两项都执行[「安装到 Agent」](../../e2e/use-ema.e2e.test.ts#L143)，只装进插件库不够。确认出现 [`ema` 工作台](../../plugins/ema-studio/workbenches/ema/package.json#L2)和服务的[两项技能](../../plugins/use-ema/ifaces.json#L544) `ema-world`、`ema-teacher`。给 Ema 发消息时，工坊[核对教师技能和管理命令](../../plugins/ema-studio/studio/teacher-session.ts#L75)。
 
 **住处另选。** v0.2.1 内建 HD0。新版 `use-ema` 可以单独让伙伴常驻；要接续原房间，在伙伴原机启用对应的 [HD0](../../plugins/ema-world-room-hd0/README.md)，在来访端使用配套的 [Room](migration.md#升级配对房间)。沿用已登记的安装路径和素材，重载后核对[实际挂载清单](boot.md#挂载与运行状态)。多个合格住处同时启用时，宿主不自动选房。
 
 **插件设置。** 在运行伙伴的机器上，使用相配版本的 EMA 服务、工坊和适配器。进入「Penguin 设置 → 插件」，分别填写[各插件声明的字段](#slots/PluginConfigProvider.groups)。旧 TOML 的连接和语音配置不再读取，也不会自动复制或删除。请自行核对并清理旧凭据，不要发给老师或伙伴。
 
-**世界。** 在 EMA 服务逐行填写 [Penguin 频道 ID](../../plugins/use-ema/src/index.ts#L242)（不含 `default_channel`）；在对应插件设置 [QQ 官方账号与观察端](../../plugins/ema-world-qqbot/src/index.ts#L41)、[B 站关注列表](../../plugins/ema-world-bilibili/src/index.ts#L41)或 [Web 初始房间](../../plugins/ema-world-web/src/index.ts#L70)。保存后重载插件和 EMA 或重启 Penguin，再[核对挂载与连接](boot.md#挂载与运行状态)。默认伙伴绑定、跨世界授权和 B 站登录分别管理。
+**世界。** 在 EMA 服务逐行填写 [Penguin 频道 ID](../../plugins/use-ema/src/index.ts#L218)（不含 `default_channel`）；在对应插件设置 [QQ 官方账号与观察端](../../plugins/ema-world-qqbot/src/index.ts#L41)、[B 站关注列表](../../plugins/ema-world-bilibili/src/index.ts#L41)或 [Web 初始房间](../../plugins/ema-world-web/src/index.ts#L70)。保存后重载插件和 EMA 或重启 Penguin，再[核对挂载与连接](boot.md#挂载与运行状态)。默认伙伴绑定、跨世界授权和 B 站登录分别管理。
 
-**语音。** 在「EMA 服务」填 [MiniMax 密钥](../../plugins/use-ema/src/index.ts#L247)，再设默认音色或在工坊[为伙伴选音色](../../plugins/ema-studio/studio/companion-settings.ts#L183)。[每次请求](../../packages/ema-penguin/src/sense-runtime.ts#L51)读取当前设置。QQ 合成和自动上传音频转写默认关闭，需分别启用。点播[只读已保存的回复](../../packages/ema-penguin/src/voice.ts#L26)，不接收任意文本。
+**语音。** 在「EMA 服务」填 [MiniMax 密钥](../../plugins/use-ema/src/index.ts#L223)，再设默认音色或在工坊[为伙伴选音色](../../plugins/ema-studio/studio/companion-settings.ts#L183)。[每次请求](../../packages/ema-penguin/src/sense-runtime.ts#L51)读取当前设置。QQ 合成和自动上传音频转写默认关闭，需分别启用。点播[只读已保存的回复](../../packages/ema-penguin/src/voice.ts#L26)，不接收任意文本。
 
 **角色、对话和世界进度留在伙伴所在机器的 [EMA 数据目录](storage.md#根目录与归属)。** 本机打开[配对住所](boot.md#打开与关闭房间)时沿用设备的房间与外观配置。配有 Snow 时，Snow 是来访的「我」。
 
@@ -52,12 +52,12 @@
 
 ## 从独立运行时迁移
 
-Penguin 宿主内的 [`ActorHost`](../../packages/ema-actor/src/host.ts) 负责角色启停。[查看自主活动](../../packages/ema-actor/src/provision.ts#L69)或用 `penguin ema setup actor <id>` 查询，都不会改动旧档。已发布但从未托管的伙伴，只有在[没有旧运行档和旧授权](../../packages/ema-actor/src/host.ts#L356)时，管理员才能在[工坊](boot.md#工坊里的对话)点「启动」首次开通。
+Penguin 宿主内的 [`ActorHost`](../../packages/ema-actor/src/host.ts) 负责角色启停。[查看自主活动](../../packages/ema-actor/src/provision.ts#L69)或用 `penguin ema setup actor <id>` 查询，都不会改动旧档。已发布但从未托管的伙伴，只有在[没有旧运行档和旧授权](../../packages/ema-actor/src/host.ts#L289)时，管理员才能在[工坊](boot.md#工坊里的对话)点「启动」首次开通。
 
 - **本地存档。** 新实例使用 `actors/`。已绑定的旧实例可能[沿用原目录](storage.md#旧档和开发输出)，因为授权绑定了绝对路径。[`ResidentRuntime.restore`](../../plugins/ema-world-room-hd0/resident/service.mjs) 可从旧检查点接续未过期的牵挂。中断的设备操作按[提交阶段](storage.md#世界与适配器)恢复，不补发旧草稿。
-- **自主活动。** 宿主只让[已登记且启用的角色](../../packages/ema-actor/src/host.ts#L437)恢复运行。旧档中因单次费用高于预估而留下的 `prevent` 不代表用户暂停。[恢复时沿用角色自己的观察时间和账本](../../plugins/ema-world-room-hd0/tests/lifecycle.check.mjs#L57)，余额不足仍要等到续额；不重放上一次请求。
+- **自主活动。** 宿主只让[已登记且启用的角色](../../packages/ema-actor/src/host.ts#L412)恢复运行。旧档中因单次费用高于预估而留下的 `prevent` 不代表用户暂停。[恢复时沿用角色自己的观察时间和账本](../../plugins/ema-world-room-hd0/tests/lifecycle.check.mjs#L57)，余额不足仍要等到续额；不重放上一次请求。
 
-**已登记的伙伴在原机升级。** 先停止旧写入者，保留[原角色目录、实例、`owner.json` 和授权](../../packages/ema-actor/src/host.ts#L276)，连同书库和整个 `state/` 原地接续。已暂停的伙伴仍暂停。
+**已登记的伙伴在原机升级。** 先停止旧写入者，保留[原角色目录、实例、`owner.json` 和授权](../../packages/ema-actor/src/host.ts#L273)，连同书库和整个 `state/` 原地接续。已暂停的伙伴仍暂停。
 
 旧版 `writer.sqlite` 可能只作写锁，未建表时从 `resume.json` 恢复。[首次提交](../../packages/ema-penguin/src/runtime-lease.ts#L187)后，世界和角色进度以库中的 `checkpoint` 为准。保留数据库及事务日志，不要用旧 JSON 回退或直接降级。[已建表却缺少记录](../../packages/ema-penguin/src/runtime-lease.ts#L70)或库损坏时停写核查。
 
@@ -67,7 +67,7 @@ Penguin 宿主内的 [`ActorHost`](../../packages/ema-actor/src/host.ts) 负责�
 
 旧对话和训练样本中的动作标签只作文本保留。工具仍是 [`post`、`act` 和 `recall`](actor.md#任务与回复)。把 `act({choice})` 改为 [`act({here, world, action, args})`](#http:现场行动与回忆)，没有参数时省略 `args`。例如[走到书桌旁](../../plugins/ema-world-room-hd0/src/room-turn.ts#L89)，用 `move` 配合 `args: {object: "desk"}`，不用地点名当动作。不要重放旧动作编号，也不要把上轮的 `here` 用在下一轮。
 
-[`refreshDialoguePrefix`](../../packages/ema-persona/src/sync.ts#L624) 只更新[能完整识别的旧版说明](../../packages/ema-persona/src/sync.ts#L523)，不改源人设。自行编辑的提示和 [`ema-world` 技能](../../packages/ema-persona/src/sync.ts#L488)需在 Penguin 中核对。MCP [工具定义改变](../../packages/ema-actor/src/connection.ts#L120)时，角色会用新的模型会话接续，保留原来的角色身份和聊天记录。
+[`refreshDialoguePrefix`](../../packages/ema-persona/src/sync.ts#L624) 只更新[能完整识别的旧版说明](../../packages/ema-persona/src/sync.ts#L523)，不改源人设。自行编辑的提示和 [`ema-world` 技能](../../packages/ema-persona/src/sync.ts#L488)需在 Penguin 中核对。MCP [工具定义改变](../../packages/ema-actor/src/connection.ts#L151)时，角色会用新的模型会话接续，保留原来的角色身份和聊天记录。
 
 ## 旧会话与回执
 
@@ -101,7 +101,7 @@ Penguin 宿主内的 [`ActorHost`](../../packages/ema-actor/src/host.ts) 负责�
 
 适配器模块导出 `WORLD_ID`、`createWorld`，通过 [`WorldSource`](../../plugins/use-ema/src/world-contract.ts) 绑定，只在 [World 子进程](boot.md#penguin-装配顺序)创建适配器。跨世界访问改用 `ctx.access`。
 
-**B 站与 QQ。** B 站插件须与应用一同更新。应用[提供 `openLedger`](../../packages/ema/src/world/world-main.ts#L129)，插件[用完即关](../../plugins/ema-world-bilibili/src/world-auth-media.ts#L486)，不能混用期望共享账本的旧版。站内视频还要有 [media 回调](../../plugins/use-ema/src/world-contract.ts#L33)，只为本批获准链接提供[视频操作](../../plugins/ema-world-bilibili/src/media.ts#L48)。[Room](../../plugins/ema-world-room/runtime/server/studio.mjs#L118) 与宿主须同步更新：改用 [`POST /world/activity/qq-screen`](../../packages/ema/src/world/hub-cognitive-routes.ts#L79) 只读查询当前设备，不再走 Persona 接口。旧版 QQ 仍可挂载，但缺少 [contact.screen 回调](../../packages/ema-actor/src/host.ts#L35)就不能[读取配对屏幕](../../packages/ema-actor/src/receipts.ts#L221)。分别核对当前链接能否使用 `inspect`、`watch`、`listen` 及配对账号能否返回屏幕记录；挂载、登录或 `capabilities.media` 不能代替这些检查。
+**B 站与 QQ。** B 站插件须与应用一同更新。应用[提供 `openLedger`](../../packages/ema/src/world/world-main.ts#L129)，插件[用完即关](../../plugins/ema-world-bilibili/src/world-auth-media.ts#L486)，不能混用期望共享账本的旧版。站内视频还要有 [media 回调](../../plugins/use-ema/src/world-contract.ts#L33)，只为本批获准链接提供[视频操作](../../plugins/ema-world-bilibili/src/media.ts#L48)。[Room](../../plugins/ema-world-room/runtime/server/studio.mjs#L118) 与宿主须同步更新：改用 [`POST /world/activity/qq-screen`](../../packages/ema/src/world/hub-cognitive-routes.ts#L79) 只读查询当前设备，不再走 Persona 接口。旧版 QQ 仍可挂载，但缺少 [contact.screen 回调](../../packages/ema-actor/src/host.ts#L36)就不能[读取配对屏幕](../../packages/ema-actor/src/receipts.ts#L218)。分别核对当前链接能否使用 `inspect`、`watch`、`listen` 及配对账号能否返回屏幕记录；挂载、登录或 `capabilities.media` 不能代替这些检查。
 
 **同版切换服务与调用方。** 伙伴原机的 `use-ema`、本机和跨机 Studio、独立 Room 及 [SDK 调用方](../../plugins/use-ema/src/module.ts) 都按[现行方法和路径](#http:studio-与工坊)访问，不保留旧地址。先核对[未完成的回合](storage.md#私聊回执与重试)与编辑回执，不要换编号补发。升级前打开的音色或启停设置若返回 [409 stale](../../plugins/use-ema/src/routes/preferences.ts#L38)，重新读取后再确认。`GET /health` 可查服务版本，不能证明另一端已经升级。
 
@@ -125,7 +125,7 @@ WorldHub 不自建输入队列。EMA 应用为受管角色[打开收件箱](../.
 
 **对话。** 构造来信时不再传 `flowState` 或维护 `EmaConversationFlowTracker`。提示词用 [`formatBatchToXml`](../../packages/ema-cognition/src/input-xml.ts) 格式化[原消息和时间](../../packages/ema-cognition/src/world-turn.ts#L122)，不加载收件队列。
 
-**主动发言。** [`WorldObservation`](../../packages/ema-actor/src/observation.ts) 的 `recipient.targets` 为 `readonly PostTarget[]`（[ema-action](../../packages/ema-action/src/index.ts)）。`post(text)` 改为 `post([text], check)`，执行前调用 `check()`。旧 QQ 主动目标缺少 [`prepare`](../../plugins/ema-world-qqbot/src/delivery.ts#L178) 时须升级至宿主同版；[被动通道不必提供 `offers`](../../packages/ema-actor/src/observation.ts#L67)。主动联系仍限一条，`queued` 只排队，[原群确认](../../plugins/ema-world-qqbot/src/delivery.ts#L46)才算发出。
+**主动发言。** [`WorldObservation`](../../packages/ema-actor/src/observation.ts) 的 `recipient.targets` 为 `readonly PostTarget[]`（[ema-action](../../packages/ema-action/src/index.ts)）。`post(text)` 改为 `post([text], check)`，执行前调用 `check()`。旧 QQ 主动目标缺少 [`prepare`](../../plugins/ema-world-qqbot/src/delivery.ts#L178) 时须升级至宿主同版；[被动通道不必提供 `offers`](../../packages/ema-actor/src/observation.ts#L66)。主动联系仍限一条，`queued` 只排队，[原群确认](../../plugins/ema-world-qqbot/src/delivery.ts#L46)才算发出。
 
 **B 站通用类型。** 插件不再转出 `createTemporalEnvelope`、`formatAgentRelativeTime`、`EmaActionDoc`、`EmaChannel`、`EmaChannelItem`、`EmaNode`、`EmaTemporalContext` 和 `EmaTemporalEnvelope`。仓内改从 [@prism-shadow/ema-world/channel.js](../../packages/ema-world/src/channel.ts) 导入。
 

@@ -1,3 +1,4 @@
+/// <reference lib="esnext.disposable" />
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { homedir } from "node:os";
@@ -17,7 +18,7 @@ import { actorBinding } from "./binding.js";
 import { observeWorld, type WorldObservation, type ActorChannel, type ContactTarget } from "./observation.js";
 import { audienceScope } from "@prism-shadow/ema-world/settings.js";
 import type { PersistentSessionResponse } from "@prism-shadow/ema-penguin/sse-stream.js";
-import { actorConnection, resolveActorContext } from "./connection.js";
+import { resolveActorContext } from "./connection.js";
 import { enqueueCompanionTurn, prepareWorldDelivery } from "./chat.js";
 import type { EmaRouter } from "@prism-shadow/ema-world/interfaces.js";
 import { canVisit as hasRoomPort, type OpenScene } from "@prism-shadow/ema-world/scene";
@@ -57,15 +58,24 @@ export type ActorPort = ScenePort & Readonly<Pick<ActorBinding, "directory" | "s
 export type Actors = Pick<ActorHost,"status"|"managed"|"port"> &
   Partial<Pick<ActorHost,"mcp"|"mcpUrl"|"requestWorld"|"mounted"|"memory"|"dream"|"create"|"canEnrol"|"setEnabled"|"snapshot"|"residence"|"local">>;
 type Owner = { instance:string; enabled:boolean; resident?:string; version?:string };
-type Worker = { port:ActorPort; active(verified?:{ record:Owner; home:string }):boolean; stop(reason?: string): Promise<void> };
-// Foreground chat may use memory without enrolling a resident clock.
-type ActorSlot = {
-  report?: ActorStatus;
-  transition?: Promise<void>;
-  worker?: Worker;
-  adapter?: Memory;
+type Address = { dir: string; role: string; home: string };
+type Installation = Address & { file: string; record: Owner; grant: ActorBinding };
+// One companion outlives any number of clock leases. Studio can use its
+// memory even before enrolment, and keeps that same installation on pause.
+type Companion = {
   memory?: InstalledMemory;
   dream?: EmaMicroDreamCoordinator;
+  instance?: string;
+  activity?: Activity;
+  failure?: string;
+};
+type Activity = {
+  owner: Installation;
+  signal: AbortSignal;
+  ready: Promise<void>;
+  stop(reason?: unknown): Promise<void>;
+  report?: ActorReport;
+  port?: ActorPort;
 };
 function offline(error: unknown): ActorStatus {
   const reason = error instanceof Error ? error.message : error;
@@ -147,7 +157,7 @@ export function runObservation(owner:ObservationOwner, observation:WorldObservat
     checkPending();
     const cfg=loadEmaGlobalConfig(configPath);
     check(cfg);
-    const ctx=await resolveActorContext(id,dir,{
+    const actor=await resolveActorContext(id,dir,{
       runtime:{dataRoot,actors:owner.actors},globalCfg:cfg,projectId:project,
       provider:model.provider,modelId:model.model_id,
     });
@@ -166,7 +176,7 @@ export function runObservation(owner:ObservationOwner, observation:WorldObservat
             scope(fresh)!==scope(cfg)) throw Error("stale");
       }
     }
-    return observeWorld(ctx.chat, actorConnection(ctx, {
+    return observeWorld(actor.turn({
       scene:observation, signal, validate:validateAudience,
       discover:event === "clock" && cfg.activities?.personas[id]?.publicShelf,
       reserve() { checkPending(); owner.reserve(); },
@@ -189,7 +199,9 @@ export class ActorHost {
   residence?: { id: string; code: Residence };
   /** Bound only by the paired viewer, checked against the live World on each read. */
   canVisit?(worldId: string): boolean;
-  private readonly slots = new Map<string, ActorSlot>();
+  private readonly companions = new Map<string, Companion>();
+  // A memory provider may return the same adapter to several companions.
+  private readonly adapters = new Set<Memory>();
   private readonly base: string;
   private readonly previous: string;
   private closing?: Promise<void>;
@@ -202,22 +214,22 @@ export class ActorHost {
     this.previous = join(dirname(cfg.configPath),"life");
   }
 
-  private slot(id: string) {
-    let slot = this.slots.get(id);
-    if (!slot) this.slots.set(id, slot = {});
-    return slot;
+  private companion(id: string) {
+    let actor = this.companions.get(id);
+    if (!actor) this.companions.set(id, actor = {});
+    return actor;
   }
 
   memory(id: string): InstalledMemory {
     if (this.closing || !SAFE_SEGMENT_RE.test(id)) throw Error("invalid_binding");
-    const slot = this.slot(id);
-    if (!slot.memory) {
+    const actor = this.companion(id);
+    if (!actor.memory) {
       const adapter = this.createMemory(id);
       if (!adapter?.id || typeof adapter.open !== "function") throw Error("invalid_binding");
-      slot.adapter = adapter;
-      slot.memory = installMemory(adapter);
+      this.adapters.add(adapter);
+      actor.memory = installMemory(adapter);
     }
-    return slot.memory;
+    return actor.memory;
   }
 
   /** Inbox requests use the current installation and archive generation. */
@@ -226,29 +238,28 @@ export class ActorHost {
     try {
       const create = this.memory(id).archive?.createCoordinator;
       if (!create) return null;
-      const slot = this.slot(id);
-      if (slot.dream?.isCurrent()) return slot.dream;
-      void slot.dream?.dispose();
-      slot.dream = create({
+      const actor = this.companion(id);
+      if (actor.dream?.isCurrent()) return actor.dream;
+      void actor.dream?.dispose();
+      actor.dream = create({
         personaId:id, personasDir:config.personasDir, globalCfg:config, runtime:{dataRoot:this.dataRoot},
       });
-      return slot.dream;
+      return actor.dream;
     } catch (error) {
       warnNonFatal("dream", error);
       return null;
     }
   }
 
-  readonly dreamStatus = (id: string) => this.slots.get(id)?.dream?.getStatus();
+  readonly dreamStatus = (id: string) => this.companions.get(id)?.dream?.getStatus();
 
   dreamStatuses() {
-    return Object.fromEntries([...this.slots].flatMap(([id, slot]) =>
-      slot.dream ? [[id, slot.dream.getStatus()]] : []));
+    return Object.fromEntries([...this.companions].flatMap(([id, actor]) =>
+      actor.dream ? [[id, actor.dream.getStatus()]] : []));
   }
 
   port(id:string): ActorPort | undefined {
-    const worker=this.slots.get(id)?.worker;
-    return worker?.active()?worker.port:undefined;
+    return this.access(id).activity?.port;
   }
 
   private get scene() {
@@ -257,117 +268,106 @@ export class ActorHost {
       ? { ...residence, openScene } : undefined;
   }
 
-  private paths(id: string) {
-    if (!SAFE_SEGMENT_RE.test(id)) throw Error("invalid_binding");
-    const role = join(this.cfg.personasDir, id);
-    // Only an existing owner can pin the old absolute path. Never enrol there.
-    const current = join(this.base,id), previous = join(this.previous,id);
-    const dir = !existsSync(current) && existsSync(join(previous,"owner.json")) ? previous : current;
-    return { dir, role, file: join(dir, "owner.json"), home: join(dir, "state"),
-      spaces: join(dir, "spaces") };
+  // A fresh read selects exactly one archive. Only a published owner can
+  // pin the old absolute path; an existing directory never grants enrolment.
+  private access(id: string): {
+    owner?: Installation; activity?: Activity; writing?: boolean; enrol?: Address; error?: string;
+  } {
+    try {
+      if (!SAFE_SEGMENT_RE.test(id)) throw Error("invalid_binding");
+      const actor = this.companions.get(id), writer = actor?.activity;
+      const role = join(this.cfg.personasDir, id);
+      const current = join(this.base, id), previous = join(this.previous, id);
+      const dir = !existsSync(current) && existsSync(join(previous, "owner.json")) ? previous : current;
+      const file = join(dir, "owner.json"), entry = lstatSync(file, { throwIfNoEntry: false });
+      let home = join(dir, "state"), spaces = join(dir, "spaces");
+      if (!entry) {
+        // Losing an admitted owner (even while paused) is revocation, not a
+        // chance to enrol the same directory again or use a standalone grant.
+        if (actor?.instance) return { error: "invalid_binding" };
+        const prior = join(homedir(), ".local/share/ema/actor-spaces", hash("sha256", role));
+        if (this.closing || [dir, previous, prior].some(path => lstatSync(path, { throwIfNoEntry: false }))) return {};
+        return { enrol: { dir, role, home } };
+      }
+      if (!entry.isFile() || realpathSync(dir) !== dir) throw Error("invalid_binding");
+      const record: Owner = json(file);
+      if (!record.instance || (actor?.instance && actor.instance !== record.instance) ||
+          record.instance !== publishedInstance(this.cfg.personasDir, id) ||
+          typeof record.enabled !== "boolean") throw Error("invalid_binding");
+
+      // Explicitly migrated residents retain their original state and grant.
+      if (record.resident !== undefined) {
+        if (dir !== current || typeof record.resident !== "string" ||
+            !/^ema-[a-z0-9]+(?:-[a-z0-9]+)*-life$/.test(record.resident)) throw Error("invalid_binding");
+        residentFile(file);
+        const local = join(homedir(), ".local", "share");
+        home = join(local, record.resident, "state");
+        spaces = join(local, "ema", "actor-spaces");
+        const state = lstatSync(home);
+        if (!state.isDirectory() || (process.getuid && (state.uid !== process.getuid() || (state.mode & 0o077))))
+          throw Error("invalid_binding");
+      }
+      if (realpathSync(home) !== home) throw Error("invalid_binding");
+      const grant = actorBinding(role, project, "studio:chat", spaces);
+      if (!grant || grant.source !== hash("sha256", home)) throw Error("invalid_binding");
+      const owner = { dir, role, file, home, grant, record };
+      if (!writer || this.closing || writer.signal.aborted)
+        return { owner, writing: !!writer, error: actor?.failure ?? "disconnected" };
+      return isDeepStrictEqual(writer.owner, owner)
+        ? { owner, writing: true, activity: writer }
+        : { owner, writing: true, error: "invalid_binding" };
+    } catch { return { error: "invalid_binding" }; }
   }
 
-  private identity(id: string) {
-    const instance = publishedInstance(this.cfg.personasDir, id);
-    if (!instance) throw Error("invalid_binding");
-    return instance;
-  }
-
-  private binding(id: string, paths = this.paths(id)) {
-    const { file, dir, role } = paths;
-    if (realpathSync(dir) !== dir || !lstatSync(file).isFile())
-      throw Error("invalid_binding");
-    const record: Owner = json(file);
-    if (record.instance !== this.identity(id) || typeof record.enabled !== "boolean")
-      throw Error("invalid_binding");
-    // Only an explicitly migrated owner can retain the resident's existing archive.
-    if (record.resident !== undefined) {
-      if (dirname(dir) !== this.base || typeof record.resident !== "string" ||
-          !/^ema-[a-z0-9]+(?:-[a-z0-9]+)*-life$/.test(record.resident)) throw Error("invalid_binding");
-      residentFile(file);
-      const local = join(homedir(), ".local", "share");
-      paths.home = join(local, record.resident, "state");
-      paths.spaces = join(local, "ema", "actor-spaces");
-      const state = lstatSync(paths.home);
-      if (!state.isDirectory() || (process.getuid && (state.uid !== process.getuid() || (state.mode & 0o077))))
-        throw Error("invalid_binding");
-    }
-    if (realpathSync(paths.home) !== paths.home) throw Error("invalid_binding");
-    const grant = actorBinding(role, project, "studio:chat", paths.spaces);
-    if (!grant || grant.source !== hash("sha256", paths.home)) throw Error("invalid_binding");
-    return { ...paths, grant, record };
-  }
-
-  // Only a genuinely unmanaged directory may use an independent installation.
-  // A paused companion can still read its own archive; a revoked grant cannot.
+  // A revoked grant must not fall through to an independent installation.
   managed(directory: string, projectId: string): {binding?: ActorBinding; offline: boolean} | undefined {
-    const { status, grant } = this.inspect(basename(directory));
-    if (status.state === "unmanaged") return;
+    const { owner, activity, error } = this.access(basename(directory));
+    if (!owner && !error) return;
+    const grant = owner?.grant;
     if (!grant || grant.directory !== resolve(directory) || grant.project !== projectId) return {offline: true};
-    return {binding: grant, offline: status.state !== "online"};
+    return {binding: grant, offline: !activity?.port};
   }
 
   // Pausing closes the writer, not access to the actor's own committed history.
   readonly snapshot = (binding: ActorBinding, now: number) => {
     try {
-      const owner = this.binding(binding.persona);
+      const { owner, activity, writing } = this.access(binding.persona);
+      if (!owner || !isDeepStrictEqual(owner.grant, binding)) return;
       const { home, grant, record } = owner;
-      if (!isDeepStrictEqual(grant, binding)) return;
       const residence = this.scene;
-      const slot = this.slots.get(binding.persona), worker = slot?.worker;
-      if (worker) {
-        if (!worker.active(owner)) return;
-      } else {
-        // Starting and draining can still hold the exclusive checkpoint.
-        if (slot?.transition) return;
+      if (!activity?.port) {
+        if (writing) return;
         if (record.resident) residentFile(join(home, "writer.sqlite"));
         if (!readRuntimeCheckpoint(home, grant.source, residence?.id ?? null)?.source) return;
       }
       // A live body does not require reading any historical records.
-      return { get recorded() { return residence?.code.readEpisodes?.(home, grant, now); }, body: worker?.port.body?.() };
+      return { get recorded() { return residence?.code.readEpisodes?.(home, grant, now); }, body: activity?.port?.body?.() };
     } catch { return undefined; }
   };
 
   status(id: string): ActorStatus {
-    return this.inspect(id).status;
+    const { owner, activity, error } = this.access(id);
+    if (!owner) return error ? offline(error) : { state: "unmanaged" };
+    const { enabled, version } = owner.record;
+    const status: ActorStatus = !enabled ? { state: "paused" }
+      : !activity ? offline(error)
+      : !activity.port ? { state: "starting" }
+      : { ...activity.report, state: "online",
+          canVisit: !!this.residence && !!this.canVisit?.(this.residence.id) && hasRoomPort(activity.port) };
+    return version ? { ...status, version } : status;
   }
 
-  private inspect(id: string): {status: ActorStatus; grant?: ActorBinding} {
-    try {
-      const paths = this.paths(id);
-      const slot = this.slots.get(id);
-      if (!lstatSync(paths.file, {throwIfNoEntry: false}))
-        return {status: slot?.report ? offline("invalid_binding") : {state: "unmanaged"}};
-      const binding = this.binding(id, paths);
-      const { enabled, version } = binding.record;
-      let status: ActorStatus;
-      if (!enabled) status = { state: "paused" };
-      else if (this.closing || !slot?.report) status = offline("disconnected");
-      else if (slot.report.state !== "online") status = slot.report;
-      else if (!slot.worker) status = { state: "starting" };
-      else status = slot.worker.active(binding)
-        ? { ...slot.report, canVisit: !!this.residence && !!this.canVisit?.(this.residence.id) && hasRoomPort(slot.worker.port) }
-        : offline("invalid_binding");
-      return {status: version ? { ...status, version } : status, grant: binding.grant};
-    } catch { return {status: offline("invalid_binding")}; }
-  }
-
-  // Merely opening Studio never adopts an existing archive.
-  canEnrol(id: string) {
-    const { dir, role } = this.paths(id);
-    return !this.closing && !this.slots.get(id)?.report && ![
-      dir, join(this.previous, id),
-      join(homedir(), ".local/share/ema/actor-spaces", hash("sha256", role)),
-    ].some(path => lstatSync(path, { throwIfNoEntry: false }));
-  }
+  canEnrol(id: string) { return !!this.access(id).enrol; }
 
   async create(id: string, enabled: boolean) {
     if (this.closing) return offline("disconnected");
-    const { dir, role, home } = this.paths(id);
+    const { enrol } = this.access(id);
+    if (!enrol) return offline("invalid_binding");
+    const { dir, role, home } = enrol;
     let draft: string | undefined;
     try {
-      if (!this.canEnrol(id)) return offline("invalid_binding");
-      const instance = this.identity(id);
+      const instance = publishedInstance(this.cfg.personasDir, id);
+      if (!instance) return offline("invalid_binding");
       directory(this.base);
       // Publish the owner and grant together so a failed first attempt is retryable.
       draft = mkdtempSync(join(this.base, ".new-"));
@@ -383,13 +383,16 @@ export class ActorHost {
       if (draft) rmSync(draft, { recursive: true, force: true });
       return offline(error);
     }
-    if (enabled) await this.start(id);
-    return this.status(id);
+    return this.apply(id);
   }
 
-  async setEnabled(id: string, enabled: boolean) {
+  setEnabled(id: string, enabled: boolean) { return this.apply(id, enabled); }
+
+  private async apply(id: string, requested?: boolean) {
     if (this.closing) return offline("disconnected");
-    const { file, record } = this.binding(id);
+    const { owner, activity } = this.access(id);
+    if (!owner) return offline("invalid_binding");
+    const { file, record } = owner;
     const publish = (enabled: boolean) => {
       // A second pause must invalidate a start offered during the first one.
       const version = crypto.randomUUID(), temp = file + "-" + version;
@@ -398,56 +401,47 @@ export class ActorHost {
       renameSync(temp, file);
       return next;
     };
-    const changed = record.enabled !== enabled && publish(enabled);
-    await this.start(id);
+    const changed = requested !== undefined && record.enabled !== requested && publish(requested);
+    if (changed) owner.record = changed;
+    try {
+      if (!changed && activity) await activity.ready;
+      else {
+        const actor = this.companion(id);
+        actor.instance = owner.record.instance;
+        const drained = actor.activity?.stop();
+        if (owner.record.enabled) await this.open(actor, owner, drained);
+        else await drained;
+      }
+    } catch (error) { warnNonFatal("actor-stop", error); }
     const status = this.status(id);
     // A failed resume must not turn into a start on reload. Never undo another owner's change.
-    if (changed && enabled && status.state === "offline" && status.version === changed.version &&
+    if (changed && requested && status.state === "offline" && status.version === changed.version &&
         isDeepStrictEqual(json(file), changed)) publish(false);
     return status;
   }
 
   restore() {
-    for (const root of [this.base,this.previous]) {
-      if (!lstatSync(root,{throwIfNoEntry:false})?.isDirectory()) continue;
-      for (const entry of readdirSync(root,{withFileTypes:true})) {
-        const id=entry.name;
-        if (entry.isDirectory() && SAFE_SEGMENT_RE.test(id) && this.paths(id).dir===join(root,id)) void this.start(id);
-      }
+    const ids = new Set<string>();
+    for (const root of [this.base, this.previous]) {
+      if (!lstatSync(root, { throwIfNoEntry: false })?.isDirectory()) continue;
+      for (const entry of readdirSync(root, { withFileTypes: true }))
+        if (entry.isDirectory() && SAFE_SEGMENT_RE.test(entry.name)) ids.add(entry.name);
     }
+    for (const id of ids) void this.apply(id);
   }
 
-  private start(id: string) {
-    const slot = this.slot(id);
-    slot.report ??= offline("disconnected");
-    const next = (slot.transition ?? Promise.resolve()).then(() => this.sync(id, slot));
-    slot.transition = next;
-    return next.finally(() => { if (slot.transition === next) delete slot.transition; });
-  }
-
-  private async sync(id: string, slot: ActorSlot) {
-    if (this.closing) return;
-    try {
-      const binding = this.binding(id);
-      const { worker } = slot;
-      if (worker?.active(binding)) return;
-      // A disconnected scene still owns the writer until its Room drains.
-      if (worker) await worker.stop();
-      const { record: initial, home, role, grant, dir } = binding;
-      if (!initial.enabled || this.closing) return;
-      const residence = this.scene;
-      slot.report = { state: "starting" };
-      const abort = new AbortController();
-      const memory = this.memory(id);
-      const active: Worker["active"] = verified => {
-        try {
-          if (this.closing || abort.signal.aborted) return false;
-          const current = verified ?? this.binding(id);
-          return current.home === home && current.record.enabled && initial.instance === current.record.instance &&
-            initial.resident === current.record.resident && initial.version === current.record.version;
-        } catch { return false; }
-      };
+  // A replacement revokes its predecessor immediately but waits for its writer.
+  private open(actor: Companion, owner: Installation, drained?: Promise<void>) {
+    const { record: initial, home, role, grant, dir } = owner;
+    const id = grant.persona;
+    const abort = new AbortController();
+    const resources = new AsyncDisposableStack();
+    const active = (): boolean => this.access(id).activity === activity;
+    resources.defer(() => { if (actor.activity === activity) delete actor.activity; });
+    const opening = (drained ?? Promise.resolve()).then(async () => {
       if (!active()) throw Error("invalid_binding");
+      const residence = this.scene;
+      const memory = this.memory(id);
       // Validate file ownership here; the writer must recover any hot journal
       // before it can require an existing checkpoint for a resident.
       if (initial.resident) residentFile(join(home, "writer.sqlite"));
@@ -481,56 +475,49 @@ export class ActorHost {
       const port = await startActor(home, {
         binding: { ...grant, resident: initial.resident !== undefined },
         observe, active, residence, channel, idleUntil, memory: memory.autonomous ?? null,
-        report(status) { if (!abort.signal.aborted) slot.report = { ...status, state: "online" }; },
-        fail(reason) {
-          if (abort.signal.aborted) return;
-          abort.abort();
-          void slot.worker?.stop(reason).catch(error => warnNonFatal("actor-stop", error));
-        },
+        report(status) { activity.report = status; },
+        fail(reason) { void stop(reason).catch(error => warnNonFatal("actor-stop", error)); },
       });
-      let closeRoom: (() => Promise<void>) | undefined;
-      let stopping: Promise<void> | undefined;
-      const stop = (reason = "disconnected") => stopping ??= (async () => {
-        abort.abort();
-        slot.report = offline(reason);
-        try {
-          const closing = await Promise.allSettled([
-            Promise.resolve().then(() => this.releaseActor?.(id, initial.instance)),
-            Promise.resolve().then(closeRoom),
-          ]);
-          const failed = closing.find(r => r.status === "rejected");
-          await port.close();
-          if (failed) throw failed.reason;
-        } finally { delete slot.worker; }
-      })();
-      if (!active()) return await stop();
+      resources.defer(() => port.close());
+      resources.defer(() => this.releaseActor?.(id, initial.instance));
+      if (!active()) throw Error("invalid_binding");
       if (initial.resident && port.openResidentRoom) {
-        try { closeRoom = await port.openResidentRoom(); }
-        catch (err) { return await stop(err instanceof Error && err.message === "invalid_binding" ? "invalid_binding" : "disconnected"); }
-        if (!active()) return await stop();
+        try { resources.defer(await port.openResidentRoom()); }
+        catch (err) { throw err instanceof Error && err.message === "invalid_binding" ? err : Error("disconnected"); }
+        if (!active()) throw Error("invalid_binding");
       }
-      slot.worker = { port, active, stop };
-    } catch (err) {
-      if (!this.closing && !slot.worker) slot.report = offline(err);
-    }
+      activity.port = port;
+    });
+
+    let stopping: Promise<void> | undefined;
+    const release = () => resources.disposeAsync();
+    const stop = (reason: unknown = "disconnected") => {
+      if (!stopping) {
+        stopping = opening.then(release, release);
+        actor.failure = offline(reason).reason;
+        abort.abort();
+      }
+      return stopping;
+    };
+    const activity: Activity = { owner, signal: abort.signal, stop, ready: opening.catch(stop) };
+    actor.failure = undefined;
+    actor.activity = activity;
+    return activity.ready;
   }
 
-  dispose() { return this.closing ??= this.shutdown(); }
+  dispose() { return this.closing ??= Promise.resolve().then(() => this.shutdown()); }
 
   private async shutdown() {
     this.mcp.dispose();
-    const slots = [...this.slots.values()];
+    const actors = [...this.companions.values()];
     // Pending starts and the room writer settle before releasing their readers.
-    const stopped = await Promise.allSettled(slots.map(async slot => {
-      await slot.transition;
-      await slot.worker?.stop();
-    }));
-    const adapters = new Set(slots.map(slot => slot.adapter));
+    const stopped = await Promise.allSettled(actors.map(actor => actor.activity?.stop()));
     const released = await Promise.allSettled([
-      ...slots.map(slot => slot.dream?.dispose()),
-      ...Array.from(adapters, async adapter => adapter?.dispose?.()),
+      ...actors.map(actor => actor.dream?.dispose()),
+      ...Array.from(this.adapters, async adapter => adapter.dispose?.()),
     ]);
-    this.slots.clear();
+    this.companions.clear();
+    this.adapters.clear();
     const failed = [...stopped, ...released].find(r => r.status === "rejected");
     if (failed) throw failed.reason;
   }

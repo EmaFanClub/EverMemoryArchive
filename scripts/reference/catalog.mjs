@@ -24,7 +24,7 @@ const packages = {
   "ema-actor": [
     "内部能力",
     "接收来信、安排观察，在同一角色会话里发言和行动。",
-    "[角色宿主](../../packages/ema-actor/src/host.ts)管理实例、记忆和[时钟](../../packages/ema-actor/src/clock.ts)。[收件箱](../../packages/ema-actor/src/inbox.ts)和[观察](../../packages/ema-actor/src/observation.ts)共用[前台会话](../../packages/ema-actor/src/session.ts)，经 [MCP](#interfaces/ActorMcp) 核实[本轮动作](../../packages/ema-actor/src/actions.ts)。",
+    "[角色宿主](../../packages/ema-actor/src/host.ts)管理实例、记忆和[时钟](../../packages/ema-actor/src/clock.ts)。[私聊](../../packages/ema-actor/src/private-chat.ts)、[世界来信](../../packages/ema-actor/src/world-dispatch.ts)和[观察](../../packages/ema-actor/src/observation.ts)接续同一份[角色记录](../../packages/ema-actor/src/session.ts)，经 [MCP](#interfaces/ActorMcp) 核实[本轮动作](../../packages/ema-actor/src/actions.ts)。",
     "actor",
   ],
   "ema-transcript": [
@@ -207,7 +207,7 @@ const contracts = [
     EmaWorldContribution: "Penguin 接收的[世界声明](../../packages/ema-world/src/world-ipc.ts#L16)包含标识、能力和跨世界操作，不含连接参数。",
     WorldSource: "返回已安装的模块地址，返回 `undefined` 则不挂载。适配器启动参数由 `options` 交给自己的工厂；联系人、媒体与[住处](world.md#hd0-与-room)的本机能力不经 IPC 发送。",
     EmaWorldFactoryDeps: "插件创建适配器时取得的[配置、存储和可选回调](../../packages/ema/src/installed.ts#L37)。只有接入的住处取得 `publishScene`，向应用推送现场变化。",
-    WorldContact: "插件按频道核对[已配对的联系人与设备](../../packages/ema-actor/src/host.ts#L34)。回复窗口未知不等于获准；屏幕记录也只在获得授权后提供。",
+    WorldContact: "插件按频道核对[已配对的联系人与设备](../../packages/ema-actor/src/host.ts#L35)。回复窗口未知不等于获准；屏幕记录也只在获得授权后提供。",
   }],
   [world + "world-ipc.ts", "world", {
     EmaWorldCompanionDispatchRequest: "适配器交给应用的来信，包含来源频道、说话人、内容和可选的接收角色。",
@@ -303,8 +303,8 @@ const contracts = [
     InboundClaim: ["同一批来信的行动和回复共用交接记录。查询动作不算执行；只有世界确认的发言才写成回复。", "InboundClaim.action", "InboundClaim.post", "recordWorldPost", "InboundClaim.remaining"],
   }],
   [actor + "session.ts", "actor:任务与回复", {
-    ActorConnection: ["Actor 为本轮接入现场来源、记忆实现、模型连接、授权检查和读写能力。世界来信与私聊共用会话，分别处理发言。", "receiveWorld", "receivePrivate"],
-  }, actor + "world.ts"],
+    ActorTurn: ["每轮把这位伙伴的会话记录和当时可用的现场、记忆、模型与权限交给同一个入口。私聊、世界来信和自主观察分别说明她收到了什么。", "runActorSession"],
+  }],
   [memory + "turn.ts", "memory:替换角色记忆", {
     OpenTurn: ["本轮可传给角色的记忆。按剩余篇幅给出材料，可以提供查询、检索准备和缩减内容的能力。", "openArchive"],
     TurnMemory: "按实际接通的模型会话选取上文；可以接收接单、提交或失败的通知。当前活动单独来自感知。",
@@ -368,7 +368,7 @@ const contracts = [
   }, transcript + "store.ts"],
   [actor + "chat.ts", "actor:提交与回执", {
     PersonaChatSession: ["应用内部的消息快照，含重置标识与可选的会话进度。[工坊聊天接口](../../plugins/use-ema/src/routes/chat.ts)只返回显示字段和消息，不含模型句柄或进度。", "getPersonaChatState", "chatStore"],
-    PersonaChatMessage: ["宿主使用的带编号消息。delivery 是旧气泡的回放语气，worldReceipt 是世界动作回执。设备发言也按[平台回执](../../packages/ema-actor/src/actions.ts)记入同一份会话。", "prepareWorldDelivery"],
+    PersonaChatMessage: ["带编号的消息。delivery 是旧气泡的回放语气，worldReceipt 是世界返回的动作回执，不是台词。设备发言按[平台确认](../../packages/ema-actor/src/actions.ts)记入同一份会话。", "prepareWorldDelivery"],
   }],
   [actor + "inbox.ts", "resources", {
     Inbox: ["角色收件箱。按角色分批处理来信和延迟提醒，并核对已交出的动作与回复。", "openInbox"],
@@ -740,7 +740,7 @@ export function catalog(ctx) {
       inventoryRows(types.filter((t) => pluginIfaces.has(t.name))),
       "## 运行时契约",
       "宿主把 " + iface("EmaInput") + " 按频道交给 " + iface("WorldIncoming") + "。来信、私聊和 " + iface("WorldObservation") +
-        " 通过 " + iface("ActorConnection") + " 接入角色会话。" + iface("PersonaChatSession") + " 是本地快照。默认 " + iface("Memory") + " 把可见的记录组成 " + iface("ActorFrame") +
+        " 各自提供输入。" + iface("ActorTurn") + " 包含伙伴的会话快照 " + iface("PersonaChatSession") + " 和本轮可用的资源。默认 " + iface("Memory") + " 把可见的记录组成 " + iface("ActorFrame") +
         "；后台另从符合条件的回合提取场景，更新 " + iface("CompanionCognitiveState") + " 中的索引。",
       inventoryRows(types.filter((t) => !pluginIfaces.has(t.name))),
     ),
