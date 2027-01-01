@@ -175,7 +175,7 @@ export function renderThread(rows: readonly TeacherRow[], link?: StudioLink, pro
         link={final ? link : undefined} propose={final ? propose : undefined} />);
     }
   }
-  const history = draw(target, content, () => renderThread(rows, link, propose, waiting), waiting);
+  const history = draw(target, content, () => renderThread(rows, link, propose, waiting), waiting ? "Ema" : "");
   if (pane.classList.contains("has-history") !== history) {
     pane.classList.toggle("has-history", history);
     const input = document.getElementById("use-chat-input") as HTMLTextAreaElement | null;
@@ -221,7 +221,7 @@ const Companion = memo(function Companion(props: CompanionProps) {
   </div>;
 });
 
-export const renderCompanionThread: StudioView["renderCompanionThread"] = (rows, actor, toggleOs) => {
+export const renderCompanionThread: StudioView["renderCompanionThread"] = (rows, actor, toggleOs, waiting) => {
   // The editor shares the scroll container, not this React root.
   const target = companionRoot ??= createRoot(document.getElementById("companion-thread")!);
   const avatar = actor.avatar?.startsWith("data:image/") ? actor.avatar : undefined;
@@ -232,16 +232,16 @@ export const renderCompanionThread: StudioView["renderCompanionThread"] = (rows,
   draw(target, content, () => {
     const pane = document.getElementById("use-messages-stream")!;
     const follow = followsThread(pane);
-    renderCompanionThread(rows, actor, toggleOs);
+    renderCompanionThread(rows, actor, toggleOs, waiting);
     if (follow) pane.scrollTop = pane.scrollHeight;
-  });
+  }, waiting ? actor.name : "");
 };
 
 // A manual edit belongs to this open desk, not the model transcript or the actor's archive.
 const receipts: { at: number; result: StudioResult; previous: boolean }[] = [];
 let active: { count: number; redraw(): void } | undefined;
 
-function draw(target: Root, content: ReactNode[], redraw: () => void, waiting = false) {
+function draw(target: Root, content: ReactNode[], redraw: () => void, waiting: string) {
   active = { count: content.length, redraw };
   // Insert after keying the real rows. Two edits at one boundary keep their original order.
   for (let i = receipts.length - 1; i >= 0; --i) {
@@ -250,8 +250,8 @@ function draw(target: Root, content: ReactNode[], redraw: () => void, waiting = 
     content.splice(at, 0, <Receipt key={"edit:" + i} result={result} previous={previous ? label : undefined} />);
   }
   // The temporary tail has no place in the transcript or in a manual receipt's row count.
-  if (waiting) content.push(<Waiting key="waiting" className="teacher-typing" label="等待 Ema 回复">
-    <span aria-hidden="true">Ema</span>
+  if (waiting) content.push(<Waiting key="waiting" className="teacher-typing" label={`等待 ${waiting} 回复`}>
+    <span aria-hidden="true">{waiting}</span>
     <Skeleton /><Skeleton /><Skeleton />
   </Waiting>);
   flushSync(() => target.render(content));

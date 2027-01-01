@@ -42,7 +42,19 @@ export interface EmaEnvironment {
 
 export type Ema = Awaited<ReturnType<typeof startEma>>;
 
-/** One running application. A failed startup unwinds the same resources as stop(). */
+// Studio playback is independent of permission to synthesize for a World.
+function worldVoice(senses: ReturnType<typeof createSenseRuntime>) {
+  return {
+    voiceStatus: () => senses.getWorldTtsSynthesizer()?.getPublicStatus() ?? null,
+    async synthesize({ text, emotion }) {
+      const tts = senses.getWorldTtsSynthesizer();
+      if (!tts?.isConfigured) throw Error("Voice unavailable");
+      return tts.synthesize({ text, emotion, outputFormat: "silk" });
+    },
+  } satisfies Handlers<WorldVoice>;
+}
+
+/** A single lifetime for the installed Worlds, actors and their entry points. */
 export async function startEma({
   dataRoot, emaDataDir, channels, getVoiceSettings, memory, mcpUrl, personas = [], installWorlds, mount,
   worldEntry = new URL("./world/world-main.js", import.meta.url),
@@ -50,6 +62,8 @@ export async function startEma({
   const emaConfig = ensureEmaGlobalConfig({ dataRoot, emaDataDir });
   const { configPath } = emaConfig;
   const resources = new AsyncDisposableStack();
+  const own = <T extends { dispose(): void | Promise<void> }>(item: T) =>
+    resources.adopt(item, value => value.dispose());
   let stopping: Promise<void> | undefined;
   // Publish the promise first: a binding may call stop again while being detached.
   const stop = () => stopping ??= Promise.resolve().then(() => resources.disposeAsync());
@@ -58,50 +72,42 @@ export async function startEma({
     const world = new WorldProcess<LocalWorld>();
     const { worlds = [], local, residence, rooms = [] } =
       await installWorlds?.(world.ownerRequest.bind(world), resources) ?? {};
-    world.local = local;
 
-    // World and media stay available until every user of them has drained.
+    // Reverse order: drain mail and viewers, release actors, then World and media.
     const senses = createSenseRuntime(getVoiceSettings);
-    const mediaScratchpad = resources.adopt(new EmaMediaScratchpad({
+    const mediaScratchpad = own(new EmaMediaScratchpad({
       dir: join(emaConfig.world.dataDir, "media-scratchpad"),
       getAudioTranscriber: senses.getSttTranscriber,
-    }), media => media.dispose());
-    resources.defer(() => world.dispose());
-    const actors = resources.adopt(new ActorHost(
+    }));
+    own(world);
+    const actors = own(new ActorHost(
       dataRoot, emaConfig, world.openScene, requestWorld.bind(null, world), memory, world.releaseActor,
-    ), host => host.dispose());
-    actors.local = local;
+    ));
+    actors.local = world.local = local;
     actors.residence = residence;
     actors.mounted = id => world.mounted.has(id);
     actors.mcpUrl = mcpUrl;
 
-    const app = {
-      stop,
-      dataRoot, configPath, actors, worldClient: world,
-      worldPlugins: worlds.map(({ worldId, displayName, description, packageName, capabilities, operations }) =>
-        ({ worldId, displayName, description, packageName, capabilities, operations })),
-      builtinPersonas: personas, getTtsSynthesizer: senses.getTtsSynthesizer,
-    };
-
+    const runtime = { dataRoot, configPath, actors, worldClient: world };
     const room = rooms.length
-      ? resources.adopt(new RoomProcess(world, id => pairedRoom(id, app)), viewer => viewer.dispose())
+      ? own(new RoomProcess(world, id => pairedRoom(id, runtime)))
       : undefined;
-    const inbox = resources.adopt(openInbox({
-      dataRoot, emaConfig, actors, worldClient: world, mediaScratchpad,
-    }), inbox => inbox.dispose());
+    const inbox = own(openInbox({ ...runtime, emaConfig, mediaScratchpad }));
 
     // The World can deliver mail during boot. Don't claim it until actors can act.
     const loadLatestConfig = configReader(emaConfig);
     registerHubCognitiveRoutes(world, { inbox, senses, actors, loadLatestConfig });
     registerHubMemoryAndMemoRoutes(world, loadLatestConfig);
-    await world.start({ entry: worldEntry, dataRoot, configPath, channels, entries: worlds, residence: residence?.id }, inbox, {
-      voiceStatus: () => senses.getWorldTtsSynthesizer()?.getPublicStatus() ?? null,
-      async synthesize({ text, emotion }) {
-        const tts = senses.getWorldTtsSynthesizer();
-        if (!tts?.isConfigured) throw Error("Voice unavailable");
-        return tts.synthesize({ text, emotion, outputFormat: "silk" });
-      },
-    } satisfies Handlers<WorldVoice>);
+    await world.start({
+      entry: worldEntry, dataRoot, configPath, channels, entries: worlds, residence: residence?.id,
+    }, inbox, worldVoice(senses));
+
+    // Publish only public metadata, never installation grants or private settings.
+    const app = {
+      ...runtime, stop, builtinPersonas: personas, getTtsSynthesizer: senses.getTtsSynthesizer,
+      worldPlugins: worlds.map(({ worldId, displayName, description, packageName, capabilities, operations }) =>
+        ({ worldId, displayName, description, packageName, capabilities, operations })),
+    };
     if (room) for (const { bind, paired } of rooms) {
       if (paired) actors.canVisit = room.matches;
       resources.defer(bind(paired ? room.start : room.remote));

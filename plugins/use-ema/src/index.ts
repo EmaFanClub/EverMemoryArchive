@@ -1,14 +1,4 @@
-/**
- * @penguinharness/use-ema — Penguin service for EverMemoryArchive (EMA).
- *
- * Contributes:
- * - `PluginConfigProvider.groups` for the optional Studio voice service;
- * - `HttpModule.routes` for the EMA API and Actor MCP;
- * - `ema.setup` and skills for managing companions without a workbench;
- * - `UseEmaPlugin.personas` slot (`EmaPersonaRegistry`) accepting built-in character card
- *   contributions from separate persona plugin packages.
- */
-
+/** Penguin supplies the installations and mounts the running EMA application. */
 import fs from "node:fs";
 import { createHash } from "node:crypto";
 import path from "node:path";
@@ -85,71 +75,67 @@ export abstract class PenguinSetupUsage {
   ): Promise<Array<{ date: string; cost: number }>>;
 }
 
+type Contributions = ClassCtx["contributions"];
+const text = (value: unknown) => typeof value === "string" ? value.trim() : "";
+function safeId(value: unknown) {
+  if (typeof value !== "string") return;
+  try { return assertSafeId(value, "contribution"); } catch { return; }
+}
+
+// A residence can receive private checkpoints. Verify the installed entry, never data.packageName.
+function verifyResidence(url: URL, worldId: string, { from, id }: Contributions[string][number]) {
+  const main = fs.realpathSync(url);
+  const dir = path.dirname(path.dirname(main));
+  const pkg = JSON.parse(fs.readFileSync(path.join(dir, "package.json"), "utf8"));
+  const table = JSON.parse(fs.readFileSync(path.join(dir, "ifaces.json"), "utf8"));
+  const declared = from && table.modules?.[from]?.contributes?.["UseEmaPlugin.worlds"];
+  if (pkg.name !== `@penguinharness/ema-world-room-${worldId}` || path.resolve(dir, pkg.main) !== main ||
+      !Array.isArray(declared) || !declared.some(item => item.id === id && item.worldId === worldId))
+    throw Error("Invalid residence installation: " + worldId);
+}
+
 // Each connector owns [world.<id>], never the host's routing or installation keys.
 const RESERVED_WORLD_IDS = new Set(["channel", "routes", "data_dir", "bindings"]);
 
-async function collectWorldContributions(
-  contributions: ClassCtx["contributions"],
+async function installWorlds(
+  contributions: Contributions,
   request: (owner: { world: string }, req: Request) => Promise<Response>,
-  mounts: AsyncDisposableStack,
+  resources: AsyncDisposableStack,
 ) {
-  const worldsById = new Map<string, RegisteredWorldPluginEntry>();
+  const worlds = new Map<string, RegisteredWorldPluginEntry>();
   const local = new Map<string, LocalWorld>();
   const homes: RegisteredWorldPluginEntry[] = [];
   for (const entry of contributions.worlds ?? []) {
-    const data = entry.data as unknown as EmaWorldContribution;
-    const source = entry.code as WorldSource | undefined;
-    if (typeof data?.worldId !== "string" || typeof source !== "function") continue;
-    let safeWorldId: string;
-    try {
-      safeWorldId = assertSafeId(data.worldId, "worldId");
-    } catch {
-      continue;
-    }
-    if (RESERVED_WORLD_IDS.has(safeWorldId)) {
-      throw new Error(
-        `[use-ema] Contributed worldId '${safeWorldId}' collides with a reserved built-in world ID.`,
-      );
-    }
-    if (worldsById.has(safeWorldId)) {
-      throw new Error(`[use-ema] Duplicate world contribution for worldId '${safeWorldId}'.`);
-    }
-    const binding = source(req => request({ world: safeWorldId }, req));
+    const data = entry.data as Partial<EmaWorldContribution>;
+    const worldId = safeId(data?.worldId);
+    if (!worldId || typeof entry.code !== "function") continue;
+    if (RESERVED_WORLD_IDS.has(worldId))
+      throw Error(`[use-ema] Contributed worldId '${worldId}' collides with a reserved built-in world ID.`);
+    if (worlds.has(worldId)) throw Error(`[use-ema] Duplicate world contribution for worldId '${worldId}'.`);
+
+    const source = entry.code as WorldSource;
+    const binding = source(req => request({ world: worldId }, req));
     if (binding === undefined) continue;
     const { moduleUrl, residence, options, contact, media, dispose } = binding;
-    if (dispose) mounts.defer(dispose);
+    if (dispose) resources.defer(dispose);
     const url = new URL(moduleUrl);
-    if (url.protocol !== "file:") throw Error("Expected an installed World module: " + safeWorldId);
-    if (residence) {
-      // A home can receive private checkpoints. Check the installed entry, not data.packageName.
-      const main = fs.realpathSync(url);
-      const dir = path.dirname(path.dirname(main));
-      const pkg = JSON.parse(fs.readFileSync(path.join(dir, "package.json"), "utf8"));
-      const table = JSON.parse(fs.readFileSync(path.join(dir, "ifaces.json"), "utf8"));
-      const declared = entry.from && table.modules?.[entry.from]?.contributes?.["UseEmaPlugin.worlds"];
-      if (pkg.name !== `@penguinharness/ema-world-room-${safeWorldId}` || path.resolve(dir, pkg.main) !== main ||
-          !Array.isArray(declared) || !declared.some(item => item.id === entry.id && item.worldId === safeWorldId))
-        throw Error("Invalid residence installation: " + safeWorldId);
-    }
+    if (url.protocol !== "file:") throw Error("Expected an installed World module: " + worldId);
+    if (residence) verifyResidence(url, worldId, entry);
+
     const installed: RegisteredWorldPluginEntry = {
-      options,
-      moduleUrl,
+      worldId, moduleUrl, options,
       // Only installed code, not self-reported metadata, can carry a persistent grant.
       installation: entry.from?.trim() && entry.id
         ? createHash("sha256").update(JSON.stringify([entry.from, entry.id])).update(fs.readFileSync(url)).digest("hex")
         : undefined,
       operations: Array.isArray(data.operations) ? data.operations : undefined,
-      worldId: safeWorldId,
-      displayName:
-        typeof data.displayName === "string" && data.displayName.trim()
-          ? data.displayName.trim()
-          : safeWorldId,
+      displayName: text(data.displayName) || worldId,
       description: typeof data.description === "string" ? data.description : undefined,
       packageName: typeof data.packageName === "string" ? data.packageName : undefined,
       capabilities: data.capabilities,
     };
-    worldsById.set(safeWorldId, installed);
-    if (contact || media) local.set(safeWorldId, { contact, media });
+    worlds.set(worldId, installed);
+    if (contact || media) local.set(worldId, { contact, media });
     if (residence) homes.push(installed);
   }
   // Never assign a private archive by contribution order. Other Worlds can still run.
@@ -161,7 +147,7 @@ async function collectWorldContributions(
     if (typeof code?.Runtime !== "function") throw Error("Invalid residence: " + home.worldId);
     residence = { id: home.worldId, code };
   } else for (const home of homes) {
-    worldsById.delete(home.worldId);
+    worlds.delete(home.worldId);
     local.delete(home.worldId);
   }
 
@@ -176,24 +162,17 @@ async function collectWorldContributions(
   }
 
   // Only the data in worlds crosses IPC; keep capabilities on the installed host.
-  if (local.size) mounts.defer(() => local.clear());
-  return { worlds: [...worldsById.values()], local: local.size ? (id: string) => local.get(id) : undefined, residence, rooms };
+  if (local.size) resources.defer(() => local.clear());
+  return { worlds: [...worlds.values()], local: local.size ? (id: string) => local.get(id) : undefined, residence, rooms };
 }
 
-function collectPersonaContributions(
-  rawContributions: ReadonlyArray<{ id: string; data: unknown; code?: unknown }>,
-): Map<string, BuiltinPersonaEntry> {
+function installedPersonas({ personas }: Contributions) {
   const byId = new Map<string, BuiltinPersonaEntry>();
-  for (const entry of rawContributions) {
-    const data = entry.data as unknown as EmaPersonaCardContribution;
-    const source = entry.code as EmaPersonaCardSource | undefined;
-    if (typeof data?.personaId !== "string" || typeof source !== "function") continue;
-    let safeId: string;
-    try {
-      safeId = assertSafeId(data.personaId, "personaId");
-    } catch {
-      continue;
-    }
+  for (const entry of personas ?? []) {
+    const data = entry.data as Partial<EmaPersonaCardContribution>;
+    const personaId = safeId(data?.personaId);
+    if (!personaId || typeof entry.code !== "function") continue;
+    const source = entry.code as EmaPersonaCardSource;
     let bundle: ReturnType<EmaPersonaCardSource>;
     try {
       bundle = source();
@@ -201,20 +180,17 @@ function collectPersonaContributions(
       continue;
     }
     if (!bundle || typeof bundle.personaDir !== "string") continue;
-    const resolvedDir = path.resolve(bundle.personaDir);
-    if (!fs.existsSync(resolvedDir)) continue;
-    const name = typeof data.name === "string" && data.name.trim() ? data.name.trim() : safeId;
-    byId.set(safeId, {
-      contributionId: entry.id,
-      personaId: safeId,
-      name,
-      displayName: typeof data.displayName === "string" && data.displayName.trim() ? data.displayName.trim() : name,
+    const personaDir = path.resolve(bundle.personaDir);
+    if (!fs.existsSync(personaDir)) continue;
+    const name = text(data.name) || personaId;
+    byId.set(personaId, {
+      contributionId: entry.id, personaId, personaDir, name,
+      displayName: text(data.displayName) || name,
       description: typeof data.description === "string" ? data.description : undefined,
       packageName: bundle.packageName ?? data.packageName,
-      personaDir: resolvedDir,
     });
   }
-  return byId;
+  return [...byId.values()];
 }
 
 @Module({
@@ -332,52 +308,55 @@ export class UseEmaPlugin {
     return this.world?.handleUpgrade(req, socket, head) ?? false;
   }
 
-  async setup({ contributions, effect }: ClassCtx) {
-    let emaDataDir: string | undefined;
+  private async dataDir() {
     try {
       const resolved = await this.appData?.dataPaths(DEFAULT_PENGUIN_PROJECT_ID, EMA_APP_ID);
-      if (typeof resolved?.dataDir === "string" && resolved.dataDir.trim()) emaDataDir = resolved.dataDir;
+      return text(resolved?.dataDir) ? resolved.dataDir : undefined;
     } catch {
       // Before default_project is available, EMA resolves the standard path under dataRoot.
+      return undefined;
     }
+  }
 
-    const byId = collectPersonaContributions(contributions.personas ?? []);
-    const { channels } = this.pluginConfig.get("use-ema");
+  async setup({ contributions, effect }: ClassCtx) {
+    const emaDataDir = await this.dataDir();
+    const personas = installedPersonas(contributions);
+    const getVoiceSettings = () => this.pluginConfig.get("use-ema");
+    const { channels } = getVoiceSettings();
     await startEma({
-      dataRoot: this.paths.root,
-      emaDataDir,
+      dataRoot: this.paths.root, emaDataDir, personas, getVoiceSettings, memory: this.memory,
+      worldEntry: new URL("../dist/world-main.js", import.meta.url),
+      installWorlds: (request, resources) => installWorlds(contributions, request, resources),
       channels: Array.isArray(channels) ? channels.filter((id): id is string =>
         typeof id === "string" && !!id.trim() && id.trim() !== "default_channel") : [],
-      getVoiceSettings: () => this.pluginConfig.get("use-ema"),
-      memory: this.memory,
-      worldEntry: new URL("../dist/world-main.js", import.meta.url),
-      personas: [...byId.values()],
-      installWorlds: (request, mounts) => collectWorldContributions(contributions, request, mounts),
       mcpUrl: () => {
         const { host, port } = this.paths;
         // On loopback Penguin reserves 127.0.0.1 for previews, not App APIs.
         const loopback = host === "::1" || host === "::" ? "[::1]" : "localhost";
         return port ? `http://${loopback}:${port}/api/ema/mcp` : undefined;
       },
-      mount: app => {
-        this.worldPluginRegistry = {
-          list: () => app.worldPlugins,
-          get: id => app.worldPlugins.find(entry => entry.worldId === id),
-        };
-        this.personaRegistry = {
-          list: () => app.builtinPersonas,
-          get: id => byId.get(id),
-        };
-        this.routes = createUseEmaRoutes(app);
-        this.mcp = app.actors.mcp.routes(readCalls(this.runningTools));
-        this.teacher = teacherCommand(app, this.usage);
-        effect(app.stop);
-        this.world = app.worldClient;
-        return () => {
-          if (this.world === app.worldClient) this.world = undefined;
-        };
-      },
+      mount: app => this.mount(app, effect),
     });
+  }
+
+  private mount(app: Ema, effect: ClassCtx["effect"]) {
+    const { worldPlugins, builtinPersonas, worldClient } = app;
+    this.worldPluginRegistry = {
+      list: () => worldPlugins,
+      get: id => worldPlugins.find(entry => entry.worldId === id),
+    };
+    this.personaRegistry = {
+      list: () => builtinPersonas,
+      get: id => builtinPersonas.find(entry => entry.personaId === id),
+    };
+    this.routes = createUseEmaRoutes(app);
+    this.mcp = app.actors.mcp.routes(readCalls(this.runningTools));
+    this.teacher = teacherCommand(app, this.usage);
+    effect(app.stop);
+    this.world = worldClient;
+    return () => {
+      if (this.world === worldClient) this.world = undefined;
+    };
   }
 }
 

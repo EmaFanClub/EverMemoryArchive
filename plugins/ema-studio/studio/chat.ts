@@ -1,4 +1,5 @@
 import type { CompanionRow } from "../workbenches/ema/ui/view.js";
+import type { ChatMessageItem } from "./types.js";
 import { studioView } from "./view.js";
 import {
   type Desk,
@@ -27,7 +28,8 @@ import {
 let chatRead: AbortController | undefined;
 let chatTimer: ReturnType<typeof setTimeout> | undefined;
 let chatTag: string | undefined;
-const pending = new Set<string>();
+// In-flight desks only; null marks a reset.
+const pending = new Map<string, typeof state.chat>();
 // null is Teacher. The same actor id can appear on more than one machine.
 const composer = () => state.desk == null ? state.desk : state.desk.key;
 const drafts = new Map<string | null, string>();
@@ -35,26 +37,25 @@ type ChatRequest = { target: Desk; turnId: string; message: string };
 // Only the last unresolved send in this tab is eligible for explicit retry.
 const retryable = new Map<string, ChatRequest>();
 
-function refreshSend(key: string) {
-  state.chatSending = pending.has(key);
+function refreshSend(key: string | null) {
+  state.chatSending = key !== null && pending.has(key);
   buttonById("btn-use-retry")?.remove();
+  if (key === null) return;
   const button = buttonById("btn-use-send");
-  if (button) {
-    button.disabled = state.chatSending;
-    button.setAttribute?.("aria-label", state.chatSending ? "正在回复…" : "发送");
-    const request = retryable.get(key);
-    if (request && !state.chatSending) {
-      const retry = document.createElement("button");
-      retry.type = "button";
-      retry.id = "btn-use-retry";
-      retry.className = "btn btn-secondary btn-sm";
-      retry.textContent = "核对并重试上条";
-      retry.onclick = () => {
-        if (retryable.get(key) === request) void submit(request, true);
-      };
-      button.before(retry);
-    }
-  }
+  if (!button) return;
+  button.disabled = state.chatSending;
+  button.setAttribute?.("aria-label", state.chatSending ? "正在回复…" : "发送");
+  const request = retryable.get(key);
+  if (!request || state.chatSending) return;
+  const retry = document.createElement("button");
+  retry.type = "button";
+  retry.id = "btn-use-retry";
+  retry.className = "btn btn-secondary btn-sm";
+  retry.textContent = "核对并重试上条";
+  retry.onclick = () => {
+    if (retryable.get(key) === request) void submit(request, true);
+  };
+  button.before(retry);
 }
 
 export function teacherExample() {
@@ -89,12 +90,8 @@ export function switchComposer(id: string | null, remote?: RemotePartner) {
     input.setAttribute?.("aria-label", next === null ? "问 Ema" : "写消息");
   }
   state.desk = target;
-  if (next === null) {
-    state.chatSending = false;
-    buttonById("btn-use-retry")?.remove();
-  } else {
-    refreshSend(next);
-  }
+  state.chat = next === null ? null : pending.get(next) ?? null;
+  refreshSend(next);
 }
 
 export function stopChatRefresh() {
@@ -129,15 +126,15 @@ export async function loadChatSession(target = currentDesk()): Promise<void> {
     if (!res.ok) throw Error();
     const data = await res.json();
     if (signal.aborted || !viewing(target)) return;
-    if (!data.chat) throw Error();
+    if (!Array.isArray(data?.chat?.messages)) throw Error();
     chatTag = res.headers.get("ETag") ?? undefined;
     repeat = !!chatTag; // Never poll full histories on an older host.
     state.chat = data.chat;
     renderUseChatStream("refresh");
   } catch {
     // Keep the last snapshot on a transient failure.
-    if (!signal.aborted && target.machineId && viewing(target) && !state.chat)
-      showError("暂时无法读取这台机器上的对话，请检查 Penguin 连接。");
+    if (!signal.aborted && viewing(target) && !state.chat && !retryable.has(target.key))
+      showError(target.machineId ? "无法读取远端对话，请检查 Penguin 连接。" : "无法读取对话，请重选伙伴。");
   } finally {
     if (!signal.aborted) {
       chatRead = undefined;
@@ -152,12 +149,10 @@ function toggleOs(id: string) {
   renderUseChatStream();
 }
 
-export function renderUseChatStream(mode?: "clear" | "refresh") {
+export function renderUseChatStream(mode?: "refresh") {
   const stream = document.getElementById("use-messages-stream");
-  if (!stream) return;
-  if (mode === "clear") return studioView.renderCompanionThread([], { id: "", name: "" }, toggleOs);
   const target = currentDesk();
-  if (!target) return;
+  if (!stream || !target) return;
   const follow = mode !== "refresh" || stream.scrollHeight - stream.clientHeight - stream.scrollTop < 48;
 
   const rows: CompanionRow[] = [];
@@ -191,7 +186,7 @@ export function renderUseChatStream(mode?: "clear" | "refresh") {
     id: target.id,
     name: state.persona?.profile?.displayName || target.name,
     avatar: state.persona?.avatarDataUrl,
-  }, toggleOs);
+  }, toggleOs, !!pending.get(target.key));
   if (!target.machineId) connectStage(stream);
   if (follow && !editing() && !inspecting()) stream.scrollTop = stream.scrollHeight;
 }
@@ -232,7 +227,7 @@ function newTurnId() {
 }
 
 export async function sendChatMessage(rawText: string): Promise<void> {
-  const target = currentDesk(), text = (rawText || "").trim();
+  const target = currentDesk(), text = rawText.trim();
   if (!text || !target) return;
   let turnId: string;
   try { turnId = newTurnId(); }
@@ -240,7 +235,6 @@ export async function sendChatMessage(rawText: string): Promise<void> {
     restoreDraft(target.key, text);
     return showError("无法生成消息编号，未发送。请换用支持安全随机数的浏览器。");
   }
-  // The authenticated server resolves this companion's Studio preference on send.
   return submit({ target, message: text, turnId }, false);
 }
 
@@ -250,24 +244,16 @@ async function submit(request: ChatRequest, retry: boolean) {
   if (currentDesk()?.key !== key || pending.has(key)) return;
   stopChatRefresh();
   retryable.delete(key);
-  pending.add(key);
-  refreshSend(key);
   const narrate = retry || target.machineId ? undefined : beginStudioReply();
   const undoComment = retry || target.machineId ? undefined : showStudioComment(text);
-  const temporary = "temp_" + turnId;
-
-  // Optimistic append
-  if (!retry && state.chat && Array.isArray(state.chat.messages)) {
-    state.chat.messages.push({
-      id: temporary,
-      role: "user",
-      speaker: "player",
-      text,
-      at: new Date().toISOString(),
-    });
-    renderUseChatStream();
-  }
-
+  const before = state.chat;
+  state.chat = retry ? before ?? { messages: [] } : {
+    ...before, messages: [...before?.messages ?? [], { id: "temp_" + turnId, role: "user", speaker: "player", text }],
+  };
+  pending.set(key, state.chat);
+  refreshSend(key);
+  renderUseChatStream();
+  let reply: ChatMessageItem | undefined;
   let unresolved = true, failed = false;
   try {
     const res = await fetch(target.chatUrl, {
@@ -281,26 +267,27 @@ async function submit(request: ChatRequest, retry: boolean) {
       throw new Error(data.error || (data.state === "retired" ? "这条消息已随会话重置。" :
         data.state === "invalid" ? "消息格式不正确，未发送。" : "未取得完整回执，请先核对对话记录。"));
     }
-    if (!data.success || !data.chat) throw new Error("未收到有效回执。");
+    if (!data?.success || !Array.isArray(data.chat?.messages)) throw new Error("未收到有效回执。");
     unresolved = false;
     if (currentDesk()?.key !== key) return;
     chatTag = undefined;
     state.chat = data.chat;
-    renderUseChatStream();
-    narrate?.(!data.recovered && data.reply?.text?.trim() ? data.reply : undefined);
+    if (!data.recovered && data.reply?.text?.trim()) reply = data.reply;
     if (!target.machineId) refreshCurrentSpending();
   } catch (err) {
     failed = true;
     if (unresolved) retryable.set(key, request);
     if (currentDesk()?.key !== key) return;
-    if (state.chat) state.chat.messages = state.chat.messages.filter(m => m.id !== temporary);
-    narrate?.();
+    state.chat = before;
     undoComment?.();
-    renderUseChatStream();
     showError(unresolved ? "尚未确认上条消息。可核对并重试；直接发送将作为新消息。" : toErrorMessage(err));
   } finally {
     pending.delete(key);
-    if (composer() === key) refreshSend(key);
+    if (composer() === key) {
+      refreshSend(key);
+      renderUseChatStream();
+      narrate?.(reply);
+    }
     if (failed) void loadChatSession(target);
     else readLater(target);
   }
@@ -314,12 +301,12 @@ export async function resetChatSession() {
   if (state.chatSending || pending.has(target.key)) return showError("请等当前回复结束再重置。");
   if (state.step === "use") leaveStage();
   stopChatRefresh();
-  pending.add(target.key);
+  pending.set(target.key, null);
   if (composer() === target.key) refreshSend(target.key);
   try {
     const res = await editFetch(target.chatUrl, { method: "DELETE" });
     const data = await res.json();
-    if (!res.ok || !data.success || !data.chat) throw new Error(data.error || "未取得重置结果。");
+    if (!res.ok || !data?.success || !Array.isArray(data.chat?.messages)) throw new Error(data?.error || "未取得重置结果。");
     retryable.delete(target.key);
     if (signal.aborted || targetId !== state.currentId) return;
     chatTag = undefined;

@@ -1,4 +1,4 @@
-import crypto from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { setTimeout as delay } from "node:timers/promises";
 import * as fs from "node:fs";
@@ -32,7 +32,7 @@ export function enqueueCompanionTurn<T>(
     for (;;) {
       try { lease.exec("BEGIN IMMEDIATE"); break; }
       catch (err) {
-        if ((err as {errcode?:number}).errcode !== 5) throw err; // SQLITE_BUSY
+        if (!err || typeof err !== "object" || !("errcode" in err) || err.errcode !== 5) throw err; // SQLITE_BUSY
         await delay(40, undefined, { signal });
       }
     }
@@ -88,13 +88,9 @@ export function resetChat(id: string, personasDir: string) {
   return enqueueCompanionTurn(id, async () => resetPersonaChatState(id, personasDir), personasDir);
 }
 
-export function resetPersonaChatState(
-  personaId: string,
-  personasDir = getPersonasDir(),
-): PersonaChatSession {
+export function resetPersonaChatState(personaId: string, personasDir = getPersonasDir()): PersonaChatSession {
   const store = chatStore(chatDirectory(personaId, personasDir));
-  const seed = emptyChat(store.directory);
-  seed.resetId = crypto.randomUUID();
+  const seed = { ...emptyChat(store.directory), resetId: randomUUID() };
   store.reset(seed);
   return seed;
 }

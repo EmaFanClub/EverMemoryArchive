@@ -7,11 +7,12 @@ import { ensureEmaGlobalConfig } from "@prism-shadow/ema-penguin/project.js";
 import { receiveWorld } from "@prism-shadow/ema-actor";
 import { ActorMcp } from "@prism-shadow/ema-actor/mcp.js";
 import type { Actors } from "@prism-shadow/ema-actor/host.js";
-import { actorConnection, resolveActorContext, type ActorContext } from "@prism-shadow/ema-actor/connection.js";
+import { resolveActorContext, type ActorContext } from "@prism-shadow/ema-actor/connection.js";
 import { createPersona } from "@prism-shadow/ema-persona/store.js";
 import { getAgentStateDir } from "@prism-shadow/ema-penguin/paths.js";
 
 const local = "http://127.0.0.1:7210/api/ema/mcp";
+const audience = { world:"web", channel:"inbox" };
 let root: string;
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -36,36 +37,34 @@ function fixture(id = "scene-demo") {
     async run(sessionId: string) { return { sessionId, queued: true }; },
     async sessionResult() { return { status:"completed" as const, text:"", error:null }; },
   };
-  const load = (url?: string, projectId?: string) => {
+  const load = async (url?: string, projectId?: string) => {
     actors.mcpUrl = () => url;
-    return resolveActorContext(id, cfg.personasDir, { globalCfg: cfg, runtime, projectId, provider: "fixture", modelId: "fixture" }, host);
+    const actor = await resolveActorContext(id, cfg.personasDir, { globalCfg: cfg, runtime, projectId, provider: "fixture", modelId: "fixture" }, host);
+    return actor.turn({ audience });
   };
   const skill = join(state, "skills", "ema-world", "SKILL.md");
   return { cfg, id, file, state, skill, load, yaml, read: () => readFileSync(file, "utf8") };
 }
 
-async function run(ctx: ActorContext) {
-  const audience = { world:"web", channel:"inbox" };
-  const { saved } = await receiveWorld(ctx.chat, actorConnection(ctx, { audience }), {
-    ...audience, defer:{ waitedSeconds: 60 }, options:{}, confirmed:[],
-  });
+async function run(turn: ReturnType<ActorContext["turn"]>) {
+  const { saved } = await receiveWorld(turn, { ...audience, defer:{ waitedSeconds: 60 }, options:{}, confirmed:[] });
   return saved.actorSession!;
 }
 
 it("refreshes a transport with obsolete argument shapes once without changing the Actor session", async () => {
-  const f = fixture(), ctx = await f.load(local);
-  const before = JSON.parse(ctx.identity);
+  const f = fixture(), turn = await f.load(local);
+  const before = JSON.parse(turn.identity);
   // The previous handle discovered the same tool names with different inputs.
   before[before.length - 1] = ["post", "act", "recall"];
-  const first = await run({ ...ctx, identity: JSON.stringify(before) });
+  const first = await run({ ...turn, identity: JSON.stringify(before) });
   expect(await run(await f.load(local))).toMatchObject({ id: first.id, handle: "s2" });
   expect(await run(await f.load(local))).toMatchObject({ id: first.id, handle: "s2" });
 });
 
 it("adds the local tools to an existing unmanaged EMA persona and reconnects on endpoint changes", async () => {
-  const f = fixture(), ctx = await f.load();
+  const f = fixture(), turn = await f.load();
   expect(f.read()).toBe(f.yaml);
-  const first = await run(ctx);
+  const first = await run(turn);
   const connect = async (url: string) => run(await f.load(url));
   expect(await connect(local)).toMatchObject({ id: first.id, handle: "s2" });
   const inode = statSync(f.file, { bigint: true }).ino;
@@ -89,7 +88,7 @@ it("keeps a published actor's authored prefix, skips a different project, mispla
     registered: true, instance: crypto.randomUUID(), syncResult: { personaId: f.id },
   }));
   writeFileSync(f.file, "[");
-  expect((await f.load(local)).mcpUrl).toBeUndefined();
+  expect((await f.load(local)).actions?.mcp).toBeUndefined();
   expect(f.read()).toBe("[");
   writeFileSync(f.file, f.yaml);
   await f.load(local, "elsewhere");
@@ -97,7 +96,8 @@ it("keeps a published actor's authored prefix, skips a different project, mispla
   await f.load("http://other.invalid:7209/api/ema/mcp");
   await f.load(local + "?override=1");
   expect(f.read()).toBe(f.yaml);
-  expect((await f.load(local)).mcpUrl).toBe(local);
+  expect((await f.load(local)).actions?.mcp).toBeDefined();
+  expect(parse(f.read()).tools.mcpServers).toContainEqual({ name:"ema", config:{ transport:"http", url:local } });
   expect(existsSync(f.skill)).toBe(true);
   expect(fetch).not.toHaveBeenCalled();
   expect(readFileSync(join(f.state, "AGENTS.md"), "utf8")).toBe("authored");
@@ -115,7 +115,7 @@ it("does not take over unrelated, malformed or customized MCP entries", async ()
     "{transport: http, url: '" + local + "', headers: {custom: keep}}", "["]) {
     const yaml = f.yaml + "    - name: ema\n      config: " + config + "\n";
     writeFileSync(f.file, yaml);
-    expect((await f.load(local)).mcpUrl).toBeUndefined();
+    expect((await f.load(local)).actions?.mcp).toBeUndefined();
     expect(f.read()).toBe(yaml);
   }
 });
@@ -126,12 +126,12 @@ it("never registers, rebuilds a missing prefix or upgrades a different agent dur
   rmSync(f.skill);
   rmSync(prefix);
   rmSync(f.file);
-  expect((await f.load(local)).mcpUrl).toBeUndefined();
+  expect((await f.load(local)).actions?.mcp).toBeUndefined();
   expect(existsSync(f.file)).toBe(false);
   expect(existsSync(prefix)).toBe(false);
   writeFileSync(prefix, "another agent");
   writeFileSync(f.file, f.yaml);
-  expect((await f.load(local)).mcpUrl).toBeUndefined();
+  expect((await f.load(local)).actions?.mcp).toBeUndefined();
   expect(f.read()).toBe(f.yaml);
   expect(existsSync(f.skill)).toBe(false);
   expect(fetch).not.toHaveBeenCalled();
@@ -139,6 +139,6 @@ it("never registers, rebuilds a missing prefix or upgrades a different agent dur
 
 it.each(["system-agent", "default-agent"])("never configures the reserved agent %s", async id => {
   const f = fixture(id);
-  expect((await f.load(local)).mcpUrl).toBeUndefined();
+  expect((await f.load(local)).actions?.mcp).toBeUndefined();
   expect(f.read()).toBe(f.yaml);
 });

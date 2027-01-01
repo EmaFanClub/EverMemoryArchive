@@ -13,9 +13,10 @@ import type { OperationContext, Routes } from "./types.js";
 async function receipt({ params, method, query, body, dataRoot, actors, onMotion, host, globalCfg }: OperationContext) {
   const headers = { "Cache-Control": "private, no-store" };
   if ("op" in body || "op" in query) return { status: 400, headers, body: { state: "invalid" } };
-  const input = method === "GET" ? { ...params, op: "status", projectId: query.projectId } : { ...body, ...params, op: "send" };
+  const send = method === "PUT" ? { message: body.message, room: body.room, channel: body.channel, onMotion } : undefined;
   try {
-    return { status: 200, headers, body: await roomReceipt(input, { dataRoot, actors }, onMotion, host, globalCfg) };
+    const result = await roomReceipt(params.id, params.turnId, (send ? body : query).projectId, { dataRoot, actors }, send, host, globalCfg);
+    return { status: 200, headers, body: result };
   } catch (err) {
     if (err instanceof RoomReceiptError)
       return { status: err.reason === "missing" ? 404 : 400, headers, body: { state: "invalid" } };

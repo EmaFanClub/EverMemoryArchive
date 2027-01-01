@@ -44,7 +44,7 @@ export type StudioView = {
   renderReceipt(result?: StudioResult, previous?: boolean): void;
   renderThread(rows: readonly TeacherRow[], link?: StudioLink, propose?: StudioPropose, waiting?: boolean): void;
   renderCompanionThread(
-    rows: readonly CompanionRow[], actor: Pick<Companion, "id" | "name" | "avatar">, toggleOs: (id: string) => void,
+    rows: readonly CompanionRow[], actor: Pick<Companion, "id" | "name" | "avatar">, toggleOs: (id: string) => void, waiting?: boolean,
   ): void;
   renderApprovals(
     approvals: readonly Pending[],

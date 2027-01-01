@@ -366,11 +366,11 @@ it("follows the current project's model without making chat depend on a price",a
       const model={provider:"custom",model_id:projectId+"-default"};
       mkdirSync(dirname(file),{recursive:true});
       writeFileSync(file,stringify({default_model:model,models:[model]}));
-      expect(await chat(projectId)).toMatchObject({provider:model.provider,modelId:model.model_id});
+      expect((await chat(projectId)).model).toMatchObject({provider:model.provider,modelId:model.model_id});
     }
     await expect(pricedModel(runtime.dataRoot,globalCfg,id)).rejects.toThrow("pricing_missing");
     expect(catalog).not.toHaveBeenCalled();
-    expect(await chat("empty_project")).toMatchObject({modelId:"catalog"});
+    expect((await chat("empty_project")).model).toMatchObject({modelId:"catalog"});
   } finally {vi.unstubAllGlobals();}
 });
 

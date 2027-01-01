@@ -8,7 +8,7 @@ import { receivePrivate } from "@prism-shadow/ema-actor";
 import { readRuntimeCheckpoint } from "@prism-shadow/ema-penguin/runtime-lease.js";
 import { actorBinding } from "@prism-shadow/ema-actor/binding.js";
 import { ensureEmaGlobalConfig } from "@prism-shadow/ema-penguin/project.js";
-import { actorConnection, resolveActorContext } from "@prism-shadow/ema-actor/connection.js";
+import { resolveActorContext } from "@prism-shadow/ema-actor/connection.js";
 import { ActorHost } from "@prism-shadow/ema-actor/host.js";
 import { leisureMeter } from "@prism-shadow/ema-penguin/meter.js";
 import { studioApp, studioPath } from "./studio.js";
@@ -190,14 +190,14 @@ it("drains Room on pause and retires the handle only when the resident loses its
   expect(committed).toMatchObject([{ action: "move", outcome: "completed" }]);
   writeFileSync(join(role, "AGENTS.md"), "resident");
   const open = async () => {
-    const ctx = await resolveActorContext(id, dirname(role), { runtime: { actors: host } }, {
+    const actor = await resolveActorContext(id, dirname(role), { runtime: { actors: host } }, {
       async createSession() { return { sessionId: crypto.randomUUID() }; },
       async run(sessionId) { return { sessionId, queued:true }; },
       async sessionResult() { return { status:"completed", text:"", error:null }; },
     });
     const key = crypto.randomUUID(), nowMs = Date.now();
     const input = { id:"msg_u_"+key, world:"webui", partId:"webui:chat", sender:{id:"player",name:"用户"}, content:"hello", timestamp:nowMs };
-    const answer = receivePrivate(ctx.chat, actorConnection(ctx, {
+    const answer = receivePrivate(actor.turn({
       nowMs, audience:{world:input.world,channel:input.partId}, batch:[input],
     }), {input,key});
     await vi.advanceTimersByTimeAsync(350);

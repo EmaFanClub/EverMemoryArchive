@@ -1,7 +1,7 @@
 // Node 24: node scripts/memory-foreground.mjs [--actor | --standard | --local | --nop] [--smoke]
 // Set EMA_BENCH_REV=381d5f27 to read the selected sources from Git in memory.
 // Synthetic traces only. Real actor task/commit and isolated SQLite, no model or delivery.
-// Run in a dedicated process: the resolver replaces only the reader's provider and pricing.
+// Run in a dedicated process: replace Penguin transport and the reader's provider/pricing only.
 // --actor (bench default) opts into the automatic reader. --standard leaves the product profile unset.
 // --local and --nop require factories at the selected revision (absent in f7c20653).
 // hit: all original lines at target submission. later: cumulative by submission 2. Non-verbal
@@ -55,6 +55,8 @@ registerHooks({
   const importer=ctx.parentURL??"";
   // An absolute service entry can also have disappeared from the worktree.
   if(rev && isPackage(spec))return {url:spec,shortCircuit:true};
+  if(spec==="@prism-shadow/ema-penguin/llm-client.js"&&/\/ema-actor\/(src\/connection\.ts|dist\/connection\.js)$/.test(importer))
+   return next(data("export class PenguinServerLLMClient {runInPersistentSession(...args){return globalThis.__emaBenchTask(...args)}}"));
   if(importer.endsWith("/memory-reader.ts")||/\/ema-actor\/(src\/memory\.ts|dist\/memory\.js)$/.test(importer)){
    if(spec==="@prismshadow/penguin-core")return next(data("export const mapThinkingLevel=String,streamProjectModel=(...a)=>globalThis.__emaBenchRead(...a)"));
    if(spec==="@prism-shadow/ema-penguin/meter.js"||spec.endsWith("/budget-ledger.js"))return next(data("export const pricedModel=()=>({model:{provider:'local',model_id:'mock'}}),recordSessionBudgetSpend=()=>{}"));
@@ -102,7 +104,7 @@ const service=k=>import(root+dir+k+".ts");
 // Only a selected historical runner may expose a caller-owned commit.
 const priorRunner=dir && had(dir+"actor-runner.ts");
 const runner=dir?await service(priorRunner?"actor-runner":"actor-context"):await actor("@prism-shadow/ema-actor/connection.js");
-const {runForeground,actorConnection}=runner;
+const priorConnection=rev && (priorRunner || runner.actorConnection);
 const priorFrame=rev && runner.assembleBoundTurn;
 const api=priorRunner ? {} : await actor("@prism-shadow/ema-actor");
 const priorSession=rev && !api.receiveWorld && api.runActorSession;
@@ -151,13 +153,15 @@ export async function foreground({log,turns,identity="A".repeat(985)},{read=lexi
   const store=chatStore(directory);
   store.reset({title:"bench",updatedAt:"",resetId:"bench",agentId:safeId,...log});
   let chat=store.read();
-  const config={personasDir:home};
+  const config={personasDir:home,appDataDir:join(home,"projects",projectId)};
   if(!standard)config.cognition={personas:{[safeId]:{dialogue:"native",memory:"actor"}}};
   const create=engine && (local?engine.localMemory:nop?engine.noMemory:engine.defaultMemory);
   if((nop||local)&&!create)throw Error("Selected memory factory is unavailable at this revision");
-  const connection=engine ? {dataRoot:home,config,provider:"local",modelId:"mock"} : undefined;
+  const model={provider:"local",modelId:"mock"};
+  const connection=priorConnection && engine ? {dataRoot:home,config,...model} : undefined;
   if(engine)memory=create();
   else readers=new MemoryReaders(); // f7c20653 binds the reader outside memory.
+  const runtime={dataRoot:home,actors:{managed:()=>({binding,offline:false}),memory:()=>engine.installMemory(memory)}};
   const readMemory=!readers||cognitionFor(config,safeId).memory!=="actor"?undefined:memoryReader(readers,home,config,safeId,"local","mock");
   for(const [i,t] of turns.entries()){
    const {world,channel,senderName="Marin",senderId="player",text,scene}=t,now=Number.isFinite(t.at)?t.at:Date.parse(t.at);
@@ -174,16 +178,20 @@ export async function foreground({log,turns,identity="A".repeat(985)},{read=lexi
      yield {content_items:[{type:"text.done",text:json}]};end({status:"completed"});
     }catch(e){fail=e;throw e}
    };
-   const client={async runInPersistentSession(p,o){
+   globalThis.__emaBenchTask=async(p,o)=>{
     const sessionId=o.sessionId??"bench";
     const prompt=typeof p==="function"?await p(sessionId):priorRunner&&o.sessionId?o.resumedPrompt??p:p;
     o.beforeSubmit(sessionId);assert.ok(!sent);
     sent={prompt,resumed:!!o.sessionId,ms:performance.now()-started,calls};
     o.onSubmitted();
     return {sessionId,toolCallsCount:0,metrics:{}}
-   }};
-   const ctx={safeId,directory,identity,projectId,chat,store,memory,connection,readMemory,installation:()=>({binding,source,memory,connection}),transport:{kind:"penguin",client}};
-   const connect=view=>dir&&dir!==app ? actorConnection(ctx,view,store) : actorConnection(ctx,view);
+   };
+   // Only a selected historical Git tree took an externally constructed connection.
+   const ctx=priorConnection
+    ? {safeId,directory,identity,projectId,chat,store,memory,connection,readMemory,installation:()=>({binding,source,memory,connection}),
+       transport:{kind:"penguin",client:{runInPersistentSession:globalThis.__emaBenchTask}}}
+    : await runner.resolveActorContext(safeId,home,{runtime,globalCfg:config,projectId,...model});
+   const historical=priorConnection && (view=>dir&&dir!==app ? runner.actorConnection(ctx,view,store) : runner.actorConnection(ctx,view));
    const batch=[input];
    let turn;
    if(priorRunner || priorSession){
@@ -198,21 +206,21 @@ export async function foreground({log,turns,identity="A".repeat(985)},{read=lexi
     }
     started=performance.now();
     turn=priorRunner
-      ? await runForeground(ctx,view,{onSubmitted(){}},store)
-      : await priorSession(chat,connect({...view,onSubmitted(){},finish:()=>lines}));
+      ? await runner.runForeground(ctx,view,{onSubmitted(){}},store)
+      : await priorSession(chat,historical({...view,onSubmitted(){},finish:()=>lines}));
     chat=priorRunner ? turn.commit(priorTranscript?saved=>{saved.messages.push(...lines)}:lines) : turn.saved;
    }else if(scene!==undefined){
     const observation={event:"clock",facts:text,association:scene};
     started=performance.now();
     const view={scene:observation};
     if(priorFrame)view.frame=priorFrame(binding,observation.event,now,{...ctx.installation(),root:home,log:chat});
-    turn=await observeWorld(chat,connect(view),observation);
+    turn=priorConnection ? await observeWorld(chat,historical(view),observation) : await observeWorld(ctx.turn(view),observation);
     chat=store.read();
    }else{
     started=performance.now();
     const view={audience,batch},incoming={world,channel,batch,options:{},confirmed:[]};
     (priorFrame?incoming:view).nowMs=now;
-    turn=await api.receiveWorld(chat,connect(view),incoming);
+    turn=priorConnection ? await api.receiveWorld(chat,historical(view),incoming) : await api.receiveWorld(ctx.turn(view),incoming);
     chat=turn.saved;
    }
    await tick();
@@ -223,7 +231,7 @@ export async function foreground({log,turns,identity="A".repeat(985)},{read=lexi
  }finally{
   try{await (memory??readers)?.dispose?.()}
   finally{
-   Date.now=clock;globalThis.fetch=fetch;delete globalThis.__emaBenchRead;
+   Date.now=clock;globalThis.fetch=fetch;delete globalThis.__emaBenchRead;delete globalThis.__emaBenchTask;
    fs.rmSync(home,{recursive:true,force:true});
   }
  }

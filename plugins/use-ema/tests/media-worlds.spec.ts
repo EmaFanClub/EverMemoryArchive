@@ -13,7 +13,7 @@ import { media } from "../../ema-world-bilibili/src/media.js";
 import { createUseEmaRoutes } from "../src/routes.js";
 import { TurnActions, type ActInput, type Worlds } from "@prism-shadow/ema-action";
 import { ActorMcp } from "@prism-shadow/ema-actor/mcp.js";
-import { actorConnection, resolveActorContext } from "@prism-shadow/ema-actor/connection.js";
+import { resolveActorContext } from "@prism-shadow/ema-actor/connection.js";
 import { ActorHost } from "@prism-shadow/ema-actor/host.js";
 import { getAgentStateDir } from "@prism-shadow/ema-penguin/paths.js";
 import { createPersona } from "@prism-shadow/ema-persona/store.js";
@@ -34,10 +34,10 @@ async function reader(id: string, request: ActorHost["requestWorld"]) {
   createPersona({ id, name: "Reader", owner: "Fixture" }, cfg.personasDir, cfg);
   writeFileSync(join(getAgentStateDir(id, cfg), "system_config.yaml"), "{}");
   host.mcpUrl = () => "http://127.0.0.1:7210/api/ema/mcp";
-  const ctx = await resolveActorContext(id, cfg.personasDir, {
+  const actor = await resolveActorContext(id, cfg.personasDir, {
     globalCfg: cfg, runtime: { dataRoot, actors: host }, provider: "fixture", modelId: "offline",
   });
-  return { host, offer: (content: string) => actorConnection(ctx, { batch: [input(content)] }).actions!.media!.bilibili };
+  return { host, offer: (content: string) => actor.turn({ batch: [input(content)] }).actions!.media!.bilibili };
 }
 
 // Only Penguin's live root call is simulated. Dispatch through the registered MCP transport.
