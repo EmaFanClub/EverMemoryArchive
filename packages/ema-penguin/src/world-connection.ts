@@ -99,70 +99,36 @@ function inferPenguinDataRoot(options: DiscoverHostedWorldHubOptions): string | 
   return path.join(os.homedir(), ".penguin", "data");
 }
 
-/**
- * Auto-discovers a live `UseEmaPlugin`-hosted World Hub inside PenguinHarness
- * by reading `<dataRoot>/server.lock` and `<dataRoot>/api-token` and probing
- * `/api/plugins/@penguinharness/use-ema/world/routes`.
- *
- * Security & fail-closed contracts:
- * - Local disk `<dataRoot>/api-token` is ONLY read when the endpoint itself came from
- *   that data root's `server.lock` (normalized to loopback); explicit URL overrides
- *   require explicit credentials (`penguinApiToken` / `PENGUIN_API_TOKEN`).
- * - HTTP 401/403 from the Penguin host throws immediately.
- */
+/** Disk credentials belong only to the loopback endpoint selected by this same lock. */
+export function localPenguinServer(dataRoot: string, token?: string) {
+  try {
+    const lock = JSON.parse(fs.readFileSync(path.join(dataRoot, "server.lock"), "utf8")) as {
+      port: number; host?: string;
+    };
+    if (!Number.isInteger(lock.port) || lock.port < 1 || lock.port > 65535) return;
+    const host = normalizeLoopbackHost(lock.host);
+    if (token === undefined) {
+      try { token = fs.readFileSync(path.join(dataRoot, "api-token"), "utf8"); }
+      catch { /* a local server might not require authentication */ }
+    }
+    return { host, port: lock.port, token: token?.trim() ?? "" };
+  } catch { return; } // server not running or invalid lock
+}
+
+/** Probe only the chosen endpoint. A rejected credential must not trigger rediscovery. */
 export async function discoverHostedWorldHub(
   options: DiscoverHostedWorldHubOptions = {},
 ): Promise<DiscoveredWorldHub | null> {
-  const dataRoot = inferPenguinDataRoot(options);
-  const explicitTarget = Boolean(options.configPath || options.dataRoot);
-  const explicitApiUrl = (
-    options.penguinApiUrl ||
-    (explicitTarget ? "" : process.env.PENGUIN_API_URL) ||
-    ""
-  ).trim();
-  let baseUrl = explicitApiUrl;
-  let fromLocalLock = false;
-  let token = (
-    options.penguinApiToken ||
-    (explicitTarget ? "" : process.env.PENGUIN_API_TOKEN) ||
-    ""
-  ).trim();
-
-  if (!baseUrl && dataRoot) {
-    const lockPath = path.join(dataRoot, "server.lock");
-    if (fs.existsSync(lockPath)) {
-      try {
-        const lock = JSON.parse(fs.readFileSync(lockPath, "utf8")) as {
-          port?: number;
-          host?: string;
-        };
-        if (typeof lock?.port === "number" && lock.port > 0) {
-          const host = normalizeLoopbackHost(lock.host);
-          baseUrl = `http://${host}:${lock.port}`;
-          fromLocalLock = true;
-        }
-      } catch {
-        // Ignore malformed server.lock
-      }
-    }
-  }
-
+  const explicitTarget = options.configPath || options.dataRoot || options.penguinApiUrl;
+  let baseUrl = (options.penguinApiUrl || (explicitTarget ? "" : process.env.PENGUIN_API_URL) || "").trim();
+  let token = options.penguinApiToken?.trim() ?? (explicitTarget ? undefined : process.env.PENGUIN_API_TOKEN?.trim() || undefined);
   if (!baseUrl) {
-    return null;
+    const root = inferPenguinDataRoot(options);
+    const server = root && localPenguinServer(root, token);
+    if (!server) return null;
+    baseUrl = `http://${server.host}:${server.port}`;
+    token = server.token;
   }
-
-  // Only read the local Penguin admin token from disk for the endpoint selected from that data root's server.lock.
-  if (!token && fromLocalLock && dataRoot) {
-    const tokenPath = path.join(dataRoot, "api-token");
-    if (fs.existsSync(tokenPath)) {
-      try {
-        token = fs.readFileSync(tokenPath, "utf8").trim();
-      } catch {
-        // Ignore unreadable api-token
-      }
-    }
-  }
-
   const normalizedOrigin = baseUrl.replace(/\/+$/, "");
   const pluginBaseUrl = `${normalizedOrigin}${USE_EMA_WORLD_ROUTE_PREFIX}`;
   const probeUrl = `${pluginBaseUrl}/world/routes`;

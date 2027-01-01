@@ -7,15 +7,15 @@ import { join } from "node:path";
 import { managedAt } from "./actor-tools.js";
 import { mkdirSync, mkdtempSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { hash } from "node:crypto";
-import { startActor, type ActorPort } from "../src/services/actor-host.js";
+import { startActor, type ActorPort } from "@prism-shadow/EverMemoryArchive/actors/actor-host";
 import { sharedRoute } from "@prism-shadow/ema-world/contact.js";
-import { actorBinding } from "../src/services/actor-binding.js";
+import { actorBinding } from "@prism-shadow/EverMemoryArchive/actors/actor-binding";
 import type { EmaGlobalConfig } from "@prism-shadow/ema-penguin/project.js";
 import type { EmaInput, ResponseAction } from "@prism-shadow/ema-world/interfaces.js";
 import { hd0 } from "./hd0.js";
-import { responseAccess } from "../src/services/inbox-receipts.js";
-import { readQQScreen } from "../src/services/qq-screen.js";
-import { contactFor } from "../src/services/shared-turn.js";
+import { responseAccess } from "@prism-shadow/EverMemoryArchive/inbox/inbox-receipts";
+import { readQQScreen } from "@prism-shadow/EverMemoryArchive/inbox/qq-screen";
+import { contactFor } from "@prism-shadow/EverMemoryArchive/actors/shared-turn";
 
 const id = "offline", channel = "qqbot:group:groupLink";
 function config(personasDir:string) {

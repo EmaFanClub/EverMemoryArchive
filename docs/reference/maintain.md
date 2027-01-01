@@ -62,7 +62,7 @@ Ctrl K 或 Cmd K 搜索。点击源码链接查看构建时的片段和行号。
 1. **定位主说明。** 改入口、时钟、提交或退出时，核对谁发起、谁提交、失败时谁收尾。替换旧路径还要更新[迁移边界](migration.md)。
 2. **登记新页。** 在 `docs/reference/` 新建以一级标题开头的 Markdown 文件。在 [`navigation`](../../scripts/reference.mjs) 中选一个栏目，按阅读顺序登记页面 ID 和侧栏短名。ID 是去掉 `.md` 的文件名，`README.md` 对应 `overview`。生成的 `父索引/名称` 详情页自动归入父页，不另登记。
 3. **核对跨页链接。** 正文用 `文件名.md#小节锚点`，图中用 `#页面ID:小节锚点`。锚点取二级标题的小写形式，把连续的非字母、非数字字符换成一个连字符，去掉首尾连字符。例如[事件与来信](world.md#事件与来信)。改标题时查找旧锚点，更新所有引用和受影响的 `charts` 映射。
-4. **链接证据。** 引用声明时，用反引号包裹符号名作为链接文字，目标指向相对源码文件，例如 [`ActorHost.restore`](../../plugins/use-ema/src/services/actor-host.ts)。构建时自动定位声明行。引用整份文件则用普通链接文字。新包或新接口还要核对[包与契约索引](../../scripts/reference/catalog.mjs)及[端点索引](../../scripts/reference/endpoints.mjs)中的职责、提供者与消费者。
+4. **链接证据。** 引用声明时，用反引号包裹符号名作为链接文字，目标指向相对源码文件，例如 [`ActorHost.restore`](../../packages/ema/src/actors/actor-host.ts)。构建时自动定位声明行。引用整份文件则用普通链接文字。新包或新接口还要核对[包与契约索引](../../scripts/reference/catalog.mjs)及[端点索引](../../scripts/reference/endpoints.mjs)中的职责、提供者与消费者。
 5. **检查阅读路径。** 在预览中核对栏目、侧栏短名、前后翻页和搜索结果。从相关页面及图中打开链接，确认落在预期段落。提交前运行 `pnpm check:reference`，不提交生成的 HTML。
 
 ## 校验范围

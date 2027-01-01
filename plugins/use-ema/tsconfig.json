@@ -3,7 +3,9 @@
   "compilerOptions": {
     "lib": ["ES2022", "DOM", "DOM.Iterable", "ESNext.Disposable"],
     "outDir": "./dist",
-    "rootDir": "./src",
+    "paths": {
+      "@prism-shadow/EverMemoryArchive/*": ["../../packages/ema/src/*.ts"]
+    },
     "rewriteRelativeImportExtensions": true
   },
   "include": ["src/**/*.ts"],

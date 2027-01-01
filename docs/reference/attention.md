@@ -16,7 +16,7 @@ Room 的[实时感知](../../plugins/ema-world-room/runtime/client/room-watch.mj
 - **有直接关联，一口也可能值得想。** 怜给你续了茶，[这一杯的第一口](../../plugins/ema-world-room-hd0/tests/presence-association.check.mjs#L56)才与她那次续茶直接相连，[隔了很久再喝](../../plugins/ema-world-room-hd0/tests/presence-association.check.mjs#L89)也一样。你[私下喝过第一口](../../plugins/ema-world-room-hd0/tests/presence-association.check.mjs#L158)，下次共享时再喝，只能算新的变化。物件也可能正好对应她[还在挂念的事](../../plugins/ema-world-room-hd0/tests/presence-association.check.mjs#L180)或[近期的经历](../../plugins/ema-world-room-hd0/tests/presence-association.check.mjs#L211)。
 - **有空就可以想。** 你收起输入框时，倒茶和喝茶已经算两次操作。近旁共享还在、前台空闲、额度也够，[这一刻就能开始](../../packages/ema-cognition/src/attention.ts#L30)，不必等你喝下一口。你又喝一口，也不会把判断往后推。
 
-**任意连续一小时内最多接下 4 次物件短判断。** [Penguin 接受观察任务](../../packages/ema-penguin/src/llm-client.ts#L637)才算接单。按[接单时间](../../packages/ema-cognition/src/attention.ts#L29)滚动计算，合入常规观察不占次数。次数用完，等到有空位时再看[此刻仍能用的变化](../../plugins/ema-world-room-hd0/tests/presence-ambient.check.mjs#L394)。这项上限管额外思考，不决定[共享持续多久](perception.md#时效与断线)。
+**任意连续一小时内最多接下 4 次物件短判断。** [Penguin 接受观察任务](../../packages/ema-penguin/src/llm-client.ts#L638)才算接单。按[接单时间](../../packages/ema-cognition/src/attention.ts#L29)滚动计算，合入常规观察不占次数。次数用完，等到有空位时再看[此刻仍能用的变化](../../plugins/ema-world-room-hd0/tests/presence-ambient.check.mjs#L394)。这项上限管额外思考，不决定[共享持续多久](perception.md#时效与断线)。
 
 ## 前台优先级
 
@@ -26,13 +26,13 @@ Room 的[实时感知](../../plugins/ema-world-room/runtime/client/room-watch.mj
 
 **物件短判断要你仍在近旁共享，而且不忙。** 不要求你同时愿意听她说话。你在打字时，变化仍可随常规观察交给她。你若[走远、结束共享或断线](../../plugins/ema-world-room-hd0/tests/presence-ambient.check.mjs#L134)，待处理的这批变化就清掉。
 
-[QQ 通知](../../plugins/use-ema/src/services/inbox-receipts.ts#L46)只随观察带上仍获准的条数，不单独引起思考，也不等于给她的来信。
+[QQ 通知](../../packages/ema/src/inbox/inbox-receipts.ts#L46)只随观察带上仍获准的条数，不单独引起思考，也不等于给她的来信。
 
 ## 提交与消费
 
 **[接单](actor.md#前台回合的状态机)时，角色才划去[这轮提交的到访和变化](../../plugins/ema-world-room-hd0/resident/service.mjs#L332)及[通知](../../packages/ema-actor/src/observation.ts#L278)。** 即使随后沉默或被打断，也不重复提交。等候接单时你又喝完了剩下的茶，这一轮只算到「还剩 50 毫升」，[最后一口和刚到的新通知](../../plugins/ema-world-room-hd0/tests/presence-ambient.check.mjs#L161)留给下一轮。
 
-[提交前](../../plugins/use-ema/src/services/actor-host.ts#L149)要[复核现场和通知授权](../../plugins/ema-world-room-hd0/tests/presence-ambient.check.mjs#L189)，并预留预算。没接单不占次数。一次短判断没交出去，[不能反复用同一批变化重试](../../plugins/ema-world-room-hd0/tests/presence-ambient.check.mjs#L277)。有新变化或轮到常规观察时，按当时的事实重新判断。
+[提交前](../../packages/ema/src/actors/actor-host.ts#L158)要[复核现场和通知授权](../../plugins/ema-world-room-hd0/tests/presence-ambient.check.mjs#L189)，并预留预算。没接单不占次数。一次短判断没交出去，[不能反复用同一批变化重试](../../plugins/ema-world-room-hd0/tests/presence-ambient.check.mjs#L277)。有新变化或轮到常规观察时，按当时的事实重新判断。
 
 **一次到访只提醒一次。** 假如这次因预算不足没能接单，你仍在场，下一次常规观察还能带上[这次到访](../../plugins/ema-world-room-hd0/src/room-visit.ts#L109)。你离开后再回来就是新的一次。旧回合即使迟到，也不能替这次到访签收。
 

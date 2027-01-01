@@ -5,8 +5,8 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { studioApp, studioPath as prefix } from "./studio.js";
 import { ActorStore } from "@prism-shadow/ema-transcript/store.js";
 import { ACTOR_STORE_FILE } from "@prism-shadow/ema-transcript/reader.js";
-import { resolveEmaConfig } from "../src/shared.js";
-import { importPersonaCard } from "../src/services/persona-store.js";
+import { resolveEmaConfig } from "@prism-shadow/EverMemoryArchive/environment";
+import { importPersonaCard } from "@prism-shadow/EverMemoryArchive/personas/persona-store";
 
 let dataRoot: string;
 const input = { id: "first-demo", name: "Example", traits: ["reading"] };

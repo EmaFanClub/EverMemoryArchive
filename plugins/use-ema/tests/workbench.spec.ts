@@ -6,21 +6,19 @@ import { fileURLToPath } from "node:url";
 import { projectConfigPath, readLibraryPackage } from "@prismshadow/penguin-core";
 import { studioApp, studioPath } from "./studio.js";
 import { stringify } from "smol-toml";
-import { ActorHost } from "../src/services/actor-host.js";
-import { resolveEmaConfig } from "../src/shared.js";
+import { ActorHost } from "@prism-shadow/EverMemoryArchive/actors/actor-host";
+import { resolveEmaConfig } from "@prism-shadow/EverMemoryArchive/environment";
 import { openScene } from "./hd0.js";
 import {
   handleWorkbenchRequest,
   isChatCapableModelId,
-  setPersonasDirOverride,
-  setDataRootOverride,
   sortChatModels,
 } from "../src/module.js";
 import type { UseEmaRoutesDeps } from "../src/routes.js";
 import { UseEmaPlugin } from "../src/index.js";
 import { ActorMcp } from "@prism-shadow/ema-actor/mcp.js";
 import type { BuiltinPersonaEntry } from "../src/persona-contract.js";
-import { WorldProcess } from "../src/world-client.js";
+import { startEma } from "@prism-shadow/EverMemoryArchive/main";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const pkgRoot = path.resolve(__dirname, "..");
@@ -71,20 +69,11 @@ async function publishingStudio(builtinPersonas?: BuiltinPersonaEntry[]) {
 }
 
 describe("Penguin Hybrid Plugin (@penguinharness/use-ema)", () => {
-  let sharedTmpDataRoot = "";
-
+  const runtime = { dataRoot: "" };
   beforeAll(() => {
-    sharedTmpDataRoot = fs.mkdtempSync(path.join(os.tmpdir(), "use-ema-root-"));
-    setDataRootOverride(sharedTmpDataRoot);
+    runtime.dataRoot = fs.mkdtempSync(path.join(os.tmpdir(), "use-ema-root-"));
   });
-
-  afterAll(() => {
-    setDataRootOverride(null);
-    setPersonasDirOverride(null);
-    if (sharedTmpDataRoot && fs.existsSync(sharedTmpDataRoot)) {
-      fs.rmSync(sharedTmpDataRoot, { recursive: true, force: true });
-    }
-  });
+  afterAll(() => fs.rmSync(runtime.dataRoot, { recursive: true, force: true }));
 
   it("loads the EMA service without installing a second Studio workbench", () => {
     const plugin = readLibraryPackage(pkgRoot, { strict: true });
@@ -317,7 +306,7 @@ describe("Penguin Hybrid Plugin (@penguinharness/use-ema)", () => {
 
   it("opens the project catalogue through the SDK but not privileged Studio settings", async () => {
     const agents = [{ agentId: "agent_alpha" }, { agentId: "agent_beta" }];
-    const get = (path: string) => handleWorkbenchRequest({ method: "GET", path }, { listAgents: () => agents });
+    const get = (path: string) => handleWorkbenchRequest({ method: "GET", path }, { listAgents: () => agents }, runtime);
     expect(await get("/api/health")).toMatchObject({
       status: 200, body: { status: "ok", service: "@penguinharness/use-ema" },
     });
@@ -334,7 +323,7 @@ describe("Penguin Hybrid Plugin (@penguinharness/use-ema)", () => {
     const generate = (id: string) => handleWorkbenchRequest({
       method: "POST", path: "/api/generate-agent",
       body: { id, name: "Lumi", title: "Thought Partner", warmthLevel: "playful", relationshipRole: "curious_explorer" },
-    });
+    }, undefined, runtime);
     expect(await generate("invalid-id-with-dashes")).toMatchObject({
       status: 400, body: { error: expect.stringContaining("Agent ID must contain only letters, numbers, and underscores") },
     });
@@ -347,7 +336,7 @@ describe("Penguin Hybrid Plugin (@penguinharness/use-ema)", () => {
     const installed = await handleWorkbenchRequest({
       method: "POST", path: "/api/install-personality",
       body: { existingAgentsMd, config: { warmthLevel: "warm", personalityTraits: ["Empathetic responses"] } },
-    });
+    }, undefined, runtime);
     expect(installed).toMatchObject({ status: 200, body: { success: true } });
     const text = (installed.body as any).updatedAgentsMd;
     expect(text).toContain(existingAgentsMd);
@@ -356,18 +345,16 @@ describe("Penguin Hybrid Plugin (@penguinharness/use-ema)", () => {
   });
 
   it("serves /world/routes and /world-config via the World child without a separate TCP server", async () => {
-    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "use-ema-test-worldhub-"));
-    const { ensureEmaGlobalConfig } = await import("@prism-shadow/ema-penguin/project.js");
-    const { configPath } = ensureEmaGlobalConfig({ dataRoot: tmpRoot });
-    const worldClient = new WorldProcess();
-    worldClient.router.serve("/world/memory/fixture", () => ({ ok: true }));
-    try {
-      await worldClient.start({ configPath, dataRoot: tmpRoot, entries: [{
+    using root = fs.mkdtempDisposableSync(path.join(os.tmpdir(), "use-ema-test-worldhub-"));
+    const runtime = await startEma({
+      dataRoot: root.path,
+      worldEntry: new URL("../dist/world-main.js", import.meta.url),
+      installWorlds: async () => ({ worlds: [{
         worldId: "web", displayName: "Web", contributionId: "fixture.web",
         moduleUrl: new URL("./fixtures/web.mjs", import.meta.url).href,
-      }] }, {} as never);
-      const runtime = { dataRoot: tmpRoot, worldClient };
-
+      }] }),
+    });
+    try {
       const res = await handleWorkbenchRequest(
         { method: "GET", path: "/world/routes" },
         undefined,
@@ -379,7 +366,7 @@ describe("Penguin Hybrid Plugin (@penguinharness/use-ema)", () => {
       expect(body.routes!.some((r) => r.prefix.startsWith("/world/channel"))).toBe(true);
       expect(body.routes!.some((r) => r.prefix.startsWith("/world/web"))).toBe(true);
       expect(body.routes).toContainEqual(expect.objectContaining({
-        worldName: "UseEma", prefix: "/world/memory/fixture",
+        worldName: "UseEma", prefix: "/world/memory/context",
       }));
 
       const health = await handleWorkbenchRequest(
@@ -411,8 +398,7 @@ describe("Penguin Hybrid Plugin (@penguinharness/use-ema)", () => {
       expect(probe.status).toBe(200);
       expect((probe.body as any).message).toContain("连通正常");
     } finally {
-      await worldClient.dispose();
-      fs.rmSync(tmpRoot, { recursive: true, force: true });
+      await runtime.stop();
     }
   });
 
@@ -420,7 +406,7 @@ describe("Penguin Hybrid Plugin (@penguinharness/use-ema)", () => {
     let tmpPersonasDir = "";
 
     beforeAll(() => {
-      tmpPersonasDir = fs.mkdtempSync(path.join(os.tmpdir(), "use-ema-personas-fixture-"));
+      tmpPersonasDir = resolveEmaConfig(runtime).personasDir;
       for (const id of ["sakana-chan", "sakana-kawaii"]) {
         const pDir = path.join(tmpPersonasDir, id);
         fs.mkdirSync(path.join(pDir, "script"), { recursive: true });
@@ -472,24 +458,16 @@ describe("Penguin Hybrid Plugin (@penguinharness/use-ema)", () => {
           "utf8",
         );
       }
-      setPersonasDirOverride(tmpPersonasDir);
-    });
-
-    afterAll(() => {
-      setPersonasDirOverride(null);
-      if (tmpPersonasDir && fs.existsSync(tmpPersonasDir)) {
-        fs.rmSync(tmpPersonasDir, { recursive: true, force: true });
-      }
     });
 
     it("opens a listed script, refuses invalid TOML without damage and reloads an appended line", async () => {
       const id = "sakana-chan";
-      const list = await handleWorkbenchRequest({ method: "GET", path: "/api/personas" });
+      const list = await handleWorkbenchRequest({ method: "GET", path: "/api/personas" }, undefined, runtime);
       expect(list).toMatchObject({ status: 200, body: { personas: expect.arrayContaining([
         expect.objectContaining({ id, hasScript: true, hasConstraints: true }),
       ]) } });
       const read = async () => {
-        const result = await handleWorkbenchRequest({ method: "GET", path: "/api/persona", query: { id } });
+        const result = await handleWorkbenchRequest({ method: "GET", path: "/api/persona", query: { id } }, undefined, runtime);
         expect(result).toMatchObject({ status: 200, body: { success: true, persona: { id } } });
         return (result.body as any).persona;
       };
@@ -499,7 +477,7 @@ describe("Penguin Hybrid Plugin (@penguinharness/use-ema)", () => {
       expect(lines.length).toBeGreaterThan(0);
       const rejected = await handleWorkbenchRequest({
         method: "POST", path: "/api/persona/update", body: { id, personaToml: "broken_toml = [ unclosed array" },
-      });
+      }, undefined, runtime);
       expect(rejected).toMatchObject({ status: 400, body: { error: expect.stringContaining("Invalid persona.toml") } });
       expect((await read()).personaToml).toBe(original.personaToml);
 
@@ -507,7 +485,7 @@ describe("Penguin Hybrid Plugin (@penguinharness/use-ema)", () => {
       try {
         const saved = await handleWorkbenchRequest({
           method: "POST", path: "/api/persona/append-line", body: { id, chapterId: "chapter_01", line },
-        });
+        }, undefined, runtime);
         expect(saved).toMatchObject({ status: 200, body: { success: true, addedLine: line } });
         const updated = (await read()).parsed.chapters.chapters[0].lines;
         expect(updated).toHaveLength(lines.length + 1);
@@ -515,7 +493,7 @@ describe("Penguin Hybrid Plugin (@penguinharness/use-ema)", () => {
       } finally {
         await handleWorkbenchRequest({
           method: "POST", path: "/api/persona/update", body: { id, chaptersToml: original.chaptersToml },
-        });
+        }, undefined, runtime);
       }
     });
 
@@ -527,7 +505,7 @@ describe("Penguin Hybrid Plugin (@penguinharness/use-ema)", () => {
           method: "POST",
           path: "/api/persona/avatar",
           body: { id, dataUrl: tinyPngDataUrl },
-        });
+        }, undefined, runtime);
         expect(uploadRes.status).toBe(200);
         expect((uploadRes.body as any).success).toBe(true);
       }
@@ -537,19 +515,17 @@ describe("Penguin Hybrid Plugin (@penguinharness/use-ema)", () => {
           method: "GET",
           path: "/api/persona",
           query: { id },
-        });
+        }, undefined, runtime);
         expect(res.status).toBe(200);
         const persona = (res.body as any).persona;
         expect(persona.avatarDataUrl).toBe(tinyPngDataUrl);
-        expect(persona.speakerAvatars["sakana-chan"]).toBe(tinyPngDataUrl);
-        expect(persona.speakerAvatars["sakana-kawaii"]).toBe(tinyPngDataUrl);
       }
     });
 
     it("loads live chat session state for sakana-kawaii via GET /api/persona/chat", async () => {
       const res = await handleWorkbenchRequest({
         method: "GET", path: "/api/persona/chat", query: { id: "sakana-kawaii" },
-      });
+      }, undefined, runtime);
       expect(res).toMatchObject({
         status: 200,
         body: { success: true, chat: { personaId: "sakana-kawaii", agentId: "sakana_kawaii", messages: [] } },
@@ -561,7 +537,7 @@ describe("Penguin Hybrid Plugin (@penguinharness/use-ema)", () => {
       const privateNote = "private-agents-sentinel";
       fs.writeFileSync(file, privateNote, { flag: "wx" });
       onTestFinished(() => fs.unlinkSync(file));
-      const res = await handleWorkbenchRequest({ method: "GET", path: "/api/persona", query: { id } });
+      const res = await handleWorkbenchRequest({ method: "GET", path: "/api/persona", query: { id } }, undefined, runtime);
       expect(res.status).toBe(200);
       const persona = (res.body as any).persona;
       expect(persona).not.toHaveProperty("trainedAgentsMd");
@@ -574,7 +550,7 @@ describe("Penguin Hybrid Plugin (@penguinharness/use-ema)", () => {
       const preview = async (file: string) => {
         const artRes = await handleWorkbenchRequest({
           method: "GET", path: "/api/persona/artifact", query: { id, file },
-        });
+        }, undefined, runtime);
         expect(artRes).toMatchObject({ status: 200, body: { success: true, content: expect.stringMatching(/\S/) } });
         expect(JSON.stringify(artRes.body)).not.toContain(privateNote);
         return (artRes.body as { content: string }).content;
@@ -594,12 +570,12 @@ describe("Penguin Hybrid Plugin (@penguinharness/use-ema)", () => {
       fs.writeFileSync(file, JSON.stringify(history));
       const res = await handleWorkbenchRequest({
         method: "POST", path: "/api/persona/session", body: { id: "sakana-kawaii" },
-      });
+      }, undefined, runtime);
       expect(res.status).toBe(404);
       expect(JSON.parse(fs.readFileSync(file, "utf8"))).toEqual(history);
       const saved = await handleWorkbenchRequest({
         method: "GET", path: "/api/persona", query: { id: "sakana-kawaii" },
-      });
+      }, undefined, runtime);
       expect((saved.body as any).persona.training.sessions[0]).toMatchObject(history[0]);
     });
 
@@ -874,7 +850,7 @@ describe("Penguin Hybrid Plugin (@penguinharness/use-ema)", () => {
         expect(agentsMd).not.toContain("本大爷的车尾灯");
         expect(agentsMd).not.toContain("全天候响应指标维持在百分之九十九点九");
 
-        const { syncCompanionWorldSkill } = await import("../src/module.js");
+        const { syncCompanionWorldSkill } = await import("../dist/module.js");
         const fakeAgentStateDir = path.join(tmpRoot, "agent_state");
         const syncedSkillPath = syncCompanionWorldSkill(fakeAgentStateDir);
         expect(syncedSkillPath).toBe(

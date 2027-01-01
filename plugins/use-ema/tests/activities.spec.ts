@@ -9,7 +9,7 @@ import {
   exportFullActivityBackup,
   readActivityStoreSnapshot,
   restoreFullActivityBackup,
-} from "../src/services/activity-archive.js";
+} from "@prism-shadow/EverMemoryArchive/management/activity-archive";
 
 const tmpDirs: string[] = [];
 

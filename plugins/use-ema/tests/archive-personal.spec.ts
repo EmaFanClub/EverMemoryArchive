@@ -6,7 +6,7 @@ import { EmaPersonalMemoStore } from "@prism-shadow/ema-action/notebook.js";
 import {
   loadOrCreateCognitiveState, readCognitiveState, saveCognitiveState,
 } from "@prism-shadow/ema-persona/state.js";
-import { restoreFullActivityBackup } from "../src/services/activity-archive.js";
+import { restoreFullActivityBackup } from "@prism-shadow/EverMemoryArchive/management/activity-archive";
 import { sceneWindow } from "@prism-shadow/ema-memory";
 import { handleWorkbenchRequest } from "../src/module.js";
 

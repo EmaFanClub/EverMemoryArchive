@@ -36,8 +36,8 @@ EMA 以**角色**而不是聊天窗口为连续性的单位。[World](world.md) 
 
 ## 部署与存储
 
-**源码分包不等于进程划分。** [ema](../../packages/ema/src/cli/bin.ts) 只提供终端命令。插件与命令直接使用[工作区的私有能力包](#packages)，无需逐个安装。从[来信和观察](actor.md#任务与回复)看角色如何调用[本轮工具](../../packages/ema-actor/src/mcp.ts)，从[Penguin 接入](../../packages/ema-penguin/src/llm-client.ts)看模型请求。
+**从入口看运行位置。** Penguin 调用 [`startEma`](../../packages/ema/src/main.ts)，在同一进程中运行角色。应用启动 [World 子进程](boot.md#进程关系图)，配对来访时再启动 Room。独立的 [`ema` 命令](../../packages/ema/src/cli/bin.ts)不负责启动服务。
 
-**启用是设置，在线是[运行状态](../../plugins/use-ema/src/services/actor-host.ts#L278)。** 已启用的伙伴也可能暂时离线。暂停的是自主活动，她仍能[处理来信](../../plugins/use-ema/tests/actor-observation.spec.ts#L1816)，只是宿主不再提供实时的阅读状态。
+**启用是设置，在线是[运行状态](../../packages/ema/src/actors/actor-host.ts#L317)。** 已启用的伙伴也可能暂时离线。暂停的是自主活动，她仍能[处理来信](../../plugins/use-ema/tests/actor-observation.spec.ts#L1819)，只是宿主不再提供实时的阅读状态。
 
 Penguin 通过 [use-ema](../../plugins/use-ema/README.md) 运行伙伴；新装时要用工坊，再装 [ema-studio](../../plugins/ema-studio/README.md)。[工坊左栏的老师 Ema](boot.md#工坊里的对话)用独立会话帮你管理伙伴，给她的消息不写入伙伴的经历。另见[设计约定](../../specs/ARCHITECTURE.md)、[宿主与启动](boot.md)、[存储](storage.md)和[升级工坊](migration.md#升级工坊)。

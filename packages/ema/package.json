@@ -23,6 +23,7 @@
   },
   "scripts": {
     "build": "node build.mjs",
+    "build:app": "tsc -p tsconfig.app.json",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:behavior": "EMA_LIVE_TEST=1 vitest run tests/e2e/behavioral-live.spec.ts"
@@ -35,6 +36,7 @@
   },
   "devDependencies": {
     "@prism-shadow/ema-action": "workspace:*",
+    "@prism-shadow/ema-actor": "workspace:*",
     "@prism-shadow/ema-budget": "workspace:*",
     "@prism-shadow/ema-cognition": "workspace:*",
     "@prism-shadow/ema-core": "workspace:*",
@@ -43,6 +45,7 @@
     "@prism-shadow/ema-persona": "workspace:*",
     "@prism-shadow/ema-training": "workspace:*",
     "@prism-shadow/ema-transcript": "workspace:*",
-    "@prism-shadow/ema-world": "workspace:*"
+    "@prism-shadow/ema-world": "workspace:*",
+    "yaml": "^2.9.1"
   }
 }

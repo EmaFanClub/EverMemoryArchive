@@ -58,7 +58,8 @@ export class PenguinServerLLMClient {
     workspace?: string;
   }) {
     const baseUrl = options?.baseUrl || process.env.PENGUIN_API_URL || "http://127.0.0.1:25750";
-    const token = options?.token || process.env.PENGUIN_API_TOKEN || "";
+    // A caller-selected endpoint must never inherit credentials for another server.
+    const token = options?.token ?? (options?.baseUrl ? "" : process.env.PENGUIN_API_TOKEN ?? "");
     this.baseUrl = baseUrl.replace(/\/+$/, "");
     this.token = token.trim();
     this.defaultProjectId =

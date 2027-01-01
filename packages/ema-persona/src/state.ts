@@ -1,3 +1,5 @@
+import { join } from "node:path";
+import { coldArchive } from "@prism-shadow/ema-memory/archive/verbatim.js";
 import {
   createDefaultCompressionPrompt,
   createInitialPersonalityTemplate,
@@ -74,6 +76,29 @@ export const {
   readCognitiveState, readArchiveSnapshot,
   saveCognitiveState, saveCognitiveStateIfUnchanged, mutateCognitiveStateAtomic,
 } = archiveState<CompanionCognitiveState>();
+
+/** Only a missing snapshot permits a fresh prefix. Do not migrate during inspection. */
+export function readPersonaCognition(dir: string, agentId: string) {
+  let state;
+  try {
+    state = readCognitiveState(coldArchive(dir));
+  } catch {
+    // Profile errors reach the workbench. Do not return decoder output or host paths.
+    throw new Error("Cannot read the memory archive.");
+  }
+  if (!state) return null;
+  if (state.agentId !== agentId || !state.personality?.name || !Array.isArray(state.memoryIndex)) {
+    throw new Error("Cannot sync an inconsistent cognitive snapshot");
+  }
+  return {
+    agentId,
+    personaTomlPath: join(dir, "persona.toml"),
+    personality: state.personality,
+    memoryIndex: state.memoryIndex,
+    l1MemoryIndex: Array.isArray(state.l1MemoryIndex) ? state.l1MemoryIndex : [],
+    protagonistName: state.protagonistName,
+  };
+}
 
 export function loadOrCreateCognitiveState(options: Location & {
   agentId: string;

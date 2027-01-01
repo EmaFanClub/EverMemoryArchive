@@ -12,13 +12,14 @@ const actor = "packages/ema-actor/src/",
   persona = "packages/ema-persona/src/",
   world = "packages/ema-world/src/",
   resident = "plugins/ema-world-room-hd0/resident/",
+  app = "packages/ema/src/",
   host = "plugins/use-ema/src/";
 const packages = {
   ema: [
-    "终端",
-    "只提供 ema 命令，按需加载内建处理器和可用的插件命令。",
-    "[构建](../../packages/ema/build.mjs)收集插件的终端声明，不加载插件。这里没有库导出；工作区代码直接引用各能力包。[penguin ema setup](#packages/use-ema) 是宿主命令。",
-    "cli",
+    "应用与终端",
+    "Penguin 调用 EMA 应用管理角色和世界。终端命令走独立入口。",
+    "[应用入口](../../packages/ema/src/main.ts)由 [use-ema](#packages/use-ema) 编入插件，与 Penguin 同进程。[终端构建](../../packages/ema/build.mjs)只发布 `ema` 命令，不导出应用或通用库。`penguin ema setup` 是宿主命令。",
+    "boot",
   ],
   "ema-actor": [
     "内部能力",
@@ -94,8 +95,8 @@ const packages = {
   ],
   "use-ema": [
     "接入",
-    "Penguin 加载的 EMA 服务。接入角色与世界，提供管理接口、技能和命令。",
-    "[启动](../../plugins/use-ema/src/index.ts)时接收角色卡和世界声明。宿主核对权限，把来信交给[角色](#packages/ema-actor)，把管理请求交给[对应操作](../../plugins/use-ema/src/routes/workbench.ts)。无需安装[工坊](#packages/ema-studio)也能运行。卸载时先停角色，再关闭世界。",
+    "把 EMA 应用接入 Penguin，提供管理接口、角色工具、技能和命令。",
+    "[插件入口](../../plugins/use-ema/src/index.ts)核对安装信息，把项目环境和已授权的扩展交给[应用](#packages/ema)。[工坊](#packages/ema-studio)只调用接口，不持有角色或子进程。",
     "boot",
   ],
   "ema-studio": [
@@ -178,6 +179,10 @@ const contracts = [
   ["packages/ema-penguin/src/project.ts", "storage:根目录与归属", {
     EmaGlobalConfig: ["把各模块解析的设置汇合为一份项目快照。初始化可以创建缺失的默认配置，直接读取要求文件已存在。", "ensureEmaGlobalConfig", "loadEmaGlobalConfig", "loadEmaGlobalConfigFromText"],
   }],
+  [app + "main.ts", "boot:penguin-装配顺序", {
+    EmaEnvironment: ["启动应用需要的项目环境。接入方提供数据根目录，可传入角色卡、记忆实现和世界安装函数。", "startEma"],
+    Ema: ["应用启动成功后返回的实例。接入方用它挂载服务，结束时调用 stop 释放这一份应用的资源。", "startEma"],
+  }],
   [host + "index.ts", "boot", {
     PenguinConfig: "Penguin 向插件提供数据根目录、监听地址和实际端口。宿主据此为角色配置本机 MCP 入口。",
     PenguinRunningTools: "按模型会话查询运行中的工具和任务事件。宿主只向 Actor 提供当前调用的编号、工具名和对应主任务的实参。",
@@ -192,18 +197,20 @@ const contracts = [
   [host + "persona-contract.ts", "boot", {
     EmaPersonaRegistry: "列出已收集的角色卡，或按角色标识查找一张卡。",
     EmaPersonaRegistrySlots: "规定角色卡插件向宿主提交哪些信息和素材读取函数。",
-    EmaPersonaCardContribution: "工坊展示角色卡所需的标识、名称和简介。",
+    EmaPersonaCardContribution: "Penguin 接收的角色卡声明，包含[卡片标识和简介](../../packages/ema/src/personas/contract.ts#L2)。",
     EmaPersonaCardBundle: "角色卡插件返回的只读素材目录及来源包名。",
   }],
   [host + "world-contract.ts", "world", {
     EmaWorldPluginRegistry: "列出世界插件的声明，或按世界标识查询一项声明。",
     EmaWorldPluginRegistrySlots: "分别接收世界适配器的模块来源和房间插件的启动回调。",
-    EmaWorldContribution: "世界插件声明的标识、能力、配置项及可申请的跨世界操作。",
+    EmaWorldContribution: "Penguin 接收的世界声明。[应用契约](../../packages/ema/src/world/contract.ts#L29)定义世界标识、能力、配置项和可申请的跨世界操作。",
     WorldSource: "插件提供已安装的模块地址，返回 `undefined` 则不在本机挂载这个 World。可选的 `settings`、`contact`、`media` 和 `residence` 分别支持本机配置、联系人核对、站内媒体操作和[住处](world.md#hd0-与-room)。这些函数不经 IPC 发送。",
-    WorldSettings: "插件解释本世界的配置字段，提交对应的修改。宿主控制配置写入和已挂载世界的请求入口。",
-    WorldContact: "插件按频道确定候选收件人，核实已配对的联系人。可选的 `passive` 查询回复窗口是否仍开放，未知不是许可。`screen` 只读当前配对设备获准显示的记录。",
-    LocalWorld: "按世界标识留在宿主的配置、联系人和媒体能力。World 子进程离线时仍能读取配置，不能据此判断平台在线。",
-    EmaWorldFactoryDeps: "创建适配器时传入的配置、存储和可选的来信、媒体处理函数。只有接入的住处取得 `publishScene`，向宿主推送现场变化。",
+    EmaWorldFactoryDeps: "插件创建适配器时取得的[配置、存储和可选回调](../../packages/ema/src/world/contract.ts#L88)。只有接入的住处取得 `publishScene`，向应用推送现场变化。",
+    WorldSettings: "适配器按[设置契约](../../packages/ema/src/world/contract.ts#L113)解释配置字段并提交修改。EMA 负责写入和转交当前请求。",
+    WorldContact: "插件按频道核对[已配对的联系人与设备](../../packages/ema/src/world/contract.ts#L150)。回复窗口未知不等于获准；屏幕记录也只在获得授权后提供。",
+  }],
+  [app + "world/contract.ts", "world", {
+    LocalWorld: "留在父进程的配置、联系人和媒体能力。它们不代表平台已在线。",
     EmaWorldCompanionDispatchRequest: "适配器交给宿主的来信，包含来源频道、说话人、内容和可选的接收角色。",
     EmaWorldCompanionDispatchResult: "宿主指定接收角色和回复方。接管回复不表示来信已入队，也不表示回复已发出或送达。",
     EmaWorldMediaEnrichRequest: "按世界、频道和原消息编号为待组批的来信补附件。未补入时不另发来信。",
@@ -237,9 +244,9 @@ const contracts = [
   [world + "world-hub.ts", "boot", {
     SharedWorldHub: ["World 子进程集中管理适配器、访问权限、动作和路由的对象。", "createWorldHub"],
   }],
-  [host + "world-ipc.ts", "boot", {
+  [app + "world/world-ipc.ts", "boot", {
     InstalledWorld: "World 启动后报告能否查询设置、变更绑定、补全附件、提供动作或接受观察端的 WebSocket 升级请求。不表示平台在线，也不授予角色操作权。",
-    WorldCalls: "宿主调用同一个 World 子进程，装配世界、转交请求并操作现场。[内部请求](../../plugins/use-ema/src/world-main.ts#L141)由宿主标明来源，不按 URL 推断权限。来信世界的 [act](world.md#世界与适配器) 走进程间调用，不是公开 HTTP 路由。",
+    WorldCalls: "宿主调用同一个 World 子进程，装配世界、转交请求并操作现场。[内部请求](../../packages/ema/src/world/world-main.ts#L144)由宿主标明来源，不按 URL 推断权限。来信世界的 [act](world.md#世界与适配器) 走进程间调用，不是公开 HTTP 路由。",
     HostCalls: "World 子进程回调宿主，报告现场变化、递交来信或核对回复条件。",
   }],
   [cognition + "attention.ts", "attention", {
@@ -251,7 +258,7 @@ const contracts = [
     AttentionSample: ["一次判断所见的目标、独立变化次数、候选线索及已用的线索标识。", "Perception.sample"],
     AttentionOpportunity: ["变化与某条线索有关、普通变化成组，或不足以单独引发判断。常规观察先到或同时到，就不另开一轮短判断。", "evaluateWorldAttention"],
   }],
-  [host + "services/actor-host.ts", "boot:挂载与运行状态", {
+  [app + "actors/actor-host.ts", "boot:挂载与运行状态", {
     ActorStatus: ["宿主对外报告的托管状态、当前活动和下次检查时间。角色在线不代表有可来访的住处；`canVisit` 表示是否提供了来访端口。", "ActorHost.status"],
     ActorPort: ["宿主启动角色后取得的端口。角色可以接收来信与世界通知，房间的订阅与互动能力是可选的。", "startActor"],
   }],
@@ -285,7 +292,7 @@ const contracts = [
   [action + "receipts.ts", "actor:提交与回执", {
     WorldPost: ["原世界确认的一条发言，带消息编号。逐条发送时只记已确认的部分，结果不明不自动重发。", "sendWorldMessages", "postReceipt", "acknowledgedMessageIds"],
   }],
-  [host + "world-client.ts", "world", {
+  [app + "world/world-client.ts", "world", {
     WorldClient: ["工坊和老师 Ema 使用同一份挂载清单。适配器、访问授权和执行结果都由 World 持有。", "WorldProcess.inspect", "WorldProcess.bind", "WorldProcess.enrich"],
     OpenScene: "打开居住场景，返回初始状态和用于发送请求、关闭场景的方法。",
   }],
@@ -308,7 +315,7 @@ const contracts = [
   [transcript + "store.ts", "actor:提交与回执", {
     ActorWrite: ["会话库分清普通写入、成功提交、无须写入与冲突。取下借用的句柄不算成功提交。", "ActorStore.update"],
   }],
-  [host + "services/session-memory.ts", "memory:替换角色记忆", {
+  [app + "actors/session-memory.ts", "memory:替换角色记忆", {
     Memory: ["宿主按角色创建并复用的记忆实现。用 id 标识实现，open 提供本轮内容。可配自主观察时的回顾与卸载时的清理。", "defaultMemory", "localMemory", "noMemory"],
     MemoryInput: ["自定义记忆本轮可用的角色、项目、实例、[感知事件](../../packages/ema-cognition/src/context-perception.ts#L5)、时刻、听众与篇幅。会话信息只含重置标识，不含记录正文。", "external"],
     MemoryTurn: ["返回本轮的上下文，可提供主动查回和提交回调。提交只通知本轮同一世界和频道新存的非空文字。", "external"],
@@ -332,7 +339,7 @@ const contracts = [
   }],
   ["packages/ema-penguin/src/observation.ts", "actor:换了现场如何接续", {
     ActorBinding: ["宿主核对角色、项目和安装授权后取得的本地绑定。来信不能指定它或绕过撤权。", "actorBinding", "currentBinding"],
-  }, host + "services/actor-binding.ts"],
+  }, app + "actors/actor-binding.ts"],
   [cognition + "evidence.ts", "memory:后台整理与回忆索引", {
     LiveConversationTurn: ["按频道和批次从已提交的外部交谈中读出一轮，分别保留来信、确认的发言和可选的私有表达。同源判断在本地完成，不带出发送者 ID。", "committedActorTurns"],
   }],
@@ -359,13 +366,12 @@ const contracts = [
     ActorStoreMessage: ["带消息编号的入档记录。宿主按编号查找相邻的私聊来信和回复，不能只凭回执还原原话。", "ActorStore.turn"],
     ActorStoreChat: ["本地会话库中的角色信息与[消息快照](../../packages/ema-transcript/src/reader.ts)。宿主同时提交带编号的私聊消息和完成回执，后台场景索引另存。", "ActorStore", "ActorStore.append", "ActorStore.update"],
   }, transcript + "store.ts"],
-  [host + "services/chat-session.ts", "actor:提交与回执", {
-    PersonaChatSession: ["宿主内部的消息快照，含重置标识与可选的会话进度。工坊只收到会话的显示字段与消息，不收到模型句柄或进度。", "getPersonaChatState", "studioChat"],
+  [app + "actors/chat-session.ts", "actor:提交与回执", {
+    PersonaChatSession: ["应用内部的消息快照，含重置标识与可选的会话进度。[工坊读到的内容](../../packages/ema/src/management/chat.ts#L35)只有显示字段和消息，不含模型句柄或进度。", "getPersonaChatState", "chatStore"],
     PersonaChatMessage: ["宿主使用的带编号消息。delivery 是旧气泡的回放语气，worldReceipt 是世界动作回执。设备发言也按[平台回执](../../packages/ema-actor/src/actions.ts)记入同一份会话。", "prepareWorldDelivery"],
   }],
-  [host + "services/companion-runtime.ts", "resources", {
-    CompanionRuntime: ["宿主接收来信、安排延后处理并协调后台整理的服务。", "createCompanionRuntime"],
-    CompanionRuntimeDeps: "创建托管服务所需的数据目录、配置、媒体暂存区和可选的角色与世界接口。",
+  [app + "inbox/inbox.ts", "resources", {
+    Inbox: ["应用的外部收件箱。按角色分批处理来信和延迟提醒，并核对已交出的动作与回复。", "openInbox"],
   }],
 ];
 
@@ -408,12 +414,19 @@ const slotInfo = {
     "插件向 Penguin 注册管理员命令 penguin ema setup。独立的 [ema 命令](#packages/ema)由终端分派。",
 };
 
-function connect({ root, ast }, entries, types) {
+function connect({ root, ast, read }, entries, types) {
   // Resolve the package entries, not every export in a source file. Restrict
   // TypeScript to this workspace's source: no installed packages or dist.
+  // The Penguin adapter compiles application sources. These paths resolve
+  // re-exports, but are not published package entries in their own right.
+  const adapter = "plugins/use-ema/";
+  const { paths: aliases } = JSON.parse(read(adapter + "tsconfig.json")).compilerOptions;
+  const paths = Object.fromEntries(entries.map(({ name, file }) => [name, [path.resolve(root, file)]]));
+  for (const [name, targets] of Object.entries(aliases))
+    paths[name] = targets.map((target) => path.resolve(root, adapter, target));
   const options = {
     noLib: true, allowJs: true, types: [], moduleResolution: ts.ModuleResolutionKind.Bundler,
-    paths: Object.fromEntries(entries.map(({ name, file }) => [name, [path.resolve(root, file)]])),
+    paths,
   };
   const relative = (file) => path.relative(root, path.resolve(root, file)).split(path.sep).join("/");
   const local = (file) => /^(?:(?:packages|plugins)\/[\w-]+\/src|plugins\/ema-world-room-hd0\/resident)\/.+\.(?:m?ts|mjs)$/.test(relative(file));
@@ -592,11 +605,11 @@ export function catalog(ctx) {
     "包",
     page(
       "工作区包",
-      "[ema](#packages/ema) 只提供终端命令。其余 `packages/` 是私有能力包，工作区按各包声明的路径直接导入。`plugins/` 放 Penguin 插件和可选的终端扩展。",
+      "[ema](#packages/ema) 放应用入口与终端。其余 `packages/` 是私有能力包，工作区按各包声明的路径直接导入。`plugins/` 放 Penguin 插件和可选的终端扩展。",
       "## 包与职责",
       table(["目录", "类别", "职责"], all.map(summary)),
       "## 如何读依赖",
-      "依赖来自包清单（含开发依赖）和[插件依赖声明](#slots/PluginLibraryModule.deps)。例如，Studio 依赖 use-ema。HD0 只是向 use-ema 登记可选的住处，服务不依赖它。" +
+      "依赖按包清单（含开发依赖）和[插件依赖声明](#slots/PluginLibraryModule.deps)统计。[use-ema](#packages/use-ema) 编入应用源码，不依赖已发布的命令包。" +
         " " + link("贡献槽", "slots"),
     ),
   );
@@ -624,7 +637,8 @@ export function catalog(ctx) {
           [meta.private ? "仓内导出路径" : "导出路径", "对应源码", "构建产物"],
           p.entries.map(({ key, src, entry, file }) => [code(key), fileLink(src, file), code(entry)]),
         ),
-        dir === "ema" && "终端命令：" + fileLink("ema", sourceOf(dir, meta.bin.ema)) + " → " + code(meta.bin.ema) + " · " + link("命令表", "cli"),
+        dir === "ema" && "应用入口：" + fileLink(code("startEma"), app + "main.ts") + " · " + link("启动与退出", "boot") +
+          "\n\n终端命令：" + fileLink("ema", sourceOf(dir, meta.bin.ema)) + " → " + code(meta.bin.ema) + " · " + link("命令表", "cli"),
         owned.length && "## 模块与贡献",
         owned.length &&
           table(

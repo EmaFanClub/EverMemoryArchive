@@ -1,6 +1,8 @@
 # @prism-shadow/EverMemoryArchive
 
-This package provides the `ema` command. It does not start a companion or expose a JavaScript library. To run companions in Penguin, use the [EMA service](../../plugins/use-ema/README.md); the [Studio workbench](../../plugins/ema-studio/README.md) is optional.
+[`startEma`](src/main.ts) runs one EMA application inside its host. The [Penguin plugin](../../plugins/use-ema/README.md) supplies the project environment and installs the application’s handlers. EMA starts a World child process; a paired Room starts on demand. [Studio](../../plugins/ema-studio/README.md) is optional.
+
+The published package provides the [`ema` command](src/cli/bin.ts) only. Running the CLI does not start this application. Neither the package root nor `/main` is a public JavaScript entry point.
 
 ## Quick start
 

@@ -1,7 +1,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { DatabaseSync } from "node:sqlite";
+import type { DatabaseSync } from "node:sqlite";
 import type { RouteKey } from "@prism-shadow/ema-core/config.js";
 import { evaluateQuietPolicy, type QuietPolicyConfig, type QuietPolicyDecision } from "./quiet-policy.js";
 
@@ -22,6 +22,7 @@ export function openActivitiesDb(dbPath: string): DatabaseSync {
   if (dbPath !== ":memory:") {
     fs.mkdirSync(path.dirname(dbPath), { recursive: true });
   }
+  const { DatabaseSync } = process.getBuiltinModule("node:sqlite");
   const db = new DatabaseSync(dbPath);
   try {
     db.exec(`
@@ -97,8 +98,60 @@ export function openActivitiesDb(dbPath: string): DatabaseSync {
   return db;
 }
 
-export function hasSchedules(db: DatabaseSync) {
+function hasSchedules(db: DatabaseSync) {
   return db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='self_schedules'").get();
+}
+
+// Only the cancellation and read paths need the archived schedule table.
+// Reading a persona must never install a scheduler or create its database.
+type SelfScheduleKind = "thought" | "commitment" | "self_activity";
+
+type SelfScheduleStatus =
+  | "failed"
+  | "pending"
+  | "fired"
+  | "cancelled"
+  | "superseded_by_inbound"
+  | "expired";
+
+function mapSelfScheduleRow(row: Record<string, unknown>) {
+  return {
+    id: String(row.id),
+    personaId: String(row.persona_id),
+    world: String(row.world),
+    channelId: String(row.channel_id),
+    scope: String(row.scope),
+    kind: row.kind as SelfScheduleKind,
+    // Reconsideration is not evidence of delivery.
+    ...(Number(row.review_count) > 0 ? { reviewCount: Number(row.review_count) } : {}),
+    fireAtMs: Number(row.fire_at_ms),
+    note: String(row.note),
+    cancelOnUserReply: Number(row.cancel_on_user_reply) === 1,
+    status: row.status as SelfScheduleStatus,
+    createdAtMs: Number(row.created_at_ms),
+    updatedAtMs: Number(row.updated_at_ms),
+    firedAtMs: typeof row.fired_at_ms === "number" ? Number(row.fired_at_ms) : null,
+  };
+}
+
+export function readSelfSchedules(dbPath: string, filter: Partial<RouteKey> & { pending?: boolean } = {}) {
+  const file = fs.lstatSync(dbPath, { throwIfNoEntry: false });
+  if (!file) return [];
+  if (!file.isFile()) throw new Error("Expected a regular activity file");
+  const { DatabaseSync } = process.getBuiltinModule("node:sqlite");
+  const db = new DatabaseSync(dbPath, { readOnly: true });
+  try {
+    if (!hasSchedules(db)) return [];
+    const { world, channelId, scope, pending } = filter;
+    return db.prepare(
+      "SELECT * FROM self_schedules WHERE (? IS NULL OR world = ?) AND (? IS NULL OR channel_id = ?)" +
+      " AND (? IS NULL OR scope = ?) AND (? = 0 OR status = 'pending')" +
+      " ORDER BY fire_at_ms ASC, created_at_ms ASC LIMIT 20",
+    ).all(world ?? null, world ?? null, channelId ?? null, channelId ?? null, scope ?? null, scope ?? null, pending ? 1 : 0)
+      .map(mapSelfScheduleRow);
+  } finally {
+    db.close();
+  }
 }
 
 export function queryDeliveryStatsOnDb(

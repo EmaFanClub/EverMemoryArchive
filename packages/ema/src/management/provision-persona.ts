@@ -1,0 +1,187 @@
+import { hash, randomUUID } from "node:crypto";
+import * as fs from "node:fs";
+import * as path from "node:path";
+import { inActorTurn } from "@prism-shadow/ema-actor";
+import type { EmaBudgetPolicyConfig } from "@prism-shadow/ema-budget/pricing-policy.js";
+import type { EmaGlobalConfig } from "@prism-shadow/ema-penguin/project.js";
+import { DEFAULT_PENGUIN_PROJECT_ID } from "@prism-shadow/ema-penguin/paths.js";
+import { writePersonaCard, type PersonaDraft } from "@prism-shadow/ema-persona/card.js";
+import {
+  actorQueueKey,
+  assertSafeId,
+  getAgentStateDir,
+  toAgentId,
+  sanitizeSingleLineText,
+} from "../shared.js";
+import { resolvePenguinServerConnection } from "../model-catalog.js";
+import { actorResult, allowance, type ActorControl } from "./companion-settings.js";
+import type { ActorStatus } from "../actors/actor-host.js";
+import {
+  compileAndSyncPersona,
+  listPersonaIds,
+  newPersonaId,
+  pendingPersonaDir,
+  writePersonaDraft,
+  type parsePersonaCard,
+} from "../personas/persona-store.js";
+
+type SyncResult = ReturnType<typeof compileAndSyncPersona>;
+type Blocked = {
+  stage: "conflict" | "registration_unknown" | "registration_pending" | "sync_pending";
+  retryable: boolean;
+  upstreamStatus?: number;
+};
+type Publication = { id: string } & (
+  | ({ ok: false; agentId: string } & Blocked)
+  | { ok: false; stage: "budget_not_saved"; replayed: false; actor: ActorStatus }
+  | { ok: true; stage: "ready"; replayed: boolean; actor: ActorStatus; syncResult: SyncResult;
+      agentId: string; path: string; name: string }
+);
+
+// Only the exact creation receipt establishes ownership. A conflict, timeout
+// or mismatched response never authorizes a sync into an existing agent.
+async function registerPenguinAgent(
+  projectId: string, agentId: string, name: string, dataRoot?: string,
+): Promise<Blocked | undefined> {
+  try {
+    const { baseUrl, token } = resolvePenguinServerConnection(dataRoot);
+    const res = await fetch(`${baseUrl}/api/projects/${encodeURIComponent(projectId)}/agents`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        ...(token ? { authorization: `Bearer ${token}` } : {}),
+      },
+      body: JSON.stringify({ agentId, name, defaultPlugins: false }),
+      signal: AbortSignal.timeout(4000),
+    });
+    if (res.status === 409) return { stage: "conflict", retryable: false };
+    if (!res.ok) return {
+      stage: "registration_pending", upstreamStatus: res.status,
+      retryable: res.status >= 500 || [408, 429].includes(res.status),
+    };
+    if (res.status === 201 && (await res.json())?.agent?.agentId === agentId) return;
+  } catch { /* No verifiable receipt. */ }
+  return { stage: "registration_unknown", retryable: false };
+}
+
+// The same project, normalized persona and original inputs identify one creation.
+// Only publish after registration and sync. Replays inspect, never restart.
+export async function provisionPersona(
+  draft: PersonaDraft & { projectId?: string },
+  cfg: EmaGlobalConfig,
+  { dataRoot, actors, card, pause, budget }: {
+    dataRoot?: string;
+    actors?: ActorControl;
+    card?: ReturnType<typeof parsePersonaCard>;
+    pause?: boolean;
+    budget?: Partial<EmaBudgetPolicyConfig>;
+  },
+): Promise<Publication> {
+  const id = card?.id ?? newPersonaId(draft);
+  const agentId = toAgentId(id);
+  // newPersonaId already checks the length and characters. Penguin also requires
+  // a leading letter and excludes reserved device names on all platforms.
+  if (!/^[a-z]/.test(agentId) || /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/.test(agentId)) {
+    throw new Error("角色 ID 必须以字母开头，且不能使用系统保留名。");
+  }
+  const projectId = assertSafeId(draft.projectId?.trim() || DEFAULT_PENGUIN_PROJECT_ID, "projectId");
+  if (
+    path.basename(path.dirname(cfg.appDataDir)) === "projects" &&
+    path.basename(cfg.appDataDir) !== projectId
+  ) {
+    throw new Error("当前 EMA 存档不属于这个 Penguin 项目。");
+  }
+  const name = sanitizeSingleLineText(card?.name ?? draft.name ?? "", id);
+  if (name.length > 100) throw new Error("角色名不能超过 100 个字符。");
+  // Field order is the on-disk .creation.json key, including old pending drafts.
+  const key = hash("sha256", JSON.stringify(card ? ["card", projectId, id, card.cardId, card.importedFrom] : [
+    projectId, id, draft.name, draft.owner, draft.summary, draft.tone, draft.traits,
+    draft.greeting, draft.templateId, draft.avatarDataUrl,
+  ]));
+  // A pending retry must preserve the original consent. Once published,
+  // a replay only inspects current status, even if these settings changed.
+  const launch = pause || budget ? hash("sha256", JSON.stringify([!!pause, budget])) : undefined;
+  const root = cfg.personasDir;
+  const live = path.join(root, id);
+  // The hidden directory is not discoverable as a persona, even after a restart.
+  const pending = pendingPersonaDir(root, agentId);
+  const staged = path.join(pending, id);
+  const marker = ".creation.json";
+  const blocked = (reason: Blocked): Publication => ({ ok: false, id, agentId, ...reason });
+  async function published(syncResult: SyncResult, replayed: boolean): Promise<Publication> {
+    // Publication is durable. Only its first successful writer can enrol the
+    // actor, and any explicit allowance must be saved before the clock starts.
+    let funded = true;
+    if (!replayed && budget) {
+      try { funded = allowance(cfg, id, budget).ok; } catch { funded = false; }
+    }
+    const actor = await actorResult(actors, id, replayed ? undefined : { action: "create", enabled: funded && !pause });
+    if (!funded) return { ok: false, id, stage: "budget_not_saved", replayed: false, actor };
+    return { ok: true, id, stage: "ready", replayed, actor, syncResult, agentId, path: live, name };
+  }
+  const conflict = blocked({ stage: "conflict", retryable: false });
+  // No live directory to lease yet. Keep the actor's place through enrolment.
+  return inActorTurn(actorQueueKey(live), async () => {
+    const ready = fs.existsSync(live);
+    const hasCollision = () => listPersonaIds(root).some(existing => toAgentId(existing) === agentId);
+    if (!ready && hasCollision()) return conflict;
+    const file = path.join(ready ? live : staged, marker);
+    const save = (value: object) => {
+      fs.writeFileSync(file + ".tmp", JSON.stringify({ key, launch, ...value }), { mode: 0o600 });
+      fs.renameSync(file + ".tmp", file);
+    };
+    let registered = false;
+    if (ready || fs.existsSync(pending)) {
+      if (!fs.existsSync(file)) return conflict;
+      const receipt = JSON.parse(fs.readFileSync(file, "utf8"));
+      if (receipt.key !== key || (!ready && receipt.launch !== launch)) return conflict;
+      if (ready) {
+        if (!receipt.syncResult) return conflict;
+        return published(receipt.syncResult, true);
+      }
+      registered = receipt.registered === true;
+    } else {
+      if (
+        ["system_agent", "default_agent"].includes(agentId) ||
+        fs.existsSync(path.dirname(getAgentStateDir(id, cfg)))
+      )
+        return conflict;
+      fs.mkdirSync(root, { recursive: true });
+      const temp = fs.mkdtempSync(path.join(root, ".new-"));
+      try {
+        const dir = path.join(temp, id);
+        if (card) writePersonaCard(card, dir);
+        else writePersonaDraft(draft, id, dir, root);
+        fs.writeFileSync(path.join(dir, marker), JSON.stringify({ key, launch }), { mode: 0o600 });
+        fs.renameSync(temp, pending);
+      } catch (err) {
+        fs.rmSync(temp, { recursive: true, force: true });
+        throw err;
+      }
+    }
+    if (!registered) {
+      if (fs.existsSync(path.dirname(getAgentStateDir(id, cfg))))
+        return blocked({ stage: "registration_unknown", retryable: false });
+      const issue = await registerPenguinAgent(projectId, agentId, name, dataRoot);
+      if (issue) return blocked(issue);
+      save({ registered: true });
+    }
+    if (hasCollision()) return conflict;
+    let syncResult;
+    try {
+      syncResult = compileAndSyncPersona(id, pending, cfg);
+      syncResult.personaAgentsMdPath = path.join(live, "AGENTS.md");
+      save({ registered: true, syncResult, instance: randomUUID() });
+      fs.renameSync(staged, live);
+    } catch {
+      return blocked({ stage: "sync_pending", retryable: true });
+    }
+    // Publication is final even if cleanup of the empty staging folder fails.
+    try {
+      fs.rmdirSync(pending);
+    } catch {
+      /* no live data */
+    }
+    return published(syncResult, false);
+  });
+}

@@ -145,9 +145,11 @@ export class EmaMicroDreamCoordinator {
     return job;
   }
 
-  dispose() {
+  async dispose() {
+    // Invalidate first: an in-flight job must not rearm the idle timer in finally.
     this.options.engine.dispose();
     this.pending = undefined;
     clearTimeout(this.timer);
+    await this.tail;
   }
 }

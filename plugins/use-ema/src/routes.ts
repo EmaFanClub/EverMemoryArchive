@@ -3,51 +3,21 @@ import { Hono, type Context } from "hono";
 import { stream } from "hono/streaming";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
 import type { EmaTtsSynthesizer } from "@prism-shadow/ema-cognition/senses/index.js";
-import { checkPost, postTarget } from "./routes/world-post.js";
+import { forwardWorld, isWorld } from "@prism-shadow/EverMemoryArchive/world/post";
 import { DEFAULT_PENGUIN_PROJECT_ID } from "@prism-shadow/ema-penguin/paths.js";
 import { EMA_ROUTER_MAX_BODY_BYTES, PayloadTooLargeError, readRequestBytesBounded } from "@prism-shadow/ema-world/router.js";
-import { worldAccessRoute } from "./routes/world-access.js";
-import { invalid, studioEdit } from "./routes/studio-edits.js";
-import { operation, isWorld, workbenchRoutePath } from "./routes/workbench.js";
-import { asRecord, resolveEmaConfig, type WorkbenchContext, type WorkbenchResponse,
-  type UseEmaRuntimeOptions, type WorkbenchHost } from "./shared.js";
-import { speakBubble } from "./services/speak-bubble.js";
-import type { ProactiveOutboundBrakeDecision, ProactiveOutboundBrakeRequest } from "./services/companion-runtime.js";
+import { worldAccessRoute } from "@prism-shadow/EverMemoryArchive/management/world-access";
+import { invalid, studioEdit } from "@prism-shadow/EverMemoryArchive/management/studio-edits";
+import { operation, type WorkbenchContext, type WorkbenchResponse,
+  type UseEmaRuntimeOptions, type WorkbenchHost } from "@prism-shadow/EverMemoryArchive/management/workbench";
+import { asRecord } from "@prism-shadow/EverMemoryArchive/shared";
+import { resolveEmaConfig } from "@prism-shadow/EverMemoryArchive/environment";
+import { speakBubble } from "@prism-shadow/EverMemoryArchive/management/speak-bubble";
+import { service, workbenchRoutePath } from "./service.js";
 
 export interface UseEmaRoutesDeps extends UseEmaRuntimeOptions {
   host?: WorkbenchHost;
   getTtsSynthesizer?: () => EmaTtsSynthesizer | null;
-  checkProactiveOutboundBrake?: (req: ProactiveOutboundBrakeRequest) => ProactiveOutboundBrakeDecision;
-}
-
-// Host and HTTP callers share the delivery policy. Never re-encode a signed body.
-export async function forwardWorld(raw: Request, path: string, deps: UseEmaRoutesDeps): Promise<Response> {
-  if (!isWorld(path)) return Response.json({ error: "Not a World route." }, { status: 404 });
-  if (!deps.worldClient) return Response.json({ error: "World offline" }, { status: 503 });
-  const post = postTarget(raw.method, path);
-  let bytes: Uint8Array | undefined;
-  if (raw.method !== "GET" && raw.method !== "HEAD") {
-    try { bytes = await readRequestBytesBounded(raw, EMA_ROUTER_MAX_BODY_BYTES); }
-    catch (err) {
-      if (!(err instanceof PayloadTooLargeError)) throw err;
-      return Response.json({ error: "Payload too large.", ...(post && { ok: false, blocked: true }) }, { status: 413 });
-    }
-  }
-
-  let input: unknown;
-  if (post && bytes) {
-    try { input = JSON.parse(Buffer.from(bytes).toString("utf8")); }
-    catch { /* The original request still belongs to the World. */ }
-  }
-  const decision = post ? checkPost(post, input, deps) : undefined;
-  if (decision?.status) return Response.json(decision.body, { status: decision.status });
-  const url = new URL(raw.url);
-  url.pathname = path;
-  const response = await deps.worldClient.router.app.fetch(new Request(url, {
-    method: raw.method, headers: raw.headers, signal: raw.signal, body: bytes && Buffer.from(bytes),
-  }));
-  if (response.ok && decision?.accepted) await decision.accepted(await response.clone().json().catch(() => null));
-  return response;
 }
 
 function reply(c: Context, result: WorkbenchResponse) {
@@ -63,7 +33,7 @@ export function createUseEmaRoutes(deps: UseEmaRoutesDeps = {}): Hono {
     const { method, raw } = c.req;
     const edit = c.req.header("X-Ema-Edit");
     if (edit === undefined) {
-      if (isWorld(path)) return forwardWorld(raw, path, deps);
+      if (isWorld(path)) return forwardWorld(raw, path, deps.worldClient);
       if (path === "/access/worlds") return worldAccessRoute(raw, deps.worldClient?.access);
     }
 
@@ -103,7 +73,7 @@ export function createUseEmaRoutes(deps: UseEmaRoutesDeps = {}): Hono {
 
     const globalCfg = resolveEmaConfig(deps);
     const ctx: WorkbenchContext = {
-      method, path, query, body, studio, runtime: deps, host: deps.host, globalCfg, personasDir: globalCfg.personasDir,
+      service, method, path, query, body, studio, runtime: deps, host: deps.host, globalCfg, personasDir: globalCfg.personasDir,
       getTtsSynthesizer: deps.getTtsSynthesizer, headers: { "if-none-match": c.req.header("If-None-Match") ?? "" },
     };
     if (edit !== undefined) return reply(c, await studioEdit(ctx, edit, route.handle));

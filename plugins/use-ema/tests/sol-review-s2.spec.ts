@@ -12,9 +12,8 @@ import {
   resolveEmaConfig,
   updatePersonaProfile,
 } from "../src/module.js";
-import { registerHubMemoryAndMemoRoutes } from "../src/routes/hub-memory-memo-routes.js";
-import type { CompanionRuntime } from "../src/services/companion-runtime.js";
-import { WorldProcess } from "../src/world-client.js";
+import { registerHubMemoryAndMemoRoutes } from "@prism-shadow/EverMemoryArchive/world/hub-memory-memo-routes";
+import { WorldProcess } from "@prism-shadow/EverMemoryArchive/world/world-client";
 
 describe("Sol-Review Wave S2 Reliability Regressions (plugins/use-ema)", () => {
   let tmpDir = "";
@@ -28,7 +27,7 @@ describe("Sol-Review Wave S2 Reliability Regressions (plugins/use-ema)", () => {
     dataRoot = path.join(tmpDir, "penguin-data");
     fs.mkdirSync(dataRoot, { recursive: true });
     const cfg = resolveEmaConfig({ dataRoot });
-    registerHubMemoryAndMemoRoutes({ router }, { loadLatestConfig: () => cfg } as CompanionRuntime);
+    registerHubMemoryAndMemoRoutes({ router }, () => cfg);
     personasDir = cfg.personasDir;
     fs.mkdirSync(personasDir, { recursive: true });
     createPersona({ id: "aoi-s2", name: "Aoi", owner: "Owner", summary: "Companion" }, personasDir, cfg);

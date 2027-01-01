@@ -8,10 +8,10 @@ import {
 } from "@prism-shadow/ema-world/reading/index.js";
 import { SimpleEmaRouter } from "@prism-shadow/ema-world/router.js";
 import type { EmaGlobalConfig } from "@prism-shadow/ema-penguin/project.js";
-import { registerHubStickerAndSurfRoutes } from "../src/routes/hub-sticker-surf-routes.js";
-import { originRequest } from "../src/services/origin-store.js";
+import { registerHubStickerAndSurfRoutes } from "@prism-shadow/EverMemoryArchive/world/hub-sticker-surf-routes";
+import { setOrigin } from "@prism-shadow/ema-persona/origin-store.js";
 import { pageId } from "@prism-shadow/ema-world/reading/index.js";
-import { getTrajectory } from "../src/services/trajectory.js";
+import { getTrajectory } from "@prism-shadow/EverMemoryArchive/management/trajectory";
 
 const id = "demo", hour = 3_600_000, t = new Date(2026, 11, 11, 20, 10).getTime();
 const pin = {
@@ -52,7 +52,7 @@ function fixture(browse: ConstructorParameters<typeof DiscoveryShelf>[0] = async
   const cfg = { personasDir: root, activities: { personas } } as unknown as EmaGlobalConfig;
   const mount = () => {
     const router = new SimpleEmaRouter();
-    const world = registerHubStickerAndSurfRoutes({ router }, { loadLatestConfig: () => cfg }, new DiscoveryShelf(browse));
+    const world = registerHubStickerAndSurfRoutes({ router }, () => cfg, new DiscoveryShelf(browse));
     clean.push(world.dispose);
     const send = async (payload: object) => {
       const response = await world.ownerRequest(new Request("http://local" + route, {
@@ -84,8 +84,8 @@ describe("World-owned public reading", () => {
     const configured = { ...pin, placeGuides: [guide],
       interests: { ...pin.interests, rssFeeds: ["https://books.example.org/rss"] } };
     f.personas[id] = configured;
-    expect(originRequest(f.dir, "POST", { id, confirm: true, revision: 0,
-      taste: { facets: [], skipGags: false, seek: ["雨声"], skip: ["旧刊"] } }).status).toBe(200);
+    expect(setOrigin(f.dir, { id, confirm: true, revision: 0,
+      taste: { facets: [], skipGags: false, seek: ["雨声"], skip: ["旧刊"] } })).toMatchObject({ changed: true });
     await f.cache();
     await refreshDiscoveryShelf(f.dir, configured, t, async () => ({
       ok: true, source: "rss", count: 4,

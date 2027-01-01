@@ -5,19 +5,17 @@ import { setImmediate as yieldToBackground } from "node:timers/promises";
 import { expect, it, onTestFinished, vi } from "vitest";
 import * as penguin from "@prismshadow/penguin-core";
 import { hash } from "node:crypto";
-import { EmaMediaScratchpad } from "@prism-shadow/ema-cognition/media-scratchpad.js";
 import { emptyMetrics } from "@prism-shadow/ema-penguin/pricing.js";
 import { ensureEmaGlobalConfig } from "@prism-shadow/ema-penguin/project.js";
 import { PenguinServerLLMClient } from "@prism-shadow/ema-penguin/llm-client.js";
 import { ActorMcp } from "@prism-shadow/ema-actor/mcp.js";
-import { ActorHost, runObservation } from "../src/services/actor-host.js";
-import { closeAllBudgetLedgers, getOrCreateBudgetLedgerForPersona } from "../src/services/budget-ledger.js";
-import { getPersonaChatState } from "../src/services/chat-session.js";
-import { createCompanionRuntime } from "../src/services/companion-runtime.js";
+import { ActorHost, runObservation } from "@prism-shadow/EverMemoryArchive/actors/actor-host";
+import { openBudgetLedger } from "@prism-shadow/EverMemoryArchive/budget-ledger";
+import { getPersonaChatState } from "@prism-shadow/EverMemoryArchive/actors/chat-session";
 import { MemoryReaders } from "@prism-shadow/ema-memory";
-import { createPersona } from "../src/services/persona-store.js";
-import { defaultMemory, localMemory, noMemory, type Memory } from "../src/services/session-memory.js";
-import { dispatchWorldInputToAgentSession } from "../src/services/world-dispatch.js";
+import { createPersona } from "@prism-shadow/EverMemoryArchive/personas/persona-store";
+import { defaultMemory, localMemory, noMemory, type Memory } from "@prism-shadow/EverMemoryArchive/actors/session-memory";
+import { dispatchWorldInputToAgentSession } from "@prism-shadow/EverMemoryArchive/inbox/world-dispatch";
 import { actorTools, managedAt } from "./actor-tools.js";
 
 vi.mock("@prismshadow/penguin-core", async original => ({
@@ -48,11 +46,9 @@ function pocket(): Memory {
 function fixture() {
   const home = realpathSync(mkdtempSync(join(tmpdir(), "ema-port-")));
   const mcp = new ActorMcp();
-  const mediaScratchpad = new EmaMediaScratchpad({ dir: join(home, "scratchpad") });
   onTestFinished(() => {
     mcp.dispose();
-    mediaScratchpad.dispose();
-    closeAllBudgetLedgers();
+
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
     vi.unstubAllEnvs();
@@ -124,13 +120,13 @@ function fixture() {
       expectedActor = persona;
       return runObservation({ ...owner, role: join(dir, persona) }, scene);
     };
-    return { actors, observe, send };
+    return { host, observe, send };
   }
-  return { home, cfg, role, id, dir, world, channel, mediaScratchpad, register, install, history, select, room, turns, settle };
+  return { cfg, role, id, dir, world, channel, register, install, history, select, room, turns, settle };
 }
 
 it("swaps memory without replacing the actor, its live senses or its task grants", async () => {
-  const { home, cfg, role, id, dir, world, channel, mediaScratchpad, register, install, history, select, room, turns, settle } = fixture();
+  const { cfg, role, id, dir, world, channel, register, install, history, select, room, turns, settle } = fixture();
   const at = new Date().toISOString();
   writeFileSync(join(role, "chat-session.json"), JSON.stringify({ ...getPersonaChatState(id, dir), messages: [
     { id: "old", speaker: "player", role: "user", at, world, channel, text: "old-sentinel" },
@@ -139,7 +135,7 @@ it("swaps memory without replacing the actor, its live senses or its task grants
   writeFileSync(join(role, "cognitive-state.json"), index);
   const first = "Meet at the green bench", second = "Which bench?";
   for (const memory of [defaultMemory, pocket, noMemory]) {
-    const { actors, observe, send } = install(actor => {
+    const { host, observe, send } = install(actor => {
       if (actor === "other") return { ...defaultMemory(), ...pocket() };
       if (actor === "copy") {
         const original = defaultMemory();
@@ -170,12 +166,8 @@ it("swaps memory without replacing the actor, its live senses or its task grants
       expect(select).not.toHaveBeenCalled();
       expect(cold.text + warm.text + alone.text).not.toMatch(/old-sentinel|prior-scene|old-body/);
       if (memory === pocket) { register("other"); register("copy"); }
-      const runtime = createCompanionRuntime({ actors, mediaScratchpad, dataRoot: home, emaConfig: cfg });
-      try {
-        expect(runtime.getOrCreateMicroDreamCoordinator(id, cfg)).toBeNull();
-        if (memory === pocket) for (const name of ["other", "copy"])
-          expect(runtime.getOrCreateMicroDreamCoordinator(name, cfg)).toBeNull();
-      } finally { await runtime.dispose(); }
+      expect(host.dream(id, cfg)).toBeNull();
+      if (memory === pocket) for (const name of ["other", "copy"]) expect(host.dream(name, cfg)).toBeNull();
       expect(alone.text).not.toContain("memo:");
       if (memory === pocket) {
         expect(warm.text).toContain("memo:" + first);
@@ -206,7 +198,8 @@ it("swaps memory without replacing the actor, its live senses or its task grants
   const chat = getPersonaChatState(id, dir);
   expect(chat.messages.map(m => m.text)).toEqual(["old-sentinel", first, second, first, second,
     "another audience", failingLine, "after failure", first, second]);
-  const charges = getOrCreateBudgetLedgerForPersona(id, dir)!.listRecentEntries(10);
+  using ledger = openBudgetLedger(id, dir)!;
+  const charges = ledger.listRecentEntries(10);
   expect(charges.filter(row => /^(dream_d[01]|memory_recall)$/.test(row.category))).toEqual([]);
   expect(room.mock.calls.map(([action]) => action)).toEqual(["rest", "rest", "rest"]);
   expect(settle).toHaveBeenCalledTimes(3);

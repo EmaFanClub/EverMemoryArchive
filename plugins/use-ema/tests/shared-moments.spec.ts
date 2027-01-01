@@ -3,9 +3,9 @@ import {mkdtempSync,writeFileSync,mkdirSync,readFileSync,rmSync,unlinkSync} from
 import {join} from "node:path";
 import {tmpdir} from "node:os";
 import { hash } from "node:crypto";
-import {actorBinding} from "../src/services/actor-binding.js";
+import {actorBinding} from "@prism-shadow/EverMemoryArchive/actors/actor-binding";
 import {sharedRoute} from "@prism-shadow/ema-world/contact.js";
-import {sharedRecall,paired} from "../src/services/shared-turn.js";
+import {sharedRecall,paired} from "@prism-shadow/EverMemoryArchive/actors/shared-turn";
 import {actorFrame,actorProjection} from "@prism-shadow/ema-memory";
 const world={world:"garden",channel:"plot",account:"npc",people:["guest","same-guest"]};
 const t=Date.UTC(2026,11,19,9);

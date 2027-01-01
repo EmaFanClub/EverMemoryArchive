@@ -6,9 +6,9 @@ import { EmaPersonalMemoStore } from "@prism-shadow/ema-action/notebook.js";
 import { ensureEmaGlobalConfig } from "@prism-shadow/ema-penguin/project.js";
 import { loadOrCreateCognitiveState, saveCognitiveState } from "@prism-shadow/ema-persona/state.js";
 import {
-  syncCompanionAgentState, ACTOR_MEMORY_MARKER, NATIVE_DIALOGUE_MARKER,
+  syncCompanionAgentState, readActorIdentity, ACTOR_MEMORY_MARKER, NATIVE_DIALOGUE_MARKER,
 } from "@prism-shadow/ema-persona/sync.js";
-import { computeAgentsStylePrefixHash, readActorIdentity, refreshDialoguePrefix } from "../src/services/persona-sync.js";
+import { computeAgentsStylePrefixHash, refreshDialoguePrefix } from "@prism-shadow/EverMemoryArchive/personas/persona-sync";
 
 const roots: string[] = [];
 afterEach(() => {
@@ -234,13 +234,11 @@ describe("Live dialogue projection", () => {
     expect(memory).toBe(lines(["# 我的角色", "## 7. 情景记忆索引", ACTOR_MEMORY_MARKER, "我的经历", "我的约定"]));
     expect(next).toContain("  我的称呼\r\n");
     expect(next).toContain("max_turns: 5");
-    const skill = readFileSync(join(path, "..", "skills", "ema-world", "SKILL.md"), "utf8");
-    for (const body of [next, skill]) {
-      expect(body.match(/mcp__ema__\w+\(\{[^}]+\}\)/g)).toEqual([
-        "mcp__ema__post({to, messages})", "mcp__ema__act({here})", "mcp__ema__recall({from, query})",
-      ]);
-      expect(body).not.toMatch(/\b(?:via|delivery|focus)\b/);
-    }
+    expect(next.match(/mcp__ema__\w+\(\{[^}]+\}\)/g)).toEqual([
+      "mcp__ema__post({to, messages})", "mcp__ema__act({here})", "mcp__ema__recall({from, query})",
+    ]);
+    expect(next).not.toMatch(/\b(?:via|delivery|focus)\b/);
+    expect(existsSync(join(path, "..", "skills", "ema-world", "SKILL.md"))).toBe(false);
     refresh();
     expect(readFileSync(yaml, "utf8")).toBe(next);
     expect(readFileSync(path, "utf8")).toBe(memory);

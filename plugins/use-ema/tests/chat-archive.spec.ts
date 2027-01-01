@@ -6,11 +6,11 @@ import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
 import { mountedHD0 } from "./hd0.js";
 import { createUseEmaRoutes } from "../src/routes.js";
-import type { WorkbenchHost } from "../src/shared.js";
+import type { WorkbenchHost } from "../src/module.js";
 import { publicSpeech, splitActorText } from "@prism-shadow/ema-action/public-speech.js";
 import { prepareQQDelivery, prepareWorldDelivery } from "../src/module.js";
-import { chatStore, enqueueCompanionTurn, getPersonaChatState, resetPersonaChatState } from "../src/services/chat-session.js";
-import { turnKey } from "../src/services/turn-receipts.js";
+import { chatStore, enqueueCompanionTurn, getPersonaChatState, resetPersonaChatState } from "@prism-shadow/EverMemoryArchive/actors/chat-session";
+import { turnKey } from "@prism-shadow/EverMemoryArchive/actors/turn-receipts";
 
 const roots:string[]=[];
 afterEach(()=>{for(const dir of roots.splice(0))rmSync(dir,{recursive:true,force:true});});
@@ -298,11 +298,11 @@ describe("archive safety",()=>{
 
 it("scopes model receipts and chat overrides to the signed-in Studio account and companion",async()=>{
   const {studioApp}=await import("./studio.js");
-  const {resolveEmaConfig}=await import("../src/shared.js");
-  const {readStudioModel}=await import("../src/routes/studio-model.js");
+  const {resolveEmaConfig}=await import("@prism-shadow/EverMemoryArchive/environment");
+  const {readStudioModel}=await import("@prism-shadow/EverMemoryArchive/management/studio-model");
   const {id,dir,personasDir,read}=fixture();
   const runtime={dataRoot:dirname(personasDir),personasDir}, cfg=resolveEmaConfig(runtime);
-  const catalogue=await import("../src/services/model-catalog.js"), chat=await import("../src/studio-chat.js");
+  const catalogue=await import("@prism-shadow/EverMemoryArchive/model-catalog"), chat=await import("@prism-shadow/EverMemoryArchive/actors/private-chat");
   const model={provider:"custom",modelId:"other"}, projectId="default_project", scope={userId:"first",projectId,isAdmin:true};
   const models=vi.spyOn(catalogue,"listAvailableChatModels").mockResolvedValue({models:[{...model,displayName:"Other",configured:true}],recommended:null});
   const session=read();
@@ -351,9 +351,9 @@ it("scopes model receipts and chat overrides to the signed-in Studio account and
 it("follows the current project's model without making chat depend on a price",async()=>{
   const {projectConfigPath}=await import("@prismshadow/penguin-core");
   const {stringify}=await import("smol-toml");
-  const {resolveActorContext}=await import("../src/services/actor-context.js");
-  const {pricedModel}=await import("../src/services/budget-ledger.js");
-  const {resolveEmaConfig}=await import("../src/shared.js");
+  const {resolveActorContext}=await import("@prism-shadow/EverMemoryArchive/actors/actor-context");
+  const {pricedModel}=await import("@prism-shadow/EverMemoryArchive/budget-ledger");
+  const {resolveEmaConfig}=await import("@prism-shadow/EverMemoryArchive/environment");
   const {id,personasDir}=fixture(), runtime={dataRoot:dirname(personasDir)};
   const globalCfg=resolveEmaConfig(runtime);
   const catalog=vi.fn(async()=>Response.json({models:[{provider:"custom",modelId:"catalog"}]}));

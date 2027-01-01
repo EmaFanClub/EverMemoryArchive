@@ -1,4 +1,4 @@
-import {WorldProcess} from "../src/world-client.js";
+import {WorldProcess} from "@prism-shadow/EverMemoryArchive/world/world-client";
 import {mkdtempDisposableSync} from "node:fs";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
@@ -7,11 +7,11 @@ import {it,expect,vi} from "vitest";
 import { EmaMediaScratchpad } from "@prism-shadow/ema-cognition/media-scratchpad.js";
 import { ensureEmaGlobalConfig, loadEmaGlobalConfig } from "@prism-shadow/ema-penguin/project.js";
 import { updateEmaActivitiesPersonaSection, updateEmaWorldConfig } from "@prism-shadow/ema-penguin/project-write.js";
-import {registerHubCognitiveRoutes} from "../src/routes/hub-cognitive-routes.js";
-import type {SenseRuntime} from "../src/services/sense-runtime.js";
+import {registerHubCognitiveRoutes} from "@prism-shadow/EverMemoryArchive/world/hub-cognitive-routes";
+import type {SenseRuntime} from "@prism-shadow/EverMemoryArchive/sense-runtime";
 import {createUseEmaRoutes} from "../src/routes.js";
 import {createPersona} from "../src/module.js";
-import {createCompanionRuntime} from "../src/services/companion-runtime.js";
+import {openInbox} from "@prism-shadow/EverMemoryArchive/inbox/inbox";
 import {postOnce,canContact} from "../../ema-world-qqbot/src/delivery.ts";
 
 // Real HTTP, configuration and ledger. The adapter never leaves this process.
@@ -52,11 +52,11 @@ it("keeps the actor's clock and applies the current QQ policy only to actual del
   const actors={port:()=>undefined,managed:()=>undefined,
     status:(id:string)=>id===actor?snapshot:{state:"unmanaged" as const}};
   const timers=vi.getTimerCount();
-  const runtime=createCompanionRuntime({dataRoot,emaConfig:loadEmaGlobalConfig(cfg.configPath),
+  const runtime=openInbox({dataRoot,emaConfig:loadEmaGlobalConfig(cfg.configPath),
     worldClient:hub,actors,mediaScratchpad});
   try {
     runtime.start();
-    registerHubCognitiveRoutes(hub,{companion:runtime,senses:{} as SenseRuntime,actors});
+    registerHubCognitiveRoutes(hub,{inbox:runtime,loadLatestConfig:()=>loadEmaGlobalConfig(cfg.configPath),senses:{} as SenseRuntime,actors});
     const response=await hub.router.app.request("/world/activity/status?persona="+actor);
     expect(await response.json()).toEqual({ok:true,personaId:actor,status:snapshot});
     const archive="/world/schedule?persona="+actor;
@@ -65,7 +65,8 @@ it("keeps the actor's clock and applies the current QQ policy only to actual del
     });
     expect((await hub.router.app.request(archive,{method:"POST"})).status).toBe(405);
     expect(vi.getTimerCount()).toBe(timers);
-    const app=createUseEmaRoutes({worldClient:hub,checkProactiveOutboundBrake:runtime.checkProactiveOutboundBrake});
+    hub.checkProactiveOutboundBrake=runtime.checkProactiveOutboundBrake;
+    const app=createUseEmaRoutes({worldClient:hub});
     const results:string[]=[];
     const send=async(body:object)=>{
       const response=await app.request("/api/plugins/@penguinharness/use-ema"+postPath,

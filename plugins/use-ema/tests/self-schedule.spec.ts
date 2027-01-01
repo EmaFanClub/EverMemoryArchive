@@ -3,8 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it } from "vitest";
-import { EmaActivityStore } from "@prism-shadow/ema-action/delivery-store.js";
-import { readSelfSchedules } from "../src/services/activity-archive.js";
+import { EmaActivityStore, readSelfSchedules } from "@prism-shadow/ema-action/delivery-store.js";
 
 const route = { world: "qqbot", channelId: "qqbot:group:example", scope: "friends" };
 

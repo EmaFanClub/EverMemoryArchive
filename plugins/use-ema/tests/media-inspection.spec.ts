@@ -7,7 +7,7 @@ import { EmaBudgetLedger } from "@prism-shadow/ema-budget";
 import { SimpleEmaRouter } from "@prism-shadow/ema-world/router.js";
 import { BilibiliWorld } from "../../ema-world-bilibili/src/world.js";
 import { media } from "../../ema-world-bilibili/src/media.js";
-import { mediaWorlds } from "../src/services/media-worlds.js";
+import { mediaWorlds } from "@prism-shadow/EverMemoryArchive/actors/media-worlds";
 
 // Only run the page's metadata projection, never navigation or a browser.
 vi.mock("../../ema-world-bilibili/src/cdp-browser.js", () => ({
@@ -38,12 +38,12 @@ it.each([
     querySelectorAll: () => [{querySelector: (s: string) => s.includes(".reply-content") && {textContent: comment}}],
   });
   using dir = mkdtempDisposableSync(join(tmpdir(), "ema-inspect-"));
-  const router = new SimpleEmaRouter(), ledger = new EmaBudgetLedger(":memory:");
+  const router = new SimpleEmaRouter(), ledger = new EmaBudgetLedger(join(dir.path, "budget.sqlite"));
   const world = new BilibiliWorld({
     passive: true, rooms: [], cookies: {}, userDataDir: join(dir.path, "profile"), dbPath: ":memory:",
   });
   const policy = { ...DEFAULT_BUDGET_POLICY, mode: "text_only" as const, leisureDailyCapUsd: 1 };
-  world.attachBudgetRuntime({getLedger: actor => actor === "demo" ? ledger : null, getPolicy: () => policy});
+  world.attachBudgetRuntime({openLedger: actor => actor === "demo" ? new EmaBudgetLedger(ledger.dbPath) : null, getPolicy: () => policy});
   const handle = world.start({router});
   try {
     const url = "https://www.bilibili.com/video/BV1XL1AzZERs";

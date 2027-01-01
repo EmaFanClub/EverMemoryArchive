@@ -6,10 +6,10 @@ import {mkdtempSync,writeFileSync,mkdirSync,rmSync} from "node:fs";
 import {join} from "node:path";
 import {tmpdir} from "node:os";
 import { hash } from "node:crypto";
-import { actorBinding } from "../src/services/actor-binding.js";
+import { actorBinding } from "@prism-shadow/EverMemoryArchive/actors/actor-binding";
 import { sharedRoute } from "@prism-shadow/ema-world/contact.js";
 import { actorFrame, actorProjection } from "@prism-shadow/ema-memory";
-import {contactFor,contactTurn,encounter,sharedAccess,sharedRecall} from "../src/services/shared-turn.js";
+import {contactFor,contactTurn,encounter,sharedAccess,sharedRecall} from "@prism-shadow/EverMemoryArchive/actors/shared-turn";
 const channel="qqbot:group:groupLink",who="demo";
 const config:any={activities:{personas:{[who]:{channelId:channel,world:"qqbot",allowRouteDrift:false}}},
  world:{dataDir:".",bindings:{qqbot:who},sections:{qqbot:{default_persona:who,app_id:"example",observer_bot_user_id:"202",

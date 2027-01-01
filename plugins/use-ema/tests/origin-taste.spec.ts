@@ -11,7 +11,7 @@ import {
   symlinkSync,
 } from "node:fs";
 import { createUseEmaRoutes } from "../src/routes.js";
-import { currentOrigin, withOrigin } from "../src/services/origin-store.js";
+import { currentOrigin, withOrigin } from "@prism-shadow/ema-persona/origin-store.js";
 import { describe as describeTaste, facets, validTaste, type Taste } from "../src/companion-contract.js";
 const dirs: string[] = [];
 afterEach(() => {

@@ -6,10 +6,10 @@ import { expect, it, onTestFinished, vi } from "vitest";
 import { EmaMediaScratchpad } from "@prism-shadow/ema-cognition/media-scratchpad.js";
 import { ensureEmaGlobalConfig } from "@prism-shadow/ema-penguin/project.js";
 import { updateEmaWorldConfig } from "@prism-shadow/ema-penguin/project-write.js";
-import { createCompanionRuntime } from "../src/services/companion-runtime.js";
-import { enqueueCompanionTurn } from "../src/services/chat-session.js";
-import { createPersona } from "../src/services/persona-store.js";
-import { claimedWorld } from "../src/services/world-dispatch.js";
+import { openInbox } from "@prism-shadow/EverMemoryArchive/inbox/inbox";
+import { enqueueCompanionTurn } from "@prism-shadow/EverMemoryArchive/actors/chat-session";
+import { createPersona } from "@prism-shadow/EverMemoryArchive/personas/persona-store";
+import { claimedWorld } from "@prism-shadow/EverMemoryArchive/inbox/world-dispatch";
 
 function setup(...actors: string[]) {
   const dataRoot = mkdtempSync(join(tmpdir(), "ema-qq-binding-"));
@@ -19,7 +19,7 @@ function setup(...actors: string[]) {
   const mediaScratchpad = new EmaMediaScratchpad({ dir: join(dataRoot, "scratchpad") });
   const source = new EmaWorldQQBotPlugin().world();
   const worldClient = { local: (id:string) => id==="qqbot" ? source : undefined, enrich: async () => undefined };
-  const open = () => createCompanionRuntime({ dataRoot, emaConfig, mediaScratchpad, worldClient });
+  const open = () => openInbox({ dataRoot, emaConfig, mediaScratchpad, worldClient });
   const runtime = open();
   onTestFinished(async () => {
     await runtime.dispose();

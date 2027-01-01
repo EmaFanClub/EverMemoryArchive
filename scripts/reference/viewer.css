@@ -176,7 +176,8 @@ pre code .ref-code-link:is(:hover, :focus-visible) { text-decoration-style: soli
 .proc svg { color: var(--mid); width: 17px; height: 17px }
 .proc code { padding: 0; border: none; background: none; font-size: 12.5px }
 .proc a:hover { text-decoration: underline; text-underline-offset: 3px }
-.room-route { margin-top: 7px; padding-top: 6px; border-top: 1px solid var(--line) }
+.processes .application { margin-top: 9px; padding: 10px 12px; background: var(--tint); border-radius: 6px }
+.processes .application strong { color: var(--blue); font-size: 14px }
 .edges { display: flex; flex-direction: column; gap: 14px }
 .edges span { position: relative; text-align: center; padding-bottom: 3px; border-bottom: 2px var(--rule) }
 .edges span::after { content: ""; position: absolute; right: 1px; bottom: -5px; width: 7px; height: 7px; border: solid currentColor; border-width: 2px 2px 0 0; transform: rotate(45deg) }

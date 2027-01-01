@@ -2,8 +2,8 @@ import { HD0World } from "../../ema-world-room-hd0/runtime/world.mjs";
 import { chat } from "../../ema-world-room-hd0/src/room-turn.js";
 import { ActorMcp } from "@prism-shadow/ema-actor/mcp.js";
 import { residence } from "../../ema-world-room-hd0/resident/managed.mjs";
-import type { ActorHost } from "../src/services/actor-host.js";
-import type { OpenScene } from "../src/world-client.js";
+import type { ActorHost } from "@prism-shadow/EverMemoryArchive/actors/actor-host";
+import type { OpenScene } from "@prism-shadow/EverMemoryArchive/world/world-client";
 
 // Use the actual child adapter with a controllable clock, not a second simulator.
 export const openScene: OpenScene = async (home, saved, onFrame, offline) => {

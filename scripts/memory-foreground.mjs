@@ -28,8 +28,7 @@ const hash=x=>createHash("sha256").update(JSON.stringify(x)).digest("hex");
 const git=(...argv)=>execFileSync("git",argv,{cwd:fileURLToPath(root),encoding:"utf8",windowsHide:true,env:{...process.env,GIT_NO_LAZY_FETCH:"1"}});
 const rev=process.env.EMA_BENCH_REV;
 if(rev)assert.match(rev,/^[0-9a-f]{8,40}$/i);
-const packages=["plugins/ema-world-room-hd0/","plugins/use-ema/"];
-if(rev)packages.push("packages/");
+const packages=["plugins/ema-world-room-hd0/","plugins/use-ema/",rev?"packages/":"packages/ema/src/"];
 // Only a historical Git blob may use the pre-split layout. The loader always
 // runs in the current workspace, next to the current plugin dependencies.
 const priorLayout=rev && !git("ls-tree","-d","--name-only",rev,"plugins/use-ema").trim();
@@ -94,7 +93,9 @@ registerHooks({
    return {format:"module",source:url.endsWith(".ts")?ts.transpileModule(source,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ESNext,experimentalDecorators:true}}).outputText:source,shortCircuit:true}
  }
 });
-const dir="plugins/use-ema/src/services/";
+const actors="packages/ema/src/actors/";
+const dir=rev&&!git("ls-tree","--name-only",rev,actors+"actor-context.ts").trim()
+  ? "plugins/use-ema/src/services/" : actors;
 const service=k=>import(root+dir+k+".ts");
 // Only a selected historical runner may expose a caller-owned commit.
 const priorRunner=rev && git("ls-tree","--name-only",rev,gitPath(dir+"actor-runner.ts")).trim();
@@ -181,7 +182,8 @@ export async function foreground({log,turns,identity="A".repeat(985)},{read=lexi
     o.onSubmitted();
     return {sessionId,toolCallsCount:0,metrics:{}}
    }};
-   const ctx={safeId,directory,identity,projectId,chat,memory,connection,readMemory,installation:()=>({binding,source,memory,connection}),transport:{kind:"penguin",client}};
+   const ctx={safeId,directory,identity,projectId,chat,store,memory,connection,readMemory,installation:()=>({binding,source,memory,connection}),transport:{kind:"penguin",client}};
+   const connect=view=>dir===actors ? actorConnection(ctx,view) : actorConnection(ctx,view,store);
    const batch=[input];
    let turn;
    if(priorRunner || priorSession){
@@ -197,20 +199,20 @@ export async function foreground({log,turns,identity="A".repeat(985)},{read=lexi
     started=performance.now();
     turn=priorRunner
       ? await runForeground(ctx,view,{onSubmitted(){}},store)
-      : await priorSession(chat,actorConnection(ctx,{...view,onSubmitted(){},finish:()=>lines},store));
+      : await priorSession(chat,connect({...view,onSubmitted(){},finish:()=>lines}));
     chat=priorRunner ? turn.commit(priorTranscript?saved=>{saved.messages.push(...lines)}:lines) : turn.saved;
    }else if(scene!==undefined){
     const observation={event:"clock",facts:text,association:scene};
     started=performance.now();
     const view={scene:observation};
     if(priorFrame)view.frame=priorFrame(binding,observation.event,now,{...ctx.installation(),root:home,log:chat});
-    turn=await observeWorld(chat,actorConnection(ctx,view,store),observation);
+    turn=await observeWorld(chat,connect(view),observation);
     chat=store.read();
    }else{
     started=performance.now();
     const view={audience,batch},incoming={world,channel,batch,options:{},confirmed:[]};
     (priorFrame?incoming:view).nowMs=now;
-    turn=await api.receiveWorld(chat,actorConnection(ctx,view,store),incoming);
+    turn=await api.receiveWorld(chat,connect(view),incoming);
     chat=turn.saved;
    }
    await tick();

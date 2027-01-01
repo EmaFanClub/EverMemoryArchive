@@ -4,19 +4,19 @@ import { actorEvidence } from "@prism-shadow/ema-cognition/evidence.js";
 import { ActorReader } from "@prism-shadow/ema-transcript/reader.js";
 import { MemoryReaders } from "@prism-shadow/ema-memory";
 import type { EmaGlobalConfig } from "@prism-shadow/ema-penguin/project.js";
-import { memoryReader } from "../src/services/memory-reader.js";
+import { memoryReader } from "@prism-shadow/EverMemoryArchive/actors/memory-reader";
 
 const { stream, spend } = vi.hoisted(() => ({ stream: vi.fn(), spend: vi.fn() }));
 vi.mock("@prismshadow/penguin-core", () => ({
   streamProjectModel: stream, mapThinkingLevel: String,
   usageToTokenCounts: () => ({ cache_read: 0, cache_write: 1, output: 1 }),
 }));
-vi.mock("../src/services/budget-ledger.js", () => ({
+vi.mock("@prism-shadow/EverMemoryArchive/budget-ledger", () => ({
   pricedModel: () => ({ model: { provider: "local", model_id: "mock" },
     costUsd: () => 0.000002 }),
   recordSessionBudgetSpend: spend,
 }));
-vi.mock("../src/services/persona-store.js", () => ({ publishedInstance: () => undefined }));
+vi.mock("@prism-shadow/EverMemoryArchive/personas/persona-store", () => ({ publishedInstance: () => undefined }));
 
 const now = Date.UTC(2026, 9, 8);
 const actorSession = { id: "session", start: 0, seen: 1, binding: "owner", transport: "penguin" as const };

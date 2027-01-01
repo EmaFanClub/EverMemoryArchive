@@ -1,0 +1,113 @@
+import { join } from "node:path";
+import { EmaMediaScratchpad } from "@prism-shadow/ema-cognition/media-scratchpad.js";
+import { ensureEmaGlobalConfig } from "@prism-shadow/ema-penguin/project.js";
+import { ActorHost } from "./actors/actor-host.js";
+import { roomOrigin, roomReceipt } from "./actors/private-chat.js";
+import type { Memory } from "./actors/session-memory.js";
+import { configReader } from "./environment.js";
+import { openInbox } from "./inbox/inbox.js";
+import type { BuiltinPersonaEntry } from "./personas/contract.js";
+import { createSenseRuntime } from "./sense-runtime.js";
+import { pairedRoom, RoomProcess } from "./world/children.js";
+import type { BindRoom, LocalWorld, RegisteredWorldPluginEntry, Residence } from "./world/contract.js";
+import { registerHubCognitiveRoutes } from "./world/hub-cognitive-routes.js";
+import { registerHubMemoryAndMemoRoutes } from "./world/hub-memory-memo-routes.js";
+import { requestWorld } from "./world/post.js";
+import { WorldProcess } from "./world/world-client.js";
+
+export interface EmaEnvironment {
+  dataRoot: string;
+  emaDataDir?: string;
+  memory?: (id: string) => Memory;
+  mcpUrl?: () => string | undefined;
+  worldEntry?: URL;
+  personas?: readonly BuiltinPersonaEntry[];
+  /** Synchronously expose the host endpoints before any restored worker can claim mail. */
+  mount?(app: Ema): void | (() => void);
+  /** The installer verifies local contributions and binds each to its own World identity. */
+  installWorlds?(
+    request: (owner: { world: string }, req: Request) => Promise<Response>,
+    resources: AsyncDisposableStack,
+  ): Promise<{
+    worlds: readonly RegisteredWorldPluginEntry[];
+    local?: (id: string) => LocalWorld | undefined;
+    residence?: { id: string; code: Residence };
+    rooms?: readonly { bind: BindRoom; paired: boolean }[];
+  }>;
+}
+
+export type Ema = Awaited<ReturnType<typeof startEma>>;
+
+/** One running application. A failed startup unwinds the same resources as stop(). */
+export async function startEma({
+  dataRoot, emaDataDir, memory, mcpUrl, personas = [], installWorlds, mount,
+  worldEntry = new URL("./world/world-main.js", import.meta.url),
+}: EmaEnvironment) {
+  const emaConfig = ensureEmaGlobalConfig({ dataRoot, emaDataDir });
+  const { configPath } = emaConfig;
+  const resources = new AsyncDisposableStack();
+  let stopping: Promise<void> | undefined;
+  // Publish the promise first: a binding may call stop again while being detached.
+  const stop = () => stopping ??= Promise.resolve().then(() => resources.disposeAsync());
+
+  try {
+    const world = new WorldProcess();
+    const { worlds = [], local, residence, rooms = [] } =
+      await installWorlds?.(world.ownerRequest.bind(world), resources) ?? {};
+    world.local = local;
+
+    // World and media stay available until every user of them has drained.
+    const senses = createSenseRuntime(configPath);
+    const mediaScratchpad = resources.adopt(new EmaMediaScratchpad({
+      dir: join(emaConfig.world.dataDir, "media-scratchpad"),
+      getAudioTranscriber: senses.getSttTranscriber,
+    }), media => media.dispose());
+    resources.defer(() => world.dispose());
+    const actors = resources.adopt(new ActorHost(
+      dataRoot, emaConfig, world.openScene, requestWorld.bind(null, world), memory, world.releaseActor,
+    ), host => host.dispose());
+    actors.local = local;
+    actors.residence = residence;
+    actors.mounted = id => world.mounted.has(id);
+    actors.mcpUrl = mcpUrl;
+
+    const app = {
+      stop,
+      dataRoot, configPath, actors, worldClient: world,
+      worldPlugins: worlds.map(({ moduleUrl, contributionId, installation, ...meta }) => meta),
+      builtinPersonas: personas, getTtsSynthesizer: senses.refreshSensesFromConfig,
+    };
+
+    const localChat = residence?.id === roomOrigin.world && residence.code.chat;
+    const room = rooms.length ? resources.adopt(new RoomProcess(world, id => pairedRoom(id, actors,
+      localChat ? (body, onMotion) => roomReceipt(body, app, onMotion) : undefined,
+    )), viewer => viewer.dispose()) : undefined;
+    const inbox = resources.adopt(openInbox({
+      dataRoot, emaConfig, actors, worldClient: world, mediaScratchpad,
+    }), inbox => inbox.dispose());
+
+    // The World can deliver mail during boot. Don't claim it until actors can act.
+    const loadLatestConfig = configReader(emaConfig);
+    registerHubCognitiveRoutes(world, { inbox, senses, actors, loadLatestConfig });
+    registerHubMemoryAndMemoRoutes(world, loadLatestConfig);
+    await world.start({ entry: worldEntry, dataRoot, configPath, entries: [...worlds], residence: residence?.id }, inbox);
+    if (room) for (const { bind, paired } of rooms) {
+      if (paired) actors.canVisit = room.matches;
+      resources.defer(bind(paired ? room.start : room.remote));
+    }
+    const unmount = mount?.(app);
+    if (unmount) resources.defer(unmount);
+    if (stopping) throw Error("EMA stopped during startup");
+    world.stopped.throwIfAborted();
+    world.stopped.addEventListener("abort", () => {
+      if (!stopping) void stop().catch(() => console.error("EMA failed to shut down after World disconnected"));
+    }, { once: true });
+
+    actors.restore();
+    inbox.start();
+    return app;
+  } catch (error) {
+    await stop();
+    throw error;
+  }
+}

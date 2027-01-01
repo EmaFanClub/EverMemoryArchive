@@ -6,10 +6,10 @@ import { afterEach, expect, it, vi } from "vitest";
 import { ensureEmaGlobalConfig } from "@prism-shadow/ema-penguin/project.js";
 import { receiveWorld } from "@prism-shadow/ema-actor";
 import { ActorMcp } from "@prism-shadow/ema-actor/mcp.js";
-import type { Actors } from "../src/services/actor-host.js";
-import { actorConnection, resolveActorContext, type ActorContext } from "../src/services/actor-context.js";
-import { createPersona } from "../src/services/persona-store.js";
-import { getAgentStateDir } from "../src/shared.js";
+import type { Actors } from "@prism-shadow/EverMemoryArchive/actors/actor-host";
+import { actorConnection, resolveActorContext, type ActorContext } from "@prism-shadow/EverMemoryArchive/actors/actor-context";
+import { createPersona } from "@prism-shadow/EverMemoryArchive/personas/persona-store";
+import { getAgentStateDir } from "@prism-shadow/EverMemoryArchive/shared";
 
 const local = "http://127.0.0.1:7210/api/ema/mcp";
 let root: string;
@@ -21,6 +21,7 @@ afterEach(() => {
 function fixture(id = "scene-demo") {
   root = realpathSync(mkdtempSync(join(tmpdir(), "ema-mcp-")));
   const cfg = ensureEmaGlobalConfig({ dataRoot: root });
+  vi.stubGlobal("__EMA_WORLD_SKILL__", new URL("../skills/ema-world/SKILL.md", import.meta.url).href);
   createPersona({ id, name: "Demo", owner: "Fixture" }, cfg.personasDir, cfg);
   const state = getAgentStateDir(id, cfg), file = join(state, "system_config.yaml");
   const yaml = "# keep\nsystem_prompt: authored\ntools:\n  builtin: []\n  mcpServers:\n    - name: other\n      config: { command: other }\n";

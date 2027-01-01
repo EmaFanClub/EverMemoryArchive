@@ -8,7 +8,7 @@
 
 | 插件 | 本版职责 | v0.2.0 工作台 | v0.2.1 工作台 |
 | --- | --- | --- | --- |
-| [use-ema](../../plugins/use-ema/src/index.ts#L253) | 在伙伴原机运行角色与世界，提供 API、管理命令和技能。单独运行不需要界面 | 内置 Studio `2026.12.28.7` | 内置 Studio `2026.12.30.4` |
+| [use-ema](../../plugins/use-ema/src/index.ts#L257) | 在伙伴原机运行角色与世界，提供 API、管理命令和技能。单独运行不需要界面 | 内置 Studio `2026.12.28.7` | 内置 Studio `2026.12.30.4` |
 | [ema-studio](../../plugins/ema-studio/src/index.ts#L27) | 登记 `ema`，用于创建、管理和私聊 | 未单独分包 | 未单独分包 |
 | [ema-world-room](../../plugins/ema-world-room/src/index.ts#L52) | 登记 `room`，用于逛场景和访问伙伴住所 | `2026.12.20.22` | [2026.12.30.3](../../plugins/ema-world-room/workbenches/room/package.json#L6) |
 
@@ -19,11 +19,11 @@
 
 **住处另选。** v0.2.1 内建 HD0。新版 `use-ema` 可以单独让伙伴常驻；要接续原房间，在伙伴原机启用对应的 [HD0](../../plugins/ema-world-room-hd0/README.md)，在来访端使用配套的 [Room](migration.md#升级配对房间)。沿用已登记的安装路径和素材，重载后核对[实际挂载清单](boot.md#挂载与运行状态)。多个合格住处同时启用时，宿主不自动选房。
 
-**现实世界插件改名。** 从 v0.2.1 升级时，用 [`@penguinharness/ema-world-real`](../../plugins/ema-world-real/README.md) 替换 `@penguinharness/ema-real-world`，不要同时启用。两者的 World 标识都是 `real`。工坊、[设置路径](storage.md#世界与适配器)和 Room 配对不变；[安装指纹](../../plugins/use-ema/src/index.ts#L142)改变后须重新授权。
+**现实世界插件改名。** 从 v0.2.1 升级时，用 [`@penguinharness/ema-world-real`](../../plugins/ema-world-real/README.md) 替换 `@penguinharness/ema-real-world`，不要同时启用。两者的 World 标识都是 `real`。工坊、[设置路径](storage.md#世界与适配器)和 Room 配对不变；[安装指纹](../../plugins/use-ema/src/index.ts#L132)改变后须重新授权。
 
 **角色、对话和世界进度留在伙伴所在机器的 [EMA 数据目录](storage.md#根目录与归属)。** 本机打开[配对住所](boot.md#打开与关闭房间)时沿用设备的房间与外观配置。配有 Snow 时，Snow 是来访的「我」。
 
-**[跨机私聊](boot.md#工坊里的对话)不必迁移角色。** 原机已有名单和私聊服务时，在默认项目里为 `use-ema` 明确指定原机，或更新本机 Room 以读取已有配对。在本机 Studio 通过 Penguin 连接原机。Penguin 需提供[项目机器目录](../../plugins/ema-studio/studio/remote-personas.ts#L64)、授权代理、应用导航和本版插件装配所需的 [`listToolCalls`](../../plugins/use-ema/src/index.ts#L67) 等接口。[去伙伴家](boot.md#打开与关闭房间)还需要双方匹配的来访程序。
+**[跨机私聊](boot.md#工坊里的对话)不必迁移角色。** 原机已有名单和私聊服务时，在默认项目里为 `use-ema` 明确指定原机，或更新本机 Room 以读取已有配对。在本机 Studio 通过 Penguin 连接原机。Penguin 需提供[项目机器目录](../../plugins/ema-studio/studio/remote-personas.ts#L64)、授权代理、应用导航和本版插件装配所需的 [`listToolCalls`](../../plugins/use-ema/src/index.ts#L57) 等接口。[去伙伴家](boot.md#打开与关闭房间)还需要双方匹配的来访程序。
 
 **离线验收分别核对[工作台登记](../../e2e/use-ema.install.mjs#L17)和服务。** 服务用同一份临时存档加载两次。[首次创建](../../e2e/use-ema.install.mjs#L122)时暂停自主活动。重新加载后重交创建请求，普通用户被拒，管理员[取回原结果](../../e2e/use-ema.install.mjs#L168)，伙伴仍暂停，对话和预算保留。[检查构建目录](../../plugins/use-ema/README.md)不需要重新打包。检查时模拟宿主登记和模型，不能替代在桌面上打开工作台。
 
@@ -36,7 +36,7 @@
 - **已有配对的来访设备。** 对已固定入口的 `penguin-v1` 配对，按[配对说明](../../plugins/ema-world-room/README.md)用 `build-host.mjs` 在原来访目录下构建完整的新程序。新入口是 `room-code/<构建标识>/plugins/ema-world-room/runtime/start.mjs`，[只有既有配对可用旧目录](../../plugins/ema-world-room/src/launcher.ts#L28)。用 `pair.mjs --update-launcher` [核对原配对并替换入口路径和摘要](../../plugins/ema-world-room/tools/pair.mjs#L98)，不要手改路径。沿用原项目、伙伴、主机、授权、房间和外观，包括已配置的来访者 Snow。
 - **远端原机。** 更新 `use-ema`，把 [owner.mjs](../../plugins/ema-world-room-hd0/resident/owner.mjs) [连同依赖构建](../../plugins/use-ema/tests/resident-room.spec.ts#L95)到原 `current/life/` 目录。实况和互动[统一使用新版入口](../../plugins/ema-world-room/runtime/server/resident.mjs#L13)，不再调用旧 `feed.mjs`。要查看[轨迹、回顾或收件箱](../../plugins/ema-world-room/runtime/server/trajectory.mjs#L239)，还需分别构建同版的 [trajectory.mjs](../../plugins/ema-world-room-hd0/resident/trajectory.mjs) 和 [inbox.mjs](../../plugins/ema-world-room-hd0/resident/inbox.mjs)，仍放在原 `current/life/` 下。[已登记的伙伴](migration.md#从独立运行时迁移)保留原实例和存档，不重新登记。
 
-**本机角色。** 保留 `--host @actor`。实况和互动走[宿主 IPC](../../plugins/use-ema/src/world-client.ts#L164)，不走远端协议。
+**本机角色。** 保留 `--host @actor`。实况和互动走[宿主 IPC](../../packages/ema/src/world/world-client.ts#L174)，不走远端协议。
 
 **工作台和来访程序分别更新。** 旧来访程序（如 `9bba0582`）启用 `notice-visit` 后，连续看实况约六秒就可能通知伙伴你来了。只想旁观时，先核对配对指向的来访程序，再按本版的[来访规则](perception.md#只看与来访)打开。
 
@@ -48,12 +48,12 @@
 
 ## 从独立运行时迁移
 
-Penguin 宿主内的 [`ActorHost`](../../plugins/use-ema/src/services/actor-host.ts) 接管角色启停，不再加载 Life。[查看自主活动](../../plugins/use-ema/src/routes/provision.ts#L61)或用 `penguin ema setup actor <id>` 查询，都不会接管旧档。已发布但从未托管的伙伴，只有在[没有旧运行档和旧授权](../../plugins/use-ema/src/services/actor-host.ts#L303)时，管理员才能在[工坊](boot.md#工坊里的对话)点「启动」首次开通。
+Penguin 宿主内的 [`ActorHost`](../../packages/ema/src/actors/actor-host.ts) 接管角色启停，不再加载 Life。[查看自主活动](../../packages/ema/src/management/provision.ts#L62)或用 `penguin ema setup actor <id>` 查询，都不会接管旧档。已发布但从未托管的伙伴，只有在[没有旧运行档和旧授权](../../packages/ema/src/actors/actor-host.ts#L342)时，管理员才能在[工坊](boot.md#工坊里的对话)点「启动」首次开通。
 
 - **本地存档。** 新实例使用 `actors/`。已绑定的旧实例可能[沿用原目录](storage.md#旧档和开发输出)，因为授权绑定了绝对路径。[`ResidentRuntime.restore`](../../plugins/ema-world-room-hd0/resident/service.mjs) 可从旧检查点接续未过期的牵挂。中断的设备操作按[提交阶段](storage.md#世界与适配器)恢复，不补发旧草稿。
-- **自主活动。** 宿主只让[已登记且启用的角色](../../plugins/use-ema/src/services/actor-host.ts#L384)恢复运行。旧档中因单次费用高于预估而留下的 `prevent` 不代表用户暂停。[恢复时沿用角色自己的观察时间和账本](../../plugins/ema-world-room-hd0/tests/lifecycle.check.mjs#L57)，余额不足仍要等到续额；不重放上一次请求。
+- **自主活动。** 宿主只让[已登记且启用的角色](../../packages/ema/src/actors/actor-host.ts#L423)恢复运行。旧档中因单次费用高于预估而留下的 `prevent` 不代表用户暂停。[恢复时沿用角色自己的观察时间和账本](../../plugins/ema-world-room-hd0/tests/lifecycle.check.mjs#L57)，余额不足仍要等到续额；不重放上一次请求。
 
-**已在 Penguin 登记的伙伴不要再次登记。** 更新原机程序前停止旧写入者，保留[原角色目录、实例、`owner.json` 和授权](../../plugins/use-ema/src/services/actor-host.ts#L223)，连同书库和整个 `state/` 原地接续。已暂停的伙伴仍暂停。
+**已在 Penguin 登记的伙伴不要再次登记。** 更新原机程序前停止旧写入者，保留[原角色目录、实例、`owner.json` 和授权](../../packages/ema/src/actors/actor-host.ts#L262)，连同书库和整个 `state/` 原地接续。已暂停的伙伴仍暂停。
 
 旧版 `writer.sqlite` 可能只作写锁，未建表时从 `resume.json` 恢复。[首次提交](../../packages/ema-penguin/src/runtime-lease.ts#L187)后，世界和角色进度以库中的 `checkpoint` 为准。保留数据库及事务日志，不要用旧 JSON 回退或直接降级。[已建表却缺少记录](../../packages/ema-penguin/src/runtime-lease.ts#L70)或库损坏时停写核查。
 
@@ -72,7 +72,7 @@ Penguin 宿主内的 [`ActorHost`](../../plugins/use-ema/src/services/actor-host
 
 旧对话和训练样本中的动作标签只作文本保留。工具仍是 [`post`、`act` 和 `recall`](actor.md#任务与回复)。把 `act({choice})` 改为 [`act({here, world, action, args})`](#http:现场行动与回忆)，没有参数时省略 `args`。例如[走到书桌旁](../../plugins/ema-world-room-hd0/src/room-turn.ts#L89)，用 `move` 配合 `args: {object: "desk"}`，不用地点名当动作。不要重放旧动作编号，也不要把上轮的 `here` 用在下一轮。
 
-[`refreshDialoguePrefix`](../../plugins/use-ema/src/services/persona-sync.ts#L265) 只更新[能完整识别的旧版说明](../../plugins/use-ema/src/services/persona-sync.ts#L125)，不改源人设。自行编辑的提示和 [`ema-world` 技能](../../plugins/use-ema/src/services/persona-sync.ts#L83)需在 Penguin 中核对。MCP [工具定义改变](../../plugins/use-ema/src/services/actor-context.ts#L119)时，角色会用新的模型会话接续，保留原来的角色身份和聊天记录。
+[`refreshDialoguePrefix`](../../packages/ema/src/personas/persona-sync.ts#L211) 只更新[能完整识别的旧版说明](../../packages/ema/src/personas/persona-sync.ts#L90)，不改源人设。自行编辑的提示和 [`ema-world` 技能](../../packages/ema/src/personas/persona-sync.ts#L55)需在 Penguin 中核对。MCP [工具定义改变](../../packages/ema/src/actors/actor-context.ts#L127)时，角色会用新的模型会话接续，保留原来的角色身份和聊天记录。
 
 ## 旧会话与回执
 
@@ -102,17 +102,17 @@ Penguin 宿主内的 [`ActorHost`](../../plugins/use-ema/src/services/actor-host
 
 ## 适配器与 SDK
 
-**旧库入口已撤。** [@prism-shadow/EverMemoryArchive](../../packages/ema/package.json) 只提供 `ema` 命令，包根和 `/world-sdk`、`/actor`、`/action`、`/expression` 等子路径均不能再导入。仓内按[接口索引](#interfaces)从所属包的 `exports` 直接导入。标「仓内」的是私有包，不是供仓外安装的替代 SDK。
+**命令包不提供库入口。** [@prism-shadow/EverMemoryArchive](../../packages/ema/package.json) 发布 `ema` 命令，不能导入包根或 `/world-sdk`、`/actor`、`/action`、`/expression`。`use-ema` 在构建时[定位](../../plugins/use-ema/tsconfig.json)并编入[应用源码](../../packages/ema/src/main.ts)；`/main` 不是仓外 SDK。工作区内的[能力包](#interfaces)仍按各自的 `exports` 引用。
 
 适配器模块导出 `WORLD_ID`、`createWorld`，通过 [`WorldSource`](../../plugins/use-ema/src/world-contract.ts) 绑定，只在 [World 子进程](boot.md#penguin-装配顺序)创建适配器。跨世界访问改用 `ctx.access`。
 
-**可选能力。** 如需看站内视频或读配对设备屏幕，将相应插件与宿主一起更新。旧版仍可挂载，但不提供 [media 回调](../../plugins/use-ema/src/world-contract.ts#L141) 就不会为本批获准链接提供[B 站视频操作](../../plugins/ema-world-bilibili/src/media.ts#L48)；不提供 [contact.screen 回调](../../plugins/use-ema/src/world-contract.ts#L180) 就不能[读取 QQ 屏幕](../../plugins/use-ema/src/services/qq-screen.ts#L186)。分别核对角色能否对当前链接使用 `inspect`、`watch`、`listen`，以及当前配对账号能否返回屏幕记录；挂载、登录或 `capabilities.media` 不能代替这些检查。
+**B 站与 QQ。** B 站插件须与应用一同更新。应用[提供 `openLedger`](../../packages/ema/src/world/world-main.ts#L127)，插件[用完即关](../../plugins/ema-world-bilibili/src/world-auth-media.ts#L486)，不能混用期望共享账本的旧版。站内视频还要有 [media 回调](../../plugins/use-ema/src/world-contract.ts#L28)，只为本批获准链接提供[视频操作](../../plugins/ema-world-bilibili/src/media.ts#L48)。旧版 QQ 仍可挂载，但缺少 [contact.screen 回调](../../packages/ema/src/world/contract.ts#L151)就不能[读取配对屏幕](../../packages/ema/src/inbox/qq-screen.ts#L186)。分别核对当前链接能否使用 `inspect`、`watch`、`listen` 及配对账号能否返回屏幕记录；挂载、登录或 `capabilities.media` 不能代替这些检查。
 
-**管理接口按操作返回结果。** [创建和导入](../../plugins/use-ema/src/routes/provision.ts#L42)的 `persona` 只含 `{ id, agentId, path }`；[修改资料](../../plugins/use-ema/src/routes/persona.ts#L25)只含 `{ id, profile }`；[修改用户笔记](../../plugins/use-ema/src/routes/archive-backup.ts#L265)只含 `{ id, memories }`。需要整份资料时再请求 `GET /persona?id=…`。
+**管理接口按操作返回结果。** [创建和导入](../../packages/ema/src/management/provision.ts#L43)的 `persona` 只含 `{ id, agentId, path }`；[修改资料](../../packages/ema/src/management/persona.ts#L26)只含 `{ id, profile }`；[修改用户笔记](../../packages/ema/src/management/archive-backup.ts#L282)只含 `{ id, memories }`。需要整份资料时再请求 `GET /persona?id=…`。
 
-**查看资料。** `GET /persona` 和 SDK 的 [`getPersona`](../../plugins/use-ema/src/services/persona-store.ts) 不再附带 `trainedAgentsMd` 全文。[`artifacts` 列表](../../plugins/use-ema/src/services/persona-store.ts#L423)每项只含 `file`、`label`、`exists`。旧[预览链接](../../plugins/use-ema/src/routes/archive-backup.ts#L346)分别显示训练摘要、当前角色资料或记忆档案入口，不返回完整提示词。
+**查看资料。** `GET /persona` 和 SDK 的 [`getPersona`](../../packages/ema/src/personas/persona-store.ts) 不再附带 `trainedAgentsMd` 全文。[`artifacts` 列表](../../packages/ema/src/personas/persona-store.ts#L300)每项只含 `file`、`label`、`exists`。旧[预览链接](../../packages/ema/src/management/archive-backup.ts#L374)分别显示训练摘要、当前角色资料或记忆档案入口，不返回完整提示词。
 
-**补充附件。** `@penguinharness/use-ema/world-contract` 的 [`EmaWorldMediaEnrichRequest`](../../plugins/use-ema/src/world-contract.ts) 只接收 `worldId`、`channelId`、`messageId` 和 `attachment`。旧调用删去 `summary`、`senderId`、`senderName`、`timestamp`、`preferredPersonaId`。返回 `updatedInPlace: false` 表示未补入待组批消息，不会新增来信。
+**补充附件。** `@penguinharness/use-ema/world-contract` 的 [`EmaWorldMediaEnrichRequest`](../../packages/ema/src/world/contract.ts) 只接收 `worldId`、`channelId`、`messageId` 和 `attachment`。旧调用删去 `summary`、`senderId`、`senderName`、`timestamp`、`preferredPersonaId`。返回 `updatedInPlace: false` 表示未补入待组批消息，不会新增来信。
 
 `worlds` 普通数据声明不变。若固定了旧版完整函数签名，按同版宿主契约核对新增的 [WorldMedia](../../plugins/use-ema/ifaces.json#L123) 并重生成接口清单，不要手改标识。[EmaResidence 的不透明标识](../../plugins/use-ema/ifaces.json#L126)现属 `@prism-shadow/ema-penguin`，[AccessOperation 的类型引用](../../plugins/use-ema/ifaces.json#L324)现属 `@prism-shadow/ema-world`。
 
@@ -120,7 +120,7 @@ Penguin 宿主内的 [`ActorHost`](../../plugins/use-ema/src/services/actor-host
 
 **VRChat。** EMA 包根与 `/world-sdk` 不再导出 `VRC_WORLD_ID`、`VrcWorld`、`VrcPhase`、`vrcWorldId` 和 `VrcHomeRequest`；[启用插件](world.md#世界与适配器)后通过 [@penguinharness/ema-world-vrc](../../plugins/ema-world-vrc/src/index.ts) 的 `WORLD_ID` 和 `createWorld` 接入，原五个名称不在插件根公开。
 
-WorldHub 不再自建输入队列。托管角色使用宿主的 [`CompanionRuntime`](../../plugins/use-ema/src/services/companion-runtime.ts)；独立运行适配器时，如需本地收集事件，须显式传入 `ctx.inputBatcher`。未指定存储时不再读写旧原型目录。
+WorldHub 不自建输入队列。EMA 应用为受管角色[打开收件箱](../../packages/ema/src/inbox/inbox.ts)；独立运行适配器时，如需本地收集事件，须显式传入 `ctx.inputBatcher`。未指定存储时不读写旧原型目录。
 
 [`openQueue`](../../packages/ema-cognition/src/input-batcher.ts) 在打开旧队列时用一个事务把 `input_queue` 的单一消息号主键改成 `(id, world)`，保留原顺序、时间和已有的来信凭据。重启后按[交接状态](storage.md#世界与适配器)恢复，不重排可能已经发言的批次。旧版已忽略的同号来信无法靠迁移找回。
 
@@ -140,5 +140,5 @@ WorldHub 不再自建输入队列。托管角色使用宿主的 [`CompanionRunti
 
 只有最后一个调用者已经切换、未完成请求已有归属、需要恢复的旧档都能由新路径读取，才可删除旧入口。
 
-- **旧排期。** `ema schedule ls` [查看旧记录](../../packages/ema/src/cli/schedule-commands.ts#L6)，`ema schedule cancel <id>` 取消指定记录。[/world/schedule](../../plugins/use-ema/src/routes/hub-cognitive-routes.ts#L245) 不再接受新排期。旧排期即使到点，也不会触发[自主观察](attention.md#调度与恢复)。
+- **旧排期。** `ema schedule ls` [查看旧记录](../../packages/ema/src/cli/schedule-commands.ts#L6)，`ema schedule cancel <id>` 取消指定记录。[/world/schedule](../../packages/ema/src/world/hub-cognitive-routes.ts#L242) 不再接受新排期。旧排期即使到点，也不会触发[自主观察](attention.md#调度与恢复)。
 - [场景整理](memory.md#后台整理与回忆索引)时，[`EmaMicroDreamEngine.runMicroDreamD0`](../../packages/ema-persona/src/dreaming/micro-dream.ts) 仅在显式回放或未接入角色日志时读取模型轨迹。在线角色日志为空时，不能改读轨迹代替已提交的对话。

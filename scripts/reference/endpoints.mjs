@@ -2,7 +2,8 @@
 import ts from "typescript";
 
 const host = "plugins/use-ema/src/";
-const terminal = "packages/ema/src/cli/";
+const app = "packages/ema/src/";
+const terminal = app + "cli/";
 function walk(node, visit) {
   visit(node);
   ts.forEachChild(node, (child) => walk(child, visit));
@@ -10,7 +11,7 @@ function walk(node, visit) {
 
 // Read concrete method/path keys and their source locations, not the registrar or generated JS.
 export function workbenchRoutes(ast) {
-  const dir = host + "routes/";
+  const dir = app + "management/";
   const routes = [];
   const keys = new Set();
   function collect(file, symbol) {
@@ -91,16 +92,16 @@ export function endpoints(
     [code(path), method === "*" ? "GET / POST" : method, location(file, node)]);
   // Parameterized approvals and native Request/Response handlers live outside the table.
   for (const [route, verbs, file, token] of [
-    ["/budget/approvals/:id", "POST", "routes/workbench.ts", "budgetApproval(ctx,"],
-    ["/access/worlds", "GET / POST", "routes.ts", "worldAccessRoute(raw,"],
-    ["/persona/voice", "POST", "routes.ts", "speakBubble(body,"],
+    ["/budget/approvals/:id", "POST", app + "management/workbench.ts", "budgetApproval(ctx,"],
+    ["/access/worlds", "GET / POST", host + "routes.ts", "worldAccessRoute(raw,"],
+    ["/persona/voice", "POST", host + "routes.ts", "speakBubble(body,"],
   ]) {
     let call;
-    walk(ast(host + file), n => {
+    walk(ast(file), n => {
       if (ts.isCallExpression(n) && n.getText().startsWith(token)) call = n;
     });
     if (!call) throw Error("Review Studio route: " + route);
-    studio.push([code(route), verbs, location(host + file, call)]);
+    studio.push([code(route), verbs, location(file, call)]);
   }
   const groups = [
     [
@@ -117,13 +118,13 @@ export function endpoints(
     ],
     [
       "World 子进程 · 书架、贴图与浏览",
-      [host + "routes/hub-sticker-surf-routes.ts"],
+      [app + "world/hub-sticker-surf-routes.ts"],
       "`GET /world/personal/discoveries?persona=ID` 只查获准来源的本地缓存。`q` 匹配来源、标题或摘录，`count` 为匹配总数。`offset` 从 0 起，每页最多 24 条。查询不刷新来源、不开页、不记翻阅。只有宿主的角色通道可以提交翻阅请求。",
     ],
     [
       "Penguin 宿主 · 认知、记忆与备忘",
       ["cognitive", "memory-memo"].map(
-        (n) => host + "routes/hub-" + n + "-routes.ts",
+        (n) => app + "world/hub-" + n + "-routes.ts",
       ),
       "宿主用 `/world/pending` 查询待处理的来信。`GET /world/memory/scenes` 列出记忆索引，`epoch` 展开一个时期包含的场景，`scene` 按场景编号从原文档案读取回合，不依赖索引可读。",
     ],
@@ -250,7 +251,7 @@ export function endpoints(
         "。各业务接口保存变更，`/studio/receipts` 记录提议、结果和供老师下次读取的摘要。这些回执与对话模型、音色、自主活动设置都要求桌面或密码登录的管理员身份。",
       table(["相对路径", "方法", "分派或处理器"], studio),
       "## Room 与 Real World",
-      "这两组管理请求各用本插件的前缀。Room 的 `/status` 查询本机配对，`/open` 在房间就绪后返回访问地址。现实世界插件供所有者查询状态、搜索城市和配置数据源。工坊用 `/access/worlds` 管理跨世界访问：" + fileLink("POST 成功", host + "routes/world-access.ts") + "只确认审批；另用 GET 刷新列表。列表暂不可用时只重试读取，不重复提交决定。",
+      "这两组管理请求各用本插件的前缀。Room 的 `/status` 查询本机配对，`/open` 在房间就绪后返回访问地址。现实世界插件供所有者查询状态、搜索城市和配置数据源。工坊用 `/access/worlds` 管理跨世界访问：" + fileLink("POST 成功", app + "management/world-access.ts") + "只确认审批；另用 GET 刷新列表。列表暂不可用时只重试读取，不重复提交决定。",
       table(["插件", "相对路径", "方法", "分派"], extra),
       "## World 路由约定",
       "下列 `/world/` 路径也接在 EMA 服务前缀后。宿主路由器先处理请求，没有匹配时才通过进程间通信（IPC）转给 World 子进程。`:id` 表示路径参数，`*` 表示处理器继续解析余下的路径。路由入口：" +
@@ -260,7 +261,7 @@ export function endpoints(
   );
 
   const cli = terminal + "index.ts",
-    teacher = host + "services/teacher-setup.ts";
+    teacher = app + "management/teacher-setup.ts";
   const purpose = {
     sandbox: "查看沙箱状态、核对可执行文件或生成平台配置。",
     world: "列出路由、读取资源、提交动作或安排延后处理。`ema world post` 供人手动提交请求，不能代替角色的发言工具。",

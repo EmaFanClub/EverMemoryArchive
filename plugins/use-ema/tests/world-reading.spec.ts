@@ -10,13 +10,12 @@ import { SimpleEmaRouter } from "@prism-shadow/ema-world/router.js";
 import { updateEmaActivitiesPersonaSection } from "@prism-shadow/ema-penguin/project-write.js";
 import { stringify } from "smol-toml";
 import { expect, it, onTestFinished, vi } from "vitest";
-import { getAgentStateDir } from "../src/shared.js";
-import { ActorHost } from "../src/services/actor-host.js";
-import { closeAllBudgetLedgers } from "../src/services/budget-ledger.js";
-import { originRequest } from "../src/services/origin-store.js";
-import { createPersona } from "../src/services/persona-store.js";
-import { getTrajectory } from "../src/services/trajectory.js";
-import { registerHubStickerAndSurfRoutes } from "../src/routes/hub-sticker-surf-routes.js";
+import { getAgentStateDir } from "@prism-shadow/EverMemoryArchive/shared";
+import { ActorHost } from "@prism-shadow/EverMemoryArchive/actors/actor-host";
+import { setOrigin } from "@prism-shadow/ema-persona/origin-store.js";
+import { createPersona } from "@prism-shadow/EverMemoryArchive/personas/persona-store";
+import { getTrajectory } from "@prism-shadow/EverMemoryArchive/management/trajectory";
+import { registerHubStickerAndSurfRoutes } from "@prism-shadow/EverMemoryArchive/world/hub-sticker-surf-routes";
 import { actorTools } from "./actor-tools.js";
 import { openScene, withHD0 } from "./hd0.js";
 
@@ -29,7 +28,7 @@ it("a quiet managed clock reaches the public shelf without an inbound message", 
   onTestFinished(async () => {
     await host?.dispose();
     world?.dispose();
-    closeAllBudgetLedgers();
+
     vi.restoreAllMocks();
     vi.unstubAllEnvs();
     vi.useRealTimers();
@@ -56,8 +55,8 @@ it("a quiet managed clock reaches the public shelf without an inbound message", 
   writeFileSync(projectConfigPath(home, "default_project"), stringify({ default_model: model, models: [{ ...model, pricing }] }));
 
   const pin = config().activities!.personas[id];
-  expect(originRequest(role, "POST", { id, confirm: true, revision: 0,
-    taste: { facets: [], skipGags: false, seek: [], skip: ["旧刊"] } }).status).toBe(200);
+  expect(setOrigin(role, { id, confirm: true, revision: 0,
+    taste: { facets: [], skipGags: false, seek: [], skip: ["旧刊"] } })).toMatchObject({ changed: true });
   expect(receivePlaceGuidance(role, pin, [{
     id: "note", world: "web", partId: "desk", sender: { id: "owner", name: "owner" },
     timestamp: Date.now(), content: "去逛：B站 / 灯塔",
@@ -76,7 +75,7 @@ it("a quiet managed clock reaches the public shelf without an inbound message", 
   });
   function boot() {
     world = registerHubStickerAndSurfRoutes(
-      {router: new SimpleEmaRouter()}, {loadLatestConfig: config}, new DiscoveryShelf(browse),
+      {router: new SimpleEmaRouter()}, config, new DiscoveryShelf(browse),
     );
     host = withHD0(new ActorHost(home, config(), openScene, undefined, undefined,
       async (actor, instance) => world.releaseActor(actor, instance)));

@@ -240,6 +240,9 @@ importers:
       '@prism-shadow/ema-action':
         specifier: workspace:*
         version: link:../ema-action
+      '@prism-shadow/ema-actor':
+        specifier: workspace:*
+        version: link:../ema-actor
       '@prism-shadow/ema-budget':
         specifier: workspace:*
         version: link:../ema-budget
@@ -267,6 +270,9 @@ importers:
       '@prism-shadow/ema-world':
         specifier: workspace:*
         version: link:../ema-world
+      yaml:
+        specifier: ^2.9.1
+        version: 2.9.1
 
   packages/ema-action:
     dependencies:

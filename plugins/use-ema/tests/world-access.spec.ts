@@ -1,4 +1,4 @@
-import type { WorldClient } from "../src/world-client.js";
+import type { WorldClient } from "@prism-shadow/EverMemoryArchive/world/world-client";
 import { it, expect } from "vitest";
 import { WorldAccess } from "@prism-shadow/ema-world";
 import { createUseEmaRoutes } from "../src/routes.js";

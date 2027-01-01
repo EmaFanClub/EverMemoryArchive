@@ -8,16 +8,16 @@ import { DatabaseSync } from "node:sqlite";
 import { afterEach, expect, it, onTestFinished, vi } from "vitest";
 import * as penguin from "@prismshadow/penguin-core";
 import { stringify } from "smol-toml";
-import { sendPersonaChatMessage } from "../src/studio-chat.js";
+import { sendPersonaChatMessage } from "@prism-shadow/EverMemoryArchive/actors/private-chat";
 import { createUseEmaRoutes } from "../src/routes.js";
 import { hash } from "node:crypto";
 import type { ActorBinding } from "@prism-shadow/ema-penguin/observation.js";
 import { TurnActions } from "@prism-shadow/ema-action";
 import { readRuntimeCheckpoint } from "@prism-shadow/ema-penguin/runtime-lease.js";
-import { runObservation, startActor, type Actors } from "../src/services/actor-host.js";
+import { runObservation, startActor, type Actors } from "@prism-shadow/EverMemoryArchive/actors/actor-host";
 import { DEFAULT_ACTOR_CONTEXT_BYTES } from "@prism-shadow/ema-memory/cognition/dialogue.js";
 import { sharedRoute } from "@prism-shadow/ema-world/contact.js";
-import { actorBinding } from "../src/services/actor-binding.js";
+import { actorBinding } from "@prism-shadow/EverMemoryArchive/actors/actor-binding";
 import { emptyMetrics } from "@prism-shadow/ema-penguin/pricing.js";
 import { ensureEmaGlobalConfig } from "@prism-shadow/ema-penguin/project.js";
 import { loadOrCreateCognitiveState, saveCognitiveState } from "@prism-shadow/ema-persona/state.js";
@@ -25,19 +25,19 @@ import { parseSessionTraceTurns } from "@prism-shadow/ema-penguin/trace-parser.j
 import { PenguinServerLLMClient } from "@prism-shadow/ema-penguin/llm-client.js";
 import { sceneWindow } from "@prism-shadow/ema-memory";
 import { SimpleEmaInputBatcher } from "@prism-shadow/ema-cognition/input-batcher.js";
-import { createPersona, updatePersonaProfile } from "../src/services/persona-store.js";
-import { createCompanionMicroDreamCoordinator } from "../src/services/companion-lifecycle.js";
+import { createPersona, updatePersonaProfile } from "@prism-shadow/EverMemoryArchive/personas/persona-store";
+import { createCompanionMicroDreamCoordinator } from "@prism-shadow/EverMemoryArchive/actors/companion-lifecycle";
 import { roomView } from "../../ema-world-room-hd0/src/room-turn.js";
-import { closeAllBudgetLedgers, getOrCreateBudgetLedgerForPersona, leisureMeter } from "../src/services/budget-ledger.js";
+import { openBudgetLedger, leisureMeter } from "@prism-shadow/EverMemoryArchive/budget-ledger";
 import { Journal } from "../../ema-world-room-hd0/resident/journal.mjs";
 import { hd0, mountedHD0, readEpisodes } from "./hd0.js";
 import { actorCall, actorTools, managedAt } from "./actor-tools.js";
 import { receivePrivate, receiveWorld } from "@prism-shadow/ema-actor";
 import { observeWorld } from "@prism-shadow/ema-actor/observation.js";
-import { defaultMemory, installMemory, localMemory, noMemory } from "../src/services/session-memory.js";
-import { actorConnection, assembleActorTurn, resolveActorContext } from "../src/services/actor-context.js";
-import { dispatchWorldInputToAgentSession } from "../src/services/world-dispatch.js";
-import { ChatArchiveError, chatStore, enqueueCompanionTurn, getPersonaChatState, prepareWorldDelivery, resetPersonaChatState } from "../src/services/chat-session.js";
+import { defaultMemory, installMemory, localMemory, noMemory } from "@prism-shadow/EverMemoryArchive/actors/session-memory";
+import { actorConnection, assembleActorTurn, resolveActorContext } from "@prism-shadow/EverMemoryArchive/actors/actor-context";
+import { dispatchWorldInputToAgentSession } from "@prism-shadow/EverMemoryArchive/inbox/world-dispatch";
+import { ChatArchiveError, chatStore, enqueueCompanionTurn, getPersonaChatState, prepareWorldDelivery, resetPersonaChatState } from "@prism-shadow/EverMemoryArchive/actors/chat-session";
 
 vi.mock("@prismshadow/penguin-core", async original=>({
   ...await original<typeof penguin>(), streamProjectModel:vi.fn(),
@@ -48,7 +48,7 @@ let home: string;
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
-  closeAllBudgetLedgers();
+
   rmSync(home,{recursive:true,force:true});
 });
 
@@ -732,7 +732,7 @@ function dreamFixture(fact: string, scope?: string) {
 it("charges each reported dream call once, even at one instant or before a later compression failure", async () => {
   const f = dreamFixture("a fact");
   const { actorSessionId } = await f.inbound();
-  const ledger = getOrCreateBudgetLedgerForPersona(id, f.dir)!;
+  using ledger = openBudgetLedger(id, f.dir)!;
   const charges = () => ledger.listRecentEntries().filter(e => e.category.startsWith("dream_"));
   const paid = (costUsd: number) => ({ sessionId:"worker", thinking:"", text:"{}",
     metrics:{ ...emptyMetrics(), promptTokens:7, cachedTokens:3, responseTokens:2, costUsd } });
@@ -766,12 +766,13 @@ it.each([false,true])("settles a late dream only for the original published acto
   const task = f.coordinator.triggerD0(actorSessionId);
   await started.promise;
   f.coordinator.dispose();
-  closeAllBudgetLedgers();
+
   if (replaced) writeFileSync(join(f.owner.role,".creation.json"),
     JSON.stringify({registered:true,instance:crypto.randomUUID(),syncResult:{personaId:id}}));
   release.resolve();
   await task;
-  const charges = getOrCreateBudgetLedgerForPersona(id,f.dir)!.listRecentEntries().filter(e => e.category === "dream_d0");
+  using ledger = openBudgetLedger(id, f.dir)!;
+  const charges = ledger.listRecentEntries().filter(e => e.category === "dream_d0");
   expect(charges.map(e => e.costUsd)).toEqual(replaced ? [] : [0.01]);
 });
 
@@ -969,8 +970,10 @@ function memoryFixture(missing:boolean,overflow:boolean|"large"|"change",days=10
     const ctx=await context(),scene={event:"clock" as const,room:f.room};
     return observeWorld(ctx.chat,actorConnection(ctx,{audience:{world,channel:part},scene}),scene);
   };
-  const charge=()=>getOrCreateBudgetLedgerForPersona(id,f.dir)!.getSummary().essential.todayBreakdown
-    .find(row=>row.category==="memory_recall");
+  const charge = () => {
+    using ledger = openBudgetLedger(id, f.dir)!;
+    return ledger.getSummary().essential.todayBreakdown.find(row => row.category === "memory_recall");
+  };
   return {f,pick,model,input,context,observe,charge,selections};
 }
 
@@ -1063,9 +1066,9 @@ it.each([[false,false],[true,false],[false,true],[true,true],["dropped",true]] a
     expect(JSON.stringify(request.messages)).toContain("我：我去看车票。");
     expect(JSON.stringify(request.messages)).not.toMatch(/\b(to|from|here):|private-sentinel|private-draft/);
   }
-  const ledger=getOrCreateBudgetLedgerForPersona(id,f.dir)!.getSummary();
+  using ledger = openBudgetLedger(id, f.dir)!;
   expect(charge()).toEqual(overflow ? {category:"memory_recall",count:1,costUsd:0.00009} : undefined);
-  expect(JSON.stringify(ledger.recentEntries)).not.toContain("白鹭湖");
+  expect(JSON.stringify(ledger.getSummary().recentEntries)).not.toContain("白鹭湖");
   expect(f.created()).toBe(missing?2:1);
   expect(f.chat().messages.filter(m=>m.text.includes("白鹭湖"))).toHaveLength(1);
   expect(f.sent.map(m=>m.message)).toEqual([reply]);
@@ -1440,12 +1443,12 @@ it("checks installation changes during a task, on the next task and after revoca
   expect(f.tasks.at(-1)!.text).toContain("下次还叫我阿南好吗");
   expect(f.chat().actorSession?.id).toBe(before.id);
   // A reply from the previous publication must not charge its same-name replacement.
-  const charges=()=>getOrCreateBudgetLedgerForPersona(id,f.dir)!.listRecentEntries().length;
-  const prior=charges();
+  using ledger = openBudgetLedger(id, f.dir)!;
+  const prior = ledger.listRecentEntries().length;
   f.control.during=async()=>{writeFileSync(join(f.owner.role,".creation.json"),
     JSON.stringify({registered:true,instance:crypto.randomUUID(),syncResult:{personaId:id}}));};
   await expect(f.studio()).rejects.toThrow("invalid_binding");
-  expect(charges()).toBe(prior);
+  expect(ledger.listRecentEntries()).toHaveLength(prior);
 });
 
 it("does not submit one-use pictures into an existing handle or reuse their handle later",async()=>{
@@ -2007,7 +2010,7 @@ it.each(["warm","404","fixed"])("uses the whole exchange in place of one reader,
 });
 
 it.each([false,true])("offers the current form of address only to the local or bound speaker (trained=%s)",async trained=>{
-  const {contactFor}=await import("../src/services/shared-turn.js");
+  const {contactFor}=await import("@prism-shadow/EverMemoryArchive/actors/shared-turn");
   const f=fixture(), {cfg,dir,space,grant}=f;
   cfg.cognition={personas:{[id]:{dialogue:"native",memory:"standard"}}};
   const statePath=join(f.owner.role,"cognitive-state.json");
@@ -2041,15 +2044,16 @@ it.each([false,true])("offers the current form of address only to the local or b
 });
 
 it("commits actions above the estimate and keeps the session when the next reservation fails", async () => {
-  const f=fixture(), history=f.chat().messages, ledger=getOrCreateBudgetLedgerForPersona(id,f.dir)!;
+  const f=fixture(), history=f.chat().messages;
+  using ledger = openBudgetLedger(id, f.dir)!;
   const model=f.owner.model, pricing={unit:"usd_per_mtok",cache_read:1,cache_write:2,output:10};
   writeFileSync(penguin.projectConfigPath(home,"default_project"),stringify({default_model:model,models:[{...model,pricing}]}));
   const cfg={...f.cfg,budget:{...ledger.policy(f.cfg.budget),leisureDailyCapUsd:.12,leisureMonthlyCapUsd:.2}};
   async function observe() {
-    Object.assign(f.owner,await leisureMeter(home,cfg,id,"hd0"));
+    using meter = await leisureMeter(home, cfg, id, "hd0");
     f.events.push({type:"token_usage",request:{cache_write:24000,cache_read:5000,output:100}});
     f.control.accepted=async()=>{const t=f.tools();await t.act("room","rest");};
-    await f.alone();
+    await runObservation({ ...f.owner, ...meter }, { room: f.room, event: "clock" });
   }
   await observe();
   await observe();

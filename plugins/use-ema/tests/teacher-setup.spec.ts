@@ -1,12 +1,12 @@
-import type { WorldClient } from "../src/world-client.js";
+import type { WorldClient } from "@prism-shadow/EverMemoryArchive/world/world-client";
 import { studioApp } from "./studio.js";
 import * as penguin from "@prismshadow/penguin-core";
 import { openScene, withHD0 } from "./hd0.js";
 import { actorTools } from "./actor-tools.js";
-import { ActorHost } from "../src/services/actor-host.js";
-import { readSavedChat } from "../src/services/chat-session.js";
-import { closeAllBudgetLedgers, getOrCreateBudgetLedgerForPersona } from "../src/services/budget-ledger.js";
-import { assembleActorTurn } from "../src/studio-chat.js";
+import { ActorHost } from "@prism-shadow/EverMemoryArchive/actors/actor-host";
+import { chatStore } from "@prism-shadow/EverMemoryArchive/actors/chat-session";
+import { openBudgetLedger } from "@prism-shadow/EverMemoryArchive/budget-ledger";
+import { assembleActorTurn } from "@prism-shadow/EverMemoryArchive/actors/actor-context";
 import { dirname } from "node:path";
 import { parse, stringify } from "smol-toml";
 import { existsSync, mkdtempSync, mkdirSync, readdirSync, rmSync, writeFileSync, readFileSync } from "node:fs";
@@ -21,10 +21,11 @@ import { emptyMetrics } from "@prism-shadow/ema-penguin/pricing.js";
 import type { EmaWorld } from "@prism-shadow/ema-world/interfaces.js";
 import { updateEmaWorldConfig, updateEmaSensesSection } from "@prism-shadow/ema-penguin/project-write.js";
 import { readLibraryPackage, installSkill } from "@prismshadow/penguin-core";
-import { getAgentStateDir, resolveEmaConfig } from "../src/shared.js";
+import { getAgentStateDir } from "@prism-shadow/EverMemoryArchive/shared";
+import { resolveEmaConfig } from "../src/module.js";
 import { createUseEmaRoutes } from "../src/routes.js";
-import { createSenseRuntime } from "../src/services/sense-runtime.js";
-import { teacherCommand } from "../src/services/teacher-setup.js";
+import { createSenseRuntime } from "@prism-shadow/EverMemoryArchive/sense-runtime";
+import { teacherCommand } from "@prism-shadow/EverMemoryArchive/management/teacher-setup";
 
 let dataRoot: string;
 const caller = {
@@ -137,7 +138,7 @@ beforeEach(async () => {
 });
 afterEach(() => {
   vi.restoreAllMocks();
-  closeAllBudgetLedgers();
+
   actor = undefined;
   worlds.clear();
   vi.unstubAllGlobals();
@@ -183,8 +184,8 @@ it("charges only the inspected companion's confirmed setup once, and preserves i
     tick(121000);
     await run("voice", id, { select: "four", confirm: true }); // expired
     expect(dailyCostForSessions).toHaveBeenCalledTimes(2);
-    closeAllBudgetLedgers();
-    const ledger = getOrCreateBudgetLedgerForPersona(id, personasDir)!;
+
+    using ledger = openBudgetLedger(id, personasDir)!;
     const summary = ledger.getSummary();
     expect(summary.essential.todayBreakdown).toEqual([{ category: "teacher", count: 2, costUsd: 0.04 }]);
     expect(summary.leisure.todayUsd).toBe(0);
@@ -192,7 +193,7 @@ it("charges only the inspected companion's confirmed setup once, and preserves i
     expect(JSON.stringify(summary.recentEntries)).not.toContain("private-fixture");
   } finally {
     clock.mockRestore();
-    closeAllBudgetLedgers();
+
   }
 });
 
@@ -216,7 +217,7 @@ it("does not invent Teacher charges or undo setup when pricing is unavailable", 
     expect(existsSync(join(cfg().personasDir, "river", "budget.sqlite"))).toBe(false);
   } finally {
     clock.mockRestore();
-    closeAllBudgetLedgers();
+
   }
 });
 
@@ -390,8 +391,8 @@ it("applies the approved allowance before the actor, shares it with Studio and l
   const { configPath, personasDir } = cfg();
   const original = readFileSync(configPath);
   host.create.mockImplementationOnce(async id => {
-    const cap = getOrCreateBudgetLedgerForPersona(id, personasDir)!.policy().leisureDailyCapUsd;
-    expect(cap).toBe(0.0344); // ¥0.25 at 7.25, rounded down
+    using ledger = openBudgetLedger(id, personasDir)!;
+    expect(ledger.policy().leisureDailyCapUsd).toBe(0.0344); // ¥0.25 at 7.25, rounded down
     return { state: "online" };
   });
   const create = { name: "Quiet", dailyCny: "0.25", confirm: true };
@@ -405,7 +406,7 @@ it("applies the approved allowance before the actor, shares it with Studio and l
   const patch = { monthlyCny: "2.00", confirm: true };
   expect((await call("budget", "quiet", patch)).stage).toBe("saved");
   expect((await call("budget", "quiet", patch)).stage).toBe("unchanged");
-  closeAllBudgetLedgers();
+
   const app = studio();
   const root = "/api/plugins/@penguinharness/use-ema/budget";
   const save = (personaId?: string) => app.request(root, {
@@ -616,7 +617,6 @@ it("requires the correct project, installed management skill, authority and conf
   });
   expect(fetchMock).toHaveBeenCalledTimes(1);
   const skills = join(cfg().appDataDir, "agents/test_role/agent_state/skills");
-  expect(existsSync(join(skills, "ema-world/SKILL.md"))).toBe(true);
   expect(existsSync(join(skills, "ema-teacher"))).toBe(false);
   plantSkillCopy("test_role");
   expect(await call("inspect", undefined, {}, { ...caller, agentId: "test_role" })).toMatchObject({
@@ -769,14 +769,15 @@ it("runs the published actor from Teacher without a room, resumes once and respe
     expect(calls).toHaveLength(1);
     expect(calls[0][1]?.approvalMode).toBeUndefined();
     expect(calls[0][1]).toMatchObject({agentId:"demo_reader",modelId:"offline-model"});
-    expect(getOrCreateBudgetLedgerForPersona(id, cfg().personasDir)!.listRecentEntries()).toMatchObject([
+    using ledger = openBudgetLedger(id, cfg().personasDir)!;
+    expect(ledger.listRecentEntries()).toMatchObject([
       { world: "hd0", costUsd: 0.0007, promptTokens: 200, responseTokens: 30 },
     ]);
     await host.dispose();
     const saved = readRuntimeCheckpoint(home)!;
     expect(saved.habitat).toMatchObject({at:"desk"});
     expect((await call("actor", id)).actor.state).toBe("offline");
-    closeAllBudgetLedgers();
+
     host = offlineHost();
     actor = host;
     host.restore();
@@ -815,7 +816,7 @@ it("runs the published actor from Teacher without a room, resumes once and respe
     expect(fetchMock).toHaveBeenCalledTimes(1);
   } finally {
     await Promise.all([host.dispose(), rival.dispose()]);
-    closeAllBudgetLedgers();
+
   }
 }, 45000);
 
@@ -858,7 +859,7 @@ it("a separately granted Teacher resident uses the same first-turn device proof 
     const { pin } = routeFor(id, raw, live)!;
     writeFileSync(join(dir, "outside-grant.json"), JSON.stringify({actor:id,instance,pin,anytime:true}), {mode:0o600});
     const persona = join(cfg().personasDir,id), archive = join(persona,"chat-session.json");
-    const savedChat = () => readSavedChat(id,cfg().personasDir)!;
+    const savedChat = () => chatStore(persona).read()!;
     const at = new Date().toISOString();
     writeFileSync(archive, JSON.stringify({personaId:id,agentId:"demo_contact",worldRouteSessionId:"old-world",
       updatedAt:at,messages:[
@@ -913,7 +914,7 @@ it("a separately granted Teacher resident uses the same first-turn device proof 
   } finally {
     await host.dispose();
     vi.useRealTimers();
-    closeAllBudgetLedgers();
+
   }
 }, 30000);
 

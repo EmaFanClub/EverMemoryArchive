@@ -1,4 +1,4 @@
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempDisposableSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
@@ -13,10 +13,10 @@ import { media } from "../../ema-world-bilibili/src/media.js";
 import { createUseEmaRoutes } from "../src/routes.js";
 import { TurnActions, type ActInput, type Worlds } from "@prism-shadow/ema-action";
 import { ActorMcp } from "@prism-shadow/ema-actor/mcp.js";
-import { mediaWorlds } from "../src/services/media-worlds.js";
-import { readingDesk } from "../src/routes/hub-sticker-surf-routes.js";
-import { WorldProcess } from "../src/world-client.js";
-import { worldFetch, worldRequests } from "../src/world-http.js";
+import { mediaWorlds } from "@prism-shadow/EverMemoryArchive/actors/media-worlds";
+import { readingDesk } from "@prism-shadow/EverMemoryArchive/world/hub-sticker-surf-routes";
+import { WorldProcess } from "@prism-shadow/EverMemoryArchive/world/world-client";
+import { worldFetch, worldRequests } from "@prism-shadow/EverMemoryArchive/world/world-http";
 
 const bvid = "BV1XL1AzZERs", url = "https://www.bilibili.com/video/" + bvid + "/?a=1&b=2#start";
 const input = (content: string): EmaInput => ({
@@ -140,7 +140,8 @@ it("lists four sources only on demand and rechecks access when reopening an exac
 });
 
 it("uses the mounted Bilibili routes, matching actor ledger and only the senses that actually ran", async () => {
-  const ledger = new EmaBudgetLedger(":memory:");
+  using dir = mkdtempDisposableSync(join(tmpdir(), "ema-media-budget-"));
+  const ledger = new EmaBudgetLedger(join(dir.path, "budget.sqlite"));
   const router = new SimpleEmaRouter(), world = new BilibiliWorld({
     dbPath: ":memory:", passive: true, rooms: [], cookies: {},
   });
@@ -152,7 +153,7 @@ it("uses the mounted Bilibili routes, matching actor ledger and only the senses 
   };
   const inspect = vi.fn(), watch = vi.fn(), listen = vi.fn();
   world.attachBudgetRuntime({
-    getLedger: actor => actor && actor !== "demo" ? null : ledger,
+    openLedger: actor => actor && actor !== "demo" ? null : new EmaBudgetLedger(ledger.dbPath),
     getPolicy: () => policy,
     videoInspector: async () => { inspect(); return { ...base, modality: "metadata_only", metadata }; },
     videoWatcher: async () => { watch(); return { ...base, modality: "frames", frameCount: 2, observation: "窗帘飘动" }; },

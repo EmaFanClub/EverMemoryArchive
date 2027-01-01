@@ -4,7 +4,7 @@
  *
  * Checks:
  *   1. Package Boundary Isolation (G-5):
- *      - The EMA CLI and private packages must never depend on or import plugins.
+ *      - The EMA application, CLI and private packages must never depend on or import plugins.
  *      - No new platform World directories under `packages/<core>/src/worlds/` beyond grandfathered legacy dirs.
  *   2. Single-File Complexity Ratchet (G-6):
  *      - New/non-grandfathered production code files must stay <= `defaultMaxLines` (1000).
@@ -362,6 +362,8 @@ export function checkPackageBoundaries(trackedFiles, ratchet, errors, repoRoot =
   const coreDirs = fs.readdirSync(packagesDir, { withFileTypes: true })
     .filter((item) => item.isDirectory() && fs.existsSync(path.join(packagesDir, item.name, "package.json")));
   const cli = "@prism-shadow/EverMemoryArchive";
+  const appSource = path.join(packagesDir, "ema", "src");
+  const terminal = path.join(appSource, "cli") + path.sep;
   const manifests = new Map();
   const domains = new Map();
   const plugins = new Set();
@@ -408,9 +410,6 @@ export function checkPackageBoundaries(trackedFiles, ratchet, errors, repoRoot =
     const pkg = manifests.get(dir);
     const worldSource = /^plugins\/ema-world-[^/]+\/src\//.test(rel);
     const loader = rel === "packages/ema/src/cli/plugins.ts";
-    if (dir === "packages/ema" && !rel.startsWith("packages/ema/src/cli/")) {
-      errors.push(`[G-5] ${rel}: packages/ema is CLI-only.`);
-    }
     const absFile = path.join(repoRoot, rel);
     for (const { kind, specifier: spec, expressionText } of extractModuleReferencesFromSource(rel, fs.readFileSync(absFile, "utf8"))) {
       if (spec === null) {
@@ -427,6 +426,10 @@ export function checkPackageBoundaries(trackedFiles, ratchet, errors, repoRoot =
       }
       if (spec.startsWith(".")) {
         const target = path.resolve(path.dirname(absFile), spec);
+        if (dir === "packages/ema" && (!target.startsWith(appSource + path.sep) ||
+            target.startsWith(terminal) !== absFile.startsWith(terminal))) {
+          errors.push(`[G-5] ${rel} crosses the application/CLI source boundary via "${spec}".`);
+        }
         if (target.startsWith(packagesDir + path.sep) && !target.startsWith(path.join(repoRoot, dir) + path.sep)) {
           const dest = path.relative(repoRoot, target).replace(/\\/g, "/");
           errors.push(`[G-5] ${rel} escapes into ${dest} via relative path "${spec}"; use package exports.`);
@@ -434,6 +437,13 @@ export function checkPackageBoundaries(trackedFiles, ratchet, errors, repoRoot =
         continue;
       }
       const name = spec.split("/").slice(0, 2).join("/");
+      // The Penguin adapter compiles application sources into its own distribution.
+      // This is not a CLI export: no root alias, CLI files, traversal or other consumers.
+      if (name === cli && rel.startsWith("plugins/use-ema/src/")) {
+        const module = spec.slice(cli.length + 1);
+        if (/^(?!cli\/)[a-z][a-z0-9-]*(?:\/[a-z][a-z0-9-]*)*$/.test(module) &&
+            fs.existsSync(path.join(appSource, module + ".ts"))) continue;
+      }
       if (name === cli || spec.startsWith("#") || /(?:^|\/)packages\/ema(?:-|\/)/.test(spec)) {
         errors.push(`[G-5] ${rel} bypasses package exports via "${spec}".`);
       } else if (name.startsWith("@prism-shadow/ema-")) {

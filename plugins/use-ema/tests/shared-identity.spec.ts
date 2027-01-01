@@ -12,19 +12,17 @@ import {
 } from "@prism-shadow/ema-world/reading/index.js";
 import { SimpleEmaRouter } from "@prism-shadow/ema-world/router.js";
 import { pageId } from "@prism-shadow/ema-world/reading/index.js";
-import { readingDesk } from "../src/routes/hub-sticker-surf-routes.js";
-import { publishedInstance } from "../src/services/persona-store.js";
-import { registerHubStickerAndSurfRoutes } from "../src/routes/hub-sticker-surf-routes.js";
-import { currentOrigin, originRequest, withOrigin } from "../src/services/origin-store.js";
-import { getTrajectory } from "../src/services/trajectory.js";
-import { dispatchWorldInputToAgentSession } from "../src/services/world-dispatch.js";
+import { publishedInstance } from "@prism-shadow/EverMemoryArchive/personas/persona-store";
+import { readingDesk, registerHubStickerAndSurfRoutes } from "@prism-shadow/EverMemoryArchive/world/hub-sticker-surf-routes";
+import { currentOrigin, setOrigin, withOrigin } from "@prism-shadow/ema-persona/origin-store.js";
+import { getTrajectory } from "@prism-shadow/EverMemoryArchive/management/trajectory";
+import { dispatchWorldInputToAgentSession } from "@prism-shadow/EverMemoryArchive/inbox/world-dispatch";
 import { ActorMcp } from "@prism-shadow/ema-actor/mcp.js";
-import { getAgentStateDir } from "../src/shared.js";
+import { getAgentStateDir } from "@prism-shadow/EverMemoryArchive/shared";
 import { actorTools } from "./actor-tools.js";
-import { closeAllBudgetLedgers } from "../src/services/budget-ledger.js";
 import { facets, type Taste } from "../src/companion-contract.js";
 
-vi.mock("../src/services/model-catalog.js", async (original) => ({
+vi.mock("@prism-shadow/EverMemoryArchive/model-catalog", async (original) => ({
   ...(await original<object>()),
   resolvePenguinServerConnection: () => ({ baseUrl: "http://127.0.0.1:1", token: "" }),
 }));
@@ -57,7 +55,7 @@ const past = card(0, "第一册", "A"),
 const shelf = [past, skip, song, other, sequel];
 const reading: Taste = { facets: [...facets], skipGags: true, seek: [], skip: [] };
 const save = (dir: string, revision: number, taste = reading) =>
-  originRequest(dir, "POST", { id, revision, confirm: true, taste });
+  setOrigin(dir, { id, revision, confirm: true, taste });
 function setup() {
   const root = mkdtempSync(join(tmpdir(), "ema-shared-"));
   scratch.push(root);
@@ -65,7 +63,7 @@ function setup() {
   mkdirSync(dir);
   writeFileSync(join(dir, "package.json"), JSON.stringify({ name: id }));
   writeFileSync(join(dir, "persona.toml"), '[persona]\nid="reader"\n');
-  expect(save(dir, 0).status).toBe(200);
+  expect(save(dir, 0)).toMatchObject({ changed: true });
   writeFileSync(join(dir, ".creation.json"), JSON.stringify({
     registered: true, instance: crypto.randomUUID(), syncResult: { personaId: id },
   }));
@@ -86,7 +84,7 @@ const stock = (dir: string) => refreshDiscoveryShelf(dir, pin, t, async () => ({
 }));
 
 afterEach(() => {
-  closeAllBudgetLedgers();
+
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   for (const dir of scratch.splice(0)) rmSync(dir, { recursive: true, force: true });
@@ -122,7 +120,7 @@ describe("one subject over time", () => {
     vi.spyOn(Date, "now").mockReturnValue(later);
     const browse = vi.fn(async () => { throw Error("offline"); });
     const router = new SimpleEmaRouter();
-    const world = registerHubStickerAndSurfRoutes({ router }, { loadLatestConfig: () => cfg }, new DiscoveryShelf(browse));
+    const world = registerHubStickerAndSurfRoutes({ router }, () => cfg, new DiscoveryShelf(browse));
     const get = (suffix = "") => router.app.request("/world/personal/discoveries?persona=reader" + suffix);
     const search = async (suffix = "") => (await get(suffix)).json();
     expect((await search()).items).toEqual([]);
@@ -170,7 +168,7 @@ describe("one subject over time", () => {
     cfg.activities!.personas[id] = { ...pin, publicShelf: false };
     expect(desk.request(offer, later)).toBeUndefined();
     cfg.activities!.personas[id] = pin;
-    expect(save(dir, 1, { ...reading, skip: ["音乐"] }).status).toBe(200);
+    expect(save(dir, 1, { ...reading, skip: ["音乐"] })).toMatchObject({ changed: true });
     const menu = desk.request(offer, later);
     const chosen = menu && "count" in menu && menu.items.find(c => c.title === song.title);
     if (!chosen) throw Error("missing choice");
@@ -183,7 +181,7 @@ describe("one subject over time", () => {
     active = setup().cfg;
     expect(desk.request(request, later + 1)).toBeUndefined();
     active = cfg;
-    expect(save(dir, 2).status).toBe(200);
+    expect(save(dir, 2)).toMatchObject({ changed: true });
     const read = { stage: "completed", items: [{ title: song.title, excerpt: song.excerpt }] };
     expect(desk.request(request, later + 1)).toMatchObject(read);
     expect(desk.request(request, later + 2)).toMatchObject(read);
@@ -207,7 +205,7 @@ describe("one subject over time", () => {
     writeFileSync(join(state, "system_config.yaml"), "tools: { builtin: [] }\n");
     const browse = vi.fn(async () => { throw Error("offline"); });
     const menu = registerHubStickerAndSurfRoutes({ router: new SimpleEmaRouter() },
-      { loadLatestConfig: () => cfg }, new DiscoveryShelf(browse));
+      () => cfg, new DiscoveryShelf(browse));
     const request = vi.fn(async (path: string, init: RequestInit, owner?: "actor") => {
       if (owner !== "actor") throw Error("missing owner");
       return (await menu.ownerRequest(new Request("http://fixture.invalid" + path, init))).json();

@@ -6,7 +6,7 @@ import type { DialogueMode } from "@prism-shadow/ema-cognition/world-turn.js";
 import { isPrivateMemoryScope, prefixMemory } from "@prism-shadow/ema-memory/memory-index.js";
 import type { EpochMemoryIndexItem, SceneMemoryIndexItem } from "@prism-shadow/ema-memory/records.js";
 import type { CompanionPersonality } from "./personality.js";
-import { ownerLabel, type CardDocument, type PersonaSource } from "./card.js";
+import { ownerLabel, readCheckpoint, type CardDocument, type PersonaSource } from "./card.js";
 
 export const ACTOR_MEMORY_MARKER = "<!-- EMA_SCOPED_MEMORY_V1 -->";
 export const NATIVE_DIALOGUE_MARKER = "<!-- EMA_DIALOGUE_NATIVE_V1 -->";
@@ -33,6 +33,17 @@ export function companionPrefix(text: string) {
   if (legacy) identity = text.slice(0, legacy.index + 3);
   else if (marker >= 0) identity = identity.replace(/(^|\n)---\r?\n\r?\n## [^\r\n]+\r?\n$/, "$1---");
   return { identity: identity.trimEnd(), native, generated, scoped: marker >= 0, legacy: !!legacy };
+}
+
+/** A standalone preview has no installed Penguin handle. Only old checkpoint-only cards require rendering. */
+export function readActorIdentity(directory: string) {
+  const file = path.join(directory, "AGENTS.md");
+  if (fs.existsSync(file)) return companionPrefix(fs.readFileSync(file, "utf8")).identity;
+  const saved = readCheckpoint(directory);
+  if (saved === undefined) throw new Error("Missing persona identity.");
+  return renderCompanionIdentity(saved.personality ?? saved.trainedPersonality, {
+    dialogue: "native", personaToml: path.join(directory, "persona.toml"),
+  }).identity;
 }
 
 export const PERSONA_STYLE_ANCHOR_ID = "EMA_PERSONA_STYLE_ANCHOR";

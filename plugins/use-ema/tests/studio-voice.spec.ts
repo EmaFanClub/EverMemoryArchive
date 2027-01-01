@@ -5,8 +5,8 @@ import { tmpdir } from "node:os";
 import { ActorStore } from "@prism-shadow/ema-transcript/store.js";
 import { ACTOR_STORE_FILE, ActorReader } from "@prism-shadow/ema-transcript/reader.js";
 import { MiniMaxTtsSynthesizer, DEFAULT_MINIMAX_TTS_MODEL } from "@prism-shadow/ema-cognition/senses/index.js";
-import type { PersonaChatMessage } from "../src/services/chat-session.js";
-import { voiceDelivery } from "../src/services/delivery.js";
+import type { PersonaChatMessage } from "@prism-shadow/EverMemoryArchive/actors/chat-session";
+import { voiceDelivery } from "@prism-shadow/EverMemoryArchive/management/delivery";
 import { createUseEmaRoutes } from "../src/routes.js";
 const dirs: string[] = [];
 afterEach(() => {

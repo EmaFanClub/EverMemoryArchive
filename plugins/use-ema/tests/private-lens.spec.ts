@@ -1,4 +1,4 @@
-import { visionModel } from "../src/services/vision-model.js";
+import { visionModel } from "@prism-shadow/EverMemoryArchive/vision-model";
 import { expect, it, vi } from "vitest";
 import fs from "node:fs";
 import net from "node:net";

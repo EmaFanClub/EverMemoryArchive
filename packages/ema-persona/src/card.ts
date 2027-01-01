@@ -46,6 +46,86 @@ function text(dir: string, name: string) {
   return fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "";
 }
 
+const MAX_AVATAR_BYTES = 512 * 1024;
+
+export function readAvatarDataUrl(filePath: string, allowedRootDir?: string): string | null {
+  if (typeof filePath !== "string" || !filePath.trim()) return null;
+  const ext = path.extname(filePath).toLowerCase();
+  if (!AVATAR_EXTS.has(ext)) return null;
+
+  let fd: number | undefined;
+  try {
+    const resolved = path.resolve(filePath);
+    if (allowedRootDir) {
+      const rel = path.relative(fs.realpathSync(allowedRootDir), fs.realpathSync(resolved));
+      if (rel.startsWith("..") || path.isAbsolute(rel)) return null;
+    }
+    fd = fs.openSync(resolved, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
+    const stat = fs.fstatSync(fd);
+    if (!stat.isFile() || !stat.size || stat.size > MAX_AVATAR_BYTES) return null;
+    // Read one bounded snapshot, refusing a file that grew or shrank during the read.
+    const data = Buffer.allocUnsafe(stat.size + 1);
+    let n = 0;
+    while (n < data.length) {
+      const bytes = fs.readSync(fd, data, n, data.length - n, null);
+      if (!bytes) break;
+      n += bytes;
+    }
+    if (n !== stat.size) return null;
+    const mime = ext === ".webp" ? "webp" : ext === ".png" ? "png" : "jpeg";
+    return `data:image/${mime};base64,${data.toString("base64", 0, n)}`;
+  } catch {
+    return null;
+  } finally {
+    if (fd !== undefined) try { fs.closeSync(fd); } catch { /* optional preview */ }
+  }
+}
+
+export function resolvePersonaAvatarDataUrl(personaPath: string, pkg?: { avatar?: unknown } | null): string | null {
+  const avatar = typeof pkg?.avatar === "string" ? pkg.avatar.trim() : "";
+  const candidates = new Set<string>();
+  if (avatar && !/[/\\]|\.\.|\0/.test(avatar)) candidates.add(avatar);
+  candidates.add("avatar.png").add("avatar.webp").add("avatar.jpg");
+  for (const name of candidates) {
+    const url = readAvatarDataUrl(path.join(personaPath, name), personaPath);
+    if (url) return url;
+  }
+  return null;
+}
+
+export function writeAvatar(directory: string, dataUrl: string) {
+  const match = /^data:image\/(png|jpeg|jpg|webp);base64,([A-Za-z0-9+/=]+)$/.exec(dataUrl.trim());
+  if (!match) {
+    throw new Error("Invalid avatar dataUrl: expected base64-encoded PNG, JPEG, or WebP");
+  }
+  const buf = Buffer.from(match[2], "base64");
+  if (buf.length > MAX_AVATAR_BYTES) throw new Error("Avatar file too large (max 512 KiB)");
+  const file = path.join(directory, "avatar.png");
+  fs.writeFileSync(file, buf);
+  return `data:image/png;base64,${buf.toString("base64")}`;
+}
+
+export function cardHeader(dir: string) {
+  let pkg: CardPackage;
+  try {
+    pkg = JSON.parse(text(dir, "package.json") || "{}");
+  } catch {
+    pkg = {};
+  }
+  return { pkg, name: pkg.fullName || pkg.name || path.basename(dir) };
+}
+
+export function cardPreview(dir: string) {
+  const { pkg, name } = cardHeader(dir);
+  const assets = {
+    archetype: pkg.archetype || "",
+    avatarDataUrl: resolvePersonaAvatarDataUrl(dir, pkg),
+    hasScript: ["index.toml", "chapters.toml"].every(file => fs.existsSync(path.join(dir, "script", file))),
+    hasConstraints: fs.existsSync(path.join(dir, "persona.toml")),
+  };
+  return { pkg, name, assets };
+}
+
 function parse<T>(raw: string) {
   return raw ? parseToml(raw) as T : null;
 }
@@ -285,4 +365,41 @@ export function updateCardFiles(directory: string, data: CardFiles) {
     fs.mkdirSync(path.join(directory, "script"), { recursive: true });
   for (const [file, raw] of writes) fs.writeFileSync(path.join(directory, file), raw);
   return writes.map(([file]) => file);
+}
+
+export type ChapterLine = {
+  type: "dialogue" | "monologue" | "narration" | "choice" | "transition";
+  speaker?: string;
+  text: string;
+};
+
+export function appendCardLine(directory: string, chapterId: string, line: ChapterLine) {
+  const script = "script/chapters.toml";
+  const parsed = parse<CardScript>(text(directory, script));
+  if (!parsed) throw new Error(`Persona or chapters.toml not found for '${path.basename(directory)}'`);
+  if (!Array.isArray(parsed.chapters)) throw new Error("No chapters array found in chapters.toml");
+  const chapter = parsed.chapters.find(c => c.id === chapterId) ?? parsed.chapters[0];
+  if (!chapter) throw new Error(`Chapter '${chapterId}' not found`);
+  const lines = chapter.lines ??= [], index = lines.length + 1;
+  const addedLine = { index, global_index: index, type: line.type, speaker: line.speaker || "", text: line.text };
+  lines.push(addedLine);
+  fs.writeFileSync(path.join(directory, script), stringifyToml(parsed));
+  return { success: true, chapterId: chapter.id, addedLine, totalLines: lines.length };
+}
+
+export function readCheckpoint(directory: string) {
+  const file = path.join(directory, "trained-checkpoint.json");
+  return fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : undefined;
+}
+
+export function readTraining(directory: string) {
+  const ckpt = readCheckpoint(directory);
+  if (ckpt === undefined) return { trainedSummary: null, retained: [] };
+  const retained = Array.isArray(ckpt.retainedMemoryIndex) ? ckpt.retainedMemoryIndex : [];
+  const trainedSummary = {
+    epochsCompleted: ckpt.epochsCompleted,
+    overallSummary: ckpt.overallSummary,
+    retainedMemoryCount: retained.length,
+  };
+  return { trainedSummary, retained };
 }

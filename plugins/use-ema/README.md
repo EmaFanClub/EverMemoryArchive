@@ -52,9 +52,9 @@ and implement `setDefaultPersona` to support live default binding. Room is a sep
 
 ## Package Structure
 
-- [Plugin setup](src/index.ts) mounts the [management API](src/routes.ts) and [Actor tools](../../packages/ema-actor/src/mcp.ts). Each [workbench operation](src/routes/workbench.ts) declares its access requirements. The handler saves the change and reports the result. Studio receipts do not trigger a Teacher call.
-- [ActorHost](src/services/actor-host.ts) restores enabled companions. The host supplies [installation and model access](src/services/actor-context.ts) and [live tool calls](src/services/penguin-tools.ts). [WorldProcess](src/world-client.ts) runs the adapters in a child process.
-- [Room](../ema-world-room/src/device.ts) checks device pairing before the [service](src/children.ts) starts a visit. On shutdown, Room, companions and the inbox release their resources while World is still available.
+- [Plugin setup](src/index.ts) supplies the project and installed extensions to [`startEma`](../../packages/ema/src/main.ts). It mounts the [management API](src/routes.ts), [Actor tools](../../packages/ema-actor/src/mcp.ts) and administrator commands in Penguin’s process.
+- The application owns the [actors](../../packages/ema/src/actors/actor-host.ts), [inbox](../../packages/ema/src/inbox/inbox.ts) and child processes. [World](../../packages/ema/src/world/world-client.ts) starts with the application; [Room](../../packages/ema/src/world/children.ts) starts only on a paired visit. See [startup and shutdown](../../docs/reference/boot.md).
+- [Room](../ema-world-room/src/device.ts) checks device pairing before the [service](../../packages/ema/src/world/children.ts) starts a visit. On shutdown, Room, companions and the inbox release their resources while World is still available.
 
 ## Build & Test
 

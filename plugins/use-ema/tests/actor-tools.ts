@@ -1,5 +1,5 @@
 import type { ActorMcp, ActorTool } from "@prism-shadow/ema-actor/mcp.js";
-import { actorBinding } from "../src/services/actor-binding.js";
+import { actorBinding } from "@prism-shadow/EverMemoryArchive/actors/actor-binding";
 
 export const managedAt = (root: string, offline = false) => (directory: string, project: string) =>
   ({ binding: actorBinding(directory, project, "studio:chat", root), offline });

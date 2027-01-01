@@ -14,8 +14,8 @@ import { DatabaseSync } from "node:sqlite";
 import { ActorStore } from "@prism-shadow/ema-transcript/store.js";
 import { ACTOR_STORE_FILE } from "@prism-shadow/ema-transcript/reader.js";
 import { readingRoute, recordPageReceipt } from "@prism-shadow/ema-world/reading/index.js";
-import { getTrajectory } from "../src/services/trajectory.js";
-import { decodeAttempts, noteTurn, type TurnMeta } from "../src/services/trajectory-store.js";
+import { decodeAttempts, getTrajectory } from "@prism-shadow/EverMemoryArchive/management/trajectory";
+import { noteTurn, type TurnMeta } from "@prism-shadow/EverMemoryArchive/actors/trajectory-store";
 import { handleWorkbenchRequest } from "../src/module.js";
 const id = "sample",
   pin = { world: "qqbot", channelId: "room-X", scope: "bound" };

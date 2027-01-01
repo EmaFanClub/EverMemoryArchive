@@ -642,6 +642,8 @@ export class EmaBudgetLedger {
     };
   }
 
+  [Symbol.dispose](): void { this.close(); }
+
   close(): void {
     if (!this.closed) {
       this.closed = true;

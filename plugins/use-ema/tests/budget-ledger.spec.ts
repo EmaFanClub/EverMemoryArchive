@@ -5,10 +5,10 @@ import { expect, it, onTestFinished, vi } from "vitest";
 import { emptyMetrics } from "@prism-shadow/ema-penguin/pricing.js";
 import { ensureEmaGlobalConfig } from "@prism-shadow/ema-penguin/project.js";
 import {
-  closeAllBudgetLedgers, getOrCreateBudgetLedgerForPersona, leisureMeter, recordSessionBudgetSpend,
-} from "../src/services/budget-ledger.js";
+  openBudgetLedger, leisureMeter, recordSessionBudgetSpend,
+} from "@prism-shadow/EverMemoryArchive/budget-ledger";
 
-vi.mock("../src/services/model-catalog.js", () => ({
+vi.mock("@prism-shadow/EverMemoryArchive/model-catalog", () => ({
   actorModelPreference: () => ({}),
   projectChatModel: () => ({entry:{provider:"test", model_id:"offline",
     pricing:{unit:"usd_per_mtok",cache_read:1,cache_write:2,output:10}}}),
@@ -19,18 +19,16 @@ const usage = {...emptyMetrics(), promptTokens:47, cachedTokens:93, responseToke
 
 function fixture() {
   const home = mkdtempSync(join(tmpdir(), "ema-ledger-"));
-  onTestFinished(() => {
-    closeAllBudgetLedgers();
-    rmSync(home, {recursive:true, force:true});
-  });
+  onTestFinished(() => rmSync(home, {recursive:true, force:true}));
   const cfg = ensureEmaGlobalConfig({dataRoot:home});
   mkdirSync(join(cfg.personasDir,id), {recursive:true});
-  return {home, cfg, ledger:getOrCreateBudgetLedgerForPersona(id,cfg.personasDir)!};
+  return {home, cfg};
 }
 
 it("keeps an unconfirmed hold without failing the completed action; settles that exact hold once", async () => {
-  const {home,cfg,ledger} = fixture();
-  const meter = await leisureMeter(home,cfg,id,null);
+  const {home,cfg} = fixture();
+  using ledger = openBudgetLedger(id,cfg.personasDir)!;
+  using meter = await leisureMeter(home,cfg,id,null);
   meter.reserve();
   const held = ledger.listRecentEntries();
   expect(held).toMatchObject([{world:null,promptTokens:0,responseTokens:0,costUsd:0.043008}]);
@@ -47,18 +45,20 @@ it("keeps an unconfirmed hold without failing the completed action; settles that
 });
 
 it("does not reopen a closed owner or fail the task when settlement is late", async () => {
-  const {home,cfg,ledger} = fixture();
+  const {home,cfg} = fixture();
+  using ledger = openBudgetLedger(id,cfg.personasDir)!;
   const meter = await leisureMeter(home,cfg,id,"garden");
   meter.reserve();
   const held = ledger.listRecentEntries();
   expect(held[0].world).toBe("garden");
-  closeAllBudgetLedgers();
+  meter[Symbol.dispose]();
   meter.settle(usage);
-  expect(getOrCreateBudgetLedgerForPersona(id,cfg.personasDir)!.listRecentEntries()).toEqual(held);
+  expect(ledger.listRecentEntries()).toEqual(held);
 });
 
 it("records the reported input buckets once and never substitutes an estimated turn for missing usage", () => {
-  const {cfg,ledger} = fixture();
+  const {cfg} = fixture();
+  using ledger = openBudgetLedger(id,cfg.personasDir)!;
   const turn = {personaId:id,personasDir:cfg.personasDir,track:"essential",category:"chat_reply",
     trigger:"user_request",summary:"reply"} as const;
   recordSessionBudgetSpend(turn);
