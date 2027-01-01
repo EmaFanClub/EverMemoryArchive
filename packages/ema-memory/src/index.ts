@@ -1,7 +1,7 @@
 export * from "./cognition/projection.js";
 export { recallMemory, sceneWindow, type ActorScene } from "./cognition/recall.js";
 export * from "./cognition/continuous-memory.js";
-export { memoryCue, microDream, prepareMicroDream, recollect, localRecollection,
+export { memoryCue, microDream, prepareMicroDream, recollect, localRecollection, supplementLocal,
   type MemoryReader, type MicroDream } from "./cognition/memory-association.js";
 export * from "./cognition/semantic-memory.js";
 export type * from "./records.js";

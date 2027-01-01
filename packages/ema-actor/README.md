@@ -1,10 +1,10 @@
 # EMA · 角色会话
 
-**来信和自主观察共用角色的前台会话。** [宿主](../../plugins/use-ema/src/services/actor-runner.ts)按实际接通的句柄准备输入、挂接本轮获准的工具并调用模型。句柄失效可以重开，不丢角色记录。
+**一个角色只有一个前台会话。** 工坊与 Room 私聊、已接入的世界来信和自主观察依次进入 [`runActorSession`](src/session.ts)。换听众不换角色；谁能听见、哪些动作可用，由[宿主](../../plugins/use-ema/src/services/actor-context.ts)逐轮核验。
 
-[`@prism-shadow/ema-actor`](src/session.ts) 只有一个入口。`runActorSession` 结束时撤下工具，等待在途调用。宿主确认结果后才提交游标。沿用句柄时，按实际送入前台和本轮写入的记录推进，不能把日志长度当成进度。
+[`@prism-shadow/ema-actor`](src/session.ts) 按实际接通的模型会话准备输入，提交请求前取下将复用的句柄，任务结束后撤下本轮工具并等待在途调用。只有整轮成功才保存可续句柄和进度。进度按实际送入和本轮写入的记录计算，不按日志总长计算。
 
-[对话读取](../ema-cognition/src/evidence.ts)区分来信和已确认的发言。[会话库](../ema-transcript/src/store.ts)可以先保存[目标确认](../../docs/reference/actor.md#提交与回执)的发言，不等整轮结束。宿主可[替换或关闭额外记忆](../../docs/reference/memory.md#替换角色记忆)。
+[世界确认的发言](../../docs/reference/actor.md#提交与回执)逐条写入[会话库](../ema-transcript/src/store.ts)。首批记录可先确定这一代的整理起点，之后即使断流，[整理器](../ema-cognition/src/evidence.ts)也不会跳过已确认的发言。宿主可[替换或关闭额外记忆](../../docs/reference/memory.md#替换角色记忆)。
 
 ## 同一份世界，多个入口
 

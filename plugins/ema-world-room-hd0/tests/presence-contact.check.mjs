@@ -51,7 +51,14 @@ test("Answering a call keeps the book open and the page private", () =>
     page.update();
     page.call("在读什么？");
     const speech="这一章挺有意思。";
-    l.respond=()=>({usage,speech,note:"不公开的想法"});
+    l.respond=view=>{
+      assert.throws(()=>view.speech.post([speech],()=>{ throw Error("expired"); }),/expired/);
+      assert.deepEqual(view.speech.post([speech,speech],()=>{}),{stage:"rejected",reason:"message"});
+      assert.deepEqual(view.speech.post([speech],()=>{}),{stage:"queued"});
+      assert.deepEqual(view.speech.post(["再说一句。"],()=>{}),{stage:"rejected",reason:"message"});
+      assert.deepEqual(page.offers,[]);
+      return {usage,note:"不公开的想法"};
+    };
     await r.tick(0);
     assert.deepEqual(page.offers.map(x=>x.text),[speech]);
     assert.deepEqual(reading(l),before);
@@ -124,6 +131,7 @@ for (const [share,chat] of [[false,false],[true,false],[false,true],[true,true]]
       assert.equal(!!seen.facts.visitor,share);
       assert.equal(seen.facts.nearbyChanges?.[0].object,share?"tea":undefined);
       assert.equal(seen.addressed,chat);
+      assert.equal(!!seen.speech,chat);
       assert.deepEqual(r.page.offers.map(x=>x.text),chat?["要坐一会儿吗？"]:[]);
       assert.equal(!!r.rows()[0].displayed,chat);
       assert.equal(l.energy.meter(T).calls,1);

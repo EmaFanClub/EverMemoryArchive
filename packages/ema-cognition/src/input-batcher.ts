@@ -5,9 +5,21 @@ import { DatabaseSync, type StatementSync } from "node:sqlite";
 import type { EmaAttachment, EmaInput, EmaInputBatcher, Disposable } from "@prism-shadow/ema-world/interfaces.js";
 import { isInboxRoute, type InboxRoute, type InboxStage, type InboxEvent, type InboxTicket as Ticket } from "./inbox-store.js";
 
-/** Inbound scheduling is independent of attention and outbound
- * grants. Only a mounted host interprets a World envelope. The queue stores
- * a private random receipt, never a copy of the payload in its event log. */
+export function addressedElsewhere(input: EmaInput): boolean {
+  return input.metadata?.partyAudience === "member" || input.metadata?.audience === "other";
+}
+
+// Scheduling never grants a reply. Only consult the pinned route as a last resort.
+export function priorityBasis(input: EmaInput, peers: () => readonly string[] | undefined): InboxRoute["basis"] {
+  const m = input.metadata;
+  if (addressedElsewhere(input)) return "ordinary";
+  if (m?.partyAudience === "companion" || m?.audience === "reply") return "reply";
+  if (input.sender.isOwner === true) return "owner";
+  if (m?.audience === "direct" || m?.audience === "mention") return "direct";
+  return peers()?.includes(input.sender.id) ? "contact" : "ordinary";
+}
+
+/** The queue stores a private random receipt, never a copy of the payload in its event log. */
 export interface InboxAttention {
   classify(input: EmaInput): InboxRoute | undefined;
   record(event: InboxEvent): void;
@@ -148,7 +160,6 @@ export class SimpleEmaInputBatcher implements EmaInputBatcher {
   private selectPendingStmt!: StatementSync;
   private setStatusStmt!: StatementSync;
   private retryStmt?: StatementSync;
-  private legacySourceStmt!: StatementSync;
   private pruneCompletedStmt!: StatementSync;
   private unansweredStmt?: StatementSync;
   private latestRecipientStmt?: StatementSync;
@@ -231,10 +242,6 @@ export class SimpleEmaInputBatcher implements EmaInputBatcher {
     if (this.deferredAck) this.retryStmt = this.db.prepare(`
       UPDATE input_queue SET status = CASE status WHEN 'batched' THEN 'pending' ELSE 'completed' END
       WHERE world = ? AND id = ? AND status IN ('batched', 'handoff') RETURNING status
-    `);
-
-    this.legacySourceStmt = this.db.prepare(`
-      SELECT world, part_id AS partId, id FROM input_queue WHERE id = ? LIMIT 2
     `);
 
     this.pruneCompletedStmt = this.db.prepare(`
@@ -485,27 +492,18 @@ export class SimpleEmaInputBatcher implements EmaInputBatcher {
     }
   }
 
-  // Older SDK users supplied a bare id. Never guess between Worlds, even
-  // when just one row still looks pending. Called inside the write transaction.
-  private legacySource(id: string): MessageSource | undefined {
-    const rows = this.legacySourceStmt.all(id);
-    return rows.length === 1 ? rows[0] as MessageSource : undefined;
-  }
-
-  requeue(keys: readonly (QueueKey | string)[]): void {
+  requeue(keys: readonly QueueKey[]): void {
     this.finish(keys, "pending");
   }
 
-  markCompleted(keys: readonly (QueueKey | string)[]): void {
+  markCompleted(keys: readonly QueueKey[]): void {
     this.finish(keys, "completed");
   }
 
   // The caller owns the write transaction, including the read in flush().
-  private writeStatus(keys: readonly (QueueKey | string)[], status: QueueStatus, from?: QueueStatus): number {
+  private writeStatus(keys: readonly QueueKey[], status: QueueStatus, from?: QueueStatus): number {
     let changed = 0;
-    for (const value of keys) {
-      const key = typeof value === "string" ? this.legacySource(value) : value;
-      if (!key) continue;
+    for (const key of keys) {
       if (status === "pending" && this.retryStmt) {
         if (this.retryStmt.get(key.world, key.id)?.status === "pending") changed++;
       } else if (this.setStatusStmt.run(status, key.world, key.id, from ?? null, status).changes) changed++;
@@ -514,7 +512,7 @@ export class SimpleEmaInputBatcher implements EmaInputBatcher {
     return changed;
   }
 
-  private finish(keys: readonly (QueueKey | string)[], status: QueueStatus, from?: QueueStatus): boolean {
+  private finish(keys: readonly QueueKey[], status: QueueStatus, from?: QueueStatus): boolean {
     if (this.disposed || !keys.length) return false;
     try {
       this.db.exec("BEGIN IMMEDIATE");
@@ -588,15 +586,14 @@ export class SimpleEmaInputBatcher implements EmaInputBatcher {
 
   /**
    * Atomically appends attachments (deduplicated by `url`) onto an existing `'pending'` row
-   * of the original World and channel. A missing, ambiguous or drained row
+   * of the original World and channel. A missing or drained row
    * cannot be updated in-place.
    */
-  attachToPending(source: MessageSource | string, newAttachments: ReadonlyArray<EmaAttachment>): boolean {
+  attachToPending(source: MessageSource, newAttachments: ReadonlyArray<EmaAttachment>): boolean {
     if (this.stopped || !source || newAttachments.length === 0) return false;
     this.db.exec("BEGIN IMMEDIATE");
     try {
-      const key = typeof source === "string" ? this.legacySource(source) : source;
-      const row = key && this.selectPendingAttachmentsStmt.get(key.world, key.partId, key.id) as
+      const row = this.selectPendingAttachmentsStmt.get(source.world, source.partId, source.id) as
         | { attachments: string | null }
         | undefined;
       if (!row) {
@@ -610,7 +607,7 @@ export class SimpleEmaInputBatcher implements EmaInputBatcher {
         if (att.url) seenUrls.add(att.url);
         merged.push(att);
       }
-      const info = this.updatePendingAttachmentsStmt.run(JSON.stringify(merged), key.world, key.partId, key.id);
+      const info = this.updatePendingAttachmentsStmt.run(JSON.stringify(merged), source.world, source.partId, source.id);
       this.db.exec("COMMIT");
       return Number(info.changes) > 0;
     } catch (err) {

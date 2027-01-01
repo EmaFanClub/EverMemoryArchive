@@ -8,7 +8,7 @@ import { runActorSession } from "@prism-shadow/ema-actor";
 import { readRuntimeCheckpoint } from "@prism-shadow/ema-penguin/runtime-lease.js";
 import { actorBinding } from "../src/services/actor-binding.js";
 import { ensureEmaGlobalConfig } from "@prism-shadow/ema-penguin/project.js";
-import { resolveActorContext } from "../src/services/actor-context.js";
+import { actorConnection, resolveActorContext } from "../src/services/actor-context.js";
 import { ActorHost } from "../src/services/actor-host.js";
 import { leisureMeter } from "../src/services/budget-ledger.js";
 import { studioActorSetting } from "../src/services/companion-settings.js";
@@ -181,13 +181,18 @@ it("drains Room on pause and retires the handle only when the resident loses its
   expect(snapshot()?.body).toMatchObject({ actor: id, source, current: { place: "desk" } });
   const committed = snapshot()?.recorded?.events;
   expect(committed).toMatchObject([{ action: "move", outcome: "completed" }]);
-  const ctx = await resolveActorContext(id, dirname(role), { runtime: { actors: host } },
-    { createSession: vi.fn(), run: vi.fn(), sessionResult: vi.fn() });
-  const open = () => runActorSession(ctx.chat, {
-    transport: "host", project: ctx.projectId, identity: ctx.identity, grant: ctx.installation()?.source,
-  }, async ({active}) => ({ sessionId: active?.handle ?? crypto.randomUUID() }));
+  writeFileSync(join(role, "AGENTS.md"), "resident");
+  const open = async () => {
+    const ctx = await resolveActorContext(id, dirname(role), { runtime: { actors: host } }, {
+      async createSession() { return { sessionId: crypto.randomUUID() }; },
+      async run(sessionId) { return { sessionId, queued:true }; },
+      async sessionResult() { return { status:"completed", text:"", error:null }; },
+    });
+    const answer = runActorSession(ctx.chat, actorConnection(ctx, { prompt:"hello" }));
+    await vi.advanceTimersByTimeAsync(350);
+    return (await answer).res.sessionId;
+  };
   const first = await open();
-  first.commit(ctx.chat);
   expect((await host.setEnabled(id, false)).state).toBe("paused");
   expect(close).toHaveBeenCalledBefore(closeScene);
   expect(host.port(id)).toBeUndefined();
@@ -198,11 +203,11 @@ it("drains Room on pause and retires the handle only when the resident loses its
   expect(snapshot()?.body).toBeUndefined();
   expect(snapshot()?.recorded?.events).toEqual(committed);
   expect(JSON.parse(readFileSync(owner, "utf8"))).toEqual({ instance, resident, enabled: false, version:expect.any(String) });
-  expect((await open()).result.sessionId).toBe(first.result.sessionId);
+  expect(await open()).toBe(first);
   rmSync(owner);
   expect(existsSync(grant)).toBe(true);
   expect(snapshot()).toBeUndefined();
-  expect((await open()).result.sessionId).not.toBe(first.result.sessionId);
+  expect(await open()).not.toBe(first);
 });
 
 it("will not adopt an unbound, missing or replaced archive", async () => {

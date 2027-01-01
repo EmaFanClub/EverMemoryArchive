@@ -282,6 +282,7 @@ export function refreshDialoguePrefix(
   dir: string,
   agentsPath: string,
   displayName = agentId,
+  readSnapshot: typeof readPersonaCognition | null = readPersonaCognition,
 ): void {
   try { refreshGuides(path.dirname(agentsPath), displayName); }
   catch (err) { warnNonFatal("companion-guides", err); }
@@ -308,7 +309,7 @@ export function refreshDialoguePrefix(
   const legacy = current.includes("## 8. 对话交互与认知输出准则 (Interaction &") ||
     (current.includes("## 7. 情景记忆索引") && !current.includes(ACTOR_MEMORY_MARKER));
   const switching = legacy || current.startsWith(NATIVE_DIALOGUE_MARKER) !== (dialogue === "native");
-  const snapshot = switching && readPersonaCognition(dir, agentId);
+  const snapshot = switching && readSnapshot?.(dir, agentId);
   if (current !== original) fs.writeFileSync(agentsPath, current);
   if (snapshot) syncCompanionAgentState({ ...snapshot, dialogue, appDataDir: cfg.appDataDir });
 }

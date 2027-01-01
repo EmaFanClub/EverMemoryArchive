@@ -2,9 +2,10 @@ import type { PostTarget, World } from "@prism-shadow/ema-action";
 import { copies } from "@prism-shadow/ema-action/private-quote.js";
 import type { ActorEvent } from "@prism-shadow/ema-cognition/context-perception.js";
 import {
-  attentionDue, resumeAttention, retryAttention, attentionDeadline, idleDeadline, restorableClock, type AttentionState,
+  attentionDue, resumeAttention, retryAttention, attentionDeadline, completedDeadline, idleDeadline, restorableClock, type AttentionState,
 } from "@prism-shadow/ema-cognition/attention.js";
 import type { ConversationLens, ConversationVisualPorts, RoomPort } from "@prism-shadow/ema-world/scene";
+import type { SharedRecall } from "@prism-shadow/ema-world/contact.js";
 import { actorFaults } from "@prism-shadow/ema-world/trajectory.js";
 import { acquireRuntimeLease } from "./runtime-lease.js";
 
@@ -29,6 +30,7 @@ export type WorldObservation = {
     targets:readonly PostTarget[];
   };
   room?:World;
+  speech?:PostTarget;
   event:ActorEvent; addressed?:boolean; facts?:unknown;
 };
 export type ScenePort = Partial<RoomPort> & {
@@ -87,7 +89,7 @@ export type ActorReport = {
   attention: "ready" | "deciding" | "deferred";
   reason?: string;
 };
-export type ActorAnswer = { speech?: string; note?: string };
+export type ActorAnswer = { included?: readonly string[]; shared?: readonly SharedRecall[] };
 export interface ObservationOptions {
   binding?: ActorBinding & { resident?: boolean };
   residence?: string | null;
@@ -324,9 +326,13 @@ export class ObservationClock implements ContactOwner, LiveSource {
     return "ok";
   }
 
-  schedule(now: number, delay?: number) {
-    const fallback = delay && Number.isSafeInteger(delay) ? Math.floor(now) + delay : this.idleUntil;
-    this.next = attentionDeadline(now, fallback, this.actionEnd);
+  actionStarted(now: number, duration?: number) {
+    this.next = attentionDeadline(now, this.idleUntil, this.actionEnd, duration);
+    if (this.turn) this.turn.scheduled = true;
+  }
+
+  actionFinished(since: number, now: number) {
+    this.next = completedDeadline(since, now, this.next);
   }
 
   #active = 0;
@@ -468,7 +474,7 @@ export class ObservationClock implements ContactOwner, LiveSource {
       const end = clock();
       if (timer && ["ok", "expired", "failed"].includes(status)) {
         if (status !== "expired" || turn.submitted) { this.fault = null; this.errors = 0; }
-        if (!turn.scheduled || this.next <= end) this.schedule(end);
+        if (!turn.scheduled || this.next <= end) this.next = attentionDeadline(end, this.idleUntil, this.actionEnd);
       }
       turn.finish?.(end, status, fault);
       if (status !== "interrupted") {

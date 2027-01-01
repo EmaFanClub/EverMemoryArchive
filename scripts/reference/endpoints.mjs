@@ -34,14 +34,15 @@ export function endpoints(
     if (ts.isCallExpression(n) && n.expression.name?.text === "registerTool")
       registrations.set(n.arguments[0].text, n);
   });
-  const actorInputs = declaration(actionsFile, "ActorInputs").type.members;
+  const actionFile = "packages/ema-action/src/index.ts";
+  const actionInputs = declaration(actionFile, "ActionInputs").type.members;
   function tool(name, type, section) {
     const node = registrations.get(name);
     if (!node) throw Error("Missing EMA tool: " + name);
-    const argument = actorInputs.find((m) => m.name.text === name)?.type;
-    const shape = type === "ActorInputs" ? argument
-      : argument?.typeName?.text === type && declaration("packages/ema-action/src/index.ts", type).type;
-    if (!shape || !ts.isTypeLiteralNode(shape)) throw Error("Check ActorInputs against " + type);
+    const argument = actionInputs.find((m) => m.name.text === name)?.type;
+    const shape = type === "ActionInputs" ? argument
+      : argument?.typeName?.text === type && declaration(actionFile, type).type;
+    if (!shape || !ts.isTypeLiteralNode(shape)) throw Error("Check ActionInputs against " + type);
     const fields = shape.members.map((m) => m.name.text + (m.questionToken ? "?" : ""));
     const input = node.arguments[1].properties.find((p) => p.name?.text === "inputSchema")?.initializer;
     const schema = input?.expression?.name?.text === "refine" ? input.expression.expression : input;
@@ -223,7 +224,7 @@ export function endpoints(
         [code("invitation"), "`offer({activity, when})` · `withdraw({ref})` · `answer({ref, state})`", "记录发出的邀请、撤回或对方的回应，不代替发言。"],
       ]),
       "例如 `act({here, world: 'room', action: 'move', args: {object: 'desk'}})` 请求走到书桌旁。是否生效看" + link("执行回执", "world:行动与回执") + "；`started` 只表示已经开始。",
-      tool("recall", "ActorInputs", "现场行动与回忆"),
+      tool("recall", "ActionInputs", "现场行动与回忆"),
       "本轮给出 `from` 才能回想，与是否有收件对象 `to` 无关。`query` 填记得的一段原话。默认记忆忽略大小写和空白后按连续文字匹配，不分词，也不做语义搜索。例如「约定 第三章」匹配不到「约定明天读第三章」。 " +
         link("近期对话与主动回想", "memory:近期对话的选取"),
       "## Studio 与工坊",
@@ -334,7 +335,7 @@ export function endpoints(
       "`ema world` 访问运行中的宿主或 `--url` 指定的服务。B 站结果可由[插件格式化](../../plugins/ema-world-bilibili/src/cli.ts)。`--raw` 不加载展示逻辑。",
     ),
   );
-  if (tools.length !== registrations.size || tools.length !== actorInputs.length)
+  if (tools.length !== registrations.size || tools.length !== actionInputs.length)
     throw Error("Review EMA tool registrations");
   return tools;
 }

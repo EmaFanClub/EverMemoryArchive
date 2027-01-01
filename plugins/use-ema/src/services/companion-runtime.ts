@@ -272,7 +272,9 @@ export function createCompanionRuntime(deps: CompanionRuntimeDeps) {
     });
   }
 
-  function enqueue(req: EmaWorldCompanionDispatchRequest, replyTo?: string) {
+  async function dispatchToCompanion(
+    req: EmaWorldCompanionDispatchRequest,
+  ): Promise<EmaWorldCompanionDispatchResult | null> {
     const resolved = resolveTargetPersona(req.worldId, req.channelId, req.preferredPersonaId);
     if (!resolved) return null;
 
@@ -286,7 +288,6 @@ export function createCompanionRuntime(deps: CompanionRuntimeDeps) {
       sender: { id: req.senderId ?? "", name: req.senderName },
       content: req.content,
       timestamp: req.timestamp ?? Date.now(),
-      ...(replyTo !== undefined ? { replyTo } : {}),
       ...(req.attachments && req.attachments.length > 0 ? { attachments: req.attachments } : {}),
       metadata: {
         ...(req.metadata ?? {}),
@@ -295,34 +296,15 @@ export function createCompanionRuntime(deps: CompanionRuntimeDeps) {
     };
     // A replay or duplicate is not a new interruption.
     if (inputBatcher.push(worldInput)) deferManager.cancel(req.channelId, req.worldId);
-    return resolved.personaId;
+    return { personaId: resolved.personaId, replyText: "", handledByAgent: true };
   }
 
-  const dispatchToCompanion = async (
-    req: EmaWorldCompanionDispatchRequest,
-  ): Promise<EmaWorldCompanionDispatchResult | null> => {
-    const personaId = enqueue(req);
-    return personaId ? { personaId, replyText: "", handledByAgent: true } : null;
-  };
-
-  const enrichPendingMessage = async (
-    req: EmaWorldMediaEnrichRequest,
-  ): Promise<{ updatedInPlace: boolean } | null> => {
+  // The World retains the original attachment even if this batch has already left.
+  async function enrichPendingMessage(req: EmaWorldMediaEnrichRequest) {
     if (signal.aborted) return null;
     const source = { world: req.worldId, partId: req.channelId, id: req.messageId };
-    if (inputBatcher.attachToPending(source, [req.attachment])) {
-      return { updatedInPlace: true };
-    }
-    const personaId = enqueue({
-      ...req,
-      messageId: `${req.messageId}:media:${Date.now().toString(36)}`,
-      senderName: req.senderName || "observer",
-      content: `[补充表情原图: ${req.summary}]`,
-      attachments: [req.attachment],
-      metadata: { lateMediaEnrichFor: req.messageId },
-    }, req.messageId);
-    return personaId ? { updatedInPlace: false } : null;
-  };
+    return { updatedInPlace: inputBatcher.attachToPending(source, [req.attachment]) };
+  }
 
   const checkProactiveOutboundBrake = (
     req: ProactiveOutboundBrakeRequest,

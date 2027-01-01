@@ -16,6 +16,15 @@ export function privateOrigin(world: unknown, channel: unknown): Origin | undefi
   return isPrivateWorld(world) && privateRoutes[world] === channel ? world : undefined;
 }
 
+/** A pin names only its exact route. Other audiences need a qualified channel. */
+export function audienceScope(world: string, channel: string, pin?: RouteKey): string | undefined {
+  if (!world || !channel) return;
+  if (isPrivateWorld(world)) return privateOrigin(world, channel) ? privateRoutes.studio : undefined;
+  if (pin?.world === world && pin.channelId === channel)
+    return pin.scope && pin.scope !== privateRoutes.studio ? pin.scope : undefined;
+  return channel.startsWith(world + ":") && channel !== pin?.scope ? channel : undefined;
+}
+
 /** The World snapshot and its source for diagnostics, independent of the host. */
 export interface WorldSettings extends ConfigSource {
   world: {

@@ -10,8 +10,7 @@ import { emptyMetrics } from "@prism-shadow/ema-penguin/pricing.js";
 import { ensureEmaGlobalConfig } from "@prism-shadow/ema-penguin/project.js";
 import { PenguinServerLLMClient } from "@prism-shadow/ema-penguin/llm-client.js";
 import { ActorActions } from "../src/services/actor-actions.js";
-import { ActorHost } from "../src/services/actor-host.js";
-import { runObservation } from "../src/services/actor-runner.js";
+import { ActorHost, runObservation } from "../src/services/actor-host.js";
 import { closeAllBudgetLedgers, getOrCreateBudgetLedgerForPersona } from "../src/services/budget-ledger.js";
 import { getPersonaChatState } from "../src/services/chat-session.js";
 import { createCompanionRuntime } from "../src/services/companion-runtime.js";
@@ -89,7 +88,7 @@ function fixture() {
   // Keep session selection, MCP authorization and archive writes real; do not contact Penguin.
   vi.spyOn(PenguinServerLLMClient.prototype, "runInPersistentSession").mockImplementation(async (prompt, options = {}) => {
     const sessionId = options.sessionId ?? "h" + turns.length;
-    const text = typeof prompt === "function" ? await prompt(sessionId) : options.resumedPrompt ?? prompt;
+    const text = typeof prompt === "function" ? await prompt(sessionId) : prompt;
     expect(options.agentId).toBe(expectedActor);
     options.beforeSubmit?.(sessionId);
     options.onSubmitted?.();

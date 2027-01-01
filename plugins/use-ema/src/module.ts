@@ -543,7 +543,7 @@ export async function handleWorkbenchRequest(
           resetPersonaChatState(safeId, personasDir),
           personasDir,
         );
-        return { status: 200, body: { success: true, chat } };
+        return { status: 200, body: { success: true, chat: studioChat(chat) } };
       } catch (err: unknown) {
         if (err instanceof ChatArchiveError) return { status: err.status, body: { error: err.message, code: err.code } };
         return { status: 400, body: { error: toErrorMessage(err) } };

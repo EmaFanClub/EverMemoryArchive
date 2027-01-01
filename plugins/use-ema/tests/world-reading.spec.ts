@@ -95,7 +95,7 @@ it("a quiet managed clock reaches the public shelf without an inbound message", 
   let pause: ReturnType<ActorHost["setEnabled"]> | undefined;
   const run = vi.spyOn(PenguinServerLLMClient.prototype, "runInPersistentSession").mockImplementation(async (prompt, opts) => {
     const sessionId = opts!.sessionId ?? crypto.randomUUID();
-    text = typeof prompt === "function" ? await prompt(sessionId) : opts!.resumedPrompt ?? prompt;
+    text = typeof prompt === "function" ? await prompt(sessionId) : prompt;
     opts!.beforeSubmit!(sessionId);
     opts!.onSubmitted?.();
     const calls = vi.spyOn(host.actions, "call");

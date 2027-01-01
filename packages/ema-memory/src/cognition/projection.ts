@@ -83,6 +83,7 @@ export function actorProjection(frame:ActorFrame,event:ActorEvent,limit=DEFAULT_
   if (view?.events.length) used+=view.bytes+1;
   // Different tickets can render the same minute and action. Only the fitted slice was seen.
   const episodeKey=view?.events.length ? hash("sha256",JSON.stringify([view.events,view.text])) : undefined;
+  const known=active && active.episodes===episodeKey;
 
   function project({dialogue:items,recalled,added}:ReturnType<typeof fitRecollection>) {
     // The selector needs the boundary, not a rendered copy of every candidate.
@@ -108,9 +109,9 @@ export function actorProjection(frame:ActorFrame,event:ActorEvent,limit=DEFAULT_
     }
     if (data.shared?.length) included.push("shared");
     const prompt=view?.events.length ? {
-      included:[...included,"continuous"], episodeKey, recentIncluded:included,
+      included:known ? included : [...included,"continuous"], episodeKey, recentIncluded:included,
       get recentContext(){ return render(); },
-      get context(){ return view.text+"\n"+render(); },
+      get context(){ return known ? render() : view.text+"\n"+render(); },
       memoryStats:{count:view.events.length,bytes:view.bytes,truncated:recorded!.truncated,
         omitted:recorded!.truncated ? undefined : view.omitted},
     } : {included,get context(){ return render(); }};
@@ -120,8 +121,9 @@ export function actorProjection(frame:ActorFrame,event:ActorEvent,limit=DEFAULT_
 
   // Try only the missing prefix. The ordinary scenes and activity slice are
   // already fixed. A clipped last exchange is not a complete suffix.
-  function complete(log:unknown,now:number,audience:ActorAudience|undefined,ceiling:number) {
+  function complete(log:unknown,now:number,audience:ActorAudience|undefined,ceiling:number,handle?:ActorSession) {
     if (active || dream || !Number.isSafeInteger(ceiling) || ceiling<=used || ceiling>40*1024) return;
+    if (handle && !handle.recalled?.length) return;
     const original=actorEvidence(log,data.actor,now,audience);
     const {messages}=original;
     // Even the shortest row covers at most two messages. Decline a long or
@@ -140,6 +142,8 @@ export function actorProjection(frame:ActorFrame,event:ActorEvent,limit=DEFAULT_
         if (i!==saved.position || item!==saved && evidence(item)!==evidence(saved)) return;
         continue;
       }
+      // A cursor is not a receipt for any extra lines on a reused handle.
+      if (handle && !handle.recalled?.includes(i)) return;
       // Count the same run headers as actorHistory, from newest to oldest.
       room-=cost(item,prefix.at(-1)??speech[0])+1;
       if (room<0 || recalled.length>=MAX_RECALLED) return;

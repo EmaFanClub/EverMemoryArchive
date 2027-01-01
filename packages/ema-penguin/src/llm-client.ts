@@ -462,7 +462,7 @@ export class PenguinServerLLMClient {
    */
   async runInPersistentSession(
     prompt: SessionPrompt,
-    options: PersistentSessionOptions & { resumedPrompt?: string } = {},
+    options: PersistentSessionOptions = {},
   ): Promise<PersistentSessionResponse> {
     const startedAt = Date.now();
     const projectId = options.projectId || this.defaultProjectId;
@@ -517,8 +517,7 @@ export class PenguinServerLLMClient {
     }
     if (approvalMode && !createdNewSession) patchBody.approvalMode = approvalMode;
 
-    const body = typeof prompt === "string" && !createdNewSession && options.resumedPrompt ? options.resumedPrompt : prompt;
-    const res = await this.streamSessionTurn(sessionId, body, {
+    const res = await this.streamSessionTurn(sessionId, prompt, {
       ...options,
       createdNewSession,
       patchBeforeStream: patchBody,

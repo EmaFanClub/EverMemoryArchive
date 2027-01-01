@@ -6,7 +6,8 @@ import { afterEach, expect, it, vi } from "vitest";
 import { ensureEmaGlobalConfig } from "@prism-shadow/ema-penguin/project.js";
 import { runActorSession } from "@prism-shadow/ema-actor";
 import { ActorActions } from "../src/services/actor-actions.js";
-import { resolveActorContext, type ActorContext } from "../src/services/actor-context.js";
+import { emptyMetrics } from "@prism-shadow/ema-penguin/pricing.js";
+import { actorConnection, resolveActorContext, type ActorContext } from "../src/services/actor-context.js";
 import { createPersona } from "../src/services/persona-store.js";
 import { getAgentStateDir } from "../src/shared.js";
 
@@ -37,13 +38,20 @@ function fixture(id = "scene-demo") {
   return { cfg, id, file, state, skill, load, yaml, read: () => readFileSync(file, "utf8") };
 }
 
-function transport({ chat, projectId: project }: ActorContext) {
+function transport(ctx: ActorContext) {
   let opened = 0;
   return async (identity: string) => {
-    const turn = await runActorSession(chat, { transport: "penguin", project, identity },
-      async ({active}) => ({ sessionId: active?.handle ?? "s" + ++opened }));
-    turn.commit(chat);
-    return chat.actorSession!;
+    const connection = actorConnection({ ...ctx, identity }, { prompt: "hello" });
+    connection.run = async (prompt, options) => {
+      const sessionId = options.sessionId ?? "s" + ++opened;
+      await prompt(sessionId);
+      options.beforeSubmit(sessionId);
+      options.onSubmitted();
+      return { sessionId, metrics: emptyMetrics(), toolCallsCount: 0 };
+    };
+    const { saved } = await runActorSession(ctx.chat, connection);
+    ctx.chat = saved;
+    return saved.actorSession!;
   };
 }
 

@@ -40,11 +40,11 @@ function boundActor(other?: string) {
 it("targets a late attachment to the original World and channel rather than a namesake", async () => {
   const preferredPersonaId = "actor";
   const { runtime } = setup(preferredPersonaId);
-  const msg = { preferredPersonaId, messageId: "local-id", channelId: "room" };
+  const msg = { messageId: "local-id", channelId: "room" };
   for (const worldId of ["one", "two"])
-    await runtime.dispatchToCompanion({ ...msg, worldId, senderName: "sender", content: worldId });
+    await runtime.dispatchToCompanion({ ...msg, preferredPersonaId, worldId, senderName: "sender", content: worldId });
   expect(await runtime.enrichPendingMessage({
-    ...msg, worldId: "two", summary: "image", attachment: { kind: "image" },
+    ...msg, worldId: "two", attachment: { kind: "image" },
   })).toEqual({ updatedInPlace: true });
   expect(runtime.inputBatcher.peekPending().map(m => [m.world, m.id, m.attachmentsCount]))
     .toEqual([["one", msg.messageId, 0], ["two", msg.messageId, 1]]);
@@ -98,6 +98,30 @@ const silent = {
   personaId: "actor", actorSessionId: "", sessionId: "",
   replyText: "", toolCallsCount: 0, handledByAgent: true as const,
 };
+
+it("does not interrupt a defer or wake the actor for an image arriving after batching", async () => {
+  const { runtime } = boundActor();
+  const route = { worldId: "qqbot", channelId: "room" };
+  const send = (messageId: string, content: string) => runtime.dispatchToCompanion({
+    ...route, messageId, content, senderName: "sender",
+  });
+  const inbound = vi.spyOn(claimedWorld, "inbound").mockResolvedValue(silent);
+  runtime.start();
+  await send("first", "[抱抱]");
+  await runtime.inputBatcher.flush();
+  runtime.deferManager.schedule({ world: route.worldId, channelId: route.channelId, seconds: 6 });
+  expect(await runtime.enrichPendingMessage({
+    ...route, messageId: "first", attachment: { kind: "sticker" },
+  })).toEqual({ updatedInPlace: false });
+  await runtime.inputBatcher.flush();
+  expect(inbound).toHaveBeenCalledOnce();
+  expect(runtime.deferManager.list()).toHaveLength(1);
+
+  await send("next", "在吗？");
+  expect(runtime.deferManager.list()).toEqual([]);
+  await runtime.inputBatcher.flush();
+  expect(inbound.mock.calls.map(([, batch]) => batch.map(m => m.id))).toEqual([["first"], ["next"]]);
+});
 
 it.each(["waiting", "reopened"])("does not deliver queued mail to either actor after QQ rebind (%s)", async phase => {
   const { runtime, emaConfig, open } = setup("old", "next");

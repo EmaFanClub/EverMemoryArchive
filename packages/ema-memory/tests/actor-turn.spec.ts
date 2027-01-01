@@ -7,14 +7,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { echoesPrivate } from "@prism-shadow/ema-action/private-quote.js";
 import { actorCurrent, type ActorEvent, type Episode } from "@prism-shadow/ema-cognition/context-perception.js";
-import { privateOrigin } from "@prism-shadow/ema-world/settings.js";
+import { audienceScope, privateOrigin } from "@prism-shadow/ema-world/settings.js";
 import { actorFrame, actorProjection, type ActorFrame } from "../src/cognition/projection.js";
 import { recallMemory, sceneWindow } from "../src/cognition/recall.js";
 import { prepareEpisodes } from "../src/cognition/continuous-memory.js";
 import { actorEvidence, committedActorTurns, scanDialogue, type DialogueItem } from "@prism-shadow/ema-cognition/evidence.js";
-import { DEFAULT_ACTOR_CONTEXT_BYTES, actorDialogue, actorHistory, dialogueRow, evidence, memoryScope, sizeOf, suffix } from "../src/cognition/dialogue.js";
+import { DEFAULT_ACTOR_CONTEXT_BYTES, actorDialogue, actorHistory, dialogueRow, evidence, sizeOf, suffix } from "../src/cognition/dialogue.js";
 import { memoryCue, microDream, prepareMicroDream, recollect } from "../src/cognition/memory-association.js";
-import { runActorSession, type ActorSession } from "@prism-shadow/ema-actor";
+import type { ActorSession } from "@prism-shadow/ema-actor";
 
 const now = 1790000000000, at = new Date(now).toISOString(), space = "studio:chat";
 const actor = "sample", project = "p", source = hash("sha256", "mock");
@@ -183,7 +183,7 @@ it("keeps the source of each committed local pair without reclassifying Studio o
   const messages:ActorMessage[]=[];
   for(const route of [{world:"studio",channel:space},web,room]){
     expect(privateOrigin(route.world,route.channel)).toBe(route.world);
-    expect(memoryScope(route.world,route.channel)).toBe(space);
+    expect(audienceScope(route.world,route.channel)).toBe(space);
     const actorTurn=messages.length+1;
     messages.push({...visitor,role:"user",...route,text:route.world,actorTurn},
       {...self,role:"companion",...route,text:route===room?"":"好",actorTurn});
@@ -323,15 +323,13 @@ it("keeps earlier picks known on a warm handle while their directory still cover
 });
 
 it("does not resend a known position when switching rooms moves the directory edge",async()=>{
-  const actor="a", limit=32*1024, target={transport:"penguin" as const,project,identity:actor};
+  const actor="a", limit=32*1024;
   const room=(key:string)=>({world:"qqbot",channel:"qqbot:group:"+key});
   const line=(i:number,text:string,key:string,time:number)=>({...room(key),role:"user",speaker:"player",
     senderName:"Q",text,actorTurn:i+1,at:new Date(time).toISOString()});
   const messages=Array.from({length:380},(_,i)=>line(i,"编号"+i+"x".repeat(120),"A",now-8*86400000));
-  const log={personaId:actor,agentId:actor,messages,actorSession:undefined as ActorSession|undefined};
-  const start=await runActorSession(log,target,async()=>({sessionId:"live"}));
-  start.commit(log);
-  const id=log.actorSession!.id, sent:boolean[]=[];
+  const log={personaId:actor,messages}, sent:boolean[]=[];
+  const active:ActorSession={id:"one",handle:"live",transport:"penguin",binding:actor,start:messages.length,seen:messages.length};
   for(const k of ["A","B","A"]){
     const here=room(k), index=k==="A"?65:67;
     messages.push(line(messages.length,"下一句",k,now));
@@ -339,16 +337,11 @@ it("does not resend a known position when switching rooms moves the directory ed
     const {visible}=actorProjection(frame,"message",limit);
     const plan=await microDream(log,actor,now,here,"下一句",async()=>JSON.stringify([index]),visible);
     expect(plan?.picks.map(p=>p.index)).toEqual([index]);
-    const turn=await runActorSession(log,target,async session=>{
-      const hand=recollect(log,actor,now,here,[index],visible);
-      const active=session.current("live");
-      expect(active).toMatchObject({id,handle:"live"});
-      const delta={...frame,dialogue:actorHistory(log,actor,now,here,active,limit)};
-      const view=actorProjection(delta,"message",limit,hand,active);
-      sent.push(view.included.includes("recalled"));
-      return {sessionId:"live",view};
-    });
-    turn.commit(log,[],turn.result.view);
+    const delta={...frame,dialogue:actorHistory(log,actor,now,here,active,limit)};
+    const view=actorProjection(delta,"message",limit,plan,active);
+    sent.push(view.included.includes("recalled"));
+    active.recalled=view.recalled;
+    active.seen=messages.length;
   }
   expect(sent).toEqual([true,true,false]);
 });
@@ -874,7 +867,7 @@ it("reads the Actor Store without creating it, mutating it or reviving an obsole
   const log=store.update({personaId:actor,agentId:actor,title:"",updatedAt:at,messages:[]},latest=>{
     latest.messages.push({...visitor,...route,id:"q",role:"user",text:"new"},
       {...self,...route,id:"a",role:"companion",text:""});
-    return true;
+    return "write";
   });
   writeFileSync(join(dir,"chat-session.json"),JSON.stringify(chat));
   const saved=readFileSync(store.file);

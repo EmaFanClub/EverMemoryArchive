@@ -2,6 +2,7 @@ import { closeSync, openSync, linkSync, unlinkSync, readdirSync } from "node:fs"
 import { join, basename } from "node:path";
 import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
+import type { ActorWrite } from "@prism-shadow/ema-actor";
 import { ActorReader, ActorStoreError, type ActorStoreMeta, type ActorStoreMessage, type ActorStoreChat, type State } from "./reader.js";
 
 type Receipt = { fp:string; phase:"claimed"|"failed"|"done"; at:number };
@@ -25,14 +26,10 @@ function saveMeta(db:DatabaseSync, {messages:_,...meta}:ActorStoreMeta & {messag
   db.prepare("UPDATE metadata SET meta=?,n=? WHERE id=1").run(JSON.stringify(meta),count);
 }
 
-function confirmed(db:DatabaseSync, id:string, legacyId:string|undefined, world:string|undefined,
-  pending?:ActorStoreMessage[], first=0) {
-  const matches=(m:ActorStoreMessage)=>m.role==="companion" && (m.id===id || m.id===legacyId && m.world===world);
-  for (let i=first;pending && i<pending.length;++i) {
-    if (matches(pending[i])) return true;
-  }
+function confirmed(db:DatabaseSync, id:string, legacyId:string|undefined, world:string|undefined) {
   for (const row of db.prepare("SELECT body FROM messages WHERE id IN (?,?)").iterate(id,legacyId ?? null)) {
-    if (matches(JSON.parse(String(row.body)))) return true;
+    const m:ActorStoreMessage=JSON.parse(String(row.body));
+    if (m.role==="companion" && (m.id===id || m.id===legacyId && m.world===world)) return true;
   }
   return false;
 }
@@ -180,9 +177,7 @@ export class ActorStore<M extends ActorStoreMessage = ActorStoreMessage> extends
     return {row,pair,chat,claimed:!!claimed};
   }
 
-  pair(key:string) { return this.turn(key,"pair").pair; }
   receipt(key:string) { return this.turn(key,"receipt").row; }
-  claim(key:string,fp:string) { return this.turn(key,"pair",{fp}).claimed; }
   fail(key:string,fp:string):boolean {
     return this.transact(db=>db.prepare(
       "UPDATE receipts SET phase='failed' WHERE key=? AND fp=? AND phase='claimed'",
@@ -191,8 +186,7 @@ export class ActorStore<M extends ActorStoreMessage = ActorStoreMessage> extends
 
   /** The caller already owns the immutable prefix. Only concurrent appends
    * and the latest cursor need to be read while holding the write lock. */
-  update(seed:ActorStoreChat<M>, change:(latest:ActorStoreChat<M>,
-    has:(id:string,legacyId:string,world:string)=>boolean)=>boolean, receiptKey?:string):ActorStoreChat<M> {
+  update(seed:ActorStoreChat<M>, change:(latest:ActorStoreChat<M>)=>ActorWrite, receiptKey?:string):ActorStoreChat<M> {
     return this.transact((db,{meta,count})=>{
       this.current(seed,meta);
       const messages=seed.messages.slice();
@@ -202,13 +196,18 @@ export class ActorStore<M extends ActorStoreMessage = ActorStoreMessage> extends
       }
       const latest={...(meta ?? seed),messages};
       const first=messages.length;
-      const has=(id:string,legacyId:string,world:string)=>confirmed(db,id,legacyId,world,messages,first);
-      if (!change(latest,has)) {
-        if (receiptKey) throw new ActorStoreError("changed");
+      const outcome=change(latest);
+      if (outcome==="unchanged" && !receiptKey)
         return meta ? this.bind(latest) : latest;
-      }
+      if (outcome!=="commit" && (outcome!=="write" || receiptKey)) throw new ActorStoreError("changed");
       if (latest.messages!==messages || messages.length<first || latest.personaId!==seed.personaId ||
           latest.resetId!==seed.resetId) throw new ActorStoreError("changed");
+      // A borrowed handle or a confirmed post alone does not retire legacy sessions.
+      if (outcome==="commit") {
+        for (const key of ["worldRouteSessionId","worldRouteStyleHash","hostSessionId","privateActor","sessionId"])
+          Reflect.deleteProperty(latest,key);
+        if (messages.length>first) latest.updatedAt=new Date().toISOString();
+      }
       const insert=insertRows(db);
       for (let i=count; i<messages.length; ++i) insert(messages[i],i);
       saveMeta(db,latest,messages.length);
@@ -225,7 +224,7 @@ export class ActorStore<M extends ActorStoreMessage = ActorStoreMessage> extends
   /** A device supplies no batch. A foreground post supplies the incoming rows
    * once, then its first committed start. Return only new positions [start,end). */
   append(seed:ActorStoreMeta & {messages?:readonly M[]}, message:M, legacyId?:string,
-    batch?: readonly M[] | {postStart:number}) {
+    batch?: readonly M[] | {postStart:number}, anchor?:ActorStoreMeta["actorSession"]) {
     return this.transact((db,{meta,count})=>{
       this.current(seed,meta);
       const prefix=batch && seed.messages;
@@ -242,7 +241,10 @@ export class ActorStore<M extends ActorStoreMessage = ActorStoreMessage> extends
       const start=count, actorTurn=batch ? start+1 : undefined;
       if (incoming) for (const row of incoming) insert({...row,actorTurn,actorPost:undefined},count++);
       if (fresh) insert({...message,actorTurn,actorPost:continued ? batch.postStart+1 : undefined},count++);
-      saveMeta(db,{...(meta ?? seed),updatedAt:message.at},count);
+      // A device ACK can have created the log before the first foreground write.
+      const next={...(meta ?? seed),updatedAt:message.at};
+      if (batch && anchor) next.actorSession ??= anchor;
+      saveMeta(db,next,count);
       return {start,end:count,fresh};
     });
   }

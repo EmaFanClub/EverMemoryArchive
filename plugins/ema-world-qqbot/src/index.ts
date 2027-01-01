@@ -91,12 +91,7 @@ export const createWorld = <C extends QQSettings>(deps: {
     worldId: string;
     channelId: string;
     messageId: string;
-    summary: string;
     attachment: EmaAttachment;
-    senderId?: string;
-    senderName?: string;
-    timestamp?: number;
-    preferredPersonaId?: string;
   }) => Promise<{ updatedInPlace: boolean } | null>;
 }): EmaWorld => {
   const qqbotCfg = qqBotConfig(deps.config, deps.dbPath);
@@ -142,12 +137,7 @@ export const createWorld = <C extends QQSettings>(deps: {
             worldId: WORLD_ID,
             channelId: match.channelId,
             messageId: match.messageId,
-            summary: match.summary,
             attachment: match.attachment,
-            senderId: match.senderId,
-            senderName: match.senderName,
-            timestamp: match.timestamp,
-            preferredPersonaId: match.targetPersona,
           });
         }
       : undefined,

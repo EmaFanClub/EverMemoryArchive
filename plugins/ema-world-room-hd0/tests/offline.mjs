@@ -35,9 +35,10 @@ export async function openActor(home,now,opts) {
     const at=actor.turn.start, meter=actor.energy, id=meter.hold(at);
     if (id==null) throw Object.assign(Error("budget_limit"),{renew:midnight(at)});
     view.submitted();
-    const answer=await actor.respond(view);
-    if (!answer?.error || answer.usage) meter.settle(id,answer?.usage);
-    if (answer?.error) throw Error(answer.cause??answer.error);
+    const {speech,...answer}=await actor.respond(view)??{};
+    if (!answer.error || answer.usage) meter.settle(id,answer.usage);
+    if (answer.error) throw Error(answer.cause??answer.error);
+    if (speech) view.speech?.post([speech],()=>{});
     return answer;
   }
   const actor=await ActorRuntime.open(home,now,{scope:digest(home),idleUntil:at=>at+600,...opts,openScene,observe});

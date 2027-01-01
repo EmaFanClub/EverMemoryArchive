@@ -1,6 +1,7 @@
 import { expect, it } from "vitest";
 import { actorEvidence } from "@prism-shadow/ema-cognition/evidence.js";
-import { actorHistory, memoryScope } from "../src/cognition/dialogue.js";
+import { audienceScope } from "@prism-shadow/ema-world/settings.js";
+import { actorHistory } from "../src/cognition/dialogue.js";
 import { actorProjection } from "../src/cognition/projection.js";
 import { localRecollection } from "../src/cognition/memory-association.js";
 
@@ -63,9 +64,9 @@ it.each([
 it("keeps each namesake's actual words, speaker and origin in the projection",()=>{
   const route = {world:"group", channel:"group:x"};
   const pin = {world:route.world, channelId:route.channel, scope:"friends"};
-  expect(memoryScope(route.world, route.channel, pin)).toBe("friends");
-  expect(memoryScope("other", route.channel, pin)).toBeUndefined();
-  expect(memoryScope("group", "group:y", pin)).toBe("group:y");
+  expect(audienceScope(route.world, route.channel, pin)).toBe("friends");
+  expect(audienceScope("other", route.channel, pin)).toBeUndefined();
+  expect(audienceScope("group", "group:y", pin)).toBe("group:y");
   const history:Line[]=[["南岸村的阿遥预订了蓝风铃。","a","阿遥"]];
   const west:Line=["西林村的阿遥预订了绿松石。","b","阿遥",{world:"qqbot",channel:"qqbot:off"}];
   const question="西林村的阿遥预订了什么？";

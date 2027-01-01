@@ -2,9 +2,9 @@ import { visionModel } from "./services/vision-model.js";
 import { openTextWorld } from "./services/text-world.js";
 import { textWorldHint, type WorldState } from "@prism-shadow/ema-world/world-state.js";
 import { dialogueSightHint, sightTool, type SightReceipt } from "@prism-shadow/ema-world/scene";
-import { runForeground } from "./services/actor-runner.js";
+import { runActorSession } from "@prism-shadow/ema-actor";
 import { receivedMessage } from "./services/world-dispatch.js";
-import { addressCue } from "./services/inbox-receipts.js";
+import { addressCue } from "@prism-shadow/ema-cognition/world-turn.js";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { actorDialogue } from "@prism-shadow/ema-memory/cognition/dialogue.js";
@@ -15,15 +15,15 @@ import type { EmaInput } from "@prism-shadow/ema-world/interfaces.js";
 import { assertSafeId, getPersonasDir, type WorkbenchHost } from "./shared.js";
 import { noteTurn } from "./services/trajectory-store.js";
 import { recordSessionBudgetSpend } from "./services/budget-ledger.js";
-import { personaExists } from "./services/persona-store.js";
+import { personaExists, sanitizeSingleLineText } from "./services/persona-store.js";
 import { ChatArchiveError, chatStore, enqueueCompanionTurn, type PersonaChatMessage, type PersonaChatSession } from "./services/chat-session.js";
-import { assembleBoundTurn, resolveActorContext, type ActorOptions } from "./services/actor-context.js";
+import { actorConnection, assembleBoundTurn, resolveActorContext, type ActorOptions } from "./services/actor-context.js";
 export { assembleActorTurn } from "./services/actor-context.js";
 
 // The original Room's receipt namespace is not shared with other residences.
 export const roomOrigin = { world:"hd0", partId:"hd0:room" } as const;
 
-/** Standalone callers can supply history. Live Studio gets it from runForeground. */
+/** Standalone callers can supply history. Live Studio uses the actor's projection. */
 export function buildCompanionChatPrompt(options: {
   charName: string;
   personaId?: string;
@@ -168,14 +168,15 @@ export async function sendPersonaChatMessage(
       room: room?.world ?? textTurn?.room,
       sight: sight?.world,
     };
-    const observation = incomingPrompt + addressCue(ctx.protagonistName) + (actor || lens ? [
+    const observation = incomingPrompt + addressCue(sanitizeSingleLineText(ctx.protagonistName ?? "")) + (actor || lens ? [
       isText && !textTurn ? "\n本轮暂时没有实时世界回执。旧经历仅供回忆，不据此声称正在执行或已做成新的行动。可以正常聊天。" : "",
       shared?.hint ?? "",
       lens ? "\n" + dialogueSightHint(lens) : room ? "\n这轮只有现场线索，没有实时画面。不要据此推断自己永远不能看。" : "",
     ].join("") : "");
+    const usedModel = ctx.transport.kind === "host" ? undefined : {provider: ctx.provider, modelId: ctx.modelId};
     let speech = "";
-    const { res, commit } = await runForeground(ctx, {
-      audience: route, privateTurn: true, worlds, batch: [input], transient: !!lens,
+    const { res, saved } = await runActorSession(chat, actorConnection(ctx, {
+      audience: route, privateTurn: true, receiptKey: options?.receiptKey, worlds, batch: [input], transient: !!lens,
       prompt: observation, frame: actor,
       targets: [{
         label: "回复当前私聊（多段合为一句台词）：",
@@ -185,39 +186,31 @@ export async function sendPersonaChatMessage(
           return { stage: "queued" };
         },
       }],
-    });
+      finish({metrics}) {
+        if (usedModel) recordSessionBudgetSpend({
+          personaId: safeId, personasDir, instance:ctx.instance ?? "", track:"essential", category:"chat_reply",
+          world:input.world, provider:ctx.provider, model:ctx.modelId, metrics,
+          summary: `对话回复：${input.content.slice(0, 40)}`, trigger:"user_request",
+        });
+        checkDirectory();
+        // A silent reply still completes the pair. A motion is not speech.
+        return [receivedMessage(input, nowMs), {
+          ...(textTurn?.receipt ? { worldReceipt: textTurn.receipt } : {}),
+          id: `msg_c_${key}`, role: "companion", speaker: safeId, ...route,
+          text: speech, at: new Date().toISOString(),
+        }];
+      },
+    }));
     if (sight?.receipt) channel?.report(sight.receipt);
-    const usedModel = ctx.transport.kind === "host" ? undefined : {provider: ctx.provider, modelId: ctx.modelId};
-    if (usedModel) recordSessionBudgetSpend({
-      personaId: safeId, personasDir, instance:ctx.instance ?? "", track:"essential", category:"chat_reply",
-      world:input.world, provider:ctx.provider, model:ctx.modelId, metrics:res.metrics,
-      summary: `对话回复：${input.content.slice(0, 40)}`, trigger:"user_request",
-    });
-
-    // Task completion and speaking are different events. A silent turn
-    // still advances the cursor and can have its own motion or receipt.
-    const replyMsg: PersonaChatMessage = {
-      ...(textTurn?.receipt ? { worldReceipt: textTurn.receipt } : {}),
-      id: `msg_c_${key}`,
-      role: "companion",
-      speaker: safeId,
-      ...route,
-      text: speech,
-      at: new Date().toISOString(),
-    };
-
-    // Never commit to a directory replaced while the model was running.
-    checkDirectory();
-    const latestChat = commit([receivedMessage(input, nowMs), replyMsg], options?.receiptKey);
-    shared?.finish(!!replyMsg.text?.trim());
+    shared?.finish(!!speech.trim());
     noteTurn(directory, { ...route, kind: "chat",
       started: nowMs, ended: Date.now(), received: 1, posted: speech ? 1 : 0, shown: 0, preview: false, failed: false }, res.toolCalls);
 
     const motion = room?.finish();
     return {
-      reply: latestChat.messages.at(-1)!,
+      reply: saved.messages.at(-1)!,
       ...(motion ? { motion } : {}),
-      chat: latestChat,
+      chat: saved,
       ...(usedModel ? { model: usedModel } : {}),
     };
   }, personasDir).finally(()=>port?.input(ref,"done"));

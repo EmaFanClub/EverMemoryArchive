@@ -87,7 +87,7 @@ it("publishes one persona after failed registration, reload and concurrent retri
     { personaId: input.id, agentId: first.persona.agentId, title: "", updatedAt: at, messages: [] },
     chat => {
       chat.messages.push({ id: "one", role: "user", speaker: "player", at, text: "existing archive" });
-      return true;
+      return "write";
     },
   );
   const original = readFileSync(memory);

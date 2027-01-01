@@ -242,6 +242,25 @@ export function actorEvidence<T>(input:T|ActorEvidence<T>,actor:string,now:numbe
   return {[signed]:true,chat,actor,now,audience,messages,lines};
 }
 
+/** Protect only what a reused handle heard. A recalled position represents a
+ * whole exchange; private messages sent directly need no memory provider. */
+export function priorWords(chat:unknown, actor:string, now:number, active?:ActorSession) {
+  const result:string[]=[];
+  if (!active || active.privateFrom===undefined && !active.recalled?.length) return result;
+  const source=actorEvidence(chat,actor,now);
+  if (active.recalled?.length) {
+    const range={wanted:new Set(active.recalled),end:active.seen,retain:0};
+    for (const {item} of source.lines(undefined,range))
+      if (!item.world) result.push(item.visitor,item.self);
+  }
+  const end=Math.min(active.seen,source.messages.length);
+  for (let i=active.privateFrom ?? end; i<end; i++) {
+    const m=row(source.messages[i]);
+    if (m.actorTurn && privateOrigin(m.world,m.channel)) result.push(words(m.text));
+  }
+  return result;
+}
+
 /** Verify a forward-only archive without holding its history in memory.
  * The caller must discard the collected tail if the archive belongs to another actor. */
 export function scanDialogue(store: Transcript, actor: string, now: number, audience: ActorAudience | undefined,

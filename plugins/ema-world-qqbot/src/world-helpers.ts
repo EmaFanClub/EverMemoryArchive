@@ -42,12 +42,7 @@ export interface QQBotWorldOptions {
   onObserverFaceLateMatch?: (match: {
     messageId: string;
     channelId: string;
-    senderId: string;
-    senderName: string;
-    summary: string;
     attachment: EmaAttachment;
-    timestamp: number;
-    targetPersona?: string;
   }) => void | Promise<void>;
   /** Optional error callback for async webhook/gateway dispatch failures. */
   onError?: (err: Error) => void;

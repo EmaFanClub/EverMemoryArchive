@@ -2,7 +2,8 @@ import { McpServer, WebStandardStreamableHTTPServerTransport } from "@modelconte
 import { Hono } from "hono";
 import { z } from "zod";
 import type { PenguinRunningTools } from "../index.js";
-import type { ActorActions, ActorInputs, ActorTool } from "./actor-actions.js";
+import type { ActionInputs } from "@prism-shadow/ema-action";
+import type { ActorActions, ActorTool } from "./actor-actions.js";
 
 const text = z.string().refine(s => !!s.trim());
 
@@ -14,7 +15,7 @@ export function createActorMcp(actions: ActorActions, sessions: PenguinRunningTo
     if (c.req.header("origin") || !/^(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?$/.test(host))
       return c.body(null, 403);
     const server = new McpServer({ name: "ema", version: "1.0.0" });
-    const call = <T extends ActorTool>(name: T) => async (input: ActorInputs[T]) => {
+    const call = <T extends ActorTool>(name: T) => async (input: ActionInputs[T]) => {
       try {
         const result = await actions.call(name, input, sessions);
         return { content: [{ type: "text" as const, text: typeof result === "string" ? result : JSON.stringify(result) }] };

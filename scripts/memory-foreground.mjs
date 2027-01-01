@@ -11,12 +11,12 @@
 // B = selector started after submit, F = before it. UTF-8 payloads and local time to submit,
 // not token billing, model latency or answer accuracy. The 14 EA1 inputs are reused, not its oracle.
 // EMA_BENCH_ROUNDS=3 measured passes after one warm-up. EMA_BENCH_DETAIL=1 adds
-// rawMs[pass][case][cold,warm] in cases order. Time runForeground through beforeSubmit;
+// rawMs[pass][case][cold,warm] in cases order. Time the foreground through beforeSubmit;
 // exclude project setup, transcript seeding, model response, commit and background work.
-import { registerHooks } from "node:module";
+import { createRequire, registerHooks } from "node:module";
 import ts from "typescript";
 import { execFileSync } from "node:child_process";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { join } from "node:path";
 import fs from "node:fs";
 import { cpus,tmpdir } from "node:os";
@@ -54,6 +54,8 @@ const isPackage=url=>packages.some(pkg=>url?.startsWith(root+pkg));
 registerHooks({
  resolve(spec,ctx,next){
   const importer=ctx.parentURL??"";
+  // An absolute service entry can also have disappeared from the worktree.
+  if(rev && isPackage(spec))return {url:spec,shortCircuit:true};
   if(importer.endsWith("/memory-reader.ts")){
    if(spec==="@prismshadow/penguin-core")return next(data("export const mapThinkingLevel=String,streamProjectModel=(...a)=>globalThis.__emaBenchRead(...a)"));
    if(spec==="./budget-ledger.js")return next(data("export const pricedModel=()=>({model:{provider:'local',model_id:'mock'}}),recordSessionBudgetSpend=()=>{}"));
@@ -94,7 +96,11 @@ registerHooks({
 });
 const dir="plugins/use-ema/src/services/";
 const service=k=>import(root+dir+k+".ts");
-const {runForeground}=await service("actor-runner");
+// Only a selected historical runner may expose a caller-owned commit.
+const priorRunner=rev && git("ls-tree","--name-only",rev,gitPath(dir+"actor-runner.ts")).trim();
+const {runForeground,actorConnection}=await service(priorRunner?"actor-runner":"actor-context");
+const {runActorSession}=priorRunner ? {} : await import(rev ? "@prism-shadow/ema-actor" :
+  pathToFileURL(createRequire(root+dir+"actor-context.ts").resolve("@prism-shadow/ema-actor")).href);
 const {memoryReader,MemoryReaders}=await service("memory-reader");
 const factory=rev ? git("ls-tree","--name-only",rev,gitPath(dir+"session-memory.ts")).trim() : fs.existsSync(new URL(dir+"session-memory.ts",root));
 const engine=factory && await service("session-memory");
@@ -164,7 +170,8 @@ export async function foreground({log,turns,identity="A".repeat(985)},{read=lexi
     }catch(e){fail=e;throw e}
    };
    const client={async runInPersistentSession(p,o){
-    const sessionId=o.sessionId??"bench",prompt=typeof p==="function"?await p(sessionId):o.sessionId?o.resumedPrompt??p:p;
+    const sessionId=o.sessionId??"bench";
+    const prompt=typeof p==="function"?await p(sessionId):priorRunner&&o.sessionId?o.resumedPrompt??p:p;
     o.beforeSubmit(sessionId);assert.ok(!sent);
     sent={prompt,resumed:!!o.sessionId,ms:performance.now()-started,calls};
     o.onSubmitted();
@@ -178,15 +185,17 @@ export async function foreground({log,turns,identity="A".repeat(985)},{read=lexi
     if(world==="webui"||world==="hd0")view.local=world==="webui"?"chat":"presence";
     else view.reply=()=>{throw Error("no delivery")};
    }
-   started=performance.now();
-   const turn=await runForeground(ctx,view,{onSubmitted(){}},store);
    const lines=[];
    if(scene===undefined){
     const at=new Date(now).toISOString();
     lines.push({id,...audience,text,at,senderId,senderName,role:"user",speaker:"player"});
     if(t.answer!==undefined||["webui","hd0","studio"].includes(world))lines.push({id:"actor-"+i,...audience,at,role:"companion",speaker:safeId,text:t.answer??""});
    }
-   chat=turn.commit(priorTranscript?saved=>{saved.messages.push(...lines)}:lines);
+   started=performance.now();
+   const turn=priorRunner
+     ? await runForeground(ctx,view,{onSubmitted(){}},store)
+     : await runActorSession(chat,actorConnection(ctx,{...view,onSubmitted(){},finish:()=>lines},store));
+   chat=priorRunner ? turn.commit(priorTranscript?saved=>{saved.messages.push(...lines)}:lines) : turn.saved;
    await tick();
    if(fail)throw fail;
    out.push({...sent,included:turn.included,bytes:bytes(sent.prompt),recalled:chat.actorSession?.recalled??[]});

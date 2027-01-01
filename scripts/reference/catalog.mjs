@@ -22,8 +22,8 @@ const packages = {
   ],
   "ema-actor": [
     "内部能力",
-    "接续角色的前台会话，核对实际句柄，计算会话进度。",
-    "[宿主](#packages/use-ema)按[实际会话](#interfaces/SessionTurn)准备输入、挂接获准的工具，调用模型后保存[会话进度](#packages/ema-transcript)。[观察时钟](#packages/ema-penguin)决定何时发起观察。",
+    "一个角色只有一个前台会话。每轮按实际句柄准备输入，收回临时工具，提交进度。",
+    "[宿主](#packages/use-ema)通过 [ActorConnection](#interfaces/ActorConnection) 提供本轮的授权、模型连接和读写能力。[外部发言](#packages/ema-transcript)逐条凭回执保存，不等整轮结束。",
     "actor",
   ],
   "ema-transcript": [
@@ -206,7 +206,7 @@ const contracts = [
     EmaWorldFactoryDeps: "创建适配器时传入的配置、存储和可选的来信、媒体处理函数。只有接入的住处取得 `publishScene`，向宿主推送现场变化。",
     EmaWorldCompanionDispatchRequest: "适配器交给宿主的来信，包含来源频道、说话人、内容和可选的接收角色。",
     EmaWorldCompanionDispatchResult: "宿主指定接收角色和回复方。接管回复不表示来信已入队，也不表示回复已发出或送达。",
-    EmaWorldMediaEnrichRequest: "按原消息编号补交迟到的附件和摘要。",
+    EmaWorldMediaEnrichRequest: "按世界、频道和原消息编号为待组批的来信补附件。未补入时不另发来信。",
   }],
   [world + "interfaces.ts", "world", {
     EmaActor: "适配器收到的操作方标识和会话信息，不是宿主托管的角色实例。",
@@ -268,13 +268,13 @@ const contracts = [
     WorldState: "某一时刻的位置、活动、物件和上一次操作结果。快照用来描述现场，不授予行动权。",
   }],
   [host + "services/actor-actions.ts", "actor:任务与回复", {
-    ActorTool: ["角色的三种工具：发言、行动、回忆。接入不同世界时，工具名称和参数结构保持不变。", "ActorActions.call"],
-    ActorInputs: ["宿主对照任务和完整参数核验每次调用。回忆使用独立的 `from` 和 `query`，不经过发言目标或世界。", "ActorActions.open", "ActorActions.call"],
+    ActorTool: ["角色的三种工具：发言、行动、回忆。宿主对照当前任务和完整参数核验每次调用。", "ActorActions.grant", "ActorActions.open", "ActorActions.call"],
   }],
   [action + "index.ts", "actor:任务与回复", {
+    ActionInputs: ["发言用 `to`，行动用 `here`，回忆用 `from`。引用只在本轮有效，按实际授予的能力生成。", "TurnActions.resolve"],
     PostInput: "向本轮可达的对象发言。正文按段提交，工坊和 Room 私聊合成一句台词，QQ 回复逐条发送。",
     ActInput: "本轮的 `here` 可查询世界；`world` 指定其中一个，`action` 和按需提供的 `args` 说明要做什么。知道操作时可以直接调用。",
-    TurnActions: ["给本轮的发言目标分配 `to`，给可用世界分配 `here`。解析只选出待执行的操作；宿主核实调用后才执行，结果由目标或世界返回。", "TurnActions.resolve"],
+    TurnActions: ["为获准的对象、世界和回忆来源分配引用。解析只选出操作；宿主核实调用，发往外部前再检查私话，结果由目标或世界返回。", "TurnActions.resolve"],
     PostTarget: "一个发言目标及其处理函数。回复、当面说话和主动联系分别授予，不能用一个目标代替另一个。",
     Worlds: ["按名称列出本轮实际开放的世界。执行前若该世界已经更换，原操作失效。", "worldNames", "TurnActions.resolve"],
   }],
@@ -286,8 +286,9 @@ const contracts = [
     OpenScene: "打开居住场景，返回初始状态和用于发送请求、关闭场景的方法。",
   }],
   [actor + "session.ts", "actor:游标与传输", {
-    ActorSession: ["游标记录当前句柄的进度、待补的缺口和取回的原文位置。沿用句柄时，进度按前台实际接过和本轮写入的记录推进，不按日志总长推进。", "runActorSession"],
-    SessionTurn: ["本轮会话。bound 保留绑定相符的记录，active 还要求有可续句柄。宿主按实际接通的会话准备输入，工具只挂接到本轮。", "runActorSession"],
+    ActorSession: ["同一代角色会话保留逻辑 ID 和整理起点。换模型句柄不换身份；续接按实际送入和本轮写入的位置推进，不把日志总长当成已见进度。", "runActorSession"],
+    ActorConnection: ["宿主提供本轮输入、授权检查、模型连接与存储事务。Actor 选择可续句柄，待任务和在途调用结束后统一提交。", "runActorSession"],
+    ActorWrite: ["会话库分清普通写入、成功提交、无须写入与状态冲突。仅取下借用的句柄不算成功提交。", "runActorSession"],
   }],
   [host + "services/session-memory.ts", "memory:替换角色记忆", {
     Memory: ["宿主按角色创建并复用的记忆实现。用 id 标识实现，open 提供本轮内容。可配自主观察时的回顾与卸载时的清理。", "defaultMemory", "localMemory", "noMemory"],
@@ -337,11 +338,11 @@ const contracts = [
     ActorStoreMeta: ["会话头，含角色标识、重置标识和可选的会话进度。只取会话头时不返回消息列表。", "ActorReader.head", "ActorReader.read"],
   }],
   [transcript + "reader.ts", "storage:角色正本与整理", {
-    ActorStoreMessage: ["带消息编号的入档记录。宿主按编号查找相邻的私聊来信和回复，不能只凭回执还原原话。", "ActorStore.pair"],
+    ActorStoreMessage: ["带消息编号的入档记录。宿主按编号查找相邻的私聊来信和回复，不能只凭回执还原原话。", "ActorStore.turn"],
     ActorStoreChat: ["本地会话库中的角色信息与[消息快照](../../packages/ema-transcript/src/reader.ts)。宿主同时提交带编号的私聊消息和完成回执，后台场景索引另存。", "ActorStore", "ActorStore.append", "ActorStore.update"],
   }, transcript + "store.ts"],
   [host + "services/chat-session.ts", "actor:提交与回执", {
-    PersonaChatSession: ["宿主读取的角色会话快照，包含消息、重置标识和会话进度。工坊可在无记录时展示默认问候。", "getPersonaChatState"],
+    PersonaChatSession: ["宿主内部的消息快照，含重置标识与可选的会话进度。工坊只收到会话的显示字段与消息，不收到模型句柄或进度。", "getPersonaChatState", "studioChat"],
     PersonaChatMessage: ["宿主使用的带编号消息。delivery 是旧气泡的回放语气，worldReceipt 是世界动作回执。外部发言逐条凭平台回执入档，不等模型任务结束。", "recordWorldPost", "prepareWorldDelivery"],
   }],
   [host + "services/companion-runtime.ts", "resources", {
@@ -703,8 +704,8 @@ export function catalog(ctx) {
       "Penguin 按 `ifaces.json` 把提供者的实现交给声明依赖的插件模块。可从包里导入类型，不等于已取得相应服务。",
       inventoryRows(types.filter((t) => pluginIfaces.has(t.name))),
       "## 运行时契约",
-      "宿主以 " + iface("EmaInput") + " 接收来信。回合提交后，" + iface("PersonaChatSession") +
-        " 表示可读的会话快照。宿主按角色选择 " + iface("Memory") + "。默认实现从前台可见的记录组成 " + iface("ActorFrame") +
+      "宿主以 " + iface("EmaInput") + " 接收来信，通过 " + iface("ActorConnection") + " 接入角色会话。" + iface("PersonaChatSession") +
+        " 是宿主读取的会话快照。宿主按角色选择 " + iface("Memory") + "。默认实现从前台可见的记录组成 " + iface("ActorFrame") +
         "；后台另从符合条件的回合提取场景，更新 " + iface("CompanionCognitiveState") + " 中的索引。",
       inventoryRows(types.filter((t) => !pluginIfaces.has(t.name))),
     ),

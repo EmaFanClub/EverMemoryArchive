@@ -249,6 +249,7 @@ export function prepareMicroDream(chat:unknown, actor:string, now:number, audien
 }
 
 const substantial=(t:Term)=>typeof t==="number" || t.length>=4;
+const localLimit=5;
 
 /** Optional prior positions are references only. Recheck them without opening another menu. */
 export function localRecollection(source:ActorEvidence, cue:string|Cue, visible:number, positions?:readonly number[]):MicroDream|undefined {
@@ -318,25 +319,38 @@ export function localRecollection(source:ActorEvidence, cue:string|Cue, visible:
   }
   for (const i of chosen) follow(topics[i]);
   if (visibleSeed!==undefined) follow(background[visibleSeed]);
-  while (chosen.length<5) {
+  while (chosen.length<localLimit) {
     const next=order(gain).find(i=>gain[i]>Math.LN2 && !chosen.includes(i));
     if (next===undefined) break;
     chosen.push(next);
-    if (chosen.length<5) follow(topics[next]);
+    if (chosen.length<localLimit) follow(topics[next]);
   }
   const picks=chosen.map(n=>({index:rows[n].i,item:rows[n].item}));
   return picks.length ? {now:source.now,picks} : undefined;
 }
 
+/** Only new positions spend a warm handle's allowance. Re-rank any prior
+ * suggestions against the current evidence instead of copying old words. */
+export function supplementLocal(source:ActorEvidence, cue:string|Cue, visible:number,
+  positions:readonly number[], known:readonly number[]=[], current?:MicroDream) {
+  const picks=current?.picks.filter(p=>!known.includes(p.index))??[];
+  const room=localLimit-picks.length;
+  if (!room) return;
+  const missing=positions.filter(i=>!known.includes(i) && !picks.some(p=>p.index===i));
+  const prior=localRecollection(source,cue,visible,missing);
+  return prior && picks.length ? {...prior,picks,supplement:prior.picks.slice(0,room)} : prior;
+}
+
 // A position is a reference, never authority to disclose a line to a new audience.
 export function recollect(chat:unknown, actor:string, now:number, audience:ActorAudience|undefined,
-  positions:readonly number[], visible:number):MicroDream|undefined {
+  positions:readonly number[], visible:number, primary?:ReadonlySet<number>):MicroDream|undefined {
   if (!positions.length) return;
   const wanted=new Set(positions), items=new Map<number,DialogueItem>();
   const source=actorEvidence(chat,actor,now,audience);
   for (const {i,item} of source.lines(undefined,{wanted,visible})) items.set(i,item);
   const picks=[...wanted].filter(i=>items.has(i)).map(index=>({index,item:items.get(index)!}));
-  return picks.length ? {now,picks} : undefined;
+  if (!picks.length) return;
+  return primary ? {now,picks:picks.filter(p=>primary.has(p.index)),supplement:picks.filter(p=>!primary.has(p.index))} : {now,picks};
 }
 
 export async function microDream(chat:unknown, actor:string, now:number, audience:ActorAudience|undefined,

@@ -1,21 +1,6 @@
 import type { ActorMessage } from "@prism-shadow/ema-transcript/reader.js";
 import type { ActorSession } from "@prism-shadow/ema-actor";
 import { actorEvidence, type ActorAudience, type DialogueItem } from "@prism-shadow/ema-cognition/evidence.js";
-import type { RouteKey } from "@prism-shadow/ema-core/config.js";
-import { isPrivateWorld, privateOrigin } from "@prism-shadow/ema-world/settings.js";
-
-/** Use an installed scope only for the route it actually binds. Outside a
- * pin a fully qualified channel still identifies its own audience. */
-export function memoryScope(
-  world: string, channel: string, pin?: RouteKey,
-): string | undefined {
-  if (!world || !channel) return;
-  if (isPrivateWorld(world)) return privateOrigin(world, channel) ? "studio:chat" : undefined;
-  if (pin?.world === world && pin.channelId === channel) {
-    return pin.scope && pin.scope !== "studio:chat" ? pin.scope : undefined;
-  }
-  return channel.startsWith(world + ":") && channel !== pin?.scope ? channel : undefined;
-}
 
 /** Default for identity and evidence together. Callers can pass their actual room. */
 export const DEFAULT_ACTOR_CONTEXT_BYTES = 32 * 1024;

@@ -187,14 +187,14 @@ if (process.argv[2]==="--locomo") {
     return view({...chat,messages:[...chat.messages,row]},now);
   }
   function project(source,ids,now) {
-    const {frame,active}=source;
-    const missing=ids.filter(i=>i<active.seen-source.direct.visible);
+    const {frame,direct}=source;
+    const missing=ids.filter(i=>!direct.presented.includes(i));
     const picks=missing.map(i=>source.available.get(i)).filter(Boolean);
     const selection=picks.length?{now,picks}:undefined;
-    const cold=picks.length ? actorProjection(frame,"message",limit,selection) : source.direct;
+    const cold=picks.length ? actorProjection(frame,"message",limit,selection) : direct;
     assert.ok(Buffer.byteLength(cold.context)<=limit);
     const suffix=cold.visible-cold.recalled.length;
-    const included=ids.every(i=>i>=active.seen-suffix || cold.recalled.includes(i));
+    const included=ids.every(i=>cold.presented.includes(i));
     return {missing,picks,selection,cold,suffix,included};
   }
   async function measure(sessions,qa,last,co) {
@@ -218,8 +218,8 @@ if (process.argv[2]==="--locomo") {
     initial.available=available(directory);
     const recent=rows.filter(m=>now-m.at<=72*hour).length;
     const month=rows.filter(m=>now-m.at<=30*24*hour).length;
-    const carried=Math.min(recent,direct.visible);
-    if (direct.visible>=month) rolling.wholeMonth++;
+    const carried=direct.presented.filter(i=>now-rows[i].at<=72*hour).length;
+    if (direct.presented.filter(i=>now-rows[i].at<=30*24*hour).length===month) rolling.wholeMonth++;
     rolling.windows++;
     rolling.recent+=recent;
     rolling.carried+=carried;

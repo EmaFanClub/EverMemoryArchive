@@ -192,7 +192,7 @@ describe("World router and Penguin channel", () => {
 
       batcher.onBatch((batch) => {
         batches.push([...batch]);
-        batcher.markCompleted(batch.map((b) => b.id));
+        batcher.markCompleted(batch);
       });
 
       batcher.push({

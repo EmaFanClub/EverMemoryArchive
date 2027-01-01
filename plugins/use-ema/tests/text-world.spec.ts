@@ -14,7 +14,7 @@ import { getAgentStateDir } from "../src/shared.js";
 import { createPersona } from "../src/services/persona-store.js";
 import { actorTools } from "./actor-tools.js";
 import { buildCompanionChatPrompt, sendPersonaChatMessage } from "../src/studio-chat.js";
-import type { PersonaChatSession } from "../src/services/chat-session.js";
+import { chatStore, type PersonaChatSession } from "../src/services/chat-session.js";
 import { openTextWorld } from "../src/services/text-world.js";
 import * as camera from "../../ema-world-room-hd0/src/private-lens.js";
 import { roomView } from "../../ema-world-room-hd0/src/room-turn.js";
@@ -93,6 +93,8 @@ it("keeps identical WebUI and Room words distinct from input through commit", as
       return chat;
     };
     const web=await request();
+    const log=chatStore(join(runtime.personasDir,"demo"));
+    const generation=log.head()?.actorSession?.id;
     expect(readFileSync(file,"utf8")).toContain(actions.mcpUrl!());
     expect(web.reply.text).toBe("好。");
     expect(web.motion).toBeUndefined();
@@ -100,8 +102,9 @@ it("keeps identical WebUI and Room words distinct from input through commit", as
     expect(spoken).toMatchObject({state:"done",say:"好。",motion:{skill:"nod"},voiceId:expect.any(String)});
     expect(spoken).not.toHaveProperty("delivery");
     const chat=await history();
-    expect(web.chat.actorSession.id).toBeTruthy();
-    expect(chat.actorSession?.id).toBe(web.chat.actorSession.id);
+    expect(generation).toBeTruthy();
+    expect(log.head()?.actorSession?.id).toBe(generation);
+    for(const view of [web.chat,chat]) expect(view).not.toHaveProperty("actorSession");
     expect(chat.messages).toHaveLength(4);
     for (const [i,world,channel] of [[0,"webui","webui:chat"],[1,"hd0","hd0:room"]] as const) {
       const [input,reply]=chat.messages.slice(i*2);

@@ -1,5 +1,5 @@
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { homedir } from "node:os";
 import { isDeepStrictEqual } from "node:util";
 import { parse } from "smol-toml";
@@ -14,8 +14,12 @@ import { leisureMeter } from "./budget-ledger.js";
 import { defaultMemory, type Memory } from "./session-memory.js";
 import { ActorActions } from "./actor-actions.js";
 import { actorBinding } from "./actor-binding.js";
-import { runObservation } from "./actor-runner.js";
-import { prepareWorldDelivery } from "./chat-session.js";
+import { runActorSession } from "@prism-shadow/ema-actor";
+import { observationPrompt } from "@prism-shadow/ema-cognition/world-turn.js";
+import { audienceScope } from "@prism-shadow/ema-world/settings.js";
+import type { PersistentSessionResponse } from "@prism-shadow/ema-penguin/sse-stream.js";
+import { actorConnection, assembleBoundTurn, resolveActorContext } from "./actor-context.js";
+import { enqueueCompanionTurn, prepareWorldDelivery } from "./chat-session.js";
 import { publishedInstance } from "./persona-store.js";
 import type { OpenScene, WorldClient } from "../world-client.js";
 import { canVisit } from "../children.js";
@@ -92,6 +96,72 @@ export async function startActor(home: string, { binding, residence, fail, ...op
     await close?.();
     throw Error(offline(error).reason);
   }
+}
+
+export type ObservationOwner = {
+  role:string; dataRoot:string; configPath:string; signal:AbortSignal;
+  model:{provider:string; model_id:string};
+  actors:Actors;
+  reserve():void;
+  settle(metrics:PersistentSessionResponse["metrics"]):void;
+};
+
+// No parallel conversation, parser or action executor. Whether someone spoke
+// or a change caught her attention, the same actor owns the foreground.
+export function runObservation(owner:ObservationOwner, observation:WorldObservation) {
+  const {role, dataRoot, configPath, model}=owner;
+  const id=basename(role), dir=dirname(role);
+  const {signal}=owner;
+  const check=(cfg:EmaGlobalConfig)=>{
+    if (realpathSync(join(cfg.personasDir,id))!==realpathSync(role)) throw Error("invalid_binding");
+    const local=cfg.model?.personas?.[id];
+    const provider=local?.provider || cfg.model?.provider, name=local?.modelId || cfg.model?.modelId;
+    if (provider && provider!==model.provider || name && name!==model.model_id) throw Error("model_missing");
+  };
+  function checkPending() {
+    if (observation.valid?.() === false) throw Error("expired");
+  }
+  return enqueueCompanionTurn(id,async()=>{
+    checkPending();
+    const cfg=loadEmaGlobalConfig(configPath);
+    check(cfg);
+    const ctx=await resolveActorContext(id,dir,{
+      runtime:{dataRoot,actors:owner.actors},globalCfg:cfg,projectId:project,
+      provider:model.provider,modelId:model.model_id,
+    });
+    const {event,speech,facts,recipient}=observation;
+    const installed=ctx.installation();
+    const actor=installed && assembleBoundTurn(installed.binding,event,Date.now(),{...installed,log:ctx.chat});
+    if (!actor?.valid()) throw Error("invalid_binding");
+    const peer=recipient?.current();
+    if (recipient && !peer) throw Error("stale");
+    // The foreground grant already owns frame validity, including at commit.
+    function validateAudience() {
+      const fresh=loadEmaGlobalConfig(configPath);
+      check(fresh);
+      if (peer) {
+        const {world,channel}=peer;
+        const live=recipient?.current();
+        const scope=(c:EmaGlobalConfig)=>audienceScope(world,channel,c.activities?.personas?.[id]);
+        if (live?.world!==world || live.channel!==channel || live.outgoing!==peer.outgoing ||
+            scope(fresh)!==scope(cfg)) throw Error("stale");
+      }
+    }
+    const {included,shared} = await runActorSession(ctx.chat, actorConnection(ctx, {
+      ...observationPrompt(event, facts, peer?.outgoing),
+      frame:actor, scene:observation, signal, validate:validateAudience,
+      targets:speech ? [speech, ...(recipient?.targets ?? [])] : recipient?.targets,
+      discover:event === "clock" && cfg.activities?.personas[id]?.publicShelf,
+      beforeSubmit() { checkPending(); owner.reserve(); },
+      onSubmitted:observation.submitted,
+      finish({metrics}) {
+        owner.settle(metrics);
+        validateAudience();
+        signal.throwIfAborted();
+      },
+    }));
+    return {included,shared};
+  },dir,signal);
 }
 
 // Enrol a published creation, not a name from a directory scan.

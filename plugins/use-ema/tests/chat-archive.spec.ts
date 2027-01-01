@@ -212,11 +212,11 @@ describe("archive safety",()=>{
     expect(first.messages).toEqual([]);
     expect(existsSync(f.file)).toBe(false);
     expect(existsSync(f.store.file)).toBe(false);
-    f.store.update(first,latest=>{latest.title="new";return true;});
+    f.store.update(first,latest=>{latest.title="new";return "write";});
     f.store.update(competing,latest=>{
       expect(latest.title).toBe("new");
       latest.messages.push({id:"msg_c_more",role:"companion",speaker:f.id,text:"later",at:first.updatedAt});
-      return true;
+      return "write";
     });
     expect(f.read().title).toBe("new");
     expect(f.read().messages.map(m=>m.id)).toEqual(["msg_c_more"]);
@@ -417,7 +417,7 @@ describe("Studio chat refresh",()=>{
     f.store.reset({...log,resetId:randomUUID()});
     const reset=await f.get(latest);
     expect(reset.status).toBe(200);
-    f.store.claim(hash("sha256", "key"),hash("sha256", "fp"));
+    f.store.turn(hash("sha256", "key"),"pair",{fp:hash("sha256", "fp")});
     expect((await f.get(reset.headers.get("etag")!)).status).toBe(304);
   });
 
@@ -450,6 +450,7 @@ describe("Studio chat refresh",()=>{
     for(const response of [await f.get(),await f.post(request),await f.post(request)]){
       expect(response.status).toBe(200);
       const {chat}=await response.json();
+      expect(chat).not.toHaveProperty("actorSession");
       expect(chat.messages[0].byline).toEqual({name:"小北",source:"QQ 群聊"});
       expect(chat.messages[1].byline).toEqual({name:expect.stringMatching(/^访客·[a-f0-9]{8}$/),source:"QQ 私聊"});
       expect(chat.messages[2].byline).toEqual({name:"对方",source:"QQ"});

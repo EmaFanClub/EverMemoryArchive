@@ -21,18 +21,15 @@ it("routes attachments and acknowledgements by World without rewriting message I
     expect(queue.push({ ...one, partId: "elsewhere" })).toBe(false); // same World
     expect(queue.peekPending({ world: "two", partId: "room", limit: 1 }))
       .toMatchObject([{ world: "two", id: two.id }]);
-    expect(queue.attachToPending(two.id, media)).toBe(false);
     expect(queue.attachToPending({ ...two, partId: "elsewhere" }, media)).toBe(false);
     expect(queue.attachToPending(two, media)).toBe(true);
-    queue.markCompleted([two.id]); // ambiguous legacy ID
     const drained = await queue.flush();
     expect(drained.map(({ world, id, attachments }) => [world, id, attachments])).toEqual([
       ["one", one.id, undefined], ["two", two.id, media],
     ]);
-    queue.requeue([one.id]);
-    expect(queue.peekPending()).toEqual([]);
-    queue.requeue([one]);
-    expect(queue.attachToPending(one.id, media)).toBe(false); // even with only one pending
+    queue.requeue([one, two]);
+    queue.markCompleted([two]);
+    expect(queue.attachToPending(two, media)).toBe(false); // only the namesake is still pending
     expect(await queue.flush()).toMatchObject([one]);
   } finally { queue.dispose(); }
 });

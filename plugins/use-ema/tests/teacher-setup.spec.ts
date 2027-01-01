@@ -743,13 +743,13 @@ function offlineHost(request?: ConstructorParameters<typeof ActorHost>[3], relea
   return host;
 }
 
-function offlineActor(perform: (tools: ReturnType<typeof actorTools>) => Promise<void>) {
+function offlineActor(perform: (tools: ReturnType<typeof actorTools>, input: string) => Promise<void>) {
   return vi.spyOn(PenguinServerLLMClient.prototype,"runInPersistentSession").mockImplementation(async (prompt,opts) => {
     const sessionId=opts!.sessionId??"fixture-session";
-    const input=typeof prompt==="function" ? await prompt(sessionId) : opts!.resumedPrompt ?? prompt;
+    const input=typeof prompt==="function" ? await prompt(sessionId) : prompt;
     opts!.beforeSubmit!(sessionId);
     opts!.onSubmitted?.();
-    await perform(actorTools((actor as ActorHost).actions,sessionId,input));
+    await perform(actorTools((actor as ActorHost).actions,sessionId,input),input);
     return { sessionId, createdNewSession:!opts!.sessionId,
       text:"", thinking:"", toolCallsCount:1, metrics:{
         ...emptyMetrics(),promptTokens:200,responseTokens:30,totalTokens:230,
@@ -764,7 +764,11 @@ it("runs the published actor from Teacher without a room, resumes once and respe
   const model = { provider: "custom", model_id: "offline-model" };
   const pricing = { unit: "usd_per_mtok", cache_write: 2, cache_read: 0.2, output: 10 };
   const home = join(dirname(cfg().configPath), "actors", id, "state");
-  const movement = offlineActor(async tools => {
+  const movement = offlineActor(async (tools, input) => {
+    expect(input).not.toMatch(/<OS>|<Action|intent=/);
+    expect(input).toContain('<Event kind="clock"');
+    expect(input).toMatch(/^here: \S+ \([^)]*\broom\b/m);
+    expect(input).not.toMatch(/"seconds"|reach:|lifeUpdate|<Input>/);
     expect(await tools.act("room", "move", { object: "desk" })).toMatchObject({stage:"completed"});
   });
   const {calls}=movement.mock;
@@ -782,12 +786,7 @@ it("runs the published actor from Teacher without a room, resumes once and respe
     await vi.waitFor(() => expect(host.port(id)?.body()).toMatchObject({current:{place:"desk"}}), { timeout: 12000 });
     expect(calls).toHaveLength(1);
     expect(calls[0][1]?.approvalMode).toBeUndefined();
-    expect(calls[0][0]).not.toMatch(/<OS>|<Action|intent=/);
     expect(calls[0][1]).toMatchObject({agentId:"demo_reader",modelId:"offline-model"});
-    expect(calls[0][0]).toContain('<Event kind="clock"');
-    expect(calls[0][0]).toMatch(/^here: \S+ \([^)]*\broom\b/m);
-    expect(calls[0][0]).not.toMatch(/"seconds"|reach:|lifeUpdate|<Input>/);
-    expect(calls).toHaveLength(1);
     expect(getOrCreateBudgetLedgerForPersona(id, cfg().personasDir)!.listRecentEntries()).toMatchObject([
       { world: "hd0", costUsd: 0.0007, promptTokens: 200, responseTokens: 30 },
     ]);
@@ -855,7 +854,9 @@ it("a separately granted Teacher resident uses the same first-turn device proof 
     return { ok: true, channelId: channel, result: { id: "fixture-ack" } };
   };
   const message = "一起去听弦乐吗？";
-  const replyMock = offlineActor(async tools => {
+  let cold = "";
+  const replyMock = offlineActor(async (tools, input) => {
+    cold = input;
     const phone = tools.target(/用手机在 QQ 群里说话/);
     expect(await tools.post([message], phone)).toMatchObject({stage:"queued"});
   });
@@ -901,24 +902,23 @@ it("a separately granted Teacher resident uses the same first-turn device proof 
     await vi.waitFor(() => expect(host.status(id).attention).not.toBe("deciding"), {timeout:12000});
     expect(replyMock).toHaveBeenCalledOnce();
     await replyMock.mock.results[0].value;
-    const [cold,options] = replyMock.mock.calls[0];
+    const [,options] = replyMock.mock.calls[0];
     expect(options).toMatchObject({agentId:"demo_contact"});
     expect(options?.sessionId).toBeUndefined(); // no verified actor binding on the legacy transport
     expect(cold).toContain("对方欢迎你主动来聊天。");
     expect(cold).toContain("我答应了叫她阿南。");
     expect(cold).toContain("以后叫我阿南吧");
     // Her own history can inform the decision. It is neither a new input nor a delivery.
-    const history = JSON.parse(String(cold).match(/<ActorContext>(.*?)<\/ActorContext>/s)?.[1] ?? "{}");
+    const history = JSON.parse(cold.match(/<ActorContext>(.*?)<\/ActorContext>/s)?.[1] ?? "{}");
     expect(history.dialogue[0]).toEqual([expect.stringContaining("qqbot"),"","以后叫我阿南吧"]);
     expect(history.dialogue[1].slice(1)).toEqual(["","","好呀，阿南"]);
     expect(history.dialogue.at(-1)).toEqual([expect.stringContaining("studio"),"","private-text","private-reply"]);
     expect(cold).toContain("private-scene");
     expect(cold).toContain("other-channel");
-    const wire = [cold,options!.resumedPrompt].join();
-    expect(wire).toContain("<Observation>");
+    expect(cold).toContain("<Observation>");
     expect(history.current).toBeDefined();
-    expect(wire).not.toMatch(/raw-os|foreign-reply|orphan-input|unscoped-scene|<Input\b/);
-    expect(wire).not.toContain(pin);
+    expect(cold).not.toMatch(/raw-os|foreign-reply|orphan-input|unscoped-scene|<Input\b/);
+    expect(cold).not.toContain(pin);
     expect(sent).toEqual([]);
     expect(savedChat().messages).toHaveLength(6);
     await vi.advanceTimersByTimeAsync(13000);

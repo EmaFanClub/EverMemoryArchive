@@ -382,12 +382,7 @@ export class QQBotObserverBridge {
             this.deps.onObserverFaceLateMatch({
               messageId: pendingMsg.itemId,
               channelId: pendingMsg.channelId,
-              senderId: pendingMsg.senderId,
-              senderName: pendingMsg.senderName,
-              summary: record.summary,
               attachment,
-              timestamp: record.eventTime,
-              targetPersona: pendingMsg.targetPersona,
             }),
           ).catch((err) => {
             console.error("[EMA QQBot] Error in onObserverFaceLateMatch:", err);

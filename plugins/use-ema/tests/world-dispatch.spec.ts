@@ -2,6 +2,11 @@ import { beforeEach, expect, it, vi } from "vitest";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { ActorStore } from "@prism-shadow/ema-transcript/store.js";
+import type { PersistentSessionOptions } from "@prism-shadow/ema-penguin/sse-stream.js";
+import { ActorActions } from "../src/services/actor-actions.js";
+import { noMemory } from "../src/services/session-memory.js";
+import { actorTools } from "./actor-tools.js";
 import { chatStore } from "../src/services/chat-session.js";
 import { claimedWorld } from "../src/services/world-dispatch.js";
 
@@ -15,26 +20,37 @@ beforeEach(() => {
   mkdirSync(directory);
   spend.mockClear();
   finish.mockClear();
-  return () => rmSync(root, { recursive: true, force: true });
+  return () => { vi.restoreAllMocks(); rmSync(root, { recursive: true, force: true }); };
 });
-vi.mock("../src/services/actor-context.js", () => ({
-  resolveActorContext: async () => ({
-    safeId: "fixture", directory, instance: "published", actions: { requestWorld: request },
-    encounter: { remote: () => ({ finish, worlds: { invitation } }) },
-    chat: { personaId: "fixture", agentId: "fixture", title: "test", updatedAt: new Date().toISOString(), messages: [] },
-  }),
+vi.mock("../src/services/actor-context.js", async original => ({
+  ...await original<typeof import("../src/services/actor-context.js")>(),
+  resolveActorContext: async () => {
+    const actions = Object.assign(new ActorActions(), { requestWorld: request });
+    const chat = { personaId: "fixture", agentId: "fixture", title: "test", updatedAt: new Date().toISOString(), messages: [] };
+    return {
+      safeId: "fixture", directory, instance: "published", actions, chat, memory: noMemory(),
+      installation: () => undefined, mcpUrl: "offline", projectId: "test", identity: "fixture",
+      encounter: { remote: () => ({ finish, worlds: { invitation } }) },
+      transport: { kind: "penguin", client: {
+        async runInPersistentSession(prompt: string, options: PersistentSessionOptions) {
+          options.beforeSubmit?.("offline");
+          options.onSubmitted?.();
+          return { sessionId: "offline", ...await run(actorTools(actions, "offline", prompt), chat) };
+        },
+      } },
+    };
+  },
 }));
-vi.mock("../src/services/actor-runner.js", () => ({ runForeground: run }));
 vi.mock("../src/services/budget-ledger.js", () => ({ recordSessionBudgetSpend: spend }));
 vi.mock("../src/services/trajectory-store.js", () => ({ noteTurn() {} }));
 
 // Each line is a separate post; a broken stream can follow any acknowledged prefix.
 function replies(lines: string[], disconnect: boolean) {
-  run.mockImplementationOnce(async (_, { targets: [{ post: reply }], worlds }) => {
-    expect(worlds.invitation).toBe(invitation);
-    for (const line of lines) await reply([line], () => {});
+  run.mockImplementationOnce(async ({ post, act }) => {
+    expect(await act()).toMatchObject({ worlds: expect.arrayContaining(["invitation"]) });
+    for (const line of lines) await post([line]);
     if (disconnect) throw Error("disconnected");
-    return { res: { text: "private" }, commit: () => ({ actorSession: { id: "logical" } }) };
+    return { text: "private" };
   });
 }
 
@@ -70,44 +86,48 @@ it("commits each ACK before the next request, preserving interleaved device spee
   const snapshots: string[][] = [];
   const stages: string[] = [];
   const ids = ["one", "two", "two", undefined];
-  request.mockImplementation((_, init) => {
-    if (init.method === "POST") return { ok: true, channelId: "club", messageId: ids.shift() };
-    snapshots.push(rows().map(m => m.text));
-    return {};
-  });
-  run.mockImplementationOnce(async ({ chat }, { targets: [{ post: reply }] }) => {
-    await reply(["first"], () => {});
-    store.append(chat, { id: "side", world: "web", channel: "club", role: "companion",
-      speaker: "fixture", at: chat.updatedAt, text: "device" });
-    for (const text of ["second", "duplicate", "unknown"]) await reply([text], () => {});
+  run.mockImplementationOnce(async ({ post }, chat) => {
+    request.mockImplementation((_, init) => {
+      if (init.method === "POST") return { ok: true, channelId: "club", messageId: ids.shift() };
+      snapshots.push(rows().map(m => m.text));
+      if (snapshots.length === 1) store.append(chat, { id: "side", world: "web", channel: "club", role: "companion",
+        speaker: "fixture", at: chat.updatedAt, text: "device" });
+      return {};
+    });
+    await post(["first", "second"]);
+    for (const text of ["duplicate", "unknown"]) await post([text]);
     throw Error("disconnected");
   });
   await expect(claimedWorld.inbound("fixture", batch, "fixture", {
     inboundStage: stage => stages.push(stage),
   })).rejects.toThrow("disconnected");
-  expect(stages).toEqual(["handoff", "posted"]);
+  expect(stages).toEqual(["submitted", "handoff", "posted"]);
   expect(snapshots).toEqual([["heard", "first"], ["heard", "first", "device", "second"], ["heard", "first", "device", "second"]]);
   expect(rows().map(m => m.actorTurn)).toEqual([1, 1, undefined, 4]);
   expect(rows()[0]).toMatchObject({ id: "in", senderId: "one", world: "web", channel: "club",
     at: new Date(batch[0].timestamp).toISOString() });
-  expect(store.head()?.actorSession).toBeUndefined();
+  expect(rows().map(m => m.actorPost)).toEqual([undefined, undefined, undefined, 1]);
+  const anchor = store.head()?.actorSession;
+  expect(anchor).toMatchObject({ id: expect.any(String), start: 0, seen: 0 });
+  expect(anchor?.handle).toBeUndefined();
   expect(spend).not.toHaveBeenCalled();
 });
 
 it.each(["inbound", "defer"])("settles %s once before a failed commit without rewriting confirmed speech", async mode => {
   const metrics = { promptTokens: 10, responseTokens: 4, costUsd: 0.01 };
   request.mockResolvedValue({ ok: true, messageId: "out", channelId: "club" });
-  const commit = vi.fn(() => { throw Error("archive changed"); });
-  run.mockImplementationOnce(async (_, { targets: [{ post: reply }] }) => {
-    await reply(["first"], () => {});
-    return { res: { metrics }, commit };
+  const commit = vi.spyOn(ActorStore.prototype, "update").mockImplementationOnce(() => { throw Error("archive changed"); });
+  run.mockImplementationOnce(async ({ post }) => {
+    await post(["first"]);
+    return { metrics };
   });
   const turn = mode === "inbound" ? claimedWorld.inbound("fixture", batch, "fixture") :
     claimedWorld.defer("fixture", { world: "web", channelId: "club", waitedSeconds: 60, reason: "busy" }, "fixture");
   await expect(turn).rejects.toThrow("archive changed");
   expect(spend).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ metrics, instance: "published", world: "web" }));
   expect(spend).toHaveBeenCalledBefore(commit);
-  expect(commit).toHaveBeenCalledExactlyOnceWith();
+  expect(commit).toHaveBeenCalledOnce();
+  expect(finish).not.toHaveBeenCalled();
   expect(chatStore(directory).read()?.messages.map(m => m.text)).toEqual(mode === "inbound" ? ["heard", "first"] : ["first"]);
 });
 
@@ -121,16 +141,16 @@ it("a reset during a send cannot move its ACK to the new archive or authorize an
       updatedAt: new Date().toISOString(), messages: [], resetId: "new" });
     return { ok: true, channelId: "club", messageId: "delivered" };
   });
-  const commit = vi.fn();
-  run.mockImplementationOnce(async (_, { targets: [{ post: reply }] }) => {
-    expect(await reply(["first"], () => {})).toMatchObject({ sentCount: 1, messageIds: ["delivered"] });
-    await reply(["next"], () => {});
-    return { res: { metrics: { promptTokens: 1 } }, commit };
+  const commit = vi.spyOn(ActorStore.prototype, "update");
+  run.mockImplementationOnce(async ({ post }) => {
+    expect(await post(["first"])).toMatchObject({ sentCount: 1, messageIds: ["delivered"] });
+    await post(["next"]);
+    return { metrics: { promptTokens: 1 } };
   });
   await expect(claimedWorld.inbound("fixture", batch, "fixture", {
     inboundStage: stage => stages.push(stage),
   })).rejects.toMatchObject({ code: "changed" });
-  expect(stages).toEqual(["handoff", "posted", "returned"]);
+  expect(stages).toEqual(["submitted", "handoff", "posted", "returned"]);
   expect(sends).toEqual(["first"]);
   expect(store.read()?.messages).toEqual([]);
   expect(spend).toHaveBeenCalledOnce();
@@ -151,6 +171,7 @@ it.each(["ok", "unknown", "refused"])("only an explicit refusal can restore repl
   await expect(claimedWorld.inbound("fixture", batch, "fixture", {
     inboundStage: stage => trace.push(stage),
   })).rejects.toThrow("disconnected");
+  expect(trace.shift()).toBe("submitted");
   expect(trace).toEqual(first === "refused"
     ? ["handoff", "first", "refused", "handoff", "second", "refused"]
     : ["handoff", "first", first === "ok" ? "posted" : "uncertain", "second"]);

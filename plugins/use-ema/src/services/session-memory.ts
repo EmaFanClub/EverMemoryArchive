@@ -11,6 +11,7 @@ import { warnNonFatal } from "../shared.js";
 import type { PersonaChatSession } from "./chat-session.js";
 import { createCompanionMicroDreamCoordinator } from "./companion-lifecycle.js";
 import { localReader, memoryReader, MemoryReaders } from "./memory-reader.js";
+import { readPersonaCognition } from "./persona-sync.js";
 import { encounter, sharedRecall } from "./shared-turn.js";
 
 export type MemoryInput = {
@@ -40,7 +41,7 @@ type ArchiveInput = MemoryInput & {
 };
 type Slice = Omit<MemoryTurn,"commit"> & Partial<Omit<ReturnType<typeof actorProjection>,"privateWords">>;
 export type Reading = {
-  project?(active?:ActorSession):Slice;
+  project(active?:ActorSession):Slice;
   submitted?(check:()=>void):void;
   commit?(saved:PersonaChatSession,positions:readonly number[],check:()=>void):void;
   failed?():void;
@@ -54,7 +55,7 @@ export type OpenTurn = Slice & Reading & {
 
 // An adapter may spread a built-in and replace open. Only the original
 // functions can consume the private archive or reuse its session identity.
-const local={encounter};
+const local={encounter,readPersonaCognition};
 type Archive=typeof local & {createCoordinator?:typeof createCompanionMicroDreamCoordinator};
 const standard:Archive={...local,createCoordinator:createCompanionMicroDreamCoordinator};
 const engines=new WeakMap<Memory["open"],{id:string;archive?:Archive}>();
@@ -99,7 +100,8 @@ export function openMemory(memory:Memory,input:ArchiveInput):OpenTurn {
   const turn=open.call(memory,{actor,projectId,instance,event,now,
     audience:audience && {world:audience.world,channel:audience.channel,scope:audience.scope},
     log:log && {resetId:log.resetId},budget:Math.max(0,budget-Buffer.byteLength(current)-(current?1:0))});
-  return {current,context:turn.context,privateWords:turn.privateWords,recall:turn.recall?.bind(turn),
+  const slice={context:turn.context,privateWords:turn.privateWords};
+  return {...slice,current,project:()=>slice,recall:turn.recall?.bind(turn),
     commit:turn.commit && audience ? async (saved,positions)=>{
       const lines=positions.map(i=>saved.messages[i]).filter(m=>m.world===audience.world && m.channel===audience.channel && m.text.trim())
         .map(({role,text,at})=>({role,text,at}));
@@ -111,7 +113,7 @@ export function openMemory(memory:Memory,input:ArchiveInput):OpenTurn {
 
 // The same snapshot supports a hot handle and the cold fallback. A late
 // question sees fresh eligibility, not a second pass over the same evidence.
-function archive(input:ArchiveInput, read?:ReturnType<typeof memoryReader>, extra=0):Slice & Pick<OpenTurn,"prepare"|"refit"> {
+function archive(input:ArchiveInput, read?:ReturnType<typeof memoryReader>, extra=0):Omit<OpenTurn,"commit"> {
   const {directory,actor,log,binding,audience,now,budget,event}=input;
   const source=log && actorEvidence(log,actor,now,audience);
   const experience:ActorFrame["experience"]=[];
@@ -137,18 +139,16 @@ function archive(input:ArchiveInput, read?:ReturnType<typeof memoryReader>, extr
   }
   return Object.assign(direct,{
     refit,
+    project:(active?:ActorSession)=>refit(budget,active),
     recall:source && (query=>recallMemory(directory,source,query,frame.experience)),
     prepare:read && source ? async ({now:at,batch,active,bound,validate,signal,cue}) => {
       const current=at===now ? source : actorEvidence(log!,actor,at,audience);
       let expanded:Slice|undefined;
       const lookup=await read(current,batch,direct.visible,bound,validate,signal,credit=>{
-        if (!input.elastic || (active && !active.recalled?.length)) return false;
+        if (!input.elastic) return false;
         const limit=Math.min(budget+elasticBytes,Buffer.byteLength(direct.context)+credit);
-        const full=direct.complete(current,at,audience,limit);
-        // Seen is not delivered: every extra line must have reached this handle.
-        if (!full?.recalled.length || (active && !full.recalled.every(i=>active.recalled?.includes(i)))) return false;
-        expanded=full;
-        return true;
+        expanded=direct.complete(current,at,audience,limit,active);
+        return !!expanded;
       },cue);
       if (!lookup) return;
       const project=(resume?:ActorSession)=>{
@@ -159,5 +159,5 @@ function archive(input:ArchiveInput, read?:ReturnType<typeof memoryReader>, extr
       return {project, submitted:lookup.submitted, failed:lookup.failed,
         commit:(saved,positions,check)=>lookup.commit(saved,positions,visibleAfter,check)};
     } : undefined,
-  } satisfies Pick<OpenTurn,"prepare"|"recall"|"refit">);
+  } satisfies Pick<OpenTurn,"prepare"|"recall"|"refit"|"project">);
 }

@@ -34,7 +34,7 @@ function setup() {
       {...origin, id:"user", role:"user", speaker:"player", senderId:"player", text:"上一轮问题"},
       {...origin, id:"reply", role:"companion", speaker:actor, text:"上一轮回答", os:"private-sentinel"},
     );
-    return true;
+    return "write";
   });
   const binding = actorBinding(dir, project, space, root)!;
   const history = new Journal(state, now/1000);

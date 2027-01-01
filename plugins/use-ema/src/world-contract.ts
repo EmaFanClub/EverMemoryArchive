@@ -80,17 +80,12 @@ export interface EmaWorldCompanionDispatchResult {
   toolCallsCount?: number;
 }
 
-/** Late push-driven media enrichment for an already-queued or recently-dispatched World message. */
+/** A late attachment identifies an existing message, not a new speaker or turn. */
 export interface EmaWorldMediaEnrichRequest {
   worldId: string;
   channelId: string;
   messageId: string;
-  summary: string;
   attachment: EmaAttachment;
-  senderId?: string;
-  senderName?: string;
-  timestamp?: number;
-  preferredPersonaId?: string;
 }
 
 /** Dependencies passed to a contributed world factory at plugin startup. */
@@ -106,10 +101,7 @@ export interface EmaWorldFactoryDeps {
   dispatchToCompanion?: (
     req: EmaWorldCompanionDispatchRequest,
   ) => Promise<EmaWorldCompanionDispatchResult | null>;
-  /**
-   * Optional zero-timeout Push media enricher: patches an already-pending InputBatcher row
-   * in-place if still queued, or pushes a late attachment item if the message already flushed.
-   */
+  /** Patch the original pending row only. Never dispatch a second message. */
   enrichPendingMessage?: (
     req: EmaWorldMediaEnrichRequest,
   ) => Promise<{ updatedInPlace: boolean } | null>;

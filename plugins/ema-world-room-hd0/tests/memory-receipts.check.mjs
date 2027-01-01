@@ -254,7 +254,7 @@ test("entry takes effect before page end; reading does not settle the last job a
   const {next}=await dimLamp(r,{async follow(view){
     const initial=await view.room("read",{},()=>{});
     // A spread that ends after the first minute wakes the resident next second.
-    l.schedule(r.now,421);
+    l.actionStarted(r.now,421);
     assert.equal(l.next,r.now+421);
     l.r.line=l.r.lines.length-1;
     l.r.clock=1000;

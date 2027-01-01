@@ -1,5 +1,5 @@
 import { expect, it, vi } from "vitest";
-import { attentionDue, attentionDeadline, idleDeadline, retryAttention, resumeAttention } from "../src/attention.js";
+import { attentionDue, attentionDeadline, completedDeadline, idleDeadline, retryAttention, resumeAttention } from "../src/attention.js";
 import { Perception } from "../src/world-attention.js";
 
 it("uses the actor's idle interval, independent of where she may post", () => {
@@ -26,10 +26,18 @@ it("uses the actual lease before the configured idle opportunity, never model-su
   const idle = vi.fn((now: number) => now + 300);
   expect(attentionDeadline(100,400)).toBe(400);
   expect(attentionDeadline(100,idle,190)).toBe(190);
+  expect(attentionDeadline(100,idle,190,420)).toBe(190);
+  expect(attentionDeadline(100.5,idle,undefined,420)).toBe(520);
   expect(attentionDeadline(100,400,109)).toBe(160);
   expect(idle).not.toHaveBeenCalled();
   expect(attentionDeadline(100,idle)).toBe(400);
   expect(idle.mock.calls).toEqual([[100]]);
+});
+
+it("shortens a live action alarm once without scheduling a second wake", () => {
+  expect(completedDeadline(100,130,520)).toBe(160);
+  expect(completedDeadline(100,201.9,520)).toBe(202);
+  expect(completedDeadline(100,202,200)).toBe(200);
 });
 
 const quiet={now:100,next:500,slots:[]};

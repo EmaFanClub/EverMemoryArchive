@@ -16,10 +16,7 @@ const isCall = ({ payload }: AmspRecord) => "type" in payload && payload.type ==
 
 type Task = Parameters<ActorActions["open"]>[1];
 type Call = { tool: ActorTool; input: object; rejected?: boolean };
-const task = {
-  validate() {},
-  memory: { from: "memory-ref", recall() { throw Error("Unexpected recall"); } },
-} satisfies Task;
+const task = { validate() {} };
 
 // Real Penguin Session, Environment and MCP client. Only the model and recipient
 // are synthetic; fetch goes directly to Hono without a socket or a running host.
@@ -126,10 +123,10 @@ it("inspects the current world, acts and recalls in one turn with no speech dest
     check();
     return action ? moved : { actions: ["move"] };
   });
+  const refs = ["memory-ref", here];
   const outputs = await run({
     ...task,
-    turn: new TurnActions({ worlds: { room } }, () => here),
-    memory: { from: "memory-ref", recall },
+    turn: new TurnActions({ worlds: { room }, recall }, () => refs.shift()!),
   }, [
     { tool: "act", input: { here } },
     { tool: "act", input: { here, world } },
@@ -191,7 +188,7 @@ it("binds a post to one running root call, not a matching id on another session"
   const alice = { to: "alice-ref", messages: ["original"] }, bob = { ...alice, to: "bob-ref" };
   const sent: string[] = [];
   const open = (id: string, to: string) => actions.open(id, {
-    ...task, memory: { ...task.memory, from: id },
+    ...task,
     turn: new TurnActions({ targets: [{ label: id, post(_, check) { check(); sent.push(id); return { ok: true }; } }] }, () => to),
   });
   const closeA = open("A", alice.to), closeB = open("B", bob.to);

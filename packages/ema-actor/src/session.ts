@@ -23,36 +23,64 @@ export interface ActorSession {
   recalled?: readonly number[];
 }
 
+export type ActorWrite = "write" | "commit" | "unchanged" | "conflict";
+
 interface ActorLog {
   personaId: string;
   agentId: string;
   resetId?: string;
   actorSession?: ActorSession;
-  messages: readonly unknown[];
+  messages: { actorTurn?: number }[];
 }
 
-interface Connection {
+interface Projection<Shared> {
+  context: string;
+  included?: string[];
+  episodeKey?: string;
+  recalled?: readonly number[];
+  presented?: readonly number[];
+  privateWords?: readonly string[];
+  shared?: Shared;
+}
+
+interface Reading<Log, Shared> {
+  project(active?: ActorSession): Projection<Shared> | undefined;
+  submitted?(check: () => void): void;
+  commit?(saved: Log, positions: readonly number[], check: () => void): void;
+  failed?(): void;
+}
+
+/** The installation supplies the transport, original evidence and actual
+ * action grants. It holds the foreground lease, never a long write transaction. */
+export interface ActorConnection<Log extends ActorLog, Result extends { sessionId: string }, Shared = unknown> {
   transport: ActorSession["transport"];
   project: string;
   identity: string;
-  /** Installation that owns this actor's experiences, independent of the current task. */
   grant?: string;
-  /** One-use material must never enter a transport that another task can resume. */
-  transient?: boolean;
-  privateTurn?: boolean;
-  /** Acquire the current turn's resources only for the resolved handle. */
-  open?(id: string): () => Promise<void>;
-}
-
-type Submitted = Pick<ActorSession, "episodes" | "recalled"> & {
-  /** Exact log positions retained in the submitted projection. */
-  presented?: readonly number[];
-};
-export interface SessionTurn {
-  readonly bound?: ActorSession;
-  readonly active?: ActorSession;
-  current(id?: string): ActorSession | undefined;
-  bind(id: string): ActorSession | undefined;
+  store: { update(seed: Log, change: (latest: Log) => ActorWrite, receiptKey?: string): Log };
+  checkGrant(): void;
+  input: {
+    origin?: string; header?: string; current?: string; prompt: string; facts?: readonly string[];
+    transient?: boolean; privateTurn?: boolean; signal?: AbortSignal;
+    /** World writes each confirmed post immediately with this anchor and returns its actual [start,end). */
+    receipts?: { confirmed: { start: number; end: number }[]; anchor?: ActorSession };
+    receiptKey?: string;
+    /** Settle the turn and return only local rows still to be saved, never the model's final text. */
+    finish?(result: Result): readonly Log["messages"][number][] | void;
+  };
+  actions?: {
+    references: readonly string[];
+    open(id: string, active: ActorSession | undefined, privateWords: readonly string[], coldWords: () => readonly string[]): () => Promise<void>;
+  };
+  prepare(active?: ActorSession, bound?: ActorSession, signal?: AbortSignal): Reading<Log, Shared> | Promise<Reading<Log, Shared>>;
+  /** Transport awaits prompt (after resolving a warm handle), calls beforeSubmit immediately
+   * before sending, onSubmitted only after acceptance, and returns the session that ran it. */
+  run(prompt: (id?: string) => Promise<string>, options: {
+    sessionId?: string;
+    signal: AbortSignal;
+    beforeSubmit(id: string, reserve?: (id: string) => void): void;
+    onSubmitted(): void;
+  }): Promise<Result>;
 }
 
 /** A new binding starts at the snapshot. Replacing its handle does not
@@ -78,64 +106,116 @@ function advance(previous: ActorSession | undefined, before: number, presented: 
   return late.length ? { seen, late } : { seen };
 }
 
-/** Execute once against one snapshot. The caller owns serialization and
- * durable storage. Only after the caller has validated the result can it
- * advance the cursor. World ACKs may already have committed their batch. */
-export async function runActorSession<T extends { sessionId: string }>(
-  start: ActorLog,
-  target: Connection,
-  submit: (turn: SessionTurn) => Promise<T>,
+/** The host serializes user and World messages or selected observations.
+ * The model speaks only through an authorized post, not its final text.
+ * Silence can succeed. Private chat saves a local pair; World posts are
+ * saved on each ACK even if the model fails. Only success can keep a handle. */
+export async function runActorSession<Log extends ActorLog, Result extends { sessionId: string }, Shared>(
+  start: Log, connection: ActorConnection<Log, Result, Shared>,
 ) {
-  const { transport, project, identity, grant, transient } = target;
+  const { transport, project, identity, grant, store, input, actions, checkGrant } = connection;
+  const { transient, receipts } = input;
   const binding = hash("sha256", JSON.stringify([
     start.personaId, start.agentId, start.resetId, project, transport, identity, grant,
   ]));
   const before = start.messages.length;
   const previous = start.actorSession;
-  // A one-use submission cannot borrow a handle. Its actual inputs still count.
   const cursor = previous?.binding === binding && previous.seen <= before ? previous : undefined;
   const bound = transient ? undefined : cursor;
   const active = bound?.handle ? bound : undefined;
   const current = (id?: string) => active?.handle === id ? active : undefined;
 
+  // Anchor the first confirmed batch at this snapshot, not at a later success.
+  const anchor = previous ?? { id: "actor-" + randomUUID(), start: before, transport, binding, seen: before };
+  if (receipts && !previous) receipts.anchor = anchor;
+
+  const cancel = new AbortController();
+  const signal = input.signal ? AbortSignal.any([cancel.signal, input.signal]) : cancel.signal;
+  const reading = connection.prepare(active, bound, signal);
+  let prepared: { memory: Reading<Log, Shared>; slice: Projection<Shared> } | undefined;
   let close: (() => Promise<void>) | undefined;
-  let result: T;
-  try {
-    result = await submit({
-      active, bound, current,
-      bind(id) {
-        close = target.open?.(id);
-        return current(id);
-      },
-    });
-  } finally { await close?.(); }
-  // The caller supplies the rows its own writes actually committed. Other
-  // receipts may have interleaved, even in the same World and channel.
-  function commit(latest: ActorLog, positions: readonly number[] = [], sent?: Submitted) {
-    const end = latest.messages.length;
-    const stored = latest.actorSession;
-    if (latest.personaId !== start.personaId || latest.agentId !== start.agentId ||
-        latest.resetId !== start.resetId || end < before ||
-        positions.some(i => !Number.isSafeInteger(i) || i<before || i>=end))
-      throw Error("Actor archive changed");
-    const resumed = current(result.sessionId);
-    // No snapshot preserves the same handle's markers. An explicit empty
-    // snapshot replaces them, but does not acknowledge any history.
-    const {episodes, recalled} = sent ?? resumed ?? {};
-    const presented = sent?.presented ?? [];
-    if (presented.some(i => !Number.isSafeInteger(i) || i<0 || i>=before)) throw Error("Invalid projection");
-    const privateFrom = resumed?.privateFrom ?? (target.privateTurn ? positions[0] : undefined);
-    const next: ActorSession = {
-      id: previous?.id ?? "actor-" + randomUUID(), start: previous?.start ?? before,
-      ...(!transient ? { handle: result.sessionId } : {}),
-      transport, binding, ...advance(cursor, before, presented, positions),
-      ...(!transient && privateFrom !== undefined ? {privateFrom} : {}),
-      ...(!transient && episodes ? {episodes} : {}),
-      ...(!transient && recalled?.length ? { recalled } : {}),
-    };
-    latest.actorSession = next;
-    // Even a silent turn must restore the handle withdrawn before submission.
-    return positions.length > 0 || JSON.stringify(stored) !== JSON.stringify(next);
+
+  // Select the input only after transport has resolved the handle (including a 404 replacement).
+  async function prompt(id?: string) {
+    const memory = await reading;
+    signal.throwIfAborted();
+    const slice = memory.project(current(id));
+    if (!slice) throw Error("invalid_binding");
+    prepared = { memory, slice };
+    const { origin = "", header, current: perception, prompt: message, facts = [] } = input;
+    return origin + [header, perception, slice.context, message, ...facts, ...(actions?.references ?? [])].filter(Boolean).join("\n");
   }
-  return { result, commit };
+
+  function beforeSubmit(id: string, reserve?: (id: string) => void) {
+    if (!prepared) throw Error("Missing actor input");
+    const { memory, slice } = prepared;
+    const borrowed = current(id);
+    close = actions?.open(id, borrowed, slice.privateWords ?? [], () => memory.project()?.privateWords ?? []);
+    reserve?.(id);
+    // Even a lost response may leave the model remembering this request.
+    if (borrowed) store.update(start, latest => {
+      const held = latest.actorSession;
+      if (!held || latest.agentId !== start.agentId || latest.messages.length < before ||
+          JSON.stringify(held) !== JSON.stringify(borrowed)) return "conflict";
+      delete held.handle;
+      return "write";
+    });
+  }
+
+  let model: Promise<Result> | undefined;
+  let res: Result, saved: Log;
+  const positions: number[] = [];
+  try {
+    model = connection.run(prompt, {
+      sessionId: active?.handle, signal, beforeSubmit,
+      onSubmitted() { prepared?.memory.submitted?.(checkGrant); },
+    }).finally(() => close?.());
+    [res] = await Promise.all([model, reading]);
+    if (!prepared) throw Error("Missing actor input");
+
+    const localRows = input.finish?.(res);
+    checkGrant();
+    const resumed = current(res.sessionId);
+    const { presented = [], episodeKey, recalled } = prepared.slice;
+    if (presented.some(i => !Number.isSafeInteger(i) || i < 0 || i >= before)) throw Error("Invalid projection");
+
+    saved = store.update(start, latest => {
+      const end = latest.messages.length;
+      if (latest.personaId !== start.personaId || latest.agentId !== start.agentId ||
+          latest.resetId !== start.resetId || end < before ||
+          (latest.actorSession && latest.actorSession.id !== anchor.id)) return "conflict";
+
+      // Never attribute a device receipt between two confirmed posts to this turn.
+      for (const range of receipts?.confirmed ?? []) {
+        if (!Number.isSafeInteger(range.start) || !Number.isSafeInteger(range.end) ||
+            range.start < before || range.end > end || range.start >= range.end) return "conflict";
+        for (let i = range.start; i < range.end; ++i) positions.push(i);
+      }
+      for (const line of localRows ?? []) {
+        positions.push(latest.messages.length);
+        latest.messages.push({ ...line, actorTurn: end + 1 });
+      }
+      const next: ActorSession = {
+        id: anchor.id, start: anchor.start, transport, binding,
+        ...advance(cursor, before, presented, positions),
+      };
+      if (!transient) {
+        next.handle = res.sessionId;
+        const first = resumed?.privateFrom ?? (input.privateTurn ? positions[0] : undefined);
+        if (first !== undefined) next.privateFrom = first;
+        if (episodeKey) next.episodes = episodeKey;
+        if (recalled?.length) next.recalled = recalled;
+      }
+      if (!positions.length && JSON.stringify(latest.actorSession) === JSON.stringify(next)) return "unchanged";
+      latest.actorSession = next;
+      return "commit";
+    }, input.receiptKey);
+  } catch (error) {
+    cancel.abort();
+    const [reader] = await Promise.allSettled([reading, model]);
+    if (reader.status === "fulfilled") reader.value.failed?.();
+    throw error;
+  }
+  prepared.memory.commit?.(saved, positions, checkGrant);
+  return { res, saved, included: prepared.slice.included ?? [], shared: prepared.slice.shared };
 }

@@ -793,8 +793,12 @@ describe("@penguinharness/ema-world-qqbot", () => {
         },
         store,
         onObserverFaceLateMatch: (m) => {
+          expect(Object.keys(m).sort()).toEqual(["attachment", "channelId", "messageId"]);
           lateMatches.push({ messageId: m.messageId, url: m.attachment.url });
-          lateBatcher.attachToPending(m.messageId, [m.attachment]);
+          lateBatcher.attachToPending(
+            { world: "qqbot", partId: m.channelId, id: m.messageId },
+            [m.attachment],
+          );
         },
       });
       const lateRouter = new SimpleEmaRouter();

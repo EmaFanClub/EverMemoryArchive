@@ -123,8 +123,7 @@ export class ActorRuntime extends ObservationClock {
         if (!this.until) continue;
         if (turn?.receipt?.stage==="started")
           turn.receipt={id:turn.receipt.id,stage:"completed",reason:status};
-        // A finished spread can bring the alarm forward, never into its first minute.
-        this.next=Math.max(since+60,Math.min(this.next,Math.floor(now)+1));
+        this.actionFinished(since,now);
         this.until=false;
         continue;
       }
@@ -309,8 +308,19 @@ export class ActorRuntime extends ObservationClock {
         scene.objects.push({id:"visitor",label:"访客",state:visitor?.at??""});
       return {...scene,...progress};
     };
+    const speech=peer?.addressed ? {
+      label:"在房间里说话（限一条）：",
+      post:(messages,check)=>{
+        check();
+        // Changing seats can revoke a gesture without revoking speech. The page checks the offer.
+        if (!this.live(turn)) return rejected("expired");
+        if (turn.speech || messages.length!==1) return rejected("message");
+        turn.speech=messages[0];
+        return {stage:"queued"};
+      },
+    } : undefined;
     return {
-      event:q.event,room,addressed:peer?.addressed??false,
+      event:q.event,room,speech,addressed:peer?.addressed??false,
       valid:()=>!peer || peer.valid(),
       submitted:()=>this.#submitted(turn,clock()),
       association:turn.change && this.memory?.cue?.(turn.change),
@@ -354,8 +364,7 @@ export class ActorRuntime extends ObservationClock {
       this.until=reading!=null;
       this.outcome=action;
       this.notice="";
-      this.schedule(at,reading);
-      turn.scheduled=true;
+      this.actionStarted(at,reading);
     }
     if (execution.at!=null) this.record({action,status:execution.stage,at:execution.at,source:"hd0",turn:key});
     this.persist(execution);
@@ -370,7 +379,7 @@ export class ActorRuntime extends ObservationClock {
     if (!scene || !this.live(turn)) return this.pause || turn.receipt ? "ok" : "expired";
 
     const gesture=pending?.gesture;
-    const text=scene.addressed && publicLine(turn.q,answer.speech,answer.note);
+    const text=scene.addressed && publicLine(turn.q,turn.speech,answer.note);
     if (!gesture && !text) return "ok";
     const j=this.journal, key=j.key;
     if (!key) return "failed";

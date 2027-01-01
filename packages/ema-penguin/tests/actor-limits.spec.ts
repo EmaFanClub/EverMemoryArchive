@@ -33,20 +33,6 @@ describe("Penguin task result", () => {
     await expect(turn([begin, tool, end, ack, begin, end])).resolves.toMatchObject({ text: "" });
   });
 
-  it.each([true,false])("only omits repeated evidence if the session exists: %s", async exists => {
-    const c = new PenguinServerLLMClient({baseUrl:"http://fixture.invalid"});
-    const submit = vi.fn(async()=>({ text:"ok" }));
-    Object.assign(c,{
-      streamSessionTurn:submit,
-      requestJson:async(method:string)=>{
-        if(method==="GET"&&!exists)throw Error("HTTP 404 on GET /api/sessions/old");
-        return {session:{sessionId:method==="GET"?"old":"new"}};
-      },
-    });
-    await c.runInPersistentSession("full",{sessionId:"old",resumedPrompt:"recent"});
-    expect(submit).toHaveBeenCalledExactlyOnceWith(exists?"old":"new",exists?"recent":"full",expect.anything());
-  });
-
   it.each([
     [abort], [begin, text], [begin, text, { ...end, status: "aborted" }, abort], [begin, text, retry],
     [begin, tool, end, ack, { type: "compaction_begin" }, { type: "compaction_end", status: "fatal" }],
@@ -99,8 +85,9 @@ describe("Actor turn inactivity, not wall time", () => {
       return Response.json({session:{sessionId:session,status:"idle"}});
     });
     const result=new PenguinServerLLMClient({baseUrl:"http://fixture.invalid"}).runInPersistentSession(
-      async id=>{events.push("prompt:"+id);return gate.promise;},
-      {sessionId:"live",signal:stop.signal,timeoutMs:100,beforeSubmit:id=>events.push("before:"+id)});
+      async id=>{events.push("prompt:"+id);await gate.promise;return id==="live"?"recent":"full";},
+      {sessionId:"live",signal:stop.signal,timeoutMs:100,beforeSubmit:id=>events.push("before:"+id),
+        onSubmitted:()=>events.push("accepted")});
     const failure=mode==="timeout"?/deadline/:mode==="reject"||mode==="abort"?/cancelled/:
       mode==="disconnect"?/closed before ready/:mode==="busy"?/busy/:mode==="uncertain"?/HTTP 503/:undefined;
     const finished=failure ? expect(result).rejects.toThrow(failure) : expect(result).resolves.toMatchObject({sessionId:session});
@@ -117,7 +104,8 @@ describe("Actor turn inactivity, not wall time", () => {
     if(mode==="reject") expect(events.slice(1)).toEqual(["delete:new"]);
     else if(mode==="busy") expect(events.slice(1)).toEqual(["stream","closed"]);
     else if(mode==="timeout" || mode==="abort" || mode==="disconnect") expect(events).toHaveLength(1);
-    else expect(events.slice(1)).toEqual(["stream","before:"+session,"posted:with evidence","closed"]);
+    else expect(events.slice(1)).toEqual(["stream","before:"+session,mode==="warm"?"posted:recent":"posted:full",
+      ...(mode==="uncertain"?[]:["accepted"]),"closed"]);
   });
 
   it("does not let a stale status poll abort a turn that has made progress", async () => {

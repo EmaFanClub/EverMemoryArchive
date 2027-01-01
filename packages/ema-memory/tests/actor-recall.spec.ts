@@ -6,7 +6,6 @@ import { ActorStore } from "@prism-shadow/ema-transcript/store.js";
 import { type ActorStoreChat } from "@prism-shadow/ema-transcript/reader.js";
 import { actorEvidence, committedActorTurns } from "@prism-shadow/ema-cognition/evidence.js";
 import { actorHistory } from "../src/cognition/dialogue.js";
-import { runActorSession } from "@prism-shadow/ema-actor";
 import { echoesPrivate } from "@prism-shadow/ema-action/private-quote.js";
 import { appendColdArchiveRecord, archivePosition, archiveState } from "../src/archive/store.js";
 import { actorProjection } from "../src/cognition/projection.js";
@@ -138,7 +137,7 @@ it("rejects a replayed batch both beside the original and after a saved cursor",
   chat.messages = [...batch,...batch,{...ask,actorTurn:9},ask,reply].map((m,i)=>({...m,id:"m"+i}));
   chat.actorSession = {id:"s",start:0,transport:"penguin",binding:"local",seen:chat.messages.length};
   const store = new ActorStore(directory);
-  store.update(chat,()=>true);
+  store.update(chat,()=>"write");
   expect(committedActorTurns(store,{}).turns.map(t=>t.turnIndex)).toEqual([4,9]);
   expect(committedActorTurns(store,{s:9}).turns).toEqual([]);
 });
@@ -149,7 +148,7 @@ it("stops at a different channel and discards a scan spanning a reset", () => {
     role:"companion",speaker:chat.personaId,world:"group",channel:i===1?"group:y":"group:x",at,id:text,text,
   }));
   const store = new ActorStore(directory);
-  store.update(chat,()=>true);
+  store.update(chat,()=>"write");
   expect(committedActorTurns(store,{}).turns.map(t=>t.turnIndex)).toEqual([1]);
   expect(committedActorTurns(store,{old:1}).turns.map(t=>t.turnIndex)).toEqual([2]);
   const head = store.head()!;
@@ -167,7 +166,7 @@ it("does not repeat a matched QQ bubble as the archive's joined reply to the sam
     {...base,actorTurn:3,actorPost:1,id:"second",role:"companion",speaker:"river",text:"或者去散散步"},
   );
   const store = new ActorStore(directory);
-  store.update(chat,()=>true);
+  store.update(chat,()=>"write");
   const before = recallMemory(directory,chat,"先想想");
   expect(before).toContain("我先想想");
   const {turns} = committedActorTurns(store,{});
@@ -190,7 +189,7 @@ it("does not repeat a matched QQ bubble as the archive's joined reply to the sam
       {...sent,id:"device",text:"我先想想"},
       {...sent,id:"fourth",actorTurn:6,actorPost:1,text:"等雨停了"},
     );
-    return true;
+    return "write";
   });
   expect(committedActorTurns(store,{example:3}).turns.map(t=>t.turnIndex)).toEqual([4,5,6]);
   expect(recallMemory(directory,chat,"先想想")).toBe(before+"\n"+before);
@@ -212,7 +211,7 @@ it("searches each speaker's actual message, not the envelope or adjacent bubbles
   );
   chat.actorSession={id:"example",start:0,transport:"penguin",binding:"local",seen:chat.messages.length};
   const store=new ActorStore(directory);
-  store.update(chat,()=>true);
+  store.update(chat,()=>"write");
   const first=recallMemory(directory,chat,"我不会");
   expect(first).toContain("乙");
   expect(first).not.toContain("甲");
@@ -242,20 +241,18 @@ it("uses only the current actor and supplied experience", () => {
   expect(recallMemory(directory,{...chat,personaId:"other"},"蓝莓",events)).toBe(missing);
 });
 
-it("links adjacent senders by committed batch, not message offsets or display names", async () => {
-  const route = { world:"group", channel:"group:x", scope:"friends", transport:"penguin" as const,
-    project:"home", identity:"actor:model" };
+it("links adjacent senders by committed batch, not message offsets or display names", () => {
+  const route = { world:"group", channel:"group:x" };
   const line = (text: string) => ({ role:"companion" as const, speaker:chat.personaId, at:"2026-01-01", text,
     world:route.world, channel:route.channel });
-  const log = { ...chat, messages: [line("first")] };
-  const run = await runActorSession(log, route, async () => ({sessionId:"one"}));
-  run.commit(log);
+  const log = { ...chat, messages: [line("first")],
+    actorSession:{id:"one",start:1,transport:"penguin" as const,binding:"local",seen:1} };
   const user = (actorTurn: number, senderId?: string) =>
     ({...line("hello"), actorTurn, role:"user" as const, senderId, senderName:"same name"});
   const messages = [...log.messages, user(2,"first-id"), {...line("yes"),actorTurn:2},
     user(4,"first-id"), {...line("ok"),actorTurn:4}, user(6,"other-id"), user(7), user(8)];
   const store = new ActorStore(directory);
-  store.update({...log, messages: messages.map((message, i) => ({...message, id:"m"+i}))}, () => true);
+  store.update({...log, messages: messages.map((message, i) => ({...message, id:"m"+i}))}, () => "write");
   const {turns} = committedActorTurns(store, {});
   expect(turns.map(t => t.turnIndex)).toEqual([3,5,6,7,8]);
   const items = turnsToMemoryItems("one", turns);

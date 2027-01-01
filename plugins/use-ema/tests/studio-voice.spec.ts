@@ -37,7 +37,7 @@ function fixture() {
       { personaId: id, agentId: id, title: "", updatedAt: base.at, messages: [] },
       chat => {
         chat.messages.push(...messages);
-        return true;
+        return "write";
       },
     );
   const calls: Record<string, any>[] = [];

@@ -1,15 +1,16 @@
 import type { AmspRecord } from "@prismshadow/penguin-core";
-import type { ActInput, PostInput, TurnActions } from "@prism-shadow/ema-action";
+import { TurnActions, type ActionInputs, type TurnOptions } from "@prism-shadow/ema-action";
+import type { ActorSession } from "@prism-shadow/ema-actor";
+import { randomBytes } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { setTimeout as delay } from "node:timers/promises";
 import type { PenguinRunningTools } from "../index.js";
 
-export type ActorInputs = { post: PostInput; act: ActInput; recall: { from: string; query: string } };
-export type ActorTool = keyof ActorInputs;
-type Input = ActorInputs[ActorTool];
+export type ActorTool = keyof ActionInputs;
+type Input = ActionInputs[ActorTool];
 type SessionGrants = {
-  turn?: TurnActions;
-  memory?: { from: string; recall(query: string): unknown };
+  turn: TurnActions;
+  privateWords?: () => readonly (readonly string[])[];
   validate(): void;
 };
 type Task = SessionGrants & {
@@ -45,11 +46,30 @@ export class ActorActions {
 
   dispose() { this.closed = true; this.tasks.clear(); }
 
+  grant({ validate, privateTurn, priorWords, ...tools }: TurnOptions & {
+    validate(): void;
+    privateTurn?: boolean;
+    priorWords(active: ActorSession): readonly string[];
+  }) {
+    const turn = new TurnActions(tools, () => randomBytes(12).toString("base64url"));
+    return {
+      references: turn.references,
+      open: (id: string, active: ActorSession | undefined, sent: readonly string[], cold: () => readonly string[]) => {
+        // Only a reused handle heard earlier turns directly. Never put those words in its prompt.
+        let words: readonly (readonly string[])[] | undefined;
+        return this.open(id, {
+          turn, validate,
+          privateWords: privateTurn ? undefined : () => words ??= active ? [sent, cold(), priorWords(active)] : [sent],
+        });
+      },
+    };
+  }
+
   open(session: string, grants: SessionGrants) {
     if (this.closed) throw Error("Actor host closed");
     if (!session || this.tasks.has(session)) throw Error("Actor session busy");
-    const here = grants.turn?.here;
-    if (here && [...this.tasks.values()].some(task => task.turn?.here === here))
+    const here = grants.turn.here;
+    if (here && [...this.tasks.values()].some(task => task.turn.here === here))
       throw Error("Invalid EMA environment");
     let pending = Promise.resolve();
     const enqueue = (work: () => unknown) => {
@@ -68,10 +88,7 @@ export class ActorActions {
   async call(tool: ActorTool, input: Input, host: PenguinRunningTools) {
     const name = "mcp__ema__" + tool;
     for (const [session, task] of this.tasks) {
-      const { memory, turn } = task;
-      const run = "from" in input
-        ? tool === "recall" && memory && memory.from === input.from && (() => memory.recall(input.query))
-        : tool !== "recall" && turn?.resolve(tool, input);
+      const run = task.turn.resolve(tool, input, task.privateWords);
       if (!run) continue;
       const active = () => host.listToolCalls(session).filter(t => t.name === name);
       const ids = new Set(active().map(t => t.toolCallId).filter(id => !task.claimed.has(id)));

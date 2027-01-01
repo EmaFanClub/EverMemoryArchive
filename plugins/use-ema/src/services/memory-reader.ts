@@ -5,7 +5,7 @@ import type { ActorSession } from "@prism-shadow/ema-actor";
 import { actorEvidence, type ActorEvidence, type ActorAudience } from "@prism-shadow/ema-cognition/evidence.js";
 import { ActorReader } from "@prism-shadow/ema-transcript/reader.js";
 import {
-  localRecollection, memoryCue, prepareMicroDream, recollect, type MemoryReader,
+  localRecollection, memoryCue, prepareMicroDream, recollect, supplementLocal, type MemoryReader,
 } from "@prism-shadow/ema-memory";
 import { worldSpeaker } from "@prism-shadow/ema-cognition/speaker.js";
 import type { EmaGlobalConfig } from "@prism-shadow/ema-penguin/project.js";
@@ -126,7 +126,7 @@ export class MemoryReaders {
 function* conversation(batch:readonly EmaInput[], saved?:PersonaChatSession, positions:readonly number[]=[], repliesOnly=false) {
   let received=false;
   for (const [i,m] of batch.entries()) {
-    if (!m.content.trim() || m.metadata?.lateMediaEnrichFor) continue;
+    if (!m.content.trim()) continue;
     const index=saved ? positions[i] : i;
     const row=saved?.messages[index];
     if (saved && (row?.role!=="user" || row.id!==m.id || row.world!==m.world || row.channel!==m.partId)) continue;
@@ -218,12 +218,8 @@ async function guided(slot:MemoryReaders, request:Request, source:Evidence, visi
   const answer=plan ? await ask(plan) : undefined;
   life.throwIfAborted();
   const latest=slot.ready, prior=[latest,ready].flatMap(s=>s && (!plan || s.input!==plan.input) ? s.positions : []);
-  const dream=complete ? undefined : recollect(source,id,now,audience,[...answer||[],...prior],visible);
-  if (dream && (answer?.length || latest!==ready)) {
-    const primary=new Set(answer?.length ? answer : latest?.positions);
-    dream.supplement=dream.picks.filter(p=>!primary.has(p.index));
-    dream.picks=dream.picks.filter(p=>primary.has(p.index));
-  }
+  const primary=answer?.length || latest!==ready ? new Set(answer?.length ? answer : latest?.positions) : undefined;
+  const dream=complete ? undefined : recollect(source,id,now,audience,[...answer||[],...prior],visible,primary);
   return {dream,consumed:latest,older:!!letter.text && !plan};
 }
 
@@ -240,14 +236,7 @@ function local(slot:MemoryReaders, source:Evidence, visible:number, letter:Retur
   const route=previous.audience, now=source.audience;
   if (previous.peer && previous.peer!==peer) return {dream};
   if (route && (route.world!==now?.world || route.channel!==now.channel || route.scope!==now.scope)) return {dream};
-  // The cold fallback still needs every pick. A live handle only pays for new evidence.
-  const fresh=(i:number)=>!bound.recalled?.includes(i);
-  const picks=dream?.picks.filter(p=>fresh(p.index))??[];
-  const room=5-picks.length;
-  const missing=ready.positions.filter(i=>fresh(i) && !picks.some(p=>p.index===i));
-  if (!room || !missing.length) return {dream};
-  const prior=localRecollection(source,focus,visible,missing);
-  return {dream,warm:prior && picks.length ? {...prior,picks,supplement:prior.picks.slice(0,room)} : prior};
+  return {dream,warm:supplementLocal(source,focus,visible,ready.positions,bound.recalled,dream)};
 }
 
 function reader(readers:MemoryReaders, directory:string, request?:Request, actor?:string) {

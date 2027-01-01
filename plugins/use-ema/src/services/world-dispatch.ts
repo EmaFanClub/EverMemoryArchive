@@ -1,7 +1,8 @@
-import { conversationCue } from "./inbox-receipts.js";
+import { addressedElsewhere } from "@prism-shadow/ema-cognition/input-batcher.js";
+import { sanitizeSingleLineText } from "./persona-store.js";
 import { contactTurn, type encounter } from "./shared-turn.js";
-import { runForeground } from "./actor-runner.js";
-import { resolveActorContext, type ActorContext, type ActorOptions } from "./actor-context.js";
+import { runActorSession } from "@prism-shadow/ema-actor";
+import { actorConnection, resolveActorContext, type ActorContext, type ActorOptions } from "./actor-context.js";
 export { computeAgentsStylePrefixHash } from "./actor-context.js";
 import * as path from "node:path";
 import type { PostTarget, World } from "@prism-shadow/ema-action";
@@ -58,10 +59,11 @@ async function worldTurn(ctx: ActorContext, meta: Observation, turn: {
   const request = turn.canReply && ctx.actions?.requestWorld;
   const incoming = () => turn.batch?.map((item, i) => receivedMessage(item, started, i)) ?? [];
   const confirmed: string[] = [];
-  const positions: number[] = [];
+  const receipts: NonNullable<ReturnType<typeof actorConnection>["input"]["receipts"]> = { confirmed: [] };
   let outcome: "posted" | "uncertain" | undefined;
   let deliveryError: unknown;
-  let turnResult: Awaited<ReturnType<typeof runForeground>> | undefined;
+  let completed = false;
+  let calls: Parameters<typeof noteTurn>[2];
   try {
     const store = chatStore(ctx.directory);
     const target: PostTarget | undefined = request ? {
@@ -91,10 +93,11 @@ async function worldTurn(ctx: ActorContext, meta: Observation, turn: {
             catch (error) { deliveryError = error; }
           }
           try {
-            const saved = recordWorldPost(store, ctx.chat, { ...post, sentAtMs }, continuation ?? (first ? incoming() : []));
+            const saved = recordWorldPost(store, ctx.chat, { ...post, sentAtMs },
+              continuation ?? (first ? incoming() : []), receipts.anchor);
             if (!saved) return;
             continuation ??= {postStart:saved.start};
-            for (let i = saved.start; i < saved.end; ++i) positions.push(i);
+            receipts.confirmed.push(saved);
             if (!saved.fresh) return;
           } catch (error) { deliveryError ??= error; }
           confirmed.push(post.text);
@@ -108,33 +111,36 @@ async function worldTurn(ctx: ActorContext, meta: Observation, turn: {
         return receipt;
       },
     } : undefined;
-    turnResult = await runForeground(ctx, {
-      audience:{world,channel}, prompt:turn.prompt, batch: turn.original, positions,
+    const { res, saved } = await runActorSession(ctx.chat, actorConnection(ctx, {
+      audience:{world,channel}, prompt:turn.prompt, batch: turn.original, receipts,
       worlds: turn.action ? { [world]: turn.action, ...turn.shared?.worlds } : turn.shared?.worlds,
       discover: turn.discover,
       targets: target && [target],
       transient: turn.batch?.some(item => item.attachments?.some(a => a.localPath || a.fileDataBase64 || a.transcript)),
-    }, {
       images:turn.images,
       onSubmitted() { turn.context?.submitted(); turn.inboundStage?.("submitted"); },
-    }, store);
-    recordSessionBudgetSpend({
-      personaId: ctx.safeId, personasDir: path.dirname(ctx.directory), instance: ctx.instance ?? "",
-      track: "essential", category: "chat_reply", world, provider: ctx.provider, model: ctx.modelId,
-      metrics: turnResult.res.metrics, trigger: "user_request",
-      summary: turn.batch ? `处理 ${world} 来信 (${turn.batch.length} 条)` : `处理 ${world} 延迟提醒`,
-    });
-    turn.inboundStage?.("returned");
-    if (deliveryError) throw deliveryError;
+      finish({ metrics, toolCalls }) {
+        calls = toolCalls;
+        recordSessionBudgetSpend({
+          personaId: ctx.safeId, personasDir: path.dirname(ctx.directory), instance: ctx.instance ?? "",
+          track: "essential", category: "chat_reply", world, provider: ctx.provider, model: ctx.modelId,
+          metrics, trigger: "user_request",
+          summary: turn.batch ? `处理 ${world} 来信 (${turn.batch.length} 条)` : `处理 ${world} 延迟提醒`,
+        });
+        turn.inboundStage?.("returned");
+        if (deliveryError) throw deliveryError;
+        return outcome === "posted" ? undefined : incoming();
+      },
+    }, store));
+    completed = true;
+    turn.shared?.finish(confirmed.length > 0);
+    return { actorSessionId: saved.actorSession!.id, sessionId: res.sessionId ?? "",
+      replyText: confirmed.join("\n"), toolCallsCount: res.toolCallsCount ?? 0 };
   } finally {
-    turn.context?.settled(!!turnResult);
-    noteTurn(ctx.directory, { ...meta, started, ended: Date.now(), failed: !turnResult || !!deliveryError,
-      posted: confirmed.length }, turnResult?.res.toolCalls);
+    turn.context?.settled(completed);
+    noteTurn(ctx.directory, { ...meta, started, ended: Date.now(), failed: !completed,
+      posted: confirmed.length }, calls);
   }
-  const { res: { sessionId = "", toolCallsCount = 0 }, commit } = turnResult;
-  turn.shared?.finish(confirmed.length > 0);
-  const log = outcome === "posted" ? commit() : commit(incoming());
-  return { actorSessionId: log.actorSession!.id, sessionId, replyText: confirmed.join("\n"), toolCallsCount };
 }
 
 function dispatchResult(personaId: string, reply = { actorSessionId: "", sessionId: "", replyText: "", toolCallsCount: 0 }) {
@@ -251,11 +257,12 @@ async function inbound(
   const current = contactTurn(ctx.directory,ctx.projectId,ctx.safeId,options?.globalCfg,
     primaryWorld,primaryChannel,nowMs,batch,false,options?.runtime?.actors);
   const shared = ctx.encounter?.remote(current);
-  const cue=conversationCue(batch,!!current.peer,ctx.protagonistName);
-  const context=options?.perception?.turn({actor:ctx.safeId,world:primaryWorld,channel:primaryChannel},!!cue);
+  const pairedConversation = !!current.peer && !batch.some(addressedElsewhere);
+  const context=options?.perception?.turn({actor:ctx.safeId,world:primaryWorld,channel:primaryChannel},pairedConversation);
   const prompt = buildWorldAgentTurnPrompt(normalizedBatch, nowMs, {
     ...route,
-    pairedConversation:!!cue,contextLine:context?.include,
+    pairedConversation, contextLine: context?.include,
+    protagonistName: pairedConversation ? sanitizeSingleLineText(ctx.protagonistName ?? "") : undefined,
     placeReceipts,
     inlineImagesCount: inlineImageUrls.length,
   });
@@ -270,7 +277,7 @@ async function inbound(
     action: current.eligible && actions?.world === primaryWorld && actions.channel === primaryChannel
       ? actions.run : undefined,
     discover: route.publicShelf && current.eligible && !placeReceipts.length,
-    shared, prompt: prompt + cue + (shared?.hint ?? "") + (contact?.hint ?? ""),
+    shared, prompt: prompt + (shared?.hint ?? "") + (contact?.hint ?? ""),
     canReply: contact?.canReply !== false,
     batch: normalizedBatch, original: batch, images: inlineImageUrls,
     context, inboundStage: options?.inboundStage,

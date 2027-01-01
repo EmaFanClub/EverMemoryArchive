@@ -8,13 +8,14 @@ import {existsSync,mkdirSync,mkdtempSync,writeFileSync,rmSync} from "node:fs";
 import {join} from "node:path";
 import {tmpdir} from "node:os";
 import {DatabaseSync} from "node:sqlite";
-import {inboxReport} from "@prism-shadow/ema-cognition/inbox-store.js";
+import {inboxReport, inboxModeFor as modeFor, recordInboxReceipt as recordReceipt} from "@prism-shadow/ema-cognition/inbox-store.js";
 import { EmaMediaScratchpad } from "@prism-shadow/ema-cognition/media-scratchpad.js";
 import { ensureEmaGlobalConfig } from "@prism-shadow/ema-penguin/project.js";
-import { SimpleEmaInputBatcher } from "@prism-shadow/ema-cognition/input-batcher.js";
+import { addressedElsewhere, SimpleEmaInputBatcher } from "@prism-shadow/ema-cognition/input-batcher.js";
+import { buildWorldAgentTurnPrompt } from "@prism-shadow/ema-cognition/world-turn.js";
 import {createCompanionRuntime} from "../src/services/companion-runtime.js";
 import {claimedWorld} from "../src/services/world-dispatch.js";
-import {conversationCue,modeFor,priorityBasis,recordReceipt} from "../src/services/inbox-receipts.js";
+import {createInbox} from "../src/services/inbox-receipts.js";
 
 const route="qqbot:group:pair";
 const target:any={personaId:"fixture", latestCfg:{
@@ -25,19 +26,28 @@ function msg(id:string,sender="official",partId=route,metadata:any={}):any{
   return {world:"qqbot",partId,sender:{id:sender,name:"test-name"},metadata,id,timestamp:1700000000000,content:"do not log this"};
 }
 it("one pinned conversation, two source identities; natural speech needs no @",()=>{
+  const cfg=structuredClone(target);
+  cfg.latestCfg.personasDir="fixture";
+  const inbox=createInbox(()=>cfg,cfg.latestCfg.personasDir,{...actors,status:()=>({state:"offline"})});
+  const basis=(input:ReturnType<typeof msg>)=>inbox.classify(input)?.basis;
   for(const sender of ["official","obs:101"]){
-    expect(priorityBasis(msg("a",sender),target,actors)).toBe("contact");
-    expect(priorityBasis(msg("a",sender,"elsewhere"),target,actors)).toBe("ordinary");
-    expect(priorityBasis(msg("a",sender,route,{partyAudience:"member"}),target,actors)).toBe("ordinary");
+    expect(basis(msg("a",sender))).toBe("contact");
+    expect(basis(msg("a",sender,"elsewhere"))).toBe("ordinary");
+    expect(basis(msg("a",sender,route,{partyAudience:"member"}))).toBe("ordinary");
   }
-  expect(priorityBasis(msg("a","outsider"),target,actors)).toBe("ordinary");
-  const changed=structuredClone(target);
-  changed.latestCfg.world.sections.qqbot.observer_user_map.second="303";
-  expect(priorityBasis(msg("a"),changed,actors)).toBe("ordinary");
-  expect(priorityBasis(msg("a","other",route,{audience:"mention"}),changed,actors)).toBe("direct");
-  expect(conversationCue([msg("a")],true)).toContain("双人对话");
-  expect(conversationCue([msg("a")],false)).toBe("");
-  expect(conversationCue([msg("a","obs:101",route,{partyAudience:"member"})],true)).toBe("");
+  expect(basis(msg("a","outsider"))).toBe("ordinary");
+  cfg.latestCfg.world.sections.qqbot.observer_user_map.second="303";
+  expect(basis(msg("a"))).toBe("ordinary");
+  expect(basis(msg("a","other",route,{audience:"mention"}))).toBe("direct");
+  const owner=msg("a","other",route,{audience:"direct"});
+  owner.sender.isOwner=true;
+  expect(basis(owner)).toBe("owner");
+  owner.metadata.partyAudience="companion";
+  expect(basis(owner)).toBe("reply");
+  owner.metadata.audience="other";
+  expect(basis(owner)).toBe("ordinary");
+  expect([msg("a"),owner].some(addressedElsewhere)).toBe(true);
+  expect(buildWorldAgentTurnPrompt([owner])).not.toContain("双人对话");
 });
 it("context is not a message: trace only original included lines on an eligible matching turn",async()=>{
  const { ContextPerception } = await import("@prism-shadow/ema-cognition/context-perception.js");
@@ -86,7 +96,6 @@ it("context handles stop at revocation, preserve failed turn status, and never a
 });
 it("a scoped contact may supply context, never an ACK; no route, text or sender retained",async()=>{
  const { ContextPerception } = await import("@prism-shadow/ema-cognition/context-perception.js");
- const { buildWorldAgentTurnPrompt } = await import("@prism-shadow/ema-cognition/world-turn.js");
  const {contactFor,contactTurn,encounter}=await import("../src/services/shared-turn.js");
  const {worldNames}=await import("@prism-shadow/ema-action");
  const {contextSink}=await import("../src/services/inbox-receipts.js");
@@ -123,7 +132,9 @@ it("a scoped contact may supply context, never an ACK; no route, text or sender 
   // The present addressee is known without a memory provider or invitation privileges.
   save("shared-access",{...binding,route:grant.route,since:grant.since});
   const current=observe();
-  expect(conversationCue(batch,!!current.peer,"小舟")).toContain("小舟");
+  const addressed=buildWorldAgentTurnPrompt(batch,Date.now(),{pairedConversation:!!current.peer,protagonistName:"小舟"});
+  expect(addressed).toContain("双人对话");
+  expect(addressed).toContain("小舟");
   noInvitation(current);
   const stranger={...batch[0],sender:{id:"other",name:batch[0].sender.name}};
   save("shared-access",grant);
@@ -135,7 +146,7 @@ it("a scoped contact may supply context, never an ACK; no route, text or sender 
   }
   const known=observe();
   expect(worldNames(encounter.remote(known).worlds)).toContain("invitation");
-  const paired=!!conversationCue(batch,!!known.peer);
+  const paired=!!known.peer&&!batch.some(addressedElsewhere);
   expect(paired).toBe(true);
   const ctx=tracker.turn(scope,paired);
   const prompt=buildWorldAgentTurnPrompt(batch,Date.now(),{contextLine:ctx.include,pairedConversation:paired});

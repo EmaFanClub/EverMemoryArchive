@@ -128,7 +128,7 @@ it.each([true, false])("adopts the existing paused archive without changing cont
   expect(f.checkpoint()).toMatchObject({ ...f.saved, source: f.source });
   expect(store.read()).toEqual(f.chat);
   expect(store.receipt(f.proof)).toEqual(f.receipt);
-  expect(store.pair(f.proof)).toEqual(f.chat.messages);
+  expect(store.turn(f.proof,"pair").pair).toEqual(f.chat.messages);
   const after = f.snapshot();
   expect(after).toEqual({ ...before, [f.writer]: expect.any(String), [f.marker]: expect.any(String),
     [owner]: expect.any(String), ...(contact && { [outside]: expect.any(String) }) });

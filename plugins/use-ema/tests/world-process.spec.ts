@@ -62,7 +62,9 @@ it("hosts two adapters in one child; dispatch, stream cancellation and ACKs go t
       accepted: true, unmapped: false,
       reply: { replyText: String(pid), handledByAgent: true }, media: { updatedInPlace: true },
     });
-    expect(media).toHaveBeenCalledTimes(1);
+    expect(media).toHaveBeenCalledExactlyOnceWith({
+      worldId: "qqbot", channelId: "group", messageId: "item", attachment: { kind: "sticker" },
+    });
     const [message] = (await world.enrich("qqbot", [{} as EmaInput]))!;
     expect(bind.mock.calls[0][0]).toBe((message.metadata!.recentGroupContext as object[])[0]);
     expect(await world.router.read("/world/qqbot/ack")).toBe(true);
