@@ -6,9 +6,9 @@ import {
 import { createContext, isValidElement, memo, useContext, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
-import { studioEditActions } from "./view.js";
+import type { StudioResult } from "@prism-shadow/ema-workbench/companion.js";
 import type {
-  CompanionRow, StudioEdit, StudioLink, StudioProposal, StudioPropose, StudioResult, StudioSettled, StudioView, TeacherRow,
+  CompanionRow, StudioEdit, StudioLink, StudioProposal, StudioPropose, StudioSettled, StudioView, TeacherRow,
 } from "./view.js";
 
 let root: Root | undefined, companionRoot: Root | undefined;
@@ -92,8 +92,7 @@ function editFrom(spec: A2uiSpecOf<"form">): StudioEdit | undefined {
     if (!persona || spec.fields.length !== 2 || typeof fields.owner !== "string" || !fields.owner.trim()) return;
     return { action: "persona", persona, fields };
   }
-  const edit = studioEditActions.find(id => id === action);
-  return edit && { action: edit, persona, fields };
+  return typeof action === "string" ? { action, persona, fields } : undefined;
 }
 
 type ReplyActions = { turn?: string; link?: StudioLink; propose?: StudioPropose };

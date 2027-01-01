@@ -1,19 +1,19 @@
 import { join } from "node:path";
 import { EmaMediaScratchpad } from "@prism-shadow/ema-cognition/media-scratchpad.js";
-import { ensureEmaGlobalConfig } from "@prism-shadow/ema-penguin/project.js";
-import { ActorHost } from "./actors/actor-host.js";
-import { roomOrigin, roomReceipt } from "./actors/private-chat.js";
-import type { Memory } from "./actors/session-memory.js";
-import { configReader } from "./environment.js";
-import { openInbox } from "./inbox/inbox.js";
-import type { BuiltinPersonaEntry } from "./personas/contract.js";
-import { createSenseRuntime } from "./sense-runtime.js";
-import { pairedRoom, RoomProcess } from "./world/children.js";
-import type { BindRoom, LocalWorld, RegisteredWorldPluginEntry, Residence } from "./world/contract.js";
+import { ensureEmaGlobalConfig, configReader } from "@prism-shadow/ema-penguin/project.js";
+import { ActorHost, type LocalWorld } from "@prism-shadow/ema-actor/host.js";
+import { pairedRoom } from "@prism-shadow/ema-actor/private-chat.js";
+import type { Memory } from "@prism-shadow/ema-actor/memory.js";
+import { openInbox } from "@prism-shadow/ema-actor/inbox.js";
+import type { BuiltinPersonaEntry } from "@prism-shadow/ema-persona/card.js";
+import { createSenseRuntime } from "@prism-shadow/ema-penguin/sense-runtime.js";
+import { RoomProcess, type BindRoom } from "@prism-shadow/ema-world/children.js";
+import type { RegisteredWorldPluginEntry } from "@prism-shadow/ema-world/world-ipc.js";
+import type { Residence } from "@prism-shadow/ema-actor/clock.js";
 import { registerHubCognitiveRoutes } from "./world/hub-cognitive-routes.js";
 import { registerHubMemoryAndMemoRoutes } from "./world/hub-memory-memo-routes.js";
-import { requestWorld } from "./world/post.js";
-import { WorldProcess } from "./world/world-client.js";
+import { requestWorld } from "@prism-shadow/ema-world/world-http.js";
+import { WorldProcess } from "@prism-shadow/ema-world/world-client.js";
 
 export interface EmaEnvironment {
   dataRoot: string;
@@ -51,7 +51,7 @@ export async function startEma({
   const stop = () => stopping ??= Promise.resolve().then(() => resources.disposeAsync());
 
   try {
-    const world = new WorldProcess();
+    const world = new WorldProcess<LocalWorld>();
     const { worlds = [], local, residence, rooms = [] } =
       await installWorlds?.(world.ownerRequest.bind(world), resources) ?? {};
     world.local = local;
@@ -78,10 +78,9 @@ export async function startEma({
       builtinPersonas: personas, getTtsSynthesizer: senses.refreshSensesFromConfig,
     };
 
-    const localChat = residence?.id === roomOrigin.world && residence.code.chat;
-    const room = rooms.length ? resources.adopt(new RoomProcess(world, id => pairedRoom(id, actors,
-      localChat ? (body, onMotion) => roomReceipt(body, app, onMotion) : undefined,
-    )), viewer => viewer.dispose()) : undefined;
+    const room = rooms.length
+      ? resources.adopt(new RoomProcess(world, id => pairedRoom(id, app)), viewer => viewer.dispose())
+      : undefined;
     const inbox = resources.adopt(openInbox({
       dataRoot, emaConfig, actors, worldClient: world, mediaScratchpad,
     }), inbox => inbox.dispose());

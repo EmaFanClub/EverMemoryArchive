@@ -6,6 +6,7 @@
   "sideEffects": false,
   "exports": {
     ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" },
+    "./activity-archive.js": "./dist/activity-archive.js",
     "./delivery-store.js": "./dist/delivery-store.js",
     "./notebook.js": "./dist/notebook.js",
     "./private-quote.js": "./dist/private-quote.js",

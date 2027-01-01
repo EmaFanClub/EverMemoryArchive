@@ -6,9 +6,9 @@ import { emptyMetrics } from "@prism-shadow/ema-penguin/pricing.js";
 import { ensureEmaGlobalConfig } from "@prism-shadow/ema-penguin/project.js";
 import {
   openBudgetLedger, leisureMeter, recordSessionBudgetSpend,
-} from "@prism-shadow/EverMemoryArchive/budget-ledger";
+} from "@prism-shadow/ema-penguin/meter.js";
 
-vi.mock("@prism-shadow/EverMemoryArchive/model-catalog", () => ({
+vi.mock("@prism-shadow/ema-penguin/model-catalog.js", () => ({
   actorModelPreference: () => ({}),
   projectChatModel: () => ({entry:{provider:"test", model_id:"offline",
     pricing:{unit:"usd_per_mtok",cache_read:1,cache_write:2,output:10}}}),

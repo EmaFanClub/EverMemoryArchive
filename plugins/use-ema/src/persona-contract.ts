@@ -1,6 +1,6 @@
 /** The card source and stable, named registry types form the Penguin boundary. */
 import { Interface, type Slot } from "@prismshadow/penguin-core/plugin";
-import type * as App from "@prism-shadow/EverMemoryArchive/personas/contract";
+import type * as App from "@prism-shadow/ema-persona/card.js";
 
 export interface EmaPersonaCardContribution extends App.EmaPersonaCardContribution {}
 export interface BuiltinPersonaEntry extends App.BuiltinPersonaEntry {}

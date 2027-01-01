@@ -9,9 +9,22 @@
   "exports": {
     ".": { "types": "./dist/world.d.ts", "default": "./dist/world.js" },
     "./actions.js": "./dist/actions.js",
+    "./binding.js": "./dist/binding.js",
+    "./chat.js": "./dist/chat.js",
+    "./clock.js": "./dist/clock.js",
+    "./connection.js": "./dist/connection.js",
     "./context.js": "./dist/context.js",
+    "./host.js": "./dist/host.js",
+    "./inbox.js": "./dist/inbox.js",
     "./mcp.js": "./dist/mcp.js",
-    "./observation.js": "./dist/observation.js"
+    "./memory.js": "./dist/memory.js",
+    "./observation.js": "./dist/observation.js",
+    "./private-chat.js": "./dist/private-chat.js",
+    "./provision.js": "./dist/provision.js",
+    "./receipts.js": "./dist/receipts.js",
+    "./shared-turn.js": "./dist/shared-turn.js",
+    "./text-world.js": "./dist/text-world.js",
+    "./world-dispatch.js": "./dist/world-dispatch.js"
   },
   "scripts": {
     "build": "node -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\" && tsc",
@@ -20,13 +33,20 @@
   },
   "dependencies": {
     "@modelcontextprotocol/server": "2.4.0",
+    "@prismshadow/penguin-core": "^0.2.21",
     "hono": "^4.13.16",
+    "smol-toml": "^1.9.1",
+    "yaml": "^2.9.1",
     "zod": "^4.6.7"
   },
   "devDependencies": {
     "@prism-shadow/ema-action": "workspace:*",
+    "@prism-shadow/ema-budget": "workspace:*",
     "@prism-shadow/ema-cognition": "workspace:*",
+    "@prism-shadow/ema-core": "workspace:*",
     "@prism-shadow/ema-memory": "workspace:*",
+    "@prism-shadow/ema-penguin": "workspace:*",
+    "@prism-shadow/ema-persona": "workspace:*",
     "@prism-shadow/ema-transcript": "workspace:*",
     "@prism-shadow/ema-world": "workspace:*"
   }

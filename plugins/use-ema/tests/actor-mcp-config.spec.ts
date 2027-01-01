@@ -6,10 +6,10 @@ import { afterEach, expect, it, vi } from "vitest";
 import { ensureEmaGlobalConfig } from "@prism-shadow/ema-penguin/project.js";
 import { receiveWorld } from "@prism-shadow/ema-actor";
 import { ActorMcp } from "@prism-shadow/ema-actor/mcp.js";
-import type { Actors } from "@prism-shadow/EverMemoryArchive/actors/actor-host";
-import { actorConnection, resolveActorContext, type ActorContext } from "@prism-shadow/EverMemoryArchive/actors/actor-context";
-import { createPersona } from "@prism-shadow/EverMemoryArchive/personas/persona-store";
-import { getAgentStateDir } from "@prism-shadow/EverMemoryArchive/shared";
+import type { Actors } from "@prism-shadow/ema-actor/host.js";
+import { actorConnection, resolveActorContext, type ActorContext } from "@prism-shadow/ema-actor/connection.js";
+import { createPersona } from "@prism-shadow/ema-persona/store.js";
+import { getAgentStateDir } from "@prism-shadow/ema-penguin/paths.js";
 
 const local = "http://127.0.0.1:7210/api/ema/mcp";
 let root: string;

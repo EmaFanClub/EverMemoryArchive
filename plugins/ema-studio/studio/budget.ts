@@ -21,7 +21,7 @@ import type {
   BudgetSummaryPayload,
 } from "./types.js";
 
-import { allowanceUsd, USD_TO_RMB } from "@penguinharness/use-ema/companion-contract";
+import { allowanceUsd, USD_TO_RMB } from "@prism-shadow/ema-budget/pricing-policy.js";
 
 const CATEGORY_COLORS: Record<string, string> = {
   chat_reply: "#3b82f6",

@@ -6,6 +6,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import type { DatabaseSync } from "node:sqlite";
+import { readHistoryDb } from "./activity-archive.js";
 
 export type PersonalItemKind = "todo" | "memo" | "bookmark";
 export type PersonalItemStatus = "open" | "done" | "archived";
@@ -157,6 +158,7 @@ function fields(input: UpdatePersonalMemoInput, creating = false) {
   const priority = creating ? input.priority ?? "normal" : input.priority;
   if (priority !== undefined) values.priority = checked(VALID_PERSONAL_PRIORITIES, priority, "priority");
   if (input.dueAtMs !== undefined) values.due_at_ms = input.dueAtMs === null ? null : due(input.dueAtMs);
+  if (!creating && input.status !== undefined) values.status = checked(VALID_PERSONAL_STATUSES, input.status, "status");
   return values;
 }
 
@@ -290,55 +292,25 @@ function transaction<T>(db: DatabaseSync, work: () => T): T {
   }
 }
 
-function snapshot(db: DatabaseSync, query: ListPersonalMemosQuery, now: number) {
-  return { items: list(db, query), summary: summary(db, now, query.scope) };
-}
+export const personalMemoPath = (directory: string) => path.resolve(directory, "personal-memo.sqlite");
 
 /** Read only: missing stores and databases without the memo table stay untouched. */
-function cold<T>(dbPath: string, read: (db: DatabaseSync) => T) {
-  const file = path.resolve(dbPath);
-  const stat = fs.lstatSync(file, { throwIfNoEntry: false });
-  if (!stat) return;
-  if (!stat.isFile()) invalid("Refusing symlink or non-regular file for snapshot read.");
-  const { DatabaseSync } = process.getBuiltinModule("node:sqlite");
-  const db = new DatabaseSync(file, { readOnly: true });
-  try {
-    return transaction(db, () => {
-      const table = db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='personal_memos'").get();
-      return table ? read(db) : undefined;
-    });
-  } finally {
-    db.close();
-  }
+export function readPersonalMemoSnapshot(dbPath: string, query: ListPersonalMemosQuery = {}, nowMs = Date.now()) {
+  return readHistoryDb(path.resolve(dbPath), db => {
+    const table = db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='personal_memos'").get();
+    return table ? { items: list(db, query), summary: summary(db, nowMs, query.scope) } : undefined;
+  }) ?? emptyPersonalMemoSnapshot();
 }
 
-export function readPersonalMemoSnapshot(
-  dbPath: string,
-  query: ListPersonalMemosQuery = {},
-  nowMs = Date.now(),
-): ReturnType<typeof snapshot> {
-  return cold(dbPath, db => snapshot(db, query, nowMs)) ?? emptyPersonalMemoSnapshot();
-}
-
-export function emptyPersonalMemoSnapshot(): ReturnType<typeof snapshot> {
+export function emptyPersonalMemoSnapshot(): { items: PersonalMemoItem[]; summary: PersonalMemoSummary } {
   return {
     items: [], summary: { total: 0, openTodos: 0, doneTodos: 0, memos: 0, bookmarks: 0, overdueTodos: 0 },
   };
 }
 
-/** One scoped view, two independent limits. Do not backfill excluded keepsakes. */
-export function readOpeningMemos(dbPath: string, scope: string, native: boolean): {
-  keepsakes: PersonalMemoItem[];
-  pursuits?: PersonalMemoItem[];
-} {
-  const target = normalizeMemoScope(scope, { required: true });
-  return cold(dbPath, db => {
-    const query = { scope: target, kind: "memo", status: "open" } as const;
-    const keepsakes = list(db, { ...query, tag: "keepsake", limit: 3 });
-    if (!native) return { keepsakes };
-    const pursuits = list(db, { ...query, tag: "pursuit", limit: 2 });
-    return { keepsakes: keepsakes.filter(item => !item.tags.includes("pursuit")), pursuits };
-  }) ?? (native ? { keepsakes: [], pursuits: [] } : { keepsakes: [] });
+function newMemo(input: Partial<AddPersonalMemoInput>) {
+  const kind = checked(VALID_PERSONAL_KINDS, input.kind ?? "todo", "kind");
+  return { kind, values: fields(input, true), scope: normalizeMemoScope(input.scope) };
 }
 
 export class EmaPersonalMemoStore {
@@ -371,32 +343,50 @@ export class EmaPersonalMemoStore {
     }
   }
 
+  static change(directory: string, input: Partial<AddPersonalMemoInput> & UpdatePersonalMemoInput, id: string, action: string) {
+    const file = personalMemoPath(directory);
+    const draft = id ? null : newMemo(input);
+    if (id && !["complete", "reopen", "archive", "update", "delete"].includes(action)) {
+      throw new Error(`Invalid action '${action}'. Expected complete, reopen, archive, update, or delete.`);
+    }
+    const scope = draft?.scope ?? normalizeMemoScope(input.scope, { required: true });
+    if (id && !fs.lstatSync(file, { throwIfNoEntry: false })) {
+      if (action === "update") fields(input);
+      return null;
+    }
+    using store = new EmaPersonalMemoStore(file);
+    if (draft) return store.insert(draft);
+    if (action === "delete") return store.deleteItem(id, scope);
+    if (action === "complete") return store.completeItem(id, scope);
+    if (action === "reopen") return store.reopenItem(id, scope);
+    if (action === "archive") return store.archiveItem(id, scope);
+    return store.updateItem(id, input, scope);
+  }
+
   /** A portable snapshot carries values and scope, not local item IDs. */
-  static restoreSnapshot(dbPath: string, items: readonly unknown[]): number {
+  static restoreSnapshot(directory: string, items: readonly unknown[]): number {
     if (!items.length) return 0;
-    const store = new EmaPersonalMemoStore(dbPath);
-    try {
-      return transaction(store.db, () => {
-        let restored = 0;
-        for (const item of items) {
-          if (!item || typeof item !== "object") continue;
-          const m = item as Partial<PersonalMemoItem>;
-          if (typeof m.title !== "string" || !m.title.trim() || typeof m.scope !== "string" || !m.scope.trim()) continue;
-          const created = store.addItem({
-            title: m.title, scope: m.scope,
-            kind: m.kind && VALID_PERSONAL_KINDS.has(m.kind) ? m.kind : "memo",
-            content: typeof m.content === "string" ? m.content : undefined,
-            tags: Array.isArray(m.tags) ? m.tags.map(String) : undefined,
-            priority: m.priority && VALID_PERSONAL_PRIORITIES.has(m.priority) ? m.priority : undefined,
-            dueAtMs: Number.isFinite(m.dueAtMs) ? m.dueAtMs : undefined,
-          });
-          if (m.status === "done" || m.status === "archived")
-            store.updateItem(created.id, { status: m.status }, created.scope);
-          restored++;
-        }
-        return restored;
-      });
-    } finally { store.dispose(); }
+    using store = new EmaPersonalMemoStore(personalMemoPath(directory));
+    return transaction(store.db, () => {
+      let restored = 0;
+      for (const item of items) {
+        if (!item || typeof item !== "object") continue;
+        const m = item as Partial<PersonalMemoItem>;
+        if (typeof m.title !== "string" || !m.title.trim() || typeof m.scope !== "string" || !m.scope.trim()) continue;
+        const created = store.addItem({
+          title: m.title, scope: m.scope,
+          kind: m.kind && VALID_PERSONAL_KINDS.has(m.kind) ? m.kind : "memo",
+          content: typeof m.content === "string" ? m.content : undefined,
+          tags: Array.isArray(m.tags) ? m.tags.map(String) : undefined,
+          priority: m.priority && VALID_PERSONAL_PRIORITIES.has(m.priority) ? m.priority : undefined,
+          dueAtMs: Number.isFinite(m.dueAtMs) ? m.dueAtMs : undefined,
+        });
+        if (m.status === "done" || m.status === "archived")
+          store.updateItem(created.id, { status: m.status }, created.scope);
+        restored++;
+      }
+      return restored;
+    });
   }
 
   private initSchema(): void {
@@ -423,9 +413,10 @@ export class EmaPersonalMemoStore {
   }
 
   addItem(input: AddPersonalMemoInput): PersonalMemoItem {
-    const kind = checked(VALID_PERSONAL_KINDS, input.kind ?? "todo", "kind");
-    const values = fields(input, true);
-    const scope = normalizeMemoScope(input.scope);
+    return this.insert(newMemo(input));
+  }
+
+  private insert({ kind, values, scope }: ReturnType<typeof newMemo>): PersonalMemoItem {
     const now = this.now();
     const id = `memo_${crypto.randomBytes(6).toString("hex")}`;
     const columns = Object.keys(values);
@@ -455,7 +446,6 @@ export class EmaPersonalMemoStore {
     const now = this.now();
     const values = fields(patch);
     values.updated_at_ms = now;
-    if (patch.status !== undefined) values.status = checked(VALID_PERSONAL_STATUSES, patch.status, "status");
     const sets = Object.keys(values).map(column => column + " = ?");
     const args = Object.values(values);
     if (patch.status === "done") {
@@ -492,8 +482,8 @@ export class EmaPersonalMemoStore {
     return summary(this.db, options?.nowMs ?? this.now(), options?.scope);
   }
 
-  readConsistentSnapshot(query: ListPersonalMemosQuery = {}, nowMs = this.now()) {
-    return transaction(this.db, () => snapshot(this.db, query, nowMs));
+  [Symbol.dispose]() {
+    this.dispose();
   }
 
   dispose(): void {

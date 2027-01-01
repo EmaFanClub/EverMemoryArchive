@@ -25,3 +25,15 @@ export type RoomPort = {
   open(peer: RoomPeer): RoomSession;
   watch(listener: (frame: object | null) => void, monitor?: boolean): () => void;
 };
+
+export function canVisit(port: Partial<RoomPort> | undefined): port is RoomPort {
+  return typeof port?.open === "function" && typeof port.watch === "function";
+}
+
+export type OpenScene = (
+  home: string, saved: object | undefined, onFrame: (frame: object) => void, offline: () => void,
+) => Promise<{
+  frame: object;
+  send(input: object): Promise<{ value?: unknown; frame?: object }>;
+  close(): Promise<void>;
+}>;

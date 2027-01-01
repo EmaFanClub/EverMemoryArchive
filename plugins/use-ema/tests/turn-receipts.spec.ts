@@ -4,8 +4,8 @@ import {tmpdir} from 'node:os';
 import {basename,join} from 'node:path';
 import {createHash,randomUUID} from 'node:crypto';
 import {DatabaseSync} from 'node:sqlite';
-import {chatStore} from '@prism-shadow/EverMemoryArchive/actors/chat-session';
-import {turnKey,turnReceipt} from '@prism-shadow/EverMemoryArchive/actors/turn-receipts';
+import {chatStore} from '@prism-shadow/ema-actor/chat.js';
+import {turnKey,turnReceipt} from '@prism-shadow/ema-transcript/turn-receipts.js';
 const roots:string[]=[];
 function make(){
  const dir=fs.mkdtempSync(join(tmpdir(),'ema-delivery-'));roots.push(dir);

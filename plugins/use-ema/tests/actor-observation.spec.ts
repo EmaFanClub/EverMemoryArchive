@@ -8,16 +8,16 @@ import { DatabaseSync } from "node:sqlite";
 import { afterEach, expect, it, onTestFinished, vi } from "vitest";
 import * as penguin from "@prismshadow/penguin-core";
 import { stringify } from "smol-toml";
-import { sendPersonaChatMessage } from "@prism-shadow/EverMemoryArchive/actors/private-chat";
+import { sendPersonaChatMessage } from "@prism-shadow/ema-actor/private-chat.js";
 import { createUseEmaRoutes } from "../src/routes.js";
 import { hash } from "node:crypto";
-import type { ActorBinding } from "@prism-shadow/ema-penguin/observation.js";
+import type { ActorBinding } from "@prism-shadow/ema-actor/clock.js";
 import { TurnActions } from "@prism-shadow/ema-action";
 import { readRuntimeCheckpoint } from "@prism-shadow/ema-penguin/runtime-lease.js";
-import { runObservation, startActor, type Actors } from "@prism-shadow/EverMemoryArchive/actors/actor-host";
+import { runObservation, startActor, type Actors } from "@prism-shadow/ema-actor/host.js";
 import { DEFAULT_ACTOR_CONTEXT_BYTES } from "@prism-shadow/ema-memory/cognition/dialogue.js";
 import { sharedRoute } from "@prism-shadow/ema-world/contact.js";
-import { actorBinding } from "@prism-shadow/EverMemoryArchive/actors/actor-binding";
+import { actorBinding } from "@prism-shadow/ema-actor/binding.js";
 import { emptyMetrics } from "@prism-shadow/ema-penguin/pricing.js";
 import { ensureEmaGlobalConfig } from "@prism-shadow/ema-penguin/project.js";
 import { loadOrCreateCognitiveState, saveCognitiveState } from "@prism-shadow/ema-persona/state.js";
@@ -25,19 +25,20 @@ import { parseSessionTraceTurns } from "@prism-shadow/ema-penguin/trace-parser.j
 import { PenguinServerLLMClient } from "@prism-shadow/ema-penguin/llm-client.js";
 import { sceneWindow } from "@prism-shadow/ema-memory";
 import { SimpleEmaInputBatcher } from "@prism-shadow/ema-cognition/input-batcher.js";
-import { createPersona, updatePersonaProfile } from "@prism-shadow/EverMemoryArchive/personas/persona-store";
-import { createCompanionMicroDreamCoordinator } from "@prism-shadow/EverMemoryArchive/actors/companion-lifecycle";
+import { createPersona, updatePersonaProfile } from "@prism-shadow/ema-persona/store.js";
+import { createCompanionMicroDreamCoordinator } from "@prism-shadow/ema-persona/dreaming/micro-dream.js";
 import { roomView } from "../../ema-world-room-hd0/src/room-turn.js";
-import { openBudgetLedger, leisureMeter } from "@prism-shadow/EverMemoryArchive/budget-ledger";
+import { openBudgetLedger, leisureMeter } from "@prism-shadow/ema-penguin/meter.js";
 import { Journal } from "../../ema-world-room-hd0/resident/journal.mjs";
 import { hd0, mountedHD0, readEpisodes } from "./hd0.js";
 import { actorCall, actorTools, managedAt } from "./actor-tools.js";
 import { receivePrivate, receiveWorld } from "@prism-shadow/ema-actor";
 import { observeWorld } from "@prism-shadow/ema-actor/observation.js";
-import { defaultMemory, installMemory, localMemory, noMemory } from "@prism-shadow/EverMemoryArchive/actors/session-memory";
-import { actorConnection, assembleActorTurn, resolveActorContext } from "@prism-shadow/EverMemoryArchive/actors/actor-context";
-import { dispatchWorldInputToAgentSession } from "@prism-shadow/EverMemoryArchive/inbox/world-dispatch";
-import { ChatArchiveError, chatStore, enqueueCompanionTurn, getPersonaChatState, prepareWorldDelivery, resetPersonaChatState } from "@prism-shadow/EverMemoryArchive/actors/chat-session";
+import { defaultMemory, installMemory, localMemory, noMemory } from "@prism-shadow/ema-actor/memory.js";
+import { actorConnection, assembleActorTurn, resolveActorContext } from "@prism-shadow/ema-actor/connection.js";
+import { dispatchWorldInputToAgentSession } from "@prism-shadow/ema-actor/world-dispatch.js";
+import { ActorStoreError } from "@prism-shadow/ema-transcript/reader.js";
+import { chatStore, enqueueCompanionTurn, getPersonaChatState, prepareWorldDelivery, resetPersonaChatState } from "@prism-shadow/ema-actor/chat.js";
 
 vi.mock("@prismshadow/penguin-core", async original=>({
   ...await original<typeof penguin>(), streamProjectModel:vi.fn(),
@@ -622,7 +623,7 @@ it.each(["preflight","unknown","commit","silent"])("only resumes a clean handle 
     f.control.accepted=undefined;
     expect(accepted).not.toHaveBeenCalled();
   }else{
-    if(fault==="commit")await expect(pending).rejects.toThrow(ChatArchiveError);
+    if(fault==="commit")await expect(pending).rejects.toThrow(ActorStoreError);
     else await pending;
     expect(accepted).toHaveBeenCalledOnce();
   }
@@ -714,23 +715,22 @@ it("preserves a read-only session across resumed tasks and a budget refusal", as
   expect(f.mode()).toBe("read-only");
 });
 
-function dreamFixture(fact: string, scope?: string) {
+function dreamFixture(fact: string, scope?: string, limits?: { maxIndexBytes: number; targetIndexBytes: number }) {
   const f = fixture();
   if (scope) f.cfg.activities = {personas:{[id]:{world, channelId:channel, scope}}};
   const state = loadOrCreateCognitiveState({statePath:join(home,"fresh.json"),agentId:id,companionName:"Reader"});
   writeFileSync(join(f.owner.role,"cognitive-state.json"), JSON.stringify(state));
-  const complete = vi.spyOn(PenguinServerLLMClient.prototype,"complete").mockResolvedValue({
-    sessionId:"worker",thinking:"",metrics:emptyMetrics(),text:JSON.stringify({summary:"聊过了。",keyFacts:[fact]}),
-  });
+  const summary = {sessionId:"worker",thinking:"",metrics:emptyMetrics(),text:JSON.stringify({summary:"聊过了。",keyFacts:[fact]})};
+  const complete = vi.spyOn(PenguinServerLLMClient.prototype,"complete").mockResolvedValue(summary);
   const coordinator = createCompanionMicroDreamCoordinator({
-    personaId:id,personasDir:f.dir,globalCfg:f.cfg,runtime:{dataRoot:home},
+    personaId:id,personasDir:f.dir,globalCfg:f.cfg,runtime:{dataRoot:home}, ...limits,
   });
   onTestFinished(() => coordinator.dispose());
-  return {...f, coordinator, complete};
+  return {...f, coordinator, complete, summary};
 }
 
 it("charges each reported dream call once, even at one instant or before a later compression failure", async () => {
-  const f = dreamFixture("a fact");
+  const f = dreamFixture("a fact", undefined, { maxIndexBytes: 2, targetIndexBytes: 1 });
   const { actorSessionId } = await f.inbound();
   using ledger = openBudgetLedger(id, f.dir)!;
   const charges = () => ledger.listRecentEntries().filter(e => e.category.startsWith("dream_"));
@@ -739,15 +739,17 @@ it("charges each reported dream call once, even at one instant or before a later
   vi.spyOn(Date,"now").mockReturnValue(Date.now());
   for (const amount of [0.02, 0.04]) {
     f.complete.mockResolvedValueOnce(paid(amount));
-    expect((await f.coordinator.triggerD0(actorSessionId))?.status).toBe("rejected_invalid_output");
+    f.coordinator.notifyBatchProcessed(actorSessionId);
+    await f.coordinator.flushOnIdle();
+    expect(f.coordinator.getStatus().lastD0?.status).toBe("rejected_invalid_output");
   }
   expect(charges().map(e => e.costUsd).sort()).toEqual([0.02, 0.04]);
   expect(new Set(charges().map(e => e.createdAtMs)).size).toBe(1);
-  // The successful next summary reports no usage. Never invent a charge.
-  expect((await f.coordinator.triggerD0(actorSessionId))?.status).toBe("committed");
-  f.complete.mockResolvedValueOnce(paid(0.05)).mockRejectedValueOnce(Error("fixture disconnected"));
+  // The free summary crosses the compression threshold; only the paid attempt is billed.
+  f.complete.mockResolvedValueOnce(f.summary).mockResolvedValueOnce(paid(0.05)).mockRejectedValueOnce(Error("fixture disconnected"));
   vi.spyOn(console,"error").mockImplementation(() => {});
-  expect(await f.coordinator.triggerD1()).toBeNull();
+  f.coordinator.notifyBatchProcessed(actorSessionId);
+  await f.coordinator.flushOnIdle();
   expect(charges()).toHaveLength(3);
   expect(charges().find(e => e.category === "dream_d1")).toMatchObject({
     promptTokens:10, responseTokens:2, costUsd:0.05, track:"essential",
@@ -763,9 +765,9 @@ it.each([false,true])("settles a late dream only for the original published acto
     await release.promise;
     return {sessionId:"worker", thinking:"", text:"{}", metrics:{...emptyMetrics(), promptTokens:8, costUsd:0.01}};
   });
-  const task = f.coordinator.triggerD0(actorSessionId);
+  f.coordinator.notifyBatchProcessed(actorSessionId);
   await started.promise;
-  f.coordinator.dispose();
+  const task = f.coordinator.dispose();
 
   if (replaced) writeFileSync(join(f.owner.role,".creation.json"),
     JSON.stringify({registered:true,instance:crypto.randomUUID(),syncResult:{personaId:id}}));
@@ -782,10 +784,11 @@ it("takes a new World promise through its receipt, real D0 coordinator and the n
   f.postOnAccept(answer);
   const {sessionId, actorSessionId} = await f.inbound(channel,input);
   expect(f.chat().messages.slice(-2).map(m => m.text)).toEqual([input, answer]);
-  expect(await f.coordinator.triggerD0(actorSessionId)).toMatchObject({
-    status:"committed",routeSessionId:f.chat().actorSession!.id,archivedTurnsCount:1,
+  f.coordinator.notifyBatchProcessed(actorSessionId);
+  await f.coordinator.flushOnIdle();
+  expect(f.coordinator.getStatus()).toMatchObject({
+    routeSessionId:f.chat().actorSession!.id, lastD0:{status:"committed",archivedTurnsCount:1},
   });
-  expect(f.coordinator.getStatus().routeSessionId).toBe(f.chat().actorSession!.id);
   expect(f.complete).toHaveBeenCalledOnce();
   const evidence = f.complete.mock.calls[0][0];
   expect(evidence).toContain(input);
@@ -801,7 +804,9 @@ it("drains distinct groups without a legacy trace read or an idle identity rewri
   const f = dreamFixture("group-only");
   const trace = vi.spyOn(PenguinServerLLMClient.prototype, "readRouteSessionTurns")
     .mockResolvedValue({sessionId:"old",turns:[],tracePaths:[]});
-  expect((await f.coordinator.triggerD0("unscoped-old-handle"))?.status).toBe("no_work");
+  f.coordinator.notifyBatchProcessed("unscoped-old-handle");
+  await f.coordinator.flushOnIdle();
+  expect(f.complete).not.toHaveBeenCalled();
   expect(trace).not.toHaveBeenCalled();
   const batches = await Promise.all(["one","two","two","three"].map((group,i) =>
     f.inbound("qqbot:" + group, "letter-" + i)));
@@ -1526,9 +1531,10 @@ it("consolidates an actual device reply once, independently of the current trans
   receipt(false,Date.now(),"missing","never-sent");
   receipt(true,Date.now(),"ack","下次还是一起喝茶吧。");
   await f.studio();
-  const d0 = () => f.coordinator.triggerD0(f.chat().actorSession!.id);
-  expect(await d0()).toMatchObject({status:"committed",archivedTurnsCount:2});
-  expect(await d0()).toMatchObject({status:"no_work"});
+  f.coordinator.notifyBatchProcessed(f.chat().actorSession!.id);
+  f.coordinator.notifyBatchProcessed(f.chat().actorSession!.id);
+  await f.coordinator.flushOnIdle();
+  expect(f.coordinator.getStatus().lastD0).toMatchObject({status:"committed",archivedTurnsCount:2});
   expect(f.complete).toHaveBeenCalledOnce();
   const prompt = f.complete.mock.calls[0][0];
   expect(prompt).toContain("下次还是一起喝茶吧。");
@@ -1543,7 +1549,9 @@ it("recalls and consolidates a Web receipt under its own channel, not the pinned
   prepareWorldDelivery(f.owner.role,route)(true,Date.now(),"ack","一起看完这章吧。");
   await f.tick();
   expect(f.tasks[1].text).toContain("一起看完这章吧。");
-  expect(await f.coordinator.triggerD0(f.chat().actorSession!.id)).toMatchObject({status:"committed",archivedTurnsCount:1});
+  f.coordinator.notifyBatchProcessed(f.chat().actorSession!.id);
+  await f.coordinator.flushOnIdle();
+  expect(f.coordinator.getStatus().lastD0).toMatchObject({status:"committed",archivedTurnsCount:1});
   expect(sceneWindow({directory:f.owner.role,space:route.channel})[0]?.keyFacts).toEqual(["web-only"]);
   expect(sceneWindow({directory:f.owner.role,space:"friends"})).toEqual([]);
 });
@@ -2010,7 +2018,7 @@ it.each(["warm","404","fixed"])("uses the whole exchange in place of one reader,
 });
 
 it.each([false,true])("offers the current form of address only to the local or bound speaker (trained=%s)",async trained=>{
-  const {contactFor}=await import("@prism-shadow/EverMemoryArchive/actors/shared-turn");
+  const {contactFor}=await import("@prism-shadow/ema-actor/shared-turn.js");
   const f=fixture(), {cfg,dir,space,grant}=f;
   cfg.cognition={personas:{[id]:{dialogue:"native",memory:"standard"}}};
   const statePath=join(f.owner.role,"cognitive-state.json");

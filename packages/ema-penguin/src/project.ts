@@ -3,7 +3,8 @@ import os from "node:os";
 import path from "node:path";
 import { parse as parseToml, stringify as stringifyToml } from "smol-toml";
 import { requireNonEmptyString } from "@prism-shadow/ema-core/config.js";
-import { parseWorldSettings, type WorldSettings } from "@prism-shadow/ema-world/settings.js";
+import { parseWorldSettings, type WorldSettings as WorldConfig } from "@prism-shadow/ema-world/settings.js";
+import type { EmaRouter } from "@prism-shadow/ema-world/interfaces.js";
 import { parseActivitiesConfig, type EmaActivitiesConfig } from "./activities.js";
 import { parseBudgetConfig } from "@prism-shadow/ema-budget/config.js";
 import type { EmaBudgetPolicyConfig } from "@prism-shadow/ema-budget/pricing-policy.js";
@@ -14,7 +15,7 @@ import { DEFAULT_GLOBAL_CONFIG_PATH, DEFAULT_PENGUIN_PROJECT_ID, resolveEmaPlugi
 import { memoryModelsFor, parseModelConfig, type EmaModelConfig } from "./model.js";
 import { parseSandboxConfig, type EmaGlobalSandboxConfig } from "./sandbox-policy.js";
 
-export interface EmaGlobalConfig extends WorldSettings {
+export interface EmaGlobalConfig extends WorldConfig {
   appDataDir: string;
   personasDir: string;
   model?: EmaModelConfig;
@@ -24,6 +25,24 @@ export interface EmaGlobalConfig extends WorldSettings {
   budget?: EmaBudgetPolicyConfig;
   sandbox?: EmaGlobalSandboxConfig;
 }
+
+type Fields = Record<string, unknown>;
+type Router = Pick<EmaRouter, "read">;
+
+/** Only the World knows its settings. The host owns the configuration write and live router. */
+export type WorldSettings = {
+  read(config: EmaGlobalConfig, agent: Fields): Fields;
+  save(
+    config: EmaGlobalConfig,
+    input: Fields,
+    commit: (patch: (section: Fields) => void, agent?: Fields) => void,
+    test: boolean,
+    router?: Router,
+  ): Promise<Fields | void> | void;
+  disconnect?(router: Router): Promise<unknown>;
+  binding?(config: EmaGlobalConfig): string | undefined;
+  setBinding?(world: Fields, target: string | null): void;
+};
 
 export interface EnsureEmaGlobalConfigOptions {
   /** Penguin server data root (e.g. `~/.penguin/data` or injected `Paths.root`). */
@@ -144,4 +163,29 @@ export function loadEmaGlobalConfigFromText(
   // Reject incomplete actor model bindings at configuration time, not on the first live batch.
   for (const id of Object.keys(cognition?.personas ?? {})) memoryModelsFor(cfg, id);
   return cfg;
+}
+
+export type EmaPaths = Pick<EnsureEmaGlobalConfigOptions, "dataRoot" | "configPath" | "personasDir" | "appDataDir">;
+
+// Background services can keep using their own startup settings during a config rewrite.
+export function configReader(initial: EmaGlobalConfig) {
+  return () => {
+    try { return loadEmaGlobalConfig(initial.configPath); }
+    catch { return initial; }
+  };
+}
+
+function ensurePersonasDir(dir: string): string {
+  const absolute = path.resolve(dir);
+  fs.mkdirSync(absolute, { recursive: true });
+  return absolute;
+}
+
+export function resolveEmaConfig({ dataRoot, configPath, appDataDir, personasDir }: EmaPaths = {}): EmaGlobalConfig {
+  const cfg = ensureEmaGlobalConfig({ dataRoot, configPath, appDataDir, personasDir });
+  return personasDir && personasDir !== cfg.personasDir ? { ...cfg, personasDir: ensurePersonasDir(personasDir) } : cfg;
+}
+
+export function getPersonasDir(paths: EmaPaths = {}): string {
+  return paths.personasDir ? ensurePersonasDir(paths.personasDir) : resolveEmaConfig(paths).personasDir;
 }

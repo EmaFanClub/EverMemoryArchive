@@ -1,4 +1,4 @@
-import type { ActorStatus as Actor } from "@penguinharness/use-ema/companion-contract";
+import type { ActorStatus as Actor } from "@prism-shadow/ema-actor/host.js";
 import { editFetch } from "./changes.js";
 import { editScope, finishEdit } from "./panels.js";
 import { CURRENT_MACHINE_ID, apiUrl, escapeHtml, fmtClock, inspecting, showError, showToast, state } from "./state.js";

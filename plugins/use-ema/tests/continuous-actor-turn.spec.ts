@@ -3,12 +3,12 @@ import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, unlinkSync, wr
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { hash } from "node:crypto";
-import type { ActorBinding } from "@prism-shadow/ema-penguin/observation.js";
+import type { ActorBinding } from "@prism-shadow/ema-actor/clock.js";
 import { ActorStore } from "@prism-shadow/ema-transcript/store.js";
-import { actorBinding } from "@prism-shadow/EverMemoryArchive/actors/actor-binding";
+import { actorBinding } from "@prism-shadow/ema-actor/binding.js";
 import { readEpisodes } from "../../ema-world-room-hd0/resident/continuity.mjs";
 import { Journal } from "../../ema-world-room-hd0/resident/journal.mjs";
-import { assembleActorTurn } from "@prism-shadow/EverMemoryArchive/actors/actor-context";
+import { assembleActorTurn } from "@prism-shadow/ema-actor/connection.js";
 import { buildCompanionChatPrompt } from "@prism-shadow/ema-actor/context.js";
 
 const now = Date.UTC(2026, 10, 21, 12), actor = "fixture", project = "demo", space = "studio:chat";

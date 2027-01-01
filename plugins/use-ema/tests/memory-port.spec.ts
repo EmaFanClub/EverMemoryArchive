@@ -9,13 +9,13 @@ import { emptyMetrics } from "@prism-shadow/ema-penguin/pricing.js";
 import { ensureEmaGlobalConfig } from "@prism-shadow/ema-penguin/project.js";
 import { PenguinServerLLMClient } from "@prism-shadow/ema-penguin/llm-client.js";
 import { ActorMcp } from "@prism-shadow/ema-actor/mcp.js";
-import { ActorHost, runObservation } from "@prism-shadow/EverMemoryArchive/actors/actor-host";
-import { openBudgetLedger } from "@prism-shadow/EverMemoryArchive/budget-ledger";
-import { getPersonaChatState } from "@prism-shadow/EverMemoryArchive/actors/chat-session";
+import { ActorHost, runObservation } from "@prism-shadow/ema-actor/host.js";
+import { openBudgetLedger } from "@prism-shadow/ema-penguin/meter.js";
+import { getPersonaChatState } from "@prism-shadow/ema-actor/chat.js";
 import { MemoryReaders } from "@prism-shadow/ema-memory";
-import { createPersona } from "@prism-shadow/EverMemoryArchive/personas/persona-store";
-import { defaultMemory, localMemory, noMemory, type Memory } from "@prism-shadow/EverMemoryArchive/actors/session-memory";
-import { dispatchWorldInputToAgentSession } from "@prism-shadow/EverMemoryArchive/inbox/world-dispatch";
+import { createPersona } from "@prism-shadow/ema-persona/store.js";
+import { defaultMemory, localMemory, noMemory, type Memory } from "@prism-shadow/ema-actor/memory.js";
+import { dispatchWorldInputToAgentSession } from "@prism-shadow/ema-actor/world-dispatch.js";
 import { actorTools, managedAt } from "./actor-tools.js";
 
 vi.mock("@prismshadow/penguin-core", async original => ({

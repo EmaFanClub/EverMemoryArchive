@@ -1,5 +1,6 @@
-import type { StudioEdit, StudioEditAction, StudioPropose, StudioProposal } from "../workbenches/ema/ui/view.js";
-import { cancelReceipt, pinReceipt, readReceipts, type Receipt, type ReceiptKey, type ReceiptList } from "./changes.js";
+import { studioEditActions, type StudioEditAction, type StudioReceipt as Receipt } from "@prism-shadow/ema-workbench/companion.js";
+import type { StudioEdit, StudioPropose, StudioProposal } from "../workbenches/ema/ui/view.js";
+import { cancelReceipt, pinReceipt, readReceipts, type ReceiptKey, type ReceiptList } from "./changes.js";
 import type { StudioAnchor } from "./panels.js";
 import { CURRENT_PROJECT_ID, state } from "./state.js";
 import { checkTeacherScope, type TeacherSession } from "./teacher-session.js";
@@ -29,8 +30,10 @@ const editors: Record<StudioEditAction, [string, Record<string, Field>]> = {
   reset: ["重置对话", {}],
 };
 
-function allowed({ action, fields, persona }: StudioEdit) {
-  if (!Object.hasOwn(editors, action)) return false;
+function allowed(edit: StudioEdit): edit is StudioEdit & { action: StudioEditAction } {
+  const { fields, persona } = edit;
+  const action = studioEditActions.find(id => id === edit.action);
+  if (!action) return false;
   const global = action === "create" || action === "import" || action === "voice";
   if (global ? persona !== undefined : !persona?.trim() || persona.trim() !== persona) return false;
   if (action === "tone" && fields.inherit && fields.voice_id !== undefined) return false;

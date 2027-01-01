@@ -6,19 +6,19 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { hash } from "node:crypto";
 import { receivePrivate } from "@prism-shadow/ema-actor";
 import { readRuntimeCheckpoint } from "@prism-shadow/ema-penguin/runtime-lease.js";
-import { actorBinding } from "@prism-shadow/EverMemoryArchive/actors/actor-binding";
+import { actorBinding } from "@prism-shadow/ema-actor/binding.js";
 import { ensureEmaGlobalConfig } from "@prism-shadow/ema-penguin/project.js";
-import { actorConnection, resolveActorContext } from "@prism-shadow/EverMemoryArchive/actors/actor-context";
-import { ActorHost } from "@prism-shadow/EverMemoryArchive/actors/actor-host";
-import { leisureMeter } from "@prism-shadow/EverMemoryArchive/budget-ledger";
+import { actorConnection, resolveActorContext } from "@prism-shadow/ema-actor/connection.js";
+import { ActorHost } from "@prism-shadow/ema-actor/host.js";
+import { leisureMeter } from "@prism-shadow/ema-penguin/meter.js";
 import { studioApp, studioPath } from "./studio.js";
-import { openTextWorld } from "@prism-shadow/EverMemoryArchive/actors/text-world";
+import { openTextWorld } from "@prism-shadow/ema-actor/text-world.js";
 import { openScene, withHD0 } from "./hd0.js";
 
 const openRoom = vi.hoisted(() => vi.fn());
 vi.mock("node:os", async original => ({ ...await original<typeof import("node:os")>(), homedir: vi.fn() }));
 vi.mock("../../ema-world-room-hd0/resident/resident-room.js", () => ({ openResidentRoom: openRoom }));
-vi.mock("@prism-shadow/EverMemoryArchive/budget-ledger", () => ({ leisureMeter: vi.fn() }));
+vi.mock("@prism-shadow/ema-penguin/meter.js", () => ({ leisureMeter: vi.fn() }));
 
 const id = "aoi_rei", resident = "ema-aoi-rei-life";
 const write = (path: string, value: unknown) => writeFileSync(path, JSON.stringify(value), { mode: 0o600 });

@@ -45,7 +45,6 @@
     "@prism-shadow/ema-persona": "workspace:*",
     "@prism-shadow/ema-training": "workspace:*",
     "@prism-shadow/ema-transcript": "workspace:*",
-    "@prism-shadow/ema-world": "workspace:*",
-    "yaml": "^2.9.1"
+    "@prism-shadow/ema-world": "workspace:*"
   }
 }

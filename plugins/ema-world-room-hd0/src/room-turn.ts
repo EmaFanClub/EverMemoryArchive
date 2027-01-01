@@ -5,7 +5,7 @@ import {
   type HD0View as RoomView, type HD0Motion as RoomMotion,
 } from "./hd0-actions.js";
 import { privateLens } from "./private-lens.js";
-import type { Residence } from "@prism-shadow/ema-penguin/observation.js";
+import type { Residence } from "@prism-shadow/ema-actor/clock.js";
 import type { World } from "@prism-shadow/ema-action";
 export { roomView, type RoomView, type RoomMotion };
 

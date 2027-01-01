@@ -200,31 +200,42 @@ export class EmaStickerStore {
   readonly personaDir: string;
   readonly stickersDir: string;
   readonly dbPath: string;
-  private readonly db: DatabaseSync;
+  private connection?: DatabaseSync;
 
   constructor(personaDir: string) {
     this.personaDir = path.resolve(personaDir);
     this.stickersDir = path.join(this.personaDir, "stickers");
     this.dbPath = path.join(this.personaDir, "stickers.sqlite");
+  }
+
+  private get db(): DatabaseSync {
+    if (this.connection) return this.connection;
     fs.mkdirSync(this.stickersDir, { recursive: true });
     const { DatabaseSync } = process.getBuiltinModule("node:sqlite");
-    this.db = new DatabaseSync(this.dbPath);
-    this.db.exec("PRAGMA journal_mode = WAL;");
-    this.db.exec(`
-      CREATE TABLE IF NOT EXISTS stickers (
-        id TEXT PRIMARY KEY,
-        file_path TEXT NOT NULL,
-        sha256 TEXT NOT NULL UNIQUE,
-        mime_type TEXT NOT NULL,
-        tags_json TEXT NOT NULL DEFAULT '[]',
-        note TEXT NOT NULL DEFAULT '',
-        source TEXT NOT NULL DEFAULT '',
-        use_count INTEGER NOT NULL DEFAULT 0,
-        created_at_ms INTEGER NOT NULL,
-        last_used_at_ms INTEGER
-      );
-      CREATE INDEX IF NOT EXISTS idx_stickers_recent ON stickers(last_used_at_ms DESC, created_at_ms DESC);
-    `);
+    const db = new DatabaseSync(this.dbPath);
+    try {
+      db.exec(`
+        PRAGMA journal_mode = WAL;
+        CREATE TABLE IF NOT EXISTS stickers (
+          id TEXT PRIMARY KEY,
+          file_path TEXT NOT NULL,
+          sha256 TEXT NOT NULL UNIQUE,
+          mime_type TEXT NOT NULL,
+          tags_json TEXT NOT NULL DEFAULT '[]',
+          note TEXT NOT NULL DEFAULT '',
+          source TEXT NOT NULL DEFAULT '',
+          use_count INTEGER NOT NULL DEFAULT 0,
+          created_at_ms INTEGER NOT NULL,
+          last_used_at_ms INTEGER
+        );
+        CREATE INDEX IF NOT EXISTS idx_stickers_recent ON stickers(last_used_at_ms DESC, created_at_ms DESC);
+      `);
+      this.connection = db;
+      return db;
+    } catch (error) {
+      db.close();
+      throw error;
+    }
   }
 
   save(input: SaveStickerInput, nowMs: number = Date.now()): StickerRecord {
@@ -248,12 +259,9 @@ export class EmaStickerStore {
       const mergedTags = normalizeTags([...prev.tags, ...tags]);
       const nextNote = note || prev.note;
       const nextSource = source || prev.source;
-      this.db
-        .prepare("UPDATE stickers SET file_path = ?, tags_json = ?, note = ?, source = ? WHERE id = ?")
-        .run(targetPath, JSON.stringify(mergedTags), nextNote, nextSource, existing.id);
       const updated = this.db
-        .prepare("SELECT * FROM stickers WHERE id = ?")
-        .get(existing.id) as unknown as RawStickerRow;
+        .prepare("UPDATE stickers SET file_path = ?, tags_json = ?, note = ?, source = ? WHERE id = ? RETURNING *")
+        .get(targetPath, JSON.stringify(mergedTags), nextNote, nextSource, existing.id) as unknown as RawStickerRow;
       return rowToSticker(updated);
     }
 
@@ -268,16 +276,12 @@ export class EmaStickerStore {
       fs.writeFileSync(targetPath, buf, { mode: 0o600 });
     }
 
-    this.db
+    const inserted = this.db
       .prepare(
         `INSERT INTO stickers (id, file_path, sha256, mime_type, tags_json, note, source, use_count, created_at_ms, last_used_at_ms)
-         VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, NULL)`,
+         VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, NULL) RETURNING *`,
       )
-      .run(id, targetPath, sha256, mimeType, JSON.stringify(tags), note, source, nowMs);
-
-    const inserted = this.db
-      .prepare("SELECT * FROM stickers WHERE id = ?")
-      .get(id) as unknown as RawStickerRow;
+      .get(id, targetPath, sha256, mimeType, JSON.stringify(tags), note, source, nowMs) as unknown as RawStickerRow;
     return rowToSticker(inserted);
   }
 
@@ -286,13 +290,8 @@ export class EmaStickerStore {
    */
   syncDropInFolder(nowMs: number = Date.now()): number {
     if (!fs.existsSync(this.stickersDir)) return 0;
-    const knownPaths = new Set(
-      (
-        this.db.prepare("SELECT file_path FROM stickers").all() as unknown as Array<{
-          file_path: string;
-        }>
-      ).map((r) => path.resolve(r.file_path)),
-    );
+    const paths = fs.existsSync(this.dbPath) ? this.db.prepare("SELECT file_path FROM stickers").all() : [];
+    const knownPaths = new Set(paths.map(row => path.resolve(String(row.file_path))));
     let added = 0;
     for (const entry of fs.readdirSync(this.stickersDir, { withFileTypes: true })) {
       if (!entry.isFile()) continue;
@@ -322,6 +321,7 @@ export class EmaStickerStore {
 
   list(query: ListStickersQuery = {}): StickerRecord[] {
     this.syncDropInFolder();
+    if (!fs.existsSync(this.dbPath)) return [];
     const limit = Math.max(1, Math.min(100, Math.round(query.limit ?? 30)));
     const rows = this.db
       .prepare("SELECT * FROM stickers ORDER BY COALESCE(last_used_at_ms, created_at_ms) DESC, created_at_ms DESC")
@@ -348,12 +348,11 @@ export class EmaStickerStore {
 
   remove(id: string): boolean {
     const trimmed = id.trim();
-    if (!trimmed) return false;
+    if (!trimmed || !fs.existsSync(this.dbPath)) return false;
     const row = this.db
-      .prepare("SELECT * FROM stickers WHERE id = ?")
-      .get(trimmed) as unknown as RawStickerRow | undefined;
+      .prepare("DELETE FROM stickers WHERE id = ? RETURNING file_path")
+      .get(trimmed) as { file_path: string } | undefined;
     if (!row) return false;
-    this.db.prepare("DELETE FROM stickers WHERE id = ?").run(trimmed);
     const resolved = path.resolve(row.file_path);
     if (resolved.startsWith(this.stickersDir + path.sep) && fs.existsSync(resolved)) {
       try {
@@ -366,6 +365,10 @@ export class EmaStickerStore {
   }
 
   close(): void {
-    this.db.close();
+    this.connection?.close();
+  }
+
+  [Symbol.dispose]() {
+    this.close();
   }
 }

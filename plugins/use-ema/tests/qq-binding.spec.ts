@@ -6,10 +6,10 @@ import { expect, it, onTestFinished, vi } from "vitest";
 import { EmaMediaScratchpad } from "@prism-shadow/ema-cognition/media-scratchpad.js";
 import { ensureEmaGlobalConfig } from "@prism-shadow/ema-penguin/project.js";
 import { updateEmaWorldConfig } from "@prism-shadow/ema-penguin/project-write.js";
-import { openInbox } from "@prism-shadow/EverMemoryArchive/inbox/inbox";
-import { enqueueCompanionTurn } from "@prism-shadow/EverMemoryArchive/actors/chat-session";
-import { createPersona } from "@prism-shadow/EverMemoryArchive/personas/persona-store";
-import { claimedWorld } from "@prism-shadow/EverMemoryArchive/inbox/world-dispatch";
+import { openInbox } from "@prism-shadow/ema-actor/inbox.js";
+import { enqueueCompanionTurn } from "@prism-shadow/ema-actor/chat.js";
+import { createPersona } from "@prism-shadow/ema-persona/store.js";
+import { claimedWorld } from "@prism-shadow/ema-actor/world-dispatch.js";
 
 function setup(...actors: string[]) {
   const dataRoot = mkdtempSync(join(tmpdir(), "ema-qq-binding-"));

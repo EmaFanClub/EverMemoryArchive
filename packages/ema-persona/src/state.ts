@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import { toAgentId } from "@prism-shadow/ema-penguin/paths.js";
 import { coldArchive } from "@prism-shadow/ema-memory/archive/verbatim.js";
 import {
   createDefaultCompressionPrompt,
@@ -131,6 +132,41 @@ export function loadOrCreateCognitiveState(options: Location & {
     state.softThreads = Array.isArray(raw.softThreads) ? raw.softThreads : undefined;
     state.commonGround = raw.commonGround && typeof raw.commonGround === "object" ? raw.commonGround : undefined;
   }
+  return state;
+}
+
+// A rejected edit must abort the transaction, not publish a fresh revision.
+export class SceneError extends Error {
+  constructor(readonly reason: "missing" | "invalid", message: string) { super(message); }
+}
+
+export type ScenePatch = Partial<Pick<MemoryState["memoryIndex"][number], "title" | "summary" | "innerOSArc" | "keyFacts">>;
+
+export function editSceneIndex(directory: string, id: string, sceneId: string, patch?: ScenePatch) {
+  const location = coldArchive(directory), agentId = toAgentId(id);
+  const stored = readCognitiveState(location);
+  if (!stored) throw new SceneError("missing", "No cognitive state found for this persona.");
+  // Fill missing defaults only for sparse pre-migration JSON.
+  const fallback = stored.agentId && stored.personality && stored.protagonistName
+    ? stored : loadOrCreateCognitiveState({ ...location, agentId, companionName: id });
+  const { state } = mutateCognitiveStateAtomic(location, fallback, latest => {
+    const memoryIndex = [...latest.memoryIndex];
+    const i = memoryIndex.findIndex(m => m.sceneId === sceneId);
+    if (i < 0) throw new SceneError("missing", `Memory scene "${sceneId}" not found.`);
+    if (!patch) memoryIndex.splice(i, 1);
+    else {
+      // Only the four editable fields can change. Keep archiveRef, scope and provenance.
+      const next = { ...memoryIndex[i], ...patch };
+      if (!next.title || Array.from(next.title).length > 200)
+        throw new SceneError("invalid", "title must be 1..200 characters.");
+      if (!next.summary || Array.from(next.summary).length > 1500)
+        throw new SceneError("invalid", "summary must be 1..1500 characters.");
+      if (Array.from(next.innerOSArc).length > 300)
+        throw new SceneError("invalid", "innerOSArc must be <= 300 characters.");
+      memoryIndex[i] = next;
+    }
+    return { nextState: { ...latest, memoryIndex }, result: undefined };
+  });
   return state;
 }
 

@@ -8,6 +8,7 @@
     ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" },
     "./action-plan.js": "./dist/action-plan.js",
     "./channel.js": "./dist/channel.js",
+    "./children.js": "./dist/children.js",
     "./contact.js": "./dist/contact.js",
     "./fork-ipc.js": "./dist/fork-ipc.js",
     "./interfaces.js": "./dist/interfaces.js",
@@ -23,7 +24,10 @@
     "./settings.js": "./dist/settings.js",
     "./trajectory.js": "./dist/trajectory.js",
     "./world-access.js": "./dist/world-access.js",
+    "./world-client.js": "./dist/world-client.js",
+    "./world-http.js": "./dist/world-http.js",
     "./world-hub.js": "./dist/world-hub.js",
+    "./world-ipc.js": "./dist/world-ipc.js",
     "./world-post.js": "./dist/world-post.js",
     "./world-state.js": "./dist/world-state.js",
     "./worlds/sqlite-store.js": "./dist/worlds/sqlite-store.js"

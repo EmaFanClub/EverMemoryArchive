@@ -5,8 +5,11 @@
   "type": "module",
   "sideEffects": false,
   "exports": {
+    "./bubble.js": "./dist/bubble.js",
     "./reader.js": "./dist/reader.js",
-    "./store.js": "./dist/store.js"
+    "./store.js": "./dist/store.js",
+    "./trajectory.js": "./dist/trajectory.js",
+    "./turn-receipts.js": "./dist/turn-receipts.js"
   },
   "scripts": {
     "build": "node -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\" && tsc",

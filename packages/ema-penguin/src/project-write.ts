@@ -7,6 +7,11 @@ import {
   type EmaBudgetPolicyConfig,
 } from "@prism-shadow/ema-budget/pricing-policy.js";
 import { encodeBudgetConfig, parseBudgetConfig } from "@prism-shadow/ema-budget/config.js";
+import type { WorldClient } from "@prism-shadow/ema-world/world-client.js";
+import { setWorldInstalled, worldBindingCandidates } from "@prism-shadow/ema-world/settings.js";
+import { SAFE_SEGMENT_RE, warnNonFatal } from "@prism-shadow/ema-core/config.js";
+import { getAgentStateDir } from "./paths.js";
+import { loadEmaGlobalConfig, type EmaGlobalConfig, type WorldSettings } from "./project.js";
 
 type Table = Record<string, unknown>;
 type UpdateSection = (prev: Table) => Table;
@@ -143,6 +148,68 @@ export function updateEmaWorldConfig(
     updater(world);
     return world;
   });
+}
+
+type BindingClient = Pick<WorldClient<{ settings?: WorldSettings }>, "local" | "mounted" | "inspect" | "bind">;
+
+export function agentWorldSettings(cfg: EmaGlobalConfig, persona: string | null): Record<string, Table> {
+  if (!persona || !SAFE_SEGMENT_RE.test(persona)) return {};
+  const file = path.join(getAgentStateDir(persona, cfg), "config.toml");
+  if (!fs.existsSync(file)) return {};
+  try { return (parseToml(fs.readFileSync(file, "utf8")).world ?? {}) as Record<string, Table>; }
+  catch (err) { warnNonFatal("management:world-budget", err); return {}; }
+}
+
+export function configureWorld(cfg: EmaGlobalConfig, id: string, patch: (section: Table) => void,
+  personal?: { persona: string; settings: Table }) {
+  if (personal && !SAFE_SEGMENT_RE.test(personal.persona)) throw Error("Persona not found.");
+  const world = updateEmaWorldConfig(cfg.configPath, doc => {
+    patch(table(doc, id));
+    setWorldInstalled(doc, id, true);
+  });
+  if (personal) {
+    const dir = getAgentStateDir(personal.persona, cfg);
+    fs.mkdirSync(dir, { recursive: true });
+    const file = path.join(dir, "config.toml");
+    if (fs.existsSync(file)) updateEmaWorldConfig(file, doc => { doc[id] = personal.settings; });
+    else fs.writeFileSync(file, stringifyToml({ world: { [id]: personal.settings } }), { flag: "wx", mode: 0o600 });
+  }
+  return world;
+}
+
+// Inventory can share a snapshot. After a write, reread the file after IPC.
+export async function inspectWorld(config: EmaGlobalConfig | string, client: BindingClient | undefined, id: string) {
+  const mount = client?.mounted.get(id);
+  let facts;
+  if (client && mount) {
+    try { facts = await client.inspect(id); }
+    catch { facts = null; }
+  }
+  const cfg = typeof config === "string" ? loadEmaGlobalConfig(config) : config;
+  const stored = worldBindingCandidates(cfg, id, undefined, client);
+  const saved = stored[0] ?? null;
+  const world = client?.mounted.get(id) === mount ? mount : undefined;
+  return { id, world, facts, saved, consistent: stored.every(x => x === saved) };
+}
+
+export function setWorldBinding(world: Table, id: string, target: string | null, client?: Pick<BindingClient, "local">) {
+  const bindings = table(world, "bindings");
+  if (target) bindings[id] = target;
+  else delete bindings[id];
+  client?.local?.(id)?.settings?.setBinding?.(world, target);
+}
+
+export async function bindWorld(configPath: string, client: BindingClient | undefined, id: string, target: string | null) {
+  updateEmaWorldConfig(configPath, world => setWorldBinding(world, id, target, client));
+  if (client?.mounted.get(id)?.binding) {
+    try { await client.bind(id, target); }
+    catch { /* The write committed. Inspect the World rather than retrying the setter. */ }
+  }
+  const after = await inspectWorld(configPath, client, id);
+  const saved = after.consistent && after.saved === target;
+  const applied = saved && !!after.world && after.facts?.configured === true &&
+    after.facts.connection === "ready" && after.facts.defaultBinding?.personaId === target;
+  return { after, saved, applied };
 }
 
 export function updateEmaWorldSection(

@@ -1,4 +1,4 @@
-import { isDelivery, isStudioSource } from "@penguinharness/use-ema/companion-contract";
+import { isDelivery, isStudioSource } from "@prism-shadow/ema-transcript/bubble.js";
 import type { ChatMessageItem } from "./types.js";
 import { deliveryTrack, readingMs } from "./delivery-track.js";
 import { portraitKey, portraitStore, choosePortrait, snapshot, type Portrait } from "./portrait.js";

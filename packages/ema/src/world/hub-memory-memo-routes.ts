@@ -1,8 +1,7 @@
 import path from "node:path";
 import { coldArchive } from "@prism-shadow/ema-memory";
 import {
-  EmaPersonalMemoStore, readPersonalMemoSnapshot, type AddPersonalMemoInput,
-  type ListPersonalMemosQuery, type PersonalMemoItem, type UpdatePersonalMemoInput,
+  EmaPersonalMemoStore, personalMemoPath, readPersonalMemoSnapshot, type ListPersonalMemosQuery,
 } from "@prism-shadow/ema-action/notebook.js";
 import {
   legacyMemoryContext, listArchiveScenes, readArchiveIndex, readColdArchiveSceneVerbatim,
@@ -10,43 +9,31 @@ import {
 } from "@prism-shadow/ema-memory/archive/store.js";
 import type { EmaGlobalConfig } from "@prism-shadow/ema-penguin/project.js";
 import type { SimpleEmaRouter } from "@prism-shadow/ema-world/router.js";
-import { assertSafeId } from "../shared.js";
-import { jsonRes } from "./world-http.js";
-import { listPersonaIds } from "../personas/persona-store.js";
+import { assertSafeId, SAFE_SEGMENT_RE } from "@prism-shadow/ema-core/config.js";
+import { jsonRes } from "@prism-shadow/ema-world/world-http.js";
+import { findPersonaId, listPersonaIds } from "@prism-shadow/ema-persona/store.js";
 
-function resolveMemoryPersonaId(
-  rawPersona: string | null,
-  latestCfg: EmaGlobalConfig,
-): string | null {
-  const validIds = listPersonaIds(latestCfg.personasDir);
-  if (rawPersona && rawPersona.trim()) {
-    const safe = assertSafeId(rawPersona.trim(), "persona");
-    return validIds.includes(safe) ? safe : null;
-  }
-  const pinned = Object.keys(latestCfg.activities?.personas || {}).find((id) => validIds.includes(id));
-  return pinned ?? validIds[0] ?? null;
+function resolveMemoryPersonaId(raw: string | null, cfg: EmaGlobalConfig): string | null {
+  const id = raw?.trim();
+  if (id) return findPersonaId(assertSafeId(id, "persona"), cfg.personasDir);
+  const ids = listPersonaIds(cfg.personasDir);
+  const pinned = Object.keys(cfg.activities?.personas ?? {}).find(id => ids.includes(id));
+  return pinned ?? ids[0] ?? null;
 }
 
 // Memos need an explicit scope and cannot choose an arbitrary first persona.
 function resolveScopedMemoPersona(
   cfg: EmaGlobalConfig, raw: unknown, field: "persona" | "personaId",
 ): string | Response {
-  const ids = listPersonaIds(cfg.personasDir);
-  const candidate = (typeof raw === "string" && raw.trim()) ||
-    (ids.length === 1 ? ids[0] : "");
-  if (!candidate) return jsonRes({ error: field + " is required." }, 400, true);
-  try {
-    const id = assertSafeId(candidate, field);
-    return ids.includes(id) ? id : jsonRes({ error: `Persona "${id}" not found.` }, 404, true);
-  } catch (err) {
-    return jsonRes({ error: err instanceof Error ? err.message : `Invalid ${field}.` }, 400, true);
-  }
+  const persona = findPersonaId(raw, cfg.personasDir);
+  if (persona) return persona;
+  const id = typeof raw === "string" && raw.trim();
+  if (!id) return jsonRes({ error: field + " is required." }, 400, true);
+  if (!SAFE_SEGMENT_RE.test(id)) return jsonRes({ error: `Invalid ${field}: '${id}'` }, 400, true);
+  return jsonRes({ error: `Persona "${id}" not found.` }, 404, true);
 }
 
-/**
- * Registers cold-archive memory lookup routes (`/world/memory/*`) and scoped personal
- * memo/todo routes (`/world/personal/memos*`) in UseEma.
- */
+/** Archive browsing may follow a pinned persona; personal memos always need a scope. */
 export function registerHubMemoryAndMemoRoutes(
   host: { router: SimpleEmaRouter },
   loadLatestConfig: () => EmaGlobalConfig,
@@ -119,30 +106,15 @@ export function registerHubMemoryAndMemoRoutes(
       if (!id || !action) return jsonRes({ error: "memo id and action are required." }, 400, true);
     }
 
-    let store: EmaPersonalMemoStore | undefined;
     try {
-      store = new EmaPersonalMemoStore(path.resolve(cfg.personasDir, personaId, "personal-memo.sqlite"));
-      let item: PersonalMemoItem | null = null;
-      if (!id) item = store.addItem(raw as AddPersonalMemoInput);
-      else if (action === "update") item = store.updateItem(id, raw as UpdatePersonalMemoInput, scope);
-      else if (action === "complete") item = store.completeItem(id, scope);
-      else if (action === "reopen") item = store.reopenItem(id, scope);
-      else if (action === "archive") item = store.archiveItem(id, scope);
-      else if (action === "delete") {
-        if (store.deleteItem(id, scope)) return jsonRes({ ok: true, personaId, id, deleted: true }, 200, true);
-      } else {
-        return jsonRes({
-          error: `Invalid action '${action}'. Expected complete, reopen, archive, update, or delete.`,
-        }, 400, true);
-      }
+      const item = EmaPersonalMemoStore.change(path.resolve(cfg.personasDir, personaId), body, id, action);
+      if (item === true) return jsonRes({ ok: true, personaId, id, deleted: true }, 200, true);
       return item
         ? jsonRes({ ok: true, personaId, item }, 200, true)
         : jsonRes({ error: `Memo "${id}" not found.` }, 404, true);
     } catch (err) {
       const fallback = id ? "Memo action failed." : "Invalid memo payload.";
       return jsonRes({ error: err instanceof Error ? err.message : fallback }, 400, true);
-    } finally {
-      store?.dispose();
     }
   }
 
@@ -162,8 +134,7 @@ export function registerHubMemoryAndMemoRoutes(
         return jsonRes({ error: "limit must be a positive integer." }, 400, true);
       }
       try {
-        const dbPath = path.resolve(cfg.personasDir, personaId, "personal-memo.sqlite");
-        const snapshot = readPersonalMemoSnapshot(dbPath, {
+        const snapshot = readPersonalMemoSnapshot(personalMemoPath(path.join(cfg.personasDir, personaId)), {
           scope, limit,
           kind: ctx.query.get("kind")?.trim() || undefined,
           status: ctx.query.get("status")?.trim() || undefined,

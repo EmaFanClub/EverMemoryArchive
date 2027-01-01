@@ -13,7 +13,8 @@ import {
   updatePersonaProfile,
 } from "../src/module.js";
 import { registerHubMemoryAndMemoRoutes } from "@prism-shadow/EverMemoryArchive/world/hub-memory-memo-routes";
-import { WorldProcess } from "@prism-shadow/EverMemoryArchive/world/world-client";
+import type { LocalWorld } from "@prism-shadow/ema-actor/host.js";
+import { WorldProcess } from "@prism-shadow/ema-world/world-client.js";
 
 describe("Sol-Review Wave S2 Reliability Regressions (plugins/use-ema)", () => {
   let tmpDir = "";
@@ -157,7 +158,7 @@ describe("Sol-Review Wave S2 Reliability Regressions (plugins/use-ema)", () => {
       world.bindings = { qqbot: "aoi-s2", web: "web-s2" };
       world.qqbot = { default_persona: "legacy", transport: "passive", app_secret: "private-fixture" };
     });
-    const worldClient = new WorldProcess();
+    const worldClient = new WorldProcess<LocalWorld>();
     const worldPlugins: import("../src/world-contract.js").EmaWorldContribution[] = [];
     const snapshot = async () => (await handleWorkbenchRequest(
       { method: "GET", path: "/world-config" }, undefined, { dataRoot, worldClient, worldPlugins },

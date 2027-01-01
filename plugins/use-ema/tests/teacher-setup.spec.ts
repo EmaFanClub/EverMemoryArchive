@@ -1,12 +1,12 @@
-import type { WorldClient } from "@prism-shadow/EverMemoryArchive/world/world-client";
+import type { WorldClient } from "@prism-shadow/ema-world/world-client.js";
 import { studioApp } from "./studio.js";
 import * as penguin from "@prismshadow/penguin-core";
 import { openScene, withHD0 } from "./hd0.js";
 import { actorTools } from "./actor-tools.js";
-import { ActorHost } from "@prism-shadow/EverMemoryArchive/actors/actor-host";
-import { chatStore } from "@prism-shadow/EverMemoryArchive/actors/chat-session";
-import { openBudgetLedger } from "@prism-shadow/EverMemoryArchive/budget-ledger";
-import { assembleActorTurn } from "@prism-shadow/EverMemoryArchive/actors/actor-context";
+import { ActorHost } from "@prism-shadow/ema-actor/host.js";
+import { chatStore } from "@prism-shadow/ema-actor/chat.js";
+import { openBudgetLedger } from "@prism-shadow/ema-penguin/meter.js";
+import { assembleActorTurn } from "@prism-shadow/ema-actor/connection.js";
 import { dirname } from "node:path";
 import { parse, stringify } from "smol-toml";
 import { existsSync, mkdtempSync, mkdirSync, readdirSync, rmSync, writeFileSync, readFileSync } from "node:fs";
@@ -21,11 +21,11 @@ import { emptyMetrics } from "@prism-shadow/ema-penguin/pricing.js";
 import type { EmaWorld } from "@prism-shadow/ema-world/interfaces.js";
 import { updateEmaWorldConfig, updateEmaSensesSection } from "@prism-shadow/ema-penguin/project-write.js";
 import { readLibraryPackage, installSkill } from "@prismshadow/penguin-core";
-import { getAgentStateDir } from "@prism-shadow/EverMemoryArchive/shared";
+import { getAgentStateDir } from "@prism-shadow/ema-penguin/paths.js";
 import { resolveEmaConfig } from "../src/module.js";
 import { createUseEmaRoutes } from "../src/routes.js";
-import { createSenseRuntime } from "@prism-shadow/EverMemoryArchive/sense-runtime";
-import { teacherCommand } from "@prism-shadow/EverMemoryArchive/management/teacher-setup";
+import { createSenseRuntime } from "@prism-shadow/ema-penguin/sense-runtime.js";
+import { teacherCommand } from "../src/teacher.js";
 
 let dataRoot: string;
 const caller = {
@@ -36,7 +36,7 @@ const caller = {
   sessionId: "s",
 };
 const worlds = new Map<string, Pick<EmaWorld, "setupStatus" | "setDefaultPersona"> & { binding: boolean }>();
-let actor: Parameters<typeof teacherCommand>[1];
+let actor: Parameters<typeof teacherCommand>[0]["actors"];
 function mountActor() {
   type Status = ReturnType<NonNullable<typeof actor>["status"]>;
   const states = new Map<string, Status>();
@@ -78,7 +78,7 @@ async function call(verb: string, id?: string, opts: Record<string, unknown> = {
     router: { read: reload },
   } as unknown as WorldClient;
   const getTtsSynthesizer = () => createSenseRuntime(cfg().configPath).refreshSensesFromConfig();
-  const command = installed ?? teacherCommand({ dataRoot, worldClient, getTtsSynthesizer }, actor);
+  const command = installed ?? teacherCommand({ dataRoot, worldClient, getTtsSynthesizer, actors: actor });
   let action!: (...args: unknown[]) => Promise<void>;
   const flags = new Set<string>();
   let output = "",
@@ -151,8 +151,8 @@ it("charges only the inspected companion's confirmed setup once, and preserves i
   updateEmaSensesSection(configPath, "tts", () => ({ provider: "minimax", api_key: "private-fixture" }));
   const dailyCostForSessions = vi.fn().mockResolvedValue([{ date: "2026-12-22", cost: 0.02 }]);
   const cmd = teacherCommand({
-    dataRoot, getTtsSynthesizer: () => createSenseRuntime(configPath).refreshSensesFromConfig(),
-  }, actor, { dailyCostForSessions });
+    dataRoot, actors: actor, getTtsSynthesizer: () => createSenseRuntime(configPath).refreshSensesFromConfig(),
+  }, { dailyCostForSessions });
   const run = (verb: string, id?: string, opts = {}, who = caller) => call(verb, id, opts, who, cmd);
   const clock = vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-12-22T04:00:00Z"));
   const tick = (ms = 1500) => clock.mockReturnValue(Date.now() + ms);
@@ -200,7 +200,7 @@ it("charges only the inspected companion's confirmed setup once, and preserves i
 it("does not invent Teacher charges or undo setup when pricing is unavailable", async () => {
   const host = mountActor();
   const dailyCostForSessions = vi.fn().mockRejectedValueOnce(Error("offline")).mockResolvedValue([]);
-  const cmd = teacherCommand({ dataRoot }, host, { dailyCostForSessions });
+  const cmd = teacherCommand({ dataRoot, actors: host }, { dailyCostForSessions });
   const run = (verb: string, id?: string, options = {}) => call(verb, id, options, caller, cmd);
   const clock = vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-12-22T15:59:59.800Z"));
   try {
@@ -990,7 +990,7 @@ it("reports only this companion's live memory totals without starting or chargin
   const id = "river", role = join(cfg().personasDir, id);
   mkdirSync(role, { recursive: true });
   const host = mountActor(), read = vi.fn(), dailyCostForSessions = vi.fn();
-  const cmd = teacherCommand({ dataRoot }, host, { dailyCostForSessions }, read);
+  const cmd = teacherCommand({ dataRoot, actors: { ...host, dreamStatus: read } }, { dailyCostForSessions });
   const query = (target?: string, opts = {}, who = caller) => call("memory", target, opts, who, cmd);
   for (const override of [{ isAdmin: false }, { projectId: "other" }, { agentId: "other" }])
     expect((await query(id, {}, { ...caller, ...override })).stage).toBe("access_denied");

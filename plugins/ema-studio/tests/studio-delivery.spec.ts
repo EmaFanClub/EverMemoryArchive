@@ -1,5 +1,5 @@
 import { it, expect, vi, afterEach, describe } from "vitest";
-import { isDelivery } from "@penguinharness/use-ema/companion-contract";
+import { isDelivery } from "@prism-shadow/ema-transcript/bubble.js";
 import { deliveryFrame } from "../studio/delivery-track.js";
 import {
   beginStudioReply,

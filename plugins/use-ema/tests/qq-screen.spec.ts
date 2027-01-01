@@ -7,15 +7,14 @@ import { join } from "node:path";
 import { managedAt } from "./actor-tools.js";
 import { mkdirSync, mkdtempSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { hash } from "node:crypto";
-import { startActor, type ActorPort } from "@prism-shadow/EverMemoryArchive/actors/actor-host";
+import { startActor, type ActorPort } from "@prism-shadow/ema-actor/host.js";
 import { sharedRoute } from "@prism-shadow/ema-world/contact.js";
-import { actorBinding } from "@prism-shadow/EverMemoryArchive/actors/actor-binding";
+import { actorBinding } from "@prism-shadow/ema-actor/binding.js";
 import type { EmaGlobalConfig } from "@prism-shadow/ema-penguin/project.js";
 import type { EmaInput, ResponseAction } from "@prism-shadow/ema-world/interfaces.js";
 import { hd0 } from "./hd0.js";
-import { responseAccess } from "@prism-shadow/EverMemoryArchive/inbox/inbox-receipts";
-import { readQQScreen } from "@prism-shadow/EverMemoryArchive/inbox/qq-screen";
-import { contactFor } from "@prism-shadow/EverMemoryArchive/actors/shared-turn";
+import { readDeviceScreen, responseAccess } from "@prism-shadow/ema-actor/receipts.js";
+import { contactFor } from "@prism-shadow/ema-actor/shared-turn.js";
 
 const id = "offline", channel = "qqbot:group:groupLink";
 function config(personasDir:string) {
@@ -127,9 +126,9 @@ it("requires the same active device, grant and port throughout a QQ screen read"
   const page={world:"qqbot",channelId:channel,items:[]};
   const read=vi.fn(async (uri:string)=>uri.endsWith("/status")?live:page);
   const input={id,via:"phone",begin,pin:routePin(id,"example",channel,"group")};
-  const screen=()=>readQQScreen(()=>cfg,input,read,actors);
-  expect(await readQQScreen(()=>cfg,{...input,pin:"wrong"},read,actors)).toEqual({ok:false});
-  expect(await readQQScreen(()=>cfg,input,read)).toEqual({ok:false});
+  const screen=()=>readDeviceScreen("qqbot", ()=>cfg,input,read,actors);
+  expect(await readDeviceScreen("qqbot", ()=>cfg,{...input,pin:"wrong"},read,actors)).toEqual({ok:false});
+  expect(await readDeviceScreen("qqbot", ()=>cfg,input,read)).toEqual({ok:false});
   for(const port of [undefined,{...actor,source:"wrong"},{...actor,directory:"wrong"},
     {...actor,key:"wrong"},{...actor,body:()=>Object.assign({},actor.body(),{actor:"other"})}]){
     replace(port);
@@ -194,7 +193,7 @@ it("reads the bound QQ conversation only on the acknowledged physical device",as
   ];
   const live = { configured:true, gatewayState:"ready", defaultPersona:id, appId:"example" };
   const read = vi.fn(async (uri: string) => uri.endsWith("/status") ? live : { world: "qqbot", channelId: channel, items });
-  expect(await readQQScreen(()=>cfg, request, read, actors)).toEqual({
+  expect(await readDeviceScreen("qqbot", ()=>cfg, request, read, actors)).toEqual({
     ok: true, via: "computer", begin, rows: [
       { side: "peer", at: peer.timestamp, text: peer.content },
       { side: "self", at: own.timestamp, text: own.content },
@@ -202,9 +201,9 @@ it("reads the bound QQ conversation only on the acknowledged physical device",as
   });
   expect(read).toHaveBeenCalledTimes(2);
   expect(read.mock.calls[1][0]).toBe("/world/qqbot/channels/" + encodeURIComponent(channel) + "/items?limit=30");
-  expect(await readQQScreen(()=>cfg, { ...request, via: "phone" }, read, actors)).toEqual({ ok: false });
-  expect(await readQQScreen(()=>cfg, { ...request, begin: begin - 1 }, read, actors)).toEqual({ ok: false });
-  expect(await readQQScreen(()=>cfg, { ...request, channel }, read, actors)).toEqual({ ok: false });
+  expect(await readDeviceScreen("qqbot", ()=>cfg, { ...request, via: "phone" }, read, actors)).toEqual({ ok: false });
+  expect(await readDeviceScreen("qqbot", ()=>cfg, { ...request, begin: begin - 1 }, read, actors)).toEqual({ ok: false });
+  expect(await readDeviceScreen("qqbot", ()=>cfg, { ...request, channel }, read, actors)).toEqual({ ok: false });
   // A changed writer, pairing or expired device invalidates even fetched rows.
   for(const change of [()=>replace({...actor}),()=>pair(since+1),()=>unlinkSync(shared),
     ()=>vi.setSystemTime(device.until)]){
@@ -215,10 +214,10 @@ it("reads the bound QQ conversation only on the acknowledged physical device",as
       change();
       return {world:"qqbot",channelId:channel,items};
     });
-    expect(await readQQScreen(()=>cfg,request,itemsRead,actors)).toEqual({ok:false});
+    expect(await readDeviceScreen("qqbot", ()=>cfg,request,itemsRead,actors)).toEqual({ok:false});
     expect(itemsRead).toHaveBeenCalledTimes(2);
   }
-  expect(await readQQScreen(()=>cfg,request,read,actors)).toEqual({ok:false});
+  expect(await readDeviceScreen("qqbot", ()=>cfg,request,read,actors)).toEqual({ok:false});
   expect(read).toHaveBeenCalledTimes(2);
 });
 

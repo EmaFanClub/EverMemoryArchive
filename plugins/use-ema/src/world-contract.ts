@@ -1,19 +1,26 @@
 /** The named interfaces and opaque markers belong to the published Penguin slots. */
 import { Interface, type Opaque, type Slot } from "@prismshadow/penguin-core/plugin";
-import type * as App from "@prism-shadow/EverMemoryArchive/world/contract";
+import type * as App from "@prism-shadow/EverMemoryArchive/world/world-main";
+import type * as Actor from "@prism-shadow/ema-actor/host.js";
+import type * as World from "@prism-shadow/ema-world/world-ipc.js";
+import type { RoomLaunch as Launch } from "@prism-shadow/ema-world/children.js";
+import type { WorldSettings as Settings } from "@prism-shadow/ema-penguin/project.js";
+import type { Residence } from "@prism-shadow/ema-actor/clock.js";
 
+export type { Residence };
 export type {
-  Residence, EmaWorldCompanionDispatchRequest, EmaWorldCompanionDispatchResult, EmaWorldMediaEnrichRequest,
-  LocalWorld, RegisteredWorldPluginEntry,
-} from "@prism-shadow/EverMemoryArchive/world/contract";
+  EmaWorldCompanionDispatchRequest, EmaWorldCompanionDispatchResult, EmaWorldMediaEnrichRequest,
+  RegisteredWorldPluginEntry,
+} from "@prism-shadow/ema-world/world-ipc.js";
+export type { LocalWorld } from "@prism-shadow/ema-actor/host.js";
 
 // Keep the declaring package (and thus each existing ifaces.json identity).
-export interface RoomLaunch extends App.RoomLaunch {}
-export interface WorldSettings extends App.WorldSettings {}
-export interface WorldContact extends App.WorldContact {}
-interface WorldMedia extends NonNullable<App.LocalWorld["media"]> {}
-export interface EmaWorldConfigField extends App.EmaWorldConfigField {}
-export interface EmaWorldContribution extends App.EmaWorldContribution<EmaWorldConfigField> {}
+export interface RoomLaunch extends Launch {}
+export interface WorldSettings extends Settings {}
+export interface WorldContact extends Actor.WorldContact {}
+interface WorldMedia extends NonNullable<Actor.LocalWorld["media"]> {}
+export interface EmaWorldConfigField extends World.EmaWorldConfigField {}
+export interface EmaWorldContribution extends World.EmaWorldContribution<EmaWorldConfigField> {}
 
 export interface EmaWorldFactoryDeps extends App.EmaWorldFactoryDeps {
   store: Opaque<"SqliteWorldStore", App.EmaWorldFactoryDeps["store"]>;
@@ -27,7 +34,7 @@ export type WorldSource = (owner: Opaque<"WorldOwnerFetch", (req: Request) => Pr
   contact?: Opaque<"WorldContact", WorldContact>;
   media?: Opaque<"WorldMedia", WorldMedia>;
   /** Only the verified installed module may provide the implementation. */
-  residence?: Opaque<"EmaResidence", App.Residence>;
+  residence?: Opaque<"EmaResidence", Residence>;
   dispose?: () => void;
 } | undefined;
 

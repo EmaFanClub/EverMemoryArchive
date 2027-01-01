@@ -6,11 +6,13 @@ import { fileURLToPath } from "node:url";
 import { projectConfigPath, readLibraryPackage } from "@prismshadow/penguin-core";
 import { studioApp, studioPath } from "./studio.js";
 import { stringify } from "smol-toml";
-import { ActorHost } from "@prism-shadow/EverMemoryArchive/actors/actor-host";
-import { resolveEmaConfig } from "@prism-shadow/EverMemoryArchive/environment";
+import { ActorHost } from "@prism-shadow/ema-actor/host.js";
+import { resolveEmaConfig } from "@prism-shadow/ema-penguin/project.js";
 import { openScene } from "./hd0.js";
 import {
+  appendChapterLine,
   handleWorkbenchRequest,
+  updatePersona,
   isChatCapableModelId,
   sortChatModels,
 } from "../src/module.js";
@@ -304,44 +306,13 @@ describe("Penguin Hybrid Plugin (@penguinharness/use-ema)", () => {
     }
   });
 
-  it("opens the project catalogue through the SDK but not privileged Studio settings", async () => {
-    const agents = [{ agentId: "agent_alpha" }, { agentId: "agent_beta" }];
-    const get = (path: string) => handleWorkbenchRequest({ method: "GET", path }, { listAgents: () => agents }, runtime);
+  it("exposes SDK health but not privileged Studio settings", async () => {
+    const get = (path: string) => handleWorkbenchRequest({ method: "GET", path }, undefined, runtime);
     expect(await get("/api/health")).toMatchObject({
       status: 200, body: { status: "ok", service: "@penguinharness/use-ema" },
     });
-    expect(await get(studioPath + "/api/agents/")).toMatchObject({ status: 200, body: { agents } });
-    const presets = await get("/api/presets");
-    expect(presets.status).toBe(200);
-    expect((presets.body as any).agentPresets.length).toBeGreaterThan(0);
-    expect((presets.body as any).personalityPresets.length).toBeGreaterThan(0);
     expect((await get("/api/unknown-endpoint")).status).toBe(404);
     expect((await get("/api/persona/activity")).status).toBe(404);
-  });
-
-  it("rejects an invalid ID, then generates a profile and preserves the author's prompt on installation", async () => {
-    const generate = (id: string) => handleWorkbenchRequest({
-      method: "POST", path: "/api/generate-agent",
-      body: { id, name: "Lumi", title: "Thought Partner", warmthLevel: "playful", relationshipRole: "curious_explorer" },
-    }, undefined, runtime);
-    expect(await generate("invalid-id-with-dashes")).toMatchObject({
-      status: 400, body: { error: expect.stringContaining("Agent ID must contain only letters, numbers, and underscores") },
-    });
-    const generated = await generate("lumi_companion");
-    expect(generated).toMatchObject({ status: 200, body: {
-      success: true, systemConfigYaml: expect.stringContaining('name: "Lumi"'),
-      agent: { agentsMd: expect.stringContaining("Lumi"), systemPrompt: expect.stringContaining("Lumi") },
-    } });
-    const existingAgentsMd = "# Support Agent\n\nYou resolve tickets.";
-    const installed = await handleWorkbenchRequest({
-      method: "POST", path: "/api/install-personality",
-      body: { existingAgentsMd, config: { warmthLevel: "warm", personalityTraits: ["Empathetic responses"] } },
-    }, undefined, runtime);
-    expect(installed).toMatchObject({ status: 200, body: { success: true } });
-    const text = (installed.body as any).updatedAgentsMd;
-    expect(text).toContain(existingAgentsMd);
-    expect(text).toContain("<!-- EMA_PERSONALITY_FEATURE_START -->");
-    expect(text).toContain("<!-- EMA_PERSONALITY_FEATURE_END -->");
   });
 
   it("serves /world/routes and /world-config via the World child without a separate TCP server", async () => {
@@ -475,25 +446,18 @@ describe("Penguin Hybrid Plugin (@penguinharness/use-ema)", () => {
       expect(original.parsed.persona.persona.display_name).toContain("大肥鱼");
       const lines = original.parsed.chapters.chapters[0].lines;
       expect(lines.length).toBeGreaterThan(0);
-      const rejected = await handleWorkbenchRequest({
-        method: "POST", path: "/api/persona/update", body: { id, personaToml: "broken_toml = [ unclosed array" },
-      }, undefined, runtime);
-      expect(rejected).toMatchObject({ status: 400, body: { error: expect.stringContaining("Invalid persona.toml") } });
+      expect(() => updatePersona(id, { personaToml: "broken_toml = [ unclosed array" }, tmpPersonasDir))
+        .toThrow("Invalid persona.toml");
       expect((await read()).personaToml).toBe(original.personaToml);
 
-      const line = { type: "dialogue", speaker: "sakana", text: "“测试热更新：又吹了一个新的水泡泡。”" };
+      const line = { type: "dialogue" as const, speaker: "sakana", text: "“测试热更新：又吹了一个新的水泡泡。”" };
       try {
-        const saved = await handleWorkbenchRequest({
-          method: "POST", path: "/api/persona/append-line", body: { id, chapterId: "chapter_01", line },
-        }, undefined, runtime);
-        expect(saved).toMatchObject({ status: 200, body: { success: true, addedLine: line } });
+        expect(appendChapterLine(id, "chapter_01", line, tmpPersonasDir)).toMatchObject({ success: true, addedLine: line });
         const updated = (await read()).parsed.chapters.chapters[0].lines;
         expect(updated).toHaveLength(lines.length + 1);
         expect(updated.at(-1).text).toBe(line.text);
       } finally {
-        await handleWorkbenchRequest({
-          method: "POST", path: "/api/persona/update", body: { id, chaptersToml: original.chaptersToml },
-        }, undefined, runtime);
+        updatePersona(id, { chaptersToml: original.chaptersToml }, tmpPersonasDir);
       }
     });
 
@@ -585,7 +549,6 @@ describe("Penguin Hybrid Plugin (@penguinharness/use-ema)", () => {
       expect(qqbotPkg.name).toBe("ema-world-qqbot");
       expect(qqbotPkg.modules).toBe(true);
 
-      const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "use-ema-worlds-di-"));
       const disposers: Array<() => void | Promise<void>> = [];
 
       const { settings } = await import("../../ema-world-qqbot/src/settings.js");
@@ -593,10 +556,10 @@ describe("Penguin Hybrid Plugin (@penguinharness/use-ema)", () => {
       const [data] = manifest.modules.EmaWorldQQBotPlugin.contributes["UseEmaPlugin.worlds"];
       const factory = () => ({ moduleUrl: new URL("./fixtures/qqbot.mjs", import.meta.url).href, settings });
       const plugin = new UseEmaPlugin();
-      const appRoot = path.join(tmpRoot, "projects/default_project/agents/system_agent/app");
+      const appRoot = path.join(runtime.dataRoot, "projects/default_project/agents/system_agent/app");
       const appDataDir = path.join(appRoot, "data", "ema");
       let appDataCalled: [string, string] | null = null;
-      const config = { root: tmpRoot, host: "127.0.0.1", port: 0 };
+      const config = { root: runtime.dataRoot, host: "127.0.0.1", port: 0 };
       (plugin as any).paths = config;
       (plugin as any).appData = {
         dataPaths: async (projectId: string, appId: string) => {
@@ -605,7 +568,7 @@ describe("Penguin Hybrid Plugin (@penguinharness/use-ema)", () => {
           return {
             dataDir: appDataDir,
             cacheDir: path.join(appRoot, "cache", appId),
-            stateDir: path.join(tmpRoot, "run", projectId, "system_agent", appId),
+            stateDir: path.join(runtime.dataRoot, "run", projectId, "system_agent", appId),
           };
         },
       };
@@ -669,7 +632,7 @@ describe("Penguin Hybrid Plugin (@penguinharness/use-ema)", () => {
         config.port = 17001;
         expect(host.mcpUrl?.()).toBe("http://localhost:17001/api/ema/mcp");
         expect(fs.existsSync(path.join(appDataDir, "config.toml"))).toBe(true);
-        expect(fs.existsSync(path.join(tmpRoot, "ema"))).toBe(false);
+        expect(fs.existsSync(path.join(runtime.dataRoot, "ema"))).toBe(false);
         expect(plugin.worldPluginRegistry.list().map((w) => w.worldId)).toEqual(["qqbot"]);
         const state = async () => {
           const res = await plugin.routes.request("/world/qqbot/status");
@@ -762,7 +725,6 @@ describe("Penguin Hybrid Plugin (@penguinharness/use-ema)", () => {
         for (const dispose of disposers) {
           await dispose();
         }
-        fs.rmSync(tmpRoot, { recursive: true, force: true });
       }
     });
 

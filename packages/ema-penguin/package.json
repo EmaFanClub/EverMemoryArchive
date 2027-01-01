@@ -10,8 +10,9 @@
     "./channel-world.js": "./dist/channel-world.js",
     "./identity.js": "./dist/identity.js",
     "./llm-client.js": "./dist/llm-client.js",
+    "./meter.js": "./dist/meter.js",
+    "./model-catalog.js": "./dist/model-catalog.js",
     "./model.js": "./dist/model.js",
-    "./observation.js": "./dist/observation.js",
     "./paths.js": "./dist/paths.js",
     "./places.js": "./dist/places.js",
     "./pricing.js": "./dist/pricing.js",
@@ -19,8 +20,11 @@
     "./project.js": "./dist/project.js",
     "./runtime-lease.js": "./dist/runtime-lease.js",
     "./sandbox.js": "./dist/sandbox.js",
+    "./sense-runtime.js": "./dist/sense-runtime.js",
     "./sse-stream.js": "./dist/sse-stream.js",
     "./trace-parser.js": "./dist/trace-parser.js",
+    "./vision-model.js": "./dist/vision-model.js",
+    "./voice.js": "./dist/voice.js",
     "./world-connection.js": "./dist/world-connection.js",
     "./world-hub.js": "./dist/world-hub.js"
   },
@@ -37,10 +41,10 @@
   },
   "devDependencies": {
     "@prism-shadow/ema-action": "workspace:*",
-    "@prism-shadow/ema-actor": "workspace:*",
     "@prism-shadow/ema-budget": "workspace:*",
     "@prism-shadow/ema-cognition": "workspace:*",
     "@prism-shadow/ema-core": "workspace:*",
+    "@prism-shadow/ema-transcript": "workspace:*",
     "@prism-shadow/ema-world": "workspace:*"
   }
 }

@@ -3,7 +3,7 @@ import { parseReadingOptions, type ReadingOptions } from "@prism-shadow/ema-worl
 import { requireNonEmptyString, type RouteKey } from "@prism-shadow/ema-core/config.js";
 import { parseRouteKey } from "@prism-shadow/ema-world/settings.js";
 import type { Cadence } from "@prism-shadow/ema-cognition/attention.js";
-import type { QuietPolicyConfig } from "@prism-shadow/ema-action/quiet-policy.js";
+import { validateQuietPolicyConfig, type QuietPolicyConfig } from "@prism-shadow/ema-action/quiet-policy.js";
 
 export interface EmaPersonaActivityConfig extends Cadence, RouteKey, ReadingOptions {
   /** Explicit opt-in for a single pinned channel; never inferred from persona or world. */
@@ -24,6 +24,18 @@ export interface EmaPersonaActivityConfig extends Cadence, RouteKey, ReadingOpti
 
 export interface EmaActivitiesConfig {
   personas: Record<string, EmaPersonaActivityConfig>;
+}
+
+export function activityRoute(pin?: EmaPersonaActivityConfig): RouteKey | undefined {
+  if (!pin) return;
+  return { world: pin.world.trim(), channelId: pin.channelId.trim(), scope: pin.scope.trim() };
+}
+
+export function activitySettings(pin?: EmaPersonaActivityConfig) {
+  return {
+    pinnedRoute: activityRoute(pin),
+    policy: validateQuietPolicyConfig({ mode: "advisory", ...pin?.quietPolicy }),
+  };
 }
 
 function cadence(entry: Record<string, unknown>, field: string, source: string): Cadence {

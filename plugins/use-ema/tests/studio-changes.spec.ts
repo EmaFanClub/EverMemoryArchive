@@ -7,11 +7,11 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import type { WorldClient } from "@prism-shadow/EverMemoryArchive/world/world-client";
+import type { WorldClient } from "@prism-shadow/ema-world/world-client.js";
 import { resolveEmaConfig, type UseEmaRuntimeOptions } from "../src/module.js";
-import { chatStore, getPersonaChatState } from "@prism-shadow/EverMemoryArchive/actors/chat-session";
-import { writePersonaDraft } from "@prism-shadow/EverMemoryArchive/personas/persona-store";
-import { listStudioReceipts, runStudioEdit, StudioReceiptConflict, withStudioDb } from "@prism-shadow/EverMemoryArchive/management/studio-receipts";
+import { chatStore, getPersonaChatState } from "@prism-shadow/ema-actor/chat.js";
+import { writePersonaDraft } from "@prism-shadow/ema-persona/store.js";
+import { listStudioReceipts, runStudioEdit, StudioReceiptConflict, withStudioDb } from "@prism-shadow/ema-workbench/receipts.js";
 
 const log = "/studio/receipts", profile = "/persona/profile";
 const userId = "alex", sessionId = "s1", id = "rei";

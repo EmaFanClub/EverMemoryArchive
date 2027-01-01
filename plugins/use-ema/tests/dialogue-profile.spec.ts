@@ -7,8 +7,8 @@ import { ensureEmaGlobalConfig } from "@prism-shadow/ema-penguin/project.js";
 import { loadOrCreateCognitiveState, saveCognitiveState } from "@prism-shadow/ema-persona/state.js";
 import {
   syncCompanionAgentState, readActorIdentity, ACTOR_MEMORY_MARKER, NATIVE_DIALOGUE_MARKER,
+  computeAgentsStylePrefixHash, refreshDialoguePrefix,
 } from "@prism-shadow/ema-persona/sync.js";
-import { computeAgentsStylePrefixHash, refreshDialoguePrefix } from "@prism-shadow/EverMemoryArchive/personas/persona-sync";
 
 const roots: string[] = [];
 afterEach(() => {

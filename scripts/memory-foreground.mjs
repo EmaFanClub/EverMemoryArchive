@@ -28,7 +28,7 @@ const hash=x=>createHash("sha256").update(JSON.stringify(x)).digest("hex");
 const git=(...argv)=>execFileSync("git",argv,{cwd:fileURLToPath(root),encoding:"utf8",windowsHide:true,env:{...process.env,GIT_NO_LAZY_FETCH:"1"}});
 const rev=process.env.EMA_BENCH_REV;
 if(rev)assert.match(rev,/^[0-9a-f]{8,40}$/i);
-const packages=["plugins/ema-world-room-hd0/","plugins/use-ema/",rev?"packages/":"packages/ema/src/"];
+const packages=rev?["plugins/ema-world-room-hd0/","plugins/use-ema/","packages/"]:["plugins/ema-world-room-hd0/"];
 // Only a historical Git blob may use the pre-split layout. The loader always
 // runs in the current workspace, next to the current plugin dependencies.
 const priorLayout=rev && !git("ls-tree","-d","--name-only",rev,"plugins/use-ema").trim();
@@ -55,9 +55,9 @@ registerHooks({
   const importer=ctx.parentURL??"";
   // An absolute service entry can also have disappeared from the worktree.
   if(rev && isPackage(spec))return {url:spec,shortCircuit:true};
-  if(importer.endsWith("/memory-reader.ts")){
+  if(importer.endsWith("/memory-reader.ts")||/\/ema-actor\/(src\/memory\.ts|dist\/memory\.js)$/.test(importer)){
    if(spec==="@prismshadow/penguin-core")return next(data("export const mapThinkingLevel=String,streamProjectModel=(...a)=>globalThis.__emaBenchRead(...a)"));
-   if(spec==="./budget-ledger.js")return next(data("export const pricedModel=()=>({model:{provider:'local',model_id:'mock'}}),recordSessionBudgetSpend=()=>{}"));
+   if(spec==="@prism-shadow/ema-penguin/meter.js"||spec.endsWith("/budget-ledger.js"))return next(data("export const pricedModel=()=>({model:{provider:'local',model_id:'mock'}}),recordSessionBudgetSpend=()=>{}"));
   }
   if(priorLayout && spec==="@prism-shadow/EverMemoryArchive")
     return {url:root+"packages/ema/src/index.ts",shortCircuit:true};
@@ -93,23 +93,23 @@ registerHooks({
    return {format:"module",source:url.endsWith(".ts")?ts.transpileModule(source,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ESNext,experimentalDecorators:true}}).outputText:source,shortCircuit:true}
  }
 });
-const actors="packages/ema/src/actors/";
-const dir=rev&&!git("ls-tree","--name-only",rev,actors+"actor-context.ts").trim()
-  ? "plugins/use-ema/src/services/" : actors;
+const actor=spec=>import(rev ? spec : pathToFileURL(createRequire(root+"packages/ema/package.json").resolve(spec)).href);
+// Only selected Git trees predate the Actor's own connection and memory.
+const had=path=>rev&&git("ls-tree","--name-only",rev,gitPath(path)).trim();
+const app="packages/ema/src/actors/";
+const dir=rev&&!had("packages/ema-actor/src/connection.ts")&&(had(app+"actor-context.ts")?app:"plugins/use-ema/src/services/");
 const service=k=>import(root+dir+k+".ts");
 // Only a selected historical runner may expose a caller-owned commit.
-const priorRunner=rev && git("ls-tree","--name-only",rev,gitPath(dir+"actor-runner.ts")).trim();
-const runner=await service(priorRunner?"actor-runner":"actor-context");
+const priorRunner=dir && had(dir+"actor-runner.ts");
+const runner=dir?await service(priorRunner?"actor-runner":"actor-context"):await actor("@prism-shadow/ema-actor/connection.js");
 const {runForeground,actorConnection}=runner;
 const priorFrame=rev && runner.assembleBoundTurn;
-const actor=spec=>import(rev ? spec : pathToFileURL(createRequire(root+dir+"actor-context.ts").resolve(spec)).href);
 const api=priorRunner ? {} : await actor("@prism-shadow/ema-actor");
 const priorSession=rev && !api.receiveWorld && api.runActorSession;
 const {observeWorld}=priorRunner || priorSession ? {} : await actor("@prism-shadow/ema-actor/observation.js");
-const factory=rev ? git("ls-tree","--name-only",rev,gitPath(dir+"session-memory.ts")).trim() : fs.existsSync(new URL(dir+"session-memory.ts",root));
-const engine=factory && await service("session-memory");
+const engine=dir ? had(dir+"session-memory.ts") && await service("session-memory") : await actor("@prism-shadow/ema-actor/memory.js");
 const {memoryReader,MemoryReaders}=rev && !engine ? await service("memory-reader") : {};
-const {chatStore}=await service("chat-session");
+const {chatStore}=dir ? await service("chat-session") : await actor("@prism-shadow/ema-actor/chat.js");
 const cognitionFor=priorLayout && !engine && (await import("@prism-shadow/EverMemoryArchive")).cognitionFor;
 
 // Fixed lexical control: first distinctive overlap and a disjoint second source; no access to marks.
@@ -183,7 +183,7 @@ export async function foreground({log,turns,identity="A".repeat(985)},{read=lexi
     return {sessionId,toolCallsCount:0,metrics:{}}
    }};
    const ctx={safeId,directory,identity,projectId,chat,store,memory,connection,readMemory,installation:()=>({binding,source,memory,connection}),transport:{kind:"penguin",client}};
-   const connect=view=>dir===actors ? actorConnection(ctx,view) : actorConnection(ctx,view,store);
+   const connect=view=>dir&&dir!==app ? actorConnection(ctx,view,store) : actorConnection(ctx,view);
    const batch=[input];
    let turn;
    if(priorRunner || priorSession){

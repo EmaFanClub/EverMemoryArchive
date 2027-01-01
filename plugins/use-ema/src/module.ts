@@ -1,25 +1,25 @@
 // Public SDK. Browser and SDK calls share the same operations.
-import { prepareWorldDelivery } from "@prism-shadow/EverMemoryArchive/actors/chat-session";
-import { resolveEmaConfig } from "@prism-shadow/EverMemoryArchive/environment";
-import { toErrorMessage } from "@prism-shadow/EverMemoryArchive/shared";
-import { checkPost, isWorld, postTarget } from "@prism-shadow/EverMemoryArchive/world/post";
+import { prepareWorldDelivery } from "@prism-shadow/ema-actor/chat.js";
+import { resolveEmaConfig } from "@prism-shadow/ema-penguin/project.js";
+import { toErrorMessage } from "@prism-shadow/ema-core/config.js";
+import { checkPost, isWorld, postTarget } from "@prism-shadow/ema-world/world-http.js";
 import {
   operation, type UseEmaRuntimeOptions, type WorkbenchHost, type WorkbenchRequest, type WorkbenchResponse,
-} from "@prism-shadow/EverMemoryArchive/management/workbench";
-import type { StudioScope } from "@prism-shadow/EverMemoryArchive/management/studio-receipts";
+} from "@prism-shadow/ema-workbench/workbench.js";
+import type { StudioScope } from "@prism-shadow/ema-workbench/receipts.js";
 import { service, workbenchRoutePath } from "./service.js";
 
 export const USE_EMA_SERVICE = service.name;
 export const USE_EMA_VERSION = service.version;
 export { workbenchRoutePath, resolveEmaConfig };
 export type { UseEmaRuntimeOptions, WorkbenchHost, WorkbenchRequest, WorkbenchResponse };
-export { assertSafeId } from "@prism-shadow/EverMemoryArchive/shared";
-export { getPersonasDir } from "@prism-shadow/EverMemoryArchive/environment";
+export { assertSafeId } from "@prism-shadow/ema-core/config.js";
+export { getPersonasDir } from "@prism-shadow/ema-penguin/project.js";
 export { buildCompanionChatPrompt } from "@prism-shadow/ema-actor/context.js";
-export { assembleActorTurn } from "@prism-shadow/EverMemoryArchive/actors/actor-context";
-export { sendPersonaChatMessage } from "@prism-shadow/EverMemoryArchive/actors/private-chat";
+export { assembleActorTurn } from "@prism-shadow/ema-actor/connection.js";
+export { sendPersonaChatMessage } from "@prism-shadow/ema-actor/private-chat.js";
 export { readAvatarDataUrl, resolvePersonaAvatarDataUrl } from "@prism-shadow/ema-persona/card.js";
-export { computeAgentsStylePrefixHash, patchCompanionSystemConfigYaml, syncCompanionWorldSkill } from "@prism-shadow/EverMemoryArchive/personas/persona-sync";
+export { computeAgentsStylePrefixHash, patchCompanionSystemConfigYaml, syncCompanionWorldSkill } from "@prism-shadow/ema-persona/sync.js";
 export {
   buildWorldAgentTurnPrompt,
   buildWorldDeferElapsedPrompt,
@@ -27,7 +27,7 @@ export {
 export {
   openBudgetLedger,
   recordSessionBudgetSpend,
-} from "@prism-shadow/EverMemoryArchive/budget-ledger";
+} from "@prism-shadow/ema-penguin/meter.js";
 export {
   isChatCapableModelId,
   listAvailableChatModels,
@@ -35,7 +35,7 @@ export {
   resolvePenguinServerConnection,
   sortChatModels,
   type ChatModelOption,
-} from "@prism-shadow/EverMemoryArchive/model-catalog";
+} from "@prism-shadow/ema-penguin/model-catalog.js";
 export {
   appendChapterLine,
   compileAndSyncPersona,
@@ -49,22 +49,22 @@ export {
   updatePersonaAvatar,
   updatePersonaProfile,
   type PersonaCardCatalogItem,
-} from "@prism-shadow/EverMemoryArchive/personas/persona-store";
+} from "@prism-shadow/ema-persona/store.js";
 export const prepareQQDelivery = (personaDir: string, channel: string) => prepareWorldDelivery(personaDir, { world: "qqbot", channel });
 export {
   getPersonaChatState,
   prepareWorldDelivery,
   resetPersonaChatState,
   type PersonaChatMessage, type PersonaChatSession,
-} from "@prism-shadow/EverMemoryArchive/actors/chat-session";
+} from "@prism-shadow/ema-actor/chat.js";
 export {
   createCompanionMicroDreamCoordinator,
   readCompanionDreamStatusSnapshot,
-} from "@prism-shadow/EverMemoryArchive/actors/companion-lifecycle";
+} from "@prism-shadow/ema-persona/dreaming/micro-dream.js";
 export {
   dispatchWorldDeferElapsedToAgentSession,
   dispatchWorldInputToAgentSession,
-} from "@prism-shadow/EverMemoryArchive/inbox/world-dispatch";
+} from "@prism-shadow/ema-actor/world-dispatch.js";
 
 // The published JS API supplies structured values; it is not a second
 // transport for signed World requests or the authenticated Studio routes.
@@ -95,9 +95,10 @@ export async function handleWorkbenchRequest(
   }
   const entry = operation(req.method, path);
   if (!entry || entry.studioOnly) return { status: 404, body: { error: `Route not found: ${req.method} ${req.path}` } };
-  const globalCfg = resolveEmaConfig(runtime);
+  const { dataRoot, actors, builtinPersonas, worldPlugins, worldClient } = runtime;
   return entry.handle({
     service, method: req.method, path, body: req.body, query: req.query ?? {}, headers: req.headers,
-    studio: req.studio, onMotion: req.onMotion, runtime, globalCfg, personasDir: globalCfg.personasDir, host,
+    studio: req.studio, onMotion: req.onMotion, host, dataRoot, actors, builtinPersonas, worldPlugins, worldClient,
+    globalCfg: resolveEmaConfig(runtime), worldApiPrefix: service.mount + "/world",
   });
 }

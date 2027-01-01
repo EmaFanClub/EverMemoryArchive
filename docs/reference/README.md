@@ -12,7 +12,7 @@ EMA 以**角色**而不是聊天窗口为连续性的单位。[World](world.md) 
 
 ## 角色如何感知和行动
 
-在配对的 Room 里，只看画面不会让她知道你来了。[来访](perception.md#只看与来访)时，你决定分享什么、是否愿意接话、允许哪些动作。你在近旁共享时调灯，她可能看见这次变化；按 `E` 叫她，是邀请她答这一声；在输入框发送「灯有点亮」，才是[交给她的来信](world.md#事件与来信)。工坊和 Room 私聊直接排进前台，[QQ 来信](world.md#qq-来信与主动联系)由宿主核对收件人、按频道分批，都不必等下一次观察。
+在配对的 Room 里，只看画面不会让她知道你来了。[来访](perception.md#只看与来访)时，你决定分享什么、是否愿意接话、允许哪些动作。你在近旁共享时调灯，她可能看见这次变化；按 `E` 叫她，是邀请她答这一声；在输入框发送「灯有点亮」，才是[交给她的来信](world.md#事件与来信)。工坊和 Room 私聊直接排进前台，[QQ 来信](world.md#qq-来信与主动联系)由角色收件箱核对收件人、按频道分批，都不必等下一次观察。
 
 **注意力决定观察的时机。** 一次普通的亮度变化可以等到下次观察。若她正惦记你喜不喜欢这样的光线，[同一盏灯的变化](../../plugins/ema-world-room-hd0/tests/presence-association.check.mjs#L16)就可能让她提前停下来想一想。
 
@@ -32,12 +32,12 @@ EMA 以**角色**而不是聊天窗口为连续性的单位。[World](world.md) 
 
 **来信看来源和编号。** 你在工坊私聊和 Room 里各发一次「灯有点亮」，即使编号相同，也是[两条不同的来信](../../plugins/use-ema/tests/chat-archive.spec.ts#L132)。两轮提交后，两端各用原编号重传原话，只[取回各自的答复](actor.md#中断与恢复)，即使答复为空。
 
-**发言看原频道的回执。** QQ 确认发出「稍等」后，即使前台[随后断流](../../plugins/use-ema/tests/actor-observation.spec.ts#L309)，也不撤销这条消息。反过来，顺利结束一轮并不能证明她说过话。[回合进度和行动结果分别确认](actor.md#提交与回执)。
+**发言看原频道的回执。** QQ 确认发出「稍等」后，即使前台[随后断流](../../plugins/use-ema/tests/actor-observation.spec.ts#L310)，也不撤销这条消息。反过来，顺利结束一轮并不能证明她说过话。[回合进度和行动结果分别确认](actor.md#提交与回执)。
 
 ## 部署与存储
 
-**从入口看运行位置。** Penguin 调用 [`startEma`](../../packages/ema/src/main.ts)，在同一进程中运行角色。应用启动 [World 子进程](boot.md#进程关系图)，配对来访时再启动 Room。独立的 [`ema` 命令](../../packages/ema/src/cli/bin.ts)不负责启动服务。
+[use-ema](../../plugins/use-ema/README.md) 在 Penguin 进程中调用 [`startEma`](../../packages/ema/src/main.ts)。角色和收件箱在本机运行，应用启动 [World 子进程](boot.md#进程关系图)，配对来访时再启动 Room。独立的 [`ema` 命令](../../packages/ema/src/cli/bin.ts)不负责启动服务。
 
-**启用是设置，在线是[运行状态](../../packages/ema/src/actors/actor-host.ts#L317)。** 已启用的伙伴也可能暂时离线。暂停的是自主活动，她仍能[处理来信](../../plugins/use-ema/tests/actor-observation.spec.ts#L1819)，只是宿主不再提供实时的阅读状态。
+**启用是设置，在线是[运行状态](../../packages/ema-actor/src/host.ts#L332)。** 已启用的伙伴也可能暂时离线。暂停的是自主活动，她仍能[处理来信](../../plugins/use-ema/tests/actor-observation.spec.ts#L1827)，但此时没有实时阅读状态。
 
-Penguin 通过 [use-ema](../../plugins/use-ema/README.md) 运行伙伴；新装时要用工坊，再装 [ema-studio](../../plugins/ema-studio/README.md)。[工坊左栏的老师 Ema](boot.md#工坊里的对话)用独立会话帮你管理伙伴，给她的消息不写入伙伴的经历。另见[设计约定](../../specs/ARCHITECTURE.md)、[宿主与启动](boot.md)、[存储](storage.md)和[升级工坊](migration.md#升级工坊)。
+如需管理界面，另装 [ema-studio](../../plugins/ema-studio/README.md)。[工坊左栏的老师 Ema](boot.md#工坊里的对话)用独立会话帮你管理伙伴，给她的消息不写入伙伴的经历。另见[设计约定](../../specs/ARCHITECTURE.md)、[宿主与启动](boot.md)、[存储](storage.md)和[升级工坊](migration.md#升级工坊)。

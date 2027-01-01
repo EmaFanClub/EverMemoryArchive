@@ -2,24 +2,26 @@
 import path from "node:path";
 import type { Socket } from "node:net";
 import { createWorldHubInstance } from "@prism-shadow/ema-penguin/world-hub.js";
-import { loadEmaGlobalConfig } from "@prism-shadow/ema-penguin/project.js";
+import { configReader, loadEmaGlobalConfig } from "@prism-shadow/ema-penguin/project.js";
 import { worldDbPath } from "@prism-shadow/ema-world/settings.js";
 import { SqliteWorldStore } from "@prism-shadow/ema-world/worlds/sqlite-store.js";
 import {
-  DEFAULT_BUDGET_POLICY, validateBudgetPolicyConfig, type EmaBudgetPolicyConfig,
+  DEFAULT_BUDGET_POLICY, type EmaBudgetPolicyConfig,
 } from "@prism-shadow/ema-budget/pricing-policy.js";
 import { DEFAULT_PENGUIN_PROJECT_ID, EMA_APP_ID } from "@prism-shadow/ema-penguin/paths.js";
 import type { ContextSource, EmaInput, EmaWorld } from "@prism-shadow/ema-world/interfaces.js";
 import type { EmaBudgetLedger } from "@prism-shadow/ema-budget";
 import type { SharedWorldHub } from "@prism-shadow/ema-world";
-import type { EmaWorldFactory } from "./contract.js";
 import { connect, type Handlers, type Upgrade } from "@prism-shadow/ema-world/fork-ipc.js";
-import type { HostCalls, WorldBoot, WorldCalls } from "./world-ipc.js";
-import { worldRequests } from "./world-http.js";
+import type { HostCalls, WorldBoot, WorldCalls } from "@prism-shadow/ema-world/world-ipc.js";
+import { installedWorld } from "../installed.js";
+import { worldRequests } from "@prism-shadow/ema-world/world-http.js";
 import { registerHubStickerAndSurfRoutes } from "./hub-sticker-surf-routes.js";
-import { createSenseRuntime } from "../sense-runtime.js";
-import { openBudgetLedger } from "../budget-ledger.js";
-import { resolveTargetPersonaId } from "../personas/persona-store.js";
+import { createSenseRuntime } from "@prism-shadow/ema-penguin/sense-runtime.js";
+import { openBudgetLedger } from "@prism-shadow/ema-penguin/meter.js";
+import { resolveTargetPersonaId } from "@prism-shadow/ema-persona/store.js";
+
+export type { EmaWorldFactoryDeps, EmaWorldFactory } from "../installed.js";
 
 type Adapter = EmaWorld & Partial<ContextSource> & {
   request?: Handlers<WorldCalls>["scene"];
@@ -75,13 +77,7 @@ async function boot({ dataRoot, configPath, entries, hostRoutes, residence: sele
   const config = loadLatestConfig();
   const { world } = config;
   const senses = createSenseRuntime(configPath);
-  // Resolve installed code before opening databases. No factory is reconstructed from source text.
-  const factories = await Promise.all(entries.map(async ({ moduleUrl, worldId }): Promise<EmaWorldFactory> => {
-    const source = await import(moduleUrl);
-    if (source.WORLD_ID !== worldId || typeof source.createWorld !== "function")
-      throw Error(`Invalid installed World module: ${worldId}`);
-    return source.createWorld;
-  }));
+  const factories = await Promise.all(entries.map(installedWorld));
   if (resources.disposed) throw Error("World stopped during boot");
   const residenceIndex = selected ? entries.findIndex(entry => entry.worldId === selected) : -1;
   function* installed() {
@@ -118,12 +114,10 @@ async function boot({ dataRoot, configPath, entries, hostRoutes, residence: sele
   personal = resources.adopt(registerHubStickerAndSurfRoutes(hub, loadLatestConfig), routes => routes.dispose());
   resources.defer(() => room?.dispose());
   resources.defer(closeRequests);
+  const policyConfig = configReader(config);
   adapter("bilibili")?.attachBudgetRuntime?.({
     projectConfigPath: path.join(dataRoot, "projects", DEFAULT_PENGUIN_PROJECT_ID, ".project_config.toml"),
-    getPolicy() {
-      try { return validateBudgetPolicyConfig(loadLatestConfig().budget); }
-      catch { return validateBudgetPolicyConfig(config.budget ?? DEFAULT_BUDGET_POLICY); }
-    },
+    getPolicy: () => ({ ...(policyConfig().budget ?? DEFAULT_BUDGET_POLICY) }),
     openLedger(forActor) {
       try {
         const latest = loadLatestConfig();

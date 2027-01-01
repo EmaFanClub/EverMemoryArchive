@@ -5,13 +5,13 @@ import { tmpdir } from "node:os";
 import {
   DiscoveryShelf, readDiscoveryShelf, readingRoute, readPageReceipts, receivePlaceGuidance,
   refreshDiscoveryShelf, type DiscoveryCard,
+  pageId,
 } from "@prism-shadow/ema-world/reading/index.js";
 import { SimpleEmaRouter } from "@prism-shadow/ema-world/router.js";
 import type { EmaGlobalConfig } from "@prism-shadow/ema-penguin/project.js";
 import { registerHubStickerAndSurfRoutes } from "@prism-shadow/EverMemoryArchive/world/hub-sticker-surf-routes";
 import { setOrigin } from "@prism-shadow/ema-persona/origin-store.js";
-import { pageId } from "@prism-shadow/ema-world/reading/index.js";
-import { getTrajectory } from "@prism-shadow/EverMemoryArchive/management/trajectory";
+import { getTrajectory } from "@prism-shadow/ema-cognition/weekly-trail.js";
 
 const id = "demo", hour = 3_600_000, t = new Date(2026, 11, 11, 20, 10).getTime();
 const pin = {

@@ -1,5 +1,5 @@
 /**
- * @prism-shadow/ema - Penguin Project-Config Model Pricing & Metrics Helpers
+ * @prism-shadow/ema-penguin - Penguin Project-Config Model Pricing & Metrics Helpers
  *
  * Reads model pricing from PenguinHarness's `.project_config.toml` (`[[models]]` `pricing`
  * matching `@prismshadow/penguin-core`'s `ModelPricing` schema: `cache_read`, `cache_write`,
@@ -10,6 +10,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { parse as parseToml } from "smol-toml";
+import { asRecord } from "@prism-shadow/ema-core/config.js";
 import { loadEmaGlobalConfig } from "./project.js";
 import type { LlmCallMetrics } from "./sse-stream.js";
 
@@ -31,91 +32,39 @@ const FALLBACK_MODEL_PRICING_PER_M: Record<string, ModelPricingRates> = {
   "deepseek-v4-pro": { cacheRead: 0.042857, cacheWrite: 1.285714, output: 3.857143 },
 };
 
-let cachedProjectPricing: {
+interface ProjectPricing {
   configPath: string;
   mtimeMs: number;
   size: number;
   byModelId: Map<string, ModelPricingRates>;
   byProviderModel: Map<string, ModelPricingRates>;
-} | null = null;
-
-function resolveDefaultProjectConfigPath(): string | null {
-  try {
-    const appDataDir = loadEmaGlobalConfig().appDataDir;
-    const candidate = path.join(appDataDir, ".project_config.toml");
-    return fs.existsSync(candidate) ? candidate : null;
-  } catch {
-    return null;
-  }
 }
+let cachedProjectPricing: ProjectPricing | undefined;
 
-function loadProjectPricingTable(projectConfigPath?: string): {
-  byModelId: Map<string, ModelPricingRates>;
-  byProviderModel: Map<string, ModelPricingRates>;
-} | null {
-  const cfgPath = projectConfigPath || resolveDefaultProjectConfigPath();
-  if (!cfgPath || !fs.existsSync(cfgPath)) return null;
+function loadProjectPricingTable(projectConfigPath?: string): ProjectPricing | undefined {
   try {
-    const stat = fs.statSync(cfgPath);
-    if (
-      cachedProjectPricing &&
-      cachedProjectPricing.configPath === cfgPath &&
-      cachedProjectPricing.mtimeMs === stat.mtimeMs &&
-      cachedProjectPricing.size === stat.size
-    ) {
-      return cachedProjectPricing;
-    }
-    const parsed = parseToml(fs.readFileSync(cfgPath, "utf8")) as {
-      models?: Array<{
-        provider?: unknown;
-        model_id?: unknown;
-        pricing?: {
-          cache_read?: unknown;
-          cache_write?: unknown;
-          output?: unknown;
-        };
-      }>;
-    };
+    const configPath = projectConfigPath || path.join(loadEmaGlobalConfig().appDataDir, ".project_config.toml");
+    const { mtimeMs, size } = fs.statSync(configPath);
+    const cache = cachedProjectPricing;
+    if (cache?.configPath === configPath && cache.mtimeMs === mtimeMs && cache.size === size) return cache;
+
+    const { models } = parseToml(fs.readFileSync(configPath, "utf8"));
     const byModelId = new Map<string, ModelPricingRates>();
     const byProviderModel = new Map<string, ModelPricingRates>();
-    if (Array.isArray(parsed?.models)) {
-      for (const entry of parsed.models) {
-        const modelId = typeof entry?.model_id === "string" ? entry.model_id.trim() : "";
-        const provider = typeof entry?.provider === "string" ? entry.provider.trim() : "";
-        const pr = entry?.pricing;
-        if (
-          modelId &&
-          pr &&
-          typeof pr.cache_read === "number" &&
-          Number.isFinite(pr.cache_read) &&
-          pr.cache_read >= 0 &&
-          typeof pr.cache_write === "number" &&
-          Number.isFinite(pr.cache_write) &&
-          pr.cache_write >= 0 &&
-          typeof pr.output === "number" &&
-          Number.isFinite(pr.output) &&
-          pr.output >= 0
-        ) {
-          const rates: ModelPricingRates = {
-            cacheRead: pr.cache_read,
-            cacheWrite: pr.cache_write,
-            output: pr.output,
-          };
-          if (!byModelId.has(modelId)) byModelId.set(modelId, rates);
-          if (provider) byProviderModel.set(`${provider}::${modelId}`, rates);
-        }
-      }
+    for (const row of Array.isArray(models) ? models : []) {
+      const { model_id, provider, pricing } = asRecord(row);
+      const model = typeof model_id === "string" ? model_id.trim() : "";
+      const { cache_read, cache_write, output } = asRecord(pricing);
+      if (!model || typeof cache_read !== "number" || typeof cache_write !== "number" || typeof output !== "number" ||
+          ![cache_read, cache_write, output].every(n => Number.isFinite(n) && n >= 0)) continue;
+      const rates = { cacheRead: cache_read, cacheWrite: cache_write, output };
+      if (!byModelId.has(model)) byModelId.set(model, rates);
+      if (typeof provider === "string" && provider.trim()) byProviderModel.set(`${provider.trim()}::${model}`, rates);
     }
-    cachedProjectPricing = {
-      configPath: cfgPath,
-      mtimeMs: stat.mtimeMs,
-      size: stat.size,
-      byModelId,
-      byProviderModel,
-    };
+    cachedProjectPricing = { configPath, mtimeMs, size, byModelId, byProviderModel };
     return cachedProjectPricing;
   } catch {
-    return null;
+    return;
   }
 }
 

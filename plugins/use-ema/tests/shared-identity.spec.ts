@@ -9,20 +9,19 @@ import { parseSessionTraceTurns } from "@prism-shadow/ema-penguin/trace-parser.j
 import {
   refreshDiscoveryShelf, readingRoute, readPageReceipts, recordPageReceipt, receivePlaceGuidance,
   DiscoveryShelf, type DiscoveryCard,
+  pageId,
 } from "@prism-shadow/ema-world/reading/index.js";
 import { SimpleEmaRouter } from "@prism-shadow/ema-world/router.js";
-import { pageId } from "@prism-shadow/ema-world/reading/index.js";
-import { publishedInstance } from "@prism-shadow/EverMemoryArchive/personas/persona-store";
 import { readingDesk, registerHubStickerAndSurfRoutes } from "@prism-shadow/EverMemoryArchive/world/hub-sticker-surf-routes";
 import { currentOrigin, setOrigin, withOrigin } from "@prism-shadow/ema-persona/origin-store.js";
-import { getTrajectory } from "@prism-shadow/EverMemoryArchive/management/trajectory";
-import { dispatchWorldInputToAgentSession } from "@prism-shadow/EverMemoryArchive/inbox/world-dispatch";
+import { getTrajectory } from "@prism-shadow/ema-cognition/weekly-trail.js";
+import { dispatchWorldInputToAgentSession } from "@prism-shadow/ema-actor/world-dispatch.js";
 import { ActorMcp } from "@prism-shadow/ema-actor/mcp.js";
-import { getAgentStateDir } from "@prism-shadow/EverMemoryArchive/shared";
+import { getAgentStateDir, publishedInstance } from "@prism-shadow/ema-penguin/paths.js";
 import { actorTools } from "./actor-tools.js";
 import { facets, type Taste } from "../src/companion-contract.js";
 
-vi.mock("@prism-shadow/EverMemoryArchive/model-catalog", async (original) => ({
+vi.mock("@prism-shadow/ema-penguin/model-catalog.js", async (original) => ({
   ...(await original<object>()),
   resolvePenguinServerConnection: () => ({ baseUrl: "http://127.0.0.1:1", token: "" }),
 }));

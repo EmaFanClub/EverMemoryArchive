@@ -42,7 +42,7 @@ const title = (await ctx.access?.read("music", ["track"]))?.data.track;
 - [WorldAccess](../packages/ema-world/src/world-access.ts) 管理 pending / granted / denied / expired / revoked。拒绝和撤销可持久项时保留阻断记录；限时和会话许可仅驻内存。相同申请去重，旧弹窗不能批准新来源。端口只提供 request、status、read、perform、provide；不传管理 URL 或审批方法。
 - 读取前后复核同一端口、注册、来源、期限与授权，过滤未批准的顶层 scope。控制操作在提交前必须调用 check。撤销阻止新读取及旧异步结果，不能追回已经展示的内容或撤回已提交的操作；消费方负责丢弃旧缓存。
 - [SQLite](../packages/ema-world/src/access-store.ts) 仅保存长期决定、绑定摘要和决策事件，不保存读数、凭据、城市或用途正文。World 在 `world.dataDir/access/grants.sqlite` 按个人实例和项目分区。持久绑定包括发起与提供安装标识、操作定义、来源版本。没有可信安装标识或分区时只提供临时选项。不要提交数据库。
-- [配对入口](../plugins/ema-world-room/src/launcher.ts) 从本机配对路径、角色和已验证的启动文件摘要确定 HD0 的安装标识。[UseEma](../packages/ema/src/world/world-client.ts) 在 Room 就绪后绑定读取和申请；[World](../packages/ema/src/world/world-main.ts) 首次使用时挂载 `hd0`，房间断连即注销。页面不能指定提供者、申请者或用途。
+- [配对入口](../plugins/ema-world-room/src/launcher.ts) 从本机配对路径、角色和已验证的启动文件摘要确定 HD0 的安装标识。[UseEma](../packages/ema-world/src/world-client.ts) 在 Room 就绪后绑定读取和申请；[World](../packages/ema/src/world/world-main.ts) 首次使用时挂载 `hd0`，房间断连即注销。页面不能指定提供者、申请者或用途。
 - 当前宿主面向一位可信所有者的个人实例，管理路由走 Penguin 用户认证。它不是多租户 ACL 或同进程插件沙箱。访问端口不会自动改写插件已有的第三方登录、HTTP 路由或直连调用；提供者必须显式接入，不能另开绕过审批的数据接口。
 
 ## 验证与后续

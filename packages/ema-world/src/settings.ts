@@ -40,6 +40,18 @@ export interface WorldSettings extends ConfigSource {
   };
 }
 
+// Keep dispatch order and both explicit defaults so setup can detect conflicts.
+export function worldBindingCandidates<C extends WorldSettings>(
+  cfg: C, id: string, override?: string, client?: { local?(id: string): { settings?: { binding?(cfg: C): string | undefined } } | undefined },
+) {
+  const bindings = cfg.world.bindings;
+  return [
+    override,
+    bindings && Object.hasOwn(bindings, id) ? bindings[id] : undefined,
+    client?.local?.(id)?.settings?.binding?.(cfg),
+  ].filter((value): value is string => typeof value === "string" && !!value.trim());
+}
+
 export function splitList(val: unknown): string[] {
   if (Array.isArray(val)) return val.map((x) => String(x).trim()).filter(Boolean);
   if (typeof val === "string") {

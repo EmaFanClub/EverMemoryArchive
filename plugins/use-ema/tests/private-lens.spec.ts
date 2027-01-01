@@ -1,16 +1,21 @@
-import { visionModel } from "@prism-shadow/EverMemoryArchive/vision-model";
+import { visionModel } from "@prism-shadow/ema-penguin/vision-model.js";
 import { expect, it, vi } from "vitest";
 import fs from "node:fs";
 import net from "node:net";
 import { hash, randomBytes } from "node:crypto";
 import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { pathToFileURL } from "node:url";
+import { dirname, join } from "node:path";
+import { projectConfigPath, streamProjectModel } from "@prismshadow/penguin-core";
+import { stringify } from "smol-toml";
 import { CNY, Energy, HOLD } from "../../ema-world-room-hd0/resident/energy.js";
 import { FixtureEnergy } from "../../ema-world-room-hd0/tests/energy.js";
 import { privateLens } from "../../ema-world-room-hd0/src/private-lens.js";
 import { sightTool } from "@prism-shadow/ema-world/scene";
+
+vi.mock("@prismshadow/penguin-core", async original => ({
+  ...await original<typeof import("@prismshadow/penguin-core")>(), streamProjectModel:vi.fn(),
+}));
 
 it("an attached meter cannot bootstrap a missing or empty allowance",()=>{
   const home=fs.mkdtempSync(join(tmpdir(),"ema-sight-empty-"));
@@ -49,12 +54,12 @@ it("the installed standalone lens proves the live grant and accounts once in the
   const root=join(home,".local/share",service),state=join(root,"state");
   const directory=join(home,".penguin/data/projects",project,"agents/system_agent/app/data/ema/fixtures",actorId);
   const key=hash("sha256", directory),space=join(home,".local/share/ema/actor-spaces",key);
-  const lib=join(home,".penguin/lib/node_modules/@prismshadow/penguin-core/dist");
+  const dataRoot=join(home,"runtime"),config=projectConfigPath(dataRoot,project);
   const nonce=randomBytes(16).toString("hex"),channel="/tmp/ema-turn-"+nonce;
   const win=process.platform==="win32";
   const pipe=win?"\\\\.\\pipe\\ema-turn-"+nonce:join(channel,"frame");
   const now=1797696200,aim={action:"observe"};
-  const opts={channel:{service,nonce},directory,actorId,turn:"test",project,vision:(id:string)=>visionModel(project,id)};
+  const opts={channel:{service,nonce},directory,actorId,turn:"test",project,vision:(id:string)=>visionModel(dataRoot,project,id)};
   const jpeg="data:image/jpeg;base64,"+Buffer.concat([
     Buffer.from("ffd8ffc00011080240038003","hex"),Buffer.alloc(97560),Buffer.from("ffd9","hex"),
   ]).toString("base64");
@@ -72,7 +77,7 @@ it("the installed standalone lens proves the live grant and accounts once in the
   });
   let energy:FixtureEnergy|undefined;
   try {
-    for(const folder of [state,directory,space,lib])fs.mkdirSync(folder,{recursive:true,mode:0o700});
+    for(const folder of [state,directory,space,dirname(config)])fs.mkdirSync(folder,{recursive:true,mode:0o700});
     const life=join(root,"current","life"),eyes=join(life,"eye-actor");
     fs.mkdirSync(life,{recursive:true,mode:0o700});
     const grant=join(space,"grant.json");
@@ -80,27 +85,17 @@ it("the installed standalone lens proves the live grant and accounts once in the
     setGrant(hash("sha256", state));
     fs.writeFileSync(join(life,"installed-resident"),actorId);
     fs.writeFileSync(join(life,"identities.json"),JSON.stringify({[actorId]:{root:"fixtures/"+actorId,service}}));
-    // No installed SDK or model. Observe only invocation count and shape.
-    const model=join(lib,"index.js"),config=join(home,".penguin/data/test.toml");
-    fs.writeFileSync(join(lib,"package.json"),'{"type":"module"}');
-    fs.writeFileSync(model,[
-      'export const calls=[],controls={};',
-      'export const projectConfigPath=root=>root+"/test.toml", mapThinkingLevel=x=>x, usageToTokenCounts=x=>x;',
-      'export const projectConfigFromTable=(_,config)=>({...config,models:[{provider:"custom",model_id:"gpt-6.3-astra",',
-      'pricing:{unit:"usd_per_mtok",cache_read:.04/7,cache_write:.8/7,output:config.mode==="price"?0:4/7}}]});',
-      'export async function* streamProjectModel({config:{mode},messages},finish){',
-      '  calls.push(messages[0].content_items.map(x=>x.type));',
-      '  if(mode==="lost") return;',
-      '  finish({status:"completed",usage:{cache_write:11,cache_read:7,output:mode==="bad-usage"?-1:3}});',
-      '  if(mode==="interrupted")throw Error("partial");',
-      '  if(mode==="revoked")controls.revoke();',
-      '  yield {event_type:"message",content_items:[{type:"text.done",text:"seen"}]};',
-      '  yield {event_type:"stop",finish_reason:"stop"};',
-      '}',
-    ].join("\n"));
-    const {calls,controls}=await import(pathToFileURL(model).href);
-    controls.revoke=()=>fs.unlinkSync(eyes);
-    const mode=(name:string)=>fs.writeFileSync(config,'mode="'+name+'"');
+    const model={provider:"custom",model_id:"gpt-6.3-astra"};
+    let mode:string;
+    const stream=vi.mocked(streamProjectModel).mockImplementation(async function* (_,finish){
+      if(mode==="lost")return;
+      await finish({status:"completed",usage:{prompt_tokens:11,cached_tokens:7,response_tokens:mode==="bad-usage"?-1:3,thoughts_tokens:null}});
+      if(mode==="interrupted")throw Error("partial");
+      if(mode==="revoked")fs.unlinkSync(eyes);
+      const event={role:"assistant",usage_metadata:null} as const;
+      yield {...event,event_type:"delta" as const,finish_reason:null,content_items:[{type:"text.done" as const,text:"seen"}]};
+      yield {...event,event_type:"stop" as const,finish_reason:"stop" as const,content_items:[]};
+    });
     vi.stubEnv("HOME",home);vi.stubEnv("USERPROFILE",home);vi.stubEnv("PATH","");
     vi.spyOn(Date,"now").mockReturnValue(now*1000);
     if(win)windowsPipe(home,channel,pipe);
@@ -124,7 +119,9 @@ it("the installed standalone lens proves the live grant and accounts once in the
     expect(shots).toBe(0);
     fs.writeFileSync(eyes,actorId);
     const reply=async(name:string)=>{
-      mode(name);
+      mode=name;
+      const pricing={unit:"usd_per_mtok",cache_read:.04/7,cache_write:.8/7,output:name==="price"?0:4/7};
+      fs.writeFileSync(config,stringify({default_model:model,models:[{...model,pricing}]}));
       const lens=await privateLens(opts);
       expect(lens).toBeDefined();
       const tool=sightTool(lens!);
@@ -138,7 +135,7 @@ it("the installed standalone lens proves the live grant and accounts once in the
     expect((await reply("bad-marks")).eyes?.phase).toBe("failed");
     marks=[];
     expect((await reply("price")).eyes?.phase).toBe("failed");
-    expect(calls).toHaveLength(0);
+    expect(stream).not.toHaveBeenCalled();
     expect(energy.meter(now).calls).toBe(0);
     expect(await reply("valid")).toMatchObject({raw:"seen",eyes:{phase:"used",proof:expect.stringMatching(/^[a-f0-9]{64}$/)}});
     expect(energy.meter(now)).toMatchObject({calls:1,held:0,spent:2108/CNY});
@@ -153,7 +150,7 @@ it("the installed standalone lens proves the live grant and accounts once in the
     expect(energy.meter(now)).toMatchObject({calls:5,held:2*HOLD/CNY,spent:6324/CNY});
     energy.db.prepare("UPDATE meals SET cost=? WHERE confirmed=0").run(energy.cap);
     expect((await reply("over-budget")).eyes?.phase).toBe("failed");
-    expect(calls).toEqual(Array(5).fill(["text.done","image_url.done"]));
+    expect(stream.mock.calls.map(([r])=>r.messages[0].content_items.map(x=>x.type))).toEqual(Array(5).fill(["text.done","image_url.done"]));
     expect(energy.meter(now).calls).toBe(5);
     expect(shots).toBe(9);
     expect(fs.existsSync(join(state,"writer.sqlite"))).toBe(false);

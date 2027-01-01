@@ -1,0 +1,30 @@
+{
+  "name": "@prism-shadow/ema-workbench",
+  "version": "0.2.1",
+  "private": true,
+  "type": "module",
+  "sideEffects": false,
+  "scripts": {
+    "build": "tsc",
+    "typecheck": "tsc --noEmit"
+  },
+  "exports": {
+    "./companion.js": "./dist/companion.js",
+    "./edits.js": "./dist/edits.js",
+    "./receipts.js": "./dist/receipts.js",
+    "./speak-bubble.js": "./dist/speak-bubble.js",
+    "./workbench.js": "./dist/workbench.js"
+  },
+  "devDependencies": {
+    "@prism-shadow/ema-action": "workspace:*",
+    "@prism-shadow/ema-actor": "workspace:*",
+    "@prism-shadow/ema-budget": "workspace:*",
+    "@prism-shadow/ema-cognition": "workspace:*",
+    "@prism-shadow/ema-core": "workspace:*",
+    "@prism-shadow/ema-memory": "workspace:*",
+    "@prism-shadow/ema-penguin": "workspace:*",
+    "@prism-shadow/ema-persona": "workspace:*",
+    "@prism-shadow/ema-transcript": "workspace:*",
+    "@prism-shadow/ema-world": "workspace:*"
+  }
+}

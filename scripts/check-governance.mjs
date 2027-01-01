@@ -409,7 +409,7 @@ export function checkPackageBoundaries(trackedFiles, ratchet, errors, repoRoot =
     const dir = rel.split("/").slice(0, 2).join("/");
     const pkg = manifests.get(dir);
     const worldSource = /^plugins\/ema-world-[^/]+\/src\//.test(rel);
-    const loader = rel === "packages/ema/src/cli/plugins.ts";
+    const loader = rel === "packages/ema/src/installed.ts";
     const absFile = path.join(repoRoot, rel);
     for (const { kind, specifier: spec, expressionText } of extractModuleReferencesFromSource(rel, fs.readFileSync(absFile, "utf8"))) {
       if (spec === null) {
@@ -419,15 +419,19 @@ export function checkPackageBoundaries(trackedFiles, ratchet, errors, repoRoot =
         continue;
       }
       if (isPluginSpecifier(spec)) {
-        if (core && !(loader && kind === "dynamic")) {
-          errors.push(`[G-5] ${rel} imports plugin "${spec}" (${kind}); only the CLI plugin loader may dynamically load plugins.`);
+        if (core) {
+          errors.push(`[G-5] ${rel} imports plugin "${spec}" (${kind}); load only installed contributions.`);
         }
         continue;
       }
       if (spec.startsWith(".")) {
         const target = path.resolve(path.dirname(absFile), spec);
-        if (dir === "packages/ema" && (!target.startsWith(appSource + path.sep) ||
-            target.startsWith(terminal) !== absFile.startsWith(terminal))) {
+        if (target.replace(/\.[jt]s$/, "") === path.join(appSource, "installed")) {
+          if (rel !== "packages/ema/src/cli/plugins.ts" && rel !== "packages/ema/src/world/world-main.ts") {
+            errors.push(`[G-5] ${rel} cannot import the installed contribution loader.`);
+          }
+        } else if (loader || (dir === "packages/ema" && (!target.startsWith(appSource + path.sep) ||
+            target.startsWith(terminal) !== absFile.startsWith(terminal)))) {
           errors.push(`[G-5] ${rel} crosses the application/CLI source boundary via "${spec}".`);
         }
         if (target.startsWith(packagesDir + path.sep) && !target.startsWith(path.join(repoRoot, dir) + path.sep)) {
@@ -441,7 +445,7 @@ export function checkPackageBoundaries(trackedFiles, ratchet, errors, repoRoot =
       // This is not a CLI export: no root alias, CLI files, traversal or other consumers.
       if (name === cli && rel.startsWith("plugins/use-ema/src/")) {
         const module = spec.slice(cli.length + 1);
-        if (/^(?!cli\/)[a-z][a-z0-9-]*(?:\/[a-z][a-z0-9-]*)*$/.test(module) &&
+        if ((module === "main" || module === "world/world-main") &&
             fs.existsSync(path.join(appSource, module + ".ts"))) continue;
       }
       if (name === cli || spec.startsWith("#") || /(?:^|\/)packages\/ema(?:-|\/)/.test(spec)) {

@@ -3,21 +3,52 @@ import { Hono, type Context } from "hono";
 import { stream } from "hono/streaming";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
 import type { EmaTtsSynthesizer } from "@prism-shadow/ema-cognition/senses/index.js";
-import { forwardWorld, isWorld } from "@prism-shadow/EverMemoryArchive/world/post";
+import { forwardWorld, isWorld } from "@prism-shadow/ema-world/world-http.js";
 import { DEFAULT_PENGUIN_PROJECT_ID } from "@prism-shadow/ema-penguin/paths.js";
 import { EMA_ROUTER_MAX_BODY_BYTES, PayloadTooLargeError, readRequestBytesBounded } from "@prism-shadow/ema-world/router.js";
-import { worldAccessRoute } from "@prism-shadow/EverMemoryArchive/management/world-access";
-import { invalid, studioEdit } from "@prism-shadow/EverMemoryArchive/management/studio-edits";
-import { operation, type WorkbenchContext, type WorkbenchResponse,
-  type UseEmaRuntimeOptions, type WorkbenchHost } from "@prism-shadow/EverMemoryArchive/management/workbench";
-import { asRecord } from "@prism-shadow/EverMemoryArchive/shared";
-import { resolveEmaConfig } from "@prism-shadow/EverMemoryArchive/environment";
-import { speakBubble } from "@prism-shadow/EverMemoryArchive/management/speak-bubble";
+import { invalid, studioEdit } from "@prism-shadow/ema-workbench/edits.js";
+import { operation, type WorkbenchOperation, type WorkbenchResponse,
+  type UseEmaRuntimeOptions, type WorkbenchHost } from "@prism-shadow/ema-workbench/workbench.js";
+import { asRecord } from "@prism-shadow/ema-core/config.js";
+import { resolveEmaConfig } from "@prism-shadow/ema-penguin/project.js";
+import { speakBubble } from "@prism-shadow/ema-workbench/speak-bubble.js";
 import { service, workbenchRoutePath } from "./service.js";
 
 export interface UseEmaRoutesDeps extends UseEmaRuntimeOptions {
   host?: WorkbenchHost;
   getTtsSynthesizer?: () => EmaTtsSynthesizer | null;
+}
+
+// Mounted ONLY on the user-authenticated Studio router. Not registered on
+// EmaRouter, /world/*, actor tools, chat, or the workbench agent bridge.
+async function worldAccessRoute(req: Request, service?: NonNullable<UseEmaRuntimeOptions["worldClient"]>["access"]): Promise<Response> {
+  const reply = (status: number, data: unknown) =>
+    Response.json(data, { status, headers: { "Cache-Control": "no-store" } });
+  const site = req.headers.get("sec-fetch-site");
+  if (
+    (site && site !== "same-origin" && site !== "none") ||
+    req.headers.get("x-ema-workbench") !== "world-access"
+  )
+    return reply(403, { error: "请从 EMA 工坊管理权限。" });
+  const unavailable = () => reply(503, { error: "世界权限服务未就绪。" });
+  if (!service) return unavailable();
+  if (req.method === "GET") {
+    try { return reply(200, { requests: await service.list() }); }
+    catch { return unavailable(); }
+  }
+  if (req.method !== "POST") return reply(405, { error: "仅支持读取和审批。" });
+  if (req.headers.get("content-type") !== "application/json")
+    return reply(415, { error: "请使用 JSON。" });
+  try {
+    const body = JSON.parse(new TextDecoder().decode(await readRequestBytesBounded(req, 2048)));
+    if (typeof body.id !== "string" || Object.keys(body).some(k => !["id", "action", "duration"].includes(k)))
+      throw Error();
+    await service.decide(body.id, body.action, body.duration);
+  } catch {
+    return reply(409, { error: "申请已变化、来源未配置或此项不支持该期限。请刷新后重试。" });
+  }
+  // The decision is committed. Studio refreshes the list independently.
+  return reply(200, {});
 }
 
 function reply(c: Context, result: WorkbenchResponse) {
@@ -71,10 +102,11 @@ export function createUseEmaRoutes(deps: UseEmaRoutesDeps = {}): Hono {
     if (bubble) return speakBubble(body, resolveEmaConfig(deps), deps.getTtsSynthesizer);
     if (!route) return c.json({ error: `Route not found: ${method} ${path}` }, 404);
 
-    const globalCfg = resolveEmaConfig(deps);
-    const ctx: WorkbenchContext = {
-      service, method, path, query, body, studio, runtime: deps, host: deps.host, globalCfg, personasDir: globalCfg.personasDir,
-      getTtsSynthesizer: deps.getTtsSynthesizer, headers: { "if-none-match": c.req.header("If-None-Match") ?? "" },
+    const { dataRoot, actors, builtinPersonas, worldPlugins, worldClient, host, getTtsSynthesizer } = deps;
+    const ctx: Parameters<WorkbenchOperation["handle"]>[0] = {
+      service, method, path, query, body, studio, host, dataRoot, actors, builtinPersonas, worldPlugins, worldClient,
+      globalCfg: resolveEmaConfig(deps), worldApiPrefix: service.mount + "/world",
+      getTtsSynthesizer, headers: { "if-none-match": c.req.header("If-None-Match") ?? "" },
     };
     if (edit !== undefined) return reply(c, await studioEdit(ctx, edit, route.handle));
 

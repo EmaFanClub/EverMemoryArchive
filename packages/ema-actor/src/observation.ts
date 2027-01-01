@@ -1,3 +1,4 @@
+import type { ObservationClock } from "./clock.js";
 import type { PostTarget, World } from "@prism-shadow/ema-action";
 import { copies } from "@prism-shadow/ema-action/private-quote.js";
 import type { ActorEvent } from "@prism-shadow/ema-cognition/context-perception.js";
@@ -92,33 +93,14 @@ export type ObservationTurn = {
 
 // The runtime owns its timer and checkpoint. The observer reads and commits
 // the same live state, not a second alarm or a snapshot of the scene.
-interface Source extends ContactOwner {
-  readonly binding?: { persona: string };
-  readonly actionEnd?: number;
-  readonly memory: Notebook | null;
-  next: number;
-  turn: ObservationTurn | null;
-  errors: number;
-  fault: string | null;
-  notice: string;
-  active?(): boolean;
-  live(turn: ObservationTurn): boolean;
-  idleUntil(now: number): number;
-  emit(now: number): void;
-  attention?(now: number): AttentionSample;
-  observation?(turn: ObservationTurn, clock: () => number): WorldObservation;
-  observe(view: WorldObservation): Promise<ActorAnswer | void>;
-  finishTurn?(turn: ObservationTurn, answer: ActorAnswer, clock: () => number): string | Promise<string>;
-}
-
 export class Observer {
   readonly perception = new Perception();
   readonly #notices = new Set<Notice>();
   readonly #foreground = new Set<string>();
 
-  readonly #source: Source;
+  readonly #source: ObservationClock;
 
-  constructor(source: Source) { this.#source = source; }
+  constructor(source: ObservationClock) { this.#source = source; }
 
   get timerPending() { return this.#source.turn?.kind === "timer"; }
   private get backoff() { return this.#source.errors > 0 || this.#source.fault === "budget_limit"; }

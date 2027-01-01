@@ -25,7 +25,7 @@ async function load(path) {
 }
 const { EmaRoomPlugin } = await load("../src/index.ts");
 const { launchPlan } = await load("../src/launcher.ts");
-const { RoomProcess } = await load("../../../packages/ema/src/world/children.ts");
+const { RoomProcess } = await load("../../../packages/ema-world/src/children.ts");
 const fixture = String.raw`
 import { createServer } from 'node:http';
 import { readFileSync, appendFileSync } from 'node:fs';

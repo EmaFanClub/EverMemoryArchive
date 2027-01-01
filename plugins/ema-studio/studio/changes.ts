@@ -1,12 +1,10 @@
-import type { StudioEditAction, StudioResult } from "../workbenches/ema/ui/view.js";
+import type { StudioPin, StudioReceipt as Receipt, StudioResult } from "@prism-shadow/ema-workbench/companion.js";
 import { editScope, finishEdit } from "./panels.js";
 import { apiUrl } from "./state.js";
 import { studioView } from "./view.js";
 
 type Desk = { userId: string; sessionId?: string };
-type Pin = { turn: string; target: string; id: string; editAction: StudioEditAction };
-export type ReceiptKey = Required<Desk> & Pin;
-export type Receipt = Pin & { name: string; seq?: number; result?: StudioResult };
+export type ReceiptKey = { userId: string } & StudioPin;
 export type ReceiptList = { receipts: Receipt[]; count: number; through: number; summary: string };
 
 // Only an already open Teacher desk. Hand edits never start a session.

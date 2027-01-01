@@ -15,9 +15,9 @@ import { ensureEmaGlobalConfig } from "@prism-shadow/ema-penguin/project.js";
 import { SimpleEmaInputBatcher } from "@prism-shadow/ema-cognition/input-batcher.js";
 import { addressedElsewhere } from "@prism-shadow/ema-cognition/speaker.js";
 import { buildWorldAgentTurnPrompt } from "@prism-shadow/ema-cognition/world-turn.js";
-import {openInbox} from "@prism-shadow/EverMemoryArchive/inbox/inbox";
-import {claimedWorld} from "@prism-shadow/EverMemoryArchive/inbox/world-dispatch";
-import {createInbox} from "@prism-shadow/EverMemoryArchive/inbox/inbox-receipts";
+import {openInbox} from "@prism-shadow/ema-actor/inbox.js";
+import {claimedWorld} from "@prism-shadow/ema-actor/world-dispatch.js";
+import {createInbox} from "@prism-shadow/ema-actor/receipts.js";
 
 const route="qqbot:group:pair";
 const target:any={personaId:"fixture", latestCfg:{
@@ -98,9 +98,9 @@ it("context handles stop at revocation, preserve failed turn status, and never a
 });
 it("a scoped contact may supply context, never an ACK; no route, text or sender retained",async()=>{
  const { ContextPerception } = await import("@prism-shadow/ema-cognition/context-perception.js");
- const {contactFor,contactTurn,encounter}=await import("@prism-shadow/EverMemoryArchive/actors/shared-turn");
+ const {contactFor,contactTurn,encounter}=await import("@prism-shadow/ema-actor/shared-turn.js");
  const {worldNames}=await import("@prism-shadow/ema-action");
- const {contextSink}=await import("@prism-shadow/EverMemoryArchive/inbox/inbox-receipts");
+ const {contextSink}=await import("@prism-shadow/ema-actor/receipts.js");
  const {mkdirSync}=await import("node:fs");
  const base=mkdtempSync(join(tmpdir(),"context-handoff-")),home=process.env.HOME,profile=process.env.USERPROFILE;
  process.env.HOME=base;process.env.USERPROFILE=base;
@@ -293,7 +293,7 @@ it("only a new arrival changes the last recipient and interrupts a channel defer
 
 it("passive status: only a pinned one-peer route may distinguish open from closed",async()=>{
   const { SimpleEmaRouter } = await import("@prism-shadow/ema-world/router.js");
-  const {replyWindow}=await import("@prism-shadow/EverMemoryArchive/inbox/inbox-receipts");
+  const {replyWindow}=await import("@prism-shadow/ema-actor/receipts.js");
   const {mkdtempDisposableSync}=await import("node:fs");
   using home=mkdtempDisposableSync(join(tmpdir(),"ema-paired-"));
   const actor=target.personaId, directory=join(home.path,actor);

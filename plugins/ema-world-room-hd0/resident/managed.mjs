@@ -7,7 +7,7 @@ import { reject } from "./io.ts";
 import { ResidentRuntime } from "./service.mjs";
 import { body, gesture, readEpisodes } from "./continuity.mjs";
 import { handle, privateOp } from "./gate.mjs";
-import { remoteActivityHint } from "../src/hd0-view.ts";
+import { reply, shows } from "./reply.ts";
 import { openResidentRoom } from "./resident-room.ts";
 
 // One import, never a recovery source for a live archive. Old Life committed
@@ -55,18 +55,19 @@ function restore(l,s,now) {
 function port(l) {
   const {binding}=l, {persona,source,space}=binding;
   const privateGrant=()=>[binding.privateDir,{v:1,actor:persona,source,space}];
+  function glance(token,phase) {
+    if (!l.live()) return false;
+    const now=l.clock();
+    if (!gesture(l,token,phase,now)) return false;
+    l.emit(now);
+    return true;
+  }
   const room={
-    remoteActivityHint,
+    reply(...args) { return reply(this,binding,glance,...args); },
+    shows(...args) { return shows(this,binding,...args); },
     body() {
       try { if (l.live()) return body(l,l.clock()); }
       catch { /* A missing live view does not invalidate the journal. */ }
-    },
-    glance(token,phase) {
-      if (!l.live()) return false;
-      const now=l.clock();
-      if (!gesture(l,token,phase,now)) return false;
-      l.emit(now);
-      return true;
     },
     world(request) {
       if (!l.live() || !privateOp(request?.op)) return reject("unbound");

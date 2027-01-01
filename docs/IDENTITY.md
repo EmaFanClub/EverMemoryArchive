@@ -16,6 +16,6 @@ npm run lab:identity
 
 - **无人来信。** [常规观察](../plugins/use-ema/tests/world-reading.spec.ts#L23)能在没有聊天对象时访问书架。只查标题没有足迹；下一轮旧凭证失效，仍可用新凭证打开原摘录。再次翻开能对上前一次的时间。
 - **书架变化。** [World 的阅读检查](../plugins/use-ema/tests/reading.spec.ts#L80)覆盖分页、重启、撤权和内容变更。原摘录不在时，不用同一地址的新内容顶替。
-- **换个入口。** [出场设定和频道来信](../plugins/use-ema/tests/shared-identity.spec.ts#L97)分别核对修订的时间、频道归属与重读记录。查询公开缓存和修改推荐都不算阅读。
+- **换个入口。** [出场设定和频道来信](../plugins/use-ema/tests/shared-identity.spec.ts#L96)分别核对修订的时间、频道归属与重读记录。查询公开缓存和修改推荐都不算阅读。
 
 设计沿革见 [RFC-0010](../rfcs/RFC-0010-shared-identity.zh.md)。旧版阅读协作接口的变更见 [SDK 迁移](./reference/migration.md#适配器与-sdk)。

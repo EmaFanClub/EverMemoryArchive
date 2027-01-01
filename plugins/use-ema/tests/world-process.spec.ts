@@ -12,14 +12,14 @@ import { PenguinServerLLMClient } from "@prism-shadow/ema-penguin/llm-client.js"
 import { updateEmaWorldConfig } from "@prism-shadow/ema-penguin/project-write.js";
 import type { EmaInput } from "@prism-shadow/ema-world/interfaces.js";
 import { startEma } from "@prism-shadow/EverMemoryArchive/main";
-import type { RoomLaunch } from "@prism-shadow/EverMemoryArchive/world/contract";
-import { WorldProcess } from "@prism-shadow/EverMemoryArchive/world/world-client";
-import { pairedRoom, RoomProcess } from "@prism-shadow/EverMemoryArchive/world/children";
-import { openInbox, type Inbox } from "@prism-shadow/EverMemoryArchive/inbox/inbox";
-import { ActorHost } from "@prism-shadow/EverMemoryArchive/actors/actor-host";
-import { createPersona } from "@prism-shadow/EverMemoryArchive/personas/persona-store";
-import { noMemory } from "@prism-shadow/EverMemoryArchive/actors/session-memory";
-import { getAgentStateDir } from "@prism-shadow/EverMemoryArchive/shared";
+import { pairedRoom } from "@prism-shadow/ema-actor/private-chat.js";
+import { WorldProcess } from "@prism-shadow/ema-world/world-client.js";
+import { RoomProcess, type RoomLaunch } from "@prism-shadow/ema-world/children.js";
+import { openInbox, type Inbox } from "@prism-shadow/ema-actor/inbox.js";
+import { ActorHost } from "@prism-shadow/ema-actor/host.js";
+import { createPersona } from "@prism-shadow/ema-persona/store.js";
+import { noMemory } from "@prism-shadow/ema-actor/memory.js";
+import { getAgentStateDir } from "@prism-shadow/ema-penguin/paths.js";
 import { actorTools } from "./actor-tools.js";
 
 const worldEntry = new URL("../dist/world-main.js", import.meta.url);
@@ -174,7 +174,7 @@ it("only the selected residence receives checkpoints and can publish to its live
   using root = mkdtempDisposableSync(join(tmpdir(), "ema-residence-"));
   const world = new WorldProcess();
   const port = { open: vi.fn(), watch: vi.fn() };
-  const resident = vi.fn((id:string) => pairedRoom(id, { port: () => port }));
+  const resident = vi.fn((id:string) => pairedRoom(id, { actors: { port: () => port } }));
   const room = new RoomProcess(world, resident);
   const bind = vi.spyOn(world, "bindRoom");
   const { configPath } = ensureEmaGlobalConfig({ dataRoot: root.path });

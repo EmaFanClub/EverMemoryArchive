@@ -7,7 +7,6 @@ import { EmaBudgetLedger } from "@prism-shadow/ema-budget";
 import { SimpleEmaRouter } from "@prism-shadow/ema-world/router.js";
 import { BilibiliWorld } from "../../ema-world-bilibili/src/world.js";
 import { media } from "../../ema-world-bilibili/src/media.js";
-import { mediaWorlds } from "@prism-shadow/EverMemoryArchive/actors/media-worlds";
 
 // Only run the page's metadata projection, never navigation or a browser.
 vi.mock("../../ema-world-bilibili/src/cdp-browser.js", () => ({
@@ -47,13 +46,10 @@ it.each([
   const handle = world.start({router});
   try {
     const url = "https://www.bilibili.com/video/BV1XL1AzZERs";
-    const { bilibili } = mediaWorlds("demo", {
-      mounted: id => id === "bilibili", local: id => id === "bilibili" ? { media } : undefined,
-      requestWorld: (path, init) => router.read(path, init),
-    }, { batch: [{
-      world: "qqbot", id: "one", partId: "demo", timestamp: 1, sender: {id: "sender", name: "示例"},
-      content: url,
-    }] }, { online: true });
+    const bilibili = media([url], (action, target) => router.read("/world/bilibili/actions/" + action, {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ url: target, forActor: "demo" }),
+    }));
     const run = (action: string) => bilibili!(action, { url }, () => {});
     const text = {modality: "metadata_only", comments: comment ? [comment] : [], ...(desc && {desc})};
     expect(await run("inspect")).toMatchObject(readable

@@ -1,28 +1,44 @@
-import { mkdtempDisposableSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempDisposableSync, mkdtempSync, mkdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { expect, it, vi } from "vitest";
+import { expect, it, onTestFinished, vi } from "vitest";
 import { DEFAULT_BUDGET_POLICY } from "@prism-shadow/ema-budget/pricing-policy.js";
-import { DiscoveryShelf, refreshDiscoveryShelf } from "@prism-shadow/ema-world/reading/index.js";
+import { DiscoveryShelf, refreshDiscoveryShelf, shelfWorld } from "@prism-shadow/ema-world/reading/index.js";
 import { EmaBudgetLedger } from "@prism-shadow/ema-budget";
 import { SimpleEmaRouter } from "@prism-shadow/ema-world/router.js";
-import type { EmaGlobalConfig } from "@prism-shadow/ema-penguin/project.js";
+import { ensureEmaGlobalConfig, type EmaGlobalConfig } from "@prism-shadow/ema-penguin/project.js";
 import type { EmaInput } from "@prism-shadow/ema-world/interfaces.js";
 import { BilibiliWorld } from "../../ema-world-bilibili/src/world.js";
 import { media } from "../../ema-world-bilibili/src/media.js";
 import { createUseEmaRoutes } from "../src/routes.js";
 import { TurnActions, type ActInput, type Worlds } from "@prism-shadow/ema-action";
 import { ActorMcp } from "@prism-shadow/ema-actor/mcp.js";
-import { mediaWorlds } from "@prism-shadow/EverMemoryArchive/actors/media-worlds";
+import { actorConnection, resolveActorContext } from "@prism-shadow/ema-actor/connection.js";
+import { ActorHost } from "@prism-shadow/ema-actor/host.js";
+import { getAgentStateDir } from "@prism-shadow/ema-penguin/paths.js";
+import { createPersona } from "@prism-shadow/ema-persona/store.js";
 import { readingDesk } from "@prism-shadow/EverMemoryArchive/world/hub-sticker-surf-routes";
-import { WorldProcess } from "@prism-shadow/EverMemoryArchive/world/world-client";
-import { worldFetch, worldRequests } from "@prism-shadow/EverMemoryArchive/world/world-http";
+import { WorldProcess } from "@prism-shadow/ema-world/world-client.js";
+import { worldFetch, worldRequests } from "@prism-shadow/ema-world/world-http.js";
 
 const bvid = "BV1XL1AzZERs", url = "https://www.bilibili.com/video/" + bvid + "/?a=1&b=2#start";
 const input = (content: string): EmaInput => ({
   world: "qqbot", partId: "qqbot:group:demo", id: "one", timestamp: 1, sender: { id: "demo", name: "示例" },
   content, metadata: { url, trigger: "user_request", forActor: "other" },
 });
+
+async function reader(id: string, request: ActorHost["requestWorld"]) {
+  const dataRoot = realpathSync(mkdtempSync(join(tmpdir(), "ema-reader-")));
+  const cfg = ensureEmaGlobalConfig({ dataRoot }), host = new ActorHost(dataRoot, cfg, undefined, request);
+  onTestFinished(async () => { await host.dispose(); rmSync(dataRoot, { recursive: true, force: true }); });
+  createPersona({ id, name: "Reader", owner: "Fixture" }, cfg.personasDir, cfg);
+  writeFileSync(join(getAgentStateDir(id, cfg), "system_config.yaml"), "{}");
+  host.mcpUrl = () => "http://127.0.0.1:7210/api/ema/mcp";
+  const ctx = await resolveActorContext(id, cfg.personasDir, {
+    globalCfg: cfg, runtime: { dataRoot, actors: host }, provider: "fixture", modelId: "offline",
+  });
+  return { host, offer: (content: string) => actorConnection(ctx, { batch: [input(content)] }).actions!.media!.bilibili };
+}
 
 // Only Penguin's live root call is simulated. Dispatch through the registered MCP transport.
 function task(worlds: Worlds) {
@@ -51,9 +67,7 @@ it("binds the incoming link, never another query, page, actor or unconfirmed obs
   const request = vi.fn(async () => ({
     success: true, action: "watch", target: bvid, result: { success: true, bvid, modality: "frames", message: "/private/path" },
   }));
-  const host: Parameters<typeof mediaWorlds>[1] = { requestWorld: request };
-  const offer = (content: string) =>
-    mediaWorlds("demo", host, { batch: [input(content)] }, { online: true }).bilibili;
+  const { host, offer } = await reader("demo", request);
   const clean = "https://www.bilibili.com/video/" + bvid;
   expect(offer(url)).toBeUndefined();
   host.mounted = id => id === "bilibili";
@@ -99,14 +113,11 @@ it("lists four sources only on demand and rechecks access when reopening an exac
   const cfg = { personasDir: root, activities: { personas: { demo: pin } } } as unknown as EmaGlobalConfig;
   const desk = readingDesk(() => cfg, new DiscoveryShelf(async () => { throw Error("offline"); }));
   const requests: object[] = [];
-  const start = () => task(mediaWorlds("demo", {
-    async requestWorld(path, init, owner) {
-      expect([path, owner]).toEqual(["/world/personal/discoveries", "actor"]);
-      const body = JSON.parse(String(init.body));
-      requests.push(body);
-      return desk.request(body);
-    },
-  }, { discover: true }, { instance, online: true }));
+  const start = () => task({ shelf: shelfWorld(async command => {
+    const body = { persona: "demo", instance, online: true, ...command };
+    requests.push(body);
+    return desk.request(body);
+  }, true) });
   let turn = start();
   try {
     const { act } = turn;
@@ -166,11 +177,12 @@ it("uses the mounted Bilibili routes, matching actor ledger and only the senses 
   const forward = worldFetch((method, ...args) => Reflect.get(wire, method)(...args));
   worldClient.router.app.notFound(c => forward(c.req.raw));
   const app = createUseEmaRoutes({ worldClient });
-  const run = async (action: string, actor = "demo") => {
-    const { act, close } = task(mediaWorlds(actor, {
-      mounted: id => id === "bilibili", local: id => id === "bilibili" ? { media } : undefined,
-      requestWorld: async (path, init) => (await app.request(path, init)).json(),
-    }, { batch: [input(url)] }, { online: true }));
+  const connect = (actor: string) => reader(actor, async (path, init) => (await app.request(path, init)).json());
+  const demo = await connect("demo"), other = await connect("other");
+  const run = async (action: string, { host, offer } = demo) => {
+    host.mounted = id => id === "bilibili";
+    host.local = id => id === "bilibili" ? { media } : undefined;
+    const { act, close } = task({ bilibili: offer(url)! });
     try { return await act("bilibili", action, { url }); }
     finally { await close(); }
   };
@@ -188,7 +200,7 @@ it("uses the mounted Bilibili routes, matching actor ledger and only the senses 
     expect(await run("inspect")).toMatchObject({ stage: "completed", cached: true });
     expect(inspect).toHaveBeenCalledOnce();
     policy.mode = "allowance";
-    expect(await run("watch", "other")).toMatchObject({ stage: "rejected" });
+    expect(await run("watch", other)).toMatchObject({ stage: "rejected" });
     expect(watch).not.toHaveBeenCalled();
     const frames = await run("watch");
     expect(frames).toMatchObject({ stage: "completed", frameCount: 2, observation: "窗帘飘动" });

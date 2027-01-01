@@ -19,9 +19,9 @@ import type { Hono } from "hono";
 import { DEFAULT_PENGUIN_PROJECT_ID, EMA_APP_ID } from "@prism-shadow/ema-penguin/paths.js";
 import type { CliCommandCode } from "@prismshadow/penguin-core/cli";
 import { startEma, type Ema } from "@prism-shadow/EverMemoryArchive/main";
-import { assertSafeId } from "@prism-shadow/EverMemoryArchive/shared";
-import type { Memory } from "@prism-shadow/EverMemoryArchive/actors/session-memory";
-import { teacherCommand } from "@prism-shadow/EverMemoryArchive/management/teacher-setup";
+import { assertSafeId } from "@prism-shadow/ema-core/config.js";
+import type { Memory } from "@prism-shadow/ema-actor/memory.js";
+import { teacherCommand } from "./teacher.js";
 import { createUseEmaRoutes } from "./routes.js";
 import { service } from "./service.js";
 import { readCalls } from "./services/penguin-tools.js";
@@ -322,7 +322,7 @@ export class UseEmaPlugin {
         };
         this.routes = createUseEmaRoutes(app);
         this.mcp = app.actors.mcp.routes(readCalls(this.runningTools));
-        this.teacher = teacherCommand(app, app.actors, this.usage, app.actors.dreamStatus);
+        this.teacher = teacherCommand(app, this.usage);
         effect(app.stop);
         this.world = app.worldClient;
         return () => {
@@ -358,8 +358,10 @@ export type {
 } from "./world-contract.js";
 export { createUseEmaRoutes } from "./routes.js";
 export { ACTOR_EVENTS as actorEvents } from "@prism-shadow/ema-cognition/context-perception.js";
-export { defaultMemory, localMemory, noMemory } from "@prism-shadow/EverMemoryArchive/actors/session-memory";
-export type { Memory, MemoryInput, MemoryLine, MemoryTurn } from "@prism-shadow/EverMemoryArchive/actors/session-memory";
+export {
+  defaultMemory, localMemory, noMemory, type Memory, type MemoryInput, type MemoryLine,
+  type MemoryTurn,
+} from "@prism-shadow/ema-actor/memory.js";
 export type { UseEmaRoutesDeps } from "./routes.js";
 export * from "./module.js";
 

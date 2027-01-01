@@ -9,7 +9,7 @@ import {
   type Facet,
   type Taste,
   type OriginState,
-} from "@penguinharness/use-ema/companion-contract";
+} from "@prism-shadow/ema-persona/origin.js";
 
 const template = (): Taste => ({ facets: [...facets], skipGags: true, seek: [], skip: [] });
 const blank = (): Taste => ({ facets: [], skipGags: false, seek: [], skip: [] });

@@ -1,7 +1,7 @@
 // HD0 projects the World child's scene into the host's observation clock.
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { ObservationClock } from "@prism-shadow/ema-penguin/observation.js";
+import { ObservationClock } from "@prism-shadow/ema-actor/clock.js";
 import { actorFaults } from "@prism-shadow/ema-world/trajectory.js";
 import { exact, reject } from "./io.ts";
 import { hd0Labels } from "../src/hd0-actions.ts";

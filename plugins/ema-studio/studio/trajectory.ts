@@ -1,5 +1,5 @@
 import { apiUrl, escapeHtml, inspecting, state } from "./state.js";
-import type { Trajectory, TrailEvent } from "@penguinharness/use-ema/companion-contract";
+import type { Trajectory, TrailEvent } from "@prism-shadow/ema-cognition/weekly-trail.js";
 
 type Week = Trajectory["weeks"][number];
 type Metric = keyof Week["totals"];

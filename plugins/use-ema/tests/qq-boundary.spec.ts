@@ -1,4 +1,4 @@
-import {WorldProcess} from "@prism-shadow/EverMemoryArchive/world/world-client";
+import {WorldProcess} from "@prism-shadow/ema-world/world-client.js";
 import {mkdtempDisposableSync} from "node:fs";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
@@ -8,10 +8,10 @@ import { EmaMediaScratchpad } from "@prism-shadow/ema-cognition/media-scratchpad
 import { ensureEmaGlobalConfig, loadEmaGlobalConfig } from "@prism-shadow/ema-penguin/project.js";
 import { updateEmaActivitiesPersonaSection, updateEmaWorldConfig } from "@prism-shadow/ema-penguin/project-write.js";
 import {registerHubCognitiveRoutes} from "@prism-shadow/EverMemoryArchive/world/hub-cognitive-routes";
-import type {SenseRuntime} from "@prism-shadow/EverMemoryArchive/sense-runtime";
+import type {SenseRuntime} from "@prism-shadow/ema-penguin/sense-runtime.js";
 import {createUseEmaRoutes} from "../src/routes.js";
 import {createPersona} from "../src/module.js";
-import {openInbox} from "@prism-shadow/EverMemoryArchive/inbox/inbox";
+import {openInbox} from "@prism-shadow/ema-actor/inbox.js";
 import {postOnce,canContact} from "../../ema-world-qqbot/src/delivery.ts";
 
 // Real HTTP, configuration and ledger. The adapter never leaves this process.
