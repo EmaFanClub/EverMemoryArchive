@@ -8,7 +8,7 @@
  *   3. Opening Studio with 0 companions lands on Ema, with manual creation still available.
  *   4. Adding HD0 and both persona cards to an existing Studio wires the World and persona contributions:
  *      - The first companion is created by name, a second imported from a card.
- *      - Switch chats, pause and restart activity, read back edits, and connect a local World.
+ *      - Switch chats, pause and restart activity, read back edits, and verify the mounted HD0 World.
  */
 import { existsSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -211,18 +211,13 @@ describe.skipIf(!available)("use-ema headful electron e2e", () => {
           expect(name).toBe(`@penguinharness/${dir}`);
           await driver.waitForActive(harness, name, 60_000);
         }
-        const worldRes = await fetch(`${base}/api/plugins/@penguinharness/use-ema/world-config`, {
+        const worldRes = await fetch(`${base}/api/plugins/@penguinharness/use-ema/worlds`, {
           headers: authHeaders,
         });
         expect(worldRes.status).toBe(200);
-        const worlds = (await worldRes.json()) as {
-          worldPlugins: Array<{ worldId: string; packageName?: string }>;
-          server: { activeWorlds: string[] };
-        };
-        expect(worlds.worldPlugins).toContainEqual(expect.objectContaining({
-          worldId: "hd0", packageName: "@penguinharness/ema-world-room-hd0",
-        }));
-        expect(worlds.server.activeWorlds).toContain("hd0");
+        const { worlds } = await worldRes.json() as { worlds: Array<{ id: string; displayName: string }> };
+        const home = worlds.find(world => world.id === "hd0");
+        expect(home?.displayName).toBe("HD0 住处");
 
         // Verify Penguin DI wired both persona card contributions into UseEmaPlugin.personas
         const healthRes = await fetch(`${base}/api/plugins/@penguinharness/use-ema/health`, {
@@ -350,16 +345,10 @@ describe.skipIf(!available)("use-ema headful electron e2e", () => {
         expect(opened).toBe(0);
         expect(sent).toBe(0);
 
-        // Configure only the local Web connector in the current conversation.
+        // Only mounted contributions appear here. HD0 is available without the Room viewer.
         await pick("修改", "世界连接");
         await expectEditor("星野葵", "#step-world");
-        await studioFrame.locator("#btn-open-world-catalog").click();
-        await studioFrame.locator("#world-catalog-panel").waitFor({ state: "visible", timeout: 10_000 });
-        await editor.locator('#world-catalog-list [data-install-world="web"]').click();
-        await editor.locator('#world-installed-list [data-uninstall-world="web"]').waitFor({
-          state: "visible",
-          timeout: 15_000,
-        });
+        await editor.locator("#world-list").getByText("HD0 住处", { exact: true }).waitFor();
         await closeEditor();
         await expectChat("星野葵");
 

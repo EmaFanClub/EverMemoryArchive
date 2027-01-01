@@ -23,7 +23,6 @@ import os from "node:os";
 import path from "node:path";
 import { parse as parseToml } from "smol-toml";
 import { type ConfigSource, requireNonEmptyString, requireStringArray } from "@prism-shadow/ema-core/config.js";
-import { parseAgentWorlds } from "@prism-shadow/ema-world/settings.js";
 import { loadEmaGlobalConfig, type EmaGlobalConfig } from "./project.js";
 
 export interface EmaAgentSpecificConfig extends ConfigSource {
@@ -32,7 +31,6 @@ export interface EmaAgentSpecificConfig extends ConfigSource {
     name: string;
     owner: string;
   };
-  world: Record<string, {channelId: string}>;
   sandbox?: {
     ownerApprovedBins: string[];
   };
@@ -77,7 +75,6 @@ export function loadEmaAgentConfig(
     throw new Error(`[EMA Config Panic] Missing [agent] section in ${resolvedAgentPath}`);
   }
   const agent = parsed.agent as Record<string, unknown>;
-  const world = parseAgentWorlds(parsed.world, resolvedAgentPath);
   return {
     configPath: resolvedAgentPath,
     agent: {
@@ -85,7 +82,6 @@ export function loadEmaAgentConfig(
       name: requireNonEmptyString(agent.name, "agent.name", resolvedAgentPath),
       owner: requireNonEmptyString(agent.owner, "agent.owner", resolvedAgentPath),
     },
-    world,
     ...(parsed.sandbox && typeof parsed.sandbox === "object"
       ? {
           sandbox: {

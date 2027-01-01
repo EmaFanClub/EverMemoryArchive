@@ -75,7 +75,6 @@ export function StudioMenu({ mode, actions }: { mode: "modify" | "view"; actions
           <MenuLabel>连接与使用</MenuLabel>
           {item("world", "世界连接", ICONS.plug)}
           {item("budget", "预算与模型", ICONS.gauge)}
-          {item("workspace", "工作区", ICONS.folderOpen)}
           {!current && item("model", "对话模型", ICONS.chip)}
           {current && <>
             <MenuLabel>当前对话</MenuLabel>

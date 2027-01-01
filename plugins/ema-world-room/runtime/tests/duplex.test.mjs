@@ -45,9 +45,10 @@ test("a silent nod reaches Room once, without audio, an empty bubble or a replay
 test("a lost synthesis response cannot be retried; no text input in the audio route", async () => {
   let count = 0;
   const voice = voiceBridge("offline", { exchange: async () => { count++; throw Error(); } });
-  const x = { ...packet(), id: "encounter:29" };
-  assert(!voice.register(x.client, x.id, { remark: "<tag>" }));
-  assert(voice.register(x.client, x.id, { remark: "公开的短句" }));
+  const x = packet();
+  assert(!voice.register(x.client, "encounter:29", { remark: "公开的短句" }));
+  assert(!voice.register(x.client, x.id, { remark: "公开的短句" }));
+  assert(voice.register(x.client, x.id, { messageId: "opaque" }));
   assert.equal(await voice.take(x), null);
   assert.equal(await voice.take(x), null);
   assert.equal(count, 1);

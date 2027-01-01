@@ -26,16 +26,16 @@ test("a contact preference changes neither the target nor the rolling attempt li
  assert.deepEqual(posted,[{channelId:target.channel,content:"晚安。",proactive:true}]);
 });
 test("only one pinned group can receive a single request; an unknown acknowledgement is not success",async()=>{
- const actor="reader",channel="qqbot:group:abcdef";
- const config={world:{bindings:{qqbot:actor},qqbot:{default_persona:actor,app_id:123,observer_groups:[77],observer_group_map:{abcdef:77}}},
+ const actor="reader",channel="qqbot:group:abcdef",appId="123";
+ const config={world:{bindings:{qqbot:actor},qqbot:{observer_groups:[77],observer_group_map:{abcdef:77}}},
    activities:{personas:{reader:{world:"qqbot",channel_id:channel,allow_route_drift:false}}}};
- const live={configured:true,gatewayState:"ready",defaultPersona:actor,appId:"123",proactiveGroupPermissions:[]};
- const target=routeFor(actor,config,live);assert.equal(target.channel,channel);
+ const live={configured:true,gatewayState:"ready",defaultPersona:actor,appId,proactiveGroupPermissions:[]};
+ const target=routeFor(appId,actor,config,live);assert.equal(target.channel,channel);
  for(const override of [{defaultPersona:"other"},{gatewayState:"offline"},{appId:456},{proactiveGroupPermissions:[{channelId:channel,status:"denied"}]}]){
-   assert.equal(routeFor(actor,config,{...live,...override}),undefined);
+   assert.equal(routeFor(appId,actor,config,{...live,...override}),undefined);
  }
  config.world.qqbot.observer_groups.push(88);
- assert.equal(routeFor(actor,config,live),undefined);
+ assert.equal(routeFor(appId,actor,config,live),undefined);
  const now=86400+3600,grant={pin:target.pin};
  const {send,posted}=outbox(now,"晚上好！");
  for(const v of [undefined,{...target,pin:"mismatch"}])assert.deepEqual(await send(v,grant),{status:"cancelled"});

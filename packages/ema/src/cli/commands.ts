@@ -46,7 +46,7 @@ const builtins: Command[] = [
     Query resources from the EMA Router
 
   ema world post <path> [jsonBody] [--channel <id>] [--message <text>] [--voice <text>] [--emotion <auto|happy|calm|sad|surprised|angry>] [--image|--audio|--video|--file <path>] [--reply-to-msg-id <id>] [--via <phone|computer>] [--message-id <id>] [--proactive] [--config <path>] [--url <url>]
-    Dispatch an action or post text, local media (<= 5 MiB), or native TTS voice to an EMA Router endpoint
+    Dispatch text, local media (<= 5 MiB) or speech. --agent <id> supplies the sender, not the channel or reply target.
 
   ema world defer (--list | --channel <id> [--world <name>] [--seconds <n>] [--reason <text>] [--cancel]) [--url <url>]
     Schedule or cancel one channel timer. Without --world, use the channel prefix or "world".`,

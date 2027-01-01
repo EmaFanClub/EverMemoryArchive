@@ -28,17 +28,16 @@ test("ordinary conversation survives the final post boundary; routes, numbers an
   assert.deepEqual(posted,allowed);
 });
 
-const channelId="qqbot:group:fixture",id="reader";
-const cfg={world:{bindings:{qqbot:id},qqbot:{app_id:"42",default_persona:id,
-  observer_groups:["77"],observer_group_map:{fixture:"77"}}},
+const channelId="qqbot:group:fixture",id="reader",appId="42";
+const cfg={world:{bindings:{qqbot:id},qqbot:{observer_groups:["77"],observer_group_map:{fixture:"77"}}},
   activities:{personas:{reader:{world:"qqbot",channel_id:channelId,allow_route_drift:false,initiative:"outgoing"}}}};
-const live={configured:true,gatewayState:"ready",defaultPersona:id,appId:"42",proactiveGroupPermissions:[]};
-const pin=routeFor(id,cfg,live).pin;
+const live={configured:true,gatewayState:"ready",defaultPersona:id,appId,proactiveGroupPermissions:[]};
+const pin=routeFor(appId,id,cfg,live).pin;
 const usage={cache_read:0,cache_write:80,output:9};
 const receipt={ok:true,channelId,result:{id:"receipt"}};
 
 test("a device ACK must explicitly confirm one message in the original channel",async()=>{
-  const target=routeFor(id,cfg,live);
+  const target=routeFor(appId,id,cfg,live);
   for(const bad of [{channelId:undefined},{blocked:true},{uncertain:true},{success:false},
     {messageIds:["a","b"],sentCount:2},{messageIds:["a","b"],sentCount:1}]){
     const send=async()=>({...receipt,...bad});
@@ -50,9 +49,9 @@ test("a grant and an outgoing preference are distinct from a live device opportu
   const profile=structuredClone(cfg);
   delete profile.activities.personas.reader.initiative;
   const grant={actor:id,pin};
-  const channel=privateChannel(id,()=>grant,()=>profile,assert.fail);
+  const channel=privateChannel(appId,id,()=>grant,()=>profile,assert.fail);
   assert.equal(channel.audience().outgoing,false);
-  assert.equal(privateChannel(id,()=>null,()=>cfg,assert.fail),null);
+  assert.equal(privateChannel(appId,id,()=>null,()=>cfg,assert.fail),null);
   let now=noon;
   const l=await fixture({now,clock:()=>now});
   try {
@@ -85,13 +84,13 @@ test("a grant and an outgoing preference are distinct from a live device opportu
     l.lineAttempt=left+300-86399;
     assert.deepEqual(offered(left+300),[]);
     assert.deepEqual(offered(left+301),both);
-    assert.equal(routeFor(id,cfg,{...live,proactiveGroupPermissions:[{channelId,status:"denied"}]}),undefined);
+    assert.equal(routeFor(appId,id,cfg,{...live,proactiveGroupPermissions:[{channelId,status:"denied"}]}),undefined);
   } finally {await l.close();}
 });
 
 test("answering a call does not lift busy for QQ, even after a long silence",()=>withRoom(async r=>{
   const offers=[];
-  r.l.channel=privateChannel(id,()=>({actor:id,pin,anytime:true}),()=>cfg,assert.fail);
+  r.l.channel=privateChannel(appId,id,()=>({actor:id,pin,anytime:true}),()=>cfg,assert.fail);
   r.l.respond=({recipient})=>{ offers.push(!!recipient); return {speech:"我在。",usage}; };
   Object.assign(r.view,{busy:true,listening:false});
   r.connect().update();
@@ -155,7 +154,7 @@ for (const [expected,cases] of Object.entries({
     const present=["phone","both","withdrawn-caption","failed-caption"].includes(scenario), local="我先回一条消息。";
     let guest;
     const speech=scenario==="phone"?"我想在家看电影。":"想和你去看看潮汐。";
-    const route=privateChannel(id,()=>grant,()=>profile,async (path,init,owner)=>{
+    const route=privateChannel(appId,id,()=>grant,()=>profile,async (path,init,owner)=>{
       assert.equal(owner,undefined);
       if (init.method==="GET") {
         assert.equal(path,"/world/qqbot/status");
@@ -341,7 +340,7 @@ test("the first eligible retry after backoff can still choose a QQ device",async
     return {usage};
   }});
   try {
-    l.channel=privateChannel(id,()=>({actor:id,pin,anytime:true}),()=>cfg,assert.fail);
+    l.channel=privateChannel(appId,id,()=>({actor:id,pin,anytime:true}),()=>cfg,assert.fail);
     await l.decide(now);
     await l.tick(now=noon+299);
     assert.deepEqual(offers,[2]);

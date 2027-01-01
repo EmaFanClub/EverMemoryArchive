@@ -90,26 +90,6 @@
   .use-messages-stream .msg-content { max-width: 85% }
 }
 
-.workspace-editor {
-  display: grid;
-  grid-template-columns: max-content minmax(0, 1fr);
-  gap: .75rem;
-  align-items: center;
-}
-
-#workspace-path-input {
-  font-family: var(--font-mono);
-}
-
-#btn-save-workspace {
-  grid-column: 1 / -1;
-  justify-self: end;
-}
-
-@container (max-width: 24rem) {
-  .workspace-editor { grid-template-columns: minmax(0, 1fr); gap: .5rem }
-}
-
 .composer-footer {
   display: flex;
   align-items: center;
@@ -131,71 +111,11 @@
 .model-trigger-caret {
   color: var(--fg-muted);
   flex-shrink: 0;
-  transition: transform 0.14s ease;
-}
-
-.model-trigger.open .model-trigger-caret {
-  transform: rotate(180deg);
 }
 
 @container (max-width: 20rem) {
   #modify-trigger, #model-trigger { padding-inline: .375rem; gap: .25rem }
   .composer-footer { gap: .25rem }
-}
-
-/* The model chooser now lives in the flow, not over the input. */
-.model-dropdown-list {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.model-option {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  width: 100%;
-  padding: 7px 9px;
-  border: none;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--fg);
-  font-family: inherit;
-  font-size: 12.5px;
-  text-align: left;
-  cursor: pointer;
-  transition: background 0.12s ease;
-}
-
-.model-option:hover {
-  background: var(--surface-hover);
-}
-
-.model-option.active {
-  background: var(--ui-accent-muted);
-}
-
-.model-option-name {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-weight: 500;
-}
-
-.model-option-meta {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  max-width: 45%;
-  font-size: 11px;
-  color: var(--fg-muted);
-  font-family: var(--font-mono);
-}
-
-.model-option-check {
-  color: var(--fg);
-  font-size: 11px;
 }
 
 /* Both hosts supply the margins and the scroll surface for this archive. */

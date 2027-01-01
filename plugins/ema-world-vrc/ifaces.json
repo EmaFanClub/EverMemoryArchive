@@ -1,12 +1,39 @@
 {
- "hash": "52089038f686a2b1be996631ba47c6a283868f69fbe9e0daefccb1d6de47e83a",
- "ifaces": {},
- "types": {},
+ "hash": "1ec45b6b34f230950033d8deeebca041ab9d59e15d7cf2cf25a26ad0852bb8e0",
+ "ifaces": {
+  "@penguinharness/ema-world-vrc#PenguinPluginConfig": {
+   "name": "PenguinPluginConfig",
+   "methods": {
+    "get": {
+     "params": [
+      {
+       "data": "string"
+      }
+     ],
+     "returns": {
+      "data": {
+       "$ref": "typescript#Record<string,unknown>"
+      }
+     }
+    }
+   },
+   "slots": {}
+  }
+ },
+ "types": {
+  "typescript#Record<string,unknown>": {
+   "[string]": "unknown"
+  }
+ },
  "modules": {
   "EmaWorldVrcPlugin": {
    "name": "EmaWorldVrcPlugin",
    "kind": "module",
-   "requires": {},
+   "requires": {
+    "pluginConfig": {
+     "iface": "@penguinharness/ema-world-vrc#PenguinPluginConfig"
+    }
+   },
    "provides": {},
    "contributes": {
     "PluginLibraryModule.cards": [
@@ -18,6 +45,21 @@
       "shortDescriptionZh": "经本人确认后，在本机打开 VRChat 桌面窗口。不自动登录或进房。",
       "category": "learning-life",
       "preinstall": false
+     }
+    ],
+    "PluginConfigProvider.groups": [
+     {
+      "id": "ema-world-vrc",
+      "title": "EMA · VRChat",
+      "properties": {
+       "agentId": {
+        "type": "string",
+        "title": "Companion agent ID",
+        "titleZh": "伙伴的 Agent ID",
+        "description": "Leave blank to keep only the local desktop action.",
+        "descriptionZh": "仅此伙伴可请求回家。留空只保留本人确认的本机桌面入口。"
+       }
+      }
      }
     ],
     "UseEmaPlugin.worlds": [

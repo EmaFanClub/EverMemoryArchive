@@ -1,7 +1,8 @@
 import { hash } from "node:crypto";
 import { contact } from "../../ema-world-qqbot/src/contact.js";
 import { sharedRoute } from "@prism-shadow/ema-world/contact.js";
-const local=(world:string)=>world==="qqbot"?{contact}:undefined;
+const qq = { contact: contact("app") };
+const local = (world: string) => world === "qqbot" ? qq : undefined;
 const actors={local,status:()=>({state:"unmanaged" as const}),port:()=>undefined,managed:()=>undefined};
 import {it,expect,vi} from "vitest";
 import {existsSync,mkdirSync,mkdtempSync,writeFileSync,rmSync} from "node:fs";
@@ -22,7 +23,7 @@ import {createInbox} from "@prism-shadow/ema-actor/receipts.js";
 const route="qqbot:group:pair";
 const target:any={personaId:"fixture", latestCfg:{
   activities:{personas:{fixture:{world:"qqbot",channelId:route,allowRouteDrift:false}}},
-  world:{dataDir:".",bindings:{qqbot:"fixture"},sections:{qqbot:{app_id:"app",default_persona:"fixture",observer_groups:["group"],
+  world:{dataDir:".",bindings:{qqbot:"fixture"},sections:{qqbot:{observer_groups:["group"],
     observer_group_map:{pair:"group"},observer_user_map:{official:"101"},observer_bot_user_id:"202"}}}}};
 function msg(id:string,sender="official",partId=route,metadata:any={}):any{
   return {world:"qqbot",partId,sender:{id:sender,name:"test-name"},metadata,id,timestamp:1700000000000,content:"do not log this"};
@@ -303,7 +304,7 @@ it("passive status: only a pinned one-peer route may distinguish open from close
   const binding={v:1,key,actor,space:"studio:chat",project:"default_project",source:"e".repeat(64)};
   const cfg=structuredClone({...target.latestCfg,personasDir:home.path});
   const pin=cfg.activities.personas[actor];
-  const paired=contact.route(pin.world,pin.channelId,actor,cfg)!;
+  const paired=qq.contact.route(pin.world,pin.channelId,actor,cfg)!;
   const grant={...binding,route:sharedRoute(paired),since:Date.now()-1000};
   const proof=hash("sha256", JSON.stringify([key,binding.source,grant.route,grant.since]));
   const save=(name:string,data:object)=>writeFileSync(join(folder,name+".json"),JSON.stringify(data),{mode:0o600});

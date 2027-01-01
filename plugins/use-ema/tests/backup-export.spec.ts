@@ -6,7 +6,6 @@ import { EmaPersonalMemoStore } from "@prism-shadow/ema-action/notebook.js";
 import { ensureEmaGlobalConfig } from "@prism-shadow/ema-penguin/project.js";
 import { loadOrCreateCognitiveState, saveCognitiveState } from "@prism-shadow/ema-persona/state.js";
 import { restoreFullActivityBackup } from "@prism-shadow/ema-action/activity-archive.js";
-import { updateEmaWorldSection } from "@prism-shadow/ema-penguin/project-write.js";
 import { handleWorkbenchRequest } from "../src/module.js";
 
 const tempDirs: string[] = [];
@@ -28,24 +27,8 @@ describe("ArchiveView Portable Secret-Free Backup API (/persona/backup)", () => 
     const runtime = { dataRoot: dir };
     const cfg = ensureEmaGlobalConfig({ dataRoot: dir });
 
-    // Inject secrets into global config.toml to verify they NEVER leak into backup exports
-    updateEmaWorldSection(cfg.configPath, "qqbot", (prev) => ({
-      ...prev,
-      app_id: "1020001",
-      app_secret: "TOP_SECRET_QQBOT_APP_SECRET_XYZ",
-      observer_token: "TOP_SECRET_OBSERVER_TOKEN_XYZ",
-    }));
-    fs.appendFileSync(cfg.configPath, `
-[senses.tts]
-provider = "minimax"
-api_key = "TOP_SECRET_MINIMAX_TTS_KEY_XYZ"
-voice_id = "Chinese_TestVoice"
-
-[senses.stt]
-provider = "openai-compatible"
-base_url = "https://api.openai.com/v1"
-api_key = "TOP_SECRET_STT_KEY_XYZ"
-`);
+    // A linked project file must not leak private material into the portable archive.
+    fs.appendFileSync(cfg.configPath, '\n[private]\nsentinel = "EXCLUDED_PROJECT_VALUE"\n');
 
     const health = await handleWorkbenchRequest({ method: "GET", path: "/health" }, undefined, runtime);
     expect(health.status).toBe(200);
@@ -126,10 +109,7 @@ api_key = "TOP_SECRET_STT_KEY_XYZ"
     expect(body.userMemoryNotes).toHaveLength(1);
 
     const serialized = JSON.stringify(body);
-    expect(serialized).not.toContain("TOP_SECRET_QQBOT_APP_SECRET_XYZ");
-    expect(serialized).not.toContain("TOP_SECRET_OBSERVER_TOKEN_XYZ");
-    expect(serialized).not.toContain("TOP_SECRET_MINIMAX_TTS_KEY_XYZ");
-    expect(serialized).not.toContain("TOP_SECRET_STT_KEY_XYZ");
+    expect(serialized).not.toContain("EXCLUDED_PROJECT_VALUE");
 
     // Validation & 404 guards
     const badId = await handleWorkbenchRequest(

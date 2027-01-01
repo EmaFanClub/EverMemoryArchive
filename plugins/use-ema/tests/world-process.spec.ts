@@ -9,7 +9,7 @@ import { EmaMediaScratchpad } from "@prism-shadow/ema-cognition/media-scratchpad
 import { emptyMetrics } from "@prism-shadow/ema-penguin/pricing.js";
 import { ensureEmaGlobalConfig } from "@prism-shadow/ema-penguin/project.js";
 import { PenguinServerLLMClient } from "@prism-shadow/ema-penguin/llm-client.js";
-import { updateEmaWorldConfig } from "@prism-shadow/ema-penguin/project-write.js";
+import { bindWorld } from "@prism-shadow/ema-penguin/project-write.js";
 import type { EmaInput } from "@prism-shadow/ema-world/interfaces.js";
 import { startEma } from "@prism-shadow/EverMemoryArchive/main";
 import { pairedRoom } from "@prism-shadow/ema-actor/private-chat.js";
@@ -112,7 +112,7 @@ it("routes an inbound actor's act back to the bound plugin, never bypassing its 
   const agent = getAgentStateDir(id, cfg);
   mkdirSync(agent, { recursive: true });
   writeFileSync(join(agent, "system_config.yaml"), "{}");
-  updateEmaWorldConfig(cfg.configPath, w => { w.bindings = { gallery: id }; });
+  await bindWorld(cfg.configPath, undefined, "gallery", id);
   writeFileSync(cfg.configPath, '\n[model.personas.reader]\nprovider="custom"\nmodel_id="offline"\n', { flag: "a" });
   const actors = new ActorHost(dataRoot, cfg, undefined,
     async (path, init) => (await world.router.app.request(path, init)).json(), noMemory);
@@ -309,6 +309,7 @@ it("uses the same WorldAccess for a paired Room and the owner's real adapter", a
   let open!: RoomLaunch;
   const release = vi.fn();
   const real = { worldId: "real", displayName: "Real", contributionId: "real", installation: "test-real",
+    options: { zone: "UTC", mode: "manual", condition: "snow", temperature: 4, humidity: 65 },
     moduleUrl: new URL("../../ema-world-real/dist/index.js", import.meta.url).href };
   const { residence } = await import("../../ema-world-room-hd0/dist/index.js");
   const app = await startEma({
@@ -323,11 +324,6 @@ it("uses the same WorldAccess for a paired Room and the owner's real adapter", a
   try {
     const bind = vi.spyOn(world, "bindRoom");
     expect([...world.mounted.keys()]).toEqual(["channel", "hd0", "qqbot", "real"]);
-    const owner = await world.ownerRequest({ world: "real" }, new Request("http://localhost/configure", {
-      method: "POST", headers: {"x-ema-reality": "owner", "content-type": "application/json"},
-      body: JSON.stringify({zone: "UTC", mode: "manual", condition: "snow", temperature: 4, humidity: 65}),
-    }));
-    expect(owner.status).toBe(200);
     const {pid, parent} = await world.router.read<{pid: number; parent: number}>("/world/qqbot/status");
     await open(roomPlan(root.path), 0);
     expect(bind).toHaveBeenCalledTimes(1);

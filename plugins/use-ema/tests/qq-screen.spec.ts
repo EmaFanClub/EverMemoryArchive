@@ -1,5 +1,6 @@
 import { contact } from "../../ema-world-qqbot/src/contact.js";
-const local=(world:string)=>world==="qqbot"?{contact}:undefined;
+const qq = { contact: contact("example") };
+const local = (world: string) => world === "qqbot" ? qq : undefined;
 import { expect, it, onTestFinished, vi } from "vitest";
 import { tmpdir } from "node:os";
 import { routePin } from "../../ema-world-qqbot/src/pin.ts";
@@ -22,7 +23,7 @@ function config(personasDir:string) {
     personasDir,
     activities: { personas: { [id]: { world: "qqbot", channelId: channel, allowRouteDrift: false } } },
     world: { dataDir: ".", bindings: { qqbot: id }, sections: { qqbot: {
-      app_id: "example", default_persona: id, observer_bot_user_id: "202",
+      observer_bot_user_id: "202",
       observer_groups: ["group"], observer_group_map: { groupLink: "group" }, observer_user_map: { official: "101" },
     } } },
   } as unknown as EmaGlobalConfig;

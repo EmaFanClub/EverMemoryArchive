@@ -390,33 +390,7 @@ describe("Adversarial Issues Verification Suite", () => {
         stringifyToml({
           app_data_dir: appDataDir,
           personas_dir: path.join(tmpDir, "personas"),
-          world: {
-            host: "127.0.0.1",
-            port: 17495,
-            url: "http://127.0.0.1:17495",
-            data_dir: worldsDir,
-            web: {
-              db_path: path.join(worldsDir, "web-world.sqlite"),
-              initial_sessions: ["default"],
-            },
-            qq: {
-              db_path: path.join(worldsDir, "qq-world.sqlite"),
-              self_id: "1000000001",
-              gateway_url: "http://localhost:13000",
-              groups: ["2000000001"],
-              private_users: ["3000000001"],
-            },
-            bilibili: {
-              db_path: path.join(worldsDir, "bilibili-world.sqlite"),
-              rooms: ["123456"],
-              video_targets: ["video:BV1xx411c7mD"],
-              dm_targets: ["3000000001"],
-            },
-            channel: {
-              db_path: path.join(worldsDir, "channel-world.sqlite"),
-              channels: ["ch_ema_minimal_test", "default_channel"],
-            },
-          },
+          world: { data_dir: worldsDir },
           sandbox: {
             owner: "rei",
             allowed_bins: ["node", "bash", "sh", "ls", "grep"],
@@ -432,19 +406,13 @@ id = "sakana_kawaii"
 name = "大肥鱼"
 owner = "rei"
 
-[world]
-url = "http://127.0.0.1:17495"
-
-[world.web]
-channel_id = "web:chatroom:default"
-
 [sandbox]
 owner_approved_bins = []
 `,
         "utf8",
       );
 
-      hub = createWorldHubInstance({ configPath: tmpConfigPath });
+      hub = createWorldHubInstance({ configPath: tmpConfigPath, channels: ["ch_ema_minimal_test"] });
       host = createServer(async (req, res) => {
         const reply = await hub.router.app.request(req.url!);
         res.writeHead(reply.status, { "content-type": "application/json" }).end(await reply.text());
@@ -525,7 +493,7 @@ owner_approved_bins = []
 
       const sakanaCfg = loadEmaAgentConfig("sakana_kawaii", globalCfg.appDataDir);
       expect(sakanaCfg.agent.id).toBe("sakana_kawaii");
-      expect(sakanaCfg.world).not.toHaveProperty("url");
+      expect(sakanaCfg).not.toHaveProperty("world");
       expect(sakanaCfg.sandbox?.ownerApprovedBins).toEqual([]);
 
       expect(() => assertSandboxBinaryAllowed("node", globalCfg, sakanaCfg)).not.toThrow();

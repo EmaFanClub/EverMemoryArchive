@@ -111,7 +111,7 @@ export function endpoints(
     [
       "VRChat",
       [vrc + "vrc.ts"],
-      "启用插件并指定 `EMA_VRC_AGENT_ID` 后，World 只提供状态查询。本机桌面入口另走 " +
+      "启用插件并在 Penguin 中指定 `agentId` 后，World 只提供状态查询。本机桌面入口另走 " +
         code("POST " + desktop) + "。" + fileLink(code("createVrcDesktop"), vrc + "vrc-desktop.ts") +
         " 核对本机同源请求；`prepare` 取得的短期凭据须在用户确认后随 `open` 交回。",
     ],
@@ -189,16 +189,12 @@ export function endpoints(
         extra.push(["Room", code("/" + x.text), "POST", location(room, n)]);
   });
   walk(declaration(real, "ownerRoutes"), (n) => {
-    if (!ts.isIfStatement(n)) return;
-    const match = n.expression.getText().match(/path\s*===\s*"(\/[^"]+)"/);
-    if (match)
-      extra.push([
-        "Real World",
-        code(match[1]),
-        n.expression.getText().includes('"GET"') ? "GET" : "POST",
-        location(real, n),
-      ]);
+    if (!ts.isCallExpression(n) || n.expression.expression?.getText() !== "app") return;
+    const [route] = n.arguments;
+    if (!ts.isStringLiteral(route)) throw Error("Review Real World route");
+    extra.push(["Real World", code(route.text), n.expression.name.text.toUpperCase(), location(real, n)]);
   });
+  if (!extra.some(([plugin]) => plugin === "Real World")) throw Error("Missing Real World routes");
   add(
     "http",
     "索引",
@@ -249,7 +245,7 @@ export function endpoints(
         "。各业务接口保存变更，`/studio/receipts` 记录提议、结果和供老师下次读取的摘要。这些回执与对话模型、音色、自主活动设置都要求桌面或密码登录的管理员身份。",
       table(["相对路径", "方法", "分派或处理器"], studio),
       "## Room 与 Real World",
-      "这两组管理请求各用本插件的前缀。Room 的 `/status` 查询本机配对，`/open` 在房间就绪后返回访问地址。现实世界插件供所有者查询状态、搜索城市和配置数据源。工坊用 `/access/worlds` 管理跨世界访问：" + fileLink("POST 成功", host + "routes.ts") + "只确认审批；另用 GET 刷新列表。列表暂不可用时只重试读取，不重复提交决定。",
+      "Room 的 `/status` 查询本机配对，`/open` 在房间就绪后返回访问地址。现实世界插件只查询城市，不保存来源。工坊用 `/access/worlds` 管理跨世界访问：" + fileLink("POST 成功", host + "routes.ts") + "只确认审批；另用 GET 刷新列表。列表暂不可用时只重试读取，不重复提交决定。",
       table(["插件", "相对路径", "方法", "分派"], extra),
       "## World 路由约定",
       "下列 `/world/` 路径也接在 EMA 服务前缀后。宿主路由器先处理请求，没有匹配时才通过进程间通信（IPC）转给 World 子进程。`:id` 表示路径参数，`*` 表示处理器继续解析余下的路径。路由入口：" +

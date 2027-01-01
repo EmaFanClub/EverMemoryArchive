@@ -1,12 +1,39 @@
 {
- "hash": "9f38c12f28a514df667911a4508817cd3b2c52c31a009c335705d0951c4cde9a",
- "ifaces": {},
- "types": {},
+ "hash": "4aefe1acccf81a2745c9b973224493ef5d250df8d314fbc752a5cd5cfca03a0c",
+ "ifaces": {
+  "@penguinharness/ema-world-web#PenguinPluginConfig": {
+   "name": "PenguinPluginConfig",
+   "methods": {
+    "get": {
+     "params": [
+      {
+       "data": "string"
+      }
+     ],
+     "returns": {
+      "data": {
+       "$ref": "typescript#Record<string,unknown>"
+      }
+     }
+    }
+   },
+   "slots": {}
+  }
+ },
+ "types": {
+  "typescript#Record<string,unknown>": {
+   "[string]": "unknown"
+  }
+ },
  "modules": {
   "EmaWorldWebPlugin": {
    "name": "EmaWorldWebPlugin",
    "kind": "module",
-   "requires": {},
+   "requires": {
+    "pluginConfig": {
+     "iface": "@penguinharness/ema-world-web#PenguinPluginConfig"
+    }
+   },
    "provides": {},
    "contributes": {
     "PluginLibraryModule.cards": [
@@ -21,6 +48,22 @@
       "preinstall": false
      }
     ],
+    "PluginConfigProvider.groups": [
+     {
+      "id": "ema-world-web",
+      "title": "EMA · Web",
+      "properties": {
+       "initialSessions": {
+        "type": "list",
+        "title": "Initial chatroom IDs",
+        "titleZh": "初始房间 ID",
+        "default": [
+         "default"
+        ]
+       }
+      }
+     }
+    ],
     "UseEmaPlugin.worlds": [
      {
       "id": "ema-world-web.world",
@@ -32,21 +75,7 @@
        "c2c": true,
        "groupMention": true,
        "media": true
-      },
-      "configFields": [
-       {
-        "key": "channelId",
-        "label": "频道 ID",
-        "type": "text",
-        "placeholder": "web:chatroom:default"
-       },
-       {
-        "key": "initialSessions",
-        "label": "初始房间列表",
-        "type": "text",
-        "placeholder": "default"
-       }
-      ]
+      }
      }
     ]
    },

@@ -1,11 +1,12 @@
-import { EmaWorldQQBotPlugin } from "../../ema-world-qqbot/src/index.js";
-import { mkdtempSync, rmSync } from "node:fs";
+import { contact } from "../../ema-world-qqbot/src/contact.js";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { stringify } from "smol-toml";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { EmaMediaScratchpad } from "@prism-shadow/ema-cognition/media-scratchpad.js";
 import { ensureEmaGlobalConfig } from "@prism-shadow/ema-penguin/project.js";
-import { updateEmaWorldConfig } from "@prism-shadow/ema-penguin/project-write.js";
+import { bindWorld } from "@prism-shadow/ema-penguin/project-write.js";
 import { openInbox } from "@prism-shadow/ema-actor/inbox.js";
 import { enqueueCompanionTurn } from "@prism-shadow/ema-actor/chat.js";
 import { createPersona } from "@prism-shadow/ema-persona/store.js";
@@ -17,7 +18,7 @@ function setup(...actors: string[]) {
   for (const id of actors) createPersona({ id, name: id, owner: "Fixture" }, emaConfig.personasDir, emaConfig);
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   const mediaScratchpad = new EmaMediaScratchpad({ dir: join(dataRoot, "scratchpad") });
-  const source = new EmaWorldQQBotPlugin().world();
+  const source = { contact: contact("fixture") };
   const worldClient = { local: (id:string) => id==="qqbot" ? source : undefined, enrich: async () => undefined };
   const open = () => openInbox({ dataRoot, emaConfig, mediaScratchpad, worldClient });
   const runtime = open();
@@ -31,9 +32,9 @@ function setup(...actors: string[]) {
   return { runtime, emaConfig, open };
 }
 
-function boundActor(other?: string) {
+async function boundActor(other?: string) {
   const fixture = other ? setup("actor", other) : setup("actor");
-  updateEmaWorldConfig(fixture.emaConfig.configPath, world => { world.bindings = { qqbot: "actor" }; });
+  await bindWorld(fixture.emaConfig.configPath, undefined, "qqbot", "actor");
   return fixture;
 }
 
@@ -63,31 +64,25 @@ it("a stale explicit QQ binding cannot put a group message in the default actor'
       preferredPersonaId,
     });
   expect(await send("unbound")).toBeNull();
-  updateEmaWorldConfig(emaConfig.configPath, (world) => {
-    world.bindings = { qqbot: "default-actor" };
-    world.qqbot = { default_persona: "default-actor" };
-  });
+  await bindWorld(emaConfig.configPath, undefined, "qqbot", "default-actor");
   expect(await send("stale-override", "deleted-actor")).toBeNull();
   expect(runtime.inputBatcher.peekPending()).toEqual([]);
   expect(runtime.inputBatcher.latestRecipient("qqbot", channelId)).toBeUndefined();
   expect(await send("empty", " ")).toMatchObject({ personaId: "default-actor" });
   expect(await send("absent")).toMatchObject({ personaId: "default-actor" });
-  updateEmaWorldConfig(emaConfig.configPath, world => {
-    world.qqbot = { persona_by_openid: { [channelId]: "deleted-actor", "room-b": "group-actor" } };
-  });
+  const defaults = readFileSync(emaConfig.configPath, "utf8");
+  const overrides = (channels: Record<string, string>) =>
+    writeFileSync(emaConfig.configPath, defaults + "\n[world.qqbot.persona_by_openid]\n" + stringify(channels));
+  overrides({ [channelId]: "deleted-actor", "room-b": "group-actor" });
   const gate = runtime.perceptionFor("qqbot");
   expect(gate.available(channelId)).toBe(false);
   expect(gate.available("qqbot:group:room-a")).toBe(true);
   expect(await send("deleted-channel")).toBeNull();
-  updateEmaWorldConfig(emaConfig.configPath, world => {
-    world.qqbot = { default_persona: "default-actor", persona_by_openid: { "room-b": "group-actor" } };
-  });
+  overrides({ "room-b": "group-actor" });
   expect(await send("override", "group-actor")).toMatchObject({ personaId: "group-actor" });
 
-  updateEmaWorldConfig(emaConfig.configPath, (world) => {
-    world.bindings = { qqbot: "deleted-actor" };
-    world.qqbot = { default_persona: "default-actor" };
-  });
+  overrides({});
+  await bindWorld(emaConfig.configPath, undefined, "qqbot", "deleted-actor");
   expect(await send("stale-binding")).toBeNull();
   const pending = runtime.inputBatcher.peekPending();
   expect(pending.map(item => item.id).sort()).toEqual(["absent", "empty", "override"]);
@@ -100,7 +95,7 @@ const silent = {
 };
 
 it("does not interrupt a defer or wake the actor for an image arriving after batching", async () => {
-  const { runtime } = boundActor();
+  const { runtime } = await boundActor();
   const route = { worldId: "qqbot", channelId: "room" };
   const send = (messageId: string, content: string) => runtime.dispatchToCompanion({
     ...route, messageId, content, senderName: "sender",
@@ -125,12 +120,9 @@ it("does not interrupt a defer or wake the actor for an image arriving after bat
 
 it.each(["waiting", "reopened"])("does not deliver queued mail to either actor after QQ rebind (%s)", async phase => {
   const { runtime, emaConfig, open } = setup("old", "next");
-  const bind = (id: string) => updateEmaWorldConfig(emaConfig.configPath, world => {
-    world.bindings = { qqbot: id };
-    world.qqbot = { default_persona: id };
-  });
+  const bind = (id: string) => bindWorld(emaConfig.configPath, undefined, "qqbot", id);
   const inbound = vi.spyOn(claimedWorld, "inbound").mockResolvedValue(silent);
-  bind("old");
+  await bind("old");
   const mail = { worldId: "qqbot", channelId: "qqbot:group:room", senderName: "sender", content: "private",
     preferredPersonaId: "old", metadata: { targetPersona: "old", observerFollowUp: true } };
   runtime.start();
@@ -138,13 +130,13 @@ it.each(["waiting", "reopened"])("does not deliver queued mail to either actor a
   if (phase === "waiting") {
     const { drain } = await enqueueCompanionTurn("old", async () => {
       const drain = runtime.inputBatcher.flush();
-      bind("next");
+      await bind("next");
       return { drain };
     }, emaConfig.personasDir);
     await drain;
   } else {
     await runtime.dispose();
-    bind("next");
+    await bind("next");
   }
   const live = phase === "waiting" ? runtime : open();
   try {
@@ -161,7 +153,7 @@ it.each(["waiting", "reopened"])("does not deliver queued mail to either actor a
 });
 
 it.each([false, true])("holds the first arrival until boot succeeds (reopened=%s)", async reopened => {
-  const { runtime, open } = boundActor();
+  const { runtime, open } = await boundActor();
   const inbound = vi.spyOn(claimedWorld, "inbound").mockResolvedValue(silent);
   await runtime.dispatchToCompanion({
     worldId: "qqbot", channelId: "room", preferredPersonaId: "actor", messageId: "first",
@@ -187,7 +179,7 @@ it.each([
   { worldId: "qqbot", channelId: "other", expected: ["defer", "inbound"] },
   { worldId: "other", channelId: "rebind", rebind: "next", expected: ["inbound"] },
 ])("checks a queued QQ defer against batched input from $worldId/$channelId", async ({ worldId, channelId, expected, rebind }) => {
-  const { runtime, emaConfig } = boundActor(rebind);
+  const { runtime, emaConfig } = await boundActor(rebind);
   runtime.start();
   const calls: string[] = [];
   for (const method of ["defer", "inbound"] as const) {
@@ -201,7 +193,7 @@ it.each([
   const { drain, pending } = await enqueueCompanionTurn("actor", async () => {
     runtime.deferManager.schedule({ world: "qqbot", channelId: "room", personaId: "actor", seconds: 1 });
     await vi.advanceTimersByTimeAsync(1000);
-    if (rebind) updateEmaWorldConfig(emaConfig.configPath, world => { world.bindings = { qqbot: rebind }; });
+    if (rebind) await bindWorld(emaConfig.configPath, undefined, "qqbot", rebind);
     await runtime.dispatchToCompanion({
       worldId, channelId, preferredPersonaId: "actor", messageId: "in1", senderName: "sender", content: "hi",
     });
@@ -214,7 +206,7 @@ it.each([
 });
 
 it.each([false, true])("on reload only an unstarted arrival runs again (entered=%s)", async entered => {
-  const { runtime, open } = boundActor();
+  const { runtime, open } = await boundActor();
   const running = Promise.withResolvers<void>(), finish = Promise.withResolvers<void>();
   runtime.start();
   const inbound = vi.spyOn(claimedWorld, "inbound").mockImplementation(async () => {

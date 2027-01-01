@@ -32,7 +32,7 @@ Room 的[实时感知](../../plugins/ema-world-room/runtime/client/room-watch.mj
 
 **[接单](actor.md#前台回合的状态机)时，角色才划去[这轮提交的到访和变化](../../plugins/ema-world-room-hd0/resident/service.mjs#L332)及[通知](../../packages/ema-actor/src/observation.ts#L260)。** 即使随后沉默或被打断，也不重复提交。等候接单时你又喝完了剩下的茶，这一轮只算到「还剩 50 毫升」，[最后一口和刚到的新通知](../../plugins/ema-world-room-hd0/tests/presence-ambient.check.mjs#L161)留给下一轮。
 
-[提交前](../../packages/ema-actor/src/host.ts#L173)要[复核现场和通知授权](../../plugins/ema-world-room-hd0/tests/presence-ambient.check.mjs#L189)，并预留预算。没接单不占次数。一次短判断没交出去，[不能反复用同一批变化重试](../../plugins/ema-world-room-hd0/tests/presence-ambient.check.mjs#L277)。有新变化或轮到常规观察时，按当时的事实重新判断。
+[提交前](../../packages/ema-actor/src/host.ts#L172)要[复核现场和通知授权](../../plugins/ema-world-room-hd0/tests/presence-ambient.check.mjs#L189)，并预留预算。没接单不占次数。一次短判断没交出去，[不能反复用同一批变化重试](../../plugins/ema-world-room-hd0/tests/presence-ambient.check.mjs#L277)。有新变化或轮到常规观察时，按当时的事实重新判断。
 
 **一次到访只提醒一次。** 假如这次因预算不足没能接单，你仍在场，下一次常规观察还能带上[这次到访](../../plugins/ema-world-room-hd0/src/room-visit.ts#L109)。你离开后再回来就是新的一次。旧回合即使迟到，也不能替这次到访签收。
 

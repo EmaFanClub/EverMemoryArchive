@@ -2,21 +2,10 @@ import type { AccessFrame, AccessOperation, WorldAccess } from "./world-access.j
 import type { ContextNotice, EmaAttachment, EmaInput, EmaRouteEntry, EmaWorld } from "./interfaces.js";
 import type { ActionReceipt } from "./world-actions.js";
 
-/** A field described by the adapter for configuration clients. */
-export interface EmaWorldConfigField {
-  key: string;
-  label: string;
-  type: "text" | "secret" | "select" | "boolean";
-  placeholder?: string;
-  required?: boolean;
-  options?: string[];
-}
-
-/** World metadata visible to configuration clients. */
-export interface EmaWorldContribution<Field extends EmaWorldConfigField = EmaWorldConfigField> {
+/** Public World metadata. Connection details belong to the contributing plugin. */
+export interface EmaWorldContribution {
   /** World identifier & route segment under `/world/<worldId>` (e.g. `"qqbot"`, `"telegram"`). */
   worldId: string;
-  /** Human-readable display name shown in Studio Step 4 and CLI. */
   displayName: string;
   /** Short description of the platform connector. */
   description?: string;
@@ -34,13 +23,12 @@ export interface EmaWorldContribution<Field extends EmaWorldConfigField = EmaWor
     webhook?: boolean;
     websocket?: boolean;
   };
-  /** Optional declarative config fields for Studio Step 4 dynamic rendering. */
-  configFields?: Field[];
 }
 
 /** Installed by the host. The child imports the factory at this exact URL. */
 export interface RegisteredWorldPluginEntry extends EmaWorldContribution {
-  contributionId: string;
+  /** Private boot data for this entry's factory only, never public metadata. */
+  options?: Record<string, unknown>;
   /** Host provenance, never read from data or supplied by a request. */
   installation?: string;
   moduleUrl: string;
@@ -87,6 +75,7 @@ export type WorldOwner = "actor" | { world: string };
 export type WorldBoot = {
   dataRoot: string;
   configPath: string;
+  channels?: string[];
   entries: readonly RegisteredWorldPluginEntry[];
   /** A single verified installation selected by the host, never by contribution data. */
   residence?: string;

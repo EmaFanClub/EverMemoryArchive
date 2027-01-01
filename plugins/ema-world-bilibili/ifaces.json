@@ -1,12 +1,39 @@
 {
- "hash": "be5d13315562a29d21cf6fb7923e587bd7e03fccccc8b0237d46c1d2aebf1391",
- "ifaces": {},
- "types": {},
+ "hash": "f28ceb09d21d3fc5684d3258106ca2096e909b0c204aab79ba173f0c53a87acc",
+ "ifaces": {
+  "@penguinharness/ema-world-bilibili#PenguinPluginConfig": {
+   "name": "PenguinPluginConfig",
+   "methods": {
+    "get": {
+     "params": [
+      {
+       "data": "string"
+      }
+     ],
+     "returns": {
+      "data": {
+       "$ref": "typescript#Record<string,unknown>"
+      }
+     }
+    }
+   },
+   "slots": {}
+  }
+ },
+ "types": {
+  "typescript#Record<string,unknown>": {
+   "[string]": "unknown"
+  }
+ },
  "modules": {
   "EmaWorldBilibiliPlugin": {
    "name": "EmaWorldBilibiliPlugin",
    "kind": "module",
-   "requires": {},
+   "requires": {
+    "pluginConfig": {
+     "iface": "@penguinharness/ema-world-bilibili#PenguinPluginConfig"
+    }
+   },
    "provides": {},
    "contributes": {
     "PluginLibraryModule.cards": [
@@ -21,6 +48,32 @@
       "preinstall": false
      }
     ],
+    "PluginConfigProvider.groups": [
+     {
+      "id": "ema-world-bilibili",
+      "title": "EMA · Bilibili",
+      "properties": {
+       "rooms": {
+        "type": "list",
+        "title": "Live room IDs",
+        "titleZh": "直播间 ID",
+        "default": []
+       },
+       "videoTargets": {
+        "type": "list",
+        "title": "Video IDs",
+        "titleZh": "关注视频 BV 号",
+        "default": []
+       },
+       "dmTargets": {
+        "type": "list",
+        "title": "DM recipient UIDs",
+        "titleZh": "私信会话 UID",
+        "default": []
+       }
+      }
+     }
+    ],
     "UseEmaPlugin.worlds": [
      {
       "id": "ema-world-bilibili.world",
@@ -32,27 +85,7 @@
        "c2c": true,
        "media": true,
        "voice": true
-      },
-      "configFields": [
-       {
-        "key": "rooms",
-        "label": "直播间 ID 列表",
-        "type": "text",
-        "placeholder": "123456, 789012"
-       },
-       {
-        "key": "videoTargets",
-        "label": "关注视频 BV 号",
-        "type": "text",
-        "placeholder": "BV1xx411c7mD"
-       },
-       {
-        "key": "dmTargets",
-        "label": "私信会话 UID",
-        "type": "text",
-        "placeholder": "10001"
-       }
-      ]
+      }
      }
     ]
    },

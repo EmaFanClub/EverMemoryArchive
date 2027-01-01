@@ -86,7 +86,7 @@ export abstract class PenguinSetupUsage {
 }
 
 // Each connector owns [world.<id>], never the host's routing or installation keys.
-const RESERVED_WORLD_IDS = new Set(["channel", "routes", "data_dir", "bindings", "installed", "installed_by_persona"]);
+const RESERVED_WORLD_IDS = new Set(["channel", "routes", "data_dir", "bindings"]);
 
 async function collectWorldContributions(
   contributions: ClassCtx["contributions"],
@@ -116,7 +116,7 @@ async function collectWorldContributions(
     }
     const binding = source(req => request({ world: safeWorldId }, req));
     if (binding === undefined) continue;
-    const { moduleUrl, residence, settings, contact, media, dispose } = binding;
+    const { moduleUrl, residence, options, contact, media, dispose } = binding;
     if (dispose) mounts.defer(dispose);
     const url = new URL(moduleUrl);
     if (url.protocol !== "file:") throw Error("Expected an installed World module: " + safeWorldId);
@@ -132,7 +132,7 @@ async function collectWorldContributions(
         throw Error("Invalid residence installation: " + safeWorldId);
     }
     const installed: RegisteredWorldPluginEntry = {
-      contributionId: entry.id,
+      options,
       moduleUrl,
       // Only installed code, not self-reported metadata, can carry a persistent grant.
       installation: entry.from?.trim() && entry.id
@@ -147,10 +147,9 @@ async function collectWorldContributions(
       description: typeof data.description === "string" ? data.description : undefined,
       packageName: typeof data.packageName === "string" ? data.packageName : undefined,
       capabilities: data.capabilities,
-      configFields: Array.isArray(data.configFields) ? data.configFields : undefined,
     };
     worldsById.set(safeWorldId, installed);
-    if (settings || contact || media) local.set(safeWorldId, { settings, contact, media });
+    if (contact || media) local.set(safeWorldId, { contact, media });
     if (residence) homes.push(installed);
   }
   // Never assign a private archive by contribution order. Other Worlds can still run.
@@ -238,13 +237,36 @@ function collectPersonaContributions(
         id: "use-ema",
         title: "EMA",
         properties: {
+          channels: {
+            type: "list",
+            title: "Penguin channels",
+            titleZh: "Penguin 频道",
+            description: "One channel ID per line. Reload EMA to apply.",
+            descriptionZh: "每行一个频道 ID，重载 EMA 后生效。",
+          },
           minimaxApiKey: {
             type: "secret",
-            title: "MiniMax API key for Studio",
-            titleZh: "工坊语音的 MiniMax API 密钥",
-            description: "Server setting for Studio playback in the default project only. A project [senses.tts] section overrides this setting. Choose each companion’s voice in Studio.",
-            descriptionZh: "服务器设置，仅供默认项目的工坊点播。项目中已有 [senses.tts] 时优先使用该配置。请在工坊为每位伙伴选择音色。",
+            title: "MiniMax API key",
+            titleZh: "MiniMax 语音密钥",
+            description: "For on-demand playback. Choose each companion’s voice in Studio.",
+            descriptionZh: "用于点播。可在工坊为每位伙伴选择音色。",
           },
+          ttsModel: { type: "string", title: "Speech model", titleZh: "合成模型", default: "speech-2.8-hd" },
+          ttsVoiceId: { type: "string", title: "Default voice ID", titleZh: "默认音色 ID" },
+          ttsTimberWeights: { type: "list", title: "Mix voices (ID:weight, 1–100)", titleZh: "混音（每行 音色ID:权重，1–100）", maxItems: 4, default: [] },
+          ttsSpeed: { type: "number", title: "Speed", titleZh: "语速", minimum: 0.5, maximum: 2, default: 1.02 },
+          ttsPitch: { type: "number", title: "Pitch (−12 to 12)", titleZh: "音调（−12 至 12）", maximum: 12, default: 0 },
+          ttsVolume: { type: "number", title: "Volume", titleZh: "音量（大于零）", maximum: 10, default: 1 },
+          ttsMaxChars: { type: "number", title: "Character limit", titleZh: "合成字数上限", minimum: 1, maximum: 2000, default: 500 },
+          ttsAllowOfficialTags: { type: "boolean", title: "Allow MiniMax speech tags", titleZh: "允许 MiniMax 语音标签", default: true },
+          qqVoiceEnabled: { type: "boolean", title: "Allow QQ to synthesize speech via MiniMax", titleZh: "允许 QQ 使用 MiniMax 合成语音（可能产生费用）", default: false },
+          sttEnabled: { type: "boolean", title: "Send incoming audio for transcription", titleZh: "自动上传收到的音频进行转写（可能产生费用）", default: false },
+          sttBaseUrl: { type: "string", title: "Transcription URL (OpenAI-compatible HTTPS)", titleZh: "转写地址（兼容 OpenAI 的 HTTPS 服务）" },
+          sttApiKey: { type: "secret", title: "Transcription API key", titleZh: "转写密钥" },
+          sttModel: { type: "string", title: "Transcription model", titleZh: "转写模型", default: "whisper-1" },
+          sttLanguage: { type: "string", title: "Audio language", titleZh: "音频语言" },
+          sttTimeoutMs: { type: "number", title: "Transcription timeout (ms)", titleZh: "转写超时（毫秒）", minimum: 2000, maximum: 60000, default: 15000 },
+          sttMaxDurationSec: { type: "number", title: "Maximum duration (s)", titleZh: "转写时长上限（秒）", minimum: 5, maximum: 120, default: 60 },
         },
       },
     ],
@@ -320,13 +342,13 @@ export class UseEmaPlugin {
     }
 
     const byId = collectPersonaContributions(contributions.personas ?? []);
+    const { channels } = this.pluginConfig.get("use-ema");
     await startEma({
       dataRoot: this.paths.root,
       emaDataDir,
-      getMiniMaxApiKey: () => {
-        const key = this.pluginConfig.get("use-ema").minimaxApiKey;
-        return typeof key === "string" ? key.trim() || undefined : undefined;
-      },
+      channels: Array.isArray(channels) ? channels.filter((id): id is string =>
+        typeof id === "string" && !!id.trim() && id.trim() !== "default_channel") : [],
+      getVoiceSettings: () => this.pluginConfig.get("use-ema"),
       memory: this.memory,
       worldEntry: new URL("../dist/world-main.js", import.meta.url),
       personas: [...byId.values()],
@@ -371,14 +393,12 @@ export { EmaWorldPluginRegistry } from "./world-contract.js";
 export type {
   EmaWorldCompanionDispatchRequest,
   EmaWorldCompanionDispatchResult,
-  EmaWorldConfigField,
   EmaWorldContribution,
   EmaWorldFactory,
   EmaWorldFactoryDeps,
   EmaWorldPluginRegistrySlots,
   RegisteredWorldPluginEntry,
   WorldContact,
-  WorldSettings,
   WorldSource,
   RoomLaunch,
 } from "./world-contract.js";

@@ -3,7 +3,7 @@ import path from "node:path";
 import type { Socket } from "node:net";
 import { createWorldHubInstance } from "@prism-shadow/ema-penguin/world-hub.js";
 import { configReader, loadEmaGlobalConfig } from "@prism-shadow/ema-penguin/project.js";
-import { worldDbPath } from "@prism-shadow/ema-world/settings.js";
+import { worldDbPath, worldSection } from "@prism-shadow/ema-world/settings.js";
 import { SqliteWorldStore } from "@prism-shadow/ema-world/worlds/sqlite-store.js";
 import {
   DEFAULT_BUDGET_POLICY, type EmaBudgetPolicyConfig,
@@ -14,14 +14,13 @@ import type { EmaBudgetLedger } from "@prism-shadow/ema-budget";
 import type { SharedWorldHub } from "@prism-shadow/ema-world";
 import { connect, type Handlers, type Upgrade } from "@prism-shadow/ema-world/fork-ipc.js";
 import type { HostCalls, WorldBoot, WorldCalls } from "@prism-shadow/ema-world/world-ipc.js";
-import { installedWorld } from "../installed.js";
+import { installedWorld, type WorldVoice } from "../installed.js";
 import { worldRequests } from "@prism-shadow/ema-world/world-http.js";
 import { registerHubStickerAndSurfRoutes } from "./hub-sticker-surf-routes.js";
-import { createSenseRuntime } from "@prism-shadow/ema-penguin/sense-runtime.js";
 import { openBudgetLedger } from "@prism-shadow/ema-penguin/meter.js";
 import { resolveTargetPersonaId } from "@prism-shadow/ema-persona/store.js";
 
-export type { EmaWorldFactoryDeps, EmaWorldFactory } from "../installed.js";
+export type { EmaWorldFactoryDeps, EmaWorldFactory, WorldVoice } from "../installed.js";
 
 type Adapter = EmaWorld & Partial<ContextSource> & {
   request?: Handlers<WorldCalls>["scene"];
@@ -70,28 +69,37 @@ function bindHost(id: string, world: Adapter) {
   );
 }
 
-async function boot({ dataRoot, configPath, entries, hostRoutes, residence: selected }: WorldBoot) {
+async function boot({ dataRoot, configPath, channels, entries, hostRoutes, residence: selected }: WorldBoot) {
   if (started) throw Error("World already started");
   started = true;
   const loadLatestConfig = () => loadEmaGlobalConfig(configPath);
   const config = loadLatestConfig();
-  const { world } = config;
-  const senses = createSenseRuntime(configPath);
+  const { world, personasDir } = config;
+  const pinnedPersonaId = Object.keys(config.activities?.personas ?? {})[0];
+  const voice = entries.some(e => e.worldId === "qqbot" && e.capabilities?.voice) ? await host("voiceStatus") : null;
   const factories = await Promise.all(entries.map(installedWorld));
   if (resources.disposed) throw Error("World stopped during boot");
   const residenceIndex = selected ? entries.findIndex(entry => entry.worldId === selected) : -1;
   function* installed() {
-    for (const [index, { worldId: id, installation, operations }] of entries.entries()) {
+    for (const [index, { worldId: id, installation, operations, options = {} }] of entries.entries()) {
       const physical = index === residenceIndex;
       const dbPath = worldDbPath(config, id);
       let store: SqliteWorldStore | undefined;
+      const binding = world.bindings && Object.hasOwn(world.bindings, id) ? world.bindings[id] : undefined;
       const instance: Adapter = factories[index]({
-        config, dbPath,
+        options, dbPath,
+        config: { configPath, personasDir, pinnedPersonaId, world: {
+          dataDir: world.dataDir, bindings: binding ? { [id]: binding } : {},
+          sections: { [id]: worldSection(config, id) },
+        } },
         ...(physical && { publishScene: (ref, frame) => host("physical", id, ref, frame) }),
         get store() {
           return store ??= stores.adopt(SqliteWorldStore.open(dbPath, id), db => db.close());
         },
-        getTtsSynthesizer: senses.refreshSensesFromConfig,
+        getTtsSynthesizer: id === "qqbot" && voice ? () => ({
+          provider: voice.provider, isConfigured: voice.configured, getPublicStatus: () => voice,
+          synthesize: ({ text, emotion }) => host("synthesize", { text, emotion }),
+        }) : undefined,
         dispatchToCompanion: input => host("dispatch", { ...input, worldId: id }),
         enrichPendingMessage: input => host("media", { ...input, worldId: id }),
       });
@@ -105,7 +113,7 @@ async function boot({ dataRoot, configPath, entries, hostRoutes, residence: sele
     }
   }
   hub = resources.adopt(createWorldHubInstance({
-    config, hostRoutes, extraWorlds: installed(),
+    config, channels, hostRoutes, extraWorlds: installed(),
     accessOwner: {
       owner: path.resolve(dataRoot || world.dataDir),
       project: [EMA_APP_ID, DEFAULT_PENGUIN_PROJECT_ID, path.resolve(configPath)].join(":"),
@@ -129,7 +137,7 @@ async function boot({ dataRoot, configPath, entries, hostRoutes, residence: sele
   });
   // A mounted adapter (e.g. Real) need not publish an HTTP route.
   return new Map(Array.from(hub.registry, ([id, a]: [string, Adapter]) => [id, {
-    setup: !!a.setupStatus, binding: !!a.setDefaultPersona,
+    setup: !!a.setupStatus, binding: !!a.setDefaultPersona || !!a.attachBudgetRuntime,
     actions: !!hub.actionWorlds.get(id)?.bound,
     enrich: !!a.ensureBatchFacesEnriched, upgrade: !!a.handleObserverWsUpgrade,
   }] as const));
@@ -140,7 +148,7 @@ const { dispose: closeRequests, ...requests } = worldRequests((req, owner) => {
   if (owner) return adapter(owner.world)?.ownerRequest?.(req) ?? new Response(null, {status: 404});
   return hub.router.app.fetch(req);
 });
-const host = connect<HostCalls>(process, {
+const host = connect<HostCalls & WorldVoice>(process, {
   boot,
   releaseActor: (persona, instance) => personal.releaseActor(persona, instance),
   ...requests,
@@ -156,7 +164,7 @@ const host = connect<HostCalls>(process, {
     return action === undefined ? { actions: turn.menu.available } : turn.choose(action);
   },
   inspect: id => adapter(id)?.setupStatus?.(),
-  bind: (id, personaId) => adapter(id)!.setDefaultPersona!(personaId),
+  bind: (id, personaId) => adapter(id)?.setDefaultPersona?.(personaId),
   reality(installation, fields) {
     // The launcher's verified identity comes from the parent, not a frame or a URL.
     if (!residence) return { connected: false, permissions: {}, data: {} };

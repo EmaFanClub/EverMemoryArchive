@@ -1,13 +1,7 @@
-import { randomUUID } from "node:crypto";
-import { readFileSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
-import { dirname } from "node:path";
 import type { AccessState, AccessOperation, WorldAccessPort } from "@prism-shadow/ema-world/world-access.js";
 import {
   OutdoorSource,
-  defaults,
   clock,
-  settings,
-  cities,
   type Environment,
   type Scope,
   type Settings,
@@ -26,28 +20,19 @@ export const operations: readonly AccessOperation[] = [
 interface Dependencies {
   now?: () => number;
   get?: typeof fetch;
-  file?: string;
+  config: Settings;
 }
 export class RealityBroker {
   #now: () => number;
-  #get: typeof fetch;
   #source: OutdoorSource;
-  #config: Settings = defaults();
-  #file?: string;
+  #config: Settings;
   #closed = false;
-  #registration?: { changed(): void; dispose(): void };
+  #registration?: { dispose(): void };
 
-  constructor({ now = Date.now, get = fetch, file }: Dependencies = {}) {
+  constructor({ now = Date.now, get = fetch, config }: Dependencies) {
     this.#now = now;
-    this.#get = get;
-    this.#file = file;
+    this.#config = config;
     this.#source = new OutdoorSource(get, now);
-    if (file)
-      try {
-        this.#config = settings(JSON.parse(readFileSync(file, "utf8")));
-      } catch {
-        /* invalid or missing: offline */
-      }
   }
   // The plugin offers data only. Its consumer identities and decisions are
   // bound by the enclosing host. No enumeration of registry peers.
@@ -68,7 +53,7 @@ export class RealityBroker {
           fields.includes("weather"),
           fields.includes("outdoor"),
         );
-        if (p !== this.#config || this.#closed) return {};
+        if (this.#closed) return {};
         return {
           ...values,
           ...(fields.includes("time") ? { time: clock(this.#now(), p.zone) } : {}),
@@ -84,26 +69,6 @@ export class RealityBroker {
     };
   }
 
-  owner() {
-    return { config: structuredClone(this.#config) };
-  }
-  configure(input: unknown) {
-    if (this.#closed) throw Error("closed");
-    const p = settings(input);
-    if (this.#file) {
-      mkdirSync(dirname(this.#file), { recursive: true, mode: 0o700 });
-      const tmp = this.#file + "." + randomUUID() + ".tmp";
-      writeFileSync(tmp, JSON.stringify(p), { mode: 0o600, flag: "wx" });
-      renameSync(tmp, this.#file);
-    }
-    this.#config = p;
-    this.#source = new OutdoorSource(this.#get, this.#now);
-    this.#registration?.changed();
-    return this.owner();
-  }
-  search(name: unknown) {
-    return cities(name, this.#get);
-  }
   dispose() {
     this.#closed = true;
     this.#registration?.dispose();

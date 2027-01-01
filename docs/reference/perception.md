@@ -10,7 +10,7 @@
 
 ## 现场与见证
 
-你开始互动的这一页（原页）在本机判断[距离和座位](../../plugins/ema-world-room/runtime/client/page.ts#L90)，不传坐标或镜头。共享[当前活动](../../plugins/ema-world-room/runtime/scene/visit-actions.mjs#L138)时，怜能知道你在近旁读书，看不到书页正文。她[自己读到哪一页](actor.md#任务与回复)由住处提供，不靠你共享。另获许可的[天气类别](../../plugins/ema-world-room/runtime/server/access.ts#L154)只在近旁共享时可见。
+你开始互动的这一页（原页）在本机判断[距离和座位](../../plugins/ema-world-room/runtime/client/page.ts#L90)，不传坐标或镜头。共享[当前活动](../../plugins/ema-world-room/runtime/scene/visit-actions.mjs#L138)时，怜能知道你在近旁读书，看不到书页正文。她[自己读到哪一页](actor.md#任务与回复)由住处提供，不靠你共享。另获许可的[天气类别](../../plugins/ema-world-room/runtime/server/access.ts#L152)只在近旁共享时可见。
 
 **知道你在喝茶，不等于看见你喝了这一口。** 开了[同室共享](../../plugins/ema-world-room-hd0/src/hd0-actions.ts#L208)，怜隔着房间也可能知道你正在喝茶。喝掉多少由[住处](world.md#行动与回执)确认。只有你从动手到确认一直在近旁共享，怜才可能把[这次水量变化](../../plugins/ema-world-room-hd0/src/room-visit.ts#L173)和你联系起来。
 
@@ -20,7 +20,7 @@
 
 只开「允许主动搭话」，怜可以先开口，却[得不到你的位置和活动说明](../../plugins/ema-world-room-hd0/src/room-visit.ts#L88)。开了「允许主动动作」，还要看她当下能做什么。她[手里拿着书](../../plugins/ema-world-room-hd0/src/hd0-actions.ts#L51)，可以点头，不能直接挥手。
 
-**愿意聊天，不等于愿意被碰。** 没有接触许可，[房间服务会拦下拥抱](../../plugins/ema-world-room/runtime/server/access.ts#L97)。在私聊里提交「放开我」，[原页立即叫停](../../plugins/ema-world-room/runtime/client/boot.mjs#L633)并阻止再次接触，不等消息送达。附带现场说[「可以靠近了」](../../plugins/ema-world-room/runtime/scene/affection.mjs#L161)只解除暂停。
+**愿意聊天，不等于愿意被碰。** 没有接触许可，[房间服务会拦下拥抱](../../plugins/ema-world-room/runtime/server/access.ts#L96)。在私聊里提交「放开我」，[原页立即叫停](../../plugins/ema-world-room/runtime/client/boot.mjs#L633)并阻止再次接触，不等消息送达。附带现场说[「可以靠近了」](../../plugins/ema-world-room/runtime/scene/affection.mjs#L161)只解除暂停。
 
 [原页分别核对](../../plugins/ema-world-room-hd0/src/room.ts#L58)你是否一直愿意听、是否一直允许这项动作。你在近旁换了座，刚才的见闻和要说的话可以保留，原位的动作却不能跟过来。勾选「暂时忙」或在打开的输入框里留着[草稿](../../plugins/ema-world-room/runtime/client/boot.mjs#L91)，主动搭话和动作都暂停，共享照常。重新允许后，先前被拦下的回应不会补演。
 
@@ -48,6 +48,6 @@
 
 ## 现场与主动阅读
 
-坐在身旁不算共读。对方须[答应这次邀请](../../plugins/ema-world-room/runtime/scene/consent.ts#L41)，两人[按约到座](../../plugins/ema-world-room/runtime/server/access.ts#L67)、摊开同一册才算。[翻页不影响邀请](../../plugins/ema-world-room/runtime/scene/consent.ts#L10)，换书、换位或谢绝就不能沿用。
+坐在身旁不算共读。对方须[答应这次邀请](../../plugins/ema-world-room/runtime/scene/consent.ts#L41)，两人[按约到座](../../plugins/ema-world-room/runtime/server/access.ts#L66)、摊开同一册才算。[翻页不影响邀请](../../plugins/ema-world-room/runtime/scene/consent.ts#L10)，换书、换位或谢绝就不能沿用。
 
 你的到访和呼唤不替怜翻页。她读到哪里看[住处的进度](attention.md#调度与恢复)，去[公共书架](world.md#公共书架)查目录、翻阅或分享也由她自己选。

@@ -9,7 +9,6 @@ export const state: AppState & { desk?: Desk | null } = {
   persona: null,
   chat: null,
   chatSending: false,
-  models: [],
   showOsByDefault: false,
   osToggleIds: new Set<string>(),
   pendingCreateAvatarDataUrl: null,

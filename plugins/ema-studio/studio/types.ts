@@ -1,13 +1,6 @@
 export type StudioStep = "teacher" | "use";
 export type ArchiveTab = "memory" | "journal" | "memos";
 
-export interface ChatModelOption {
-  provider: string;
-  modelId: string;
-  displayName?: string;
-  configured?: boolean;
-}
-
 export interface PersonaCardItem {
   id: string;
   name?: string;
@@ -84,12 +77,6 @@ export interface PersonaDetail extends PersonaListItem {
   training?: PersonaTrainingInfo;
   artifacts?: TrainingArtifactItem[];
   memories?: Array<{ id?: string; title?: string; content?: string; at?: string; [key: string]: unknown }>;
-  workspace?: {
-    enabled?: boolean;
-    path?: string;
-    mode?: string;
-    [key: string]: unknown;
-  };
 }
 
 export interface ChatMessageItem {
@@ -112,7 +99,6 @@ export interface ChatMessageItem {
 export interface ChatSessionState {
   messages: ChatMessageItem[];
   sessionId?: string | null;
-  model?: ChatModelOption | null;
 }
 
 export interface ArchiveSceneEntry {
@@ -287,60 +273,6 @@ export interface BudgetSummaryPayload {
   error?: string;
 }
 
-export interface WorldCatalogEntry {
-  key: string;
-  name: string;
-  desc: string;
-  hasTest: boolean;
-}
-
-export interface WorldSummaryStatus {
-  active: boolean;
-  isError?: boolean;
-  statusText: string;
-  summary: string;
-}
-
-export interface WorldAlertItem {
-  code?: string;
-  severity?: string;
-  message?: string;
-  title?: string;
-  hint?: string;
-  action?: string;
-}
-
-export interface BilibiliAuthState {
-  authenticated?: boolean;
-  uname?: string;
-  uid?: string;
-  userDataDir?: string;
-  message?: string;
-  qr?: {
-    active?: boolean;
-    state?: string;
-    qrDataUrl?: string | null;
-    message?: string;
-  } | null;
-}
-
-export interface WorldState {
-  installed: string[];
-  connectors: Record<string, Record<string, unknown>>;
-  bindings: Record<string, string>;
-  personas: PersonaListItem[];
-  live: Record<string, Record<string, unknown> | null>;
-  expandedKey: string | null;
-  inlineErrorByKey: Record<string, string>;
-  draftByKey: Record<string, Record<string, unknown>>;
-  savingKey: string | null;
-  pollTimer: ReturnType<typeof setTimeout> | null;
-  biliAuth: BilibiliAuthState | null;
-  biliAuthBusy: boolean;
-  biliBrowseBusy: boolean;
-  biliQrPollTimer: ReturnType<typeof setTimeout> | null;
-}
-
 export interface CropperState {
   img: HTMLImageElement | null;
   zoom: number;
@@ -364,7 +296,6 @@ export interface AppState {
   persona: PersonaDetail | null;
   chat: ChatSessionState | null;
   chatSending: boolean;
-  models: ChatModelOption[];
   showOsByDefault: boolean;
   osToggleIds: Set<string>;
   pendingCreateAvatarDataUrl: string | null;

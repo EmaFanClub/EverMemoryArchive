@@ -1,47 +1,23 @@
 import { spawn } from "node:child_process";
 import { residentCommand, residentScript } from "./resident.mjs";
 
-// Runs on the existing host. Only an opaque Studio bubble id or the actor's
-// short-lived, public room line can reach this point. Never a browser draft.
+// Only a saved Studio bubble can be synthesized on the host.
 async function renderOnHost(penguin, residentId) {
   try {
     process.stdin.setEncoding("utf8");
     let data = "";
     for await (const chunk of process.stdin) data += chunk;
-    const { messageId, remark } = JSON.parse(data);
-    let bytes;
-    if (messageId) {
-      const { client, baseUrl } = await penguin();
-      // Exactly one POST. No redirect, auth replay, fallback synthesis or chat event.
-      const r = await fetch(baseUrl + "/api/plugins/@penguinharness/use-ema/persona/voice", {
-        method: "POST", headers: client.headers({ "content-type": "application/json" }),
-        body: JSON.stringify({ id: residentId, messageId }),
-        redirect: "error", signal: AbortSignal.timeout(52000),
-      });
-      if (!r.ok || !r.headers.get("content-type")?.startsWith("audio/mpeg")) throw Error();
-      bytes = Buffer.from(await r.arrayBuffer());
-    } else {
-      // An in-room aside isn't a Studio turn. Use the very same EMA adapter
-      // and voice config without creating a fake bubble or modifying memory.
-      const { pathToFileURL } = await import("node:url");
-      const home = process.env.HOME;
-      const { readFileSync } = await import("node:fs");
-      const packages = home + "/work/org/ema/EverMemoryArchive/packages/";
-      const { loadEmaGlobalConfigFromText } = await import(pathToFileURL(packages + "ema-penguin/dist/project.js"));
-      const { MiniMaxTtsSynthesizer, sanitizeTextForMiniMaxTts } =
-        await import(pathToFileURL(packages + "ema-cognition/dist/senses/minimax-tts.js"));
-      const file = home + "/.penguin/data/projects/default_project/agents/system_agent/app/data/ema/config.toml";
-      const config = loadEmaGlobalConfigFromText(readFileSync(file, "utf8"), file).senses?.tts;
-      if (!config || typeof remark !== "string" || Array.from(remark).length > 108) throw Error();
-      const tts = new MiniMaxTtsSynthesizer({ config });
-      if (!tts.isConfigured) throw Error();
-      const maxChars = Math.min(108, tts.getPublicStatus().maxChars);
-      const text = sanitizeTextForMiniMaxTts(remark, { maxChars, allowOfficialTags: false });
-      if (!text || Array.from(remark).length > maxChars) throw Error();
-      const out = await tts.synthesize({ text, outputFormat: "mp3" });
-      if (out.format !== "mp3") throw Error();
-      bytes = Buffer.from(out.bytes);
-    }
+    const { messageId } = JSON.parse(data);
+    if (!messageId) throw Error();
+    const { client, baseUrl } = await penguin();
+    // Exactly one POST. No redirect, auth replay, fallback synthesis or chat event.
+    const r = await fetch(baseUrl + "/api/plugins/@penguinharness/use-ema/persona/voice", {
+      method: "POST", headers: client.headers({ "content-type": "application/json" }),
+      body: JSON.stringify({ id: residentId, messageId }),
+      redirect: "error", signal: AbortSignal.timeout(52000),
+    });
+    if (!r.ok || !r.headers.get("content-type")?.startsWith("audio/mpeg")) throw Error();
+    const bytes = Buffer.from(await r.arrayBuffer());
     if (!bytes.length || bytes.length > 4194304) throw Error();
     process.stdout.write(bytes);
   } catch { process.exitCode = 1; }
@@ -83,16 +59,13 @@ export function voiceBridge(host, { exchange, launch = spawn } = {}) {
     live.delete(id);
   }
   return {
-    register(client, id, { messageId, remark }) {
+    register(client, id, { messageId }) {
       if (closed || !uuid.test(client) || live.has(id)) return false;
-      const chat = uuid.test(id) && typeof messageId === "string" && messageId.trim() && messageId.length <= 160;
-      const aside = /^encounter:[1-9]\d*$/.test(id) && typeof remark === "string" &&
-        !!remark.trim() && Array.from(remark).length <= 108 && !/[\p{C}<>{}\[\]/*@]/u.test(remark);
-      if (!chat && !aside) return false;
+      if (!uuid.test(id) || typeof messageId !== "string" || !messageId.trim() || messageId.length > 160) return false;
       if (live.size >= 32) drop(live.keys().next().value);
-      const timer = setTimeout(() => drop(id), chat ? 120000 : 12000);
+      const timer = setTimeout(() => drop(id), 120000);
       timer.unref();
-      live.set(id, { client, timer, source: chat ? { messageId } : { remark } });
+      live.set(id, { client, timer, source: { messageId } });
       return true;
     },
     revoke(client) {

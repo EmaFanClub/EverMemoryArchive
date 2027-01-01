@@ -47,21 +47,15 @@
 
     <!-- Panels move into one inline editor or the inspector, then return here. -->
     <div id="studio-panels" hidden>
-      <section id="workspace-editor" class="workspace-editor" aria-label="工作区">
-        <label for="workspace-mode-select" class="field-label">工作区用途</label>
-        <select id="workspace-mode-select" class="field-select-sm">
-          <option value="gallery">相册与交付目录</option>
-          <option value="repo">代码仓库</option>
-        </select>
-        <label for="workspace-path-input" class="field-label">目录路径</label>
-        <input type="text" id="workspace-path-input" class="field-input field-input-sm" placeholder="留空使用这位伙伴的默认目录">
-        <button id="btn-save-workspace" class="btn btn-secondary btn-sm" type="button">保存工作区</button>
-      </section>
-
-      <section id="model-dropdown" class="model-dropdown studio-form">
-        <p class="section-desc">只在当前账号和项目中使用，确认保存后生效。</p>
-        <div id="model-dropdown-list" class="model-dropdown-list" role="listbox" aria-label="选择对话模型"></div>
-        <button id="btn-save-model" class="btn btn-primary" type="button" disabled>保存对话模型</button>
+      <section id="model-preference" class="studio-form">
+        <p>仅用于你在当前项目与这位伙伴的工坊对话，不更改项目默认模型。</p>
+        <p id="model-choice" role="status"></p>
+        <footer>
+          <button id="btn-model-library" class="btn btn-ghost btn-sm" type="button">打开模型库</button>
+          <button id="btn-follow-model" class="btn btn-ghost btn-sm" type="button" disabled>跟随角色</button>
+          <button id="btn-choose-model" class="btn btn-secondary btn-sm" type="button" disabled>选择模型</button>
+          <button id="btn-save-model" class="btn btn-primary btn-sm" type="button" disabled>保存</button>
+        </footer>
       </section>
 
       <section id="step-create" class="step-view">
@@ -258,28 +252,9 @@
 
       <section id="step-world" class="step-view">
         <div class="narrow-container">
-          <div class="section-header">
-            <div class="world-header-actions">
-              <div class="gateway-status-box">
-                <span id="world-status-dot" class="status-dot"></span>
-                <span id="world-status-text" class="meta-label">正在检查世界连接…</span>
-              </div>
-              <button id="btn-open-world-catalog" data-edit-only class="btn btn-secondary btn-sm" type="button">+ 添加世界</button>
-            </div>
-          </div>
-
-          <!-- Install World Catalog Drawer (Hidden by default) -->
-          <div id="world-catalog-panel" data-edit-only class="world-catalog-panel" style="display: none;">
-            <div class="world-catalog-header">
-              <span class="pane-title">选择要接入的外部世界</span>
-              <button id="btn-close-world-catalog" class="btn btn-ghost btn-sm" type="button">收起</button>
-            </div>
-            <div id="world-catalog-list" class="world-catalog-list"></div>
-          </div>
-
-          <section id="world-access" data-edit-only aria-label="访问权限" hidden></section>
-          <!-- Installed Worlds List -->
-          <div id="world-installed-list" class="world-installed-list"></div>
+          <p class="world-inline-notice">这里只列出当前已挂载的世界。请在 Penguin「插件市场」安装，在「设置 → 插件」配置连接。</p>
+          <section id="world-access" aria-label="访问权限" hidden></section>
+          <div id="world-list" class="world-list"></div>
         </div>
       </section>
 
@@ -387,7 +362,7 @@
                     <input type="number" id="input-confirm-usd" data-policy="confirmThresholdUsd" class="field-input field-input-sm" step="0.005" min="0" value="0.01">
                   </div>
                   <div class="field-group">
-                    <label class="field-label" for="select-audio-model">听觉模型</label>
+                    <label class="field-label" for="select-audio-model">B站音频分析模型</label>
                     <select id="select-audio-model" class="field-select-sm budget-select">
                       <option value="penguin-go::gemini-4-argon">gemini-4-argon</option>
                       <option value="penguin-go::gemini-3.8-flash">gemini-3.8-flash</option>
@@ -395,7 +370,7 @@
                     </select>
                   </div>
                   <div class="field-group">
-                    <label class="field-label" for="select-vision-model">视觉模型</label>
+                    <label class="field-label" for="select-vision-model">B站画面分析模型</label>
                     <select id="select-vision-model" class="field-select-sm budget-select">
                       <option value="penguin-go::gemini-3.8-flash">gemini-3.8-flash</option>
                       <option value="penguin-go::gemini-4-argon">gemini-4-argon</option>

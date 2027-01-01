@@ -3,54 +3,24 @@ import os from "node:os";
 import path from "node:path";
 import { parse as parseToml, stringify as stringifyToml } from "smol-toml";
 import { requireNonEmptyString } from "@prism-shadow/ema-core/config.js";
-import { parseWorldSettings, splitList, worldStringList, type WorldSettings as WorldConfig } from "@prism-shadow/ema-world/settings.js";
-import type { EmaRouter } from "@prism-shadow/ema-world/interfaces.js";
-import type { EmaWorldContribution } from "@prism-shadow/ema-world/world-ipc.js";
+import { parseWorldSettings, type WorldSettings } from "@prism-shadow/ema-world/settings.js";
 import { parseActivitiesConfig, type EmaActivitiesConfig } from "./activities.js";
 import { parseBudgetConfig } from "@prism-shadow/ema-budget/config.js";
 import type { EmaBudgetPolicyConfig } from "@prism-shadow/ema-budget/pricing-policy.js";
 import { parseCognitionConfig, type EmaCognitionConfig } from "@prism-shadow/ema-cognition/profile.js";
-import { parseSensesConfig } from "@prism-shadow/ema-cognition/senses/config.js";
-import type { EmaSensesConfig } from "@prism-shadow/ema-cognition/senses/types.js";
 import { DEFAULT_GLOBAL_CONFIG_PATH, DEFAULT_PENGUIN_PROJECT_ID, resolveEmaPluginDataDir } from "./paths.js";
 import { memoryModelsFor, parseModelConfig, type EmaModelConfig } from "./model.js";
 import { parseSandboxConfig, type EmaGlobalSandboxConfig } from "./sandbox-policy.js";
 
-export interface EmaGlobalConfig extends WorldConfig {
+export interface EmaGlobalConfig extends WorldSettings {
   appDataDir: string;
   personasDir: string;
   model?: EmaModelConfig;
   cognition?: EmaCognitionConfig;
-  senses?: EmaSensesConfig;
   activities?: EmaActivitiesConfig;
   budget?: EmaBudgetPolicyConfig;
   sandbox?: EmaGlobalSandboxConfig;
 }
-
-type Fields = Record<string, unknown>;
-type Router = Pick<EmaRouter, "read">;
-
-/** Only the World knows its settings. The host owns the configuration write and live router. */
-export type WorldSettings = {
-  read(config: EmaGlobalConfig, agent: Fields): Fields;
-  save(
-    config: EmaGlobalConfig,
-    input: Fields,
-    commit: (patch: (section: Fields) => void, agent?: Fields) => void,
-    test: boolean,
-    router?: Router,
-  ): Promise<Fields | void> | void;
-  disconnect?(router: Router): Promise<unknown>;
-  binding?(config: EmaGlobalConfig): string | undefined;
-  setBinding?(world: Fields, target: string | null): void;
-};
-
-export const channelSettings = {
-  worldId: "channel",
-  configFields: [{ key: "channels", label: "频道", type: "text" }],
-  read: cfg => ({ channels: worldStringList(cfg, "channel", "channels") }),
-  save: (_cfg, input, commit) => commit(section => { section.channels = splitList(input.channels); }),
-} satisfies WorldSettings & Pick<EmaWorldContribution, "worldId" | "configFields">;
 
 export interface EnsureEmaGlobalConfigOptions {
   /** Penguin server data root (e.g. `~/.penguin/data` or injected `Paths.root`). */
@@ -108,10 +78,7 @@ export function ensureEmaGlobalConfig(
     const initialDoc = {
       app_data_dir: appDataDir,
       personas_dir: personasDir,
-      world: {
-        data_dir: worldsDir,
-        installed_by_persona: {},
-      },
+      world: { data_dir: worldsDir },
     };
     fs.writeFileSync(configPath, stringifyToml(initialDoc), { mode: 0o600 });
   }
@@ -152,7 +119,6 @@ export function loadEmaGlobalConfigFromText(
   const appDataDir = requireNonEmptyString(parsed.app_data_dir, "app_data_dir", resolvedPath);
   const personasDir = requireNonEmptyString(parsed.personas_dir, "personas_dir", resolvedPath);
   const world = parseWorldSettings(parsed.world, resolvedPath);
-  const senses = parseSensesConfig(parsed.senses, resolvedPath);
   const cognition = parseCognitionConfig(parsed.cognition);
   const activities = parseActivitiesConfig(parsed.activities, resolvedPath);
   const budget = parseBudgetConfig(parsed.budget);
@@ -161,7 +127,6 @@ export function loadEmaGlobalConfigFromText(
 
   const cfg: EmaGlobalConfig = {
     configPath: resolvedPath, appDataDir, personasDir, world,
-    ...(senses && { senses }),
     ...(cognition && { cognition }),
     ...(activities && { activities }),
     ...(budget && { budget }),

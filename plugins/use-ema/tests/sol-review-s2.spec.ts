@@ -5,16 +5,12 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { loadOrCreateCognitiveState, saveCognitiveState } from "@prism-shadow/ema-persona/state.js";
 import { SimpleEmaRouter } from "@prism-shadow/ema-world/router.js";
 import { syncCompanionAgentState } from "@prism-shadow/ema-persona/sync.js";
-import { updateEmaWorldConfig } from "@prism-shadow/ema-penguin/project-write.js";
 import {
   createPersona,
-  handleWorkbenchRequest,
   resolveEmaConfig,
   updatePersonaProfile,
 } from "../src/module.js";
 import { registerHubMemoryAndMemoRoutes } from "@prism-shadow/EverMemoryArchive/world/hub-memory-memo-routes";
-import type { LocalWorld } from "@prism-shadow/ema-actor/host.js";
-import { WorldProcess } from "@prism-shadow/ema-world/world-client.js";
 
 describe("Sol-Review Wave S2 Reliability Regressions (plugins/use-ema)", () => {
   let tmpDir = "";
@@ -125,59 +121,5 @@ describe("Sol-Review Wave S2 Reliability Regressions (plugins/use-ema)", () => {
     expect((await router.app.request(`/world/memory/scene?persona=${id}&sceneId=s1`)).status).toBe(500);
     expect(update).toThrow("Cannot read the memory archive.");
     expect(contents()).toEqual(before);
-  });
-
-  it("validates connector and defaultPersona on POST /world-config", async () => {
-    const runtime = { dataRoot };
-    const badConnector = await handleWorkbenchRequest(
-      {
-        method: "POST",
-        path: "/world-config",
-        body: { action: "install", connector: "../../bad" },
-      },
-      undefined,
-      runtime,
-    );
-    expect(badConnector.status).toBe(400);
-
-    const unknownPersonaBind = await handleWorkbenchRequest(
-      {
-        method: "POST",
-        path: "/world-config",
-        body: { action: "bind", connector: "qqbot", personaId: "nonexistent-persona" },
-      },
-      undefined,
-      runtime,
-    );
-    expect(unknownPersonaBind.status).toBe(404);
-  });
-
-  it("shows the same default as QQ dispatch even when an old connector default differs", async () => {
-    const { configPath } = resolveEmaConfig({ dataRoot });
-    updateEmaWorldConfig(configPath, world => {
-      world.bindings = { qqbot: "aoi-s2", web: "web-s2" };
-      world.qqbot = { default_persona: "legacy", transport: "passive", app_secret: "private-fixture" };
-    });
-    const worldClient = new WorldProcess<LocalWorld>();
-    const worldPlugins: import("../src/world-contract.js").EmaWorldContribution[] = [];
-    const snapshot = async () => (await handleWorkbenchRequest(
-      { method: "GET", path: "/world-config" }, undefined, { dataRoot, worldClient, worldPlugins },
-    )).body;
-    const absent = await snapshot();
-    expect(absent).not.toHaveProperty("connectors.qqbot");
-    expect(JSON.stringify(absent)).not.toContain("private-fixture");
-    const { settings } = await import("../../ema-world-qqbot/src/settings.js");
-    worldClient.local = id => id === "qqbot" ? { settings } : undefined;
-    const manifest = JSON.parse(fs.readFileSync(new URL("../../ema-world-qqbot/ifaces.json", import.meta.url), "utf8"));
-    worldPlugins.push(...manifest.modules.EmaWorldQQBotPlugin.contributes["UseEmaPlugin.worlds"]);
-    expect(JSON.stringify(await snapshot())).not.toContain("private-fixture");
-    expect(await snapshot()).toMatchObject({
-      bindings: { qqbot: "aoi-s2", web: "web-s2" },
-      connectors: { qqbot: { defaultPersona: "aoi-s2", hasAppSecret: true } },
-    });
-    updateEmaWorldConfig(configPath, world => { delete world.bindings; });
-    expect(await snapshot()).toMatchObject({
-      bindings: { qqbot: "legacy" }, connectors: { qqbot: { defaultPersona: "legacy" } },
-    });
   });
 });

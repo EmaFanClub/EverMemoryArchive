@@ -148,7 +148,7 @@ export async function replyToQQBotChannel(
     tts = deps.resolveTtsSynthesizer();
     if (!tts || !tts.isConfigured) {
       throw new Error(
-        "[EMA QQBot] Voice message requested, but no TTS synthesizer is configured in [senses.tts].",
+        "[EMA QQBot] Voice message requested, but no TTS synthesizer is configured in Penguin plugin settings.",
       );
     }
     if (options.voiceEmotion && !MINIMAX_VALID_EMOTIONS.has(options.voiceEmotion)) {

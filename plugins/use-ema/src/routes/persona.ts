@@ -1,9 +1,10 @@
 import { SAFE_SEGMENT_RE, toErrorMessage } from "@prism-shadow/ema-core/config.js";
 import { provisionPersona, studioActivity } from "@prism-shadow/ema-actor/provision.js";
+import { readStudioModel, writeStudioModel } from "@prism-shadow/ema-penguin/studio-store.js";
 import { toneSetting } from "@prism-shadow/ema-penguin/voice.js";
 import { profileChange, type ProfileEdit } from "@prism-shadow/ema-persona/card.js";
 import {
-  findPersonaId, getPersona, listPersonaCards, listPersonas, parsePersonaCard, resolveTargetPersonaId,
+  findPersonaId, getPersona, listPersonaCards, listPersonas, parsePersonaCard, personaExists, resolveTargetPersonaId,
   trainPersona, updatePersonaAvatar, updatePersonaProfile,
 } from "@prism-shadow/ema-persona/store.js";
 import type { OperationContext, Routes, WorkbenchResponse } from "./types.js";
@@ -86,6 +87,30 @@ function publish(ctx: OperationContext, source: "draft" | "card") {
   });
 }
 
+function chatModel(ctx: OperationContext) {
+  const { globalCfg: cfg, method, dataRoot } = ctx;
+  const scope = ctx.studio!;
+  const { id, provider, model: modelId } = method === "GET" ? ctx.query : ctx.body;
+  if (typeof id !== "string" || id !== id.trim() || !personaExists(id, cfg.personasDir))
+    return problem("伙伴不存在。", 404);
+  if (method === "GET") return {
+    headers: { "Cache-Control": "no-store" }, body: { ok: true, id, model: readStudioModel(cfg, scope, id) },
+  };
+  if (method !== "POST") return problem("GET or POST required.", 405);
+  if (typeof provider !== "string" || typeof modelId !== "string" || !!provider !== !!modelId)
+    return problem("请同时选择提供方和对话模型。");
+  return edit(ctx, "model", id, async () => {
+    const model = provider ? { provider, modelId } : null;
+    const changed = await writeStudioModel(cfg, scope, id, model, dataRoot, personaExists);
+    if (changed === "unavailable") return problem("当前项目没有这个对话模型。");
+    if (changed === "stale") return problem("伙伴已变化，请重新打开设置。", 409);
+    return {
+      body: { ok: true, id, changed, model },
+      change: changed ? { summary: "已修改对话模型" } : undefined,
+    };
+  });
+}
+
 function setting(ctx: OperationContext, kind: "tone" | "activity") {
   const { method, query, globalCfg: cfg } = ctx;
   const fail = (status: number, stage = "invalid_request") => ({ status, body: { ok: false, stage } });
@@ -126,6 +151,8 @@ function setting(ctx: OperationContext, kind: "tone" | "activity") {
   return read ? apply() : edit(ctx, kind, id, apply);
 }
 
+const studioAction = { access: "project", studioOnly: true, edit: true } as const;
+
 export const personaRoutes = {
   "GET /persona-cards": ({ globalCfg, builtinPersonas }) => ({
     status: 200, body: { cards: listPersonaCards(globalCfg.personasDir, builtinPersonas) },
@@ -143,8 +170,9 @@ export const personaRoutes = {
   "POST /persona/avatar": { edit: true, handle: saveAvatar },
   "POST /persona/create": { access: "project", edit: true, handle: ctx => publish(ctx, "draft") },
   "POST /persona/import": { access: "project", edit: true, handle: ctx => publish(ctx, "card") },
-  "* /persona/tone": { access: "project", studioOnly: true, edit: true, handle: ctx => setting(ctx, "tone") },
-  "* /persona/activity": { access: "project", studioOnly: true, edit: true, handle: ctx => setting(ctx, "activity") },
+  "* /persona/model": { ...studioAction, handle: chatModel },
+  "* /persona/tone": { ...studioAction, handle: ctx => setting(ctx, "tone") },
+  "* /persona/activity": { ...studioAction, handle: ctx => setting(ctx, "activity") },
   "POST /persona/train"({ body, globalCfg }) {
     const id = resolveTargetPersonaId(body.id as string | undefined, globalCfg.personasDir);
     if (!id) return problem(missingId);

@@ -230,64 +230,61 @@ it("keeps a lost send separate from a new draft, a new Actor and a reset",async(
   expect(sent.at(-1)?.message).toBe("rejected");
 });
 
-it("only saves a confirmed catalogue choice; the browser never overrides the server on send",async()=>{
-  const model={provider:"custom",modelId:"other"};
-  const legacy=new Map([["ema.selectedModel:test:sample","custom::other"]]);
-  const label={textContent:""},trigger={},save={disabled:true,onclick:null as null|(()=>Promise<void>)};
-  const buttons=[{onclick:null},{onclick:null}] as {onclick:null|(()=>void)}[];
-  const list={innerHTML:"",replaceChildren(){},querySelectorAll:()=>buttons};
-  const elements:Record<string,unknown>={"model-trigger":trigger,"model-trigger-label":label,"model-dropdown-list":list,"btn-save-model":save};
-  vi.stubGlobal("window",{location:{pathname:"/projects/test"}});
-  vi.stubGlobal("document",{getElementById:(id:string)=>elements[id]});
-  vi.stubGlobal("localStorage",{getItem:legacy.get.bind(legacy),setItem:legacy.set.bind(legacy),removeItem:legacy.delete.bind(legacy)});
-  const posts:Record<string,unknown>[]=[];
-  let saved:typeof model|null=null;
-  vi.stubGlobal("fetch",async (url:string,init?:RequestInit)=>{
-    if(url.includes("/models?"))return Response.json({models:[model]});
-    if(!init?.body)return Response.json({ok:true,id:"sample",model:saved});
-    const body=JSON.parse(String(init.body));
-    posts.push(body);
-    if(url.endsWith("/persona/chat"))return Response.json({success:true,chat:{messages:[]}});
-    expect(new Headers(init.headers).has("X-Ema-Edit")).toBe(true);
-    saved=body.provider?model:null;
-    return Response.json({ok:true,id:"sample",changed:true,model:saved});
+it("only saves a confirmed Penguin choice; the browser never overrides the server on send", async () => {
+  const model = { provider: "custom", modelId: "other" };
+  const chooseChatModel = vi.fn().mockResolvedValueOnce(null).mockResolvedValueOnce({ ...model, label: "Other" });
+  vi.doMock(new URL("./sdk/workbench.js", import.meta.url).href, () => ({ chooseChatModel }));
+  const button = () => ({ disabled: true, onclick: null as null | (() => void | Promise<void>) });
+  const label = { textContent: "" }, save = button(), choose = button(), follow = button();
+  const elements: Record<string, unknown> = {
+    "model-trigger-label": label, "model-choice": {}, "btn-model-library": button(),
+    "btn-choose-model": choose, "btn-follow-model": follow, "btn-save-model": save,
+  };
+  vi.stubGlobal("window", { location: { pathname: "/projects/test" } });
+  vi.stubGlobal("document", {
+    baseURI: new URL("./page/", import.meta.url).href, getElementById: (id: string) => elements[id],
   });
-  const {state}=await import("../studio/state.js");
-  const panels=await import("../studio/panels.js");
-  const {loadAvailableModels}=await import("../studio/models.js");
-  const {sendChatMessage,switchComposer}=await import("../studio/chat.js");
-  state.currentId="sample";state.step="teacher";
-  const life=new AbortController();
-  vi.spyOn(panels,"editScope").mockReturnValue({action:"model",persona:"sample",title:"对话模型",signal:life.signal});
-  const draft=vi.spyOn(panels,"editFields").mockReturnValue({provider:"custom",model:"missing"});
-  const finish=vi.spyOn(panels,"finishEdit").mockImplementation(()=>{});
-  await loadAvailableModels();
+  const posts: Record<string, unknown>[] = [];
+  let saved: typeof model | null = null;
+  vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+    if (!init?.body) {
+      expect(url).toContain("/persona/model?");
+      return Response.json({ ok: true, id: "sample", model: saved });
+    }
+    const body = JSON.parse(String(init.body));
+    posts.push(body);
+    if (url.endsWith("/persona/chat")) return Response.json({ success: true, chat: { messages: [] } });
+    expect(new Headers(init.headers).has("X-Ema-Edit")).toBe(true);
+    saved = body.provider ? model : null;
+    return Response.json({ ok: true, id: "sample", changed: true, model: saved });
+  });
+  const { state } = await import("../studio/state.js");
+  const panels = await import("../studio/panels.js");
+  const { renderModelSelector } = await import("../studio/models.js");
+  const { sendChatMessage, switchComposer } = await import("../studio/chat.js");
+  state.currentId = "sample";
+  const { signal } = new AbortController();
+  vi.spyOn(panels, "editScope").mockReturnValue({ action: "model", persona: "sample", title: "对话模型", signal });
+  const finish = vi.spyOn(panels, "finishEdit").mockImplementation(() => {});
+  await renderModelSelector();
+  await choose.onclick!();
   expect(save.disabled).toBe(true);
-  expect(label.textContent).toBe("跟随角色");
-  draft.mockReturnValue({provider:"custom",model:"other"});
-  await loadAvailableModels();
+  await choose.onclick!();
   expect(save.disabled).toBe(false);
-  expect(label.textContent).toBe("跟随角色");
-  buttons[0].onclick!();
-  expect(save.disabled).toBe(true);
-  buttons[1].onclick!();
   expect(posts).toEqual([]);
+  expect(label.textContent).toBe("跟随角色");
   await save.onclick!();
-  expect(posts).toEqual([{id:"sample",projectId:"test",provider:"custom",model:"other"}]);
-  expect(finish).toHaveBeenCalledWith(life.signal);
-  expect(label.textContent).toBe("other");
-  expect(state.step).toBe("teacher");
-  state.step="use";
+  expect(posts).toEqual([{ id: "sample", projectId: "test", provider: "custom", model: "other" }]);
+  expect(finish).toHaveBeenCalledWith(signal);
+  expect(label.textContent).toBe("Other");
+  state.step = "use";
   switchComposer("sample");
   await sendChatMessage("now");
   expect(posts[1]).not.toHaveProperty("provider");
   expect(posts[1]).not.toHaveProperty("modelId");
-  draft.mockReturnValue({});
-  await loadAvailableModels();
-  expect(label.textContent).toBe("other");
-  buttons[0].onclick!();
+  await renderModelSelector();
+  follow.onclick!();
   await save.onclick!();
-  expect(posts[2]).toMatchObject({provider:"",model:""});
+  expect(posts[2]).toMatchObject({ provider: "", model: "" });
   expect(label.textContent).toBe("跟随角色");
-  expect(legacy).toEqual(new Map([["ema.selectedModel:test:sample","custom::other"]]));
 });

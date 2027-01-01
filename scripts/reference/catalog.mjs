@@ -138,13 +138,13 @@ const packages = {
   "ema-world-real": [
     "世界",
     "按授权向其他世界提供当地时间、天气和室外温湿度。",
-    "所有者在现实世界工作台配置数据源，在 EMA 工坊逐项审批。适配器通过只读端口返回申请方获准读取的字段。",
+    "现实世界工作台可查城市，在 Penguin 插件设置保存来源，在 EMA 工坊逐项审批。适配器只返回申请方获准读取的字段。",
     "world",
   ],
   "ema-world-vrc": [
     "世界",
     "经本人确认后在本机打开 VRChat 桌面窗口，可选接入只读的 World 状态。",
-    "桌面入口由本机插件提供，不要求设置角色。仅在指定 `EMA_VRC_AGENT_ID` 时登记 `vrc`。[查询连接状态](#http:vrchat)不能启动客户端、登录或选择目的地。",
+    "本机桌面入口不要求设置角色。在 Penguin 中指定 `agentId` 才挂载 `vrc`。[查询连接状态](#http:vrchat)不能启动客户端、登录或选择目的地。",
     "world",
   ],
   "ema-places-telegram": [
@@ -185,7 +185,7 @@ const contracts = [
   }],
   [host + "index.ts", "boot", {
     PenguinConfig: "Penguin 向插件提供数据根目录、监听地址和实际端口。宿主据此为角色配置本机 MCP 入口。",
-    PenguinPluginConfig: "按插件标识读取 Penguin 服务端设置。默认项目未自配 TTS 时，工坊点播才读取 EMA 服务的 MiniMax 密钥。",
+    PenguinPluginConfig: "各插件按自己的标识读取 [Penguin 服务端设置](#slots/PluginConfigProvider.groups)。工坊不代管连接参数和密钥。",
     PenguinRunningTools: "按模型会话查询运行中的工具和任务事件。宿主只向 Actor 提供当前调用的编号、工具名和对应主任务的实参。",
     PenguinAppData: "按项目和应用标识查询数据、缓存和状态目录。",
     PenguinSetupUsage: "按项目、会话和时间范围查询每日费用。",
@@ -204,11 +204,10 @@ const contracts = [
   [host + "world-contract.ts", "world", {
     EmaWorldPluginRegistry: "列出世界插件的声明，或按世界标识查询一项声明。",
     EmaWorldPluginRegistrySlots: "分别接收世界适配器的模块来源和房间插件的启动回调。",
-    EmaWorldContribution: "Penguin 接收的世界声明。[应用契约](../../packages/ema-world/src/world-ipc.ts#L16)定义世界标识、能力、配置项和可申请的跨世界操作。",
-    WorldSource: "插件提供已安装的模块地址，返回 `undefined` 则不在本机挂载这个 World。可选的 `settings`、`contact`、`media` 和 `residence` 分别支持本机配置、联系人核对、站内媒体操作和[住处](world.md#hd0-与-room)。这些函数不经 IPC 发送。",
-    EmaWorldFactoryDeps: "插件创建适配器时取得的[配置、存储和可选回调](../../packages/ema/src/installed.ts#L31)。只有接入的住处取得 `publishScene`，向应用推送现场变化。",
-    WorldSettings: "适配器按[设置契约](../../packages/ema-penguin/src/project.ts#L34)解释配置字段并提交修改。EMA 负责写入和转交当前请求。",
-    WorldContact: "插件按频道核对[已配对的联系人与设备](../../packages/ema-actor/src/host.ts#L35)。回复窗口未知不等于获准；屏幕记录也只在获得授权后提供。",
+    EmaWorldContribution: "Penguin 接收的[世界声明](../../packages/ema-world/src/world-ipc.ts#L16)包含标识、能力和跨世界操作，不含连接参数。",
+    WorldSource: "返回已安装的模块地址，返回 `undefined` 则不挂载。适配器启动参数由 `options` 交给自己的工厂；联系人、媒体与[住处](world.md#hd0-与-room)的本机能力不经 IPC 发送。",
+    EmaWorldFactoryDeps: "插件创建适配器时取得的[配置、存储和可选回调](../../packages/ema/src/installed.ts#L37)。只有接入的住处取得 `publishScene`，向应用推送现场变化。",
+    WorldContact: "插件按频道核对[已配对的联系人与设备](../../packages/ema-actor/src/host.ts#L34)。回复窗口未知不等于获准；屏幕记录也只在获得授权后提供。",
   }],
   [world + "world-ipc.ts", "world", {
     EmaWorldCompanionDispatchRequest: "适配器交给应用的来信，包含来源频道、说话人、内容和可选的接收角色。",
@@ -245,8 +244,8 @@ const contracts = [
     SharedWorldHub: ["World 子进程集中管理适配器、访问权限、动作和路由的对象。", "createWorldHub"],
   }],
   [world + "world-ipc.ts", "boot", {
-    InstalledWorld: "World 启动后报告能否查询设置、变更绑定、补全附件、提供动作或接受观察端的 WebSocket 升级请求。不表示平台在线，也不授予角色操作权。",
-    WorldCalls: "宿主调用同一个 World 子进程，装配世界、转交请求并操作现场。[内部请求](../../packages/ema/src/world/world-main.ts#L138)由宿主标明来源，不按 URL 推断权限。来信世界的 [act](world.md#世界与适配器) 走进程间调用，不是公开 HTTP 路由。",
+    InstalledWorld: "World 启动后报告支持的动作、绑定和附件等能力。挂载不表示平台在线，也不授予角色操作权。",
+    WorldCalls: "宿主调用同一个 World 子进程，装配世界、转交请求并操作现场。[内部请求](../../packages/ema/src/world/world-main.ts#L146)由宿主标明来源，不按 URL 推断权限。来信世界的 [act](world.md#世界与适配器) 走进程间调用，不是公开 HTTP 路由。",
     HostCalls: "World 子进程回调宿主，报告现场变化、递交来信或核对回复条件。",
   }],
   [cognition + "attention.ts", "attention", {
@@ -404,13 +403,13 @@ const provide = (m) =>
   );
 const slotInfo = {
   "UseEmaPlugin.personas": "角色卡插件向 EMA 服务提供名称、标识和读取素材目录的函数。工坊从服务端列出可导入的角色卡。",
-  "UseEmaPlugin.worlds": "插件声明世界标识、能力和配置项，并提供已安装模块的地址。World 子进程调用 createWorld 创建适配器，宿主保留可选的本机能力。",
+  "UseEmaPlugin.worlds": "插件声明世界标识和能力，提供已安装模块的地址。World 子进程调用 createWorld 创建适配器，宿主保留可选的本机能力。",
   "UseEmaPlugin.rooms": "房间插件登记一个接收启动函数的回调。住处声明的来访端可以请求打开本机配对；其他来访端只支持远端配对。",
   "PluginLibraryModule.cards": "插件提供名称、简介和分类，Penguin 据此在插件库展示卡片。",
   "PluginLibraryModule.deps": "声明插件运行所需的其他插件。[工坊](#packages/ema-studio)需要 [EMA 服务](#packages/use-ema)，服务本身不需要工坊。声明不代替在目标 Agent 上[启用技能和工作台](migration.md#升级工坊)。",
   "PluginLibraryModule.skills": "插件提供技能名称和说明文件目录，供宿主加载。执行命令时仍需核对调用者的权限。",
   "PluginLibraryModule.workbenches": "插件登记工作台名称和入口目录，Penguin 据此打开对应界面。",
-  "PluginConfigProvider.groups": "Penguin 按插件声明生成服务器设置页。[工坊点播](migration.md#升级工坊)可用「设置 → 插件 → EMA 服务」中的 MiniMax 密钥。",
+  "PluginConfigProvider.groups": "Penguin 据插件声明显示「设置 → 插件」。[各插件](migration.md#升级工坊)读取自己的服务端设置，连接、默认伙伴和访问权限分开管理。",
   "HttpModule.routes": "插件声明请求路径的公共前缀和认证要求。Penguin 按前缀把请求交给绑定的处理器。",
   "PluginCliCommandsProvider.commands":
     "插件向 Penguin 注册管理员命令 penguin ema setup。独立的 [ema 命令](#packages/ema)由终端分派。",
@@ -437,7 +436,7 @@ function connect({ root, ast, read }, entries, types) {
     fileExists: (file) => local(file) && fs.existsSync(path.resolve(root, file)),
     getSourceFile: (file) => local(file) ? ast(relative(file)) : undefined,
   }).getTypeChecker();
-  const known = new Map(types.map((t) => [t.node, t]));
+  const known = new Map(types.flatMap((t) => t.nodes.map((node) => [node, t])));
   const contract = (sym) => {
     if (sym?.flags & ts.SymbolFlags.Alias) sym = checker.getAliasedSymbol(sym);
     return known.get(sym?.declarations?.[0]);
@@ -495,7 +494,10 @@ export function catalog(ctx) {
     if (meta.files?.includes("ifaces.json")) {
       const manifest = JSON.parse(read(base + "ifaces.json"));
       for (const dep of manifest.deps ?? []) pluginDeps.add(dep.package);
-      for (const entry of Object.values(manifest.ifaces)) pluginIfaces.set(entry.name, entry);
+      for (const entry of Object.values(manifest.ifaces)) {
+        if (!pluginIfaces.has(entry.name)) pluginIfaces.set(entry.name, { ...entry, owners: [] });
+        pluginIfaces.get(entry.name).owners.push(dir);
+      }
       for (const name of manifest.plugin.modules) {
         const m = manifest.modules[name];
         const cls = declaration(file, name);
@@ -558,10 +560,13 @@ export function catalog(ctx) {
   const types = contracts.flatMap(([file, guide, descriptions, implementation = file]) =>
     Object.entries(descriptions).map(([name, description]) => {
       const [purpose, ...operations] = Array.isArray(description) ? description : [description];
+      const dir = file.split("/")[1], owners = pluginIfaces.get(name)?.owners ?? [dir];
+      const files = owners.map((owner) => owner === dir ? file : inventory.get(owner) + "src/index.ts");
+      const nodes = files.map((path) => declaration(path, name));
+      const node = declaration(file, name);
+      if (nodes.some((n) => n.getText() !== node.getText())) throw Error("Conflicting plugin declarations: " + name);
       return {
-        file, name, purpose, operations, implementation, guide,
-        dir: file.split("/")[1],
-        node: declaration(file, name),
+        file, name, purpose, operations, implementation, guide, dir, owners, node, nodes, files,
         entries: [], uses: new Set(), usedBy: new Set(),
       };
     }),
@@ -615,7 +620,7 @@ export function catalog(ctx) {
     const { dir, meta, guide } = p;
     const owned = modules.filter((m) => m.dir === dir);
     const accepts = owned.flatMap(received);
-    const offered = types.filter((t) => t.dir === dir).map((t) => iface(t.name));
+    const offered = types.filter((t) => t.owners.includes(dir)).map((t) => iface(t.name));
     const file = p.base + "package.json";
     const manifest = fileLink("package.json", file);
     add(
@@ -718,9 +723,9 @@ export function catalog(ctx) {
   const inventoryRows = (items) =>
     table(
       ["接口或类型", "用途", "声明包", "导出路径"],
-      items.map(({ name, purpose, dir, entries }) => [
-        iface(name), purpose, pkg(dir),
-        entries.length ? list(entries.map((e) => (e.private ? "仓内 " : "") + code(e.dir === dir ? e.key : e.name))) : "未导出",
+      items.map(({ name, purpose, dir, owners, entries }) => [
+        iface(name), purpose, list(owners.map(pkg)),
+        entries.length ? list(entries.map((e) => (e.private ? "仓内 " : "") + code(owners.length === 1 && e.dir === dir ? e.key : e.name))) : "未导出",
       ]),
     );
   add(
@@ -753,7 +758,7 @@ export function catalog(ctx) {
       page(
         t.name,
         t.purpose,
-        list([pkg(t.dir), fileLink(code(t.name), t.file), link("相关运行路径", t.guide)]),
+        list([...t.owners.flatMap((d, i) => [pkg(d), fileLink(code(t.name), t.files[i])]), link("相关运行路径", t.guide)]),
         t.entries.length
           ? "导入路径：" + list(t.entries.map((e) => (e.private ? "仓内 " : "") + fileLink(e.name, e.file)))
           : "工作区包没有导出这个名称。",
@@ -817,7 +822,8 @@ export function catalog(ctx) {
           items.map(({ name, c, bind }) => [mod(name), code(itemName(c)), bind]),
         ),
         "## 声明 ID",
-        items.map(({ dir, c }) => "- " + pkg(dir) + " · " + code(c.id)).join("\n"),
+        items.map(({ dir, c }) => "- " + pkg(dir) + " · " + code(c.id) +
+          (c.properties ? "：" + list(Object.keys(c.properties).map(code)) : "")).join("\n"),
         key === "HttpModule.routes" && link("查看 HTTP 路由", "http"),
         key === "PluginCliCommandsProvider.commands" && link("查看命令行", "cli"),
       ),
@@ -848,7 +854,7 @@ export function catalog(ctx) {
             ? "HD0 住户"
             : "World 与房间";
     if (!sections.has(section)) sections.set(section, []);
-    const reference = types.find((t) => t.name === name && t.file === file);
+    const reference = types.find((t) => t.name === name && t.files.includes(file));
     const links = [...topics].map(([title, id]) => link(title, id));
     if (reference) links.push(iface(name));
     sections

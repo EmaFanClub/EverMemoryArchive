@@ -7,7 +7,7 @@ import { DEFAULT_PENGUIN_PROJECT_ID, toAgentId } from "@prism-shadow/ema-penguin
 import { resolveEmaConfig, type EmaGlobalConfig, type EmaPaths } from "@prism-shadow/ema-penguin/project.js";
 import { bindWorld, inspectWorld } from "@prism-shadow/ema-penguin/project-write.js";
 import { teacherMeter, type SetupUsage } from "@prism-shadow/ema-penguin/meter.js";
-import { toneSetting } from "@prism-shadow/ema-penguin/voice.js";
+import { canSelectStudioVoice, toneSetting } from "@prism-shadow/ema-penguin/voice.js";
 import type { EmaTtsSynthesizer } from "@prism-shadow/ema-cognition/senses/index.js";
 import { cardHeader } from "@prism-shadow/ema-persona/card.js";
 import { listPersonaIds, personaExists } from "@prism-shadow/ema-persona/store.js";
@@ -52,8 +52,8 @@ function authorizedActors(caller: CliCommandCaller, cfg: EmaGlobalConfig) {
   return new Set(ids);
 }
 
-// Never pass /world-config, plugin status, errors or creation responses through to a model.
-function describeWorld({ id, world, facts, saved, consistent }: Awaited<ReturnType<typeof inspectWorld>>, actors: Set<string>) {
+// Never pass raw plugin status, errors or creation responses through to a model.
+function describeWorld({ id, world, facts, saved }: Awaited<ReturnType<typeof inspectWorld>>, actors: Set<string>) {
   if (!world) return { id, mounted: false, next: "check_plugin" };
   if (facts === null) return { id, mounted: true, next: "check_adapter" };
   if (!facts) return { id, mounted: true, next: "manual_setup" };
@@ -76,10 +76,7 @@ function describeWorld({ id, world, facts, saved, consistent }: Awaited<ReturnTy
         }
       : {}),
   };
-  if (
-    binding &&
-    (!consistent || saved !== active || (saved && !actors.has(saved)))
-  ) {
+  if (binding && (saved !== active || (saved && !actors.has(saved)))) {
     return { ...out, next: "review_binding" };
   }
   if (!configured) return { ...out, next: "configure" };
@@ -170,7 +167,7 @@ async function execute(
         actor: await actorResult(host, id),
       }))),
       worlds: await Promise.all(Array.from(client?.mounted.keys() ?? [], read)),
-      voiceSettings: !!cfg.senses?.tts,
+      voiceSettings: canSelectStudioVoice(runtime.getTtsSynthesizer?.()),
     };
   }
   if (verb !== "bind" || !target || !persona || !actors.has(persona))
@@ -185,7 +182,7 @@ async function execute(
     before.next !== "choose_persona" ||
     runtime.worldClient?.mounted.get(target) !== mount ||
     !personaExists(persona, cfg.personasDir) ||
-    worldBindingCandidates(resolveEmaConfig(runtime), target, undefined, client?.local?.(target)?.settings).length > 0
+    worldBindingCandidates(resolveEmaConfig(runtime), target).length > 0
   )
     return { ok: false, stage: "binding_not_available", world: before };
   const { after, applied: ok } = await bindWorld(cfg.configPath, client, target, persona);

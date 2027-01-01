@@ -35,7 +35,6 @@ export function budgetApproval({ body, query, globalCfg }: OperationContext, raw
   return { status: 200, body: { ok: true, personaId, ...result } };
 }
 
-const write = { access: "admin", edit: true, handle: saveBudget } as const;
 export const budgetRoutes = {
   "GET /budget"({ query, globalCfg }) {
     const personaId = resolveTargetPersonaId(query.personaId, globalCfg.personasDir);
@@ -43,6 +42,5 @@ export const budgetRoutes = {
     const summary = companionBudget(globalCfg, personaId)?.summary;
     return { status: 200, body: { ok: true, personaId, summary } };
   },
-  "POST /budget": write,
-  "PUT /budget": write,
+  "PUT /budget": { access: "admin", edit: true, handle: saveBudget },
 } satisfies Routes;

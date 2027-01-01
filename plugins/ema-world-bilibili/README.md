@@ -2,9 +2,9 @@
 
 Official Bilibili horizontal World plugin for [EverMemoryArchive (EMA)](https://github.com/EmaFanClub/EverMemoryArchive).
 
-## Capabilities
+## Connection and capabilities
 
-- Contributes `worldId: "bilibili"` to `UseEmaPlugin.worlds` via PenguinHarness DI.
+- In **Penguin Settings → Plugins → EMA World · Bilibili**, enter live room IDs (`rooms`), BV numbers (`videoTargets`) and DM recipient UIDs (`dmTargets`), one per line. Leave all lists empty to disable polling. Reload EMA and the plugin or restart Penguin. Sign in separately using the QR code in Studio.
 - Mounts `/world/bilibili/*` in the single World child’s `SharedWorldHub`, including QR login, feed browsing, live room danmaku, video comments, DMs, and multimodal video/audio sensing gated by EMA's dual-track budget ledger.
 - Zero external npm dependencies (installs cleanly on PenguinHarness Desktop without `npm`): reuses PenguinHarness's built-in browser / paired Chrome extension (`/api/builtin-browser` from `@penguinharness/browser-automation`) first, with zero-dep local Chrome/Edge CDP as headless fallback.
 

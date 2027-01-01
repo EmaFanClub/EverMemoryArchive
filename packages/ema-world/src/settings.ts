@@ -1,7 +1,6 @@
 import path from "node:path";
-import type { EmaWorldConfigField } from "./world-ipc.js";
 import {
-  type ConfigSource, type RouteKey, SAFE_SEGMENT_RE, parseStringRecord, requireNonEmptyString, requireStringArray, resolveConfigRelativePath,
+  type ConfigSource, type RouteKey, parseStringRecord, requireNonEmptyString, resolveConfigRelativePath,
 } from "@prism-shadow/ema-core/config.js";
 
 const privateRoutes = { studio:"studio:chat", webui:"webui:chat", hd0:"hd0:room" } as const;
@@ -30,77 +29,20 @@ export function audienceScope(world: string, channel: string, pin?: RouteKey): s
 export interface WorldSettings extends ConfigSource {
   world: {
     dataDir: string;
-    /** TOML snapshot. Installed Worlds own validation and defaults for their own table. */
+    /** Per-World project policies, not connection credentials. */
     sections?: Readonly<Record<string, unknown>>;
     /** Resolved `db_path` overrides for any horizontally contributed `[world.<id>]` tables. */
     customDbPaths?: Record<string, string>;
     /** Explicit per-world companion bindings (`[world.bindings]`). */
     bindings?: Record<string, string>;
-    /** Configured installations, including legacy per-companion entries. Not a live mount list. */
-    installed?: string[];
   };
 }
 
-// Keep dispatch order and both explicit defaults so setup can detect conflicts.
-export function worldBindingCandidates<C extends WorldSettings>(
-  cfg: C, id: string, override?: string, settings?: { binding?(cfg: C): string | undefined },
-) {
+// Contact-specific routing precedes the project default; callers can verify both.
+export function worldBindingCandidates(cfg: WorldSettings, id: string, override?: string) {
   const bindings = cfg.world.bindings;
-  return [
-    override,
-    bindings && Object.hasOwn(bindings, id) ? bindings[id] : undefined,
-    settings?.binding?.(cfg),
-  ].filter((value): value is string => typeof value === "string" && !!value.trim());
-}
-
-type Fields = Record<string, unknown>;
-const textList = (value: unknown) => Array.isArray(value) && value.every(item => typeof item === "string");
-
-// A connector's declaration is the same allowlist for display and updates.
-export function worldFields(declared: readonly EmaWorldConfigField[] = []) {
-  const fields = new Map(declared.map(field => [field?.key, field]));
-  if (fields.size !== declared.length || !declared.every(field =>
-    typeof field?.key === "string" && SAFE_SEGMENT_RE.test(field.key) &&
-    ["text", "secret", "select", "boolean"].includes(field.type))) fields.clear();
-  return fields;
-}
-
-export function publicWorldFields(fields: ReadonlyMap<string, EmaWorldConfigField>, values: Readonly<Fields>) {
-  const visible: Fields = {};
-  for (const [key, { type }] of fields) {
-    const value = values[key];
-    if (type === "secret") {
-      const flag = "has" + key[0].toUpperCase() + key.slice(1);
-      visible[flag] = Boolean(values[flag] || value);
-    } else if (typeof value === "string" || typeof value === "boolean" || textList(value)) {
-      visible[key] = value;
-    }
-  }
-  return visible;
-}
-
-export function worldInput(fields: ReadonlyMap<string, EmaWorldConfigField>, values: Fields, lists: boolean) {
-  const input: Fields = {};
-  for (const [key, value] of Object.entries(values)) {
-    const field = fields.get(key);
-    if (!field) return;
-    if (field.type === "text" && lists && textList(value)) input[key] = value;
-    else if (field.type === "boolean" ? typeof value !== "boolean" : typeof value !== "string") return;
-    else if (field.type === "select" && !field.options?.includes(String(value))) return;
-    else if (field.type !== "secret" || String(value).trim()) input[key] = value;
-  }
-  return input;
-}
-
-export function splitList(val: unknown): string[] {
-  if (Array.isArray(val)) return val.map((x) => String(x).trim()).filter(Boolean);
-  if (typeof val === "string") {
-    return val
-      .split(/[,，\n\s]+/)
-      .map((x) => x.trim())
-      .filter(Boolean);
-  }
-  return [];
+  const bound = bindings && Object.hasOwn(bindings, id) ? bindings[id] : undefined;
+  return [override, bound].filter((value): value is string => typeof value === "string" && !!value.trim());
 }
 
 /** Inspect only the selected World's settings, from the same bytes as its bindings. */
@@ -113,49 +55,16 @@ export function worldSection<C extends WorldSettings>(cfg: C, id: string): Reado
   return raw as Record<string, unknown>;
 }
 
-export function worldStringList<C extends WorldSettings>(cfg: C, id: string, field: string, defaults: string[] = []) {
-  const raw = worldSection(cfg, id)[field];
-  return raw === undefined ? defaults : requireStringArray(raw, `world.${id}.${field}`, cfg.configPath);
-}
-
 export function worldDbPath<C extends WorldSettings>(cfg: C, id: string) {
   const custom = cfg.world.customDbPaths;
   return custom && Object.hasOwn(custom, id) ? custom[id] : path.join(cfg.world.dataDir, id + "-world.sqlite");
 }
 
-function installedWorlds(installed: unknown, legacy: unknown) {
-  const ids = new Set(Array.isArray(installed) ? installed.map(String).filter(Boolean) : []);
-  if (legacy && typeof legacy === "object") {
-    for (const list of Object.values(legacy)) {
-      if (!Array.isArray(list)) continue;
-      for (const id of list) if (typeof id === "string" && id.trim()) ids.add(id.trim());
-    }
-  }
-  return ids;
-}
-
-/** Merge into the locked document, not a snapshot taken before an asynchronous probe. */
-export function setWorldInstalled(world: Record<string, unknown>, id: string, enabled: boolean) {
-  const legacy = world.installed_by_persona;
-  const ids = installedWorlds(world.installed, legacy);
-  if (enabled) ids.add(id);
-  else {
-    ids.delete(id);
-    if (legacy && typeof legacy === "object") {
-      for (const [key, list] of Object.entries(legacy)) {
-        if (Array.isArray(list)) (legacy as Record<string, unknown>)[key] = list.filter(x => typeof x !== "string" || x.trim() !== id);
-      }
-    }
-  }
-  world.installed = [...ids];
-}
-
-/** Resolve the [world] envelope only. Each installed World interprets its table. */
 export function parseWorldSettings(raw: unknown, sourcePath: string): WorldSettings["world"] {
   if (!raw || typeof raw !== "object") {
     throw new Error(`[EMA Config Panic] Missing [world] section in ${sourcePath}`);
   }
-  const { data_dir, bindings: bound, installed, installed_by_persona, ...sections } = raw as Record<string, unknown>;
+  const { data_dir, bindings: bound, ...sections } = raw as Record<string, unknown>;
   const dataDir = requireNonEmptyString(data_dir, "world.data_dir", sourcePath);
   const customDbPaths: Record<string, string> = Object.create(null);
   for (const [id, table] of Object.entries(sections)) {
@@ -164,17 +73,7 @@ export function parseWorldSettings(raw: unknown, sourcePath: string): WorldSetti
     if (typeof file === "string" && file.trim()) customDbPaths[id] = resolveConfigRelativePath(file, sourcePath);
   }
   const bindings = parseStringRecord(bound);
-  return { dataDir, sections, customDbPaths, installed: [...installedWorlds(installed, installed_by_persona)], ...(bindings ? { bindings } : {}) };
-}
-
-export function parseAgentWorlds(raw: unknown, sourcePath: string): Record<string, { channelId: string }> {
-  const worlds: Record<string, { channelId: string }> = Object.create(null);
-  for (const [id, table] of Object.entries(raw ?? {})) {
-    if (table && typeof table === "object" && "channel_id" in table) {
-      worlds[id] = { channelId: requireNonEmptyString(table.channel_id, `world.${id}.channel_id`, sourcePath) };
-    }
-  }
-  return worlds;
+  return { dataDir, sections, customDbPaths, ...(bindings ? { bindings } : {}) };
 }
 
 export function parseRouteKey(entry: Record<string, unknown>, personaId: string, sourcePath: string): RouteKey {

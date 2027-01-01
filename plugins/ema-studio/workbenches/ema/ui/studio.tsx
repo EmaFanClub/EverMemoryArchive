@@ -167,7 +167,7 @@ function Composer({ actions }: { actions: StudioActions }) {
         <Button id="teacher-stop" size="sm" hidden>停止</Button>
         <Button id="teacher-reconnect" size="sm" hidden>重新连接</Button>
         <div className="model-picker-wrap" id="model-picker-wrap">
-          <Button id="model-trigger" className="model-trigger" variant="ghost" size="sm" aria-controls="model-dropdown">
+          <Button id="model-trigger" variant="ghost" size="sm" aria-controls="model-preference">
             <span id="model-trigger-label" className="model-trigger-label">加载模型…</span>
             <ChevronDown className="model-trigger-caret" size={12} />
           </Button>

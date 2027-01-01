@@ -1,5 +1,6 @@
 import { contact } from "../../ema-world-qqbot/src/contact.js";
-const local=(world:string)=>world==="qqbot"?{contact}:undefined;
+const qq = { contact: contact("test") };
+const local = (world: string) => world === "qqbot" ? qq : undefined;
 import { mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -2032,7 +2033,7 @@ it.each([false,true])("offers the current form of address only to the local or b
   await sendPersonaChatMessage(id,"小船<&>",undefined,dir,{...f.options,fromRoom:true});
   cfg.activities={personas:{[id]:{world,channelId:channel,scope:channel,allowRouteDrift:false}}};
   cfg.world.bindings={[world]:id};
-  cfg.world.sections={qqbot:{app_id:"test",sandbox:true,transport:"passive",default_persona:id,
+  cfg.world.sections={qqbot:{
     observer_groups:["group"],observer_group_map:{example:"group"},observer_user_map:{visitor:"101"}}};
   Object.assign(f.owner.actors,{local});
   await f.inbound();

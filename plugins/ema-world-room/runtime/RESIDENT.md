@@ -171,11 +171,10 @@ Private chat is recorded separately from the visit and its display
 receipts. Check a submitted turn under its original ID instead of
 resending it. Recovering text does not authorize an action.
 
-On a remote pairing with voice enabled, the browser may remember the
-voice choice for this resident. Synthesis uses an eligible new reply or
-in-room line, not a draft or a gesture. It can incur a separate provider
-charge. Stopping playback may not stop billing. A hidden tab cancels
-pending audio and does not replay it on return.
+For paired playback, Room sends the ID of a saved companion reply.
+An unsaved remark has no such ID and remains text only.
+Synthesis can incur a provider charge. Stopping playback may not stop billing.
+A hidden tab cancels pending audio and does not replay it on return.
 
 ## Point at a target, then confirm an action
 

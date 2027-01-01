@@ -5,8 +5,8 @@
 ## 使用
 
 - Penguin：在运行 EMA 的受信任个人实例中启用 `@penguinharness/ema-world-real`，打开「现实世界」工坊。开发时从仓库根目录运行 `pnpm --filter @penguinharness/ema-world-real... run build`。
-- 从 v0.2.1 升级：替换旧包 `@penguinharness/ema-real-world`，不要同时启用两个 `real`。保留原工坊名 `ema-real-world`、设置与 Room 配对；[管理接口](src/admin.ts)改为 `/api/plugins/@penguinharness/ema-world-real`。安装指纹改变后须重新授权。
-- 在「现实世界」设置时区和室外来源。室外默认关闭；选择手动即可完全离线调试。配置城市不会给任何 World 授权。更换时区、城市或来源会撤销受影响的已有授权，手动读数变化不会撤销。
+- 从 v0.2.1 升级：替换旧包 `@penguinharness/ema-real-world`，不要同时启用两个 `real`。保留原工坊名 `ema-real-world` 和 Room 配对；[城市查询接口](src/admin.ts)位于 `/api/plugins/@penguinharness/ema-world-real`。安装指纹改变后须重新授权。
+- 在 Penguin「设置 → 插件 → EMA · 现实世界」设置时区和室外来源，保存后重启服务。时区留空跟随服务器，室外来源默认关闭。选择手动可离线填写天气、气温和相对湿度；选择城市天气须填写城市名、中心纬度和经度。可在「现实世界」工坊主动查询并自行选取，查询不会自动保存。配置城市不会给任何 World 授权。更换时区、城市或来源会撤销受影响的已有授权，手动读数变化不会撤销。
 - [配对的 HD0](../ema-world-room/README.md) 启用 `real-world` 后，从工坊打开房间，按 O → 家里 → 现实世界，勾选需要的项并请求访问。Room 只通过 UseEma 转交申请和读取结果，使用 World 子进程里的同一份适配器，不开管理端口。
 - 在「EMA 工坊 → 世界 → 访问权限」按世界、用途和项目审批。可以拒绝、允许 15 分钟、1 小时或本次运行，也可随时撤销。拒绝、撤销后由用户允许重新申请；已到期的请求可重新发起。时间和天气还可选择「始终允许，直到我撤销」，跨本机同源重启保留，温湿度只能限时或本次允许。撤销不回溯已经展示的内容或模拟结果。
 
@@ -32,4 +32,4 @@ const clock = frame?.data.time;
 
 ## 配置和来源
 
-设置仅保存到 `world.dataDir/real-world/settings.json`，不写入角色记忆、项目资源、授权历史或聊天室。在线模式下，点击查询会把输入的城市名发给 [Open-Meteo Geocoding](https://open-meteo.com/en/docs/geocoding-api)。真正读取授权项时，以保留两位小数的城市中心坐标向 [Open-Meteo](https://open-meteo.com/en/docs) 请求对应的气象模型字段。按请求组合缓存 15 分钟，失败退避 60 秒，异常、缺失或过期时不提供读数。免费接口用于非商业用途，请参见[服务条款](https://open-meteo.com/en/terms)。
+设置只保存到 Penguin 服务端的插件设置。旧配置文件不会被读取、迁移或删除，需自行填写。设置不写入角色记忆、项目资源、授权历史或聊天室。在线模式下，点击查询会把输入的城市名发给 [Open-Meteo Geocoding](https://open-meteo.com/en/docs/geocoding-api)。真正读取授权项时，以保留两位小数的城市中心坐标向 [Open-Meteo](https://open-meteo.com/en/docs) 请求对应的气象模型字段。按请求组合缓存 15 分钟，失败退避 60 秒，异常、缺失或过期时不提供读数。免费接口用于非商业用途，请参见[服务条款](https://open-meteo.com/en/terms)。

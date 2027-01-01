@@ -12,7 +12,6 @@ import {
   createSttTranscriber,
   inspectOrDecodeInboundAudio,
 } from "../src/senses/stt.js";
-import { EmaSenseRegistry } from "../src/senses/types.js";
 
 function generateTestPcm24k(durationSec = 0.4, freqHz = 440): Uint8Array {
   const sampleRate = 24_000;
@@ -136,38 +135,7 @@ describe("Track 4: Bidirectional SILK Voice, STT Sense, GroupContext XML", () =>
     )!;
     await expect(oversizedStt.transcribe({ bytes: silk.data })).rejects.toThrow(/256 KiB/);
 
-    // Registry exposes secret-free public status and independent TTS/STT health (no last-writer-wins)
-    const reg = new EmaSenseRegistry();
-    reg.setSnapshot({
-      tts: {
-        provider: "minimax",
-        isConfigured: true,
-        getPublicStatus: () => ({
-          configured: true,
-          provider: "minimax",
-          model: "speech-2.8-hd",
-          voiceId: "v1",
-          speed: 1,
-          pitch: 0,
-          volume: 1,
-          allowOfficialTags: true,
-          maxChars: 300,
-          silkSupported: true,
-        }),
-        synthesize: async () => {
-          throw new Error("not used");
-        },
-      },
-      ttsState: "ready",
-      stt: null,
-      sttState: "disabled",
-    });
-    expect(reg.getState()).toBe("ready");
-    expect(reg.getPublicStatus().ttsState).toBe("ready");
-    expect(reg.getPublicStatus().sttState).toBe("disabled");
-
-    reg.setStt(stt, "ready");
-    const statusJson = JSON.stringify(reg.getPublicStatus());
+    const statusJson = JSON.stringify(stt.getPublicStatus());
     expect(statusJson).toContain("openai-compatible");
     expect(statusJson).not.toContain("sk-secret-stt-key-999");
   });
@@ -279,10 +247,11 @@ describe("Track 4: Bidirectional SILK Voice, STT Sense, GroupContext XML", () =>
           }),
       },
     );
+    let enabled = true;
     const scratchWithStt = new EmaMediaScratchpad({
       dir: path.join(dir, "pad-with-stt"),
       allowedLocalRoots: [dir],
-      getAudioTranscriber: () => mockStt,
+      getAudioTranscriber: () => enabled ? mockStt : null,
     });
     const prepWithStt = await scratchWithStt.prepareBatch([input]);
     const att2 = prepWithStt.batch[0].attachments![0];
@@ -293,9 +262,9 @@ describe("Track 4: Bidirectional SILK Voice, STT Sense, GroupContext XML", () =>
     expect(validateInputXml(xml)).toBe(true);
     expect(xml).toContain('transcript="鱼鱼早安呀"');
     expect(xml).toContain('durationSec="');
-    scratchWithStt.dispose();
+    enabled = false;
 
-    // 3. Failing STT degrades cleanly without throwing, authoritative null getter revokes static STT,
+    // 3. Failing STT degrades cleanly without throwing, a null getter revokes STT,
     //    and maxAudioAttachmentsPerBatch caps excess audio work without blocking the batch.
     const failingStt = new OpenAICompatibleSttTranscriber(
       { provider: "openai-compatible", model: "whisper-1", apiKey: "sk-ok", baseUrl: "https://api.openai.com/v1" },
@@ -304,7 +273,7 @@ describe("Track 4: Bidirectional SILK Voice, STT Sense, GroupContext XML", () =>
     const scratchFail = new EmaMediaScratchpad({
       dir: path.join(dir, "pad-fail-stt"),
       allowedLocalRoots: [dir],
-      audioTranscriber: failingStt,
+      getAudioTranscriber: () => failingStt,
       maxAudioAttachmentsPerBatch: 1,
     });
     const twoAudioInput: EmaInput = {
@@ -319,16 +288,10 @@ describe("Track 4: Bidirectional SILK Voice, STT Sense, GroupContext XML", () =>
     expect(prepFail.batch[0].attachments![1].platformRef).toBe("audio_batch_limit_exceeded");
     scratchFail.dispose();
 
-    const scratchRevoked = new EmaMediaScratchpad({
-      dir: path.join(dir, "pad-revoked-stt"),
-      allowedLocalRoots: [dir],
-      audioTranscriber: mockStt,
-      getAudioTranscriber: () => null, // Authoritative revocation
-    });
-    const prepRevoked = await scratchRevoked.prepareBatch([input]);
+    const prepRevoked = await scratchWithStt.prepareBatch([input]);
     expect(prepRevoked.batch[0].attachments![0].platformRef).toBe("audio_decoded_no_stt");
     expect(prepRevoked.batch[0].attachments![0].transcript).toBeUndefined();
-    scratchRevoked.dispose();
+    scratchWithStt.dispose();
   });
 
   it("serializes observer <GroupContext> safely with entity escaping against XML injection", () => {

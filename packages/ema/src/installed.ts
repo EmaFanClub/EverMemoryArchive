@@ -2,8 +2,8 @@ import { existsSync } from "node:fs";
 import { createRequire } from "node:module";
 import { pathToFileURL } from "node:url";
 import type { EmaCliModule } from "@prism-shadow/ema-core/cli.js";
-import type { EmaTtsSynthesizer } from "@prism-shadow/ema-cognition/senses/index.js";
-import type { EmaGlobalConfig } from "@prism-shadow/ema-penguin/project.js";
+import type { EmaTtsSynthesizer, EmaTtsSynthesizeRequest, EmaTtsSynthesizeResult, EmaTtsPublicStatus } from "@prism-shadow/ema-cognition/senses/index.js";
+import type { WorldSettings } from "@prism-shadow/ema-world/settings.js";
 import type { EmaWorld } from "@prism-shadow/ema-world/interfaces.js";
 import type { SqliteWorldStore } from "@prism-shadow/ema-world/worlds/sqlite-store.js";
 import type {
@@ -27,9 +27,16 @@ export function installedCommand(entry: { name: string; checkout: string }, mani
   return (): Promise<EmaCliModule> => import(url.href);
 }
 
+/** Only the public voice parameters and the resulting audio cross the fork. */
+export interface WorldVoice {
+  voiceStatus(): EmaTtsPublicStatus | null;
+  synthesize(input: Pick<EmaTtsSynthesizeRequest, "text" | "emotion">): EmaTtsSynthesizeResult;
+}
+
 /** Capabilities supplied only to the verified module that owns this World. */
 export interface EmaWorldFactoryDeps {
-  config: EmaGlobalConfig;
+  config: WorldSettings & { personasDir: string; pinnedPersonaId?: string };
+  options: Record<string, unknown>;
   dbPath: string;
   store: SqliteWorldStore;
   publishScene?: (id: number, frame: object | null) => Promise<void>;

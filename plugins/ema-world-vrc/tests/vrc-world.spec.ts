@@ -8,15 +8,16 @@ const caller: WorldCaller = { agentId: "companion", id: "a", name: "a", session:
 const ctx = () => ({ router: new SimpleEmaRouter() }) as EmaCtx;
 const key = "wrld_00000000-0000-0000-0000-000000000001";
 describe("vrc world / foreground home entry", () => {
-  it("only mounts for the assigned caller, who cannot launch or confirm home", async ({ onTestFinished }) => {
-    onTestFinished(() => { vi.unstubAllEnvs(); });
+  it("only mounts for the assigned caller, who cannot launch or confirm home", async () => {
     const plugin = new EmaWorldVrcPlugin();
-    vi.stubEnv("EMA_VRC_AGENT_ID", " ");
+    const get = vi.fn().mockReturnValueOnce({ agentId: " " }).mockReturnValue({ agentId: " " + caller.agentId + " " });
+    Object.assign(plugin, { pluginConfig: { get } });
     expect(plugin.world()).toBeUndefined();
-    expect(createWorld).toThrow();
-    vi.stubEnv("EMA_VRC_AGENT_ID", " " + caller.agentId + " ");
-    expect(plugin.world()?.moduleUrl).toMatch(/^file:/);
-    const c = ctx(), w = createWorld();
+    expect(() => createWorld({})).toThrow();
+    const source = plugin.world()!;
+    expect(get).toHaveBeenCalledWith("ema-world-vrc");
+    expect(source.moduleUrl).toMatch(/^file:/);
+    const c = ctx(), w = createWorld(source);
     const handle = w.start(c);
     expect(await c.router.read("/world/vrc/status")).toMatchObject({
       phase: "idle",

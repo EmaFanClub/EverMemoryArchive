@@ -1,8 +1,6 @@
 import * as fs from "node:fs";
-import * as os from "node:os";
 import * as path from "node:path";
-import { parse as parseToml, stringify as stringifyToml } from "smol-toml";
-import { asRecord, assertSafeId, SAFE_SEGMENT_RE, sanitizeSingleLineText, warnNonFatal } from "@prism-shadow/ema-core/config.js";
+import { assertSafeId, SAFE_SEGMENT_RE, sanitizeSingleLineText, warnNonFatal } from "@prism-shadow/ema-core/config.js";
 import { getAgentStateDir, toAgentId } from "@prism-shadow/ema-penguin/paths.js";
 import { getPersonasDir, type EmaGlobalConfig } from "@prism-shadow/ema-penguin/project.js";
 import { ActorReader, type ActorMessage } from "@prism-shadow/ema-transcript/reader.js";
@@ -213,34 +211,6 @@ function loadUserMemories(personaId: string, cfg?: EmaGlobalConfig, edit?: NoteE
   });
 }
 
-export function personaWorkspace(personaId: string, cfg?: EmaGlobalConfig, change?: { path: string; mode: unknown }) {
-  const id = assertSafeId(personaId, "persona id");
-  const home = path.resolve(os.homedir());
-  const gallery = { path: path.join(home, "work", "ema-gallery", id), mode: "gallery" as const };
-  if (!cfg) return gallery;
-  const agent = getAgentStateDir(id, cfg), file = path.join(agent, "config.toml");
-  const read = (): Record<string, unknown> => fs.existsSync(file) ? parseToml(fs.readFileSync(file, "utf8")) : {};
-  if (change) {
-    const directory = change.path ? path.resolve(change.path) : gallery.path;
-    const forbidden = [path.resolve(cfg.appDataDir), path.resolve(cfg.personasDir),
-      path.join(home, ".penguin"), path.join(home, ".ssh"), "/etc"];
-    if (directory === path.parse(directory).root || directory === home || forbidden.some(root => {
-      const rel = path.relative(root, directory);
-      return !rel.startsWith("..") && !path.isAbsolute(rel);
-    })) throw Error("Workspace path cannot point to system root, home root, or Penguin/EMA internal directories.");
-    const config = read();
-    const workspace = { path: directory, mode: change.mode === "repo" ? "repo" as const : "gallery" as const };
-    fs.mkdirSync(agent, { recursive: true });
-    fs.writeFileSync(file, stringifyToml({ ...config, workspace }), "utf8");
-    return workspace;
-  }
-  try {
-    const workspace = asRecord(read().workspace);
-    return { path: String(workspace.path || gallery.path), mode: workspace.mode === "repo" ? "repo" as const : "gallery" as const };
-  } catch (err) { warnNonFatal("persona-store", err); }
-  return gallery;
-}
-
 export function getPersona(
   id: string,
   personasDir = getPersonasDir(),
@@ -324,7 +294,6 @@ function personaDetails(source: PersonaSource, cfg?: EmaGlobalConfig) {
     ...source,
     avatarDataUrl: resolvePersonaAvatarDataUrl(directory, parsed.packageJson),
     memories: withEpisodes(loadUserMemories(id, cfg), retained),
-    workspace: personaWorkspace(id, cfg),
     training: {
       sessions: Array.isArray(sessions) ? sessions : [],
       scores: { overall: trainedSummary?.overallSummary || {} },

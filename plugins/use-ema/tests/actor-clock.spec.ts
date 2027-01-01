@@ -1,5 +1,6 @@
 import { contact } from "../../ema-world-qqbot/src/contact.js";
-const local=(world:string)=>world==="qqbot"?{contact}:undefined;
+const qq = { contact: contact("app") };
+const local = (world: string) => world === "qqbot" ? qq : undefined;
 import { contextSink, createInbox } from "@prism-shadow/ema-actor/receipts.js";
 import { contactFor } from "@prism-shadow/ema-actor/shared-turn.js";
 import { sharedRoute } from "@prism-shadow/ema-world/contact.js";
@@ -207,7 +208,7 @@ it("holds a due quiet turn behind an inbound message and consumes only live cues
   save("grant",grant);
   const channel="qqbot:group:pair", world="qqbot";
   const latestCfg:any={personasDir:home,activities:{personas:{iris:{world,channelId:channel,allowRouteDrift:false}}},
-    world:{dataDir:".",bindings:{qqbot:"iris"},sections:{qqbot:{app_id:"app",default_persona:"iris",observer_groups:["group"],
+    world:{dataDir:".",bindings:{qqbot:"iris"},sections:{qqbot:{observer_groups:["group"],
       observer_group_map:{pair:"group"},observer_user_map:{official:"101"},observer_bot_user_id:"202"}}}};
   const resolve=()=>({personaId:"iris",latestCfg});
   const actor=await boot(async (q:any)=>{

@@ -7,7 +7,7 @@ import { hash } from "node:crypto";
 import { idleDeadline } from "@prism-shadow/ema-cognition/attention.js";
 import { ObservationClock, type ActorBinding, type ActorReport, type ObservationOptions, type ScenePort, type Residence } from "./clock.js";
 import { readRuntimeCheckpoint } from "@prism-shadow/ema-penguin/runtime-lease.js";
-import { loadEmaGlobalConfig, type EmaGlobalConfig, type WorldSettings } from "@prism-shadow/ema-penguin/project.js";
+import { loadEmaGlobalConfig, type EmaGlobalConfig } from "@prism-shadow/ema-penguin/project.js";
 import { DEFAULT_PENGUIN_PROJECT_ID as project, publishedInstance } from "@prism-shadow/ema-penguin/paths.js";
 import type { World } from "@prism-shadow/ema-action";
 import { leisureMeter } from "@prism-shadow/ema-penguin/meter.js";
@@ -25,7 +25,6 @@ import { SAFE_SEGMENT_RE, warnNonFatal } from "@prism-shadow/ema-core/config.js"
 import type { EmaMicroDreamCoordinator } from "@prism-shadow/ema-persona/dreaming/micro-dream.js";
 
 export type LocalWorld = Readonly<{
-  settings?: WorldSettings;
   contact?: WorldContact;
   /** Only links approved for this mounted source, never the surrounding conversation. */
   media?: (urls: readonly string[], run: (action: string, url: string) => Promise<unknown>) => World | undefined;

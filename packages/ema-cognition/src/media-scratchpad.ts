@@ -56,8 +56,6 @@ export interface EmaMediaScratchpadOptions {
   fetchImpl?: typeof fetch;
   /** Optional custom preview compressor (useful for deterministic unit tests). */
   compressor?: ImagePreviewCompressor;
-  /** Optional server-side STT transcriber for inbound audio / .silk voice attachments. */
-  audioTranscriber?: EmaSttTranscriber | null;
   /** Optional dynamic getter for hot-reloaded STT transcriber instances. */
   getAudioTranscriber?: () => EmaSttTranscriber | null;
   /** Optional clock override for deterministic TTL/LRU testing. */
@@ -193,7 +191,6 @@ export class EmaMediaScratchpad implements Disposable {
   private readonly maxAudioAttachmentsPerBatch: number;
   private readonly customFetchImpl?: typeof fetch;
   private readonly compressor: ImagePreviewCompressor;
-  private readonly audioTranscriber: EmaSttTranscriber | null;
   private readonly getAudioTranscriber?: () => EmaSttTranscriber | null;
   private readonly now: () => number;
   // Undefined until the first storage operation; null after disposal.
@@ -211,7 +208,6 @@ export class EmaMediaScratchpad implements Disposable {
     this.maxAudioAttachmentsPerBatch = Math.max(0, options.maxAudioAttachmentsPerBatch ?? 2);
     this.customFetchImpl = options.fetchImpl;
     this.compressor = options.compressor ?? defaultCompressImagePreview;
-    this.audioTranscriber = options.audioTranscriber ?? null;
     this.getAudioTranscriber = options.getAudioTranscriber;
     this.now = options.now ?? (() => Date.now());
 
@@ -693,11 +689,8 @@ export class EmaMediaScratchpad implements Disposable {
 
             let transcript = att.transcript;
             let status = decodedFromSilk ? "audio_decoded_no_stt" : "audio_no_stt";
-            // Authoritative dynamic getter: returning `null` revokes STT without falling back to a static instance.
-            const transcriber = this.getAudioTranscriber
-              ? this.getAudioTranscriber()
-              : this.audioTranscriber;
-            if (!transcript && transcriber?.isConfigured) {
+            const transcriber = transcript ? null : this.getAudioTranscriber?.();
+            if (transcriber?.isConfigured) {
               try {
                 const sttRes = await transcriber.transcribe({
                   bytes: decodedBytes,

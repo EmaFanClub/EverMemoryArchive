@@ -36,13 +36,13 @@ export class WorldProcess<Local = never> {
   private call!: Call<WorldCalls>;
   private fetch!: ReturnType<typeof worldFetch>;
 
-  async start({ entry, ...options }: Omit<WorldBoot, "hostRoutes"> & { entry: URL },
+  async start<Request, Audio>({ entry, ...options }: Omit<WorldBoot, "hostRoutes"> & { entry: URL },
     inbox: {
       dispatchToCompanion: Handlers<HostCalls>["dispatch"];
       enrichPendingMessage: Handlers<HostCalls>["media"];
       perceptionFor(id: string): { observe: ContextSink; available: Gate[0]; prepare: Gate[1] };
       checkProactiveOutboundBrake: ProactiveOutboundBrake;
-    }) {
+    }, voice?: { voiceStatus(): object | null; synthesize(input: Request): Promise<Audio> }) {
     if (this.process || this.stopped.aborted) throw Error("World already started");
     this.checkProactiveOutboundBrake = inbox.checkProactiveOutboundBrake;
     const lease = this.process = ownChild(entry, {
@@ -57,6 +57,7 @@ export class WorldProcess<Local = never> {
     const actions = new Map<number, ResponseAction>();
     let sequence = 0;
     const host = {
+      ...voice,
       physical: (world, id, frame) => {
         if (!this.residenceId || world !== this.residenceId) return;
         const home = scenes.get(id);

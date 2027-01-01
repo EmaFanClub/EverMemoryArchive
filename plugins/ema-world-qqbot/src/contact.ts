@@ -4,12 +4,12 @@ import type { EmaRouter } from "@prism-shadow/ema-world";
 import { contactFor, qqBotConfig, qqChannelPersona, type QQSettings } from "./config.js";
 import { privateChannel } from "./delivery.ts";
 
-export const contact = {
+export const contact = (appId: string) => ({
   recipient(cfg: QQSettings, channel: string) {
     return qqChannelPersona(qqBotConfig(cfg).personaByOpenId, channel);
   },
-  route: contactFor,
-  delivery: privateChannel,
+  route: contactFor.bind(null, appId),
+  delivery: privateChannel.bind(null, appId),
   async screen({actor,channel,account,people,since}: {
     actor:string; channel:string; account:string; people:readonly string[]; since:number;
   }, read:(uri:string)=>Promise<unknown>) {
@@ -48,4 +48,4 @@ export const contact = {
       ? live.channels.find(item => item.channelId === channel) : undefined;
     return typeof row?.passiveReplyActive === "boolean" ? row.passiveReplyActive ? "open" : "closed" : "unknown";
   },
-};
+});

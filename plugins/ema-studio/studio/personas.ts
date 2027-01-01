@@ -31,13 +31,13 @@ import {
 } from "./state.js";
 import {
   fillTeacherDraft, teacherExample, switchComposer, loadChatSession,
-  renderUseChatStream, renderWorkspaceBar,
+  renderUseChatStream,
 } from "./chat.js";
 import { leaveStage } from "./sound-stage.js";
 import { loadTrajectory, resetTrajectory } from "./trajectory.js";
 import { enterArchive, leaveArchive } from "./archive.js";
 import { renderTrainView, resetTrain } from "./train.js";
-import { loadWorldConfig, stopWorldPolling, syncWorldMode } from "./worlds.js";
+import { loadWorlds, stopWorldPolling } from "./worlds.js";
 import { loadBudgetSummary, refreshCurrentSpending, leaveBudget, syncBudgetMode } from "./budget.js";
 
 let personaLoadSeq = 0;
@@ -162,7 +162,7 @@ export async function choosePersona(person: string | RosterEntry) {
   const chat = !state.chatSending && loadChatSession();
   if (remote) return;
   void loadActivitySummary();
-  renderModelSelector();
+  void renderModelSelector();
   const selected = state.persona;
   void Promise.all([lastStudioEdit(id), chat]).then(([last]) => {
     if (last && state.step === "use" && state.persona === selected) studioView.renderReceipt(last, true);
@@ -292,9 +292,8 @@ export const studioActions: StudioActions = {
           });
         case "worldStatus":
           return inspect("step-world", title("世界状态"), borrowed => {
-            if (borrowed) syncWorldMode();
-            else void loadWorldConfig();
-            return borrowed ? syncWorldMode : stopWorldPolling;
+            void loadWorlds();
+            return borrowed ? loadWorlds : stopWorldPolling;
           });
       }
     } catch (error) {
@@ -344,15 +343,14 @@ async function openEdit(action: StudioEditAction, id?: string, anchor?: StudioAn
       return leaveArchive;
     });
     case "world": return edit("step-world", "世界连接", () => {
-      void loadWorldConfig();
+      void loadWorlds();
       return stopWorldPolling;
     });
     case "budget": return edit("step-budget", "预算与模型", () => {
       void loadBudgetSummary();
       return leaveBudget;
     });
-    case "workspace": return edit("workspace-editor", "工作区", renderWorkspaceBar);
-    case "model": return edit("model-dropdown", "对话模型", renderModelSelector);
+    case "model": return edit("model-preference", "对话模型", () => { void renderModelSelector(); });
     case "reset": return edit("reset-editor", "重置会话");
   }
 }

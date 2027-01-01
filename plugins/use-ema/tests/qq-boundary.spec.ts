@@ -6,7 +6,7 @@ import {DatabaseSync} from "node:sqlite";
 import {it,expect,vi} from "vitest";
 import { EmaMediaScratchpad } from "@prism-shadow/ema-cognition/media-scratchpad.js";
 import { ensureEmaGlobalConfig, loadEmaGlobalConfig } from "@prism-shadow/ema-penguin/project.js";
-import { updateEmaActivitiesPersonaSection, updateEmaWorldConfig } from "@prism-shadow/ema-penguin/project-write.js";
+import { updateEmaActivitiesPersonaSection, bindWorld } from "@prism-shadow/ema-penguin/project-write.js";
 import {registerHubCognitiveRoutes} from "@prism-shadow/EverMemoryArchive/world/hub-cognitive-routes";
 import type {SenseRuntime} from "@prism-shadow/ema-penguin/sense-runtime.js";
 import {createUseEmaRoutes} from "../src/routes.js";
@@ -23,7 +23,7 @@ it("keeps the actor's clock and applies the current QQ policy only to actual del
   vi.useFakeTimers({now:time});
   const cfg=ensureEmaGlobalConfig({dataRoot});
   createPersona({id:actor,name:"Reader",summary:"testing",owner:"Test"},cfg.personasDir,cfg);
-  updateEmaWorldConfig(cfg.configPath,w=>{w.bindings={qqbot:actor};w.qqbot={default_persona:actor};});
+  await bindWorld(cfg.configPath, undefined, "qqbot", actor);
   const quietHours=(enabled:boolean)=>updateEmaActivitiesPersonaSection(cfg.configPath,actor,()=>({
     world:"qqbot",channel_id:channelId,scope:"private",allow_route_drift:false,
     quiet_policy:{

@@ -5,18 +5,22 @@
  * mounts `/world/qqbot/*` in the World child's `SharedWorldHub` with zero core coupling.
  */
 
-import { Bind, Module } from "@prismshadow/penguin-core/plugin";
+import { Bind, Interface, Module, Use } from "@prismshadow/penguin-core/plugin";
 import type { Plugin } from "@prismshadow/penguin-core/plugin";
 import type { EmaAttachment, EmaWorld, SqliteWorldStore } from "@prism-shadow/ema-world";
 import type { EmaTtsSynthesizer } from "@prism-shadow/ema-cognition/senses/types.js";
 import { createQQBotWorld } from "./world.js";
 import { QQBindingError } from "./world-helpers.js";
-import { qqBotConfig, qqDefaultPersona, type QQSettings } from "./config.js";
-import { settings } from "./settings.js";
+import { qqBotConfig, type QQSettings } from "./config.js";
 import { contact } from "./contact.js";
 
 export const PACKAGE_NAME = "@penguinharness/ema-world-qqbot";
 export const WORLD_ID = "qqbot";
+
+@Interface()
+export abstract class PenguinPluginConfig {
+  abstract get(name: string): Record<string, unknown>;
+}
 
 @Module({
   contributes: {
@@ -34,6 +38,24 @@ export const WORLD_ID = "qqbot";
         preinstall: false,
       },
     ],
+    "PluginConfigProvider.groups": [{
+      id: "ema-world-qqbot",
+      title: "EMA · QQ Bot",
+      titleZh: "EMA · 官方 QQ 机器人",
+      properties: {
+        appId: { type: "string", title: "AppID", description: "Reload the plugin after editing this connection.",
+          descriptionZh: "修改连接后请重载插件。默认项目的伙伴与群聊绑定不会随账号迁移。" },
+        appSecret: { type: "secret", title: "AppSecret" },
+        transport: { type: "enum", title: "Connection", titleZh: "连接模式", default: "websocket", options: [
+          { value: "websocket", title: "WebSocket" },
+          { value: "webhook", title: "Webhook" },
+          { value: "passive", title: "Passive", titleZh: "不接收主动推送" },
+        ] },
+        sandbox: { type: "boolean", title: "Sandbox", titleZh: "沙箱环境", default: false },
+        observerWsUrl: { type: "string", title: "OneBot WebSocket URL", titleZh: "OneBot 观察端 WebSocket 地址" },
+        observerToken: { type: "secret", title: "Observer token", titleZh: "观察端密钥" },
+      },
+    }],
     "UseEmaPlugin.worlds": [
       {
         id: "ema-world-qqbot.world",
@@ -51,27 +73,26 @@ export const WORLD_ID = "qqbot";
           websocket: true,
           webhook: true,
         },
-        configFields: [
-          { key: "appId", label: "AppID", type: "text", placeholder: "102000000", required: true },
-          { key: "appSecret", label: "AppSecret", type: "secret", required: true },
-          {
-            key: "transport",
-            label: "连接模式",
-            type: "select",
-            options: ["websocket", "webhook", "passive"],
-          },
-          { key: "sandbox", label: "沙箱环境", type: "boolean" },
-        ],
       },
     ],
   },
 })
 export class EmaWorldQQBotPlugin {
-  @Bind("ema-world-qqbot.world") world = () => ({ moduleUrl: import.meta.url, settings, contact });
+  @Use() private readonly pluginConfig!: PenguinPluginConfig;
+
+  @Bind("ema-world-qqbot.world") world = () => {
+    const { appId, appSecret, transport, sandbox, observerWsUrl, observerToken } = this.pluginConfig.get("ema-world-qqbot");
+    return {
+      moduleUrl: import.meta.url,
+      options: { appId, appSecret, transport, sandbox, observerWsUrl, observerToken },
+      contact: contact(typeof appId === "string" ? appId.trim() : ""),
+    };
+  };
 }
 
 export const createWorld = <C extends QQSettings>(deps: {
   config: C;
+  options?: Readonly<Record<string, unknown>>;
   store: SqliteWorldStore;
   dbPath: string;
   getTtsSynthesizer?: () => EmaTtsSynthesizer | null;
@@ -94,10 +115,8 @@ export const createWorld = <C extends QQSettings>(deps: {
     attachment: EmaAttachment;
   }) => Promise<{ updatedInPlace: boolean } | null>;
 }): EmaWorld => {
-  const qqbotCfg = qqBotConfig(deps.config, deps.dbPath);
-  const defaultPersona = qqDefaultPersona(deps.config, qqbotCfg);
   return createQQBotWorld({
-    config: defaultPersona ? { ...qqbotCfg, defaultPersona } : qqbotCfg,
+    config: qqBotConfig(deps.config, deps.dbPath, deps.options),
     store: deps.store,
     exposeRouterWebhook: true,
     getTtsSynthesizer: deps.getTtsSynthesizer,

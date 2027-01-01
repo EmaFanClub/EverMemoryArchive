@@ -1,10 +1,7 @@
-/** QQ's view of the shared TOML snapshot. No gateway, session or database is opened here. */
-import fs from "node:fs";
+/** Penguin owns the connection. The project owns recipients and their permissions. */
 import { pinnedGroup, routePin } from "./pin.ts";
-import path from "node:path";
 import { MAX_OBSERVER_CONTEXT_MESSAGES } from "@prism-shadow/ema-cognition/input-xml.js";
-import { parseStringRecord, resolveConfigRelativePath } from "@prism-shadow/ema-core/config.js";
-import { readRegularFileBounded } from "@prism-shadow/ema-cognition/safe-file-read.js";
+import { parseStringRecord } from "@prism-shadow/ema-core/config.js";
 import { worldDbPath, worldSection, type WorldSettings } from "@prism-shadow/ema-world/settings.js";
 import type { EmaActivitiesConfig } from "@prism-shadow/ema-penguin/activities.js";
 import type { SharedRoute } from "@prism-shadow/ema-world/contact.js";
@@ -15,7 +12,6 @@ export interface EmaWorldQQBotConfig {
   dbPath: string;
   appId: string;
   appSecret?: string;
-  appSecretFile?: string;
   transport: "websocket" | "webhook" | "passive";
   sandbox: boolean;
   defaultPersona?: string;
@@ -63,24 +59,8 @@ export function qqChannelPersona(
   return openId && Object.hasOwn(map, openId) ? map[openId] : undefined;
 }
 
-const MAX_APP_SECRET_FILE_BYTES = 4096;
-
-export function resolveQQBotAppSecret(
-  cfg: Pick<EmaWorldQQBotConfig, "appSecret" | "appSecretFile">,
-): string {
-  if (cfg.appSecretFile) {
-    const resolved = path.resolve(cfg.appSecretFile);
-    if (!fs.existsSync(resolved)) {
-      throw new Error(`[EMA Config Panic] qqbot.app_secret_file not found: ${resolved}`);
-    }
-    return readRegularFileBounded(resolved, MAX_APP_SECRET_FILE_BYTES, "qqbot.app_secret_file")
-      .toString("utf8")
-      .trim();
-  }
-  return (cfg.appSecret || "").trim();
-}
-
-export function qqBotConfig(cfg: QQSettings, dbPath = worldDbPath(cfg, "qqbot")): EmaWorldQQBotConfig {
+export function qqBotConfig(cfg: QQSettings, dbPath = worldDbPath(cfg, "qqbot"),
+  options: Readonly<Record<string, unknown>> = {}): EmaWorldQQBotConfig {
   const obj = worldSection(cfg, "qqbot"), sourcePath = cfg.configPath;
   for (const [personaId, pin] of Object.entries(cfg.activities?.personas ?? {})) {
     if (pin.world === "qqbot" && !parseQQBotChannelId(pin.channelId)) {
@@ -110,40 +90,22 @@ export function qqBotConfig(cfg: QQSettings, dbPath = worldDbPath(cfg, "qqbot"))
   if (limit !== undefined && (typeof limit !== "number" || !Number.isSafeInteger(limit) || limit < 0)) {
     throw new Error(`[EMA Config Panic] Invalid world.qqbot.proactive_daily_limit in ${sourcePath}`);
   }
-  const rawTransport = typeof obj.transport === "string" ? obj.transport.trim() : "websocket";
-  if (rawTransport !== "websocket" && rawTransport !== "webhook" && rawTransport !== "passive") {
-    throw new Error(
-      `[EMA Config Panic] Invalid world.qqbot.transport '${rawTransport}' in ${sourcePath} (expected websocket | webhook | passive)`,
-    );
-  }
+  const transport = options.transport ?? "websocket";
+  if (transport !== "websocket" && transport !== "webhook" && transport !== "passive")
+    throw Error("Invalid Penguin QQ Bot transport.");
+  const text = (v: unknown) => typeof v === "string" ? v.trim() : "";
   return {
     dbPath,
-    appId: typeof obj.app_id === "string" ? obj.app_id.trim() : "",
-    appSecret:
-      typeof obj.app_secret === "string" && obj.app_secret.trim()
-        ? obj.app_secret.trim()
-        : undefined,
-    appSecretFile:
-      typeof obj.app_secret_file === "string" && obj.app_secret_file.trim()
-        ? resolveConfigRelativePath(obj.app_secret_file, sourcePath)
-        : undefined,
-    transport: rawTransport,
-    sandbox: Boolean(obj.sandbox),
-    defaultPersona:
-      typeof obj.default_persona === "string" && obj.default_persona.trim()
-        ? obj.default_persona.trim()
-        : undefined,
+    appId: text(options.appId),
+    appSecret: text(options.appSecret) || undefined,
+    transport,
+    sandbox: options.sandbox === true,
+    defaultPersona: cfg.world.bindings?.qqbot?.trim() || undefined,
     personaByOpenId: parseStringRecord(obj.persona_by_openid),
     aliases: parseStringRecord(obj.aliases),
     ...(limit !== undefined ? { proactiveDailyLimit: limit } : {}),
-    observerToken:
-      typeof obj.observer_token === "string" && obj.observer_token.trim()
-        ? obj.observer_token.trim()
-        : undefined,
-    observerWsUrl:
-      typeof obj.observer_ws_url === "string" && obj.observer_ws_url.trim()
-        ? obj.observer_ws_url.trim()
-        : undefined,
+    observerToken: text(options.observerToken) || undefined,
+    observerWsUrl: text(options.observerWsUrl) || undefined,
     observerGroups: Array.isArray(obj.observer_groups)
       ? obj.observer_groups.map((g) => String(g ?? "").trim()).filter(Boolean)
       : undefined,
@@ -166,28 +128,16 @@ export function qqBotConfig(cfg: QQSettings, dbPath = worldDbPath(cfg, "qqbot"))
   };
 }
 
-export function qqDefaultPersona(cfg: QQSettings, qq = qqBotConfig(cfg)) {
-  return cfg.world.bindings?.qqbot?.trim() || qq.defaultPersona;
-}
-
-// Called inside the host's locked update, together with [world.bindings].
-export function setQQDefaultPersona(world: Record<string, unknown>, target: string | null) {
-  const table: Record<string, unknown> = world.qqbot && typeof world.qqbot === "object" ? { ...world.qqbot } : {};
-  if (target) table.default_persona = target;
-  else delete table.default_persona;
-  world.qqbot = table;
-}
-
 /** The official and observer IDs must identify one peer on one pinned route. */
-export function contactFor(world: string, channel: string, persona: string, config?: QQSettings):
+export function contactFor(appId: string, world: string, channel: string, persona: string, config?: QQSettings):
     (SharedRoute & { device: { account: string; pin: string } }) | undefined {
   if (world !== "qqbot" || !config) return;
   const target = config.activities?.personas?.[persona];
   if (target?.channelId !== channel) return;
-  const pin = pinnedGroup(persona, config.world.bindings?.[world], target.world, channel,
+  const pin = pinnedGroup(appId, persona, config.world.bindings?.[world], target.world, channel,
     target.allowRouteDrift, worldSection(config, world));
   if (!pin) return;
-  const {appId, group} = pin;
+  const {group} = pin;
   const q = qqBotConfig(config);
   const people = Object.entries(q.observerUserMap ?? {}).filter(([, id]) => String(id) !== String(q.observerBotUserId));
   if (people.length !== 1) return;

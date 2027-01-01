@@ -17,7 +17,6 @@ type Link = {
 type Access = {
   transport: { open(channel: Channel): Link | Promise<Link> }
   voice?: {
-    register(client: string, key: string, value: { remark: string }): boolean
     revoke(client: string): void
   }
   label: string
@@ -126,8 +125,7 @@ export function roomAccess(access: Access) {
         if (closed || !isResidentFrame(frame)) return false
         if (frame.type !== 'offer' || frame.kind !== 'say') return channel.send(frame)
         const { voice: _, ...offer } = frame
-        const voiced = voice?.register(client, 'encounter:' + frame.id, { remark: frame.text })
-        return channel.send(voiced ? { ...offer, voice: true } : offer)
+        return channel.send(offer)
       },
     })
     async function send(frame: ResidentInput) {

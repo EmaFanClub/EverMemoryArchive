@@ -19,7 +19,6 @@ import { readRuntimeCheckpoint } from "@prism-shadow/ema-penguin/runtime-lease.j
 import { PenguinServerLLMClient } from "@prism-shadow/ema-penguin/llm-client.js";
 import { emptyMetrics } from "@prism-shadow/ema-penguin/pricing.js";
 import type { EmaWorld } from "@prism-shadow/ema-world/interfaces.js";
-import { updateEmaWorldConfig } from "@prism-shadow/ema-penguin/project-write.js";
 import { readLibraryPackage, installSkill } from "@prismshadow/penguin-core";
 import { getAgentStateDir } from "@prism-shadow/ema-penguin/paths.js";
 import { resolveEmaConfig } from "../src/module.js";
@@ -56,6 +55,8 @@ function mountActor() {
   return host;
 }
 const fetchMock = vi.fn<typeof fetch>();
+let settings: Record<string, unknown>;
+let senses: ReturnType<typeof createSenseRuntime>;
 const reload = vi.fn();
 const cfg = () => resolveEmaConfig({ dataRoot });
 function plantSkillCopy(id: string) {
@@ -77,8 +78,7 @@ async function call(verb: string, id?: string, opts: Record<string, unknown> = {
     bind: (id: string, persona: string | null) => worlds.get(id)?.setDefaultPersona?.(persona),
     router: { read: reload },
   } as unknown as WorldClient;
-  const getTtsSynthesizer = () => createSenseRuntime(cfg().configPath).refreshSensesFromConfig();
-  const command = installed ?? teacherCommand({ dataRoot, worldClient, getTtsSynthesizer, actors: actor });
+  const command = installed ?? teacherCommand({ dataRoot, worldClient, getTtsSynthesizer: senses.getTtsSynthesizer, actors: actor });
   let action!: (...args: unknown[]) => Promise<void>;
   const flags = new Set<string>();
   let output = "",
@@ -120,6 +120,8 @@ async function call(verb: string, id?: string, opts: Record<string, unknown> = {
 const guide = readLibraryPackage(join(import.meta.dirname, "..")).skills.find(skill => skill.name === "ema-teacher")!;
 beforeEach(async () => {
   dataRoot = mkdtempSync(join(tmpdir(), "ema-teacher-"));
+  settings = {};
+  senses = createSenseRuntime(() => settings);
   await installSkill(dataRoot, caller.projectId, caller.agentId, guide);
   reload.mockReset();
   vi.stubGlobal(
@@ -147,11 +149,11 @@ afterEach(() => {
 });
 
 it("charges only the inspected companion's confirmed setup once, and preserves its ledger", async () => {
-  const { personasDir, configPath } = cfg();
-  const senses = createSenseRuntime(configPath, () => "private-fixture");
+  const { personasDir } = cfg();
+  settings.minimaxApiKey = "private-fixture";
   const dailyCostForSessions = vi.fn().mockResolvedValue([{ date: "2026-12-22", cost: 0.02 }]);
   const cmd = teacherCommand({
-    dataRoot, actors: actor, getTtsSynthesizer: senses.refreshSensesFromConfig,
+    dataRoot, actors: actor, getTtsSynthesizer: senses.getTtsSynthesizer,
   }, { dailyCostForSessions });
   const run = (verb: string, id?: string, opts = {}, who = caller) => call(verb, id, opts, who, cmd);
   const clock = vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-12-22T04:00:00Z"));
@@ -225,20 +227,14 @@ function studio(isAdmin = true, sessionVia = "desktop", deps: Parameters<typeof 
   return studioApp({ dataRoot, ...deps }, { userId: "owner", isAdmin }, sessionVia);
 }
 
-function projectVoice(configPath: string, hasDefault = false) {
-  const tts = { provider: "minimax", api_key: "private-fixture", ...(hasDefault && { voice_id: "default" }) };
-  writeFileSync(configPath, stringify({ ...parse(readFileSync(configPath, "utf8")), senses: { tts } }));
-}
-
 it("Studio companion settings read without acting, change only with consent and reject stale edits", async () => {
   const host = mountActor(), id = "quiet";
   await call("create", id, { name: "Reader", pause: true, confirm: true });
   fetchMock.mockClear();
-  const { configPath } = cfg();
-  projectVoice(configPath);
+  settings.minimaxApiKey = "private-fixture";
   const app = studio(true, "password", {
     actors: { ...host, managed: () => undefined, port: () => undefined },
-    getTtsSynthesizer: () => createSenseRuntime(configPath).refreshSensesFromConfig(),
+    getTtsSynthesizer: senses.getTtsSynthesizer,
   });
   const root = "/api/plugins/@penguinharness/use-ema/persona/";
   const read = async (key: string) => (await app.request(root + key + "?id=" + id)).json();
@@ -279,29 +275,13 @@ it("Studio companion settings read without acting, change only with consent and 
   expect(fetchMock).not.toHaveBeenCalled();
 });
 
-it("keeps voice credentials in Penguin, picks up removal and respects existing project settings", async () => {
+it("reserves budget changes for an authenticated administrator", async () => {
   const root = "/api/plugins/@penguinharness/use-ema";
   for (const guest of [studio(false), studio(true, "token"), studio(true, "unknown")]) {
     for (const target of ["/budget", "/api/budget/", "/budget/"]) {
       expect((await guest.request(root + target, { method: "PUT" })).status).toBe(403);
     }
   }
-  const { configPath } = cfg();
-  const original = readFileSync(configPath);
-  const shared = vi.fn<() => string | undefined>(() => "private-fixture-shared");
-  const { refreshSensesFromConfig: current } = createSenseRuntime(configPath, shared);
-  const app = studio(true, "password", { getTtsSynthesizer: current });
-  expect((await app.request(root + "/settings/voice")).status).toBe(404);
-  expect((await app.request(root + "/api/settings/voice/", { method: "POST" })).status).toBe(404);
-  expect(current()).toMatchObject({ isConfigured: false, canSelectVoice: true });
-  shared.mockReturnValue(undefined);
-  expect(current()).toBeNull();
-  expect(readFileSync(configPath)).toEqual(original);
-  projectVoice(configPath, true);
-  shared.mockClear().mockReturnValue("private-fixture-shared");
-  expect(current()).toMatchObject({ isConfigured: true });
-  expect(shared).not.toHaveBeenCalled();
-  expect(fetchMock).not.toHaveBeenCalled();
 });
 
 it.each([true, false])("sets one Studio voice without audition (has default: %s)", async (hasDefault) => {
@@ -317,7 +297,8 @@ it.each([true, false])("sets one Studio voice without audition (has default: %s)
   }
   fetchMock.mockClear();
   expect((await set(opts)).stage).toBe("not_configured");
-  projectVoice(configPath, hasDefault);
+  settings.minimaxApiKey = "private-fixture";
+  if (hasDefault) settings.ttsVoiceId = "default";
   const original = readFileSync(configPath);
   expect((await call("voice", id, opts, { ...caller, isAdmin: false })).stage).toBe("access_denied");
   expect((await set({ select: opts.select })).stage).toBe("confirmation_required");
@@ -333,8 +314,7 @@ it.each([true, false])("sets one Studio voice without audition (has default: %s)
   fetchMock.mockImplementation(async () => Response.json({
     base_resp: { status_code: 0 }, data: { audio: "49443301020304050607" },
   }));
-  const senses = createSenseRuntime(configPath);
-  const app = createUseEmaRoutes({ dataRoot, getTtsSynthesizer: senses.refreshSensesFromConfig });
+  const app = createUseEmaRoutes({ dataRoot, getTtsSynthesizer: senses.getTtsSynthesizer });
   for (const actor of [id, "other"]) {
     const response = await app.request("/api/plugins/@penguinharness/use-ema/persona/voice", {
       method: "POST", headers: { "content-type": "application/json" },
@@ -611,9 +591,6 @@ it("requires the correct project, installed management skill, authority and conf
 });
 
 it("discovers an unrelated adapter; loading, setup and connectivity are independent and never imply delivery", async () => {
-  updateEmaWorldConfig(cfg().configPath, (w) => {
-    w.installed = ["qqbot"];
-  });
   expect((await call("inspect", "qqbot")).worlds).toEqual([
     { id: "qqbot", mounted: false, next: "check_plugin" },
   ]);
@@ -835,14 +812,14 @@ it("a separately granted Teacher resident uses the same first-turn device proof 
     expect(seen).toEqual([]);
     const raw = parse(readFileSync(path, "utf8")) as any;
     raw.world = { ...raw.world, bindings: { qqbot: id }, qqbot: {
-      default_persona: id, app_id: "123", observer_groups:["77"], observer_group_map:{fixture:"77"} } };
+      observer_groups:["77"], observer_group_map:{fixture:"77"} } };
     raw.activities = { personas: { [id]: {world:"qqbot", channel_id:channel, allow_route_drift:false, initiative:"outgoing"} } };
     writeFileSync(path, stringify(raw));
     const { contact } = await import("../../ema-world-qqbot/src/contact.js");
-    host.local = world => world === "qqbot" ? { contact } : undefined;
+    host.local = world => world === "qqbot" ? { contact: contact("123") } : undefined;
     const { routeFor } = await import("../../ema-world-qqbot/src/delivery.ts");
     const { instance } = JSON.parse(readFileSync(join(dir, "owner.json"),"utf8"));
-    const { pin } = routeFor(id, raw, live)!;
+    const { pin } = routeFor("123", id, raw, live)!;
     writeFileSync(join(dir, "outside-grant.json"), JSON.stringify({actor:id,instance,pin,anytime:true}), {mode:0o600});
     const persona = join(cfg().personasDir,id), archive = join(persona,"chat-session.json");
     const savedChat = () => chatStore(persona).read()!;

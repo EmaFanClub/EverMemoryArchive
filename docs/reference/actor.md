@@ -8,7 +8,7 @@
 | --- | --- | --- |
 | 世界来信 | [QQ 转交来信](world.md#事件与来信)，收件箱[核对角色和频道](../../packages/ema-actor/src/world-dispatch.ts#L110)。[`receiveWorld`](../../packages/ema-actor/src/world.ts) 结合收件人的见闻处理这一批话 | 有回复权限才可发回原频道。延迟提醒到期也走这里，不伪造新来信 |
 | 工坊与 Room 私聊 | [私聊入口](../../packages/ema-actor/src/private-chat.ts#L113)把来信原文和现场线索交给 [`receivePrivate`](../../packages/ema-actor/src/world.ts)，由[感知](../../packages/ema-cognition/src/world-turn.ts#L78)组织本轮输入 | 多段发言合为一句台词。她也可以只行动或保持沉默 |
-| 自主观察 | [时钟到点](../../packages/ema-actor/src/clock.ts#L251)，[Actor 复查时机](../../packages/ema-actor/src/observation.ts#L202)。[复核时效和权限](../../packages/ema-actor/src/host.ts#L170)后，[`observeWorld`](../../packages/ema-actor/src/observation.ts) 接收现场、通知和可用动作 | 可以回应来访者、操作物件，也可以保持沉默。没有住处也能感知时间和世界通知 |
+| 自主观察 | [时钟到点](../../packages/ema-actor/src/clock.ts#L251)，[Actor 复查时机](../../packages/ema-actor/src/observation.ts#L202)。[复核时效和权限](../../packages/ema-actor/src/host.ts#L169)后，[`observeWorld`](../../packages/ema-actor/src/observation.ts) 接收现场、通知和可用动作 | 可以回应来访者、操作物件，也可以保持沉默。没有住处也能感知时间和世界通知 |
 
 **群友问「读到哪一页了？」** [HD0](../../plugins/ema-world-room-hd0/resident/continuity.mjs#L78) 在书源有效时报告怜正在读的书和页码。[感知](../../packages/ema-cognition/src/context-perception.ts#L21)核实现场，过期就不拿旧页码当现况。她也可能想起昨晚私聊里的「等我回来一起读」，却只回「第 314 页」。调用 `post` 时，[`InboundClaim.post`](../../packages/ema-actor/src/actions.ts)就把话交给 QQ，逐条等平台确认。
 
@@ -24,7 +24,7 @@
 
 **平台确认发言、回合成功提交、后台整理经历是三件事。** 假如 QQ 已确认「第 314 页」，第二句回执丢失，随后模型断流。来信和「第 314 页」已经入档。不能把第二句记成她说过的话，也不能断言群友没收到。
 
-1. **原频道确认一条，保存一条。** [`recordWorldPost`](../../packages/ema-actor/src/actions.ts) 用原世界、频道和消息编号防重。已确认的第一句和来信[一起写入](../../packages/ema-actor/src/actions.ts#L131)，同一次 `post` 的后续气泡逐条保存。[工具输出](../../plugins/use-ema/tests/actor-observation.spec.ts#L1578)和 `queued` 都不能替代平台回执。
+1. **原频道确认一条，保存一条。** [`recordWorldPost`](../../packages/ema-actor/src/actions.ts) 用原世界、频道和消息编号防重。已确认的第一句和来信[一起写入](../../packages/ema-actor/src/actions.ts#L131)，同一次 `post` 的后续气泡逐条保存。[工具输出](../../plugins/use-ema/tests/actor-observation.spec.ts#L1579)和 `queued` 都不能替代平台回执。
 2. **整轮成功才提交进度。** 外部世界没有确认发言时，[只补记来信](../../packages/ema-actor/src/actions.ts#L151)。工坊与 Room 私聊则[成对提交来信和回复](../../packages/ema-actor/src/world.ts#L75)，有编号时连同[完成标记](../../packages/ema-transcript/src/store.ts#L219)一起写。空回复表示正常沉默，断流不算沉默。
 3. **从原始对话整理经历（D0）。** 这代会话若还没有起点，首次随平台回执写入前台记录时就[保存会话 ID 和本轮开始时的日志位置](../../packages/ema-transcript/src/store.ts#L249)。默认记忆下次[整理](memory.md#后台整理与回忆索引)也能从这里续读，不漏首批已确认的原话，不重抄此前的旧档。此时只确定起点，不推进已见进度，也不留下失败任务的模型句柄。
 
@@ -44,7 +44,7 @@
 | --- | --- |
 | 排队 | Actor 用 [`inActorTurn`](../../packages/ema-actor/src/session.ts) 按角色排队。轮到时取得[角色的回合锁](../../packages/ema-actor/src/chat.ts#L33)，再读快照，直到收尾才释放。[重置聊天](../../packages/ema-actor/src/chat.ts#L87)也排这条队。等待模型时不占[会话库的写锁](storage.md#会话与锁)，设备回执仍可写入 |
 | 准备 | Actor 核验安装授权，从当时的快照取现场。核对 Penguin 会话时可并行[选取原话](memory.md#微做梦)。Actor 按[实际接通的句柄](../../packages/ema-actor/src/session.ts#L107)取记忆，重建会话也保留本轮感知 |
-| 发出前 | Actor 复核权限。有工具时， [挂到实际句柄上](../../packages/ema-actor/src/session.ts#L120)。自主观察还要[复核时效并预留预算](../../packages/ema-actor/src/host.ts#L173)。若将复用旧句柄，[先从存档取下](../../packages/ema-actor/src/session.ts#L137)，免得下一轮接上未提交的内容 |
+| 发出前 | Actor 复核权限。有工具时， [挂到实际句柄上](../../packages/ema-actor/src/session.ts#L120)。自主观察还要[复核时效并预留预算](../../packages/ema-actor/src/host.ts#L172)。若将复用旧句柄，[先从存档取下](../../packages/ema-actor/src/session.ts#L137)，免得下一轮接上未提交的内容 |
 | 接单与执行 | Penguin 接受任务才[消费本批观察](attention.md#提交与消费)。宿主用 [`readCalls`](../../plugins/use-ema/src/services/penguin-tools.ts) 取当前调用记录，Actor 核对工具名和完整参数，[同一编号只受理一次](../../packages/ema-actor/src/mcp.ts#L79)。工具成功也不保证整轮成功 |
 | 收尾 | 任务结束、失败或取消都[撤下工具并等在途调用](../../packages/ema-actor/src/session.ts#L128)。成功时取本轮应写的记录，复核授权、角色、Agent、重置代次与日志位置，才由 [`ActorStore.update`](../../packages/ema-transcript/src/store.ts) 保存进度和可续句柄。成功返回时[已经提交](../../packages/ema-actor/src/session.ts#L63) |
 
@@ -63,7 +63,7 @@
 
 [复盘](../../packages/ema-penguin/src/llm-client.ts#L278)和[压缩估算](../../packages/ema-training/src/dreamer.ts#L610)才读 trace，前台不逐轮扫描。[记忆选位](../../packages/ema-actor/src/memory.ts#L125)单独调用 `streamProjectModel`，不占角色句柄。[提示缓存命中量](../../packages/ema-penguin/src/llm-client.ts#L676)按复用的输入 token 计，不能凭命中判断会话身份。
 
-工坊私聊默认「跟随角色」，依次看[角色与全局设置](../../packages/ema-penguin/src/model-catalog.ts#L22)、[当前项目默认模型](../../packages/ema-penguin/src/model-catalog.ts#L35)和目录推荐。为伙伴[另存的模型选择](../../plugins/use-ema/tests/chat-archive.spec.ts#L299)有效时优先；选回「跟随角色」并保存即可清除。
+工坊私聊可从输入区的模型按钮打开 [Penguin 模型选择器](../../plugins/ema-studio/studio/models.ts#L59)。选中并保存后，只影响你在该项目、该机器上与这位伙伴的私聊。取消不改。保存「跟随角色」清除[个人选择](../../plugins/use-ema/tests/chat-archive.spec.ts#L299)，恢复[角色和全局设置](../../packages/ema-penguin/src/model-catalog.ts#L22)、[项目默认](../../packages/ema-penguin/src/model-catalog.ts#L35)与目录推荐的顺序。
 
 ## 回执与重置交错
 
@@ -81,4 +81,4 @@
 - **外部来信。** [行动](../../packages/ema-actor/src/actions.ts#L92)和[回复](../../packages/ema-actor/src/actions.ts#L119)共用这一批来信的处理记录，交给世界前停用自动重试。只有发言和动作都未交出或都在执行前被明确拒绝，来信才可重新排队。已生效或结果不明的操作[不自动重放](storage.md#世界与适配器)。
 - **私聊断线。** [按项目、角色、来源和编号核对](storage.md#私聊回执与重试)。有完成记录就取原答复，只有认领记录不自动重做。去掉首尾空白后正文不同会[报冲突](../../packages/ema-transcript/src/turn-receipts.ts#L37)，只改附件不重新看图。无编号请求不保证防重。
 
-工坊「核对并重试上条」[沿用原编号](../../plugins/ema-studio/studio/chat.ts#L56)，直接再发会开启新一轮。[Room](../../packages/ema-world/src/turn-delivery.ts) 已收到点头动作但查不到答复时，不补发来信，也不把缺失的台词当作沉默。
+工坊「核对并重试上条」[沿用原编号](../../plugins/ema-studio/studio/chat.ts#L54)，直接再发会开启新一轮。[Room](../../packages/ema-world/src/turn-delivery.ts) 已收到点头动作但查不到答复时，不补发来信，也不把缺失的台词当作沉默。

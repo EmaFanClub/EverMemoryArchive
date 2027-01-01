@@ -9,7 +9,6 @@
  */
 
 import path from "node:path";
-import { readRegularFileBounded } from "../safe-file-read.js";
 import { postHttpsPublicPinned, type PublicDnsLookupFn } from "@prism-shadow/ema-world/net-guard.js";
 import { DEFAULT_STT_MODEL, validateSttEndpointUrl } from "./config.js";
 import {
@@ -161,27 +160,6 @@ async function withSttConcurrencySlot<T>(fn: () => Promise<T>): Promise<T> {
   }
 }
 
-function resolveSttApiKey(cfg: EmaSttConfig): string | null {
-  if (typeof cfg.apiKey === "string" && cfg.apiKey.trim()) {
-    return cfg.apiKey.trim();
-  }
-  if (typeof cfg.apiKeyFile === "string" && cfg.apiKeyFile.trim()) {
-    try {
-      const content = readRegularFileBounded(
-        cfg.apiKeyFile.trim(),
-        4096,
-        "stt.api_key_file",
-      )
-        .toString("utf8")
-        .trim();
-      return content || null;
-    } catch {
-      return null;
-    }
-  }
-  return null;
-}
-
 function sanitizeTranscript(raw: unknown): string {
   if (typeof raw !== "string") return "";
   const cleaned = raw
@@ -209,7 +187,7 @@ export class OpenAICompatibleSttTranscriber implements EmaSttTranscriber {
     this.cfg = cfg;
     this.customFetchImpl = options?.fetchImpl;
     this.lookupImpl = options?.lookupImpl;
-    this.apiKey = resolveSttApiKey(cfg);
+    this.apiKey = cfg.apiKey?.trim() || null;
     let url: string | null = null;
     try {
       url = cfg.baseUrl ? validateSttEndpointUrl(cfg.baseUrl) : null;

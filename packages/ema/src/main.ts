@@ -14,11 +14,14 @@ import { registerHubCognitiveRoutes } from "./world/hub-cognitive-routes.js";
 import { registerHubMemoryAndMemoRoutes } from "./world/hub-memory-memo-routes.js";
 import { requestWorld } from "@prism-shadow/ema-world/world-http.js";
 import { WorldProcess } from "@prism-shadow/ema-world/world-client.js";
+import type { Handlers } from "@prism-shadow/ema-world/fork-ipc.js";
+import type { WorldVoice } from "./world/world-main.js";
 
 export interface EmaEnvironment {
   dataRoot: string;
   emaDataDir?: string;
-  getMiniMaxApiKey?: () => string | undefined;
+  channels?: string[];
+  getVoiceSettings?: () => Record<string, unknown>;
   memory?: (id: string) => Memory;
   mcpUrl?: () => string | undefined;
   worldEntry?: URL;
@@ -41,7 +44,7 @@ export type Ema = Awaited<ReturnType<typeof startEma>>;
 
 /** One running application. A failed startup unwinds the same resources as stop(). */
 export async function startEma({
-  dataRoot, emaDataDir, getMiniMaxApiKey, memory, mcpUrl, personas = [], installWorlds, mount,
+  dataRoot, emaDataDir, channels, getVoiceSettings, memory, mcpUrl, personas = [], installWorlds, mount,
   worldEntry = new URL("./world/world-main.js", import.meta.url),
 }: EmaEnvironment) {
   const emaConfig = ensureEmaGlobalConfig({ dataRoot, emaDataDir });
@@ -58,7 +61,7 @@ export async function startEma({
     world.local = local;
 
     // World and media stay available until every user of them has drained.
-    const senses = createSenseRuntime(configPath, getMiniMaxApiKey);
+    const senses = createSenseRuntime(getVoiceSettings);
     const mediaScratchpad = resources.adopt(new EmaMediaScratchpad({
       dir: join(emaConfig.world.dataDir, "media-scratchpad"),
       getAudioTranscriber: senses.getSttTranscriber,
@@ -75,8 +78,9 @@ export async function startEma({
     const app = {
       stop,
       dataRoot, configPath, actors, worldClient: world,
-      worldPlugins: worlds.map(({ moduleUrl, contributionId, installation, ...meta }) => meta),
-      builtinPersonas: personas, getTtsSynthesizer: senses.refreshSensesFromConfig,
+      worldPlugins: worlds.map(({ worldId, displayName, description, packageName, capabilities, operations }) =>
+        ({ worldId, displayName, description, packageName, capabilities, operations })),
+      builtinPersonas: personas, getTtsSynthesizer: senses.getTtsSynthesizer,
     };
 
     const room = rooms.length
@@ -90,7 +94,14 @@ export async function startEma({
     const loadLatestConfig = configReader(emaConfig);
     registerHubCognitiveRoutes(world, { inbox, senses, actors, loadLatestConfig });
     registerHubMemoryAndMemoRoutes(world, loadLatestConfig);
-    await world.start({ entry: worldEntry, dataRoot, configPath, entries: [...worlds], residence: residence?.id }, inbox);
+    await world.start({ entry: worldEntry, dataRoot, configPath, channels, entries: worlds, residence: residence?.id }, inbox, {
+      voiceStatus: () => senses.getWorldTtsSynthesizer()?.getPublicStatus() ?? null,
+      async synthesize({ text, emotion }) {
+        const tts = senses.getWorldTtsSynthesizer();
+        if (!tts?.isConfigured) throw Error("Voice unavailable");
+        return tts.synthesize({ text, emotion, outputFormat: "silk" });
+      },
+    } satisfies Handlers<WorldVoice>);
     if (room) for (const { bind, paired } of rooms) {
       if (paired) actors.canVisit = room.matches;
       resources.defer(bind(paired ? room.start : room.remote));

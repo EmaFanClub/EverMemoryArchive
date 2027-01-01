@@ -60,10 +60,10 @@ export function canSelectStudioVoice(tts?: EmaTtsSynthesizer | null) {
 }
 
 // A provider voice ID, never a URL, config fragment, key or arbitrary TTS options.
-const valid = (value: string, cfg: EmaGlobalConfig, tts?: EmaTtsSynthesizer | null) =>
+const valid = (value: string, tts?: EmaTtsSynthesizer | null) =>
   /^[a-zA-Z0-9][a-zA-Z0-9_. ()-]{0,127}$/.test(value) && value === value.trim() &&
   !/^(sk[-_]|bearer )/i.test(value) &&
-  (tts instanceof MiniMaxTtsSynthesizer ? tts.acceptsVoiceId(value) : value !== cfg.senses?.tts?.apiKey);
+  (!(tts instanceof MiniMaxTtsSynthesizer) || tts.acceptsVoiceId(value));
 
 // Keep private host settings out of character exports. Reusing an ID after deleting
 // a companion must not assign the new companion its predecessor's voice.
@@ -87,7 +87,7 @@ export function toneSetting(
     if (!st) return null;
     if (!st.isFile() || st.size > 128 || st.nlink !== 1) throw Error("invalid_binding");
     const value = readFileSync(path, "utf8");
-    if (!valid(value, cfg, tts)) throw Error("invalid_voice");
+    if (!valid(value, tts)) throw Error("invalid_voice");
     return value;
   }
   let selected = read();
@@ -103,7 +103,7 @@ export function toneSetting(
   }
   if (change === undefined) return status("status");
   if (change !== null && !canSelectVoice) return { ok: false, stage: "not_configured" };
-  if (change !== null && !valid(change, cfg, tts)) return status("invalid_voice", false);
+  if (change !== null && !valid(change, tts)) return status("invalid_voice", false);
   if (selected === change) return status("unchanged");
   if (change === null) unlinkSync(path);
   else {

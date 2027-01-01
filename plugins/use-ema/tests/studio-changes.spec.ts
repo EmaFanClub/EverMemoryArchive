@@ -1,7 +1,5 @@
-import { qqBotConfig } from "../../ema-world-qqbot/src/config.js";
-import { EmaWorldQQBotPlugin, WORLD_ID } from "../../ema-world-qqbot/src/index.js";
 import { studioApp, studioPath as root } from "./studio.js";
-import { updateEmaWorldConfig } from "@prism-shadow/ema-penguin/project-write.js";
+import { bindWorld } from "@prism-shadow/ema-penguin/project-write.js";
 import { randomUUID } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -32,7 +30,7 @@ afterEach(() => {
   rmSync(dataRoot, { recursive: true, force: true });
 });
 
-function studio(user = userId, sessionVia = "desktop", isAdmin = true, worlds: Pick<UseEmaRuntimeOptions, "worldClient" | "worldPlugins"> = {}) {
+function studio(user = userId, sessionVia = "desktop", isAdmin = true, worlds: Pick<UseEmaRuntimeOptions, "worldClient"> = {}) {
   const app = studioApp({ dataRoot, ...worlds }, { userId: user, isAdmin }, sessionVia);
   const post = (path: string, body: object, edit?: object) => app.request(root + path, {
     method: "POST", body: JSON.stringify(body), headers: {
@@ -61,69 +59,36 @@ it("derives the operator from Penguin, not an asserted identity or a local token
   expect(await (await app.request(root + "/persona?id=" + id)).json()).toMatchObject({ persona: { profile: owner.expected } });
 });
 
-it("records a saved QQ configuration once without claiming a failed gateway reload succeeded", async () => {
-  let verified = false;
-  const rpc = vi.fn(async (path: string) => {
-    if (path === "/world/qqbot/actions/probe") return { ok: verified };
-    return { ok: false, error: "gateway-offline", status: { gatewayState: "closed" } };
-  });
-  const manifest = JSON.parse(readFileSync(new URL("../../ema-world-qqbot/ifaces.json", import.meta.url), "utf8"));
-  const worldPlugins = manifest.modules.EmaWorldQQBotPlugin.contributes["UseEmaPlugin.worlds"];
-  const source = new EmaWorldQQBotPlugin().world();
-  const worldClient = {
-    mounted: new Map([[WORLD_ID, {}]]), router: { read: rpc },
-    local: (key: string) => key === WORLD_ID ? source : undefined,
-  } as unknown as WorldClient;
-  const { post, read } = studio(userId, "desktop", true, { worldClient, worldPlugins });
-  const body = { action: "configure", connector: "qqbot", config: { appId: "1020001", appSecret: "private-fixture" } };
-  const requestId = randomUUID();
-  const save = () => post("/world-config", body, { requestId });
-  expect(await (await save()).json()).toMatchObject({ success: false, saved: false });
-  expect((await read()).count).toBe(0);
-  verified = true;
-  const response = await save();
-  expect(await response.json()).toMatchObject({ success: false, saved: true, connected: false, error: "gateway-offline" });
-  expect(qqBotConfig(resolveEmaConfig({ dataRoot })).appId).toBe("1020001");
-  const log = await read(sessionId, true);
-  expect(log.count).toBe(1);
-  expect(log.summary).toMatch(/已保存.*未连接/);
-  expect(JSON.stringify(log)).not.toMatch(/private-fixture|gateway-offline/);
-  expect((await save()).headers.get("X-Ema-Replayed")).toBe("1");
-  expect(rpc).toHaveBeenCalledTimes(3); // two probes, one reconnect
-
-  // A transport exception is not the gateway's public reply.
-  rpc.mockResolvedValueOnce({ ok: true }).mockRejectedValueOnce(new Error(body.config.appSecret));
-  const failed = await post("/world-config", body, { requestId: randomUUID() });
-  const result = await failed.json();
-  expect(result).toMatchObject({ success: false, saved: true, connected: false, error: "配置已保存，但热重载 QQ 网关失败。" });
-  expect(JSON.stringify([result, await read(sessionId, true)]).includes(body.config.appSecret)).toBe(false);
-});
-
 it("keeps a saved default companion distinct from the running World's binding", async () => {
   const mounted = new Map();
   let active: string | null = null;
   const status = () => ({ configured: true, connection: "ready", defaultBinding: { personaId: active, hasOverrides: true } });
-  const inspect = vi.fn(status);
-  const bind = (_: string, persona: string | null) => { active = persona; };
+  const inspect = vi.fn(async () => status());
+  const bind = vi.fn(async (_: string, persona: string | null) => { active = persona; });
   const { post, read } = studio(userId, "desktop", true, { worldClient: { mounted, bind, inspect } as unknown as WorldClient });
-  const save = (personaId: string) =>
-    post("/world-config", { action: "bind", connector: "qqbot", personaId }, { requestId: randomUUID() });
+  const save = (personaId: string, requestId = randomUUID()) =>
+    post("/worlds", { worldId: "qqbot", personaId }, { requestId });
 
-  expect(await (await save(id)).json()).toMatchObject({
+  expect((await save(id)).status).toBe(409);
+  mounted.set("qqbot", { binding: true });
+  expect((await save("not-found")).status).toBe(404);
+  expect((await read()).count).toBe(0);
+  bind.mockRejectedValueOnce(new Error("offline"));
+  const requestId = randomUUID();
+  expect(await (await save(id, requestId)).json()).toMatchObject({
     saved: true, applied: false, boundPersona: id, message: expect.stringContaining("尚未确认生效"),
   });
   expect((await read(sessionId, true)).summary).toContain("已保存默认伙伴设置");
 
-  mounted.set("qqbot", { binding: true, setup: true });
+  expect((await save(id, requestId)).headers.get("X-Ema-Replayed")).toBe("1");
+  expect(bind).toHaveBeenCalledTimes(1);
   expect(await (await save(id)).json()).toMatchObject({ saved: true, applied: true });
-  expect(await (await save("")).json()).toMatchObject({
-    saved: true, applied: true, message: expect.not.stringContaining("仅接收不回复"),
-  });
+  expect(await (await save("")).json()).toMatchObject({ saved: true, applied: true, boundPersona: "" });
 
   // Another writer changes a saved default while the live adapter is being checked.
   const count = (await read()).count;
-  inspect.mockImplementationOnce(() => {
-    updateEmaWorldConfig(resolveEmaConfig({ dataRoot }).configPath, w => { w.bindings = { qqbot: "other" }; });
+  inspect.mockImplementationOnce(async () => {
+    await bindWorld(resolveEmaConfig({ dataRoot }).configPath, undefined, "qqbot", "other");
     return status();
   });
   expect((await save(id)).status).toBe(409);
@@ -172,18 +137,17 @@ it("keeps manual edits without Teacher, excludes private values and acknowledges
   setEditSession();
   const local = vi.fn((url: string, init: RequestInit) => app.request(url, init));
   vi.stubGlobal("fetch", local);
-  const workspacePath = join(dataRoot, "fixture-private-workspace");
-  const workspace = await editFetch(root + "/persona/memory", {
-    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id, action: "workspace", workspacePath }),
+  const note = { id, action: "add", title: "fixture-private-title", content: "fixture-private-note" };
+  const saved = await editFetch(root + "/persona/memory", {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(note),
   });
-  expect(workspace.status).toBe(200);
+  expect(saved.status).toBe(200);
   expect(local).toHaveBeenCalledOnce();
   const first = await read("");
   expect(first).toMatchObject({ count: 1, receipts: [] });
   expect(JSON.stringify(await read(sessionId, true))).not.toContain("fixture-private");
-  const note = { id, action: "add", title: "fixture-private-title", content: "fixture-private-note" };
   const edit = { requestId: randomUUID() };
-  expect((await post("/persona/memory", note, edit)).status).toBe(200);
+  expect((await post("/persona/memory", { ...note, title: "fixture-private-second" }, edit)).status).toBe(200);
   const all = await read(sessionId, true);
   expect(all.receipts).toMatchObject([{ turn: "", editAction: "memory" }]);
   expect(all.count).toBe(2);

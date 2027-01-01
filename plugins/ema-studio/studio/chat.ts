@@ -8,9 +8,7 @@ import {
   apiUrl,
   buttonById,
   editing,
-  inputById,
   inspecting,
-  selectById,
   showError,
   state,
   toErrorMessage,
@@ -19,7 +17,7 @@ import {
 
 import { refreshCurrentSpending } from "./budget.js";
 import { editFetch } from "./changes.js";
-import { editFields, editScope, finishEdit } from "./panels.js";
+import { editScope, finishEdit } from "./panels.js";
 import {
   beginStudioReply,
   connectStage,
@@ -345,47 +343,4 @@ export async function resetChatSession() {
     if (composer() === target.key) refreshSend(target.key);
     readLater(target);
   }
-}
-
-export function renderWorkspaceBar(): void {
-  const scope = editScope();
-  if (scope?.action !== "workspace" || !scope.persona || scope.persona !== state.currentId) return;
-  const { signal, persona: targetId } = scope;
-  const mode = selectById("workspace-mode-select");
-  const path = inputById("workspace-path-input");
-  const save = buttonById("btn-save-workspace");
-  if (!editing("workspace-editor") || !mode || !path || !save) return;
-  const persona = state.persona?.id === targetId ? state.persona : null;
-  const draft = editFields();
-  mode.value = (draft.mode ?? persona?.workspace?.mode) === "repo" ? "repo" : "gallery";
-  path.value = typeof draft.path === "string" ? draft.path : persona?.workspace?.path || "";
-  mode.disabled = path.disabled = save.disabled = !persona;
-  if (!persona) return;
-
-  const current = () => !signal.aborted && state.currentId === targetId && state.persona?.id === targetId;
-  save.addEventListener("click", async () => {
-    if (!current() || save.disabled) return;
-    mode.disabled = path.disabled = save.disabled = true;
-    try {
-      const res = await editFetch(apiUrl("persona/memory"), {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          id: targetId,
-          action: "workspace",
-          workspaceMode: mode.value,
-          workspacePath: path.value.trim(),
-        }),
-      });
-      const data = await res.json();
-      if (!current() || !state.persona) return;
-      if (!res.ok || !data.success || !data.workspace) throw new Error(data.error || "工作区保存失败");
-      state.persona.workspace = data.workspace;
-      finishEdit(signal);
-    } catch (err) {
-      if (current()) showError(toErrorMessage(err));
-    } finally {
-      if (!signal.aborted) mode.disabled = path.disabled = save.disabled = false;
-    }
-  }, { signal });
 }

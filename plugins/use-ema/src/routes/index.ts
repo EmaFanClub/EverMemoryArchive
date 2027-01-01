@@ -6,7 +6,6 @@ import { chatRoutes } from "./chat.js";
 import { studioReceipts } from "./edits.js";
 import { memoryRoutes } from "./memory.js";
 import { personaRoutes } from "./persona.js";
-import { settingsRoutes } from "./settings.js";
 import { worldRoutes } from "./world.js";
 import type { Operation, OperationContext, Route, Routes, UseEmaRuntimeOptions, WorkbenchRequest } from "./types.js";
 
@@ -22,7 +21,7 @@ const health: Operation = ({ globalCfg, builtinPersonas }) => {
 
 // HTTP and structured SDK calls select the same operation. Studio authorization stays on HTTP.
 const routes: Routes = {
-  ...personaRoutes, ...chatRoutes, ...archiveRoutes, ...memoryRoutes, ...worldRoutes, ...budgetRoutes, ...settingsRoutes,
+  ...personaRoutes, ...chatRoutes, ...archiveRoutes, ...memoryRoutes, ...worldRoutes, ...budgetRoutes,
   "GET /": health,
   "GET /health": health,
   "* /studio/receipts": {

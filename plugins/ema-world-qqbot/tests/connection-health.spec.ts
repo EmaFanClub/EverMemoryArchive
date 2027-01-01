@@ -88,17 +88,17 @@ it("routes a bound QQ group to its actor, records only the platform ACK and dedu
   );
   let handle: { dispose(): void } | undefined;
   try {
-    const qqbot = {
-      db_path: ":memory:",
-      app_id: "10001",
-      app_secret: "fixture",
-      transport: "websocket",
-      sandbox: false,
-      persona_by_openid: { "room-b": "other-actor" },
-    };
-    expect(new EmaWorldQQBotPlugin().world().moduleUrl).toMatch(/^file:/);
+    const qqbot = { persona_by_openid: { "room-b": "other-actor" } };
+    const get = vi.fn(() => ({ appId: "10001", appSecret: "fixture", transport: "websocket", sandbox: false, other: "ignore" }));
+    const plugin = new EmaWorldQQBotPlugin();
+    Object.assign(plugin, { pluginConfig: { get } });
+    const { moduleUrl, options } = plugin.world();
+    expect(get).toHaveBeenCalledExactlyOnceWith("ema-world-qqbot");
+    expect(moduleUrl).toMatch(/^file:/);
+    expect(options).not.toHaveProperty("other");
     const world = createWorld({
       config: { configPath: "fixture", world: { dataDir: ".", sections: { qqbot } } },
+      options,
       store,
       dbPath: ":memory:",
       dispatchToCompanion: async (req) => {
@@ -131,12 +131,8 @@ it("routes a bound QQ group to its actor, records only the platform ACK and dedu
     });
     expect(posts).toHaveLength(0);
 
-    const bind = await router.read("/world/qqbot/actions/reconfigure", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ defaultPersona: "demo-actor" }),
-    });
-    expect(bind).toMatchObject({ ok: true, status: { defaultPersona: "demo-actor" } });
+    world.setDefaultPersona?.("demo-actor");
+    expect(await status()).toMatchObject({ defaultPersona: "demo-actor" });
     expect(world.setupStatus?.()).toEqual({
       configured: true,
       connection: "ready",
@@ -251,7 +247,10 @@ describe("Track 5: Connection Self-Healing & Health Alerting", () => {
       } }, bindings: { qqbot: "current" } } },
       dbPath: ":memory:", store, dispatchToCompanion: async () => null,
     });
-    expect(mounted.setupStatus?.()?.defaultBinding?.personaId).toBe("current");
+    expect(mounted.setupStatus?.()).toMatchObject({
+      configured: false,
+      defaultBinding: { personaId: "current" },
+    });
     const webhook = createQQBotWorld({
       store,
       config: { ...config, transport: "webhook", defaultPersona: undefined },

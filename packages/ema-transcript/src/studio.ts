@@ -1,7 +1,7 @@
 // What the editor can request and what a completed write can report. No host dependencies.
 export const studioEditActions = [
   "create", "import", "persona", "memory", "world", "budget",
-  "workspace", "model", "activity", "tone", "reset",
+  "model", "activity", "tone", "reset",
 ] as const;
 export type StudioEditAction = typeof studioEditActions[number];
 export type StudioResult = { state: "saved" | "cancelled"; text: string; name?: string; oldName?: string; before?: string; after?: string };

@@ -43,8 +43,8 @@ While Mira’s chat is visible, Studio checks for new messages about every five 
 External messages show the source and sender (for example, **QQ 群聊 · 小林**)
 instead of appearing as your own. A display name is not proof of identity.
 
-A **对话模型** override applies only to your account, project and chosen companion in Studio.
-Save **跟随角色** to clear it without changing Ema’s model or the companion’s defaults.
+Choose **对话模型** through Penguin’s model picker and save. The choice applies only
+to this Studio user, project, machine and companion. Save **跟随角色** to clear it.
 
 ### Upgrading from 0.1.2
 
@@ -57,11 +57,9 @@ point an older version at the migrated archive. See [migration and recovery](../
 
 ### Optional speech
 
-An administrator can configure MiniMax in **Penguin Settings → Plugins → EMA Service**.
-Studio uses that server setting only when the project has no `[senses.tts]` section.
-Existing project settings stay in place and are not shared automatically. Never send a key to Ema.
-In a companion’s chat, use **伙伴设置 → 调整音色** to choose a **public voice ID** or follow
-the project default, if any. Saving a voice does not synthesize audio.
+An administrator sets the MiniMax key and default voice in **Penguin Settings → Plugins → EMA Service**.
+Studio ignores old TOML credentials. Never send keys to Ema or a companion.
+Use **伙伴设置 → 调整音色** for a public voice ID or follow the server default. Saving does not play audio.
 See [Studio voice and local Live2D](STAGE.md).
 
 ## Setup with Ema
@@ -82,8 +80,8 @@ and speech synthesis can incur separate charges.
 For *Have Mira call me Rain*, Ema can open a prefilled **资料与称呼** editor in her reply.
 Studio resolves Mira locally and requires a unique match. Check the name, edit the proposed
 term and save, or cancel. This sets a preference for how Mira addresses you, not her name
-or a scripted line. Each reply can propose one edit. You choose any backup file, enter
-credentials in the settings form and confirm sensitive changes yourself. A completed proposal
+or a scripted line. Each reply can propose one edit. Pick backup files yourself.
+Enter plugin credentials in Penguin settings, not in chat. A completed proposal
 shows its result in the original reply. An old proposal with no bound target cannot be applied.
 Changing the name or form of address shows both values, e.g. *Rain → River*.
 Reopening Mira’s chat shows the last successful change for her in your account and project.

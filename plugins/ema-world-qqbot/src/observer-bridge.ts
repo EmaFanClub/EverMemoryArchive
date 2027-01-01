@@ -76,7 +76,6 @@ export class QQBotObserverBridge {
     this.wsObserver = new OneBotWsObserver({
       wsUrl: cfg.observerWsUrl,
       accessToken: cfg.observerToken,
-      getAccessToken: () => deps.getConfig().observerToken,
       knownGroups: cfg.observerGroups,
       onEvent: (ev) => {
         const wsStatus = this.wsObserver.getStatus();
