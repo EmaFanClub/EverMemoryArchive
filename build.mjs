@@ -1,0 +1,29 @@
+import { execFileSync } from 'node:child_process'
+import { build } from 'esbuild'
+
+process.chdir(import.meta.dirname)
+function run(script, ...args) {
+  execFileSync(process.execPath, [script, ...args], { stdio: 'inherit' })
+}
+
+run('node_modules/typescript/bin/tsc', '--noEmit')
+run('node_modules/@prismshadow/penguin-core/bin/gen-ifaces.mjs',
+  '--project', 'tsconfig.json', '--sources', 'src', '--out', 'ifaces.json')
+
+await build({
+  entryPoints: ['src/main.ts'],
+  outfile: 'dist/main.js',
+  bundle: true,
+  platform: 'node',
+  format: 'esm',
+  target: 'node24',
+  keepNames: true,
+})
+await build({
+  entryPoints: ['studio/app.ts', 'studio/style.css'],
+  outdir: 'workbenches/ema-studio/ui',
+  bundle: true,
+  platform: 'browser',
+  format: 'esm',
+  target: 'es2022',
+})
