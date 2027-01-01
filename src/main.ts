@@ -3,13 +3,13 @@ import { Hono } from 'hono'
 import {
   Bind, Component, Interface, Use, type ClassCtx, type Opaque, type Plugin, type Slot,
 } from '@prismshadow/penguin-core/plugin'
-import { Runtime, type Partner } from './runtime.ts'
+import { Runtime, type Event, type Partner } from './runtime.ts'
 
 // Only Penguin modules can register a local resident. Their bound factory owns
 // the native session, tool permissions and approvals; a client cannot supply one.
-type SessionFactory = ConstructorParameters<typeof Runtime>[2]
+export type LocalBinding = Pick<Partner, 'open' | 'tools'>
 export interface EmaSlots {
-  locals: Slot<{ projectId: string; personaId: string; name: string }, Opaque<'SessionFactory', SessionFactory>>
+  locals: Slot<{ projectId: string; personaId: string; name: string }, Opaque<'LocalBinding', LocalBinding>>
 }
 
 @Interface()
@@ -24,23 +24,23 @@ export abstract class EmaLayout {
 
 type Fields = Record<string, unknown>
 type Env = { Variables: { user: { userId: string }; input: Fields; local?: Runtime } }
-type Resident = Partner & { open: SessionFactory }
 
 function valid(value: unknown, max = 256): value is string {
   return typeof value === 'string' && value.length <= max && !!value.trim() && !value.includes('\0')
 }
 
 function registry({ contributions, effect }: ClassCtx, layout: EmaLayout) {
-  const projects = new Map<string, Map<string, Resident>>()
+  const projects = new Map<string, Partner[]>()
   const active = new Map<string, Runtime>()
   for (const { data, code } of contributions.locals ?? []) {
     const { projectId, personaId: id, name } = data
-    if (!valid(projectId) || !valid(id) || !valid(name) || typeof code !== 'function') {
+    const binding = code as LocalBinding | undefined
+    if (!valid(projectId) || !valid(id) || !valid(name) || typeof binding?.open !== 'function') {
       throw new Error('Invalid Ema.locals registration')
     }
-    const locals = projects.get(projectId) ?? new Map<string, Resident>()
-    if (locals.has(id)) throw new Error('Duplicate Ema.locals registration')
-    locals.set(id, { id, name, open: code as SessionFactory })
+    const locals = projects.get(projectId) ?? []
+    if (locals.some(local => local.id === id)) throw new Error('Duplicate Ema.locals registration')
+    locals.push({ id, name, open: binding.open.bind(binding), tools: binding.tools })
     projects.set(projectId, locals)
   }
   effect(() => {
@@ -56,7 +56,7 @@ function registry({ contributions, effect }: ClassCtx, layout: EmaLayout) {
     let runtime = active.get(projectId)
     if (!runtime) {
       const file = join(layout.projectDir(projectId), 'ema.sqlite')
-      runtime = new Runtime(file, [...locals.values()], id => locals.get(id)!.open(id))
+      runtime = new Runtime(file, locals)
       active.set(projectId, runtime)
     }
     return runtime
@@ -88,9 +88,23 @@ export class Ema {
   @Use() access!: EmaAccess
   @Use() layout!: EmaLayout
   @Bind('ema.routes') routes!: Hono<Env>
+  #localFor!: ReturnType<typeof registry>
+
+  // Penguin component methods only. World producers never supply a session or tools.
+  async world(projectId: string, id: string, input: Event) {
+    const local = this.#localFor(projectId)
+    if (!local) throw new Error('No local partners')
+    return local.world(id, input)
+  }
+
+  async notice(projectId: string, id: string, input: Event) {
+    const local = this.#localFor(projectId)
+    if (!local) throw new Error('No local partners')
+    return local.notice(id, input)
+  }
 
   setup(ctx: ClassCtx) {
-    const localFor = registry(ctx, this.layout)
+    this.#localFor = registry(ctx, this.layout)
     const app = this.routes = new Hono<Env>()
     app.onError((_error, c) => c.json({ error: 'local_session_unavailable' }, 503))
     app.use('*', async (c, next) => {
@@ -105,7 +119,7 @@ export class Ema {
       }
       if (!this.access.canAccess(userId, input.projectId)) return c.json({ error: 'forbidden' }, 403)
       c.set('input', input as Fields)
-      c.set('local', localFor(input.projectId))
+      c.set('local', this.#localFor(input.projectId))
       await next()
     })
     app.get('/personas', c => c.json({ personas: c.var.local?.list() ?? [] }))

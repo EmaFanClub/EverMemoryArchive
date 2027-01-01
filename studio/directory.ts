@@ -24,6 +24,7 @@ function segment(value: string) {
   return encodeURIComponent(value)
 }
 
+class NotFound extends Error {}
 async function request<T>(path: string, payload?: object): Promise<T> {
   const response = await fetch(path, {
     mode: 'same-origin', credentials: 'same-origin', cache: 'no-store', redirect: 'error',
@@ -33,7 +34,8 @@ async function request<T>(path: string, payload?: object): Promise<T> {
   })
   if (!response.ok) {
     const body = await response.json().catch(() => null)
-    throw new Error(typeof body?.error === 'string' ? body.error : `请求失败（${response.status}）`)
+    const Failure = response.status === 404 ? NotFound : Error
+    throw new Failure(typeof body?.error === 'string' ? body.error : `请求失败（${response.status}）`)
   }
   return response.json()
 }
@@ -50,17 +52,26 @@ function context() {
 }
 
 type Context = ReturnType<typeof context>
-function site(ctx: Context, machine: string | null) {
-  return machine === null
-    ? { base: `${ctx.here}/api/ema`, project: `projectId=${segment(ctx.projectId)}` }
-    : { base: `${ctx.root}/server/${segment(machine)}/api/plugins/@penguinharness/use-ema`, project: '' }
+type Service = 'ema' | 'use-ema'
+function site(ctx: Context, machine: string | null, service: Service) {
+  const root = machine === null ? ctx.here : `${ctx.root}/server/${segment(machine)}`
+  if (service === 'ema') return { base: `${root}/api/ema`, project: `projectId=${segment(ctx.projectId)}` }
+  if (service !== 'use-ema' || machine === null) throw new Error('伙伴服务已变化，请刷新目录')
+  return { base: `${root}/api/plugins/@penguinharness/use-ema`, project: '' }
 }
 
-async function registrations(ctx: Context, machine: string | null, host: string): Promise<Partner[]> {
-  const { base, project } = site(ctx, machine)
-  const { personas } = await request<{ personas: Persona[] }>(base + '/personas' + (project ? '?' + project : ''))
-  return personas.map(({ id, name, displayName, avatarDataUrl, paused }) => ({
-    key: JSON.stringify([ctx.here, ctx.projectId, machine, id]),
+async function registrations(ctx: Context, machine: string | null, host: string, service: Service = 'ema'): Promise<Partner[]> {
+  const { base, project } = site(ctx, machine, service)
+  let directory: { personas: Persona[] }
+  try {
+    directory = await request(base + '/personas' + (project ? '?' + project : ''))
+  } catch (error) {
+    // 仅新版名单明确返回 404 才可选择远端已发布服务；本机没有服务即空目录。
+    if (!(error instanceof NotFound) || service !== 'ema') throw error
+    return machine === null ? [] : registrations(ctx, machine, host, 'use-ema')
+  }
+  return directory.personas.map(({ id, name, displayName, avatarDataUrl, paused }) => ({
+    key: JSON.stringify([ctx.here, ctx.projectId, machine, id, service]),
     name: displayName?.trim() || name || id, host, paused: paused === true,
     ...(avatarDataUrl && /^data:image\/(png|webp|jpeg|gif);base64,/i.test(avatarDataUrl)
       ? { avatar: avatarDataUrl } : {}),
@@ -92,14 +103,14 @@ export async function list(): Promise<Partner[]> {
   return partners
 }
 
-// 原项目及原主机固定在 key 中；同名、同 ID、切项目或断连均不改投。
+// 原项目、主机和服务固定在 key 中；同名、同 ID、切项目或断连均不改投。
 async function conversation(key: string, turn?: { message: string; turnId: string }): Promise<Message[]> {
   const ctx = context()
-  const [here, projectId, machine, id] = JSON.parse(key)
+  const [here, projectId, machine, id, service] = JSON.parse(key)
   if (here !== ctx.here || projectId !== ctx.projectId || typeof id !== 'string' || !id) {
     throw new Error('伙伴目录已变化，请刷新')
   }
-  const { base, project } = site(ctx, machine)
+  const { base, project } = site(ctx, machine, service)
   const path = base + '/persona/chat'
   const read = () => request<Reply>(path + '?id=' + encodeURIComponent(id) + (project ? '&' + project : ''))
   let result = turn ? await request<Reply>(path, { id, projectId, ...turn }) : await read()

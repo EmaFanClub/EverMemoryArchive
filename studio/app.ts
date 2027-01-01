@@ -162,9 +162,11 @@ async function load() {
       void select(selected);
     } else {
       current = undefined;
+      draft.value = "";
       form.hidden = byId("warning").hidden = true;
       byId("name").textContent = "消息";
-      log.replaceChildren(node("li", partners.length ? "选择一位伙伴，查看消息" : "暂无伙伴", "empty"));
+      const hint = partners.length ? "选择一位伙伴，查看消息" : "检查 Penguin 的「机器」连接，再点刷新。";
+      log.replaceChildren(node("li", hint, "empty"));
       status.textContent = "";
     }
   } catch {

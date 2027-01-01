@@ -1,7 +1,13 @@
 import { DatabaseSync } from 'node:sqlite'
 import { Actor, type Input, type Session, type Tools } from './actor.ts'
 
-export type Partner = { id: string; name: string }
+type LocalSession = Session & { close?(): void | Promise<void> }
+export type Partner = {
+  id: string
+  name: string
+  open(id: string): LocalSession | Promise<LocalSession>
+  tools?: Tools
+}
 export type Message = {
   seq: number
   role: 'user' | 'partner'
@@ -10,9 +16,7 @@ export type Message = {
   requestId: string
 }
 export type Event = { id: string; origin: string; text: string }
-type LocalSession = Session & { close?(): void | Promise<void> }
-type Factory = (id: string) => LocalSession | Promise<LocalSession>
-type Resident = { name: string; actor: Actor; close(): Promise<void> }
+type Resident = { name: string; tools?: Tools; actor: Actor; close(): Promise<void> }
 
 function required(value: string): string {
   if (typeof value !== 'string' || !value.trim()) throw new Error('Expected non-empty text')
@@ -25,7 +29,7 @@ export class Runtime {
   readonly #database?: DatabaseSync
   #closing?: Promise<void>
 
-  constructor(file: string, locals: readonly Partner[], factory: Factory) {
+  constructor(file: string, locals: readonly Partner[]) {
     if (locals.length === 0) return
     const db = this.#database = new DatabaseSync(file, { timeout: 5000 })
     try {
@@ -44,19 +48,19 @@ export class Runtime {
         CREATE INDEX IF NOT EXISTS conversation ON messages(partner, seq);
       `)
       const paused = db.prepare('SELECT 1 FROM paused WHERE partner = ?')
-      for (const { id, name } of locals) {
+      for (const { id, name, open, tools } of locals) {
         if (this.#locals.has(required(id))) throw new Error('Duplicate local partner')
         let session: LocalSession | undefined
         const actor = new Actor(id, {
           // Inside the actor queue: concurrent first turns share one session.
           async turn(input, tools) {
-            session ??= await factory(id)
+            session ??= await open(id)
             await session.turn(input, tools)
           },
         })
         if (paused.get(id)) actor.pause()
         this.#locals.set(id, {
-          name: required(name), actor,
+          name: required(name), actor, tools,
           async close() {
             await actor.close()
             await session?.close?.()
@@ -78,15 +82,15 @@ export class Runtime {
     return this.#database
   }
 
-  #actor(id: string): Actor {
+  #resident(id: string): Resident {
     if (this.#closing) throw new Error('Runtime closed')
     const local = this.#locals.get(id)
     if (!local) throw new Error('Unknown local partner')
-    return local.actor
+    return local
   }
 
   pause(id: string, paused: boolean): void {
-    const actor = this.#actor(id)
+    const { actor } = this.#resident(id)
     if (paused === actor.paused) return
     if (paused) {
       this.#db.prepare('INSERT OR IGNORE INTO paused VALUES (?)').run(id)
@@ -98,7 +102,7 @@ export class Runtime {
   }
 
   history(id: string, after = 0, limit = 100): Message[] {
-    this.#actor(id)
+    this.#resident(id)
     if (!Number.isSafeInteger(after) || after < 0 ||
         !Number.isSafeInteger(limit) || limit < 1 || limit > 500) throw new RangeError('Invalid page')
     return this.#db.prepare(`
@@ -126,21 +130,21 @@ export class Runtime {
     for (const line of lines) insert.run(id, requestId, role, required(line), Date.now())
   }
 
-  send(id: string, requestId: string, text: string, tools?: Tools) {
-    return this.#deliver(id, 'studio', { id: requestId, origin: 'studio', text }, tools)
+  send(id: string, requestId: string, text: string) {
+    return this.#deliver(id, 'studio', { id: requestId, origin: 'studio', text })
   }
 
-  world(id: string, input: Event, tools?: Tools) {
-    return this.#deliver(id, 'world', input, tools)
+  world(id: string, input: Event) {
+    return this.#deliver(id, 'world', input)
   }
 
-  notice(id: string, input: Event, tools?: Tools) {
-    return this.#deliver(id, 'notice', input, tools)
+  notice(id: string, input: Event) {
+    return this.#deliver(id, 'notice', input)
   }
 
-  async #deliver(id: string, kind: Input['kind'], { id: requestId, origin, text }: Event,
-                 { post, ...tools }: Tools = {}): Promise<'done' | 'duplicate'> {
-    const actor = this.#actor(id)
+  async #deliver(id: string, kind: Input['kind'], { id: requestId, origin, text }: Event): Promise<'done' | 'duplicate'> {
+    const { actor, tools } = this.#resident(id)
+    const { post, act, recall } = tools ?? {}
     required(origin)
     required(text)
     // Commit before external effects. Even a failed or interrupted turn cannot be replayed.
@@ -155,7 +159,7 @@ export class Runtime {
     if (!fresh) return 'duplicate'
 
     await actor[kind](text, {
-      ...tools,
+      act, recall,
       post: async (to, messages) => {
         if (to !== 'studio') {
           if (!post) throw new Error('No destination available')
