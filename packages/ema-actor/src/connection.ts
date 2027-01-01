@@ -15,8 +15,6 @@ import { assertSafeId } from "@prism-shadow/ema-core/config.js";
 import { chatStore, emptyChat, type PersonaChatSession } from "./chat.js";
 import { actorModelPreference, listAvailableChatModels, projectChatModel, resolvePenguinServerConnection } from "@prism-shadow/ema-penguin/model-catalog.js";
 import { readActorIdentity, readInstalledIdentity, refreshDialoguePrefix } from "@prism-shadow/ema-persona/sync.js";
-import { presentOrigin } from "@prism-shadow/ema-persona/origin.js";
-import { currentOrigin, withOrigin } from "@prism-shadow/ema-persona/origin-store.js";
 import { existingActorConfig } from "./tools.js";
 import { installMemory, unmountedMemory, type Connection, type Memory } from "./memory.js";
 import type { Actors } from "./host.js";
@@ -45,7 +43,7 @@ export function assembleActorTurn(
     directory:binding.directory, actor:binding.persona, projectId:project, binding, event, now,
     log:options.log, audience:options.audience, instance:options.instance, connection:options.connection,
   }, installMemory(options.memory), {
-    identity:withOrigin(binding.directory, readActorIdentity(binding.directory)), ceiling:options.ceiling,
+    identity:readActorIdentity(binding.directory), ceiling:options.ceiling,
     snapshot:options.snapshot?.(binding, now), offline:options.offline,
   });
   return { fence:binding.source, ...previewActorTurn(frame, () => currentBinding(binding)) };
@@ -113,14 +111,13 @@ export async function resolveActorContext(
   const prefix = config && existing?.prefix
     ? refreshDialoguePrefix(config, safeId, chat.agentId, directory, existing.prefix, profile.charName, memory.archive?.readPersonaCognition ?? null)
     : readInstalledIdentity(agentsMdPath);
-  const origin = currentOrigin(directory);
   const mcpUrl = existing?.mcpUrl;
   const connection = !host && runtime?.dataRoot && config && projectId===DEFAULT_PENGUIN_PROJECT_ID
     ? {dataRoot:runtime.dataRoot,config,provider,modelId} : undefined;
   // Penguin discovers tools at handle creation. A new signature changes the
   // binding, not the actor's history; changing scenes does neither.
-  const identity = JSON.stringify([directory, instance, prefix.hash, origin?.revision,
-    provider, modelId, ...memory.identity, ...(mcpUrl ? [mcpUrl, toolContract] : [])]);
+  const identity = JSON.stringify([directory, instance, prefix.hash, provider, modelId,
+    ...memory.identity, ...(mcpUrl ? [mcpUrl, toolContract] : [])]);
   // The installation owns the actor's experience, not a particular audience.
   // A revoked managed grant must not fall through to a standalone installation.
   function installation() {
@@ -136,7 +133,7 @@ export async function resolveActorContext(
         client: new PenguinServerLLMClient({ ...resolvePenguinServerConnection(runtime?.dataRoot), projectId }),
       };
   return {
-    safeId, directory, origin, store, chat, identity, installation, ...profile,
+    safeId, directory, store, chat, identity, installation, ...profile,
     profileIdentity:prefix.identity,
     memory, encounter:memory.archive?.encounter, connection, instance, projectId, provider, modelId,
     thinkingLevel:preferred.thinkingLevel, transport, actors, mcpUrl,
@@ -195,7 +192,7 @@ export function actorConnection(ctx: ActorContext, view: Observation): Session {
     directory, actor:safeId, projectId, binding, event, now,
     instance:ctx.instance, connection:ctx.connection, log:chat, audience,
   }, ctx.memory, {
-    identity:binding ? presentOrigin(ctx.origin, ctx.profileIdentity ?? readActorIdentity(directory)) : undefined,
+    identity:binding ? ctx.profileIdentity ?? readActorIdentity(directory) : undefined,
     snapshot:installed?.snapshot?.(installed.binding, now), offline:installed?.offline, ceiling:view.ceiling,
   });
   const checkGrant = grantCheck(ctx.installation, binding);
@@ -223,7 +220,7 @@ export function actorConnection(ctx: ActorContext, view: Observation): Session {
   return {
     transport:transport.kind, identity, project:projectId, grant:binding?.source, store,
     checkGrant, actions:tools, memory,
-    perception: { origin:presentOrigin(ctx.origin, ""), current, hints:facts, now, batch, cue:scene?.association },
+    perception: { current, hints:facts, now, batch, cue:scene?.association },
     turn: { transient, signal, validate, reserve:view.reserve, finish:view.finish },
     async run(prompt, options) {
       if (transport.kind === "host") {

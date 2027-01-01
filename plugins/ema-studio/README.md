@@ -57,12 +57,12 @@ point an older version at the migrated archive. See [migration and recovery](../
 
 ### Optional speech
 
-The administrator can open **修改 → 设置语音** from a local or HTTPS
-Studio page. Enter the shared MiniMax key in the settings form, never in a message.
-In a companion’s chat, use **伙伴设置 → 调整音色** to choose a **public voice ID** or restore the default.
-This neither synthesizes audio nor sets a global default.
-Studio can remove only credentials it created. Maintain external key files or mixed voices
-where they were configured. See [Studio voice and local Live2D](STAGE.md).
+An administrator can configure MiniMax in **Penguin Settings → Plugins → EMA Service**.
+Studio uses that server setting only when the project has no `[senses.tts]` section.
+Existing project settings stay in place and are not shared automatically. Never send a key to Ema.
+In a companion’s chat, use **伙伴设置 → 调整音色** to choose a **public voice ID** or follow
+the project default, if any. Saving a voice does not synthesize audio.
+See [Studio voice and local Live2D](STAGE.md).
 
 ## Setup with Ema
 
@@ -96,17 +96,9 @@ Mira and the saved term *River*, not the draft. It records that save, not necess
 setting. No extra model call is made. An interrupted reply or lost acknowledgment can leave
 the summary pending. Queries, cancellations and failed saves do not count.
 
-### 修改 → 出场设定
-
-从「书页与耳机」开始，或自己勾选角色底色、填写「多留意」和「通常略过」。预览展示将交给角色的偏好说明。未确认的草稿只留在当前页面，切换角色互不影响。
-
-- 选择「核对并应用 → 确认应用」后，角色在下次对话或独处时能看到这份补充。修订时间不代表兴趣开始的时间，不改写过去的经历。
-- 口味不筛选标题，也不改变[公共书架](../../docs/reference/world.md#公共书架)的来源授权。角色可以挑感兴趣的内容，也可以什么都不读。
-- 版本按角色保存在角色目录的 `origin-taste.json`，最多保留 8 版，可核对恢复或停用补充。迁移时请单独保留这个文件；不是知识库或训练产物。
-
 ## Build & Test
 
-The [workbench entry](workbenches/ema/index.ts) handles health and Agent queries. Penguin compiles the views in `workbenches/ema/ui/`; the [browser bundle](tsup.config.ts) starts at [`studio/main.ts`](studio/main.ts). The [service routes](../use-ema/src/routes.ts) keep the existing `/api/plugins/@penguinharness/use-ema` prefix.
+The [workbench entry](workbenches/ema/index.ts) serves the health check. Penguin compiles the views in `workbenches/ema/ui/`; the [browser bundle](tsup.config.ts) starts at [`studio/main.ts`](studio/main.ts). The [service routes](../use-ema/src/routes.ts), including the companion list at `/personas`, keep the existing `/api/plugins/@penguinharness/use-ema` prefix.
 
 After `pnpm build`, run `pnpm --filter @penguinharness/ema-studio typecheck` and `pnpm --filter @penguinharness/ema-studio test` from the workspace root.
 

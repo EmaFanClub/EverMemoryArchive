@@ -19,7 +19,7 @@ import { readRuntimeCheckpoint } from "@prism-shadow/ema-penguin/runtime-lease.j
 import { PenguinServerLLMClient } from "@prism-shadow/ema-penguin/llm-client.js";
 import { emptyMetrics } from "@prism-shadow/ema-penguin/pricing.js";
 import type { EmaWorld } from "@prism-shadow/ema-world/interfaces.js";
-import { updateEmaWorldConfig, updateEmaSensesSection } from "@prism-shadow/ema-penguin/project-write.js";
+import { updateEmaWorldConfig } from "@prism-shadow/ema-penguin/project-write.js";
 import { readLibraryPackage, installSkill } from "@prismshadow/penguin-core";
 import { getAgentStateDir } from "@prism-shadow/ema-penguin/paths.js";
 import { resolveEmaConfig } from "../src/module.js";
@@ -148,10 +148,10 @@ afterEach(() => {
 
 it("charges only the inspected companion's confirmed setup once, and preserves its ledger", async () => {
   const { personasDir, configPath } = cfg();
-  updateEmaSensesSection(configPath, "tts", () => ({ provider: "minimax", api_key: "private-fixture" }));
+  const senses = createSenseRuntime(configPath, () => "private-fixture");
   const dailyCostForSessions = vi.fn().mockResolvedValue([{ date: "2026-12-22", cost: 0.02 }]);
   const cmd = teacherCommand({
-    dataRoot, actors: actor, getTtsSynthesizer: () => createSenseRuntime(configPath).refreshSensesFromConfig(),
+    dataRoot, actors: actor, getTtsSynthesizer: senses.refreshSensesFromConfig,
   }, { dailyCostForSessions });
   const run = (verb: string, id?: string, opts = {}, who = caller) => call(verb, id, opts, who, cmd);
   const clock = vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-12-22T04:00:00Z"));
@@ -225,12 +225,17 @@ function studio(isAdmin = true, sessionVia = "desktop", deps: Parameters<typeof 
   return studioApp({ dataRoot, ...deps }, { userId: "owner", isAdmin }, sessionVia);
 }
 
+function projectVoice(configPath: string, hasDefault = false) {
+  const tts = { provider: "minimax", api_key: "private-fixture", ...(hasDefault && { voice_id: "default" }) };
+  writeFileSync(configPath, stringify({ ...parse(readFileSync(configPath, "utf8")), senses: { tts } }));
+}
+
 it("Studio companion settings read without acting, change only with consent and reject stale edits", async () => {
   const host = mountActor(), id = "quiet";
   await call("create", id, { name: "Reader", pause: true, confirm: true });
   fetchMock.mockClear();
   const { configPath } = cfg();
-  updateEmaSensesSection(configPath, "tts", () => ({ provider: "minimax", api_key: "private-fixture" }));
+  projectVoice(configPath);
   const app = studio(true, "password", {
     actors: { ...host, managed: () => undefined, port: () => undefined },
     getTtsSynthesizer: () => createSenseRuntime(configPath).refreshSensesFromConfig(),
@@ -274,45 +279,28 @@ it("Studio companion settings read without acting, change only with consent and 
   expect(fetchMock).not.toHaveBeenCalled();
 });
 
-it("connects voice only through the admin UI, including on an empty installation, without ever auditioning", async () => {
+it("keeps voice credentials in Penguin, picks up removal and respects existing project settings", async () => {
   const root = "/api/plugins/@penguinharness/use-ema";
-  const key = "private-fixture-voice";
-  const setup = async (app: ReturnType<typeof studio>, action = "link", secret = key, revision?: string) => {
-    const response = await app.request(root + "/settings/voice", {
-      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action, key: secret, revision }),
-    });
-    expect(await response.text()).not.toContain("private-fixture");
-    return response.status;
-  };
   for (const guest of [studio(false), studio(true, "token"), studio(true, "unknown")]) {
-    expect(await setup(guest)).toBe(403);
-    for (const target of ["/budget", "/api/budget/", "/budget/", "/api/settings/voice/"]) {
+    for (const target of ["/budget", "/api/budget/", "/budget/"]) {
       expect((await guest.request(root + target, { method: "PUT" })).status).toBe(403);
     }
   }
-  const app = studio(true, "password");
-  const service = async () => (await app.request(root + "/settings/voice")).json();
-  expect(await service()).toEqual({ service: "missing" });
-  expect(await setup(app, "link", "bad key")).toBe(400);
-  expect(await setup(app, "link", "a".repeat(5000))).toBe(413);
-  expect(await setup(app)).toBe(200);
-  const linked = await service();
-  expect(linked).toEqual({ service: "linked", revision: expect.any(String) });
-  expect(await setup(app, "link", "different-test-key")).toBe(409);
   const { configPath } = cfg();
-  const senses = createSenseRuntime(configPath);
-  expect(senses.refreshSensesFromConfig()).toMatchObject({ isConfigured: false, canSelectVoice: true });
-  expect(await setup(app, "unlink", "")).toBe(409);
-  expect(await setup(app, "unlink", "", linked.revision)).toBe(200);
-  expect(await setup(app)).toBe(200);
-  expect(await setup(app, "unlink", "", linked.revision)).toBe(409);
-  expect(await setup(app, "unlink", "", (await service()).revision)).toBe(200);
-  expect(senses.refreshSensesFromConfig()).toMatchObject({ canSelectVoice: false });
-  updateEmaSensesSection(configPath, "tts", () => ({ provider: "minimax", api_key_file: "key-file", voice_id: "existing" }));
   const original = readFileSync(configPath);
-  expect(await service()).toEqual({ service: "external" });
-  for (const action of ["link", "unlink"]) expect(await setup(app, action)).toBe(409);
+  const shared = vi.fn<() => string | undefined>(() => "private-fixture-shared");
+  const { refreshSensesFromConfig: current } = createSenseRuntime(configPath, shared);
+  const app = studio(true, "password", { getTtsSynthesizer: current });
+  expect((await app.request(root + "/settings/voice")).status).toBe(404);
+  expect((await app.request(root + "/api/settings/voice/", { method: "POST" })).status).toBe(404);
+  expect(current()).toMatchObject({ isConfigured: false, canSelectVoice: true });
+  shared.mockReturnValue(undefined);
+  expect(current()).toBeNull();
   expect(readFileSync(configPath)).toEqual(original);
+  projectVoice(configPath, true);
+  shared.mockClear().mockReturnValue("private-fixture-shared");
+  expect(current()).toMatchObject({ isConfigured: true });
+  expect(shared).not.toHaveBeenCalled();
   expect(fetchMock).not.toHaveBeenCalled();
 });
 
@@ -329,9 +317,7 @@ it.each([true, false])("sets one Studio voice without audition (has default: %s)
   }
   fetchMock.mockClear();
   expect((await set(opts)).stage).toBe("not_configured");
-  updateEmaSensesSection(configPath, "tts", () => ({
-    provider: "minimax", api_key: "private-fixture", ...(hasDefault ? { voice_id: "default" } : {}),
-  }));
+  projectVoice(configPath, hasDefault);
   const original = readFileSync(configPath);
   expect((await call("voice", id, opts, { ...caller, isAdmin: false })).stage).toBe("access_denied");
   expect((await set({ select: opts.select })).stage).toBe("confirmation_required");

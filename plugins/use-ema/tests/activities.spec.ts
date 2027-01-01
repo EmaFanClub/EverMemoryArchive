@@ -8,7 +8,6 @@ import { EmaActivityStore, evaluateProactiveOutbound } from "@prism-shadow/ema-a
 import {
   exportFullActivityBackup,
   readActivityStoreSnapshot,
-  restoreFullActivityBackup,
 } from "@prism-shadow/ema-action/activity-archive.js";
 
 const tmpDirs: string[] = [];
@@ -79,22 +78,17 @@ describe("Committed delivery and activity history", () => {
     });
   });
 
-  it("does not treat a due historical note as permission, a greeting as a follow-up, or a gate as a post", () => {
+  it("counts only confirmed deliveries toward cooldown and daily limits", () => {
     const file = path.join(mkTmpDir(), "activities.sqlite");
     const now = Date.parse("2026-12-07T06:00:00Z");
     const route = { world: "qqbot", channelId: "qqbot:group:example", scope: "friends" };
     const policy = { timeZone: "Asia/Shanghai", minCooldownMinutes: 90, dailyProactiveCap: 1 };
-    restoreFullActivityBackup(file, {
-      openLoops: [route.scope, "other"].map(scope => ({
-        ...route, id: scope, scope, title: scope, summary: scope, dueAtMs: now - 1, createdAtMs: now - 60_000,
-      })),
-    });
     const store = new EmaActivityStore(file);
     try {
       const gate = (at: number) => evaluateProactiveOutbound(store, route, { policy }, clock(at));
       expect(gate(now).allow).toBe(true);
       using db = new DatabaseSync(file, { readOnly: true });
-      const acknowledgements = db.prepare("SELECT adapter_message_id AS adapterMessageId, loop_id AS loopId FROM proactive_deliveries");
+      const acknowledgements = db.prepare("SELECT adapter_message_id AS adapterMessageId FROM proactive_deliveries");
       expect(acknowledgements.all()).toEqual([]);
       store.commitProactiveDelivery({ ...route, adapterMessageId: "confirmed", messagePreview: "你好", nowMs: now });
       store.recordUserInbound({ ...route, nowMs: now + 60_000 });
@@ -106,12 +100,11 @@ describe("Committed delivery and activity history", () => {
         .reason).toContain("daily_cap_reached");
       expect(gate(now + 12 * 3600_000).reason).toBe("quiet_hours");
       expect(gate(now + 24 * 3600_000).allow).toBe(true);
-      expect(acknowledgements.all()).toMatchObject([{ adapterMessageId: "confirmed", loopId: null }]);
+      expect(acknowledgements.all()).toMatchObject([{ adapterMessageId: "confirmed" }]);
       expect(exportFullActivityBackup(file).dreamJournal).toEqual([]);
     } finally {
       store.dispose();
     }
-    expect(exportFullActivityBackup(file).openLoops.map(loop => loop.status)).toEqual(["open", "open"]);
   });
 
   const scope = "qqbot:group:example";

@@ -391,6 +391,10 @@ export class MiniMaxTtsSynthesizer implements EmaTtsSynthesizer {
     return this.cachedHasKey;
   }
 
+  acceptsVoiceId(value: string): boolean {
+    return value !== this.config.apiKey;
+  }
+
   get isConfigured(): boolean {
     return Boolean(this.cachedHasKey && this.config.voiceId.trim());
   }

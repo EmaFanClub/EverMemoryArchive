@@ -1,6 +1,7 @@
 import { hash } from "node:crypto";
 import { realpathSync } from "node:fs";
 import { readRegularFileBounded } from "@prism-shadow/ema-cognition/safe-file-read.js";
+import { parseSensesConfig } from "@prism-shadow/ema-cognition/senses/config.js";
 import {
   EmaSenseRegistry, MiniMaxTtsSynthesizer, createSttTranscriber,
 } from "@prism-shadow/ema-cognition/senses/index.js";
@@ -10,14 +11,14 @@ export type SenseRuntime = ReturnType<typeof createSenseRuntime>;
 
 /** Each process owns its voice adapters. A request sees one config snapshot;
  * a removed or unreadable config must never keep the previous credentials. */
-export function createSenseRuntime(configPath: string) {
+export function createSenseRuntime(configPath: string, getMiniMaxApiKey?: () => string | undefined) {
   const registry = new EmaSenseRegistry();
   let revision: string | undefined;
 
   function revoke(state: "disabled" | "invalid") {
     revision = undefined;
     registry.setSnapshot({tts: null, stt: null, ttsState: state, sttState: state, configInvalid: state === "invalid"});
-    return registry;
+    return undefined;
   }
 
   function current() {
@@ -48,8 +49,20 @@ export function createSenseRuntime(configPath: string) {
   }
 
   return {
-    status: () => current().getPublicStatus(),
-    refreshSensesFromConfig: () => current().getTts(),
-    getSttTranscriber: () => current().getStt(),
+    status() {
+      current();
+      return registry.getPublicStatus();
+    },
+    refreshSensesFromConfig() {
+      const snapshot = current();
+      if (!snapshot) return null;
+      const project = snapshot.getTts();
+      if (project) return project;
+      // Only Studio gets the server fallback. Read it on demand, outside the project cache.
+      const key = getMiniMaxApiKey?.();
+      const config = key && parseSensesConfig({ tts: { api_key: key } }, configPath)?.tts;
+      return config ? new MiniMaxTtsSynthesizer({ config }) : null;
+    },
+    getSttTranscriber: () => current()?.getStt() ?? null,
   };
 }

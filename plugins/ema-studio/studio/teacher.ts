@@ -28,7 +28,6 @@ let notice = "";
 function studioLinks(go: (target: StudioTarget) => void): StudioLink {
   return href => {
     if (href === "#studio/create") return { label: "创建伙伴", open: () => go({ page: "create" }) };
-    if (href === "#studio/voice") return { label: "设置语音", open: () => go({ page: "voice" }) };
     const [studio, page, id, extra] = href.split("/");
     if (studio !== "#studio" || (page !== "budget" && page !== "persona") || !id || extra !== undefined) return;
     const person = state.personas.find(p => p.id === id);

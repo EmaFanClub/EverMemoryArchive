@@ -1,29 +1,19 @@
-import { residentIdentity } from "./identity.mjs";
 import { spawn } from "node:child_process";
-import { residentCommand } from "./resident.mjs";
+import { residentCommand, residentScript } from "./resident.mjs";
 
 // Runs on the existing host. Only an opaque Studio bubble id or the actor's
 // short-lived, public room line can reach this point. Never a browser draft.
-async function renderOnHost(residentId) {
+async function renderOnHost(penguin, residentId) {
   try {
     process.stdin.setEncoding("utf8");
     let data = "";
     for await (const chunk of process.stdin) data += chunk;
     const { messageId, remark } = JSON.parse(data);
-    const { pathToFileURL } = await import("node:url");
-    const home = process.env.HOME;
     let bytes;
     if (messageId) {
-      const { resolveConnection, defaultMessages, ServerClient } = await import(pathToFileURL(
-        home + "/.penguin/lib/node_modules/@prismshadow/penguin-server/dist/cli/index.js",
-      ));
-      const ui = defaultMessages();
-      const conn = await resolveConnection({ autoStart: false }, ui);
-      if (!conn.loopback || conn.autoStarted ||
-          !/^http:\/\/(127\.0\.0\.1|localhost|\[::1\]):\d+$/.test(conn.baseUrl)) throw Error();
-      const client = new ServerClient(conn, ui);
+      const { client, baseUrl } = await penguin();
       // Exactly one POST. No redirect, auth replay, fallback synthesis or chat event.
-      const r = await fetch(conn.baseUrl + "/api/plugins/@penguinharness/use-ema/persona/voice", {
+      const r = await fetch(baseUrl + "/api/plugins/@penguinharness/use-ema/persona/voice", {
         method: "POST", headers: client.headers({ "content-type": "application/json" }),
         body: JSON.stringify({ id: residentId, messageId }),
         redirect: "error", signal: AbortSignal.timeout(52000),
@@ -33,6 +23,8 @@ async function renderOnHost(residentId) {
     } else {
       // An in-room aside isn't a Studio turn. Use the very same EMA adapter
       // and voice config without creating a fake bubble or modifying memory.
+      const { pathToFileURL } = await import("node:url");
+      const home = process.env.HOME;
       const { readFileSync } = await import("node:fs");
       const packages = home + "/work/org/ema/EverMemoryArchive/packages/";
       const { loadEmaGlobalConfigFromText } = await import(pathToFileURL(packages + "ema-penguin/dist/project.js"));
@@ -58,10 +50,8 @@ async function renderOnHost(residentId) {
 const limit = 4194304;
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 export function voiceBridge(host, { exchange, launch = spawn } = {}) {
-  const code = "await (" + renderOnHost.toString() + ")(" + JSON.stringify(residentIdentity.id) + ")";
   const args = residentCommand(host).slice(0, -1);
-  args.push("PATH=/opt/node/node-v24.5.0-linux-x64/bin:$HOME/.local/bin:$HOME/.penguin/data/bin:$PATH " +
-    "node --input-type=module -e '" + code.replaceAll("'", "'\\''") + "'");
+  args.push(residentScript(renderOnHost));
   const live = new Map(), children = new Set();
   let closed = false, inflight = 0;
   function once(source) {

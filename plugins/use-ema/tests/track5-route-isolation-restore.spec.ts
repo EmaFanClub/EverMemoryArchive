@@ -274,21 +274,10 @@ describe("Track 5: Transport Route Guard, Private Provenance Tagging & Full Veri
     });
 
     const dbPath = path.join(srcDir, "activities.sqlite");
-    const loop = {
-      id: "loop_restore_matcha",
-      title: "抹茶圣代之约",
-      summary: "周末记得约吃抹茶",
-      scope: "qqbot:group:G1",
-      world: "qqbot",
-      channelId: "qqbot:group:G1",
-      sourceRef: "archive://L0/scene-full-1",
-    };
-    // Restore an existing follow-up and journal, not a simulated World delivery.
     restoreFullActivityBackup(dbPath, {
-      openLoops: [{ ...loop, status: "followed_up", followUpCount: 1 }],
       dreamJournal: [{
-        id: "matcha-diary", kind: "open_loop_note", scope: loop.scope,
-        relatedLoopId: loop.id, mood: "happy", delivered: true,
+        id: "matcha-diary", kind: "activity_diary", scope: "qqbot:group:G1",
+        mood: "happy", delivered: true,
         title: "关于抹茶的小手账",
         content: "今天和测试用户聊起抹茶圣代好开心。",
       }],
@@ -344,21 +333,16 @@ describe("Track 5: Transport Route Guard, Private Provenance Tagging & Full Veri
       memoryIndexScenes: 1,
       l1Epochs: 1,
       coldArchiveScenes: 1,
-      openLoops: 1,
       dreamJournal: 1,
       personalMemos: 2,
       userMemoryNotes: 1,
     });
 
-    // Verify lossless loop ID/status/followUpCount, dreamJournal, and first-use system_config.yaml!
+    // Verify the original journal entry and first-use system_config.yaml.
     const restoredAct = exportFullActivityBackup(path.join(personasDir, "sakana-restored", "activities.sqlite"));
-    expect(restoredAct.openLoops).toHaveLength(1);
-    expect(restoredAct.openLoops[0].id).toBe(loop.id);
-    expect(restoredAct.openLoops[0].status).toBe("followed_up");
-    expect(restoredAct.openLoops[0].followUpCount).toBe(1);
     expect(restoredAct.dreamJournal).toHaveLength(1);
     expect(restoredAct.dreamJournal[0]).toMatchObject({
-      id: "matcha-diary", title: "关于抹茶的小手账", relatedLoopId: loop.id, delivered: true,
+      id: "matcha-diary", title: "关于抹茶的小手账", delivered: true,
     });
     const restoredAgentStateDir = path.join(dir, "projects", "default_project", "agents", "sakana_restored", "agent_state");
     expect(fs.existsSync(path.join(restoredAgentStateDir, "system_config.yaml"))).toBe(true);
@@ -387,7 +371,6 @@ describe("Track 5: Transport Route Guard, Private Provenance Tagging & Full Veri
     expect(archRes.status).toBe(200);
     const archBody = archRes.body as any;
     expect(archBody.memory.scenes).toHaveLength(1);
-    expect(archBody.activities.openLoops).toHaveLength(1);
     expect(archBody.activities.dreamJournal).toHaveLength(1);
     expect(archBody.personalMemos.items).toHaveLength(2);
     expect(archBody.personalMemos.summary.doneTodos).toBe(1);

@@ -16,7 +16,7 @@ Room 的[实时感知](../../plugins/ema-world-room/runtime/client/room-watch.mj
 - **有直接关联，一口也可能值得想。** 怜给你续了茶，[这一杯的第一口](../../plugins/ema-world-room-hd0/tests/presence-association.check.mjs#L56)才与她那次续茶直接相连，[隔了很久再喝](../../plugins/ema-world-room-hd0/tests/presence-association.check.mjs#L89)也一样。你[私下喝过第一口](../../plugins/ema-world-room-hd0/tests/presence-association.check.mjs#L158)，下次共享时再喝，只能算新的变化。物件也可能正好对应她[还在挂念的事](../../plugins/ema-world-room-hd0/tests/presence-association.check.mjs#L180)或[近期的经历](../../plugins/ema-world-room-hd0/tests/presence-association.check.mjs#L211)。
 - **有空就可以想。** 你收起输入框时，倒茶和喝茶已经算两次操作。近旁共享还在、前台空闲、额度也够，[这一刻就能开始](../../packages/ema-cognition/src/attention.ts#L30)，不必等你喝下一口。你又喝一口，也不会把判断往后推。
 
-**任意连续一小时内最多接下 4 次物件短判断。** [Penguin 接受观察任务](../../packages/ema-penguin/src/llm-client.ts#L638)才算接单。按[接单时间](../../packages/ema-cognition/src/attention.ts#L29)滚动计算，合入常规观察不占次数。次数用完，等到有空位时再看[此刻仍能用的变化](../../plugins/ema-world-room-hd0/tests/presence-ambient.check.mjs#L394)。这项上限管额外思考，不决定[共享持续多久](perception.md#时效与断线)。
+**任意连续一小时内最多接下 4 次物件短判断。** [Penguin 接受观察任务](../../packages/ema-penguin/src/llm-client.ts#L580)才算接单。按[接单时间](../../packages/ema-cognition/src/attention.ts#L29)滚动计算，合入常规观察不占次数。次数用完，等到有空位时再看[此刻仍能用的变化](../../plugins/ema-world-room-hd0/tests/presence-ambient.check.mjs#L394)。这项上限管额外思考，不决定[共享持续多久](perception.md#时效与断线)。
 
 ## 前台优先级
 

@@ -26,7 +26,7 @@
 
 ## 启动失败的边界
 
-**World 就绪前不会开始取件。** 应用为[启动握手](../../packages/ema-world/src/world-client.ts#L113)设置 35 秒计时器。报错或超时会停止子进程，等它退出。若启动任一步失败，[`startEma`](../../packages/ema/src/main.ts) 等已取得的资源[逆序释放](../../packages/ema/src/main.ts#L109)再报告错误，不在父进程另建 Hub。
+**World 就绪前不会开始取件。** 应用为[启动握手](../../packages/ema-world/src/world-client.ts#L113)设置 35 秒计时器。报错或超时会停止子进程，等它退出。若启动任一步失败，[`startEma`](../../packages/ema/src/main.ts) 等已取得的资源[逆序释放](../../packages/ema/src/main.ts#L110)再报告错误，不在父进程另建 Hub。
 
 子进程按适配器的装配进度移交清理责任：
 
@@ -40,18 +40,18 @@
 
 - **暂停角色。** [`ActorHost.setEnabled`](../../packages/ema-actor/src/host.ts) 先保存停用状态，再按该角色的启停顺序执行关闭。宿主中断观察，[`ObservationClock.close`](../../packages/ema-actor/src/clock.ts) 停表并等待在途操作。绑定已失效或常规观察仍在决策时，不用关闭时的状态覆盖已保存的进度。
 - **单个场景失效。** [HD0 的计时回调](../../plugins/ema-world-room-hd0/runtime/world.mjs#L76) 在推进或发布失败时移除该场景，发送空帧通知宿主停止对应角色。其他场景可以继续运行。若此时手动恢复该角色，角色管理器会[等旧场景释放写锁](../../packages/ema-actor/src/host.ts#L436)，再核对角色实例、授权和启用状态。等待期间已暂停或重建的角色不会被这次请求启动。
-- **World 断线。** [IPC 通道](../../packages/ema-world/src/fork-ipc.ts#L36)拒绝未完成的调用，不重放。应用[清空挂载清单](../../packages/ema-world/src/world-client.ts#L100)，通知关联场景离线，释放上下文和待确认动作。断线触发[整个应用收尾](../../packages/ema/src/main.ts#L101)，不会自动重启 World。未能转交的适配器请求返回 `503`。
+- **World 断线。** [IPC 通道](../../packages/ema-world/src/fork-ipc.ts#L36)拒绝未完成的调用，不重放。应用[清空挂载清单](../../packages/ema-world/src/world-client.ts#L100)，通知关联场景离线，释放上下文和待确认动作。断线触发[整个应用收尾](../../packages/ema/src/main.ts#L102)，不会自动重启 World。未能转交的适配器请求返回 `503`。
 - **Room 断线。** 应用只[释放这一端的互动和实况订阅](../../packages/ema-world/src/world-client.ts#L255)。World 和角色继续运行；下次配对打开时可[重新启动 Room](../../packages/ema-world/src/children.ts#L78)。
 
 重新打开存档时，Actor 从[同一份检查点](../../packages/ema-actor/src/clock.ts#L92)恢复角色，只接续当前住处的物理状态。中断只能停止本地等待，不能撤回已经发出的消息。见[设备投递的恢复边界](storage.md#世界与适配器)和[动作回执](boot.md#现场变化与动作回执)。
 
 ## 插件卸载与等待范围
 
-**先停用入口，再释放它们依赖的服务。** Penguin 调用[插件登记的停止函数](../../plugins/use-ema/src/index.ts#L326)。[`startEma`](../../packages/ema/src/main.ts) 用同一个清理栈处理启动失败、卸载和断线；反复调用 `stop()` 返回[同一个 Promise](../../packages/ema/src/main.ts#L51)。
+**先停用入口，再释放它们依赖的服务。** Penguin 调用[插件登记的停止函数](../../plugins/use-ema/src/index.ts#L352)。[`startEma`](../../packages/ema/src/main.ts) 用同一个清理栈处理启动失败、卸载和断线；反复调用 `stop()` 返回[同一个 Promise](../../packages/ema/src/main.ts#L52)。
 
-1. 撤下[本次接入的转发](../../plugins/use-ema/src/index.ts#L329)与[来访启动函数](../../packages/ema/src/main.ts#L95)。收件箱停止取件并等待在途回执，随后关闭已创建的 Room。
+1. 撤下[本次接入的转发](../../plugins/use-ema/src/index.ts#L355)与[来访启动函数](../../packages/ema/src/main.ts#L96)。收件箱停止取件并等待在途回执，随后关闭已创建的 Room。
 2. [`ActorHost.dispose`](../../packages/ema-actor/src/host.ts) 撤销角色工具，等启停和角色任务结束，再[释放整理器和记忆实例](../../packages/ema-actor/src/host.ts#L530)。正常退出时 World 仍可用，角色先[交还场景](../../packages/ema-world/src/world-client.ts#L155)再[释放存档写锁](../../packages/ema-actor/src/clock.ts#L266)。
-3. 应用[关闭 World](../../packages/ema/src/main.ts#L65)，清理媒体暂存区，最后释放[插件交付的本机资源](../../plugins/use-ema/src/index.ts#L114)。某项清理报错，其余项目仍会执行。
+3. 应用[关闭 World](../../packages/ema/src/main.ts#L66)，清理媒体暂存区，最后释放[插件交付的本机资源](../../plugins/use-ema/src/index.ts#L120)。某项清理报错，其余项目仍会执行。
 
 **子进程退出。** [`ownChild`](../../packages/ema-world/src/children.ts) [断开 IPC](../../packages/ema-world/src/children.ts#L39) 后等待子进程退出，5 秒未退出就发出 `SIGKILL`。即便父端异常消失，[World](../../packages/ema/src/world/world-main.ts#L195) 和 [Room](../../plugins/ema-world-room/runtime/start.mjs#L462) 也各自监听断开信号，进入清理时另设 3 秒的退出计时器。两者都不限制宿主中所有清理任务的总耗时。
 

@@ -1,11 +1,9 @@
-import { loadOrigin, leaveOrigin } from "./origin.js";
 import { enterTeacher, leaveTeacher, refreshTeacherLinks, teacherActive } from "./teacher.js";
 import { remotePersonas } from "./remote-personas.js";
 import { studioEditActions, type StudioEditAction } from "@prism-shadow/ema-transcript/studio.js";
 import type { RosterEntry, StudioActions } from "../workbenches/ema/ui/view.js";
 import { studioView } from "./view.js";
 import { readPersona, saveProfile } from "./profile.js";
-import { openVoiceSetup } from "./voice-setup.js";
 import { finishCreation, loadActivitySummary, openCompanionSettings, stopActivityRead } from "./companion-settings.js";
 import { editFetch, lastStudioEdit } from "./changes.js";
 import { renderModelSelector } from "./models.js";
@@ -253,7 +251,7 @@ export const studioActions: StudioActions = {
     cancelPersonaSelection();
     if (action === "example") return fillTeacherDraft(teacherExample());
     try {
-      if (action === "create" || action === "import" || action === "voice") return await openEdit(action);
+      if (action === "create" || action === "import") return await openEdit(action);
       if (!id || (state.step === "use" && state.currentId !== id)) return;
       if (action === "activity" && state.step === "use") {
         return inspect("companion-activity", companionLabel(id) + " · 自主活动", () => openCompanionSettings(action, id, "inspector"));
@@ -327,7 +325,6 @@ async function openEdit(action: StudioEditAction, id?: string, anchor?: StudioAn
   const target = { action, persona: id, anchor };
   switch (action) {
     case "create": return openEditor(target, "step-create", "创建伙伴", fillIdentity);
-    case "voice": return openEditor(target, "voice-service", "设置语音", openVoiceSetup);
     case "import": return openEditor(target, "import-backup", "从备份导入", openBackupImport);
   }
 
@@ -342,11 +339,7 @@ async function openEdit(action: StudioEditAction, id?: string, anchor?: StudioAn
   if (anchor?.signal.aborted || state.currentId !== id) return;
   switch (action) {
     case "persona": return edit("step-create", "资料与称呼", fillIdentity);
-    case "origin": return edit("step-origin", "出场设定", () => {
-      void loadOrigin();
-      return leaveOrigin;
-    });
-    case "memory": return edit("memory-drawer", "记忆与待办", () => {
+    case "memory": return edit("memory-drawer", "记忆与笔记", () => {
       enterArchive();
       return leaveArchive;
     });
@@ -426,7 +419,7 @@ function openBackupImport() {
       if (active) {
         const r = data.restored || {};
         const syncNote = data.agentsMdSynced === false ? "（角色资料同步未完成）" : "";
-        showToast(`已恢复 ${data.personaId}：${r.memoryIndexScenes ?? 0} 条记忆、${r.coldArchiveScenes ?? 0} 条历史归档、${r.openLoops ?? 0} 条待办、${r.dreamJournal ?? 0} 篇日记${syncNote}`);
+        showToast(`已恢复 ${data.personaId}：${r.memoryIndexScenes ?? 0} 条记忆、${r.coldArchiveScenes ?? 0} 条历史归档、${r.dreamJournal ?? 0} 篇日记${syncNote}`);
         finishEdit(signal);
       }
       await fetchPersonasList(targetPersonaId, !openNow, selection);

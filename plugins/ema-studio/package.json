@@ -54,7 +54,6 @@
     "@prism-shadow/ema-actor": "workspace:*",
     "@prism-shadow/ema-budget": "workspace:*",
     "@prism-shadow/ema-cognition": "workspace:*",
-    "@prism-shadow/ema-persona": "workspace:*",
     "@prism-shadow/ema-transcript": "workspace:*",
     "@prism-shadow/ema-world": "workspace:*",
     "@prismshadow/penguin-core": "^0.2.21"

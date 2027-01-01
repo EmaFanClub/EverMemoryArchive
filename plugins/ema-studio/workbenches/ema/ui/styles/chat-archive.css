@@ -334,9 +334,7 @@
   color: var(--fg-secondary);
 }
 
-.archive-status-pill.status-open,
-.archive-status-pill.status-due,
-.archive-status-pill.status-followed_up {
+.archive-status-pill.status-open {
   color: var(--status-ok);
   border-color: var(--status-ok);
 }

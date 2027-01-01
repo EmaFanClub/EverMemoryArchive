@@ -73,7 +73,7 @@ export function createUseEmaRoutes(deps: UseEmaRoutesDeps = {}): Hono {
     if ((scoped && !studio) || (route?.access === "admin" && !admin))
       return c.json({ error: "Administrator required." }, 403);
     const bubble = path === "/persona/voice";
-    if (method !== "GET" && (scoped || route?.access || ((route?.json || bubble) && method === "POST")) &&
+    if (method !== "GET" && (scoped || route?.access || (bubble && method === "POST")) &&
         !/^application\/json(?:\s*;|$)/i.test(c.req.header("content-type") ?? ""))
       return c.json({ error: "JSON required." }, 415);
     if (edit !== undefined && (!route?.edit || (method !== "POST" && method !== "PUT"))) return reply(c, invalid());

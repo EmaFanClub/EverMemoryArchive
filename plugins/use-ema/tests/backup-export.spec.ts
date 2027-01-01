@@ -6,7 +6,7 @@ import { EmaPersonalMemoStore } from "@prism-shadow/ema-action/notebook.js";
 import { ensureEmaGlobalConfig } from "@prism-shadow/ema-penguin/project.js";
 import { loadOrCreateCognitiveState, saveCognitiveState } from "@prism-shadow/ema-persona/state.js";
 import { restoreFullActivityBackup } from "@prism-shadow/ema-action/activity-archive.js";
-import { updateEmaSensesSection, updateEmaWorldSection } from "@prism-shadow/ema-penguin/project-write.js";
+import { updateEmaWorldSection } from "@prism-shadow/ema-penguin/project-write.js";
 import { handleWorkbenchRequest } from "../src/module.js";
 
 const tempDirs: string[] = [];
@@ -35,16 +35,17 @@ describe("ArchiveView Portable Secret-Free Backup API (/persona/backup)", () => 
       app_secret: "TOP_SECRET_QQBOT_APP_SECRET_XYZ",
       observer_token: "TOP_SECRET_OBSERVER_TOKEN_XYZ",
     }));
-    updateEmaSensesSection(cfg.configPath, "tts", () => ({
-      provider: "minimax",
-      api_key: "TOP_SECRET_MINIMAX_TTS_KEY_XYZ",
-      voice_id: "Chinese_TestVoice",
-    }));
-    updateEmaSensesSection(cfg.configPath, "stt", () => ({
-      provider: "openai-compatible",
-      base_url: "https://api.openai.com/v1",
-      api_key: "TOP_SECRET_STT_KEY_XYZ",
-    }));
+    fs.appendFileSync(cfg.configPath, `
+[senses.tts]
+provider = "minimax"
+api_key = "TOP_SECRET_MINIMAX_TTS_KEY_XYZ"
+voice_id = "Chinese_TestVoice"
+
+[senses.stt]
+provider = "openai-compatible"
+base_url = "https://api.openai.com/v1"
+api_key = "TOP_SECRET_STT_KEY_XYZ"
+`);
 
     const health = await handleWorkbenchRequest({ method: "GET", path: "/health" }, undefined, runtime);
     expect(health.status).toBe(200);
@@ -82,16 +83,10 @@ describe("ArchiveView Portable Secret-Free Backup API (/persona/backup)", () => 
     });
     saveCognitiveState(statePath, state);
 
-    const loop = {
-      id: "loop_export_meteors",
-      title: "流星雨约定",
-      summary: "周末记得提醒看流星雨",
-      scope: "qqbot:group:G1",
-      world: "qqbot",
-      channelId: "qqbot:group:G1",
-      sourceRef: "cold://b1",
-    };
-    restoreFullActivityBackup(path.join(personaDir, "activities.sqlite"), { openLoops: [loop] });
+    restoreFullActivityBackup(path.join(personaDir, "activities.sqlite"), {
+      dreamJournal: [{ id: "meteors", kind: "activity_diary", scope: "qqbot:group:G1",
+        title: "流星雨", content: "聊到了周末的流星雨。" }],
+    });
 
     const memoStore = new EmaPersonalMemoStore(path.join(personaDir, "personal-memo.sqlite"));
     memoStore.addItem({
@@ -126,7 +121,7 @@ describe("ArchiveView Portable Secret-Free Backup API (/persona/backup)", () => 
     expect(body.personaId).toBe("sakana-backup");
     expect(body.personaToml).toContain('name = "备份小鱼"');
     expect(body.cognitiveState.memoryIndex).toHaveLength(1);
-    expect(body.activities.openLoops).toHaveLength(1);
+    expect(body.activities.dreamJournal).toMatchObject([{ id: "meteors" }]);
     expect(body.personalMemos.items).toHaveLength(1);
     expect(body.userMemoryNotes).toHaveLength(1);
 

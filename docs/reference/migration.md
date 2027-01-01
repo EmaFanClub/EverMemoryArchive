@@ -8,22 +8,26 @@
 
 | 插件 | 本版职责 | v0.2.0 工作台 | v0.2.1 工作台 |
 | --- | --- | --- | --- |
-| [use-ema](../../plugins/use-ema/src/index.ts#L257) | 在伙伴原机运行角色与世界，提供 API、管理命令和技能。单独运行不需要界面 | 内置 Studio `2026.12.28.7` | 内置 Studio `2026.12.30.4` |
+| [use-ema](../../plugins/use-ema/src/index.ts#L278) | 在伙伴原机运行角色与世界，提供 API、管理命令和技能。单独运行不需要界面 | 内置 Studio `2026.12.28.7` | 内置 Studio `2026.12.30.4` |
 | [ema-studio](../../plugins/ema-studio/src/index.ts#L27) | 登记 `ema`，用于创建、管理和私聊 | 未单独分包 | 未单独分包 |
 | [ema-world-room](../../plugins/ema-world-room/src/index.ts#L52) | 登记 `room`，用于逛场景和访问伙伴住所 | `2026.12.20.22` | [2026.12.30.3](../../plugins/ema-world-room/workbenches/room/package.json#L6) |
 
-**新装 Studio 要两项。** [工坊声明依赖服务](../../plugins/ema-studio/src/index.ts#L7)，反向没有依赖。请核对宿主 `@prismshadow/penguin-core` 版本：[服务](../../plugins/use-ema/package.json#L61) 声明 `>=0.2.20`，[Studio](../../plugins/ema-studio/package.json#L45)、[HD0](../../plugins/ema-world-room-hd0/package.json#L50) 和 [Room](../../plugins/ema-world-room/package.json#L66) 均声明 `>=0.2.21`。
+**新装 Studio 要两项。** [工坊依赖服务](../../plugins/ema-studio/src/index.ts#L7)，反向没有依赖。[服务清单](../../plugins/use-ema/package.json#L61)虽声明 Penguin Core `>=0.2.20`，宿主还须提供 [`listToolCalls` 和 `liveRun`](../../plugins/use-ema/src/index.ts#L63)。官方 `0.2.20` 缺少前者，请用 `0.2.21` 或兼容版本。[Studio](../../plugins/ema-studio/package.json#L45)、[HD0](../../plugins/ema-world-room-hd0/package.json#L50) 和 [Room](../../plugins/ema-world-room/package.json#L66) 均声明 `>=0.2.21`。
 
 1. **插件库。** 按[安装说明](../../plugins/ema-studio/README.md)选择同版 `use-ema` 和 `ema-studio`。用链接导入时，将[对应的两个 `.tgz`](../../scripts/release.mjs#L241) 的下载链接分别粘贴到「插件市场 → 导入插件 → 链接」。宿主需要联网并找到 npm，不能把归档当 ZIP 上传。
-2. **默认项目的默认 Agent。** 对两项都执行[「安装到 Agent」](../../e2e/use-ema.e2e.test.ts#L143)，只装进插件库不够。确认出现 [`ema` 工作台](../../plugins/ema-studio/workbenches/ema/package.json#L6)和服务的[两项技能](../../plugins/use-ema/ifaces.json#L413) `ema-world`、`ema-teacher`。给 Ema 发消息时，工坊[核对教师技能和管理命令](../../plugins/ema-studio/studio/teacher-session.ts#L75)。
+2. **默认项目的默认 Agent。** 对两项都执行[「安装到 Agent」](../../e2e/use-ema.e2e.test.ts#L143)，只装进插件库不够。确认出现 [`ema` 工作台](../../plugins/ema-studio/workbenches/ema/package.json#L6)和服务的[两项技能](../../plugins/use-ema/ifaces.json#L452) `ema-world`、`ema-teacher`。给 Ema 发消息时，工坊[核对教师技能和管理命令](../../plugins/ema-studio/studio/teacher-session.ts#L75)。
 
 **住处另选。** v0.2.1 内建 HD0。新版 `use-ema` 可以单独让伙伴常驻；要接续原房间，在伙伴原机启用对应的 [HD0](../../plugins/ema-world-room-hd0/README.md)，在来访端使用配套的 [Room](migration.md#升级配对房间)。沿用已登记的安装路径和素材，重载后核对[实际挂载清单](boot.md#挂载与运行状态)。多个合格住处同时启用时，宿主不自动选房。
 
-**现实世界插件改名。** 从 v0.2.1 升级时，用 [`@penguinharness/ema-world-real`](../../plugins/ema-world-real/README.md) 替换 `@penguinharness/ema-real-world`，不要同时启用。两者的 World 标识都是 `real`。工坊、[设置路径](storage.md#世界与适配器)和 Room 配对不变；[安装指纹](../../plugins/use-ema/src/index.ts#L132)改变后须重新授权。
+**现实世界插件改名。** 从 v0.2.1 升级时，用 [`@penguinharness/ema-world-real`](../../plugins/ema-world-real/README.md) 替换 `@penguinharness/ema-real-world`，不要同时启用。两者的 World 标识都是 `real`。工坊、[设置路径](storage.md#世界与适配器)和 Room 配对不变；[安装指纹](../../plugins/use-ema/src/index.ts#L138)改变后须重新授权。
+
+**工坊点播。** 管理员在「Penguin 设置 → 插件 → EMA 服务」保存 [MiniMax 密钥](../../plugins/use-ema/src/index.ts#L241)，不要发给 Teacher 或伙伴。它只供默认项目的工坊点播使用，不会给 World 开启语音。再到工坊为伙伴[调整音色](../../plugins/ema-studio/studio/companion-settings.ts#L183)，填写公开音色 ID；跟随默认需要项目已设置默认音色。
+
+**已有项目改用服务器设置。** [项目配置优先](../../packages/ema-penguin/src/sense-runtime.ts#L60)，连空的 `[senses.tts]` 也算。先保存服务器密钥，确认不再需要本地合成，再从[项目配置](storage.md#根目录与归属)移除整个 TTS 段，保留有效的 `config.toml`。下次选音或点播即生效；文件缺失或损坏时停用。不会自动复制或删除原密钥，清空服务器设置也不改 TOML。
 
 **角色、对话和世界进度留在伙伴所在机器的 [EMA 数据目录](storage.md#根目录与归属)。** 本机打开[配对住所](boot.md#打开与关闭房间)时沿用设备的房间与外观配置。配有 Snow 时，Snow 是来访的「我」。
 
-**[跨机私聊](boot.md#工坊里的对话)不必迁移角色。** 原机已有名单和私聊服务时，在默认项目里为 `use-ema` 明确指定原机，或更新本机 Room 以读取已有配对。在本机 Studio 通过 Penguin 连接原机。Penguin 需提供[项目机器目录](../../plugins/ema-studio/studio/remote-personas.ts#L64)、授权代理、应用导航和本版插件装配所需的 [`listToolCalls`](../../plugins/use-ema/src/index.ts#L57) 等接口。[去伙伴家](boot.md#打开与关闭房间)还需要双方匹配的来访程序。
+**[跨机私聊](boot.md#工坊里的对话)不必迁移角色。** 原机已有名单和私聊服务时，在默认项目里为 `use-ema` 明确指定原机，或更新本机 Room 以读取已有配对。本机 Studio 通过 Penguin 的[项目机器目录](../../plugins/ema-studio/studio/remote-personas.ts#L64)、授权代理和应用导航连接原机。[去伙伴家](boot.md#打开与关闭房间)还需要双方匹配的来访程序。
 
 **离线验收分别核对[工作台登记](../../e2e/use-ema.install.mjs#L17)和服务。** 服务用同一份临时存档加载两次。[首次创建](../../e2e/use-ema.install.mjs#L122)时暂停自主活动。重新加载后重交创建请求，普通用户被拒，管理员[取回原结果](../../e2e/use-ema.install.mjs#L168)，伙伴仍暂停，对话和预算保留。[检查构建目录](../../plugins/use-ema/README.md)不需要重新打包。检查时模拟宿主登记和模型，不能替代在桌面上打开工作台。
 
@@ -34,7 +38,7 @@
 **旧远端协议 `book-v1` 才需两端一起升级。** 更新插件不会替换配对程序。先核对[配对目标](boot.md#打开与关闭房间)，结束旧来访，用同一发布提交构建两端程序，再从 Studio 进入。
 
 - **已有配对的来访设备。** 对已固定入口的 `penguin-v1` 配对，按[配对说明](../../plugins/ema-world-room/README.md)用 `build-host.mjs` 在原来访目录下构建完整的新程序。新入口是 `room-code/<构建标识>/plugins/ema-world-room/runtime/start.mjs`，[只有既有配对可用旧目录](../../plugins/ema-world-room/src/launcher.ts#L28)。用 `pair.mjs --update-launcher` [核对原配对并替换入口路径和摘要](../../plugins/ema-world-room/tools/pair.mjs#L98)，不要手改路径。沿用原项目、伙伴、主机、授权、房间和外观，包括已配置的来访者 Snow。
-- **远端原机。** 更新 `use-ema`，把 [owner.mjs](../../plugins/ema-world-room-hd0/resident/owner.mjs) [连同依赖构建](../../plugins/use-ema/tests/resident-room.spec.ts#L95)到原 `current/life/` 目录。实况和互动[统一使用新版入口](../../plugins/ema-world-room/runtime/server/resident.mjs#L13)，不再调用旧 `feed.mjs`。要查看[轨迹、回顾或收件箱](../../plugins/ema-world-room/runtime/server/trajectory.mjs#L239)，还需分别构建同版的 [trajectory.mjs](../../plugins/ema-world-room-hd0/resident/trajectory.mjs) 和 [inbox.mjs](../../plugins/ema-world-room-hd0/resident/inbox.mjs)，仍放在原 `current/life/` 下。[已登记的伙伴](migration.md#从独立运行时迁移)保留原实例和存档，不重新登记。
+- **远端原机。** 更新 `use-ema`，把 [owner.mjs](../../plugins/ema-world-room-hd0/resident/owner.mjs) [连同依赖构建](../../plugins/use-ema/tests/resident-room.spec.ts#L95)到原 `current/life/` 目录。实况和互动[统一使用新版入口](../../plugins/ema-world-room/runtime/server/resident.mjs#L14)，不再调用旧 `feed.mjs`。要查看[轨迹、回顾或收件箱](../../plugins/ema-world-room/runtime/server/trajectory.mjs#L239)，还需分别构建同版的 [trajectory.mjs](../../plugins/ema-world-room-hd0/resident/trajectory.mjs) 和 [inbox.mjs](../../plugins/ema-world-room-hd0/resident/inbox.mjs)，仍放在原 `current/life/` 下。[已登记的伙伴](migration.md#从独立运行时迁移)保留原实例和存档，不重新登记。
 
 **本机角色。** 保留 `--host @actor`。实况和互动走[宿主 IPC](../../packages/ema-world/src/world-client.ts#L171)，不走远端协议。
 
@@ -63,7 +67,7 @@ Penguin 宿主内的 [`ActorHost`](../../packages/ema-actor/src/host.ts) 负责�
 
 旧对话和训练样本中的动作标签只作文本保留。工具仍是 [`post`、`act` 和 `recall`](actor.md#任务与回复)。把 `act({choice})` 改为 [`act({here, world, action, args})`](#http:现场行动与回忆)，没有参数时省略 `args`。例如[走到书桌旁](../../plugins/ema-world-room-hd0/src/room-turn.ts#L89)，用 `move` 配合 `args: {object: "desk"}`，不用地点名当动作。不要重放旧动作编号，也不要把上轮的 `here` 用在下一轮。
 
-[`refreshDialoguePrefix`](../../packages/ema-persona/src/sync.ts#L624) 只更新[能完整识别的旧版说明](../../packages/ema-persona/src/sync.ts#L523)，不改源人设。自行编辑的提示和 [`ema-world` 技能](../../packages/ema-persona/src/sync.ts#L488)需在 Penguin 中核对。MCP [工具定义改变](../../packages/ema-actor/src/connection.ts#L123)时，角色会用新的模型会话接续，保留原来的角色身份和聊天记录。
+[`refreshDialoguePrefix`](../../packages/ema-persona/src/sync.ts#L624) 只更新[能完整识别的旧版说明](../../packages/ema-persona/src/sync.ts#L523)，不改源人设。自行编辑的提示和 [`ema-world` 技能](../../packages/ema-persona/src/sync.ts#L488)需在 Penguin 中核对。MCP [工具定义改变](../../packages/ema-actor/src/connection.ts#L120)时，角色会用新的模型会话接续，保留原来的角色身份和聊天记录。
 
 ## 旧会话与回执
 
@@ -73,7 +77,7 @@ Penguin 宿主内的 [`ActorHost`](../../packages/ema-actor/src/host.ts) 负责�
 
 1. **只读时**，没有新库的角色仍读 `chat-session.json`，查[私聊回执](storage.md#私聊回执与重试)时兼容 `.turns/receipts.sqlite` 和更早的单条文件 `.turns/<摘要>`。看历史、查状态不会触发迁移。
 2. **首次写入时**，先在同目录的临时库 `.actor-<UUID>.sqlite` 中用一个事务[导入会话、消息和回执](../../packages/ema-transcript/src/store.ts#L79)。旧回执同号同指纹时以单条文件为准，指纹冲突则中止。提交并关闭后用硬链接发布为 `actor.sqlite`，不覆盖已有库。新请求另行提交。
-3. **切换后**，只认 `actor.sqlite`。[配对的 Room](../../plugins/ema-world-room/runtime/server/studio.mjs#L266) 也遵循这一规则。旧档保留，但不会随新消息、回执或重置而更新。不要删库让旧档重新生效。
+3. **切换后**，只认 `actor.sqlite`。[配对的 Room](../../plugins/ema-world-room/runtime/server/resident.mjs#L39) 也遵循这一规则。旧档保留，但不会随新消息、回执或重置而更新。不要删库让旧档重新生效。
 
 **切换中断时先核对发布状态。** 发布前中断，下次写入可从旧档重试，不接续临时库。若已发布却未移除临时文件名，同一文件可能仍有两个硬链接，程序会拒绝打开。遇到这种情况、新库损坏或实例不符，须停写核对，不能回退到旧档。[事务日志的恢复](storage.md#会话与锁)另由 SQLite 处理。
 
@@ -105,7 +109,7 @@ Penguin 宿主内的 [`ActorHost`](../../packages/ema-actor/src/host.ts) 负责�
 
 **补充附件。** `@penguinharness/use-ema/world-contract` 的 [`EmaWorldMediaEnrichRequest`](../../packages/ema-world/src/world-ipc.ts) 只接收 `worldId`、`channelId`、`messageId` 和 `attachment`。旧调用删去 `summary`、`senderId`、`senderName`、`timestamp`、`preferredPersonaId`。返回 `updatedInPlace: false` 表示未补入待组批消息，不会新增来信。
 
-固化完整 `worlds` 函数签名的扩展须按宿主契约核对 [WorldMedia](../../plugins/use-ema/ifaces.json#L123)，重新生成接口清单。[EmaResidence 的不透明标识](../../plugins/use-ema/ifaces.json#L126)属于 `@prism-shadow/ema-actor`，[AccessOperation 的类型引用](../../plugins/use-ema/ifaces.json#L324)属于 `@prism-shadow/ema-world`。不要手改标识。
+固化完整 `worlds` 函数签名的扩展须按宿主契约核对 [WorldMedia](../../plugins/use-ema/ifaces.json#L123)，重新生成接口清单。[EmaResidence 的不透明标识](../../plugins/use-ema/ifaces.json#L126)属于 `@prism-shadow/ema-actor`，[AccessOperation 的类型引用](../../plugins/use-ema/ifaces.json#L342)属于 `@prism-shadow/ema-world`。不要手改标识。
 
 **HD0。** 设备回复和屏幕检查依赖住处的 [`reply` 和 `shows`](../../plugins/ema-world-room-hd0/resident/managed.mjs#L66)，请将 HD0 与宿主一同升级。 `hd0-actions` 归[住处插件](world.md#hd0-与-room)。仓内其他适配器用自己的动作定义和 World 的[通用物件接口](../../packages/ema-world/src/worlds/object-lifecycle.ts)。通过 `UseEmaPlugin.worlds` 登记，WorldHub 不再接受 `hd0` 专用选项。
 

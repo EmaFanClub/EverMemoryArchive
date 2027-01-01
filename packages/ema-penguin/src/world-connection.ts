@@ -2,7 +2,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { EMA_APP_ID, PENGUIN_SYSTEM_AGENT_ID, resolveEmaPluginDataDir } from "./paths.js";
+import { resolveEmaPluginDataDir } from "./paths.js";
 
 export const USE_EMA_WORLD_ROUTE_PREFIX = "/api/plugins/@penguinharness/use-ema";
 
@@ -54,44 +54,17 @@ function normalizeLoopbackHost(rawHost: string | undefined): string {
   return "127.0.0.1";
 }
 
-function inferPenguinDataRootFromConfigPath(configPath: string): string | null {
-  const resolved = path.resolve(configPath);
-  if (path.basename(resolved) !== "config.toml") {
-    return null;
-  }
-  // Canonical Penguin PRFC-0032/0034/0036 system-app path:
-  // <dataRoot>/projects/<projectId>/agents/system_agent/app/data/ema/config.toml
-  const emaDir = path.dirname(resolved);
-  const dataDir = path.dirname(emaDir);
-  const appDir = path.dirname(dataDir);
-  const agentDir = path.dirname(appDir);
-  const agentsDir = path.dirname(agentDir);
-  const projectDir = path.dirname(agentsDir);
-  const projectsDir = path.dirname(projectDir);
-  const rootDir = path.dirname(projectsDir);
-  if (
-    path.basename(emaDir) === EMA_APP_ID &&
-    path.basename(dataDir) === "data" &&
-    path.basename(appDir) === "app" &&
-    path.basename(agentDir) === PENGUIN_SYSTEM_AGENT_ID &&
-    path.basename(agentsDir) === "agents" &&
-    path.basename(projectDir).length > 0 &&
-    path.basename(projectsDir) === "projects" &&
-    rootDir !== projectsDir
-  ) {
-    return rootDir;
-  }
-  return null;
-}
-
 function inferPenguinDataRoot(options: DiscoverHostedWorldHubOptions): string | null {
   if (options.dataRoot) {
     return path.resolve(options.dataRoot);
   }
   if (options.configPath) {
-    // Only associate an explicit --config with a Penguin dataRoot when it matches
-    // the canonical PRFC-0032/0034/0036 system-app path under <dataRoot>.
-    return inferPenguinDataRootFromConfigPath(options.configPath);
+    // Derive a candidate only. Never use a lock unless the system-app path round-trips.
+    const file = path.resolve(options.configPath);
+    const project = path.resolve(path.dirname(file), "../../../../.."); // agents/system_agent/app/data/ema
+    const dataRoot = path.resolve(project, "../..");
+    const canonical = resolveEffectiveWorldConfigPath({ dataRoot, projectId: path.basename(project) });
+    return file === canonical ? dataRoot : null;
   }
   if (process.env.PENGUIN_HOME) {
     return path.resolve(process.env.PENGUIN_HOME);
@@ -184,13 +157,11 @@ export async function discoverHostedWorldHub(
 export async function resolveWorldHubConnection(
   options: ResolveWorldHubConnectionOptions = {},
 ): Promise<DiscoveredWorldHub> {
-  const effectiveConfigPath = resolveEffectiveWorldConfigPath(options);
-
   if (options.explicitUrl && options.explicitUrl.trim()) {
     return {
       url: options.explicitUrl.trim().replace(/\/+$/, ""),
       mode: "explicit",
-      configPath: effectiveConfigPath,
+      configPath: resolveEffectiveWorldConfigPath(options),
     };
   }
 

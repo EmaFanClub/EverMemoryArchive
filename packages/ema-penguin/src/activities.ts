@@ -42,7 +42,7 @@ export function activitySettings(pin?: EmaPersonaActivityConfig) {
 }
 
 export function activityHistory(directory: string | undefined, pin?: EmaPersonaActivityConfig) {
-  const empty = { openLoops: [], dreamJournal: [], status: null };
+  const empty = { dreamJournal: [], status: null };
   try {
     if (!directory) return { state: "empty", ...empty };
     const { policy, pinnedRoute } = activitySettings(pin);
@@ -51,9 +51,9 @@ export function activityHistory(directory: string | undefined, pin?: EmaPersonaA
     if (!saved) return { state: "empty", ...empty };
     const { personaSentTodayCount, targetUnansweredStreak, targetLastInboundAtMs, lastActiveRoute } = saved.deliveryStats;
     return {
-      state: "ready", openLoops: saved.openLoops, dreamJournal: saved.recentJournal,
+      state: "ready", dreamJournal: saved.recentJournal,
       status: {
-        openLoopsCount: saved.openLoopsCount, journalCount: saved.journalCount,
+        journalCount: saved.journalCount,
         personaSentTodayCount, targetUnansweredStreak, targetLastInboundAtMs, lastActiveRoute,
         pinnedRoute: pinnedRoute ? { ...pinnedRoute, label: pin?.label } : null,
         quietPolicy: policy,

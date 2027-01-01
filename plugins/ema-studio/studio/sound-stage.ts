@@ -219,7 +219,7 @@ async function play(id: string, turn?: ReturnType<typeof motion.listen>) {
         stopSpeech();
         info(
           res.status === 503
-            ? "尚未配置语音服务"
+            ? "语音暂不可用，请到「伙伴设置 → 调整音色」检查设置"
             : res.status === 404
               ? "这句已不可用"
               : code === "too_long"

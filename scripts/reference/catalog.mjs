@@ -185,6 +185,7 @@ const contracts = [
   }],
   [host + "index.ts", "boot", {
     PenguinConfig: "Penguin 向插件提供数据根目录、监听地址和实际端口。宿主据此为角色配置本机 MCP 入口。",
+    PenguinPluginConfig: "按插件标识读取 Penguin 服务端设置。默认项目未自配 TTS 时，工坊点播才读取 EMA 服务的 MiniMax 密钥。",
     PenguinRunningTools: "按模型会话查询运行中的工具和任务事件。宿主只向 Actor 提供当前调用的编号、工具名和对应主任务的实参。",
     PenguinAppData: "按项目和应用标识查询数据、缓存和状态目录。",
     PenguinSetupUsage: "按项目、会话和时间范围查询每日费用。",
@@ -409,6 +410,7 @@ const slotInfo = {
   "PluginLibraryModule.deps": "声明插件运行所需的其他插件。[工坊](#packages/ema-studio)需要 [EMA 服务](#packages/use-ema)，服务本身不需要工坊。声明不代替在目标 Agent 上[启用技能和工作台](migration.md#升级工坊)。",
   "PluginLibraryModule.skills": "插件提供技能名称和说明文件目录，供宿主加载。执行命令时仍需核对调用者的权限。",
   "PluginLibraryModule.workbenches": "插件登记工作台名称和入口目录，Penguin 据此打开对应界面。",
+  "PluginConfigProvider.groups": "Penguin 按插件声明生成服务器设置页。[工坊点播](migration.md#升级工坊)可用「设置 → 插件 → EMA 服务」中的 MiniMax 密钥。",
   "HttpModule.routes": "插件声明请求路径的公共前缀和认证要求。Penguin 按前缀把请求交给绑定的处理器。",
   "PluginCliCommandsProvider.commands":
     "插件向 Penguin 注册管理员命令 penguin ema setup。独立的 [ema 命令](#packages/ema)由终端分派。",

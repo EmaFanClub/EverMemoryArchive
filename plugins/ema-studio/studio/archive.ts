@@ -66,14 +66,12 @@ export function switchArchiveTab(tab: ArchiveTab, focusTab = false): void {
   if (editable(state.currentId)) editTab = tab;
   document.querySelectorAll<HTMLElement>(".archive-tab").forEach((btn) => {
     const isActive = btn.getAttribute("data-archive-tab") === tab;
+    const panel = document.getElementById(btn.getAttribute("aria-controls")!);
+    if (panel) panel.style.display = isActive ? "flex" : "none";
     btn.classList.toggle("active", isActive);
     btn.setAttribute("aria-selected", isActive ? "true" : "false");
     btn.setAttribute("tabindex", isActive ? "0" : "-1");
     if (isActive && focusTab) btn.focus();
-  });
-  ["memory", "loops", "journal", "memos"].forEach((t) => {
-    const panel = document.getElementById(`archive-panel-${t}`);
-    if (panel) panel.style.display = t === tab ? "flex" : "none";
   });
 }
 
@@ -153,7 +151,7 @@ export async function exportPortableBackup() {
 
 async function save(
   id: string,
-  path: string,
+  path: "persona/memory" | "persona/archive/memory-edit",
   fields: Record<string, unknown>,
   message: string,
 ) {
@@ -177,13 +175,12 @@ async function save(
       renderArchive();
     } else {
       if (data.ok !== true || data.personaId !== id || data.action !== fields.action ||
-        (fields.sceneId ? data.committed !== true || data.sceneId !== fields.sceneId
-          : typeof data.alreadyTerminal !== "boolean" || data.loopId !== fields.loopId)) {
+        !fields.sceneId || data.committed !== true || data.sceneId !== fields.sceneId) {
         throw Error(data.error || "未能确认档案已更新。");
       }
       if (editing("memory-drawer") || inspecting("memory-drawer")) void loadPersonaArchive(id);
     }
-    if (data.alreadyTerminal || data.changed === false) return showToast("该项已处理，未重复修改。");
+    if (data.changed === false) return showToast("该项已处理，未重复修改。");
     showToast(data.agentsMdSynced === false ? "记忆索引已保存，但角色资料同步失败" : message);
     finishEdit(signal, true);
     return true;
@@ -248,10 +245,6 @@ function editScene(id: string, scene: ArchiveSceneEntry) {
   title.focus();
 }
 
-function isOpenLoopActionable(status: string | undefined): boolean {
-  return status === "open" || status === "due" || status === "followed_up";
-}
-
 function formatArchiveTime(msOrIso: number | string | null | undefined): string {
   if (!msOrIso) return "";
   const d = typeof msOrIso === "number" ? new Date(msOrIso) : new Date(String(msOrIso));
@@ -263,15 +256,13 @@ function renderArchive() {
   const arch = archive?.personaId === state.currentId ? archive : null;
   const scenes = (arch?.memory?.scenes || []).filter(s => !s.rolledUpIntoEpochId);
   const l1Epochs = arch?.memory?.l1Epochs || [];
-  const openLoops = arch?.activities?.openLoops || [];
-  const activeLoops = openLoops.filter((l) => isOpenLoopActionable(l.status));
   const userMemories = state.persona?.memories || [];
   const count = scenes.length + l1Epochs.length + userMemories.length;
 
   const countLabel = document.getElementById("memory-count-label");
   if (countLabel) {
     if (arch) {
-      countLabel.textContent = `${count} 条记忆与笔记 · ${activeLoops.length} 条待办`;
+      countLabel.textContent = `${count} 条记忆与笔记`;
     } else {
       countLabel.textContent = `${userMemories.length} 条长期记录`;
     }
@@ -292,7 +283,6 @@ function renderArchive() {
   document.querySelectorAll(".archive-tab").forEach((btn) => {
     const tab = btn.getAttribute("data-archive-tab");
     if (tab === "memory") btn.textContent = `记忆 (${count})`;
-    else if (tab === "loops") btn.textContent = `待办 (${activeLoops.length})`;
     else if (tab === "journal") btn.textContent = `日记 (${(arch?.activities?.dreamJournal || []).length})`;
     else if (tab === "memos") btn.textContent = `备忘 (${(arch?.personalMemos?.items || []).length})`;
   });
@@ -396,53 +386,7 @@ function renderArchive() {
     };
   }
 
-  // 2. Open Loops panel
-  const loopsEl = document.getElementById("archive-loops-list");
-  if (loopsEl) {
-    if (arch?.activities?.state === "read_error") {
-      loopsEl.innerHTML = `<div class="meta-label" style="color:var(--status-err);">读取待办失败。</div>`;
-    } else {
-      const loops = arch?.activities?.openLoops || [];
-      if (loops.length === 0) {
-        loopsEl.innerHTML = `<div class="meta-label">暂无待办。</div>`;
-      } else {
-        loopsEl.innerHTML = loops
-          .map((l) => {
-            const isActive = isOpenLoopActionable(l.status);
-            return `
-              <div class="memory-item">
-                <div class="memory-item-head">
-                  <span class="memory-item-title">${escapeHtml(l.title || l.id)}</span>
-                  <span class="archive-status-pill status-${escapeHtml(l.status)}">${escapeHtml(l.status)}</span>
-                </div>
-                <div class="memory-item-body">${escapeHtml(l.summary || "")}</div>
-                <div class="memory-item-tag">${escapeHtml(l.channelId || l.scope || "")}${l.dueAtMs ? ` · 预期 ${escapeHtml(formatArchiveTime(l.dueAtMs))}` : ""}</div>
-                ${
-                  write && isActive
-                    ? `<div class="archive-item-actions">
-                        <button class="btn btn-secondary btn-sm archive-mini-btn" data-loop-resolve="${escapeHtml(l.id)}" type="button">标记完成</button>
-                        <button class="btn btn-ghost btn-sm archive-mini-btn" data-loop-dismiss="${escapeHtml(l.id)}" type="button">忽略</button>
-                      </div>`
-                    : ""
-                }
-              </div>
-            `;
-          })
-          .join("");
-
-        loopsEl.onclick = event => {
-          const btn = (event.target as HTMLElement).closest("button");
-          if (!btn) return;
-          const { loopResolve, loopDismiss } = btn.dataset;
-          const loopId = loopResolve || loopDismiss;
-          if (loopId) void save(boundPersonaId, "persona/archive/open-loop",
-            { loopId, action: loopResolve ? "resolve" : "dismiss" }, loopResolve ? "已标记为完成" : "已忽略该待办");
-        };
-      }
-    }
-  }
-
-  // 3. Dream Journal & Social Browse panel
+  // 2. Dream Journal & Social Browse panel
   const journalEl = document.getElementById("archive-journal-list");
   if (journalEl) {
     if (arch?.activities?.state === "read_error") {
@@ -470,7 +414,7 @@ function renderArchive() {
     }
   }
 
-  // 4. Personal Memos panel
+  // 3. Personal Memos panel
   const memosEl = document.getElementById("archive-memos-list");
   if (memosEl) {
     if (arch?.personalMemos?.state === "read_error") {
@@ -478,7 +422,7 @@ function renderArchive() {
     } else {
       const items = arch?.personalMemos?.items || [];
       if (items.length === 0) {
-        memosEl.innerHTML = `<div class="meta-label">暂无个人备忘、待办或书签。</div>`;
+        memosEl.innerHTML = `<div class="meta-label">暂无个人备忘。</div>`;
       } else {
         memosEl.innerHTML = items
           .map(

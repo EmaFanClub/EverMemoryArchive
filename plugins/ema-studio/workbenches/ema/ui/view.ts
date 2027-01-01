@@ -18,7 +18,7 @@ export type TeacherRow = {
   turn?: string;
   tool?: "等待执行" | "执行中" | "已完成" | "已中断" | "失败" | "结果未确认";
 };
-export type StudioTarget = { page: "create" | "voice" } | { page: "budget" | "persona"; id: string };
+export type StudioTarget = { page: "create" } | { page: "budget" | "persona"; id: string };
 export type StudioFields = Readonly<Record<string, string | number | boolean>>;
 export type StudioEdit = { action: string; persona?: string; fields: StudioFields };
 export type StudioSettled = (result?: StudioResult, error?: string) => void;

@@ -10,7 +10,6 @@ import {
 import { SimpleEmaRouter } from "@prism-shadow/ema-world/router.js";
 import type { EmaGlobalConfig } from "@prism-shadow/ema-penguin/project.js";
 import { registerHubStickerAndSurfRoutes } from "@prism-shadow/EverMemoryArchive/world/hub-sticker-surf-routes";
-import { setOrigin } from "@prism-shadow/ema-persona/origin-store.js";
 import { getTrajectory } from "@prism-shadow/ema-cognition/weekly-trail.js";
 
 const id = "demo", hour = 3_600_000, t = new Date(2026, 11, 11, 20, 10).getTime();
@@ -78,14 +77,12 @@ function fixture(browse: ConstructorParameters<typeof DiscoveryShelf>[0] = async
 }
 
 describe("World-owned public reading", () => {
-  it("reports the entire readable catalogue without ranking it by taste, suggestions or prior visits", async () => {
+  it("reports the entire readable catalogue without ranking it by suggestions or prior visits", async () => {
     const f = fixture();
     const guide = { world: "studio", channelId: "desk", senderId: "owner" };
     const configured = { ...pin, placeGuides: [guide],
       interests: { ...pin.interests, rssFeeds: ["https://books.example.org/rss"] } };
     f.personas[id] = configured;
-    expect(setOrigin(f.dir, { id, confirm: true, revision: 0,
-      taste: { facets: [], skipGags: false, seek: ["雨声"], skip: ["旧刊"] } })).toMatchObject({ changed: true });
     await f.cache();
     await refreshDiscoveryShelf(f.dir, configured, t, async () => ({
       ok: true, source: "rss", count: 4,

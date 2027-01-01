@@ -1,5 +1,5 @@
 export type StudioStep = "teacher" | "use";
-export type ArchiveTab = "memory" | "loops" | "journal" | "memos";
+export type ArchiveTab = "memory" | "journal" | "memos";
 
 export interface ChatModelOption {
   provider: string;
@@ -139,19 +139,6 @@ export interface ArchiveL1EpochEntry {
   [key: string]: unknown;
 }
 
-export interface ArchiveOpenLoopItem {
-  id: string;
-  scope?: string;
-  channelId?: string;
-  status?: string;
-  title?: string;
-  summary?: string;
-  dueAtMs?: number | null;
-  createdAtMs?: number | null;
-  updatedAtMs?: number | null;
-  [key: string]: unknown;
-}
-
 export interface ArchiveJournalItem {
   id?: string;
   title?: string;
@@ -198,7 +185,6 @@ export interface ArchivePayload {
   };
   activities?: {
     state?: string;
-    openLoops?: ArchiveOpenLoopItem[];
     dreamJournal?: ArchiveJournalItem[];
     status?: Record<string, unknown>;
     [key: string]: unknown;

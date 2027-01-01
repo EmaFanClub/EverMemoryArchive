@@ -74,11 +74,11 @@ function writeSampleTrace(tracePath: string, turns: Array<{ user: string; assist
 }
 
 describe("Scene indexing D_0 & Forgetting-Checked Compression D_1", () => {
-  it("isolates incremental D_0 batches and never treats a summary as an instruction to open or close a loop", async () => {
+  it("keeps private and mixed-channel D_0 batches separate across incremental updates", async () => {
     const tmp = mkTmpDir();
     const statePath = path.join(tmp, "cognitive-state.json");
     const archiveDbPath = path.join(tmp, "cold-archive.sqlite");
-    const tracePath = path.join(tmp, "sess-ol_001.jsonl");
+    const tracePath = path.join(tmp, "sess-channels_001.jsonl");
 
     const mixed = [
       {
@@ -97,11 +97,7 @@ describe("Scene indexing D_0 & Forgetting-Checked Compression D_1", () => {
     fakeClient.complete = async (prompt): Promise<LlmCallResponse> => {
       prompts.push(prompt);
       return {
-        text: JSON.stringify({
-          title: "fixture", summary: "recorded",
-          openLoops: [{ title: "invented", summary: "invented follow-up", dueInMinutes: 60 }],
-          resolvedLoopIds: ["invented-resolution"],
-        }),
+        text: JSON.stringify({ title: "fixture", summary: "recorded" }),
         thinking: "", sessionId: "summary", metrics: emptyMetrics(),
       };
     };
@@ -127,7 +123,7 @@ describe("Scene indexing D_0 & Forgetting-Checked Compression D_1", () => {
     );
 
     const mixedRes = await engine.runMicroDreamD0(state, {
-      routeSessionId: "sess-ol",
+      routeSessionId: "sess-channels",
       tracePathOverride: tracePath,
     });
     expect(mixedRes.status).toBe("committed");
@@ -142,7 +138,7 @@ describe("Scene indexing D_0 & Forgetting-Checked Compression D_1", () => {
       },
     ]);
     const singleRes = await engine.runMicroDreamD0(state, {
-      routeSessionId: "sess-ol",
+      routeSessionId: "sess-channels",
       tracePathOverride: tracePath,
     });
     expect(singleRes.status).toBe("committed");
@@ -151,13 +147,8 @@ describe("Scene indexing D_0 & Forgetting-Checked Compression D_1", () => {
     expect(prompts).toHaveLength(2);
     expect(prompts[1]).toContain("拔智齿");
     expect(prompts[1]).not.toMatch(/体检|qqbot:group:g1/);
-    expect(prompts.join("")).not.toMatch(/openLoops|resolvedLoopIds/);
-    for (const output of [mixedRes, singleRes, state]) {
-      expect(JSON.stringify(output)).not.toMatch(/invented|extractedOpenLoops|resolvedLoopIds/);
-    }
     const stored = readCognitiveState(statePath);
     expect(stored?.memoryIndex).toHaveLength(2);
-    expect(JSON.stringify(stored)).not.toContain("invented");
   });
 
   it("finds exact 0-based root assistant ordinal while skipping compaction spans, scalars, and subagents", () => {

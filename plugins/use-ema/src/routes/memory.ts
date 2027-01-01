@@ -1,5 +1,4 @@
 import { assertSafeId, toErrorMessage } from "@prism-shadow/ema-core/config.js";
-import { EmaActivityStore } from "@prism-shadow/ema-action/delivery-store.js";
 import { SceneError } from "@prism-shadow/ema-persona/state.js";
 import { saveMemoryScene } from "@prism-shadow/ema-persona/sync.js";
 import { editPersonaNote, findPersonaDirectory, personaExists, personaWorkspace, resolveTargetPersonaId } from "@prism-shadow/ema-persona/store.js";
@@ -40,26 +39,6 @@ function editScene(ctx: OperationContext) {
   });
 }
 
-function closeLoop(ctx: OperationContext) {
-  const { body } = ctx, { action } = body;
-  const id = text(body.id), loopId = text(body.loopId);
-  if (!id || !loopId || (action !== "resolve" && action !== "dismiss") || (ctx.studioEdit && body.id !== id))
-    return error(400, "id, loopId, and action ('resolve' | 'dismiss') are required.");
-  return edit(ctx, "memory", id, () => {
-    const target = archivePersona(ctx.globalCfg.personasDir, id);
-    if ("status" in target) return target;
-    try {
-      const outcome = EmaActivityStore.closeLoop(target.dir, loopId, action);
-      if (outcome === "not_found") return error(404, `Open loop "${loopId}" not found.`);
-      if (outcome === "conflict_terminal")
-        return error(409, `Open loop "${loopId}" is already closed with a different terminal status.`);
-      return { status: 200, headers: noStore,
-        body: { ok: true, personaId: id, loopId, action, alreadyTerminal: outcome === "already_same" },
-        change: outcome === "updated" ? { summary: action === "resolve" ? "已完成待办" : "已忽略待办" } : undefined };
-    } catch { return error(500, "Failed to update open loop."); }
-  });
-}
-
 function userMemory(ctx: OperationContext) {
   const { globalCfg, body } = ctx, { personasDir } = globalCfg;
   const { action } = body;
@@ -91,6 +70,5 @@ function userMemory(ctx: OperationContext) {
 
 export const memoryRoutes = {
   "POST /persona/archive/memory-edit": { edit: true, handle: editScene },
-  "POST /persona/archive/open-loop": { edit: true, handle: closeLoop },
   "POST /persona/memory": { edit: true, handle: userMemory },
 } satisfies Routes;

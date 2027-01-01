@@ -172,15 +172,15 @@ it("keeps manual edits without Teacher, excludes private values and acknowledges
   setEditSession();
   const local = vi.fn((url: string, init: RequestInit) => app.request(url, init));
   vi.stubGlobal("fetch", local);
-  const secret = "fixture-private-voice";
-  const voice = await editFetch(root + "/settings/voice", {
-    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "link", key: secret }),
+  const workspacePath = join(dataRoot, "fixture-private-workspace");
+  const workspace = await editFetch(root + "/persona/memory", {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id, action: "workspace", workspacePath }),
   });
-  expect(voice.status).toBe(200);
+  expect(workspace.status).toBe(200);
   expect(local).toHaveBeenCalledOnce();
   const first = await read("");
   expect(first).toMatchObject({ count: 1, receipts: [] });
-  expect(JSON.stringify(await read(sessionId, true))).not.toContain(secret);
+  expect(JSON.stringify(await read(sessionId, true))).not.toContain("fixture-private");
   const note = { id, action: "add", title: "fixture-private-title", content: "fixture-private-note" };
   const edit = { requestId: randomUUID() };
   expect((await post("/persona/memory", note, edit)).status).toBe(200);

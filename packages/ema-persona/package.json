@@ -8,8 +8,6 @@
     ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" },
     "./card.js": "./dist/card.js",
     "./dreaming/micro-dream.js": "./dist/dreaming/micro-dream.js",
-    "./origin-store.js": "./dist/origin-store.js",
-    "./origin.js": "./dist/origin.js",
     "./personality.js": "./dist/personality.js",
     "./snapshot.js": "./dist/snapshot.js",
     "./state.js": "./dist/state.js",

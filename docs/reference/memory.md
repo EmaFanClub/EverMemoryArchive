@@ -14,7 +14,7 @@
 
 **眼前的事实不靠回忆提供。** Actor 从[感知](../../packages/ema-cognition/src/context-perception.ts#L21)直接取现场。替换或关闭记忆后，仍能按授权带入[当前活动和书页](../../plugins/use-ema/tests/memory-port.spec.ts#L157)，按当前配对提供[可用的称呼](boot.md#管理操作与回执)。注意力仍能安排观察，角色照常发言和行动。选读[公共书架](world.md#公共书架)上的摘录是 World 提供的行动，不依赖记忆实现。[交谈](storage.md#角色正本与整理)和[动作回执](world.md#行动与回执)照常入档。恢复运行可以读检查点，不等于给模型补回旧经历；角色自身的模型调用仍按原规则计费。
 
-不指定时，宿主[使用默认记忆](../../packages/ema-actor/src/host.ts#L200)。可信宿主可在装载插件前设置 [`UseEmaPlugin.memory`](../../plugins/use-ema/src/index.ts#L284)。下面让 `pilot` 不加记忆，`reader` 在本地检索，其他角色沿用默认记忆。
+不指定时，宿主[使用默认记忆](../../packages/ema-actor/src/host.ts#L200)。可信宿主可在装载插件前设置 [`UseEmaPlugin.memory`](../../plugins/use-ema/src/index.ts#L306)。下面让 `pilot` 不加记忆，`reader` 在本地检索，其他角色沿用默认记忆。
 
 ```ts
 import { moduleDefOf, type ManifestTable } from "@prismshadow/penguin-core/kernel";
@@ -99,7 +99,7 @@ HD0 行动结果、Room 相伴回执
 
 **她当面说的话看[原页的呈现回执](perception.md#回应与呈现)。** 原页确认完整显示的台词，才会出现在[她近期说过的话](../../plugins/ema-world-room-hd0/resident/service.mjs#L398)中。她选好却没展示的台词、你未发送的草稿，都不能当成交谈留给她。
 
-工坊的「摘录最近一句」由你发起。Persona 取[最近一条非空来信](../../packages/ema-persona/src/store.ts#L266)的前 60 个可见字符，按[对话里的来源和署名](../../packages/ema-cognition/src/speaker.ts#L33)标注，写入用户笔记。若最后一条来信来自 QQ 群，就按群聊来信摘录；没有来信时不写笔记。
+工坊的[「记忆与笔记」](../../plugins/ema-studio/studio/archive.ts#L285)分为记忆、日记和备忘。你点「摘录最近一句」时，Persona 取[最近一条非空来信](../../packages/ema-persona/src/store.ts#L266)的前 60 个可见字符，按[对话里的来源和署名](../../packages/ema-cognition/src/speaker.ts#L33)标注，写入用户笔记。若最后一条来信来自 QQ 群，就按群聊来信摘录；没有来信时不写笔记。
 
 ## 角色的私有表达
 
@@ -146,7 +146,7 @@ HD0 行动结果、Room 相伴回执
 
 **后台选好后不唤醒角色。** 发起联想的观察须成功提交，结果才能留给后续回合。[记忆读取器](../../packages/ema-memory/src/association.ts#L42)暂存输入指纹和原话位置，[后续的交谈或观察](../../plugins/use-ema/tests/actor-observation.spec.ts#L1266)用 [`recollect`](../../packages/ema-memory/src/cognition/memory-association.ts) 按新快照和当前现场重取。在这条模型选取路径上，即使本轮没有新线索，仍能用已有结果。
 
-[`memoryReader`](../../packages/ema-actor/src/memory.ts) 使用同一模型，不带私语或工具，只接受目录里的位置。现场变化也可能增加一次模型调用，用量单列为 `memory_recall`。同一宿主上，每个角色[后台一次只选一份](../../plugins/use-ema/tests/actor-observation.spec.ts#L1311)，忙时只保留最新待办。前台最多另选一次，不等排队中的待办。过期或源回合失败的联想[不再占用前台等待时间](../../plugins/use-ema/tests/memory-reader.spec.ts#L68)。等待相同输入的结果与本轮选取共用[8 秒取消时限](../../packages/ema-memory/src/association.ts#L238)。到时用已有材料继续，用量仍结算。后台排队不计入时限，整轮可能超过 8 秒。
+[`memoryReader`](../../packages/ema-actor/src/memory.ts) 使用同一模型，不带私语或工具，只接受目录里的位置。现场变化也可能增加一次模型调用，用量单列为 `memory_recall`。同一宿主上，每个角色[后台一次只选一份](../../plugins/use-ema/tests/actor-observation.spec.ts#L1311)，忙时只保留最新请求。前台最多另选一次，不等后台队列。过期或源回合失败的联想[不再占用前台等待时间](../../plugins/use-ema/tests/memory-reader.spec.ts#L68)。等待相同输入的结果与本轮选取共用[8 秒取消时限](../../packages/ema-memory/src/association.ts#L238)。到时用已有材料继续，用量仍结算。后台排队不计入时限，整轮可能超过 8 秒。
 
 模型选好但尚未补入的位置只在进程内暂存，重启、重置或换绑定后失效。补入的位置随[会话游标](actor.md#游标与传输)提交。复用会话时，游标保留最近 [2,048 个位置](../../packages/ema-memory/src/cognition/memory-association.ts#L12)，换频道也不重送。即使新建会话能[带齐原话](memory.md#回忆的边界)，沿用句柄时仍须核实[所有额外位置都在这个句柄的 `recalled` 里](../../packages/ema-memory/src/cognition/projection.ts#L144)，才能只送正常增量，省去选取。[句柄失效或断流后没有可用句柄](../../plugins/use-ema/tests/actor-observation.spec.ts#L1040)时，同一逻辑会话仍可用就绪的位置重建上文。
 
@@ -181,7 +181,7 @@ HD0 行动结果、Room 相伴回执
 
 整理、压缩和校验每次[返回用量](../../packages/ema-persona/src/dreaming/micro-dream.ts#L106)，就按阶段记入[角色的必要开销](../../packages/ema-persona/src/dreaming/micro-dream.ts#L341)，即使摘要无效或候选索引未通过。D0 汇总中包含的 D1 用量不重复入账。
 
-[未训练的角色卡](../../packages/ema-persona/src/sync.ts#L152)和[训练后的人格](../../packages/ema-persona/src/sync.ts#L316)都由 Persona 生成身份说明。Actor 读取实际安装的[身份说明](../../packages/ema-persona/src/sync.ts#L454)，用它核算篇幅并[判断原句柄能否续用](../../packages/ema-actor/src/connection.ts#L122)。角色卡末尾的情景记忆索引不算身份。管理端仍能查看[旧索引的内容](../../packages/ema/src/world/hub-memory-memo-routes.ts#L69)；知道场景编号，就能[直接核对原文](../../packages/ema/src/world/hub-memory-memo-routes.ts#L63)，不依赖索引可读。
+[未训练的角色卡](../../packages/ema-persona/src/sync.ts#L152)和[训练后的人格](../../packages/ema-persona/src/sync.ts#L316)都由 Persona 生成身份说明。Actor 读取实际安装的[身份说明](../../packages/ema-persona/src/sync.ts#L454)，用它核算篇幅并[判断原句柄能否续用](../../packages/ema-actor/src/connection.ts#L119)。角色卡末尾的情景记忆索引不算身份。管理端仍能查看[旧索引的内容](../../packages/ema/src/world/hub-memory-memo-routes.ts#L69)；知道场景编号，就能[直接核对原文](../../packages/ema/src/world/hub-memory-memo-routes.ts#L63)，不依赖索引可读。
 
 ## 回忆的边界
 

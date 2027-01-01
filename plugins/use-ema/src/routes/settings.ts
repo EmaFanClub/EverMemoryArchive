@@ -2,31 +2,11 @@ import { readDeviceScreen } from "@prism-shadow/ema-actor/receipts.js";
 import { listAvailableChatModels } from "@prism-shadow/ema-penguin/model-catalog.js";
 import { loadEmaGlobalConfig } from "@prism-shadow/ema-penguin/project.js";
 import { readStudioModel, writeStudioModel } from "@prism-shadow/ema-penguin/studio-store.js";
-import { setVoiceService, voiceStatus } from "@prism-shadow/ema-penguin/voice.js";
 import { personaExists } from "@prism-shadow/ema-persona/store.js";
-import { edit, invalid } from "./edits.js";
+import { edit } from "./edits.js";
 import type { Operation, Routes } from "./types.js";
 
 const headers = { "Cache-Control": "no-store" };
-
-const voice: Operation = ctx => {
-  const { configPath } = ctx.globalCfg;
-  if (ctx.method === "GET") {
-    try { return { headers, body: voiceStatus(configPath) }; }
-    catch { return { status: 503, headers }; }
-  }
-  const { action, key, revision } = ctx.body;
-  if (ctx.method !== "POST" || (action !== "link" && action !== "unlink"))
-    return ctx.studioEdit ? invalid() : { status: 400, headers };
-  return edit(ctx, "voice", "", () => {
-    try {
-      const result = setVoiceService(configPath, action, key, revision);
-      if (result.stage !== "saved") return { status: result.stage === "stale" ? 409 : 400, headers };
-      const summary = action === "link" ? "已连接语音服务" : "已断开语音服务";
-      return { headers, body: result.state, change: { summary } };
-    } catch { return { status: 503, headers }; } // No credential, path or provider error in the response.
-  });
-};
 
 const model: Operation = ctx => {
   const { globalCfg: cfg, method, dataRoot } = ctx;
@@ -51,7 +31,6 @@ const model: Operation = ctx => {
 };
 
 export const settingsRoutes = {
-  "* /settings/voice": { access: "admin", studioOnly: true, edit: true, maxBytes: 4096, handle: voice },
   "* /persona/model": { access: "project", studioOnly: true, edit: true, handle: model },
   async "GET /models"({ dataRoot, globalCfg, query }) {
     const catalog = await listAvailableChatModels({ dataRoot }, query.projectId?.trim() || undefined, globalCfg.model);

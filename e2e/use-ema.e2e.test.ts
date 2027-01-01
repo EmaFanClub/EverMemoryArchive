@@ -288,7 +288,7 @@ describe.skipIf(!available)("use-ema headful electron e2e", () => {
           await expectChat("星野葵", "");
           await composer.fill(draft);
 
-          await pick("修改", "记忆与待办");
+          await pick("修改", "记忆与笔记");
           const note = editor.locator("#mem-title-input");
           await note.fill("未写入的笔记");
           await pick("查看", "记忆档案");
@@ -321,7 +321,7 @@ describe.skipIf(!available)("use-ema headful electron e2e", () => {
           await expectChat("Ema", emaDraft);
 
           // Edit one companion from Ema, then verify the result in the right chat.
-          await pick("修改", "记忆与待办");
+          await pick("修改", "记忆与笔记");
           await menu("选择伙伴").getByRole("menuitem", { name: "星野葵" }).click();
           await expectEditor("Ema", "#memory-drawer");
           await editor.locator("#mem-title-input").fill("观星约定");

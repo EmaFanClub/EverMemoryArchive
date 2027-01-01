@@ -1,6 +1,5 @@
 import { SAFE_SEGMENT_RE } from "@prism-shadow/ema-core/config.js";
 import { readArtifact } from "@prism-shadow/ema-persona/card.js";
-import { currentOrigin, setOrigin } from "@prism-shadow/ema-persona/origin-store.js";
 import { exportSnapshot, readPersonaArchive, restoreSnapshot } from "@prism-shadow/ema-persona/snapshot.js";
 import { findPersonaDirectory } from "@prism-shadow/ema-persona/store.js";
 import { getTrajectory } from "@prism-shadow/ema-cognition/weekly-trail.js";
@@ -34,30 +33,6 @@ function artifact({ query, globalCfg: { personasDir } }: OperationContext) {
   if ("missing" in value && value.missing) return error(404, value.missing);
   if ("unsupported" in value && value.unsupported) return error(400, value.unsupported);
   return { status: 200, headers: noStore, body: { success: true, ...value } };
-}
-
-function origin(ctx: OperationContext) {
-  const { globalCfg: { personasDir }, method, query, body } = ctx;
-  const id = text(query.id);
-  if (!SAFE_SEGMENT_RE.test(id)) return error(400, "需要有效的角色。");
-  if (ctx.studioEdit && (method !== "POST" || body.confirm !== true || query.id !== id || id !== body.id || typeof body.revision !== "number"))
-    return error(400, "修改信息不完整。");
-  return edit(ctx, "origin", id, () => {
-    const target = findPersonaDirectory(id, personasDir);
-    if (!target?.published) return error(404, "角色不存在。");
-    if (method !== "GET" && method !== "POST") return error(405, "仅支持读取和确认应用。");
-    const unavailable = error(409, "无法安全读写出场设定，原有内容未覆盖。");
-    try {
-      const result = method === "GET" ? { state: currentOrigin(target.dir), changed: false } : setOrigin(target.dir, body);
-      if (result === "invalid") return error(400, "请核对角色、设定和确认状态。");
-      if (result === "stale") return error(409, "另一处已更新设定，请重新加载后核对。");
-      if (!result.state) return unavailable;
-      return {
-        status: 200, headers: noStore, body: result.state,
-        change: result.changed ? { summary: "已更新出场设定" } : undefined,
-      };
-    } catch { return unavailable; }
-  });
 }
 
 function exportBackup({ query, globalCfg }: OperationContext) {
@@ -95,7 +70,6 @@ function restoreBackup(ctx: OperationContext) {
 export const archiveRoutes = {
   "GET /persona/backup": exportBackup,
   "POST /persona/backup/restore": { edit: true, handle: restoreBackup },
-  "* /persona/origin-taste": { edit: true, json: true, handle: origin },
   "GET /persona/archive": archive,
   "GET /persona/trajectory": trajectory,
   "GET /persona/artifact": artifact,

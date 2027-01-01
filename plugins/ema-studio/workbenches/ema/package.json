@@ -14,12 +14,6 @@
     "modules": [
       {
         "name": "Workbench",
-        "requires": {
-          "host": {
-            "iface": "@prismshadow/penguin-server#WorkbenchHost",
-            "from": "Host"
-          }
-        },
         "provides": {
           "main": "@prismshadow/penguin-server#WorkbenchMain"
         },

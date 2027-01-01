@@ -24,7 +24,7 @@ const trace = (...events: unknown[]) => parseSessionTraceTurns(
 );
 
 describe("One external conversation, not a transcript of model inputs", () => {
-  it("does not archive an authored disposition as someone speaking, even for plain fallback inputs", () => {
+  it("imports only the message after an old trace header and preserves literal mentions", () => {
     for (const prefix of ['revision="1"', 'source="author" kind="disposition" revision="2"']) {
       const header = `<OriginTaste ${prefix}>\nlikes books\n</OriginTaste>\n`;
       expect(trace(user(header + "hello"), end).map(t => t.inputText)).toEqual(["hello"]);

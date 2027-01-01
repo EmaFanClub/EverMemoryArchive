@@ -47,7 +47,6 @@ export interface Route {
   handle: Operation;
   access?: "admin" | "scope" | "project";
   edit?: boolean;
-  json?: boolean;
   studioOnly?: boolean;
   motion?: boolean;
   maxBytes?: number;

@@ -146,23 +146,23 @@ type Message = {
   Attachment?:{"@kind"?:string}[];
 };
 type Packet = {
-  "@type"?:string; "@kind"?:string; "@revision"?:string; World?:string; Channel?:string;
+  "@type"?:string; "@kind"?:string; World?:string; Channel?:string;
   Name?:string; Target?:{"@world"?:string;"@channel"?:string}; Message?:(Message|string)[];
 };
 
-function packet(raw:string, name:"OriginTaste"|"Input"|"Event") {
+function packet(raw:string, name:"Input"|"Event") {
   const end="</"+name+">";
-  let from=0, result:{value:Packet; end:number}|undefined;
+  let from=0, result:Packet|undefined;
   while (from<raw.length) {
     const start=raw.indexOf("<"+name,from);
-    if (start<0 || (name==="OriginTaste" && start!==0)) break;
+    if (start<0) break;
     const close=raw.indexOf(end,start);
     const single=raw.indexOf("/>",start);
     const stop=close>=0 ? close+end.length : single>=0 ? single+2 : -1;
     if (stop<0) break;
     from=stop;
     const value=readArchiveXml(wire,raw.slice(start,stop))?.[name] as Packet|undefined;
-    if (value && (name!=="Input" || value.Message?.length)) result={value,end:stop};
+    if (value && (name!=="Input" || value.Message?.length)) result=value;
     if (name!=="Input") break;
   }
   return result;
@@ -254,9 +254,15 @@ export function parseSessionTraceTurns(
     }
 
     const original=pendingUser.rawText.trim();
-    const origin=packet(original,"OriginTaste");
-    const rawUserText=origin?.value["@revision"] ? original.slice(origin.end).trimStart() : original;
-    const event=packet(rawUserText,"Event")?.value;
+    // Older traces prefixed plain input with a revisioned author note, not a message.
+    let rawUserText = original;
+    if (original.startsWith("<OriginTaste ")) {
+      const end = "</OriginTaste>", close = original.indexOf(end);
+      const stop = close + end.length;
+      if (close >= 0 && readArchiveXml(wire, original.slice(0, stop))?.OriginTaste?.["@revision"])
+        rawUserText = original.slice(stop).trimStart();
+    }
+    const event=packet(rawUserText,"Event");
     const type=event?.["@type"];
     if ((original && !rawUserText) || type==="life" ||
         ["presence","clock","call","arrival"].includes(event?.["@kind"]??"")) {
@@ -275,7 +281,7 @@ export function parseSessionTraceTurns(
     }
 
     const wake=type && ["idle_wakeup","defer_elapsed","self_schedule","ambient_check"].includes(type) ? type : undefined;
-    const current=wake ? event : packet(rawUserText,"Input")?.value;
+    const current=wake ? event : packet(rawUserText,"Input");
     const target=wake ? current?.Target : undefined;
     const channelHint=target?.["@channel"] ?? (typeof current?.Channel==="string" ? current.Channel : undefined);
     const worldHint=target?.["@world"] ?? (typeof current?.World==="string" ? current.World : undefined) ?? channelHint?.match(/^([a-z][\w-]*):/i)?.[1];

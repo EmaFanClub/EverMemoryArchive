@@ -109,13 +109,13 @@ export function exportSnapshot(globalCfg: EmaGlobalConfig, personaId: string, in
   let activity;
   try { activity = exportFullActivityBackup(activityFile(directory)); }
   catch { warnings.push("activities.sqlite backup failed"); }
-  const activities = { openLoops: activity?.openLoops ?? [], dreamJournal: activity?.dreamJournal ?? [] };
+  const activities = { dreamJournal: activity?.dreamJournal ?? [] };
   const { items, summary } = memoView(directory, 200);
   if (!summary) warnings.push("personal-memo.sqlite snapshot failed");
   const personalMemos = summary ? { items, summary } : emptyPersonalMemoSnapshot();
   const { notes, truncated: notesTruncated } = readNotes(getAgentStateDir(id, globalCfg), warnings);
   const truncated = {
-    openLoops: activity?.openLoopsTruncated ?? false, dreamJournal: activity?.dreamJournalTruncated ?? false,
+    dreamJournal: activity?.dreamJournalTruncated ?? false,
     personalMemos: personalMemos.summary.total > personalMemos.items.length, userMemoryNotes: notesTruncated,
     ...(includeCold ? { coldArchive: false } : {}),
   };
@@ -132,7 +132,7 @@ export function exportSnapshot(globalCfg: EmaGlobalConfig, personaId: string, in
       counts: {
         memoryIndexScenes: cognitiveState?.memoryIndex.length ?? 0,
         l1Epochs: cognitiveState?.l1MemoryIndex.length ?? 0,
-        openLoops: activities.openLoops.length, dreamJournal: activities.dreamJournal.length,
+        dreamJournal: activities.dreamJournal.length,
         personalMemos: personalMemos.items.length, userMemoryNotes: notes.length,
         ...(includeCold ? { coldArchiveScenes: scenes.length } : {}),
       },
@@ -190,10 +190,9 @@ export function restoreSnapshot(globalCfg: EmaGlobalConfig, targetId: string, ra
   }
 
   const activities = asRecord(backup.activities), memos = asRecord(backup.personalMemos);
-  const openLoops = Array.isArray(activities.openLoops) ? activities.openLoops : [];
   const dreamJournal = Array.isArray(activities.dreamJournal) ? activities.dreamJournal : [];
   const items = Array.isArray(memos.items) ? memos.items : [];
-  if (openLoops.length > 500 || dreamJournal.length > 500) return invalid("activities backup exceeds 500-item cap.");
+  if (dreamJournal.length > 500) return invalid("activities backup exceeds 500-item cap.");
   if (items.length > 500) return invalid("personalMemos exceeds 500-item cap.");
 
   const persona = asRecord(card.persona), identity = asRecord(card.identity);
@@ -226,7 +225,7 @@ export function restoreSnapshot(globalCfg: EmaGlobalConfig, targetId: string, ra
     restored.l1MemoryIndex = state.l1MemoryIndex;
     saveCognitiveState(archive, restored, state.records);
 
-    const activity = restoreFullActivityBackup(activityFile(staging), { openLoops, dreamJournal });
+    const activity = restoreFullActivityBackup(activityFile(staging), { dreamJournal });
     const personalMemos = EmaPersonalMemoStore.restoreSnapshot(staging, items);
     const system = generatePenguinSystemConfigYaml({ name: displayName, bio: `Restored EMA companion (${id})` });
     fs.writeFileSync(path.join(agentState, "system_config.yaml"), system, fileOptions);
@@ -252,7 +251,7 @@ export function restoreSnapshot(globalCfg: EmaGlobalConfig, targetId: string, ra
       ok: true, personaId: id, agentId, agentsMdSynced: true,
       restored: {
         memoryIndexScenes: restored.memoryIndex.length, l1Epochs: restored.l1MemoryIndex.length,
-        coldArchiveScenes: state.records.length, openLoops: activity.restoredOpenLoops,
+        coldArchiveScenes: state.records.length,
         dreamJournal: activity.restoredDreamJournal, personalMemos, userMemoryNotes: notes.size,
       },
     };

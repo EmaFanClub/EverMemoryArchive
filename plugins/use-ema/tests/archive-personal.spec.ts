@@ -24,7 +24,7 @@ afterEach(() => {
 });
 
 describe("ArchiveView & Personal Memo integration (sol-reviewed)", () => {
-  it("inspects Memory Index / Open Loops / Dream Journal / Personal Memos, enforces strict types, preserves archiveRef, and handles Open Loop idempotency/conflicts", async () => {
+  it("keeps archived scenes, journal and personal memos distinct while editing memory", async () => {
     const dir = makeTmpDir();
     const runtime = { dataRoot: dir };
 
@@ -62,17 +62,10 @@ describe("ArchiveView & Personal Memo integration (sol-reviewed)", () => {
     });
     saveCognitiveState(statePath, state);
 
-    const loop = {
-      id: "loop_archive_dentist",
-      title: "明天看牙医",
-      summary: "主人明天下午看牙医",
-      scope: "qqbot:c2c:owner",
-      world: "qqbot",
-      channelId: "qqbot:c2c:owner",
-      dueAtMs: Date.now() + 3_600_000,
-      sourceRef: "cold://archive-001",
-    };
-    restoreFullActivityBackup(path.join(personaDir, "activities.sqlite"), { openLoops: [loop] });
+    restoreFullActivityBackup(path.join(personaDir, "activities.sqlite"), {
+      dreamJournal: [{ id: "coffee", kind: "activity_diary", scope: "qqbot:c2c:owner",
+        title: "咖啡口味", content: "一起聊了聊美式咖啡。" }],
+    });
 
     const memoStore = new EmaPersonalMemoStore(path.join(personaDir, "personal-memo.sqlite"));
     memoStore.addItem({ kind: "todo", title: "买咖啡豆", scope: "qqbot:c2c:owner" });
@@ -97,7 +90,7 @@ describe("ArchiveView & Personal Memo integration (sol-reviewed)", () => {
     expect(snap.memory.state).toBe("ready");
     expect(snap.memory.scenes).toHaveLength(1);
     expect(snap.activities.state).toBe("ready");
-    expect(snap.activities.openLoops).toHaveLength(1);
+    expect(snap.activities.dreamJournal).toMatchObject([{ id: "coffee" }]);
     expect(snap.personalMemos.state).toBe("ready");
     expect(snap.personalMemos.items).toHaveLength(1);
 
@@ -138,47 +131,11 @@ describe("ArchiveView & Personal Memo integration (sol-reviewed)", () => {
     expect(reloaded.memoryIndex[0].title).toBe("咖啡口味纠偏");
     expect(reloaded.memoryIndex[0].archiveRef).toBe("cold://archive-001");
     const recall = (space: string) => sceneWindow({ directory: personaDir, space });
-    expect(recall(loop.scope)).toMatchObject([{ summary: "主人其实更喜欢喝冰美式。", keyFacts: ["喜欢冰美式"] }]);
+    expect(recall("qqbot:c2c:owner")).toMatchObject([{ summary: "主人其实更喜欢喝冰美式。", keyFacts: ["喜欢冰美式"] }]);
     expect(recall("qqbot:group:elsewhere")).toEqual([]);
     expect(fs.readFileSync(path.join(agentStateDir, "AGENTS.md"), "utf8")).not.toMatch(/咖啡口味纠偏|冰美式/);
 
-    // 5. Open Loop resolution: first succeeds, repeat is idempotent (200 alreadyTerminal), opposite action returns 409
-    const loopRes = await handleWorkbenchRequest(
-      {
-        method: "POST",
-        path: "/api/persona/archive/open-loop",
-        body: { id: "sakana-test", loopId: loop.id, action: "resolve" },
-      },
-      undefined,
-      runtime,
-    );
-    expect(loopRes.status).toBe(200);
-    expect((loopRes.body as any).alreadyTerminal).toBe(false);
-
-    const repeatRes = await handleWorkbenchRequest(
-      {
-        method: "POST",
-        path: "/api/persona/archive/open-loop",
-        body: { id: "sakana-test", loopId: loop.id, action: "resolve" },
-      },
-      undefined,
-      runtime,
-    );
-    expect(repeatRes.status).toBe(200);
-    expect((repeatRes.body as any).alreadyTerminal).toBe(true);
-
-    const conflictRes = await handleWorkbenchRequest(
-      {
-        method: "POST",
-        path: "/api/persona/archive/open-loop",
-        body: { id: "sakana-test", loopId: loop.id, action: "dismiss" },
-      },
-      undefined,
-      runtime,
-    );
-    expect(conflictRes.status).toBe(409);
-
-    // 6. Remove scene from active index explicitly states scope & coldArchiveUntouched
+    // 5. Remove scene from active index explicitly states scope & coldArchiveUntouched
     const removeRes = await handleWorkbenchRequest(
       {
         method: "POST",
@@ -192,7 +149,7 @@ describe("ArchiveView & Personal Memo integration (sol-reviewed)", () => {
     expect((removeRes.body as any).scope).toBe("active_memory_index_only");
     expect((removeRes.body as any).coldArchiveUntouched).toBe(true);
     expect((removeRes.body as any).scenesCount).toBe(0);
-    expect(recall(loop.scope)).toEqual([]);
+    expect(recall("qqbot:c2c:owner")).toEqual([]);
 
     // A stale JSON file cannot replace the committed index or resurrect a removed scene.
     fs.writeFileSync(statePath, "{corrupt json", "utf8");

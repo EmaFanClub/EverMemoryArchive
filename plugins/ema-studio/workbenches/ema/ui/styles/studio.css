@@ -114,7 +114,7 @@ img[src="./icon.svg"] {
 
 .studio-form {display:flex; flex-direction:column; gap:.875rem}
 .studio-form > p {margin:0; color:var(--ui-fg-muted); line-height:inherit}
-.studio-form > p:empty, #voice-service footer:not(:has(button:not([hidden]))) {display:none}
+.studio-form > p:empty {display:none}
 .studio-form footer {display:flex; justify-content:flex-end; flex-wrap:wrap; gap:.5rem}
 .studio-form > button {align-self:flex-end}
 #choose-import-backup {align-self:flex-start}

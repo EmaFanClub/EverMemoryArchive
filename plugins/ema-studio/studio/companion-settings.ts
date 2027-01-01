@@ -130,7 +130,7 @@ export function openCompanionSettings(action: "tone" | "activity", id: string, o
     inherit.disabled = !selected;
     input.disabled = inherit.checked || !canSelect;
     submit.disabled = inherit.checked ? !selected : !canSelect || !publicId(value) || selected === value;
-    status.textContent = !canSelect && !inherit.checked ? "选择新音色前，请先在「设置语音」中接入 MiniMax。" :
+    status.textContent = !canSelect && !inherit.checked ? "请管理员在 Penguin「设置 → 插件 → EMA 服务」配置 MiniMax。项目已单独配置时，请在原处检查。" :
       value && !inherit.checked && !publicId(value) ? "请填写公开音色 ID，不要填写密钥或链接。" : "";
   }
 

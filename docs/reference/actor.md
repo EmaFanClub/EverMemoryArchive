@@ -14,7 +14,7 @@
 
 **没人说话，怜读到页末。** [住处推进阅读](../../plugins/ema-world-room-hd0/runtime/activity.mjs#L188)，不逐帧请求模型。页末可以让[闹钟提前](attention.md#从感知到行动)，不自动翻页。[注意力允许观察](../../packages/ema-actor/src/observation.ts#L166)时，她可以休息或继续读。若她用 `act` 请求翻页，[住户端把请求交给 HD0](../../plugins/ema-world-room-hd0/resident/service.mjs#L351)，由它[检查座位、书和余页](../../plugins/ema-world-room-hd0/runtime/reading-habitat.mjs#L214)，再[实际翻动](../../plugins/ema-world-room-hd0/runtime/reading-habitat.mjs#L243)。[书页前后变化](../../plugins/ema-world-room-hd0/resident/journal.mjs#L164)才是翻过的证据。
 
-三个入口共用[同一会话](../../packages/ema-actor/src/session.ts)。Actor 通过[本轮连接](../../packages/ema-actor/src/connection.ts#L187)取得身份、快照和本轮权限，[核实现场并预留篇幅](../../packages/ema-actor/src/context.ts#L12)，再[读取记忆](../../packages/ema-actor/src/session.ts#L83)，由[记忆实现](memory.md#替换角色记忆)按[实际模型会话](../../packages/ema-actor/src/session.ts#L107)补入上文。Actor 把它和[现场、来信或观察](../../packages/ema-actor/src/session.ts#L110)交给模型。[`actionsFor`](../../packages/ema-actor/src/actions.ts) 用 [`TurnActions`](../../packages/ema-action/src/index.ts) 为本轮获准的选择分配引用。模型用引用提出请求，[`ActorMcp.call`](../../packages/ema-actor/src/mcp.ts) 核实调用后才执行：
+三个入口共用[同一会话](../../packages/ema-actor/src/session.ts)。Actor 通过[本轮连接](../../packages/ema-actor/src/connection.ts#L184)取得身份、快照和本轮权限，[核实现场并预留篇幅](../../packages/ema-actor/src/context.ts#L12)，再[读取记忆](../../packages/ema-actor/src/session.ts#L83)，由[记忆实现](memory.md#替换角色记忆)按[实际模型会话](../../packages/ema-actor/src/session.ts#L107)补入上文。Actor 把它和[现场、来信或观察](../../packages/ema-actor/src/session.ts#L110)交给模型。[`actionsFor`](../../packages/ema-actor/src/actions.ts) 用 [`TurnActions`](../../packages/ema-action/src/index.ts) 为本轮获准的选择分配引用。模型用引用提出请求，[`ActorMcp.call`](../../packages/ema-actor/src/mcp.ts) 核实调用后才执行：
 
 - **发言**用 [`post({to, messages})`](#http:角色的对外发言)。`to` 只指向[本轮获准的对象](../../packages/ema-action/src/index.ts#L53)。
 - **行动**用 [`act({here})`](#http:现场行动与回忆) 了解可用世界，给出 `world` 查询动作，或直接指定 `action` 和 `args`。[世界](world.md#行动与回执)决定接受还是拒绝；`started` 只表示开始。
@@ -32,7 +32,7 @@
 
 ## 换了现场如何接续
 
-**逻辑 ID 标记这代角色会话，句柄指向当前模型会话。** 换频道可以沿用句柄；换模型、换记忆实现或授权变动可能要换句柄，不重置角色的对话记录。[Actor 复核实例与安装授权](../../packages/ema-actor/src/connection.ts#L126)，[谁在场](perception.md#现场与见证)、能接触什么以本轮为准。住处离线时，已获准的经历仍可回想，旧房间记录不能证明她正在做什么。
+**逻辑 ID 标记这代角色会话，句柄指向当前模型会话。** 换频道可以沿用句柄；换模型、换记忆实现或授权变动可能要换句柄，不重置角色的对话记录。[Actor 复核实例与安装授权](../../packages/ema-actor/src/connection.ts#L123)，[谁在场](perception.md#现场与见证)、能接触什么以本轮为准。住处离线时，已获准的经历仍可回想，旧房间记录不能证明她正在做什么。
 
 默认记忆和本地检索沿用句柄时只补未送到前台的对话、回执和新想起的原话；换句柄时可从[近期记录](memory.md#近期对话的选取)补入文字。显式选择 [`noMemory`](memory.md#替换角色记忆) 仍能接续同一模型会话，已写消息也保留；遇到一次性图片或真正换柄，不从日志或旧档自动重建上轮文字。
 
@@ -59,9 +59,9 @@
 | `seen`、`late` | 同一绑定下，[进度](../../packages/ema-actor/src/session.ts#L178)只推进到实际送入或本轮写入的最后一条之后，中间未送入的记录另记为缺口。二者都不表示听众已读 |
 | `episodes`、`recalled`、`privateFrom` | 当前句柄收到的经历摘要、补入的旧话位置和首次私聊起点。[换句柄不沿用这些标记](../../packages/ema-actor/tests/actor-session.spec.ts#L52) |
 
-默认前台以[已有句柄](../../packages/ema-actor/src/connection.ts#L233)续接 Penguin Server 会话。[SSE 事件流](../../packages/ema-penguin/src/llm-client.ts#L602)由 `@prismshadow/amsp` 的 [`readSse`](../../packages/ema-penguin/src/llm-client.ts#L612) 分帧，确认空闲后[通过 HTTP 提交任务](../../packages/ema-penguin/src/llm-client.ts#L640)。空闲本身不代表任务完成。显式接入 [`SessionHost`](../../packages/ema-actor/src/connection.ts) 时以 `host.run` 成功为接单、`completed` 为完成。
+默认前台以[已有句柄](../../packages/ema-actor/src/connection.ts#L230)续接 Penguin Server 会话。[SSE 事件流](../../packages/ema-penguin/src/llm-client.ts#L544)由 `@prismshadow/amsp` 的 [`readSse`](../../packages/ema-penguin/src/llm-client.ts#L554) 分帧，确认空闲后[通过 HTTP 提交任务](../../packages/ema-penguin/src/llm-client.ts#L582)。空闲本身不代表任务完成。显式接入 [`SessionHost`](../../packages/ema-actor/src/connection.ts) 时以 `host.run` 成功为接单、`completed` 为完成。
 
-[复盘](../../packages/ema-penguin/src/llm-client.ts#L274)和[压缩估算](../../packages/ema-training/src/dreamer.ts#L610)才读 trace，前台不逐轮扫描。[记忆选位](../../packages/ema-actor/src/memory.ts#L125)单独调用 `streamProjectModel`，不占角色句柄。[提示缓存命中量](../../packages/ema-penguin/src/llm-client.ts#L796)按复用的输入 token 计，不能凭命中判断会话身份。
+[复盘](../../packages/ema-penguin/src/llm-client.ts#L278)和[压缩估算](../../packages/ema-training/src/dreamer.ts#L610)才读 trace，前台不逐轮扫描。[记忆选位](../../packages/ema-actor/src/memory.ts#L125)单独调用 `streamProjectModel`，不占角色句柄。[提示缓存命中量](../../packages/ema-penguin/src/llm-client.ts#L676)按复用的输入 token 计，不能凭命中判断会话身份。
 
 工坊私聊默认「跟随角色」，依次看[角色与全局设置](../../packages/ema-penguin/src/model-catalog.ts#L22)、[当前项目默认模型](../../packages/ema-penguin/src/model-catalog.ts#L35)和目录推荐。为伙伴[另存的模型选择](../../plugins/use-ema/tests/chat-archive.spec.ts#L299)有效时优先；选回「跟随角色」并保存即可清除。
 
@@ -75,9 +75,9 @@
 
 **恢复模型会话不重发消息，也不重做动作。**
 
-- **发出前失败。** 预检未通过，原句柄保留。只有 Penguin [明确报告旧会话不存在](../../packages/ema-penguin/src/llm-client.ts#L488)（404）才自动新建，按实际句柄从同一批材料准备输入；忙碌或临时网络故障不另开会话。
+- **发出前失败。** 预检未通过，原句柄保留。只有 Penguin [明确报告旧会话不存在](../../packages/ema-penguin/src/llm-client.ts#L445)（404）才自动新建，按实际句柄从同一批材料准备输入；忙碌或临时网络故障不另开会话。
 - **已经尝试提交。** 接单不明、断流或写库失败，不恢复已取下的句柄。
-- **隔离一次性输入。** [一次性材料](../../packages/ema-actor/src/connection.ts#L222)如原图、私有取景、含本地路径或转写的附件，既不使用旧句柄，也不保存本次句柄。这不表示服务端历史已删除。
+- **隔离一次性输入。** [一次性材料](../../packages/ema-actor/src/connection.ts#L219)如原图、私有取景、含本地路径或转写的附件，既不使用旧句柄，也不保存本次句柄。这不表示服务端历史已删除。
 - **外部来信。** [行动](../../packages/ema-actor/src/actions.ts#L92)和[回复](../../packages/ema-actor/src/actions.ts#L119)共用这一批来信的处理记录，交给世界前停用自动重试。只有发言和动作都未交出或都在执行前被明确拒绝，来信才可重新排队。已生效或结果不明的操作[不自动重放](storage.md#世界与适配器)。
 - **私聊断线。** [按项目、角色、来源和编号核对](storage.md#私聊回执与重试)。有完成记录就取原答复，只有认领记录不自动重做。去掉首尾空白后正文不同会[报冲突](../../packages/ema-transcript/src/turn-receipts.ts#L37)，只改附件不重新看图。无编号请求不保证防重。
 

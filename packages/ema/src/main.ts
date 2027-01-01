@@ -18,6 +18,7 @@ import { WorldProcess } from "@prism-shadow/ema-world/world-client.js";
 export interface EmaEnvironment {
   dataRoot: string;
   emaDataDir?: string;
+  getMiniMaxApiKey?: () => string | undefined;
   memory?: (id: string) => Memory;
   mcpUrl?: () => string | undefined;
   worldEntry?: URL;
@@ -40,7 +41,7 @@ export type Ema = Awaited<ReturnType<typeof startEma>>;
 
 /** One running application. A failed startup unwinds the same resources as stop(). */
 export async function startEma({
-  dataRoot, emaDataDir, memory, mcpUrl, personas = [], installWorlds, mount,
+  dataRoot, emaDataDir, getMiniMaxApiKey, memory, mcpUrl, personas = [], installWorlds, mount,
   worldEntry = new URL("./world/world-main.js", import.meta.url),
 }: EmaEnvironment) {
   const emaConfig = ensureEmaGlobalConfig({ dataRoot, emaDataDir });
@@ -57,7 +58,7 @@ export async function startEma({
     world.local = local;
 
     // World and media stay available until every user of them has drained.
-    const senses = createSenseRuntime(configPath);
+    const senses = createSenseRuntime(configPath, getMiniMaxApiKey);
     const mediaScratchpad = resources.adopt(new EmaMediaScratchpad({
       dir: join(emaConfig.world.dataDir, "media-scratchpad"),
       getAudioTranscriber: senses.getSttTranscriber,

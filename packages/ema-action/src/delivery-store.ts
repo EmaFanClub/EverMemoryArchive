@@ -2,7 +2,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import type { DatabaseSync } from "node:sqlite";
-import { warnNonFatal, type RouteKey } from "@prism-shadow/ema-core/config.js";
+import type { RouteKey } from "@prism-shadow/ema-core/config.js";
 import { evaluateQuietPolicy, type QuietPolicyConfig, type QuietPolicyDecision } from "./quiet-policy.js";
 
 export interface ActivityDeliveryStats {
@@ -32,25 +32,6 @@ export function openActivitiesDb(dbPath: string): DatabaseSync {
       PRAGMA synchronous = NORMAL;
       PRAGMA busy_timeout = 3000;
 
-      CREATE TABLE IF NOT EXISTS open_loops (
-        id TEXT PRIMARY KEY,
-        title TEXT NOT NULL,
-        summary TEXT NOT NULL,
-        scope TEXT NOT NULL,
-        world TEXT NOT NULL,
-        channel_id TEXT NOT NULL,
-        status TEXT NOT NULL,
-        due_at_ms INTEGER,
-        source_ref TEXT NOT NULL,
-        created_at_ms INTEGER NOT NULL,
-        updated_at_ms INTEGER NOT NULL,
-        follow_up_count INTEGER NOT NULL DEFAULT 0,
-        last_followed_up_at_ms INTEGER
-      );
-
-      CREATE INDEX IF NOT EXISTS idx_open_loops_due
-        ON open_loops(status, scope, due_at_ms);
-
       CREATE TABLE IF NOT EXISTS dream_journal (
         id TEXT PRIMARY KEY,
         created_at_ms INTEGER NOT NULL,
@@ -59,7 +40,6 @@ export function openActivitiesDb(dbPath: string): DatabaseSync {
         mood TEXT NOT NULL,
         title TEXT NOT NULL,
         content TEXT NOT NULL,
-        related_loop_id TEXT,
         delivered INTEGER NOT NULL DEFAULT 0,
         surfaced_at_ms INTEGER
       );
@@ -74,7 +54,6 @@ export function openActivitiesDb(dbPath: string): DatabaseSync {
         channel_id TEXT NOT NULL,
         scope TEXT NOT NULL,
         activity_id TEXT NOT NULL,
-        loop_id TEXT,
         message_preview TEXT NOT NULL,
         adapter_message_id TEXT
       );
@@ -238,43 +217,6 @@ export class EmaActivityStore {
   private assertOpen(): void {
     if (this.closed) {
       throw new Error("EmaActivityStore is closed.");
-    }
-  }
-
-  private transaction<T>(write: () => T): T {
-    this.assertOpen();
-    this.db.exec("BEGIN IMMEDIATE");
-    try {
-      const result = write();
-      this.db.exec("COMMIT");
-      return result;
-    } catch (err) {
-      try {
-        this.db.exec("ROLLBACK");
-      } catch {
-        // SQLite may already have rolled back the transaction.
-      }
-      throw err;
-    }
-  }
-
-  /** A missing archive is not an invitation to create an empty activity database. */
-  static closeLoop(directory: string, id: string, action: "resolve" | "dismiss") {
-    const file = activityFile(directory);
-    if (!fs.existsSync(file)) return "not_found";
-    const store = new EmaActivityStore(file), status = action === "resolve" ? "resolved" : "expired";
-    try {
-      return store.transaction(() => {
-        const updated = store.db.prepare(`
-          UPDATE open_loops SET status = ?, updated_at_ms = ?
-          WHERE id = ? AND status IN ('open', 'followed_up')
-        `).run(status, Date.now(), id);
-        if (updated.changes) return "updated";
-        const row = store.db.prepare("SELECT status FROM open_loops WHERE id = ?").get(id);
-        return !row ? "not_found" : row.status === status ? "already_same" : "conflict_terminal";
-      });
-    } finally {
-      try { store.dispose(); } catch (e) { warnNonFatal("close-loop", e); }
     }
   }
 

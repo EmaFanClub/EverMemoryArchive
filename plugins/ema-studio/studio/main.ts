@@ -130,7 +130,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     void exportPortableBackup();
   });
 
-  const archiveTabOrder: ArchiveTab[] = ["memory", "loops", "journal", "memos"];
+  const archiveTabOrder: ArchiveTab[] = ["memory", "journal", "memos"];
   document.querySelectorAll(".archive-tab").forEach((btn) => {
     btn.addEventListener("click", () => {
       const tab = btn.getAttribute("data-archive-tab") as ArchiveTab | null;

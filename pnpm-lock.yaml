@@ -513,9 +513,6 @@ importers:
       '@prism-shadow/ema-cognition':
         specifier: workspace:*
         version: link:../../packages/ema-cognition
-      '@prism-shadow/ema-persona':
-        specifier: workspace:*
-        version: link:../../packages/ema-persona
       '@prism-shadow/ema-transcript':
         specifier: workspace:*
         version: link:../../packages/ema-transcript

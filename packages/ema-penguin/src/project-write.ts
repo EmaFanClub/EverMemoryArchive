@@ -2,11 +2,6 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { parse as parseToml, stringify as stringifyToml } from "smol-toml";
-import {
-  validateBudgetPolicyConfig,
-  type EmaBudgetPolicyConfig,
-} from "@prism-shadow/ema-budget/pricing-policy.js";
-import { encodeBudgetConfig, parseBudgetConfig } from "@prism-shadow/ema-budget/config.js";
 import type { WorldClient } from "@prism-shadow/ema-world/world-client.js";
 import type { EmaWorldConfigField, EmaWorldContribution } from "@prism-shadow/ema-world/world-ipc.js";
 import { publicWorldFields, setWorldInstalled, worldBindingCandidates, worldFields, worldSection } from "@prism-shadow/ema-world/settings.js";
@@ -278,15 +273,6 @@ export function updateEmaWorldSection(
   return updateProject(configPath, doc => replaceSection(table(doc, "world"), worldKey, updater));
 }
 
-export function updateEmaSensesSection(
-  configPath: string,
-  senseKey: string,
-  updater: UpdateSection,
-  _options: { chmod0600?: boolean } = {},
-): Table {
-  return updateProject(configPath, doc => replaceSection(table(doc, "senses"), senseKey, updater));
-}
-
 export function updateEmaActivitiesPersonaSection(
   configPath: string,
   personaId: string,
@@ -295,17 +281,5 @@ export function updateEmaActivitiesPersonaSection(
   return updateProject(configPath, doc => {
     const personas = table(table(doc, "activities"), "personas");
     return replaceSection(personas, personaId, updater);
-  });
-}
-
-export function updateEmaBudgetConfig(
-  configPath: string,
-  patch: Partial<EmaBudgetPolicyConfig>,
-): EmaBudgetPolicyConfig {
-  return updateProject(configPath, doc => {
-    const existing = parseBudgetConfig(doc.budget);
-    const next = validateBudgetPolicyConfig({ ...existing, ...patch });
-    doc.budget = encodeBudgetConfig(next);
-    return next;
   });
 }

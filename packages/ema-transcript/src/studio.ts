@@ -1,6 +1,6 @@
 // What the editor can request and what a completed write can report. No host dependencies.
 export const studioEditActions = [
-  "create", "import", "voice", "persona", "origin", "memory", "world", "budget",
+  "create", "import", "persona", "memory", "world", "budget",
   "workspace", "model", "activity", "tone", "reset",
 ] as const;
 export type StudioEditAction = typeof studioEditActions[number];
@@ -13,7 +13,7 @@ export type StudioReceipt = Card & { name: string; seq?: number; result?: Studio
 export function acceptsStudioProposal(action: unknown, persona?: string): action is StudioEditAction {
   const key = studioEditActions.find(id => id === action);
   if (!key) return false;
-  return key === "create" || key === "import" || key === "voice"
+  return key === "create" || key === "import"
     ? persona === undefined : !!persona && persona === persona.trim();
 }
 

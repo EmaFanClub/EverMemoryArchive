@@ -106,8 +106,8 @@ async function interact<Result extends TaskResult>(
     const resumed = id && id === bound?.handle ? bound : undefined;
     const recall = memory.forSession(resumed);
     selected = { memory, recall, resumed };
-    const { origin = "", current, hints = [] } = perception;
-    return origin + [input.header, recall.context, current, input.prompt, ...hints, ...(actions?.references ?? [])].filter(Boolean).join("\n");
+    const { current, hints = [] } = perception;
+    return [input.header, recall.context, current, input.prompt, ...hints, ...(actions?.references ?? [])].filter(Boolean).join("\n");
   };
   // Resolve a warm handle (including 404) or overlap the handshake with real work.
   const pending = perception.hints || (!connection.turn.transient && connection.memory.prepare && perception.batch?.length);
@@ -232,7 +232,6 @@ export interface ActorConnection<Result extends TaskResult> {
     now: number;
     batch?: readonly EmaInput[];
     cue?: string;
-    origin?: string;
     current?: string;
     hints?: readonly string[];
   };

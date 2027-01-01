@@ -2,6 +2,7 @@
  * @penguinharness/use-ema — Penguin service for EverMemoryArchive (EMA).
  *
  * Contributes:
+ * - `PluginConfigProvider.groups` for the optional Studio voice service;
  * - `HttpModule.routes` for the EMA API and Actor MCP;
  * - `ema.setup` and skills for managing companions without a workbench;
  * - `UseEmaPlugin.personas` slot (`EmaPersonaRegistry`) accepting built-in character card
@@ -50,6 +51,11 @@ export abstract class PenguinConfig {
   abstract root: string;
   abstract host: string;
   abstract port: number;
+}
+
+@Interface()
+export abstract class PenguinPluginConfig {
+  abstract get(name: string): Record<string, unknown>;
 }
 
 @Interface()
@@ -227,6 +233,21 @@ function collectPersonaContributions(
         preinstall: false,
       },
     ],
+    "PluginConfigProvider.groups": [
+      {
+        id: "use-ema",
+        title: "EMA",
+        properties: {
+          minimaxApiKey: {
+            type: "secret",
+            title: "MiniMax API key for Studio",
+            titleZh: "工坊语音的 MiniMax API 密钥",
+            description: "Server setting for Studio playback in the default project only. A project [senses.tts] section overrides this setting. Choose each companion’s voice in Studio.",
+            descriptionZh: "服务器设置，仅供默认项目的工坊点播。项目中已有 [senses.tts] 时优先使用该配置。请在工坊为每位伙伴选择音色。",
+          },
+        },
+      },
+    ],
     "PluginCliCommandsProvider.commands": [
       {
         id: "use-ema.cli.setup",
@@ -272,6 +293,7 @@ function collectPersonaContributions(
 })
 export class UseEmaPlugin {
   @Use() private readonly paths!: PenguinConfig;
+  @Use() private readonly pluginConfig!: PenguinPluginConfig;
   @Use() private readonly runningTools!: PenguinRunningTools;
   @Use() private readonly appData!: PenguinAppData;
   @Use() private readonly usage!: PenguinSetupUsage;
@@ -301,6 +323,10 @@ export class UseEmaPlugin {
     await startEma({
       dataRoot: this.paths.root,
       emaDataDir,
+      getMiniMaxApiKey: () => {
+        const key = this.pluginConfig.get("use-ema").minimaxApiKey;
+        return typeof key === "string" ? key.trim() || undefined : undefined;
+      },
       memory: this.memory,
       worldEntry: new URL("../dist/world-main.js", import.meta.url),
       personas: [...byId.values()],

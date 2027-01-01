@@ -12,7 +12,6 @@ import { stringify } from "smol-toml";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { getAgentStateDir } from "@prism-shadow/ema-penguin/paths.js";
 import { ActorHost } from "@prism-shadow/ema-actor/host.js";
-import { setOrigin } from "@prism-shadow/ema-persona/origin-store.js";
 import { createPersona } from "@prism-shadow/ema-persona/store.js";
 import { getTrajectory } from "@prism-shadow/ema-cognition/weekly-trail.js";
 import { registerHubStickerAndSurfRoutes } from "@prism-shadow/EverMemoryArchive/world/hub-sticker-surf-routes";
@@ -55,8 +54,6 @@ it("a quiet managed clock reaches the public shelf without an inbound message", 
   writeFileSync(projectConfigPath(home, "default_project"), stringify({ default_model: model, models: [{ ...model, pricing }] }));
 
   const pin = config().activities!.personas[id];
-  expect(setOrigin(role, { id, confirm: true, revision: 0,
-    taste: { facets: [], skipGags: false, seek: [], skip: ["旧刊"] } })).toMatchObject({ changed: true });
   expect(receivePlaceGuidance(role, pin, [{
     id: "note", world: "web", partId: "desk", sender: { id: "owner", name: "owner" },
     timestamp: Date.now(), content: "去逛：B站 / 灯塔",

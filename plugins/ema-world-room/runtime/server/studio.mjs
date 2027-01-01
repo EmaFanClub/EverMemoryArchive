@@ -1,5 +1,4 @@
 import { turnPerception, chooseView, createVision, visualPacket } from "@prism-shadow/ema-world/scene";
-import {scanActorLogSource} from "@prism-shadow/ema-transcript/reader.js";
 import {roomEntities,details} from "../../../ema-world-room-hd0/src/hd0-vision.ts";
 import { residentIdentity } from "./identity.mjs";
 import { cleanView, cleanMotion } from "../scene/room-policy.mjs";
@@ -7,7 +6,7 @@ import { readStudioReply } from "../contracts/studio-reply.mjs";
 import {hd0CanOfferSight,hd0Company,hd0DeviceBusy,hd0Gestures,hd0HandsFree,hd0Local,hd0Writes} from "../../../ema-world-room-hd0/src/hd0-actions.ts";
 import {touches} from "../scene/affection-policy.mjs";
 import { spawn } from "node:child_process";
-import { residentCommand } from "./resident.mjs";
+import { residentCommand, residentScript } from "./resident.mjs";
 
 // A read projection, not another conversation. Bind the page to the
 // resident and cut it at the earliest live turn still visible in this tab.
@@ -40,7 +39,7 @@ export function historyPage(scan,actor,exclude,cursor,hash){
 
 // Sent verbatim to the configured host. No room input goes into the shell,
 // the argv, the developer session, the resident feed or its evidence log.
-async function postOnHost(residentId,service,readReply,projectHistory,scan) {
+async function postOnHost(penguin,residentId,service,readReply,projectHistory,scan) {
   let dispose=()=>{};
   const {createInterface}=await import("node:readline");
   const lines=createInterface({input:process.stdin,crlfDelay:Infinity});
@@ -105,15 +104,7 @@ async function postOnHost(residentId,service,readReply,projectHistory,scan) {
       await new Promise((ok,fail)=>server.once("error",fail).listen(dir+"/frame",ok));
       channel={nonce:dir.slice(-32),service};
     }
-    const { pathToFileURL } = await import("node:url");
-    const { resolveConnection, defaultMessages, ServerClient } = await import(pathToFileURL(
-      process.env.HOME + "/.penguin/lib/node_modules/@prismshadow/penguin-server/dist/cli/index.js",
-    ));
-    const ui = defaultMessages();
-    const conn = await resolveConnection({ autoStart: false }, ui);
-    if (!conn.loopback || conn.autoStarted ||
-        !/^http:\/\/(127\.0\.0\.1|localhost|\[::1\]):\d+$/.test(conn.baseUrl)) throw Error();
-    const client = new ServerClient(conn, ui);
+    const { client } = await penguin();
     const id = residentId;
     if(op==="qq-screen"){
       function pairedPin() {
@@ -262,13 +253,6 @@ export async function studioResponse(x,ports,req,res) {
 
 export function studioBridge(host, { launch = spawn, exchange, register } = {}) {
   const args = exchange ? [] : residentCommand(host).slice(0, -1);
-  function command(op,onMotion){
-    const reader=op==="history" ? ",null,"+historyPage.toString()+",("+scanActorLogSource()+")"
-      : onMotion ? ","+readStudioReply.toString() : "";
-    const code = "await (" + postOnHost.toString() + ")(" + JSON.stringify(residentIdentity.id) + "," + JSON.stringify(residentIdentity.service) + reader + ")";
-    return "PATH=/opt/node/node-v24.5.0-linux-x64/bin:$HOME/.local/bin:$HOME/.penguin/data/bin:$PATH " +
-      "node --input-type=module -e '" + code.replaceAll("'", "'\\''") + "'";
-  }
   const sent = new Set();
   let busy = false, closed = false, active = null, exposure;
 
@@ -282,7 +266,11 @@ export function studioBridge(host, { launch = spawn, exchange, register } = {}) 
       return null;
     }
     return new Promise((resolve) => {
-      const child = launch("ssh", [...args,command(op,onMotion)], {
+      const command = residentScript(postOnHost, {
+        history: op === "history" && historyPage,
+        reply: onMotion && readStudioReply,
+      });
+      const child = launch("ssh", [...args,command], {
         stdio: ["pipe", "pipe", "ignore"], shell: false, windowsHide: true, timeout: op==="send" ? 120000 : 18000,
       });
       if(history)reading=child;else active = child;

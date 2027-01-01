@@ -1,4 +1,5 @@
-import { residentNode } from "./identity.mjs";
+import { residentIdentity, residentNode } from "./identity.mjs";
+import { scanActorLogSource } from "@prism-shadow/ema-transcript/reader.js";
 import {houseIds,sharedIds} from "../scene/household-state.mjs";
 import {readRoomFrame} from "../../../ema-world-room-hd0/src/hd0-view.ts";
 import {actorFaults} from "@prism-shadow/ema-world/trajectory.js";
@@ -15,6 +16,32 @@ export function residentCommand(host,{monitor=false,encounter=false}={}) {
   return ["-T","-o","BatchMode=yes","-o","StrictHostKeyChecking=yes","-o","ClearAllForwardings=yes",
     "-o","ConnectTimeout=12","-o","ServerAliveInterval=12","-o","ServerAliveCountMax=2",host,
     residentNode()+"owner.mjs "+mode];
+}
+
+// Sent as source to the paired host. History and room asides never call it.
+async function penguin() {
+  const { pathToFileURL } = await import("node:url");
+  const { resolveConnection, defaultMessages, ServerClient } = await import(pathToFileURL(
+    process.env.HOME + "/.penguin/lib/node_modules/@prismshadow/penguin-server/dist/cli/index.js",
+  ));
+  const ui = defaultMessages();
+  const conn = await resolveConnection({ autoStart: false }, ui);
+  if (!conn.loopback || conn.autoStarted ||
+      !/^http:\/\/(127\.0\.0\.1|localhost|\[::1\]):\d+$/.test(conn.baseUrl)) throw Error();
+  return { client: new ServerClient(conn, ui), baseUrl: conn.baseUrl };
+}
+
+// Only installed code and the local resident identity go in argv. Data stays on stdin.
+export function residentScript(run, studio) {
+  const args = [penguin, JSON.stringify(residentIdentity.id)];
+  if (studio) {
+    args.push(JSON.stringify(residentIdentity.service));
+    if (studio.history) args.push("null", studio.history, "(" + scanActorLogSource() + ")");
+    else if (studio.reply) args.push(studio.reply);
+  }
+  const code = "await (" + run + ")(" + args.join(",") + ")";
+  return "PATH=/opt/node/node-v24.5.0-linux-x64/bin:$HOME/.local/bin:$HOME/.penguin/data/bin:$PATH " +
+    "node --input-type=module -e '" + code.replaceAll("'", "'\\''") + "'";
 }
 
 // The transport sequence and auth flag are not page capabilities.

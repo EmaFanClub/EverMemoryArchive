@@ -1,5 +1,5 @@
 {
- "hash": "ab98718f3e39dc9cf9dcbaaeee2c0f86aef69c01b4a27678ca6d494990d1dd6d",
+ "hash": "0356a20b21de3f2034724558520b7e768bd6e57f36d1b20716542e8ccb3fa630",
  "ifaces": {
   "@penguinharness/use-ema#EmaPersonaRegistry": {
    "name": "EmaPersonaRegistry",
@@ -187,6 +187,24 @@
    },
    "slots": {}
   },
+  "@penguinharness/use-ema#PenguinPluginConfig": {
+   "name": "PenguinPluginConfig",
+   "methods": {
+    "get": {
+     "params": [
+      {
+       "data": "string"
+      }
+     ],
+     "returns": {
+      "data": {
+       "$ref": "typescript#Record<string,unknown>"
+      }
+     }
+    }
+   },
+   "slots": {}
+  },
   "@penguinharness/use-ema#PenguinRunningTools": {
    "name": "PenguinRunningTools",
    "methods": {
@@ -359,7 +377,10 @@
    },
    "[]"
   ],
-  "typescript#ReadonlyArray<string>": "string[]"
+  "typescript#ReadonlyArray<string>": "string[]",
+  "typescript#Record<string,unknown>": {
+   "[string]": "unknown"
+  }
  },
  "modules": {
   "UseEmaPlugin": {
@@ -368,6 +389,9 @@
    "requires": {
     "paths": {
      "iface": "@penguinharness/use-ema#PenguinConfig"
+    },
+    "pluginConfig": {
+     "iface": "@penguinharness/use-ema#PenguinPluginConfig"
     },
     "runningTools": {
      "iface": "@penguinharness/use-ema#PenguinRunningTools"
@@ -395,6 +419,21 @@
       "category": "learning-life",
       "icon": "icon.png",
       "preinstall": false
+     }
+    ],
+    "PluginConfigProvider.groups": [
+     {
+      "id": "use-ema",
+      "title": "EMA",
+      "properties": {
+       "minimaxApiKey": {
+        "type": "secret",
+        "title": "MiniMax API key for Studio",
+        "titleZh": "工坊语音的 MiniMax API 密钥",
+        "description": "Server setting for Studio playback in the default project only. A project [senses.tts] section overrides this setting. Choose each companion’s voice in Studio.",
+        "descriptionZh": "服务器设置，仅供默认项目的工坊点播。项目中已有 [senses.tts] 时优先使用该配置。请在工坊为每位伙伴选择音色。"
+       }
+      }
      }
     ],
     "PluginCliCommandsProvider.commands": [

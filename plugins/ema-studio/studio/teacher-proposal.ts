@@ -12,10 +12,8 @@ type Field = "string" | "number" | "boolean" | string[];
 const editors: Record<StudioEditAction, [string, Record<string, Field>]> = {
   create: ["创建伙伴", { name: "string", partner_id: "string", owner: "string" }],
   import: ["导入伙伴", {}],
-  voice: ["设置语音", {}],
   persona: ["资料与称呼", { display_name: "string", owner: "string" }],
-  origin: ["出场设定", { seek: "string", skip: "string", facets: "string", skip_gags: "boolean" }],
-  memory: ["记忆与待办", { title: "string", content: "string" }],
+  memory: ["记忆与笔记", { title: "string", content: "string" }],
   world: ["世界连接", { world: ["qqbot", "bilibili", "web", "channel"] }],
   budget: ["预算与模型", {
     mode: ["allowance", "text_only", "ask_before_heavy"],
