@@ -337,13 +337,13 @@ it("passive status: only a pinned one-peer route may distinguish open from close
   pin.allowRouteDrift=true;
   expect(await status()).toBe("unknown");
   pin.allowRouteDrift=false;
-  const qq=cfg.world.sections.qqbot;
-  qq.observer_user_map.another="303";
+  const observers=cfg.world.sections.qqbot;
+  observers.observer_user_map.another="303";
   expect(await status()).toBe("unknown");
-  delete qq.observer_user_map.another;
-  qq.observer_groups.push("other");
+  delete observers.observer_user_map.another;
+  observers.observer_groups.push("other");
   expect(await status()).toBe("unknown");
-  qq.observer_groups.pop();
+  observers.observer_groups.pop();
   changed=()=>save("shared-access",{...grant,since:grant.since+1});
   expect(await status()).toBe("unknown");
 });

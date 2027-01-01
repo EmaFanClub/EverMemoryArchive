@@ -1,10 +1,11 @@
-import { mkdtempSync, readdirSync, readFileSync, writeFileSync, mkdirSync, rmSync, existsSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, writeFileSync, mkdirSync, rmdirSync, rmSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { studioApp, studioPath as prefix } from "./studio.js";
 import { ActorStore } from "@prism-shadow/ema-transcript/store.js";
 import { ACTOR_STORE_FILE } from "@prism-shadow/ema-transcript/reader.js";
+import { getAgentStateDir } from "@prism-shadow/ema-penguin/paths.js";
 import { resolveEmaConfig } from "@prism-shadow/ema-penguin/project.js";
 import { importPersonaCard } from "@prism-shadow/ema-persona/store.js";
 
@@ -115,16 +116,16 @@ it("imports only card assets and never overwrites actor data, including legacy a
 });
 
 it("resumes a failed local sync without registering a second time", async () => {
-  const { appDataDir } = resolveEmaConfig({ dataRoot });
-  const dir = join(appDataDir, "agents", "first_demo", "agent_state");
+  const identity = join(getAgentStateDir(input.id, resolveEmaConfig({ dataRoot })), "AGENTS.md");
   registry.mockImplementationOnce(async () => {
-    mkdirSync(dir, { recursive: true });
-    writeFileSync(join(dir, "skills"), "temporary obstruction");
+    // Block the required identity write, not the optional world skill.
+    mkdirSync(identity, { recursive: true });
     return Response.json({ agent: { agentId: "first_demo" } }, { status: 201 });
   });
   expect(await (await create()).json()).toMatchObject({ stage: "sync_pending", retryable: true });
-  rmSync(join(dir, "skills"));
-  expect(await (await create()).json()).toMatchObject({ stage: "ready" });
+  rmdirSync(identity);
+  expect(await (await create()).json()).toMatchObject({ stage: "ready", replayed: false });
+  expect(existsSync(identity)).toBe(true);
   expect(registry).toHaveBeenCalledTimes(1);
 });
 

@@ -813,8 +813,8 @@ it("a separately granted Teacher resident uses the same first-turn device proof 
       observer_groups:["77"], observer_group_map:{fixture:"77"} } };
     raw.activities = { personas: { [id]: {world:"qqbot", channel_id:channel, allow_route_drift:false, initiative:"outgoing"} } };
     writeFileSync(path, stringify(raw));
-    const { contact } = await import("../../ema-world-qqbot/src/contact.js");
-    host.local = world => world === "qqbot" ? { contact: contact("123") } : undefined;
+    const qqbot = { contact: (await import("../../ema-world-qqbot/src/contact.js")).contact("123") };
+    host.local = world => world === "qqbot" ? qqbot : undefined;
     const { routeFor } = await import("../../ema-world-qqbot/src/delivery.ts");
     const { instance } = JSON.parse(readFileSync(join(dir, "owner.json"),"utf8"));
     const { pin } = routeFor("123", id, raw, live)!;
