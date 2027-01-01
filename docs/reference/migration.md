@@ -101,7 +101,7 @@ Penguin 宿主内的 [`ActorHost`](../../packages/ema-actor/src/host.ts) 负责�
 
 适配器模块导出 `WORLD_ID`、`createWorld`，通过 [`WorldSource`](../../plugins/use-ema/src/world-contract.ts) 绑定，只在 [World 子进程](boot.md#penguin-装配顺序)创建适配器。跨世界访问改用 `ctx.access`。
 
-**B 站与 QQ。** B 站插件须与应用一同更新。应用[提供 `openLedger`](../../packages/ema/src/world/world-main.ts#L129)，插件[用完即关](../../plugins/ema-world-bilibili/src/world-auth-media.ts#L486)，不能混用期望共享账本的旧版。站内视频还要有 [media 回调](../../plugins/use-ema/src/world-contract.ts#L33)，只为本批获准链接提供[视频操作](../../plugins/ema-world-bilibili/src/media.ts#L48)。旧版 QQ 仍可挂载，但缺少 [contact.screen 回调](../../packages/ema-actor/src/host.ts#L35)就不能[读取配对屏幕](../../packages/ema-actor/src/receipts.ts#L221)。分别核对当前链接能否使用 `inspect`、`watch`、`listen` 及配对账号能否返回屏幕记录；挂载、登录或 `capabilities.media` 不能代替这些检查。
+**B 站与 QQ。** B 站插件须与应用一同更新。应用[提供 `openLedger`](../../packages/ema/src/world/world-main.ts#L129)，插件[用完即关](../../plugins/ema-world-bilibili/src/world-auth-media.ts#L486)，不能混用期望共享账本的旧版。站内视频还要有 [media 回调](../../plugins/use-ema/src/world-contract.ts#L33)，只为本批获准链接提供[视频操作](../../plugins/ema-world-bilibili/src/media.ts#L48)。[Room](../../plugins/ema-world-room/runtime/server/studio.mjs#L118) 与宿主须同步更新：改用 [`POST /world/activity/qq-screen`](../../packages/ema/src/world/hub-cognitive-routes.ts#L79) 只读查询当前设备，不再走 Persona 接口。旧版 QQ 仍可挂载，但缺少 [contact.screen 回调](../../packages/ema-actor/src/host.ts#L35)就不能[读取配对屏幕](../../packages/ema-actor/src/receipts.ts#L221)。分别核对当前链接能否使用 `inspect`、`watch`、`listen` 及配对账号能否返回屏幕记录；挂载、登录或 `capabilities.media` 不能代替这些检查。
 
 **管理接口按操作返回结果。** [创建和导入](../../plugins/use-ema/src/routes/persona.ts#L75)的 `persona` 只含 `{ id, agentId, path }`；[修改资料](../../packages/ema-persona/src/store.ts#L400)只含 `{ id, profile }`；[修改用户笔记](../../packages/ema-persona/src/store.ts#L251)只含 `{ id, memories }`。需要整份资料时再请求 `GET /persona?id=…`。
 
@@ -135,5 +135,5 @@ WorldHub 不自建输入队列。EMA 应用为受管角色[打开收件箱](../.
 
 只有最后一个调用者已经切换、未完成请求已有归属、需要恢复的旧档都能由新路径读取，才可删除旧入口。
 
-- **旧排期。** `ema schedule ls` [查看旧记录](../../packages/ema/src/cli/schedule-commands.ts#L6)，`ema schedule cancel <id>` 取消指定记录。[/world/schedule](../../packages/ema/src/world/hub-cognitive-routes.ts#L98) 不再接受新排期。旧排期即使到点，也不会触发[自主观察](attention.md#调度与恢复)。
+- **旧排期。** `ema schedule ls` [查看旧记录](../../packages/ema/src/cli/schedule-commands.ts#L6)，`ema schedule cancel <id>` 取消指定记录。[/world/schedule](../../packages/ema/src/world/hub-cognitive-routes.ts#L105) 不再接受新排期。旧排期即使到点，也不会触发[自主观察](attention.md#调度与恢复)。
 - [场景整理](memory.md#后台整理与回忆索引)时，[`EmaMicroDreamEngine.runMicroDreamD0`](../../packages/ema-persona/src/dreaming/micro-dream.ts) 仅在显式回放或未接入角色日志时读取模型轨迹。在线角色日志为空时，不能改读轨迹代替已提交的对话。

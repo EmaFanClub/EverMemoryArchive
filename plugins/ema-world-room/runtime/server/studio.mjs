@@ -115,7 +115,7 @@ async function postOnHost(penguin,residentId,service,readReply,projectHistory,sc
       }
       // A pin narrows this host-only read. It never grants access on its own.
       const pin=pairedPin();
-      const page=await client.request("POST","/api/plugins/@penguinharness/use-ema/persona/qq-screen",{id,via,begin,pin});
+      const page=await client.request("POST","/api/plugins/@penguinharness/use-ema/world/activity/qq-screen",{id,via,begin,pin});
       if(pairedPin()!==pin)throw Error();
       process.stdout.write(JSON.stringify(page)+"\n");
       return;

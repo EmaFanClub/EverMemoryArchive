@@ -1,4 +1,4 @@
-import { replyWindow } from "@prism-shadow/ema-actor/receipts.js";
+import { readDeviceScreen, replyWindow } from "@prism-shadow/ema-actor/receipts.js";
 import { join } from "node:path";
 import { readSelfSchedules } from "@prism-shadow/ema-action/delivery-store.js";
 import { localClock } from "@prism-shadow/ema-budget/local-clock.js";
@@ -56,7 +56,7 @@ export function registerHubCognitiveRoutes(
     return { ok: true, channelId: channelId ?? null, pendingInbound };
   }, "Inspect unread pending inbound messages in InputBatcher");
 
-  // Inspect only: neither route starts a worker or opens a delivery store.
+  // Inspect only: these reads never start a worker or open a delivery store.
   host.router.serve("/world/activity/status", async ctx => {
     if (ctx.method !== "GET") return jsonRes({ error: "GET required." }, 405, true);
     const cfg = loadLatestConfig();
@@ -75,6 +75,13 @@ export function registerHubCognitiveRoutes(
     const personas = Object.fromEntries(ids.map(id => [id, actors.status(id)]));
     return jsonRes({ ok: true, personas }, 200, true);
   }, "Inspect the managed actor's current activity");
+
+  host.router.serve("/world/activity/qq-screen", async ({ method, body }) => {
+    if (method !== "POST") return jsonRes({ error: "POST required." }, 405, true);
+    const { configPath } = loadLatestConfig();
+    return jsonRes(await readDeviceScreen("qqbot", () => loadEmaGlobalConfig(configPath), body,
+      uri => host.router.read(uri, { method: "GET" }), actors), 200, true);
+  }, "Read the paired QQ screen on the active device");
 
   host.router.serve("/world/dream/status", ctx => {
     if (ctx.method !== "GET") return jsonRes({ error: "GET required." }, 405);

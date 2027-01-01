@@ -1,7 +1,5 @@
-import { readDeviceScreen } from "@prism-shadow/ema-actor/receipts.js";
 import { SAFE_SEGMENT_RE } from "@prism-shadow/ema-core/config.js";
 import { listPersonaIds, personaExists, personaName } from "@prism-shadow/ema-persona/store.js";
-import { loadEmaGlobalConfig } from "@prism-shadow/ema-penguin/project.js";
 import { bindWorld } from "@prism-shadow/ema-penguin/project-write.js";
 import { worldBindingCandidates } from "@prism-shadow/ema-world/settings.js";
 import { edit, error, invalid } from "./edits.js";
@@ -34,9 +32,4 @@ export const worldRoutes = {
     return { status: 200, body: { success: true, worlds, personas } };
   },
   "POST /worlds": { access: "project", edit: true, handle: saveBinding },
-  async "POST /persona/qq-screen"({ globalCfg, body, worldClient, actors }) {
-    const read = worldClient && ((uri: string) => worldClient.router.read(uri, { method: "GET" }));
-    const screen = await readDeviceScreen("qqbot", () => loadEmaGlobalConfig(globalCfg.configPath), body, read, actors);
-    return { status: 200, body: screen };
-  },
 } satisfies Routes;

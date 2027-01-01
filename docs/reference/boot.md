@@ -35,13 +35,13 @@
 | 观察位置 | 可确认的状态 |
 | --- | --- |
 | [`ema world ls`](../../packages/ema/src/cli/world-commands.ts#L305) → `/world/routes` | 路由归属。标为 `UseEma` 的路由在宿主执行，未匹配的请求经 [`worldFetch`](../../packages/ema-world/src/world-http.ts) 转交 World。没有公开路由的适配器也能挂载 |
-| 工坊 [`GET /worlds`](../../plugins/use-ema/src/routes/world.ts#L28) | [世界列表](../../plugins/ema-studio/studio/worlds.ts#L76)只列名称、标识、默认伙伴和能否绑定，不返回连接参数。在线状态另查各插件，例如 [`/world/qqbot/status`](../../plugins/ema-world-qqbot/src/world-routes.ts#L66) |
+| 工坊 [`GET /worlds`](../../plugins/use-ema/src/routes/world.ts#L26) | [世界列表](../../plugins/ema-studio/studio/worlds.ts#L76)只列名称、标识、默认伙伴和能否绑定，不返回连接参数。在线状态另查各插件，例如 [`/world/qqbot/status`](../../plugins/ema-world-qqbot/src/world-routes.ts#L66) |
 | [`penguin ema setup inspect qqbot`](../../plugins/use-ema/src/teacher.ts#L161) | 只查 [QQ 的挂载、连接和绑定](../../plugins/use-ema/src/teacher.ts#L56)。省略 `qqbot` 时列出挂载的世界、伙伴状态与[能否选音色](../../plugins/use-ema/src/teacher.ts#L170)，不发送消息或试音 |
 | [`ActorHost.status`](../../packages/ema-actor/src/host.ts) | [`GET /world/activity/status`](../../packages/ema/src/world/hub-cognitive-routes.ts#L60) 默认查询角色是否托管及运行状态。带[配对凭据的查询](../../packages/ema/src/world/hub-cognitive-routes.ts#L69)只返回原频道的[回复窗口状态](world.md#qq-来信与主动联系)。工作台的 `/health` 只证明工作台可响应 |
 
 **启用是设置，在线是状态。** 角色可以在线而没有房间。本机来访端[不匹配当前住处](../../packages/ema-actor/src/host.ts#L191)或[不能来访](../../packages/ema-actor/src/host.ts#L349)时，工坊[隐藏「进入房间」](../../plugins/ema-studio/studio/companion-settings.ts#L37)，仍可私聊。自主观察[先核价再开账本](../../packages/ema-penguin/src/meter.ts#L76)。模型或价格暂缺时，角色仍可在线，本轮[延后再试](../../packages/ema-actor/src/observation.ts#L278)，[不发起推理、不扣费](../../plugins/use-ema/tests/teacher-setup.spec.ts#L934)。自主预算不足会[推迟常规观察](../../plugins/ema-world-room-hd0/tests/memory-receipts.check.mjs#L53)。即使[手动暂停](resources.md#运行中断与恢复)，处理私聊、[外部来信或延迟提醒](../../packages/ema-actor/src/world-dispatch.ts#L34)仍可能产生费用。
 
-**默认伙伴。** 工坊在 [`POST /worlds`](../../plugins/use-ema/src/routes/world.ts#L36) 提交 `worldId` 和 `personaId`，后者为空字符串时解除绑定。`saved` 表示[项目已记录](../../packages/ema-penguin/src/project-write.ts#L148)，`applied` 还要[运行中的适配器就绪且回读一致](../../packages/ema-penguin/src/project-write.ts#L160)。[QQ 频道指定](world.md#qq-来信与主动联系)仍优先。重交[同编号同内容](../../packages/ema-penguin/src/studio-store.ts#L98)只取原回执。
+**默认伙伴。** 工坊在 [`POST /worlds`](../../plugins/use-ema/src/routes/world.ts#L34) 提交 `worldId` 和 `personaId`，后者为空字符串时解除绑定。`saved` 表示[项目已记录](../../packages/ema-penguin/src/project-write.ts#L148)，`applied` 还要[运行中的适配器就绪且回读一致](../../packages/ema-penguin/src/project-write.ts#L160)。[QQ 频道指定](world.md#qq-来信与主动联系)仍优先。重交[同编号同内容](../../packages/ema-penguin/src/studio-store.ts#L98)只取原回执。
 
 只有[确认归属的 EMA 角色](../../packages/ema-actor/src/tools.ts#L19)接入本机 MCP 工具，不包括 Ema 或同名的其他 Agent。Penguin 建会话时识别[发言、行动和回忆](actor.md#任务与回复)三种工具，[当前任务](actor.md#提交与回执)再按权限提供收件对象、可访问的 World 和记忆来源。初次接入、更改端口或工具定义后，下一轮重开[模型会话句柄](actor.md#游标与传输)，保留角色记录。
 
