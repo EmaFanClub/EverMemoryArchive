@@ -6,7 +6,8 @@ import { sanitizeSingleLineText, warnNonFatal } from "@prism-shadow/ema-core/con
 import { loadEmaGlobalConfig, type EmaGlobalConfig } from "@prism-shadow/ema-penguin/project.js";
 import { getAgentStateDir } from "@prism-shadow/ema-penguin/paths.js";
 import { cognitionFor } from "@prism-shadow/ema-cognition/profile.js";
-import { readPersonaCognition } from "./state.js";
+import { editSceneIndex, readPersonaCognition } from "./state.js";
+import { indexUsage } from "@prism-shadow/ema-memory/archive/store.js";
 import { ACTOR_TOOLS } from "./ema-agent.js";
 import type { DialogueMode } from "@prism-shadow/ema-cognition/world-turn.js";
 import { isPrivateMemoryScope, prefixMemory } from "@prism-shadow/ema-memory/memory-index.js";
@@ -373,11 +374,21 @@ function replaceDocument(file: string, text: string) {
   }
 }
 
-/**
- * Synchronizes the given Personality P_{u,v} and MemoryIndex (L0 + L1) to the
- * specified Penguin agent's `agent_state/AGENTS.md` while preserving any embedded
- * `<!-- EMA_*_PROTOCOL_START -->` blocks.
- */
+/** Project exactly the committed revision. A failed projection never undoes the index write. */
+export function saveMemoryScene(directory: string, id: string, sceneId: string, appDataDir: string,
+  fields?: Record<string, unknown>) {
+  const snapshot = editSceneIndex(directory, id, sceneId, fields);
+  let agentsMdSynced = true;
+  try { syncCompanionAgentState({ ...snapshot, appDataDir, preserveProtocolBlocks: true }); }
+  catch { agentsMdSynced = false; }
+  return {
+    committed: true, agentsMdSynced, ...(!agentsMdSynced && { syncError: "projection_sync_failed" }),
+    scope: "active_memory_index_only", coldArchiveUntouched: true, updatedAt: snapshot.updatedAt,
+    scenesCount: snapshot.memoryIndex.length, ...indexUsage(snapshot),
+  };
+}
+
+/** Write personality and L0/L1 memory to AGENTS.md, preserving embedded protocol blocks. */
 export function syncCompanionAgentState(options: {
   personality: CompanionPersonality;
   memoryIndex: SceneMemoryIndexItem[];

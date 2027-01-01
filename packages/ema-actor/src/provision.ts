@@ -7,7 +7,7 @@ import type { EmaGlobalConfig } from "@prism-shadow/ema-penguin/project.js";
 import {
   actorQueueKey, DEFAULT_PENGUIN_PROJECT_ID, getAgentStateDir, publishedInstance, toAgentId,
 } from "@prism-shadow/ema-penguin/paths.js";
-import { openBudgetLedger } from "@prism-shadow/ema-penguin/meter.js";
+import { companionBudget } from "@prism-shadow/ema-penguin/meter.js";
 import { resolvePenguinServerConnection } from "@prism-shadow/ema-penguin/model-catalog.js";
 import { writePersonaCard, type PersonaDraft } from "@prism-shadow/ema-persona/card.js";
 import {
@@ -66,32 +66,42 @@ export async function setActivity(host: ActorControl | undefined, id: string, en
 
 // Only Studio can explicitly enrol an already published but unmanaged profile.
 // Looking at it (or asking Teacher to resume it) never grants that permission.
-export function studioActivity(actors: ActorControl, id: string) {
+export async function studioActivity(
+  actors: ActorControl | undefined, cfg: EmaGlobalConfig, id: string, expected?: string, enabled?: boolean,
+) {
+  const instance = publishedInstance(cfg.personasDir, id);
+  const unmanaged = { ok: false, stage: "unmanaged" };
+  if (!instance) return unmanaged;
+  if (!actors?.setEnabled) return { ok: false, stage: "host_missing" };
   const current = actors.status(id);
   const enrol = current.state === "unmanaged";
   const set = enrol
     ? actors.canEnrol?.(id) && actors.create?.bind(actors)
-    : MANAGED_STATES.has(current.state) && actors.setEnabled?.bind(actors);
-  if (!set) return;
-  return {
-    current, reason: tag(current.reason),
-    async change(enabled: boolean) {
-      if (enrol && !enabled) return;
-      const unchanged = reached(current.state, enabled);
-      const actor = unchanged ? current : await set(id, enabled);
-      return { actor, unchanged, ok: reached(actor.state, enabled), reason: tag(actor.reason) };
-    },
+    : MANAGED_STATES.has(current.state) && actors.setEnabled.bind(actors);
+  if (!set) return unmanaged;
+  const revision = ({ state, version }: ActorStatus) =>
+    hash("sha256", JSON.stringify(["/persona/activity", id, instance, version ? [state, version] : state]));
+  if (expected === undefined) return {
+    ok: true, id, stage: "status", state: current.state, revision: revision(current),
+    ...(current.state === "offline" && { reason: tag(current.reason) }),
   };
+  if (expected !== revision(current)) return { ok: false, stage: "stale" };
+  if (enabled === undefined) return { ok: false, stage: "invalid_request" };
+  if (enrol && !enabled) return unmanaged;
+  if (reached(current.state, enabled)) return { ok: true, id, stage: "unchanged", revision: expected };
+  const actor = await set(id, enabled);
+  return reached(actor.state, enabled)
+    ? { ok: true, id, stage: actor.state, revision: revision(actor) }
+    : { ok: false, stage: actor.state, reason: tag(actor.reason) };
 }
 
 export function allowance(cfg: EmaGlobalConfig, id: string, patch: Partial<EmaBudgetPolicyConfig>) {
   const instance = publishedInstance(cfg.personasDir, id);
-  if (!instance) return { ok: false, stage: "unmanaged" };
-  using ledger = openBudgetLedger(id, cfg.personasDir);
-  if (!ledger || ledger.subject !== instance) return { ok: false, stage: "unmanaged" };
   const change = Object.keys(patch).length > 0;
-  const changed = change && ledger.updatePolicy(patch);
-  const { policy, leisure } = ledger.getSummary(cfg.budget);
+  const result = instance && companionBudget(cfg, id, change ? patch : undefined, instance);
+  if (!result) return { ok: false, stage: "unmanaged" };
+  if ("error" in result) throw result.error;
+  const { changed, policy, summary: { leisure } } = result;
   const cny = (amount: number) => Number((amount * USD_TO_RMB).toFixed(2));
   return {
     ok: true, id, stage: changed ? "saved" : change ? "unchanged" : "status",

@@ -5,10 +5,12 @@ import { parse as parseToml, stringify as stringifyToml } from "smol-toml";
 import { asRecord, assertSafeId, SAFE_SEGMENT_RE, sanitizeSingleLineText, warnNonFatal } from "@prism-shadow/ema-core/config.js";
 import { getAgentStateDir, toAgentId } from "@prism-shadow/ema-penguin/paths.js";
 import { getPersonasDir, type EmaGlobalConfig } from "@prism-shadow/ema-penguin/project.js";
+import { ActorReader, type ActorMessage } from "@prism-shadow/ema-transcript/reader.js";
+import { studioSource } from "@prism-shadow/ema-cognition/speaker.js";
 import { readPersonaCognition } from "./state.js";
 import { compileAndSyncPersonaDetails } from "./sync.js";
 import {
-  appendCardLine, cardAsset, cardPreview, editProfile, readCardProfile, readPersonaSource,
+  appendCardLine, cardAsset, cardHeader, cardPreview, editProfile, readCardProfile, readPersonaSource,
   readTraining, resolvePersonaAvatarDataUrl, writeAvatar,
   updateCardFiles, writeDraftCard, writePersonaCard,
   type BuiltinPersonaEntry, type CardFiles, type ChapterLine, type PersonaDraft, type PersonaSource, type ProfileEdit,
@@ -16,8 +18,10 @@ import {
 
 export function personaExists(personaId: string, personasDir = getPersonasDir()): boolean {
   const trimmed = (personaId || "").trim();
-  if (!SAFE_SEGMENT_RE.test(trimmed)) return false;
-  const dir = path.join(personasDir, trimmed);
+  return SAFE_SEGMENT_RE.test(trimmed) && hasPersonaCard(path.join(personasDir, trimmed));
+}
+
+function hasPersonaCard(dir: string) {
   return (
     fs.existsSync(path.join(dir, "persona.toml")) ||
     fs.existsSync(path.join(dir, "package.json"))
@@ -66,10 +70,12 @@ export function listPersonaCards(
 
 /** Resolve only a registered package. Parsing it never consults the current installation. */
 export function parsePersonaCard(
-  cardId: string,
+  cardId: unknown,
   builtinPersonas?: readonly BuiltinPersonaEntry[],
-  targetId?: string,
+  targetId?: unknown,
 ) {
+  if (typeof cardId !== "string" || !cardId.trim()) throw new Error("Missing required 'cardId' parameter.");
+  if (targetId !== undefined && typeof targetId !== "string") throw new Error("Invalid targetId.");
   const safeCardId = assertSafeId(cardId, "card id");
   const entry = builtinPersonas?.find(b => b.personaId === safeCardId);
   if (!entry || !fs.lstatSync(entry.personaDir, { throwIfNoEntry: false })?.isDirectory()) {
@@ -132,6 +138,19 @@ export function listPersonaIds(personasDir = getPersonasDir()): string[] {
   return fs.readdirSync(personasDir, { withFileTypes: true })
     .filter(entry => entry.isDirectory() && SAFE_SEGMENT_RE.test(entry.name))
     .map(entry => entry.name);
+}
+
+/** An exact id wins. A name hint must identify the same companion, and only that companion. */
+export function personaName(personasDir: string, id: string, target?: string) {
+  if (!id) return "";
+  if (!SAFE_SEGMENT_RE.test(id)) return;
+  const label = (key: string) => cardHeader(path.join(personasDir, key)).name;
+  if (target === undefined) return label(id);
+  const ids = listPersonaIds(personasDir);
+  if (ids.includes(target)) return target === id ? label(id) : undefined;
+  if (!ids.includes(id)) return;
+  const name = label(id);
+  return name.includes(target) && !ids.some(key => key !== id && label(key).includes(target)) ? name : undefined;
 }
 
 export function listPersonas(personasDir = getPersonasDir()) {
@@ -244,10 +263,41 @@ function withEpisodes(notes: ReturnType<typeof loadUserMemories>, retained: unkn
   }))];
 }
 
-// Prepare the response before committing a note. A broken training preview
-// cannot erase a user's notes or turn a successful write into a retry.
-export function editPersonaNote(personaId: string, cfg: EmaGlobalConfig, edit: NoteEdit) {
+function recentNote(directory: string) {
+  let last: ActorMessage | undefined;
+  new ActorReader(directory).scan(m => {
+    if (m.role === "user" && typeof m.text === "string" && m.text.trim()) last = m;
+  });
+  if (!last) return;
+  const { source, name } = studioSource(last);
+  let content = "", count = 0;
+  for (const { segment } of new Intl.Segmenter("zh", { granularity: "grapheme" }).segment(last.text.trim())) {
+    content += segment;
+    if (++count === 60) break;
+  }
+  return { title: ["来信摘录", source, name].filter(Boolean).join(" · "), content };
+}
+
+export function editPersonaNote(personaId: string, cfg: EmaGlobalConfig,
+  change: { id: string } | { title: unknown; content: unknown } | "consolidate") {
   const id = assertSafeId(personaId, "persona id");
+  let edit: NoteEdit;
+  if (change !== "consolidate" && "id" in change) edit = { id: change.id };
+  else {
+    const excerpt = change === "consolidate";
+    const note = excerpt ? recentNote(path.join(cfg.personasDir, id)) : change;
+    if (!note) return;
+    const title = typeof note.title === "string" ? sanitizeSingleLineText(note.title) : "";
+    const content = typeof note.content === "string" ? note.content.trim() : "";
+    if (!title || !content) throw Error("请填写记忆标题与内容");
+    const description = sanitizeSingleLineText(excerpt ? content : content.slice(0, 100));
+    edit = {
+      id: `${excerpt ? "session-note" : "mem"}-${Date.now().toString(36)}`,
+      text: ["---", `name: ${title}`, `description: ${description}`,
+        `updated_at: ${new Date().toISOString().slice(0, 10)}`, "---", "", content].join("\n"),
+    };
+  }
+  // Prepare the response before committing. A broken preview must not turn a write into a retry.
   const directory = noteDir(id, cfg);
   const file = path.join(directory, assertSafeId(edit.id, "memoryId") + ".md");
   const notes = loadUserMemories(id, cfg, edit);
@@ -427,4 +477,12 @@ export function findPersonaId(requestedId: unknown, personasDir: string): string
   const ids = listPersonaIds(personasDir);
   const id = resolveTargetPersonaId(typeof requestedId === "string" ? requestedId : undefined, ids);
   return id && ids.includes(id) ? id : null;
+}
+
+/** Directory membership excludes links; a legacy archive need not have a published card. */
+export function findPersonaDirectory(requestedId: string, personasDir: string) {
+  const id = findPersonaId(requestedId, personasDir);
+  if (!id) return;
+  const dir = path.join(personasDir, id);
+  return { id, dir, published: hasPersonaCard(dir) };
 }

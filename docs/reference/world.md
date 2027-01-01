@@ -25,9 +25,9 @@ World 用 [`EmaInput`](../../packages/ema-world/src/interfaces.ts) 说明来自�
 - **World 子进程。** [`createWorld`](../../plugins/ema-world-room-hd0/src/index.ts) 创建 [`HD0World`](../../plugins/ema-world-room-hd0/runtime/world.mjs)，为每份打开的存档维护一个 [`Scene`](../../plugins/ema-world-room-hd0/runtime/scene.mjs)。关掉来访窗口，住处仍推进阅读和已开始的动作。
 - **父进程里的角色。** [`startActor`](../../packages/ema-actor/src/host.ts) 启动观察时钟。HD0 的 [`ResidentRuntime`](../../plugins/ema-world-room-hd0/resident/service.mjs) 扩展这个时钟，把现场交给[同一个前台](actor.md#前台回合的状态机)，用 [`residentRoom`](../../plugins/ema-world-room-hd0/src/room-visit.ts) 管理与原页的互动。
 
-[World](../../packages/ema-world/src/index.ts) 提供通用的[物件占用与交付](../../packages/ema-world/src/worlds/object-lifecycle.ts)。[调灯和泡茶等动作](../../plugins/ema-world-room-hd0/src/hd0-actions.ts)由 HD0 定义。角色记忆仍[识别 Room 私聊来源](../../packages/ema-world/src/settings.ts#L6)。
+[World](../../packages/ema-world/src/index.ts) 提供通用的[物件占用与交付](../../packages/ema-world/src/worlds/object-lifecycle.ts)。[调灯和泡茶等动作](../../plugins/ema-world-room-hd0/src/hd0-actions.ts)由 HD0 定义。角色记忆仍[识别 Room 私聊来源](../../packages/ema-world/src/settings.ts#L7)。
 
-工坊气泡按[消息编号请求语音](../../plugins/ema-world-room/runtime/server/voice.mjs#L26)。Room 的[现场旁白](../../plugins/ema-world-room/runtime/server/voice.mjs#L37)另需驻端在 `~/work/org/ema/EverMemoryArchive/packages/` 下备有 `ema-penguin/dist/project.js` 和 `ema-cognition/dist/senses/minimax-tts.js`，并在默认项目配置 MiniMax TTS；仅装插件不够。
+工坊气泡按[消息编号请求语音](../../plugins/ema-world-room/runtime/server/voice.mjs#L26)，由 Penguin 从[已保存的回复](../../packages/ema-penguin/src/voice.ts#L29)取词合成。Room 的[现场旁白](../../plugins/ema-world-room/runtime/server/voice.mjs#L37)另需驻端在 `~/work/org/ema/EverMemoryArchive/packages/` 下备有 `ema-penguin/dist/project.js` 和 `ema-cognition/dist/senses/minimax-tts.js`，并在默认项目配置 MiniMax TTS；仅装插件不够。
 
 物件牵挂只认本场景的 `targets`。未提供时用 [`concerns.targets`](../../packages/ema-world/src/cognition/lingering.ts#L19)，仍可显式填入这个 Set，默认留空。HD0 从[动作效果](../../plugins/ema-world-room-hd0/src/resident.ts#L26)取出灯、茶具等目标，[只交给自己的场景](../../plugins/ema-world-room-hd0/resident/reading-awareness.mjs#L10)。书与地点不需要物件表。
 
@@ -67,7 +67,7 @@ World 用 [`EmaInput`](../../packages/ema-world/src/interfaces.ts) 说明来自�
 
 可选的 Web 聊天室把[收到输入](../../plugins/ema-world-web/src/web-routes.ts#L390)和[发布消息](../../plugins/ema-world-web/src/world.ts#L675)分开。`/world/web/input` 成功只表示收件。[会话历史](../../plugins/ema-world-web/src/web-routes.ts#L462)只列已发布的事件。断线后带上 [`lastEventId`](../../plugins/ema-world-web/src/web-routes.ts#L491) 重连，订阅会[补发该序号之后仍有记录的事件](../../plugins/ema-world-web/src/world.ts#L762)，不补心跳。
 
-工坊里填写的 [Web 频道](../../plugins/ema-world-web/src/config.ts#L18)只给 [`ema world post`](../../packages/ema/src/cli/world-commands.ts#L425) 提供默认值，不影响伙伴私聊，也不授予发言权。默认宿主不会把聊天室或 [Penguin Channel](../../packages/ema-penguin/src/channel-world.ts#L81) 的帖子自动交给伙伴。
+工坊里填写的 [Web 频道](../../plugins/ema-world-web/src/config.ts#L18)只给 [`ema world post`](../../packages/ema/src/cli/world-commands.ts#L425) 提供默认值，不影响伙伴私聊，也不授予发言权。默认宿主不会把聊天室或 [Penguin Channel](../../packages/ema-penguin/src/channel-world.ts#L76) 的帖子自动交给伙伴。
 
 有些接入只提供观察，例如居住世界经[授权](../../packages/ema-world/src/world-access.ts)读取[当地天气](../../plugins/ema-world-real/src/index.ts)。只有独立配对的 Room 对话另获[取景](../../plugins/ema-world-room-hd0/src/private-lens.ts#L72)许可时，才可使用 `sight`。托管角色即使暂停或离线，也[不能借此取得画面](../../packages/ema-actor/src/private-chat.ts#L88)。任一方睡觉、洗漱或淋浴等[私密活动](../../plugins/ema-world-room-hd0/src/hd0-actions.ts#L256)期间暂停取景。查询 `sight` 只得到方向、目标和可看的细节。她可以看向前方，也可以对准指定目标。每轮只有[一次实际取景机会](../../packages/ema-world/src/cognition/conversation-sight.ts#L74)。成功后可用 [`keepPhoto`](../../packages/ema-world/src/cognition/conversation-sight.ts#L67) 请求在本机留一张脱敏照片，`requested` 不等于已经保存。
 
@@ -106,7 +106,7 @@ QQ 群消息和私聊优先按[频道绑定](../../plugins/ema-world-qqbot/src/w
 | 对象 | [本机授权](../../packages/ema-actor/src/host.ts#L456)绑定角色实例，[接收方](../../plugins/ema-world-qqbot/src/pin.ts#L31)限定 QQ 应用、频道和唯一的群。`initiative = "outgoing"` 只表示对方欢迎联系，不授予发送权 |
 | 时机 | 默认限北京时间 09:00（含）至 22:00（不含）。在 HD0 还要[确认访客离开](perception.md#时效与断线)满 5 分钟、未满 24 小时。`anytime: true` 只免去[这两项要求](../../plugins/ema-world-qqbot/src/delivery.ts#L70) |
 | 忙碌与间隔 | HD0 住户睡觉或访客[已表明忙碌](../../plugins/ema-world-room-hd0/resident/contact.mjs#L24)时，即使开了 `anytime` 也不能主动联系。无论有无住处，上次发送已确认或结果不明，须间隔至少 24 小时 |
-| 发送 | HD0 只用当下空闲的[手机或电脑](../../plugins/ema-world-room-hd0/runtime/device.mjs#L44)，交出前[核对设备凭据](../../plugins/ema-world-room-hd0/resident/contact.mjs#L53)。所有发送都要[复核授权、网关和时机](../../plugins/ema-world-qqbot/src/delivery.ts#L120)，从开始投递到交出消息须少于 30 秒。仍受[待答来信](../../packages/ema-actor/src/inbox.ts#L252)、[指定路线](../../packages/ema-action/src/delivery-store.ts#L202)和[静默时段、冷却与日限额](../../packages/ema-action/src/quiet-policy.ts#L88)约束 |
+| 发送 | HD0 只用当下空闲的[手机或电脑](../../plugins/ema-world-room-hd0/runtime/device.mjs#L44)，交出前[核对设备凭据](../../plugins/ema-world-room-hd0/resident/contact.mjs#L53)。所有发送都要[复核授权、网关和时机](../../plugins/ema-world-qqbot/src/delivery.ts#L120)，从开始投递到交出消息须少于 30 秒。仍受[待答来信](../../packages/ema-actor/src/inbox.ts#L252)、[指定路线](../../packages/ema-action/src/delivery-store.ts#L204)和[静默时段、冷却与日限额](../../packages/ema-action/src/quiet-policy.ts#L88)约束 |
 
 [QQ 发送接口](../../plugins/ema-world-qqbot/src/outbound.ts#L174)优先使用[被动回复窗口](../../plugins/ema-world-qqbot/src/world.ts#L58)，每条群内 @ 消息或私聊来信可在一小时内回复至多五次。旁听到的群内发言不延长窗口。窗口外[不能发送语音](../../plugins/ema-world-qqbot/src/outbound.ts#L177)，主动发言还须有相应的额度和权限。平台拒绝主动发言时，管理员可在[连接状态](../../plugins/ema-world-qqbot/src/world.ts#L359)查看原因。
 

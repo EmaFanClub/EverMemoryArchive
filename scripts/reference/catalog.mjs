@@ -30,7 +30,7 @@ const packages = {
   "ema-transcript": [
     "内部能力",
     "保存对话、私聊回执、轨迹和会话进度。",
-    "[会话库](../../packages/ema-transcript/src/store.ts)可先记录平台确认的发言，后提交会话进度。[查询](../../packages/ema-transcript/src/reader.ts)和[回执核对](../../packages/ema-transcript/src/turn-receipts.ts)不重发消息。",
+    "[会话库](../../packages/ema-transcript/src/store.ts)可先记录平台确认的发言，后提交会话进度。[核对私聊回执](../../packages/ema-transcript/src/turn-receipts.ts)不重发消息。[工坊编辑与回执格式](../../packages/ema-transcript/src/studio.ts)供界面和服务共用。",
     "storage:会话与锁",
   ],
   "ema-memory": [
@@ -44,12 +44,6 @@ const packages = {
     "提供世界与频道契约、路由、访问权限、现场交互和公共书架。",
     "[World 客户端](../../packages/ema-world/src/world-client.ts)管理子进程和现场连接。子进程中的 [WorldHub](../../packages/ema-world/src/world-hub.ts)管理适配器，浏览器通过[场景入口](../../packages/ema-world/src/scene.ts)读取可见事实。",
     "world",
-  ],
-  "ema-workbench": [
-    "内部能力",
-    "分派工坊请求，处理角色资料、聊天、归档和操作回执。",
-    "[服务端](../../packages/ema-workbench/src/workbench.ts)按方法和路径选择操作。与 [Studio](#packages/ema-studio) 共享的[编辑契约](../../packages/ema-workbench/src/companion.ts)不加载服务端。",
-    "boot:管理操作与回执",
   ],
   "ema-core": [
     "内部能力",
@@ -66,7 +60,7 @@ const packages = {
   "ema-penguin": [
     "内部能力",
     "连接 Penguin 模型和频道，读取项目设置，提供计费和存档写锁。",
-    "负责[项目配置](../../packages/ema-penguin/src/project.ts)、[模型客户端](../../packages/ema-penguin/src/llm-client.ts)和 [Penguin 频道](../../packages/ema-penguin/src/channel-world.ts)。Actor 的[时钟](../../packages/ema-actor/src/clock.ts)使用这里的[检查点写锁](../../packages/ema-penguin/src/runtime-lease.ts)。",
+    "负责[项目配置](../../packages/ema-penguin/src/project.ts)、[模型客户端](../../packages/ema-penguin/src/llm-client.ts)、[Penguin 频道](../../packages/ema-penguin/src/channel-world.ts)和[工坊的分账号存储](../../packages/ema-penguin/src/studio-store.ts)。角色时钟使用这里的[检查点写锁](../../packages/ema-penguin/src/runtime-lease.ts)。",
     "actor:游标与传输",
   ],
   "ema-persona": [
@@ -102,13 +96,13 @@ const packages = {
   "use-ema": [
     "接入",
     "把 EMA 应用接入 Penguin，提供管理接口、角色工具、技能和命令。",
-    "[插件](../../plugins/use-ema/src/index.ts)核对安装信息，把项目环境和已授权的扩展交给[应用](#packages/ema)，把管理请求交给[工坊](#packages/ema-workbench)。",
+    "[插件](../../plugins/use-ema/src/index.ts)核对安装信息，启动[应用](#packages/ema)。[HTTP](../../plugins/use-ema/src/routes.ts) 核验访问身份，与 [SDK](../../plugins/use-ema/src/module.ts) 按同一张[操作表](../../plugins/use-ema/src/routes/index.ts)转交各组件。",
     "boot",
   ],
   "ema-studio": [
     "入口",
     "登记 EMA 伴侣工坊和应用入口，提供私聊、审批和管理界面。",
-    "[Studio](../../plugins/ema-studio/src/index.ts) 提供 `ema` 工作台，依赖 [EMA 服务](#packages/use-ema)。关闭界面不停止角色。",
+    "[Studio](../../plugins/ema-studio/src/index.ts) 登记 `ema` 工作台，[挂载界面](../../plugins/ema-studio/studio/view.ts)后向 [EMA 服务](#packages/use-ema)发起操作。关闭界面不停止角色。",
     "boot",
   ],
   "ema-world-room": [
@@ -212,7 +206,7 @@ const contracts = [
     EmaWorldContribution: "Penguin 接收的世界声明。[应用契约](../../packages/ema-world/src/world-ipc.ts#L16)定义世界标识、能力、配置项和可申请的跨世界操作。",
     WorldSource: "插件提供已安装的模块地址，返回 `undefined` 则不在本机挂载这个 World。可选的 `settings`、`contact`、`media` 和 `residence` 分别支持本机配置、联系人核对、站内媒体操作和[住处](world.md#hd0-与-room)。这些函数不经 IPC 发送。",
     EmaWorldFactoryDeps: "插件创建适配器时取得的[配置、存储和可选回调](../../packages/ema/src/installed.ts#L31)。只有接入的住处取得 `publishScene`，向应用推送现场变化。",
-    WorldSettings: "适配器按[设置契约](../../packages/ema-penguin/src/project.ts#L33)解释配置字段并提交修改。EMA 负责写入和转交当前请求。",
+    WorldSettings: "适配器按[设置契约](../../packages/ema-penguin/src/project.ts#L34)解释配置字段并提交修改。EMA 负责写入和转交当前请求。",
     WorldContact: "插件按频道核对[已配对的联系人与设备](../../packages/ema-actor/src/host.ts#L35)。回复窗口未知不等于获准；屏幕记录也只在获得授权后提供。",
   }],
   [world + "world-ipc.ts", "world", {
@@ -373,7 +367,7 @@ const contracts = [
     ActorStoreChat: ["本地会话库中的角色信息与[消息快照](../../packages/ema-transcript/src/reader.ts)。宿主同时提交带编号的私聊消息和完成回执，后台场景索引另存。", "ActorStore", "ActorStore.append", "ActorStore.update"],
   }, transcript + "store.ts"],
   [actor + "chat.ts", "actor:提交与回执", {
-    PersonaChatSession: ["应用内部的消息快照，含重置标识与可选的会话进度。[工坊读到的内容](../../packages/ema-workbench/src/chat.ts#L37)只有显示字段和消息，不含模型句柄或进度。", "getPersonaChatState", "chatStore"],
+    PersonaChatSession: ["应用内部的消息快照，含重置标识与可选的会话进度。[工坊聊天接口](../../plugins/use-ema/src/routes/chat.ts)只返回显示字段和消息，不含模型句柄或进度。", "getPersonaChatState", "chatStore"],
     PersonaChatMessage: ["宿主使用的带编号消息。delivery 是旧气泡的回放语气，worldReceipt 是世界动作回执。设备发言也按[平台回执](../../packages/ema-actor/src/actions.ts)记入同一份会话。", "prepareWorldDelivery"],
   }],
   [actor + "inbox.ts", "resources", {

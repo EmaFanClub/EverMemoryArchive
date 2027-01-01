@@ -22,6 +22,7 @@
     "./sandbox.js": "./dist/sandbox.js",
     "./sense-runtime.js": "./dist/sense-runtime.js",
     "./sse-stream.js": "./dist/sse-stream.js",
+    "./studio-store.js": "./dist/studio-store.js",
     "./trace-parser.js": "./dist/trace-parser.js",
     "./vision-model.js": "./dist/vision-model.js",
     "./voice.js": "./dist/voice.js",

@@ -295,11 +295,22 @@ function transaction<T>(db: DatabaseSync, work: () => T): T {
 export const personalMemoPath = (directory: string) => path.resolve(directory, "personal-memo.sqlite");
 
 /** Read only: missing stores and databases without the memo table stay untouched. */
-export function readPersonalMemoSnapshot(dbPath: string, query: ListPersonalMemosQuery = {}, nowMs = Date.now()) {
+function storedMemos(dbPath: string, query: ListPersonalMemosQuery, nowMs: number) {
   return readHistoryDb(path.resolve(dbPath), db => {
     const table = db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='personal_memos'").get();
-    return table ? { items: list(db, query), summary: summary(db, nowMs, query.scope) } : undefined;
-  }) ?? emptyPersonalMemoSnapshot();
+    return table ? { items: list(db, query), summary: summary(db, nowMs, query.scope) } : emptyPersonalMemoSnapshot();
+  });
+}
+
+export function readPersonalMemoSnapshot(dbPath: string, query: ListPersonalMemosQuery = {}, nowMs = Date.now()) {
+  return storedMemos(dbPath, query, nowMs) ?? emptyPersonalMemoSnapshot();
+}
+
+export function memoView(directory: string, limit: number) {
+  try {
+    const saved = storedMemos(personalMemoPath(directory), { limit }, Date.now());
+    return saved ? { state: "ready", ...saved } : { state: "empty", ...emptyPersonalMemoSnapshot() };
+  } catch { return { state: "read_error", items: [], summary: null }; }
 }
 
 export function emptyPersonalMemoSnapshot(): { items: PersonalMemoItem[]; summary: PersonalMemoSummary } {

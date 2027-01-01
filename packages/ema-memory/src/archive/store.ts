@@ -7,6 +7,7 @@ import {
   regular, storedState, verbatimScenes, type ChooseScenes, type ColdArchiveEntry,
 } from "./verbatim.js";
 import type { EpochMemoryIndexItem, SceneMemoryIndexItem } from "../records.js";
+import { DEFAULT_D1_MAX_INDEX_BYTES, DEFAULT_D1_TARGET_INDEX_BYTES, measureMemoryIndexBytes } from "../memory-index.js";
 
 /** Read-only shape retained for inspecting pre-Actor archives. */
 export interface CommonGroundMap {
@@ -201,6 +202,22 @@ export function readArchiveIndex(personaDir: string) {
     commonGround: raw.commonGround,
     softThreads: raw.softThreads,
   };
+}
+
+export function indexUsage({ memoryIndex, l1MemoryIndex }: MemoryIndices) {
+  const indexBytes = measureMemoryIndexBytes(memoryIndex, l1MemoryIndex);
+  return { indexBytes, overBudget: indexBytes > DEFAULT_D1_MAX_INDEX_BYTES };
+}
+
+export function memoryView(directory: string) {
+  const policy = { maxIndexBytes: DEFAULT_D1_MAX_INDEX_BYTES, targetIndexBytes: DEFAULT_D1_TARGET_INDEX_BYTES };
+  const empty = { ...policy, updatedAt: null, indexBytes: 0, overBudget: false, scenes: [], l1Epochs: [] };
+  try {
+    const index = readArchiveIndex(directory);
+    if (!index) return { ...empty, state: "empty" };
+    return { ...policy, state: "ready", updatedAt: index.updatedAt, ...indexUsage(index),
+      scenes: index.memoryIndex, l1Epochs: index.l1MemoryIndex };
+  } catch { return { ...empty, state: "read_error" }; }
 }
 
 /** Keep the archive API's L1 records, but expose only pointers for L0. */

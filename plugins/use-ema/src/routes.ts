@@ -2,22 +2,18 @@
 import { Hono, type Context } from "hono";
 import { stream } from "hono/streaming";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
-import type { EmaTtsSynthesizer } from "@prism-shadow/ema-cognition/senses/index.js";
 import { forwardWorld, isWorld } from "@prism-shadow/ema-world/world-http.js";
 import { DEFAULT_PENGUIN_PROJECT_ID } from "@prism-shadow/ema-penguin/paths.js";
 import { EMA_ROUTER_MAX_BODY_BYTES, PayloadTooLargeError, readRequestBytesBounded } from "@prism-shadow/ema-world/router.js";
-import { invalid, studioEdit } from "@prism-shadow/ema-workbench/edits.js";
-import { operation, type WorkbenchOperation, type WorkbenchResponse,
-  type UseEmaRuntimeOptions, type WorkbenchHost } from "@prism-shadow/ema-workbench/workbench.js";
+import { bindStudioEdit, denied, invalid } from "./routes/edits.js";
+import { operation, operationContext } from "./routes/index.js";
+import type { OperationContext, UseEmaRuntimeOptions, WorkbenchResponse } from "./routes/types.js";
 import { asRecord } from "@prism-shadow/ema-core/config.js";
 import { resolveEmaConfig } from "@prism-shadow/ema-penguin/project.js";
-import { speakBubble } from "@prism-shadow/ema-workbench/speak-bubble.js";
-import { service, workbenchRoutePath } from "./service.js";
+import { speakBubble } from "./routes/voice.js";
+import { workbenchRoutePath } from "./service.js";
 
-export interface UseEmaRoutesDeps extends UseEmaRuntimeOptions {
-  host?: WorkbenchHost;
-  getTtsSynthesizer?: () => EmaTtsSynthesizer | null;
-}
+export interface UseEmaRoutesDeps extends UseEmaRuntimeOptions, Pick<OperationContext, "host" | "getTtsSynthesizer"> {}
 
 // Mounted ONLY on the user-authenticated Studio router. Not registered on
 // EmaRouter, /world/*, actor tools, chat, or the workbench agent bridge.
@@ -84,31 +80,33 @@ export function createUseEmaRoutes(deps: UseEmaRoutesDeps = {}): Hono {
     if (bubble && method !== "POST") return c.json({ error: "POST required." }, 405);
 
     const query = Object.fromEntries(new URL(raw.url).searchParams);
-    let body: unknown;
+    let body: Record<string, unknown> = {};
     if (method !== "GET" && method !== "HEAD") {
       try {
         const bytes = await readRequestBytesBounded(raw, route?.maxBytes ?? EMA_ROUTER_MAX_BODY_BYTES);
         const text = Buffer.from(bytes).toString("utf8");
-        if (text.trim()) body = JSON.parse(text);
+        if (text.trim()) body = asRecord(JSON.parse(text));
       } catch (err) {
         if (err instanceof PayloadTooLargeError) return c.json({ error: "Payload too large." }, 413);
         if (err instanceof SyntaxError) return c.json({ error: "Request body must be valid JSON." }, 400);
         throw err;
       }
     }
-    if (route?.access === "project" && [query.projectId, asRecord(body).projectId]
-      .some(id => id !== undefined && id !== studio!.projectId))
-      return c.json({ error: "Wrong project." }, 403);
+    if (scoped && [query.projectId, body.projectId].some(id => id !== undefined && id !== studio!.projectId)) {
+      if (route?.access === "scope") c.header("Cache-Control", "no-store");
+      return route?.access === "project" ? c.json({ error: "Wrong project." }, 403) : reply(c, denied());
+    }
     if (bubble) return speakBubble(body, resolveEmaConfig(deps), deps.getTtsSynthesizer);
     if (!route) return c.json({ error: `Route not found: ${method} ${path}` }, 404);
 
-    const { dataRoot, actors, builtinPersonas, worldPlugins, worldClient, host, getTtsSynthesizer } = deps;
-    const ctx: Parameters<WorkbenchOperation["handle"]>[0] = {
-      service, method, path, query, body, studio, host, dataRoot, actors, builtinPersonas, worldPlugins, worldClient,
-      globalCfg: resolveEmaConfig(deps), worldApiPrefix: service.mount + "/world",
-      getTtsSynthesizer, headers: { "if-none-match": c.req.header("If-None-Match") ?? "" },
-    };
-    if (edit !== undefined) return reply(c, await studioEdit(ctx, edit, route.handle));
+    const ctx = operationContext(deps, {
+      method, path, query, body, studio, host: deps.host, getTtsSynthesizer: deps.getTtsSynthesizer,
+      headers: { "if-none-match": c.req.header("If-None-Match") ?? "" },
+    });
+    if (edit !== undefined) {
+      const error = bindStudioEdit(ctx, edit);
+      return reply(c, error ?? await route.handle(ctx));
+    }
 
     // SSH gets a live movement followed by the final receipt, or an ordinary
     // JSON response if the turn completes without movement. Never run it twice.
@@ -119,7 +117,7 @@ export function createUseEmaRoutes(deps: UseEmaRoutesDeps = {}): Hono {
       if (!("motion" in event)) return reply(c, event);
       c.header("Content-Type", "application/x-ndjson");
       return stream(c, async out => {
-        await out.writeln(JSON.stringify({ ok: true, id: asRecord(body).turnId, motion: event.motion }));
+        await out.writeln(JSON.stringify({ ok: true, id: body.turnId, motion: event.motion }));
         await out.writeln(JSON.stringify((await done).body));
       });
     }

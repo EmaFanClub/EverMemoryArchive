@@ -1,20 +1,17 @@
 // Public SDK. Browser and SDK calls share the same operations.
 import { prepareWorldDelivery } from "@prism-shadow/ema-actor/chat.js";
-import { resolveEmaConfig } from "@prism-shadow/ema-penguin/project.js";
-import { toErrorMessage } from "@prism-shadow/ema-core/config.js";
+import { asRecord, toErrorMessage } from "@prism-shadow/ema-core/config.js";
 import { checkPost, isWorld, postTarget } from "@prism-shadow/ema-world/world-http.js";
-import {
-  operation, type UseEmaRuntimeOptions, type WorkbenchHost, type WorkbenchRequest, type WorkbenchResponse,
-} from "@prism-shadow/ema-workbench/workbench.js";
-import type { StudioScope } from "@prism-shadow/ema-workbench/receipts.js";
+import { operation, operationContext } from "./routes/index.js";
+import type { OperationContext, UseEmaRuntimeOptions, WorkbenchHost, WorkbenchRequest, WorkbenchResponse } from "./routes/types.js";
 import { service, workbenchRoutePath } from "./service.js";
 
 export const USE_EMA_SERVICE = service.name;
 export const USE_EMA_VERSION = service.version;
-export { workbenchRoutePath, resolveEmaConfig };
+export { workbenchRoutePath, prepareWorldDelivery };
 export type { UseEmaRuntimeOptions, WorkbenchHost, WorkbenchRequest, WorkbenchResponse };
 export { assertSafeId } from "@prism-shadow/ema-core/config.js";
-export { getPersonasDir } from "@prism-shadow/ema-penguin/project.js";
+export { getPersonasDir, resolveEmaConfig } from "@prism-shadow/ema-penguin/project.js";
 export { buildCompanionChatPrompt } from "@prism-shadow/ema-actor/context.js";
 export { assembleActorTurn } from "@prism-shadow/ema-actor/connection.js";
 export { sendPersonaChatMessage } from "@prism-shadow/ema-actor/private-chat.js";
@@ -53,7 +50,6 @@ export {
 export const prepareQQDelivery = (personaDir: string, channel: string) => prepareWorldDelivery(personaDir, { world: "qqbot", channel });
 export {
   getPersonaChatState,
-  prepareWorldDelivery,
   resetPersonaChatState,
   type PersonaChatMessage, type PersonaChatSession,
 } from "@prism-shadow/ema-actor/chat.js";
@@ -69,7 +65,7 @@ export {
 // The published JS API supplies structured values; it is not a second
 // transport for signed World requests or the authenticated Studio routes.
 export async function handleWorkbenchRequest(
-  req: WorkbenchRequest & { onMotion?: (motion: object) => void; studio?: StudioScope },
+  req: WorkbenchRequest & Pick<OperationContext, "studio" | "onMotion">,
   host?: WorkbenchHost, runtime: UseEmaRuntimeOptions = {},
 ): Promise<WorkbenchResponse> {
   const path = workbenchRoutePath(req.path);
@@ -95,10 +91,8 @@ export async function handleWorkbenchRequest(
   }
   const entry = operation(req.method, path);
   if (!entry || entry.studioOnly) return { status: 404, body: { error: `Route not found: ${req.method} ${req.path}` } };
-  const { dataRoot, actors, builtinPersonas, worldPlugins, worldClient } = runtime;
-  return entry.handle({
-    service, method: req.method, path, body: req.body, query: req.query ?? {}, headers: req.headers,
-    studio: req.studio, onMotion: req.onMotion, host, dataRoot, actors, builtinPersonas, worldPlugins, worldClient,
-    globalCfg: resolveEmaConfig(runtime), worldApiPrefix: service.mount + "/world",
-  });
+  return entry.handle(operationContext(runtime, {
+    method: req.method, path, body: asRecord(req.body), query: req.query, headers: req.headers,
+    studio: req.studio, onMotion: req.onMotion, host,
+  }));
 }

@@ -52,7 +52,7 @@ and implement `setDefaultPersona` to support live default binding. Room is a sep
 
 ## Package Structure
 
-- [Plugin setup](src/index.ts) verifies installed extensions and starts [EMA](../../packages/ema/src/main.ts). [HTTP handlers](src/routes.ts) check access and dispatch [workbench operations](../../packages/ema-workbench/src/workbench.ts).
+- [Plugin setup](src/index.ts) verifies installed extensions and starts [EMA](../../packages/ema/src/main.ts). [HTTP](src/routes.ts) checks access for [Studio](../ema-studio/src/index.ts). It shares an [operation table](src/routes/index.ts) with the [SDK](src/module.ts); Studio-only routes require HTTP.
 - [ActorHost](../../packages/ema-actor/src/host.ts) manages companions, their clocks and memory. [World](../../packages/ema-world/src/world-client.ts) starts with EMA; [Room](../../packages/ema-world/src/children.ts) starts on demand. See [startup and shutdown](../../docs/reference/boot.md).
 
 ## Build & Test

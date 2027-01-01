@@ -2,7 +2,7 @@
 import ts from "typescript";
 
 const host = "plugins/use-ema/src/";
-const workbench = "packages/ema-workbench/src/";
+const registry = host + "routes/index.ts";
 const terminal = "packages/ema/src/cli/";
 function walk(node, visit) {
   visit(node);
@@ -18,7 +18,7 @@ export function workbenchRoutes(ast) {
     const vars = statements.filter(ts.isVariableStatement).flatMap(s => s.declarationList.declarations);
     const value = vars.find(d => d.name.getText() === symbol)?.initializer;
     const table = value && ts.isSatisfiesExpression(value) ? value.expression : value;
-    if (!table || !ts.isObjectLiteralExpression(table)) throw Error("Check WorkbenchRoutes: " + file);
+    if (!table || !ts.isObjectLiteralExpression(table)) throw Error("Check operation table: " + file);
     for (const node of table.properties) {
       if (ts.isSpreadAssignment(node)) {
         const name = node.expression.getText();
@@ -26,7 +26,7 @@ export function workbenchRoutes(ast) {
           s.importClause?.namedBindings?.elements?.some(e => e.name.text === name))?.moduleSpecifier.text;
         const stem = source?.match(/^\.\/([\w-]+)\.js$/)?.[1];
         if (!stem) throw Error("Check workbench route import: " + name);
-        collect(workbench + stem + ".ts", name);
+        collect(host + "routes/" + stem + ".ts", name);
         continue;
       }
       const key = node.name.text;
@@ -36,7 +36,7 @@ export function workbenchRoutes(ast) {
       routes.push({ method: match[1], path: match[2], file, node });
     }
   }
-  collect(workbench + "workbench.ts", "routes");
+  collect(registry, "routes");
   return routes;
 }
 
@@ -91,7 +91,7 @@ export function endpoints(
     [code(path), method === "*" ? "GET / POST" : method, location(file, node)]);
   // Parameterized approvals and native Request/Response handlers live outside the table.
   for (const [route, verbs, file, token] of [
-    ["/budget/approvals/:id", "POST", workbench + "workbench.ts", "budgetApproval(ctx,"],
+    ["/budget/approvals/:id", "POST", registry, "budgetApproval(ctx,"],
     ["/access/worlds", "GET / POST", host + "routes.ts", "worldAccessRoute(raw,"],
     ["/persona/voice", "POST", host + "routes.ts", "speakBubble(body,"],
   ]) {
@@ -241,8 +241,8 @@ export function endpoints(
       "本轮给出 `from` 才能回想，与是否有收件对象 `to` 无关。`query` 填记得的一段原话。默认记忆忽略大小写和空白后按连续文字匹配，不分词，也不做语义搜索。例如「约定 第三章」匹配不到「约定明天读第三章」。 " +
         link("近期对话与主动回想", "memory:近期对话的选取"),
       "## Studio 与工坊",
-      "EMA 服务在 " + code(admin) + " 提供管理接口，使用 Penguin 用户认证。工坊是这些接口的客户端。下表列出相对路径。`GET /persona/chat` 读取角色会话，`POST /persona/chat` 发送消息或重置。工坊私聊带 `turnId` 时，可用原编号和原文重试。对应模块：" +
-        " " + mod("UseEmaPlugin"),
+      link("Studio", "packages/ema-studio") + " 通过 " + mod("UseEmaPlugin") + " 的 " + code(admin) + " 访问管理接口，使用 Penguin 用户认证。下表给出相对路径及" + fileLink("实际分派", registry) + "。",
+      "`GET /persona/chat` 读取角色会话，`POST /persona/chat` 发送消息或重置。私聊带 `turnId` 时，可用原编号和原文重试。",
       "`POST /persona/chat/receipt` 供 Room 使用。`send` 提交带编号的消息，`status` 只查结果，不会重发。两个入口按角色、来源和项目分别核对编号。" +
         " " + link("私聊回执与重试", "storage:私聊回执与重试"),
       "菜单与 Ema 提议共用" + link("工坊编辑器", "boot:管理操作与回执") +

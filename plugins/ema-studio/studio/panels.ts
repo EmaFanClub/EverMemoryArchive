@@ -1,4 +1,4 @@
-import type { StudioEditAction, StudioResult } from "@prism-shadow/ema-workbench/companion.js";
+import type { StudioEditAction, StudioResult } from "@prism-shadow/ema-transcript/studio.js";
 import type { StudioFields, StudioSettled } from "../workbenches/ema/ui/view.js";
 import type { ReceiptKey } from "./changes.js";
 import { showError, state, toErrorMessage } from "./state.js";

@@ -91,6 +91,10 @@ export function readPersonaCognition(dir: string, agentId: string) {
   if (state.agentId !== agentId || !state.personality?.name || !Array.isArray(state.memoryIndex)) {
     throw new Error("Cannot sync an inconsistent cognitive snapshot");
   }
+  return projection(dir, agentId, state);
+}
+
+function projection(dir: string, agentId: string, state: CompanionCognitiveState) {
   return {
     agentId,
     personaTomlPath: join(dir, "persona.toml"),
@@ -140,9 +144,24 @@ export class SceneError extends Error {
   constructor(readonly reason: "missing" | "invalid", message: string) { super(message); }
 }
 
-export type ScenePatch = Partial<Pick<MemoryState["memoryIndex"][number], "title" | "summary" | "innerOSArc" | "keyFacts">>;
-
-export function editSceneIndex(directory: string, id: string, sceneId: string, patch?: ScenePatch) {
+export function editSceneIndex(directory: string, id: string, sceneId: string, fields?: Record<string, unknown>) {
+  // Whitelist only editable fields. Never spread an incoming record over provenance or scope.
+  const patch: Partial<MemoryState["memoryIndex"][number]> = {};
+  if (fields) {
+    for (const key of ["title", "summary", "innerOSArc"] as const) {
+      const value = fields[key];
+      if (value === undefined) continue;
+      if (typeof value !== "string") throw new SceneError("invalid", `${key} must be a string.`);
+      patch[key] = value.trim();
+    }
+    const facts = fields.keyFacts;
+    if (facts !== undefined) {
+      if (!Array.isArray(facts) || facts.length > 20 ||
+          facts.some(f => typeof f !== "string" || Array.from(f.trim()).length > 200))
+        throw new SceneError("invalid", "keyFacts must be an array of at most 20 strings (<= 200 chars each).");
+      patch.keyFacts = facts.map((fact: string) => fact.trim()).filter(Boolean);
+    }
+  }
   const location = coldArchive(directory), agentId = toAgentId(id);
   const stored = readCognitiveState(location);
   if (!stored) throw new SceneError("missing", "No cognitive state found for this persona.");
@@ -153,9 +172,8 @@ export function editSceneIndex(directory: string, id: string, sceneId: string, p
     const memoryIndex = [...latest.memoryIndex];
     const i = memoryIndex.findIndex(m => m.sceneId === sceneId);
     if (i < 0) throw new SceneError("missing", `Memory scene "${sceneId}" not found.`);
-    if (!patch) memoryIndex.splice(i, 1);
+    if (!fields) memoryIndex.splice(i, 1);
     else {
-      // Only the four editable fields can change. Keep archiveRef, scope and provenance.
       const next = { ...memoryIndex[i], ...patch };
       if (!next.title || Array.from(next.title).length > 200)
         throw new SceneError("invalid", "title must be 1..200 characters.");
@@ -167,7 +185,7 @@ export function editSceneIndex(directory: string, id: string, sceneId: string, p
     }
     return { nextState: { ...latest, memoryIndex }, result: undefined };
   });
-  return state;
+  return { ...projection(directory, agentId, state), updatedAt: state.updatedAt };
 }
 
 function isPlainRecord(val: unknown): val is Record<string, unknown> {

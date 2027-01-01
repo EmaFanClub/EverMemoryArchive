@@ -524,12 +524,16 @@ export class EmaBudgetLedger {
     }));
   }
 
-  getSummary(
+  getSummary(policyInput?: Partial<EmaBudgetPolicyConfig>, nowMs = this.clockNow()) {
+    return EmaBudgetLedger.summary(this, policyInput, nowMs);
+  }
+
+  static summary(
+    ledger: EmaBudgetLedger | null,
     policyInput?: Partial<EmaBudgetPolicyConfig>,
-    nowMs = this.clockNow(),
+    nowMs = ledger?.now() ?? Date.now(),
   ): DualTrackBudgetSummary {
-    this.assertOpen();
-    const policy = this.policy(policyInput);
+    const policy = ledger?.policy(policyInput) ?? validateBudgetPolicyConfig(policyInput);
     const clock = localClock(policy.timeZone);
     const { year, month, midnight } = clock.read(nowMs);
     const { dayStartMs, dayEndMs } = clock.dayBounds(midnight);
@@ -537,7 +541,8 @@ export class EmaBudgetLedger {
     const monthEndMs = clock.resolve(Date.UTC(year, month, 1));
 
     const queryBreakdown = (track: EmaBudgetTrack, startMs: number, endMs: number): TrackBreakdown[] => {
-      const rows = this.db
+      if (!ledger) return [];
+      const rows = ledger.db
         .prepare(
           `SELECT category, COUNT(*) AS cnt, COALESCE(SUM(cost_usd), 0) AS total
            FROM budget_ledger
@@ -566,7 +571,7 @@ export class EmaBudgetLedger {
     const leisTodayUsd = sumTrack(leisTodayBreakdown);
     const leisMonthUsd = sumTrack(leisMonthBreakdown);
 
-    const senseRow = this.db
+    const senseRow = ledger?.db
       .prepare(
         `SELECT
            SUM(CASE WHEN modality = 'frames' THEN 1 ELSE 0 END) AS watch_cnt,
@@ -577,7 +582,7 @@ export class EmaBudgetLedger {
       )
       .get(dayStartMs, dayEndMs) as { watch_cnt?: number; listen_cnt?: number; listen_sec?: number };
 
-    const cacheRow = this.db
+    const cacheRow = ledger?.db
       .prepare(`SELECT COUNT(*) AS cnt FROM media_sense_cache`)
       .get() as { cnt?: number };
 
@@ -636,8 +641,8 @@ export class EmaBudgetLedger {
           audioSeconds: 240,
         }),
       },
-      recentEntries: this.listRecentEntries(30),
-      pendingApprovals: this.listPendingApprovals(nowMs, 20),
+      recentEntries: ledger?.listRecentEntries() ?? [],
+      pendingApprovals: ledger?.listPendingApprovals(nowMs) ?? [],
       cacheCount: Number(cacheRow?.cnt || 0),
     };
   }

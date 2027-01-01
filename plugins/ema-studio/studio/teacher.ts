@@ -1,3 +1,4 @@
+import { studioResult } from "@prism-shadow/ema-transcript/studio.js";
 import { clearTeacherDraft } from "./chat.js";
 import { readReceipts, setEditSession, type ReceiptList } from "./changes.js";
 import { state } from "./state.js";
@@ -54,7 +55,7 @@ export function enterTeacher(refresh: () => void, openStudio: (target: StudioTar
     if (left || restored) return;
     restored = true;
     const last = receipts.find(row => row.turn === "" && row.result?.state === "saved");
-    if (last?.result) studioView.renderReceipt({ ...last.result, name: last.name }, true);
+    if (last) studioView.renderReceipt(studioResult(last), true);
   }
   let sent: { sessionId: string; text: string; after: number; accepted: boolean; turn?: string; brief?: string } | undefined;
   // History can win the race against the 202. Neither the text nor the 202 alone identifies the turn.

@@ -462,39 +462,6 @@ importers:
 
   packages/ema-transcript: {}
 
-  packages/ema-workbench:
-    devDependencies:
-      '@prism-shadow/ema-action':
-        specifier: workspace:*
-        version: link:../ema-action
-      '@prism-shadow/ema-actor':
-        specifier: workspace:*
-        version: link:../ema-actor
-      '@prism-shadow/ema-budget':
-        specifier: workspace:*
-        version: link:../ema-budget
-      '@prism-shadow/ema-cognition':
-        specifier: workspace:*
-        version: link:../ema-cognition
-      '@prism-shadow/ema-core':
-        specifier: workspace:*
-        version: link:../ema-core
-      '@prism-shadow/ema-memory':
-        specifier: workspace:*
-        version: link:../ema-memory
-      '@prism-shadow/ema-penguin':
-        specifier: workspace:*
-        version: link:../ema-penguin
-      '@prism-shadow/ema-persona':
-        specifier: workspace:*
-        version: link:../ema-persona
-      '@prism-shadow/ema-transcript':
-        specifier: workspace:*
-        version: link:../ema-transcript
-      '@prism-shadow/ema-world':
-        specifier: workspace:*
-        version: link:../ema-world
-
   packages/ema-world:
     dependencies:
       '@prismshadow/penguin-core':
@@ -552,9 +519,6 @@ importers:
       '@prism-shadow/ema-transcript':
         specifier: workspace:*
         version: link:../../packages/ema-transcript
-      '@prism-shadow/ema-workbench':
-        specifier: workspace:*
-        version: link:../../packages/ema-workbench
       '@prism-shadow/ema-world':
         specifier: workspace:*
         version: link:../../packages/ema-world
@@ -753,9 +717,6 @@ importers:
       '@prism-shadow/ema-transcript':
         specifier: workspace:*
         version: link:../../packages/ema-transcript
-      '@prism-shadow/ema-workbench':
-        specifier: workspace:*
-        version: link:../../packages/ema-workbench
       '@prism-shadow/ema-world':
         specifier: workspace:*
         version: link:../../packages/ema-world

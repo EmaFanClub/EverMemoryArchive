@@ -6,7 +6,7 @@ import {
 import { createContext, isValidElement, memo, useContext, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
-import type { StudioResult } from "@prism-shadow/ema-workbench/companion.js";
+import type { StudioResult } from "@prism-shadow/ema-transcript/studio.js";
 import type {
   CompanionRow, StudioEdit, StudioLink, StudioProposal, StudioPropose, StudioSettled, StudioView, TeacherRow,
 } from "./view.js";

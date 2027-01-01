@@ -304,7 +304,7 @@ it("scopes model receipts and chat overrides to the signed-in Studio account and
   const model={provider:"custom",modelId:"other"}, projectId="default_project", scope={userId:"first",projectId,isAdmin:true};
   const models=vi.spyOn(catalogue,"listAvailableChatModels").mockResolvedValue({models:[{...model,displayName:"Other",configured:true}],recommended:null});
   const session=read();
-  const send=vi.spyOn(chat,"sendPersonaChatMessage").mockResolvedValue({chat:session,reply:session.messages[0]});
+  const send=vi.spyOn(chat,"privateTurn").mockResolvedValue({result:{chat:session,reply:session.messages[0]}});
   vi.stubGlobal("fetch",vi.fn(()=>{throw Error("unexpected external call");}));
   const app=studioApp(runtime,scope,"desktop","/");
   const setting=async(target=id)=>(await app.request("/persona/model?id="+target)).json();
@@ -319,12 +319,13 @@ it("scopes model receipts and chat overrides to the signed-in Studio account and
   };
   const choice={provider:model.provider,model:model.modelId},profile=readFileSync(join(dir,"persona.toml"));
   try{
+    expect((await post("model",{...choice,projectId:"other"})).status).toBe(403);
     expect(await setting()).toMatchObject({model:null});
     expect((await post("model",{...choice,model:"missing"})).status).toBe(400);
     const saved=await post("model",choice);
     expect(await saved.json()).toMatchObject({ok:true,id,changed:true,model});
     expect(JSON.parse(decodeURIComponent(saved.headers.get("X-Ema-Edit")!))).toMatchObject({state:"saved"});
-    expect(models).toHaveBeenCalledWith(runtime,projectId);
+    expect(models).toHaveBeenCalledWith({dataRoot:runtime.dataRoot},projectId);
     expect((await post("model",choice)).headers.has("X-Ema-Edit")).toBe(false);
     expect(await setting()).toMatchObject({model});
     expect(await talk()).toMatchObject(model);

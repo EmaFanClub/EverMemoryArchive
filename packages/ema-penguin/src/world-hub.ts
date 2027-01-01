@@ -2,8 +2,8 @@
 import fs from "node:fs";
 import { createWorldHub, type SharedWorldHub, type WorldHubOptions } from "@prism-shadow/ema-world/world-hub.js";
 import { worldDbPath } from "@prism-shadow/ema-world/settings.js";
-import { loadEmaGlobalConfig, type EmaGlobalConfig } from "./project.js";
-import { PenguinChannelWorld, penguinChannels } from "./channel-world.js";
+import { channelSettings, loadEmaGlobalConfig, type EmaGlobalConfig } from "./project.js";
+import { PenguinChannelWorld } from "./channel-world.js";
 
 export type { SharedWorldHub };
 
@@ -18,7 +18,7 @@ export function createWorldHubInstance(options: SharedWorldHubOptions = {}): Sha
     const cfg = options.config ?? loadEmaGlobalConfig(options.configPath);
     const { dataDir } = cfg.world;
     fs.mkdirSync(dataDir, { recursive: true });
-    const channels = penguinChannels(cfg).filter(
+    const channels = channelSettings.read(cfg).channels.filter(
       (c) => typeof c === "string" && c.trim() && c.trim() !== "default_channel",
     );
     const world = new PenguinChannelWorld({

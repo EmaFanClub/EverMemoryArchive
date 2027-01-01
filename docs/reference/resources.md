@@ -18,7 +18,7 @@
 | 本轮工具调用权 | Actor [为获准的对象和世界分配引用](../../packages/ema-actor/src/actions.ts#L21)，[`ActorMcp.open`](../../packages/ema-actor/src/mcp.ts) 向实际模型会话登记本轮能力 | 任务结束、失败或取消时[撤销登记](../../packages/ema-actor/src/mcp.ts#L56)，再等在途操作结束。排队中尚未执行的调用随登记失效；卸载时清空登记 |
 | 公共书架 | `item` 标识[同一角色实例、浏览范围和摘录](../../packages/ema-world/src/reading/discovery.ts#L210)。它不是凭证，重读要有本轮 `here` 并重新通过授权 | World 只为[对应的实例](../../packages/ema/src/world/hub-sticker-surf-routes.ts#L168)取消后台刷新。角色离线不删除缓存或翻阅记录 |
 | 模型会话句柄 | [角色会话](../../packages/ema-actor/src/session.ts#L69)根据当前绑定决定复用或替换 | 更换本地句柄不删除角色日志，也不向模型服务发送删除历史的请求 |
-| 预算账本 | [按角色打开](../../packages/ema-penguin/src/meter.ts#L14)，迟到的结算先[核对实例](../../packages/ema-penguin/src/meter.ts#L19) | [查余额](../../packages/ema-workbench/src/world-budget.ts#L197)和[登记用量](../../packages/ema-penguin/src/meter.ts#L39)各自持有连接，操作结束就关闭，多个进程只共享账本文件 |
+| 预算账本 | [按角色打开](../../packages/ema-penguin/src/meter.ts#L14)，[查余额](../../packages/ema-penguin/src/meter.ts#L23)时未指定角色或没有对应目录，按空记录计算，不建库 | [审批](../../packages/ema-penguin/src/meter.ts#L36)和[登记用量](../../packages/ema-penguin/src/meter.ts#L61)各用自己的连接，结束即关。迟到的结算先[核对实例](../../packages/ema-penguin/src/meter.ts#L19) |
 
 **只看实况不会打扰怜。** 你看见床边的手机从「打开中」变成「使用中」，或「已发送」提示消失，都是[房间在更新画面](../../plugins/ema-world-room-hd0/src/room-watch.ts#L38)。[开始或停止观看](../../plugins/ema-world-room-hd0/src/room-watch.ts#L59)也不会让她多想一次、翻查回忆或改变下次观察的时间。设备真正空出来会影响她能做什么，即使没人看也要[按时处理](../../packages/ema-actor/src/clock.ts#L220)。她是否已醒，仍看[住处的回执](world.md#行动与回执)。
 

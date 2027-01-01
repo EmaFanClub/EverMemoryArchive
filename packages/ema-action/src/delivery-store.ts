@@ -2,7 +2,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import type { DatabaseSync } from "node:sqlite";
-import type { RouteKey } from "@prism-shadow/ema-core/config.js";
+import { warnNonFatal, type RouteKey } from "@prism-shadow/ema-core/config.js";
 import { evaluateQuietPolicy, type QuietPolicyConfig, type QuietPolicyDecision } from "./quiet-policy.js";
 
 export interface ActivityDeliveryStats {
@@ -17,6 +17,8 @@ export interface ActivityDeliveryStats {
   /** Most recently active route across the persona. */
   lastActiveRoute: RouteKey | null;
 }
+
+export const activityFile = (directory: string) => path.join(directory, "activities.sqlite");
 
 export function openActivitiesDb(dbPath: string): DatabaseSync {
   if (dbPath !== ":memory:") {
@@ -256,25 +258,24 @@ export class EmaActivityStore {
     }
   }
 
-  /**
-   * Owner-initiated resolution or dismissal from Studio ArchiveView.
-   * Distinguishes updated / already-same-terminal (idempotent) / conflict-opposite-terminal / not-found.
-   */
-  setOpenLoopTerminalStatusById(
-    id: string,
-    status: "resolved" | "expired",
-    nowMs = Date.now(),
-  ): "updated" | "already_same" | "conflict_terminal" | "not_found" {
-    return this.transaction(() => {
-      const updated = this.db.prepare(`
-        UPDATE open_loops SET status = ?, updated_at_ms = ?
-        WHERE id = ? AND status IN ('open', 'followed_up')
-      `).run(status, nowMs, id);
-      if (updated.changes) return "updated";
-      const existing = this.db.prepare("SELECT status FROM open_loops WHERE id = ?").get(id);
-      if (!existing) return "not_found";
-      return existing.status === status ? "already_same" : "conflict_terminal";
-    });
+  /** A missing archive is not an invitation to create an empty activity database. */
+  static closeLoop(directory: string, id: string, action: "resolve" | "dismiss") {
+    const file = activityFile(directory);
+    if (!fs.existsSync(file)) return "not_found";
+    const store = new EmaActivityStore(file), status = action === "resolve" ? "resolved" : "expired";
+    try {
+      return store.transaction(() => {
+        const updated = store.db.prepare(`
+          UPDATE open_loops SET status = ?, updated_at_ms = ?
+          WHERE id = ? AND status IN ('open', 'followed_up')
+        `).run(status, Date.now(), id);
+        if (updated.changes) return "updated";
+        const row = store.db.prepare("SELECT status FROM open_loops WHERE id = ?").get(id);
+        return !row ? "not_found" : row.status === status ? "already_same" : "conflict_terminal";
+      });
+    } finally {
+      try { store.dispose(); } catch (e) { warnNonFatal("close-loop", e); }
+    }
   }
 
   /** One accepted World receipt, independent of the time its callback arrived. */

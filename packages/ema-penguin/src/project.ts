@@ -3,8 +3,9 @@ import os from "node:os";
 import path from "node:path";
 import { parse as parseToml, stringify as stringifyToml } from "smol-toml";
 import { requireNonEmptyString } from "@prism-shadow/ema-core/config.js";
-import { parseWorldSettings, type WorldSettings as WorldConfig } from "@prism-shadow/ema-world/settings.js";
+import { parseWorldSettings, splitList, worldStringList, type WorldSettings as WorldConfig } from "@prism-shadow/ema-world/settings.js";
 import type { EmaRouter } from "@prism-shadow/ema-world/interfaces.js";
+import type { EmaWorldContribution } from "@prism-shadow/ema-world/world-ipc.js";
 import { parseActivitiesConfig, type EmaActivitiesConfig } from "./activities.js";
 import { parseBudgetConfig } from "@prism-shadow/ema-budget/config.js";
 import type { EmaBudgetPolicyConfig } from "@prism-shadow/ema-budget/pricing-policy.js";
@@ -43,6 +44,13 @@ export type WorldSettings = {
   binding?(config: EmaGlobalConfig): string | undefined;
   setBinding?(world: Fields, target: string | null): void;
 };
+
+export const channelSettings = {
+  worldId: "channel",
+  configFields: [{ key: "channels", label: "频道", type: "text" }],
+  read: cfg => ({ channels: worldStringList(cfg, "channel", "channels") }),
+  save: (_cfg, input, commit) => commit(section => { section.channels = splitList(input.channels); }),
+} satisfies WorldSettings & Pick<EmaWorldContribution, "worldId" | "configFields">;
 
 export interface EnsureEmaGlobalConfigOptions {
   /** Penguin server data root (e.g. `~/.penguin/data` or injected `Paths.root`). */

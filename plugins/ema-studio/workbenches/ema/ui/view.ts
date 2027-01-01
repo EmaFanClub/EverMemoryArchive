@@ -1,4 +1,4 @@
-import type { StudioEditAction, StudioResult } from "@prism-shadow/ema-workbench/companion.js";
+import type { StudioEditAction, StudioResult } from "@prism-shadow/ema-transcript/studio.js";
 
 export type Companion = { id: string; name: string; label: string; current: boolean; avatar?: string };
 export type RosterEntry = Companion & { source?: { machineId: string; label: string } };

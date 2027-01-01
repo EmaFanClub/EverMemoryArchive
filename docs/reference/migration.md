@@ -48,7 +48,7 @@
 
 ## 从独立运行时迁移
 
-Penguin 宿主内的 [`ActorHost`](../../packages/ema-actor/src/host.ts) 负责角色启停。[查看自主活动](../../packages/ema-workbench/src/persona.ts#L104)或用 `penguin ema setup actor <id>` 查询，都不会改动旧档。已发布但从未托管的伙伴，只有在[没有旧运行档和旧授权](../../packages/ema-actor/src/host.ts#L357)时，管理员才能在[工坊](boot.md#工坊里的对话)点「启动」首次开通。
+Penguin 宿主内的 [`ActorHost`](../../packages/ema-actor/src/host.ts) 负责角色启停。[查看自主活动](../../packages/ema-actor/src/provision.ts#L69)或用 `penguin ema setup actor <id>` 查询，都不会改动旧档。已发布但从未托管的伙伴，只有在[没有旧运行档和旧授权](../../packages/ema-actor/src/host.ts#L357)时，管理员才能在[工坊](boot.md#工坊里的对话)点「启动」首次开通。
 
 - **本地存档。** 新实例使用 `actors/`。已绑定的旧实例可能[沿用原目录](storage.md#旧档和开发输出)，因为授权绑定了绝对路径。[`ResidentRuntime.restore`](../../plugins/ema-world-room-hd0/resident/service.mjs) 可从旧检查点接续未过期的牵挂。中断的设备操作按[提交阶段](storage.md#世界与适配器)恢复，不补发旧草稿。
 - **自主活动。** 宿主只让[已登记且启用的角色](../../packages/ema-actor/src/host.ts#L438)恢复运行。旧档中因单次费用高于预估而留下的 `prevent` 不代表用户暂停。[恢复时沿用角色自己的观察时间和账本](../../plugins/ema-world-room-hd0/tests/lifecycle.check.mjs#L57)，余额不足仍要等到续额；不重放上一次请求。
@@ -63,7 +63,7 @@ Penguin 宿主内的 [`ActorHost`](../../packages/ema-actor/src/host.ts) 负责�
 
 旧对话和训练样本中的动作标签只作文本保留。工具仍是 [`post`、`act` 和 `recall`](actor.md#任务与回复)。把 `act({choice})` 改为 [`act({here, world, action, args})`](#http:现场行动与回忆)，没有参数时省略 `args`。例如[走到书桌旁](../../plugins/ema-world-room-hd0/src/room-turn.ts#L89)，用 `move` 配合 `args: {object: "desk"}`，不用地点名当动作。不要重放旧动作编号，也不要把上轮的 `here` 用在下一轮。
 
-[`refreshDialoguePrefix`](../../packages/ema-persona/src/sync.ts#L613) 只更新[能完整识别的旧版说明](../../packages/ema-persona/src/sync.ts#L512)，不改源人设。自行编辑的提示和 [`ema-world` 技能](../../packages/ema-persona/src/sync.ts#L477)需在 Penguin 中核对。MCP [工具定义改变](../../packages/ema-actor/src/connection.ts#L123)时，角色会用新的模型会话接续，保留原来的角色身份和聊天记录。
+[`refreshDialoguePrefix`](../../packages/ema-persona/src/sync.ts#L624) 只更新[能完整识别的旧版说明](../../packages/ema-persona/src/sync.ts#L523)，不改源人设。自行编辑的提示和 [`ema-world` 技能](../../packages/ema-persona/src/sync.ts#L488)需在 Penguin 中核对。MCP [工具定义改变](../../packages/ema-actor/src/connection.ts#L123)时，角色会用新的模型会话接续，保留原来的角色身份和聊天记录。
 
 ## 旧会话与回执
 
@@ -85,9 +85,9 @@ Penguin 宿主内的 [`ActorHost`](../../packages/ema-actor/src/host.ts) 负责�
 
 **旧 Life 活动。** 恢复旧现场时先读旧检查点里的 `receipts`。缺少这一项，或上次迁入只留有旧编号标记，才查 `continuous-life.json` 或 `episodes.json`。近 72 小时内、[与原绑定一致](../../plugins/ema-world-room-hd0/resident/managed.mjs#L23)的 `life:*` 回执按原编号[一次性导入轨迹库](../../plugins/ema-world-room-hd0/resident/journal.mjs#L324)。旧文件原样保留，不作日常读取或恢复的依据。
 
-**记忆冷档。** 首次[提交认知状态](../../packages/ema-memory/src/archive/store.ts#L64)前，仍可读取[旧 `cognitive-state.json`](../../packages/ema-memory/src/archive/verbatim.ts#L19)。接管后，原文、索引和进度只在 `cold-archive.sqlite` 更新。[新库不完整](../../packages/ema-memory/src/archive/verbatim.ts#L61)时先停写核对。不要移走整库：只剩旧文件时，无法区分首次升级和新库丢失。
+**记忆冷档。** 首次[提交认知状态](../../packages/ema-memory/src/archive/store.ts#L65)前，仍可读取[旧 `cognitive-state.json`](../../packages/ema-memory/src/archive/verbatim.ts#L19)。接管后，原文、索引和进度只在 `cold-archive.sqlite` 更新。[新库不完整](../../packages/ema-memory/src/archive/verbatim.ts#L61)时先停写核对。不要移走整库：只剩旧文件时，无法区分首次升级和新库丢失。
 
-新场景按[完整会话和首末位置](../../packages/ema-memory/src/micro-dream.ts#L19)编号。旧版整理中断留下的原文，只有逐条核对会话、位置和[原话](../../packages/ema-memory/src/archive/store.ts#L97)后，才能沿用旧编号补全索引。
+新场景按[完整会话和首末位置](../../packages/ema-memory/src/micro-dream.ts#L19)编号。旧版整理中断留下的原文，只有逐条核对会话、位置和[原话](../../packages/ema-memory/src/archive/store.ts#L98)后，才能沿用旧编号补全索引。
 
 **公共书架。** `places.sqlite` 按来源接管缓存。只有尚未接管的来源才读[旧 `public-shelf-<key>.json`](../../packages/ema-world/src/reading/shelf-store.ts#L56)。[首次写翻阅记录](../../packages/ema-world/src/reading/shelf-store.ts#L93)时，在同一事务内导入 `reading.sqlite`。缓存过期或记录清理后，都不从旧件补回。
 
@@ -99,9 +99,9 @@ Penguin 宿主内的 [`ActorHost`](../../packages/ema-actor/src/host.ts) 负责�
 
 **B 站与 QQ。** B 站插件须与应用一同更新。应用[提供 `openLedger`](../../packages/ema/src/world/world-main.ts#L121)，插件[用完即关](../../plugins/ema-world-bilibili/src/world-auth-media.ts#L486)，不能混用期望共享账本的旧版。站内视频还要有 [media 回调](../../plugins/use-ema/src/world-contract.ts#L35)，只为本批获准链接提供[视频操作](../../plugins/ema-world-bilibili/src/media.ts#L48)。旧版 QQ 仍可挂载，但缺少 [contact.screen 回调](../../packages/ema-actor/src/host.ts#L36)就不能[读取配对屏幕](../../packages/ema-actor/src/receipts.ts#L221)。分别核对当前链接能否使用 `inspect`、`watch`、`listen` 及配对账号能否返回屏幕记录；挂载、登录或 `capabilities.media` 不能代替这些检查。
 
-**管理接口按操作返回结果。** [创建和导入](../../packages/ema-workbench/src/persona.ts#L85)的 `persona` 只含 `{ id, agentId, path }`；[修改资料](../../packages/ema-workbench/src/persona.ts#L30)只含 `{ id, profile }`；[修改用户笔记](../../packages/ema-persona/src/store.ts#L249)只含 `{ id, memories }`。需要整份资料时再请求 `GET /persona?id=…`。
+**管理接口按操作返回结果。** [创建和导入](../../plugins/use-ema/src/routes/persona.ts#L74)的 `persona` 只含 `{ id, agentId, path }`；[修改资料](../../packages/ema-persona/src/store.ts#L431)只含 `{ id, profile }`；[修改用户笔记](../../packages/ema-persona/src/store.ts#L281)只含 `{ id, memories }`。需要整份资料时再请求 `GET /persona?id=…`。
 
-**查看资料。** `GET /persona` 和 SDK 的 [`getPersona`](../../packages/ema-persona/src/store.ts) 不再附带 `trainedAgentsMd` 全文。[`artifacts` 列表](../../packages/ema-persona/src/store.ts#L281)每项只含 `file`、`label`、`exists`。旧[预览链接](../../packages/ema-workbench/src/archive.ts#L320)分别显示训练摘要、当前角色资料或记忆档案入口，不返回完整提示词。
+**查看资料。** `GET /persona` 和 SDK 的 [`getPersona`](../../packages/ema-persona/src/store.ts) 不再附带 `trainedAgentsMd` 全文。[`artifacts` 列表](../../packages/ema-persona/src/store.ts#L331)每项只含 `file`、`label`、`exists`。旧[预览链接](../../packages/ema-persona/src/card.ts#L470)分别显示训练摘要、当前角色资料或记忆档案入口，不返回完整提示词。
 
 **补充附件。** `@penguinharness/use-ema/world-contract` 的 [`EmaWorldMediaEnrichRequest`](../../packages/ema-world/src/world-ipc.ts) 只接收 `worldId`、`channelId`、`messageId` 和 `attachment`。旧调用删去 `summary`、`senderId`、`senderName`、`timestamp`、`preferredPersonaId`。返回 `updatedInPlace: false` 表示未补入待组批消息，不会新增来信。
 

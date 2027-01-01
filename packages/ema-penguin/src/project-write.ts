@@ -8,10 +8,11 @@ import {
 } from "@prism-shadow/ema-budget/pricing-policy.js";
 import { encodeBudgetConfig, parseBudgetConfig } from "@prism-shadow/ema-budget/config.js";
 import type { WorldClient } from "@prism-shadow/ema-world/world-client.js";
-import { setWorldInstalled, worldBindingCandidates } from "@prism-shadow/ema-world/settings.js";
-import { SAFE_SEGMENT_RE, warnNonFatal } from "@prism-shadow/ema-core/config.js";
+import type { EmaWorldConfigField, EmaWorldContribution } from "@prism-shadow/ema-world/world-ipc.js";
+import { publicWorldFields, setWorldInstalled, worldBindingCandidates, worldFields, worldSection } from "@prism-shadow/ema-world/settings.js";
+import { SAFE_SEGMENT_RE, toErrorMessage, warnNonFatal } from "@prism-shadow/ema-core/config.js";
 import { getAgentStateDir } from "./paths.js";
-import { loadEmaGlobalConfig, type EmaGlobalConfig, type WorldSettings } from "./project.js";
+import { channelSettings, loadEmaGlobalConfig, type EmaGlobalConfig, type WorldSettings } from "./project.js";
 
 type Table = Record<string, unknown>;
 type UpdateSection = (prev: Table) => Table;
@@ -150,31 +151,87 @@ export function updateEmaWorldConfig(
   });
 }
 
-type BindingClient = Pick<WorldClient<{ settings?: WorldSettings }>, "local" | "mounted" | "inspect" | "bind">;
+type BindingClient = Pick<WorldClient<{ settings?: WorldSettings }>, "local" | "mounted" | "inspect" | "bind" | "router">;
 
-export function agentWorldSettings(cfg: EmaGlobalConfig, persona: string | null): Record<string, Table> {
+function agentWorldSettings(cfg: EmaGlobalConfig, persona: string | null): Record<string, Table> {
   if (!persona || !SAFE_SEGMENT_RE.test(persona)) return {};
   const file = path.join(getAgentStateDir(persona, cfg), "config.toml");
   if (!fs.existsSync(file)) return {};
   try { return (parseToml(fs.readFileSync(file, "utf8")).world ?? {}) as Record<string, Table>; }
-  catch (err) { warnNonFatal("management:world-budget", err); return {}; }
+  catch (err) { warnNonFatal("world:settings", err); return {}; }
 }
 
-export function configureWorld(cfg: EmaGlobalConfig, id: string, patch: (section: Table) => void,
-  personal?: { persona: string; settings: Table }) {
-  if (personal && !SAFE_SEGMENT_RE.test(personal.persona)) throw Error("Persona not found.");
-  const world = updateEmaWorldConfig(cfg.configPath, doc => {
-    patch(table(doc, id));
-    setWorldInstalled(doc, id, true);
+export function worldConnector(id: string, client?: BindingClient, declared?: EmaWorldConfigField[]) {
+  const owner: WorldSettings | undefined = id === channelSettings.worldId ? channelSettings : client?.local?.(id)?.settings;
+  const fields = worldFields(owner === channelSettings ? channelSettings.configFields : declared);
+  return { id, owner, fields, client };
+}
+
+export async function worldConfiguration(cfg: EmaGlobalConfig, persona: string | null,
+  plugins: readonly EmaWorldContribution[], client?: BindingClient) {
+  const agent = agentWorldSettings(cfg, persona);
+  const mounted = client?.mounted;
+  const bindings = { ...cfg.world.bindings };
+  const connectors: Record<string, Table> = {};
+  const live: Record<string, unknown> = {};
+  await Promise.all([channelSettings, ...plugins].map(async ({ worldId: id, configFields }) => {
+    const { owner, fields } = worldConnector(id, client, configFields);
+    if (!fields.size) return;
+    const values = owner?.read(cfg, agent[id] ?? {}) ?? worldSection(cfg, id);
+    const view = publicWorldFields(fields, values);
+    if (owner?.binding) {
+      const bound = worldBindingCandidates(cfg, id, undefined, owner)[0];
+      if (bound) bindings[id] = bound;
+      view.defaultPersona = bound ?? "";
+    }
+    connectors[id] = view;
+    live[id] = client && mounted?.has(id) ? await client.router.read(`/world/${id}/status`).catch(() => null) : null;
+  }));
+  return { connectors, bindings, live, activeWorlds: mounted ? [...mounted.keys()] : [] };
+}
+
+export async function installWorld(cfg: EmaGlobalConfig, id: string, enable: boolean, client?: BindingClient) {
+  const owner = !enable ? client?.local?.(id)?.settings : undefined;
+  const { installed } = updateEmaWorldConfig(cfg.configPath, world => {
+    setWorldInstalled(world, id, enable);
+    if (!enable) setWorldBinding(world, id, null, owner);
   });
-  if (personal) {
-    const dir = getAgentStateDir(personal.persona, cfg);
-    fs.mkdirSync(dir, { recursive: true });
-    const file = path.join(dir, "config.toml");
-    if (fs.existsSync(file)) updateEmaWorldConfig(file, doc => { doc[id] = personal.settings; });
-    else fs.writeFileSync(file, stringifyToml({ world: { [id]: personal.settings } }), { flag: "wx", mode: 0o600 });
+  if (owner?.disconnect && client?.mounted.has(id)) await owner.disconnect(client.router);
+  return installed;
+}
+
+export async function configureWorld(cfg: EmaGlobalConfig, { id, owner, client }: ReturnType<typeof worldConnector>,
+  input: Table | undefined, test: boolean | undefined, target: () => string | null
+): Promise<{ saved: boolean; result?: Table; failure?: string }> {
+  const router = client?.mounted.has(id) ? client.router : undefined;
+  let committed: Table | undefined;
+  function commit(patch: (section: Table) => void, personal?: Table) {
+    const persona = personal && target();
+    if (personal && (!persona || !SAFE_SEGMENT_RE.test(persona))) throw Error("Persona not found.");
+    const saved = updateEmaWorldConfig(cfg.configPath, doc => {
+      patch(table(doc, id));
+      setWorldInstalled(doc, id, true);
+    });
+    if (personal && persona) {
+      const dir = getAgentStateDir(persona, cfg);
+      fs.mkdirSync(dir, { recursive: true });
+      const file = path.join(dir, "config.toml");
+      if (fs.existsSync(file)) updateEmaWorldConfig(file, doc => { doc[id] = personal; });
+      else fs.writeFileSync(file, stringifyToml({ world: { [id]: personal } }), { flag: "wx", mode: 0o600 });
+    }
+    committed = saved;
   }
-  return world;
+  const reply = input && (owner ? await owner.save(cfg, input, commit, test !== false, router)
+    : commit(section => Object.assign(section, input)));
+  const saved = !!committed, installed = committed?.installed ?? cfg.world.installed ?? [];
+  if (input && !saved && (!reply || reply.success !== false)) return { saved };
+  if (reply) return { saved, result: { ...reply, installed } };
+  let connected = false, failure: string | undefined;
+  if (test && router) {
+    try { await router.read(`/world/${id}`, { method: "GET" }); connected = true; }
+    catch (err) { failure = toErrorMessage(err); }
+  }
+  return { saved, failure, result: { installed, saved, success: !test || connected, restartRequired: saved, ...(test && { connected }) } };
 }
 
 // Inventory can share a snapshot. After a write, reread the file after IPC.
@@ -186,21 +243,21 @@ export async function inspectWorld(config: EmaGlobalConfig | string, client: Bin
     catch { facts = null; }
   }
   const cfg = typeof config === "string" ? loadEmaGlobalConfig(config) : config;
-  const stored = worldBindingCandidates(cfg, id, undefined, client);
+  const stored = worldBindingCandidates(cfg, id, undefined, client?.local?.(id)?.settings);
   const saved = stored[0] ?? null;
   const world = client?.mounted.get(id) === mount ? mount : undefined;
   return { id, world, facts, saved, consistent: stored.every(x => x === saved) };
 }
 
-export function setWorldBinding(world: Table, id: string, target: string | null, client?: Pick<BindingClient, "local">) {
+function setWorldBinding(world: Table, id: string, target: string | null, owner?: WorldSettings) {
   const bindings = table(world, "bindings");
   if (target) bindings[id] = target;
   else delete bindings[id];
-  client?.local?.(id)?.settings?.setBinding?.(world, target);
+  owner?.setBinding?.(world, target);
 }
 
 export async function bindWorld(configPath: string, client: BindingClient | undefined, id: string, target: string | null) {
-  updateEmaWorldConfig(configPath, world => setWorldBinding(world, id, target, client));
+  updateEmaWorldConfig(configPath, world => setWorldBinding(world, id, target, client?.local?.(id)?.settings));
   if (client?.mounted.get(id)?.binding) {
     try { await client.bind(id, target); }
     catch { /* The write committed. Inspect the World rather than retrying the setter. */ }

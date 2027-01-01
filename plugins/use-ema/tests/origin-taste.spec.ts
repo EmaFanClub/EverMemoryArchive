@@ -1,4 +1,4 @@
-import { describe, it, expect, afterEach } from "vitest";
+import { describe, it, expect, onTestFinished } from "vitest";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import {
@@ -12,14 +12,11 @@ import {
 } from "node:fs";
 import { createUseEmaRoutes } from "../src/routes.js";
 import { currentOrigin, withOrigin } from "@prism-shadow/ema-persona/origin-store.js";
-import { describe as describeTaste, facets, validTaste, type Taste } from "../src/companion-contract.js";
-const dirs: string[] = [];
-afterEach(() => {
-  for (const d of dirs.splice(0)) rmSync(d, { force: true, recursive: true });
-});
+import { describe as describeTaste, facets, validTaste, type Taste } from "@prism-shadow/ema-persona/origin.js";
+
 async function setup() {
   const root = mkdtempSync(join(tmpdir(), "ema-origin-"));
-  dirs.push(root);
+  onTestFinished(() => rmSync(root, { force: true, recursive: true }));
   const app = createUseEmaRoutes({ dataRoot: root });
   const base = "/api/plugins/@penguinharness/use-ema";
   const data = (await (await app.request(base + "/health")).json()) as { personasDir: string };

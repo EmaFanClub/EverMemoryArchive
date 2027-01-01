@@ -79,9 +79,9 @@ export function openInbox({ dataRoot, emaConfig, worldClient, mediaScratchpad, a
     const validIds = listPersonaIds(latestCfg.personasDir);
     // A contact provider knows the intended peer. A stale or deleted override
     // must not cause an incoming conversation to fall through to a different actor.
-    const contact = worldClient?.local?.(worldId)?.contact;
+    const { contact, settings } = worldClient?.local?.(worldId) ?? {};
     const override = contact ? contact.recipient(latestCfg, channelId) : preferredPersonaId;
-    for (const id of worldBindingCandidates(latestCfg, worldId, override, worldClient)) {
+    for (const id of worldBindingCandidates(latestCfg, worldId, override, settings)) {
       const personaId = contact ? id.trim() : id;
       if (contact && preferredPersonaId?.trim() && preferredPersonaId.trim() !== personaId) return null;
       if (validIds.includes(personaId)) return { personaId, latestCfg, contact };
@@ -188,7 +188,7 @@ export function openInbox({ dataRoot, emaConfig, worldClient, mediaScratchpad, a
       const act = worldClient?.action?.(world, personaId);
       const bound = (cfg: EmaGlobalConfig) => {
         // A sender's preferredPersonaId is a routing hint, not a grant.
-        const ids = worldBindingCandidates(cfg, world, current.contact?.recipient(cfg, channel), worldClient);
+        const ids = worldBindingCandidates(cfg, world, current.contact?.recipient(cfg, channel), worldClient?.local?.(world)?.settings);
         return !signal.aborted && cfg.personasDir === emaConfig.personasDir && ids.length > 0 &&
           ids.every(id => id === personaId) && personaExists(personaId, cfg.personasDir);
       };

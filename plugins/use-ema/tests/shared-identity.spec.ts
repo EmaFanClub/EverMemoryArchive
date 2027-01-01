@@ -19,7 +19,7 @@ import { dispatchWorldInputToAgentSession } from "@prism-shadow/ema-actor/world-
 import { ActorMcp } from "@prism-shadow/ema-actor/mcp.js";
 import { getAgentStateDir, publishedInstance } from "@prism-shadow/ema-penguin/paths.js";
 import { actorTools } from "./actor-tools.js";
-import { facets, type Taste } from "../src/companion-contract.js";
+import { facets, type Taste } from "@prism-shadow/ema-persona/origin.js";
 
 vi.mock("@prism-shadow/ema-penguin/model-catalog.js", async (original) => ({
   ...(await original<object>()),

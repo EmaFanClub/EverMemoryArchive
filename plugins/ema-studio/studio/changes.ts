@@ -1,4 +1,4 @@
-import type { StudioPin, StudioReceipt as Receipt, StudioResult } from "@prism-shadow/ema-workbench/companion.js";
+import { matchesStudioReceipt, type StudioPin, type StudioReceipt as Receipt, type StudioResult } from "@prism-shadow/ema-transcript/studio.js";
 import { editScope, finishEdit } from "./panels.js";
 import { apiUrl } from "./state.js";
 import { studioView } from "./view.js";
@@ -45,9 +45,7 @@ export async function lastStudioEdit(id: string): Promise<StudioResult | undefin
 async function decide(action: "pin" | "cancel", key: ReceiptKey): Promise<Receipt> {
   const { userId, sessionId, turn, target, id, editAction } = key;
   const receipt = (await records("", { action, userId, sessionId, turn, target, id, editAction }))?.receipt;
-  if (receipt?.turn !== turn || receipt.target !== target || receipt.editAction !== editAction ||
-      (receipt.id !== id && (id || receipt.result?.state !== "saved")) ||
-      (action === "cancel" && !receipt.result)) throw Error(unavailable);
+  if (!matchesStudioReceipt(key, receipt) || (action === "cancel" && !receipt.result)) throw Error(unavailable);
   return receipt;
 }
 export const pinReceipt = (key: ReceiptKey) => decide("pin", key);

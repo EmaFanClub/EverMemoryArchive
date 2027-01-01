@@ -1,6 +1,7 @@
 import path from "node:path";
+import type { EmaWorldConfigField } from "./world-ipc.js";
 import {
-  type ConfigSource, type RouteKey, parseStringRecord, requireNonEmptyString, requireStringArray, resolveConfigRelativePath,
+  type ConfigSource, type RouteKey, SAFE_SEGMENT_RE, parseStringRecord, requireNonEmptyString, requireStringArray, resolveConfigRelativePath,
 } from "@prism-shadow/ema-core/config.js";
 
 const privateRoutes = { studio:"studio:chat", webui:"webui:chat", hd0:"hd0:room" } as const;
@@ -42,14 +43,53 @@ export interface WorldSettings extends ConfigSource {
 
 // Keep dispatch order and both explicit defaults so setup can detect conflicts.
 export function worldBindingCandidates<C extends WorldSettings>(
-  cfg: C, id: string, override?: string, client?: { local?(id: string): { settings?: { binding?(cfg: C): string | undefined } } | undefined },
+  cfg: C, id: string, override?: string, settings?: { binding?(cfg: C): string | undefined },
 ) {
   const bindings = cfg.world.bindings;
   return [
     override,
     bindings && Object.hasOwn(bindings, id) ? bindings[id] : undefined,
-    client?.local?.(id)?.settings?.binding?.(cfg),
+    settings?.binding?.(cfg),
   ].filter((value): value is string => typeof value === "string" && !!value.trim());
+}
+
+type Fields = Record<string, unknown>;
+const textList = (value: unknown) => Array.isArray(value) && value.every(item => typeof item === "string");
+
+// A connector's declaration is the same allowlist for display and updates.
+export function worldFields(declared: readonly EmaWorldConfigField[] = []) {
+  const fields = new Map(declared.map(field => [field?.key, field]));
+  if (fields.size !== declared.length || !declared.every(field =>
+    typeof field?.key === "string" && SAFE_SEGMENT_RE.test(field.key) &&
+    ["text", "secret", "select", "boolean"].includes(field.type))) fields.clear();
+  return fields;
+}
+
+export function publicWorldFields(fields: ReadonlyMap<string, EmaWorldConfigField>, values: Readonly<Fields>) {
+  const visible: Fields = {};
+  for (const [key, { type }] of fields) {
+    const value = values[key];
+    if (type === "secret") {
+      const flag = "has" + key[0].toUpperCase() + key.slice(1);
+      visible[flag] = Boolean(values[flag] || value);
+    } else if (typeof value === "string" || typeof value === "boolean" || textList(value)) {
+      visible[key] = value;
+    }
+  }
+  return visible;
+}
+
+export function worldInput(fields: ReadonlyMap<string, EmaWorldConfigField>, values: Fields, lists: boolean) {
+  const input: Fields = {};
+  for (const [key, value] of Object.entries(values)) {
+    const field = fields.get(key);
+    if (!field) return;
+    if (field.type === "text" && lists && textList(value)) input[key] = value;
+    else if (field.type === "boolean" ? typeof value !== "boolean" : typeof value !== "string") return;
+    else if (field.type === "select" && !field.options?.includes(String(value))) return;
+    else if (field.type !== "secret" || String(value).trim()) input[key] = value;
+  }
+  return input;
 }
 
 export function splitList(val: unknown): string[] {

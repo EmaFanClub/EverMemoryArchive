@@ -209,10 +209,10 @@ function resolveScreen(world:string,cfg:EmaGlobalConfig, id:string, via:string, 
 }
 
 export async function readDeviceScreen(world:string,config:()=>EmaGlobalConfig,input:unknown,
-  read:(uri:string)=>Promise<unknown>, actors?:Actors):Promise<Screen> {
+  read?: (uri:string)=>Promise<unknown>, actors?:Actors):Promise<Screen> {
   const denied={ok:false} as const;
   try {
-    if(!input||typeof input!=="object"||Object.keys(input).some(k=>!["id","via","begin","pin"].includes(k)))return denied;
+    if(!read||!input||typeof input!=="object"||Object.keys(input).some(k=>!["id","via","begin","pin"].includes(k)))return denied;
     const {id,via,begin,pin}=input as {id:string;via:string;begin:number;pin?:string};
     if(typeof id!=="string"||(via!=="phone"&&via!=="computer")||!Number.isSafeInteger(begin))return denied;
     const current=()=>resolveScreen(world,config(),id,via,begin,actors);

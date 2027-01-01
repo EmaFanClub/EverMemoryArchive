@@ -8,7 +8,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import type { EmaInput } from "@prism-shadow/ema-world/interfaces.js";
 import { asRecord, assertSafeId, sanitizeSingleLineText } from "@prism-shadow/ema-core/config.js";
-import { getPersonasDir, resolveEmaConfig, type EmaPaths } from "@prism-shadow/ema-penguin/project.js";
+import { getPersonasDir, resolveEmaConfig, type EmaGlobalConfig, type EmaPaths } from "@prism-shadow/ema-penguin/project.js";
 import { privateOrigin } from "@prism-shadow/ema-world/settings.js";
 import { turnReceipt } from "@prism-shadow/ema-transcript/turn-receipts.js";
 import { ActorStoreError } from "@prism-shadow/ema-transcript/reader.js";
@@ -155,22 +155,23 @@ export async function roomReceipt(input: unknown, runtime: RoomHost,
   if (!personaExists(actor, personasDir)) throw new RoomReceiptError("missing");
   const words = op === "send" ? (message as string).trim() : undefined;
   let eyes: SightReceipt | undefined;
-  const { receipt } = await privateTurn(personasDir, actor, "hd0", project, turnId, words, key =>
-    sendPersonaChatMessage(actor, words!, host, personasDir, {
-      projectId: project, room, fromRoom: true, runtime, globalCfg, receiptKey: key, onMotion,
-      ...(channel ? { viewChannel: { channel, turn: turnId, report: (v: SightReceipt) => { eyes = v; } } } : {}),
-    }));
-  return { ...receipt, turnId, version: 1, ...(eyes && receipt.state === "done" && !receipt.recovered && { eyes }) };
+  const { receipt } = await privateTurn(actor, words, host, turnId, {
+    projectId: project, room, fromRoom: true, runtime, globalCfg, onMotion,
+    ...(channel ? { viewChannel: { channel, turn: turnId, report: (v: SightReceipt) => { eyes = v; } } } : {}),
+  });
+  return { ...receipt, turnId, version: 1, ...(eyes && receipt?.state === "done" && !receipt.recovered && { eyes }) };
 }
 
 // A claim alone cannot supply a reply; only an adjacent pair can.
 type ChatResult = Awaited<ReturnType<typeof sendPersonaChatMessage>>;
-export async function privateTurn(
-  personasDir: string, id: string, source: "webui" | "hd0", project: string,
-  turnId: string, words: string | undefined, send: (key: string) => Promise<ChatResult>,
-) {
+export async function privateTurn(id: string, words: string | undefined, host: Partial<SessionHost> | undefined,
+  turnId: string | undefined, options: Parameters<typeof sendPersonaChatMessage>[4] & { globalCfg: EmaGlobalConfig }) {
+  const { personasDir } = options.globalCfg;
+  const send = (receiptKey?: string) => sendPersonaChatMessage(id, words!, host, personasDir, { ...options, receiptKey });
+  if (turnId === undefined) return { result: await send() };
   // Preserve the Room nonce namespace, even for speech without a scene.
-  const scope = (source === "hd0" ? "studio:" : "webui:") + project;
+  const source = options.fromRoom ? "hd0" : "webui";
+  const scope = (source === "hd0" ? "studio:" : "webui:") + options.projectId;
   const store = chatStore(path.join(personasDir, id));
   let result: ChatResult | undefined;
   const read = ({ pair, chat }: ReturnType<typeof store.turn>) => {

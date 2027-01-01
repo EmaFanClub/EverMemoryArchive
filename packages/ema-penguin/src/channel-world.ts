@@ -19,12 +19,7 @@ import {
   type EmaWorldPart,
   type Id,
 } from "@prism-shadow/ema-world/interfaces.js";
-import { worldStringList, type WorldSettings } from "@prism-shadow/ema-world/settings.js";
 import { assertAgentIdentity } from "./identity.js";
-
-export function penguinChannels<C extends WorldSettings>(cfg: C) {
-  return worldStringList(cfg, "channel", "channels");
-}
 
 export interface PenguinChannelWorldOptions {
   /** Array of monitored channel IDs (Parts). None by default. */

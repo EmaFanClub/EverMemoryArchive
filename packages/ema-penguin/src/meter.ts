@@ -3,7 +3,7 @@ import * as path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import type { CliCommandCaller } from "@prismshadow/penguin-core/cli";
 import { assertSafeId, warnNonFatal } from "@prism-shadow/ema-core/config.js";
-import { DEFAULT_BUDGET_POLICY, EmaBudgetLedger, sessionCharge, sessionPricing, type BudgetSpendEntryInput } from "@prism-shadow/ema-budget";
+import { DEFAULT_BUDGET_POLICY, EmaBudgetLedger, sessionCharge, sessionPricing, type BudgetSpendEntryInput, type EmaBudgetPolicyConfig } from "@prism-shadow/ema-budget";
 import { getLocalTimeParts } from "@prism-shadow/ema-budget/local-clock.js";
 import { DEFAULT_PENGUIN_PROJECT_ID as project, publishedInstance } from "./paths.js";
 import { resolveEmaConfig, type EmaGlobalConfig, type EmaPaths } from "./project.js";
@@ -18,6 +18,28 @@ export function openBudgetLedger(personaId: string, personasDir: string, instanc
   const subject = publishedInstance(personasDir, id) ?? "";
   if (instance !== undefined && instance !== subject) throw Error("Actor changed before settlement");
   return new EmaBudgetLedger(path.join(home, "budget.sqlite"), { subject });
+}
+
+export function companionBudget(cfg: EmaGlobalConfig, id: string | null, patch?: Partial<EmaBudgetPolicyConfig>, instance?: string) {
+  using ledger = id ? openBudgetLedger(id, cfg.personasDir) : null;
+  if (instance !== undefined && ledger?.subject !== instance) return;
+  let changed = false;
+  if (patch) {
+    if (!ledger) return;
+    try { changed = ledger.updatePolicy(patch); }
+    catch (error) { return { error }; }
+  }
+  const summary = EmaBudgetLedger.summary(ledger, cfg.budget);
+  return { changed, policy: summary.policy, summary };
+}
+
+export function settleApproval(
+  cfg: EmaGlobalConfig, personaId: string, id: string, decision: "approved" | "denied", note?: string,
+) {
+  using ledger = openBudgetLedger(personaId, cfg.personasDir);
+  if (!ledger) return;
+  const approval = ledger.resolveApproval(id, decision, ledger.now(), note);
+  return approval && { approval, summary: ledger.getSummary(cfg.budget) };
 }
 
 export function recordSessionBudgetSpend({ personaId, personasDir, instance, metrics, ...entry }: {

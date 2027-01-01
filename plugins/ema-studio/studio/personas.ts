@@ -1,7 +1,7 @@
 import { loadOrigin, leaveOrigin } from "./origin.js";
 import { enterTeacher, leaveTeacher, refreshTeacherLinks, teacherActive } from "./teacher.js";
 import { remotePersonas } from "./remote-personas.js";
-import { studioEditActions, type StudioEditAction } from "@prism-shadow/ema-workbench/companion.js";
+import { studioEditActions, type StudioEditAction } from "@prism-shadow/ema-transcript/studio.js";
 import type { RosterEntry, StudioActions } from "../workbenches/ema/ui/view.js";
 import { studioView } from "./view.js";
 import { readPersona, saveProfile } from "./profile.js";

@@ -1,4 +1,4 @@
-import { studioEditActions, type StudioEditAction, type StudioReceipt as Receipt } from "@prism-shadow/ema-workbench/companion.js";
+import { acceptsStudioProposal, matchesStudioReceipt, studioResult, type StudioEditAction, type StudioReceipt as Receipt } from "@prism-shadow/ema-transcript/studio.js";
 import type { StudioEdit, StudioPropose, StudioProposal } from "../workbenches/ema/ui/view.js";
 import { cancelReceipt, pinReceipt, readReceipts, type ReceiptKey, type ReceiptList } from "./changes.js";
 import type { StudioAnchor } from "./panels.js";
@@ -31,11 +31,8 @@ const editors: Record<StudioEditAction, [string, Record<string, Field>]> = {
 };
 
 function allowed(edit: StudioEdit): edit is StudioEdit & { action: StudioEditAction } {
-  const { fields, persona } = edit;
-  const action = studioEditActions.find(id => id === edit.action);
-  if (!action) return false;
-  const global = action === "create" || action === "import" || action === "voice";
-  if (global ? persona !== undefined : !persona?.trim() || persona.trim() !== persona) return false;
+  const { action, fields, persona } = edit;
+  if (!acceptsStudioProposal(action, persona)) return false;
   if (action === "tone" && fields.inherit && fields.voice_id !== undefined) return false;
   const rules = editors[action][1];
   return Object.entries(fields).every(([key, value]) => {
@@ -69,7 +66,7 @@ export async function teacherProposals(session: TeacherSession, active: (turn: s
     const disabled = (label: string): StudioProposal => ({ key, label, disabled: true });
     const past = history.get(turn);
     if (past && (past.editAction !== action || past.target !== target)) return disabled(stale);
-    if (past?.result) return { key, label: past.name, result: { ...past.result, name: past.name } };
+    if (past?.result) return { key, label: past.name, result: studioResult(past) };
     if (!past && !current(turn)) return disabled("这条历史提议未绑定，请让 Ema 重新提议。");
     const person = resolve(target);
     const id = person?.id ?? "";
@@ -88,9 +85,7 @@ export async function teacherProposals(session: TeacherSession, active: (turn: s
           if ((resolve(target)?.id ?? "") !== id) throw Error(stale);
         }
         function remember(row: Receipt) {
-          if (row.turn !== turn || row.editAction !== action || row.target !== target ||
-              (row.id !== id && (id || row.result?.state !== "saved")))
-            throw Error(stale);
+          if (!matchesStudioReceipt(proposal, row)) throw Error(stale);
           history.set(turn, row);
           return row;
         }
@@ -107,7 +102,7 @@ export async function teacherProposals(session: TeacherSession, active: (turn: s
           verify();
           if (record.result) {
             controller.abort();
-            settled({ ...record.result, name: record.name });
+            settled(studioResult(record));
             throw Error("这项提议已处理。");
           }
         }
@@ -115,9 +110,9 @@ export async function teacherProposals(session: TeacherSession, active: (turn: s
           slot, signal, fields, proposal, check,
           async cancel() {
             await check();
-            const row = remember(await cancelReceipt(proposal));
-            if (!row.result) throw Error("未能确认取消结果。");
-            return { ...row.result, name: row.name };
+            const result = studioResult(remember(await cancelReceipt(proposal)));
+            if (!result) throw Error("未能确认取消结果。");
+            return result;
           },
           settled(result, error) {
             const row = history.get(turn);

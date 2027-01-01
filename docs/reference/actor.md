@@ -28,7 +28,7 @@
 2. **整轮成功才提交进度。** 外部世界没有确认发言时，[只补记来信](../../packages/ema-actor/src/actions.ts#L151)。工坊与 Room 私聊则[成对提交来信和回复](../../packages/ema-actor/src/world.ts#L75)，有编号时连同[完成标记](../../packages/ema-transcript/src/store.ts#L219)一起写。空回复表示正常沉默，断流不算沉默。
 3. **从原始对话整理经历（D0）。** 这代会话若还没有起点，首次随平台回执写入前台记录时就[保存会话 ID 和本轮开始时的日志位置](../../packages/ema-transcript/src/store.ts#L249)。默认记忆下次[整理](memory.md#后台整理与回忆索引)也能从这里续读，不漏首批已确认的原话，不重抄此前的旧档。此时只确定起点，不推进已见进度，也不留下失败任务的模型句柄。
 
-观察可以只推进会话，不新增对话。[当面发言和动作](perception.md#回应与呈现)分别等现场确认呈现。主动联系的设备草稿要等[整轮提交后再核验](../../packages/ema-actor/src/observation.ts#L215)才交给设备。[独立回执](../../packages/ema-actor/src/chat.ts#L80)只记录实际发言，不开新任务、不建立整理起点，也不替前台推进进度。
+观察可以只推进会话，不新增对话。[当面发言和动作](perception.md#回应与呈现)分别等现场确认呈现。主动联系的设备草稿要等[整轮提交后再核验](../../packages/ema-actor/src/observation.ts#L215)才交给设备。[独立回执](../../packages/ema-actor/src/chat.ts#L83)只记录实际发言，不开新任务、不建立整理起点，也不替前台推进进度。
 
 ## 换了现场如何接续
 
@@ -42,7 +42,7 @@
 
 | 阶段 | 谁做什么 |
 | --- | --- |
-| 排队 | Actor 用 [`inActorTurn`](../../packages/ema-actor/src/session.ts) 按角色排队。轮到时取得[角色的回合锁](../../packages/ema-actor/src/chat.ts#L33)，再读快照，直到收尾才释放。[重置聊天](../../packages/ema-workbench/src/chat.ts#L109)也排这条队。等待模型时不占[会话库的写锁](storage.md#会话与锁)，设备回执仍可写入 |
+| 排队 | Actor 用 [`inActorTurn`](../../packages/ema-actor/src/session.ts) 按角色排队。轮到时取得[角色的回合锁](../../packages/ema-actor/src/chat.ts#L33)，再读快照，直到收尾才释放。[重置聊天](../../packages/ema-actor/src/chat.ts#L87)也排这条队。等待模型时不占[会话库的写锁](storage.md#会话与锁)，设备回执仍可写入 |
 | 准备 | Actor 核验安装授权，从当时的快照取现场。核对 Penguin 会话时可并行[选取原话](memory.md#微做梦)。Actor 按[实际接通的句柄](../../packages/ema-actor/src/session.ts#L107)取记忆，重建会话也保留本轮感知 |
 | 发出前 | Actor 复核权限。有工具时， [挂到实际句柄上](../../packages/ema-actor/src/session.ts#L120)。自主观察还要[复核时效并预留预算](../../packages/ema-actor/src/host.ts#L173)。若将复用旧句柄，[先从存档取下](../../packages/ema-actor/src/session.ts#L137)，免得下一轮接上未提交的内容 |
 | 接单与执行 | Penguin 接受任务才[消费本批观察](attention.md#提交与消费)。宿主用 [`readCalls`](../../plugins/use-ema/src/services/penguin-tools.ts) 取当前调用记录，Actor 核对工具名和完整参数，[同一编号只受理一次](../../packages/ema-actor/src/mcp.ts#L79)。工具成功也不保证整轮成功 |
@@ -50,7 +50,7 @@
 
 ## 游标与传输
 
-[角色会话快照](#interfaces/PersonaChatSession)中的 [`ActorSession`](../../packages/ema-transcript/src/reader.ts) 记录接续所需的信息。[工坊聊天接口](../../packages/ema-workbench/src/chat.ts#L51)只返回显示字段和消息，不返回会话游标。
+[角色会话快照](#interfaces/PersonaChatSession)中的 [`ActorSession`](../../packages/ema-transcript/src/reader.ts) 记录接续所需的信息。[工坊显示的对话](../../packages/ema-cognition/src/speaker.ts#L45)只返回显示字段和消息，不返回会话游标。
 
 | 字段 | 含义 |
 | --- | --- |
@@ -69,7 +69,7 @@
 
 来信和第一句回复写到第 9、10 条，设备确认写到第 11 条，第二句回复写到第 12 条，另一条设备确认写到第 13 条。**日志已有 13 条，前台进度只到第 12 条。** 此时 `seen = 12`，第 11 条在 `late` 里。[`unseen`](../../packages/ema-cognition/src/evidence.ts) 下次仍把第 11、13 条列为候选。
 
-[重置聊天](../../packages/ema-actor/src/chat.ts#L84)时，新的 `resetId` 使旧游标失效，旧设备回执不能跨代写入，旧编号也不能重开同一轮。重置不清空全部历史归档。
+[重置聊天](../../packages/ema-actor/src/chat.ts#L91)时，新的 `resetId` 使旧游标失效，旧设备回执不能跨代写入，旧编号也不能重开同一轮。重置不清空全部历史归档。
 
 ## 中断与恢复
 

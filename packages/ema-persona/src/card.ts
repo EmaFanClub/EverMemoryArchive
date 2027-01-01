@@ -184,22 +184,27 @@ export function readCardProfile(dir: string, id: string) {
 
 export type CardScript = { chapters?: { id?: string; lines?: unknown[] }[] };
 
-/** The authoring source: no installation history, avatars, memory or training output. */
-export function readPersonaSource(dir: string, id: string, agentId: string) {
-  const card = readCardProfile(dir, id);
+function readScripts(dir: string) {
   const chaptersToml = text(dir, "script/chapters.toml");
   const autonomyToml = text(dir, "script/autonomy.toml");
   const chapters = parse<CardScript>(chaptersToml);
   const autonomy = parse<CardScript>(autonomyToml);
   const all = [chapters, autonomy].flatMap(s => Array.isArray(s?.chapters) ? s.chapters : []);
   return {
-    id, agentId, path: dir, ...card, chaptersToml, autonomyToml, chapters: all,
+    chaptersToml, autonomyToml, chapters: all,
     stats: {
       chapterCount: all.length,
       lineCount: all.reduce((n, c) => n + (Array.isArray(c.lines) ? c.lines.length : 0), 0),
     },
-    parsed: { ...card.parsed, chapters, autonomy },
+    parsed: { chapters, autonomy },
   };
+}
+
+/** The authoring source: no installation history, avatars, memory or training output. */
+export function readPersonaSource(dir: string, id: string, agentId: string) {
+  const card = readCardProfile(dir, id);
+  const scripts = readScripts(dir);
+  return { id, agentId, path: dir, ...card, ...scripts, parsed: { ...card.parsed, ...scripts.parsed } };
 }
 
 export type PersonaSource = ReturnType<typeof readPersonaSource>;
@@ -252,6 +257,19 @@ export function editProfile(source: PersonaSource, edit: ProfileEdit) {
   }
   source.profile = profileOf(source.id, persona, parsed.packageJson);
   return { before, updatePackage };
+}
+
+export function profileChange(before: ProfileEdit, saved: PersonaSource["profile"]) {
+  const renamed = before.displayName !== undefined && before.displayName !== saved.displayName;
+  const addressed = before.owner !== undefined && before.owner !== saved.owner;
+  if (!renamed && !addressed) return;
+  return {
+    summary: renamed ? (addressed ? "已修改名字和称呼" : "已修改名字") : "已修改称呼",
+    name: saved.displayName,
+    ...(renamed && before.displayName && before.displayName.length <= 128 && { oldName: before.displayName }),
+    ...(addressed && before.owner && saved.owner && before.owner.length <= 128 && saved.owner.length <= 128 &&
+      { before: before.owner, after: saved.owner }),
+  };
 }
 
 export interface PersonaDraft {
@@ -422,4 +440,55 @@ export function readTraining(directory: string) {
     retainedMemoryCount: retained.length,
   };
   return { trainedSummary, retained };
+}
+
+/** Previews are a closed list, never a user-selected filesystem path. */
+export function readArtifact(dir: string, id: string, file: string) {
+  const preview = (file: string, relative: string, ...parts: string[]) => ({
+    file, path: relative ? path.join(dir, relative) : "", content: parts.filter(Boolean).join("\n"),
+  });
+  switch (file) {
+    case "script-chapters":
+    case "script-and-constraints": {
+      const { profile } = readCardProfile(dir, id);
+      const details = readScripts(dir);
+      return preview("剧本", "script/chapters.toml",
+        `# 剧本 (${profile.displayName || id})`,
+        `剧本总规模: ${details.stats.chapterCount} 幕剧情 (${details.stats.lineCount} 行台词/动作)`,
+        "## 一、日常主线剧本 (script/chapters.toml)", details.chaptersToml.slice(0, 16000),
+        details.autonomyToml ? `\n## 二、独立生活剧本 (script/autonomy.toml)\n${details.autonomyToml.slice(0, 8000)}` : "");
+    }
+    case "training-constraints": {
+      const { profile, personaToml } = readCardProfile(dir, id);
+      const name = profile.displayName || id;
+      const index = text(dir, editableFiles.indexToml);
+      return preview("约束", "persona.toml", `# 约束 (${name})`,
+        "## 一、角色与训练约束配置 (persona.toml)", personaToml.trim(),
+        index ? `\n## 二、剧本轨道与权重配置 (script/index.toml)\n${index.trim()}` : "");
+    }
+    case "bench-scores":
+    case "checkpoint": {
+      const { trainedSummary: saved } = readTraining(dir);
+      const checkpoint = file === "checkpoint";
+      if (checkpoint && !saved) return { missing: "此伙伴还没有训练检查点。" };
+      const { initialMeanScore, finalMeanScore } = saved?.overallSummary ?? {};
+      // A checkpoint contains private episodes and mutation text. Preview measurements only.
+      return preview(checkpoint ? "训练摘要" : "训练分数", "trained-checkpoint.json",
+        checkpoint && saved && Number.isSafeInteger(saved.epochsCompleted) ? `训练轮次：${saved.epochsCompleted}` : "",
+        Number.isFinite(initialMeanScore) ? `初始基线：${initialMeanScore} 分` : "",
+        Number.isFinite(finalMeanScore) ? `最终综合得分：${finalMeanScore} 分` : "尚无最终评分",
+        checkpoint && saved ? `保留记忆：${saved.retainedMemoryCount} 条` : "");
+    }
+    case "prompt-role":
+    case "prompt-personality": {
+      const { profile, personaToml, packageJson } = readCardProfile(dir, id);
+      if (!personaToml && !packageJson) return { missing: "此伙伴还没有角色资料。" };
+      return preview("当前角色资料", personaToml ? "persona.toml" : "package.json",
+        profile.displayName, profile.summary, `称呼：${profile.owner}`,
+        profile.tone ? `语气：${profile.tone}` : "", profile.rhythm ? `节奏：${profile.rhythm}` : "");
+    }
+    case "context-memory":
+      return preview("记忆档案", "", "请在工坊的「档案」页查看此伙伴的记忆索引和笔记。");
+    default: return { unsupported: `Unsupported artifact: ${file}` };
+  }
 }

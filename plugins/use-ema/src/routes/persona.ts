@@ -1,28 +1,26 @@
-import { hash } from "node:crypto";
-import { asRecord, SAFE_SEGMENT_RE, toErrorMessage } from "@prism-shadow/ema-core/config.js";
+import { SAFE_SEGMENT_RE, toErrorMessage } from "@prism-shadow/ema-core/config.js";
 import { provisionPersona, studioActivity } from "@prism-shadow/ema-actor/provision.js";
-import { publishedInstance } from "@prism-shadow/ema-penguin/paths.js";
 import { toneSetting } from "@prism-shadow/ema-penguin/voice.js";
-import type { ProfileEdit } from "@prism-shadow/ema-persona/card.js";
+import { profileChange, type ProfileEdit } from "@prism-shadow/ema-persona/card.js";
 import {
-  getPersona, listPersonaCards, listPersonaIds, listPersonas, parsePersonaCard, resolveTargetPersonaId,
+  findPersonaId, getPersona, listPersonaCards, listPersonas, parsePersonaCard, resolveTargetPersonaId,
   trainPersona, updatePersonaAvatar, updatePersonaProfile,
 } from "@prism-shadow/ema-persona/store.js";
-import type { PersonaContext, WorkbenchContext, WorkbenchRoutes } from "./workbench.js";
-import { edit, profileChange } from "./edits.js";
+import type { OperationContext, Routes, WorkbenchResponse } from "./types.js";
+import { edit, invalid } from "./edits.js";
 
 const missingId = "Missing required 'id' parameter.";
-const problem = (error: unknown, status = 400) => ({ status, body: { error: toErrorMessage(error) } });
+const problem = (error: unknown, status = 400): WorkbenchResponse => ({ status, body: { error: toErrorMessage(error) } });
 
-function saveProfile(ctx: WorkbenchContext) {
-  const input = (ctx.body ?? {}) as ProfileEdit;
+function saveProfile(ctx: OperationContext) {
+  const input = ctx.body as ProfileEdit;
   if (!input.id) return problem(missingId);
   return edit(ctx, "persona", input.id, () => {
     if (ctx.studioEdit) {
       const fields = (["displayName", "owner"] as const).filter(key => input[key] !== undefined);
       if (Object.keys(input).some(key => !["id", "expected", "displayName", "owner"].includes(key)) ||
           fields.some(key => typeof input[key] !== "string") ||
-          !fields.some(key => input[key] !== input.expected?.[key])) return problem("修改信息不完整。");
+          !fields.some(key => input[key] !== input.expected?.[key])) return invalid();
       if (fields.some(key => typeof input.expected?.[key] !== "string"))
         return problem("请先核对当前资料。", 409);
     }
@@ -37,8 +35,8 @@ function saveProfile(ctx: WorkbenchContext) {
   });
 }
 
-function saveAvatar(ctx: WorkbenchContext) {
-  const { id, dataUrl } = (ctx.body ?? {}) as { id?: string; dataUrl?: string };
+function saveAvatar(ctx: OperationContext) {
+  const { id, dataUrl } = ctx.body as { id?: string; dataUrl?: string };
   if (!id || !dataUrl) return problem("Missing required 'id' or 'dataUrl' parameter.");
   return edit(ctx, "persona", id, () => {
     try {
@@ -55,20 +53,13 @@ const errors = {
   sync_pending: "Penguin 已确认注册，角色同步未完成。请重试原请求。",
 };
 
-function publish(ctx: PersonaContext, source: "draft" | "card") {
-  const { globalCfg, actors, dataRoot, builtinPersonas } = ctx;
-  const fields = asRecord(ctx.body);
+function publish(ctx: OperationContext, source: "draft" | "card") {
+  const { globalCfg, actors, dataRoot, builtinPersonas, body: fields } = ctx;
   return edit(ctx, "create", "", async () => {
     try {
-      let card;
-      if (source === "card") {
-        const cardId = fields.cardId || fields.id;
-        if (typeof cardId !== "string" || !cardId.trim())
-          return { status: 400, body: { error: "Missing required 'cardId' parameter." } };
-        if (fields.targetId !== undefined && typeof fields.targetId !== "string")
-          return { status: 400, body: { error: "Invalid targetId." } };
-        card = parsePersonaCard(cardId, builtinPersonas, fields.targetId);
-      }
+      const card = source === "card"
+        ? parsePersonaCard(fields.cardId || fields.id, builtinPersonas, fields.targetId)
+        : undefined;
       const result = await provisionPersona(fields, globalCfg, { dataRoot, actors, card });
       const { id, stage } = result;
       if (!("actor" in result)) {
@@ -80,8 +71,6 @@ function publish(ctx: PersonaContext, source: "draft" | "card") {
       }
       const { actor, replayed } = result;
       if (!result.ok) return { status: 503, body: { success: false, stage, replayed, actor } };
-      // This receipt reports what was published. Loading optional history or
-      // training output belongs to GET /persona, not a second creation check.
       const persona = { id, agentId: result.agentId, path: result.path };
       return {
         status: 200,
@@ -92,63 +81,43 @@ function publish(ctx: PersonaContext, source: "draft" | "card") {
     } catch (err) {
       const error = toErrorMessage(err);
       const status = source === "draft" ? 400 : error.includes("not found") ? 404 : error.includes("already exists") ? 409 : 400;
-      return { status, body: { error } };
+      return problem(error, status);
     }
   });
 }
 
-// Revisions bind one view to the original published instance, not just its folder.
-function setting(ctx: PersonaContext, kind: "tone" | "activity") {
-  const { method, query, globalCfg: cfg, actors } = ctx;
+function setting(ctx: OperationContext, kind: "tone" | "activity") {
+  const { method, query, globalCfg: cfg } = ctx;
   const fail = (status: number, stage = "invalid_request") => ({ status, body: { ok: false, stage } });
   if (method !== "GET" && method !== "POST") return fail(405);
   const read = method === "GET";
-  const fields = asRecord(ctx.body);
+  const fields: Record<string, unknown> = read ? {} : ctx.body;
   const id = read ? query.id : fields.id;
   if (typeof id !== "string" || !SAFE_SEGMENT_RE.test(id)) return fail(400);
-  if (!read && (fields.confirm !== true || typeof fields.revision !== "string")) return fail(400);
-  const only = (key: string) => Object.keys(fields).every(k => ["id", "revision", "confirm", key].includes(k));
+  const revision = typeof fields.revision === "string" ? fields.revision : undefined;
+  if (!read && (fields.confirm !== true || revision === undefined)) return fail(400);
+  const keys = Object.keys(fields).filter(k => !["id", "revision", "confirm"].includes(k));
+  const key = keys.length === 1 ? keys[0] : undefined;
   const apply = async () => {
-    const headers = { "Cache-Control": "no-store" };
     try {
-      if (!listPersonaIds(cfg.personasDir).includes(id)) return fail(404, "unmanaged");
-      const instance = publishedInstance(cfg.personasDir, id);
-      if (!instance) return fail(409, "unmanaged");
-      const revision = (value: unknown) => hash("sha256", JSON.stringify([`/persona/${kind}`, id, instance, value]));
-      if (kind === "tone") {
-        const tts = ctx.getTtsSynthesizer?.();
-        const before = toneSetting(cfg, id, tts);
-        if (!("selected" in before)) return fail(409, before.stage);
-        const rev = revision(before.selected);
-        if (read) return { status: 200, headers, body: { ...before, revision: rev } };
-        if (fields.revision !== rev) return fail(409, "stale");
-        const tone = only("inherit") && fields.inherit === true ? null :
-          only("voice_id") && typeof fields.voice_id === "string" ? fields.voice_id : undefined;
-        if (tone === undefined) return fail(400);
-        const saved = toneSetting(cfg, id, tts, tone);
-        if (!saved.ok) return fail(400, saved.stage);
-        return {
-          status: 200, body: { ok: true, id, stage: saved.stage },
-          change: saved.stage === "unchanged" ? undefined : { summary: "已修改音色" },
-        };
+      if (!findPersonaId(id, cfg.personasDir)) return fail(404, "unmanaged");
+      const enabled = kind === "activity" && key === "enabled" && typeof fields.enabled === "boolean" ? fields.enabled : undefined;
+      const result = kind === "tone"
+        ? toneSetting(cfg, id, ctx.getTtsSynthesizer?.(),
+            key === "inherit" && fields.inherit === true ? null :
+            key === "voice_id" && typeof fields.voice_id === "string" ? fields.voice_id : undefined, { revision })
+        : await studioActivity(ctx.actors, cfg, id, revision, enabled);
+      const { stage } = result;
+      if (!result.ok) {
+        if ("reason" in result) return { status: 503, body: result };
+        if (stage === "stale" || stage === "unmanaged") return fail(409, stage);
+        return fail(stage === "host_missing" ? 503 : 400, stage);
       }
-      if (!actors?.setEnabled) return fail(503, "host_missing");
-      const activity = studioActivity(actors, id);
-      if (!activity) return fail(409, "unmanaged");
-      const activityRevision = ({ state, version }: typeof activity.current) => revision(version ? [state, version] : state);
-      const rev = activityRevision(activity.current);
-      const { state } = activity.current;
-      if (read) return { status: 200, headers, body: { ok: true, id, stage: "status", state, revision: rev,
-        ...(state === "offline" && { reason: activity.reason }) } };
-      if (fields.revision !== rev) return fail(409, "stale");
-      if (!only("enabled") || typeof fields.enabled !== "boolean") return fail(400);
-      const saved = await activity.change(fields.enabled);
-      if (!saved) return fail(409, "unmanaged");
-      if (!saved.ok) return { status: 503, body: { ok: false, stage: saved.actor.state, reason: saved.reason } };
+      if (read) return { status: 200, headers: { "Cache-Control": "no-store" }, body: result };
+      const summary = kind === "tone" ? "已修改音色" : enabled ? "已开启自主活动" : "已暂停自主活动";
       return {
-        status: 200, body: { ok: true, id, stage: saved.unchanged ? "unchanged" : saved.actor.state,
-          revision: activityRevision(saved.actor) },
-        change: saved.unchanged ? undefined : { summary: fields.enabled ? "已开启自主活动" : "已暂停自主活动" },
+        status: 200, body: kind === "tone" ? { ok: true, id, stage } : result,
+        change: stage === "unchanged" ? undefined : { summary },
       };
     } catch {
       return fail(503, "unavailable");
@@ -177,9 +146,9 @@ export const personaRoutes = {
   "* /persona/tone": { access: "project", studioOnly: true, edit: true, handle: ctx => setting(ctx, "tone") },
   "* /persona/activity": { access: "project", studioOnly: true, edit: true, handle: ctx => setting(ctx, "activity") },
   "POST /persona/train"({ body, globalCfg }) {
-    const id = resolveTargetPersonaId((body as { id?: string } | undefined)?.id, globalCfg.personasDir);
+    const id = resolveTargetPersonaId(body.id as string | undefined, globalCfg.personasDir);
     if (!id) return problem(missingId);
     try { return { status: 200, body: trainPersona(id, globalCfg.personasDir, globalCfg) }; }
     catch (err) { return problem(err); }
   },
-} satisfies WorkbenchRoutes;
+} satisfies Routes;

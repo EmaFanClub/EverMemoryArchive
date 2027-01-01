@@ -99,7 +99,7 @@ HD0 行动结果、Room 相伴回执
 
 **她当面说的话看[原页的呈现回执](perception.md#回应与呈现)。** 原页确认完整显示的台词，才会出现在[她近期说过的话](../../plugins/ema-world-room-hd0/resident/service.mjs#L398)中。她选好却没展示的台词、你未发送的草稿，都不能当成交谈留给她。
 
-工坊的「摘录最近一句」由你发起。它取[最近一条非空来信](../../packages/ema-workbench/src/archive.ts#L196)的前 60 个可见字符，保留来源和署名，写入用户笔记。若最后一条来信来自 QQ 群，就按群聊来信摘录；没有来信时不写笔记。
+工坊的「摘录最近一句」由你发起。Persona 取[最近一条非空来信](../../packages/ema-persona/src/store.ts#L266)的前 60 个可见字符，按[对话里的来源和署名](../../packages/ema-cognition/src/speaker.ts#L33)标注，写入用户笔记。若最后一条来信来自 QQ 群，就按群聊来信摘录；没有来信时不写笔记。
 
 ## 角色的私有表达
 
@@ -181,7 +181,7 @@ HD0 行动结果、Room 相伴回执
 
 整理、压缩和校验每次[返回用量](../../packages/ema-persona/src/dreaming/micro-dream.ts#L106)，就按阶段记入[角色的必要开销](../../packages/ema-persona/src/dreaming/micro-dream.ts#L341)，即使摘要无效或候选索引未通过。D0 汇总中包含的 D1 用量不重复入账。
 
-[未训练的角色卡](../../packages/ema-persona/src/sync.ts#L151)和[训练后的人格](../../packages/ema-persona/src/sync.ts#L315)都由 Persona 生成身份说明。Actor 读取实际安装的[身份说明](../../packages/ema-persona/src/sync.ts#L443)，用它核算篇幅并[判断原句柄能否续用](../../packages/ema-actor/src/connection.ts#L122)。角色卡末尾的情景记忆索引不算身份。管理端仍能查看[旧索引的内容](../../packages/ema/src/world/hub-memory-memo-routes.ts#L69)；知道场景编号，就能[直接核对原文](../../packages/ema/src/world/hub-memory-memo-routes.ts#L63)，不依赖索引可读。
+[未训练的角色卡](../../packages/ema-persona/src/sync.ts#L152)和[训练后的人格](../../packages/ema-persona/src/sync.ts#L316)都由 Persona 生成身份说明。Actor 读取实际安装的[身份说明](../../packages/ema-persona/src/sync.ts#L454)，用它核算篇幅并[判断原句柄能否续用](../../packages/ema-actor/src/connection.ts#L122)。角色卡末尾的情景记忆索引不算身份。管理端仍能查看[旧索引的内容](../../packages/ema/src/world/hub-memory-memo-routes.ts#L69)；知道场景编号，就能[直接核对原文](../../packages/ema/src/world/hub-memory-memo-routes.ts#L63)，不依赖索引可读。
 
 ## 回忆的边界
 

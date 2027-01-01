@@ -98,10 +98,14 @@ export function resolvePenguinServerConnection(dataRoot?: string) {
 export async function listAvailableChatModels(
   runtime?: EmaPaths,
   projectId = DEFAULT_PENGUIN_PROJECT_ID,
+  preference?: EmaGlobalConfig["model"],
 ): Promise<{
   models: ChatModelOption[];
   recommended: ChatModelOption | null;
 }> {
+  // A configured recommendation never grants selection of an unlisted model.
+  const provider = preference?.provider?.trim(), modelId = preference?.modelId?.trim();
+  const pinned = provider && modelId ? { provider, modelId, displayName: modelId, configured: true } : null;
   const { baseUrl, token } = resolvePenguinServerConnection(runtime?.dataRoot);
   try {
     const res = await fetch(
@@ -111,9 +115,7 @@ export async function listAvailableChatModels(
         signal: AbortSignal.timeout(4000),
       },
     );
-    if (!res.ok) {
-      return { models: [], recommended: null };
-    }
+    if (!res.ok) return { models: [], recommended: pinned };
     const payload = (await res.json()) as {
       providers?: Record<string, { apiKeyMasked?: string; apiKey?: string }>;
       models?: Array<{
@@ -152,13 +154,13 @@ export async function listAvailableChatModels(
 
     const all = [...byId.values()];
     const configured = all.filter(model => model.configured);
-    const sorted = sortChatModels(configured.length ? configured : all);
-    return {
-      models: sorted,
-      recommended: sorted[0] ?? null,
-    };
+    const models = sortChatModels(configured.length ? configured : all);
+    const recommended = pinned
+      ? models.find(m => m.provider === provider && m.modelId === modelId) ?? pinned
+      : models[0] ?? null;
+    return { models, recommended };
   } catch (err) {
     warnNonFatal("model-catalog:list", err);
-    return { models: [], recommended: null };
+    return { models: [], recommended: pinned };
   }
 }

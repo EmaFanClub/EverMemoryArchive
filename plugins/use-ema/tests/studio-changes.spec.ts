@@ -6,12 +6,13 @@ import { randomUUID } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { WorldClient } from "@prism-shadow/ema-world/world-client.js";
 import { resolveEmaConfig, type UseEmaRuntimeOptions } from "../src/module.js";
 import { chatStore, getPersonaChatState } from "@prism-shadow/ema-actor/chat.js";
 import { writePersonaDraft } from "@prism-shadow/ema-persona/store.js";
-import { listStudioReceipts, runStudioEdit, StudioReceiptConflict, withStudioDb } from "@prism-shadow/ema-workbench/receipts.js";
+import { listStudioReceipts, runStudioEdit, StudioReceiptConflict } from "@prism-shadow/ema-penguin/studio-store.js";
 
 const log = "/studio/receipts", profile = "/persona/profile";
 const userId = "alex", sessionId = "s1", id = "rei";
@@ -229,7 +230,8 @@ it("does not publish an in-flight operation or apply the same request twice", as
   expect((await runStudioEdit(cfg, scope, request, apply)).replayed).toBe(true);
   expect(apply).toHaveBeenCalledOnce();
   // An installation upgraded after a successful project-wide acknowledgement.
-  withStudioDb(cfg, scope, (db, space) => db.prepare("INSERT INTO studio_ack VALUES(?,1)").run(space));
+  using db = new DatabaseSync(join(cfg.world.dataDir, "access", "grants.sqlite"));
+  expect(db.prepare("INSERT INTO studio_ack(space,through) SELECT space,seq FROM studio_edits WHERE seq=1").run().changes).toBe(1);
   expect(listStudioReceipts(cfg, scope, sessionId, "brief").count).toBe(0);
 });
 

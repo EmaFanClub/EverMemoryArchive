@@ -56,7 +56,6 @@
     "@prism-shadow/ema-cognition": "workspace:*",
     "@prism-shadow/ema-persona": "workspace:*",
     "@prism-shadow/ema-transcript": "workspace:*",
-    "@prism-shadow/ema-workbench": "workspace:*",
     "@prism-shadow/ema-world": "workspace:*",
     "@prismshadow/penguin-core": "^0.2.21"
   }

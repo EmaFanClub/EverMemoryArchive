@@ -2,11 +2,11 @@ import crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { parse as parseToml } from "smol-toml";
-import {
-  EmaPersonalMemoStore, emptyPersonalMemoSnapshot, personalMemoPath, readPersonalMemoSnapshot,
-} from "@prism-shadow/ema-action/notebook.js";
+import { EmaPersonalMemoStore, emptyPersonalMemoSnapshot, memoView } from "@prism-shadow/ema-action/notebook.js";
+import { activityFile } from "@prism-shadow/ema-action/delivery-store.js";
+import { activityHistory } from "@prism-shadow/ema-penguin/activities.js";
 import { readRegularFileBounded } from "@prism-shadow/ema-cognition/safe-file-read.js";
-import { coldArchive } from "@prism-shadow/ema-memory/archive/store.js";
+import { coldArchive, memoryView } from "@prism-shadow/ema-memory/archive/store.js";
 import { asRecord, assertSafeId, warnNonFatal } from "@prism-shadow/ema-core/config.js";
 import { getAgentStateDir, toAgentId } from "@prism-shadow/ema-penguin/paths.js";
 import type { EmaGlobalConfig } from "@prism-shadow/ema-penguin/project.js";
@@ -82,6 +82,15 @@ function readNotes(root: string, warnings: string[]) {
   return { notes, truncated };
 }
 
+// Archive inspection includes pre-card directories. One damaged store must not hide the others.
+export function readPersonaArchive(cfg: EmaGlobalConfig, { id, dir, published }: { id: string; dir: string; published: boolean }) {
+  return {
+    memory: memoryView(dir),
+    activities: activityHistory(published ? dir : undefined, cfg.activities?.personas?.[id]),
+    personalMemos: memoView(dir, 100),
+  };
+}
+
 export function exportSnapshot(globalCfg: EmaGlobalConfig, personaId: string, includeCold: boolean) {
   const id = assertSafeId(personaId, "persona id");
   const { personasDir } = globalCfg;
@@ -98,15 +107,12 @@ export function exportSnapshot(globalCfg: EmaGlobalConfig, personaId: string, in
   const personaToml = readText(personasDir, [id, "persona.toml"], cardBytes, warnings, "persona.toml") || "";
   const { cognitiveState, scenes } = readPortableState(directory, toAgentId(id), id, includeCold);
   let activity;
-  try { activity = exportFullActivityBackup(path.join(directory, "activities.sqlite")); }
+  try { activity = exportFullActivityBackup(activityFile(directory)); }
   catch { warnings.push("activities.sqlite backup failed"); }
   const activities = { openLoops: activity?.openLoops ?? [], dreamJournal: activity?.dreamJournal ?? [] };
-  let personalMemos;
-  try { personalMemos = readPersonalMemoSnapshot(personalMemoPath(directory), { limit: 200 }); }
-  catch {
-    warnings.push("personal-memo.sqlite snapshot failed");
-    personalMemos = emptyPersonalMemoSnapshot();
-  }
+  const { items, summary } = memoView(directory, 200);
+  if (!summary) warnings.push("personal-memo.sqlite snapshot failed");
+  const personalMemos = summary ? { items, summary } : emptyPersonalMemoSnapshot();
   const { notes, truncated: notesTruncated } = readNotes(getAgentStateDir(id, globalCfg), warnings);
   const truncated = {
     openLoops: activity?.openLoopsTruncated ?? false, dreamJournal: activity?.dreamJournalTruncated ?? false,
@@ -220,7 +226,7 @@ export function restoreSnapshot(globalCfg: EmaGlobalConfig, targetId: string, ra
     restored.l1MemoryIndex = state.l1MemoryIndex;
     saveCognitiveState(archive, restored, state.records);
 
-    const activity = restoreFullActivityBackup(path.join(staging, "activities.sqlite"), { openLoops, dreamJournal });
+    const activity = restoreFullActivityBackup(activityFile(staging), { openLoops, dreamJournal });
     const personalMemos = EmaPersonalMemoStore.restoreSnapshot(staging, items);
     const system = generatePenguinSystemConfigYaml({ name: displayName, bio: `Restored EMA companion (${id})` });
     fs.writeFileSync(path.join(agentState, "system_config.yaml"), system, fileOptions);
