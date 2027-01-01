@@ -1,6 +1,7 @@
 import { setImmediate } from "node:timers/promises";
-import { afterEach, expect, it, vi } from "vitest";
-import { actorEvidence } from "@prism-shadow/ema-actor/evidence.js";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { actorEvidence } from "@prism-shadow/ema-cognition/evidence.js";
+import { ActorReader } from "@prism-shadow/ema-transcript/reader.js";
 import { actorProjection } from "@prism-shadow/ema-memory";
 import type { EmaGlobalConfig } from "@prism-shadow/ema-penguin/project.js";
 import { localReader, memoryReader, MemoryReaders } from "../src/services/memory-reader.js";
@@ -16,7 +17,6 @@ vi.mock("../src/services/budget-ledger.js", () => ({
   recordSessionBudgetSpend: spend,
 }));
 vi.mock("../src/services/persona-store.js", () => ({ publishedInstance: () => undefined }));
-vi.mock("../src/services/chat-session.js", () => ({ chatStore: () => ({ head: () => chat }) }));
 
 const now = Date.UTC(2026, 9, 8);
 const actorSession = { id: "session", start: 0, seen: 1, binding: "owner", transport: "penguin" as const };
@@ -25,6 +25,7 @@ const chat = { actorSession, personaId: "test", agentId: "test", title: "test", 
     text: "在桥边集合。", at: new Date(now - 10 * 86400000).toISOString() }] };
 const input = { id: "new", world: "local", partId: "local:room", timestamp: now,
   sender: { id: "guest", name: "A" }, content: "哪里集合？" };
+beforeEach(() => { vi.spyOn(ActorReader.prototype, "head").mockReturnValue(chat); });
 afterEach(() => { vi.restoreAllMocks(); vi.clearAllMocks(); });
 
 it("ranks an eligible original locally, never another actor or a visible line", async () => {

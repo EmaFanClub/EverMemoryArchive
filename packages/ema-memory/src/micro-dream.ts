@@ -1,5 +1,5 @@
 import { hash } from "node:crypto";
-import { turnId, type LiveConversationTurn } from "@prism-shadow/ema-actor/evidence.js";
+import { turnId, type LiveConversationTurn } from "@prism-shadow/ema-cognition/evidence.js";
 import { memoryScope } from "./cognition/dialogue.js";
 import type { EpochMemoryIndexItem, SceneMemoryIndexItem } from "./records.js";
 import { readColdArchiveRecords } from "./archive/store.js";

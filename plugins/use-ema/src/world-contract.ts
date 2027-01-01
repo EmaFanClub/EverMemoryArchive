@@ -7,8 +7,7 @@
  */
 
 import { Interface, type Opaque, type Slot } from "@prismshadow/penguin-core/plugin";
-import type { ActorBinding } from "@prism-shadow/ema-actor";
-import type { ActorChannel, ContactTarget, Residence as ActorResidence } from "@prism-shadow/ema-penguin/observation.js";
+import type { ActorBinding, ActorChannel, ContactTarget, Residence as ActorResidence } from "@prism-shadow/ema-penguin/observation.js";
 import type { ActorFrame } from "@prism-shadow/ema-memory";
 import type { AccessOperation } from "@prism-shadow/ema-world";
 import type { EmaAttachment, EmaRouter, EmaWorld } from "@prism-shadow/ema-world/interfaces.js";

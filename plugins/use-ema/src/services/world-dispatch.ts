@@ -58,6 +58,7 @@ async function worldTurn(ctx: ActorContext, meta: Observation, turn: {
   const request = turn.canReply && ctx.actions?.requestWorld;
   const incoming = () => turn.batch?.map((item, i) => receivedMessage(item, started, i)) ?? [];
   const confirmed: string[] = [];
+  const positions: number[] = [];
   let outcome: "posted" | "uncertain" | undefined;
   let deliveryError: unknown;
   let turnResult: Awaited<ReturnType<typeof runForeground>> | undefined;
@@ -67,6 +68,8 @@ async function worldTurn(ctx: ActorContext, meta: Observation, turn: {
       label: "回复当前交谈对象：",
       async post(messages, check) {
         let handedOff: boolean | undefined;
+        // One post may yield several ACKs. Other writers can interleave between them.
+        let continuation: {postStart:number} | undefined;
         const { pendingInbound, remainingMessages, ...receipt } = await postWorldMessages((path, init) => {
           check();
           if (deliveryError) return Promise.resolve({ ok: false, blocked: true });
@@ -87,10 +90,14 @@ async function worldTurn(ctx: ActorContext, meta: Observation, turn: {
             try { turn.inboundStage?.("posted"); }
             catch (error) { deliveryError = error; }
           }
-          let fresh = true;
-          try { fresh = recordWorldPost(store, ctx.chat, { ...post, sentAtMs }, first ? incoming() : []); }
-          catch (error) { deliveryError ??= error; }
-          if (fresh) confirmed.push(post.text);
+          try {
+            const saved = recordWorldPost(store, ctx.chat, { ...post, sentAtMs }, continuation ?? (first ? incoming() : []));
+            if (!saved) return;
+            continuation ??= {postStart:saved.start};
+            for (let i = saved.start; i < saved.end; ++i) positions.push(i);
+            if (!saved.fresh) return;
+          } catch (error) { deliveryError ??= error; }
+          confirmed.push(post.text);
         });
         if (handedOff !== undefined && !outcome) {
           // A synchronous refusal never entered the transport. A lost reply may have.
@@ -102,7 +109,7 @@ async function worldTurn(ctx: ActorContext, meta: Observation, turn: {
       },
     } : undefined;
     turnResult = await runForeground(ctx, {
-      audience:{world,channel}, prompt:turn.prompt, batch: turn.original,
+      audience:{world,channel}, prompt:turn.prompt, batch: turn.original, positions,
       worlds: turn.action ? { [world]: turn.action, ...turn.shared?.worlds } : turn.shared?.worlds,
       discover: turn.discover,
       targets: target && [target],
@@ -125,9 +132,8 @@ async function worldTurn(ctx: ActorContext, meta: Observation, turn: {
       posted: confirmed.length }, turnResult?.res.toolCalls);
   }
   const { res: { sessionId = "", toolCallsCount = 0 }, commit } = turnResult;
-  const posted = outcome === "posted";
-  turn.shared?.finish(posted);
-  const log = posted ? commit() : commit(chat => chat.messages.push(...incoming()));
+  turn.shared?.finish(confirmed.length > 0);
+  const log = outcome === "posted" ? commit() : commit(incoming());
   return { actorSessionId: log.actorSession!.id, sessionId, replyText: confirmed.join("\n"), toolCallsCount };
 }
 

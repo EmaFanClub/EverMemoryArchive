@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { hash } from "node:crypto";
-import type { ActorBinding } from "@prism-shadow/ema-actor";
+import type { ActorBinding } from "@prism-shadow/ema-penguin/observation.js";
 import { readRuntimeCheckpoint } from "@prism-shadow/ema-penguin/runtime-lease.js";
 import { startActor, type ActorPort } from "../src/services/actor-host.js";
 import { actorFrame } from "@prism-shadow/ema-memory";

@@ -2,9 +2,10 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { ACTOR_TOOLS } from "@prism-shadow/ema-persona";
 import { hash } from "node:crypto";
-import type { ActorAudience, ActorBinding } from "@prism-shadow/ema-actor";
+import type { ActorBinding } from "@prism-shadow/ema-penguin/observation.js";
 import type { ActorEvent } from "@prism-shadow/ema-cognition/context-perception.js";
-import { scanDialogue, type DialogueItem } from "@prism-shadow/ema-actor/evidence.js";
+import { scanDialogue, type DialogueItem, type ActorAudience } from "@prism-shadow/ema-cognition/evidence.js";
+import { ActorReader, ActorStoreError } from "@prism-shadow/ema-transcript/reader.js";
 import { DEFAULT_ACTOR_CONTEXT_BYTES, dialogueRow, sizeOf, suffix } from "@prism-shadow/ema-memory/cognition/dialogue.js";
 import { actorBinding, currentBinding, managedBinding } from "./actor-binding.js";
 import { buildPersonaStyleAnchorBlock, renderCompanionAgentsMd } from "@prism-shadow/ema-persona/sync.js";
@@ -12,7 +13,7 @@ import { PenguinServerLLMClient } from "@prism-shadow/ema-penguin/llm-client.js"
 import { loadEmaGlobalConfig, type EmaGlobalConfig } from "@prism-shadow/ema-penguin/project.js";
 import { DEFAULT_PENGUIN_PROJECT_ID } from "@prism-shadow/ema-penguin/paths.js";
 import { assertSafeId, type UseEmaRuntimeOptions, type WorkbenchHost } from "../shared.js";
-import { actorArchive, ChatArchiveError, chatStore, type PersonaChatSession } from "./chat-session.js";
+import { actorArchive, type PersonaChatSession } from "./chat-session.js";
 import { actorModelPreference, listAvailableChatModels, projectChatModel, resolvePenguinServerConnection } from "./model-catalog.js";
 import { refreshDialoguePrefix } from "./persona-sync.js";
 import { publishedInstance, readActorProfile } from "./persona-store.js";
@@ -58,9 +59,9 @@ export function assembleBoundTurn(binding: ActorBinding, event: ActorEvent, now:
   if (!log && archiveFor(memory)) {
     const tail = suffix<DialogueItem>(budget, (item, next) => sizeOf(dialogueRow(item, next)));
     try {
-      if (scanDialogue(chatStore(directory), binding.persona, now, audience, tail.add)) dialogue = tail.items;
+      if (scanDialogue(new ActorReader(directory), binding.persona, now, audience, tail.add)) dialogue = tail.items;
     } catch (error) {
-      if (!(error instanceof ChatArchiveError)) throw error;
+      if (!(error instanceof ActorStoreError)) throw error;
     }
   }
   const turn = openMemory(memory, {

@@ -15,7 +15,7 @@ import path from "node:path";
 import { aborted } from "node:util";
 import { readSse } from "@prismshadow/amsp";
 import { loadEmaGlobalConfig } from "./project.js";
-import type { LiveConversationTurn } from "@prism-shadow/ema-actor/evidence.js";
+import type { LiveConversationTurn } from "@prism-shadow/ema-cognition/evidence.js";
 import { estimateCostUsd } from "./pricing.js";
 import {
   collectReply,

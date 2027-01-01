@@ -1,8 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { setImmediate } from "node:timers/promises";
-import type { ActorAudience, ActorSession } from "@prism-shadow/ema-actor";
-import { actorEvidence, type ActorEvidence } from "@prism-shadow/ema-actor/evidence.js";
+import type { ActorSession } from "@prism-shadow/ema-actor";
+import { actorEvidence, type ActorEvidence, type ActorAudience } from "@prism-shadow/ema-cognition/evidence.js";
+import { ActorReader } from "@prism-shadow/ema-transcript/reader.js";
 import {
   localRecollection, memoryCue, prepareMicroDream, recollect, type MemoryReader,
 } from "@prism-shadow/ema-memory";
@@ -10,7 +11,7 @@ import { worldSpeaker } from "@prism-shadow/ema-cognition/speaker.js";
 import type { EmaGlobalConfig } from "@prism-shadow/ema-penguin/project.js";
 import type { EmaInput } from "@prism-shadow/ema-world/interfaces.js";
 import { pricedModel, recordSessionBudgetSpend } from "./budget-ledger.js";
-import { chatStore, whenCompanionIdle, type PersonaChatSession } from "./chat-session.js";
+import { whenCompanionIdle, type PersonaChatSession } from "./chat-session.js";
 import { publishedInstance } from "./persona-store.js";
 
 type Plan = NonNullable<ReturnType<typeof prepareMicroDream>>;
@@ -74,7 +75,7 @@ export class MemoryReaders {
       if (job.state==="failed") throw Error("failed");
       try {
         job.grant();
-        const head=chatStore(job.directory).head();
+        const head=new ActorReader(job.directory).head();
         if (!head || head.agentId!==job.agentId || head.resetId!==job.resetId ||
             owner(head.actorSession)!==job.session) throw Error("changed");
       } catch (error) {

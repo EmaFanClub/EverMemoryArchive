@@ -7,18 +7,11 @@
   "main": "./dist/session.js",
   "types": "./dist/session.d.ts",
   "exports": {
-    ".": { "types": "./dist/session.d.ts", "default": "./dist/session.js" },
-    "./evidence.js": "./dist/evidence.js",
-    "./store.js": "./dist/store.js"
+    ".": { "types": "./dist/session.d.ts", "default": "./dist/session.js" }
   },
   "scripts": {
     "build": "node -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\" && tsc",
     "typecheck": "tsc --noEmit",
     "test": "vitest run"
-  },
-  "devDependencies": {
-    "@prism-shadow/ema-action": "workspace:*",
-    "@prism-shadow/ema-cognition": "workspace:*",
-    "@prism-shadow/ema-world": "workspace:*"
   }
 }

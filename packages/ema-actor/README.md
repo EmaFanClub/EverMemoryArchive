@@ -1,14 +1,10 @@
 # EMA · 角色会话
 
-**来信和自主观察共用角色的前台会话。** [宿主](../../plugins/use-ema/src/services/actor-runner.ts)排队、核验权限并调用模型。会话按实际接通的句柄准备输入，挂接本轮工具；句柄失效可以重开，不丢角色记录。
+**来信和自主观察共用角色的前台会话。** [宿主](../../plugins/use-ema/src/services/actor-runner.ts)按实际接通的句柄准备输入、挂接本轮获准的工具并调用模型。句柄失效可以重开，不丢角色记录。
 
-| 仓内入口 | 职责 |
-| --- | --- |
-| [`@prism-shadow/ema-actor`](src/session.ts) | `runActorSession` 处理一轮。结束时撤下工具，等待在途调用。宿主确认结果后才提交游标。 |
-| [`./evidence.js`](src/evidence.ts) | 按会话游标和频道读出已提交的交谈，保留原始发言、来源和回执，不整理或写回档案。 |
-| [`./store.js`](src/store.ts) | `ActorStore` 读写 `actor.sqlite`。独立抵达的设备回执可以先入档，下一轮再补给前台。 |
+[`@prism-shadow/ema-actor`](src/session.ts) 只有一个入口。`runActorSession` 结束时撤下工具，等待在途调用。宿主确认结果后才提交游标。沿用句柄时，按实际送入前台和本轮写入的记录推进，不能把日志长度当成进度。
 
-只有存储入口加载 SQLite。发言是否送达看[目标的回执](../../docs/reference/actor.md#提交与回执)，不看模型终稿。宿主可[替换或关闭额外记忆](../../docs/reference/memory.md#替换角色记忆)。
+[对话读取](../ema-cognition/src/evidence.ts)区分来信和已确认的发言。[会话库](../ema-transcript/src/store.ts)可以先保存[目标确认](../../docs/reference/actor.md#提交与回执)的发言，不等整轮结束。宿主可[替换或关闭额外记忆](../../docs/reference/memory.md#替换角色记忆)。
 
 ## 同一份世界，多个入口
 

@@ -35,7 +35,6 @@
   },
   "devDependencies": {
     "@prism-shadow/ema-action": "workspace:*",
-    "@prism-shadow/ema-actor": "workspace:*",
     "@prism-shadow/ema-budget": "workspace:*",
     "@prism-shadow/ema-cognition": "workspace:*",
     "@prism-shadow/ema-core": "workspace:*",
@@ -43,6 +42,7 @@
     "@prism-shadow/ema-penguin": "workspace:*",
     "@prism-shadow/ema-persona": "workspace:*",
     "@prism-shadow/ema-training": "workspace:*",
+    "@prism-shadow/ema-transcript": "workspace:*",
     "@prism-shadow/ema-world": "workspace:*"
   }
 }

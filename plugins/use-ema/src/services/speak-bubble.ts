@@ -4,7 +4,8 @@ import type { EmaGlobalConfig } from "@prism-shadow/ema-penguin/project.js";
 import { isStudioSource } from "../companion-contract.js";
 import { voiceDelivery } from "./delivery.js";
 import { SAFE_SEGMENT_RE } from "../shared.js";
-import { chatStore } from "./chat-session.js";
+import { ActorReader } from "@prism-shadow/ema-transcript/reader.js";
+import type { PersonaChatMessage } from "./chat-session.js";
 import { canSelectStudioVoice, studioVoice } from "./studio-voice.js";
 import { personaExists } from "./persona-store.js";
 
@@ -33,7 +34,7 @@ export async function speakBubble(
 
   const dir = cfg.personasDir;
   let msg;
-  try { msg = personaExists(id, dir) ? chatStore(join(dir, id)).unique(messageId) : undefined; }
+  try { msg = personaExists(id, dir) ? new ActorReader<PersonaChatMessage>(join(dir, id)).unique(messageId) : undefined; }
   catch { return fail(404, "no_companion_reply"); }
   if (
     msg?.role !== "companion" ||

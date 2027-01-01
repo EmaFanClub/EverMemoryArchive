@@ -1,7 +1,7 @@
 import { hash } from "node:crypto";
 import { basename } from "node:path";
-import type { ActorAudience, ActorBinding, ActorSession } from "@prism-shadow/ema-actor";
-import { actorEvidence, type ActorEvidence, type DialogueItem } from "@prism-shadow/ema-actor/evidence.js";
+import type { ActorSession } from "@prism-shadow/ema-actor";
+import { actorEvidence, type ActorAudience, type ActorEvidence, type DialogueItem } from "@prism-shadow/ema-cognition/evidence.js";
 import { ACTOR_EVENTS, clip, row, type ActorEvent, type CurrentActivity, type Episode } from "@prism-shadow/ema-cognition/context-perception.js";
 import type { SharedRecall } from "@prism-shadow/ema-world/contact.js";
 import { actorHistory, dialogueRow, evidence, sizeOf, DEFAULT_ACTOR_CONTEXT_BYTES } from "./dialogue.js";
@@ -20,7 +20,7 @@ export interface ActorFrame {
   current?: CurrentActivity;
 }
 
-export function actorFrame(binding:Pick<ActorBinding,"persona"|"space"|"source"|"directory">,now=Date.now(),
+export function actorFrame(binding:{persona:string;space:string;source:string;directory:string},now=Date.now(),
   log?: {personaId:string; messages:readonly unknown[]}|ActorEvidence,
   audience?:ActorAudience, limit=DEFAULT_ACTOR_CONTEXT_BYTES,
   {recorded,current,experience=[],shared}:Partial<Pick<ActorFrame,"recorded"|"current"|"experience"|"shared">>={}):ActorFrame {
@@ -73,7 +73,7 @@ export function actorProjection(frame:ActorFrame,event:ActorEvent,limit=DEFAULT_
     used-=cost(d);
     if (!n) speech.pop();
     else {
-      speech[0]={...d,visitor:clip(d.visitor,n),self:clip(d.self,n)};
+      speech[0]={...d,position:d.position,visitor:clip(d.visitor,n),self:clip(d.self,n)};
       used+=cost(speech[0]);
     }
   }
@@ -88,7 +88,15 @@ export function actorProjection(frame:ActorFrame,event:ActorEvent,limit=DEFAULT_
     // The selector needs the boundary, not a rendered copy of every candidate.
     let base:string;
     const render=()=>base??=header()+evidence({...data,dialogue:items.map((d,i)=>dialogueRow(d,items[i-1]))})+"</ActorContext>";
-    const privateWords=items.flatMap(d=>d.world?[]:[d.visitor,d.self]);
+    // Only the final, fitted rows count. A private exchange is one row for
+    // both messages; a World row is one bubble, even in a larger batch.
+    const presented:number[]=[], privateWords:string[]=[];
+    for (const d of items) {
+      if (!d.world) privateWords.push(d.visitor,d.self);
+      if (d.position===undefined) continue;
+      if (!d.world) presented.push(d.position-1);
+      presented.push(d.position);
+    }
     const included:string[]=[];
     if (items.length) included.push("dialogue");
     if (added) included.push("recalled");
@@ -106,7 +114,7 @@ export function actorProjection(frame:ActorFrame,event:ActorEvent,limit=DEFAULT_
       memoryStats:{count:view.events.length,bytes:view.bytes,truncated:recorded!.truncated,
         omitted:recorded!.truncated ? undefined : view.omitted},
     } : {included,get context(){ return render(); }};
-    return Object.assign(prompt,{event,privateWords,visible:items.length,recalled,
+    return Object.assign(prompt,{event,privateWords,visible:items.length,recalled,presented,
       ...(data.shared?.length?{shared:data.shared}:{})});
   }
 
@@ -129,7 +137,7 @@ export function actorProjection(frame:ActorFrame,event:ActorEvent,limit=DEFAULT_
     for (const {item,i} of original.lines()) {
       if (skip) {
         const saved=speech[--skip];
-        if (item!==saved && evidence(item)!==evidence(saved)) return;
+        if (i!==saved.position || item!==saved && evidence(item)!==evidence(saved)) return;
         continue;
       }
       // Count the same run headers as actorHistory, from newest to oldest.

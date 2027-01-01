@@ -11,8 +11,8 @@ import { stringify } from "smol-toml";
 import { sendPersonaChatMessage } from "../src/studio-chat.js";
 import { createUseEmaRoutes } from "../src/routes.js";
 import { hash } from "node:crypto";
-import type { ActorBinding } from "@prism-shadow/ema-actor";
-import { actorEvidence } from "@prism-shadow/ema-actor/evidence.js";
+import type { ActorBinding } from "@prism-shadow/ema-penguin/observation.js";
+import { actorEvidence } from "@prism-shadow/ema-cognition/evidence.js";
 import { readRuntimeCheckpoint } from "@prism-shadow/ema-penguin/runtime-lease.js";
 import { startActor } from "../src/services/actor-host.js";
 import { DEFAULT_ACTOR_CONTEXT_BYTES } from "@prism-shadow/ema-memory/cognition/dialogue.js";
@@ -37,7 +37,7 @@ import { memoryReader, MemoryReaders } from "../src/services/memory-reader.js";
 import { localMemory, noMemory, withReaders } from "../src/services/session-memory.js";
 import { assembleActorTurn, resolveActorContext } from "../src/services/actor-context.js";
 import { dispatchWorldInputToAgentSession, receivedMessage } from "../src/services/world-dispatch.js";
-import { chatStore, enqueueCompanionTurn, getPersonaChatState, prepareWorldDelivery, resetPersonaChatState } from "../src/services/chat-session.js";
+import { ChatArchiveError, chatStore, enqueueCompanionTurn, getPersonaChatState, prepareWorldDelivery, resetPersonaChatState } from "../src/services/chat-session.js";
 
 vi.mock("@prismshadow/penguin-core", async original=>({
   ...await original<typeof penguin>(), streamProjectModel:vi.fn(),
@@ -632,7 +632,7 @@ it.each(["preflight","unknown","commit","silent"])("only resumes a clean handle 
     const turn=await pending;
     expect(accepted).toHaveBeenCalledOnce();
     if(fault==="silent")turn.commit();
-    else expect(()=>turn.commit(()=>{throw Error("failed append")})).toThrow();
+    else expect(()=>turn.commit([], "unclaimed")).toThrow(ChatArchiveError);
   }
   const clean=fault==="preflight"||fault==="silent";
   if(!clean)delete before.actorSession!.handle;
@@ -1198,7 +1198,7 @@ it.each(["queued","ready","empty","join","busy","expired","expiring"])("prioriti
       {...ctx.installation(),log:ctx.chat,audience,ceiling:6144})!;
     const batch=mode==="queued" ? [{...input,id:"schedule",content:"列车时刻表。".repeat(200)},question] : [question];
     const turn=await runForeground(ctx,{frame,audience,batch,prompt:question.content});
-    turn.commit(chat=>chat.messages.push(...batch.map(m=>receivedMessage(m,Date.now()))));
+    turn.commit(batch.map(m=>receivedMessage(m,Date.now())));
   },f.dir);
   let closing:Promise<void>|undefined;
   try {
@@ -1355,17 +1355,13 @@ it.each([true,false])("predicts only after a committed letter for older gaps (co
     expect(f.tasks[0].text).toContain("昨天买好车票");
     expect(f.tasks[0].text).not.toContain("白鹭湖");
     await nextTurn();
+    const lines=[receivedMessage(input,Date.now())];
+    expect(pick).not.toHaveBeenCalled();
     if (committed) {
-      expect(pick).not.toHaveBeenCalled();
-      turn.commit(log=>{
-        expect(pick).not.toHaveBeenCalled();
-        log.messages.push(receivedMessage(input,Date.now()));
-      });
+      turn.commit(lines);
       await vi.waitFor(()=>expect(pick).toHaveBeenCalledOnce());
     } else {
-      const fail=vi.fn(()=>{throw Error("failed append")});
-      expect(()=>turn.commit(fail)).toThrow();
-      expect(fail).toHaveBeenCalledOnce();
+      expect(()=>turn.commit(lines,"unclaimed")).toThrow(ChatArchiveError);
       expect(f.chat().actorSession).toBeUndefined();
       expect(pick).not.toHaveBeenCalled();
     }
@@ -1508,7 +1504,7 @@ it("does not use a late attachment as a new recall cue",async()=>{
   const {pick,input,context}=memoryFixture(false,true);
   const supplement={...input,id:"2",metadata:{lateMediaEnrichFor:input.id}};
   const turn=await runForeground(await context(),{audience:{world,channel},batch:[supplement],prompt:input.content});
-  turn.commit(log=>log.messages.push(receivedMessage(supplement,Date.now())));
+  turn.commit([receivedMessage(supplement,Date.now())]);
   await nextTurn();
   expect(pick).not.toHaveBeenCalled();
 });
@@ -2066,7 +2062,7 @@ it.each(["warm","404","fixed"])("uses the whole exchange in place of one reader,
   expect(frame.context).not.toContain("青竹湾南门");
   input.content="去哪儿？";
   const turn=await runForeground(ctx,{frame,audience,batch:[input],prompt:input.content});
-  turn.commit(log=>log.messages.push(receivedMessage(input,now)));
+  turn.commit([receivedMessage(input,now)]);
   await nextTurn();
   const bytes=Buffer.byteLength(frame.identity)+Buffer.byteLength(f.tasks[0].text.split("\n"+input.content)[0]);
   if(mode==="fixed"){

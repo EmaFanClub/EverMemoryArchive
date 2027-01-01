@@ -3,7 +3,7 @@ import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { hash } from "node:crypto";
-import type { ActorBinding } from "@prism-shadow/ema-actor";
+import type { ActorBinding } from "@prism-shadow/ema-penguin/observation.js";
 import { withSnapshot } from "@prism-shadow/ema-core/snapshot.js";
 import type { Actors } from "./actor-host.js";
 

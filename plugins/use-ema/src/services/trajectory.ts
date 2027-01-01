@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { ActorStore } from "@prism-shadow/ema-actor/store.js";
+import { ActorReader } from "@prism-shadow/ema-transcript/reader.js";
 import { readingRoute, readPageReceipts } from "@prism-shadow/ema-world/reading/index.js";
 import type { RouteKey } from "@prism-shadow/ema-core/config.js";
 import {
@@ -218,7 +218,7 @@ export function getTrajectory(
   try {
     const archived: typeof routeDays = [];
     const later = new Map<TrailEvent, number>();
-    const history = new ActorStore(dir).scan(m => {
+    const history = new ActorReader(dir).scan(m => {
       if (!m || m.id === "msg_greeting_1" || (m.role !== "user" && m.role !== "companion")) return;
       const source = !pin && m.world === undefined && m.channel === undefined
         ? 0 : sources.findIndex(s => m.world === s.world && m.channel === s.channelId);

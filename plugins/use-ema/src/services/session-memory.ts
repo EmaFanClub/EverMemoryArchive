@@ -1,6 +1,6 @@
-import type { ActorBinding, ActorSession } from "@prism-shadow/ema-actor";
-import { actorEvidence, type ActorEvidence } from "@prism-shadow/ema-actor/evidence.js";
-import type { AutonomousMemory } from "@prism-shadow/ema-penguin/observation.js";
+import type { ActorSession } from "@prism-shadow/ema-actor";
+import { actorEvidence, type ActorAudience, type ActorEvidence } from "@prism-shadow/ema-cognition/evidence.js";
+import type { ActorBinding, AutonomousMemory } from "@prism-shadow/ema-penguin/observation.js";
 import { actorFrame, actorProjection, recallMemory, sceneWindow, type ActorFrame } from "@prism-shadow/ema-memory";
 import { actorHistory } from "@prism-shadow/ema-memory/cognition/dialogue.js";
 import { actorCurrent, type ActorEvent } from "@prism-shadow/ema-cognition/context-perception.js";
@@ -16,7 +16,7 @@ import { encounter, sharedRecall } from "./shared-turn.js";
 export type MemoryInput = {
   actor:string; projectId:string; instance?:string; log?:{resetId?:string};
   event:ActorEvent; now:number; budget:number;
-  audience?:{world:string;channel:string;scope?:string};
+  audience?:ActorAudience;
 };
 export type MemoryLine = { role:"user"|"companion"; text:string; at:string };
 export type MemoryTurn = {

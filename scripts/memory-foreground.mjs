@@ -33,6 +33,8 @@ if(rev)packages.push("packages/");
 // Only a historical Git blob may use the pre-split layout. The loader always
 // runs in the current workspace, next to the current plugin dependencies.
 const priorLayout=rev && !git("ls-tree","-d","--name-only",rev,"plugins/use-ema").trim();
+// Before Transcript owned appends, the selected runner took a writer, not rows.
+const priorTranscript=rev && !git("ls-tree","-d","--name-only",rev,"packages/ema-transcript").trim();
 // The old source tree exists only in Git. Resolve its external imports from
 // the workspace packages that still declare them, not a stale node_modules.
 const legacyDeps=new Map();
@@ -178,12 +180,13 @@ export async function foreground({log,turns,identity="A".repeat(985)},{read=lexi
    }
    started=performance.now();
    const turn=await runForeground(ctx,view,{onSubmitted(){}},store);
-   chat=turn.commit(saved=>{
-    if(scene!==undefined)return;
+   const lines=[];
+   if(scene===undefined){
     const at=new Date(now).toISOString();
-    saved.messages.push({id,...audience,text,at,senderId,senderName,role:"user",speaker:"player"});
-    if(t.answer!==undefined||["webui","hd0","studio"].includes(world))saved.messages.push({id:"actor-"+i,...audience,at,role:"companion",speaker:safeId,text:t.answer??""});
-   });
+    lines.push({id,...audience,text,at,senderId,senderName,role:"user",speaker:"player"});
+    if(t.answer!==undefined||["webui","hd0","studio"].includes(world))lines.push({id:"actor-"+i,...audience,at,role:"companion",speaker:safeId,text:t.answer??""});
+   }
+   chat=turn.commit(priorTranscript?saved=>{saved.messages.push(...lines)}:lines);
    await tick();
    if(fail)throw fail;
    out.push({...sent,included:turn.included,bytes:bytes(sent.prompt),recalled:chat.actorSession?.recalled??[]});

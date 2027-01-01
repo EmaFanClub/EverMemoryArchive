@@ -11,7 +11,7 @@ import {
   approximateMessagesTokens,
   approximateTokens,
 } from "@prismshadow/penguin-core/context-limits";
-import type { LiveConversationTurn } from "@prism-shadow/ema-actor/evidence.js";
+import type { LiveConversationTurn } from "@prism-shadow/ema-cognition/evidence.js";
 import { privateOrigin } from "@prism-shadow/ema-world/settings.js";
 import { acknowledgedMessageIds, type WorldPost } from "@prism-shadow/ema-action";
 import { XMLParser } from "fast-xml-parser";

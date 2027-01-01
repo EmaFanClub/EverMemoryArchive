@@ -13,7 +13,8 @@ import { loadOrCreateCognitiveState } from "@prism-shadow/ema-persona/state.js";
 import { readActivityStoreSnapshot } from "./activity-archive.js";
 import { readArchiveIndex } from "@prism-shadow/ema-memory/archive/store.js";
 import { cognitionFor } from "@prism-shadow/ema-cognition/profile.js";
-import { committedActorTurns } from "@prism-shadow/ema-actor/evidence.js";
+import { committedActorTurns } from "@prism-shadow/ema-cognition/evidence.js";
+import { ActorReader } from "@prism-shadow/ema-transcript/reader.js";
 import { memoryModelsFor } from "@prism-shadow/ema-penguin/model.js";
 import type { EmaGlobalConfig } from "@prism-shadow/ema-penguin/project.js";
 import type { EmaPersonaActivityConfig } from "@prism-shadow/ema-penguin/activities.js";
@@ -23,7 +24,6 @@ import {
   warnNonFatal,
   type UseEmaRuntimeOptions,
 } from "../shared.js";
-import { chatStore } from "./chat-session.js";
 import { recordSessionBudgetSpend } from "./budget-ledger.js";
 import { resolvePenguinServerConnection } from "./model-catalog.js";
 import { personaExists, readActorProfile } from "./persona-store.js";
@@ -125,7 +125,7 @@ export function createCompanionMicroDreamCoordinator(options: DreamOptions &
     ...resolvePenguinServerConnection(options.runtime?.dataRoot),
     projectId: options.projectId || DEFAULT_PENGUIN_PROJECT_ID,
   });
-  const store = chatStore(personaDir);
+  const store = new ActorReader(personaDir);
   const reset = store.head()?.resetId;
   const pinned = options.globalCfg.activities?.personas?.[safeId];
   const { dialogue } = cognitionFor(options.globalCfg, safeId);

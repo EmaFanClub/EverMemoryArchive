@@ -3,10 +3,9 @@ import { DatabaseSync } from "node:sqlite";
 import { setTimeout as delay } from "node:timers/promises";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import type { ActorAudience } from "@prism-shadow/ema-actor";
-import {
-  ActorStore, ActorStoreError as ChatArchiveError, type ActorMessage, type ActorStoreChat,
-} from "@prism-shadow/ema-actor/store.js";
+import type { ActorAudience } from "@prism-shadow/ema-cognition/evidence.js";
+import { ActorStore } from "@prism-shadow/ema-transcript/store.js";
+import { ActorStoreError as ChatArchiveError, type ActorMessage, type ActorStoreChat } from "@prism-shadow/ema-transcript/reader.js";
 import { privateOrigin } from "@prism-shadow/ema-world/settings.js";
 import { worldSpeaker } from "@prism-shadow/ema-cognition/speaker.js";
 import type { WorldPost } from "@prism-shadow/ema-action";
@@ -183,13 +182,13 @@ export function actorArchive(id: string, personasDir: string, displayName?: stri
 /** Both delivery paths use the same receipt identity. Old device IDs did
  * not include the world, so only match them against that world's rows. */
 export function recordWorldPost(store: ReturnType<typeof chatStore>, seed: Omit<PersonaChatSession,"messages">,
-  post: WorldPost & { channel: string; sentAtMs: number }, incoming?: readonly PersonaChatMessage[]) {
+  post: WorldPost & { channel: string; sentAtMs: number }, batch?: readonly PersonaChatMessage[] | {postStart:number}) {
   const { world, channel, messageId, text, sentAtMs } = post;
-  if (!messageId?.trim() || !text?.trim()) return false;
+  if (!messageId?.trim() || !text?.trim()) return;
   const id = "msg_c_post_" + crypto.hash("sha256", JSON.stringify([world, channel, messageId]));
   const legacy = "msg_c_life_" + crypto.hash("sha256", JSON.stringify([channel, messageId]));
   return store.append(seed, { id, role:"companion", speaker:seed.personaId, world, channel, text,
-    at:new Date(sentAtMs).toISOString() }, legacy, incoming);
+    at:new Date(sentAtMs).toISOString() }, legacy, batch);
 }
 
 /** Snapshot the chat generation before handing a draft to the device. This is

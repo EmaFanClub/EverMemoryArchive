@@ -4,7 +4,7 @@ import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { stringify } from "smol-toml";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { ActorStore } from "@prism-shadow/ema-actor/store.js";
+import { ActorStore } from "@prism-shadow/ema-transcript/store.js";
 import { acquireRuntimeLease, readRuntimeCheckpoint } from "@prism-shadow/ema-penguin/runtime-lease.js";
 import { routePin } from "../../ema-world-qqbot/src/pin.ts";
 

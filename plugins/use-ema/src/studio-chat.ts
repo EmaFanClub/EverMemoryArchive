@@ -208,14 +208,14 @@ export async function sendPersonaChatMessage(
 
     // Never commit to a directory replaced while the model was running.
     checkDirectory();
-    const latestChat = commit(latest => latest.messages.push(receivedMessage(input, nowMs), replyMsg), options?.receiptKey);
+    const latestChat = commit([receivedMessage(input, nowMs), replyMsg], options?.receiptKey);
     shared?.finish(!!replyMsg.text?.trim());
     noteTurn(directory, { ...route, kind: "chat",
       started: nowMs, ended: Date.now(), received: 1, posted: speech ? 1 : 0, shown: 0, preview: false, failed: false }, res.toolCalls);
 
     const motion = room?.finish();
     return {
-      reply: replyMsg,
+      reply: latestChat.messages.at(-1)!,
       ...(motion ? { motion } : {}),
       chat: latestChat,
       ...(usedModel ? { model: usedModel } : {}),

@@ -75,6 +75,7 @@
     "@prism-shadow/ema-memory": "workspace:*",
     "@prism-shadow/ema-penguin": "workspace:*",
     "@prism-shadow/ema-persona": "workspace:*",
+    "@prism-shadow/ema-transcript": "workspace:*",
     "@prism-shadow/ema-world": "workspace:*",
     "@prismshadow/penguin-core": "^0.2.21",
     "hono": "^4.13.16",

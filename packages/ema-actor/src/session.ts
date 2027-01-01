@@ -1,16 +1,4 @@
-import { hash, randomBytes, randomUUID } from "node:crypto";
-import { TurnActions, type PostTarget, type Worlds } from "@prism-shadow/ema-action";
-
-/** The caller binds the actor. An observation never grants access or selects an identity. */
-export interface ActorBinding {
-  directory: string;
-  persona: string;
-  space: string;
-  key: string;
-  source: string;
-  project: string;
-  privateDir: string;
-}
+import { hash, randomUUID } from "node:crypto";
 
 /**
  * One committed log, one replaceable model handle. A change of listener
@@ -24,20 +12,15 @@ export interface ActorSession {
   handle?: string;
   transport: "penguin" | "host";
   binding: string;
+  /** End of the warm delta we have accounted for, excluding the gaps below. */
   seen: number;
   /** First private exchange submitted on this handle, not on an older one. */
   privateFrom?: number;
-  /** Independent receipts during inference, as successive [start,end) gaps. */
+  /** Unpresented positions below seen, as successive [start,end) gaps. */
   late?: readonly number[];
   episodes?: string;
   /** Positions already brought back for this handle, not copies of the text. */
   recalled?: readonly number[];
-}
-
-export interface ActorAudience {
-  world: string;
-  channel: string;
-  scope?: string;
 }
 
 interface ActorLog {
@@ -57,32 +40,43 @@ interface Connection {
   /** One-use material must never enter a transport that another task can resume. */
   transient?: boolean;
   privateTurn?: boolean;
-  tools?: SessionTools;
+  /** Acquire the current turn's resources only for the resolved handle. */
+  open?(id: string): () => Promise<void>;
 }
 
-export interface SessionGrants {
-  turn?: TurnActions;
-  memory?: { from: string; recall(query: string): unknown };
-  validate(): void;
-}
-
-export interface SessionTools {
-  host: { open(session: string, grants: SessionGrants): () => Promise<void> };
-  worlds: Worlds;
-  targets?: readonly PostTarget[];
-  recall?(query: string): string;
-  validate(): void;
-}
-
-type Seen = Pick<ActorSession, "episodes" | "recalled">;
+type Submitted = Pick<ActorSession, "episodes" | "recalled"> & {
+  /** Exact log positions retained in the submitted projection. */
+  presented?: readonly number[];
+};
 export interface SessionTurn {
   readonly bound?: ActorSession;
   readonly active?: ActorSession;
-  render<T extends Seen>(id: string | undefined, project: (active: ActorSession | undefined, refs: readonly string[]) => T): T;
+  current(id?: string): ActorSession | undefined;
   bind(id: string): ActorSession | undefined;
 }
 
-const ref = () => randomBytes(12).toString("base64url");
+/** A new binding starts at the snapshot. Replacing its handle does not
+ * acknowledge missing inputs: only a submitted slice or real writes can. */
+function advance(previous: ActorSession | undefined, before: number, presented: readonly number[], written: readonly number[]) {
+  const from = previous?.seen ?? before;
+  const delivered = [...presented, ...written].sort((a,b) => a-b);
+  const seen = Math.max(from, (delivered.at(-1) ?? -1) + 1);
+  const gaps = [...(previous?.late ?? []), from, seen];
+  const late: number[] = [];
+  let next = 0;
+  for (let j=0; j<gaps.length; j+=2) {
+    let start = gaps[j];
+    const end = gaps[j+1];
+    while (next < delivered.length && delivered[next] < end) {
+      const i = delivered[next++];
+      if (i < start) continue;
+      if (start < i) late.push(start, i);
+      start = i+1;
+    }
+    if (start < end) late.push(start, end);
+  }
+  return late.length ? { seen, late } : { seen };
+}
 
 /** Execute once against one snapshot. The caller owns serialization and
  * durable storage. Only after the caller has validated the result can it
@@ -98,71 +92,50 @@ export async function runActorSession<T extends { sessionId: string }>(
   ]));
   const before = start.messages.length;
   const previous = start.actorSession;
-  // A borrowed or lost handle needs a cold prompt, not a different log.
-  const bound = !transient && previous?.binding === binding && previous.seen <= before ? previous : undefined;
+  // A one-use submission cannot borrow a handle. Its actual inputs still count.
+  const cursor = previous?.binding === binding && previous.seen <= before ? previous : undefined;
+  const bound = transient ? undefined : cursor;
   const active = bound?.handle ? bound : undefined;
   const current = (id?: string) => active?.handle === id ? active : undefined;
-  const { tools } = target;
-  const memory = tools?.recall && { from: ref(), recall: tools.recall };
-  const turn = tools && new TurnActions(tools, ref);
-  const refs: string[] = [];
-  if (memory) refs.push("from: " + memory.from);
-  if (turn?.here) refs.push(`here: ${turn.here} (${turn.names.join(", ")})`);
-  for (const { label, to } of turn?.targets ?? []) refs.push(label, "to: " + to);
 
-  let sent: Seen | undefined, close: (() => Promise<void>) | undefined;
+  let close: (() => Promise<void>) | undefined;
   let result: T;
   try {
     result = await submit({
-      active, bound,
-      render(id, project) {
-        const slice = project(current(id), refs);
-        sent = slice;
-        return slice;
-      },
+      active, bound, current,
       bind(id) {
-        if (tools) close = tools.host.open(id, { turn, memory, validate: tools.validate });
+        close = target.open?.(id);
         return current(id);
       },
     });
   } finally { await close?.(); }
-  const positions:number[] = [];
-
-  // A fallback after 404 can fit a different slice than the warm prompt.
-  function commit<L extends ActorLog>(latest: L, append?: (log: L) => void) {
+  // The caller supplies the rows its own writes actually committed. Other
+  // receipts may have interleaved, even in the same World and channel.
+  function commit(latest: ActorLog, positions: readonly number[] = [], sent?: Submitted) {
     const end = latest.messages.length;
     const stored = latest.actorSession;
     if (latest.personaId !== start.personaId || latest.agentId !== start.agentId ||
-        latest.resetId !== start.resetId || end < before) throw Error("Actor archive changed");
-    append?.(latest);
-    // Only this serialized foreground writes actorTurn. Device receipts can
-    // interleave its batches; only those gaps belong in the next warm prompt.
-    positions.length = 0;
-    const late:number[] = [];
-    let gap = before;
-    for (let i=before; i<latest.messages.length; i++) {
-      if (i<end && !(latest.messages[i] as {actorTurn?:number})?.actorTurn) continue;
-      if (gap<i) late.push(gap,i);
-      positions.push(i);
-      gap = i+1;
-    }
-    if (gap<end) late.push(gap,end);
+        latest.resetId !== start.resetId || end < before ||
+        positions.some(i => !Number.isSafeInteger(i) || i<before || i>=end))
+      throw Error("Actor archive changed");
     const resumed = current(result.sessionId);
-    const {episodes, recalled} = sent ?? {};
-    const remembered = episodes ?? resumed?.episodes;
-    const privateFrom = resumed?.privateFrom ?? (target.privateTurn && end < latest.messages.length ? end : undefined);
+    // No snapshot preserves the same handle's markers. An explicit empty
+    // snapshot replaces them, but does not acknowledge any history.
+    const {episodes, recalled} = sent ?? resumed ?? {};
+    const presented = sent?.presented ?? [];
+    if (presented.some(i => !Number.isSafeInteger(i) || i<0 || i>=before)) throw Error("Invalid projection");
+    const privateFrom = resumed?.privateFrom ?? (target.privateTurn ? positions[0] : undefined);
     const next: ActorSession = {
       id: previous?.id ?? "actor-" + randomUUID(), start: previous?.start ?? before,
       ...(!transient ? { handle: result.sessionId } : {}),
-      transport, binding, seen: latest.messages.length,
+      transport, binding, ...advance(cursor, before, presented, positions),
       ...(!transient && privateFrom !== undefined ? {privateFrom} : {}),
-      ...(late.length ? {late} : {}),
-      ...(!transient && remembered ? { episodes: remembered } : {}),
+      ...(!transient && episodes ? {episodes} : {}),
       ...(!transient && recalled?.length ? { recalled } : {}),
     };
     latest.actorSession = next;
     // Even a silent turn must restore the handle withdrawn before submission.
-    return end !== next.seen || JSON.stringify(stored) !== JSON.stringify(next);
+    return positions.length > 0 || JSON.stringify(stored) !== JSON.stringify(next);
   }
-  return { result, commit, positions };
+  return { result, commit };
 }

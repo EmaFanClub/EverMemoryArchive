@@ -1,7 +1,8 @@
 import { it, expect, afterEach } from "vitest";
 import { hash } from "node:crypto";
 import { openSync,closeSync,mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync, existsSync } from "node:fs";
-import { ActorStore, ActorStoreError, historyWindow, type ActorMessage } from "@prism-shadow/ema-actor/store.js";
+import { ActorStore } from "@prism-shadow/ema-transcript/store.js";
+import { ActorStoreError, historyWindow, type ActorMessage } from "@prism-shadow/ema-transcript/reader.js";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { echoesPrivate } from "@prism-shadow/ema-action/private-quote.js";
@@ -10,7 +11,7 @@ import { privateOrigin } from "@prism-shadow/ema-world/settings.js";
 import { actorFrame, actorProjection, type ActorFrame } from "../src/cognition/projection.js";
 import { recallMemory, sceneWindow } from "../src/cognition/recall.js";
 import { prepareEpisodes } from "../src/cognition/continuous-memory.js";
-import { actorEvidence, committedActorTurns, scanDialogue, type DialogueItem } from "@prism-shadow/ema-actor/evidence.js";
+import { actorEvidence, committedActorTurns, scanDialogue, type DialogueItem } from "@prism-shadow/ema-cognition/evidence.js";
 import { DEFAULT_ACTOR_CONTEXT_BYTES, actorDialogue, actorHistory, dialogueRow, evidence, memoryScope, sizeOf, suffix } from "../src/cognition/dialogue.js";
 import { memoryCue, microDream, prepareMicroDream, recollect } from "../src/cognition/memory-association.js";
 import { runActorSession, type ActorSession } from "@prism-shadow/ema-actor";
@@ -256,6 +257,7 @@ it("predicts positions only, then restores intact earlier words and corrections 
   expect(view.context).toMatch(/南站.*不能漏掉.*到时候见.*小春.*改在北站.*要出门/s);
   expect(view.context).not.toMatch(/杜撰|excluded|hidden-route/);
   expect(view.recalled).toEqual([1,2]);
+  expect(view.presented).toEqual([0,1,2,5]);
   expect(echoesPrivate("那到时候见",view.privateWords)).toBe(true);
   const active={id:"live",start:0,binding:"bound",transport:"penguin" as const,seen:6,recalled:view.recalled};
   const warm=actorProjection({...frame,dialogue:[]},"message",8200,dream,active);
@@ -269,6 +271,7 @@ it("predicts positions only, then restores intact earlier words and corrections 
   const late={...active,recalled:[1],late:[2,3] as [number,number]};
   const delta=actorProjection({...frame,dialogue:actorHistory(log,actor,now,here,late)},"message",8200,dream,late);
   expect(delta.context.split("北站")).toHaveLength(2);
+  expect(delta.presented).toEqual([2]);
   expect(delta.included).toEqual(["dialogue"]);
   const short=actorProjection(frame,"message",Buffer.byteLength(view.context)-1,dream);
   expect(short.context).not.toMatch(/南站|到时候见/);
@@ -338,15 +341,14 @@ it("does not resend a known position when switching rooms moves the directory ed
     expect(plan?.picks.map(p=>p.index)).toEqual([index]);
     const turn=await runActorSession(log,target,async session=>{
       const hand=recollect(log,actor,now,here,[index],visible);
-      const view=session.render("live",active=>{
-        expect(active).toMatchObject({id,handle:"live"});
-        const delta={...frame,dialogue:actorHistory(log,actor,now,here,active,limit)};
-        return actorProjection(delta,"message",limit,hand,active);
-      });
+      const active=session.current("live");
+      expect(active).toMatchObject({id,handle:"live"});
+      const delta={...frame,dialogue:actorHistory(log,actor,now,here,active,limit)};
+      const view=actorProjection(delta,"message",limit,hand,active);
       sent.push(view.included.includes("recalled"));
-      return {sessionId:"live"};
+      return {sessionId:"live",view};
     });
-    turn.commit(log);
+    turn.commit(log,[],turn.result.view);
   }
   expect(sent).toEqual([true,true,false]);
 });
@@ -1010,6 +1012,7 @@ it("completes a cold view at its exact escaped size without spending the activit
   expect(full.context).not.toContain("excluded");
   expect(full.episodeKey).toBe(direct.episodeKey);
   expect(full.recalled).toEqual([1,5]);
+  expect(full.presented).toEqual([0,1,4,5,6,7]);
   expect(echoesPrivate("更早的暗号",full.privateWords)).toBe(true);
   expect(echoesPrivate("更早的暗号",direct.privateWords)).toBe(false);
 });
@@ -1021,6 +1024,7 @@ it.each(["escaped","clipped"])("charges the actual extra bytes of %s dialogue, n
   const view=(size:number)=>actorProjection({actor,experience:[],scenes:[],
     dialogue:actorHistory(log,actor,now,undefined,undefined,size)},"message",size);
   const direct=view(limit), exact=Buffer.byteLength(view(40*1024).context);
+  expect(direct.presented).toEqual([2,3]);
   let credit=0;
   await microDream(log,actor,now,undefined,"回忆",async(system,index,cue)=>{
     credit=Buffer.byteLength(system)+Buffer.byteLength(index+"\n眼前："+cue);

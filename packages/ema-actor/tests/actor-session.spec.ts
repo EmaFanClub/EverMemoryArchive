@@ -1,101 +1,49 @@
-import { expect, it, onTestFinished, vi } from "vitest";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { ActorStore, type ActorMessage } from "../src/store.js";
-import { actorEvidence, committedActorTurns } from "../src/evidence.js";
+import { expect, it } from "vitest";
 import { runActorSession, type ActorSession } from "../src/session.js";
 
 const route = { world:"group", channel:"group:x", scope:"friends", transport:"penguin" as const,
   project:"home", identity:"actor:model" };
-const line = (text: string) => ({ role:"companion" as const, speaker:"a", at:"2026-01-01", text,
-  world:route.world, channel:route.channel });
-const archive = () => ({ personaId:"a", agentId:"a", messages:[line("first")], actorSession:undefined as ActorSession | undefined });
+const archive = () => ({ personaId:"a", agentId:"a", messages:["first"], actorSession:undefined as ActorSession | undefined });
 
-const lines = (log: {personaId:string; messages:ActorMessage[]}, active?:ActorSession) =>
-  Array.from(actorEvidence(log,"a",Date.now(),route).lines(active), ({item}) => item).reverse();
-
-function stored(log: {personaId:string; actorSession?:ActorSession; messages:ActorMessage[]}) {
-  const home = mkdtempSync(join(tmpdir(),"ema-session-")), dir = join(home,log.personaId);
-  onTestFinished(()=>rmSync(home,{recursive:true,force:true}));
-  mkdirSync(dir);
-  const store = new ActorStore(dir);
-  store.update({...log,agentId:log.personaId,title:"",updatedAt:"",messages:log.messages.map((m,i)=>({...m,id:"m"+i}))},()=>true);
-  return store;
-}
-
-it("advances over the submitted turn, not over independent receipts arriving during it", async () => {
+it("accounts for explicit writes, not interleaved receipts or the log tail", async () => {
   const log = archive();
-  const first = await runActorSession(log, route, async ({active}) => {
-    expect(active).toBeUndefined();
-    log.messages.push(line("arrived during inference"));
-    return { sessionId:"one" };
-  });
-  first.commit(log, () => log.messages.push(line("already observed")));
-  log.messages.push(line("arrived after"), {...line("different audience"), channel:"group:y"});
-  const restored = JSON.parse(JSON.stringify(log)) as typeof log;
-  const second = await runActorSession(restored, route, async ({active}) => {
-    expect(active?.handle).toBe("one");
-    expect(lines(restored, active).map(m => [m.self, !!m.elsewhere]))
-      .toEqual([["arrived during inference", false], ["arrived after", false], ["different audience", true]]);
-    return { sessionId:"one" };
-  });
-  second.commit(restored);
-  expect(lines(restored, restored.actorSession)).toEqual([]);
-  expect(lines(restored)).toHaveLength(5);
-});
-
-it("delivers only the gaps between already recorded World acknowledgements on a warm resume", async () => {
-  const log = { ...archive(), messages: [] as ActorMessage[] };
-  const turn = await runActorSession(log, route, async () => ({ sessionId:"one" }));
-  log.messages.push(line("before"), { ...line("ask"), role:"user", actorTurn:2 },
-    { ...line("same"), actorTurn:2 }, line("same"), { ...line("again"), actorTurn:5 }, line("after"));
-  turn.commit(log);
+  const first = await runActorSession(log, route, async () => ({sessionId:"one"}));
+  log.messages.push("independent", "incoming", "first reply", "another receipt", "second reply", "after");
+  first.commit(log, [2,3,5]);
   const saved = JSON.parse(JSON.stringify(log)) as typeof log;
-  const next = await runActorSession(saved, route, async ({active}) => {
-    expect(active?.handle).toBe("one");
-    expect(lines(saved, active).map(m => m.self)).toEqual(["before","same","after"]);
-    return { sessionId:"one" };
+  const silent = await runActorSession(saved, route, async ({active}) => {
+    expect(active).toMatchObject({seen:6, late:[1,2,4,5]});
+    return {sessionId:"one"};
   });
-  expect(turn.positions).toEqual([1,2,4]);
-  expect(lines(saved)).toHaveLength(6);
-  next.commit(saved);
-  expect(lines(saved, saved.actorSession)).toEqual([]);
+  expect(silent.commit(saved)).toBe(false);
+  const next = await runActorSession(saved, route, async () => ({sessionId:"one"}));
+  next.commit(saved, [], {presented:[4,6]});
+  expect(saved.actorSession).toMatchObject({seen:7, late:[1,2]});
 });
 
-it("does not consolidate a replayed World batch, even after its cursor or directly after the original", () => {
-  const actorSession:ActorSession = {id:"s",start:0,seen:5,transport:"penguin",binding:"test"};
-  const ask = {...line("question"),role:"user" as const,speaker:"player",actorTurn:1};
-  const reply = {...line("reply"),actorTurn:1};
-  const log = {personaId:"a",actorSession,messages:[ask,reply,{...ask,actorTurn:3},ask,reply]};
-  const store = stored(log), scan = vi.spyOn(store,"scan");
-  expect(committedActorTurns(store,{}).turns.map(t=>t.turnIndex)).toEqual([2,3]);
-  expect(committedActorTurns(store,{s:3}).turns).toEqual([]);
-  expect(scan).toHaveBeenCalledWith(expect.any(Function),3);
-  const batch = [ask,ask,reply,reply];
-  expect(committedActorTurns(stored({...log,messages:[...batch,...batch]}),{}).turns.map(t=>t.turnIndex)).toEqual([4]);
-});
-
-it("stops D0 at the next channel and discards a scan across a reset", () => {
-  const actorSession:ActorSession = {id:"old",start:0,seen:3,transport:"penguin",binding:"test"};
-  const store = stored({personaId:"a",actorSession,messages:[
-    line("one"), {...line("two"),channel:"group:y"}, line("three"),
-  ]});
-  expect(committedActorTurns(store,{}).turns.map(t=>t.turnIndex)).toEqual([1]);
-  expect(committedActorTurns(store,{old:1}).turns.map(t=>t.turnIndex)).toEqual([2]);
-  const head = store.head()!;
-  store.reset({...head,resetId:"reset",actorSession:{...actorSession,id:"new",seen:1},messages:[{...line("new"),id:"new"}]});
-  vi.spyOn(store,"head").mockReturnValueOnce(head);
-  expect(committedActorTurns(store,{})).toEqual({sessionId:"",turns:[]});
+it("keeps missing inputs, not a rejected warm render, when replacing a handle", async () => {
+  const log = archive();
+  const first = await runActorSession(log, route, async () => ({sessionId:"old"}));
+  first.commit(log, [], {episodes:"old", recalled:[0]});
+  log.messages.push("pending", "shown");
+  const retry = await runActorSession(log, route, async ({current}) => {
+    expect(current("old")?.episodes).toBe("old");
+    expect(current("fresh")).toBeUndefined();
+    return {sessionId:"fresh"};
+  });
+  retry.commit(log, [], {presented:[2]});
+  expect(log.actorSession).toMatchObject({handle:"fresh",seen:3,late:[1,2]});
+  expect(log.actorSession?.episodes).toBeUndefined();
+  expect(log.actorSession?.recalled).toBeUndefined();
+  const final = await runActorSession(log,route,async () => ({sessionId:"fresh"}));
+  final.commit(log, [], {presented:[1]});
+  expect(log.actorSession?.late).toBeUndefined();
 });
 
 it("keeps a single handle when the listener changes, not when authority or transport changes", async () => {
   const log = archive();
-  const run = await runActorSession(log, route, async turn => {
-    turn.render("one", () => ({episodes:"slice"}));
-    return {sessionId:"one"};
-  });
-  run.commit(log);
+  const run = await runActorSession(log, route, async () => ({sessionId:"one"}));
+  run.commit(log, [], {episodes:"slice", recalled:[0]});
   const before = log.actorSession;
   for (const change of [{identity:"new"},{grant:"changed"},{project:"another"},{transport:"host" as const}]) {
     await expect(runActorSession(log, {...route, ...change}, async ({active,bound}) => {
@@ -114,7 +62,11 @@ it("keeps a single handle when the listener changes, not when authority or trans
     change.commit(log);
   }
   expect(log.actorSession).toEqual(before);
-  expect(log.messages).toEqual([line("first")]);
+  expect(log.messages).toEqual(["first"]);
+  const empty = await runActorSession(log, route, async () => ({sessionId:"one"}));
+  empty.commit(log, [], {});
+  expect(log.actorSession?.episodes).toBeUndefined();
+  expect(log.actorSession?.recalled).toBeUndefined();
 });
 
 it("can recover a bound log without lending a missing transport handle", async () => {
@@ -141,22 +93,24 @@ it("commits a one-use turn without exposing either transport to the other", asyn
   const first = await runActorSession(log, route, async () => ({sessionId:"previous"}));
   first.commit(log);
   const id = log.actorSession!.id;
-  const media = await runActorSession(log, {...route, transient:true}, async ({active,bound,render}) => {
+  log.messages.push("not yet submitted");
+  const media = await runActorSession(log, {...route, transient:true}, async ({active,bound}) => {
     expect(active).toBeUndefined();
     expect(bound).toBeUndefined();
-    render("image", () => ({episodes:"one-off"}));
     return {sessionId:"image"};
   });
-  media.commit(log, () => log.messages.push(line("confirmed")));
-  expect(log.actorSession).toMatchObject({id, seen:2});
+  log.messages.push("confirmed");
+  media.commit(log, [2], {episodes:"one-off"});
+  expect(log.actorSession).toMatchObject({id, seen:3, late:[1,2]});
   expect(log.actorSession).not.toHaveProperty("handle");
   expect(log.actorSession).not.toHaveProperty("episodes");
   const next = await runActorSession(log, route, async ({active}) => {
     expect(active).toBeUndefined();
     return {sessionId:"fresh"};
   });
-  next.commit(log);
-  expect(log.actorSession).toMatchObject({id, handle:"fresh", seen:2});
+  next.commit(log, [], {presented:[1]});
+  expect(log.actorSession).toMatchObject({id, handle:"fresh", seen:3});
+  expect(log.actorSession?.late).toBeUndefined();
 });
 
 it("persists a successful silent turn when the archive lent its handle during submission", async () => {

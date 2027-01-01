@@ -6,7 +6,8 @@ import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync
   rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { ACTOR_STORE_FILE, ActorStore, ActorStoreError, type ActorStoreChat, type ActorStoreMessage } from "../src/store.js";
+import { ACTOR_STORE_FILE, ActorStoreError, type ActorStoreChat, type ActorStoreMessage } from "../src/reader.js";
+import { ActorStore } from "../src/store.js";
 
 const roots:string[]=[];
 afterEach(()=>{
@@ -74,8 +75,8 @@ it("appends a late ACK and commits a silent pair, cursor and receipt without rea
   sql(store.file,`CREATE TRIGGER no_rewrite BEFORE UPDATE ON messages BEGIN SELECT RAISE(ABORT,'old row'); END;
     CREATE TRIGGER no_delete BEFORE DELETE ON messages BEGIN SELECT RAISE(ABORT,'old row'); END;`);
   const parse=vi.spyOn(JSON,"parse");
-  expect(other.append(ack,speech("ack"))).toBe(true);
-  expect(other.append(ack,speech("ack"))).toBe(false);
+  expect(other.append(ack,speech("ack"))).toEqual({start:1,end:2,fresh:true});
+  expect(other.append(ack,speech("ack"))).toBeUndefined();
   const result=store.update(start,(chat,has)=>{
     expect(has("ack","old-key","web")).toBe(true);
     expect(chat.messages.map(m=>m.id)).toEqual(["old","ack"]);
@@ -95,16 +96,23 @@ it("numbers each foreground ACK at the actual tail without revisiting previous b
   const start=store.update(seed(),chat=>{chat.messages.push(speech("old"));return true;});
   const ask={...speech("ask"),role:"user" as const,speaker:"player"};
   const copy=vi.spyOn(start.messages,"slice"), parse=vi.spyOn(JSON,"parse");
-  expect(store.append(start,speech("first"),undefined,[ask])).toBe(true);
-  expect(other.append(head,speech("side"))).toBe(true);
-  expect(store.append(start,speech("next"),undefined,[])).toBe(true);
+  const first=store.append(start,speech("first"),undefined,[ask])!;
+  expect(first).toEqual({start:1,end:3,fresh:true});
+  const continuation={postStart:first.start};
+  const second=store.append(start,speech("second"),undefined,continuation);
+  expect(second).toEqual({start:3,end:4,fresh:true});
+  expect(other.append(head,speech("side"))).toEqual({start:4,end:5,fresh:true});
+  const next=store.append(start,speech("next"),undefined,continuation);
+  expect(next).toEqual({start:5,end:6,fresh:true});
   expect(copy).not.toHaveBeenCalled();
   expect(parse.mock.calls.some(([s])=>s.includes('"role"'))).toBe(false);
   parse.mockRestore();
-  expect(store.append(start,speech("next"),undefined,[])).toBe(false);
-  expect(store.append(start,speech("next"),undefined,[{...ask,id:"later"}])).toBe(true);
-  expect(store.read()?.messages.map(m=>[m.id,m.actorTurn])).toEqual([
-    ["old",undefined],["ask",2],["first",2],["side",undefined],["next",5],["later",6],
+  expect(store.append(start,speech("next"),undefined,continuation)).toBeUndefined();
+  expect(store.append(start,speech("next"),undefined,[{...ask,id:"later"}]))
+    .toEqual({start:6,end:7,fresh:false});
+  expect(store.read()?.messages.map(m=>[m.id,m.actorTurn,m.actorPost])).toEqual([
+    ["old",undefined,undefined],["ask",2,undefined],["first",2,undefined],["second",4,2],
+    ["side",undefined,undefined],["next",6,2],["later",7,undefined],
   ]);
 });
 

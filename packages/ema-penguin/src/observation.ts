@@ -1,6 +1,5 @@
 import type { PostTarget, World } from "@prism-shadow/ema-action";
 import { copies } from "@prism-shadow/ema-action/private-quote.js";
-import type { ActorBinding } from "@prism-shadow/ema-actor";
 import type { ActorEvent } from "@prism-shadow/ema-cognition/context-perception.js";
 import {
   attentionDue, resumeAttention, retryAttention, attentionDeadline, idleDeadline, restorableClock, type AttentionState,
@@ -8,6 +7,17 @@ import {
 import type { ConversationLens, ConversationVisualPorts, RoomPort } from "@prism-shadow/ema-world/scene";
 import { actorFaults } from "@prism-shadow/ema-world/trajectory.js";
 import { acquireRuntimeLease } from "./runtime-lease.js";
+
+/** The caller binds the actor. An observation never grants access or selects an identity. */
+export interface ActorBinding {
+  directory: string;
+  persona: string;
+  space: string;
+  key: string;
+  source: string;
+  project: string;
+  privateDir: string;
+}
 
 export type ContactTarget = {world:string; channel:string; outgoing:boolean};
 export type WorldObservation = {

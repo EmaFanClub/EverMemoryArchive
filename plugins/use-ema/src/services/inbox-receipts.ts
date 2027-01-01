@@ -3,7 +3,7 @@ import { useMedium } from "./text-world.js";
 import { hash, randomBytes, randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import type { ActorBinding } from "@prism-shadow/ema-actor";
+import type { ActorBinding } from "@prism-shadow/ema-penguin/observation.js";
 import { escapeXml } from "@prism-shadow/ema-cognition/input-xml.js";
 import type { EmaRouter, ContextSink, EmaInput } from "@prism-shadow/ema-world/interfaces.js";
 import type { ContextPerception } from "@prism-shadow/ema-cognition/context-perception.js";

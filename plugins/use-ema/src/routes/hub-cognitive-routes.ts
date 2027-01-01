@@ -10,7 +10,7 @@ import type { SimpleEmaRouter } from "@prism-shadow/ema-world/router.js";
 import { assertSafeId } from "../shared.js";
 import { getOrCreateBudgetLedgerForPersona } from "../services/budget-ledger.js";
 import { readCompanionDreamStatusSnapshot } from "../services/companion-lifecycle.js";
-import { chatStore } from "../services/chat-session.js";
+import { ActorReader } from "@prism-shadow/ema-transcript/reader.js";
 import { listPersonaIds, personaExists, resolveTargetPersonaId } from "../services/persona-store.js";
 import type { CompanionRuntime } from "../services/companion-runtime.js";
 import type { SenseRuntime } from "../services/sense-runtime.js";
@@ -195,7 +195,7 @@ export function registerHubCognitiveRoutes(
       const personaId = commandPersona(body.personaId, latestCfg);
       if (personaId instanceof Response) return personaId;
       const mode = body.mode ?? "d0";
-      const sessionId = mode === "d0" ? chatStore(join(latestCfg.personasDir, personaId)).head()?.actorSession?.id : undefined;
+      const sessionId = mode === "d0" ? new ActorReader(join(latestCfg.personasDir, personaId)).head()?.actorSession?.id : undefined;
       if (mode === "d0" && !sessionId) {
         return jsonRes({ error: `No committed Actor session for ${personaId}.` }, 400);
       }

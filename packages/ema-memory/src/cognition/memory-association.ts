@@ -1,8 +1,8 @@
 import { createHash } from "node:crypto";
-import { actorEvidence, unseen, type ActorEvidence, type DialogueItem } from "@prism-shadow/ema-actor/evidence.js";
+import { actorEvidence, unseen, type ActorAudience, type ActorEvidence, type DialogueItem } from "@prism-shadow/ema-cognition/evidence.js";
 import { clip } from "@prism-shadow/ema-cognition/context-perception.js";
 import { dialogueRow, evidence, sizeOf } from "./dialogue.js";
-import type { ActorAudience, ActorSession } from "@prism-shadow/ema-actor";
+import type { ActorSession } from "@prism-shadow/ema-actor";
 import { CONTINUOUS_WINDOW_MS } from "./continuous-memory.js";
 
 export type MemoryReader = (system:string, index:string, cue:string) => Promise<string>;

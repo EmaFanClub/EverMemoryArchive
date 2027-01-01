@@ -1,9 +1,10 @@
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ActorStore, type ActorStoreChat } from "@prism-shadow/ema-actor/store.js";
-import { actorEvidence, committedActorTurns } from "@prism-shadow/ema-actor/evidence.js";
+import { ActorStore } from "@prism-shadow/ema-transcript/store.js";
+import { type ActorStoreChat } from "@prism-shadow/ema-transcript/reader.js";
+import { actorEvidence, committedActorTurns } from "@prism-shadow/ema-cognition/evidence.js";
 import { actorHistory } from "../src/cognition/dialogue.js";
 import { runActorSession } from "@prism-shadow/ema-actor";
 import { echoesPrivate } from "@prism-shadow/ema-action/private-quote.js";
@@ -129,13 +130,41 @@ it("checks older originals even if a later summary used different words; ignores
   expect(snapshot()).toEqual(adopted);
 });
 
+it("rejects a replayed batch both beside the original and after a saved cursor", () => {
+  const base = {world:"qqbot",channel:"qqbot:group:friends",at,actorTurn:1};
+  const ask = {...base,role:"user" as const,speaker:"player",text:"question"};
+  const reply = {...base,role:"companion" as const,speaker:chat.personaId,text:"reply"};
+  const batch = [ask,ask,reply,reply];
+  chat.messages = [...batch,...batch,{...ask,actorTurn:9},ask,reply].map((m,i)=>({...m,id:"m"+i}));
+  chat.actorSession = {id:"s",start:0,transport:"penguin",binding:"local",seen:chat.messages.length};
+  const store = new ActorStore(directory);
+  store.update(chat,()=>true);
+  expect(committedActorTurns(store,{}).turns.map(t=>t.turnIndex)).toEqual([4,9]);
+  expect(committedActorTurns(store,{s:9}).turns).toEqual([]);
+});
+
+it("stops at a different channel and discards a scan spanning a reset", () => {
+  chat.actorSession = {id:"old",start:0,transport:"penguin",binding:"local",seen:3};
+  chat.messages = ["one","two","three"].map((text,i)=>({
+    role:"companion",speaker:chat.personaId,world:"group",channel:i===1?"group:y":"group:x",at,id:text,text,
+  }));
+  const store = new ActorStore(directory);
+  store.update(chat,()=>true);
+  expect(committedActorTurns(store,{}).turns.map(t=>t.turnIndex)).toEqual([1]);
+  expect(committedActorTurns(store,{old:1}).turns.map(t=>t.turnIndex)).toEqual([2]);
+  const head = store.head()!;
+  store.reset({...chat,resetId:"reset",actorSession:{...chat.actorSession,id:"new"}});
+  vi.spyOn(store,"head").mockReturnValueOnce(head);
+  expect(committedActorTurns(store,{})).toEqual({sessionId:"",turns:[]});
+});
+
 it("does not repeat a matched QQ bubble as the archive's joined reply to the same turn", () => {
   chat.actorSession = {id:"example", start:0, transport:"penguin", binding:"local", seen:3};
   const base = {world:"qqbot",channel:"qqbot:group:friends",at,actorTurn:1};
   chat.messages.push(
     {...base,id:"question",role:"user",speaker:"guest",text:"吃什么？"},
     {...base,id:"first",role:"companion",speaker:"river",text:"我先想想"},
-    {...base,id:"second",role:"companion",speaker:"river",text:"或者去散散步"},
+    {...base,actorTurn:3,actorPost:1,id:"second",role:"companion",speaker:"river",text:"或者去散散步"},
   );
   const store = new ActorStore(directory);
   store.update(chat,()=>true);
@@ -143,6 +172,8 @@ it("does not repeat a matched QQ bubble as the archive's joined reply to the sam
   expect(before).toContain("我先想想");
   const {turns} = committedActorTurns(store,{});
   expect(turns.map(t => t.turnId)).toEqual(["example#3"]);
+  // A scan that had already consumed the first ACK must still see the next one.
+  expect(committedActorTurns(store,{example:2}).turns.map(t => t.actionText)).toEqual(["或者去散散步"]);
   const sceneId = "live_example_3";
   appendColdArchiveRecord(join(directory,"cold-archive.sqlite"), {archiveId:"first",sceneId,title:"",setting:"",
     items:turnsToMemoryItems(sceneId,turns)});
@@ -150,6 +181,19 @@ it("does not repeat a matched QQ bubble as the archive's joined reply to the sam
     {sceneId,scope:base.channel,chapter:"live_runtime",summary:"商量去哪里"},
   ]}));
   expect(recallMemory(directory,chat,"先想想")).toBe(before);
+
+  // D0 has already archived #3 when another bubble and an independent ACK arrive.
+  const sent = {world:base.world,channel:base.channel,at,role:"companion" as const,speaker:"river"};
+  chat = store.update(chat, log => {
+    log.messages.push(
+      {...sent,id:"third",actorTurn:4,actorPost:1,text:"晚一点"},
+      {...sent,id:"device",text:"我先想想"},
+      {...sent,id:"fourth",actorTurn:6,actorPost:1,text:"等雨停了"},
+    );
+    return true;
+  });
+  expect(committedActorTurns(store,{example:3}).turns.map(t=>t.turnIndex)).toEqual([4,5,6]);
+  expect(recallMemory(directory,chat,"先想想")).toBe(before+"\n"+before);
 });
 
 it("searches each speaker's actual message, not the envelope or adjacent bubbles, even with only a cold copy", () => {

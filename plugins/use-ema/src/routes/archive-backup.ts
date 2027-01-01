@@ -33,7 +33,8 @@ import {
   resolveTargetPersonaId,
   sanitizeSingleLineText,
 } from "../services/persona-store.js";
-import { chatStore, studioSource, type PersonaChatMessage } from "../services/chat-session.js";
+import { ActorReader } from "@prism-shadow/ema-transcript/reader.js";
+import { studioSource, type PersonaChatMessage } from "../services/chat-session.js";
 import { readCompanionActivityStatusSnapshot } from "../services/companion-lifecycle.js";
 import { getTrajectory } from "../services/trajectory.js";
 import { handleBackupSnapshotRoute } from "./backup-snapshot.js";
@@ -49,7 +50,7 @@ export interface ArchiveRouteContext {
 
 function recentNote(directory: string) {
   let last: PersonaChatMessage | undefined;
-  chatStore(directory).scan(m => {
+  new ActorReader<PersonaChatMessage>(directory).scan(m => {
     if (m.role === "user" && typeof m.text === "string" && m.text.trim()) last = m;
   });
   if (!last) return;

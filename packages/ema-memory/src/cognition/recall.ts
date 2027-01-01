@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { basename } from "node:path";
-import { historyWindow, type ActorStoreChat } from "@prism-shadow/ema-actor/store.js";
-import { actorEvidence, isSnapshot, turnId, type ActorEvidence } from "@prism-shadow/ema-actor/evidence.js";
+import { historyWindow, type ActorStoreChat } from "@prism-shadow/ema-transcript/reader.js";
+import { actorEvidence, isSnapshot, turnId, type ActorEvidence } from "@prism-shadow/ema-cognition/evidence.js";
 import { clip, code, list, plain, row, type Episode } from "@prism-shadow/ema-cognition/context-perception.js";
 import { withSnapshot } from "@prism-shadow/ema-core/snapshot.js";
 import { sizeOf, suffix } from "./dialogue.js";
@@ -120,11 +120,13 @@ export function recallMemory(directory:string, source:ActorStoreChat | ActorEvid
   };
 
   const session = chat.actorSession;
-  for (const {item,start,end,received,sent} of original.lines(undefined,{quotes:true})) {
+  for (const {item,start,end,postEnd,received,sent} of original.lines(undefined,{quotes:true})) {
     const visitor = excerpt(received);
     const self = excerpt(sent);
     if (!visitor && !self) continue;
-    if (item.world && session && start >= session.start) matched.add(turnId(session.id,end));
+    if (item.world && session && start >= session.start) {
+      for (let cursor=end; cursor<=postEnd; cursor++) matched.add(turnId(session.id,cursor));
+    }
     const world = item.world ?? item.origin ?? "studio";
     const speaker = item.world ? item.senderName ?? "对方" : undefined;
     add("收到的原话", visitor, item.at, world, speaker);

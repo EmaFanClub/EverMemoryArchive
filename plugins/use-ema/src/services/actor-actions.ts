@@ -1,6 +1,5 @@
 import type { AmspRecord } from "@prismshadow/penguin-core";
-import type { ActInput, PostInput } from "@prism-shadow/ema-action";
-import type { SessionGrants } from "@prism-shadow/ema-actor";
+import type { ActInput, PostInput, TurnActions } from "@prism-shadow/ema-action";
 import { isDeepStrictEqual } from "node:util";
 import { setTimeout as delay } from "node:timers/promises";
 import type { PenguinRunningTools } from "../index.js";
@@ -8,6 +7,11 @@ import type { PenguinRunningTools } from "../index.js";
 export type ActorInputs = { post: PostInput; act: ActInput; recall: { from: string; query: string } };
 export type ActorTool = keyof ActorInputs;
 type Input = ActorInputs[ActorTool];
+type SessionGrants = {
+  turn?: TurnActions;
+  memory?: { from: string; recall(query: string): unknown };
+  validate(): void;
+};
 type Task = SessionGrants & {
   enqueue(work: () => unknown): Promise<unknown>;
   claimed: Set<string>;

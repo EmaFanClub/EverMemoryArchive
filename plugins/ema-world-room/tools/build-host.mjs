@@ -37,10 +37,11 @@ export async function buildHost(target) {
   for (const [name, {imports}] of Object.entries(metafile.inputs)) {
     // Keep real package boundaries for runtime ESM and the owner's shelf build.
     // Copy only reached JavaScript and its original exports, never an entire dist.
-    const leaf = /^packages\/(ema-actor|ema-world|ema-action-motion)\/(dist\/[\w/-]+\.js)$/.exec(name);
+    const leaf = /^packages\/(ema-transcript|ema-world|ema-action-motion)\/(dist\/[\w/-]+\.js)$/.exec(name);
     if (leaf) {
       const [, id, file] = leaf;
-      if (imports.some(i => i.external && (name !== "packages/ema-actor/dist/store.js" || !i.path.startsWith("node:"))))
+      if ((id === "ema-transcript" && file !== "dist/reader.js") ||
+          imports.some(i => i.external && (id !== "ema-transcript" || i.path !== "node:path")))
         throw Error("Unexpected EMA dependency: " + name);
       const pkg = "node_modules/@prism-shadow/" + id + "/";
       if (!files.has(pkg + "package.json")) include(pkg + "package.json", join(root, "packages", id, "package.json"));

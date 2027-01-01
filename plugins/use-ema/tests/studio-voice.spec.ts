@@ -2,7 +2,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { ACTOR_STORE_FILE, ActorStore } from "@prism-shadow/ema-actor/store.js";
+import { ActorStore } from "@prism-shadow/ema-transcript/store.js";
+import { ACTOR_STORE_FILE, ActorReader } from "@prism-shadow/ema-transcript/reader.js";
 import { MiniMaxTtsSynthesizer, DEFAULT_MINIMAX_TTS_MODEL } from "@prism-shadow/ema-cognition/senses/index.js";
 import type { PersonaChatMessage } from "../src/services/chat-session.js";
 import { voiceDelivery } from "../src/services/delivery.js";
@@ -102,7 +103,7 @@ describe("Studio voice, without an actor or QQ", () => {
     const { select, save, base, calls, file } = fixture();
     save([base]);
     const original = readFileSync(file);
-    const readAll = vi.spyOn(ActorStore.prototype, "read");
+    const readAll = vi.spyOn(ActorReader.prototype, "read");
     const r = await select();
     expect(r.status).toBe(200);
     expect(readAll).not.toHaveBeenCalled();

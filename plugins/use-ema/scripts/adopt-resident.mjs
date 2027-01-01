@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { isDeepStrictEqual as equal } from "node:util";
 import { parse } from "smol-toml";
-import { ActorStore } from "@prism-shadow/ema-actor/store.js";
+import { ActorReader } from "@prism-shadow/ema-transcript/reader.js";
 import { restorableClock } from "@prism-shadow/ema-cognition/attention.js";
 import { acquireRuntimeLease, readRuntimeCheckpoint } from "@prism-shadow/ema-penguin/runtime-lease.js";
 import { actorBinding } from "../src/services/actor-binding.ts";
@@ -96,7 +96,7 @@ function register(p, saved, world, lease, chat) {
     put(marker, { registered:true, instance, syncResult:{personaId:id,agentId} });
     if (contact) put(join(owner, "outside-grant.json"), { ...contact, instance });
     put(join(owner, "owner.json"), { instance, resident, enabled:false });
-    const store = new ActorStore(p.role);
+    const store = new ActorReader(p.role);
     check(equal(saved, lease.read()) && store.instance === instance && equal(chat, store.read()), "changed");
     const actor = Object.fromEntries(Object.entries(saved).filter(([k]) => !Object.hasOwn(world, k)));
     lease.commit(world, { ...actor, source });
@@ -117,7 +117,7 @@ export async function adopt(mode, resident, id, option) {
   const lease = mode === "adopt" ? acquireRuntimeLease(p.home, p.source) : null;
   const checkpoint = () => lease ? lease.read() : readRuntimeCheckpoint(p.home, p.source);
   try {
-    const saved = checkpoint(), chat = new ActorStore(p.role).read();
+    const saved = checkpoint(), chat = new ActorReader(p.role).read();
     check(saved && restorableClock(saved) && saved.worldState?.v === 1 && saved.habitat && saved.dwelling, "checkpoint");
     check(chat?.personaId === id && chat.agentId === p.agentId, "chat_owner");
     let world;
@@ -132,7 +132,7 @@ export async function adopt(mode, resident, id, option) {
     }
     const current = mode === "adopt" ? checkpoint() : saved;
     if (mode !== "check") {
-      const record = read(join(p.owner, "owner.json")), store = new ActorStore(p.role);
+      const record = read(join(p.owner, "owner.json")), store = new ActorReader(p.role);
       check(current.source === p.source && record.resident === resident &&
         record.instance === store.instance && store.instance, "ownership");
       const pin = join(p.owner, "outside-grant.json");

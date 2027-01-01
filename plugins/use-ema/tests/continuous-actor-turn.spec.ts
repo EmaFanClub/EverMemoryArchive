@@ -3,8 +3,8 @@ import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, unlinkSync, wr
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { hash } from "node:crypto";
-import type { ActorBinding } from "@prism-shadow/ema-actor";
-import { ActorStore } from "@prism-shadow/ema-actor/store.js";
+import type { ActorBinding } from "@prism-shadow/ema-penguin/observation.js";
+import { ActorStore } from "@prism-shadow/ema-transcript/store.js";
 import { actorBinding } from "../src/services/actor-binding.js";
 import { readEpisodes } from "../../ema-world-room-hd0/resident/continuity.mjs";
 import { Journal } from "../../ema-world-room-hd0/resident/journal.mjs";

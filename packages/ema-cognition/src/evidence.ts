@@ -1,8 +1,16 @@
-import type { ActorMessage, ActorStore } from "./store.js";
-import { row, list, code, plain, clip } from "@prism-shadow/ema-cognition/context-perception.js";
+import type { ActorMessage, ActorReader } from "@prism-shadow/ema-transcript/reader.js";
+import { row, list, code, plain, clip } from "./context-perception.js";
 import { isPrivateWorld, privateOrigin } from "@prism-shadow/ema-world/settings.js";
-import { normalizeFriendlySpeakerName, worldSpeaker } from "@prism-shadow/ema-cognition/speaker.js";
-import type { ActorAudience, ActorSession } from "./session.js";
+import { normalizeFriendlySpeakerName, worldSpeaker } from "./speaker.js";
+import type { ActorSession } from "@prism-shadow/ema-actor";
+
+export interface ActorAudience {
+  world: string;
+  channel: string;
+  scope?: string;
+}
+
+type Transcript = Pick<ActorReader, "head" | "scan">;
 
 /** The actor's own message boundaries. One message uses the existing text
  * field; a joined batch needs the separate originals for verbatim recall. */
@@ -46,7 +54,7 @@ export const turnId = (session:string, end:number) => session + "#" + end;
 
 /** Read one channel's committed batches in order. Adjacent independent
  * receipts are not answers to an earlier user; a reset invalidates the scan. */
-export function committedActorTurns(store: ActorStore, cursors: Readonly<Record<string, number>>) {
+export function committedActorTurns(store: Transcript, cursors: Readonly<Record<string, number>>) {
   const turns: LiveConversationTurn[] = [];
   const head = store.head();
   if (!head?.actorSession) return { sessionId: "", turns };
@@ -81,7 +89,8 @@ export function committedActorTurns(store: ActorStore, cursors: Readonly<Record<
   }
 
   const snapshot = store.scan((m, i) => {
-    if (batch.length && !sameBatch(batch[batch.length-1], m)) finish();
+    const previous = batch.at(-1);
+    if (previous && !sameBatch(previous, m) && !continuesPost(previous, m, i, personaId)) finish();
     if (!batch.length) {
       // Keep private turns local and stop at the next channel.
       if (!m.world || !m.channel || isPrivateWorld(m.world) || !startsAt(m.actorTurn, i)) return true;
@@ -99,6 +108,8 @@ export function committedActorTurns(store: ActorStore, cursors: Readonly<Record<
 
 type Row = Record<string, unknown>;
 export type DialogueItem = {
+  /** Original receipt position. Local to this view, never serialized. */
+  readonly position?: number;
   at: number; visitor: string; self: string; origin?: "webui" | "hd0";
   world?: string; senderName?: string; elsewhere?: boolean;
 };
@@ -108,13 +119,22 @@ function sameBatch(a:Row | ActorMessage,b:Row | ActorMessage) {
   return a.actorTurn!==undefined && a.actorTurn===b.actorTurn && a.world===b.world &&
     a.channel===b.channel && !(a.role==="companion" && b.role==="user");
 }
+// Physical commits keep their own cursors: D0 can run between two ACKs.
+// Only the writer can attest that consecutive commits belong to one post.
+function continuesPost(a:Row | ActorMessage,b:Row | ActorMessage,i:number,actor:string) {
+  const post=b.actorPost;
+  return typeof post==="number" && Number.isSafeInteger(post) && post>0 && post<=i &&
+    b.actorTurn===i+1 && b.role==="companion" && b.speaker===actor &&
+    a.world===b.world && a.channel===b.channel && a.actorTurn!==undefined &&
+    (a.role==="user" ? a.actorTurn===post : a.role==="companion" && a.speaker===actor && (a.actorPost??a.actorTurn)===post);
+}
 const startsAt=(turn:unknown,start:number)=>turn===undefined || turn===start+1;
 
 type Range = {
   first?:number; end?:number; bytes?:number; perRow?:number; retain?:number;
   wanted?:ReadonlySet<number>; visible?:number; quotes?:boolean;
 };
-type Line = {item:DialogueItem; received:string; sent:string; i:number; start:number; end:number};
+type Line = {item:DialogueItem; received:string; sent:string; i:number; start:number; end:number; postEnd:number};
 const words=(text:unknown)=>typeof text==="string" ? text : "";
 
 /** Validate once, retaining the original spelling beside its display form.
@@ -184,7 +204,7 @@ export function actorEvidence<T>(input:T|ActorEvidence<T>,actor:string,now:numbe
     const {first=0,quotes,wanted}=range;
     const positions=wanted && [...wanted].filter(Number.isSafeInteger).sort((a,b)=>a-b);
     let {visible=0,retain=Infinity,bytes=Infinity}=range;
-    let start=Math.min(range.end ?? length,length), end=start;
+    let start=Math.min(range.end ?? length,length), end=start, postEnd=start;
     for (let i=start-1; i>=first; --i) {
       // Count the visible suffix by verified evidence, then seek only the
       // requested positions. Never materialize the intervening history.
@@ -198,6 +218,8 @@ export function actorEvidence<T>(input:T|ActorEvidence<T>,actor:string,now:numbe
       }
       if (i<start) {
         end=i+1;
+        // A cold record may end at this ACK or any later contiguous ACK of the same post.
+        if (!quotes || end>=postEnd || !continuesPost(row(messages[i]),row(messages[end]),end,actor)) postEnd=end;
         start=i;
         while (start>0 && sameBatch(row(messages[start-1]),row(messages[start]))) {
           if (start===first) return;
@@ -212,8 +234,9 @@ export function actorEvidence<T>(input:T|ActorEvidence<T>,actor:string,now:numbe
       const prior=checked.get(i), data=prior ?? speech(a,b,i,start,actor,now,audience);
       if (!data || (!data.item.world && i===first) || (quotes && data.bare)) continue;
       if (visible-- > 0) continue;
+      if (!prior) Object.defineProperty(data.item,"position",{value:i});
       if (!prior && !quotes && (retain-=data.received.length+data.sent.length)>=0) checked.set(i,data);
-      yield {i,start,end,...data};
+      yield {i,start,end,postEnd,...data};
     }
   }
   return {[signed]:true,chat,actor,now,audience,messages,lines};
@@ -221,7 +244,7 @@ export function actorEvidence<T>(input:T|ActorEvidence<T>,actor:string,now:numbe
 
 /** Verify a forward-only archive without holding its history in memory.
  * The caller must discard the collected tail if the archive belongs to another actor. */
-export function scanDialogue(store: ActorStore, actor: string, now: number, audience: ActorAudience | undefined,
+export function scanDialogue(store: Transcript, actor: string, now: number, audience: ActorAudience | undefined,
   add: (item?: DialogueItem) => void): boolean {
   let previous: Row = {}, start = 0;
   const head = store.scan((message,i) => {

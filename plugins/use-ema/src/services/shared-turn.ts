@@ -1,7 +1,7 @@
 import { basename, join } from "node:path";
 import { closeSync, constants, fsyncSync, lstatSync, openSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { hash } from "node:crypto";
-import type { ActorBinding } from "@prism-shadow/ema-actor";
+import type { ActorBinding } from "@prism-shadow/ema-penguin/observation.js";
 import { withSnapshot } from "@prism-shadow/ema-core/snapshot.js";
 import { contactInputs, invitations, sharedRoute, type ContactTurn, type SharedRecall, type SharedRoute } from "@prism-shadow/ema-world/contact.js";
 import { privateOrigin } from "@prism-shadow/ema-world/settings.js";

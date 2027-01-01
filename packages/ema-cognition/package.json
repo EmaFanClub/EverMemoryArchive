@@ -10,6 +10,7 @@
     "./attention.js": "./dist/attention.js",
     "./channel-defer.js": "./dist/channel-defer.js",
     "./context-perception.js": "./dist/context-perception.js",
+    "./evidence.js": "./dist/evidence.js",
     "./inbox-store.js": "./dist/inbox-store.js",
     "./input-batcher.js": "./dist/input-batcher.js",
     "./input-xml.js": "./dist/input-xml.js",
@@ -36,7 +37,9 @@
   },
   "devDependencies": {
     "@prism-shadow/ema-action": "workspace:*",
+    "@prism-shadow/ema-actor": "workspace:*",
     "@prism-shadow/ema-core": "workspace:*",
+    "@prism-shadow/ema-transcript": "workspace:*",
     "@prism-shadow/ema-world": "workspace:*"
   }
 }

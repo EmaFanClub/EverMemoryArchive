@@ -1,4 +1,4 @@
-import type { ActorAudience } from "@prism-shadow/ema-actor";
+import type { ActorAudience } from "@prism-shadow/ema-cognition/evidence.js";
 import type { EmaInput } from "@prism-shadow/ema-world/interfaces.js";
 import { asRecord } from "../shared.js";
 import type { World, Worlds } from "@prism-shadow/ema-action";

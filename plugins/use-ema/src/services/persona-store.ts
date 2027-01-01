@@ -2,7 +2,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { parse as parseToml, stringify as stringifyToml } from "smol-toml";
-import { ActorStore, ActorStoreError } from "@prism-shadow/ema-actor/store.js";
+import { ActorReader, ActorStoreError } from "@prism-shadow/ema-transcript/reader.js";
 import type { EmaGlobalConfig } from "@prism-shadow/ema-penguin/project.js";
 import type { BuiltinPersonaEntry } from "../persona-contract.js";
 import {
@@ -32,7 +32,7 @@ export function sanitizeSingleLineText(value: string, fallback = ""): string {
 // Preferences and autonomous activity belong to a published creation, not to a reusable folder name.
 export function publishedInstance(personasDir: string, id: string): string | undefined {
   if (!SAFE_SEGMENT_RE.test(id)) return;
-  try { return new ActorStore(path.join(personasDir, id)).instance || undefined; }
+  try { return new ActorReader(path.join(personasDir, id)).instance || undefined; }
   catch (err) {
     if (err instanceof ActorStoreError && err.code === "changed") return;
     throw err;

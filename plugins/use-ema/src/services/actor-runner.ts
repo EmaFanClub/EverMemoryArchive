@@ -1,8 +1,8 @@
 import { DEFAULT_PENGUIN_PROJECT_ID } from "@prism-shadow/ema-penguin/paths.js";
 import { loadEmaGlobalConfig, type EmaGlobalConfig } from "@prism-shadow/ema-penguin/project.js";
 import type { EmaInput } from "@prism-shadow/ema-world/interfaces.js";
-import { runActorSession, type ActorAudience, type ActorSession, type SessionTurn, type SessionTools } from "@prism-shadow/ema-actor";
-import { actorEvidence } from "@prism-shadow/ema-actor/evidence.js";
+import { runActorSession, type ActorSession, type SessionTurn } from "@prism-shadow/ema-actor";
+import { actorEvidence, type ActorAudience } from "@prism-shadow/ema-cognition/evidence.js";
 import type { WorldObservation } from "@prism-shadow/ema-penguin/observation.js";
 import { DEFAULT_ACTOR_CONTEXT_BYTES, memoryScope } from "@prism-shadow/ema-memory/cognition/dialogue.js";
 import { privateOrigin } from "@prism-shadow/ema-world/settings.js";
@@ -10,15 +10,18 @@ import { echoesPrivate } from "@prism-shadow/ema-action/private-quote.js";
 import { emptyMetrics } from "@prism-shadow/ema-penguin/pricing.js";
 import { escapeXml } from "@prism-shadow/ema-cognition/input-xml.js";
 import type { PersistentSessionOptions, PersistentSessionResponse } from "@prism-shadow/ema-penguin/sse-stream.js";
+import { randomBytes } from "node:crypto";
 import { realpathSync } from "node:fs";
 import { join, basename, dirname } from "node:path";
 import { openMemory, type Reading } from "./session-memory.js";
 import { assembleBoundTurn, resolveActorContext, type ActorContext, type SessionHost } from "./actor-context.js";
-import { ChatArchiveError, chatStore, enqueueCompanionTurn, type PersonaChatSession } from "./chat-session.js";
+import { ChatArchiveError, chatStore, enqueueCompanionTurn, type PersonaChatMessage } from "./chat-session.js";
 import { presentOrigin } from "./origin-store.js";
-import type { PostTarget, Worlds } from "@prism-shadow/ema-action";
+import { TurnActions, type PostTarget, type Worlds } from "@prism-shadow/ema-action";
 import { mediaWorlds } from "./media-worlds.js";
 import type { Actors } from "./actor-host.js";
+
+const ref = () => randomBytes(12).toString("base64url");
 
 interface Observation {
   scene?: WorldObservation;
@@ -27,6 +30,8 @@ interface Observation {
   batch?: readonly EmaInput[];
   privateTurn?: boolean;
   targets?: readonly PostTarget[];
+  /** Positions already written by this turn's confirmed World posts. */
+  positions?: readonly number[];
   validate?(): void;
   audience?: ActorAudience;
   header?: string;
@@ -97,7 +102,8 @@ export async function runForeground(ctx: ActorContext, view: Observation,
         return presentOrigin(ctx.origin,[view.header,memoryView.current,context,view.prompt,...(facts ?? []),...references].filter(Boolean).join("\n"));
       },
       active, included: (known ? slice.recentIncluded : slice.included) ?? [],
-      episodes: slice.episodeKey, recalled:slice.recalled, shared:slice.shared, privateWords:slice.privateWords ?? [],
+      presented: slice.presented, episodes: slice.episodeKey, recalled:slice.recalled,
+      shared:slice.shared, privateWords:slice.privateWords ?? [],
     };
   }
 
@@ -105,27 +111,33 @@ export async function runForeground(ctx: ActorContext, view: Observation,
     actions?.requestWorld && ctx.instance && installed?.offline === false ? [] : undefined;
   const recalled: string[] = [];
   if (actions && view.discover) validate();
-  const tools: SessionTools | undefined = actions && {
-    host: actions, validate,
-    worlds: {
-      ...view.worlds,
-      ...(scene?.room && { room: scene.room }),
-      ...mediaWorlds(safeId, actions, view, {
-        instance: ctx.instance, online: installed?.offline === false, signal: controls.signal, facts,
-      }),
-    },
-    targets: view.privateTurn ? view.targets : view.targets?.map<PostTarget>(target => ({
-      label: target.label,
-      post: (messages, check) => messages.every(canSay) && (messages.length < 2 || canSay(messages.join("")))
-        ? target.post(messages, check) : { stage: "rejected", reason: "message" },
-    })),
-    recall: memoryView.recall && (query => {
+  const grants = actions && {
+    validate,
+    memory: memoryView.recall && { from: ref(), recall(query: string) {
       if (store.head()?.resetId !== chat.resetId) return "没有找到相关经历。";
       const result = memoryView.recall!(query);
       recalled.push(result);
       return result;
-    }),
+    } },
+    turn: new TurnActions({
+      worlds: {
+        ...view.worlds,
+        ...(scene?.room && { room: scene.room }),
+        ...mediaWorlds(safeId, actions, view, {
+          instance: ctx.instance, online: installed?.offline === false, signal: controls.signal, facts,
+        }),
+      },
+      targets: view.privateTurn ? view.targets : view.targets?.map<PostTarget>(target => ({
+        label: target.label,
+        post: (messages, check) => messages.every(canSay) && (messages.length < 2 || canSay(messages.join("")))
+          ? target.post(messages, check) : { stage: "rejected", reason: "message" },
+      })),
+    }, ref),
   };
+  const refs: string[] = [];
+  if (grants?.memory) refs.push("from: " + grants.memory.from);
+  if (grants?.turn.here) refs.push(`here: ${grants.turn.here} (${grants.turn.names.join(", ")})`);
+  for (const { label, to } of grants?.turn.targets ?? []) refs.push(label, "to: " + to);
   let sent!: ReturnType<typeof render>;
   // A reused handle also heard the private turns directly, even without a
   // memory provider. Check only on outbound speech, never in its prompt.
@@ -164,7 +176,7 @@ export async function runForeground(ctx: ActorContext, view: Observation,
     async function prepare(sessionId?: string) {
       if (pair) lookup = await reading ?? memoryView;
       signal?.throwIfAborted();
-      sent = session.render(sessionId, render);
+      sent = render(session.current(sessionId), refs);
       return sent.text;
     }
     const beforeSubmit = (sessionId: string) => {
@@ -207,7 +219,8 @@ export async function runForeground(ctx: ActorContext, view: Observation,
     }
   }
   const turn = await runActorSession(chat, {
-    transport:transport.kind, identity, project:projectId, tools,
+    transport:transport.kind, identity, project:projectId,
+    open: actions && grants ? id => actions.open(id, grants) : undefined,
     grant:installed?.source, privateTurn:view.privateTurn,
     transient:view.transient || controls.images?.some(image => !!image.trim()),
   }, submit).catch(error=>{
@@ -215,21 +228,24 @@ export async function runForeground(ctx: ActorContext, view: Observation,
     throw error;
   });
 
-  function commit(append?: (log: PersonaChatSession) => void, receiptKey?: string) {
+  function commit(lines: readonly PersonaChatMessage[] = [], receiptKey?: string) {
     checkGrant();
+    const positions = [...(view.positions ?? [])];
     const saved=store.update(chat, latest => {
-      const start = latest.messages.length;
-      const changed = turn.commit(latest, append);
-      for (let i = start; i < latest.messages.length; i++) latest.messages[i].actorTurn = start + 1;
-      if (!changed) return false;
+      const actorTurn = latest.messages.length + 1;
+      for (const line of lines) {
+        positions.push(latest.messages.length);
+        latest.messages.push({ ...line, actorTurn });
+      }
+      if (!turn.commit(latest, positions, sent)) return false;
       // Retire legacy handles only after a successful, authenticated turn.
       for (const key of ["worldRouteSessionId", "worldRouteStyleHash", "hostSessionId", "privateActor", "sessionId"]) {
         Reflect.deleteProperty(latest, key);
       }
-      if (latest.messages.length !== start) latest.updatedAt = new Date().toISOString();
+      if (lines.length) latest.updatedAt = new Date().toISOString();
       return true;
     }, receiptKey);
-    lookup.commit?.(saved,turn.positions,checkGrant);
+    lookup.commit?.(saved,positions,checkGrant);
     return saved;
   }
   // A final model message belongs to this session. Only World posts cross
